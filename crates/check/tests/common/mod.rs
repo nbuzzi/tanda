@@ -106,24 +106,19 @@ pub fn fixed(source: &str) -> String {
 }
 
 pub fn sound(p: &Program, source: &str) {
-    // The tree does not say the types of parameters. The first walk learns them from their uses, and the second one checks the calls.
-    let mut known = vec![];
-    for _ in 0..2 {
-        let mut next = vec![];
-        for f in p.funcs.iter().chain([&p.main]).chain(p.tests.iter().map(|t| &t.1)) {
-            let mut b = Body { p, slots: HashMap::new(), count: f.slots, params: f.params, known: &known, ret: f.result.clone(), source };
-            assert!(f.result_slot < f.slots, "result slot of {}", f.name);
-            b.slots.insert(f.result_slot, f.result.clone());
-            f.requires.iter().chain(&f.ensures).for_each(|e| {
-                b.expr(e);
-                b.same(&e.ty, &Type::Bool, e);
-            });
-            b.expr(&f.body);
-            b.same(&f.body.ty, &f.result, &f.body);
-            closed(&f.result);
-            next.push(b.slots.into_iter().filter(|(slot, _)| *slot < f.params).collect::<HashMap<_, _>>());
-        }
-        known = next;
+    for f in p.funcs.iter().chain([&p.main]).chain(p.tests.iter().map(|t| &t.1)) {
+        assert_eq!(f.types.len(), f.params as usize, "the types of the parameters of {}", f.name);
+        f.types.iter().chain([&f.result]).for_each(closed);
+        let slots = (0..).zip(f.types.iter().cloned()).collect();
+        let mut b = Body { p, slots, count: f.slots, ret: f.result.clone(), source };
+        assert!(f.params <= f.result_slot && f.result_slot < f.slots, "result slot of {}", f.name);
+        b.slots.insert(f.result_slot, f.result.clone());
+        f.requires.iter().chain(&f.ensures).for_each(|e| {
+            b.expr(e);
+            b.same(&e.ty, &Type::Bool, e);
+        });
+        b.expr(&f.body);
+        b.same(&f.body.ty, &f.result, &f.body);
     }
 }
 
@@ -192,8 +187,6 @@ struct Body<'a> {
     p: &'a Program,
     slots: HashMap<u32, Type>,
     count: u32,
-    params: u32,
-    known: &'a [HashMap<u32, Type>],
     ret: Type,
     source: &'a str,
 }
@@ -294,15 +287,13 @@ impl Body<'_> {
             }
             ExprKind::Local(slot) => match self.slots.get(slot).cloned() {
                 Some(t) => self.same(&t, ty, e),
-                None if *slot < self.params => {
-                    self.slots.insert(*slot, ty.clone());
-                }
                 None => self.fail(e, format!("slot {slot} is empty")),
             },
             ExprKind::FuncRef(i) => {
                 let f = &self.p.funcs[*i as usize];
                 let Type::Fn(params, r) = ty else { self.fail(e, "not a function".into()) };
-                assert_eq!(params.len(), f.params as usize);
+                assert_eq!(params.len(), f.types.len());
+                params.iter().zip(&f.types).for_each(|(a, b)| self.same(a, b, e));
                 self.same(r, &f.result, e);
             }
             ExprKind::Block { items, value } => {
@@ -370,12 +361,10 @@ impl Body<'_> {
             }
             ExprKind::Call(i, args) => {
                 let f = &self.p.funcs[*i as usize];
-                assert_eq!(args.len(), f.params as usize);
-                for (n, a) in args.iter().enumerate() {
+                assert_eq!(args.len(), f.types.len());
+                for (a, t) in args.iter().zip(&f.types) {
                     self.expr(a);
-                    if let Some(t) = self.known.get(*i as usize).and_then(|k| k.get(&(n as u32))) {
-                        self.same(&a.ty, t, e);
-                    }
+                    self.same(&a.ty, t, e);
                 }
                 self.same(&f.result, ty, e);
             }
@@ -419,16 +408,13 @@ impl Body<'_> {
                 let Type::Fn(params, r) = ty else { self.fail(e, "a lambda without a function type".into()) };
                 assert_eq!(params.len(), l.params as usize);
                 let mut slots: HashMap<u32, Type> = params.iter().cloned().enumerate().map(|(i, t)| (i as u32, t)).collect();
-                let mut unknown = 0;
                 for (i, from) in l.captures.iter().enumerate() {
                     match self.slots.get(from) {
                         Some(t) => drop(slots.insert(l.params + i as u32, t.clone())),
-                        None if *from < self.params => unknown = l.params + l.captures.len() as u32,
                         None => self.fail(e, format!("captures {from}, which is empty")),
                     }
                 }
-                let mut inner =
-                    Body { p: self.p, slots, count: l.slots, params: unknown, known: self.known, ret: (**r).clone(), source: self.source };
+                let mut inner = Body { p: self.p, slots, count: l.slots, ret: (**r).clone(), source: self.source };
                 assert!(l.slots >= l.params + l.captures.len() as u32);
                 inner.is(&l.body, r);
             }
