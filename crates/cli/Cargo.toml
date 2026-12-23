@@ -1,0 +1,23 @@
+[package]
+name = "tanda-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "tanda"
+path = "src/main.rs"
+
+[dependencies]
+tanda-core.workspace = true
+tanda-syntax.workspace = true
+tanda-check.workspace = true
+tanda-vm.workspace = true
+tanda-std.workspace = true
+tanda-host.workspace = true
+serde_json.workspace = true
+ctrlc = { version = "3", features = ["termination"] }
+
+[dev-dependencies]
+tempfile = "3"

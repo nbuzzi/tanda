@@ -1,0 +1,290 @@
+=== R001 out of range
+9223372036854775807 + 1
+--- 1
+R001 1:1 9223372036854775807 + 1 does not fit in Int
+9223372036854775807 + 1
+
+=== R001 division by zero
+let zero = 0;
+1 / zero
+--- 1
+R001 2:1 1 / 0: division by zero
+1 / zero
+
+=== R001 inside of a function
+fn f(n: Int) -> Int { n % 0 }
+print("before");
+f(1)
+--- 1
+before
+R001 1:23 1 % 0: division by zero
+fn f(n: Int) -> Int { n % 0 }
+
+=== R002 a position that is not there
+let xs = [1, 2];
+xs[2]
+--- 1
+R002 2:1 no item 2 in a list of 2
+xs[2]
+
+=== R002 a key that is not there
+let m = {"name": 1, "size": 2};
+m["sise"]
+--- 1
+R002 2:1 no key "sise" in {name, size}
+m["sise"]
+
+=== R002 a part that is not there
+"abc"[2..9]
+--- 1
+R002 1:1 2..9 is outside of a text of 3
+"abc"[2..9]
+
+=== R002 a part does not count from the end
+"abc"[-2..]
+--- 1
+R002 1:1 -2..3 is outside of a text of 3: begin it at x.len() - 2
+"abc"[-2..]
+
+=== R002 a position in Json
+let j = "[1]".json();
+j[3]
+--- 1
+R002 2:1 no item 3 in a list of 1
+j[3]
+
+=== R003 a field that is not in the data
+let j = read("config.json").json();
+j.server.prot
+--- 1
+R003 2:1 no field "prot" in {port}
+j.server.prot
+
+=== R002 a key of Json
+let j = read("config.json").json();
+j["sever"]
+--- 1
+R002 2:1 no key "sever" in {server, hosts}
+j["sever"]
+
+=== R004 a wrong kind, with its path
+struct Row { name: Str, size: Int }
+'[{"name": "a", "size": 1}, {"name": "b", "size": "12kb"}]'.json::<[Row]>()
+--- 1
+R004 2:1 [1].size: expected Int, found "12kb"
+'[{"name": "a", "size": 1}, {"name": "b", "size": "12kb"}]'.json::<[Row]>()
+
+=== R004 a field that is missing
+struct Row { name: Str, size: Int }
+'[{"name": "a", "sise": 1}]'.json::<[Row]>()
+--- 1
+R004 2:1 [0]: no field "size" in {name, sise}
+'[{"name": "a", "sise": 1}]'.json::<[Row]>()
+
+=== R004 text that is not a number
+"12kb".int()
+--- 1
+R004 1:1 "12kb" is not a whole number
+"12kb".int()
+
+=== R004 text that is not JSON
+read("b.json").json()
+--- 1
+R004 1:1 JSON 1:1: expected a value, found "n"
+read("b.json").json()
+
+=== R004 CSV
+struct Row { name: Str, size: Int }
+"name,size\na,1\nb,x\n".csv::<Row>()
+--- 1
+R004 2:1 [1].size: expected Int, found "x" (line 3)
+"name,size\na,1\nb,x\n".csv::<Row>()
+
+=== R004 a file that is not text
+read("binary.dat")
+--- 1
+R004 1:1 binary.dat is not text in UTF-8 or UTF-16: read_bytes reads it
+read("binary.dat")
+
+=== R004 Json that is not a number
+let j = read("config.json").json();
+j.hosts.int()
+--- 1
+R004 2:1 expected Int, found a list
+j.hosts.int()
+
+=== R005 assert shows both sides
+let xs = [1, 2];
+assert xs.len() == 3;
+--- 1
+R005 2:8 assert xs.len() == 3: left is 2, right is 3
+assert xs.len() == 3;
+
+=== R005 assert with a message
+assert 1 > 2, f"one is {1}";
+--- 1
+R005 1:8 one is 1 (assert 1 > 2: left is 1, right is 2)
+assert 1 > 2, f"one is {1}";
+
+=== R006 requires
+fn big(min: Int) -> Int requires min >= 0 { min }
+big(-1)
+--- 1
+R006 1:34 requires of big does not hold: left is -1, right is 0
+fn big(min: Int) -> Int requires min >= 0 { min }
+
+=== R007 ensures
+fn bad(n: Int) -> Int ensures result > n { n }
+bad(4)
+--- 1
+R007 1:31 ensures of bad does not hold: left is 4, right is 4
+fn bad(n: Int) -> Int ensures result > n { n }
+
+=== R008 fail
+fail("nothing to do");
+--- 1
+R008 1:1 nothing to do
+fail("nothing to do");
+
+=== R008 an empty option
+let x = [1].find(|x| x > 1)?;
+print(x);
+--- 1
+R008 1:9 there is no value here, it is None
+let x = [1].find(|x| x > 1)?;
+
+=== R008 expect
+[1].get(4).expect("no fifth one")
+--- 1
+R008 1:1 no fifth one
+[1].get(4).expect("no fifth one")
+
+=== R008 an Err at the top
+let r = try { "x".int() };
+r?
+--- 1
+R008 2:1 "x" is not a whole number
+r?
+
+=== R009 too many calls
+fn f(n: Int) -> Int { f(n + 1) + 1 }
+f(0)
+--- 1
+R009 1:23 more than 1000 calls inside of each other
+fn f(n: Int) -> Int { f(n + 1) + 1 }
+
+=== R009 too much text
+"abc".repeat(1000000000)
+--- 1
+R009 1:1 the result is larger than 256 MB
+"abc".repeat(1000000000)
+
+=== R009 too much time | --seconds 1
+let mut n = 0;
+loop { n = (n + 1) % 7; }
+--- 1
+R009 2:1 it took more than 1 s
+loop { n = (n + 1) % 7; }
+
+=== R009 is not caught
+let r = try { "abc".repeat(1000000000) };
+"after"
+--- 1
+R009 1:15 the result is larger than 256 MB
+let r = try { "abc".repeat(1000000000) };
+
+=== R010 a file that is not there
+read("src/lib.sr")
+--- 1
+R010 1:1 there is no "src/lib.sr", did you mean "src/lib.rs"?
+read("src/lib.sr")
+
+=== R010 rename does not replace
+needs write
+rename("src/a.rs", "src/b.rs");
+--- 1
+R010 2:1 src/b.rs exists already, and rename does not replace it
+rename("src/a.rs", "src/b.rs");
+
+=== R011 a program that the user did not allow
+needs exec("git")
+exec("git", ["--version"]);
+--- 1
+R011 needs exec("git") is more than what the user allowed
+
+=== R011 writing in a project that is read only | --read-only
+needs write
+write("a", "b");
+--- 1
+R011 2:1 cannot write a: the project is read only
+write("a", "b");
+
+=== R011 the network
+needs net("example.com")
+get("https://example.com/");
+--- 1
+R011 needs net("example.com") is more than what the user allowed
+
+=== R012 a program that fails | --allow-exec=git
+needs exec("git")
+exec("git", ["hash-object", "none"]);
+--- 1
+R012 2:1 git exited with 128: fatal: could not open 'none' for reading: No such file or directory
+exec("git", ["hash-object", "none"]);
+already ran: git; what it did is not taken back
+
+=== R012 a program that is not there | --allow-exec
+needs exec("no-such-program-here")
+exec("no-such-program-here", []);
+--- 1
+R012 2:1 there is no program "no-such-program-here" in PATH
+exec("no-such-program-here", []);
+
+=== R013 nobody answers | --allow-net=127.0.0.1
+needs net("127.0.0.1")
+get("http://127.0.0.1:9/").status
+--- 1
+R013 2:1 GET http://127.0.0.1:9/: the connection was refused, nothing answers there
+get("http://127.0.0.1:9/").status
+
+=== R014 text that is not there
+needs write("src/a.rs")
+edit("src/a.rs", "const MAX: u32 = 6;", "const MAX: u32 = 9;");
+--- 1
+R014 2:1 the old text is not in src/a.rs; the most similar:
+1: const MAX: u32 = 5;
+edit("src/a.rs", "const MAX: u32 = 6;", "const MAX: u32 = 9;");
+
+=== R014 text that is there twice
+needs write
+write("twice", "a\nb\na\n");
+edit("twice", "a", "c");
+--- 1
+R014 3:1 the old text is 2 times in twice, at lines 1, 3: add lines around it, or use edit_all
+edit("twice", "a", "c");
+
+=== R014 a patch that does not fit
+needs write
+patch("--- a/src/b.rs\n+++ b/src/b.rs\n@@ -1 +1 @@\n-fn three() { }\n+fn four() { }\n");
+--- 1
+R014 2:1 src/b.rs: the hunk of line 3 of the patch does not fit at line 1: line 1 is "fn two() { old_name() }", and the patch says "fn three() { }"
+patch("--- a/src/b.rs\n+++ b/src/b.rs\n@@ -1 +1 @@\n-fn three() { }\n+fn four() { }\n");
+
+=== R002 the end of a part does not count from the end
+[1, 2, 3][-2..]
+--- 1
+R002 1:1 -2..3 is outside of a list of 3: begin it at x.len() - 2
+[1, 2, 3][-2..]
+
+=== R004 a loop over the fields of Json
+for k in read("config.json").json() { print(k) }
+--- 1
+R004 1:10 expected a list, found a map: .keys() gives the names of its fields
+for k in read("config.json").json() { print(k) }
+
+=== R012 arguments in the name | --allow-exec
+needs exec
+exec("git status", [])
+--- 1
+R012 2:1 there is no program "git status" in PATH: its arguments are a list, as in exec("git", ["status"])
+exec("git status", [])

@@ -1,0 +1,6 @@
+needs write("catalog.csv")
+let prices = read("updates.csv").csv().map(|r| (r["code"], r["price"])).to_map();
+let rows = read("catalog.csv").csv();
+let codes = rows.map(|r| r["code"]);
+write("catalog.csv", rows.map(|r| { let mut r = r; r["price"] = prices.get(r["code"]).or(r["price"]); r }).csv());
+prices.keys().count(|c| !codes.contains(c))

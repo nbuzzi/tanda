@@ -1,0 +1,229 @@
+=== a struct and a record with the same fields
+struct P { x: Int, y: Int }
+fn sum(p: P) -> Int { p.x * 10 + p.y }
+let r = {y: 2, x: 1};
+let p: {y: Int, x: Int} = P { x: 3, y: 4 };
+(sum(r), sum(p), p)
+--- 0
+[12,34,{"y":4,"x":3}]
+
+=== two structs with different names do not fit
+struct A { x: Int }
+struct B { x: Int }
+fn f(a: A) -> Int { a.x }
+f(B { x: 1 })
+--- 2
+C023 4:3 expected A, found B: two structs with different names never fit, copy the fields
+f(B { x: 1 })
+
+=== Int becomes Float and Range becomes a list
+let x: Float = 1;
+let xs: [Int] = 0..3;
+fn half(f: Float) -> Float { f / 2 }
+(x, xs, half(3), 1 + 0.5, (0..3) + [9])
+--- 0
+[1.0,[0,1,2],1.5,1.5,[0,1,2,9]]
+
+=== values become Json where Json is expected
+let j: Json = {a: 1, b: [1, "x", None, 2.5], c: Some(true)};
+j
+--- 0
+{"a":1,"b":[1,"x",null,2.5],"c":true}
+
+=== a type that is asked for
+let xs: [_] = [1, 2];
+let f = |a, b| a + b;
+(f(1, 2), xs.map(|x| x.float()))
+--- 0
+[3,[1.0,2.0]]
+
+=== lists are copied
+let a = [1, 2];
+let mut b = a;
+b.push(3);
+b[0] = 9;
+fn change(xs: [Int]) -> [Int] { let mut ys = xs; ys.push(0); ys }
+let c = change(a);
+(a, b, c)
+--- 0
+[[1,2],[9,2,3],[1,2,0]]
+
+=== a copy inside of a record
+let mut r = {xs: [1], m: {"a": [1]}};
+let old = r;
+r.xs.push(2);
+r.m["a"][0] = 5;
+r.m["b"] = [];
+(old, r)
+--- 0
+[{"xs":[1],"m":{"a":[1]}},{"xs":[1,2],"m":{"a":[5],"b":[]}}]
+
+=== a lambda keeps the value of when it was made
+let mut n = 1;
+let f = |x: Int| x + n;
+n = 100;
+(f(1), n)
+--- 0
+[2,100]
+
+=== keys of maps
+let m = {(1, "a"): true, (0, "b"): false};
+let mut order = {"z": 1, "a": 2};
+order["m"] = 3;
+order["z"] = 0;
+order.remove("a");
+(m[(1, "a")], m.keys(), order)
+--- 0
+[true,[[1,"a"],[0,"b"]],{"z":0,"m":3}]
+
+=== options
+let r = {name: Some("x"), other: None};
+let n: Option<Int> = [1, 2, 3].find(|n| n > 2);
+(r.name.or("none"), r.other.or("none"), n, n.map(|x| x * 2), n.is_some(), [1][1..].first().is_none())
+--- 0
+["x","none",3,6,true,true]
+
+=== a const is made of literals and other constants
+const A = [1, 2]
+const B = {a: A, b: -A_NUMBER, c: "x" + "y"}
+const A_NUMBER = 2 * 3
+B
+--- 0
+{"a":[1,2],"b":-6,"c":"xy"}
+
+=== Json by names and positions
+let j = read("config.json").json();
+(j.server.port, j["server"]["port"], j.hosts[0], j.hosts[-1], j["hosts"].list().len())
+--- 0
+[8080,8080,"h1","h2",2]
+
+=== Json compared with plain values
+let j = '{"a": 1, "b": "x", "c": 1.0, "d": true, "e": null, "f": 5}'.json();
+[j.a == 1, j.b == "x", j.c == 1.0, j.d == true, j.e == "null", j.e.is_null(), j.f == 5.0, j.c == 1, j.a == "1", j.f != 5]
+--- 0
+true
+true
+true
+true
+false
+true
+true
+true
+false
+false
+
+=== Json shows as text without quotes
+let j = '{"a": "x", "b": [1, "y"], "n": null}'.json();
+f"{j.a} {j.b} {j.n} " + str(j.a) + str(j)
+--- 0
+x [1,"y"] null x{"a":"x","b":[1,"y"],"n":null}
+
+=== for over Json
+let j = '[{"a": 1}, {"a": 2}]'.json();
+let mut sum = 0;
+for x in j { sum += x.a.int(); }
+sum
+--- 0
+3
+
+=== Json that changes
+let mut j = '{"a": {"b": 1}, "xs": [1]}'.json();
+j.a.b = 2;
+j["new"] = [1, "x"];
+j.set("c", {d: 1});
+j.xs[0] = "one";
+let gone = j.remove("a");
+(gone, j)
+--- 0
+[true,{"xs":["one"],"new":[1,"x"],"c":{"d":1}}]
+
+=== what is missing in Json is None with get, also null
+let j = '{"a": null, "b": 1}'.json();
+(j.get("a"), j.get("b"), j.get("c"), j.has("a"), j.has("c"), j.keys())
+--- 0
+[null,1,null,true,false,["a","b"]]
+
+=== typed data ignores fields that are not in the type
+struct Server { host: Str, port: Int, tags: Option<[Str]> }
+read("servers.json").json::<[Server]>()
+--- 0
+host	port	tags
+x	80	
+y	81	["t"]
+
+=== the type comes from the place
+struct Row { name: Str, size: Int, owner: Option<Str> }
+let rows: [Row] = read("sizes.csv").csv();
+rows
+--- 0
+name	size	owner
+a	5000	ann
+b	10	
+c	7000	
+
+=== csv without a type is text
+"a,b\n00123,\n".csv()
+--- 0
+[{"a":"00123","b":""}]
+
+=== yaml, toml and jsonl
+let y = "name: x\nlist: [1, 2]\nzip: '007'\nno: no\n".yaml();
+let t = "a = 1\n[b]\nc = 'x'\n".toml();
+let l = "{\"a\": 1}\n{\"a\": 2}\n".jsonl::<{a: Int}>();
+(y, t, l)
+--- 0
+[{"name":"x","list":[1,2],"zip":"007","no":"no"},{"a":1,"b":{"c":"x"}},[{"a":1},{"a":2}]]
+
+=== written data
+let rows = [{a: 1, b: "x,y"}, {a: 2, b: "say \"hi\""}];
+print(rows.csv());
+print(rows.to_json());
+print({a: [1], b: None}.to_json_pretty());
+print({a: [1], b: "yes"}.to_yaml());
+--- 0
+a,b
+1,"x,y"
+2,"say ""hi"""
+
+[{"a":1,"b":"x,y"},{"a":2,"b":"say \"hi\""}]
+{
+  "a": [
+    1
+  ],
+  "b": null
+}
+a:
+  - 1
+b: "yes"
+
+=== an empty map
+let mut counts = {};
+for word in "b a b".words() { counts[word] = counts.get(word).or(0) + 1; }
+let mut ages: {Str: Int} = {};
+ages["x"] = 1;
+if true {}
+(counts, ages, {} == counts)
+--- 0
+[{"b":2,"a":1},{"x":1},false]
+
+=== rows as maps go back to csv
+let rows = read("sizes.csv").csv().map(|r| { let mut r = r; r["size"] = r["size"] + "0"; r });
+rows.csv()
+--- 0
+name,size,owner
+a,50000,ann
+b,100,
+c,70000,
+
+=== enums, results and tuples as JSON
+enum Shape { Dot, Circle(Float), Rect(Int, Int) }
+let shapes = [Shape::Dot, Shape::Circle(1.5), Shape::Rect(2, 3)];
+let text = shapes.to_json();
+let back: [Shape] = text.json();
+print(text);
+print(back == shapes);
+[Ok(1), Err("no")].to_json() + (1, "a").to_json()
+--- 0
+["Dot",{"Circle":1.5},{"Rect":[2,3]}]
+true
+[{"Ok":1},{"Err":"no"}][1,"a"]

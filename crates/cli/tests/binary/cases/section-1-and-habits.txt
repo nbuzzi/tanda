@@ -1,0 +1,178 @@
+=== the program of section 1 | --allow-exec=git
+needs write("reports"), exec("git")
+
+struct Row { name: Str, size: Int }
+
+fn big(rows: [Row], min: Int) -> [Row]
+  requires min >= 0
+  ensures result.all(|r| r.size >= min)
+{
+  rows.filter(|r| r.size >= min).sort_by(|r| -r.size)
+}
+
+let rows = read("sizes.csv").csv::<Row>();
+write("reports/big.json", big(rows, 1000).to_json());
+f"{rows.len()} rows"
+--- 0
+3 rows
++ reports/big.json +1
+
+=== declarations in any order
+print(area(Shape::Square(SIDE)));
+fn area(s: Shape) -> Int { match s { Shape::Square(n) => square(n), Shape::Nothing => 0 } }
+const SIDE = BASE * 2
+enum Shape { Square(Int), Nothing }
+let row = Row { n: 7 };
+fn square(n: Int) -> Int { n * n }
+struct Row { n: Int }
+const BASE: Int = 3
+row.n
+--- 0
+36
+7
+
+=== the result may stand before declarations
+answer() + 1
+fn answer() -> Int { N }
+const N = 41
+--- 0
+42
+
+=== a const before a line that begins with a bracket
+const SIZES = {"a": 1}
+[SIZES["a"], 2]
+--- 0
+1
+2
+
+=== functions call themselves and each other
+fn even(n: Int) -> Bool { if n == 0 { true } else { odd(n - 1) } }
+fn odd(n: Int) -> Bool { if n == 0 { false } else { even(n - 1) } }
+fn fib(n: Int) -> Int { if n < 2 { n } else { fib(n - 1) + fib(n - 2) } }
+(even(10), odd(10), fib(15))
+--- 0
+[true,false,610]
+
+=== a later let hides the earlier one
+let x = 5;
+let x = f"{x}!";
+{ let x = 1; print(x); }
+x
+--- 0
+1
+5!
+
+=== habit: fn main
+fn main() { print("from main") }
+--- 0
+from main
+
+=== habit: fn main is not called when there are statements
+fn main() { print("from main") }
+print("from here");
+--- 0
+from here
+
+=== habit: pub, use and attributes
+use std::fs;
+use std::collections::{HashMap, HashSet};
+#[derive(Debug, Clone)]
+pub struct Row { pub n: i64 }
+pub fn twice(r: Row) -> i64 { r.n * 2 }
+twice(Row { n: 4 })
+--- 0
+8
+
+=== habit: names of types
+fn f(a: i32, b: u32, c: u64, d: usize, e: isize, g: int) -> i64 { a + b + c + d + e + g }
+fn h(a: f32, b: f64, c: float) -> f64 { a + b + c }
+fn s(a: String, b: &str, c: str, d: string) -> String { a + b + c + d }
+fn n(a: bool, b: Vec<i32>, c: HashMap<String, i64>, d: BTreeMap<int, str>) -> usize { if a { b.len() + c.len() + d.len() } else { 0 } }
+let x: i64 = f(1, 2, 3, 4, 5, 6);
+(x, h(1, 2, 0.5), s("a", "b", "c", "d"), n(true, vec![1, 2], {"a": 1}, {1: "x"}))
+--- 0
+[21,3.5,"abcd",4]
+
+=== habit: references
+fn add(list: &mut Vec<i32>, n: &i32) -> i32 { list.iter().sum() + *n }
+let mut xs = vec![1, 2];
+let n = 3;
+add(&mut xs, &n) + *&n
+--- 0
+9
+
+=== habit: macros
+let (name, n) = ("x", 3);
+println!("{} has {n} and {:>4}|{:.1}", name, n, 2.55);
+print!("no line end");
+println!();
+assert!(n > 2, "n is {}", n);
+assert_eq!(n, 3);
+assert_ne!(name, "y");
+format!("{name}-{}", vec![1, 2].len())
+--- 0
+x has 3 and    3|2.5
+no line end
+
+x-2
+
+=== habit: panic
+panic!("no {}", "way");
+--- 1
+R008 1:1 no way
+panic!("no {}", "way");
+
+=== habit: conversions of text
+let a: String = "a".to_string();
+let b: String = "b".into();
+let c = String::from("c");
+let n = 5.to_string();
+a + &b + &c + &n
+--- 0
+abc5
+
+=== habit: words of Python
+let ok = True and not False or False;
+let xs = ['one', 'it\'s'];  # a comment
+# another
+if ok and xs[0] == 'one' { print(f'{xs[1]}') }
+--- 0
+it's
+
+=== habit: commas and semicolons too many
+let xs = [1, 2,];;
+fn f(a: Int, b: Int,) -> Int { a + b };
+f(xs[0], xs[1],);
+{a: 1, b: 2,}
+--- 0
+{"a":1,"b":2}
+
+=== habit: mut on a parameter that is not changed
+fn f(mut n: Int) -> Int { n + 1 }
+f(1)
+--- 0
+2
+
+=== habit: unwrap, expect, iter and collect
+let xs = [3, 1, 2];
+let first = xs.first().unwrap();
+let last: i64 = xs.last().unwrap_or(0);
+let m: HashMap<String, usize> = xs.iter().map(|x| (x.to_string(), *x)).collect();
+(first, last, m, xs.iter().max().expect("empty"))
+--- 0
+[3,2,{"3":3,"1":1,"2":2},3]
+
+=== habit: ? after a call that fails by itself
+fn load(path: &str) -> Result<Json, Str> { Ok(read(path)?.json()?) }
+let conf = load("config.json")?;
+conf.server.port
+--- 0
+8080
+
+=== habit: names of other languages
+let s = " Ab ";
+let mut xs = [2, 1, 2];
+xs.append(5);
+(s.strip().toUpperCase(), s.to_lowercase().trim().startswith("a"), xs.length(), xs.sorted().reversed(), xs.includes(5), {"a": 1}.contains_key("a"), xs.indexOf(1).unwrap_or(-1))
+--- 0
+["AB",true,4,[5,2,2,1],true,true,1]

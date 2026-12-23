@@ -1,0 +1,9 @@
+needs write("services")
+for f in files("services/*/deploy.yaml") {
+  let text = read(f.path);
+  if text.yaml().tier != "web" { continue; }
+  let new = text
+    .replace_re(r"(?m)^replicas: \d+", "replicas: 3")
+    .replace_re(r"(?m)^(  limits:\n(?:    .*\n)*?    memory: )\w+", "${1}1Gi");
+  write(f.path, new);
+}

@@ -3,5 +3,4 @@ node_modules/
 dist/
 .astro/
 .tanda/
-bench/out/
 __pycache__/

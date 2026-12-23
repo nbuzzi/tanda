@@ -1,0 +1,1 @@
+How many TODO comments are left in our own code? Everything counts except the vendor folder, which is not ours. I also need to know how many of them have nobody's name on them: the ones with an owner are written TODO(name). Finish with one line that has only the two numbers, first all of them, then the ones without a name, like this: 12/5

@@ -1,0 +1,21 @@
+// The texts with their full key: "summary.title"
+fn texts(j: Json, before: Str) -> {Str: Json} {
+  let mut out = {};
+  for key in j.keys() {
+    let value = j[key];
+    match try { value.keys() } {
+      Ok(_) => for (k, v) in texts(value, f"{before}{key}.") { out[k] = v; },
+      Err(_) => out[before + key] = value,
+    }
+  }
+  out
+}
+for lang in ["es", "pt"] {
+  for f in files("locales/en/**/*.json") {
+    let other = f.path.replace("locales/en/", f"locales/{lang}/");
+    let have = if exists(other) { texts(read(other).json(), "") } else { {} };
+    for key in texts(read(f.path).json(), "").keys() {
+      if have.get(key).or("") == "" { print(f"{other.strip_prefix("locales/")?} {key}"); }
+    }
+  }
+}

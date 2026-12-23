@@ -1,0 +1,198 @@
+//! The two tools of the MCP server, and the texts that are made from the tables of the language.
+use crate::args::{Grant, Settings};
+use crate::mcp::{Reply, Tools};
+use crate::output::{self, Cut};
+use crate::run::{self, Job, Problem, Report};
+use serde_json::{json, Map, Value as Json};
+use tanda_core::builtins::{Builtin, ALL, SAME};
+use tanda_core::types::RECORDS;
+use tanda_core::{closest, Effect};
+
+pub struct Tanda {
+    pub settings: Settings,
+}
+
+impl Tools for Tanda {
+    fn list(&self) -> Json {
+        let code = json!({"type": "string", "description": "The program"});
+        let plan = json!({"type": "boolean", "description": "Show the changes as diffs and write nothing"});
+        json!([
+            {
+                "name": "tanda",
+                "description": about(&self.settings),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {"code": code, "plan": plan},
+                    "required": ["code"],
+                    "additionalProperties": false
+                }
+            },
+            {
+                "name": "tanda_undo",
+                "description": "Takes back the files that the last tanda program changed, if nobody changed them since.",
+                "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+            }
+        ])
+    }
+
+    fn call(&self, name: &str, args: &Map<String, Json>, job: &Job) -> Option<Reply> {
+        let known: &[&str] = match name {
+            "tanda" => &["code", "plan"],
+            "tanda_undo" => &[],
+            _ => return None,
+        };
+        let bad = |text: String| Some(Reply { text, failed: true });
+        if let Some(other) = args.keys().find(|key| !known.contains(&key.as_str())) {
+            return bad(format!(
+                "{name} has no argument {other}; it takes: {}",
+                if known.is_empty() { "none".into() } else { known.join(", ") }
+            ));
+        }
+        if name == "tanda_undo" {
+            return Some(match run::guarded(|| run::undo(&self.settings, job)) {
+                Ok(Ok(list)) => Reply { text: undone(&list), failed: false },
+                Ok(Err(error)) => Reply { text: output::problem(&Problem::error(error, "")), failed: true },
+                Err(panic) => Reply { text: output::text(&Report::broken(panic), false, Cut::Tool).1, failed: true },
+            });
+        }
+        let Some(code) = args.get("code").and_then(Json::as_str) else {
+            return bad("code has to be the text of a program".into());
+        };
+        let plan = match args.get("plan") {
+            None | Some(Json::Null) => false,
+            Some(Json::Bool(plan)) => *plan,
+            Some(_) => return bad("plan has to be true or false".into()),
+        };
+        let plan = plan || self.settings.plan;
+        let report = run::run(code, &self.settings, plan, job, |value| Ok(output::Shown::new(value)));
+        let (mut text, error) = output::text(&report, plan, Cut::Tool);
+        text.push_str(&error);
+        Some(Reply { text, failed: report.end.is_err() })
+    }
+}
+
+pub fn undone(list: &[tanda_core::Change]) -> String {
+    if list.is_empty() {
+        return "nothing to undo".into();
+    }
+    output::changes(list, false, Cut::No)
+}
+
+/// The description of the tool: how to write a program, the names of all builtins, and what the user allowed.
+fn about(set: &Settings) -> String {
+    include_str!("tool.txt")
+        .replace("{records}", &records())
+        .replace("{names}", &names())
+        .replace("{allowed}", &allowed(set))
+        .trim_end()
+        .to_string()
+}
+
+/// The records of the builtins, without the types: `Hit {path line text}`.
+fn records() -> String {
+    let names = |fields: &str| fields.split(", ").filter_map(|f| f.split(": ").next()).collect::<Vec<_>>().join(" ");
+    let list = RECORDS.iter().map(|(name, fields)| format!("{name} {{{}}}", names(fields)));
+    list.collect::<Vec<_>>().join(", ")
+}
+
+fn allowed(set: &Settings) -> String {
+    let grant = |what: &str, grant: &Grant| match grant {
+        None => format!("no {what}"),
+        Some(names) if names.is_empty() => format!("any {what}"),
+        Some(names) => format!("{what} {}", names.join(" ")),
+    };
+    let write = if set.read_only || set.plan { ", nothing is written" } else { "" };
+    format!("Allowed: files of the project{write}; {}; {}; {}.", grant("exec", &set.exec), grant("net", &set.net), grant("env", &set.env))
+}
+
+/// The type of the value before the dot, as programs write it. "" for functions.
+fn receiver(builtin: &Builtin) -> (&'static str, &'static str) {
+    let Some((kind, name)) = builtin.name.split_once('.') else { return ("", builtin.name) };
+    let of = [
+        ("int", "Int"),
+        ("float", "Float"),
+        ("str", "Str"),
+        ("bytes", "Bytes"),
+        ("json", "Json"),
+        ("list", "List"),
+        ("map", "Map"),
+        ("option", "Option"),
+        ("result", "Result"),
+    ];
+    (of.iter().find(|(k, _)| *k == kind).map_or(kind, |(_, shown)| shown), name)
+}
+
+/// All names on one line per receiver.
+fn names() -> String {
+    let mut groups: Vec<(&str, Vec<&str>)> = vec![("", vec![])];
+    for builtin in ALL {
+        let (of, name) = receiver(builtin);
+        match groups.iter_mut().find(|(g, _)| *g == of) {
+            Some((_, list)) => list.push(name),
+            None => groups.push((of, vec![name])),
+        }
+    }
+    let lines = groups.iter().map(|(of, list)| format!("{}: {}", if of.is_empty() { "Functions" } else { of }, list.join(" ")));
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+/// `tanda builtins [word]`: one line each, with the signature. `Err` when nothing fits.
+pub fn builtins(word: Option<&str>) -> Result<String, String> {
+    let word = word.unwrap_or("").trim().to_lowercase();
+    let word = word.as_str();
+    let same = |name: &str| SAME.iter().any(|(other, here)| other.to_lowercase() == word && *here == name);
+    let line = |b: &Builtin| {
+        let needs = match b.effect {
+            Effect::None | Effect::Read => String::new(),
+            effect => format!("needs {}", effect.word()),
+        };
+        let notes: Vec<&str> = [b.about, &needs].into_iter().filter(|n| !n.is_empty()).collect();
+        let notes = if notes.is_empty() { String::new() } else { format!("  // {}", notes.join("; ")) };
+        format!("{}{}{notes}", b.name, b.sig)
+    };
+    let short = |b: &Builtin| b.name.rsplit('.').next().unwrap_or(b.name);
+    let fits = |b: &&Builtin| {
+        b.name.contains(word)
+            || b.about.to_lowercase().contains(word)
+            || b.effect.word() == word
+            || same(short(b))
+            || receiver(b).0.to_lowercase() == word
+    };
+    let mut lines: Vec<String> = ALL.iter().filter(fits).map(line).collect();
+    let records = RECORDS.iter().filter(|(name, _)| name.to_lowercase().contains(word));
+    lines.extend(records.map(|(name, fields)| format!("struct {name} {{ {fields} }}")));
+    if lines.is_empty() {
+        let near = closest(word, ALL.iter().map(short)).map(|n| format!(", did you mean {n}?")).unwrap_or_default();
+        return Err(format!("no builtin fits \"{word}\"{near}"));
+    }
+    Ok(lines.join("\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_description_has_everything_and_stays_short() {
+        let text = about(&Settings { exec: Some(vec!["git".into()]), net: Some(vec![]), ..Settings::default() });
+        assert!(!text.contains("{names}") && !text.contains("{allowed}") && !text.contains("{records}"));
+        for builtin in ALL {
+            assert!(text.contains(receiver(builtin).1), "{}", builtin.name);
+        }
+        assert!(text.contains("Hit {path line text}, Out {code out err}, Resp {status body headers}"));
+        assert!(text.ends_with("Allowed: files of the project; exec git; any net; no env."), "{text}");
+        assert!(text.len() < 2900, "{} characters: every conversation pays for this", text.len());
+    }
+
+    #[test]
+    fn finds_builtins() {
+        let all = builtins(None).unwrap();
+        assert_eq!(all.lines().count(), ALL.len() + RECORDS.len());
+        assert!(builtins(Some("reverse")).unwrap().contains("list.rev([T]) -> [T]"));
+        assert!(builtins(Some("exec")).unwrap().contains("needs exec"));
+        assert!(builtins(Some("Option")).unwrap().contains("option.expect"));
+        assert!(builtins(Some("REGEX")).unwrap().contains("str.captures"));
+        assert!(builtins(Some("hit")).unwrap().contains("struct Hit { path: Str"));
+        assert_eq!(builtins(Some("fliter")).unwrap_err(), "no builtin fits \"fliter\", did you mean filter?");
+    }
+}

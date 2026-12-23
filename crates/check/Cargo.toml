@@ -1,0 +1,13 @@
+[package]
+name = "tanda-check"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tanda-core.workspace = true
+tanda-std.workspace = true
+
+[dev-dependencies]
+tanda-syntax.workspace = true
+tanda-vm.workspace = true

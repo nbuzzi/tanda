@@ -1,0 +1,270 @@
+//! Every builtin: its name, its signature, what it touches and one line about it. The checker, the machine, the libraries and the
+//! short guide for agents all read this table, so a builtin exists in one place only.
+//!
+//! `list.map` is a method of lists and is called `xs.map(f)`. A name without a dot is a plain function, and its first argument may also
+//! stand before the dot: `read(p)` and `p.read()` are the same. A range is accepted where a list of Int is.
+use crate::Effect::{self, *};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Run {
+    /// Library `std`: only its arguments
+    Pure,
+    /// The machine: it calls a function that it was given, or needs the state of the program
+    Machine,
+    /// The host
+    Host,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Builtin {
+    pub name: &'static str,
+    pub sig: &'static str,
+    pub run: Run,
+    pub effect: Effect,
+    pub about: &'static str,
+}
+
+const fn pure(name: &'static str, sig: &'static str, about: &'static str) -> Builtin {
+    Builtin { name, sig, run: Run::Pure, effect: None, about }
+}
+const fn machine(name: &'static str, sig: &'static str, about: &'static str) -> Builtin {
+    Builtin { name, sig, run: Run::Machine, effect: None, about }
+}
+const fn host(name: &'static str, sig: &'static str, effect: Effect, about: &'static str) -> Builtin {
+    Builtin { name, sig, run: Run::Host, effect, about }
+}
+
+pub const ALL: &[Builtin] = &[
+    // Files. Paths are relative to the project and always use `/` in results.
+    host("read", "(Str) -> Str", Read, "text of a file"),
+    host("read_bytes", "(Str) -> Bytes", Read, "bytes of a file"),
+    host("exists", "(Str) -> Bool", Read, "is there a file or folder"),
+    host("stat", "(Str) -> File", Read, "one file"),
+    host("files", "(Str) -> [File]", Read, "files that fit a glob such as \"src/**/*.rs\"; skips what git ignores"),
+    host("search", "(Str, Str) -> [Hit]", Read, "lines that fit a regex, in the files of a glob: search(\"src/**\", \"TODO\")"),
+    host("write", "(Str, Str)", Write, "creates or replaces a file; keeps its BOM and line ends"),
+    host("write_bytes", "(Str, Bytes)", Write, "creates or replaces a file"),
+    host("append", "(Str, Str)", Write, "adds at the end of a file"),
+    host("edit", "(Str, Str, Str)", Write, "edit(path, old, new): old has to be there exactly once"),
+    host("edit_all", "(Str, Str, Str) -> Int", Write, "replaces every one, at least one; says how many"),
+    host("patch", "(Str) -> Int", Write, "applies a unified diff; says how many files"),
+    host("remove", "(Str)", Write, "deletes a file or an empty folder"),
+    host("remove_all", "(Str) -> Int", Write, "deletes a folder with everything in it; says how many files"),
+    host("rename", "(Str, Str)", Write, "moves a file or folder"),
+    host("copy", "(Str, Str)", Write, "copies a file"),
+    // Programs, network, environment
+    host("exec", "(Str, [Str]) -> Out", Exec, "runs a program without a shell; an exit code other than 0 is an error"),
+    host("try_exec", "(Str, [Str]) -> Out", Exec, "the same, and any exit code is fine"),
+    host("exec_in", "(Str, [Str], Str) -> Out", Exec, "exec with this text as its input"),
+    host("get", "(Str) -> Resp", Net, "HTTP GET; a status of 400 or more is an error"),
+    host("post", "(Str, Str, {Str: Str}) -> Resp", Net, "HTTP POST with body and headers"),
+    host("env", "(Str) -> Option<Str>", Env, "a variable of the environment"),
+    // Program
+    machine("print", "(T)", "shows a line before the result"),
+    machine("fail", "(Str) -> !", "stops with this message"),
+    pure("min", "(T, T) -> T", "the smaller one"),
+    pure("max", "(T, T) -> T", "the larger one"),
+    pure("str", "(T) -> Str", "any value as text"),
+    pure("now", "() -> Int", "seconds since 1970"),
+    pure("date", "(Int) -> Str", "2026-01-31T10:00:00Z from seconds"),
+    pure("path_join", "(Str, Str) -> Str", "joins with one /"),
+    // Numbers
+    pure("int.abs", "(Int) -> Int", "without its sign"),
+    pure("int.pow", "(Int, Int) -> Int", "to a power"),
+    pure("int.float", "(Int) -> Float", "as Float"),
+    pure("float.abs", "(Float) -> Float", "without its sign"),
+    pure("float.sqrt", "(Float) -> Float", "square root"),
+    pure("float.pow", "(Float, Float) -> Float", "to a power"),
+    pure("float.floor", "(Float) -> Int", "down"),
+    pure("float.ceil", "(Float) -> Int", "up"),
+    pure("float.round", "(Float) -> Int", "to the nearest, half away from 0"),
+    pure("float.fixed", "(Float, Int) -> Str", "with this many decimals"),
+    // Text. Positions count characters.
+    pure("str.len", "(Str) -> Int", "characters"),
+    pure("str.is_empty", "(Str) -> Bool", ""),
+    pure("str.lines", "(Str) -> [Str]", "without line ends"),
+    pure("str.words", "(Str) -> [Str]", "split at spaces"),
+    pure("str.chars", "(Str) -> [Str]", ""),
+    pure("str.split", "(Str, Str) -> [Str]", ""),
+    pure("str.split_once", "(Str, Str) -> Option<(Str, Str)>", ""),
+    pure("str.trim", "(Str) -> Str", ""),
+    pure("str.trim_start", "(Str) -> Str", ""),
+    pure("str.trim_end", "(Str) -> Str", ""),
+    pure("str.strip_prefix", "(Str, Str) -> Option<Str>", ""),
+    pure("str.strip_suffix", "(Str, Str) -> Option<Str>", ""),
+    pure("str.upper", "(Str) -> Str", ""),
+    pure("str.lower", "(Str) -> Str", ""),
+    pure("str.contains", "(Str, Str) -> Bool", ""),
+    pure("str.starts_with", "(Str, Str) -> Bool", ""),
+    pure("str.ends_with", "(Str, Str) -> Bool", ""),
+    pure("str.find", "(Str, Str) -> Option<Int>", "position of the first one"),
+    pure("str.replace", "(Str, Str, Str) -> Str", "every one"),
+    pure("str.repeat", "(Str, Int) -> Str", ""),
+    pure("str.int", "(Str) -> Int", "error when it is not a whole number"),
+    pure("str.float", "(Str) -> Float", "error when it is not a number"),
+    pure("str.matches", "(Str, Str) -> Bool", "fits a regex somewhere"),
+    pure("str.captures", "(Str, Str) -> Option<[Str]>", "first fit of a regex: all of it, then its groups"),
+    pure("str.find_all", "(Str, Str) -> [Str]", "every fit of a regex"),
+    pure("str.replace_re", "(Str, Str, Str) -> Str", "regex, and $1 in the new text"),
+    pure("str.bytes", "(Str) -> Bytes", "as UTF-8"),
+    pure("bytes.len", "(Bytes) -> Int", ""),
+    pure("bytes.text", "(Bytes) -> Str", "error when it is not UTF-8"),
+    pure("bytes.sha256", "(Bytes) -> Str", "in hex"),
+    pure("bytes.base64", "(Bytes) -> Str", ""),
+    pure("str.sha256", "(Str) -> Str", "in hex"),
+    pure("str.base64", "(Str) -> Str", ""),
+    pure("str.unbase64", "(Str) -> Bytes", ""),
+    // Data. T is what was asked for: text.json::<[Row]>(). Without it, Json.
+    pure("str.json", "(Str) -> T", "reads JSON; a missing or extra kind of value is an error with its path"),
+    pure("str.jsonl", "(Str) -> [T]", "reads JSON, one value per line"),
+    pure("str.yaml", "(Str) -> T", "reads YAML"),
+    pure("str.toml", "(Str) -> T", "reads TOML"),
+    pure("str.csv", "(Str) -> [T]", "reads CSV with a header; without T every field is text"),
+    pure("to_json", "(T) -> Str", "compact JSON"),
+    pure("to_json_pretty", "(T) -> Str", "JSON with 2 spaces"),
+    pure("to_yaml", "(T) -> Str", ""),
+    pure("list.csv", "([T]) -> Str", "CSV with a header, from records or maps"),
+    pure("json.get", "(Json, Str) -> Option<Json>", "a field, if it is there and not null"),
+    pure("json.has", "(Json, Str) -> Bool", ""),
+    pure("json.keys", "(Json) -> [Str]", ""),
+    pure("json.list", "(Json) -> [Json]", "error when it is not a list"),
+    pure("json.str", "(Json) -> Str", "error when it is not text"),
+    pure("json.int", "(Json) -> Int", "error when it is not a whole number"),
+    pure("json.float", "(Json) -> Float", "error when it is not a number"),
+    pure("json.bool", "(Json) -> Bool", "error when it is not true or false"),
+    pure("json.is_null", "(Json) -> Bool", ""),
+    pure("json.to", "(Json) -> T", "as this type: j.to::<Row>()"),
+    pure("json.set", "(mut Json, Str, Json)", "adds or replaces a field"),
+    pure("json.remove", "(mut Json, Str) -> Bool", "says if it was there"),
+    // Lists
+    pure("list.len", "([T]) -> Int", ""),
+    pure("list.is_empty", "([T]) -> Bool", ""),
+    pure("list.first", "([T]) -> Option<T>", ""),
+    pure("list.last", "([T]) -> Option<T>", ""),
+    pure("list.get", "([T], Int) -> Option<T>", ""),
+    pure("list.contains", "([T], T) -> Bool", ""),
+    pure("list.index_of", "([T], T) -> Option<Int>", ""),
+    pure("list.take", "([T], Int) -> [T]", ""),
+    pure("list.skip", "([T], Int) -> [T]", ""),
+    pure("list.rev", "([T]) -> [T]", ""),
+    pure("list.sort", "([T]) -> [T]", "a sorted copy"),
+    pure("list.unique", "([T]) -> [T]", "keeps the first of each"),
+    pure("list.flatten", "([[T]]) -> [T]", ""),
+    pure("list.join", "([Str], Str) -> Str", ""),
+    pure("list.sum", "([T]) -> T", "of Int or Float"),
+    pure("list.min", "([T]) -> Option<T>", ""),
+    pure("list.max", "([T]) -> Option<T>", ""),
+    pure("list.zip", "([T], [U]) -> [(T, U)]", ""),
+    pure("list.enumerate", "([T]) -> [(Int, T)]", ""),
+    pure("list.chunks", "([T], Int) -> [[T]]", ""),
+    pure("list.to_map", "([(K, V)]) -> {K: V}", ""),
+    pure("list.push", "(mut [T], T)", ""),
+    pure("list.pop", "(mut [T]) -> Option<T>", ""),
+    pure("list.insert", "(mut [T], Int, T)", ""),
+    pure("list.remove", "(mut [T], Int) -> T", "at a position"),
+    pure("list.extend", "(mut [T], [T])", ""),
+    machine("list.map", "([T], fn(T) -> U) -> [U]", ""),
+    machine("list.par_map", "([T], fn(T) -> U) -> [U]", "map with several at once, in the same order"),
+    machine("list.filter", "([T], fn(T) -> Bool) -> [T]", ""),
+    machine("list.filter_map", "([T], fn(T) -> Option<U>) -> [U]", ""),
+    machine("list.flat_map", "([T], fn(T) -> [U]) -> [U]", ""),
+    machine("list.each", "([T], fn(T) -> U)", ""),
+    machine("list.fold", "([T], U, fn(U, T) -> U) -> U", ""),
+    machine("list.any", "([T], fn(T) -> Bool) -> Bool", ""),
+    machine("list.all", "([T], fn(T) -> Bool) -> Bool", ""),
+    machine("list.find", "([T], fn(T) -> Bool) -> Option<T>", ""),
+    machine("list.position", "([T], fn(T) -> Bool) -> Option<Int>", ""),
+    machine("list.count", "([T], fn(T) -> Bool) -> Int", ""),
+    machine("list.sort_by", "([T], fn(T) -> U) -> [T]", "sorted by a key; equal ones keep their order"),
+    machine("list.min_by", "([T], fn(T) -> U) -> Option<T>", ""),
+    machine("list.max_by", "([T], fn(T) -> U) -> Option<T>", ""),
+    machine("list.group_by", "([T], fn(T) -> K) -> {K: [T]}", ""),
+    machine("list.partition", "([T], fn(T) -> Bool) -> ([T], [T])", ""),
+    // Maps
+    pure("map.len", "({K: V}) -> Int", ""),
+    pure("map.is_empty", "({K: V}) -> Bool", ""),
+    pure("map.get", "({K: V}, K) -> Option<V>", ""),
+    pure("map.has", "({K: V}, K) -> Bool", ""),
+    pure("map.keys", "({K: V}) -> [K]", ""),
+    pure("map.values", "({K: V}) -> [V]", ""),
+    pure("map.pairs", "({K: V}) -> [(K, V)]", ""),
+    pure("map.insert", "(mut {K: V}, K, V)", ""),
+    pure("map.remove", "(mut {K: V}, K) -> Option<V>", ""),
+    // Option and Result
+    pure("option.is_some", "(Option<T>) -> Bool", ""),
+    pure("option.is_none", "(Option<T>) -> Bool", ""),
+    pure("option.or", "(Option<T>, T) -> T", "the value, or this one"),
+    pure("option.expect", "(Option<T>, Str) -> T", "stops with this message when it is empty"),
+    pure("option.ok_or", "(Option<T>, E) -> Result<T, E>", ""),
+    machine("option.map", "(Option<T>, fn(T) -> U) -> Option<U>", ""),
+    machine("option.and_then", "(Option<T>, fn(T) -> Option<U>) -> Option<U>", ""),
+    pure("result.is_ok", "(Result<T, E>) -> Bool", ""),
+    pure("result.is_err", "(Result<T, E>) -> Bool", ""),
+    pure("result.or", "(Result<T, E>, T) -> T", "the value, or this one"),
+    pure("result.ok", "(Result<T, E>) -> Option<T>", ""),
+    pure("result.err", "(Result<T, E>) -> Option<E>", ""),
+    machine("result.map", "(Result<T, E>, fn(T) -> U) -> Result<U, E>", ""),
+];
+
+/// Names that agents bring from Rust, Python and JavaScript, and what they mean here. The checker accepts them silently.
+pub const SAME: &[(&str, &str)] = &[
+    ("length", "len"),
+    ("size", "len"),
+    ("count", "len"),
+    ("to_uppercase", "upper"),
+    ("to_lowercase", "lower"),
+    ("toUpperCase", "upper"),
+    ("toLowerCase", "lower"),
+    ("startsWith", "starts_with"),
+    ("startswith", "starts_with"),
+    ("endsWith", "ends_with"),
+    ("endswith", "ends_with"),
+    ("strip", "trim"),
+    ("includes", "contains"),
+    ("contains_key", "has"),
+    ("unwrap_or", "or"),
+    ("reverse", "rev"),
+    ("reversed", "rev"),
+    ("sorted", "sort"),
+    ("dedup", "unique"),
+    ("forEach", "each"),
+    ("for_each", "each"),
+    ("reduce", "fold"),
+    ("flatMap", "flat_map"),
+    ("indexOf", "index_of"),
+    ("append", "push"),
+    ("entries", "pairs"),
+    ("items", "pairs"),
+    ("split_whitespace", "words"),
+    ("sort_by_key", "sort_by"),
+];
+
+/// Methods of Rust that do nothing here, because values are copied when needed: `xs.iter().map(f).collect()` is `xs.map(f)`.
+pub const NOTHING: &[&str] =
+    &["iter", "into_iter", "iter_mut", "collect", "clone", "cloned", "copied", "to_vec", "to_owned", "as_str", "to_string_lossy"];
+
+pub fn find(name: &str) -> Option<(u16, &'static Builtin)> {
+    ALL.iter().position(|b| b.name == name).map(|i| (i as u16, &ALL[i]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::signature;
+    use std::collections::HashSet;
+
+    #[test]
+    fn table_is_sound() {
+        let mut seen = HashSet::new();
+        for b in ALL {
+            assert!(seen.insert(b.name), "{} is there twice", b.name);
+            let s = signature(b.sig);
+            assert_eq!(b.run == Run::Host, b.effect != None, "{}", b.name);
+            let calls = s.params.iter().any(|p| matches!(p, crate::Type::Fn(..)));
+            assert!(!calls || b.run == Run::Machine, "{} calls a function", b.name);
+        }
+        for (_, name) in SAME {
+            assert!(ALL.iter().any(|b| b.name.rsplit('.').next() == Some(*name)), "{name}");
+        }
+    }
+}

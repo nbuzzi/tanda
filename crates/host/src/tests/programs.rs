@@ -1,0 +1,254 @@
+//! Starting programs, and files around them. The programs are those of a Unix system.
+#![cfg(unix)]
+use super::*;
+
+fn sh(p: &Project, script: &str) -> Result<Value, Error> {
+    p.run("exec", "sh", &["-c", script])
+}
+
+fn out(value: &Value) -> (i64, String, String) {
+    let Value::Int(code) = field(value, "code") else { panic!() };
+    (*code, string(field(value, "out")), string(field(value, "err")))
+}
+
+#[test]
+fn output_code_and_input() {
+    let p = Project::new(&[]);
+    assert_eq!(out(&sh(&p, "echo hi; echo no >&2").unwrap()), (0, "hi\n".into(), "no\n".into()));
+    assert_eq!(out(&sh(&p, "pwd").unwrap()).1.trim(), p.root.to_str().unwrap());
+    let e = sh(&p, "echo a; echo broken >&2; exit 3").unwrap_err();
+    assert_eq!((e.code, &*e.msg), ("R012", "sh exited with 3: broken"));
+    assert_eq!(out(&p.run("try_exec", "sh", &["-c", "exit 3"]).unwrap()).0, 3);
+    assert_eq!(out(&p.run("try_exec", "sh", &["-c", "kill -9 $$"]).unwrap()).0, 137);
+    let input = "ñ".repeat(300_000);
+    let copied = p.host.call("exec_in", &[Value::str("cat"), Value::list(vec![]), Value::str(&input)], &[]).unwrap();
+    assert_eq!(out(&copied).1, input);
+    p.host.call("exec_in", &[Value::str("true"), Value::list(vec![]), Value::str(&input)], &[]).unwrap();
+    assert_eq!(out(&p.run("exec", "cat", &[]).unwrap()).1, "", "without input it is closed");
+    assert_eq!(out(&sh(&p, "printf 'a\\377b'").unwrap()).1, "a\u{fffd}b");
+    assert_eq!(out(&p.run("exec", "echo", &["$HOME; `x`", "*", "a b"]).unwrap()).1, "$HOME; `x` * a b\n", "there is no shell");
+    let both = sh(&p, "head -c 3000000 /dev/zero | tr '\\0' e >&2; head -c 3000000 /dev/zero | tr '\\0' o").unwrap();
+    assert_eq!((out(&both).1.len(), out(&both).2.len()), (3_000_000, 3_000_000));
+    assert_eq!(p.host.started().len(), 11);
+}
+
+#[test]
+fn nobody_is_asked_on_the_terminal() {
+    let p = Project::new(&[]);
+    assert!(sh(&p, "read x < /dev/tty").is_err());
+}
+
+#[test]
+fn which_programs() {
+    let p = Project::with(&[("tool.sh", "#!/bin/sh\necho tool\n"), ("plain", "x")], |o| {
+        o.exec = Allow::These(vec!["sh".into(), "./tool.sh".into(), "gti".into(), "./plain".into()])
+    });
+    fs::set_permissions(p.root.join("tool.sh"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    assert_eq!(out(&p.run("exec", "./tool.sh", &[]).unwrap()).1, "tool\n");
+    for name in ["tool.sh", "/bin/sh", "bin/../tool.sh", "ls", "SH", ""] {
+        assert_eq!(p.run("exec", name, &[]).unwrap_err().code, "R011", "{name}");
+    }
+    assert!(p.run("exec", "gti", &[]).unwrap_err().msg.contains("no program \"gti\""));
+    assert!(p.run("exec", "./plain", &[]).unwrap_err().msg.contains("not a program"));
+    // PATH does not lead into the project by accident.
+    let found = exec::locate(&p.root, "tool.sh", Some(std::ffi::OsStr::new(".::bin")));
+    assert_eq!(found.unwrap_err().code, "R012");
+    assert!(exec::locate(&p.root, "tool.sh", Some(p.root.as_os_str())).is_ok());
+}
+
+fn alive(pid: &str) -> bool {
+    // A process that nobody has waited for yet is dead as well.
+    let state = std::process::Command::new("ps").args(["-o", "stat=", "-p", pid]).output().unwrap().stdout;
+    !state.is_empty() && !state.starts_with(b"Z")
+}
+
+#[test]
+fn time_is_over_for_the_whole_family() {
+    let p = Project::with(&[], |o| o.seconds = 1);
+    let start = Instant::now();
+    let e = sh(&p, "echo started; sh -c 'sleep 50 & echo $! > pid; wait' & wait").unwrap_err();
+    assert!(e.code == "R009" && e.msg.contains("stopped after 1 s") && e.msg.contains("started"), "{e}");
+    assert!(start.elapsed() < Duration::from_secs(3));
+    let pid = p.disk("pid");
+    for _ in 0..50 {
+        if !alive(pid.trim()) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!alive(pid.trim()));
+    assert_eq!(sh(&p, "true").unwrap_err().code, "R009", "the time is for the whole run");
+}
+
+#[test]
+fn what_stays_in_the_background_is_not_waited_for() {
+    let p = Project::new(&[]);
+    let start = Instant::now();
+    let done = sh(&p, "sleep 20 & echo $! ").unwrap();
+    assert!(start.elapsed() < Duration::from_secs(5));
+    let pid = out(&done).1;
+    assert!(alive(pid.trim()));
+    std::process::Command::new("kill").arg(pid.trim()).status().unwrap();
+}
+
+#[test]
+fn programs_see_pending_changes_and_a_failed_run_takes_them_back() {
+    let p = Project::new(&[("a", "0\n"), ("d/x", "x\n"), ("gone", "g\n")]);
+    let first = p.tree();
+    p.ok("write", &["a", "1\n"]);
+    p.ok("write", &["n/new", "n\n"]);
+    p.ok("remove", &["gone"]);
+    p.ok("rename", &["d", "e"]);
+    assert_eq!(out(&sh(&p, "cat a n/new e/x; ls").unwrap()).1, "1\nn\nx\na\ne\nn\n");
+    p.ok("write", &["a", "2\n"]);
+    sh(&p, "cat a > side").unwrap();
+    p.ok("append", &["a", "3\n"]);
+    p.host.rollback(0).unwrap();
+    assert_eq!(p.disk("side"), "2\n", "what the program did stays");
+    fs::remove_file(p.root.join("side")).unwrap();
+    assert_eq!(p.tree(), first);
+    assert!(undo(&p.root).is_err());
+}
+
+#[test]
+fn rollback_around_programs() {
+    let p = Project::new(&[("a", "0")]);
+    p.ok("write", &["a", "1"]);
+    let one = p.host.savepoint();
+    p.ok("write", &["a", "2"]);
+    p.ok("write", &["b", "2"]);
+    sh(&p, "test $(cat a) = 2").unwrap();
+    let two = p.host.savepoint();
+    p.ok("write", &["a", "3"]);
+    sh(&p, "test $(cat a) = 3").unwrap();
+    p.ok("write", &["a", "4"]);
+    p.host.rollback(two).unwrap();
+    assert_eq!((p.disk("a"), p.text("a")), ("2".into(), "2".into()));
+    p.host.rollback(one).unwrap();
+    assert_eq!((p.disk("a"), p.text("a"), p.there("b")), ("0".into(), "1".into(), false));
+    sh(&p, "test $(cat a) = 1").unwrap();
+    p.ok("append", &["a", "!"]);
+    assert_eq!(p.commit(), ["edit a +1 -1"]);
+    assert_eq!(p.disk("a"), "1!");
+    p.undo();
+    assert_eq!(p.disk("a"), "0");
+}
+
+#[test]
+fn what_a_program_changed_after_us() {
+    // After an error our change stays where the program changed it as well, and the message says so.
+    let p = Project::new(&[("a", "0"), ("b", "0")]);
+    p.ok("write", &["a", "1"]);
+    p.ok("write", &["b", "1"]);
+    sh(&p, "echo formatted > a").unwrap();
+    let e = p.host.rollback(0).unwrap_err();
+    assert!(e.code == "R010" && e.msg.contains("not taken back: a (changed since)"), "{e}");
+    assert_eq!((p.disk("a"), p.disk("b")), ("formatted\n".into(), "0".into()));
+
+    // After a good run it belongs to the run, for undo too.
+    let p = Project::new(&[("a", "0"), ("c", "c")]);
+    p.ok("read", &["c"]);
+    p.ok("write", &["a", "1"]);
+    sh(&p, "echo formatted > a; echo d > c").unwrap();
+    assert_eq!(p.text("a"), "formatted\n");
+    p.ok("write", &["c", "after the program"]);
+    p.commit();
+    p.undo();
+    assert_eq!((p.disk("a"), p.disk("c")), ("0".into(), "d\n".into()));
+
+    // The same when the run writes the file once more.
+    let p = Project::new(&[("a", "0")]);
+    p.ok("write", &["a", "1"]);
+    sh(&p, "echo formatted > a").unwrap();
+    p.ok("append", &["a", "2"]);
+    assert_eq!(p.commit(), ["edit a +2 -1"]);
+    p.undo();
+    assert_eq!(p.disk("a"), "0");
+}
+
+#[test]
+fn in_place_changes_do_not_reach_the_copies() {
+    let p = Project::new(&[("a", "0"), ("m", "m"), ("k", "k")]);
+    p.ok("write", &["a", "1"]);
+    p.ok("rename", &["m", "m2"]);
+    p.ok("copy", &["k", "k2"]);
+    sh(&p, "for f in a m2 k2; do echo more >> $f; done").unwrap();
+    let e = p.host.rollback(0).unwrap_err();
+    assert!(["a ", "m2 ", "k2 "].iter().all(|f| e.msg.contains(f)), "{e}");
+    assert_eq!(p.disk("m"), "m", "the moved file comes back as it was");
+    assert_eq!(p.disk("k"), "k");
+}
+
+#[test]
+fn a_host_that_is_dropped_takes_back_what_it_wrote() {
+    let mut p = Project::new(&[("a", "0")]);
+    p.ok("write", &["a", "1"]);
+    sh(&p, "true").unwrap();
+    assert_eq!(p.disk("a"), "1");
+    assert!(undo(&p.root).unwrap_err().msg.contains("still running"));
+    p.again(|_| {});
+    assert_eq!(p.disk("a"), "0");
+}
+
+#[test]
+fn a_program_is_not_started_when_the_files_cannot_be_written() {
+    let p = Project::new(&[("a", "0")]);
+    p.ok("write", &["a", "1"]);
+    put(&p.root.join("a"), b"theirs");
+    assert_eq!(sh(&p, "echo x > ran").unwrap_err().code, "R010");
+    assert!(!p.there("ran"));
+}
+
+#[test]
+fn a_plan_starts_nothing() {
+    let p = Project::with(&[("a", "0\n")], |o| o.plan = true);
+    p.ok("write", &["a", "1\n"]);
+    let e = sh(&p, "echo x > ran").unwrap_err();
+    assert!(e.code == "R011" && e.msg.contains("only a plan"), "{e}");
+    let changes = p.host.commit().unwrap();
+    assert_eq!(show(&changes), ["edit a +1 -1"]);
+    assert_eq!(changes[0].diff, "--- a/a\n+++ b/a\n@@ -1 +1 @@\n-0\n+1\n");
+    assert_eq!((p.disk("a"), p.there("ran"), p.there(".tanda")), ("0\n".into(), false, false));
+}
+
+#[test]
+fn several_at_once() {
+    let p = Project::new(&[]);
+    let start = Instant::now();
+    std::thread::scope(|s| {
+        for i in 0..8 {
+            let p = &p;
+            s.spawn(move || {
+                p.ok("write", &[&format!("f{i}"), "x"]);
+                sh(p, &format!("test -f f{i} && sleep 1")).unwrap();
+            });
+        }
+    });
+    assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+    assert_eq!(p.commit().len(), 8);
+}
+
+/// Prints how long things take: cargo test --release -p tanda-host speed -- --ignored --nocapture
+#[test]
+#[ignore]
+fn speed() {
+    let line = "let value = compute(index, 42); // some words to look through\n".repeat(100);
+    let names: Vec<String> = (0..20_000).map(|i| format!("m{}/s{}/f{i}.rs", i % 20, i % 200)).collect();
+    let p = Project::new(&names.iter().map(|n| (&**n, &*line)).collect::<Vec<_>>());
+    put(&p.root.join("m1/one.rs"), b"the needle\n");
+    let time = |what: &str, times: u32, f: &mut dyn FnMut()| {
+        let start = Instant::now();
+        (0..times).for_each(|_| f());
+        println!("{what}: {:?}", start.elapsed() / times);
+    };
+    time("files of 20000", 5, &mut || assert_eq!(p.paths("**/*.rs").len(), 20_001));
+    time("search in 20000 files, 120 MB", 5, &mut || assert!(matches!(p.ok("search", &[".", "ne+dle"]), Value::List(h) if h.len() == 1)));
+    time("read", 2000, &mut || drop(p.ok("read", &["m3/s3/f3.rs"])));
+    time("exec true", 100, &mut || drop(p.run("exec", "true", &[]).unwrap()));
+    let mut names = names.iter();
+    time("edit", 2000, &mut || drop(p.ok("append", &[names.next().unwrap(), "x"])));
+    time("commit of 2000 files", 1, &mut || assert_eq!(p.commit().len(), 2000));
+    time("undo of 2000 files", 1, &mut || assert_eq!(p.undo().len(), 2000));
+    p.ok("rename", &["m2", "z"]);
+    time("commit of a folder of 1000 files", 1, &mut || assert_eq!(p.commit().len(), 1000));
+}

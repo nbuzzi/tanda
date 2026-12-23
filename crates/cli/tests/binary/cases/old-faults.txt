@@ -1,0 +1,83 @@
+=== a mistyped field of typed data is an error before it runs
+struct Row { name: Str, size: Int }
+read("sizes.csv").csv::<Row>().filter(|r| r.sise > 100)
+--- 2
+C020 2:45 Row has no field "sise", did you mean "size"? fix: size
+read("sizes.csv").csv::<Row>().filter(|r| r.sise > 100)
+
+=== a mistyped field of Json is an error, not an empty value
+let rows = read("servers.json").json();
+rows.list().filter(|r| r.prot == 80)
+--- 1
+R003 2:24 no field "prot" in {host, port}
+rows.list().filter(|r| r.prot == 80)
+
+=== a field that only some have is an error too
+let rows = read("servers.json").json();
+rows.list().filter(|r| r.extra == 1)
+--- 1
+R003 2:24 no field "extra" in {host, port}
+rows.list().filter(|r| r.extra == 1)
+
+=== a number is not its text
+let n = 1;
+let s = "1";
+n == s
+--- 2
+C023 3:1 == does not work on Int and Str: write .int() after the text, or str(...) around the number
+n == s
+
+=== in Json neither
+let j = '{"n": 1, "s": "1"}'.json();
+(j.n == j.s, j.n == "1", j.s == 1, j.n == 1, j.s == "1")
+--- 0
+[false,false,false,true,true]
+
+=== null is not the text null
+let j = '{"a": null, "b": "null"}'.json();
+(j.a == j.b, j.a == "null", j.b == "null", j.a.is_null(), j.b.is_null(), j.get("a"), j.get("b"))
+--- 0
+[false,false,true,true,false,null,"null"]
+
+=== big numbers stay exact
+let j = '{"id": 9007199254740993, "n": -9223372036854775808}'.json();
+let typed = '{"id": 9007199254740993}'.json::<{id: Int}>();
+let yaml = "id: 9007199254740993".yaml();
+print(j);
+print(j.to_json_pretty());
+(j.id.int() + 0, typed.id, typed.to_json(), j.id == 9007199254740992, yaml.id, "id\n9007199254740993\n".csv::<{id: Int}>()[0].id)
+--- 0
+{"id":9007199254740993,"n":-9223372036854775808}
+{
+  "id": 9007199254740993,
+  "n": -9223372036854775808
+}
+[9007199254740993,9007199254740993,"{\"id\":9007199254740993}",false,9007199254740993,9007199254740993]
+
+=== zeros in front stay
+let plain = "zip\n00123\n".csv();
+let typed = "zip\n00123\n".csv::<{zip: Str}>();
+(plain[0]["zip"], typed[0].zip, plain.map(|r| r.to_json()), typed.csv())
+--- 0
+["00123","00123",["{\"zip\":\"00123\"}"],"zip\n00123\n"]
+
+=== one row is still a list
+let one = "a,b\n1,2\n".csv();
+print(one.len());
+print(one.to_json());
+one
+--- 0
+1
+[{"a":"1","b":"2"}]
+[{"a":"1","b":"2"}]
+
+=== an empty list counts 0
+struct Row { a: Int }
+("a\n".csv::<Row>().len(), "".csv::<Row>().len(), "[]".json().list().len(), [1].filter(|x| x > 1).len(), "".lines().len(), "[]".json::<[Row]>().map(|r| r.a).sum())
+--- 0
+[0,0,0,0,0,0]
+
+=== an empty text split at a comma has one part, and no words
+("".split(",").len(), "".words().len())
+--- 0
+[1,0]

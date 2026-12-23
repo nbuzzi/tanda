@@ -1,0 +1,294 @@
+//! Every code of the checker, with its message and its fix.
+mod common;
+use common::{error, errors, fixed};
+
+/// One message, with all of these parts in it.
+#[track_caller]
+fn has(source: &str, parts: &[&str]) {
+    let e = error(source);
+    for part in parts {
+        assert!(e.contains(part), "{e:?} lacks {part:?}\n{source}");
+    }
+}
+
+#[test]
+fn unknown_names() {
+    has("let size = 1; sise + 1", &["C010", "no name \"sise\"", "did you mean \"size\"?", "fix: size"]);
+    has("raed(\"a\")", &["C010", "\"read\"", "fix: read"]);
+    has("fn big(x: Int) -> Int { x }\nbgi(1)", &["C010", "fix: big"]);
+    has("let x: Strr = \"a\"; x", &["C010", "no type \"Strr\"", "fix: Str"]);
+    has("struct Row { a: Int }\nlet r = Rwo { a: 1 }; r", &["C010", "fix: Row"]);
+    has("enum Shape { Circle, Box }\nShape::Circel", &["C010", "fix: Circle"]);
+    has("enum Shape { Circle, Box }\nCircle", &["C010", "Shape::Circle", "fix: Shape::Circle"]);
+    has("needs wirte(\"a\")\n1", &["C010", "fix: write"]);
+    has("let xs = [1, 2]; len(xs)", &["C010", "is a method", "fix: xs.len()"]);
+    has("let x = null; x", &["C010", "None"]);
+    has("let total = 1;\nfn f() -> Int { total }\nf()", &["C010", "functions do not see"]);
+    // One unknown name is one message, however often it is there.
+    has("nme + nme.len() + nme", &["C010"]);
+    // Only the name is replaced.
+    assert_eq!(fixed("let size = 1; sise + 1"), "let size = 1; size + 1");
+    assert_eq!(fixed("let xs = [1, 2]; len(xs)"), "let xs = [1, 2]; xs.len()");
+}
+
+#[test]
+fn defined_twice() {
+    has("fn f() -> Int { 1 }\nfn f() -> Int { 2 }\nf()", &["C011", "f is defined twice", "line 1"]);
+    has("const A = 1\nstruct A { x: Int }\n1", &["C011"]);
+    has("struct A { x: Int, x: Str }\n1", &["C011"]);
+    has("enum A { X, X }\n1", &["C011"]);
+    has("fn f(a: Int, a: Int) -> Int { a }\nf(1, 2)", &["C011"]);
+    has("let (a, a) = (1, 2); 1", &["C011"]);
+    has("let r = {a: 1, a: 2}; 1", &["C011"]);
+    has("struct Json { x: Str }\n1", &["C011"]);
+}
+
+#[test]
+fn unknown_fields() {
+    has("struct Row { name: Str, size: Int }\nfn f(r: Row) -> Int { r.sise }", &["C020", "Row has no field \"sise\"", "fix: size"]);
+    has("let r = {name: 1, size: 2}; r.owner", &["C020", "it has name, size"]);
+    has("struct Row { name: Str }\nRow { nmae: \"a\" }", &["C020", "fix: name"]);
+    has("(1, 2).2", &["C020", ".2"]);
+    has("let m = {\"a\": 1}; m.a", &["C020", "[\"a\"]"]);
+    assert_eq!(fixed("let m = {\"a\": 1}; m.a"), "let m = {\"a\": 1}; m[\"a\"]");
+    has("let xs = [{a: 1}]; xs.a", &["C020", ".map(|x| x.a)"]);
+    has("let xs = [{a: 1}]; xs.first().a", &["C020", "?"]);
+    has("[1].len", &["C020", "fix: len()"]);
+    has("let mut r = {a: 1}; r.b = 2;", &["C020"]);
+    has("let r = {a: 1}; match r { {b} => b }", &["C020"]);
+}
+
+#[test]
+fn unknown_methods() {
+    has("[1].fliter(|x| x > 0)", &["C021", "[Int] has no method \"fliter\"", "fix: filter"]);
+    has("let j = \"{}\".json(); j.items.map(|x| x.a)", &["C021", ".list()", "fix: .list()"]);
+    assert_eq!(fixed("let j = \"{}\".json(); j.items.map(|x| x.a)"), "let j = \"{}\".json(); j.items.list().map(|x| x.a)");
+    assert_eq!(fixed("let j = \"{}\".json(); j.name.upper()"), "let j = \"{}\".json(); j.name.str().upper()");
+    assert_eq!(fixed("let m = {\"a\": 1}; m.map(|(k, v)| v)"), "let m = {\"a\": 1}; m.pairs().map(|(k, v)| v)");
+    assert_eq!(fixed("[\"a\"].first().upper()"), "[\"a\"].first()?.upper()");
+    has("let j = \"{}\".json(); j.a.is_object()", &["C021", "try { j.keys() }"]);
+    has("read(\"a\").unwrap_or(\"\")", &["C021", "try"]);
+    has("let r = {size: 1}; r.size()", &["C021", "is a field", "fix: size"]);
+    has("let r = {f: |x: Int| x}; r.f(1)", &["C021", "(x.f)(...)"]);
+    has("struct R { a: Int }\nfn show(r: R) -> Str { \"\" }\nR { a: 1 }.shwo()", &["C021", "fix: show"]);
+}
+
+#[test]
+fn numbers_of_arguments() {
+    has("fn f(a: Int, b: Str) -> Int { a }\nf(1)", &["C022", "f takes 2 arguments (a: Int, b: Str), found 1"]);
+    has("read()", &["C022", "read takes 1 argument (Str), found 0"]);
+    has("[1].take()", &["C022", ".take takes 1 argument (Int), found 0"]);
+    has("[1].map(|a, b| a)", &["C022"]);
+    has("[(1, 2)].map(|a, b| a)", &["C022", "|(a, b)|"]);
+    has("[1].sort_by(|a, b| a)", &["C022", ".sort_by(|r| -r.size)"]);
+    has("let f = |x: Int| x; f(1, 2)", &["C022"]);
+    has("enum E { A(Int) }\nE::A()", &["C022"]);
+    has("let x: Option = None; x", &["C022"]);
+    has("fn main(x: Int) { }", &["C022"]);
+    has("print(1, 2)", &["C022"]);
+    // One mistake, one message
+    assert_eq!(errors("let x = if true { 1 }; x + 1").len(), 1);
+    has("[1, 2].reduce(|a, b| a + b)", &["C022", ".fold(0, |sum, x| sum + x)"]);
+}
+
+#[test]
+fn types_that_do_not_fit() {
+    has("let s = \"a\"; let x: Int = s; x", &["C023 expected Int, found Str", "fix: .int()"]);
+    // A literal is written in another way.
+    has("let x: Int = \"5\"; x", &["C023 expected Int, found Str", "fix: 5"]);
+    has("let x: Int = \"a\"; x", &["C023 expected Int, found Str"]);
+    has("let r: Result<Int, Str> = \"5\".int(); r", &["C023", "fix: try { \"5\".int() }"]);
+    has("let m = {\"a\": \"x\", \"b\": 1}; m", &["C023", "the values of a map have one type", "Json"]);
+    has("for f in files(\"*\") { print(read(f)); }", &["C023", "found File", "fix: .path"]);
+    has("let mut n = \"a\"; n -= 1; n", &["C023", "- does not work on Str"]);
+    has("let mut m = {:}; m[\"a\"] += true; m", &["C023", "+= does not work on Bool"]);
+    has("1 == \"1\"", &["C023", "Int and Str"]);
+    has("\"a\" + 1", &["C023", "Str and Int", "f\""]);
+    has("fn f(x: Str) -> Str { x }\nf(1)", &["expected Str, found Int", "fix: \"1\""]);
+    has("if 1 { 2 } else { 3 }", &["C023"]);
+    has("let xs = [1, \"a\"]; 1", &["C023 expected Int, found Str"]);
+    has("let x = if true { 1 } else { \"a\" }; x", &["C023"]);
+    has("fn f() -> Int { \"a\" }\nf()", &["C023 expected Int, found Str"]);
+    has("fn f() -> Int { 5; }\nf()", &["C023", "leave out the last ;"]);
+    has("fn f() { 5 }\nf()", &["C023", "-> Int"]);
+    has("fn f(x: Int) -> Int { if x > 0 { return \"a\"; } 1 }\nf(1)", &["C023 expected Int, found Str"]);
+    has("let x: Option<Int> = 1; x", &["Some(...)", "fix: Some(1)"]);
+    has("let x: Int = [1].first(); x", &["Option<Int>", "?"]);
+    has("let j = \"{}\".json(); let x: Int = j.a; x", &["found Json", ".int()", "fix: .int()"]);
+    has("let j = \"{}\".json(); j.a + 1", &["C023", "Json and Int", ".int()"]);
+    has("let j = \"{}\".json(); j.a < 1", &["C023", "Json and Int"]);
+    has("let j = \"{}\".json(); j.a == None", &["C023", ".is_null()"]);
+    has("struct A { x: Int }\nstruct B { x: Int }\nlet a: A = B { x: 1 }; a", &["expected A, found B", "different names"]);
+    has("struct A { x: Int }\nstruct B { x: Int }\nlet a = A { x: 1 }; let b = B { x: 1 }; a == b", &["C023", "A and B"]);
+    has("struct A { x: Int, y: Int }\nfn f(a: A) -> Int { a.x }\nf({x: 1})", &["C023", "y is missing"]);
+    has("struct A { x: Int, y: Int }\nA { x: 1 }", &["C023", "A needs y: Int"]);
+    has("struct A { x: Int, y: Int }\nlet xs = [1].map(|x| {y: x, x: x}); let a: [A] = xs; a", &["C023", "another order"]);
+    has("let mut n = 0; n += 1.5; n", &["expected Int, found Float", "0.0"]);
+    has("let mut xs = [1]; xs += 2; xs", &["C023", ".push(...)"]);
+    has("let mut xs = [1]; xs.push(\"a\"); xs", &["expected Int, found Str"]);
+    has("for x in 5 { }", &["C023", "0..n"]);
+    has("\"abc\"[0]", &["C023", "Str has no index"]);
+    has("let s = \"a\"; s(1)", &["C023", "not a function"]);
+    has("let x = if 1 > 0 { 5 }; x", &["C023", "else"]);
+    has("needs exec\nexec(\"git\", \"status\")", &["expected [Str], found Str", "fix: [\"status\"]"]);
+    has("struct R { r: R }\n1", &["C023", "contains itself"]);
+    has("struct A { b: B }\nstruct B { a: Option<A> }\n1", &["C023", "contains itself"]);
+    has("-\"a\"", &["C023"]);
+    has("let f = |x| x(x); 1", &["C023"]);
+    has("const A = 9223372036854775807 + 1\nA", &["C023", "does not fit in Int"]);
+    has("const A = 1 / 0\nA", &["C023", "division by zero"]);
+    has("const A = read(\"a\")\nA", &["C023", "a const is a literal"]);
+    has("const A = B\nconst B = A\nB", &["C010", "needs its own value"]);
+}
+
+#[test]
+fn what_signatures_cannot_say() {
+    has("[\"a\"].sum()", &["C023", "Str cannot be added up"]);
+    has("[{a: 1}].sort()", &["C023", "has no order", ".sort_by"]);
+    has("let a = {a: 1}; a < {a: 2}", &["C023", "has no order"]);
+    has("[Some(1)].max()", &["C023", "has no order"]);
+    has("[{a: [1.5]}].group_by(|r| r.a)", &["C023", "cannot be a key"]);
+    has("{1.5: 1}", &["C023", "Float cannot be a key"]);
+    has("let m: {Float: Int} = {:}; m", &["C023", "Float cannot be a key"]);
+    has("fn f(m: {[Int]: Int}) { }", &["C023", "cannot be a key"]);
+    has("[1].csv()", &["C023", "a row of CSV"]);
+    has("[{\"a\": [1]}].csv()", &["C023", "a row of CSV"]);
+    has("\"a\".csv::<Int>()", &["C023", "a row of CSV"]);
+    has("({f: |x: Int| x}).to_json()", &["C023", "does not fit in JSON"]);
+    has("read_bytes(\"a\").to_json()", &["C023", "Bytes", ".base64()"]);
+    has("\"a\".json::<Bytes>()", &["C023"]);
+    has("let f = |x: Int| x; f == f", &["C023", "never equal"]);
+    has("let f = |x: Int| x; print(f)", &["C023", "cannot be shown"]);
+}
+
+#[test]
+fn formats() {
+    has("let n = 5; f\"{n:>5q}\"", &["C023 unknown format \">5q\""]);
+    has("let s = \"a\"; f\"{s:05}\"", &["C023 format \"05\" is for numbers, this is Str"]);
+    has("let f = |x| f\"{x:,}\"; f([1])", &["C023", "for numbers, this is a list"]);
+    has("let o = Some(\"a\"); f\"{o:+}\"", &["C023", "for numbers"]);
+    has("let j = \"1\".json(); f\"{j:%}\"", &["C023 unknown format"]);
+    for good in ["let j = \"1\".json(); f\"{j:.2} {j:>8} {j:x}\"", "f\"{Some(1.5):.2} {[1]:?} {true:>6} {5:.2} {5:,}\""] {
+        common::ok(good);
+    }
+}
+
+#[test]
+fn a_value_that_is_not_used() {
+    has("let mut xs = [2, 1]; xs.sort(); xs", &["C023", "xs = xs.sort()"]);
+    assert_eq!(fixed("let mut xs = [2, 1]; xs.sort(); xs"), "let mut xs = [2, 1]; xs = xs.sort(); xs");
+    has("let mut s = \"a\"; s.trim(); s", &["C023", "changes nothing"]);
+}
+
+#[test]
+fn types_that_cannot_be_found() {
+    has("let f = |x| x; 1", &["C024", "|x: Int|"]);
+    has("let f = |x| x.len(); 1", &["C024", ".len()"]);
+    has("let f = |x| x.name; 1", &["C024", "name"]);
+    has("fn f(x: _) -> Int { 1 }", &["C024"]);
+    has("let f = |{name}| name; 1", &["C024"]);
+}
+
+#[test]
+fn what_cannot_change() {
+    has("let x = 1; x = 2; x", &["C030", "x cannot change", "fix: mut "]);
+    assert_eq!(fixed("let xs = [1]; xs.push(2); xs"), "let mut xs = [1]; xs.push(2); xs");
+    assert_eq!(fixed("fn f(n: Int) -> Int { n += 1; n }\nf(1)"), "fn f(n: Int) -> Int { let mut n = n; n += 1; n }\nf(1)");
+    // Changing a copy that nobody gets back is not a repair.
+    assert!(!error("fn f(xs: &mut [Int]) { xs.push(1); }").contains("fix"));
+    has("let x = 1; x += 1; x += 2; x", &["C030"]);
+    has("const A = 1\nA = 2;", &["C030", "constant"]);
+    has("[1].push(2)", &["C030", "let mut"]);
+    has("for x in [1] { x += 1; }", &["C030", "copy of the item", "xs[i]"]);
+    has("let mut n = 0; [1].each(|x| { n += x; }); n", &["C031", "fold"]);
+    has("let mut xs = []; [1].each(|x| xs.push(x)); xs", &["C031", "for"]);
+}
+
+#[test]
+fn patterns() {
+    let shape = "enum Shape { Circle(Float), Box(Float, Float), Empty }\nlet s = Shape::Empty;\n";
+    has(&format!("{shape}match s {{ Shape::Circle(_) => 1 }}"), &["C040", "Shape::Box(_, _), Shape::Empty"]);
+    has(
+        &format!("{shape}match Some(s) {{ Some(Shape::Empty) => 1, None => 2, Some(Shape::Box(_, _)) => 3 }}"),
+        &["C040", "Some(Shape::Circle(_))"],
+    );
+    has("match true { true => 1 }", &["C040", "false"]);
+    has("match 5 { 1 => 1 }", &["C040", "every value"]);
+    has("match 5 { ..0 => 1, 1.. => 2 }", &["C040", " 0:"]);
+    has("match (true, Some(1)) { (true, _) => 1, (_, None) => 2 }", &["C040", "(false, Some(_))"]);
+    has("match (1, true) { (1, _) => 1, (_, true) => 2 }", &["C040", "(_, false)"]);
+    has("match [1].first() { Some(x) if x > 0 => x, None => 0 }", &["C040", "Some(_)"]);
+    has("struct R { a: Bool, b: Int }\nmatch (R { a: true, b: 1 }) { R { a: true, .. } => 1 }", &["C040", "R {a: false, ..}"]);
+    has("let Some(x) = [1].first(); x", &["C040", "None", "if let"]);
+    has("for Some(x) in [None, Some(1)] { print(x); }", &["C040"]);
+    has("match 1 { \"a\" => 1, _ => 2 }", &["C041", "Str", "Int"]);
+    has("match 1 { Some(x) => x, _ => 2 }", &["C041", "Option"]);
+    has("match (1, 2) { (a, b, c) => a }", &["C041"]);
+    has(&format!("{shape}match s {{ Shape::Circle => 1, _ => 2 }}"), &["C041", "Circle(_)"]);
+    has(&format!("{shape}match s {{ Shape::Circle(1) | Shape::Box(x, _) => 1, _ => 2 }}"), &["C041", "|"]);
+    has("struct R { a: Int, b: Int }\nmatch (R { a: 1, b: 1 }) { R { a } => a }", &["C041", "b", ".."]);
+    has("match 5 { 9..=1 => 1, _ => 2 }", &["C041", "no numbers"]);
+    has(&format!("{shape}match s {{ Shape::Sqare => 1, _ => 2 }}"), &["C010"]);
+}
+
+#[test]
+fn out_of_place() {
+    has("break;", &["C050", "break"]);
+    has("fn f() { continue; }", &["C050", "continue"]);
+    has("for x in [1] { [2].each(|y| { break; }); }", &["C050"]);
+    has("fn f(x: Int) -> Int requires ({ return true }) { x }", &["C050"]);
+}
+
+#[test]
+fn effects() {
+    has("write(\"a.txt\", \"x\")", &["C060", "needs write(\"a.txt\")", "fix: needs write(\"a.txt\")\n"]);
+    assert_eq!(fixed("write(\"a.txt\", \"x\")"), "needs write(\"a.txt\")\nwrite(\"a.txt\", \"x\")");
+    // Two files of one folder are the folder, and what is not a literal is everything.
+    has("write(\"out/a\", \"x\"); write(\"out/b\", \"x\")", &["fix: needs write(\"out\")\n"]);
+    has("let p = \"x\" + \"y\"; write(p, \"x\"); write(\"a\", \"\")", &["fix: needs write\n"]);
+    has("let n = 1; write(f\"out/{n}.txt\", \"x\")", &["fix: needs write(\"out\")\n"]);
+    has(
+        "exec(\"git\", []); get(\"https://api.github.com/x\"); env(\"HOME\")",
+        &["fix: needs exec(\"git\"), net(\"api.github.com\"), env(\"HOME\")\n"],
+    );
+    has("get(\"http://localhost:8080/x\")", &["net(\"localhost\")"]);
+    has("rename(\"a/x\", \"b/y\")", &["write(\"a/x\", \"b/y\")"]);
+    has("read(\"../other/a\")", &["C060", "read(\"../other/a\")"]);
+    has("test \"t\" { write(\"a\", \"\") }", &["C060"]);
+    has("[\"a\"].map(|p| remove(p))", &["fix: needs write\n"]);
+    // What is there is completed.
+    assert_eq!(fixed("needs write(\"a\")\nwrite(\"b/c\", \"\")"), "needs write(\"a\", \"b/c\")\nwrite(\"b/c\", \"\")");
+    assert_eq!(
+        fixed("needs exec(\"git\")\nwrite(\"a\", \"\"); exec(\"git\", [])"),
+        "needs exec(\"git\"), write(\"a\")\nwrite(\"a\", \"\"); exec(\"git\", [])"
+    );
+    assert_eq!(fixed("needs exec(\"git\"), net\nneeds env\nwrite(\"a\", \"\")").matches("needs").count(), 3);
+    assert_eq!(
+        fixed("needs exec(\"git\"), write(\"x\")\nwrite(\"a\", \"\")"),
+        "needs exec(\"git\"), write(\"x\", \"a\")\nwrite(\"a\", \"\")"
+    );
+    has("needs net(\"a.com\")\nget(\"https://b.com/\")", &["C060", "b.com is not in needs net(\"a.com\")"]);
+    has("needs exec(\"git\")\nexec(\"cargo\", [])", &["C060", "cargo"]);
+}
+
+#[test]
+fn effects_in_contracts() {
+    has("fn f(p: Str) -> Str requires exists(p) { p }\nf(\"a\")", &["C061", "read"]);
+    has(
+        "fn there(p: Str) -> Bool { exists(p) }\nfn g(p: Str) -> Bool { there(p) }\nfn f(p: Str) -> Str ensures g(result) { p }\nf(\"a\")",
+        &["C061", "g"],
+    );
+}
+
+#[test]
+fn one_mistake_is_one_message() {
+    has("let x = nothing(1); let y = x.a.b(2) + 1; for z in y { print(z.q); } match y { 1 => 2 }", &["C010"]);
+    has("let xs = [1].fliter(|x| x.a); xs.map(|x| x.b).sum()", &["C021"]);
+    has("let f = |x| x.lne(); f(\"a\")", &["C021", "fix: len"]);
+    has("fn f(x: Foo) -> Int { x.a }", &["C010"]);
+    // Two that have nothing to do with each other are two.
+    assert_eq!(errors("let a: Int = \"x\"; let b: Str = 1; a").len(), 2);
+    // Not more than ten
+    let many: String = (0..50).map(|i| format!("let a{i}: Int = \"x\";\n")).collect();
+    assert_eq!(errors(&many).len(), 10);
+}

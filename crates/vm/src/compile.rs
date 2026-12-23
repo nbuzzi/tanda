@@ -1,0 +1,1690 @@
+//! From the tree of the checker to instructions, in one pass over each function that is reached.
+//!
+//! Two rules keep it correct. The register of a result is written last, when everything that it is made of has been read, so that
+//! `x = [x[1], x[0]]` can write straight into `x`. And a variable is read in place, without a copy, unless something that runs before
+//! the reading instruction disturbs it.
+use crate::code::*;
+use crate::info::{heap, indexes, Info};
+use std::mem::replace;
+use std::ptr::null;
+use std::sync::Arc;
+use tanda_core::ast::{BinOp, UnOp};
+use tanda_core::builtins::{self, Run};
+use tanda_core::hir::{self, Expr, ExprKind, Func, Lambda, Part, Pat, Place, Step};
+use tanda_core::types::Shape as Fields;
+use tanda_core::value::{EnumValue, Key};
+use tanda_core::{Effect, Error, Span, Type, Value};
+use tanda_std::Lib;
+
+/// More than this in one function is refused. Registers are numbered with 16 bits, and one instruction may need a few more.
+const MAX_REGS: usize = 65_000;
+
+pub fn compile<'e>(hir: &'e hir::Program, main: &'e Func) -> Result<Code, Error> {
+    let mut c = Compiler { hir, funcs: vec![None; hir.funcs.len()], ..Compiler::new(hir) };
+    let proto = c.proto(main.params, true);
+    c.queue.push((proto, Job::Func(main)));
+    while let Some((proto, job)) = c.queue.pop() {
+        c.function(proto, job);
+        if let Some(error) = c.error.take() {
+            return Err(error);
+        }
+    }
+    // The statements of the program run once. In a function `par_map` can run inside of `par_map`.
+    c.out.deep |= c.out.protos.iter().skip(1).any(|p| p.does.maps);
+    if !c.out.verify() {
+        c.broken("instructions that do not hold together");
+    }
+    c.error.map_or(Ok(c.out), Err)
+}
+
+/// Where the value of an expression goes.
+#[derive(Clone, Copy, PartialEq)]
+enum Dst {
+    None,
+    Reg(R),
+    /// Out of the function
+    Ret,
+}
+
+/// A register to read from. When it is not a temporary one it belongs to a variable.
+#[derive(Clone, Copy)]
+struct Operand {
+    reg: R,
+    temp: bool,
+}
+
+enum Job<'e> {
+    Func(&'e Func),
+    Lambda(&'e Lambda, Span),
+}
+
+/// A function given to a builtin such as `map`. A lambda that is written there becomes part of the loop.
+enum Callee<'e> {
+    Inline(&'e Lambda),
+    Direct(u32),
+    Value(Operand),
+}
+
+enum Exit {
+    Ret,
+    /// The result goes to a register, and the jumps to the end
+    Jump {
+        result: R,
+        jumps: Vec<usize>,
+        bound: usize,
+    },
+}
+
+enum Next {
+    Back(u32),
+    Jumps(Vec<usize>),
+}
+
+struct Around {
+    breaks: Vec<usize>,
+    next: Next,
+    trys: u32,
+    bound: usize,
+}
+
+/// The function that is being compiled, or the lambda inside of it that becomes part of it.
+struct Scope {
+    /// The register of each slot
+    map: Vec<R>,
+    info: Info,
+    exit: Exit,
+    trys: u32,
+    loops: Vec<Around>,
+}
+
+/// What a loop goes over. `state` and the register after it hold the values and the position.
+struct Iter {
+    state: R,
+    kind: Kind,
+    enter: usize,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Ints,
+    Items,
+    Pairs,
+    Chars,
+}
+
+struct Compiler<'e> {
+    hir: &'e hir::Program,
+    out: Code,
+    funcs: Vec<Option<u32>>,
+    queue: Vec<(u32, Job<'e>)>,
+    shapes: Vec<*const Fields>,
+    scope: Scope,
+    next: usize,
+    regs: usize,
+    /// Registers that hold a text as a buffer
+    grows: Vec<bool>,
+    /// Registers of variables that own memory and are still in scope. They are cleared at the end of their block.
+    bound: Vec<R>,
+    span: Span,
+    does: Does,
+    /// A register of this function may own memory
+    owns: bool,
+    error: Option<Error>,
+}
+
+impl<'e> Compiler<'e> {
+    fn new(hir: &'e hir::Program) -> Self {
+        let scope = Scope { map: vec![], info: Info::default(), exit: Exit::Ret, trys: 0, loops: vec![] };
+        Compiler {
+            hir,
+            out: Code::default(),
+            funcs: vec![],
+            queue: vec![],
+            shapes: vec![],
+            scope,
+            next: 0,
+            regs: 0,
+            grows: vec![],
+            bound: vec![],
+            span: Span::default(),
+            does: Does::default(),
+            owns: false,
+            error: None,
+        }
+    }
+
+    // Functions
+
+    fn proto(&mut self, params: u32, owns: bool) -> u32 {
+        self.out.protos.push(Proto { params: params as usize, owns, ..Proto::default() });
+        self.out.protos.len() as u32 - 1
+    }
+
+    fn func(&mut self, index: u32) -> u32 {
+        let hir = self.hir;
+        let Some(func) = hir.funcs.get(index as usize) else {
+            self.broken("a function that is not there");
+            return 0;
+        };
+        if let Some(proto) = self.funcs[index as usize] {
+            return proto;
+        }
+        let proto = self.proto(func.params, false);
+        self.funcs[index as usize] = Some(proto);
+        self.queue.push((proto, Job::Func(func)));
+        proto
+    }
+
+    fn function(&mut self, proto: u32, job: Job<'e>) {
+        let (slots, info) = match &job {
+            Job::Func(f) => (f.slots, Info::of_func(f)),
+            Job::Lambda(l, _) => (l.slots, Info::of_lambda(l)),
+        };
+        if slots as usize > MAX_REGS {
+            return self.too_big();
+        }
+        self.out.protos[proto as usize].start = self.out.ops.len();
+        self.does = Does { light: true, ..Does::default() };
+        self.owns = false;
+        self.next = slots as usize;
+        self.regs = self.next;
+        self.grows = info.grows.clone();
+        self.bound.clear();
+        self.scope = Scope { map: (0..slots as R).collect(), info, exit: Exit::Ret, trys: 0, loops: vec![] };
+        match job {
+            Job::Lambda(l, span) => {
+                self.span = span;
+                self.go(&l.body, Dst::Ret);
+            }
+            Job::Func(f) => {
+                self.span = f.span;
+                self.contracts(&f.requires, "R006", "requires", &f.name);
+                if f.ensures.is_empty() {
+                    self.go(&f.body, Dst::Ret);
+                } else {
+                    let result = f.result_slot as R;
+                    self.scope.exit = Exit::Jump { result, jumps: vec![], bound: 0 };
+                    self.go(&f.body, Dst::Reg(result));
+                    if let Exit::Jump { jumps, .. } = replace(&mut self.scope.exit, Exit::Ret) {
+                        self.land(jumps);
+                    }
+                    self.contracts(&f.ensures, "R007", "ensures", &f.name);
+                    self.emit(Op::Ret(result));
+                }
+            }
+        }
+        let does = std::mem::take(&mut self.does);
+        let p = &mut self.out.protos[proto as usize];
+        p.regs = self.regs;
+        p.does = does;
+        p.owns |= self.owns;
+    }
+
+    fn contracts(&mut self, conditions: &'e [Expr], code: &'static str, word: &str, name: &str) {
+        for (i, e) in conditions.iter().enumerate() {
+            let which = if conditions.len() > 1 { format!("{word} {}", i + 1) } else { word.to_string() };
+            self.check(e, None, code, format!("{which} of {name} does not hold"));
+        }
+    }
+
+    // Instructions and registers
+
+    fn emit(&mut self, op: Op) -> usize {
+        match op {
+            Op::Call { func, .. } => {
+                self.does.calls.push(func);
+                self.does.light = false;
+            }
+            Op::CallValue { .. } | Op::ParMap { .. } => {
+                self.does.maps |= matches!(op, Op::ParMap { .. });
+                self.does.unknown = true;
+                self.does.light = false;
+            }
+            Op::Try { .. } => self.does.tries = true,
+            Op::Host { call, .. } => {
+                let effect = self.out.calls[call as usize].builtin.effect;
+                self.does.writes |= matches!(effect, Effect::Write | Effect::Exec);
+                self.does.light = false;
+            }
+            Op::Pure { .. } | Op::Change { .. } | Op::Combine { .. } | Op::Loop { .. } | Op::NextInt { .. } => self.does.light = false,
+            Op::NextItem { .. } | Op::NextPair { .. } | Op::NextChar { .. } => self.does.light = false,
+            _ => {}
+        }
+        self.out.ops.push(op);
+        self.out.spans.push(self.span);
+        self.out.ops.len() - 1
+    }
+
+    fn here(&self) -> u32 {
+        self.out.ops.len() as u32
+    }
+
+    /// The jumps go to the next instruction.
+    fn land(&mut self, jumps: impl IntoIterator<Item = usize>) {
+        let here = self.here();
+        for at in jumps {
+            if let Some(to) = self.out.ops[at].target() {
+                *to = here;
+            }
+        }
+    }
+
+    fn jump(&mut self) -> usize {
+        self.emit(Op::Jump { to: 0 })
+    }
+
+    fn temp(&mut self) -> R {
+        if self.next >= MAX_REGS {
+            self.too_big();
+            return 0;
+        }
+        let reg = self.next;
+        self.next += 1;
+        self.regs = self.regs.max(self.next);
+        if self.grows.len() < self.next {
+            self.grows.resize(self.next, false);
+        }
+        self.grows[reg] = false;
+        reg as R
+    }
+
+    fn too_big(&mut self) {
+        self.error = Some(Error { span: Some(self.span), ..Error::new("R009", "this function is too big, divide it") });
+    }
+
+    fn broken(&mut self, what: &str) {
+        self.error = Some(Error { span: Some(self.span), ..Error::new("R009", format!("a mistake of tanda itself: {what}")) });
+    }
+
+    fn reg(&self, slot: u32) -> R {
+        self.scope.map[slot as usize]
+    }
+
+    fn done(&mut self, o: Operand, ty: &Type) {
+        if o.temp && heap(ty) {
+            self.emit(Op::Clear(o.reg));
+        }
+    }
+
+    fn constant(&mut self, value: &Value, d: R) {
+        let op = match value {
+            Value::Unit => Op::Unit(d),
+            Value::Bool(b) => Op::Bool(d, *b),
+            Value::Int(i) if i32::try_from(*i).is_ok() => Op::Int(d, *i as i32),
+            _ => Op::Const(d, self.add_const(value.clone())),
+        };
+        self.emit(op);
+    }
+
+    fn add_const(&mut self, value: Value) -> u32 {
+        self.out.consts.push(value);
+        self.out.consts.len() as u32 - 1
+    }
+
+    /// Clears the variables from this one on. They stay in scope: the block that has them ends elsewhere.
+    fn clear(&mut self, from: usize) {
+        for i in from..self.bound.len() {
+            self.emit(Op::Clear(self.bound[i]));
+        }
+    }
+
+    fn unbind(&mut self, from: usize) {
+        self.clear(from);
+        self.bound.truncate(from);
+    }
+
+    fn end_trys(&mut self, inside: u32) {
+        for _ in inside..self.scope.trys {
+            self.emit(Op::EndTry);
+        }
+    }
+
+    // Expressions
+
+    /// Runs `e` and puts its value there.
+    fn go(&mut self, e: &'e Expr, dst: Dst) {
+        let (span, mark) = (replace(&mut self.span, e.span), self.next);
+        self.out.deep |= e.ty == Type::Json;
+        self.owns |= heap(&e.ty);
+        self.expr(e, dst);
+        self.next = mark;
+        self.span = span;
+    }
+
+    /// Runs `e` for an instruction that reads its value after `later` has run.
+    fn operand(&mut self, e: &'e Expr, later: &[&'e Expr]) -> Operand {
+        if let ExprKind::Local(slot) = e.kind {
+            let reg = self.reg(slot);
+            if !self.grows[reg as usize] && self.stays(e, slot, later) {
+                return Operand { reg, temp: false };
+            }
+        }
+        let reg = self.temp();
+        self.go(e, Dst::Reg(reg));
+        Operand { reg, temp: true }
+    }
+
+    /// Whether the variable that `e` reads still has this value after `later` has run.
+    fn stays(&self, e: &Expr, slot: u32, later: &[&Expr]) -> bool {
+        let info = &self.scope.info;
+        let last = info.last[slot as usize];
+        !info.changed[slot as usize] && (last.is_null() || std::ptr::eq(last, e)) || !later.iter().any(|l| info.disturbs(l, slot))
+    }
+
+    /// `e` is the variable that lives in this register, and it can be changed there after `later` has run.
+    fn in_place(&self, e: &Expr, d: R, later: &[&Expr]) -> bool {
+        matches!(e.kind, ExprKind::Local(slot) if self.reg(slot) == d && self.stays(e, slot, later))
+    }
+
+    fn operands(&mut self, exprs: &[&'e Expr]) -> Vec<Operand> {
+        (0..exprs.len()).map(|i| self.operand(exprs[i], &exprs[i + 1..])).collect()
+    }
+
+    /// Runs them into registers that follow each other, which own the values.
+    fn window(&mut self, exprs: &'e [Expr]) -> R {
+        let start = self.next as R;
+        for e in exprs {
+            let t = self.temp();
+            self.go(e, Dst::Reg(t));
+        }
+        start
+    }
+
+    fn local(&mut self, e: &'e Expr, slot: u32, d: R) {
+        let reg = self.reg(slot);
+        let info = &self.scope.info;
+        let last = std::ptr::eq(info.last[slot as usize], e) || info.replaced.contains(&(e as *const _));
+        self.load(d, reg, !last);
+    }
+
+    fn load(&mut self, d: R, from: R, keep: bool) {
+        if d != from {
+            self.emit(match (self.grows[from as usize], keep) {
+                (true, _) => Op::Text(d, from),
+                (false, true) => Op::Copy(d, from),
+                (false, false) => Op::Move(d, from),
+            });
+        }
+    }
+
+    fn unit(&mut self, dst: Dst) {
+        match dst {
+            Dst::None => {}
+            Dst::Reg(d) => {
+                self.emit(Op::Unit(d));
+            }
+            Dst::Ret => {
+                let t = self.temp();
+                self.emit(Op::Unit(t));
+                self.emit(Op::Ret(t));
+            }
+        }
+    }
+
+    fn expr(&mut self, e: &'e Expr, dst: Dst) {
+        match &e.kind {
+            ExprKind::Block { items, value } => {
+                let from = self.bound.len();
+                let (last, first) = match items.split_last() {
+                    Some((last, first)) if *value => (Some(last), first),
+                    _ => (None, &items[..]),
+                };
+                first.iter().for_each(|item| self.go(item, Dst::None));
+                match last {
+                    Some(last) => self.go(last, dst),
+                    None => self.unit(dst),
+                }
+                if dst == Dst::Ret {
+                    self.bound.truncate(from);
+                } else {
+                    self.unbind(from);
+                }
+            }
+            ExprKind::Let { pat, value } => {
+                match pat {
+                    Pat::Any => self.go(value, Dst::None),
+                    Pat::Bind(slot) => {
+                        let reg = self.reg(*slot);
+                        self.go(value, Dst::Reg(reg));
+                        if heap(&value.ty) {
+                            self.bound.push(reg);
+                        }
+                    }
+                    _ => {
+                        let o = self.operand(value, &[]);
+                        let mut never = vec![];
+                        self.test(pat, o.reg, &mut never);
+                        self.land(never);
+                        self.done(o, &value.ty);
+                    }
+                }
+                self.unit(dst);
+            }
+            ExprKind::Assign { place, op, value } => {
+                self.assign(place, *op, value);
+                self.unit(dst);
+            }
+            ExprKind::If(cond, yes, no) => {
+                let mut skip = vec![];
+                self.cond(cond, false, &mut skip);
+                match no {
+                    Some(no) => {
+                        self.go(yes, dst);
+                        let end = (dst != Dst::Ret && yes.ty != Type::Never).then(|| self.jump());
+                        self.land(skip);
+                        self.go(no, dst);
+                        self.land(end);
+                    }
+                    None => {
+                        self.go(yes, Dst::None);
+                        self.land(skip);
+                        self.unit(dst);
+                    }
+                }
+            }
+            ExprKind::Match { value, arms } => self.matches(value, arms, dst),
+            ExprKind::While(cond, body) => {
+                let top = self.here();
+                let mut out = vec![];
+                self.cond(cond, false, &mut out);
+                self.enter(Next::Back(top));
+                self.go(body, Dst::None);
+                self.emit(Op::Loop { to: top });
+                out.extend(self.leave().0);
+                self.land(out);
+                self.unit(dst);
+            }
+            ExprKind::For { pat, iter, body } => self.for_each(pat, iter, body, dst),
+            ExprKind::Break | ExprKind::Continue => {
+                let Some(around) = self.scope.loops.last() else { return self.broken("no loop here") };
+                let (trys, bound) = (around.trys, around.bound);
+                self.end_trys(trys);
+                self.clear(bound);
+                let back = match around_next(&self.scope.loops) {
+                    Some(top) if matches!(e.kind, ExprKind::Continue) => Some(top),
+                    _ => None,
+                };
+                let at = self.emit(back.map_or(Op::Jump { to: 0 }, |to| Op::Loop { to }));
+                if let (Some(around), None) = (self.scope.loops.last_mut(), back) {
+                    match &mut around.next {
+                        Next::Jumps(jumps) if matches!(e.kind, ExprKind::Continue) => jumps.push(at),
+                        _ => around.breaks.push(at),
+                    }
+                }
+            }
+            ExprKind::Return(value) => match (&self.scope.exit, value) {
+                (Exit::Ret, Some(value)) if self.scope.trys == 0 => self.go(value, Dst::Ret),
+                (Exit::Ret, Some(value)) => {
+                    let o = self.operand(value, &[]);
+                    self.end_trys(0);
+                    self.emit(Op::Ret(o.reg));
+                }
+                (Exit::Ret, None) => {
+                    self.end_trys(0);
+                    self.unit(Dst::Ret);
+                }
+                (Exit::Jump { result, .. }, value) => {
+                    let d = Dst::Reg(*result);
+                    match value {
+                        Some(value) => self.go(value, d),
+                        None => self.unit(d),
+                    }
+                    self.exit();
+                }
+            },
+            ExprKind::Try(body) => {
+                let d = match dst {
+                    Dst::Reg(d) => d,
+                    _ => self.temp(),
+                };
+                let t = self.temp();
+                let at = self.emit(Op::Try { d, to: 0 });
+                self.scope.trys += 1;
+                self.go(body, Dst::Reg(t));
+                self.scope.trys -= 1;
+                self.emit(Op::EndTry);
+                self.emit(Op::Wrap { how: Wrap::Ok, d, a: t });
+                self.land([at]);
+                match dst {
+                    Dst::Reg(_) => {}
+                    Dst::None => drop(self.emit(Op::Clear(d))),
+                    Dst::Ret => drop(self.emit(Op::Ret(d))),
+                }
+            }
+            ExprKind::Assert { cond, msg, text } => {
+                self.check(cond, msg.as_deref(), "R005", text.to_string());
+                self.unit(dst);
+            }
+            kind => match dst {
+                Dst::Reg(d) => self.value(e, d),
+                Dst::None if matches!(kind, ExprKind::Const(_) | ExprKind::Local(_) | ExprKind::FuncRef(_)) => {}
+                Dst::None if self.effect(e) => {}
+                Dst::None => {
+                    let t = self.temp();
+                    self.value(e, t);
+                    self.done(Operand { reg: t, temp: true }, &e.ty);
+                }
+                Dst::Ret => {
+                    let o = self.operand(e, &[]);
+                    self.emit(Op::Ret(o.reg));
+                }
+            },
+        }
+    }
+
+    /// To the end of a function whose result is in its register.
+    fn exit(&mut self) {
+        self.end_trys(0);
+        if let Exit::Jump { bound, .. } = self.scope.exit {
+            self.clear(bound);
+        }
+        let at = self.jump();
+        if let Exit::Jump { jumps, .. } = &mut self.scope.exit {
+            jumps.push(at);
+        }
+    }
+
+    fn value(&mut self, e: &'e Expr, d: R) {
+        match &e.kind {
+            ExprKind::Const(value) => self.constant(value, d),
+            ExprKind::Local(slot) => self.local(e, *slot, d),
+            ExprKind::FuncRef(index) => {
+                let func = self.func(*index);
+                self.out.protos[func as usize].owns = true;
+                let k = self.add_const(Value::Func(Arc::new(Closure { func, captures: vec![] })));
+                self.emit(Op::Const(d, k));
+            }
+            ExprKind::Unary(UnOp::Not, _) => self.boolean(e, d),
+            ExprKind::Unary(UnOp::Neg, a) => {
+                let o = self.operand(a, &[]);
+                self.emit(if a.ty == Type::Float { Op::NegFloat(d, o.reg) } else { Op::NegInt(d, o.reg) });
+            }
+            ExprKind::Binary(op, a, b) => self.binary(e, *op, a, b, d),
+            ExprKind::IntToFloat(a) => match a.kind {
+                ExprKind::Const(Value::Int(i)) => self.constant(&Value::Float(i as f64), d),
+                _ => {
+                    let o = self.operand(a, &[]);
+                    self.emit(Op::ToFloat(d, o.reg));
+                }
+            },
+            ExprKind::RangeToList(a) => {
+                let o = self.operand(a, &[]);
+                self.emit(Op::RangeToList(d, o.reg));
+            }
+            ExprKind::ToJson(a) => {
+                if matches!(a.ty, Type::Json | Type::Int | Type::Str | Type::Bool | Type::Never) {
+                    return self.go(a, Dst::Reg(d));
+                }
+                let t = self.temp();
+                self.go(a, Dst::Reg(t));
+                self.emit(Op::ToJson { d, a: t, convert: !is_json(&a.ty) });
+            }
+            ExprKind::Call(func, args) => {
+                let func = self.func(*func);
+                let start = self.window(args);
+                self.out.protos[func as usize].owns |= args.iter().any(|a| heap(&a.ty));
+                self.emit(Op::Call { d, start, func });
+            }
+            ExprKind::CallValue(f, args) => {
+                let later: Vec<&Expr> = args.iter().collect();
+                let o = self.operand(f, &later);
+                let start = self.window(args);
+                self.emit(Op::CallValue { d, f: o.reg, start });
+                self.done(o, &f.ty);
+            }
+            ExprKind::Builtin { id, types, change, args } => {
+                if self.effect(e) {
+                    self.emit(Op::Unit(d));
+                } else {
+                    self.builtin(*id, types, change.as_ref(), args, d);
+                }
+            }
+            ExprKind::Lambda(lambda) => {
+                let start = self.next as R;
+                for slot in &lambda.captures {
+                    let t = self.temp();
+                    let reg = self.reg(*slot);
+                    self.load(t, reg, true);
+                }
+                let func = self.proto(lambda.params, true);
+                self.queue.push((func, Job::Lambda(lambda, e.span)));
+                self.out.lambdas.push((func, lambda.captures.len()));
+                self.emit(Op::Closure { d, start, kind: self.out.lambdas.len() as u32 - 1 });
+            }
+            ExprKind::List(items) if items.len() > 64 => {
+                let (list, item) = (self.temp(), self.temp());
+                self.emit(Op::NewList(list));
+                for e in items {
+                    self.go(e, Dst::Reg(item));
+                    self.emit(Op::Push(list, item));
+                }
+                self.emit(Op::Move(d, list));
+            }
+            ExprKind::List(items) => {
+                let start = self.window(items);
+                self.emit(Op::List { d, start, n: items.len() as u16 });
+            }
+            ExprKind::Map(pairs) => {
+                let map = self.temp();
+                self.emit(Op::NewMap(map));
+                for (k, v) in pairs {
+                    let key = self.operand(k, &[v]);
+                    let t = self.temp();
+                    self.go(v, Dst::Reg(t));
+                    self.emit(Op::Insert { map, k: key.reg, v: t });
+                    self.done(key, &k.ty);
+                    self.next = map as usize + 1;
+                }
+                self.emit(Op::Move(d, map));
+            }
+            ExprKind::Tuple(items) => {
+                let start = self.window(items);
+                self.emit(Op::Tuple { d, start, n: items.len() as u16 });
+            }
+            ExprKind::Record(items) => {
+                let Type::Record(fields) = &e.ty else { return self.broken("a record without its type") };
+                let shape = self.shape(fields);
+                let start = self.window(items);
+                self.emit(Op::Record { d, start, shape });
+            }
+            ExprKind::Update { base, fields } => {
+                let later: Vec<&Expr> = fields.iter().map(|(_, value)| value).collect();
+                let t = if self.in_place(base, d, &later) { d } else { self.temp() };
+                self.go(base, Dst::Reg(t));
+                let mut values = vec![];
+                for (i, value) in fields {
+                    let v = self.temp();
+                    self.go(value, Dst::Reg(v));
+                    values.push((*i as u16, v));
+                }
+                for (i, v) in values {
+                    self.emit(Op::SetField { a: t, i, v });
+                }
+                self.load(d, t, false);
+            }
+            ExprKind::Variant(variant, args) => self.variant(&e.ty, *variant, args, d),
+            ExprKind::Range { from, to, inclusive } => {
+                let (a, b) = (self.operand(from, &[to]), self.operand(to, &[]));
+                self.emit(Op::Range { d, a: a.reg, b: b.reg, inclusive: *inclusive });
+            }
+            ExprKind::Field(a, i) => {
+                let o = self.operand(a, &[]);
+                self.emit(Op::Field { d, a: o.reg, i: *i as u16 });
+                self.done(o, &a.ty);
+            }
+            ExprKind::JsonField(a, name) => {
+                let o = self.operand(a, &[]);
+                self.out.keys.push(Key(Value::Str(name.clone())));
+                self.emit(Op::JsonField { d, a: o.reg, key: self.out.keys.len() as u32 - 1 });
+                self.done(o, &a.ty);
+            }
+            ExprKind::Index(a, i) | ExprKind::Slice(a, i) => {
+                let (oa, oi) = (self.operand(a, &[i]), self.operand(i, &[]));
+                let (a_reg, i_reg) = (oa.reg, oi.reg);
+                self.emit(match e.kind {
+                    ExprKind::Index(..) => Op::Index { d, a: a_reg, i: i_reg },
+                    _ => Op::Slice { d, a: a_reg, i: i_reg },
+                });
+                self.done(oa, &a.ty);
+                self.done(oi, &i.ty);
+            }
+            ExprKind::Propagate { value, leaves } => {
+                let o = self.operand(value, &[]);
+                let empty = if matches!(value.ty, Type::Option(_)) { 0 } else { 1 };
+                let good = self.emit(Op::JumpNot { a: o.reg, variant: empty, to: 0 });
+                if *leaves {
+                    match self.scope.exit {
+                        Exit::Ret => {
+                            self.end_trys(0);
+                            self.emit(Op::Ret(o.reg));
+                        }
+                        Exit::Jump { result, .. } => {
+                            self.load(result, o.reg, !o.temp);
+                            self.exit();
+                        }
+                    }
+                } else {
+                    self.emit(Op::Empty(o.reg));
+                }
+                self.land([good]);
+                self.emit(Op::Payload { d, a: o.reg, i: 0 });
+                self.done(o, &value.ty);
+            }
+            ExprKind::Interp(parts) => {
+                let exprs: Vec<&Expr> = parts.iter().filter_map(|p| if let Part::Value(e, _) = p { Some(e) } else { None }).collect();
+                let mut regs = self.operands(&exprs).into_iter();
+                let parts = parts.iter().filter_map(|part| match part {
+                    Part::Text(text) => Some(PartCode::Text(text.clone())),
+                    Part::Value(e, format) => regs.next().map(|o| PartCode::Reg(o.reg, format.clone(), o.temp && heap(&e.ty))),
+                });
+                let parts = parts.collect();
+                self.join(d, parts);
+            }
+            _ => self.go(e, Dst::Reg(d)),
+        }
+    }
+
+    fn join(&mut self, d: R, parts: Vec<PartCode>) {
+        self.out.parts.push(parts);
+        self.emit(Op::Join { d, parts: self.out.parts.len() as u32 - 1 });
+    }
+
+    fn shape(&mut self, fields: &Arc<Fields>) -> u32 {
+        let known = self.shapes.iter().position(|s| std::ptr::eq(*s, Arc::as_ptr(fields)));
+        known.unwrap_or_else(|| {
+            self.shapes.push(Arc::as_ptr(fields));
+            let names = fields.fields.iter().map(|(name, _)| name.clone()).collect();
+            self.out.shapes.push(Shape { name: fields.name.clone(), names });
+            self.shapes.len() - 1
+        }) as u32
+    }
+
+    fn variant(&mut self, ty: &Type, variant: u32, args: &'e [Expr], d: R) {
+        let how = match (ty, variant) {
+            (Type::Option(_), 0) => return self.constant(&Value::None, d),
+            (Type::Option(_), _) => Wrap::Some,
+            (Type::Result(..), 0) => Wrap::Ok,
+            (Type::Result(..), _) => Wrap::Err,
+            (Type::Enum(of), _) if args.is_empty() => {
+                return self.constant(&Value::Enum(Arc::new(EnumValue { of: of.clone(), variant, args: vec![] })), d)
+            }
+            (Type::Enum(of), _) => {
+                let start = self.window(args);
+                self.out.enums.push((of.clone(), variant, args.len()));
+                self.emit(Op::Enum { d, start, of: self.out.enums.len() as u32 - 1 });
+                return;
+            }
+            _ => return self.broken("a variant without its type"),
+        };
+        let a = self.window(args);
+        if args.len() != 1 {
+            return self.broken("a variant with one value");
+        }
+        self.emit(Op::Wrap { how, d, a });
+    }
+
+    // Operators
+
+    fn binary(&mut self, e: &'e Expr, op: BinOp, a: &'e Expr, b: &'e Expr, d: R) {
+        let ty = if a.ty == Type::Never { &b.ty } else { &a.ty };
+        match (op, ty) {
+            (BinOp::Add, Type::Str | Type::List(_)) => {
+                let mut parts = vec![];
+                chain(e, &mut parts);
+                if self.in_place(parts[0], d, &parts[1..]) {
+                    return self.append(d, &parts[1..]);
+                }
+                if *ty == Type::Str {
+                    let regs = self.operands(&parts);
+                    let parts = regs.iter().zip(&parts).map(|(o, e)| match &e.kind {
+                        ExprKind::Const(Value::Str(text)) => PartCode::Text(text.clone()),
+                        _ => PartCode::Reg(o.reg, None, o.temp),
+                    });
+                    let parts = parts.collect();
+                    return self.join(d, parts);
+                }
+                let t = self.temp();
+                self.go(parts[0], Dst::Reg(t));
+                self.append(t, &parts[1..]);
+                self.emit(Op::Move(d, t));
+            }
+            (BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem, _) => {
+                // `2 * n` is `n * 2`, which has an instruction of its own.
+                if matches!((&a.kind, op), (ExprKind::Const(Value::Int(k)), BinOp::Add | BinOp::Mul) if i32::try_from(*k).is_ok()) {
+                    let o = self.operand(b, &[]);
+                    return self.arithmetic(op, ty, d, o.reg, a);
+                }
+                let o = self.operand(a, &[b]);
+                self.arithmetic(op, ty, d, o.reg, b);
+            }
+            _ => self.boolean(e, d),
+        }
+    }
+
+    /// Adds `parts` at the end of the text or list in `d`, after all of them have run.
+    fn append(&mut self, d: R, parts: &[&'e Expr]) {
+        let mut ready = vec![];
+        for (i, part) in parts.iter().enumerate() {
+            match &part.kind {
+                ExprKind::List(items) if items.len() <= 8 => {
+                    let start = self.window(items);
+                    ready.push((start, Some(items.len() as R)));
+                }
+                ExprKind::Const(Value::Str(_)) => ready.push((0, None)),
+                // `d` itself, which has changed when its turn comes
+                ExprKind::Local(slot) if i > 0 && self.reg(*slot) == d => {
+                    let t = self.temp();
+                    self.go(part, Dst::Reg(t));
+                    ready.push((t, None));
+                }
+                _ => {
+                    let o = self.operand(part, &parts[i + 1..]);
+                    ready.push((o.reg, None));
+                }
+            }
+        }
+        for ((reg, items), part) in ready.into_iter().zip(parts) {
+            match (items, &part.kind) {
+                (Some(n), _) => {
+                    for item in reg..reg + n {
+                        self.emit(Op::Push(d, item));
+                    }
+                }
+                (None, ExprKind::Const(text @ Value::Str(_))) => {
+                    let k = self.add_const(text.clone());
+                    self.emit(Op::AppendConst(d, k));
+                }
+                (None, kind) => {
+                    self.emit(if part.ty == Type::Str { Op::Append(d, reg) } else { Op::Extend(d, reg) });
+                    if !matches!(kind, ExprKind::Local(slot) if self.reg(*slot) == reg) {
+                        self.emit(Op::Clear(reg));
+                    }
+                }
+            }
+        }
+    }
+
+    /// `d = a op b` for numbers, where `a` was read already.
+    fn arithmetic(&mut self, op: BinOp, ty: &Type, d: R, a: R, b: &'e Expr) {
+        if *ty == Type::Int {
+            if let ExprKind::Const(Value::Int(k)) = b.kind {
+                let k = if op == BinOp::Sub { k.checked_neg() } else { Some(k) };
+                if let Some(k) = k.and_then(|k| i32::try_from(k).ok()) {
+                    self.emit(match op {
+                        BinOp::Add | BinOp::Sub => Op::AddIntK(d, a, k),
+                        BinOp::Mul => Op::MulIntK(d, a, k),
+                        BinOp::Div => Op::DivIntK(d, a, k),
+                        _ => Op::RemIntK(d, a, k),
+                    });
+                    return;
+                }
+            }
+        }
+        let b = self.operand(b, &[]).reg;
+        self.emit(match (op, ty) {
+            (BinOp::Add, Type::Int) => Op::AddInt(d, a, b),
+            (BinOp::Sub, Type::Int) => Op::SubInt(d, a, b),
+            (BinOp::Mul, Type::Int) => Op::MulInt(d, a, b),
+            (BinOp::Div, Type::Int) => Op::DivInt(d, a, b),
+            (BinOp::Rem, Type::Int) => Op::RemInt(d, a, b),
+            (BinOp::Add, _) => Op::AddFloat(d, a, b),
+            (BinOp::Sub, _) => Op::SubFloat(d, a, b),
+            (BinOp::Mul, _) => Op::MulFloat(d, a, b),
+            (BinOp::Div, _) => Op::DivFloat(d, a, b),
+            _ => Op::RemFloat(d, a, b),
+        });
+    }
+
+    fn assign(&mut self, place: &'e Place, op: Option<BinOp>, value: &'e Expr) {
+        let slot = self.reg(place.slot);
+        if place.path.is_empty() {
+            return match (op, &value.ty) {
+                (None, _) => self.go(value, Dst::Reg(slot)),
+                (Some(BinOp::Add), Type::Str | Type::List(_)) => {
+                    let mut parts = vec![];
+                    chain(value, &mut parts);
+                    self.append(slot, &parts);
+                }
+                (Some(op), ty) => self.arithmetic(op, ty, slot, slot, value),
+            };
+        }
+        let (path, used) = self.path(place, &[value]);
+        let v = self.temp();
+        self.go(value, Dst::Reg(v));
+        self.out.sets.push(SetCode { path, op, json: value.ty == Type::Json });
+        let span = replace(&mut self.span, place.span);
+        self.emit(Op::Set { slot, v, path: self.out.sets.len() as u32 - 1 });
+        self.span = span;
+        used.into_iter().for_each(|(o, e)| self.done(o, &e.ty));
+    }
+
+    fn path(&mut self, place: &'e Place, later: &[&'e Expr]) -> (Vec<StepCode>, Vec<(Operand, &'e Expr)>) {
+        let mut exprs: Vec<&Expr> = indexes(place).collect();
+        let n = exprs.len();
+        exprs.extend(later);
+        let used: Vec<_> = (0..n).map(|i| (self.operand(exprs[i], &exprs[i + 1..]), exprs[i])).collect();
+        let mut regs = used.iter().map(|(o, _)| StepCode::Index(o.reg));
+        let path = place.path.iter().filter_map(|step| match step {
+            Step::Field(i) => Some(StepCode::Field(*i)),
+            Step::Index(_) => regs.next(),
+        });
+        (path.collect(), used)
+    }
+
+    // Conditions
+
+    fn boolean(&mut self, e: &'e Expr, d: R) {
+        let mut no = vec![];
+        self.cond(e, false, &mut no);
+        self.emit(Op::Bool(d, true));
+        let end = self.jump();
+        self.land(no);
+        self.emit(Op::Bool(d, false));
+        self.land([end]);
+    }
+
+    /// Jumps when `e` is `want`, and goes on otherwise.
+    fn cond(&mut self, e: &'e Expr, want: bool, jumps: &mut Vec<usize>) {
+        let (span, mark) = (replace(&mut self.span, e.span), self.next);
+        match &e.kind {
+            ExprKind::Const(Value::Bool(b)) => {
+                if *b == want {
+                    jumps.push(self.jump());
+                }
+            }
+            ExprKind::Unary(UnOp::Not, a) => self.cond(a, !want, jumps),
+            ExprKind::Block { items, value: true } if items.len() == 1 => self.cond(&items[0], want, jumps),
+            ExprKind::Binary(op @ (BinOp::And | BinOp::Or), a, b) => {
+                // The value of `a` that decides alone
+                let decides = *op == BinOp::Or;
+                if want == decides {
+                    self.cond(a, want, jumps);
+                    self.cond(b, want, jumps);
+                } else {
+                    let mut skip = vec![];
+                    self.cond(a, decides, &mut skip);
+                    self.cond(b, want, jumps);
+                    self.land(skip);
+                }
+            }
+            ExprKind::Binary(op, a, b) if test_of(*op).is_some() => {
+                let test = test_of(*op).unwrap_or(Test::Eq);
+                self.compare(if want { test } else { test.not() }, a, b, jumps);
+            }
+            _ => {
+                let a = self.operand(e, &[]).reg;
+                jumps.push(self.emit(if want { Op::JumpTrue { a, to: 0 } } else { Op::JumpFalse { a, to: 0 } }));
+            }
+        }
+        self.next = mark;
+        self.span = span;
+    }
+
+    fn compare(&mut self, test: Test, a: &'e Expr, b: &'e Expr, jumps: &mut Vec<usize>) {
+        let small = |e: &Expr| match e.kind {
+            ExprKind::Const(Value::Int(k)) if e.ty == Type::Int => i32::try_from(k).ok(),
+            _ => None,
+        };
+        if let (Some(k), None) = (small(b), small(a)) {
+            let a = self.operand(a, &[]).reg;
+            jumps.push(self.emit(jump_k(test, a, k)));
+            return;
+        }
+        if let (Some(k), None) = (small(a), small(b)) {
+            let b = self.operand(b, &[]).reg;
+            jumps.push(self.emit(jump_k(swap(test), b, k)));
+            return;
+        }
+        if matches!(test, Test::Eq | Test::Ne) && !matches!(a.ty, Type::Int | Type::Float) {
+            let sides = match (&a.kind, &b.kind) {
+                (_, ExprKind::Const(k)) => Some((a, k)),
+                (ExprKind::Const(k), _) => Some((b, k)),
+                _ => None,
+            };
+            if let Some((e, k)) = sides {
+                let o = self.operand(e, &[]);
+                let (a, k, free) = (o.reg, self.add_const(k.clone()), o.temp && heap(&e.ty));
+                jumps.push(self.emit(match test {
+                    Test::Eq => Op::JumpEqConst { free, a, k, to: 0 },
+                    _ => Op::JumpNeConst { free, a, k, to: 0 },
+                }));
+                return;
+            }
+        }
+        let (oa, ob) = (self.operand(a, &[b]), self.operand(b, &[]));
+        let free = u8::from(oa.temp && heap(&a.ty)) | u8::from(ob.temp && heap(&b.ty)) << 1;
+        let ty = if a.ty == Type::Never { &b.ty } else { &a.ty };
+        jumps.push(self.emit(jump(test, ty, oa.reg, ob.reg, free)));
+    }
+
+    /// Stops with this error when the condition does not hold. A comparison also tells both sides.
+    fn check(&mut self, e: &'e Expr, msg: Option<&'e Expr>, code: &'static str, text: String) {
+        let (span, mark) = (replace(&mut self.span, e.span), self.next);
+        let (mut good, mut sides) = (vec![], None);
+        match &e.kind {
+            ExprKind::Binary(op, a, b) if test_of(*op).is_some() => {
+                let (oa, ob) = (self.operand(a, &[b]), self.operand(b, &[]));
+                good.push(self.emit(jump(test_of(*op).unwrap_or(Test::Eq), &a.ty, oa.reg, ob.reg, 0)));
+                sides = Some(((oa, &a.ty), (ob, &b.ty)));
+            }
+            _ => self.cond(e, true, &mut good),
+        }
+        let msg = msg.map(|m| self.operand(m, &[]).reg);
+        self.out.fails.push(FailCode { code, text, sides: sides.map(|((a, _), (b, _))| (a.reg, b.reg)), msg });
+        self.emit(Op::Failed(self.out.fails.len() as u32 - 1));
+        self.land(good);
+        for (o, ty) in sides.into_iter().flat_map(|(a, b)| [a, b]) {
+            self.done(o, ty);
+        }
+        self.next = mark;
+        self.span = span;
+    }
+
+    // Patterns
+
+    fn matches(&mut self, value: &'e Expr, arms: &'e [hir::Arm], dst: Dst) {
+        let guards: Vec<&Expr> = arms.iter().filter_map(|arm| arm.guard.as_ref()).collect();
+        let o = self.operand(value, &guards);
+        let mut ends = vec![];
+        let mut sure = false;
+        for arm in arms {
+            let (from, mut no) = (self.bound.len(), vec![]);
+            self.test(&arm.pat, o.reg, &mut no);
+            if let Some(guard) = &arm.guard {
+                self.cond(guard, false, &mut no);
+            }
+            self.done(o, &value.ty);
+            self.go(&arm.body, dst);
+            if dst == Dst::Ret {
+                self.bound.truncate(from);
+            } else {
+                self.unbind(from);
+            }
+            sure = no.is_empty();
+            if sure {
+                break;
+            }
+            if dst != Dst::Ret && arm.body.ty != Type::Never {
+                ends.push(self.jump());
+            }
+            self.land(no);
+        }
+        if !sure {
+            self.emit(Op::NoArm);
+        }
+        self.land(ends);
+    }
+
+    /// Gives the names of the pattern their values, and jumps when it does not fit.
+    fn test(&mut self, pat: &Pat, a: R, no: &mut Vec<usize>) {
+        match pat {
+            Pat::Any | Pat::Literal(Value::Unit) => {}
+            Pat::Bind(slot) => {
+                let reg = self.reg(*slot);
+                self.emit(Op::Copy(reg, a));
+                self.bound.push(reg);
+            }
+            Pat::Literal(Value::Int(k)) if i32::try_from(*k).is_ok() => no.push(self.emit(Op::JumpNeK { a, k: *k as i32, to: 0 })),
+            Pat::Literal(value) => {
+                let k = self.add_const(value.clone());
+                no.push(self.emit(Op::JumpNeConst { free: false, a, k, to: 0 }));
+            }
+            Pat::Range(from, to) => {
+                let k = self.add_const(Value::Range(*from, *to));
+                no.push(self.emit(Op::JumpOutside { a, k, to: 0 }));
+            }
+            Pat::Tuple(pats) => {
+                for (i, pat) in pats.iter().enumerate() {
+                    self.inner(pat, |d| Op::Field { d, a, i: i as u16 }, no);
+                }
+            }
+            Pat::Record(fields) => {
+                for (i, pat) in fields {
+                    self.inner(pat, |d| Op::Field { d, a, i: *i as u16 }, no);
+                }
+            }
+            Pat::Variant(variant, pats) => {
+                no.push(self.emit(Op::JumpNot { a, variant: *variant as u16, to: 0 }));
+                for (i, pat) in pats.iter().enumerate() {
+                    self.inner(pat, |d| Op::Payload { d, a, i: i as u16 }, no);
+                }
+            }
+            Pat::Or(pats) => {
+                let (mut yes, mut last) = (vec![], vec![]);
+                for pat in pats {
+                    self.land(std::mem::take(&mut last));
+                    self.test(pat, a, &mut last);
+                    if last.is_empty() {
+                        break;
+                    }
+                    yes.push(self.jump());
+                }
+                // The jump after the last one goes to the next instruction, so only the failed tests of the last one leave.
+                self.land(yes);
+                no.extend(last);
+            }
+        }
+    }
+
+    fn inner(&mut self, pat: &Pat, get: impl Fn(R) -> Op, no: &mut Vec<usize>) {
+        match pat {
+            Pat::Any => {}
+            Pat::Bind(slot) => {
+                let reg = self.reg(*slot);
+                self.emit(get(reg));
+                self.bound.push(reg);
+            }
+            _ => {
+                let t = self.temp();
+                self.emit(get(t));
+                self.test(pat, t, no);
+                self.emit(Op::Clear(t));
+                self.next = t as usize;
+            }
+        }
+    }
+
+    // Loops
+
+    fn enter(&mut self, next: Next) {
+        self.scope.loops.push(Around { breaks: vec![], next, trys: self.scope.trys, bound: self.bound.len() });
+    }
+
+    /// The jumps of `break`, and those of `continue`.
+    fn leave(&mut self) -> (Vec<usize>, Vec<usize>) {
+        match self.scope.loops.pop() {
+            Some(Around { breaks, next: Next::Jumps(jumps), .. }) => (breaks, jumps),
+            Some(Around { breaks, .. }) => (breaks, vec![]),
+            None => (vec![], vec![]),
+        }
+    }
+
+    fn for_each(&mut self, pat: &'e Pat, list: &'e Expr, body: &'e Expr, dst: Dst) {
+        let from = self.bound.len();
+        let iter = self.over(list, true);
+        let both = match pat {
+            Pat::Tuple(pats) if pats.len() == 2 && iter.kind == Kind::Pairs => Some((&pats[0], &pats[1])),
+            _ => None,
+        };
+        let (first, second) = both.map_or((pat, None), |(k, v)| (k, Some(v)));
+        let (a, b) = (self.item(first), second.map(|v| self.item(v)));
+        let iter = self.open(iter);
+        self.enter(Next::Jumps(vec![]));
+        for (pat, reg) in [Some(first), second].into_iter().flatten().zip([Some(a), b].into_iter().flatten()) {
+            if !matches!(pat, Pat::Bind(_) | Pat::Any) {
+                let mut never = vec![];
+                self.test(pat, reg, &mut never);
+                self.land(never);
+            }
+        }
+        self.go(body, Dst::None);
+        let (breaks, again) = self.leave();
+        self.land(again);
+        self.close(&iter, a, b);
+        self.land(breaks);
+        self.end_iter(&iter);
+        for reg in [Some(a), b].into_iter().flatten() {
+            if iter.kind != Kind::Ints && !self.bound[from..].contains(&reg) {
+                self.emit(Op::Clear(reg));
+            }
+        }
+        self.unbind(from);
+        self.unit(dst);
+    }
+
+    /// The register that gets each item: that of the variable, when the pattern is only a name.
+    fn item(&mut self, pat: &Pat) -> R {
+        match pat {
+            Pat::Bind(slot) => self.reg(*slot),
+            _ => self.temp(),
+        }
+    }
+
+    /// Runs what a loop goes over. With `lazy` a list made from a range is not made.
+    fn over(&mut self, list: &'e Expr, lazy: bool) -> Iter {
+        let (state, position) = (self.temp(), self.temp());
+        let list = match &list.kind {
+            ExprKind::RangeToList(range) if lazy => range,
+            _ => list,
+        };
+        let kind = match (&list.ty, &list.kind) {
+            (Type::Range, ExprKind::Range { from, to, inclusive }) if lazy => {
+                self.go(from, Dst::Reg(state));
+                self.go(to, Dst::Reg(position));
+                if *inclusive {
+                    self.emit(Op::AddIntK(position, position, 1));
+                }
+                return Iter { state, kind: Kind::Ints, enter: 0 };
+            }
+            (Type::Range, _) => Kind::Ints,
+            (Type::Map(..), _) => Kind::Pairs,
+            (Type::Str, _) => Kind::Chars,
+            _ => Kind::Items,
+        };
+        self.go(list, Dst::Reg(state));
+        let kind = if kind == Kind::Ints && !lazy {
+            self.emit(Op::RangeToList(state, state));
+            Kind::Items
+        } else {
+            kind
+        };
+        match kind {
+            Kind::Ints => self.emit(Op::SplitRange(state)),
+            _ => self.emit(Op::Int(position, 0)),
+        };
+        if list.ty == Type::Json {
+            self.emit(Op::CheckList(state));
+        }
+        Iter { state, kind, enter: 0 }
+    }
+
+    /// The body of the loop begins here.
+    fn open(&mut self, iter: Iter) -> Iter {
+        Iter { enter: self.jump(), ..iter }
+    }
+
+    fn close(&mut self, iter: &Iter, d: R, second: Option<R>) {
+        self.land([iter.enter]);
+        let (s, to) = (iter.state, iter.enter as u32 + 1);
+        match (iter.kind, second) {
+            (Kind::Ints, _) => drop(self.emit(Op::NextInt { s, d, to })),
+            (Kind::Items, _) => drop(self.emit(Op::NextItem { s, d, to })),
+            (Kind::Chars, _) => drop(self.emit(Op::NextChar { s, d, to })),
+            (Kind::Pairs, Some(v)) => drop(self.emit(Op::NextPair { s, k: d, v, to })),
+            // One name for the pair. The two registers are free while this instruction runs.
+            (Kind::Pairs, None) => {
+                let (k, v) = (self.temp(), self.temp());
+                let more = self.emit(Op::NextPair { s, k, v, to: 0 });
+                let end = self.jump();
+                self.land([more]);
+                self.emit(Op::Tuple { d, start: k, n: 2 });
+                self.emit(Op::Loop { to });
+                self.land([end]);
+            }
+        }
+    }
+
+    fn end_iter(&mut self, iter: &Iter) {
+        if iter.kind != Kind::Ints {
+            self.emit(Op::Clear(iter.state));
+        }
+    }
+
+    // Functions given to builtins
+
+    fn callee(&mut self, f: &'e Expr) -> Callee<'e> {
+        match &f.kind {
+            ExprKind::Lambda(lambda) => Callee::Inline(lambda),
+            ExprKind::FuncRef(index) => {
+                let func = self.func(*index);
+                self.out.protos[func as usize].owns = true;
+                Callee::Direct(func)
+            }
+            _ => Callee::Value(self.operand(f, &[])),
+        }
+    }
+
+    /// `d = f(args)`. The arguments are handed over unless `keep` is set.
+    fn apply(&mut self, f: &Callee<'e>, args: &[R], keep: bool, d: R) {
+        if let Callee::Inline(lambda) = f {
+            return self.inline(lambda, args, keep, d, |me| me.go(&lambda.body, Dst::Reg(d)));
+        }
+        let mark = self.next;
+        let start = self.next as R;
+        for arg in args {
+            let t = self.temp();
+            self.load(t, *arg, keep);
+        }
+        match f {
+            Callee::Direct(func) => self.emit(Op::Call { d, start, func: *func }),
+            Callee::Value(o) => self.emit(Op::CallValue { d, f: o.reg, start }),
+            Callee::Inline(_) => 0,
+        };
+        self.next = mark;
+    }
+
+    /// Jumps when the function says `want` about this item.
+    fn ask(&mut self, f: &Callee<'e>, item: R, keep: bool, want: bool, jumps: &mut Vec<usize>) {
+        let t = self.temp();
+        match f {
+            Callee::Inline(lambda) if !Info::of_lambda(lambda).leaves => {
+                self.inline(lambda, &[item], keep, t, |me| me.cond(&lambda.body, want, jumps));
+            }
+            _ => {
+                self.apply(f, &[item], keep, t);
+                jumps.push(self.emit(if want { Op::JumpTrue { a: t, to: 0 } } else { Op::JumpFalse { a: t, to: 0 } }));
+            }
+        }
+    }
+
+    /// Compiles something with the names of a lambda in place. What it captures cannot change while it runs, so it reads the variables.
+    fn inline(&mut self, lambda: &'e Lambda, args: &[R], keep: bool, result: R, run: impl FnOnce(&mut Self)) {
+        if args.len() != lambda.params as usize {
+            return self.broken("a lambda with other parameters");
+        }
+        let mark = self.next;
+        let mut info = Info::of_lambda(lambda);
+        if keep {
+            info.last[..args.len()].fill(null());
+        }
+        let mut map = args.to_vec();
+        map.extend(lambda.captures.iter().map(|slot| self.reg(*slot)));
+        for grows in &info.grows[map.len()..lambda.slots as usize] {
+            let t = self.temp();
+            self.grows[t as usize] = *grows;
+            map.push(t);
+        }
+        let exit = Exit::Jump { result, jumps: vec![], bound: self.bound.len() };
+        let outer = replace(&mut self.scope, Scope { map, info, exit, trys: 0, loops: vec![] });
+        run(self);
+        if let Exit::Jump { jumps, .. } = replace(&mut self.scope, outer).exit {
+            self.land(jumps);
+        }
+        self.next = mark;
+    }
+
+    // Builtins
+
+    /// Builtins without a value. False when `e` is something else.
+    fn effect(&mut self, e: &'e Expr) -> bool {
+        let ExprKind::Builtin { id, change, args, .. } = &e.kind else { return false };
+        let name = builtins::ALL.get(*id as usize).map_or("", |b| b.name);
+        match (name, change, &args[..]) {
+            ("print", _, [value]) => {
+                let o = self.operand(value, &[]);
+                self.emit(Op::Print(o.reg));
+                self.done(o, &value.ty);
+            }
+            ("list.push", Some(Place { slot, path, .. }), [value]) if path.is_empty() => {
+                let t = self.temp();
+                self.go(value, Dst::Reg(t));
+                self.emit(Op::Push(self.reg(*slot), t));
+            }
+            ("map.insert", Some(Place { slot, path, .. }), [key, value]) if path.is_empty() => {
+                let k = self.operand(key, &[value]);
+                let v = self.temp();
+                self.go(value, Dst::Reg(v));
+                self.emit(Op::Insert { map: self.reg(*slot), k: k.reg, v });
+                self.done(k, &key.ty);
+            }
+            ("list.each", _, [list, f]) => {
+                let (iter, f) = (self.over(list, true), self.callee(f));
+                let (item, t) = (self.temp(), self.temp());
+                let iter = self.open(iter);
+                self.apply(&f, &[item], false, t);
+                self.close(&iter, item, None);
+                self.emit(Op::Clear(t));
+                self.end_iter(&iter);
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn builtin(&mut self, id: u16, types: &[Type], change: Option<&'e Place>, args: &'e [Expr], d: R) {
+        let Some(b) = builtins::ALL.get(id as usize) else { return self.broken("a builtin that is not there") };
+        if let (Run::Machine, None) = (b.run, change) {
+            return self.machine(b.name, args, d);
+        }
+        match (b.name, args) {
+            ("list.len" | "map.len", [a]) => {
+                let o = self.operand(a, &[]);
+                self.emit(Op::Len(d, o.reg));
+                return self.done(o, &a.ty);
+            }
+            ("map.get", [a, k]) => {
+                let (map, key) = (self.operand(a, &[k]), self.operand(k, &[]));
+                self.emit(Op::MapGet { d, map: map.reg, k: key.reg });
+                self.done(map, &a.ty);
+                return self.done(key, &k.ty);
+            }
+            ("option.or", [Expr { kind: ExprKind::Builtin { id, change: None, args: inner, .. }, .. }, other])
+                if builtins::ALL.get(*id as usize).is_some_and(|b| b.name == "map.get") && inner.len() == 2 =>
+            {
+                let (a, k) = (&inner[0], &inner[1]);
+                let (map, key) = (self.operand(a, &[k, other]), self.operand(k, &[other]));
+                let or = self.operand(other, &[]);
+                self.emit(Op::MapGetOr { d, map: map.reg, k: key.reg, other: or.reg });
+                self.done(map, &a.ty);
+                self.done(key, &k.ty);
+                return self.done(or, &other.ty);
+            }
+            _ => {}
+        }
+        let lib = if b.run == Run::Pure { tanda_std::lookup(b.name) } else { None };
+        let fits = match lib {
+            Some(Lib::Pure(_)) => change.is_none(),
+            Some(Lib::Change(_)) => change.is_some(),
+            None => b.run == Run::Host && change.is_none(),
+        };
+        if !fits {
+            return self.broken(&format!("the builtin {} cannot be called like this", b.name));
+        }
+        let later: Vec<&Expr> = args.iter().collect();
+        let (path, used) = change.map_or((vec![], vec![]), |place| self.path(place, &later));
+        // One argument can be read where it is. More of them have to stand next to each other.
+        let single = match (args, change) {
+            ([a], None) => Some(self.operand(a, &[])),
+            _ => None,
+        };
+        let start = single.map_or_else(|| self.window(args), |o| o.reg);
+        self.out.calls.push(CallCode { builtin: b, lib, types: types.to_vec(), args: args.len(), path });
+        let call = self.out.calls.len() as u32 - 1;
+        match change {
+            Some(place) => self.emit(Op::Change { d, slot: self.reg(place.slot), start, call }),
+            None if b.run == Run::Host => self.emit(Op::Host { d, start, call }),
+            None => self.emit(Op::Pure { d, start, call }),
+        };
+        for (i, a) in args.iter().enumerate() {
+            self.done(Operand { reg: start + i as R, temp: single.is_none_or(|o| o.temp) }, &a.ty);
+        }
+        used.into_iter().for_each(|(o, e)| self.done(o, &e.ty));
+    }
+
+    /// Builtins that call a function that they were given: loops that are written out here, so nothing runs inside of another run.
+    fn machine(&mut self, name: &str, args: &'e [Expr], d: R) {
+        match (name, args) {
+            ("fail", [msg]) => {
+                let o = self.operand(msg, &[]);
+                self.emit(Op::Fail(o.reg));
+            }
+            ("list.map" | "list.filter" | "list.filter_map" | "list.flat_map", [list, f]) => {
+                let (iter, f) = (self.over(list, true), self.callee(f));
+                let (out, item, t) = (self.temp(), self.temp(), self.temp());
+                self.emit(Op::NewList(out));
+                let iter = self.open(iter);
+                match name {
+                    "list.filter" => {
+                        let mut no = vec![];
+                        self.ask(&f, item, true, false, &mut no);
+                        self.emit(Op::Push(out, item));
+                        self.land(no);
+                    }
+                    _ => {
+                        self.apply(&f, &[item], false, t);
+                        self.emit(match name {
+                            "list.map" => Op::Push(out, t),
+                            "list.filter_map" => Op::PushSome(out, t),
+                            _ => Op::Extend(out, t),
+                        });
+                    }
+                }
+                self.close(&iter, item, None);
+                self.emit(Op::Clear(t));
+                self.end_iter(&iter);
+                self.emit(Op::Move(d, out));
+            }
+            ("list.par_map", [list, f]) => {
+                let t = self.temp();
+                self.go(list, Dst::Reg(t));
+                let o = self.operand(f, &[]);
+                self.emit(Op::ParMap { d, list: t, f: o.reg });
+                self.done(o, &f.ty);
+            }
+            ("list.fold", [list, init, f]) => {
+                let iter = self.over(list, true);
+                let acc = self.temp();
+                self.go(init, Dst::Reg(acc));
+                let (f, item) = (self.callee(f), self.temp());
+                let grows = init.ty == Type::Str && matches!(f, Callee::Inline(_));
+                self.grows[acc as usize] = grows;
+                let iter = self.open(iter);
+                self.apply(&f, &[acc, item], false, acc);
+                self.close(&iter, item, None);
+                self.end_iter(&iter);
+                self.load(d, acc, false);
+                if grows {
+                    self.emit(Op::Clear(acc));
+                }
+            }
+            ("list.any" | "list.all" | "list.count", [list, f]) => {
+                let (iter, f) = (self.over(list, true), self.callee(f));
+                let (item, count) = (self.temp(), self.temp());
+                let mut jumps = vec![];
+                self.emit(Op::Int(count, 0));
+                let iter = self.open(iter);
+                self.ask(&f, item, false, name == "list.any", &mut jumps);
+                if name == "list.count" {
+                    self.emit(Op::AddIntK(count, count, 1));
+                    self.land(std::mem::take(&mut jumps));
+                }
+                self.close(&iter, item, None);
+                self.end_iter(&iter);
+                if name == "list.count" {
+                    self.emit(Op::Move(d, count));
+                } else {
+                    self.emit(Op::Bool(d, name == "list.all"));
+                    let end = self.jump();
+                    self.land(jumps);
+                    self.end_iter(&iter);
+                    self.emit(Op::Bool(d, name == "list.any"));
+                    self.land([end]);
+                }
+            }
+            ("list.find" | "list.position", [list, f]) => {
+                let (iter, f) = (self.over(list, name == "list.find"), self.callee(f));
+                let item = self.temp();
+                let mut no = vec![];
+                let iter = self.open(iter);
+                self.ask(&f, item, true, false, &mut no);
+                if name == "list.position" {
+                    self.emit(Op::AddIntK(item, iter.state + 1, -1));
+                }
+                self.emit(Op::Wrap { how: Wrap::Some, d, a: item });
+                let end = self.jump();
+                self.land(no);
+                self.close(&iter, item, None);
+                self.constant(&Value::None, d);
+                self.land([end]);
+                self.end_iter(&iter);
+            }
+            ("list.sort_by" | "list.min_by" | "list.max_by" | "list.group_by" | "list.partition", [list, f]) => {
+                let (iter, f) = (self.over(list, false), self.callee(f));
+                let (keys, item, t) = (self.temp(), self.temp(), self.temp());
+                self.emit(Op::NewList(keys));
+                let iter = self.open(iter);
+                self.apply(&f, &[item], false, t);
+                self.emit(Op::Push(keys, t));
+                self.close(&iter, item, None);
+                let how = match name {
+                    "list.sort_by" => How::Sort,
+                    "list.min_by" => How::Min,
+                    "list.max_by" => How::Max,
+                    "list.group_by" => How::Group,
+                    _ => How::Partition,
+                };
+                self.emit(Op::Combine { how, d, list: iter.state, keys });
+            }
+            ("option.map" | "option.and_then" | "result.map", [value, f]) => {
+                let (full, how) = if name == "result.map" { (0, Wrap::Ok) } else { (1, Wrap::Some) };
+                let o = self.operand(value, &[f]);
+                let f = self.callee(f);
+                let (item, t) = (self.temp(), self.temp());
+                let empty = self.emit(Op::JumpNot { a: o.reg, variant: full, to: 0 });
+                self.emit(Op::Payload { d: item, a: o.reg, i: 0 });
+                self.done(o, &value.ty);
+                self.apply(&f, &[item], false, t);
+                self.emit(if name == "option.and_then" { Op::Move(d, t) } else { Op::Wrap { how, d, a: t } });
+                let end = self.jump();
+                self.land([empty]);
+                self.load(d, o.reg, !o.temp);
+                self.land([end]);
+            }
+            _ => self.broken(&format!("the builtin {name} cannot be called like this")),
+        }
+    }
+}
+
+fn around_next(loops: &[Around]) -> Option<u32> {
+    match loops.last()?.next {
+        Next::Back(top) => Some(top),
+        Next::Jumps(_) => None,
+    }
+}
+
+/// `a + b + c` of texts or lists as its parts, in order.
+fn chain<'e>(e: &'e Expr, parts: &mut Vec<&'e Expr>) {
+    match &e.kind {
+        ExprKind::Binary(BinOp::Add, a, b) if matches!(e.ty, Type::Str | Type::List(_)) => {
+            chain(a, parts);
+            chain(b, parts);
+        }
+        _ => parts.push(e),
+    }
+}
+
+/// Whether a value of this type already has the form of Json data.
+fn is_json(ty: &Type) -> bool {
+    match ty {
+        Type::Json | Type::Int | Type::Str | Type::Bool => true,
+        Type::List(item) => is_json(item),
+        Type::Map(k, v) => **k == Type::Str && is_json(v),
+        _ => false,
+    }
+}
+
+fn test_of(op: BinOp) -> Option<Test> {
+    Some(match op {
+        BinOp::Eq => Test::Eq,
+        BinOp::Ne => Test::Ne,
+        BinOp::Lt => Test::Lt,
+        BinOp::Le => Test::Le,
+        BinOp::Gt => Test::Gt,
+        BinOp::Ge => Test::Ge,
+        _ => return None,
+    })
+}
+
+/// The test for `b ? a`.
+fn swap(test: Test) -> Test {
+    match test {
+        Test::Lt => Test::Gt,
+        Test::Le => Test::Ge,
+        Test::Gt => Test::Lt,
+        Test::Ge => Test::Le,
+        Test::NotLt => Test::NotGt,
+        Test::NotLe => Test::NotGe,
+        Test::NotGt => Test::NotLt,
+        Test::NotGe => Test::NotLe,
+        same => same,
+    }
+}
+
+/// Whole numbers have no NaN, so `!(a < b)` is `a >= b`.
+fn whole(test: Test) -> Test {
+    match test {
+        Test::NotLt => Test::Ge,
+        Test::NotLe => Test::Gt,
+        Test::NotGt => Test::Le,
+        Test::NotGe => Test::Lt,
+        same => same,
+    }
+}
+
+fn jump_k(test: Test, a: R, k: i32) -> Op {
+    let to = 0;
+    match whole(test) {
+        Test::Lt => Op::JumpLtK { a, k, to },
+        Test::Le => Op::JumpLeK { a, k, to },
+        Test::Gt => Op::JumpGtK { a, k, to },
+        Test::Ge => Op::JumpGeK { a, k, to },
+        Test::Eq => Op::JumpEqK { a, k, to },
+        _ => Op::JumpNeK { a, k, to },
+    }
+}
+
+fn jump(test: Test, ty: &Type, a: R, b: R, free: u8) -> Op {
+    let to = 0;
+    match ty {
+        Type::Int => match whole(test) {
+            Test::Lt => Op::JumpLt { a, b, to },
+            Test::Le => Op::JumpLe { a, b, to },
+            Test::Gt => Op::JumpLt { a: b, b: a, to },
+            Test::Ge => Op::JumpLe { a: b, b: a, to },
+            Test::Eq => Op::JumpEq { a, b, to },
+            _ => Op::JumpNe { a, b, to },
+        },
+        Type::Float => Op::JumpFloat { test, a, b, to },
+        _ => Op::JumpCmp { test, free, a, b, to },
+    }
+}
