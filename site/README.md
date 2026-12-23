@@ -39,7 +39,7 @@ What the layout says about the project, such as its version and address, is in `
 - `src/content/docs/builtins.md` and `es/builtins.md`: `tools/builtins.mjs`, from `crates/core/src` and `src/data/builtins.*.json`. Runs before each build.
 - `/llms.txt`, `/llms-full.txt` and `/PAGE.md`: from the pages, during the build.
 - `src/data/benchmarks.json`: `python3 tools/benchmarks.py RESULTS.jsonl`, from results of `bench/agents/run.py`. While `runs` is empty the site says that nothing was measured.
-- `src/data/speed.json`: `node tools/speed.mjs`, from `bench/speed/results.json`. The state is `none`, `preliminary` or `measured`, and only the last one has numbers and charts.
+- `src/data/speed.json`: `node tools/speed.mjs`, from `bench/speed/results.json`. The state is `none`, `preliminary` or `measured`, and only the last one has numbers and charts. When the English text of a program changes in `run.py`, the tool stops until its Spanish text is there too.
 - **Never write a number into these two by hand.**
 - `public/social-*.png`: from `tools/social.html`, a picture of 1200 × 630.
 

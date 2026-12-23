@@ -204,6 +204,9 @@ h3 {
     min-height: 0;
     border-bottom: 1px solid var(--rule);
   }
+  & .frame.is-terminal:not(.has-title) .header {
+    display: none;
+  }
   & .frame pre {
     background: transparent;
     scrollbar-width: thin;
