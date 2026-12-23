@@ -16,6 +16,7 @@ fn says_what_was_expected() {
     one("fn (x: Int) { }", "P001 1:1");
     one("struct A { x Int }", "P001 1:14 expected `:` and the type of `x`, found `Int`");
     one("needs write(x)", "P001 1:13 expected a text in quotes, found `x`");
+    one("let a = 1; a.\nconst B = 1", "P001 2:1 expected a field or a method, found `const`");
     one("let x = 1 +", "P001 1:12 expected a value, found the end of the program");
     one("match x { 1 2 }", "P001 1:13 expected `=>`, found `2`");
     one("Row { a = 1 }", "P001 1:9 expected `:` after the name of a field fix: :");

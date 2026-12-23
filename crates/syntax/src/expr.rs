@@ -245,6 +245,8 @@ impl<'a> Parser<'a> {
                 self.bump();
                 return Ok(self.around(e, |e| ExprKind::TupleField(e, n as u32)));
             }
+            // A word of the language in the next line begins something else: `a.` was not finished.
+            Tok::Word(_) if self.token().nl => return Err(self.unexpected("a field or a method")),
             Tok::Name(_) | Tok::Word(_) => self.field_name()?,
             _ => return Err(self.unexpected("a field or a method")),
         };

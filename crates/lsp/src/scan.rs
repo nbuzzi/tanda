@@ -79,7 +79,11 @@ impl Scan<'_> {
                 b'"' => self.text(start, false, false),
                 b'\'' => {
                     let mark = self.bits.last().is_some_and(|p| p.end == start && matches!(self.bytes[p.start], b'&'));
-                    if mark { self.at += 1 } else { self.text(start, false, false) }
+                    if mark {
+                        self.at += 1
+                    } else {
+                        self.text(start, false, false)
+                    }
                 }
                 _ if word_byte(b) || b >= 128 => {
                     while word_byte(self.byte(0)) || self.byte(0) >= 128 {

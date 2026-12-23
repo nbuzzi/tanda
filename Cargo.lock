@@ -920,6 +920,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "tanda-lsp"
+version = "0.2.0"
+dependencies = [
+ "serde_json",
+ "tanda-check",
+ "tanda-core",
+ "tanda-syntax",
+]
+
+[[package]]
 name = "tanda-std"
 version = "0.2.0"
 dependencies = [

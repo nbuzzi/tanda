@@ -80,7 +80,8 @@ fn described(doc: &Doc, word: &str, span: Span, at: usize) -> Option<String> {
             return Some(code(&format!("{of}{word}: {ty}")));
         }
         let Some((b, of)) = builtin_of(doc, m) else {
-            let same = builtins::NOTHING.contains(&word).then(|| format!("`{word}` does nothing here: values are copied when they have to be."));
+            let same =
+                builtins::NOTHING.contains(&word).then(|| format!("`{word}` does nothing here: values are copied when they have to be."));
             return same.or_else(|| types.of(m.whole).map(|t| code(&format!("{word}(...): {t}"))));
         };
         let (sig, _) = show::builtin_text(b, of.as_ref(), true);

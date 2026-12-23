@@ -7,7 +7,9 @@ use tanda_core::{builtins, Span, Type};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
-    Local { mutable: bool },
+    Local {
+        mutable: bool,
+    },
     Param,
     Func(usize),
     Const(usize),
@@ -103,7 +105,8 @@ pub struct Member {
 }
 
 pub fn names(p: &Program, source: &str) -> Names {
-    let mut r = Resolver { source, out: Names::default(), top: HashMap::new(), types: HashMap::new(), scopes: vec![], piece: Piece::Main, p };
+    let mut r =
+        Resolver { source, out: Names::default(), top: HashMap::new(), types: HashMap::new(), scopes: vec![], piece: Piece::Main, p };
     r.declare();
     r.go();
     r.out
@@ -127,7 +130,14 @@ impl<'a> Resolver<'a> {
     }
 
     fn def(&mut self, kind: Kind, name: &Name) -> usize {
-        self.out.defs.push(Def { kind, name: name.text.clone(), span: name.span, seen: Span::default(), piece: self.piece, from: usize::MAX });
+        self.out.defs.push(Def {
+            kind,
+            name: name.text.clone(),
+            span: name.span,
+            seen: Span::default(),
+            piece: self.piece,
+            from: usize::MAX,
+        });
         let def = self.out.defs.len() - 1;
         self.used(name, def, Short::No);
         def
@@ -243,7 +253,8 @@ impl<'a> Resolver<'a> {
                 }
                 let real = self.written(pat.span, text);
                 // The parser turns `let Some(x) = e else { .. }` into two patterns, and only the first one stands in the text.
-                let twin = || self.out.defs.iter().rposition(|d| d.name == *text && pat.span.start <= d.span.start && d.span.end <= pat.span.end);
+                let twin =
+                    || self.out.defs.iter().rposition(|d| d.name == *text && pat.span.start <= d.span.start && d.span.end <= pat.span.end);
                 let def = match if real { None } else { twin() } {
                     Some(def) => {
                         self.out.defs[def].seen = seen;
