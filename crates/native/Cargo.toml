@@ -1,0 +1,18 @@
+[package]
+name = "tanda-native"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tanda-core.workspace = true
+tanda-ir.workspace = true
+tanda-lower.workspace = true
+tanda-opt.workspace = true
+tanda-rt.workspace = true
+tanda-vm.workspace = true
+tanda-x64.workspace = true
+
+[dev-dependencies]
+tanda-check.workspace = true
+tanda-syntax.workspace = true

@@ -1,0 +1,11 @@
+[package]
+name = "tanda-rt"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tanda-core.workspace = true
+tanda-std.workspace = true
+tanda-ir.workspace = true
+indexmap.workspace = true

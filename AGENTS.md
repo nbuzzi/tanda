@@ -22,6 +22,7 @@ text ──syntax──> ast ──check──> hir ──vm──> value ──
 | `crates/vm` | How a checked program runs: `compile.rs` makes instructions with registers, `exec.rs` runs them. Limits of time, depth and size |
 | `crates/std` | Builtins that need only their arguments: text, numbers, JSON, CSV, YAML, TOML, lists, maps. How a value becomes text |
 | `crates/host` | Files, programs, HTTP, variables: what is allowed, changes that wait until the end, the journal, `undo` |
+| `crates/ir`, `lower`, `opt`, `x64`, `rt`, `native` | Native code, which is being built and which no command uses yet. [docs/native.md](docs/native.md) is the plan, [docs/ir.md](docs/ir.md) and `docs/decisions` the contract. The first lines of each `lib.rs` say who owns it |
 | `crates/cli` | The options, one run from start to end (`run.rs`), what is shown (`output.rs`), MCP (`mcp.rs`, `tools.rs`, `tool.txt`) |
 | `GUIDE.md` | What an agent needs to write programs. `tanda guide` prints it. Every word is paid for in each conversation: at most 9,000 characters |
 | `bench/agents` | Does an agent need fewer tokens with it? Tasks, runner and report |

@@ -924,6 +924,17 @@ name = "tanda-ir"
 version = "0.2.0"
 
 [[package]]
+name = "tanda-lower"
+version = "0.2.0"
+dependencies = [
+ "tanda-check",
+ "tanda-core",
+ "tanda-ir",
+ "tanda-rt",
+ "tanda-syntax",
+]
+
+[[package]]
 name = "tanda-lsp"
 version = "0.2.0"
 dependencies = [
@@ -931,6 +942,38 @@ dependencies = [
  "tanda-check",
  "tanda-core",
  "tanda-syntax",
+]
+
+[[package]]
+name = "tanda-native"
+version = "0.2.0"
+dependencies = [
+ "tanda-check",
+ "tanda-core",
+ "tanda-ir",
+ "tanda-lower",
+ "tanda-opt",
+ "tanda-rt",
+ "tanda-syntax",
+ "tanda-vm",
+ "tanda-x64",
+]
+
+[[package]]
+name = "tanda-opt"
+version = "0.2.0"
+dependencies = [
+ "tanda-ir",
+]
+
+[[package]]
+name = "tanda-rt"
+version = "0.2.0"
+dependencies = [
+ "indexmap",
+ "tanda-core",
+ "tanda-ir",
+ "tanda-std",
 ]
 
 [[package]]
@@ -962,6 +1005,13 @@ dependencies = [
  "tanda-core",
  "tanda-std",
  "tanda-syntax",
+]
+
+[[package]]
+name = "tanda-x64"
+version = "0.2.0"
+dependencies = [
+ "tanda-ir",
 ]
 
 [[package]]

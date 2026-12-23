@@ -1,0 +1,8 @@
+[package]
+name = "tanda-opt"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tanda-ir.workspace = true

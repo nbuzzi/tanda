@@ -1,0 +1,14 @@
+[package]
+name = "tanda-lower"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tanda-core.workspace = true
+tanda-ir.workspace = true
+tanda-rt.workspace = true
+
+[dev-dependencies]
+tanda-check.workspace = true
+tanda-syntax.workspace = true
