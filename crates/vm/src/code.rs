@@ -1,7 +1,7 @@
 //! What runs: one flat list of instructions for a machine with registers. The slots of a function are its first registers.
 use std::cmp::Ordering;
 use std::sync::Arc;
-use tanda_core::builtins::Builtin;
+use tanda_core::builtins::{Builtin, Cost};
 use tanda_core::types::EnumType;
 use tanda_core::value::Key;
 use tanda_core::{Span, Type, Value};
@@ -217,6 +217,8 @@ pub enum Op {
         list: R,
         f: R,
     },
+    /// Counts the weight of this value
+    Cost(R),
     Print(R),
     Fail(R),
 
@@ -484,6 +486,15 @@ pub enum PartCode {
     Reg(R, Option<Arc<str>>, bool),
 }
 
+/// What it costs to make a text of parts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Price {
+    /// The weight of the text
+    Whole,
+    /// The weight of each part from this one on
+    Parts { from: usize },
+}
+
 #[derive(Debug, Clone, Copy)]
 pub enum StepCode {
     Field(u32),
@@ -501,6 +512,7 @@ pub struct SetCode {
 pub struct CallCode {
     pub builtin: &'static Builtin,
     pub lib: Option<tanda_std::Lib>,
+    pub cost: Cost,
     pub types: Vec<Type>,
     pub args: usize,
     pub path: Vec<StepCode>,
@@ -534,7 +546,7 @@ pub struct Code {
     /// Function, and how many values it captures
     pub lambdas: Vec<(u32, usize)>,
     pub sets: Vec<SetCode>,
-    pub parts: Vec<Vec<PartCode>>,
+    pub parts: Vec<(Vec<PartCode>, Price)>,
     pub fails: Vec<FailCode>,
     /// It can nest values or calls of the machine itself deeply, and needs a big stack
     pub deep: bool,

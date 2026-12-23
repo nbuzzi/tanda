@@ -1,6 +1,6 @@
 //! `par_map`: the same as `map`, on several threads.
 use crate::code::Closure;
-use crate::exec::{too_deep, Vm};
+use crate::exec::Vm;
 use crate::values::{fault, Fault};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
@@ -27,8 +27,23 @@ struct Job<'a, 'vm> {
     next: AtomicUsize,
     /// The first item known to fail. Later ones do not matter any more.
     failed: AtomicUsize,
-    error: Mutex<Option<(usize, Fault)>>,
-    results: Mutex<Vec<(usize, Vec<Value>)>>,
+    error: Mutex<Option<Failed>>,
+    results: Mutex<Vec<Done>>,
+}
+
+/// Part of the items, from `start` on
+struct Done {
+    start: usize,
+    steps: u64,
+    values: Vec<Value>,
+}
+
+struct Failed {
+    at: usize,
+    /// Where its part begins, and the steps from there to the error
+    start: usize,
+    steps: u64,
+    error: Fault,
 }
 
 impl Vm<'_> {
@@ -36,12 +51,11 @@ impl Vm<'_> {
         let list = if let Value::List(_) = list { list } else { self.list_of(&list)? };
         let (Value::List(items), Value::Func(f)) = (&list, &f) else { return Err(fault("a list and a function")) };
         let Some(f) = f.downcast_ref::<Closure>() else { return Err(fault("a function")) };
-        if self.depth > self.limits.depth {
-            return Err(too_deep(self.limits.depth));
-        }
         let proto = &self.code.protos[f.func as usize];
         let threads = processors().min(items.len());
-        let alone = self.worker || !self.code.parallel(f.func) || (proto.does.light && items.len() <= SMALL);
+        // One after the other, the limit of steps is passed at the same place on every computer.
+        let counts = self.limits.steps != u64::MAX;
+        let alone = counts || self.worker || !self.code.parallel(f.func) || (proto.does.light && items.len() <= SMALL);
         if alone || threads < 2 {
             return items.iter().map(|item| self.invoke(stack, base, f, item.clone())).collect::<Result<_, _>>().map(Value::list);
         }
@@ -56,13 +70,19 @@ impl Vm<'_> {
             results: Mutex::new(vec![]),
         };
         std::thread::scope(|scope| job.work(scope, threads - 1));
-        if let Some((_, error)) = job.error.into_inner().unwrap_or_else(PoisonError::into_inner) {
-            return Err(error);
-        }
         let mut results = job.results.into_inner().unwrap_or_else(PoisonError::into_inner);
-        results.sort_unstable_by_key(|(start, _)| *start);
+        if let Some(failed) = job.error.into_inner().unwrap_or_else(PoisonError::into_inner) {
+            // As if they had run one after the other: what others did beyond this item does not count.
+            let before = results.iter().filter(|done| done.start < failed.start).map(|done| done.steps);
+            self.pay_much(before.sum::<u64>() + failed.steps)?;
+            return Err(failed.error);
+        }
+        results.sort_unstable_by_key(|done| done.start);
         let mut all = Vec::with_capacity(items.len());
-        results.into_iter().for_each(|(_, mut part)| all.append(&mut part));
+        for mut done in results {
+            all.append(&mut done.values);
+            self.pay_much(done.steps)?;
+        }
         self.look()?;
         Ok(Value::list(all))
     }
@@ -85,22 +105,23 @@ impl Job<'_, '_> {
                 return;
             }
             let part = &self.items[start..self.items.len().min(start + self.chunk)];
-            let mut done = Vec::with_capacity(part.len());
+            let (mut values, before) = (Vec::with_capacity(part.len()), vm.used());
             for (i, item) in part.iter().enumerate() {
                 match vm.invoke(&mut stack, 0, self.f, item.clone()) {
-                    Ok(value) => done.push(value),
-                    Err(error) => return self.fail(start + i, error),
+                    Ok(value) => values.push(value),
+                    Err(error) => return self.fail(Failed { at: start + i, start, steps: vm.used() - before, error }),
                 }
             }
-            self.results.lock().unwrap_or_else(PoisonError::into_inner).push((start, done));
+            let done = Done { start, steps: vm.used() - before, values };
+            self.results.lock().unwrap_or_else(PoisonError::into_inner).push(done);
         }
     }
 
-    fn fail(&self, at: usize, error: Fault) {
-        self.failed.fetch_min(at, Ordering::Relaxed);
+    fn fail(&self, failed: Failed) {
+        self.failed.fetch_min(failed.at, Ordering::Relaxed);
         let mut first = self.error.lock().unwrap_or_else(PoisonError::into_inner);
-        if first.as_ref().is_none_or(|(i, _)| at < *i) {
-            *first = Some((at, error));
+        if first.as_ref().is_none_or(|other| failed.at < other.at) {
+            *first = Some(failed);
         }
     }
 }

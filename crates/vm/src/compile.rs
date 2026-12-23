@@ -81,6 +81,8 @@ enum Next {
 }
 
 struct Around {
+    /// The whole loop: where its turns are counted
+    span: Span,
     breaks: Vec<usize>,
     next: Next,
     trys: u32,
@@ -497,14 +499,16 @@ impl<'e> Compiler<'e> {
             ExprKind::For { pat, iter, body } => self.for_each(pat, iter, body, dst),
             ExprKind::Break | ExprKind::Continue => {
                 let Some(around) = self.scope.loops.last() else { return self.broken("no loop here") };
-                let (trys, bound) = (around.trys, around.bound);
+                let (trys, bound, whole) = (around.trys, around.bound, around.span);
                 self.end_trys(trys);
                 self.clear(bound);
                 let back = match around_next(&self.scope.loops) {
                     Some(top) if matches!(e.kind, ExprKind::Continue) => Some(top),
                     _ => None,
                 };
+                let span = replace(&mut self.span, whole);
                 let at = self.emit(back.map_or(Op::Jump { to: 0 }, |to| Op::Loop { to }));
+                self.span = span;
                 if let (Some(around), None) = (self.scope.loops.last_mut(), back) {
                     match &mut around.next {
                         Next::Jumps(jumps) if matches!(e.kind, ExprKind::Continue) => jumps.push(at),
@@ -610,14 +614,23 @@ impl<'e> Compiler<'e> {
             ExprKind::RangeToList(a) => {
                 let o = self.operand(a, &[]);
                 self.emit(Op::RangeToList(d, o.reg));
+                self.emit(Op::Cost(d));
             }
             ExprKind::ToJson(a) => {
+                let counts = !matches!(a.kind, ExprKind::Const(_));
                 if matches!(a.ty, Type::Json | Type::Int | Type::Str | Type::Bool | Type::Never) {
-                    return self.go(a, Dst::Reg(d));
+                    self.go(a, Dst::Reg(d));
+                    if a.ty == Type::Str && counts {
+                        self.emit(Op::Cost(d));
+                    }
+                    return;
                 }
                 let t = self.temp();
                 self.go(a, Dst::Reg(t));
                 self.emit(Op::ToJson { d, a: t, convert: !is_json(&a.ty) });
+                if counts {
+                    self.emit(Op::Cost(d));
+                }
             }
             ExprKind::Call(func, args) => {
                 let func = self.func(*func);
@@ -758,15 +771,26 @@ impl<'e> Compiler<'e> {
                     Part::Value(e, format) => regs.next().map(|o| PartCode::Reg(o.reg, format.clone(), o.temp && heap(&e.ty))),
                 });
                 let parts = parts.collect();
-                self.join(d, parts);
+                self.join(d, parts, Price::Whole);
             }
             _ => self.go(e, Dst::Reg(d)),
         }
     }
 
-    fn join(&mut self, d: R, parts: Vec<PartCode>) {
-        self.out.parts.push(parts);
+    fn join(&mut self, d: R, parts: Vec<PartCode>, price: Price) {
+        self.out.parts.push((parts, price));
         self.emit(Op::Join { d, parts: self.out.parts.len() as u32 - 1 });
+    }
+
+    /// A text from the parts of a chain of `+`, of which those from `from` on count.
+    fn chained(&mut self, d: R, parts: &[&'e Expr], from: usize) {
+        let regs = self.operands(parts);
+        let parts = regs.iter().zip(parts).map(|(o, e)| match &e.kind {
+            ExprKind::Const(Value::Str(text)) => PartCode::Text(text.clone()),
+            _ => PartCode::Reg(o.reg, None, o.temp),
+        });
+        let parts = parts.collect();
+        self.join(d, parts, Price::Parts { from });
     }
 
     fn shape(&mut self, fields: &Arc<Fields>) -> u32 {
@@ -815,13 +839,7 @@ impl<'e> Compiler<'e> {
                     return self.append(d, &parts[1..]);
                 }
                 if *ty == Type::Str {
-                    let regs = self.operands(&parts);
-                    let parts = regs.iter().zip(&parts).map(|(o, e)| match &e.kind {
-                        ExprKind::Const(Value::Str(text)) => PartCode::Text(text.clone()),
-                        _ => PartCode::Reg(o.reg, None, o.temp),
-                    });
-                    let parts = parts.collect();
-                    return self.join(d, parts);
+                    return self.chained(d, &parts, 1);
                 }
                 let t = self.temp();
                 self.go(parts[0], Dst::Reg(t));
@@ -841,7 +859,8 @@ impl<'e> Compiler<'e> {
         }
     }
 
-    /// Adds `parts` at the end of the text or list in `d`, after all of them have run.
+    /// Adds `parts` at the end of the text or list in `d`, after all of them have run. Each instruction counts the weight of its part;
+    /// a list that is written there with few items weighs nothing.
     fn append(&mut self, d: R, parts: &[&'e Expr]) {
         let mut ready = vec![];
         for (i, part) in parts.iter().enumerate() {
@@ -928,9 +947,27 @@ impl<'e> Compiler<'e> {
                 (Some(op), ty) => self.arithmetic(op, ty, slot, slot, value),
             };
         }
-        let (path, used) = self.path(place, &[value]);
+        // `x.y += a + b` is one chain, like `x += a + b`.
+        let mut parts = vec![];
+        match (op, &value.ty) {
+            (Some(BinOp::Add), Type::Str | Type::List(_)) => chain(value, &mut parts),
+            _ => parts.push(value),
+        }
+        let (path, used) = self.path(place, &parts);
         let v = self.temp();
-        self.go(value, Dst::Reg(v));
+        match (&parts[..], &value.ty) {
+            ([_], ty) => {
+                self.go(value, Dst::Reg(v));
+                if op == Some(BinOp::Add) && matches!(ty, Type::Str | Type::List(_)) {
+                    self.emit(Op::Cost(v));
+                }
+            }
+            (_, Type::Str) => self.chained(v, &parts, 0),
+            _ => {
+                self.emit(Op::NewList(v));
+                self.append(v, &parts);
+            }
+        }
         self.out.sets.push(SetCode { path, op, json: value.ty == Type::Json });
         let span = replace(&mut self.span, place.span);
         self.emit(Op::Set { slot, v, path: self.out.sets.len() as u32 - 1 });
@@ -1021,7 +1058,8 @@ impl<'e> Compiler<'e> {
                 (ExprKind::Const(k), _) => Some((b, k)),
                 _ => None,
             };
-            if let Some((e, k)) = sides {
+            // One that weighs something is compared like a variable, which counts it.
+            if let Some((e, k)) = sides.filter(|(_, k)| crate::values::weight(k) == 0) {
                 let o = self.operand(e, &[]);
                 let (a, k, free) = (o.reg, self.add_const(k.clone()), o.temp && heap(&e.ty));
                 jumps.push(self.emit(match test {
@@ -1167,7 +1205,7 @@ impl<'e> Compiler<'e> {
     // Loops
 
     fn enter(&mut self, next: Next) {
-        self.scope.loops.push(Around { breaks: vec![], next, trys: self.scope.trys, bound: self.bound.len() });
+        self.scope.loops.push(Around { span: self.span, breaks: vec![], next, trys: self.scope.trys, bound: self.bound.len() });
     }
 
     /// The jumps of `break`, and those of `continue`.
@@ -1220,11 +1258,11 @@ impl<'e> Compiler<'e> {
         }
     }
 
-    /// Runs what a loop goes over. With `lazy` a list made from a range is not made.
+    /// Runs what a loop goes over. With `lazy` a list made from a range is not made. Otherwise it is, and that is not counted either.
     fn over(&mut self, list: &'e Expr, lazy: bool) -> Iter {
         let (state, position) = (self.temp(), self.temp());
         let list = match &list.kind {
-            ExprKind::RangeToList(range) if lazy => range,
+            ExprKind::RangeToList(range) => range,
             _ => list,
         };
         let kind = match (&list.ty, &list.kind) {
@@ -1243,7 +1281,9 @@ impl<'e> Compiler<'e> {
         };
         self.go(list, Dst::Reg(state));
         let kind = if kind == Kind::Ints && !lazy {
+            let span = replace(&mut self.span, list.span);
             self.emit(Op::RangeToList(state, state));
+            self.span = span;
             Kind::Items
         } else {
             kind
@@ -1278,7 +1318,8 @@ impl<'e> Compiler<'e> {
                 let end = self.jump();
                 self.land([more]);
                 self.emit(Op::Tuple { d, start: k, n: 2 });
-                self.emit(Op::Loop { to });
+                // The turn was counted by the instruction that gave the pair.
+                self.emit(Op::Jump { to });
                 self.land([end]);
             }
         }
@@ -1448,7 +1489,7 @@ impl<'e> Compiler<'e> {
             _ => None,
         };
         let start = single.map_or_else(|| self.window(args), |o| o.reg);
-        self.out.calls.push(CallCode { builtin: b, lib, types: types.to_vec(), args: args.len(), path });
+        self.out.calls.push(CallCode { builtin: b, lib, cost: builtins::cost(b.name), types: types.to_vec(), args: args.len(), path });
         let call = self.out.calls.len() as u32 - 1;
         match change {
             Some(place) => self.emit(Op::Change { d, slot: self.reg(place.slot), start, call }),
@@ -1496,6 +1537,8 @@ impl<'e> Compiler<'e> {
             }
             ("list.par_map", [list, f]) => {
                 let t = self.temp();
+                // Like the other loops it goes over a range itself.
+                let list = if let ExprKind::RangeToList(range) = &list.kind { range } else { list };
                 self.go(list, Dst::Reg(t));
                 let o = self.operand(f, &[]);
                 self.emit(Op::ParMap { d, list: t, f: o.reg });

@@ -12,6 +12,7 @@ Pasarse de uno de estos detiene el programa con R009, y no cambia ningún archiv
 | Qué | Límite |
 |---|---|
 | Tiempo de una ejecución, con los programas que inicia y sus pedidos | 60 segundos, o `--seconds N` |
+| Pasos | ninguno, o `--steps N` |
 | Elementos de una lista o un mapa | 10 000 000 |
 | Texto o datos en un valor | 256 MB |
 | Llamadas unas dentro de otras | 1000 |
@@ -19,7 +20,18 @@ Pasarse de uno de estos detiene el programa con R009, y no cambia ningún archiv
 | Datos dentro de datos, en JSON, YAML y TOML | 256 niveles |
 | Líneas que encuentra `search` | 10 000 |
 
-Solo el tiempo tiene una opción.
+Solo el tiempo y los pasos tienen una opción.
+
+Un paso es una llamada, una vuelta de un bucle, o algo de trabajo con muchos datos. Los segundos dependen de la computadora y los pasos no: con `--steps N` un programa termina en el mismo lugar en todas partes.
+
+```sh
+tanda --steps 1000 -e 'loop { }'
+```
+
+```text
+R009 1:1 more than 1000 steps
+loop { }
+```
 
 ```tanda error=R009
 fn down(n: Int) -> Int { down(n + 1) }

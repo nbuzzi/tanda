@@ -206,6 +206,56 @@ pub const ALL: &[Builtin] = &[
     machine("result.map", "(Result<T, E>, fn(T) -> U) -> Result<U, E>", ""),
 ];
 
+/// What a call of a builtin costs in steps. SPEC.md, section 7, says what the weight of a value is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cost {
+    /// Nothing: it looks at one place, or changes one place
+    Free,
+    /// The weight of its arguments and of its result, without the place that it changes
+    Data,
+    /// The same, and the weight that the place had, because everything behind it moves
+    Place,
+}
+
+/// Every builtin of Option and Result is free too.
+const FREE: &[&str] = &[
+    "str.is_empty",
+    "bytes.len",
+    "json.get",
+    "json.has",
+    "json.list",
+    "json.str",
+    "json.int",
+    "json.float",
+    "json.bool",
+    "json.is_null",
+    "json.set",
+    "list.len",
+    "list.is_empty",
+    "list.first",
+    "list.last",
+    "list.get",
+    "list.push",
+    "list.pop",
+    "map.len",
+    "map.is_empty",
+    "map.get",
+    "map.has",
+    "map.insert",
+];
+const MOVES: &[&str] = &["json.remove", "list.insert", "list.remove", "map.remove"];
+
+/// The cost of the builtin with this name. The ones that are given a function (`Run::Machine`) have rules of their own.
+pub fn cost(name: &str) -> Cost {
+    if name.starts_with("option.") || name.starts_with("result.") || FREE.contains(&name) {
+        Cost::Free
+    } else if MOVES.contains(&name) {
+        Cost::Place
+    } else {
+        Cost::Data
+    }
+}
+
 /// Names that agents bring from Rust, Python and JavaScript, and what they mean here. The checker accepts them silently.
 pub const SAME: &[(&str, &str)] = &[
     ("length", "len"),
@@ -262,6 +312,9 @@ mod tests {
             assert_eq!(b.run == Run::Host, b.effect != None, "{}", b.name);
             let calls = s.params.iter().any(|p| matches!(p, crate::Type::Fn(..)));
             assert!(!calls || b.run == Run::Machine, "{} calls a function", b.name);
+        }
+        for name in FREE.iter().chain(MOVES) {
+            assert!(seen.contains(name), "{name} has a cost and is not there");
         }
         for (_, name) in SAME {
             assert!(ALL.iter().any(|b| b.name.rsplit('.').next() == Some(*name)), "{name}");
