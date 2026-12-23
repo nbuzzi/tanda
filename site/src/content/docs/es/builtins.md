@@ -1,12 +1,12 @@
 ---
 title: Funciones incluidas
-description: Las 160 funciones y métodos incluidos, con sus tipos y lo que tocan.
+description: Las 163 funciones y métodos incluidos, con sus tipos y lo que tocan.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 160. `tanda builtins PALABRA` busca lo mismo en la terminal.
+Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 163. `tanda builtins PALABRA` busca lo mismo en la terminal.
 
 `[T].map(fn(T) -> U) -> [U]` es un método: se llama `xs.map(f)`. `T`, `U`, `K`, `V` y `E` son cualquier tipo. Una función sin punto adelante también se puede llamar como método de su primer argumento: `read(p)` y `p.read()` son lo mismo. Un rango sirve donde sirve una lista de Int.
 
@@ -115,6 +115,9 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-float-abs">Float.<b>abs</b>() <i>-&#62;</i> Float</code> | El número sin su signo. `(-1.5).abs()` da `1.5`. |
 | <code id="fn-float-sqrt">Float.<b>sqrt</b>() <i>-&#62;</i> Float</code> | La raíz cuadrada. `9.0.sqrt()` da `3.0`. La de un número negativo es `NaN`, y no un error. |
 | <code id="fn-float-pow">Float.<b>pow</b>(Float) <i>-&#62;</i> Float</code> | El número elevado a una potencia, que puede tener decimales. `9.0.pow(0.5)` da `3.0`. Un resultado demasiado grande es `inf`. |
+| <code id="fn-float-sin">Float.<b>sin</b>() <i>-&#62;</i> Float</code> | El seno de un ángulo en radianes: `1.0.sin()` da `0.8414709848078965`. Desde grados: `(a * 3.141592653589793 / 180).sin()`. El de `inf` es `NaN`, y no un error. El resultado tiene los mismos dígitos en todos los sistemas. |
+| <code id="fn-float-cos">Float.<b>cos</b>() <i>-&#62;</i> Float</code> | El coseno de un ángulo en radianes. `0.0.cos()` da `1.0`. Como en `sin`, el de `inf` es `NaN`, y los dígitos son los mismos en todos los sistemas. La tangente es `x.sin() / x.cos()`. |
+| <code id="fn-float-atan2">Float.<b>atan2</b>(Float) <i>-&#62;</i> Float</code> | El ángulo desde el centro hasta el punto (x, y) en radianes, de -pi a pi, con y antes del punto: `1.0.atan2(-1.0)` da `2.356194490192345`, que son 135 grados. No se divide nada, así que x puede ser 0. El arco tangente de un solo número es `x.atan2(1.0)`. Los dígitos son los mismos en todos los sistemas. |
 | <code id="fn-float-floor">Float.<b>floor</b>() <i>-&#62;</i> Int</code> | Hacia abajo, a un número entero. `(-1.5).floor()` da `-2`. Error R001 con `NaN` y con lo que no entra en un Int. |
 | <code id="fn-float-ceil">Float.<b>ceil</b>() <i>-&#62;</i> Int</code> | Hacia arriba, a un número entero. `1.2.ceil()` da `2`. Error R001 como en `floor`. |
 | <code id="fn-float-round">Float.<b>round</b>() <i>-&#62;</i> Int</code> | Al número entero más cercano, y desde la mitad hacia afuera del cero. `2.5.round()` da `3` y `(-2.5).round()` da `-3`. Para decimales, usá `fixed` o `f"{x:.2}"`. Error R001 como en `floor`. |
