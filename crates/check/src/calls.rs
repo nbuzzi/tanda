@@ -1,0 +1,776 @@
+//! Calls: functions of the program, builtins, methods and variants.
+use crate::effects;
+use crate::expr::{count, is_place, Spot};
+use crate::settle::Job;
+use crate::typing::{bad, ex, is_postfix, list, option};
+use crate::wants::Want;
+use crate::{builtin, signature, Cx};
+use tanda_core::ast::{self, ExprKind as A, Name, TypeExpr};
+use tanda_core::hir::{Expr, ExprKind};
+use tanda_core::{builtins, closest, Diag, Effect, Fix, Span, Type, Value};
+
+/// An argument: not looked at yet, or already done because the method was not known in time.
+pub enum Arg<'e> {
+    Ast(&'e ast::Expr),
+    Done(Expr),
+}
+
+/// What a method is called on. A method that changes it needs the place.
+pub enum Recv {
+    Value(Expr),
+    Place(Spot),
+}
+
+impl Recv {
+    pub fn ty(&self) -> &Type {
+        match self {
+            Recv::Value(e) => &e.ty,
+            Recv::Place(spot) => &spot.ty,
+        }
+    }
+    fn read(self) -> Expr {
+        match self {
+            Recv::Value(e) => e,
+            Recv::Place(spot) => spot.read(),
+        }
+    }
+    fn span(&self) -> Span {
+        match self {
+            Recv::Value(e) => e.span,
+            Recv::Place(spot) => spot.span,
+        }
+    }
+}
+
+/// The word before the dot in the names of `builtins`.
+fn prefix(ty: &Type) -> &'static str {
+    match ty {
+        Type::Int => "int",
+        Type::Float => "float",
+        Type::Str => "str",
+        Type::Bytes => "bytes",
+        Type::Json => "json",
+        Type::List(_) | Type::Range => "list",
+        Type::Map(..) => "map",
+        Type::Option(_) => "option",
+        Type::Result(..) => "result",
+        _ => "",
+    }
+}
+
+/// The builtin `prefix.name` that takes this many arguments after the receiver, also under a name of another language.
+fn method_of(prefix: &str, name: &str, args: usize) -> Option<u16> {
+    let fits = |name: &str| builtin(&format!("{prefix}.{name}")).filter(|id| signature(*id).params.len() == args + 1);
+    fits(name).or_else(|| builtins::SAME.iter().filter(|(other, _)| *other == name).find_map(|(_, same)| fits(same)))
+}
+
+fn is_changing(name: &str) -> bool {
+    let changes = |name: &str| {
+        (0..builtins::ALL.len() as u16)
+            .any(|id| signature(id).changes && builtins::ALL[id as usize].name.split_once('.').is_some_and(|(_, n)| n == name))
+    };
+    changes(name) || builtins::SAME.iter().any(|(other, same)| *other == name && changes(same))
+}
+
+impl Cx<'_> {
+    pub fn arg(&mut self, arg: Arg, want: &Type) -> Expr {
+        match arg {
+            Arg::Ast(e) => self.check(e, want),
+            Arg::Done(e) => self.coerce(e, want),
+        }
+    }
+
+    pub fn value(&mut self, arg: Arg) -> Expr {
+        match arg {
+            Arg::Ast(e) => self.expr(e, None),
+            Arg::Done(e) => e,
+        }
+    }
+
+    /// Looks at the arguments of a call that is wrong, so that mistakes in them are reported too.
+    fn visit(&mut self, args: Vec<Arg>, span: Span) -> Expr {
+        args.into_iter().for_each(|a| drop(self.value(a)));
+        bad(span)
+    }
+
+    // ---- calls ----
+
+    pub fn call(&mut self, func: &ast::Expr, types: &[TypeExpr], args: &[ast::Expr], hint: Option<&Type>, span: Span) -> Expr {
+        let given: Vec<Arg> = args.iter().map(Arg::Ast).collect();
+        match &func.kind {
+            A::Name(name) => {
+                let local = self.peek(name).map(|l| l.ty.clone()).map(|t| self.known(&t));
+                let known = self.funcs.contains_key(name.as_str()) || builtin(name).is_some_and(|_| !name.contains('.'));
+                // `let files = files("*")` hides the function only for what is not a call.
+                if local.as_ref().is_some_and(|t| matches!(t, Type::Fn(..) | Type::Var(_) | Type::Never) || !known) {
+                    return self.call_value(func, given, span);
+                }
+                if let Some(&index) = self.funcs.get(name.as_str()) {
+                    if !types.is_empty() {
+                        self.error("C022", span, format!("{name} takes no types"));
+                    }
+                    return self.call_func(index, given, span);
+                }
+                if let "Some" | "Ok" | "Err" = name.as_str() {
+                    return self.wrap(name, given, hint, span);
+                }
+                if let Some(id) = builtin(name).filter(|_| !name.contains('.')) {
+                    let types = types.iter().map(|t| self.type_of(t, true)).collect();
+                    return self.call_builtin(id, None, given, types, hint, span);
+                }
+                self.no_function(name, func.span, args, span);
+                self.visit(given, span)
+            }
+            A::Path(of, name) => self.call_path(of, name, given, hint, span),
+            _ => self.call_value(func, given, span),
+        }
+    }
+
+    fn call_value(&mut self, func: &ast::Expr, args: Vec<Arg>, span: Span) -> Expr {
+        let f = self.expr(func, None);
+        match self.known(&f.ty) {
+            Type::Fn(params, ret) => {
+                if params.len() != args.len() {
+                    let ty = self.full(&f.ty);
+                    self.error("C022", span, format!("{ty} takes {}, found {}", count(params.len(), "argument"), args.len()));
+                    return self.visit(args, span);
+                }
+                let args = args.into_iter().zip(&params).map(|(a, p)| self.arg(a, p)).collect();
+                ex(ExprKind::CallValue(Box::new(f), args), *ret, span)
+            }
+            Type::Var(_) => {
+                let args: Vec<Expr> = args.into_iter().map(|a| self.value(a)).collect();
+                let ret = self.fresh();
+                let want = Type::Fn(args.iter().map(|a| a.ty.clone()).collect(), Box::new(ret.clone()));
+                let f = self.coerce(f, &want);
+                ex(ExprKind::CallValue(Box::new(f), args), ret, span)
+            }
+            Type::Never => {
+                self.visit(args, span);
+                f
+            }
+            ty => {
+                let ty = self.full(&ty);
+                self.error("C023", func.span, format!("{ty} is not a function"));
+                self.visit(args, span)
+            }
+        }
+    }
+
+    fn call_func(&mut self, index: u32, args: Vec<Arg>, span: Span) -> Expr {
+        let sig = &self.sigs[index as usize];
+        let (params, result) = (sig.params.clone(), sig.result.clone());
+        if params.len() != args.len() {
+            let list: Vec<String> = params.iter().map(|(n, t)| format!("{n}: {t}")).collect();
+            let msg = format!("{} takes {} ({}), found {}", sig.name, count(params.len(), "argument"), list.join(", "), args.len());
+            self.error("C022", span, msg);
+            return self.visit(args, span);
+        }
+        self.f.touch.call(index, span);
+        let args = args.into_iter().zip(&params).map(|(a, (_, t))| self.arg(a, t)).collect();
+        ex(ExprKind::Call(index, args), result, span)
+    }
+
+    /// `Some(x)`, `Ok(x)` and `Err(x)`
+    fn wrap(&mut self, name: &str, args: Vec<Arg>, hint: Option<&Type>, span: Span) -> Expr {
+        // `Ok()` is `Ok(())`.
+        let mut args = args;
+        if args.is_empty() && name != "Some" {
+            args.push(Arg::Done(crate::typing::unit(span)));
+        }
+        if args.len() != 1 {
+            self.error("C022", span, format!("{name} takes 1 argument, found {}", args.len()));
+            return self.visit(args, span);
+        }
+        let inside = match (hint, name) {
+            (Some(Type::Option(t)), "Some") | (Some(Type::Result(t, _)), "Ok") | (Some(Type::Result(_, t)), "Err") => Some((**t).clone()),
+            _ => None,
+        };
+        let value = match (args.remove(0), &inside) {
+            (Arg::Ast(e), Some(t)) => self.check(e, t),
+            (arg, _) => self.value(arg),
+        };
+        let ty = match (&inside, self.shallow(&value.ty)) {
+            (Some(t), _) => t.clone(),
+            (None, Type::Never) => self.fresh(),
+            (None, ty) => ty,
+        };
+        let (index, ty) = match name {
+            "Some" => (1, option(ty)),
+            "Ok" => (0, Type::Result(Box::new(ty), Box::new(self.fresh()))),
+            _ => (1, Type::Result(Box::new(self.fresh()), Box::new(ty))),
+        };
+        ex(ExprKind::Variant(index, vec![value]), ty, span)
+    }
+
+    /// How many arguments `Shape::Circle` or `Str::trim` takes, when it is there.
+    pub fn path_arity(&mut self, of: &Name, name: &Name) -> Option<usize> {
+        match (of.text.as_str(), name.text.as_str()) {
+            ("Option", "Some") | ("Result", "Ok" | "Err") => return Some(1),
+            _ => {}
+        }
+        if let Some(Type::Enum(e)) = self.named(&of.text, of.span) {
+            return e.variants.iter().find(|(n, _)| **n == *name.text).map(|(_, args)| args.len());
+        }
+        let prefix = path_prefix(&of.text)?;
+        let id = builtin(&format!("{prefix}.{}", name.text)).or_else(|| {
+            let (_, same) = builtins::SAME.iter().find(|(other, _)| *other == name.text)?;
+            builtin(&format!("{prefix}.{same}"))
+        })?;
+        Some(signature(id).params.len())
+    }
+
+    /// `Shape::Circle(1.0)`, and `Str::trim(s)` as `s.trim()`
+    pub fn call_path(&mut self, of: &Name, name: &Name, args: Vec<Arg>, hint: Option<&Type>, span: Span) -> Expr {
+        match (of.text.as_str(), name.text.as_str()) {
+            ("Option", "None") if args.is_empty() => return ex(ExprKind::Variant(0, vec![]), option(self.fresh()), span),
+            ("Option", "Some") | ("Result", "Ok" | "Err") => return self.wrap(&name.text, args, hint, span),
+            _ => {}
+        }
+        let ty = self.named(&of.text, of.span);
+        if let Some(Type::Enum(e)) = &ty {
+            let Some(index) = e.variants.iter().position(|(n, _)| **n == *name.text) else {
+                let names: Vec<&str> = e.variants.iter().map(|(n, _)| &**n).collect();
+                let hint = format!("it has {}", names.join(", "));
+                self.unknown("C010", &format!("{} has no case \"{}\"", e.name, name.text), &name.text, name.span, &names, &hint);
+                return self.visit(args, span);
+            };
+            let params = e.variants[index].1.clone();
+            if params.len() != args.len() {
+                let list: Vec<String> = params.iter().map(Type::to_string).collect();
+                let takes = count(params.len(), "argument");
+                self.error("C022", span, format!("{}::{} takes {takes} ({}), found {}", e.name, name.text, list.join(", "), args.len()));
+                return self.visit(args, span);
+            }
+            let args = args.into_iter().zip(&params).map(|(a, t)| self.arg(a, t)).collect();
+            return ex(ExprKind::Variant(index as u32, args), Type::Enum(e.clone()), span);
+        }
+        if let (Some(_), true) = (path_prefix(&of.text), !args.is_empty()) {
+            let mut args = args;
+            let recv = self.value(args.remove(0));
+            return self.method_on(Recv::Value(recv), name, vec![], args, hint, span);
+        }
+        if ty == Some(Type::Never) {
+            return self.visit(args, span);
+        }
+        if self.names_type(&of.text) {
+            self.error("C010", span, format!("{} has no \"{}\"", of.text, name.text));
+        } else {
+            let names = self.enum_names();
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            let hint = match self.funcs.contains_key(name.text.as_str()) || builtin(&name.text).is_some() {
+                true => format!("write {}(...)", name.text),
+                false => String::new(),
+            };
+            self.unknown("C010", &format!("no enum \"{}\"", of.text), &of.text, of.span, &names, &hint);
+        }
+        self.visit(args, span)
+    }
+
+    fn enum_names(&self) -> Vec<String> {
+        self.types.iter().filter(|(_, t)| matches!(t, crate::Named::Done(Type::Enum(_)))).map(|(n, _)| n.to_string()).collect()
+    }
+
+    /// `len(xs)` is a method here, and other names may be typing mistakes.
+    fn no_function(&mut self, name: &str, at: Span, args: &[ast::Expr], span: Span) {
+        let is_method = builtins::ALL.iter().any(|b| {
+            b.name.split_once('.').is_some_and(|(_, n)| n == name || builtins::SAME.iter().any(|(o, same)| *o == name && *same == n))
+        });
+        if let (true, Some(first)) = (is_method, args.first()) {
+            let recv = self.as_receiver(first.span);
+            let rest: Vec<&str> = args[1..].iter().map(|a| self.text(a.span)).collect();
+            let text = format!("{recv}.{name}({})", rest.join(", "));
+            self.errors.push(Diag::new("C010", at, format!("{name} is a method: write {text}")).fix(span, text));
+            return;
+        }
+        let mut names: Vec<&str> = self.funcs.keys().copied().collect();
+        names.extend(builtins::ALL.iter().map(|b| b.name).filter(|n| !n.contains('.')));
+        names.sort_unstable();
+        let names: Vec<String> = names.into_iter().map(String::from).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let hint = if self.struct_names().iter().any(|n| n == name) { "a struct is written Name { field: value }" } else { "" };
+        let near = closest(name, names.iter().copied()).is_none() && hint.is_empty();
+        if near && self.any_enum_has(name) {
+            // The message about names knows the full name of a variant.
+            self.expr(&ast::Expr { kind: A::Name(name.to_string()), span: at }, None);
+            return;
+        }
+        self.unknown("C010", &format!("no function \"{name}\""), name, at, &names, hint);
+    }
+
+    fn any_enum_has(&self, name: &str) -> bool {
+        self.types.values().any(|t| matches!(t, crate::Named::Done(Type::Enum(e)) if e.variants.iter().any(|(n, _)| &**n == name)))
+    }
+
+    // ---- methods ----
+
+    pub fn method(
+        &mut self,
+        recv: &ast::Expr,
+        name: &Name,
+        types: &[TypeExpr],
+        args: &[ast::Expr],
+        hint: Option<&Type>,
+        span: Span,
+    ) -> Expr {
+        let root = |mut e: &ast::Expr| loop {
+            match &e.kind {
+                A::Field(inner, _) | A::TupleField(inner, _) | A::Index(inner, _) => e = inner,
+                A::Name(n) => return n.clone(),
+                _ => return String::new(),
+            }
+        };
+        let place = is_changing(&name.text) && is_place(recv) && self.peek(&root(recv)).is_some();
+        let spot = if place { self.spot(recv) } else { None };
+        let recv = match spot {
+            Some(spot) => Recv::Place(spot),
+            None => Recv::Value(self.expr(recv, wants_json(&name.text).then_some(&Type::Json))),
+        };
+        let types = types.iter().map(|t| self.type_of(t, true)).collect();
+        self.method_on(recv, name, types, args.iter().map(Arg::Ast).collect(), hint, span)
+    }
+
+    pub fn has_method(&self, ty: &Type, name: &str) -> bool {
+        method_of(prefix(ty), name, 0).is_some()
+    }
+
+    pub fn method_on(&mut self, recv: Recv, name: &Name, types: Vec<Type>, args: Vec<Arg>, hint: Option<&Type>, span: Span) -> Expr {
+        let ty = self.known(recv.ty());
+        let word = name.text.as_str();
+        if ty == Type::Never {
+            // Either its error was reported, or it never gives a value and stays in its place.
+            self.visit(args, span);
+            return recv.read();
+        }
+        let own = self.funcs.get(word).copied();
+        if let Type::Var(_) = ty {
+            let dotted = builtins::ALL.iter().any(|b| b.name.split_once('.').is_some_and(|(_, n)| n == word));
+            let known = dotted
+                || builtins::SAME.iter().any(|(o, _)| *o == word)
+                || matches!(word, "unwrap" | "expect")
+                || builtins::NOTHING.contains(&word);
+            if known || own.is_none() && builtin(word).is_none() {
+                let args = args.into_iter().map(|a| self.value(a)).collect();
+                let ty = self.fresh();
+                return self.later(Job::Method { recv, name: name.clone(), types, args }, ty, span);
+            }
+        }
+        if let Some(id) = method_of(prefix(&ty), word, args.len()) {
+            return self.call_builtin(id, Some(recv), args, types, hint, span);
+        }
+        if own.is_none() && args.is_empty() && builtins::NOTHING.contains(&word) {
+            return self.nothing(recv.read(), &ty, word, types, hint, span);
+        }
+        match (word, args.len()) {
+            // Without a value there is nothing to unwrap: what fails in a builtin has already stopped the program.
+            ("unwrap", 0) | ("expect", 1) if own.is_none() => {
+                self.visit(args, span);
+                return self.propagate(recv.read(), false, span);
+            }
+            _ => {}
+        }
+        if let (Type::Int, Some(id)) = (&ty, method_of("float", word, args.len())) {
+            let e = self.coerce(recv.read(), &Type::Float);
+            return self.call_builtin(id, Some(Recv::Value(e)), args, types, hint, span);
+        }
+        let as_data = match &ty {
+            Type::Record(_) => matches!(word, "to" | "keys" | "has" | "get"),
+            _ => word == "to",
+        };
+        if let (true, Some(id)) = (as_data && own.is_none(), method_of("json", word, args.len())) {
+            let e = self.coerce(recv.read(), &Type::Json);
+            return self.call_builtin(id, Some(Recv::Value(e)), args, types, hint, span);
+        }
+        let mut all = Vec::with_capacity(args.len() + 1);
+        if let Some(index) = own {
+            all.push(Arg::Done(recv.read()));
+            all.extend(args);
+            return self.call_func(index, all, span);
+        }
+        let plain = builtin(word).filter(|_| !word.contains('.'));
+        // Also a name of another language, such as reduce for fold
+        let same = builtins::SAME.iter().find(|(other, _)| *other == word).map_or(word, |(_, same)| same);
+        let method = [word, same].iter().find_map(|name| builtin(&format!("{}.{name}", prefix(&ty))));
+        if let (Some(id), true) = (plain, method.is_none() || plain.is_some_and(|id| signature(id).params.len() == args.len() + 1)) {
+            all.push(Arg::Done(recv.read()));
+            all.extend(args);
+            return self.call_builtin(id, None, all, types, hint, span);
+        }
+        if let Some(id) = method {
+            self.wrong_count(id, true, &args, name.span);
+        } else {
+            self.no_method(&recv, &ty, name, &args, span);
+        }
+        self.visit(args, span)
+    }
+
+    /// `.iter()`, `.collect()`, `.clone()`: only a few of them do something here.
+    fn nothing(&mut self, e: Expr, ty: &Type, word: &str, types: Vec<Type>, hint: Option<&Type>, span: Span) -> Expr {
+        let call = |cx: &mut Self, name: &str, e: Expr, more: Vec<Arg>| match builtin(name) {
+            Some(id) => cx.call_builtin(id, Some(Recv::Value(e)), more, vec![], None, span),
+            None => bad(span),
+        };
+        if let (Type::Map(..), "iter" | "into_iter" | "iter_mut") = (ty, word) {
+            return call(self, "map.pairs", e, vec![]);
+        }
+        if word == "collect" {
+            let want = types.into_iter().next().or(hint.cloned()).map(|t| self.shallow(&t));
+            match (&want, ty) {
+                (Some(Type::Map(..)), Type::List(_)) => call(self, "list.to_map", e, vec![]),
+                (Some(Type::Str), Type::List(_)) => {
+                    let empty = crate::typing::cst(Value::str(""), Type::Str, span);
+                    call(self, "list.join", e, vec![Arg::Done(empty)])
+                }
+                (Some(want @ Type::List(_)), Type::List(_) | Type::Range) => self.coerce(e, want),
+                (_, Type::Range) => self.coerce(e, &list(Type::Int)),
+                _ => e,
+            }
+        } else if let (Type::Range, "to_vec" | "to_owned") = (ty, word) {
+            self.coerce(e, &list(Type::Int))
+        } else {
+            e
+        }
+    }
+
+    fn wrong_count(&mut self, id: u16, method: bool, args: &[Arg], span: Span) {
+        let b = &builtins::ALL[id as usize];
+        let sig = signature(id);
+        let skip = usize::from(method);
+        let params: Vec<String> = sig.params.iter().skip(skip).map(Type::to_string).collect();
+        let name = if method { format!(".{}", b.name.rsplit('.').next().unwrap_or(b.name)) } else { b.name.to_string() };
+        let hint = match b.name {
+            "list.sort" => ": use .sort_by(|x| key) to sort by something, and .rev() for the other direction",
+            "list.fold" => ": .fold(0, |sum, x| sum + x)",
+            "min" | "max" => ": the smallest of a list is xs.min()",
+            "exec" | "try_exec" => ": exec(\"git\", [\"status\"])",
+            "print" => ": print(f\"{a} {b}\")",
+            "str.trim" => ": .strip_prefix(...) and .strip_suffix(...) take a text",
+            _ => "",
+        };
+        self.error(
+            "C022",
+            span,
+            format!("{name} takes {} ({}), found {}{hint}", count(params.len(), "argument"), params.join(", "), args.len()),
+        );
+    }
+
+    fn no_method(&mut self, recv: &Recv, ty: &Type, name: &Name, args: &[Arg], span: Span) {
+        let word = name.text.as_str();
+        let shown = self.full(ty);
+        let mut diag = Diag::new("C021", name.span, format!("{shown} has no method \"{word}\""));
+        let at = recv.span().end;
+        let insert = |text: &str| Fix { span: Span { start: at, end: at }, text: text.to_string() };
+        let on = |prefix: &str| method_of(prefix, word, args.len()).is_some();
+        let after = is_postfix(self.text(recv.span()));
+        let inner = match ty {
+            Type::Option(t) | Type::Result(t, _) => Some(self.shallow(t)),
+            _ => None,
+        };
+        let field = match ty {
+            Type::Record(shape) => shape.index(word).map(|i| self.shallow(&shape.fields[i].1)),
+            _ => None,
+        };
+        if let Some(field) = field {
+            if let Type::Fn(..) = field {
+                diag.msg = format!("{word} is a field with a function: write (x.{word})(...)");
+            } else {
+                diag.msg = format!("{word} is a field of {shown}: write it without ()");
+                diag.fix = Some(Fix { span: Span { start: name.span.start, end: span.end }, text: word.to_string() });
+            }
+        } else if let Some(inner) = inner.filter(|t| method_of(prefix(t), word, args.len()).is_some() || matches!(t, Type::Json)) {
+            let inner = self.full(&inner);
+            diag.msg.push_str(&format!(": take the {inner} out first with ?"));
+            diag.fix = Some(insert("?"));
+        } else if *ty == Type::Json && word.starts_with("is_") {
+            diag.msg.push_str(": match try { j.keys() } is Ok for an object, and .list(), .str() and .int() tell the others");
+        } else if *ty == Type::Json && on("list") {
+            diag.msg.push_str(": write .list() before it");
+            diag.fix = Some(insert(".list()"));
+        } else if *ty == Type::Json && on("str") {
+            diag.msg.push_str(": write .str() before it");
+            diag.fix = Some(insert(".str()"));
+        } else if matches!(ty, Type::Map(..)) && on("list") {
+            diag.msg.push_str(": write .pairs() before it, and |(k, v)| for its items");
+            diag.fix = Some(insert(".pairs()"));
+        } else if matches!(ty, Type::Map(..)) && word == "entry" {
+            diag.msg.push_str(": write m[k] = m.get(k).or(first) + more, or make the lists with xs.group_by(|x| key)");
+        } else if (ty, word) == (&Type::Str, "parse") {
+            diag.msg.push_str(": use .int() or .float(), which stop the program when it is not a number");
+        } else if on("result") || on("option") || matches!(word, "map_err" | "unwrap_or_else" | "unwrap_or_default" | "is_ok" | "is_err") {
+            diag.msg.push_str(match ty {
+                Type::Option(_) | Type::Result(..) => ": use .or(value) or match",
+                _ => ": it is not an Option or a Result. What fails stops the program; try { ... } gives a Result",
+            });
+        } else {
+            let own = builtins::ALL.iter().filter_map(|b| b.name.split_once('.')).filter(|(p, _)| *p == prefix(ty)).map(|(_, n)| n);
+            let mut names: Vec<&str> = own.collect();
+            names.extend(
+                self.funcs
+                    .iter()
+                    .filter(|(_, i)| {
+                        let params = &self.sigs[**i as usize].params;
+                        params.first().is_some_and(|(_, t)| t == &shown)
+                    })
+                    .map(|(n, _)| *n),
+            );
+            if let Some(near) = closest(word, names.iter().copied()) {
+                diag.msg.push_str(&format!(", did you mean \"{near}\"?"));
+                diag.fix = Some(Fix { span: name.span, text: near.to_string() });
+            } else if word == "set" {
+                diag.msg.push_str(": write x[i] = value");
+            } else if prefix(ty).is_empty() && !names.is_empty() {
+                diag.msg.push_str(&format!(": functions for it are {}", names.join(", ")));
+            } else if let Some(other) = ["str", "list", "map", "int", "float", "bytes"].into_iter().find(|p| on(p)) {
+                let other = match other {
+                    "str" => "Str",
+                    "list" => "lists",
+                    "map" => "maps",
+                    "int" => "Int",
+                    "float" => "Float",
+                    _ => "Bytes",
+                };
+                diag.msg.push_str(&format!(": it is one of {other}"));
+            }
+        }
+        if diag.fix.as_ref().is_some_and(|f| f.span.start == at && f.span.end == at) && !after {
+            diag.fix = None;
+        }
+        self.errors.push(diag);
+    }
+
+    // ---- builtins ----
+
+    /// The signature with new open types for its letters: parameters, result, and what each letter became.
+    pub fn instance(&mut self, id: u16) -> (Vec<Type>, Type, Vec<(char, Type)>) {
+        let sig = signature(id);
+        let mut letters: Vec<(char, Type)> = vec![];
+        let params = sig.params.iter().map(|t| self.replaced(t, &mut letters)).collect();
+        let result = self.replaced(&sig.result, &mut letters);
+        (params, result, letters)
+    }
+
+    fn replaced(&mut self, ty: &Type, letters: &mut Vec<(char, Type)>) -> Type {
+        let mut go = |t: &Type| Box::new(self.replaced(t, letters));
+        match ty {
+            Type::Param(c) => match letters.iter().find(|(l, _)| l == c) {
+                Some((_, t)) => t.clone(),
+                None => {
+                    let t = self.fresh();
+                    letters.push((*c, t.clone()));
+                    t
+                }
+            },
+            Type::List(t) => Type::List(go(t)),
+            Type::Option(t) => Type::Option(go(t)),
+            Type::Map(k, v) => Type::Map(go(k), go(v)),
+            Type::Result(t, e) => Type::Result(go(t), go(e)),
+            Type::Tuple(items) => Type::Tuple(items.iter().map(|t| *go(t)).collect()),
+            Type::Fn(params, r) => Type::Fn(params.iter().map(|t| *go(t)).collect(), go(r)),
+            other => other.clone(),
+        }
+    }
+
+    pub fn call_builtin(&mut self, id: u16, recv: Option<Recv>, args: Vec<Arg>, types: Vec<Type>, hint: Option<&Type>, span: Span) -> Expr {
+        let b = &builtins::ALL[id as usize];
+        let sig = signature(id);
+        let skip = usize::from(recv.is_some());
+        if sig.params.len() != args.len() + skip {
+            self.wrong_count(id, false, &args, span);
+            return self.visit(args, span);
+        }
+        let (params, result, letters) = self.instance(id);
+        let letter = |c: char| letters.iter().find(|(l, _)| *l == c).map_or(Type::Never, |(_, t)| t.clone());
+
+        if let ("list.sort_by" | "list.min_by" | "list.max_by", Some(Arg::Ast(f))) = (b.name, args.first()) {
+            if matches!(&f.kind, A::Lambda { params, .. } if params.len() == 2) {
+                let word = &b.name[5..];
+                self.error("C022", f.span, format!(".{word} takes a function that gives the key of one item, as in .{word}(|r| -r.size)"));
+                return bad(span);
+            }
+        }
+
+        // What the receiver says comes first, then what was written, then what the place expects.
+        let mut change = None;
+        let mut done: Vec<Option<Expr>> = params.iter().map(|_| None).collect();
+        if let Some(recv) = recv {
+            if sig.changes {
+                match recv {
+                    Recv::Place(spot) => {
+                        let at = spot.span;
+                        let shown = self.full(&spot.ty);
+                        if shown == Type::Range {
+                            self.error("C023", at, "a Range cannot change: make it a list with .collect() where it begins");
+                            return self.visit(args, span);
+                        }
+                        self.unify(&spot.ty, &params[0]);
+                        if let Some(problem) = &spot.problem {
+                            self.problem(problem.clone());
+                        }
+                        change = Some(spot);
+                    }
+                    Recv::Value(e) => {
+                        let word = b.name.rsplit('.').next().unwrap_or(b.name);
+                        self.error(
+                            "C030",
+                            e.span,
+                            format!(".{word}() changes a variable, and this is only a value: put it in a let mut first"),
+                        );
+                        return self.visit(args, span);
+                    }
+                }
+            } else {
+                let e = recv.read();
+                done[0] = Some(self.coerce(e, &params[0]));
+            }
+        }
+        let asked = result_letters(&sig.result);
+        self.written(b.name, &types, &asked, &letters, &result, span);
+        let reads = matches!(b.name, "str.json" | "str.yaml" | "str.toml" | "str.jsonl" | "json.to" | "str.csv");
+        // Json holds any value, so it says something only about what is read as Json, or about the items of a list.
+        let vague = !reads && hint == Some(&Type::Json);
+        if let Some(hint) = hint.filter(|_| !vague) {
+            self.suggest(&result, hint);
+        }
+        if reads {
+            let t = letter('T');
+            if let Type::Var(v) = self.shallow(&t) {
+                let row = Type::Map(Box::new(Type::Str), Box::new(Type::Str));
+                self.set_default(v, if b.name == "str.csv" { row } else { Type::Json });
+            }
+        }
+
+        let (mut now, mut functions): (Vec<_>, Vec<_>) =
+            args.into_iter().enumerate().map(|(i, a)| (i + skip, a)).partition(|(i, _)| !matches!(params[*i], Type::Fn(..)));
+        if let "min" | "max" = b.name {
+            let (at, values): (Vec<usize>, Vec<Expr>) = now.drain(..).map(|(i, a)| (i, self.value(a))).unzip();
+            let (values, _) = self.pair(values);
+            now = at.into_iter().zip(values.into_iter().map(Arg::Done)).collect();
+        }
+        now.append(&mut functions);
+        for (i, arg) in now {
+            let json = wants_json(b.name) && i == 0;
+            done[i] = Some(match arg {
+                // Literals with values of several types are fine for JSON.
+                Arg::Ast(e) if json => {
+                    let e = self.expr(e, Some(&Type::Json));
+                    self.coerce(e, &params[i])
+                }
+                arg => self.arg(arg, &params[i]),
+            });
+        }
+        let args: Vec<Expr> = done.into_iter().flatten().collect();
+        self.constraints(b.name, &letter, span);
+        if b.effect != Effect::None {
+            for scope in effects::scopes(b.name, &args) {
+                self.use_effect(effects::Use { effect: scope.0, scope: scope.1, span });
+            }
+        }
+        let types = asked.iter().map(|c| letter(*c)).collect();
+        ex(ExprKind::Builtin { id, types, change: change.map(Spot::place), args }, result, span)
+    }
+
+    /// The types in `text.json::<Row>()`.
+    fn written(&mut self, name: &str, types: &[Type], asked: &[char], letters: &[(char, Type)], result: &Type, span: Span) {
+        if types.is_empty() {
+            return;
+        }
+        // In Rust, `sum::<i64>()` and `collect::<Vec<_>>()` name the whole result.
+        if let ([ty], false) = (types, matches!(name, "str.json" | "str.jsonl" | "str.yaml" | "str.toml" | "str.csv" | "json.to")) {
+            if !self.try_unify(ty, result) {
+                let (ty, result) = (self.full(ty), self.full(result));
+                self.error("C023", span, format!("this gives {result}, not {ty}"));
+            }
+            return;
+        }
+        if types.len() != asked.len() {
+            self.error("C022", span, format!("this takes {}, found {}", count(asked.len(), "type"), types.len()));
+            return;
+        }
+        for (c, ty) in asked.iter().zip(types) {
+            // A row of CSV is never a list, so `csv::<[Row]>()` can only mean `csv::<Row>()`.
+            let ty = match (name, self.shallow(ty)) {
+                ("str.csv", Type::List(row)) => *row,
+                (_, ty) => ty,
+            };
+            if let Some((_, open)) = letters.iter().find(|(l, _)| l == c) {
+                self.unify(open, &ty);
+            }
+        }
+    }
+
+    /// Fills in what is still open in a result with what the place expects. Nothing else is touched: the value may still be converted.
+    fn suggest(&mut self, result: &Type, hint: &Type) {
+        let (result, hint) = (self.shallow(result), self.shallow(hint));
+        match (&result, &hint) {
+            (_, Type::Var(_) | Type::Never) => {}
+            (Type::Var(_), _) => {
+                self.unify(&result, &hint);
+            }
+            (Type::List(a), Type::List(b)) | (Type::Option(a), Type::Option(b)) => self.suggest(a, b),
+            (Type::Map(a, b), Type::Map(c, d)) | (Type::Result(a, b), Type::Result(c, d)) => {
+                self.suggest(a, c);
+                self.suggest(b, d);
+            }
+            (Type::Tuple(a), Type::Tuple(b)) if a.len() == b.len() => a.iter().zip(b).for_each(|(a, b)| self.suggest(a, b)),
+            _ => {}
+        }
+    }
+
+    fn constraints(&mut self, name: &str, letter: &dyn Fn(char) -> Type, span: Span) {
+        let want = match name {
+            "list.sum" => (Want::Number, 'T'),
+            "min" | "max" | "list.min" | "list.max" | "list.sort" => (Want::Ordered, 'T'),
+            "list.sort_by" | "list.min_by" | "list.max_by" => (Want::Ordered, 'U'),
+            "list.group_by" | "list.to_map" => (Want::Key, 'K'),
+            "list.contains" | "list.index_of" | "list.unique" => (Want::Same, 'T'),
+            "print" | "str" => (Want::Show, 'T'),
+            "to_json" | "to_json_pretty" | "to_yaml" => (Want::Data, 'T'),
+            "list.csv" => (Want::Row, 'T'),
+            "str.csv" => (Want::ReadRow, 'T'),
+            "str.json" | "str.jsonl" | "str.yaml" | "str.toml" | "json.to" => (Want::Read, 'T'),
+            _ => return,
+        };
+        self.want(want.0, &letter(want.1), span);
+    }
+}
+
+/// The builtins that write any value as data.
+fn wants_json(name: &str) -> bool {
+    matches!(name, "to_json" | "to_json_pretty" | "to_yaml")
+}
+
+fn path_prefix(name: &str) -> Option<&'static str> {
+    Some(match crate::typing::plain_type(name) {
+        Some(ty) if ty != Type::Bool => prefix(&ty),
+        _ => match name {
+            "Vec" | "List" => "list",
+            "HashMap" | "BTreeMap" | "Map" => "map",
+            "Option" => "option",
+            "Result" => "result",
+            _ => return None,
+        },
+    })
+}
+
+/// The letters of a result, in the order in which they are first there.
+fn result_letters(ty: &Type) -> Vec<char> {
+    fn walk(ty: &Type, out: &mut Vec<char>) {
+        match ty {
+            Type::Param(c) if !out.contains(c) => out.push(*c),
+            Type::List(t) | Type::Option(t) => walk(t, out),
+            Type::Map(a, b) | Type::Result(a, b) => {
+                walk(a, out);
+                walk(b, out);
+            }
+            Type::Tuple(items) => items.iter().for_each(|t| walk(t, out)),
+            Type::Fn(params, r) => {
+                params.iter().for_each(|t| walk(t, out));
+                walk(r, out);
+            }
+            _ => {}
+        }
+    }
+    let mut out = vec![];
+    walk(ty, &mut out);
+    out
+}

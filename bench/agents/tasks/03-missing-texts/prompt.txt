@@ -1,0 +1,1 @@
+The texts of our app are in locales, one folder per language and one JSON file per part of the app. English (en) is complete. Which texts are missing in Spanish (es) and Portuguese (pt)? A text that is there but empty is missing too. List them one per line with the file inside locales and the full key, like this, and nothing else: es/cart.json summary.title

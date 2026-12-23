@@ -1,0 +1,159 @@
+# Tanda 0.2: the language
+
+A small, typed language in the style of Rust, for programs that an agent writes, runs once and throws away. One program replaces many
+tool calls. Everything that can be wrong is reported before anything runs, and files change all together or not at all.
+
+It is new, and shares no syntax with AI Lang 0.1, the experiment that it comes from. Files end in `.tanda`. The command is `tanda`.
+
+Where this text and `crates/core` disagree, `crates/core` is right. Change neither one alone.
+
+## 1. A program
+
+```rust
+needs write("reports"), exec("git")
+
+struct Row { name: Str, size: Int }
+
+fn big(rows: [Row], min: Int) -> [Row]
+  requires min >= 0
+  ensures result.all(|r| r.size >= min)
+{
+  rows.filter(|r| r.size >= min).sort_by(|r| -r.size)
+}
+
+let rows = read("sizes.csv").csv::<Row>();
+write("reports/big.json", big(rows, 1000).to_json());
+f"{rows.len()} rows"
+```
+
+`needs`, `const`, `struct`, `enum`, `fn` and `test` may stand anywhere at the top level, in any order. The rest are statements, which run
+from top to bottom. The value of the last expression without `;` is the result of the program. Functions do not see the variables of
+the top level, only constants. Functions may call themselves and each other. A `const` is a literal, or built from literals and other
+constants. Two declarations with one name are an error; a later `let` with the same name hides the earlier one, as in Rust.
+
+**What agents write by habit is accepted when it can only mean one thing:** `fn main() { }` (called when there are no other
+statements), `pub`, `use ...;` (ignored), `let x: i64`, `i32 u32 u64 usize isize` as Int, `f32 f64` as Float, `String &str str string` as
+Str, `bool int float`, `Vec<T>`, `HashMap<K, V>` and `BTreeMap<K, V>`, `&x`, `&mut x`, `*x` (the marks are dropped), `println!(...)`,
+`print!`, `format!`, `vec![]`, `assert!`, `assert_eq!(a, b)`, `panic!(...)` (is `fail`), `"x".to_string()`, `.into()`, `String::from("x")`, `mut` on a
+parameter that is not changed, a comma or `;` too many, `and`, `or`, `not`, `True`, `False`, `null`-free code in single quotes
+(`'text'` is a Str), and `#` as a comment. `println!("{} {x}", y)` and `format!` take the Rust form of holes. `x.unwrap()` is `x?`, `.expect("...")` works on
+Result too, and `iter()`, `clone()` and `collect()` do nothing, except that `collect` makes the Str or map that the place asks for. `{}` is an empty map where a value is
+needed. Nothing accepted this way gives a message.
+
+## 2. Text of a program
+
+- Comments: `// to the end of the line`, `/* nested /* ok */ */`.
+- Names: `[A-Za-z_][A-Za-z0-9_]*`. Words of the language: `needs const struct enum fn test let mut if else match while for in loop break
+  continue return try assert requires ensures true false`. `needs`, `test`, `requires`, `ensures` and `result` are only special where they are
+  expected, and are names elsewhere.
+- Int: `10`, `1_000`, `0xff`, `0b101`, 64 bits with sign. Float: `1.5`, `1e9`. `1.` is not a number, and `1.max(2)` is a method.
+- Str: `"..."` with `\n \r \t \0 \\ \" \' \u{1F600}`; may span lines. `r"..."` and `r#"..."#` are raw. `"""..."""` is raw as well: a line break right after
+  the opening is dropped, and so is the common indentation when the closing `"""` stands alone on its line, up to its column.
+- `f"..."` has holes: `{expr}`, `{expr:>8}`, `{expr:.2}`, `{expr:05}`; `{{` and `}}` are braces. A format that does not exist or does not go with the type is C023. `f"""..."""` works too. A plain string with
+  `{name}` is just text.
+- `;` is needed between statements, except after a statement that ends in `}`. A line break where a `;` is missing between two statements that
+  cannot be one is accepted. A `(` or `[` that begins a line begins a statement, unless a bracket around it is still open.
+
+From weak to strong: `= += -= *= /= %=`, `..` `..=`, `||`, `&&`, `== != < <= > >=` (cannot be chained), `+ -`, `* / %`, `- !` in front, then `? . () []`.
+`return`, `break` and lambdas reach as far right as they can. There is no `|>`; methods do that.
+
+A `{` where an expression is expected: `{ stmts }` and `{name}` are blocks, `{name: value, ...}` and `{name, size}` are records, `{"key": value}` or `{(expr): value}` or `{1: value}` is a
+map, `{:}` is the empty map. `{}` is one too after `=`, `==`, `!=`, `(`, `[`, `,` and `:`, and an empty block elsewhere. In the head of `if`, `while`, `for` and `match`, `Name {` begins the block and not a record, as in Rust.
+
+## 3. Types
+
+`Bool Int Float Str Bytes Json Range ()`, lists `[T]`, maps `{K: V}`, records `{a: T, b: U}`, tuples `(A, B)`, `Option<T>`, `Result<T, E>`, `fn(A) -> B`, and named
+`struct` and `enum`. A `struct` fits where a record with the same fields in any order is expected, and the other way round; two structs with different names do
+not. Records written in a list have the same fields.
+
+- The types of parameters and results of `fn` are written. Everything else is found out, also for lambdas. `_` asks for it.
+- **Nothing is converted silently**, except Int to Float where a Float is expected or the other side of an operator is Float, Range to `[Int]`, and any value
+  that JSON can hold to Json where Json is expected. `1 == "1"` is an error of the checker.
+- **There is no null.** What may be missing is an `Option`. Json data has null; `j.get("a")` gives None for it.
+- Values are copied. Changing a list never changes another variable. (The machine copies only when it has to.)
+- `let` cannot change, `let mut` can. Parameters and captured variables cannot. A lambda captures values when it is made, and cannot change what it
+  captured: C031 says to use `fold` or `for`.
+- Keys of maps are Bool, Int, Str or tuples of them. Maps keep the order of insertion.
+- Enums and structs may not contain themselves.
+
+`Json`: `j.a.b` and `j["a"]` and `j[0]` give Json, or error R003/R002 with the names that are there. Comparing Json with a Str, Int, Float or Bool converts that side to Json, where
+`5` and `5.0` are the same number. A Json in an f-string or in `str()` shows text without quotes. To calculate, take it out: `j.a.int()`, `j.to::<Row>()`. `for` works over a Json list.
+
+Typed reading, `text.json::<[Row]>()`: every field must be there unless its type is Option; fields that the type does not have are ignored; a wrong kind is error R004 with
+the path, `[3].size: expected Int, found "12kb"`. CSV fields are read from text as the type of the field: `00123` is an error for Int only when it is not a number, and stays
+`00123` as Str. An empty CSV field is None for an Option and "" for Str. Without a type, CSV gives `{Str: Str}` per row, and nothing is guessed. The
+type may also come from the place: `let rows: [Row] = text.csv();`. `rows.csv()` writes records, and maps with Str keys, back.
+
+As JSON, an enum is `"Name"`, `{"Name": v}` or `{"Name": [v, w]}`, a Result `{"Ok": v}` or `{"Err": e}`, a tuple a list, and `()` and None are null. Bytes and
+functions are refused.
+
+## 4. Expressions
+
+- `if`, `match`, blocks and `try` have a value. `if` without `else` is `()`. `if let` and `while let`-free: there is no `while let`.
+- `match` must cover every case: C040 lists what is missing. Patterns: `_`, names, literals, `1..=9`, `(a, b)`, `Some(x)`, `None`, `Ok(x)`, `Err(e)`, `Shape::Circle(r)`,
+  `Row { name, size: 0, .. }`, `a | b`, and `if` guards.
+- `for x in e` over a list, range, map (`for (k, v) in m`), Json list or Str (its characters).
+- `/` and `%` on Int cut toward zero. Overflow and division by zero are error R001. Float follows IEEE.
+- `+` joins two Str and two lists.
+- `xs[i]`: error R002 when it is not there; `xs[-1]` is the last. `s[1..3]` and `xs[1..3]` cut out a part; `xs[2..]` and `xs[..2]` too. The ends of a part
+  do not count from the end: that is R002.
+- `==` compares contents. `<` works on Int, Float, Str, Bool, and tuples and lists of these.
+- A method that is not builtin is a function of the program: `x.f(y)` is `f(x, y)`. Fields that hold functions are called `(r.f)(x)`.
+
+**Errors.** A builtin that fails stops the program, with its message and place, and no file changes. There is nothing to write for that. A `?` after such a call is accepted and
+does nothing. To go on after an error: `try { read("a.txt") }` gives `Result<Str, Str>`, and takes back what the block changed in files. On an Option or Result, `x?` gives
+the value, or returns the empty one when the function gives back the same kind, and otherwise stops the program with R008.
+
+**Contracts.** `requires` is checked when a function is entered and `ensures` when it returns, where `result` is the returned value. They are checks while the program runs, not
+proofs. They may only call functions without effects: C061.
+
+**Tests.** `test "name" { assert big([], 0).is_empty() }` runs with `tanda test`. A failed `assert a == b` shows both sides.
+
+## 5. Effects
+
+What a program touches is seen before it runs.
+
+| Word | Covers | Scope |
+|---|---|---|
+| `read` | files | paths or folders. Inside the project no `needs` is needed |
+| `write` | files | paths or folders |
+| `exec` | programs | names, such as "git" |
+| `net` | HTTP | hosts, such as "api.github.com" |
+| `env` | variables | names |
+
+A program that writes and has no `needs write` is refused with C060, and the message carries the line that repairs it, with the scope taken from literal arguments when every one is
+literal. Without arguments a word covers everything of that kind that the host allows. What the user allowed is a second, outer limit that a program cannot
+widen: `tanda` starts with the project folder for files, and no network or programs unless its options say so.
+
+**Files change together.** Changes are kept in memory, the program sees them as done, and they are written when it ends well, each file through a temporary one that takes its place. After an
+error nothing has changed. Before `exec` runs, pending changes are written so that the program sees them, with a journal that takes them back if the program fails later. What the
+started program did itself stays done, and the output says so. A file that another program changed in the meantime is not overwritten: R010. `tanda undo` takes back the last run that
+wrote, when the files are still as it left them.
+
+Text files keep their BOM (UTF-8 or UTF-16) and their line ends. A file that is not valid text is refused by `read`, with the name of `read_bytes`, and never rewritten through a guess.
+
+`edit(path, old, new)`: `old` must be there exactly once. Line ends do not matter. When it is not there, R014 shows the most similar lines with their numbers; when it is there several
+times, the numbers of each.
+
+## 6. Output
+
+Written for a reader that pays for every word.
+
+- The result: Str as it is; numbers and Bool as such; `()` and None show nothing. When nothing at all would be shown, it is `ok`, or `None` or `""` when that was the result. A list of records is a table: a line with the names separated by tabs, and one line per
+  record. A list of simple values is one per line. A map of simple values is `key<TAB>value`. Everything else is compact JSON. Tabs and line breaks inside a cell are written `\t` and `\n`.
+- Then the changes, one line per file: `~ src/a.rs +3 -1`, `+ new.txt +10`, `- old.txt -4`, `> from.txt -> to.txt`. With `--plan`, the diffs, and nothing is written.
+- More than 200 lines or 16 KB is cut, and the last line says how much is left and how to see it: `... 812 more lines (--all, or take/skip)`.
+- An error is one line, `R003 7:12 no field "sise" in {name, size}`, then the line of the source, and nothing else. Errors of the checker come all together, at most 10.
+- `--json` gives `{"ok":true,"value":...,"printed":[...],"changes":[...]}` or `{"ok":false,"errors":[{"code","line","column","msg","fix"}]}`.
+- Exit code: 0 well, 1 error while running, 2 refused by the parser or checker.
+
+## 7. Limits
+
+Defaults, which options change: 60 s, 10 million values in one list, 1000 calls deep, 256 MB of text or data in one value, 100 MB per file read. Going over is R009, which `try` does not catch.
+
+## 8. Codes
+
+`P0xx` parser: P001 something else was expected, P002 bracket not closed, P003 text or comment not closed, P004 unknown character or escape, P005 number too large, P006 nested too deep,
+P007 something of another language, P008 cannot be assigned, P009 declaration out of place. `C0xx` checker: C010 unknown name, C011 defined twice, C020 unknown field, C021 unknown method, C022 wrong number of arguments, C023 type does not fit, C024 type cannot be found out,
+C030 cannot change, C031 change of a captured variable, C040 match not complete, C041 pattern does not fit, C050 `break` or `return` out of place, C060 missing `needs`, C061 effect in a contract. `R0xx` are in `core/src/host.rs`.
+Unknown names, fields and methods say which one was probably meant.

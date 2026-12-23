@@ -1,0 +1,1 @@
+At some point MAX_RETRIES in app/settings.py went from 5 to 3. Which commit did that, and who wrote it? Finish with one line that has only the hash of the commit and the name of the author.

@@ -1,0 +1,185 @@
+//! What the checker produces and the machine runs: names are slots, every expression has its final type, and nothing can be missing.
+use crate::ast::{BinOp, UnOp};
+use crate::{Need, Span, Type, Value};
+use std::sync::Arc;
+
+#[derive(Debug, Clone)]
+pub struct Program {
+    pub needs: Vec<Need>,
+    pub funcs: Vec<Func>,
+    /// The statements outside of functions. Its value is what the program gives back.
+    pub main: Func,
+    pub tests: Vec<(String, Func)>,
+}
+
+/// Arguments are in slots 0..params. Constants were put in place by the checker.
+#[derive(Debug, Clone)]
+pub struct Func {
+    pub name: String,
+    pub params: u32,
+    pub slots: u32,
+    pub result: Type,
+    /// Checked on entry, with the arguments in place
+    pub requires: Vec<Expr>,
+    /// Checked before returning. The returned value is in `result_slot`. The parameters still have the values they came with,
+    /// because a parameter cannot change.
+    pub ensures: Vec<Expr>,
+    pub result_slot: u32,
+    pub body: Expr,
+    pub span: Span,
+}
+
+/// Arguments are in slots 0..params, then the captured values, in order.
+#[derive(Debug, Clone)]
+pub struct Lambda {
+    pub params: u32,
+    /// Slots of the surrounding function whose values are copied when the lambda is made
+    pub captures: Vec<u32>,
+    pub slots: u32,
+    pub body: Expr,
+}
+
+#[derive(Debug, Clone)]
+pub struct Expr {
+    pub kind: ExprKind,
+    pub ty: Type,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub enum ExprKind {
+    Const(Value),
+    Local(u32),
+    /// A named function used as a value
+    FuncRef(u32),
+    /// The value of the last one, or unit when `value` is false. A slot declared inside is new on each pass of a loop.
+    Block {
+        items: Vec<Expr>,
+        value: bool,
+    },
+    Let {
+        pat: Pat,
+        value: Box<Expr>,
+    },
+    /// `op` is there for `+=` and the like. The place is evaluated once.
+    Assign {
+        place: Place,
+        op: Option<BinOp>,
+        value: Box<Expr>,
+    },
+    Unary(UnOp, Box<Expr>),
+    /// Both sides have the same type. `And` and `Or` stop early. `Add` also joins Str and lists.
+    Binary(BinOp, Box<Expr>, Box<Expr>),
+    IntToFloat(Box<Expr>),
+    RangeToList(Box<Expr>),
+    /// Wraps any value that JSON can hold, so that lists and records can mix types
+    ToJson(Box<Expr>),
+    Call(u32, Vec<Expr>),
+    CallValue(Box<Expr>, Vec<Expr>),
+    /// `id` is a position in `builtins::ALL`. When the signature changes its first argument, `change` is that place and `args` has the rest.
+    Builtin {
+        id: u16,
+        types: Vec<Type>,
+        change: Option<Place>,
+        args: Vec<Expr>,
+    },
+    Lambda(Arc<Lambda>),
+    List(Vec<Expr>),
+    Map(Vec<(Expr, Expr)>),
+    Tuple(Vec<Expr>),
+    /// All fields, in the order of the type in `ty`, whatever order they were written in
+    Record(Vec<Expr>),
+    /// A copy of `base` with some fields replaced
+    Update {
+        base: Box<Expr>,
+        fields: Vec<(u32, Expr)>,
+    },
+    /// Option and Result too: `Some` is variant 1 of Option, `None` 0, `Ok` 0 and `Err` 1 of Result. `ty` says which.
+    Variant(u32, Vec<Expr>),
+    Range {
+        from: Box<Expr>,
+        to: Box<Expr>,
+        inclusive: bool,
+    },
+    /// A field of a record or tuple
+    Field(Box<Expr>, u32),
+    /// A field of Json data. Error R003 when it is not there, with the names that are.
+    JsonField(Box<Expr>, Arc<str>),
+    /// List by Int (negative counts from the end), Map by key, Json by Int or Str. Error R002 when it is not there.
+    Index(Box<Expr>, Box<Expr>),
+    /// `xs[1..3]` on a list, Str (characters) or Bytes. Error R002 when out of range.
+    Slice(Box<Expr>, Box<Expr>),
+    /// `x?` on Option or Result. Leaves the function with the empty value when it gives back the same kind, and is error R008 otherwise.
+    Propagate {
+        value: Box<Expr>,
+        leaves: bool,
+    },
+    If(Box<Expr>, Box<Expr>, Option<Box<Expr>>),
+    /// The checker makes sure that some arm fits.
+    Match {
+        value: Box<Expr>,
+        arms: Vec<Arm>,
+    },
+    /// `loop` is a while with a constant true
+    While(Box<Expr>, Box<Expr>),
+    /// Over a list, Range, Map (pairs) or Str (characters)
+    For {
+        pat: Pat,
+        iter: Box<Expr>,
+        body: Box<Expr>,
+    },
+    Break,
+    Continue,
+    Return(Option<Box<Expr>>),
+    /// Type Result<T, Str>. Rolls the host back to a savepoint when it fails. R009 is not caught.
+    Try(Box<Expr>),
+    /// `text` is the source of the condition, for the message
+    Assert {
+        cond: Box<Expr>,
+        msg: Option<Box<Expr>>,
+        text: Arc<str>,
+    },
+    Interp(Vec<Part>),
+}
+
+#[derive(Debug, Clone)]
+pub enum Part {
+    Text(Arc<str>),
+    Value(Expr, Option<Arc<str>>),
+}
+
+#[derive(Debug, Clone)]
+pub struct Place {
+    pub slot: u32,
+    pub path: Vec<Step>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub enum Step {
+    Field(u32),
+    /// Setting a key that is not in a map adds it. On a list it has to be there.
+    Index(Expr),
+}
+
+#[derive(Debug, Clone)]
+pub struct Arm {
+    pub pat: Pat,
+    pub guard: Option<Expr>,
+    pub body: Expr,
+}
+
+#[derive(Debug, Clone)]
+pub enum Pat {
+    Any,
+    Bind(u32),
+    Literal(Value),
+    /// Both ends included
+    Range(i64, i64),
+    Tuple(Vec<Pat>),
+    /// Numbered as in `ExprKind::Variant`
+    Variant(u32, Vec<Pat>),
+    Record(Vec<(u32, Pat)>),
+    /// No names inside
+    Or(Vec<Pat>),
+}

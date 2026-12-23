@@ -1,0 +1,303 @@
+//! Sections 1, 2 and 4 of the SPEC.
+use super::{errors, program, show, shown};
+use tanda_core::ast::*;
+
+fn check(cases: &[(&str, &str)]) {
+    for (source, expected) in cases {
+        assert_eq!(&shown(source), expected, "{source}");
+    }
+}
+
+#[test]
+fn a_program_has_declarations_in_any_order() {
+    let p = program(include_str!("sample.tanda"));
+    assert_eq!(p.needs.iter().map(|n| (&n.kind.text[..], n.args.len())).collect::<Vec<_>>(), [("write", 2), ("exec", 2), ("net", 1)]);
+    assert_eq!((p.consts.len(), p.structs.len(), p.enums.len(), p.funcs.len(), p.tests.len()), (2, 2, 1, 4, 1));
+    let big = &p.funcs[0];
+    assert_eq!((big.requires.len(), big.ensures.len()), (2, 1));
+    assert_eq!(show::expr(&big.ensures[0]), "result.all(|r| (r.size >= min))");
+    assert_eq!(show::ty(big.result.as_ref().unwrap()), "[Row]");
+    assert_eq!(p.enums[0].variants[1].1.len(), 2);
+    assert_eq!(p.tests[0].name, "ñandú: areas");
+    assert!(matches!(p.main.tail.unwrap().kind, ExprKind::Record { .. }));
+}
+
+#[test]
+fn operators_bind_as_in_rust() {
+    check(&[
+        ("1 + 2 * 3 - 4", "((1 + (2 * 3)) - 4)"),
+        ("a || b && c == d + 1", "(a || (b && (c == (d + 1))))"),
+        ("-x.abs() * !y", "((-x.abs()) * (!y))"),
+        ("a - -b", "(a - (-b))"),
+        ("0..n + 1", "(0..(n + 1))"),
+        ("a..=b || c", "(a..=(b || c))"),
+        ("x = y = 1", "(x = (y = 1))"),
+        ("x.a[0] += 1 + 2", "(x.a[0] += (1 + 2))"),
+        ("(1 + 2) * 3 % 4", "(((1 + 2) * 3) % 4)"),
+        ("f(1)(2)[3].a.0.1?", "f(1)(2)[3].a.0.1?"),
+        ("return a + b", "return (a + b)"),
+        ("|x| x + 1 == 2", "|x| ((x + 1) == 2)"),
+        ("|x| y += x", "|x| (y += x)"),
+        ("a < b && b < c", "((a < b) && (b < c))"),
+        ("-9223372036854775808", "-9223372036854775808"),
+        ("- 5", "(-5)"),
+    ]);
+}
+
+#[test]
+fn numbers() {
+    check(&[
+        ("[1_000, 0xff, 0b101, 0o17, 0XFF]", "[1000, 255, 5, 15, 255]"),
+        ("[1.5, 1e9, 1.5e-3, 2E+2, 1_0.2_5]", "[1.5, 1000000000.0, 0.0015, 200.0, 10.25]"),
+        ("1.max(2)", "1.max(2)"),
+        ("1..5", "(1..5)"),
+        ("1.5.floor()", "1.5.floor()"),
+        ("t.0.1.2", "t.0.1.2"),
+        ("9223372036854775806", "9223372036854775806"),
+    ]);
+    assert!(errors("9223372036854775808").starts_with("P005 1:1"));
+    assert!(errors("99999999999999999999").starts_with("P005 1:1"));
+    assert!(errors("-9223372036854775809").starts_with("P005 1:2"));
+    assert!(errors("12kb").contains("`12kb` is not a number"));
+    assert!(errors("0x").contains("is not a number"));
+    assert!(errors("1e999").contains("too large"));
+}
+
+#[test]
+fn texts() {
+    check(&[
+        (r#""a\n\t\\\"\'\u{1F600}\x41\u00e9\ud83d\ude00\0""#, r#""a\n\t\\\"'😀Aé😀\0""#),
+        ("\"two\nlines\"", "\"two\\nlines\""),
+        ("\"windows\r\nlines\"", "\"windows\\nlines\""),
+        ("\"go \\\n     on\"", "\"go on\""),
+        (r#"r"\d+\s""#, r#""\\d+\\s""#),
+        (r###"r#"a "b" \"# "###, r#""a \"b\" \\""#),
+        (r####"r##"a "# b"## "####, r##""a \"# b""##),
+        ("'it is \"so\"'", "\"it is \\\"so\\\"\""),
+        ("\"{name}\"", "\"{name}\""),
+        ("\"\"", "\"\""),
+        ("[\"\", '']", "[\"\", \"\"]"),
+    ]);
+}
+
+#[test]
+fn long_texts_lose_their_indentation() {
+    check(&[
+        ("\"\"\"a\\n \"b\" c\"\"\"", "\"a\\\\n \\\"b\\\" c\""),
+        ("\"\"\"\n    a\n      b\n\n    c\n    \"\"\"", "\"a\\n  b\\n\\nc\\n\""),
+        // Up to the column of the closing quotes
+        ("\"\"\"\n    a\n  \"\"\"", "\"  a\\n\""),
+        ("\"\"\"\n  a\n      \"\"\"", "\"a\\n\""),
+        // The closing quotes do not stand alone
+        ("\"\"\"\n    a\n    b\"\"\"", "\"    a\\n    b\""),
+        ("\"\"\"a\n    b\n    \"\"\"", "\"a\\nb\\n\""),
+        ("\"\"\"\n\ta\n\t\tb\n\t\"\"\"", "\"a\\n\\tb\\n\""),
+        ("\"\"\"\r\n  a\r\n  \"\"\"", "\"a\\n\""),
+        ("\"\"\"\"\"\"", "\"\""),
+        ("\"\"\"\n\"\"\"", "\"\""),
+        ("\"\"\"say \"hi\"\"\"\"", "\"say \\\"hi\\\"\""),
+        ("f\"\"\"\n    {a}\n      b {c}\n    d\n    \"\"\"", "f(a, \"\\n  b \", c, \"\\nd\\n\")"),
+        ("f\"\"\"\n      x\n    {a}\n    \"\"\"", "f(\"  x\\n\", a, \"\\n\")"),
+        ("f\"\"\"{{\"a\": {b}}}\"\"\"", "f(\"{\\\"a\\\": \", b, \"}\")"),
+    ]);
+}
+
+#[test]
+fn holes() {
+    check(&[
+        ("f\"{a} b {c.d(1)}\"", "f(a, \" b \", c.d(1))"),
+        ("f\"{x:>8}{x:.2}{x:05}{x:}\"", "f(x:>8, x:.2, x:05, x)"),
+        ("f\"{{{x}}}\"", "f(\"{\", x, \"}\")"),
+        ("f\"plain {{}}\"", "\"plain {}\""),
+        ("f\"{m[\"k\"]} {'q'}\"", "f(m[\"k\"], \" \", \"q\")"),
+        ("f\"{xs.map(|x: Int| x)}\"", "f(xs.map(|x: Int| x))"),
+        ("f\"{f\"{a}-{b:>3}\"}!\"", "f(f(a, \"-\", b:>3), \"!\")"),
+        ("f\"{ {a: 1}.a } {Shape::Point}\"", "f(rec{a: 1}.a, \" \", Shape::Point)"),
+        ("f\"{if a { 1 } else { 2 }:>3}\"", "f(if a {1} else {2}:>3)"),
+        ("f\"\"", "\"\""),
+        (r#"f"{m.get(\"k\")}\n""#, r#"f(m.get("k"), "\n")"#),
+        ("rf\"\\d{x}\"", "f(\"\\\\d\", x)"),
+    ]);
+}
+
+#[test]
+fn braces_are_blocks_records_or_maps() {
+    check(&[
+        ("let a = {}", "let a = {:};"),
+        ("a({ })", "a({:})"),
+        ("{ }", "{}"),
+        ("let a = {:}", "let a = {:};"),
+        ("let a = { f(); 1 }", "let a = {f(); 1};"),
+        ("{name: 1, size}", "rec{name: 1, size: size}"),
+        ("{name, size}", "rec{name: name, size: size}"),
+        ("{in: 1, match: 2,}", "rec{in: 1, match: 2}"),
+        ("{a: 1, ..b}", "rec{a: 1 ..b}"),
+        ("{\"a\": 1, \"b\": {\"c\": []}}", "map{\"a\": 1, \"b\": map{\"c\": []}}"),
+        ("{(k): 1}", "map{k: 1}"),
+        ("{(1, 2): 1, x: 2}", "map{(1, 2,): 1, x: 2}"),
+        ("{1: 2, -1: 3}", "map{1: 2, (-1): 3}"),
+        ("{true: 2}", "map{true: 2}"),
+        ("{f\"{a}\": 2}", "map{f(a): 2}"),
+        ("let a = { (1, 2).f(); 3 }", "let a = {(1, 2,).f(); 3};"),
+        ("let a = { \"x\" }", "let a = {\"x\"};"),
+        ("Row { name, size: 1 }", "Row{name: name, size: 1}"),
+        ("xs.map(|x| {n: x})", "xs.map(|x| rec{n: x})"),
+        ("if x == Name { 1 }", "if (x == Name) {1}"),
+        ("for x in xs { f(x) }", "for x in xs {f(x)}"),
+        ("if f(Row { a: 1 }) { 2 }", "if f(Row{a: 1}) {2}"),
+        ("match x { _ => Row { a: 1 } }", "match x {_ => Row{a: 1}}"),
+    ]);
+}
+
+#[test]
+fn statements_end_at_a_semicolon_a_brace_or_a_line() {
+    check(&[
+        ("a; b", "a; b"),
+        ("a; b;", "a; b;"),
+        ("a\nb\nc", "a; b; c"),
+        ("if a { 1 } b", "if a {1}; b"),
+        ("if a { 1 }\n-b", "if a {1}; (-b)"),
+        ("{ a } (b)", "{a}; b"),
+        ("match a { _ => 1 }\n[1].len()", "match a {_ => 1}; [1].len()"),
+        ("match a { _ => 1 }.abs()", "match a {_ => 1}.abs()"),
+        ("if a { 1 } else { 2 } + 3", "(if a {1} else {2} + 3)"),
+        ("try { a }?", "try {a}?"),
+        ("let x = if a { 1 } else { 2 } let y = 3", "let x = if a {1} else {2}; let y = 3;"),
+        ("a\n  .b()\n  .c()", "a.b().c()"),
+        ("a\n+ b", "(a + b)"),
+        (";;a;;b;;", "a; b;"),
+        ("", ""),
+        ("// only a comment", ""),
+        ("a /* x /* y */ \n */ b", "a; b"),
+    ]);
+}
+
+#[test]
+fn control_flow() {
+    check(&[
+        ("if a { 1 } else if b { 2 } else { 3 }", "if a {1} else if b {2} else {3}"),
+        ("if let Some(x) = f(y) { x } else { 0 }", "if let Some<x> = f(y) {x} else {0}"),
+        ("while a < 3 { a += 1 }", "while (a < 3) {(a += 1)}"),
+        ("loop { if a { break } continue }", "loop {if a {break}; continue}"),
+        ("for (k, v) in m { }", "for (k, v,) in m {}"),
+        ("for i in 0..n { }", "for i in (0..n) {}"),
+        ("let f = || return", "let f = || return;"),
+        ("f(|a, (b, c), d: Int| a)", "f(|a, (b, c,), d: Int| a)"),
+        ("assert a == b, \"x\"", "assert (a == b) says \"x\""),
+        ("assert a, m", "assert a says m"),
+        ("match x { 1 => assert a, 2 => assert b, \"no\", _ => { } }", "match x {1 => assert a, 2 => assert b says \"no\", _ => {}}"),
+        ("match x { \"a\" => assert y, \"b\" => 1 }", "match x {\"a\" => assert y, \"b\" => 1}"),
+        ("a::<Int>(b)", "a::<Int>(b)"),
+        ("t.json::<[Row]>()", "t.json::<[Row]>()"),
+        ("t.json::<Vec<Vec<Int>>>()", "t.json::<[[Int]]>()"),
+    ]);
+}
+
+#[test]
+fn patterns() {
+    let arms = |arms: &str| shown(&format!("match x {{ {arms} }}"));
+    let cases = [
+        ("_ => 1", "_ => 1"),
+        ("a => 1", "a => 1"),
+        ("-1 => 1, 1.5 => 2, \"a\" => 3, true => 4, () => 5", "-1 => 1, 1.5 => 2, \"a\" => 3, true => 4, () => 5"),
+        ("1..=9 => 1, 10..20 => 2", "1..=9 => 1, 10..20 => 2"),
+        ("(a, _) => 1", "(a, _,) => 1"),
+        ("Some(Ok(x)) => 1, None => 2", "Some<Ok<x>> => 1, None<> => 2"),
+        ("Shape::Circle(r) => 1, Shape::Point => 2", "Shape::Circle<r> => 1, Shape::Point<> => 2"),
+        ("Row { name, size: 0, .. } => 1", "Row{name: name, size: 0 ..} => 1"),
+        ("{ name: Some(n) } => 1", "rec{name: Some<n>} => 1"),
+        ("1 | 2 | 3 => 1", "1 | 2 | 3 => 1"),
+        ("Some(1 | 2) => 1", "Some<1 | 2> => 1"),
+        ("n if n > 3 && a => 1", "n if ((n > 3) && a) => 1"),
+        ("1 => a\n2 => b", "1 => a, 2 => b"),
+        ("1 => { a } 2 => b", "1 => {a}, 2 => b"),
+        ("1 => return, _ => return 2,", "1 => return, _ => return 2"),
+        ("-9223372036854775808..=9223372036854775807 => 1", "-9223372036854775808..=9223372036854775807 => 1"),
+    ];
+    for (source, expected) in cases {
+        assert_eq!(arms(source), format!("match x {{{expected}}}"));
+    }
+}
+
+#[test]
+fn types() {
+    let cases = [
+        ("[Int]", "[Int]"),
+        ("{Str: Int}", "map{Str: Int}"),
+        ("{(Int, Str): [Int]}", "map{(Int, Str): [Int]}"),
+        ("{name: Str}", "rec{name: Str}"),
+        ("{Name: Str, size: Int}", "rec{Name: Str, size: Int}"),
+        ("{Str: Int, b: Int}", "rec{Str: Int, b: Int}"),
+        ("Option<Result<Int, Str>>", "Option<Result<Int, Str>>"),
+        ("(Int, Str)", "(Int, Str)"),
+        ("()", "()"),
+        ("fn(Int, Str) -> Bool", "fn(Int, Str) -> Bool"),
+        ("fn(Int)", "fn(Int) -> ()"),
+        ("_", "_"),
+    ];
+    for (source, expected) in cases {
+        let expected = format!("let a: {expected} = b;");
+        assert_eq!(shown(&format!("let a: {source} = b")), expected);
+        assert_eq!(shown(&format!("let a: {source}= b")), expected);
+    }
+}
+
+#[test]
+fn words_are_special_only_where_they_are_expected() {
+    check(&[
+        ("let test = 1; test", "let test = 1; test"),
+        ("needs.push(result)", "needs.push(result)"),
+        ("requires + ensures", "(requires + ensures)"),
+        ("use(1)", "use(1)"),
+        ("j.for.match.in", "j.for.match.in"),
+        ("r + f + rf", "((r + f) + rf)"),
+        ("pub", "pub"),
+    ]);
+}
+
+#[test]
+fn spans_are_exact() {
+    let source = "// ñ\nlet é = 1;";
+    assert!(errors(source).starts_with("P004 2:5"));
+    let source = "let a = \"ñ日🙂\"; f\"ñ{ b.c(1) :>3}🙂{dd}\" ; (x + \"é\")";
+    let p = program(source);
+    let text = |e: &Expr| source[e.span.start as usize..e.span.end as usize].to_string();
+    let Stmt::Let { value, span, .. } = &p.main.stmts[0] else { panic!() };
+    assert_eq!(text(value), "\"ñ日🙂\"");
+    assert_eq!(&source[span.start as usize..span.end as usize], "let a = \"ñ日🙂\"");
+    let Stmt::Expr(e) = &p.main.stmts[1] else { panic!() };
+    assert_eq!(text(e), "f\"ñ{ b.c(1) :>3}🙂{dd}\"");
+    let ExprKind::Interp(parts) = &e.kind else { panic!() };
+    let holes: Vec<String> = parts.iter().filter_map(|p| if let Part::Value(e, _) = p { Some(text(e)) } else { None }).collect();
+    assert_eq!(holes, ["b.c(1)", "dd"]);
+    assert_eq!(text(p.main.tail.as_ref().unwrap()), "(x + \"é\")");
+
+    // Also in the text of a macro
+    let source = "é; println!(\"ñ {x.y} {}\", z.w)".replacen('é', "a", 1);
+    let p = program(&source);
+    let ExprKind::Call { args, .. } = &p.main.tail.as_ref().unwrap().kind else { panic!() };
+    let ExprKind::Interp(parts) = &args[0].kind else { panic!() };
+    let spans: Vec<&str> = parts
+        .iter()
+        .filter_map(|p| if let Part::Value(e, _) = p { Some(&source[e.span.start as usize..e.span.end as usize]) } else { None })
+        .collect();
+    assert_eq!(spans, ["x.y", "z.w"]);
+}
+
+#[test]
+fn the_value_may_stand_before_declarations() {
+    assert_eq!(shown("a();\nb()\nfn f() { }\nstruct S { x: Int }"), "a(); b()");
+    assert_eq!(shown("b() // the value\nfn f() { }"), "b()");
+    assert_eq!(shown("b();\nfn f() { }"), "b();");
+    assert_eq!(shown("b()\n;\nfn f() { }"), "b();");
+    assert_eq!(shown("b()\nfn f() { }\nc();"), "b(); c();");
+    assert_eq!(shown("let x = 1\nfn f() { }"), "let x = 1;");
+}
+
+#[test]
+fn a_bracket_on_a_new_line_begins_something_new() {
+    assert_eq!(shown("let a = b\n[1, 2]"), "let a = b; [1, 2]");
+    assert_eq!(shown("a\n(b, c)"), "a; (b, c,)");
+    assert_eq!(shown("const M = {\"a\": 1}\n[1]"), "[1]");
+    assert_eq!(shown("a(\n1)[\n0]\n.b(2)"), "a(1)[0].b(2)");
+}

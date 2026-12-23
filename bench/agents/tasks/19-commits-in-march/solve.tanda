@@ -1,0 +1,4 @@
+needs exec("git")
+let out = exec("git", ["log", "--no-merges", "--since=2025-03-01T00:00:00", "--until=2025-03-31T23:59:59", "--format=%an", "--", "api"]).out;
+let by = out.lines().group_by(|n| n);
+for (name, all) in by.pairs().sort_by(|(_, all)| -all.len()) { print(f"{name}: {all.len()}"); }

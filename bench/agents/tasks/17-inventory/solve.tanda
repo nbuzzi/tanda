@@ -1,0 +1,12 @@
+needs write("inventory.csv")
+fn value(text: Str, key: Str) -> Str {
+  let found = text.captures(r"(?m)^" + key + r##":[ ]*["']?([^"'#\n]*)"##);
+  found.map(|c| c[1].trim()).or("")
+}
+let rows = files("services/**/*.yaml").map(|f| {
+  let t = read(f.path);
+  let port = t.yaml().network.port.int();
+  {name: value(t, "name"), version: value(t, "version"), region: value(t, "region"), port: port, owner: value(t, "owner")}
+});
+write("inventory.csv", rows.sort_by(|r| r.name).csv());
+rows.len()

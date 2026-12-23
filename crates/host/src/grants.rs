@@ -1,0 +1,167 @@
+//! The two limits of a program: what it declares with `needs`, and what the user allows.
+use crate::net::Rule;
+use crate::{exec, paths, Allow, Options};
+use std::path::{Path, PathBuf};
+use tanda_core::{Effect, Error, Need};
+
+/// What is granted of one kind.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Scope<T> {
+    Nothing,
+    All,
+    These(Vec<T>),
+}
+
+impl<T> Scope<T> {
+    pub fn has(&self, fits: impl Fn(&T) -> bool) -> bool {
+        match self {
+            Scope::Nothing => false,
+            Scope::All => true,
+            Scope::These(items) => items.iter().any(fits),
+        }
+    }
+    /// Nothing named means all of this kind.
+    fn add(&mut self, items: Vec<T>) {
+        match self {
+            Scope::All => {}
+            _ if items.is_empty() => *self = Scope::All,
+            Scope::These(all) => all.extend(items),
+            Scope::Nothing => *self = Scope::These(items),
+        }
+    }
+    fn of(allow: &Allow, read: impl Fn(&str) -> Result<T, Error>) -> Result<Scope<T>, Error> {
+        Ok(match allow {
+            Allow::Nothing => Scope::Nothing,
+            Allow::All => Scope::All,
+            Allow::These(items) => Scope::These(items.iter().map(|i| read(i)).collect::<Result<_, _>>()?),
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Grants {
+    pub read: Scope<PathBuf>,
+    pub write: Scope<PathBuf>,
+    pub exec: Scope<String>,
+    pub net: Scope<Rule>,
+    pub env: Scope<String>,
+}
+
+impl Grants {
+    pub fn none() -> Grants {
+        Grants { read: Scope::Nothing, write: Scope::Nothing, exec: Scope::Nothing, net: Scope::Nothing, env: Scope::Nothing }
+    }
+
+    pub fn allowed(root: &Path, options: &Options) -> Result<Grants, Error> {
+        let folder = |path: &PathBuf| {
+            let text = path.to_str().ok_or_else(|| Error::new("R010", format!("the path {} is not valid text", path.display())))?;
+            paths::resolve(root, text, true, &|_| None)
+        };
+        let folders = |more: &[PathBuf], with_root: bool| -> Result<Scope<PathBuf>, Error> {
+            let more = more.iter().map(folder).collect::<Result<Vec<_>, _>>()?;
+            Ok(Scope::These(with_root.then(|| root.to_path_buf()).into_iter().chain(more).collect()))
+        };
+        Ok(Grants {
+            read: folders(&options.read, true)?,
+            write: folders(&options.write, !options.read_only)?,
+            exec: Scope::of(&options.exec, |s| Ok(s.to_string()))?,
+            net: Scope::of(&options.net, Rule::parse)?,
+            env: Scope::of(&options.env, |s| Ok(s.to_string()))?,
+        })
+    }
+
+    /// What a program declares, which has to be inside of these grants of the user.
+    pub fn declared(&self, root: &Path, needs: &[Need]) -> Result<Grants, Error> {
+        let mut all = Grants::none();
+        for need in needs {
+            let word = need.effect.word();
+            let more = |what: &str| refused(format!("needs {word}({what:?}) is more than what the user allowed"));
+            let folders = |allowed: &Scope<PathBuf>| -> Result<Vec<PathBuf>, Error> {
+                let place = |text: &String| {
+                    let path = declared_path(root, text)?;
+                    if allowed.has(|folder| paths::inside(&path, folder)) {
+                        Ok(path)
+                    } else {
+                        Err(more(text))
+                    }
+                };
+                need.scope.iter().map(place).collect()
+            };
+            let names = |allowed: &Scope<String>| match need.scope.iter().find(|n| !allowed.has(|a| same_name(a, n))) {
+                Some(name) => Err(more(name)),
+                None => Ok(need.scope.clone()),
+            };
+            match need.effect {
+                Effect::Read => all.read.add(folders(&self.read)?),
+                Effect::Write => all.write.add(folders(&self.write)?),
+                Effect::Exec => all.exec.add(names(&self.exec)?),
+                Effect::Env => all.env.add(names(&self.env)?),
+                Effect::Net => {
+                    let hosts = need.scope.iter().map(|host| Rule::parse(host)).collect::<Result<Vec<_>, _>>()?;
+                    if let Some(i) = hosts.iter().position(|h| !self.net.has(|a| a.covers(h))) {
+                        return Err(more(&need.scope[i]));
+                    }
+                    all.net.add(hosts);
+                }
+                Effect::None => {}
+            }
+        }
+        Ok(all)
+    }
+}
+
+/// A path of `needs`, also written as `src/**`.
+fn declared_path(root: &Path, text: &str) -> Result<PathBuf, Error> {
+    let folder = text.strip_suffix("/**").unwrap_or(text);
+    if folder.contains(['*', '?']) {
+        return Err(refused(format!("needs takes a file or a folder, and {text:?} is a glob")));
+    }
+    paths::resolve(root, folder, true, &|_| None)
+}
+
+/// Programs and variables have no upper and lower case on Windows.
+fn same_name(a: &str, b: &str) -> bool {
+    if cfg!(windows) {
+        a.eq_ignore_ascii_case(b)
+    } else {
+        a == b
+    }
+}
+
+pub fn check_path(effect: Effect, path: &Path, shown: &str, allowed: &Scope<PathBuf>, declared: &Scope<PathBuf>) -> Result<(), Error> {
+    let under = |folder: &PathBuf| paths::inside(path, folder);
+    if !allowed.has(under) {
+        return Err(refused(format!("cannot {} {shown}: it is outside of what the user allowed", effect.word())));
+    }
+    if !declared.has(under) {
+        return Err(undeclared(effect, shown, declared));
+    }
+    Ok(())
+}
+
+pub fn check_name(effect: Effect, name: &str, allowed: &Scope<String>, declared: &Scope<String>) -> Result<(), Error> {
+    let same = |other: &String| same_name(other, name);
+    if !allowed.has(same) {
+        return Err(refused(match effect {
+            Effect::Exec if exec::is_path(name) => format!("cannot run {name}: a path has to be allowed by the user as it is written"),
+            Effect::Exec => format!("cannot run {name}: the user has not allowed it"),
+            _ => format!("cannot read the variable {name}: the user has not allowed it"),
+        }));
+    }
+    if !declared.has(same) {
+        return Err(undeclared(effect, name, declared));
+    }
+    Ok(())
+}
+
+pub fn refused(msg: String) -> Error {
+    Error::new("R011", msg)
+}
+
+pub fn undeclared<T>(effect: Effect, what: &str, declared: &Scope<T>) -> Error {
+    let word = effect.word();
+    refused(match declared {
+        Scope::Nothing => format!("{what} is not declared: the program has to begin with needs {word}({what:?})"),
+        _ => format!("{what} is not in what the program declares: add {word}({what:?}) to its needs"),
+    })
+}

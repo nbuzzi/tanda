@@ -1,0 +1,480 @@
+//! Names, types and effects: from the tree of the parser to the one that the machine runs. What passes here cannot mix up types.
+mod calls;
+mod consts;
+mod effects;
+mod expr;
+mod pattern;
+mod settle;
+mod typing;
+mod wants;
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use tanda_core::ast::{self, TypeExpr, TypeKind};
+use tanda_core::types::{EnumType, Shape};
+use tanda_core::{builtins, closest, hir, Diag, Span, Type, Value};
+use typing::Fun;
+
+/// At most this many messages: what follows is often a result of the first ones.
+const MOST: usize = 10;
+
+pub fn check(program: &ast::Program, source: &str) -> Result<hir::Program, Vec<Diag>> {
+    // Expressions nest as deep as the parser allows, and this walks them with calls: more room than a thread has by default.
+    std::thread::scope(|scope| {
+        let run = || Cx::new(source).program(program);
+        match std::thread::Builder::new().stack_size(256 << 20).spawn_scoped(scope, run) {
+            Ok(handle) => handle.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+            Err(_) => Cx::new(source).program(program),
+        }
+    })
+}
+
+/// A function of the program as its callers see it.
+pub(crate) struct Sig {
+    pub name: String,
+    pub params: Vec<(String, Type)>,
+    pub result: Type,
+}
+
+enum Named<'a> {
+    Struct(&'a ast::StructDecl),
+    Enum(&'a ast::EnumDecl),
+    /// Being resolved: seeing it again means that it contains itself.
+    Open,
+    Done(Type),
+}
+
+enum Constant<'a> {
+    Todo(&'a ast::ConstDecl),
+    Open,
+    Done(Value, Type),
+}
+
+pub(crate) struct Cx<'a> {
+    pub source: &'a str,
+    types: HashMap<&'a str, Named<'a>>,
+    consts: HashMap<&'a str, Constant<'a>>,
+    pub funcs: HashMap<&'a str, u32>,
+    pub sigs: Vec<Sig>,
+    pub errors: Vec<Diag>,
+    /// Unknown names that were already reported
+    unknown: HashSet<String>,
+    /// The function that is being checked
+    pub f: Fun,
+    /// The value of the next expression is not used, so its branches may differ.
+    pub discard: bool,
+}
+
+impl<'a> Cx<'a> {
+    fn new(source: &'a str) -> Self {
+        Cx {
+            source,
+            types: HashMap::new(),
+            consts: HashMap::new(),
+            funcs: HashMap::new(),
+            sigs: vec![],
+            errors: vec![],
+            unknown: HashSet::new(),
+            f: Fun::default(),
+            discard: false,
+        }
+    }
+
+    fn program(mut self, p: &'a ast::Program) -> Result<hir::Program, Vec<Diag>> {
+        self.declare(p);
+        for s in &p.structs {
+            self.named(&s.name.text, s.name.span);
+        }
+        for e in &p.enums {
+            self.named(&e.name.text, e.name.span);
+        }
+        for f in &p.funcs {
+            let mut params: Vec<(String, Type)> = vec![];
+            for (name, ty) in &f.params {
+                if params.iter().any(|(n, _)| *n == name.text) {
+                    self.error("C011", name.span, format!("{} is there twice", name.text));
+                }
+                params.push((name.text.clone(), self.type_of(ty, false)));
+            }
+            let result = f.result.as_ref().map_or(Type::Unit, |t| self.type_of(t, false));
+            self.sigs.push(Sig { name: f.name.text.clone(), params, result });
+        }
+        self.check_wants();
+        for c in &p.consts {
+            self.constant(&c.name.text, c.name.span);
+        }
+
+        let mut uses = effects::Uses::default();
+        let mut funcs = vec![];
+        for (i, f) in p.funcs.iter().enumerate() {
+            let func = self.func(f, i);
+            uses.funcs.push(std::mem::take(&mut self.f.touch));
+            funcs.push(func);
+        }
+        let main = self.main(p);
+        uses.roots.push(std::mem::take(&mut self.f.touch));
+        let mut tests = vec![];
+        for t in &p.tests {
+            let func = self.body(&t.name, &t.body, t.span, Some(Type::Unit));
+            uses.roots.push(std::mem::take(&mut self.f.touch));
+            tests.push((t.name.clone(), func));
+        }
+        let needs = self.effects(p, &uses);
+
+        if self.errors.is_empty() {
+            return Ok(hir::Program { needs, funcs, main, tests });
+        }
+        // The missing `needs` goes first: its place is the top of the file.
+        self.errors.sort_by_key(|d| (d.code != "C060", d.span.start));
+        self.errors.dedup_by(|a, b| a.code == b.code && a.span == b.span);
+        self.errors.truncate(MOST);
+        Err(self.errors)
+    }
+
+    fn declare(&mut self, p: &'a ast::Program) {
+        let mut seen: HashMap<&str, Span> = HashMap::new();
+        let names = (p.consts.iter().map(|c| &c.name)).chain(p.structs.iter().map(|s| &s.name));
+        let names = names.chain(p.enums.iter().map(|e| &e.name)).chain(p.funcs.iter().map(|f| &f.name));
+        for name in names {
+            if let Some(other) = seen.insert(&name.text, name.span) {
+                let (first, later) = if other.start < name.span.start { (other, name.span) } else { (name.span, other) };
+                let (line, _) = first.place(self.source);
+                self.error("C011", later, format!("{} is defined twice, first in line {line}", name.text));
+            }
+        }
+        for c in &p.consts {
+            self.consts.insert(&c.name.text, Constant::Todo(c));
+        }
+        for (i, f) in p.funcs.iter().enumerate() {
+            self.funcs.insert(&f.name.text, i as u32);
+        }
+        let own = p.structs.iter().map(|s| (&s.name, Named::Struct(s))).chain(p.enums.iter().map(|e| (&e.name, Named::Enum(e))));
+        for (name, decl) in own {
+            if typing::plain_type(&name.text).is_some() || matches!(name.text.as_str(), "Option" | "Result") {
+                self.error("C011", name.span, format!("{} is a type of the language: take another name", name.text));
+            }
+            self.types.insert(&name.text, decl);
+        }
+    }
+
+    pub fn error(&mut self, code: &'static str, span: Span, msg: impl Into<String>) {
+        self.errors.push(Diag::new(code, span, msg));
+    }
+
+    /// `no name "siez", did you mean "size"?` with the fix that replaces only the name. Each unknown name is reported once.
+    pub fn unknown(&mut self, code: &'static str, what: &str, name: &str, span: Span, others: &[&str], hint: &str) {
+        if code == "C010" && !self.unknown.insert(name.to_string()) {
+            return;
+        }
+        let near = closest(name, others.iter().copied());
+        let mut diag = Diag::new(code, span, what);
+        if let Some(near) = near {
+            diag.msg.push_str(&format!(", did you mean \"{near}\"?"));
+            diag = diag.fix(span, near);
+        } else if !hint.is_empty() {
+            diag.msg.push_str(": ");
+            diag.msg.push_str(hint);
+        }
+        self.errors.push(diag);
+    }
+
+    /// The type of a struct, an enum or a record of the builtins.
+    pub fn named(&mut self, name: &str, span: Span) -> Option<Type> {
+        let Some((&key, state)) = self.types.get_key_value(name) else { return tanda_core::types::record(name) };
+        let ty = match state {
+            Named::Done(ty) => return Some(ty.clone()),
+            Named::Open => {
+                self.error(
+                    "C023",
+                    span,
+                    format!("{name} contains itself, and its size would have no end: keep positions in a list instead"),
+                );
+                Type::Never
+            }
+            Named::Struct(decl) => {
+                let decl = *decl;
+                self.types.insert(key, Named::Open);
+                let mut fields: Vec<(Arc<str>, Type)> = vec![];
+                for (field, ty) in &decl.fields {
+                    if fields.iter().any(|(n, _)| **n == *field.text) {
+                        self.error("C011", field.span, format!("{} is there twice in {name}", field.text));
+                    }
+                    fields.push((Arc::from(&*field.text), self.type_of(ty, false)));
+                }
+                Type::Record(Arc::new(Shape { name: Some(Arc::from(name)), fields }))
+            }
+            Named::Enum(decl) => {
+                let decl = *decl;
+                self.types.insert(key, Named::Open);
+                let mut variants: Vec<(Arc<str>, Vec<Type>)> = vec![];
+                for (variant, args) in &decl.variants {
+                    if variants.iter().any(|(n, _)| **n == *variant.text) {
+                        self.error("C011", variant.span, format!("{} is there twice in {name}", variant.text));
+                    }
+                    variants.push((Arc::from(&*variant.text), args.iter().map(|t| self.type_of(t, false)).collect()));
+                }
+                Type::Enum(Arc::new(EnumType { name: Arc::from(name), variants }))
+            }
+        };
+        self.types.insert(key, Named::Done(ty.clone()));
+        Some(ty)
+    }
+
+    /// `open`: `_` is allowed, and stands for a type to find out.
+    pub fn type_of(&mut self, t: &TypeExpr, open: bool) -> Type {
+        let boxed = |cx: &mut Self, t: &TypeExpr| Box::new(cx.type_of(t, open));
+        match &t.kind {
+            TypeKind::List(item) => Type::List(boxed(self, item)),
+            TypeKind::Map(k, v) => {
+                let (k, v) = (boxed(self, k), boxed(self, v));
+                self.map_type(k, v, t.span)
+            }
+            TypeKind::Record(fields) => {
+                let mut out: Vec<(Arc<str>, Type)> = vec![];
+                for (name, ty) in fields {
+                    if out.iter().any(|(n, _)| **n == *name.text) {
+                        self.error("C011", name.span, format!("{} is there twice", name.text));
+                    }
+                    out.push((Arc::from(&*name.text), self.type_of(ty, open)));
+                }
+                Type::Record(Arc::new(Shape { name: None, fields: out }))
+            }
+            TypeKind::Tuple(items) if items.is_empty() => Type::Unit,
+            TypeKind::Tuple(items) => Type::Tuple(items.iter().map(|t| self.type_of(t, open)).collect()),
+            TypeKind::Fn(params, result) => {
+                let params = params.iter().map(|t| self.type_of(t, open)).collect();
+                Type::Fn(params, boxed(self, result))
+            }
+            TypeKind::Infer if open => self.fresh(),
+            TypeKind::Infer => {
+                self.error("C024", t.span, "_ cannot stand here: write the type");
+                Type::Never
+            }
+            TypeKind::Name(name, args) => {
+                let mut args: Vec<Type> = args.iter().map(|t| self.type_of(t, open)).collect();
+                let count = args.len();
+                let mut next = || Box::new(args.remove(0));
+                match (name.as_str(), count) {
+                    ("Option", 1) => return Type::Option(next()),
+                    ("Result", 1) => return Type::Result(next(), Box::new(Type::Str)),
+                    ("Result", 2) => return Type::Result(next(), next()),
+                    ("Vec" | "List" | "list", 1) => return Type::List(next()),
+                    ("HashMap" | "BTreeMap" | "Map" | "dict", 2) => {
+                        let (k, v) = (next(), next());
+                        return self.map_type(k, v, t.span);
+                    }
+                    ("Option" | "Vec", _) => {
+                        self.error("C022", t.span, format!("{name} takes 1 type, found {count}"));
+                        return Type::Never;
+                    }
+                    ("Result" | "HashMap" | "BTreeMap", _) => {
+                        self.error("C022", t.span, format!("{name} takes 2 types, found {count}"));
+                        return Type::Never;
+                    }
+                    _ => {}
+                }
+                let found = if self.types.contains_key(name.as_str()) { self.named(name, t.span) } else { typing::plain_type(name) };
+                match found.or_else(|| self.named(name, t.span)) {
+                    Some(ty) if count == 0 => ty,
+                    Some(_) => {
+                        self.error("C022", t.span, format!("{name} takes no types, found {count}"));
+                        Type::Never
+                    }
+                    None => {
+                        let own: Vec<&str> = self.types.keys().copied().collect();
+                        let known =
+                            ["Int", "Float", "Str", "Bool", "Bytes", "Json", "Range", "Option", "Result", "File", "Hit", "Out", "Resp"];
+                        let names: Vec<&str> = own.into_iter().chain(known).collect();
+                        let hint = if name.contains("Set") { "there are no sets, a list with .unique() does that" } else { "" };
+                        self.unknown("C010", &format!("no type \"{name}\""), name, t.span, &names, hint);
+                        Type::Never
+                    }
+                }
+            }
+        }
+    }
+
+    fn map_type(&mut self, k: Box<Type>, v: Box<Type>, span: Span) -> Type {
+        self.want(wants::Want::Key, &k, span);
+        Type::Map(k, v)
+    }
+
+    /// The value of a constant. Constants may use each other in any order.
+    pub fn constant(&mut self, name: &str, span: Span) -> Option<(Value, Type)> {
+        let (&key, state) = self.consts.get_key_value(name)?;
+        let decl = match state {
+            Constant::Done(value, ty) => return Some((value.clone(), ty.clone())),
+            Constant::Open => {
+                self.error("C010", span, format!("the constant {name} needs its own value"));
+                return Some((Value::Unit, Type::Never));
+            }
+            Constant::Todo(decl) => *decl,
+        };
+        self.consts.insert(key, Constant::Open);
+        let outer = std::mem::take(&mut self.f);
+        let before = self.errors.len();
+        let ret = self.fresh();
+        self.enter(typing::Kind::Const, ret);
+        let mut value = match &decl.ty {
+            Some(ty) => {
+                let ty = self.type_of(ty, true);
+                let value = self.check(&decl.value, &ty);
+                hir::Expr { ty, ..value }
+            }
+            None => self.expr(&decl.value, None),
+        };
+        self.leave();
+        self.close(before);
+        self.settle(&mut value, 0);
+        let mut done = (Value::Unit, Type::Never);
+        if self.errors.len() == before {
+            match consts::eval(&value) {
+                Ok(v) => done = (v, value.ty),
+                Err(diag) => self.errors.push(diag),
+            }
+        }
+        self.f = outer;
+        self.consts.insert(key, Constant::Done(done.0.clone(), done.1.clone()));
+        Some(done)
+    }
+
+    pub fn is_constant(&self, name: &str) -> bool {
+        self.consts.contains_key(name)
+    }
+
+    fn func(&mut self, f: &'a ast::FnDecl, index: usize) -> hir::Func {
+        self.f = Fun::default();
+        let before = self.errors.len();
+        let result = self.sigs[index].result.clone();
+        let params = self.sigs[index].params.clone();
+        self.enter(typing::Kind::Contract, result.clone());
+        for ((name, ty), (at, _)) in params.iter().zip(&f.params) {
+            self.bind(name, ty.clone(), false, at.span);
+            self.param_place(f.body.span);
+        }
+        self.seal(params.len() as u32);
+        let result_slot = self.slot();
+        self.f.touch.contract = true;
+        let requires = f.requires.iter().map(|e| self.condition(e)).collect::<Vec<_>>();
+        self.bind_at("result", result.clone(), result_slot);
+        let ensures = f.ensures.iter().map(|e| self.condition(e)).collect::<Vec<_>>();
+        self.unbind();
+        self.finish_jobs(before);
+        self.f.touch.contract = false;
+        self.kind(typing::Kind::Fn);
+
+        let mut body = self.block(&f.body, Some(&result), false);
+        let end = f.body.tail.as_ref().map_or(f.body.span, |t| t.span);
+        if body.ty == Type::Unit && !matches!(result, Type::Unit | Type::Never) {
+            let last = f.body.stmts.last();
+            let hint = match last {
+                Some(ast::Stmt::Expr(_)) if f.body.tail.is_none() => ": leave out the last ;",
+                _ => "",
+            };
+            let at = if f.body.tail.is_some() { end } else { f.name.span };
+            self.error("C023", at, format!("{} has to give back {result}, and ends without a value{hint}", f.name.text));
+        } else if f.result.is_none() && !matches!(self.known(&body.ty), Type::Unit | Type::Never) {
+            let ty = self.full(&body.ty);
+            let mut diag =
+                Diag::new("C023", end, format!("{} gives back {ty} and does not say so: write -> {ty} after its parameters", f.name.text));
+            if f.requires.is_empty() && f.ensures.is_empty() && !matches!(ty, Type::Var(_)) {
+                diag = diag.fix(Span::new(f.body.span.start as usize, f.body.span.start as usize), format!("-> {ty} "));
+            }
+            self.errors.push(diag);
+        } else {
+            body = self.coerce(body, &result);
+        }
+        self.leave();
+        self.close(before);
+        let mut func = hir::Func {
+            name: f.name.text.clone(),
+            params: params.len() as u32,
+            slots: 0,
+            result,
+            requires,
+            ensures,
+            result_slot,
+            body,
+            span: f.span,
+        };
+        func.requires.iter_mut().chain(&mut func.ensures).for_each(|e| self.settle(e, 0));
+        self.settle(&mut func.body, 0);
+        func.slots = self.f.slots[0];
+        func
+    }
+
+    /// One condition of a contract
+    fn condition(&mut self, e: &'a ast::Expr) -> hir::Expr {
+        if matches!(e.kind, ast::ExprKind::Str(_) | ast::ExprKind::Interp(_)) {
+            self.error("C023", e.span, "a contract has no message: leave this text out, the error shows the condition and its values");
+            return self.check(e, &Type::Str);
+        }
+        self.check(e, &Type::Bool)
+    }
+
+    /// The statements outside of functions, or `fn main()` when there are none.
+    fn main(&mut self, p: &ast::Program) -> hir::Func {
+        let mut func = self.body("main", &p.main, p.main.span, None);
+        if p.main.stmts.is_empty() && p.main.tail.is_none() {
+            if let Some(&index) = self.funcs.get("main") {
+                let sig = &self.sigs[index as usize];
+                if sig.params.is_empty() {
+                    let span = p.funcs[index as usize].span;
+                    func.result = sig.result.clone();
+                    func.body = hir::Expr { kind: hir::ExprKind::Call(index, vec![]), ty: func.result.clone(), span };
+                    self.f.touch.calls.push(index);
+                } else {
+                    self.error(
+                        "C022",
+                        p.funcs[index as usize].name.span,
+                        "main takes no arguments: read them with env() or write them as constants",
+                    );
+                }
+            }
+        }
+        func
+    }
+
+    /// A body without parameters. Without `result`, its type is whatever comes out.
+    fn body(&mut self, name: &str, block: &ast::Block, span: Span, result: Option<Type>) -> hir::Func {
+        self.f = Fun::default();
+        let before = self.errors.len();
+        let free = result.is_none();
+        let ret = result.unwrap_or_else(|| self.fresh());
+        self.enter(if free { typing::Kind::Main } else { typing::Kind::Test }, ret.clone());
+        self.seal(0);
+        let result_slot = self.slot();
+        let mut body = self.block(block, None, !free);
+        if free {
+            body = self.coerce(body, &ret);
+        } else {
+            body = self.dropped(body);
+        }
+        self.leave();
+        self.close(before);
+        self.settle(&mut body, 0);
+        hir::Func {
+            name: name.to_string(),
+            params: 0,
+            slots: self.f.slots[0],
+            result: self.closed(&ret),
+            requires: vec![],
+            ensures: vec![],
+            result_slot,
+            body,
+            span,
+        }
+    }
+}
+
+/// Position in `builtins::ALL` of `list.map`, or of a plain function such as `read`.
+pub(crate) fn builtin(name: &str) -> Option<u16> {
+    static IDS: std::sync::OnceLock<HashMap<&'static str, u16>> = std::sync::OnceLock::new();
+    IDS.get_or_init(|| builtins::ALL.iter().enumerate().map(|(i, b)| (b.name, i as u16)).collect()).get(name).copied()
+}
+
+/// The signature of a builtin, read once.
+pub(crate) fn signature(id: u16) -> &'static tanda_core::types::Signature {
+    static ALL: std::sync::OnceLock<Vec<tanda_core::types::Signature>> = std::sync::OnceLock::new();
+    &ALL.get_or_init(|| builtins::ALL.iter().map(|b| tanda_core::types::signature(b.sig)).collect())[id as usize]
+}

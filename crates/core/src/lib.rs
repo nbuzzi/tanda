@@ -1,0 +1,13 @@
+//! What every part of the language shares. It has no logic of its own beyond small helpers.
+pub mod ast;
+pub mod builtins;
+pub mod diag;
+pub mod hir;
+pub mod host;
+pub mod types;
+pub mod value;
+
+pub use diag::{closest, Diag, Fix, Span};
+pub use host::{Change, Effect, Error, Host, Need};
+pub use types::Type;
+pub use value::Value;

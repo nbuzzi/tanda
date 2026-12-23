@@ -1,0 +1,361 @@
+=== P001 something else was expected
+let x = ;
+--- 2
+P001 1:9 expected a value, found `;`
+let x = ;
+
+=== P002 a bracket is not closed
+let a = [1, 2;
+let b = 3;
+--- 2
+P002 1:14 expected `,` or `]`, found `;`. The `[` is from line 1 fix: ]
+let a = [1, 2;
+
+=== P003 a text is not closed
+let a = "abc;
+--- 2
+P003 1:9 this text is not closed, or a `"` inside needs `\"`
+let a = "abc;
+
+=== P004 an escape that does not exist
+"\d+"
+--- 2
+P004 1:2 there is no `\d` in a text, write `\\d`, or `r"..."` for a regex fix: \
+"\d+"
+
+=== P005 a number that does not fit
+9223372036854775808
+--- 2
+P005 1:1 this number does not fit in 64 bits with sign
+9223372036854775808
+
+=== P007 something of another language
+let x = 2 ** 3;
+--- 2
+P007 1:11 there is no `**`, use `x.pow(n)`
+let x = 2 ** 3;
+
+=== P007 while let
+while let Some(x) = [1].first() { }
+--- 2
+P007 1:1 there is no `while let`, use `loop { match ... { ..., _ => break } }`
+while let Some(x) = [1].first() { }
+
+=== P007 comparisons in Python
+let x = 5; let y = 1 if x > 2 else 0;
+--- 2
+P007 1:22 there is no `a if c else b`, use `if c { a } else { b }`
+let x = 5; let y = 1 if x > 2 else 0;
+
+=== P008 a place that cannot be assigned
+1 + 1 = 2;
+--- 2
+P008 1:1 this cannot be assigned, expected a variable, a field or `xs[i]`
+1 + 1 = 2;
+
+=== P009 a declaration out of place
+fn f() { needs write("a") }
+--- 2
+P009 1:10 `needs` stands outside of functions and blocks
+fn f() { needs write("a") }
+
+=== comparisons are not chained
+1 < 2 < 3
+--- 2
+P001 1:7 comparisons cannot be chained, join two of them with `&&`
+1 < 2 < 3
+
+=== C010 unknown name
+let size = 1;
+sise + 1
+--- 2
+C010 2:1 no name "sise", did you mean "size"? fix: size
+sise + 1
+
+=== C010 functions do not see variables of the top level
+let total = 1;
+fn f() -> Int { total }
+f()
+--- 2
+C010 2:17 no name "total": functions do not see the variables of the top level: pass it as an argument, or make it a const
+fn f() -> Int { total }
+
+=== C010 null
+let x = null;
+--- 2
+C010 1:9 no name "null": there is no null, what may be missing is an Option: None
+let x = null;
+
+=== C011 defined twice
+struct A { x: Int }
+fn A() -> Int { 1 }
+1
+--- 2
+C011 2:4 A is defined twice, first in line 1
+fn A() -> Int { 1 }
+
+=== C020 unknown field
+struct Row { name: Str, size: Int }
+fn f(r: Row) -> Int { r.sise }
+--- 2
+C020 2:25 Row has no field "sise", did you mean "size"? fix: size
+fn f(r: Row) -> Int { r.sise }
+
+=== C020 a field of a record
+{name: 1, size: 2}.owner
+--- 2
+C020 1:20 {name: Int, size: Int} has no field "owner": it has name, size
+{name: 1, size: 2}.owner
+
+=== C021 unknown method
+[1].fliter(|x| x > 0)
+--- 2
+C021 1:5 [Int] has no method "fliter", did you mean "filter"? fix: filter
+[1].fliter(|x| x > 0)
+
+=== C021 a method of the value inside of an Option
+["a"].first().upper()
+--- 2
+C021 1:15 Option<Str> has no method "upper": take the Str out first with ? fix: ?
+["a"].first().upper()
+
+=== C021 parse
+let n: i64 = "7".parse().unwrap();
+--- 2
+C021 1:18 Str has no method "parse": use .int() or .float(), which stop the program when it is not a number
+let n: i64 = "7".parse().unwrap();
+
+=== C022 wrong number of arguments
+fn f(a: Int, b: Str) -> Int { a }
+f(1)
+--- 2
+C022 2:1 f takes 2 arguments (a: Int, b: Str), found 1
+f(1)
+
+=== C023 nothing is converted
+1 == "1"
+--- 2
+C023 1:1 == does not work on Int and Str: write .int() after the text, or str(...) around the number
+1 == "1"
+
+=== C023 text plus a number
+"a" + 1
+--- 2
+C023 1:1 + does not work on Str and Int: write f"{a}{b}", or str(...) around the other
+"a" + 1
+
+=== C023 an Option is not its value
+let x: Int = [1].first();
+--- 2
+C023 1:14 expected Int, found Option<Int>: take the Int out with ? or .or(...) fix: ?
+let x: Int = [1].first();
+
+=== C023 a result that is thrown away
+let mut xs = [2, 1];
+xs.sort();
+--- 2
+C023 2:1 .sort() gives back a new value and changes nothing, and this value is not used: write xs = xs.sort() fix: xs = xs.sort()
+xs.sort();
+
+=== C023 enums and structs do not contain themselves
+struct Node { next: Option<Node> }
+--- 2
+C023 1:28 Node contains itself, and its size would have no end: keep positions in a list instead
+struct Node { next: Option<Node> }
+
+=== C023 records in a list have the same fields
+[{a: 1}, {b: 1}]
+--- 2
+C023 1:10 expected {a: Int}, found {b: Int}: a is missing
+[{a: 1}, {b: 1}]
+
+=== C023 Float is not a key
+{1.5: 1}
+--- 2
+C023 1:1 Float cannot be a key of a map: keys are Bool, Int, Str or tuples of these
+{1.5: 1}
+
+=== C023 Json does not calculate
+let j = read("config.json").json();
+j.server.port + 1
+--- 2
+C023 2:1 + does not work on Json and Int: take the value out of the Json with .int(), .float() or .str()
+j.server.port + 1
+
+=== C024 a type that cannot be found out
+let f = |x| x;
+--- 2
+C024 1:10 the type of x cannot be found out: write it, as in |x: Int|
+let f = |x| x;
+
+=== C030 let cannot change
+let x = 1;
+x = 2;
+--- 2
+C030 2:1 x cannot change: write let mut x fix: mut
+x = 2;
+
+=== C030 a parameter cannot change
+fn f(n: Int) -> Int { n += 1; n }
+f(1)
+--- 2
+C030 1:23 n is a parameter and cannot change: begin with let mut n = n, and give the new value back fix:  let mut n = n;
+fn f(n: Int) -> Int { n += 1; n }
+
+=== C031 a captured variable cannot change
+let mut n = 0;
+[1].each(|x| { n += x; });
+--- 2
+C031 2:16 n was captured: a lambda works on a copy, so use for, or .fold(...), to change it
+[1].each(|x| { n += x; });
+
+=== C040 not every case
+enum Shape { Circle(Float), Box(Float, Float), Empty }
+let s = Shape::Empty;
+match s { Shape::Circle(_) => 1 }
+--- 2
+C040 3:1 match does not cover Shape::Box(_, _), Shape::Empty: add these cases or _ => ...
+match s { Shape::Circle(_) => 1 }
+
+=== C040 numbers
+match 5 { 1 => 1 }
+--- 2
+C040 1:1 match does not cover every value: add _ => ...
+match 5 { 1 => 1 }
+
+=== C041 a pattern that does not fit
+match 1 { "a" => 1, _ => 2 }
+--- 2
+C041 1:11 this pattern is for Str, and the value is Int
+match 1 { "a" => 1, _ => 2 }
+
+=== C041 pairs of Json
+for (k, v) in read("config.json").json() { print(k) }
+--- 2
+C041 1:5 this pattern is a tuple of 2, and the value is Json: .keys() gives the names of its fields
+for (k, v) in read("config.json").json() { print(k) }
+
+=== C050 break outside of a loop
+break;
+--- 2
+C050 1:1 break is not inside of a loop
+break;
+
+=== C050 break inside of a lambda
+for x in [1] { [2].each(|y| { break; }); }
+--- 2
+C050 1:31 break is not inside of a loop
+for x in [1] { [2].each(|y| { break; }); }
+
+=== C060 missing needs
+write("out/a.txt", "x"); write("out/b.txt", "y"); exec("git", []);
+--- 2
+C060 1:1 the program uses write and exec and does not say so: add needs write("out"), exec("git") fix: needs write("out"), exec("git")
+write("out/a.txt", "x"); write("out/b.txt", "y"); exec("git", []);
+
+=== C060 needs with too little
+needs write("a")
+write("b/c", "");
+--- 2
+C060 2:1 b/c is not in needs write("a") fix: write("a", "b/c")
+write("b/c", "");
+
+=== C060 in a function, and a path that is not literal
+fn save(p: Str) { write(p, "x") }
+save("a")
+--- 2
+C060 1:19 the program uses write and does not say so: add needs write fix: needs write
+fn save(p: Str) { write(p, "x") }
+
+=== C060 reading outside of the project
+read("../secret")
+--- 2
+C060 1:1 the program uses read and does not say so: add needs read("../secret") fix: needs read("../secret")
+read("../secret")
+
+=== C023 a contract has no message
+fn root(n: Int) -> Int requires n >= 0, "n is negative" { n }
+root(4)
+--- 2
+C023 1:41 a contract has no message: leave this text out, the error shows the condition and its values
+fn root(n: Int) -> Int requires n >= 0, "n is negative" { n }
+
+=== C061 effect in a contract
+fn f(p: Str) -> Str requires exists(p) { p }
+f("a")
+--- 2
+C061 1:30 a contract may not read: it only looks at its arguments and at result
+fn f(p: Str) -> Str requires exists(p) { p }
+
+=== several errors come together
+let a: Int = "x";
+let b = nothing;
+[1].len(2)
+--- 2
+C023 1:14 expected Int, found Str
+let a: Int = "x";
+C010 2:9 no name "nothing"
+let b = nothing;
+C022 3:5 .len takes 0 arguments (), found 1
+[1].len(2)
+
+=== not more than ten errors
+let a: Int = "x"; let b: Int = "x"; let c: Int = "x"; let d: Int = "x"; let e: Int = "x"; let f: Int = "x";
+let a: Int = "x"; let b: Int = "x"; let c: Int = "x"; let d: Int = "x"; let e: Int = "x"; let f: Int = "x";
+--- 2
+C023 1:14 expected Int, found Str
+let a: Int = "x"; let b: Int = "x"; let c: Int = "x"; let d: Int = "x"; let e: Int = "x"; let f: Int = "x";
+C023 1:32 expected Int, found Str
+let a: Int = "x"; let b: Int = "x"; let c: Int = "x"; let d: Int = "x"; let e: Int = "x"; let f: Int = "x";
+C023 1:50 expected Int, found Str
+let a: Int = "x"; let b: Int = "x"; let c: Int = "x"; let d: Int = "x"; let e: Int = "x"; let f: Int = "x";
+C023 1:68 expected Int, found Str
+let a: Int = "x"; let b: Int = "x"; let c: Int = "x"; let d: Int = "x"; let e: Int = "x"; let f: Int = "x";
+C023 1:86 expected Int, found Str
+let a: Int = "x"; let b: Int = "x"; let c: Int = "x"; let d: Int = "x"; let e: Int = "x"; let f: Int = "x";
+C023 1:104 expected Int, found Str
+let a: Int = "x"; let b: Int = "x"; let c: Int = "x"; let d: Int = "x"; let e: Int = "x"; let f: Int = "x";
+C023 2:14 expected Int, found Str
+let a: Int = "x"; let b: Int = "x"; let c: Int = "x"; let d: Int = "x"; let e: Int = "x"; let f: Int = "x";
+C023 2:32 expected Int, found Str
+let a: Int = "x"; let b: Int = "x"; let c: Int = "x"; let d: Int = "x"; let e: Int = "x"; let f: Int = "x";
+C023 2:50 expected Int, found Str
+let a: Int = "x"; let b: Int = "x"; let c: Int = "x"; let d: Int = "x"; let e: Int = "x"; let f: Int = "x";
+C023 2:68 expected Int, found Str
+let a: Int = "x"; let b: Int = "x"; let c: Int = "x"; let d: Int = "x"; let e: Int = "x"; let f: Int = "x";
+
+=== C023 a format that does not exist
+f"{1:%}"
+--- 2
+C023 1:4 unknown format "%"; it is [fill][<^>][+][#][0][width][,][.precision][x X b o e ?]
+f"{1:%}"
+
+=== C023 a format for another type
+let name = "x";
+f"{name:.2f} {name:05}"
+--- 2
+C023 2:4 format ".2f" is for numbers, this is Str
+f"{name:.2f} {name:05}"
+C023 2:15 format "05" is for numbers, this is Str
+f"{name:.2f} {name:05}"
+
+=== C030 the item of a loop is a copy
+let deps = [{name: "a", size: 1}];
+for d in deps { d.size = 5; }
+--- 2
+C030 2:17 d is a copy of the item: change xs[i] in for i in 0..xs.len(), or make a new list with .map(...)
+for d in deps { d.size = 5; }
+
+=== C021 entry
+let mut m = {"a": 1};
+m.entry("a").or_insert(0);
+--- 2
+C021 2:3 {Str: Int} has no method "entry": write m[k] = m.get(k).or(first) + more, or make the lists with xs.group_by(|x| key)
+m.entry("a").or_insert(0);
+
+=== C021 what kind of Json
+let j = read("config.json").json();
+j.server.is_object()
+--- 2
+C021 2:10 Json has no method "is_object": match try { j.keys() } is Ok for an object, and .list(), .str() and .int() tell the others
+j.server.is_object()

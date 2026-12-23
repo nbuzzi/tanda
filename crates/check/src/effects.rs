@@ -1,0 +1,306 @@
+//! What a program touches, compared with what its `needs` say.
+use crate::Cx;
+use std::collections::HashSet;
+use tanda_core::ast::{self, NeedDecl};
+use tanda_core::hir::{Expr, ExprKind, Part};
+use tanda_core::{Diag, Effect, Need, Span, Value};
+
+/// One use of a builtin that touches something. `scope` is there when its argument is a literal.
+#[derive(Debug, Clone)]
+pub struct Use {
+    pub effect: Effect,
+    pub scope: Option<String>,
+    pub span: Span,
+}
+
+/// What every function of a program touches, and what runs by itself.
+#[derive(Default)]
+pub struct Uses {
+    pub funcs: Vec<crate::typing::Touch>,
+    pub roots: Vec<crate::typing::Touch>,
+}
+
+const ORDER: [Effect; 5] = [Effect::Read, Effect::Write, Effect::Exec, Effect::Net, Effect::Env];
+
+impl crate::typing::Touch {
+    pub fn call(&mut self, index: u32, span: Span) {
+        if self.contract {
+            self.contract_calls.push((index, span))
+        } else {
+            self.calls.push(index)
+        }
+    }
+}
+
+/// What a call of this builtin touches, by its arguments.
+pub fn scopes(name: &str, args: &[Expr]) -> Vec<(Effect, Option<String>)> {
+    let at = |i: usize, effect: Effect| {
+        let scope = args.get(i).and_then(|e| match effect {
+            Effect::Net => host(e),
+            Effect::Read | Effect::Write => path(e),
+            _ => match &e.kind {
+                ExprKind::Const(Value::Str(s)) => Some(s.to_string()),
+                _ => None,
+            },
+        });
+        (effect, scope)
+    };
+    match name {
+        "rename" => vec![at(0, Effect::Write), at(1, Effect::Write)],
+        "copy" => vec![at(0, Effect::Read), at(1, Effect::Write)],
+        // Its argument is the diff, and the paths are inside of it.
+        "patch" => vec![(Effect::Write, None)],
+        _ => {
+            let effect = tanda_core::builtins::find(name).map_or(Effect::None, |(_, b)| b.effect);
+            vec![at(0, effect)]
+        }
+    }
+}
+
+/// `f"reports/{name}.txt"` is somewhere in reports.
+fn path(e: &Expr) -> Option<String> {
+    let text = match &e.kind {
+        ExprKind::Const(Value::Str(s)) => s.to_string(),
+        ExprKind::Interp(parts) => match parts.first() {
+            Some(Part::Text(t)) => t[..t.rfind('/').filter(|i| *i > 0)?].to_string(),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let text = plain(&text);
+    (!text.is_empty()).then_some(text)
+}
+
+fn host(e: &Expr) -> Option<String> {
+    let (text, whole) = match &e.kind {
+        ExprKind::Const(Value::Str(s)) => (s.clone(), true),
+        ExprKind::Interp(parts) => match parts.first() {
+            Some(Part::Text(t)) => (t.clone(), false),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let rest = text.split_once("://")?.1;
+    let end = rest.find(['/', '?', '#']);
+    if end.is_none() && !whole {
+        return None;
+    }
+    let place = &rest[..end.unwrap_or(rest.len())];
+    let place = place.rsplit('@').next().unwrap_or(place);
+    let name = if place.starts_with('[') { place.split_inclusive(']').next()? } else { place.split(':').next()? };
+    (!name.is_empty()).then(|| name.to_lowercase())
+}
+
+/// Without `./`, empty parts and backslashes.
+fn plain(path: &str) -> String {
+    let path = path.replace('\\', "/");
+    let start = if path.starts_with('/') { "/" } else { "" };
+    let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty() && *p != ".").collect();
+    format!("{start}{}", parts.join("/"))
+}
+
+/// Is this surely outside of what was declared? What cannot be told from the text is left to the host.
+fn outside(effect: Effect, scope: &str, declared: &[String]) -> bool {
+    declared.iter().all(|d| match effect {
+        Effect::Read | Effect::Write => {
+            let d = plain(d);
+            let unclear = |p: &str| p.starts_with('/') || p.contains(':') || p.contains(['*', '?', '~']) || p.split('/').any(|p| p == "..");
+            if d.is_empty() || unclear(&d) || unclear(scope) {
+                return false;
+            }
+            let (d, s) = (d.to_lowercase(), scope.to_lowercase());
+            !(s == d || s.strip_prefix(&d).is_some_and(|rest| rest.starts_with('/')))
+        }
+        Effect::Net => {
+            let d = d.to_lowercase();
+            let d = d.split_once("://").map_or(&*d, |(_, r)| r);
+            !(d.contains('*') || d.split([':', '/']).next() == Some(scope))
+        }
+        Effect::Exec => {
+            let name = |p: &str| {
+                let p = plain(p).to_lowercase();
+                let p = p.rsplit('/').next().unwrap_or("").to_string();
+                p.strip_suffix(".exe").map(String::from).unwrap_or(p)
+            };
+            name(d) != name(scope)
+        }
+        _ => !d.eq_ignore_ascii_case(scope),
+    })
+}
+
+/// Reading in the project needs nothing. A path that begins with `..` is outside of it.
+fn is_free(u: &Use) -> bool {
+    u.effect == Effect::Read && !u.scope.as_ref().is_some_and(|s| s.split('/').next() == Some(".."))
+}
+
+/// Several files of one folder are the folder.
+fn folders(scopes: Vec<String>) -> Vec<String> {
+    let folder = |s: &str| s.rsplit_once('/').map(|(f, _)| f.to_string()).filter(|f| !f.is_empty() && f != "..");
+    let mut out: Vec<String> = vec![];
+    for scope in &scopes {
+        let shared = folder(scope).filter(|f| scopes.iter().filter(|s| folder(s).as_ref() == Some(f)).count() > 1);
+        let scope = shared.unwrap_or_else(|| scope.clone());
+        if !out.contains(&scope) {
+            out.push(scope);
+        }
+    }
+    let all = out.clone();
+    out.retain(|s| !all.iter().any(|f| s.strip_prefix(f.as_str()).is_some_and(|rest| rest.starts_with('/'))));
+    out
+}
+
+fn written(effect: Effect, scope: &[String]) -> String {
+    let word = effect.word();
+    if scope.is_empty() {
+        return word.to_string();
+    }
+    let args: Vec<String> = scope.iter().map(|s| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))).collect();
+    format!("{word}({})", args.join(", "))
+}
+
+impl Cx<'_> {
+    /// What the program declares, after reporting what is missing in it.
+    pub fn effects(&mut self, p: &ast::Program, uses: &Uses) -> Vec<Need> {
+        let mut needs: Vec<Need> = vec![];
+        for decl in &p.needs {
+            let Some(effect) = Effect::from_word(&decl.kind.text) else {
+                let words = ORDER.map(Effect::word);
+                let hint = format!("there are {}", words.join(", "));
+                self.unknown("C010", &format!("needs has no \"{}\"", decl.kind.text), &decl.kind.text, decl.kind.span, &words, &hint);
+                continue;
+            };
+            let scope: Vec<String> = decl.args.iter().map(|(s, _)| s.clone()).collect();
+            match needs.iter_mut().find(|n| n.effect == effect) {
+                // Without arguments it is everything, also together with a smaller one.
+                Some(need) if need.scope.is_empty() || scope.is_empty() => need.scope.clear(),
+                Some(need) => need.scope.extend(scope),
+                None => needs.push(Need { effect, scope }),
+            }
+        }
+        self.contracts(uses);
+
+        let mut seen: HashSet<u32> = HashSet::new();
+        let mut open: Vec<u32> = vec![];
+        let mut all: Vec<&Use> = vec![];
+        for touch in &uses.roots {
+            all.extend(&touch.uses);
+            open.extend(&touch.calls);
+        }
+        while let Some(index) = open.pop() {
+            if seen.insert(index) {
+                let touch = &uses.funcs[index as usize];
+                all.extend(&touch.uses);
+                open.extend(&touch.calls);
+            }
+        }
+        all.retain(|u| !is_free(u));
+        all.sort_by_key(|u| u.span.start);
+        self.missing(p, &needs, &all);
+        needs
+    }
+
+    fn missing(&mut self, p: &ast::Program, needs: &[Need], uses: &[&Use]) {
+        let mut wrong: Vec<Need> = vec![];
+        let mut at = None;
+        let mut narrow = vec![];
+        for effect in ORDER {
+            let used: Vec<&&Use> = uses.iter().filter(|u| u.effect == effect).collect();
+            let declared = needs.iter().find(|n| n.effect == effect);
+            let lacking: Vec<&&Use> = match declared {
+                None => used.clone(),
+                Some(need) if need.scope.is_empty() => vec![],
+                Some(need) => used.iter().filter(|u| u.scope.as_ref().is_some_and(|s| outside(effect, s, &need.scope))).copied().collect(),
+            };
+            let Some(first) = lacking.first() else { continue };
+            at = Some(at.map_or(first.span, |s: Span| if s.start <= first.span.start { s } else { first.span }));
+            let literal: Option<Vec<String>> = lacking.iter().map(|u| u.scope.clone()).collect();
+            let mut scope = folders_for(effect, literal.unwrap_or_default());
+            if let Some(need) = declared {
+                narrow.push(format!("{} is not in needs {}", scope.join(", "), written(effect, &need.scope)));
+                scope = need.scope.iter().cloned().chain(scope).collect();
+            }
+            wrong.push(Need { effect, scope });
+        }
+        let Some(at) = at else { return };
+        let new: Vec<String> = wrong.iter().map(|n| written(n.effect, &n.scope)).collect();
+        let msg = if narrow.len() == wrong.len() {
+            narrow.join("; ")
+        } else {
+            let words: Vec<&str> = wrong.iter().map(|n| n.effect.word()).collect();
+            format!("the program uses {} and does not say so: add needs {}", words.join(" and "), new.join(", "))
+        };
+        let mut diag = Diag::new("C060", at, msg);
+        diag.fix = Some(self.repair(&p.needs, &wrong));
+        self.errors.push(diag);
+    }
+
+    /// One text to insert or replace, so that `needs` says what is missing.
+    fn repair(&self, decls: &[NeedDecl], wrong: &[Need]) -> tanda_core::Fix {
+        let new: Vec<String> = wrong.iter().map(|n| written(n.effect, &n.scope)).collect();
+        if let (Some(first), Some(last)) = (decls.iter().map(|d| d.kind.span.start).min(), decls.iter().map(|d| d.span.end).max()) {
+            let whole = Span { start: first, end: last };
+            // Several needs in one line are one place to change. With something between them, another line is added.
+            let mut left = self.text(whole).to_string();
+            for d in decls {
+                left = left.replacen(self.text(Span { start: d.kind.span.start, end: d.span.end }), "", 1);
+            }
+            if !left.is_empty() && left.chars().all(|c| c == ',' || c.is_whitespace()) || decls.len() == 1 {
+                let kept = decls.iter().filter(|d| wrong.iter().all(|w| w.effect.word() != d.kind.text));
+                let mut parts: Vec<String> =
+                    kept.map(|d| self.text(Span { start: d.kind.span.start, end: d.span.end }).to_string()).collect();
+                parts.extend(new);
+                return tanda_core::Fix { span: whole, text: parts.join(", ") };
+            }
+        }
+        // After the mark at the start of the file and a line such as `#!/usr/bin/env tanda`
+        let mut at = if self.source.starts_with('\u{feff}') { 3 } else { 0 };
+        if self.source[at..].starts_with("#!") {
+            at += self.source[at..].find('\n').map_or(self.source.len() - at, |i| i + 1);
+        }
+        let line = if at == self.source.len() && at > 3 && !self.source.ends_with('\n') { "\n" } else { "" };
+        tanda_core::Fix { span: Span::new(at, at), text: format!("{line}needs {}\n", new.join(", ")) }
+    }
+
+    /// `requires` and `ensures` only look.
+    fn contracts(&mut self, uses: &Uses) {
+        // For every function, what it touches itself or through others
+        let touches = |start: u32| -> Option<Effect> {
+            let mut seen = HashSet::new();
+            let mut open = vec![start];
+            while let Some(index) = open.pop() {
+                if seen.insert(index) {
+                    let touch = &uses.funcs[index as usize];
+                    if let Some(u) = touch.uses.first() {
+                        return Some(u.effect);
+                    }
+                    open.extend(&touch.calls);
+                }
+            }
+            None
+        };
+        for touch in &uses.funcs {
+            for u in &touch.contract_uses {
+                self.error("C061", u.span, format!("a contract may not {}: it only looks at its arguments and at result", u.effect.word()));
+            }
+            for (index, span) in &touch.contract_calls {
+                if let Some(effect) = touches(*index) {
+                    let name = self.sigs[*index as usize].name.clone();
+                    self.error("C061", *span, format!("a contract may not call {name}, which uses {}", effect.word()));
+                }
+            }
+        }
+    }
+}
+
+fn folders_for(effect: Effect, scopes: Vec<String>) -> Vec<String> {
+    if matches!(effect, Effect::Read | Effect::Write) {
+        return folders(scopes);
+    }
+    let mut out: Vec<String> = vec![];
+    for s in scopes {
+        if !out.contains(&s) {
+            out.push(s);
+        }
+    }
+    out
+}
