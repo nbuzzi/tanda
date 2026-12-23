@@ -27,6 +27,7 @@ text ──syntax──> ast ──check──> hir ──vm──> value ──
 | `bench/agents` | Does an agent need fewer tokens with it? Tasks, runner and report |
 | `bench/speed` | How fast programs run, next to other languages |
 | `site/` | The website, in English and Spanish. [site/README.md](site/README.md) |
+| `tools/` | `check.py` runs all tests, `lab.sh` runs a command on another machine, `feedback.py` runs the program of a report |
 | `docs/` | [architecture.md](docs/architecture.md) goes deeper than this page, [feedback.md](docs/feedback.md), [releasing.md](docs/releasing.md) |
 
 `syntax`, `check`, `vm`, `std` and `host` never call each other except through `core`, with two exceptions: `check` and `vm` use `std`. Only `cli` knows all of them.
@@ -111,6 +112,13 @@ Use an old one when the reader would do the same about it. A new code needs all 
 - `site/src/content/docs/error-codes.mdx` and the same page under `es/`.
 
 ## Before a commit
+
+```sh
+tools/check.sh          # on Windows: tools/check.ps1
+tools/check.sh fmt test # only these parts; --list names them
+```
+
+It runs the parts side by side, writes a log of each to `target/check/`, and ends with an error when one fails. It needs Rust, Python and Node, and nothing of npm. By hand:
 
 ```sh
 cargo fmt --all
