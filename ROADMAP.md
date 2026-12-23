@@ -31,7 +31,7 @@ A line leaves this page when it is in [CHANGELOG.md](CHANGELOG.md). "Done when" 
 
 - **1.0:** the syntax and the builtins stay as they are for years. Not before other projects have used it for real work, for a long time.
 - **A review of the limits** on files, programs and network by somebody from outside.
-- **Standing on its own.** Today Tanda is a program written in Rust that interprets. The goal is a Tanda that needs no other language. Each step is useful by itself, and none begins before the one above it holds:
+- **Standing on its own.** The plan is [docs/native.md](docs/native.md). Today Tanda is a program written in Rust that interprets. The goal is a Tanda that needs no other language. Each step is useful by itself, and none begins before the one above it holds:
   1. Compile to code for the processor, checked against the interpreter: every test gives the same result in both.
   2. Grow what a compiler needs to be written in Tanda, such as modules and compact data, without making small programs harder to write.
   3. Write the compiler in Tanda. The Rust one compiles it once, then it compiles itself, and the result of doing it twice is the same file.
