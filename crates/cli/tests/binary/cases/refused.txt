@@ -359,3 +359,16 @@ j.server.is_object()
 --- 2
 C021 2:10 Json has no method "is_object": match try { j.keys() } is Ok for an object, and .list(), .str() and .int() tell the others
 j.server.is_object()
+
+=== C021 the arc tangent
+let slope = 0.5;
+slope.atan()
+--- 2
+C021 2:7 Float has no method "atan": write x.atan2(1.0) fix: atan2(1.0)
+slope.atan()
+
+=== C023 an angle needs numbers
+1.0.atan2("2")
+--- 2
+C023 1:11 expected Float, found Str fix: 2
+1.0.atan2("2")

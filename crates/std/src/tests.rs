@@ -145,6 +145,12 @@ fn numbers() {
     for x in [f64::NAN, f64::INFINITY, 9.223372036854776e18] {
         assert!(error("float.floor", &[f(x)]).starts_with("R001"));
     }
+    // The exact bits are in `tests/floats.rs`. Here only that each name has its function, with the arguments in their order.
+    assert_eq!(call("float.pow", &[f(2.0), f(-3.0)]), f(0.125));
+    assert_eq!(call("float.sin", &[f(1.0)]), f(0.8414709848078965));
+    assert_eq!(call("float.cos", &[f(1.0)]), f(0.5403023058681398));
+    assert_eq!(call("float.atan2", &[f(1.0), f(-2.0)]), f(2.677945044588987));
+    assert!(error("float.atan2", &[f(1.0), i(2)]).starts_with("R004 expected Float, found Int"));
     assert_eq!(call("float.fixed", &[f(1.005), i(1)]), s("1.0"));
     assert_eq!(call("float.fixed", &[f(2.0), i(0)]), s("2"));
     assert!(error("float.fixed", &[f(1.0), i(-1)]).starts_with("R001"));
