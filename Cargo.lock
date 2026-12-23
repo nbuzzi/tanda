@@ -885,6 +885,7 @@ dependencies = [
  "tanda-check",
  "tanda-core",
  "tanda-host",
+ "tanda-lsp",
  "tanda-std",
  "tanda-syntax",
  "tanda-vm",

@@ -1,0 +1,10 @@
+**
+!package.json
+!README.md
+!LICENSE
+!icon.png
+!language-configuration.json
+!snippets.json
+!dist/extension.js
+!dist/tanda.tmLanguage.json
+!dist/file-*.svg

@@ -154,7 +154,7 @@ fn repair(text: &str, e: &Diag) -> Option<(usize, String, bool)> {
         "P003" => {
             let opening = text.get(at..e.span.end as usize).unwrap_or("");
             if opening.starts_with("/*") {
-                return Some((text.len(), "*/".into(), true));
+                return Some((text[at..].find("\n\n").map_or(text.len(), |i| at + i), "*/".into(), false));
             }
             if opening.ends_with('{') {
                 // A hole of an f-string
