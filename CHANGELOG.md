@@ -10,4 +10,4 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - Reports with a fixed form, and `tools/feedback.py`, which runs the program of a report.
 - `--steps N` limits the steps of a program: calls, turns of loops, and work on big data. Unlike `--seconds`, it ends a program at the same place on every computer. `Limits::steps` and `run_counted` are the same for programs that
   use the crates. Section 7 of `SPEC.md` says exactly what a step is.
-- Json data nested more than 256 levels is always refused, at the place where it would be made. Before, a program could hide deeper data behind other parts, and it was found only at the end, or the program crashed.
+- Json data nested more than 256 levels is always refused, at the place where it would be made. Before, a program could hide deeper data behind other parts, and it was found only at the end, or the program crashed. In YAML, anchors inside of anchors count too.

@@ -787,6 +787,13 @@ fn yaml_without_surprises() {
     assert!(yaml("a: [1").unwrap_err().msg.starts_with("YAML "));
     assert!(yaml("[a]: 1").unwrap_err().msg.contains("a key has to be text"));
     assert!(yaml("a: &a [*a]").unwrap_err().msg.contains("anchor"));
+    // Each anchor alone is not deep. A program would crash with what they make together.
+    let deep = |levels: usize| {
+        let (open, close) = ("[".repeat(levels), "]".repeat(levels));
+        yaml(&format!("- &a [1]\n- &b {open}*a{close}\n- &c [[2], {open}*b{close}, 3]"))
+    };
+    assert!(deep(125).is_ok());
+    assert_eq!(deep(128).unwrap_err().code, "R009");
     let bomb: String = (1..12).map(|n| format!("a{n}: &a{n} [{}]\n", vec![format!("*a{}", n - 1); 10].join(","))).collect();
     assert_eq!(yaml(&format!("a0: &a0 [{}]\n{bomb}", ["x"; 10].join(","))).unwrap_err().code, "R009");
     assert_eq!(yaml(&"[".repeat(5000)).unwrap_err().to_string(), "R004 YAML 1:256: recursion limit exceeded");
