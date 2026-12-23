@@ -18,6 +18,7 @@ pub enum Command {
     Guide,
     Builtins(Option<String>),
     Mcp,
+    Lsp,
     Help,
     Version,
 }
@@ -60,7 +61,7 @@ impl Default for Settings {
     }
 }
 
-const COMMANDS: &[&str] = &["check", "test", "plan", "undo", "guide", "builtins", "mcp", "help"];
+const COMMANDS: &[&str] = &["check", "test", "plan", "undo", "guide", "builtins", "mcp", "lsp", "help"];
 const OPTIONS: &[&str] = &[
     "--root",
     "--allow-read",
@@ -88,6 +89,7 @@ tanda undo             take back the last run that wrote files
 tanda guide            the language, for agents
 tanda builtins [WORD]  the functions and methods
 tanda mcp              serve the tools 'tanda' and 'tanda_undo' over stdio
+tanda lsp              serve an editor over stdio (Language Server Protocol)
 
 A program reads and writes inside the project folder and nothing else, unless you say so:
   --root DIR           the project folder (default: this one)
@@ -213,6 +215,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
         "undo" => Command::Undo,
         "guide" => Command::Guide,
         "mcp" => Command::Mcp,
+        "lsp" => Command::Lsp,
         _ => Command::Help,
     };
     if code.is_some() {
@@ -252,6 +255,7 @@ mod tests {
         assert_eq!(read(&["builtins", "map"]).unwrap().0, Command::Builtins(Some("map".into())));
         assert_eq!(read(&["./check"]).unwrap().0, Command::Run(file("./check")));
         assert_eq!(read(&["mcp", "--root", "x"]).unwrap().0, Command::Mcp);
+        assert_eq!(read(&["lsp"]).unwrap().0, Command::Lsp);
         assert_eq!(read(&["-h", "nonsense"]).unwrap().0, Command::Help);
     }
 

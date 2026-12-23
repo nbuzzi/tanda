@@ -197,6 +197,10 @@ impl Doc {
         if let Some(uses) = self.typed_uses.borrow().get(&piece) {
             return uses.clone();
         }
+        if piece.is_none() {
+            // Once for everything is much less than once for each function.
+            let _ = self.whole();
+        }
         let uses = Rc::new(self.names().with_types(piece, &mut |p| self.types(p)));
         self.typed_uses.borrow_mut().insert(piece, uses.clone());
         uses
@@ -270,6 +274,11 @@ impl Doc {
         }
         if !self.read().errors.is_empty() {
             return Err("the program has a mistake that keeps its names from being read: repair it first".into());
+        }
+        // Its call is not written in the program, so nothing in the text would show the difference.
+        let alone = matches!(self.def(&u).kind, Kind::Func(i) if self.read().program.funcs[i].params.is_empty());
+        if alone && (old == "main" || new == "main") {
+            return Err("a function with the name main can run by itself: the program would do something else".into());
         }
         let uses = self.uses_of(u.def);
         let edit = |u: &Use| {
