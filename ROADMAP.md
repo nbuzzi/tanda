@@ -7,9 +7,7 @@ A line leaves this page when it is in [CHANGELOG.md](CHANGELOG.md). "Done when" 
 ## Near
 
 - **Know if it is worth it.** The benchmark with agents was never run to its end. Done when `bench/agents` has a result with a verdict, also when it is a no, and the website shows it.
-- **Use it from Rust, with a limit on steps.** `parse`, `check` and `run` can be called today, with a host of one's own, but the only limit on work is in seconds: a server that runs programs of others needs the same end on
-  every computer. Done when `Limits` counts steps, passing it is R009, and an example embeds the language with a host in memory.
-- **WebAssembly, for a playground on the website.** The machine asks for the time and starts threads, and a browser gives neither. It needs a host in memory too, so it comes after the line above. Done when the examples of the website
+- **WebAssembly, for a playground on the website.** The machine asks for the time and starts threads, and a browser gives neither. It needs a host in memory too. Done when the examples of the website
   run in the page and give the same output.
 - **Large files.** A file is read whole, and over 100 MB it is refused, without an option. Measurements and logs are often larger. Done when the limit can be set, and a program can go through the lines of a file that does not fit in memory.
 - **Binaries to download.** `release.yml` makes them, and no version was published with it yet.
