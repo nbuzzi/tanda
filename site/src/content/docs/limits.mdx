@@ -12,6 +12,7 @@ Going over one of these stops the program with R009, and no file changes. `try` 
 | What | Limit |
 |---|---|
 | Time of a run, with the programs that it starts and its requests | 60 seconds, or `--seconds N` |
+| Steps | none, or `--steps N` |
 | Items in one list or map | 10 000 000 |
 | Text or data in one value | 256 MB |
 | Calls inside of each other | 1000 |
@@ -19,7 +20,18 @@ Going over one of these stops the program with R009, and no file changes. `try` 
 | Data inside of data, in JSON, YAML and TOML | 256 levels |
 | Lines that `search` finds | 10 000 |
 
-Only the time has an option.
+Only the time and the steps have an option.
+
+A step is a call, a turn of a loop, or some work on a lot of data. Seconds depend on the computer, and steps do not: with `--steps N` a program ends at the same place everywhere.
+
+```sh
+tanda --steps 1000 -e 'loop { }'
+```
+
+```text
+R009 1:1 more than 1000 steps
+loop { }
+```
 
 ```tanda error=R009
 fn down(n: Int) -> Int { down(n + 1) }

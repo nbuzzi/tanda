@@ -1,5 +1,5 @@
 //! The machine that runs a checked program. `compile` turns the tree into a flat list of instructions with registers, which takes some
-//! microseconds, and `exec` runs them.
+//! microseconds, and `exec` runs them. `run` does both once. `Compiled` and `Machine` keep what they made for the next call.
 mod code;
 mod compile;
 mod exec;
@@ -7,6 +7,7 @@ mod info;
 mod parallel;
 mod values;
 
+use std::mem::take;
 use std::time::{Duration, Instant};
 use tanda_core::{hir, Error, Host, Value};
 
@@ -20,52 +21,168 @@ pub struct Limits {
     pub depth: usize,
     /// One text or data
     pub bytes: usize,
+    /// SPEC.md, section 7, says what counts. `u64::MAX` is no limit. With one, `par_map` runs its items one after the other.
+    pub steps: u64,
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { seconds: 60, items: 10_000_000, depth: 1000, bytes: 256 << 20 }
+        Limits { seconds: 60, items: 10_000_000, depth: 1000, bytes: 256 << 20, steps: u64::MAX }
     }
 }
 
-/// Room for values nested deeply and for `par_map` inside of `par_map`. The system only gives what is used.
+/// Room for `par_map` inside of `par_map`, as deep as calls may go. The system only gives what is used.
 const STACK: usize = 256 << 20;
 /// A result with more levels than this could not be shown or freed by the caller.
 const MAX_RESULT: usize = 300;
 
 /// Runs the statements of a program and gives its value. The caller calls `declare` before and `commit` after.
 pub fn run(program: &hir::Program, host: &dyn Host, limits: &Limits) -> Result<Value, Error> {
+    run_counted(program, host, limits).0
+}
+
+/// The same, and the steps that it took: the same number on every computer. Up to the error when there is one.
+pub fn run_counted(program: &hir::Program, host: &dyn Host, limits: &Limits) -> (Result<Value, Error>, u64) {
     start(program, &program.main, host, limits)
 }
 
 /// Runs one `test`. It is an error when it fails.
 pub fn run_test(program: &hir::Program, index: usize, host: &dyn Host, limits: &Limits) -> Result<(), Error> {
     let (_, test) = program.tests.get(index).ok_or_else(|| Error::new("R002", format!("there is no test {index}")))?;
-    start(program, test, host, limits).map(|_| ())
+    start(program, test, host, limits).0.map(|_| ())
 }
 
-fn start(program: &hir::Program, main: &hir::Func, host: &dyn Host, limits: &Limits) -> Result<Value, Error> {
-    let code = compile::compile(program, main)?;
-    let until = Instant::now().checked_add(Duration::from_secs(limits.seconds));
-    let run = || exec::Vm::new(&code, host, limits, until).run(&mut vec![], 0, 0).map_err(|error| *error);
+/// Compiles what this function needs and runs it once.
+fn start(program: &hir::Program, main: &hir::Func, host: &dyn Host, limits: &Limits) -> (Result<Value, Error>, u64) {
+    let code = match compile::compile(program, main) {
+        Ok(code) => code,
+        Err(error) => return (Err(error), 0),
+    };
+    let run = || {
+        let mut machine = Machine::default();
+        let vm = exec::Vm::new(&code, host, limits, until(limits));
+        (machine.enter(vm, 0, []), machine.steps)
+    };
     if !code.deep {
         return run();
     }
     // Most programs do without a thread of their own, which costs more than running a small one.
-    let run = || {
-        let value = run()?;
-        if values::deeper(&value, MAX_RESULT) {
-            return Err(Error::new("R009", format!("the result is nested more than {MAX_RESULT} levels")));
+    let run = || match run() {
+        (Ok(value), steps) if values::deeper(&value, MAX_RESULT) => {
+            (Err(Error::new("R009", format!("the result is nested more than {MAX_RESULT} levels"))), steps)
         }
-        Ok(value)
+        end => end,
     };
     std::thread::scope(|scope| {
         let thread = std::thread::Builder::new().stack_size(STACK).spawn_scoped(scope, run);
         match thread {
             Ok(thread) => thread.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
-            Err(e) => Err(Error::new("R009", format!("the system gives no thread to run in: {e}"))),
+            Err(e) => (Err(Error::new("R009", format!("the system gives no thread to run in: {e}"))), 0),
         }
     })
+}
+
+fn until(limits: &Limits) -> Option<Instant> {
+    Instant::now().checked_add(Duration::from_secs(limits.seconds))
+}
+
+/// Levels of types inside of each other in a `Compiled`, and of `par_map` that a `Machine` lets run inside of `par_map`. Together with the
+/// limit for Json data they say how much stack a call can take.
+const MAX_TYPES: usize = 64;
+const MAX_MAPS: usize = 8;
+
+/// A program that was compiled once, with all of its functions, to call them many times.
+pub struct Compiled {
+    code: code::Code,
+    params: Vec<usize>,
+}
+
+impl Compiled {
+    pub fn new(program: &hir::Program) -> Result<Compiled, Error> {
+        let code = compile::compile_all(program, MAX_TYPES)?;
+        Ok(Compiled { code, params: program.funcs.iter().map(|f| f.types.len()).collect() })
+    }
+}
+
+/// Runs a `Compiled` again and again, always on the thread that calls it, and keeps the memory that it needs for that.
+///
+/// It does not check the values that it gets. A wrong one ends in an error or in a panic, and never in anything worse; `tanda-embed` checks
+/// them.
+#[derive(Default)]
+pub struct Machine {
+    /// Between two calls no register in it owns memory.
+    stack: Vec<Value>,
+    text: String,
+    steps: u64,
+}
+
+/// More registers than this are given back after a call.
+const KEEP: usize = 1 << 16;
+
+impl Machine {
+    /// Runs the statements outside of functions.
+    pub fn run(&mut self, program: &Compiled, host: &dyn Host, limits: &Limits) -> Result<Value, Error> {
+        self.alone(program, 0, [], host, limits)
+    }
+
+    /// Calls the function at this position in `hir::Program::funcs`.
+    pub fn call(
+        &mut self,
+        program: &Compiled,
+        func: usize,
+        args: impl ExactSizeIterator<Item = Value>,
+        host: &dyn Host,
+        limits: &Limits,
+    ) -> Result<Value, Error> {
+        self.steps = 0;
+        if program.params.get(func) != Some(&args.len()) {
+            return Err(Error::new("R002", format!("there is no function {func} with {} parameters", args.len())));
+        }
+        // The first one in the code is the program itself.
+        self.alone(program, func as u32 + 1, args, host, limits)
+    }
+
+    /// The steps of the last call, also when it ended with an error.
+    pub fn steps(&self) -> u64 {
+        self.steps
+    }
+
+    fn alone(
+        &mut self,
+        program: &Compiled,
+        func: u32,
+        args: impl IntoIterator<Item = Value>,
+        host: &dyn Host,
+        limits: &Limits,
+    ) -> Result<Value, Error> {
+        let mut vm = exec::Vm::new(&program.code, host, limits, until(limits));
+        vm.alone(MAX_MAPS);
+        self.enter(vm, func, args)
+    }
+
+    fn enter(&mut self, mut vm: exec::Vm, func: u32, args: impl IntoIterator<Item = Value>) -> Result<Value, Error> {
+        // Out of `self` meanwhile, so that nothing is left behind when the host panics.
+        let mut stack = take(&mut self.stack);
+        vm.text = take(&mut self.text);
+        for (i, arg) in args.into_iter().enumerate() {
+            match stack.get_mut(i) {
+                Some(reg) => *reg = arg,
+                None => stack.push(arg),
+            }
+        }
+        let result = vm.run(&mut stack, func, 0);
+        self.steps = vm.used();
+        self.text = take(&mut vm.text);
+        debug_assert!(result.is_err() || !stack.iter().any(values::owns), "a register still owns memory");
+        // A function clears its registers when it returns, and an error leaves everything where it was.
+        if result.is_err() {
+            stack.clear();
+        }
+        if stack.len() <= KEEP {
+            self.stack = stack;
+        }
+        result.map_err(|error| *error)
+    }
 }
 
 /// How long it takes to compile a program, for the measurements in `examples`.

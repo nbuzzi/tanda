@@ -14,7 +14,7 @@ use yaml_rust2::scanner::{Marker, ScanError, TScalarStyle};
 
 pub fn read(text: &str) -> Result<Value, Error> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let mut reader = Reader { parser: Parser::new_from_str(text), anchors: HashMap::new(), nodes: 0 };
+    let mut reader = Reader { parser: Parser::new_from_str(text), anchors: HashMap::new(), nodes: 0, deepest: 0 };
     let mut value = None;
     loop {
         match reader.next()? {
@@ -37,9 +37,19 @@ fn at(mark: &Marker, msg: &str) -> Error {
 
 struct Reader<'a> {
     parser: Parser<Chars<'a>>,
-    /// The value of an anchor, and how many values are in it
-    anchors: HashMap<usize, (Value, usize)>,
+    anchors: HashMap<usize, Anchor>,
     nodes: usize,
+    /// The deepest level of the value that is being read
+    deepest: usize,
+}
+
+#[derive(Clone)]
+struct Anchor {
+    value: Value,
+    /// How many values are in it
+    nodes: usize,
+    /// How many levels are inside of it
+    levels: usize,
 }
 
 impl Reader<'_> {
@@ -48,16 +58,17 @@ impl Reader<'_> {
     }
 
     fn node(&mut self, (event, mark): (Event, Marker), depth: usize) -> Result<Value, Error> {
-        if depth > MAX_DEPTH {
-            return Err(Error::new("R009", format!("YAML nested deeper than {MAX_DEPTH} levels")));
-        }
-        let before = self.nodes;
+        self.reach(depth)?;
+        let (before, outer) = (self.nodes, std::mem::replace(&mut self.deepest, depth));
         self.grow(1)?;
         let (value, anchor) = match event {
             Event::Alias(id) => {
-                let (value, nodes) = self.anchors.get(&id).cloned().ok_or_else(|| at(&mark, "an alias inside of its own anchor"))?;
-                self.grow(nodes)?;
-                return Ok(value);
+                let anchor = self.anchors.get(&id).cloned().ok_or_else(|| at(&mark, "an alias inside of its own anchor"))?;
+                self.grow(anchor.nodes)?;
+                // An alias inside of an anchor inside of another one: each of them may be deep.
+                self.reach(depth + anchor.levels)?;
+                self.deepest = self.deepest.max(outer);
+                return Ok(anchor.value);
             }
             Event::Scalar(text, style, anchor, tag) => (scalar(text, style, tag).map_err(|e| at(&mark, &e))?, anchor),
             Event::SequenceStart(anchor, tag) => {
@@ -78,9 +89,19 @@ impl Reader<'_> {
             _ => return Err(at(&mark, "expected a value")),
         };
         if anchor > 0 {
-            self.anchors.insert(anchor, (value.clone(), self.nodes - before));
+            let anchored = Anchor { value: value.clone(), nodes: self.nodes - before, levels: self.deepest - depth };
+            self.anchors.insert(anchor, anchored);
         }
+        self.deepest = self.deepest.max(outer);
         Ok(value)
+    }
+
+    fn reach(&mut self, depth: usize) -> Result<(), Error> {
+        if depth > MAX_DEPTH {
+            return Err(Error::new("R009", format!("YAML nested deeper than {MAX_DEPTH} levels")));
+        }
+        self.deepest = self.deepest.max(depth);
+        Ok(())
     }
 
     /// Aliases inside of aliases can stand for more values than fit in memory.
@@ -103,12 +124,12 @@ impl Reader<'_> {
                     let merge = text == "<<" && style == TScalarStyle::Plain;
                     let name = Value::str(text);
                     if anchor > 0 {
-                        self.anchors.insert(anchor, (name.clone(), 1));
+                        self.anchors.insert(anchor, Anchor { value: name.clone(), nodes: 1, levels: 0 });
                     }
                     (name, merge)
                 }
                 Event::Alias(id) => match self.anchors.get(&id) {
-                    Some((name @ Value::Str(_), _)) => (name.clone(), false),
+                    Some(Anchor { value: name @ Value::Str(_), .. }) => (name.clone(), false),
                     _ => return Err(at(&mark, "a key has to be text")),
                 },
                 _ => return Err(at(&mark, "a key has to be text")),

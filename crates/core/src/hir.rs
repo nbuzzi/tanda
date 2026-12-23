@@ -17,6 +17,8 @@ pub struct Program {
 pub struct Func {
     pub name: String,
     pub params: u32,
+    /// The type of each parameter. Who calls a function from outside of the program has to check its arguments.
+    pub types: Vec<Type>,
     pub slots: u32,
     pub result: Type,
     /// Checked on entry, with the arguments in place

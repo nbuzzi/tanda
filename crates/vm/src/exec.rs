@@ -7,23 +7,30 @@ use std::mem::take;
 use std::sync::Arc;
 use std::time::Instant;
 use tanda_core::ast::BinOp;
+use tanda_core::builtins::Cost;
 use tanda_core::{Host, Value};
 use tanda_std::Lib;
 
-/// Steps between two looks at the clock. A step is a call, a pass of a loop, or some work of a builtin.
-const STEPS: usize = 4096;
+/// Steps between two looks at the clock. SPEC.md, section 7, says what a step is. The count depends only on the program and its data,
+/// so what this machine does in its own way, such as copying a value that is shared, never counts: it only brings the next look closer.
+const LOOK: u64 = 4096;
 
 pub struct Vm<'a> {
     pub code: &'a Code,
     pub host: &'a dyn Host,
     pub limits: &'a Limits,
     pub until: Option<Instant>,
-    /// Calls that are open around this run
+    /// Calls that are open around this run, with its own when it is one of `par_map`
     pub depth: usize,
-    /// It already is one of several threads
-    pub worker: bool,
-    steps: usize,
-    text: String,
+    /// It has only this thread: it already is one of several, or the caller wants no others
+    worker: bool,
+    /// How many `par_map` may still run inside of each other. Each of them takes room on the stack of the thread.
+    pub maps: usize,
+    /// Steps until the next look at the clock
+    left: u64,
+    /// Steps that the limit allows after those
+    rest: u64,
+    pub text: String,
 }
 
 struct Frame<'a> {
@@ -43,24 +50,83 @@ struct Handler {
 
 impl<'a> Vm<'a> {
     pub fn new(code: &'a Code, host: &'a dyn Host, limits: &'a Limits, until: Option<Instant>) -> Self {
-        Vm { code, host, limits, until, depth: 0, worker: false, steps: STEPS, text: String::new() }
+        let left = limits.steps.min(LOOK);
+        Vm { code, host, limits, until, depth: 0, worker: false, maps: usize::MAX, left, rest: limits.steps - left, text: String::new() }
+    }
+
+    /// From here on it starts no threads, and lets this many `par_map` run inside of each other.
+    pub fn alone(&mut self, maps: usize) {
+        self.worker = true;
+        self.maps = maps;
+    }
+
+    pub fn is_alone(&self) -> bool {
+        self.worker
+    }
+
+    /// The steps that were counted so far. When the limit was passed, this is the limit.
+    pub fn used(&self) -> u64 {
+        self.limits.steps - self.left - self.rest
     }
 
     pub fn look(&mut self) -> Result<(), Fault> {
-        self.steps = STEPS;
+        let all = self.left + self.rest;
+        self.left = all.min(LOOK);
+        self.rest = all - self.left;
         if self.until.is_some_and(|until| Instant::now() >= until) {
             return Err(error("R009", format!("it took more than {} s", self.limits.seconds)));
         }
         Ok(())
     }
 
-    fn work(&mut self, steps: usize) {
-        self.steps = self.steps.saturating_sub(steps);
+    /// When `left` is 0 and one more step is needed.
+    #[cold]
+    fn more(&mut self) -> Result<(), Fault> {
+        self.look()?;
+        if self.left == 0 {
+            return Err(too_many(self.limits.steps));
+        }
+        Ok(())
+    }
+
+    pub fn step(&mut self) -> Result<(), Fault> {
+        if self.left == 0 {
+            self.more()?;
+        }
+        self.left -= 1;
+        Ok(())
+    }
+
+    /// Counts these steps.
+    #[inline(always)]
+    pub fn pay(&mut self, steps: usize) -> Result<(), Fault> {
+        match self.left.checked_sub(steps as u64) {
+            Some(left) => self.left = left,
+            None => self.pay_much(steps as u64)?,
+        }
+        Ok(())
+    }
+
+    #[cold]
+    pub fn pay_much(&mut self, steps: u64) -> Result<(), Fault> {
+        let all = self.left + self.rest;
+        self.left = 0;
+        self.rest = all.saturating_sub(steps);
+        if steps > all {
+            return Err(too_many(self.limits.steps));
+        }
+        Ok(())
+    }
+
+    /// Work that does not count, because it only comes from how this machine does it. The clock is looked at sooner.
+    fn hurry(&mut self, work: usize) {
+        let work = self.left.min(work as u64);
+        self.left -= work;
+        self.rest += work;
     }
 
     /// Refuses a value that is larger than the limits.
-    fn fits(&mut self, value: &Value) -> Result<(), Fault> {
-        self.work(weight(value));
+    fn fits(&self, value: &Value) -> Result<(), Fault> {
         match value {
             Value::List(items) if items.len() > self.limits.items => Err(too_large(self.limits.items)),
             Value::Map(map) if map.len() > self.limits.items => Err(too_large(self.limits.items)),
@@ -70,9 +136,11 @@ impl<'a> Vm<'a> {
         }
     }
 
-    /// Calls a closure with one argument. Its registers are the ones of the stack from `base` on.
+    /// Calls a closure with one item of `par_map`: a turn and a call. Its registers are the ones of the stack from `base` on.
     pub fn invoke(&mut self, stack: &mut Vec<Value>, base: usize, f: &Closure, arg: Value) -> Result<Value, Fault> {
-        if self.depth >= self.limits.depth {
+        self.step()?;
+        self.step()?;
+        if self.depth > self.limits.depth {
             return Err(too_deep(self.limits.depth));
         }
         let regs = self.code.protos[f.func as usize].regs;
@@ -167,10 +235,10 @@ impl<'a> Vm<'a> {
                 }
                 macro_rules! step {
                     () => {
-                        if self.steps == 0 {
-                            ok!(self.look());
+                        if self.left == 0 {
+                            ok!(self.more());
                         }
-                        self.steps -= 1;
+                        self.left -= 1;
                     };
                 }
                 macro_rules! jump {
@@ -301,7 +369,10 @@ impl<'a> Vm<'a> {
                                 pc = to as usize;
                             }
                         }
-                        Op::JumpCmp { to, .. } => jump!(to, self.test(op, regs)),
+                        Op::JumpCmp { to, .. } => {
+                            let yes = ok!(self.test(op, regs));
+                            jump!(to, yes);
+                        }
 
                         Op::Call { d, start, func } => {
                             call!(&code.protos[func as usize], start, d);
@@ -395,7 +466,11 @@ impl<'a> Vm<'a> {
         }
         match *op {
             Op::Unit(d) => r!(d) = Value::Unit,
-            Op::Text(d, a) => r!(d) = settle(&mut r!(a)),
+            Op::Text(d, a) => {
+                let value = settle(&mut r!(a));
+                self.hurry(weight(&value));
+                r!(d) = value;
+            }
 
             Op::NegInt(d, a) => r!(d) = Value::Int(whole(BinOp::Sub, 0, int_of(&r!(a))?)?),
             Op::RemFloat(d, a, b) => r!(d) = Value::Float(float_of(&r!(a))? % float_of(&r!(b))?),
@@ -421,9 +496,11 @@ impl<'a> Vm<'a> {
                 let call = &code.calls[call as usize];
                 let Some(Lib::Pure(run)) = call.lib else { return Err(fault("a builtin")) };
                 let args = &regs[start as usize..start as usize + call.args];
-                self.work(args.first().map_or(0, weight));
                 let value = run(args, &call.types)?;
                 self.fits(&value)?;
+                if call.cost != Cost::Free {
+                    self.pay(args.iter().map(weight).sum::<usize>() + weight(&value))?;
+                }
                 r!(d) = value;
             }
             Op::Host { d, start, call } => {
@@ -431,6 +508,7 @@ impl<'a> Vm<'a> {
                 let args = &regs[start as usize..start as usize + call.args];
                 let value = self.host.call(call.builtin.name, args, &call.types)?;
                 self.fits(&value)?;
+                self.pay(args.iter().map(weight).sum::<usize>() + weight(&value))?;
                 r!(d) = value;
                 self.look()?;
             }
@@ -439,7 +517,7 @@ impl<'a> Vm<'a> {
                 let Some(Lib::Change(run)) = call.lib else { return Err(fault("a builtin")) };
                 // Out of its register while it changes, so that it has only one owner.
                 let mut root = take_value(&mut r!(slot));
-                let mut cost = 0;
+                let (mut cost, mut price) = (0, 0);
                 let result = walk(&mut root, &call.path, regs, &mut cost).and_then(|place| {
                     let shared = match &*place {
                         Value::List(items) => Arc::strong_count(items) > 1,
@@ -449,6 +527,9 @@ impl<'a> Vm<'a> {
                     if shared {
                         cost += weight(place);
                     }
+                    if call.cost == Cost::Place {
+                        price = weight(place);
+                    }
                     let value = run(place, &regs[start as usize..start as usize + call.args])?;
                     match &*place {
                         Value::List(items) if items.len() > self.limits.items => Err(too_large(self.limits.items)),
@@ -456,18 +537,26 @@ impl<'a> Vm<'a> {
                         _ => Ok(value),
                     }
                 });
-                self.work(cost);
-                let result = match (result, call.builtin.name) {
-                    (Ok(value), "json.set") => nested(&root).map(|()| value),
-                    (result, _) => result,
-                };
                 r!(slot) = root;
-                r!(d) = result?;
+                if let (Ok(_), "json.set") = (&result, call.builtin.name) {
+                    nested(&regs[start as usize + 1], inside(&call.path) + 1, &mut cost)?;
+                }
+                self.hurry(cost);
+                let value = result?;
+                if call.cost != Cost::Free {
+                    let args = &regs[start as usize..start as usize + call.args];
+                    self.pay(price + args.iter().map(weight).sum::<usize>() + weight(&value))?;
+                }
+                r!(d) = value;
             }
-            Op::Print(a) => match &r!(a) {
-                Value::Str(text) => self.host.print(text),
-                other => self.host.print(&tanda_std::text(other)),
-            },
+            Op::Cost(a) => self.pay(weight(&r!(a)))?,
+            Op::Print(a) => {
+                match &r!(a) {
+                    Value::Str(text) => self.host.print(text),
+                    other => self.host.print(&tanda_std::text(other)),
+                }
+                self.pay(weight(&r!(a)))?;
+            }
             Op::Fail(a) => return Err(error("R008", tanda_std::text(&r!(a)))),
 
             Op::NewList(d) => r!(d) = Value::list(vec![]),
@@ -504,9 +593,10 @@ impl<'a> Vm<'a> {
                 if list.len() + more.len() > self.limits.items {
                     return Err(too_large(self.limits.items));
                 }
-                let mut cost = more.len() / 32;
+                let mut cost = 0;
                 items(list, more.len(), &mut cost).extend(more.iter().cloned());
-                self.work(cost);
+                self.hurry(cost);
+                self.pay(more.len() / 32)?;
             }
             Op::Insert { map, k, v } => {
                 let value = take_value(&mut r!(v));
@@ -518,7 +608,7 @@ impl<'a> Vm<'a> {
                 if map.len() > self.limits.items {
                     return Err(too_large(self.limits.items));
                 }
-                self.work(cost);
+                self.hurry(cost);
             }
             Op::Len(d, a) => {
                 let n = match &r!(a) {
@@ -539,8 +629,10 @@ impl<'a> Vm<'a> {
             Op::Combine { how, d, list, keys } => {
                 let (list, keys) = (take_value(&mut r!(list)), take_value(&mut r!(keys)));
                 let (Value::List(list), Value::List(keys)) = (list, keys) else { return Err(fault("a list")) };
-                self.work(list.len() / 8);
+                let n = list.len();
                 r!(d) = combine(how, list, keys)?;
+                self.hurry(n / 8);
+                self.pay(n / 32)?;
             }
             Op::Wrap { how, d, a } => {
                 let value = Arc::new(take_value(&mut r!(a)));
@@ -558,7 +650,7 @@ impl<'a> Vm<'a> {
             Op::JsonField { d, a, key } => r!(d) = json_field(&r!(a), &code.keys[key as usize])?,
             Op::Slice { d, a, i } => {
                 let value = slice(&r!(a), &r!(i))?;
-                self.work(weight(&value));
+                self.pay(weight(&value))?;
                 r!(d) = value;
             }
             Op::Set { slot, v, path } => {
@@ -566,31 +658,35 @@ impl<'a> Vm<'a> {
                 let value = take_value(&mut r!(v));
                 let mut root = take_value(&mut r!(slot));
                 let mut cost = 0;
-                let mut result = set(&mut root, path, *op, value, regs, &mut cost);
-                if *json && result.is_ok() {
-                    result = nested(&root);
-                }
-                self.work(cost);
+                let deep = json.map_or(Ok(()), |above| nested(&value, above, &mut cost));
+                let result = set(&mut root, path, *op, value, regs, &mut cost);
+                self.hurry(cost);
                 r!(slot) = root;
-                result?;
+                result.and(deep)?;
             }
             Op::Range { d, a, b, inclusive } => {
                 let (from, to) = (int_of(&r!(a))?, int_of(&r!(b))?);
                 r!(d) = Value::Range(from, if inclusive { whole(BinOp::Add, to, 1)? } else { to });
             }
-            Op::RangeToList(d, a) => r!(d) = self.list_of(&r!(a))?,
+            Op::RangeToList(d, a) => {
+                let list = self.list_of(&r!(a))?;
+                r!(d) = list;
+            }
             Op::ToJson { d, a, convert } => {
                 let mut value = take_value(&mut r!(a));
                 if convert {
-                    self.work(weight(&value));
+                    // It refuses what is too deep.
                     value = tanda_std::to_data(value)?;
+                } else {
+                    let mut cost = 0;
+                    nested(&value, 0, &mut cost)?;
+                    self.hurry(cost);
                 }
-                nested(&value)?;
                 r!(d) = value;
             }
             Op::Join { d, parts } => {
-                let parts = &code.parts[parts as usize];
-                let text = self.join(parts, regs)?;
+                let (parts, price) = &code.parts[parts as usize];
+                let text = self.join(parts, *price, regs)?;
                 for part in parts {
                     if let PartCode::Reg(reg, _, true) = part {
                         r!(*reg) = Value::Unit;
@@ -601,13 +697,12 @@ impl<'a> Vm<'a> {
             Op::Append(d, a) => {
                 let Value::Str(more) = &r!(a) else { return Err(fault("Str")) };
                 let more = more.clone();
-                self.work(more.len() / 1024);
-                append(&mut r!(d), &more, self.limits.bytes)?;
+                self.append(&mut r!(d), &more)?;
             }
 
             Op::AppendConst(d, k) => {
                 let Value::Str(more) = &code.consts[k as usize] else { return Err(fault("Str")) };
-                append(&mut r!(d), more, self.limits.bytes)?;
+                self.append(&mut r!(d), more)?;
             }
 
             Op::Empty(a) => {
@@ -624,10 +719,10 @@ impl<'a> Vm<'a> {
     }
 
     /// A comparison of any two values.
-    fn test(&mut self, op: &Op, regs: &mut [Value]) -> bool {
-        let Op::JumpCmp { test, free, a, b, .. } = *op else { return false };
+    fn test(&mut self, op: &Op, regs: &mut [Value]) -> Result<bool, Fault> {
+        let Op::JumpCmp { test, free, a, b, .. } = *op else { return Err(fault("a comparison")) };
         let (x, y) = (&regs[a as usize], &regs[b as usize]);
-        self.work(weight(x).min(weight(y)));
+        let cost = weight(x).min(weight(y));
         let yes = match test {
             Test::Eq => x == y,
             Test::Ne => x != y,
@@ -639,7 +734,18 @@ impl<'a> Vm<'a> {
         if free & 2 != 0 {
             regs[b as usize] = Value::Unit;
         }
-        yes
+        self.pay(cost)?;
+        Ok(yes)
+    }
+
+    /// Adds at the end of a text that belongs to one variable.
+    fn append(&mut self, text: &mut Value, more: &str) -> Result<(), Fault> {
+        if let Value::Str(old) = text {
+            // It becomes a buffer, or a new text while it is short: a copy of what is there.
+            self.hurry(old.len() / 1024);
+        }
+        append(text, more, self.limits.bytes)?;
+        self.pay(more.len() / 1024)
     }
 
     #[inline(always)]
@@ -651,7 +757,7 @@ impl<'a> Vm<'a> {
         let mut cost = 0;
         items(list, list.len() / 2 + 4, &mut cost).push(value);
         if cost > 0 {
-            self.work(cost);
+            self.hurry(cost);
         }
         Ok(())
     }
@@ -662,11 +768,11 @@ impl<'a> Vm<'a> {
         if count > self.limits.items {
             return Err(too_large(self.limits.items));
         }
-        self.work(count / 32);
+        self.hurry(count / 32);
         Ok(Value::list((from..to).map(Value::Int).collect()))
     }
 
-    fn join(&mut self, parts: &[PartCode], regs: &[Value]) -> Result<Value, Fault> {
+    fn join(&mut self, parts: &[PartCode], price: Price, regs: &[Value]) -> Result<Value, Fault> {
         let mut out = take(&mut self.text);
         out.clear();
         for part in parts {
@@ -688,7 +794,16 @@ impl<'a> Vm<'a> {
                 return Err(too_long(self.limits.bytes));
             }
         }
-        self.work(out.len() / 1024);
+        if out.len() >= 1024 {
+            let part = |part: &PartCode| match part {
+                PartCode::Text(text) => text.len() / 1024,
+                PartCode::Reg(reg, ..) => weight(&regs[*reg as usize]),
+            };
+            self.pay(match price {
+                Price::Whole => out.len() / 1024,
+                Price::Parts { from } => parts[from..].iter().map(part).sum(),
+            })?;
+        }
         let text = Value::str(&out);
         // The space is used again for the next text, unless it is a lot.
         if out.capacity() < 1 << 20 {
@@ -752,6 +867,11 @@ fn grow(stack: &mut Vec<Value>, needed: usize) {
 #[cold]
 pub fn too_deep(limit: usize) -> Fault {
     error("R009", format!("more than {limit} calls inside of each other"))
+}
+
+#[cold]
+fn too_many(limit: u64) -> Fault {
+    error("R009", format!("more than {limit} steps"))
 }
 
 #[cold]

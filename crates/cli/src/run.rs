@@ -233,7 +233,7 @@ fn options(set: &Settings, plan: bool) -> Options {
 }
 
 fn limits(set: &Settings) -> Limits {
-    Limits { seconds: set.seconds, ..Limits::default() }
+    Limits { seconds: set.seconds, steps: set.steps.unwrap_or(u64::MAX), ..Limits::default() }
 }
 
 /// Runs a program. `view` turns its value into what is shown, before anything is written: a value that cannot be shown changes nothing.
