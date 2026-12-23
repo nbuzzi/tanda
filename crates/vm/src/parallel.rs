@@ -1,7 +1,7 @@
 //! `par_map`: the same as `map`, on several threads.
 use crate::code::Closure;
 use crate::exec::Vm;
-use crate::values::{fault, Fault};
+use crate::values::{error, fault, Fault};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::thread::{Builder, Scope};
@@ -55,9 +55,15 @@ impl Vm<'_> {
         let threads = processors().min(items.len());
         // One after the other, the limit of steps is passed at the same place on every computer.
         let counts = self.limits.steps != u64::MAX;
-        let alone = counts || self.worker || !self.code.parallel(f.func) || (proto.does.light && items.len() <= SMALL);
+        let alone = counts || self.is_alone() || !self.code.parallel(f.func) || (proto.does.light && items.len() <= SMALL);
         if alone || threads < 2 {
-            return items.iter().map(|item| self.invoke(stack, base, f, item.clone())).collect::<Result<_, _>>().map(Value::list);
+            if self.maps == 0 {
+                return Err(error("R009", format!("more than {} par_map inside of each other", crate::MAX_MAPS)));
+            }
+            self.maps -= 1;
+            let result = items.iter().map(|item| self.invoke(stack, base, f, item.clone())).collect::<Result<_, _>>();
+            self.maps += 1;
+            return result.map(Value::list);
         }
         let job = Job {
             vm: self,
@@ -97,7 +103,7 @@ impl Job<'_, '_> {
         }
         let mut vm = Vm::new(self.vm.code, self.vm.host, self.vm.limits, self.vm.until);
         vm.depth = self.vm.depth;
-        vm.worker = true;
+        vm.alone(self.vm.maps);
         let mut stack = vec![];
         loop {
             let start = self.next.fetch_add(self.chunk, Ordering::Relaxed);

@@ -5,6 +5,7 @@
 //! the reading instruction disturbs it.
 use crate::code::*;
 use crate::info::{heap, indexes, Info};
+use std::collections::HashMap;
 use std::mem::replace;
 use std::ptr::null;
 use std::sync::Arc;
@@ -20,21 +21,30 @@ use tanda_std::Lib;
 const MAX_REGS: usize = 65_000;
 
 pub fn compile<'e>(hir: &'e hir::Program, main: &'e Func) -> Result<Code, Error> {
-    let mut c = Compiler { hir, funcs: vec![None; hir.funcs.len()], ..Compiler::new(hir) };
+    let mut c = Compiler::new(hir);
     let proto = c.proto(main.params, true);
     c.queue.push((proto, Job::Func(main)));
-    while let Some((proto, job)) = c.queue.pop() {
-        c.function(proto, job);
-        if let Some(error) = c.error.take() {
-            return Err(error);
-        }
+    c.finish()
+}
+
+/// The program and all of its functions, each one after the program at its own position. Refuses types with more than `levels` inside of
+/// each other.
+pub fn compile_all(hir: &hir::Program, levels: usize) -> Result<Code, Error> {
+    let mut c = Compiler::new(hir);
+    c.levels = Some((levels, HashMap::new()));
+    let proto = c.proto(0, true);
+    c.queue.push((proto, Job::Func(&hir.main)));
+    for (i, f) in (0..).zip(&hir.funcs) {
+        let proto = c.func(i);
+        // It may be called with arguments that nobody else holds on to.
+        c.out.protos[proto as usize].owns = f.types.iter().any(heap);
+        c.span = f.span;
+        f.types.iter().chain([&f.result]).for_each(|ty| c.shallow(ty));
     }
-    // The statements of the program run once. In a function `par_map` can run inside of `par_map`.
-    c.out.deep |= c.out.protos.iter().skip(1).any(|p| p.does.maps);
-    if !c.out.verify() {
-        c.broken("instructions that do not hold together");
+    if let Some(error) = c.error.take() {
+        return Err(error);
     }
-    c.error.map_or(Ok(c.out), Err)
+    c.finish()
 }
 
 /// Where the value of an expression goes.
@@ -118,6 +128,8 @@ struct Compiler<'e> {
     hir: &'e hir::Program,
     out: Code,
     funcs: Vec<Option<u32>>,
+    /// The most levels that a type may have, when there is a limit, and those of the records and enums that were seen
+    levels: Option<(usize, HashMap<*const (), usize>)>,
     queue: Vec<(u32, Job<'e>)>,
     shapes: Vec<*const Fields>,
     scope: Scope,
@@ -140,7 +152,8 @@ impl<'e> Compiler<'e> {
         Compiler {
             hir,
             out: Code::default(),
-            funcs: vec![],
+            funcs: vec![None; hir.funcs.len()],
+            levels: None,
             queue: vec![],
             shapes: vec![],
             scope,
@@ -153,6 +166,21 @@ impl<'e> Compiler<'e> {
             owns: false,
             error: None,
         }
+    }
+
+    fn finish(mut self) -> Result<Code, Error> {
+        while let Some((proto, job)) = self.queue.pop() {
+            self.function(proto, job);
+            if let Some(error) = self.error.take() {
+                return Err(error);
+            }
+        }
+        // The statements of the program run once. In a function `par_map` can run inside of `par_map`.
+        self.out.deep |= self.out.protos.iter().skip(1).any(|p| p.does.maps);
+        if !self.out.verify() {
+            self.broken("instructions that do not hold together");
+        }
+        self.error.map_or(Ok(self.out), Err)
     }
 
     // Functions
@@ -341,6 +369,16 @@ impl<'e> Compiler<'e> {
         }
     }
 
+    /// Keeps to the limit for types inside of each other.
+    fn shallow(&mut self, ty: &Type) {
+        if let Some((most, known)) = &mut self.levels {
+            if levels(ty, known) > *most {
+                let why = format!("a type with more than {most} levels inside of each other");
+                self.error = Some(Error { span: Some(self.span), ..Error::new("R009", why) });
+            }
+        }
+    }
+
     // Expressions
 
     /// Runs `e` and puts its value there.
@@ -348,6 +386,7 @@ impl<'e> Compiler<'e> {
         let (span, mark) = (replace(&mut self.span, e.span), self.next);
         self.out.deep |= e.ty == Type::Json;
         self.owns |= heap(&e.ty);
+        self.shallow(&e.ty);
         self.expr(e, dst);
         self.next = mark;
         self.span = span;
@@ -1658,6 +1697,28 @@ fn chain<'e>(e: &'e Expr, parts: &mut Vec<&'e Expr>) {
         }
         _ => parts.push(e),
     }
+}
+
+/// How many values of this type can be inside of each other, without what Json data and functions hold.
+fn levels(ty: &Type, known: &mut HashMap<*const (), usize>) -> usize {
+    let mut most = |types: &mut dyn Iterator<Item = &Type>| 1 + types.map(|ty| levels(ty, known)).max().unwrap_or(0);
+    let (at, found) = match ty {
+        Type::List(a) | Type::Option(a) => return most(&mut [&**a].into_iter()),
+        Type::Map(a, b) | Type::Result(a, b) => return most(&mut [&**a, &**b].into_iter()),
+        Type::Tuple(items) => return most(&mut items.iter()),
+        Type::Record(shape) => (Arc::as_ptr(shape).cast(), known.get(&Arc::as_ptr(shape).cast()).copied()),
+        Type::Enum(of) => (Arc::as_ptr(of).cast(), known.get(&Arc::as_ptr(of).cast()).copied()),
+        _ => return 0,
+    };
+    found.unwrap_or_else(|| {
+        let found = match ty {
+            Type::Record(shape) => shape.fields.iter().map(|(_, ty)| levels(ty, known)).max(),
+            Type::Enum(of) => of.variants.iter().flat_map(|(_, types)| types).map(|ty| levels(ty, known)).max(),
+            _ => None,
+        };
+        known.insert(at, 1 + found.unwrap_or(0));
+        1 + found.unwrap_or(0)
+    })
 }
 
 /// None when a value of this type does not have the form of Json data yet. Otherwise whether there is Json inside, so that only the
