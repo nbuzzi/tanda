@@ -1,12 +1,12 @@
 ---
 title: Builtin functions
-description: All 160 builtin functions and methods, with their types and what they touch.
+description: All 165 builtin functions and methods, with their types and what they touch.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 160. `tanda builtins WORD` finds the same in the terminal.
+This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 165. `tanda builtins WORD` finds the same in the terminal.
 
 `[T].map(fn(T) -> U) -> [U]` is a method: it is called as `xs.map(f)`. `T`, `U`, `K`, `V` and `E` stand for any type. A function without a dot in front can also be called as a method of its first argument: `read(p)` and `p.read()` are the same. A range works wherever a list of Int does.
 
@@ -128,6 +128,11 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-bytes-text">Bytes.<b>text</b>() <i>-&#62;</i> Str</code> | The bytes read as UTF-8. Error R004 when they are not valid, with the place of the first wrong one. |
 | <code id="fn-bytes-sha256">Bytes.<b>sha256</b>() <i>-&#62;</i> Str</code> | The SHA-256 as 64 small letters and digits in hexadecimal. Of a file: `read_bytes(path).sha256()`. |
 | <code id="fn-bytes-base64">Bytes.<b>base64</b>() <i>-&#62;</i> Str</code> | The bytes as Base64 in the usual alphabet, with `=` at the end. `"hi".bytes().base64()` is `"aGk="`. |
+| <code id="fn-bytes-get">Bytes.<b>get</b>(Int) <i>-&#62;</i> Option&#60;Int&#62;</code> | The byte at this position as an Int from 0 to 255, or None when it is not there. Positions begin at 0. `"hi".bytes().get(0)` is `Some(104)`. |
+| <code id="fn-bytes-list">Bytes.<b>list</b>() <i>-&#62;</i> [Int]</code> | Every byte as an Int from 0 to 255. `"hi".bytes().list()` is `[104, 105]`. Error R009 for more than 10 million bytes. |
+| <code id="fn-bytes-hex">Bytes.<b>hex</b>() <i>-&#62;</i> Str</code> | The bytes in hexadecimal, 2 small letters or digits for each. `"hi".bytes().hex()` is `"6869"`. |
+| <code id="fn-bytes-int_be">Bytes.<b>int_be</b>(Int, Int) <i>-&#62;</i> Int</code> | `b.int_be(at, size)` reads the number without a sign in `size` bytes, 1 to 8, beginning at the position `at`, with the largest part first. `"AQI=".unbase64().int_be(0, 2)` is `258`. Error R002 when it goes over the end, R001 when 8 bytes are more than an Int holds. |
+| <code id="fn-bytes-int_le">Bytes.<b>int_le</b>(Int, Int) <i>-&#62;</i> Int</code> | As `int_be`, with the smallest part first. `"AQI=".unbase64().int_le(0, 2)` is `513`. |
 
 ## Json
 

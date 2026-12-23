@@ -156,6 +156,7 @@ fn what_signatures_cannot_say() {
     has("\"a\".csv::<Int>()", &["C023", "a row of CSV"]);
     has("({f: |x: Int| x}).to_json()", &["C023", "does not fit in JSON"]);
     has("read_bytes(\"a\").to_json()", &["C023", "Bytes", ".base64()"]);
+    has("read_bytes(\"a\")[0]", &["C023", "Bytes has no index", ".get(i)"]);
     has("\"a\".json::<Bytes>()", &["C023"]);
     has("let f = |x: Int| x; f == f", &["C023", "never equal"]);
     has("let f = |x: Int| x; print(f)", &["C023", "cannot be shown"]);

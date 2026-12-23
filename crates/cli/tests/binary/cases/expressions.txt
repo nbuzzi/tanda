@@ -169,3 +169,11 @@ twice(4)
 fn twice(x: Int) -> Int { x * 2 }
 --- 0
 8
+
+=== numbers and bytes out of Bytes
+let b = "AQID/w==".unbase64();
+print((b.len(), b.hex(), b.list(), b.get(3), b.get(4)));
+(b.int_be(0, 2), b.int_le(0, 2), b[1..].int_be(0, 3), b.list().sum())
+--- 0
+[4,"010203ff",[1,2,3,255],255,null]
+[258,513,132095,261]

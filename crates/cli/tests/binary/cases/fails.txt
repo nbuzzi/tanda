@@ -288,3 +288,9 @@ exec("git status", [])
 --- 1
 R012 2:1 there is no program "git status" in PATH: its arguments are a list, as in exec("git", ["status"])
 exec("git status", [])
+
+=== R002 a number that goes over the end of Bytes
+"abc".bytes().int_be(1, 4)
+--- 1
+R002 1:1 4 bytes at 1 are outside of 3 bytes
+"abc".bytes().int_be(1, 4)

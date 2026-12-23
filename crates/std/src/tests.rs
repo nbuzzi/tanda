@@ -300,6 +300,36 @@ fn bytes() {
     assert_eq!(call("str.unbase64", &[s("")]), b(b""));
     assert_eq!(call("bytes.text", &[b("ñ".as_bytes())]), s("ñ"));
     assert_eq!(error("bytes.text", &[b(b"ab\xff")]), "R004 not UTF-8 at byte 2");
+    assert_eq!(call("bytes.hex", &[b(b"\x00\x7f\xff")]), s("007fff"));
+    assert_eq!(call("bytes.hex", &[b(b"")]), s(""));
+    assert_eq!(call("bytes.list", &[b(b"\x00\xff")]), l([Value::Int(0), Value::Int(255)]));
+    assert_eq!(call("bytes.list", &[b(b"")]), l([]));
+    assert_eq!(call("bytes.get", &[b(b"\x00\xff"), Value::Int(1)]), Value::Some(Arc::new(Value::Int(255))));
+    for at in [2, -1, i64::MIN, i64::MAX] {
+        assert_eq!(call("bytes.get", &[b(b"\x00\xff"), Value::Int(at)]), Value::None, "{at}");
+    }
+}
+
+#[test]
+fn numbers_out_of_bytes() {
+    let data = Value::Bytes(Arc::new(vec![0x01, 0x02, 0x03, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f]));
+    let args = |at: i64, size: i64| [data.clone(), Value::Int(at), Value::Int(size)];
+    assert_eq!(call("bytes.int_be", &args(0, 1)), Value::Int(1));
+    assert_eq!(call("bytes.int_be", &args(0, 3)), Value::Int(0x01_02_03));
+    assert_eq!(call("bytes.int_le", &args(0, 3)), Value::Int(0x03_02_01));
+    assert_eq!(call("bytes.int_be", &args(3, 4)), Value::Int(0xffff_ffff));
+    assert_eq!(call("bytes.int_le", &args(3, 8)), Value::Int(i64::MAX));
+    // Without a sign, so 8 bytes can be more than an Int holds
+    assert_eq!(error("bytes.int_be", &args(3, 8)), "R001 the number at byte 3 is too large for Int");
+    for name in ["bytes.int_be", "bytes.int_le"] {
+        for (at, size) in [(9, 3), (11, 1), (i64::MAX, 8)] {
+            assert_eq!(error(name, &args(at, size)), format!("R002 {size} bytes at {at} are outside of 11 bytes"));
+        }
+        assert_eq!(error(name, &args(-1, 2)), "R002 -1 is negative");
+        for size in [0, 9, -1, i64::MAX] {
+            assert_eq!(error(name, &args(0, size)), format!("R004 a number has 1 to 8 bytes, not {size}"));
+        }
+    }
     assert_eq!(call("bytes.len", &[call("str.bytes", &[s("ñ")])]), i(2));
 }
 
