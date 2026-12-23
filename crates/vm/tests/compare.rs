@@ -1,14 +1,18 @@
 //! Random programs, run by the machine and by the simplest interpreter that could be right. Both have to give the same value or the same
-//! error at the same place, print the same and leave the same files. This is what keeps the shortcuts of the compiler honest.
+//! error at the same place, print the same, leave the same files and count the same steps, by the rules of section 7 of SPEC.md. This is
+//! what keeps the shortcuts of the compiler honest.
+//!
+//! `PROGRAMS=1000000 SEED=1 cargo test --release -p tanda-vm --test compare` runs more of them.
 mod common;
 use common::*;
+use std::cmp::Ordering;
 use std::sync::Arc;
 use tanda_core::ast::{BinOp, UnOp};
 use tanda_core::hir::{Expr, ExprKind, Func, Lambda, Part, Pat, Place, Program, Step};
 use tanda_core::value::{Key, Map, Record};
 use tanda_core::{builtins, Error, Host, Span, Type, Value};
 use tanda_std::Lib;
-use tanda_vm::{run, Limits};
+use tanda_vm::{run_counted, Limits};
 
 // The interpreter
 
@@ -17,6 +21,8 @@ enum Stop {
     Continue,
     Return(Value),
     Error(Error),
+    /// A limit was passed here, which `try` does not catch
+    Limit(Span),
     /// The program does too much for a test
     Enough,
 }
@@ -26,9 +32,16 @@ struct Simple<'a> {
     program: &'a Program,
     host: &'a Memory,
     work: usize,
+    steps: u64,
+    calls: usize,
+    /// The most of both
+    limits: (u64, usize),
 }
 
-struct Function(Arc<Lambda>, Vec<Value>);
+enum Function {
+    Lambda(Arc<Lambda>, Vec<Value>),
+    Named(u32),
+}
 
 fn stop(code: &'static str, span: Span) -> Stop {
     Stop::Error(Error { code, msg: String::new(), span: Some(span) })
@@ -38,6 +51,26 @@ impl Simple<'_> {
     fn spend(&mut self, n: usize) -> Result<(), Stop> {
         self.work = self.work.checked_sub(n + 1).ok_or(Stop::Enough)?;
         Ok(())
+    }
+
+    fn count(&mut self, steps: usize, span: Span) -> Result<(), Stop> {
+        self.steps += steps as u64;
+        if self.steps > self.limits.0 {
+            return Err(Stop::Limit(span));
+        }
+        Ok(())
+    }
+
+    /// Something that is a call, at this place.
+    fn enter(&mut self, span: Span, call: impl FnOnce(&mut Self) -> Res) -> Res {
+        self.count(1, span)?;
+        if self.calls >= self.limits.1 {
+            return Err(Stop::Limit(span));
+        }
+        self.calls += 1;
+        let value = call(self);
+        self.calls -= 1;
+        value
     }
 
     fn call(&mut self, f: &Func, args: Vec<Value>) -> Res {
@@ -65,7 +98,13 @@ impl Simple<'_> {
 
     fn apply(&mut self, f: &Value, args: Vec<Value>) -> Res {
         let Value::Func(f) = f else { panic!("a function") };
-        let Function(lambda, captures) = f.downcast_ref::<Function>().unwrap();
+        let (lambda, captures) = match f.downcast_ref::<Function>().unwrap() {
+            Function::Lambda(lambda, captures) => (lambda, captures),
+            Function::Named(f) => {
+                let program = self.program;
+                return self.call(&program.funcs[*f as usize], args);
+            }
+        };
         let mut env = args;
         env.extend(captures.iter().cloned());
         env.resize(lambda.slots as usize, Value::Unit);
@@ -110,7 +149,14 @@ impl Simple<'_> {
             }
             ExprKind::Assign { place, op, value } => {
                 let steps = self.steps(place, env)?;
-                let value = self.eval(value, env)?;
+                let value = if *op == Some(BinOp::Add) && joins(&value.ty) {
+                    // `x += a + b` is the chain `x + a + b`
+                    let parts = self.chain(value, env)?;
+                    self.count(parts.iter().map(weigh).sum(), e.span)?;
+                    joined(&parts)
+                } else {
+                    self.eval(value, env)?
+                };
                 self.spend(size(&value) + size(&env[place.slot as usize]))?;
                 let value = match op {
                     None => value,
@@ -141,24 +187,34 @@ impl Simple<'_> {
                     self.eval(b, env)?
                 }
             }
+            ExprKind::Binary(BinOp::Add, ..) if joins(&e.ty) => {
+                let parts = self.chain(e, env)?;
+                self.spend(parts.iter().map(size).sum())?;
+                self.count(parts[1..].iter().map(weigh).sum(), e.span)?;
+                joined(&parts)
+            }
             ExprKind::Binary(op, a, b) => {
                 let (a, b) = (self.eval(a, env)?, self.eval(b, env)?);
                 self.spend(size(&a) + size(&b))?;
+                if !matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem) {
+                    self.count(weigh(&a).min(weigh(&b)), e.span)?;
+                }
                 binary(*op, &a, &b).ok_or_else(|| stop("R001", e.span))?
             }
             ExprKind::Call(f, args) => {
                 let args = self.all(args, env)?;
                 let program = self.program;
-                self.call(&program.funcs[*f as usize], args)?
+                self.enter(e.span, |me| me.call(&program.funcs[*f as usize], args))?
             }
+            ExprKind::FuncRef(f) => Value::Func(Arc::new(Function::Named(*f))),
             ExprKind::CallValue(f, args) => {
                 let f = self.eval(f, env)?;
                 let args = self.all(args, env)?;
-                self.apply(&f, args)?
+                self.enter(e.span, |me| me.apply(&f, args))?
             }
             ExprKind::Lambda(lambda) => {
                 let captures = lambda.captures.iter().map(|slot| env[*slot as usize].clone()).collect();
-                Value::Func(Arc::new(Function(lambda.clone(), captures)))
+                Value::Func(Arc::new(Function::Lambda(lambda.clone(), captures)))
             }
             ExprKind::List(items) => Value::list(self.all(items, env)?),
             ExprKind::Tuple(items) => Value::Tuple(Arc::new(self.all(items, env)?)),
@@ -192,7 +248,37 @@ impl Simple<'_> {
             ExprKind::RangeToList(a) => {
                 let Value::Range(a, b) = self.eval(a, env)? else { panic!() };
                 self.spend((b - a).max(0) as usize)?;
-                Value::list((a..b).map(Value::Int).collect())
+                let list = Value::list((a..b).map(Value::Int).collect());
+                self.count(weigh(&list), e.span)?;
+                list
+            }
+            ExprKind::ToJson(a) => {
+                let value = self.eval(a, env)?;
+                self.spend(size(&value))?;
+                let value = tanda_std::to_data(value).map_err(|error| stop(error.code, e.span))?;
+                if !matches!(a.kind, ExprKind::Const(_)) {
+                    self.count(weigh(&value), e.span)?;
+                }
+                value
+            }
+            ExprKind::Slice(a, range) => {
+                let (a, range) = (self.eval(a, env)?, self.eval(range, env)?);
+                self.spend(size(&a))?;
+                let Value::Range(from, to) = range else { panic!() };
+                let part = |len: usize| {
+                    let good = 0 <= from && from <= to && to <= len as i64;
+                    good.then_some(from as usize..to as usize).ok_or_else(|| stop("R002", e.span))
+                };
+                let value = match &a {
+                    Value::List(items) => Value::list(items[part(items.len())?].to_vec()),
+                    Value::Str(text) => {
+                        let chars: Vec<char> = text.chars().collect();
+                        Value::str(chars[part(chars.len())?].iter().collect::<String>())
+                    }
+                    _ => panic!(),
+                };
+                self.count(weigh(&value), e.span)?;
+                value
             }
             ExprKind::Field(a, i) => match self.eval(a, env)? {
                 Value::Record(r) => r.fields[*i as usize].clone(),
@@ -239,11 +325,14 @@ impl Simple<'_> {
                         Err(Stop::Continue) => {}
                         other => drop(other?),
                     }
+                    // This turn is over, and it goes back to the condition.
+                    self.count(1, e.span)?;
                 }
                 Value::Unit
             }
             ExprKind::For { pat, iter, body } => {
-                for item in items(self.eval(iter, env)?) {
+                for item in items(self.over(iter, env)?) {
+                    self.count(1, e.span)?;
                     assert!(fits(pat, &item, env));
                     match self.eval(body, env) {
                         Err(Stop::Break) => break,
@@ -269,6 +358,10 @@ impl Simple<'_> {
                     other => Value::Ok(Arc::new(other?)),
                 }
             }
+            ExprKind::Assert { cond, .. } => match self.eval(cond, env)? {
+                Value::Bool(true) => Value::Unit,
+                _ => return Err(stop("R005", cond.span)),
+            },
             ExprKind::Interp(parts) => {
                 let mut out = String::new();
                 for part in parts {
@@ -277,67 +370,184 @@ impl Simple<'_> {
                         Part::Value(e, _) => out.push_str(&tanda_std::text(&self.eval(e, env)?)),
                     }
                 }
-                self.spend(out.len())?;
+                self.spend(out.len() / 8)?;
+                self.count(out.len() / 1024, e.span)?;
                 Value::str(out)
             }
             ExprKind::Builtin { id, change, args, .. } => {
                 let name = builtins::ALL[*id as usize].name;
                 let steps = change.as_ref().map_or(Ok(vec![]), |place| self.steps(place, env))?;
-                let args = self.all(args, env)?;
-                self.spend(args.iter().map(size).sum())?;
-                match (change, tanda_std::lookup(name)) {
+                let mut values = vec![];
+                for (i, a) in args.iter().enumerate() {
+                    let loops = i == 0 && matches!(args.last(), Some(f) if matches!(f.ty, Type::Fn(..)));
+                    values.push(if loops { self.over(a, env)? } else { self.eval(a, env)? });
+                }
+                self.spend(values.iter().map(size).sum())?;
+                let mut moved = 0;
+                let value = match (change, tanda_std::lookup(name)) {
                     (Some(place), Some(Lib::Change(f))) => {
                         let root = find(&mut env[place.slot as usize], &steps).map_err(|code| stop(code, e.span))?;
-                        f(root, &args).map_err(|error| stop(error.code, e.span))?
+                        if ["list.insert", "list.remove", "map.remove", "json.remove"].contains(&name) {
+                            moved = weigh(root);
+                        }
+                        f(root, &values).map_err(|error| stop(error.code, e.span))?
                     }
-                    (_, Some(Lib::Pure(f))) => f(&args, &[]).map_err(|error| stop(error.code, e.span))?,
-                    _ => self.machine(name, args, e.span)?,
+                    (_, Some(Lib::Pure(f))) => f(&values, &[]).map_err(|error| stop(error.code, e.span))?,
+                    _ => {
+                        let called = name == "list.par_map" || args.last().is_some_and(|f| !matches!(f.kind, ExprKind::Lambda(_)));
+                        self.machine(name, &values, called, e.span)?
+                    }
+                };
+                if !matches!(args.last(), Some(f) if matches!(f.ty, Type::Fn(..))) && !free(name) {
+                    self.count(moved + values.iter().map(weigh).sum::<usize>() + weigh(&value), e.span)?;
                 }
+                value
             }
             other => panic!("{other:?}"),
         })
     }
 
-    fn machine(&mut self, name: &str, args: Vec<Value>, span: Span) -> Res {
-        let yes = Value::Bool(true);
-        let xs = || items(args[0].clone());
+    /// What a loop goes over. A range is not made into a list for that.
+    fn over(&mut self, e: &Expr, env: &mut Vec<Value>) -> Res {
+        let ExprKind::RangeToList(range) = &e.kind else { return self.eval(e, env) };
+        let range = self.eval(range, env)?;
+        self.spend(size(&range))?;
+        Ok(range)
+    }
+
+    /// The parts of `a + b + c`, whatever its brackets are.
+    fn chain(&mut self, e: &Expr, env: &mut Vec<Value>) -> Result<Vec<Value>, Stop> {
+        match &e.kind {
+            ExprKind::Binary(BinOp::Add, a, b) if joins(&e.ty) => {
+                let mut parts = self.chain(a, env)?;
+                parts.append(&mut self.chain(b, env)?);
+                Ok(parts)
+            }
+            _ => Ok(vec![self.eval(e, env)?]),
+        }
+    }
+
+    /// `called` says that the function is not a part of the loop.
+    fn machine(&mut self, name: &str, args: &[Value], called: bool, span: Span) -> Res {
         let f = args.last().cloned().unwrap_or(Value::Unit);
+        let run = |me: &mut Self, args: Vec<Value>| if called { me.enter(span, |me| me.apply(&f, args)) } else { me.apply(&f, args) };
+        match (name, args) {
+            ("print", [value]) => {
+                self.host.print(&tanda_std::text(value));
+                return Ok(Value::Unit);
+            }
+            ("write", _) => return Ok(self.host.call(name, args, &[]).unwrap()),
+            ("fail", _) => return Err(stop("R008", span)),
+            ("option.map", [Value::Some(v), _]) => return Ok(Value::some(run(self, vec![(**v).clone()])?)),
+            ("option.and_then", [Value::Some(v), _]) => return run(self, vec![(**v).clone()]),
+            ("option.map" | "option.and_then", [none, _]) => return Ok(none.clone()),
+            _ => {}
+        }
+        let list = items(args[0].clone());
+        let mut acc = args[1].clone();
+        // What the function gave for each item, as far as it was asked
+        let mut given = vec![];
+        for (i, x) in list.iter().enumerate() {
+            self.count(1, span)?;
+            let mut with = vec![x.clone()];
+            if name == "list.fold" {
+                with.insert(0, acc.clone());
+            }
+            let value = run(self, with)?;
+            self.spend(size(&value))?;
+            match (name, &value) {
+                ("list.any", Value::Bool(true)) => return Ok(Value::Bool(true)),
+                ("list.all", Value::Bool(false)) => return Ok(Value::Bool(false)),
+                ("list.find", Value::Bool(true)) => return Ok(Value::some(x.clone())),
+                ("list.position", Value::Bool(true)) => return Ok(Value::some(Value::Int(i as i64))),
+                ("list.fold", _) => acc = value.clone(),
+                ("list.flat_map", _) => self.count(weigh(&value), span)?,
+                _ => {}
+            }
+            given.push(value);
+        }
+        let yes = Value::Bool(true);
+        let which = |wanted: bool| {
+            let kept = list.iter().zip(&given).filter(|(_, g)| (**g == yes) == wanted).map(|(x, _)| x.clone());
+            Value::list(kept.collect())
+        };
+        let best = |wanted: Ordering| {
+            let best = (0..list.len()).reduce(|a, b| if given[b].order(&given[a]) == wanted { b } else { a });
+            Value::option(best.map(|i| list[i].clone()))
+        };
+        if ["list.sort_by", "list.min_by", "list.max_by", "list.group_by", "list.partition"].contains(&name) {
+            self.count(list.len() / 32, span)?;
+        }
         Ok(match name {
-            "print" => {
-                self.host.print(&tanda_std::text(&args[0]));
-                Value::Unit
+            "list.map" | "list.par_map" => Value::list(given),
+            "list.each" => Value::Unit,
+            "list.fold" => acc,
+            "list.any" => Value::Bool(false),
+            "list.all" => Value::Bool(true),
+            "list.find" | "list.position" => Value::None,
+            "list.filter" => which(true),
+            "list.partition" => Value::Tuple(Arc::new(vec![which(true), which(false)])),
+            "list.count" => Value::Int(given.iter().filter(|g| **g == yes).count() as i64),
+            "list.flat_map" => Value::list(given.into_iter().flat_map(items).collect()),
+            "list.filter_map" => {
+                let inside = |v| if let Value::Some(v) = v { Some((*v).clone()) } else { None };
+                Value::list(given.into_iter().filter_map(inside).collect())
             }
-            "write" => self.host.call(name, &args, &[]).unwrap(),
-            "fail" => return Err(stop("R008", span)),
-            "list.map" => Value::list(xs().into_iter().map(|x| self.apply(&f, vec![x])).collect::<Result<_, _>>()?),
-            "list.each" => {
-                xs().into_iter().try_for_each(|x| self.apply(&f, vec![x]).map(drop))?;
-                Value::Unit
+            "list.min_by" => best(Ordering::Less),
+            "list.max_by" => best(Ordering::Greater),
+            "list.sort_by" => {
+                let mut pairs: Vec<_> = given.iter().zip(&list).collect();
+                pairs.sort_by(|a, b| a.0.order(b.0));
+                Value::list(pairs.into_iter().map(|(_, x)| x.clone()).collect())
             }
-            "list.fold" => xs().into_iter().try_fold(args[1].clone(), |acc, x| self.apply(&f, vec![acc, x]))?,
-            "list.filter" | "list.any" | "list.all" => {
-                let mut kept = vec![];
-                for x in xs() {
-                    let answer = self.apply(&f, vec![x.clone()])? == yes;
-                    if name == "list.filter" && answer {
-                        kept.push(x);
-                    } else if name == "list.any" && answer || name == "list.all" && !answer {
-                        return Ok(Value::Bool(answer));
-                    }
+            "list.group_by" => {
+                let mut groups = Map::default();
+                for (key, x) in given.into_iter().zip(list) {
+                    let Value::List(group) = groups.entry(Key(key)).or_insert(Value::list(vec![])) else { panic!() };
+                    Arc::make_mut(group).push(x);
                 }
-                if name == "list.filter" {
-                    Value::list(kept)
-                } else {
-                    Value::Bool(name == "list.all")
-                }
+                Value::Map(Arc::new(groups))
             }
-            "option.map" => match &args[0] {
-                Value::Some(v) => Value::some(self.apply(&f, vec![(**v).clone()])?),
-                none => none.clone(),
-            },
             _ => panic!("{name}"),
         })
     }
+}
+
+/// `+` on these joins them.
+fn joins(ty: &Type) -> bool {
+    matches!(ty, Type::Str | Type::List(_))
+}
+
+fn joined(parts: &[Value]) -> Value {
+    match &parts[0] {
+        Value::Str(_) => Value::str(parts.iter().map(|p| if let Value::Str(s) = p { &**s } else { panic!() }).collect::<String>()),
+        _ => Value::list(parts.iter().cloned().flat_map(items).collect()),
+    }
+}
+
+fn weigh(value: &Value) -> usize {
+    match value {
+        Value::Str(text) => text.len() / 1024,
+        Value::Bytes(bytes) => bytes.len() / 1024,
+        Value::List(items) => items.len() / 32,
+        Value::Map(map) => map.len() / 16,
+        _ => 0,
+    }
+}
+
+/// The builtins that look at one place or change one, as the SPEC has them.
+fn free(name: &str) -> bool {
+    let (of, what) = name.split_once('.').unwrap_or(("", name));
+    let names = match of {
+        "option" | "result" => return true,
+        "list" => "len is_empty first last get push pop",
+        "map" => "len is_empty get has insert",
+        "json" => "get has set list str int float bool is_null",
+        "str" => "is_empty",
+        "bytes" => "len",
+        _ => "",
+    };
+    names.split(' ').any(|n| n == what)
 }
 
 fn size(value: &Value) -> usize {
@@ -345,6 +555,7 @@ fn size(value: &Value) -> usize {
         Value::List(items) => items.len(),
         Value::Str(text) => text.len() / 8,
         Value::Map(map) => map.len(),
+        Value::Range(a, b) => (b - a).max(0) as usize,
         _ => 0,
     }
 }
@@ -354,6 +565,7 @@ fn items(value: Value) -> Vec<Value> {
         Value::List(items) => (*items).clone(),
         Value::Range(a, b) => (a..b).map(Value::Int).collect(),
         Value::Map(map) => map.iter().map(|(k, v)| Value::Tuple(Arc::new(vec![k.0.clone(), v.clone()]))).collect(),
+        Value::Str(text) => text.chars().map(|c| Value::str(c.to_string())).collect(),
         other => panic!("{other:?}"),
     }
 }
@@ -382,8 +594,7 @@ fn binary(op: BinOp, a: &Value, b: &Value) -> Option<Value> {
         (BinOp::Le, a, b) => Value::Bool(a.order(b).is_le()),
         (BinOp::Gt, a, b) => Value::Bool(a.order(b).is_gt()),
         (BinOp::Ge, a, b) => Value::Bool(a.order(b).is_ge()),
-        (BinOp::Add, Value::Str(a), Value::Str(b)) => Value::str(format!("{a}{b}")),
-        (BinOp::Add, Value::List(a), Value::List(b)) => Value::list(a.iter().chain(b.iter()).cloned().collect()),
+        (BinOp::Add, Value::Str(_), _) | (BinOp::Add, Value::List(_), _) => joined(&[a.clone(), b.clone()]),
         (op, Value::Int(a), Value::Int(b)) => Value::Int(match op {
             BinOp::Add => a.checked_add(*b),
             BinOp::Sub => a.checked_sub(*b),
@@ -439,6 +650,8 @@ struct Maker {
     looping: bool,
     /// Conditions of a function cannot leave it
     contract: bool,
+    /// Without effects, for what `par_map` runs: several at once would print in any order
+    quiet: bool,
     result: Type,
 }
 
@@ -523,7 +736,9 @@ impl Maker {
             }
             8 => {
                 let Some((slot, path)) = self.step(&ints_(), depth) else { return unit() };
-                match self.random.below(3) {
+                match self.random.below(5) {
+                    3 => change("list.insert", slot, path, vec![int(0), self.expr(&Int, depth)], Unit),
+                    4 => change("list.remove", slot, path, vec![self.expr(&Int, depth)], Int),
                     0 => change("list.extend", slot, path, vec![self.expr(&ints_(), depth)], Unit),
                     1 => change("list.pop", slot, path, vec![], option_of(Int)),
                     _ => change("list.push", slot, path, vec![self.expr(&Int, depth)], Unit),
@@ -531,12 +746,29 @@ impl Maker {
             }
             9 => {
                 let Some(slot) = self.var(&table(), true) else { return unit() };
+                if self.random.one_in(4) {
+                    return change("map.remove", slot, vec![], vec![self.expr(&Int, depth)], option_of(ints_()));
+                }
                 let args = vec![self.expr(&Int, depth), self.expr(&ints_(), depth)];
                 change("map.insert", slot, vec![], args, Unit)
             }
-            10 | 11 => {
+            10 => {
+                // The counter comes first, so that `continue` does not make it endless.
                 let known = self.vars.len();
-                let (pat, iter) = match self.random.below(3) {
+                let counter = self.new_var(Int, false);
+                let (most, more) = (int(self.random.below(4) as i64), add_to(counter, int(1)));
+                let endless = self.random.one_in(3);
+                let cond = if endless { boolean(true) } else { bin(Lt, i(counter), most.clone()) };
+                let cond = if self.random.one_in(4) { bin(And, cond, self.expr(&Bool, depth)) } else { cond };
+                let leaves = when(bin(Gt, i(counter), most), leave(ExprKind::Break));
+                let body = self.body(depth);
+                self.vars.truncate(known);
+                let start = set(counter, int(0));
+                block(vec![start, whilst(cond, if endless { vec![more, leaves, body] } else { vec![more, body] }), unit()])
+            }
+            11 => {
+                let known = self.vars.len();
+                let (pat, iter) = match self.random.below(5) {
                     0 => {
                         let to = int(self.random.below(4) as i64);
                         (Pat::Bind(self.new_var(Int, false)), range(int(0), to))
@@ -545,6 +777,11 @@ impl Maker {
                         let iter = self.expr(&ints_(), depth);
                         (Pat::Bind(self.new_var(Int, false)), iter)
                     }
+                    2 => {
+                        let iter = self.expr(&Str, depth);
+                        (Pat::Bind(self.new_var(Str, false)), iter)
+                    }
+                    3 => (Pat::Any, self.expr(&table(), depth)),
                     _ => {
                         let iter = self.expr(&table(), depth);
                         (Pat::Tuple(vec![Pat::Bind(self.new_var(Int, false)), Pat::Bind(self.new_var(ints_(), false))]), iter)
@@ -564,6 +801,7 @@ impl Maker {
                 let ty = self.result.clone();
                 when(self.expr(&Bool, depth), give(self.expr(&ty, depth)))
             }
+            14 if self.quiet => unit(),
             14 => {
                 let ty = self.ty();
                 let what = self.expr(&ty, depth);
@@ -574,11 +812,73 @@ impl Maker {
                     lib("write", vec![what, text("")], Unit)
                 }
             }
-            _ => {
-                let f = self.lambda(vec![Int], &Unit, depth);
-                lib("list.each", vec![self.expr(&ints_(), depth), f], Unit)
-            }
+            _ => self.over("list.each", &Unit, Unit, depth),
         }
+    }
+
+    /// `list.NAME(f)` for a function that gets an Int. Mostly a lambda that is written there, and sometimes a name.
+    fn over(&mut self, name: &str, gives: &Type, ty: Type, depth: usize) -> Expr {
+        if name == "list.par_map" && self.random.one_in(4) {
+            // Enough work for several threads, and mostly one item in the middle that fails
+            let (bad, turns) = (int(self.random.below(90) as i64), bin(Mul, i(0), int(3)));
+            let work = each(Pat::Any, range(int(0), turns), vec![]);
+            let f = lambda(1, vec![], 1, block(vec![work, bin(Div, int(1), bin(Sub, i(0), bad))]));
+            return lib(name, vec![ints(int(0), int(70)), f], ty);
+        }
+        let quiet = self.quiet;
+        self.quiet |= name == "list.par_map";
+        let list = if self.random.one_in(3) { self.some_ints() } else { self.expr(&ints_(), depth) };
+        let named = (0..self.funcs.len()).find(|f| self.funcs[*f].types == [Int] && self.funcs[*f].result == *gives);
+        let out = match (self.random.below(4), named) {
+            (0, Some(f)) => {
+                let kind = Type::Fn(vec![Int], Box::new(gives.clone()));
+                lib(name, vec![list, e(ExprKind::FuncRef(f as u32), kind)], ty)
+            }
+            (1, _) => {
+                let f = self.lambda(vec![Int], gives, depth);
+                let kind = f.ty.clone();
+                let slot = self.new_var(Unit, false);
+                self.vars.pop();
+                block(vec![set(slot, f), lib(name, vec![list, v(slot, kind)], ty)])
+            }
+            _ => {
+                let f = self.lambda(vec![Int], gives, depth);
+                lib(name, vec![list, f], ty)
+            }
+        };
+        self.quiet = quiet;
+        out
+    }
+
+    /// Lists that are long enough to weigh something
+    fn some_ints(&mut self) -> Expr {
+        let n = [0, 3, 31, 32, 70][self.random.below(5)];
+        match self.random.below(4) {
+            0 => e(ExprKind::Const(Value::list((0..n).map(Value::Int).collect())), ints_()),
+            1 => list((0..n.max(1)).map(int).collect()),
+            _ => ints(int(0), int(n)),
+        }
+    }
+
+    fn some_text(&mut self) -> Expr {
+        let n = [1023, 1024, 2047, 3000][self.random.below(4)];
+        if self.random.one_in(2) {
+            text(&"x".repeat(n))
+        } else {
+            lib("str.repeat", vec![text("xy"), int(n as i64 / 2)], Str)
+        }
+    }
+
+    fn part(&mut self, ty: &Type, depth: usize) -> Expr {
+        let from = int(self.random.below(3) as i64);
+        let (whole, to) = if self.random.one_in(2) {
+            (self.expr(ty, depth), self.expr(&Int, depth))
+        } else if *ty == Str {
+            (self.some_text(), int([1000, 1026, 2100][self.random.below(3)]))
+        } else {
+            (self.some_ints(), int([30, 34, 66][self.random.below(3)]))
+        };
+        e(ExprKind::Slice(Box::new(whole), Box::new(range(from, to))), ty.clone())
     }
 
     fn lambda(&mut self, params: Vec<Type>, result: &Type, depth: usize) -> Expr {
@@ -611,10 +911,13 @@ impl Maker {
             0 => return iff(self.expr(&Bool, depth), self.block(ty, depth), self.block(ty, depth)),
             1 => return self.block(ty, depth),
             2 | 3 => {
-                let fit: Vec<usize> = (0..self.funcs.len()).filter(|i| self.funcs[*i].result == *ty).collect();
+                // Those with one parameter are quiet.
+                let good = |f: &Func| f.result == *ty && (f.types.len() == 1 || !self.quiet);
+                let fit: Vec<usize> = (0..self.funcs.len()).filter(|i| good(&self.funcs[*i])).collect();
                 if !fit.is_empty() {
                     let f = fit[self.random.below(fit.len())];
-                    return call(f as u32, vec![self.expr(&ints_(), depth), self.expr(&Int, depth)], ty.clone());
+                    let args = self.funcs[f].types.clone().iter().map(|t| self.expr(t, depth)).collect();
+                    return call(f as u32, args, ty.clone());
                 }
             }
             4 => {
@@ -639,11 +942,18 @@ impl Maker {
                 let made = set(good, self.literal(ty));
                 let seen = self.new_var(result_of(ty.clone()), false);
                 self.vars.truncate(known);
-                let shows = lib("print", vec![lib("result.is_ok", vec![v(seen, result_of(ty.clone()))], Bool)], Unit);
+                let good = lib("result.is_ok", vec![v(seen, result_of(ty.clone()))], Bool);
+                let shows = if self.quiet { check(good, None) } else { lib("print", vec![good], Unit) };
                 return block(vec![made, set(seen, value), shows, matching(int(1), arms)]);
             }
             6 => {
-                let f = self.lambda(vec![ty.clone(), Int], ty, depth);
+                let named = self.funcs.iter().position(|f| f.types == [ty.clone(), Int] && f.result == *ty);
+                let f = match named {
+                    Some(f) if !self.quiet && self.random.one_in(2) => {
+                        e(ExprKind::FuncRef(f as u32), Type::Fn(vec![ty.clone(), Int], Box::new(ty.clone())))
+                    }
+                    _ => self.lambda(vec![ty.clone(), Int], ty, depth),
+                };
                 return lib("list.fold", vec![self.expr(&ints_(), depth), self.expr(ty, depth), f], ty.clone());
             }
             7 => {
@@ -659,7 +969,7 @@ impl Maker {
             _ => {}
         }
         match ty {
-            Int => match self.random.below(9) {
+            Int => match self.random.below(11) {
                 0..=3 => {
                     let op = [Add, Add, Sub, Mul, Div, Rem][self.random.below(6)];
                     bin(op, self.expr(&Int, depth), self.expr(&Int, depth))
@@ -668,19 +978,29 @@ impl Maker {
                 5 => lib("list.len", vec![self.expr(&ints_(), depth)], Int),
                 6 => field(self.expr(&point(), depth), self.random.below(2) as u32, Int),
                 7 => neg(self.expr(&Int, depth)),
+                8 => self.over("list.count", &Bool, Int, depth),
+                9 => lib("str.len", vec![self.expr(&Str, depth)], Int),
                 _ => {
                     let leaves = !self.contract && matches!(self.result, Type::Option(_)) && self.random.one_in(2);
                     e(ExprKind::Propagate { value: Box::new(self.expr(&option_of(Int), depth)), leaves }, Int)
                 }
             },
-            Bool => match self.random.below(6) {
+            Bool => match self.random.below(9) {
                 0 => bin([And, Or][self.random.below(2)], self.expr(&Bool, depth), self.expr(&Bool, depth)),
                 1 => not(self.expr(&Bool, depth)),
                 2 => {
-                    let f = self.lambda(vec![Int], &Bool, depth);
-                    lib(["list.any", "list.all"][self.random.below(2)], vec![self.expr(&ints_(), depth), f], Bool)
+                    let name = ["list.any", "list.all"][self.random.below(2)];
+                    self.over(name, &Bool, Bool, depth)
                 }
-                3 => {
+                3 => lib("list.contains", vec![self.expr(&ints_(), depth), self.expr(&Int, depth)], Bool),
+                4 => {
+                    // Often two that are long and equal
+                    let long = if self.random.one_in(2) { self.some_text() } else { self.some_ints() };
+                    let other = if self.random.one_in(2) { long.clone() } else { self.expr(&long.ty.clone(), depth) };
+                    let sides = if self.random.one_in(2) { (long, other) } else { (other, long) };
+                    bin([Eq, Ne, Lt, Ge][self.random.below(4)], sides.0, sides.1)
+                }
+                5 => {
                     let ty = self.ty();
                     bin([Eq, Ne][self.random.below(2)], self.expr(&ty, depth), self.expr(&ty, depth))
                 }
@@ -689,7 +1009,7 @@ impl Maker {
                     bin([Lt, Le, Gt, Ge, Eq, Ne][self.random.below(6)], self.expr(&ty, depth), self.expr(&ty, depth))
                 }
             },
-            Str => match self.random.below(3) {
+            Str => match self.random.below(9) {
                 0 => {
                     let ty = self.ty();
                     interp(vec![
@@ -698,18 +1018,35 @@ impl Maker {
                         Part::Value(self.expr(&ty, depth), None),
                     ])
                 }
+                1 => self.some_text(),
+                2 => self.part(&Str, depth),
+                3 => lib("str.upper", vec![self.expr(&Str, depth)], Str),
+                4 => {
+                    let ty = [Str, ints_(), option_of(ints_()), point()][self.random.below(4)].clone();
+                    let data = e(ExprKind::ToJson(Box::new(self.expr(&ty, depth))), Json);
+                    lib("to_json", vec![data], Str)
+                }
                 _ => bin(Add, self.expr(&Str, depth), self.expr(&Str, depth)),
             },
-            Type::List(_) => match self.random.below(6) {
+            Type::List(_) => match self.random.below(16) {
                 0 | 1 => bin(Add, self.expr(&ints_(), depth), self.expr(&ints_(), depth)),
-                2 => {
-                    let f = self.lambda(vec![Int], &Int, depth);
-                    lib("list.map", vec![self.expr(&ints_(), depth), f], ints_())
+                2 => self.over("list.map", &Int, ints_(), depth),
+                3 => self.over("list.filter", &Bool, ints_(), depth),
+                5 => self.over("list.filter_map", &option_of(Int), ints_(), depth),
+                6 => self.over("list.flat_map", &ints_(), ints_(), depth),
+                7 => {
+                    let key = [Int, Bool, Str][self.random.below(3)].clone();
+                    self.over("list.sort_by", &key, ints_(), depth)
                 }
-                3 => {
-                    let f = self.lambda(vec![Int], &Bool, depth);
-                    lib("list.filter", vec![self.expr(&ints_(), depth), f], ints_())
+                8 => {
+                    let both = Type::Tuple(vec![ints_(), ints_()]);
+                    field(self.over("list.partition", &Bool, both, depth), self.random.below(2) as u32, ints_())
                 }
+                9 => self.over("list.par_map", &Int, ints_(), depth),
+                10 => self.some_ints(),
+                11 => self.part(&ints_(), depth),
+                12 => lib("list.sort", vec![self.expr(&ints_(), depth)], ints_()),
+                13 => lib("map.keys", vec![self.expr(&table(), depth)], ints_()),
                 4 => lib(
                     "option.or",
                     vec![
@@ -720,12 +1057,23 @@ impl Maker {
                 ),
                 _ => e(ExprKind::List((0..self.random.below(4)).map(|_| self.expr(&Int, depth)).collect()), ints_()),
             },
+            Type::Map(..) if self.random.one_in(4) => self.over("list.group_by", &Int, table(), depth),
             Type::Map(..) => {
                 let pairs = (0..self.random.below(3)).map(|_| (self.expr(&Int, depth), self.expr(&ints_(), depth))).collect();
                 map(Int, ints_(), pairs)
             }
-            Type::Option(inner) => match self.random.below(3) {
+            Type::Option(inner) if **inner == Int && self.random.one_in(4) => {
+                let (name, gives) = [("list.find", Bool), ("list.position", Bool), ("list.min_by", Int), ("list.max_by", Str)]
+                    [self.random.below(4)]
+                .clone();
+                self.over(name, &gives, ty.clone(), depth)
+            }
+            Type::Option(inner) => match self.random.below(4) {
                 0 => {
+                    let f = self.lambda(vec![Int], ty, depth);
+                    lib("option.and_then", vec![self.expr(&option_of(Int), depth), f], ty.clone())
+                }
+                1 => {
                     let f = self.lambda(vec![Int], inner, depth);
                     lib("option.map", vec![self.expr(&option_of(Int), depth), f], ty.clone())
                 }
@@ -754,19 +1102,20 @@ impl Maker {
         }
     }
 
-    fn func(&mut self) -> Func {
+    fn func(&mut self, types: Vec<Type>, ty: Type) -> Func {
         self.vars.clear();
         self.slots = 0;
-        let ty = self.ty();
         self.result = ty.clone();
-        self.new_var(ints_(), false);
-        self.new_var(Int, false);
+        for ty in &types {
+            self.new_var(ty.clone(), false);
+        }
         self.contract = true;
         let requires = if self.random.one_in(4) { vec![self.expr(&Bool, 1)] } else { vec![] };
         self.contract = false;
-        let body = self.block(&ty, 3);
+        let body = self.block(&ty, if types.len() == 1 { 2 } else { 3 });
         self.contract = true;
-        let mut f = func("f", 2, 0, body);
+        let mut f = func("f", types.len() as u32, 0, body);
+        f.types = types;
         f.requires = requires;
         if self.random.one_in(3) {
             f.result_slot = self.new_var(ty, false);
@@ -779,13 +1128,20 @@ impl Maker {
 
 fn make(seed: u64) -> Program {
     let random = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
-    let mut maker = Maker { random, funcs: vec![], vars: vec![], slots: 0, looping: false, contract: false, result: Int };
-    for _ in 0..3 {
-        let f = maker.func();
+    let mut maker = Maker { random, funcs: vec![], vars: vec![], slots: 0, looping: false, contract: false, quiet: true, result: Int };
+    for ty in [Int, Bool, ints_()] {
+        let f = maker.func(vec![Int], ty);
         maker.funcs.push(f);
     }
-    let main = maker.func();
-    let mut main = Func { params: 0, requires: vec![], ensures: vec![], ..main };
+    maker.quiet = false;
+    for _ in 0..3 {
+        let ty = maker.ty();
+        let f = maker.func(vec![ints_(), Int], ty);
+        maker.funcs.push(f);
+    }
+    let ty = maker.ty();
+    let main = maker.func(vec![ints_(), Int], ty);
+    let mut main = Func { params: 0, types: vec![], requires: vec![], ensures: vec![], ..main };
     // The arguments of the others are variables here.
     let start = vec![set(0, e(ExprKind::List(vec![int(1), int(2), int(3)]), ints_())), set(1, int(2)), main.body];
     main.body = block(start);
@@ -811,7 +1167,7 @@ fn src(e: &Expr) -> String {
         format!("v{}{}", p.slot, steps.collect::<String>())
     };
     match &e.kind {
-        ExprKind::Const(v) => format!("{v:?}"),
+        ExprKind::Const(v) => format!("{v:?}").chars().take(60).collect(),
         ExprKind::Local(s) => format!("v{s}"),
         ExprKind::Block { items, value } => {
             format!("{{ {}{} }}", items.iter().map(src).collect::<Vec<_>>().join("; "), if *value { "" } else { ";" })
@@ -838,6 +1194,12 @@ fn src(e: &Expr) -> String {
             format!("match {} {{ {} }}", src(value), arms.collect::<Vec<_>>().join(", "))
         }
         ExprKind::For { pat, iter, body } => format!("for {pat:?} in {} {}", src(iter), src(body)),
+        ExprKind::While(cond, body) => format!("while {} {}", src(cond), src(body)),
+        ExprKind::Slice(a, range) => format!("{}[{}]", src(a), src(range)),
+        ExprKind::Range { from, to, .. } => format!("{}..{}", src(from), src(to)),
+        ExprKind::RangeToList(a) => format!("list({})", src(a)),
+        ExprKind::ToJson(a) => format!("json({})", src(a)),
+        ExprKind::FuncRef(f) => format!("f{f}"),
         ExprKind::Return(Some(v)) => format!("return {}", src(v)),
         ExprKind::Try(body) => format!("try {}", src(body)),
         ExprKind::Variant(_, args) => format!("Option({})", all(args)),
@@ -851,23 +1213,62 @@ fn src(e: &Expr) -> String {
     }
 }
 
-/// The value or the error of both, and what they did.
-fn same(seed: u64) -> Option<bool> {
-    let program = make(seed);
-    let hosts = [Memory::default(), Memory::default()];
-    let mut simple = Simple { program: &program, host: &hosts[0], work: 100_000 };
-    let want = match simple.call(&program.main, vec![]) {
+type End = Result<Value, (&'static str, Option<Span>)>;
+type Did = (Vec<String>, Vec<String>);
+
+fn simple(program: &Program, limits: &Limits) -> Option<(End, u64, Did)> {
+    let host = Memory::default();
+    let mut simple = Simple { program, host: &host, work: 100_000, steps: 0, calls: 0, limits: (limits.steps, limits.depth) };
+    let end = match simple.call(&program.main, vec![]) {
         Ok(value) => Ok(value),
         Err(Stop::Error(error)) => Err((error.code, error.span)),
+        Err(Stop::Limit(span)) => Err(("R009", Some(span))),
         Err(Stop::Enough) => return None,
-        Err(_) => panic!("seed {seed}: left the program"),
+        Err(_) => panic!("left the program\n{}", text_of(program)),
     };
-    let result = run(&program, &hosts[1], &Limits::default());
-    let got = result.clone().map_err(|error| (error.code, error.span));
-    assert_eq!(format!("{got:?}"), format!("{want:?}"), "seed {seed} {result:?}\n{}", text_of(&program));
-    let [a, b] = hosts.map(|h| (h.printed.into_inner().unwrap(), h.writes.into_inner().unwrap()));
-    assert_eq!(a, b, "seed {seed}\n{}", text_of(&program));
-    Some(want.is_ok())
+    let steps = simple.steps;
+    Some((end, steps, did(host)))
+}
+
+fn did(host: Memory) -> Did {
+    (host.printed.into_inner().unwrap(), host.writes.into_inner().unwrap())
+}
+
+fn short(text: &str) -> String {
+    text.chars().take(1000).collect()
+}
+
+/// The value or the error of both, what they did, and their steps. True when it has a value.
+fn same(seed: u64) -> Option<bool> {
+    let program = make(seed);
+    let depth = match seed % 4 {
+        0 => 1 + seed as usize / 4 % 5,
+        _ => 1000,
+    };
+    let free = Limits { depth, ..Limits::default() };
+    let both = |limits: &Limits| {
+        let (want, steps, wrote) = simple(&program, limits)?;
+        let host = Memory::default();
+        let (result, counted) = run_counted(&program, &host, limits);
+        let got = result.clone().map_err(|error| (error.code, error.span));
+        let told = || format!("seed {seed} {limits:?} {}\n{}", short(&format!("{result:?}")), text_of(&program));
+        let (got, want) = (format!("{got:?}"), format!("{want:?}"));
+        assert!(got == want, "{}\n{}\ninstead of\n{}", told(), short(&got), short(&want));
+        assert_eq!(did(host), wrote, "{}", told());
+        assert_eq!(counted, steps.min(limits.steps), "steps, {}", told());
+        Some((result, steps))
+    };
+    let (result, steps) = both(&free)?;
+    // The same with just enough steps, and with fewer it ends at the same place.
+    let (again, _) = both(&Limits { steps, ..free })?;
+    assert_eq!(format!("{again:?}"), format!("{result:?}"), "seed {seed}");
+    for fewer in [1, 1 + seed % steps.max(1)] {
+        if let Some(most) = steps.checked_sub(fewer) {
+            let (stopped, _) = both(&Limits { steps: most, ..free })?;
+            assert_eq!(stopped.unwrap_err().msg, format!("more than {most} steps"), "seed {seed}\n{}", text_of(&program));
+        }
+    }
+    Some(result.is_ok())
 }
 
 #[test]
@@ -883,5 +1284,5 @@ fn random_programs_do_the_same() {
     };
     let [failed, good, long] = std::thread::Builder::new().stack_size(256 << 20).spawn(work).unwrap().join().unwrap();
     println!("{good} with a value, {failed} with an error, {long} too long");
-    assert!(good > count / 4 && failed > count / 50, "the programs are not varied enough");
+    assert!(good > count / 4 && failed > count / 50 && long < count / 4, "the programs are not varied enough");
 }

@@ -40,7 +40,7 @@ pub fn owns(value: &Value) -> bool {
     !matches!(value, Unit | Bool(_) | Int(_) | Float(_) | Range(..) | None | Null)
 }
 
-/// A measure of the work that something with all of this value takes, in steps of the machine.
+/// The weight of a value, as in SPEC.md, section 7: what it costs in steps to do something with all of it.
 pub fn weight(value: &Value) -> usize {
     match value {
         Value::Str(s) => s.len() / 1024,
@@ -229,10 +229,12 @@ pub fn set(root: &mut Value, path: &[StepCode], op: Option<BinOp>, value: Value,
     match (op, &mut *place, value) {
         (None, place, value) => *place = value,
         (Some(BinOp::Add), Value::List(list), Value::List(more)) => {
-            *cost += more.len() / 32;
             items(list, more.len(), cost).extend(more.iter().cloned());
         }
-        (Some(BinOp::Add), Value::Str(a), Value::Str(b)) => *a = joined(a, &b),
+        (Some(BinOp::Add), Value::Str(a), Value::Str(b)) => {
+            *cost += a.len() / 1024;
+            *a = joined(a, &b);
+        }
         (Some(op), Value::Int(a), Value::Int(b)) => *a = whole(op, *a, b)?,
         (Some(op), Value::Float(a), Value::Float(b)) => *a = float(op, *a, b),
         _ => return Err(fault("two values that can be added")),

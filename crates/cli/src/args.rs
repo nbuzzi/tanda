@@ -39,6 +39,8 @@ pub struct Settings {
     pub all: bool,
     pub fix: bool,
     pub seconds: u64,
+    /// None is no limit.
+    pub steps: Option<u64>,
 }
 
 impl Default for Settings {
@@ -56,6 +58,7 @@ impl Default for Settings {
             all: false,
             fix: false,
             seconds: 60,
+            steps: None,
         }
     }
 }
@@ -74,6 +77,7 @@ const OPTIONS: &[&str] = &[
     "--all",
     "--fix",
     "--seconds",
+    "--steps",
     "--help",
     "--version",
 ];
@@ -99,6 +103,7 @@ Other options:
   --json               the result as one JSON object
   --all                do not cut long results
   --seconds N          time limit (default 60)
+  --steps N            limit on calls, turns of loops and work on big data, the same on every computer
 ";
 
 /// `Err` is one line for the user.
@@ -138,6 +143,11 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
             "--seconds" => {
                 let text = needs("a number")?;
                 set.seconds = text.parse().ok().filter(|n| *n > 0).ok_or(format!("--seconds needs a whole number from 1, not {text}"))?;
+            }
+            "--steps" => {
+                let text = needs("a number")?;
+                let steps = text.parse().ok().filter(|n| *n > 0).ok_or(format!("--steps needs a whole number from 1, not {text}"))?;
+                set.steps = Some(steps);
             }
             "--allow-exec" | "--allow-net" | "--allow-env" => {
                 let grant = match name.as_str() {
@@ -274,6 +284,7 @@ mod tests {
         assert_eq!(set(&["--allow-net=x.org", "--allow-net", "a"]).net, Some(vec![]));
         assert_eq!(set(&["--allow-read", "x", "--allow-read=y", "a"]).read, [PathBuf::from("x"), "y".into()]);
         assert_eq!(set(&["--allow-env=HOME", "--seconds", "5", "a"]).seconds, 5);
+        assert_eq!((set(&["--steps", "5000", "a"]).steps, set(&["a"]).steps), (Some(5000), None));
     }
 
     #[test]
@@ -288,6 +299,8 @@ mod tests {
             (&["--json=1", "a"], "takes no value"),
             (&["--seconds", "0", "a"], "from 1"),
             (&["--seconds"], "needs a number"),
+            (&["--steps", "0", "a"], "from 1"),
+            (&["--steps=many", "a"], "not many"),
             (&["--root"], "needs a folder"),
             (&["-e"], "needs the text"),
             (&["-e", "1", "-e", "2"], "once"),

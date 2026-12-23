@@ -186,6 +186,26 @@ loop { n = (n + 1) % 7; }
 R009 2:1 it took more than 1 s
 loop { n = (n + 1) % 7; }
 
+=== R009 too many steps | --steps 1000
+let mut n = 0;
+let r = try { while true { n += 1; } };
+--- 1
+R009 2:15 more than 1000 steps
+let r = try { while true { n += 1; } };
+
+=== R009 too many steps in a call | --steps 2
+fn half(n: Int) -> Int { n / 2 }
+half(half(half(8)))
+--- 1
+R009 2:1 more than 2 steps
+half(half(half(8)))
+
+=== just enough steps | --steps 3
+fn half(n: Int) -> Int { n / 2 }
+half(half(half(8)))
+--- 0
+1
+
 === R009 is not caught
 let r = try { "abc".repeat(1000000000) };
 "after"

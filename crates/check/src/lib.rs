@@ -389,6 +389,7 @@ impl<'a> Cx<'a> {
         let mut func = hir::Func {
             name: f.name.text.clone(),
             params: params.len() as u32,
+            types: params.into_iter().map(|(_, ty)| ty).collect(),
             slots: 0,
             result,
             requires,
@@ -456,6 +457,7 @@ impl<'a> Cx<'a> {
         hir::Func {
             name: name.to_string(),
             params: 0,
+            types: vec![],
             slots: self.f.slots[0],
             result: self.closed(&ret),
             requires: vec![],

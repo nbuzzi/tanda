@@ -123,7 +123,7 @@ care, and measure with `bench/agents`.
 ## What holds it back
 
 - One value has a limit, and all memory together has none.
-- The limit of work is in seconds, so the same program can end on one computer and not on another.
+- The limit of work is in seconds unless `--steps` is given, so the same program can end on one computer and not on another.
 - A file is read whole. A file larger than 100 MB is refused, and no option changes that.
 - The machine is an interpreter.
 - No crate is published for others to use, and their functions change without notice.
