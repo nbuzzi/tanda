@@ -1,0 +1,478 @@
+//! Changes to files: all of them or none, exactly as asked, and back again.
+use super::*;
+
+#[test]
+fn nothing_is_written_before_the_commit() {
+    let p = Project::new(&[("a.txt", "1\n2\n"), ("gone.txt", "x\ny\n"), ("from.txt", "same\n")]);
+    p.ok("write", &["new/deep/b.txt", "b\n"]);
+    p.ok("append", &["a.txt", "3\n"]);
+    p.ok("remove", &["gone.txt"]);
+    p.ok("rename", &["from.txt", "to.txt"]);
+    p.ok("write", &["back.txt", "x"]);
+    p.ok("remove", &["back.txt"]);
+    assert_eq!(p.text("a.txt"), "1\n2\n3\n");
+    assert_eq!(p.tree().len(), 3);
+    let changes = p.commit();
+    assert_eq!(changes, ["edit a.txt +1 -0", "delete gone.txt +0 -2", "create new/deep/b.txt +1 -0", "move from.txt -> to.txt +0 -0"]);
+    assert_eq!(p.disk("a.txt"), "1\n2\n3\n");
+    assert_eq!(p.disk("new/deep/b.txt"), "b\n");
+    assert!(p.there("to.txt") && !p.there("from.txt") && !p.there("gone.txt") && !p.there("back.txt"));
+    assert_eq!(p.commit(), [""; 0]);
+}
+
+#[test]
+fn what_stays_the_same_is_not_a_change() {
+    let p = Project::new(&[("a.txt", "a"), ("d/b.txt", "b")]);
+    p.ok("write", &["a.txt", "x"]);
+    p.ok("write", &["a.txt", "a"]);
+    p.ok("rename", &["d", "e"]);
+    p.ok("rename", &["e", "d"]);
+    assert_eq!(p.commit(), [""; 0]);
+    assert!(!p.there(".ail"), "a run that writes nothing leaves nothing");
+    assert_eq!(p.disk("d/b.txt"), "b");
+}
+
+#[test]
+fn text_keeps_its_coding_and_line_ends() {
+    let p = Project::new(&[("crlf.txt", "a\r\nb\r\n"), ("mixed.txt", "a\r\nb\nc\r\n"), ("lf.txt", "a\n")]);
+    put(&p.root.join("bom.txt"), b"\xef\xbb\xbfa\r\n");
+    put(&p.root.join("wide.txt"), &text::encode("a\r\n", text::Coding::Utf16Le));
+    put(&p.root.join("latin.txt"), b"caf\xe9\n");
+    p.ok("write", &["crlf.txt", "x\ny\r\nz"]);
+    p.ok("append", &["mixed.txt", "d\n"]);
+    p.ok("edit", &["mixed.txt", "a\nb", "a\nB"]);
+    p.ok("write", &["lf.txt", "x\r\ny\n"]);
+    p.ok("append", &["bom.txt", "b\n"]);
+    p.ok("edit", &["wide.txt", "a\n", "ñ\n"]);
+    for (name, more) in [("write", &["x"][..]), ("append", &["x"]), ("edit", &["caf", "x"]), ("edit_all", &["caf", "x"])] {
+        p.fails("R004", "write_bytes", name, &[&["latin.txt"], more].concat());
+    }
+    p.ok("patch", &["--- a/crlf.txt\n+++ b/crlf.txt\n@@ -1,2 +1,2 @@\n x\n-y\n+Y\n"]);
+    p.commit();
+    assert_eq!(p.disk("crlf.txt"), "x\r\nY\r\nz");
+    assert_eq!(p.disk("mixed.txt"), "a\r\nB\nc\r\nd\n");
+    assert_eq!(p.disk("lf.txt"), "x\r\ny\n");
+    assert_eq!(fs::read(p.root.join("bom.txt")).unwrap(), b"\xef\xbb\xbfa\r\nb\r\n");
+    assert_eq!(fs::read(p.root.join("wide.txt")).unwrap(), text::encode("ñ\r\n", text::Coding::Utf16Le));
+    assert_eq!(fs::read(p.root.join("latin.txt")).unwrap(), b"caf\xe9\n");
+}
+
+#[test]
+fn edits() {
+    let p = Project::new(&[("a.rs", "let a = 1;\nlet b = 1;\n")]);
+    p.fails("R014", "2 times in a.rs, at lines 1, 2", "edit", &["a.rs", "= 1", "= 2"]);
+    p.fails("R014", "\n1: let a = 1;", "edit", &["a.rs", "let a = 3;", ""]);
+    p.fails("R010", "there is no", "edit", &["b.rs", "x", "y"]);
+    p.ok("edit", &["a.rs", "a = 1", "a = 2"]);
+    assert_eq!(p.ok("edit_all", &["a.rs", "let ", "const "]), Value::Int(2));
+    p.fails("R014", "is not in", "edit_all", &["a.rs", "let ", ""]);
+    assert_eq!(p.commit(), ["edit a.rs +2 -2"]);
+    assert_eq!(p.disk("a.rs"), "const a = 2;\nconst b = 1;\n");
+}
+
+#[test]
+fn patches_are_all_or_nothing() {
+    let files = [("a.txt", "1\n2\n3\n"), ("b.txt", "b\n"), ("old name.txt", "o\n"), ("d.txt", "d\n")];
+    let p = Project::new(&files);
+    let good = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,3 +1,3 @@\n 1\n-2\n+two\n 3\n\
+        diff --git a/n/new.txt b/n/new.txt\nnew file mode 100644\n--- /dev/null\n+++ b/n/new.txt\n@@ -0,0 +1 @@\n+n\n\
+        diff --git a/old name.txt b/x.txt\nrename from old name.txt\nrename to x.txt\n--- a/old name.txt\n+++ b/x.txt\n@@ -1 +1 @@\n-o\n+O\n\
+        diff --git a/d.txt b/d.txt\ndeleted file mode 100644\n--- a/d.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-d\n";
+    p.fails("R014", "b.txt: the hunk of line", "patch", &[&format!("{good}--- a/b.txt\n+++ b/b.txt\n@@ -1 +1 @@\n-c\n+d\n")]);
+    assert_eq!(p.commit(), [""; 0]);
+    assert_eq!(p.ok("patch", &[good]), Value::Int(4));
+    assert_eq!(p.commit(), ["edit a.txt +1 -1", "delete d.txt +0 -1", "create n/new.txt +1 -0", "move old name.txt -> x.txt +1 -1"]);
+    p.fails("R014", "exists already", "patch", &["--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+n\n"]);
+    p.fails("R014", "there is no", "patch", &["--- a/zz\n+++ b/zz\n@@ -1 +1 @@\n-n\n+m\n"]);
+    p.fails("R014", "more than what the patch deletes", "patch", &["--- a/a.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-1\n"]);
+    p.fails("R014", "rename from", "patch", &["--- a/a.txt\n+++ b/q.txt\n@@ -1 +1 @@\n-1\n+2\n"]);
+}
+
+#[test]
+fn our_diffs_can_be_applied() {
+    let old = [("a.txt", "1\n2\n3\n4\n5\n6\n7\n8\n9\n"), ("gone.txt", "x"), ("m.txt", "m\nm\n")];
+    let p = Project::with(&old, |o| o.plan = true);
+    p.ok("edit", &["a.txt", "2\n", "two\n"]);
+    p.ok("edit", &["a.txt", "8\n", ""]);
+    p.ok("remove", &["gone.txt"]);
+    p.ok("write", &["new.txt", "n\nn"]);
+    let changes = p.host.commit().unwrap();
+    let diff: String = changes.iter().map(|c| c.diff.as_str()).collect();
+    assert_eq!(p.tree().len(), 3, "a plan writes nothing");
+    assert!(!p.there(".ail"));
+    let q = Project::new(&old);
+    q.ok("patch", &[&diff]);
+    for c in &changes {
+        assert_eq!(q.call("read", &[&c.path]).ok(), p.call("read", &[&c.path]).ok(), "{diff}");
+    }
+}
+
+#[test]
+fn removing_moving_and_copying() {
+    let p = Project::new(&[("d/a", "a"), ("d/e/b", "b"), ("f", "f"), ("g", "g")]);
+    fs::create_dir(p.root.join("empty")).unwrap();
+    p.fails("R010", "not empty", "remove", &["d"]);
+    p.fails("R010", "there is no", "remove", &["nope"]);
+    p.fails("R010", "there is no", "remove_all", &["nope"]);
+    p.fails("R010", "exists already", "rename", &["f", "g"]);
+    p.fails("R010", "into itself", "rename", &["d", "d/x/y"]);
+    p.fails("R010", "same file", "rename", &["f", "./f"]);
+    p.fails("R010", "a file and not a folder", "rename", &["f", "g/f"]);
+    p.fails("R010", "a file and not a folder", "write", &["g/f", ""]);
+    p.fails("R010", "is a folder", "write", &["d", ""]);
+    p.fails("R010", "only files", "copy", &["d", "h"]);
+    p.fails("R010", "onto itself", "copy", &["f", "f"]);
+    p.ok("remove", &["empty"]);
+    p.ok("copy", &["f", "copies/f"]);
+    p.ok("copy", &["f", "g"]);
+    p.ok("write", &["f", "changed"]);
+    p.ok("rename", &["d", "x/y"]);
+    p.ok("copy", &["x/y/a", "a2"]);
+    p.ok("write", &["d", "now a file"]);
+    assert_eq!(p.ok("remove_all", &["x/y/e"]), Value::Int(1));
+    assert_eq!(p.text("x/y/a"), "a");
+    let changes = p.commit();
+    assert_eq!(
+        changes,
+        ["create a2 +1 -0", "create copies/f +1 -0", "create d +1 -0", "delete d/e/b +0 -1", "delete empty +0 -0", "edit f +1 -1", "edit g +1 -1", "move d/a -> x/y/a +0 -0"]
+    );
+    let text: Vec<String> = p.tree().into_iter().map(|(k, v)| format!("{k}={}", v.split_once(' ').map_or("", |v| v.1))).collect();
+    assert_eq!(text, ["a2=\"a\"", "copies=", "copies/f=\"f\"", "d=\"now a file\"", "f=\"changed\"", "g=\"f\"", "x=", "x/y=", "x/y/a=\"a\""]);
+}
+
+#[cfg(unix)]
+#[test]
+fn rights_are_kept() {
+    use std::os::unix::fs::PermissionsExt;
+    let p = Project::new(&[("run.sh", "a"), ("moved.sh", "m"), ("copied.sh", "c"), ("locked", "l")]);
+    let mode = |path: &str| fs::metadata(p.root.join(path)).unwrap().permissions().mode() & 0o777;
+    let set = |path: &str, mode| fs::set_permissions(p.root.join(path), fs::Permissions::from_mode(mode)).unwrap();
+    set("run.sh", 0o750);
+    set("moved.sh", 0o711);
+    set("copied.sh", 0o705);
+    set("locked", 0o444);
+    p.fails("R010", "permission denied", "write", &["locked", "x"]);
+    p.ok("write", &["run.sh", "b"]);
+    p.ok("write", &["new", "b"]);
+    p.ok("rename", &["moved.sh", "x/m.sh"]);
+    p.ok("append", &["x/m.sh", "more"]);
+    p.ok("copy", &["copied.sh", "c2.sh"]);
+    p.commit();
+    assert_eq!([mode("run.sh"), mode("x/m.sh"), mode("c2.sh"), mode("copied.sh")], [0o750, 0o711, 0o705, 0o705]);
+    assert_eq!(mode("new") & 0o111, 0);
+    p.undo();
+    assert_eq!([mode("run.sh"), mode("moved.sh"), mode("copied.sh"), mode("locked")], [0o750, 0o711, 0o705, 0o444]);
+}
+
+#[test]
+fn what_someone_else_changed_is_not_overwritten() {
+    type Do = (&'static str, &'static [&'static str]);
+    type Files = &'static [(&'static str, &'static str)];
+    let cases: [(&[Do], Files); 7] = [
+        (&[("read", &["a"]), ("write", &["a", "mine"])], &[("a", "theirs")]),
+        (&[("edit", &["a", "a", "b"])], &[("a", "x")]),
+        (&[("write", &["new", "mine"])], &[("new", "theirs")]),
+        (&[("remove", &["a"])], &[("a", "longer")]),
+        (&[("rename", &["a", "c"])], &[("a", "longer")]),
+        (&[("copy", &["a", "c"])], &[("a", "longer")]),
+        (&[("remove_all", &["d"])], &[("d/new", "theirs")]),
+    ];
+    for (calls, theirs) in cases {
+        let p = Project::new(&[("a", "a"), ("b", "b"), ("d/x", "x")]);
+        p.ok("write", &["b", "mine"]);
+        for (name, args) in calls {
+            p.ok(name, args);
+        }
+        for (path, text) in theirs {
+            put(&p.root.join(path), text.as_bytes());
+        }
+        let before = p.tree();
+        let e = p.host.commit().unwrap_err();
+        assert_eq!(e.code, "R010", "{calls:?}: {e}");
+        assert_eq!(p.tree(), before, "{calls:?}");
+    }
+    // Between reading and writing it is noticed at once, and a file that was only read may change.
+    let p = Project::new(&[("a", "a"), ("b", "b")]);
+    p.ok("read", &["a"]);
+    p.ok("read", &["b"]);
+    put(&p.root.join("a"), b"theirs");
+    p.fails("R010", "changed by someone else", "write", &["a", "mine"]);
+    put(&p.root.join("b"), b"theirs");
+    p.ok("write", &["c", "mine"]);
+    assert_eq!(p.commit(), ["create c +1 -0"]);
+}
+
+/// Every place where the disk can fail, one after the other: the files are as before, and a second try works.
+#[test]
+fn a_commit_that_fails_in_the_middle_changes_nothing() {
+    let work = |p: &Project| {
+        p.ok("write", &["a.txt", "new"]);
+        p.ok("write", &["n/e/w.txt", "new"]);
+        p.ok("remove_all", &["gone"]);
+        p.ok("rename", &["dir", "moved"]);
+        p.ok("write", &["dir", "file now"]);
+        p.ok("remove", &["file"]);
+        p.ok("write", &["file/x.txt", "folder now"]);
+        p.ok("copy", &["big.txt", "big2.txt"]);
+    };
+    let files = [("a.txt", "a"), ("gone/x", "x"), ("gone/y/z", "z"), ("dir/1", "1"), ("dir/s/2", "2"), ("file", "f"), ("big.txt", "b")];
+    let mut failed = 0;
+    loop {
+        let p = Project::new(&files);
+        let before = p.tree();
+        work(&p);
+        disk::trouble::LEFT.set(Some(failed));
+        let done = p.host.commit();
+        if disk::trouble::LEFT.take().is_some() {
+            done.unwrap();
+            let after = p.tree();
+            assert!(after["file/x.txt"].contains("folder now"));
+            p.undo();
+            assert_eq!(p.tree(), before);
+            break;
+        }
+        let e = done.unwrap_err();
+        assert!(e.msg.contains("made to fail") && !e.msg.contains("not possible"), "{failed}: {e}");
+        assert_eq!(p.tree(), before, "after {failed} steps");
+        assert_eq!(undo(&p.root).unwrap_err().msg, "there is no run to take back");
+        failed += 1;
+    }
+    assert!(failed > 20, "{failed}");
+}
+
+#[test]
+fn savepoints_go_back_exactly() {
+    let p = Project::new(&[("a", "a"), ("d/x", "x"), ("d/y", "y")]);
+    p.ok("write", &["a", "1"]);
+    p.ok("rename", &["d", "e"]);
+    let here = p.host.savepoint();
+    let see = |p: &Project| p.paths(".").iter().map(|f| format!("{f}={}", p.text(f))).collect::<Vec<_>>();
+    let before = see(&p);
+    p.ok("write", &["a", "2"]);
+    let inner = p.host.savepoint();
+    p.ok("remove_all", &["e"]);
+    p.ok("write", &["e", "file"]);
+    p.ok("write", &["n/m", "new"]);
+    p.host.rollback(inner).unwrap();
+    assert_eq!(p.text("a"), "2");
+    assert_eq!(p.text("e/x"), "x");
+    p.host.rollback(here).unwrap();
+    assert_eq!(see(&p), before);
+    assert_eq!(p.commit(), ["edit a +1 -1", "move d/x -> e/x +0 -0", "move d/y -> e/y +0 -0"]);
+}
+
+#[test]
+fn undo_goes_back_run_by_run() {
+    let mut p = Project::new(&[("a", "0\n"), ("d/x", "x\n")]);
+    let first = p.tree();
+    p.ok("write", &["a", "1\n"]);
+    p.ok("rename", &["d", "e"]);
+    p.commit();
+    let second = p.tree();
+    assert_eq!(fs::read_to_string(p.root.join(".ail/undo/.gitignore")).unwrap(), "*\n");
+    p.again(|_| {});
+    p.ok("write", &["a", "2\n"]);
+    p.ok("write", &["b", "b\n"]);
+    p.commit();
+    p.again(|_| {});
+    p.ok("read", &["a"]);
+    p.commit();
+    assert_eq!(p.undo(), ["edit a +1 -1", "delete b +0 -1"]);
+    assert_eq!(p.tree(), second);
+    assert_eq!(p.undo(), ["edit a +1 -1", "create d/x +1 -0", "delete e/x +0 -1"]);
+    assert_eq!(p.tree(), first);
+    assert_eq!(undo(&p.root).unwrap_err().msg, "there is no run to take back");
+}
+
+#[test]
+fn undo_refuses_what_changed_since() {
+    let p = Project::new(&[("a", "a"), ("b", "b"), ("c", "c")]);
+    p.ok("write", &["a", "1"]);
+    p.ok("write", &["b", "1"]);
+    p.ok("remove", &["c"]);
+    p.ok("write", &["n", "n"]);
+    p.commit();
+    let done = p.tree();
+    for (path, text) in [("a", "edited"), ("n", "x"), ("c", "again")] {
+        let old = fs::read(p.root.join(path)).ok();
+        put(&p.root.join(path), text.as_bytes());
+        let e = undo(&p.root).unwrap_err();
+        assert!(e.code == "R010" && e.msg.contains("changed after the run") && e.msg.ends_with(path), "{e}");
+        assert_eq!(p.disk("b"), "1");
+        match old {
+            Some(old) => put(&p.root.join(path), &old),
+            None => fs::remove_file(p.root.join(path)).unwrap(),
+        }
+    }
+    assert_eq!(p.tree(), done);
+    put(&p.root.join("a"), b"a"); // somebody put this one back already
+    p.undo();
+    assert_eq!((p.disk("a"), p.disk("b"), p.disk("c"), p.there("n")), ("a".into(), "b".into(), "c".into(), false));
+}
+
+#[test]
+fn undo_after_a_crash() {
+    let p = Project::new(&[("a", "a"), ("b", "b")]);
+    let before = p.tree();
+    p.ok("write", &["a", "1"]);
+    p.ok("write", &["b", "1"]);
+    p.commit();
+    // As if the run was cut before it wrote b and before it ended.
+    put(&p.root.join("b"), b"b");
+    let run = fs::read_dir(p.root.join(".ail/undo")).unwrap().map(|f| f.unwrap().path()).find(|f| f.is_dir()).unwrap();
+    let journal = fs::read_to_string(run.join("journal.json")).unwrap();
+    let cut = journal.replace("\"bytes\":2", "\"bytes\":null");
+    assert_ne!(cut, journal);
+    fs::write(run.join("journal.json"), cut).unwrap();
+    assert_eq!(p.undo(), ["edit a +1 -1"]);
+    assert_eq!(p.tree(), before);
+}
+
+#[test]
+fn a_journal_from_somewhere_else_cannot_lead_out() {
+    let p = Project::new(&[]);
+    let run = p.root.join(".ail/undo/00000000000000000001-1");
+    put(&run.join("1"), b"evil");
+    let entry = |path: &str| {
+        let seal = serde_json::to_string(&disk::Seal::text(b"evil", 0)).unwrap();
+        format!(r#"{{"entries":[{{"path":{path:?},"before":{{"Kept":{{"number":1,"seal":{seal}}}}},"after":"Missing"}}],"later":[],"bytes":4,"dropped":false}}"#)
+    };
+    let outside = p.root.parent().unwrap().join("evil");
+    for path in ["../evil", "x/../../evil", outside.to_str().unwrap(), ".ail/undo/x"] {
+        put(&run.join("journal.json"), entry(path).as_bytes());
+        assert!(undo(&p.root).unwrap_err().msg.contains("outside of the project"), "{path}");
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(p.dir.path(), p.root.join("way")).unwrap();
+        put(&run.join("journal.json"), entry("way/evil").as_bytes());
+        assert!(undo(&p.root).is_err());
+    }
+    assert!(!outside.exists());
+    put(&run.join("journal.json"), entry("fine").as_bytes());
+    undo(&p.root).unwrap();
+    assert_eq!(p.disk("fine"), "evil");
+}
+
+#[test]
+fn only_the_last_runs_are_kept() {
+    let mut p = Project::new(&[]);
+    let runs = |p: &Project| fs::read_dir(p.root.join(".ail/undo")).unwrap().filter(|f| f.as_ref().unwrap().path().is_dir()).count();
+    for i in 0..23 {
+        p.ok("write", &["a", &i.to_string()]);
+        p.commit();
+        p.again(|_| {});
+    }
+    assert_eq!(runs(&p), 20);
+    for i in (2..22).rev() {
+        p.undo();
+        assert_eq!(p.disk("a"), i.to_string());
+    }
+    assert!(undo(&p.root).is_err());
+}
+
+#[test]
+fn a_run_that_is_too_large_says_so() {
+    let mut p = Project::new(&[("small", "s")]);
+    p.ok("write", &["small", "t"]);
+    p.commit();
+    // Sparse where the disk can do that.
+    fs::File::create(p.root.join("large")).unwrap().set_len(201 << 20).unwrap();
+    p.again(|_| {});
+    p.ok("remove", &["large"]);
+    assert_eq!(p.commit(), ["delete large +0 -0"]);
+    assert!(p.host.printed()[0].contains("undo cannot"));
+    assert!(undo(&p.root).unwrap_err().msg.contains("200 MB"));
+    assert_eq!(p.disk("small"), "t");
+}
+
+/// Random calls against a plain model of files: what the program sees, savepoints, the disk after the commit, and undo.
+#[test]
+fn random_changes_agree_with_a_model() {
+    type Model = BTreeMap<String, String>;
+    let mut seed = 7u64;
+    let mut pick = move |n: usize| {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (seed >> 33) as usize % n
+    };
+    let names = ["a", "b", "d", "d/a", "d/b", "d/e", "d/e/a", "f", "f/a", "f/g/h"];
+    let files = |tree: &BTreeMap<String, String>| -> Model { tree.iter().filter(|(_, v)| *v != "folder").map(|(k, v)| (k.clone(), v.split_once(' ').unwrap().1.trim_matches('"').into())).collect() };
+    let mut writes = 0;
+    let rounds = std::env::var("AIL_TEST_ROUNDS").ok().and_then(|n| n.parse().ok()).unwrap_or(300);
+    for round in 0..rounds {
+        let mut p = Project::new(&[("a", "0"), ("d/a", "1"), ("d/e/a", "2"), ("f/g/h", "3")]);
+        let first = p.tree();
+        let mut model = files(&first);
+        let mut saved: Vec<(usize, Model)> = vec![];
+        for step in 0..25 {
+            let (x, y) = (names[pick(names.len())], names[pick(names.len())]);
+            let under = |m: &Model, folder: &str| m.keys().filter(|k| k.starts_with(&format!("{folder}/"))).cloned().collect::<Vec<_>>();
+            let text = format!("{round}.{step}");
+            match pick(9) {
+                0 | 1 => {
+                    let done = p.call("write", &[x, &text]).is_ok();
+                    if done {
+                        model.insert(x.into(), text);
+                    }
+                }
+                2 => {
+                    if p.call("append", &[x, "+"]).is_ok() {
+                        model.entry(x.into()).or_default().push('+');
+                    }
+                }
+                3 | 4 => {
+                    if p.call("rename", &[x, y]).is_ok() {
+                        assert!(!model.contains_key(y));
+                        for k in under(&model, x).into_iter().chain(model.contains_key(x).then(|| x.to_string())) {
+                            let v = model.remove(&k).unwrap();
+                            model.insert(format!("{y}{}", &k[x.len()..]), v);
+                        }
+                    }
+                }
+                5 => {
+                    if p.call("copy", &[x, y]).is_ok() {
+                        let v = model[x].clone();
+                        model.insert(y.into(), v);
+                    }
+                }
+                6 => {
+                    let count = under(&model, x).len() + usize::from(model.contains_key(x));
+                    if let Ok(n) = p.call("remove_all", &[x]) {
+                        assert_eq!(n, Value::Int(count as i64));
+                        under(&model, x).iter().for_each(|k| drop(model.remove(k)));
+                        model.remove(x);
+                    }
+                }
+                7 => saved.push((p.host.savepoint(), model.clone())),
+                _ if pick(2) == 0 => {
+                    if let Some((at, old)) = saved.pop() {
+                        p.host.rollback(at).unwrap();
+                        model = old;
+                    }
+                }
+                // As before a program is started
+                _ => {
+                    p.host.change().flush().unwrap();
+                    p.host.change().started_ended();
+                    assert_eq!(files(&p.tree()), model, "round {round}");
+                }
+            }
+            let seen: Model = p.paths(".").into_iter().map(|f| (f.clone(), p.text(&f))).collect();
+            assert_eq!(seen, model, "round {round} step {step}");
+        }
+        if round % 3 == 0 {
+            p.host.rollback(0).unwrap();
+            assert_eq!(p.tree(), first, "round {round}");
+            continue;
+        }
+        let changes = p.host.commit().unwrap();
+        assert_eq!(files(&p.tree()), model, "round {round}");
+        writes += usize::from(!changes.is_empty());
+        p.again(|_| {});
+        if let Err(e) = undo(&p.root) {
+            assert_eq!(e.msg, "there is no run to take back");
+        }
+        assert_eq!(p.tree(), first, "round {round}");
+    }
+    assert!(writes > 150, "{writes}");
+}

@@ -1,0 +1,179 @@
+---
+title: Efectos
+description: Qué puede tocar un programa, cómo lo declara con needs, qué permite el usuario, y qué pasa con los archivos cuando una ejecución termina bien o falla.
+---
+
+Después de esta página podés escribir la línea `needs` de cualquier programa, y decir qué queda en el disco después de una ejecución que termina, falla o se detiene.
+
+## Los dos límites
+
+Un efecto es todo lo que está fuera del programa: un archivo, otro programa, la red, una variable del entorno. Cada uso pasa por dos verificaciones:
+
+1. **Lo que el programa declara**, en su `needs`. Un programa que usa algo y no lo dice se rechaza antes de ejecutarse, con [C060](/es/error-codes/#c060).
+2. **Lo que el usuario permite**, con las opciones del [comando](/es/command/). Un programa no lo puede ampliar. Pasarse es [R011](/es/error-codes/#r011).
+
+Sin opciones, el usuario permite leer y escribir archivos dentro de la carpeta del proyecto, y nada más.
+
+```ail error=C060
+write("notes.txt", "hello\n");
+```
+
+```text output
+C060 1:1 the program uses write and does not say so: add needs write("notes.txt") fix: needs write("notes.txt")
+write("notes.txt", "hello\n");
+```
+
+## needs
+
+```ail check
+needs write("reports", "src/**"), exec("git"), net("api.github.com")
+needs env("CI")
+```
+
+| Palabra | Abarca | Entre paréntesis | El usuario permite más con |
+|---|---|---|---|
+| `read` | archivos fuera del proyecto | archivos o carpetas | `--allow-read DIR` |
+| `write` | archivos | archivos o carpetas | `--allow-write DIR` |
+| `exec` | programas | nombres, como `"git"` | `--allow-exec=git` |
+| `net` | HTTP | hosts, como `"api.github.com"` | `--allow-net=api.github.com` |
+| `env` | variables del entorno | nombres | `--allow-env=CI` |
+
+- `needs` va en el nivel superior y puede aparecer varias veces. Se suman todos.
+- Una palabra sin paréntesis abarca todo lo de su clase que el usuario permite. El mensaje de C060 propone esa forma cuando una ruta o un nombre recién se conoce al ejecutar.
+- Leer dentro del proyecto no necesita `needs`.
+- Lo que va entre paréntesis se escribe como texto entre comillas, porque se verifica antes de ejecutar el programa.
+- Si `needs` pide más de lo que el usuario permite, el programa se detiene antes de su primera sentencia.
+
+En [Funciones incluidas](/es/builtins/) cada función dice qué efecto tiene. `read`, `files` y `search` leen, `write` y `edit` escriben, `exec` inicia programas, y `get` y `post` usan la red.
+
+### Rutas
+
+- Una ruta es relativa a la carpeta del proyecto, con `/` en todos los sistemas.
+- Una carpeta abarca todo lo que contiene. `"src/**"` es lo mismo que `"src"`. Acá no se aceptan otros patrones con `*`.
+- Los enlaces se siguen, y el lugar adonde llevan tiene que estar permitido.
+- `.ail/undo` es de `ail undo`. Ningún programa puede escribir ahí.
+
+### Hosts
+
+- `"example.com"` abarca este host en todos los puertos, `"example.com:8080"` solo este puerto, y `"*.example.com"` todos los hosts que están debajo, pero no `example.com`.
+- Cada redirección se verifica de la misma manera, y una de `https` a `http` se rechaza.
+
+### Programas
+
+- Un nombre como `"git"` se busca en `PATH`. Un programa con ruta, como `"./tool"`, se declara tal como se lo llama.
+- Lo que hace un programa ya iniciado no está limitado por `needs`. Permitir `exec` para un programa permite todo lo que ese programa puede hacer.
+
+## Los archivos cambian juntos
+
+Los cambios en los archivos quedan en memoria mientras el programa se ejecuta, y el programa los ve como hechos. Cuando el programa termina bien se escriben todos, cada uno en un archivo temporal que toma el lugar del viejo. Cuando falla, no cambió nada.
+
+```ail title="wrong.ail" error=R002
+needs write("out")
+write("out/a.txt", "one\n");
+print(read("out/a.txt").trim());
+[1, 2][5]
+```
+
+```text output
+one
+R002 4:1 no item 5 in a list of 2
+[1, 2][5]
+```
+
+`out/a.txt` no existe después de esta ejecución.
+
+- Si otro programa cambió un archivo después de que este lo leyó, el archivo no se pisa: [R010](/es/error-codes/#r010), y no cambia nada.
+- Un límite de tiempo, Ctrl+C o una llamada cancelada son errores como cualquier otro: no cambia ningún archivo.
+- `try { ... }` deshace lo que cambió su bloque si falla, y el programa sigue.
+
+```ail
+needs write("out")
+
+write("out/kept.txt", "yes\n");
+let result = try {
+  write("out/dropped.txt", "no\n");
+  "x".int()
+};
+result
+```
+
+```text output
+{"Err":"\"x\" is not a whole number"}
++ out/kept.txt +1
+```
+
+### Los archivos de texto conservan su forma
+
+`write`, `append`, `edit` y `patch` conservan el BOM de un archivo, su codificación (UTF-8 o UTF-16) y sus fines de línea. Un programa siempre ve `\n`. Un archivo que no es texto válido lo rechaza `read`, y nunca se cambia a partir de una suposición. `read_bytes` y `write_bytes` sirven para cualquier archivo.
+
+## Iniciar un programa
+
+Antes de que `exec` inicie un programa se escriben los cambios pendientes, para que ese programa los vea. Si tu programa falla después, esos cambios se deshacen. Lo que hizo el programa iniciado queda hecho, y el mensaje lo dice.
+
+```ail check title="stage.ail"
+needs write("a.txt"), exec("git")
+
+write("a.txt", "hello\n");
+print(exec("git", ["hash-object", "a.txt"]).out.trim());
+fail("no more today");
+```
+
+```sh
+ail --allow-exec=git stage.ail; ls
+```
+
+```text
+ce013625030ba8dba906f756967f9e9ca394464a
+R008 5:1 no more today
+fail("no more today");
+already ran: git; what it did is not taken back
+stage.ail
+```
+
+- No hay shell: los argumentos le llegan al programa tal cual, y en ellos `*`, `|` o `$HOME` no significan nada.
+- Se ejecuta en la carpeta del proyecto. Su entrada está vacía, o es el texto que le das a `exec_in`.
+- Cuenta para el límite de tiempo de toda la ejecución. Cuando se acaba el tiempo, se detiene junto con los programas que haya iniciado.
+
+## Ver una ejecución antes de que pase
+
+`ail plan FILE` ejecuta el programa y muestra sus cambios como diffs, sin escribir nada. En un plan, `exec` y `post` se rechazan con R011, porque no se puede saber qué hacen sin hacerlo. `get` funciona.
+
+```sh
+ail plan -e 'needs write("a.txt")
+write("a.txt", "one\n")'
+```
+
+```text
+--- /dev/null
++++ b/a.txt
+@@ -0,0 +1 @@
++one
+```
+
+## Deshacer una ejecución
+
+`ail undo` deshace la última ejecución que escribió archivos. Si lo llamás otra vez, deshace la anterior.
+
+- Se niega si un archivo ya no está como lo dejó la ejecución, y dice cuál. En ese caso no deshace nada.
+- Deshace archivos, y no lo que hicieron los programas iniciados ni lo que envió `post`.
+- No sale de la carpeta del proyecto.
+- Guarda las últimas 20 ejecuciones, como máximo 200 MB entre todas, en la carpeta `.ail/undo` del proyecto. Una ejecución más grande que eso no se puede deshacer, y su salida lo dice.
+
+```sh
+ail -e 'needs write("a.txt")
+write("a.txt", "one\n")'
+ail undo
+ail undo
+```
+
+```text
++ a.txt +1
+- a.txt -1
+R010 there is no run to take back
+```
+
+## Qué queda afuera
+
+- `now()` no es un efecto: un programa puede leer la hora sin declararlo.
+- Leer dentro del proyecto siempre se puede, también archivos con secretos. Elegí la carpeta del proyecto con `--root`.
+- `needs` limita lo que el programa hace a través del lenguaje. No es una zona aislada del sistema operativo, y no contiene lo que haga un programa iniciado.

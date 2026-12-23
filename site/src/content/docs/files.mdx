@@ -1,0 +1,210 @@
+---
+title: Files
+description: Find, read, search, edit and create files, and what happens to them when something fails.
+---
+
+After this page you can change many files in one program and be sure that either all of them change or none.
+
+The examples use this small project:
+
+```rust title="src/main.rs"
+mod config;
+
+fn main() {
+    let port = config::port(); // TODO read it from the environment
+    println!("{port}");
+}
+```
+
+```rust title="src/config.rs"
+pub const PORT: u16 = 80;
+
+pub fn port() -> u16 {
+    PORT
+}
+```
+
+```md title="README.md"
+# Demo
+
+It listens on port 80.
+```
+
+## Paths
+
+Paths are relative to the project folder and use `/`, on Windows too. The project folder is the one where you start `ail`, or the one after `--root`. Reading inside of it
+needs no declaration. Writing needs `needs write("...")` with files or folders.
+
+## Find files
+
+`files(glob)` gives a list of records with `path`, `name`, `ext`, `size`, `modified` and `dir`, sorted by path. `*` fits inside one folder, `**` over several, and `{rs,md}` fits one or the
+other. What Git ignores is left out.
+
+```ail
+files("**/*.{rs,md}").map(|f| {path: f.path, size: f.size})
+```
+
+```text output
+path	size
+README.md	31
+src/config.rs	61
+src/main.rs	119
+```
+
+`exists(path)` says if there is something. `stat(path)` gives one of these records.
+
+## Search
+
+`search(glob, regex)` gives the lines that fit, as records with `path`, `line` and `text`:
+
+```ail
+search("src/**", r"TODO|FIXME")
+```
+
+```text output
+path	line	text
+src/main.rs	4	    let port = config::port(); // TODO read it from the environment
+```
+
+## Read
+
+`read(path)` gives the whole text. Take the part that you need, and only that comes back to you:
+
+```ail
+let text = read("src/config.rs");
+print(text.lines().len());
+text.lines().find(|l| l.contains("const"))
+```
+
+```text output
+5
+pub const PORT: u16 = 80;
+```
+
+`read` accepts UTF-8 and UTF-16. A file that is not valid text is an error, and never read with a guess. `read_bytes` gives the bytes of any file.
+
+## Edit
+
+`edit(path, old, new)` replaces a piece of text that has to be in the file **exactly once**. This is what makes it safe to write without looking at the file again.
+
+```ail
+needs write("src", "README.md")
+
+edit("src/config.rs", "PORT: u16 = 80;", "PORT: u16 = 8080;");
+edit("README.md", "port 80", "port 8080");
+```
+
+```text output
+~ README.md +1 -1
+~ src/config.rs +1 -1
+```
+
+When the text is not there, the message shows the lines that are most similar. When it is there several times, it says in which lines, and nothing is changed:
+
+```ail error=R014
+needs write("src")
+
+edit("src/config.rs", "PORT", "MAIN_PORT");
+```
+
+```text output
+R014 3:1 the old text is 2 times in src/config.rs, at lines 1, 4: add lines around it, or use edit_all
+edit("src/config.rs", "PORT", "MAIN_PORT");
+```
+
+`edit_all` replaces every one, at least one, and says how many:
+
+```ail
+needs write("src")
+
+edit_all("src/config.rs", "PORT", "MAIN_PORT")
+```
+
+```text output
+2
+~ src/config.rs +2 -2
+```
+
+For a rule and not a fixed text, read the file, change the text and write it. `replace_re` takes a regex, and `$1` in the new text is its first group:
+
+```ail
+needs write("src/main.rs")
+
+let text = read("src/main.rs");
+write("src/main.rs", text.replace_re(r"(?m) *// TODO.*$", ""));
+```
+
+```text output
+~ src/main.rs +1 -1
+```
+
+## Create, move, delete
+
+| Function | What it does |
+|---|---|
+| `write(path, text)` | Creates or replaces a file, and the folders that it needs |
+| `append(path, text)` | Adds at the end |
+| `rename(from, to)` | Moves a file or a folder |
+| `copy(from, to)` | Copies a file |
+| `remove(path)` | Deletes a file or an empty folder |
+| `remove_all(path)` | Deletes a folder with everything in it, and says how many files it had |
+| `patch(diff)` | Applies a unified diff, and says how many files it changed |
+| `write_bytes(path, bytes)` | Creates or replaces a file that is not text |
+
+Text of several lines goes between `"""`. The indentation of the closing `"""` is taken off, so that the program stays readable:
+
+```ail
+needs write("src")
+
+write("src/limits.rs", """
+    pub fn max_body() -> usize {
+        1024 * 1024
+    }
+    """);
+edit("src/main.rs", "mod config;", "mod config;\nmod limits;");
+read("src/limits.rs").lines()[0]
+```
+
+```text output
+pub fn max_body() -> usize {
++ src/limits.rs +3
+~ src/main.rs +1
+```
+
+## All or nothing
+
+Changes are kept in memory while the program runs. The program itself sees them as done. When it ends well, they are written, each file through a temporary one that takes its place. When it fails,
+nothing was written:
+
+```ail error=R014
+needs write("src", "README.md")
+
+edit("src/config.rs", "= 80;", "= 8080;");
+edit("README.md", "port 8000", "port 8080");
+```
+
+```text output
+R014 4:1 the old text is not in README.md; the most similar:
+3: It listens on port 80.
+edit("README.md", "port 8000", "port 8080");
+```
+
+`src/config.rs` still says 80.
+
+Three things to know about this:
+
+- Before `exec` starts another program, the pending changes are written, because that program has to see them. If your program fails later, they are taken back. What the other program did is not.
+- If somebody changed a file after your program read it, it is not overwritten: the program ends with `R010`.
+- `try { }` takes back the changes made inside of it when it fails, and keeps the others.
+
+## Plan and undo
+
+`ail plan FILE` runs the program and shows its changes as diffs, without writing. `ail undo` takes back the last run that wrote files. It refuses when a file was changed since then,
+and keeps what it needs in `.ail/undo` in your project.
+
+A plan cannot start other programs, because nobody knows what they would do: see [Programs and the network](/programs-and-network/#with-a-plan).
+
+## Line ends and encodings
+
+A file keeps its line ends, its BOM and its encoding (UTF-8 or UTF-16) when it is changed. `edit` ignores the difference between `\n` and `\r\n`, so you always write `\n`.
+`write` on a file that exists does the same.

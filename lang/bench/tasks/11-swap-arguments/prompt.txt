@@ -1,0 +1,1 @@
+Our function log in app/logs.py takes the level first and then the message. Turn that around, so that it is log(message, level, ...), and change every call in the project to fit. The behavior has to stay the same. Other functions called log, such as math.log or self.log, are not ours.

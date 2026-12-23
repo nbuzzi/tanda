@@ -1,0 +1,96 @@
+=== nothing to show
+let x = 1;
+--- 0
+ok
+
+=== None
+[1].find(|x| x > 1)
+--- 0
+None
+
+=== an empty text
+"".trim()
+--- 0
+""
+
+=== nothing found, after a line
+print("looked");
+[1].find(|x| x > 1)
+--- 0
+looked
+
+=== an empty list and an empty map
+print([1].skip(1));
+print({"a": 1}.len());
+[1].skip(1)
+--- 0
+[]
+1
+[]
+
+=== a list of simple values
+["a", "b\nc", "d"]
+--- 0
+a
+b\nc
+d
+
+=== a list of records
+[{name: "a\tb", size: 1, tags: ["x"], owner: Some("me")}, {name: "c", size: 2, tags: [], owner: None}]
+--- 0
+name	size	tags	owner
+a\tb	1	["x"]	me
+c	2	[]	
+
+=== a map of simple values
+{"a": 1, "b": 2}
+--- 0
+a	1
+b	2
+
+=== other values are compact JSON
+{list: [1, 2], text: "x\ny", pair: (1, "a"), none: None, kind: Some(1.0)}
+--- 0
+{"list":[1,2],"text":"x\ny","pair":[1,"a"],"none":null,"kind":1.0}
+
+=== a list of lists
+[[1, 2], [3]]
+--- 0
+[[1,2],[3]]
+
+=== print, the value and then the changes
+needs write
+print("printed");
+write("a", "x\n");
+"value"
+--- 0
+printed
+value
++ a +1
+
+=== as JSON | --json
+needs write
+print("p");
+write("a", "x\n");
+{big: 9007199254740993, list: [1.5], none: None}
+--- 0
+{"ok":true,"value":{"big":9007199254740993,"list":[1.5],"none":null},"printed":["p"],"changes":[{"path":"a","kind":"create","added":1,"removed":0}]}
+
+=== an error as JSON | --json
+print("p");
+let xs = [1];
+xs[3]
+--- 1
+{"ok":false,"errors":[{"code":"R002","line":3,"column":1,"msg":"no item 3 in a list of 1","fix":null}],"printed":["p"]}
+
+=== refused as JSON | --json
+let size = 1;
+sise
+--- 2
+{"ok":false,"errors":[{"code":"C010","line":2,"column":1,"msg":"no name \"sise\", did you mean \"size\"?","fix":"size"}]}
+
+=== an error in a long line
+let text = "012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789"; text.int(); let more = "012345678901234567890123456789"; more.len()
+--- 1
+R004 1:166 "012345678901234567890123456789012345678901234567890123456789..." is too large
+...012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789"; text.int(); let more = "012345678901234567890123456789"; more.len()

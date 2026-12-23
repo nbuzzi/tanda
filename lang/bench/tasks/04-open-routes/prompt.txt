@@ -1,0 +1,1 @@
+Security check: every route in api/ has to ask for a login, with @login_required or @role_required, or has to be marked @public on purpose. Which routes do neither? List them one per line as method and path, for example: POST /users/<id>/lock

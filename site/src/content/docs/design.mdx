@@ -1,0 +1,100 @@
+---
+title: Design
+description: The decisions behind the language, the reason for each, and what was given up.
+---
+
+After this page you know why the language is as it is, and you can judge if you would have decided the same.
+
+The language is made for one situation: an agent writes a program, it runs once, and nobody reads it again. The writer pays for every word that it writes and reads. A mistake
+costs a turn. And the writer cannot look at the screen while the program runs.
+
+None of the reasons below was measured yet. They are what the design expects, and the [benchmark](/benchmarks/) is there to find out.
+
+## A syntax that is known
+
+**Decision.** The syntax is close to Rust, with a few things of Python and JavaScript, such as `f"..."`. What an agent writes by habit is accepted when it can only mean one thing: `println!`,
+`Vec<T>`, `.iter()`, `and`.
+
+**Why.** No model has seen this language in its training. What it knows from others has to work. A shorter syntax with signs of its own would save characters and cost mistakes, and
+each mistake is a whole turn.
+
+**Given up.** The language is not the shortest possible. There are several ways to write one thing, which is not nice in code that people maintain. And what looks like Rust makes one expect Rust: traits, `impl` and `while let` are
+missing, and the message has to say it.
+
+## Checked before it runs
+
+**Decision.** Names, fields, types, the cases of a `match` and the effects are checked for the whole program first. All errors come at once, at most 10.
+
+**Why.** A script without types finds a wrong name when it gets there, after it did a part of the work. Here the first run either starts right or does nothing. And three errors in one answer cost one turn and
+not three.
+
+**Given up.** The types of parameters and results have to be written. Some programs that would work are refused, for example a list with numbers and texts together. Data without a known shape needs the type
+`Json`, and that is only checked while it runs.
+
+## No silent conversions, and no null
+
+**Decision.** `"1"` is not `1`. An empty text is not false. What may be missing is an `Option`. CSV fields are text until you give them a type. Whole numbers do not turn into floats, and an overflow is an
+error.
+
+**Why.** The most expensive mistake is the one that nobody sees: the `00123` that became `123`, the missing field that became an empty text. An agent that gets an error can repair it. One that gets a wrong number passes it
+on.
+
+**Given up.** More to write: `s.int()`, `.or(0)`, `!s.is_empty()`. For a quick calculation with clean data, that is more than Python needs.
+
+## Effects are declared
+
+**Decision.** A program says what it touches: `needs write("src"), exec("git")`. The user sets an outer limit, which no program can widen. Reading inside the project needs no declaration.
+
+**Why.** You see in the first line what a program can touch, without reading the rest. When the declaration is missing, the message has the line, so it costs little. And a program with a mistake cannot get out of its folders.
+
+**Given up.** One more line in almost every program that writes. The limits do not reach into the programs that it starts, so they are no replacement for a container.
+
+## All or nothing
+
+**Decision.** Changes to files wait until the program ends well. After an error, nothing has changed. The last run can be undone.
+
+**Why.** After a script that stops in the middle, somebody has to find out what it did. That costs turns, and a mistake there does more damage. With all or nothing, the state after an error is known: it is the one
+before.
+
+**Given up.** The changes are kept in memory, so a program cannot write more than fits there. What a started program did cannot be taken back; the message says so, and that is all it can do. When the computer itself fails while the files are
+being written, a journal helps to take the change back, but this is not a database.
+
+## An error stops the program
+
+**Decision.** A function that fails ends the program. It gives no `Result` that you have to take apart. `try` is there for the cases in which it should go on.
+
+**Why.** In a program that runs once, stopping is nearly always right, and the best code for it is none. Together with all or nothing, it leaves nothing half done.
+
+**Given up.** The signature of a function does not say that it can fail. In a large program that would be a defect.
+
+## Messages that repair
+
+**Decision.** An error is one line: a code, the place, what is wrong, and the text that repairs it when there is one clear repair. `ail check --fix` puts it in.
+
+**Why.** The reader is a program that will act on the message. A long explanation costs more than it helps, and a guess with several options makes another guess necessary.
+
+**Given up.** People who learn the language get no lesson from the message. The [list of codes](/error-codes/) is for them.
+
+## Short output
+
+**Decision.** Tables have tabs and no frames. `()` shows nothing. Long results are cut, with a line that says how much is left.
+
+**Why.** The result stays in the context of the agent and is read again in each turn.
+
+**Given up.** It is less pleasant for people to read. For another program there is `--json`.
+
+## Contracts are checks
+
+**Decision.** `requires` and `ensures` are checked while the program runs.
+
+**Why.** They catch the mistakes that types do not see, such as a lost row, at the cost of one line. A proof would need much more from the writer, for a program that runs once with one input.
+
+**Given up.** A contract says nothing about the inputs that did not come. If you need proofs, use a language that is made for that, such as Dafny, Lean or F\*.
+
+## No packages
+
+**Decision.** There are no modules, no imports and no packages. What programs need often is built in.
+
+**Why.** Nothing has to be installed, no version can be wrong, and a program is one text. The names of all functions fit into the description of the tool.
+
+**Given up.** What is not built in is not there. Then the program has to start another one with `exec`, or you use another language.

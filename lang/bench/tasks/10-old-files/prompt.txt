@@ -1,0 +1,1 @@
+The namespace Acme.Core is now called Acme.Shared. Change it everywhere in this project, also in comments and in the resource files. Acme.CoreTools is another library and keeps its name. These files are old and were saved by different programs, with different encodings and line ends. Each file has to keep its own, because the build compares them.

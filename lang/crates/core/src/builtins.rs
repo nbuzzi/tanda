@@ -123,7 +123,7 @@ pub const ALL: &[Builtin] = &[
     pure("to_json", "(T) -> Str", "compact JSON"),
     pure("to_json_pretty", "(T) -> Str", "JSON with 2 spaces"),
     pure("to_yaml", "(T) -> Str", ""),
-    pure("list.csv", "([T]) -> Str", "CSV with a header, from records"),
+    pure("list.csv", "([T]) -> Str", "CSV with a header, from records or maps"),
     pure("json.get", "(Json, Str) -> Option<Json>", "a field, if it is there and not null"),
     pure("json.has", "(Json, Str) -> Bool", ""),
     pure("json.keys", "(Json) -> [Str]", ""),

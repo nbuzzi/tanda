@@ -1,0 +1,171 @@
+---
+title: Comando
+description: Cada forma de ail en la línea de comandos, sus opciones, lo que permiten y lo que responde.
+---
+
+Después de esta página podés ejecutar, verificar, probar, planear y deshacer programas desde una terminal o un script. Esta es la versión 0.2, y las opciones todavía pueden cambiar.
+
+| Comando | Qué hace |
+|---|---|
+| [`ail FILE`](#ail-file) | ejecuta un programa |
+| [`ail -e 'CODE'`](#ail-file) | ejecuta este texto |
+| [`ail plan FILE`](#ail-plan) | muestra lo que cambiaría, y no escribe nada |
+| [`ail check FILE`](#ail-check) | solo lo verifica |
+| [`ail test FILE`](#ail-test) | ejecuta sus tests |
+| [`ail undo`](#ail-undo) | deshace la última ejecución que escribió archivos |
+| [`ail guide`](#ail-guide-y-ail-builtins) | imprime el lenguaje resumido, para agentes |
+| [`ail builtins [WORD]`](#ail-guide-y-ail-builtins) | imprime las funciones y los métodos |
+| `ail mcp` | ofrece el lenguaje a agentes por stdio, ver [MCP](/es/mcp/) |
+| `ail --help` `ail --version` | las opciones, la versión |
+
+En lugar de `FILE`, `plan`, `check` y `test` también aceptan `-` para un programa que llega por stdin, o `-e 'CODE'`. Un archivo que se llama como un comando se escribe con una ruta: `ail ./check`.
+
+## Opciones
+
+| Opción | Significado |
+|---|---|
+| `--root DIR` | la carpeta del proyecto; si no se da, la actual |
+| `--allow-read DIR` | el programa también puede leer ahí |
+| `--allow-write DIR` | el programa también puede escribir ahí |
+| `--read-only` | el programa no puede escribir nada |
+| `--allow-exec` `--allow-exec=git,node` | iniciar cualquier programa, o estos |
+| `--allow-net` `--allow-net=api.github.com` | llegar a cualquier host, o a estos |
+| `--allow-env` `--allow-env=CI,HOME` | leer cualquier variable, o estas |
+| `--json` | el resultado como un objeto JSON, ver [Salida](/es/output/#json) |
+| `--all` | no corta los resultados largos |
+| `--seconds N` | el límite de tiempo; si no se da, 60 |
+| `--plan` | lo mismo que `ail plan` |
+| `--fix` | con `ail check FILE` |
+
+- Las opciones pueden ir antes o después del archivo. `--root=DIR` y `--root DIR` son lo mismo, pero los nombres de `--allow-exec`, `--allow-net` y `--allow-env` van siempre después de un `=`.
+- `--allow-read`, `--allow-write` y las listas de nombres se pueden dar varias veces y se suman.
+- Una opción permite, y el `needs` del programa declara. Hacen falta las dos cosas: ver [Efectos](/es/effects/).
+- Un programa no recibe argumentos. Escribí los valores en el programa, o hacé que lea un archivo o una variable.
+
+## ail FILE
+
+Ejecuta el programa en la carpeta del proyecto. Lo que imprime está en [Salida](/es/output/).
+
+```sh
+ail -e '[3, 1, 2].sort()'
+echo '"from stdin".upper()' | ail -
+```
+
+```text
+1
+2
+3
+FROM STDIN
+```
+
+## ail plan
+
+Ejecuta el programa, muestra el valor y los cambios como diffs unificados, y no escribe nada. `exec` y `post` se rechazan, ver [Efectos](/es/effects/#ver-una-ejecución-antes-de-que-pase).
+
+```text title="config.toml"
+port = 80
+```
+
+```sh
+ail plan -e 'needs write("config.toml")
+edit("config.toml", "port = 80", "port = 8080")'
+```
+
+```text
+--- a/config.toml
++++ b/config.toml
+@@ -1 +1 @@
+-port = 80
++port = 8080
+```
+
+## ail check
+
+Analiza el programa y verifica sus tipos y efectos, sin ejecutarlo. Responde `ok` o los errores.
+
+Con `--fix` escribe las reparaciones en el archivo. Una reparación es el texto que sigue a `fix:` en un mensaje. La verificación y las reparaciones se repiten hasta que no queda nada por reparar. Mirá el resultado: una reparación es la más probable, y no siempre lo que querías.
+
+```ail title="sizes.ail" error=C060
+let limit: Int = "100";
+let names = files("**").filter(|f| f.sise > limit);
+write("large.json", names.to_json());
+```
+
+```sh
+ail check sizes.ail; ail check --fix sizes.ail; cat sizes.ail
+```
+
+```text
+C060 3:1 the program uses write and does not say so: add needs write("large.json") fix: needs write("large.json")
+write("large.json", names.to_json());
+C023 1:18 expected Int, found Str fix: 100
+let limit: Int = "100";
+C020 2:38 File has no field "sise", did you mean "size"? fix: size
+let names = files("**").filter(|f| f.sise > limit);
+repaired sizes.ail
+ok
+needs write("large.json")
+let limit: Int = 100;
+let names = files("**").filter(|f| f.size > limit);
+write("large.json", names.to_json());
+```
+
+## ail test
+
+Ejecuta cada `test "name" { ... }` del programa, y no las demás sentencias. Un test que falla muestra lo que imprimió y su error. Lo que un test cambia en los archivos se deshace cuando termina.
+
+```ail title="double.ail"
+fn double(n: Int) -> Int { n * 2 }
+
+test "doubles" { assert double(4) == 8 }
+test "keeps zero" {
+  print("about to fail");
+  assert double(0) == 1
+}
+```
+
+```sh
+ail test double.ail; echo "exit $?"
+```
+
+```text
+FAILED keeps zero
+about to fail
+R005 6:10 assert double(0) == 1: left is 0, right is 1
+assert double(0) == 1
+1 passed, 1 failed
+exit 1
+```
+
+## ail undo
+
+Deshace la última ejecución que escribió archivos, e imprime lo que cambió para hacerlo. Se niega si un archivo ya no está como lo dejó esa ejecución. Las reglas están en [Efectos](/es/effects/#deshacer-una-ejecución).
+
+## ail guide y ail builtins
+
+`ail guide` imprime una descripción corta del lenguaje, hecha para que la lea un modelo. `ail builtins` imprime cada función y método con su firma, y `ail builtins WORD` los que coinciden con la palabra. También conoce nombres de otros lenguajes.
+
+```sh
+ail builtins sorted
+```
+
+```text
+list.sort([T]) -> [T]  // a sorted copy
+list.sort_by([T], fn(T) -> U) -> [T]  // sorted by a key; equal ones keep their order
+```
+
+## Códigos de salida
+
+0 es un buen final, 1 un error al ejecutar o un test que falló, 2 un programa rechazado o una línea de comando mal escrita, y 130 una detención con Ctrl+C. El valor va a stdout y los errores a stderr. Con `--json`, los dos van a stdout.
+
+```sh
+ail nofile.ail; echo "exit $?"
+ail --alow-exec -e '1'; echo "exit $?"
+```
+
+```text
+ail: nofile.ail: No such file or directory (os error 2)
+exit 2
+ail: unknown option --alow-exec, did you mean --allow-exec?
+exit 2
+```

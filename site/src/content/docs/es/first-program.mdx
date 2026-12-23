@@ -1,0 +1,116 @@
+---
+title: Tu primer programa
+description: Leé un archivo, calculá algo, mirá cómo un error aparece antes de ejecutar y escribí un resultado.
+---
+
+Después de esta página podés escribir un programa que lee datos, los controla y escribe un archivo, y sabés leer los mensajes de `ail`.
+
+Necesitás el comando `ail`; [Instalación](/es/install/) dice cómo conseguirlo. Creá una carpeta vacía y trabajá ahí.
+
+## Leer datos
+
+Guardá esto como `sizes.csv`:
+
+```csv title="sizes.csv"
+name,size
+logo.png,48200
+intro.mp4,9120000
+notes.txt,310
+```
+
+Y esto como `big.ail`:
+
+```ail title="big.ail"
+struct Row { name: Str, size: Int }
+
+let rows = read("sizes.csv").csv::<Row>();
+rows.filter(|r| r.size > 1000).sort_by(|r| -r.size)
+```
+
+Ejecutalo con `ail big.ail`:
+
+```text output
+name	size
+intro.mp4	9120000
+logo.png	48200
+```
+
+No hay `main` ni imports. Las sentencias se ejecutan de arriba hacia abajo, y la última expresión sin `;` es el resultado. Una lista de registros sale
+como tabla, con tabuladores entre las columnas.
+
+`csv::<Row>()` lee el texto como una lista de `Row`. El tipo dice que `size` es un número entero, así que una línea con `size` igual a `12kb` detiene el
+programa y dice qué línea era.
+
+## Equivocarse
+
+Escribí `r.sise` en lugar de `r.size`:
+
+```ail error=C020
+struct Row { name: Str, size: Int }
+
+let rows = read("sizes.csv").csv::<Row>();
+rows.filter(|r| r.sise > 1000)
+```
+
+```text output
+C020 4:19 Row has no field "sise", did you mean "size"? fix: size
+rows.filter(|r| r.sise > 1000)
+```
+
+El mensaje tiene un código, la línea y la columna, qué está mal y el texto que lo repara. Después viene la línea de tu programa. **No se ejecutó nada**:
+primero se verifica el programa entero, así que ni siquiera se leyó el archivo. `ail check --fix big.ail` pone la reparación en el archivo.
+
+## Escribir un archivo
+
+Leer dentro de tu proyecto no necesita permiso. Escribir hay que declararlo. Si falta la declaración, el mensaje muestra qué agregar:
+
+```ail error=C060
+let count = read("sizes.csv").lines().len() - 1;
+write("count.txt", f"{count} files\n");
+```
+
+```text output
+C060 2:1 the program uses write and does not say so: add needs write("count.txt") fix: needs write("count.txt")
+write("count.txt", f"{count} files\n");
+```
+
+Con la línea `needs` funciona:
+
+```ail
+needs write("count.txt")
+
+let count = read("sizes.csv").lines().len() - 1;
+write("count.txt", f"{count} files\n");
+```
+
+```text output
++ count.txt +1
+```
+
+`+ count.txt +1` dice que se creó un archivo, con una línea. Un archivo modificado lleva `~`, y uno borrado `-`.
+
+## Mirar antes y volver atrás
+
+Para ver qué cambiaría un programa sin cambiarlo, usá `ail plan`:
+
+```ail plan
+needs write("sizes.csv")
+
+edit("sizes.csv", "notes.txt,310", "notes.txt,320");
+```
+
+```text output
+--- a/sizes.csv
++++ b/sizes.csv
+@@ -2,3 +2,3 @@
+ logo.png,48200
+ intro.mp4,9120000
+-notes.txt,310
++notes.txt,320
+```
+
+Y si lo ejecutaste y fue un error, `ail undo` deshace la última ejecución que escribió archivos, siempre que los archivos sigan como esa ejecución los dejó.
+
+## Cómo seguir
+
+El [recorrido](/es/tour/) muestra el lenguaje entero de una sentada.

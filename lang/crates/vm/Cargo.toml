@@ -6,3 +6,8 @@ license.workspace = true
 
 [dependencies]
 al-core.workspace = true
+al-std.workspace = true
+
+[dev-dependencies]
+al-check.workspace = true
+al-syntax.workspace = true

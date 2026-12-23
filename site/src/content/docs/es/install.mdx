@@ -1,0 +1,78 @@
+---
+title: Instalación
+description: Compilá AI Lang desde el código fuente con Cargo y comprobá que funciona.
+---
+
+Después de esta página tenés el comando `ail` en tu computadora y ya ejecutaste un programa con él.
+
+AI Lang está en la versión 0.2, una versión temprana. **Todavía no hay binarios, paquetes ni instaladores publicados.** Se compila desde el código fuente.
+El lenguaje y sus mensajes todavía pueden cambiar entre versiones.
+
+## Qué necesitás
+
+- [Git](https://git-scm.com), para bajar el código.
+- Una versión estable y actual de [Rust](https://rustup.rs), que trae `cargo`.
+- Un compilador de C y un enlazador, que Rust también necesita: `build-essential` en Debian y Ubuntu, las herramientas de línea de comandos de Xcode en macOS, las
+  herramientas de compilación de Visual Studio en Windows.
+
+Todo esto hace falta para compilar `ail`. El programa que sale no necesita Rust para funcionar.
+
+## Compilarlo
+
+```sh
+git clone https://github.com/nbuzzi/ailang
+cd ailang/lang
+cargo build --release
+```
+
+El comando queda en `target/release/ail`, o en `target\release\ail.exe` en Windows. Para ponerlo en la carpeta donde Cargo guarda los comandos, que
+`rustup` normalmente agrega al `PATH`:
+
+```sh
+cargo install --path crates/cli
+```
+
+:::caution[Compilá en `lang/`]
+La carpeta principal del repositorio tiene un lenguaje anterior, AI Lang 0.1, con otra sintaxis. Si ejecutás `cargo build` ahí, compilás ese. Esta
+documentación trata solo del lenguaje que está en `lang/`.
+:::
+
+## Comprobar que funciona
+
+```sh
+ail --version
+ail -e '(1..=10).sum()'
+```
+
+La segunda línea ejecuta un programa dado como texto y muestra su resultado:
+
+```ail
+(1..=10).sum()
+```
+
+```text output
+55
+```
+
+## Qué hay ahora en tu computadora
+
+- `ail` es un solo archivo. No tiene entorno de ejecución, archivo de configuración ni carpeta propia.
+- `ail guide` muestra una guía corta del lenguaje, escrita para agentes. `ail builtins` lista todas las funciones, y `ail builtins csv` las que
+  tienen que ver con CSV. Ninguno de los dos necesita red.
+- Cuando un programa cambia archivos, `ail` guarda lo necesario para deshacer el cambio en `.ail/undo`, dentro de tu proyecto. Esa carpeta le dice a Git que
+  la ignore, y podés borrarla: solo perdés la posibilidad de deshacer.
+
+## Actualizar o desinstalar
+
+Para actualizar, bajá el código de nuevo y volvé a compilar:
+
+```sh
+git pull
+cargo install --path crates/cli
+```
+
+Para desinstalarlo, ejecutá `cargo uninstall al-cli`, o borrá el archivo si lo copiaste a mano.
+
+## Cómo seguir
+
+Escribí [tu primer programa](/es/first-program/), o [conectá `ail` a tu agente](/es/agents/).

@@ -1,0 +1,1 @@
+Prepare version 1.5.0: put it in package.json, and add it at the top of the versions in CHANGELOG.md with the line "- Export to CSV".

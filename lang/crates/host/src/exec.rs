@@ -1,0 +1,328 @@
+//! Starts programs, without a shell in between.
+use al_core::Error;
+use std::ffi::OsStr;
+use std::io::{ErrorKind, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::mpsc::{channel, Receiver};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+/// Of each stream the first and the last bytes are kept, this many of each.
+const KEPT: usize = 5 << 20;
+
+pub struct Out {
+    pub code: i64,
+    pub out: String,
+    pub err: String,
+}
+
+/// Runs a program in `root` until it ends, or until the time is over: then everything that it started is stopped. `began` is called
+/// once it runs.
+pub fn run(root: &Path, name: &str, args: &[&str], input: Option<&str>, time: Duration, began: impl FnOnce()) -> Result<Out, Error> {
+    let fail = |msg: String| Error::new("R012", msg);
+    if let Some(arg) = args.iter().find(|a| a.contains('\0')) {
+        return Err(fail(format!("an argument for {name} has a zero character: {arg:?}")));
+    }
+    let program = locate(root, name, std::env::var_os("PATH").as_deref())?;
+    if is_script(&program) {
+        script_args(name, args)?;
+    }
+    let mut command = Command::new(&program);
+    command.args(args).current_dir(root).stdout(Stdio::piped()).stderr(Stdio::piped());
+    command.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() });
+    prepare(&mut command);
+    let mut child = command.spawn().map_err(|e| fail(format!("cannot start {name}: {e}")))?;
+    began();
+    let group = Group::of(&child);
+    if let (Some(mut pipe), Some(text)) = (child.stdin.take(), input) {
+        let text = text.to_string();
+        // A program does not have to read its input, so an error here means nothing.
+        std::thread::spawn(move || drop(pipe.write_all(text.as_bytes())));
+    }
+    let (out, err) = (collect(child.stdout.take()), collect(child.stderr.take()));
+    let end = Instant::now() + time;
+    let status = wait(&mut child, end).map_err(|e| fail(format!("cannot wait for {name}: {e}")))?;
+    let Some(status) = status else {
+        group.kill(&mut child);
+        let _ = child.wait(); // it was killed, and how does not matter
+        let (out, err) = (out.text(), err.text());
+        let last = tail(if err.trim().is_empty() { &out } else { &err });
+        return Err(Error::new("R009", format!("{name} was stopped after {} s, with everything it started{last}", time.as_secs_f64().ceil())));
+    };
+    Ok(Out { code: code(&status), out: out.text(), err: err.text() })
+}
+
+/// `git exited with 128: fatal: not a git repository`
+pub fn check(name: &str, out: &Out) -> Result<(), Error> {
+    let said = tail(if out.err.trim().is_empty() { &out.out } else { &out.err });
+    match out.code {
+        0 => Ok(()),
+        code => Err(Error::new("R012", format!("{name} exited with {code}{said}"))),
+    }
+}
+
+/// The end of an output, for a message.
+fn tail(text: &str) -> String {
+    let text = text.trim();
+    let start = text.char_indices().rev().take(1000).last().map_or(0, |(i, _)| i);
+    let lines: Vec<&str> = text[start..].lines().collect();
+    match lines.len() {
+        0 => String::new(),
+        n => format!(": {}", lines[n.saturating_sub(10)..].join("\n")),
+    }
+}
+
+/// The file of a program. Only absolute folders of PATH count, so that a file of the project never runs in its place by accident.
+pub fn locate(root: &Path, name: &str, path: Option<&OsStr>) -> Result<PathBuf, Error> {
+    if name.is_empty() || name.contains('\0') {
+        return Err(Error::new("R012", "the name of the program is empty or has a zero character"));
+    }
+    if is_path(name) {
+        let full = root.join(name);
+        return candidates(&full).into_iter().find(|p| runs(p)).ok_or_else(|| Error::new("R012", format!("{name} is not a program that can be started")));
+    }
+    let folders = path.map(std::env::split_paths).into_iter().flatten().filter(|p| p.is_absolute());
+    folders
+        .flat_map(|folder| candidates(&folder.join(name)))
+        .find(|p| runs(p))
+        .ok_or_else(|| {
+            let hint = if name.contains(' ') { ": its arguments are a list, as in exec(\"git\", [\"status\"])" } else { "" };
+            Error::new("R012", format!("there is no program {name:?} in PATH{hint}"))
+        })
+}
+
+pub fn is_path(name: &str) -> bool {
+    name.contains('/') || (cfg!(windows) && name.contains(['\\', ':']))
+}
+
+#[cfg(not(windows))]
+fn candidates(path: &Path) -> Vec<PathBuf> {
+    vec![path.into()]
+}
+#[cfg(windows)]
+fn candidates(path: &Path) -> Vec<PathBuf> {
+    const KINDS: [&str; 4] = ["com", "exe", "bat", "cmd"];
+    if path.extension().and_then(|e| e.to_str()).is_some_and(|e| KINDS.contains(&&*e.to_lowercase())) {
+        return vec![path.into()];
+    }
+    let add = |kind: &&str| {
+        let mut name = path.as_os_str().to_owned();
+        name.push(".");
+        name.push(kind);
+        PathBuf::from(name)
+    };
+    KINDS.iter().map(add).collect()
+}
+
+#[cfg(unix)]
+fn runs(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+#[cfg(not(unix))]
+fn runs(path: &Path) -> bool {
+    path.is_file()
+}
+
+/// On Windows npm and many others are scripts, which cmd.exe runs.
+fn is_script(path: &Path) -> bool {
+    cfg!(windows) && path.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(&*e.to_lowercase(), "bat" | "cmd"))
+}
+
+/// cmd.exe reads the arguments again, and the script passes them on. The standard library quotes them, which protects everything
+/// except these characters, that can end the quotes or are replaced inside of them.
+fn script_args(name: &str, args: &[&str]) -> Result<(), Error> {
+    let risky = |c: char| c < ' ' || matches!(c, '"' | '%' | '!');
+    match args.iter().find(|a| a.contains(risky)) {
+        None => Ok(()),
+        Some(arg) => Err(Error::new(
+            "R012",
+            format!("{name} is a script of cmd.exe on Windows, and the argument {arg:?} cannot be passed to it safely: it must not have \" % ! or line breaks"),
+        )),
+    }
+}
+
+#[cfg(unix)]
+fn code(status: &ExitStatus) -> i64 {
+    use std::os::unix::process::ExitStatusExt;
+    status.code().map_or_else(|| 128 + i64::from(status.signal().unwrap_or(0)), i64::from)
+}
+#[cfg(not(unix))]
+fn code(status: &ExitStatus) -> i64 {
+    status.code().map_or(-1, i64::from)
+}
+
+fn wait(child: &mut Child, end: Instant) -> std::io::Result<Option<ExitStatus>> {
+    let start = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(Some(status));
+        }
+        let now = Instant::now();
+        if now >= end {
+            return Ok(None);
+        }
+        // Short programs are noticed at once, and long ones cost nothing.
+        let pause = ((now - start) / 20).clamp(Duration::from_micros(200), Duration::from_millis(20));
+        std::thread::sleep(pause.min(end - now));
+    }
+}
+
+#[derive(Default)]
+struct Kept {
+    head: Vec<u8>,
+    tail: Vec<u8>,
+    cut: usize,
+}
+
+impl Kept {
+    fn add(&mut self, bytes: &[u8]) {
+        let (first, rest) = bytes.split_at(bytes.len().min(KEPT - self.head.len()));
+        self.head.extend_from_slice(first);
+        self.tail.extend_from_slice(rest);
+        if self.tail.len() > 2 * KEPT {
+            let cut = self.tail.len() - KEPT;
+            self.tail.drain(..cut);
+            self.cut += cut;
+        }
+    }
+    fn text(&self) -> String {
+        let extra = self.tail.len().saturating_sub(KEPT);
+        let (head, tail) = (&self.head, &self.tail[extra..]);
+        match self.cut + extra {
+            0 => String::from_utf8_lossy(&[head, tail].concat()).into_owned(),
+            cut => format!("{}\n... {cut} bytes left out ...\n{}", String::from_utf8_lossy(head), String::from_utf8_lossy(tail)),
+        }
+    }
+}
+
+struct Stream {
+    kept: Arc<Mutex<Kept>>,
+    ended: Receiver<()>,
+}
+
+impl Stream {
+    /// A program may leave another one running that keeps the stream open. Its output is not waited for.
+    fn text(&self) -> String {
+        let _ = self.ended.recv_timeout(Duration::from_secs(1));
+        lock(&self.kept).text()
+    }
+}
+
+fn lock(kept: &Mutex<Kept>) -> MutexGuard<'_, Kept> {
+    kept.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn collect(pipe: Option<impl Read + Send + 'static>) -> Stream {
+    let (kept, (done, ended)) = (Arc::new(Mutex::new(Kept::default())), channel());
+    let into = kept.clone();
+    std::thread::spawn(move || {
+        let (Some(mut pipe), mut buf) = (pipe, vec![0; 1 << 16]) else { return };
+        loop {
+            match pipe.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => lock(&into).add(&buf[..n]),
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(_) => break, // as if it had ended
+            }
+        }
+        let _ = done.send(()); // nobody waits any more after a second
+    });
+    Stream { kept, ended }
+}
+
+/// A session of its own: it can be stopped as a whole, and a program that wants to ask for a password on the terminal finds none and
+/// fails, instead of waiting for an answer that never comes.
+#[cfg(unix)]
+fn prepare(command: &mut Command) {
+    let session = || if unsafe { libc::setsid() } < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) };
+    // SAFETY: between fork and exec only setsid is called, which is allowed there.
+    unsafe { std::os::unix::process::CommandExt::pre_exec(command, session) };
+}
+#[cfg(windows)]
+fn prepare(command: &mut Command) {
+    std::os::windows::process::CommandExt::creation_flags(command, 0x0800_0000); // CREATE_NO_WINDOW
+}
+
+/// A program and everything that it started.
+#[cfg(unix)]
+struct Group(i32);
+#[cfg(unix)]
+impl Group {
+    fn of(child: &Child) -> Group {
+        Group(child.id() as i32)
+    }
+    fn kill(&self, child: &mut Child) {
+        // SAFETY: only sends a signal. The child was not waited for, so its number cannot belong to another program.
+        unsafe { libc::kill(-self.0, libc::SIGKILL) };
+        let _ = child.kill(); // in case that it left the group
+    }
+}
+
+/// A job holds a program and everything that it starts from then on.
+#[cfg(windows)]
+struct Group(windows_sys::Win32::Foundation::HANDLE);
+#[cfg(windows)]
+impl Group {
+    fn of(child: &Child) -> Group {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW};
+        // SAFETY: both handles are open. When it fails, because the program has ended already, `kill` only reaches the program.
+        unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if !job.is_null() {
+                AssignProcessToJobObject(job, child.as_raw_handle() as _);
+            }
+            Group(job)
+        }
+    }
+    fn kill(&self, child: &mut Child) {
+        if !self.0.is_null() {
+            // SAFETY: the handle stays open until this value is dropped.
+            unsafe { windows_sys::Win32::System::JobObjects::TerminateJobObject(self.0, 1) };
+        }
+        let _ = child.kill(); // in case that it was not in the job
+    }
+}
+#[cfg(windows)]
+impl Drop for Group {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: nobody uses the handle after this. The programs in the job go on.
+            unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0) };
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scripts_get_no_risky_arguments() {
+        for bad in ["a\"b", "%PATH%", "a\nb", "!x!"] {
+            assert_eq!(script_args("npm", &["run", bad]).unwrap_err().code, "R012");
+        }
+        script_args("npm", &["run", "a & b | c > d", "^1.0", ""]).unwrap();
+    }
+
+    #[test]
+    fn long_output_keeps_both_ends() {
+        let mut kept = Kept::default();
+        for i in 0..3_000_000u32 {
+            kept.add(format!("{i:08}\n").as_bytes());
+        }
+        let text = kept.text();
+        assert!(text.starts_with("00000000\n00000001") && text.ends_with("02999999\n"));
+        assert!(text.contains(&format!("... {} bytes left out ...", 27_000_000 - 2 * KEPT)), "{}", kept.cut);
+        assert!(text.len() < 2 * KEPT + 100);
+    }
+
+    #[test]
+    fn ends_of_output() {
+        assert_eq!(tail(" \n"), "");
+        assert_eq!(tail("a\nb\n"), ": a\nb");
+        assert!(tail(&"ñ".repeat(5000)).chars().count() == 1002);
+    }
+}

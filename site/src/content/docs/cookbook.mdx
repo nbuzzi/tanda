@@ -1,0 +1,675 @@
+---
+title: Cookbook
+description: Whole programs for common tasks. Copy one and change the names.
+---
+
+After this page you have a program to start from for many everyday tasks. Each recipe is complete: the files it needs are shown before it, and what it prints is
+shown after it.
+
+## Change code
+
+The recipes of this part use this small project:
+
+```js title="src/api.js"
+import { fetchUser } from "./users.js";
+
+export async function show(id) {
+  const user = await fetchUser(id);
+  log("api", user.name);
+  return user;
+}
+```
+
+```js title="src/users.js"
+export async function fetchUser(id) {
+  return db.get("users", id);
+}
+export const fetchUserList = () => db.all("users");
+```
+
+```js title="src/legacy/old.js"
+// Frozen: other systems load this file.
+fetchUser(1);
+```
+
+```json title="package.json"
+{
+  "name": "shop",
+  "version": "1.4.0",
+  "dependencies": {
+    "router": "1.4.0"
+  }
+}
+```
+
+```md title="CHANGELOG.md"
+# Changes
+
+## 1.4.0
+
+- First version of the shop
+```
+
+### Rename a function, with exceptions
+
+`\b` keeps longer names such as `fetchUserList`. The folder `src/legacy` stays as it is.
+
+```ail
+needs write("src")
+
+let mut count = 0;
+for f in files("src/**/*.js") {
+  if f.path.starts_with("src/legacy/") { continue; }
+  let text = read(f.path);
+  let new = text.replace_re(r"\bfetchUser\b", "loadUser");
+  if new != text {
+    count += text.find_all(r"\bfetchUser\b").len();
+    write(f.path, new);
+  }
+}
+f"{count} places"
+```
+
+```text output
+3 places
+~ src/api.js +2 -2
+~ src/users.js +1 -1
+```
+
+### Look at the plan before writing
+
+The same idea, with `ail plan FILE`, or with `plan: true` in the MCP tool. You see the diffs, and nothing is written.
+
+```ail plan
+needs write("src")
+
+for f in files("src/*.js") {
+  let text = read(f.path);
+  let new = text.replace_re(r"\bdb\.", "store.");
+  if new != text { write(f.path, new); }
+}
+```
+
+```text output
+--- a/src/users.js
++++ b/src/users.js
+@@ -1,4 +1,4 @@
+ export async function fetchUser(id) {
+-  return db.get("users", id);
++  return store.get("users", id);
+ }
+-export const fetchUserList = () => db.all("users");
++export const fetchUserList = () => store.all("users");
+```
+
+### Undo the last change
+
+In a terminal, `ail undo`. In an MCP client, the tool `ail_undo`. It takes back the last run that wrote files, and refuses when somebody changed them since:
+
+```text
+~ src/api.js +2 -2
+~ src/users.js +1 -1
+```
+
+### Raise the version in several files
+
+`edit` needs the old text exactly once. The key `"version"` makes it so, although a dependency has the same number.
+
+```ail
+needs write("package.json", "CHANGELOG.md")
+
+let old = read("package.json").json().version.str();
+let parts = old.split(".");
+assert parts.len() == 3, old;
+let new = f"{parts[0]}.{parts[1].int() + 1}.0";
+edit("package.json", f""""version": "{old}"""", f""""version": "{new}"""");
+edit("CHANGELOG.md", f"## {old}", f"## {new}\n\n- Search\n\n## {old}");
+f"{old} -> {new}"
+```
+
+```text output
+1.4.0 -> 1.5.0
+~ CHANGELOG.md +4
+~ package.json +1 -1
+```
+
+### Swap two arguments
+
+The groups of the regex are `$1` and `$2` in the new text.
+
+```ail
+needs write("src")
+
+for f in files("src/*.js") {
+  let text = read(f.path);
+  let new = text.replace_re(r#"\blog\(("[^"]*"), ([\w.]+)\)"#, "log($2, $1)");
+  if new != text { write(f.path, new); }
+}
+search("src/*.js", r"\blog\(").map(|h| h.text.trim())
+```
+
+```text output
+log(user.name, "api");
+~ src/api.js +1 -1
+```
+
+### Add an import where it is needed
+
+```ail
+needs write("src")
+
+let line = """import { log } from "./log.js";""";
+let missing = files("src/*.js").filter(|f| {
+  let text = read(f.path);
+  text.matches(r"\blog\(") && !text.contains(line)
+});
+for f in missing { write(f.path, line + "\n" + read(f.path)); }
+missing.map(|f| f.path)
+```
+
+```text output
+src/api.js
+~ src/api.js +1
+```
+
+### Apply a patch
+
+When you already have a unified diff, `patch` applies all of it or nothing.
+
+```ail
+needs write("src")
+
+patch("""
+  --- a/src/users.js
+  +++ b/src/users.js
+  @@ -1,3 +1,4 @@
+   export async function fetchUser(id) {
+  +  if (!id) throw new Error("no id");
+     return db.get("users", id);
+   }
+  """)
+```
+
+```text output
+1
+~ src/users.js +1
+```
+
+### Generate files from a list
+
+```ail
+needs write("src")
+
+let events = [{name: "created", fields: ["id", "at"]}, {name: "deleted", fields: ["id"]}];
+for e in events {
+  let args = e.fields.join(", ");
+  write(f"src/events/{e.name}.js", f"""
+    export const {e.name} = ({args}) => ({{ type: "{e.name}", {args} }});
+    """);
+}
+write("src/events/index.js", events.map(|e| f"export * from \"./{e.name}.js\";\n").join(""));
+```
+
+```text output
++ src/events/created.js +1
++ src/events/deleted.js +1
++ src/events/index.js +2
+```
+
+### Move files and correct what points to them
+
+```ail
+needs write("src")
+
+rename("src/users.js", "src/data/users.js");
+for f in files("src/*.js") {
+  let text = read(f.path);
+  if text.contains("\"./users.js\"") { edit_all(f.path, "\"./users.js\"", "\"./data/users.js\""); }
+}
+```
+
+```text output
+~ src/api.js +1 -1
+> src/users.js -> src/data/users.js
+```
+
+## Settings
+
+```toml title="deploy.toml"
+# Who deploys: the platform team
+[web]
+replicas = 2      # more than 4 needs approval
+timeout = 30
+
+[worker]
+replicas = 2
+timeout = 300
+```
+
+```yaml title="ci/build.yaml"
+image: node:20
+steps: [install, build]
+```
+
+```yaml title="ci/test.yaml"
+image: node:20
+steps: [install, test]
+retries: 2
+```
+
+```json title="i18n/en.json"
+{"title": "Shop", "cart": "Cart", "pay": "Pay now", "help": "Help"}
+```
+
+```json title="i18n/es.json"
+{"title": "Tienda", "cart": "", "help": "Ayuda", "old": "Viejo"}
+```
+
+### Change one value and keep the comments
+
+Both sections have the line `replicas = 2`. The section above it makes the old text unique. Reading the file again shows that the right one changed.
+
+```ail
+needs write("deploy.toml")
+
+edit("deploy.toml", "[web]\nreplicas = 2", "[web]\nreplicas = 4");
+let conf = read("deploy.toml").toml();
+assert conf.web.replicas == 4;
+assert conf.worker.replicas == 2;
+```
+
+```text output
+~ deploy.toml +1 -1
+```
+
+### The same change in many files
+
+```ail
+needs write("ci")
+
+for f in files("ci/*.yaml") {
+  edit(f.path, "image: node:20", "image: node:22");
+}
+files("ci/*.yaml").map(|f| {
+  let conf = read(f.path).yaml();
+  {file: f.path, image: conf.image.str(), retries: conf.get("retries").map(|r| r.int()).or(0)}
+})
+```
+
+```text output
+file	image	retries
+ci/build.yaml	node:22	0
+ci/test.yaml	node:22	2
+~ ci/build.yaml +1 -1
+~ ci/test.yaml +1 -1
+```
+
+### Find missing translations
+
+```ail
+let en = read("i18n/en.json").json::<{Str: Str}>();
+let es = read("i18n/es.json").json::<{Str: Str}>();
+print(f"missing: {en.keys().filter(|k| es.get(k).or("").trim().is_empty()).join(", ")}");
+print(f"not in English: {es.keys().filter(|k| !en.has(k)).join(", ")}");
+```
+
+```text output
+missing: cart, pay
+not in English: old
+```
+
+### Check settings and report every problem
+
+One run, all problems. `fail` makes the exit code 1, so that a script notices.
+
+```ail error=R008
+let conf = read("deploy.toml").toml();
+let mut problems = [];
+for name in conf.keys() {
+  let part = conf[name];
+  if part.replicas.int() < 3 { problems.push(f"{name}: replicas is {part.replicas}, needs 3"); }
+  if part.timeout.int() > 120 { problems.push(f"{name}: timeout is {part.timeout}, at most 120"); }
+}
+if !problems.is_empty() { fail(problems.join("\n")); }
+```
+
+```text output
+R008 8:27 web: replicas is 2, needs 3
+worker: replicas is 2, needs 3
+worker: timeout is 300, at most 120
+if !problems.is_empty() { fail(problems.join("\n")); }
+```
+
+## Data
+
+```csv title="orders.csv"
+order,customer,cents
+1001,0042,1250
+1002,42,900
+1003,0042,350
+1004,0077,100
+```
+
+```json title="customers.json"
+[
+  {"id": "0042", "name": "Ana", "country": "AR"},
+  {"id": "42", "name": "Leo", "country": "UY"}
+]
+```
+
+```txt title="app.log"
+2026-03-02T10:00:01 INFO GET /cart 200 35ms
+2026-03-02T10:00:02 ERROR GET /pay 500 1200ms
+2026-03-02T10:00:03 INFO GET /cart 200 41ms
+2026-03-02T10:01:10 ERROR GET /pay 503 900ms
+2026-03-02T10:01:12 INFO GET /items/500 200 12ms
+2026-03-02T10:02:00 ERROR POST /cart 500 80ms
+```
+
+### Join CSV and JSON
+
+Customers `0042` and `42` are two different people, because the id is a `Str`. An order without a customer is reported and not dropped in silence.
+
+```ail
+struct Order { order: Int, customer: Str, cents: Int }
+struct Customer { id: Str, name: Str, country: Str }
+
+let customers = read("customers.json").json::<[Customer]>().map(|c| (c.id, c)).to_map();
+let (known, unknown) = read("orders.csv").csv::<Order>().partition(|o| customers.has(o.customer));
+for o in unknown { print(f"order {o.order}: no customer {o.customer}"); }
+known.group_by(|o| customers[o.customer].country).pairs().map(|(country, orders)| {
+  country,
+  orders: orders.len(),
+  total: f"{orders.map(|o| o.cents).sum().float() / 100.0:.2}",
+})
+```
+
+```text output
+order 1004: no customer 0077
+country	orders	total
+AR	2	16.00
+UY	1	9.00
+```
+
+### Summarize a log
+
+Only the summary goes into the context, however long the log is. The regex says where the status stands, so `/items/500` is not an error.
+
+```ail
+let entries = read("app.log").lines().filter_map(|l| {
+  let c = l.captures(r"^(\S+) (\w+) (\w+) (\S+) (\d{3}) (\d+)ms$")?;
+  Some({path: c[4], status: c[5].int(), ms: c[6].int()})
+});
+entries.group_by(|e| e.path).pairs().map(|(path, all)| {
+  path,
+  requests: all.len(),
+  errors: all.count(|e| e.status >= 500),
+  slowest: all.map(|e| e.ms).max().or(0),
+}).sort_by(|r| -r.errors).take(10)
+```
+
+```text output
+path	requests	errors	slowest
+/pay	2	2	1200
+/cart	3	1	80
+/items/500	1	0	12
+```
+
+### Convert CSV to JSON
+
+The type says which columns are numbers. A bad line stops the program, with its number, before the file is written.
+
+```ail
+needs write("orders.json")
+
+struct Order { order: Int, customer: Str, cents: Int }
+
+let orders = read("orders.csv").csv::<Order>();
+write("orders.json", orders.to_json_pretty() + "\n");
+f"{orders.len()} orders"
+```
+
+```text output
+4 orders
++ orders.json +22
+```
+
+### Add a column
+
+```ail
+needs write("orders.csv")
+
+struct Order { order: Int, customer: Str, cents: Int }
+
+let orders = read("orders.csv").csv::<Order>();
+let new = orders.map(|o| {order: o.order, customer: o.customer, cents: o.cents, tax: o.cents * 21 / 100});
+assert new.len() == orders.len();
+write("orders.csv", new.csv());
+new.first()
+```
+
+```text output
+{"order":1001,"customer":"0042","cents":1250,"tax":262}
+~ orders.csv +5 -5
+```
+
+## Look around
+
+### List open notes
+
+```js title="web/form.js"
+// TODO check the mail
+const todoList = []; // FIXME(ana) this leaks
+```
+
+```ail
+search("**/*.js", r"\b(TODO|FIXME)\b").map(|h| {
+  place: f"{h.path}:{h.line}",
+  note: h.text.captures(r"(TODO|FIXME).*").expect("it is in the line")[0],
+})
+```
+
+```text output
+place	note
+web/form.js:1	TODO check the mail
+web/form.js:2	FIXME(ana) this leaks
+```
+
+### Find the largest files
+
+```ail
+files("**").sort_by(|f| -f.size).take(3).map(|f| {path: f.path, size: f.size})
+```
+
+```text output
+path	size
+app.log	274
+src/api.js	152
+deploy.toml	136
+```
+
+### Read one part of a long file
+
+Take the piece from one heading to the next, and not the whole file.
+
+```ail
+let lines = read("deploy.toml").lines();
+let from = lines.position(|l| l == "[worker]").expect("no section worker");
+let rest = lines.skip(from + 1);
+rest.take(rest.position(|l| l.starts_with("[")).or(rest.len())).join("\n")
+```
+
+```text output
+replicas = 2
+timeout = 300
+```
+
+### Find files with the same contents
+
+```js title="web/old-form.js"
+// TODO check the mail
+const todoList = []; // FIXME(ana) this leaks
+```
+
+```ail
+files("**/*.{js,json}")
+  .group_by(|f| read_bytes(f.path).sha256())
+  .values()
+  .filter(|same| same.len() > 1)
+  .map(|same| same.map(|f| f.path).join(" = "))
+```
+
+```text output
+web/form.js = web/old-form.js
+```
+
+### Check links between Markdown files
+
+```md title="docs/index.md"
+See [setup](setup.md), [the site](https://example.com) and [faq](faq.md).
+```
+
+```md title="docs/setup.md"
+Back to the [start](index.md#top).
+```
+
+```ail
+files("docs/**/*.md").flat_map(|f| {
+  let folder = f.path[..f.path.len() - f.name.len()];
+  read(f.path).find_all(r"\]\(([^)#]+)")
+    .map(|l| l[2..])
+    .filter(|l| !l.contains("://") && !exists(folder + l))
+    .map(|l| {file: f.path, missing: l})
+})
+```
+
+```text output
+file	missing
+docs/index.md	faq.md
+```
+
+## Work with other programs
+
+These recipes start other programs, so the user has to allow them, as in `--allow-exec=git,python3`.
+
+```py title="calc.py"
+def mean(xs):
+    return sum(xs) / len(xs)
+```
+
+```py title="test_calc.py"
+import unittest
+from calc import mean
+
+class Test(unittest.TestCase):
+    def test_mean(self):
+        self.assertEqual(mean([1, 2, 3]), 2)
+
+    def test_empty(self):
+        self.assertEqual(mean([]), 0)
+```
+
+### Run the tests and show only what failed
+
+```ail
+needs exec("python3")
+
+let run = try_exec("python3", ["-B", "-m", "unittest"]);
+if run.code == 0 {
+  "all tests pass"
+} else {
+  run.err.lines().filter(|l| l.matches(r"^(ERROR|FAIL): |^\w+Error")).join("\n")
+}
+```
+
+```text output
+ERROR: test_empty (test_calc.Test.test_empty)
+ZeroDivisionError: division by zero
+```
+
+### Keep a change only if the tests pass
+
+The new text is on disk while the tests run. If they fail, `fail` ends the program, and the file is again as it was.
+
+```ail
+needs write("calc.py"), exec("python3")
+
+edit("calc.py", "return sum(xs) / len(xs)", "return sum(xs) / len(xs) if xs else 0");
+let run = try_exec("python3", ["-B", "-m", "unittest"]);
+if run.code != 0 { fail(run.err.lines().rev().take(15).rev().join("\n")); }
+"the tests pass"
+```
+
+```text output
+the tests pass
+~ calc.py +1 -1
+```
+
+### Try several repairs and keep the first that works
+
+`try` takes back the changes of an attempt that failed.
+
+```ail
+needs write("calc.py"), exec("python3")
+
+let repairs = ["return sum(xs) / max(len(xs), 0)", "return sum(xs) / max(len(xs), 1)"];
+let good = repairs.find(|new| try {
+  edit("calc.py", "return sum(xs) / len(xs)", new);
+  exec("python3", ["-B", "-m", "unittest"]);
+}.is_ok());
+good.expect("none of them works")
+```
+
+```text output
+return sum(xs) / max(len(xs), 1)
+~ calc.py +1 -1
+```
+
+### Who changed what
+
+```ail check
+needs exec("git")
+
+exec("git", ["log", "--since=2026-03-01", "--until=2026-04-01", "--format=%ae", "--no-merges"])
+  .out.lines()
+  .group_by(|mail| mail.lower())
+  .pairs()
+  .map(|(mail, all)| {mail, commits: all.len()})
+  .sort_by(|r| -r.commits)
+```
+
+```text output
+mail	commits
+ana@example.com	1
+```
+
+### Work only on the files that changed
+
+```ail check
+needs exec("git"), write("calc.py")
+
+append("calc.py", "\nprint('debug')\n");
+exec("git", ["diff", "--name-only"]).out.lines()
+  .filter(|p| p.ends_with(".py"))
+  .flat_map(|p| search(p, r"^\s*print\("))
+  .map(|h| f"{h.path}:{h.line} {h.text.trim()}")
+```
+
+```text output
+calc.py:4 print('debug')
+~ calc.py +2
+```
+
+### Ask several services at once
+
+`par_map` waits for all of them at the same time. This program needs the network, and `--allow-net` with the two hosts.
+
+```ail check
+needs net("api.example.com", "status.example.com")
+
+let urls = ["https://api.example.com/health", "https://status.example.com/health"];
+urls.par_map(|url| {
+  url: url,
+  answer: match try { get(url).body.json().status.str() } { Ok(s) => s, Err(e) => e },
+})
+```

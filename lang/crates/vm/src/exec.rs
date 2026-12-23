@@ -1,0 +1,763 @@
+//! The machine: one loop that runs instructions. Calls of the program do not call this function again, only `par_map` does.
+use crate::code::*;
+use crate::values::*;
+use crate::Limits;
+use al_core::ast::BinOp;
+use al_core::{Host, Value};
+use al_std::Lib;
+use std::fmt::Write;
+use std::mem::take;
+use std::sync::Arc;
+use std::time::Instant;
+
+/// Steps between two looks at the clock. A step is a call, a pass of a loop, or some work of a builtin.
+const STEPS: usize = 4096;
+
+pub struct Vm<'a> {
+    pub code: &'a Code,
+    pub host: &'a dyn Host,
+    pub limits: &'a Limits,
+    pub until: Option<Instant>,
+    /// Calls that are open around this run
+    pub depth: usize,
+    /// It already is one of several threads
+    pub worker: bool,
+    steps: usize,
+    text: String,
+}
+
+struct Frame<'a> {
+    proto: &'a Proto,
+    pc: usize,
+    base: usize,
+    d: R,
+}
+
+/// An open `try`
+struct Handler {
+    frames: usize,
+    d: R,
+    to: usize,
+    save: usize,
+}
+
+impl<'a> Vm<'a> {
+    pub fn new(code: &'a Code, host: &'a dyn Host, limits: &'a Limits, until: Option<Instant>) -> Self {
+        Vm { code, host, limits, until, depth: 0, worker: false, steps: STEPS, text: String::new() }
+    }
+
+    pub fn look(&mut self) -> Result<(), Fault> {
+        self.steps = STEPS;
+        if self.until.is_some_and(|until| Instant::now() >= until) {
+            return Err(error("R009", format!("it took more than {} s", self.limits.seconds)));
+        }
+        Ok(())
+    }
+
+    fn work(&mut self, steps: usize) {
+        self.steps = self.steps.saturating_sub(steps);
+    }
+
+    /// Refuses a value that is larger than the limits.
+    fn fits(&mut self, value: &Value) -> Result<(), Fault> {
+        self.work(weight(value));
+        match value {
+            Value::List(items) if items.len() > self.limits.items => Err(too_large(self.limits.items)),
+            Value::Map(map) if map.len() > self.limits.items => Err(too_large(self.limits.items)),
+            Value::Str(text) if text.len() > self.limits.bytes => Err(too_long(self.limits.bytes)),
+            Value::Bytes(bytes) if bytes.len() > self.limits.bytes => Err(too_long(self.limits.bytes)),
+            _ => Ok(()),
+        }
+    }
+
+    /// Calls a closure with one argument. Its registers are the ones of the stack from `base` on.
+    pub fn invoke(&mut self, stack: &mut Vec<Value>, base: usize, f: &Closure, arg: Value) -> Result<Value, Fault> {
+        if self.depth >= self.limits.depth {
+            return Err(too_deep(self.limits.depth));
+        }
+        let regs = self.code.protos[f.func as usize].regs;
+        if stack.len() < base + regs.max(f.captures.len() + 1) {
+            stack.resize(base + regs.max(f.captures.len() + 1), Value::Unit);
+        }
+        stack[base] = arg;
+        for (reg, value) in stack[base + 1..].iter_mut().zip(&f.captures) {
+            *reg = value.clone();
+        }
+        self.run(stack, f.func, base)
+    }
+
+    pub fn run(&mut self, stack: &mut Vec<Value>, func: u32, mut base: usize) -> Result<Value, Fault> {
+        let code = self.code;
+        let ops = &code.ops[..];
+        let mut proto = &code.protos[func as usize];
+        let mut pc = proto.start;
+        let mut frames: Vec<Frame> = vec![];
+        let room = self.limits.depth.saturating_sub(self.depth);
+        let mut trys: Vec<Handler> = vec![];
+        if stack.len() < base + proto.regs {
+            stack.resize(base + proto.regs, Value::Unit);
+        }
+        let mut regs = &mut stack[base..base + proto.regs];
+
+        loop {
+            // The inner loop only ends with an error, or by returning from the whole run. Everything in it is small, so that what it
+            // needs all the time stays in the registers of the processor. The rest is in `other`.
+            let mut error: Fault = 'fail: {
+                macro_rules! ok {
+                    ($e:expr) => {
+                        match $e {
+                            Ok(value) => value,
+                            Err(error) => break 'fail error.into(),
+                        }
+                    };
+                }
+                macro_rules! r {
+                    ($i:expr) => {
+                        // SAFETY: `Code::verify` made sure that the registers of these instructions are below `proto.regs`,
+                        // which is the length of `regs`.
+                        *unsafe { regs.get_unchecked_mut($i as usize) }
+                    };
+                }
+                /// To read it
+                macro_rules! at {
+                    ($i:expr) => {
+                        // SAFETY: as above.
+                        unsafe { regs.get_unchecked($i as usize) }
+                    };
+                }
+                macro_rules! int {
+                    ($i:expr) => {
+                        match *at!($i) {
+                            Value::Int(x) => x,
+                            _ => break 'fail fault("Int"),
+                        }
+                    };
+                }
+                macro_rules! float {
+                    ($i:expr) => {
+                        match *at!($i) {
+                            Value::Float(x) => x,
+                            _ => break 'fail fault("Float"),
+                        }
+                    };
+                }
+                macro_rules! put {
+                    ($d:expr, $kind:ident, $x:expr) => {{
+                        let x = $x;
+                        // Most of the time the register had a value of this kind, and there is nothing to free.
+                        match &mut r!($d) {
+                            Value::$kind(old) => *old = x,
+                            other => *other = Value::$kind(x),
+                        }
+                    }};
+                }
+                macro_rules! ints {
+                    ($op:ident, $d:expr, $a:expr, $b:expr) => {{
+                        let (a, b) = (int!($a), $b);
+                        match int(BinOp::$op, a, b) {
+                            Some(x) => put!($d, Int, x),
+                            None => break 'fail no_int(BinOp::$op, a, b),
+                        }
+                    }};
+                }
+                macro_rules! floats {
+                    ($op:ident, $d:expr, $a:expr, $b:expr) => {
+                        put!($d, Float, float(BinOp::$op, float!($a), float!($b)))
+                    };
+                }
+                macro_rules! step {
+                    () => {
+                        if self.steps == 0 {
+                            ok!(self.look());
+                        }
+                        self.steps -= 1;
+                    };
+                }
+                macro_rules! jump {
+                    ($to:expr, $yes:expr) => {
+                        if $yes {
+                            pc = $to as usize;
+                        }
+                    };
+                }
+                macro_rules! call {
+                    ($callee:expr, $start:expr, $d:expr) => {
+                        step!();
+                        if frames.len() >= room {
+                            break 'fail too_deep(self.limits.depth);
+                        }
+                        frames.push(Frame { proto, pc, base, d: $d });
+                        base += $start as usize;
+                        proto = $callee;
+                        pc = proto.start;
+                        if stack.len() < base + proto.regs {
+                            grow(stack, base + proto.regs);
+                        }
+                        regs = &mut stack[base..base + proto.regs];
+                    };
+                }
+
+                loop {
+                    // SAFETY: `Code::verify` made sure that every jump stays inside, and that the last instruction does not go on.
+                    let op = unsafe { ops.get_unchecked(pc) };
+                    pc += 1;
+                    match *op {
+                        Op::Copy(d, a) => r!(d) = at!(a).clone(),
+                        Op::Move(d, a) => r!(d) = take_value(&mut r!(a)),
+                        Op::Clear(a) => {
+                            if owns(at!(a)) {
+                                r!(a) = Value::Unit;
+                            }
+                        }
+                        Op::Const(d, k) => r!(d) = code.consts[k as usize].clone(),
+                        Op::Int(d, k) => put!(d, Int, k as i64),
+                        Op::Bool(d, b) => put!(d, Bool, b),
+                        Op::AddInt(d, a, b) => ints!(Add, d, a, int!(b)),
+                        Op::SubInt(d, a, b) => ints!(Sub, d, a, int!(b)),
+                        Op::MulInt(d, a, b) => ints!(Mul, d, a, int!(b)),
+                        Op::DivInt(d, a, b) => ints!(Div, d, a, int!(b)),
+                        Op::RemInt(d, a, b) => ints!(Rem, d, a, int!(b)),
+                        Op::AddIntK(d, a, k) => match int!(a).checked_add(k as i64) {
+                            Some(x) => put!(d, Int, x),
+                            None if k < 0 => break 'fail no_int(BinOp::Sub, int!(a), -(k as i64)),
+                            None => break 'fail no_int(BinOp::Add, int!(a), k as i64),
+                        },
+                        Op::MulIntK(d, a, k) => ints!(Mul, d, a, k as i64),
+                        Op::DivIntK(d, a, k) => ints!(Div, d, a, k as i64),
+                        Op::RemIntK(d, a, k) => ints!(Rem, d, a, k as i64),
+                        Op::AddFloat(d, a, b) => floats!(Add, d, a, b),
+                        Op::SubFloat(d, a, b) => floats!(Sub, d, a, b),
+                        Op::MulFloat(d, a, b) => floats!(Mul, d, a, b),
+                        Op::DivFloat(d, a, b) => floats!(Div, d, a, b),
+                        Op::Jump { to } => pc = to as usize,
+                        Op::Loop { to } => {
+                            step!();
+                            pc = to as usize;
+                        }
+                        Op::JumpTrue { a, to } => match *at!(a) {
+                            Value::Bool(true) => pc = to as usize,
+                            Value::Bool(false) => {}
+                            _ => break 'fail fault("Bool"),
+                        },
+                        Op::JumpFalse { a, to } => match *at!(a) {
+                            Value::Bool(false) => pc = to as usize,
+                            Value::Bool(true) => {}
+                            _ => break 'fail fault("Bool"),
+                        },
+                        Op::JumpLt { a, b, to } => jump!(to, int!(a) < int!(b)),
+                        Op::JumpLe { a, b, to } => jump!(to, int!(a) <= int!(b)),
+                        Op::JumpEq { a, b, to } => jump!(to, int!(a) == int!(b)),
+                        Op::JumpNe { a, b, to } => jump!(to, int!(a) != int!(b)),
+                        Op::JumpLtK { a, k, to } => jump!(to, int!(a) < k as i64),
+                        Op::JumpLeK { a, k, to } => jump!(to, int!(a) <= k as i64),
+                        Op::JumpGtK { a, k, to } => jump!(to, int!(a) > k as i64),
+                        Op::JumpGeK { a, k, to } => jump!(to, int!(a) >= k as i64),
+                        Op::JumpEqK { a, k, to } => jump!(to, matches!(*at!(a), Value::Int(x) if x == k as i64)),
+                        Op::JumpNeK { a, k, to } => jump!(to, !matches!(*at!(a), Value::Int(x) if x == k as i64)),
+                        Op::JumpFloat { test, a, b, to } => jump!(to, test.holds(float!(a).partial_cmp(&float!(b)))),
+                        Op::JumpEqConst { free, a, k, to } => {
+                            let yes = *at!(a) == code.consts[k as usize];
+                            if free {
+                                r!(a) = Value::Unit;
+                            }
+                            jump!(to, yes);
+                        }
+                        Op::JumpNeConst { free, a, k, to } => {
+                            let yes = *at!(a) != code.consts[k as usize];
+                            if free {
+                                r!(a) = Value::Unit;
+                            }
+                            jump!(to, yes);
+                        }
+                        Op::JumpOutside { a, k, to } => match (at!(a), &code.consts[k as usize]) {
+                            (Value::Int(x), Value::Range(from, last)) if from <= x && x <= last => {}
+                            _ => pc = to as usize,
+                        },
+                        Op::JumpNot { a, variant: v, to } => jump!(to, variant(at!(a)) != Some(v as u32)),
+
+                        Op::NextInt { s, d, to } => {
+                            let (from, end) = (int!(s), int!(s + 1));
+                            if from < end {
+                                step!();
+                                put!(s, Int, from + 1);
+                                put!(d, Int, from);
+                                pc = to as usize;
+                            }
+                        }
+                        Op::NextItem { s, d, to } => {
+                            let at = int!(s + 1) as usize;
+                            let Value::List(list) = at!(s) else { break 'fail fault("a list") };
+                            if let Some(item) = list.get(at).cloned() {
+                                r!(d) = item;
+                                put!(s + 1, Int, at as i64 + 1);
+                                step!();
+                                pc = to as usize;
+                            }
+                        }
+
+                        Op::NextPair { to, .. } | Op::NextChar { to, .. } => {
+                            if ok!(next(op, regs)) {
+                                step!();
+                                pc = to as usize;
+                            }
+                        }
+                        Op::JumpCmp { to, .. } => jump!(to, self.test(op, regs)),
+
+                        Op::Call { d, start, func } => {
+                            call!(&code.protos[func as usize], start, d);
+                        }
+                        Op::CallValue { d, f, start } => {
+                            let Value::Func(any) = at!(f) else { break 'fail fault("a function") };
+                            let any = any.clone();
+                            let Some(closure) = any.downcast_ref::<Closure>() else { break 'fail fault("a function") };
+                            let callee = &code.protos[closure.func as usize];
+                            call!(callee, start, d);
+                            for (reg, value) in regs[callee.params..].iter_mut().zip(&closure.captures) {
+                                *reg = value.clone();
+                            }
+                        }
+                        Op::Ret(a) => {
+                            let value = take_value(&mut r!(a));
+                            if proto.owns {
+                                clear(regs);
+                            }
+                            let Some(frame) = frames.pop() else { return Ok(value) };
+                            Frame { proto, pc, base, .. } = frame;
+                            regs = &mut stack[base..base + proto.regs];
+                            r!(frame.d) = value;
+                        }
+                        Op::ParMap { d, list, f } => {
+                            let (list, f) = (take_value(&mut r!(list)), at!(f).clone());
+                            let outer = self.depth;
+                            self.depth += frames.len() + 1;
+                            let result = self.par_map(stack, base + proto.regs, list, f);
+                            self.depth = outer;
+                            regs = &mut stack[base..base + proto.regs];
+                            r!(d) = ok!(result);
+                        }
+                        Op::Push(d, a) => {
+                            let value = take_value(&mut r!(a));
+                            ok!(self.push(&mut r!(d), value));
+                        }
+                        Op::Field { d, a, i } => {
+                            r!(d) = match at!(a) {
+                                Value::Record(r) if (i as usize) < r.fields.len() => r.fields[i as usize].clone(),
+                                other => ok!(field(other, i as usize)),
+                            }
+                        }
+                        Op::Index { d, a, i } => {
+                            r!(d) = match (at!(a), at!(i)) {
+                                (Value::List(items), Value::Int(at)) => items[ok!(position(*at, items.len()))].clone(),
+                                (from, at) => ok!(index(from, at)),
+                            }
+                        }
+                        Op::Try { d, to } => {
+                            trys.push(Handler { frames: frames.len(), d, to: to as usize, save: self.host.savepoint() })
+                        }
+                        Op::EndTry => drop(trys.pop()),
+                        _ => {
+                            if let Err(error) = self.other(op, regs) {
+                                break 'fail error;
+                            }
+                        }
+                    }
+                }
+            };
+
+            if error.span.is_none() {
+                error.span = Some(code.spans[pc - 1]);
+            }
+            if error.code == "R009" {
+                return Err(error);
+            }
+            let Some(handler) = trys.pop() else { return Err(error) };
+            while frames.len() > handler.frames {
+                if let Some(frame) = frames.pop() {
+                    Frame { proto, base, .. } = frame;
+                }
+            }
+            if let Err(mut worse) = self.host.rollback(handler.save) {
+                worse.span = worse.span.or(error.span);
+                return Err(worse.into());
+            }
+            clear(&mut stack[base + proto.regs..]);
+            regs = &mut stack[base..base + proto.regs];
+            regs[handler.d as usize] = Value::Err(Arc::new(Value::str(error.msg)));
+            pc = handler.to;
+        }
+    }
+
+    /// The instructions that do more than a few steps themselves, and never jump.
+    fn other(&mut self, op: &Op, regs: &mut [Value]) -> Result<(), Fault> {
+        let code = self.code;
+        macro_rules! r {
+            ($i:expr) => {
+                regs[$i as usize]
+            };
+        }
+        match *op {
+            Op::Unit(d) => r!(d) = Value::Unit,
+            Op::Text(d, a) => r!(d) = settle(&mut r!(a)),
+
+            Op::NegInt(d, a) => r!(d) = Value::Int(whole(BinOp::Sub, 0, int_of(&r!(a))?)?),
+            Op::RemFloat(d, a, b) => r!(d) = Value::Float(float_of(&r!(a))? % float_of(&r!(b))?),
+            Op::NegFloat(d, a) => r!(d) = Value::Float(-float_of(&r!(a))?),
+            Op::ToFloat(d, a) => r!(d) = Value::Float(int_of(&r!(a))? as f64),
+
+            Op::SplitRange(a) => {
+                let Value::Range(from, to) = r!(a) else { return Err(fault("a range")) };
+                r!(a) = Value::Int(from);
+                r!(a + 1) = Value::Int(to);
+            }
+            Op::CheckList(a) => {
+                if !matches!(r!(a), Value::List(_)) {
+                    return Err(error("R004", format!("expected a list, found {}", show(&r!(a)))));
+                }
+            }
+            Op::Closure { d, start, kind } => {
+                let (func, n) = code.lambdas[kind as usize];
+                let captures = take_all(&mut regs[start as usize..start as usize + n]);
+                r!(d) = Value::Func(Arc::new(Closure { func, captures }));
+            }
+            Op::Pure { d, start, call } => {
+                let call = &code.calls[call as usize];
+                let Some(Lib::Pure(run)) = call.lib else { return Err(fault("a builtin")) };
+                let args = &regs[start as usize..start as usize + call.args];
+                self.work(args.first().map_or(0, weight));
+                let value = run(args, &call.types)?;
+                self.fits(&value)?;
+                r!(d) = value;
+            }
+            Op::Host { d, start, call } => {
+                let call = &code.calls[call as usize];
+                let args = &regs[start as usize..start as usize + call.args];
+                let value = self.host.call(call.builtin.name, args, &call.types)?;
+                self.fits(&value)?;
+                r!(d) = value;
+                self.look()?;
+            }
+            Op::Change { d, slot, start, call } => {
+                let call = &code.calls[call as usize];
+                let Some(Lib::Change(run)) = call.lib else { return Err(fault("a builtin")) };
+                // Out of its register while it changes, so that it has only one owner.
+                let mut root = take_value(&mut r!(slot));
+                let mut cost = 0;
+                let result = walk(&mut root, &call.path, regs, &mut cost).and_then(|place| {
+                    let shared = match &*place {
+                        Value::List(items) => Arc::strong_count(items) > 1,
+                        Value::Map(map) => Arc::strong_count(map) > 1,
+                        _ => false,
+                    };
+                    if shared {
+                        cost += weight(place);
+                    }
+                    let value = run(place, &regs[start as usize..start as usize + call.args])?;
+                    match &*place {
+                        Value::List(items) if items.len() > self.limits.items => Err(too_large(self.limits.items)),
+                        Value::Map(map) if map.len() > self.limits.items => Err(too_large(self.limits.items)),
+                        _ => Ok(value),
+                    }
+                });
+                self.work(cost);
+                let result = match (result, call.builtin.name) {
+                    (Ok(value), "json.set") => nested(&root).map(|()| value),
+                    (result, _) => result,
+                };
+                r!(slot) = root;
+                r!(d) = result?;
+            }
+            Op::Print(a) => match &r!(a) {
+                Value::Str(text) => self.host.print(text),
+                other => self.host.print(&al_std::text(other)),
+            },
+            Op::Fail(a) => return Err(error("R008", al_std::text(&r!(a)))),
+
+            Op::NewList(d) => r!(d) = Value::list(vec![]),
+            Op::NewMap(d) => r!(d) = Value::Map(Arc::default()),
+            Op::List { d, start, n } => {
+                r!(d) = Value::list(take_all(&mut regs[start as usize..start as usize + n as usize]))
+            }
+            Op::Tuple { d, start, n } => {
+                let items = take_all(&mut regs[start as usize..start as usize + n as usize]);
+                r!(d) = Value::Tuple(Arc::new(items));
+            }
+            Op::Record { d, start, shape } => {
+                let Shape { name, names } = &code.shapes[shape as usize];
+                let fields = take_all(&mut regs[start as usize..start as usize + names.len()]);
+                let record = al_core::value::Record { name: name.clone(), names: names.clone(), fields };
+                r!(d) = Value::Record(Arc::new(record));
+            }
+            Op::Enum { d, start, of } => {
+                let (of, variant, n) = &code.enums[of as usize];
+                let args = take_all(&mut regs[start as usize..start as usize + n]);
+                let value = al_core::value::EnumValue { of: of.clone(), variant: *variant, args };
+                r!(d) = Value::Enum(Arc::new(value));
+            }
+            Op::PushSome(d, a) => match take_value(&mut r!(a)) {
+                Value::Some(v) => {
+                    let value = Arc::try_unwrap(v).unwrap_or_else(|v| (*v).clone());
+                    self.push(&mut r!(d), value)?;
+                }
+                Value::None => {}
+                _ => return Err(fault("an Option")),
+            },
+            Op::Extend(d, a) => {
+                let Value::List(more) = &r!(a) else { return Err(fault("a list")) };
+                let more = more.clone();
+                let Value::List(list) = &mut r!(d) else { return Err(fault("a list")) };
+                if list.len() + more.len() > self.limits.items {
+                    return Err(too_large(self.limits.items));
+                }
+                let mut cost = more.len() / 32;
+                items(list, more.len(), &mut cost).extend(more.iter().cloned());
+                self.work(cost);
+            }
+            Op::Insert { map, k, v } => {
+                let value = take_value(&mut r!(v));
+                let key = al_core::value::Key(r!(k).clone());
+                let Value::Map(map) = &mut r!(map) else { return Err(fault("a map")) };
+                let mut cost = 0;
+                let map = entries(map, &mut cost);
+                map.insert(key, value);
+                if map.len() > self.limits.items {
+                    return Err(too_large(self.limits.items));
+                }
+                self.work(cost);
+            }
+            Op::Len(d, a) => {
+                let n = match &r!(a) {
+                    Value::List(items) => items.len(),
+                    Value::Map(map) => map.len(),
+                    _ => return Err(fault("a list or a map")),
+                };
+                r!(d) = Value::Int(n as i64);
+            }
+            Op::MapGet { d, map, k } => {
+                let Value::Map(map) = &r!(map) else { return Err(fault("a map")) };
+                r!(d) = Value::option(map.get(&al_core::value::Key(r!(k).clone())).cloned());
+            }
+            Op::MapGetOr { d, map, k, other } => {
+                let Value::Map(map) = &r!(map) else { return Err(fault("a map")) };
+                r!(d) = map.get(&al_core::value::Key(r!(k).clone())).unwrap_or(&r!(other)).clone();
+            }
+            Op::Combine { how, d, list, keys } => {
+                let (list, keys) = (take_value(&mut r!(list)), take_value(&mut r!(keys)));
+                let (Value::List(list), Value::List(keys)) = (list, keys) else { return Err(fault("a list")) };
+                self.work(list.len() / 8);
+                r!(d) = combine(how, list, keys)?;
+            }
+            Op::Wrap { how, d, a } => {
+                let value = Arc::new(take_value(&mut r!(a)));
+                r!(d) = match how {
+                    Wrap::Some => Value::Some(value),
+                    Wrap::Ok => Value::Ok(value),
+                    Wrap::Err => Value::Err(value),
+                };
+            }
+            Op::Payload { d, a, i } => r!(d) = payload(&r!(a), i as usize)?,
+            Op::SetField { a, i, v } => {
+                let value = take_value(&mut r!(v));
+                set_field(&mut r!(a), i as usize, value)?;
+            }
+            Op::JsonField { d, a, key } => r!(d) = json_field(&r!(a), &code.keys[key as usize])?,
+            Op::Slice { d, a, i } => {
+                let value = slice(&r!(a), &r!(i))?;
+                self.work(weight(&value));
+                r!(d) = value;
+            }
+            Op::Set { slot, v, path } => {
+                let SetCode { path, op, json } = &code.sets[path as usize];
+                let value = take_value(&mut r!(v));
+                let mut root = take_value(&mut r!(slot));
+                let mut cost = 0;
+                let mut result = set(&mut root, path, *op, value, regs, &mut cost);
+                if *json && result.is_ok() {
+                    result = nested(&root);
+                }
+                self.work(cost);
+                r!(slot) = root;
+                result?;
+            }
+            Op::Range { d, a, b, inclusive } => {
+                let (from, to) = (int_of(&r!(a))?, int_of(&r!(b))?);
+                r!(d) = Value::Range(from, if inclusive { whole(BinOp::Add, to, 1)? } else { to });
+            }
+            Op::RangeToList(d, a) => r!(d) = self.list_of(&r!(a))?,
+            Op::ToJson { d, a, convert } => {
+                let mut value = take_value(&mut r!(a));
+                if convert {
+                    self.work(weight(&value));
+                    value = al_std::to_data(value)?;
+                }
+                nested(&value)?;
+                r!(d) = value;
+            }
+            Op::Join { d, parts } => {
+                let parts = &code.parts[parts as usize];
+                let text = self.join(parts, regs)?;
+                for part in parts {
+                    if let PartCode::Reg(reg, _, true) = part {
+                        r!(*reg) = Value::Unit;
+                    }
+                }
+                r!(d) = text;
+            }
+            Op::Append(d, a) => {
+                let Value::Str(more) = &r!(a) else { return Err(fault("Str")) };
+                let more = more.clone();
+                self.work(more.len() / 1024);
+                append(&mut r!(d), &more, self.limits.bytes)?;
+            }
+
+            Op::AppendConst(d, k) => {
+                let Value::Str(more) = &code.consts[k as usize] else { return Err(fault("Str")) };
+                append(&mut r!(d), more, self.limits.bytes)?;
+            }
+
+            Op::Empty(a) => {
+                return Err(match &r!(a) {
+                    Value::Err(e) => error("R008", al_std::text(e)),
+                    _ => error("R008", "there is no value here, it is None"),
+                });
+            }
+            Op::Failed(i) => return Err(failed(&code.fails[i as usize], regs)),
+            Op::NoArm => return Err(fault("an arm that fits")),
+            _ => return Err(fault("another instruction")),
+        }
+        Ok(())
+    }
+
+    /// A comparison of any two values.
+    fn test(&mut self, op: &Op, regs: &mut [Value]) -> bool {
+        let Op::JumpCmp { test, free, a, b, .. } = *op else { return false };
+        let (x, y) = (&regs[a as usize], &regs[b as usize]);
+        self.work(weight(x).min(weight(y)));
+        let yes = match test {
+            Test::Eq => x == y,
+            Test::Ne => x != y,
+            _ => test.holds(compare(x, y)),
+        };
+        if free & 1 != 0 {
+            regs[a as usize] = Value::Unit;
+        }
+        if free & 2 != 0 {
+            regs[b as usize] = Value::Unit;
+        }
+        yes
+    }
+
+    #[inline(always)]
+    fn push(&mut self, list: &mut Value, value: Value) -> Result<(), Fault> {
+        let Value::List(list) = list else { return Err(fault("a list")) };
+        if list.len() >= self.limits.items {
+            return Err(too_large(self.limits.items));
+        }
+        let mut cost = 0;
+        items(list, list.len() / 2 + 4, &mut cost).push(value);
+        if cost > 0 {
+            self.work(cost);
+        }
+        Ok(())
+    }
+
+    pub fn list_of(&mut self, range: &Value) -> Result<Value, Fault> {
+        let Value::Range(from, to) = *range else { return Err(fault("a range")) };
+        let count = to.saturating_sub(from).max(0) as usize;
+        if count > self.limits.items {
+            return Err(too_large(self.limits.items));
+        }
+        self.work(count / 32);
+        Ok(Value::list((from..to).map(Value::Int).collect()))
+    }
+
+    fn join(&mut self, parts: &[PartCode], regs: &[Value]) -> Result<Value, Fault> {
+        let mut out = take(&mut self.text);
+        out.clear();
+        for part in parts {
+            match part {
+                PartCode::Text(text) => out.push_str(text),
+                PartCode::Reg(reg, format, _) => match (&regs[*reg as usize], format) {
+                    (Value::Str(text), None) => {
+                        if out.len() + text.len() > self.limits.bytes {
+                            return Err(too_long(self.limits.bytes));
+                        }
+                        out.push_str(text);
+                    }
+                    (Value::Int(x), None) => decimal(&mut out, *x),
+                    (value, None) => out.push_str(&al_std::text(value)),
+                    (value, Some(format)) => out.push_str(&al_std::format(value, format)?),
+                },
+            }
+            if out.len() > self.limits.bytes {
+                return Err(too_long(self.limits.bytes));
+            }
+        }
+        self.work(out.len() / 1024);
+        let text = Value::str(&out);
+        // The space is used again for the next text, unless it is a lot.
+        if out.capacity() < 1 << 20 {
+            self.text = out;
+        }
+        Ok(text)
+    }
+}
+
+/// The next pair of a map or character of a text. False at the end.
+fn next(op: &Op, regs: &mut [Value]) -> Result<bool, Fault> {
+    let (s, d, item, after) = match *op {
+        Op::NextPair { s, k, v, .. } => {
+            let (Value::Map(map), Value::Int(at)) = (&regs[s as usize], &regs[s as usize + 1]) else { return Err(fault("a map")) };
+            let Some((key, value)) = map.get_index(*at as usize) else { return Ok(false) };
+            let (key, value, after) = (key.0.clone(), value.clone(), at + 1);
+            regs[v as usize] = value;
+            (s, k, key, after)
+        }
+        Op::NextChar { s, d, .. } => {
+            let (Value::Str(text), Value::Int(at)) = (&regs[s as usize], &regs[s as usize + 1]) else { return Err(fault("Str")) };
+            let Some(c) = text.get(*at as usize..).and_then(|rest| rest.chars().next()) else { return Ok(false) };
+            (s, d, character(c), at + c.len_utf8() as i64)
+        }
+        _ => return Err(fault("another instruction")),
+    };
+    regs[d as usize] = item;
+    regs[s as usize + 1] = Value::Int(after);
+    Ok(true)
+}
+
+fn int_of(value: &Value) -> Result<i64, Fault> {
+    if let Value::Int(x) = value { Ok(*x) } else { Err(fault("Int")) }
+}
+
+fn float_of(value: &Value) -> Result<f64, Fault> {
+    if let Value::Float(x) = value { Ok(*x) } else { Err(fault("Float")) }
+}
+
+fn clear(regs: &mut [Value]) {
+    for reg in regs {
+        if owns(reg) {
+            *reg = Value::Unit;
+        }
+    }
+}
+
+#[cold]
+fn grow(stack: &mut Vec<Value>, needed: usize) {
+    stack.resize(needed.max(stack.len() * 2), Value::Unit);
+}
+
+#[cold]
+pub fn too_deep(limit: usize) -> Fault {
+    error("R009", format!("more than {limit} calls inside of each other"))
+}
+
+#[cold]
+fn failed(fail: &FailCode, regs: &[Value]) -> Fault {
+    let mut msg = if fail.code == "R005" { format!("assert {}", fail.text) } else { fail.text.clone() };
+    if let Some((a, b)) = fail.sides {
+        let _ = write!(msg, ": left is {}, right is {}", show(&regs[a as usize]), show(&regs[b as usize]));
+    }
+    if let Some(why) = fail.msg {
+        msg = format!("{} ({msg})", al_std::text(&regs[why as usize]));
+    }
+    error(fail.code, msg)
+}

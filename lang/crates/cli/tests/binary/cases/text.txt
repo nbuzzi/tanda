@@ -1,0 +1,130 @@
+=== comments and names
+// one
+/* two /* nested */ still */
+let _a1 = 1; // needs, test, requires, ensures and result are names
+let needs = 2; let test = 3; let requires = 4; let ensures = 5; let result = 6;
+_a1 + needs + test + requires + ensures + result
+--- 0
+21
+
+=== numbers
+[1_000, 0xff, 0b101, 1.max(2), -9223372036854775807 - 1, 9223372036854775807]
+--- 0
+1000
+255
+5
+2
+-9223372036854775808
+9223372036854775807
+
+=== floats
+[1.5, 1e9, 2.0, 1e-7, 0.1 + 0.2, 1e300 * 10]
+--- 0
+1.5
+1000000000.0
+2.0
+1e-7
+0.30000000000000004
+1e+301
+
+=== escapes
+"tab[\t] quote[\"] single[\'] back[\\] smile[\u{1F600}] null[\0]".len()
+--- 0
+50
+
+=== a string over lines
+"one
+two\nthree"
+--- 0
+one
+two
+three
+
+=== raw text
+r"\d+\n" + r#" "quoted" "#
+--- 0
+\d+\n "quoted" 
+
+=== text in three quotes loses its indentation
+let code = """
+  fn a() {
+      b\n
+  }
+  """;
+code
+--- 0
+fn a() {
+    b\n
+}
+
+=== text in three quotes on one line
+"""say "hi" \n"""
+--- 0
+say "hi" \n
+
+=== holes
+let r = {name: "x", size: 1234.5678};
+let n = 42;
+f"{r.name}|{r.size:.2}|{n:>8}|{n:<5}|{n:05}|{{{n}}}|{if n > 1 { "many" } else { "one" }}|{"q".upper()}"
+--- 0
+x|1234.57|      42|42   |00042|{42}|many|Q
+
+=== holes in three quotes
+let n = 2;
+f"""
+  {{ "n": {n} }}
+  """
+--- 0
+{ "n": 2 }
+
+=== braces in plain text are text
+"{name}"
+--- 0
+{name}
+
+=== a missing ; at the end of a line
+let a = 1
+let b = a + 1
+print(b)
+b * 2
+--- 0
+2
+4
+
+=== precedence
+[2 + 3 * 4, 10 - 4 - 3, 7 / 2 * 2, -2 + 5, (2 + 3) * 4, 17 % 5]
+--- 0
+14
+3
+6
+3
+20
+2
+
+=== precedence of comparisons and logic
+[1 + 1 == 2 && 3 > 2, !false || false && false, !(1 > 2) == true]
+--- 0
+true
+true
+true
+
+=== blocks, records and maps
+let block = { let a = 1; a + 1 };
+let record = {a: 1, b: "x"};
+let map = {"a": 1};
+let key = "k";
+let other = {(key + "1"): 1, "z": 2};
+let numbers = {1: "one"};
+let empty: {Str: Int} = {:};
+(block, record, map, other, numbers, empty)
+--- 0
+[2,{"a":1,"b":"x"},{"a":1},{"k1":1,"z":2},{"1":"one"},{}]
+
+=== a name before { in the head of an if begins the block
+let ready = true;
+struct R { a: Int }
+if ready { print("yes") }
+match ready { true => 1, false => 0 }
+--- 0
+yes
+1

@@ -1,0 +1,11 @@
+needs write("summary.csv")
+struct Hit { service: Str, status: Int, ms: Int }
+let hits = read("logs/app.log").lines().filter_map(|l| {
+  let c = l.captures(r"\[([\w-]+)\] req=\w+ [A-Z]+ \S+ (\d{3}) ([\d.]+)(ms|s)$")?;
+  let ms = if c[4] == "s" { (c[3].float() * 1000).round() } else { c[3].int() };
+  Some(Hit { service: c[1], status: c[2].int(), ms: ms })
+});
+let rows = hits.group_by(|h| h.service).pairs().map(|(service, hs)| {
+  service: service, requests: hs.len(), errors: hs.count(|h| h.status >= 500), slowest_ms: hs.map(|h| h.ms).max()?
+});
+write("summary.csv", rows.sort_by(|r| (-r.errors, r.service)).csv());

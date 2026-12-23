@@ -1,0 +1,133 @@
+---
+title: From Python
+description: What you know from Python, how it is written here, and the traps between the two.
+---
+
+After this page you can turn a short Python script into a program in AI Lang, and you know where the same idea behaves in another way.
+
+## The same thing, side by side
+
+| Python | AI Lang |
+|---|---|
+| `x = 5` | `let x = 5;`, or `let mut x = 5;` when it changes |
+| `def f(x: int) -> int:` | `fn f(x: Int) -> Int { ... }` |
+| `lambda x: x + 1` | `\|x\| x + 1` |
+| `len(xs)` | `xs.len()` |
+| `int(s)`, `str(n)`, `float(n)` | `s.int()`, `str(n)`, `n.float()` |
+| `[f(x) for x in xs if g(x)]` | `xs.filter(g).map(f)` |
+| `{k: v for k, v in pairs}` | `pairs.to_map()` |
+| `x in xs`, `k in d` | `xs.contains(x)`, `d.has(k)` |
+| `a if c else b` | `if c { a } else { b }` |
+| `elif` | `else if` |
+| `for i, x in enumerate(xs):` | `for (i, x) in xs.enumerate() { }` |
+| `for k, v in d.items():` | `for (k, v) in d { }` |
+| `range(10)`, `range(1, 11)` | `0..10`, `1..=10` |
+| `xs[1:3]`, `xs[-1]` | `xs[1..3]`, `xs[-1]` |
+| `xs[::-1]` | `xs.rev()` |
+| `", ".join(xs)` | `xs.join(", ")` |
+| `f"{x:.2f}"` | `f"{x:.2}"` |
+| `r"\d+"`, `"""text"""` | The same, and `"""` is raw |
+| `{}`, `{"a": 1}` | `{:}`, `{"a": 1}` |
+| `None` | `None`, but only as an `Option` |
+| `d.get("a", 0)` | `d.get("a").or(0)` |
+| `d["a"]`, or a `KeyError` | `d["a"]`, or the error `R002` |
+| `try:` ... `except Exception as e:` | `match try { ... } { Ok(v) => ..., Err(e) => ... }` |
+| `raise ValueError("no")` | `fail("no")` |
+| `open(p).read()` | `read(p)` |
+| `Path(".").glob("**/*.py")` | `files("**/*.py")` |
+| `json.loads(s)` | `s.json()` |
+| `csv.DictReader(f)` | `text.csv()` |
+| `re.findall(p, s)`, `re.sub(p, new, s)` | `s.find_all(p)`, `s.replace_re(p, new)` |
+| `subprocess.run(["git", "status"], check=True)` | `exec("git", ["status"])` |
+| `os.environ.get("CI")` | `env("CI")` |
+| `sorted(xs, key=f, reverse=True)` | `xs.sort_by(f).rev()` |
+| `sum(x.n for x in xs)` | `xs.map(\|x\| x.n).sum()` |
+| `collections.Counter(xs)` | `xs.group_by(\|x\| x).pairs().map(\|(k, v)\| (k, v.len())).to_map()` |
+
+`True`, `False`, `and`, `or`, `not`, `'text'`, and `#` comments are accepted. So are names such as `append`, `strip`, `startswith` and `items`.
+For most others, the message says how it is written here.
+
+## A script, before and after
+
+```py
+import json
+from pathlib import Path
+
+names = []
+for path in sorted(Path("packages").glob("*/package.json")):
+    data = json.loads(path.read_text())
+    if not data.get("private"):
+        names.append({"name": data["name"], "version": data["version"]})
+for n in names:
+    print(n["name"], n["version"])
+```
+
+With these files:
+
+```json title="packages/core/package.json"
+{"name": "core", "version": "2.1.0"}
+```
+
+```json title="packages/tools/package.json"
+{"name": "tools", "version": "0.3.0", "private": true}
+```
+
+```ail
+struct Package { name: Str, version: Str, private: Option<Bool> }
+
+files("packages/*/package.json")
+  .map(|f| read(f.path).json::<Package>())
+  .filter(|p| !p.private.or(false))
+  .map(|p| {name: p.name, version: p.version})
+```
+
+```text output
+name	version
+core	2.1.0
+```
+
+## Traps
+
+**Division.** `7 / 2` is `3`, because both are `Int`. Python gives `3.5`. Write `7.0 / 2` or `n.float() / 2`. For negative numbers Python rounds down, and AI Lang cuts toward zero:
+
+```ail
+[7 / 2, -7 / 2, -7 % 3]
+```
+
+```text output
+3
+-3
+-1
+```
+
+In Python, `-7 // 2` is `-4` and `-7 % 3` is `2`.
+
+**Nothing is true or false but `Bool`.** `if name:` does not exist. Write what you mean: `if !name.is_empty()`, `if count != 0`, `if let Some(x) = found`.
+
+**`sort` gives a new list.** `xs.sort()` changes nothing by itself, like `sorted` in Python. The checker tells you when you do not use the result:
+
+```ail error=C023
+let mut xs = [3, 1, 2];
+xs.sort();
+xs
+```
+
+```text output
+C023 2:1 .sort() gives back a new value and changes nothing, and this value is not used: write xs = xs.sort() fix: xs = xs.sort()
+xs.sort();
+```
+
+**Assignment copies.** After `let mut b = a;`, a change to `b` does not show in `a`. In Python both names mean the same list.
+
+**A lambda cannot change what is outside.** There is no `nonlocal`. Use `for`, or `fold`.
+
+**Records are not dictionaries.** `{name: "x"}` is a record: its fields are known when the program is checked, and you write `r.name`. `{"name": "x"}` is a map, and all of its values have one type.
+
+**Whole numbers have an end.** `Int` has 64 bits. A result that does not fit is an error, and does not grow as in Python.
+
+**No indentation.** Blocks are between `{ }`, and `;` ends a statement. The last expression without `;` is the result, so there is nothing to print at the end.
+
+## What there is not
+
+No classes, exceptions with types, generators, decorators, list comprehensions, `with`, imports or packages. When you need a library, stay in Python: see
+[When not to use it](/why/#when-not-to-use-it).

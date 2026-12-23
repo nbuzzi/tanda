@@ -1,0 +1,147 @@
+---
+title: Connect your agent
+description: Give AI Lang to Claude Code, Codex or another MCP client, choose the limits, and write the lines for AGENTS.md.
+---
+
+After this page your agent has AI Lang as a tool, with the limits that you chose, and knows when to use it.
+
+`ail mcp` is a server for the [Model Context Protocol](https://modelcontextprotocol.io) over standard input and output. The client starts it. It opens no port
+and sends nothing anywhere on its own. It has two tools:
+
+| Tool | Arguments | What it does |
+|---|---|---|
+| `ail` | `code`, and `plan` (true or false) | Runs a program. With `plan` it shows the diffs and writes nothing. |
+| `ail_undo` | none | Takes back the files that the last program changed, if nobody changed them since. |
+
+The description of the tool `ail` has the short guide of the language, the names of all functions and the limits you set. An agent needs nothing else to begin.
+
+You need `ail` in your `PATH`; see [Install](/install/). Otherwise write its full path in place of `ail` below.
+
+## Claude Code
+
+In the folder of your project:
+
+```sh
+claude mcp add ail -- ail mcp --allow-exec=git
+```
+
+Everything after `--` is the command that Claude Code starts. Add `--scope project` before the name to write the server into `.mcp.json`, which you can share with
+your team in Git:
+
+```json
+{
+  "mcpServers": {
+    "ail": {
+      "command": "ail",
+      "args": ["mcp", "--allow-exec=git"]
+    }
+  }
+}
+```
+
+`claude mcp list` says whether it connects, and `/mcp` shows the same inside of a session. The tools are called `mcp__ail__ail` and `mcp__ail__ail_undo` in
+permission rules. The [Claude Code documentation](https://code.claude.com/docs/en/mcp) has the rest.
+
+## Codex
+
+```sh
+codex mcp add ail -- ail mcp --allow-exec=git
+```
+
+Or write it into `~/.codex/config.toml`, or into `.codex/config.toml` of a project that Codex trusts:
+
+```toml
+[mcp_servers.ail]
+command = "ail"
+args = ["mcp", "--allow-exec=git"]
+tool_timeout_sec = 120
+```
+
+`codex mcp list` shows it. The [Codex documentation](https://developers.openai.com/codex/mcp) has the rest.
+
+## Other clients
+
+Any client that starts MCP servers over stdio works the same way: the command is `ail`, and the first argument is `mcp`. The project is the folder in which the
+client starts the server. When that is not the folder you want, say it:
+
+```json
+{
+  "mcpServers": {
+    "ail": {
+      "command": "ail",
+      "args": ["mcp", "--root", "/path/to/project"]
+    }
+  }
+}
+```
+
+An agent without MCP can use the command: `ail -` reads a program from standard input, and `ail guide` prints the guide.
+
+## Which limits to give
+
+Without options, a program reads and writes files inside the project folder, and nothing else. It cannot start programs, use the network or read
+environment variables. You decide what to add when you start the server, and no program can widen it.
+
+| Option | What it allows |
+|---|---|
+| `--read-only` | Writes nothing. Good for questions about a project. |
+| `--allow-exec=git,cargo` | Starts these programs |
+| `--allow-net=api.github.com` | HTTP to these hosts. `*.example.com` means every host below it |
+| `--allow-env=CI,HOME` | Reads these variables |
+| `--allow-read DIR`, `--allow-write DIR` | Another folder, besides the project |
+| `--seconds N` | Time for one program, 60 by default |
+
+Give the least that the work needs:
+
+- **To look around:** `ail mcp --read-only`.
+- **To edit:** `ail mcp`. This is a good start.
+- **To edit and test:** name the programs that test: `--allow-exec=git,cargo`.
+
+:::danger[An allowed program is not limited]
+The limits hold for the program in AI Lang. They do not hold for the programs that it starts. Whoever allows `python3`, `node`, `bash`, or a build
+tool that runs scripts of the project allows everything that your user can do, and that includes files outside of the project and the network. `--allow-exec` without names allows
+every program. For code that you do not trust, use a container or a virtual machine.
+:::
+
+Your client's own permission prompts still apply: the client asks before it calls the tool, unless you told it not to.
+
+## What to write in AGENTS.md
+
+The description of the tool already teaches the language. In `AGENTS.md`, or `CLAUDE.md`, say only when to use it and what is special in your project:
+
+```md
+## Tool `ail`
+
+Use the tool `ail` when a task has several steps on files, data or commands: write one program that does all of them.
+
+- Changes to three or more files, or the same change in many places: one program with `files`, `edit` and `edit_all`.
+- Questions about long files: compute the answer in the program and return only that. Do not print whole files.
+- For one small read or edit, use the normal tools.
+- For a large change, call it with `plan: true` first and read the diffs.
+- If the program changes code, run the tests in the same program and `fail(...)` when they do not pass. Then no file changes.
+- When a program is refused, repair what the message says and send it again. Nothing ran.
+- Never touch `vendor/` or `generated/`.
+```
+
+Replace the last line with the rules of your project. Do not copy the guide of the language into the file: your agent would pay for it twice.
+
+## See what it did
+
+Every answer ends with the changed files, one per line:
+
+```text
+~ src/api.rs +12 -4
++ src/limits.rs +30
+```
+
+Git shows you the same, and `ail undo` in a terminal takes back the last run that wrote files.
+
+## When something is wrong
+
+| What you see | What to do |
+|---|---|
+| The server does not connect | Run `ail --version` in the terminal that starts the client. If it is not found, write the full path as the command. |
+| `R011 ... the user has not allowed it` | Add the option from the table above, and restart the server. |
+| `R010 there is no "..."` for a file that is there | The server started in another folder. Add `--root`. |
+| `R009 it took more than 60 s` | Raise `--seconds`, and the time limit of the client as well. |
+| The agent never uses it | Add the section to `AGENTS.md`. |

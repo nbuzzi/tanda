@@ -1,0 +1,5 @@
+needs write("balances.csv")
+struct Booking { tx: Int, account: Int, amount: Int }
+let list = read("ledger.jsonl").jsonl::<Booking>().map(|b| (b.tx, b)).to_map().values();
+let rows = list.group_by(|b| b.account).pairs().map(|(account, bs)| {account: account, balance: bs.map(|b| b.amount).sum()});
+write("balances.csv", rows.sort_by(|r| r.account).csv());

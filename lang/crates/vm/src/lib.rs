@@ -1,1 +1,75 @@
+//! The machine that runs a checked program. `compile` turns the tree into a flat list of instructions with registers, which takes some
+//! microseconds, and `exec` runs them.
+mod code;
+mod compile;
+mod exec;
+mod info;
+mod parallel;
+mod values;
 
+use al_core::{hir, Error, Host, Value};
+use std::time::{Duration, Instant};
+
+/// When one of these is passed the program stops with R009, which `try` does not catch.
+#[derive(Debug, Clone)]
+pub struct Limits {
+    pub seconds: u64,
+    /// Values in one list or map
+    pub items: usize,
+    /// Calls inside of each other
+    pub depth: usize,
+    /// One text or data
+    pub bytes: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits { seconds: 60, items: 10_000_000, depth: 1000, bytes: 256 << 20 }
+    }
+}
+
+/// Room for values nested deeply and for `par_map` inside of `par_map`. The system only gives what is used.
+const STACK: usize = 256 << 20;
+/// A result with more levels than this could not be shown or freed by the caller.
+const MAX_RESULT: usize = 300;
+
+/// Runs the statements of a program and gives its value. The caller calls `declare` before and `commit` after.
+pub fn run(program: &hir::Program, host: &dyn Host, limits: &Limits) -> Result<Value, Error> {
+    start(program, &program.main, host, limits)
+}
+
+/// Runs one `test`. It is an error when it fails.
+pub fn run_test(program: &hir::Program, index: usize, host: &dyn Host, limits: &Limits) -> Result<(), Error> {
+    let (_, test) = program.tests.get(index).ok_or_else(|| Error::new("R002", format!("there is no test {index}")))?;
+    start(program, test, host, limits).map(|_| ())
+}
+
+fn start(program: &hir::Program, main: &hir::Func, host: &dyn Host, limits: &Limits) -> Result<Value, Error> {
+    let code = compile::compile(program, main)?;
+    let until = Instant::now().checked_add(Duration::from_secs(limits.seconds));
+    let run = || exec::Vm::new(&code, host, limits, until).run(&mut vec![], 0, 0).map_err(|error| *error);
+    if !code.deep {
+        return run();
+    }
+    // Most programs do without a thread of their own, which costs more than running a small one.
+    let run = || {
+        let value = run()?;
+        if values::deeper(&value, MAX_RESULT) {
+            return Err(Error::new("R009", format!("the result is nested more than {MAX_RESULT} levels")));
+        }
+        Ok(value)
+    };
+    std::thread::scope(|scope| {
+        let thread = std::thread::Builder::new().stack_size(STACK).spawn_scoped(scope, run);
+        match thread {
+            Ok(thread) => thread.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+            Err(e) => Err(Error::new("R009", format!("the system gives no thread to run in: {e}"))),
+        }
+    })
+}
+
+/// How long it takes to compile a program, for the measurements in `examples`.
+#[doc(hidden)]
+pub fn compile_only(program: &hir::Program) -> Result<usize, Error> {
+    compile::compile(program, &program.main).map(|code| code.ops.len())
+}

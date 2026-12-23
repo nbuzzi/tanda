@@ -1,0 +1,23 @@
+<!doctype html>
+<!-- The picture that other sites show for a link. Open it at 1200 x 630, with #es for Spanish, and save it as public/social-en.png or social-es.png. -->
+<meta charset="utf-8" />
+<style>
+  @font-face { font-family: Archivo; font-weight: 100 900; font-stretch: 62% 125%; src: url(../node_modules/@fontsource-variable/archivo/files/archivo-latin-wdth-normal.woff2); }
+  body { width: 1200px; height: 630px; margin: 0; position: relative; overflow: hidden; color: #0f1e17; font-family: Archivo; background: repeating-linear-gradient(#e4f0e7 0 28px, #fbfdfb 28px 56px) 0 7px; }
+  .calls { position: absolute; left: 0; top: 35px; width: 210px; height: 560px; background: repeating-linear-gradient(transparent 0 11px, #0f1e17 11px 17px, transparent 17px 28px); }
+  svg { position: absolute; left: 236px; top: 35px; height: 560px; width: 70px; fill: #07603c; }
+  main { position: absolute; left: 350px; top: 150px; width: 800px; }
+  b { font-size: 38px; font-weight: 700; font-stretch: 114%; color: #07603c; }
+  h1 { margin: 22px 0 26px; font-size: 80px; line-height: 0.98; font-weight: 720; font-stretch: 118%; letter-spacing: -0.035em; white-space: pre-line; }
+  p { margin: 0; font-size: 31px; line-height: 1.35; }
+</style>
+<div class="calls"></div>
+<svg viewBox="0 0 70 570"><path d="M0 0C28 0 42 14 42 42V238C42 262 50 278 70 284V286C50 292 42 308 42 332V528C42 556 28 570 0 570V565C20 565 30 552 30 528V326C30 306 38 292 52 285C38 278 30 264 30 244V42C30 18 20 5 0 5Z" /></svg>
+<main><b>AI Lang</b><h1></h1><p></p></main>
+<script>
+  const [title, text] = location.hash === "#es"
+    ? ["Muchas llamadas,\nun solo programa", "Un lenguaje chico y con tipos para agentes de IA. Se verifica antes de ejecutar. Los archivos cambian todos juntos o ninguno."]
+    : ["Many tool calls,\none program", "A small typed language for AI agents. Checked before it runs. Files change together or not at all."];
+  document.querySelector("h1").textContent = title;
+  document.querySelector("p").textContent = text;
+</script>

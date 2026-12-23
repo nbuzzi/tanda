@@ -1,0 +1,92 @@
+needs write("reports", "out"), exec("git", "cargo")
+needs net("api.example.com")
+
+/* What this shows: every part of the language, /* also nested comments */ and text that is not ASCII: ñandú, 日本語, 🙂 */
+const LIMIT: Int = 1_000;
+const NAMES = ["a", "b", 'c'];
+
+#[derive(Debug, Clone)]
+struct Row { name: Str, size: Int, tags: [Str], owner: Option<Str> }
+
+struct Empty {}
+
+enum Shape {
+    Circle(Float),
+    Rect(Float, Float),
+    Point,
+}
+
+fn big(rows: [Row], min: Int) -> [Row]
+  requires min >= 0, rows.len() < 1000000
+  ensures result.all(|r| r.size >= min)
+{
+  rows.filter(|r| r.size >= min).sort_by(|r| -r.size)
+}
+
+fn area(s: Shape) -> Float {
+    match s {
+        Shape::Circle(r) => 3.14159 * r * r,
+        Shape::Rect(w, h) if w == h => { w * w }
+        Shape::Rect(w, h) => w * h,
+        Shape::Point => 0.0,
+    }
+}
+
+fn classify(n: Int) -> Str {
+    if n < 0 { return "negative"; }
+    match n {
+        0 => "zero",
+        1..=9 | 11 => "small",
+        10 => "ten",
+        _ if n % 2 == 0 && !(n == 100) => "even",
+        _ => f"{n:>8} is {n:05} or {{plain}}",
+    }
+}
+
+fn pairs(m: {Str: Int}, f: fn(Str, Int) -> Bool) -> [(Str, Int)] {
+    let mut out = [];
+    for (k, v) in m {
+        if f(k, v) { out.push((k, v)); } else { continue; }
+    }
+    out
+}
+
+test "ñandú: areas" {
+    assert area(Shape::Circle(1.0)) > 3.0, "a circle";
+    assert_eq!(classify(-1), "negative");
+    assert big([], 0).is_empty()
+}
+
+let rows = read("sizes.csv").csv::<Row>();
+let first: Option<Row> = rows.get(0);
+let text = """
+    select *
+      from "t"
+    where a = 'x'
+    """;
+let raw = r#"C:\temp\"quoted""#;
+let mut total = 0;
+for row in rows {
+    total += row.size;
+    if let Some(owner) = row.owner { print(f"{owner}: {row.name}"); }
+}
+let mut i = 0;
+while i < 10 { i += 1; if i == 5 { break; } }
+loop { i -= 1; if i <= 0 { break } }
+let result = try { exec("git", ["status", "--short"]).out.lines() };
+let data = {"key": [1, 2.5, 0xff, 0b101], (f"k{i}"): [], "ñ": [i]};
+let record = {name: "x", size: i, ..first?};
+let nested = f"""
+    <ul>
+      {rows.map(|r| f"<li>{r.name}: {r.size:>10}</li>").join("\n")}
+    </ul>
+    """;
+let part = rows[1..3].map(|r| r.name).join(", ");
+write("reports/big.json", big(rows, LIMIT).to_json());
+write("out/list.txt", f"{rows.len()} rows\n{nested}\u{1F600}");
+match result {
+    Ok(lines) => print(lines.len()),
+    Err(e) => { print(e); fail(e) }
+}
+let pick = if total > 10 && part != "" || i == 0 { rows[..2] } else if total == 3 { rows[2..] } else { rows };
+{count: rows.len(), total, area: area(Shape::Rect(2.0, 3.5)), last: rows[-1].name}

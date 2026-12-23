@@ -1,0 +1,301 @@
+---
+title: Type system
+description: Every type, what converts to what, where types are written, and what can be compared, sorted, used as a key or read from data.
+---
+
+After this page you can say which type a value has, and why a program is refused with [C023](/error-codes/#c023) or [C024](/error-codes/#c024). [Types](/types/) in the guide goes through the same subject step by step.
+
+All types are checked before the program runs. Four things about data are only known while it runs: numbers out of range, positions and keys that are not there, the contents of a `Json`, and texts that are read as something else.
+
+## All types
+
+| Type | Values | In data and output |
+|---|---|---|
+| `Bool` | `true`, `false` | `true` |
+| `Int` | whole numbers of 64 bits with sign | `42` |
+| `Float` | IEEE 754 numbers of 64 bits | `42.0`, `1e+16` |
+| `Str` | text in Unicode; positions count characters | the text |
+| `Bytes` | bytes of a file | `<120 bytes>`; does not fit in JSON |
+| `Json` | any JSON value, looked at while the program runs | compact JSON |
+| `Range` | `0..5`, `1..=9` | `0..5` |
+| `()` | the value of what has no value | nothing |
+| `[T]` | list | |
+| `{K: V}` | map, in the order of insertion | |
+| `{a: T, b: U}` | record | |
+| `(A, B)` | tuple | a JSON list |
+| `Option<T>` | `Some(x)` or `None` | `x`, or `null` in JSON |
+| `Result<T, E>` | `Ok(x)` or `Err(e)`; without `E` it is `Str` | `{"Ok":x}`, `{"Err":e}` |
+| `fn(A, B) -> C` | function or lambda | `<fn>` |
+| a `struct` | record with a name | as a record |
+| an `enum` | one of its cases | `"Dot"`, `{"Circle":1.5}`, `{"Rect":[2.0,5.0]}` |
+
+Four records exist already, because builtins give them back:
+
+| Record | Fields |
+|---|---|
+| `File` | `path: Str`, `name: Str`, `ext: Str`, `size: Int`, `modified: Int`, `dir: Bool` |
+| `Hit` | `path: Str`, `line: Int`, `text: Str` |
+| `Out` | `code: Int`, `out: Str`, `err: Str` |
+| `Resp` | `status: Int`, `body: Str`, `headers: {Str: Str}` |
+
+There are no type parameters in your own functions, structs and enums, and no traits, classes or methods with a receiver. Methods of the language work on every list, map, Option and Result.
+
+## Where types are written
+
+- The types of parameters, results, fields and cases are always written.
+- Everything else is found out from its use, also in lambdas. A type after a name is allowed: `let sizes: [Int] = [];`.
+- `_` asks for a part to be found out: `let rows: [_] = ...`. It cannot stand in the signature of a function.
+- When a type cannot be found out, the program is refused with [C024](/error-codes/#c024).
+
+```ail
+let mut names = [];
+names.push("a");
+let longest = |a, b| if a.len() > b.len() { a } else { b };
+names.push(longest("xy", "z"));
+names
+```
+
+```text output
+a
+xy
+```
+
+A builtin that reads data takes its type between `::<` and `>`, or from the place where the value goes. These are the same:
+
+```ail
+let a = "[1, 2]".json::<[Int]>();
+let b: [Int] = "[1, 2]".json();
+a == b
+```
+
+```text output
+true
+```
+
+## Conversions
+
+Four conversions happen without being written:
+
+| From | To | Where |
+|---|---|---|
+| Int | Float | a Float is expected, or the other side of an operator is Float |
+| Range | `[Int]` | a list is expected; every method of lists works on a range |
+| record | record with a name, and back | the fields have the same names and types, in any order |
+| a value that JSON can hold | Json | a Json is expected, or the other side of `==` is Json |
+
+```ail
+struct Point { x: Int, y: Int }
+fn sum(p: Point) -> Int { p.x + p.y }
+
+print(1 + 2.5);
+let half: [Float] = [1, 2.5];
+print(half);
+print(sum({y: 1, x: 2}));
+let body: Json = {name: "a", tags: ["x", 1], ready: true};
+body
+```
+
+```text output
+3.5
+[1.0,2.5]
+3
+{"name":"a","tags":["x",1],"ready":true}
+```
+
+Everything else is written:
+
+| From | To | Written |
+|---|---|---|
+| Str | Int, Float | `text.int()`, `text.float()`; error R004 when it is not a number |
+| anything | Str | `str(x)`, `f"{x}"` |
+| Float | Int | `x.round()`, `x.floor()`, `x.ceil()` |
+| `[Int]` | `[Float]` | `xs.map(\|x\| x.float())` |
+| Json | a value | `j.int()`, `j.str()`, `j.to::<Row>()` and others |
+| Str | Bytes, and back | `text.bytes()`, `bytes.text()` |
+
+Two structs with different names never fit, not even with the same fields. No value counts as true or false except a Bool.
+
+```ail error=C023
+let count = "3";
+count + 1
+```
+
+```text output
+C023 2:1 + does not work on Str and Int: write f"{a}{b}", or str(...) around the other
+count + 1
+```
+
+## Numbers
+
+- Int does not wrap around. A result outside of 64 bits, and `/` or `%` by zero, stop the program with [R001](/error-codes/#r001).
+- `/` and `%` on Int cut toward zero: `-7 / 2` is `-3` and `-7 % 3` is `-1`.
+- Float follows IEEE 754: `7.0 / 0.0` is `inf`, and `0.1 + 0.2` is `0.30000000000000004`.
+- A Float shows a point even when it is whole, so `2.0` stays different from `2`.
+
+## Lists and maps
+
+- All items of a list have one type, and so do all keys and all values of a map. Records that stand in one list have the same fields.
+- Keys are Bool, Int, Str, or tuples of these.
+- A map keeps the order in which its keys came. Replacing a value keeps the place of its key.
+- For data of mixed kinds there is `Json`, or an `enum`.
+
+```ail
+let mut size_of = {("img", "png"): 10};
+size_of[("doc", "txt")] = 3;
+size_of[("img", "png")] = 11;
+size_of.pairs().map(|(key, size)| f"{key.0}.{key.1} {size}")
+```
+
+```text output
+img.png 11
+doc.txt 3
+```
+
+## Records, structs and enums
+
+A record is a type by its fields. A `struct` gives it a name. An `enum` has cases, each with no values or with some. None of them may contain itself: a tree is a list whose items hold positions in it.
+
+```ail
+struct Node { name: Str, parent: Option<Int> }
+
+let nodes: [Node] = [
+  {name: "root", parent: None},
+  {name: "src", parent: Some(0)},
+  {name: "main", parent: Some(1)},
+];
+
+fn path(nodes: [Node], at: Int) -> Str {
+  match nodes[at].parent {
+    Some(up) => path(nodes, up) + "/" + nodes[at].name,
+    None => nodes[at].name,
+  }
+}
+path(nodes, 2)
+```
+
+```text output
+root/src/main
+```
+
+Every field is given when a record is made, also an Option. Only when a record is read from data may an Option be missing.
+
+## Option and Result
+
+There is no null. What may be missing has the type `Option<T>`, and `T` is never accepted in its place or the other way round: `5` is not `Some(5)`. `Result<T, E>` holds a value or the reason why there is none; `try` gives a `Result<T, Str>`.
+
+```ail error=C023
+let sizes = [3, 5];
+sizes.first() + 1
+```
+
+```text output
+C023 2:1 + does not work on Option<Int> and Int: take the value out of the Option with ? or .or(...), or write Some(...)
+sizes.first() + 1
+```
+
+Take the value out with `.or(0)`, `.expect("why")`, `?` or `match`. [Builtins](/builtins/) has all their methods.
+
+## Json
+
+A value of type `Json` is looked at while the program runs. It is what `text.json()` gives when no type is asked for.
+
+| Form | Result |
+|---|---|
+| `j.name` `j["name"]` `j[0]` | the part, as Json; error R003 or R002 when it is not there |
+| `j.get("name")` | an Option; None when it is not there or null |
+| `j == 5` `j == "a"` | the other side becomes Json, so `5` and `"5"` are different |
+| `f"{j}"` `str(j)` | text without quotes, everything else as JSON |
+| `for x in j` | the items of a list; error R004 when it is not one |
+| `j.name = v` | changes a field or an item when `j` is `let mut` |
+
+There is no arithmetic on Json. Take the value out first, with `.int()`, `.float()`, `.str()`, `.bool()`, `.list()` or `.to::<T>()`.
+
+```ail
+let mut j = r#"{"name": "api", "port": 80, "tags": ["a", "b"], "owner": null}"#.json();
+j.port = j.port.int() + 1;
+for tag in j.tags { print(f"tag {tag}"); }
+print(j.get("owner"));
+j
+```
+
+```text output
+tag a
+tag b
+None
+{"name":"api","port":81,"tags":["a","b"],"owner":null}
+```
+
+## Typed reading
+
+`text.json::<T>()`, `.jsonl`, `.yaml`, `.toml`, `.csv` and `j.to::<T>()` read data as a type.
+
+- A field that the type has must be in the data, unless its type is an Option. Missing and null are both None.
+- A field that only the data has is ignored.
+- A value of another kind is [R004](/error-codes/#r004), with the path to it.
+- An enum is read from the name of a case, from `{"Case": value}`, or from `{"Case": [value, value]}` when it holds several.
+- In CSV every field is text. It is read as the type of the field with its name: an empty one is None for an Option, and `""` for a Str. `00123` stays `00123` as a Str.
+- Without a type, CSV gives rows of the type `{Str: Str}`, and the other formats give Json. Nothing is guessed.
+- A function and `Bytes` cannot be read.
+
+```ail error=R004
+struct Server { name: Str, port: Int, note: Option<Str> }
+
+let text = """
+  [{"name": "a", "port": 80, "extra": true},
+   {"name": "b", "port": "81"}]
+  """;
+text.json::<[Server]>()
+```
+
+```text output
+R004 7:1 [1].port: expected Int, found "81"
+text.json::<[Server]>()
+```
+
+## What can be compared, sorted and used as a key
+
+| Type | `==` | `<`, `.sort()`, `.min()` | key of a map | `.to_json()` |
+|---|---|---|---|---|
+| Bool, Int, Str | yes | yes | yes | yes |
+| Float | yes | yes | no | yes, except `inf` and `NaN` |
+| tuple | as its parts | as its parts | as its parts | yes |
+| list | as its items | as its items | no | yes |
+| map, record, enum, Option, Result, Json | yes | no | no | yes |
+| Bytes | yes | no | no | no |
+| function | no | no | no | no |
+
+`==` compares contents, and records by the names of their fields. Text is ordered by the code points of its characters, so `"B"` comes before `"a"`. To sort records, give a key: `rows.sort_by(|r| r.size)`, or `|r| (r.kind, -r.size)` for two.
+
+## Values are copied
+
+Two variables never share a list, map or record. Changing one does not change the other, and a function that receives a value cannot change that of its caller. There are no references. `&` and `*` are accepted and mean nothing.
+
+```ail
+let first = [1, 2];
+let mut second = first;
+second.push(3);
+print(first.len());
+second.len()
+```
+
+```text output
+2
+3
+```
+
+Only variables of `let mut` change, with an assignment or with one of these methods: `push`, `pop`, `insert`, `remove` and `extend` of lists, `insert` and `remove` of maps, `set` and `remove` of Json. To give a changed value back, return it:
+
+```ail
+fn with_total(sizes: [Int]) -> [Int] {
+  let mut sizes = sizes;
+  sizes.push(sizes.sum());
+  sizes
+}
+with_total([1, 2])
+```
+
+```text output
+1
+2
+3
+```

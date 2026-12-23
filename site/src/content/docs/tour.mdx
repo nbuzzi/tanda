@@ -1,0 +1,474 @@
+---
+title: Tour of the language
+description: The whole language in one sitting, with small programs that build on each other.
+---
+
+After this page you can read any program in AI Lang and write most of them. It takes one sitting. Every example is a complete program, unless
+it says that it is a fragment, and the text under it is what it shows.
+
+If you know Rust, much of this looks familiar. [From Rust](/from-rust/) lists what differs, and [From Python](/from-python/) does the same for Python.
+
+## Values and names
+
+```ail
+let name = "logo.png";
+let size = 48_200;
+let mut total = 0;
+total += size;
+f"{name}: {total} bytes, {total.float() / 1024.0:.1} KB"
+```
+
+```text output
+logo.png: 48200 bytes, 47.1 KB
+```
+
+`let` gives a name to a value, and it cannot change. `let mut` can. You do not write types here, because they are found out: `size` is an
+`Int`, `name` is a `Str`.
+
+`f"..."` is text with holes. After a colon you say how the value is shown: `:.1` is one decimal, `:>8` puts it at the right of 8 places, `:05` fills with zeros.
+
+The last expression has no `;`, and it is the result of the program.
+
+## Text
+
+```ail
+let line = "  2026-03-02 ERROR disk full  ".trim();
+let day = line[..10];
+let (date, rest) = line.split_once(" ").expect("a date");
+print(rest.lower());
+print(line.replace("disk", "memory"));
+print(line.words().len());
+day == date
+```
+
+```text output
+error disk full
+2026-03-02 ERROR memory full
+4
+true
+```
+
+Text has methods: `trim`, `split`, `lines`, `contains`, `replace` and others. `s[..10]` is a part of it, counted in characters. `print` shows a line before the
+result.
+
+There are more ways to write text. `r"\d+"` is raw, which is what you want for a regex. `"""` starts text of several lines, raw as well, without the
+indentation of the closing `"""`.
+
+```ail
+let page = """
+    <h1>Report</h1>
+      <p>No "escapes" here: \n stays as it is.</p>
+    """;
+print(page.trim_end());
+page.captures(r"<h1>(.*)</h1>").expect("a title")[1]
+```
+
+```text output
+<h1>Report</h1>
+  <p>No "escapes" here: \n stays as it is.</p>
+Report
+```
+
+## Lists and functions without a name
+
+```ail
+let sizes = [310, 48200, 9120000, 75];
+let small = sizes.filter(|n| n < 1000);
+print(small);
+print(sizes.sum());
+print((1..=4).map(|n| n * n));
+sizes.sort().rev().take(2)
+```
+
+```text output
+[310,75]
+9168585
+[1,4,9,16]
+9120000
+48200
+```
+
+`|n| n < 1000` is a function without a name, a *lambda*. `1..=4` is a range that includes 4; `1..4` does not. `sort` gives a new list and leaves `sizes`
+as it was.
+
+`xs[0]` is the first item and `xs[-1]` the last. An item that is not there stops the program:
+
+```ail error=R002
+let sizes = [310, 48200];
+sizes[5]
+```
+
+```text output
+R002 2:1 no item 5 in a list of 2
+sizes[5]
+```
+
+## Loops
+
+```ail
+let mut longest = "";
+for word in "one program does it".words() {
+  if word.len() > longest.len() { longest = word; }
+}
+let mut n = 27;
+let mut steps = 0;
+while n != 1 {
+  n = if n % 2 == 0 { n / 2 } else { 3 * n + 1 };
+  steps += 1;
+}
+f"{longest}, {steps} steps"
+```
+
+```text output
+program, 111 steps
+```
+
+`if` has a value, so there is no `? :`. A lambda works on a copy of what is outside of it, and cannot change it. That is why the loop is a `for`:
+
+```ail error=C031
+let mut total = 0;
+[1, 2, 3].each(|n| total += n);
+total
+```
+
+```text output
+C031 2:20 total was captured: a lambda works on a copy, so use for, or .fold(...), to change it
+[1, 2, 3].each(|n| total += n);
+```
+
+## Records and maps
+
+A *record* has fields that you know when you write the program. A *map* has keys that you do not know.
+
+```ail
+struct Source { path: Str, size: Int }
+
+let sources = [
+  Source { path: "a.rs", size: 120 },
+  Source { path: "b.rs", size: 80 },
+  Source { path: "c.md", size: 40 },
+];
+let mut by_kind: {Str: Int} = {:};
+for f in sources {
+  let kind = f.path.split(".")[-1];
+  by_kind[kind] = by_kind.get(kind).or(0) + f.size;
+}
+by_kind
+```
+
+```text output
+rs	200
+md	40
+```
+
+`{:}` is the empty map. You can write a record without declaring a `struct`: `{path: "a.rs", size: 120}`. What tells it from a map is the
+quotes: `{path: 1}` is a record, `{"path": 1}` is a map.
+
+A list of records is the shape that you will return most often, because it comes out as a table:
+
+```ail
+["a.rs", "notes.md"].map(|p| {file: p, letters: p.len()})
+```
+
+```text output
+file	letters
+a.rs	4
+notes.md	8
+```
+
+## What may be missing
+
+There is no null. A value that may be missing is an `Option`: `Some(x)` or `None`. You have to say what happens when it is missing, and the
+checker does not let you forget:
+
+```ail error=C023
+let ports = {"web": 80};
+ports.get("db") + 1
+```
+
+```text output
+C023 2:1 + does not work on Option<Int> and Int: take the value out of the Option with ? or .or(...), or write Some(...)
+ports.get("db") + 1
+```
+
+There are four ways to go on:
+
+```ail
+let ports = {"web": 80};
+let a = ports.get("db").or(5432);
+let b = match ports.get("web") {
+  Some(p) => p,
+  None => 0,
+};
+if let Some(p) = ports.get("ssh") { print(p); }
+let c = ports.get("web").expect("web has to have a port");
+[a, b, c]
+```
+
+```text output
+5432
+80
+80
+```
+
+`expect` stops the program with your message when there is nothing.
+
+## Read files
+
+Here is a project with two files:
+
+```json title="services.json"
+[
+  {"name": "web", "port": 8080, "team": "core"},
+  {"name": "mail", "port": 2525}
+]
+```
+
+```toml title="limits.toml"
+[web]
+memory = 512   # MB
+
+[mail]
+memory = 128
+```
+
+Say what the data looks like, and read it as that:
+
+```ail
+struct Service { name: Str, port: Int, team: Option<Str> }
+
+let services = read("services.json").json::<[Service]>();
+let limits = read("limits.toml").toml();
+services.map(|s| {
+  name: s.name,
+  port: s.port,
+  memory: limits[s.name].memory.int(),
+  team: s.team.or("nobody"),
+})
+```
+
+```text output
+name	port	memory	team
+web	8080	512	core
+mail	2525	128	nobody
+```
+
+With a type, every field has to be there and have the right kind, unless it is an `Option`. If `port` were `"80x"`, the message would say
+`[1].port: expected Int, found "80x"`.
+
+Without a type you get `Json`: data that you look into field by field, and take out with `int()`, `str()`, `list()` and so on.
+[Data](/data/) has more about both.
+
+## Errors
+
+A function that fails stops the program. You write nothing for that, and no file changes:
+
+```ail error=R010
+let text = read("servces.json");
+text.len()
+```
+
+```text output
+R010 1:12 there is no "servces.json", did you mean "services.json"?
+let text = read("servces.json");
+```
+
+Use `try` only when the program should go on. It gives a `Result`: `Ok(value)` or `Err(message)`.
+
+```ail
+let found = ["services.json", "users.json"].map(|p| {
+  file: p,
+  items: match try { read(p).json().list().len() } {
+    Ok(n) => str(n),
+    Err(e) => e,
+  },
+});
+found
+```
+
+```text output
+file	items
+services.json	2
+users.json	there is no "users.json"
+```
+
+`fail("message")` stops the program on purpose.
+
+## Functions of your own
+
+```ail
+fn percent(part: Int, whole: Int) -> Int
+  requires whole > 0
+  ensures result >= 0
+{
+  part * 100 / whole
+}
+
+test "percent" {
+  assert percent(1, 4) == 25;
+  assert percent(0, 3) == 0;
+}
+
+percent(3, 8)
+```
+
+```text output
+37
+```
+
+You write the types of parameters and results, and they are the documentation of the function. `requires` is what has to hold when it is
+called, and `ensures` what holds when it returns. Both are checked while the program runs. They do not prove anything beforehand.
+
+`ail test FILE` runs the blocks `test`; a normal run skips them.
+
+Any function can stand after a dot: `percent(3, 8)` and `3.percent(8)` are the same.
+
+## Enums and match
+
+An `enum` is one of several cases, and a case can carry values.
+
+```ail
+enum Step { Keep, Rename(Str), Split(Str, Str) }
+
+fn say(s: Step) -> Str {
+  match s {
+    Step::Keep => "keep it",
+    Step::Rename(to) => f"rename it to {to}",
+    Step::Split(a, b) => f"split it into {a} and {b}",
+  }
+}
+
+[Step::Keep, Step::Rename("core"), Step::Split("a", "b")].map(say)
+```
+
+```text output
+keep it
+rename it to core
+split it into a and b
+```
+
+`match` has to cover every case. When you add a case to the `enum`, every `match` that does not know it is an error, before anything runs:
+
+```ail error=C040
+enum Step { Keep, Rename(Str) }
+let s = Step::Keep;
+match s { Step::Keep => 1 }
+```
+
+```text output
+C040 3:1 match does not cover Step::Rename(_): add these cases or _ => ...
+match s { Step::Keep => 1 }
+```
+
+Patterns also take numbers, ranges, several at once and conditions:
+
+```ail
+[200, 301, 404, 503].map(|code| match code {
+  200 | 204 => "good",
+  300..=399 => "moved",
+  c if c >= 500 => "their fault",
+  _ => "our fault",
+})
+```
+
+```text output
+good
+moved
+our fault
+their fault
+```
+
+## Change files
+
+A program says at the top what it touches. `needs write("...")` names files or folders.
+
+```ail
+needs write("services.json", "report.md")
+
+struct Service { name: Str, port: Int, team: Option<Str> }
+
+edit("services.json", """"port": 2525""", """"port": 587""");
+let services = read("services.json").json::<[Service]>();
+let lines = services.map(|s| f"- {s.name}: {s.port}");
+write("report.md", "# Services\n\n" + lines.join("\n") + "\n");
+```
+
+```text output
++ report.md +4
+~ services.json +1 -1
+```
+
+`edit(path, old, new)` replaces a piece that is in the file exactly once. When it is not there, or is there twice, the program stops and says where the
+similar lines are.
+
+The program sees its own changes at once: the second `read` has the new port. On disk nothing changes until the program ends well. Then all
+files change together. If the program had failed after the `edit`, `services.json` would be as before.
+
+`ail plan FILE` shows the changes as diffs and writes nothing. `ail undo` takes back the last run that wrote files.
+
+## Start programs
+
+```ail check
+needs exec("git")
+
+let log = exec("git", ["log", "--format=%an: %s"]).out;
+let status = try_exec("git", ["merge", "no-such-branch"]);
+print(log.trim());
+status.code
+```
+
+```text output
+Ana: start
+1
+```
+
+This one ran in a repository with a single commit, by Ana. Arguments are a list, there is no shell and so there is nothing to quote. `exec` stops your program
+when the other one ends with an error; `try_exec` gives you the exit code.
+
+The user has to allow each program: `ail --allow-exec=git FILE`. The same holds for hosts and variables of the environment.
+[Programs and the network](/programs-and-network/) explains it.
+
+## All of it together
+
+One program that does what would otherwise be a series of steps: read, decide, change two files, check, and report.
+
+```ail
+needs write("services.json", "limits.toml")
+
+struct Service { name: Str, port: Int, team: Option<Str> }
+
+fn free_port(used: [Int], from: Int) -> Int
+  ensures !used.contains(result)
+{
+  let mut port = from;
+  while used.contains(port) { port += 1; }
+  port
+}
+
+let services = read("services.json").json::<[Service]>();
+let port = free_port(services.map(|s| s.port), 8080);
+let search = Service { name: "search", port, team: Some("core") };
+write("services.json", (services + [search]).to_json_pretty() + "\n");
+append("limits.toml", "\n[search]\nmemory = 256\n");
+
+let limits = read("limits.toml").toml();
+for s in read("services.json").json::<[Service]>() {
+  assert limits.has(s.name), f"{s.name} has no limits";
+}
+f"search is on port {port}"
+```
+
+```text output
+search is on port 8081
+~ limits.toml +3
+~ services.json +15 -2
+```
+
+If one service had no limits, the `assert` would fail and neither file would have changed.
+
+## What you have not seen
+
+- [Data](/data/): CSV, YAML and TOML, `Json` that you change, large numbers.
+- [Files](/files/): globs, search by regex, patches, encodings.
+- [Contracts and tests](/contracts-and-tests/).
+- The [cookbook](/cookbook/), with whole programs for real tasks.

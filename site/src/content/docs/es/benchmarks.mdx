@@ -1,0 +1,90 @@
+---
+title: Mediciones
+description: Qué se afirma sobre los tokens, cómo se mide y qué se midió hasta ahora.
+---
+import Benchmarks from "../../../components/Benchmarks.astro";
+
+Después de esta página sabés qué afirmación sobre AI Lang se va a probar, cómo se prueba y cómo correr la prueba vos.
+
+## Resultados
+
+<Benchmarks lang="es" />
+
+## La afirmación
+
+**La afirmación a probar: con el lenguaje, un agente termina trabajo real con un tercio de los tokens que necesita con sus herramientas normales.**
+
+Esto es lo que la prueba intenta refutar. Es un objetivo, no un resultado.
+
+## Cómo se mide
+
+Un agente recibe 20 tareas, escritas como las escribiría una persona. Hace cada una tres veces de dos maneras:
+
+- **normal**: con las herramientas que siempre tiene.
+- **ail**: con las mismas herramientas y, además, el servidor MCP del lenguaje. Nada le dice al agente que lo use.
+
+Un programa mira la carpeta y la respuesta que deja el agente, y dice si está resuelta o no. Las dos maneras de una tarea corren una después de la otra, en orden al azar, con el mismo modelo, el mismo agente y los mismos límites. La configuración personal, los plugins, las memorias y otros servidores están apagados, y eso se controla en cada corrida.
+
+El número que cuenta es **tokens por tarea resuelta**: todo lo que se gastó, también en corridas que fallaron, dividido por lo que se resolvió. Una falla barata no ahorra nada. Se cuentan los tokens de entrada, de escritura y lectura de caché y de salida, también los de los subagentes. Como no cuestan lo mismo, la comparación se repite por precio.
+
+### Qué cuenta como un sí
+
+- **Sí** exige que todo el intervalo del 95 % esté por debajo de un tercio, en cantidad de tokens y en precio.
+- **No** exige que todo el intervalo esté por encima. También es no cuando el agente resuelve claramente menos con el lenguaje, por barato que haya sido.
+- Todo lo demás queda **sin decidir**. Con menos de 10 tareas de 3 corridas no hay veredicto.
+
+El intervalo sale de volver a sortear tareas y corridas 4000 veces.
+
+## Las tareas
+
+En las tareas con * deberían ganar las herramientas normales. Están porque el trabajo diario tiene muchas así.
+
+| Tarea | Tipo | Qué la hace difícil |
+|---|---|---|
+| Una configuración * | mirar | El mismo nombre en otra sección |
+| Notas pendientes | mirar | Código ajeno, nombres que parecen notas |
+| Textos que faltan | mirar | Textos vacíos, textos que solo tiene la traducción |
+| Rutas abiertas | mirar | Marcas en comentarios, antes y después de la ruta |
+| Una regla * | mirar | |
+| Una línea * | editar | El mismo número en otro lugar |
+| Versión siguiente * | editar | Una dependencia con la misma versión |
+| Renombrar una función | editar | Nombres más largos, un evento con el mismo nombre |
+| Servicios web | editar | Comentarios, comillas, pedidos junto a límites |
+| Archivos viejos | editar | CRLF, BOM, UTF-16, Windows-1252 |
+| Intercambiar argumentos | editar | Comas dentro de textos, llamadas en varias líneas |
+| Mover un módulo | editar | Siete formas de importarlo |
+| Actualizar precios | datos | Códigos como 00123 y 1E5 |
+| Ventas por país | datos | Clientes 0042 y 42, clientes desconocidos |
+| Números grandes | datos | Más allá de 2^53, movimientos enviados dos veces |
+| Resumen de un log | datos | 50 000 líneas, tiempos como `840ms` y `1.25s` |
+| Inventario | datos | Versión 1.10, región `no`, dos puertos |
+| Quién lo cambió | ejecutar | El mismo cambio en otro archivo, autor y committer |
+| Commits de marzo | ejecutar | Primer y último día, merges, dos direcciones por persona |
+| Tests que fallan | ejecutar | Más casos de los que muestran los tests |
+
+## Qué no va a mostrar
+
+- **Otro trabajo.** Son 20 tareas inventadas en proyectos chicos y ordenados. El intervalo habla de tareas como estas, no de las tuyas.
+- **Sesiones largas.** Cada corrida empieza vacía. La guía del lenguaje se paga de nuevo cada vez, y eso perjudica al lenguaje. No se ve la salida que queda horas en el contexto, y eso favorece a las herramientas normales.
+- **Otros agentes y modelos.** Un modelo, un agente y un sistema por vez.
+- **Buen código.** El control distingue bien de mal, y nada sobre el estilo.
+- **La velocidad de la máquina.** Esto trata de tokens. Qué tan rápido corre un programa tampoco se midió.
+
+## Correla vos
+
+Necesitás Python 3.11, Git, el binario `ail` y un agente con la sesión iniciada.
+
+```sh
+git clone https://github.com/nbuzzi/ailang
+cd ailang/lang
+python3 bench/selftest.py                                      # revisa las tareas, no gasta nada
+python3 bench/run.py --model NAME --ail PATH --name mine       # muestra el plan, no empieza nada
+python3 bench/run.py --model NAME --ail PATH --name mine --go  # 120 corridas
+python3 bench/report.py mine
+```
+
+:::caution[Atención]
+`--go` gasta la cuota o el dinero de tu cuenta. Antes, el plan dice cuánto puede ser como máximo, y `--max-usd` limita cada corrida.
+:::
+
+Las tareas, sus controles y el programa que calcula el intervalo están en [`lang/bench`](https://github.com/nbuzzi/ailang/tree/main/lang/bench). Si encontrás una tarea injusta para alguno de los dos lados, abrí un issue.

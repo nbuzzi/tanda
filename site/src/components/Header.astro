@@ -1,0 +1,77 @@
+---
+import LanguageSelect from "virtual:starlight/components/LanguageSelect";
+import Search from "virtual:starlight/components/Search";
+import SiteTitle from "virtual:starlight/components/SiteTitle";
+import SocialIcons from "virtual:starlight/components/SocialIcons";
+import ThemeSelect from "virtual:starlight/components/ThemeSelect";
+import { to, wordsFor } from "../lib/words.mjs";
+
+const { locale, hasSidebar } = Astro.locals.starlightRoute;
+const words = wordsFor(locale);
+---
+
+<div class:list={["bar", { alone: !hasSidebar }]}>
+  <SiteTitle />
+  <nav aria-label={words.navLabel}>
+    {words.nav.map(([text, path]) => <a href={to(locale, path)}>{text}</a>)}
+  </nav>
+  <div class="search"><Search /></div>
+  <div class="tools">
+    <ThemeSelect />
+    <LanguageSelect />
+    <SocialIcons />
+  </div>
+</div>
+
+<style>
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 1.5rem;
+    height: 100%;
+  }
+  nav {
+    display: none;
+    gap: 1.25rem;
+  }
+  nav a {
+    color: var(--ink);
+    font-size: 0.9375rem;
+    text-decoration: none;
+  }
+  nav a:hover {
+    color: var(--green);
+    text-decoration: underline;
+    text-underline-offset: 0.3em;
+  }
+  /* Pages without a sidebar have no menu button on a phone: the links stay, as many as fit. */
+  .alone nav {
+    display: flex;
+  }
+  .search {
+    margin-inline-start: auto;
+  }
+  .tools {
+    display: none;
+    align-items: center;
+    gap: 1rem;
+  }
+  @media (max-width: 29.99rem) {
+    .bar {
+      gap: 1rem;
+    }
+    nav a:nth-child(n + 2) {
+      display: none;
+    }
+  }
+  @media (min-width: 50rem) {
+    .tools {
+      display: flex;
+    }
+  }
+  @media (min-width: 64rem) {
+    nav {
+      display: flex;
+    }
+  }
+</style>

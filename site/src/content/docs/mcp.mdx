@@ -1,0 +1,97 @@
+---
+title: MCP
+description: The server that gives AI Lang to an agent, its two tools, their arguments and answers, and how it is limited.
+---
+
+After this page you can connect an agent to AI Lang, and know what its two tools take and answer. [Connect your agent](/agents/) has the steps for each client.
+
+`ail mcp` is a server for the Model Context Protocol. It reads JSON-RPC 2.0 from stdin, one message per line, and answers on stdout. It opens no port.
+
+## Starting it
+
+The client starts the server. Many clients take a configuration of this form; where it goes is said in the documentation of the client:
+
+```json
+{
+  "mcpServers": {
+    "ail": {
+      "command": "ail",
+      "args": ["mcp", "--root", "/path/to/project", "--allow-exec=git"]
+    }
+  }
+}
+```
+
+- The project folder is `--root`, or the folder where the client starts the server.
+- What the options allow holds for every call, and the model cannot widen it. The options are those of [the command](/command/#options), without `--json` and `--all`.
+- With `--read-only`, programs cannot write. With `--plan`, every call is a plan.
+
+## The tool ail
+
+Checks a program and runs it.
+
+| Argument | Type | Meaning |
+|---|---|---|
+| `code` | text, required | the program |
+| `plan` | true or false | shows the changes as diffs and writes nothing |
+
+The answer is one text, the same that [the command prints](/output/): lines of `print`, value, changes, or the errors with `isError`. A result that is too long is cut at 200 lines or 16 KB, with the number of lines that are missing.
+
+The description of the tool holds the language in short, the names of all builtins, and what the user allowed, for example `Allowed: files of the project; exec git; no net; no env.`
+
+## The tool ail_undo
+
+Takes back the last run that changed files, like [`ail undo`](/effects/#taking-a-run-back). It takes no arguments, and answers with the files that it changed.
+
+## A session
+
+Each line is one message.
+
+```sh
+printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"demo","version":"1"}}}' \
+  '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ail","arguments":{"code":"needs write(\"a.txt\")\nwrite(\"a.txt\", \"one\\n\");\n1 + 1"}}}' \
+  | ail mcp
+```
+
+```text
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"ail","version":"0.2.0"}}}
+{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"2\n+ a.txt +1"}]}}
+```
+
+A program that fails is an answer, and no error of the protocol, so that the model reads the message and corrects the program:
+
+```sh
+printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ail","arguments":{"code":"[1, 2].fliter(|n| n > 1)"}}}' \
+  | ail mcp
+```
+
+```text
+{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"C021 1:8 [Int] has no method \"fliter\", did you mean \"filter\"? fix: filter\n[1, 2].fliter(|n| n > 1)"}],"isError":true}}
+```
+
+## The protocol
+
+- Versions `2025-11-25`, `2025-06-18`, `2025-03-26` and `2024-11-05`. A client that asks for another one gets the newest.
+- Methods `initialize`, `ping`, `tools/list` and `tools/call`. There are no resources or prompts.
+- Several messages in one JSON list are accepted only in the two older versions.
+- Calls run side by side, so their answers can come in another order. Match them by `id`.
+- `notifications/cancelled` stops a call. No file changes, and there is no answer to it.
+- When its input ends, the server waits for the calls that still run, and ends.
+- Each call has the time limit of `--seconds`, 60 seconds without it.
+
+| Code | When |
+|---|---|
+| -32700 | the line is not JSON |
+| -32600 | not a JSON-RPC 2.0 request, or another call with the same `id` still runs |
+| -32601 | unknown method |
+| -32602 | unknown tool, or a parameter of the protocol is missing |
+| -32603 | an error inside of `ail`; the server goes on |
+
+A wrong argument for a tool, such as a missing `code`, is an answer with `isError`.
+
+## What it does not protect from
+
+The server runs with the rights of the user who starts it. `--allow-exec` lets the model start those programs with any arguments, and what they do is not limited. Give names in the option, and leave it out when it is not needed. A program can read every file of the project folder, and its result goes to the model.

@@ -1,0 +1,171 @@
+=== if, match, blocks and try have a value
+let a = if 1 > 2 { "x" } else if 1 == 1 { "y" } else { "z" };
+let b = match (1, "k") { (n, "a") => n, (n, _) if n > 0 => n * 10, _ => 0 };
+let c = try { read("none.txt") };
+let d = try { [1, 2][1] };
+(a, b, c.is_err(), d)
+--- 0
+["y",10,true,{"Ok":2}]
+
+=== patterns
+struct Row { name: Str, size: Int }
+enum Shape { Circle(Float), Box(Float, Float), Empty }
+fn n(x: Int) -> Str { match x { 0 => "zero", 1..=9 => "small", -5 | 10 => "chosen", n if n < 0 => "negative", _ => "large" } }
+fn r(x: Row) -> Str { match x { Row { name, size: 0, .. } => name + " empty", Row { name: "b", .. } => "b", Row { size, .. } => f"{size}" } }
+fn s(x: Shape) -> Float { match x { Shape::Circle(r) => r, Shape::Box(a, b) => a * b, Shape::Empty => 0 } }
+fn o(x: Option<Result<Int, Str>>) -> Str { match x { Some(Ok(n)) => f"{n}", Some(Err(e)) => e, None => "none" } }
+print([0, 5, 10, -5, -1, 11].map(|x| n(x)).join(" "));
+print([Row { name: "a", size: 0 }, {name: "b", size: 1}, {name: "c", size: 7}].map(|x| r(x)).join(" "));
+print([Shape::Circle(1.5), Shape::Box(2, 3), Shape::Empty].map(|x| s(x)));
+[o(Some(Ok(1))), o(Some(Err("bad"))), o(None)].join(" ")
+--- 0
+zero small chosen chosen negative large
+a empty b 7
+[1.5,6.0,0.0]
+1 bad none
+
+=== if let
+let m = {"a": 1};
+if let Some(n) = m.get("a") { print(n) } else { print("no") }
+if let Some(n) = m.get("b") { print(n) } else { print("no") }
+--- 0
+1
+no
+
+=== for over everything
+for x in [1, 2] { print(x) }
+for i in 0..2 { print(i) }
+for i in 1..=2 { print(i) }
+for (k, v) in {"a": 1} { print(f"{k}={v}") }
+for c in "né" { print(c) }
+for (i, x) in ["p", "q"].enumerate() { print(f"{i}{x}") }
+--- 0
+1
+2
+0
+1
+1
+2
+a=1
+n
+é
+0p
+1q
+
+=== while, loop, break and continue
+let mut n = 0;
+let mut odd = [];
+while true {
+  n += 1;
+  if n % 2 == 0 { continue; }
+  if n > 7 { break; }
+  odd.push(n);
+}
+loop { n -= 1; if n < 3 { break } }
+(odd, n)
+--- 0
+[[1,3,5,7],2]
+
+=== division cuts toward zero
+[7 / 2, -7 / 2, 7 % 3, -7 % 3]
+--- 0
+3
+-3
+1
+-1
+
+=== positions and parts
+let xs = [1, 2, 3, 4];
+let s = "héllo";
+(xs[-1], xs[1..3], xs[2..], xs[..2], xs[1..=2], s[1..3], s[1..], xs[4..], (0..10)[3])
+--- 0
+[4,[2,3],[3,4],[1,2],[2,3],"él","éllo",[],3]
+
+=== comparing
+[[1, 2] < [1, 3], (1, "b") > (1, "a"), "a" < "b", false < true, [1, 2] == [1, 2], {"a": 1, "b": 2} == {"b": 2, "a": 1}, 1 < 1.5]
+--- 0
+true
+true
+true
+true
+true
+true
+true
+
+=== a function of the program as a method
+struct R { f: fn(Int) -> Int }
+fn double(n: Int) -> Int { n * 2 }
+fn add(a: Int, b: Int) -> Int { a + b }
+let r = R { f: |x| x + 1 };
+(5.double().add(1), (r.f)(1), [1, 2].map(double))
+--- 0
+[11,2,[2,4]]
+
+=== ? on an option leaves a function that gives back an option
+fn second(xs: [Int]) -> Option<Int> { let x = xs.get(1)?; Some(x * 10) }
+fn safe(s: Str) -> Result<Int, Str> { let n = (try { s.int() })?; Ok(n + 1) }
+(second([1, 2]), second([1]), safe("4"), safe("x").is_err())
+--- 0
+[20,null,{"Ok":5},true]
+
+=== contracts that hold
+fn root(n: Int) -> Int
+  requires n >= 0, n < 1000
+  ensures result * result <= n
+{ let mut r = 0; while (r + 1) * (r + 1) <= n { r += 1; } r }
+root(17)
+--- 0
+4
+
+=== methods of lists
+let xs = [3, 1, 2, 3];
+print((xs.sort(), xs.unique(), xs.rev(), xs.sum(), xs.min(), xs.max(), xs.contains(2), xs.index_of(2), xs.take(2), xs.skip(3)));
+print((xs.chunks(3), xs.zip(["a", "b"]), xs.enumerate().take(1), [[1], [2]].flatten(), ["a", "b"].join("-")));
+print((xs.fold(0, |a, x| a * 10 + x), xs.any(|x| x > 2), xs.all(|x| x > 2), xs.count(|x| x == 3), xs.position(|x| x == 1), xs.partition(|x| x > 1)));
+print((xs.group_by(|x| x % 2), xs.sort_by(|x| -x), xs.min_by(|x| -x), xs.max_by(|x| -x), xs.flat_map(|x| 0..x), xs.par_map(|x| x * x)));
+let mut ys = xs;
+print((ys.pop(), ys.remove(0)));
+ys.insert(0, 7); ys.extend([8, 9]);
+ys
+--- 0
+[[1,2,3,3],[3,1,2],[3,2,1,3],9,1,3,true,2,[3,1],[3]]
+[[[3,1,2],[3]],[[3,"a"],[1,"b"]],[[0,3]],[1,2],"a-b"]
+[3123,true,false,2,1,[[3,2,3],[1]]]
+[{"1":[3,1,3],"0":[2]},[3,3,2,1],3,1,[0,1,2,0,0,1,0,1,2],[9,1,4,9]]
+[3,3]
+7
+1
+2
+8
+9
+
+=== methods of text
+let s = "Hello, World";
+print((s.len(), s.upper(), s.lower(), s.contains("lo"), s.find("World"), s.replace("l", "L"), s.split(", "), s.split_once(", "), s.starts_with("He")));
+print(("a b  c".words(), "a\r\nb\n".lines(), "ab".chars(), " x ".trim(), "pre-x".strip_prefix("pre-"), "x".strip_suffix("y"), "ab".repeat(2)));
+print(("a1b22".find_all(r"\d+"), "k=v".captures(r"(\w)=(\w)"), "a1".matches(r"^\w\d$"), "2026-01".replace_re(r"(\d+)-(\d+)", "$2/$1")));
+("abc".sha256().take_part(), "hi".base64(), "aGk=".unbase64().text(), "é".bytes().len())
+fn take_part(s: Str) -> Str { s[..8] }
+--- 0
+[12,"HELLO, WORLD","hello, world",true,7,"HeLLo, WorLd",["Hello","World"],["Hello","World"],true]
+[["a","b","c"],["a","b"],["a","b"],"x","x",null,"abab"]
+[["1","22"],["k=v","k","v"],true,"01/2026"]
+["ba7816bf","aGk=","hi",2]
+
+=== numbers and the clock
+(2.pow(10), -5.abs(), (-5).abs(), 2.0.sqrt().fixed(3), 2.5.round(), -2.5.round(), 2.7.floor(), 2.1.ceil(), 5.float(), min(1, 2), max("a", "b"), date(0), now() > 1700000000, path_join("a/", "b"))
+--- 0
+[1024,-5,5,"1.414",3,-3,2,3,5.0,1,"b","1970-01-01T00:00:00Z",true,"a/b"]
+
+=== a line that begins with a bracket is a new statement
+let point = (1, 2)
+(point.0, 3)
+--- 0
+[1,3]
+
+=== the result may stand before functions
+twice(4)
+
+fn twice(x: Int) -> Int { x * 2 }
+--- 0
+8

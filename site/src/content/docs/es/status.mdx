@@ -1,0 +1,42 @@
+---
+title: Estado
+description: Qué tiene AI Lang 0.2, qué no tiene y qué puede cambiar todavía.
+---
+
+Después de esta página podés decidir si AI Lang está listo para lo que querés hacer.
+
+**Esta es la versión 0.2, una versión temprana.** Sirve para probarla, para programas que mirás antes de ejecutar y para encontrar qué tiene mal. No construyas encima algo que tenga que seguir funcionando durante años.
+
+## Qué hay
+
+- El lenguaje de la [referencia](/es/syntax/): el parser, el verificador y la máquina que ejecuta los programas.
+- El comando `ail`: ejecutar, `check`, `plan`, `test`, `undo`, `builtins`, `guide`.
+- Un [servidor MCP](/es/mcp/), para que un agente lo use como herramienta.
+- Archivos que cambian todos juntos o ninguno, con `undo` para la última ejecución.
+- Límites para archivos, programas, hosts y variables, que pone el usuario.
+
+## Qué falta
+
+- **Mediciones.** La afirmación sobre los tokens [todavía no se probó](/es/benchmarks/), y la velocidad tampoco.
+- **Uso.** Es nuevo, y todavía no lo pusieron a prueba proyectos reales. Esperá errores.
+- **Una auditoría.** Nadie de afuera revisó los límites sobre archivos y programas. No los uses como única pared entre código hostil y tu máquina.
+- **Paquetes y módulos.** Un programa es un archivo. Es a propósito: los programas se tiran.
+- **Un playground** en el navegador, un language server y plugins para editores. En el repositorio hay una gramática para los colores de la sintaxis.
+
+## Qué puede cambiar
+
+Hasta la 1.0, todo: la sintaxis, los nombres de las funciones incluidas, la forma de la salida. El texto de un mensaje puede cambiar en cualquier momento. Los códigos de error, como `C020`, están pensados para quedarse.
+
+Una versión que cambia el lenguaje lleva otro número. Si guardás un programa, anotá en un comentario para qué versión se escribió.
+
+## La versión 0.1
+
+AI Lang 0.1 fue otro lenguaje con el mismo nombre: pipelines con `|`, en archivos que terminan en `.al`. La versión 0.2 no comparte la sintaxis, y no hay traductor.
+
+## Quién lo hace
+
+Es un proyecto de código abierto con licencia MIT, [en GitHub](https://github.com/nbuzzi/ailang). No tiene relación con Anthropic, OpenAI ni ninguna otra empresa que haga modelos o agentes.
+
+## Avisar de un problema
+
+[Abrí un issue](https://github.com/nbuzzi/ailang/issues) con el programa, lo que salió y lo que esperabas. `ail --version` dice qué versión tenés. No incluyas nada privado: el programa más chico que muestra el problema es el más útil.

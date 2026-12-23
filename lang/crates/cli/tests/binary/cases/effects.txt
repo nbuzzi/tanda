@@ -1,0 +1,160 @@
+=== files that change
+needs write
+write("new.txt", "1\n2\n");
+append("new.txt", "3\n");
+edit("src/a.rs", "MAX: u32 = 5", "MAX: u32 = 9");
+let n = edit_all("src/b.rs", "o", "0");
+rename("deps.json", "data/deps.json");
+copy("sizes.csv", "copy.csv");
+remove("b.json");
+(n, read("new.txt"), exists("b.json"), read("src/a.rs").lines()[0], exists("data/deps.json"))
+--- 0
+[2,"1\n2\n3\n",false,"const MAX: u32 = 9;",true]
+- b.json -1
++ copy.csv +4
+> deps.json -> data/deps.json
++ new.txt +3
+~ src/a.rs +1 -1
+~ src/b.rs +1 -1
+
+=== a plan | --plan
+needs write
+write("new.txt", "1\n");
+edit("src/a.rs", "MAX: u32 = 5", "MAX: u32 = 9");
+remove("b.json");
+"planned"
+--- 0
+planned
+--- a/b.json
++++ /dev/null
+@@ -1 +0,0 @@
+-not json
+\ No newline at end of file
+--- /dev/null
++++ b/new.txt
+@@ -0,0 +1 @@
++1
+--- a/src/a.rs
++++ b/src/a.rs
+@@ -1,2 +1,2 @@
+-const MAX: u32 = 5;
++const MAX: u32 = 9;
+ fn one() { old_name() }
+
+=== finding files and lines
+print(files("src/*.rs").map(|f| f.path));
+print(files("**/*.rs").len());
+let f = stat("src/b.rs");
+print((f.name, f.ext, f.size, f.dir, stat("src").dir));
+search("src/**", r"old_\w+")
+--- 0
+["src/a.rs","src/b.rs","src/lib.rs"]
+3
+["b.rs","rs",24,false,true]
+path	line	text
+src/a.rs	2	fn one() { old_name() }
+src/b.rs	1	fn two() { old_name() }
+
+=== try takes back what its block changed
+needs write
+write("kept", "1\n");
+let r = try { write("kept", "2\n"); write("gone", "x"); remove("b.json"); fail("no") };
+write("after", "1\n");
+(r, read("kept"), exists("gone"), exists("b.json"))
+--- 0
+[{"Err":"no"},"1\n",false,true]
++ after +1
++ kept +1
+
+=== a try inside of a try
+needs write
+let r = try {
+  write("a", "1\n");
+  let inner = try { write("b", "1\n"); "x".int() };
+  assert inner.is_err() && !exists("b") && exists("a");
+  read("none")
+};
+(r.is_err(), exists("a"))
+--- 0
+[true,false]
+
+=== an error changes no file
+needs write
+write("new.txt", "x");
+remove("src/a.rs");
+read("none.txt")
+--- 1
+R010 4:1 there is no "none.txt"
+read("none.txt")
+
+=== programs | --allow-exec=git
+needs exec("git")
+let out = exec("git", ["--version"]);
+let bad = try_exec("git", ["no-such-command"]);
+let hash = exec_in("git", ["hash-object", "--stdin"], "hello\n").out.trim();
+(out.code, out.out.starts_with("git version"), bad.code, bad.err.contains("no-such-command"), hash)
+--- 0
+[0,true,1,true,"ce013625030ba8dba906f756967f9e9ca394464a"]
+
+=== a program sees the changes made before | --allow-exec=git
+needs exec("git"), write
+write("new.txt", "hello\n");
+exec("git", ["hash-object", "new.txt"]).out
+--- 0
+ce013625030ba8dba906f756967f9e9ca394464a
++ new.txt +1
+
+=== try around a program takes back the files | --allow-exec=git
+needs exec("git"), write
+let r = try { write("x", "1"); exec("git", ["--version"]); fail("later") };
+(r, exists("x"))
+--- 0
+[{"Err":"later"},false]
+
+=== a patch
+needs write
+patch("""
+  --- a/src/b.rs
+  +++ b/src/b.rs
+  @@ -1 +1 @@
+  -fn two() { old_name() }
+  +fn two() { new_name() }
+  --- /dev/null
+  +++ b/src/c.rs
+  @@ -0,0 +1 @@
+  +fn three() { }
+  """)
+--- 0
+2
+~ src/b.rs +1 -1
++ src/c.rs +1
+
+=== variables of the environment | --allow-env=AIL_TEST_VALUE,AIL_TEST_NONE
+needs env("AIL_TEST_VALUE", "AIL_TEST_NONE")
+(env("AIL_TEST_VALUE"), env("AIL_TEST_NONE").or("nothing"))
+--- 0
+["set","nothing"]
+
+=== bytes
+needs write
+write_bytes("copy.dat", read_bytes("binary.dat"));
+(read_bytes("copy.dat").len(), read_bytes("copy.dat") == read_bytes("binary.dat"), read_bytes("copy.dat").sha256()[..8])
+--- 0
+[4,true,"b02a5911"]
++ copy.dat
+
+=== a function that writes needs it too
+needs write("out")
+fn save(name: Str, text: Str) { write(f"out/{name}", text) }
+["a", "b"].each(|n| save(n, n + "\n"));
+--- 0
++ out/a +1
++ out/b +1
+
+=== the scope of needs is a limit
+needs write("out")
+let p = ["src", "x"].join("/");
+write(p, "");
+--- 1
+R011 3:1 src/x is not in what the program declares: add write("src/x") to its needs
+write(p, "");

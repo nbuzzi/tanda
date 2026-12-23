@@ -36,8 +36,9 @@ statements), `pub`, `use ...;` (ignored), `let x: i64`, `i32 u32 u64 usize isize
 Str, `bool int float`, `Vec<T>`, `HashMap<K, V>` and `BTreeMap<K, V>`, `&x`, `&mut x`, `*x` (the marks are dropped), `println!(...)`,
 `print!`, `format!`, `vec![]`, `assert!`, `assert_eq!(a, b)`, `panic!(...)` (is `fail`), `"x".to_string()`, `.into()`, `String::from("x")`, `mut` on a
 parameter that is not changed, a comma or `;` too many, `and`, `or`, `not`, `True`, `False`, `null`-free code in single quotes
-(`'text'` is a Str), and `#` as a comment when it starts a line. `println!("{} {x}", y)` and `format!` take the Rust form of holes.
-Nothing accepted this way gives a message.
+(`'text'` is a Str), and `#` as a comment. `println!("{} {x}", y)` and `format!` take the Rust form of holes. `x.unwrap()` is `x?`, `.expect("...")` works on
+Result too, and `iter()`, `clone()` and `collect()` do nothing, except that `collect` makes the Str or map that the place asks for. `{}` is an empty map where a value is
+needed. Nothing accepted this way gives a message.
 
 ## 2. Text of a program
 
@@ -48,16 +49,16 @@ Nothing accepted this way gives a message.
 - Int: `10`, `1_000`, `0xff`, `0b101`, 64 bits with sign. Float: `1.5`, `1e9`. `1.` is not a number, and `1.max(2)` is a method.
 - Str: `"..."` with `\n \r \t \0 \\ \" \' \u{1F600}`; may span lines. `r"..."` and `r#"..."#` are raw. `"""..."""` is raw as well: a line break right after
   the opening is dropped, and so is the common indentation when the closing `"""` stands alone on its line, up to its column.
-- `f"..."` has holes: `{expr}`, `{expr:>8}`, `{expr:.2}`, `{expr:05}`; `{{` and `}}` are braces. `f"""..."""` works too. A plain string with
+- `f"..."` has holes: `{expr}`, `{expr:>8}`, `{expr:.2}`, `{expr:05}`; `{{` and `}}` are braces. A format that does not exist or does not go with the type is C023. `f"""..."""` works too. A plain string with
   `{name}` is just text.
 - `;` is needed between statements, except after a statement that ends in `}`. A line break where a `;` is missing between two statements that
-  cannot be one is accepted.
+  cannot be one is accepted. A `(` or `[` that begins a line begins a statement, unless a bracket around it is still open.
 
 From weak to strong: `= += -= *= /= %=`, `..` `..=`, `||`, `&&`, `== != < <= > >=` (cannot be chained), `+ -`, `* / %`, `- !` in front, then `? . () []`.
 `return`, `break` and lambdas reach as far right as they can. There is no `|>`; methods do that.
 
-A `{` where an expression is expected: `{}` and `{ stmts }` are blocks, `{name: value, ...}` is a record, `{"key": value}` or `{(expr): value}` or `{1: value}` is a
-map, `{:}` is the empty map. In the head of `if`, `while`, `for` and `match`, `Name {` begins the block and not a record, as in Rust.
+A `{` where an expression is expected: `{ stmts }` and `{name}` are blocks, `{name: value, ...}` and `{name, size}` are records, `{"key": value}` or `{(expr): value}` or `{1: value}` is a
+map, `{:}` is the empty map. `{}` is one too after `=`, `==`, `!=`, `(`, `[`, `,` and `:`, and an empty block elsewhere. In the head of `if`, `while`, `for` and `match`, `Name {` begins the block and not a record, as in Rust.
 
 ## 3. Types
 
@@ -75,13 +76,16 @@ not. Records written in a list have the same fields.
 - Keys of maps are Bool, Int, Str or tuples of them. Maps keep the order of insertion.
 - Enums and structs may not contain themselves.
 
-`Json`: `j.a.b` and `j["a"]` and `j[0]` give Json, or error R003/R002 with the names that are there. Comparing Json with a Str, Int, Float or Bool converts that side to Json. A
-Json in an f-string or in `str()` shows text without quotes. To calculate, take it out: `j.a.int()`, `j.to::<Row>()`. `for` works over a Json list.
+`Json`: `j.a.b` and `j["a"]` and `j[0]` give Json, or error R003/R002 with the names that are there. Comparing Json with a Str, Int, Float or Bool converts that side to Json, where
+`5` and `5.0` are the same number. A Json in an f-string or in `str()` shows text without quotes. To calculate, take it out: `j.a.int()`, `j.to::<Row>()`. `for` works over a Json list.
 
 Typed reading, `text.json::<[Row]>()`: every field must be there unless its type is Option; fields that the type does not have are ignored; a wrong kind is error R004 with
 the path, `[3].size: expected Int, found "12kb"`. CSV fields are read from text as the type of the field: `00123` is an error for Int only when it is not a number, and stays
 `00123` as Str. An empty CSV field is None for an Option and "" for Str. Without a type, CSV gives `{Str: Str}` per row, and nothing is guessed. The
-type may also come from the place: `let rows: [Row] = text.csv();`.
+type may also come from the place: `let rows: [Row] = text.csv();`. `rows.csv()` writes records, and maps with Str keys, back.
+
+As JSON, an enum is `"Name"`, `{"Name": v}` or `{"Name": [v, w]}`, a Result `{"Ok": v}` or `{"Err": e}`, a tuple a list, and `()` and None are null. Bytes and
+functions are refused.
 
 ## 4. Expressions
 
@@ -91,7 +95,8 @@ type may also come from the place: `let rows: [Row] = text.csv();`.
 - `for x in e` over a list, range, map (`for (k, v) in m`), Json list or Str (its characters).
 - `/` and `%` on Int cut toward zero. Overflow and division by zero are error R001. Float follows IEEE.
 - `+` joins two Str and two lists.
-- `xs[i]`: error R002 when it is not there; `xs[-1]` is the last. `s[1..3]` and `xs[1..3]` cut out a part; `xs[2..]` and `xs[..2]` too.
+- `xs[i]`: error R002 when it is not there; `xs[-1]` is the last. `s[1..3]` and `xs[1..3]` cut out a part; `xs[2..]` and `xs[..2]` too. The ends of a part
+  do not count from the end: that is R002.
 - `==` compares contents. `<` works on Int, Float, Str, Bool, and tuples and lists of these.
 - A method that is not builtin is a function of the program: `x.f(y)` is `f(x, y)`. Fields that hold functions are called `(r.f)(x)`.
 
@@ -134,7 +139,7 @@ times, the numbers of each.
 
 Written for a reader that pays for every word.
 
-- The result: Str as it is; numbers and Bool as such; `()` and None show nothing, unless nothing at all would be shown: then `ok`. A list of records is a table: a line with the names separated by tabs, and one line per
+- The result: Str as it is; numbers and Bool as such; `()` and None show nothing. When nothing at all would be shown, it is `ok`, or `None` or `""` when that was the result. A list of records is a table: a line with the names separated by tabs, and one line per
   record. A list of simple values is one per line. A map of simple values is `key<TAB>value`. Everything else is compact JSON. Tabs and line breaks inside a cell are written `\t` and `\n`.
 - Then the changes, one line per file: `~ src/a.rs +3 -1`, `+ new.txt +10`, `- old.txt -4`, `> from.txt -> to.txt`. With `--plan`, the diffs, and nothing is written.
 - More than 200 lines or 16 KB is cut, and the last line says how much is left and how to see it: `... 812 more lines (--all, or take/skip)`.
@@ -148,6 +153,7 @@ Defaults, which options change: 60 s, 10 million values in one list, 1000 calls 
 
 ## 8. Codes
 
-`P0xx` parser. `C0xx` checker: C010 unknown name, C011 defined twice, C020 unknown field, C021 unknown method, C022 wrong number of arguments, C023 type does not fit, C024 type cannot be found out,
+`P0xx` parser: P001 something else was expected, P002 bracket not closed, P003 text or comment not closed, P004 unknown character or escape, P005 number too large, P006 nested too deep,
+P007 something of another language, P008 cannot be assigned, P009 declaration out of place. `C0xx` checker: C010 unknown name, C011 defined twice, C020 unknown field, C021 unknown method, C022 wrong number of arguments, C023 type does not fit, C024 type cannot be found out,
 C030 cannot change, C031 change of a captured variable, C040 match not complete, C041 pattern does not fit, C050 `break` or `return` out of place, C060 missing `needs`, C061 effect in a contract. `R0xx` are in `core/src/host.rs`.
 Unknown names, fields and methods say which one was probably meant.

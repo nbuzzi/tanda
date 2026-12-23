@@ -1,0 +1,190 @@
+---
+title: Types
+description: The types of the language, what is converted and what is not, and how to say that something may be missing.
+---
+
+After this page you can declare the shape of your data, and you know which conversions happen and which you have to write.
+
+Every value has a type, which is known before the program runs. You write types on the parameters and results of functions and in `struct` and `enum`. Everywhere else they are
+found out.
+
+## The types
+
+| Type | Values | Notes |
+|---|---|---|
+| `Int` | `10`, `1_000`, `0xff`, `0b101` | 64 bits with sign |
+| `Float` | `1.5`, `1e9` | 64 bits |
+| `Bool` | `true`, `false` | |
+| `Str` | `"text"`, `r"\d"`, `f"{x}"` | Unicode, counted in characters |
+| `Bytes` | `read_bytes(path)`, `"a".bytes()` | |
+| `Range` | `0..10`, `1..=10` | Works wherever `[Int]` does |
+| `[T]` | `[1, 2, 3]` | A list; all items have one type |
+| `{K: V}` | `{"a": 1}`, `{:}` | A map; it keeps the order in which keys came in |
+| `{a: T, b: U}` | `{a: 1, b: "x"}` | A record |
+| `(A, B)` | `(1, "x")` | A tuple |
+| `Option<T>` | `Some(1)`, `None` | What may be missing |
+| `Result<T, E>` | `Ok(1)`, `Err("no")` | What may have failed |
+| `Json` | `text.json()` | Data whose shape is only known when it runs |
+| `fn(A) -> B` | `\|x\| x + 1` | A function |
+| `()` | | Nothing. The value of a statement |
+
+Keys of maps are `Bool`, `Int`, `Str` or tuples of them.
+
+## Structs
+
+```ail
+struct Server { host: Str, port: Int, tags: [Str] }
+
+let mut a = Server { host: "a.example", port: 80, tags: [] };
+a.port = 8080;
+a.tags.push("old");
+let b = Server { host: "b.example", ..a };
+[a, b]
+```
+
+```text output
+host	port	tags
+a.example	8080	["old"]
+b.example	8080	["old"]
+```
+
+All fields have to be there, those of type `Option` as well. `..a` takes the rest from another record.
+
+A `struct` fits where a record with the same fields is expected, and a record fits where the struct is expected. Two structs with different names never fit, even with equal
+fields:
+
+```ail error=C023
+struct Meters { value: Float }
+struct Feet { value: Float }
+fn climb(height: Meters) -> Float { height.value }
+
+climb(Feet { value: 30.0 })
+```
+
+```text output
+C023 5:7 expected Meters, found Feet: two structs with different names never fit, copy the fields
+climb(Feet { value: 30.0 })
+```
+
+A `struct` cannot contain itself. For trees, use lists with the number of the parent, or `Json`.
+
+## Enums
+
+```ail
+enum Age { Days(Int), Unknown }
+
+fn old(a: Age) -> Bool {
+  match a { Age::Days(n) => n > 30, Age::Unknown => false }
+}
+
+[Age::Days(45), Age::Days(3), Age::Unknown].count(old)
+```
+
+```text output
+1
+```
+
+## What is converted
+
+Only these, because each can mean only one thing:
+
+- An `Int` becomes a `Float` where a `Float` is expected, or when the other side of the operator is one: `3 * 0.5` is `1.5`. A `Float` holds whole numbers
+  exactly up to 2^53; above that, this rounds.
+- A range becomes `[Int]`.
+- A value that JSON can hold becomes `Json` where `Json` is expected.
+
+Nothing else. Text is not a number and a number is not a condition:
+
+```ail error=C023
+let port = "8080";
+if port == 8080 { "yes" } else { "no" }
+```
+
+```text output
+C023 2:4 == does not work on Str and Int: write .int() after the text, or str(...) around the number
+if port == 8080 { "yes" } else { "no" }
+```
+
+You write the conversion, and so you decide what happens to text that is not a number:
+
+| From | To | Write |
+|---|---|---|
+| `Str` | `Int`, `Float` | `s.int()`, `s.float()`: an error when it is not a number |
+| anything | `Str` | `str(x)`, or `f"{x}"` |
+| `Int` | `Float` | `n.float()` |
+| `Float` | `Int` | `x.floor()`, `x.round()`, `x.ceil()` |
+| `Json` | the value | `j.int()`, `j.str()`, `j.to::<Row>()` |
+| `Str` | `Bytes` and back | `s.bytes()`, `b.text()` |
+
+An empty text, `0` and an empty list are not false. Write `s.is_empty()` or `n == 0`.
+
+## Numbers
+
+`/` and `%` on two `Int` cut toward zero: `7 / 2` is `3` and `-7 / 2` is `-3`. A result that does not fit in 64 bits is an error, and so is a division by zero. A number never
+wraps around in silence:
+
+```ail error=R001
+let days = 0;
+100 / days
+```
+
+```text output
+R001 2:1 100 / 0: division by zero
+100 / days
+```
+
+`Float` follows the usual rules of floating point: `0.1 + 0.2 == 0.3` is false. For money, count cents in an `Int`.
+
+## Option instead of null
+
+Functions that may find nothing give an `Option`: `xs.first()`, `m.get(key)`, `xs.find(f)`, `s.find("x")`, `env("CI")`.
+
+```ail
+let users = [{name: "ana", mail: Some("ana@example.com")}, {name: "leo", mail: None}];
+let leo = users.find(|u| u.name == "leo").expect("leo has to be there");
+let mails = users.filter_map(|u| u.mail);
+{leo: leo.mail.or("no mail"), domain: mails.first().map(|m| m.split("@")[1])}
+```
+
+```text output
+{"leo":"no mail","domain":"example.com"}
+```
+
+[Errors](/errors/) shows all the ways to take the value out.
+
+## Values are copied
+
+A change to one variable never shows in another one:
+
+```ail
+let a = [1, 2];
+let mut b = a;
+b.push(3);
+[a.len(), b.len()]
+```
+
+```text output
+2
+3
+```
+
+Behind this, the machine copies only when it has to. There are no references, and nothing to borrow or to clone.
+
+## When a type cannot be found out
+
+An empty list or map says nothing about what goes into it. In most cases the first use decides. When none does, write the type in the `let`:
+
+```ail
+let mut seen: {Str: [Int]} = {:};
+for (i, word) in "to be or not to be".words().enumerate() {
+  seen[word] = seen.get(word).or([]) + [i];
+}
+seen["be"]
+```
+
+```text output
+1
+5
+```
+
+`_` stands for a part that you leave open: `let xs: [_] = f();`.

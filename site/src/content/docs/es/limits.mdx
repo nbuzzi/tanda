@@ -1,0 +1,75 @@
+---
+title: Límites
+description: Cuánto tiempo, memoria, profundidad y salida puede usar un programa, y qué pasa cuando se excede.
+---
+
+Después de esta página sabés por qué un programa se detuvo con [R009](/es/error-codes/#r009), y cómo quedar por debajo de los límites.
+
+## Mientras el programa se ejecuta
+
+Pasarse de uno de estos detiene el programa con R009, y no cambia ningún archivo. `try` no lo atrapa.
+
+| Qué | Límite |
+|---|---|
+| Tiempo de una ejecución, con los programas que inicia y sus pedidos | 60 segundos, o `--seconds N` |
+| Elementos de una lista o un mapa | 10 000 000 |
+| Texto o datos en un valor | 256 MB |
+| Llamadas unas dentro de otras | 1000 |
+| Un archivo que se lee | 100 MB |
+| Datos dentro de datos, en JSON, YAML y TOML | 256 niveles |
+| Líneas que encuentra `search` | 10 000 |
+
+Solo el tiempo tiene una opción.
+
+```ail error=R009
+fn down(n: Int) -> Int { down(n + 1) }
+down(0)
+```
+
+```text output
+R009 1:26 more than 1000 calls inside of each other
+fn down(n: Int) -> Int { down(n + 1) }
+```
+
+Para más profundidad, usá `loop`, `while` o una lista como pila. Para un árbol grande de archivos, hacé más estrecho el glob o la regex de `search`, o recorré `files(...)` de a uno.
+
+## Antes de ejecutarse
+
+| Qué | Límite | Error |
+|---|---|---|
+| Bloques, paréntesis y tipos unos dentro de otros | 200 | [P006](/es/error-codes/#p006) |
+| Errores que se muestran en una verificación | 10 | los demás no se mencionan |
+
+## Salida
+
+| Qué | Límite |
+|---|---|
+| Líneas de `print` y valor | 200 líneas o 16 KB; todo con `--all` |
+| Lista de cambios, o diffs de un plan | lo mismo, aparte |
+
+`--json` no corta nada. [Salida](/es/output/#qué-se-corta) muestra cómo se anuncia el resto.
+
+## Programas y red
+
+| Qué | Límite | Cuando se pasa |
+|---|---|---|
+| Salida que se guarda de un programa iniciado | los primeros 5 MB y los últimos 5 MB de cada canal | se deja afuera lo del medio |
+| Un pedido HTTP, con sus redirecciones | 30 segundos | [R013](/es/error-codes/#r013) |
+| Redirecciones de un pedido | 10 | R013 |
+| Cuerpo de una respuesta | 100 MB | R009 |
+
+## Deshacer
+
+`ail undo` guarda las últimas 20 ejecuciones, como máximo 200 MB entre todas. Una ejecución más grande se escribe, no se puede deshacer, y lo dice.
+
+## Números
+
+| Tipo | Rango |
+|---|---|
+| Int | de -9223372036854775808 a 9223372036854775807; más allá es [R001](/es/error-codes/#r001) |
+| Float | cerca de 1.8e308, de 15 a 17 dígitos; más allá es `inf` |
+| `date(seconds)` | los años 0 a 9999, en UTC |
+
+## Varias cosas a la vez
+
+`xs.par_map(f)` usa tantos hilos como procesadores tenga la computadora, 16 como máximo. Todo lo demás se ejecuta de a una cosa. No hay `async` ni locks.

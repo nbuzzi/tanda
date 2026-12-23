@@ -1,0 +1,1 @@
+Each folder in services has a deploy.yaml. Every service of the tier web has to run with 3 replicas and a memory limit of 1Gi, whatever it has now. Services of other tiers stay as they are, and so do requests, comments and the layout of the files.

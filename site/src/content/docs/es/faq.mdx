@@ -1,0 +1,83 @@
+---
+title: Preguntas
+description: Respuestas cortas a lo que se pregunta primero.
+---
+
+Después de esta página conocés el estado del proyecto y sabés dónde leer más.
+
+## ¿Está listo para usar?
+
+Es la versión 0.2, una versión temprana. Podés probarlo. La sintaxis, los nombres de las funciones y los mensajes todavía pueden cambiar. No construyas encima algo que tenga que funcionar sin vos.
+
+## ¿Ahorra tokens?
+
+Todavía nadie lo sabe. Hay una medición para averiguarlo, y no se hizo. Mientras tanto, [Por qué AI Lang](/es/why/) da las razones para esperarlo y las que hablan en contra. La página de [mediciones](/es/benchmarks/) va a tener los
+resultados, sean los que sean.
+
+## ¿Es rápido?
+
+Nadie lo midió. Los programas se ejecutan en un intérprete, así que para cálculo pesado usá otro lenguaje.
+
+## ¿Por qué no Python?
+
+Muchas veces lo correcto es Python: tiene bibliotecas para casi todo, y los modelos vieron muchísimo Python. AI Lang hace tres cosas que un script de Python no hace por su cuenta. Verifica el programa entero antes de empezar, cambia los archivos todos juntos o ninguno, y mantiene
+al programa dentro de las carpetas y los programas que permitiste. Si no necesitás eso, usá Python.
+
+## ¿Por qué no Bash?
+
+Para un comando, usá Bash. Cuando hay comillas dentro de comillas, JSON, o varios archivos que tienen que cambiar juntos, un lenguaje con tipos es más seguro.
+
+## ¿Puede un agente usar un lenguaje con el que nunca se entrenó?
+
+Recibe una guía corta con la herramienta, la sintaxis se parece a Rust y se aceptan muchas costumbres de otros lenguajes. Qué tan bien funciona, y con qué modelos, es una de las cosas que mide la prueba.
+
+## ¿Con qué agentes funciona?
+
+Con cualquier cliente del Model Context Protocol que pueda iniciar un servidor por stdio. [Conectar tu agente](/es/agents/) tiene las líneas para Claude Code y Codex.
+
+## ¿Es seguro dejar que un agente lo ejecute?
+
+Más seguro que una shell sin límites, y menos que un contenedor. Un programa lee y escribe solo en la carpeta del proyecto, y no inicia otros programas salvo que lo permitas. Pero un programa que permitís, como `python3` o `bash`, puede hacer
+todo lo que podés hacer vos. Mirá [Elegir lo que se permite](/es/agents/#elegir-lo-que-se-permite).
+
+## ¿Manda datos a algún lado?
+
+`ail` por su cuenta no. No hay telemetría. Un programa puede usar la red solo si lo declara y vos lo permitís. Lo que un programa devuelve llega a tu agente, y por lo tanto al proveedor del modelo que usás.
+
+## ¿Puedo deshacer lo que hizo un programa?
+
+`ail undo` deshace la última ejecución que cambió archivos, si siguen como los dejó. No deshace lo que hicieron otros programas, ni los pedidos por la red. Usá Git además.
+
+## ¿Los contratos demuestran que mi programa es correcto?
+
+No. `requires` y `ensures` se controlan mientras el programa se ejecuta, con los valores que tiene en ese momento.
+
+## ¿Tiene relación con Rust?
+
+Toma prestado el aspecto, y `ail` está escrito en Rust. Es otro lenguaje: [Desde Rust](/es/from-rust/) lista las diferencias.
+
+## ¿Tiene relación con Rattle, o con Anthropic?
+
+No. AI Lang es un proyecto independiente y no tiene relación con Anthropic. [Rattle](https://github.com/anthropics/rattle) es un lenguaje de Anthropic, publicado como vista previa de investigación, en el que se escribe código de
+sistemas junto con demostraciones verificadas por la máquina, y se compila a ejecutables para Linux x86-64. AI Lang no demuestra nada ni produce ejecutables: ejecuta programas cortos que cambian archivos. Comparten una sintaxis parecida a Rust y las palabras
+`requires` y `ensures`, que allá son una demostración y acá un control.
+
+## ¿Y AI Lang 0.1?
+
+Era otro lenguaje, con comandos y pipes, y sus archivos terminaban en `.al`. Su código sigue en el repositorio. La versión 0.2 no comparte sintaxis con él y no ejecuta sus programas.
+
+## ¿Puedo agregar mis propias funciones o bibliotecas?
+
+Desde afuera no: no hay paquetes. Dentro de un programa escribís funciones. Para todo lo demás, iniciá otro programa con `exec`.
+
+## ¿Funciona en Windows?
+
+El código tiene las partes para Windows, macOS y Linux. Los ejemplos de esta documentación se ejecutaron en Linux. Si algo no funciona en tu sistema, [abrí un issue](https://github.com/nbuzzi/ailang/issues).
+
+## ¿Cómo informo un problema?
+
+Abrí un issue en el [repositorio](https://github.com/nbuzzi/ailang/issues), con el programa, lo que salió y lo que esperabas. No incluyas datos privados.
+
+## ¿Cuánto cuesta?
+
+Nada. Tiene la licencia MIT.

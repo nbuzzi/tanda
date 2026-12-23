@@ -7,6 +7,9 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
+/// A map keeps the order in which its keys came. Its hash is faster than the one of std and starts at random too.
+pub type Map<V = Value> = IndexMap<Key, V, foldhash::fast::RandomState>;
+
 #[derive(Clone)]
 pub enum Value {
     Unit,
@@ -19,7 +22,7 @@ pub enum Value {
     Range(i64, i64),
     List(Arc<Vec<Value>>),
     /// Keeps the order in which keys were added.
-    Map(Arc<IndexMap<Key, Value>>),
+    Map(Arc<Map>),
     Tuple(Arc<Vec<Value>>),
     Record(Arc<Record>),
     Enum(Arc<EnumValue>),
@@ -88,7 +91,8 @@ fn orders(a: &[Value], b: &[Value]) -> Ordering {
     a.iter().zip(b).map(|(x, y)| x.order(y)).find(|o| o.is_ne()).unwrap_or_else(|| a.len().cmp(&b.len()))
 }
 
-/// Different kinds are never equal: `1` is not `"1"`, and null is not `"null"`. Functions are never equal.
+/// Different kinds are never equal: `1` is not `"1"`, and null is not `"null"`. Functions are never equal. Only `1` and `1.0` are, which
+/// the checker keeps apart except in Json data, where both are the same number.
 impl PartialEq for Value {
     fn eq(&self, other: &Value) -> bool {
         use Value::*;
@@ -97,6 +101,7 @@ impl PartialEq for Value {
             (Bool(a), Bool(b)) => a == b,
             (Int(a), Int(b)) => a == b,
             (Float(a), Float(b)) => a == b,
+            (Int(a), Float(b)) | (Float(b), Int(a)) => whole(*b) == Option::Some(*a),
             (Str(a), Str(b)) => a == b,
             (Bytes(a), Bytes(b)) => a == b,
             (Range(a, b), Range(c, d)) => (a, b) == (c, d),
@@ -108,6 +113,12 @@ impl PartialEq for Value {
             _ => false,
         }
     }
+}
+
+/// The Int that is exactly this number.
+pub fn whole(x: f64) -> Option<i64> {
+    const LIMIT: f64 = 9_223_372_036_854_775_808.0;
+    (x.fract() == 0.0 && (-LIMIT..LIMIT).contains(&x)).then_some(x as i64)
 }
 
 impl PartialEq for Key {
@@ -190,6 +201,10 @@ mod tests {
         assert_ne!(Value::Null, Value::None);
         assert_eq!(Value::list(vec![Value::Int(1)]), Value::list(vec![Value::Int(1)]));
         assert!(std::mem::size_of::<Value>() <= 24);
+        assert_eq!(Value::Int(5), Value::Float(5.0));
+        assert_ne!(Value::Float(5.5), Value::Int(5));
+        assert_ne!(Value::Int(9007199254740993), Value::Float(9007199254740992.0));
+        assert_ne!(Value::Int(i64::MAX), Value::Float(9223372036854775808.0));
     }
 
     #[test]

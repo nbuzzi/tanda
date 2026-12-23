@@ -1,0 +1,421 @@
+//! What runs: one flat list of instructions for a machine with registers. The slots of a function are its first registers.
+use al_core::builtins::Builtin;
+use al_core::types::EnumType;
+use al_core::value::Key;
+use al_core::{Span, Type, Value};
+use std::cmp::Ordering;
+use std::sync::Arc;
+
+/// A register, counted from the first one of the running function.
+pub type R = u16;
+
+/// `d` is where the result goes. An instruction that says "takes" leaves the register empty, so that the value has one owner less
+/// and can be changed without a copy. `to` is the position of the next instruction when it jumps.
+#[derive(Debug, Clone, Copy)]
+pub enum Op {
+    Copy(R, R),
+    /// Takes the second one
+    Move(R, R),
+    Clear(R),
+    Const(R, u32),
+    Int(R, i32),
+    Bool(R, bool),
+    Unit(R),
+    /// A copy of a text that may be held as a buffer that grows
+    Text(R, R),
+
+    AddInt(R, R, R),
+    SubInt(R, R, R),
+    MulInt(R, R, R),
+    DivInt(R, R, R),
+    RemInt(R, R, R),
+    /// Also subtracts
+    AddIntK(R, R, i32),
+    MulIntK(R, R, i32),
+    DivIntK(R, R, i32),
+    RemIntK(R, R, i32),
+    NegInt(R, R),
+    AddFloat(R, R, R),
+    SubFloat(R, R, R),
+    MulFloat(R, R, R),
+    DivFloat(R, R, R),
+    RemFloat(R, R, R),
+    NegFloat(R, R),
+    ToFloat(R, R),
+
+    Jump { to: u32 },
+    /// Jumps back
+    Loop { to: u32 },
+    JumpTrue { a: R, to: u32 },
+    JumpFalse { a: R, to: u32 },
+    JumpLt { a: R, b: R, to: u32 },
+    JumpLe { a: R, b: R, to: u32 },
+    JumpEq { a: R, b: R, to: u32 },
+    JumpNe { a: R, b: R, to: u32 },
+    JumpLtK { a: R, k: i32, to: u32 },
+    JumpLeK { a: R, k: i32, to: u32 },
+    JumpGtK { a: R, k: i32, to: u32 },
+    JumpGeK { a: R, k: i32, to: u32 },
+    /// These two also take values that are not Int, which are never equal
+    JumpEqK { a: R, k: i32, to: u32 },
+    JumpNeK { a: R, k: i32, to: u32 },
+    JumpFloat { test: Test, a: R, b: R, to: u32 },
+    /// Any two values. Bit 0 of `free` clears `a` and bit 1 clears `b`.
+    JumpCmp { test: Test, free: u8, a: R, b: R, to: u32 },
+    JumpEqConst { free: bool, a: R, k: u32, to: u32 },
+    JumpNeConst { free: bool, a: R, k: u32, to: u32 },
+    /// The constant is a range, and here both of its ends belong to it
+    JumpOutside { a: R, k: u32, to: u32 },
+    /// When the value is not this variant
+    JumpNot { a: R, variant: u16, to: u32 },
+
+    /// Puts both ends in this register and the next one
+    SplitRange(R),
+    /// Stops when it is Json that is not a list
+    CheckList(R),
+    /// While `s` < `s + 1`: gives `s` to `d`, adds 1 and jumps
+    NextInt { s: R, d: R, to: u32 },
+    /// While there are more: gives the item of the list `s` at position `s + 1` to `d`, adds 1 to the position and jumps
+    NextItem { s: R, d: R, to: u32 },
+    NextPair { s: R, k: R, v: R, to: u32 },
+    /// The position is in bytes
+    NextChar { s: R, d: R, to: u32 },
+
+    /// Its arguments are from `start` on, which is where its registers begin
+    Call { d: R, start: R, func: u32 },
+    CallValue { d: R, f: R, start: R },
+    /// Takes it
+    Ret(R),
+    /// `kind` is a position in `Code::lambdas`. Takes the captured values from `start` on.
+    Closure { d: R, start: R, kind: u32 },
+    Pure { d: R, start: R, call: u32 },
+    Host { d: R, start: R, call: u32 },
+    Change { d: R, slot: R, start: R, call: u32 },
+    ParMap { d: R, list: R, f: R },
+    Print(R),
+    Fail(R),
+
+    NewList(R),
+    /// Takes `n` values from `start` on, like the next three
+    List { d: R, start: R, n: u16 },
+    Tuple { d: R, start: R, n: u16 },
+    Record { d: R, start: R, shape: u32 },
+    Enum { d: R, start: R, of: u32 },
+    NewMap(R),
+    /// Takes the value
+    Push(R, R),
+    /// Takes the Option and adds what is inside
+    PushSome(R, R),
+    Extend(R, R),
+    /// Takes the value
+    Insert { map: R, k: R, v: R },
+    Len(R, R),
+    MapGet { d: R, map: R, k: R },
+    /// The value of the key, or `other`
+    MapGetOr { d: R, map: R, k: R, other: R },
+    /// Takes both lists. The second one has what the function gave for each item of the first one.
+    Combine { how: How, d: R, list: R, keys: R },
+    /// Takes it
+    Wrap { how: Wrap, d: R, a: R },
+    /// What is inside of an Option, Result or enum
+    Payload { d: R, a: R, i: u16 },
+    /// Of a record or tuple
+    Field { d: R, a: R, i: u16 },
+    /// Takes the value
+    SetField { a: R, i: u16, v: R },
+    JsonField { d: R, a: R, key: u32 },
+    Index { d: R, a: R, i: R },
+    Slice { d: R, a: R, i: R },
+    /// Changes what a path leads to. Takes the value.
+    Set { slot: R, v: R, path: u32 },
+    Range { d: R, a: R, b: R, inclusive: bool },
+    RangeToList(R, R),
+    /// Takes it. `convert` is false when the type says that it already has the form of Json.
+    ToJson { d: R, a: R, convert: bool },
+    Join { d: R, parts: u32 },
+    /// Adds at the end of a text that belongs to one variable
+    Append(R, R),
+    AppendConst(R, u32),
+
+    /// Until `EndTry`, an error goes to `d` and jumps
+    Try { d: R, to: u32 },
+    EndTry,
+    /// `x?` of an empty Option or Result that ends the program
+    Empty(R),
+    Failed(u32),
+    /// No arm of a match fits, which the checker rules out
+    NoArm,
+}
+
+impl Op {
+    pub fn target(&mut self) -> Option<&mut u32> {
+        use Op::*;
+        match self {
+            Jump { to } | Loop { to } | JumpTrue { to, .. } | JumpFalse { to, .. } | JumpLt { to, .. } | JumpLe { to, .. }
+            | JumpEq { to, .. } | JumpNe { to, .. } | JumpLtK { to, .. } | JumpLeK { to, .. } | JumpGtK { to, .. }
+            | JumpGeK { to, .. } | JumpEqK { to, .. } | JumpNeK { to, .. } | JumpFloat { to, .. } | JumpCmp { to, .. }
+            | JumpEqConst { to, .. } | JumpNeConst { to, .. } | JumpOutside { to, .. } | JumpNot { to, .. } | NextInt { to, .. }
+            | NextItem { to, .. } | NextPair { to, .. } | NextChar { to, .. } | Try { to, .. } => Some(to),
+            _ => None,
+        }
+    }
+}
+
+/// `NotLt` is not `Ge`: with NaN both `<` and `>=` are false.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Test {
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Eq,
+    Ne,
+    NotLt,
+    NotLe,
+    NotGt,
+    NotGe,
+}
+
+impl Test {
+    pub fn not(self) -> Test {
+        use Test::*;
+        match self {
+            Lt => NotLt,
+            Le => NotLe,
+            Gt => NotGt,
+            Ge => NotGe,
+            Eq => Ne,
+            Ne => Eq,
+            NotLt => Lt,
+            NotLe => Le,
+            NotGt => Gt,
+            NotGe => Ge,
+        }
+    }
+    #[inline(always)]
+    pub fn holds(self, order: Option<Ordering>) -> bool {
+        use Ordering::*;
+        match self {
+            Test::Lt => order == Some(Less),
+            Test::Le => matches!(order, Some(Less | Equal)),
+            Test::Gt => order == Some(Greater),
+            Test::Ge => matches!(order, Some(Greater | Equal)),
+            Test::Eq => order == Some(Equal),
+            Test::Ne => order != Some(Equal),
+            Test::NotLt => order != Some(Less),
+            Test::NotLe => !matches!(order, Some(Less | Equal)),
+            Test::NotGt => order != Some(Greater),
+            Test::NotGe => !matches!(order, Some(Greater | Equal)),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum How {
+    Sort,
+    Min,
+    Max,
+    Group,
+    Partition,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wrap {
+    Some,
+    Ok,
+    Err,
+}
+
+/// One function or closure.
+#[derive(Debug, Clone, Default)]
+pub struct Proto {
+    pub start: usize,
+    pub regs: usize,
+    pub params: usize,
+    /// Some register may own memory, so all of them are cleared at the end
+    pub owns: bool,
+    pub does: Does,
+}
+
+/// What a function does, to know if `par_map` may and should use threads.
+#[derive(Debug, Clone, Default)]
+pub struct Does {
+    pub calls: Vec<u32>,
+    /// Calls a function that is only known when it runs
+    pub unknown: bool,
+    pub tries: bool,
+    pub writes: bool,
+    /// Uses `par_map`
+    pub maps: bool,
+    /// Only a few simple steps: not worth a thread
+    pub light: bool,
+}
+
+#[derive(Debug, Clone)]
+pub enum PartCode {
+    Text(Arc<str>),
+    /// Shown as text, with the format when there is one. True clears the register.
+    Reg(R, Option<Arc<str>>, bool),
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum StepCode {
+    Field(u32),
+    Index(R),
+}
+
+#[derive(Debug, Clone)]
+pub struct SetCode {
+    pub path: Vec<StepCode>,
+    pub op: Option<al_core::ast::BinOp>,
+    /// It puts Json data into Json data
+    pub json: bool,
+}
+
+pub struct CallCode {
+    pub builtin: &'static Builtin,
+    pub lib: Option<al_std::Lib>,
+    pub types: Vec<Type>,
+    pub args: usize,
+    pub path: Vec<StepCode>,
+}
+
+/// A condition that did not hold.
+#[derive(Debug, Clone)]
+pub struct FailCode {
+    pub code: &'static str,
+    pub text: String,
+    pub sides: Option<(R, R)>,
+    pub msg: Option<R>,
+}
+
+pub struct Shape {
+    pub name: Option<Arc<str>>,
+    pub names: Arc<[Arc<str>]>,
+}
+
+#[derive(Default)]
+pub struct Code {
+    pub ops: Vec<Op>,
+    /// The place in the source of each instruction
+    pub spans: Vec<Span>,
+    pub protos: Vec<Proto>,
+    pub consts: Vec<Value>,
+    pub keys: Vec<Key>,
+    pub calls: Vec<CallCode>,
+    pub shapes: Vec<Shape>,
+    pub enums: Vec<(Arc<EnumType>, u32, usize)>,
+    /// Function, and how many values it captures
+    pub lambdas: Vec<(u32, usize)>,
+    pub sets: Vec<SetCode>,
+    pub parts: Vec<Vec<PartCode>>,
+    pub fails: Vec<FailCode>,
+    /// It can nest values or calls of the machine itself deeply, and needs a big stack
+    pub deep: bool,
+}
+
+impl Code {
+    /// Makes sure of what the fast part of the machine relies on without looking: no register is outside of its function, no jump goes
+    /// outside of the code, and the last instruction does not go on to the next one.
+    pub fn verify(&mut self) -> bool {
+        use Op::*;
+        self.ops.push(NoArm);
+        self.spans.push(Span::default());
+        let end = self.ops.len();
+        let mut starts: Vec<(usize, usize)> = self.protos.iter().map(|p| (p.start, p.regs)).collect();
+        starts.sort_unstable();
+        let mut next = starts.into_iter().peekable();
+        let mut regs = 0;
+        #[allow(clippy::needless_range_loop)]
+        for i in 0..end {
+            while let Some((_, n)) = next.next_if(|(start, _)| *start == i) {
+                regs = n;
+            }
+            let mut op = self.ops[i];
+            if op.target().is_some_and(|to| *to as usize >= end) {
+                return false;
+            }
+            let highest = match op {
+                Copy(a, b) | Move(a, b) | Push(a, b) => a.max(b),
+                Clear(a) | Const(a, _) | Int(a, _) | Bool(a, _) | Ret(a) => a,
+                AddInt(a, b, c) | SubInt(a, b, c) | MulInt(a, b, c) | DivInt(a, b, c) | RemInt(a, b, c) => a.max(b).max(c),
+                AddFloat(a, b, c) | SubFloat(a, b, c) | MulFloat(a, b, c) | DivFloat(a, b, c) => a.max(b).max(c),
+                AddIntK(a, b, _) | MulIntK(a, b, _) | DivIntK(a, b, _) | RemIntK(a, b, _) => a.max(b),
+                JumpTrue { a, .. } | JumpFalse { a, .. } | JumpLtK { a, .. } | JumpLeK { a, .. } | JumpGtK { a, .. } => a,
+                JumpGeK { a, .. } | JumpEqK { a, .. } | JumpNeK { a, .. } | JumpEqConst { a, .. } | JumpNeConst { a, .. } => a,
+                JumpOutside { a, .. } | JumpNot { a, .. } => a,
+                JumpLt { a, b, .. } | JumpLe { a, b, .. } | JumpEq { a, b, .. } | JumpNe { a, b, .. } => a.max(b),
+                JumpFloat { a, b, .. } => a.max(b),
+                NextInt { s, d, .. } | NextItem { s, d, .. } => d.max(s.saturating_add(1)),
+                Call { d, .. } | Try { d, .. } => d,
+                CallValue { d, f, .. } => d.max(f),
+                ParMap { d, list, f } => d.max(list).max(f),
+                Field { d, a, .. } => d.max(a),
+                Index { d, a, i } => d.max(a).max(i),
+                // The rest looks at each register when it runs.
+                _ => continue,
+            };
+            if highest as usize >= regs {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Whether several threads may run this function at once. A `try` that takes back changes to files would also take back those of
+    /// the others, so a function that may do both runs alone.
+    pub fn parallel(&self, func: u32) -> bool {
+        let (mut seen, mut todo) = (vec![false; self.protos.len()], vec![func]);
+        let (mut tries, mut writes) = (false, false);
+        while let Some(func) = todo.pop() {
+            if std::mem::replace(&mut seen[func as usize], true) {
+                continue;
+            }
+            let does = &self.protos[func as usize].does;
+            tries |= does.tries;
+            writes |= does.writes;
+            todo.extend(&does.calls);
+            if does.unknown {
+                todo.extend(0..self.protos.len() as u32);
+            }
+        }
+        !(tries && writes)
+    }
+}
+
+/// What a `Value::Func` holds.
+pub struct Closure {
+    pub func: u32,
+    pub captures: Vec<Value>,
+}
+
+/// A closure can hold a closure that holds a closure, and so on. They are freed one after the other and not one inside the other.
+impl Drop for Closure {
+    fn drop(&mut self) {
+        use std::cell::RefCell;
+        thread_local!(static WAITING: RefCell<Option<Vec<Vec<Value>>>> = const { RefCell::new(None) });
+        if self.captures.is_empty() {
+            return;
+        }
+        let captures = std::mem::take(&mut self.captures);
+        let first = WAITING.try_with(|w| {
+            let mut w = w.borrow_mut();
+            match &mut *w {
+                Some(waiting) => {
+                    waiting.push(captures);
+                    false
+                }
+                None => {
+                    *w = Some(vec![captures]);
+                    true
+                }
+            }
+        });
+        if first == Ok(true) {
+            while let Some(next) = WAITING.with(|w| w.borrow_mut().as_mut().and_then(Vec::pop)) {
+                drop(next);
+            }
+            WAITING.with(|w| *w.borrow_mut() = None);
+        }
+    }
+}

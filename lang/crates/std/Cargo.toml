@@ -6,3 +6,10 @@ license.workspace = true
 
 [dependencies]
 al-core.workspace = true
+indexmap.workspace = true
+serde_json.workspace = true
+regex = "1"
+sha2 = "0.10"
+base64 = "0.22"
+toml = { version = "0.9", default-features = false, features = ["std", "parse", "serde", "preserve_order"] }
+yaml-rust2 = { version = "0.10", default-features = false }

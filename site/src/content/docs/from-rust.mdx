@@ -1,0 +1,126 @@
+---
+title: From Rust
+description: The syntax looks like Rust. This page lists what is missing, what is accepted and ignored, and what means something else.
+---
+
+After this page you can write AI Lang with what you know of Rust, and you know the places where the same text means something else.
+
+AI Lang took the look of Rust because models and people know it. It is not a dialect of Rust: it is interpreted, has no ownership, and is made for programs that run once.
+
+## Accepted, and does nothing
+
+You can write these by habit. They give no message and have no effect:
+
+- `&x`, `&mut x`, `*x`, `.clone()`, `.iter()`, `.into_iter()`, `.collect()`, `.to_vec()`, `.as_str()`, `.to_owned()`
+- `pub`, `use ...;`, `#[derive(...)]`
+- `?` after a builtin that stops the program anyway
+
+These are other names for something that exists:
+
+| You write | It means |
+|---|---|
+| `i64`, `i32`, `u32`, `u64`, `usize` | `Int`, 64 bits with sign, all of them |
+| `f32`, `f64` | `Float` |
+| `String`, `&str` | `Str` |
+| `Vec<T>`, `HashMap<K, V>`, `BTreeMap<K, V>` | `[T]`, `{K: V}` |
+| `println!("{} {x}", y)`, `format!(...)` | `print(f"{y} {x}")`, `f"..."` |
+| `vec![1, 2]`, `Vec::new()`, `HashMap::new()` | `[1, 2]`, `[]`, `{:}` |
+| `assert_eq!(a, b)`, `panic!("no")` | `assert a == b`, `fail("no")` |
+| `"x".to_string()`, `String::from("x")` | `"x"` |
+| `fn main() { }` | Called when there are no other statements |
+
+So this is a program:
+
+```ail
+use std::collections::HashMap;
+
+fn count(words: &[String]) -> HashMap<String, usize> {
+    let mut out: HashMap<String, usize> = HashMap::new();
+    for w in words.iter() {
+        out.insert(w.clone(), out.get(w).unwrap_or(0) + 1);
+    }
+    out
+}
+
+fn main() {
+    let words = vec!["a".to_string(), "b".to_string(), "a".to_string()];
+    for (word, n) in &count(&words) {
+        println!("{word}: {}", n);
+    }
+}
+```
+
+```text output
+a: 2
+b: 1
+```
+
+And this is the same in the style of the language:
+
+```ail
+"a b a".words().group_by(|w| w).pairs().map(|(word, all)| f"{word}: {all.len()}")
+```
+
+```text output
+a: 2
+b: 1
+```
+
+## Different
+
+| Rust | AI Lang |
+|---|---|
+| `x as f64`, `x as i64` | `x.float()`, `x.round()` or `x.floor()` |
+| `s.parse::<i64>()?` | `s.int()` |
+| `opt.unwrap_or(0)` | `opt.or(0)`; the name `unwrap_or` is accepted |
+| `opt.ok_or("no")?` | `opt.expect("no")` in most programs |
+| `fs::read_to_string(p)?` | `read(p)` |
+| `Command::new("git").arg("status").output()?` | `exec("git", ["status"])` |
+| `serde_json::from_str::<Row>(s)?` | `s.json::<Row>()` |
+| `xs.iter().map(f).sum::<i32>()` | `xs.map(f).sum()` |
+| `xs.sort_by_key(f);` | `let sorted = xs.sort_by(f);` |
+| `xs.iter().nth(2)` | `xs.get(2)` |
+| `while let Some(x) = it.next() { }` | `for x in xs { }`, or `loop` with `match` |
+| `let v = loop { break 5; };` | `break` gives no value: set a variable before it |
+| `enum E { A { x: i32 } }` | `enum E { A(Int) }`: values of a case have no names |
+| `impl Row { fn big(&self) -> bool }` | `fn big(r: Row) -> Bool`, called as `r.big()` |
+
+## Traps
+
+**`sort` does not sort in place.** It gives a sorted copy. The checker says so when the result is not used.
+
+**An error stops the program without `?`.** In Rust, `read` would give a `Result`. Here it gives the text, or ends the program. To get a `Result`, ask for it with
+`try { read(p) }`, and the error is a `Str`.
+
+**`?` on an `Option` in a function that gives back something else** is no error of the checker. It stops the program with `R008` when there is no value:
+
+```ail error=R008
+fn first_word(line: Str) -> Str {
+  line.words().first()?
+}
+
+first_word("   ")
+```
+
+```text output
+R008 2:3 there is no value here, it is None
+line.words().first()?
+```
+
+**Overflow is always an error.** It does not depend on the build, and there is no `wrapping_add`.
+
+**`usize` can be negative.** All whole numbers are the same `Int`. So `xs.len() - 1` on an empty list is `-1` and does not overflow.
+And `xs[-1]` is the last item, so a wrong calculation that gives `-1` finds something.
+
+**Text is counted in characters**, not in bytes: `"ñandú".len()` is `5`, and `s[1..3]` never cuts a character in two.
+
+**A plain string has no holes.** `"{name}"` is that text. Holes need `f"{name}"`, except inside of `println!` and `format!`.
+
+**Closures capture a copy** and cannot change it, as if every one were `move` and `Fn`.
+
+**Structs fit records with the same fields.** `{name: "a", size: 1}` can be passed where `Row` is expected.
+
+## What there is not
+
+Traits, `impl`, generics of your own, lifetimes, macros of your own, modules, crates, `async`, threads, `unsafe`, `while let`, patterns for lists, and enums that contain themselves. For
+several calls at once there is `par_map`.

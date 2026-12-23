@@ -1,0 +1,16 @@
+needs write("sales.json")
+struct Line { quantity: Int, price: Str }
+struct Order { customer: {id: Str}, status: Str, date: Str, lines: [Line], discount: Option<Str> }
+struct Customer { id: Str, country: Str }
+
+fn cents(s: Str) -> Int { (s.float() * 100).round() }
+
+let country = read("data/customers.csv").csv::<Customer>().map(|c| (c.id, c.country)).to_map();
+let mut sales: {Str: Int} = {};
+for o in read("data/orders.json").json::<[Order]>() {
+  if o.status == "paid" && o.date.starts_with("2025") {
+    let place = country.get(o.customer.id).or("unknown");
+    sales[place] = sales.get(place).or(0) + o.lines.map(|l| l.quantity * cents(l.price)).sum() - o.discount.map(cents).or(0);
+  }
+}
+write("sales.json", sales.pairs().map(|(k, v)| (k, v.float() / 100)).to_map().to_json());

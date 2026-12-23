@@ -1,0 +1,190 @@
+---
+title: Tipos
+description: Los tipos del lenguaje, qué se convierte y qué no, y cómo decir que algo puede faltar.
+---
+
+Después de esta página podés declarar la forma de tus datos, y sabés qué conversiones ocurren solas y cuáles tenés que escribir.
+
+Cada valor tiene un tipo, que se conoce antes de ejecutar el programa. Los tipos se escriben en los parámetros y resultados de las funciones y en `struct` y `enum`. En todos los demás lugares
+se deducen.
+
+## Los tipos
+
+| Tipo | Valores | Notas |
+|---|---|---|
+| `Int` | `10`, `1_000`, `0xff`, `0b101` | 64 bits con signo |
+| `Float` | `1.5`, `1e9` | 64 bits |
+| `Bool` | `true`, `false` | |
+| `Str` | `"text"`, `r"\d"`, `f"{x}"` | Unicode, contado en caracteres |
+| `Bytes` | `read_bytes(path)`, `"a".bytes()` | |
+| `Range` | `0..10`, `1..=10` | Sirve donde sirve `[Int]` |
+| `[T]` | `[1, 2, 3]` | Una lista; todos los elementos son de un tipo |
+| `{K: V}` | `{"a": 1}`, `{:}` | Un mapa; conserva el orden en que entraron las claves |
+| `{a: T, b: U}` | `{a: 1, b: "x"}` | Un registro |
+| `(A, B)` | `(1, "x")` | Una tupla |
+| `Option<T>` | `Some(1)`, `None` | Lo que puede faltar |
+| `Result<T, E>` | `Ok(1)`, `Err("no")` | Lo que puede haber fallado |
+| `Json` | `text.json()` | Datos cuya forma se conoce recién al ejecutar |
+| `fn(A) -> B` | `\|x\| x + 1` | Una función |
+| `()` | | Nada. El valor de una sentencia |
+
+Las claves de los mapas son `Bool`, `Int`, `Str` o tuplas de ellos.
+
+## Structs
+
+```ail
+struct Server { host: Str, port: Int, tags: [Str] }
+
+let mut a = Server { host: "a.example", port: 80, tags: [] };
+a.port = 8080;
+a.tags.push("old");
+let b = Server { host: "b.example", ..a };
+[a, b]
+```
+
+```text output
+host	port	tags
+a.example	8080	["old"]
+b.example	8080	["old"]
+```
+
+Todos los campos tienen que estar, también los de tipo `Option`. `..a` toma el resto de otro registro.
+
+Un `struct` sirve donde se espera un registro con los mismos campos, y un registro sirve donde se espera el struct. Dos structs con nombres distintos nunca encajan, aunque tengan los mismos
+campos:
+
+```ail error=C023
+struct Meters { value: Float }
+struct Feet { value: Float }
+fn climb(height: Meters) -> Float { height.value }
+
+climb(Feet { value: 30.0 })
+```
+
+```text output
+C023 5:7 expected Meters, found Feet: two structs with different names never fit, copy the fields
+climb(Feet { value: 30.0 })
+```
+
+Un `struct` no puede contenerse a sí mismo. Para árboles, usá listas con el número del padre, o `Json`.
+
+## Enums
+
+```ail
+enum Age { Days(Int), Unknown }
+
+fn old(a: Age) -> Bool {
+  match a { Age::Days(n) => n > 30, Age::Unknown => false }
+}
+
+[Age::Days(45), Age::Days(3), Age::Unknown].count(old)
+```
+
+```text output
+1
+```
+
+## Qué se convierte
+
+Solo esto, porque puede significar una sola cosa:
+
+- Un `Int` se vuelve `Float` donde se espera un `Float`, o cuando el otro lado del operador lo es: `3 * 0.5` es `1.5`. Un `Float` guarda los
+  enteros exactos hasta 2^53; más allá, esto redondea.
+- Un rango se vuelve `[Int]`.
+- Un valor que cabe en JSON se vuelve `Json` donde se espera `Json`.
+
+Nada más. Un texto no es un número y un número no es una condición:
+
+```ail error=C023
+let port = "8080";
+if port == 8080 { "yes" } else { "no" }
+```
+
+```text output
+C023 2:4 == does not work on Str and Int: write .int() after the text, or str(...) around the number
+if port == 8080 { "yes" } else { "no" }
+```
+
+La conversión la escribís vos, y así decidís qué pasa con un texto que no es un número:
+
+| De | A | Escribí |
+|---|---|---|
+| `Str` | `Int`, `Float` | `s.int()`, `s.float()`: un error si no es un número |
+| cualquiera | `Str` | `str(x)`, o `f"{x}"` |
+| `Int` | `Float` | `n.float()` |
+| `Float` | `Int` | `x.floor()`, `x.round()`, `x.ceil()` |
+| `Json` | el valor | `j.int()`, `j.str()`, `j.to::<Row>()` |
+| `Str` | `Bytes` y de vuelta | `s.bytes()`, `b.text()` |
+
+Un texto vacío, `0` y una lista vacía no son falsos. Escribí `s.is_empty()` o `n == 0`.
+
+## Números
+
+`/` y `%` entre dos `Int` cortan hacia el cero: `7 / 2` es `3` y `-7 / 2` es `-3`. Un resultado que no entra en 64 bits es un error, y también una división por cero. Un número nunca
+da la vuelta en silencio:
+
+```ail error=R001
+let days = 0;
+100 / days
+```
+
+```text output
+R001 2:1 100 / 0: division by zero
+100 / days
+```
+
+`Float` sigue las reglas habituales de punto flotante: `0.1 + 0.2 == 0.3` es falso. Para dinero, contá centavos en un `Int`.
+
+## Option en lugar de null
+
+Las funciones que pueden no encontrar nada dan un `Option`: `xs.first()`, `m.get(key)`, `xs.find(f)`, `s.find("x")`, `env("CI")`.
+
+```ail
+let users = [{name: "ana", mail: Some("ana@example.com")}, {name: "leo", mail: None}];
+let leo = users.find(|u| u.name == "leo").expect("leo has to be there");
+let mails = users.filter_map(|u| u.mail);
+{leo: leo.mail.or("no mail"), domain: mails.first().map(|m| m.split("@")[1])}
+```
+
+```text output
+{"leo":"no mail","domain":"example.com"}
+```
+
+[Errores](/es/errors/) muestra todas las formas de sacar el valor.
+
+## Los valores se copian
+
+Un cambio en una variable nunca aparece en otra:
+
+```ail
+let a = [1, 2];
+let mut b = a;
+b.push(3);
+[a.len(), b.len()]
+```
+
+```text output
+2
+3
+```
+
+Por detrás, la máquina copia solo cuando hace falta. No hay referencias, ni nada que prestar o clonar.
+
+## Cuando un tipo no se puede deducir
+
+Una lista o un mapa vacío no dice qué va adentro. En la mayoría de los casos lo decide el primer uso. Cuando ninguno lo decide, escribí el tipo en el `let`:
+
+```ail
+let mut seen: {Str: [Int]} = {:};
+for (i, word) in "to be or not to be".words().enumerate() {
+  seen[word] = seen.get(word).or([]) + [i];
+}
+seen["be"]
+```
+
+```text output
+1
+5
+```
+
+`_` ocupa el lugar de una parte que dejás abierta: `let xs: [_] = f();`.

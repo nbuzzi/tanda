@@ -1,0 +1,692 @@
+---
+title: Códigos de error
+description: Cada código con su significado, un programa que lo causa, el mensaje exacto y la reparación.
+---
+
+Después de esta página podés buscar cualquier código que imprime `ail` y reparar el programa. Los códigos están pensados para conservar su significado entre versiones; las palabras de un mensaje pueden cambiar.
+
+Un error tiene esta forma, con la línea del programa debajo:
+
+```text
+CODE line:column message fix: text that repairs it
+```
+
+`fix:` está cuando se conoce la reparación. `ail check --fix FILE` la escribe en el archivo.
+
+| Grupo | Quién lo encuentra | Código de salida |
+|---|---|---|
+| `P...` | el parser: el texto no es un programa | 2 |
+| `C...` | el verificador: nombres, tipos, patrones, efectos | 2 |
+| `R...` | al ejecutar el programa; no cambia ningún archivo | 1 |
+
+`try` convierte un error R en `Err(message)`, salvo R009.
+
+## Parser
+
+### P000
+
+Un error dentro del propio `ail check`, y no en el programa. Por favor, informalo con el programa que lo causa.
+
+### P001
+
+Acá se esperaba otra cosa.
+
+```ail error=P001
+let x = ;
+```
+
+```text output
+P001 1:9 expected a value, found `;`
+let x = ;
+```
+
+Escribí lo que el mensaje espera. Este código también aparece con comparaciones encadenadas (`a < b < c` es `a < b && b < c`) y cuando falta un `;` entre dos sentencias de una misma línea.
+
+### P002
+
+Un paréntesis, un corchete o una llave no se cierra, o lo cierra uno de otra clase.
+
+```ail error=P002
+let total = [1, 2].map(|n| n * 2;
+total
+```
+
+```text output
+P002 1:33 expected `,` or `)`, found `;`. The `(` is from line 1 fix: )
+let total = [1, 2].map(|n| n * 2;
+```
+
+Cerralo donde dice el mensaje, que también nombra la línea donde se abrió.
+
+### P003
+
+Un texto o un comentario no se cierra.
+
+```ail error=P003
+let name = "Ada;
+print(name);
+```
+
+```text output
+P003 1:12 this text is not closed, or a `"` inside needs `\"`
+let name = "Ada;
+```
+
+Cerralo. Si una comilla es parte del texto, escribí `\"`, o poné el texto entre `"""`.
+
+### P004
+
+Un carácter que acá no significa nada, o un escape que no existe.
+
+```ail error=P004
+"room 12".matches("\d+")
+```
+
+```text output
+P004 1:20 there is no `\d` in a text, write `\\d`, or `r"..."` for a regex fix: \
+"room 12".matches("\d+")
+```
+
+Escribí las regex en `r"..."`. Un nombre solo lleva letras de la `a` a la `z`, dígitos y `_`.
+
+### P005
+
+Un número que no se puede escribir.
+
+```ail error=P005
+let id = 99999999999999999999;
+```
+
+```text output
+P005 1:10 this number does not fit in 64 bits with sign
+let id = 99999999999999999999;
+```
+
+Un Int tiene 64 bits con signo. Un número más largo, como un identificador, es un texto entre comillas.
+
+### P006
+
+Hay más de 200 bloques, paréntesis o tipos unos dentro de otros, o más de 100 huecos de textos. Pasá la parte interna a una función o a una variable. Los datos largos van en un archivo, o en un texto que se lee con `.json()`.
+
+### P007
+
+Una forma de otro lenguaje que acá no existe. El mensaje trae la correcta.
+
+```ail error=P007
+let xs = [1, 2, 3];
+let doubled = [x * 2 for x in xs];
+```
+
+```text output
+P007 2:22 there is no `[f(x) for x in xs]`, use `xs.map(|x| f(x))` and `xs.filter(|x| ...)`
+let doubled = [x * 2 for x in xs];
+```
+
+| Escrito | Acá |
+|---|---|
+| `x ? a : b` | `if x { a } else { b }` |
+| `i++` | `i += 1` |
+| `a ** b` | `a.pow(b)` |
+| `3 as Float` | `3.float()` |
+| `while let Some(x) = f()` | `loop { match f() { Some(x) => ..., _ => break } }` |
+| `def f():` | `fn f() { ... }` |
+| `x \|> f` | `f(x)` o `x.f()` |
+
+### P008
+
+El lado izquierdo de `=` no se puede asignar.
+
+```ail error=P008
+fn size() -> Int { 1 }
+size() = 2;
+```
+
+```text output
+P008 2:1 this cannot be assigned, expected a variable, a field or `xs[i]`
+size() = 2;
+```
+
+Se puede asignar una variable, un campo, un elemento como `xs[i]`, o una tupla de estos.
+
+### P009
+
+`needs` o `test` está dentro de un bloque.
+
+```ail error=P009
+fn save() {
+  needs write("a.txt")
+  write("a.txt", "x");
+}
+save()
+```
+
+```text output
+P009 2:3 `needs` stands outside of functions and blocks
+needs write("a.txt")
+```
+
+Sacalo de la función, al nivel superior.
+
+## Verificador
+
+### C010
+
+Ninguna variable, función, tipo o caso tiene este nombre.
+
+```ail error=C010
+let size = 1;
+sise + 1
+```
+
+```text output
+C010 2:1 no name "sise", did you mean "size"? fix: size
+sise + 1
+```
+
+Usá el nombre que querías. Una función no ve las variables del nivel superior: pasale el valor como parámetro, o convertí el valor en una `const`.
+
+```ail error=C010
+let limit = 10;
+fn over(n: Int) -> Bool { n > limit }
+over(12)
+```
+
+```text output
+C010 2:31 no name "limit": functions do not see the variables of the top level: pass it as an argument, or make it a const
+fn over(n: Int) -> Bool { n > limit }
+```
+
+### C011
+
+Dos declaraciones, campos, casos o nombres de un patrón son iguales, o un tipo tiene un nombre que usa el lenguaje.
+
+```ail error=C011
+fn area(r: Float) -> Float { r * r }
+fn area(w: Float, h: Float) -> Float { w * h }
+```
+
+```text output
+C011 2:4 area is defined twice, first in line 1
+fn area(w: Float, h: Float) -> Float { w * h }
+```
+
+Cambiale el nombre a uno. No hay funciones con el mismo nombre y distintos parámetros.
+
+### C020
+
+El registro no tiene un campo con este nombre, o la tupla no tiene esa parte.
+
+```ail error=C020
+struct Row { name: Str, size: Int }
+let r = Row { name: "a", size: 1 };
+r.sise
+```
+
+```text output
+C020 3:3 Row has no field "sise", did you mean "size"? fix: size
+r.sise
+```
+
+Usá el campo que propone el mensaje, o agregalo al `struct`.
+
+### C021
+
+El tipo no tiene un método con este nombre, y ninguna función del programa sirve.
+
+```ail error=C021
+[1, 2, 3].fliter(|x| x > 1)
+```
+
+```text output
+C021 1:11 [Int] has no method "fliter", did you mean "filter"? fix: filter
+[1, 2, 3].fliter(|x| x > 1)
+```
+
+[Funciones incluidas](/es/builtins/) y `ail builtins` tienen todos los métodos. Un campo que contiene una función se llama `(r.check)(2)`.
+
+### C022
+
+La cantidad de argumentos no es la correcta.
+
+```ail error=C022
+fn join(a: Str, b: Str) -> Str { a + b }
+join("x")
+```
+
+```text output
+C022 2:1 join takes 2 arguments (a: Str, b: Str), found 1
+join("x")
+```
+
+Dá todos los argumentos. No hay valores por defecto.
+
+### C023
+
+El tipo no corresponde. La mayoría de los errores del verificador tienen este código.
+
+```ail error=C023
+let n: Int = "3";
+```
+
+```text output
+C023 1:14 expected Int, found Str fix: 3
+let n: Int = "3";
+```
+
+Convertí el valor como dice el mensaje: nada se convierte solo, aparte de los casos de [Conversiones](/es/type-system/#conversiones). El código también abarca lo que se desprende de los tipos:
+
+| Mensaje | Reparación |
+|---|---|
+| `... gives back a new value and changes nothing, and this value is not used` | `xs = xs.sort();` |
+| `... does not work on Option<Int> and Int` | sacá el valor: `x.or(0)`, `x?` o `match` |
+| `this if gives Int, and nothing when its condition is false` | agregá un `else` |
+| `f gives back Int and does not say so` | escribí `-> Int` después de sus parámetros |
+| `f has to give back Str, and ends without a value` | quitá el último `;`, o agregá un `return` |
+| `Row needs name: Str` | dá todos los campos |
+| `Float cannot be a key of a map` | usá un Int o un Str como clave |
+| `Row has no order` | `.sort_by(\|r\| r.name)` |
+| `Node contains itself` | guardá posiciones en una lista, como en [Sistema de tipos](/es/type-system/#registros-structs-y-enums) |
+
+```ail error=C023
+let mut xs = [3, 1, 2];
+xs.sort();
+xs
+```
+
+```text output
+C023 2:1 .sort() gives back a new value and changes nothing, and this value is not used: write xs = xs.sort() fix: xs = xs.sort()
+xs.sort();
+```
+
+### C024
+
+Un tipo no se puede deducir del programa.
+
+```ail error=C024
+let f = |x| x;
+```
+
+```text output
+C024 1:10 the type of x cannot be found out: write it, as in |x: Int|
+let f = |x| x;
+```
+
+Escribí el tipo, como en `|x: Int|` o `let xs: [Int] = [];`.
+
+### C030
+
+Esta variable no puede cambiar.
+
+```ail error=C030
+let count = 1;
+count = 2;
+```
+
+```text output
+C030 2:1 count cannot change: write let mut count fix: mut
+count = 2;
+```
+
+Escribí `let mut`. Un parámetro tampoco puede cambiar: empezá la función con `let mut rows = rows;`.
+
+### C031
+
+Una lambda cambia una variable que tomó de afuera. Trabaja sobre una copia, así que el cambio se perdería.
+
+```ail error=C031
+let mut total = 0;
+[1, 2].each(|n| { total += n; });
+total
+```
+
+```text output
+C031 2:19 total was captured: a lambda works on a copy, so use for, or .fold(...), to change it
+[1, 2].each(|n| { total += n; });
+```
+
+Usá `for`, o un método que dé el resultado: `.sum()`, `.fold(0, |sum, n| sum + n)`.
+
+### C040
+
+Un `match` no cubre todos los casos, o el patrón de un `let` no coincide con todos los valores.
+
+```ail error=C040
+enum Shape { Circle(Float), Square(Float), Dot }
+
+fn area(s: Shape) -> Float {
+  match s {
+    Circle(r) => 3.14 * r * r,
+    Square(a) => a * a,
+  }
+}
+area(Shape::Dot)
+```
+
+```text output
+C040 4:3 match does not cover Shape::Dot: add these cases or _ => ...
+match s {
+```
+
+Agregá los casos que nombra el mensaje, o una rama con `_`. Una rama con `if` no cubre su caso. En un `let`, agregá `else { ... }` o usá `match`.
+
+### C041
+
+El patrón nunca puede coincidir con un valor de este tipo, u omite campos sin decirlo.
+
+```ail error=C041
+let n = 3;
+match n {
+  "three" => 1,
+  _ => 2,
+}
+```
+
+```text output
+C041 3:3 this pattern is for Str, and the value is Int
+"three" => 1,
+```
+
+Escribí un patrón del tipo del valor. En el patrón de un registro, nombrá todos los campos o terminá con `..`. Con `|`, las partes no pueden poner nombres.
+
+### C050
+
+Un `break` o `continue` fuera de un bucle, o un `return` en un contrato.
+
+```ail error=C050
+break;
+```
+
+```text output
+C050 1:1 break is not inside of a loop
+break;
+```
+
+Una lambda es una función aparte: un `break` adentro no sale del bucle que la rodea. Usá `for`, o `.find(...)` y `.any(...)`, que se detienen antes.
+
+### C060
+
+El programa usa un efecto que su `needs` no abarca.
+
+```ail error=C060
+needs write("out")
+write("out/a.txt", "one\n");
+write("log.txt", "two\n");
+```
+
+```text output
+C060 3:1 log.txt is not in needs write("out") fix: write("out", "log.txt")
+write("log.txt", "two\n");
+```
+
+Tomá la línea de `fix:`, después de mirar qué quiere tocar el programa. Ver [Efectos](/es/effects/#needs).
+
+### C061
+
+Un contrato llama a algo que tiene un efecto.
+
+```ail error=C061
+fn load(path: Str) -> Str
+  requires exists(path)
+{
+  read(path)
+}
+load("a.txt")
+```
+
+```text output
+C061 2:12 a contract may not read: it only looks at its arguments and at result
+requires exists(path)
+```
+
+Un contrato mira sus argumentos y `result`. Verificá lo demás en el cuerpo, con `assert`.
+
+## Al ejecutar
+
+### R001
+
+Un número entero no entra en 64 bits, o se divide por cero.
+
+```ail error=R001
+let files = 0;
+100 / files
+```
+
+```text output
+R001 2:1 100 / 0: division by zero
+100 / files
+```
+
+Fijate antes si es cero, o calculá con Float, que da `inf`.
+
+### R002
+
+Una posición, una clave o una parte no está.
+
+```ail error=R002
+let ports = {"api": 80, "db": 5432};
+ports["web"]
+```
+
+```text output
+R002 2:1 no key "web" in {api, db}
+ports["web"]
+```
+
+Usá `.get(...)`, que da un Option, o `.has(...)`. El mensaje muestra las claves, o cuántos elementos hay.
+
+### R003
+
+Un Json no tiene un campo con este nombre.
+
+```ail error=R003
+let j = r#"{"name": "a", "size": 3}"#.json();
+j.sise
+```
+
+```text output
+R003 2:1 no field "sise" in {name, size}
+j.sise
+```
+
+Usá uno de los nombres del mensaje, o `j.get("size")` si el campo puede faltar.
+
+### R004
+
+Un texto o unos datos no se pueden leer como lo que se pidió: un número, JSON, CSV, una regex, un glob, un formato.
+
+```ail error=R004
+struct Row { name: Str, size: Int }
+"name,size\na,12\nb,12kb\n".csv::<Row>()
+```
+
+```text output
+R004 2:1 [1].size: expected Int, found "12kb" (line 3)
+"name,size\na,12\nb,12kb\n".csv::<Row>()
+```
+
+Corregí los datos, o leé el campo como Str y convertilo con `try`. Un campo que puede faltar tiene el tipo Option.
+
+### R005
+
+Un `assert` no se cumple.
+
+```ail error=R005
+let found = [1, 2].map(|n| n * 2);
+assert found.sum() == 5
+```
+
+```text output
+R005 2:8 assert found.sum() == 5: left is 6, right is 5
+assert found.sum() == 5
+```
+
+### R006
+
+El `requires` de una función no se cumple: la llamada está mal.
+
+```ail error=R006
+fn half(n: Int) -> Int
+  requires n % 2 == 0
+{
+  n / 2
+}
+half(3)
+```
+
+```text output
+R006 2:12 requires of half does not hold: left is 1, right is 0
+requires n % 2 == 0
+```
+
+Mirá los argumentos de la llamada.
+
+### R007
+
+El `ensures` de una función no se cumple: su cuerpo está mal, o a `requires` le falta una condición.
+
+```ail error=R007
+fn half(n: Int) -> Int
+  ensures result * 2 == n
+{
+  n / 2
+}
+half(3)
+```
+
+```text output
+R007 2:11 ensures of half does not hold: left is 2, right is 3
+ensures result * 2 == n
+```
+
+### R008
+
+Se llamó a `fail`, o se quiso sacar el valor de un Option o Result vacío.
+
+```ail error=R008
+let large = [1, 2].find(|n| n > 5);
+large.expect("no number is over 5")
+```
+
+```text output
+R008 2:1 no number is over 5
+large.expect("no number is over 5")
+```
+
+Usá `.or(...)` o `match` si el caso vacío es normal.
+
+### R009
+
+Demasiado tiempo, memoria, profundidad o datos. [Límites](/es/limits/) tiene los números. `try` no lo atrapa.
+
+```sh
+ail --seconds 1 -e 'loop { }'
+```
+
+```text
+R009 1:1 it took more than 1 s
+loop { }
+```
+
+### R010
+
+Un archivo o una carpeta: no está, es de otra clase, ya existe en el lugar adonde se mueve otro, o alguien más lo cambió durante la ejecución.
+
+```toml title="config.toml"
+port = 80
+```
+
+```ail error=R010
+read("confg.toml").toml()
+```
+
+```text output
+R010 1:1 there is no "confg.toml", did you mean "config.toml"?
+read("confg.toml").toml()
+```
+
+Mirá con `exists(path)` o `files("*")`. Si alguien más cambió el archivo, volvé a ejecutar el programa.
+
+### R011
+
+No está permitido: queda fuera de lo que el programa declara o de lo que el usuario permite, o no es posible en un plan.
+
+```ail error=R011
+needs exec("git")
+exec("git", ["status"]).out
+```
+
+```text output
+R011 needs exec("git") is more than what the user allowed
+```
+
+El mensaje dice cuál de los límites fue. El programa amplía el suyo con `needs`. El otro solo lo amplía el usuario, con una [opción](/es/command/#opciones).
+
+### R012
+
+Un programa no se pudo iniciar, o terminó con un código distinto de 0.
+
+```ail check title="look.ail"
+needs exec("git")
+exec("git", ["show", "nothing-here"]).out
+```
+
+```sh
+ail --allow-exec=git look.ail
+```
+
+```text
+R012 2:1 git exited with 128: fatal: not a git repository (or any of the parent directories): .git
+exec("git", ["show", "nothing-here"]).out
+already ran: git; what it did is not taken back
+```
+
+Usá `try_exec` si otros códigos son normales: da el código, la salida y los errores.
+
+### R013
+
+Un pedido falló: no hay conexión, el estado es 400 o más, hay demasiadas redirecciones o la dirección no es HTTP.
+
+```sh
+ail --allow-net=localhost -e 'needs net("localhost")
+get("http://localhost:1/").body'
+```
+
+```text
+R013 2:1 GET http://localhost:1/: io: Connection refused (os error 111)
+get("http://localhost:1/").body
+```
+
+Para seguir sin la respuesta, usá `try { get(...) }`.
+
+### R014
+
+El texto viejo de `edit`, o una parte de un `patch`, no está en el archivo, o está varias veces.
+
+```text title="notes.txt"
+one apple
+two apples
+```
+
+```ail error=R014
+needs write("notes.txt")
+edit("notes.txt", "aple", "pear");
+```
+
+```text output
+R014 2:1 the old text is not in notes.txt; the most similar:
+1: one apple
+2: two apples
+edit("notes.txt", "aple", "pear");
+```
+
+```ail error=R014
+needs write("notes.txt")
+edit("notes.txt", "apple", "pear");
+```
+
+```text output
+R014 2:1 the old text is 2 times in notes.txt, at lines 1, 2: add lines around it, or use edit_all
+edit("notes.txt", "apple", "pear");
+```
+
+Dá un pedazo más largo del archivo, que esté una sola vez, o reemplazá todos con `edit_all`.

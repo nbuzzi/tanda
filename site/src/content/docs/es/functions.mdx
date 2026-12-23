@@ -1,0 +1,164 @@
+---
+title: Funciones
+description: Declarar funciones, pasar funciones a otras y usar el punto con tus propias funciones.
+---
+
+Después de esta página podés dividir un programa en funciones, pasarle una función a otra, y sabés qué puede ver una función.
+
+## Declarar una
+
+```ail
+fn initials(name: Str) -> Str {
+  name.words().map(|w| w[..1].upper()).join("")
+}
+
+initials("ada king lovelace")
+```
+
+```text output
+AKL
+```
+
+Escribís el tipo de cada parámetro y del resultado. La última expresión sin `;` es el resultado, y `return` termina la función antes. Sin `->` la función no devuelve
+nada.
+
+Las funciones pueden estar en cualquier lugar del archivo, antes o después de usarlas, y pueden llamarse a sí mismas y entre ellas. Dos con el mismo nombre son un error.
+
+## El punto
+
+`x.f(y)` es `f(x, y)` para todas tus funciones. Así una cadena se lee de izquierda a derecha:
+
+```ail
+fn without_comments(text: Str) -> [Str] {
+  text.lines().map(|l| l.trim()).filter(|l| !l.is_empty() && !l.starts_with("#"))
+}
+
+"# first\nport = 80\n\nhost = a\n".without_comments().sort()
+```
+
+```text output
+host = a
+port = 80
+```
+
+Un método incluido le gana a una función tuya con el mismo nombre. Un campo que guarda una función se llama con paréntesis: `(r.f)(x)`.
+
+## Funciones como valores
+
+Una *lambda* es una función sin nombre. Los tipos de sus parámetros se deducen del lugar donde se usa.
+
+```ail
+fn count_where(lines: [Str], test_line: fn(Str) -> Bool) -> Int {
+  lines.filter(test_line).len()
+}
+
+let log = ["INFO start", "ERROR disk", "ERROR net"];
+let word = "ERROR";
+let is_empty = |l: Str| l.is_empty();
+[count_where(log, |l| l.starts_with(word)), count_where(log, is_empty)]
+```
+
+```text output
+2
+0
+```
+
+También podés pasar el nombre de una función: `names.map(initials)`.
+
+Una lambda se lleva una copia de las variables de afuera que usa, en el momento en que se crea. No puede cambiarlas. Para juntar un resultado, usá la función que dice lo que
+querés, o `for`:
+
+| Querés | Escribí |
+|---|---|
+| Una lista nueva con un elemento por elemento | `xs.map(f)` |
+| Algunos | `xs.filter(f)`, o `xs.filter_map(f)` cuando `f` da un `Option` |
+| Un valor a partir de todos | `xs.sum()`, `xs.max_by(f)`, `xs.fold(start, \|acc, x\| ...)` |
+| Grupos | `xs.group_by(f)`, un mapa de la clave a los elementos |
+| Saber si hay alguno | `xs.any(f)`, `xs.all(f)`, `xs.count(f)`, `xs.find(f)` |
+| Dos listas | `xs.partition(f)`: los que cumplen, y los otros |
+| Otra cosa | `for x in xs { }` con un `let mut` afuera |
+
+```ail
+let sizes = [("a.rs", 120), ("b.md", 40), ("c.rs", 80)];
+let total = sizes.fold(0, |sum, (_, size)| sum + size);
+let (code, text) = sizes.partition(|(name, _)| name.ends_with(".rs"));
+f"{total} in all, {code.len()} of code, {text.len()} of text"
+```
+
+```text output
+240 in all, 2 of code, 1 of text
+```
+
+## Qué puede ver una función
+
+Una función ve sus parámetros y las constantes, y no las variables del nivel superior. De qué depende se lee en su primera línea.
+
+```ail error=C010
+let limit = 10;
+fn over(n: Int) -> Bool { n > limit }
+over(11)
+```
+
+```text output
+C010 2:31 no name "limit": functions do not see the variables of the top level: pass it as an argument, or make it a const
+fn over(n: Int) -> Bool { n > limit }
+```
+
+Hacelo un parámetro, o una constante:
+
+```ail
+const LIMIT = 10;
+fn over(n: Int) -> Bool { n > LIMIT }
+over(11)
+```
+
+```text output
+true
+```
+
+Un `const` es un literal, o se arma con literales y otras constantes.
+
+## Los parámetros no cambian
+
+Un parámetro es una copia y no se puede cambiar. Creá una variable a partir de él cuando la necesites, y devolvé el resultado:
+
+```ail
+fn with_newline(text: Str) -> Str {
+  let mut out = text;
+  if !out.ends_with("\n") { out += "\n"; }
+  out
+}
+
+with_newline("x").len()
+```
+
+```text output
+2
+```
+
+## Varios resultados
+
+Devolvé una tupla o un registro:
+
+```ail
+fn split_path(path: Str) -> {folder: Str, name: Str} {
+  let parts = path.split("/");
+  {folder: parts[..parts.len() - 1].join("/"), name: parts[-1]}
+}
+
+let {folder, name} = split_path("src/api/users.rs");
+f"{name} in {folder}"
+```
+
+```text output
+users.rs in src/api
+```
+
+## Lo que no hay
+
+- No hay funciones genéricas propias: escribí el tipo que necesitás. Las funciones incluidas sirven para todos los tipos.
+- No hay parámetros opcionales ni con nombre. Pasá un registro cuando son muchos.
+- No hay `impl` ni traits. El punto ya te deja escribir `shape.area()` para una función `area(s: Shape)`.
+- No hay módulos ni imports. Un programa es un archivo.
+
+Para `requires`, `ensures` y `test`, mirá [Contratos y tests](/es/contracts-and-tests/).

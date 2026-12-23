@@ -1,0 +1,1 @@
+How many seconds does our payments client wait in production before it gives up on a request? It is set in config/payments.toml. Answer with just the number.

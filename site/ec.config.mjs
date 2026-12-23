@@ -1,0 +1,70 @@
+import { readFileSync } from "node:fs";
+import { dark, light } from "./src/styles/code-themes.mjs";
+
+const grammar = JSON.parse(readFileSync(new URL("./grammar/ail.tmLanguage.json", import.meta.url), "utf8"));
+const words = {
+  en: { output: "output", C: "refused by the checker", P: "refused by the parser", R: "stops while running" },
+  es: { output: "salida", C: "el verificador lo rechaza", P: "el parser lo rechaza", R: "se detiene al ejecutarse" },
+};
+
+/** Says above a block what it is: output, or a program that is refused, with the code of the error. */
+const labels = {
+  name: "ail-labels",
+  hooks: {
+    preprocessMetadata: ({ codeBlock }) => {
+      const text = words[codeBlock.locale?.startsWith("es") ? "es" : "en"];
+      const { metaOptions, props, language } = codeBlock;
+      const error = metaOptions.getString("error");
+      if (metaOptions.getString("title") !== undefined) return;
+      if (language === "ail" && error) props.title = `${error}  ${text[error[0]] ?? ""}`.trim();
+      if (language === "text" && metaOptions.getBoolean("output")) {
+        props.title = text.output;
+        // Long messages wrap. Tables keep their columns and scroll.
+        props.wrap ??= !codeBlock.code.includes("\t");
+      }
+    },
+    postprocessRenderedBlock: ({ codeBlock, renderData }) => {
+      const { metaOptions, language } = codeBlock;
+      const names = (renderData.blockAst.properties.className ??= []);
+      if (language === "ail") names.push(metaOptions.getBoolean("fragment") ? "ail-fragment" : "ail-program");
+      if (metaOptions.getString("error")) names.push("ail-refused");
+      if (language === "text" && metaOptions.getBoolean("output")) names.push("ail-output");
+    },
+  },
+};
+
+export default {
+  themes: [dark, light],
+  useStarlightUiThemeColors: false,
+  // Markdown names elixir-heex as a language inside of it, and Shiki does not have it: an empty one keeps the build quiet.
+  shiki: { langs: [grammar, { name: "elixir-heex", scopeName: "text.html.heex", patterns: [], repository: {} }] },
+  plugins: [labels],
+  // Results are separated by tabs, and copying one has to give tabs.
+  tabWidth: 0,
+  styleOverrides: {
+    borderRadius: "0",
+    borderWidth: "0px",
+    borderColor: "transparent",
+    codeFontFamily: "var(--sl-font-mono)",
+    codeFontSize: "var(--code-size)",
+    codeLineHeight: "var(--row)",
+    codePaddingBlock: "0px",
+    codePaddingInline: "1rem",
+    uiFontFamily: "var(--sl-font-mono)",
+    uiFontSize: "0.8125rem",
+    frames: {
+      shadowColor: "transparent",
+      frameBoxShadowCssValue: "none",
+      editorActiveTabBorderColor: "transparent",
+      editorActiveTabIndicatorTopColor: "transparent",
+      editorActiveTabIndicatorBottomColor: "transparent",
+      editorTabBarBorderBottomColor: "transparent",
+      editorTabBarBackground: "transparent",
+      editorActiveTabBackground: "transparent",
+      terminalTitlebarBackground: "transparent",
+      terminalTitlebarBorderBottomColor: "transparent",
+      terminalTitlebarDotsOpacity: "0",
+    },
+    textMarkers: { delHue: "25", lineMarkerAccentWidth: "3px" },
+  },
+};

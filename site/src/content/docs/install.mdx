@@ -1,0 +1,78 @@
+---
+title: Install
+description: Build AI Lang from source with Cargo and check that it works.
+---
+
+After this page you have the command `ail` on your computer and have run one program with it.
+
+AI Lang is at version 0.2, an early version. **There are no published binaries, packages or installers yet.** You build it from source.
+The language and its messages can still change between versions.
+
+## What you need
+
+- [Git](https://git-scm.com), to get the source.
+- A current stable [Rust](https://rustup.rs) toolchain, which brings `cargo`.
+- A C compiler and linker, which Rust needs as well: `build-essential` on Debian and Ubuntu, the Xcode command line tools on macOS, the
+  Visual Studio build tools on Windows.
+
+You need these to build `ail`. The program that comes out does not need Rust to run.
+
+## Build it
+
+```sh
+git clone https://github.com/nbuzzi/ailang
+cd ailang/lang
+cargo build --release
+```
+
+The command is now at `target/release/ail`, or `target\release\ail.exe` on Windows. To put it in the folder where Cargo keeps commands, which
+`rustup` normally adds to your `PATH`:
+
+```sh
+cargo install --path crates/cli
+```
+
+:::caution[Build in `lang/`]
+The top folder of the repository has an older language, AI Lang 0.1, with another syntax. Running `cargo build` there builds that one. This
+documentation is only about the language in `lang/`.
+:::
+
+## Check that it works
+
+```sh
+ail --version
+ail -e '(1..=10).sum()'
+```
+
+The second line runs a program given as text and shows its result:
+
+```ail
+(1..=10).sum()
+```
+
+```text output
+55
+```
+
+## What is on your computer now
+
+- `ail` is one file. It has no runtime, no configuration file and no folder of its own.
+- `ail guide` prints a short guide of the language, written for agents. `ail builtins` lists every function, and `ail builtins csv` those that
+  have to do with CSV. Neither needs a network.
+- When a program changes files, `ail` keeps what it needs to take the change back in `.ail/undo` inside your project. That folder tells Git to
+  ignore it, and you can delete it: you then lose only the undo.
+
+## Update or remove
+
+To update, get the source again and build again:
+
+```sh
+git pull
+cargo install --path crates/cli
+```
+
+To remove it, run `cargo uninstall al-cli`, or delete the file if you copied it yourself.
+
+## Next
+
+Write [your first program](/first-program/), or [connect `ail` to your agent](/agents/).

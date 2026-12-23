@@ -1,0 +1,338 @@
+/* The page is a program listing: paper with bands, one line of text to a band. */
+:root {
+  --sl-font: "Archivo Variable";
+  --sl-font-mono: "Commit Mono";
+  --row: 1.625rem;
+  --code-size: 0.9375rem;
+  --wrap: 78rem;
+  --gutter: clamp(1rem, 4vw, 3rem);
+
+  --paper: #0f1613;
+  --band: #17221d;
+  --ink: #dde8e1;
+  --ink-strong: #f3f8f5;
+  --ink-soft: #a5b7ad;
+  --rule: #33453b;
+  --green: #83cfa7;
+  --red: #ff9a90;
+  --mark: #4d2320;
+  --field: #0b4d32;
+  --on-field: #eef7f1;
+  --on-field-soft: #bfdccb;
+  --field-band: #135a3c;
+}
+:root[data-theme="light"] {
+  --paper: #fbfdfb;
+  --band: #e4f0e7;
+  --ink: #22332a;
+  --ink-strong: #0f1e17;
+  --ink-soft: #4b6055;
+  --rule: #b9cdbf;
+  --green: #07603c;
+  --red: #b0182c;
+  --mark: #fbd9d5;
+  --field: #07603c;
+  --on-field: #f4fbf6;
+  --on-field-soft: #cde6d7;
+  --field-band: #126c47;
+}
+:root,
+:root[data-theme="light"] {
+  --sl-color-white: var(--ink-strong);
+  --sl-color-gray-1: var(--ink-strong);
+  --sl-color-gray-2: var(--ink);
+  --sl-color-gray-3: var(--ink-soft);
+  --sl-color-gray-4: var(--ink-soft);
+  --sl-color-gray-5: var(--rule);
+  --sl-color-gray-6: var(--band);
+  --sl-color-gray-7: var(--band);
+  --sl-color-black: var(--paper);
+  --sl-color-text: var(--ink);
+  --sl-color-text-accent: var(--green);
+  --sl-color-accent: var(--green);
+  --sl-color-accent-high: var(--green);
+  --sl-color-accent-low: var(--band);
+  --sl-color-text-invert: var(--paper);
+  --sl-color-bg: var(--paper);
+  --sl-color-bg-nav: var(--paper);
+  --sl-color-bg-sidebar: var(--paper);
+  --sl-color-bg-inline-code: var(--band);
+  --sl-color-bg-accent: var(--green);
+  --sl-color-hairline: var(--rule);
+  --sl-color-hairline-light: var(--rule);
+  --sl-color-hairline-shade: var(--rule);
+  --sl-content-width: 46rem;
+  --sl-text-h1: clamp(2rem, 1.6rem + 1.6vw, 2.75rem);
+  --sl-text-h2: 1.625rem;
+  --sl-text-h3: 1.25rem;
+  --sl-text-h4: 1.0625rem;
+  --sl-line-height: 1.65;
+}
+
+body {
+  font-synthesis: none;
+}
+h1,
+h2,
+h3 {
+  font-stretch: 114%;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+::selection {
+  background: var(--green);
+  color: var(--paper);
+}
+:focus-visible {
+  outline: 3px solid var(--green);
+  outline-offset: 2px;
+}
+
+/* Text of the pages */
+.sl-markdown-content {
+  h2:not(:where(.not-content *)) {
+    margin-top: 2.75em;
+    font-weight: 680;
+  }
+  .sl-heading-wrapper.level-h2 {
+    margin-top: 3.25rem;
+  }
+  :is(h3, h4):not(:where(.not-content *)) {
+    font-weight: 650;
+  }
+  a:not(:where(.not-content *)) {
+    text-underline-offset: 0.2em;
+    text-decoration-thickness: 1px;
+    &:hover {
+      color: var(--ink-strong);
+      text-decoration-thickness: 2px;
+    }
+  }
+  code:not(:where(.not-content *, .expressive-code *)) {
+    padding: 0.1em 0.3em;
+    font-size: 0.9em;
+    overflow-wrap: break-word;
+  }
+  table:not(:where(.not-content *)) {
+    font-size: 0.9375rem;
+    line-height: 1.5;
+    & th {
+      border-bottom: 2px solid var(--ink-strong);
+      color: var(--ink-strong);
+      font-weight: 650;
+    }
+    & :is(td, th) {
+      padding: 0.45rem 0.75rem;
+      vertical-align: top;
+      &:first-child {
+        padding-inline-start: 0.75rem;
+      }
+    }
+    & td {
+      border: 0;
+    }
+    & tbody tr:nth-child(odd) {
+      background: var(--band);
+    }
+    & code {
+      background: none;
+      padding: 0;
+    }
+  }
+  /* The builtins */
+  code[id^="fn-"] {
+    color: var(--ink);
+    & b {
+      color: var(--ink-strong);
+    }
+    & i {
+      font-style: normal;
+      white-space: nowrap;
+    }
+  }
+  @media (min-width: 50.01rem) {
+    td:has(> code[id^="fn-"]) {
+      white-space: nowrap;
+    }
+  }
+  /* On a small screen: one under the other */
+  @media (max-width: 50rem) {
+    table:has(code[id^="fn-"]) {
+      display: block;
+      & thead {
+        display: none;
+      }
+      & :is(tbody, tr, td) {
+        display: block;
+      }
+      & tr {
+        padding-block: 0.6rem;
+      }
+      & :is(tr, td) {
+        margin-top: 0;
+      }
+      & td {
+        padding-block: 0.1rem;
+        &:nth-child(2):not(:last-child)::before {
+          content: "\2192  ";
+          color: var(--ink-soft);
+        }
+      }
+    }
+  }
+  .starlight-aside {
+    border-inline-start: 0;
+    border-top: 2px solid var(--sl-color-asides-border);
+    background: var(--band);
+  }
+}
+
+/* Listings: the bands, the numbers that errors point to, and the marks */
+.expressive-code {
+  --bandless: transparent;
+
+  & .frame {
+    border-block: 1px solid var(--rule);
+  }
+  & .frame.has-title:not(.is-terminal) .title,
+  & .frame .header .title {
+    padding: 0.35rem 1rem;
+    color: var(--ink-soft);
+    font-size: 0.8125rem;
+  }
+  & .frame .header {
+    min-height: 0;
+    border-bottom: 1px solid var(--rule);
+  }
+  & .frame pre {
+    background: transparent;
+    scrollbar-width: thin;
+    scrollbar-color: var(--rule) transparent;
+  }
+  & .ec-line:nth-child(odd) {
+    background: var(--band);
+  }
+  & .ail-output pre {
+    tab-size: 16;
+  }
+  & .ail-refused {
+    border-block-color: var(--red);
+    & .header {
+      border-color: var(--red);
+    }
+    & .title {
+      color: var(--red) !important;
+      font-weight: 700;
+    }
+  }
+  & .ail-program code {
+    counter-reset: line;
+    & .ec-line {
+      counter-increment: line;
+      &::before {
+        content: counter(line);
+        flex: none;
+        width: 2.75rem;
+        padding-inline-end: 1rem;
+        box-sizing: border-box;
+        text-align: end;
+        color: var(--ink-soft);
+        user-select: none;
+      }
+      & .code {
+        padding-inline-start: 0;
+      }
+    }
+  }
+  & :is(del, .del) {
+    text-decoration: none;
+  }
+  & .code del {
+    background: var(--mark);
+    text-decoration: underline wavy var(--red) 1.5px;
+    text-underline-offset: 0.12em;
+    &::before {
+      border: 0 !important;
+    }
+  }
+}
+.expressive-code + .expressive-code:has(.ail-output) {
+  margin-top: 0 !important;
+  & .frame {
+    border-top: 0;
+  }
+}
+/* The program and its output are one listing. */
+.expressive-code:has(+ .expressive-code .ail-output) .frame {
+  border-bottom-color: var(--rule);
+}
+
+@media (max-width: 40rem) {
+  :root {
+    --code-size: 0.8125rem;
+    --row: 1.5rem;
+  }
+  .expressive-code .ail-program code .ec-line::before {
+    width: 2rem;
+    padding-inline-end: 0.6rem;
+  }
+}
+
+/* Sidebar and contents */
+.sidebar-content {
+  & .group-label > :is(span, .large) {
+    font-size: 0.875rem;
+    font-weight: 700;
+    font-stretch: 114%;
+  }
+  & a[aria-current="page"] {
+    background: var(--band);
+    color: var(--ink-strong);
+    font-weight: 650;
+    box-shadow: inset 3px 0 var(--green);
+    border-radius: 0;
+  }
+}
+site-search button {
+  border-radius: 0 !important;
+}
+.pagination-links a {
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+/* As wide as its longest word: 'Automático' does not fit in the fixed width */
+starlight-theme-select select {
+  width: auto !important;
+}
+.sl-menu-button {
+  border: 1px solid var(--rule);
+  background: var(--paper) !important;
+  color: var(--ink-strong) !important;
+  box-shadow: none !important;
+}
+.sl-link-button,
+mobile-starlight-toc .toggle,
+.sidebar-pane button,
+nav.sidebar button {
+  border-radius: 0 !important;
+}
+
+/* Landing page: sections run from edge to edge */
+[data-has-hero] {
+  & main > .content-panel {
+    padding: 0;
+    & > .sl-container {
+      max-width: none;
+    }
+  }
+  & main {
+    padding-bottom: 0;
+  }
+  & .sl-container > * + * {
+    margin-top: 0;
+  }
+}
+.page-width {
+  width: min(100% - 2 * var(--gutter), var(--wrap));
+  margin-inline: auto;
+}

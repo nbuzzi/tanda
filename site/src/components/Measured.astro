@@ -1,0 +1,29 @@
+---
+// What the landing page says about numbers. It has none of its own: they come from src/data/benchmarks.json.
+import { state } from "../lib/measured.mjs";
+import { to } from "../lib/words.mjs";
+
+const { lang } = Astro.props;
+const [first, rest] = state(lang, true);
+const link = lang === "es" ? "Cómo se mide" : "How it is measured";
+---
+
+<div class="measured">
+  <p class="none">{first}</p>
+  <p>{rest}</p>
+  <p><a href={to(lang, "/benchmarks/")}>{link}</a></p>
+</div>
+
+<style>
+  .measured p {
+    margin: 0 0 1rem !important;
+    max-width: 40rem;
+    font-size: 1.0625rem !important;
+  }
+  .measured .none {
+    color: var(--ink-strong);
+    font-size: clamp(1.25rem, 1rem + 1vw, 1.75rem) !important;
+    font-weight: 650;
+    font-stretch: 114%;
+  }
+</style>

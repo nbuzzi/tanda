@@ -1,0 +1,295 @@
+//! Reads the command line.
+use al_core::closest;
+use std::path::PathBuf;
+
+#[derive(Debug, PartialEq)]
+pub enum Source {
+    File(PathBuf),
+    Text(String),
+    Stdin,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Command {
+    Run(Source),
+    Check(Source),
+    Test(Source),
+    Undo,
+    Guide,
+    Builtins(Option<String>),
+    Mcp,
+    Help,
+    Version,
+}
+
+/// What the user allows for programs, the network or variables. None is nothing, and an empty list is everything.
+pub type Grant = Option<Vec<String>>;
+
+#[derive(Debug, PartialEq)]
+pub struct Settings {
+    pub root: PathBuf,
+    pub read: Vec<PathBuf>,
+    pub write: Vec<PathBuf>,
+    pub read_only: bool,
+    pub exec: Grant,
+    pub net: Grant,
+    pub env: Grant,
+    pub plan: bool,
+    pub json: bool,
+    pub all: bool,
+    pub fix: bool,
+    pub seconds: u64,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            root: ".".into(),
+            read: vec![],
+            write: vec![],
+            read_only: false,
+            exec: None,
+            net: None,
+            env: None,
+            plan: false,
+            json: false,
+            all: false,
+            fix: false,
+            seconds: 60,
+        }
+    }
+}
+
+const COMMANDS: &[&str] = &["check", "test", "plan", "undo", "guide", "builtins", "mcp", "help"];
+const OPTIONS: &[&str] = &[
+    "--root", "--allow-read", "--allow-write", "--read-only", "--allow-exec", "--allow-net", "--allow-env", "--plan", "--json", "--all",
+    "--fix", "--seconds", "--help", "--version",
+];
+
+pub const USAGE: &str = "\
+ail FILE             run a program (- reads it from stdin)
+ail -e 'CODE'        run this text
+ail plan FILE        show what it would change, as diffs, and write nothing (also --plan)
+ail check FILE       only check it; --fix applies the repairs that the messages propose
+ail test FILE        run its tests; what they change in files is taken back
+ail undo             take back the last run that wrote files
+ail guide            the language, for agents
+ail builtins [WORD]  the functions and methods
+ail mcp              serve the tools 'ail' and 'ail_undo' over stdio
+
+A program reads and writes inside the project folder and nothing else, unless you say so:
+  --root DIR           the project folder (default: this one)
+  --allow-read DIR     read there too        --allow-write DIR   write there too
+  --read-only          write nothing
+  --allow-exec[=a,b]   start programs        --allow-net[=hosts] use HTTP
+  --allow-env[=names]  read environment variables
+Other options:
+  --json               the result as one JSON object
+  --all                do not cut long results
+  --seconds N          time limit (default 60)
+";
+
+/// `Err` is one line for the user.
+pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Settings), String> {
+    let mut args = args.into_iter();
+    let mut set = Settings::default();
+    let mut words: Vec<String> = vec![];
+    let mut code: Option<String> = None;
+    let mut open_grant: Option<String> = None;
+
+    while let Some(arg) = args.next() {
+        if arg == "--" {
+            return Err("arguments for the program after -- are not supported; write the values into the program with -e".into());
+        }
+        if arg == "-e" {
+            let text = args.next().ok_or("-e needs the text of a program")?;
+            if code.replace(text).is_some() {
+                return Err("-e can be given once".into());
+            }
+            continue;
+        }
+        if !arg.starts_with('-') || arg == "-" {
+            words.push(arg);
+            continue;
+        }
+        let (name, value) = match arg.split_once('=') {
+            Some((name, value)) => (name.to_string(), Some(value.to_string())),
+            None => (arg, None),
+        };
+        let mut needs = |what: &str| -> Result<String, String> {
+            value.clone().or_else(|| args.next()).filter(|v| !v.is_empty()).ok_or(format!("{name} needs {what}"))
+        };
+        match name.as_str() {
+            "--root" => set.root = needs("a folder")?.into(),
+            "--allow-read" => set.read.push(needs("a folder")?.into()),
+            "--allow-write" => set.write.push(needs("a folder")?.into()),
+            "--seconds" => {
+                let text = needs("a number")?;
+                set.seconds = text.parse().ok().filter(|n| *n > 0).ok_or(format!("--seconds needs a whole number from 1, not {text}"))?;
+            }
+            "--allow-exec" | "--allow-net" | "--allow-env" => {
+                let grant = match name.as_str() {
+                    "--allow-exec" => &mut set.exec,
+                    "--allow-net" => &mut set.net,
+                    _ => &mut set.env,
+                };
+                match value {
+                    None => {
+                        *grant = Some(vec![]);
+                        open_grant = Some(name);
+                    }
+                    Some(list) => {
+                        let names: Vec<String> = list.split(',').map(str::trim).filter(|n| !n.is_empty()).map(String::from).collect();
+                        if names.is_empty() {
+                            return Err(format!("{name}= needs names; without = it allows everything"));
+                        }
+                        match grant {
+                            None => *grant = Some(names),
+                            Some(old) if old.is_empty() => {}
+                            Some(old) => old.extend(names),
+                        }
+                    }
+                }
+            }
+            _ if value.is_some() && OPTIONS.contains(&name.as_str()) => return Err(format!("{name} takes no value")),
+            "--read-only" => set.read_only = true,
+            "--plan" => set.plan = true,
+            "--json" => set.json = true,
+            "--all" => set.all = true,
+            "--fix" => set.fix = true,
+            "--help" | "-h" => return Ok((Command::Help, set)),
+            "--version" | "-V" => return Ok((Command::Version, set)),
+            _ => {
+                let near = closest(&name, OPTIONS.iter().copied()).map(|n| format!(", did you mean {n}?")).unwrap_or_default();
+                return Err(format!("unknown option {name}{near}"));
+            }
+        }
+    }
+
+    let command = match words.first() {
+        Some(word) if COMMANDS.contains(&word.as_str()) => words.remove(0),
+        _ => "run".into(),
+    };
+    let takes = match command.as_str() {
+        "run" | "check" | "test" | "plan" | "builtins" => 1,
+        _ => 0,
+    };
+    if words.len() > takes || (code.is_some() && !words.is_empty()) {
+        let extra = words.last().map_or("", String::as_str);
+        return Err(match open_grant {
+            Some(grant) => format!("too many arguments: {extra}. To allow only some, write {grant}=NAME"),
+            None => format!("too many arguments: {extra}. Programs take no arguments"),
+        });
+    }
+    let word = words.pop();
+    let mut source = || match (code.take(), word.as_deref()) {
+        (Some(code), _) => Ok(Source::Text(code)),
+        (None, Some("-")) => Ok(Source::Stdin),
+        (None, Some(file)) => Ok(Source::File(file.into())),
+        (None, None) if command == "run" => Err("give a FILE, -e 'CODE' or a command; ail --help lists them".to_string()),
+        (None, None) => Err(format!("ail {command} needs a FILE, - or -e 'CODE'")),
+    };
+    let command = match command.as_str() {
+        "run" => Command::Run(source()?),
+        "plan" => {
+            set.plan = true;
+            Command::Run(source()?)
+        }
+        "check" => Command::Check(source()?),
+        "test" => Command::Test(source()?),
+        "builtins" => Command::Builtins(word),
+        "undo" => Command::Undo,
+        "guide" => Command::Guide,
+        "mcp" => Command::Mcp,
+        _ => Command::Help,
+    };
+    if code.is_some() {
+        return Err("-e goes with running, check, test or plan".into());
+    }
+    if set.fix && !matches!(command, Command::Check(Source::File(_))) {
+        return Err("--fix goes with: ail check --fix FILE".into());
+    }
+    if set.plan && !matches!(command, Command::Run(_) | Command::Mcp) {
+        return Err("--plan goes with running a program".into());
+    }
+    if command == Command::Mcp && (set.json || set.all) {
+        return Err("--json and --all do not go with ail mcp".into());
+    }
+    Ok((command, set))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(line: &[&str]) -> Result<(Command, Settings), String> {
+        parse(line.iter().map(|s| s.to_string()))
+    }
+    fn file(name: &str) -> Source {
+        Source::File(name.into())
+    }
+
+    #[test]
+    fn finds_the_command() {
+        assert_eq!(read(&["a.ail"]).unwrap().0, Command::Run(file("a.ail")));
+        assert_eq!(read(&["-"]).unwrap().0, Command::Run(Source::Stdin));
+        assert_eq!(read(&["-e", "--1"]).unwrap().0, Command::Run(Source::Text("--1".into())));
+        assert_eq!(read(&["--json", "check", "a.ail"]).unwrap().0, Command::Check(file("a.ail")));
+        assert_eq!(read(&["test", "-e", "1"]).unwrap().0, Command::Test(Source::Text("1".into())));
+        assert_eq!(read(&["builtins"]).unwrap().0, Command::Builtins(None));
+        assert_eq!(read(&["builtins", "map"]).unwrap().0, Command::Builtins(Some("map".into())));
+        assert_eq!(read(&["./check"]).unwrap().0, Command::Run(file("./check")));
+        assert_eq!(read(&["mcp", "--root", "x"]).unwrap().0, Command::Mcp);
+        assert_eq!(read(&["-h", "nonsense"]).unwrap().0, Command::Help);
+    }
+
+    #[test]
+    fn plan_is_an_option_too() {
+        for line in [&["plan", "a.ail"][..], &["a.ail", "--plan"], &["--plan", "a.ail"]] {
+            let (command, set) = read(line).unwrap();
+            assert_eq!((command, set.plan), (Command::Run(file("a.ail")), true));
+        }
+    }
+
+    #[test]
+    fn grants() {
+        let set = |line: &[&str]| read(line).unwrap().1;
+        assert_eq!(set(&["a"]).exec, None);
+        assert_eq!(set(&["--allow-exec", "a"]).exec, Some(vec![]));
+        assert_eq!(set(&["--allow-exec=git, cargo", "--allow-exec=npm", "a"]).exec, Some(vec!["git".into(), "cargo".into(), "npm".into()]));
+        // Everything stays everything, in both orders
+        assert_eq!(set(&["--allow-net", "--allow-net=x.org", "a"]).net, Some(vec![]));
+        assert_eq!(set(&["--allow-net=x.org", "--allow-net", "a"]).net, Some(vec![]));
+        assert_eq!(set(&["--allow-read", "x", "--allow-read=y", "a"]).read, [PathBuf::from("x"), "y".into()]);
+        assert_eq!(set(&["--allow-env=HOME", "--seconds", "5", "a"]).seconds, 5);
+    }
+
+    #[test]
+    fn explains_mistakes() {
+        for (line, part) in [
+            (&[][..], "give a FILE"),
+            (&["a", "--", "x"], "after -- are not supported"),
+            (&["a", "b"], "Programs take no arguments"),
+            (&["--allow-exec", "git", "a"], "--allow-exec=NAME"),
+            (&["--allow-exec=", "a"], "needs names"),
+            (&["--jsno", "a"], "did you mean --json?"),
+            (&["--json=1", "a"], "takes no value"),
+            (&["--seconds", "0", "a"], "from 1"),
+            (&["--seconds"], "needs a number"),
+            (&["--root"], "needs a folder"),
+            (&["-e"], "needs the text"),
+            (&["-e", "1", "-e", "2"], "once"),
+            (&["-e", "1", "a"], "too many"),
+            (&["-e", "1", "undo"], "-e goes with"),
+            (&["check"], "needs a FILE"),
+            (&["check", "--fix", "-"], "--fix goes with"),
+            (&["a", "--fix"], "--fix goes with"),
+            (&["undo", "--plan"], "--plan goes with"),
+            (&["mcp", "--all"], "do not go with ail mcp"),
+            (&["mcp", "x"], "too many"),
+        ] {
+            let message = read(line).unwrap_err();
+            assert!(message.contains(part), "{line:?}: {message}");
+        }
+    }
+}

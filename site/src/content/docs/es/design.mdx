@@ -1,0 +1,100 @@
+---
+title: Diseño
+description: Las decisiones detrás del lenguaje, la razón de cada una y a qué se renunció.
+---
+
+Después de esta página sabés por qué el lenguaje es como es, y podés juzgar si habrías decidido lo mismo.
+
+El lenguaje está hecho para una situación: un agente escribe un programa, se ejecuta una vez y nadie lo vuelve a leer. Quien escribe paga por cada palabra que escribe y que lee. Un error
+cuesta un turno. Y quien escribe no puede mirar la pantalla mientras el programa se ejecuta.
+
+Ninguna de las razones de abajo se midió todavía. Son lo que el diseño espera, y la [medición](/es/benchmarks/) está para averiguarlo.
+
+## Una sintaxis conocida
+
+**Decisión.** La sintaxis se parece a Rust, con algunas cosas de Python y JavaScript, como `f"..."`. Lo que un agente escribe por costumbre se acepta cuando puede significar una sola cosa: `println!`,
+`Vec<T>`, `.iter()`, `and`.
+
+**Por qué.** Ningún modelo vio este lenguaje en su entrenamiento. Lo que sabe de otros tiene que servir. Una sintaxis más corta, con signos propios, ahorraría caracteres y costaría errores, y
+cada error es un turno entero.
+
+**A qué se renunció.** El lenguaje no es el más corto posible. Hay varias formas de escribir una misma cosa, y eso no es bueno en código que mantienen personas. Y lo que se parece a Rust hace esperar Rust: faltan los traits, `impl` y `while let`, y
+el mensaje lo tiene que decir.
+
+## Verificado antes de ejecutarse
+
+**Decisión.** Los nombres, los campos, los tipos, los casos de un `match` y los efectos se verifican primero para el programa entero. Los errores llegan todos juntos, 10 como máximo.
+
+**Por qué.** Un script sin tipos encuentra un nombre equivocado cuando llega ahí, después de hacer una parte del trabajo. Acá la primera ejecución empieza bien o no hace nada. Y tres errores en una respuesta cuestan un turno y
+no tres.
+
+**A qué se renunció.** Hay que escribir los tipos de los parámetros y resultados. Se rechazan algunos programas que funcionarían, por ejemplo una lista con números y textos juntos. Los datos sin forma conocida necesitan el tipo
+`Json`, y eso se controla recién al ejecutar.
+
+## Sin conversiones silenciosas, y sin null
+
+**Decisión.** `"1"` no es `1`. Un texto vacío no es falso. Lo que puede faltar es un `Option`. Los campos de un CSV son texto hasta que les das un tipo. Los enteros no se vuelven punto flotante, y un desborde es un
+error.
+
+**Por qué.** El error más caro es el que nadie ve: el `00123` que se volvió `123`, el campo que faltaba y se volvió un texto vacío. Un agente que recibe un error lo puede reparar. Uno que recibe un número equivocado lo
+pasa adelante.
+
+**A qué se renunció.** Hay más para escribir: `s.int()`, `.or(0)`, `!s.is_empty()`. Para una cuenta rápida con datos limpios, es más de lo que pide Python.
+
+## Los efectos se declaran
+
+**Decisión.** Un programa dice qué toca: `needs write("src"), exec("git")`. El usuario pone un límite exterior, que ningún programa puede ampliar. Leer dentro del proyecto no necesita declaración.
+
+**Por qué.** En la primera línea ves qué puede tocar un programa, sin leer el resto. Cuando falta la declaración, el mensaje trae la línea, así que cuesta poco. Y un programa con un error no puede salir de sus carpetas.
+
+**A qué se renunció.** Una línea más en casi todos los programas que escriben. Los límites no alcanzan a los programas que inicia, así que no reemplazan a un contenedor.
+
+## Todo o nada
+
+**Decisión.** Los cambios en archivos esperan hasta que el programa termina bien. Después de un error no cambió nada. La última ejecución se puede deshacer.
+
+**Por qué.** Después de un script que se detiene en el medio, alguien tiene que averiguar qué hizo. Eso cuesta turnos, y un error ahí hace más daño. Con todo o nada, el estado después de un error se conoce: es el de
+antes.
+
+**A qué se renunció.** Los cambios se guardan en memoria, así que un programa no puede escribir más de lo que entra ahí. Lo que hizo un programa iniciado no se puede deshacer; el mensaje lo dice, y es todo lo que puede hacer. Si falla la computadora misma mientras se escriben
+los archivos, un registro ayuda a deshacer el cambio, pero esto no es una base de datos.
+
+## Un error detiene el programa
+
+**Decisión.** Una función que falla termina el programa. No da un `Result` que haya que desarmar. `try` está para los casos en que tiene que seguir.
+
+**Por qué.** En un programa que se ejecuta una vez, detenerse es casi siempre lo correcto, y el mejor código para eso es ninguno. Junto con todo o nada, no deja nada a medias.
+
+**A qué se renunció.** La firma de una función no dice que puede fallar. En un programa grande, eso sería un defecto.
+
+## Mensajes que reparan
+
+**Decisión.** Un error es una línea: un código, el lugar, qué está mal y el texto que lo repara cuando hay una reparación clara. `ail check --fix` la aplica.
+
+**Por qué.** Quien lee es un programa que va a actuar según el mensaje. Una explicación larga cuesta más de lo que ayuda, y una sugerencia con varias opciones obliga a adivinar otra vez.
+
+**A qué se renunció.** Una persona que aprende el lenguaje no recibe una lección en el mensaje. Para eso está la [lista de códigos](/es/error-codes/).
+
+## Salida corta
+
+**Decisión.** Las tablas llevan tabuladores, sin marcos. `()` no muestra nada. Los resultados largos se cortan, con una línea que dice cuánto falta.
+
+**Por qué.** El resultado queda en el contexto del agente y se lee de nuevo en cada turno.
+
+**A qué se renunció.** Es menos agradable de leer para personas. Para otro programa está `--json`.
+
+## Los contratos son controles
+
+**Decisión.** `requires` y `ensures` se controlan mientras el programa se ejecuta.
+
+**Por qué.** Atrapan los errores que los tipos no ven, como una fila perdida, al costo de una línea. Una demostración le pediría mucho más a quien escribe, para un programa que se ejecuta una vez con una entrada.
+
+**A qué se renunció.** Un contrato no dice nada sobre las entradas que no llegaron. Si necesitás demostraciones, usá un lenguaje hecho para eso, como Dafny, Lean o F\*.
+
+## Sin paquetes
+
+**Decisión.** No hay módulos, imports ni paquetes. Lo que los programas necesitan seguido viene incorporado.
+
+**Por qué.** No hay nada que instalar, ninguna versión puede ser la equivocada y un programa es un solo texto. Los nombres de todas las funciones entran en la descripción de la herramienta.
+
+**A qué se renunció.** Lo que no viene incorporado no está. Entonces el programa tiene que iniciar otro con `exec`, o usás otro lenguaje.

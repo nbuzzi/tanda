@@ -1,0 +1,158 @@
+---
+title: Errores
+description: Leé los mensajes, seguí después de un error cuando corresponde y creá los tuyos.
+---
+
+Después de esta página podés leer cualquier mensaje de `ail`, decidir cuándo tratar un error y detener un programa con un mensaje propio.
+
+## Tres clases
+
+La primera letra del código dice cuándo ocurrió, y con eso en qué estado estás:
+
+| Código | Viene de | Qué pasó con tus archivos | Código de salida |
+|---|---|---|---|
+| `P...` | El parser: el texto no es un programa | No se ejecutó nada | 2 |
+| `C...` | El verificador: un nombre, un tipo, un efecto | No se ejecutó nada | 2 |
+| `R...` | La ejecución: falta un archivo, un número no es un número | Se ejecutó hasta ese lugar, y no cambió ningún archivo | 1 |
+
+Con `R` hay una excepción: lo que hizo otro programa después de que lo iniciaste con `exec` queda hecho. Entonces el mensaje dice
+`already ran: ...; what it did is not taken back`.
+
+## Leer un mensaje
+
+```ail error=C021
+let names = "ana,leo".splt(",");
+names
+```
+
+```text output
+C021 1:23 Str has no method "splt", did you mean "split"? fix: split
+let names = "ana,leo".splt(",");
+```
+
+- `C021` es el código. Los códigos están pensados para conservar su significado entre versiones, así que los tests y las herramientas tienen que mirar el código y no las palabras.
+- `1:23` es la línea y la columna, desde 1.
+- Después de `fix:` viene el texto que lo repara. Aparece solo cuando hay una única reparación clara.
+- La segunda línea es la línea de tu programa.
+
+Los errores del verificador llegan todos juntos, 10 como máximo. `ail check --fix FILE` pone todas las reparaciones en el archivo. Con `--json` recibís lo mismo como datos, con los campos `code`, `line`,
+`column`, `msg` y `fix`.
+
+## No hacer nada
+
+Para la mayoría de los errores de un programa que se ejecuta una vez, detenerse es lo correcto. Una función que falla detiene el programa con su mensaje, y no cambia ningún archivo. Así que no se escribe nada
+alrededor de `read`, `edit` o `s.int()`.
+
+La costumbre de Rust de escribir `?` después de esas llamadas se acepta y no hace nada.
+
+## Seguir después de un error
+
+`try { }` da un `Result`: `Ok(valor)`, o `Err(mensaje)` con un `Str`. Si el bloque cambió archivos antes de fallar, esos cambios se deshacen.
+
+```ail
+needs write("a.txt")
+
+let done = try {
+  write("a.txt", "one\n");
+  "twelve".int()
+};
+match done {
+  Ok(n) => f"it was {n}",
+  Err(e) => f"no: {e}; a.txt is there: {exists("a.txt")}",
+}
+```
+
+```text output
+no: "twelve" is not a whole number; a.txt is there: false
+```
+
+Usalo cuando un elemento malo no tiene que detener a los demás, y después decí cuáles estaban mal:
+
+```ail
+let ports = ["80", "8080", "http"];
+let (good, bad) = ports.map(|p| (p, try { p.int() })).partition(|(_, r)| r.is_ok());
+if !bad.is_empty() { print(f"not a number: {bad.map(|(p, _)| p).join(", ")}"); }
+good.map(|(p, _)| p)
+```
+
+```text output
+not a number: http
+80
+8080
+```
+
+`try` no atrapa `R009`, los límites de tiempo, memoria y profundidad.
+
+## Sacar un valor
+
+Esto funciona con `Option` y con `Result`:
+
+| Escribí | Cuando no hay valor |
+|---|---|
+| `x.or(0)` | Toma este |
+| `match x { Some(v) => ..., None => ... }` | Va por el otro camino |
+| `if let Some(v) = x { }` | Saltea el bloque |
+| `x.map(f)` | Queda vacío |
+| `x?` | Sale de la función con el valor vacío, si la función devuelve lo mismo. Si no, detiene el programa con `R008` |
+
+`x.expect("mensaje")` funciona con un `Option` y detiene el programa con tu mensaje.
+
+```ail
+fn port_of(line: Str) -> Option<Int> {
+  let (_, port) = line.split_once(":")?;
+  try { port.int() }.ok()
+}
+
+["a:80", "b", "c:x"].map(|l| port_of(l).or(-1))
+```
+
+```text output
+80
+-1
+-1
+```
+
+## Detenerse con un mensaje propio
+
+`fail("mensaje")` detiene el programa. `assert` lo hace cuando una condición no se cumple, y muestra los dos lados:
+
+```ail error=R005
+let expected = ["id", "name", "mail"];
+let header = "id,name".split(",");
+assert header.len() == expected.len(), f"columns: {header}";
+```
+
+```text output
+R005 3:8 columns: ["id","name"] (assert header.len() == expected.len(): left is 2, right is 3)
+assert header.len() == expected.len(), f"columns: {header}";
+```
+
+Los dos sirven al final de un programa que cambia archivos: controlá el resultado, y si está mal no se escribe nada.
+
+## Los códigos
+
+| Código | Significado |
+|---|---|
+| `C010` | Nombre desconocido |
+| `C011` | Declarado dos veces |
+| `C020`, `C021` | Campo desconocido, método desconocido |
+| `C022` | Cantidad equivocada de argumentos |
+| `C023` | El tipo no encaja |
+| `C024` | El tipo no se puede deducir: escribilo |
+| `C030`, `C031` | Una variable que no puede cambiar; una capturada |
+| `C040`, `C041` | `match` no cubre todos los casos; un patrón no encaja |
+| `C050` | `break`, `continue` o `return` donde no hay de dónde salir |
+| `C060`, `C061` | Falta `needs`; un efecto dentro de un contrato |
+| `R001` | Un número fuera de rango, o una división por cero |
+| `R002` | No existe ese elemento o esa clave |
+| `R003` | Los datos no tienen un campo con ese nombre |
+| `R004` | Un texto o unos datos que no se pueden leer como se pidió |
+| `R005` | `assert` |
+| `R006`, `R007` | `requires`, `ensures` |
+| `R008` | `fail`, o un `Option` o `Result` vacío |
+| `R009` | Demasiado tiempo, memoria o profundidad |
+| `R010` | Un archivo |
+| `R011` | El usuario no lo permitió |
+| `R012` | Un programa que se inició |
+| `R013` | La red |
+| `R014` | Un `edit` que no encaja exactamente en un lugar |

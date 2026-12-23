@@ -1,0 +1,40 @@
+---
+// A brace that grows with what it gathers. Its ends and its point keep their shape.
+const { class: className } = Astro.props;
+---
+
+<svg-brace class:list={["brace not-content", className]} aria-hidden="true">
+  <svg viewBox="0 0 36 32"><path d="M0 0C13 0 21 7 21 21V32H15V21C15 10 10 2.5 0 2.5Z"></path></svg>
+  <i></i>
+  <svg viewBox="0 0 36 32"><path d="M15 0V9C15 22 22 30.5 36 32V31C28 29 21 21 21 9V0Z"></path></svg>
+  <svg viewBox="0 0 36 32"><path d="M15 32V23C15 10 22 1.5 36 0V1C28 3 21 11 21 23V32Z"></path></svg>
+  <i></i>
+  <svg viewBox="0 0 36 32"><path d="M0 32C13 32 21 25 21 11V0H15V11C15 22 10 29.5 0 29.5Z"></path></svg>
+</svg-brace>
+
+<style>
+  .brace {
+    display: flex;
+    flex-direction: column;
+    width: 2.25rem;
+    height: 100%;
+    color: var(--green);
+  }
+  .brace > * {
+    margin-top: 0;
+  }
+  svg {
+    display: block;
+    flex: none;
+    width: 2.25rem;
+    height: 2rem;
+    fill: currentColor;
+  }
+  i {
+    flex: 1;
+    width: 0.375rem;
+    margin-block: -1px !important;
+    margin-inline-start: 0.9375rem;
+    background: currentColor;
+  }
+</style>

@@ -1,0 +1,219 @@
+---
+title: Datos
+description: Leer y escribir JSON, CSV, YAML y TOML, con tipos cuando conocés la forma y sin ellos cuando no.
+---
+
+Después de esta página podés pasar datos de un formato a otro, con los códigos y los enteros tal como estaban, y un valor equivocado te detiene en lugar de pasar de largo.
+
+## Dos formas de leer
+
+**Con un tipo**, cuando conocés la forma. Todo se controla mientras se lee:
+
+```json title="users.json"
+[
+  {"id": 7, "name": "Ana", "mail": "ana@example.com", "age": 31},
+  {"id": 8, "name": "Leo", "mail": null}
+]
+```
+
+```ail
+struct User { id: Int, name: Str, mail: Option<Str> }
+
+read("users.json").json::<[User]>()
+```
+
+```text output
+id	name	mail
+7	Ana	ana@example.com
+8	Leo	
+```
+
+- Un campo del tipo tiene que estar, salvo que sea un `Option`. En ese caso, un campo que falta y `null` son los dos `None`.
+- Los campos que el tipo no tiene, como `age`, se ignoran.
+- Una clase equivocada es un error, con la ruta hasta el valor.
+
+```ail error=R004
+struct User { id: Int, name: Str, mail: Str }
+
+read("users.json").json::<[User]>()
+```
+
+```text output
+R004 3:1 [1].mail: expected Str, found null
+read("users.json").json::<[User]>()
+```
+
+**Sin un tipo**, cuando necesitás dos valores de un archivo grande, o no sabés qué tiene. El resultado es `Json`:
+
+```json title="config.json"
+{
+  "server": {"host": "a.example", "port": 80},
+  "features": ["search", "export"],
+  "owner": null
+}
+```
+
+```ail
+let conf = read("config.json").json();
+print(conf.keys());
+print(conf.server.port.int() + 1);
+print(conf.features.list().len());
+print(conf.get("owner").is_none());
+conf["server"]["host"]
+```
+
+```text output
+["server","features","owner"]
+81
+2
+true
+a.example
+```
+
+Un campo que no está es un error y nunca un valor vacío. `get(name)` da un `Option`, que es `None` si el campo falta o es `null`. Antes de calcular con un valor hay que
+sacarlo: `int()`, `float()`, `str()`, `bool()`, `list()`, o `to::<User>()` para una parte entera.
+
+```ail error=R003
+let conf = read("config.json").json();
+conf.server.prot.int()
+```
+
+```text output
+R003 2:1 no field "prot" in {host, port}
+conf.server.prot.int()
+```
+
+## Cambiar JSON
+
+Hacelo un `let mut` y asigná:
+
+```ail
+needs write("config.json")
+
+let mut conf = read("config.json").json();
+conf.server.port = 8080;
+conf.set("debug", true);
+conf.remove("owner");
+write("config.json", conf.to_json_pretty() + "\n");
+```
+
+```text output
+~ config.json +9 -3
+```
+
+Los campos conservan su orden. Pero el archivo se escribe de nuevo, con dos espacios, así que su formato puede cambiar más que su contenido. Para cambiar un valor en un archivo que editan personas, usá
+[`edit`](/es/files/#editar): todo lo demás queda como estaba, también los comentarios.
+
+## Los formatos
+
+| Formato | Leer | Escribir |
+|---|---|---|
+| JSON | `text.json()` | `x.to_json()`, `x.to_json_pretty()` |
+| JSON, un valor por línea | `text.jsonl()` | `xs.map(\|x\| x.to_json()).join("\n")` |
+| CSV | `text.csv()` | `rows.csv()` |
+| YAML | `text.yaml()` | `x.to_yaml()` |
+| TOML | `text.toml()` | |
+
+Todos aceptan un tipo: `text.yaml::<Conf>()`, `text.csv::<Row>()`. `jsonl` y `csv` dan una lista, así que su tipo es el de un elemento. El tipo también puede venir del
+lugar: `let rows: [Row] = text.csv();`.
+
+`to_yaml` y `to_json` no conservan comentarios, porque los datos no los tienen.
+
+## CSV
+
+Un archivo CSV tiene solo texto. Sin un tipo, cada campo queda como texto y no se adivina nada. Con un tipo, cada campo se lee como lo que dijiste:
+
+```csv title="stock.csv"
+code,name,amount,price
+00123,"Cable, 2 m",14,3.50
+1E5,Lamp,0,
+```
+
+```ail
+struct Item { code: Str, name: Str, amount: Int, price: Option<Float> }
+
+read("stock.csv").csv::<Item>()
+```
+
+```text output
+code	name	amount	price
+00123	Cable, 2 m	14	3.5
+1E5	Lamp	0	
+```
+
+`00123` y `1E5` siguen siendo lo que eran, porque `code` es un `Str`. `3.50` salió como `3.5`, porque `price` es un `Float`; leelo como
+`Str` cuando importa su forma. La coma entre comillas es parte del nombre. Un campo vacío es `None` para un `Option`, y `""` para un `Str`.
+
+Una lista de registros se vuelve CSV con `csv()`, con comillas donde hacen falta:
+
+```ail
+[{name: "Cable, 2 m", amount: 14}, {name: "Lamp", amount: 0}].csv()
+```
+
+```text output
+name,amount
+"Cable, 2 m",14
+Lamp,0
+```
+
+## Números grandes
+
+Los números enteros tienen 64 bits y quedan exactos. Un `Float` tiene de 15 a 17 dígitos, como en la mayoría de los lenguajes. En JavaScript, y en herramientas que guardan todo número como punto flotante de 64 bits, `9007199254740993` se vuelve `9007199254740992`:
+
+```ail
+let order = """{"id": 9007199254740993}""".json();
+order.id.int() + 1
+```
+
+```text output
+9007199254740994
+```
+
+## Cruzar dos fuentes
+
+Un mapa de la clave al registro hace corta cada búsqueda:
+
+```ail
+struct Item { code: Str, name: Str, amount: Int }
+
+let sold = {"00123": 20, "77": 1};
+let stock = read("stock.csv").csv::<Item>().map(|i| (i.code, i)).to_map();
+let unknown = sold.keys().filter(|c| !stock.has(c));
+if !unknown.is_empty() { print(f"not in stock.csv: {unknown.join(", ")}"); }
+sold.pairs().filter_map(|(code, n)| {
+  let item = stock.get(code)?;
+  Some({code, name: item.name, missing: max(n - item.amount, 0)})
+})
+```
+
+```text output
+not in stock.csv: 77
+code	name	missing
+00123	Cable, 2 m	6
+```
+
+Decí qué no encajó. Un cruce que pierde filas en silencio parece uno bueno.
+
+## Grupos y totales
+
+```ail
+struct Sale { day: Str, shop: Str, cents: Int }
+
+let sales = """
+    day,shop,cents
+    2026-03-01,north,1250
+    2026-03-01,south,300
+    2026-03-02,north,990
+    """.csv::<Sale>();
+sales.group_by(|s| s.shop).pairs().map(|(shop, rows)| {
+  shop,
+  days: rows.map(|r| r.day).unique().len(),
+  total: f"{rows.map(|r| r.cents).sum().float() / 100.0:.2}",
+})
+```
+
+```text output
+shop	days	total
+north	2	22.40
+south	1	3.00
+```

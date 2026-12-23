@@ -1,0 +1,7 @@
+needs write
+for f in files("**/*") {
+  if f.path.starts_with("legacy/") { continue; }
+  let old = read(f.path);
+  let new = old.replace_re(r#"(^|[^"'\w])get_user\b"#, "${1}fetch_user");
+  if new != old { write(f.path, new); }
+}

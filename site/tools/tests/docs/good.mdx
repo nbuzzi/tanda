@@ -1,0 +1,58 @@
+```ail
+// print hello
+```
+
+```text output
+hello
+```
+
+```ail fragment
+this is not a program
+```
+
+```ail error=C020
+// refuse C020
+```
+
+```ail error=R014
+// stop R014
+```
+
+```text output
+R014 1:1 stopped
+```
+
+```txt title="data/a.txt"
+one
+```
+
+```ail
+// cat data/a.txt
+```
+
+```text output
+one
+```
+
+```txt title="data/a.txt"
+two
+```
+
+```text output
+two
+```
+
+```ail
+needs net("example.org")
+// stop R013
+```
+
+1. In a list:
+
+   ```ail
+   // print indented
+   ```
+
+   ```text output
+   indented
+   ```
