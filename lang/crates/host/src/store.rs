@@ -289,7 +289,11 @@ fn load(run: &Path) -> io::Result<Journal> {
 
 /// Is the process that made this run still working on it?
 fn in_use(run: &Path) -> bool {
-    File::options().write(true).open(run.join("lock")).is_ok_and(|f| f.try_lock().is_err())
+    File::options().write(true).open(run.join("lock")).is_ok_and(|f| match f.try_lock() {
+        // Closing it is not enough when a program is being started in this moment: until it runs, it has the file open too.
+        Ok(()) => f.unlock().is_err(),
+        Err(_) => true,
+    })
 }
 
 /// Keeps the last runs that fit into the limits.
