@@ -4,6 +4,8 @@ Nothing here exists yet, except the language server and the VS Code extension, w
 
 Decision of the owner (2026-12-23): the IDE is a program of its own. The same IDE is also a page inside of labctl, his desktop program for working with agents.
 
+It comes third: first the language is published, then it compiles to code for the processor, then the IDE. The language server and the VS Code extension do not wait for that.
+
 ## One IDE, two windows
 
 It is written once. The program and labctl only put a window around it.
