@@ -1,5 +1,6 @@
 //! Data as deep as the limits allow, on a thread with exactly the stack that `STACK` promises. A stack that is too small ends the whole
-//! process, so a failure here is a crash of this test.
+//! process, so a failure here is a crash of this test. `STACK_SIZE=300000 KIND=7` tries one kind of work with less, to find out how much
+//! it takes.
 use tanda_embed::{Caller, Error, Function, Limits, Nothing, Program, Value, STACK};
 
 /// Structs inside of each other, as many as a program may have, around Json data with all of its levels, and `par_map` inside of `par_map`.
