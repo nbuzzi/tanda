@@ -72,3 +72,21 @@ fn tests_of_a_program() {
     assert_eq!(test(0), Ok(()));
     assert_eq!(test(1), Err("R005 assert two() + 1 == 2: left is 3, right is 2".into()));
 }
+
+/// However well the deep part is hidden: what goes through data calls itself for each level.
+#[test]
+fn data_is_never_deeper_than_its_limit() {
+    for (source, at) in [
+        ("let mut j: Json = 1; for i in 0..300 { j = [[0], j, [0], [0], [0], [0]]; } 1", "[[0], j, [0], [0], [0], [0]]"),
+        ("struct S { j: Json } let mut s = S { j: 1 }; for i in 0..300 { let new: Json = [s.j]; s.j = new; } 1", "[s.j]"),
+        ("struct S { j: Json } let mut s = S { j: {a: 1} }; for i in 0..300 { s.j[\"a\"] = s.j; } 1", "s.j[\"a\"]"),
+        ("let mut j: Json = {:}; for i in 0..300 { let old = j; j.set(\"b\", 1); j.set(\"a\", [old]); } 1", "j.set(\"a\", [old])"),
+        ("let one: Json = 1; let mut rows: [Json] = [one]; for i in 0..300 { let j: Json = rows; rows = [j]; } 1", "rows"),
+    ] {
+        assert_eq!(show(source), format!("R009 data nested more than 256 levels | {at}"), "{source}");
+    }
+    // 256 levels are fine, and the same part many times is not counted again and again.
+    assert_eq!(show("let mut j: Json = 1; for i in 0..255 { j = [[0], j]; } 1"), "1");
+    assert_eq!(show("let mut j: Json = 1; for i in 0..200 { j = [j, j]; } 1"), "1");
+    assert_eq!(show("let mut j: Json = 1; for i in 0..255 { j = [j]; } let mut k: Json = {a: 1}; k[\"a\"] = j; 1"), "1");
+}

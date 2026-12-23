@@ -525,12 +525,11 @@ impl<'a> Vm<'a> {
                         _ => Ok(value),
                     }
                 });
-                self.hurry(cost);
-                let result = match (result, call.builtin.name) {
-                    (Ok(value), "json.set") => nested(&root).map(|()| value),
-                    (result, _) => result,
-                };
                 r!(slot) = root;
+                if let (Ok(_), "json.set") = (&result, call.builtin.name) {
+                    nested(&regs[start as usize + 1], inside(&call.path) + 1, &mut cost)?;
+                }
+                self.hurry(cost);
                 let value = result?;
                 if call.cost != Cost::Free {
                     let args = &regs[start as usize..start as usize + call.args];
@@ -647,13 +646,11 @@ impl<'a> Vm<'a> {
                 let value = take_value(&mut r!(v));
                 let mut root = take_value(&mut r!(slot));
                 let mut cost = 0;
-                let mut result = set(&mut root, path, *op, value, regs, &mut cost);
-                if *json && result.is_ok() {
-                    result = nested(&root);
-                }
+                let deep = json.map_or(Ok(()), |above| nested(&value, above, &mut cost));
+                let result = set(&mut root, path, *op, value, regs, &mut cost);
                 self.hurry(cost);
                 r!(slot) = root;
-                result?;
+                result.and(deep)?;
             }
             Op::Range { d, a, b, inclusive } => {
                 let (from, to) = (int_of(&r!(a))?, int_of(&r!(b))?);
@@ -666,9 +663,13 @@ impl<'a> Vm<'a> {
             Op::ToJson { d, a, convert } => {
                 let mut value = take_value(&mut r!(a));
                 if convert {
+                    // It refuses what is too deep.
                     value = tanda_std::to_data(value)?;
+                } else {
+                    let mut cost = 0;
+                    nested(&value, 0, &mut cost)?;
+                    self.hurry(cost);
                 }
-                nested(&value)?;
                 r!(d) = value;
             }
             Op::Join { d, parts } => {

@@ -328,7 +328,7 @@ pub enum Op {
         inclusive: bool,
     },
     RangeToList(R, R),
-    /// Takes it. `convert` is false when the type says that it already has the form of Json.
+    /// Takes it. `convert` is false when the type says that it already has the form of Json, with other Json data inside.
     ToJson {
         d: R,
         a: R,
@@ -495,6 +495,11 @@ pub enum Price {
     Parts { from: usize },
 }
 
+/// How many levels inside of Json data the end of a path can be. A field belongs to a record, so the data begins after it.
+pub fn inside(path: &[StepCode]) -> usize {
+    path.iter().rev().take_while(|step| matches!(step, StepCode::Index(_))).count()
+}
+
 #[derive(Debug, Clone, Copy)]
 pub enum StepCode {
     Field(u32),
@@ -505,8 +510,8 @@ pub enum StepCode {
 pub struct SetCode {
     pub path: Vec<StepCode>,
     pub op: Option<tanda_core::ast::BinOp>,
-    /// It puts Json data into Json data
-    pub json: bool,
+    /// It puts Json data into Json data, at most this many levels inside
+    pub json: Option<usize>,
 }
 
 pub struct CallCode {

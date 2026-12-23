@@ -627,7 +627,10 @@ impl<'e> Compiler<'e> {
                 }
                 let t = self.temp();
                 self.go(a, Dst::Reg(t));
-                self.emit(Op::ToJson { d, a: t, convert: !is_json(&a.ty) });
+                self.emit(match is_json(&a.ty) {
+                    Some(false) => Op::Move(d, t),
+                    kind => Op::ToJson { d, a: t, convert: kind.is_none() },
+                });
                 if counts {
                     self.emit(Op::Cost(d));
                 }
@@ -968,7 +971,8 @@ impl<'e> Compiler<'e> {
                 self.append(v, &parts);
             }
         }
-        self.out.sets.push(SetCode { path, op, json: value.ty == Type::Json });
+        let json = (value.ty == Type::Json).then(|| inside(&path));
+        self.out.sets.push(SetCode { path, op, json });
         let span = replace(&mut self.span, place.span);
         self.emit(Op::Set { slot, v, path: self.out.sets.len() as u32 - 1 });
         self.span = span;
@@ -1656,13 +1660,15 @@ fn chain<'e>(e: &'e Expr, parts: &mut Vec<&'e Expr>) {
     }
 }
 
-/// Whether a value of this type already has the form of Json data.
-fn is_json(ty: &Type) -> bool {
+/// None when a value of this type does not have the form of Json data yet. Otherwise whether there is Json inside, so that only the
+/// value knows how deep it is.
+fn is_json(ty: &Type) -> Option<bool> {
     match ty {
-        Type::Json | Type::Int | Type::Str | Type::Bool => true,
+        Type::Json => Some(true),
+        Type::Int | Type::Str | Type::Bool => Some(false),
         Type::List(item) => is_json(item),
-        Type::Map(k, v) => **k == Type::Str && is_json(v),
-        _ => false,
+        Type::Map(k, v) if **k == Type::Str => is_json(v),
+        _ => None,
     }
 }
 
