@@ -1,0 +1,57 @@
+; let mut sum = 0; for i in from..to { sum += i * i; } sum
+;
+; `for` counts its step when it has the next item, before the body, at the place of the whole loop. The next i cannot be too large,
+; because i is less than `to`, so that addition is not checked.
+;
+; run @squares(0, 0) = 0 in 0 steps
+; run @squares(5, 1) = 0 in 0 steps
+; run @squares(0, 10) = 285 in 10 steps
+; run @squares(-3, 4) = 28 in 7 steps
+; run @squares(0, 1000) = 332833500 in 1000 steps
+; run @squares(0, 1000) with 1000 steps = 332833500 in 1000 steps
+; run @squares(0, 1000) with 999 steps fails R009 at 17..50 in 999 steps
+; run @squares(3037000499, 3037000502) fails R001 at 41..46 in 2 steps
+; run @squares(3037000498, 3037000500) fails R001 at 34..46 in 2 steps
+; run @squares(9223372036854775807, 9223372036854775807) = 0
+door @squares
+rt @more(i64) fails limits
+rt @fail_int(i64, i64, i64)
+
+func @squares(%from: i64, %to: i64) -> (i64) fails {
+^entry:
+  %zero = iconst 0
+  %one = iconst 1
+  jump ^head(%from, %zero)
+^head(%i: i64, %sum: i64):
+  %more = cmp.lt %i, %to
+  br %more, ^turn, ^done
+^turn:
+  %short = step %one
+  br %short, ^count, ^body
+^body:
+  %square, %square.wrong = imul.o %i, %i
+  br %square.wrong, ^mul, ^add
+^add:
+  %new, %new.wrong = iadd.o %sum, %square
+  br %new.wrong, ^plus, ^next
+^next:
+  %i.next = iadd %i, %one
+  jump ^head(%i.next, %new)
+^done:
+  ret %sum
+^count cold:
+  %over = callrt @more(%one)
+  br %over, ^out, ^body
+^out cold:
+  place 17..50
+  fail
+^mul cold:
+  %times = iconst 2
+  callrt @fail_int(%times, %i, %i)
+  place 41..46
+  fail
+^plus cold:
+  callrt @fail_int(%zero, %sum, %square)
+  place 34..46
+  fail
+}

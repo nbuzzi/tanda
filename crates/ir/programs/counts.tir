@@ -1,0 +1,90 @@
+; Owners of objects. The runtime of the examples counts the objects that exist, and none may be left.
+;
+; run @owners() = true, false, true
+; run @inside(true) = 7
+; run @inside(false) = 0
+; run @forever() = false, 5
+; run @maybe() = true
+door @owners
+door @inside
+door @forever
+door @maybe
+rt @new(i64) -> (ptr) fails
+rt @drop(ptr, i64)
+data @constant { i64 4611686018427387904, i64 5, i64 0, i64 0, bytes "hello" }
+
+func @owners() -> (bool, bool, bool) fails {
+^entry:
+  %size = iconst 8
+  %a, %failed = callrt @new(%size)
+  br %failed, ^failed, ^made
+^made:
+  %one = unique %a
+  retain %a
+  %two = unique %a
+  release %a, 0
+  %again = unique %a
+  release %a, 0
+  ret %one, %two, %again
+^failed cold:
+  fail
+}
+
+; An object in another one, or null in its place. The last owner of the outer one frees both.
+func @inside(%full: bool) -> (i64) fails {
+^entry:
+  %size = iconst 8
+  %null = null
+  %seven = iconst 7
+  %zero = iconst 0
+  %outer, %failed = callrt @new(%size)
+  br %failed, ^failed, ^next
+^next:
+  store.ptr %outer + 32, %null
+  br %full, ^fill, ^use
+^fill:
+  %inner, %failed2 = callrt @new(%size)
+  br %failed2, ^free, ^put
+^put:
+  store.i64 %inner + 32, %seven
+  store.ptr %outer + 32, %inner
+  jump ^use
+^use:
+  %found = load.ptr %outer + 32
+  %none = cmp.eq %found, %null
+  br %none, ^done(%zero), ^read
+^read:
+  %x = load.i64 %found + 32
+  jump ^done(%x)
+^done(%y: i64):
+  release %outer, 1
+  ret %y
+^free cold:
+  release %outer, 1
+  jump ^failed
+^failed cold:
+  fail
+}
+
+; Data that looks like an object is never freed and never has one owner.
+func @forever() -> (bool, i64) {
+^entry:
+  %a = data @constant
+  retain %a
+  release %a, 0
+  release %a, 0
+  retain %a
+  %one = unique %a
+  %len = load.i64 %a + 8
+  ret %one, %len
+}
+
+func @maybe() -> (bool) {
+^entry:
+  %a = null
+  %b = null
+  retain? %a
+  release? %a, 0
+  %same = cmp.eq %a, %b
+  ret %same
+}

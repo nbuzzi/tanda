@@ -1,0 +1,89 @@
+; fn fib(n: Int) -> Int { if n < 2 { n } else { fib(n - 1) + fib(n - 2) } }
+;
+; A call is: count a step, open the call, call, close it, look at the status. The step comes first because SPEC.md counts it before the
+; call begins, and both can fail at the place of the call. `leave` runs before the status is looked at, so that the room is right on both
+; ways. Everything that seldom happens is in blocks marked cold.
+;
+; run @fib(0) = 0 in 0 steps
+; run @fib(1) = 1 in 0 steps
+; run @fib(10) = 55 in 176 steps
+; run @fib(20) = 6765 in 21890 steps
+; run @fib(10) with 176 steps = 55 in 176 steps
+; run @fib(10) with 175 steps fails R009 at 60..70 in 175 steps
+; run @fib(-9223372036854775808) = -9223372036854775808
+; run @fib(1002) fails R009 at 47..57 in 1001 steps
+door @fib
+rt @more(i64) fails limits
+rt @fail_int(i64, i64, i64)
+rt @fail_deep()
+
+func @fib(%n: i64) -> (i64) fails {
+^entry:
+  %two = iconst 2
+  %small = cmp.lt %n, %two
+  br %small, ^base, ^first
+^base:
+  ret %n
+^first:
+  %one = iconst 1
+  %a, %a.wrong = isub.o %n, %one
+  br %a.wrong, ^sub1, ^count1
+^count1:
+  %short1 = step %one
+  br %short1, ^more1, ^enter1
+^enter1:
+  %deep1 = enter
+  br %deep1, ^deep(%one), ^call1
+^call1:
+  %x, %x.failed = call @fib(%a)
+  leave
+  br %x.failed, ^failed, ^second
+^second:
+  %b, %b.wrong = isub.o %n, %two
+  br %b.wrong, ^sub2, ^count2
+^count2:
+  %short2 = step %one
+  br %short2, ^more2, ^enter2
+^enter2:
+  %deep2 = enter
+  br %deep2, ^deep(%two), ^call2
+^call2:
+  %y, %y.failed = call @fib(%b)
+  leave
+  br %y.failed, ^failed, ^add
+^add:
+  %sum, %sum.wrong = iadd.o %x, %y
+  br %sum.wrong, ^add.wrong, ^done
+^done:
+  ret %sum
+^more1 cold:
+  %over1 = callrt @more(%one)
+  br %over1, ^place1, ^enter1
+^more2 cold:
+  %over2 = callrt @more(%one)
+  br %over2, ^place2, ^enter2
+^deep(%which: i64) cold:
+  callrt @fail_deep()
+  switch %which [1: ^place1, else: ^place2]
+^place1 cold:
+  place 47..57
+  fail
+^place2 cold:
+  place 60..70
+  fail
+^sub1 cold:
+  callrt @fail_int(%one, %n, %one)
+  place 51..56
+  fail
+^sub2 cold:
+  callrt @fail_int(%one, %n, %two)
+  place 64..69
+  fail
+^add.wrong cold:
+  %zero = iconst 0
+  callrt @fail_int(%zero, %x, %y)
+  place 47..70
+  fail
+^failed cold:
+  fail
+}

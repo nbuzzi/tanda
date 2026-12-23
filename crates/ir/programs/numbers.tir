@@ -1,0 +1,178 @@
+; Every calculation with whole numbers, and the numbers where it is usually wrong.
+;
+; run @wrap(9223372036854775807, 1) = -9223372036854775808, 9223372036854775806, 9223372036854775807, 0
+; run @wrap(-9223372036854775808, -1) = 9223372036854775807, -9223372036854775807, -9223372036854775808, 0
+; run @wrap(4611686018427387904, 6) = 4611686018427387910, 4611686018427387898, -9223372036854775808, 1
+; run @wrap(-5, 3) = -2, -8, -15, -1
+; run @divide(7, 2) = 3, 1
+; run @divide(-7, 2) = -3, -1
+; run @divide(7, -2) = -3, 1
+; run @divide(-9223372036854775808, 10) = -922337203685477580, -8
+; run @bits(12, 10) = 8, 14, 6
+; run @bits(-1, 255) = 255, -1, -256
+; run @shifts(1, 63) = -9223372036854775808, 0, 0
+; run @shifts(-16, 2) = -64, -4, 4611686018427387900
+; run @shifts(-16, 66) = -64, -4, 4611686018427387900
+; run @shifts(5, 0) = 5, 5, 5
+; run @checked(0, 1, 2) = 3, false
+; run @checked(0, 9223372036854775807, 1) = 0, true
+; run @checked(0, -9223372036854775808, -1) = 0, true
+; run @checked(0, 9223372036854775807, -9223372036854775808) = -1, false
+; run @checked(1, -9223372036854775808, 1) = 0, true
+; run @checked(1, 0, -9223372036854775808) = 0, true
+; run @checked(1, -1, -9223372036854775808) = 9223372036854775807, false
+; run @checked(2, 3037000500, 3037000500) = 0, true
+; run @checked(2, 3037000499, 3037000499) = 9223372030926249001, false
+; run @checked(2, -9223372036854775808, -1) = 0, true
+; run @checked(2, -1, -9223372036854775808) = 0, true
+; run @checked(2, 0, -9223372036854775808) = 0, false
+; run @checked(3, 7, 0) = 0, true
+; run @checked(3, -9223372036854775808, -1) = 0, true
+; run @checked(3, -9223372036854775808, 1) = -9223372036854775808, false
+; run @checked(3, 9, -1) = -9, false
+; run @checked(3, -7, 2) = -3, false
+; run @checked(4, 7, 0) = 0, true
+; run @checked(4, -9223372036854775808, -1) = 0, false
+; run @checked(4, -7, 2) = -1, false
+; run @checked(4, 7, -2) = 1, false
+; run @compare(1, 2) = 314
+; run @compare(2, 2) = 929
+; run @compare(-1, 1) = 234
+; run @logic(true, false) = false, true, true
+; run @logic(true, true) = true, true, false
+; run @constants() = 9223372036854775807, -9223372036854775808, 4294967296, -2147483649, 0
+door @wrap
+door @divide
+door @bits
+door @shifts
+door @checked
+door @compare
+door @logic
+door @constants
+
+func @wrap(%a: i64, %b: i64) -> (i64, i64, i64, i64) {
+^entry:
+  %x = iadd %a, %b
+  %y = isub %a, %b
+  %z = imul %a, %b
+  %h = imulh %a, %b
+  ret %x, %y, %z, %h
+}
+
+; The divisor is neither 0 nor -1.
+func @divide(%a: i64, %b: i64) -> (i64, i64) {
+^entry:
+  %x = idiv %a, %b
+  %y = irem %a, %b
+  ret %x, %y
+}
+
+func @bits(%a: i64, %b: i64) -> (i64, i64, i64) {
+^entry:
+  %x = iand %a, %b
+  %y = ior %a, %b
+  %z = ixor %a, %b
+  ret %x, %y, %z
+}
+
+func @shifts(%a: i64, %b: i64) -> (i64, i64, i64) {
+^entry:
+  %x = ishl %a, %b
+  %y = ishr %a, %b
+  %z = ushr %a, %b
+  ret %x, %y, %z
+}
+
+; The number of a calculation that went wrong means nothing, so 0 takes its place.
+func @checked(%op: i64, %a: i64, %b: i64) -> (i64, bool) {
+^entry:
+  switch %op [0: ^add, 1: ^sub, 2: ^mul, 3: ^div, 4: ^rem, else: ^never]
+^add:
+  %x0, %w0 = iadd.o %a, %b
+  jump ^out(%x0, %w0)
+^sub:
+  %x1, %w1 = isub.o %a, %b
+  jump ^out(%x1, %w1)
+^mul:
+  %x2, %w2 = imul.o %a, %b
+  jump ^out(%x2, %w2)
+^div:
+  %x3, %w3 = idiv.o %a, %b
+  jump ^out(%x3, %w3)
+^rem:
+  %x4, %w4 = irem.o %a, %b
+  jump ^out(%x4, %w4)
+^out(%x: i64, %w: bool):
+  br %w, ^wrong, ^right
+^right:
+  ret %x, %w
+^wrong cold:
+  %zero = iconst 0
+  ret %zero, %w
+^never cold:
+  unreachable
+}
+
+; One bit for each comparison: eq 1, ne 2, gt 4, lt 8, ult 16, le 32, ugt 64, uge 128, ule 256, ge 512
+func @compare(%a: i64, %b: i64) -> (i64) {
+^entry:
+  %c0 = cmp.eq %a, %b
+  %c1 = cmp.ne %a, %b
+  %c2 = cmp.gt %a, %b
+  %c3 = cmp.lt %a, %b
+  %c4 = cmp.ult %a, %b
+  %c5 = cmp.le %a, %b
+  %c6 = cmp.ugt %a, %b
+  %c7 = cmp.uge %a, %b
+  %c8 = cmp.ule %a, %b
+  %c9 = cmp.ge %a, %b
+  %i0 = b2i %c0
+  %i1 = b2i %c1
+  %i2 = b2i %c2
+  %i3 = b2i %c3
+  %i4 = b2i %c4
+  %i5 = b2i %c5
+  %i6 = b2i %c6
+  %i7 = b2i %c7
+  %i8 = b2i %c8
+  %i9 = b2i %c9
+  %two = iconst 2
+  %m9 = imul %i9, %two
+  %s8 = iadd %m9, %i8
+  %m8 = imul %s8, %two
+  %s7 = iadd %m8, %i7
+  %m7 = imul %s7, %two
+  %s6 = iadd %m7, %i6
+  %m6 = imul %s6, %two
+  %s5 = iadd %m6, %i5
+  %m5 = imul %s5, %two
+  %s4 = iadd %m5, %i4
+  %m4 = imul %s4, %two
+  %s3 = iadd %m4, %i3
+  %m3 = imul %s3, %two
+  %s2 = iadd %m3, %i2
+  %m2 = imul %s2, %two
+  %s1 = iadd %m2, %i1
+  %m1 = imul %s1, %two
+  %s0 = iadd %m1, %i0
+  ret %s0
+}
+
+func @logic(%a: bool, %b: bool) -> (bool, bool, bool) {
+^entry:
+  %x = band %a, %b
+  %y = bor %a, %b
+  %z = bxor %a, %b
+  ret %x, %y, %z
+}
+
+; They need 64, 64, 64, 64 and no bits.
+func @constants() -> (i64, i64, i64, i64, i64) {
+^entry:
+  %a = iconst 9223372036854775807
+  %b = iconst -9223372036854775808
+  %c = iconst 4294967296
+  %d = iconst -2147483649
+  %e = iconst 0
+  ret %a, %b, %c, %d, %e
+}

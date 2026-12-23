@@ -1,0 +1,125 @@
+; struct Row { price: Float, count: Int, on: Bool }
+; let mut rows: [Row] = [];
+; for i in 0..n { rows.push(Row { price: i.float() / 2.0, count: i, on: i % 2 == 0 }); }
+; rows[at].count = 100;                     // -1 is the last one
+; let mut sum = 0.0; for r in rows { if r.on { sum += r.price * r.count.float(); } } sum
+;
+; A row is 24 bytes and lies flat in the list: price at 0, count at 8, on at 16. In registers it is three values. `list_room` of the
+; runtime of these examples gets the size of an item; the one of Tanda gets the number of a type.
+;
+; run @rows(4, 0) = 2.0 in 8 steps
+; run @rows(5, -1) = 202.0 in 10 steps
+; run @rows(5, 1) = 10.0 in 10 steps
+; run @rows(1, 1) fails R002 at 7..15
+; run @rows(3, -4) fails R002 at 7..15
+; run @rows(0, 0) fails R002 at 7..15
+; run @rows(4, 2) with 6 steps fails R009 at 9..10 in 6 steps
+; run @rows(1000, 1) = 83083500.0
+; run @rows(1001, 1) fails R009 at 5..6
+door @rows
+rt @more(i64) fails limits
+rt @drop(ptr, i64)
+rt @list_room(ptr, i64, i64) -> (ptr) fails
+rt @fail_index(i64, i64)
+; An empty list that nobody has to make: owners (never 0 or 1), length, room, information
+data @empty { i64 4611686018427387904, i64 0, i64 0, i64 0 }
+
+func @rows(%n: i64, %at: i64) -> (f64) fails {
+^entry:
+  %zero = iconst 0
+  %one = iconst 1
+  %size = iconst 24
+  %half = fconst 2.0
+  %empty = data @empty
+  jump ^head(%zero, %empty)
+^head(%i: i64, %list: ptr):
+  %go = cmp.lt %i, %n
+  br %go, ^turn, ^change
+^turn:
+  %short = step %one
+  br %short, ^count, ^make
+^make:
+  %f = i2f %i
+  %price = fdiv %f, %half
+  %last = iand %i, %one
+  %even = cmp.eq %last, %zero
+  ; push: in place when there is one owner and room
+  %only = unique %list
+  %len = load.i64 %list + 8
+  %cap = load.i64 %list + 16
+  %space = cmp.lt %len, %cap
+  %fits = band %only, %space
+  br %fits, ^put(%list), ^grow
+^grow cold:
+  %new, %new.failed = callrt @list_room(%list, %size, %one)
+  br %new.failed, ^grow.failed, ^put(%new)
+^put(%own: ptr):
+  %len2 = load.i64 %own + 8
+  %item = addr %own + %len2 * 24 + 32
+  store.f64 %item, %price
+  store.i64 %item + 8, %i
+  store.bool %item + 16, %even
+  %len3 = iadd %len2, %one
+  store.i64 %own + 8, %len3
+  %i.next = iadd %i, %one
+  jump ^head(%i.next, %own)
+^change:
+  %count = load.i64 %list + 8
+  %neg = cmp.lt %at, %zero
+  %from.end = iadd %at, %count
+  %pos = select.i64 %neg, %from.end, %at
+  ; One comparison without sign finds both a negative position and one that is too large.
+  %there = cmp.ult %pos, %count
+  br %there, ^write, ^no.item
+^write:
+  ; The list has one owner here, because every push made sure of it.
+  %hundred = iconst 100
+  %place = addr %list + %pos * 24 + 32
+  store.i64 %place + 8, %hundred
+  %none = fconst 0.0
+  jump ^sum.head(%zero, %none)
+^sum.head(%j: i64, %sum: f64):
+  %left = cmp.lt %j, %count
+  br %left, ^sum.turn, ^done
+^sum.turn:
+  %short2 = step %one
+  br %short2, ^count2, ^sum.body
+^sum.body:
+  %row = addr %list + %j * 24 + 32
+  %r.price = load.f64 %row
+  %r.count = load.i64 %row + 8
+  %r.on = load.bool %row + 16
+  %j.next = iadd %j, %one
+  br %r.on, ^on, ^sum.head(%j.next, %sum)
+^on:
+  %c = i2f %r.count
+  %product = fmul %r.price, %c
+  %sum2 = fadd %sum, %product
+  jump ^sum.head(%j.next, %sum2)
+^done:
+  release %list, 0
+  ret %sum
+^count cold:
+  %over = callrt @more(%one)
+  br %over, ^over1, ^make
+^over1 cold:
+  place 3..4
+  jump ^free
+^count2 cold:
+  %over2 = callrt @more(%one)
+  br %over2, ^over2, ^sum.body
+^over2 cold:
+  place 9..10
+  jump ^free
+^grow.failed cold:
+  ; The list was given away.
+  place 5..6
+  fail
+^no.item cold:
+  callrt @fail_index(%at, %count)
+  place 7..15
+  jump ^free
+^free cold:
+  release %list, 0
+  fail
+}

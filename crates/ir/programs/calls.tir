@@ -1,0 +1,202 @@
+; Calls of functions of the module: directly, through an address, with more values than there are registers, and deep ones.
+;
+; run @closure(5, 2) = 12
+; run @closure(5, 0) = 5
+; run @many(1) = 254, 78.0
+; run @down(1000) = 0
+; run @down(1001) fails R009 at 1..2
+; run @status(4) = 8
+; run @status(-1) = 100
+; run @table(1, 7) = 14
+; run @table(2, 7) = 49
+door @closure
+door @many
+door @down
+door @status
+door @table
+rt @new(i64) -> (ptr) fails
+rt @drop(ptr, i64)
+rt @fail_deep()
+rt @fail_index(i64, i64)
+; A function value is an object with the address of the code and what was captured. The code gets the object as its first argument.
+data @functions { code @double, code @square }
+
+; let f = |x| x + k; f(f(x)), without a second call when k is 0
+func @closure(%x: i64, %k: i64) -> (i64) fails {
+^entry:
+  %size = iconst 16
+  %f, %f.failed = callrt @new(%size)
+  br %f.failed, ^failed, ^made
+^made:
+  %code = code @closure.0
+  store.ptr %f + 32, %code
+  store.i64 %f + 40, %k
+  %code2 = load.ptr %f + 32
+  %a = calli %code2(%f, %x): (ptr, i64) -> (i64)
+  %zero = iconst 0
+  %stop = cmp.eq %k, %zero
+  br %stop, ^done(%a), ^again
+^again:
+  %one = iconst 1
+  %b = calli %code2(%f, %a): (ptr, i64) -> (i64)
+  %c = iadd %b, %one
+  %d = iadd %c, %k
+  %e = isub %d, %one
+  %g = isub %e, %k
+  %h = iadd %g, %k
+  %i = iadd %h, %one
+  jump ^done(%i)
+^done(%y: i64):
+  release %f, 0
+  ret %y
+^failed cold:
+  fail
+}
+
+func @closure.0(%self: ptr, %x: i64) -> (i64) {
+^entry:
+  %k = load.i64 %self + 40
+  %y = iadd %x, %k
+  ret %y
+}
+
+func @many(%a: i64) -> (i64, f64) {
+^entry:
+  %x = i2f %a
+  %b, %c, %d, %e, %y, %z = call @spread(%a, %x, %a, %x, %a, %x, %a, %x, %a, %x, %a, %x, %a, %x, %a, %x, %a, %x, %a, %x, %a, %x, %a, %x)
+  %s = iadd %b, %c
+  %t = iadd %s, %d
+  %u = iadd %t, %e
+  %v = fadd %y, %z
+  ret %u, %v
+}
+
+; Each argument is multiplied by its place: 1 to 12.
+func @spread(%a: i64, %m: f64, %b: i64, %n: f64, %c: i64, %o: f64, %d: i64, %p: f64, %e: i64, %q: f64, %f: i64, %r: f64, %g: i64, %s: f64, %h: i64, %t: f64, %i: i64, %u: f64, %j: i64, %v: f64, %k: i64, %w: f64, %l: i64, %x: f64) -> (i64, i64, i64, i64, f64, f64) {
+^entry:
+  %k3 = iconst 3
+  %k100 = iconst 100
+  %1 = iadd %a, %b
+  %2 = imul %c, %k3
+  %3 = iadd %1, %2
+  %4 = iadd %d, %e
+  %5 = iadd %f, %g
+  %6 = iadd %h, %i
+  %7 = iadd %j, %k
+  %8 = iadd %l, %k100
+  %9 = iadd %4, %5
+  %10 = iadd %6, %7
+  %11 = iadd %8, %k100
+  %12 = iadd %9, %10
+  %13 = iadd %11, %12
+  %14 = imul %13, %k3
+  %15 = isub %14, %13
+  %16 = isub %15, %13
+  %z0 = fconst 0.0
+  %f1 = fadd %m, %z0
+  %k2 = fconst 2.0
+  %f2 = fmul %n, %k2
+  %kf3 = fconst 3.0
+  %f3 = fmul %o, %kf3
+  %kf4 = fconst 4.0
+  %f4 = fmul %p, %kf4
+  %kf5 = fconst 5.0
+  %f5 = fmul %q, %kf5
+  %kf6 = fconst 6.0
+  %f6 = fmul %r, %kf6
+  %kf7 = fconst 7.0
+  %f7 = fmul %s, %kf7
+  %kf8 = fconst 8.0
+  %f8 = fmul %t, %kf8
+  %kf9 = fconst 9.0
+  %f9 = fmul %u, %kf9
+  %kf10 = fconst 10.0
+  %f10 = fmul %v, %kf10
+  %kf11 = fconst 11.0
+  %f11 = fmul %w, %kf11
+  %kf12 = fconst 12.0
+  %f12 = fmul %x, %kf12
+  %s1 = fadd %f1, %f2
+  %s2 = fadd %s1, %f3
+  %s3 = fadd %s2, %f4
+  %s4 = fadd %s3, %f5
+  %s5 = fadd %s4, %f6
+  %s6 = fadd %f7, %f8
+  %s7 = fadd %s6, %f9
+  %s8 = fadd %s7, %f10
+  %s9 = fadd %s8, %f11
+  %s10 = fadd %s9, %f12
+  %k39 = iconst 39
+  ret %3, %16, %k39, %b, %s5, %s10
+}
+
+func @down(%n: i64) -> (i64) fails {
+^entry:
+  %zero = iconst 0
+  %one = iconst 1
+  %end = cmp.eq %n, %zero
+  br %end, ^done(%zero), ^open
+^open:
+  %deep = enter
+  br %deep, ^deep, ^call
+^call:
+  %m = isub %n, %one
+  %x, %failed = call @down(%m)
+  leave
+  br %failed, ^failed, ^done(%x)
+^done(%y: i64):
+  ret %y
+^deep cold:
+  callrt @fail_deep()
+  place 1..2
+  fail
+^failed cold:
+  fail
+}
+
+; An error that is caught, as `try` does it: the program goes on.
+func @status(%n: i64) -> (i64) {
+^entry:
+  %x, %failed = call @positive(%n)
+  br %failed, ^caught, ^good
+^good:
+  %y = iadd %x, %x
+  ret %y
+^caught:
+  %hundred = iconst 100
+  ret %hundred
+}
+
+func @positive(%n: i64) -> (i64) fails {
+^entry:
+  %zero = iconst 0
+  %bad = cmp.lt %n, %zero
+  br %bad, ^wrong, ^fine
+^fine:
+  ret %n
+^wrong cold:
+  callrt @fail_index(%n, %zero)
+  place 5..6
+  fail
+}
+
+func @table(%which: i64, %x: i64) -> (i64) {
+^entry:
+  %list = data @functions
+  %at = addr %list + %which * 8 - 8
+  %code = load.ptr %at
+  %y = calli %code(%x): (i64) -> (i64)
+  ret %y
+}
+
+func @double(%x: i64) -> (i64) {
+^entry:
+  %y = iadd %x, %x
+  ret %y
+}
+
+func @square(%x: i64) -> (i64) {
+^entry:
+  %y = imul %x, %x
+  ret %y
+}

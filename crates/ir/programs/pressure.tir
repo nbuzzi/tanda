@@ -1,0 +1,218 @@
+; More values alive at once than there are registers, of both kinds, over a call and around a loop.
+;
+; run @ints(1) = 210
+; run @ints(-2) = -420
+; run @floats(0.5) = 105.0
+; run @around(3) = 630
+door @ints
+door @floats
+door @around
+rt @noise(i64) -> (i64) limits
+
+func @ints(%x: i64) -> (i64) {
+^entry:
+  %k1 = iconst 1
+  %a1 = imul %x, %k1
+  %k2 = iconst 2
+  %a2 = imul %x, %k2
+  %k3 = iconst 3
+  %a3 = imul %x, %k3
+  %k4 = iconst 4
+  %a4 = imul %x, %k4
+  %k5 = iconst 5
+  %a5 = imul %x, %k5
+  %k6 = iconst 6
+  %a6 = imul %x, %k6
+  %k7 = iconst 7
+  %a7 = imul %x, %k7
+  %k8 = iconst 8
+  %a8 = imul %x, %k8
+  %k9 = iconst 9
+  %a9 = imul %x, %k9
+  %k10 = iconst 10
+  %a10 = imul %x, %k10
+  %k11 = iconst 11
+  %a11 = imul %x, %k11
+  %k12 = iconst 12
+  %a12 = imul %x, %k12
+  %k13 = iconst 13
+  %a13 = imul %x, %k13
+  %k14 = iconst 14
+  %a14 = imul %x, %k14
+  %k15 = iconst 15
+  %a15 = imul %x, %k15
+  %k16 = iconst 16
+  %a16 = imul %x, %k16
+  %k17 = iconst 17
+  %a17 = imul %x, %k17
+  %k18 = iconst 18
+  %a18 = imul %x, %k18
+  %k19 = iconst 19
+  %a19 = imul %x, %k19
+  %k20 = iconst 20
+  %a20 = imul %x, %k20
+  %n = callrt @noise(%a20)
+  %s20 = iadd %n, %a1
+  %s19 = iadd %s20, %a19
+  %s18 = iadd %s19, %a18
+  %s17 = iadd %s18, %a17
+  %s16 = iadd %s17, %a16
+  %s15 = iadd %s16, %a15
+  %s14 = iadd %s15, %a14
+  %s13 = iadd %s14, %a13
+  %s12 = iadd %s13, %a12
+  %s11 = iadd %s12, %a11
+  %s10 = iadd %s11, %a10
+  %s9 = iadd %s10, %a9
+  %s8 = iadd %s9, %a8
+  %s7 = iadd %s8, %a7
+  %s6 = iadd %s7, %a6
+  %s5 = iadd %s6, %a5
+  %s4 = iadd %s5, %a4
+  %s3 = iadd %s4, %a3
+  %s2 = iadd %s3, %a2
+  ret %s2
+}
+
+func @floats(%x: f64) -> (f64) {
+^entry:
+  %k1 = fconst 1.0
+  %a1 = fmul %x, %k1
+  %k2 = fconst 2.0
+  %a2 = fmul %x, %k2
+  %k3 = fconst 3.0
+  %a3 = fmul %x, %k3
+  %k4 = fconst 4.0
+  %a4 = fmul %x, %k4
+  %k5 = fconst 5.0
+  %a5 = fmul %x, %k5
+  %k6 = fconst 6.0
+  %a6 = fmul %x, %k6
+  %k7 = fconst 7.0
+  %a7 = fmul %x, %k7
+  %k8 = fconst 8.0
+  %a8 = fmul %x, %k8
+  %k9 = fconst 9.0
+  %a9 = fmul %x, %k9
+  %k10 = fconst 10.0
+  %a10 = fmul %x, %k10
+  %k11 = fconst 11.0
+  %a11 = fmul %x, %k11
+  %k12 = fconst 12.0
+  %a12 = fmul %x, %k12
+  %k13 = fconst 13.0
+  %a13 = fmul %x, %k13
+  %k14 = fconst 14.0
+  %a14 = fmul %x, %k14
+  %k15 = fconst 15.0
+  %a15 = fmul %x, %k15
+  %k16 = fconst 16.0
+  %a16 = fmul %x, %k16
+  %k17 = fconst 17.0
+  %a17 = fmul %x, %k17
+  %k18 = fconst 18.0
+  %a18 = fmul %x, %k18
+  %k19 = fconst 19.0
+  %a19 = fmul %x, %k19
+  %k20 = fconst 20.0
+  %a20 = fmul %x, %k20
+  %one = iconst 1
+  %n = callrt @noise(%one)
+  %s20 = fadd %a20, %a1
+  %s19 = fadd %s20, %a19
+  %s18 = fadd %s19, %a18
+  %s17 = fadd %s18, %a17
+  %s16 = fadd %s17, %a16
+  %s15 = fadd %s16, %a15
+  %s14 = fadd %s15, %a14
+  %s13 = fadd %s14, %a13
+  %s12 = fadd %s13, %a12
+  %s11 = fadd %s12, %a11
+  %s10 = fadd %s11, %a10
+  %s9 = fadd %s10, %a9
+  %s8 = fadd %s9, %a8
+  %s7 = fadd %s8, %a7
+  %s6 = fadd %s7, %a6
+  %s5 = fadd %s6, %a5
+  %s4 = fadd %s5, %a4
+  %s3 = fadd %s4, %a3
+  %s2 = fadd %s3, %a2
+  ret %s2
+}
+
+; The same values are added in each turn, so all of them live through the whole loop.
+func @around(%n: i64) -> (i64) {
+^entry:
+  %k1 = iconst -2
+  %a1 = iadd %n, %k1
+  %k2 = iconst -1
+  %a2 = iadd %n, %k2
+  %k3 = iconst 0
+  %a3 = iadd %n, %k3
+  %k4 = iconst 1
+  %a4 = iadd %n, %k4
+  %k5 = iconst 2
+  %a5 = iadd %n, %k5
+  %k6 = iconst 3
+  %a6 = iadd %n, %k6
+  %k7 = iconst 4
+  %a7 = iadd %n, %k7
+  %k8 = iconst 5
+  %a8 = iadd %n, %k8
+  %k9 = iconst 6
+  %a9 = iadd %n, %k9
+  %k10 = iconst 7
+  %a10 = iadd %n, %k10
+  %k11 = iconst 8
+  %a11 = iadd %n, %k11
+  %k12 = iconst 9
+  %a12 = iadd %n, %k12
+  %k13 = iconst 10
+  %a13 = iadd %n, %k13
+  %k14 = iconst 11
+  %a14 = iadd %n, %k14
+  %k15 = iconst 12
+  %a15 = iadd %n, %k15
+  %k16 = iconst 13
+  %a16 = iadd %n, %k16
+  %k17 = iconst 14
+  %a17 = iadd %n, %k17
+  %k18 = iconst 15
+  %a18 = iadd %n, %k18
+  %k19 = iconst 16
+  %a19 = iadd %n, %k19
+  %k20 = iconst 17
+  %a20 = iadd %n, %k20
+  %zero = iconst 0
+  %one = iconst 1
+  jump ^head(%zero, %zero)
+^head(%i: i64, %sum: i64):
+  %go = cmp.lt %i, %n
+  br %go, ^turn, ^done
+^turn:
+  %t0 = callrt @noise(%sum)
+  %t1 = iadd %t0, %a1
+  %t2 = iadd %t1, %a2
+  %t3 = iadd %t2, %a3
+  %t4 = iadd %t3, %a4
+  %t5 = iadd %t4, %a5
+  %t6 = iadd %t5, %a6
+  %t7 = iadd %t6, %a7
+  %t8 = iadd %t7, %a8
+  %t9 = iadd %t8, %a9
+  %t10 = iadd %t9, %a10
+  %t11 = iadd %t10, %a11
+  %t12 = iadd %t11, %a12
+  %t13 = iadd %t12, %a13
+  %t14 = iadd %t13, %a14
+  %t15 = iadd %t14, %a15
+  %t16 = iadd %t15, %a16
+  %t17 = iadd %t16, %a17
+  %t18 = iadd %t17, %a18
+  %t19 = iadd %t18, %a19
+  %t20 = iadd %t19, %a20
+  %next = iadd %i, %one
+  jump ^head(%next, %t20)
+^done:
+  ret %sum
+}

@@ -1,0 +1,124 @@
+; IEEE with 64 bits. No joined multiply and add, no other order. 0x7ff8000000000000 is not a number.
+;
+; run @four(1.0, 3.0) = 4.0, -2.0, 3.0, 0.3333333333333333
+; run @four(0.1, 0.2) = 0.30000000000000004, -0.1, 0.020000000000000004, 0.5
+; run @four(1.0, 0.0) = 1.0, 1.0, 0.0, 0x7ff0000000000000
+; run @one(-0.0) = 0.0, 0.0, -0.0
+; run @one(2.0) = -2.0, 2.0, 1.4142135623730951
+; run @not.fused(1.0000000000000002, 1.0000000000000002, -1.0000000000000004) = 0.0
+; run @compare(1.0, 2.0) = 14
+; run @compare(2.0, 2.0) = 41
+; run @compare(-0.0, 0.0) = 41
+; run @compare(3.0, 2.0) = 50
+; run @compare(0x7ff8000000000000, 2.0) = 2
+; run @compare(0x7ff8000000000000, 0x7ff8000000000000) = 2
+; run @to.int(2.9) = 2, false
+; run @to.int(-2.9) = -2, false
+; run @to.int(-9223372036854775808.0) = -9223372036854775808, false
+; run @to.int(9223372036854775808.0) = 0, true
+; run @to.int(9223372036854774784.0) = 9223372036854774784, false
+; run @to.int(-9223372036854777856.0) = 0, true
+; run @to.int(0x7ff8000000000000) = 0, true
+; run @to.int(0xfff0000000000000) = 0, true
+; run @from.int(9007199254740993) = 9007199254740992.0
+; run @from.int(9223372036854775807) = 9223372036854775808.0
+; run @bits(1.0) = 4607182418800017408, 1.0
+; run @constants() = 0.0, -0.0, 0.1, 0x7ff8000000000001
+door @four
+door @one
+door @not.fused
+door @compare
+door @to.int
+door @from.int
+door @bits
+door @constants
+
+func @four(%a: f64, %b: f64) -> (f64, f64, f64, f64) {
+^entry:
+  %x = fadd %a, %b
+  %y = fsub %a, %b
+  %z = fmul %a, %b
+  %w = fdiv %a, %b
+  ret %x, %y, %z, %w
+}
+
+func @one(%a: f64) -> (f64, f64, f64) {
+^entry:
+  %x = fneg %a
+  %y = fabs %a
+  %z = fsqrt %a
+  ret %x, %y, %z
+}
+
+func @not.fused(%a: f64, %b: f64, %c: f64) -> (f64) {
+^entry:
+  %x = fmul %a, %b
+  %y = fadd %x, %c
+  ret %y
+}
+
+; One bit for each comparison: eq 1, ne 2, lt 4, le 8, gt 16, ge 32
+func @compare(%a: f64, %b: f64) -> (i64) {
+^entry:
+  %c0 = fcmp.eq %a, %b
+  %c1 = fcmp.ne %a, %b
+  %c2 = fcmp.lt %a, %b
+  %c3 = fcmp.le %a, %b
+  %c4 = fcmp.gt %a, %b
+  %c5 = fcmp.ge %a, %b
+  %zero = iconst 0
+  %k0 = iconst 1
+  %k1 = iconst 2
+  %k2 = iconst 4
+  %k3 = iconst 8
+  %k4 = iconst 16
+  %k5 = iconst 32
+  %i0 = select.i64 %c0, %k0, %zero
+  %i1 = select.i64 %c1, %k1, %zero
+  %i2 = select.i64 %c2, %k2, %zero
+  %i3 = select.i64 %c3, %k3, %zero
+  br %c4, ^gt, ^after(%zero)
+^gt:
+  jump ^after(%k4)
+^after(%i4: i64):
+  br %c5, ^ge, ^sum(%zero)
+^ge:
+  jump ^sum(%k5)
+^sum(%i5: i64):
+  %s1 = ior %i0, %i1
+  %s2 = ior %s1, %i2
+  %s3 = ior %s2, %i3
+  %s4 = ior %s3, %i4
+  %s5 = ior %s4, %i5
+  ret %s5
+}
+
+func @to.int(%a: f64) -> (i64, bool) {
+^entry:
+  %x, %wrong = f2i.o %a
+  %zero = iconst 0
+  %y = select.i64 %wrong, %zero, %x
+  ret %y, %wrong
+}
+
+func @from.int(%a: i64) -> (f64) {
+^entry:
+  %x = i2f %a
+  ret %x
+}
+
+func @bits(%a: f64) -> (i64, f64) {
+^entry:
+  %x = f2bits %a
+  %y = bits2f %x
+  ret %x, %y
+}
+
+func @constants() -> (f64, f64, f64, f64) {
+^entry:
+  %a = fconst 0.0
+  %b = fconst -0.0
+  %c = fconst 0.1
+  %d = fconst 0x7ff8000000000001
+  ret %a, %b, %c, %d
+}

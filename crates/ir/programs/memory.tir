@@ -1,0 +1,116 @@
+; Room of a call, data, and small numbers in memory.
+;
+; run @narrow(511) = 255, 511, true
+; run @narrow(-1) = 255, 4294967295, true
+; run @narrow(4294967296) = 0, 0, true
+; run @slots(3) = 6, 1.5
+; run @large(5) = 5
+; run @letters() = 97, 255, 3
+; run @address(1000, 3) = 1064, 936
+; run @recursive(5) = 15
+door @narrow
+door @slots
+door @large
+door @letters
+door @address
+door @recursive
+data @text { bytes "a\"\xff\\ b!!", i64 3, f64 0.5, data @text }
+
+func @narrow(%x: i64) -> (i64, i64, bool) {
+  slot $s: 16
+^entry:
+  %s = slot $s
+  %yes = bconst true
+  %ones = iconst -1
+  store.i64 %s, %ones
+  store.i64 %s + 8, %ones
+  store.u8 %s + 1, %x
+  store.u32 %s + 4, %x
+  store.bool %s + 9, %yes
+  %a = load.u8 %s + 1
+  %b = load.u32 %s + 4
+  %c = load.bool %s + 9
+  ret %a, %b, %c
+}
+
+func @slots(%x: i64) -> (i64, f64) {
+  slot $a: 8
+  slot $b: 24
+^entry:
+  %a = slot $a
+  %b = slot $b
+  %y = fconst 1.5
+  store.i64 %a, %x
+  store.f64 %b + 16, %y
+  store.i64 %b, %x
+  %p = load.i64 %a
+  %q = load.i64 %b
+  %sum = iadd %p, %q
+  %z = load.f64 %b + 16
+  ret %sum, %z
+}
+
+; More than one page: each page of the stack has to be touched in turn on Windows.
+func @large(%x: i64) -> (i64) {
+  slot $a: 20000
+^entry:
+  %a = slot $a
+  store.i64 %a, %x
+  store.i64 %a + 19992, %x
+  %y = load.i64 %a
+  ret %y
+}
+
+func @letters() -> (i64, i64, i64) {
+^entry:
+  %t = data @text
+  %a = load.u8 %t
+  %b = load.u8 %t + 2
+  %self = load.ptr %t + 24
+  %end = data @text + 24
+  %c = load.i64 %self + 8
+  %d = load.i64 %end - 16
+  %same = cmp.eq %c, %d
+  br %same, ^good, ^bad
+^good:
+  ret %a, %b, %c
+^bad cold:
+  unreachable
+}
+
+; The address of null and something is only a number here. Nobody reads it.
+func @address(%x: i64, %y: i64) -> (i64, i64) {
+  slot $s: 16
+^entry:
+  %s = slot $s
+  %null = null
+  %p = addr %null + %y * 24 - 8
+  %q = addr %null + %y * 1 - 67
+  store.ptr %s, %p
+  store.ptr %s + 8, %q
+  %a = load.i64 %s
+  %b = load.i64 %s + 8
+  %c = iadd %a, %x
+  %d = iadd %b, %x
+  ret %c, %d
+}
+
+; Each call has slots of its own.
+func @recursive(%n: i64) -> (i64) {
+  slot $s: 8
+^entry:
+  %s = slot $s
+  store.i64 %s, %n
+  %zero = iconst 0
+  %one = iconst 1
+  %end = cmp.eq %n, %zero
+  br %end, ^done, ^more
+^more:
+  %m = isub %n, %one
+  %x = call @recursive(%m)
+  %own = load.i64 %s
+  %sum = iadd %x, %own
+  ret %sum
+^done:
+  ret %zero
+}

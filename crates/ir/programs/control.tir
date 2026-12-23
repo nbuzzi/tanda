@@ -1,0 +1,115 @@
+; Jumps that hand over values, all of them at once.
+;
+; run @swap(1, 2, 0) = 1, 2
+; run @swap(1, 2, 1) = 2, 1
+; run @swap(1, 2, 5) = 2, 1
+; run @turn(1.0, 2.0, 3.0, 1) = 2.0, 3.0, 1.0
+; run @turn(1.0, 2.0, 3.0, 4) = 2.0, 3.0, 1.0
+; run @choose(0) = 10
+; run @choose(1) = 11
+; run @choose(2) = 11
+; run @choose(-5) = 12
+; run @choose(1099511627776) = 13
+; run @choose(3) = 3
+; run @same(true) = 1
+; run @same(false) = 2
+; run @select(true, 1.5, 2.5, false, true) = 1.5, false
+; run @select(false, 1.5, 2.5, false, true) = 2.5, true
+; run @pointer(true) = 4
+; run @pointer(false) = 9
+; run @order(3) = 3
+; run @nothing() =
+door @swap
+door @turn
+door @choose
+door @same
+door @select
+door @pointer
+door @order
+data @four { i64 4 }
+data @nine { i64 9 }
+door @nothing
+
+func @swap(%a: i64, %b: i64, %n: i64) -> (i64, i64) {
+^entry:
+  %zero = iconst 0
+  %one = iconst 1
+  jump ^head(%a, %b, %n)
+^head(%x: i64, %y: i64, %left: i64):
+  %more = cmp.gt %left, %zero
+  %next = isub %left, %one
+  br %more, ^head(%y, %x, %next), ^done
+^done:
+  ret %x, %y
+}
+
+func @turn(%a: f64, %b: f64, %c: f64, %n: i64) -> (f64, f64, f64) {
+^entry:
+  %zero = iconst 0
+  %one = iconst 1
+  jump ^head(%a, %b, %c, %n)
+^head(%x: f64, %y: f64, %z: f64, %left: i64):
+  %more = cmp.gt %left, %zero
+  %next = isub %left, %one
+  br %more, ^head(%y, %z, %x, %next), ^done
+^done:
+  ret %x, %y, %z
+}
+
+func @choose(%n: i64) -> (i64) {
+^entry:
+  %ten = iconst 10
+  %eleven = iconst 11
+  %twelve = iconst 12
+  %thirteen = iconst 13
+  switch %n [0: ^out(%ten), 1: ^out(%eleven), 2: ^out(%eleven), -5: ^out(%twelve), 1099511627776: ^out(%thirteen), else: ^out(%n)]
+^out(%x: i64):
+  ret %x
+}
+
+; Both ways lead to one block, with other values.
+func @same(%c: bool) -> (i64) {
+^entry:
+  %one = iconst 1
+  %two = iconst 2
+  br %c, ^out(%one), ^out(%two)
+^out(%x: i64):
+  ret %x
+}
+
+func @select(%c: bool, %a: f64, %b: f64, %d: bool, %e: bool) -> (f64, bool) {
+^entry:
+  %x = select.f64 %c, %a, %b
+  %y = select.bool %c, %d, %e
+  ret %x, %y
+}
+
+func @pointer(%c: bool) -> (i64) {
+^entry:
+  %a = data @four
+  %b = data @nine
+  %p = select.ptr %c, %a, %b
+  %x = load.i64 %p
+  ret %x
+}
+
+; The blocks do not stand in the order in which they run, and a value is used in the text before it is made.
+func @order(%n: i64) -> (i64) {
+^entry:
+  jump ^last
+^middle:
+  br %wrong, ^never, ^done
+^done:
+  ret %x
+^never cold:
+  unreachable
+^last:
+  %zero = iconst 0
+  %x, %wrong = iadd.o %n, %zero
+  jump ^middle
+}
+
+func @nothing() {
+^entry:
+  ret
+}

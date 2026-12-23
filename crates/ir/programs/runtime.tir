@@ -1,0 +1,97 @@
+; What a call of the runtime has to keep right: the order of the arguments, also those that go through the stack, everything that is alive
+; behind the call, the fuel when it is kept in a register, and the two results of a function that can fail.
+;
+; run @seven(1, 2, 3, 4, 5, 6, 7) = 1234567
+; run @backwards(1, 2, 3, 4, 5, 6, 7) = 7654321
+; run @alive(1, 2, 3, 0.5, 0.25, 8.0) = 14, 8.75
+; run @alive(-1, 0, 0, 0.0, 0.0, -1.5) = -1, -1.5
+; run @halves(12) = 3
+; run @halves(6) fails R004 at 20..30
+; run @halves(5) fails R004 at 1..2
+; run @fuel(5) = 5 in 15 steps
+; run @fuel(100) with 298 steps fails R009 in 298 steps
+door @seven
+door @backwards
+door @alive
+door @halves
+door @fuel
+rt @digits(i64, i64, i64, i64, i64, i64, i64) -> (i64) pure
+rt @noise(i64) -> (i64) limits
+rt @half(i64) -> (i64) fails
+rt @more(i64) fails limits
+
+func @seven(%a: i64, %b: i64, %c: i64, %d: i64, %e: i64, %f: i64, %g: i64) -> (i64) {
+^entry:
+  %x = callrt @digits(%a, %b, %c, %d, %e, %f, %g)
+  ret %x
+}
+
+func @backwards(%a: i64, %b: i64, %c: i64, %d: i64, %e: i64, %f: i64, %g: i64) -> (i64) {
+^entry:
+  %x = callrt @digits(%g, %f, %e, %d, %c, %b, %a)
+  ret %x
+}
+
+func @alive(%a: i64, %b: i64, %c: i64, %x: f64, %y: f64, %z: f64) -> (i64, f64) {
+^entry:
+  %n = callrt @noise(%a)
+  %m = callrt @noise(%b)
+  %i = iadd %a, %n
+  %j = iadd %i, %m
+  %k = iadd %j, %b
+  %l = iadd %k, %c
+  %o = iadd %l, %c
+  %p = isub %o, %n
+  %q = iadd %p, %c
+  %u = fadd %x, %y
+  %v = fadd %u, %z
+  %r = callrt @noise(%q)
+  %s = isub %r, %b
+  %t = iadd %s, %b
+  ret %t, %v
+}
+
+func @halves(%x: i64) -> (i64) fails {
+^entry:
+  %a, %a.failed = callrt @half(%x)
+  br %a.failed, ^first, ^next
+^next:
+  %b, %b.failed = callrt @half(%a)
+  br %b.failed, ^second, ^done
+^done:
+  ret %b
+^first cold:
+  place 1..2
+  ; The place that an error got first stays.
+  place 3..4
+  fail
+^second cold:
+  place 20..30
+  fail
+}
+
+; Steps in the program and in the runtime, by turns
+func @fuel(%n: i64) -> (i64) fails {
+^entry:
+  %zero = iconst 0
+  %two = iconst 2
+  %one = iconst 1
+  jump ^head(%zero)
+^head(%i: i64):
+  %go = cmp.lt %i, %n
+  br %go, ^turn, ^done
+^turn:
+  %short = step %two
+  br %short, ^count, ^body
+^body:
+  %x = callrt @noise(%i)
+  %next = iadd %x, %one
+  jump ^head(%next)
+^done:
+  ret %i
+^count cold:
+  %over = callrt @more(%two)
+  br %over, ^out, ^body
+^out cold:
+  fail
+}
