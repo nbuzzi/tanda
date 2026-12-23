@@ -1,0 +1,110 @@
+# How fast is it?
+
+The same 14 programs in Tanda, Python 3, Node.js and native Rust: how long they take, how much memory they need and how long their source is. Rust is
+there as the upper bound, to show what the machine can do. It is not a rival: Tanda is an interpreter.
+
+`results.json` has the last measurement, and `report.py` makes tables from it. When it says `"preliminary": true`, it was made with a build from before
+the release. When it says `"quiet": false`, other programs were using the machine, and small differences mean nothing.
+
+## Repeat it
+
+64-bit Linux with Python 3.11 or newer and Cargo. Node.js is measured when it is installed. Nothing else is needed, and nothing is installed; Cargo downloads
+the crates `serde`, `serde_json` and `csv`.
+
+```sh
+cargo build --release
+python3 bench/speed/run.py target/release/tanda --check              # everything once: are the outputs the same?
+python3 bench/speed/run.py target/release/tanda                      # measures, and writes results.json
+python3 bench/speed/report.py > table.md
+```
+
+| Option | |
+| :-- | :-- |
+| `--only fib,start`, `--languages tanda,python` | a part of it |
+| `--runs 10` | counted runs of each program in each language |
+| `--minutes 8` | for all counted runs together. When it is not enough, the slowest ones run less often, down to 3 times. Each result says how many runs it had |
+| `--allow-busy` | measures on a busy machine too, and marks the results |
+| `--preliminary` | marks the results as not those of a release |
+| `--work DIR` | where the inputs go. Without it, a temporary folder, which many systems keep in memory; give a folder on a disk to measure the disk too |
+| `--out FILE` | instead of `results.json` |
+| `--ending .tanda` | the ending that the binary wants, for older builds |
+
+## The programs
+
+| | Reads | |
+| :-- | :-- | :-- |
+| **Work** | | |
+| `start` | | start and print one word |
+| `log_count` | 3 MB | count the lines with ERROR in a log of 50,000 lines |
+| `csv_group` | 5 MB | group a CSV of 200,000 rows by region |
+| `json_csv_join` | 3 MB | join 100,000 orders in CSV with 20,000 customers in JSON |
+| `rename_text` | 300 files | replace a name in the 200 files that have it |
+| `word_freq` | 7 MB | the 20 most frequent of 800,000 words |
+| `json_rewrite` | 20 MB | read a JSON file, change every record, write it |
+| **Core** | | |
+| `fib` | | `fib(30)`: 1.3 million calls |
+| `int_loop` | | 5 million steps with whole numbers |
+| `mandelbrot` | | 300 x 300 points with floats |
+| `nbody` | | 20,000 steps of 5 bodies: fields of records in a list |
+| `sort_ints` | | make and sort 1 million whole numbers |
+| `map_keys` | | put 1 million text keys in a map and find each one |
+| `join_text` | | make 1 million short texts and join them |
+
+They are in `tanda/`, `python/`, `node/` and `rust/src/bin/`. Each one is meant to be what a good programmer of that language writes without tuning it, with
+the standard library. If one is not, a better one is welcome, also when it makes Tanda look worse. What is not equal:
+
+- Rust has no JSON and no CSV of its own, so it uses the crates that everybody uses.
+- Node.js has no CSV reader. Its programs split at the commas, which is less work and only right because these files have no quoted fields.
+- Tanda and Rust read CSV and, in the join, JSON into typed records, which checks the fields that the type has. Python and Node.js convert the fields that they use.
+- **Tanda does more when it writes files.** It writes all of them or none, looks whether another program changed them meanwhile, counts the changed lines and
+  keeps the old contents for `tanda undo`. The others only write. The programs of the others were not made to do the same, because nobody writes that in a
+  small script.
+- Node.js uses more threads than one by itself, for example to free memory. No program asks for threads, so `par_map` and `search`, where Tanda uses several,
+  are not measured.
+
+## How it is measured
+
+- The inputs come from a fixed seed. `results.json` has their size and SHA-256, so that two measurements can be compared.
+- First one run of each that does not count. It fills the cache of the disk, and its output has to be the same as that of Python, and so have the files that it
+  leaves. This is looked at after every later run too. A program that fails or gives something else has no time but an `error`, and the report shows it.
+  Tanda also lists the files that it changed; these lines are taken off before comparing.
+- Then 10 rounds, each in another random order, so that a slow minute of the machine hits all languages.
+- One run is a whole process, from its start to its end: the start of the interpreter and the check of the program are part of it. `rust/src/bin/measure.rs`
+  starts it and reads from the system what it used. Peak memory below about 2 MB cannot be seen, because that is what `measure` itself needs.
+- `run.py` looks for 3 seconds how much the other programs use the processors. Above 10% it does not measure, unless `--allow-busy` is given. It looks again
+  over the whole measurement, and the results are only `quiet` when both were below 10%.
+- The report calls two languages about the same when the middle halves of their runs overlap.
+
+## `results.json`
+
+`format` is 1, and grows when a field changes its meaning. New fields may come without that.
+
+| Field | |
+| :-- | :-- |
+| `preliminary`, `quiet`, `date` | see above |
+| `system` | processor, cores, memory, system. Never the name of the machine |
+| `load` | `others_before`, `others_during`: share of all processors that other programs used, from 0 to 1. `load_average_before`, `load_average_after` |
+| `versions`, `tanda_binary_mb` | of what was measured |
+| `settings` | runs asked for, least runs, time, seed |
+| `inputs` | `bytes` and `sha256` of each |
+| `programs` | a list, in the order above: `name`, `group` (`work` or `core`), `about`, and `languages` with `tanda`, `python`, `node`, `rust` |
+
+Each language has `source_lines` and `source_bytes`, without empty lines and comments, and either `error` or:
+
+| Field | |
+| :-- | :-- |
+| `runs` | counted runs |
+| `wall_ms` | time from start to end: `median`, `min`, `q1`, `q3`, `max` |
+| `cpu_ms` | processor time of all threads, with the same five |
+| `peak_mb` | median of the most memory in use at one moment, in units of 2^20 bytes |
+
+## What the numbers do not show
+
+- **Long programs.** Everything here takes a few seconds at most. Node.js gets faster while it runs, and its start weighs less in a longer program. Tanda does not
+  get faster: in a long calculation expect the distance of `int_loop` and `mandelbrot`, or more.
+- **What is not measured.** Network, databases, many processes at once, and libraries. Python with NumPy or pandas is another matter: they do `sort_ints` and
+  `csv_group` in native code.
+- **Tuned programs.** A sort with `Int32Array` in Node.js, a faster hash in Rust or `par_map` in Tanda change some of these results a lot.
+- **Your machine.** One machine and one system. Other processors, Windows and macOS give other relations, above all for starting processes and writing files.
+- **The disk.** The inputs are in the cache of the system when the counted runs begin.
+- **How good the language is for agents.** An agent waits for the model far longer than for these programs. That is another measurement: [bench/agents](../agents).

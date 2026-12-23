@@ -1,0 +1,75 @@
+---
+title: Limits
+description: How much time, memory, depth and output a program may use, and what happens when it goes over.
+---
+
+After this page you know why a program stopped with [R009](/error-codes/#r009), and how to stay under the limits.
+
+## While a program runs
+
+Going over one of these stops the program with R009, and no file changes. `try` does not catch it.
+
+| What | Limit |
+|---|---|
+| Time of a run, with the programs that it starts and its requests | 60 seconds, or `--seconds N` |
+| Items in one list or map | 10 000 000 |
+| Text or data in one value | 256 MB |
+| Calls inside of each other | 1000 |
+| A file that is read | 100 MB |
+| Data inside of data, in JSON, YAML and TOML | 256 levels |
+| Lines that `search` finds | 10 000 |
+
+Only the time has an option.
+
+```tanda error=R009
+fn down(n: Int) -> Int { down(n + 1) }
+down(0)
+```
+
+```text output
+R009 1:26 more than 1000 calls inside of each other
+fn down(n: Int) -> Int { down(n + 1) }
+```
+
+For more depth, use `loop`, `while` or a list as a stack. For a large tree of files, narrow the glob or the regex of `search`, or go through `files(...)` one by one.
+
+## Before it runs
+
+| What | Limit | Error |
+|---|---|---|
+| Blocks, parentheses and types inside of each other | 200 | [P006](/error-codes/#p006) |
+| Errors shown for one check | 10 | the rest is not mentioned |
+
+## Output
+
+| What | Limit |
+|---|---|
+| Lines of `print` and value | 200 lines or 16 KB, all of it with `--all` |
+| List of changes, or diffs of a plan | the same, for itself |
+
+`--json` cuts nothing. [Output](/output/#what-is-cut) shows how the rest is announced.
+
+## Programs and network
+
+| What | Limit | When it goes over |
+|---|---|---|
+| Output kept of a started program | the first 5 MB and the last 5 MB of each stream | the middle is left out |
+| One HTTP request, with its redirects | 30 seconds | [R013](/error-codes/#r013) |
+| Redirects of a request | 10 | R013 |
+| Body of an answer | 100 MB | R009 |
+
+## Undo
+
+`tanda undo` keeps the last 20 runs, at most 200 MB together. A run that is larger than this is written, cannot be taken back, and says so.
+
+## Numbers
+
+| Type | Range |
+|---|---|
+| Int | -9223372036854775808 to 9223372036854775807; beyond it is [R001](/error-codes/#r001) |
+| Float | about 1.8e308, 15 to 17 digits; beyond it is `inf` |
+| `date(seconds)` | the years 0 to 9999, in UTC |
+
+## Several at once
+
+`xs.par_map(f)` uses as many threads as the computer has processors, at most 16. Everything else runs one after the other. There is no `async` and there are no locks.

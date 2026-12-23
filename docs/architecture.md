@@ -1,0 +1,131 @@
+# How Tanda is built
+
+For whoever changes it. [AGENTS.md](../AGENTS.md) has the commands and the steps; this page has the reasons behind the parts. What the language means is in [SPEC.md](../SPEC.md).
+
+## The parts
+
+```mermaid
+flowchart TD
+  cli["cli<br>options, one run, output, MCP"]
+  syntax["syntax<br>text to ast"]
+  check["check<br>ast to hir"]
+  vm["vm<br>hir to value"]
+  std["std<br>builtins without effects"]
+  host["host<br>files, programs, HTTP"]
+  core["core<br>ast, hir, types, values, builtins, codes, trait Host"]
+
+  cli --> syntax & check & vm & std & host
+  check --> std
+  vm --> std
+  syntax --> core
+  check --> core
+  std --> core
+  host --> core
+```
+
+An arrow means "uses". `vm` does not know `host`: it gets something that has the trait `Host` of `core`. The tests of the machine give it one in memory, and a program that embeds Tanda can give it its own.
+Everything in `crates/` uses `core`; the drawing leaves two of these arrows out.
+
+## From text to output
+
+```mermaid
+sequenceDiagram
+  participant C as cli (run.rs)
+  participant S as syntax
+  participant K as check
+  participant V as vm
+  participant H as host
+  C->>S: parse(text)
+  S-->>C: ast, or messages P...
+  C->>K: check(ast)
+  K-->>C: hir, or messages C...
+  Note over C,K: Until here nothing has run. Exit code 2
+  C->>H: declare(needs)
+  C->>V: run(hir, host, limits)
+  loop each builtin with an effect
+    V->>H: call(name, args)
+    H-->>V: value, or an error R...
+  end
+  V-->>C: value, or an error R... (exit code 1)
+  C->>C: make the text of the value
+  C->>H: commit()
+  H-->>C: the changed files
+  C->>C: print value and changes
+```
+
+The text of the value is made before `commit`, so that a value that cannot be shown changes no file either.
+
+| Step | In | Out | Why it is a step of its own |
+|---|---|---|---|
+| `syntax::parse` | text | `core::ast` | Habits such as `println!` and `Vec<T>` become the plain form here, and nothing later knows them |
+| `check::check` | `ast` | `core::hir` | Names are numbers of slots, every expression has its type, constants and conversions are in place. The machine does not have to ask any more |
+| `vm::run` | `hir` | value | Makes a flat list of instructions with registers, and runs it. Short programs pay for this step each time, so it has one pass |
+| `Host::commit` | waiting changes | list of changes | The only moment in which files change, apart from starting a program |
+
+`check` and `vm` get a stack of their own, because programs nest deeper than a normal thread allows.
+
+## One table for all builtins
+
+`core/src/builtins.rs` has one line for each builtin: name, signature, who runs it, effect, a few words. The checker takes types and effects from it, the machine finds the code by the name, `tanda builtins`, the
+description of the MCP tool and the page of the website are made from it. Tests fail when a line has no code or code has no line.
+
+| Runs in | When | Code |
+|---|---|---|
+| `Pure` | Only its arguments count | `crates/std`, the `TABLE` of each file |
+| `Machine` | It calls a function that it was given | Written out as instructions in `vm/src/compile.rs`, so that a `map` does not start a second machine |
+| `Host` | It touches something outside | `call` in `host/src/lib.rs` |
+
+## Values
+
+A `Value` is small, and what is large is behind an `Arc`: handing it on copies a pointer. A change copies the contents only when somebody else still has them. So values behave as if they were always copied, and
+a loop with `push` stays cheap. `vm/src/info.rs` finds the last use of a variable, where the value can be handed over instead of shared. When a program is slower than it should be, look there first: one owner too many turns a loop over `n` into `n²`.
+
+## Files
+
+```mermaid
+stateDiagram-v2
+  [*] --> Waiting: write, edit, remove ...
+  Waiting --> Waiting: the program reads its own changes
+  Waiting --> Nothing: error, time over, Ctrl+C
+  Waiting --> Journal: end of the program, or exec
+  Journal --> Changed: each file by a rename
+  Journal --> Restored: an error on the way
+  Changed --> Restored: the program fails after exec
+  Changed --> Kept: the program ended well
+  Kept --> Restored: tanda undo
+  Nothing --> [*]
+  Restored --> [*]
+```
+
+- `tree.rs` has the files as the program sees them: the disk, and on top of it what waits. A savepoint for `try` is a place in its history.
+- `store.rs` makes the change. First the copies of the old files and the journal go into `.tanda/undo`, then each new file takes the place of the old one with a rename. When a step fails, the journal takes back the steps before.
+- `disk.rs` remembers how a file looked when the program read it. When another program changed it since, nothing is written: R010.
+- The process killed, or the power gone, in the middle of the changes: nothing repairs it by itself. The journal is there, and `tanda undo` takes back what was done.
+- `trouble::step` makes a step fail on purpose in tests. A new step that touches the disk needs one, and a test that lets it fail.
+
+Every access passes two lists in `grants.rs`: what the program declared and what the user allowed. `paths.rs` first turns what the program wrote into one real place, with links followed, and only that place is compared.
+
+## Two checks of everything
+
+The checker and the machine are the parts where a mistake does the most damage and is the hardest to see. Both have a second, slow and simple version in their tests, which shares no code with the first:
+
+- `check/tests/common/mod.rs` goes through a finished `hir` and asks whether each type fits. `check/tests/mixed.rs` gives it whatever the checker accepted out of mixed pieces of programs.
+- `vm/tests/compare.rs` makes random programs and compares value, error, place, output and files with an interpreter without any shortcut.
+
+Whoever adds something to the language adds it there as well. That feels like writing it twice, and it is.
+
+## MCP
+
+`mcp.rs` is the protocol, one JSON message per line, and knows nothing about Tanda. `tools.rs` has the two tools. Each call is a run of its own with nothing left from the one before. A cancelled call stops, takes back its files and gets no
+answer. The description of the tool is `tool.txt` with the names of all builtins and what the user allowed. It is the only thing that an agent has read when it writes its first program, and it is paid for in every conversation: change it with
+care, and measure with `bench/agents`.
+
+## What holds it back
+
+- One value has a limit, and all memory together has none.
+- The limit of work is in seconds, so the same program can end on one computer and not on another.
+- A file is read whole. A file larger than 100 MB is refused, and no option changes that.
+- The machine is an interpreter.
+- No crate is published for others to use, and their functions change without notice.
+
+[ROADMAP.md](../ROADMAP.md) says what comes of that.

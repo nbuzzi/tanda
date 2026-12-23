@@ -1,0 +1,147 @@
+---
+title: Conectar tu agente
+description: Dale Tanda a Claude Code, Codex u otro cliente MCP, elegí los límites y escribí las líneas para AGENTS.md.
+---
+
+Después de esta página tu agente tiene Tanda como herramienta, con los límites que elegiste, y sabe cuándo usarla.
+
+`tanda mcp` es un servidor del [Model Context Protocol](https://modelcontextprotocol.io) por entrada y salida estándar. Lo inicia el cliente. No abre ningún puerto
+y no manda nada a ningún lado por su cuenta. Tiene dos herramientas:
+
+| Herramienta | Argumentos | Qué hace |
+|---|---|---|
+| `tanda` | `code`, y `plan` (true o false) | Ejecuta un programa. Con `plan` muestra los diffs y no escribe nada. |
+| `tanda_undo` | ninguno | Deshace los archivos que cambió el último programa, si nadie los cambió después. |
+
+La descripción de la herramienta `tanda` trae la guía corta del lenguaje, los nombres de todas las funciones y los límites que pusiste. Un agente no necesita nada más para empezar.
+
+Necesitás `tanda` en tu `PATH`; mirá [Instalación](/es/install/). Si no está, escribí su ruta completa en lugar de `tanda` en lo que sigue.
+
+## Claude Code
+
+En la carpeta de tu proyecto:
+
+```sh
+claude mcp add tanda -- tanda mcp --allow-exec=git
+```
+
+Todo lo que va después de `--` es el comando que inicia Claude Code. Agregá `--scope project` antes del nombre para guardar el servidor en `.mcp.json`, que podés compartir con
+tu equipo en Git:
+
+```json
+{
+  "mcpServers": {
+    "tanda": {
+      "command": "tanda",
+      "args": ["mcp", "--allow-exec=git"]
+    }
+  }
+}
+```
+
+`claude mcp list` dice si se conecta, y `/mcp` muestra lo mismo dentro de una sesión. En las reglas de permisos, las herramientas se llaman `mcp__tanda__tanda` y
+`mcp__tanda__tanda_undo`. El resto está en la [documentación de Claude Code](https://code.claude.com/docs/en/mcp).
+
+## Codex
+
+```sh
+codex mcp add tanda -- tanda mcp --allow-exec=git
+```
+
+O escribilo en `~/.codex/config.toml`, o en el `.codex/config.toml` de un proyecto en el que Codex confía:
+
+```toml
+[mcp_servers.tanda]
+command = "tanda"
+args = ["mcp", "--allow-exec=git"]
+tool_timeout_sec = 120
+```
+
+`codex mcp list` lo muestra. El resto está en la [documentación de Codex](https://developers.openai.com/codex/mcp).
+
+## Otros clientes
+
+Cualquier cliente que inicia servidores MCP por stdio funciona igual: el comando es `tanda` y el primer argumento es `mcp`. El proyecto es la carpeta en la que el
+cliente inicia el servidor. Si no es la que querés, decilo:
+
+```json
+{
+  "mcpServers": {
+    "tanda": {
+      "command": "tanda",
+      "args": ["mcp", "--root", "/path/to/project"]
+    }
+  }
+}
+```
+
+Un agente sin MCP puede usar el comando: `tanda -` lee un programa de la entrada estándar, y `tanda guide` muestra la guía.
+
+## Elegir lo que se permite
+
+Sin opciones, un programa lee y escribe archivos dentro de la carpeta del proyecto, y nada más. No puede iniciar programas, usar la red ni leer
+variables de entorno. Vos decidís qué agregar cuando iniciás el servidor, y ningún programa puede ampliarlo.
+
+| Opción | Qué permite |
+|---|---|
+| `--read-only` | No escribe nada. Sirve para preguntas sobre un proyecto. |
+| `--allow-exec=git,node` | Inicia estos programas |
+| `--allow-net=api.github.com` | HTTP a estos hosts. `*.example.com` son todos los que están debajo |
+| `--allow-env=CI,HOME` | Lee estas variables |
+| `--allow-read DIR`, `--allow-write DIR` | Otra carpeta, además del proyecto |
+| `--seconds N` | Tiempo para un programa, 60 si no lo decís |
+
+Dale lo mínimo que el trabajo necesita:
+
+- **Para mirar:** `tanda mcp --read-only`.
+- **Para editar:** `tanda mcp`. Es un buen comienzo.
+- **Para editar y probar:** nombrá los programas que prueban: `--allow-exec=git,node`.
+
+:::danger[Un programa permitido no tiene límites]
+Los límites valen para el programa en Tanda. No valen para los programas que inicia. Quien permite `python3`, `node`, `bash` o una herramienta de
+compilación que ejecuta scripts del proyecto permite todo lo que puede hacer tu usuario, y eso incluye los archivos de afuera del proyecto y la red. `--allow-exec` sin nombres permite
+cualquier programa. Para código en el que no confiás, usá un contenedor o una máquina virtual.
+:::
+
+Los permisos que pide tu cliente siguen valiendo: pregunta antes de llamar a la herramienta, salvo que le hayas dicho que no.
+
+## Qué escribir en AGENTS.md
+
+La descripción de la herramienta ya enseña el lenguaje. En `AGENTS.md`, o `CLAUDE.md`, decí solo cuándo usarla y qué tiene de especial tu proyecto:
+
+```md
+## Herramienta `tanda`
+
+Usá la herramienta `tanda` cuando una tarea tenga varios pasos sobre archivos, datos o comandos: escribí un programa que los haga todos.
+
+- Cambios en tres archivos o más, o el mismo cambio en muchos lugares: un programa con `files`, `edit` y `edit_all`.
+- Preguntas sobre archivos largos: calculá la respuesta en el programa y devolvé solo eso. No muestres archivos enteros.
+- Para una lectura o una edición chica, usá las herramientas normales.
+- Para un cambio grande, llamala primero con `plan: true` y leé los diffs.
+- Si el programa cambia código, ejecutá los tests en el mismo programa y usá `fail(...)` cuando no pasen. Así no cambia ningún archivo.
+- Cuando un programa sea rechazado, repará lo que dice el mensaje y mandalo de nuevo. No se ejecutó nada.
+- No toques nunca `vendor/` ni `generated/`.
+```
+
+Reemplazá la última línea por las reglas de tu proyecto. No copies la guía del lenguaje en el archivo: tu agente la pagaría dos veces.
+
+## Ver qué hizo
+
+Cada respuesta termina con los archivos que cambiaron, uno por línea:
+
+```text
+~ src/api.ts +12 -4
++ src/limits.ts +30
+```
+
+Git te muestra lo mismo, y `tanda undo` en una terminal deshace la última ejecución que escribió archivos.
+
+## Cuando algo anda mal
+
+| Qué ves | Qué hacer |
+|---|---|
+| El servidor no se conecta | Ejecutá `tanda --version` en la terminal que inicia el cliente. Si no lo encuentra, poné la ruta completa como comando. |
+| `R011 ... the user has not allowed it` | Agregá la opción de la tabla de arriba y reiniciá el servidor. |
+| `R010 there is no "..."` con un archivo que sí está | El servidor se inició en otra carpeta. Agregá `--root`. |
+| `R009 it took more than 60 s` | Subí `--seconds`, y también el límite de tiempo del cliente. |
+| El agente nunca la usa | Agregá la sección a `AGENTS.md`. |

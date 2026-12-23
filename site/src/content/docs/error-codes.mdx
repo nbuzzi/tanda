@@ -1,0 +1,692 @@
+---
+title: Error codes
+description: Each code with its meaning, a program that causes it, the exact message and the repair.
+---
+
+After this page you can find any code that `tanda` prints and repair the program. Codes are meant to keep their meaning between versions; the words of a message can change.
+
+An error has this form, with the line of the program below it:
+
+```text
+CODE line:column message fix: text that repairs it
+```
+
+`fix:` is there when the repair is known. `tanda check --fix FILE` writes it into the file.
+
+| Group | Found by | Exit code |
+|---|---|---|
+| `P...` | the parser: the text is not a program | 2 |
+| `C...` | the checker: names, types, patterns, effects | 2 |
+| `R...` | while the program runs; no file changes | 1 |
+
+`try` turns an R error into `Err(message)`, except R009.
+
+## Parser
+
+### P000
+
+An error inside of `tanda check` itself, not in the program. Please report it with the program that causes it.
+
+### P001
+
+Something else was expected here.
+
+```tanda error=P001
+let x = ;
+```
+
+```text output
+P001 1:9 expected a value, found `;`
+let x = ;
+```
+
+Write what the message expects. This code also stands for chained comparisons (`a < b < c` is `a < b && b < c`) and for a missing `;` between two statements on one line.
+
+### P002
+
+A bracket is not closed, or is closed by another kind.
+
+```tanda error=P002
+let total = [1, 2].map(|n| n * 2;
+total
+```
+
+```text output
+P002 1:33 expected `,` or `)`, found `;`. The `(` is from line 1 fix: )
+let total = [1, 2].map(|n| n * 2;
+```
+
+Close it where the message says. It names the line in which the bracket was opened.
+
+### P003
+
+A text or a comment is not closed.
+
+```tanda error=P003
+let name = "Ada;
+print(name);
+```
+
+```text output
+P003 1:12 this text is not closed, or a `"` inside needs `\"`
+let name = "Ada;
+```
+
+Close it. When a quote belongs to the text, write `\"`, or put the text in `"""`.
+
+### P004
+
+A character that has no meaning here, or an escape that does not exist.
+
+```tanda error=P004
+"room 12".matches("\d+")
+```
+
+```text output
+P004 1:20 there is no `\d` in a text, write `\\d`, or `r"..."` for a regex fix: \
+"room 12".matches("\d+")
+```
+
+Write a regex in `r"..."`. A name has only the letters `a` to `z`, digits and `_`.
+
+### P005
+
+A number that cannot be written.
+
+```tanda error=P005
+let id = 99999999999999999999;
+```
+
+```text output
+P005 1:10 this number does not fit in 64 bits with sign
+let id = 99999999999999999999;
+```
+
+An Int has 64 bits with sign. A longer number, such as an identifier, is a text in quotes.
+
+### P006
+
+Blocks, parentheses or types stand inside of each other more than 200 times, or holes of texts more than 100 times. Move the inner part into a function or a variable. Long data belongs in a file or in a text that is read with `.json()`.
+
+### P007
+
+A form of another language that does not exist here. The message has the right one.
+
+```tanda error=P007
+let xs = [1, 2, 3];
+let doubled = [x * 2 for x in xs];
+```
+
+```text output
+P007 2:22 there is no `[f(x) for x in xs]`, use `xs.map(|x| f(x))` and `xs.filter(|x| ...)`
+let doubled = [x * 2 for x in xs];
+```
+
+| Written | Here |
+|---|---|
+| `x ? a : b` | `if x { a } else { b }` |
+| `i++` | `i += 1` |
+| `a ** b` | `a.pow(b)` |
+| `3 as Float` | `3.float()` |
+| `while let Some(x) = f()` | `loop { match f() { Some(x) => ..., _ => break } }` |
+| `def f():` | `fn f() { ... }` |
+| `x \|> f` | `f(x)` or `x.f()` |
+
+### P008
+
+The left side of `=` cannot be assigned.
+
+```tanda error=P008
+fn size() -> Int { 1 }
+size() = 2;
+```
+
+```text output
+P008 2:1 this cannot be assigned, expected a variable, a field or `xs[i]`
+size() = 2;
+```
+
+A variable, a field, an item such as `xs[i]`, or a tuple of these can be assigned.
+
+### P009
+
+`needs` or `test` stands inside of a block.
+
+```tanda error=P009
+fn save() {
+  needs write("a.txt")
+  write("a.txt", "x");
+}
+save()
+```
+
+```text output
+P009 2:3 `needs` stands outside of functions and blocks
+needs write("a.txt")
+```
+
+Move it out of the function, to the top level.
+
+## Checker
+
+### C010
+
+No variable, function, type or case has this name.
+
+```tanda error=C010
+let size = 1;
+sise + 1
+```
+
+```text output
+C010 2:1 no name "sise", did you mean "size"? fix: size
+sise + 1
+```
+
+Take the name that is meant. A function does not see the variables of the top level: give it the value as a parameter, or make the value a `const`.
+
+```tanda error=C010
+let limit = 10;
+fn over(n: Int) -> Bool { n > limit }
+over(12)
+```
+
+```text output
+C010 2:31 no name "limit": functions do not see the variables of the top level: pass it as an argument, or make it a const
+fn over(n: Int) -> Bool { n > limit }
+```
+
+### C011
+
+Two declarations, fields, cases or names of a pattern are the same, or a type has a name that the language uses.
+
+```tanda error=C011
+fn area(r: Float) -> Float { r * r }
+fn area(w: Float, h: Float) -> Float { w * h }
+```
+
+```text output
+C011 2:4 area is defined twice, first in line 1
+fn area(w: Float, h: Float) -> Float { w * h }
+```
+
+Rename one of them. There are no functions with one name and different parameters.
+
+### C020
+
+The record has no field with this name, or the tuple has no such part.
+
+```tanda error=C020
+struct Row { name: Str, size: Int }
+let r = Row { name: "a", size: 1 };
+r.sise
+```
+
+```text output
+C020 3:3 Row has no field "sise", did you mean "size"? fix: size
+r.sise
+```
+
+Take the field that the message proposes, or add it to the `struct`.
+
+### C021
+
+The type has no method with this name, and no function of the program fits.
+
+```tanda error=C021
+[1, 2, 3].fliter(|x| x > 1)
+```
+
+```text output
+C021 1:11 [Int] has no method "fliter", did you mean "filter"? fix: filter
+[1, 2, 3].fliter(|x| x > 1)
+```
+
+[Builtins](/builtins/) and `tanda builtins` have all methods. A field that holds a function is called as `(r.check)(2)`.
+
+### C022
+
+The number of arguments is wrong.
+
+```tanda error=C022
+fn join(a: Str, b: Str) -> Str { a + b }
+join("x")
+```
+
+```text output
+C022 2:1 join takes 2 arguments (a: Str, b: Str), found 1
+join("x")
+```
+
+Give every argument. There are no default values.
+
+### C023
+
+The type does not fit. Most errors of the checker have this code.
+
+```tanda error=C023
+let n: Int = "3";
+```
+
+```text output
+C023 1:14 expected Int, found Str fix: 3
+let n: Int = "3";
+```
+
+Convert the value as the message says: nothing converts by itself, apart from the cases in [Conversions](/type-system/#conversions). The code also covers what follows from types:
+
+| Message | Repair |
+|---|---|
+| `... gives back a new value and changes nothing, and this value is not used` | `xs = xs.sort();` |
+| `... does not work on Option<Int> and Int` | take the value out: `x.or(0)`, `x?` or `match` |
+| `this if gives Int, and nothing when its condition is false` | add an `else` |
+| `f gives back Int and does not say so` | write `-> Int` after its parameters |
+| `f has to give back Str, and ends without a value` | drop the last `;`, or add `return` |
+| `Row needs name: Str` | give every field |
+| `Float cannot be a key of a map` | use an Int or a Str as key |
+| `Row has no order` | `.sort_by(\|r\| r.name)` |
+| `Node contains itself` | keep positions in a list, as in [Type system](/type-system/#records-structs-and-enums) |
+
+```tanda error=C023
+let mut xs = [3, 1, 2];
+xs.sort();
+xs
+```
+
+```text output
+C023 2:1 .sort() gives back a new value and changes nothing, and this value is not used: write xs = xs.sort() fix: xs = xs.sort()
+xs.sort();
+```
+
+### C024
+
+A type cannot be found out from the program.
+
+```tanda error=C024
+let f = |x| x;
+```
+
+```text output
+C024 1:10 the type of x cannot be found out: write it, as in |x: Int|
+let f = |x| x;
+```
+
+Write the type, as in `|x: Int|` or `let xs: [Int] = [];`.
+
+### C030
+
+This variable cannot change.
+
+```tanda error=C030
+let count = 1;
+count = 2;
+```
+
+```text output
+C030 2:1 count cannot change: write let mut count fix: mut
+count = 2;
+```
+
+Write `let mut`. A parameter cannot change either: begin the function with `let mut rows = rows;`.
+
+### C031
+
+A lambda changes a variable that it took from outside. It works on a copy, so the change would be lost.
+
+```tanda error=C031
+let mut total = 0;
+[1, 2].each(|n| { total += n; });
+total
+```
+
+```text output
+C031 2:19 total was captured: a lambda works on a copy, so use for, or .fold(...), to change it
+[1, 2].each(|n| { total += n; });
+```
+
+Use `for`, or a method that gives the result: `.sum()`, `.fold(0, |sum, n| sum + n)`.
+
+### C040
+
+A `match` does not cover every case, or the pattern of a `let` does not fit every value.
+
+```tanda error=C040
+enum Shape { Circle(Float), Square(Float), Dot }
+
+fn area(s: Shape) -> Float {
+  match s {
+    Circle(r) => 3.14 * r * r,
+    Square(a) => a * a,
+  }
+}
+area(Shape::Dot)
+```
+
+```text output
+C040 4:3 match does not cover Shape::Dot: add these cases or _ => ...
+match s {
+```
+
+Add the cases that the message lists, or an arm with `_`. An arm with `if` does not cover its case. For `let`, add `else { ... }` or use `match`.
+
+### C041
+
+The pattern can never fit a value of this type, or leaves out fields without saying so.
+
+```tanda error=C041
+let n = 3;
+match n {
+  "three" => 1,
+  _ => 2,
+}
+```
+
+```text output
+C041 3:3 this pattern is for Str, and the value is Int
+"three" => 1,
+```
+
+Write a pattern of the type of the value. In a record pattern, name every field or end with `..`. With `|`, the parts cannot give names.
+
+### C050
+
+`break` or `continue` outside of a loop, or `return` in a contract.
+
+```tanda error=C050
+break;
+```
+
+```text output
+C050 1:1 break is not inside of a loop
+break;
+```
+
+A lambda is a function of its own: `break` in it does not leave the loop around it. Use `for`, or `.find(...)` and `.any(...)`, which stop early.
+
+### C060
+
+The program uses an effect that its `needs` does not cover.
+
+```tanda error=C060
+needs write("out")
+write("out/a.txt", "one\n");
+write("log.txt", "two\n");
+```
+
+```text output
+C060 3:1 log.txt is not in needs write("out") fix: write("out", "log.txt")
+write("log.txt", "two\n");
+```
+
+Take the line of `fix:`, after a look at what the program wants to touch. See [Effects](/effects/#needs).
+
+### C061
+
+A contract calls something that has an effect.
+
+```tanda error=C061
+fn load(path: Str) -> Str
+  requires exists(path)
+{
+  read(path)
+}
+load("a.txt")
+```
+
+```text output
+C061 2:12 a contract may not read: it only looks at its arguments and at result
+requires exists(path)
+```
+
+A contract looks at its arguments and at `result`. Check the rest in the body with `assert`.
+
+## While running
+
+### R001
+
+A whole number is outside of 64 bits, or is divided by zero.
+
+```tanda error=R001
+let files = 0;
+100 / files
+```
+
+```text output
+R001 2:1 100 / 0: division by zero
+100 / files
+```
+
+Check for zero before, or calculate with Float, which gives `inf`.
+
+### R002
+
+A position, a key or a part is not there.
+
+```tanda error=R002
+let ports = {"api": 80, "db": 5432};
+ports["web"]
+```
+
+```text output
+R002 2:1 no key "web" in {api, db}
+ports["web"]
+```
+
+Use `.get(...)`, which gives an Option, or `.has(...)`. The message shows the keys, or how many items there are.
+
+### R003
+
+A Json has no field with this name.
+
+```tanda error=R003
+let j = r#"{"name": "a", "size": 3}"#.json();
+j.sise
+```
+
+```text output
+R003 2:1 no field "sise" in {name, size}
+j.sise
+```
+
+Take one of the names in the message, or `j.get("size")` for a field that may be missing.
+
+### R004
+
+A text or data cannot be read as what was asked: a number, JSON, CSV, a regex, a glob, a format.
+
+```tanda error=R004
+struct Row { name: Str, size: Int }
+"name,size\na,12\nb,12kb\n".csv::<Row>()
+```
+
+```text output
+R004 2:1 [1].size: expected Int, found "12kb" (line 3)
+"name,size\na,12\nb,12kb\n".csv::<Row>()
+```
+
+Correct the data, or read the field as a Str and convert it with `try`. A field that may be missing has the type Option.
+
+### R005
+
+An `assert` does not hold.
+
+```tanda error=R005
+let found = [1, 2].map(|n| n * 2);
+assert found.sum() == 5
+```
+
+```text output
+R005 2:8 assert found.sum() == 5: left is 6, right is 5
+assert found.sum() == 5
+```
+
+### R006
+
+The `requires` of a function does not hold: the call is wrong.
+
+```tanda error=R006
+fn half(n: Int) -> Int
+  requires n % 2 == 0
+{
+  n / 2
+}
+half(3)
+```
+
+```text output
+R006 2:12 requires of half does not hold: left is 1, right is 0
+requires n % 2 == 0
+```
+
+Look at the arguments of the call.
+
+### R007
+
+The `ensures` of a function does not hold: its body is wrong, or `requires` leaves out a condition.
+
+```tanda error=R007
+fn half(n: Int) -> Int
+  ensures result * 2 == n
+{
+  n / 2
+}
+half(3)
+```
+
+```text output
+R007 2:11 ensures of half does not hold: left is 2, right is 3
+ensures result * 2 == n
+```
+
+### R008
+
+`fail` was called, or a value was taken out of an empty Option or Result.
+
+```tanda error=R008
+let large = [1, 2].find(|n| n > 5);
+large.expect("no number is over 5")
+```
+
+```text output
+R008 2:1 no number is over 5
+large.expect("no number is over 5")
+```
+
+Use `.or(...)` or `match` when the empty case is normal.
+
+### R009
+
+Too much time, memory, depth or data. [Limits](/limits/) has the numbers. `try` does not catch it.
+
+```sh
+tanda --seconds 1 -e 'loop { }'
+```
+
+```text
+R009 1:1 it took more than 1 s
+loop { }
+```
+
+### R010
+
+A file or folder: it is not there, is of another kind, exists already where another one is moved, or was changed by someone else during the run.
+
+```toml title="config.toml"
+port = 80
+```
+
+```tanda error=R010
+read("confg.toml").toml()
+```
+
+```text output
+R010 1:1 there is no "confg.toml", did you mean "config.toml"?
+read("confg.toml").toml()
+```
+
+Look with `exists(path)` or `files("*")`. When somebody else changed the file, run the program again.
+
+### R011
+
+Not allowed: outside of what the program declares or of what the user allows, or not possible in a plan.
+
+```tanda error=R011
+needs exec("git")
+exec("git", ["status"]).out
+```
+
+```text output
+R011 needs exec("git") is more than what the user allowed
+```
+
+The message says which limit it was. The program widens its own with `needs`. Only the user widens the other one, with an [option](/command/#options).
+
+### R012
+
+A program could not be started, or ended with a code other than 0.
+
+```tanda check title="look.tanda"
+needs exec("git")
+exec("git", ["show", "nothing-here"]).out
+```
+
+```sh
+tanda --allow-exec=git look.tanda
+```
+
+```text
+R012 2:1 git exited with 128: fatal: not a git repository (or any of the parent directories): .git
+exec("git", ["show", "nothing-here"]).out
+already ran: git; what it did is not taken back
+```
+
+Use `try_exec` when other codes are normal: it gives the code, the output and the errors.
+
+### R013
+
+A request failed: no connection, a status of 400 or more, too many redirects or an address that is not HTTP.
+
+```sh
+tanda --allow-net=localhost -e 'needs net("localhost")
+get("http://localhost:1/").body'
+```
+
+```text
+R013 2:1 GET http://localhost:1/: io: Connection refused (os error 111)
+get("http://localhost:1/").body
+```
+
+To go on without the answer, use `try { get(...) }`.
+
+### R014
+
+The old text of `edit`, or a part of a `patch`, does not stand in the file, or stands there several times.
+
+```text title="notes.txt"
+one apple
+two apples
+```
+
+```tanda error=R014
+needs write("notes.txt")
+edit("notes.txt", "aple", "pear");
+```
+
+```text output
+R014 2:1 the old text is not in notes.txt; the most similar:
+1: one apple
+2: two apples
+edit("notes.txt", "aple", "pear");
+```
+
+```tanda error=R014
+needs write("notes.txt")
+edit("notes.txt", "apple", "pear");
+```
+
+```text output
+R014 2:1 the old text is 2 times in notes.txt, at lines 1, 2: add lines around it, or use edit_all
+edit("notes.txt", "apple", "pear");
+```
+
+Give a longer piece of the file that is there once, or replace every one with `edit_all`.

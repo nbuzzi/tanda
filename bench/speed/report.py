@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Makes Markdown from results.json: python3 bench/speed/report.py [results.json] > table.md"""
+import json
+import sys
+from pathlib import Path
+
+NAMES = {"tanda": "Tanda", "python": "Python", "node": "Node.js", "rust": "Rust"}
+GROUPS = {"work": "Work: what agents do", "core": "Core: the language itself"}
+
+
+def number(x: float) -> str:
+    return f"{x:,.1f}" if x < 10 else f"{x:,.0f}"
+
+
+def ran(cell) -> bool:
+    return bool(cell) and "error" not in cell
+
+
+def compare(tanda: dict, other: dict) -> tuple[str, str]:
+    """`faster`, `slower` or `same`, and the text for it. When the middle halves of the runs overlap, the two are the same."""
+    a, b = tanda["wall_ms"], other["wall_ms"]
+    if a["q1"] <= b["q3"] and b["q1"] <= a["q3"]:
+        return "same", "about the same"
+    if a["median"] < b["median"]:
+        return "faster", f"{b['median'] / a['median']:.1f}x faster"
+    return "slower", f"{a['median'] / b['median']:.1f}x slower"
+
+
+def table(head: list[str], rows: list[list[str]]) -> str:
+    marks = [":--"] + ["--:"] * (len(head) - 1)
+    return "\n".join("| " + " | ".join(row) + " |" for row in [head, marks, *rows])
+
+
+def report(data: dict) -> str:
+    if data["format"] != 1:
+        sys.exit(f"this program reads format 1, not {data['format']}")
+    programs = data["programs"]
+    languages = [k for k in NAMES if any(k in p["languages"] for p in programs)]
+    against = [k for k in languages if k != "tanda"] if "tanda" in languages else []
+    machine, load, versions = data["system"], data["load"], data["versions"]
+    out = []
+
+    if data["preliminary"]:
+        out.append("**Preliminary.** Measured with a build from before the release. These numbers will change.")
+    if not data["quiet"]:
+        out.append(
+            f"**The machine was not quiet.** Other programs used {load['others_before']:.0%} of the processors before and "
+            f"{load['others_during']:.0%} during the runs. Times are longer than they should be, and small differences mean nothing. The processor time below is the better guide.")
+    out.append(
+        f"{data['date']}, {machine['processor']}, {machine['cores']} cores{' of a virtual machine' if machine['virtual_machine'] else ''}, "
+        f"{machine['memory_gb']:g} GB, {machine['os']}. " + ", ".join(f"{NAMES[k]} {versions[k]}" for k in languages) + ".")
+
+    def rows(group, show):
+        out = []
+        for p in programs:
+            if p["group"] == group:
+                cells = [show(p["languages"][k]) if ran(p["languages"].get(k)) else "failed" for k in languages]
+                out.append((p, [f"`{p['name']}` {p['about']}", *cells]))
+        return out
+
+    if against:
+        out.append("## In short")
+        lines = []
+        for k in against:
+            found = {"faster": [], "same": [], "slower": []}
+            for p in programs:
+                a, b = p["languages"].get("tanda"), p["languages"].get(k)
+                if ran(a) and ran(b):
+                    verdict, text = compare(a, b)
+                    found[verdict].append(f"`{p['name']}`" + ("" if verdict == "same" else f" {text.split('x')[0]}x"))
+            lines.append([f"Tanda against {NAMES[k]}", *(", ".join(v) or "none" for v in found.values())])
+        out.append(table(["", "faster", "about the same", "slower"], lines).replace("--:", ":--"))
+        failed = [f"`{p['name']}`: {p['languages']['tanda']['error']}" for p in programs if "error" in p["languages"].get("tanda", {})]
+        if failed:
+            out.append("**Tanda failed** in " + "; ".join(failed))
+
+    out.append("## Time\n\nFrom start to end, with the start of the program itself. Median in milliseconds, less is better.")
+    for group, title in GROUPS.items():
+        lines = []
+        for p, cells in rows(group, lambda c: number(c["wall_ms"]["median"])):
+            for k in against:
+                a, b = p["languages"].get("tanda"), p["languages"].get(k)
+                cells.append(compare(a, b)[1] if ran(a) and ran(b) else "")
+            lines.append(cells)
+        if lines:
+            out.append(table([title, *(NAMES[k] for k in languages), *(f"Tanda against {NAMES[k]}" for k in against)], lines))
+
+    def simple(title, note, show):
+        lines = [cells for group in GROUPS for _, cells in rows(group, show)]
+        out.append(f"## {title}\n\n{note}")
+        out.append(table(["", *(NAMES[k] for k in languages)], lines))
+
+    simple("Processor time", "Of all threads together, median in milliseconds. Other programs on the machine disturb it less than the time above.",
+           lambda c: number(c["cpu_ms"]["median"]))
+    simple("Memory", "Most memory in use at one moment, median in MB.", lambda c: number(c["peak_mb"]))
+    simple("Size of the program", "Bytes of source, without empty lines and comments.", lambda c: number(c["source_bytes"]) if c["source_bytes"] >= 10 else str(c["source_bytes"]))
+    simple("Spread", "Fastest run, the middle half of the runs in milliseconds, and how many runs.",
+           lambda c: f"{number(c['wall_ms']['min'])}; {number(c['wall_ms']['q1'])} to {number(c['wall_ms']['q3'])}; {c['runs']}")
+    return "\n\n".join(out) + "\n"
+
+
+if __name__ == "__main__":
+    file = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).with_name("results.json")
+    sys.stdout.reconfigure(encoding="utf-8")
+    print(report(json.loads(file.read_text(encoding="utf-8"))), end="")

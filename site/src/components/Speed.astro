@@ -1,0 +1,219 @@
+---
+// How fast programs run, next to other languages. Without a result, or with a preliminary one, it says so and draws nothing.
+import { measured, names, number, ratio, report, speed, words } from "../lib/speed.mjs";
+import None from "./None.astro";
+
+const { lang } = Astro.props as { lang: "en" | "es" };
+const w = words[lang];
+const all = measured ? report(lang) : undefined;
+const show = (value: number) => number(lang, value);
+const order = { slower: 0, same: 1, faster: 2 } as Record<string, number>;
+
+/** The two charts of a program. Each has one unit and one scale, from zero to its longest bar. */
+const charts = (program: any) =>
+  [
+    { title: w.time, unit: "ms", value: (cell: any) => cell.time.median },
+    { title: w.memory, unit: "MB", value: (cell: any) => cell.memory },
+  ].map(({ title, unit, value }) => {
+    const bars = Object.entries(program.languages).map(([language, cell]: [string, any]) => ({ language, value: cell.error ? undefined : (value(cell) as number) }));
+    const most = Math.max(...bars.map((bar) => bar.value ?? 0)) || 1;
+    return { title, unit, bars: bars.map((bar) => ({ ...bar, share: (bar.value ?? 0) / most })) };
+  });
+---
+
+{!all && <None title={w[speed.state as "none" | "preliminary"][0]}>{w[speed.state as "none" | "preliminary"][1]}</None>}
+{
+  all && (
+    <>
+      {all.busy && <p class="busy"><strong>{all.busy}</strong></p>}
+      <p>{all.machine}</p>
+      {all.failures.map(({ name, error }) => <p class="busy"><strong>{w.failures} <code>{name}</code>:</strong> {error}</p>)}
+      <table>
+        <thead><tr><th>{w.against}</th><th>{w.slower}</th><th>{w.same}</th><th>{w.faster}</th></tr></thead>
+        <tbody>
+          {all.summary.map((line: any) => (
+            <tr>
+              <td>{names[line.other as keyof typeof names]}</td>
+              {["slower", "same", "faster"].map((word) => (
+                <td>{line[word].length ? line[word].map(({ name, text }: any, i: number) => <>{i > 0 && ", "}<code>{name}</code>{text && <> {text}</>}</>) : w.no}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p>{w.scale}</p>
+      {all.groups.map(({ title, programs }) => (
+        <div class="programs not-content" aria-hidden="true">
+          <p class="group">{title}</p>
+          {programs.map((program: any) => (
+            <div class="program">
+              <p class="what"><b>{program.name}</b> {program.about}</p>
+              <p class="verdict">
+                {[...program.verdicts].sort((a, b) => order[a.word] - order[b.word]).map((v: any) => (
+                  <span class={v.word}>{v.times && `${ratio(lang, v)} `}{w.than[v.word as "same"]} {names[v.other as keyof typeof names]}</span>
+                ))}
+              </p>
+              {charts(program).map(({ title, unit, bars }) => (
+                <div class="chart">
+                  <p>{title}, {unit}</p>
+                  {bars.map(({ language, value, share }) => (
+                    <div class:list={["bar", { own: language === "tanda" }]}>
+                      <span>{names[language as keyof typeof names]}</span>
+                      <div>
+                        {value === undefined ? <em>{w.failed}</em> : <><i style={`--share:${share.toFixed(4)}`} /><b>{show(value)}</b></>}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+      ))}
+      {[
+        { caption: w.times, cell: ({ time }: any) => <>{show(time.median)}<br /><small>{show(time.q1)} – {show(time.q3)}</small></> },
+        { caption: w.peaks, cell: ({ memory }: any) => show(memory) },
+      ].map(({ caption, cell }) => (
+        <table class="numbers">
+          <caption>{caption}</caption>
+          <thead><tr><th scope="col">{w.program}</th>{all.languages.map((language) => <th scope="col">{names[language as keyof typeof names]}</th>)}</tr></thead>
+          <tbody>
+            {all.groups.flatMap(({ programs }) => programs).map((program: any) => (
+              <tr>
+                <th scope="row"><code>{program.name}</code></th>
+                {all.languages.map((language) => <td>{!program.languages[language] ? "–" : program.languages[language].error ? w.failed : cell(program.languages[language])}</td>)}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ))}
+    </>
+  )
+}
+
+<style>
+  .busy {
+    padding: 0.8rem 1rem;
+    border-block: 2px solid var(--red);
+  }
+  .programs {
+    margin-top: 2.5rem;
+  }
+  .programs p {
+    margin: 0;
+  }
+  .group {
+    color: var(--ink-strong);
+    font-size: 1.25rem;
+    font-weight: 650;
+    font-stretch: 114%;
+  }
+  .program {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 0.35rem 2rem;
+    margin-top: 0.75rem;
+    padding-block: 1rem 1.25rem;
+    border-top: 1px solid var(--rule);
+  }
+  .what,
+  .verdict {
+    grid-column: 1 / -1;
+    line-height: 1.4;
+  }
+  .what b {
+    margin-inline-end: 0.5rem;
+    color: var(--ink-strong);
+    font-family: var(--__sl-font-mono);
+  }
+  .verdict {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 1.25rem;
+    color: var(--ink);
+    font-size: 0.9375rem;
+  }
+  .slower,
+  .faster {
+    color: var(--ink-strong);
+    font-weight: 650;
+  }
+  .chart {
+    margin-top: 0.5rem;
+  }
+  .chart p {
+    color: var(--ink-soft);
+    font-size: 0.875rem;
+  }
+  .bar {
+    display: grid;
+    grid-template-columns: 4rem minmax(0, 1fr);
+    align-items: center;
+    gap: 0.5rem;
+    height: 1.5rem;
+    color: var(--ink);
+    font-size: 0.875rem;
+  }
+  .bar > div {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    border-inline-start: 1px solid var(--ink-soft);
+    height: 100%;
+  }
+  /* The longest bar leaves room for its number, so every bar of a chart has the same scale. */
+  .bar i {
+    flex: none;
+    width: max(1px, calc((100% - 4.5rem) * var(--share)));
+    height: 0.75rem;
+    background: var(--ink-soft);
+  }
+  .bar b {
+    color: var(--ink-strong);
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+  }
+  .bar em {
+    margin-inline-start: 0.5rem;
+    color: var(--red);
+    font-style: normal;
+    font-weight: 650;
+  }
+  .own {
+    color: var(--ink-strong);
+    font-weight: 700;
+  }
+  .own i {
+    background: var(--green);
+  }
+  .own b {
+    font-weight: 700;
+  }
+  .numbers {
+    margin-top: 2.5rem !important;
+  }
+  .numbers caption {
+    padding-block: 0.5rem;
+    color: var(--ink-soft);
+    font-size: 0.9375rem;
+    text-align: start;
+  }
+  .numbers :is(td, th:not(:first-child)) {
+    text-align: end;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .numbers tbody th {
+    border: 0 !important;
+    font-weight: 400 !important;
+    text-align: start;
+  }
+  .numbers small {
+    color: var(--ink-soft);
+  }
+  @media (max-width: 40rem) {
+    .program {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>

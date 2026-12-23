@@ -1,0 +1,25 @@
+---
+import Mark from "./Mark.astro";
+const { siteTitle, siteTitleHref } = Astro.locals.starlightRoute;
+---
+
+<a href={siteTitleHref} class="site-title"><Mark size={26} /><span translate="no">{siteTitle}</span></a>
+
+<style>
+  .site-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.6rem;
+    color: var(--ink-strong);
+    font-size: 1.125rem;
+    font-weight: 700;
+    font-stretch: 114%;
+    letter-spacing: -0.01em;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .site-title :global(svg) {
+    flex: none;
+    color: var(--green);
+  }
+</style>

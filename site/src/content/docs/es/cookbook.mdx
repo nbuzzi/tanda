@@ -1,0 +1,675 @@
+---
+title: Recetario
+description: Programas enteros para tareas comunes. Copiá uno y cambiá los nombres.
+---
+
+Después de esta página tenés un programa del cual partir para muchas tareas diarias. Cada receta está completa: los archivos que necesita aparecen antes, y lo que muestra
+aparece después.
+
+## Cambiar código
+
+Las recetas de esta parte usan este proyecto chico:
+
+```js title="src/api.js"
+import { fetchUser } from "./users.js";
+
+export async function show(id) {
+  const user = await fetchUser(id);
+  log("api", user.name);
+  return user;
+}
+```
+
+```js title="src/users.js"
+export async function fetchUser(id) {
+  return db.get("users", id);
+}
+export const fetchUserList = () => db.all("users");
+```
+
+```js title="src/legacy/old.js"
+// Frozen: other systems load this file.
+fetchUser(1);
+```
+
+```json title="package.json"
+{
+  "name": "shop",
+  "version": "1.4.0",
+  "dependencies": {
+    "router": "1.4.0"
+  }
+}
+```
+
+```md title="CHANGELOG.md"
+# Changes
+
+## 1.4.0
+
+- First version of the shop
+```
+
+### Renombrar una función, con excepciones
+
+`\b` protege nombres más largos, como `fetchUserList`. La carpeta `src/legacy` queda como está.
+
+```tanda
+needs write("src")
+
+let mut count = 0;
+for f in files("src/**/*.js") {
+  if f.path.starts_with("src/legacy/") { continue; }
+  let text = read(f.path);
+  let new = text.replace_re(r"\bfetchUser\b", "loadUser");
+  if new != text {
+    count += text.find_all(r"\bfetchUser\b").len();
+    write(f.path, new);
+  }
+}
+f"{count} places"
+```
+
+```text output
+3 places
+~ src/api.js +2 -2
+~ src/users.js +1 -1
+```
+
+### Mirar el plan antes de escribir
+
+La misma idea, con `tanda plan FILE`, o con `plan: true` en la herramienta MCP. Ves los diffs, y no se escribe nada.
+
+```tanda plan
+needs write("src")
+
+for f in files("src/*.js") {
+  let text = read(f.path);
+  let new = text.replace_re(r"\bdb\.", "store.");
+  if new != text { write(f.path, new); }
+}
+```
+
+```text output
+--- a/src/users.js
++++ b/src/users.js
+@@ -1,4 +1,4 @@
+ export async function fetchUser(id) {
+-  return db.get("users", id);
++  return store.get("users", id);
+ }
+-export const fetchUserList = () => db.all("users");
++export const fetchUserList = () => store.all("users");
+```
+
+### Deshacer el último cambio
+
+En una terminal, `tanda undo`. En un cliente MCP, la herramienta `tanda_undo`. Deshace la última ejecución que escribió archivos, y se niega si alguien los cambió después:
+
+```text
+~ src/api.js +2 -2
+~ src/users.js +1 -1
+```
+
+### Subir la versión en varios archivos
+
+`edit` necesita el texto viejo exactamente una vez. La clave `"version"` lo logra, aunque una dependencia tenga el mismo número.
+
+```tanda
+needs write("package.json", "CHANGELOG.md")
+
+let old = read("package.json").json().version.str();
+let parts = old.split(".");
+assert parts.len() == 3, old;
+let new = f"{parts[0]}.{parts[1].int() + 1}.0";
+edit("package.json", f""""version": "{old}"""", f""""version": "{new}"""");
+edit("CHANGELOG.md", f"## {old}", f"## {new}\n\n- Search\n\n## {old}");
+f"{old} -> {new}"
+```
+
+```text output
+1.4.0 -> 1.5.0
+~ CHANGELOG.md +4
+~ package.json +1 -1
+```
+
+### Intercambiar dos argumentos
+
+Los grupos de la regex son `$1` y `$2` en el texto nuevo.
+
+```tanda
+needs write("src")
+
+for f in files("src/*.js") {
+  let text = read(f.path);
+  let new = text.replace_re(r#"\blog\(("[^"]*"), ([\w.]+)\)"#, "log($2, $1)");
+  if new != text { write(f.path, new); }
+}
+search("src/*.js", r"\blog\(").map(|h| h.text.trim())
+```
+
+```text output
+log(user.name, "api");
+~ src/api.js +1 -1
+```
+
+### Agregar un import donde hace falta
+
+```tanda
+needs write("src")
+
+let line = """import { log } from "./log.js";""";
+let missing = files("src/*.js").filter(|f| {
+  let text = read(f.path);
+  text.matches(r"\blog\(") && !text.contains(line)
+});
+for f in missing { write(f.path, line + "\n" + read(f.path)); }
+missing.map(|f| f.path)
+```
+
+```text output
+src/api.js
+~ src/api.js +1
+```
+
+### Aplicar un parche
+
+Cuando ya tenés un diff unificado, `patch` lo aplica entero o no aplica nada.
+
+```tanda
+needs write("src")
+
+patch("""
+  --- a/src/users.js
+  +++ b/src/users.js
+  @@ -1,3 +1,4 @@
+   export async function fetchUser(id) {
+  +  if (!id) throw new Error("no id");
+     return db.get("users", id);
+   }
+  """)
+```
+
+```text output
+1
+~ src/users.js +1
+```
+
+### Generar archivos a partir de una lista
+
+```tanda
+needs write("src")
+
+let events = [{name: "created", fields: ["id", "at"]}, {name: "deleted", fields: ["id"]}];
+for e in events {
+  let args = e.fields.join(", ");
+  write(f"src/events/{e.name}.js", f"""
+    export const {e.name} = ({args}) => ({{ type: "{e.name}", {args} }});
+    """);
+}
+write("src/events/index.js", events.map(|e| f"export * from \"./{e.name}.js\";\n").join(""));
+```
+
+```text output
++ src/events/created.js +1
++ src/events/deleted.js +1
++ src/events/index.js +2
+```
+
+### Mover archivos y corregir lo que apunta a ellos
+
+```tanda
+needs write("src")
+
+rename("src/users.js", "src/data/users.js");
+for f in files("src/*.js") {
+  let text = read(f.path);
+  if text.contains("\"./users.js\"") { edit_all(f.path, "\"./users.js\"", "\"./data/users.js\""); }
+}
+```
+
+```text output
+~ src/api.js +1 -1
+> src/users.js -> src/data/users.js
+```
+
+## Configuración
+
+```toml title="deploy.toml"
+# Who deploys: the platform team
+[web]
+replicas = 2      # more than 4 needs approval
+timeout = 30
+
+[worker]
+replicas = 2
+timeout = 300
+```
+
+```yaml title="ci/build.yaml"
+image: node:20
+steps: [install, build]
+```
+
+```yaml title="ci/test.yaml"
+image: node:20
+steps: [install, test]
+retries: 2
+```
+
+```json title="i18n/en.json"
+{"title": "Shop", "cart": "Cart", "pay": "Pay now", "help": "Help"}
+```
+
+```json title="i18n/es.json"
+{"title": "Tienda", "cart": "", "help": "Ayuda", "old": "Viejo"}
+```
+
+### Cambiar un valor y conservar los comentarios
+
+Las dos secciones tienen la línea `replicas = 2`. La sección que está arriba hace que el texto viejo sea único. Leer el archivo de nuevo muestra que cambió la correcta.
+
+```tanda
+needs write("deploy.toml")
+
+edit("deploy.toml", "[web]\nreplicas = 2", "[web]\nreplicas = 4");
+let conf = read("deploy.toml").toml();
+assert conf.web.replicas == 4;
+assert conf.worker.replicas == 2;
+```
+
+```text output
+~ deploy.toml +1 -1
+```
+
+### El mismo cambio en muchos archivos
+
+```tanda
+needs write("ci")
+
+for f in files("ci/*.yaml") {
+  edit(f.path, "image: node:20", "image: node:22");
+}
+files("ci/*.yaml").map(|f| {
+  let conf = read(f.path).yaml();
+  {file: f.path, image: conf.image.str(), retries: conf.get("retries").map(|r| r.int()).or(0)}
+})
+```
+
+```text output
+file	image	retries
+ci/build.yaml	node:22	0
+ci/test.yaml	node:22	2
+~ ci/build.yaml +1 -1
+~ ci/test.yaml +1 -1
+```
+
+### Encontrar traducciones que faltan
+
+```tanda
+let en = read("i18n/en.json").json::<{Str: Str}>();
+let es = read("i18n/es.json").json::<{Str: Str}>();
+print(f"missing: {en.keys().filter(|k| es.get(k).or("").trim().is_empty()).join(", ")}");
+print(f"not in English: {es.keys().filter(|k| !en.has(k)).join(", ")}");
+```
+
+```text output
+missing: cart, pay
+not in English: old
+```
+
+### Controlar la configuración e informar todos los problemas
+
+Una ejecución, todos los problemas. `fail` hace que el código de salida sea 1, para que un script lo note.
+
+```tanda error=R008
+let conf = read("deploy.toml").toml();
+let mut problems = [];
+for name in conf.keys() {
+  let part = conf[name];
+  if part.replicas.int() < 3 { problems.push(f"{name}: replicas is {part.replicas}, needs 3"); }
+  if part.timeout.int() > 120 { problems.push(f"{name}: timeout is {part.timeout}, at most 120"); }
+}
+if !problems.is_empty() { fail(problems.join("\n")); }
+```
+
+```text output
+R008 8:27 web: replicas is 2, needs 3
+worker: replicas is 2, needs 3
+worker: timeout is 300, at most 120
+if !problems.is_empty() { fail(problems.join("\n")); }
+```
+
+## Datos
+
+```csv title="orders.csv"
+order,customer,cents
+1001,0042,1250
+1002,42,900
+1003,0042,350
+1004,0077,100
+```
+
+```json title="customers.json"
+[
+  {"id": "0042", "name": "Ana", "country": "AR"},
+  {"id": "42", "name": "Leo", "country": "UY"}
+]
+```
+
+```txt title="app.log"
+2026-03-02T10:00:01 INFO GET /cart 200 35ms
+2026-03-02T10:00:02 ERROR GET /pay 500 1200ms
+2026-03-02T10:00:03 INFO GET /cart 200 41ms
+2026-03-02T10:01:10 ERROR GET /pay 503 900ms
+2026-03-02T10:01:12 INFO GET /items/500 200 12ms
+2026-03-02T10:02:00 ERROR POST /cart 500 80ms
+```
+
+### Cruzar CSV y JSON
+
+Los clientes `0042` y `42` son dos personas distintas, porque el id es un `Str`. Un pedido sin cliente se informa y no se pierde en silencio.
+
+```tanda
+struct Order { order: Int, customer: Str, cents: Int }
+struct Customer { id: Str, name: Str, country: Str }
+
+let customers = read("customers.json").json::<[Customer]>().map(|c| (c.id, c)).to_map();
+let (known, unknown) = read("orders.csv").csv::<Order>().partition(|o| customers.has(o.customer));
+for o in unknown { print(f"order {o.order}: no customer {o.customer}"); }
+known.group_by(|o| customers[o.customer].country).pairs().map(|(country, orders)| {
+  country,
+  orders: orders.len(),
+  total: f"{orders.map(|o| o.cents).sum().float() / 100.0:.2}",
+})
+```
+
+```text output
+order 1004: no customer 0077
+country	orders	total
+AR	2	16.00
+UY	1	9.00
+```
+
+### Resumir un log
+
+Al contexto entra solo el resumen, por largo que sea el log. La regex dice dónde está el estado, así que `/items/500` no es un error.
+
+```tanda
+let entries = read("app.log").lines().filter_map(|l| {
+  let c = l.captures(r"^(\S+) (\w+) (\w+) (\S+) (\d{3}) (\d+)ms$")?;
+  Some({path: c[4], status: c[5].int(), ms: c[6].int()})
+});
+entries.group_by(|e| e.path).pairs().map(|(path, all)| {
+  path,
+  requests: all.len(),
+  errors: all.count(|e| e.status >= 500),
+  slowest: all.map(|e| e.ms).max().or(0),
+}).sort_by(|r| -r.errors).take(10)
+```
+
+```text output
+path	requests	errors	slowest
+/pay	2	2	1200
+/cart	3	1	80
+/items/500	1	0	12
+```
+
+### Convertir CSV a JSON
+
+El tipo dice qué columnas son números. Una línea mala detiene el programa, con su número, antes de escribir el archivo.
+
+```tanda
+needs write("orders.json")
+
+struct Order { order: Int, customer: Str, cents: Int }
+
+let orders = read("orders.csv").csv::<Order>();
+write("orders.json", orders.to_json_pretty() + "\n");
+f"{orders.len()} orders"
+```
+
+```text output
+4 orders
++ orders.json +22
+```
+
+### Agregar una columna
+
+```tanda
+needs write("orders.csv")
+
+struct Order { order: Int, customer: Str, cents: Int }
+
+let orders = read("orders.csv").csv::<Order>();
+let new = orders.map(|o| {order: o.order, customer: o.customer, cents: o.cents, tax: o.cents * 21 / 100});
+assert new.len() == orders.len();
+write("orders.csv", new.csv());
+new.first()
+```
+
+```text output
+{"order":1001,"customer":"0042","cents":1250,"tax":262}
+~ orders.csv +5 -5
+```
+
+## Mirar el proyecto
+
+### Listar notas pendientes
+
+```js title="web/form.js"
+// TODO check the mail
+const todoList = []; // FIXME(ana) this leaks
+```
+
+```tanda
+search("**/*.js", r"\b(TODO|FIXME)\b").map(|h| {
+  place: f"{h.path}:{h.line}",
+  note: h.text.captures(r"(TODO|FIXME).*").expect("it is in the line")[0],
+})
+```
+
+```text output
+place	note
+web/form.js:1	TODO check the mail
+web/form.js:2	FIXME(ana) this leaks
+```
+
+### Encontrar los archivos más grandes
+
+```tanda
+files("**").sort_by(|f| -f.size).take(3).map(|f| {path: f.path, size: f.size})
+```
+
+```text output
+path	size
+app.log	274
+src/api.js	152
+deploy.toml	136
+```
+
+### Leer una parte de un archivo largo
+
+Tomá el pedazo que va de un encabezado al siguiente, y no el archivo entero.
+
+```tanda
+let lines = read("deploy.toml").lines();
+let from = lines.position(|l| l == "[worker]").expect("no section worker");
+let rest = lines.skip(from + 1);
+rest.take(rest.position(|l| l.starts_with("[")).or(rest.len())).join("\n")
+```
+
+```text output
+replicas = 2
+timeout = 300
+```
+
+### Encontrar archivos con el mismo contenido
+
+```js title="web/old-form.js"
+// TODO check the mail
+const todoList = []; // FIXME(ana) this leaks
+```
+
+```tanda
+files("**/*.{js,json}")
+  .group_by(|f| read_bytes(f.path).sha256())
+  .values()
+  .filter(|same| same.len() > 1)
+  .map(|same| same.map(|f| f.path).join(" = "))
+```
+
+```text output
+web/form.js = web/old-form.js
+```
+
+### Controlar los enlaces entre archivos Markdown
+
+```md title="docs/index.md"
+See [setup](setup.md), [the site](https://example.com) and [faq](faq.md).
+```
+
+```md title="docs/setup.md"
+Back to the [start](index.md#top).
+```
+
+```tanda
+files("docs/**/*.md").flat_map(|f| {
+  let folder = f.path[..f.path.len() - f.name.len()];
+  read(f.path).find_all(r"\]\(([^)#]+)")
+    .map(|l| l[2..])
+    .filter(|l| !l.contains("://") && !exists(folder + l))
+    .map(|l| {file: f.path, missing: l})
+})
+```
+
+```text output
+file	missing
+docs/index.md	faq.md
+```
+
+## Trabajar con otros programas
+
+Estas recetas inician otros programas, así que el usuario los tiene que permitir, como en `--allow-exec=git,python3`.
+
+```py title="calc.py"
+def mean(xs):
+    return sum(xs) / len(xs)
+```
+
+```py title="test_calc.py"
+import unittest
+from calc import mean
+
+class Test(unittest.TestCase):
+    def test_mean(self):
+        self.assertEqual(mean([1, 2, 3]), 2)
+
+    def test_empty(self):
+        self.assertEqual(mean([]), 0)
+```
+
+### Ejecutar los tests y mostrar solo lo que falló
+
+```tanda
+needs exec("python3")
+
+let run = try_exec("python3", ["-B", "-m", "unittest"]);
+if run.code == 0 {
+  "all tests pass"
+} else {
+  run.err.lines().filter(|l| l.matches(r"^(ERROR|FAIL): |^\w+Error")).join("\n")
+}
+```
+
+```text output
+ERROR: test_empty (test_calc.Test.test_empty)
+ZeroDivisionError: division by zero
+```
+
+### Conservar un cambio solo si los tests pasan
+
+El texto nuevo está en el disco mientras se ejecutan los tests. Si fallan, `fail` termina el programa, y el archivo vuelve a estar como antes.
+
+```tanda
+needs write("calc.py"), exec("python3")
+
+edit("calc.py", "return sum(xs) / len(xs)", "return sum(xs) / len(xs) if xs else 0");
+let run = try_exec("python3", ["-B", "-m", "unittest"]);
+if run.code != 0 { fail(run.err.lines().rev().take(15).rev().join("\n")); }
+"the tests pass"
+```
+
+```text output
+the tests pass
+~ calc.py +1 -1
+```
+
+### Probar varias reparaciones y quedarse con la primera que funciona
+
+`try` deshace los cambios de un intento que falló.
+
+```tanda
+needs write("calc.py"), exec("python3")
+
+let repairs = ["return sum(xs) / max(len(xs), 0)", "return sum(xs) / max(len(xs), 1)"];
+let good = repairs.find(|new| try {
+  edit("calc.py", "return sum(xs) / len(xs)", new);
+  exec("python3", ["-B", "-m", "unittest"]);
+}.is_ok());
+good.expect("none of them works")
+```
+
+```text output
+return sum(xs) / max(len(xs), 1)
+~ calc.py +1 -1
+```
+
+### Quién cambió qué
+
+```tanda check
+needs exec("git")
+
+exec("git", ["log", "--since=2026-03-01", "--until=2026-04-01", "--format=%ae", "--no-merges"])
+  .out.lines()
+  .group_by(|mail| mail.lower())
+  .pairs()
+  .map(|(mail, all)| {mail, commits: all.len()})
+  .sort_by(|r| -r.commits)
+```
+
+```text output
+mail	commits
+ana@example.com	1
+```
+
+### Trabajar solo con los archivos que cambiaron
+
+```tanda check
+needs exec("git"), write("calc.py")
+
+append("calc.py", "\nprint('debug')\n");
+exec("git", ["diff", "--name-only"]).out.lines()
+  .filter(|p| p.ends_with(".py"))
+  .flat_map(|p| search(p, r"^\s*print\("))
+  .map(|h| f"{h.path}:{h.line} {h.text.trim()}")
+```
+
+```text output
+calc.py:4 print('debug')
+~ calc.py +2
+```
+
+### Preguntar a varios servicios a la vez
+
+`par_map` los espera a todos al mismo tiempo. Este programa necesita la red, y `--allow-net` con los dos hosts.
+
+```tanda check
+needs net("api.example.com", "status.example.com")
+
+let urls = ["https://api.example.com/health", "https://status.example.com/health"];
+urls.par_map(|url| {
+  url: url,
+  answer: match try { get(url).body.json().status.str() } { Ok(s) => s, Err(e) => e },
+})
+```

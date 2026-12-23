@@ -1,0 +1,154 @@
+---
+title: Contratos y tests
+description: Decir qué tiene que cumplirse con requires, ensures y assert, y probar funciones con tanda test.
+---
+
+Después de esta página podés hacer que un programa se detenga solo cuando su resultado está mal, antes de escribir nada.
+
+## Contratos
+
+`requires` dice qué necesita una función. `ensures` dice qué devuelve; `result` es el valor devuelto.
+
+```tanda
+fn share(total: Int, people: Int) -> [Int]
+  requires people > 0, total >= 0
+  ensures result.sum() == total, result.len() == people
+{
+  let each = total / people;
+  let left = total % people;
+  (0..people).map(|i| if i < left { each + 1 } else { each })
+}
+
+share(100, 3)
+```
+
+```text output
+34
+33
+33
+```
+
+Son **controles mientras el programa se ejecuta, y no demostraciones**. Esta llamada se controló para 100 y 3. Nadie controló otros números. `requires` se controla al entrar a la función, y `ensures`
+al volver:
+
+```tanda error=R006
+fn share(total: Int, people: Int) -> Int
+  requires people > 0
+{
+  total / people
+}
+
+share(100, 0)
+```
+
+```text output
+R006 2:12 requires of share does not hold: left is 0, right is 0
+requires people > 0
+```
+
+Un contrato solo puede llamar a funciones que no tocan nada de afuera, para que controlar no cambie nada:
+
+```tanda error=C061
+fn load(path: Str) -> Str
+  requires exists(path)
+{
+  read(path)
+}
+
+load("a.txt")
+```
+
+```text output
+C061 2:12 a contract may not read: it only looks at its arguments and at result
+requires exists(path)
+```
+
+### Cuándo valen la pena
+
+En un programa que se ejecuta una vez, escribí un contrato cuando un valor equivocado pasaría sin que nadie lo vea: una suma que tiene que dar, una lista que no puede perder filas, una lista que no puede estar vacía. Para el resto, los tipos ya
+dicen bastante.
+
+```tanda error=R007
+struct Row { id: Int, mail: Str }
+
+fn merge(old: [Row], new: [Row]) -> [Row]
+  ensures result.len() >= old.len()
+{
+  let ids = new.map(|r| r.id);
+  old.filter(|r| ids.contains(r.id)) + new.filter(|r| !old.any(|o| o.id == r.id))
+}
+
+let old = [{id: 1, mail: "a@example.com"}, {id: 2, mail: "b@example.com"}];
+merge(old, [{id: 2, mail: "new@example.com"}])
+```
+
+```text output
+R007 4:11 ensures of merge does not hold: left is 1, right is 2
+ensures result.len() >= old.len()
+```
+
+El error es un `!` que falta antes de `ids.contains`. El contrato vio que se perdió una fila.
+
+## Assert
+
+`assert condición` detiene el programa cuando la condición no se cumple, y muestra los dos lados de una comparación. Un texto después de una coma va al mensaje.
+
+Donde más sirve es entre cambiar y terminar, porque cuando falla no se escribe nada:
+
+```json title="prices.json"
+{"lamp": 1250, "cable": 350}
+```
+
+```tanda error=R005
+needs write("prices.json")
+
+let mut prices = read("prices.json").json::<{Str: Int}>();
+for name in prices.keys() { prices[name] = prices[name] * 11 / 10; }
+write("prices.json", prices.to_json());
+
+assert prices["cable"] == 380, "cable";
+```
+
+```text output
+R005 7:8 cable (assert prices["cable"] == 380: left is 385, right is 380)
+assert prices["cable"] == 380, "cable";
+```
+
+## Tests
+
+`test "nombre" { }` va al lado de las funciones. Una ejecución normal lo saltea, y `tanda test FILE` los ejecuta todos:
+
+```tanda test
+fn slug(title: Str) -> Str {
+  title.lower().replace_re("[^a-z0-9]+", "-").replace_re("^-|-$", "")
+}
+
+test "words" { assert slug("Hello, World!") == "hello-world"; }
+test "nothing left" { assert slug("---") == ""; }
+
+slug("A title")
+```
+
+```text output
+2 passed, 0 failed
+```
+
+Cuando uno falla ves cuál, y los dos lados:
+
+```tanda test error=R005
+fn slug(title: Str) -> Str { title.lower().replace(" ", "-") }
+
+test "words" { assert slug("Hello, World!") == "hello-world"; }
+```
+
+```text output
+FAILED words
+R005 3:23 assert slug("Hello, World!") == "hello-world": left is "hello,-world!", right is "hello-world"
+test "words" { assert slug("Hello, World!") == "hello-world"; }
+0 passed, 1 failed
+```
+
+Lo que un test cambia en archivos se deshace. Así, un test puede escribir un archivo, leerlo y comparar.
+
+Estos tests son para las funciones de un programa. Para probar tu proyecto, iniciá sus propios tests con `exec`: mirá
+[Programas y red](/es/programs-and-network/#archivos-y-programas-juntos).

@@ -1,0 +1,1 @@
+read("app.log").lines().count(|line| line.contains(" ERROR "))

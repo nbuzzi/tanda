@@ -1,0 +1,58 @@
+```tanda
+// print hello
+```
+
+```text output
+hello
+```
+
+```tanda fragment
+this is not a program
+```
+
+```tanda error=C020
+// refuse C020
+```
+
+```tanda error=R014
+// stop R014
+```
+
+```text output
+R014 1:1 stopped
+```
+
+```txt title="data/a.txt"
+one
+```
+
+```tanda
+// cat data/a.txt
+```
+
+```text output
+one
+```
+
+```txt title="data/a.txt"
+two
+```
+
+```text output
+two
+```
+
+```tanda
+needs net("example.org")
+// stop R013
+```
+
+1. In a list:
+
+   ```tanda
+   // print indented
+   ```
+
+   ```text output
+   indented
+   ```

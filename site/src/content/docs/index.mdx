@@ -1,0 +1,313 @@
+---
+title: Tanda
+description: A small typed language for programs that AI agents write, run once and throw away.
+template: splash
+head:
+  - tag: title
+    content: "Tanda: a small typed language for AI agents"
+hero:
+  title: Many tool calls, one program
+  tagline: Tanda is a small typed language in which an AI agent writes one program where it would make many tool calls. All of it is checked before it runs, and files change together or not at all.
+  actions:
+    - text: Write a first program
+      link: /first-program/
+      variant: primary
+    - text: Why use it, and when not
+      link: /why/
+      variant: secondary
+---
+import Case from "../../components/Case.astro";
+import Gather from "../../components/Gather.astro";
+import Measured from "../../components/Measured.astro";
+import Mistakes from "../../components/Mistakes.astro";
+import Needs from "../../components/Needs.astro";
+import Part from "../../components/Part.astro";
+
+<Gather
+  before="A TypeScript project, step by step"
+  after="The same job as one program in Tanda"
+  calls={[
+    { verb: "search", items: ["loadConfig"] },
+    { verb: "read", items: ["src/cli.ts", "src/config.test.ts", "src/config.ts", "src/jobs.ts", "src/report.ts", "src/server.ts"] },
+    { verb: "edit", items: ["src/cli.ts", "src/cli.ts", "src/config.test.ts", "src/config.test.ts", "src/config.ts", "src/jobs.ts", "src/jobs.ts", "src/report.ts", "src/report.ts", "src/server.ts", "src/server.ts", "src/server.ts"] },
+    { verb: "run", items: ["node --test"] },
+  ]}
+>
+
+```tanda title="rename.tanda"
+needs write("src"), exec("node")
+
+let old = r"\bloadConfig\b";
+let hits = search("src/**/*.ts", old);
+for path in hits.map(|h| h.path).unique() {
+  write(path, read(path).replace_re(old, "readConfig"));
+}
+let test = try_exec("node", ["--test"]);
+if test.code != 0 { fail(test.out); }
+f"renamed in {hits.len()} places, tests pass"
+```
+
+```text output wrap=false
+renamed in 12 places, tests pass
+~ src/cli.rs +2 -2
+~ src/config.rs +2 -2
+~ src/jobs.rs +2 -2
+~ src/lib.rs +1 -1
+~ src/report.rs +2 -2
+~ src/server.rs +3 -3
+```
+
+<Fragment slot="caption">
+
+A function gets a new name in a small TypeScript project. The `.ts` files on the left are the project being edited, and `rename.tanda` is the program that edits it. Step by step, every answer goes back to the model before the next call. As a program, the model writes once and reads once. The output is from a real run. The list of calls is an illustration and not a measurement: an agent can send several calls at once, or need fewer.
+
+</Fragment>
+</Gather>
+
+<Part look="wide">
+
+## A mistake is found before anything runs
+
+The checker reads the whole program first. It reports all it finds together, each mistake with its line and column, and with the repair when there is only one. Pick a mistake:
+
+<Mistakes
+  legend="Pick a mistake"
+  labels={["A field with a wrong name", "A value that may be missing", "A record where text belongs", "A write that was not declared", "Three of them at once"]}
+  tally={["Files read", "Files written", "Programs started"]}
+  note="This is always so when the checker refuses a program: it stops before the first line runs."
+>
+<Case>
+
+```tanda error=C020 del="amuont"
+needs write("reports")
+
+struct Sale { country: Str, amount: Float, refund: Option<Float> }
+
+let sales = read("sales.csv").csv::<Sale>();
+let net = sales.map(|s| s.amuont - s.refund.or(0.0)).sum();
+write("reports/net.json", {net: net}.to_json());
+net
+```
+
+```text output
+C020 6:27 Sale has no field "amuont", did you mean "amount"? fix: amount
+let net = sales.map(|s| s.amuont - s.refund.or(0.0)).sum();
+```
+
+</Case>
+<Case>
+
+```tanda error=C023 del="s.amount - s.refund"
+needs write("reports")
+
+struct Sale { country: Str, amount: Float, refund: Option<Float> }
+
+let sales = read("sales.csv").csv::<Sale>();
+let net = sales.map(|s| s.amount - s.refund).sum();
+write("reports/net.json", {net: net}.to_json());
+net
+```
+
+```text output
+C023 6:25 - does not work on Float and Option<Float>: take the value out of the Option with ? or .or(...), or write Some(...)
+let net = sales.map(|s| s.amount - s.refund).sum();
+```
+
+</Case>
+<Case>
+
+```tanda error=C023 del="{net: net}"
+needs write("reports")
+
+struct Sale { country: Str, amount: Float, refund: Option<Float> }
+
+let sales = read("sales.csv").csv::<Sale>();
+let net = sales.map(|s| s.amount - s.refund.or(0.0)).sum();
+write("reports/net.json", {net: net});
+net
+```
+
+```text output
+C023 7:27 expected Str, found {net: Float}: use str(...) or .to_json()
+write("reports/net.json", {net: net});
+```
+
+</Case>
+<Case>
+
+```tanda error=C060 del="write"
+struct Sale { country: Str, amount: Float, refund: Option<Float> }
+
+let sales = read("sales.csv").csv::<Sale>();
+let net = sales.map(|s| s.amount - s.refund.or(0.0)).sum();
+write("reports/net.json", {net: net}.to_json());
+net
+```
+
+```text output
+C060 5:1 the program uses write and does not say so: add needs write("reports/net.json") fix: needs write("reports/net.json")
+write("reports/net.json", {net: net}.to_json());
+```
+
+</Case>
+<Case>
+
+```tanda error=C060,C020,C023 del="amuont" del="{net: net}" del="write"
+struct Sale { country: Str, amount: Float, refund: Option<Float> }
+
+let sales = read("sales.csv").csv::<Sale>();
+let net = sales.map(|s| s.amuont - s.refund.or(0.0)).sum();
+write("reports/net.json", {net: net});
+net
+```
+
+```text output
+C060 5:1 the program uses write and does not say so: add needs write("reports/net.json") fix: needs write("reports/net.json")
+write("reports/net.json", {net: net});
+C020 4:27 Sale has no field "amuont", did you mean "amount"? fix: amount
+let net = sales.map(|s| s.amuont - s.refund.or(0.0)).sum();
+C023 5:27 expected Str, found {net: _}: use str(...) or .to_json()
+write("reports/net.json", {net: net});
+```
+
+</Case>
+</Mistakes>
+
+</Part>
+
+<Part look="field">
+
+## All files change, or none
+
+Changes wait in memory until the program ends well. The program itself sees them as done. After an error, every file is as it was.
+
+`tanda plan` shows the diffs and writes nothing. `tanda undo` takes back the last run that wrote files. What another program did after `exec` started it is outside of this, and the output says so.
+
+```tanda
+needs write("settings")
+
+for name in ["api", "web", "jobs"] {
+  let path = f"settings/{name}.toml";
+  edit(path, "timeout = 30", "timeout = 60");
+}
+```
+
+<Fragment slot="side">
+
+The third file does not have the text. The first two were already edited, and nothing is written:
+
+```toml title="settings/jobs.toml"
+workers = 4
+timeout = 45
+```
+
+```text output
+R014 5:3 the old text is not in settings/jobs.toml; the most similar:
+2: timeout = 45
+edit(path, "timeout = 30", "timeout = 60");
+```
+
+All three files have it, and all three are written:
+
+```toml title="settings/jobs.toml"
+workers = 4
+timeout = 30
+```
+
+```text output
+~ settings/api.toml +1 -1
+~ settings/jobs.toml +1 -1
+~ settings/web.toml +1 -1
+```
+
+</Fragment>
+</Part>
+
+<Part look="wide">
+
+## The first line says what it touches
+
+Reading inside the project is free. Writing, programs, the network and variables have to be declared, so a person or an agent sees them without reading the rest. What you allow on the command line is a second limit, and no program can widen it. At the start that is the project folder, no programs and no network.
+
+<Needs parts={[
+  { word: "write", scope: "reports", means: "Files in this folder and nowhere else" },
+  { word: "exec", scope: "git", means: "This program, without a shell. It can do whatever your account can" },
+  { word: "net", scope: "api.github.com", means: "HTTP with this host" },
+]} />
+
+</Part>
+
+<Part>
+
+## An answer has no words to spare
+
+The model reads everything that comes back. So a list of records is a table with the names once, a list of values is one per line, an edit is one line per file, and an error is one line with its place and the line of the program under it. Long results are cut, and the last line says how much is left.
+
+The [output page](/output/) has every form.
+
+<Fragment slot="side">
+
+```tanda
+files("src/**/*.ts")
+  .map(|f| {path: f.path, lines: read(f.path).lines().len()})
+  .sort_by(|r| -r.lines)
+```
+
+```text output
+path	lines
+src/lib.rs	6
+src/config.rs	3
+src/server.rs	3
+src/cli.rs	2
+src/jobs.rs	2
+src/report.rs	2
+```
+
+</Fragment>
+</Part>
+
+<Part>
+
+## What is measured
+
+<Fragment slot="side"><Measured lang="en" /></Fragment>
+
+</Part>
+
+<Part look="wide">
+
+## When something else is better
+
+A program is worth it when a job has several steps. Often another tool is the right one:
+
+| The job | Better |
+|---|---|
+| One small edit, or one look at a file | The tools that the agent already has |
+| Software that stays and grows | TypeScript, Python, Go, Rust. Tanda has no packages, no modules and no classes |
+| Statistics, images, anything with a library | Python |
+| One line around programs that exist | The shell |
+| Code that you do not trust | A container or a virtual machine. `needs` limits what the language does, not what a started program does |
+
+</Part>
+
+<Part>
+
+## Start
+
+[Install it](/install/), write a [first program](/first-program/), or [connect it to your agent](/agents/) over MCP. The [tour](/tour/) shows the whole language on one page.
+
+Agents can read [llms.txt](/llms.txt), or everything in one file, [llms-full.txt](/llms-full.txt).
+
+This is version 0.2, an early one. The [status page](/status/) says what works and what is missing.
+
+<Fragment slot="side">
+
+```sh frame="none"
+tanda plan rename.tanda                # the diffs, nothing written
+tanda --allow-exec=node rename.tanda   # run it
+tanda undo                             # take it back
+tanda mcp                              # serve it to an agent
+```
+
+</Fragment>
+</Part>

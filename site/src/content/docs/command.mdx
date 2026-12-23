@@ -1,0 +1,171 @@
+---
+title: Command
+description: Every form of tanda on the command line, its options, what they allow, and what it answers.
+---
+
+After this page you can run, check, test, plan and take back programs from a terminal or a script. This is version 0.2, and options can still change.
+
+| Command | Does |
+|---|---|
+| [`tanda FILE`](#tanda-file) | runs a program |
+| [`tanda -e 'CODE'`](#tanda-file) | runs this text |
+| [`tanda plan FILE`](#tanda-plan) | shows what it would change, and writes nothing |
+| [`tanda check FILE`](#tanda-check) | only checks it |
+| [`tanda test FILE`](#tanda-test) | runs its tests |
+| [`tanda undo`](#tanda-undo) | takes back the last run that wrote files |
+| [`tanda guide`](#tanda-guide-and-tanda-builtins) | prints the language in short, for agents |
+| [`tanda builtins [WORD]`](#tanda-guide-and-tanda-builtins) | prints the functions and methods |
+| `tanda mcp` | serves the language to agents over stdio, see [MCP](/mcp/) |
+| `tanda --help` `tanda --version` | the options, the version |
+
+In place of `FILE`, `plan`, `check` and `test` also take `-` for a program from stdin, or `-e 'CODE'`. A file that is called like a command is written with a path: `tanda ./check`.
+
+## Options
+
+| Option | Meaning |
+|---|---|
+| `--root DIR` | the project folder; without it, the current one |
+| `--allow-read DIR` | the program may also read there |
+| `--allow-write DIR` | the program may also write there |
+| `--read-only` | the program may write nothing |
+| `--allow-exec` `--allow-exec=git,node` | start every program, or these |
+| `--allow-net` `--allow-net=api.github.com` | reach every host, or these |
+| `--allow-env` `--allow-env=CI,HOME` | read every variable, or these |
+| `--json` | the result as one JSON object, see [Output](/output/#json) |
+| `--all` | does not cut long results |
+| `--seconds N` | the time limit, 60 without it |
+| `--plan` | the same as `tanda plan` |
+| `--fix` | with `tanda check FILE` |
+
+- Options may stand before or after the file. `--root=DIR` and `--root DIR` are the same, but the names of `--allow-exec`, `--allow-net` and `--allow-env` always follow a `=`.
+- `--allow-read`, `--allow-write` and the lists of names may be given several times and add up.
+- An option allows, and the `needs` of the program declares. Both are necessary: see [Effects](/effects/).
+- A program takes no arguments. Write the values into it, or let it read a file or a variable.
+
+## tanda FILE
+
+Runs the program in the project folder. What it prints is described in [Output](/output/).
+
+```sh
+tanda -e '[3, 1, 2].sort()'
+echo '"from stdin".upper()' | tanda -
+```
+
+```text
+1
+2
+3
+FROM STDIN
+```
+
+## tanda plan
+
+Runs the program, shows the value and the changes as unified diffs, and writes nothing. `exec` and `post` are refused, see [Effects](/effects/#seeing-a-run-before-it-happens).
+
+```text title="config.toml"
+port = 80
+```
+
+```sh
+tanda plan -e 'needs write("config.toml")
+edit("config.toml", "port = 80", "port = 8080")'
+```
+
+```text
+--- a/config.toml
++++ b/config.toml
+@@ -1 +1 @@
+-port = 80
++port = 8080
+```
+
+## tanda check
+
+Parses the program and checks its types and effects, and does not run it. It answers `ok` or the errors.
+
+With `--fix` it writes the repairs into the file. A repair is the text after `fix:` in a message. The check and the repairs repeat until nothing is left to repair. Look at the result: a repair is the likely one, and not always what was meant.
+
+```tanda title="sizes.tanda" error=C060
+let limit: Int = "100";
+let names = files("**").filter(|f| f.sise > limit);
+write("large.json", names.to_json());
+```
+
+```sh
+tanda check sizes.tanda; tanda check --fix sizes.tanda; cat sizes.tanda
+```
+
+```text
+C060 3:1 the program uses write and does not say so: add needs write("large.json") fix: needs write("large.json")
+write("large.json", names.to_json());
+C023 1:18 expected Int, found Str fix: 100
+let limit: Int = "100";
+C020 2:38 File has no field "sise", did you mean "size"? fix: size
+let names = files("**").filter(|f| f.sise > limit);
+repaired sizes.tanda
+ok
+needs write("large.json")
+let limit: Int = 100;
+let names = files("**").filter(|f| f.size > limit);
+write("large.json", names.to_json());
+```
+
+## tanda test
+
+Runs each `test "name" { ... }` of the program, and not the other statements. A test that fails shows what it printed and its error. What a test changes in files is taken back when it ends.
+
+```tanda title="double.tanda"
+fn double(n: Int) -> Int { n * 2 }
+
+test "doubles" { assert double(4) == 8 }
+test "keeps zero" {
+  print("about to fail");
+  assert double(0) == 1
+}
+```
+
+```sh
+tanda test double.tanda; echo "exit $?"
+```
+
+```text
+FAILED keeps zero
+about to fail
+R005 6:10 assert double(0) == 1: left is 0, right is 1
+assert double(0) == 1
+1 passed, 1 failed
+exit 1
+```
+
+## tanda undo
+
+Takes back the last run that wrote files, and prints what it changed to do so. It refuses when a file is no longer as that run left it. The rules are in [Effects](/effects/#taking-a-run-back).
+
+## tanda guide and tanda builtins
+
+`tanda guide` prints a short description of the language, made to be read by a model. `tanda builtins` prints every function and method with its signature, and `tanda builtins WORD` those that fit the word. It also knows names from other languages.
+
+```sh
+tanda builtins sorted
+```
+
+```text
+list.sort([T]) -> [T]  // a sorted copy
+list.sort_by([T], fn(T) -> U) -> [T]  // sorted by a key; equal ones keep their order
+```
+
+## Exit codes
+
+0 is a good end, 1 an error while running or a failed test, 2 a program that is refused or a wrong command line, and 130 a stop by Ctrl+C. The value goes to stdout and errors go to stderr. With `--json` both go to stdout.
+
+```sh
+tanda nofile.tanda; echo "exit $?"
+tanda --alow-exec -e '1'; echo "exit $?"
+```
+
+```text
+tanda: nofile.tanda: No such file or directory (os error 2)
+exit 2
+tanda: unknown option --alow-exec, did you mean --allow-exec?
+exit 2
+```

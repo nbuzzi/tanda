@@ -1,0 +1,129 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "tanda",
+  "displayName": "tanda",
+  "scopeName": "source.tanda",
+  "fileTypes": ["tanda"],
+  "patterns": [{ "include": "#code" }],
+  "repository": {
+    "code": {
+      "patterns": [
+        { "include": "#comments" },
+        { "include": "#needs" },
+        { "include": "#declarations" },
+        { "include": "#strings" },
+        { "include": "#numbers" },
+        { "include": "#keywords" },
+        { "include": "#types" },
+        { "include": "#calls" },
+        { "include": "#operators" }
+      ]
+    },
+    "comments": {
+      "patterns": [
+        { "name": "comment.line.double-slash.tanda", "match": "//.*$" },
+        { "name": "comment.line.number-sign.tanda", "match": "^\\s*#(?!\").*$" },
+        { "include": "#block-comment" }
+      ]
+    },
+    "block-comment": {
+      "name": "comment.block.tanda",
+      "begin": "/\\*",
+      "end": "\\*/",
+      "patterns": [{ "include": "#block-comment" }]
+    },
+    "needs": {
+      "begin": "^\\s*(needs)\\b",
+      "beginCaptures": { "1": { "name": "keyword.other.needs.tanda" } },
+      "end": "$|;",
+      "patterns": [
+        { "name": "support.function.effect.tanda", "match": "\\b(read|write|exec|net|env)\\b" },
+        { "include": "#comments" },
+        { "include": "#strings" },
+        { "name": "punctuation.separator.tanda", "match": "[(),]" }
+      ]
+    },
+    "declarations": {
+      "patterns": [
+        {
+          "match": "\\b(fn)\\s+([A-Za-z_]\\w*)",
+          "captures": { "1": { "name": "storage.type.function.tanda" }, "2": { "name": "entity.name.function.tanda" } }
+        },
+        {
+          "match": "\\b(struct|enum)\\s+([A-Za-z_]\\w*)",
+          "captures": { "1": { "name": "storage.type.tanda" }, "2": { "name": "entity.name.type.tanda" } }
+        },
+        { "match": "\\b(test)(?=\\s+\")", "name": "storage.type.test.tanda" },
+        { "match": "^\\s*(requires|ensures)\\b", "captures": { "1": { "name": "keyword.control.contract.tanda" } } }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.interpolated.triple.tanda",
+          "begin": "\\bf\"\"\"",
+          "end": "\"\"\"",
+          "patterns": [{ "include": "#hole" }]
+        },
+        { "name": "string.quoted.triple.tanda", "begin": "\"\"\"", "end": "\"\"\"" },
+        {
+          "name": "string.interpolated.tanda",
+          "begin": "\\bf\"",
+          "end": "\"",
+          "patterns": [{ "include": "#escape" }, { "include": "#hole" }]
+        },
+        { "name": "string.quoted.raw.tanda", "begin": "\\br(#+)\"", "end": "\"\\1" },
+        { "name": "string.quoted.raw.tanda", "begin": "\\br\"", "end": "\"" },
+        { "name": "string.quoted.double.tanda", "begin": "\"", "end": "\"", "patterns": [{ "include": "#escape" }] },
+        { "name": "string.quoted.single.tanda", "begin": "'", "end": "'|$", "patterns": [{ "include": "#escape" }] }
+      ]
+    },
+    "escape": { "name": "constant.character.escape.tanda", "match": "\\\\(u\\{[0-9A-Fa-f]{1,6}\\}|.)" },
+    "hole": {
+      "patterns": [
+        { "name": "constant.character.escape.tanda", "match": "\\{\\{|\\}\\}" },
+        {
+          "name": "meta.interpolation.tanda",
+          "begin": "\\{",
+          "beginCaptures": { "0": { "name": "punctuation.section.interpolation.begin.tanda" } },
+          "end": "(:[^{}\"]*)?(\\})",
+          "endCaptures": {
+            "1": { "name": "constant.other.format.tanda" },
+            "2": { "name": "punctuation.section.interpolation.end.tanda" }
+          },
+          "patterns": [{ "include": "#braces" }, { "include": "#code" }]
+        }
+      ]
+    },
+    "braces": { "begin": "\\{", "end": "\\}", "patterns": [{ "include": "#braces" }, { "include": "#code" }] },
+    "numbers": {
+      "patterns": [
+        { "name": "constant.numeric.hex.tanda", "match": "\\b0x[0-9A-Fa-f_]+\\b" },
+        { "name": "constant.numeric.binary.tanda", "match": "\\b0b[01_]+\\b" },
+        { "name": "constant.numeric.tanda", "match": "\\b\\d[\\d_]*(\\.\\d[\\d_]*)?([eE][+-]?\\d+)?\\b" }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        { "name": "constant.language.tanda", "match": "\\b(true|false)\\b" },
+        { "name": "storage.modifier.tanda", "match": "\\b(let|mut|const|struct|enum|fn)\\b" },
+        { "name": "keyword.control.tanda", "match": "(?<!\\.)\\b(if|else|match|while|for|in|loop|break|continue|return|try|assert)\\b" }
+      ]
+    },
+    "types": {
+      "patterns": [
+        { "name": "support.type.tanda", "match": "\\b(Int|Float|Str|Bool|Bytes|Json|Range|Option|Result|File|Hit|Out|Resp)\\b" },
+        { "name": "entity.name.type.tanda", "match": "\\b[A-Z][A-Za-z0-9_]*\\b" }
+      ]
+    },
+    "calls": {
+      "patterns": [{ "name": "entity.name.function.call.tanda", "match": "\\b[a-z_]\\w*(?=\\s*(\\(|::<))" }]
+    },
+    "operators": {
+      "patterns": [
+        { "name": "keyword.operator.tanda", "match": "->|=>|\\.\\.=?|[=!<>]=|&&|\\|\\||[-+*/%]=?|[=<>!?|&]" },
+        { "name": "punctuation.tanda", "match": "[{}()\\[\\],;:.]" }
+      ]
+    }
+  }
+}

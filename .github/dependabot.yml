@@ -1,0 +1,10 @@
+# The actions are pinned by commit, so nothing updates them by itself.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]

@@ -1,0 +1,170 @@
+---
+title: Programas y red
+description: Iniciar otros programas, llamar servicios HTTP y leer variables de entorno, dentro de los límites que pone el usuario.
+---
+
+Después de esta página podés ejecutar Git, unos tests o un pedido HTTP desde un programa y actuar según la respuesta.
+
+## Dos límites
+
+Un programa *declara* lo que toca con `needs`. El usuario lo *permite* al iniciar `tanda`. Los dos tienen que coincidir.
+
+| En el programa | En la línea de comandos |
+|---|---|
+| `needs exec("git")` | `--allow-exec=git` |
+| `needs net("api.github.com")` | `--allow-net=api.github.com` |
+| `needs env("CI")` | `--allow-env=CI` |
+
+Cuando falta la declaración, el programa se rechaza antes de ejecutarse, y el mensaje trae la línea que hay que agregar. Cuando el usuario no lo permitió, el programa se detiene con `R011`, y nada
+en el programa puede cambiar eso.
+
+Sin nombres, `needs exec` declara todos los programas que el usuario permite. Con nombres, quien lee ve enseguida qué puede iniciar el programa.
+
+## Iniciar un programa
+
+`exec(name, args)` ejecuta un programa en la carpeta del proyecto y da un registro con `code`, `out` y `err`. Los ejemplos con Git de esta página se ejecutan en un repositorio con estos dos
+archivos y un commit, de Ana:
+
+```py title="price.py"
+def total(prices):
+    return sum(prices)
+```
+
+```py title="test_price.py"
+import unittest
+from price import total
+
+class Test(unittest.TestCase):
+    def test_total(self):
+        self.assertEqual(total([1, 2]), 3)
+```
+
+```tanda check
+needs exec("git")
+
+let files = exec("git", ["ls-files"]).out.lines();
+let who = exec("git", ["log", "-1", "--format=%an"]).out.trim();
+f"{files.len()} files, last change by {who}"
+```
+
+```text output
+2 files, last change by Ana
+```
+
+No hay shell. Los argumentos son una lista y llegan como están: los espacios, las comillas, `*` y `$` no significan nada especial. Por eso tampoco hay pipes ni `&&`. Filtrá la
+salida en el programa:
+
+```tanda fragment
+let heads = exec("git", ["branch", "-a"]).out.lines().filter(|l| l.contains("release/"));
+```
+
+| Función | Cuando el programa termina con error |
+|---|---|
+| `exec(name, args)` | Tu programa se detiene con `R012`, y el mensaje trae las últimas líneas de la salida |
+| `try_exec(name, args)` | Mirás `code` |
+| `exec_in(name, args, text)` | Como `exec`, con este texto como entrada estándar |
+
+Usá `try_exec` cuando otro código de salida es una respuesta y no una falla:
+
+```tanda check
+needs exec("git")
+
+let r = try_exec("git", ["diff", "--quiet"]);
+match r.code {
+  0 => "nothing changed",
+  1 => "there are changes",
+  _ => fail(r.err),
+}
+```
+
+```text output
+nothing changed
+```
+
+## Archivos y programas juntos
+
+Los cambios que hizo tu programa están en el disco cuando empieza el otro. Si tu programa falla después, se deshacen. Así podés probar un cambio y conservarlo solo si pasan los tests:
+
+```tanda error=R008
+needs write("price.py"), exec("python3")
+
+edit("price.py", "sum(prices)", "sum(prices) + 1");
+let test = try_exec("python3", ["-B", "-m", "unittest", "-q"]);
+if test.code != 0 { fail("the tests do not pass, so price.py stays as it was"); }
+```
+
+```text output
+R008 5:21 the tests do not pass, so price.py stays as it was
+if test.code != 0 { fail("the tests do not pass, so price.py stays as it was"); }
+already ran: python3; what it did is not taken back
+```
+
+La última línea es un recordatorio: tus cambios se deshicieron, pero los archivos que escribió el *otro* programa, como una caché o un informe, siguen ahí.
+
+## HTTP
+
+`get(url)` y `post(url, body, headers)` dan un registro con `status`, `body` y `headers`. Un estado de 400 o más es un error.
+
+```tanda check
+needs net("api.github.com")
+
+let repo = get("https://api.github.com/repos/nodejs/node").body.json();
+{name: repo.full_name.str(), language: repo.language.str(), issues: repo.open_issues_count.int()}
+```
+
+```tanda check
+needs net("api.example.com"), env("API_TOKEN")
+
+let token = env("API_TOKEN").expect("set API_TOKEN");
+let body = {title: "Nightly report", tags: ["ci"]}.to_json();
+let answer = post("https://api.example.com/reports", body, {
+  "Content-Type": "application/json",
+  "Authorization": f"Bearer {token}",
+});
+answer.body.json().id.int()
+```
+
+En esta versión `get` no recibe encabezados. Cuando un servicio manda el pedido a otro host, ese host también tiene que estar permitido, y no recibe tus encabezados.
+
+## Varios a la vez
+
+`par_map` es `map` con varias llamadas al mismo tiempo. Los resultados vienen en el orden de la lista. Ayuda cuando cada llamada espera: a la red o a otro programa.
+
+```tanda check
+needs net("example.com", "example.org", "example.net")
+
+["example.com", "example.org", "example.net"].par_map(|host| {
+  host: host,
+  status: match try { get(f"https://{host}/").status } { Ok(s) => str(s), Err(e) => e },
+})
+```
+
+## Variables de entorno
+
+`env(name)` da un `Option<Str>`:
+
+```tanda
+needs env("TANDA_DOCS_MODE")
+
+env("TANDA_DOCS_MODE").or("the variable is not set")
+```
+
+```text output
+the variable is not set
+```
+
+Un resultado que ve tu agente entra en su contexto, y quizás en un log. No devuelvas ni muestres un secreto.
+
+## Con un plan
+
+`tanda plan` muestra los cambios sin escribirlos. No inicia programas ni manda un `post`, porque nadie puede saber de antemano qué harían. Un programa que llega
+a una llamada así se detiene ahí con `R011`. Un `get` funciona.
+
+Para planear un programa que termina con sus tests, planeá la parte que cambia archivos y después ejecutalo entero.
+
+## Límites
+
+Una ejecución tiene 60 segundos; `--seconds` lo cambia. Cuando se acaba el tiempo, se detienen los programas iniciados, con todo lo que ellos iniciaron. Un pedido HTTP tiene 30 segundos como máximo.
+
+Los límites no valen dentro del programa que iniciás. `--allow-exec=bash` permite todo.
+[Elegir lo que se permite](/es/agents/#elegir-lo-que-se-permite) dice más.

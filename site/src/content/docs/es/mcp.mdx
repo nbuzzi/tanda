@@ -1,0 +1,97 @@
+---
+title: MCP
+description: El servidor que le da Tanda a un agente, sus dos herramientas, sus argumentos y respuestas, y cómo se limita.
+---
+
+Después de esta página podés conectar un agente a Tanda, y sabés qué reciben y qué responden sus dos herramientas. [Conectar tu agente](/es/agents/) tiene los pasos para cada cliente.
+
+`tanda mcp` es un servidor del Model Context Protocol. Lee JSON-RPC 2.0 por stdin, un mensaje por línea, y responde por stdout. No abre ningún puerto.
+
+## Cómo se inicia
+
+Lo inicia el cliente. Muchos clientes aceptan una configuración con esta forma; dónde va lo dice la documentación de cada cliente:
+
+```json
+{
+  "mcpServers": {
+    "tanda": {
+      "command": "tanda",
+      "args": ["mcp", "--root", "/path/to/project", "--allow-exec=git"]
+    }
+  }
+}
+```
+
+- La carpeta del proyecto es `--root`, o la carpeta donde el cliente inicia el servidor.
+- Lo que permiten las opciones vale para todas las llamadas, y el modelo no lo puede ampliar. Las opciones son las del [comando](/es/command/#opciones), sin `--json` ni `--all`.
+- Con `--read-only`, los programas no pueden escribir. Con `--plan`, cada llamada es un plan.
+
+## La herramienta tanda
+
+Verifica un programa y lo ejecuta.
+
+| Argumento | Tipo | Significado |
+|---|---|---|
+| `code` | texto, obligatorio | el programa |
+| `plan` | true o false | muestra los cambios como diffs y no escribe nada |
+
+La respuesta es un solo texto, el mismo que [imprime el comando](/es/output/): líneas de `print`, valor, cambios, o los errores con `isError`. Un resultado demasiado largo se corta a las 200 líneas o 16 KB, con la cantidad de líneas que faltan.
+
+La descripción de la herramienta contiene el lenguaje resumido, los nombres de todas las funciones incluidas y lo que permitió el usuario, por ejemplo `Allowed: files of the project; exec git; no net; no env.`
+
+## La herramienta tanda_undo
+
+Deshace la última ejecución que cambió archivos, como [`tanda undo`](/es/effects/#deshacer-una-ejecución). No recibe argumentos, y responde con los archivos que cambió.
+
+## Una sesión
+
+Cada línea es un mensaje.
+
+```sh
+printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"demo","version":"1"}}}' \
+  '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"tanda","arguments":{"code":"needs write(\"a.txt\")\nwrite(\"a.txt\", \"one\\n\");\n1 + 1"}}}' \
+  | tanda mcp
+```
+
+```text
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"tanda","version":"0.2.0"}}}
+{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"2\n+ a.txt +1"}]}}
+```
+
+Un programa que falla es una respuesta, y no un error del protocolo, para que el modelo lea el mensaje y corrija el programa:
+
+```sh
+printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"tanda","arguments":{"code":"[1, 2].fliter(|n| n > 1)"}}}' \
+  | tanda mcp
+```
+
+```text
+{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"C021 1:8 [Int] has no method \"fliter\", did you mean \"filter\"? fix: filter\n[1, 2].fliter(|n| n > 1)"}],"isError":true}}
+```
+
+## El protocolo
+
+- Versiones `2025-11-25`, `2025-06-18`, `2025-03-26` y `2024-11-05`. Un cliente que pide otra recibe la más nueva.
+- Métodos `initialize`, `ping`, `tools/list` y `tools/call`. No hay recursos ni prompts.
+- Varios mensajes en una sola lista JSON se aceptan solo en las dos versiones más viejas.
+- Las llamadas se ejecutan en paralelo, así que sus respuestas pueden llegar en otro orden. Relacionalas por su `id`.
+- `notifications/cancelled` detiene una llamada. No cambia ningún archivo, y esa llamada no recibe respuesta.
+- Cuando se termina su entrada, el servidor espera las llamadas que siguen en curso, y termina.
+- Cada llamada tiene el límite de tiempo de `--seconds`; si no se da, 60 segundos.
+
+| Código | Cuándo |
+|---|---|
+| -32700 | la línea no es JSON |
+| -32600 | no es un pedido JSON-RPC 2.0, u otra llamada con el mismo `id` sigue en curso |
+| -32601 | método desconocido |
+| -32602 | herramienta desconocida, o falta un parámetro del protocolo |
+| -32603 | un error dentro de `tanda`; el servidor sigue |
+
+Un argumento equivocado para una herramienta, como que falte `code`, es una respuesta con `isError`.
+
+## De qué no protege
+
+El servidor se ejecuta con los permisos del usuario que lo inicia. `--allow-exec` le permite al modelo iniciar esos programas con cualquier argumento, y lo que hagan no tiene límite. Poné nombres en la opción, y no la uses si no hace falta. Un programa puede leer cualquier archivo de la carpeta del proyecto, y su resultado va al modelo.

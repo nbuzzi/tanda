@@ -1,0 +1,16 @@
+struct Customer { id: Int, country: Str }
+struct Order { customer: Int, cents: Int }
+
+let country = read("customers.json").json::<[Customer]>().map(|c| (c.id, c.country)).to_map();
+let mut totals: {Str: Int} = {:};
+let mut unknown = 0;
+for order in read("orders.csv").csv::<Order>() {
+  match country.get(order.customer) {
+    Some(name) => { totals[name] = totals.get(name).or(0) + order.cents; }
+    None => { unknown += 1; }
+  }
+}
+for (name, cents) in totals.pairs().sort() {
+  print(f"{name} {cents}");
+}
+print(f"unknown {unknown}");

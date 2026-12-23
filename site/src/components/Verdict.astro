@@ -1,0 +1,8 @@
+---
+// One measurement in two sentences. The numbers are those of bench/agents/report.py.
+import { verdict } from "../lib/measured.mjs";
+const { run, lang } = Astro.props;
+const [first, rest] = verdict(run, lang);
+---
+
+<p><strong>{first}</strong> {rest}</p>

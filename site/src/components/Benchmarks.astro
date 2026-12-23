@@ -1,0 +1,164 @@
+---
+// The results of the measurement with agents. Without runs it says so, and shows nothing that could look like a result.
+import { data, percent as percentIn, state } from "../lib/measured.mjs";
+import None from "./None.astro";
+import Verdict from "./Verdict.astro";
+
+const { lang } = Astro.props;
+const texts = {
+  en: {
+    metric: "Per solved task, with the language / without",
+    interval: "95% interval",
+    same: "the same",
+    claim: "the claim, a third",
+    task: "Task",
+    solved: "Solved without / with",
+    tokens: "Tokens without / with, median",
+    names: { "all tokens": "All tokens", "tokens by price": "Tokens by price", "output tokens": "Output tokens", turns: "Turns", seconds: "Seconds" },
+    favors: "The normal tools should win here",
+    setup: "Setup",
+  },
+  es: {
+    metric: "Por tarea resuelta, con el lenguaje / sin él",
+    interval: "Intervalo del 95 %",
+    same: "igual",
+    claim: "la afirmación, un tercio",
+    task: "Tarea",
+    solved: "Resueltas sin / con",
+    tokens: "Tokens sin / con, mediana",
+    names: { "all tokens": "Todos los tokens", "tokens by price": "Tokens por precio", "output tokens": "Tokens de salida", turns: "Turnos", seconds: "Segundos" },
+    favors: "Acá deberían ganar las herramientas normales",
+    setup: "Condiciones",
+  },
+}[lang as "en" | "es"];
+const percent = percentIn(lang);
+const [none, more] = state(lang);
+const short = (value: number | null) => (value === null ? "–" : new Intl.NumberFormat(lang, { notation: "compact", maximumFractionDigits: 1 }).format(value));
+const runs = [...data.runs].reverse() as any[];
+---
+
+{runs.length === 0 && <None title={none}>{more}</None>}
+{
+  runs.map((run) => {
+    const most = Math.max(1.25, ...run.metrics.map((metric: any) => metric.high ?? 0));
+    const at = (value: number) => `${((Math.min(value, most) / most) * 100).toFixed(2)}%`;
+    return (
+      <>
+        <Verdict run={run} lang={lang} />
+        <div class="plot not-content" aria-hidden="true">
+          <div class="scale">
+            <span style={`left:${at(data.plan.claim)}`}>{texts.claim}</span>
+            <span style={`left:${at(1)}`}>{texts.same}</span>
+          </div>
+          {run.metrics.map((metric: any) => (
+            <div class="row">
+              <span>{texts.names[metric.name as keyof typeof texts.names] ?? metric.name}</span>
+              <div class="track">
+                <i style={`left:${at(data.plan.claim)}`} />
+                <i style={`left:${at(1)}`} />
+                <b style={`left:${at(metric.low)};right:calc(100% - ${at(metric.high)})`} />
+                <em style={`left:${at(metric.value)}`} />
+              </div>
+              <span class="value">{percent(metric.value)}</span>
+            </div>
+          ))}
+        </div>
+        <table>
+          <thead><tr><th>{texts.metric}</th><th /><th>{texts.interval}</th></tr></thead>
+          <tbody>
+            {run.metrics.map((metric: any) => (
+              <tr>
+                <td>{texts.names[metric.name as keyof typeof texts.names] ?? metric.name}</td>
+                <td>{percent(metric.value)}</td>
+                <td>{percent(metric.low)} – {percent(metric.high)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <table>
+          <thead><tr><th>{texts.task}</th><th>{texts.solved}</th><th>{texts.tokens}</th></tr></thead>
+          <tbody>
+            {run.tasks.map((task: any) => (
+              <tr>
+                <td>{task.task}{task.favorsNormal && " *"}</td>
+                <td>{task.normal.solved}/{task.normal.runs} · {task.tanda.solved}/{task.tanda.runs}</td>
+                <td>{short(task.normal.median)} · {short(task.tanda.median)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p><small>* {texts.favors}. {texts.setup}: {run.agent}, {run.model}, {run.system}, Tanda {run.tanda}, {run.date}.</small></p>
+      </>
+    );
+  })
+}
+
+<style>
+  .plot {
+    margin-block: 2rem;
+    font-size: 0.9375rem;
+  }
+  .scale,
+  .row {
+    display: grid;
+    grid-template-columns: 9rem 1fr 4rem;
+    align-items: center;
+    gap: 1rem;
+    height: 2.25rem;
+  }
+  .scale {
+    position: relative;
+    display: block;
+    margin-inline: 10rem 5rem;
+    height: 1.5rem;
+    color: var(--ink-soft);
+    font-size: 0.8125rem;
+  }
+  .scale span {
+    position: absolute;
+    transform: translateX(-50%);
+    white-space: nowrap;
+  }
+  .track {
+    position: relative;
+    height: 100%;
+  }
+  .track i {
+    position: absolute;
+    inset-block: 0;
+    border-inline-start: 1px solid var(--ink-soft);
+  }
+  .track b {
+    position: absolute;
+    top: calc(50% - 1px);
+    height: 2px;
+    background: var(--green);
+  }
+  .track em {
+    position: absolute;
+    top: 50%;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: var(--green);
+    box-shadow: 0 0 0 2px var(--paper);
+    transform: translate(-50%, -50%);
+  }
+  .row > span {
+    line-height: 1.15;
+  }
+  .value {
+    color: var(--ink-strong);
+    font-variant-numeric: tabular-nums;
+    text-align: end;
+  }
+  @media (max-width: 40rem) {
+    .row {
+      grid-template-columns: 6.5rem 1fr 3rem;
+      gap: 0.5rem;
+    }
+    .scale {
+      margin-inline: 7rem 3.5rem;
+    }
+  }
+</style>

@@ -1,0 +1,11 @@
+needs write("out.json")
+
+let mut users = read("users.json").json().list();
+for i in 0..users.len() {
+  if users[i].score.int() < 10 {
+    users[i].active = false;
+  }
+  users[i].checked = true;
+}
+write("out.json", users.to_json());
+users.len()

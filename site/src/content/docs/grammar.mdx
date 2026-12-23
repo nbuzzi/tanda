@@ -1,0 +1,197 @@
+---
+title: Grammar
+description: The whole grammar of Tanda 0.2 in EBNF, from tokens to programs, with the rules that EBNF cannot say.
+---
+
+After this page you can write a parser, a highlighter or a generator for Tanda. [Syntax](/syntax/) explains the same forms with examples.
+
+The notation: `"x"` is this text, `a | b` one of the two, `[ a ]` at most once, `{ a }` any number of times, `( )` groups, and `? ... ?` says it in words. The start is `program`.
+
+The grammar has the forms of the language. The forms that are accepted by habit, such as `vec![1]` or `&x`, are in [Syntax](/syntax/#forms-from-other-languages).
+
+## Tokens
+
+```text
+name       = letter { letter | digit } ;            ? not a reserved word ?
+letter     = "a".."z" | "A".."Z" | "_" ;
+digit      = "0".."9" ;
+digits     = digit { digit | "_" } ;
+
+int        = digits
+           | "0x" hex { hex | "_" }
+           | "0b" ( "0" | "1" ) { "0" | "1" | "_" }
+           | "0o" octal { octal | "_" } ;
+float      = digits "." digits [ exponent ] | digits exponent ;
+exponent   = ( "e" | "E" ) [ "+" | "-" ] digits ;
+
+text       = '"' { char | escape } '"'
+           | "'" { char | escape } "'"              ? on one line ?
+           | "r" '"' { char } '"'
+           | "r#" '"' { char } '"#'                 ? any number of #, the same at both ends ?
+           | '"""' { char } '"""'
+           | "'''" { char } "'''" ;
+escape     = "\" ( "n" | "r" | "t" | "0" | "\" | '"' | "'" | "/" | "{" | "}" )
+           | "\x" hex hex
+           | "\u{" hex { hex } "}"
+           | "\u" hex hex hex hex
+           | "\" line-break { space | line-break } ;
+
+ftext      = ( "f" | "rf" ) text-with-holes ;
+hole       = "{" expression [ ":" format ] "}" ;    ? "{{" and "}}" are braces ?
+format     = [ [ char ] ( "<" | "^" | ">" ) ] [ "+" ] [ "#" ] [ "0" ] [ digits ] [ "," ]
+             [ "." digits ] [ "x" | "X" | "b" | "o" | "e" | "E" | "?" | "d" | "f" | "s" ] ;
+
+comment    = "//" ? to the end of the line ?
+           | "#" ? to the end of the line ?
+           | "/*" { char | comment } "*/" ;
+```
+
+- Reserved words: `const struct enum fn let mut if else match while for in loop break continue return try assert true false`.
+- `needs`, `test`, `requires` and `ensures` are names, except where the rules below expect them. `result` is a name that `ensures` gives.
+- Spaces, line breaks and comments separate tokens and mean nothing else, apart from the ends of statements below.
+- After a `.`, digits are a position in a tuple and no float: `t.0.1` is `(t.0).1`.
+
+## Programs and declarations
+
+```text
+program     = { needs | test | declaration | statement } [ expression ] ;
+
+needs       = "needs" need { "," need } end ;
+need        = ( "read" | "write" | "exec" | "net" | "env" ) [ "(" text { "," text } [ "," ] ")" ] ;
+test        = "test" text block ;
+
+declaration = const | struct | enum | function ;
+const       = "const" name [ ":" type ] "=" expression end ;
+struct      = "struct" name "{" [ field-type { "," field-type } [ "," ] ] "}" ;
+field-type  = field-name ":" type ;
+enum        = "enum" name "{" [ case { "," case } [ "," ] ] "}" ;
+case        = name [ "(" type { "," type } [ "," ] ")" ] ;
+
+function    = "fn" name "(" [ parameter { "," parameter } [ "," ] ] ")" [ "->" type ]
+              { "requires" head { "," head } | "ensures" head { "," head } }
+              block ;
+parameter   = name ":" type ;
+field-name  = ? a name or a reserved word ? ;
+```
+
+A declaration in a block means the same as one at the top level.
+
+## Statements
+
+```text
+block       = "{" { declaration | statement } [ expression ] "}" ;
+statement   = let | expression end | block-like ;
+let         = "let" [ "mut" ] pattern [ ":" type ] "=" expression [ "else" block ] end ;
+block-like  = block | if | match | while | for | loop | try ;
+end         = ";" | ? a line break before a token that cannot go on with the statement ?
+            | ? before "}" or the end of the program ? ;
+```
+
+- The expression at the end, without `;`, is the value of the block or of the program.
+- A statement that begins with one of `block-like` ends at its `}`, so a line that begins with `-`, `*`, `(` or `[` after it is a new statement. It goes on only when `.`, `?`, or an operator that cannot begin an expression follows.
+
+## Expressions
+
+From weak to strong:
+
+```text
+expression  = assignment | range ;
+assignment  = place ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" ) expression ;
+place       = name | postfix "." field | postfix "[" expression "]"
+            | "(" place { "," place } ")" ;
+
+range       = or [ ( ".." | "..=" ) or ] ;
+or          = and { "||" and } ;
+and         = comparison { "&&" comparison } ;
+comparison  = sum [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" ) sum ] ;
+sum         = product { ( "+" | "-" ) product } ;
+product     = unary { ( "*" | "/" | "%" ) unary } ;
+unary       = { "-" | "!" } postfix ;
+
+postfix     = primary { "?"
+                      | "(" [ arguments ] ")"
+                      | "[" index "]"
+                      | "." field [ [ "::" "<" types ">" ] "(" [ arguments ] ")" ] } ;
+field       = field-name | digits ;
+arguments   = expression { "," expression } [ "," ] ;
+index       = expression | [ or ] ( ".." | "..=" ) or | [ or ] ".." ;
+types       = type { "," type } [ "," ] ;
+```
+
+```text
+primary     = int | float | text | ftext | "true" | "false"
+            | name [ "::" "<" types ">" ]
+            | name "::" name
+            | "(" ")"
+            | "(" expression ")"
+            | "(" expression "," [ expression { "," expression } [ "," ] ] ")"
+            | "[" [ arguments ] "]"
+            | "[" expression ";" expression "]"
+            | record | map | lambda | block-like
+            | "return" [ expression ] | "break" | "continue"
+            | "assert" expression [ "," expression ] ;
+
+record      = [ name ] "{" [ field-value { "," field-value } [ "," ] ] [ ".." expression ] "}" ;
+field-value = field-name ":" expression | name ;
+map         = "{" ":" "}"
+            | "{" pair { "," pair } [ "," ] "}" ;
+pair        = ( text | ftext | int | "-" int | "true" | "false" | "(" expression ")" ) ":" expression ;
+lambda      = "|" [ lambda-param { "," lambda-param } [ "," ] ] "|" ( expression | "->" type block ) ;
+lambda-param = pattern [ ":" type ] ;
+```
+
+- `head` below is an expression in which `name {` is a name before a block, and no record. Inside of parentheses or brackets a record can stand again.
+- Without a name before it, `{` begins a map when a key and `:` follow, a record when a name with `:` or `,` follows or `..` does, and a block in every other case. `{}` is an empty block.
+
+```text
+head        = expression ;
+if          = "if" condition block [ "else" ( block | if ) ] ;
+condition   = head | "let" pattern "=" head ;
+match       = "match" head "{" { arm } "}" ;
+arm         = pattern [ "if" expression ] "=>" expression [ "," ] ;
+while       = "while" head block ;
+for         = "for" pattern "in" head block ;
+loop        = "loop" block ;
+try         = "try" block ;
+```
+
+The comma after an arm may be left out when a line break or a `}` ends the arm.
+
+## Patterns
+
+```text
+pattern     = [ "|" ] one { "|" one } ;
+one         = "_"
+            | [ "mut" ] name                        ? a constant or a case when it begins with an uppercase letter ?
+            | number | text | "true" | "false" | "(" ")"
+            | [ whole ] ".." [ whole ] | [ whole ] "..=" whole
+            | "(" pattern ")"
+            | "(" pattern "," [ pattern { "," pattern } [ "," ] ] ")"
+            | [ name "::" ] name [ "(" [ pattern { "," pattern } [ "," ] ] ")" ]
+            | [ name ] "{" [ field-pattern { "," field-pattern } [ "," ] ] [ ".." ] "}" ;
+field-pattern = field-name ":" pattern | [ "mut" ] name ;
+number      = [ "-" ] ( int | float ) ;
+whole       = [ "-" ] int ;
+```
+
+`Some`, `None`, `Ok` and `Err` are cases like those of an `enum`. In the parameters of a lambda, `|` ends the list, so a pattern with `|` stands in parentheses there.
+
+## Types
+
+```text
+type        = "_"                                   ? only in let, lambdas and ::<...> ?
+            | name                                  ? Int, Str, a struct, an enum ... ?
+            | "[" type "]"
+            | "{" type ":" type "}"
+            | "{" [ field-type { "," field-type } [ "," ] ] "}"
+            | "(" ")"
+            | "(" type ")"
+            | "(" type "," [ type { "," type } [ "," ] ] ")"
+            | "Option" "<" type ">"
+            | "Result" "<" type [ "," type ] ">"
+            | "fn" "(" [ types ] ")" [ "->" type ] ;
+```
+
+`{Str: Int}` is a map. One pair is a map when what stands before the `:` is `Str`, `Int`, `Bool` or a tuple, and a record when it is any other name.
+
+Blocks, expressions and types can stand inside of each other 200 times.

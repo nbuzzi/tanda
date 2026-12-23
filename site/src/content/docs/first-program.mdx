@@ -1,0 +1,116 @@
+---
+title: Your first program
+description: Read a file, compute something, see a mistake reported before it runs, and write a result.
+---
+
+After this page you can write a program that reads data, checks it and writes a file, and you can read the messages of `tanda`.
+
+You need the command `tanda`; [Install](/install/) says how to get it. Make an empty folder and work in it.
+
+## Read some data
+
+Save this as `sizes.csv`:
+
+```csv title="sizes.csv"
+name,size
+logo.png,48200
+intro.mp4,9120000
+notes.txt,310
+```
+
+And this as `big.tanda`:
+
+```tanda title="big.tanda"
+struct Row { name: Str, size: Int }
+
+let rows = read("sizes.csv").csv::<Row>();
+rows.filter(|r| r.size > 1000).sort_by(|r| -r.size)
+```
+
+Run it with `tanda big.tanda`:
+
+```text output
+name	size
+intro.mp4	9120000
+logo.png	48200
+```
+
+There is no `main` and no import. Statements run from top to bottom, and the last expression without `;` is the result. A list of records comes
+out as a table, with tabs between the columns.
+
+`csv::<Row>()` reads the text as a list of `Row`. The type says that `size` is a whole number, so a line with `size` equal to `12kb` stops the
+program and says which line it was.
+
+## Make a mistake
+
+Write `r.sise` instead of `r.size`:
+
+```tanda error=C020
+struct Row { name: Str, size: Int }
+
+let rows = read("sizes.csv").csv::<Row>();
+rows.filter(|r| r.sise > 1000)
+```
+
+```text output
+C020 4:19 Row has no field "sise", did you mean "size"? fix: size
+rows.filter(|r| r.sise > 1000)
+```
+
+The message has a code, the line and column, what is wrong, and the text that repairs it. Then comes the line of your program. **Nothing ran**:
+the program is checked as a whole first, so the file was not even read. `tanda check --fix big.tanda` puts the repair into the file.
+
+## Write a file
+
+Reading inside your project needs no permission. Writing has to be declared. Without the declaration, the message shows what to add:
+
+```tanda error=C060
+let count = read("sizes.csv").lines().len() - 1;
+write("count.txt", f"{count} files\n");
+```
+
+```text output
+C060 2:1 the program uses write and does not say so: add needs write("count.txt") fix: needs write("count.txt")
+write("count.txt", f"{count} files\n");
+```
+
+With the line `needs` it runs:
+
+```tanda
+needs write("count.txt")
+
+let count = read("sizes.csv").lines().len() - 1;
+write("count.txt", f"{count} files\n");
+```
+
+```text output
++ count.txt +1
+```
+
+`+ count.txt +1` says that a file was created, with one line. A changed file shows `~`, a deleted one `-`.
+
+## Look first, and take back
+
+To see what a program would change without changing it, use `tanda plan`:
+
+```tanda plan
+needs write("sizes.csv")
+
+edit("sizes.csv", "notes.txt,310", "notes.txt,320");
+```
+
+```text output
+--- a/sizes.csv
++++ b/sizes.csv
+@@ -2,3 +2,3 @@
+ logo.png,48200
+ intro.mp4,9120000
+-notes.txt,310
++notes.txt,320
+```
+
+And if you ran it and it was a mistake, `tanda undo` takes back the last run that wrote files, as long as the files are still as that run left them.
+
+## Next
+
+The [tour](/tour/) shows the whole language in one sitting.

@@ -1,0 +1,133 @@
+---
+title: Desde Python
+description: Lo que sabés de Python, cómo se escribe acá y las trampas entre los dos.
+---
+
+Después de esta página podés pasar un script corto de Python a un programa en Tanda, y sabés dónde la misma idea se comporta de otra manera.
+
+## Lo mismo, lado a lado
+
+| Python | Tanda |
+|---|---|
+| `x = 5` | `let x = 5;`, o `let mut x = 5;` cuando cambia |
+| `def f(x: int) -> int:` | `fn f(x: Int) -> Int { ... }` |
+| `lambda x: x + 1` | `\|x\| x + 1` |
+| `len(xs)` | `xs.len()` |
+| `int(s)`, `str(n)`, `float(n)` | `s.int()`, `str(n)`, `n.float()` |
+| `[f(x) for x in xs if g(x)]` | `xs.filter(g).map(f)` |
+| `{k: v for k, v in pairs}` | `pairs.to_map()` |
+| `x in xs`, `k in d` | `xs.contains(x)`, `d.has(k)` |
+| `a if c else b` | `if c { a } else { b }` |
+| `elif` | `else if` |
+| `for i, x in enumerate(xs):` | `for (i, x) in xs.enumerate() { }` |
+| `for k, v in d.items():` | `for (k, v) in d { }` |
+| `range(10)`, `range(1, 11)` | `0..10`, `1..=10` |
+| `xs[1:3]`, `xs[-1]` | `xs[1..3]`, `xs[-1]` |
+| `xs[::-1]` | `xs.rev()` |
+| `", ".join(xs)` | `xs.join(", ")` |
+| `f"{x:.2f}"` | `f"{x:.2}"` |
+| `r"\d+"`, `"""text"""` | Lo mismo, y `"""` es crudo |
+| `{}`, `{"a": 1}` | `{:}`, `{"a": 1}` |
+| `None` | `None`, pero solo como `Option` |
+| `d.get("a", 0)` | `d.get("a").or(0)` |
+| `d["a"]`, o un `KeyError` | `d["a"]`, o el error `R002` |
+| `try:` ... `except Exception as e:` | `match try { ... } { Ok(v) => ..., Err(e) => ... }` |
+| `raise ValueError("no")` | `fail("no")` |
+| `open(p).read()` | `read(p)` |
+| `Path(".").glob("**/*.py")` | `files("**/*.py")` |
+| `json.loads(s)` | `s.json()` |
+| `csv.DictReader(f)` | `text.csv()` |
+| `re.findall(p, s)`, `re.sub(p, new, s)` | `s.find_all(p)`, `s.replace_re(p, new)` |
+| `subprocess.run(["git", "status"], check=True)` | `exec("git", ["status"])` |
+| `os.environ.get("CI")` | `env("CI")` |
+| `sorted(xs, key=f, reverse=True)` | `xs.sort_by(f).rev()` |
+| `sum(x.n for x in xs)` | `xs.map(\|x\| x.n).sum()` |
+| `collections.Counter(xs)` | `xs.group_by(\|x\| x).pairs().map(\|(k, v)\| (k, v.len())).to_map()` |
+
+Se aceptan `True`, `False`, `and`, `or`, `not`, `'text'` y los comentarios con `#`. También nombres como `append`, `strip`, `startswith` e `items`.
+Para la mayoría de los otros, el mensaje dice cómo se escribe acá.
+
+## Un script, antes y después
+
+```py
+import json
+from pathlib import Path
+
+names = []
+for path in sorted(Path("packages").glob("*/package.json")):
+    data = json.loads(path.read_text())
+    if not data.get("private"):
+        names.append({"name": data["name"], "version": data["version"]})
+for n in names:
+    print(n["name"], n["version"])
+```
+
+Con estos archivos:
+
+```json title="packages/core/package.json"
+{"name": "core", "version": "2.1.0"}
+```
+
+```json title="packages/tools/package.json"
+{"name": "tools", "version": "0.3.0", "private": true}
+```
+
+```tanda
+struct Package { name: Str, version: Str, private: Option<Bool> }
+
+files("packages/*/package.json")
+  .map(|f| read(f.path).json::<Package>())
+  .filter(|p| !p.private.or(false))
+  .map(|p| {name: p.name, version: p.version})
+```
+
+```text output
+name	version
+core	2.1.0
+```
+
+## Trampas
+
+**La división.** `7 / 2` es `3`, porque los dos son `Int`. Python da `3.5`. Escribí `7.0 / 2` o `n.float() / 2`. Con números negativos Python redondea hacia abajo, y Tanda corta hacia el cero:
+
+```tanda
+[7 / 2, -7 / 2, -7 % 3]
+```
+
+```text output
+3
+-3
+-1
+```
+
+En Python, `-7 // 2` es `-4` y `-7 % 3` es `2`.
+
+**Nada es verdadero o falso salvo `Bool`.** `if name:` no existe. Escribí lo que querés decir: `if !name.is_empty()`, `if count != 0`, `if let Some(x) = found`.
+
+**`sort` da una lista nueva.** `xs.sort()` no cambia nada por sí solo, como `sorted` en Python. El verificador te avisa cuando no usás el resultado:
+
+```tanda error=C023
+let mut xs = [3, 1, 2];
+xs.sort();
+xs
+```
+
+```text output
+C023 2:1 .sort() gives back a new value and changes nothing, and this value is not used: write xs = xs.sort() fix: xs = xs.sort()
+xs.sort();
+```
+
+**La asignación copia.** Después de `let mut b = a;`, un cambio en `b` no aparece en `a`. En Python los dos nombres son la misma lista.
+
+**Una lambda no puede cambiar lo que está afuera.** No hay `nonlocal`. Usá `for`, o `fold`.
+
+**Los registros no son diccionarios.** `{name: "x"}` es un registro: sus campos se conocen al verificar el programa, y escribís `r.name`. `{"name": "x"}` es un mapa, y todos sus valores son de un tipo.
+
+**Los números enteros tienen un final.** `Int` tiene 64 bits. Un resultado que no entra es un error, y no crece como en Python.
+
+**No hay sangría obligatoria.** Los bloques van entre `{ }`, y `;` termina una sentencia. La última expresión sin `;` es el resultado, así que al final no hace falta mostrar nada.
+
+## Lo que no hay
+
+No hay clases, excepciones con tipos, generadores, decoradores, comprensiones de listas, `with`, imports ni paquetes. Cuando necesites una biblioteca, quedate en Python: mirá
+[Casos en que no conviene](/es/why/#casos-en-que-no-conviene).

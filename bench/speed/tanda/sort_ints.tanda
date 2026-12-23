@@ -1,0 +1,2 @@
+let numbers = (0..1_000_000).map(|i| i * i % 1_000_003 * 617 % 999_983).sort();
+f"{numbers[0]} {numbers[500_000]} {numbers[-1]}"

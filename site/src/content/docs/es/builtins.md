@@ -1,0 +1,282 @@
+---
+title: Funciones incluidas
+description: Las 160 funciones y métodos incluidos, con sus tipos y lo que tocan.
+editUrl: false
+---
+
+<!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
+
+Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 160. `tanda builtins PALABRA` busca lo mismo en la terminal.
+
+`[T].map(fn(T) -> U) -> [U]` es un método: se llama `xs.map(f)`. `T`, `U`, `K`, `V` y `E` son cualquier tipo. Una función sin punto adelante también se puede llamar como método de su primer argumento: `read(p)` y `p.read()` son lo mismo. Un rango sirve donde sirve una lista de Int.
+
+Una función incluida que falla detiene el programa, y no cambia ningún archivo. [Errores](/es/errors/) explica cómo seguir en ese caso.
+
+## Archivos
+
+| Forma | Toca | Qué hace |
+|---|---|---|
+| <code id="fn-read"><b>read</b>(Str) <i>-&#62;</i> Str</code> | `read` | El texto de un archivo, con `\n` como fin de línea sin importar cuál tenga el archivo. Error R010 si el archivo no está, y R004 si no es UTF-8 o UTF-16 válido: para esos, usá `read_bytes`. Un archivo de más de 100 MB es R009. |
+| <code id="fn-read_bytes"><b>read_bytes</b>(Str) <i>-&#62;</i> Bytes</code> | `read` | Los bytes de cualquier archivo, sin cambios. Error R010 si el archivo no está. Para comparar archivos alcanza con `read_bytes(path).sha256()`. |
+| <code id="fn-exists"><b>exists</b>(Str) <i>-&#62;</i> Bool</code> | `read` | Dice si en esa ruta hay un archivo o una carpeta. Un enlace cuenta según adónde lleva. Ve lo que el propio programa ya escribió o borró. |
+| <code id="fn-stat"><b>stat</b>(Str) <i>-&#62;</i> File</code> | `read` | Lo que se sabe de un archivo o carpeta: ruta, nombre, extensión sin el punto, tamaño en bytes, segundos desde 1970 de su último cambio y si es una carpeta. El tamaño de una carpeta es 0. Error R010 si no está. |
+| <code id="fn-files"><b>files</b>(Str) <i>-&#62;</i> [File]</code> | `read` | Los archivos que coinciden con un glob, ordenados por ruta. `*` y `?` no salen del nombre de una carpeta, `**` atraviesa carpetas, y también sirven `[ab]` y `{a,b}`. Una ruta sin estos signos es ese archivo, o todos los que están debajo de esa carpeta. Deja afuera lo que git ignora y `.git`. Si nada coincide, la lista está vacía; solo es error R010 si no está la carpeta que va antes del primer signo. |
+| <code id="fn-search"><b>search</b>(Str, Str) <i>-&#62;</i> [Hit]</code> | `read` | Cada línea que coincide con una regex en los archivos de un glob, con su ruta y su número, que empieza en 1. El glob va primero: `search("src/**/*.rs", r"TODO\|FIXME")`. Los archivos que no son texto se saltean, y si no hay ninguna línea la lista está vacía. Más de 10 000 líneas es error R009; una regex mal escrita, R004. |
+| <code id="fn-write"><b>write</b>(Str, Str)</code> | `write` | Crea un archivo o reemplaza todo su texto. Crea las carpetas que falten. Un archivo que ya está conserva su BOM, su codificación y sus fines de línea, y volver a escribir el mismo texto no cuenta como cambio. |
+| <code id="fn-write_bytes"><b>write_bytes</b>(Str, Bytes)</code> | `write` | Crea un archivo o reemplaza todos sus bytes, exactamente como se los das. Crea las carpetas que falten. |
+| <code id="fn-append"><b>append</b>(Str, Str)</code> | `write` | Agrega texto al final de un archivo, y lo crea si no está. No agrega un salto de línea por su cuenta: `append("log.txt", "done\n")`. |
+| <code id="fn-edit"><b>edit</b>(Str, Str, Str)</code> | `write` | Reemplaza el único lugar donde está el texto viejo. Error R014 si no está, con las líneas más parecidas, o si está más de una vez, con los números de esas líneas. Los fines de línea no importan. `edit("app.toml", "port = 80", "port = 8080")`. |
+| <code id="fn-edit_all"><b>edit_all</b>(Str, Str, Str) <i>-&#62;</i> Int</code> | `write` | Reemplaza todos los lugares donde está el texto viejo y dice cuántos eran. Error R014 si no hay ninguno. |
+| <code id="fn-patch"><b>patch</b>(Str) <i>-&#62;</i> Int</code> | `write` | Aplica un diff unificado, como el que escribe `git diff`, a uno o varios archivos, y dice a cuántos. Puede crear, borrar y renombrar archivos. Una parte puede estar hasta 200 líneas más lejos de lo que dice el diff. Si una parte no entra, no se aplica nada: error R014 con la línea que difiere. |
+| <code id="fn-remove"><b>remove</b>(Str)</code> | `write` | Borra un archivo, un enlace o una carpeta vacía. Error R010 si no está o si la carpeta tiene algo adentro: para eso está `remove_all`. |
+| <code id="fn-remove_all"><b>remove_all</b>(Str) <i>-&#62;</i> Int</code> | `write` | Borra una carpeta con todo lo que tiene, también lo que git ignora, y dice cuántos archivos eran. Error R010 si no está. |
+| <code id="fn-rename"><b>rename</b>(Str, Str)</code> | `write` | Mueve un archivo o una carpeta a otra ruta, y crea las carpetas que falten ahí. Error R010 si en la ruta nueva ya hay algo. |
+| <code id="fn-copy"><b>copy</b>(Str, Str)</code> | `write` | Copia un archivo. Si en la ruta nueva ya hay uno, lo reemplaza, y crea las carpetas que falten. No copia carpetas enteras: recorré `files(...)`. |
+
+## Programas, red y entorno
+
+| Forma | Toca | Qué hace |
+|---|---|---|
+| <code id="fn-exec"><b>exec</b>(Str, [Str]) <i>-&#62;</i> Out</code> | `exec` | Ejecuta un programa y da su código de salida, su salida y sus errores. Error R012 si el código no es 0, con lo que dijo el programa, o si el programa no existe. No hay shell, así que cada argumento llega tal cual: `exec("git", ["log", "-1", "--format=%s"]).out.trim()`. |
+| <code id="fn-try_exec"><b>try_exec</b>(Str, [Str]) <i>-&#62;</i> Out</code> | `exec` | Como `exec`, pero un código distinto de 0 no es un error: mirá `.code`. Si el programa no existe, sigue siendo error R012. |
+| <code id="fn-exec_in"><b>exec_in</b>(Str, [Str], Str) <i>-&#62;</i> Out</code> | `exec` | Como `exec`, y le da al programa un texto como entrada: `exec_in("sort", ["-u"], "b\na\n").out`. |
+| <code id="fn-get"><b>get</b>(Str) <i>-&#62;</i> Resp</code> | `net` | Pide una dirección con HTTP GET. Error R013 si no hay conexión en 30 segundos, si el estado es 400 o más y después de 10 redirecciones; error R004 si la respuesta no es texto. Los nombres de `headers` van en minúsculas: `get(url).headers["content-type"]`. |
+| <code id="fn-post"><b>post</b>(Str, Str, &#123;Str: Str&#125;) <i>-&#62;</i> Resp</code> | `net` | Envía un texto con HTTP POST y estos encabezados. Sin `content-type` va como texto común, así que JSON lo necesita: `post(url, data.to_json(), {"content-type": "application/json"})`. Los errores son los de `get`. En un plan se rechaza, y nada lo puede deshacer. |
+| <code id="fn-env"><b>env</b>(Str) <i>-&#62;</i> Option&#60;Str&#62;</code> | `env` | El valor de una variable del entorno, o None si no está definida. Una variable definida y vacía es `Some("")`. |
+
+## En todas partes
+
+| Forma | Qué hace |
+|---|---|
+| <code id="fn-print"><b>print</b>(T)</code> | Muestra un valor en una línea antes del resultado. Acepta cualquier tipo, pero un solo argumento: `print(f"{name}: {size}")`. None se muestra como `None`, y las listas y registros, como JSON. |
+| <code id="fn-fail"><b>fail</b>(Str) <i>-&#62;</i> !</code> | Detiene el programa con error R008 y este mensaje, y no cambia ningún archivo. Va donde se espera un valor de cualquier tipo, por ejemplo en una rama de `match`. Dentro de `try`, el mensaje pasa a ser el `Err`. |
+| <code id="fn-min"><b>min</b>(T, T) <i>-&#62;</i> T</code> | El menor de dos valores que tienen orden: números, textos, Bool, y tuplas y listas de estos. `min(3, 8)` da `3`. Para una lista está `xs.min()`. |
+| <code id="fn-max"><b>max</b>(T, T) <i>-&#62;</i> T</code> | El mayor de dos valores que tienen orden. `max("a", "b")` da `"b"`. Para una lista está `xs.max()`. |
+| <code id="fn-str"><b>str</b>(T) <i>-&#62;</i> Str</code> | Cualquier valor como texto: un Str tal cual, una lista o un registro como JSON en una línea. `str(2.0)` da `"2.0"` y `str([1, 2])` da `"[1,2]"`. Un f-string hace lo mismo: `f"{x}"`. |
+| <code id="fn-now"><b>now</b>() <i>-&#62;</i> Int</code> | La hora en segundos enteros desde el comienzo de 1970 en UTC. `now() - f.modified` es la edad de un archivo. |
+| <code id="fn-date"><b>date</b>(Int) <i>-&#62;</i> Str</code> | Los segundos desde 1970 como fecha en UTC. `date(0)` da `"1970-01-01T00:00:00Z"`, y `date(0)[..10]` da `"1970-01-01"`. Fuera de los años 0 a 9999 es error R001. |
+| <code id="fn-path_join"><b>path_join</b>(Str, Str) <i>-&#62;</i> Str</code> | Une dos partes de una ruta con un solo `/`. `path_join("src/", "/a.rs")` da `"src/a.rs"`, y una parte vacía no agrega nada. No resuelve los `..`. |
+| <code id="fn-to_json"><b>to_json</b>(T) <i>-&#62;</i> Str</code> | Cualquier valor como JSON en una línea, con los campos y claves en su orden. `[1, 2].to_json()` da `"[1,2]"`. None es null, y las claves que no son texto pasan a texto. `inf` y `NaN` son error R004. Las funciones y los Bytes los rechaza el verificador. |
+| <code id="fn-to_json_pretty"><b>to_json_pretty</b>(T) <i>-&#62;</i> Str</code> | Lo mismo que `to_json`, en varias líneas con 2 espacios. No termina con un salto de línea: `write("a.json", data.to_json_pretty() + "\n")`. |
+| <code id="fn-to_yaml"><b>to_yaml</b>(T) <i>-&#62;</i> Str</code> | Cualquier valor como YAML. Un texto que se podría leer como otra cosa, como `"yes"` o `"007"`, va entre comillas. No conserva los comentarios de un archivo leído. |
+
+## Texto: Str
+
+| Forma | Qué hace |
+|---|---|
+| <code id="fn-str-len">Str.<b>len</b>() <i>-&#62;</i> Int</code> | La cantidad de caracteres, no de bytes. `"añb".len()` da `3`; `"añb".bytes().len()` da `4`. |
+| <code id="fn-str-is_empty">Str.<b>is_empty</b>() <i>-&#62;</i> Bool</code> | Dice si no tiene ningún carácter. Un texto con un espacio no está vacío: `" ".is_empty()` da `false`. |
+| <code id="fn-str-lines">Str.<b>lines</b>() <i>-&#62;</i> [Str]</code> | Las líneas sin sus fines de línea. Un salto al final no agrega una línea vacía: `"a\nb\n".lines()` da `["a", "b"]`. De un texto vacío es `[]`. |
+| <code id="fn-str-words">Str.<b>words</b>() <i>-&#62;</i> [Str]</code> | Las partes entre espacios, tabulaciones y saltos de línea, sin las vacías. `"  a  b ".words()` da `["a", "b"]`. |
+| <code id="fn-str-chars">Str.<b>chars</b>() <i>-&#62;</i> [Str]</code> | Cada carácter como un Str. `"añ".chars()` da `["a", "ñ"]`. |
+| <code id="fn-str-split">Str.<b>split</b>(Str) <i>-&#62;</i> [Str]</code> | Las partes entre un separador, con las vacías. `"a,,b".split(",")` da `["a", "", "b"]`, y un texto vacío da una parte vacía. Un separador vacío es error R004: usá `chars()`. |
+| <code id="fn-str-split_once">Str.<b>split_once</b>(Str) <i>-&#62;</i> Option&#60;(Str, Str)&#62;</code> | Lo que está antes y después del primer separador, o None si no está. `"a=b=c".split_once("=")` da `Some(("a", "b=c"))`. |
+| <code id="fn-str-trim">Str.<b>trim</b>() <i>-&#62;</i> Str</code> | Sin los espacios, tabulaciones y saltos de línea de las dos puntas. `" a b\n".trim()` da `"a b"`. |
+| <code id="fn-str-trim_start">Str.<b>trim_start</b>() <i>-&#62;</i> Str</code> | Sin los espacios, tabulaciones y saltos de línea del comienzo. `"  a ".trim_start()` da `"a "`. |
+| <code id="fn-str-trim_end">Str.<b>trim_end</b>() <i>-&#62;</i> Str</code> | Sin los espacios, tabulaciones y saltos de línea del final. `"  a \n".trim_end()` da `"  a"`. |
+| <code id="fn-str-strip_prefix">Str.<b>strip_prefix</b>(Str) <i>-&#62;</i> Option&#60;Str&#62;</code> | Lo que sigue a este comienzo, o None si el texto empieza de otra manera. `"v1.2".strip_prefix("v")` da `Some("1.2")`. |
+| <code id="fn-str-strip_suffix">Str.<b>strip_suffix</b>(Str) <i>-&#62;</i> Option&#60;Str&#62;</code> | Lo que está antes de este final, o None si el texto termina de otra manera. `"a.rs".strip_suffix(".rs")` da `Some("a")`. |
+| <code id="fn-str-upper">Str.<b>upper</b>() <i>-&#62;</i> Str</code> | Todas las letras en mayúsculas, en cualquier idioma. `"añ".upper()` da `"AÑ"`. |
+| <code id="fn-str-lower">Str.<b>lower</b>() <i>-&#62;</i> Str</code> | Todas las letras en minúsculas. Para comparar sin distinguir mayúsculas: `a.lower() == b.lower()`. |
+| <code id="fn-str-contains">Str.<b>contains</b>(Str) <i>-&#62;</i> Bool</code> | Dice si este texto está en alguna parte. `"abc".contains("bc")` da `true`. Un texto vacío siempre está. Para una regex, usá `matches`. |
+| <code id="fn-str-starts_with">Str.<b>starts_with</b>(Str) <i>-&#62;</i> Bool</code> | Dice si empieza con este texto. Para además sacar el comienzo, usá `strip_prefix`. |
+| <code id="fn-str-ends_with">Str.<b>ends_with</b>(Str) <i>-&#62;</i> Bool</code> | Dice si termina con este texto. `"a.rs".ends_with(".rs")` da `true`. |
+| <code id="fn-str-find">Str.<b>find</b>(Str) <i>-&#62;</i> Option&#60;Int&#62;</code> | La posición del primer lugar donde empieza este texto, contada en caracteres desde 0, o None. `"añb".find("b")` da `Some(2)`. |
+| <code id="fn-str-replace">Str.<b>replace</b>(Str, Str) <i>-&#62;</i> Str</code> | Cambia cada lugar del texto viejo por el nuevo. Si el texto viejo no está, no cambia nada y no es un error. `"a-b-c".replace("-", "")` da `"abc"`. |
+| <code id="fn-str-repeat">Str.<b>repeat</b>(Int) <i>-&#62;</i> Str</code> | El texto esta cantidad de veces. `"ab".repeat(3)` da `"ababab"`, y 0 veces es `""`. Un número negativo es error R002. |
+| <code id="fn-str-int">Str.<b>int</b>() <i>-&#62;</i> Int</code> | El número entero que hay en el texto. Puede tener espacios alrededor y signo: `" +5 ".int()` da `5`. Cualquier otra cosa, como `"12kb"`, `"1.5"` o un texto vacío, es error R004. Para seguir sin él: `(try { t.int() }).or(0)`. |
+| <code id="fn-str-float">Str.<b>float</b>() <i>-&#62;</i> Float</code> | El número que hay en el texto, también con exponente. `"1e3".float()` da `1000.0`. Una coma para los decimales es error R004. |
+| <code id="fn-str-matches">Str.<b>matches</b>(Str) <i>-&#62;</i> Bool</code> | Dice si una regex coincide en alguna parte del texto. Escribí `^` y `$` para pedir el texto entero: `"a12".matches(r"\d")` da `true` y `"a12".matches(r"^\d+$")` da `false`. Una regex mal escrita es error R004. |
+| <code id="fn-str-captures">Str.<b>captures</b>(Str) <i>-&#62;</i> Option&#60;[Str]&#62;</code> | La primera coincidencia de una regex: el elemento 0 es todo lo que coincidió, y siguen los grupos. `"v1.20".captures(r"(\d+)\.(\d+)")` da `Some(["1.20", "1", "20"])`. None si no coincide, y `""` para un grupo que no participó. |
+| <code id="fn-str-find_all">Str.<b>find_all</b>(Str) <i>-&#62;</i> [Str]</code> | Todas las coincidencias de una regex, de izquierda a derecha. `"a1 b22".find_all(r"\d+")` da `["1", "22"]`, y una lista vacía si no hay ninguna. Da cada coincidencia entera y no sus grupos. |
+| <code id="fn-str-replace_re">Str.<b>replace_re</b>(Str, Str) <i>-&#62;</i> Str</code> | Cambia cada coincidencia de una regex por un texto nuevo, donde `$1` es un grupo, `$0` toda la coincidencia y `$$` un signo pesos. Escribí `${1}` si sigue una letra o un dígito. `"a-b".replace_re(r"(\w)-(\w)", "$2-$1")` da `"b-a"`. |
+| <code id="fn-str-bytes">Str.<b>bytes</b>() <i>-&#62;</i> Bytes</code> | Los bytes del texto en UTF-8. `"ñ".bytes().len()` da `2`. |
+| <code id="fn-str-sha256">Str.<b>sha256</b>() <i>-&#62;</i> Str</code> | El SHA-256 del texto en UTF-8, en hexadecimal con minúsculas. `"a".sha256()[..8]` da `"ca978112"`. |
+| <code id="fn-str-base64">Str.<b>base64</b>() <i>-&#62;</i> Str</code> | El texto en UTF-8 como Base64. `"hi".base64()` da `"aGk="`. |
+| <code id="fn-str-unbase64">Str.<b>unbase64</b>() <i>-&#62;</i> Bytes</code> | Los bytes que hay detrás de un texto en Base64. También lee la forma para direcciones, con `-` y `_`, y un texto sin `=` al final. Cualquier otra cosa es error R004. `"aGk=".unbase64().text()` da `"hi"`. |
+| <code id="fn-str-json">Str.<b>json</b>() <i>-&#62;</i> T</code> | Lee JSON como el tipo que le pidas, o como Json. `"[1, 2]".json::<[Int]>()` da `[1, 2]`. Un campo que falta, un valor de otra clase y un texto que no es JSON son error R004, con la ruta o la línea. Los campos que el tipo no tiene se ignoran. Los comentarios, una coma al final y una clave repetida se rechazan. |
+| <code id="fn-str-jsonl">Str.<b>jsonl</b>() <i>-&#62;</i> [T]</code> | Lee un valor JSON de cada línea y saltea las vacías. `"1\n\n2\n".jsonl::<Int>()` da `[1, 2]`. Error R004 con el número de la línea. Un texto vacío da una lista vacía. |
+| <code id="fn-str-yaml">Str.<b>yaml</b>() <i>-&#62;</i> T</code> | Lee un documento YAML 1.2, como un tipo o como Json. Ahí `no`, `007` y las fechas son texto, y no otros valores. Funcionan las anclas y `<<`; un segundo documento es error R004. Un texto vacío es null. |
+| <code id="fn-str-toml">Str.<b>toml</b>() <i>-&#62;</i> T</code> | Lee TOML, como un tipo o como Json. Las fechas pasan a texto. `"port = 80".toml().port.int()` da `80`. Para cambiar un valor y conservar los comentarios del archivo, usá `edit`. |
+| <code id="fn-str-csv">Str.<b>csv</b>() <i>-&#62;</i> [T]</code> | Lee CSV con comas y encabezado. Sin un tipo, cada fila es un mapa de textos: `"a,b\n1,2\n".csv()[0]["b"]` da `"2"`. Con `csv::<Row>()`, cada campo se lee como el tipo del campo de ese nombre, y uno vacío es None o `""`. Error R004 si una fila tiene otra cantidad de campos, falta una columna o un valor no corresponde. Un texto vacío da una lista vacía. |
+
+## Int
+
+| Forma | Qué hace |
+|---|---|
+| <code id="fn-int-abs">Int.<b>abs</b>() <i>-&#62;</i> Int</code> | El número sin su signo. `(-3).abs()` da `3`. Sin los paréntesis, `-3.abs()` da `-3`, porque el método va antes que el signo. |
+| <code id="fn-int-pow">Int.<b>pow</b>(Int) <i>-&#62;</i> Int</code> | El número elevado a una potencia. `2.pow(10)` da `1024`. Una potencia negativa, o un resultado que no entra en 64 bits, es error R001. |
+| <code id="fn-int-float">Int.<b>float</b>() <i>-&#62;</i> Float</code> | El mismo número como Float. `3.float()` da `3.0`. Casi nunca hace falta, porque un Int pasa a Float al lado de otro Float. |
+
+## Float
+
+| Forma | Qué hace |
+|---|---|
+| <code id="fn-float-abs">Float.<b>abs</b>() <i>-&#62;</i> Float</code> | El número sin su signo. `(-1.5).abs()` da `1.5`. |
+| <code id="fn-float-sqrt">Float.<b>sqrt</b>() <i>-&#62;</i> Float</code> | La raíz cuadrada. `9.0.sqrt()` da `3.0`. La de un número negativo es `NaN`, y no un error. |
+| <code id="fn-float-pow">Float.<b>pow</b>(Float) <i>-&#62;</i> Float</code> | El número elevado a una potencia, que puede tener decimales. `9.0.pow(0.5)` da `3.0`. Un resultado demasiado grande es `inf`. |
+| <code id="fn-float-floor">Float.<b>floor</b>() <i>-&#62;</i> Int</code> | Hacia abajo, a un número entero. `(-1.5).floor()` da `-2`. Error R001 con `NaN` y con lo que no entra en un Int. |
+| <code id="fn-float-ceil">Float.<b>ceil</b>() <i>-&#62;</i> Int</code> | Hacia arriba, a un número entero. `1.2.ceil()` da `2`. Error R001 como en `floor`. |
+| <code id="fn-float-round">Float.<b>round</b>() <i>-&#62;</i> Int</code> | Al número entero más cercano, y desde la mitad hacia afuera del cero. `2.5.round()` da `3` y `(-2.5).round()` da `-3`. Para decimales, usá `fixed` o `f"{x:.2}"`. Error R001 como en `floor`. |
+| <code id="fn-float-fixed">Float.<b>fixed</b>(Int) <i>-&#62;</i> Str</code> | Un texto con esta cantidad exacta de decimales, de 0 a 1000. `3.14159.fixed(2)` da `"3.14"` y `2.0.fixed(0)` da `"2"`. |
+
+## Bytes
+
+| Forma | Qué hace |
+|---|---|
+| <code id="fn-bytes-len">Bytes.<b>len</b>() <i>-&#62;</i> Int</code> | La cantidad de bytes. Se corta una parte como con una lista: `b[..4]`. |
+| <code id="fn-bytes-text">Bytes.<b>text</b>() <i>-&#62;</i> Str</code> | Los bytes leídos como UTF-8. Error R004 si no son válidos, con el lugar del primero que falla. |
+| <code id="fn-bytes-sha256">Bytes.<b>sha256</b>() <i>-&#62;</i> Str</code> | El SHA-256 en hexadecimal, 64 letras minúsculas y dígitos. De un archivo: `read_bytes(path).sha256()`. |
+| <code id="fn-bytes-base64">Bytes.<b>base64</b>() <i>-&#62;</i> Str</code> | Los bytes en Base64 con el alfabeto habitual, con `=` al final. `"hi".bytes().base64()` da `"aGk="`. |
+
+## Json
+
+| Forma | Qué hace |
+|---|---|
+| <code id="fn-json-get">Json.<b>get</b>(Str) <i>-&#62;</i> Option&#60;Json&#62;</code> | Un campo como Option: None si no está o es null. Error R004 si el Json no es un objeto. `j.get("port").map(\|p\| p.int()).or(80)`. |
+| <code id="fn-json-has">Json.<b>has</b>(Str) <i>-&#62;</i> Bool</code> | Dice si hay un campo con este nombre. Un campo que es null cuenta como presente, a diferencia de `get`. |
+| <code id="fn-json-keys">Json.<b>keys</b>() <i>-&#62;</i> [Str]</code> | Los nombres de los campos, en el orden de los datos. Error R004 si el Json no es un objeto. |
+| <code id="fn-json-list">Json.<b>list</b>() <i>-&#62;</i> [Json]</code> | Los elementos de una lista, cada uno como Json. Error R004 si no es una lista. `for x in j` funciona sin esto. |
+| <code id="fn-json-str">Json.<b>str</b>() <i>-&#62;</i> Str</code> | El texto que contiene. Error R004 si es otra cosa, también un número: `str(j)` da el texto de cualquier valor. |
+| <code id="fn-json-int">Json.<b>int</b>() <i>-&#62;</i> Int</code> | El número entero que contiene. Error R004 si es otra cosa. `1.0` no es un entero acá: usá `.float()`. |
+| <code id="fn-json-float">Json.<b>float</b>() <i>-&#62;</i> Float</code> | El número que contiene, entero o no. Error R004 si es otra cosa. |
+| <code id="fn-json-bool">Json.<b>bool</b>() <i>-&#62;</i> Bool</code> | El `true` o `false` que contiene. Error R004 si es otra cosa, también 0, 1 y los textos. |
+| <code id="fn-json-is_null">Json.<b>is_null</b>() <i>-&#62;</i> Bool</code> | Dice si es null. Un campo que no está ya es un error antes de esto: para los dos casos, usá `j.get("a").is_none()`. |
+| <code id="fn-json-to">Json.<b>to</b>() <i>-&#62;</i> T</code> | El Json como un tipo, con las reglas de `json::<T>()`: `j.to::<Row>()`. Error R004 con la ruta de lo que no corresponde. |
+| <code id="fn-json-set">Json.<b>set</b>(Str, Json)</code> | Agrega un campo o reemplaza su valor, que conserva su lugar. `j.set("port", 80)` es lo mismo que `j["port"] = 80`. Error R004 si el Json no es un objeto. Cambia la variable. |
+| <code id="fn-json-remove">Json.<b>remove</b>(Str) <i>-&#62;</i> Bool</code> | Saca un campo y dice si estaba. Los otros campos conservan su orden. Error R004 si el Json no es un objeto. Cambia la variable. |
+
+## Listas: [T]
+
+| Forma | Qué hace |
+|---|---|
+| <code id="fn-list-csv">[T].<b>csv</b>() <i>-&#62;</i> Str</code> | Registros como CSV: un encabezado con los nombres y una línea para cada uno. Los campos con una coma, una comilla o un salto de línea van entre comillas, y None queda vacío. `[{a: 1, b: "x"}].csv()` da `"a,b\n1,x\n"`. De una lista vacía es `""`. Los campos con listas o registros los rechaza el verificador. |
+| <code id="fn-list-len">[T].<b>len</b>() <i>-&#62;</i> Int</code> | La cantidad de elementos. Para contar solo algunos, usá `count`. |
+| <code id="fn-list-is_empty">[T].<b>is_empty</b>() <i>-&#62;</i> Bool</code> | Dice si no tiene elementos. |
+| <code id="fn-list-first">[T].<b>first</b>() <i>-&#62;</i> Option&#60;T&#62;</code> | El primer elemento, o None si la lista está vacía. `[5, 6].first()` da `Some(5)`. |
+| <code id="fn-list-last">[T].<b>last</b>() <i>-&#62;</i> Option&#60;T&#62;</code> | El último elemento, o None si la lista está vacía. `xs[-1]` es lo mismo con error R002 en lugar de None. |
+| <code id="fn-list-get">[T].<b>get</b>(Int) <i>-&#62;</i> Option&#60;T&#62;</code> | El elemento de una posición, o None si no está. Las posiciones negativas cuentan desde el final: `[5, 6].get(-1)` da `Some(6)`. |
+| <code id="fn-list-contains">[T].<b>contains</b>(T) <i>-&#62;</i> Bool</code> | Dice si contiene un elemento igual. Para una condición, usá `any`. |
+| <code id="fn-list-index_of">[T].<b>index_of</b>(T) <i>-&#62;</i> Option&#60;Int&#62;</code> | La posición del primer elemento igual, o None. Para una condición, usá `position`. |
+| <code id="fn-list-take">[T].<b>take</b>(Int) <i>-&#62;</i> [T]</code> | Los primeros elementos, como máximo esta cantidad. `[1, 2, 3].take(2)` da `[1, 2]`. Si pedís más de los que hay, son todos; un número negativo es error R002. |
+| <code id="fn-list-skip">[T].<b>skip</b>(Int) <i>-&#62;</i> [T]</code> | Todos menos los primeros. `[1, 2, 3].skip(1)` da `[2, 3]`. Si salteás más de los que hay, la lista queda vacía; un número negativo es error R002. |
+| <code id="fn-list-rev">[T].<b>rev</b>() <i>-&#62;</i> [T]</code> | Una copia en el orden contrario. `[1, 2, 3].rev()` da `[3, 2, 1]`. |
+| <code id="fn-list-sort">[T].<b>sort</b>() <i>-&#62;</i> [T]</code> | Una copia ordenada de menor a mayor; la lista en sí no cambia. Sirve para números, textos, Bool, y tuplas y listas de estos. Para registros usá `sort_by`, y para el orden contrario agregá `.rev()`. |
+| <code id="fn-list-unique">[T].<b>unique</b>() <i>-&#62;</i> [T]</code> | Sin elementos repetidos; queda el primero de cada uno, en su lugar. `[2, 1, 2].unique()` da `[2, 1]`. La lista no necesita estar ordenada. |
+| <code id="fn-list-flatten">[[T]].<b>flatten</b>() <i>-&#62;</i> [T]</code> | Los elementos de las listas que hay en una lista, un solo nivel. `[[1], [2, 3], [4]].flatten()` da `[1, 2, 3, 4]`. |
+| <code id="fn-list-join">[Str].<b>join</b>(Str) <i>-&#62;</i> Str</code> | Un texto a partir de varios, con un separador entre ellos. `["a", "b"].join(", ")` da `"a, b"`. De una lista vacía es `""`. Para números, primero `.map(\|n\| str(n))`. |
+| <code id="fn-list-sum">[T].<b>sum</b>() <i>-&#62;</i> T</code> | La suma de los elementos. `[1, 2, 3].sum()` da `6`, y 0 si la lista está vacía. Una suma que no entra en un Int es error R001. De un campo: `rows.map(\|r\| r.size).sum()`. |
+| <code id="fn-list-min">[T].<b>min</b>() <i>-&#62;</i> Option&#60;T&#62;</code> | El elemento más chico, o None si la lista está vacía. `[3, 1, 2].min()` da `Some(1)`. |
+| <code id="fn-list-max">[T].<b>max</b>() <i>-&#62;</i> Option&#60;T&#62;</code> | El elemento más grande, o None si la lista está vacía. `[3, 1, 2].max()` da `Some(3)`. |
+| <code id="fn-list-zip">[T].<b>zip</b>([U]) <i>-&#62;</i> [(T, U)]</code> | Pares de los elementos que están en la misma posición, tantos como tenga la lista más corta. `[1, 2].zip(["a", "b", "c"])` da `[(1, "a"), (2, "b")]`. |
+| <code id="fn-list-enumerate">[T].<b>enumerate</b>() <i>-&#62;</i> [(Int, T)]</code> | Cada elemento con su posición, desde 0. `["a", "b"].enumerate()` da `[(0, "a"), (1, "b")]`. En un bucle: `for (i, x) in xs.enumerate()`. |
+| <code id="fn-list-chunks">[T].<b>chunks</b>(Int) <i>-&#62;</i> [[T]]</code> | Listas de esta cantidad de elementos; la última lleva el resto. `[1, 2, 3].chunks(2)` da `[[1, 2], [3]]`. Un tamaño menor que 1 es error R002. |
+| <code id="fn-list-to_map">[(K, V)].<b>to_map</b>() <i>-&#62;</i> &#123;K: V&#125;</code> | Un mapa a partir de pares de clave y valor. `[("a", 1), ("b", 2)].to_map()` da `{"a": 1, "b": 2}`. Si una clave está dos veces, queda el último valor. |
+| <code id="fn-list-push">[T].<b>push</b>(T)</code> | Agrega un elemento al final. No devuelve nada, así que va solo, como una sentencia. Cambia la variable. |
+| <code id="fn-list-pop">[T].<b>pop</b>() <i>-&#62;</i> Option&#60;T&#62;</code> | Saca el último elemento y lo da, o None si la lista está vacía. Cambia la variable. |
+| <code id="fn-list-insert">[T].<b>insert</b>(Int, T)</code> | Pone un elemento antes del que está en esta posición; si la posición es el largo de la lista, va al final. Cualquier otra posición que no existe es error R002. Cambia la variable. |
+| <code id="fn-list-remove">[T].<b>remove</b>(Int) <i>-&#62;</i> T</code> | Saca el elemento de una posición y lo da. Las posiciones negativas cuentan desde el final. Error R002 si no está. Para sacar por valor, usá `filter`. Cambia la variable. |
+| <code id="fn-list-extend">[T].<b>extend</b>([T])</code> | Agrega al final todos los elementos de otra lista. Para una lista nueva, `xs + ys` hace lo mismo. Cambia la variable. |
+| <code id="fn-list-map">[T].<b>map</b>(fn(T) <i>-&#62;</i> U) <i>-&#62;</i> [U]</code> | Una lista con el resultado de la función para cada elemento, en el mismo orden. `[1, 2].map(\|n\| n * 10)` da `[10, 20]`. |
+| <code id="fn-list-par_map">[T].<b>par_map</b>(fn(T) <i>-&#62;</i> U) <i>-&#62;</i> [U]</code> | Como `map`, con varios elementos a la vez en hasta 16 hilos, para trabajo lento como `get` o `exec`. Los resultados van en el orden de la lista. Si fallan algunos, el error es el del primero de ellos en la lista. Las funciones que cambian archivos se ejecutan de a una. |
+| <code id="fn-list-filter">[T].<b>filter</b>(fn(T) <i>-&#62;</i> Bool) <i>-&#62;</i> [T]</code> | Los elementos para los que la función da true. `[1, 2, 3].filter(\|n\| n > 1)` da `[2, 3]`. |
+| <code id="fn-list-filter_map">[T].<b>filter_map</b>(fn(T) <i>-&#62;</i> Option&#60;U&#62;) <i>-&#62;</i> [U]</code> | Map y filter en uno: conserva lo que hay en cada `Some` y deja afuera los None. `["a1", "b"].filter_map(\|t\| t.strip_prefix("a"))` da `["1"]`. |
+| <code id="fn-list-flat_map">[T].<b>flat_map</b>(fn(T) <i>-&#62;</i> [U]) <i>-&#62;</i> [U]</code> | Map con una función que da una lista, y todas esas listas como una sola. `["a b", "c"].flat_map(\|t\| t.words())` da `["a", "b", "c"]`. |
+| <code id="fn-list-each">[T].<b>each</b>(fn(T) <i>-&#62;</i> U)</code> | Llama a la función con cada elemento y no devuelve nada. La función no puede cambiar variables de afuera: para eso, usá `for`. |
+| <code id="fn-list-fold">[T].<b>fold</b>(U, fn(U, T) <i>-&#62;</i> U) <i>-&#62;</i> U</code> | Recorre la lista con un valor: la función recibe el valor hasta ahí y el elemento, y da el valor siguiente. `[1, 2, 3].fold(10, \|sum, n\| sum + n)` da `16`. De una lista vacía es el primer valor. |
+| <code id="fn-list-any">[T].<b>any</b>(fn(T) <i>-&#62;</i> Bool) <i>-&#62;</i> Bool</code> | Dice si la función da true para al menos un elemento. Se detiene en el primero, y es false con una lista vacía. |
+| <code id="fn-list-all">[T].<b>all</b>(fn(T) <i>-&#62;</i> Bool) <i>-&#62;</i> Bool</code> | Dice si la función da true para todos los elementos. Se detiene en el primer false, y es true con una lista vacía. |
+| <code id="fn-list-find">[T].<b>find</b>(fn(T) <i>-&#62;</i> Bool) <i>-&#62;</i> Option&#60;T&#62;</code> | El primer elemento para el que la función da true, o None. `[1, 5, 7].find(\|n\| n > 3)` da `Some(5)`. |
+| <code id="fn-list-position">[T].<b>position</b>(fn(T) <i>-&#62;</i> Bool) <i>-&#62;</i> Option&#60;Int&#62;</code> | La posición del primer elemento para el que la función da true, o None. `[1, 5, 7].position(\|n\| n > 3)` da `Some(1)`. |
+| <code id="fn-list-count">[T].<b>count</b>(fn(T) <i>-&#62;</i> Bool) <i>-&#62;</i> Int</code> | Para cuántos elementos la función da true. `[1, 5, 7].count(\|n\| n > 3)` da `2`. |
+| <code id="fn-list-sort_by">[T].<b>sort_by</b>(fn(T) <i>-&#62;</i> U) <i>-&#62;</i> [T]</code> | Una copia ordenada por una clave, de menor a mayor. `["ccc", "a", "bb"].sort_by(\|t\| t.len())` da `["a", "bb", "ccc"]`. Los elementos con la misma clave conservan su orden. Para que los números grandes vayan primero usá `-r.size`, y para dos claves, una tupla: `(r.kind, r.name)`. |
+| <code id="fn-list-min_by">[T].<b>min_by</b>(fn(T) <i>-&#62;</i> U) <i>-&#62;</i> Option&#60;T&#62;</code> | El elemento con la clave más chica, o None si la lista está vacía. Si hay varios, el primero. `["ccc", "a"].min_by(\|t\| t.len())` da `Some("a")`. |
+| <code id="fn-list-max_by">[T].<b>max_by</b>(fn(T) <i>-&#62;</i> U) <i>-&#62;</i> Option&#60;T&#62;</code> | El elemento con la clave más grande, o None si la lista está vacía. Si hay varios, el primero: `["a", "bb", "cc"].max_by(\|t\| t.len())` da `Some("bb")`. |
+| <code id="fn-list-group_by">[T].<b>group_by</b>(fn(T) <i>-&#62;</i> K) <i>-&#62;</i> &#123;K: [T]&#125;</code> | Un mapa de cada clave a la lista de sus elementos. Las claves van en el orden en que aparecen. `[1, 2, 3].group_by(\|n\| n % 2)` da `{1: [1, 3], 0: [2]}`. |
+| <code id="fn-list-partition">[T].<b>partition</b>(fn(T) <i>-&#62;</i> Bool) <i>-&#62;</i> ([T], [T])</code> | Dos listas: los elementos para los que la función da true, y los demás. `[1, 2, 3].partition(\|n\| n > 1)` da `([2, 3], [1])`. |
+
+## Mapas: {K: V}
+
+| Forma | Qué hace |
+|---|---|
+| <code id="fn-map-len">&#123;K: V&#125;.<b>len</b>() <i>-&#62;</i> Int</code> | La cantidad de claves. |
+| <code id="fn-map-is_empty">&#123;K: V&#125;.<b>is_empty</b>() <i>-&#62;</i> Bool</code> | Dice si no tiene claves. |
+| <code id="fn-map-get">&#123;K: V&#125;.<b>get</b>(K) <i>-&#62;</i> Option&#60;V&#62;</code> | El valor de una clave, o None si la clave no está. `m[k]` es lo mismo con error R002 en lugar de None. Para contar: `m[w] = m.get(w).or(0) + 1`. |
+| <code id="fn-map-has">&#123;K: V&#125;.<b>has</b>(K) <i>-&#62;</i> Bool</code> | Dice si la clave está. `{"a": 1}.has("b")` da `false`. |
+| <code id="fn-map-keys">&#123;K: V&#125;.<b>keys</b>() <i>-&#62;</i> [K]</code> | Todas las claves en el orden en que llegaron. Para otro orden: `m.keys().sort()`. |
+| <code id="fn-map-values">&#123;K: V&#125;.<b>values</b>() <i>-&#62;</i> [V]</code> | Todos los valores en el orden de sus claves. |
+| <code id="fn-map-pairs">&#123;K: V&#125;.<b>pairs</b>() <i>-&#62;</i> [(K, V)]</code> | Cada clave con su valor, como tuplas. `{"a": 1}.pairs()` da `[("a", 1)]`. Por el valor más grande: `m.pairs().sort_by(\|(k, v)\| -v)`. |
+| <code id="fn-map-insert">&#123;K: V&#125;.<b>insert</b>(K, V)</code> | Agrega una clave con su valor, o reemplaza el valor, que conserva su lugar. Es lo mismo que `m[k] = v`. Cambia la variable. |
+| <code id="fn-map-remove">&#123;K: V&#125;.<b>remove</b>(K) <i>-&#62;</i> Option&#60;V&#62;</code> | Saca una clave y da su valor, o None si no estaba. Las otras claves conservan su orden. Cambia la variable. |
+
+## Option
+
+| Forma | Qué hace |
+|---|---|
+| <code id="fn-option-is_some">Option&#60;T&#62;.<b>is_some</b>() <i>-&#62;</i> Bool</code> | Dice si hay un valor. Para además usar el valor, `if let Some(x) = o { ... }` es más corto. |
+| <code id="fn-option-is_none">Option&#60;T&#62;.<b>is_none</b>() <i>-&#62;</i> Bool</code> | Dice si no hay un valor. |
+| <code id="fn-option-or">Option&#60;T&#62;.<b>or</b>(T) <i>-&#62;</i> T</code> | El valor, o este otro si no hay. `[].first().or(0)` da `0`. El otro valor siempre se calcula, aunque no haga falta. |
+| <code id="fn-option-expect">Option&#60;T&#62;.<b>expect</b>(Str) <i>-&#62;</i> T</code> | El valor, o error R008 con este mensaje si no hay. Decí qué se esperaba: `rows.first().expect("the file has no rows")`. |
+| <code id="fn-option-ok_or">Option&#60;T&#62;.<b>ok_or</b>(E) <i>-&#62;</i> Result&#60;T, E&#62;</code> | Un Result: `Ok` con el valor, o `Err` con este motivo si no hay. `Some(1).ok_or("no")` da `Ok(1)`. |
+| <code id="fn-option-map">Option&#60;T&#62;.<b>map</b>(fn(T) <i>-&#62;</i> U) <i>-&#62;</i> Option&#60;U&#62;</code> | Cambia el valor si hay uno, y deja None como está. `Some(2).map(\|n\| n * 2)` da `Some(4)`. |
+| <code id="fn-option-and_then">Option&#60;T&#62;.<b>and_then</b>(fn(T) <i>-&#62;</i> Option&#60;U&#62;) <i>-&#62;</i> Option&#60;U&#62;</code> | Como `map`, con una función que da a su vez un Option, para que no quede un Option dentro de otro. `Some("v1").and_then(\|t\| t.strip_prefix("v"))` da `Some("1")`. |
+
+## Result
+
+| Forma | Qué hace |
+|---|---|
+| <code id="fn-result-is_ok">Result&#60;T, E&#62;.<b>is_ok</b>() <i>-&#62;</i> Bool</code> | Dice si es `Ok`. |
+| <code id="fn-result-is_err">Result&#60;T, E&#62;.<b>is_err</b>() <i>-&#62;</i> Bool</code> | Dice si es `Err`. `(try { "x".int() }).is_err()` da `true`. |
+| <code id="fn-result-or">Result&#60;T, E&#62;.<b>or</b>(T) <i>-&#62;</i> T</code> | El valor de `Ok`, o este otro si es `Err`. `(try { "x".int() }).or(0)` da `0`. |
+| <code id="fn-result-ok">Result&#60;T, E&#62;.<b>ok</b>() <i>-&#62;</i> Option&#60;T&#62;</code> | El valor de `Ok` como Option, y None si es `Err`. Para quedarte con lo que funcionó: `xs.filter_map(\|t\| (try { t.int() }).ok())`. |
+| <code id="fn-result-err">Result&#60;T, E&#62;.<b>err</b>() <i>-&#62;</i> Option&#60;E&#62;</code> | El motivo de `Err` como Option, y None si es `Ok`. Después de `try` es el mensaje: `(try { fail("no") }).err()` da `Some("no")`. |
+| <code id="fn-result-map">Result&#60;T, E&#62;.<b>map</b>(fn(T) <i>-&#62;</i> U) <i>-&#62;</i> Result&#60;U, E&#62;</code> | Cambia el valor de `Ok`, y deja `Err` como está. `(try { "4".int() }).map(\|n\| n * 2)` da `Ok(8)`. |
+
+## Registros que devuelven
+
+Son registros comunes, con nombre.
+
+| Registro | Campos |
+|---|---|
+| <span id="record-file">`File`</span> | `path: Str, name: Str, ext: Str, size: Int, modified: Int, dir: Bool` |
+| <span id="record-hit">`Hit`</span> | `path: Str, line: Int, text: Str` |
+| <span id="record-out">`Out`</span> | `code: Int, out: Str, err: Str` |
+| <span id="record-resp">`Resp`</span> | `status: Int, body: Str, headers: {Str: Str}` |
+
+## Nombres de otros lenguajes
+
+Estos nombres se aceptan y significan la función que está al lado.
+
+| Se acepta | Significa |
+|---|---|
+| `length` | `len` |
+| `size` | `len` |
+| `count` | `len` |
+| `to_uppercase` | `upper` |
+| `to_lowercase` | `lower` |
+| `toUpperCase` | `upper` |
+| `toLowerCase` | `lower` |
+| `startsWith` | `starts_with` |
+| `startswith` | `starts_with` |
+| `endsWith` | `ends_with` |
+| `endswith` | `ends_with` |
+| `strip` | `trim` |
+| `includes` | `contains` |
+| `contains_key` | `has` |
+| `unwrap_or` | `or` |
+| `reverse` | `rev` |
+| `reversed` | `rev` |
+| `sorted` | `sort` |
+| `dedup` | `unique` |
+| `forEach` | `each` |
+| `for_each` | `each` |
+| `reduce` | `fold` |
+| `flatMap` | `flat_map` |
+| `indexOf` | `index_of` |
+| `append` | `push` |
+| `entries` | `pairs` |
+| `items` | `pairs` |
+| `split_whitespace` | `words` |
+| `sort_by_key` | `sort_by` |
+
+Estos métodos de Rust se aceptan y no hacen nada, porque los valores se copian cuando hace falta: `iter`, `into_iter`, `iter_mut`, `collect`, `clone`, `cloned`, `copied`, `to_vec`, `to_owned`, `as_str`, `to_string_lossy`.

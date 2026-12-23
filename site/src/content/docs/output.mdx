@@ -1,0 +1,186 @@
+---
+title: Output
+description: What a run prints for each kind of value, how changes and errors are shown, what is cut, the form of --json, and the exit codes.
+---
+
+After this page you can predict what a program prints, and read it from another program. The output is short because its reader is mostly a model that pays for each word.
+
+A run prints, in this order:
+
+1. the lines of `print`,
+2. the value of the last expression, when it has no `;`,
+3. one line for each file that changed,
+4. `ok` when there was nothing of the three.
+
+An error goes to stderr instead of 2 and 3.
+
+## Values
+
+| Value | Shown as |
+|---|---|
+| Str | the text as it is, without quotes |
+| Int, Float, Bool | `42`, `2.0`, `true` |
+| `()`, `None`, empty text | nothing |
+| `Some(x)` | `x` |
+| list of records | a table: a line with the names, then a line for each record, with tabs between |
+| list of simple values | one on each line |
+| map with simple keys and values | `key`, a tab, `value`, on each line |
+| empty list, empty map | `[]`, `{}` |
+| Range | `0..5` |
+| everything else | JSON in one line |
+
+Simple values are Str, Int, Float and Bool. In a table, a record, list or map in a cell is JSON, None is an empty cell, and tabs and line breaks are written as `\t` and `\n`. A Json with simple values, or with a list or map of them, is shown in the same way. Objects in a Json list stay JSON, because nothing says that they all have the same fields.
+
+```tanda
+let rows = [
+  {name: "api", port: Some(80), tags: ["a", "b"]},
+  {name: "two\nlines", port: None, tags: []},
+];
+rows
+```
+
+```text output
+name	port	tags
+api	80	["a","b"]
+two\nlines		[]
+```
+
+```tanda
+{"red": 3, "green": 5}
+```
+
+```text output
+red	3
+green	5
+```
+
+```tanda
+{total: 2, names: ["a", "b"], first: Some("a")}
+```
+
+```text output
+{"total":2,"names":["a","b"],"first":"a"}
+```
+
+`print` takes one value of any type. It shows a text as it is and everything else as one line, so a list is JSON there, and `None` and `()` are shown by name.
+
+```tanda
+print([1, 2]);
+print(None);
+[1, 2]
+```
+
+```text output
+[1,2]
+None
+1
+2
+```
+
+## Changes
+
+| Line | Meaning |
+|---|---|
+| `+ new.txt +10` | created, with 10 lines |
+| `~ src/a.ts +3 -1` | changed: 3 lines added, 1 removed |
+| `- old.txt -4` | deleted, it had 4 lines |
+| `> from.txt -> to.txt` | moved |
+
+Lines are not counted for files that are not text. A file that is written with what it had already is no change.
+
+```text title="a.txt"
+one
+two
+```
+
+```tanda
+needs write("a.txt", "b.txt")
+
+edit("a.txt", "two", "2\n3");
+write("b.txt", "new\n");
+f"{read("a.txt").lines().len()} lines"
+```
+
+```text output
+3 lines
+~ a.txt +2 -1
++ b.txt +1
+```
+
+With `tanda plan`, unified diffs stand in the place of these lines, and nothing is written.
+
+## What is cut
+
+- The lines of `print` and the value together: after 200 lines or 16 KB.
+- The changes, or the diffs of a plan: the same limits, for themselves.
+
+The last line says how much is missing.
+
+```sh
+tanda -e '(1..=1000).map(|n| n)' | tail -n 2
+```
+
+```text
+200
+... 800 more lines (--all, or take/skip)
+```
+
+With `--all` nothing is cut. There is no such option in [MCP](/mcp/), where the program itself has to give less, for example with `.take(20)`.
+
+## Errors
+
+An error is one line with its code, its line and column, the message, and after `fix:` the text that repairs it when there is one. The line of the program follows.
+
+```tanda error=C020
+struct Row { name: Str, size: Int }
+let rows = [Row { name: "a", size: 1 }];
+rows.map(|r| r.sise)
+```
+
+```text output
+C020 3:16 Row has no field "sise", did you mean "size"? fix: size
+rows.map(|r| r.sise)
+```
+
+- Errors that are found before the program runs come all together, at most 10. After the parser finds one, types are not looked at.
+- An error while the program runs is always one. The lines that were printed before it are shown.
+- When the program had started other programs, a last line names them: `already ran: git; what it did is not taken back`.
+
+[Error codes](/error-codes/) has every code.
+
+## JSON
+
+`--json` gives one JSON object on stdout, also for errors, and cuts nothing.
+
+```sh
+tanda --json -e 'needs write("a.txt")
+print("start");
+write("a.txt", "one\n");
+[1, 2]'
+tanda --json -e 'print("start"); [1][3]'
+```
+
+```text
+{"ok":true,"value":[1,2],"printed":["start"],"changes":[{"path":"a.txt","kind":"create","added":1,"removed":0}]}
+{"ok":false,"errors":[{"code":"R002","line":1,"column":17,"msg":"no item 3 in a list of 1","fix":null}],"printed":["start"]}
+```
+
+| Field | When | Holds |
+|---|---|---|
+| `ok` | always | whether the run ended well |
+| `value` | it ended well | the value as JSON; null for `()` and None |
+| `printed` | always when it ended well, otherwise only when there are lines | the lines of `print` |
+| `changes` | it ended well | `path`, `kind` (`create`, `edit`, `delete`, `move`), `added`, `removed`, and `diff` in a plan |
+| `errors` | it failed | `code`, `line`, `column`, `msg`, `fix`; `fix` may be null |
+| `ran` | it failed after starting programs | their names |
+
+`tanda check --json` gives `{"ok":true}` or the errors. `tanda test --json` gives `tests` with one object for each test.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | it ended well |
+| 1 | an error while running, or a test that failed |
+| 2 | refused before it ran, or a wrong command line |
+| 130 | stopped by Ctrl+C or a signal; no file changed |

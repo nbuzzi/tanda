@@ -1,0 +1,95 @@
+---
+// A section of the landing page: text on one side, a listing on the other.
+interface Props {
+  look?: "field" | "wide";
+}
+const { look } = Astro.props;
+---
+
+<section class:list={["part", look]}>
+  <div class="page-width">
+    <div class="text"><slot /></div>
+    {Astro.slots.has("side") && <div class="side"><slot name="side" /></div>}
+  </div>
+</section>
+
+<style>
+  .part {
+    padding-block: clamp(3rem, 7vw, 6rem);
+  }
+  .part + .part:not(.field) {
+    border-top: 1px solid var(--rule);
+  }
+  .field + .part {
+    border-top: 0 !important;
+  }
+  .page-width {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2rem clamp(2rem, 5vw, 5rem);
+    align-items: start;
+  }
+  .text :global(.sl-heading-wrapper) {
+    margin: 0 0 1.25rem;
+  }
+  .text :global(h2) {
+    margin: 0;
+    font-size: clamp(1.75rem, 1.2rem + 2.2vw, 3rem);
+    font-stretch: 118%;
+    font-weight: 700;
+    letter-spacing: -0.028em;
+    line-height: 1.04;
+  }
+  .text :global(.sl-anchor-link) {
+    display: none;
+  }
+  .text :global(p) {
+    max-width: 38rem;
+    font-size: 1.0625rem;
+    text-wrap: pretty;
+  }
+  .side :global(p) {
+    margin: 0 0 0.5rem;
+    font-size: 0.9375rem;
+  }
+  .side :global(.expressive-code ~ p) {
+    margin-top: 1.75rem;
+  }
+  .part :global(table) {
+    display: table;
+    width: 100%;
+    font-size: 1rem;
+  }
+  .side > :global(:first-child),
+  .side :global(.measured > :first-child) {
+    margin-top: 0 !important;
+  }
+  .side {
+    min-width: 0;
+    margin-top: 0 !important;
+  }
+  @media (min-width: 64rem) {
+    .part:not(.wide) .page-width {
+      grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    }
+  }
+  .field {
+    --paper: var(--field);
+    --band: var(--field-band);
+    --ink: var(--on-field);
+    --ink-strong: var(--on-field);
+    --ink-soft: var(--on-field-soft);
+    --green: var(--on-field);
+    --rule: rgb(255 255 255 / 0.35);
+    --red: #ffc2ba;
+    --sl-color-text: var(--on-field);
+    --sl-color-white: var(--on-field);
+    --sl-color-text-accent: var(--on-field);
+    --sl-color-bg-inline-code: var(--field-band);
+    background: var(--field);
+    color: var(--on-field);
+  }
+  .field :global(.expressive-code .ec-line :is(span, .code)) {
+    color: var(--on-field) !important;
+  }
+</style>

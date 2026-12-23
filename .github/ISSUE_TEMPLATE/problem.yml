@@ -1,0 +1,70 @@
+name: Report a problem
+description: Something is wrong, crashes, is slow, is missing or confuses. For people and for agents.
+labels: [report]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The smallest program that shows it is worth more than any explanation. This page is public: leave out names, keys, addresses and real data.
+        A program that gets past its limits (files, programs, network) is a [security problem](https://github.com/nbuzzi/tanda/security/policy) and does not belong here.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind
+      description: "Wrong result: also a file that was changed when it should not. Confusing: a message that did not help, or a rule that surprised you."
+      options: [wrong result, crash, confusing, slow, missing]
+    validations:
+      required: true
+  - type: textarea
+    id: program
+    attributes:
+      label: Program
+      description: Complete, and as small as it gets. For something that is missing, the program that you would like to write.
+      render: tanda
+    validations:
+      required: true
+  - type: textarea
+    id: input
+    attributes:
+      label: Input
+      description: The files that the program reads, each in a code block with its name. A few lines are enough.
+      placeholder: |
+        ```csv title="sales.csv"
+        country,amount
+        UY,10.5
+        ```
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected
+      description: The exact output that would be right, when you know it.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual
+      description: All that came out.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The line of `tanda --version`
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      placeholder: Linux x64
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Options such as `--allow-exec=git`, how often it happens, how long it took, what you did instead.

@@ -1,0 +1,48 @@
+import { defineConfig } from "astro/config";
+import sitemap from "@astrojs/sitemap";
+import starlight from "@astrojs/starlight";
+import { basePath } from "./src/lib/base-path.mjs";
+import * as brand from "./src/brand.mjs";
+import { sidebar } from "./src/sidebar.mjs";
+
+const { SITE_URL = brand.url, BASE_PATH = "/" } = process.env;
+
+export default defineConfig({
+  site: SITE_URL,
+  base: BASE_PATH,
+  trailingSlash: "always",
+  devToolbar: { enabled: false },
+  integrations: [
+    starlight({
+      title: brand.name,
+      description: "A small typed language for programs that AI agents write, run once and throw away.",
+      defaultLocale: "root",
+      locales: { root: { label: "English", lang: "en" }, es: { label: "Español", lang: "es" } },
+      social: [{ icon: "github", label: "GitHub", href: brand.repo }],
+      editLink: { baseUrl: `${brand.repo}/edit/main/site/` },
+      sidebar: sidebar(),
+      customCss: [
+        "@fontsource-variable/archivo/wdth.css",
+        "@fontsource/commit-mono/latin-400.css",
+        "@fontsource/commit-mono/latin-400-italic.css",
+        "@fontsource/commit-mono/latin-700.css",
+        "./src/styles/theme.css",
+      ],
+      components: {
+        Head: "./src/components/Head.astro",
+        Header: "./src/components/Header.astro",
+        SiteTitle: "./src/components/SiteTitle.astro",
+        PageTitle: "./src/components/PageTitle.astro",
+        Hero: "./src/components/Hero.astro",
+        Footer: "./src/components/Footer.astro",
+      },
+      favicon: "/favicon.svg",
+      credits: false,
+    }),
+    sitemap({
+      filter: (page) => !/\/(playground|404)\/$/.test(page),
+      i18n: { defaultLocale: "en", locales: { en: "en", es: "es" } },
+    }),
+    basePath(BASE_PATH),
+  ],
+});

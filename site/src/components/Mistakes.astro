@@ -1,0 +1,163 @@
+---
+// One program with one mistake at a time. Plain radio buttons and CSS: it works without JavaScript, and without CSS every one is shown.
+interface Props {
+  labels: string[];
+  legend: string;
+  tally: string[];
+  note: string;
+}
+const { labels, legend, tally, note } = Astro.props;
+---
+
+<div class="mistakes">
+  <fieldset class="not-content">
+    <legend>{legend}</legend>
+    {
+      labels.map((label, i) => (
+        <label>
+          <input type="radio" name="mistake" value={i + 1} checked={i === 0} />
+          <span>{label}</span>
+        </label>
+      ))
+    }
+  </fieldset>
+  <div class="cases"><slot /></div>
+  <dl class="tally not-content">
+    {tally.map((what) => <div><dt>{what}</dt><dd>0</dd></div>)}
+    <p>{note}</p>
+  </dl>
+</div>
+
+<style is:global>
+  .mistakes {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.5rem clamp(2rem, 5vw, 5rem);
+    margin-top: 2.5rem;
+  }
+  .mistakes fieldset {
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  .mistakes legend {
+    margin-bottom: 0.5rem;
+    padding: 0;
+    color: var(--ink-soft);
+    font-size: 0.9375rem;
+  }
+  .mistakes label {
+    display: block;
+    position: relative;
+    border-top: 1px solid var(--rule);
+    cursor: pointer;
+  }
+  .mistakes label:last-child {
+    border-bottom: 1px solid var(--rule);
+  }
+  .mistakes label span {
+    display: block;
+    padding: 0.7rem 0.75rem;
+    line-height: 1.35;
+  }
+  .mistakes label span::before {
+    content: "";
+    display: inline-block;
+    width: 0.7em;
+    height: 0.7em;
+    margin-inline-end: 0.7em;
+    border: 2px solid var(--ink-soft);
+    border-radius: 50%;
+  }
+  .mistakes label:hover span {
+    color: var(--ink-strong);
+    background: var(--band);
+  }
+  .mistakes input {
+    position: absolute;
+    opacity: 0;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    cursor: pointer;
+  }
+  .mistakes input:checked + span {
+    background: var(--band);
+    color: var(--ink-strong);
+    font-weight: 650;
+    box-shadow: inset 4px 0 var(--red);
+  }
+  .mistakes input:checked + span::before {
+    border-color: var(--red);
+    background: var(--red);
+  }
+  .mistakes input:focus-visible + span {
+    outline: 3px solid var(--green);
+    outline-offset: 2px;
+  }
+  .mistakes .cases {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+  }
+  .mistakes .case {
+    grid-area: 1 / 1;
+    min-width: 0;
+    visibility: hidden;
+  }
+  .mistakes:has(input[value="1"]:checked) .case:nth-child(1),
+  .mistakes:has(input[value="2"]:checked) .case:nth-child(2),
+  .mistakes:has(input[value="3"]:checked) .case:nth-child(3),
+  .mistakes:has(input[value="4"]:checked) .case:nth-child(4),
+  .mistakes:has(input[value="5"]:checked) .case:nth-child(5) {
+    visibility: visible;
+  }
+  /* Beside the list the listing keeps the height of the longest case. Under it that would be a hole. */
+  @media (max-width: 63.99rem) {
+    .mistakes:has(input[value="1"]:checked) .case:not(:nth-child(1)),
+    .mistakes:has(input[value="2"]:checked) .case:not(:nth-child(2)),
+    .mistakes:has(input[value="3"]:checked) .case:not(:nth-child(3)),
+    .mistakes:has(input[value="4"]:checked) .case:not(:nth-child(4)),
+    .mistakes:has(input[value="5"]:checked) .case:not(:nth-child(5)) {
+      display: none;
+    }
+  }
+  .mistakes .case .expressive-code {
+    margin: 0;
+  }
+  .mistakes .tally {
+    margin: 0;
+    font-size: 0.9375rem;
+  }
+  .mistakes .tally div {
+    display: flex;
+    justify-content: space-between;
+    padding: 0.3rem 0.75rem;
+  }
+  .mistakes .tally div:nth-child(odd) {
+    background: var(--band);
+  }
+  .mistakes .tally dd {
+    margin: 0;
+    color: var(--ink-strong);
+    font-family: var(--__sl-font-mono);
+    font-weight: 700;
+  }
+  .mistakes .tally.tally p {
+    font-size: 0.875rem;
+    margin: 0.75rem 0 0;
+    padding-inline: 0.75rem;
+    color: var(--ink-soft);
+  }
+  @media (min-width: 64rem) {
+    .mistakes {
+      grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
+      grid-template-rows: auto 1fr;
+    }
+    .mistakes .cases {
+      grid-column: 2;
+      grid-row: 1 / 3;
+    }
+  }
+</style>

@@ -1,0 +1,7 @@
+let mut count: {Str: Int} = {:};
+for word in read("book.txt").lower().words() {
+  count[word] = count.get(word).or(0) + 1;
+}
+for (word, n) in count.pairs().sort_by(|p| (-p.1, p.0)).take(20) {
+  print(f"{word} {n}");
+}

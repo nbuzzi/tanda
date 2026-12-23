@@ -1,0 +1,158 @@
+---
+title: Errors
+description: Read the messages, go on after an error when that is right, and make your own.
+---
+
+After this page you can read any message of `tanda`, decide when to handle an error, and stop a program with a message of your own.
+
+## Three kinds
+
+The first letter of the code says when it happened, and with that what state you are in:
+
+| Code | From | What happened to your files | Exit code |
+|---|---|---|---|
+| `P...` | The parser: the text is not a program | Nothing ran | 2 |
+| `C...` | The checker: a name, a type, an effect | Nothing ran | 2 |
+| `R...` | The run: a file is missing, a number is no number | It ran up to that place, and no file has changed | 1 |
+
+There is one exception for `R`: what another program did after you started it with `exec` stays done. The message then says
+`already ran: ...; what it did is not taken back`.
+
+## Read a message
+
+```tanda error=C021
+let names = "ana,leo".splt(",");
+names
+```
+
+```text output
+C021 1:23 Str has no method "splt", did you mean "split"? fix: split
+let names = "ana,leo".splt(",");
+```
+
+- `C021` is the code. Codes are meant to keep their meaning from version to version, so tests and tools should look at them and not at the words.
+- `1:23` is line and column, from 1.
+- After `fix:` comes the text that repairs it. It is there only when there is one clear repair.
+- The second line is the line of your program.
+
+Errors of the checker come all together, at most 10. `tanda check --fix FILE` puts all repairs into the file. With `--json` you get the same as data, with the fields `code`, `line`,
+`column`, `msg` and `fix`.
+
+## Do nothing
+
+For most errors in a program that runs once, stopping is right. A function that fails stops the program with its message, and no file changes. So you do not write anything
+around `read`, `edit` or `s.int()`.
+
+A `?` after such calls, a habit from other languages, is accepted and does nothing.
+
+## Go on after an error
+
+`try { }` gives a `Result`: `Ok(value)`, or `Err(message)` with a `Str`. If the block changed files before it failed, those changes are taken back.
+
+```tanda
+needs write("a.txt")
+
+let done = try {
+  write("a.txt", "one\n");
+  "twelve".int()
+};
+match done {
+  Ok(n) => f"it was {n}",
+  Err(e) => f"no: {e}; a.txt is there: {exists("a.txt")}",
+}
+```
+
+```text output
+no: "twelve" is not a whole number; a.txt is there: false
+```
+
+Use it when one bad item must not stop the others, and then say which ones were bad:
+
+```tanda
+let ports = ["80", "8080", "http"];
+let (good, bad) = ports.map(|p| (p, try { p.int() })).partition(|(_, r)| r.is_ok());
+if !bad.is_empty() { print(f"not a number: {bad.map(|(p, _)| p).join(", ")}"); }
+good.map(|(p, _)| p)
+```
+
+```text output
+not a number: http
+80
+8080
+```
+
+`try` does not catch `R009`, the limits of time, memory and depth.
+
+## Take a value out
+
+These work on `Option` and on `Result`:
+
+| Write | When there is no value |
+|---|---|
+| `x.or(0)` | Takes this one |
+| `match x { Some(v) => ..., None => ... }` | Goes the other way |
+| `if let Some(v) = x { }` | Skips the block |
+| `x.map(f)` | Stays empty |
+| `x?` | Leaves the function with the empty value, when the function gives back the same kind. Otherwise it stops the program with `R008` |
+
+`x.expect("message")` works on an `Option` and stops the program with your message.
+
+```tanda
+fn port_of(line: Str) -> Option<Int> {
+  let (_, port) = line.split_once(":")?;
+  try { port.int() }.ok()
+}
+
+["a:80", "b", "c:x"].map(|l| port_of(l).or(-1))
+```
+
+```text output
+80
+-1
+-1
+```
+
+## Stop with your own message
+
+`fail("message")` stops the program. `assert` does it when a condition does not hold, and shows both sides:
+
+```tanda error=R005
+let expected = ["id", "name", "mail"];
+let header = "id,name".split(",");
+assert header.len() == expected.len(), f"columns: {header}";
+```
+
+```text output
+R005 3:8 columns: ["id","name"] (assert header.len() == expected.len(): left is 2, right is 3)
+assert header.len() == expected.len(), f"columns: {header}";
+```
+
+Both are good at the end of a program that changes files: check the result, and when it is wrong nothing is written.
+
+## The codes
+
+| Code | Meaning |
+|---|---|
+| `C010` | Unknown name |
+| `C011` | Declared twice |
+| `C020`, `C021` | Unknown field, unknown method |
+| `C022` | Wrong number of arguments |
+| `C023` | The type does not fit |
+| `C024` | The type cannot be found out: write it |
+| `C030`, `C031` | A variable that cannot change; a captured one |
+| `C040`, `C041` | `match` does not cover every case; a pattern does not fit |
+| `C050` | `break`, `continue` or `return` where there is nothing to leave |
+| `C060`, `C061` | `needs` is missing; an effect inside of a contract |
+| `R001` | A number out of range, or a division by zero |
+| `R002` | No item or key like this |
+| `R003` | The data has no field with this name |
+| `R004` | Text or data that cannot be read as asked |
+| `R005` | `assert` |
+| `R006`, `R007` | `requires`, `ensures` |
+| `R008` | `fail`, or an empty `Option` or `Result` |
+| `R009` | Too much time, memory or depth |
+| `R010` | A file |
+| `R011` | Not allowed by the user |
+| `R012` | A program that was started |
+| `R013` | The network |
+| `R014` | An `edit` that does not fit in exactly one place |

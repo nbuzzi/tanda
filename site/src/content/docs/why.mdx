@@ -1,0 +1,63 @@
+---
+title: Why Tanda
+description: What costs an agent tokens and turns, what the language does about each cost, and when to use something else.
+---
+
+After this page you can decide if Tanda fits your work, and you know what has not been proved yet.
+
+Tanda is a small typed language for programs that an AI agent writes, runs once and throws away: search and edit a project, turn data into other
+data, run a tool and act on what it says. It is not a language to build your product in.
+
+## What costs an agent tokens and turns
+
+An agent works in turns. It calls a tool, gets the answer, and thinks again. Everything that came back stays in its context and is read again in
+the following turns. So the cost of a task depends on how many turns it takes and on how much text goes through them.
+
+| What costs | How it happens | What Tanda does |
+|---|---|---|
+| **One call per step** | Search, read five files, edit five files: each is a turn, or a part of one. | One program does all steps, and only the result comes back. |
+| **Text that is only passing through** | To count the errors in a log, the log goes through the context. | The program reads the file. The agent reads the count. |
+| **Long output** | A command prints 5,000 lines. | Output is cut at 200 lines or 16 KB, and the last line says how much is missing. Tables have tabs and no frames. |
+| **Mistakes found late** | A script fails at line 30, after it did half of its work. | Names, fields, types and effects are checked before the first line runs, and all errors come together, at most 10. |
+| **Half-done changes** | Three of seven files were edited. The agent has to find out which. | Files change all together when the program ends well, or none does. |
+| **Quoting** | A regex inside of JSON inside of a shell. | There is no shell: arguments are a list, and raw text (`r"..."`, `"""`) has no escapes. |
+| **Wrong without an error** | `null` becomes an empty text, `00123` becomes `123`, a replace finds nothing. | No null, no silent conversions, and `edit` fails when the old text is not there exactly once. |
+| **Messages that explain nothing** | A stack trace of 40 lines. | One line with a code, the place and, when there is one, the text that repairs it. |
+
+These are reasons to expect a saving. They are not a measurement of one.
+
+## What was measured
+
+Nothing yet. The repository has a benchmark of 20 tasks which compares an agent that has its normal tools with the same agent plus Tanda. It is
+made so that the answer can be no, and in four of the tasks the normal tools should win. The [benchmarks](/benchmarks/) page explains it, and
+shows results only when they exist.
+
+Two costs work against the language, and any fair measurement includes them:
+
+- **The guide.** A model has not seen this language in its training. The description of the tool explains it, and every conversation that loads the
+  tool pays for that text.
+- **The first tries.** An agent that writes another language by habit makes some mistakes at first. The language accepts many habits, and the messages
+  repair others, but not all.
+
+## When not to use it
+
+- **One small step.** To read one file or change one line, the tools that your agent already has are as short or shorter.
+- **Code that stays.** For a script that people maintain, use a language that your team knows. Tanda has no modules, packages or debugger, and
+  its syntax can still change.
+- **Work with libraries.** For numbers use Python with NumPy or pandas. For a database, a browser, images or a cloud API, use the language that has the
+  library. Tanda has no way to call one.
+- **Heavy computing.** Programs run on an interpreter, in memory, with limits. The [benchmarks](/benchmarks/#speed) page has what was measured about speed.
+- **A shell pipeline that works.** `git log --oneline | head` needs no replacement.
+- **Isolation from hostile code.** The limits protect against mistakes. They are not a container: a program that you allow to be started can do anything that you
+  can do. See [Connect your agent](/agents/#which-limits-to-give).
+- **Proofs.** Contracts are checked while a program runs. They prove nothing about other inputs.
+- **Production.** It is version 0.2.
+
+## When it fits
+
+- Changes over many files, with exceptions, where a wrong replacement costs more than writing the rule.
+- Questions about a project or a log whose answer is short and whose material is long.
+- Data between CSV, JSON, YAML and TOML, where a wrong value must stop the work and not be guessed.
+- Steps that depend on each other: change, run the tests, and keep the change only if they pass.
+
+The [cookbook](/cookbook/) has a program for each of these.

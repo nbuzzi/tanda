@@ -1,0 +1,12 @@
+struct Sale { region: Str, units: Int, price: Float }
+
+let groups = read("sales.csv").csv::<Sale>().group_by(|s| s.region);
+let rows = groups.pairs().map(|(region, sales)| {
+  region: region,
+  count: sales.len(),
+  units: sales.map(|s| s.units).sum(),
+  revenue: sales.map(|s| s.units.float() * s.price).sum(),
+});
+for r in rows.sort_by(|r| -r.revenue) {
+  print(f"{r.region} {r.count} {r.units} {r.revenue:.2}");
+}

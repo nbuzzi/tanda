@@ -1,0 +1,219 @@
+---
+title: Data
+description: Read and write JSON, CSV, YAML and TOML, with types when you know the shape and without when you do not.
+---
+
+After this page you can turn data from one format into another, with codes and whole numbers kept as they are, and a wrong value stops you instead of getting through.
+
+## Two ways to read
+
+**With a type**, when you know the shape. Everything is checked while it is read:
+
+```json title="users.json"
+[
+  {"id": 7, "name": "Ana", "mail": "ana@example.com", "age": 31},
+  {"id": 8, "name": "Leo", "mail": null}
+]
+```
+
+```tanda
+struct User { id: Int, name: Str, mail: Option<Str> }
+
+read("users.json").json::<[User]>()
+```
+
+```text output
+id	name	mail
+7	Ana	ana@example.com
+8	Leo	
+```
+
+- A field of the type has to be there, unless it is an `Option`. Then a missing field and `null` are both `None`.
+- Fields that the type does not have, like `age`, are ignored.
+- A wrong kind is an error with the path to it.
+
+```tanda error=R004
+struct User { id: Int, name: Str, mail: Str }
+
+read("users.json").json::<[User]>()
+```
+
+```text output
+R004 3:1 [1].mail: expected Str, found null
+read("users.json").json::<[User]>()
+```
+
+**Without a type**, when you need two values out of a large file, or do not know what is in it. The result is `Json`:
+
+```json title="config.json"
+{
+  "server": {"host": "a.example", "port": 80},
+  "features": ["search", "export"],
+  "owner": null
+}
+```
+
+```tanda
+let conf = read("config.json").json();
+print(conf.keys());
+print(conf.server.port.int() + 1);
+print(conf.features.list().len());
+print(conf.get("owner").is_none());
+conf["server"]["host"]
+```
+
+```text output
+["server","features","owner"]
+81
+2
+true
+a.example
+```
+
+A field that is not there is an error and never an empty value. `get(name)` gives an `Option`, which is `None` for a missing field and for `null`. You have to take a value out before you
+calculate with it: `int()`, `float()`, `str()`, `bool()`, `list()`, or `to::<User>()` for a whole part.
+
+```tanda error=R003
+let conf = read("config.json").json();
+conf.server.prot.int()
+```
+
+```text output
+R003 2:1 no field "prot" in {host, port}
+conf.server.prot.int()
+```
+
+## Change JSON
+
+Make it a `let mut` and assign:
+
+```tanda
+needs write("config.json")
+
+let mut conf = read("config.json").json();
+conf.server.port = 8080;
+conf.set("debug", true);
+conf.remove("owner");
+write("config.json", conf.to_json_pretty() + "\n");
+```
+
+```text output
+~ config.json +9 -3
+```
+
+Fields keep their order. But the file is written anew, with two spaces, so its layout can change more than its contents. To change one value in a file that people edit, use
+[`edit`](/files/#edit): everything else stays as it was, comments too.
+
+## The formats
+
+| Format | Read | Write |
+|---|---|---|
+| JSON | `text.json()` | `x.to_json()`, `x.to_json_pretty()` |
+| JSON, one value per line | `text.jsonl()` | `xs.map(\|x\| x.to_json()).join("\n")` |
+| CSV | `text.csv()` | `rows.csv()` |
+| YAML | `text.yaml()` | `x.to_yaml()` |
+| TOML | `text.toml()` | |
+
+All of them take a type: `text.yaml::<Conf>()`, `text.csv::<Row>()`. `jsonl` and `csv` give a list, so their type is that of one item. The type may also come from the
+place: `let rows: [Row] = text.csv();`.
+
+`to_yaml` and `to_json` do not keep comments, because the data does not have them.
+
+## CSV
+
+A CSV file has only text. Without a type, every field stays text and nothing is guessed. With a type, each field is read as what you said:
+
+```csv title="stock.csv"
+code,name,amount,price
+00123,"Cable, 2 m",14,3.50
+1E5,Lamp,0,
+```
+
+```tanda
+struct Item { code: Str, name: Str, amount: Int, price: Option<Float> }
+
+read("stock.csv").csv::<Item>()
+```
+
+```text output
+code	name	amount	price
+00123	Cable, 2 m	14	3.5
+1E5	Lamp	0	
+```
+
+`00123` and `1E5` are still what they were, because `code` is a `Str`. `3.50` came out as `3.5`, because `price` is a `Float`; read it as
+a `Str` when its form matters. The comma inside of quotes is part of the name. An empty field is `None` for an `Option`, and `""` for a `Str`.
+
+A list of records becomes CSV with `csv()`, with quotes where they are needed:
+
+```tanda
+[{name: "Cable, 2 m", amount: 14}, {name: "Lamp", amount: 0}].csv()
+```
+
+```text output
+name,amount
+"Cable, 2 m",14
+Lamp,0
+```
+
+## Large numbers
+
+Whole numbers have 64 bits and stay exact. A `Float` has 15 to 17 digits, as in most languages. In JavaScript, and in tools that keep every number as a 64-bit float, `9007199254740993` turns into `9007199254740992`:
+
+```tanda
+let order = """{"id": 9007199254740993}""".json();
+order.id.int() + 1
+```
+
+```text output
+9007199254740994
+```
+
+## Join two sources
+
+A map from the key to the record makes each lookup short:
+
+```tanda
+struct Item { code: Str, name: Str, amount: Int }
+
+let sold = {"00123": 20, "77": 1};
+let stock = read("stock.csv").csv::<Item>().map(|i| (i.code, i)).to_map();
+let unknown = sold.keys().filter(|c| !stock.has(c));
+if !unknown.is_empty() { print(f"not in stock.csv: {unknown.join(", ")}"); }
+sold.pairs().filter_map(|(code, n)| {
+  let item = stock.get(code)?;
+  Some({code, name: item.name, missing: max(n - item.amount, 0)})
+})
+```
+
+```text output
+not in stock.csv: 77
+code	name	missing
+00123	Cable, 2 m	6
+```
+
+Say what did not fit. A join that drops rows in silence looks like a good one.
+
+## Groups and totals
+
+```tanda
+struct Sale { day: Str, shop: Str, cents: Int }
+
+let sales = """
+    day,shop,cents
+    2026-03-01,north,1250
+    2026-03-01,south,300
+    2026-03-02,north,990
+    """.csv::<Sale>();
+sales.group_by(|s| s.shop).pairs().map(|(shop, rows)| {
+  shop,
+  days: rows.map(|r| r.day).unique().len(),
+  total: f"{rows.map(|r| r.cents).sum().float() / 100.0:.2}",
+})
+```
+
+```text output
+shop	days	total
+north	2	22.40
+south	1	3.00
+```

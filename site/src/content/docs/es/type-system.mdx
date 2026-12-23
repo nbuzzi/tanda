@@ -1,0 +1,301 @@
+---
+title: Sistema de tipos
+description: Todos los tipos, qué se convierte en qué, dónde se escriben los tipos, y qué se puede comparar, ordenar, usar como clave o leer de datos.
+---
+
+Después de esta página podés decir qué tipo tiene un valor, y por qué un programa se rechaza con [C023](/es/error-codes/#c023) o [C024](/es/error-codes/#c024). [Tipos](/es/types/), en la guía, recorre el mismo tema paso a paso.
+
+Todos los tipos se verifican antes de ejecutar el programa. Hay cuatro cosas sobre los datos que recién se saben al ejecutar: números fuera de rango, posiciones y claves que no están, el contenido de un `Json`, y textos que se leen como otra cosa.
+
+## Todos los tipos
+
+| Tipo | Valores | En los datos y en la salida |
+|---|---|---|
+| `Bool` | `true`, `false` | `true` |
+| `Int` | números enteros de 64 bits con signo | `42` |
+| `Float` | números IEEE 754 de 64 bits | `42.0`, `1e+16` |
+| `Str` | texto en Unicode; las posiciones cuentan caracteres | el texto |
+| `Bytes` | los bytes de un archivo | `<120 bytes>`; no entra en JSON |
+| `Json` | cualquier valor JSON, que se examina al ejecutar | JSON compacto |
+| `Range` | `0..5`, `1..=9` | `0..5` |
+| `()` | el valor de lo que no tiene valor | nada |
+| `[T]` | lista | |
+| `{K: V}` | mapa, en el orden en que entraron las claves | |
+| `{a: T, b: U}` | registro | |
+| `(A, B)` | tupla | una lista JSON |
+| `Option<T>` | `Some(x)` o `None` | `x`, o `null` en JSON |
+| `Result<T, E>` | `Ok(x)` o `Err(e)`; sin `E`, es `Str` | `{"Ok":x}`, `{"Err":e}` |
+| `fn(A, B) -> C` | función o lambda | `<fn>` |
+| un `struct` | registro con nombre | como un registro |
+| un `enum` | uno de sus casos | `"Dot"`, `{"Circle":1.5}`, `{"Rect":[2.0,5.0]}` |
+
+Ya existen cuatro registros, porque los devuelven funciones incluidas:
+
+| Registro | Campos |
+|---|---|
+| `File` | `path: Str`, `name: Str`, `ext: Str`, `size: Int`, `modified: Int`, `dir: Bool` |
+| `Hit` | `path: Str`, `line: Int`, `text: Str` |
+| `Out` | `code: Int`, `out: Str`, `err: Str` |
+| `Resp` | `status: Int`, `body: Str`, `headers: {Str: Str}` |
+
+Tus propias funciones, structs y enums no tienen parámetros de tipo, y no hay traits, clases ni métodos con receptor. Los métodos del lenguaje sirven para cualquier lista, mapa, Option y Result.
+
+## Dónde se escriben los tipos
+
+- Los tipos de parámetros, resultados, campos y casos se escriben siempre.
+- Todo lo demás se deduce de su uso, también en las lambdas. Se puede poner un tipo después de un nombre: `let sizes: [Int] = [];`.
+- `_` pide que se deduzca una parte: `let rows: [_] = ...`. No puede ir en la firma de una función.
+- Si un tipo no se puede deducir, el programa se rechaza con [C024](/es/error-codes/#c024).
+
+```tanda
+let mut names = [];
+names.push("a");
+let longest = |a, b| if a.len() > b.len() { a } else { b };
+names.push(longest("xy", "z"));
+names
+```
+
+```text output
+a
+xy
+```
+
+Una función incluida que lee datos recibe su tipo entre `::<` y `>`, o del lugar adonde va el valor. Estas dos son iguales:
+
+```tanda
+let a = "[1, 2]".json::<[Int]>();
+let b: [Int] = "[1, 2]".json();
+a == b
+```
+
+```text output
+true
+```
+
+## Conversiones
+
+Cuatro conversiones ocurren sin que las escribas:
+
+| De | A | Dónde |
+|---|---|---|
+| Int | Float | se espera un Float, o el otro lado de un operador es Float |
+| Range | `[Int]` | se espera una lista; todos los métodos de listas sirven para un rango |
+| registro | registro con nombre, y al revés | los campos tienen los mismos nombres y tipos, en cualquier orden |
+| un valor que entra en JSON | Json | se espera un Json, o el otro lado de `==` es Json |
+
+```tanda
+struct Point { x: Int, y: Int }
+fn sum(p: Point) -> Int { p.x + p.y }
+
+print(1 + 2.5);
+let half: [Float] = [1, 2.5];
+print(half);
+print(sum({y: 1, x: 2}));
+let body: Json = {name: "a", tags: ["x", 1], ready: true};
+body
+```
+
+```text output
+3.5
+[1.0,2.5]
+3
+{"name":"a","tags":["x",1],"ready":true}
+```
+
+Todas las demás se escriben:
+
+| De | A | Escrito |
+|---|---|---|
+| Str | Int, Float | `text.int()`, `text.float()`; error R004 si no es un número |
+| cualquiera | Str | `str(x)`, `f"{x}"` |
+| Float | Int | `x.round()`, `x.floor()`, `x.ceil()` |
+| `[Int]` | `[Float]` | `xs.map(\|x\| x.float())` |
+| Json | un valor | `j.int()`, `j.str()`, `j.to::<Row>()` y otros |
+| Str | Bytes, y al revés | `text.bytes()`, `bytes.text()` |
+
+Dos structs con nombres distintos nunca son compatibles, ni siquiera con los mismos campos. Ningún valor cuenta como verdadero o falso, salvo un Bool.
+
+```tanda error=C023
+let count = "3";
+count + 1
+```
+
+```text output
+C023 2:1 + does not work on Str and Int: write f"{a}{b}", or str(...) around the other
+count + 1
+```
+
+## Números
+
+- Int no da la vuelta. Un resultado que no entra en 64 bits, y `/` o `%` por cero, detienen el programa con [R001](/es/error-codes/#r001).
+- `/` y `%` en Int cortan hacia cero: `-7 / 2` es `-3` y `-7 % 3` es `-1`.
+- Float sigue IEEE 754: `7.0 / 0.0` es `inf`, y `0.1 + 0.2` es `0.30000000000000004`.
+- Un Float muestra el punto aunque sea entero, así que `2.0` se distingue de `2`.
+
+## Listas y mapas
+
+- Todos los elementos de una lista tienen un mismo tipo, y también todas las claves y todos los valores de un mapa. Los registros de una misma lista tienen los mismos campos.
+- Las claves son Bool, Int, Str o tuplas de estos.
+- Un mapa conserva el orden en que llegaron sus claves. Reemplazar un valor conserva el lugar de su clave.
+- Para datos de clases mezcladas está `Json`, o un `enum`.
+
+```tanda
+let mut size_of = {("img", "png"): 10};
+size_of[("doc", "txt")] = 3;
+size_of[("img", "png")] = 11;
+size_of.pairs().map(|(key, size)| f"{key.0}.{key.1} {size}")
+```
+
+```text output
+img.png 11
+doc.txt 3
+```
+
+## Registros, structs y enums
+
+Un registro es un tipo por sus campos. Un `struct` le pone un nombre. Un `enum` tiene casos, cada uno con valores o sin ellos. Ninguno puede contenerse a sí mismo: un árbol es una lista cuyos elementos guardan posiciones dentro de ella.
+
+```tanda
+struct Node { name: Str, parent: Option<Int> }
+
+let nodes: [Node] = [
+  {name: "root", parent: None},
+  {name: "src", parent: Some(0)},
+  {name: "main", parent: Some(1)},
+];
+
+fn path(nodes: [Node], at: Int) -> Str {
+  match nodes[at].parent {
+    Some(up) => path(nodes, up) + "/" + nodes[at].name,
+    None => nodes[at].name,
+  }
+}
+path(nodes, 2)
+```
+
+```text output
+root/src/main
+```
+
+Al crear un registro se dan todos los campos, también los Option. Un Option solo puede faltar cuando el registro se lee de datos.
+
+## Option y Result
+
+No hay null. Lo que puede faltar tiene el tipo `Option<T>`, y nunca se acepta un `T` en su lugar ni al revés: `5` no es `Some(5)`. `Result<T, E>` contiene un valor o el motivo por el que no lo hay; `try` da un `Result<T, Str>`.
+
+```tanda error=C023
+let sizes = [3, 5];
+sizes.first() + 1
+```
+
+```text output
+C023 2:1 + does not work on Option<Int> and Int: take the value out of the Option with ? or .or(...), or write Some(...)
+sizes.first() + 1
+```
+
+Sacá el valor con `.or(0)`, `.expect("why")`, `?` o `match`. [Funciones incluidas](/es/builtins/) tiene todos sus métodos.
+
+## Json
+
+Un valor de tipo `Json` se examina al ejecutar el programa. Es lo que da `text.json()` si no pedís un tipo.
+
+| Forma | Resultado |
+|---|---|
+| `j.name` `j["name"]` `j[0]` | la parte, como Json; error R003 o R002 si no está |
+| `j.get("name")` | un Option; None si no está o es null |
+| `j == 5` `j == "a"` | el otro lado pasa a Json, así que `5` y `"5"` son distintos |
+| `f"{j}"` `str(j)` | el texto sin comillas, todo lo demás como JSON |
+| `for x in j` | los elementos de una lista; error R004 si no es una lista |
+| `j.name = v` | cambia un campo o un elemento, si `j` es `let mut` |
+
+No hay aritmética con Json. Primero sacá el valor, con `.int()`, `.float()`, `.str()`, `.bool()`, `.list()` o `.to::<T>()`.
+
+```tanda
+let mut j = r#"{"name": "api", "port": 80, "tags": ["a", "b"], "owner": null}"#.json();
+j.port = j.port.int() + 1;
+for tag in j.tags { print(f"tag {tag}"); }
+print(j.get("owner"));
+j
+```
+
+```text output
+tag a
+tag b
+None
+{"name":"api","port":81,"tags":["a","b"],"owner":null}
+```
+
+## Lectura con tipo
+
+`text.json::<T>()`, `.jsonl`, `.yaml`, `.toml`, `.csv` y `j.to::<T>()` leen datos como un tipo.
+
+- Un campo que el tipo tiene debe estar en los datos, salvo que su tipo sea Option. Que falte y que sea null son los dos None.
+- Un campo que solo tienen los datos se ignora.
+- Un valor de otra clase es [R004](/es/error-codes/#r004), con la ruta hasta él.
+- Un enum se lee del nombre de un caso, de `{"Case": value}`, o de `{"Case": [value, value]}` si lleva varios.
+- En CSV cada campo es texto. Se lee como el tipo del campo de ese nombre: uno vacío es None para un Option, y `""` para un Str. `00123` sigue siendo `00123` como Str.
+- Sin un tipo, CSV da filas de tipo `{Str: Str}`, y los otros formatos dan Json. No se adivina nada.
+- Una función y `Bytes` no se pueden leer.
+
+```tanda error=R004
+struct Server { name: Str, port: Int, note: Option<Str> }
+
+let text = """
+  [{"name": "a", "port": 80, "extra": true},
+   {"name": "b", "port": "81"}]
+  """;
+text.json::<[Server]>()
+```
+
+```text output
+R004 7:1 [1].port: expected Int, found "81"
+text.json::<[Server]>()
+```
+
+## Qué se puede comparar, ordenar y usar como clave
+
+| Tipo | `==` | `<`, `.sort()`, `.min()` | clave de un mapa | `.to_json()` |
+|---|---|---|---|---|
+| Bool, Int, Str | sí | sí | sí | sí |
+| Float | sí | sí | no | sí, salvo `inf` y `NaN` |
+| tupla | como sus partes | como sus partes | como sus partes | sí |
+| lista | como sus elementos | como sus elementos | no | sí |
+| mapa, registro, enum, Option, Result, Json | sí | no | no | sí |
+| Bytes | sí | no | no | no |
+| función | no | no | no | no |
+
+`==` compara contenidos, y los registros por los nombres de sus campos. El texto se ordena por los puntos de código de sus caracteres, así que `"B"` va antes que `"a"`. Para ordenar registros, dá una clave: `rows.sort_by(|r| r.size)`, o `|r| (r.kind, -r.size)` si son dos.
+
+## Los valores se copian
+
+Dos variables nunca comparten una lista, un mapa o un registro. Cambiar uno no cambia el otro, y una función que recibe un valor no puede cambiar el de quien la llamó. No hay referencias. `&` y `*` se aceptan y no significan nada.
+
+```tanda
+let first = [1, 2];
+let mut second = first;
+second.push(3);
+print(first.len());
+second.len()
+```
+
+```text output
+2
+3
+```
+
+Solo cambian las variables de `let mut`, con una asignación o con uno de estos métodos: `push`, `pop`, `insert`, `remove` y `extend` de las listas, `insert` y `remove` de los mapas, `set` y `remove` de Json. Para entregar un valor cambiado, devolvelo:
+
+```tanda
+fn with_total(sizes: [Int]) -> [Int] {
+  let mut sizes = sizes;
+  sizes.push(sizes.sum());
+  sizes
+}
+with_total([1, 2])
+```
+
+```text output
+1
+2
+3
+```

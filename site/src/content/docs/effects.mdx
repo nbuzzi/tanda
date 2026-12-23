@@ -1,0 +1,179 @@
+---
+title: Effects
+description: What a program may touch, how it declares it with needs, what the user allows, and what happens to files when a run ends well or fails.
+---
+
+After this page you can write the `needs` line of any program, and say what is left on disk after a run that ends, fails or is stopped.
+
+## The two limits
+
+An effect is anything outside of the program: a file, another program, the network, a variable of the environment. Each use passes two checks:
+
+1. **What the program declares**, in its `needs`. A program that uses something and does not say so is refused before it runs, with [C060](/error-codes/#c060).
+2. **What the user allows**, with the options of [the command](/command/). A program cannot widen this. Going over is [R011](/error-codes/#r011).
+
+Without options, the user allows reading and writing files inside of the project folder, and nothing else.
+
+```tanda error=C060
+write("notes.txt", "hello\n");
+```
+
+```text output
+C060 1:1 the program uses write and does not say so: add needs write("notes.txt") fix: needs write("notes.txt")
+write("notes.txt", "hello\n");
+```
+
+## needs
+
+```tanda check
+needs write("reports", "src/**"), exec("git"), net("api.github.com")
+needs env("CI")
+```
+
+| Word | Covers | In parentheses | The user allows more with |
+|---|---|---|---|
+| `read` | files outside of the project | files or folders | `--allow-read DIR` |
+| `write` | files | files or folders | `--allow-write DIR` |
+| `exec` | programs | names, such as `"git"` | `--allow-exec=git` |
+| `net` | HTTP | hosts, such as `"api.github.com"` | `--allow-net=api.github.com` |
+| `env` | variables of the environment | names | `--allow-env=CI` |
+
+- `needs` stands at the top level, and may stand several times. All of them add up.
+- A word without parentheses covers everything of its kind that the user allows. The message of C060 proposes that form when a path or name is only known while the program runs.
+- Reading inside of the project needs no `needs`.
+- What stands in parentheses is written as text in quotes, because it is checked before the program runs.
+- When `needs` asks for more than the user allows, the program stops before its first statement.
+
+Which builtin has which effect is said for each one in [Builtins](/builtins/). `read`, `files` and `search` read, `write` and `edit` write, `exec` starts programs, and `get` and `post` use the network.
+
+### Paths
+
+- A path is relative to the project folder, with `/` on every system.
+- A folder covers everything in it. `"src/**"` is the same as `"src"`. Other patterns with `*` are not accepted here.
+- A link is followed, and the place where it ends has to be covered.
+- `.tanda/undo` belongs to `tanda undo`. No program can write there.
+
+### Hosts
+
+- `"example.com"` covers this host on every port, `"example.com:8080"` only this port, and `"*.example.com"` every host below it, but not `example.com` itself.
+- Every redirect is checked in the same way, and one from `https` to `http` is refused.
+
+### Programs
+
+- A name such as `"git"` is looked up in `PATH`. A program with a path, such as `"./tool"`, is declared as it is called.
+- What a started program does is not limited by `needs`. Allowing `exec` for a program allows everything that this program can do.
+
+## Files change together
+
+Changes to files are kept in memory while the program runs, and the program sees them as done. When the program ends well they are written, all of them, each through a temporary file that takes the place of the old one. When it fails, nothing has changed.
+
+```tanda title="wrong.tanda" error=R002
+needs write("out")
+write("out/a.txt", "one\n");
+print(read("out/a.txt").trim());
+[1, 2][5]
+```
+
+```text output
+one
+R002 4:1 no item 5 in a list of 2
+[1, 2][5]
+```
+
+`out/a.txt` does not exist after this run.
+
+- When another program changed a file since this one read it, the file is not overwritten: [R010](/error-codes/#r010), and nothing changes.
+- A limit of time, Ctrl+C or a cancelled call are errors like any other: no file changes.
+- `try { ... }` takes back what its block changed when it fails, and the program goes on.
+
+```tanda
+needs write("out")
+
+write("out/kept.txt", "yes\n");
+let result = try {
+  write("out/dropped.txt", "no\n");
+  "x".int()
+};
+result
+```
+
+```text output
+{"Err":"\"x\" is not a whole number"}
++ out/kept.txt +1
+```
+
+### Text files keep their form
+
+`write`, `append`, `edit` and `patch` keep the BOM of a file, its coding (UTF-8 or UTF-16) and its line ends. A program always sees `\n`. A file that is not valid text is refused by `read` and never changed through a guess. `read_bytes` and `write_bytes` work on any file.
+
+## Starting a program
+
+Before `exec` starts a program, the pending changes are written, so that it can see them. If the program fails later, these changes are taken back. What the started program did itself stays done, and the message says so.
+
+```tanda check title="stage.tanda"
+needs write("a.txt"), exec("git")
+
+write("a.txt", "hello\n");
+print(exec("git", ["hash-object", "a.txt"]).out.trim());
+fail("no more today");
+```
+
+```sh
+tanda --allow-exec=git stage.tanda; ls
+```
+
+```text
+ce013625030ba8dba906f756967f9e9ca394464a
+R008 5:1 no more today
+fail("no more today");
+already ran: git; what it did is not taken back
+stage.tanda
+```
+
+- There is no shell: the arguments reach the program as they are, and `*`, `|` or `$HOME` in them mean nothing.
+- It runs in the project folder. Its input is empty, or the text given to `exec_in`.
+- It counts against the time limit of the whole run. When the time is over, it is stopped together with the programs that it started.
+
+## Seeing a run before it happens
+
+`tanda plan FILE` runs the program and shows its changes as diffs, and writes nothing. In a plan, `exec` and `post` are refused with R011, because what they do cannot be known without doing it. `get` works.
+
+```sh
+tanda plan -e 'needs write("a.txt")
+write("a.txt", "one\n")'
+```
+
+```text
+--- /dev/null
++++ b/a.txt
+@@ -0,0 +1 @@
++one
+```
+
+## Taking a run back
+
+`tanda undo` takes back the last run that wrote files. Called again, it takes back the one before.
+
+- It refuses when a file is no longer as the run left it, and says which one. Then nothing is taken back.
+- It takes back files, and not what started programs did or what `post` sent.
+- It does not go outside of the project folder.
+- It keeps the last 20 runs, at most 200 MB together, in the folder `.tanda/undo` of the project. A run that is larger than this cannot be taken back, and its output says so.
+
+```sh
+tanda -e 'needs write("a.txt")
+write("a.txt", "one\n")'
+tanda undo
+tanda undo
+```
+
+```text
++ a.txt +1
+- a.txt -1
+R010 there is no run to take back
+```
+
+## What is not covered
+
+- `now()` is no effect: a program can read the time without saying so.
+- Reading inside of the project is always possible, also of files with secrets in them. Set the project folder with `--root`.
+- `needs` limits what the program does through the language. It is no sandbox of the operating system, and does not hold back what a started program does.

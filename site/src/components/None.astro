@@ -1,0 +1,27 @@
+---
+// Says that there is no result, where a result would be.
+const { title } = Astro.props;
+---
+
+<div class="none not-content">
+  <strong>{title}</strong>
+  <p><slot /></p>
+</div>
+
+<style>
+  .none {
+    padding: 1.625rem 1rem;
+    border-block: 2px solid var(--ink-strong);
+    background: repeating-linear-gradient(var(--band) 0 1.625rem, var(--paper) 1.625rem 3.25rem);
+    line-height: 1.625rem;
+  }
+  strong {
+    display: block;
+    color: var(--ink-strong);
+    font-size: 1.25rem;
+    font-stretch: 114%;
+  }
+  p {
+    margin: 0;
+  }
+</style>

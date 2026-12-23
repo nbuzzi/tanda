@@ -1,0 +1,126 @@
+---
+title: Desde Rust
+description: La sintaxis se parece a Rust. Esta página lista qué falta, qué se acepta y se ignora, y qué significa otra cosa.
+---
+
+Después de esta página podés escribir Tanda con lo que sabés de Rust, y conocés los lugares donde el mismo texto significa otra cosa.
+
+Tanda tomó el aspecto de Rust porque los modelos y las personas lo conocen. No es un dialecto de Rust: es interpretado, no tiene ownership y está hecho para programas que se ejecutan una vez.
+
+## Se acepta, y no hace nada
+
+Podés escribir esto por costumbre. No da ningún mensaje y no tiene efecto:
+
+- `&x`, `&mut x`, `*x`, `.clone()`, `.iter()`, `.into_iter()`, `.collect()`, `.to_vec()`, `.as_str()`, `.to_owned()`
+- `pub`, `use ...;`, `#[derive(...)]`
+- `?` después de una función incluida que de todos modos detiene el programa
+
+Estos son otros nombres para algo que existe:
+
+| Escribís | Significa |
+|---|---|
+| `i64`, `i32`, `u32`, `u64`, `usize` | `Int`, 64 bits con signo, todos |
+| `f32`, `f64` | `Float` |
+| `String`, `&str` | `Str` |
+| `Vec<T>`, `HashMap<K, V>`, `BTreeMap<K, V>` | `[T]`, `{K: V}` |
+| `println!("{} {x}", y)`, `format!(...)` | `print(f"{y} {x}")`, `f"..."` |
+| `vec![1, 2]`, `Vec::new()`, `HashMap::new()` | `[1, 2]`, `[]`, `{:}` |
+| `assert_eq!(a, b)`, `panic!("no")` | `assert a == b`, `fail("no")` |
+| `"x".to_string()`, `String::from("x")` | `"x"` |
+| `fn main() { }` | Se llama cuando no hay otras sentencias |
+
+Así que esto es un programa:
+
+```tanda
+use std::collections::HashMap;
+
+fn count(words: &[String]) -> HashMap<String, usize> {
+    let mut out: HashMap<String, usize> = HashMap::new();
+    for w in words.iter() {
+        out.insert(w.clone(), out.get(w).unwrap_or(0) + 1);
+    }
+    out
+}
+
+fn main() {
+    let words = vec!["a".to_string(), "b".to_string(), "a".to_string()];
+    for (word, n) in &count(&words) {
+        println!("{word}: {}", n);
+    }
+}
+```
+
+```text output
+a: 2
+b: 1
+```
+
+Y esto es lo mismo en el estilo del lenguaje:
+
+```tanda
+"a b a".words().group_by(|w| w).pairs().map(|(word, all)| f"{word}: {all.len()}")
+```
+
+```text output
+a: 2
+b: 1
+```
+
+## Distinto
+
+| Rust | Tanda |
+|---|---|
+| `x as f64`, `x as i64` | `x.float()`, `x.round()` o `x.floor()` |
+| `s.parse::<i64>()?` | `s.int()` |
+| `opt.unwrap_or(0)` | `opt.or(0)`; se acepta el nombre `unwrap_or` |
+| `opt.ok_or("no")?` | `opt.expect("no")` en la mayoría de los programas |
+| `fs::read_to_string(p)?` | `read(p)` |
+| `Command::new("git").arg("status").output()?` | `exec("git", ["status"])` |
+| `serde_json::from_str::<Row>(s)?` | `s.json::<Row>()` |
+| `xs.iter().map(f).sum::<i32>()` | `xs.map(f).sum()` |
+| `xs.sort_by_key(f);` | `let sorted = xs.sort_by(f);` |
+| `xs.iter().nth(2)` | `xs.get(2)` |
+| `while let Some(x) = it.next() { }` | `for x in xs { }`, o `loop` con `match` |
+| `let v = loop { break 5; };` | `break` no da un valor: guardalo antes en una variable |
+| `enum E { A { x: i32 } }` | `enum E { A(Int) }`: los valores de un caso no llevan nombre |
+| `impl Row { fn big(&self) -> bool }` | `fn big(r: Row) -> Bool`, que se llama `r.big()` |
+
+## Trampas
+
+**`sort` no ordena en el lugar.** Da una copia ordenada. El verificador lo dice cuando no se usa el resultado.
+
+**Un error detiene el programa sin `?`.** En Rust, `read` daría un `Result`. Acá da el texto, o termina el programa. Para tener un `Result`, pedilo con
+`try { read(p) }`, y el error es un `Str`.
+
+**`?` sobre un `Option` en una función que devuelve otra cosa** no es un error del verificador. Detiene el programa con `R008` cuando no hay valor:
+
+```tanda error=R008
+fn first_word(line: Str) -> Str {
+  line.words().first()?
+}
+
+first_word("   ")
+```
+
+```text output
+R008 2:3 there is no value here, it is None
+line.words().first()?
+```
+
+**El desborde siempre es un error.** No depende de cómo se compiló, y no hay `wrapping_add`.
+
+**`usize` puede ser negativo.** Todos los números enteros son el mismo `Int`. Así que `xs.len() - 1` con una lista vacía es `-1` y no desborda.
+Y `xs[-1]` es el último elemento, así que una cuenta equivocada que da `-1` encuentra algo.
+
+**El texto se cuenta en caracteres**, no en bytes: `"ñandú".len()` es `5`, y `s[1..3]` nunca parte un carácter en dos.
+
+**Un texto común no tiene huecos.** `"{name}"` es ese texto. Los huecos necesitan `f"{name}"`, salvo dentro de `println!` y `format!`.
+
+**Las closures capturan una copia** y no la pueden cambiar, como si todas fueran `move` y `Fn`.
+
+**Un struct acepta registros con los mismos campos.** `{name: "a", size: 1}` se puede pasar donde se espera `Row`.
+
+## Lo que no hay
+
+Traits, `impl`, genéricos propios, lifetimes, macros propias, módulos, crates, `async`, threads, `unsafe`, `while let`, patrones para listas y enums que se contienen a sí mismos. Para
+hacer varias llamadas a la vez está `par_map`.

@@ -1,0 +1,63 @@
+---
+title: Por qué Tanda
+description: Qué le cuesta tokens y turnos a un agente, qué hace el lenguaje con cada costo y cuándo conviene usar otra cosa.
+---
+
+Después de esta página podés decidir si Tanda sirve para tu trabajo, y sabés qué falta demostrar.
+
+Tanda es un lenguaje chico y con tipos, para programas que un agente de IA escribe, ejecuta una vez y tira: buscar y editar en un proyecto, convertir datos en otros
+datos, ejecutar una herramienta y actuar según lo que dice. No es un lenguaje para construir tu producto.
+
+## Qué le cuesta tokens y turnos a un agente
+
+Un agente trabaja por turnos. Llama a una herramienta, recibe la respuesta y vuelve a pensar. Todo lo que volvió queda en su contexto y se lee de nuevo en
+los turnos siguientes. Por eso el costo de una tarea depende de cuántos turnos lleva y de cuánto texto pasa por ellos.
+
+| Qué cuesta | Cómo ocurre | Qué hace Tanda |
+|---|---|---|
+| **Una llamada por paso** | Buscar, leer cinco archivos, editar cinco archivos: cada cosa es un turno, o parte de uno. | Un programa hace todos los pasos, y vuelve solo el resultado. |
+| **Texto que está de paso** | Para contar los errores de un log, el log pasa por el contexto. | El programa lee el archivo. El agente lee la cuenta. |
+| **Salidas largas** | Un comando muestra 5000 líneas. | La salida se corta en 200 líneas o 16 KB, y la última línea dice cuánto falta. Las tablas llevan tabuladores, sin marcos. |
+| **Errores que aparecen tarde** | Un script falla en la línea 30, después de hacer la mitad del trabajo. | Los nombres, campos, tipos y efectos se verifican antes de ejecutar la primera línea, y los errores llegan todos juntos, 10 como máximo. |
+| **Cambios a medias** | Se editaron tres archivos de siete. El agente tiene que averiguar cuáles. | Los archivos cambian todos juntos cuando el programa termina bien, o no cambia ninguno. |
+| **Comillas** | Una regex dentro de un JSON dentro de una shell. | No hay shell: los argumentos son una lista, y el texto crudo (`r"..."`, `"""`) no tiene escapes. |
+| **Resultados mal sin error** | `null` se vuelve un texto vacío, `00123` se vuelve `123`, un reemplazo no encuentra nada. | No hay null ni conversiones silenciosas, y `edit` falla si el texto viejo no está exactamente una vez. |
+| **Mensajes que no explican** | Un stack trace de 40 líneas. | Una línea con un código, el lugar y, cuando lo hay, el texto que lo repara. |
+
+Estas son razones para esperar un ahorro. No son la medición de un ahorro.
+
+## Qué se midió
+
+Todavía nada. El repositorio tiene una medición de 20 tareas que compara un agente con sus herramientas normales con el mismo agente más Tanda. Está
+hecha para que la respuesta pueda ser no, y en cuatro de las tareas deberían ganar las herramientas normales. La página de [mediciones](/es/benchmarks/) la explica, y
+muestra resultados solo cuando existan.
+
+Hay dos costos en contra del lenguaje, y cualquier medición justa los incluye:
+
+- **La guía.** Ningún modelo vio este lenguaje en su entrenamiento. La descripción de la herramienta lo explica, y cada conversación que carga la
+  herramienta paga ese texto.
+- **Los primeros intentos.** Un agente que escribe otro lenguaje por costumbre se equivoca al principio. El lenguaje acepta muchas costumbres y los mensajes
+  reparan otras, pero no todas.
+
+## Casos en que no conviene
+
+- **Un paso chico.** Para leer un archivo o cambiar una línea, las herramientas que tu agente ya tiene son igual de cortas o más.
+- **Código que se queda.** Para un script que mantienen personas, usá un lenguaje que tu equipo conozca. Tanda no tiene módulos, paquetes ni depurador, y
+  su sintaxis todavía puede cambiar.
+- **Trabajo con bibliotecas.** Para números, usá Python con NumPy o pandas. Para una base de datos, un navegador, imágenes o la API de una nube, usá el lenguaje que tenga la
+  biblioteca. Tanda no puede llamar a ninguna.
+- **Cálculo pesado.** Los programas se ejecutan en un intérprete, en memoria y con límites. La página de [mediciones](/es/benchmarks/#velocidad) tiene lo que se midió sobre la velocidad.
+- **Una línea de shell que ya funciona.** `git log --oneline | head` no necesita reemplazo.
+- **Aislar código hostil.** Los límites protegen de los errores. No son un contenedor: un programa al que le permitís arrancar puede hacer todo lo que podés hacer
+  vos. Mirá [Conectar tu agente](/es/agents/#elegir-lo-que-se-permite).
+- **Demostraciones.** Los contratos se controlan mientras el programa se ejecuta. No demuestran nada sobre otras entradas.
+- **Producción.** Es la versión 0.2.
+
+## Cuándo sirve
+
+- Cambios en muchos archivos, con excepciones, donde un reemplazo equivocado cuesta más que escribir la regla.
+- Preguntas sobre un proyecto o un log cuya respuesta es corta y cuyo material es largo.
+- Datos entre CSV, JSON, YAML y TOML, donde un valor equivocado tiene que detener el trabajo y no adivinarse.
+- Pasos que dependen uno del otro: cambiar, ejecutar los tests y conservar el cambio solo si pasan.
+
+El [recetario](/es/cookbook/) tiene un programa para cada uno.

@@ -1,0 +1,520 @@
+---
+title: Syntax
+description: Every form a program can have, what it means, and an example of each one that is not obvious.
+---
+
+After this page you can read and write every form of Tanda. [Grammar](/grammar/) has the same forms in EBNF, and [Type system](/type-system/) says which types fit where.
+
+## A program
+
+A program is one text. Its statements run from top to bottom, and the value of the last expression without `;` is the result.
+
+```tanda
+const LIMIT = 100;
+
+struct Item { name: Str, size: Int }
+
+fn large(items: [Item]) -> [Item] {
+  items.filter(|i| i.size > LIMIT)
+}
+
+let items = [Item { name: "a.log", size: 40 }, Item { name: "b.log", size: 250 }];
+large(items)
+```
+
+```text output
+name	size
+b.log	250
+```
+
+| Declaration | Form |
+|---|---|
+| What the program touches | `needs write("out"), exec("git")` ([Effects](/effects/)) |
+| Constant | `const NAME = value;` or `const NAME: Type = value;` |
+| Record with a name | `struct Name { field: Type, other: Type }` |
+| Choice between cases | `enum Name { Case, Other(Type, Type) }` |
+| Function | `fn name(a: Type) -> Type { body }` |
+| Test | `test "name" { body }` |
+
+- Declarations may stand anywhere and in any order. A function can be called above the place where it is written.
+- A function does not see the variables of the top level. It sees constants and its own parameters.
+- A constant is a literal, or is built from literals, operators and other constants.
+- Two declarations with one name are refused with [C011](/error-codes/#c011).
+- When a program has `fn main()` and no other statements, `main` is called.
+
+## Comments, names and ends of statements
+
+```tanda
+// to the end of the line
+# also to the end of the line
+/* a block, /* even inside of another */ */
+let long_name_2 = 1;
+long_name_2
+```
+
+```text output
+1
+```
+
+- A name has the letters `a` to `z` in either case, digits and `_`, and does not begin with a digit.
+- These words cannot be names: `const struct enum fn let mut if else match while for in loop break continue return try assert true false`. They can be names of fields: `j.in`, `{match: 1}`.
+- `needs`, `test`, `requires`, `ensures` and `result` are special only where they are expected. Elsewhere they are names.
+- A statement ends with `;`. A line break is enough when the two lines cannot be one expression, and nothing is needed after a statement that ends in `}`.
+- A first line that begins with `#!` is skipped.
+
+A line that begins with `.` goes on with the line before it:
+
+```tanda
+let total = [3, 1, 2]
+  .filter(|n| n > 1)
+  .sum()
+total
+```
+
+```text output
+5
+```
+
+## Literals
+
+| Kind | Examples | Notes |
+|---|---|---|
+| Int | `10` `1_000` `0xff` `0b101` `0o17` | 64 bits with sign |
+| Float | `1.5` `1e9` `2.5e-3` | needs digits on both sides of the point |
+| Bool | `true` `false` | |
+| Str | `"text"` `'text'` | see [Text](#text) |
+| List | `[1, 2, 3]` `[]` `[0; 3]` | the last one is three zeros |
+| Map | `{"a": 1, "b": 2}` `{1: "x"}` `{(key): 1}` `{:}` | `{:}` is the empty map; a name as key stands in parentheses |
+| Record | `{name: "a", size: 1}` `{name, size}` | the second one takes the values from variables |
+| Record with a type | `Item { name: "a", size: 1 }` | |
+| Record from another | `{size: 2, ..item}` | `size` is new, the other fields come from `item` |
+| Tuple | `(1, "a")` `(1,)` | |
+| Unit | `()` | the value of what has no value |
+| Case of an enum | `Shape::Dot` `Shape::Circle(1.5)` | |
+| Option and Result | `Some(1)` `None` `Ok(1)` `Err("why")` | |
+
+In a place for an expression, `{` begins a map when a literal or `(` and then `:` follow, a record when a name and then `:` or `,` follow, and a block in every other case. So `{x}` is a block and `{x, y}` is a record.
+
+```tanda
+let name = "a.log";
+let size = 40;
+let first = {name, size};
+[first, {name: "b.log", ..first}]
+```
+
+```text output
+name	size
+a.log	40
+b.log	40
+```
+
+## Text
+
+| Form | Escapes | Holes | May span lines |
+|---|---|---|---|
+| `"..."` | yes | no | yes |
+| `'...'` | yes | no | no |
+| `r"..."` `r#"..."#` | no | no | yes |
+| `"""..."""` | no | no | yes |
+| `f"..."` | yes | yes | yes |
+| `rf"..."` `f"""..."""` | no | yes | yes |
+
+The escapes are `\n` `\r` `\t` `\0` `\\` `\"` `\'` `\/` `\{` `\}` `\x41` `\u{1F600}` `\u00e9`. A `\` at the end of a line joins it with the first letter of the next one. Any other escape is refused with [P004](/error-codes/#p004), so a regex goes in `r"..."`.
+
+In `"""`, the line break after the opening is dropped. When the closing `"""` stands alone on its line, the indentation that all the lines share is dropped as well, up to its column.
+
+```tanda
+let block = """
+  name: demo
+    level: 2
+  """;
+print(block.trim_end());
+print(r"\d+ stays as it is");
+"one \
+   line"
+```
+
+```text output
+name: demo
+  level: 2
+\d+ stays as it is
+one line
+```
+
+### Holes
+
+`{expr}` in an `f"..."` puts in the value, and `{expr:format}` puts it in with a format. `{{` and `}}` are braces. A plain `"{name}"` has no holes: it is that text.
+
+The format is `[[fill]align][+][#][0][width][,][.precision][kind]`:
+
+| Part | Meaning |
+|---|---|
+| `<` `^` `>` | left, center, right; a character before it fills instead of spaces |
+| `+` | also shows the sign of positive numbers |
+| `#` | `0x`, `0b` or `0o` in front |
+| `0` | fills with zeros after the sign |
+| width | at least this many characters |
+| `,` | commas between thousands |
+| `.n` | decimals of a number, or the most characters of a text |
+| `x X b o e` | hexadecimal, binary, octal, with exponent |
+
+Without `<`, `^` or `>`, numbers stand at the right and everything else at the left.
+
+```tanda
+print(f"{3.14159:.2}");
+print(f"[{42:>6}] [{42:<6}] [{42:06}] [{"mid":*^9}]");
+print(f"{255:#x} {1234567:,} {"abcdef":.3}");
+f"{{{1 + 1}}}"
+```
+
+```text output
+3.14
+[    42] [42    ] [000042] [***mid***]
+0xff 1,234,567 abc
+{2}
+```
+
+A format that does not fit the value is found when the line runs, with [R004](/error-codes/#r004).
+
+## Operators
+
+From strong to weak:
+
+| Operators | Meaning |
+|---|---|
+| `x.name` `x.0` `x.method(a)` `f(a)` `x[i]` `x?` | field, part of a tuple, calls, item, value or return |
+| `-x` `!x` | negative, not |
+| `*` `/` `%` | on Int, `/` and `%` cut toward zero |
+| `+` `-` | `+` also joins two texts or two lists |
+| `==` `!=` `<` `<=` `>` `>=` | cannot be chained: write `a < b && b < c` |
+| `&&` | the right side runs only when the left one is true |
+| `\|\|` | the right side runs only when the left one is false |
+| `a..b` `a..=b` | range, without and with its end |
+| `=` `+=` `-=` `*=` `/=` `%=` | assignment, a statement and not a value |
+
+`return`, `break` and the body of a lambda reach as far to the right as they can. A method binds more strongly than `-`, so `-7.abs()` is `-7`.
+
+```tanda
+print(-7 / 2);
+print(-7 % 3);
+print(-7.abs());
+(-7).abs()
+```
+
+```text output
+-3
+-1
+-7
+7
+```
+
+### Items and parts
+
+| Form | Result |
+|---|---|
+| `xs[0]` `xs[-1]` | the first item, the last one |
+| `m["key"]` | the value of a key |
+| `xs[1..3]` `xs[1..=3]` `xs[2..]` `xs[..2]` | a part of a list or a text, as a copy |
+
+An item that is not there stops the program with [R002](/error-codes/#r002). `.get(...)` gives an `Option` instead. Positions in a text count characters. A text has no single items: write `s[i..i+1]` or `s.chars()[i]`. The ends of a part cannot be negative.
+
+```tanda
+let xs = [10, 20, 30, 40];
+print(xs[-1]);
+print(xs[1..3]);
+print("añb"[0..2]);
+xs.get(9).or(0)
+```
+
+```text output
+40
+[20,30]
+añ
+0
+```
+
+## Variables
+
+`let` makes a variable that does not change. `let mut` makes one that does. A later `let` with the same name hides the earlier one.
+
+```tanda
+let (low, high) = (1, 9);
+let mut sizes = {"a": low};
+sizes["b"] = high;
+sizes["a"] += 5;
+let low = "hidden";
+print(low);
+sizes
+```
+
+```text output
+hidden
+a	6
+b	9
+```
+
+- The left side of an assignment is a variable, a field, an item, or a tuple of these: `(a, b) = (b, a)`.
+- `m[k] = v` adds the key when it is new. `m[k] += v` needs the key to be there.
+- The left side of `let` is a [pattern](#patterns). One that does not fit every value needs `else` with a block that leaves:
+
+```tanda
+fn port(line: Str) -> Int {
+  let Some((_, value)) = line.split_once("=") else { return 0; };
+  value.int()
+}
+[port("port=8080"), port("nothing")]
+```
+
+```text output
+8080
+0
+```
+
+## Blocks and conditions
+
+A block `{ ... }` runs its statements, and its value is the last expression without `;`. `if`, `match` and `try` have a value too.
+
+```tanda
+let n = 7;
+let kind = if n % 2 == 0 { "even" } else if n > 5 { "large and odd" } else { "odd" };
+kind
+```
+
+```text output
+large and odd
+```
+
+- The condition is a Bool. There are no "truthy" values.
+- `if` without `else` has no value.
+- `if let Some(x) = e { ... } else { ... }` runs the first block when the pattern fits.
+- In the head of `if`, `while`, `for` and `match`, a name before `{` ends the head. A record there stands in parentheses: `if p == (Point { x: 1 }) { ... }`.
+
+### match
+
+`match` tries its arms in order and takes the first pattern that fits. The arms must cover every case, or the program is refused with [C040](/error-codes/#c040).
+
+```tanda
+enum Shape { Circle(Float), Rect(Float, Float), Dot }
+
+fn area(s: Shape) -> Float {
+  match s {
+    Shape::Circle(r) if r < 0.0 => fail("negative radius"),
+    Circle(r) => 3.0 * r * r,
+    Rect(w, h) => w * h,
+    Dot => 0.0,
+  }
+}
+[area(Shape::Circle(2.0)), area(Shape::Rect(2.0, 5.0)), area(Shape::Dot)]
+```
+
+```text output
+12.0
+10.0
+0.0
+```
+
+An arm is `pattern => expression` or `pattern if condition => expression`. An arm with a condition does not count as covering its case.
+
+### Patterns
+
+| Pattern | Fits |
+|---|---|
+| `_` | everything |
+| `name` | everything, and gives it this name |
+| `10` `-1` `1.5` `"text"` `true` `()` | this value |
+| `LIMIT` | the value of this constant |
+| `1..9` `1..=9` `10..` `..0` | an Int in this range |
+| `(a, b)` | a tuple |
+| `Some(p)` `None` `Ok(p)` `Err(p)` | an Option or a Result |
+| `Shape::Circle(r)` `Circle(r)` | a case of an enum |
+| `{name, size: 0, ..}` `Item { name, .. }` | a record; without `..` every field has to be named |
+| `p \| q` | one of the two; neither may give names |
+
+There are no patterns for lists. Use `.len()`, `.first()` or `.get(i)`.
+
+```tanda
+fn grade(points: Int) -> Str {
+  match points {
+    0 | 1 => "none",
+    2..=5 => "some",
+    6.. => "many",
+    _ => "negative",
+  }
+}
+[grade(1), grade(5), grade(80), grade(-3)]
+```
+
+```text output
+none
+some
+many
+negative
+```
+
+## Loops
+
+| Form | Runs |
+|---|---|
+| `for x in e { ... }` | once for each item |
+| `while condition { ... }` | as long as the condition is true |
+| `loop { ... }` | until `break` or `return` |
+
+`for` goes over a list, a range, the characters of a text, the list in a Json, and a map, which gives pairs in the order of insertion. `break` leaves the innermost loop and `continue` starts its next round. Loops have no value and no labels, and there is no `while let`.
+
+```tanda
+let mut found = [];
+for (name, size) in {"a": 3, "b": 0, "c": 8, "d": 9} {
+  if size == 0 { continue; }
+  found.push(name);
+  if found.len() == 2 { break; }
+}
+for i in 1..=3 { print(i * i); }
+found
+```
+
+```text output
+1
+4
+9
+a
+c
+```
+
+## Functions and lambdas
+
+The types of parameters and of the result are written. Without `->` a function gives nothing back. `return e` leaves early.
+
+```tanda
+fn clamp(n: Int, low: Int, high: Int) -> Int {
+  if n < low { return low; }
+  n.min(high)
+}
+clamp(12, 0, 10)
+```
+
+```text output
+10
+```
+
+- `x.f(y)` is `f(x, y)` when no method is called `f`. So `12.clamp(0, 10)` works here too.
+- There are no default values, no named arguments, and no functions with the same name and other parameters.
+- Parameters cannot change. Write `let mut n = n;` first.
+- Functions may call themselves and each other.
+
+A lambda is a function without a name: `|a, b| a + b`, `|r: Item| r.size`, `|(name, size)| size`, `|| 5`, `|x| -> Int { x + 1 }`. Its types are found out when they can be. It takes a copy of the variables around it when it is made, and cannot change them ([C031](/error-codes/#c031)).
+
+```tanda
+let step = 10;
+let add = |n: Int| n + step;
+let twice = |f: fn(Int) -> Int, n: Int| f(f(n));
+twice(add, 1)
+```
+
+```text output
+21
+```
+
+A function can go where a lambda goes: `lines.map(clean)`. A field that holds a function is called with parentheses around it: `(r.check)(2)`.
+
+### Contracts
+
+`requires` is checked when the function begins and `ensures` when it returns. In `ensures`, `result` is the value that it returns. These are checks while the program runs, not proofs, and they may only call functions without effects.
+
+```tanda error=R006
+fn share(total: Int, people: Int) -> Int
+  requires people > 0, total >= 0
+  ensures result * people <= total
+{
+  total / people
+}
+share(10, 0)
+```
+
+```text output
+R006 2:12 requires 1 of share does not hold: left is 0, right is 0
+requires people > 0, total >= 0
+```
+
+Several conditions stand after one word with commas, or each after its own word.
+
+### Tests
+
+`test "name" { ... }` runs with `tanda test`, and not when the program runs. It fails when anything in it fails. See [Command](/command/#tanda-test).
+
+```tanda
+fn double(n: Int) -> Int { n * 2 }
+test "doubles" { assert double(4) == 8 }
+double(1)
+```
+
+```text output
+2
+```
+
+## Errors
+
+A builtin that fails stops the program, and no file changes. Nothing has to be written for that.
+
+| Form | Meaning |
+|---|---|
+| `fail("why")` | stops the program with this message |
+| `assert condition` | stops when it is false, and shows both sides of a comparison |
+| `assert condition, "why"` | the same with a message |
+| `try { ... }` | gives `Ok(value)`, or `Err(message)` when something in the block fails |
+| `x?` | the value of an Option or Result, or leaves the function |
+
+`x?` on `None` or `Err` returns it from the function when the function gives back the same kind. Otherwise it stops the program with [R008](/error-codes/#r008). `?` after something that is neither is accepted and does nothing.
+
+`try` also takes back what its block changed in files. It does not catch [R009](/error-codes/#r009), the limits of time and memory.
+
+```tanda
+fn first_number(text: Str) -> Option<Int> {
+  let word = text.words().find(|w| w.matches(r"^\d+$"))?;
+  Some(word.int())
+}
+print(first_number("room 12 b"));
+print(first_number("no room"));
+match try { "12kb".int() } {
+  Ok(n) => f"{n}",
+  Err(why) => f"not read: {why}",
+}
+```
+
+```text output
+12
+None
+not read: "12kb" is not a whole number
+```
+
+## Forms from other languages
+
+Some forms that people and agents write by habit have only one possible meaning here. They are accepted without a message.
+
+| Written | Read as |
+|---|---|
+| `i64` `usize` `f64` `String` `&str` `Vec<T>` `HashMap<K, V>` | `Int` `Int` `Float` `Str` `Str` `[T]` `{K: V}` |
+| `pub` `use ...;` `move` `ref` `#[derive(...)]` `&x` `&mut x` `*x` | nothing, or the value |
+| `.iter()` `.into_iter()` `.collect()` `.clone()` `.cloned()` `.to_vec()` `.to_owned()` `.as_str()` | the value itself |
+| `.unwrap()` `.to_string()` `String::from(x)` | the value, or a stop when it is empty; the value as text |
+| `println!` `format!` `vec!` `assert!` `assert_eq!` `panic!` `matches!` | `print`, `f"..."`, a list, `assert`, `assert a == b`, `fail`, a `match` |
+| `and` `or` `not` `True` `False` | `&&` `\|\|` `!` `true` `false` |
+| `.length` `.upper()` `.includes(x)` `.sorted()` and other names of methods | see [Builtins](/builtins/) |
+
+```tanda
+use std::collections::HashMap;
+
+fn main() {
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    for word in "a b a".split_whitespace() {
+        let count = *seen.get(word).unwrap_or(&0);
+        seen.insert(word.to_string(), count + 1);
+    }
+    println!("{} words", seen.len());
+}
+```
+
+```text output
+2 words
+```
+
+Other forms are refused with a message that has the right one, for example [P007](/error-codes/#p007) for `[f(x) for x in xs]`, `x ? a : b`, `i++`, `a ** b`, `3 as Float` and `while let`.

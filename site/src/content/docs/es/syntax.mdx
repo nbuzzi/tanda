@@ -1,0 +1,520 @@
+---
+title: Sintaxis
+description: Cada forma que puede tener un programa, qué significa y un ejemplo de las que no son obvias.
+---
+
+Después de esta página podés leer y escribir todas las formas de Tanda. [Gramática](/es/grammar/) tiene las mismas formas en EBNF, y [Sistema de tipos](/es/type-system/) dice qué tipos van en cada lugar.
+
+## Un programa
+
+Un programa es un solo texto. Sus sentencias se ejecutan de arriba hacia abajo, y el valor de la última expresión sin `;` es el resultado.
+
+```tanda
+const LIMIT = 100;
+
+struct Item { name: Str, size: Int }
+
+fn large(items: [Item]) -> [Item] {
+  items.filter(|i| i.size > LIMIT)
+}
+
+let items = [Item { name: "a.log", size: 40 }, Item { name: "b.log", size: 250 }];
+large(items)
+```
+
+```text output
+name	size
+b.log	250
+```
+
+| Declaración | Forma |
+|---|---|
+| Lo que toca el programa | `needs write("out"), exec("git")` ([Efectos](/es/effects/)) |
+| Constante | `const NAME = value;` o `const NAME: Type = value;` |
+| Registro con nombre | `struct Name { field: Type, other: Type }` |
+| Elección entre casos | `enum Name { Case, Other(Type, Type) }` |
+| Función | `fn name(a: Type) -> Type { body }` |
+| Test | `test "name" { body }` |
+
+- Las declaraciones pueden ir en cualquier lugar y en cualquier orden. Una función se puede llamar antes del lugar donde está escrita.
+- Una función no ve las variables del nivel superior. Ve las constantes y sus propios parámetros.
+- Una constante es un literal, o se arma con literales, operadores y otras constantes.
+- Dos declaraciones con el mismo nombre se rechazan con [C011](/es/error-codes/#c011).
+- Si un programa tiene `fn main()` y ninguna otra sentencia, se llama a `main`.
+
+## Comentarios, nombres y fines de sentencia
+
+```tanda
+// to the end of the line
+# also to the end of the line
+/* a block, /* even inside of another */ */
+let long_name_2 = 1;
+long_name_2
+```
+
+```text output
+1
+```
+
+- Un nombre lleva letras de la `a` a la `z`, mayúsculas o minúsculas, dígitos y `_`, y no empieza con un dígito.
+- Estas palabras no pueden ser nombres: `const struct enum fn let mut if else match while for in loop break continue return try assert true false`. Sí pueden ser nombres de campos: `j.in`, `{match: 1}`.
+- `needs`, `test`, `requires`, `ensures` y `result` son especiales solo donde se los espera. En los demás lugares son nombres.
+- Una sentencia termina con `;`. Alcanza con un salto de línea si las dos líneas no pueden ser una sola expresión, y no hace falta nada después de una sentencia que termina en `}`.
+- Una primera línea que empieza con `#!` se saltea.
+
+Una línea que empieza con `.` continúa la anterior:
+
+```tanda
+let total = [3, 1, 2]
+  .filter(|n| n > 1)
+  .sum()
+total
+```
+
+```text output
+5
+```
+
+## Literales
+
+| Clase | Ejemplos | Notas |
+|---|---|---|
+| Int | `10` `1_000` `0xff` `0b101` `0o17` | 64 bits con signo |
+| Float | `1.5` `1e9` `2.5e-3` | necesita dígitos a los dos lados del punto |
+| Bool | `true` `false` | |
+| Str | `"text"` `'text'` | ver [Texto](#texto) |
+| Lista | `[1, 2, 3]` `[]` `[0; 3]` | la última son tres ceros |
+| Mapa | `{"a": 1, "b": 2}` `{1: "x"}` `{(key): 1}` `{:}` | `{:}` es el mapa vacío; un nombre como clave va entre paréntesis |
+| Registro | `{name: "a", size: 1}` `{name, size}` | el segundo toma los valores de variables |
+| Registro con un tipo | `Item { name: "a", size: 1 }` | |
+| Registro a partir de otro | `{size: 2, ..item}` | `size` es nuevo, los demás campos salen de `item` |
+| Tupla | `(1, "a")` `(1,)` | |
+| Unidad | `()` | el valor de lo que no tiene valor |
+| Caso de un enum | `Shape::Dot` `Shape::Circle(1.5)` | |
+| Option y Result | `Some(1)` `None` `Ok(1)` `Err("why")` | |
+
+Donde va una expresión, `{` empieza un mapa si siguen un literal o un `(` y después `:`, un registro si siguen un nombre y después `:` o `,`, y un bloque en todos los demás casos. Por eso `{x}` es un bloque y `{x, y}` es un registro.
+
+```tanda
+let name = "a.log";
+let size = 40;
+let first = {name, size};
+[first, {name: "b.log", ..first}]
+```
+
+```text output
+name	size
+a.log	40
+b.log	40
+```
+
+## Texto
+
+| Forma | Escapes | Huecos | Puede ocupar varias líneas |
+|---|---|---|---|
+| `"..."` | sí | no | sí |
+| `'...'` | sí | no | no |
+| `r"..."` `r#"..."#` | no | no | sí |
+| `"""..."""` | no | no | sí |
+| `f"..."` | sí | sí | sí |
+| `rf"..."` `f"""..."""` | no | sí | sí |
+
+Los escapes son `\n` `\r` `\t` `\0` `\\` `\"` `\'` `\/` `\{` `\}` `\x41` `\u{1F600}` `\u00e9`. Un `\` al final de una línea la une con la primera letra de la siguiente. Cualquier otro escape se rechaza con [P004](/es/error-codes/#p004), así que una regex va en `r"..."`.
+
+En `"""` se descarta el salto de línea que sigue a la apertura. Si el `"""` de cierre está solo en su línea, también se descarta la sangría que comparten todas las líneas, hasta la columna del cierre.
+
+```tanda
+let block = """
+  name: demo
+    level: 2
+  """;
+print(block.trim_end());
+print(r"\d+ stays as it is");
+"one \
+   line"
+```
+
+```text output
+name: demo
+  level: 2
+\d+ stays as it is
+one line
+```
+
+### Huecos
+
+`{expr}` dentro de `f"..."` pone el valor, y `{expr:format}` lo pone con un formato. `{{` y `}}` son llaves. Un `"{name}"` común no tiene huecos: es ese texto.
+
+El formato es `[[fill]align][+][#][0][width][,][.precision][kind]`:
+
+| Parte | Significado |
+|---|---|
+| `<` `^` `>` | izquierda, centro, derecha; un carácter delante rellena en lugar de los espacios |
+| `+` | muestra también el signo de los números positivos |
+| `#` | `0x`, `0b` o `0o` delante |
+| `0` | rellena con ceros después del signo |
+| ancho | al menos esta cantidad de caracteres |
+| `,` | comas entre los miles |
+| `.n` | decimales de un número, o la cantidad máxima de caracteres de un texto |
+| `x X b o e` | hexadecimal, binario, octal, con exponente |
+
+Sin `<`, `^` ni `>`, los números van a la derecha y todo lo demás a la izquierda.
+
+```tanda
+print(f"{3.14159:.2}");
+print(f"[{42:>6}] [{42:<6}] [{42:06}] [{"mid":*^9}]");
+print(f"{255:#x} {1234567:,} {"abcdef":.3}");
+f"{{{1 + 1}}}"
+```
+
+```text output
+3.14
+[    42] [42    ] [000042] [***mid***]
+0xff 1,234,567 abc
+{2}
+```
+
+Un formato que no corresponde al valor se detecta cuando se ejecuta la línea, con [R004](/es/error-codes/#r004).
+
+## Operadores
+
+Del que une más fuerte al más débil:
+
+| Operadores | Significado |
+|---|---|
+| `x.name` `x.0` `x.method(a)` `f(a)` `x[i]` `x?` | campo, parte de una tupla, llamadas, elemento, valor o salida |
+| `-x` `!x` | negativo, no |
+| `*` `/` `%` | en Int, `/` y `%` cortan hacia cero |
+| `+` `-` | `+` también une dos textos o dos listas |
+| `==` `!=` `<` `<=` `>` `>=` | no se encadenan: escribí `a < b && b < c` |
+| `&&` | el lado derecho se ejecuta solo si el izquierdo es true |
+| `\|\|` | el lado derecho se ejecuta solo si el izquierdo es false |
+| `a..b` `a..=b` | rango, sin su final y con él |
+| `=` `+=` `-=` `*=` `/=` `%=` | asignación, que es una sentencia y no un valor |
+
+`return`, `break` y el cuerpo de una lambda llegan tan a la derecha como pueden. Un método une más fuerte que `-`, así que `-7.abs()` es `-7`.
+
+```tanda
+print(-7 / 2);
+print(-7 % 3);
+print(-7.abs());
+(-7).abs()
+```
+
+```text output
+-3
+-1
+-7
+7
+```
+
+### Elementos y partes
+
+| Forma | Resultado |
+|---|---|
+| `xs[0]` `xs[-1]` | el primer elemento, el último |
+| `m["key"]` | el valor de una clave |
+| `xs[1..3]` `xs[1..=3]` `xs[2..]` `xs[..2]` | una parte de una lista o de un texto, como copia |
+
+Un elemento que no está detiene el programa con [R002](/es/error-codes/#r002). `.get(...)` da un `Option` en su lugar. En un texto las posiciones cuentan caracteres. Un texto no tiene elementos sueltos: escribí `s[i..i+1]` o `s.chars()[i]`. Los límites de una parte no pueden ser negativos.
+
+```tanda
+let xs = [10, 20, 30, 40];
+print(xs[-1]);
+print(xs[1..3]);
+print("añb"[0..2]);
+xs.get(9).or(0)
+```
+
+```text output
+40
+[20,30]
+añ
+0
+```
+
+## Variables
+
+`let` crea una variable que no cambia. `let mut` crea una que sí. Un `let` posterior con el mismo nombre tapa al anterior.
+
+```tanda
+let (low, high) = (1, 9);
+let mut sizes = {"a": low};
+sizes["b"] = high;
+sizes["a"] += 5;
+let low = "hidden";
+print(low);
+sizes
+```
+
+```text output
+hidden
+a	6
+b	9
+```
+
+- El lado izquierdo de una asignación es una variable, un campo, un elemento o una tupla de estos: `(a, b) = (b, a)`.
+- `m[k] = v` agrega la clave si es nueva. `m[k] += v` necesita que la clave esté.
+- El lado izquierdo de `let` es un [patrón](#patrones). Uno que no coincide con todos los valores necesita un `else` con un bloque que salga:
+
+```tanda
+fn port(line: Str) -> Int {
+  let Some((_, value)) = line.split_once("=") else { return 0; };
+  value.int()
+}
+[port("port=8080"), port("nothing")]
+```
+
+```text output
+8080
+0
+```
+
+## Bloques y condiciones
+
+Un bloque `{ ... }` ejecuta sus sentencias, y su valor es la última expresión sin `;`. `if`, `match` y `try` también tienen un valor.
+
+```tanda
+let n = 7;
+let kind = if n % 2 == 0 { "even" } else if n > 5 { "large and odd" } else { "odd" };
+kind
+```
+
+```text output
+large and odd
+```
+
+- La condición es un Bool. No hay otros valores que cuenten como verdaderos.
+- Un `if` sin `else` no tiene valor.
+- `if let Some(x) = e { ... } else { ... }` ejecuta el primer bloque si el patrón coincide.
+- En la cabeza de `if`, `while`, `for` y `match`, un nombre delante de `{` termina la cabeza. Ahí un registro va entre paréntesis: `if p == (Point { x: 1 }) { ... }`.
+
+### match
+
+`match` prueba sus ramas en orden y toma el primer patrón que coincide. Las ramas tienen que cubrir todos los casos; si no, el programa se rechaza con [C040](/es/error-codes/#c040).
+
+```tanda
+enum Shape { Circle(Float), Rect(Float, Float), Dot }
+
+fn area(s: Shape) -> Float {
+  match s {
+    Shape::Circle(r) if r < 0.0 => fail("negative radius"),
+    Circle(r) => 3.0 * r * r,
+    Rect(w, h) => w * h,
+    Dot => 0.0,
+  }
+}
+[area(Shape::Circle(2.0)), area(Shape::Rect(2.0, 5.0)), area(Shape::Dot)]
+```
+
+```text output
+12.0
+10.0
+0.0
+```
+
+Una rama es `pattern => expression` o `pattern if condition => expression`. Una rama con condición no cuenta como que cubre su caso.
+
+### Patrones
+
+| Patrón | Coincide con |
+|---|---|
+| `_` | todo |
+| `name` | todo, y le pone este nombre |
+| `10` `-1` `1.5` `"text"` `true` `()` | este valor |
+| `LIMIT` | el valor de esta constante |
+| `1..9` `1..=9` `10..` `..0` | un Int de este rango |
+| `(a, b)` | una tupla |
+| `Some(p)` `None` `Ok(p)` `Err(p)` | un Option o un Result |
+| `Shape::Circle(r)` `Circle(r)` | un caso de un enum |
+| `{name, size: 0, ..}` `Item { name, .. }` | un registro; sin `..` hay que nombrar todos los campos |
+| `p \| q` | uno de los dos; ninguno puede poner nombres |
+
+No hay patrones para listas. Usá `.len()`, `.first()` o `.get(i)`.
+
+```tanda
+fn grade(points: Int) -> Str {
+  match points {
+    0 | 1 => "none",
+    2..=5 => "some",
+    6.. => "many",
+    _ => "negative",
+  }
+}
+[grade(1), grade(5), grade(80), grade(-3)]
+```
+
+```text output
+none
+some
+many
+negative
+```
+
+## Bucles
+
+| Forma | Se ejecuta |
+|---|---|
+| `for x in e { ... }` | una vez por cada elemento |
+| `while condition { ... }` | mientras la condición sea true |
+| `loop { ... }` | hasta un `break` o un `return` |
+
+`for` recorre una lista, un rango, los caracteres de un texto, la lista que hay en un Json, y un mapa, que da pares en el orden en que entraron. `break` sale del bucle más interno y `continue` empieza su próxima vuelta. Los bucles no tienen valor ni etiquetas, y no hay `while let`.
+
+```tanda
+let mut found = [];
+for (name, size) in {"a": 3, "b": 0, "c": 8, "d": 9} {
+  if size == 0 { continue; }
+  found.push(name);
+  if found.len() == 2 { break; }
+}
+for i in 1..=3 { print(i * i); }
+found
+```
+
+```text output
+1
+4
+9
+a
+c
+```
+
+## Funciones y lambdas
+
+Los tipos de los parámetros y del resultado se escriben. Sin `->`, una función no devuelve nada. `return e` sale antes.
+
+```tanda
+fn clamp(n: Int, low: Int, high: Int) -> Int {
+  if n < low { return low; }
+  n.min(high)
+}
+clamp(12, 0, 10)
+```
+
+```text output
+10
+```
+
+- `x.f(y)` es `f(x, y)` si ningún método se llama `f`. Por eso acá también funciona `12.clamp(0, 10)`.
+- No hay valores por defecto, ni argumentos con nombre, ni funciones con el mismo nombre y otros parámetros.
+- Los parámetros no cambian. Escribí primero `let mut n = n;`.
+- Las funciones se pueden llamar a sí mismas y entre ellas.
+
+Una lambda es una función sin nombre: `|a, b| a + b`, `|r: Item| r.size`, `|(name, size)| size`, `|| 5`, `|x| -> Int { x + 1 }`. Sus tipos se deducen cuando se puede. Toma una copia de las variables que la rodean en el momento en que se crea, y no las puede cambiar ([C031](/es/error-codes/#c031)).
+
+```tanda
+let step = 10;
+let add = |n: Int| n + step;
+let twice = |f: fn(Int) -> Int, n: Int| f(f(n));
+twice(add, 1)
+```
+
+```text output
+21
+```
+
+Una función puede ir donde va una lambda: `lines.map(clean)`. Un campo que contiene una función se llama entre paréntesis: `(r.check)(2)`.
+
+### Contratos
+
+`requires` se verifica cuando la función empieza, y `ensures` cuando devuelve. En `ensures`, `result` es el valor que devuelve. Son verificaciones que se hacen al ejecutar, no demostraciones, y solo pueden llamar a funciones sin efectos.
+
+```tanda error=R006
+fn share(total: Int, people: Int) -> Int
+  requires people > 0, total >= 0
+  ensures result * people <= total
+{
+  total / people
+}
+share(10, 0)
+```
+
+```text output
+R006 2:12 requires 1 of share does not hold: left is 0, right is 0
+requires people > 0, total >= 0
+```
+
+Varias condiciones van después de una sola palabra, separadas por comas, o cada una después de su propia palabra.
+
+### Tests
+
+`test "name" { ... }` se ejecuta con `tanda test`, y no cuando se ejecuta el programa. Falla si algo de lo que tiene adentro falla. Ver [Comando](/es/command/#tanda-test).
+
+```tanda
+fn double(n: Int) -> Int { n * 2 }
+test "doubles" { assert double(4) == 8 }
+double(1)
+```
+
+```text output
+2
+```
+
+## Errores
+
+Una función incluida que falla detiene el programa, y no cambia ningún archivo. No hay que escribir nada para eso.
+
+| Forma | Significado |
+|---|---|
+| `fail("why")` | detiene el programa con este mensaje |
+| `assert condition` | lo detiene si es false, y muestra los dos lados de una comparación |
+| `assert condition, "why"` | lo mismo, con un mensaje |
+| `try { ... }` | da `Ok(value)`, o `Err(message)` si algo del bloque falla |
+| `x?` | el valor de un Option o Result, o sale de la función |
+
+`x?` sobre `None` o `Err` lo devuelve desde la función, si la función devuelve la misma clase de valor. Si no, detiene el programa con [R008](/es/error-codes/#r008). Un `?` después de algo que no es ninguno de los dos se acepta y no hace nada.
+
+`try` también deshace lo que su bloque cambió en los archivos. No atrapa [R009](/es/error-codes/#r009), los límites de tiempo y memoria.
+
+```tanda
+fn first_number(text: Str) -> Option<Int> {
+  let word = text.words().find(|w| w.matches(r"^\d+$"))?;
+  Some(word.int())
+}
+print(first_number("room 12 b"));
+print(first_number("no room"));
+match try { "12kb".int() } {
+  Ok(n) => f"{n}",
+  Err(why) => f"not read: {why}",
+}
+```
+
+```text output
+12
+None
+not read: "12kb" is not a whole number
+```
+
+## Formas de otros lenguajes
+
+Algunas formas que las personas y los agentes escriben por costumbre solo pueden significar una cosa acá. Se aceptan sin ningún mensaje.
+
+| Escrito | Se lee como |
+|---|---|
+| `i64` `usize` `f64` `String` `&str` `Vec<T>` `HashMap<K, V>` | `Int` `Int` `Float` `Str` `Str` `[T]` `{K: V}` |
+| `pub` `use ...;` `move` `ref` `#[derive(...)]` `&x` `&mut x` `*x` | nada, o el valor |
+| `.iter()` `.into_iter()` `.collect()` `.clone()` `.cloned()` `.to_vec()` `.to_owned()` `.as_str()` | el valor mismo |
+| `.unwrap()` `.to_string()` `String::from(x)` | el valor, o una detención si está vacío; el valor como texto |
+| `println!` `format!` `vec!` `assert!` `assert_eq!` `panic!` `matches!` | `print`, `f"..."`, una lista, `assert`, `assert a == b`, `fail`, un `match` |
+| `and` `or` `not` `True` `False` | `&&` `\|\|` `!` `true` `false` |
+| `.length` `.upper()` `.includes(x)` `.sorted()` y otros nombres de métodos | ver [Funciones incluidas](/es/builtins/) |
+
+```tanda
+use std::collections::HashMap;
+
+fn main() {
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    for word in "a b a".split_whitespace() {
+        let count = *seen.get(word).unwrap_or(&0);
+        seen.insert(word.to_string(), count + 1);
+    }
+    println!("{} words", seen.len());
+}
+```
+
+```text output
+2 words
+```
+
+Otras formas se rechazan con un mensaje que trae la correcta, por ejemplo [P007](/es/error-codes/#p007) para `[f(x) for x in xs]`, `x ? a : b`, `i++`, `a ** b`, `3 as Float` y `while let`.

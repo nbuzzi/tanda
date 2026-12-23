@@ -1,0 +1,82 @@
+// Pages as plain Markdown, for agents and for "copy page".
+import { groups } from "../sidebar.mjs";
+import { state } from "./measured.mjs";
+import { speedText } from "./speed.mjs";
+
+const BASE = (import.meta.env?.BASE_URL ?? "/").replace(/\/$/, "");
+export const markdownPath = (id) => `${BASE}/${id === "" ? "index" : id === "es" ? "es/index" : id}.md`;
+
+const attribute = (text, name) => text.match(new RegExp(`\\b${name}=(?:"([^"]*)"|\\{"([^"]*)"\\})`))?.slice(1).find((v) => v !== undefined);
+
+/** Takes the tags of components away and keeps what they say. Code blocks stay as they are. */
+export function plain(body) {
+  const out = [];
+  let fence = "";
+  let tag = "";
+  for (const line of body.split(/\r?\n/)) {
+    const mark = line.match(/^\s*(`{3,}|~{3,})/)?.[1];
+    if (fence) {
+      if (mark && mark[0] === fence[0] && mark.length >= fence.length && !line.trim().slice(mark.length)) fence = "";
+      out.push(line);
+      continue;
+    }
+    if (mark && !tag) {
+      fence = mark;
+      out.push(line);
+      continue;
+    }
+    if (!tag && /^(import\s.+from\s|import\s+["']|export\s)/.test(line)) continue;
+    if (tag || /^\s*<\/?[A-Z]/.test(line)) {
+      tag += `${tag && " "}${line.trim()}`;
+      // A tag of a component is over when its > comes outside of quotes and braces.
+      const bare = tag.replace(/"[^"]*"/g, (s) => "_".repeat(s.length)).replace(/=>/g, "__");
+      if (count(bare, "{") > count(bare, "}") || !bare.endsWith(">") && !/>/.test(bare)) continue;
+      out.push(...component(tag));
+      tag = "";
+      continue;
+    }
+    out.push(line.replace(/\{\/\*.*?\*\/\}/g, ""));
+  }
+  return `${out.join("\n").replace(/\n{3,}/g, "\n\n").trim()}\n`;
+}
+
+const count = (text, letter) => text.split(letter).length - 1;
+
+function component(tag) {
+  const measured = tag.match(/<(Benchmarks|Measured)\b/)?.[1];
+  if (measured) {
+    const [first, rest] = state(attribute(tag, "lang") ?? "en", measured === "Measured");
+    return ["", `**${first}** ${rest}`, ""];
+  }
+  if (tag.startsWith("<Speed")) return ["", speedText(attribute(tag, "lang") ?? "en"), ""];
+  if (tag.startsWith("<Needs")) {
+    return ["", ...[...tag.matchAll(/word: "([^"]*)", scope: "([^"]*)", means: "([^"]*)"/g)].map(([, word, scope, means]) => `- \`${word}("${scope}")\`: ${means}`), ""];
+  }
+  const title = attribute(tag, "title") ?? attribute(tag, "label");
+  const href = attribute(tag, "href");
+  const about = attribute(tag, "description");
+  const inner = tag.replace(/<\/?[A-Z](?:"[^"]*"|\{[^}]*\}|[^>"{])*>/g, "").trim();
+  const head = href && title ? `- [${title}](${href})${about ? `: ${about}` : ""}` : title ? `**${title}**` : "";
+  return ["", ...[head, inner].filter(Boolean), ""];
+}
+
+/** The table of the builtins has some HTML for the browser. */
+function backticks(_, tag, inner) {
+  const text = inner.replace(/<\/?[bi]>/g, "").replace(/&#(\d+);/g, (_, n) => String.fromCharCode(n));
+  return tag === "code" ? `\`${text}\`` : text;
+}
+
+/** One page, with its title and description in front. */
+export function pageText(entry) {
+  const { title, description, hero } = entry.data;
+  const lead = hero?.tagline ?? description;
+  const body = plain(entry.body ?? "").replace(/^<!--.*-->\n+/gm, "").replace(/<(code|span) id="[^"]*">(.*?)<\/\1>/g, backticks);
+  return `# ${hero?.title ?? title}\n\n${lead ? `${lead}\n\n` : ""}${body}`;
+}
+
+/** The entries of a language in the order of the sidebar, as [{label, pages: [entry]}]. */
+export function inOrder(entries, lang = "en") {
+  const at = new Map(entries.map((entry) => [entry.id, entry]));
+  const id = (page) => (lang === "en" ? page : page === "index" ? lang : `${lang}/${page}`);
+  return groups.map(({ label, pages }) => ({ label, pages: pages.map((page) => at.get(id(page))).filter(Boolean) }));
+}

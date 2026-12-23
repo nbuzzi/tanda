@@ -1,0 +1,83 @@
+---
+title: Questions
+description: Short answers to what people ask first.
+---
+
+After this page you know the state of the project, and where to read more.
+
+## What does the name mean?
+
+"Tanda" is Spanish for a batch: a group of things done together. One program does together what would be many calls, and its files change together.
+
+## Is it ready to use?
+
+It is version 0.2, an early version. You can try it. The syntax, the names of functions and the messages can still change. Do not build something on it that has to work without you.
+
+## Does it save tokens?
+
+Nobody knows yet. There is a benchmark to find out, and it has not been run. Until then, [Why Tanda](/why/) gives the reasons to expect it, and those that speak against it. The [benchmarks](/benchmarks/) page will have the
+results, whatever they are.
+
+## Is it fast?
+
+Programs run on an interpreter, so for heavy computing use another language. There is a comparison with Python, Node.js and Rust; the [benchmarks](/benchmarks/#speed) page has its results, or says that there are none yet.
+
+## Why not just Python?
+
+Often Python is right: it has libraries for nearly everything, and models have seen a great deal of it. Tanda does three things that a Python script does not do on its own. It checks the whole program before it starts, it changes files all together or not at all, and it holds
+the program to the folders and programs that you allowed. If you do not need these, use Python.
+
+## Why not Bash?
+
+For one command, use Bash. When there are quotes inside of quotes, JSON, or several files that have to change together, a language with types is safer.
+
+## Can an agent use a language that it was never trained on?
+
+It gets a short guide with the tool, the syntax is close to that of languages it knows, and many habits from other languages are accepted. How well that works, and for which models, is one of the things that the benchmark measures.
+
+## Which agents work with it?
+
+Any client for the Model Context Protocol that can start a server over stdio. [Connect your agent](/agents/) has the lines for Claude Code and Codex.
+
+## Is it safe to let an agent run it?
+
+Safer than a shell without limits, and less safe than a container. A program reads and writes in the project folder only, and starts no other programs unless you allow it. But a program that you allow, such as `python3` or `bash`, can do
+all that you can do. See [Which limits to give](/agents/#which-limits-to-give).
+
+## Does it send data anywhere?
+
+`tanda` itself does not. There is no telemetry. A program can use the network only when it declares it and you allow it. What a program returns goes to your agent, and so to the provider of the model that you use.
+
+## Can I undo what a program did?
+
+`tanda undo` takes back the last run that changed files, when they are still as it left them. It does not take back what other programs did, nor requests over the network. Use Git as well.
+
+## Do contracts prove that my program is right?
+
+No. `requires` and `ensures` are checked while the program runs, with the values that it has at that moment.
+
+## Is it related to Rust?
+
+It is another language, with files of its own that end in `.tanda`. It borrows a part of the look, and the command `tanda` is written in Rust. You need no Rust to write programs in Tanda. [From Rust](/from-rust/) lists the differences.
+
+## Is it related to Rattle, or to Anthropic?
+
+No. Tanda is an independent project and is not related to Anthropic. [Rattle](https://github.com/anthropics/rattle) is a language by Anthropic, published as a research preview, in which systems
+code is written together with machine-checked proofs and compiled to executables for x86-64 Linux. Tanda proves nothing and makes no executables: it runs short programs that change files. They share syntax that looks like Rust, and the words
+`requires` and `ensures`, which mean a proof there and a check here.
+
+## Can I add my own functions or libraries?
+
+Not from outside: there are no packages. Within a program you write functions. For all else, start another program with `exec`.
+
+## Does it work on Windows?
+
+The source has the parts for Windows, macOS and Linux. The examples of this documentation were run on Linux. If something does not work on your system, [open an issue](https://github.com/nbuzzi/tanda/issues).
+
+## How do I report a problem?
+
+Open an issue in the [repository](https://github.com/nbuzzi/tanda/issues), with the program, what came out and what you expected. Leave out private data.
+
+## What does it cost?
+
+Nothing. It is under the MIT license.

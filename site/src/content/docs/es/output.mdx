@@ -1,0 +1,186 @@
+---
+title: Salida
+description: Qué imprime una ejecución para cada clase de valor, cómo se muestran los cambios y los errores, qué se corta, la forma de --json y los códigos de salida.
+---
+
+Después de esta página podés anticipar qué imprime un programa, y leerlo desde otro programa. La salida es corta porque casi siempre la lee un modelo que paga por cada palabra.
+
+Una ejecución imprime, en este orden:
+
+1. las líneas de `print`,
+2. el valor de la última expresión, si no lleva `;`,
+3. una línea por cada archivo que cambió,
+4. `ok` si no hubo nada de lo anterior.
+
+Un error va a stderr en lugar de 2 y 3.
+
+## Valores
+
+| Valor | Se muestra como |
+|---|---|
+| Str | el texto tal cual, sin comillas |
+| Int, Float, Bool | `42`, `2.0`, `true` |
+| `()`, `None`, texto vacío | nada |
+| `Some(x)` | `x` |
+| lista de registros | una tabla: una línea con los nombres y después una por registro, separados con tabulaciones |
+| lista de valores simples | uno en cada línea |
+| mapa con claves y valores simples | `key`, una tabulación y `value`, en cada línea |
+| lista vacía, mapa vacío | `[]`, `{}` |
+| Range | `0..5` |
+| todo lo demás | JSON en una línea |
+
+Son valores simples Str, Int, Float y Bool. En una tabla, un registro, una lista o un mapa dentro de una celda es JSON, None es una celda vacía, y las tabulaciones y los saltos de línea se escriben como `\t` y `\n`. Un Json con valores simples, o con una lista o un mapa de ellos, se muestra igual. Los objetos de una lista Json quedan como JSON, porque nada dice que todos tengan los mismos campos.
+
+```tanda
+let rows = [
+  {name: "api", port: Some(80), tags: ["a", "b"]},
+  {name: "two\nlines", port: None, tags: []},
+];
+rows
+```
+
+```text output
+name	port	tags
+api	80	["a","b"]
+two\nlines		[]
+```
+
+```tanda
+{"red": 3, "green": 5}
+```
+
+```text output
+red	3
+green	5
+```
+
+```tanda
+{total: 2, names: ["a", "b"], first: Some("a")}
+```
+
+```text output
+{"total":2,"names":["a","b"],"first":"a"}
+```
+
+`print` recibe un valor de cualquier tipo. Muestra un texto tal cual y todo lo demás en una línea, así que ahí una lista es JSON, y `None` y `()` se muestran por su nombre.
+
+```tanda
+print([1, 2]);
+print(None);
+[1, 2]
+```
+
+```text output
+[1,2]
+None
+1
+2
+```
+
+## Cambios
+
+| Línea | Significado |
+|---|---|
+| `+ new.txt +10` | creado, con 10 líneas |
+| `~ src/a.ts +3 -1` | cambiado: 3 líneas agregadas, 1 quitada |
+| `- old.txt -4` | borrado, tenía 4 líneas |
+| `> from.txt -> to.txt` | movido |
+
+En los archivos que no son texto no se cuentan líneas. Escribir en un archivo lo mismo que ya tenía no es un cambio.
+
+```text title="a.txt"
+one
+two
+```
+
+```tanda
+needs write("a.txt", "b.txt")
+
+edit("a.txt", "two", "2\n3");
+write("b.txt", "new\n");
+f"{read("a.txt").lines().len()} lines"
+```
+
+```text output
+3 lines
+~ a.txt +2 -1
++ b.txt +1
+```
+
+Con `tanda plan`, en lugar de estas líneas van diffs unificados, y no se escribe nada.
+
+## Qué se corta
+
+- Las líneas de `print` y el valor, en conjunto: después de 200 líneas o 16 KB.
+- Los cambios, o los diffs de un plan: los mismos límites, aparte.
+
+La última línea dice cuánto falta.
+
+```sh
+tanda -e '(1..=1000).map(|n| n)' | tail -n 2
+```
+
+```text
+200
+... 800 more lines (--all, or take/skip)
+```
+
+Con `--all` no se corta nada. Esa opción no existe en [MCP](/es/mcp/), donde es el programa el que tiene que dar menos, por ejemplo con `.take(20)`.
+
+## Errores
+
+Un error es una línea con su código, su línea y columna, el mensaje y, después de `fix:`, el texto que lo repara si lo hay. Debajo va la línea del programa.
+
+```tanda error=C020
+struct Row { name: Str, size: Int }
+let rows = [Row { name: "a", size: 1 }];
+rows.map(|r| r.sise)
+```
+
+```text output
+C020 3:16 Row has no field "sise", did you mean "size"? fix: size
+rows.map(|r| r.sise)
+```
+
+- Los errores que se encuentran antes de ejecutar vienen todos juntos, 10 como máximo. Si el parser encuentra uno, los tipos no se miran.
+- Al ejecutar, siempre hay un solo error. Se muestran las líneas que se imprimieron antes.
+- Si el programa había iniciado otros programas, una última línea los nombra: `already ran: git; what it did is not taken back`.
+
+[Códigos de error](/es/error-codes/) tiene todos los códigos.
+
+## JSON
+
+`--json` da un objeto JSON por stdout, también si hay errores, y no corta nada.
+
+```sh
+tanda --json -e 'needs write("a.txt")
+print("start");
+write("a.txt", "one\n");
+[1, 2]'
+tanda --json -e 'print("start"); [1][3]'
+```
+
+```text
+{"ok":true,"value":[1,2],"printed":["start"],"changes":[{"path":"a.txt","kind":"create","added":1,"removed":0}]}
+{"ok":false,"errors":[{"code":"R002","line":1,"column":17,"msg":"no item 3 in a list of 1","fix":null}],"printed":["start"]}
+```
+
+| Campo | Cuándo | Contiene |
+|---|---|---|
+| `ok` | siempre | si la ejecución terminó bien |
+| `value` | terminó bien | el valor como JSON; null para `()` y None |
+| `printed` | siempre si terminó bien; si no, solo cuando hay líneas | las líneas de `print` |
+| `changes` | terminó bien | `path`, `kind` (`create`, `edit`, `delete`, `move`), `added`, `removed`, y `diff` en un plan |
+| `errors` | falló | `code`, `line`, `column`, `msg`, `fix`; `fix` puede ser null |
+| `ran` | falló después de iniciar programas | sus nombres |
+
+`tanda check --json` da `{"ok":true}` o los errores. `tanda test --json` da `tests`, con un objeto por cada test.
+
+## Códigos de salida
+
+| Código | Significado |
+|---|---|
+| 0 | terminó bien |
+| 1 | un error al ejecutar, o un test que falló |
+| 2 | rechazado antes de ejecutarse, o una línea de comando mal escrita |
+| 130 | detenido con Ctrl+C o una señal; no cambió ningún archivo |

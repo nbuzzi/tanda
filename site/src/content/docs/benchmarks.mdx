@@ -1,0 +1,131 @@
+---
+title: Benchmarks
+description: What is claimed about tokens, how fast programs run, how both are measured, and what has been measured so far.
+---
+import Benchmarks from "../../components/Benchmarks.astro";
+import Speed from "../../components/Speed.astro";
+
+After this page you know what has been measured about Tanda, how, and how to repeat it. There are two measurements, and they have nothing to do with each other:
+
+- [Tokens](#tokens): does an agent need fewer of them to finish its work?
+- [Speed](#speed): how long do programs take, and how much memory, next to Python, Node.js and Rust?
+
+## Tokens
+
+<Benchmarks lang="en" />
+
+### The claim
+
+**The claim to test: with the language, an agent finishes real work with a third of the tokens that it needs with its normal tools.**
+
+This is what the test tries to refute. It is a goal, not a finding.
+
+### How tokens are measured
+
+An agent gets 20 tasks, written the way a person would write them. It does each one three times in two ways:
+
+- **normal**: with the tools it always has.
+- **tanda**: with the same tools and the MCP server of the language beside them. Nothing tells the agent to use it.
+
+A program looks at the folder and the answer that the agent leaves, and says solved or not. The two ways of a task run one after the other, in random order, with the same model, the same agent and the same limits. Personal settings, plugins, memories and other servers are off, and every run is checked for that.
+
+The number that counts is **tokens per solved task**: everything that was spent, failed runs included, divided by what was solved. A cheap failure saves nothing. Tokens are input, cache writes, cache reads and output, and subagents count too. Because these do not cost the same, the comparison is made again by price.
+
+### What counts as a yes
+
+- **Yes** needs the whole 95% interval below a third, for the number of tokens and for their price.
+- **No** needs the whole interval above a third. It is also a no when the agent solves clearly less with the language, however cheap that was.
+- Everything else is **undecided**. With fewer than 10 tasks of 3 runs there is no verdict at all.
+
+The interval comes from drawing tasks and runs again 4,000 times.
+
+### The tasks
+
+In the tasks with * the normal tools should win. They are there because daily work has many like them.
+
+| Task | Kind | What makes it hard |
+|---|---|---|
+| One setting * | look | The same name in another section |
+| Open notes | look | Code of others, names that look like notes |
+| Missing texts | look | Empty texts, texts that only the translation has |
+| Open routes | look | Marks in comments, before and after the route |
+| One rule * | look | |
+| One line * | edit | The same number elsewhere |
+| Next version * | edit | A dependency with the same version |
+| Rename a function | edit | Longer names, an event of the same name |
+| Web services | edit | Comments, quotes, requests next to limits |
+| Old files | edit | CRLF, BOM, UTF-16, Windows-1252 |
+| Swap arguments | edit | Commas in text, calls over several lines |
+| Move a module | edit | Seven ways to import it |
+| Price update | data | Codes such as 00123 and 1E5 |
+| Sales by country | data | Customers 0042 and 42, unknown customers |
+| Big numbers | data | Beyond 2^53, bookings sent twice |
+| Log summary | data | 50,000 lines, times as `840ms` and `1.25s` |
+| Inventory | data | Version 1.10, region `no`, two ports |
+| Who changed it | run | The same change in another file, author and committer |
+| Commits in March | run | First and last day, merges, two addresses per person |
+| Failing tests | run | More cases than the tests show |
+
+### What the tokens will not show
+
+- **Other work.** These are 20 made-up tasks in small, clean projects. The interval speaks of tasks like these, not of yours.
+- **Long sessions.** Each run starts empty. The guide of the language is paid for again every time, which is hard on the language. Output that stays in the context for hours is not seen, which is kind to the normal tools.
+- **Other agents and models.** One model, one agent and one system at a time.
+- **Good code.** The check knows right and wrong, and nothing about style.
+- **Speed of the machine.** This is about tokens. How fast a program runs is [another measurement](#speed).
+
+### Count the tokens yourself
+
+You need Python 3.11, Git, the `tanda` binary and an agent that is signed in.
+
+```sh
+git clone https://github.com/nbuzzi/tanda
+cd tanda
+python3 bench/agents/selftest.py                                        # checks the tasks themselves, spends nothing
+python3 bench/agents/run.py --model NAME --tanda PATH --name mine       # shows the plan, starts nothing
+python3 bench/agents/run.py --model NAME --tanda PATH --name mine --go  # 120 runs
+python3 bench/agents/report.py mine
+```
+
+:::caution
+`--go` spends the quota or the money of your account. The plan says first how much it can be at most, and `--max-usd` limits each run.
+:::
+
+The tasks, their checks and the program that computes the interval are in [`bench/agents`](https://github.com/nbuzzi/tanda/tree/main/bench/agents). If you find a task that is unfair to either side, open an issue.
+
+## Speed
+
+<Speed lang="en" />
+
+### How speed is measured
+
+The same 14 programs are written in Tanda, Python, Node.js and Rust: seven do work as agents do it, with files, CSV and JSON, and seven look at the language alone. Rust is there to show what the machine can do. Tanda is an interpreter
+and does not try to reach it.
+
+- A run is a whole process, from its start to its end. The start of the interpreter and the check of the program are part of the time.
+- Every program runs up to 10 times, in random order, after one run that does not count. When the time for all of it is not enough, the slowest ones run less often, at least 3 times. The number that counts is the median.
+- Every output, and every file that is written, has to be the same as that of Python. A program that fails or gives something else has no time, and the page says that it failed.
+- Memory is the most that a program had in use at one moment. Below about 2 MB it cannot be seen.
+- Two languages are about the same when the middle halves of their runs overlap.
+- When other programs use more than 10% of the processors, the result is marked, and this page shows the mark.
+
+### What the speed does not show
+
+- **Equal work.** When Tanda writes files, it writes all or none, looks whether somebody else changed them, and keeps the old contents for `tanda undo`. The other programs only write. Node.js has no CSV reader, so its programs split at the commas, which
+  is less work.
+- **Long programs.** All of these take a few seconds at most. Node.js gets faster while it runs, and Tanda does not.
+- **Libraries.** Python with NumPy or pandas does some of this in native code. Network and databases are not measured.
+- **Your machine.** One machine and one system. On others the relations change, above all for starting programs and writing files.
+- **The cost for an agent.** An agent waits for the model far longer than for programs like these.
+
+### Measure the speed yourself
+
+You need 64-bit Linux, Python 3.11 and Cargo. Node.js is measured when it is installed.
+
+```sh
+cargo build --release
+python3 bench/speed/run.py target/release/tanda    # measures, and writes results.json
+python3 bench/speed/report.py                      # shows it as tables
+```
+
+The programs and all the rules are in [`bench/speed`](https://github.com/nbuzzi/tanda/tree/main/bench/speed). A better version of a program is welcome, also when it makes Tanda look worse.

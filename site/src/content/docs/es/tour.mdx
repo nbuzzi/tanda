@@ -1,0 +1,474 @@
+---
+title: Recorrido por el lenguaje
+description: El lenguaje entero de una sentada, con programas cortos que se apoyan uno en el otro.
+---
+
+Después de esta página podés leer cualquier programa en Tanda y escribir la mayoría. Se hace de una sentada. Cada ejemplo es un programa completo, salvo que
+diga que es un fragmento, y el texto de abajo es lo que muestra.
+
+Si sabés Rust, mucho te va a resultar conocido. [Desde Rust](/es/from-rust/) lista las diferencias, y [Desde Python](/es/from-python/) hace lo mismo con Python.
+
+## Valores y nombres
+
+```tanda
+let name = "logo.png";
+let size = 48_200;
+let mut total = 0;
+total += size;
+f"{name}: {total} bytes, {total.float() / 1024.0:.1} KB"
+```
+
+```text output
+logo.png: 48200 bytes, 47.1 KB
+```
+
+`let` le pone nombre a un valor, que no puede cambiar. `let mut` sí puede. Acá no se escriben tipos, porque se deducen: `size` es un
+`Int`, `name` es un `Str`.
+
+`f"..."` es texto con huecos. Después de los dos puntos se dice cómo mostrar el valor: `:.1` es un decimal, `:>8` lo pone a la derecha de 8 lugares, `:05` completa con ceros.
+
+La última expresión no lleva `;`, y es el resultado del programa.
+
+## Texto
+
+```tanda
+let line = "  2026-03-02 ERROR disk full  ".trim();
+let day = line[..10];
+let (date, rest) = line.split_once(" ").expect("a date");
+print(rest.lower());
+print(line.replace("disk", "memory"));
+print(line.words().len());
+day == date
+```
+
+```text output
+error disk full
+2026-03-02 ERROR memory full
+4
+true
+```
+
+El texto tiene métodos: `trim`, `split`, `lines`, `contains`, `replace` y otros. `s[..10]` es una parte, contada en caracteres. `print` muestra una línea antes del
+resultado.
+
+Hay más formas de escribir texto. `r"\d+"` es crudo, que es lo que conviene para una regex. `"""` empieza un texto de varias líneas, también crudo, sin la
+sangría del `"""` que lo cierra.
+
+```tanda
+let page = """
+    <h1>Report</h1>
+      <p>No "escapes" here: \n stays as it is.</p>
+    """;
+print(page.trim_end());
+page.captures(r"<h1>(.*)</h1>").expect("a title")[1]
+```
+
+```text output
+<h1>Report</h1>
+  <p>No "escapes" here: \n stays as it is.</p>
+Report
+```
+
+## Listas y funciones sin nombre
+
+```tanda
+let sizes = [310, 48200, 9120000, 75];
+let small = sizes.filter(|n| n < 1000);
+print(small);
+print(sizes.sum());
+print((1..=4).map(|n| n * n));
+sizes.sort().rev().take(2)
+```
+
+```text output
+[310,75]
+9168585
+[1,4,9,16]
+9120000
+48200
+```
+
+`|n| n < 1000` es una función sin nombre, una *lambda*. `1..=4` es un rango que incluye el 4; `1..4` no. `sort` da una lista nueva y deja `sizes`
+como estaba.
+
+`xs[0]` es el primer elemento y `xs[-1]` el último. Un elemento que no está detiene el programa:
+
+```tanda error=R002
+let sizes = [310, 48200];
+sizes[5]
+```
+
+```text output
+R002 2:1 no item 5 in a list of 2
+sizes[5]
+```
+
+## Bucles
+
+```tanda
+let mut longest = "";
+for word in "one program does it".words() {
+  if word.len() > longest.len() { longest = word; }
+}
+let mut n = 27;
+let mut steps = 0;
+while n != 1 {
+  n = if n % 2 == 0 { n / 2 } else { 3 * n + 1 };
+  steps += 1;
+}
+f"{longest}, {steps} steps"
+```
+
+```text output
+program, 111 steps
+```
+
+`if` tiene un valor, así que no hay `? :`. Una lambda trabaja con una copia de lo que está afuera, y no puede cambiarlo. Por eso el bucle es un `for`:
+
+```tanda error=C031
+let mut total = 0;
+[1, 2, 3].each(|n| total += n);
+total
+```
+
+```text output
+C031 2:20 total was captured: a lambda works on a copy, so use for, or .fold(...), to change it
+[1, 2, 3].each(|n| total += n);
+```
+
+## Registros y mapas
+
+Un *registro* tiene campos que conocés cuando escribís el programa. Un *mapa* tiene claves que no conocés.
+
+```tanda
+struct Source { path: Str, size: Int }
+
+let sources = [
+  Source { path: "a.ts", size: 120 },
+  Source { path: "b.ts", size: 80 },
+  Source { path: "c.md", size: 40 },
+];
+let mut by_kind: {Str: Int} = {:};
+for f in sources {
+  let kind = f.path.split(".")[-1];
+  by_kind[kind] = by_kind.get(kind).or(0) + f.size;
+}
+by_kind
+```
+
+```text output
+ts	200
+md	40
+```
+
+`{:}` es el mapa vacío. Podés escribir un registro sin declarar un `struct`: `{path: "a.ts", size: 120}`. La diferencia con un mapa está en las
+comillas: `{path: 1}` es un registro, `{"path": 1}` es un mapa.
+
+Lo que más vas a devolver es una lista de registros, porque sale como tabla:
+
+```tanda
+["a.ts", "notes.md"].map(|p| {file: p, letters: p.len()})
+```
+
+```text output
+file	letters
+a.ts	4
+notes.md	8
+```
+
+## Lo que puede faltar
+
+No hay null. Un valor que puede faltar es un `Option`: `Some(x)` o `None`. Tenés que decir qué pasa cuando falta, y el
+verificador no te deja olvidarlo:
+
+```tanda error=C023
+let ports = {"web": 80};
+ports.get("db") + 1
+```
+
+```text output
+C023 2:1 + does not work on Option<Int> and Int: take the value out of the Option with ? or .or(...), or write Some(...)
+ports.get("db") + 1
+```
+
+Hay cuatro formas de seguir:
+
+```tanda
+let ports = {"web": 80};
+let a = ports.get("db").or(5432);
+let b = match ports.get("web") {
+  Some(p) => p,
+  None => 0,
+};
+if let Some(p) = ports.get("ssh") { print(p); }
+let c = ports.get("web").expect("web has to have a port");
+[a, b, c]
+```
+
+```text output
+5432
+80
+80
+```
+
+`expect` detiene el programa con tu mensaje cuando no hay nada.
+
+## Leer archivos
+
+Este es un proyecto con dos archivos:
+
+```json title="services.json"
+[
+  {"name": "web", "port": 8080, "team": "core"},
+  {"name": "mail", "port": 2525}
+]
+```
+
+```toml title="limits.toml"
+[web]
+memory = 512   # MB
+
+[mail]
+memory = 128
+```
+
+Decí qué forma tienen los datos y leelos así:
+
+```tanda
+struct Service { name: Str, port: Int, team: Option<Str> }
+
+let services = read("services.json").json::<[Service]>();
+let limits = read("limits.toml").toml();
+services.map(|s| {
+  name: s.name,
+  port: s.port,
+  memory: limits[s.name].memory.int(),
+  team: s.team.or("nobody"),
+})
+```
+
+```text output
+name	port	memory	team
+web	8080	512	core
+mail	2525	128	nobody
+```
+
+Con un tipo, cada campo tiene que estar y ser de la clase correcta, salvo que sea un `Option`. Si `port` fuera `"80x"`, el mensaje diría
+`[1].port: expected Int, found "80x"`.
+
+Sin un tipo obtenés `Json`: datos que mirás campo por campo y que sacás con `int()`, `str()`, `list()` y otros.
+[Datos](/es/data/) explica más sobre las dos formas.
+
+## Errores
+
+Una función que falla detiene el programa. No hay que escribir nada para eso, y no cambia ningún archivo:
+
+```tanda error=R010
+let text = read("servces.json");
+text.len()
+```
+
+```text output
+R010 1:12 there is no "servces.json", did you mean "services.json"?
+let text = read("servces.json");
+```
+
+Usá `try` solo cuando el programa tiene que seguir. Da un `Result`: `Ok(valor)` o `Err(mensaje)`.
+
+```tanda
+let found = ["services.json", "users.json"].map(|p| {
+  file: p,
+  items: match try { read(p).json().list().len() } {
+    Ok(n) => str(n),
+    Err(e) => e,
+  },
+});
+found
+```
+
+```text output
+file	items
+services.json	2
+users.json	there is no "users.json"
+```
+
+`fail("mensaje")` detiene el programa a propósito.
+
+## Funciones propias
+
+```tanda
+fn percent(part: Int, whole: Int) -> Int
+  requires whole > 0
+  ensures result >= 0
+{
+  part * 100 / whole
+}
+
+test "percent" {
+  assert percent(1, 4) == 25;
+  assert percent(0, 3) == 0;
+}
+
+percent(3, 8)
+```
+
+```text output
+37
+```
+
+Los tipos de los parámetros y del resultado se escriben, y son la documentación de la función. `requires` es lo que tiene que cumplirse cuando se la
+llama, y `ensures` lo que se cumple cuando vuelve. Las dos cosas se controlan mientras el programa se ejecuta. No demuestran nada de antemano.
+
+`tanda test FILE` ejecuta los bloques `test`; una ejecución normal los saltea.
+
+Cualquier función puede ir después de un punto: `percent(3, 8)` y `3.percent(8)` son lo mismo.
+
+## Enums y match
+
+Un `enum` es uno de varios casos, y un caso puede llevar valores.
+
+```tanda
+enum Step { Keep, Rename(Str), Split(Str, Str) }
+
+fn say(s: Step) -> Str {
+  match s {
+    Step::Keep => "keep it",
+    Step::Rename(to) => f"rename it to {to}",
+    Step::Split(a, b) => f"split it into {a} and {b}",
+  }
+}
+
+[Step::Keep, Step::Rename("core"), Step::Split("a", "b")].map(say)
+```
+
+```text output
+keep it
+rename it to core
+split it into a and b
+```
+
+`match` tiene que cubrir todos los casos. Cuando agregás un caso al `enum`, cada `match` que no lo conoce es un error, antes de ejecutar nada:
+
+```tanda error=C040
+enum Step { Keep, Rename(Str) }
+let s = Step::Keep;
+match s { Step::Keep => 1 }
+```
+
+```text output
+C040 3:1 match does not cover Step::Rename(_): add these cases or _ => ...
+match s { Step::Keep => 1 }
+```
+
+Los patrones también aceptan números, rangos, varios a la vez y condiciones:
+
+```tanda
+[200, 301, 404, 503].map(|code| match code {
+  200 | 204 => "good",
+  300..=399 => "moved",
+  c if c >= 500 => "their fault",
+  _ => "our fault",
+})
+```
+
+```text output
+good
+moved
+our fault
+their fault
+```
+
+## Cambiar archivos
+
+Un programa dice al principio qué toca. `needs write("...")` nombra archivos o carpetas.
+
+```tanda
+needs write("services.json", "report.md")
+
+struct Service { name: Str, port: Int, team: Option<Str> }
+
+edit("services.json", """"port": 2525""", """"port": 587""");
+let services = read("services.json").json::<[Service]>();
+let lines = services.map(|s| f"- {s.name}: {s.port}");
+write("report.md", "# Services\n\n" + lines.join("\n") + "\n");
+```
+
+```text output
++ report.md +4
+~ services.json +1 -1
+```
+
+`edit(path, old, new)` reemplaza un pedazo que está en el archivo exactamente una vez. Si no está, o está dos veces, el programa se detiene y dice dónde están las
+líneas parecidas.
+
+El programa ve enseguida sus propios cambios: el segundo `read` tiene el puerto nuevo. En el disco no cambia nada hasta que el programa termina bien. Entonces
+cambian todos los archivos juntos. Si el programa hubiera fallado después del `edit`, `services.json` estaría como antes.
+
+`tanda plan FILE` muestra los cambios como diffs y no escribe nada. `tanda undo` deshace la última ejecución que escribió archivos.
+
+## Iniciar programas
+
+```tanda check
+needs exec("git")
+
+let log = exec("git", ["log", "--format=%an: %s"]).out;
+let status = try_exec("git", ["merge", "no-such-branch"]);
+print(log.trim());
+status.code
+```
+
+```text output
+Ana: start
+1
+```
+
+Este se ejecutó en un repositorio con un solo commit, de Ana. Los argumentos son una lista, no hay shell y por eso no hay nada que poner entre comillas. `exec` detiene tu programa
+cuando el otro termina con error; `try_exec` te da el código de salida.
+
+El usuario tiene que permitir cada programa: `tanda --allow-exec=git FILE`. Lo mismo vale para los hosts y las variables de entorno.
+[Programas y red](/es/programs-and-network/) lo explica.
+
+## Todo junto
+
+Un programa que hace lo que de otro modo sería una serie de pasos: leer, decidir, cambiar dos archivos, controlar e informar.
+
+```tanda
+needs write("services.json", "limits.toml")
+
+struct Service { name: Str, port: Int, team: Option<Str> }
+
+fn free_port(used: [Int], from: Int) -> Int
+  ensures !used.contains(result)
+{
+  let mut port = from;
+  while used.contains(port) { port += 1; }
+  port
+}
+
+let services = read("services.json").json::<[Service]>();
+let port = free_port(services.map(|s| s.port), 8080);
+let search = Service { name: "search", port, team: Some("core") };
+write("services.json", (services + [search]).to_json_pretty() + "\n");
+append("limits.toml", "\n[search]\nmemory = 256\n");
+
+let limits = read("limits.toml").toml();
+for s in read("services.json").json::<[Service]>() {
+  assert limits.has(s.name), f"{s.name} has no limits";
+}
+f"search is on port {port}"
+```
+
+```text output
+search is on port 8081
+~ limits.toml +3
+~ services.json +15 -2
+```
+
+Si a un servicio le faltaran sus límites, el `assert` fallaría y no habría cambiado ninguno de los dos archivos.
+
+## Lo que no viste
+
+- [Datos](/es/data/): CSV, YAML y TOML, `Json` que se cambia, números grandes.
+- [Archivos](/es/files/): globs, búsqueda con regex, parches, codificaciones.
+- [Contratos y tests](/es/contracts-and-tests/).
+- El [recetario](/es/cookbook/), con programas enteros para tareas reales.

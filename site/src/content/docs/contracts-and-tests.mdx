@@ -1,0 +1,154 @@
+---
+title: Contracts and tests
+description: Say what has to hold with requires, ensures and assert, and test functions with tanda test.
+---
+
+After this page you can make a program stop by itself when its result is wrong, before it writes anything.
+
+## Contracts
+
+`requires` says what a function needs. `ensures` says what it gives back; `result` is the returned value.
+
+```tanda
+fn share(total: Int, people: Int) -> [Int]
+  requires people > 0, total >= 0
+  ensures result.sum() == total, result.len() == people
+{
+  let each = total / people;
+  let left = total % people;
+  (0..people).map(|i| if i < left { each + 1 } else { each })
+}
+
+share(100, 3)
+```
+
+```text output
+34
+33
+33
+```
+
+They are **checks while the program runs, and not proofs**. This call was checked for 100 and 3. Nobody checked other numbers. `requires` is checked when the function is entered, and `ensures`
+when it returns:
+
+```tanda error=R006
+fn share(total: Int, people: Int) -> Int
+  requires people > 0
+{
+  total / people
+}
+
+share(100, 0)
+```
+
+```text output
+R006 2:12 requires of share does not hold: left is 0, right is 0
+requires people > 0
+```
+
+A contract may only call functions that touch nothing outside, so that checking changes nothing:
+
+```tanda error=C061
+fn load(path: Str) -> Str
+  requires exists(path)
+{
+  read(path)
+}
+
+load("a.txt")
+```
+
+```text output
+C061 2:12 a contract may not read: it only looks at its arguments and at result
+requires exists(path)
+```
+
+### When they are worth it
+
+In a program that runs once, write a contract when a wrong value would pass unseen: a sum that has to agree, a list that must not lose rows, a list that must not be empty. For the rest, the types already
+say enough.
+
+```tanda error=R007
+struct Row { id: Int, mail: Str }
+
+fn merge(old: [Row], new: [Row]) -> [Row]
+  ensures result.len() >= old.len()
+{
+  let ids = new.map(|r| r.id);
+  old.filter(|r| ids.contains(r.id)) + new.filter(|r| !old.any(|o| o.id == r.id))
+}
+
+let old = [{id: 1, mail: "a@example.com"}, {id: 2, mail: "b@example.com"}];
+merge(old, [{id: 2, mail: "new@example.com"}])
+```
+
+```text output
+R007 4:11 ensures of merge does not hold: left is 1, right is 2
+ensures result.len() >= old.len()
+```
+
+The mistake is a missing `!` before `ids.contains`. The contract saw that a row was lost.
+
+## Assert
+
+`assert condition` stops the program when the condition does not hold, and shows both sides of a comparison. A text after a comma goes into the message.
+
+It is most useful between changing and ending, because nothing is written when it fails:
+
+```json title="prices.json"
+{"lamp": 1250, "cable": 350}
+```
+
+```tanda error=R005
+needs write("prices.json")
+
+let mut prices = read("prices.json").json::<{Str: Int}>();
+for name in prices.keys() { prices[name] = prices[name] * 11 / 10; }
+write("prices.json", prices.to_json());
+
+assert prices["cable"] == 380, "cable";
+```
+
+```text output
+R005 7:8 cable (assert prices["cable"] == 380: left is 385, right is 380)
+assert prices["cable"] == 380, "cable";
+```
+
+## Tests
+
+`test "name" { }` stands next to the functions. A normal run skips it, and `tanda test FILE` runs all of them:
+
+```tanda test
+fn slug(title: Str) -> Str {
+  title.lower().replace_re("[^a-z0-9]+", "-").replace_re("^-|-$", "")
+}
+
+test "words" { assert slug("Hello, World!") == "hello-world"; }
+test "nothing left" { assert slug("---") == ""; }
+
+slug("A title")
+```
+
+```text output
+2 passed, 0 failed
+```
+
+When one fails you see which one, and both sides:
+
+```tanda test error=R005
+fn slug(title: Str) -> Str { title.lower().replace(" ", "-") }
+
+test "words" { assert slug("Hello, World!") == "hello-world"; }
+```
+
+```text output
+FAILED words
+R005 3:23 assert slug("Hello, World!") == "hello-world": left is "hello,-world!", right is "hello-world"
+test "words" { assert slug("Hello, World!") == "hello-world"; }
+0 passed, 1 failed
+```
+
+What a test changes in files is taken back. So a test can write a file, read it and compare.
+
+These tests are for the functions of a program. To test your project, start its own test runner with `exec`: see
+[Programs and the network](/programs-and-network/#files-and-programs-together).
