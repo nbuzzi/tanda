@@ -132,6 +132,9 @@ Each phase is useful alone, ends with everything green on Linux and Windows, and
 - `tools/check.sh` and `tools/check.ps1`: one command that runs everything from "Before a commit" in `AGENTS.md`, its independent parts side by side. GitHub Actions cannot be used at the moment, so this is what keeps the project honest.
 - A quiet run of `bench/speed`, kept as the starting point.
 - `docs/decisions/` with the first records: layout, errors, steps.
+- **Calling a function many times, on the interpreter.** The first project that embeds Tanda, a game server, cannot wait for native code. Load once, take a function by name, call it with values and a limit on steps, as in section 6.
+  Measured by that project on Windows with today's `run`, which compiles again for each call and gets its data as JSON: 99 microseconds for one decision, 27 when 16 are decided together, against less than 0.1 in Rust. The goal is
+  20 for one. A program marked `deep` also starts a thread with 256 MB of reserved stack in each `run`; calls that repeat must not. Then `sin`, `cos` and `atan2`, with the same bits on every system.
 
 **Gate:** three runs in a row are green, on a busy machine as well. Tests that depend on the clock are repaired and not skipped.
 
