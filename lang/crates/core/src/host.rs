@@ -1,0 +1,95 @@
+//! Errors while running, and the only door to files, programs and the network.
+use crate::{Span, Type, Value};
+use std::fmt;
+
+/// An error while a program runs. `try` turns it into `Err(msg)`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Error {
+    /// `R...`. Stable, like the codes of the checker.
+    pub code: &'static str,
+    pub msg: String,
+    /// The machine fills it in when a builtin leaves it empty.
+    pub span: Option<Span>,
+}
+
+impl Error {
+    pub fn new(code: &'static str, msg: impl Into<String>) -> Self {
+        Error { code, msg: msg.into(), span: None }
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} {}", self.code, self.msg)
+    }
+}
+
+/// `R001` whole number out of range or divided by zero, `R002` index or key that is not there, `R003` field that is not in the data,
+/// `R004` text or data that cannot be read as asked, `R005` assert, `R006` requires, `R007` ensures, `R008` fail() or an empty
+/// Option/Result, `R009` too much work, memory or depth, `R010` file, `R011` not allowed, `R012` program, `R013` network, `R014` edit
+/// that does not fit in exactly one place.
+pub const CODES: &[&str] =
+    &["R001", "R002", "R003", "R004", "R005", "R006", "R007", "R008", "R009", "R010", "R011", "R012", "R013", "R014"];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Effect {
+    None,
+    Read,
+    Write,
+    Exec,
+    Net,
+    Env,
+}
+
+impl Effect {
+    /// The word after `needs`.
+    pub fn word(self) -> &'static str {
+        match self {
+            Effect::None => "",
+            Effect::Read => "read",
+            Effect::Write => "write",
+            Effect::Exec => "exec",
+            Effect::Net => "net",
+            Effect::Env => "env",
+        }
+    }
+    pub fn from_word(word: &str) -> Option<Effect> {
+        [Effect::Read, Effect::Write, Effect::Exec, Effect::Net, Effect::Env].into_iter().find(|e| e.word() == word)
+    }
+}
+
+/// What a program declares. An empty `scope` means everything of that kind that the host allows.
+/// Reading inside the project needs no declaration. The host checks each use against this and against its own limits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Need {
+    pub effect: Effect,
+    pub scope: Vec<String>,
+}
+
+/// One change to a file, for the plan and for the summary after a run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Change {
+    pub path: String,
+    /// `create`, `edit`, `delete`, `move`
+    pub kind: &'static str,
+    pub added: usize,
+    pub removed: usize,
+    /// A unified diff, empty for data that is not text
+    pub diff: String,
+}
+
+/// Everything outside of the program. Changes to files are kept apart until `commit`, and the program sees them as if they were done.
+/// Before a program is started they are written down, with what is needed to take them back.
+pub trait Host: Send + Sync {
+    /// Runs the builtin of this name, one whose effect is not None. `types` are its type arguments.
+    fn call(&self, name: &str, args: &[Value], types: &[Type]) -> Result<Value, Error>;
+    /// Called once, before the program runs.
+    fn declare(&self, needs: &[Need]) -> Result<(), Error>;
+    fn savepoint(&self) -> usize;
+    /// Takes back the changes to files since this savepoint. What a started program did stays done.
+    fn rollback(&self, savepoint: usize) -> Result<(), Error>;
+    /// Writes every change or none, and says what changed. With a plan nothing is written.
+    fn commit(&self) -> Result<Vec<Change>, Error>;
+    /// One line of `print`.
+    fn print(&self, line: &str);
+}

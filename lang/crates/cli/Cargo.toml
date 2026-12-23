@@ -1,0 +1,17 @@
+[package]
+name = "al-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+al-core.workspace = true
+al-syntax.workspace = true
+al-check.workspace = true
+al-vm.workspace = true
+al-std.workspace = true
+al-host.workspace = true
+
+[[bin]]
+name = "ail"
+path = "src/main.rs"

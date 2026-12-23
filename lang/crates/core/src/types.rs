@@ -1,0 +1,250 @@
+//! Types as the checker sees them, and the small parser for the signatures in `builtins`.
+use std::fmt;
+use std::sync::Arc;
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Type {
+    Unit,
+    Bool,
+    Int,
+    Float,
+    Str,
+    Bytes,
+    /// Data whose shape is only known when it runs. A field that is not there is an error, never an empty value.
+    Json,
+    /// `0..n`. Accepted wherever `[Int]` is.
+    Range,
+    List(Box<Type>),
+    Map(Box<Type>, Box<Type>),
+    Option(Box<Type>),
+    Result(Box<Type>, Box<Type>),
+    Tuple(Vec<Type>),
+    /// Without a name when it was written `{a: Int}`.
+    Record(Arc<Shape>),
+    Enum(Arc<EnumType>),
+    Fn(Vec<Type>, Box<Type>),
+    /// `return`, `break`, `fail()`. Fits everywhere.
+    Never,
+    /// Open while checking. Never leaves the checker.
+    Var(u32),
+    /// `T` in a signature. Never leaves the checker.
+    Param(char),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Shape {
+    pub name: Option<Arc<str>>,
+    pub fields: Vec<(Arc<str>, Type)>,
+}
+
+/// Enums may not contain themselves.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct EnumType {
+    pub name: Arc<str>,
+    pub variants: Vec<(Arc<str>, Vec<Type>)>,
+}
+
+impl Shape {
+    pub fn index(&self, name: &str) -> Option<usize> {
+        self.fields.iter().position(|(n, _)| &**n == name)
+    }
+}
+
+impl fmt::Display for Type {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let list = |f: &mut fmt::Formatter<'_>, items: &[Type]| -> fmt::Result {
+            for (i, item) in items.iter().enumerate() {
+                write!(f, "{}{item}", if i > 0 { ", " } else { "" })?;
+            }
+            Ok(())
+        };
+        match self {
+            Type::Unit => write!(f, "()"),
+            Type::Bool => write!(f, "Bool"),
+            Type::Int => write!(f, "Int"),
+            Type::Float => write!(f, "Float"),
+            Type::Str => write!(f, "Str"),
+            Type::Bytes => write!(f, "Bytes"),
+            Type::Json => write!(f, "Json"),
+            Type::Range => write!(f, "Range"),
+            Type::List(t) => write!(f, "[{t}]"),
+            Type::Map(k, v) => write!(f, "{{{k}: {v}}}"),
+            Type::Option(t) => write!(f, "Option<{t}>"),
+            Type::Result(t, e) => write!(f, "Result<{t}, {e}>"),
+            Type::Tuple(items) => {
+                write!(f, "(")?;
+                list(f, items)?;
+                write!(f, "{}", if items.len() == 1 { ",)" } else { ")" })
+            }
+            Type::Record(shape) => match &shape.name {
+                Some(name) => write!(f, "{name}"),
+                None => {
+                    write!(f, "{{")?;
+                    for (i, (name, ty)) in shape.fields.iter().enumerate() {
+                        write!(f, "{}{name}: {ty}", if i > 0 { ", " } else { "" })?;
+                    }
+                    write!(f, "}}")
+                }
+            },
+            Type::Enum(e) => write!(f, "{}", e.name),
+            Type::Fn(params, result) => {
+                write!(f, "fn(")?;
+                list(f, params)?;
+                write!(f, ") -> {result}")
+            }
+            Type::Never => write!(f, "!"),
+            Type::Var(_) => write!(f, "_"),
+            Type::Param(c) => write!(f, "{c}"),
+        }
+    }
+}
+
+/// The records that builtins give back, as (name, fields).
+pub const RECORDS: &[(&str, &str)] = &[
+    ("File", "path: Str, name: Str, ext: Str, size: Int, modified: Int, dir: Bool"),
+    ("Hit", "path: Str, line: Int, text: Str"),
+    ("Out", "code: Int, out: Str, err: Str"),
+    ("Resp", "status: Int, body: Str, headers: {Str: Str}"),
+];
+
+/// The type of a builtin record such as `File`.
+pub fn record(name: &str) -> Option<Type> {
+    let (name, fields) = RECORDS.iter().find(|(n, _)| *n == name)?;
+    let fields = split(fields).into_iter().map(|field| {
+        let (field, ty) = field.split_once(':').expect("field: type");
+        (Arc::from(field.trim()), parse(ty))
+    });
+    Some(Type::Record(Arc::new(Shape { name: Some(Arc::from(*name)), fields: fields.collect() })))
+}
+
+/// A signature such as `(mut [T], fn(T) -> Bool) -> [T]`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Signature {
+    pub params: Vec<Type>,
+    pub result: Type,
+    /// The first argument has to be a variable that can change, and it is changed.
+    pub changes: bool,
+}
+
+/// Reads a signature. It only gets text from this crate, so it panics on a mistake, and a test reads them all.
+pub fn signature(text: &str) -> Signature {
+    let text = text.trim();
+    let end = close(text, 0);
+    let result = text[end + 1..].trim().strip_prefix("->").map_or(Type::Unit, parse);
+    let inner = text[1..end].trim();
+    let changes = inner.starts_with("mut ");
+    let params = split(inner.strip_prefix("mut ").unwrap_or(inner)).into_iter().map(parse).collect();
+    Signature { params, result, changes }
+}
+
+/// Reads one type of a signature.
+pub fn parse(text: &str) -> Type {
+    let text = text.trim();
+    if let Some(rest) = text.strip_prefix("fn") {
+        let s = signature(rest);
+        return Type::Fn(s.params, Box::new(s.result));
+    }
+    let boxed = |t: &str| Box::new(parse(t));
+    let inner = |from: usize| &text[from..text.len() - 1];
+    match text {
+        "()" => return Type::Unit,
+        "!" => return Type::Never,
+        "Bool" => return Type::Bool,
+        "Int" => return Type::Int,
+        "Float" => return Type::Float,
+        "Str" => return Type::Str,
+        "Bytes" => return Type::Bytes,
+        "Json" => return Type::Json,
+        "Range" => return Type::Range,
+        _ => {}
+    }
+    if text.starts_with('[') {
+        return Type::List(boxed(inner(1)));
+    }
+    if text.starts_with('{') {
+        let (k, v) = inner(1).split_once(':').expect("{K: V}");
+        return Type::Map(boxed(k), boxed(v));
+    }
+    if text.starts_with('(') {
+        return Type::Tuple(split(inner(1)).into_iter().map(parse).collect());
+    }
+    if text.starts_with("Option<") {
+        return Type::Option(boxed(inner(7)));
+    }
+    if text.starts_with("Result<") {
+        let parts = split(inner(7));
+        return Type::Result(boxed(parts[0]), boxed(parts[1]));
+    }
+    let mut letters = text.chars();
+    if let (Some(c @ 'A'..='Z'), None) = (letters.next(), letters.next()) {
+        return Type::Param(c);
+    }
+    record(text).unwrap_or_else(|| panic!("unknown type in a signature: {text}"))
+}
+
+/// Where the bracket that opens at `from` closes. The `>` of `->` is not a bracket.
+fn close(text: &str, from: usize) -> usize {
+    let bytes = text.as_bytes();
+    let mut depth = 0;
+    for i in from..bytes.len() {
+        match bytes[i] {
+            b'(' | b'[' | b'{' | b'<' => depth += 1,
+            b'>' if i > 0 && bytes[i - 1] == b'-' => {}
+            b')' | b']' | b'}' | b'>' => {
+                depth -= 1;
+                if depth == 0 {
+                    return i;
+                }
+            }
+            _ => {}
+        }
+    }
+    panic!("a bracket is not closed: {text}")
+}
+
+/// Splits at the commas that are not inside brackets.
+fn split(text: &str) -> Vec<&str> {
+    let bytes = text.as_bytes();
+    let (mut parts, mut depth, mut start) = (vec![], 0, 0);
+    for i in 0..bytes.len() {
+        match bytes[i] {
+            b'(' | b'[' | b'{' | b'<' => depth += 1,
+            b'>' if i > 0 && bytes[i - 1] == b'-' => {}
+            b')' | b']' | b'}' | b'>' => depth -= 1,
+            b',' if depth == 0 => {
+                parts.push(&text[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    if !text[start..].trim().is_empty() {
+        parts.push(&text[start..]);
+    }
+    parts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_signatures() {
+        let s = signature("(mut {K: V}, fn(K, V) -> Bool, Option<(T, Int)>) -> [Result<T, Str>]");
+        assert!(s.changes);
+        assert_eq!(s.params.len(), 3);
+        assert_eq!(s.params[1].to_string(), "fn(K, V) -> Bool");
+        assert_eq!(s.params[2].to_string(), "Option<(T, Int)>");
+        assert_eq!(s.result.to_string(), "[Result<T, Str>]");
+        assert_eq!(signature("()").result, Type::Unit);
+    }
+
+    #[test]
+    fn knows_builtin_records() {
+        let Some(Type::Record(file)) = record("File") else { panic!() };
+        assert_eq!(file.index("size"), Some(3));
+        for (name, _) in RECORDS {
+            assert!(record(name).is_some());
+        }
+    }
+}
