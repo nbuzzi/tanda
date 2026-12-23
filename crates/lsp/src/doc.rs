@@ -137,7 +137,8 @@ impl Doc {
             let mut span = e.span;
             // Something to see also at the end of a line
             if span.start >= span.end {
-                span.start = span.start.saturating_sub(1).max(self.lines.range(&self.text, self.lines.line_of(span.start as usize)).0 as u32);
+                span.start =
+                    span.start.saturating_sub(1).max(self.lines.range(&self.text, self.lines.line_of(span.start as usize)).0 as u32);
             }
             json!({
                 "range": self.span(span),
@@ -174,7 +175,11 @@ impl Doc {
     fn title(&self, fix: &Fix) -> String {
         let cut = |text: &str| {
             let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-            if line.chars().count() > 60 { line.chars().take(57).chain("...".chars()).collect() } else { line }
+            if line.chars().count() > 60 {
+                line.chars().take(57).chain("...".chars()).collect()
+            } else {
+                line
+            }
         };
         let old = cut(self.text.get(range(fix.span)).unwrap_or(""));
         let new = cut(&fix.text);
@@ -191,6 +196,10 @@ impl Doc {
     fn typed_uses(&self, piece: Option<Piece>) -> Rc<Vec<Use>> {
         if let Some(uses) = self.typed_uses.borrow().get(&piece) {
             return uses.clone();
+        }
+        if piece.is_none() {
+            // Once for everything is much less than once for each function.
+            let _ = self.whole();
         }
         let uses = Rc::new(self.names().with_types(piece, &mut |p| self.types(p)));
         self.typed_uses.borrow_mut().insert(piece, uses.clone());
@@ -266,6 +275,11 @@ impl Doc {
         if !self.read().errors.is_empty() {
             return Err("the program has a mistake that keeps its names from being read: repair it first".into());
         }
+        // Its call is not written in the program, so nothing in the text would show the difference.
+        let alone = matches!(self.def(&u).kind, Kind::Func(i) if self.read().program.funcs[i].params.is_empty());
+        if alone && (old == "main" || new == "main") {
+            return Err("a function with the name main can run by itself: the program would do something else".into());
+        }
         let uses = self.uses_of(u.def);
         let edit = |u: &Use| {
             let text = match u.short {
@@ -315,7 +329,10 @@ impl Doc {
         };
         let symbol = |name: &str, kind: u8, detail: String, all: Span, own: Span, inside: Vec<Value>| {
             let name = if name.trim().is_empty() { "\"\"" } else { name };
-            (all.start, json!({"name": name, "kind": kind, "detail": detail, "range": self.span(all.to(own)), "selectionRange": self.span(own), "children": inside}))
+            (
+                all.start,
+                json!({"name": name, "kind": kind, "detail": detail, "range": self.span(all.to(own)), "selectionRange": self.span(own), "children": inside}),
+            )
         };
         let mut out = vec![];
         for s in &p.structs {
@@ -356,9 +373,7 @@ impl Doc {
     /// The places where a program or a test can be started
     pub fn lenses(&self, uri: &str) -> Value {
         let p = &self.read().program;
-        let lens = |at: u32, title: &str, command: &str| {
-            json!({"range": self.span(Span { start: at, end: at }), "command": {"title": title, "command": command, "arguments": [uri]}})
-        };
+        let lens = |at: u32, title: &str, command: &str| json!({"range": self.span(Span { start: at, end: at }), "command": {"title": title, "command": command, "arguments": [uri]}});
         let first = p.main.stmts.first().map(|s| match s {
             Stmt::Let { span, .. } => span.start,
             Stmt::Expr(e) => e.span.start,

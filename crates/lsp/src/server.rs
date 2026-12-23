@@ -44,7 +44,8 @@ pub fn serve(input: impl Read + Send, output: impl Write + Send) -> io::Result<i
                 }
             }
         });
-        let work = move || Server { out: output, docs: HashMap::new(), begun: false, ended: false, snippets: false, lenses: false }.run(receive);
+        let work =
+            move || Server { out: output, docs: HashMap::new(), begun: false, ended: false, snippets: false, lenses: false }.run(receive);
         match std::thread::Builder::new().stack_size(STACK).spawn_scoped(scope, work) {
             Ok(thread) => thread.join().unwrap_or(Ok(1)),
             Err(e) => Err(e),
@@ -118,7 +119,8 @@ impl<W: Write> Server<W> {
                 let _ = catch_unwind(AssertUnwindSafe(|| self.notice(method, params)));
                 continue;
             };
-            let cancelled = |m: &Incoming| matches!(m, Ok(Some(Message::Json(m))) if m["method"] == "$/cancelRequest" && m["params"]["id"] == id);
+            let cancelled =
+                |m: &Incoming| matches!(m, Ok(Some(Message::Json(m))) if m["method"] == "$/cancelRequest" && m["params"]["id"] == id);
             waiting.extend(receive.try_iter());
             let answer = if waiting.iter().any(cancelled) {
                 Err((CANCELLED, "cancelled".into()))
@@ -140,7 +142,8 @@ impl<W: Write> Server<W> {
 
     fn publish(&mut self) -> io::Result<()> {
         let now = Instant::now();
-        let due: HashSet<String> = self.docs.iter().filter(|(_, d)| d.due.is_some_and(|due| due <= now)).map(|(uri, _)| uri.clone()).collect();
+        let due: HashSet<String> =
+            self.docs.iter().filter(|(_, d)| d.due.is_some_and(|due| due <= now)).map(|(uri, _)| uri.clone()).collect();
         for uri in due {
             let Some(open) = self.docs.get_mut(&uri) else { continue };
             open.due = None;
@@ -171,7 +174,9 @@ impl<W: Write> Server<W> {
                     let text = match change.get("range").filter(|r| !r.is_null()) {
                         None => new.to_string(),
                         Some(range) => {
-                            let (Some(from), Some(to)) = (offset(&open.doc, &range["start"]), offset(&open.doc, &range["end"])) else { continue };
+                            let (Some(from), Some(to)) = (offset(&open.doc, &range["start"]), offset(&open.doc, &range["end"])) else {
+                                continue;
+                            };
                             let (from, to) = (from.min(to), from.max(to));
                             let old = &open.doc.text;
                             [&old[..from], new, &old[to..]].concat()
@@ -184,7 +189,8 @@ impl<W: Write> Server<W> {
             "textDocument/didClose" => {
                 self.docs.remove(uri);
                 let params = json!({"uri": uri, "diagnostics": []});
-                let _ = rpc::write(&mut self.out, &json!({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": params}));
+                let _ =
+                    rpc::write(&mut self.out, &json!({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": params}));
             }
             _ => {}
         }
@@ -224,7 +230,8 @@ impl<W: Write> Server<W> {
             "textDocument/rename" => {
                 let new = params["newName"].as_str().ok_or_else(|| invalid("newName"))?;
                 let edits = doc.rename(at()?, new).map_err(|why| (REQUEST_FAILED, why))?;
-                let edits: Vec<Value> = edits.iter().map(|(span, new): &(Span, String)| json!({"range": doc.span(*span), "newText": new})).collect();
+                let edits: Vec<Value> =
+                    edits.iter().map(|(span, new): &(Span, String)| json!({"range": doc.span(*span), "newText": new})).collect();
                 json!({"changes": {uri: edits}})
             }
             "textDocument/documentSymbol" => doc.symbols(),

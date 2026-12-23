@@ -159,7 +159,8 @@ pub fn def_text(p: &Program, def: &Def, ty: Option<&Type>) -> String {
             format!("const {}{written}{value}", def.name)
         }
         Kind::Struct(i) => {
-            let fields = p.structs.get(i).map_or(vec![], |s| s.fields.iter().map(|(n, t)| format!("{}: {}", n.text, type_text(t))).collect());
+            let fields =
+                p.structs.get(i).map_or(vec![], |s| s.fields.iter().map(|(n, t)| format!("{}: {}", n.text, type_text(t))).collect());
             braces("struct", &def.name, fields)
         }
         Kind::Enum(i) => {
@@ -217,7 +218,9 @@ pub fn word_help(word: &str) -> Option<&'static str> {
         "mut" => "This variable can change.",
         "if" | "else" => "Has a value when there is an `else`.",
         "match" => "Chooses by the form of a value. Every case has to be there.",
-        "while" | "loop" | "for" | "in" => "Repeats. `for x in xs` goes over a list, a range, a map, a Json list or the characters of a Str.",
+        "while" | "loop" | "for" | "in" => {
+            "Repeats. `for x in xs` goes over a list, a range, a map, a Json list or the characters of a Str."
+        }
         "break" => "Leaves the loop.",
         "continue" => "Goes on with the next pass of the loop.",
         "return" => "Leaves the function with this value.",

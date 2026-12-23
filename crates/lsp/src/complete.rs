@@ -93,8 +93,11 @@ fn statement(doc: &Doc, at: usize) -> bool {
     let Some(i) = scan::before(doc.bits(), at) else { return true };
     let bit = doc.bits()[i];
     let text = bit.text(&doc.text);
+    if i > 0 && doc.bits()[i - 1].kind == Bits::Text && doc.bits()[i - 1].open {
+        return false; // The `{` begins a hole of a text.
+    }
     let goes_on = bit.kind == Bits::Sign && !matches!(text, ")" | "]" | "}" | "?" | ";" | "{");
-    matches!(text, ";" | "{" | "}") || (doc.text[bit.end..at].contains('\n') && !goes_on)
+    matches!(text, ";" | "{" | "}") || (doc.text.get(bit.end..at).is_some_and(|t| t.contains('\n')) && !goes_on)
 }
 
 // ---- where the cursor is ----
@@ -153,7 +156,13 @@ fn node(n: Node) -> Option<Place> {
             for s in &mut b.stmts {
                 let found = match s {
                     Stmt::Let { pat, ty, value, .. } => {
-                        let new = pattern(pat, None).map(|p| if let (PatKind::Bind(_), Place::Pattern(_)) = (&pat.kind, &p) { Place::New } else { p });
+                        let new = pattern(pat, None).map(|p| {
+                            if let (PatKind::Bind(_), Place::Pattern(_)) = (&pat.kind, &p) {
+                                Place::New
+                            } else {
+                                p
+                            }
+                        });
                         new.or_else(|| ty.iter_mut().find_map(|t| node(Node::Type(t)))).or_else(|| node(Node::Expr(value)))
                     }
                     Stmt::Expr(e) => node(Node::Expr(e)),
@@ -269,17 +278,28 @@ impl List<'_> {
         let mut n = 0;
         let mut next = |what: &str| {
             n += 1;
-            if what.is_empty() { format!("${n}") } else { format!("${{{n}:{what}}}") }
+            if what.is_empty() {
+                format!("${n}")
+            } else {
+                format!("${{{n}:{what}}}")
+            }
         };
-        let args: Vec<String> = params.iter().map(|p| {
-            let Type::Fn(inside, _) = p else { return next("") };
-            let names: Vec<String> = inside.iter().enumerate().map(|(i, t)| match (t, i) {
-                (Type::Tuple(items), _) if items.len() == 2 => format!("({}, {})", next("a"), next("b")),
-                (_, 0) if inside.len() == 2 => next("all"),
-                _ => next("x"),
-            }).collect();
-            format!("|{}| {}", names.join(", "), next(""))
-        }).collect();
+        let args: Vec<String> = params
+            .iter()
+            .map(|p| {
+                let Type::Fn(inside, _) = p else { return next("") };
+                let names: Vec<String> = inside
+                    .iter()
+                    .enumerate()
+                    .map(|(i, t)| match (t, i) {
+                        (Type::Tuple(items), _) if items.len() == 2 => format!("({}, {})", next("a"), next("b")),
+                        (_, 0) if inside.len() == 2 => next("all"),
+                        _ => next("x"),
+                    })
+                    .collect();
+                format!("|{}| {}", names.join(", "), next(""))
+            })
+            .collect();
         format!("{name}({}){}", args.join(", "), if args.is_empty() { "" } else { "$0" })
     }
 

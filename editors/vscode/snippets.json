@@ -1,0 +1,19 @@
+{
+  "Function": { "prefix": "fn", "body": ["fn ${1:name}(${2:x: Int}) -> ${3:Int} {", "\t${0:x}", "}"], "description": "A function" },
+  "Function with a contract": {
+    "prefix": "fnc",
+    "body": ["fn ${1:name}(${2:x: Int}) -> ${3:Int}", "\trequires ${4:x > 0}", "\tensures ${5:result > 0}", "{", "\t${0:x}", "}"],
+    "description": "A function that says what it needs and what it gives"
+  },
+  "Record": { "prefix": "struct", "body": "struct ${1:Name} { ${2:field: Str} }$0", "description": "A type with fields" },
+  "Choice": { "prefix": "enum", "body": "enum ${1:Name} { ${2:One, Two} }$0", "description": "A type with cases" },
+  "Match on an Option": {
+    "prefix": "match",
+    "body": ["match ${1:[1].first()} {", "\tSome(${2:x}) => ${3:x},", "\tNone => ${4:0},", "}$0"],
+    "description": "Each case of a value"
+  },
+  "If let": { "prefix": "iflet", "body": ["if let Some(${1:x}) = ${2:[1].first()} {", "\t${0:print(x)}", "}"], "description": "Only when there is a value" },
+  "Let else": { "prefix": "letelse", "body": "let Some(${1:x}) = ${2:[1].first()} else { ${3:return} };$0", "description": "A value, or leave" },
+  "For": { "prefix": "for", "body": ["for ${1:x} in ${2:1..=10} {", "\t${0:print(x)}", "}"], "description": "Goes over a list or a range" },
+  "Test": { "prefix": "test", "body": ["test \"${1:name}\" {", "\tassert ${0:1 + 1 == 2};", "}"], "description": "Runs with `tanda test`" }
+}

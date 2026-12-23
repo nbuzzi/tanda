@@ -80,9 +80,9 @@ pub fn read(source: &str, mark: Option<(usize, &str)>) -> Read {
             // Nothing helps any more: leave out more at once.
             tries.iter_mut().for_each(|t| t.1 = t.1.max(1));
         }
+        let places: Vec<u32> = errors.iter().map(|e| original(e.span).start).collect();
         // From the end, so that the places before stay right.
-        for e in errors.iter().rev() {
-            let at = original(e.span).start;
+        for (e, at) in errors.iter().zip(places).rev() {
             out.spots.push(at);
             let line = line_start(source, at as usize);
             let seen = match tries.iter_mut().find(|t| t.0 == line) {
@@ -142,7 +142,9 @@ fn fits(text: &str, span: Span) -> bool {
 fn repair(text: &str, e: &Diag) -> Option<(usize, String, bool)> {
     let at = (e.span.start as usize).min(text.len());
     if let Some(fix) = &e.fix {
-        if fix.span.start == fix.span.end && !fix.text.is_empty() && text.is_char_boundary(fix.span.start as usize) {
+        // A bracket that only opens would need its end too: `MISSING` has both.
+        let opens = fix.text.ends_with(['{', '(', '[']);
+        if fix.span.start == fix.span.end && !fix.text.is_empty() && !opens && text.is_char_boundary(fix.span.start as usize) {
             // Spaces keep it apart from a word.
             return Some((fix.span.start as usize, format!(" {} ", fix.text), true));
         }
@@ -152,7 +154,7 @@ fn repair(text: &str, e: &Diag) -> Option<(usize, String, bool)> {
         "P003" => {
             let opening = text.get(at..e.span.end as usize).unwrap_or("");
             if opening.starts_with("/*") {
-                return Some((text.len(), "*/".into(), true));
+                return Some((text[at..].find("\n\n").map_or(text.len(), |i| at + i), "*/".into(), false));
             }
             if opening.ends_with('{') {
                 // A hole of an f-string
@@ -160,7 +162,8 @@ fn repair(text: &str, e: &Diag) -> Option<(usize, String, bool)> {
             }
             let quote = opening.trim_start_matches(|c| c != '"' && c != '\'');
             let long = quote.len() == 3 || opening.contains('#');
-            let end = if long { text.len() } else { at + text[at..].find('\n').unwrap_or(text.len() - at) };
+            // Also a text that may have several lines ends here, so that what follows is still read as code.
+            let end = at + text[at..].find('\n').unwrap_or(text.len() - at);
             let hashes: String = opening.chars().filter(|c| *c == '#').collect();
             let quote = if long { quote.to_string() } else { quote.chars().take(1).collect() };
             Some((end, format!("{quote}{hashes}"), true))
@@ -288,7 +291,11 @@ mod tests {
             let text = format!("fn before() {{ }}\n{source}\nconst AFTER = 1");
             let read = read(&text, None);
             assert!(!read.errors.is_empty(), "{source}");
-            assert_eq!((read.program.funcs.len(), read.program.consts.len()), (if source.starts_with("fn") { 2 } else { 1 }, 1), "{source}");
+            assert_eq!(
+                (read.program.funcs.len(), read.program.consts.len()),
+                (if source.starts_with("fn") { 2 } else { 1 }, 1),
+                "{source}"
+            );
             assert!(!read.guessed, "{source}: {:?}", read.errors);
             assert!(MISSING.iter().any(|(says, _)| *says == wants && read.errors[0].msg.contains(says)), "{source}: {:?}", read.errors);
         }
@@ -296,7 +303,20 @@ mod tests {
 
     #[test]
     fn a_broken_line_leaves_the_others() {
-        for bad in ["let x = = 3;", "foo(a; b);", "@@@", "x y z", "let s = \"abc", "if x { let y = 1;", "}", "rows.map(|r|", "f\"{a\"", "''' ", ") ] }", "class A { }"] {
+        for bad in [
+            "let x = = 3;",
+            "foo(a; b);",
+            "@@@",
+            "x y z",
+            "let s = \"abc",
+            "if x { let y = 1;",
+            "}",
+            "rows.map(|r|",
+            "f\"{a\"",
+            "''' ",
+            ") ] }",
+            "class A { }",
+        ] {
             let text = format!("struct Row {{ a: Int }}\nlet first = 1;\n{bad}\n\nfn after() -> Int {{\n  let deep = 2;\n  deep\n}}\n");
             let read = read(&text, None);
             assert!(!read.errors.is_empty(), "{bad}");
