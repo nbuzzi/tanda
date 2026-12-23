@@ -1,0 +1,13 @@
+[package]
+name = "tanda-lsp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The language server of Tanda, over stdin and stdout"
+
+[dependencies]
+tanda-core.workspace = true
+tanda-syntax.workspace = true
+tanda-check.workspace = true
+serde_json.workspace = true

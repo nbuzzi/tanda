@@ -7,6 +7,7 @@ npm ci
 npm run dev        # http://localhost:4321
 npm run build      # writes dist/ and checks every link
 npm run examples -- PATH_TO_TANDA   # runs every program of the pages
+npm test           # the tools themselves
 ```
 
 ## Write a page

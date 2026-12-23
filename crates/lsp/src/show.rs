@@ -1,0 +1,284 @@
+//! Types, signatures and declarations as text for a person.
+use crate::names::{Def, Kind};
+use tanda_core::ast::*;
+use tanda_core::builtins::Builtin;
+use tanda_core::types::{signature, Signature};
+use tanda_core::{Effect, Type};
+
+/// A written type in its plain form: `Vec<i64>` is `[Int]`.
+pub fn type_text(t: &TypeExpr) -> String {
+    let list = |items: &[TypeExpr]| items.iter().map(type_text).collect::<Vec<_>>().join(", ");
+    match &t.kind {
+        TypeKind::Infer => "_".into(),
+        TypeKind::Name(name, args) => {
+            let plain = match name.as_str() {
+                "int" | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "usize" | "isize" => "Int",
+                "float" | "f32" | "f64" => "Float",
+                "String" | "str" | "string" => "Str",
+                "bool" => "Bool",
+                other => other,
+            };
+            match (plain, &args[..]) {
+                (_, []) => plain.into(),
+                ("Vec" | "List" | "list", [item]) => format!("[{}]", type_text(item)),
+                ("HashMap" | "BTreeMap" | "Map" | "dict", [k, v]) => format!("{{{}: {}}}", type_text(k), type_text(v)),
+                ("Result", [t]) => format!("Result<{}, Str>", type_text(t)),
+                _ => format!("{plain}<{}>", list(args)),
+            }
+        }
+        TypeKind::List(t) => format!("[{}]", type_text(t)),
+        TypeKind::Map(k, v) => format!("{{{}: {}}}", type_text(k), type_text(v)),
+        TypeKind::Record(fields) => {
+            let fields: Vec<String> = fields.iter().map(|(n, t)| format!("{}: {}", n.text, type_text(t))).collect();
+            format!("{{{}}}", fields.join(", "))
+        }
+        TypeKind::Tuple(items) if items.len() == 1 => format!("({},)", type_text(&items[0])),
+        TypeKind::Tuple(items) => format!("({})", list(items)),
+        TypeKind::Fn(params, result) => format!("fn({}) -> {}", list(params), type_text(result)),
+    }
+}
+
+/// `big(rows: [Row], min: Int) -> [Row]`, and where each parameter stands in it, in bytes
+pub fn call_text(name: &str, params: &[String], result: &str) -> (String, Vec<(usize, usize)>) {
+    let mut out = format!("{name}(");
+    let mut places = vec![];
+    for (i, p) in params.iter().enumerate() {
+        if i > 0 {
+            out.push_str(", ");
+        }
+        places.push((out.len(), out.len() + p.len()));
+        out.push_str(p);
+    }
+    out.push(')');
+    if result != "()" {
+        out.push_str(" -> ");
+        out.push_str(result);
+    }
+    (out, places)
+}
+
+pub fn func_parts(f: &FnDecl) -> (Vec<String>, String) {
+    let params = f.params.iter().map(|(n, t)| format!("{}: {}", n.text, type_text(t))).collect();
+    (params, f.result.as_ref().map_or("()".into(), type_text))
+}
+
+pub fn func_text(f: &FnDecl) -> String {
+    let (params, result) = func_parts(f);
+    call_text(&f.name.text, &params, &result).0
+}
+
+/// The signature of a builtin with the letters filled in that the type of its first argument decides: `[Row]` makes `T` a `Row`.
+pub fn filled(b: &Builtin, first: Option<&Type>) -> Signature {
+    let mut sig = signature(b.sig);
+    let mut known: Vec<(char, Type)> = vec![];
+    if let (Some(want), Some(have)) = (sig.params.first(), first) {
+        learn(want, have, &mut known);
+    }
+    if !known.is_empty() {
+        sig.params.iter_mut().for_each(|t| *t = fill(t, &known));
+        sig.result = fill(&sig.result, &known);
+    }
+    sig
+}
+
+fn learn(want: &Type, have: &Type, known: &mut Vec<(char, Type)>) {
+    match (want, have) {
+        (Type::Param(c), t) => known.push((*c, t.clone())),
+        (Type::List(a), Type::Range) => learn(a, &Type::Int, known),
+        (Type::List(a), Type::List(b)) | (Type::Option(a), Type::Option(b)) => learn(a, b, known),
+        (Type::Map(a, b), Type::Map(c, d)) | (Type::Result(a, b), Type::Result(c, d)) => {
+            learn(a, c, known);
+            learn(b, d, known);
+        }
+        (Type::Tuple(a), Type::Tuple(b)) => a.iter().zip(b).for_each(|(a, b)| learn(a, b, known)),
+        _ => {}
+    }
+}
+
+fn fill(ty: &Type, known: &[(char, Type)]) -> Type {
+    let go = |t: &Type| fill(t, known);
+    let boxed = |t: &Type| Box::new(fill(t, known));
+    match ty {
+        Type::Param(c) => known.iter().find(|(k, _)| k == c).map_or(ty.clone(), |(_, t)| t.clone()),
+        Type::List(t) => Type::List(boxed(t)),
+        Type::Option(t) => Type::Option(boxed(t)),
+        Type::Map(a, b) => Type::Map(boxed(a), boxed(b)),
+        Type::Result(a, b) => Type::Result(boxed(a), boxed(b)),
+        Type::Tuple(items) => Type::Tuple(items.iter().map(go).collect()),
+        Type::Fn(params, r) => Type::Fn(params.iter().map(go).collect(), boxed(r)),
+        other => other.clone(),
+    }
+}
+
+/// `method`: the first argument stands before the dot and is not shown.
+pub fn builtin_text(b: &Builtin, first: Option<&Type>, method: bool) -> (String, Vec<(usize, usize)>) {
+    let sig = filled(b, first);
+    let name = b.name.rsplit('.').next().unwrap_or(b.name);
+    let params: Vec<String> = sig.params.iter().skip(usize::from(method)).map(Type::to_string).collect();
+    call_text(name, &params, &sig.result.to_string())
+}
+
+/// What a builtin does, and what a program has to declare for it
+pub fn builtin_help(b: &Builtin) -> String {
+    let mut out = b.about.to_string();
+    let mut say = |text: &str| {
+        if !out.is_empty() {
+            out.push_str(". ");
+        }
+        out.push_str(text);
+    };
+    if signature(b.sig).changes {
+        say("Changes its receiver, which has to be a `let mut`");
+    }
+    match b.effect {
+        Effect::None => {}
+        Effect::Read => say("Touches files: outside of the project it takes `needs read(...)`"),
+        Effect::Write => say("Takes `needs write(...)`"),
+        Effect::Exec => say("Takes `needs exec(...)`"),
+        Effect::Net => say("Takes `needs net(...)`"),
+        Effect::Env => say("Takes `needs env(...)`"),
+    }
+    out
+}
+
+/// One line about a declaration
+pub fn def_text(p: &Program, def: &Def, ty: Option<&Type>) -> String {
+    let short = |text: String| if text.chars().count() > 400 { text.chars().take(400).chain("...".chars()).collect() } else { text };
+    let ty = |or: &str| ty.map_or(or.to_string(), Type::to_string);
+    short(match def.kind {
+        Kind::Local { mutable } => format!("let {}{}: {}", if mutable { "mut " } else { "" }, def.name, ty("_")),
+        Kind::Param => {
+            let written = p.funcs.iter().flat_map(|f| &f.params).find(|(n, _)| n.span == def.span);
+            format!("{}: {}", def.name, written.map_or("_".into(), |(_, t)| type_text(t)))
+        }
+        Kind::Func(i) => format!("fn {}", p.funcs.get(i).map_or(String::new(), func_text)),
+        Kind::Const(i) => {
+            let c = p.consts.get(i);
+            let written = c.and_then(|c| c.ty.as_ref()).map(|t| format!(": {}", type_text(t))).unwrap_or_default();
+            let value = c.and_then(|c| literal(&c.value)).map(|v| format!(" = {v}")).unwrap_or_default();
+            format!("const {}{written}{value}", def.name)
+        }
+        Kind::Struct(i) => {
+            let fields = p.structs.get(i).map_or(vec![], |s| s.fields.iter().map(|(n, t)| format!("{}: {}", n.text, type_text(t))).collect());
+            braces("struct", &def.name, fields)
+        }
+        Kind::Enum(i) => {
+            let list = p.enums.get(i).map_or(vec![], |e| e.variants.iter().map(|v| variant(&v.0.text, &v.1)).collect());
+            braces("enum", &def.name, list)
+        }
+        Kind::Variant(i, j) => {
+            let e = p.enums.get(i);
+            let text = e.and_then(|e| e.variants.get(j)).map_or(def.name.clone(), |v| variant(&v.0.text, &v.1));
+            format!("{}::{text}", e.map_or("", |e| &e.name.text))
+        }
+        Kind::Field(i, j) => {
+            let s = p.structs.get(i);
+            let ty = s.and_then(|s| s.fields.get(j)).map_or("_".into(), |f| type_text(&f.1));
+            format!("{}.{}: {ty}", s.map_or("", |s| &s.name.text), def.name)
+        }
+    })
+}
+
+fn variant(name: &str, types: &[TypeExpr]) -> String {
+    if types.is_empty() {
+        return name.into();
+    }
+    format!("{name}({})", types.iter().map(type_text).collect::<Vec<_>>().join(", "))
+}
+
+fn braces(word: &str, name: &str, items: Vec<String>) -> String {
+    let line = format!("{word} {name} {{ {} }}", items.join(", "));
+    if line.len() <= 80 {
+        return line;
+    }
+    format!("{word} {name} {{\n{}}}", items.iter().map(|i| format!("  {i},\n")).collect::<String>())
+}
+
+fn literal(e: &Expr) -> Option<String> {
+    Some(match &e.kind {
+        ExprKind::Int(i) => i.to_string(),
+        ExprKind::Float(x) => format!("{x:?}"),
+        ExprKind::Bool(b) => b.to_string(),
+        ExprKind::Str(s) if s.chars().count() < 80 => format!("{s:?}"),
+        _ => return None,
+    })
+}
+
+/// What a word of the language does, in one line
+pub fn word_help(word: &str) -> Option<&'static str> {
+    Some(match word {
+        "needs" => "What the program touches outside of itself, such as `needs write(\"reports\"), exec(\"git\")`. Shown before it runs.",
+        "const" => "A value that never changes. Functions see it too.",
+        "struct" => "A record with a name.",
+        "enum" => "A value that is one of several cases.",
+        "fn" => "A function. Its types are written. It sees constants and other functions, and no variable of the top level.",
+        "test" => "Runs with `tanda test`. What it changes in files is taken back.",
+        "let" => "A name for a value. With `mut` it can change.",
+        "mut" => "This variable can change.",
+        "if" | "else" => "Has a value when there is an `else`.",
+        "match" => "Chooses by the form of a value. Every case has to be there.",
+        "while" | "loop" | "for" | "in" => "Repeats. `for x in xs` goes over a list, a range, a map, a Json list or the characters of a Str.",
+        "break" => "Leaves the loop.",
+        "continue" => "Goes on with the next pass of the loop.",
+        "return" => "Leaves the function with this value.",
+        "try" => "Gives a `Result`: the value, or the message of the error. What the block changed in files is taken back.",
+        "assert" => "Stops the program when this is false. After `==` it shows both sides.",
+        "requires" => "Has to be true when the function is entered. Checked while it runs.",
+        "ensures" => "Has to be true when the function gives back its `result`. Checked while it runs.",
+        "true" | "false" => "A Bool.",
+        _ => return None,
+    })
+}
+
+pub fn effect_help(word: &str) -> Option<&'static str> {
+    Some(match word {
+        "read" => "Files that the program reads: paths or folders. Inside of the project it needs no word.",
+        "write" => "Files that the program changes: paths or folders.",
+        "exec" => "Programs that it starts, by name, such as \"git\".",
+        "net" => "Hosts that it talks to over HTTP, such as \"api.github.com\".",
+        "env" => "Variables of the environment, by name.",
+        _ => return None,
+    })
+}
+
+pub fn type_help(name: &str) -> Option<String> {
+    let help = match name {
+        "Int" => "A whole number of 64 bits, with sign.",
+        "Float" => "A number with a fraction, of 64 bits.",
+        "Str" => "Text. Positions count characters.",
+        "Bool" => "`true` or `false`.",
+        "Bytes" => "Raw bytes, as from `read_bytes`.",
+        "Json" => "Data whose form is only known when the program runs. `j.to::<Row>()` gives it a type.",
+        "Range" => "`0..n`. Fits wherever a list of Int does.",
+        "Option" => "`Some(value)` or `None`: what may be missing.",
+        "Result" => "`Ok(value)` or `Err(error)`.",
+        "Some" => "`Some(value)`: an Option that is there.",
+        "None" => "An Option that is empty.",
+        "Ok" => "`Ok(value)`: a Result that went well.",
+        "Err" => "`Err(error)`: a Result that failed.",
+        _ => {
+            let (_, fields) = tanda_core::types::RECORDS.iter().find(|(n, _)| *n == name)?;
+            return Some(format!("```tanda\nstruct {name} {{ {fields} }}\n```\nA record that builtins give back."));
+        }
+    };
+    Some(help.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tanda_core::builtins;
+
+    #[test]
+    fn fills_in_the_letters() {
+        let text = |name: &str, first: Type| builtin_text(builtins::find(name).unwrap().1, Some(&first), true).0;
+        let strs = Type::List(Box::new(Type::Str));
+        assert_eq!(text("list.filter", strs.clone()), "filter(fn(Str) -> Bool) -> [Str]");
+        assert_eq!(text("list.fold", Type::Range), "fold(U, fn(U, Int) -> U) -> U");
+        assert_eq!(text("list.push", strs), "push(Str)");
+        for b in builtins::ALL {
+            let (label, places) = builtin_text(b, None, false);
+            assert!(places.iter().all(|(a, b)| label.get(*a..*b).is_some()));
+        }
+    }
+}

@@ -1,0 +1,1284 @@
+{
+ "format": 1,
+ "preliminary": true,
+ "quiet": false,
+ "date": "2026-12-23",
+ "system": {
+  "processor": "AMD EPYC Processor (with IBPB)",
+  "cores": 12,
+  "memory_gb": 47.0,
+  "os": "Ubuntu 26.04.1 LTS",
+  "kernel": "7.0.0-56-generic",
+  "virtual_machine": true
+ },
+ "load": {
+  "others_before": 0.824,
+  "load_average_before": 65.5,
+  "others_during": 0.744,
+  "load_average_after": 45.7
+ },
+ "versions": {
+  "tanda": "0.2.0",
+  "python": "3.14.4",
+  "rust": "1.100.1",
+  "node": "26.15.1"
+ },
+ "tanda_binary_mb": 10.5,
+ "settings": {
+  "runs": 10,
+  "least_runs": 3,
+  "warm_up_runs": 1,
+  "minutes": 8,
+  "seed": 20260101
+ },
+ "inputs": {
+  "app.log": {
+   "bytes": 3048029,
+   "sha256": "bf6654c91e9f55fbc7e508bff3579825aaceb6c35d52bd7aa2e57e74f20baeb8"
+  },
+  "sales.csv": {
+   "bytes": 5446964,
+   "sha256": "77566665d3539a96cb423c3fce5946271f9e3c90b7922b502d73f27216b108ba"
+  },
+  "customers.json": {
+   "bytes": 1337790,
+   "sha256": "1164cfa6304bfc192da008e5866ad1ebfc939a2c36c24f05b7b04d1f546ae950"
+  },
+  "orders.csv": {
+   "bytes": 1712675,
+   "sha256": "cf0ac2621d3768b844042d44556fdc698bf6d946c1cb5e9ed2f80fae6bdd2bd0"
+  },
+  "tree": {
+   "bytes": 1669898,
+   "sha256": "53b9c3c229bef67be463b1e0fd2a28e48cac6d9ff80ede9b89f8fd2bd964fdcf"
+  },
+  "book.txt": {
+   "bytes": 6529920,
+   "sha256": "6d26684917912cbf42cf2e0a6df31a5c6ec1218549b57a60946777e232ac948c"
+  },
+  "users.json": {
+   "bytes": 20004939,
+   "sha256": "fbfbc732f2d934556dd8b0cb1b96e6f538a5fe3a9e6b119f3b20ddc7533cfc47"
+  }
+ },
+ "programs": [
+  {
+   "name": "start",
+   "group": "work",
+   "about": "start and print one word",
+   "languages": {
+    "python": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 124.73,
+      "min": 50.9,
+      "q1": 96.08,
+      "q3": 166.47,
+      "max": 822.62
+     },
+     "cpu_ms": {
+      "median": 41.2,
+      "min": 17.89,
+      "q1": 25.27,
+      "q3": 79.28,
+      "max": 314.54
+     },
+     "peak_mb": 9.5,
+     "source_lines": 1,
+     "source_bytes": 15
+    },
+    "tanda": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 20.55,
+      "min": 10.35,
+      "q1": 14.58,
+      "q3": 122.5,
+      "max": 411.25
+     },
+     "cpu_ms": {
+      "median": 3.72,
+      "min": 2.7,
+      "q1": 3.08,
+      "q3": 8.66,
+      "max": 23.15
+     },
+     "peak_mb": 6.1,
+     "source_lines": 1,
+     "source_bytes": 8
+    },
+    "node": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 292.19,
+      "min": 86.53,
+      "q1": 166.66,
+      "q3": 396.26,
+      "max": 1448.2
+     },
+     "cpu_ms": {
+      "median": 97.28,
+      "min": 41.05,
+      "q1": 43.67,
+      "q3": 239.04,
+      "max": 579.13
+     },
+     "peak_mb": 46.0,
+     "source_lines": 1,
+     "source_bytes": 22
+    },
+    "rust": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 18.76,
+      "min": 1.86,
+      "q1": 10.86,
+      "q3": 48.49,
+      "max": 202.31
+     },
+     "cpu_ms": {
+      "median": 1.63,
+      "min": 0.93,
+      "q1": 1.33,
+      "q3": 2.32,
+      "max": 26.67
+     },
+     "peak_mb": 2.2,
+     "source_lines": 3,
+     "source_bytes": 37
+    }
+   }
+  },
+  {
+   "name": "log_count",
+   "group": "work",
+   "about": "count the lines with ERROR in a log of 50,000 lines",
+   "languages": {
+    "python": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 85.96,
+      "min": 20.88,
+      "q1": 49.78,
+      "q3": 225.6,
+      "max": 325.58
+     },
+     "cpu_ms": {
+      "median": 24.78,
+      "min": 19.96,
+      "q1": 23.83,
+      "q3": 56.35,
+      "max": 149.25
+     },
+     "peak_mb": 9.5,
+     "source_lines": 2,
+     "source_bytes": 99
+    },
+    "tanda": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 142.57,
+      "min": 35.68,
+      "q1": 83.26,
+      "q3": 328.26,
+      "max": 540.35
+     },
+     "cpu_ms": {
+      "median": 27.95,
+      "min": 14.99,
+      "q1": 18.23,
+      "q3": 47.93,
+      "max": 92.82
+     },
+     "peak_mb": 14.8,
+     "source_lines": 1,
+     "source_bytes": 63
+    },
+    "node": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 400.61,
+      "min": 206.84,
+      "q1": 240.71,
+      "q3": 967.35,
+      "max": 1991.16
+     },
+     "cpu_ms": {
+      "median": 140.44,
+      "min": 67.08,
+      "q1": 85.47,
+      "q3": 208.47,
+      "max": 1418.15
+     },
+     "peak_mb": 61.1,
+     "source_lines": 3,
+     "source_bytes": 169
+    },
+    "rust": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 17.79,
+      "min": 6.9,
+      "q1": 10.74,
+      "q3": 32.69,
+      "max": 102.65
+     },
+     "cpu_ms": {
+      "median": 5.83,
+      "min": 4.26,
+      "q1": 5.21,
+      "q3": 10.95,
+      "max": 38.85
+     },
+     "peak_mb": 5.0,
+     "source_lines": 5,
+     "source_bytes": 182
+    }
+   }
+  },
+  {
+   "name": "csv_group",
+   "group": "work",
+   "about": "group a CSV of 200,000 rows by region: count, sum, revenue",
+   "languages": {
+    "python": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 639.09,
+      "min": 507.01,
+      "q1": 596.74,
+      "q3": 832.09,
+      "max": 1482.4
+     },
+     "cpu_ms": {
+      "median": 328.34,
+      "min": 259.05,
+      "q1": 287.0,
+      "q3": 363.2,
+      "max": 699.84
+     },
+     "peak_mb": 10.8,
+     "source_lines": 13,
+     "source_bytes": 514
+    },
+    "tanda": {
+     "runs": 3,
+     "wall_ms": {
+      "median": 715.11,
+      "min": 617.8,
+      "q1": 666.46,
+      "q3": 1293.74,
+      "max": 1872.38
+     },
+     "cpu_ms": {
+      "median": 467.72,
+      "min": 451.96,
+      "q1": 459.84,
+      "q3": 499.39,
+      "max": 531.06
+     },
+     "peak_mb": 59.7,
+     "source_lines": 11,
+     "source_bytes": 416
+    },
+    "node": {
+     "runs": 3,
+     "wall_ms": {
+      "median": 1287.58,
+      "min": 613.0,
+      "q1": 950.29,
+      "q3": 1884.83,
+      "max": 2482.08
+     },
+     "cpu_ms": {
+      "median": 392.9,
+      "min": 279.78,
+      "q1": 336.34,
+      "q3": 407.81,
+      "max": 422.73
+     },
+     "peak_mb": 89.8,
+     "source_lines": 13,
+     "source_bytes": 586
+    },
+    "rust": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 137.37,
+      "min": 33.96,
+      "q1": 55.38,
+      "q3": 236.26,
+      "max": 491.94
+     },
+     "cpu_ms": {
+      "median": 38.02,
+      "min": 28.19,
+      "q1": 31.98,
+      "q3": 45.91,
+      "max": 89.44
+     },
+     "peak_mb": 2.4,
+     "source_lines": 24,
+     "source_bytes": 787
+    }
+   }
+  },
+  {
+   "name": "json_csv_join",
+   "group": "work",
+   "about": "join 100,000 orders (CSV) with 20,000 customers (JSON)",
+   "languages": {
+    "python": {
+     "runs": 7,
+     "wall_ms": {
+      "median": 669.46,
+      "min": 219.6,
+      "q1": 393.77,
+      "q3": 752.94,
+      "max": 864.77
+     },
+     "cpu_ms": {
+      "median": 342.97,
+      "min": 156.52,
+      "q1": 245.7,
+      "q3": 436.72,
+      "max": 453.55
+     },
+     "peak_mb": 19.2,
+     "source_lines": 19,
+     "source_bytes": 594
+    },
+    "tanda": {
+     "runs": 6,
+     "wall_ms": {
+      "median": 389.87,
+      "min": 200.74,
+      "q1": 302.94,
+      "q3": 443.96,
+      "max": 680.94
+     },
+     "cpu_ms": {
+      "median": 146.99,
+      "min": 107.47,
+      "q1": 120.12,
+      "q3": 171.47,
+      "max": 254.4
+     },
+     "peak_mb": 26.1,
+     "source_lines": 15,
+     "source_bytes": 537
+    },
+    "node": {
+     "runs": 7,
+     "wall_ms": {
+      "median": 789.69,
+      "min": 498.76,
+      "q1": 560.42,
+      "q3": 1112.38,
+      "max": 5769.22
+     },
+     "cpu_ms": {
+      "median": 290.33,
+      "min": 209.68,
+      "q1": 264.15,
+      "q3": 444.72,
+      "max": 2435.14
+     },
+     "peak_mb": 85.2,
+     "source_lines": 13,
+     "source_bytes": 633
+    },
+    "rust": {
+     "runs": 4,
+     "wall_ms": {
+      "median": 109.19,
+      "min": 66.53,
+      "q1": 91.49,
+      "q3": 142.33,
+      "max": 213.54
+     },
+     "cpu_ms": {
+      "median": 36.97,
+      "min": 27.64,
+      "q1": 31.95,
+      "q3": 47.89,
+      "max": 69.96
+     },
+     "peak_mb": 4.5,
+     "source_lines": 31,
+     "source_bytes": 974
+    }
+   }
+  },
+  {
+   "name": "rename_text",
+   "group": "work",
+   "about": "replace a name in the 200 of 300 files that have it",
+   "languages": {
+    "python": {
+     "runs": 3,
+     "wall_ms": {
+      "median": 131.29,
+      "min": 114.98,
+      "q1": 123.13,
+      "q3": 276.51,
+      "max": 421.73
+     },
+     "cpu_ms": {
+      "median": 55.24,
+      "min": 54.46,
+      "q1": 54.85,
+      "q3": 85.5,
+      "max": 115.75
+     },
+     "peak_mb": 11.7,
+     "source_lines": 8,
+     "source_bytes": 266
+    },
+    "tanda": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 1049.7,
+      "min": 224.34,
+      "q1": 650.2,
+      "q3": 1266.03,
+      "max": 2234.65
+     },
+     "cpu_ms": {
+      "median": 90.98,
+      "min": 65.44,
+      "q1": 69.51,
+      "q3": 152.91,
+      "max": 414.71
+     },
+     "peak_mb": 10.0,
+     "source_lines": 9,
+     "source_bytes": 195
+    },
+    "node": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 851.61,
+      "min": 303.7,
+      "q1": 516.96,
+      "q3": 1191.23,
+      "max": 2734.9
+     },
+     "cpu_ms": {
+      "median": 181.29,
+      "min": 83.66,
+      "q1": 100.7,
+      "q3": 216.66,
+      "max": 344.67
+     },
+     "peak_mb": 50.0,
+     "source_lines": 13,
+     "source_bytes": 456
+    },
+    "rust": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 152.25,
+      "min": 26.63,
+      "q1": 92.08,
+      "q3": 473.37,
+      "max": 940.02
+     },
+     "cpu_ms": {
+      "median": 20.59,
+      "min": 12.82,
+      "q1": 14.95,
+      "q3": 38.93,
+      "max": 216.87
+     },
+     "peak_mb": 2.2,
+     "source_lines": 21,
+     "source_bytes": 647
+    }
+   }
+  },
+  {
+   "name": "word_freq",
+   "group": "work",
+   "about": "the 20 most frequent of 800,000 words",
+   "languages": {
+    "python": {
+     "runs": 4,
+     "wall_ms": {
+      "median": 979.91,
+      "min": 303.55,
+      "q1": 776.79,
+      "q3": 1213.76,
+      "max": 1779.17
+     },
+     "cpu_ms": {
+      "median": 469.29,
+      "min": 237.62,
+      "q1": 347.19,
+      "q3": 750.71,
+      "max": 1338.27
+     },
+     "peak_mb": 65.9,
+     "source_lines": 5,
+     "source_bytes": 230
+    },
+    "tanda": {
+     "runs": 6,
+     "wall_ms": {
+      "median": 2009.9,
+      "min": 680.83,
+      "q1": 1200.59,
+      "q3": 2618.16,
+      "max": 4579.34
+     },
+     "cpu_ms": {
+      "median": 788.05,
+      "min": 409.32,
+      "q1": 499.47,
+      "q3": 971.74,
+      "max": 2652.25
+     },
+     "peak_mb": 58.5,
+     "source_lines": 7,
+     "source_bytes": 218
+    },
+    "node": {
+     "runs": 3,
+     "wall_ms": {
+      "median": 4386.94,
+      "min": 3160.28,
+      "q1": 3773.61,
+      "q3": 5636.91,
+      "max": 6886.88
+     },
+     "cpu_ms": {
+      "median": 2107.55,
+      "min": 1180.86,
+      "q1": 1644.2,
+      "q3": 2592.84,
+      "max": 3078.13
+     },
+     "peak_mb": 154.4,
+     "source_lines": 7,
+     "source_bytes": 352
+    },
+    "rust": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 237.06,
+      "min": 133.64,
+      "q1": 178.78,
+      "q3": 361.99,
+      "max": 533.82
+     },
+     "cpu_ms": {
+      "median": 106.28,
+      "min": 67.54,
+      "q1": 88.87,
+      "q3": 168.6,
+      "max": 256.78
+     },
+     "peak_mb": 14.4,
+     "source_lines": 15,
+     "source_bytes": 527
+    }
+   }
+  },
+  {
+   "name": "json_rewrite",
+   "group": "work",
+   "about": "read a JSON file of 20 MB, change every record, write it",
+   "languages": {
+    "python": {
+     "runs": 3,
+     "wall_ms": {
+      "median": 1809.86,
+      "min": 1591.88,
+      "q1": 1700.87,
+      "q3": 1887.16,
+      "max": 1964.45
+     },
+     "cpu_ms": {
+      "median": 1123.89,
+      "min": 967.19,
+      "q1": 1045.54,
+      "q3": 1127.87,
+      "max": 1131.85
+     },
+     "peak_mb": 141.6,
+     "source_lines": 10,
+     "source_bytes": 344
+    },
+    "tanda": {
+     "runs": 3,
+     "wall_ms": {
+      "median": 3818.95,
+      "min": 1190.23,
+      "q1": 2504.59,
+      "q3": 4807.79,
+      "max": 5796.62
+     },
+     "cpu_ms": {
+      "median": 2143.73,
+      "min": 833.66,
+      "q1": 1488.7,
+      "q3": 3166.93,
+      "max": 4190.12
+     },
+     "peak_mb": 243.4,
+     "source_lines": 10,
+     "source_bytes": 243
+    },
+    "node": {
+     "runs": 6,
+     "wall_ms": {
+      "median": 1621.1,
+      "min": 1134.28,
+      "q1": 1303.58,
+      "q3": 2543.7,
+      "max": 4892.32
+     },
+     "cpu_ms": {
+      "median": 707.55,
+      "min": 501.4,
+      "q1": 664.39,
+      "q3": 1782.32,
+      "max": 3421.81
+     },
+     "peak_mb": 190.0,
+     "source_lines": 8,
+     "source_bytes": 299
+    },
+    "rust": {
+     "runs": 3,
+     "wall_ms": {
+      "median": 2559.8,
+      "min": 1826.27,
+      "q1": 2193.03,
+      "q3": 6663.96,
+      "max": 10768.12
+     },
+     "cpu_ms": {
+      "median": 1189.96,
+      "min": 884.15,
+      "q1": 1037.06,
+      "q3": 3012.85,
+      "max": 4835.74
+     },
+     "peak_mb": 289.2,
+     "source_lines": 14,
+     "source_bytes": 497
+    }
+   }
+  },
+  {
+   "name": "fib",
+   "group": "core",
+   "about": "fib(30) by recursion: 1.3 million calls",
+   "languages": {
+    "python": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 285.12,
+      "min": 144.0,
+      "q1": 225.05,
+      "q3": 407.84,
+      "max": 1228.85
+     },
+     "cpu_ms": {
+      "median": 147.78,
+      "min": 97.18,
+      "q1": 104.67,
+      "q3": 200.8,
+      "max": 264.75
+     },
+     "peak_mb": 9.5,
+     "source_lines": 3,
+     "source_bytes": 78
+    },
+    "tanda": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 230.99,
+      "min": 83.3,
+      "q1": 166.12,
+      "q3": 395.13,
+      "max": 663.91
+     },
+     "cpu_ms": {
+      "median": 72.23,
+      "min": 52.36,
+      "q1": 58.1,
+      "q3": 110.99,
+      "max": 127.44
+     },
+     "peak_mb": 6.3,
+     "source_lines": 4,
+     "source_bytes": 84
+    },
+    "node": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 349.09,
+      "min": 102.31,
+      "q1": 271.43,
+      "q3": 534.7,
+      "max": 996.45
+     },
+     "cpu_ms": {
+      "median": 108.73,
+      "min": 46.53,
+      "q1": 61.3,
+      "q3": 156.66,
+      "max": 325.8
+     },
+     "peak_mb": 50.2,
+     "source_lines": 2,
+     "source_bytes": 88
+    },
+    "rust": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 10.45,
+      "min": 4.39,
+      "q1": 8.0,
+      "q3": 15.73,
+      "max": 69.89
+     },
+     "cpu_ms": {
+      "median": 4.15,
+      "min": 3.69,
+      "q1": 4.05,
+      "q3": 4.67,
+      "max": 5.2
+     },
+     "peak_mb": 2.2,
+     "source_lines": 11,
+     "source_bytes": 182
+    }
+   }
+  },
+  {
+   "name": "int_loop",
+   "group": "core",
+   "about": "5 million steps with whole numbers",
+   "languages": {
+    "python": {
+     "runs": 3,
+     "wall_ms": {
+      "median": 1542.38,
+      "min": 1328.54,
+      "q1": 1435.46,
+      "q3": 1590.04,
+      "max": 1637.69
+     },
+     "cpu_ms": {
+      "median": 897.23,
+      "min": 745.26,
+      "q1": 821.25,
+      "q3": 934.21,
+      "max": 971.19
+     },
+     "peak_mb": 9.6,
+     "source_lines": 9,
+     "source_bytes": 173
+    },
+    "tanda": {
+     "runs": 3,
+     "wall_ms": {
+      "median": 421.91,
+      "min": 255.16,
+      "q1": 338.54,
+      "q3": 585.39,
+      "max": 748.88
+     },
+     "cpu_ms": {
+      "median": 217.24,
+      "min": 160.2,
+      "q1": 188.72,
+      "q3": 253.44,
+      "max": 289.63
+     },
+     "peak_mb": 6.6,
+     "source_lines": 9,
+     "source_bytes": 141
+    },
+    "node": {
+     "runs": 3,
+     "wall_ms": {
+      "median": 1299.05,
+      "min": 966.97,
+      "q1": 1133.01,
+      "q3": 1373.05,
+      "max": 1447.05
+     },
+     "cpu_ms": {
+      "median": 596.62,
+      "min": 434.36,
+      "q1": 515.49,
+      "q3": 691.05,
+      "max": 785.48
+     },
+     "peak_mb": 51.4,
+     "source_lines": 7,
+     "source_bytes": 157
+    },
+    "rust": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 66.4,
+      "min": 23.24,
+      "q1": 40.07,
+      "q3": 121.09,
+      "max": 1209.56
+     },
+     "cpu_ms": {
+      "median": 25.4,
+      "min": 17.68,
+      "q1": 19.94,
+      "q3": 51.63,
+      "max": 164.17
+     },
+     "peak_mb": 2.2,
+     "source_lines": 12,
+     "source_bytes": 253
+    }
+   }
+  },
+  {
+   "name": "mandelbrot",
+   "group": "core",
+   "about": "300 x 300 points with floats",
+   "languages": {
+    "python": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 1049.86,
+      "min": 392.38,
+      "q1": 486.94,
+      "q3": 1435.42,
+      "max": 1772.79
+     },
+     "cpu_ms": {
+      "median": 403.46,
+      "min": 237.94,
+      "q1": 300.27,
+      "q3": 594.83,
+      "max": 792.92
+     },
+     "peak_mb": 9.8,
+     "source_lines": 18,
+     "source_bytes": 406
+    },
+    "tanda": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 557.2,
+      "min": 151.69,
+      "q1": 352.72,
+      "q3": 679.0,
+      "max": 1198.08
+     },
+     "cpu_ms": {
+      "median": 213.19,
+      "min": 134.38,
+      "q1": 147.51,
+      "q3": 273.02,
+      "max": 398.79
+     },
+     "peak_mb": 6.3,
+     "source_lines": 22,
+     "source_bytes": 426
+    },
+    "node": {
+     "runs": 6,
+     "wall_ms": {
+      "median": 353.91,
+      "min": 93.97,
+      "q1": 291.69,
+      "q3": 407.99,
+      "max": 617.82
+     },
+     "cpu_ms": {
+      "median": 146.88,
+      "min": 58.8,
+      "q1": 76.21,
+      "q3": 179.41,
+      "max": 248.24
+     },
+     "peak_mb": 52.0,
+     "source_lines": 20,
+     "source_bytes": 421
+    },
+    "rust": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 35.24,
+      "min": 10.91,
+      "q1": 27.35,
+      "q3": 50.8,
+      "max": 500.17
+     },
+     "cpu_ms": {
+      "median": 10.25,
+      "min": 7.41,
+      "q1": 8.09,
+      "q3": 13.09,
+      "max": 18.71
+     },
+     "peak_mb": 2.2,
+     "source_lines": 23,
+     "source_bytes": 550
+    }
+   }
+  },
+  {
+   "name": "nbody",
+   "group": "core",
+   "about": "20,000 steps of 5 bodies: fields of records in a list",
+   "languages": {
+    "python": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 220.65,
+      "min": 82.67,
+      "q1": 169.72,
+      "q3": 417.9,
+      "max": 837.8
+     },
+     "cpu_ms": {
+      "median": 107.78,
+      "min": 77.16,
+      "q1": 97.69,
+      "q3": 228.58,
+      "max": 410.3
+     },
+     "peak_mb": 10.3,
+     "source_lines": 46,
+     "source_bytes": 2120
+    },
+    "tanda": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 684.68,
+      "min": 334.85,
+      "q1": 528.05,
+      "q3": 738.49,
+      "max": 811.86
+     },
+     "cpu_ms": {
+      "median": 194.83,
+      "min": 143.54,
+      "q1": 165.78,
+      "q3": 235.43,
+      "max": 342.08
+     },
+     "peak_mb": 6.6,
+     "source_lines": 53,
+     "source_bytes": 2232
+    },
+    "node": {
+     "runs": 8,
+     "wall_ms": {
+      "median": 239.85,
+      "min": 122.37,
+      "q1": 205.11,
+      "q3": 348.39,
+      "max": 583.38
+     },
+     "cpu_ms": {
+      "median": 84.81,
+      "min": 72.23,
+      "q1": 81.96,
+      "q3": 96.03,
+      "max": 120.71
+     },
+     "peak_mb": 54.0,
+     "source_lines": 49,
+     "source_bytes": 2038
+    },
+    "rust": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 6.49,
+      "min": 2.33,
+      "q1": 5.46,
+      "q3": 33.74,
+      "max": 220.84
+     },
+     "cpu_ms": {
+      "median": 2.51,
+      "min": 1.93,
+      "q1": 2.09,
+      "q3": 3.17,
+      "max": 5.76
+     },
+     "peak_mb": 2.2,
+     "source_lines": 61,
+     "source_bytes": 2301
+    }
+   }
+  },
+  {
+   "name": "sort_ints",
+   "group": "core",
+   "about": "make and sort 1 million whole numbers",
+   "languages": {
+    "python": {
+     "runs": 8,
+     "wall_ms": {
+      "median": 1439.26,
+      "min": 1057.48,
+      "q1": 1310.74,
+      "q3": 1711.74,
+      "max": 3145.94
+     },
+     "cpu_ms": {
+      "median": 801.89,
+      "min": 644.31,
+      "q1": 706.46,
+      "q3": 906.35,
+      "max": 2269.57
+     },
+     "peak_mb": 52.6,
+     "source_lines": 2,
+     "source_bytes": 127
+    },
+    "tanda": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 435.85,
+      "min": 172.92,
+      "q1": 231.44,
+      "q3": 589.12,
+      "max": 2102.0
+     },
+     "cpu_ms": {
+      "median": 174.41,
+      "min": 67.57,
+      "q1": 110.42,
+      "q3": 218.28,
+      "max": 912.1
+     },
+     "peak_mb": 59.5,
+     "source_lines": 2,
+     "source_bytes": 129
+    },
+    "node": {
+     "runs": 3,
+     "wall_ms": {
+      "median": 4194.92,
+      "min": 2189.16,
+      "q1": 3192.04,
+      "q3": 4448.42,
+      "max": 4701.92
+     },
+     "cpu_ms": {
+      "median": 1920.88,
+      "min": 1609.04,
+      "q1": 1764.96,
+      "q3": 2013.84,
+      "max": 2106.8
+     },
+     "peak_mb": 106.4,
+     "source_lines": 3,
+     "source_bytes": 201
+    },
+    "rust": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 82.08,
+      "min": 38.83,
+      "q1": 52.13,
+      "q3": 311.89,
+      "max": 403.99
+     },
+     "cpu_ms": {
+      "median": 34.47,
+      "min": 32.0,
+      "q1": 33.8,
+      "q3": 64.92,
+      "max": 119.19
+     },
+     "peak_mb": 17.3,
+     "source_lines": 5,
+     "source_bytes": 219
+    }
+   }
+  },
+  {
+   "name": "map_keys",
+   "group": "core",
+   "about": "put 1 million text keys in a map and find each one",
+   "languages": {
+    "python": {
+     "runs": 3,
+     "wall_ms": {
+      "median": 3472.9,
+      "min": 2819.12,
+      "q1": 3146.01,
+      "q3": 3620.65,
+      "max": 3768.4
+     },
+     "cpu_ms": {
+      "median": 1908.14,
+      "min": 1733.85,
+      "q1": 1820.99,
+      "q3": 2180.31,
+      "max": 2452.49
+     },
+     "peak_mb": 130.7,
+     "source_lines": 9,
+     "source_bytes": 198
+    },
+    "tanda": {
+     "runs": 3,
+     "wall_ms": {
+      "median": 2429.26,
+      "min": 2176.05,
+      "q1": 2302.65,
+      "q3": 2517.44,
+      "max": 2605.63
+     },
+     "cpu_ms": {
+      "median": 1597.09,
+      "min": 1517.17,
+      "q1": 1557.13,
+      "q3": 1726.12,
+      "max": 1855.15
+     },
+     "peak_mb": 122.0,
+     "source_lines": 9,
+     "source_bytes": 174
+    },
+    "node": {
+     "runs": 3,
+     "wall_ms": {
+      "median": 5425.73,
+      "min": 4995.95,
+      "q1": 5210.84,
+      "q3": 6353.55,
+      "max": 7281.37
+     },
+     "cpu_ms": {
+      "median": 3466.97,
+      "min": 3203.73,
+      "q1": 3335.35,
+      "q3": 3931.97,
+      "max": 4396.97
+     },
+     "peak_mb": 141.4,
+     "source_lines": 5,
+     "source_bytes": 199
+    },
+    "rust": {
+     "runs": 3,
+     "wall_ms": {
+      "median": 4388.81,
+      "min": 3105.65,
+      "q1": 3747.23,
+      "q3": 5371.91,
+      "max": 6355.0
+     },
+     "cpu_ms": {
+      "median": 2361.36,
+      "min": 2078.13,
+      "q1": 2219.75,
+      "q3": 2993.26,
+      "max": 3625.16
+     },
+     "peak_mb": 129.0,
+     "source_lines": 12,
+     "source_bytes": 299
+    }
+   }
+  },
+  {
+   "name": "join_text",
+   "group": "core",
+   "about": "make 1 million short texts and join them",
+   "languages": {
+    "python": {
+     "runs": 9,
+     "wall_ms": {
+      "median": 1083.01,
+      "min": 602.25,
+      "q1": 925.96,
+      "q3": 1955.47,
+      "max": 3149.45
+     },
+     "cpu_ms": {
+      "median": 655.72,
+      "min": 438.34,
+      "q1": 579.78,
+      "q3": 911.99,
+      "max": 1089.51
+     },
+     "peak_mb": 98.0,
+     "source_lines": 2,
+     "source_bytes": 94
+    },
+    "tanda": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 1204.59,
+      "min": 270.34,
+      "q1": 729.7,
+      "q3": 1925.08,
+      "max": 4716.41
+     },
+     "cpu_ms": {
+      "median": 475.68,
+      "min": 225.31,
+      "q1": 332.17,
+      "q3": 1073.73,
+      "max": 2272.59
+     },
+     "peak_mb": 113.7,
+     "source_lines": 2,
+     "source_bytes": 110
+    },
+    "node": {
+     "runs": 5,
+     "wall_ms": {
+      "median": 2720.99,
+      "min": 1661.44,
+      "q1": 2391.32,
+      "q3": 3046.05,
+      "max": 6164.5
+     },
+     "cpu_ms": {
+      "median": 1503.44,
+      "min": 1064.0,
+      "q1": 1127.76,
+      "q3": 1908.71,
+      "max": 3840.14
+     },
+     "peak_mb": 265.9,
+     "source_lines": 2,
+     "source_bytes": 142
+    },
+    "rust": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 152.42,
+      "min": 92.78,
+      "q1": 118.63,
+      "q3": 186.34,
+      "max": 289.48
+     },
+     "cpu_ms": {
+      "median": 73.69,
+      "min": 49.54,
+      "q1": 56.19,
+      "q3": 116.59,
+      "max": 227.28
+     },
+     "peak_mb": 21.7,
+     "source_lines": 11,
+     "source_bytes": 289
+    }
+   }
+  }
+ ]
+}

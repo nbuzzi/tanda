@@ -73,7 +73,9 @@ the standard library. If one is not, a better one is welcome, also when it makes
   starts it and reads from the system what it used. Peak memory below about 2 MB cannot be seen, because that is what `measure` itself needs.
 - `run.py` looks for 3 seconds how much the other programs use the processors. Above 10% it does not measure, unless `--allow-busy` is given. It looks again
   over the whole measurement, and the results are only `quiet` when both were below 10%.
-- The report calls two languages about the same when the middle halves of their runs overlap.
+- The report compares twice: by the time from start to end, which is what one waits, and by processor time, which other programs disturb less and which leaves out
+  waiting for files. The two can disagree, above all on a busy machine and where files are written, so it shows both.
+- A comparison is *unclear* when the middle halves of the runs overlap. The ratio of the medians is shown all the same.
 
 ## `results.json`
 
@@ -100,11 +102,12 @@ Each language has `source_lines` and `source_bytes`, without empty lines and com
 
 ## What the numbers do not show
 
-- **Long programs.** Everything here takes a few seconds at most. Node.js gets faster while it runs, and its start weighs less in a longer program. Tanda does not
-  get faster: in a long calculation expect the distance of `int_loop` and `mandelbrot`, or more.
+- **Long programs.** Everything here takes a few seconds at most. Node.js compiles while it runs, so it gains in longer calculations, and its start weighs less.
+  Tanda is an interpreter and gains nothing.
+- **Large files.** Tanda reads a file as a whole. Python and Rust can go through it line by line, and need much less memory: see `csv_group`.
 - **What is not measured.** Network, databases, many processes at once, and libraries. Python with NumPy or pandas is another matter: they do `sort_ints` and
   `csv_group` in native code.
 - **Tuned programs.** A sort with `Int32Array` in Node.js, a faster hash in Rust or `par_map` in Tanda change some of these results a lot.
 - **Your machine.** One machine and one system. Other processors, Windows and macOS give other relations, above all for starting processes and writing files.
 - **The disk.** The inputs are in the cache of the system when the counted runs begin.
-- **How good the language is for agents.** An agent waits for the model far longer than for these programs. That is another measurement: [bench/agents](../agents).
+- **How good the language is for agents.** How fast a program runs does not say how well agents write it. That is another measurement: [bench/agents](../agents).

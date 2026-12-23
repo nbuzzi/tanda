@@ -47,8 +47,8 @@ files("**/*.{ts,md}").map(|f| {path: f.path, size: f.size})
 ```text output
 path	size
 README.md	31
-src/config.ts	61
-src/main.ts	119
+src/config.ts	75
+src/main.ts	145
 ```
 
 `exists(path)` dice si hay algo. `stat(path)` da uno de estos registros.
@@ -63,7 +63,7 @@ search("src/**", r"TODO|FIXME")
 
 ```text output
 path	line	text
-src/main.ts	4	    let port = config::port(); // TODO read it from the environment
+src/main.ts	4	  const here = port(); // TODO read it from the environment
 ```
 
 ## Leer
@@ -78,7 +78,7 @@ text.lines().find(|l| l.contains("const"))
 
 ```text output
 5
-pub const PORT: u16 = 80;
+export const PORT = 80;
 ```
 
 `read` acepta UTF-8 y UTF-16. Un archivo que no es texto válido es un error, y nunca se lee adivinando. `read_bytes` da los bytes de cualquier archivo.
@@ -166,9 +166,9 @@ read("src/limits.ts").lines()[0]
 ```
 
 ```text output
-pub fn max_body() -> usize {
+export function maxBody(): number {
 + src/limits.ts +3
-~ src/main.ts +1
+~ src/main.ts +2
 ```
 
 ## Todo o nada

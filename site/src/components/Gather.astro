@@ -118,6 +118,11 @@ let row = 0;
   .program :global(.expressive-code + .expressive-code) {
     margin-top: 0;
   }
+  /* The name of the file: what is under it is a program, and not a file of the project */
+  .program :global(.tanda-program .header .title) {
+    color: var(--ink-strong);
+    font-weight: 700;
+  }
   .gather > :global(figcaption) {
     margin-top: 0;
   }
@@ -229,10 +234,7 @@ let row = 0;
       .program {
         display: grid;
         grid-template-columns: 36rem minmax(0, 1fr);
-        padding-top: calc(5 * var(--line));
-      }
-      .program :global(.expressive-code + .expressive-code) {
-        margin-top: calc(-1 * var(--line)) !important;
+        padding-top: calc(4 * var(--line));
       }
       .program :global(.tanda-output .header .title),
       .program :global(.tanda-output .ec-line .code) {

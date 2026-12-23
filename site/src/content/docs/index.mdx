@@ -25,11 +25,11 @@ import Part from "../../components/Part.astro";
 
 <Gather
   before="A TypeScript project, step by step"
-  after="The same job as one program in Tanda"
+  after="The same job as one program, a .tanda file"
   calls={[
     { verb: "search", items: ["loadConfig"] },
-    { verb: "read", items: ["src/cli.ts", "src/config.test.ts", "src/config.ts", "src/jobs.ts", "src/report.ts", "src/server.ts"] },
-    { verb: "edit", items: ["src/cli.ts", "src/cli.ts", "src/config.test.ts", "src/config.test.ts", "src/config.ts", "src/jobs.ts", "src/jobs.ts", "src/report.ts", "src/report.ts", "src/server.ts", "src/server.ts", "src/server.ts"] },
+    { verb: "read", items: ["src/cli.ts", "src/config.ts", "src/jobs.ts", "src/report.ts", "src/server.ts", "src/test.ts"] },
+    { verb: "edit", items: ["src/cli.ts", "src/cli.ts", "src/config.ts", "src/jobs.ts", "src/jobs.ts", "src/report.ts", "src/report.ts", "src/server.ts", "src/server.ts", "src/server.ts", "src/test.ts", "src/test.ts"] },
     { verb: "run", items: ["node --test"] },
   ]}
 >
@@ -49,12 +49,12 @@ f"renamed in {hits.len()} places, tests pass"
 
 ```text output wrap=false
 renamed in 12 places, tests pass
-~ src/cli.rs +2 -2
-~ src/config.rs +2 -2
-~ src/jobs.rs +2 -2
-~ src/lib.rs +1 -1
-~ src/report.rs +2 -2
-~ src/server.rs +3 -3
+~ src/cli.ts +2 -2
+~ src/config.ts +1 -1
+~ src/jobs.ts +2 -2
+~ src/report.ts +2 -2
+~ src/server.ts +3 -3
+~ src/test.ts +2 -2
 ```
 
 <Fragment slot="caption">
@@ -255,12 +255,12 @@ files("src/**/*.ts")
 
 ```text output
 path	lines
-src/lib.rs	6
-src/config.rs	3
-src/server.rs	3
-src/cli.rs	2
-src/jobs.rs	2
-src/report.rs	2
+src/test.ts	7
+src/config.ts	3
+src/server.ts	3
+src/cli.ts	2
+src/jobs.ts	2
+src/report.ts	2
 ```
 
 </Fragment>

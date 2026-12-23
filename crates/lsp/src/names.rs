@@ -1,0 +1,648 @@
+//! Which name means what: every declaration, every use of it, and from where to where a variable can be seen. The checker has these
+//! rules too and gives back only numbers, so they are here a second time; types come from the checker.
+use crate::types::{Piece, Types};
+use std::collections::HashMap;
+use tanda_core::ast::*;
+use tanda_core::{builtins, Span, Type};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Kind {
+    Local { mutable: bool },
+    Param,
+    Func(usize),
+    Const(usize),
+    Struct(usize),
+    Enum(usize),
+    /// Of the enum, and its position there
+    Variant(usize, usize),
+    Field(usize, usize),
+}
+
+#[derive(Debug, Clone)]
+pub struct Def {
+    pub kind: Kind,
+    pub name: String,
+    pub span: Span,
+    /// Where a variable can be seen. Everything else can be seen everywhere.
+    pub seen: Span,
+    pub piece: Piece,
+    /// Position in `Names::bound`
+    from: usize,
+}
+
+/// `{name}` stands for `{name: name}`: one word is the field and the variable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Short {
+    No,
+    Variable,
+    Field,
+}
+
+#[derive(Debug, Clone)]
+pub struct Use {
+    pub span: Span,
+    pub def: usize,
+    pub short: Short,
+}
+
+/// Where the value of a pattern comes from
+#[derive(Clone, Copy)]
+enum From {
+    Value(Span),
+    /// One item of what stands here
+    Item(Span),
+    /// An argument of the lambda that stands here
+    Argument(Span, usize),
+    /// A parameter of a function: its type is written.
+    Written,
+}
+
+struct Bound {
+    pat: Pat,
+    from: From,
+}
+
+/// A field whose struct is only known with the type of what stands before it
+struct Ask {
+    name: Name,
+    of: Of,
+    short: Short,
+    piece: Piece,
+}
+
+enum Of {
+    /// `x.name`, the place of x
+    Value(Span),
+    /// `{name: 1}`, the place of the record
+    Record(Span),
+    /// `x.f(y)`, the place of x and the number of arguments: a function of the program, or a builtin
+    Method(Span, usize),
+    /// `f(x)`, where f is a variable and a function
+    Call(Span, usize),
+}
+
+#[derive(Default)]
+pub struct Names {
+    pub defs: Vec<Def>,
+    pub uses: Vec<Use>,
+    bound: Vec<Bound>,
+    asks: Vec<Ask>,
+    /// The conditions after `ensures`, where `result` is a name
+    pub ensures: Vec<Span>,
+    /// Every `x.name` and `x.name(...)`
+    pub members: Vec<Member>,
+}
+
+pub struct Member {
+    pub name: Name,
+    /// What stands before the dot
+    pub of: Span,
+    pub whole: Span,
+    pub call: bool,
+    pub piece: Piece,
+}
+
+pub fn names(p: &Program, source: &str) -> Names {
+    let mut r = Resolver { source, out: Names::default(), top: HashMap::new(), types: HashMap::new(), scopes: vec![], piece: Piece::Main, p };
+    r.declare();
+    r.go();
+    r.out
+}
+
+struct Resolver<'a> {
+    source: &'a str,
+    p: &'a Program,
+    out: Names,
+    /// Functions and constants
+    top: HashMap<&'a str, usize>,
+    /// Structs and enums
+    types: HashMap<&'a str, usize>,
+    scopes: Vec<Vec<(String, usize)>>,
+    piece: Piece,
+}
+
+impl<'a> Resolver<'a> {
+    fn written(&self, span: Span, text: &str) -> bool {
+        self.source.get(span.start as usize..span.end as usize) == Some(text)
+    }
+
+    fn def(&mut self, kind: Kind, name: &Name) -> usize {
+        self.out.defs.push(Def { kind, name: name.text.clone(), span: name.span, seen: Span::default(), piece: self.piece, from: usize::MAX });
+        let def = self.out.defs.len() - 1;
+        self.used(name, def, Short::No);
+        def
+    }
+
+    /// Names that the parser made up stand nowhere in the text.
+    fn used(&mut self, name: &Name, def: usize, short: Short) {
+        if self.written(name.span, &name.text) {
+            self.out.uses.push(Use { span: name.span, def, short });
+        }
+    }
+
+    fn declare(&mut self) {
+        let p = self.p;
+        for (i, s) in p.structs.iter().enumerate() {
+            let def = self.def(Kind::Struct(i), &s.name);
+            self.types.entry(&s.name.text).or_insert(def);
+            for (j, (name, _)) in s.fields.iter().enumerate() {
+                self.def(Kind::Field(i, j), name);
+            }
+        }
+        for (i, e) in p.enums.iter().enumerate() {
+            let def = self.def(Kind::Enum(i), &e.name);
+            self.types.entry(&e.name.text).or_insert(def);
+            for (j, (name, _)) in e.variants.iter().enumerate() {
+                self.def(Kind::Variant(i, j), name);
+            }
+        }
+        for (i, f) in p.funcs.iter().enumerate() {
+            let def = self.def(Kind::Func(i), &f.name);
+            self.top.entry(&f.name.text).or_insert(def);
+        }
+        for (i, c) in p.consts.iter().enumerate() {
+            let def = self.def(Kind::Const(i), &c.name);
+            self.top.entry(&c.name.text).or_insert(def);
+        }
+    }
+
+    fn go(&mut self) {
+        let p = self.p;
+        for s in &p.structs {
+            s.fields.iter().for_each(|(_, t)| self.ty(t));
+        }
+        for e in &p.enums {
+            e.variants.iter().flat_map(|v| &v.1).for_each(|t| self.ty(t));
+        }
+        for c in &p.consts {
+            c.ty.iter().for_each(|t| self.ty(t));
+            self.expr(&c.value);
+        }
+        for (i, f) in p.funcs.iter().enumerate() {
+            self.piece = Piece::Func(i);
+            self.scopes = vec![vec![]];
+            for (name, ty) in &f.params {
+                self.ty(ty);
+                let pat = Pat { kind: PatKind::Bind(name.text.clone()), span: name.span };
+                self.bind(&pat, Kind::Param, Span { start: name.span.end, end: f.body.span.end }, From::Written);
+            }
+            f.result.iter().for_each(|t| self.ty(t));
+            f.requires.iter().chain(&f.ensures).for_each(|e| self.expr(e));
+            self.out.ensures.extend(f.ensures.iter().map(|e| e.span));
+            self.block(&f.body);
+        }
+        for (i, t) in p.tests.iter().enumerate() {
+            self.piece = Piece::Test(i);
+            self.scopes = vec![];
+            self.block(&t.body);
+        }
+        self.piece = Piece::Main;
+        self.scopes = vec![];
+        self.block(&p.main);
+    }
+
+    fn block(&mut self, b: &Block) {
+        self.scopes.push(vec![]);
+        for s in &b.stmts {
+            match s {
+                Stmt::Let { pat, mutable, ty, value, span } => {
+                    ty.iter().for_each(|t| self.ty(t));
+                    self.expr(value);
+                    let seen = Span { start: span.end, end: b.span.end };
+                    self.bind(pat, Kind::Local { mutable: *mutable }, seen, From::Value(value.span));
+                }
+                Stmt::Expr(e) => self.expr(e),
+            }
+        }
+        b.tail.iter().for_each(|e| self.expr(e));
+        self.scopes.pop();
+    }
+
+    fn bind(&mut self, pat: &Pat, kind: Kind, seen: Span, from: From) {
+        self.out.bound.push(Bound { pat: pat.clone(), from });
+        self.pat(pat, kind, seen, false);
+    }
+
+    /// The pattern of a `match` or an `if let`, which may fit only some values
+    fn choose(&mut self, pat: &Pat, seen: Span, value: Span) {
+        self.out.bound.push(Bound { pat: pat.clone(), from: From::Value(value) });
+        self.pat(pat, Kind::Local { mutable: false }, seen, true);
+    }
+
+    fn pat(&mut self, pat: &Pat, kind: Kind, seen: Span, choice: bool) {
+        match &pat.kind {
+            PatKind::Any | PatKind::Literal(_) | PatKind::Range(..) => {}
+            PatKind::Bind(text) => {
+                let name = Name { text: text.clone(), span: pat.span };
+                if choice && text.starts_with(char::is_uppercase) {
+                    // A constant, or the case of an enum without its name
+                    let top = self.top.get(text.as_str()).copied().filter(|d| matches!(self.out.defs[*d].kind, Kind::Const(_)));
+                    if let Some(def) = top.or_else(|| self.variant(None, text)) {
+                        return self.used(&name, def, Short::No);
+                    }
+                }
+                let real = self.written(pat.span, text);
+                // The parser turns `let Some(x) = e else { .. }` into two patterns, and only the first one stands in the text.
+                let twin = || self.out.defs.iter().rposition(|d| d.name == *text && pat.span.start <= d.span.start && d.span.end <= pat.span.end);
+                let def = match if real { None } else { twin() } {
+                    Some(def) => {
+                        self.out.defs[def].seen = seen;
+                        def
+                    }
+                    None => {
+                        let from = self.out.bound.len() - 1;
+                        self.out.defs.push(Def { kind, name: text.clone(), span: pat.span, seen, piece: self.piece, from });
+                        let def = self.out.defs.len() - 1;
+                        self.used(&name, def, Short::No);
+                        def
+                    }
+                };
+                if let Some(scope) = self.scopes.last_mut() {
+                    scope.push((text.clone(), def));
+                }
+            }
+            PatKind::Tuple(items) | PatKind::Or(items) => items.iter().for_each(|p| self.pat(p, kind, seen, choice)),
+            PatKind::Variant { of, name, args } => {
+                self.path(of.as_ref(), name);
+                args.iter().for_each(|p| self.pat(p, kind, seen, choice));
+            }
+            PatKind::Record { ty, fields, .. } => {
+                let of = ty.as_ref().and_then(|ty| self.type_name(ty));
+                for (name, p) in fields {
+                    let short = p.span == name.span && matches!(&p.kind, PatKind::Bind(n) if *n == name.text);
+                    if let Some(Kind::Struct(i)) = of.map(|d| self.out.defs[d].kind) {
+                        self.field(i, name, if short { Short::Field } else { Short::No });
+                    }
+                    self.pat(p, kind, seen, false);
+                    if short {
+                        if let Some(u) = self.out.uses.last_mut().filter(|u| u.span == name.span) {
+                            u.short = Short::Variable;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn field(&mut self, of: usize, name: &Name, short: Short) {
+        let found = self.out.defs.iter().position(|d| matches!(d.kind, Kind::Field(i, _) if i == of) && d.name == name.text);
+        if let Some(def) = found {
+            self.used(name, def, short);
+        }
+    }
+
+    fn type_name(&mut self, name: &Name) -> Option<usize> {
+        let def = self.types.get(name.text.as_str()).copied()?;
+        self.used(name, def, Short::No);
+        Some(def)
+    }
+
+    fn variant(&self, of: Option<usize>, name: &str) -> Option<usize> {
+        self.out.defs.iter().position(|d| matches!(d.kind, Kind::Variant(i, _) if of.is_none_or(|of| of == i)) && d.name == name)
+    }
+
+    /// `Shape::Circle`, and in a pattern also just `Circle`
+    fn path(&mut self, of: Option<&Name>, name: &Name) {
+        let found = match of {
+            Some(of) => match self.type_name(of).map(|d| self.out.defs[d].kind) {
+                Some(Kind::Enum(i)) => self.variant(Some(i), &name.text),
+                _ => None,
+            },
+            None if matches!(name.text.as_str(), "Some" | "None" | "Ok" | "Err") => None,
+            None => self.variant(None, &name.text),
+        };
+        if let Some(def) = found {
+            self.used(name, def, Short::No);
+        }
+    }
+
+    fn ty(&mut self, t: &TypeExpr) {
+        match &t.kind {
+            TypeKind::Infer => {}
+            TypeKind::Name(name, args) => {
+                // The place is that of the whole type, and a struct has no arguments.
+                self.type_name(&Name { text: name.clone(), span: t.span });
+                args.iter().for_each(|t| self.ty(t));
+            }
+            TypeKind::List(t) => self.ty(t),
+            TypeKind::Map(k, v) => {
+                self.ty(k);
+                self.ty(v);
+            }
+            TypeKind::Record(fields) => fields.iter().for_each(|(_, t)| self.ty(t)),
+            TypeKind::Tuple(items) => items.iter().for_each(|t| self.ty(t)),
+            TypeKind::Fn(params, result) => {
+                params.iter().for_each(|t| self.ty(t));
+                self.ty(result);
+            }
+        }
+    }
+
+    fn local(&self, name: &str) -> Option<usize> {
+        self.scopes.iter().rev().flat_map(|s| s.iter().rev()).find(|(n, _)| n == name).map(|(_, def)| *def)
+    }
+
+    fn ask(&mut self, name: &Name, of: Of, short: Short) {
+        self.out.asks.push(Ask { name: name.clone(), of, short, piece: self.piece });
+    }
+
+    fn expr(&mut self, e: &Expr) {
+        match &e.kind {
+            ExprKind::Unit
+            | ExprKind::Bool(_)
+            | ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Str(_)
+            | ExprKind::Break
+            | ExprKind::Continue
+            | ExprKind::Return(None) => {}
+            ExprKind::Name(text) => {
+                if let Some(def) = self.local(text).or_else(|| self.top.get(text.as_str()).copied()) {
+                    self.used(&Name { text: text.clone(), span: e.span }, def, Short::No);
+                }
+            }
+            ExprKind::Interp(parts) => parts.iter().for_each(|p| {
+                if let Part::Value(e, _) = p {
+                    self.expr(e);
+                }
+            }),
+            ExprKind::List(items) | ExprKind::Tuple(items) => items.iter().for_each(|e| self.expr(e)),
+            ExprKind::Map(pairs) => pairs.iter().for_each(|(k, v)| {
+                self.expr(k);
+                self.expr(v);
+            }),
+            ExprKind::Record { ty, fields, base } => {
+                let of = ty.as_ref().map(|ty| self.type_name(ty));
+                for (name, value) in fields {
+                    let short = value.span == name.span;
+                    let field = if short { Short::Field } else { Short::No };
+                    match of {
+                        Some(Some(def)) => {
+                            if let Kind::Struct(i) = self.out.defs[def].kind {
+                                self.field(i, name, field);
+                            }
+                        }
+                        Some(None) => {}
+                        None => self.ask(name, Of::Record(e.span), field),
+                    }
+                    let before = self.out.uses.len();
+                    self.expr(value);
+                    if short && self.out.uses.len() > before {
+                        self.out.uses[before].short = Short::Variable;
+                    }
+                }
+                base.iter().for_each(|e| self.expr(e));
+            }
+            ExprKind::Range { from, to, .. } => {
+                self.expr(from);
+                self.expr(to);
+            }
+            ExprKind::Unary(_, e) | ExprKind::Propagate(e) | ExprKind::TupleField(e, _) | ExprKind::Return(Some(e)) => self.expr(e),
+            ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
+                self.expr(a);
+                self.expr(b);
+            }
+            ExprKind::Assign { place, value, .. } => {
+                self.expr(place);
+                self.expr(value);
+            }
+            ExprKind::Call { func, types, args } => {
+                match &func.kind {
+                    ExprKind::Name(n) if self.local(n).is_some() && self.top.contains_key(n.as_str()) => {
+                        self.ask(&Name { text: n.clone(), span: func.span }, Of::Call(func.span, self.local(n).unwrap_or(0)), Short::No)
+                    }
+                    _ => self.expr(func),
+                }
+                types.iter().for_each(|t| self.ty(t));
+                args.iter().for_each(|e| self.expr(e));
+            }
+            ExprKind::Method { recv, name, types, args } => {
+                self.expr(recv);
+                self.out.members.push(Member { name: name.clone(), of: recv.span, whole: e.span, call: true, piece: self.piece });
+                if self.top.contains_key(name.text.as_str()) {
+                    self.ask(name, Of::Method(recv.span, args.len()), Short::No);
+                }
+                types.iter().for_each(|t| self.ty(t));
+                args.iter().for_each(|e| self.expr(e));
+            }
+            ExprKind::Path(of, name) => self.path(Some(of), name),
+            ExprKind::Field(of, name) => {
+                self.expr(of);
+                self.out.members.push(Member { name: name.clone(), of: of.span, whole: e.span, call: false, piece: self.piece });
+                self.ask(name, Of::Value(of.span), Short::No);
+            }
+            ExprKind::Block(b) | ExprKind::Loop(b) | ExprKind::Try(b) => self.block(b),
+            ExprKind::If { cond, then, other } => {
+                self.expr(cond);
+                self.block(then);
+                other.iter().for_each(|e| self.expr(e));
+            }
+            ExprKind::IfLet { pat, value, then, other } => {
+                self.expr(value);
+                self.scopes.push(vec![]);
+                self.choose(pat, then.span, value.span);
+                self.block(then);
+                self.scopes.pop();
+                other.iter().for_each(|e| self.expr(e));
+            }
+            ExprKind::Match { value, arms } => {
+                self.expr(value);
+                for arm in arms {
+                    self.scopes.push(vec![]);
+                    let seen = Span { start: arm.pat.span.end, end: arm.body.span.end };
+                    self.choose(&arm.pat, seen, value.span);
+                    arm.guard.iter().for_each(|e| self.expr(e));
+                    self.expr(&arm.body);
+                    self.scopes.pop();
+                }
+            }
+            ExprKind::While { cond, body } => {
+                self.expr(cond);
+                self.block(body);
+            }
+            ExprKind::For { pat, iter, body } => {
+                self.expr(iter);
+                self.scopes.push(vec![]);
+                self.bind(pat, Kind::Local { mutable: false }, body.span, From::Item(iter.span));
+                self.block(body);
+                self.scopes.pop();
+            }
+            ExprKind::Lambda { params, body } => {
+                self.scopes.push(vec![]);
+                for (i, (pat, ty)) in params.iter().enumerate() {
+                    ty.iter().for_each(|t| self.ty(t));
+                    let seen = Span { start: pat.span.end, end: body.span.end };
+                    self.bind(pat, Kind::Local { mutable: false }, seen, From::Argument(e.span, i));
+                }
+                self.expr(body);
+                self.scopes.pop();
+            }
+            ExprKind::Assert { cond, msg } => {
+                self.expr(cond);
+                msg.iter().for_each(|e| self.expr(e));
+            }
+        }
+    }
+}
+
+/// The word before the dot in the names of the builtins
+pub fn prefix(ty: &Type) -> &'static str {
+    match ty {
+        Type::Int => "int",
+        Type::Float => "float",
+        Type::Str => "str",
+        Type::Bytes => "bytes",
+        Type::Json => "json",
+        Type::List(_) | Type::Range => "list",
+        Type::Map(..) => "map",
+        Type::Option(_) => "option",
+        Type::Result(..) => "result",
+        _ => "",
+    }
+}
+
+/// The builtin that `.name(..)` with this many arguments is on a type, also by the name that it has in another language
+pub fn method_of(ty: &Type, name: &str, args: Option<usize>) -> Option<&'static builtins::Builtin> {
+    let find = |prefix: &str, name: &str| {
+        let full = format!("{prefix}.{name}");
+        let (_, b) = builtins::find(&full)?;
+        let fits = args.is_none_or(|n| tanda_core::types::signature(b.sig).params.len() == n + 1);
+        fits.then_some(b)
+    };
+    let same = |prefix: &str| {
+        let mut others = builtins::SAME.iter().filter(|(other, _)| *other == name);
+        find(prefix, name).or_else(|| others.find_map(|(_, same)| find(prefix, same)))
+    };
+    let own = same(prefix(ty)).filter(|_| !prefix(ty).is_empty());
+    own.or_else(|| if *ty == Type::Int { same("float") } else { None })
+}
+
+impl Names {
+    /// The uses of fields and functions that need a type to be sure. `types` gives the types of one piece.
+    pub fn with_types(&self, only: Option<Piece>, types: &mut dyn FnMut(Piece) -> std::rc::Rc<Types>) -> Vec<Use> {
+        let mut out = vec![];
+        for ask in self.asks.iter().filter(|a| only.is_none_or(|p| p == a.piece)) {
+            let types = types(ask.piece);
+            let function = || self.defs.iter().position(|d| matches!(d.kind, Kind::Func(_) | Kind::Const(_)) && d.name == ask.name.text);
+            let def = match ask.of {
+                Of::Value(span) => types.of(span).and_then(|t| self.field_of(t, &ask.name.text)),
+                Of::Record(span) => types.of(span).and_then(|t| self.field_of(t, &ask.name.text)),
+                Of::Method(span, args) => match types.of(span) {
+                    Some(t) if method_of(t, &ask.name.text, Some(args)).is_some() => None,
+                    _ => function(),
+                },
+                Of::Call(span, local) => match types.of(span) {
+                    Some(Type::Fn(..)) => Some(local),
+                    _ => function(),
+                },
+            };
+            out.extend(def.map(|def| Use { span: ask.name.span, def, short: ask.short }));
+        }
+        // Records in patterns without a name: `|{name, size}|`
+        for def in self.defs.iter().filter(|d| only.is_none_or(|p| p == d.piece)) {
+            let Some(bound) = self.bound.get(def.from) else { continue };
+            let types = types(def.piece);
+            let Some(ty) = bound.ty(&types) else { continue };
+            walk(&bound.pat, &ty, &mut |place| {
+                if let Place::Field(name, shape, pat) = place {
+                    let short = if pat.span == name.span { Short::Field } else { Short::No };
+                    let def = self.field_of(shape, &name.text);
+                    out.extend(def.map(|def| Use { span: name.span, def, short }));
+                }
+            });
+        }
+        out.sort_by_key(|u| (u.span.start, u.def));
+        out.dedup_by_key(|u| (u.span, u.def));
+        out
+    }
+
+    fn field_of(&self, ty: &Type, name: &str) -> Option<usize> {
+        let Type::Record(shape) = ty else { return None };
+        let of = self.defs.iter().find(|d| matches!(d.kind, Kind::Struct(_)) && Some(&*d.name) == shape.name.as_deref())?;
+        let Kind::Struct(of) = of.kind else { return None };
+        self.defs.iter().position(|d| matches!(d.kind, Kind::Field(i, _) if i == of) && d.name == name)
+    }
+
+    /// The type of a variable. Nothing for a parameter, whose type is written.
+    pub fn type_of(&self, def: &Def, types: &Types) -> Option<Type> {
+        let bound = self.bound.get(def.from)?;
+        let ty = bound.ty(types)?;
+        let mut found = None;
+        walk(&bound.pat, &ty, &mut |place| {
+            if let Place::Name(span, ty) = place {
+                if span == def.span {
+                    found = Some(ty.clone());
+                }
+            }
+        });
+        found
+    }
+
+    /// The variables that can be seen at a place, the closest first. One that hides another one hides it here too.
+    pub fn visible(&self, piece: Piece, at: usize) -> Vec<&Def> {
+        let mut out: Vec<&Def> = vec![];
+        let seen = |d: &&Def| (d.seen.start as usize) < at && at <= d.seen.end as usize;
+        for d in self.defs.iter().rev().filter(|d| matches!(d.kind, Kind::Local { .. } | Kind::Param) && d.piece == piece).filter(seen) {
+            if out.iter().all(|o| o.name != d.name) && !d.name.contains('\'') {
+                out.push(d);
+            }
+        }
+        out
+    }
+}
+
+impl Bound {
+    fn ty(&self, types: &Types) -> Option<Type> {
+        match self.from {
+            From::Written => None,
+            From::Value(span) => types.wanted(span).cloned(),
+            From::Item(span) => Some(match types.wanted(span)? {
+                Type::List(t) => (**t).clone(),
+                Type::Range => Type::Int,
+                Type::Str => Type::Str,
+                Type::Json => Type::Json,
+                Type::Map(k, v) => Type::Tuple(vec![(**k).clone(), (**v).clone()]),
+                _ => return None,
+            }),
+            From::Argument(span, i) => match types.wanted(span)? {
+                Type::Fn(params, _) => params.get(i).cloned(),
+                _ => None,
+            },
+        }
+    }
+}
+
+enum Place<'a> {
+    Name(Span, &'a Type),
+    /// A field, the type of its record, and the pattern for its value
+    Field(&'a Name, &'a Type, &'a Pat),
+}
+
+/// Goes through a pattern and the type of its value together.
+fn walk(pat: &Pat, ty: &Type, f: &mut dyn FnMut(Place)) {
+    match (&pat.kind, ty) {
+        (PatKind::Bind(_), ty) => f(Place::Name(pat.span, ty)),
+        (PatKind::Tuple(items), Type::Tuple(types)) => items.iter().zip(types).for_each(|(p, t)| walk(p, t, f)),
+        (PatKind::Or(items), ty) => items.iter().for_each(|p| walk(p, ty, f)),
+        (PatKind::Variant { name, args, .. }, ty) => {
+            let types: Vec<Type> = match (ty, name.text.as_str()) {
+                (Type::Option(t), "Some") | (Type::Result(t, _), "Ok") | (Type::Result(_, t), "Err") => vec![(**t).clone()],
+                (Type::Enum(e), name) => e.variants.iter().find(|(n, _)| **n == *name).map_or(vec![], |v| v.1.clone()),
+                _ => vec![],
+            };
+            args.iter().zip(&types).for_each(|(p, t)| walk(p, t, f));
+        }
+        (PatKind::Record { ty: named, fields, .. }, Type::Record(shape)) => {
+            for (name, p) in fields {
+                if named.is_none() {
+                    f(Place::Field(name, ty, p));
+                }
+                if let Some(i) = shape.index(&name.text) {
+                    walk(p, &shape.fields[i].1, f);
+                }
+            }
+        }
+        (PatKind::Record { fields, .. }, Type::Json) => fields.iter().for_each(|(_, p)| walk(p, ty, f)),
+        _ => {}
+    }
+}
