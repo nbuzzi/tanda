@@ -859,7 +859,6 @@ impl Tree {
         !self.held.is_empty() || self.history.iter().any(|e| matches!(e, Event::Flush { .. }))
     }
 
-    /// Would writing this change nothing?
     /// All files that are about to change or go get a hash, also those that the program did not read. The backups are compared with it for as
     /// long as they stay, whatever the disk says about names and times.
     fn know_contents(&mut self) -> Result<(), Error> {
@@ -893,6 +892,7 @@ impl Tree {
         }
     }
 
+    /// Would writing this change nothing?
     fn is_same(&self, at: &Path, node: &Node) -> bool {
         match (&node.what, self.base.get(at).unwrap_or(&Seal::Missing)) {
             (What::Gone, Seal::Missing) | (What::Dir, Seal::Dir) => true,

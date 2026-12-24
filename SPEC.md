@@ -160,9 +160,10 @@ allowed. After 303 the method becomes GET, or stays HEAD, and after 301 and 302 
 error nothing has changed. Before `exec` runs, or a function of a library, pending changes are written so that the program sees them, with a journal that takes them back if the program fails later. What the
 started program did itself stays done, and the output says so. A file that another program changed in the meantime is not overwritten: R010. The next change of that file
 begins with what is there then. `tanda undo` takes back the last run that wrote, when the files are still as it left them.
-The last run is the one with the last change. When another run changed one of its files after it, that run goes first, and the output says which one was passed over and what stays. When each of the two changed a file after the other, or anybody else changed
-one, nothing is taken back, and the message names the files. It never takes back an older run because you changed a file of the newer one.
-Whether a file is still the same is decided by its contents, never by length and time alone. So files that a run replaces, moves or deletes are read once when it writes. A file that nobody may read can be deleted, but `tanda undo` then
+The last run is the one with the last change. When another run changed one of its files after it, that run goes first, and the output says how many were passed over and what stays. When runs changed files after each other in a circle, or anybody else changed
+one, nothing is taken back, and the message names the files. One case cannot be told: a run B changes a file while a program that run A has started is still running. When B is one of the runs that are not kept any more, `tanda undo` takes
+that change for one of the program, and takes it back with A. It never takes back an older run because you changed a file of the newer one.
+Whether a file is still the same is decided by its contents, never by length and time alone. So files that a run replaces, moves or deletes are read once when it writes. Only on FAT under Linux, a change that keeps length and time, in a file that the program never read, is not noticed before that. Its contents are in the backup. A file that nobody may read can be deleted, but `tanda undo` then
 says where its copy is and takes nothing back.
 
 Of all runs with the same project folder, one writes at a time, also in `save()` and `tanda undo`: the others wait, as long as their own time lasts and at most 60 s. Whoever has just written stands behind those who wait. For that, the system locks `.tanda/undo/lock`, and frees it when
@@ -177,6 +178,7 @@ library do the same when they find such a change. For one that never did, nothin
 
 - What is saved stays. A later error, the end of the time and a stop take back only what came after the last `save()`, and the output lists what was saved. That holds for `try { }` too: when a `save()` ran inside of it, an error takes back what came
   after the `save()`, and also what the program had changed before the `try` stays saved.
+- `save()` waits until the disk has everything, so a game saves at a quiet moment and not in each frame.
 - `tanda undo` takes back one `save()` at a time, the last one first, and what was written after it at the end of the run counts as one more. As with runs, the last 20 are kept, 200 MB together, and always the one that ended last.
 - When the program ends, the output has one line for each file, for the whole run. More than 10 000 files are not all listed, and a note says so.
 - It needs no `needs` of its own: what it writes was declared already. Where nothing may be written there is nothing to save, and it does nothing. It cannot stand in a contract (C061). Inside of `par_map` it is R011, because

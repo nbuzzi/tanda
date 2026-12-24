@@ -114,7 +114,8 @@ impl Seal {
 }
 
 /// Which file it is, and when anything of it changed last. Programs can set the time of its contents, but not this one. Our own renames and
-/// links change it too, so after them the contents decide.
+/// links change it too, so after them the contents decide. While somebody holds a file open and writes to it, as mapped memory above all,
+/// the system may set this time late. Then a change can be missed here, but the backup has its own hash, and undo notices it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Id {
     disk: u64,
@@ -133,7 +134,7 @@ impl Id {
     }
     fn new(disk: u64, file: u128, changed: i64) -> Option<Id> {
         let sure = (now() as i64).saturating_sub(changed) > 2_000_000_000;
-        (changed > 0).then_some(Id { disk, file, changed, sure })
+        (changed > 0 && !trouble::no_ids()).then_some(Id { disk, file, changed, sure })
     }
     #[cfg(unix)]
     fn at(_: &Path, meta: &Metadata) -> Option<Id> {
@@ -389,6 +390,11 @@ pub mod trouble {
     pub fn other_disk() -> bool {
         OTHER_DISK.get()
     }
+    /// Files have no numbers, as on FAT.
+    pub fn no_ids() -> bool {
+        static NO: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *NO.get_or_init(|| std::env::var_os("TANDA_TEST_NO_IDS").is_some())
+    }
     /// A place where the process may end or somebody else may do something, but nothing fails.
     pub fn point() {
         BEFORE.with_borrow_mut(|before| before.iter_mut().for_each(|f| f()));
@@ -413,6 +419,10 @@ pub mod trouble {
     pub fn point() {}
     #[inline]
     pub fn other_disk() -> bool {
+        false
+    }
+    #[inline]
+    pub fn no_ids() -> bool {
         false
     }
     #[inline]

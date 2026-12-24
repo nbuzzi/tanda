@@ -156,6 +156,9 @@ struct Journal {
     /// It was cut in the middle, and only its folder has the old contents of some file. It stays until `undo` takes it back.
     #[serde(default)]
     cut: bool,
+    /// `undo` has begun with it, and has to be able to go on.
+    #[serde(default)]
+    undoing: bool,
     /// Somebody was told so.
     #[serde(default)]
     told: bool,
@@ -507,8 +510,11 @@ impl Run {
         *self = Run { lasting: self.lasting, ..Run::new(&self.root) };
         match saved.and_then(|_| prune(&self.root, &folder)) {
             Err(e) => Some(format!("note: {FOLDER} could not be completed: {e}")),
-            Ok(_) if !fits => Some("note: these changes measure more than 200 MB, and undo cannot take them back".into()),
-            Ok(note) => note,
+            Ok(note) => {
+                let large = (!fits).then(|| "note: these changes measure more than 200 MB, and undo cannot take them back".to_string());
+                let notes: Vec<String> = large.into_iter().chain(note).collect();
+                (!notes.is_empty()).then(|| notes.join("\n"))
+            }
         }
     }
 }
@@ -638,11 +644,18 @@ fn look_at_cut(root: &Path, run: &Path) -> io::Result<()> {
         paths.entry(path).and_modify(|(_, after)| *after = seal);
     }
     let was = |path: &Path, before: &Was| before.holds(&root.join(path));
-    if paths.iter().all(|(path, (before, _))| was(path, before)) {
+    let copied =
+        |before: &Was| matches!(before, Was::Kept { number, .. } if disk::look(&run.join(number.to_string())).is_ok_and(|c| c.is_some()));
+    // Without a copy the run had not come to this file, and whoever changed it was somebody else.
+    if paths.iter().all(|(path, (before, _))| was(path, before) || (matches!(before, Was::Kept { .. }) && !copied(before))) {
         return forget(run);
     }
     let complete = paths.iter().all(|(path, (_, after))| after.holds(&root.join(path)).unwrap_or(false));
-    let there = || paths.iter().all(|(path, (before, _))| !matches!(before, Was::Kept { .. }) || was(path, before));
+    let there = || {
+        paths.iter().all(|(path, (before, _))| {
+            !copied(before) || was(path, before) || (!journal.undoing && moved_to(root, &journal, before).is_some())
+        })
+    };
     if complete || there() {
         journal.bytes = Some(journal.size());
     } else {
@@ -653,6 +666,13 @@ fn look_at_cut(root: &Path, run: &Path) -> io::Result<()> {
 
 /// Keeps the last runs that fit into the limits, and always `just`, which has ended now and may have begun before many others. Those that
 /// were cut do not count and stay, whatever they measure. Gives a note when nobody was told of one of them.
+/// Where the run itself has put these contents, when they are still there
+fn moved_to<'a>(root: &Path, journal: &'a Journal, before: &Was) -> Option<&'a Path> {
+    let Was::Kept { seal, .. } = before else { return None };
+    let new = |entry: &&Entry| seal.is_file() && seal.agrees(&entry.after) && entry.after.holds(&root.join(&entry.path)).unwrap_or(false);
+    journal.entries.iter().find(new).map(|entry| &*entry.path)
+}
+
 fn prune(root: &Path, just: &Path) -> io::Result<Option<String>> {
     let (mut count, mut bytes) = (0, 0);
     let (mut cut, mut cut_bytes, mut new) = (0, 0, vec![]);
@@ -817,8 +837,8 @@ pub struct Undone {
 /// Takes back the last run that wrote, or nothing. `look` sees the files before anything happens. The second result is a note about newer
 /// runs that stay.
 ///
-/// Runs may overlap. A run is passed over only when another one that is still here changed one of its files after it, so that this one
-/// has to be taken back first. A file that anybody else changed is a reason to do nothing: an older run is not what was asked for.
+/// Runs may overlap. When another run that is still here changed a file of the last one after it, that one has to go first, and so on. This
+/// never leads to a run that is not in the way, because nobody asked for that. A file that anybody else changed is a reason to do nothing.
 pub fn undo<T>(root: &Path, going: Going, look: impl FnOnce(&[Undone]) -> T) -> Result<(T, Option<String>), Error> {
     let fail = |msg: String| Err(Error::new("R010", msg));
     let broken = |e: io::Error| failure("read", FOLDER, &e);
@@ -828,31 +848,27 @@ pub fn undo<T>(root: &Path, going: Going, look: impl FnOnce(&[Undone]) -> T) -> 
         return none();
     }
     let _lock = Lock::take(root, going)?;
+    for run in runs(root).map_err(broken)? {
+        if !in_use(&run) {
+            if !run.join("journal.json").exists() {
+                fs::remove_dir_all(&run).map_err(|e| failure("change", FOLDER, &e))?;
+            // it was cut before it changed anything
+            } else {
+                let _ = look_at_cut(root, &run); // without an answer it stays
+            }
+        }
+    }
     let mut all = kept(root).map_err(broken)?;
     // The files of the newer runs that stay, and those that keep them there
-    let (mut stay, mut shared, mut passed) = (BTreeSet::new(), BTreeSet::new(), 0);
-    let mut at = all.len();
+    let (mut stay, mut shared, mut passed) = (BTreeSet::new(), BTreeSet::new(), vec![]);
+    let Some(mut at) = all.len().checked_sub(1) else { return none() };
     let (run, states) = loop {
-        if at == 0 {
-            let shared: Vec<&Path> = shared.iter().map(PathBuf::as_path).collect();
-            return match passed {
-                0 => none(),
-                _ => fail(format!("nothing was taken back, because two runs changed this at the same time: {}", list(&shared))),
-            };
-        }
-        at -= 1;
         let run = &all[at];
         if in_use(&run.folder) {
             return fail("a program is still running in this project".into());
         }
         let journal = match &run.journal {
             Ok(journal) => journal,
-            // It was cut before it changed anything.
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                fs::remove_dir_all(&run.folder).map_err(broken)?;
-                all.remove(at);
-                continue;
-            }
             Err(e) => return fail(failure("read", FOLDER, &io::Error::new(e.kind(), e.to_string())).msg),
         };
         if journal.dropped {
@@ -877,32 +893,44 @@ pub fn undo<T>(root: &Path, going: Going, look: impl FnOnce(&[Undone]) -> T) -> 
             open.sort();
             open.dedup();
             let mut msg = format!("nothing was taken back, because this changed after the run: {}", list(&open));
-            if journal.bytes.is_none() {
+            if journal.bytes.is_none() || journal.cut {
                 msg.push_str(&where_kept(root, &run.folder, journal));
             }
             return fail(msg);
         }
         let files: BTreeSet<&Path> = journal.entries.iter().map(|e| e.path.as_path()).collect();
         let others: Vec<&Path> = files.iter().copied().filter(|path| !after(path).is_empty()).collect();
-        if others.is_empty() {
+        let Some(first) = others.iter().flat_map(|path| after(path)).max_by_key(|other| other.last) else {
             break (all.swap_remove(at), states);
+        };
+        shared.extend(others.iter().map(PathBuf::from));
+        passed.push(at);
+        at = all.iter().position(|run| run.folder == first.folder).unwrap_or(at);
+        if passed.contains(&at) {
+            let shared: Vec<&Path> = shared.iter().map(PathBuf::as_path).collect();
+            let runs = if passed.len() == 2 { "two".into() } else { passed.len().to_string() };
+            return fail(format!("nothing was taken back, because {runs} runs changed this at the same time: {}", list(&shared)));
         }
-        passed += 1;
         stay.extend(files.into_iter().map(PathBuf::from));
-        shared.extend(others.into_iter().map(PathBuf::from));
     };
     let Kept { folder: run, journal, .. } = run;
     let mut journal = journal.map_err(broken)?;
-    let note = (passed > 0).then(|| {
-        let runs = if passed == 1 { "1 newer run was" } else { "some newer runs were" };
+    let note = (!passed.is_empty()).then(|| {
+        let runs = if passed.len() == 1 { "1 newer run was".into() } else { format!("{} newer runs were", passed.len()) };
         let stay: Vec<&Path> = stay.iter().map(PathBuf::as_path).collect();
         let more = if stay.len() > 10 { format!(" and {} more", stay.len() - 10) } else { String::new() };
-        format!("note: {runs} passed over, because this one had changed the same files after that; what stays: {}{more}", list(&stay))
+        format!("note: {runs} passed over, because another one had changed the same files after that; what stays: {}{more}", list(&stay))
     });
     let damaged =
         |s: &&State| matches!(&s.before, Was::Kept { number, seal } if !seal.holds(&run.join(number.to_string())).unwrap_or(false));
     if let Some(s) = states.iter().find(damaged) {
         let Was::Kept { number, seal } = &s.before else { return none() };
+        if let Some(new) = moved_to(root, &journal, &s.before) {
+            let (path, new, run) = (paths::shown(root, &s.path), paths::shown(root, &root.join(new)), paths::shown(root, &run));
+            return fail(format!(
+                "nothing was taken back, because {path} was deleted by someone else: what {path} had is in {new} now, so rename that yourself if you want it back, and then delete {run}"
+            ));
+        }
         let why = if seal.has_hash() { "is damaged" } else { "has no hash, so nobody can say whether it is whole" };
         let (path, copy) = (paths::shown(root, &s.path), paths::shown(root, &run.join(number.to_string())));
         return fail(format!("nothing was taken back, because the copy of {path} {why}; its copy is {copy}"));
@@ -918,15 +946,15 @@ pub fn undo<T>(root: &Path, going: Going, look: impl FnOnce(&[Undone]) -> T) -> 
         .collect();
     let seen = look(&files);
     // Until all is back this run is one that was cut, which no later run removes.
-    (journal.bytes, journal.cut) = (None, false);
-    journal.write(&run, true).map_err(broken)?;
+    (journal.bytes, journal.cut, journal.undoing) = (None, false, true);
+    journal.write(&run, true).map_err(|e| failure("change", FOLDER, &e))?;
     trouble::point();
     let failed = restore(&run, &states);
     if !failed.is_empty() {
         let list: Vec<String> = failed.iter().map(|(p, why)| format!("{}: {why}", paths::shown(root, p))).collect();
         return fail(format!("some files were not taken back, and undo can be run again: {}", list.join("; ")));
     }
-    forget(&run).map_err(broken)?;
+    forget(&run).map_err(|e| failure("change", FOLDER, &e))?;
     Ok((seen, note))
 }
 
@@ -941,5 +969,10 @@ fn where_kept(root: &Path, run: &Path, journal: &Journal) -> String {
         }
     }
     let (kept, run) = (kept.join(", "), paths::shown(root, run));
+    if kept.is_empty() {
+        return format!(
+            ". That run was cut in the middle, and it has no old contents: delete {run}, and the runs before it can be taken back"
+        );
+    }
     format!(". That run was cut in the middle, and its old contents are here: {kept}; copy what you need, and then delete {run}")
 }
