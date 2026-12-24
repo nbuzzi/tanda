@@ -338,6 +338,10 @@ fn join(items: &[Value], between: &str) -> Res {
         bytes = bytes.saturating_add(string(items, i)?.len());
     }
     room(bytes)?;
+    // One text alone is the answer itself.
+    if let [Value::Str(only)] = items {
+        return Ok(Value::Str(only.clone()));
+    }
     let mut out = String::with_capacity(bytes);
     for i in 0..items.len() {
         if i > 0 {

@@ -611,6 +611,10 @@ fn lists() {
     assert_eq!(call("list.rev", &[abc.clone()]), l([s("c"), s("b"), s("a")]));
     assert_eq!(call("list.join", &[abc.clone(), s(", ")]), s("a, b, c"));
     assert_eq!(call("list.join", &[l([]), s(", ")]), s(""));
+    assert_eq!(call("list.join", &[l([s("a")]), s(", ")]), s("a"));
+    assert_eq!(call("list.join", &[l([s("")]), s(", ")]), s(""));
+    assert!(error("list.join", &[l([i(1)]), s(", ")]).starts_with("R004 expected Str, found Int"));
+    assert!(error("list.join", &[l([s("a"), i(1)]), s(", ")]).starts_with("R004 expected Str, found Int"));
     assert_eq!(call("list.flatten", &[l([l([i(1)]), l([]), l([i(2)])])]), l([i(1), i(2)]));
     assert_eq!(call("list.zip", &[abc.clone(), l([i(1)])]), l([t([s("a"), i(1)])]));
     assert_eq!(call("list.enumerate", &[l([s("a")])]), l([t([i(0), s("a")])]));
