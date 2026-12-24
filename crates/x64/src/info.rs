@@ -56,6 +56,8 @@ pub struct Info {
     pub def: Vec<(Block, u32)>,
     /// For each instruction of each block: nobody needs it.
     pub skip: Vec<Vec<bool>>,
+    /// How many `enter` are open where each block begins. That never depends on the way that led there.
+    pub open: Vec<i32>,
 }
 
 /// What a block that runs once counts, one that runs rarely, and ten times that for each loop around
@@ -83,9 +85,27 @@ pub fn look(func: &Func) -> Info {
     order.extend((0..blocks as u32).filter(|b| reached[*b as usize] && !hot[*b as usize]));
 
     let mut info =
-        Info { order, hot, weight, preds, how: vec![How::Dead; func.kinds.len()], def: vec![(0, 0); func.kinds.len()], skip: Vec::new() };
+        Info { order, hot, weight, preds, how: vec![How::Dead; func.kinds.len()], def: vec![(0, 0); func.kinds.len()], skip: Vec::new(), open: open(func) };
     decide(func, &mut info);
     info
+}
+
+fn open(func: &Func) -> Vec<i32> {
+    let mut open = vec![None; func.blocks.len()];
+    open[0] = Some(0);
+    let mut todo: Vec<Block> = vec![0];
+    while let Some(b) = todo.pop() {
+        let insts = &func.blocks[b as usize].insts;
+        let more: i32 = insts.iter().map(|inst| i32::from(inst.op == Op::Enter) - i32::from(inst.op == Op::Leave)).sum();
+        let now = open[b as usize].map(|n| n + more);
+        func.blocks[b as usize].end.ways(&mut |to| {
+            if open[to.block as usize].is_none() {
+                open[to.block as usize] = now;
+                todo.push(to.block);
+            }
+        });
+    }
+    open.into_iter().map(|n| n.unwrap_or(0)).collect()
 }
 
 /// Which blocks can be reached, without going through those that run rarely when `hot`. Writes down who jumps to whom.
@@ -223,7 +243,7 @@ fn is_pure(op: &Op) -> bool {
     )
 }
 
-fn constant(op: &Op) -> Option<Src> {
+pub fn constant(op: &Op) -> Option<Src> {
     Some(match op {
         Op::Int(n) => Src::Int(*n),
         Op::Bool(b) => Src::Int(i64::from(*b)),
@@ -353,7 +373,7 @@ fn decide(func: &Func, info: &mut Info) {
             }
             // Instructions that write nothing here leave the flags alone.
             let silent = |v: &Val| matches!(info.how[*v as usize], How::Const(_) | How::Cond | How::Addr);
-            last &= !inst.out.is_empty() && inst.out.iter().all(silent);
+            last &= inst.op == Op::Leave || !inst.out.is_empty() && inst.out.iter().all(silent);
         }
     }
 }
@@ -434,6 +454,7 @@ impl Info {
     pub fn is_silent(&self, func: &Func, b: Block, i: usize) -> bool {
         let out = &func.blocks[b as usize].insts[i].out;
         self.skip[b as usize][i]
+            || func.blocks[b as usize].insts[i].op == Op::Leave
             || !out.is_empty() && out.iter().all(|v| matches!(self.how[*v as usize], How::Const(_) | How::Cond | How::Addr))
     }
 

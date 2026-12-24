@@ -7,7 +7,7 @@
 //!
 //! r10, r11, xmm14 and xmm15 belong to nobody: single instructions use them on the way.
 use crate::enc::*;
-use crate::info::{How, Info, Loc, ONCE};
+use crate::info::{whole, How, Info, Loc, ONCE};
 use crate::live::{each, Live, Range};
 use tanda_ir::{abi, Func, IntOp, Kind, Op, OverOp, Val};
 
@@ -143,6 +143,12 @@ fn wishes(func: &Func, info: &Info) -> Wishes {
                 w.same(info, out[0], *a, weight);
                 w.at(*by, Loc::Reg(RCX), weight);
             }
+            // The number itself is needed until the end, and these two registers are lost on the way.
+            Op::Bin(IntOp::Div | IntOp::Rem, a, by) if whole(func, info, *by).is_some() => {
+                w.at(*a, Loc::Reg(RAX), -weight);
+                w.at(*a, Loc::Reg(RDX), -weight);
+                w.same(info, out[0], *a, weight);
+            }
             Op::Bin(op @ (IntOp::Div | IntOp::Rem), a, _) => {
                 w.at(*a, Loc::Reg(RAX), weight);
                 w.at(out[0], Loc::Reg(if *op == IntOp::Div { RAX } else { RDX }), weight);
@@ -202,7 +208,10 @@ fn func_results<'a>(func: &'a Func, out: &'a [Val]) -> impl Iterator<Item = Kind
     out.iter().map(|v| func.kinds[*v as usize])
 }
 
-pub fn give(func: &Func, info: &Info, live: &Live) -> Regs {
+/// `bare` has the blocks that run before there is a frame, if there are some: what is made there gets a register that calls lose. None when there
+/// are not enough of them.
+pub fn give(func: &Func, info: &Info, live: &Live, bare: Option<&[bool]>) -> Option<Regs> {
+    let is_bare = |v: Val| bare.is_some_and(|bare| bare[info.def[v as usize].0 as usize]);
     let values = func.kinds.len();
     let mut wishes = wishes(func, info);
     for v in 0..values {
@@ -286,7 +295,7 @@ pub fn give(func: &Func, info: &Info, live: &Live) -> Regs {
                 consider(16 + r as usize, calls);
             }
         } else {
-            for r in WHOLE {
+            for r in WHOLE.into_iter().filter(|r| !is_bare(v) || !KEPT.contains(r)) {
                 // The first who uses such a register pays for keeping what the caller has in it.
                 let cost = if !KEPT.contains(&r) {
                     calls
@@ -309,6 +318,7 @@ pub fn give(func: &Func, info: &Info, live: &Live) -> Regs {
                 let close = friends.iter().filter(|(f, weight)| 4 * weight >= live.uses[*f as usize] as i64);
                 soon.extend(close.map(|(f, _)| f).filter(|f| taken[n].is_free(&live.ranges[**f as usize])));
             }
+            None if is_bare(v) => return None,
             None => in_frame.push(v),
         }
     }
@@ -355,7 +365,7 @@ pub fn give(func: &Func, info: &Info, live: &Live) -> Regs {
     kept.sort_unstable();
     // Who has no place is never asked for one.
     let at = at.into_iter().map(|loc| loc.unwrap_or(Loc::At(RSP, i32::MIN))).collect();
-    Regs { at, saves, kept, slots: slots.len() as u32 }
+    Some(Regs { at, saves, kept, slots: slots.len() as u32 })
 }
 
 fn number(loc: Loc) -> Option<usize> {

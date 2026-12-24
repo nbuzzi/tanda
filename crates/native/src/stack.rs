@@ -5,7 +5,7 @@ use std::io::Result;
 /// As large as the one of the interpreter. The system only gives what is used.
 const STACK: usize = 256 << 20;
 /// With less than this left, a new thread is worth it.
-const ENOUGH: usize = STACK / 2;
+pub const ENOUGH: usize = STACK / 2;
 /// What the system may keep for itself at the end
 const GUARD: usize = 64 << 10;
 

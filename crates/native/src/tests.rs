@@ -31,7 +31,7 @@ fn runs(text: &str, result: &Type, limits: &Limits, options: &Options) -> (Resul
     for ty in [Type::Str, Type::List(Box::new(Type::Int)), Type::Int] {
         tables.types.id(&ty);
     }
-    let compiled = Compiled::of(Lowered { module, tables }, result, options.engine).unwrap();
+    let compiled = Compiled::of(Lowered { module, tables }, result, options.engine, limits).unwrap();
     stack::with_enough(|end| compiled.run(end, &Nobody, limits, options)).unwrap()
 }
 
