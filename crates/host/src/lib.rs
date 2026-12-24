@@ -23,10 +23,8 @@ pub use project::Project;
 
 use grants::{not_allowed, refused, undeclared, Grants};
 use std::collections::VecDeque;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
 use tanda_core::open::{Table, Thing};
@@ -619,29 +617,6 @@ impl LocalHost {
         let (method, address, body, headers) = (text(args, 0)?, text(args, 1)?, text(args, 2)?, texts(args, 3)?);
         let body = Some(body).filter(|b| !b.is_empty());
         self.http(address, net::Ask { method: net::method(method)?, body, headers: &headers, any_status: true })
-    }
-
-    /// Whoever writes the input may never end it, so it is read apart and waited for until the time is over.
-    fn input_text(&self, from: impl Read + Send + 'static) -> Result<Value, Error> {
-        let max = self.options.file_bytes;
-        let (send, wait) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let mut bytes = vec![];
-            let _ = send.send(from.take(max.saturating_add(1)).read_to_end(&mut bytes).map(|_| bytes));
-        });
-        let look = Duration::from_millis(50);
-        let bytes = loop {
-            match wait.recv_timeout(self.left()?.map_or(look, |left| left.min(look))) {
-                Ok(read) => break read.map_err(|e| Error::new("R010", format!("cannot read the standard input: {e}")))?,
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return Err(Error::new("R010", "cannot read the standard input")),
-            }
-        };
-        if bytes.len() as u64 > max {
-            return Err(Error::new("R009", format!("the standard input has more than {} MB", max >> 20)));
-        }
-        let (text, _) = text::decode(&bytes).ok_or_else(|| Error::new("R004", "the standard input is not text in UTF-8 or UTF-16"))?;
-        Ok(Value::str(text))
     }
 
     fn env(&self, name: &str) -> Result<Value, Error> {

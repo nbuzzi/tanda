@@ -90,6 +90,7 @@ not. Records written in a list have the same fields.
 - **Things that stay open** have a type for each kind: `Tcp`, `Listener`, `Udp` and `Input` (section 5). Only builtins make them. Such a value refers to something that the host keeps, so a copy refers to the same thing, also in another
   thread. `x.close()` closes it for all copies, and closing it again does nothing. What is still open is closed at the end of the run, also after an error or a stop, and the other end sees the connection closed. An error inside of `try` closes nothing. Using a closed one is error
   R010. `==` says whether two values refer to the same thing, open or closed. They have no order, are no JSON and no key of a map. They are shown as `<Tcp>`, without a number.
+- A `struct` or `enum` of the program may have the name of one of these types, or of a record that builtins give (`File`, `Hit`, `Out`, `Resp`). In all files of the program the name is then the one of the program, and builtins give what they always give. The names of all other types are taken: C011.
 
 `Json`: `j.a.b` and `j["a"]` and `j[0]` give Json, or error R003/R002 with the names that are there. Comparing Json with a Str, Int, Float or Bool converts that side to Json, where
 `5` and `5.0` are the same number. A Json in an f-string or in `str()` shows text without quotes. To calculate, take it out: `j.a.int()`, `j.to::<Row>()`. `for` works over a Json list.
@@ -160,18 +161,27 @@ that came from there itself, in tests and in the MCP server. `stdin()` reads it 
 
 ```rust
 let i = input();
-loop {
-  if i.wait_line(0) {
-    match i.read_line() { Some(line) => print(line), None => break }
+let mut on = true;
+while on {
+  // One turn of the program, and then the lines that are there, for 5 milliseconds at most
+  let start = clock();
+  while on && clock() - start < 0.005 && i.wait_line(0) {
+    match try { i.read_line() } {
+      Ok(Some(line)) => print(line),
+      Ok(None) => { on = false; }
+      Err(e) => print(f"a bad line: {e}"),
+    }
   }
   wait(0.016);
 }
 ```
 
+A program that stays needs `--seconds 0`, or it ends after 60 s, and `save()` for what it writes. The `try` is for a bad line, which otherwise ends the program. The time is for a writer that is faster than the program, which else would never get to its next turn.
+
 - `i.read_line()` waits for a line and gives it without `\n` or `\r\n`, also a last one without an end, and None at the end, each time again. `i.wait_line(seconds)` is true when `read_line` does not have to wait, for a line, the end or an error, and
   false when the time is over. 0 asks and returns at once, which right after `input()` can be false although a line is there. A piece of a line stays until the rest comes. The waits end as those of a connection do.
 - **Every error comes once, and what follows is a line or the end.** A line that is not UTF-8 is R004, with its number and the byte. One of more than 1 MB (1 048 576 bytes without its end) is R004 as soon as it is too long, and the rest of it is thrown away:
-  `wait_line` is false until the next line or the end is there. An input that cannot be read is R010, and then it has ended. A byte order mark of UTF-8 at the start is left out.
+  `wait_line` is false until the next line or the end is there. When the input cannot be read, whole lines that came before are given first. Then it is R010, a piece of a line that is left is dropped, and the input has ended. A byte order mark of UTF-8 at the start is left out.
 - A line that was taken is not given back by a `try` that fails, although files are. `tanda` reads ahead, so what the program did not take is gone for the next program that has the same input, as in `(tanda a.tanda; cat)`.
 
 **HTTP.** For `get` and `post` a status of 400 or more is error R013. For `request(method, url, body, headers)` every status is an answer, and only no connection, no encryption, too much time, too large an answer or one that is

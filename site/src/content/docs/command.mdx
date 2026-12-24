@@ -48,13 +48,22 @@ In place of `FILE`, `plan`, `check` and `test` also take `-` for a program from 
 
 ```tanda check
 let i = input();
-loop {
-  if i.wait_line(0) {
-    match i.read_line() { Some(line) => print(line), None => break }
+let mut on = true;
+while on {
+  // One turn of the program, and then the lines that are there, for 5 milliseconds at most
+  let start = clock();
+  while on && clock() - start < 0.005 && i.wait_line(0) {
+    match try { i.read_line() } {
+      Ok(Some(line)) => print(line),
+      Ok(None) => { on = false; }
+      Err(e) => print(f"a bad line: {e}"),
+    }
   }
   wait(0.016);
 }
 ```
+
+  Take lines for a short time in each turn, as here: a writer that is faster than the program would never let it go on. Without the `try`, a line that is too long or not UTF-8 ends the program. One that stays needs `--seconds 0`, or it ends after 60 seconds, and [`save()`](/cookbook/#a-program-that-stays) for what it writes.
 
   A program uses either `stdin()` or `input()`. `tanda` reads ahead, so in `(tanda a.tanda; cat)` the second program may miss lines that the first did not use.
 

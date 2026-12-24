@@ -3,7 +3,7 @@
 //! A read of a console or a pipe cannot be ended from outside on every system, and Windows cannot say before if it would wait. So one thread
 //! of the process reads and nobody waits for it: a program waits for what the thread has put down here, and the end of the process ends it.
 use crate::socket::{bare, Input as Buffer, LINE};
-use crate::{lock, store, wrong, LocalHost};
+use crate::{lock, store, text, wrong, LocalHost};
 use std::io::{self, ErrorKind, IsTerminal, Read};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Condvar, Mutex};
@@ -15,16 +15,24 @@ use tanda_core::{Error, Value};
 const CHUNK: usize = 64 << 10;
 /// What some programs of Windows write before UTF-8
 const MARK: &[u8] = &[0xef, 0xbb, 0xbf];
+const NO_THREAD: &str = "cannot start a thread to read the standard input";
 
 /// Who has the standard input of a run
 #[derive(Default)]
 pub enum Taken {
     #[default]
     Nobody,
-    /// `stdin()`, and what it gave
-    Whole(Result<Value, Error>),
+    /// `stdin()`
+    Whole(Arc<Whole>),
     /// `input()`, and the value that it gives each time
     Lines(Value),
+}
+
+/// All of an input, as soon as a thread has read it. Whoever writes the input may never end it, so nobody waits for the thread.
+#[derive(Default)]
+pub struct Whole {
+    text: Mutex<Option<Result<Value, Error>>>,
+    news: Condvar,
 }
 
 /// The thread reads until the end of the process, so a later run goes on where this one stopped.
@@ -169,7 +177,12 @@ impl State {
             }
             self.skips = false;
         }
-        self.lines.line(&mut self.came)
+        let found = self.lines.line(&mut self.came);
+        if matches!(&found, Err(e) if e.kind() != ErrorKind::WouldBlock) {
+            // What is left may be the beginning of another command.
+            self.lines.take(self.lines.left().len());
+        }
+        found
     }
 
     fn next(&mut self) -> io::Result<Line> {
@@ -215,20 +228,56 @@ impl LocalHost {
     pub fn stdin(&self) -> Result<Value, Error> {
         self.has_input()?;
         let mut taken = lock(&self.input);
-        match &*taken {
-            Taken::Whole(text) => return text.clone(),
+        let whole = match &*taken {
+            Taken::Whole(whole) => whole.clone(),
             Taken::Lines(_) => {
                 return Err(cannot("input() reads the standard input line by line, so stdin() cannot give all of it".into()))
             }
-            Taken::Nobody => {}
+            // Not when the thread of `input()` reads: on Windows even this question can wait for it.
+            Taken::Nobody if io::stdin().is_terminal() => {
+                return Err(cannot(
+                    "nothing is given to the standard input: use a pipe, or < FILE. input() reads lines from a console".into(),
+                ));
+            }
+            Taken::Nobody => {
+                let whole = self.read_whole(io::stdin())?;
+                *taken = Taken::Whole(whole.clone());
+                whole
+            }
+        };
+        // Others may ask meanwhile.
+        drop(taken);
+        self.wait_whole(&whole)
+    }
+
+    pub fn read_whole(&self, from: impl Read + Send + 'static) -> Result<Arc<Whole>, Error> {
+        let whole = Arc::new(Whole::default());
+        let (mine, max) = (whole.clone(), self.options.file_bytes);
+        let read = move || {
+            let mut bytes = vec![];
+            let read = from.take(max.saturating_add(1)).read_to_end(&mut bytes);
+            *lock(&mine.text) = Some(match read {
+                Err(e) => Err(unreadable(&e)),
+                Ok(_) if bytes.len() as u64 > max => Err(Error::new("R009", format!("the standard input has more than {} MB", max >> 20))),
+                Ok(_) => match text::decode(&bytes) {
+                    Some((text, _)) => Ok(Value::str(text)),
+                    None => Err(Error::new("R004", "the standard input is not text in UTF-8 or UTF-16")),
+                },
+            });
+            mine.news.notify_all();
+        };
+        std::thread::Builder::new().spawn(read).map_err(|_| cannot(NO_THREAD.into()))?;
+        Ok(whole)
+    }
+
+    pub fn wait_whole(&self, whole: &Whole) -> Result<Value, Error> {
+        let mut text = lock(&whole.text);
+        loop {
+            if let Some(text) = &*text {
+                return text.clone();
+            }
+            text = whole.news.wait_timeout(text, self.piece()?).map_or_else(|e| e.into_inner().0, |(text, _)| text);
         }
-        // Not when the thread of `input()` reads: on Windows even this question can wait for it.
-        if io::stdin().is_terminal() {
-            return Err(cannot("nothing is given to the standard input: use a pipe, or < FILE. input() reads lines from a console".into()));
-        }
-        let text = self.input_text(io::stdin());
-        *taken = Taken::Whole(text.clone());
-        text
     }
 
     pub fn lines(&self) -> Result<Value, Error> {
@@ -244,7 +293,7 @@ impl LocalHost {
             Some(source) => source.clone(),
             None => {
                 let new = Source::new(io::stdin());
-                let new = new.map_err(|_| cannot("cannot start a thread to read the standard input".into()))?;
+                let new = new.map_err(|_| cannot(NO_THREAD.into()))?;
                 standard.insert(new).clone()
             }
         };

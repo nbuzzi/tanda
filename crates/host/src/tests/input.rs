@@ -1,7 +1,7 @@
 //! Lines of the standard input, with a reader in its place that a test feeds.
 use super::*;
 use crate::input::{Input, Source};
-use std::io;
+use std::io::{self, Read};
 use std::sync::mpsc::{self, SyncSender};
 use std::time::{Duration, Instant};
 
@@ -228,8 +228,8 @@ fn an_input_that_cannot_be_read_is_one_error() {
     }
     feed.send(Err(io::ErrorKind::IsADirectory.into())).unwrap();
     lines.line("a");
+    // Half a line may be the beginning of another command, so it is not given.
     lines.fails("R010 cannot read the standard input: it is a folder");
-    lines.line("b");
     lines.end();
 }
 

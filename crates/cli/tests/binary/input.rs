@@ -126,6 +126,63 @@ fn the_time_of_the_run_ends_a_read() {
     drop(open);
 }
 
+/// An input that stays open holds up nobody else.
+#[test]
+fn another_item_fails_while_one_reads() {
+    let dir = project();
+    let shows = |code: &str, wants: &str| {
+        let mut child = command(dir.path(), &["--seconds", "0", "-e", code])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let open = child.stdin.take();
+        let out = child.wait_with_output().unwrap();
+        let text = String::from_utf8(out.stderr).unwrap();
+        assert!(out.status.code() == Some(1) && text.contains(wants), "{code}: {text}");
+        drop(open);
+    };
+    for reads in ["stdin()", "input().read_line().or(\"\")"] {
+        shows(&format!("[1, 2].par_map(|n| if n == 1 {{ {reads} }} else {{ wait(0.2); fail(\"the real one\") }})"), "the real one");
+    }
+    shows("[1, 2].par_map(|n| if n == 1 { stdin() } else { wait(0.2); input().read_line().or(\"\") })", "stdin() has read all of");
+}
+
+/// The example of the documentation, with a writer that never stops and is faster than the program.
+#[test]
+fn a_fast_writer_does_not_stop_the_turns() {
+    let example = |text: &str| {
+        let text = text.replace("\r\n", "\n");
+        let start = text.find("let i = input();\nlet mut on").unwrap();
+        text[start..].split("```").next().unwrap().to_string()
+    };
+    let code = example(include_str!("../../../../SPEC.md"));
+    for other in [
+        include_str!("../../../../docs/decisions/022-lines-of-the-input.md"),
+        include_str!("../../../../site/src/content/docs/command.mdx"),
+        include_str!("../../../../site/src/content/docs/es/command.mdx"),
+    ] {
+        assert_eq!(example(other), code);
+    }
+    let dir = project();
+    let bad = tanda_in(dir.path(), &["-e", &code], &format!("a\n{}\nb", "x".repeat(3 << 20)));
+    assert_eq!((bad.code, bad.out.as_str()), (0, "a\na bad line: line 2 of the input has more than 1 MB\nb\n"), "{}", bad.err);
+    let turns = code
+        .replace("  wait(0.016);\n", "  wait(0.016);\n  turns += 1;\n  if turns == 20 { break; }\n")
+        .replace("print(line)", "{ lines += 1; }");
+    let turns = format!("let mut turns = 0; let mut lines = 0;\n{turns}(turns, lines > 20)");
+    let mut child = command(dir.path(), &["-e", &turns]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let writer = std::thread::spawn(move || {
+        let lines = "x\n".repeat(10_000);
+        while input.write_all(lines.as_bytes()).is_ok() {}
+    });
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), "[20,true]\n");
+    writer.join().unwrap();
+}
+
 #[cfg(unix)]
 mod unix {
     use super::*;

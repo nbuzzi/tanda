@@ -375,7 +375,7 @@ fn junctions_and_names_of_windows() {
 fn the_standard_input() {
     use std::io::Cursor;
     let p = Project::with(&[], |o| o.file_bytes = 1 << 20);
-    let read = |bytes: &[u8]| p.host.input_text(Cursor::new(bytes.to_vec()));
+    let read = |bytes: &[u8]| p.host.read_whole(Cursor::new(bytes.to_vec())).and_then(|whole| p.host.wait_whole(&whole));
     assert_eq!(read(b""), Ok(Value::str("")));
     assert_eq!(read("\u{feff}añ\r\n".as_bytes()), Ok(Value::str("añ\r\n")));
     assert_eq!(read(&vec![b'x'; 1 << 20]).map(|v| string(&v).len()), Ok(1 << 20));
@@ -392,6 +392,6 @@ fn the_standard_input() {
     }
     let p = Project::with(&[], |o| o.seconds = Some(1));
     let begin = Instant::now();
-    let error = p.host.input_text(Silent).unwrap_err();
+    let error = p.host.wait_whole(&p.host.read_whole(Silent).unwrap()).unwrap_err();
     assert!(error.code == "R009" && begin.elapsed() < Duration::from_secs(30), "{error}");
 }

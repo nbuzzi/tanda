@@ -10,13 +10,20 @@ Status: accepted, in two steps. The first is `input()`, and it is built. The sec
 let i = input();
 let mut on = true;
 while on {
-  // one turn of the program: draw, count, move
-  while on && i.wait_line(0) {
-    match i.read_line() { Some(l) => print(l), None => { on = false; } }
+  // One turn of the program, and then the lines that are there, for 5 milliseconds at most
+  let start = clock();
+  while on && clock() - start < 0.005 && i.wait_line(0) {
+    match try { i.read_line() } {
+      Ok(Some(line)) => print(line),
+      Ok(None) => { on = false; }
+      Err(e) => print(f"a bad line: {e}"),
+    }
   }
   wait(0.016);
 }
 ```
+
+Lines are taken for a short time in each turn, because a writer that is faster than the program would never let it come to the next one. The `try` is for a bad line. A program that stays needs `--seconds 0`, and `save()` for what it writes.
 
 ## Names
 
@@ -30,7 +37,7 @@ while on {
 
 - **"Nothing yet" and "the end" are two answers.** `wait_line` says false for the first. For the second it says true, and `read_line` gives None, each time again. Who asks in a loop ends it at None. So there is no `ended()`, and `read_line` takes no seconds: a connection has neither, and one None with two meanings is what has to be avoided.
 - There is no `i.read` and no `i.wait`. They would be about bytes, and this is about lines.
-- A variable or function of the program that is called `input` goes first, as with every builtin, so a program with a variable `input` does not change. The type is new: a `struct` or `enum` with the name `Input` needs another one.
+- A variable or function of the program that is called `input` goes first, as with every builtin, and so does a `struct` or `enum` with the name `Input`. So no program of today changes.
 
 ## Rules for a line
 
@@ -42,7 +49,7 @@ They are those of `s.read_line()` of a connection, and use the same code. Only w
 - Bytes that are not UTF-8 are R004, with the place: `line 3 of the input is not text in UTF-8, from its byte 7`. That line is gone, and the next one is fine. UTF-16 is such an error too, and the message names `stdin()`, which reads it.
 - A line has at most 1 MB, without its end. A longer one is R004 with its number, `line 3 of the input has more than 1 MB`, as soon as the limit is passed. The rest of it, up to its end, is thrown away without being kept. Meanwhile `wait_line` says false, and then the next line
   comes with its right number, or the end.
-- An input that cannot be read, such as a folder, is R010 once, and then it has ended.
+- An input that cannot be read, such as a folder, is R010 once, and then it has ended. Whole lines that came before the error are given first. A piece of a line that is left then is dropped, because it may be the beginning of another command.
 - **So every error comes once, and what follows is a line or the end.** A loop with `try` around `read_line` always comes to None and does not turn without rest on one error.
 - A line that was taken stays taken. A `try` that fails gives back files, and no lines.
 
