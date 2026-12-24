@@ -167,8 +167,15 @@
 //! A generator with a fixed seed feeds random bytes and damaged good messages, and checks that nothing panics, that every
 //! call makes progress, and that no more is kept than the limits allow. What the crate writes, it reads back.
 //!
-//! Not tried: a real socket, a browser, and any other server, client or proxy on the other side. Nothing here was measured
-//! for speed. The Autobahn test suite, with which implementations of WebSocket are usually compared, was not run.
+//! Tried once by hand, and not kept as a test here, because it needs Python and a library: with bytes in memory, h11 and
+//! the `http.client` of Python read answers that this crate wrote, and wrote requests that this crate read. Damaged
+//! requests were given to h11 and to this crate, to see that both find the same requests where both accept. This crate
+//! refuses more than h11 does: most often `Content-Length` together with `Transfer-Encoding`, then methods that it does not
+//! know, values of headers that are not UTF-8, and lines that end with LF alone.
+//!
+//! Not tried: a real socket, a browser, and any other server, client or proxy at the other end of a connection. The
+//! frames of WebSocket met no other implementation at all. Nothing here was measured for speed. The Autobahn test suite,
+//! with which implementations of WebSocket are usually compared, was not run.
 #![deny(unsafe_code)]
 
 pub mod conn;

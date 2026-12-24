@@ -1,7 +1,7 @@
 //! SHA-1 and base64 against the vectors of their RFCs, and the handshake of WebSocket on both sides.
 use crate::handshake::{accept, accept_key, client_check, client_request, is_upgrade, offered_protocols, Accepted, HandshakeError};
 use crate::hash::{base64_decode, base64_encode, sha1};
-use crate::request::{parse, Limits, Request, Step};
+use crate::request::{parse, Limits, Request, Step, MAX_HEADER_BYTES};
 use crate::response::Context;
 
 fn hex(bytes: &[u8]) -> String {
@@ -208,6 +208,10 @@ fn the_client_checks_the_answer() {
     // An answer that never ends is refused at the limit
     let endless = format!("HTTP/1.1 101 x\r\n{}", "A: 1\r\n".repeat(20_000));
     assert_eq!(check(&endless), Err(HandshakeError::TooLong));
+    // The limit and one more
+    let nearly = format!("HTTP/1.1 101 x\r\nA: {}", "a".repeat(MAX_HEADER_BYTES - 19));
+    assert_eq!((nearly.len(), check(&nearly)), (MAX_HEADER_BYTES, Ok(None)));
+    assert_eq!(check(&format!("{nearly}a")), Err(HandshakeError::TooLong));
     let errors = [
         HandshakeError::Input("x".into()),
         HandshakeError::TooLong,

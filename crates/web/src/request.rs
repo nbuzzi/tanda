@@ -18,9 +18,13 @@ pub const MAX_CHUNK_LINE: usize = 256;
 /// The limits of one request. `Limits::default()` has the constants above. A caller may lower or raise each.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
+    /// Bytes of the request line, without its line end. More is 414.
     pub request_line: usize,
+    /// Bytes of all header lines and trailers, with their line ends. More is 431.
     pub header_bytes: usize,
+    /// Number of header lines and trailers. More is 431.
     pub headers: usize,
+    /// Bytes of the body, after the chunks are taken apart. More is 413.
     pub body: usize,
 }
 
