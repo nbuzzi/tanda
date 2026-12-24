@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::Instant;
 use tanda_core::ast::BinOp;
 use tanda_core::builtins::Cost;
+use tanda_core::value::Look;
 use tanda_core::{Host, Value};
 use tanda_std::Lib;
 
@@ -620,11 +621,11 @@ impl<'a> Vm<'a> {
             }
             Op::MapGet { d, map, k } => {
                 let Value::Map(map) = &r!(map) else { return Err(fault("a map")) };
-                r!(d) = Value::option(map.get(&tanda_core::value::Key(r!(k).clone())).cloned());
+                r!(d) = Value::option(map.get(&Look(&r!(k))).cloned());
             }
             Op::MapGetOr { d, map, k, other } => {
                 let Value::Map(map) = &r!(map) else { return Err(fault("a map")) };
-                r!(d) = map.get(&tanda_core::value::Key(r!(k).clone())).unwrap_or(&r!(other)).clone();
+                r!(d) = map.get(&Look(&r!(k))).unwrap_or(&r!(other)).clone();
             }
             Op::Combine { how, d, list, keys } => {
                 let (list, keys) = (take_value(&mut r!(list)), take_value(&mut r!(keys)));

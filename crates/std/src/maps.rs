@@ -1,14 +1,14 @@
 //! Maps, and the fields of Json data.
 use crate::{arg, bad, kind, map, quote, wrong, Lib, Table};
 use std::sync::Arc;
-use tanda_core::value::{Key, Map};
+use tanda_core::value::{Key, Look, Map};
 use tanda_core::{Error, Value};
 
 pub const TABLE: Table = &[
     ("map.len", Lib::Pure(|a, _| Ok(Value::Int(map(a, 0)?.len() as i64)))),
     ("map.is_empty", Lib::Pure(|a, _| Ok(Value::Bool(map(a, 0)?.is_empty())))),
-    ("map.get", Lib::Pure(|a, _| Ok(Value::option(map(a, 0)?.get(&key(a, 1)?).cloned())))),
-    ("map.has", Lib::Pure(|a, _| Ok(Value::Bool(map(a, 0)?.contains_key(&key(a, 1)?))))),
+    ("map.get", Lib::Pure(|a, _| Ok(Value::option(map(a, 0)?.get(&Look(arg(a, 1)?)).cloned())))),
+    ("map.has", Lib::Pure(|a, _| Ok(Value::Bool(map(a, 0)?.contains_key(&Look(arg(a, 1)?)))))),
     ("map.keys", Lib::Pure(|a, _| Ok(Value::list(map(a, 0)?.keys().map(|k| k.0.clone()).collect())))),
     ("map.values", Lib::Pure(|a, _| Ok(Value::list(map(a, 0)?.values().cloned().collect())))),
     (
@@ -31,8 +31,8 @@ pub const TABLE: Table = &[
             Ok(Value::option(change(place)?.shift_remove(&key)))
         }),
     ),
-    ("json.get", Lib::Pure(|a, _| Ok(Value::option(fields(a)?.get(&key(a, 1)?).filter(|v| !matches!(v, Value::Null)).cloned())))),
-    ("json.has", Lib::Pure(|a, _| Ok(Value::Bool(fields(a)?.contains_key(&key(a, 1)?))))),
+    ("json.get", Lib::Pure(|a, _| Ok(Value::option(fields(a)?.get(&Look(arg(a, 1)?)).filter(|v| !matches!(v, Value::Null)).cloned())))),
+    ("json.has", Lib::Pure(|a, _| Ok(Value::Bool(fields(a)?.contains_key(&Look(arg(a, 1)?)))))),
     ("json.keys", Lib::Pure(|a, _| Ok(Value::list(fields(a)?.keys().map(|k| k.0.clone()).collect())))),
     (
         "json.list",

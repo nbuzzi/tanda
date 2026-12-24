@@ -128,7 +128,26 @@ impl PartialEq for Key {
 }
 impl Eq for Key {}
 
+/// Looks for a key without making one: `map.get(&Look(&value))`.
+pub struct Look<'a>(pub &'a Value);
+
+impl indexmap::Equivalent<Key> for Look<'_> {
+    #[inline]
+    fn equivalent(&self, key: &Key) -> bool {
+        match (self.0, &key.0) {
+            (Value::Str(a), Value::Str(b)) => a == b,
+            (a, b) => a == b,
+        }
+    }
+}
+
 impl Hash for Key {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        Look(&self.0).hash(state)
+    }
+}
+
+impl Hash for Look<'_> {
     fn hash<H: Hasher>(&self, state: &mut H) {
         fn feed<H: Hasher>(value: &Value, state: &mut H) {
             match value {
@@ -142,7 +161,7 @@ impl Hash for Key {
                 _ => 4u8.hash(state),
             }
         }
-        feed(&self.0, state)
+        feed(self.0, state)
     }
 }
 

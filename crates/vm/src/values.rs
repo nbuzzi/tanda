@@ -6,7 +6,7 @@ use std::fmt::{self, Write};
 use std::mem::take;
 use std::sync::{Arc, OnceLock};
 use tanda_core::ast::BinOp;
-use tanda_core::value::{Key, Map, Record};
+use tanda_core::value::{Key, Look, Map, Record};
 use tanda_core::{Error, Value};
 
 /// Json data nested deeper than this is refused, like when it is read.
@@ -114,7 +114,7 @@ pub fn position(at: i64, len: usize) -> Result<usize, Fault> {
 pub fn index(from: &Value, at: &Value) -> Result<Value, Fault> {
     match (from, at) {
         (Value::List(items), Value::Int(i)) => Ok(items[position(*i, items.len())?].clone()),
-        (Value::Map(map), key) => map.get(&Key(key.clone())).cloned().ok_or_else(|| no_key(key, map)),
+        (Value::Map(map), key) => map.get(&Look(key)).cloned().ok_or_else(|| no_key(key, map)),
         (from, at) => Err(error("R002", format!("{} cannot be read at {}", kind(from), show(at)))),
     }
 }
@@ -206,11 +206,9 @@ pub fn walk<'v>(root: &'v mut Value, path: &[StepCode], regs: &[Value], cost: &m
                 &mut items(list, 0, cost)[i]
             }
             (Value::Map(map), StepCode::Index(r)) => {
-                let key = Key(regs[*r as usize].clone());
-                if !map.contains_key(&key) {
-                    return Err(no_key(&key.0, map));
-                }
-                entries(map, cost).get_mut(&key).ok_or_else(|| fault("a key"))?
+                let key = &regs[*r as usize];
+                let Some(i) = map.get_index_of(&Look(key)) else { return Err(no_key(key, map)) };
+                entries(map, cost).get_index_mut(i).ok_or_else(|| fault("a key"))?.1
             }
             (other, _) => return Err(error("R002", format!("{} has no parts that can change", kind(other)))),
         };
