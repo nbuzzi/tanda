@@ -1,12 +1,12 @@
 ---
 title: Funciones incluidas
-description: Las 163 funciones y métodos incluidos, con sus tipos y lo que tocan.
+description: Las 170 funciones y métodos incluidos, con sus tipos y lo que tocan.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 163. `tanda builtins PALABRA` busca lo mismo en la terminal.
+Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 170. `tanda builtins PALABRA` busca lo mismo en la terminal.
 
 `[T].map(fn(T) -> U) -> [U]` es un método: se llama `xs.map(f)`. `T`, `U`, `K`, `V` y `E` son cualquier tipo. Una función sin punto adelante también se puede llamar como método de su primer argumento: `read(p)` y `p.read()` son lo mismo. Un rango sirve donde sirve una lista de Int.
 
@@ -43,6 +43,8 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-get"><b>get</b>(Str) <i>-&#62;</i> Resp</code> | `net` | Pide una dirección con HTTP GET. Error R013 si no hay conexión en 30 segundos, si el estado es 400 o más y después de 10 redirecciones; error R004 si la respuesta no es texto. Los nombres de `headers` van en minúsculas: `get(url).headers["content-type"]`. |
 | <code id="fn-post"><b>post</b>(Str, Str, &#123;Str: Str&#125;) <i>-&#62;</i> Resp</code> | `net` | Envía un texto con HTTP POST y estos encabezados. Sin `content-type` va como texto común, así que JSON lo necesita: `post(url, data.to_json(), {"content-type": "application/json"})`. Los errores son los de `get`. En un plan se rechaza, y nada lo puede deshacer. |
 | <code id="fn-env"><b>env</b>(Str) <i>-&#62;</i> Option&#60;Str&#62;</code> | `env` | El valor de una variable del entorno, o None si no está definida. Una variable definida y vacía es `Some("")`. |
+| <code id="fn-args"><b>args</b>() <i>-&#62;</i> [Str]</code> | `read` | Los textos que van después de `--` en la línea de comandos: con `tanda p.tanda -- a.csv 10`, `args()` da `["a.csv", "10"]`. Sin ellos es una lista vacía, y siempre lo es en la herramienta del servidor MCP. Un número se lee con `args()[1].int()`. |
+| <code id="fn-stdin"><b>stdin</b>() <i>-&#62;</i> Str</code> | `read` | El texto de la entrada estándar, completo: `git log \| tanda p.tanda`. Si lo pedís otra vez, es el mismo texto. Error R010 si no llega nada por un pipe, si el programa mismo vino por la entrada estándar (`tanda -`), en los tests, y en la herramienta del servidor MCP. |
 
 ## En todas partes
 
@@ -131,6 +133,11 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-bytes-text">Bytes.<b>text</b>() <i>-&#62;</i> Str</code> | Los bytes leídos como UTF-8. Error R004 si no son válidos, con el lugar del primero que falla. |
 | <code id="fn-bytes-sha256">Bytes.<b>sha256</b>() <i>-&#62;</i> Str</code> | El SHA-256 en hexadecimal, 64 letras minúsculas y dígitos. De un archivo: `read_bytes(path).sha256()`. |
 | <code id="fn-bytes-base64">Bytes.<b>base64</b>() <i>-&#62;</i> Str</code> | Los bytes en Base64 con el alfabeto habitual, con `=` al final. `"hi".bytes().base64()` da `"aGk="`. |
+| <code id="fn-bytes-get">Bytes.<b>get</b>(Int) <i>-&#62;</i> Option&#60;Int&#62;</code> | El byte de esa posición como un Int de 0 a 255, o None si no está. Las posiciones empiezan en 0. `"hi".bytes().get(0)` da `Some(104)`. |
+| <code id="fn-bytes-list">Bytes.<b>list</b>() <i>-&#62;</i> [Int]</code> | Cada byte como un Int de 0 a 255. `"hi".bytes().list()` da `[104, 105]`. Error R009 con más de 10 millones de bytes. |
+| <code id="fn-bytes-hex">Bytes.<b>hex</b>() <i>-&#62;</i> Str</code> | Los bytes en hexadecimal, con 2 letras minúsculas o dígitos por cada uno. `"hi".bytes().hex()` da `"6869"`. |
+| <code id="fn-bytes-int_be">Bytes.<b>int_be</b>(Int, Int) <i>-&#62;</i> Int</code> | `b.int_be(at, size)` lee el número sin signo que hay en `size` bytes, de 1 a 8, desde la posición `at`, con la parte más grande primero. `"AQI=".unbase64().int_be(0, 2)` da `258`. Error R002 si se pasa del final, R001 si 8 bytes son más de lo que entra en un Int. |
+| <code id="fn-bytes-int_le">Bytes.<b>int_le</b>(Int, Int) <i>-&#62;</i> Int</code> | Como `int_be`, con la parte más chica primero. `"AQI=".unbase64().int_le(0, 2)` da `513`. |
 
 ## Json
 

@@ -26,7 +26,11 @@ fn main() {
             eprintln!("{info}\n{}", std::backtrace::Backtrace::force_capture());
         }
     }));
-    let code = args::parse(std::env::args_os().skip(1).map(|arg| arg.to_string_lossy().into_owned()))
+    let words = std::env::args_os().skip(1).map(|arg| arg.into_string());
+    let code = words
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|arg| format!("the argument {arg:?} is not valid text"))
+        .and_then(args::parse)
         .map_err(|msg| Stop(2, msg))
         .and_then(|(command, settings)| start(command, settings))
         .unwrap_or_else(|Stop(code, msg)| {
@@ -64,11 +68,12 @@ fn start(command: Command, mut set: Settings) -> Result<i32, Stop> {
         Command::Version => show(concat!("tanda ", env!("CARGO_PKG_VERSION"))),
         Command::Guide => show(GUIDE),
         Command::Builtins(word) => show(&tools::builtins(word.as_deref()).map_err(|msg| Stop(1, msg))?),
-        Command::Run(from) => return run(&source(&from)?, &set),
+        Command::Run(from) => return run(&source(&from)?, &set, from != Source::Stdin),
         Command::Check(from) => return check(&from, &set),
         Command::Test(from) => return test(&source(&from)?, &set),
         Command::Undo => return undo(&set),
         Command::Lsp => return tanda_lsp::serve(std::io::stdin(), std::io::stdout()).map_err(|e| Stop(1, e.to_string())),
+        Command::IdeServer => tanda_ide::serve(std::io::stdin(), std::io::stdout(), |_| tanda_ide::Basic, || std::process::exit(1)),
         Command::Mcp => {
             let jobs = Arc::new(Jobs::default());
             let ours = jobs.clone();
@@ -130,14 +135,15 @@ fn refuse(failure: &Failure, set: &Settings) -> i32 {
     exit_code(failure)
 }
 
-fn run(source: &str, set: &Settings) -> Result<i32, Stop> {
+/// `stdin` is false when the program itself came from there.
+fn run(source: &str, set: &Settings, stdin: bool) -> Result<i32, Stop> {
     let job = job();
     let end = if set.json {
-        let report = run::run(source, set, set.plan, &job, output::data);
+        let report = run::run(source, set, run::Mode { plan: set.plan, stdin }, &job, output::data);
         show(&output::json(&report, set.plan).to_string());
         report.end.map(|_| ())
     } else {
-        let report = run::run(source, set, set.plan, &job, |value| Ok(output::Shown::new(value)));
+        let report = run::run(source, set, run::Mode { plan: set.plan, stdin }, &job, |value| Ok(output::Shown::new(value)));
         let (text, error) = output::text(&report, set.plan, if set.all { Cut::No } else { Cut::Command });
         show(&text);
         write(std::io::stderr(), &error);

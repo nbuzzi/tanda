@@ -885,6 +885,7 @@ dependencies = [
  "tanda-check",
  "tanda-core",
  "tanda-host",
+ "tanda-ide",
  "tanda-lsp",
  "tanda-std",
  "tanda-syntax",
@@ -928,6 +929,14 @@ dependencies = [
  "url",
  "windows-sys 0.59.0",
  "xxhash-rust",
+]
+
+[[package]]
+name = "tanda-ide"
+version = "0.2.0"
+dependencies = [
+ "getrandom 0.4.4",
+ "serde_json",
 ]
 
 [[package]]

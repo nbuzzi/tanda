@@ -780,6 +780,7 @@ impl Cx<'_> {
                 let index = self.value(index);
                 let hint = match (of, &index.kind) {
                     (Type::Str, _) => ": write s[i..i+1] or s.chars()[i]".to_string(),
+                    (Type::Bytes, _) => ": write b.get(i), or b[i..j] for a part".to_string(),
                     (Type::Tuple(_), ExprKind::Const(Value::Int(i))) => format!(": write .{i}"),
                     (Type::Record(_), ExprKind::Const(Value::Str(s))) => format!(": write .{s}"),
                     (Type::Option(_) | Type::Result(..), _) => ": take the value out first with ? or .or(...)".to_string(),

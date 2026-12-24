@@ -29,7 +29,7 @@ mod run {
 }
 
 use base64::prelude::{Engine, BASE64_STANDARD};
-use files::{Files, Memory};
+use files::{Files, Given, Memory};
 use output::{Cut, Shown};
 use report::{Failure, Problem, Report, Tested};
 use serde_json::{json, Value as Json};
@@ -49,6 +49,7 @@ const SECONDS: u64 = 10;
 /// ```
 ///
 /// `do` is `check`, `fix`, `run`, `plan` or `test`. `seconds` and `steps` are limits. With `cut`, long output is shortened as in the command.
+/// `args` is a list of texts and `stdin` a text: what the program gets from `args()` and `stdin()`.
 ///
 /// Every answer has `ok`, `out` and `error`, the two texts that the command writes, and `problems` with their places in units of UTF-16,
 /// as JavaScript counts. Then `steps`, `changes` with their diffs, `files` with all files after a run that changed some, `tests`,
@@ -71,6 +72,10 @@ pub fn answer(request: &str) -> String {
         bytes: BYTES,
         ..Limits::default()
     };
+    let given = Given {
+        args: request["args"].as_array().into_iter().flatten().filter_map(|a| a.as_str().map(String::from)).collect(),
+        stdin: request["stdin"].as_str().map(String::from),
+    };
     let cut = if request["cut"] == true { Cut::Command } else { Cut::No };
     let out = match request["do"].as_str() {
         Some("check") => match check(source) {
@@ -81,8 +86,8 @@ pub fn answer(request: &str) -> String {
             let fixed = fix::repair(source, |text| check(text).err().unwrap_or_default());
             json!({"ok": true, "out": "", "error": "", "problems": [], "source": fixed})
         }
-        Some("run") => run(source, files, &limits, false, cut),
-        Some("plan") => run(source, files, &limits, true, cut),
+        Some("run") => run(source, files, given, &limits, false, cut),
+        Some("plan") => run(source, files, given, &limits, true, cut),
         Some("test") => test(source, files, &limits),
         other => return wrong(&format!("there is nothing to do with the name {}", other.unwrap_or("(none)"))),
     };
@@ -98,12 +103,12 @@ fn check(source: &str) -> Result<hir::Program, Vec<Diag>> {
     tanda_check::check(&tree, source)
 }
 
-fn run(source: &str, files: Files, limits: &Limits, plan: bool, cut: Cut) -> Json {
+fn run(source: &str, files: Files, given: Given, limits: &Limits, plan: bool, cut: Cut) -> Json {
     let program = match check(source) {
         Ok(program) => program,
         Err(diags) => return refused(diags, source),
     };
-    let host = Memory::new(files);
+    let host = Memory::new(files, given);
     let mut steps = 0;
     let end = host.declare(&program.needs).and_then(|()| {
         let (value, used) = tanda_vm::run_counted(&program, &host, limits);
@@ -134,7 +139,7 @@ fn test(source: &str, files: Files, limits: &Limits) -> Json {
     let (mut all, mut problems, mut steps) = (vec![], vec![], 0);
     let mut answer = json!({});
     for (index, (name, _)) in program.tests.iter().enumerate() {
-        let host = Memory::new(files.clone());
+        let host = Memory::new(files.clone(), Given::default());
         let end = host.declare(&program.needs).and_then(|()| {
             let (end, used) = tanda_vm::run_test_counted(&program, index, &host, limits);
             steps += used;

@@ -51,7 +51,14 @@ struct State {
     refused: BTreeSet<&'static str>,
 }
 
-pub struct Memory(Mutex<State>);
+/// What the page gives to a program besides its files.
+#[derive(Debug, Clone, Default)]
+pub struct Given {
+    pub args: Vec<String>,
+    pub stdin: Option<String>,
+}
+
+pub struct Memory(Mutex<State>, Given);
 
 /// A path as a program or a page writes it, from the project on. None when it leads out of it or names nothing.
 pub fn plain(path: &str) -> Option<String> {
@@ -536,7 +543,7 @@ fn change(path: &str, from: Option<&str>, before: Option<&Bytes>, after: Option<
 }
 
 impl Memory {
-    pub fn new(files: Files) -> Memory {
+    pub fn new(files: Files, given: Given) -> Memory {
         let mut nodes = BTreeMap::new();
         let time = clock::seconds();
         for (path, bytes) in &files {
@@ -548,7 +555,7 @@ impl Memory {
         }
         let state =
             State { base: files, nodes, history: vec![], declared: vec![], printed: vec![], size: 0, dropped: 0, refused: BTreeSet::new() };
-        Memory(Mutex::new(state))
+        Memory(Mutex::new(state), given)
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -631,6 +638,11 @@ impl Host for Memory {
                 state.refused.insert("env");
                 Ok(Value::None)
             }
+            "args" => Ok(Value::list(self.1.args.iter().map(Value::str).collect())),
+            "stdin" => match &self.1.stdin {
+                Some(text) => Ok(Value::str(text)),
+                None => Err(no_file("nothing is given to the standard input".into())),
+            },
             _ => Err(no_file(format!("the host has no function {name}"))),
         }
     }

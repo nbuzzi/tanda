@@ -43,9 +43,11 @@ fn places_count_as_in_javascript() {
 
 #[test]
 fn what_a_browser_does_not_have_is_named() {
-    for (source, kind) in
-        [("needs exec\nexec(\"ls\", [])", "exec"), ("needs net\nget(\"https://example.com\").status", "net"), ("needs read\nread(\"../x\")", "path")]
-    {
+    for (source, kind) in [
+        ("needs exec\nexec(\"ls\", [])", "exec"),
+        ("needs net\nget(\"https://example.com\").status", "net"),
+        ("needs read\nread(\"../x\")", "path"),
+    ] {
         let answer = run(source);
         assert_eq!((answer["problems"][0]["code"].as_str(), &answer["refused"]), (Some("R011"), &json!([kind])), "{answer}");
     }
@@ -72,4 +74,13 @@ fn a_wrong_request_is_answered() {
     {
         assert_eq!(ask(json!({"do": "run", "source": "1", "files": files}))["ok"], false);
     }
+}
+
+#[test]
+fn a_program_gets_arguments_and_input() {
+    let source = "(args(), stdin())";
+    let answer = ask(json!({"do": "run", "source": source, "files": [], "args": ["a", "b c"], "stdin": "x\n"}));
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert!(answer["out"].as_str().unwrap().contains("b c"), "{answer}");
+    assert_eq!(ask(json!({"do": "run", "source": source, "files": []}))["problems"][0]["code"], "R010");
 }
