@@ -8,6 +8,10 @@
 #![deny(unsafe_code)]
 
 pub mod flate;
+mod picture;
+pub mod png;
+
+pub use picture::Picture;
 
 /// The longest side of a picture, in pixels. The same as for a canvas of `tanda-window`.
 pub const MAX_SIDE: u32 = 16_384;
@@ -15,6 +19,49 @@ pub const MAX_SIDE: u32 = 16_384;
 pub const MAX_PIXELS: u64 = 36_000_000;
 /// The most bytes of a file that is read.
 pub const MAX_FILE_BYTES: usize = 1 << 28;
+
+/// What a caller allows. Each number counts only as far as it is below the constant of the same name: a caller can lower a limit, and
+/// cannot raise it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// The longest side, in pixels
+    pub side: u32,
+    /// The most pixels
+    pub pixels: u64,
+    /// The most bytes of a file
+    pub file_bytes: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Limits {
+        Limits { side: MAX_SIDE, pixels: MAX_PIXELS, file_bytes: MAX_FILE_BYTES }
+    }
+}
+
+impl Limits {
+    /// Refuses a size that has no pixels, or more than are allowed.
+    pub(crate) fn size(&self, width: u32, height: u32) -> Result<(), Error> {
+        let (side, pixels) = (self.side.min(MAX_SIDE), self.pixels.min(MAX_PIXELS));
+        if width == 0 || height == 0 {
+            return broken(format!("a picture of {width} by {height} has no pixels"));
+        }
+        if width > side || height > side || u64::from(width) * u64::from(height) > pixels {
+            return Err(Error::Limit(format!(
+                "a picture of {width} by {height} is too big: at most {side} on a side and {pixels} pixels together"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Refuses a file that is longer than allowed. `kind` is "PNG" or "BMP".
+    pub(crate) fn file(&self, kind: &str, bytes: usize) -> Result<(), Error> {
+        let most = self.file_bytes.min(MAX_FILE_BYTES);
+        if bytes > most {
+            return Err(Error::Limit(format!("the {kind} file has {bytes} bytes, and at most {most} are possible")));
+        }
+        Ok(())
+    }
+}
 
 /// Why something did not work. The text is one line for the user.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,4 +85,9 @@ impl std::error::Error for Error {}
 
 pub(crate) fn broken<T>(text: impl Into<String>) -> Result<T, Error> {
     Err(Error::Broken(text.into()))
+}
+
+/// "1 byte", "2 bytes"
+pub(crate) fn count(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }

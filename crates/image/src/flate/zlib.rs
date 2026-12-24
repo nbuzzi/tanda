@@ -1,6 +1,6 @@
 //! The wrapper of zlib (RFC 1950): two bytes in front of deflate data, and the Adler-32 of the plain data behind it.
 use super::{adler32, inflate_part};
-use crate::{broken, Error};
+use crate::{broken, count, Error};
 
 /// Unpacks zlib data. The header and the checksum are checked, nothing may follow, and more than `limit` bytes is `Error::Limit`.
 pub fn decode(data: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
@@ -23,7 +23,7 @@ pub fn decode(data: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
         return broken("the zlib data has a wrong Adler-32 checksum: it is damaged");
     }
     if rest.len() > used + 4 {
-        return broken(format!("{} bytes follow the end of the zlib data", rest.len() - used - 4));
+        return broken(format!("the zlib data has {} after its end", count(rest.len() - used - 4, "byte")));
     }
     Ok(out)
 }

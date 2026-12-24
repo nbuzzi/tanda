@@ -355,8 +355,8 @@ def make_png():
     bad("order-no-idat", SIGNATURE + head + end, "broken", "no IDAT")
     bad("order-idat-apart", SIGNATURE + head + chunk(b"IDAT", idat[8:20]) + chunk(b"tEXt", b"a\0b") + chunk(b"IDAT", idat[20:-4]) + end,
         "broken", "IDAT|together")
-    bad("order-after-iend", whole + chunk(b"tEXt", b"a\0b"), "broken", "follow IEND")
-    bad("order-bytes-after-iend", whole + b"\0", "broken", "follow IEND")
+    bad("order-after-iend", whole + chunk(b"tEXt", b"a\0b"), "broken", "after IEND|has to end")
+    bad("order-bytes-after-iend", whole + b"\0", "broken", "after IEND|has to end")
     bad("iend-with-data", SIGNATURE + head + idat + chunk(b"IEND", b"x"), "broken", "IEND|not 0")
     bad("critical-unknown", SIGNATURE + head + chunk(b"ABCD", b"x") + idat + end, "unsupported", "ABCD")
     bad("critical-apple", SIGNATURE + chunk(b"CgBI", bytes(4)) + head + idat + end, "broken", "CgBI|not with IHDR")
@@ -426,7 +426,7 @@ def make_png():
     bad("data-too-short", with_data(zlib.compress(raw[:-1])), "broken", "IDAT|38 bytes|39")
     bad("data-too-long", with_data(zlib.compress(raw + b"\0")), "broken", "IDAT|more")
     bad("data-one-row-more", with_data(zlib.compress(raw + raw[:13])), "broken", "IDAT|more")
-    bad("data-after-zlib", with_data(packed + b"\0"), "broken", "IDAT|follow")
+    bad("data-after-zlib", with_data(packed + b"\0"), "broken", "IDAT|after its end")
     bad("data-filter-5", with_data(zlib.compress(raw[:13] + b"\x05" + raw[14:])), "broken", "IDAT|row 1|filter 5")
     bad("data-block-type", with_data(b"\x78\x9c\x07\x00"), "broken", "IDAT|type 3")
     # A small file that asks for a great deal of memory: 10 million zeros for a picture of one pixel

@@ -1,12 +1,12 @@
 //! Unpacks deflate data (RFC 1951): stored blocks, fixed codes and codes that a block brings. A bad stream is an error, whatever it
 //! is, and the output never grows beyond the limit of the caller.
-use crate::{broken, Error};
+use crate::{broken, count, Error};
 
 /// Unpacks `data`, which has to be one whole deflate stream and nothing after it. More than `limit` bytes of output is `Error::Limit`.
 pub fn inflate(data: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
     let (out, used) = inflate_part(data, limit)?;
     if used != data.len() {
-        return broken(format!("{} bytes follow the end of the deflate data", data.len() - used));
+        return broken(format!("the deflate data has {} after its end", count(data.len() - used, "byte")));
     }
     Ok(out)
 }

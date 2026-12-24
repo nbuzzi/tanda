@@ -321,8 +321,8 @@ bad order-two-ihdr.png broken IHDR|twice
 bad order-ihdr-late.png broken IHDR|twice
 bad order-no-idat.png broken no IDAT
 bad order-idat-apart.png broken IDAT|together
-bad order-after-iend.png broken follow IEND
-bad order-bytes-after-iend.png broken follow IEND
+bad order-after-iend.png broken after IEND|has to end
+bad order-bytes-after-iend.png broken after IEND|has to end
 bad iend-with-data.png broken IEND|not 0
 bad critical-unknown.png unsupported ABCD
 bad critical-apple.png broken CgBI|not with IHDR
@@ -380,7 +380,7 @@ bad data-empty.png broken IDAT
 bad data-too-short.png broken IDAT|38 bytes|39
 bad data-too-long.png broken IDAT|more
 bad data-one-row-more.png broken IDAT|more
-bad data-after-zlib.png broken IDAT|follow
+bad data-after-zlib.png broken IDAT|after its end
 bad data-filter-5.png broken IDAT|row 1|filter 5
 bad data-block-type.png broken IDAT|type 3
 bad bomb.png broken IDAT|more

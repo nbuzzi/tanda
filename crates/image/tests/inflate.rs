@@ -34,7 +34,7 @@ fn unpacks_what_zlib_packed() {
                 }
                 let mut longer = stream.clone();
                 longer.push(0);
-                assert_eq!(inflate(&longer, limit), Err(Error::Broken("1 bytes follow the end of the deflate data".into())), "{name}");
+                assert_eq!(inflate(&longer, limit), Err(Error::Broken("the deflate data has 1 byte after its end".into())), "{name}");
             }
             "dictionary" => assert!(matches!(zlib::decode(&stream, limit), Err(Error::Unsupported(text)) if text.contains("dictionary"))),
             _ => panic!("{line}"),
@@ -254,7 +254,7 @@ fn zlib_headers() {
     assert_eq!(with(&|d| d[7] = 2), "the zlib data has a wrong Adler-32 checksum: it is damaged");
     assert_eq!(with(&|d| d.truncate(7)), "the zlib data ends too early: its checksum is missing");
     assert_eq!(with(&|d| d.truncate(4)), "the zlib data ends too early: its checksum is missing");
-    assert_eq!(with(&|d| d.push(0)), "1 bytes follow the end of the zlib data");
+    assert_eq!(with(&|d| d.push(0)), "the zlib data has 1 byte after its end");
     // A window of 256 bytes in the header is good
     assert_eq!(zlib::decode(&hex("081d030000000001"), 0), Ok(vec![]));
 }
