@@ -385,3 +385,28 @@ pub fn tests(script: &Script, set: &Settings, job: &Job) -> Result<Vec<Tested>, 
 pub fn undo(set: &Settings, job: &Job) -> Result<TakenBack, Error> {
     job.last(|| tanda_host::undo(&set.root, &|| job.check()))
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use tanda_core::Effect;
+
+    /// The run ends its wait and takes back its files before the stop comes to it.
+    #[test]
+    fn a_stop_says_what_the_run_could_not_take_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let options = Options { root: dir.path().into(), exec: Allow::All, ..Options::default() };
+        let host = Arc::new(LocalHost::new(options).unwrap());
+        host.declare(&[Effect::Write, Effect::Exec].map(|effect| Need { effect, scope: vec![] })).unwrap();
+        let job = Job::default();
+        job.begin(&host).unwrap();
+        host.call("write", &[Value::str("x"), Value::str("1")], &[]).unwrap();
+        // It finds the change on the disk.
+        host.call("exec", &[Value::str("true"), Value::list(vec![])], &[]).unwrap();
+        std::fs::write(dir.path().join("x"), "another").unwrap();
+        let told = job.undo().unwrap_err();
+        assert!(told.msg.contains('x'), "{told}");
+        assert_eq!(job.stop(), Err(told));
+        assert_eq!(job.stop(), Ok(()));
+    }
+}
