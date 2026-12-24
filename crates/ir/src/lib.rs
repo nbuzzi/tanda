@@ -3,6 +3,11 @@
 //!
 //! Plain data with positions instead of references, because this will be written in Tanda one day.
 pub mod abi;
+pub mod flow;
+mod text;
+mod verify;
+pub use text::{parse, print, print_func};
+pub use verify::verify;
 
 /// A position in `Func::kinds`
 pub type Val = u32;
@@ -287,6 +292,13 @@ pub enum End {
 }
 
 impl Op {
+    /// The values that it reads, in order
+    pub fn reads(&self) -> Vec<Val> {
+        let mut all = vec![];
+        self.uses(&mut |v| all.push(v));
+        all
+    }
+
     /// Calls `f` with each value that it reads, in order.
     pub fn uses(&self, f: &mut dyn FnMut(Val)) {
         match self {
@@ -320,6 +332,13 @@ impl Op {
 }
 
 impl End {
+    /// The values that it reads, in order
+    pub fn reads(&self) -> Vec<Val> {
+        let mut all = vec![];
+        self.uses(&mut |v| all.push(v));
+        all
+    }
+
     pub fn uses(&self, f: &mut dyn FnMut(Val)) {
         match self {
             End::Jump(to) => to.args.iter().for_each(|a| f(*a)),
@@ -350,5 +369,12 @@ impl End {
             }
             End::Ret(_) | End::Trap => {}
         }
+    }
+
+    /// The blocks that it leads to, in order
+    pub fn to_blocks(&self) -> Vec<Block> {
+        let mut all = vec![];
+        self.ways(&mut |to| all.push(to.block));
+        all
     }
 }

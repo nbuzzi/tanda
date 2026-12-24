@@ -32,82 +32,123 @@ A function is a list of blocks of code. The first one has the parameters of the 
 
 ## Text form
 
-Printed by `ir::print` and read by `ir::parse`, which gives the same module again. Tests of every part use it.
+Printed by `ir::print` and read by `ir::parse`, which gives the same module again. Tests of every part use it. What stands in a frame like the next one is read by a test and has to be right.
 
-```text
+```ir
 layout l0 16 { ptr @0 int @8 }
-layout l1 24 { int @0 ptr? @8 bool @16 }
+layout l1 24 { int @0 ptr? @8 bool @16 tag @20 }
+layout l2 0 { }
 block k0 text
 block k1 list l0
 block k2 box l1
-block k3 func l0
+block k3 func l2
 block k4 value
-static s0 text k0 "a \"quoted\" text\n"
-site 0 12 17
+static s0 text k0 "a \"quoted\" text\n\xc3\xa9"
+site 0 12 17 f0
+export f0
 
 func f0 "sum" (int, int) -> (int, int) {
 b0(v0: int, v1: int):
   v2 = int 0
   jump b1(v0, v2)
 b1(v3: int, v4: int):
-  v5 = lt v3, v1
-  br v5, b2, b4(v4)
+  v5 = le v3, v1
+  br v5, b2, b5(v2, v4)
 b2:
   v6, v7 = add.over v4, v3
-  br v7, b3, b5(v6)
+  br v7, b3, b4
 b3 cold:
-  v8 = rt fail_int(0, 0, v4, v3)
-  ...
+  v8 = int 0
+  v9 = int 0
+  v10 = rt fail_int(v8, v4, v3, v9)
+  jump b5(v10, v8)
+b4:
+  v11 = int 1
+  v12 = add v3, v11
+  jump b1(v12, v6)
+b5(v13: int, v14: int):
+  ret v13, v14
+}
 ```
 
-- `lN`, `kN`, `sN`, `fN`, `bN`, `vN` are positions. In the text they come in order, and values are numbered as they appear.
-- `ptr?` is a part that may be null. `cold` marks a block that runs rarely.
-- `;` begins a comment up to the end of the line.
-- Floats are written as their bits: `float 0x3ff0000000000000`, with the number in a comment.
-- Arguments of `rt` that are small constants are values like all others; the example above is shortened.
+- Each declaration, head of a function or block, operation and end stands on one line. `;` begins a comment up to the end of the line. Blank lines and spaces mean nothing.
+- `lN`, `kN`, `sN`, `fN`, `bN` and sites are positions, and come in order in the text. The kinds of declarations may be mixed, and a function may call one that stands below.
+- `vN` is a position in `kinds`. It stands where the value is made, once in the function, and values are usually numbered as they appear. After a pass they may not be, and some are left over: `gone v3: int, v8: ptr`
+  as the first line of a function has the kinds of values that nobody makes.
+- The kind of a value stands behind it when it is a parameter of a block. After an operation it follows from the operation. Only where it does not, which is a `select` between values that stand further down or
+  a mistake, it is written there too: `v5: ptr = select v1, v6, v7`.
+- A layout has its size, then its parts with their places. `ptr?` is a part that may be null.
+- A static has the position of its block and its bytes. In quotes, `\"`, `\\`, `\n`, `\r`, `\t` and `\x00` with two digits are escapes. Everything that is not a sign of ASCII is printed as `\x..`; when it is
+  read, it stands for its bytes in UTF-8. The name of a function is written in the same way.
+- `site N FROM TO fN`: bytes in the source, and the function that this belongs to.
+- `export f0, f3` has the functions that the runtime calls.
+- `cold` marks a block that runs rarely: `b3 cold:` or `b3(v8: int) cold:`.
+- Whole numbers are written in ten digits with their sign, and may be read as `0x..` too.
+- Floats are written as their bits, `float 0x3ff0000000000000`, with the number in a comment.
 
 ## Operations
 
 `a, b, c` are values, `n` a constant. "Wraps" means that bits above 64 are lost.
 
-| Operation | Gives | Meaning |
-|---|---|---|
-| `int n`, `bool n`, `float 0x..`, `null` | one | constants |
-| `static sN` | ptr | address of a constant block, count below 0 |
-| `func fN` | addr | address of the code of a function |
-| `context` | addr | the context of this run |
-| `add sub mul and or xor` a, b | int | wraps |
-| `shl shr sar` a, b | int | b is 0 to 63 |
-| `add.over sub.over mul.over` a, b | int, bool | the second is 1 when the first does not fit |
-| `div rem` a, b | int | toward zero. Never with b = 0 or with the smallest Int and -1: `lower` makes the branches before |
-| `eq ne lt le gt ge` a, b | bool | int, with sign. `eq` and `ne` also for bool, ptr, addr |
-| `ult` a, b | bool | int, without sign: one look for `0 <= a < b` |
-| `feq fne flt fle fgt fge` a, b | bool | IEEE: with a NaN only `fne` is 1 |
-| `fadd fsub fmul fdiv` a, b | float | never joined, never in another order |
-| `fneg fabs fsqrt` a | float | `fneg` turns the sign bit, also of 0 and NaN |
-| `tofloat` a | float | from int, to the nearest |
-| `toint` a | int | cuts. Only for a Float that fits |
-| `bits` a, `unbits` a | int, float | the same 64 bits |
-| `not` a | bool | |
-| `word` a | int | of a bool |
-| `select` c, a, b | kind of a | a when c. Both are ready before |
-| `load.K` p + n | K | K is `int float ptr` (8 bytes), `tag` (4, gives int), `bool` (1), `addr` (8, only the code in the block of a function). p is ptr or addr |
-| `store.K` p + n, a | none | |
-| `offset` p, a | addr | p + a, in bytes |
-| `item` p, a, size + n | addr | p + a * size + n |
-| `retain` p | none | one reference more. Nothing for null and constants |
-| `release` p | none | one less, and frees at 0. Nothing for null and constants |
-| `step n` | bool | takes n steps, 1 to 2^31 - 1. 1 when `rt look` has to be called |
-| `stepby` a | bool | the same with a number that is only known now, and is not negative |
-| `enter` | bool | before each call that counts for depth. 1 when it is too deep. Always takes one |
-| `leave` | none | gives it back: right after the call, before the status is looked at, and on the way out when `enter` gave 1 |
-| `call fN(...)` | its results | |
-| `callptr p(...) -> (...)` | as written | p is an addr of code |
-| `rt name(...)` | as in the table | a function of the runtime |
+| Operation | Example | Gives | Meaning |
+|---|---|---|---|
+| `int n`, `bool n` | `v0 = int -5`, `v0 = bool 1` | int, bool | constants |
+| `float 0x..`, `null` | `v0 = float 0xbff0000000000000`, `v0 = null` | float, ptr | constants |
+| `static sN` | `v0 = static s0` | ptr | address of a constant block, count below 0 |
+| `func fN` | `v0 = func f3` | addr | address of the code of a function. A function whose address is taken anywhere in the module is the code of a function value, see below |
+| `context` | `v0 = context` | addr | the context of this run |
+| `add sub mul and or xor` a, b | `v2 = add v0, v1` | int | wraps |
+| `shl shr sar` a, b | `v2 = sar v0, v1` | int | b is 0 to 63 |
+| `add.over sub.over mul.over` a, b | `v2, v3 = mul.over v0, v1` | int, bool | the first wraps, the second is 1 when it does not fit |
+| `div rem` a, b | `v2 = rem v0, v1` | int | toward zero. Never with b = 0 or with the smallest Int and -1: `lower` makes the branches before |
+| `eq ne lt le gt ge` a, b | `v2 = le v0, v1` | bool | int, with sign. `eq` and `ne` also for bool, ptr, addr |
+| `ult` a, b | `v2 = ult v0, v1` | bool | int, without sign: one look for `0 <= a < b` |
+| `feq fne flt fle fgt fge` a, b | `v2 = flt v0, v1` | bool | IEEE: with a NaN only `fne` is 1 |
+| `fadd fsub fmul fdiv` a, b | `v2 = fdiv v0, v1` | float | never joined, never in another order |
+| `fneg fabs fsqrt` a | `v1 = fneg v0` | float | `fneg` turns the sign bit, `fabs` clears it, also of 0 and NaN |
+| `tofloat` a | `v1 = tofloat v0` | float | from int, to the nearest |
+| `toint` a | `v1 = toint v0` | int | cuts. Only for a Float that fits |
+| `bits` a, `unbits` a | `v1 = bits v0` | int, float | the same 64 bits |
+| `not` a | `v1 = not v0` | bool | |
+| `word` a | `v1 = word v0` | int | of a bool |
+| `select` c, a, b | `v3 = select v0, v1, v2` | kind of a | a when c. Both are ready before |
+| `load.K` p + n | `v1 = load.int v0 + 24` | K | K is `int float ptr` (8 bytes), `tag` (4, gives int), `bool` (1), `addr` (8, only the code in the block of a function). p is ptr or addr. n may be negative, and `v0 - 8` is how it is written |
+| `store.K` p + n, a | `store.ptr v0 + 0, v1` | none | |
+| `offset` p, a | `v2 = offset v0, v1` | addr | p + a, in bytes |
+| `item` p, a, size + n | `v2 = item v0, v1, 24 + 32` | addr | p + a * size + n |
+| `retain` p | `retain v0` | none | one reference more. Nothing for null and constants |
+| `release` p | `release v0` | none | one less, and frees at 0. Nothing for null and constants |
+| `step n` | `v0 = step 1` | bool | takes n steps, 1 to 2^31 - 1. 1 when `left` is below 0 then and `rt look` has to be called |
+| `stepby` a | `v1 = stepby v0` | bool | the same with a number that is only known now, and is not negative |
+| `enter` | `v0 = enter` | bool | before each call that counts for depth. Takes one of what is left, always. 1 when that is below 0 then, or the stack is nearly used up |
+| `leave` | `leave` | none | gives it back: right after the call, before the status is looked at, and on the way out when `enter` gave 1 |
+| `call fN(...)` | `v2, v3 = call f1(v0, v1)` | its results | |
+| `callptr p(...) -> (...)` | `v2, v3 = callptr v0(v1) -> (int, float)` | as written | p is an addr of code, and the first argument the block of the function |
+| `rt name(...)` | `v1 = rt too_deep(v0)` | as in the table | a function of the runtime |
+| with more results | `v2, v3 = rt call(v0, v1) -> (int, ptr)` | as written | all of them are written, the fixed ones first. `-> ()` when there are none |
 
-The end of a block: `jump bN(...)`, `br c, bN(...), bM(...)`, `switch a { 0: bN(...), 1: bM(...), else: bK(...) }`, `ret ...`, `trap` for what cannot be reached.
+NaN: `fadd fsub fmul fdiv fsqrt` give the first operand that is a NaN, with its quiet bit set, and 0xfff8000000000000 for a NaN that is new. That is what x86-64 does when the operands stay in order. Another
+processor may give another NaN, because no Tanda program can see which one it is.
 
-What the verifier asks, after every pass in tests: kinds fit; each value is made before it is used on every way; jumps give the right number and kinds; `rt` and `call` have the right arguments; an `addr` crosses no call that may move its block (it cannot prove this, so `lower` keeps to it: an `addr` lives inside one block of code, except for the context and code).
+The end of a block:
+
+| End | Meaning |
+|---|---|
+| `jump b1(v0, v1)`, `jump b2` | with a value for each parameter |
+| `br v0, b1(v1), b2` | to the first one when the bool is 1 |
+| `switch v0 { 0: b1(v1), -1: b2, else: b3 }` | by an int. Each number once, `else` last and always there |
+| `ret v0, v1`, `ret` | the results |
+| `trap` | cannot be reached |
+
+What `ir::verify` asks, after every pass in tests:
+
+- All positions exist. Each value is made once, and before it is used on every way. In a block that cannot be reached, only the order inside of it counts.
+- Kinds fit: of operands, of arguments and results of `call`, `callptr` and `rt`, of the values for the parameters of a block, and of what `ret` gives.
+- The first block has the parameters of the function, and nothing jumps back to it. The first result of every function, and of every `callptr`, is an `int`.
+- The parts of a layout lie in order, each at a multiple of its size, and inside of it. An export is there once, a case of a `switch` too.
+- `enter` and `leave` come in pairs on every way from the beginning to a `ret`.
+- An address that `offset` or `item` made is used only in the block of code that made it. `lower` keeps to the rest of the rule: such an address crosses no call that may move or free its block.
+- `block_new`, `list_new` and `list_range` get the position of a fitting block, when it is a constant.
 
 ## Functions of the program
 
