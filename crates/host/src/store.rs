@@ -107,6 +107,9 @@ pub struct Entry {
     pub path: PathBuf,
     pub before: Was,
     pub after: Seal,
+    /// The rights of a folder that goes away, on Unix
+    #[serde(default)]
+    mode: Option<u32>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -238,7 +241,7 @@ impl Run {
         let journal = self.root.join(FOLDER);
         let folder = self.open().map_err(at(&journal))?;
         let (root, mut number) = (self.root.clone(), self.numbers);
-        let entry = |path: &Path, before, after| Entry { path: path.strip_prefix(&root).unwrap_or(path).into(), before, after };
+        let entry = |path: &Path, before, after| Entry { path: path.strip_prefix(&root).unwrap_or(path).into(), before, after, mode: None };
         let mut keep = |seal: &Seal| {
             number += 1;
             (Was::Kept { number, seal: seal.clone() }, folder.join(number.to_string()))
@@ -250,7 +253,7 @@ impl Run {
             takes.push((path, seal, kept));
         }
         plan.extend(work.make.iter().map(|path| entry(path, Was::Missing, Seal::Dir)));
-        plan.extend(work.drop.iter().map(|path| entry(path, Was::Dir, Seal::Missing)));
+        plan.extend(work.drop.iter().map(|path| Entry { mode: disk::rights(path), ..entry(path, Was::Dir, Seal::Missing) }));
         for put in &work.put {
             let before = if put.old.is_file() {
                 let (before, kept) = keep(&put.old);
@@ -479,6 +482,7 @@ fn prune(root: &Path, just: &Path) -> io::Result<()> {
 struct State {
     path: PathBuf,
     before: Was,
+    mode: Option<u32>,
     now: Seal,
 }
 
@@ -507,7 +511,7 @@ fn compare(root: &Path, entries: &[Entry], later: &HashMap<&Path, &Seal>) -> (Ve
         let ours = last || between();
         match Seal::of(&full, false) {
             Ok(now) if ours && disk::in_place(&full).unwrap_or(false) => {
-                states.push(State { path: full, before: entries[0].before.clone(), now })
+                states.push(State { path: full, before: entries[0].before.clone(), mode: entries[0].mode, now })
             }
             _ => changed.push(full),
         }
@@ -543,6 +547,12 @@ fn restore(folder: &Path, states: &[State]) -> Vec<(PathBuf, String)> {
             attempt(&s.path, put_back(&folder.join(number.to_string()), seal, &s.path));
         }
     }
+    // Last, because they may forbid to put something in, and inner ones first.
+    for s in states.iter().rev().filter(|s| matches!(s.before, Was::Dir)) {
+        if let Some(mode) = s.mode {
+            attempt(&s.path, disk::set_rights(&s.path, mode));
+        }
+    }
     failed
 }
 
@@ -554,6 +564,7 @@ fn put_back(kept: &Path, seal: &Seal, path: &Path) -> io::Result<()> {
         Err(e) if e.kind() == io::ErrorKind::CrossesDevices && seal.is_file() => {
             let temp = disk::temp_for(path)?;
             disk::copy(kept, &temp)?;
+            disk::settle(&temp)?; // the copy is removed after this
             fs::rename(temp, path)?;
         }
         done => done?,

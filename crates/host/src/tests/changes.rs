@@ -1015,3 +1015,56 @@ fn undo_after_a_crash_knows_what_a_started_program_changed() {
     p.undo();
     assert_eq!(p.disk("a"), "1");
 }
+
+#[test]
+fn what_a_crash_left_beside_a_file_is_not_in_the_way() {
+    let p = Project::new(&[("a", "0")]);
+    let next = disk::temp_for(&p.root.join("a")).unwrap();
+    let (start, number) = next.file_name().unwrap().to_str().unwrap().rsplit_once('-').unwrap();
+    let number: u64 = number.parse().unwrap();
+    // In a container every run may have the same process number.
+    (number..number + 500).for_each(|n| put(&p.root.join(format!("{start}-{n}")), b"left"));
+    p.ok("write", &["a", "1"]);
+    p.ok("save", &[]);
+    assert_eq!(p.disk("a"), "1");
+}
+
+#[test]
+#[cfg(unix)]
+fn a_folder_comes_back_with_its_rights() {
+    use std::os::unix::fs::PermissionsExt;
+    let p = Project::new(&[("d/in/x", "0")]);
+    let rights = |path: &str| fs::metadata(p.root.join(path)).unwrap().permissions().mode() & 0o7777;
+    fs::set_permissions(p.root.join("d/in"), fs::Permissions::from_mode(0o710)).unwrap();
+    fs::set_permissions(p.root.join("d"), fs::Permissions::from_mode(0o700)).unwrap();
+    p.ok("remove_all", &["d"]);
+    p.ok("save", &[]);
+    p.undo();
+    assert_eq!((rights("d"), rights("d/in"), p.disk("d/in/x")), (0o700, 0o710, "0".into()));
+    // Also when it is an error that takes it back
+    p.ok("remove_all", &["d"]);
+    p.host.change().flush(&|| Ok(())).unwrap();
+    p.host.rollback(0).unwrap();
+    assert_eq!((rights("d"), rights("d/in")), (0o700, 0o710));
+}
+
+/// Opening a pipe waits for somebody at its other end.
+#[test]
+#[cfg(unix)]
+fn a_pipe_in_the_place_of_a_file_does_not_halt_a_save() {
+    let p = Project::new(&[]);
+    p.ok("write", &["first", "1"]);
+    p.ok("save", &[]);
+    p.ok("write", &["a", "1"]);
+    p.host.change().flush(&|| Ok(())).unwrap();
+    let pipe = p.root.join("a");
+    fs::remove_file(&pipe).unwrap();
+    assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+    p.host.change().started_ended();
+    let (done, end) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        p.ok("save", &[]);
+        done.send(p).unwrap();
+    });
+    end.recv_timeout(Duration::from_secs(60)).expect("it waits for the pipe");
+}
