@@ -22,22 +22,34 @@ impl Lock {
     /// Nobody writes for longer than this. Whoever does was halted in the middle, and may never go on.
     const LONGEST: Duration = Duration::from_secs(60);
 
+    /// First comes the lock `next`, for only as long as one waits for the other. So whoever has just written stands behind who waits.
     pub fn take(root: &Path, going: Going) -> Result<Lock, Error> {
-        Lock::within(root, Lock::LONGEST, going)
+        let end = Instant::now() + Lock::LONGEST;
+        let wait = || {
+            going()?;
+            match Instant::now() < end {
+                true => Ok(()),
+                false => Err(Error::new("R010", format!("another run has been writing in this project for {} s", Lock::LONGEST.as_secs()))),
+            }
+        };
+        let _next = Lock::named(root, "next", &wait)?;
+        Lock::named(root, "lock", &wait)
     }
 
-    /// For taking back, which has to happen also when somebody else does not come to an end: nothing that they changed is overwritten.
+    /// For taking back, which has to happen also when somebody else does not come to an end. It does not stand in the line.
     pub fn soon(root: &Path) -> Option<Lock> {
-        Lock::within(root, Duration::from_secs(10), &|| Ok(())).ok()
+        let end = Instant::now() + Duration::from_secs(10);
+        let wait = || if Instant::now() < end { Ok(()) } else { Err(crate::stopped()) };
+        Lock::named(root, "lock", &wait).ok()
     }
 
-    fn within(root: &Path, time: Duration, going: Going) -> Result<Lock, Error> {
+    /// `wait` is asked again and again while somebody else has it, and ends the waiting with an error.
+    fn named(root: &Path, name: &str, wait: Going) -> Result<Lock, Error> {
         let io = |e| failure("lock", FOLDER, &e);
-        let end = Instant::now() + time;
         loop {
-            let path = make_folder(root).map_err(io)?.join("lock");
+            let path = make_folder(root).map_err(io)?.join(name);
             if disk::look(&path).map_err(io)?.is_some_and(|meta| !meta.is_file()) {
-                return Err(io(io::Error::other("its file \"lock\" is something else")));
+                return Err(io(io::Error::other(format!("its file {name:?} is something else"))));
             }
             let file = File::options().write(true).create(true).truncate(false).open(&path).map_err(io)?;
             match file.try_lock() {
@@ -46,11 +58,7 @@ impl Lock {
                 Ok(()) => {}
                 Err(TryLockError::Error(e)) => return Err(io(e)),
                 Err(TryLockError::WouldBlock) => {
-                    going()?;
-                    if Instant::now() >= end {
-                        let msg = format!("another run has been writing in this project for {} s", time.as_secs());
-                        return Err(Error::new("R010", msg));
-                    }
+                    wait()?;
                     std::thread::sleep(Duration::from_millis(5));
                 }
             }

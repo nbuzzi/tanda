@@ -573,7 +573,7 @@ fn many_saves_do_not_grow() {
     }
     let (events, nodes, used, seen) = p.host.tree().sizes();
     assert!(events == 0 && nodes == 0 && used <= 1 && seen <= 1, "{events} {nodes} {used} {seen}");
-    assert!(fs::read_dir(p.root.join(".tanda/undo")).unwrap().count() <= 22);
+    assert!(fs::read_dir(p.root.join(".tanda/undo")).unwrap().count() <= 23);
     assert_eq!(show(&p.host.saved()), ["create a +200 -199"]);
     assert_eq!(p.tree().len(), 1, "no temporary file stays");
 }
@@ -1448,4 +1448,65 @@ fn a_change_of_the_same_length_in_the_same_second_is_noticed() {
     disk::trouble::BEFORE.set(None);
     assert!(end.unwrap_err().msg.contains("a was changed by another program"));
     assert_eq!((p.disk("a"), p.disk("b")), ("X".into(), "2".into()));
+}
+
+/// The one that saves without a pause has to stand behind the one that waits.
+#[test]
+fn whoever_waits_to_write_has_a_turn() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+    let p = Project::new(&[]);
+    let (saves, end) = (AtomicUsize::new(0), AtomicBool::new(false));
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            let host = open(&p.root, |_| {});
+            while !end.load(SeqCst) {
+                host.call("write", &[Value::str("busy"), Value::str(saves.load(SeqCst).to_string())], &[]).unwrap();
+                host.call("save", &[], &[]).unwrap();
+                saves.fetch_add(1, SeqCst);
+            }
+        });
+        let mut waited = vec![];
+        for i in 0..20 {
+            let before = saves.load(SeqCst);
+            while saves.load(SeqCst) == before {
+                std::thread::yield_now();
+            }
+            p.ok("write", &["a", &i.to_string()]);
+            let before = saves.load(SeqCst);
+            p.ok("save", &[]);
+            waited.push(saves.load(SeqCst) - before);
+        }
+        end.store(true, SeqCst);
+        waited.sort();
+        // Counted in saves of the other one, and not in time. The middle one, because a computer may be busy.
+        assert!(waited[10] <= 4, "{waited:?}");
+    });
+}
+
+#[test]
+fn whoever_gives_up_waiting_blocks_nobody() {
+    let p = Project::with(&[("a", "0")], |o| o.seconds = Some(1));
+    p.ok("write", &["a", "1"]);
+    p.ok("save", &[]);
+    let file =
+        |name: &str| fs::File::options().write(true).create(true).truncate(false).open(p.root.join(".tanda/undo").join(name)).unwrap();
+    let first = file("lock");
+    first.lock().unwrap();
+    p.ok("write", &["a", "2"]);
+    p.fails("R009", "more than 1 s", "save", &[]);
+    first.unlock().unwrap();
+    let next = file("next");
+    next.try_lock().unwrap();
+    // The one before in the line is halted: the limits count there too.
+    let other = open(&p.root, |o| o.seconds = Some(1));
+    other.call("write", &[Value::str("b"), Value::str("1")], &[]).unwrap();
+    assert_eq!(other.commit().unwrap_err().code, "R009");
+    // Taking back does not stand in the line.
+    let other = open(&p.root, |_| {});
+    next.unlock().unwrap();
+    other.call("write", &[Value::str("a"), Value::str("3")], &[]).unwrap();
+    other.change().flush(&|| Ok(())).unwrap();
+    next.lock().unwrap();
+    other.rollback(0).unwrap();
+    assert_eq!(p.disk("a"), "1");
 }
