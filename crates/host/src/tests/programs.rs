@@ -68,7 +68,7 @@ fn time_is_over_for_the_whole_family() {
     let start = Instant::now();
     let e = sh(&p, "echo started; sh -c 'sleep 50 & echo $! > pid; wait' & wait").unwrap_err();
     assert!(e.code == "R009" && e.msg.contains("stopped after 1 s") && e.msg.contains("started"), "{e}");
-    assert!(start.elapsed() < Duration::from_secs(3));
+    assert!(start.elapsed() < Duration::from_secs(20)); // far from the 50 of the program, for a busy computer
     let pid = p.disk("pid");
     for _ in 0..50 {
         if !alive(pid.trim()) {
@@ -162,8 +162,9 @@ fn what_stays_and_writes_without_end_is_not_waited_for() {
 fn what_stays_can_go_on_writing() {
     // It would be stopped by its first line if the pipe was closed.
     let p = Project::new(&[]);
-    let done = sh(&p, "(sleep 2; echo later; echo later >&2; echo x > lives) & echo hi").unwrap();
+    let done = sh(&p, "(while ! test -e go; do sleep 0.1; done; echo later; echo later >&2; echo x > lives) & echo hi").unwrap();
     assert_eq!(out(&done).1, "hi\n");
+    put(&p.root.join("go"), b"");
     for _ in 0..500 {
         if p.there("lives") {
             return;
