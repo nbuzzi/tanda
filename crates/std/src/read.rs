@@ -1,5 +1,5 @@
 //! Reading data into a type, for every format, and the errors that say where in the data the wrong value is.
-use crate::{arg, bad, maps::describe, string, Lib, Table, MAX_ITEMS};
+use crate::{arg, bad, maps::describe, string, Lib, Table};
 use std::sync::Arc;
 use tanda_core::types::EnumType;
 use tanda_core::value::{EnumValue, Key, Map, Record};
@@ -170,10 +170,6 @@ pub fn expected(ty: &Type, found: &str) -> Box<Bad> {
 
 pub fn twice(name: &str) -> Box<Bad> {
     Bad::new(format!("the key {} is there twice", crate::quote(name)))
-}
-
-pub fn too_many() -> Box<Bad> {
-    Bad::from(crate::count(MAX_ITEMS + 1).err().unwrap_or_else(|| bad("too many values")))
 }
 
 /// The key of a map from its text in the data. Keys of Bool, Int and tuples are written as text there.

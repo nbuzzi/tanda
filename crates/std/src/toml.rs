@@ -1,5 +1,5 @@
 //! Reading TOML into data. Dates and times become text.
-use crate::bad;
+use crate::{bad, MAX_ITEMS};
 use std::sync::Arc;
 use tanda_core::value::{Key, MAX_LEVELS};
 use tanda_core::{Error, Value};
@@ -13,13 +13,12 @@ const MAX_NESTED: usize = 80;
 
 pub fn read(text: &str) -> Result<Value, Error> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    match levels(text) {
-        Err(Refused::Nested(at)) => return Err(too_nested(text, Some(at))),
-        Err(Refused::Deep(at)) => return Err(too_deep(text, at)),
-        Ok(()) => {}
-    }
+    levels(text).map_err(|why| why.error(text))?;
     let table: toml::Table = toml::from_str(text).map_err(|e| problem(text, &e))?;
-    data(toml::Value::Table(table), 1).ok_or_else(|| too_deep(text, below_a_header(text)))
+    data(toml::Value::Table(table), 1).map_err(|why| match why {
+        Refused::Deep(_) => Refused::Deep(below_a_header(text)).error(text),
+        why => why.error(text),
+    })
 }
 
 /// `place` is where it is in the text, in bytes.
@@ -33,10 +32,6 @@ fn wrong(text: &str, place: Option<usize>, msg: &str) -> Error {
 
 fn too_nested(text: &str, place: Option<usize>) -> Error {
     wrong(text, place, &format!("nested deeper than {MAX_NESTED} levels in one value or one key"))
-}
-
-fn too_deep(text: &str, place: Option<usize>) -> Error {
-    wrong(text, place, &format!("nested deeper than {MAX_LEVELS} levels"))
 }
 
 /// The first place that is too deep in a text without mistakes, where a header and a value are it only together.
@@ -59,13 +54,25 @@ fn below_a_header(text: &str) -> Option<usize> {
     first
 }
 
-/// Why a text is refused before it is read, and the place in bytes
+/// Why a text is refused that `toml` might take, and the place in bytes
 #[derive(Debug)]
 enum Refused {
     /// The bracket or the name after `MAX_NESTED` others
     Nested(usize),
     /// More than `MAX_LEVELS`. Several mistakes together can hide the place.
     Deep(Option<usize>),
+    /// More than `MAX_ITEMS` in one list or map
+    Many(&'static str),
+}
+
+impl Refused {
+    fn error(self, text: &str) -> Error {
+        match self {
+            Refused::Nested(at) => too_nested(text, Some(at)),
+            Refused::Deep(at) => wrong(text, at, &format!("nested deeper than {MAX_LEVELS} levels")),
+            Refused::Many(what) => wrong(text, None, &format!("a {what} of more than {MAX_ITEMS} values")),
+        }
+    }
 }
 
 /// Refuses a text with a value that is too deep with its key, without the header above it. The parser of `toml` has a limit for the brackets
@@ -220,21 +227,26 @@ fn problem(text: &str, error: &toml::de::Error) -> Error {
     wrong(text, place, &error.message().replace('\n', ", "))
 }
 
-/// `depth` is how many lists and maps there are with this one, if it is one. None when they are too many.
-fn data(value: toml::Value, depth: usize) -> Option<Value> {
+/// `depth` is how many lists and maps there are with this one, if it is one.
+fn data(value: toml::Value, depth: usize) -> Result<Value, Refused> {
     if depth > MAX_LEVELS && matches!(value, toml::Value::Array(_) | toml::Value::Table(_)) {
-        return None;
+        return Err(Refused::Deep(None));
     }
-    Some(match value {
+    match &value {
+        toml::Value::Array(items) if items.len() > MAX_ITEMS => return Err(Refused::Many("list")),
+        toml::Value::Table(map) if map.len() > MAX_ITEMS => return Err(Refused::Many("map")),
+        _ => {}
+    }
+    Ok(match value {
         toml::Value::String(s) => Value::str(s),
         toml::Value::Integer(x) => Value::Int(x),
         toml::Value::Float(x) => Value::Float(x),
         toml::Value::Boolean(x) => Value::Bool(x),
         toml::Value::Datetime(x) => Value::str(x.to_string()),
-        toml::Value::Array(items) => Value::list(items.into_iter().map(|v| data(v, depth + 1)).collect::<Option<_>>()?),
+        toml::Value::Array(items) => Value::list(items.into_iter().map(|v| data(v, depth + 1)).collect::<Result<_, _>>()?),
         toml::Value::Table(map) => {
-            let entry = |(name, v)| Some((Key(Value::str(name)), data(v, depth + 1)?));
-            Value::Map(Arc::new(map.into_iter().map(entry).collect::<Option<_>>()?))
+            let entry = |(name, v)| Ok((Key(Value::str(name)), data(v, depth + 1)?));
+            Value::Map(Arc::new(map.into_iter().map(entry).collect::<Result<_, Refused>>()?))
         }
     })
 }

@@ -629,7 +629,7 @@ loop { }
 
 ### R010
 
-A file or folder: it is not there, is of another kind, exists already where another one is moved, or was changed by someone else during the run.
+A file or folder: it is not there, is of another kind, is larger than 100 MB, exists already where another one is moved, or was changed by someone else during the run.
 
 ```toml title="config.toml"
 port = 80
@@ -663,7 +663,7 @@ The message says which limit it was. The program widens its own with `needs`. On
 
 ### R012
 
-A program could not be started, or ended with a code other than 0. Or a library or one of its functions is not there.
+A program could not be started, or ended with a code other than 0. Or a library or one of its functions is not there, or gave back a text of more than 64 MB.
 
 ```tanda check title="look.tanda"
 needs exec("git")

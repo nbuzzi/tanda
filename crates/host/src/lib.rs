@@ -437,7 +437,7 @@ impl LocalHost {
             Err(_) => return Err(self.left().err().unwrap_or_else(|| Error::new("R010", "cannot read the standard input"))),
         };
         if bytes.len() as u64 > max {
-            return Err(Error::new("R009", format!("the standard input has more than {} MB", max >> 20)));
+            return Err(Error::new("R010", format!("the standard input has more than {} MB", max >> 20)));
         }
         let (text, _) = text::decode(&bytes).ok_or_else(|| Error::new("R004", "the standard input is not text in UTF-8 or UTF-16"))?;
         Ok(Value::str(text))

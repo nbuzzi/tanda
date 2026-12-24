@@ -2,8 +2,8 @@
 //!
 //! Strict: no comments, no trailing commas, no text after the value, no key twice in one object. A whole number that does not fit in 64
 //! bits is an error and never becomes a Float, unless Float was asked for.
-use crate::read::{self, expected, key, names, too_many, twice, At, Bad, Fields, Kind, Plan, Reading, Step};
-use crate::{bad, count, quote, MAX_ITEMS};
+use crate::read::{self, expected, key, names, twice, At, Bad, Fields, Kind, Plan, Reading, Step};
+use crate::{bad, quote, MAX_ITEMS};
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -28,8 +28,10 @@ pub fn read_lines(text: &str, plan: &Plan) -> Result<Value, Error> {
         if line.trim().is_empty() {
             continue;
         }
-        count(out.len() + 1)?;
         (parser.text, parser.pos, parser.first_line) = (line, 0, i + 1);
+        if out.len() == MAX_ITEMS {
+            return Err(parser.too_many("list").error());
+        }
         let value = parser.whole(plan).at(|| Step::Index(out.len()));
         out.push(value.map_err(|e| {
             let syntax = e.syntax;
@@ -91,6 +93,10 @@ impl<'a> Parser<'a> {
         let line = before.matches('\n').count() + self.first_line;
         let column = before.rsplit('\n').next().unwrap_or("").chars().count() + 1;
         Bad::syntax(bad(format!("JSON {line}:{column}: {msg}")))
+    }
+
+    fn too_many(&self, what: &str) -> Box<Bad> {
+        self.syntax(&format!("a {what} of more than {MAX_ITEMS} values"))
     }
 
     fn instead(&self, wanted: &str) -> Box<Bad> {
@@ -327,7 +333,7 @@ impl<'a> Parser<'a> {
         }
         loop {
             if items.len() == MAX_ITEMS {
-                return Err(too_many());
+                return Err(self.too_many("list"));
             }
             items.push(self.value(item).at(|| Step::Index(items.len()))?);
             if !self.more(b']')? {
@@ -393,14 +399,14 @@ impl<'a> Parser<'a> {
             return Ok(Value::Map(Arc::new(map)));
         }
         loop {
+            if map.len() == MAX_ITEMS {
+                return Err(self.too_many("map"));
+            }
             let name = self.name()?;
             let key = match keys {
                 Some(plan) => key(&name, plan)?,
                 None => Key(Value::Str(self.shared(&name))),
             };
-            if map.len() == MAX_ITEMS {
-                return Err(too_many());
-            }
             let value = self.value(values).at(|| Step::Name(name.to_string()))?;
             if map.insert(key, value).is_some() {
                 return Err(twice(&name));

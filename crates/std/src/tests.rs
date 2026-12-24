@@ -1005,7 +1005,7 @@ fn yaml_without_surprises() {
     let bomb: String = (1..12).map(|n| format!("a{n}: &a{n} [{}]\n", vec![format!("*a{}", n - 1); 10].join(","))).collect();
     assert_eq!(
         yaml(&format!("a0: &a0 [{}]\n{bomb}", ["x"; 10].join(","))).unwrap_err().to_string(),
-        "R004 YAML 7:38: more than 10000000 values"
+        "R004 YAML 6:38: more than 1000000 values"
     );
     // The scanner has its own limit for brackets, one less than there is for data.
     let brackets = "R004 YAML 1:256: nested deeper than 255 levels in brackets";
@@ -1067,6 +1067,28 @@ fn toml_with_dates_as_text() {
     // Dots in numbers, brackets in texts and comments, and what stands next to each other are no levels.
     let line = |i: i64| format!("k{i}.b = [1.5, 2.5, {{c.d = 1, c.e = 2.5}}, \"[[[\\\"\", '{{{{{{'] # [[[ a.b.c =\n");
     assert!(toml(&(0..300).map(line).collect::<String>()).is_ok());
+}
+
+/// Whoever wrote the text decides how many there are, so `try` catches it.
+#[test]
+fn too_many_values_in_a_text_are_a_mistake_of_the_text() {
+    let numbers = |n: usize| format!("[\n0{}]", ",0".repeat(n - 1));
+    let names = |n: usize| format!("{{{}}}", (0..n).map(|i| format!("\"{i}\":0")).collect::<Vec<_>>().join(",\n"));
+    let lines = |n: usize| "0\n\n".repeat(n);
+    let rows = |n: usize| format!("a\n{}", "0\n".repeat(n));
+    let list = "a list of more than 1000000 values";
+    for (format, ty, text, want) in [
+        ("json", Type::Json, &numbers as &dyn Fn(usize) -> String, format!("R004 JSON 2:2000001: {list}")),
+        ("json", ty("[Int]"), &numbers, format!("R004 JSON 2:2000001: {list}")),
+        ("json", Type::Json, &names, "R004 JSON 1000001:1: a map of more than 1000000 values".into()),
+        ("json", ty("{Str: Int}"), &names, "R004 JSON 1000001:1: a map of more than 1000000 values".into()),
+        ("jsonl", Type::Int, &lines, format!("R004 JSON 2000001:1: {list}")),
+        ("csv", shape(None, &[("a", Type::Int)]), &rows, format!("R004 CSV line 1000002: {list}")),
+        ("toml", Type::Json, &|n| format!("a = {}", numbers(n)), format!("R004 TOML: {list}")),
+    ] {
+        assert!(read(format, &text(MAX_ITEMS), &ty).is_ok(), "{format} {ty}");
+        assert_eq!(read(format, &text(MAX_ITEMS + 1), &ty).unwrap_err().to_string(), want, "{format} {ty}");
+    }
 }
 
 /// Small, and the same on every run

@@ -23,8 +23,27 @@ fn reads_text_and_refuses_the_rest() {
 #[test]
 fn large_files_are_refused() {
     let p = Project::with(&[("a.txt", "123456"), ("b.txt", "12345")], |o| o.file_bytes = 5);
-    p.fails("R009", "limit", "read", &["a.txt"]);
+    for (name, args) in [("read", &["a.txt"][..]), ("read_bytes", &["a.txt"]), ("edit", &["a.txt", "1", "2"]), ("append", &["a.txt", "7"])]
+    {
+        p.fails("R010", "a.txt is larger than 0 MB, the limit for one file", name, args);
+    }
     assert_eq!(p.text("b.txt"), "12345");
+    // `try` goes on after it, so nothing of the file is remembered.
+    std::fs::write(p.root.join("a.txt"), "small").unwrap();
+    assert_eq!(p.text("a.txt"), "small");
+    p.ok("write", &["a.txt", "new"]);
+    assert_eq!(p.commit().len(), 1);
+    assert_eq!(p.disk("a.txt"), "new");
+
+    // `search` reads for itself. With 40 files it uses more than one thread.
+    let large = "x".repeat(10_001);
+    let mut files: Vec<(String, &str)> = (0..40).map(|i| (format!("f{i}.txt"), "x")).collect();
+    files.push(("large.txt".into(), &large));
+    let files: Vec<(&str, &str)> = files.iter().map(|(p, t)| (&**p, *t)).collect();
+    let p = Project::with(&files, |o| o.file_bytes = 10_000);
+    p.fails("R010", "large.txt is larger than 0 MB, the limit for one file: leave it out of the glob", "search", &["*", "x"]);
+    let Value::List(hits) = p.ok("search", &["f*", "x"]) else { panic!() };
+    assert_eq!(hits.len(), 40);
 }
 
 #[test]
@@ -378,7 +397,7 @@ fn the_standard_input() {
     assert_eq!(read(b""), Ok(Value::str("")));
     assert_eq!(read("\u{feff}añ\r\n".as_bytes()), Ok(Value::str("añ\r\n")));
     assert_eq!(read(&vec![b'x'; 1 << 20]).map(|v| string(&v).len()), Ok(1 << 20));
-    assert_eq!(read(&vec![b'x'; (1 << 20) + 1]).unwrap_err().code, "R009");
+    assert_eq!(read(&vec![b'x'; (1 << 20) + 1]).unwrap_err().to_string(), "R010 the standard input has more than 1 MB");
     assert_eq!(read(b"\xff\xff").unwrap_err().code, "R004");
 
     /// Never gives anything and never ends

@@ -161,7 +161,7 @@ unsafe fn units<T: Copy + Default + PartialEq>(at: *const T) -> Result<Option<Ve
             return Ok(Some(out));
         }
         if out.len() * std::mem::size_of::<T>() >= MAX_TEXT {
-            return Err(Error::new("R009", format!("has more than {MAX_TEXT} bytes")));
+            return Err(Error::new("R012", format!("has more than {MAX_TEXT} bytes")));
         }
         out.push(unit);
     }

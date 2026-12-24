@@ -1,5 +1,5 @@
 {
-  "read": "The text of a file, with `\\n` as line end whatever the file has. Error R010 when the file is not there, and R004 when it is not valid UTF-8 or UTF-16: use `read_bytes` for those. A file over 100 MB is R009.",
+  "read": "The text of a file, with `\\n` as line end whatever the file has. Error R010 when the file is not there, and R004 when it is not valid UTF-8 or UTF-16: use `read_bytes` for those. A file over 100 MB is R010 too.",
   "read_bytes": "The bytes of any file, unchanged. Error R010 when the file is not there. To compare files, `read_bytes(path).sha256()` is enough.",
   "exists": "Whether there is a file or a folder at this path. A link counts by where it leads. It sees what the program itself wrote or deleted before.",
   "stat": "What is known about one file or folder: path, name, extension without its point, size in bytes, seconds since 1970 of its last change, and whether it is a folder. The size of a folder is 0. Error R010 when it is not there.",
@@ -23,7 +23,7 @@
   "request": "Sends a request with any of the methods GET, HEAD, POST, PUT, PATCH, DELETE and OPTIONS, written like this; another one is error R013. `\"\"` is no body and `{:}` is no headers. Any status is an answer, also 404 and 500: `request(\"HEAD\", url, \"\", {:}).status == 404`. Only no connection, no answer within 30 seconds, more than 10 redirects and an answer that is broken, not text or larger than 100 MB are error R013. A body without a `content-type` is sent as plain text. In a plan only GET, HEAD and OPTIONS work.",
   "env": "The value of a variable of the environment, or None when it is not set. A variable that is set and empty is `Some(\"\")`.",
   "args": "The texts that stand after `--` on the command line: with `tanda p.tanda -- a.csv 10`, `args()` is `[\"a.csv\", \"10\"]`. An empty list without them, and always for the tool of the MCP server. A number is read with `args()[1].int()`.",
-  "stdin": "The text of the standard input, all of it: `git log | tanda p.tanda`. Asked for again it is the same text. Error R010 when nothing is piped in, for a program that came from the standard input itself (`tanda -`), in tests, and for the tool of the MCP server.",
+  "stdin": "The text of the standard input, all of it: `git log | tanda p.tanda`. Asked for again it is the same text. Error R010 when nothing is piped in, for a program that came from the standard input itself (`tanda -`), in tests, for the tool of the MCP server, and for more than 100 MB.",
   "clock": "Seconds on a clock that never goes back, to measure: `let start = clock();`, and later `clock() - start`. One value alone says nothing, because where the clock begins is not fixed. For the date there is `now()`.",
   "print": "Shows one value on a line before the result. It takes any type, but only one argument: `print(f\"{name}: {size}\")`. None is shown as `None`, lists and records as JSON.",
   "fail": "Stops the program with error R008 and this message, and no file changes. It fits where a value of any type is expected, for example in an arm of `match`. Inside of `try` the message becomes the `Err`.",

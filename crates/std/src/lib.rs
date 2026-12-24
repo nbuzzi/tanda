@@ -67,7 +67,7 @@ fn tables() -> impl Iterator<Item = &'static (&'static str, Lib)> {
 /// The largest text or data that a builtin makes.
 const MAX_BYTES: usize = if cfg!(test) { 4 << 20 } else { 256 << 20 };
 /// The most values that a builtin puts in one list.
-const MAX_ITEMS: usize = 10_000_000;
+const MAX_ITEMS: usize = if cfg!(test) { 1_000_000 } else { 10_000_000 };
 
 type Res = Result<Value, Error>;
 

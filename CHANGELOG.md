@@ -42,3 +42,5 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - **Breaking:** data nested more than 256 levels is error R004 and no longer R009, so `try` catches it: in a text that is read as JSON, YAML or TOML, with its line and column, and where a program makes data or text from a value. The same
   holds for YAML with more than 10 million values. Before, one text from somebody else could end a program that answers many. A program in Rust that looks at the code of an error of `tanda-embed` finds R004 there.
 - **Breaking:** an answer of `get`, `post` and `request` that is larger than 100 MB is error R013 and no longer R009, so `try` catches it.
+- **Breaking:** more limits that somebody else can pass are no longer R009, so `try` catches them: a file or a standard input larger than 100 MB is error R010, a list or map of more than 10 million values in a text of JSON, JSONL, CSV or TOML is
+  R004, with its place except in TOML, and a text of more than 64 MB from a library is R012.

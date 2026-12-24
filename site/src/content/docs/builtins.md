@@ -16,7 +16,7 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 
 | Form | Touches | What it does |
 |---|---|---|
-| <code id="fn-read"><b>read</b>(Str) <i>-&#62;</i> Str</code> | `read` | The text of a file, with `\n` as line end whatever the file has. Error R010 when the file is not there, and R004 when it is not valid UTF-8 or UTF-16: use `read_bytes` for those. A file over 100 MB is R009. |
+| <code id="fn-read"><b>read</b>(Str) <i>-&#62;</i> Str</code> | `read` | The text of a file, with `\n` as line end whatever the file has. Error R010 when the file is not there, and R004 when it is not valid UTF-8 or UTF-16: use `read_bytes` for those. A file over 100 MB is R010 too. |
 | <code id="fn-read_bytes"><b>read_bytes</b>(Str) <i>-&#62;</i> Bytes</code> | `read` | The bytes of any file, unchanged. Error R010 when the file is not there. To compare files, `read_bytes(path).sha256()` is enough. |
 | <code id="fn-exists"><b>exists</b>(Str) <i>-&#62;</i> Bool</code> | `read` | Whether there is a file or a folder at this path. A link counts by where it leads. It sees what the program itself wrote or deleted before. |
 | <code id="fn-stat"><b>stat</b>(Str) <i>-&#62;</i> File</code> | `read` | What is known about one file or folder: path, name, extension without its point, size in bytes, seconds since 1970 of its last change, and whether it is a folder. The size of a folder is 0. Error R010 when it is not there. |
@@ -46,7 +46,7 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-request"><b>request</b>(Str, Str, Str, &#123;Str: Str&#125;) <i>-&#62;</i> Resp</code> | `net` | Sends a request with any of the methods GET, HEAD, POST, PUT, PATCH, DELETE and OPTIONS, written like this; another one is error R013. `""` is no body and `{:}` is no headers. Any status is an answer, also 404 and 500: `request("HEAD", url, "", {:}).status == 404`. Only no connection, no answer within 30 seconds, more than 10 redirects and an answer that is broken, not text or larger than 100 MB are error R013. A body without a `content-type` is sent as plain text. In a plan only GET, HEAD and OPTIONS work. |
 | <code id="fn-env"><b>env</b>(Str) <i>-&#62;</i> Option&#60;Str&#62;</code> | `env` | The value of a variable of the environment, or None when it is not set. A variable that is set and empty is `Some("")`. |
 | <code id="fn-args"><b>args</b>() <i>-&#62;</i> [Str]</code> | `read` | The texts that stand after `--` on the command line: with `tanda p.tanda -- a.csv 10`, `args()` is `["a.csv", "10"]`. An empty list without them, and always for the tool of the MCP server. A number is read with `args()[1].int()`. |
-| <code id="fn-stdin"><b>stdin</b>() <i>-&#62;</i> Str</code> | `read` | The text of the standard input, all of it: `git log \| tanda p.tanda`. Asked for again it is the same text. Error R010 when nothing is piped in, for a program that came from the standard input itself (`tanda -`), in tests, and for the tool of the MCP server. |
+| <code id="fn-stdin"><b>stdin</b>() <i>-&#62;</i> Str</code> | `read` | The text of the standard input, all of it: `git log \| tanda p.tanda`. Asked for again it is the same text. Error R010 when nothing is piped in, for a program that came from the standard input itself (`tanda -`), in tests, for the tool of the MCP server, and for more than 100 MB. |
 
 ## Everywhere
 

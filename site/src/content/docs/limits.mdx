@@ -13,10 +13,9 @@ Going over one of these stops the program with R009, and no file changes. `try` 
 |---|---|
 | Time of a run, with the programs that it starts and its requests | 60 seconds, or `--seconds N` |
 | Steps | none, or `--steps N` |
-| Items in one list or map | 10 000 000 |
+| Items in one list or map that a program makes | 10 000 000 |
 | Text or data in one value | 256 MB |
 | Calls inside of each other | 1000 |
-| A file that is read | 100 MB |
 | Lines that `search` finds | 10 000 |
 
 Only the time and the steps have an option.
@@ -46,14 +45,16 @@ For more depth, use `loop`, `while` or a list as a stack. For a large tree of fi
 
 ## Data
 
-Going over one of these is error [R004](/error-codes/#r004). `try` catches it, so a text from somebody else does not stop your program.
+`try` catches the errors of this table, so what somebody else sends does not stop your program.
 
-| What | Limit |
-|---|---|
-| Lists and maps inside of each other, in JSON, YAML and TOML | 256 levels |
-| Brackets inside of each other in YAML | 255 |
-| Brackets inside of each other in TOML, or names in one key | 80 |
-| Values in one YAML text, with those that its aliases stand for | 10 000 000 |
+| What | Limit | Going over it |
+|---|---|---|
+| A file that is read, or the standard input | 100 MB | [R010](/error-codes/#r010) |
+| Items in one list or map of a text in JSON, JSONL, CSV or TOML | 10 000 000 | [R004](/error-codes/#r004) |
+| Lists and maps inside of each other, in JSON, YAML and TOML | 256 levels | R004 |
+| Brackets inside of each other in YAML | 255 | R004 |
+| Brackets inside of each other in TOML, or names in one key | 80 | R004 |
+| Values in one YAML text, with those that its aliases stand for | 10 000 000 | R004 |
 
 ## Before it runs
 

@@ -692,7 +692,7 @@ pub fn read_file(path: &Path, shown: &str, max: u64) -> Result<(Vec<u8>, Seal), 
     let mut bytes = Vec::with_capacity(meta.len().min(max) as usize + 1);
     file.take(max + 1).read_to_end(&mut bytes).map_err(io)?;
     if bytes.len() as u64 > max {
-        return Err(Error::new("R009", format!("{shown} is larger than {} MB, the limit for one file", max >> 20)));
+        return Err(Error::new("R010", format!("{shown} is larger than {} MB, the limit for one file", max >> 20)));
     }
     let seal = Seal::text(&bytes, disk::time(&meta));
     Ok((bytes, seal))

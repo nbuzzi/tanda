@@ -16,7 +16,7 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 
 | Forma | Toca | Qué hace |
 |---|---|---|
-| <code id="fn-read"><b>read</b>(Str) <i>-&#62;</i> Str</code> | `read` | El texto de un archivo, con `\n` como fin de línea sin importar cuál tenga el archivo. Error R010 si el archivo no está, y R004 si no es UTF-8 o UTF-16 válido: para esos, usá `read_bytes`. Un archivo de más de 100 MB es R009. |
+| <code id="fn-read"><b>read</b>(Str) <i>-&#62;</i> Str</code> | `read` | El texto de un archivo, con `\n` como fin de línea sin importar cuál tenga el archivo. Error R010 si el archivo no está, y R004 si no es UTF-8 o UTF-16 válido: para esos, usá `read_bytes`. Un archivo de más de 100 MB también es R010. |
 | <code id="fn-read_bytes"><b>read_bytes</b>(Str) <i>-&#62;</i> Bytes</code> | `read` | Los bytes de cualquier archivo, sin cambios. Error R010 si el archivo no está. Para comparar archivos alcanza con `read_bytes(path).sha256()`. |
 | <code id="fn-exists"><b>exists</b>(Str) <i>-&#62;</i> Bool</code> | `read` | Dice si en esa ruta hay un archivo o una carpeta. Un enlace cuenta según adónde lleva. Ve lo que el propio programa ya escribió o borró. |
 | <code id="fn-stat"><b>stat</b>(Str) <i>-&#62;</i> File</code> | `read` | Lo que se sabe de un archivo o carpeta: ruta, nombre, extensión sin el punto, tamaño en bytes, segundos desde 1970 de su último cambio y si es una carpeta. El tamaño de una carpeta es 0. Error R010 si no está. |
@@ -46,7 +46,7 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-request"><b>request</b>(Str, Str, Str, &#123;Str: Str&#125;) <i>-&#62;</i> Resp</code> | `net` | Envía un pedido con uno de los métodos GET, HEAD, POST, PUT, PATCH, DELETE y OPTIONS, escritos así; otro es error R013. `""` es sin cuerpo y `{:}` sin encabezados. Cualquier estado es una respuesta, también 404 y 500: `request("HEAD", url, "", {:}).status == 404`. Solo son error R013 que no haya conexión, que no haya respuesta en 30 segundos, más de 10 redirecciones, y una respuesta rota, que no es texto o de más de 100 MB. Un cuerpo sin `content-type` va como texto común. En un plan solo funcionan GET, HEAD y OPTIONS. |
 | <code id="fn-env"><b>env</b>(Str) <i>-&#62;</i> Option&#60;Str&#62;</code> | `env` | El valor de una variable del entorno, o None si no está definida. Una variable definida y vacía es `Some("")`. |
 | <code id="fn-args"><b>args</b>() <i>-&#62;</i> [Str]</code> | `read` | Los textos que van después de `--` en la línea de comandos: con `tanda p.tanda -- a.csv 10`, `args()` da `["a.csv", "10"]`. Sin ellos es una lista vacía, y siempre lo es en la herramienta del servidor MCP. Un número se lee con `args()[1].int()`. |
-| <code id="fn-stdin"><b>stdin</b>() <i>-&#62;</i> Str</code> | `read` | El texto de la entrada estándar, completo: `git log \| tanda p.tanda`. Si lo pedís otra vez, es el mismo texto. Error R010 si no llega nada por un pipe, si el programa mismo vino por la entrada estándar (`tanda -`), en los tests, y en la herramienta del servidor MCP. |
+| <code id="fn-stdin"><b>stdin</b>() <i>-&#62;</i> Str</code> | `read` | El texto de la entrada estándar, completo: `git log \| tanda p.tanda`. Si lo pedís otra vez, es el mismo texto. Error R010 si no llega nada por un pipe, si el programa mismo vino por la entrada estándar (`tanda -`), en los tests, en la herramienta del servidor MCP, y si tiene más de 100 MB. |
 
 ## En todas partes
 
