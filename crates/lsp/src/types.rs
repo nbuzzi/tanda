@@ -126,8 +126,8 @@ fn alone(program: &Program, piece: Piece) -> Program {
         if piece == Piece::Func(i) {
             return f.clone();
         }
-        let (name, params, result) = (f.name.clone(), f.params.clone(), f.result.clone());
-        FnDecl { name, params, result, requires: vec![], ensures: vec![], body: empty(f.body.span), span: f.span }
+        let (name, params, defaults, result) = (f.name.clone(), f.params.clone(), f.defaults.clone(), f.result.clone());
+        FnDecl { name, params, defaults, result, requires: vec![], ensures: vec![], body: empty(f.body.span), span: f.span }
     });
     let tests = program.tests.iter().enumerate().filter(|(i, _)| piece == Piece::Test(*i));
     Program {
@@ -238,6 +238,11 @@ impl Doctor<'_> {
                 if self.ty(ty) {
                     return;
                 }
+            }
+            if f.defaults.iter().any(|e| self.here(e.span)) {
+                // It has to be a constant, so nothing else can stand there.
+                f.defaults.clear();
+                return;
             }
             if f.result.iter_mut().any(|t| self.ty(t)) {
                 return;
@@ -375,7 +380,13 @@ impl Doctor<'_> {
         if self.tried < 3 && !lambda {
             let compound = matches!(
                 e.kind,
-                ExprKind::If { .. } | ExprKind::IfLet { .. } | ExprKind::Match { .. } | ExprKind::While { .. } | ExprKind::For { .. }
+                ExprKind::If { .. }
+                    | ExprKind::IfLet { .. }
+                    | ExprKind::Match { .. }
+                    | ExprKind::While { .. }
+                    | ExprKind::WhileLet { .. }
+                    | ExprKind::For { .. }
+                    | ExprKind::Label(..)
             );
             for part in parts(&mut e.kind) {
                 if let Node::Expr(e) = part {
@@ -440,7 +451,7 @@ impl Types {
             }
         };
         match &e.kind {
-            K::Const(_) | K::Local(_) | K::FuncRef(_) | K::Break | K::Continue | K::Return(None) => {}
+            K::Const(_) | K::Local(_) | K::FuncRef(_) | K::Break(_) | K::Continue(_) | K::Return(None) => {}
             K::Block { items, .. } | K::List(items) | K::Tuple(items) | K::Record(items) | K::Variant(_, items) | K::Call(_, items) => {
                 items.iter().for_each(|e| self.expr(e))
             }

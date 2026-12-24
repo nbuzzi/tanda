@@ -359,9 +359,43 @@ negative
 |---|---|
 | `for x in e { ... }` | una vez por cada elemento |
 | `while condition { ... }` | mientras la condición sea true |
+| `while let pattern = e { ... }` | mientras el patrón coincida con el valor, que se calcula de nuevo cada vez |
 | `loop { ... }` | hasta un `break` o un `return` |
 
-`for` recorre una lista, un rango, los caracteres de un texto, la lista que hay en un Json, y un mapa, que da pares en el orden en que entraron. `break` sale del bucle más interno y `continue` empieza su próxima vuelta. Los bucles no tienen valor ni etiquetas, y no hay `while let`.
+`for` recorre una lista, un rango, los caracteres de un texto, la lista que hay en un Json, y un mapa, que da pares en el orden en que entraron. `break` sale del bucle más interno y `continue` empieza su próxima vuelta.
+
+Con una etiqueta se refieren a un bucle de más afuera: `break 'out` sale del bucle que empieza con `'out:`, y `continue 'out` empieza su próxima vuelta.
+
+```tanda
+let rows = [[1, 2], [3, -4, 5], [6]];
+let mut good: [[Int]] = [];
+'row: for row in rows {
+  for n in row {
+    if n < 0 { continue 'row; }
+  }
+  good.push(row);
+}
+good
+```
+
+```text output
+[[1,2],[6]]
+```
+
+`break` puede darle un valor a un `loop`, también con una etiqueta. Todos pasan a ser de un mismo tipo, como en `if` y `match`. `for` y `while` no tienen valor, porque pueden terminar sin un `break`.
+
+```tanda
+let mut n = 1;
+let power = loop {
+  n *= 2;
+  if n > 1000 { break n; }
+};
+power
+```
+
+```text output
+1024
+```
 
 ```tanda
 let mut found = [];
@@ -399,7 +433,8 @@ clamp(12, 0, 10)
 ```
 
 - `x.f(y)` es `f(x, y)` si ningún método se llama `f`. Por eso acá también funciona `12.clamp(0, 10)`.
-- No hay valores por defecto, ni argumentos con nombre, ni funciones con el mismo nombre y otros parámetros.
+- Los últimos parámetros pueden tener un valor, para las llamadas que los omiten: `fn hi(name: Str, times: Int = 2)`. Es un literal, o se arma con literales y constantes, como en `const`.
+- No hay argumentos con nombre, ni funciones con el mismo nombre y otros parámetros.
 - Los parámetros no cambian. Escribí primero `let mut n = n;`.
 - Las funciones se pueden llamar a sí mismas y entre ellas.
 
@@ -519,4 +554,4 @@ fn main() {
 2 words
 ```
 
-Otras formas se rechazan con un mensaje que trae la correcta, por ejemplo [P007](/es/error-codes/#p007) para `[f(x) for x in xs]`, `x ? a : b`, `i++`, `a ** b`, `3 as Float` y `while let`.
+Otras formas se rechazan con un mensaje que trae la correcta, por ejemplo [P007](/es/error-codes/#p007) para `[f(x) for x in xs]`, `x ? a : b`, `i++`, `a ** b` y `3 as Float`.
