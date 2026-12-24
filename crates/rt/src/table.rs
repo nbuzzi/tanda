@@ -83,7 +83,7 @@ const WORK: [Work; TABLE.len()] = [
         let (list, copied) = rt.run.heap.own_list(list, n)?;
         rt.run.heap.extend(list, ptr(other));
         rt.hurry(copied / 32);
-        taken(rt, list as u64, |_| rt.pay(n / 32)).map(good)
+        Ok(good(list))
     }),
     sited("list_range", 3, |rt, [kind, from, to, _, costs]| {
         let (from, to) = (from as i64, to as i64);
@@ -107,19 +107,22 @@ const WORK: [Work; TABLE.len()] = [
         let text = taken(rt, text, |text| rt.short_enough(len(text) + n))?;
         let (text, copied) = rt.run.heap.add(text, ptr(other))?;
         rt.hurry(copied / 1024);
-        taken(rt, text as u64, |_| rt.pay(n / 1024)).map(good)
+        Ok(good(text))
     }),
     sited("text_join", 2, |rt, [n, costs, ..]| {
         let parts = rt.area(n as usize).to_vec();
         let size = |p: &u64| unsafe { len(ptr(*p)) };
         let all = parts.iter().map(size).sum::<usize>();
+        // The parts of a chain of `+` count before they are joined, and a text when it is made.
+        match costs {
+            0 => rt.pay(parts.iter().skip(1).map(|p| size(p) / 1024).sum())?,
+            2 => rt.pay(parts.iter().map(|p| size(p) / 1024).sum())?,
+            _ => {}
+        }
         rt.short_enough(all)?;
-        rt.pay(match costs {
-            0 => parts.iter().skip(1).map(|p| size(p) / 1024).sum(),
-            1 => all / 1024,
-            3 => 0,
-            _ => parts.iter().map(|p| size(p) / 1024).sum(),
-        })?;
+        if costs == 1 {
+            rt.pay(all / 1024)?;
+        }
         // Only one of them has something in it.
         if let Some(whole) = parts.iter().find(|p| size(p) == all) {
             unsafe { retain(ptr(*whole)) };

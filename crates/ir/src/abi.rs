@@ -108,7 +108,7 @@ pub const TABLE: &[Rt] = &[
         )),
         &[0],
     ),
-    takes(fails(rt("list_extend", &[Ptr, Ptr, Int], &[Int, Ptr], "(list, other, site) adds the items. Costs the other one")), &[0]),
+    takes(fails(rt("list_extend", &[Ptr, Ptr, Int], &[Int, Ptr], "(list, other, site) adds the items. R009")), &[0]),
     fails(rt(
         "list_range",
         &[Int, Int, Int, Int, Int],
@@ -116,12 +116,12 @@ pub const TABLE: &[Rt] = &[
         "(block, from, to, site, costs) of Int. Costs the result, or 0: nothing",
     )),
     // Texts. Bytes are texts too, whose marks say nothing.
-    takes(fails(rt("text_add", &[Ptr, Ptr, Int], &[Int, Ptr], "(text, other, site) in place when it can. Costs the other one")), &[0]),
+    takes(fails(rt("text_add", &[Ptr, Ptr, Int], &[Int, Ptr], "(text, other, site) in place when it can. R009")), &[0]),
     more(fails(rt(
         "text_join",
         &[Int, Int, Int],
         &[Int, Ptr],
-        "(how many, costs, site, texts) 0: costs all but the first, 1: costs the result, 2: costs all, 3: nothing",
+        "(how many, costs, site, texts) 0: costs all but the first, also when the text gets too long, 1: costs the result, 2: costs all, like 0, 3: nothing",
     ))),
     plain(rt("text_equal", &[Ptr, Ptr], &[Bool], "without cost, for patterns")),
     rt("next_char", &[Ptr, Int], &[Ptr, Int], "(text, position in bytes) a text of one character and the next position, or null"),

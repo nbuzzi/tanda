@@ -124,7 +124,7 @@ fn texts_grow() {
         assert_eq!(kit.rt("text_equal", &[text, abc], &[]).a, 0);
         kit.keep(text);
         let twice = kit.rt("text_add", &[text, text, 1], &[]).b;
-        assert_eq!(kit.steps(), 1, "1508 bytes weigh 1");
+        assert_eq!(kit.steps(), 0, "compiled code counts it");
         assert_eq!((len_of(twice), len_of(text)), (3016, 1508));
         kit.fails("text_add", &[twice, twice, 1], &[], "R009 a text of more than 5000 bytes");
         [text, abc, accent].into_iter().for_each(|t| kit.free(t));
