@@ -260,7 +260,7 @@ impl<'a> Run<'a> {
     pub fn new(module: &'a Module, tables: &'a Tables, host: &'a dyn Host, limits: &Limits, checks: &Checks) -> Run<'a> {
         let left = limits.steps.min(LOOK);
         let runtime = Box::new(Runtime {
-            heap: Heap::new(module, checks),
+            heap: Heap::new(module, checks, limits.items),
             tables,
             sites: &module.sites,
             host,

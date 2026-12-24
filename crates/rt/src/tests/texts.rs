@@ -55,6 +55,11 @@ fn lists() {
         assert_eq!(count_of(both), 1);
         assert_eq!(kit.take("[Str]", &[own]), strs(&["one", "two", "three", "one", "two", "three"]));
         kit.fails("list_room", &[both, 35, 1], &[], "R009 a list of more than 40 values");
+        // Never more room than items are allowed: compiled code only asks for room when there is none.
+        let new = kit.rt("list_new", &[kind, 25], &[]).a;
+        let new = kit.rt("list_room", &[new, 26, 1], &[]).b;
+        assert_eq!(room_of(new), 40);
+        kit.free(new);
         // To itself, when somebody else has it too
         kit.keep(words);
         let twice = kit.rt("list_extend", &[words, words, 1], &[]).b;
@@ -132,7 +137,7 @@ fn joins_count_their_parts() {
     Plan::new().test(limits, |kit| {
         let big = "x".repeat(2047);
         let (a, b, c) = (kit.text(&big), kit.text("é"), kit.text(&big));
-        for (costs, steps) in [(0, 1), (1, 1 + 4), (2, 1 + 4 + 2)] {
+        for (costs, steps) in [(0, 1), (1, 1 + 4), (2, 1 + 4 + 2), (3, 1 + 4 + 2)] {
             let joined = kit.rt("text_join", &[3, costs, 1], &[a, b, c]).b;
             assert_eq!(kit.take("Str", &[joined]), Value::str(format!("{big}é{big}")));
             assert_eq!(kit.steps(), steps);

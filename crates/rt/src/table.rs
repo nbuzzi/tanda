@@ -117,6 +117,7 @@ const WORK: [Work; TABLE.len()] = [
         rt.pay(match costs {
             0 => parts.iter().skip(1).map(|p| size(p) / 1024).sum(),
             1 => all / 1024,
+            3 => 0,
             _ => parts.iter().map(|p| size(p) / 1024).sum(),
         })?;
         // Only one of them has something in it.
