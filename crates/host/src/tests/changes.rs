@@ -515,3 +515,14 @@ fn without_diffs_the_lines_are_counted_all_the_same() {
         assert_eq!(run(false, plan), (lines.map(String::from).to_vec(), 0));
     }
 }
+
+#[test]
+fn printed_lines_are_handed_over_once() {
+    let p = Project::new(&[]);
+    p.host.print("one");
+    p.host.print("two");
+    assert_eq!(p.host.printed(), ["one", "two"]);
+    assert!(p.host.printed().is_empty());
+    p.host.print("three");
+    assert_eq!(p.host.printed(), ["three"]);
+}

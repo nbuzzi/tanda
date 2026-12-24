@@ -125,9 +125,9 @@ impl LocalHost {
         })
     }
 
-    /// The lines of `print`, and notes about the run.
+    /// The lines of `print`, and notes about the run. They are handed over and not copied, so a second call gives what came since.
     pub fn printed(&self) -> Vec<String> {
-        lock(&self.printed).clone()
+        std::mem::take(&mut *lock(&self.printed))
     }
 
     /// The programs that ran and the libraries that were called. What they did themselves stays done after an error.
