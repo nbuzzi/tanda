@@ -831,6 +831,68 @@ fn a_server_that_is_too_slow() {
     assert!(server.write(&vec![0; 20 << 20]).unwrap_err().to_string().contains("does not take in"));
 }
 
+/// This program is stopped for an hour in every second turn, as with Ctrl+Z, and then the system says that it was interrupted.
+struct Stopped(UnixStream, Clock, usize);
+
+impl Stopped {
+    fn turn(&mut self) -> std::io::Result<()> {
+        self.2 += 1;
+        if self.2.is_multiple_of(2) {
+            return Ok(());
+        }
+        self.1 .1.fetch_add(3_600_000, SeqCst);
+        Err(std::io::ErrorKind::Interrupted.into())
+    }
+}
+
+impl Read for Stopped {
+    fn read(&mut self, to: &mut [u8]) -> std::io::Result<usize> {
+        self.turn()?;
+        self.0.read(to)
+    }
+}
+
+impl Write for Stopped {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.turn()?;
+        self.0.write(bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Stream for Stopped {
+    fn wait(&self, longest: Option<Duration>) -> std::io::Result<()> {
+        self.0.wait(longest.map(|_| LONG))
+    }
+
+    fn now(&self) -> Instant {
+        self.1.now()
+    }
+}
+
+#[test]
+fn a_program_that_was_stopped_does_not_blame_the_server() {
+    for one_look in [false, true] {
+        let (mine, mut theirs) = UnixStream::pair().unwrap();
+        theirs.write_all(&greeting(24, false)).unwrap();
+        let clock = Clock::new();
+        let soon = || clock.now() + Duration::from_secs(10);
+        let mut server = Connection::start(Box::new(Stopped(mine, clock.clone(), 0)), 0, Default::default(), soon()).unwrap();
+        server.end = one_look.then(soon);
+        // The answers are there already.
+        for number in 1..4 {
+            let mut answer = [0; 32];
+            (answer[0], answer[2]) = (1, number);
+            theirs.write_all(&answer).unwrap();
+            assert_eq!(server.ask(crate::x11::wire::Request::new(43, 0)).unwrap(), answer, "{one_look}");
+        }
+        assert!(clock.now() - clock.0 > Duration::from_secs(8 * 3600));
+    }
+}
+
 #[test]
 fn a_few_bytes_at_a_time_have_an_end_too() {
     // All of it would take 10 s, and no single byte is late.
