@@ -3,3 +3,4 @@ mod client;
 mod features;
 mod protocol;
 mod robust;
+mod view;

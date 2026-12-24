@@ -184,11 +184,9 @@ fn expr(e: &mut Expr) -> Option<Place> {
         ExprKind::Field(of, name) if marks(&name.text) => return Some(Place::Member(of.span)),
         ExprKind::Method { recv, name, .. } if marks(&name.text) => return Some(Place::Member(recv.span)),
         ExprKind::Path(of, name) if marks(&name.text) => return Some(Place::Case(of.text.clone())),
-        ExprKind::Record { ty, fields, .. } => {
-            if fields.iter().any(|(n, _)| marks(&n.text)) {
-                let there = fields.iter().filter(|(n, _)| !marks(&n.text)).map(|(n, _)| n.text.clone());
-                return Some(Place::Field(ty.as_ref().map(|t| t.text.clone()), span, there.collect()));
-            }
+        ExprKind::Record { ty, fields, .. } if fields.iter().any(|(n, _)| marks(&n.text)) => {
+            let there = fields.iter().filter(|(n, _)| !marks(&n.text)).map(|(n, _)| n.text.clone());
+            return Some(Place::Field(ty.as_ref().map(|t| t.text.clone()), span, there.collect()));
         }
         ExprKind::Lambda { params, body } => {
             for (pat, ty) in params {

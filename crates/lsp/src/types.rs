@@ -21,8 +21,6 @@ pub struct Types {
     own: HashMap<Span, Type>,
     /// By place: the type that the place asked for, after conversions
     wanted: HashMap<Span, Type>,
-    /// What the checker says about this piece, all of it
-    pub errors: Vec<Diag>,
 }
 
 impl Types {
@@ -34,49 +32,30 @@ impl Types {
     }
 }
 
-/// The checker stops at this many messages.
-const CHECKER_STOPS: usize = 10;
+/// More messages than anybody reads
+const MOST: usize = 500;
 const MOST_ROUNDS: usize = 40;
 
 /// A panic of the checker is one message, and not the end of the server.
 fn check(program: &Program, source: &str) -> Result<hir::Program, Vec<Diag>> {
-    let run = std::panic::AssertUnwindSafe(|| tanda_check::check(program, source));
+    let run = std::panic::AssertUnwindSafe(|| tanda_check::check_most(program, source, MOST));
     std::panic::catch_unwind(run)
         .unwrap_or_else(|_| Err(vec![Diag::new("P000", Span::default(), "error inside of tanda: the checker cannot read this program")]))
 }
 
-/// The whole program: its messages, which are the ones that `tanda check` shows, or its types.
+/// The whole program: its messages, all of them, or its types.
 pub fn check_all(program: &Program, source: &str) -> Result<Types, Vec<Diag>> {
-    let mut errors = match check(program, source) {
-        Ok(hir) => {
-            let mut types = Types::default();
-            let tests = hir.tests.iter().map(|t| &t.1);
-            hir.funcs.iter().chain(tests).chain([&hir.main]).for_each(|f| types.func(f));
-            return Ok(types);
-        }
-        Err(errors) if errors.len() < CHECKER_STOPS => return Err(errors),
-        Err(errors) => errors,
-    };
-    // There may be more than it says at once. Looked at piece by piece, each one has the same limit for itself.
-    let pieces = (0..program.funcs.len()).map(Piece::Func).chain((0..program.tests.len()).map(Piece::Test)).chain([Piece::Main]);
-    for piece in pieces {
-        let found = types(program, source, piece).errors;
-        // What a program needs is only known from the whole.
-        errors.extend(found.into_iter().filter(|e| e.code != "C060"));
-        if errors.len() > 500 {
-            break;
-        }
-    }
-    errors.sort_by_key(|e| (e.code != "C060", e.span.start, e.code));
-    errors.dedup_by(|a, b| a.code == b.code && a.span == b.span);
-    Err(errors)
+    let hir = check(program, source)?;
+    let mut types = Types::default();
+    let tests = hir.tests.iter().map(|t| &t.1);
+    hir.funcs.iter().chain(tests).chain([&hir.main]).for_each(|f| types.func(f));
+    Ok(types)
 }
 
 pub fn types(program: &Program, source: &str, piece: Piece) -> Types {
     let mut out = Types::default();
     let mut program = alone(program, piece);
     let mut tried: HashMap<Span, u8> = HashMap::new();
-    let mut all = true;
     for _ in 0..MOST_ROUNDS {
         let errors = match check(&program, source) {
             Ok(hir) => {
@@ -85,15 +64,6 @@ pub fn types(program: &Program, source: &str, piece: Piece) -> Types {
             }
             Err(errors) => errors,
         };
-        if all {
-            // After the first round only what has nothing to do with the pieces that were taken out.
-            let first = out.errors.is_empty();
-            let near = |e: &Diag| tried.keys().any(|s| s.start <= e.span.end && e.span.start <= s.end);
-            let more = errors.iter().filter(|e| first || (e.code != "C024" && e.code != "C060" && !near(e)));
-            let more: Vec<Diag> = more.cloned().collect();
-            out.errors.extend(more);
-        }
-        all &= errors.len() >= CHECKER_STOPS;
         for e in &errors {
             let times = tried.entry(e.span).or_default();
             *times += 1;

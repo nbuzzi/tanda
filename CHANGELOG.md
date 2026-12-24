@@ -12,3 +12,6 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
   use the crates. Section 7 of `SPEC.md` says exactly what a step is.
 - Json data nested more than 256 levels is always refused, at the place where it would be made. Before, a program could hide deeper data behind other parts, and it was found only at the end, or the program crashed. In YAML, anchors inside of anchors count too.
 - The crate `tanda-embed`, for programs in Rust that load a Tanda program once and call its functions many times, with values, limits for each call, and no access to anything that they do not give. [docs/embedding.md](docs/embedding.md)
+- `tanda fmt FILE` puts spaces and indentation in order, and `--check` only says whether they are. It never changes what a program means: the new text is read again and compared before it is written.
+- `tanda test --only NAME` runs one test. `--file-names` makes errors begin with `FILE:LINE:COLUMN:`.
+- `tanda lsp`, a language server, and an extension for VS Code in `editors/vscode`: mistakes with repairs, completion, types, tests, formatting, and buttons to run, plan and undo.

@@ -153,7 +153,7 @@ impl Doc {
     }
 
     /// The repairs of the messages in a range
-    pub fn actions(&self, uri: &str, from: usize, to: usize) -> Value {
+    pub fn actions(&self, uri: &str, from: usize, to: usize, spanish: bool) -> Value {
         let mut out = vec![];
         for (e, shown) in self.errors().iter().zip(self.diagnostics().as_array().into_iter().flatten()) {
             let Some(fix) = &e.fix else { continue };
@@ -162,7 +162,7 @@ impl Doc {
             }
             let edit = json!({"range": self.span(fix.span), "newText": fix.text});
             out.push(json!({
-                "title": self.title(fix),
+                "title": self.title(fix, spanish),
                 "kind": "quickfix",
                 "diagnostics": [shown],
                 "isPreferred": true,
@@ -172,7 +172,7 @@ impl Doc {
         out.into()
     }
 
-    fn title(&self, fix: &Fix) -> String {
+    fn title(&self, fix: &Fix, spanish: bool) -> String {
         let cut = |text: &str| {
             let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
             if line.chars().count() > 60 {
@@ -184,6 +184,9 @@ impl Doc {
         let old = cut(self.text.get(range(fix.span)).unwrap_or(""));
         let new = cut(&fix.text);
         match (old.is_empty(), new.is_empty()) {
+            (true, _) if spanish => format!("Insertar {new}"),
+            (_, true) if spanish => format!("Quitar {old}"),
+            _ if spanish => format!("Cambiar {old} por {new}"),
             (true, _) => format!("Insert {new}"),
             (_, true) => format!("Remove {old}"),
             _ => format!("Replace {old} with {new}"),
@@ -371,9 +374,14 @@ impl Doc {
     }
 
     /// The places where a program or a test can be started
-    pub fn lenses(&self, uri: &str) -> Value {
+    pub fn lenses(&self, uri: &str, spanish: bool) -> Value {
         let p = &self.read().program;
         let lens = |at: u32, title: &str, command: &str| json!({"range": self.span(Span { start: at, end: at }), "command": {"title": title, "command": command, "arguments": [uri]}});
+        let [run, plan, test, tests] = if spanish {
+            ["Ejecutar", "Ver el plan", "Ejecutar test", "Ejecutar todos los tests"]
+        } else {
+            ["Run", "Show plan", "Run test", "Run all tests"]
+        };
         let first = p.main.stmts.first().map(|s| match s {
             Stmt::Let { span, .. } => span.start,
             Stmt::Expr(e) => e.span.start,
@@ -384,11 +392,16 @@ impl Doc {
         let mut out = vec![];
         // `fn main()` runs when there are no statements; its call then has the place of its name.
         if let Some(at) = if called && main.is_some() { main } else { first } {
-            out.push(lens(at, "Run", "tanda.run"));
-            out.push(lens(at, "Show plan", "tanda.plan"));
+            out.push(lens(at, run, "tanda.run"));
+            out.push(lens(at, plan, "tanda.plan"));
         }
-        for t in &p.tests {
-            out.push(lens(t.span.start, if p.tests.len() == 1 { "Run test" } else { "Run all tests" }, "tanda.test"));
+        for (i, t) in p.tests.iter().enumerate() {
+            let mut one = lens(t.span.start, test, "tanda.test");
+            one["command"]["arguments"] = json!([uri, t.name]);
+            out.push(one);
+            if i == 0 && p.tests.len() > 1 {
+                out.push(lens(t.span.start, tests, "tanda.test"));
+            }
         }
         out.into()
     }

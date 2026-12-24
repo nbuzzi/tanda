@@ -17,7 +17,7 @@ pub struct Bit {
     pub start: usize,
     pub end: usize,
     /// It begins after a hole, so its first place is already inside of it.
-    after_hole: bool,
+    pub after_hole: bool,
     /// It goes on up to and including `end`: a line comment, a text before a hole, a text without its last quote.
     pub open: bool,
 }

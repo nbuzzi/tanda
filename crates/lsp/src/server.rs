@@ -1,7 +1,7 @@
 //! The conversation with the editor. One thread reads, one works. Messages about mistakes wait for a short pause in the typing, so a
 //! fast writer is never behind.
 use crate::doc::Doc;
-use crate::{complete, help, rpc};
+use crate::{complete, help, rpc, view};
 use rpc::Message;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -44,8 +44,10 @@ pub fn serve(input: impl Read + Send, output: impl Write + Send) -> io::Result<i
                 }
             }
         });
-        let work =
-            move || Server { out: output, docs: HashMap::new(), begun: false, ended: false, snippets: false, lenses: false }.run(receive);
+        let work = move || {
+            Server { out: output, docs: HashMap::new(), begun: false, ended: false, snippets: false, lenses: false, spanish: false }
+                .run(receive)
+        };
         match std::thread::Builder::new().stack_size(STACK).spawn_scoped(scope, work) {
             Ok(thread) => thread.join().unwrap_or(Ok(1)),
             Err(e) => Err(e),
@@ -66,6 +68,8 @@ struct Server<W> {
     ended: bool,
     snippets: bool,
     lenses: bool,
+    /// The language of the buttons. Messages about programs are in English.
+    spanish: bool,
 }
 
 type Answer = Result<Value, (i64, String)>;
@@ -205,6 +209,7 @@ impl<W: Write> Server<W> {
                 let item = &params["capabilities"]["textDocument"]["completion"]["completionItem"];
                 self.snippets = item["snippetSupport"] == true;
                 self.lenses = params["initializationOptions"]["lenses"] == true;
+                self.spanish = params["locale"].as_str().is_some_and(|l| l.starts_with("es"));
                 return Ok(self.abilities());
             }
             _ if !self.begun => return Err((NOT_INITIALIZED, "the first request has to be initialize".into())),
@@ -212,6 +217,11 @@ impl<W: Write> Server<W> {
             "shutdown" => {
                 self.ended = true;
                 return Ok(Value::Null);
+            }
+            // Not of the protocol: a list of tests also of files that are not open
+            "tanda/tests" => {
+                let text = params["text"].as_str().ok_or_else(|| invalid("text"))?;
+                return Ok(view::tests(&Doc::new(text.into(), Value::Null)));
             }
             _ if !method.starts_with("textDocument/") => return Err((METHOD_NOT_FOUND, format!("there is no {method}"))),
             _ => {}
@@ -239,9 +249,17 @@ impl<W: Write> Server<W> {
                 let range = &params["range"];
                 let (from, to) = (offset(doc, &range["start"]), offset(doc, &range["end"]));
                 let (Some(from), Some(to)) = (from, to) else { return Err(invalid("range")) };
-                doc.actions(uri, from, to)
+                doc.actions(uri, from, to, self.spanish)
             }
-            "textDocument/codeLens" if self.lenses => doc.lenses(uri),
+            "textDocument/codeLens" if self.lenses => doc.lenses(uri, self.spanish),
+            "textDocument/formatting" => view::format(doc),
+            "textDocument/semanticTokens/full" => view::tokens(doc),
+            "textDocument/foldingRange" => view::folds(doc),
+            "textDocument/inlayHint" => {
+                let range = &params["range"];
+                let (from, to) = (offset(doc, &range["start"]), offset(doc, &range["end"]));
+                view::hints(doc, from.unwrap_or(0), to.unwrap_or(doc.text.len()))
+            }
             _ => return Err((METHOD_NOT_FOUND, format!("there is no {method}"))),
         })
     }
@@ -259,6 +277,10 @@ impl<W: Write> Server<W> {
             "renameProvider": {"prepareProvider": true},
             "documentSymbolProvider": true,
             "codeActionProvider": {"codeActionKinds": ["quickfix"]},
+            "documentFormattingProvider": true,
+            "foldingRangeProvider": true,
+            "inlayHintProvider": true,
+            "semanticTokensProvider": {"legend": {"tokenTypes": view::TOKENS, "tokenModifiers": view::MARKS}, "full": true},
         });
         if self.lenses {
             can["codeLensProvider"] = json!({});

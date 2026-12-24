@@ -42,7 +42,7 @@ fn goes_on_after_nonsense() {
     assert_eq!(c.answer("textDocument/hover", json!({"textDocument": {"uri": URI}}))["error"]["code"], -32602);
     c.open("let x = 1;");
     assert_eq!(c.answer("textDocument/hover", json!({"textDocument": {"uri": URI}}))["error"]["code"], -32602);
-    assert_eq!(c.answer("textDocument/semanticTokens/full", json!({"textDocument": {"uri": URI}}))["error"]["code"], -32601);
+    assert_eq!(c.answer("textDocument/semanticTokens/range", json!({"textDocument": {"uri": URI}}))["error"]["code"], -32601);
     assert!(c.messages().is_empty());
 }
 

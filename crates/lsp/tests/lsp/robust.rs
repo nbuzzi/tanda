@@ -126,6 +126,10 @@ const METHODS: &[&str] = &[
     "documentSymbol",
     "codeAction",
     "codeLens",
+    "formatting",
+    "semanticTokens/full",
+    "inlayHint",
+    "foldingRange",
 ];
 
 /// Changes a few places and asks something about one of them.
@@ -301,7 +305,11 @@ fn speed() {
                 c.messages();
                 times.push(begin.elapsed().saturating_sub(Duration::from_millis(150)));
             } else {
-                c.ask(&format!("textDocument/{method}"), place(line, column));
+                let mut params = place(line, column);
+                // What a window shows
+                params["range"] =
+                    json!({"start": {"line": line.saturating_sub(30), "character": 0}, "end": {"line": line + 30, "character": 0}});
+                c.ask(&format!("textDocument/{method}"), params);
                 times.push(begin.elapsed());
             }
             c.change(json!([{"range": {"start": at, "end": {"line": line, "character": insert.len()}}, "text": ""}]));
@@ -316,6 +324,12 @@ fn speed() {
     time("hover, in the main program", last - 5, 5, "", "hover");
     time("outline", 0, 0, "", "documentSymbol");
     time("rename of a field", 0, 14, "", "rename");
+    time("colours", 0, 0, "", "semanticTokens/full");
+    time("colours with a mistake", middle, 0, "  rows.nope(); ", "semanticTokens/full");
+    time("types of one window", middle, 0, "", "inlayHint");
+    time("types of one window, with a mistake", middle, 0, "  rows.nope(); ", "inlayHint");
+    time("folding", 0, 0, "", "foldingRange");
+    time("formatting", middle, 0, "", "formatting");
     time("messages of a right program", 1, 0, "", "messages");
     time("messages with an unfinished line", middle, 0, "  rows. ", "messages");
     time("messages with a mistake of types", middle, 0, "  rows.nope(); ", "messages");

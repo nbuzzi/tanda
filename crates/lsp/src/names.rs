@@ -61,6 +61,8 @@ enum From {
 
 struct Bound {
     pat: Pat,
+    /// The type is not written, and the text does not show it either.
+    bare: bool,
     from: From,
 }
 
@@ -194,7 +196,7 @@ impl<'a> Resolver<'a> {
             for (name, ty) in &f.params {
                 self.ty(ty);
                 let pat = Pat { kind: PatKind::Bind(name.text.clone()), span: name.span };
-                self.bind(&pat, Kind::Param, Span { start: name.span.end, end: f.body.span.end }, From::Written);
+                self.bind(&pat, Kind::Param, Span { start: name.span.end, end: f.body.span.end }, From::Written, false);
             }
             f.result.iter().for_each(|t| self.ty(t));
             f.requires.iter().chain(&f.ensures).for_each(|e| self.expr(e));
@@ -219,7 +221,7 @@ impl<'a> Resolver<'a> {
                     ty.iter().for_each(|t| self.ty(t));
                     self.expr(value);
                     let seen = Span { start: span.end, end: b.span.end };
-                    self.bind(pat, Kind::Local { mutable: *mutable }, seen, From::Value(value.span));
+                    self.bind(pat, Kind::Local { mutable: *mutable }, seen, From::Value(value.span), ty.is_none() && !shows_type(value));
                 }
                 Stmt::Expr(e) => self.expr(e),
             }
@@ -228,14 +230,14 @@ impl<'a> Resolver<'a> {
         self.scopes.pop();
     }
 
-    fn bind(&mut self, pat: &Pat, kind: Kind, seen: Span, from: From) {
-        self.out.bound.push(Bound { pat: pat.clone(), from });
+    fn bind(&mut self, pat: &Pat, kind: Kind, seen: Span, from: From, bare: bool) {
+        self.out.bound.push(Bound { pat: pat.clone(), bare, from });
         self.pat(pat, kind, seen, false);
     }
 
     /// The pattern of a `match` or an `if let`, which may fit only some values
     fn choose(&mut self, pat: &Pat, seen: Span, value: Span) {
-        self.out.bound.push(Bound { pat: pat.clone(), from: From::Value(value) });
+        self.out.bound.push(Bound { pat: pat.clone(), bare: false, from: From::Value(value) });
         self.pat(pat, Kind::Local { mutable: false }, seen, true);
     }
 
@@ -474,7 +476,7 @@ impl<'a> Resolver<'a> {
             ExprKind::For { pat, iter, body } => {
                 self.expr(iter);
                 self.scopes.push(vec![]);
-                self.bind(pat, Kind::Local { mutable: false }, body.span, From::Item(iter.span));
+                self.bind(pat, Kind::Local { mutable: false }, body.span, From::Item(iter.span), true);
                 self.block(body);
                 self.scopes.pop();
             }
@@ -483,7 +485,7 @@ impl<'a> Resolver<'a> {
                 for (i, (pat, ty)) in params.iter().enumerate() {
                     ty.iter().for_each(|t| self.ty(t));
                     let seen = Span { start: pat.span.end, end: body.span.end };
-                    self.bind(pat, Kind::Local { mutable: false }, seen, From::Argument(e.span, i));
+                    self.bind(pat, Kind::Local { mutable: false }, seen, From::Argument(e.span, i), ty.is_none());
                 }
                 self.expr(body);
                 self.scopes.pop();
@@ -493,6 +495,18 @@ impl<'a> Resolver<'a> {
                 msg.iter().for_each(|e| self.expr(e));
             }
         }
+    }
+}
+
+/// `let x = 1` and `let r = Row { .. }` say it themselves.
+fn shows_type(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Unit | ExprKind::Bool(_) | ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Interp(_) => true,
+        ExprKind::Record { ty, .. } => ty.is_some(),
+        ExprKind::Unary(_, e) => shows_type(e),
+        ExprKind::Path(..) | ExprKind::Lambda { .. } => true,
+        ExprKind::Call { func, .. } => matches!(func.kind, ExprKind::Path(..)),
+        _ => false,
     }
 }
 
@@ -565,6 +579,17 @@ impl Names {
         out.sort_by_key(|u| (u.span.start, u.def));
         out.dedup_by_key(|u| (u.span, u.def));
         out
+    }
+
+    /// Every name after a dot or before a `:` that is a field, of whatever it is
+    pub fn fields(&self) -> impl Iterator<Item = Span> + '_ {
+        self.asks.iter().filter(|a| matches!(a.of, Of::Value(_) | Of::Record(_))).map(|a| a.name.span)
+    }
+
+    /// Some when this variable has a type that nobody wrote. True when it could be written right after the name.
+    pub fn bare(&self, def: &Def) -> Option<bool> {
+        let bound = self.bound.get(def.from).filter(|b| b.bare)?;
+        Some(bound.pat.span == def.span && !matches!(bound.from, From::Item(_)))
     }
 
     fn field_of(&self, ty: &Type, name: &str) -> Option<usize> {

@@ -205,7 +205,7 @@ fn space(a: &Item, b: &Item, after: Option<&Item>, before: Option<&Item>, tight:
         return false;
     }
     if a.is("{") || b.is("}") {
-        return !tight && !(a.is("{") && b.is("}"));
+        return !(tight || a.is("{") && b.is("}"));
     }
     // `1 .0` would become a number.
     if let (Some(Tok::Int(_)), true, Some(Tok::Int(_))) = (a.tok, b.is("."), after.and_then(|i| i.tok)) {

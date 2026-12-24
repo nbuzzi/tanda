@@ -19,12 +19,17 @@ use typing::Fun;
 const MOST: usize = 10;
 
 pub fn check(program: &ast::Program, source: &str) -> Result<hir::Program, Vec<Diag>> {
+    check_most(program, source, MOST)
+}
+
+/// The same with another number of messages, for an editor that marks all of them
+pub fn check_most(program: &ast::Program, source: &str, most: usize) -> Result<hir::Program, Vec<Diag>> {
     // Expressions nest as deep as the parser allows, and this walks them with calls: more room than a thread has by default.
     std::thread::scope(|scope| {
-        let run = || Cx::new(source).program(program);
+        let run = || Cx::new(source).program(program, most);
         match std::thread::Builder::new().stack_size(256 << 20).spawn_scoped(scope, run) {
             Ok(handle) => handle.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
-            Err(_) => Cx::new(source).program(program),
+            Err(_) => Cx::new(source).program(program, most),
         }
     })
 }
@@ -80,7 +85,7 @@ impl<'a> Cx<'a> {
         }
     }
 
-    fn program(mut self, p: &'a ast::Program) -> Result<hir::Program, Vec<Diag>> {
+    fn program(mut self, p: &'a ast::Program, most: usize) -> Result<hir::Program, Vec<Diag>> {
         self.declare(p);
         for s in &p.structs {
             self.named(&s.name.text, s.name.span);
@@ -127,7 +132,7 @@ impl<'a> Cx<'a> {
         // The missing `needs` goes first: its place is the top of the file.
         self.errors.sort_by_key(|d| (d.code != "C060", d.span.start));
         self.errors.dedup_by(|a, b| a.code == b.code && a.span == b.span);
-        self.errors.truncate(MOST);
+        self.errors.truncate(most);
         Err(self.errors)
     }
 

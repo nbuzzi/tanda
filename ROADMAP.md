@@ -23,7 +23,7 @@ A line leaves this page when it is in [CHANGELOG.md](CHANGELOG.md). "Done when" 
 - **`while let`,** if reports show that agents go on trying it.
 - **A limit on all memory** of a run. Today it is for each value.
 - **A run that was cut off** is noticed by the next one, which offers to take it back.
-- **Colors and messages in editors:** the grammar for colors is in `site/grammar`; a package for editors and a language server are not there.
+- **The extension for VS Code in the stores:** it is in `editors/vscode` and not published. The debugger is designed in `editors/DEBUGGER.md` and not built.
 
 ## Later
 

@@ -12,13 +12,15 @@ Después de esta página podés ejecutar, verificar, probar, planear y deshacer 
 | [`tanda plan FILE`](#tanda-plan) | muestra lo que cambiaría, y no escribe nada |
 | [`tanda check FILE`](#tanda-check) | solo lo verifica |
 | [`tanda test FILE`](#tanda-test) | ejecuta sus tests |
+| [`tanda fmt FILE`](#tanda-fmt) | ordena sus espacios y su sangría |
 | [`tanda undo`](#tanda-undo) | deshace la última ejecución que escribió archivos |
 | [`tanda guide`](#tanda-guide-y-tanda-builtins) | imprime el lenguaje resumido, para agentes |
 | [`tanda builtins [WORD]`](#tanda-guide-y-tanda-builtins) | imprime las funciones y los métodos |
 | `tanda mcp` | ofrece el lenguaje a agentes por stdio, ver [MCP](/es/mcp/) |
+| `tanda lsp` | atiende a un editor por stdio, con el Language Server Protocol |
 | `tanda --help` `tanda --version` | las opciones, la versión |
 
-En lugar de `FILE`, `plan`, `check` y `test` también aceptan `-` para un programa que llega por stdin, o `-e 'CODE'`. Un archivo que se llama como un comando se escribe con una ruta: `tanda ./check`.
+En lugar de `FILE`, `plan`, `check`, `test` y `fmt` también aceptan `-` para un programa que llega por stdin, o `-e 'CODE'`. Un archivo que se llama como un comando se escribe con una ruta: `tanda ./check`.
 
 ## Opciones
 
@@ -37,6 +39,9 @@ En lugar de `FILE`, `plan`, `check` y `test` también aceptan `-` para un progra
 | `--steps N` | un límite de pasos: llamadas, vueltas de bucles y trabajo con datos grandes. A diferencia de los segundos, se pasa en el mismo lugar en cualquier computadora. Si no se da, no hay |
 | `--plan` | lo mismo que `tanda plan` |
 | `--fix` | con `tanda check FILE` |
+| `--only NAME` | con `tanda test FILE`: solo el test con ese nombre; se puede dar varias veces |
+| `--check` | con `tanda fmt FILE`: solo dice si está ordenado, y no cambia nada |
+| `--file-names` | los errores empiezan con `FILE:LINE:COLUMN:`, la forma que conocen los editores |
 
 - Las opciones pueden ir antes o después del archivo. `--root=DIR` y `--root DIR` son lo mismo, pero los nombres de `--allow-exec`, `--allow-net` y `--allow-env` van siempre después de un `=`.
 - `--allow-read`, `--allow-write` y las listas de nombres se pueden dar varias veces y se suman.
@@ -137,6 +142,34 @@ assert double(0) == 1
 1 passed, 1 failed
 exit 1
 ```
+
+Un solo test: `tanda test --only "doubles" double.tanda`.
+
+## tanda fmt
+
+Escribe el programa con una sola forma de espacios, sangría y líneas vacías. Dónde termina una línea lo seguís decidiendo vos, y los textos y los comentarios quedan como están. Si el programa tiene un error de sintaxis, lo rechaza y no lo toca.
+
+```tanda title="total.tanda"
+let prices=[ 3,4 ];   // euros
+prices
+.map(|p|p*2)
+.sum()
+```
+
+```sh
+tanda fmt --check total.tanda; tanda fmt total.tanda; cat total.tanda
+```
+
+```text
+not formatted; tanda fmt FILE does it
+formatted total.tanda
+let prices = [3, 4]; // euros
+prices
+  .map(|p| p * 2)
+  .sum()
+```
+
+Con `-` o `-e` imprime el texto nuevo. El código de salida de `--check` es 1 cuando el programa no está ordenado.
 
 ## tanda undo
 

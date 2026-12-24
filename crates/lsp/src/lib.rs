@@ -11,6 +11,7 @@
 //! | `types` | types, also when the checker refuses the program |
 //! | `names` | which name means what |
 //! | `complete`, `help`, `show` | completion; hover and signatures; types as text |
+//! | `view` | colours, types after names, folding, the formatted text |
 //! | `scan` | words and signs of a broken text |
 mod complete;
 mod doc;
@@ -23,5 +24,6 @@ mod scan;
 mod server;
 mod show;
 mod types;
+mod view;
 
 pub use server::serve;

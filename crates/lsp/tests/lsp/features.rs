@@ -432,6 +432,13 @@ fn buttons() {
         list.as_array().unwrap().iter().map(one).collect::<Vec<_>>()
     };
     assert_eq!(lenses("// a\nstruct R { a: Int }\nlet x = 1;\ntest \"a\" { }"), ["2 tanda.run", "2 tanda.plan", "3 tanda.test"]);
+    let two = "test \"a\" { }\ntest \"b\" { }";
+    assert_eq!(lenses(two), ["0 tanda.test", "0 tanda.test", "1 tanda.test"]);
+    let mut c = Client::new();
+    c.open(two);
+    let list = c.ask("textDocument/codeLens", json!({"textDocument": {"uri": URI}}));
+    assert_eq!(list[0]["command"], json!({"title": "Run test", "command": "tanda.test", "arguments": [URI, "a"]}));
+    assert_eq!(list[1]["command"], json!({"title": "Run all tests", "command": "tanda.test", "arguments": [URI]}));
     assert_eq!(lenses("fn main() { }"), ["0 tanda.run", "0 tanda.plan"]);
     assert_eq!(lenses("fn f() { }"), [""; 0]);
 }
