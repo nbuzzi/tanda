@@ -156,29 +156,28 @@ doc.txt 3
 
 ## Records, structs and enums
 
-A record is a type by its fields. A `struct` gives it a name. An `enum` has cases, each with no values or with some. None of them may contain itself: a tree is a list whose items hold positions in it.
+A record is a type by its fields. A `struct` gives it a name. An `enum` has cases, each with no values or with some. Structs and enums may contain themselves, through a list, a map, an `Option` or another type:
 
 ```tanda
-struct Node { name: Str, parent: Option<Int> }
+enum Tree { Leaf(Int), Node([Tree]) }
 
-let nodes: [Node] = [
-  {name: "root", parent: None},
-  {name: "src", parent: Some(0)},
-  {name: "main", parent: Some(1)},
-];
-
-fn path(nodes: [Node], at: Int) -> Str {
-  match nodes[at].parent {
-    Some(up) => path(nodes, up) + "/" + nodes[at].name,
-    None => nodes[at].name,
+fn sum(t: Tree) -> Int {
+  match t {
+    Tree::Leaf(n) => n,
+    Tree::Node(all) => all.map(sum).sum(),
   }
 }
-path(nodes, 2)
+
+sum(Tree::Node([Tree::Leaf(1), Tree::Node([Tree::Leaf(2), Tree::Leaf(3)])]))
 ```
 
 ```text output
-root/src/main
+6
 ```
+
+A value is built from values that are there already, so there are trees and no circles. A type of which no value can be made is refused: `struct A { a: A }` needs an `Option` or a list around the `A`. `Box<T>` is not needed, and is the same as `T`.
+
+A value may be as deep as the memory allows. As data and as text it has at most 256 levels: see [Limits](/limits/).
 
 Every field is given when a record is made, also an Option. Only when a record is read from data may an Option be missing.
 

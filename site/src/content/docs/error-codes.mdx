@@ -308,7 +308,7 @@ Convert the value as the message says: nothing converts by itself, apart from th
 | `Row needs name: Str` | give every field |
 | `Float cannot be a key of a map` | use an Int or a Str as key |
 | `Row has no order` | `.sort_by(\|r\| r.name)` |
-| `Node contains itself` | keep positions in a list, as in [Type system](/type-system/#records-structs-and-enums) |
+| `Node contains itself, so no value of it can be made` | write `Option<Node>` or `[Node]` |
 
 ```tanda error=C023
 let mut xs = [3, 1, 2];

@@ -37,7 +37,9 @@ There is already a second, simple interpreter in `crates/vm/tests/compare.rs`, w
 
 Facts about values that make a good compiler possible:
 
-- Values are copied in meaning, nothing is shared that can change, a lambda copies what it captures, and enums and structs do not contain themselves. **So no cycle of references can exist**, and counting references frees everything. If trees are added later, they are still without cycles, because a value can only be built from values that already exist.
+- Values are copied in meaning, nothing is shared that can change, and a lambda copies what it captures. **So no cycle of references can exist**, and counting references frees everything. Structs and enums may contain themselves, and their values are trees without cycles, because a value can only be built from values that already exist.
+- A struct or enum is `Type::Own` in the tree: a number and a name. What is in it is in the table `Program.types`. `Types::on_circle` says whether a type can contain itself, for the whole program and not depending on where one begins. Each type on a circle is one pointer to a counted block; the others can lie flat.
+- Values of such types can be a million levels deep. Dropping them and `==` are loops with a list of their own, never calls for each level. Data and text stop at 256 levels with R009, or with `...` where SPEC section 3 says so.
 - The types are known, so an `Int` needs no tag and a list of records can lie flat in memory.
 
 Speed so far, from one preliminary run on a busy machine. It is only a direction and is not to be published: the interpreter takes between 2 and 78 times the processor time of Rust, worst in `nbody` (78), `mandelbrot` (21), `fib` (17), `csv_group` (12) and `int_loop` (9). It is slower than Python in `json_rewrite`, `nbody`, `csv_group`, `word_freq` and `rename_text`.
@@ -200,7 +202,6 @@ A program of an agent stays as short as it is, and `GUIDE.md` does not get longe
 Needed for a compiler, as far as seen today:
 
 - **Files that belong together.** The smallest thing that works: names from another file of the project, explicit, no packages, no search paths, no code from the network. `use` is accepted and ignored today because agents write it by habit; whatever is chosen, a program that works today goes on working or gets a clear message.
-- **Trees:** an enum that contains itself. Already on the roadmap.
 - **Bits and bytes:** and, or, xor, shifts, sums that wrap, reading and writing of numbers inside of `Bytes`. As builtins, not as operators, unless reports show otherwise.
 - **Arguments and standard input,** and limits that can be set for a program that runs for long.
 - Texts that are compared often become numbers in a table. That is a way to write the compiler, and needs nothing new.

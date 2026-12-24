@@ -95,8 +95,8 @@ Nothing, unless the host gives it. `Nothing` refuses files, programs, the networ
 ## The stack
 
 A call runs on the thread that makes it, and no call starts another one: `par_map` does its items one after the other. The thread needs `tanda_embed::STACK` bytes of stack that are free: 1 MB, or 4 MB in a build without
-optimizations. An ordinary call takes a small part of that. All of it is for data as deep as the limits allow: 256 levels of Json, inside of 64 levels of other types, inside of 8 `par_map` within each other. More than that is R009, in the call
-or already when the program is loaded. A thread of Rust has 2 MB when nothing else is said, so in a build without optimizations give yours more with `std::thread::Builder::stack_size`.
+optimizations. An ordinary call takes a small part of that. All of it is for data as deep as the limits allow: 256 levels of data, inside of 64 levels of other types, inside of 8 `par_map` within each other. More than that is R009, in the call
+or already when the program is loaded. A struct or enum that contains itself counts as one level of the types, and its values may be as deep as the memory allows: nothing goes through them with a call for each level. A thread of Rust has 2 MB when nothing else is said, so in a build without optimizations give yours more with `std::thread::Builder::stack_size`.
 
 `Program::load` starts a thread with a large stack for itself.
 

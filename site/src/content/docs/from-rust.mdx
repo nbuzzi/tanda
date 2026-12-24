@@ -122,5 +122,5 @@ And `xs[-1]` is the last item, so a wrong calculation that gives `-1` finds some
 
 ## What there is not
 
-Traits, `impl`, generics of your own, lifetimes, macros of your own, `mod`, crates, `async`, threads, `unsafe`, `while let`, patterns for lists, and enums that contain themselves. For
+Traits, `impl`, generics of your own, lifetimes, macros of your own, `mod`, crates, `async`, threads, `unsafe`, `while let`, and patterns for lists. An enum may contain itself without a `Box`; `Box<T>` is accepted and is `T`. For
 several calls at once there is `par_map`, and [`use "lib/a.tanda";`](/functions/#functions-of-another-file) takes in another file.

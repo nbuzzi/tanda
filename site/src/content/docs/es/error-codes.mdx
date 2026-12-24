@@ -308,7 +308,7 @@ Convertí el valor como dice el mensaje: nada se convierte solo, aparte de los c
 | `Row needs name: Str` | dá todos los campos |
 | `Float cannot be a key of a map` | usá un Int o un Str como clave |
 | `Row has no order` | `.sort_by(\|r\| r.name)` |
-| `Node contains itself` | guardá posiciones en una lista, como en [Sistema de tipos](/es/type-system/#registros-structs-y-enums) |
+| `Node contains itself, so no value of it can be made` | escribí `Option<Node>` o `[Node]` |
 
 ```tanda error=C023
 let mut xs = [3, 1, 2];

@@ -67,7 +67,28 @@ C023 5:7 expected Meters, found Feet: two structs with different names never fit
 climb(Feet { value: 30.0 })
 ```
 
-Un `struct` no puede contenerse a sí mismo. Para árboles, usá listas con el número del padre, o `Json`.
+Un `struct` puede contener otros de su misma clase, en una lista, un mapa o un `Option`:
+
+```tanda
+struct Menu { title: Str, items: [Menu] }
+
+fn lines(m: Menu, level: Int) -> [Str] {
+  ["  ".repeat(level) + m.title] + m.items.flat_map(|item| lines(item, level + 1))
+}
+
+let menu: Menu = r#"{"title": "File", "items": [
+  {"title": "New", "items": []},
+  {"title": "Export", "items": [{"title": "PDF", "items": []}]}
+]}"#.json();
+lines(menu, 0).join("\n")
+```
+
+```text output
+File
+  New
+  Export
+    PDF
+```
 
 ## Enums
 

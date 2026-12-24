@@ -127,6 +127,7 @@ Functions of system libraries, with `--allow-lib`: `needs lib("user32")` and `ex
 ## Loops, maps, enums, tests
 
 ```tanda
+enum Tree { Leaf(Int), Node([Tree]) }   // may contain itself, no Box needed
 enum Shape { Circle(Float), Box(Float, Float) }
 
 fn area(s: Shape) -> Float
