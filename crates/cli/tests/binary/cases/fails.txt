@@ -388,3 +388,51 @@ f(1)
 --- 1
 R011 3:1 cannot call f: this is only a plan, and what a library does cannot be known without calling it
 f(1)
+
+=== R008 after a save
+needs write
+write("a.txt", "1\n");
+save();
+write("b.txt", "1\n");
+fail("late")
+--- 1
+R008 5:1 late
+fail("late")
+already saved, and not taken back:
++ a.txt +1
+
+=== R008 after a save, in JSON | --json
+needs write
+write("a.txt", "1\n");
+save();
+write("b.txt", "1\n");
+fail("late")
+--- 1
+{"ok":false,"errors":[{"code":"R008","line":5,"column":1,"msg":"late","fix":null}],"saved":[{"path":"a.txt","kind":"create","added":1,"removed":0}]}
+
+=== R011 a save inside of par_map
+needs write
+[1, 2].par_map(|n| { write(f"{n}.txt", ""); save(); n })
+--- 1
+R011 2:45 save cannot run inside of par_map: it would write what the other items have only half done
+[1, 2].par_map(|n| { write(f"{n}.txt", ""); save(); n })
+
+=== C061 a save in a contract
+fn f(n: Int) -> Int requires { save(); n > 0 } { n }
+f(1)
+--- 2
+C061 1:32 a contract may not read: it only looks at its arguments and at result
+fn f(n: Int) -> Int requires { save(); n > 0 } { n }
+
+=== R001 a wait that cannot be
+wait(-1);
+--- 1
+R001 1:1 wait takes seconds from 0 on, and not -1
+wait(-1);
+
+=== R009 a wait that is too long | --seconds 1
+let result = try { wait(1000) };
+result
+--- 1
+R009 1:20 the program took more than 1 s
+let result = try { wait(1000) };

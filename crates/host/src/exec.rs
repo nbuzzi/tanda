@@ -13,15 +13,25 @@ use tanda_core::Error;
 /// Of each stream the first and the last bytes are kept, this many of each.
 const KEPT: usize = 5 << 20;
 
+/// How long a program may take when the run has no limit of time. One that hangs must not hold up a service for ever.
+const LONGEST: Duration = Duration::from_secs(600);
+
+pub struct Limits<'a> {
+    /// What is left of the time of the run, or None when that has no limit
+    pub time: Option<Duration>,
+    /// The run was stopped, and the program goes with it.
+    pub stopped: &'a dyn Fn() -> bool,
+}
+
 pub struct Out {
     pub code: i64,
     pub out: String,
     pub err: String,
 }
 
-/// Runs a program in `root` until it ends, or until the time is over: then everything that it started is stopped. `began` is called
+/// Runs a program in `root` until it ends, or until the time is over or the run is stopped: then everything that it started is stopped. `began` is called
 /// once it runs.
-pub fn run(root: &Path, name: &str, args: &[&str], input: Option<&str>, time: Duration, began: impl FnOnce()) -> Result<Out, Error> {
+pub fn run(root: &Path, name: &str, args: &[&str], input: Option<&str>, limits: Limits, began: impl FnOnce()) -> Result<Out, Error> {
     let fail = |msg: String| Error::new("R012", msg);
     if let Some(arg) = args.iter().find(|a| a.contains('\0')) {
         return Err(fail(format!("an argument for {name} has a zero character: {arg:?}")));
@@ -43,7 +53,8 @@ pub fn run(root: &Path, name: &str, args: &[&str], input: Option<&str>, time: Du
         std::thread::spawn(move || drop(pipe.write_all(text.as_bytes())));
     }
     let mut output = Output::of(&mut child);
-    let status = output.start().and_then(|()| watch(&mut child, &mut output, Instant::now() + time));
+    let time = limits.time.unwrap_or(LONGEST);
+    let status = output.start().and_then(|()| watch(&mut child, &mut output, Instant::now() + time, limits.stopped));
     // Once its end was seen its number may belong to another program, so then nothing is stopped.
     let runs = match &status {
         Ok(status) => status.is_none(),
@@ -59,9 +70,13 @@ pub fn run(root: &Path, name: &str, args: &[&str], input: Option<&str>, time: Du
     }
     let [out, err] = output.leave();
     let Some(status) = status else {
+        if (limits.stopped)() {
+            return Err(crate::stopped());
+        }
         let last = tail(if err.trim().is_empty() { &out } else { &err });
+        // Only the limit of the run is one that the program cannot go on after.
         return Err(Error::new(
-            "R009",
+            if limits.time.is_some() { "R009" } else { "R012" },
             format!("{name} was stopped after {} s, with everything it started{last}", time.as_secs_f64().ceil()),
         ));
     };
@@ -168,11 +183,11 @@ fn code(status: &ExitStatus) -> i64 {
     status.code().map_or(-1, i64::from)
 }
 
-/// Reads what a program writes until it ends, or gives nothing when the time is over before that.
+/// Reads what a program writes until it ends, or gives nothing when the time is over or the run is stopped before that.
 ///
 /// Whoever waits for the end also reads, one after the other, so nothing depends on how fast another thread is: when the end is seen,
 /// all that the program wrote is stored here or waits in the pipes, and one more `take` has the whole of it.
-fn watch(child: &mut Child, output: &mut Output, end: Instant) -> io::Result<Option<ExitStatus>> {
+fn watch(child: &mut Child, output: &mut Output, end: Instant, stopped: &dyn Fn() -> bool) -> io::Result<Option<ExitStatus>> {
     #[cfg(test)]
     std::thread::sleep(LATE.get());
     let mut ended = None;
@@ -187,7 +202,7 @@ fn watch(child: &mut Child, output: &mut Output, end: Instant) -> io::Result<Opt
         let until = match ended {
             Some((status, until)) if now >= until || output.is_closed() => return Ok(Some(status)),
             Some((_, until)) => until,
-            None if now >= end => return Ok(None),
+            None if now >= end || stopped() => return Ok(None),
             None => end,
         };
         if news {
@@ -432,6 +447,11 @@ impl Drop for Group {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
+    fn within(seconds: u64) -> Limits<'static> {
+        Limits { time: Some(Duration::from_secs(seconds)), stopped: &|| false }
+    }
+
     #[test]
     fn scripts_get_no_risky_arguments() {
         for bad in ["a\"b", "%PATH%", "a\nb", "!x!"] {
@@ -456,7 +476,7 @@ mod tests {
     #[test]
     #[cfg(windows)]
     fn output_is_whole_on_windows() {
-        let cmd = |script: &str| run(&std::env::temp_dir(), "cmd", &["/d", "/c", script], None, Duration::from_secs(60), || {}).unwrap();
+        let cmd = |script: &str| run(&std::env::temp_dir(), "cmd", &["/d", "/c", script], None, within(60), || {}).unwrap();
         LATE.set(Duration::from_secs(2));
         let done = cmd("echo a& echo b>&2& exit 3");
         assert_eq!((done.code, done.out.trim(), done.err.trim()), (3, "a", "b"));
@@ -477,7 +497,7 @@ mod tests {
         std::fs::write(dir.path().join("main.bat"), "@start /b cmd /c .\\later.bat\r\n@echo last words\r\n@ping -n 60 127.0.0.1 >nul\r\n")
             .unwrap();
         let start = Instant::now();
-        let e = run(dir.path(), "cmd", &["/d", "/c", ".\\main.bat"], None, Duration::from_secs(3), || {}).err().unwrap();
+        let e = run(dir.path(), "cmd", &["/d", "/c", ".\\main.bat"], None, within(3), || {}).err().unwrap();
         assert!(e.code == "R009" && e.msg.ends_with(": last words"), "{e}");
         assert!(start.elapsed() < Duration::from_secs(30), "{:?}", start.elapsed());
         // What it started would write this file after 5 seconds.
@@ -492,7 +512,7 @@ mod tests {
             for name in ["one", "two", "three", "four", "five", "six"] {
                 s.spawn(move || {
                     let script = format!("for /l %i in (1,1,3000) do @echo {name} %i");
-                    let done = run(&std::env::temp_dir(), "cmd", &["/d", "/c", &script], None, Duration::from_secs(100), || {}).unwrap();
+                    let done = run(&std::env::temp_dir(), "cmd", &["/d", "/c", &script], None, within(100), || {}).unwrap();
                     let right: String = (1..=3000).map(|i| format!("{name} {i}\r\n")).collect();
                     assert!(done.out == right && done.err.is_empty() && done.code == 0, "{name}: {}", done.out.len());
                 });

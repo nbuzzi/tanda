@@ -52,6 +52,7 @@ pub const ALL: &[Builtin] = &[
     host("remove_all", "(Str) -> Int", Write, "deletes a folder with everything in it; says how many files"),
     host("rename", "(Str, Str)", Write, "moves a file or folder"),
     host("copy", "(Str, Str)", Write, "copies a file"),
+    host("save", "()", Read, "writes all changes now, for a program that goes on: a later error does not take them back"),
     // Programs, network, environment
     host("exec", "(Str, [Str]) -> Out", Exec, "runs a program without a shell; an exit code other than 0 is an error"),
     host("try_exec", "(Str, [Str]) -> Out", Exec, "the same, and any exit code is fine"),
@@ -64,6 +65,7 @@ pub const ALL: &[Builtin] = &[
     host("args", "() -> [Str]", Read, "what stands after -- in: tanda FILE -- a b"),
     host("stdin", "() -> Str", Read, "the text that was piped in"),
     host("clock", "() -> Float", Read, "seconds on a clock that never goes back: take two and subtract, to measure"),
+    host("wait", "(Float)", Read, "does nothing for this many seconds"),
     // Program
     machine("print", "(T)", "shows a line before the result"),
     machine("fail", "(Str) -> !", "stops with this message"),
@@ -326,6 +328,7 @@ pub const SAME: &[(&str, &str)] = &[
     ("items", "pairs"),
     ("split_whitespace", "words"),
     ("sort_by_key", "sort_by"),
+    ("sleep", "wait"),
     ("bitand", "bit_and"),
     ("bitor", "bit_or"),
     ("bitxor", "bit_xor"),

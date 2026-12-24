@@ -457,4 +457,117 @@ mod signals {
         signal(&session.child, "-TERM");
         session.child.wait().unwrap();
     }
+
+    fn end(child: Child) -> (Option<i32>, String) {
+        let out = child.wait_with_output().unwrap();
+        (out.status.code(), String::from_utf8(out.stderr).unwrap())
+    }
+    fn stays(dir: &Path, code: &str) -> Child {
+        let args = ["--allow-exec", "--seconds", "0", "-e", code];
+        command(dir, &args).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap()
+    }
+
+    #[test]
+    fn a_stop_says_what_stays() {
+        let dir = project();
+        let code =
+            "needs write, exec\nwrite(\"a\", \"1\\n\"); save(); write(\"x\", \"1\\n\"); exec(\"touch\", [\"started\"]); loop { wait(100) }";
+        let child = stays(dir.path(), code);
+        wait_for(&dir.path().join("started"));
+        signal(&child, "-TERM");
+        let text = "tanda: stopped\nalready ran: touch; what it did is not taken back\nalready saved, and not taken back:\n+ a +1\n";
+        assert_eq!(end(child), (Some(130), text.into()));
+        assert!(!dir.path().join("x").exists() && get(dir.path(), "a") == "1\n");
+    }
+
+    #[test]
+    fn a_stop_ends_the_programs_that_were_started() {
+        let dir = project();
+        let child = stays(dir.path(), "needs exec\nexec(\"sh\", [\"-c\", \"sleep 600 & echo $! > new; mv new pid; wait\"])");
+        wait_for(&dir.path().join("pid"));
+        signal(&child, "-INT");
+        assert_eq!(end(child).0, Some(130));
+        let pid = get(dir.path(), "pid");
+        let alive = || {
+            let state = Command::new("ps").args(["-o", "stat=", "-p", pid.trim()]).output().unwrap().stdout;
+            !state.is_empty() && !state.starts_with(b"Z")
+        };
+        let start = Instant::now();
+        while alive() {
+            assert!(start.elapsed() < Duration::from_secs(20));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn without_a_limit_of_time_lines_come_out_at_once() {
+        use std::io::{BufRead, BufReader};
+        let dir = project();
+        let mut child = stays(dir.path(), "print(\"one\"); loop { wait(100) }");
+        let mut line = String::new();
+        BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+        assert_eq!(line, "one\n");
+        signal(&child, "-TERM");
+        assert_eq!(end(child), (Some(130), "tanda: stopped, no file was changed\n".into()));
+    }
+
+    /// Nobody reads, so the first stop cannot even say its line.
+    #[test]
+    fn the_second_stop_ends_at_once() {
+        let dir = project();
+        let tanda = env!("CARGO_BIN_EXE_tanda");
+        let script = format!("exec '{tanda}' --seconds 0 -e 'write(\"up\", \"\"); save(); loop {{ print(\"x\".repeat(1000)) }}' 2>&1");
+        let script = script.replace("-e '", "-e 'needs write\n");
+        let mut child = Command::new("sh").current_dir(dir.path()).args(["-c", &script]).stdout(Stdio::piped()).spawn().unwrap();
+        wait_for(&dir.path().join("up"));
+        std::thread::sleep(Duration::from_millis(200)); // for the pipe to be full; without that the test still holds
+        let start = Instant::now();
+        let status = loop {
+            signal(&child, "-INT");
+            std::thread::sleep(Duration::from_millis(20));
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            assert!(start.elapsed() < Duration::from_secs(20));
+        };
+        assert_eq!(status.code(), Some(130));
+    }
+
+    #[test]
+    fn a_cancelled_loop_without_a_limit_ends() {
+        let dir = project();
+        let mut session = Session::start(dir.path(), &["--seconds", "0"]);
+        let code = "needs write\nwrite(\"up\", \"\"); save(); loop { }";
+        session.send(5, "tools/call", json!({"name": "tanda", "arguments": {"code": code}}));
+        wait_for(&dir.path().join("up"));
+        let line = json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 5}});
+        writeln!(session.child.stdin.as_mut().unwrap(), "{line}").unwrap();
+        // The end of the input waits for every call.
+        assert_eq!(session.end(), 0);
+    }
+
+    /// Two files that only change together, and the run is killed at any moment.
+    #[test]
+    fn a_killed_run_leaves_whole_files_and_undo_works() {
+        let dir = project();
+        let code = "needs write\nlet mut n = 0;\nloop { n += 1; let text = f\"{n}\\n\".repeat(5000); write(\"one\", text); write(\"two\", text); save(); }";
+        let same = |text: &str| text.lines().count() == 5000 && text.lines().all(|line| Some(line) == text.lines().next());
+        for round in 0..12 {
+            let _ = std::fs::remove_file(dir.path().join("one"));
+            let _ = std::fs::remove_file(dir.path().join("two"));
+            let _ = std::fs::remove_dir_all(dir.path().join(".tanda"));
+            let mut child = stays(dir.path(), code);
+            wait_for(&dir.path().join("two"));
+            std::thread::sleep(Duration::from_millis(round * 7));
+            child.kill().unwrap();
+            child.wait().unwrap();
+            for name in ["one", "two"] {
+                assert!(same(&get(dir.path(), name)), "{name} is half written");
+            }
+            let undo = tanda(dir.path(), &["undo"]);
+            assert_eq!(undo.code, 0, "{}", undo.err);
+            let text = |name: &str| std::fs::read_to_string(dir.path().join(name)).unwrap_or_default();
+            assert_eq!(text("one"), text("two"), "after undo");
+        }
+    }
 }

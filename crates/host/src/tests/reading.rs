@@ -389,7 +389,7 @@ fn the_standard_input() {
             Ok(0)
         }
     }
-    let p = Project::with(&[], |o| o.seconds = 1);
+    let p = Project::with(&[], |o| o.seconds = Some(1));
     let begin = Instant::now();
     let error = p.host.input_text(Silent).unwrap_err();
     assert!(error.code == "R009" && begin.elapsed() < Duration::from_secs(30), "{error}");

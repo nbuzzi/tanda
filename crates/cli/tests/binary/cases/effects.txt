@@ -165,3 +165,52 @@ request("PUT", "http://127.0.0.1:9/", "x", {:}).status
 --- 1
 R011 2:1 cannot send a PUT: this is only a plan, and it would change something somewhere else
 request("PUT", "http://127.0.0.1:9/", "x", {:}).status
+
+=== what is saved stays, and the end names each file once
+needs write
+let result = try {
+  write("log.txt", "1\n");
+  save();
+  append("log.txt", "2\n");
+  write("late.txt", "x\n");
+  fail("late")
+};
+append("log.txt", "3\n");
+(result, read("log.txt"), exists("late.txt"))
+--- 0
+[{"Err":"late"},"1\n3\n",false]
++ log.txt +2
+
+=== save in a plan writes nothing | --plan
+needs write
+write("a.txt", "1\n");
+save();
+append("a.txt", "2\n");
+--- 0
+--- /dev/null
++++ b/a.txt
+@@ -0,0 +1,2 @@
++1
++2
+
+=== save needs no needs and may have nothing to do | --read-only
+save();
+wait(0);
+wait(0.001);
+"done"
+--- 0
+done
+
+=== no limit of time shows the lines before the result | --seconds 0
+needs write
+print("");
+print("a\n");
+write("a.txt", "1\n");
+save();
+print(1);
+--- 0
+
+a
+
+1
++ a.txt +1

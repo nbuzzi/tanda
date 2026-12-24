@@ -39,7 +39,8 @@ pub struct Settings {
     pub json: bool,
     pub all: bool,
     pub fix: bool,
-    pub seconds: u64,
+    /// None is no limit.
+    pub seconds: Option<u64>,
     /// None is no limit.
     pub steps: Option<u64>,
     /// What stands after `--`, for the program
@@ -61,7 +62,7 @@ impl Default for Settings {
             json: false,
             all: false,
             fix: false,
-            seconds: 60,
+            seconds: Some(60),
             steps: None,
             args: vec![],
         }
@@ -110,7 +111,7 @@ A program reads and writes inside the project folder and nothing else, unless yo
 Other options:
   --json               the result as one JSON object
   --all                do not cut long results
-  --seconds N          time limit (default 60)
+  --seconds N          time limit (default 60); 0 is none, and lines come out as they are printed
   --steps N            limit on calls, turns of loops and work on big data, the same on every computer
 ";
 
@@ -151,7 +152,8 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
             "--allow-write" => set.write.push(needs("a folder")?.into()),
             "--seconds" => {
                 let text = needs("a number")?;
-                set.seconds = text.parse().ok().filter(|n| *n > 0).ok_or(format!("--seconds needs a whole number from 1, not {text}"))?;
+                let seconds: u64 = text.parse().map_err(|_| format!("--seconds needs a whole number from 0, not {text}"))?;
+                set.seconds = Some(seconds).filter(|n| *n > 0);
             }
             "--steps" => {
                 let text = needs("a number")?;
@@ -311,7 +313,10 @@ mod tests {
         assert_eq!(set(&["--allow-net=x.org", "--allow-net", "a"]).net, Some(vec![]));
         assert_eq!(set(&["--allow-read", "x", "--allow-read=y", "a"]).read, [PathBuf::from("x"), "y".into()]);
         assert_eq!((set(&["a"]).lib, set(&["--allow-lib=user32,./x.so", "a"]).lib), (None, Some(vec!["user32".into(), "./x.so".into()])));
-        assert_eq!(set(&["--allow-env=HOME", "--seconds", "5", "a"]).seconds, 5);
+        assert_eq!(set(&["--allow-env=HOME", "--seconds", "5", "a"]).seconds, Some(5));
+        assert_eq!(set(&["a"]).seconds, Some(60));
+        assert_eq!(set(&["--seconds=0", "a"]).seconds, None);
+        assert_eq!(set(&["--seconds", "18446744073709551615", "a"]).seconds, Some(u64::MAX));
         assert_eq!((set(&["--steps", "5000", "a"]).steps, set(&["a"]).steps), (Some(5000), None));
     }
 
@@ -328,7 +333,8 @@ mod tests {
             (&["--allow-lib=", "a"], "needs names"),
             (&["--jsno", "a"], "did you mean --json?"),
             (&["--json=1", "a"], "takes no value"),
-            (&["--seconds", "0", "a"], "from 1"),
+            (&["--seconds", "-1", "a"], "from 0"),
+            (&["--seconds", "18446744073709551616", "a"], "from 0"),
             (&["--seconds"], "needs a number"),
             (&["--steps", "0", "a"], "from 1"),
             (&["--steps=many", "a"], "not many"),

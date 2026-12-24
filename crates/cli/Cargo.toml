@@ -19,5 +19,8 @@ tanda-host.workspace = true
 serde_json.workspace = true
 ctrlc = { version = "3", features = ["termination"] }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Console"] }
+
 [dev-dependencies]
 tempfile = "3"

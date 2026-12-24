@@ -88,8 +88,9 @@ impl<'a> Vm<'a> {
         self.left = all.min(LOOK);
         self.rest = all - self.left;
         if self.until.is_some_and(|until| Instant::now() >= until) {
-            return Err(error("R009", format!("it took more than {} s", self.limits.seconds)));
+            return Err(error("R009", format!("it took more than {} s", self.limits.seconds.unwrap_or(0))));
         }
+        self.host.going()?;
         Ok(())
     }
 
@@ -520,6 +521,10 @@ impl<'a> Vm<'a> {
             Op::Host { d, start, call } => {
                 let call = &code.calls[call as usize];
                 let args = &regs[start as usize..start as usize + call.args];
+                if self.inside && call.builtin.name == "save" {
+                    let msg = "save cannot run inside of par_map: it would write what the other items have only half done";
+                    return Err(error("R011", msg.to_string()));
+                }
                 let value = self.host.call(call.builtin.name, args, &call.types)?;
                 self.fits(&value)?;
                 self.pay(args.iter().map(weight).sum::<usize>() + weight(&value))?;

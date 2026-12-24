@@ -118,6 +118,22 @@ pub fn create(path: &Path, bytes: &[u8], private: bool) -> io::Result<()> {
     options.open(path)?.write_all(bytes)
 }
 
+/// Waits until the disk has the contents of this file, so that not even a power cut leaves a part of them.
+pub fn settle(path: &Path) -> io::Result<()> {
+    // Windows wants the right to write for this. Without it, the file is one that cannot be changed.
+    match File::options().read(true).write(cfg!(windows)).open(path) {
+        Err(e) if cfg!(windows) && e.kind() == PermissionDenied => Ok(()),
+        file => file?.sync_all(),
+    }
+}
+
+/// The same for the names in a folder. The disks of Windows keep these in order by themselves, and some others cannot do it.
+pub fn settle_folder(path: &Path) {
+    if cfg!(unix) {
+        let _ = File::open(path).and_then(|folder| folder.sync_all());
+    }
+}
+
 /// A second name for the same file, or a copy with the same time where that is not possible.
 pub fn link_or_copy(from: &Path, to: &Path) -> io::Result<()> {
     fs::hard_link(from, to).or_else(|_| copy(from, to))

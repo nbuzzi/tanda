@@ -1,12 +1,12 @@
 ---
 title: Builtin functions
-description: All 193 builtin functions and methods, with their types and what they touch.
+description: All 195 builtin functions and methods, with their types and what they touch.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 193. `tanda builtins WORD` finds the same in the terminal.
+This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 195. `tanda builtins WORD` finds the same in the terminal.
 
 `[T].map(fn(T) -> U) -> [U]` is a method: it is called as `xs.map(f)`. `T`, `U`, `K`, `V` and `E` stand for any type. A function without a dot in front can also be called as a method of its first argument: `read(p)` and `p.read()` are the same. A range works wherever a list of Int does.
 
@@ -32,6 +32,7 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-remove_all"><b>remove_all</b>(Str) <i>-&#62;</i> Int</code> | `write` | Deletes a folder with everything in it, also what git ignores, and says how many files that were. Error R010 when it is not there. |
 | <code id="fn-rename"><b>rename</b>(Str, Str)</code> | `write` | Moves a file or a folder to another path, and creates the folders that are missing there. Error R010 when something stands at the new path already. |
 | <code id="fn-copy"><b>copy</b>(Str, Str)</code> | `write` | Copies one file. A file at the new path is replaced, and folders that are missing are created. A folder cannot be copied at once: go through `files(...)`. |
+| <code id="fn-save"><b>save</b>()</code> | `read` | Writes all changes to files so far, together, for a program that goes on for a long time. When it fails, nothing was written. A later error takes back only what came after it, also inside of `try`, and `tanda undo` takes back one `save()` at a time. In a plan and in a test it writes nothing. Inside of `par_map` it is error R011. |
 | <code id="fn-clock"><b>clock</b>() <i>-&#62;</i> Float</code> | `read` | Seconds on a clock that never goes back, to measure: `let start = clock();`, and later `clock() - start`. One value alone says nothing, because where the clock begins is not fixed. For the date there is `now()`. |
 
 ## Programs, network and environment
@@ -47,6 +48,7 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-env"><b>env</b>(Str) <i>-&#62;</i> Option&#60;Str&#62;</code> | `env` | The value of a variable of the environment, or None when it is not set. A variable that is set and empty is `Some("")`. |
 | <code id="fn-args"><b>args</b>() <i>-&#62;</i> [Str]</code> | `read` | The texts that stand after `--` on the command line: with `tanda p.tanda -- a.csv 10`, `args()` is `["a.csv", "10"]`. An empty list without them, and always for the tool of the MCP server. A number is read with `args()[1].int()`. |
 | <code id="fn-stdin"><b>stdin</b>() <i>-&#62;</i> Str</code> | `read` | The text of the standard input, all of it: `git log \| tanda p.tanda`. Asked for again it is the same text. Error R010 when nothing is piped in, for a program that came from the standard input itself (`tanda -`), in tests, and for the tool of the MCP server. |
+| <code id="fn-wait"><b>wait</b>(Float)</code> | `read` | Does nothing for this many seconds: `wait(0.5)`. Between two looks at something that changes, it leaves the computer to others. It counts against the limit of time, so a program that stays needs the option `--seconds 0`. A negative time is error R001. |
 
 ## Everywhere
 
@@ -311,6 +313,7 @@ These names are accepted and mean the builtin beside them.
 | `items` | `pairs` |
 | `split_whitespace` | `words` |
 | `sort_by_key` | `sort_by` |
+| `sleep` | `wait` |
 | `bitand` | `bit_and` |
 | `bitor` | `bit_or` |
 | `bitxor` | `bit_xor` |

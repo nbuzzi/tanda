@@ -153,7 +153,7 @@ fn redirections_stay_where_they_may_go() {
 fn a_silent_server_does_not_hold_the_program() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let p = Project::with(&[], |o| o.seconds = 1);
+    let p = Project::with(&[], |o| o.seconds = Some(1));
     let start = Instant::now();
     p.fails("R013", "time", "get", &[&format!("http://127.0.0.1:{port}/")]);
     assert!(start.elapsed() < Duration::from_secs(3));
@@ -385,7 +385,7 @@ fn hostile_answers_end_with_an_error() {
             _ => Ok(()),
         }
     });
-    let p = Project::with(&[], |o| (o.file_bytes, o.seconds) = (100_000, 10));
+    let p = Project::with(&[], |o| (o.file_bytes, o.seconds) = (100_000, Some(10)));
     let start = Instant::now();
     for (path, code) in [
         ("long-header", "R013"),
@@ -450,7 +450,7 @@ fn a_slow_server_does_not_get_more_time() {
         }
     });
     for path in ["head", "body", "again"] {
-        let p = Project::with(&[], |o| o.seconds = 1);
+        let p = Project::with(&[], |o| o.seconds = Some(1));
         let start = Instant::now();
         let e = request(&p, "GET", &format!("http://127.0.0.1:{port}/{path}"), "", &[]).unwrap_err();
         assert!(e.code == "R013" && e.msg.contains("time"), "{path}: {e}");

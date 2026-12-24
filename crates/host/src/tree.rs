@@ -15,6 +15,10 @@ pub type Bytes = Arc<Vec<u8>>;
 
 /// Files larger than this are not read only to count their lines.
 const COUNTED: u64 = 1 << 20;
+/// So many files are remembered to notice when someone else changes them. With more, those without a pending change are forgotten.
+const SEEN: usize = 100_000;
+/// So many files changed by the parts before a `save` are named at the end.
+const NAMED: usize = 10_000;
 
 #[derive(Debug, Clone)]
 pub enum Data {
@@ -95,7 +99,49 @@ pub struct Tree {
     /// Files on the disk that wait to be copied somewhere else
     used: HashSet<PathBuf>,
     history: Vec<Event>,
+    /// Savepoints below this one lie before the last `save`, which no rollback passes.
+    floor: usize,
+    /// Files that someone else had changed when the program was told so. A program that stays may look at them again after a rollback.
+    told: Vec<PathBuf>,
+    /// What a `save` did not make final, because it is a test: see `save`
+    held: Vec<Entry>,
+    saved: Saved,
+    /// The run was stopped, and nothing is written any more.
+    closed: bool,
     run: Run,
+}
+
+/// What the parts of a run did that ended with a `save`: one line per file, and no contents, so it stays small.
+#[derive(Default)]
+struct Saved {
+    changes: BTreeMap<String, Change>,
+    /// Some are missing, because there are too many files
+    full: bool,
+}
+
+impl Saved {
+    fn note(&self) -> Option<String> {
+        self.full.then(|| format!("note: more than {NAMED} files changed, and the others are not listed"))
+    }
+
+    fn add(&mut self, new: Change) {
+        let new = Change { diff: String::new(), ..new };
+        let Some(old) = self.changes.get_mut(&new.path) else {
+            match self.changes.len() < NAMED {
+                true => drop(self.changes.insert(new.path.clone(), new)),
+                false => self.full = true,
+            }
+            return;
+        };
+        old.kind = match (old.kind, new.kind) {
+            ("create", "delete") => return drop(self.changes.remove(&new.path)),
+            ("create", _) => "create",
+            ("delete", "create") => "edit",
+            (_, kind) => kind,
+        };
+        old.added = old.added.saturating_add(new.added);
+        old.removed = old.removed.saturating_add(new.removed);
+    }
 }
 
 impl Tree {
@@ -107,6 +153,11 @@ impl Tree {
             base: HashMap::new(),
             used: HashSet::new(),
             history: vec![],
+            floor: 0,
+            told: vec![],
+            held: vec![],
+            saved: Saved::default(),
+            closed: false,
             run: Run::new(root),
         }
     }
@@ -171,6 +222,9 @@ impl Tree {
             return Err(changed(&self.shown(&source)));
         }
         self.base.insert(at, seal);
+        if self.base.len() > SEEN {
+            self.forget();
+        }
         Ok(())
     }
 
@@ -188,6 +242,7 @@ impl Tree {
                 // It is refused now and not at the end, so that a program does not work for nothing.
                 fs::File::options().write(true).open(path).map_err(|e| failure("change", &self.shown(path), &e))?;
                 if !self.base.get(&key(path)).is_none_or(|old| old.agrees(&seal)) {
+                    self.told.push(key(path));
                     return Err(changed(&self.shown(path)));
                 }
                 self.base.insert(key(path), seal);
@@ -404,12 +459,13 @@ impl Tree {
     }
 
     pub fn savepoint(&self) -> usize {
-        self.history.len()
+        self.floor + self.history.len()
     }
 
+    /// Goes back to a savepoint, or only to the last `save` when that came after it.
     pub fn rollback(&mut self, savepoint: usize) -> Result<(), Error> {
         let mut left = vec![];
-        while self.history.len() > savepoint {
+        while self.savepoint() > savepoint {
             match self.history.pop() {
                 Some(Event::Set(at, Some(node))) => drop(self.nodes.insert(at, node)),
                 Some(Event::Set(at, None)) => drop(self.nodes.remove(&at)),
@@ -420,19 +476,104 @@ impl Tree {
                 None => break,
             }
         }
-        match left.is_empty() {
-            true => Ok(()),
-            false => Err(Error::new("R010", format!("not taken back: {}", left.join(", ")))),
+        for path in std::mem::take(&mut self.told) {
+            if self.run.lasting && !self.nodes.contains_key(&path) {
+                self.base.remove(&path);
+            }
         }
+        not_taken_back(left)
     }
 
-    /// Writes what is pending, so that a program that is started sees it.
-    pub fn flush(&mut self) -> Result<(), Error> {
-        self.write_all(true)
+    /// Takes back everything, also what a `save` in a test only marked.
+    pub fn take_back(&mut self) -> Result<(), Error> {
+        let done = self.rollback(0);
+        let held = std::mem::take(&mut self.held);
+        if held.is_empty() {
+            return done;
+        }
+        done.and(not_taken_back(self.run.revert(&held)))
     }
 
-    /// A started program has ended. What it changed is not a conflict with what was read before.
-    pub fn started_ended(&mut self) {
+    /// The same, and from here on nothing is written.
+    pub fn close(&mut self) -> Result<(), Error> {
+        self.closed = true;
+        self.take_back()
+    }
+
+    /// Makes final what the program changed so far: no later error takes it back, and for `undo` it is a run of its own. After an
+    /// error nothing was written, and the changes are still pending. With `hold`, for a plan and for a test, nothing is written: only an
+    /// error does not go back further than this. Gives a note, as `commit`.
+    pub fn save(&mut self, hold: bool) -> Result<Option<String>, Error> {
+        if hold {
+            self.floor = self.savepoint();
+            for event in self.history.drain(..) {
+                if let Event::Flush { entries, .. } = event {
+                    self.held.extend(entries);
+                }
+            }
+            return Ok(None);
+        }
+        self.run.lasting = true;
+        let before = self.history.len();
+        if let Err(e) = self.write_all(true) {
+            self.told.extend(self.changed_by_others());
+            return Err(e);
+        }
+        self.floor = self.savepoint();
+        let written = self.history.len() > before;
+        let mut raws = vec![];
+        for (i, event) in self.history.drain(..).enumerate() {
+            let Event::Flush { base, entries, raws: more, .. } = event else { continue };
+            raws.extend(more);
+            if written && i >= before {
+                // Files that the program knows are still protected from being overwritten after someone else changed them.
+                self.base = base;
+                for entry in entries {
+                    let at = key(&self.root.join(&entry.path));
+                    match entry.after.is_file() {
+                        true => drop(self.base.insert(at, entry.after)),
+                        false => drop(self.base.remove(&at)),
+                    }
+                }
+            }
+        }
+        self.nodes.clear();
+        self.used.clear();
+        self.base.retain(|_, seal| seal.is_file());
+        if self.base.len() > SEEN {
+            self.forget();
+        }
+        for change in self.changes(raws) {
+            self.saved.add(change);
+        }
+        Ok(self.run.finish().or(self.saved.note()))
+    }
+
+    /// The files of pending changes that are no longer as the program saw them.
+    fn changed_by_others(&self) -> Vec<PathBuf> {
+        let paths = self.nodes.values().flat_map(|n| {
+            let source = match &n.what {
+                What::File(Contents { data: Data::Disk(source), .. }) => Some(source),
+                _ => None,
+            };
+            std::iter::once(&n.path).chain(source)
+        });
+        let other = |path: &&PathBuf| self.base.get(&key(path)).is_some_and(|seal| !seal.holds(path).unwrap_or(false));
+        paths.filter(other).map(|path| key(path)).collect()
+    }
+
+    #[cfg(test)]
+    pub fn sizes(&self) -> (usize, usize, usize, usize) {
+        (self.history.len(), self.nodes.len(), self.used.len(), self.base.len())
+    }
+
+    /// What was changed by the parts that ended with a `save`.
+    pub fn saved(&self) -> Vec<Change> {
+        self.saved.changes.values().cloned().collect()
+    }
+
+    /// From here on only what is about to be written is compared with what the program saw before.
+    fn forget(&mut self) {
         let nodes = &self.nodes;
         let sources: HashSet<PathBuf> = nodes
             .values()
@@ -442,10 +583,23 @@ impl Tree {
             })
             .collect();
         self.base.retain(|path, _| nodes.contains_key(path) || sources.contains(path));
+    }
+
+    /// Writes what is pending, so that a program that is started sees it.
+    pub fn flush(&mut self) -> Result<(), Error> {
+        self.write_all(true)
+    }
+
+    /// A started program has ended. What it changed is not a conflict with what was read before.
+    pub fn started_ended(&mut self) {
+        self.forget();
         self.run.look_again();
     }
 
     fn write_all(&mut self, more_follows: bool) -> Result<(), Error> {
+        if self.closed {
+            return Err(crate::stopped());
+        }
         let (work, raws) = self.plan(!more_follows)?;
         if work.take.is_empty() && work.make.is_empty() && work.drop.is_empty() && work.put.is_empty() {
             return Ok(());
@@ -457,7 +611,8 @@ impl Tree {
         Ok(())
     }
 
-    /// Writes everything. After an error every file is as before the run, also those written for a started program.
+    /// Writes everything. After an error every file is as before the run or as the last `save` left it, also those written for a started
+    /// program.
     pub fn commit(&mut self) -> Result<(Vec<Change>, Option<String>), Error> {
         if let Err(mut e) = self.write_all(false) {
             if let Err(more) = self.rollback(0) {
@@ -467,10 +622,17 @@ impl Tree {
         }
         let raws = self.history.drain(..).filter_map(|e| if let Event::Flush { raws, .. } = e { Some(raws) } else { None });
         let raws: Vec<Raw> = raws.flatten().collect();
-        let changes = self.changes(raws);
+        let mut changes = self.changes(raws);
         self.nodes.clear();
         self.base.clear();
-        Ok((changes, self.run.finish()))
+        let mut note = self.run.finish();
+        if self.run.lasting {
+            // One list for the whole run
+            changes.into_iter().for_each(|change| self.saved.add(change));
+            changes = self.saved();
+            note = note.or(self.saved.note());
+        }
+        Ok((changes, note))
     }
 
     /// What a commit would do.
@@ -480,7 +642,7 @@ impl Tree {
     }
 
     pub fn has_written(&self) -> bool {
-        self.history.iter().any(|e| matches!(e, Event::Flush { .. }))
+        !self.held.is_empty() || self.history.iter().any(|e| matches!(e, Event::Flush { .. }))
     }
 
     /// Compares the wish with the disk, and refuses when someone else has changed one of the files.
@@ -610,6 +772,9 @@ impl Tree {
                 if old.is_file() {
                     disk::keep_rights(&node.path, &temp)?;
                 }
+                if self.run.lasting {
+                    disk::settle(&temp)?;
+                }
                 Ok(match &file.data {
                     Data::Memory(bytes) => Seal::text(bytes, disk::look(&temp)?.map_or(0, |m| disk::time(&m))),
                     Data::Disk(_) => Seal::of(&temp, file.len <= COUNTED)?,
@@ -665,6 +830,13 @@ impl Tree {
             out.push(change(&self.root, &raw.path, raw.from.as_deref(), raw.before.as_ref(), raw.after.as_ref()));
         }
         out
+    }
+}
+
+fn not_taken_back(left: Vec<String>) -> Result<(), Error> {
+    match left.is_empty() {
+        true => Ok(()),
+        false => Err(Error::new("R010", format!("not taken back: {}", left.join(", ")))),
     }
 }
 
