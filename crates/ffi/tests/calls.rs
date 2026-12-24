@@ -222,6 +222,19 @@ fn only_the_lent_bytes_change() {
 }
 
 #[test]
+fn a_result_may_lie_inside_of_an_argument() {
+    let some = |s: &str| Value::some(Value::str(s));
+    // As `strstr` and `strchr` do it: what was lent has to live until the result is copied.
+    for text in ["añ€".to_string(), "x".repeat(40), "ñ".repeat(100_000)] {
+        for ty in [Cstr, Wstr] {
+            assert_eq!(own("same", &[ty], Some(ty), &mut [Value::str(&text)]).unwrap(), some(&text));
+        }
+        let with_end = format!("{text}\0");
+        assert_eq!(own("same", &[In], Some(Cstr), &mut [bytes(with_end.as_bytes())]).unwrap(), some(&text));
+    }
+}
+
+#[test]
 fn what_is_not_there() {
     let lib = if cfg!(windows) { "kernel32" } else { "libc.so.6" };
     let e = system(lib, "no_such_function", &[], None, &mut []).unwrap_err();

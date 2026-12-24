@@ -30,8 +30,10 @@ pub fn call(address: usize, function: &Extern, args: &mut [Value]) -> Result<Val
     // nobody touches until the call is over; what may be written has one owner. That the declaration is the one of the function, and that
     // the function keeps no pointer for later, only the user who allowed this library can know.
     let back = unsafe { system(address, &words) };
+    // The result may lie inside of a text that was lent, as the one of `strstr` does. So they live until it is copied.
+    let result = result(function, back);
     drop(texts);
-    result(function, back)
+    result
 }
 
 /// Windows keeps the last error of a thread, and a program asks for it with a call of its own. So what this program does in between must
