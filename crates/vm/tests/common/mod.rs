@@ -234,7 +234,7 @@ impl Host for Memory {
         let sum = |bytes: &[u8]| bytes.iter().map(|b| i64::from(*b)).sum::<i64>();
         match (&*function.name, args) {
             ("mix", [Value::Int(n), Value::Bytes(a), Value::Bytes(b)]) => {
-                let more = (*n + sum(a)) as u8;
+                let more = n.wrapping_add(sum(a)) as u8;
                 Arc::make_mut(b).iter_mut().for_each(|x| *x = x.wrapping_add(more));
                 if *n > 3 {
                     return Err(Error::new("R001", "the number is too large"));

@@ -353,4 +353,23 @@ mod tests {
         assert_eq!(doc.errors().len(), 1, "{:?}", doc.errors());
         assert!(crate::help::hover(&doc, at).unwrap().to_string().contains("fn pad("));
     }
+
+    #[test]
+    fn loops_with_labels() {
+        let source = "let mut n = 0;\n'out: loop { for name in [\"a\"] { let size = name.len(); n += size; if n > 2 { break 'out; } } }\nn";
+        let doc = crate::doc::Doc::new(source.into(), 1.into());
+        assert!(doc.errors().is_empty(), "{:?}", doc.errors());
+        let hover = |what: &str| crate::help::hover(&doc, source.find(what).unwrap()).map(|h| h.to_string()).unwrap_or_default();
+        assert!(hover("size").contains("let size: Int") && hover("name").contains("let name: Str"));
+        assert!(hover("break").contains("loop"), "{}", hover("break"));
+        assert_eq!(doc.rename(source.find("size").unwrap(), "len").unwrap().len(), 2);
+        // A name in a value of `break`, and after a label that is still wrong
+        let source = "let v = 'a: loop { let total = 1; break 'a total; };\nv";
+        let doc = crate::doc::Doc::new(source.into(), 1.into());
+        assert!(crate::help::hover(&doc, source.rfind('v').unwrap()).unwrap().to_string().contains("let v: Int"));
+        assert_eq!(doc.rename(source.find("total").unwrap(), "sum").unwrap().len(), 2);
+        let wrong = crate::doc::Doc::new(source.replace("break 'a", "break 'b"), 1.into());
+        assert_eq!(wrong.errors().len(), 1);
+        assert!(crate::help::hover(&wrong, source.find("total").unwrap()).unwrap().to_string().contains("let total: Int"));
+    }
 }

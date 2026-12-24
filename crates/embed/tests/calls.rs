@@ -405,3 +405,15 @@ fn a_program_of_several_files() {
     let errors = Program::load("use \"lib/a.tanda\";").map(|_| ()).unwrap_err();
     assert_eq!((errors.len(), errors[0].code), (1, "P010"));
 }
+
+#[test]
+fn a_caller_gives_every_parameter() {
+    let program = load("const N = 2;\nfn f(a: Int, b: Int = N, c: [Int] = [7]) -> Int { a + b + c[0] }\nfn g() -> Int { f(1) }");
+    assert!(message(program.function("f", "fn(Int) -> Int")).contains("f is fn(Int, Int, [Int]) -> Int"));
+    let f = program.function("f", "fn(Int, Int, [Int]) -> Int").unwrap();
+    let g = program.function("g", "fn() -> Int").unwrap();
+    let mut caller = caller(&program);
+    assert_eq!(caller.call(&g, [], &Nothing).unwrap(), int(10));
+    assert_eq!(caller.call(&f, [int(1), int(5), ints(&[4])], &Nothing).unwrap(), int(10));
+    assert!(caller.call(&f, [int(1)], &Nothing).is_err());
+}
