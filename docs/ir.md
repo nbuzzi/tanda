@@ -140,7 +140,15 @@ The end of a block:
 | `ret v0, v1`, `ret` | the results |
 | `trap` | cannot be reached |
 
-What the verifier asks, after every pass in tests: kinds fit; each value is made before it is used on every way; jumps give the right number and kinds; `rt` and `call` have the right arguments; an `addr` crosses no call that may move its block (it cannot prove this, so `lower` keeps to it: an `addr` lives inside one block of code, except for the context and code).
+What `ir::verify` asks, after every pass in tests:
+
+- All positions exist. Each value is made once, and before it is used on every way. In a block that cannot be reached, only the order inside of it counts.
+- Kinds fit: of operands, of arguments and results of `call`, `callptr` and `rt`, of the values for the parameters of a block, and of what `ret` gives.
+- The first block has the parameters of the function, and nothing jumps back to it. The first result of every function, and of every `callptr`, is an `int`.
+- The parts of a layout lie in order, each at a multiple of its size, and inside of it. An export is there once, a case of a `switch` too.
+- `enter` and `leave` come in pairs on every way from the beginning to a `ret`.
+- An address that `offset` or `item` made is used only in the block of code that made it. `lower` keeps to the rest of the rule: such an address crosses no call that may move or free its block.
+- `block_new`, `list_new` and `list_range` get the position of a fitting block, when it is a constant.
 
 ## Functions of the program
 
