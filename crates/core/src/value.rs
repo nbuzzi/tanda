@@ -8,6 +8,7 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::fmt;
 use std::hash::{Hash, Hasher};
+use std::mem::ManuallyDrop;
 use std::sync::Arc;
 
 /// A map keeps the order in which its keys came. Its hash is faster than the one of std and starts at random too.
@@ -380,7 +381,9 @@ impl Drop for EnumValue {
 pub fn release(values: &mut Vec<Value>) {
     thread_local! {
         static DEPTH: Cell<u32> = const { Cell::new(0) };
-        static LATER: RefCell<Vec<Value>> = const { RefCell::new(vec![]) };
+        /// Without a destructor: with one it would be gone before a value that a host keeps in a `thread_local`, when the thread ends. It is
+        /// empty and without memory after each use.
+        static LATER: RefCell<ManuallyDrop<Vec<Value>>> = const { RefCell::new(ManuallyDrop::new(vec![])) };
     }
     // Between two of these there can be as many levels as a type can be written with, so only a few are open at a time.
     const OPEN: u32 = 4;
@@ -394,16 +397,16 @@ pub fn release(values: &mut Vec<Value>) {
     freed(1 + values.len());
     let depth = DEPTH.get();
     if depth >= OPEN {
-        // While a thread ends this may be gone, and then they go the usual way.
-        let _ = LATER.try_with(|later| later.borrow_mut().append(values));
+        LATER.with_borrow_mut(|later| later.append(values));
         return;
     }
     DEPTH.set(depth + 1);
     values.clear();
     if depth == 0 {
-        while let Ok(Some(value)) = LATER.try_with(|later| later.borrow_mut().pop()) {
+        while let Some(value) = LATER.with_borrow_mut(|later| later.pop()) {
             drop(value);
         }
+        drop(ManuallyDrop::into_inner(LATER.replace(ManuallyDrop::new(vec![]))));
     }
     DEPTH.set(depth);
 }
@@ -581,6 +584,26 @@ mod tests {
                 let (a, b) = (build(), build());
                 assert!(a == b);
             });
+        }
+    }
+
+    /// A host may keep a value in a `thread_local` of its own. The system lets go of that when the thread ends, in an order that depends on
+    /// what was used first, so what `release` needs has to be there until the end.
+    #[test]
+    fn a_deep_value_is_let_go_when_its_thread_ends() {
+        thread_local!(static KEPT: RefCell<Value> = const { RefCell::new(Value::None) });
+        let deep = || (0..300_000).fold(Value::None, |next, i| Value::some(node(next, i)));
+        for (before, after) in [(false, false), (true, false), (false, true), (true, true)] {
+            let thread = std::thread::Builder::new().stack_size(64 << 10).spawn(move || {
+                if before {
+                    drop(deep());
+                }
+                KEPT.set(deep());
+                if after {
+                    drop(deep());
+                }
+            });
+            thread.unwrap().join().unwrap();
         }
     }
 

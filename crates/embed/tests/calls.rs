@@ -507,3 +507,28 @@ fn steps_and_places_in_a_file_that_is_used() {
     let mut caller = caller(&several);
     assert_eq!((caller.run(&Nothing), caller.steps()), (Ok(Value::Unit), 0));
 }
+
+/// What a host keeps in a `thread_local` can call a program while the thread ends, also after everything else of the thread is gone.
+#[test]
+fn a_program_runs_while_its_thread_ends() {
+    static RESULT: Mutex<Vec<Value>> = Mutex::new(vec![]);
+    fn run() {
+        let program = load("fn f(n: Int) -> Int { let mut a = [1]; for i in 0..n { a = [a.len() + i]; } assert a.unique() == a; [n].par_map(|x| x + 1)[0] }");
+        let f = program.function("f", "fn(Int) -> Int").unwrap();
+        RESULT.lock().unwrap().push(caller(&program).call(&f, [int(1000)], &Nothing).unwrap());
+    }
+    struct AtTheEnd;
+    impl Drop for AtTheEnd {
+        fn drop(&mut self) {
+            run();
+        }
+    }
+    thread_local!(static KEPT: AtTheEnd = const { AtTheEnd });
+    let work = || {
+        KEPT.with(|_| {});
+        run();
+    };
+    std::thread::Builder::new().stack_size(STACK).spawn(work).unwrap().join().unwrap();
+    // The thread is joined after its values are gone.
+    assert_eq!(*RESULT.lock().unwrap(), [int(1001), int(1001)]);
+}

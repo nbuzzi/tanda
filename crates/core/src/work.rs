@@ -6,6 +6,7 @@
 //! any thread, and nothing takes that back.
 use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
+use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::Arc;
 use std::time::Instant;
@@ -20,7 +21,8 @@ thread_local! {
     static UNTIL: Cell<Option<Instant>> = const { Cell::new(None) };
     static OVER: Cell<bool> = const { Cell::new(false) };
     static FORCED: Cell<bool> = const { Cell::new(false) };
-    static REHEARSAL: RefCell<Option<Rehearsal>> = const { RefCell::new(None) };
+    /// Without a destructor, as all of these: a host can call a program while the thread ends.
+    static REHEARSAL: RefCell<ManuallyDrop<Option<Rehearsal>>> = const { RefCell::new(ManuallyDrop::new(None)) };
 }
 
 /// Whether something was cut short in one run. Each run has its own.
@@ -44,12 +46,12 @@ pub struct Rehearsal {
 
 #[doc(hidden)]
 pub fn rehearse(new: Option<Rehearsal>) {
-    REHEARSAL.set(new);
+    drop(ManuallyDrop::into_inner(REHEARSAL.replace(ManuallyDrop::new(new))));
 }
 
 #[doc(hidden)]
 pub fn rehearsal() -> Option<Rehearsal> {
-    REHEARSAL.with_borrow(Clone::clone)
+    REHEARSAL.with_borrow(|r| Option::clone(r))
 }
 
 /// The time that the work of this thread has, until this is dropped. Then it is as before, but the run knows if something was cut short.
@@ -63,7 +65,7 @@ pub struct Watch<'a> {
 }
 
 pub fn watch(until: Option<Instant>, cut: &Cut) -> Watch<'_> {
-    let forced = REHEARSAL.with_borrow(Option::is_some);
+    let forced = REHEARSAL.with_borrow(|r| r.is_some());
     let watch = Watch { cut, until: UNTIL.replace(until), over: OVER.replace(false), forced: FORCED.replace(forced), here: PhantomData };
     LEFT.set(first());
     watch
