@@ -55,6 +55,7 @@
         },
         { "match": "\\b(test)(?=\\s+\")", "name": "storage.type.test.tanda" },
         { "match": "\\b(extern)(?=\\s+\")", "name": "storage.type.extern.tanda" },
+        { "match": "\\b(closing)(?=\\s+fn\\b)", "name": "storage.modifier.closing.tanda" },
         { "match": "^\\s*(requires|ensures)\\b", "captures": { "1": { "name": "keyword.control.contract.tanda" } } }
       ]
     },

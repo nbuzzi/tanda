@@ -173,6 +173,9 @@ fn declarations_of_libraries() {
     one("extern \"a\" { let x = 1; }", "P001 1:14 expected `fn` or `}`, found `let`");
     one("extern \"a\" { fn f() { } }", "P001 1:21 expected `;`, found `{`");
     one("extern \"a\" { fn f();", "P002");
+    one("extern \"a\" { closing fn f(x: i32); }", "P001 1:27 `closing fn f` takes no parameters: when it is called, the program is over");
+    one("extern \"a\" { closing f(); }", "P001 1:22 expected `fn`");
+    one("extern \"a\" { closing }", "P001 1:22 expected `fn`");
     for (source, want) in [
         ("extern \"a\" { fn f(x: Int) -> usize; }", "extern \"a\" { fn f(x: i64) -> u64; }"),
         ("extern \"a\" { fn f(x: Str, y: i23) }", "extern \"a\" { fn f(x: cstr, y: i32) }"),

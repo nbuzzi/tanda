@@ -1,6 +1,8 @@
 //! Errors while running, and the only door to files, programs and the network.
+use crate::foreign::Closing;
 use crate::{Extern, Span, Type, Value};
 use std::fmt;
+use std::sync::Arc;
 
 /// An error while a program runs. `try` turns it into `Err(msg)`.
 #[derive(Debug, Clone, PartialEq)]
@@ -87,7 +89,8 @@ pub trait Host: Send + Sync {
     /// Runs the builtin of this name, one whose effect is not None. `types` are its type arguments.
     fn call(&self, name: &str, args: &[Value], types: &[Type]) -> Result<Value, Error>;
     /// Calls a function of a library. The arguments fit its declaration. The ones for `out bytes` are changed in place, also when the
-    /// call then ends with an error, and nobody else sees that change. A host without libraries does not need to say anything.
+    /// call then ends with an error, and nobody else sees that change. `Extern::enter` has to be told right before the function begins, which
+    /// `tanda-ffi` does. A host without libraries does not need to say anything.
     fn foreign(&self, function: &Extern, args: &mut [Value]) -> Result<Value, Error> {
         let _ = args;
         Err(Error::new("R011", format!("{}: there are no libraries of the system here", function.name)))
@@ -105,5 +108,11 @@ pub trait Host: Send + Sync {
     /// Asked every now and then while a program runs. An R009 ends it: somebody outside wants it to stop. Most hosts have nobody like that.
     fn going(&self) -> Result<(), Error> {
         Ok(())
+    }
+    /// The last thing of a run, on the thread that ran the program, also after an error, a limit or a panic. No code of the program comes after
+    /// it. The host closes the libraries that `foreign::owed` finds in `closing`, and then what it keeps itself. Changes to files are written
+    /// or taken back after it. Whoever calls single functions of a program does not call it.
+    fn end(&self, closing: &[Arc<Closing>]) {
+        let _ = closing;
     }
 }

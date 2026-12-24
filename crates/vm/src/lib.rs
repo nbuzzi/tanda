@@ -8,6 +8,7 @@ mod parallel;
 mod values;
 
 use std::mem::take;
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::time::{Duration, Instant};
 use tanda_core::{hir, Error, Host, Value};
 
@@ -37,7 +38,8 @@ const STACK: usize = 256 << 20;
 /// A result with more levels than this could not be shown or freed by the caller.
 const MAX_RESULT: usize = 300;
 
-/// Runs the statements of a program and gives its value. The caller calls `declare` before and `commit` after.
+/// Runs the statements of a program and gives its value. The caller calls `declare` before and `commit` after. `Host::end` is called here,
+/// because it belongs on the thread that ran the program.
 pub fn run(program: &hir::Program, host: &dyn Host, limits: &Limits) -> Result<Value, Error> {
     run_counted(program, host, limits).0
 }
@@ -62,7 +64,9 @@ fn start(program: &hir::Program, main: &hir::Func, host: &dyn Host, limits: &Lim
     let run = || {
         let mut machine = Machine::default();
         let vm = exec::Vm::new(&code, host, limits, until(limits));
-        (machine.enter(vm, 0, []), machine.steps)
+        let result = catch_unwind(AssertUnwindSafe(|| machine.enter(vm, 0, [])));
+        host.end(&program.closing);
+        (result.unwrap_or_else(|panic| resume_unwind(panic)), machine.steps)
     };
     if !code.deep {
         return run();
@@ -77,7 +81,7 @@ fn start(program: &hir::Program, main: &hir::Func, host: &dyn Host, limits: &Lim
     std::thread::scope(|scope| {
         let thread = std::thread::Builder::new().stack_size(STACK).spawn_scoped(scope, run);
         match thread {
-            Ok(thread) => thread.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+            Ok(thread) => thread.join().unwrap_or_else(|panic| resume_unwind(panic)),
             Err(e) => (Err(Error::new("R009", format!("the system gives no thread to run in: {e}"))), 0),
         }
     })
@@ -105,7 +109,8 @@ impl Compiled {
     }
 }
 
-/// Runs a `Compiled` again and again, always on the thread that calls it, and keeps the memory that it needs for that.
+/// Runs a `Compiled` again and again, always on the thread that calls it, and keeps the memory that it needs for that. Only who calls it knows
+/// which call is the last one, so it never calls `Host::end`.
 ///
 /// It does not check the values that it gets. A wrong one ends in an error or in a panic, and never in anything worse; `tanda-embed` checks
 /// them.

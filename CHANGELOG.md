@@ -37,3 +37,5 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - A library of the project has one name on every system: `extern "./engine"` is `engine.dll` on Windows and `engine.so` on Linux, also in `--allow-lib=./engine`. **Breaking:** a library whose file has no ending cannot be called any more. Rename it.
 - `needs lib(...)` is not needed for an `extern` of the program itself. For one of a file that comes with `use` it still is.
 - **Breaking:** a library that the same run has written, copied or moved to its place is R011, and so is one beside which the run has put another library. Put it there in a run of its own.
+- `closing fn engine_close();` in an `extern` names the function that closes the library. `closing` is a word only there.
+- For programs in Rust: `Host` has `end`, which `run` and `run_test` call on the thread of the program when it is over, however it ended. A host that calls functions of libraries itself tells `Extern::enter` before each one. **Breaking:** `Extern` has the field `closing`.

@@ -325,3 +325,11 @@ fn functions_of_libraries() {
         assert_eq!(program(&format!("extern \"a\" {{ fn f(x: {}); }}", t.word())).externs[0].params[0].1, t);
     }
 }
+
+#[test]
+fn a_function_that_closes_its_library() {
+    let p = program("extern \"./engine\" { fn go(); closing fn stop() -> i32; pub closing fn closing(); }\nlet closing = 1; closing");
+    let shown: Vec<(&str, bool)> = p.externs.iter().map(|f| (&*f.name.text, f.closing)).collect();
+    assert_eq!(shown, [("go", false), ("stop", true), ("closing", true)]);
+    assert_eq!(show::body(&p.main), "let closing = 1; closing");
+}

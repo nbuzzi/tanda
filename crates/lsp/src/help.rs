@@ -111,6 +111,9 @@ fn described(doc: &Doc, word: &str, span: Span, at: usize) -> Option<String> {
     if sign(i.checked_sub(1)) == "." {
         return None;
     }
+    if word == "closing" && sign(Some(i + 1)) == "fn" {
+        return Some("This function closes its library. It is called at the end of the run, however the run ends.".into());
+    }
     if let Some(help) = show::word_help(word) {
         return Some(help.into());
     }

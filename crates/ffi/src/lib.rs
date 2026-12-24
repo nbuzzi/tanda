@@ -33,10 +33,18 @@ mod here {
 }
 
 /// Calls the function. The arguments have the types of its declaration, and the ones for `out bytes` are changed in place, as the only
-/// copy of their bytes, also when the call then ends with an error. `start` is told when the library is there.
+/// copy of their bytes, also when the call then ends with an error. `start` is told when the library is there, and `Extern::enter` right
+/// before the function begins. The function that closes the library is looked for before the first call, so that it is not missing at the end.
 #[cfg(all(target_arch = "x86_64", target_pointer_width = "64", any(windows, target_os = "linux")))]
 pub fn call(library: Library, function: &Extern, args: &mut [Value], start: impl FnOnce()) -> Result<Value, Error> {
-    let address = here::load::find(library, function, start)?;
+    let mut start = Some(start);
+    if let Some(closing) = function.closing.as_ref().filter(|c| !c.is_owed() && c.name != function.name) {
+        here::load::find(library, &function.lib, &closing.name, &mut start).map_err(|mut error| {
+            error.msg.push_str(", and that call closes it");
+            error
+        })?;
+    }
+    let address = here::load::find(library, &function.lib, &function.name, &mut start)?;
     here::words::call(address, function, args)
 }
 

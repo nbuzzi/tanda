@@ -459,3 +459,16 @@ fn an_extern_of_the_program_is_its_needs() {
     assert_eq!(needs(&format!("needs lib(\"c\"), lib(\"b\")\n{two}f(); h()")), [["c", "b", "./a"]]);
     assert_eq!(needs(&format!("needs lib\n{two}f()")), [[""; 0]]);
 }
+
+#[test]
+fn a_library_that_says_how_it_is_closed() {
+    let p = ok("needs lib\nextern \"./a\" { fn f(); closing fn bye() -> i32; }\nextern \"b\" { fn g(); }\nextern \"./a\" { fn h(); }\nf(); g(); h(); bye()");
+    let closed: Vec<Option<&str>> = p.externs.iter().map(|f| f.closing.as_ref().map(|c| &*c.name)).collect();
+    assert_eq!(closed, [Some("bye"), Some("bye"), None, Some("bye")]);
+    let [library] = &p.closing[..] else { panic!("{:?}", p.closing) };
+    assert_eq!((&*library.lib, &*library.name), ("./a", "bye"));
+    // One mark for all of its functions
+    assert!(p.externs.iter().flat_map(|f| &f.closing).all(|c| std::sync::Arc::ptr_eq(c, library)));
+    // Declaring it touches nothing.
+    assert!(ok("extern \"./a\" { closing fn bye(); }\n1").needs.is_empty());
+}

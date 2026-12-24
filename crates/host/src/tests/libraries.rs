@@ -13,7 +13,14 @@ fn with_library(change: impl FnOnce(&mut Options)) -> Project {
 }
 
 fn call(p: &Project, lib: &str, name: &str, params: &[CType], result: CType, args: &mut [Value]) -> Result<Value, Error> {
-    let f = Extern { lib: lib.into(), name: name.into(), params: params.to_vec(), result: Some(result), span: Default::default() };
+    let f = Extern {
+        lib: lib.into(),
+        name: name.into(),
+        params: params.to_vec(),
+        result: Some(result),
+        closing: None,
+        span: Default::default(),
+    };
     p.host.foreign(&f, args)
 }
 

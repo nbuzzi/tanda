@@ -195,7 +195,7 @@ pub fn func(name: &str, params: u32, slots: u32, body: Expr) -> Func {
 }
 /// A program with these functions, whose statements give the value of the last one.
 pub fn program(funcs: Vec<Func>, slots: u32, main: Vec<Expr>) -> Program {
-    Program { needs: vec![], externs: vec![], funcs, main: func("the program", 0, slots, block(main)), tests: vec![] }
+    Program { needs: vec![], externs: vec![], closing: vec![], funcs, main: func("the program", 0, slots, block(main)), tests: vec![] }
 }
 
 /// A host that keeps files in memory and what was printed.

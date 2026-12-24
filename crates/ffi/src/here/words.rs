@@ -26,6 +26,7 @@ pub fn call(address: usize, function: &Extern, args: &mut [Value]) -> Result<Val
         let word = word(value, *ty, &mut texts);
         words.push(word.map_err(|e| Error::new(e.code, format!("argument {} of {}: {}", i + 1, function.name, e.msg)))?);
     }
+    function.enter();
     // SAFETY: the words have the types of the declaration. The ones that are pointers lead to `texts`, or to the bytes of `args`, which
     // nobody touches until the call is over; what may be written has one owner. That the declaration is the one of the function, and that
     // the function keeps no pointer for later, only the user who allowed this library can know.

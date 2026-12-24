@@ -11,6 +11,7 @@ mod wants;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tanda_core::ast::{self, TypeExpr, TypeKind};
+use tanda_core::foreign::{self, Closing};
 use tanda_core::types::{EnumType, Shape};
 use tanda_core::{builtins, closest, hir, Diag, Extern, Sources, Span, Type, Value};
 use typing::Fun;
@@ -72,6 +73,8 @@ pub(crate) struct Cx<'a> {
     pub sigs: Vec<Sig>,
     pub externs: HashMap<&'a str, u32>,
     pub foreign: Vec<Foreign>,
+    /// The libraries that have a `closing fn`
+    closing: Vec<Arc<Closing>>,
     pub errors: Vec<Diag>,
     /// Unknown names that were already reported
     unknown: HashSet<String>,
@@ -92,6 +95,7 @@ impl<'a> Cx<'a> {
             sigs: vec![],
             externs: HashMap::new(),
             foreign: vec![],
+            closing: vec![],
             errors: vec![],
             unknown: HashSet::new(),
             f: Fun::default(),
@@ -142,7 +146,7 @@ impl<'a> Cx<'a> {
 
         if self.errors.is_empty() {
             let externs = self.foreign.into_iter().map(|f| f.what).collect();
-            return Ok(hir::Program { needs, funcs, externs, main, tests });
+            return Ok(hir::Program { needs, funcs, externs, closing: self.closing, main, tests });
         }
         // The missing `needs` goes first: its place is the top of the file.
         self.errors.sort_by_key(|d| (d.code != "C060", d.span.start));
@@ -158,15 +162,7 @@ impl<'a> Cx<'a> {
         let names = names.chain(p.externs.iter().map(|f| &f.name));
         for name in names {
             if let Some(other) = seen.insert(&name.text, name.span) {
-                let (first, later) = if other.start < name.span.start { (other, name.span) } else { (name.span, other) };
-                let (line, _) = self.files.place(first);
-                let (at, msg) = match (self.files.other(first), self.files.other(later)) {
-                    // The program itself is what its author can change.
-                    (None, Some(file)) => (first, format!("also in line {} of {file}", self.files.place(later).0)),
-                    (Some(file), _) if !self.files.same_file(first, later) => (later, format!("first in line {line} of {file}")),
-                    _ => (later, format!("first in line {line}")),
-                };
-                self.error("C011", at, format!("{} is defined twice, {msg}", name.text));
+                self.twice(other, name.span, &format!("{} is defined twice", name.text));
             }
         }
         for c in &p.consts {
@@ -175,11 +171,21 @@ impl<'a> Cx<'a> {
         for (i, f) in p.funcs.iter().enumerate() {
             self.funcs.insert(&f.name.text, i as u32);
         }
+        let mut closing: HashMap<String, Arc<Closing>> = HashMap::new();
+        for f in p.externs.iter().filter(|f| f.closing) {
+            let new = Arc::new(Closing::new(&*f.lib.0, &*f.name.text, f.name.span));
+            if let Some(other) = closing.insert(foreign::key(&f.lib.0), new.clone()) {
+                self.twice(other.span, new.span, &format!("{} has two functions that close it, {} and {}", f.lib.0, other.name, new.name));
+            }
+            self.closing.push(new);
+        }
         for (i, f) in p.externs.iter().enumerate() {
             self.externs.insert(&f.name.text, i as u32);
             let (params, types) = f.params.iter().map(|(name, ty)| (name.text.clone(), *ty)).unzip();
             let (lib, name) = (Arc::from(&*f.lib.0), Arc::from(&*f.name.text));
-            self.foreign.push(Foreign { what: Arc::new(Extern { lib, name, params: types, result: f.result, span: f.span }), params });
+            let closing = closing.get(&foreign::key(&lib)).cloned();
+            let what = Extern { lib, name, params: types, result: f.result, closing, span: f.span };
+            self.foreign.push(Foreign { what: Arc::new(what), params });
         }
         let own = p.structs.iter().map(|s| (&s.name, Named::Struct(s))).chain(p.enums.iter().map(|e| (&e.name, Named::Enum(e))));
         for (name, decl) in own {
@@ -188,6 +194,18 @@ impl<'a> Cx<'a> {
             }
             self.types.insert(&name.text, decl);
         }
+    }
+
+    /// Two places say something that only one may say. It is shown at the later one, or in the program itself, which its author can change.
+    fn twice(&mut self, one: Span, two: Span, msg: &str) {
+        let (first, later) = if one.start < two.start { (one, two) } else { (two, one) };
+        let (line, _) = self.files.place(first);
+        let (at, where_) = match (self.files.other(first), self.files.other(later)) {
+            (None, Some(file)) => (first, format!("also in line {} of {file}", self.files.place(later).0)),
+            (Some(file), _) if !self.files.same_file(first, later) => (later, format!("first in line {line} of {file}")),
+            _ => (later, format!("first in line {line}")),
+        };
+        self.error("C011", at, format!("{msg}, {where_}"));
     }
 
     pub fn error(&mut self, code: &'static str, span: Span, msg: impl Into<String>) {

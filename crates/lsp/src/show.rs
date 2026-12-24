@@ -161,7 +161,7 @@ pub fn def_text(p: &Program, def: &Def, ty: Option<&Type>) -> String {
         Kind::Func(i) => format!("fn {}", p.funcs.get(i).map_or(String::new(), func_text)),
         Kind::Extern(i) => p.externs.get(i).map_or(def.name.clone(), |f| {
             let (params, result) = extern_parts(f);
-            format!("extern {:?} fn {}", f.lib.0, call_text(&f.name.text, &params, &result).0)
+            format!("extern {:?} {}fn {}", f.lib.0, if f.closing { "closing " } else { "" }, call_text(&f.name.text, &params, &result).0)
         }),
         Kind::Const(i) => {
             let c = p.consts.get(i);
@@ -316,5 +316,13 @@ mod tests {
         assert_eq!(doc.rename(at, "len").unwrap().len(), 2);
         assert!(crate::complete::complete(&doc, at + 2, None, false).to_string().contains("\"size\""));
         assert!(doc.symbols().to_string().contains("\"size\""));
+
+        let source = "extern \"./a\" { closing fn bye(); }\nlet closing = 1;\nclosing";
+        let doc = crate::doc::Doc::new(source.into(), 1.into());
+        assert!(doc.errors().is_empty(), "{:?}", doc.errors());
+        let hover = |at: usize| crate::help::hover(&doc, at).unwrap().to_string();
+        assert!(hover(source.find("bye").unwrap()).contains("closing fn bye()"));
+        assert!(hover(source.find("closing").unwrap()).contains("at the end of the run"));
+        assert!(hover(source.rfind("closing").unwrap()).contains("let closing: Int"));
     }
 }

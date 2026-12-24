@@ -8,7 +8,7 @@ use tanda_core::{CType, CType::*, Error, Extern, Value};
 use tanda_ffi::Library;
 
 fn declared(lib: &str, name: &str, params: &[CType], result: Option<CType>) -> Extern {
-    Extern { lib: lib.into(), name: name.into(), params: params.to_vec(), result, span: Default::default() }
+    Extern { lib: lib.into(), name: name.into(), params: params.to_vec(), result, closing: None, span: Default::default() }
 }
 
 fn system(lib: &str, name: &str, params: &[CType], result: Option<CType>, args: &mut [Value]) -> Result<Value, Error> {
@@ -323,4 +323,30 @@ fn functions_of_windows() {
     let missing = system("kernel32", "GetModuleHandleW", &[Wstr], Some(Ptr), &mut [text("no such module")]).unwrap();
     std::fs::metadata("another file that is not there").unwrap_err();
     assert_eq!((missing, system("kernel32", "GetLastError", &[], Some(U32), &mut []).unwrap()), (Value::Ptr(0), int(126)));
+}
+
+/// The mark is set when a function is entered, and not before.
+#[test]
+fn a_library_is_owed_when_it_was_entered() {
+    use tanda_core::foreign::Closing;
+    let lib = library().to_str().unwrap();
+    let closing = Arc::new(Closing::new(lib, "nothing", Default::default()));
+    let with = |f: Extern, closing: &Arc<Closing>| Extern { closing: Some(closing.clone()), ..f };
+    let call = |f: &Extern, args: &mut [Value]| tanda_ffi::call(Library::File(library()), f, args, || {});
+    let same = with(declared(lib, "same", &[I8], Some(I8)), &closing);
+    assert_eq!(call(&same, &mut [Value::Int(300)]).unwrap_err().code, "R001");
+    assert_eq!(call(&with(declared(lib, "not_there", &[], None), &closing), &mut []).unwrap_err().code, "R012");
+    assert!(!closing.is_owed());
+    assert_eq!(call(&same, &mut [Value::Int(3)]).unwrap(), Value::Int(3));
+    assert!(closing.is_owed());
+    assert_eq!(call(&closing.function(), &mut []).unwrap(), Value::Unit);
+    assert!(!closing.is_owed());
+    // An error of ours comes after the function: it was entered all the same.
+    assert_eq!(call(&with(declared(lib, "narrow", &[I32], Some(Cstr)), &closing), &mut [Value::Int(2)]).unwrap_err().code, "R004");
+    assert!(closing.is_owed());
+    // Without the function that closes it, no other one is called.
+    let missing = Arc::new(Closing::new(lib, "not_there", Default::default()));
+    let e = call(&with(declared(lib, "crash", &[], None), &missing), &mut []).unwrap_err();
+    assert!(e.code == "R012" && e.msg.contains("has no function \"not_there\"") && e.msg.contains("closes it"), "{e}");
+    assert!(!missing.is_owed());
 }

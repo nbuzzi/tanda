@@ -1,5 +1,6 @@
 //! What the checker produces and the machine runs: names are slots, every expression has its final type, and nothing can be missing.
 use crate::ast::{BinOp, UnOp};
+use crate::foreign::Closing;
 use crate::{Extern, Need, Span, Type, Value};
 use std::sync::Arc;
 
@@ -9,6 +10,8 @@ pub struct Program {
     pub funcs: Vec<Func>,
     /// Functions of libraries of the system
     pub externs: Vec<Arc<Extern>>,
+    /// The libraries that say how they are closed, for `Host::end`
+    pub closing: Vec<Arc<Closing>>,
     /// The statements outside of functions. Its value is what the program gives back.
     pub main: Func,
     pub tests: Vec<(String, Func)>,

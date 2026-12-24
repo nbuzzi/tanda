@@ -47,7 +47,7 @@ comment    = "//" ? to the end of the line ?
 ```
 
 - Reserved words: `const struct enum fn let mut if else match while for in loop break continue return try assert true false`.
-- `needs`, `extern`, `test`, `requires` and `ensures` are names, except where the rules below expect them. `result` is a name that `ensures` gives.
+- `needs`, `extern`, `closing`, `test`, `requires` and `ensures` are names, except where the rules below expect them. `result` is a name that `ensures` gives.
 - Spaces, line breaks and comments separate tokens and mean nothing else, apart from the ends of statements below.
 - After a `.`, digits are a position in a tuple and no float: `t.0.1` is `(t.0).1`.
 
@@ -74,7 +74,7 @@ function    = "fn" name "(" [ parameter { "," parameter } [ "," ] ] ")" [ "->" t
 parameter   = name ":" type ;
 field-name  = ? a name or a reserved word ? ;
 
-extern      = "extern" text "{" { "fn" name "(" [ c-parameter { "," c-parameter } [ "," ] ] ")" [ "->" c-type ] ";" } "}" ;
+extern      = "extern" text "{" { "closing" "fn" name "(" ")" [ "->" c-type ] ";" | "fn" name "(" [ c-parameter { "," c-parameter } [ "," ] ] ")" [ "->" c-type ] ";" } "}" ;
 c-parameter = field-name ":" ( c-type | ( "in" | "out" ) "bytes" ) ;
 c-type      = "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "f32" | "f64" | "bool" | "ptr" | "cstr" | "wstr" ;
 ```

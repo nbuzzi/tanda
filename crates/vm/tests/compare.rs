@@ -1206,9 +1206,10 @@ fn make(seed: u64) -> Program {
         name: "mix".into(),
         params: vec![CType::I32, CType::In, CType::Out],
         result: Some(CType::I64),
+        closing: None,
         span: Default::default(),
     };
-    Program { needs: vec![], externs: vec![Arc::new(mix)], funcs: maker.funcs, main, tests: vec![] }
+    Program { needs: vec![], externs: vec![Arc::new(mix)], closing: vec![], funcs: maker.funcs, main, tests: vec![] }
 }
 
 /// A program as text, for the message when something differs.

@@ -2,7 +2,7 @@
 use crate::net::Rule;
 use crate::{exec, paths, Allow, Options};
 use std::path::{Path, PathBuf};
-use tanda_core::foreign::{plain, whole};
+use tanda_core::foreign::{key as library, whole};
 use tanda_core::{Effect, Error, Need};
 
 /// What is granted of one kind.
@@ -46,7 +46,7 @@ pub struct Grants {
     pub exec: Scope<String>,
     pub net: Scope<Rule>,
     pub env: Scope<String>,
-    /// As `library` writes them
+    /// As `foreign::key` writes them
     pub lib: Scope<String>,
 }
 
@@ -174,16 +174,6 @@ pub fn check_name(effect: Effect, name: &str, allowed: &Scope<String>, declared:
         return Err(undeclared(effect, name, declared));
     }
     Ok(())
-}
-
-/// What is compared, letter by letter. Names of libraries have no upper and lower case on Windows, and `user32.dll` is `user32`. A path is
-/// the file that it means: on Windows `./engine` is `./engine.dll`, and nothing else.
-fn library(name: &str) -> String {
-    if cfg!(windows) && !tanda_ffi::is_path(name) {
-        plain(name)
-    } else {
-        whole(name).into_owned()
-    }
 }
 
 /// Who follows the message has to know what it means.

@@ -57,6 +57,8 @@ pub struct ExternDecl {
     pub name: Name,
     pub params: Vec<(Name, CType)>,
     pub result: Option<CType>,
+    /// `closing fn`: the host calls it at the end of the run
+    pub closing: bool,
     pub span: Span,
 }
 

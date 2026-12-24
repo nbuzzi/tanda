@@ -635,12 +635,20 @@ impl<'a> Parser<'a> {
                 self.bump();
             }
             let start = self.span();
+            let closing = self.is_name("closing");
+            if closing {
+                self.bump();
+            }
             if !self.eat("fn") {
                 return Err(self.close(open, "}", "`fn`").err().unwrap_or(Stop));
             }
             let name = self.name("the name of the function")?;
             if !self.is("(") {
                 return Err(self.unexpected("`(`"));
+            }
+            if closing && !matches!(self.peek(1), Tok::Word(")")) {
+                let msg = format!("`closing fn {}` takes no parameters: when it is called, the program is over", name.text);
+                self.errors.push(Diag::new("P001", self.ahead(1).span, msg));
             }
             let (params, _) = self.list(")", |p| {
                 let name = p.field_name()?;
@@ -650,7 +658,7 @@ impl<'a> Parser<'a> {
                 Ok((name, p.c_type(false)?))
             })?;
             let result = if self.eat("->") { Some(self.c_type(true)?) } else { None };
-            self.program.externs.push(ExternDecl { lib: lib.clone(), name, params, result, span: self.since(start) });
+            self.program.externs.push(ExternDecl { lib: lib.clone(), name, params, result, closing, span: self.since(start) });
             if !self.is("}") {
                 self.expect(";")?;
             }

@@ -54,7 +54,7 @@ needed. Nothing accepted this way gives a message.
 
 - Comments: `// to the end of the line`, `/* nested /* ok */ */`.
 - Names: `[A-Za-z_][A-Za-z0-9_]*`. Words of the language: `needs const struct enum fn test let mut if else match while for in loop break
-  continue return try assert requires ensures true false`. `needs`, `extern`, `test`, `requires`, `ensures` and `result` are only special where they are
+  continue return try assert requires ensures true false`. `needs`, `extern`, `closing`, `test`, `requires`, `ensures` and `result` are only special where they are
   expected, and are names elsewhere.
 - Int: `10`, `1_000`, `0xff`, `0b101`, 64 bits with sign. Float: `1.5`, `1e9`. `1.` is not a number, and `1.max(2)` is a method.
 - Str: `"..."` with `\n \r \t \0 \\ \" \' \u{1F600}`; may span lines. `r"..."` and `r#"..."#` are raw. `"""..."""` is raw as well: a line break right after
@@ -194,7 +194,7 @@ GetSystemMetrics(0)
 **Allowing a library is allowing everything.** `--allow-lib=user32` lets the program call every function of it, with any arguments, and such code can do all that the user can: no limit of this section holds for it. Nothing can
 check that a declaration is right either. A wrong one can crash `tanda`, change memory of it or give nonsense, as in C. No library is loaded without the option, also not in the MCP server, whose process ends when a library crashes.
 
-`extern "LIBRARY" { fn NAME(name: type, ...) -> type; }` declares functions of a library. They are called by their name like functions of the program, share their names with them. An `extern` of the program itself counts as its `needs lib("LIBRARY")`
+`extern "LIBRARY" { fn NAME(name: type, ...) -> type; }` declares functions of a library. They are called by their name like functions of the program, and share their names with them. An `extern` of the program itself counts as its `needs lib("LIBRARY")`
 when it is called, for the user and the host as well as for the files that it uses. For the `extern` of a file that comes with `use`, the program has to write that `needs`: C060. One that has no
 `out bytes` can also be a value: `xs.map(abs)`. The types are those of C, and exist only here:
 
@@ -223,6 +223,10 @@ when it is called, for the user and the host as well as for the files that it us
   is whole, and `tanda undo` takes back what was written.
 - The limit of time is looked at before a call. It cannot stop a function that does not come back.
 - Many libraries belong to one thread, so they are refused inside of `par_map`: C062, or R011 where the checker cannot see it. With `--plan` a call is R011. There are no functions that a library calls back, and at most 1000 arguments.
+- `closing fn NAME();` in an `extern` names the function that closes the library. It has no parameters (P001), and a result is not looked at. A library has at most one: C011. `closing` is a word only there. When the library does not have the function, the first
+  call of another one is R012.
+- From the moment that another function of the library is entered, the closing call is owed, until the closing one is entered. The machine tells the host when the program is over, on the thread of the program and however it ended (`Host::end`).
+  This costs no steps.
 - `GetLastError` of kernel32, right after another call, gives the error of that call.
 - It works on x86-64, on Windows and Linux. Everywhere else a program with `extern` is checked, and a call is R012. So is a library or a function that is not there.
 

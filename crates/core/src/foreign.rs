@@ -1,6 +1,7 @@
 //! Functions of the libraries of the system: the types of C that a declaration may use, and what each of them is in the language.
 use crate::{Span, Type};
 use std::borrow::Cow;
+use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::sync::Arc;
 
 /// A type inside of `extern`. Everywhere else its value has one of the types of the language.
@@ -90,7 +91,73 @@ pub struct Extern {
     pub name: Arc<str>,
     pub params: Vec<CType>,
     pub result: Option<CType>,
+    /// How its library is closed, when the program says it. All functions of the library share it.
+    pub closing: Option<Arc<Closing>>,
     pub span: Span,
+}
+
+impl Extern {
+    /// Whoever makes the call says it here, right before the function is entered and whatever comes of it.
+    pub fn enter(&self) {
+        if let Some(closing) = &self.closing {
+            match self.name == closing.name {
+                true => closing.settle(),
+                false => closing.owe(),
+            }
+        }
+    }
+}
+
+/// A library that has a `closing fn`, and the mark that says whether that call is owed. Whoever calls its functions sets the mark, a host or
+/// native code, and `Host::end` looks at it.
+#[derive(Debug)]
+pub struct Closing {
+    /// As it was written first
+    pub lib: Arc<str>,
+    pub name: Arc<str>,
+    pub span: Span,
+    /// 0 when nothing is owed. Otherwise the moment of the first call since the library was closed: a later moment is a larger number.
+    owed: AtomicU64,
+}
+
+impl Closing {
+    pub fn new(lib: impl Into<Arc<str>>, name: impl Into<Arc<str>>, span: Span) -> Closing {
+        Closing { lib: lib.into(), name: name.into(), span, owed: AtomicU64::new(0) }
+    }
+    /// A function of the library is about to be entered.
+    pub fn owe(&self) {
+        static MOMENT: AtomicU64 = AtomicU64::new(1);
+        if !self.is_owed() {
+            self.owed.store(MOMENT.fetch_add(1, SeqCst), SeqCst);
+        }
+    }
+    /// The function that closes it is about to be entered, or nobody will call it any more.
+    pub fn settle(&self) {
+        self.owed.store(0, SeqCst);
+    }
+    pub fn is_owed(&self) -> bool {
+        self.owed.load(SeqCst) != 0
+    }
+    /// The function that closes it. Its result is not declared here, because nobody looks at it.
+    pub fn function(self: &Arc<Closing>) -> Extern {
+        let (lib, name) = (self.lib.clone(), self.name.clone());
+        Extern { lib, name, params: vec![], result: None, closing: Some(self.clone()), span: self.span }
+    }
+}
+
+/// The mark is not part of what a library is.
+impl PartialEq for Closing {
+    fn eq(&self, other: &Closing) -> bool {
+        (&self.lib, &self.name) == (&other.lib, &other.name)
+    }
+}
+impl Eq for Closing {}
+
+/// The libraries that still have to be closed, in this order: the one that was called first comes last.
+pub fn owed(all: &[Arc<Closing>]) -> Vec<Arc<Closing>> {
+    let mut owed: Vec<(u64, &Arc<Closing>)> = all.iter().map(|c| (c.owed.load(SeqCst), c)).filter(|(at, _)| *at != 0).collect();
+    owed.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+    owed.into_iter().map(|(_, c)| c.clone()).collect()
 }
 
 /// What a library ends in: on Windows, Linux and macOS.
@@ -115,6 +182,15 @@ pub fn whole(lib: &str) -> Cow<'_, str> {
     }
 }
 
+/// Two ways to write one library have the same key on this system. Names have no upper and lower case on Windows, and there `user32.dll` is
+/// `user32`. A path is the file that it means, letter by letter: on Windows `./engine` is `./engine.dll`, and nothing else.
+pub fn key(lib: &str) -> String {
+    match cfg!(windows) && !is_path(lib) {
+        true => plain(lib),
+        false => whole(lib).into_owned(),
+    }
+}
+
 /// The name of a library so that two ways to write one look the same: Windows reads neither the case nor a `.dll` at its end, and which
 /// ending a path gets depends on the system. The host is stricter.
 pub fn plain(lib: &str) -> String {
@@ -135,6 +211,28 @@ mod tests {
         assert_eq!(CType::from_word("usize"), None);
         assert_eq!(CType::Cstr.result().to_string(), "Option<Str>");
         assert_eq!(CType::Cstr.argument(), Type::Str);
+    }
+
+    #[test]
+    fn a_library_is_owed_from_its_first_call_to_the_closing_one() {
+        let libraries = ["a", "b", "c"].map(|lib| Arc::new(Closing::new(lib, "close", Span::default())));
+        let call = |at: usize, name: &str| Extern { name: name.into(), ..libraries[at].function() }.enter();
+        let owed = || owed(&libraries).iter().map(|c| c.lib.to_string()).collect::<String>();
+        assert_eq!(owed(), "");
+        call(1, "x");
+        call(0, "x");
+        call(1, "y");
+        assert_eq!(owed(), "ab");
+        // Closed by the program itself, and called again: from there on it counts.
+        call(1, "close");
+        assert_eq!(owed(), "a");
+        call(1, "x");
+        assert_eq!(owed(), "ba");
+        call(2, "close");
+        assert_eq!(owed(), "ba");
+        libraries[1].settle();
+        libraries[0].settle();
+        assert!(libraries.iter().all(|c| !c.is_owed()));
     }
 
     #[test]

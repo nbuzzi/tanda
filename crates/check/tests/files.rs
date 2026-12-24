@@ -130,6 +130,11 @@ fn the_library_of_a_used_file_is_declared_by_the_program() {
         fine(main, lib);
     }
     // The program names the same library itself.
+    let two = wrong("extern \"./engine\" { closing fn stop(); }\n1", "extern \"./engine\" { closing fn end(); }");
+    assert!(
+        two.contains("C011 2:32") && two.contains("two functions that close it") && two.contains("also in line 1 of lib/a.tanda"),
+        "{two}"
+    );
     let both = fine("extern \"./engine\" { fn stop(); }\ngo()", &said);
     assert_eq!(both.needs[0].scope, ["./engine"]);
 }

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 use tanda_core::foreign::{whole, ENDINGS};
-use tanda_core::{Error, Extern};
+use tanda_core::Error;
 
 #[derive(Default)]
 struct Known {
@@ -14,9 +14,9 @@ struct Known {
 }
 
 /// The address of a function. The library is loaded the first time, which runs its own code for that.
-pub fn find(library: Library, function: &Extern, start: impl FnOnce()) -> Result<usize, Error> {
+pub fn find(library: Library, lib: &str, name: &str, start: &mut Option<impl FnOnce()>) -> Result<usize, Error> {
     static KNOWN: Mutex<Option<HashMap<String, Known>>> = Mutex::new(None);
-    let (lib, name) = (&*whole(&function.lib), &*function.name);
+    let lib = &*whole(lib);
     // A path has a sign that no name has, so the two cannot be mixed up.
     let key = match library {
         Library::Name(name) => name,
@@ -43,7 +43,9 @@ pub fn find(library: Library, function: &Extern, start: impl FnOnce()) -> Result
             _ => system::load(library, lib)?,
         },
     };
-    start();
+    if let Some(start) = start.take() {
+        start();
+    }
     let entry = known.entry(key.to_string()).or_default();
     entry.handle = handle;
     let address = system::function(handle, name).ok_or_else(|| fail(format!("{lib} has no function {name:?}")))?;
