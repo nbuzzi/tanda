@@ -78,6 +78,15 @@ fn room(keys: usize) -> usize {
     [3, 7, 14, 28, 56].into_iter().find(|room| keys > 0 && keys <= *room).unwrap_or(0)
 }
 
+/// The same for a list of this many values.
+fn ahead(values: usize) -> usize {
+    match values {
+        0 => 0,
+        1..=64 => values.next_power_of_two().max(4),
+        _ => 0,
+    }
+}
+
 struct Parser<'a> {
     text: &'a str,
     pos: usize,
@@ -87,6 +96,8 @@ struct Parser<'a> {
     keys: Vec<Option<Known>>,
     /// At each depth, the object before
     shapes: Vec<Shape>,
+    /// At each depth, how long the list before was
+    lengths: Vec<usize>,
     /// All maps of one text hash in the same way, which is what lets a key keep its hash.
     state: State,
     /// The values of the objects that are open now, as long as their keys are those of the objects before them
@@ -102,6 +113,7 @@ impl<'a> Parser<'a> {
             depth: 0,
             keys: vec![],
             shapes: vec![],
+            lengths: vec![],
             state: State::default(),
             values: vec![],
         }
@@ -391,17 +403,25 @@ impl<'a> Parser<'a> {
             _ => return Err(expected(plan.ty, "a list")),
         };
         self.enter()?;
-        let mut items = vec![];
         if self.peek() == Some(b']') {
             self.leave(b']')?;
-            return Ok(Value::list(items));
+            return Ok(Value::list(vec![]));
         }
+        let depth = self.depth;
+        if self.lengths.len() <= depth {
+            self.lengths.resize(depth + 1, 0);
+        }
+        let mut items = Vec::with_capacity(ahead(self.lengths[depth]));
         loop {
             if items.len() == MAX_ITEMS {
                 return Err(too_many());
             }
             items.push(self.value(item).at(|| Step::Index(items.len()))?);
             if !self.more(b']')? {
+                self.lengths[depth] = items.len();
+                if items.capacity() > 2 * items.len() + 4 {
+                    items.shrink_to_fit();
+                }
                 return Ok(Value::list(items));
             }
         }

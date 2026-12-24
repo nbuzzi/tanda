@@ -341,3 +341,21 @@ fn objects_keep_what_one_key_at_a_time_gives() {
     assert!(call_as("str.json", &[s(&deep(MAX_DEPTH / 2))], &[]).is_ok());
     assert_eq!(call_as("str.json", &[s(&deep(MAX_DEPTH / 2 + 1))], &[]).unwrap_err().code, "R009");
 }
+
+#[test]
+fn lists_of_json_of_every_length() {
+    // Each list gets room from the one before it at its depth, which may have been longer, shorter or empty.
+    let mut random = Random(16);
+    for _ in 0..2000 {
+        let lengths: Vec<usize> = (0..random.next(8)).map(|_| [0, 1, 2, 3, 4, 5, 9, 33, 64, 65, 200][random.next(11) as usize]).collect();
+        let lists: Vec<Value> = lengths.iter().map(|n| l((0..*n as i64).map(i))).collect();
+        let Value::Str(text) = call("to_json", &[l(lists.clone())]) else { panic!() };
+        let found = call("str.json", &[Value::Str(text)]);
+        assert_eq!(found, l(lists));
+        let Value::List(found) = found else { panic!() };
+        for (list, n) in found.iter().zip(&lengths) {
+            let Value::List(list) = list else { panic!() };
+            assert!(list.capacity() <= (2 * n + 4).max(n.next_power_of_two()), "{} for {n}", list.capacity());
+        }
+    }
+}
