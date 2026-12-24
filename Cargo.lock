@@ -983,6 +983,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tanda-x64"
+version = "0.2.0"
+dependencies = [
+ "libc",
+ "tanda-ir",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
 name = "tempfile"
 version = "3.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
