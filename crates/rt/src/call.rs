@@ -23,16 +23,24 @@ pub struct Ready {
     lib: Option<Lib>,
     host: bool,
     cost: Cost,
+    /// The code of one that needs no values of the interpreter
+    quick: Option<crate::text::QuickFn>,
 }
 
 impl Ready {
     pub fn new(call: &Call) -> Ready {
         let (What::Builtin(id, _) | What::Change(id, ..)) = &call.what else {
-            return Ready { name: "", lib: None, host: false, cost: Cost::Free };
+            return Ready { name: "", lib: None, host: false, cost: Cost::Free, quick: crate::text::quick(call) };
         };
         let builtin = &builtins::ALL[*id as usize];
         let lib = if builtin.run == Run::Pure { tanda_std::lookup(builtin.name) } else { None };
-        Ready { name: builtin.name, lib, host: builtin.run == Run::Host, cost: builtins::cost(builtin.name) }
+        Ready {
+            name: builtin.name,
+            lib,
+            host: builtin.run == Run::Host,
+            cost: builtins::cost(builtin.name),
+            quick: crate::text::quick(call),
+        }
     }
 }
 
@@ -48,6 +56,14 @@ impl Rt<'_> {
 
     pub fn call_of(&self, id: u64) -> &Call {
         &self.run.tables.calls[id as usize]
+    }
+
+    /// The first two words of the result of a call that has code of its own. None when `call` has to do it.
+    pub fn quick(&self, id: u64) -> Result<Option<[u64; 2]>, Fault> {
+        let Some(run) = self.run.calls[id as usize].quick else { return Ok(None) };
+        let call = self.call_of(id);
+        // SAFETY: see above. None of them has more than three arguments of one word.
+        unsafe { run(self, call, self.area(3)) }
     }
 
     /// The result of a call, whose arguments stand in the area
@@ -234,27 +250,7 @@ impl Rt<'_> {
                 self.pay(part.len() / 32)?;
                 heap.part(p, part.start, part.len(), 0)?
             }
-            Type::Bytes => {
-                let part = &bytes(p)[bounds(a, b, len(p), "data")?];
-                self.pay(part.len() / 1024)?;
-                heap.new_text(part)?
-            }
-            Type::Str if ascii(p) => {
-                let part = &bytes(p)[bounds(a, b, len(p), "a text")?];
-                self.pay(part.len() / 1024)?;
-                heap.new_text(part)?
-            }
-            Type::Str => {
-                let text = text(p);
-                let part = bounds(a, b, text.chars().count(), "a text")?;
-                let mut starts = text.char_indices().map(|(i, _)| i).chain([text.len()]);
-                let start = starts.nth(part.start).unwrap_or(text.len());
-                let end = if part.is_empty() { start } else { starts.nth(part.len() - 1).unwrap_or(text.len()) };
-                self.hurry(text.len() / 1024);
-                self.pay((end - start) / 1024)?;
-                heap.new_text(&text.as_bytes()[start..end])?
-            }
-            _ => return Err(fault("a list or a text")),
+            _ => return Err(fault("a list")),
         };
         Ok(vec![new as u64])
     }

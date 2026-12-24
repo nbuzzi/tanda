@@ -11,6 +11,7 @@ mod heap;
 mod memory;
 mod run;
 mod table;
+mod text;
 mod value;
 
 #[cfg(test)]

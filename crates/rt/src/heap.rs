@@ -421,6 +421,38 @@ impl Heap {
         Ok(p)
     }
 
+    /// Without bytes and marked as ASCII, for somebody who writes this many
+    pub fn empty_text(&self, room: usize) -> Result<*mut u8, Fault> {
+        let p = self.block(self.text, ITEMS as usize + room)?;
+        // SAFETY: a text has these.
+        unsafe {
+            write(p, 12, ASCII);
+            write(p, LEN, 0u64);
+            write(p, ROOM, room as u64);
+        }
+        Ok(p)
+    }
+
+    /// A text that nobody else has, with room for `more` behind it: the same block when it can. The second result says how many bytes had
+    /// to be copied for it.
+    ///
+    /// # Safety
+    /// A text, whose reference is taken, also when there is no memory.
+    pub unsafe fn roomy(&self, p: *mut u8, more: usize) -> Result<(*mut u8, usize), Fault> {
+        let n = len(p);
+        let need = n + more;
+        if count(p) != 1 {
+            let new = self.text_with(bytes(p), more);
+            self.release(p);
+            Ok((new?, n))
+        } else if need > room(p) {
+            let bytes = need.max(room(p).saturating_mul(2)).max(32);
+            Ok((self.grown(p, Ok((bytes, ITEMS as usize + bytes)))?, 0))
+        } else {
+            Ok((p, 0))
+        }
+    }
+
     /// Adds at the end of a text, in place when it can. The second result says how many bytes had to be copied for it.
     ///
     /// # Safety
@@ -436,19 +468,9 @@ impl Heap {
             self.release(p);
             return Ok((other, 0));
         }
-        let need = n + more;
-        let (p, copied) = if count(p) != 1 {
-            let new = self.text_with(bytes(p), more);
-            self.release(p);
-            (new?, n)
-        } else if need > room(p) {
-            let bytes = need.max(room(p).saturating_mul(2)).max(32);
-            (self.grown(p, Ok((bytes, ITEMS as usize + bytes)))?, 0)
-        } else {
-            (p, 0)
-        };
+        let (p, copied) = self.roomy(p, more)?;
         copy_nonoverlapping(other.add(ITEMS as usize), p.add(ITEMS as usize + n), more);
-        write(p, LEN, need as u64);
+        write(p, LEN, (n + more) as u64);
         write(p, 12, read::<u32>(p, 12) & read::<u32>(other, 12));
         Ok((p, copied))
     }
