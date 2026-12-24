@@ -120,15 +120,19 @@ impl Cx<'_> {
         }
         let (left, right) = (self.text(l.span).to_string(), self.text(r.span).to_string());
         let sig = self.sigs[index as usize].name.clone();
-        if !matches!(op, BinOp::Add | BinOp::Mul) {
-            return diag(format!("the type on the left decides, and {b} is on the right: write it with {sig} as {right} {} ...", sign(op)));
-        }
+        let number = matches!(a, Type::Int | Type::Float);
         let text = format!("{right} {} {left}", sign(op));
-        let diag = diag(format!("the type on the left decides, so write {text}, which calls {sig}"))?;
-
-        // The place of the operator may have parentheses around it, which stay.
-        let sides = Span { start: l.span.start, end: r.span.end };
-        Some(if is_postfix(&left) && is_postfix(&right) { diag.fix(sides, text) } else { diag })
+        if op == BinOp::Mul && number {
+            let diag = diag(format!("the type on the left decides, so write {text}, which calls {sig}"))?;
+            // A call may change what the other side reads, so with one the order has to stay.
+            let calm = matches!(l.kind, ExprKind::Const(_)) || !left.contains('(') && !right.contains('(');
+            // The place of the operator may have parentheses around it, which stay.
+            let sides = Span { start: l.span.start, end: r.span.end };
+            return Some(if calm && is_postfix(&left) && is_postfix(&right) { diag.fix(sides, text) } else { diag });
+        }
+        // `"root/" + path` is another text than `path + "root/"`: nobody but the author knows what is meant.
+        let other = if op == BinOp::Add && number { format!(", as in {text}") } else { String::new() };
+        diag(format!("the type on the left decides, and {sig} is for {b} on the left{other}"))
     }
 
     /// `a += b` for a type of the program is `a = a + b`. The indexes of `a` are found out once, then `b`, and then `a` is read.

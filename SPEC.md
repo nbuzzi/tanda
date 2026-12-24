@@ -149,7 +149,7 @@ impl Vec2 {
 at += speed * dt;
 ```
 
-- It is a call like any other: the left side, the right side, then one step, at the place of the operator. The type on the left decides, so `2.0 * v` is C023 and the repair is `v * 2.0`. The right side fits as an argument does.
+- It is a call like any other: the left side, the right side, then one step, at the place of the operator. The type on the left decides, so `2.0 * v` is C023 and the repair is `v * 2.0`. Only a product with a number is turned around like that: `"root/" + path` is not `path + "root/"`. The right side fits as an argument does.
 - `a += b` is `a = a + b`, and the same for `-= *= /=`. The indexes of `a` are evaluated once and first, then `b`, and then `a` is read, as for numbers. The result has to have the type of `a`. After an error `a` has its old value.
 - A function that changes a place, such as `fn add(&mut self, item: Item)`, or that takes another number of parameters is no operator.
 - An operator may give any type, also an Int or a Str: `v * w` can be a dot product. So where no type is written, as in `|a, b| a * b`, the result alone does not say what the two sides are when a type of the program has that operator.

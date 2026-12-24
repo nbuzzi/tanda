@@ -40,6 +40,15 @@ fn repaired(source: &str, out: &str) {
     assert_eq!(value(&all), out, "{all}");
 }
 
+/// The message has this, and no repair.
+#[track_caller]
+fn unrepaired(source: &str, part: &str) {
+    has(source, &[part]);
+    let all = format!("{VEC}{source}");
+    let Err(d) = tanda_check::check(&parse(&all), &all) else { panic!("accepted: {source}") };
+    assert!(d[0].fix.is_none(), "{}", d[0].render(&all));
+}
+
 #[test]
 fn signs_call_functions() {
     is("let a = v(1, 2) + v(3, 4) * 2; (a.x, a.y)", "(7.0, 10.0)");
@@ -122,6 +131,9 @@ fn what_does_not_fit_is_explained() {
             "fix: v(1, 2) * 2.0",
         ],
     );
+    let div = "struct Q { a: Int }\nimpl Q { fn sub(self, n: Int) -> Q { Q { a: self.a - n } } fn add(self, n: Int) -> Q { Q { a: self.a + n } } fn mul(self, n: Int) -> Q { Q { a: self.a * n } } }\nlet q = Q { a: 1 };\n";
+    unrepaired(&format!("{div}5 - q"), "- does not work on Int and Q: the type on the left decides, and Q::sub is for Q on the left");
+    unrepaired(&format!("{div}5 + q"), "Q::add is for Q on the left, as in q + 5");
     has("2.0 / v(1, 2)", &["/ does not work on Float and V"]);
     has("{x: 1.0, y: 1.0} + v(1, 2)", &["a record without a name has no functions, so write V in front of its {"]);
     has("\"a\" + v(1, 2)", &["+ does not work on Str and V", "f\"{a}{b}\""]);
@@ -132,6 +144,21 @@ fn what_does_not_fit_is_explained() {
     );
     has("v(1, 2) < v(1, 2)", &["V has no order"]);
     has("const A: V = V { x: 1, y: 1 } + V { x: 1, y: 1 };\nA", &["C023", "a const is a literal"]);
+    // Turned around, these give something else, so no repair is made.
+    let path =
+        "struct Path { at: Str }\nimpl Path { fn add(self, o: Str) -> Path { Path { at: self.at + o } } }\nlet p = Path { at: \"é\" };\n";
+    unrepaired(
+        &format!("{path}\"root/\" + p"),
+        "+ does not work on Str and Path: the type on the left decides, and Path::add is for Path on the left",
+    );
+    unrepaired("struct Bag { all: [Int] }\nimpl Bag { fn add(self, o: [Int]) -> Bag { Bag { all: self.all + o } } }\nlet bag = Bag { all: [2] };\n[1] + bag", "Bag::add is for Bag on the left");
+    let any = "struct Any { n: Int }\nimpl Any { fn add<T>(self, o: T) -> Any { self } fn mul<T>(self, o: T) -> Any { self } }\nlet any = Any { n: 1 };\n";
+    unrepaired(&format!("{any}\"a\" + any"), "Any::add is for Any on the left");
+    unrepaired(&format!("{any}[1] + any"), "Any::add is for Any on the left");
+    unrepaired(&format!("{any}\"a\" * any"), "Any::mul is for Any on the left");
+    repaired(&format!("{any}(2 * any).n"), "1");
+    // The call would come first, and change what k is.
+    unrepaired("fn next(k: &mut Float) -> V { k += 1; v(1, 2) }\nlet mut k = 2.0; k * next(&mut k)", "write next(&mut k) * k");
     repaired("(2 * v(1, 2)).y", "4.0");
     repaired("let k = 2.0; let a = v(1, 2); (k * a).y", "4.0");
 }
