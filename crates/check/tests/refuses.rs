@@ -1,6 +1,6 @@
 //! Every code of the checker, with its message and its fix.
 mod common;
-use common::{error, errors, fixed, ok};
+use common::{error, errors, fixed, ok, value};
 
 /// One message, with all of these parts in it.
 #[track_caller]
@@ -472,4 +472,74 @@ fn a_changed_parameter_is_repaired_by_its_result() {
     // A second repair is for the call.
     let first = fixed("fn hit(n: [Int]) -> Bool { n.push(1); n.len() > 3 }\nlet mut a = [5]; hit(a); a");
     assert_eq!(fixed(&first), "fn hit(n: &mut [Int]) -> Bool { n.push(1); n.len() > 3 }\nlet mut a = [5]; hit(&mut a); a");
+}
+
+/// Each program, and what it gives in Rust when its author adds what the compiler asks for. With its repairs it gives the same, or there
+/// is none for it. `-`: Rust has two ways, so there must be no repair.
+#[test]
+fn a_repair_does_not_change_the_result() {
+    let foes = "struct Foe { life: Int }\nimpl Foe { fn hit(&mut self, n: Int) -> Int { self.life -= n; self.life } }\nlet mut xs = [Foe { life: 5 }, Foe { life: 7 }]; let mut i = 0;\n";
+    let mut repaired = 0;
+    for (source, want) in [
+        // A name for a place
+        ("let e = &mut xs[0]; e.life -= 3; xs[0].life", "2"),
+        ("let e = &mut xs[0]; e.life -= 3; e.life", "2"),
+        ("let mut e = &mut xs[0]; e.life -= 3; if e.life <= 2 { \"dead\" } else { \"alive\" }", "\"dead\""),
+        ("let e = &mut xs[i]; i += 1; e.life -= 3; (xs[0].life, xs[1].life)", "(2, 7)"),
+        ("let e = &mut xs[i]; e.life -= 3; i += 1; (xs[0].life, xs[1].life)", "(2, 7)"),
+        ("let e = &mut xs[i]; while i < 1 { e.life -= 3; i += 1; } (xs[0].life, xs[1].life)", "(2, 7)"),
+        ("let e = &mut xs[i]; for k in 0..2 { e.life -= k; if k == 0 { i = 1; } } (xs[0].life, xs[1].life)", "(4, 7)"),
+        ("let e = &mut xs[i]; { let i = 1; e.life -= i; } (xs[0].life, xs[1].life)", "(4, 7)"),
+        ("let e = &mut xs[i]; let n = e.hit(1); (n, xs[0].life)", "(4, 4)"),
+        ("fn next(n: &mut Int) -> Int { n += 1; n }\nlet e = &mut xs[next(&mut i)]; e.life -= 3; (i, xs[1].life)", "(1, 4)"),
+        // A parameter
+        ("fn inc(n: Int) { n += 1; }\ninc(i); i", "-"),
+        ("fn inc(n: Int) { n = n + 1; }\ninc(i); i", "-"),
+        ("fn add(s: Str, x: Str) { s += x; }\nlet mut s = \"é\"; add(s, \"b\"); s", "-"),
+        ("fn inc(n: Int) { print(n); n += 1; }\ninc(i); i", "-"),
+        ("fn inc(n: Int) -> Int { n += 1; n }\n(inc(i), i)", "(1, 0)"),
+        ("fn down(n: Int) -> Int { let mut sum = 0; while n > 0 { sum += n; n -= 1; } sum }\ndown(3)", "6"),
+        ("fn down(n: Int) -> Int { let mut sum = 0; loop { if n == 0 { return sum; } sum += 1; n -= 1; } }\ndown(3)", "3"),
+        // The items of a list, and what a case holds
+        ("for x in xs { x.life += 1; } xs[0].life", "6"),
+        ("let mut out = []; let mut ys = [1, 2]; for x in ys { x += 1; out.push(x); } (ys, out)", "-"),
+        ("let ys = [1, 2]; for x in ys { print(x); x += 1; } ys", "[2, 3]"),
+        ("let mut o = Some(1); if let Some(n) = o { n += 1; print(n); } o", "-"),
+        ("let mut o = Some(1); match o { Some(n) => { n += 1; n } None => 0 }", "-"),
+        ("let mut o = Some([1]); match o { Some(n) => n.push(2), None => {} } o", "Some([1, 2])"),
+        ("let mut ys = [[1, 2]]; for y in ys { let last = y.pop(); print(last); } ys", "[[1]]"),
+        // Nobody reads what a lambda changes.
+        ("[1, 2].each(|x| { x += 1; }); i", "-"),
+        ("[1, 2].map(|x| { x += 1; x })", "[2, 3]"),
+        ("let ys = [1]; ys.push(2); ys", "[1, 2]"),
+    ] {
+        let mut text = format!("{foes}{source}");
+        let mut first = true;
+        loop {
+            let Err(found) = tanda_check::check(&common::parse(&text), &text) else {
+                assert_ne!(want, "-", "{text}");
+                assert_eq!(value(&text), want, "{text}");
+                repaired += 1;
+                break;
+            };
+            assert!(!first || found[0].code == "C030", "{}", found[0].render(&text));
+            first = false;
+            let Some(fix) = &found[0].fix else { break };
+            text.replace_range(fix.span.start as usize..fix.span.end as usize, &fix.text);
+        }
+    }
+    assert_eq!(repaired, 12);
+}
+
+#[test]
+fn what_a_repair_cannot_know_is_said() {
+    let p = "struct P { life: Int }\nlet mut xs = [P { life: 5 }]; let mut i = 0;\n";
+    let source = format!("{p}let mut e = &mut xs[i];\ne.life -= 3;\nif e.life <= 0 {{ e.life = 0; }}");
+    has(&source, &["C030", "e is a copy of xs[i], there are no references: write xs[i] for e in every place, which is in lines 4 and 5"]);
+    assert_eq!(errors(&source).len(), 1);
+    has("fn inc(n: Int) { n += 1; }", &["C030", "n is a copy that changes here, and nothing reads it after that: write n: &mut Int, and &mut in front of it in each call, to change the caller's, or mut n if that is meant"]);
+    has(
+        "let xs = [1]; let mut out = [0]; for x in xs { x += 1; out.push(x); }",
+        &["C030", "write &mut before what for goes over, to change that, or let mut x = x; to change a copy"],
+    );
 }

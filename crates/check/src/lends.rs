@@ -428,12 +428,15 @@ impl Cx<'_> {
         let mark = if text.ends_with("mut ") { "&mut" } else { text.trim_start_matches('.').trim_end_matches("()") };
         for local in &mut self.frame().locals[from..] {
             if slots.contains(&local.slot) {
-                let (what, copy) = match local.origin {
-                    Origin::Case(_) => ("what match looks at", format!(", or let mut {0} = {0}; to change a copy", local.name)),
-                    _ => ("what for goes over", String::new()),
+                let what = match local.origin {
+                    Origin::Case(_) => "what match looks at",
+                    _ => "what for goes over",
                 };
                 let mark = if mark == "&mut" { format!("&mut before {what}") } else { format!(".{mark}() after {what}") };
-                local.why = Some((format!("is a copy of a part: write {mark}, to change that{copy}"), Some((at, text))));
+                local.why = Some((
+                    format!("is a copy of a part: write {mark}, to change that, or let mut {0} = {0}; to change a copy", local.name),
+                    Some((at, text)),
+                ));
             }
         }
     }

@@ -9,6 +9,7 @@ mod operators;
 mod pattern;
 mod settle;
 mod typing;
+mod uses;
 mod wants;
 
 use std::collections::{HashMap, HashSet};
@@ -120,6 +121,10 @@ pub(crate) struct Cx<'a> {
     typed: usize,
     /// The value of the next expression is not used, so its branches may differ.
     pub discard: bool,
+    /// Repairs that depend on how a name is used
+    doubts: Vec<uses::Doubt>,
+    /// The names in the text that are the place of a change
+    changed: HashSet<Span>,
 }
 
 impl<'a> Cx<'a> {
@@ -143,6 +148,8 @@ impl<'a> Cx<'a> {
             conds: HashMap::new(),
             typed: 0,
             discard: false,
+            doubts: vec![],
+            changed: HashSet::new(),
         }
     }
 
@@ -215,6 +222,9 @@ impl<'a> Cx<'a> {
             let written = p.funcs.iter().any(|f| !f.letters.is_empty());
             let (funcs, written) = if written { (made, Some(funcs)) } else { (funcs, None) };
             return Ok((hir::Program { needs, funcs, externs, main, tests }, written));
+        }
+        if !self.doubts.is_empty() {
+            uses::weigh(p, &self.doubts, &self.changed, &mut self.errors, &|span| self.files.place(span).0);
         }
         // The missing `needs` goes first: its place is the top of the file.
         self.errors.sort_by_key(|d| (d.code != "C060", d.span.start));

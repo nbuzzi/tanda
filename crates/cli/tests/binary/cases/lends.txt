@@ -107,7 +107,7 @@ match xs { ys => ys.push(1) }
 --- 2
 C030 2:28 x is a part of xs that changes here, so nothing else can use xs: take what you need of it before the for, or write for i in 0..xs.len() and xs[i]
 for x in &mut xs { x += 1; xs.push(x); }
-C030 3:15 x is a copy of a part: write &mut before what for goes over, to change that fix: &mut
+C030 3:15 x is a copy of a part: write &mut before what for goes over, to change that, or let mut x = x; to change a copy fix: &mut
 for x in xs { x += 1; }
 C030 5:24 k is a copy: for lends the items of a list and the values of a map, and no position, key or character
 for (k, v) in &mut m { k += "b"; }

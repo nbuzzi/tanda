@@ -5,6 +5,7 @@ use crate::lends::Head;
 use crate::operators;
 use crate::settle::Job;
 use crate::typing::{bad, cst, ex, is_postfix, list, option, same_names, two_names, unit, Kind, Local, Origin};
+use crate::uses::{self, Doubt};
 use crate::wants::Want;
 use crate::Cx;
 use std::sync::Arc;
@@ -1443,6 +1444,7 @@ impl Cx<'_> {
             A::Name(name) => {
                 let found = self.find(name)?;
                 let local = found.local;
+                self.changed.insert(span);
                 let problem = if found.captured {
                     let msg = format!("{name} was captured: a lambda works on a copy, so use for, or .fold(...), to change it");
                     Some(Diag::new("C031", span, msg))
@@ -1463,6 +1465,9 @@ impl Cx<'_> {
                     } else {
                         let same = self.peek(first).is_some_and(|l| l.mutable);
                         let diag = Diag::new("C030", span, format!("{copy}: write {place} here"));
+                        if same {
+                            self.doubts.push(Doubt { at: span, name: local.span, kind: uses::Kind::Alias(place.clone()) });
+                        }
                         Some(if same { diag.fix(span, place) } else { diag })
                     }
                 } else if let Some(turn) = local.part {
@@ -1521,10 +1526,11 @@ impl Cx<'_> {
     }
 
     /// A name of a `let`, a pattern or a lambda that is changed and cannot be.
-    fn fixed(&self, local: &Local, span: Span) -> Diag {
+    fn fixed(&mut self, local: &Local, span: Span) -> Diag {
         let name = &local.name;
         if let Some((why, repair)) = &local.why {
             let diag = Diag::new("C030", span, format!("{name} {why}"));
+            self.doubts.push(Doubt { at: span, name: local.span, kind: uses::Kind::Part });
             return match repair {
                 Some((at, text)) => diag.fix(*at, *text),
                 None => diag,
@@ -1547,6 +1553,7 @@ impl Cx<'_> {
         };
         let copy = format!("let mut {name} = {name};");
         let diag = Diag::new("C030", span, format!("{name} {what} and cannot change: write {copy} before this, to change a copy"));
+        self.doubts.push(Doubt { at: span, name: local.span, kind: uses::Kind::Copy(None) });
         match front {
             Some(at) => diag.fix(Span { start: at, end: at }, format!(" {copy}")),
             None => diag,
@@ -1554,7 +1561,7 @@ impl Cx<'_> {
     }
 
     /// A parameter that is changed, and has no mark that allows it.
-    fn fixed_param(&self, local: &Local, span: Span) -> Diag {
+    fn fixed_param(&mut self, local: &Local, span: Span) -> Diag {
         let name = &local.name;
         let at = local.span;
         let before = |text: &str| self.text(Span { start: at.start.saturating_sub(text.len() as u32), end: at.start }) == text;
@@ -1576,7 +1583,12 @@ impl Cx<'_> {
         // Everybody takes a number or a text for a copy: `while n > 0 { n -= 1; }`.
         if matches!(ty, Type::Int | Type::Float | Type::Bool | Type::Str) {
             let msg = after(&format!("mut {name} to change a copy, or {name}: &mut {ty} to change the caller's"));
-            return Diag::new("C030", span, msg).fix(insert(at.start), "mut ");
+            let lost = format!(
+                "{name} is a copy that changes here, and nothing reads it after that: write {name}: &mut {ty}, and &mut in front of it in each call, to change the caller's, or mut {name} if that is meant"
+            );
+            let diag = Diag::new("C030", span, msg).fix(insert(at.start), "mut ");
+            self.doubts.push(Doubt { at: span, name: at, kind: uses::Kind::Copy(Some(lost)) });
+            return diag;
         }
         let msg =
             after(&format!("{name}: &mut {ty}, and &mut in front of it in each call, to change the caller's, or mut {name} for a copy"));
