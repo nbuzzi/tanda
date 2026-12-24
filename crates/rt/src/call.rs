@@ -385,8 +385,7 @@ impl Rt<'_> {
         let (types, words) = (&call.args[indexes..], &words[before..]);
         let mut spot = Spot { ty: call.place.ok_or_else(|| fault("a place"))?, at: root.iter_mut().map(Component::word).collect() };
         let rest = &path[self.go(&mut spot, &path)?..];
-        // How deep inside of Json data the place can be: a field belongs to a record, so the data begins after it.
-        let above = path.iter().rev().take_while(|step| matches!(step, Way::At(_))).count();
+        let above = above(&run.entry(spot.ty).ty, rest);
         match &call.what {
             What::Entry => {
                 let args = self.values(types, words);
@@ -650,4 +649,24 @@ fn number(data: &[u8], at: i64, size: i64, little: bool) -> Result<i64, Fault> {
     let join = |n: u64, b: &u8| n << 8 | u64::from(*b);
     let n = if little { part.iter().rev().fold(0, join) } else { part.iter().fold(0, join) };
     i64::try_from(n).map_err(|_| error("R001", format!("the number at byte {at} is too large for Int")))
+}
+
+/// How many lists and maps of Json data are around the place at the end of this path. A list with the type `[Json]` or a map of such data is
+/// none of them: its items are as deep as data may be.
+fn above(ty: &Type, path: &[Way]) -> usize {
+    let mut levels = 0;
+    let mut at = Some(ty);
+    for step in path {
+        at = match (step, at) {
+            (Way::At(_), Some(Type::List(ty) | Type::Map(_, ty))) => Some(ty),
+            (Way::At(_), ty) => {
+                levels += 1;
+                ty
+            }
+            (Way::Field(i), Some(Type::Tuple(types))) => types.get(*i),
+            (Way::Field(i), Some(Type::Record(shape))) => shape.fields.get(*i).map(|(_, ty)| ty),
+            (Way::Field(_), _) => None,
+        };
+    }
+    levels
 }
