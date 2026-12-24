@@ -29,6 +29,18 @@ pub struct Var {
     pub default: Option<Type>,
 }
 
+/// Where a name is from. It says how it can be changed.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Origin {
+    Let,
+    /// The item of a `for`
+    Item,
+    /// A parameter of a lambda. `let mut x = x;` can be put at this place.
+    Lambda(Option<u32>),
+    /// A pattern of `match` or `if let`, with the same
+    Case(Option<u32>),
+}
+
 #[derive(Clone)]
 pub struct Local {
     pub name: String,
@@ -39,8 +51,7 @@ pub struct Local {
     pub span: Span,
     /// The body of the function, when this is one of its parameters
     pub param_of: Option<Span>,
-    /// It is the item of a `for`.
-    pub item: bool,
+    pub origin: Origin,
     /// A parameter with `&mut`: it can be lent on by its name alone.
     pub lent: bool,
     /// The place that was written after `&mut` in `let e = &mut xs[0]`
@@ -529,7 +540,7 @@ impl Cx<'_> {
             mutable,
             span,
             param_of: None,
-            item: false,
+            origin: Origin::Let,
             lent: false,
             copy_of: None,
         });
@@ -544,7 +555,7 @@ impl Cx<'_> {
             mutable: false,
             span: Span::default(),
             param_of: None,
-            item: false,
+            origin: Origin::Let,
             lent: false,
             copy_of: None,
         });

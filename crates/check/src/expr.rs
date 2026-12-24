@@ -2,7 +2,7 @@
 use crate::calls::Arg;
 use crate::effects;
 use crate::settle::Job;
-use crate::typing::{bad, cst, ex, is_postfix, list, option, same_names, two_names, unit, Kind, Local};
+use crate::typing::{bad, cst, ex, is_postfix, list, option, same_names, two_names, unit, Kind, Local, Origin};
 use crate::wants::Want;
 use crate::Cx;
 use std::sync::Arc;
@@ -265,6 +265,7 @@ impl Cx<'_> {
                 let mut join = self.join(hint, discard);
                 let mark = self.frame().locals.len();
                 let pat = self.pattern(pat, &ty, false, true);
+                self.named_by(mark, Origin::Case(front(then)));
                 let mut parts = vec![self.branch(&mut join, |cx, hint, discard| cx.block(then, hint, discard))];
                 self.frame().locals.truncate(mark);
                 match other {
@@ -286,7 +287,9 @@ impl Cx<'_> {
                 for arm in arms {
                     let mark = self.frame().locals.len();
                     let pat = self.pattern(&arm.pat, &ty, false, true);
+                    self.named_by(mark, Origin::Case(None));
                     let guard = arm.guard.as_ref().map(|g| self.check(g, &Type::Bool));
+                    self.named_by(mark, Origin::Case(front_of(&arm.body)));
                     if guard.is_none() {
                         rows.push(pat.clone());
                     }
@@ -322,7 +325,7 @@ impl Cx<'_> {
                 };
                 let mark = self.frame().locals.len();
                 let pat = self.pattern(pat, &item, false, false);
-                self.frame().locals[mark..].iter_mut().for_each(|local| local.item = true);
+                self.named_by(mark, Origin::Item);
                 let (body, _) = self.pass(body);
                 self.frame().locals.truncate(mark);
                 ex(ExprKind::For { pat, iter: Box::new(iter), body: Box::new(body) }, Type::Unit, span)
@@ -1282,6 +1285,7 @@ impl Cx<'_> {
             let pat = self.pattern(pat, ty, false, false);
             items.push(ex(ExprKind::Let { pat, value }, Type::Unit, at));
         }
+        self.named_by(0, Origin::Lambda(front_of(body)));
         let mut value = self.other(body, Some(&ret), false);
         // A function that gives nothing back may end with any value, as in xs.each(|x| ys.len()).
         value = if self.shallow(&ret) == Type::Unit { self.dropped(value) } else { self.coerce(value, &ret) };
@@ -1326,17 +1330,8 @@ impl Cx<'_> {
                     None
                 } else if local.param_of.is_some() {
                     Some(self.fixed_param(&local, span))
-                } else if local.item {
-                    let msg =
-                        format!("{name} is a copy of the item: change xs[i] in for i in 0..xs.len(), or make a new list with .map(...)");
-                    Some(Diag::new("C030", span, msg))
                 } else {
-                    let mut diag = Diag::new("C030", span, format!("{name} cannot change: write let mut {name}"));
-                    let at = Span { start: local.span.start, end: local.span.start };
-                    if self.text(local.span) == name && self.source[..at.start as usize].trim_end().ends_with("let") {
-                        diag = diag.fix(at, "mut ");
-                    }
-                    Some(diag)
+                    Some(self.fixed(&local, span))
                 };
                 return Some(Spot { slot: local.slot, root: local.ty.clone(), walks: vec![], ty: local.ty, span, problem });
             }
@@ -1377,6 +1372,36 @@ impl Cx<'_> {
             None => spot.ty = Type::Never,
         }
         Some(spot)
+    }
+
+    fn named_by(&mut self, first: usize, origin: Origin) {
+        self.frame().locals[first..].iter_mut().for_each(|local| local.origin = origin);
+    }
+
+    /// A name of a `let`, a pattern or a lambda that is changed and cannot be.
+    fn fixed(&self, local: &Local, span: Span) -> Diag {
+        let name = &local.name;
+        let (what, front) = match local.origin {
+            Origin::Let => {
+                let at = Span { start: local.span.start, end: local.span.start };
+                let alone = self.source[..at.start as usize].trim_end().ends_with("let");
+                let repair = if alone { format!("let mut {name}") } else { format!("mut {name} in its let") };
+                let diag = Diag::new("C030", span, format!("{name} cannot change: write {repair}"));
+                return if self.text(local.span) == name { diag.fix(at, "mut ") } else { diag };
+            }
+            Origin::Item => {
+                let msg = format!("{name} is a copy of the item: change xs[i] in for i in 0..xs.len(), or make a new list with .map(...)");
+                return Diag::new("C030", span, msg);
+            }
+            Origin::Lambda(front) => ("is a parameter of a lambda", front),
+            Origin::Case(front) => ("is from a pattern", front),
+        };
+        let copy = format!("let mut {name} = {name};");
+        let diag = Diag::new("C030", span, format!("{name} {what} and cannot change: write {copy} before this, to change a copy"));
+        match front {
+            Some(at) => diag.fix(Span { start: at, end: at }, format!(" {copy}")),
+            None => diag,
+        }
     }
 
     /// A parameter that is changed, and has no mark that allows it.
@@ -1555,6 +1580,19 @@ fn still(e: &Expr) -> bool {
         ExprKind::Local(slot) => slot & crate::typing::HOLE == 0,
         ExprKind::Field(e, _) | ExprKind::ToJson(e) | ExprKind::IntToFloat(e) => still(e),
         _ => false,
+    }
+}
+
+/// Where a statement can be put in front of the others. Only in a block with a value: from another one the change of a copy would be lost.
+fn front(b: &Block) -> Option<u32> {
+    b.tail.as_ref().filter(|tail| tail.span.start > b.span.start).map(|_| b.span.start + 1)
+}
+
+fn front_of(e: &ast::Expr) -> Option<u32> {
+    if let A::Block(b) = &e.kind {
+        front(b)
+    } else {
+        None
     }
 }
 

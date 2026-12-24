@@ -135,3 +135,31 @@ fn each_mistake_is_said_once() {
     let source = format!("{TYPES}let p = Player::new(); p.hit(1); p.hit(2); heal(&mut p, 3);");
     assert_eq!(errors(&source).len(), 1, "{:?}", errors(&source));
 }
+
+#[test]
+fn names_that_are_no_variables() {
+    // The parameter of a lambda
+    repair("[Player::new()].map(|p| { p.hit(1); p.life })", "[Player::new()].map(|p| { let mut p = p; p.hit(1); p.life })");
+    repair(
+        "[Player::new()].par_map(|p| {\n  p.hit(1);\n  p.life\n})",
+        "[Player::new()].par_map(|p| { let mut p = p;\n  p.hit(1);\n  p.life\n})",
+    );
+    has(
+        "[1].map(|n| { n += 1; n })",
+        &["C030", "n is a parameter of a lambda", "write let mut n = n; before this", "fix:  let mut n = n;"],
+    );
+    let e = error(&format!("{TYPES}[Player::new()].map(|p| p.hit(1))"));
+    assert!(e.contains("let mut p = p;") && !e.contains("fix"), "{e}");
+    // Nobody would see the change of the copy, so there is no repair.
+    let e = error(&format!("{TYPES}[Player::new()].each(|p| {{ p.hit(1); }});"));
+    assert!(e.contains("p is a parameter of a lambda") && !e.contains("fix"), "{e}");
+    repair("[(1, 2)].map(|(a, b)| { a += b; a })", "[(1, 2)].map(|(a, b)| { let mut a = a; a += b; a })");
+    // The name of a pattern
+    repair("match Some(1) { Some(n) => { n += 1; n } None => 0 }", "match Some(1) { Some(n) => { let mut n = n; n += 1; n } None => 0 }");
+    repair("if let Some(n) = Some(1) { n += 1; n } else { 0 }", "if let Some(n) = Some(1) { let mut n = n; n += 1; n } else { 0 }");
+    has("match Some(1) { Some(n) => n += 1, None => {} }", &["C030", "n is from a pattern", "let mut n = n;"]);
+    // One name of several in a let
+    has("let (a, b) = (1, 2); b += a;", &["C030", "b cannot change: write mut b in its let", "fix: mut "]);
+    repair("let (a, b) = (1, 2); b += a; b", "let (a, mut b) = (1, 2); b += a; b");
+    repair("let {x, y} = At { x: 1, y: 2 }; y += x; y", "let {x, mut y} = At { x: 1, y: 2 }; y += x; y");
+}
