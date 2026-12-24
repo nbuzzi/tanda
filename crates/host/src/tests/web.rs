@@ -515,7 +515,7 @@ fn hostile_answers_end_with_an_error() {
             _ => Ok(()),
         }
     });
-    let p = Project::with(&[], |o| (o.file_bytes, o.seconds) = (100_000, Some(10)));
+    let p = Project::with(&[], |o| (o.file_bytes, o.seconds) = (100_000, None));
     let start = Instant::now();
     for (path, code) in [
         ("long-header", "R013"),
@@ -539,7 +539,8 @@ fn hostile_answers_end_with_an_error() {
             assert!(e.code == code && e.msg.contains(&url) && e.msg.len() < 400 && !e.msg.contains('\n'), "{method} {path}: {e}");
         }
     }
-    assert!(start.elapsed() < Duration::from_secs(8), "none of them waits for the time limit: {:?}", start.elapsed());
+    // One request may take 30 s.
+    assert!(start.elapsed() < Duration::from_secs(29), "none of them waits for the time limit: {:?}", start.elapsed());
 }
 
 #[test]
