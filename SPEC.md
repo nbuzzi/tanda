@@ -162,6 +162,8 @@ allowed. After 303 the method becomes GET, or stays HEAD, and after 301 and 302 
 error nothing has changed. Before `exec` runs, or a function of a library, pending changes are written so that the program sees them, with a journal that takes them back if the program fails later. What the
 started program did itself stays done, and the output says so. A file that another program changed in the meantime is not overwritten: R010. The next change of that file
 begins with what is there then. `tanda undo` takes back the last run that wrote, when the files are still as it left them.
+What a started program changes in files of the run belongs to the run. While the program runs, an edit by somebody else cannot be told apart from that; between two programs it can, and `tanda undo` refuses such a
+file. That also holds for a program that goes on in the background after it has ended for Tanda, when it writes between two others.
 The last run is the one with the last change. When another run changed one of its files after it, that run goes first, and the output says how many were passed over and what stays. So it works towards the last run. When it can never reach it, because runs on the way changed files after each other in a circle, or anybody else changed
 one, nothing is taken back, and the message names the files. One case cannot be told: a run B changes a file while a program that run A has started is still running. When B is one of the runs that are not kept any more, `tanda undo` takes
 that change for one of the program, and takes it back with A. It never takes back an older run because you changed a file of the newer one.
