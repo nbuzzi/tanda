@@ -389,6 +389,32 @@ fn junctions_and_names_of_windows() {
     assert!(outside.join("s.txt").exists() && !p.there("way"));
 }
 
+/// To ask for a file of another computer sends something there, so it is refused before. The name of the folder shows whether somebody
+/// looked: then it is as the disk writes it.
+#[cfg(windows)]
+#[test]
+fn a_share_is_not_asked_without_permission() {
+    let mut p = Project::new(&[("Real/a.txt", "a")]);
+    let there = |path: &Path| format!("//localhost/{}", path.to_str().unwrap().replacen(':', "$", 1).replace('\\', "/"));
+    let wrong = there(&p.root.join("rEAL"));
+    // Two of these would take 20 s each, because nobody has these addresses.
+    let begin = Instant::now();
+    p.fails("R011", "//192.0.2.1/x/y: it is outside", "exists", &["//192.0.2.1/x/y"]);
+    p.fails("R011", "//192.0.2.1/x/y: it is outside", "write", &["//192.0.2.1/x/y", ""]);
+    assert!(p.host.declare(&[need(Effect::Read, &["//192.0.2.1/x/y"])]).is_err());
+    assert!(begin.elapsed() < Duration::from_secs(10), "{:?}", begin.elapsed());
+    p.fails("R011", "/rEAL/a.txt: it is outside", "read", &[&format!("{wrong}/a.txt")]);
+    p.fails("R011", "/rEAL/a.txt: it is outside", "rename", &[&format!("{wrong}/a.txt"), "b"]);
+    // Some computers share their disks with nobody.
+    if fs::metadata(&wrong).is_ok() {
+        p.again(|o| o.read = vec![wrong.clone().into()]);
+        assert_eq!(p.text(&format!("{wrong}/A.txt")), "a");
+        let root = there(&p.root);
+        let host = open(Path::new(&root), |_| {});
+        assert_eq!(host.call("read", &[Value::str(format!("{root}/Real/a.txt"))], &[]), Ok(Value::str("a")));
+    }
+}
+
 #[test]
 fn the_standard_input() {
     use std::io::Cursor;

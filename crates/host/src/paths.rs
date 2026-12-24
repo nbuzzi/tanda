@@ -58,9 +58,25 @@ pub fn windows_trouble(name: &str) -> Option<&'static str> {
     }
 }
 
+/// A folder that a computer shares: the names of both. To look into it is to use the network.
+pub type Share = (String, String);
+
+/// The share in which a path of Windows is, such as `//server/share/file`
+pub fn share(path: &Path) -> Option<Share> {
+    let low = |name: &std::ffi::OsStr| name.to_string_lossy().to_lowercase();
+    match path.components().next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => Some((low(server), low(share))),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// `held` says what the program itself has put at a path, if anything: links on the disk do not count there.
 /// Links are followed, except the last part when `follow` is false. What does not exist yet is fine.
-pub fn resolve(root: &Path, text: &str, follow: bool, held: &dyn Fn(&Path) -> Option<PathBuf>) -> Result<PathBuf, Error> {
+/// Where a path begins with a share that is not one of `shares`, nothing is looked at: not even the question may leave this computer.
+pub fn resolve(root: &Path, text: &str, follow: bool, shares: &[Share], held: &dyn Fn(&Path) -> Option<PathBuf>) -> Result<PathBuf, Error> {
     let refuse = |why: &str| Err(Error::new("R010", format!("the path {text:?} {why}")));
     if text.is_empty() || text.contains('\0') {
         return refuse(if text.is_empty() { "is empty" } else { "has a zero character" });
@@ -71,6 +87,7 @@ pub fn resolve(root: &Path, text: &str, follow: bool, held: &dyn Fn(&Path) -> Op
             return refuse("has a form that is not accepted: write C:/folder/file");
         }
     }
+    let near = share(Path::new(text)).is_none_or(|s| shares.contains(&s));
     let mut out = root.to_path_buf();
     for (i, part) in parts.iter().enumerate() {
         match part {
@@ -88,7 +105,7 @@ pub fn resolve(root: &Path, text: &str, follow: bool, held: &dyn Fn(&Path) -> Op
                 out.push(name);
                 if let Some(path) = held(&out) {
                     out = path;
-                } else if follow || i + 1 < parts.len() {
+                } else if near && (follow || i + 1 < parts.len()) {
                     let link = matches!(std::fs::symlink_metadata(&out), Ok(meta) if meta.is_symlink());
                     if link || (cfg!(windows) && name.contains('~')) {
                         out = match dunce::canonicalize(&out) {
@@ -101,7 +118,7 @@ pub fn resolve(root: &Path, text: &str, follow: bool, held: &dyn Fn(&Path) -> Op
             }
         }
     }
-    Ok(real_case(out, follow, held))
+    Ok(if near { real_case(out, follow, held) } else { out })
 }
 
 /// Where the case of letters does not matter, the names as they are on the disk.

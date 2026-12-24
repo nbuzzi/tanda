@@ -174,7 +174,7 @@ tanda --json -e 'print("start"); [1][3]'
 | `errors` | it failed | `code`, `line`, `column`, `msg`, `fix`; `fix` may be null. `file` is there only when the error is in another file that the program uses |
 | `ran` | it failed after starting programs | their names |
 
-`tanda check --json` gives `{"ok":true}` or the errors. `tanda test --json` gives `tests` with one object for each test.
+`tanda check --json` gives `{"ok":true}` or the errors. `tanda test --json` gives `tests` with one object for each test. With several files each one also has its `file`, and `errors` has those of the files that were refused.
 
 ## Exit codes
 
