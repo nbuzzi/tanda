@@ -1236,6 +1236,57 @@ fn json_is_the_same_in_both_ways() {
     assert!(good > 10_000 && bad > 10_000, "{good} {bad}");
 }
 
+/// Objects one after the other whose names are mostly the same, but not always, or in another order, or twice, or written with `\`
+#[test]
+fn objects_that_are_nearly_alike_stay_right() {
+    let mut random = Random(11);
+    let names = ["a", "id", "name", "ñ", "with space", "\\u0061", "q\\\"", "", "na", "name2"];
+    let (mut good, mut bad) = (0, 0);
+    for _ in 0..30_000 {
+        let any = |random: &mut Random| names[random.next(names.len() as u64) as usize];
+        let usual: Vec<&str> = (0..random.next(6)).map(|i| if random.next(20) > 0 { names[i as usize] } else { any(&mut random) }).collect();
+        let mut objects = vec![];
+        for _ in 0..random.next(12) {
+            let mut fields = usual.clone();
+            if random.next(3) == 0 {
+                let at = random.next(fields.len() as u64 + 1) as usize;
+                match random.next(4) {
+                    0 => fields.truncate(at),
+                    1 if at < fields.len() => drop(fields.remove(at)),
+                    2 => fields.reverse(),
+                    _ => fields.insert(at, any(&mut random)),
+                }
+            }
+            let colon = [":", ": ", " : "][random.next(3) as usize];
+            let field = |name: &str| {
+                let value = match random.next(5) {
+                    0 => r#"{"a":1,"id":{"a":"same"}}"#.to_string(),
+                    1 => r#""same""#.into(),
+                    2 => r#"[{"a":2,"id":3},{"a":2,"id":3}]"#.into(),
+                    _ => random.next(100).to_string(),
+                };
+                format!("\"{name}\"{colon}{value}")
+            };
+            let fields: Vec<String> = fields.into_iter().map(field).collect();
+            objects.push(format!("{{{}}}", fields.join([",", " ,\n "][random.next(2) as usize])));
+        }
+        let mut text = format!("[{}]", objects.join(","));
+        if random.next(4) == 0 {
+            text = random.broken(&text);
+        }
+        let maybe = || Type::Option(Box::new(Type::Json));
+        let record = shape(None, &[("a", maybe()), ("id", maybe()), ("ñ", maybe()), ("q\"", maybe())]);
+        for item in [Type::Json, record, Type::Map(Box::new(Type::Str), Box::new(Type::Int))] {
+            let ty = Type::List(Box::new(item));
+            let done = both_ways(&format!("{text} as {ty}"), || read("json", &text, &ty));
+            *(if done.is_ok() { &mut good } else { &mut bad }) += 1;
+        }
+        let lines = objects.iter().map(|o| o.replace('\n', " ")).collect::<Vec<_>>().join("\n");
+        let _ = both_ways(&lines, || read("jsonl", &lines, &Type::Json));
+    }
+    assert!(good > 10_000 && bad > 10_000, "{good} {bad}");
+}
+
 #[test]
 fn csv_is_the_same_in_both_ways() {
     let mut random = Random(9);

@@ -62,8 +62,23 @@ struct Parser<'a> {
     /// The number of the field that is being read, and the texts that fields had
     field: usize,
     texts: Vec<Option<Pool>>,
-    /// How many fields the last object had at each depth: the next one most likely has as many.
-    sizes: Vec<usize>,
+    /// The last object at each depth: the next one is most likely like it.
+    last: Vec<Last>,
+}
+
+/// What is kept of the last object at some depth
+#[derive(Default)]
+struct Last {
+    fields: usize,
+    shape: Option<Box<Shape>>,
+    /// Up with each new shape and down with each object that has it: no more are made when it gets too high, as in data without order.
+    price: usize,
+}
+
+/// The names of an object, with the number of each, and a map that has them already
+struct Shape {
+    names: Vec<(Arc<str>, usize)>,
+    map: Map,
 }
 
 impl<'a> Parser<'a> {
@@ -76,7 +91,7 @@ impl<'a> Parser<'a> {
             names: Names::new(),
             field: 0,
             texts: vec![],
-            sizes: vec![],
+            last: vec![],
         }
     }
 
@@ -410,10 +425,28 @@ impl<'a> Parser<'a> {
             return Ok(Value::Map(Arc::default()));
         }
         let depth = self.depth;
-        if self.sizes.len() <= depth {
-            self.sizes.resize(depth + 1, 0);
+        if self.last.len() <= depth {
+            self.last.resize_with(depth + 1, Last::default);
         }
-        let mut map = if keys.is_none() { self.names.map(self.sizes[depth]) } else { Map::default() };
+        let shape = if keys.is_none() { self.last[depth].shape.take() } else { None };
+        let mut map = Map::default();
+        if let Some(shape) = shape {
+            let end = self.same_fields(&shape, values, &mut map)?;
+            let last = &mut self.last[depth];
+            if map.is_empty() || map.len() * 2 >= shape.names.len() {
+                last.shape = Some(shape);
+            } else {
+                // Small objects must not keep the room of a large one.
+                map.shrink_to_fit();
+            }
+            if end {
+                last.price = last.price.saturating_sub(1);
+                return Ok(Value::Map(Arc::new(map)));
+            }
+        }
+        if keys.is_none() && map.is_empty() {
+            map = self.names.map(self.last[depth].fields);
+        }
         loop {
             let name = self.name()?;
             let new = match keys {
@@ -435,10 +468,72 @@ impl<'a> Parser<'a> {
                 return Err(twice(&name));
             }
             if !self.more(b'}')? {
-                self.sizes[depth] = map.len().min(MOST_ROOM);
+                self.remember(depth, &map, keys.is_none());
                 return Ok(Value::Map(Arc::new(map)));
             }
         }
+    }
+
+    /// Reads fields as long as they have the names of the shape, in its order. True when the object ended there.
+    fn same_fields(&mut self, shape: &Shape, values: &Plan, map: &mut Map) -> Reading<bool> {
+        for (i, (name, number)) in shape.names.iter().enumerate() {
+            if !self.known(name)? {
+                map.truncate(i);
+                return Ok(false);
+            }
+            if i == 0 {
+                *map = shape.map.clone();
+            }
+            self.field = *number;
+            let value = self.value(values).at(|| Step::Name(name.to_string()))?;
+            if let Some((_, place)) = map.get_index_mut(i) {
+                *place = value;
+            }
+            if !self.more(b'}')? {
+                map.truncate(i + 1);
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Goes past this name and the colon after it when they come next. It must be one that JSON writes as it is.
+    fn known(&mut self, name: &str) -> Reading<bool> {
+        if self.peek() != Some(b'"') {
+            return Ok(false);
+        }
+        let end = self.pos + 1 + name.len();
+        let bytes = self.text.as_bytes();
+        if bytes.get(end) != Some(&b'"') || bytes[self.pos + 1..end] != *name.as_bytes() {
+            return Ok(false);
+        }
+        self.pos = end + 1;
+        if !self.take(b':') {
+            return Err(self.instead(":"));
+        }
+        Ok(true)
+    }
+
+    /// Keeps the shape of an object when the one before it had as many fields.
+    fn remember(&mut self, depth: usize, map: &Map, text_keys: bool) {
+        let last = &mut self.last[depth];
+        let again = last.fields == map.len();
+        last.fields = map.len().min(MOST_ROOM);
+        if !again || !text_keys || last.price >= 8 || scan::simply() {
+            return;
+        }
+        last.price += 4;
+        let mut shape = Shape { names: vec![], map: self.names.map(map.len()) };
+        for key in map.keys() {
+            let Value::Str(name) = &key.0 else { return };
+            if scan::special(name.as_bytes(), 0) != name.len() {
+                return;
+            }
+            let (field, number) = self.names.find(name);
+            shape.names.push((field.text.clone(), number));
+            Names::put(&mut shape.map, field, Value::Null);
+        }
+        last.shape = Some(Box::new(shape));
     }
 
     fn room(&self, map: &Map) -> Reading<()> {
@@ -468,8 +563,15 @@ impl<'a> Parser<'a> {
             return fields.build(found, &mut std::iter::empty());
         }
         loop {
-            let name = self.name()?;
-            if let Some(i) = fields.index(&name, next) {
+            let (name, found_at) = match fields.names.get(next).filter(|_| fields.plain && !scan::simply()) {
+                Some(name) if self.known(name)? => (Cow::Borrowed(&**name), Some(next)),
+                _ => {
+                    let name = self.name()?;
+                    let i = fields.index(&name, next);
+                    (name, i)
+                }
+            };
+            if let Some(i) = found_at {
                 next = i + 1;
                 // The plan of a field has the same address each time.
                 self.field = std::ptr::from_ref(&fields.plans[i]).addr() / size_of::<Plan>();

@@ -1,5 +1,5 @@
 //! Reading data into a type, for every format, and the errors that say where in the data the wrong value is.
-use crate::{arg, bad, maps::describe, string, Lib, Table, MAX_ITEMS};
+use crate::{arg, bad, maps::describe, scan, string, Lib, Table, MAX_ITEMS};
 use std::sync::Arc;
 use tanda_core::types::EnumType;
 use tanda_core::value::{EnumValue, Key, Map, Record};
@@ -41,6 +41,8 @@ pub struct Fields<'a> {
     pub name: Option<Arc<str>>,
     pub names: Arc<[Arc<str>]>,
     pub plans: Vec<Plan<'a>>,
+    /// JSON writes all names as they are, without any `\`.
+    pub plain: bool,
 }
 
 fn wanted(types: &[Type]) -> Result<Plan<'_>, Error> {
@@ -65,6 +67,7 @@ pub fn plan(ty: &Type) -> Result<Plan<'_>, Error> {
             name: shape.name.clone(),
             names: shape.fields.iter().map(|(name, _)| name.clone()).collect(),
             plans: shape.fields.iter().map(|(_, t)| plan(t)).collect::<Result<_, _>>()?,
+            plain: shape.fields.iter().all(|(name, _)| scan::special(name.as_bytes(), 0) == name.len()),
         }),
         Type::Enum(of) => Kind::Enum(of, of.variants.iter().map(|(_, args)| args.iter().map(plan).collect()).collect::<Result<_, _>>()?),
         Type::Bytes => return Err(bad("Bytes cannot be read from data; read Str and use unbase64() or bytes()")),
