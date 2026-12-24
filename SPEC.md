@@ -225,7 +225,9 @@ when it is called, for the user and the host as well as for the files that it us
   `engine.dylib` on macOS, and nothing else. With a dot it is the file as it is written.
 - `--allow-lib` takes a path in the same way, and then both are compared letter by letter. So `./engine` allows one file, and `sub/../engine` is not allowed by it. A path never allows a library of the system, nor a name a file.
 - The user allows the library that is there. One that this run has written, copied or moved to its place is R011, also after `save()`, through a link, and when it was loaded before. So is one beside which the run has put another library,
-  because it may load that. What `try` took back does not count, and neither does what a started program or an earlier run did.
+  because it may load that. What `try` took back does not count, and neither does what a started program or an earlier run did. Runs of one process, as in the MCP server, know this of each other until the one that wrote it has ended. Two processes
+  do not. What counts is which file is opened, whatever its path looks like.
+- A library stays loaded until the process ends. When its file has other contents since then, a call from the next run on, or after files have changed, is R012: start the server again.
 - Pending changes go to the disk before a call, as with `exec`. What a library did stays done after an error, and the output says which ones were called. After a crash every file
   is whole, and `tanda undo` takes back what was written.
 - The limit of time is looked at before a call. It cannot stop a function that does not come back.

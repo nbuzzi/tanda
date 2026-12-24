@@ -7,6 +7,9 @@
 //! can crash the program or worse, exactly as in C. That is why nothing gets here that the user has not allowed by name.
 //!
 //! It works on x86-64, on Windows and Linux. Elsewhere it builds and every call is an error.
+mod file;
+
+pub use file::{identity, Identity};
 use std::path::Path;
 use tanda_core::{Error, Extern, Value};
 
@@ -32,11 +35,15 @@ mod here {
     pub mod words;
 }
 
-/// Calls the function. The arguments have the types of its declaration, and the ones for `out bytes` are changed in place, as the only
-/// copy of their bytes, also when the call then ends with an error. `start` is told when the library is there, and `Extern::enter` right
-/// before the function begins. The function that closes the library is looked for before the first call, so that it is not missing at the end.
+/// Where a function begins. It stays there, because no library is ever unloaded.
+#[derive(Debug, Clone, Copy)]
+pub struct Address(#[allow(dead_code)] usize);
+
+/// Loads the library when it is not there yet, and finds the function. `start` is told when the library is there. The function that closes
+/// the library is looked for before the first call, so that it is not missing at the end. A file that is another one than when it was loaded
+/// is an error, because the system would give the old one.
 #[cfg(all(target_arch = "x86_64", target_pointer_width = "64", any(windows, target_os = "linux")))]
-pub fn call(library: Library, function: &Extern, args: &mut [Value], start: impl FnOnce()) -> Result<Value, Error> {
+pub fn find(library: Library, function: &Extern, start: impl FnOnce()) -> Result<Address, Error> {
     let mut start = Some(start);
     if let Some(closing) = function.closing.as_ref().filter(|c| !c.is_owed() && c.name != function.name) {
         here::load::find(library, &function.lib, &closing.name, &mut start).map_err(|mut error| {
@@ -44,12 +51,28 @@ pub fn call(library: Library, function: &Extern, args: &mut [Value], start: impl
             error
         })?;
     }
-    let address = here::load::find(library, &function.lib, &function.name, &mut start)?;
-    here::words::call(address, function, args)
+    here::load::find(library, &function.lib, &function.name, &mut start).map(Address)
+}
+
+/// Calls the function that `find` found. The arguments have the types of its declaration, and the ones for `out bytes` are changed in place,
+/// as the only copy of their bytes, also when the call then ends with an error. `Extern::enter` is told right before the function begins.
+#[cfg(all(target_arch = "x86_64", target_pointer_width = "64", any(windows, target_os = "linux")))]
+pub fn enter(address: Address, function: &Extern, args: &mut [Value]) -> Result<Value, Error> {
+    here::words::call(address.0, function, args)
+}
+
+/// Both together
+pub fn call(library: Library, function: &Extern, args: &mut [Value], start: impl FnOnce()) -> Result<Value, Error> {
+    enter(find(library, function, start)?, function, args)
 }
 
 #[cfg(not(all(target_arch = "x86_64", target_pointer_width = "64", any(windows, target_os = "linux"))))]
-pub fn call(_: Library, function: &Extern, _: &mut [Value], _: impl FnOnce()) -> Result<Value, Error> {
+pub fn enter(_: Address, function: &Extern, _: &mut [Value]) -> Result<Value, Error> {
+    Err(fail(format!("{} cannot be called here", function.name)))
+}
+
+#[cfg(not(all(target_arch = "x86_64", target_pointer_width = "64", any(windows, target_os = "linux"))))]
+pub fn find(_: Library, function: &Extern, _: impl FnOnce()) -> Result<Address, Error> {
     let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
     let here = if os.is_empty() { arch.to_string() } else { format!("{os} on {arch}") };
     Err(fail(format!("{} cannot be called: libraries work on x86-64 with Windows or Linux, and this is {here}", function.name)))

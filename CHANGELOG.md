@@ -43,6 +43,9 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - After many `save()`, the output has one line for a file that was moved and changed in between.
 - A library of the project has one name on every system: `extern "./engine"` is `engine.dll` on Windows and `engine.so` on Linux, also in `--allow-lib=./engine`. **Breaking:** a library whose file has no ending cannot be called any more. Rename it.
 - `needs lib(...)` is not needed for an `extern` of the program itself. For one of a file that comes with `use` it still is.
-- **Breaking:** a library that the same run has written, copied or moved to its place is R011, and so is one beside which the run has put another library. Put it there in a run of its own.
+- **Breaking:** a library that the same run has written, copied or moved to its place is R011, and so is one beside which the run has put another library. Put it there in a run of its own. Other runs of the MCP server
+  cannot call it either until that run has ended, and no other name of the file helps.
+- When the file of a library has other contents than when it was loaded, a call of a later run is R012 and says to start the server again. Before, the server went on with the old one.
+- A program can remove a link to a folder and make a folder in its place, also when a link or a file with the same name is where the old one led. Before, that could be R011.
 - `closing fn engine_close();` in an `extern` names the function that closes the library. `closing` is a word only there. `tanda-embed` refuses such a program with R011, because its callers share the library.
 - For programs in Rust: `Host` has `end`, which `run` and `run_test` call on the thread of the program when it is over, however it ended. A host that calls functions of libraries itself tells `Extern::enter` before each one. **Breaking:** `Extern` has the field `closing`.

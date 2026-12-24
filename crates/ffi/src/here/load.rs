@@ -1,8 +1,12 @@
 //! Finds functions in libraries. What was loaded stays loaded: a library may have started threads, or given out addresses.
-use crate::{fail, Library};
+use crate::{fail, identity, Identity, Library};
+use std::collections::hash_map::RandomState;
 use std::collections::HashMap;
+use std::hash::{BuildHasher, Hasher};
+use std::io::{ErrorKind, Read};
 use std::path::Path;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, OnceLock, PoisonError};
+use std::time::SystemTime;
 use tanda_core::foreign::{whole, ENDINGS};
 use tanda_core::Error;
 
@@ -10,7 +14,66 @@ use tanda_core::Error;
 struct Known {
     /// What the system calls the library
     handle: usize,
+    /// None for a library of the system
+    stamp: Option<Stamp>,
     functions: HashMap<String, usize>,
+}
+
+/// What a file was when it was loaded
+struct Stamp {
+    quick: Quick,
+    hash: u64,
+}
+
+/// Seen without reading it
+#[derive(PartialEq)]
+struct Quick {
+    file: Option<Identity>,
+    len: u64,
+    time: Option<SystemTime>,
+}
+
+impl Quick {
+    fn of(path: &Path) -> std::io::Result<Quick> {
+        let meta = std::fs::metadata(path)?;
+        Ok(Quick { file: identity(path).ok(), len: meta.len(), time: meta.modified().ok() })
+    }
+}
+
+impl Stamp {
+    fn of(path: &Path) -> std::io::Result<Stamp> {
+        Ok(Stamp { quick: Quick::of(path)?, hash: hash(path)? })
+    }
+
+    /// A file that was put back is the same, also when it has another time.
+    fn holds(&mut self, path: &Path) -> std::io::Result<bool> {
+        let now = Quick::of(path)?;
+        if now != self.quick {
+            if now.len != self.quick.len || hash(path)? != self.hash {
+                return Ok(false);
+            }
+            self.quick = now;
+        }
+        Ok(true)
+    }
+}
+
+/// With a key that only this process knows, so that nobody can make another file that has the same.
+fn hash(path: &Path) -> std::io::Result<u64> {
+    static KEY: OnceLock<RandomState> = OnceLock::new();
+    let (mut file, mut buf, mut state) = (std::fs::File::open(path)?, vec![0; 1 << 16], KEY.get_or_init(RandomState::new).build_hasher());
+    loop {
+        match file.read(&mut buf) {
+            Ok(0) => return Ok(state.finish()),
+            Ok(n) => state.write(&buf[..n]),
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+fn replaced(lib: &str) -> Error {
+    fail(format!("{lib} was replaced after it was loaded: start the server again, or the program when it is no server"))
 }
 
 /// The address of a function. The library is loaded the first time, which runs its own code for that.
@@ -29,9 +92,15 @@ pub fn find(library: Library, lib: &str, name: &str, start: &mut Option<impl FnO
     }
     let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
     let known = known.get_or_insert_default();
+    if let (Library::File(path), Some(stamp)) = (library, known.get_mut(key).and_then(|k| k.stamp.as_mut())) {
+        if path.exists() && !stamp.holds(path).map_err(|e| fail(format!("cannot read {lib}: {e}")))? {
+            return Err(replaced(lib));
+        }
+    }
     if let Some(address) = known.get(key).and_then(|k| k.functions.get(name)) {
         return Ok(*address);
     }
+    let mut stamp = None;
     let handle = match known.get(key) {
         Some(k) => k.handle,
         None => match library {
@@ -40,7 +109,22 @@ pub fn find(library: Library, lib: &str, name: &str, start: &mut Option<impl FnO
             Library::File(_) if cfg!(windows) && lib.ends_with(['.', ' ']) => {
                 return Err(fail(format!("{lib} ends in a dot or space, which Windows drops")))
             }
-            _ => system::load(library, lib)?,
+            Library::File(path) => {
+                let cannot = |e| fail(format!("cannot read {lib}: {e}"));
+                let mut now = Stamp::of(path).map_err(cannot)?;
+                // A system gives what it has in memory for any name of a file.
+                let other = |k: &Known| k.stamp.as_ref().is_some_and(|s| s.quick.file.is_some() && s.quick.file == now.quick.file);
+                if known.values().any(|k| other(k) && k.stamp.as_ref().is_some_and(|s| s.hash != now.hash)) {
+                    return Err(replaced(lib));
+                }
+                let handle = system::load(library, lib)?;
+                if !now.holds(path).map_err(cannot)? {
+                    return Err(replaced(lib));
+                }
+                stamp = Some(now);
+                handle
+            }
+            Library::Name(_) => system::load(library, lib)?,
         },
     };
     if let Some(start) = start.take() {
@@ -48,6 +132,7 @@ pub fn find(library: Library, lib: &str, name: &str, start: &mut Option<impl FnO
     }
     let entry = known.entry(key.to_string()).or_default();
     entry.handle = handle;
+    entry.stamp = entry.stamp.take().or(stamp);
     let address = system::function(handle, name).ok_or_else(|| fail(format!("{lib} has no function {name:?}")))?;
     entry.functions.insert(name.to_string(), address);
     Ok(address)

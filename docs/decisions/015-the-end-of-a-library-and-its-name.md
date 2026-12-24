@@ -93,6 +93,7 @@ so that the first file shows everything. The option of the user is never left ou
 3. A path never allows a library of the system, and a name never allows a file of the project: `engine` is not `./engine`. `--allow-lib` without a name still allows all.
 4. A message about the permission names the whole file: `cannot load ./engine.dll: the user has not allowed it, and allowing a library is allowing everything; the option --allow-lib=./engine allows it`.
 5. **A library that this run has written, moved or copied into place is R011.** The user allowed the file that was there. Today a program that may write in the project could make its own `engine.dll` and then call it, with long names too.
+   All runs of the process share one table of these files, because a server would keep a library in memory that its run takes back. Files are compared by the number that the disk gives them, and by path. Another process cannot see the table.
    The same goes for another library that the run has put beside it, because the first one may load that. It counts what reached the disk, with links followed and however the path is written, also when the library is loaded already, and not
    what `try` took back. It is no wall: an earlier run, or a program started with `exec`, can still replace the file.
 

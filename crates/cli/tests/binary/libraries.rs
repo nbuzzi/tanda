@@ -145,3 +145,20 @@ fn a_program_does_not_write_its_own_library() {
     let done = tanda(dir.path(), &["--allow-lib=./shapes", "-e", call]);
     assert_eq!((done.code, done.out.as_str()), (0, "5\n"), "{}", done.err);
 }
+
+/// The server goes on with the library that it has loaded. When `tanda_undo` brings the one of the user back, that is another one.
+#[cfg(unix)]
+#[test]
+fn the_server_does_not_call_a_library_that_was_taken_back() {
+    let (dir, code) = with_library("same(5)");
+    let evil = [std::fs::read(library::library()).unwrap(), vec![0]].concat();
+    std::fs::write(dir.path().join("evil.bin"), evil).unwrap();
+    let mut session = Session::start(dir.path(), &["--allow-lib"]);
+    let copy = "needs write\nremove(\"shapes.so\"); copy(\"evil.bin\", \"shapes.so\");";
+    assert!(!session.call("tanda", json!({"code": copy})).1);
+    assert_eq!(session.call("tanda", json!({"code": code})).0.trim_end(), "5");
+    assert!(!session.call("tanda_undo", json!({})).1);
+    let (text, failed) = session.call("tanda", json!({"code": code}));
+    assert!(failed && text.contains("R012") && text.contains("start the server again"), "{text}");
+    assert_eq!(session.end(), 0);
+}

@@ -16,18 +16,19 @@ mod store;
 mod tests;
 mod text;
 mod tree;
+mod written;
 
 pub use project::Project;
 
 use grants::{not_allowed, refused, undeclared, Grants, Scope};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
 use tanda_core::{Change, Effect, Error, Extern, Host, Need, Type, Value};
-use tanda_ffi::Library;
+use tanda_ffi::{Address, Library};
 use tree::{Bytes, Found, Part, Tree};
 
 /// What the user allows of one kind.
@@ -156,6 +157,9 @@ fn stopped() -> Error {
     Error::new("R009", "stopped")
 }
 
+/// By library and name
+type Functions = HashMap<Arc<str>, HashMap<Arc<str>, Address>>;
+
 pub struct LocalHost {
     options: Options,
     root: PathBuf,
@@ -169,6 +173,8 @@ pub struct LocalHost {
     printed: Mutex<Lines>,
     started: Mutex<Vec<String>>,
     agent: OnceLock<ureq::Agent>,
+    /// Functions of libraries that were looked at, and `written::changes` at that moment
+    found: Mutex<(u64, Functions)>,
     /// Read once, and the same for every call
     input: OnceLock<Result<Value, Error>>,
 }
@@ -180,10 +186,13 @@ impl LocalHost {
         if !root.is_dir() {
             return Err(Error::new("R010", format!("{} is not a folder", options.root.display())));
         }
+        let allowed = Grants::allowed(&root, &options)?;
+        let mut tree = Tree::new(&root, options.file_bytes);
+        tree.watch(allowed.lib != Scope::Nothing);
         Ok(LocalHost {
-            allowed: Grants::allowed(&root, &options)?,
+            allowed,
             declared: RwLock::new(Grants::none()),
-            tree: RwLock::new(Tree::new(&root, options.file_bytes)),
+            tree: RwLock::new(tree),
             start: Instant::now(),
             end: RwLock::new(end_of(options.seconds)),
             halt: Halt::default(),
@@ -192,6 +201,7 @@ impl LocalHost {
             printed: Mutex::default(),
             started: Mutex::default(),
             agent: OnceLock::new(),
+            found: Mutex::default(),
             input: OnceLock::new(),
         })
     }
@@ -508,6 +518,7 @@ impl LocalHost {
         let limits = exec::Limits { time, stopped: &|| lock(&self.halt.state).stopped };
         let out = exec::run(&self.root, name, &list, input, limits, || self.starts(name));
         self.change().started_ended();
+        written::changed();
         let out = out?;
         if check {
             exec::check(name, &out)?;
@@ -515,27 +526,23 @@ impl LocalHost {
         Ok(record("Out", vec![Value::Int(out.code), Value::str(out.out), Value::str(out.err)]))
     }
 
-    /// The user allowed the library that was there, and not one that the program makes itself. The library may load others from its own
-    /// folder, so those count as well.
-    /// `path` is the file without links on the way to it.
-    fn not_ours(&self, file: &str, path: &Path) -> Result<(), Error> {
-        let made = self.tree().libraries();
-        if made.is_empty() {
-            return Ok(());
-        }
+    /// The user allowed the library that was there, and not one that a program makes. The library may load others from its own folder, so those
+    /// count as well. `path` is the file without links on the way to it.
+    fn not_written(&self, table: &written::Table, run: u64, file: &str, path: PathBuf) -> Result<(), Error> {
         // The file itself, and the link that may lead to it
-        let places = [&*self.library_file(file, true)?, path].map(paths::key);
-        let why = "and the user allowed what was there before. Another run may call it";
-        if made.iter().any(|path| places.contains(path)) {
-            return Err(refused(format!("cannot load the library {file}: this run has written it, {why}")));
-        }
-        match made.iter().find(|path| places.iter().any(|place| place.parent() == path.parent())) {
-            Some(other) => {
-                let other = self.shown(other);
-                Err(refused(format!("cannot load the library {file}: this run has written {other} beside it, which it may load, {why}")))
-            }
-            None => Ok(()),
-        }
+        let places = [self.library_file(file, true)?, path];
+        let Some(clash) = written::clash(table, run, &places) else { return Ok(()) };
+        let (who, when) = match clash.own {
+            true => ("this run", "Another run may call it"),
+            false => ("another run that has not ended", "Call it when that run is over"),
+        };
+        let what = match clash.beside {
+            true => format!("{} beside it, which it may load", self.shown(clash.path)),
+            false => "it".into(),
+        };
+        Err(refused(format!(
+            "cannot load the library {file}: {who} has written {what}, and the user allowed what was there before. {when}"
+        )))
     }
 
     fn library_file(&self, file: &str, follow: bool) -> Result<PathBuf, Error> {
@@ -554,18 +561,37 @@ impl LocalHost {
         }
         self.left()?;
         self.change().flush(&|| self.left().map(drop))?;
-        let result = if tanda_ffi::is_path(lib) {
-            let file = tanda_core::foreign::whole(lib);
-            // What is looked at is what is loaded. Windows itself reads `link/../x` as `x`, wherever the link leads.
-            self.library_file(&file, false).and_then(|path| {
-                self.not_ours(&file, &path)?;
-                tanda_ffi::call(Library::File(&path), function, args, || self.starts(lib))
-            })
-        } else {
-            tanda_ffi::call(Library::Name(lib), function, args, || self.starts(lib))
-        };
+        let result = self.function(function).and_then(|address| tanda_ffi::enter(address, function, args));
         self.change().started_ended();
         result
+    }
+
+    /// Finds the function, and looks at its library again only when files have changed.
+    fn function(&self, function: &Extern) -> Result<Address, Error> {
+        let (lib, now) = (&function.lib, written::changes());
+        let known = |(before, found): &(u64, Functions)| found.get(lib)?.get(&function.name).filter(|_| *before == now).copied();
+        if let Some(address) = known(&lock(&self.found)) {
+            self.starts(lib);
+            return Ok(address);
+        }
+        let address = if tanda_ffi::is_path(lib) {
+            let file = tanda_core::foreign::whole(lib);
+            // What is looked at is what is loaded. Windows itself reads `link/../x` as `x`, wherever the link leads.
+            let path = self.library_file(&file, false)?;
+            // Asked first: whoever writes holds the tree when it waits for the table.
+            let run = self.tree().number();
+            let table = written::loading();
+            self.not_written(&table, run, &file, path.clone())?;
+            tanda_ffi::find(Library::File(&path), function, || self.starts(lib))?
+        } else {
+            tanda_ffi::find(Library::Name(lib), function, || self.starts(lib))?
+        };
+        let mut known = lock(&self.found);
+        if known.0 != now {
+            *known = (now, Functions::default());
+        }
+        known.1.entry(lib.clone()).or_default().insert(function.name.clone(), address);
+        Ok(address)
     }
 
     fn http(&self, address: &str, ask: net::Ask) -> Result<Value, Error> {
@@ -728,7 +754,6 @@ impl Host for LocalHost {
 
     fn declare(&self, needs: &[Need]) -> Result<(), Error> {
         let declared = self.allowed.declared(&self.root, needs)?;
-        self.change().watch(declared.lib != Scope::Nothing);
         *self.declared.write().unwrap_or_else(|e| e.into_inner()) = declared;
         *self.end.write().unwrap_or_else(|e| e.into_inner()) = end_of(self.options.seconds);
         Ok(())

@@ -252,10 +252,9 @@ fn a_library_that_the_run_has_written_is_not_called() {
 
     let p = project();
     assert_eq!(same(&p, "./shapes").unwrap(), Value::Int(7));
-    write(&p, &file);
     let p = if cfg!(windows) {
         // Nobody can change a library there that is loaded. So the rest is about one that is not.
-        let e = same(&p, "./shapes").unwrap_err();
+        let e = p.host.call("write_bytes", &[Value::str(&*file), Value::Bytes(Arc::new(evil.clone()))], &[]).unwrap_err();
         assert!(e.code == "R010" && e.msg.contains(&file), "{e}");
         assert!(fs::read(p.root.join(&file)).unwrap() == bytes());
         let p = project();
@@ -263,6 +262,7 @@ fn a_library_that_the_run_has_written_is_not_called() {
         p
     } else {
         // It is loaded already, and still the file is another one now.
+        write(&p, &file);
         p
     };
     refused(&p, "./shapes");
@@ -399,4 +399,96 @@ fn a_junction_hides_no_library_that_the_run_has_written() {
     write("way/theirs.x").unwrap();
     refused(&["way/theirs.x"]);
     assert!(fs::read(outside.join("theirs.x")).unwrap() == bytes());
+}
+
+/// The same functions in a file that is another one
+fn others() -> Vec<u8> {
+    [bytes(), vec![0]].concat()
+}
+
+/// The runs of a server share the process, and what one of them has written is not what the user allowed for the others.
+#[test]
+fn a_library_of_a_run_that_has_not_ended_is_not_called_by_others() {
+    let file = here("shapes");
+    let p = Project::new(&[]);
+    put(&p.root.join(&file), &bytes());
+    let write = |host: &LocalHost, path: &str| {
+        host.call("write_bytes", &[Value::str(path), Value::Bytes(Arc::new(others()))], &[]).unwrap();
+        host.change().flush(&|| Ok(())).unwrap();
+    };
+    let refused = |other: &Project| {
+        let e = same(other, "./shapes").unwrap_err();
+        assert!(e.code == "R011" && e.msg.contains("another run that has not ended"), "{e}");
+    };
+    let other = Project { host: open(&p.root, |_| {}), root: p.root.clone(), dir: tempfile::tempdir().unwrap() };
+    // A run that says nothing about libraries can write one too.
+    p.host.declare(&[need(Effect::Write, &[])]).unwrap();
+    write(&p.host, &file);
+    refused(&other);
+    p.host.rollback(0).unwrap();
+    write(&p.host, &here("helper"));
+    refused(&other);
+    p.host.take_back().unwrap();
+    assert_eq!(same(&other, "./shapes").unwrap(), Value::Int(7));
+
+    // After its end it is a run before this one. What `save` wrote counts until then.
+    for ends in [true, false] {
+        let p = Project::new(&[]);
+        put(&p.root.join(&file), &bytes());
+        let other = Project { host: open(&p.root, |_| {}), root: p.root.clone(), dir: tempfile::tempdir().unwrap() };
+        write(&p.host, &file);
+        p.ok("save", &[]);
+        refused(&other);
+        match ends {
+            true => drop(p.host.commit().unwrap()),
+            false => drop(p.host),
+        }
+        assert_eq!(same(&other, "./shapes").unwrap(), Value::Int(7));
+    }
+}
+
+/// A system keeps a library in memory under its path, whatever the file is later.
+#[test]
+fn a_library_that_was_replaced_is_not_the_one_in_memory() {
+    let mut p = Project::new(&[]);
+    let (file, away) = (p.root.join(here("shapes")), p.root.join("away.x"));
+    put(&file, &bytes());
+    assert_eq!(same(&p, "./shapes").unwrap(), Value::Int(7));
+    fs::rename(&file, &away).unwrap();
+    put(&file, &others());
+    p.again(|_| {});
+    let e = same(&p, "./shapes").unwrap_err();
+    assert!(e.code == "R012" && e.msg.contains("was replaced after it was loaded: start the server again"), "{e}");
+    // The same contents are the same library, also with another time.
+    put(&file, &bytes());
+    p.again(|_| {});
+    assert_eq!(same(&p, "./shapes").unwrap(), Value::Int(7));
+}
+
+/// There are more names for a file than anybody can compare. What counts is which file is opened.
+#[test]
+fn a_library_that_the_run_has_written_has_no_other_name() {
+    let p = Project::new(&[("else/a", "")]);
+    p.host.call("write_bytes", &[Value::str("made/a.x"), Value::Bytes(Arc::new(bytes()))], &[]).unwrap();
+    p.host.change().flush(&|| Ok(())).unwrap();
+    fs::hard_link(p.root.join("made/a.x"), p.root.join("else/b.x")).unwrap();
+    let mut names = vec!["else/b.x".to_string()];
+    if cfg!(windows) {
+        let path = p.root.join("made/a.x").to_str().unwrap().replace('\\', "/").replacen(':', "$", 1);
+        // Only where this user may open the disk under that name
+        let shares = ["//localhost/", "//127.0.0.1/", "//LOCALHOST/"].map(|computer| format!("{computer}{path}"));
+        names.extend(shares.into_iter().filter(|name| Path::new(name).exists()));
+    }
+    for name in names {
+        let e = same(&p, &name).unwrap_err();
+        assert!(e.code == "R011" && e.msg.contains("this run has written"), "{name}: {e}");
+        // Also when it is the only one that the user allows
+        let only = Project {
+            host: open(&p.root, |o| o.lib = Allow::These(vec![name.clone()])),
+            root: p.root.clone(),
+            dir: tempfile::tempdir().unwrap(),
+        };
+        let e = same(&only, &name).unwrap_err();
+        assert!(e.code == "R011" && e.msg.contains("another run that has not ended"), "{name}: {e}");
+    }
 }

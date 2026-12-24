@@ -3,6 +3,7 @@ use crate::disk::{self, Seal};
 use crate::paths::{self, key};
 use crate::store::{failure, Entry, Lock, Put, Run, Work};
 use crate::text;
+use crate::written::{self, Made, Number};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs;
@@ -107,7 +108,7 @@ enum Event {
         entries: Vec<Entry>,
         raws: Vec<Raw>,
         /// The new files that a system could load as a library
-        libraries: Vec<PathBuf>,
+        libraries: Vec<Arc<Made>>,
     },
 }
 
@@ -124,10 +125,12 @@ pub struct Tree {
     floor: usize,
     /// What a `save` did not make final, because it is a test: see `save`
     held: Vec<Entry>,
-    /// The program may call libraries, so the ones that it writes are noted.
+    /// The user allows libraries, so the ones that the program writes are noted.
     watch: bool,
     /// Those of the parts before the last `save`, and those that could not be taken back. Only libraries, so it stays small.
-    libraries: HashSet<PathBuf>,
+    libraries: Vec<Arc<Made>>,
+    /// Under which all runs of this process see them
+    number: Number,
     saved: Saved,
     /// The run was stopped, and nothing is written any more.
     closed: bool,
@@ -267,7 +270,8 @@ impl Tree {
             floor: 0,
             held: vec![],
             watch: false,
-            libraries: HashSet::new(),
+            libraries: vec![],
+            number: Number::new(),
             saved: Saved::default(),
             closed: false,
             run: Run::new(root),
@@ -282,8 +286,12 @@ impl Tree {
         self.watch = on;
     }
 
-    /// The keys of all files that this run has put on the disk, that are not taken back, and that a system could load as a library.
-    pub fn libraries(&self) -> Vec<PathBuf> {
+    pub fn number(&self) -> u64 {
+        self.number.0
+    }
+
+    /// All files that this run has put on the disk, that are not taken back, and that a system could load as a library.
+    fn libraries(&self) -> Vec<Arc<Made>> {
         let last = self.history.iter().filter_map(|e| if let Event::Flush { libraries, .. } = e { Some(libraries) } else { None });
         self.libraries.iter().chain(last.flatten()).cloned().collect()
     }
@@ -603,8 +611,13 @@ impl Tree {
                     (self.nodes, self.base) = (nodes, base);
                     lock = lock.or_else(|| Lock::soon(&self.root));
                     let stays = self.run.revert(&entries);
+                    let any = !libraries.is_empty();
                     if !stays.is_empty() {
                         self.libraries.extend(libraries);
+                    }
+                    match any {
+                        true => self.number.publish(&mut written::writing(), self.libraries()),
+                        false => written::changed(),
                     }
                     left.extend(stays);
                 }
@@ -621,11 +634,22 @@ impl Tree {
     pub fn take_back(&mut self) -> Result<(), Error> {
         let done = self.rollback(0);
         let held = std::mem::take(&mut self.held);
-        if held.is_empty() {
-            return done;
+        let done = if held.is_empty() {
+            done
+        } else {
+            let _lock = Lock::soon(&self.root);
+            done.and(not_taken_back(self.run.revert(&held)))
+        };
+        self.has_ended();
+        done
+    }
+
+    /// From here on its libraries are what a run before the others has left.
+    fn has_ended(&mut self) {
+        if !self.libraries.is_empty() {
+            self.libraries.clear();
+            self.number.publish(&mut written::writing(), vec![]);
         }
-        let _lock = Lock::soon(&self.root);
-        done.and(not_taken_back(self.run.revert(&held)))
     }
 
     /// The same, and from here on nothing is written.
@@ -818,11 +842,17 @@ impl Tree {
         if work.take.is_empty() && work.make.is_empty() && work.drop.is_empty() && work.put.is_empty() {
             return Ok(Some(lock));
         }
+        // Nobody loads one of them between the moment it is there and the one it is known.
+        let new: Vec<&PathBuf> = work.put.iter().filter(|put| self.watch && disk::is_library(&put.temp)).map(|put| &put.path).collect();
+        let table = (!new.is_empty()).then(written::writing);
         let entries = self.run.apply(&work, &lock)?;
+        let libraries: Vec<Arc<Made>> = new.into_iter().map(|path| Arc::new(Made::at(path))).collect();
+        match table {
+            Some(mut table) => self.number.publish(&mut table, [self.libraries(), libraries.clone()].concat()),
+            None => written::changed(),
+        }
         let (nodes, base) = (std::mem::take(&mut self.nodes), std::mem::take(&mut self.base));
         self.used.clear();
-        let new = work.put.iter().map(|put| &put.path).filter(|path| self.watch && disk::is_library(path));
-        let libraries = new.map(|path| key(path)).collect();
         self.history.push(Event::Flush { nodes, base, entries, raws, libraries });
         Ok(Some(lock))
     }
@@ -850,6 +880,9 @@ impl Tree {
         };
         self.nodes.clear();
         self.base.clear();
+        // Those of this last part are in the table, and not in the list.
+        self.libraries.clear();
+        self.number.publish(&mut written::writing(), vec![]);
         let mut note = self.run.finish();
         if self.run.lasting {
             note = note.or(self.saved.note());
