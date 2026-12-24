@@ -384,8 +384,13 @@ impl Cx<'_> {
 
     /// Makes an expression fit where `want` is expected, or reports that it does not.
     pub fn coerce(&mut self, e: Expr, want: &Type) -> Expr {
-        let (have, want) = (self.shallow(&e.ty), self.shallow(want));
+        let (mut have, want) = (self.shallow(&e.ty), self.shallow(want));
         let span = e.span;
+        // What waits may know the type, and then the value can be converted.
+        if matches!((&have, &want), (Type::Var(_), Type::Float | Type::Json)) {
+            self.solve();
+            have = self.shallow(&have);
+        }
         match (&have, &want) {
             (Type::Never, _) | (_, Type::Never) => return e,
             (Type::Var(_), _) | (_, Type::Var(_)) => {}

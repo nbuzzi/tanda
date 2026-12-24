@@ -1,5 +1,6 @@
 //! What waits for a type, and the last walk over a body: holes are filled in, slots get their numbers and types are final.
 use crate::calls::{Arg, Recv};
+use crate::expr::arithmetic;
 use crate::typing::{bad, Kind, CAPTURED, HOLE};
 use crate::wants::Want;
 use crate::{pattern, Cx};
@@ -62,6 +63,7 @@ impl Cx<'_> {
     /// Does what was waiting and can be done now.
     pub fn solve(&mut self) {
         loop {
+            self.look_back();
             let (now, wait): (Vec<_>, Vec<_>) = std::mem::take(&mut self.f.pending).into_iter().partition(|p| self.ready(&p.job));
             self.f.pending = wait;
             if now.is_empty() {
@@ -69,6 +71,27 @@ impl Cx<'_> {
             }
             for p in now {
                 self.run(p);
+            }
+        }
+    }
+
+    /// What a job gives can be known before its operands, from a pattern such as `match i % 3 { 0 => ... }`. An Int only comes from Ints, and a
+    /// text only from texts. Without this, `i` could still become a Float, which then does not fit.
+    fn look_back(&mut self) {
+        for i in 0..self.f.pending.len() {
+            let given = self.shallow(&self.f.pending[i].ty);
+            let sides = match &self.f.pending[i].job {
+                Job::Binary(op, l, r) if given == Type::Int && arithmetic(*op) || given == Type::Str && *op == BinOp::Add => {
+                    vec![l.ty.clone(), r.ty.clone()]
+                }
+                Job::Neg(e) if given == Type::Int => vec![e.ty.clone()],
+                _ => continue,
+            };
+            // With another type on one side the message is about that one.
+            if sides.iter().all(|side| self.open(side) || self.shallow(side) == given) {
+                for side in &sides {
+                    self.unify(side, &given);
+                }
             }
         }
     }
