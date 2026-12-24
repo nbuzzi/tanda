@@ -318,7 +318,8 @@ impl<'a> Writer<'a> {
                 25 => self.references(),
                 26 => self.many(),
                 27 => self.limits(),
-                28..=31 => self.either(size / 3, depth),
+                28..=30 => self.either(size / 3, depth),
+                31 => self.count(),
                 32..=34 => self.turns(size / 3, depth),
                 35 => self.choose(size / 5, depth),
                 36 => self.runtime(),
@@ -410,6 +411,12 @@ impl<'a> Writer<'a> {
     fn condition(&mut self) -> Val {
         match self.r.below(5) {
             0 => self.get(Kind::Bool),
+            1 if self.r.once_in(3) => {
+                let by = [1, 2, -2, 4, 1 << 20, 1 << 31, i64::MIN, 6][self.r.below(8)];
+                let (a, by, zero) = (self.get(Kind::Int), self.int(by), self.int(0));
+                let rest = self.write(Op::Bin(IntOp::Rem, a, by), &[Kind::Int])[0];
+                self.write(Op::Cmp(if self.r.0 & 1 == 0 { Cmp::Eq } else { Cmp::Ne }, rest, zero), &[Kind::Bool])[0]
+            }
             1 | 2 => {
                 let op = [Cmp::Eq, Cmp::Ne, Cmp::Lt, Cmp::Le, Cmp::Gt, Cmp::Ge, Cmp::Ult][self.r.below(7)];
                 let (a, b) = (self.get(Kind::Int), self.get(Kind::Int));
@@ -429,13 +436,13 @@ impl<'a> Writer<'a> {
 
     fn bools(&mut self) {
         let c = self.condition();
-        match self.r.below(4) {
-            0 | 1 => {
+        match self.r.below(5) {
+            0..=2 => {
                 let kind = self.r.scalar();
                 let (a, b) = (self.get(kind), self.get(kind));
                 self.one(Op::Select(c, a, b), kind);
             }
-            2 => {
+            3 => {
                 let kind = [Kind::Ptr, Kind::Bool][self.r.below(2)];
                 let (a, b) = (self.get(kind), self.get(kind));
                 let op = if self.r.once_in(2) { Cmp::Eq } else { Cmp::Ne };
@@ -657,6 +664,34 @@ impl<'a> Writer<'a> {
         ways.push(self.arm(Vec::new(), &kinds, size, depth));
         self.func.blocks[from].end = End::Branch(c, to(first), to(second));
         self.merge(&kinds, ways);
+    }
+    /// `if c { n += 1 }`, which may become code without a jump, and what looks nearly like it
+    fn count(&mut self) {
+        let c = self.condition();
+        let kinds: Vec<Kind> = [Kind::Int].into_iter().chain((0..self.r.below(3)).map(|_| self.r.scalar())).collect();
+        let values: Vec<Val> = kinds.iter().map(|k| self.get(*k)).collect();
+        let n = if self.r.once_in(6) { self.get(Kind::Int) } else { values[0] };
+        let by = self.r.int();
+        let k = if self.r.once_in(4) { self.get(Kind::Int) } else { self.int(by) };
+        let from = self.now;
+        let more = self.next();
+        self.block(Vec::new());
+        self.func.blocks[more as usize].cold = false;
+        let op = [OverOp::Add, OverOp::Sub, OverOp::Mul][self.r.below(3)];
+        let out = self.write(Op::Over(op, n, k), &[Kind::Int, Kind::Bool]);
+        let seen = self.seen.len();
+        self.maybe_fail(out[1]);
+        self.seen.truncate(seen);
+        let empty = self.next();
+        self.block(Vec::new());
+        let on = self.next();
+        let none = if self.r.once_in(2) { empty } else { on };
+        let args = |first| [first].into_iter().chain(values[1..].iter().copied()).collect::<Vec<Val>>();
+        let a = to(more);
+        let b = if none == on { To { block: on, args: args(values[0]) } } else { to(empty) };
+        self.func.blocks[from].end = if self.r.once_in(2) { End::Branch(c, a, b) } else { End::Branch(c, b, a) };
+        let after = empty as usize - 1;
+        self.merge(&kinds, vec![(empty as usize, args(values[0])), (after, args(out[0]))]);
     }
     /// One that can be used at the end of an earlier block: a value from before everything that came after, or a constant
     fn at_end_of(&mut self, block: usize, kind: Kind) -> Val {

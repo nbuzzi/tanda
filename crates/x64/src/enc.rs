@@ -311,6 +311,15 @@ impl Asm {
     pub fn test(&mut self, a: Reg, b: Reg) {
         self.op(0, true, false, &[0x85], b, Rm::Reg(a));
     }
+    /// Looks at bits of the lower half.
+    pub fn test4_imm(&mut self, a: Rm, n: u32) {
+        if a == Rm::Reg(RAX) {
+            self.byte(0xa9);
+        } else {
+            self.op(0, false, false, &[0xf7], 0, a);
+        }
+        self.four(n as i32);
+    }
     pub fn imul(&mut self, to: Reg, by: Rm) {
         self.op(0, true, false, &[0x0f, 0xaf], to, by);
     }

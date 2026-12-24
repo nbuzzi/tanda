@@ -4,7 +4,7 @@
 //! be in the same register as the result, so nothing is written to the result while an operand is still to be read.
 use crate::divide::{by_constant, Divide};
 use crate::enc::*;
-use crate::info::{calls, folded, whole, How, Info, Loc, Src, ONCE};
+use crate::info::{bits, calls, folded, whole, How, Info, Loc, Src, ONCE};
 use crate::moves::in_order;
 use crate::regs::{area, between, runtime, Regs, ARGS, RESULTS, RT_ARGS, RT_RESULTS};
 use crate::Constants;
@@ -466,6 +466,15 @@ impl Emit<'_> {
     }
 
     fn compare(&mut self, op: Cmp, a: Val, b: Val) -> Test {
+        if self.info.how[a as usize] == How::Cond {
+            // `x % 8 == 0` looks at three bits.
+            let (block, i) = self.info.def[a as usize];
+            let Op::Bin(IntOp::Rem, x, by) = self.func.blocks[block as usize].insts[i as usize].op else { unreachable!() };
+            let bits = bits(self.func, self.info, by).unwrap();
+            let from = self.rm(x, R10);
+            self.asm.test4_imm(from, bits);
+            return Test::Cc(if op == Cmp::Eq { E } else { NE });
+        }
         let (mut a, mut b) = (a, b);
         let mut cc = match op {
             Cmp::Eq => E,
@@ -970,6 +979,11 @@ impl Emit<'_> {
                 self.copy(to, from);
             }
             return;
+        }
+        match (self.small(a), self.small(b)) {
+            (Some(1), Some(0)) => return self.set(out, test),
+            (Some(0), Some(1)) => return self.set(out, opposite(test)),
+            _ => {}
         }
         let is_whole = self.is_whole(out);
         let to = self.target(out, if is_whole { R10 } else { X15 });

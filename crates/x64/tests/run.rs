@@ -3,6 +3,7 @@
 mod common;
 use common::*;
 use tanda_ir::fake::{self, Fake};
+use tanda_ir::interp::Run;
 use tanda_ir::*;
 
 #[test]
@@ -20,6 +21,39 @@ fn programs_give_what_they_say() {
             assert_eq!((1_000_000 - fake.left(), fake.live()), (case.steps, 0), "{name} {case:?}: steps, and blocks that are left");
             assert_eq!(*fake.word(abi::DEPTH), 1000, "{name}");
         }
+    }
+}
+
+/// The programs of `examples/speed.rs`, with little to do
+#[test]
+fn programs_of_the_measurement_do_what_the_interpreter_does() {
+    let programs = [
+        (include_str!("programs/fib.ir"), 12, 0),
+        (include_str!("programs/int_loop.ir"), 500, 0),
+        (include_str!("programs/mandelbrot.ir"), 8, 0),
+        (include_str!("programs/nbody.ir"), 5, 1),
+    ];
+    for (text, n, lists) in programs {
+        let module = parse(text).unwrap();
+        let loaded = Loaded::new(tanda_x64::compile(&module));
+        let run = |machine: bool| {
+            let mut fake = Fake::new(&module, 100_000);
+            let list = if lists > 0 { fake.list(0, &bodies()) } else { 0 };
+            let args = [n, list];
+            let args = &args[..1 + lists];
+            let mut results = if machine {
+                unsafe { loaded.call(&module, fake.context(), 0, args) }
+            } else {
+                unsafe { Run::new(&module, fake::table()).unwrap().call(fake.context(), 0, args) }.unwrap()
+            };
+            let mut items = Vec::new();
+            if lists > 0 {
+                let from = (results.pop().unwrap() + ITEMS as u64) as *const u8;
+                items = unsafe { std::slice::from_raw_parts(from, bodies().len()) }.to_vec();
+            }
+            (results, items, fake.left(), fake.error().cloned())
+        };
+        assert_eq!(run(true), run(false));
     }
 }
 
