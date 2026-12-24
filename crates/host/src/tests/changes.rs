@@ -777,3 +777,65 @@ fn nobody_waits_for_ever_to_write() {
     p.undo();
     assert_eq!(p.disk("a"), "0");
 }
+
+/// Runs of before, which had the time in nanoseconds as their number
+fn old_runs(root: &Path, first: u64, count: u64) {
+    for number in first..first + count {
+        put(&root.join(format!(".tanda/undo/{number:020}-1/journal.json")), br#"{"entries":[],"later":[],"bytes":0,"dropped":false}"#);
+    }
+}
+fn numbers(root: &Path) -> Vec<u64> {
+    let names = fs::read_dir(root.join(".tanda/undo")).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap());
+    let mut all: Vec<u64> = names.filter_map(|name| name.split_once('-')?.0.parse().ok()).collect();
+    all.sort();
+    all
+}
+
+#[test]
+fn the_order_of_runs_does_not_come_from_the_clock() {
+    let mut p = Project::new(&[("a", "0")]);
+    // The clock was in the year 2100, and then somebody set it right.
+    let future = 4_102_444_800_000_000_000;
+    old_runs(&p.root, future, 25);
+    for text in ["1", "2"] {
+        p.ok("write", &["a", text]);
+        p.commit();
+        p.again(|_| {});
+    }
+    p.ok("write", &["a", "3"]);
+    p.ok("save", &[]);
+    p.ok("write", &["a", "4"]);
+    p.commit();
+    assert_eq!(numbers(&p.root), (future + 9..future + 29).collect::<Vec<_>>(), "the newest 20 are kept");
+    for text in ["3", "2", "1", "0"] {
+        p.undo();
+        assert_eq!(p.disk("a"), text);
+    }
+
+    // A project from somewhere can have any number.
+    old_runs(&p.root, u64::MAX - 1, 1);
+    p.again(|_| {});
+    p.ok("write", &["a", "5"]);
+    p.commit();
+    p.again(|_| {});
+    p.ok("write", &["a", "6"]);
+    let e = p.host.commit().unwrap_err();
+    assert!(e.code == "R010" && e.msg.contains("used up"), "{e}");
+    p.undo();
+    assert_eq!(p.disk("a"), "0");
+}
+
+#[test]
+fn a_run_that_began_long_ago_can_be_taken_back() {
+    let p = Project::new(&[("a", "0")]);
+    p.ok("write", &["a", "1"]);
+    p.host.change().flush(&|| Ok(())).unwrap(); // a program is started
+    let other = open(&p.root, |_| {});
+    for i in 0..25 {
+        other.call("write", &[Value::str("b"), Value::str(i.to_string())], &[]).unwrap();
+        other.call("save", &[], &[]).unwrap();
+    }
+    let first = numbers(&p.root)[0];
+    p.commit();
+    assert!(numbers(&p.root).contains(&first), "a run does not remove itself");
+}

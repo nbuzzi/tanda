@@ -167,13 +167,11 @@ impl Run {
             return Ok(folder.clone());
         }
         let all = make_folder(&self.root)?;
-        // Later ones have a larger number, also when the clock stands still or goes back.
-        static LAST: Mutex<u64> = Mutex::new(0);
-        let number = {
-            let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-            *last = disk::now().max(*last + 1);
-            *last
-        };
+        // Later ones have a larger number, also when the clock stands still or goes back. It begins with the time only so that numbers
+        // of runs that were removed do not come again.
+        let last = runs(&self.root)?.last().and_then(|run| number_of(run.file_name()?.to_str()?)).unwrap_or(0);
+        let next = last.checked_add(1).ok_or_else(|| io::Error::other("the numbers for its runs are used up, so delete this folder"))?;
+        let number = disk::now().max(next);
         let folder = all.join(format!("{number:020}-{}", std::process::id()));
         fs::create_dir(&folder)?;
         let lock = File::options().write(true).create_new(true).open(folder.join("lock"))?;
@@ -375,7 +373,7 @@ impl Run {
         }
         let _ = lock.unlock(); // as in discard
         *self = Run { lasting: self.lasting, ..Run::new(&self.root) };
-        match saved.and_then(|_| prune(&self.root)) {
+        match saved.and_then(|_| prune(&self.root, &folder)) {
             Err(e) => Some(format!("note: {FOLDER} could not be completed: {e}")),
             Ok(()) => (!fits).then(|| "note: these changes measure more than 200 MB, and undo cannot take them back".into()),
         }
@@ -402,17 +400,22 @@ fn runs(root: &Path) -> io::Result<Vec<PathBuf>> {
     if !journal_in_place(root) {
         return Ok(vec![]);
     }
-    let digits = |text: &str| !text.is_empty() && text.bytes().all(|c| c.is_ascii_digit());
-    let ours = |name: &str| name.split_once('-').is_some_and(|(a, b)| a.len() == 20 && digits(a) && digits(b));
     let mut out = vec![];
     for item in fs::read_dir(root.join(FOLDER))? {
         let item = item?;
-        if item.file_type()?.is_dir() && item.file_name().to_str().is_some_and(ours) {
+        if item.file_type()?.is_dir() && item.file_name().to_str().is_some_and(|name| number_of(name).is_some()) {
             out.push(item.path());
         }
     }
     out.sort();
     Ok(out)
+}
+
+/// The number of a run, by the name of its folder: 20 digits, `-`, and the number of the process.
+fn number_of(name: &str) -> Option<u64> {
+    let digits = |text: &&str| !text.is_empty() && text.bytes().all(|c| c.is_ascii_digit());
+    let (number, _) = name.split_once('-').filter(|(a, b)| a.len() == 20 && digits(a) && digits(b))?;
+    number.parse().ok()
 }
 
 /// Removes a run. Its journal goes first: without it, what is left after a crash is known to be garbage.
@@ -436,10 +439,11 @@ fn in_use(run: &Path) -> bool {
     })
 }
 
-/// Keeps the last runs that fit into the limits.
-fn prune(root: &Path) -> io::Result<()> {
+/// Keeps the last runs that fit into the limits, and always `just`, which has ended now and may have begun before many others.
+fn prune(root: &Path, just: &Path) -> io::Result<()> {
     let (mut count, mut bytes) = (0, 0);
-    for run in runs(root)?.iter().rev() {
+    let runs = runs(root)?;
+    for run in std::iter::once(just).chain(runs.iter().rev().map(PathBuf::as_path).filter(|run| *run != just)) {
         if in_use(run) {
             continue;
         }

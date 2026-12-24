@@ -163,14 +163,14 @@ wrote, when the files are still as it left them.
 
 Of all runs with the same project folder, one writes at a time, also in `save()` and `tanda undo`: the others wait, as long as their own time lasts and at most 60 s. For that, the system locks `.tanda/undo/lock`, and frees it when
 the process ends. On a network folder this is as good as the locks of that folder, and where it has none, writing is R010. Programs that do not know this lock are noticed too, up to the moment right before a file is replaced; a
-change in the instant between the two is lost.
+change in the instant between the two is lost. Runs are ordered by their first change, and not by the clock.
 
 **`save()`** writes all changes so far, together and with the same safety, for a program that goes on. When it fails, with R010 when another program changed a file, nothing was written, and the changes are still pending. When `try`
 catches that R010, they are taken back, and the next change of the file is made to what is there now.
 
 - What is saved stays. A later error, the end of the time and a stop take back only what came after the last `save()`, and the output lists what was saved. That holds for `try { }` too: when a `save()` ran inside of it, an error takes back what came
   after the `save()`, and also what the program had changed before the `try` stays saved.
-- `tanda undo` takes back one `save()` at a time, the last one first, and what was written after it at the end of the run counts as one more. As with runs, the last 20 are kept, 200 MB together.
+- `tanda undo` takes back one `save()` at a time, the last one first, and what was written after it at the end of the run counts as one more. As with runs, the last 20 are kept, 200 MB together, and always the one that ended last.
 - When the program ends, the output has one line for each file, for the whole run. More than 10 000 files are not all listed, and a note says so.
 - It needs no `needs` of its own: what it writes was declared already. Where nothing may be written there is nothing to save, and it does nothing. It cannot stand in a contract (C061). Inside of `par_map` it is R011, because
   other items may have done half of their changes.
