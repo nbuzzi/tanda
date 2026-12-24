@@ -19,7 +19,7 @@ mod tree;
 
 pub use project::Project;
 
-use grants::{not_allowed, refused, undeclared, Grants};
+use grants::{not_allowed, refused, undeclared, Grants, Scope};
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
@@ -54,6 +54,8 @@ pub struct Options {
     pub lib: Allow,
     /// Nothing is written, and `commit` says what would be
     pub plan: bool,
+    /// For tests: a program that declares more than the user allowed starts, and each use that is not allowed is refused at its time
+    pub late: bool,
     /// For the whole run, from `declare` on
     pub seconds: u64,
     /// The largest file or answer that is read
@@ -76,6 +78,7 @@ impl Default for Options {
             env: Allow::Nothing,
             lib: Allow::Nothing,
             plan: false,
+            late: false,
             seconds: 60,
             file_bytes: 100 << 20,
             args: vec![],
@@ -95,6 +98,8 @@ pub struct LocalHost {
     tree: RwLock<Tree>,
     printed: Mutex<Vec<String>>,
     started: Mutex<Vec<String>>,
+    /// See `refused`
+    refused: Mutex<Option<Error>>,
     agent: OnceLock<ureq::Agent>,
     /// Read once, and the same for every call
     input: OnceLock<Result<Value, Error>>,
@@ -117,6 +122,7 @@ impl LocalHost {
             options,
             printed: Mutex::default(),
             started: Mutex::default(),
+            refused: Mutex::default(),
             agent: OnceLock::new(),
             input: OnceLock::new(),
         })
@@ -130,6 +136,37 @@ impl LocalHost {
     /// The programs that ran and the libraries that were called. What they did themselves stays done after an error.
     pub fn started(&self) -> Vec<String> {
         lock(&self.started).clone()
+    }
+
+    /// The first use that the program declares by its name and the user has not allowed, also when a `try` caught the error. Without
+    /// `Options::late` such a program does not start, so nothing that it does afterwards means anything.
+    pub fn refused(&self) -> Option<Error> {
+        lock(&self.refused).clone()
+    }
+
+    /// `named`: the program declares this use by its name, so an error of the grants can only be about what the user allowed.
+    fn note(&self, named: bool, error: Error) -> Error {
+        if self.options.late && named {
+            lock(&self.refused).get_or_insert_with(|| error.clone());
+        }
+        error
+    }
+
+    fn check_path(&self, effect: Effect, path: &Path, allowed: &Scope<PathBuf>, declared: &Scope<PathBuf>) -> Result<(), Error> {
+        let shown = self.shown(path);
+        let under = |folder: &PathBuf| paths::inside(path, folder);
+        grants::check_path(effect, path, &shown, allowed, declared).map_err(|error| {
+            let error = match self.options.late && !allowed.has(under) {
+                true => grants::path_not_allowed(error, effect, &self.root, path, declared),
+                false => error,
+            };
+            self.note(declared.names(under), error)
+        })
+    }
+
+    fn check_name(&self, effect: Effect, name: &str, allowed: &Scope<String>, declared: &Scope<String>) -> Result<(), Error> {
+        let named = || declared.names(|other| grants::same_name(other, name));
+        grants::check_name(effect, name, allowed, declared).map_err(|error| self.note(named(), error))
     }
 
     fn tree(&self) -> RwLockReadGuard<'_, Tree> {
@@ -156,15 +193,16 @@ impl LocalHost {
         if paths::inside(path, &self.root) {
             return Ok(());
         }
-        grants::check_path(Effect::Read, path, &self.shown(path), &self.allowed.read, &self.declared().read)
+        self.check_path(Effect::Read, path, &self.allowed.read, &self.declared().read)
     }
 
     fn check_write(&self, path: &Path) -> Result<(), Error> {
         let shown = self.shown(path);
         if self.options.read_only && paths::inside(path, &self.root) {
-            return Err(refused(format!("cannot write {shown}: the project is read only")));
+            let named = self.declared().write.names(|folder| paths::inside(path, folder));
+            return Err(self.note(named, refused(format!("cannot write {shown}: the project is read only"))));
         }
-        grants::check_path(Effect::Write, path, &shown, &self.allowed.write, &self.declared().write)?;
+        self.check_path(Effect::Write, path, &self.allowed.write, &self.declared().write)?;
         match paths::is_journal(&self.root, path) {
             true => Err(refused(format!("{shown} belongs to tanda undo"))),
             false => Ok(()),
@@ -340,7 +378,7 @@ impl LocalHost {
         let name = text(args, 0)?;
         let Some(Value::List(items)) = args.get(1) else { return Err(wrong()) };
         let list = items.iter().map(|v| if let Value::Str(s) = v { Ok(&**s) } else { Err(wrong()) }).collect::<Result<Vec<_>, _>>()?;
-        grants::check_name(Effect::Exec, name, &self.allowed.exec, &self.declared().exec)?;
+        self.check_name(Effect::Exec, name, &self.allowed.exec, &self.declared().exec)?;
         if self.options.plan {
             return Err(refused(format!(
                 "cannot run {name}: this is only a plan, and what a program does cannot be known without running it"
@@ -360,7 +398,9 @@ impl LocalHost {
     /// The clock cannot stop a function of a library, so it is only looked at before.
     fn library(&self, function: &Extern, args: &mut [Value]) -> Result<Value, Error> {
         let lib = &*function.lib;
-        grants::check_library(lib, &self.allowed.lib, &self.declared().lib)?;
+        let declared = self.declared().lib.clone();
+        let named = || declared.names(|d| *d == grants::library(lib));
+        grants::check_library(lib, &self.allowed.lib, &declared).map_err(|e| self.note(named(), e))?;
         if self.options.plan {
             return Err(refused(format!(
                 "cannot call {}: this is only a plan, and what a library does cannot be known without calling it",
@@ -390,8 +430,9 @@ impl LocalHost {
         let allowed = |url: &url::Url| {
             let (host, port) = net::place(url)?;
             if !self.allowed.net.has(|r| r.allows(&host, port)) {
-                let name = if url.port().is_some() { format!("{host}:{port}") } else { host };
-                return Err(not_allowed(format!("cannot reach {name}: the user has not allowed it"), Effect::Net, &name));
+                let name = if url.port().is_some() { format!("{host}:{port}") } else { host.clone() };
+                let error = not_allowed(format!("cannot reach {name}: the user has not allowed it"), Effect::Net, &name);
+                return Err(self.note(declared.names(|r| r.allows(&host, port)), error));
             }
             match declared.has(|r| r.allows(&host, port)) {
                 true => Ok(()),
@@ -444,7 +485,7 @@ impl LocalHost {
     }
 
     fn env(&self, name: &str) -> Result<Value, Error> {
-        grants::check_name(Effect::Env, name, &self.allowed.env, &self.declared().env)?;
+        self.check_name(Effect::Env, name, &self.allowed.env, &self.declared().env)?;
         if name.is_empty() || name.contains(['=', '\0']) {
             return Ok(Value::None);
         }
@@ -530,7 +571,7 @@ impl Host for LocalHost {
     }
 
     fn declare(&self, needs: &[Need]) -> Result<(), Error> {
-        let declared = self.allowed.declared(&self.root, needs)?;
+        let declared = self.allowed.declared(&self.root, needs, self.options.late)?;
         *self.declared.write().unwrap_or_else(|e| e.into_inner()) = declared;
         *self.end.write().unwrap_or_else(|e| e.into_inner()) = Instant::now() + Duration::from_secs(self.options.seconds);
         Ok(())

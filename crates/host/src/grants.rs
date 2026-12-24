@@ -21,6 +21,10 @@ impl<T> Scope<T> {
             Scope::These(items) => items.iter().any(fits),
         }
     }
+    /// Is it here by its name, or in something that is? Not when everything is granted.
+    pub fn names(&self, fits: impl Fn(&T) -> bool) -> bool {
+        matches!(self, Scope::These(_)) && self.has(fits)
+    }
     /// Nothing named means all of this kind.
     fn add(&mut self, items: Vec<T>) {
         match self {
@@ -81,8 +85,9 @@ impl Grants {
         })
     }
 
-    /// What a program declares, which has to be inside of these grants of the user.
-    pub fn declared(&self, root: &Path, needs: &[Need]) -> Result<Grants, Error> {
+    /// What a program declares, which has to be inside of these grants of the user. With `late` it may be more: then only the uses are
+    /// refused, each at its time, because every one of them is checked against both.
+    pub fn declared(&self, root: &Path, needs: &[Need], late: bool) -> Result<Grants, Error> {
         let mut all = Grants::none();
         for need in needs {
             let word = need.effect.word();
@@ -90,7 +95,7 @@ impl Grants {
             let folders = |allowed: &Scope<PathBuf>| -> Result<Vec<PathBuf>, Error> {
                 let place = |text: &String| {
                     let path = declared_path(root, text)?;
-                    if allowed.has(|folder| paths::inside(&path, folder)) {
+                    if late || allowed.has(|folder| paths::inside(&path, folder)) {
                         Ok(path)
                     } else {
                         Err(refused(more(text)))
@@ -98,7 +103,7 @@ impl Grants {
                 };
                 need.scope.iter().map(place).collect()
             };
-            let names = |allowed: &Scope<String>| match need.scope.iter().find(|n| !allowed.has(|a| same_name(a, n))) {
+            let names = |allowed: &Scope<String>| match need.scope.iter().find(|n| !late && !allowed.has(|a| same_name(a, n))) {
                 Some(name) => Err(not_allowed(more(name), need.effect, name)),
                 None => Ok(need.scope.clone()),
             };
@@ -108,14 +113,14 @@ impl Grants {
                 Effect::Exec => all.exec.add(names(&self.exec)?),
                 Effect::Env => all.env.add(names(&self.env)?),
                 Effect::Lib => {
-                    if let Some(name) = need.scope.iter().find(|n| !self.lib.has(|a| *a == library(n))) {
+                    if let Some(name) = need.scope.iter().find(|n| !late && !self.lib.has(|a| *a == library(n))) {
                         return Err(library_not_allowed(more(name), name));
                     }
                     all.lib.add(need.scope.iter().map(|n| library(n)).collect());
                 }
                 Effect::Net => {
                     let hosts = need.scope.iter().map(|host| Rule::parse(host)).collect::<Result<Vec<_>, _>>()?;
-                    if let Some(i) = hosts.iter().position(|h| !self.net.has(|a| a.covers(h))) {
+                    if let Some(i) = hosts.iter().position(|h| !late && !self.net.has(|a| a.covers(h))) {
                         return Err(not_allowed(more(&need.scope[i]), Effect::Net, &hosts[i].to_string()));
                     }
                     all.net.add(hosts);
@@ -137,7 +142,7 @@ fn declared_path(root: &Path, text: &str) -> Result<PathBuf, Error> {
 }
 
 /// Programs and variables have no upper and lower case on Windows.
-fn same_name(a: &str, b: &str) -> bool {
+pub fn same_name(a: &str, b: &str) -> bool {
     if cfg!(windows) {
         a.eq_ignore_ascii_case(b)
     } else {
@@ -172,8 +177,22 @@ pub fn check_name(effect: Effect, name: &str, allowed: &Scope<String>, declared:
     Ok(())
 }
 
+/// The error of `check_path` with the option that allows the path. The option takes a folder. Whether the path itself is one is left open
+/// where it is not clear from what the program declares, because the program sees the message and may not look there.
+pub fn path_not_allowed(error: Error, effect: Effect, root: &Path, path: &Path, declared: &Scope<PathBuf>) -> Error {
+    let folder = match declared {
+        Scope::These(all) => all.iter().find(|folder| paths::inside(path, folder) && *folder != path),
+        _ => None,
+    };
+    let mut named = not_allowed(error.msg.clone(), effect, &paths::shown(root, folder.map_or(path, |f| f)));
+    if folder.is_none() && named.msg != error.msg {
+        named.msg.push_str(", or the same with its folder when it is a file");
+    }
+    named
+}
+
 /// Names of libraries have no upper and lower case on Windows, and `user32.dll` is `user32`. A path stays as it is written.
-fn library(name: &str) -> String {
+pub fn library(name: &str) -> String {
     if cfg!(windows) && !tanda_ffi::is_path(name) {
         plain(name)
     } else {
