@@ -511,14 +511,14 @@ impl LocalHost {
 
     /// The user allowed the library that was there, and not one that the program makes itself. The library may load others from its own
     /// folder, so those count as well.
-    fn not_ours(&self, file: &str) -> Result<(), Error> {
+    /// `path` is the file without links on the way to it.
+    fn not_ours(&self, file: &str, path: &Path) -> Result<(), Error> {
         let made = self.tree().libraries();
         if made.is_empty() {
             return Ok(());
         }
-        let place = |follow| paths::resolve(&self.root, file, follow, &|_| None).map_err(|e| Error::new("R012", e.msg));
         // The file itself, and the link that may lead to it
-        let places = [place(true)?, place(false)?].map(|path| paths::key(&path));
+        let places = [&*self.library_file(file, true)?, path].map(paths::key);
         let why = "and the user allowed what was there before. Another run may call it";
         if made.iter().any(|path| places.contains(path)) {
             return Err(refused(format!("cannot load the library {file}: this run has written it, {why}")));
@@ -530,6 +530,10 @@ impl LocalHost {
             }
             None => Ok(()),
         }
+    }
+
+    fn library_file(&self, file: &str, follow: bool) -> Result<PathBuf, Error> {
+        paths::resolve(&self.root, file, follow, &|_| None).map_err(|e| Error::new("R012", e.msg))
     }
 
     /// The clock cannot stop a function of a library, so it is only looked at before.
@@ -546,8 +550,11 @@ impl LocalHost {
         self.change().flush()?;
         let result = if tanda_ffi::is_path(lib) {
             let file = tanda_core::foreign::whole(lib);
-            let path = self.root.join(&*file);
-            self.not_ours(&file).and_then(|()| tanda_ffi::call(Library::File(&path), function, args, || self.starts(lib)))
+            // What is looked at is what is loaded. Windows itself reads `link/../x` as `x`, wherever the link leads.
+            self.library_file(&file, false).and_then(|path| {
+                self.not_ours(&file, &path)?;
+                tanda_ffi::call(Library::File(&path), function, args, || self.starts(lib))
+            })
         } else {
             tanda_ffi::call(Library::Name(lib), function, args, || self.starts(lib))
         };

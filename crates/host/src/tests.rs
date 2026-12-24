@@ -74,6 +74,13 @@ impl Project {
     fn disk(&self, path: &str) -> String {
         String::from_utf8(fs::read(self.root.join(path)).unwrap()).unwrap()
     }
+    /// A link to a folder that needs no administrator
+    #[cfg(windows)]
+    #[track_caller]
+    fn junction(&self, name: &str, to: &Path) {
+        let done = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(self.root.join(name)).arg(to).output().unwrap();
+        assert!(done.status.success(), "{done:?}");
+    }
     fn there(&self, path: &str) -> bool {
         fs::symlink_metadata(self.root.join(path)).is_ok()
     }

@@ -349,12 +349,8 @@ fn junctions_and_names_of_windows() {
     let p = Project::new(&[("Real/A.txt", "a")]);
     let outside = p.dir.path().join("out");
     put(&outside.join("s.txt"), b"secret");
-    let junction = |name: &str, to: &Path| {
-        let done = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(p.root.join(name)).arg(to).output().unwrap();
-        assert!(done.status.success());
-    };
-    junction("way", &outside);
-    junction("inner", &p.root.join("Real"));
+    p.junction("way", &outside);
+    p.junction("inner", &p.root.join("Real"));
     p.fails("R011", "outside", "read", &["way/s.txt"]);
     p.fails("R011", "outside", "write", &["way\\new.txt", "x"]);
     assert_eq!(p.text("inner/a.txt"), "a");

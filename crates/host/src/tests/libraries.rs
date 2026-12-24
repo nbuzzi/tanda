@@ -77,6 +77,42 @@ fn names_of_windows() {
     }
     p.host.declare(&[need(Effect::Lib, &["kernel32"])]).unwrap();
     call(&p, "kernel32.dll", "GetTickCount", &[], CType::U32, &mut []).unwrap();
+    for name in ["kernel32.", "kernel32 ", "kernel32.dll.", "kernel32.dll "] {
+        assert_eq!(call(&p, name, "GetTickCount", &[], CType::U32, &mut []).unwrap_err().code, "R011", "{name:?}");
+    }
+}
+
+/// Windows drops dots and spaces at the end of a name, and would open another file than the one that was named.
+#[cfg(windows)]
+#[test]
+fn no_library_ends_in_a_dot_or_space() {
+    let names = ["./shapes.dll.", "./shapes.dll ", "./shapes.dll. .", ".\\shapes.dll.", "./shapes.", "sub./shapes.dll", "sub /shapes.dll"];
+    let project = |allow: Allow| {
+        let p = Project::with(&[], |o| o.lib = allow);
+        put(&p.root.join("shapes.dll"), &bytes());
+        put(&p.root.join("sub/shapes.dll"), &bytes());
+        p
+    };
+    let refused = |p: &Project, code: &str| {
+        for name in names {
+            let e = same(p, name).unwrap_err();
+            assert!(e.code == code && (code == "R011" || e.msg.contains("dot or space")), "{name:?}: {e}");
+        }
+    };
+    let p = project(Allow::All);
+    refused(&p, "R012");
+    for name in ["shapes.dll.", "shapes.dll ", "sub./shapes.dll"] {
+        p.fails("R010", "dot or space", "write", &[name, "MZ"]);
+    }
+    // Also when the run has written the file that Windows would open
+    let mut evil = bytes();
+    evil.push(0);
+    for path in ["shapes.dll", "sub/shapes.dll"] {
+        p.host.call("write_bytes", &[Value::str(path), Value::Bytes(Arc::new(evil.clone()))], &[]).unwrap();
+    }
+    refused(&p, "R012");
+    assert_eq!(same(&p, "./shapes.dll").unwrap_err().code, "R011");
+    refused(&project(Allow::These(vec!["./shapes".into(), "sub/shapes".into()])), "R011");
 }
 
 #[test]
@@ -216,8 +252,19 @@ fn a_library_that_the_run_has_written_is_not_called() {
 
     let p = project();
     assert_eq!(same(&p, "./shapes").unwrap(), Value::Int(7));
-    // It is loaded already, and still the file is another one now.
     write(&p, &file);
+    let p = if cfg!(windows) {
+        // Nobody can change a library there that is loaded. So the rest is about one that is not.
+        let e = same(&p, "./shapes").unwrap_err();
+        assert!(e.code == "R010" && e.msg.contains(&file), "{e}");
+        assert!(fs::read(p.root.join(&file)).unwrap() == bytes());
+        let p = project();
+        write(&p, &file);
+        p
+    } else {
+        // It is loaded already, and still the file is another one now.
+        p
+    };
     refused(&p, "./shapes");
     refused(&p, &format!("./{file}"));
     refused(&p, p.root.join("shapes").to_str().unwrap());
@@ -310,4 +357,46 @@ fn a_link_hides_no_library_that_the_run_has_written() {
     p.host.call("write_bytes", &[Value::str("folder/real.x"), evil], &[]).unwrap();
     assert_eq!(same(&p, "folder/real.x").unwrap_err().code, "R011");
     assert_eq!(same(&p, "data/real.x").unwrap(), Value::Int(7));
+}
+
+#[cfg(windows)]
+#[test]
+fn a_junction_hides_no_library_that_the_run_has_written() {
+    let p = Project::new(&[]);
+    let outside = p.dir.path().join("out");
+    for path in [p.root.join("data/real.x"), p.root.join("store/sub/real.x"), outside.join("theirs.x")] {
+        put(&path, &bytes());
+    }
+    p.junction("folder", &p.root.join("data"));
+    p.junction("deep", &p.root.join("store/sub"));
+    p.junction("way", &outside);
+    let write = |path: &str| p.host.call("write_bytes", &[Value::str(path), Value::Bytes(Arc::new(bytes()))], &[]);
+    let refused = |libs: &[&str]| {
+        for lib in libs {
+            let e = same(&p, lib).unwrap_err();
+            assert!(e.code == "R011" && e.msg.contains("this run has written"), "{lib}: {e}");
+        }
+    };
+    // Written in the folder and called through the junction, and the other way round. `real.x` stands beside it.
+    write("data/other.x").unwrap();
+    refused(&["folder/other.x", "FOLDER\\Other.X", "data/other.x", "folder/real.x"]);
+    p.host.rollback(0).unwrap();
+    write("folder/new.x").unwrap();
+    refused(&["data/new.x", "folder/new.x", "data/real.x"]);
+    p.host.rollback(0).unwrap();
+    assert_eq!(same(&p, "folder/real.x").unwrap(), Value::Int(7));
+
+    // `deep/..` is `store`, where nothing is. Windows would take the one of the project, which the run has written.
+    write("mine.x").unwrap();
+    let e = same(&p, "deep/../mine.x").unwrap_err();
+    assert!(e.code == "R012" && e.msg.contains("there is no"), "{e}");
+    refused(&["mine.x/../mine.x", "./mine.x"]);
+
+    // Out of the project the run writes nothing. A folder of its own in the place of the junction is its own.
+    assert_eq!(write("way/theirs.x").unwrap_err().code, "R011");
+    assert_eq!(same(&p, "way/theirs.x").unwrap(), Value::Int(7));
+    p.ok("remove_all", &["way"]);
+    write("way/theirs.x").unwrap();
+    refused(&["way/theirs.x"]);
+    assert!(fs::read(outside.join("theirs.x")).unwrap() == bytes());
 }
