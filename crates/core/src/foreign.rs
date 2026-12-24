@@ -191,12 +191,44 @@ pub fn key(lib: &str) -> String {
     }
 }
 
-/// The name of a library so that two ways to write one look the same: Windows reads neither the case nor a `.dll` at its end, and which
-/// ending a path gets depends on the system. The host is stricter.
-pub fn plain(lib: &str) -> String {
-    let name = lib.replace('\\', "/").to_lowercase();
-    let known = if name.contains('/') { &ENDINGS[..] } else { &ENDINGS[..1] };
-    known.iter().find_map(|end| name.strip_suffix(end)).map(String::from).unwrap_or(name)
+/// The name of a library of Windows, which reads neither the case nor a `.dll` at its end
+fn plain(lib: &str) -> String {
+    let name = lib.to_lowercase();
+    name.strip_suffix(ENDINGS[0]).map(String::from).unwrap_or(name)
+}
+
+/// What separates the parts of a path on any system
+const PARTS: [char; 3] = ['/', '\\', ':'];
+
+/// Are these one library on some system? The answer does not depend on this one. A path without an ending is itself with any of them, and two
+/// endings are two files.
+pub fn may_be_one(a: &str, b: &str) -> bool {
+    if !a.contains(PARTS) && !b.contains(PARTS) {
+        return plain(a) == plain(b);
+    }
+    let gets = |a: &str, b: &str| {
+        let bare = a.contains(PARTS) && a.rsplit(PARTS).next().is_some_and(|last| !last.is_empty() && !last.contains('.'));
+        bare && b.strip_prefix(a).is_some_and(|end| ENDINGS.contains(&end))
+    };
+    a == b || gets(a, b) || gets(b, a)
+}
+
+/// For a path that goes back with `..` after a folder: the same without that. Where it leads would depend on links, and on the system.
+pub fn way_back(lib: &str) -> Option<String> {
+    let path = lib.replace('\\', "/");
+    let start = &path[..path.len() - path.trim_start_matches('/').len()];
+    let (mut parts, mut back): (Vec<&str>, bool) = (vec![], false);
+    for part in path.split('/').filter(|p| !p.is_empty() && *p != ".") {
+        match parts.last() {
+            Some(last) if part == ".." && *last != ".." && !last.ends_with(':') => {
+                parts.pop();
+                back = true;
+            }
+            _ => parts.push(part),
+        }
+    }
+    let here = if start.is_empty() && parts.len() < 2 { "./" } else { start };
+    back.then(|| format!("{here}{}", parts.join("/")))
 }
 
 #[cfg(test)]
@@ -245,7 +277,7 @@ mod tests {
             assert_eq!(whole(as_it_is), as_it_is);
         }
         assert_eq!(whole(".\\engine").ends_with(end), cfg!(windows));
-        assert_eq!(plain("./Engine.dylib"), plain("./engine"));
+        assert_eq!(plain("User32.DLL"), plain("user32"));
         assert_ne!(plain("libm.so"), plain("libm"));
     }
 }

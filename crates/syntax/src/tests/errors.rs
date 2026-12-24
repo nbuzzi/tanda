@@ -175,6 +175,14 @@ fn declarations_of_libraries() {
     one("extern \"a\" { fn f();", "P002");
     one("extern \"a\" { closing fn f(x: i32); }", "P001 1:27 `closing fn f` takes no parameters: when it is called, the program is over");
     one("extern \"a\" { closing f(); }", "P001 1:22 expected `fn`");
+    let out = "P009 1:1 `closing fn` stands in the `extern` of the library that it closes";
+    for source in ["closing fn f();", "closing fn f() { }", "closing fn f(); 1", "fn g() { closing fn f(); }"] {
+        let found = errors(source);
+        assert!(
+            found.starts_with(&out.replace("1:1", if source.starts_with('f') { "1:10" } else { "1:1" })) && !found.contains("fix"),
+            "{source}: {found}"
+        );
+    }
     one("extern \"a\" { closing }", "P001 1:22 expected `fn`");
     for (source, want) in [
         ("extern \"a\" { fn f(x: Int) -> usize; }", "extern \"a\" { fn f(x: i64) -> u64; }"),
@@ -186,5 +194,27 @@ fn declarations_of_libraries() {
             text = repaired(&text);
         }
         assert_eq!(text, want);
+    }
+}
+
+/// Where such a path leads depends on links, and on the system.
+#[test]
+fn a_library_has_no_way_back_in_its_name() {
+    let names = [
+        ("a/../engine", "./engine"),
+        ("./a/b/../../engine.so", "./engine.so"),
+        ("../a/../engine", "../engine"),
+        ("a/../../engine", "../engine"),
+        ("lib/x/../ñ", "lib/ñ"),
+        ("a\\\\..\\\\engine", "./engine"),
+        ("/usr/../lib/x.so", "/lib/x.so"),
+        ("C:/a/../x", "C:/x"),
+    ];
+    for (name, short) in names {
+        for source in [format!("extern \"{name}\" {{ fn f(); }}\n1"), format!("needs lib(\"{name}\")\n1")] {
+            let found = errors(&source);
+            let want = format!("goes back with `..`: write {short:?}");
+            assert!(found.starts_with("P001") && found.contains(&want) && !found.contains("fix"), "{source}: {found}");
+        }
     }
 }

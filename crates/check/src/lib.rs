@@ -174,7 +174,8 @@ impl<'a> Cx<'a> {
         let mut closing: HashMap<String, Arc<Closing>> = HashMap::new();
         for f in p.externs.iter().filter(|f| f.closing) {
             let new = Arc::new(Closing::new(&*f.lib.0, &*f.name.text, f.name.span));
-            if let Some(other) = closing.insert(foreign::key(&f.lib.0), new.clone()) {
+            closing.insert(foreign::key(&f.lib.0), new.clone());
+            if let Some(other) = self.closing.iter().find(|c| foreign::may_be_one(&c.lib, &new.lib)).cloned() {
                 self.twice(other.span, new.span, &format!("{} has two functions that close it, {} and {}", f.lib.0, other.name, new.name));
             }
             self.closing.push(new);

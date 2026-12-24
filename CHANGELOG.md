@@ -47,5 +47,8 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
   cannot call it either until that run has ended, and no other name of the file helps.
 - When the file of a library has other contents than when it was loaded, a call of a later run is R012 and says to start the server again. Before, the server went on with the old one.
 - A program can remove a link to a folder and make a folder in its place, also when a link or a file with the same name is where the old one led. Before, that could be R011.
+- **Breaking:** the path of a library has `..` only at its beginning. `a/../engine` is P001, and the message has the short name.
+- A program can have an `extern` for `./engine.dll` and one for `./engine.so`, and each one that is called has to be allowed. A `needs lib` in a program with `use` has to name the file that the host loads, with the same upper and lower case: C060 says it
+  before anything runs.
 - `closing fn engine_close();` in an `extern` names the function that closes the library. `closing` is a word only there. `tanda-embed` refuses such a program with R011, because its callers share the library.
 - For programs in Rust: `Host` has `end`, which `run` and `run_test` call on the thread of the program when it is over, however it ended. A host that calls functions of libraries itself tells `Extern::enter` before each one. **Breaking:** `Extern` has the field `closing`.

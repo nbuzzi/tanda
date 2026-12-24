@@ -378,3 +378,17 @@ fn one_mistake_is_one_message() {
     let many: String = (0..50).map(|i| format!("let a{i}: Int = \"x\";\n")).collect();
     assert_eq!(errors(&many).len(), 10);
 }
+
+/// The answer is the same on every system, so it is about what a name is on any of them.
+#[test]
+fn a_library_is_closed_by_one_function() {
+    let two = |a: &str, b: &str| format!("extern \"{a}\" {{ closing fn f(); }}\nextern \"{b}\" {{ closing fn g(); }}\n1");
+    let same = [("./a", "./a"), ("./a", "./a.so"), ("./a.dll", "./a"), ("./a", "./a.dylib"), ("user32", "USER32.dll"), ("b", "b")];
+    for (a, b) in same {
+        has(&two(a, b), &["C011", "two functions that close it, f and g"]);
+    }
+    for (a, b) in [("./a.dll", "./a.so"), ("./a", "./b.so"), ("./a", "./a.x"), ("./a", "a"), ("./a", "./a.so.1"), ("a", "a.so")] {
+        let source = two(a, b);
+        assert!(tanda_check::check(&common::parse(&source), &source).is_ok(), "{a} {b}");
+    }
+}

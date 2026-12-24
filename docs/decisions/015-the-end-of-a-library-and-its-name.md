@@ -23,7 +23,7 @@ extern "./engine" {
 | Both | `defer` adds nothing for a library |
 | A `Ptr` that knows how it is given back | Fits libraries with many handles, not an engine that is there once. It can come later with the same word: `fn open() -> ptr closing free;`, where the host keeps a list |
 
-**Its form.** No parameters: there is no program left to give them. It may have a result, which is not looked at, because C has no common sign for a failure. A second `closing fn` for the same library is C011, and one with a parameter is P001.
+**Its form.** No parameters: there is no program left to give them. It may have a result, which is not looked at, because C has no common sign for a failure. A second `closing fn` for the same library is C011, on every system also when one is for `./engine` and the other for `./engine.dll`, and one with a parameter is P001.
 
 **When it is owed.** From the moment that a function of the library is entered, until the closing one is entered.
 
@@ -88,7 +88,7 @@ so that the first file shows everything. The option of the user is never left ou
 
 **What is asked and what is allowed, exactly.**
 
-1. Both sides, the program and `--allow-lib`, get the ending by the rule above. Then they are compared letter by letter, also on Windows. `./engine` and `lib/../engine` are not the same.
+1. Both sides, the program and `--allow-lib`, get the ending by the rule above. Then they are compared letter by letter, also on Windows. `lib/engine` and `lib//engine` are not the same, and `lib/../engine` is refused before anything runs, with the short name in the message.
 2. So `--allow-lib=./engine` allows one file, `engine.dll` or `engine.so` in the project folder. On Windows it is the same permission as `--allow-lib=./engine.dll`, and on Linux that one does not allow `engine.so`.
 3. A path never allows a library of the system, and a name never allows a file of the project: `engine` is not `./engine`. `--allow-lib` without a name still allows all.
 4. A message about the permission names the whole file: `cannot load ./engine.dll: the user has not allowed it, and allowing a library is allowing everything; the option --allow-lib=./engine allows it`.

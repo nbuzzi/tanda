@@ -46,7 +46,7 @@ GetSystemMetrics(0)
 - No function of the program can be given to C, for now. So windows, input and sound, which call back, are builtins of the host and not `extern`.
 - `extern` functions may not be called inside of `par_map`: the checker refuses it, because many libraries belong to one thread.
 - **Allowing a library is allowing everything**, because its code can do anything the user can. `--allow-lib=user32` and the documentation say so in these words. There is no library without the option, also not in the MCP server.
-- A name is looked for only in the folders of the system. A path has to be allowed as it is written, and is never searched for.
+- A name is looked for only in the folders of the system. A path has to be allowed as it is written, and is never searched for. It goes back with `..` only at its beginning.
 - The call is our own code for x86-64, Windows and Linux. No libffi. On another processor, and on WebAssembly, everything builds and the call is a clear error.
 - What a library did stays done after an error, as with `exec`, and pending files are written before the first call for the same reason.
 

@@ -547,6 +547,11 @@ impl<'a> Parser<'a> {
                 self.at_top(top, start, "`needs` stands outside of functions and blocks");
             }
             (Tok::Name("extern"), Tok::Str(_) | Tok::Word("{" | "fn")) => self.library()?,
+            (Tok::Name("closing"), Tok::Word("fn")) if !self.ahead(1).nl => {
+                let msg =
+                    "`closing fn` stands in the `extern` of the library that it closes, as in extern \"./engine\" { closing fn stop(); }";
+                return Err(self.error(Diag::new("P009", start, msg)));
+            }
             (Tok::Name("test"), Tok::Str(text)) => {
                 self.at += 2;
                 let name = self.text(text);
@@ -597,11 +602,24 @@ impl<'a> Parser<'a> {
                     })?
                     .0;
             }
+            if kind.text == "lib" {
+                args.iter().for_each(|lib| self.way_back(lib));
+            }
             let span = self.since(kind.span);
             self.program.needs.push(NeedDecl { kind, args, span });
             if !self.commas() || !matches!(self.tok(), Tok::Name(_)) {
                 return Ok(());
             }
+        }
+    }
+
+    fn way_back(&mut self, (lib, span): &(String, Span)) {
+        if let Some(short) = tanda_core::foreign::way_back(lib) {
+            let mut msg = "the name of a library goes back with `..`".to_string();
+            if !matches!(short.rsplit('/').next(), None | Some("" | "..")) {
+                msg.push_str(&format!(": write {short:?}"));
+            }
+            self.errors.push(Diag::new("P001", *span, msg));
         }
     }
 
@@ -615,6 +633,7 @@ impl<'a> Parser<'a> {
             let diag = Diag::new("P001", span, "this is not the name of a library: it is empty or has a zero character");
             return Err(self.error(diag));
         }
+        self.way_back(&lib);
         if matches!(lib.0.as_str(), "C" | "C-unwind" | "cdecl" | "stdcall" | "system" | "sysv64" | "win64") {
             let msg =
                 format!("{:?} is a way to call and no library: write its file, as in extern \"user32\" or extern \"libm.so.6\"", lib.0);
