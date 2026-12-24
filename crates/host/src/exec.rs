@@ -476,7 +476,7 @@ mod tests {
         std::fs::write(dir.path().join("main.bat"), "@start /b cmd /c later.bat\r\n@echo last words\r\n@ping -n 60 127.0.0.1 >nul\r\n")
             .unwrap();
         let start = Instant::now();
-        let e = run(dir.path(), "cmd", &["/d", "/c", "main.bat"], None, Duration::from_secs(3), || {}).unwrap_err();
+        let e = run(dir.path(), "cmd", &["/d", "/c", "main.bat"], None, Duration::from_secs(3), || {}).err().unwrap();
         assert!(e.code == "R009" && e.msg.ends_with(": last words"), "{e}");
         assert!(start.elapsed() < Duration::from_secs(30), "{:?}", start.elapsed());
         // What it started would write this file after 5 seconds.
