@@ -42,8 +42,8 @@ fn a_terminal_is_a_terminal() {
         write(&window, &terminal, "stty size\r");
         until(&window, &terminal, "20 81");
         // Ctrl+C reaches the program and not the shell.
-        write(&window, &terminal, "sleep 50; echo it''went on\r");
-        std::thread::sleep(std::time::Duration::from_millis(300));
+        write(&window, &terminal, "sh -c 'echo be\"g\"an; sleep 50'\r");
+        until(&window, &terminal, "began");
         write(&window, &terminal, "\u{3}");
         write(&window, &terminal, "echo still''here\r");
         until(&window, &terminal, "stillhere");
