@@ -327,7 +327,11 @@ fn numbers_out_of_bytes() {
     assert_eq!(call("bytes.int_le", &args(3, 8)), Value::Int(i64::MAX));
     // Without a sign, so 8 bytes can be more than an Int holds
     assert_eq!(error("bytes.int_be", &args(3, 8)), "R001 the number at byte 3 is too large for Int");
-    for name in ["bytes.int_be", "bytes.int_le"] {
+    assert_eq!(call("bytes.signed_be", &args(3, 4)), Value::Int(-1));
+    assert_eq!(call("bytes.signed_be", &args(3, 8)), Value::Int(-129));
+    assert_eq!(call("bytes.signed_le", &args(2, 2)), Value::Int(-253));
+    assert_eq!(call("bytes.signed_le", &args(3, 8)), Value::Int(i64::MAX));
+    for name in ["bytes.int_be", "bytes.int_le", "bytes.signed_be", "bytes.signed_le"] {
         for (at, size) in [(9, 3), (11, 1), (i64::MAX, 8)] {
             assert_eq!(error(name, &args(at, size)), format!("R002 {size} bytes at {at} are outside of 11 bytes"));
         }
@@ -396,6 +400,14 @@ fn numbers_into_bytes() {
             for n in [low - 1, high + 1, i64::MIN, i64::MAX] {
                 let unit = if size == 1 { "byte" } else { "bytes" };
                 assert_eq!(error(name, &[i(n), i(size)]), format!("R001 {n} does not fit in {size} {unit}"));
+            }
+        }
+    }
+    for size in 1..=8i64 {
+        let high = i64::MAX >> (64 - 8 * size);
+        for (name, read) in [("int.bytes_be", "bytes.signed_be"), ("int.bytes_le", "bytes.signed_le")] {
+            for n in [0, 1, -1, high, -high - 1] {
+                assert_eq!(call(read, &[call(name, &[i(n), i(size)]), i(0), i(size)]), i(n));
             }
         }
     }

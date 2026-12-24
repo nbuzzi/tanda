@@ -1,12 +1,12 @@
 ---
 title: Funciones incluidas
-description: Las 195 funciones y métodos incluidos, con sus tipos y lo que tocan.
+description: Las 197 funciones y métodos incluidos, con sus tipos y lo que tocan.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 195. `tanda builtins PALABRA` busca lo mismo en la terminal.
+Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 197. `tanda builtins PALABRA` busca lo mismo en la terminal.
 
 `[T].map(fn(T) -> U) -> [U]` es un método: se llama `xs.map(f)`. `T`, `U`, `K`, `V` y `E` son cualquier tipo. Una función sin punto adelante también se puede llamar como método de su primer argumento: `read(p)` y `p.read()` son lo mismo. Un rango sirve donde sirve una lista de Int.
 
@@ -160,6 +160,8 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-bytes-hex">Bytes.<b>hex</b>() <i>-&#62;</i> Str</code> | Los bytes en hexadecimal, con 2 letras minúsculas o dígitos por cada uno. `"hi".bytes().hex()` da `"6869"`. |
 | <code id="fn-bytes-int_be">Bytes.<b>int_be</b>(Int, Int) <i>-&#62;</i> Int</code> | `b.int_be(at, size)` lee el número sin signo que hay en `size` bytes, de 1 a 8, desde la posición `at`, con la parte más grande primero. `"AQI=".unbase64().int_be(0, 2)` da `258`. Error R002 si se pasa del final, R001 si 8 bytes son más de lo que entra en un Int. |
 | <code id="fn-bytes-int_le">Bytes.<b>int_le</b>(Int, Int) <i>-&#62;</i> Int</code> | Como `int_be`, con la parte más chica primero. `"AQI=".unbase64().int_le(0, 2)` da `513`. |
+| <code id="fn-bytes-signed_be">Bytes.<b>signed_be</b>(Int, Int) <i>-&#62;</i> Int</code> | Como `int_be`, para un número que puede ser negativo, en complemento a dos: el `i16` de C es `b.signed_be(at, 2)`. `"fffe".unhex().signed_be(0, 2)` da `-2`, donde `int_be` da `65534`. |
+| <code id="fn-bytes-signed_le">Bytes.<b>signed_le</b>(Int, Int) <i>-&#62;</i> Int</code> | Como `signed_be`, con la parte más chica primero, como la tienen los procesadores de una PC. `"feff".unhex().signed_le(0, 2)` da `-2`. |
 | <code id="fn-bytes-float_be">Bytes.<b>float_be</b>(Int, Int) <i>-&#62;</i> Float</code> | `b.float_be(at, size)` lee el Float que hay en 4 u 8 bytes desde la posición `at`, con el signo primero. `"3fc00000".unhex().float_be(0, 4)` da `1.5`. Error R002 si pasa el final, R004 con otro tamaño. |
 | <code id="fn-bytes-float_le">Bytes.<b>float_le</b>(Int, Int) <i>-&#62;</i> Float</code> | Como `float_be`, en el otro orden. `"0000c03f".unhex().float_le(0, 4)` da `1.5`. |
 

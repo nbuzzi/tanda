@@ -1,12 +1,12 @@
 ---
 title: Builtin functions
-description: All 195 builtin functions and methods, with their types and what they touch.
+description: All 197 builtin functions and methods, with their types and what they touch.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 195. `tanda builtins WORD` finds the same in the terminal.
+This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 197. `tanda builtins WORD` finds the same in the terminal.
 
 `[T].map(fn(T) -> U) -> [U]` is a method: it is called as `xs.map(f)`. `T`, `U`, `K`, `V` and `E` stand for any type. A function without a dot in front can also be called as a method of its first argument: `read(p)` and `p.read()` are the same. A range works wherever a list of Int does.
 
@@ -160,6 +160,8 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-bytes-hex">Bytes.<b>hex</b>() <i>-&#62;</i> Str</code> | The bytes in hexadecimal, 2 small letters or digits for each. `"hi".bytes().hex()` is `"6869"`. |
 | <code id="fn-bytes-int_be">Bytes.<b>int_be</b>(Int, Int) <i>-&#62;</i> Int</code> | `b.int_be(at, size)` reads the number without a sign in `size` bytes, 1 to 8, beginning at the position `at`, with the largest part first. `"AQI=".unbase64().int_be(0, 2)` is `258`. Error R002 when it goes over the end, R001 when 8 bytes are more than an Int holds. |
 | <code id="fn-bytes-int_le">Bytes.<b>int_le</b>(Int, Int) <i>-&#62;</i> Int</code> | As `int_be`, with the smallest part first. `"AQI=".unbase64().int_le(0, 2)` is `513`. |
+| <code id="fn-bytes-signed_be">Bytes.<b>signed_be</b>(Int, Int) <i>-&#62;</i> Int</code> | As `int_be`, for a number that can be negative, in two's complement: `i16` of C is `b.signed_be(at, 2)`. `"fffe".unhex().signed_be(0, 2)` is `-2`, where `int_be` gives `65534`. |
+| <code id="fn-bytes-signed_le">Bytes.<b>signed_le</b>(Int, Int) <i>-&#62;</i> Int</code> | As `signed_be`, with the smallest part first, as the processors of a PC have it. `"feff".unhex().signed_le(0, 2)` is `-2`. |
 | <code id="fn-bytes-float_be">Bytes.<b>float_be</b>(Int, Int) <i>-&#62;</i> Float</code> | `b.float_be(at, size)` reads the Float in 4 or 8 bytes, beginning at the position `at`, with the sign first. `"3fc00000".unhex().float_be(0, 4)` is `1.5`. Error R002 when it goes over the end, R004 for another size. |
 | <code id="fn-bytes-float_le">Bytes.<b>float_le</b>(Int, Int) <i>-&#62;</i> Float</code> | As `float_be`, in the other order. `"0000c03f".unhex().float_le(0, 4)` is `1.5`. |
 

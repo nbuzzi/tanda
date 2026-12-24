@@ -113,7 +113,7 @@ functions are refused.
   `x.wrapping_mul(1.shl(n))` is a shift that loses the upper bits.
 - `+` joins two Str, two Bytes and two lists.
 - `n.bytes_be(size)` and `bytes_le` write an Int in 1 to 8 bytes. What fits there without a sign, or as two's complement when it is negative, is written, and everything else is R001. `b.int_be(at, size)` and `int_le` read
-  without a sign. A Float has 8 bytes, or 4, which hold the nearest number of 32 bits; one that is too large for them is R001. NaN is always written and read with the same bits.
+  without a sign, and `signed_be` and `signed_le` read two's complement. A Float has 8 bytes, or 4, which hold the nearest number of 32 bits; one that is too large for them is R001. NaN is always written and read with the same bits.
 - `xs[i]`: error R002 when it is not there; `xs[-1]` is the last. `s[1..3]` and `xs[1..3]` cut out a part; `xs[2..]` and `xs[..2]` too. The ends of a part
   do not count from the end: that is R002.
 - `==` compares contents. `<` works on Int, Float, Str, Bool, and tuples and lists of these.
@@ -267,7 +267,7 @@ one is then stopped with everything that it started, and it is R012, which `try`
 | `flat_map` | each list that the function gives, besides the turns |
 | `sort_by` `min_by` `max_by` `group_by` `partition` | the list, besides the turns, when all of them are done |
 | `list.insert` `list.remove` `map.remove` `json.remove` | the place before the change, the other arguments and the result |
-| What looks at or changes one place: `len is_empty first last get push pop` of lists, `len is_empty get has insert` of maps, `get has set list str int float bool is_null` of Json, `str.is_empty`, `len get int_be int_le float_be float_le` of Bytes, and everything of Option and Result | nothing |
+| What looks at or changes one place: `len is_empty first last get push pop` of lists, `len is_empty get has insert` of maps, `get has set list str int float bool is_null` of Json, `str.is_empty`, `len get int_be int_le signed_be signed_le float_be float_le` of Bytes, and everything of Option and Result | nothing |
 | Every other builtin, also of the host | the arguments and the result, without the place that it changes |
 
 Nothing else costs anything: literals, fields, `x[i]`, `x[i] = v`, patterns, arithmetic.

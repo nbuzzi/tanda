@@ -101,6 +101,8 @@
   "bytes.hex": "Los bytes en hexadecimal, con 2 letras minúsculas o dígitos por cada uno. `\"hi\".bytes().hex()` da `\"6869\"`.",
   "bytes.int_be": "`b.int_be(at, size)` lee el número sin signo que hay en `size` bytes, de 1 a 8, desde la posición `at`, con la parte más grande primero. `\"AQI=\".unbase64().int_be(0, 2)` da `258`. Error R002 si se pasa del final, R001 si 8 bytes son más de lo que entra en un Int.",
   "bytes.int_le": "Como `int_be`, con la parte más chica primero. `\"AQI=\".unbase64().int_le(0, 2)` da `513`.",
+  "bytes.signed_be": "Como `int_be`, para un número que puede ser negativo, en complemento a dos: el `i16` de C es `b.signed_be(at, 2)`. `\"fffe\".unhex().signed_be(0, 2)` da `-2`, donde `int_be` da `65534`.",
+  "bytes.signed_le": "Como `signed_be`, con la parte más chica primero, como la tienen los procesadores de una PC. `\"feff\".unhex().signed_le(0, 2)` da `-2`.",
   "bytes.float_be": "`b.float_be(at, size)` lee el Float que hay en 4 u 8 bytes desde la posición `at`, con el signo primero. `\"3fc00000\".unhex().float_be(0, 4)` da `1.5`. Error R002 si pasa el final, R004 con otro tamaño.",
   "bytes.float_le": "Como `float_be`, en el otro orden. `\"0000c03f\".unhex().float_le(0, 4)` da `1.5`.",
   "str.sha256": "El SHA-256 del texto en UTF-8, en hexadecimal con minúsculas. `\"a\".sha256()[..8]` da `\"ca978112\"`.",

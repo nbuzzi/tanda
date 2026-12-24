@@ -192,6 +192,12 @@ print((b.len(), b.hex(), b.list(), b.get(3), b.get(4)));
 [4,"010203ff",[1,2,3,255],255,null]
 [258,513,132095,261]
 
+=== numbers with a sign out of Bytes
+let b = (-650).bytes_le(2) + (-20).bytes_be(4) + (-1).bytes_le(8);
+(b.int_le(0, 2), b.signed_le(0, 2), b.signed_be(2, 4), b.signed_le(6, 8), 200.bytes_be(1).signed_be(0, 1))
+--- 0
+[64886,-650,-20,-1,-56]
+
 === bits, and sums and products that wrap
 let flags = 0b1010;
 print((flags.bit_and(2) != 0, flags.bit_or(1), flags.bit_xor(0xff), flags.bit_not(), 1.shl(10), 1000.shr(3), (-5).shr(1)));

@@ -63,7 +63,7 @@ fn every_rule() {
         ("while false { }", 0),
         ("let mut n = 0; while even(n) { n += 1; }", 1 + 2),
         // Looking at one place of Bytes costs nothing: only making them does
-        ("let b = t.bytes(); b.get(1); b.int_be(0, 2); b.int_le(0, 2);", 8),
+        ("let b = t.bytes(); b.get(1); b.int_be(0, 2); b.int_le(0, 2); b.signed_le(0, 2);", 8),
         ("let b = t.bytes(); b.float_be(0, 4); b.float_le(1, 8);", 8),
         ("let b = \"a\".bytes() + t.bytes() + t.bytes();", 8 + 8 + 4 + 4),
         ("let mut b = t.bytes(); b += [1].bytes(); b = b + 7.bytes_be(8);", 8),

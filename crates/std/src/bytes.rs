@@ -15,6 +15,8 @@ pub const TABLE: Table = &[
     ("bytes.hex", Lib::Pure(|a, _| hex(bytes(a, 0)?))),
     ("bytes.int_be", Lib::Pure(|a, _| number(a, false))),
     ("bytes.int_le", Lib::Pure(|a, _| number(a, true))),
+    ("bytes.signed_be", Lib::Pure(|a, _| signed(a, false))),
+    ("bytes.signed_le", Lib::Pure(|a, _| signed(a, true))),
 ];
 
 fn hex(data: &[u8]) -> Result<Value, Error> {
@@ -47,4 +49,11 @@ fn number(args: &[Value], little: bool) -> Result<Value, Error> {
     i64::try_from(n)
         .map(Value::Int)
         .map_err(|_| Error::new("R001", format!("the number at byte {} is too large for Int", int(args, 1).unwrap_or(0))))
+}
+
+/// A number in two's complement: the first bit of its largest part is the sign.
+fn signed(args: &[Value], little: bool) -> Result<Value, Error> {
+    let n = part(args, width, little)?;
+    let above = 64 - 8 * width(int(args, 2)?)? as u32;
+    Ok(Value::Int((n << above) as i64 >> above))
 }

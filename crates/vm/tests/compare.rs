@@ -573,7 +573,7 @@ fn free(name: &str) -> bool {
         "map" => "len is_empty get has insert",
         "json" => "get has set list str int float bool is_null",
         "str" => "is_empty",
-        "bytes" => "len get int_be int_le float_be float_le",
+        "bytes" => "len get int_be int_le signed_be signed_le float_be float_le",
         _ => "",
     };
     names.split(' ').any(|n| n == what)
