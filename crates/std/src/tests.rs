@@ -588,6 +588,35 @@ fn sorting_is_stable_and_total() {
     for (n, a) in items.iter().enumerate().step_by(7) {
         assert!(items[n..].iter().all(|b| compare(a, b).is_le() && compare(b, a).is_ge()));
     }
+    // Whole numbers go another way when the list is long and they are close together. Every way gives the order of Rust.
+    let mut random = Random(11);
+    for (length, bits) in [(0, 1), (1, 1), (2, 64), (300, 20), (20_000, 1), (20_000, 2), (20_000, 11), (20_000, 12), (40_000, 22)]
+        .into_iter()
+        .chain([(40_000, 23), (40_000, 32), (20_000, 33), (20_000, 63), (20_000, 64), (16_383, 8), (16_384, 8), (16_385, 8)])
+    {
+        let top = u64::MAX >> (64 - bits);
+        for least in [0, -5, i64::MIN, i64::MAX.wrapping_sub(top as i64)] {
+            let mut ints: Vec<i64> = (0..length).map(|_| least.wrapping_add((random.next(u64::MAX) & top) as i64)).collect();
+            ints.extend((length > 2).then_some(least.wrapping_add(top as i64)));
+            for turn in 0..3 {
+                let sorted = call("list.sort", &[l(ints.iter().copied().map(i))]);
+                ints.sort();
+                assert_eq!(sorted, l(ints.iter().copied().map(i)), "{length} numbers of {bits} bits from {least}");
+                // Once more in order, and then from the largest.
+                ints.iter_mut().filter(|_| turn == 1).for_each(|x| *x = !*x);
+            }
+        }
+    }
+    // A list in order is handed back as it is, whatever is in it.
+    for same in [l((0..20_000).map(|n| i(n / 7))), l([]), l([s("a"), s("a"), s("b")]), l([f(-0.0), f(0.0), f(f64::INFINITY)])] {
+        let (Value::List(before), Value::List(after)) = (&same, call("list.sort", &[same.clone()])) else { panic!() };
+        assert!(Arc::ptr_eq(before, &after), "{same:?}");
+    }
+    assert_eq!(call("list.sort", &[l((0..20_000).map(|n| if n == 19_999 { s("a") } else { i(-n) }))]).to_owned(), {
+        let mut mixed: Vec<Value> = (0..19_999).rev().map(|n| i(-n)).collect();
+        mixed.push(s("a"));
+        l(mixed)
+    });
     assert_eq!(compare(&i(9007199254740993), &f(9007199254740992.0)), std::cmp::Ordering::Greater);
     assert_eq!(compare(&f(0.5), &i(0)), std::cmp::Ordering::Greater);
     assert_eq!(compare(&f(-0.5), &i(0)), std::cmp::Ordering::Less);
