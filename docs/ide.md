@@ -15,7 +15,7 @@ It is written once. The program and labctl only put a window around it.
 | Language server | `crates/lsp` | Errors, completion, types, rename. Every editor uses this one |
 | Debugger | `crates/dap` | Debug Adapter Protocol over hooks in `crates/vm`. Design in `editors/DEBUGGER.md` |
 | Engine | `crates/ide` | Files, runs, terminals, the two servers above, permissions. A Rust library that knows nothing of windows |
-| Screen | `editors/ide/ui` | The interface, as plain web code: `mount(element, host)` returns `{ open, focus, dispose }` |
+| Screen | `editors/ide/ui` | The interface, as plain web code: `mount(element, host)` returns `{ open, focus, leave, dispose }` |
 | Program | `editors/ide/app` | A small Tauri 2 window: the engine, the screen and nothing else |
 | labctl | in its own repository | One page that calls `mount`, and an adapter from its commands to the engine |
 

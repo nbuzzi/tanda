@@ -32,8 +32,9 @@ screen.focus();
 await screen.dispose();
 ```
 
-- `mount(element, host, options)` returns `{ open, focus, dispose }`. The screen lives in a shadow root inside of `element`. No style goes in or out except the CSS variables, and the page needs neither
+- `mount(element, host, options)` returns `{ open, focus, leave, dispose }`. The screen lives in a shadow root inside of `element`. No style goes in or out except the CSS variables, and the page needs neither
   `'unsafe-inline'` nor `'unsafe-eval'`.
+- `leave` is for a window that wants to close. When a file is not saved or a program runs, the screen asks, in its own language, and answers false when the person stays. Without a question it answers true at once.
 - `dispose` keeps unsaved text as drafts, closes what this screen started, and leaves the element empty. It does not end the host: who made the host ends it.
 - **One host is one window with at most one open folder.** Two screens at the same time need two hosts, and two processes of the server. One that dies does not take the other with it.
 - The adapter is the program around the page: native code, not JavaScript. It has four duties, and [Safety](#safety) depends on them: it starts the engine and says `hello`; it shows the dialog of the system for `folder.choose`

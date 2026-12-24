@@ -407,6 +407,11 @@ export interface Screen {
   open(place: { path: Path; line?: number; column?: number }): Promise<void>;
   /** Gives the keyboard to the editor. */
   focus(): void;
+  /**
+   * The window wants to close. When something is not saved or a program runs, the screen asks the person. false: the person stays, or a file could
+   * not be saved. After true comes `dispose`.
+   */
+  leave(): Promise<boolean>;
   /** Keeps what is not saved as drafts, closes what this screen started, and leaves the element empty. It does not end the host. */
   dispose(): Promise<void>;
 }

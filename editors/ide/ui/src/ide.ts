@@ -431,6 +431,26 @@ export const mount: Mount = (element, host, options = {}) => {
   void app.setLanguage();
   const began = begin();
 
+  /** The window wants to close. */
+  const ask = async () => {
+    const unsaved = docs.unsaved.length;
+    const { job } = app.programs;
+    if (app.ended || (!unsaved && !job)) return true;
+    const answer = await layers.ask<"save" | "go" | "stay">({
+      title: t().leaveTitle,
+      body: [job ? h("p", {}, t().leaveRunning(nameOf(job.path))) : "", unsaved ? h("p", {}, t().leaveUnsaved(unsaved)) : ""],
+      choices: [
+        ...(unsaved ? [{ text: t().leaveSave, value: "save", look: "main" } as const] : []),
+        unsaved ? { text: t().leaveKeep, value: "go" } : { text: t().leaveStop, value: "go", look: "main" },
+        { text: t().leaveStay, value: "stay" },
+      ],
+      no: "stay",
+      focus: unsaved ? "save" : "stay",
+    });
+    return answer === "go" || (answer === "save" && (await docs.saveAll()));
+  };
+  let asking: Promise<boolean> | null = null;
+
   let gone: Promise<void> | null = null;
   return {
     async open({ path, line, column }) {
@@ -438,6 +458,7 @@ export const mount: Mount = (element, host, options = {}) => {
       if (!app.disposed) await docs.open(path, line === undefined ? undefined : { line, column });
     },
     focus: () => docs.focus(),
+    leave: () => (asking ??= ask().finally(() => (asking = null))),
     dispose: () =>
       (gone ??= (async () => {
         layers.dispose();

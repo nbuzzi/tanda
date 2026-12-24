@@ -64,6 +64,28 @@ test("what was not saved is back after a crash", { skip }, async () => {
   assert.deepEqual(complaints, []);
 });
 
+test("a window that closes asks about what is not saved", { skip }, async () => {
+  const { page, run, complaints } = await browser.open({ files: { "a.txt": "one\n", "b.txt": "two\n" } }, { language: "es" });
+  assert.equal(await run(`return await screen.leave()`), true);
+  await run(`await screen.open({ path: "a.txt" }); screen.focus()`);
+  await page.keyboard.type("x");
+  await run(`window.left = []; for (const n of [1, 2]) void screen.leave().then((yes) => window.left.push(yes))`);
+  await page.getByRole("dialog", { name: "¿Cerrar la ventana?" }).waitFor();
+  assert.equal(await page.getByRole("dialog").count(), 1);
+  await page.keyboard.press("Escape");
+  await until(page, `window.left.join() === "false,false"`);
+  await run(`window.left = []; void screen.leave().then((yes) => window.left.push(yes))`);
+  await page.getByRole("button", { name: "dejar el texto para la próxima" }).click();
+  await until(page, `window.left.join() === "true"`);
+  assert.equal(await run(`return control.text("a.txt")`), "one\n");
+  await run(`window.left = []; void screen.leave().then((yes) => window.left.push(yes))`);
+  await page.getByRole("dialog").waitFor();
+  await page.keyboard.press("Enter");
+  await until(page, `window.left.join() === "true"`);
+  assert.equal(await run(`return control.text("a.txt")`), "xone\n");
+  assert.deepEqual(complaints, []);
+});
+
 test("nobody's text is lost when a file changes outside", { skip }, async () => {
   const { page, run, complaints } = await browser.open({ files: { "a.txt": "one\ntwo\n", "b.txt": "b\n" } });
   await run(`await screen.open({ path: "a.txt" }); screen.focus()`);

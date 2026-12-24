@@ -1,6 +1,6 @@
 # The screen of the IDE
 
-Plain web code: `mount(element, host, options)` returns `{ open, focus, dispose }`. [docs/ide-host.md](../../../docs/ide-host.md) says what a host is, and `src/host.d.ts` has all of its types.
+Plain web code: `mount(element, host, options)` returns `{ open, focus, leave, dispose }`. [docs/ide-host.md](../../../docs/ide-host.md) says what a host is, and `src/host.d.ts` has all of its types.
 
 It has the tree of files, tabs, quick open, a list of commands, search in all files, an editor with everything that `tanda lsp` offers, colors for other files, plan with the differences side by side and a choice of files, run,
 undo, tests, terminal, problems, settings, a first screen with examples, and a tour. In English and Spanish, light and dark, by keyboard alone. What the engine does not list in `about.methods` is not shown.
