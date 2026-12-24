@@ -16,7 +16,8 @@ const words = {
 };
 const bytes = (/** @type {string} */ text) => new TextEncoder().encode(text).length;
 const parent = (/** @type {string} */ path) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
-const lines = (/** @type {string} */ text) => (text === "" ? [] : text.replace(/\n$/, "").split("\n"));
+/** The last line says it when no end of line comes after it, as in Git. */
+const lines = (/** @type {string} */ text) => (text === "" ? [] : (text.endsWith("\n") ? text.slice(0, -1) : `${text}\n\\ No newline at end of file`).split(/\n(?!\\ No newline at end of file$)/));
 
 /** One hunk around everything that is different. @param {string} path @param {string | undefined} before @param {string | undefined} after */
 function change(path, before, after) {
