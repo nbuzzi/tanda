@@ -213,7 +213,7 @@ pub fn parts(arg: &Arg) -> impl Iterator<Item = &Expr> {
 fn any(e: &Expr, ask: &mut dyn FnMut(&Expr) -> bool) -> bool {
     use ExprKind::*;
     match &e.kind {
-        Const(_) | Local(_) | FuncRef(_) | Lambda(_) | Break | Continue | Return(None) => false,
+        Const(_) | Local(_) | FuncRef(_) | Lambda(_) | Break(_) | Continue(_) | Return(None) => false,
         Let { value: a, .. }
         | Unary(_, a)
         | IntToFloat(a)

@@ -49,9 +49,19 @@ pub struct Frame {
     pub locals: Vec<Local>,
     /// Slots of the frame outside
     pub captures: Vec<u32>,
-    /// One for each loop around: does it have a `break`
-    pub loops: Vec<bool>,
+    /// The loops around, from the outermost one
+    pub loops: Vec<Loop>,
     pub tries: u32,
+}
+
+#[derive(Default)]
+pub struct Loop {
+    /// Without its quote
+    pub label: Option<String>,
+    /// It stands around the value of a `while let`, which a program sees as outside of the loop.
+    pub hidden: bool,
+    /// It has a `break`.
+    pub stops: bool,
 }
 
 /// A name that was found.

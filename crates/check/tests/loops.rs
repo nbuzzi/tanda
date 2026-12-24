@@ -39,6 +39,36 @@ fn while_let_runs_until_the_pattern_does_not_fit() {
 }
 
 #[test]
+fn labels_say_which_loop() {
+    all(&[
+        ("let mut out = []; 'out: for i in 0..5 { for j in 0..5 { if j > i { continue 'out; } if i == 3 { break 'out; } out.push((i, j)); } } out.len()", "6"),
+        ("let mut n = 0; 'a: loop { 'b: while true { loop { n += 1; if n < 3 { continue 'b; } if n < 5 { break 'b; } break 'a; } } } n", "5"),
+        // The nearest one, and the one inside without a label
+        ("let mut n = 0; 'a: for i in 0..3 { 'a: for j in 0..3 { n += 1; break 'a; } n += 10; } n", "33"),
+        ("let mut n = 0; 'a: for i in 0..3 { for j in 0..3 { break; } n += 1; } n", "3"),
+        ("let mut n = 0; 'a: while let Some(x) = [1, 2, 3].get(n) { n += 1; for i in 0..x { if i == 1 { break 'a; } continue 'a; } } n", "3"),
+        // `break` in what a loop goes over belongs to the loop around it.
+        ("let mut n = 0; loop { n += 1; while let Some(x) = { if n > 2 { break; } [1].get(n) } { } } n", "3"),
+        ("let mut n = 0; 'a: for i in 0..9 { while let Some(x) = { if i == 2 { break 'a; } if i < 5 { continue 'a; } Some(1) } { } n += 1; } n", "0"),
+        ("let mut n = 0; 'a: for i in 0..4 { for j in { if i == 2 { continue 'a; } 0..i } { n += 1; } } n", "4"),
+        ("let mut n = 0; for i in 0..4 { while { if i == 2 { break; } false } { } n += 1; } n", "2"),
+    ]);
+    assert_eq!(gives("fn f() -> Int { 'a: loop { loop { return 1; } } }\nf()"), "Int");
+    ok("'unused: loop { break; }");
+}
+
+#[test]
+fn a_label_that_is_not_there() {
+    has("for x in [1] { break 'out; }", &["C010", "no loop 'out around this"]);
+    has("'outer: for x in [1] { break 'outr; }", &["C010", "did you mean \"'outer\"?"]);
+    assert_eq!(fixed("'outer: for x in [1] { continue 'outr; }"), "'outer: for x in [1] { continue 'outer; }");
+    has("'a: for x in [1] { } loop { break 'a; }", &["C010", "'a"]);
+    has("'a: while let Some(x) = { break 'a; Some(1) } { }", &["C010", "'a"]);
+    has("'a: for x in [1] { [2].each(|y| { break 'a; }); }", &["C050", "'a", "function"]);
+    has("'a: for x in [1] { [2].each(|y| { for z in [1] { continue 'a; } }); }", &["C050", "'a"]);
+}
+
+#[test]
 fn while_let_has_the_types_of_if_let() {
     assert_eq!(gives("while let Some(x) = [1].get(3) { x; }"), "()");
     has("while let Some(x) = 5 { }", &["C041"]);

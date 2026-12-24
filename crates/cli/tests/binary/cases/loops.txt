@@ -27,3 +27,89 @@ fn first_long(texts: [Str], most: Int) -> Option<Str> {
 (first_long(["a bbbb", "one"], 3), first_long(["x yyyyy", "a b c", "a b"], 3), first_long([], 3))
 --- 0
 ["a bbbb!",null,null]
+
+=== continue with a label lets go of a text and a list at every level
+let words = ["ab", "ñ", "c"];
+let mut out: [Str] = [];
+let mut all: [[Str]] = [];
+'word: for w in words {
+  let mut seen = [w + "!"];
+  let mark = f"<{w}>";
+  for c in (w + "x") {
+    let mut here = [c, mark];
+    let twice = c + c;
+    let mut n = 0;
+    while let Some(last) = here.pop() {
+      let line = last + twice;
+      n += 1;
+      if c == "x" { out.push(line); continue 'word; }
+      if n == 2 && w == "c" { continue 'word; }
+      seen.push(line);
+    }
+    all.push(seen);
+  }
+  out.push("never");
+}
+(out, all)
+--- 0
+[["<ab>xx","<ñ>xx"],[["ab!","<ab>aa","aaa"],["ab!","<ab>aa","aaa","<ab>bb","bbb"],["ñ!","<ñ>ññ","ñññ"]]]
+
+=== break with a label out of try blocks, and an error after it is not caught
+let mut log: [Str] = [];
+for round in 1..=3 {
+  let name = f"r{round}";
+  'out: for xs in [[name, "a"], ["b"], [name + name]] {
+    let copy = xs + ["end"];
+    let inside = try {
+      for x in copy {
+        let more = [x, name];
+        let deep = try {
+          if x == "b" && round > 1 { break 'out; }
+          if x == "end" { continue 'out; }
+          assert x != name, more.join("-");
+          more.join("+")
+        };
+        log.push(match deep { Ok(t) => t, Err(e) => e });
+      }
+      log.push("never");
+    };
+    log.push(f"{inside.is_ok()}");
+  }
+}
+print(log.join(" "));
+let r = try { 'a: loop { let t = ["x", "y"]; loop { let u = t + ["z"]; try { let v = u.join(""); if v.len() == 3 { break 'a; } }; } } [1][5] };
+print(f"{r.is_err()}");
+[1][5]
+--- 1
+r1-r1 (assert x != name: left is "r1", right is "r1") a+r1 b+r1 r1r1+r1 r2-r2 (assert x != name: left is "r2", right is "r2") a+r2 r3-r3 (assert x != name: left is "r3", right is "r3") a+r3
+true
+R002 25:1 no item 5 in a list of 1
+[1][5]
+
+=== return through loops with labels, with something alive in each
+fn find(rows: [[Str]], want: Str) -> (Str, [Str]) {
+  let head = "found " + want;
+  'row: for (i, row) in rows.enumerate() {
+    let tag = f"{i}:";
+    let mut left = row;
+    'cell: loop {
+      let Some(cell) = left.pop() else { continue 'row };
+      let pieces = cell.chars();
+      for (j, c) in pieces.enumerate() {
+        let near = [tag, cell, c];
+        if c == "-" { continue 'cell; }
+        if c == "." { break 'row; }
+        let t = try { if c == want { return (head + f" {j}", near + left); } near.len() };
+        t.or(0);
+      }
+    }
+  }
+  (head + "?", [])
+}
+print(f"{find([["a", "bé"], ["-c", "xc"]], "c")}");
+print(f"{find([["-c"], ["c."], ["."]], "z")}");
+print(f"{find([[], ["-c"]], "c")}");
+--- 0
+["found c 1",["1:","xc","c","-c"]]
+["found z?",[]]
+["found c?",[]]

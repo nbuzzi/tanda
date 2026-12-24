@@ -20,9 +20,9 @@ pub fn parts(e: &mut ExprKind) -> Vec<Node<'_>> {
         | ExprKind::Float(_)
         | ExprKind::Str(_)
         | ExprKind::Name(_)
-        | ExprKind::Break
-        | ExprKind::Continue
         | ExprKind::Return(None) => vec![],
+        ExprKind::Break(label) | ExprKind::Continue(label) => label.iter_mut().map(N::Name).collect(),
+        ExprKind::Label(name, e) => vec![N::Name(name), N::Expr(e)],
         ExprKind::Interp(parts) => {
             let values = parts.iter_mut().filter_map(|p| if let Part::Value(e, _) = p { Some(N::Expr(e)) } else { None });
             values.collect()

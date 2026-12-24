@@ -381,6 +381,7 @@ impl Doctor<'_> {
                     | ExprKind::While { .. }
                     | ExprKind::WhileLet { .. }
                     | ExprKind::For { .. }
+                    | ExprKind::Label(..)
             );
             for part in parts(&mut e.kind) {
                 if let Node::Expr(e) = part {
@@ -445,7 +446,7 @@ impl Types {
             }
         };
         match &e.kind {
-            K::Const(_) | K::Local(_) | K::FuncRef(_) | K::Break | K::Continue | K::Return(None) => {}
+            K::Const(_) | K::Local(_) | K::FuncRef(_) | K::Break(_) | K::Continue(_) | K::Return(None) => {}
             K::Block { items, .. } | K::List(items) | K::Tuple(items) | K::Record(items) | K::Variant(_, items) | K::Call(_, items) => {
                 items.iter().for_each(|e| self.expr(e))
             }

@@ -370,8 +370,8 @@ impl<'a> Resolver<'a> {
             | ExprKind::Int(_)
             | ExprKind::Float(_)
             | ExprKind::Str(_)
-            | ExprKind::Break
-            | ExprKind::Continue
+            | ExprKind::Break(_)
+            | ExprKind::Continue(_)
             | ExprKind::Return(None) => {}
             ExprKind::Name(text) => {
                 if let Some(def) = self.local(text).or_else(|| self.top.get(text.as_str()).copied()) {
@@ -449,6 +449,7 @@ impl<'a> Resolver<'a> {
                 self.ask(name, Of::Value(of.span), Short::No);
             }
             ExprKind::Block(b) | ExprKind::Loop(b) | ExprKind::Try(b) => self.block(b),
+            ExprKind::Label(_, e) => self.expr(e),
             ExprKind::If { cond, then, other } => {
                 self.expr(cond);
                 self.block(then);

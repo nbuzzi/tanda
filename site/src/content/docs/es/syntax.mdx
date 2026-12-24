@@ -362,7 +362,25 @@ negative
 | `while let pattern = e { ... }` | mientras el patrón coincida con el valor, que se calcula de nuevo cada vez |
 | `loop { ... }` | hasta un `break` o un `return` |
 
-`for` recorre una lista, un rango, los caracteres de un texto, la lista que hay en un Json, y un mapa, que da pares en el orden en que entraron. `break` sale del bucle más interno y `continue` empieza su próxima vuelta. Los bucles no tienen valor ni etiquetas.
+`for` recorre una lista, un rango, los caracteres de un texto, la lista que hay en un Json, y un mapa, que da pares en el orden en que entraron. `break` sale del bucle más interno y `continue` empieza su próxima vuelta. Los bucles no tienen valor.
+
+Con una etiqueta se refieren a un bucle de más afuera: `break 'out` sale del bucle que empieza con `'out:`, y `continue 'out` empieza su próxima vuelta.
+
+```tanda
+let rows = [[1, 2], [3, -4, 5], [6]];
+let mut good: [[Int]] = [];
+'row: for row in rows {
+  for n in row {
+    if n < 0 { continue 'row; }
+  }
+  good.push(row);
+}
+good
+```
+
+```text output
+[[1,2],[6]]
+```
 
 ```tanda
 let mut found = [];

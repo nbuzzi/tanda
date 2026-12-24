@@ -101,8 +101,9 @@ pub fn expr(e: &Expr) -> String {
         ExprKind::WhileLet { pat: p, value, body } => format!("while let {} = {} {}", pat(p), expr(value), block(body)),
         ExprKind::For { pat: p, iter, body } => format!("for {} in {} {}", pat(p), expr(iter), block(body)),
         ExprKind::Loop(b) => format!("loop {}", block(b)),
-        ExprKind::Break => "break".into(),
-        ExprKind::Continue => "continue".into(),
+        ExprKind::Label(name, inner) => format!("'{}: {}", name.text, expr(inner)),
+        ExprKind::Break(label) => leave("break", label),
+        ExprKind::Continue(label) => leave("continue", label),
         ExprKind::Return(e) => e.as_ref().map_or("return".into(), |e| format!("return {}", expr(e))),
         ExprKind::Lambda { params, body } => {
             let params = join(params, |(p, t)| pat(p) + &t.as_ref().map_or(String::new(), |t| format!(": {}", ty(t))));
@@ -114,6 +115,10 @@ pub fn expr(e: &Expr) -> String {
             format!("assert {}{}", expr(cond), msg.as_ref().map_or(String::new(), |m| format!(" says {}", expr(m))))
         }
     }
+}
+
+fn leave(word: &str, label: &Option<Name>) -> String {
+    label.as_ref().map_or(word.into(), |l| format!("{word} '{}", l.text))
 }
 
 pub fn ty(t: &TypeExpr) -> String {

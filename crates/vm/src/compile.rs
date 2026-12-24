@@ -97,6 +97,8 @@ struct Around {
     next: Next,
     trys: u32,
     bound: usize,
+    /// What the loop itself holds: the list that it goes over and its item. A jump that also leaves a loop around it lets go of them.
+    held: Vec<R>,
 }
 
 /// The function that is being compiled, or the lambda inside of it that becomes part of it.
@@ -532,7 +534,7 @@ impl<'e> Compiler<'e> {
                 let top = self.here();
                 let mut out = vec![];
                 self.cond(cond, false, &mut out);
-                self.enter(Next::Back(top));
+                self.enter(Next::Back(top), vec![]);
                 self.go(body, Dst::None);
                 self.emit(Op::Loop { to: top });
                 out.extend(self.leave().0);
@@ -540,23 +542,29 @@ impl<'e> Compiler<'e> {
                 self.unit(dst);
             }
             ExprKind::For { pat, iter, body } => self.for_each(pat, iter, body, dst),
-            ExprKind::Break | ExprKind::Continue => {
-                let Some(around) = self.scope.loops.last() else { return self.broken("no loop here") };
+            ExprKind::Break(depth) | ExprKind::Continue(depth) => {
+                let goes_on = matches!(e.kind, ExprKind::Continue(_));
+                let Some(to) = self.scope.loops.len().checked_sub(*depth as usize + 1) else { return self.broken("no loop here") };
+                let (around, inner) = (&self.scope.loops[to], &self.scope.loops[to + 1..]);
                 let (trys, bound, whole) = (around.trys, around.bound, around.span);
-                self.end_trys(trys);
-                self.clear(bound);
-                let back = match around_next(&self.scope.loops) {
-                    Some(top) if matches!(e.kind, ExprKind::Continue) => Some(top),
+                let back = match around.next {
+                    Next::Back(top) if goes_on => Some(top),
                     _ => None,
                 };
+                let held: Vec<R> = inner.iter().rev().flat_map(|l| l.held.iter().copied()).collect();
+                self.end_trys(trys);
+                self.clear(bound);
+                for reg in held {
+                    self.emit(Op::Clear(reg));
+                }
                 let span = replace(&mut self.span, whole);
                 let at = self.emit(back.map_or(Op::Jump { to: 0 }, |to| Op::Loop { to }));
                 self.span = span;
-                if let (Some(around), None) = (self.scope.loops.last_mut(), back) {
-                    match &mut around.next {
-                        Next::Jumps(jumps) if matches!(e.kind, ExprKind::Continue) => jumps.push(at),
-                        _ => around.breaks.push(at),
-                    }
+                let around = &mut self.scope.loops[to];
+                match &mut around.next {
+                    _ if back.is_some() => {}
+                    Next::Jumps(jumps) if goes_on => jumps.push(at),
+                    _ => around.breaks.push(at),
                 }
             }
             ExprKind::Return(value) => match (&self.scope.exit, value) {
@@ -1256,8 +1264,9 @@ impl<'e> Compiler<'e> {
 
     // Loops
 
-    fn enter(&mut self, next: Next) {
-        self.scope.loops.push(Around { span: self.span, breaks: vec![], next, trys: self.scope.trys, bound: self.bound.len() });
+    fn enter(&mut self, next: Next, held: Vec<R>) {
+        let (trys, bound) = (self.scope.trys, self.bound.len());
+        self.scope.loops.push(Around { span: self.span, breaks: vec![], next, trys, bound, held });
     }
 
     /// The jumps of `break`, and those of `continue`.
@@ -1279,7 +1288,8 @@ impl<'e> Compiler<'e> {
         let (first, second) = both.map_or((pat, None), |(k, v)| (k, Some(v)));
         let (a, b) = (self.item(first), second.map(|v| self.item(v)));
         let iter = self.open(iter);
-        self.enter(Next::Jumps(vec![]));
+        let held = if iter.kind == Kind::Ints { vec![] } else { [Some(iter.state), Some(a), b].into_iter().flatten().collect() };
+        self.enter(Next::Jumps(vec![]), held);
         for (pat, reg) in [Some(first), second].into_iter().flatten().zip([Some(a), b].into_iter().flatten()) {
             if !matches!(pat, Pat::Bind(_) | Pat::Any) {
                 let mut never = vec![];
@@ -1717,13 +1727,6 @@ impl<'e> Compiler<'e> {
             }
             _ => self.broken(&format!("the builtin {name} cannot be called like this")),
         }
-    }
-}
-
-fn around_next(loops: &[Around]) -> Option<u32> {
-    match loops.last()?.next {
-        Next::Back(top) => Some(top),
-        Next::Jumps(_) => None,
     }
 }
 

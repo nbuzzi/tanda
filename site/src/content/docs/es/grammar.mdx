@@ -90,12 +90,14 @@ Una declaración dentro de un bloque significa lo mismo que una en el nivel supe
 block       = "{" { declaration | statement } [ expression ] "}" ;
 statement   = let | expression end | block-like ;
 let         = "let" [ "mut" ] pattern [ ":" type ] "=" expression [ "else" block ] end ;
-block-like  = block | if | match | while | for | loop | try ;
+block-like  = block | if | match | [ label ":" ] ( while | for | loop ) | try ;
+label       = "'" name ;
 end         = ";" | ? a line break before a token that cannot go on with the statement ?
             | ? before "}" or the end of the program ? ;
 ```
 
 - La expresión del final, sin `;`, es el valor del bloque o del programa.
+- `'name:` es una etiqueta solo cuando la línea no se puede leer con un texto entre comillas simples ahí. La etiqueta de `break` y `continue` va en la misma línea.
 - Una sentencia que empieza con una de `block-like` termina en su `}`, así que una línea posterior que empieza con `-`, `*`, `(` o `[` es otra sentencia. Solo continúa si sigue `.`, `?` o un operador que no puede empezar una expresión.
 
 ## Expresiones
@@ -136,7 +138,7 @@ primary     = int | float | text | ftext | "true" | "false"
             | "[" [ arguments ] "]"
             | "[" expression ";" expression "]"
             | record | map | lambda | block-like
-            | "return" [ expression ] | "break" | "continue"
+            | "return" [ expression ] | "break" [ label ] | "continue" [ label ]
             | "assert" expression [ "," expression ] ;
 
 record      = [ name ] "{" [ field-value { "," field-value } [ "," ] ] [ ".." expression ] "}" ;

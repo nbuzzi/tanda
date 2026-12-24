@@ -206,8 +206,10 @@ pub enum ExprKind {
         body: Block,
     },
     Loop(Block),
-    Break,
-    Continue,
+    /// `'out: for ...`. What is inside is a loop. The name stands without its quote.
+    Label(Name, Box<Expr>),
+    Break(Option<Name>),
+    Continue(Option<Name>),
     Return(Option<Box<Expr>>),
     Lambda {
         params: Vec<(Pat, Option<TypeExpr>)>,

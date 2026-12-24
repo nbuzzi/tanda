@@ -425,7 +425,11 @@ impl<'a> Parser<'a> {
                 self.at = i + 1;
                 return;
             }
-            if i >= failed && i > start && token.nl && matches!(token.tok, Tok::Word(w) if starts_stmt(w)) {
+            if i >= failed
+                && i > start
+                && token.nl
+                && (matches!(token.tok, Tok::Word(w) if starts_stmt(w)) || matches!(token.tok, Tok::Label(_)))
+            {
                 self.at = i;
                 return;
             }

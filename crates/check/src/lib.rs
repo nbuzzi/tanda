@@ -79,6 +79,8 @@ pub(crate) struct Cx<'a> {
     pub f: Fun,
     /// The value of the next expression is not used, so its branches may differ.
     pub discard: bool,
+    /// The label of the loop that is checked next
+    pub label: Option<String>,
 }
 
 impl<'a> Cx<'a> {
@@ -96,6 +98,7 @@ impl<'a> Cx<'a> {
             unknown: HashSet::new(),
             f: Fun::default(),
             discard: false,
+            label: None,
         }
     }
 

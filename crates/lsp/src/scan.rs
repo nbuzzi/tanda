@@ -1,5 +1,6 @@
 //! A rough cut of a text into words, signs, texts and comments. The parser refuses a broken program as a whole; this never refuses
 //! anything, so it says where the cursor is while a line is being written.
+use tanda_syntax::Labels;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -33,7 +34,7 @@ pub fn word_byte(b: u8) -> bool {
 }
 
 pub fn scan(src: &str) -> Vec<Bit> {
-    let mut s = Scan { bytes: src.as_bytes(), at: 0, bits: vec![], holes: 0 };
+    let mut s = Scan { src, bytes: src.as_bytes(), labels: Labels::default(), at: 0, bits: vec![], holes: 0 };
     while s.at < s.bytes.len() {
         s.code(false);
     }
@@ -45,7 +46,9 @@ const SIGNS: &[&[u8]] = &[b"..=", b"::", b"->", b"=>", b"||", b"&&", b"..", b"==
 const MAX_HOLES: usize = 100;
 
 struct Scan<'a> {
+    src: &'a str,
     bytes: &'a [u8],
+    labels: Labels,
     at: usize,
     bits: Vec<Bit>,
     holes: usize,
@@ -78,9 +81,13 @@ impl Scan<'_> {
                 }
                 b'"' => self.text(start, false, false),
                 b'\'' => {
+                    let leaves = self.bits.last().is_some_and(|b| matches!(b.text(self.src), "break" | "continue"));
                     let mark = self.bits.last().is_some_and(|p| p.end == start && matches!(self.bytes[p.start], b'&'));
                     if mark {
                         self.at += 1
+                    } else if let Some(end) = self.labels.end(self.src, start, leaves) {
+                        self.at = end;
+                        self.push(Kind::Word, start, false, false);
                     } else {
                         self.text(start, false, false)
                     }
@@ -248,6 +255,8 @@ mod tests {
         assert_eq!(cut(r#"f"a{x.y("}")}b" + 'c'"#), ["f\"a", "{", "x", ".", "y", "(", "\"}\"", ")", "}", "b\"", "+", "'c'"]);
         assert_eq!(cut("r#\"a\"b\"# 1.5 1..2 a::b"), ["r#\"a\"b\"#", "1.5", "1", "..", "2", "a", "::", "b"]);
         assert_eq!(cut("/* a /* b */ */ x // y\nz"), ["/* a /* b */ */", "x", "// y", "z"]);
+        assert_eq!(cut("'a: for c in ['x'] { break 'a; }"), ["'a", ":", "for", "c", "in", "[", "'x'", "]", "{", "break", "'a", ";", "}"]);
+        assert_eq!(cut("['a: for b', 'c']"), ["[", "'a: for b'", ",", "'c'", "]"]);
     }
 
     #[test]

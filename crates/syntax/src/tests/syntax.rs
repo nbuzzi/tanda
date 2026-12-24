@@ -80,6 +80,37 @@ fn texts() {
     ]);
 }
 
+/// A label begins like a text in single quotes. Whatever was a text stays one.
+#[test]
+fn labels_and_texts_in_single_quotes() {
+    check(&[
+        ("'a:\n  while b { }", "'a: while b {}"),
+        ("let x = 'a: loop { }", "let x = 'a: loop {};"),
+        ("'a: for c in ['x', 'y'] { }", "'a: for c in [\"x\", \"y\"] {}"),
+        ("'a: for c in t.split(',') { break 'a }", "'a: for c in t.split(\",\") {break 'a}"),
+        ("'a: for c in t.split(',').zip(u.split(' ')) { }", "'a: for c in t.split(\",\").zip(u.split(\" \")) {}"),
+        ("'a: for c in f(\"it's\") { }", "'a: for c in f(\"it's\") {}"),
+        ("'a: loop { } // don't", "'a: loop {}"),
+        ("'a: loop { 'b: loop { continue 'a } }", "'a: loop {'b: loop {continue 'a}}"),
+        ("'a: loop { if b { break 'a } f('x') }", "'a: loop {if b {break 'a}; f(\"x\")}"),
+        ("'_a1: loop { break '_a1 // it's over\n}", "'_a1: loop {break '_a1}"),
+        ("loop { break\n'a' }", "loop {break; \"a\"}"),
+        // Texts
+        ("'a: for b'", "\"a: for b\""),
+        ("f('a: loop', 'b')", "f(\"a: loop\", \"b\")"),
+        ("['a: for x', 'b: while y', \"c\"]", "[\"a: for x\", \"b: while y\", \"c\"]"),
+        ("{'a: loop {': 1}", "map{\"a: loop {\": 1}"),
+        ("'a: loop' == b", "(\"a: loop\" == b)"),
+        ("'a: loop' and b", "(\"a: loop\" && b)"),
+        ("if x == 'a: loop' { 1 } else { 2 }", "if (x == \"a: loop\") {1} else {2}"),
+        ("['a: loop', r'\\d', f'{b}', '''c''']", "[\"a: loop\", \"\\\\d\", f(b), \"c\"]"),
+        ("'a: loop' # don't", "\"a: loop\""),
+        ("'a: it\\'s for'", "\"a: it's for\""),
+        ("f\"{m['a: loop']}\"", "f(m[\"a: loop\"])"),
+        ("{'names': 'a'}", "map{\"names\": \"a\"}"),
+    ]);
+}
+
 #[test]
 fn long_texts_lose_their_indentation() {
     check(&[
@@ -182,6 +213,8 @@ fn control_flow() {
         ("while let (1 | 2, a) = xs.pop()? { } b", "while let (1 | 2, a,) = xs.pop()? {}; b"),
         ("while let Row { size, .. } = (Row { size: 1 }) { }", "while let Row{size: size ..} = Row{size: 1} {}"),
         ("loop { if a { break } continue }", "loop {if a {break}; continue}"),
+        ("'out: for x in xs { break 'out; continue 'out }", "'out: for x in xs {break 'out; continue 'out}"),
+        ("'a: while a { 'b: loop { if b { break 'a } continue 'b } }", "'a: while a {'b: loop {if b {break 'a}; continue 'b}}"),
         ("for (k, v) in m { }", "for (k, v,) in m {}"),
         ("for i in 0..n { }", "for i in (0..n) {}"),
         ("let f = || return", "let f = || return;"),

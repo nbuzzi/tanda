@@ -94,7 +94,10 @@ fn explains_what_does_not_exist_here() {
     one("f() = 1", "P008 1:1 this cannot be assigned");
     one("(a, 1) = b", "P008 1:5 this cannot be assigned");
     one("if let Some(x) = a && b { }", "P007 1:18 `if let` takes one value");
-    one("'outer: for x in xs { }\nf();", "P007 1:1 loops have no labels");
+    one("'a: { }\nf();", "P007 1:1 only `for`, `while` and `loop` have a label");
+    one("'names: 1\nf();", "P003 1:1 this text is not closed, expected `'`");
+    one("loop { continue 'a 5 }", "P001 1:20 expected `;`, found `5` fix: ;");
+    one("loop { continue 'a' }", "P001 1:17 expected `;`, found a text fix: ;");
     one("a ^ b", "P007 1:3 there is no `^`: bits are joined with `x.bit_xor(y)`, and a power is `x.pow(n)`");
     one("~a", "P007 1:1 there is no `~`, use `x.bit_not()`");
     one("1 << 4", "P007 1:3 there is no `<<`, use `x.shl(n)`");

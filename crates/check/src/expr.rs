@@ -2,7 +2,7 @@
 use crate::calls::Arg;
 use crate::effects;
 use crate::settle::Job;
-use crate::typing::{bad, cst, ex, is_postfix, list, option, same_names, two_names, unit, Kind};
+use crate::typing::{bad, cst, ex, is_postfix, list, option, same_names, two_names, unit, Kind, Loop};
 use crate::wants::Want;
 use crate::Cx;
 use std::sync::Arc;
@@ -106,6 +106,7 @@ impl Cx<'_> {
         let hint = hint.map(|t| self.shallow(t)).filter(|t| !matches!(t, Type::Var(_) | Type::Never));
         let hint = hint.as_ref();
         let discard = std::mem::take(&mut self.discard) || hint == Some(&Type::Unit);
+        let label = self.label.take();
         match &e.kind {
             A::Unit => unit(span),
             A::Bool(b) => cst(Value::Bool(*b), Type::Bool, span),
@@ -302,26 +303,28 @@ impl Cx<'_> {
             }
             A::While { cond, body } => {
                 let cond = self.check(cond, &Type::Bool);
-                let (body, _) = self.pass(body);
+                let (body, _) = self.pass(label, body);
                 ex(ExprKind::While(Box::new(cond), Box::new(body)), Type::Unit, span)
             }
             // `loop { match value { pat => body, _ => break } }`
             A::WhileLet { pat, value, body } => {
-                // The value is outside of this loop, like the condition of a `while`.
+                // For the program the value is outside of this loop, like the condition of a `while`.
+                self.frame().loops.push(Loop { hidden: true, ..Loop::default() });
                 let value = Box::new(self.expr(value, None));
+                self.frame().loops.pop();
                 let ty = self.known(&value.ty);
                 let mark = self.frame().locals.len();
                 let pat = self.pattern(pat, &ty, false, true);
-                let (body, _) = self.pass(body);
+                let (body, _) = self.pass(label, body);
                 self.frame().locals.truncate(mark);
-                let ends = ex(ExprKind::Break, Type::Never, span);
+                let ends = ex(ExprKind::Break(0), Type::Never, span);
                 let arms = [(pat, body), (Pat::Any, ends)].map(|(pat, body)| Arm { pat, guard: None, body });
                 let turn = ex(ExprKind::Match { value, arms: arms.into() }, Type::Unit, span);
                 let forever = cst(Value::Bool(true), Type::Bool, span);
                 ex(ExprKind::While(Box::new(forever), Box::new(turn)), Type::Unit, span)
             }
             A::Loop(body) => {
-                let (body, stops) = self.pass(body);
+                let (body, stops) = self.pass(label, body);
                 let forever = cst(Value::Bool(true), Type::Bool, span);
                 let ty = if stops { Type::Unit } else { Type::Never };
                 ex(ExprKind::While(Box::new(forever), Box::new(body)), ty, span)
@@ -337,21 +340,25 @@ impl Cx<'_> {
                 let mark = self.frame().locals.len();
                 let pat = self.pattern(pat, &item, false, false);
                 self.frame().locals[mark..].iter_mut().for_each(|local| local.item = true);
-                let (body, _) = self.pass(body);
+                let (body, _) = self.pass(label, body);
                 self.frame().locals.truncate(mark);
                 ex(ExprKind::For { pat, iter: Box::new(iter), body: Box::new(body) }, Type::Unit, span)
             }
-            A::Break | A::Continue => {
-                let stops = matches!(e.kind, A::Break);
-                let word = if stops { "break" } else { "continue" };
-                match self.frame().loops.last_mut() {
-                    Some(has) => *has |= stops,
-                    None => {
-                        self.error("C050", span, format!("{word} is not inside of a loop"));
-                        return bad(span);
-                    }
+            A::Label(name, inner) => {
+                self.label = Some(name.text.clone());
+                self.discard = discard;
+                self.expr(inner, hint)
+            }
+            A::Break(label) => {
+                let Some(depth) = self.target("break", label.as_ref(), span) else { return bad(span) };
+                if let Some(around) = self.frame().loops.iter_mut().nth_back(depth) {
+                    around.stops = true;
                 }
-                ex(if stops { ExprKind::Break } else { ExprKind::Continue }, Type::Never, span)
+                ex(ExprKind::Break(depth as u32), Type::Never, span)
+            }
+            A::Continue(label) => {
+                let Some(depth) = self.target("continue", label.as_ref(), span) else { return bad(span) };
+                ex(ExprKind::Continue(depth as u32), Type::Never, span)
             }
             A::Return(value) => {
                 let frame = self.frame();
@@ -404,11 +411,38 @@ impl Cx<'_> {
     }
 
     /// A loop body, and whether it has a `break`.
-    fn pass(&mut self, body: &Block) -> (Expr, bool) {
-        self.frame().loops.push(false);
+    fn pass(&mut self, label: Option<String>, body: &Block) -> (Expr, bool) {
+        self.frame().loops.push(Loop { label, ..Loop::default() });
         let body = self.block(body, None, true);
-        let stops = self.frame().loops.pop().unwrap_or(false);
+        let stops = self.frame().loops.pop().is_some_and(|l| l.stops);
         (self.dropped(body), stops)
+    }
+
+    /// How many loops `break` or `continue` leaves before the one that it means.
+    fn target(&mut self, word: &str, label: Option<&ast::Name>, span: Span) -> Option<usize> {
+        let loops: &[Loop] = self.f.frames.last().map_or(&[], |f| &f.loops);
+        let seen = || loops.iter().rev().enumerate().filter(|(_, l)| !l.hidden);
+        let Some(name) = label else {
+            let found = seen().next().map(|(depth, _)| depth);
+            if found.is_none() {
+                self.error("C050", span, format!("{word} is not inside of a loop"));
+            }
+            return found;
+        };
+        let is = |l: &Loop| l.label.as_deref() == Some(&name.text);
+        if let Some((depth, _)) = seen().find(|(_, l)| is(l)) {
+            return Some(depth);
+        }
+        let quoted = format!("'{}", name.text);
+        if self.f.frames.iter().any(|f| f.loops.iter().any(is)) {
+            let msg = format!("{word} cannot leave the function that it is in, and {quoted} is a loop around that one");
+            self.error("C050", span, msg);
+            return None;
+        }
+        let labels: Vec<String> = seen().filter_map(|(_, l)| l.label.as_ref()).map(|l| format!("'{l}")).collect();
+        let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+        self.unknown("C010", &format!("no loop {quoted} around this"), &quoted, name.span, &labels, "");
+        None
     }
 
     /// The only branch of an `if`. Nothing when it gives a value that would be missing without it.

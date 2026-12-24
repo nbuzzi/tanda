@@ -68,6 +68,11 @@ fn every_rule() {
         ("while let Some(y) = xs.get(100) { }", 0),
         ("let mut n = 0; while let true = even(n) { n += 1; }", 1 + 2),
         ("let mut n = 0; while even(n) { n += 1; }", 1 + 2),
+        // The turn of each loop that goes on is counted, and not the one that is left
+        ("'a: for i in 0..3 { for j in 0..5 { if j == 1 { continue 'a; } } }", 3 + 3 * 2),
+        ("'a: for i in 0..3 { for j in 0..5 { if j == 1 { break 'a; } } }", 1 + 2),
+        ("let mut n = 0; 'a: while n < 3 { n += 1; loop { continue 'a; } }", 3),
+        ("let mut n = 0; 'a: loop { loop { n += 1; if n == 4 { break 'a; } } }", 3),
         // Looking at one place of Bytes costs nothing: only making them does
         ("let b = t.bytes(); b.get(1); b.int_be(0, 2); b.int_le(0, 2);", 8),
         ("let b = t.bytes(); b.float_be(0, 4); b.float_le(1, 8);", 8),

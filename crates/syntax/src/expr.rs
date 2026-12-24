@@ -30,7 +30,7 @@ impl<'a> Parser<'a> {
 
     /// As a statement or the body of an arm: `if`, `match` and blocks end at their `}`, and what follows begins something new.
     pub fn stmt_expr(&mut self) -> P<Expr> {
-        if !matches!(self.tok(), Tok::Word("if" | "match" | "while" | "for" | "loop" | "try" | "{")) {
+        if !matches!(self.tok(), Tok::Word("if" | "match" | "while" | "for" | "loop" | "try" | "{") | Tok::Label(_)) {
             return self.expr();
         }
         self.nest(|p| {
@@ -286,6 +286,8 @@ impl<'a> Parser<'a> {
         match self.tok() {
             Tok::Open => self.interp(None),
             Tok::Name(name) => self.named(name),
+            Tok::Label(_) => self.labelled(),
+            Tok::Word("break" | "continue") => self.leave(),
             Tok::Word("(") => self.paren(),
             Tok::Word("[") => self.array(),
             Tok::Word("{") => self.brace(),
@@ -315,13 +317,7 @@ impl<'a> Parser<'a> {
             Tok::Str(at) => ExprKind::Str(self.text(at)),
             Tok::Word("true") => ExprKind::Bool(true),
             Tok::Word("false") => ExprKind::Bool(false),
-            Tok::Word("continue") => ExprKind::Continue,
-            Tok::Word("break") if starts_expr(self.peek(1)) && !self.ahead(1).nl => {
-                self.bump();
-                let diag = Diag::new("P007", self.span(), "`break` gives no value, put it in a variable before");
-                return Err(self.error(diag));
-            }
-            Tok::Word("break") => ExprKind::Break,
+
             _ => return Err(self.unexpected("a value")),
         };
         self.bump();
@@ -361,6 +357,39 @@ impl<'a> Parser<'a> {
             return Err(self.error(Diag::new("P007", value.span, msg)));
         }
         Ok((Some(pat), value))
+    }
+
+    /// `'out: for x in xs { }`
+    fn labelled(&mut self) -> P<Expr> {
+        let span = self.span();
+        let Some(name) = self.label() else { return Err(self.unexpected("a value")) };
+        self.expect(":")?;
+        if !matches!(self.tok(), Tok::Word("for" | "while" | "loop")) {
+            let msg = "only `for`, `while` and `loop` have a label";
+            return Err(self.error(Diag::new("P007", self.since(span), msg)));
+        }
+        let inner = Box::new(self.nest(Self::primary)?);
+        Ok(expr(ExprKind::Label(name, inner), self.since(span)))
+    }
+
+    fn label(&mut self) -> Option<Name> {
+        let Tok::Label(text) = self.tok() else { return None };
+        Some(Name { text: text.into(), span: self.bump().span })
+    }
+
+    /// `break` and `continue`, with the label of the loop that they mean
+    fn leave(&mut self) -> P<Expr> {
+        let word = self.bump();
+        // A label with `:` begins a loop.
+        let label = if self.token().nl || self.is_ahead(1, ":") { None } else { self.label() };
+        if word.tok == Tok::Word("continue") {
+            return Ok(expr(ExprKind::Continue(label), self.since(word.span)));
+        }
+        if self.starts_expr() && !self.token().nl {
+            let diag = Diag::new("P007", self.span(), "`break` gives no value, put it in a variable before");
+            return Err(self.error(diag));
+        }
+        Ok(expr(ExprKind::Break(label), self.since(word.span)))
     }
 
     fn loop_or_try(&mut self) -> P<Expr> {
@@ -689,7 +718,7 @@ impl<'a> Parser<'a> {
 
 fn starts_expr(tok: Tok) -> bool {
     match tok {
-        Tok::Int(_) | Tok::Float(_) | Tok::Str(_) | Tok::Open => true,
+        Tok::Int(_) | Tok::Float(_) | Tok::Str(_) | Tok::Open | Tok::Label(_) => true,
         Tok::Name(name) => !matches!(name, "and" | "or"),
         Tok::Word(word) => matches!(
             word,
