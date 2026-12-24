@@ -152,6 +152,11 @@ fn every_builtin_of_the_host_is_here() {
     let p = Project::new(&[]);
     assert_eq!(p.ok("args", &[]), Value::list(vec![]));
     p.fails("R010", "no standard input", "stdin", &[]);
+    let clock = || if let Value::Float(t) = p.ok("clock", &[]) { t } else { panic!() };
+    let first = clock();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    // Not how much more: that depends on what else the computer does.
+    assert!(first >= 0.0 && clock() - first >= 0.02);
     let takes = |b: &&tanda_core::builtins::Builtin| b.run == tanda_core::builtins::Run::Host && !b.sig.starts_with("()");
     for b in tanda_core::builtins::ALL.iter().filter(takes) {
         let e = p.host.call(b.name, &[], &[]).unwrap_err();

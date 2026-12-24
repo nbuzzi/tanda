@@ -26,9 +26,24 @@ fn a_program_with_a_library() {
         (same(5), half(3.0), b.text(), old.text(), narrow(0), narrow(1), [1, 2].map(same))",
     );
     let refused = tanda(dir.path(), &["-e", &code]);
-    assert_eq!((refused.code, refused.err.as_str()), (1, "R011 needs lib(\"./shapes.so\") is more than what the user allowed\n"));
+    assert_eq!((refused.code, refused.err.as_str()), (1, "R011 needs lib(\"./shapes.so\") is more than what the user allowed, and allowing a library is allowing everything; the option --allow-lib=./shapes.so allows it\n"));
     let done = tanda(dir.path(), &["--allow-lib=./shapes.so", "-e", &code]);
     assert_eq!((done.code, done.out.as_str()), (0, "[5,1.5,\"xxc\",\"abc\",null,\"añ€\",[1,2]]\n"), "{}", done.err);
+}
+
+/// The path of the library begins at the project, and not at the file that has the `extern`.
+#[test]
+fn a_library_declared_in_another_file() {
+    let (dir, code) = with_library("fn twice(x: Int) -> Int { same(x) + same(x) }");
+    put(dir.path(), "lib/shapes.tanda", &code);
+    let main = "use \"lib/shapes.tanda\"; needs lib(\"./shapes.so\"), write; (twice(4), half(3.0))";
+    let done = tanda(dir.path(), &["--allow-lib=./shapes.so", "-e", main]);
+    assert_eq!((done.code, done.out.as_str()), (0, "[8,1.5]\n"), "{}", done.err);
+    let refused = tanda(dir.path(), &["-e", main]);
+    assert_eq!((refused.code, refused.err.as_str()), (1, "R011 needs lib(\"./shapes.so\") is more than what the user allowed, and allowing a library is allowing everything; the option --allow-lib=./shapes.so allows it\n"));
+    // What another file needs is for the program to say.
+    let silent = tanda(dir.path(), &["--allow-lib", "-e", "use \"lib/shapes.tanda\"; twice(4)"]);
+    assert!(silent.code == 2 && silent.err.contains("C060") && silent.err.contains("./shapes.so"), "{}", silent.err);
 }
 
 #[test]

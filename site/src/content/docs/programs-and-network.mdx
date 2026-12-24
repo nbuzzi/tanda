@@ -125,7 +125,19 @@ let answer = post("https://api.example.com/reports", body, {
 answer.body.json().id.int()
 ```
 
-`get` takes no headers in this version. When a service sends the request to another host, that host has to be allowed too, and it does not receive your headers.
+`request(method, url, body, headers)` is for everything else: GET with headers, HEAD, PUT, PATCH, DELETE and OPTIONS. Any status is an answer and not an error, so a program can check that something is *not* there:
+
+```tanda check
+needs net("api.example.com")
+
+let url = "https://api.example.com/reports/7";
+let gone = request("DELETE", url, "", {"Authorization": "Bearer abc"});
+assert gone.status == 204;
+request("GET", url, "", {:}).status == 404
+```
+
+When a service sends the request to another host, that host has to be allowed too, and it does not receive your headers, only the `content-type` of a body. After a 303, and for a POST also after a 301 or 302, the
+request goes on as GET without its body. In all other cases it keeps its method and body.
 
 ## Several at once
 
@@ -214,8 +226,8 @@ extern "libc.so.6" { fn strerror(code: i32) -> cstr; }
 
 ## With a plan
 
-`tanda plan` shows changes without writing them. It does not start programs, call libraries or send a `post`, because nobody can know beforehand what they would do. A program that gets
-to such a call stops there with `R011`. A `get` works.
+`tanda plan` shows changes without writing them. It does not start programs or call libraries, and does not send a `post` or a `request` that may change something, because nobody can know beforehand what they would do. A program that gets
+to such a call stops there with `R011`. A `get` works, and so does `request` with GET, HEAD and OPTIONS.
 
 To plan a program that ends with its tests, plan the part that changes files, and run the whole afterwards.
 

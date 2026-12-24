@@ -429,12 +429,10 @@ impl<'a> Parser<'a> {
                 let span = first.map_or(before.span, |t| t.span.to(before.span));
                 Some(Diag::new("P007", span, "there is no `--`, use `-= 1`").fix(span, " -= 1"))
             }
-            (Tok::Word("<"), Tok::Word("<")) if value && touches => {
-                let msg = "there are no bit operators such as `<<`: `x << n` is `x * 2.pow(n)`";
-                Some(Diag::new("P007", before.span.to(now.span), msg))
-            }
-            (Tok::Word(">"), Tok::Word(">")) if value && touches => {
-                Some(Diag::new("P007", before.span.to(now.span), "there are no bit operators such as `>>`"))
+            (Tok::Word(a @ ("<" | ">")), Tok::Word(b @ ("<" | ">" | "<=" | ">="))) if value && touches && b.starts_with(a) => {
+                let name = if a == "<" { "shl" } else { "shr" };
+                let set = if b.len() > 1 { "x = " } else { "" };
+                Some(Diag::new("P007", before.span.to(now.span), format!("there is no `{a}{b}`, use `{set}x.{name}(n)`")))
             }
             (Tok::Name("lambda"), _) => own("a function without name is written `|x| x + 1`"),
             (Tok::Name("new" | "await"), Tok::Name(_)) => {
@@ -453,7 +451,8 @@ impl<'a> Parser<'a> {
             (_, Tok::Word("=>")) => own("a function without name is written `|x| x + 1`"),
             (_, Tok::Word("**")) => own("there is no `**`, use `x.pow(n)`"),
             (_, Tok::Word("|")) if self.is_ahead(1, ">") => own("there is no `|>`, use methods: `xs.map(f)`"),
-            (_, Tok::Word("|" | "&")) => own("there are no bit operators. Conditions are joined with `&&` and `||`"),
+            (_, Tok::Word("&")) => own("there is no `&`: conditions are joined with `&&`, and bits with `x.bit_and(y)`"),
+            (_, Tok::Word("|")) => own("there is no `|`: conditions are joined with `||`, and bits with `x.bit_or(y)`"),
             (_, Tok::Name("is")) => own("there is no operator `is`, use `==`, or `x.is_none()`"),
             (_, Tok::Name("as")) => {
                 let diag =

@@ -641,6 +641,17 @@ impl<'a> Vm<'a> {
                 Value::None => {}
                 _ => return Err(fault("an Option")),
             },
+            Op::Extend(d, a) if matches!(r!(a), Value::Bytes(_)) => {
+                let Value::Bytes(more) = r!(a).clone() else { return Err(fault("Bytes")) };
+                let Value::Bytes(data) = &mut r!(d) else { return Err(fault("Bytes")) };
+                if data.len() + more.len() > self.limits.bytes {
+                    return Err(too_long(self.limits.bytes));
+                }
+                let mut cost = 0;
+                bytes(data, more.len(), &mut cost).extend_from_slice(&more);
+                self.hurry(cost);
+                self.pay(more.len() / 1024)?;
+            }
             Op::Extend(d, a) => {
                 let Value::List(more) = &r!(a) else { return Err(fault("a list")) };
                 let more = more.clone();
@@ -714,7 +725,7 @@ impl<'a> Vm<'a> {
                 let mut root = take_value(&mut r!(slot));
                 let mut cost = 0;
                 let deep = json.map_or(Ok(()), |above| nested(&value, above, &mut cost));
-                let result = set(&mut root, path, *op, value, regs, &mut cost);
+                let result = set(&mut root, path, *op, value, regs, self.limits, &mut cost);
                 self.hurry(cost);
                 r!(slot) = root;
                 result.and(deep)?;

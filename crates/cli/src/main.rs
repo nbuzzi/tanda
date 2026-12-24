@@ -8,10 +8,10 @@ mod tools;
 
 use args::{Command, Settings, Source};
 use output::Cut;
-use run::{Failure, Job, Jobs, Problem};
+use run::{Failure, Job, Jobs, Problem, Script};
 use std::io::{Read, Write};
 use std::sync::Arc;
-use tanda_core::{Error, Span};
+use tanda_core::{Error, Sources, Span};
 
 const GUIDE: &str = include_str!("../../../GUIDE.md");
 
@@ -102,9 +102,9 @@ fn job() -> Arc<Job> {
     job
 }
 
-fn source(from: &Source) -> Result<String, Stop> {
+fn source(from: &Source) -> Result<Script, Stop> {
     let bytes = match from {
-        Source::Text(text) => return Ok(text.clone()),
+        Source::Text(text) => return Ok(Script { text: text.clone(), file: None }),
         Source::File(path) => std::fs::read(path).map_err(|e| Stop(2, format!("{}: {e}", path.display())))?,
         Source::Stdin => {
             let mut bytes = vec![];
@@ -113,7 +113,8 @@ fn source(from: &Source) -> Result<String, Stop> {
         }
     };
     let text = String::from_utf8(bytes).map_err(|_| Stop(2, "the program is not UTF-8 text".into()))?;
-    Ok(text.strip_prefix('\u{feff}').map(String::from).unwrap_or(text))
+    let text = text.strip_prefix('\u{feff}').map(String::from).unwrap_or(text);
+    Ok(Script { text, file: if let Source::File(path) = from { Some(path.clone()) } else { None } })
 }
 
 fn exit_code(failure: &Failure) -> i32 {
@@ -133,14 +134,14 @@ fn refuse(failure: &Failure, set: &Settings) -> i32 {
 }
 
 /// `stdin` is false when the program itself came from there.
-fn run(source: &str, set: &Settings, stdin: bool) -> Result<i32, Stop> {
+fn run(script: &Script, set: &Settings, stdin: bool) -> Result<i32, Stop> {
     let job = job();
     let end = if set.json {
-        let report = run::run(source, set, run::Mode { plan: set.plan, stdin }, &job, output::data);
+        let report = run::run(script, set, run::Mode { plan: set.plan, stdin }, &job, output::data);
         show(&output::json(&report, set.plan).to_string());
         report.end.map(|_| ())
     } else {
-        let report = run::run(source, set, run::Mode { plan: set.plan, stdin }, &job, |value| Ok(output::Shown::new(value)));
+        let report = run::run(script, set, run::Mode { plan: set.plan, stdin }, &job, |value| Ok(output::Shown::new(value)));
         let (text, error) = output::text(&report, set.plan, if set.all { Cut::No } else { Cut::Command });
         show(&text);
         write(std::io::stderr(), &error);
@@ -150,33 +151,41 @@ fn run(source: &str, set: &Settings, stdin: bool) -> Result<i32, Stop> {
 }
 
 fn check(from: &Source, set: &Settings) -> Result<i32, Stop> {
-    let mut text = source(from)?;
-    let messages = |text: &str| {
+    let mut script = source(from)?;
+    let messages = |script: &Script| {
         let broken = |panic| vec![tanda_core::Diag::new("P000", Span::default(), format!("error inside of tanda: {panic}"))];
-        run::guarded(|| run::check(text).err().unwrap_or_default()).unwrap_or_else(broken)
+        let mut sources = Sources::new(script.text.clone());
+        let diags = run::guarded(|| run::check(&mut sources, script, set).err().unwrap_or_default()).unwrap_or_else(broken);
+        (diags, sources)
     };
     if let (true, Source::File(path)) = (set.fix, from) {
-        let fixed = fix::repair(&text, messages);
-        if fixed != text {
+        // Only the file that was named is changed. What is wrong in one that it uses is shown.
+        let own = |text: &str| {
+            let (mut diags, sources) = messages(&Script { text: text.into(), file: script.file.clone() });
+            diags.retain(|d| d.fix.as_ref().is_some_and(|fix| sources.other(fix.span).is_none()));
+            diags
+        };
+        let fixed = fix::repair(&script.text, own);
+        if fixed != script.text {
             // What was cut off in `source` stays in the file.
             let mark = if std::fs::read(path).is_ok_and(|b| b.starts_with(b"\xef\xbb\xbf")) { "\u{feff}" } else { "" };
             fix::replace(path, &format!("{mark}{fixed}")).map_err(|e| Stop(1, format!("{}: {e}", path.display())))?;
-            text = fixed;
+            script.text = fixed;
             if !set.json {
                 write(std::io::stderr(), &format!("repaired {}", path.display()));
             }
         }
     }
-    let diags = messages(&text);
+    let (diags, sources) = messages(&script);
     if !diags.is_empty() {
-        return Ok(refuse(&run::problems(diags, &text), set));
+        return Ok(refuse(&run::problems(diags, &sources), set));
     }
     show(if set.json { r#"{"ok":true}"# } else { "ok" });
     Ok(0)
 }
 
-fn test(source: &str, set: &Settings) -> Result<i32, Stop> {
-    match run::tests(source, set, &job()) {
+fn test(script: &Script, set: &Settings) -> Result<i32, Stop> {
+    match run::tests(script, set, &job()) {
         Err(failure) => Ok(refuse(&failure, set)),
         Ok(list) => {
             show(&if set.json { output::tested_json(&list).to_string() } else { output::tested(&list) });
@@ -189,7 +198,7 @@ fn undo(set: &Settings) -> Result<i32, Stop> {
     let done =
         run::guarded(|| run::undo(set, &job())).unwrap_or_else(|panic| Err(Error::new("R010", format!("error inside of tanda: {panic}"))));
     match done {
-        Err(error) => Ok(refuse(&Problem::error(error, "").into(), set)),
+        Err(error) => Ok(refuse(&Problem::alone(error).into(), set)),
         Ok(list) => {
             if set.json {
                 let list: Vec<_> = list.iter().map(|c| output::change_json(c, false)).collect();
@@ -211,7 +220,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.tanda");
         std::fs::write(&path, "\u{feff}1").unwrap();
-        assert!(matches!(source(&Source::File(path.clone())), Ok(text) if text == "1"));
+        assert!(matches!(source(&Source::File(path.clone())), Ok(script) if script.text == "1"));
         std::fs::write(&path, b"\xff\xfe1\0").unwrap();
         assert!(matches!(source(&Source::File(path)), Err(Stop(2, msg)) if msg.contains("not UTF-8")));
         assert!(matches!(source(&Source::File("/none/x.tanda".into())), Err(Stop(2, _))));

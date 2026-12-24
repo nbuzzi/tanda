@@ -72,7 +72,7 @@ pub enum ExprKind {
         value: Box<Expr>,
     },
     Unary(UnOp, Box<Expr>),
-    /// Both sides have the same type. `And` and `Or` stop early. `Add` also joins Str and lists.
+    /// Both sides have the same type. `And` and `Or` stop early. `Add` also joins Str, Bytes and lists.
     Binary(BinOp, Box<Expr>, Box<Expr>),
     IntToFloat(Box<Expr>),
     RangeToList(Box<Expr>),

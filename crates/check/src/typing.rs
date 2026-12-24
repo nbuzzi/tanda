@@ -435,6 +435,7 @@ impl Cx<'_> {
             (Type::Int | Type::Option(_), Type::Ptr) => ("null is Ptr::NULL, and other addresses only come from a library".into(), None),
             (Type::Bytes, Type::Str) => after(".text()"),
             (Type::Str, Type::Bytes) => after(".bytes()"),
+            (Type::List(t), Type::Bytes) if **t == Type::Int => after(".bytes()"),
             (Type::Unit, _) => say("this has no value"),
             (Type::Record(a), Type::Record(b)) => (difference(a, b), None),
             (Type::List(a), Type::List(b)) | (Type::Option(a), Type::Option(b)) => match (&**a, &**b) {

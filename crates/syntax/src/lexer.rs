@@ -51,10 +51,11 @@ const INT_ENDS: &[&str] = &["i8", "i16", "i32", "i64", "isize", "u8", "u16", "u3
 const ATTRIBUTES: &[&str] = &["derive", "allow", "warn", "deny", "cfg", "inline", "must_use", "test", "doc", "rustfmt", "tokio"];
 const MAX_HOLES: usize = 100;
 
-pub(crate) fn lex(src: &str) -> Lexed<'_> {
-    let mut lexer = Lexer::new(src, 0);
-    if src.starts_with('\u{feff}') {
-        lexer.at = 3;
+/// Reads the file that begins at `from` and goes to the end of `src`.
+pub(crate) fn lex(src: &str, from: usize) -> Lexed<'_> {
+    let mut lexer = Lexer::new(src, from);
+    if src[from..].starts_with('\u{feff}') {
+        lexer.at += 3;
     }
     loop {
         lexer.space();
@@ -231,7 +232,8 @@ impl<'a> Lexer<'a> {
             self.at += c.len_utf8();
             let span = Span::new(start, self.at);
             return self.error(match c {
-                '^' | '~' => Diag::new("P007", span, format!("there are no bit operators such as `{c}`")),
+                '^' => Diag::new("P007", span, "there is no `^`: bits are joined with `x.bit_xor(y)`, and a power is `x.pow(n)`"),
+                '~' => Diag::new("P007", span, "there is no `~`, use `x.bit_not()`"),
                 '@' => Diag::new("P007", span, "there is no `@`"),
                 '\\' => Diag::new("P004", span, "`\\` only stands inside of a text, and a line needs no mark to go on"),
                 c => Diag::new("P004", span, format!("unexpected character `{}`", c.escape_debug())),

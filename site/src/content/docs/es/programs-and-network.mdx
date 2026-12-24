@@ -125,7 +125,19 @@ let answer = post("https://api.example.com/reports", body, {
 answer.body.json().id.int()
 ```
 
-En esta versión `get` no recibe encabezados. Cuando un servicio manda el pedido a otro host, ese host también tiene que estar permitido, y no recibe tus encabezados.
+`request(method, url, body, headers)` es para todo lo demás: GET con encabezados, HEAD, PUT, PATCH, DELETE y OPTIONS. Cualquier estado es una respuesta y no un error, así que un programa puede comprobar que algo *no* está:
+
+```tanda check
+needs net("api.example.com")
+
+let url = "https://api.example.com/reports/7";
+let gone = request("DELETE", url, "", {"Authorization": "Bearer abc"});
+assert gone.status == 204;
+request("GET", url, "", {:}).status == 404
+```
+
+Cuando un servicio manda el pedido a otro host, ese host también tiene que estar permitido, y no recibe tus encabezados, solo el `content-type` de un cuerpo. Después de un 303, y en un POST también después de un 301 o 302, el
+pedido sigue como GET sin su cuerpo. En todos los demás casos conserva su método y su cuerpo.
 
 ## Varios a la vez
 
@@ -214,8 +226,8 @@ extern "libc.so.6" { fn strerror(code: i32) -> cstr; }
 
 ## Con un plan
 
-`tanda plan` muestra los cambios sin escribirlos. No inicia programas, no llama a bibliotecas ni manda un `post`, porque nadie puede saber de antemano qué harían. Un programa que llega
-a una llamada así se detiene ahí con `R011`. Un `get` funciona.
+`tanda plan` muestra los cambios sin escribirlos. No inicia programas, no llama a bibliotecas ni manda un `post` o un `request` que pueda cambiar algo, porque nadie puede saber de antemano qué harían. Un programa que llega
+a una llamada así se detiene ahí con `R011`. Un `get` funciona, y también `request` con GET, HEAD y OPTIONS.
 
 Para planear un programa que termina con sus tests, planeá la parte que cambia archivos y después ejecutalo entero.
 

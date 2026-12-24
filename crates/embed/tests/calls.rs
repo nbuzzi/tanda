@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tanda_core::value::{EnumValue, Key, Map, Record};
-use tanda_embed::{field, Caller, Error, Host, Limits, Need, Nothing, Prints, Program, Type, Value, STACK};
+use tanda_embed::{field, Caller, Error, Host, Limits, Need, Nothing, Prints, Program, Sources, Type, Value, STACK};
 
 fn load(source: &str) -> Program {
     Program::load(source).unwrap_or_else(|errors| panic!("{}", errors[0].render(source)))
@@ -292,6 +292,42 @@ fn only_the_host_gives_access() {
     assert_eq!(caller.call(&save, [int(1)], &files), Ok(Value::Unit));
 }
 
+/// The time of a game or a test: each look at it is a quarter of a second later.
+struct Quarters(std::sync::atomic::AtomicU32);
+
+impl Host for Quarters {
+    fn call(&self, name: &str, args: &[Value], types: &[Type]) -> Result<Value, Error> {
+        match name {
+            "clock" => Ok(Value::Float(f64::from(self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst)) / 4.0)),
+            _ => Nothing.call(name, args, types),
+        }
+    }
+    fn declare(&self, needs: &[Need]) -> Result<(), Error> {
+        Nothing.declare(needs)
+    }
+    fn savepoint(&self) -> usize {
+        Nothing.savepoint()
+    }
+    fn rollback(&self, savepoint: usize) -> Result<(), Error> {
+        Nothing.rollback(savepoint)
+    }
+    fn commit(&self) -> Result<Vec<tanda_core::Change>, Error> {
+        Nothing.commit()
+    }
+    fn print(&self, line: &str) {
+        Nothing.print(line)
+    }
+}
+
+#[test]
+fn the_host_gives_the_time() {
+    let program = load("fn took() -> Float { let start = clock(); clock() - start }");
+    let took = program.function("took", "fn() -> Float").unwrap();
+    let mut caller = caller(&program);
+    assert_eq!(caller.call(&took, [], &Quarters(Default::default())), Ok(Value::Float(0.25)));
+    assert_eq!(message(caller.call(&took, [], &Nothing)), "R011 clock is not allowed here");
+}
+
 #[test]
 fn a_call_stays_on_its_thread() {
     let program = load(
@@ -344,4 +380,28 @@ fn types_that_are_too_deep_are_refused() {
     // Twice in each struct: looking at each of them once is enough.
     let twice: String = (1..60).map(|i| format!("struct T{i} {{ a: T{0}, b: T{0} }}\n", i - 1)).collect();
     assert!(Program::load(&format!("struct T0 {{ n: Int }}\n{twice}fn f(t: T59) {{ }}")).is_ok());
+}
+
+#[test]
+fn a_program_of_several_files() {
+    let mut files = |path: &str| match path {
+        "lib/a.tanda" => Some("use \"b.tanda\";\nfn half(n: Int) -> Int\n  requires n % TWO == 0\n{ n / TWO }".to_string()),
+        "lib/b.tanda" => Some("const TWO = 2;".to_string()),
+        _ => None,
+    };
+    let mut sources = Sources::new("use \"lib/a.tanda\";\nfn quarter(n: Int) -> Int { half(half(n)) }");
+    let program = Program::load_with(&mut sources, &mut files).unwrap_or_else(|e| panic!("{}", sources.render(&e[0])));
+    let quarter = program.function("quarter", "fn(Int) -> Int").unwrap();
+    let mut caller = caller(&program);
+    assert_eq!(caller.call(&quarter, [int(12)], &Nothing), Ok(int(3)));
+    let error = caller.call(&quarter, [int(6)], &Nothing).unwrap_err();
+    let span = error.span.unwrap();
+    assert_eq!((error.code, sources.other(span), sources.place(span)), ("R006", Some("lib/a.tanda"), (3, 12)));
+
+    let mut sources = Sources::new("use \"lib/c.tanda\";");
+    let errors = Program::load_with(&mut sources, &mut files).map(|_| ()).unwrap_err();
+    assert_eq!(sources.render(&errors[0]), "P010 1:5 there is no file \"lib/c.tanda\"");
+    // Nobody gave any
+    let errors = Program::load("use \"lib/a.tanda\";").map(|_| ()).unwrap_err();
+    assert_eq!((errors.len(), errors[0].code), (1, "P010"));
 }

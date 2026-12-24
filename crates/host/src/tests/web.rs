@@ -40,10 +40,48 @@ fn reply(status: &str, headers: &str, body: &str) -> String {
     format!("HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n{headers}\r\n{body}", body.len())
 }
 
-fn post(p: &Project, url: &str, body: &str, headers: &[(&str, &str)]) -> Result<Value, Error> {
-    let map = headers.iter().map(|(k, v)| (tanda_core::value::Key(Value::str(k)), Value::str(v))).collect();
-    p.host.call("post", &[Value::str(url), Value::str(body), Value::Map(Arc::new(map))], &[])
+fn map(headers: &[(&str, &str)]) -> Value {
+    Value::Map(Arc::new(headers.iter().map(|(k, v)| (tanda_core::value::Key(Value::str(k)), Value::str(v))).collect()))
 }
+
+fn post(p: &Project, url: &str, body: &str, headers: &[(&str, &str)]) -> Result<Value, Error> {
+    p.host.call("post", &[Value::str(url), Value::str(body), map(headers)], &[])
+}
+
+fn request(p: &Project, method: &str, url: &str, body: &str, headers: &[(&str, &str)]) -> Result<Value, Error> {
+    p.host.call("request", &[Value::str(method), Value::str(url), Value::str(body), map(headers)], &[])
+}
+
+fn status(resp: &Value) -> i64 {
+    let Value::Int(status) = field(resp, "status") else { panic!("{resp:?}") };
+    *status
+}
+
+fn body(resp: &Value) -> String {
+    string(field(resp, "body"))
+}
+
+/// Gives every connection to `talk`, each in a thread of its own, when the head of its request is read.
+fn raw(talk: impl Fn(&str, &mut TcpStream) -> std::io::Result<()> + Send + Sync + 'static) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let talk = Arc::new(talk);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let (mut stream, talk) = (stream.unwrap(), talk.clone());
+            std::thread::spawn(move || {
+                let (mut seen, mut one) = (vec![], [0]);
+                while !seen.ends_with(b"\r\n\r\n") && stream.read(&mut one).is_ok_and(|n| n == 1) {
+                    seen.push(one[0]);
+                }
+                let _ = talk(String::from_utf8_lossy(&seen).lines().next().unwrap_or(""), &mut stream);
+            });
+        }
+    });
+    port
+}
+
+const METHODS: [&str; 7] = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 
 #[test]
 fn get_and_post() {
@@ -99,7 +137,7 @@ fn redirections_stay_where_they_may_go() {
     });
     let p = Project::with(&[], |o| o.net = Allow::These(vec!["127.0.0.1".into()]));
     let url = |path: &str| format!("http://127.0.0.1:{port}{path}");
-    let body = |v: Value| string(field(&v, "body"));
+    let body = |v: Value| body(&v);
     assert!(body(p.ok("get", &[&url("/near")])).starts_with("GET /end"));
     let sent = body(post(&p, &url("/far"), "data", &[("Authorization", "key"), ("Content-Type", "text/csv")]).unwrap());
     assert!(sent.starts_with("POST /end") && sent.ends_with("|data") && sent.contains("text/csv"), "{sent}");
@@ -125,6 +163,299 @@ fn a_silent_server_does_not_hold_the_program() {
 fn a_plan_does_not_send_anything() {
     let p = Project::with(&[], |o| o.plan = true);
     assert!(post(&p, "http://127.0.0.1:1/", "", &[]).unwrap_err().msg.contains("only a plan"));
+}
+
+#[test]
+fn a_plan_refuses_what_may_change_something() {
+    let port = serve(|_, _, _| reply("200 OK", "", ""));
+    let p = Project::with(&[], |o| o.plan = true);
+    for method in METHODS {
+        let answer = request(&p, method, &format!("http://127.0.0.1:{port}/"), "", &[]);
+        match method {
+            "GET" | "HEAD" | "OPTIONS" => assert_eq!(status(&answer.unwrap()), 200, "{method}"),
+            _ => {
+                let e = answer.unwrap_err();
+                assert!(e.code == "R011" && e.msg.contains(&format!("a {method}: this is only a plan")), "{e}");
+            }
+        }
+    }
+}
+
+#[test]
+fn request_sends_each_method() {
+    let port = serve(|line, head, body| match line.starts_with("HEAD") {
+        true => "HTTP/1.1 200 OK\r\ncontent-length: 99\r\nconnection: close\r\n\r\n".into(),
+        false => reply("200 OK", "", &format!("{line}|{}|{body}", head.to_lowercase())),
+    });
+    let p = Project::new(&[]);
+    let url = format!("http://127.0.0.1:{port}/x");
+    for method in METHODS {
+        let resp = request(&p, method, &url, "", &[("X-Key", "k")]).unwrap();
+        if method == "HEAD" {
+            assert_eq!((status(&resp), body(&resp)), (200, String::new()));
+            continue;
+        }
+        let sent = body(&resp);
+        assert!(sent.starts_with(&format!("{method} /x HTTP/1.1|")) && sent.contains("x-key: k\r\n"), "{sent}");
+        assert!(!sent.contains("content-type") && !sent.contains("transfer-encoding"), "nothing is sent, so it has no type: {sent}");
+        assert_eq!(sent.contains("content-length: 0\r\n"), ["POST", "PUT", "PATCH"].contains(&method), "{sent}");
+        let sent = body(&request(&p, method, &url, "ñ", &[]).unwrap());
+        assert!(sent.ends_with("|ñ") && sent.contains("content-type: text/plain; charset=utf-8\r\n"), "{sent}");
+        let sent = body(&request(&p, method, &url, "{}", &[("Content-Type", "application/json")]).unwrap());
+        assert!(sent.ends_with("|{}") && sent.contains("content-type: application/json\r\n") && !sent.contains("text/plain"), "{sent}");
+    }
+    let e = request(&p, "HEAD", &url, "x", &[]).unwrap_err();
+    assert!(e.code == "R013" && e.msg.contains("HEAD sends no body"), "{e}");
+    for bad in ["", "get", "GET ", "FETCH", "CONNECT", "TRACE", "GÉT", "GET / HTTP/1.1\r\nX: y"] {
+        let e = request(&p, bad, &url, "", &[]).unwrap_err();
+        assert!(e.code == "R013" && e.msg.contains("GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS") && !e.msg.contains('\n'), "{e}");
+    }
+    assert_eq!(request(&p, "PUT", &url, "", &[("Content-Length", "5")]).unwrap_err().code, "R013");
+}
+
+#[test]
+fn any_status_is_an_answer_of_request() {
+    let port = serve(|line, _, _| {
+        let code = line.split(' ').nth(1).unwrap_or("").trim_start_matches('/').to_string();
+        match &*code {
+            "204" | "304" => format!("HTTP/1.1 {code} X\r\nconnection: close\r\n\r\n"),
+            _ => reply(&format!("{code} X"), "X-Why: that\r\n", "said"),
+        }
+    });
+    let p = Project::new(&[]);
+    // A redirection that does not say where to is an answer as well.
+    for code in [200, 201, 204, 300, 301, 304, 400, 401, 404, 409, 418, 429, 500, 503, 599] {
+        for method in ["GET", "DELETE"] {
+            let resp = request(&p, method, &format!("http://127.0.0.1:{port}/{code}"), "", &[]).unwrap();
+            assert_eq!(status(&resp), code);
+            assert_eq!(body(&resp), if [204, 304].contains(&code) { "" } else { "said" });
+        }
+    }
+    p.fails("R013", "status 404: said", "get", &[&format!("http://127.0.0.1:{port}/404")]);
+    assert!(post(&p, &format!("http://127.0.0.1:{port}/500"), "", &[]).unwrap_err().msg.contains("status 500: said"));
+    let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let e = request(&p, "DELETE", &format!("http://127.0.0.1:{closed}/"), "", &[]).unwrap_err();
+    assert!(e.code == "R013" && e.msg.starts_with("DELETE http://127.0.0.1") && e.msg.contains("refused"), "{e}");
+}
+
+#[test]
+fn an_answer_that_is_not_text_says_its_status() {
+    let port = raw(|_, s| s.write_all(b"HTTP/1.1 404 X\r\ncontent-type: image/png\r\ncontent-length: 2\r\n\r\n\xff\xfe"));
+    let e = request(&Project::new(&[]), "GET", &format!("http://127.0.0.1:{port}/"), "", &[]).unwrap_err();
+    assert!(e.code == "R013" && e.msg.contains("status 404") && e.msg.contains("not text (image/png)"), "{e}");
+}
+
+/// RFC 9110, section 15.4
+#[test]
+fn a_redirection_keeps_the_method_or_becomes_get() {
+    let port = serve(|line, head, body| match line.split(' ').nth(1).unwrap_or("") {
+        "/end" if line.starts_with("HEAD") => "HTTP/1.1 200 OK\r\nx-method: HEAD\r\nconnection: close\r\n\r\n".into(),
+        "/end" => reply("200 OK", "", &format!("{line}|{}|{body}", head.to_lowercase())),
+        code => reply(&format!("{} X", &code[1..]), "Location: /end\r\n", ""),
+    });
+    let p = Project::new(&[]);
+    for code in [301, 302, 303, 307, 308] {
+        for method in METHODS {
+            let given = if method == "HEAD" { "" } else { "data" };
+            let headers = [("Content-Type", "text/csv"), ("Content-Language", "es"), ("X-Key", "k")];
+            let resp = request(&p, method, &format!("http://127.0.0.1:{port}/{code}"), given, &headers).unwrap();
+            assert_eq!(status(&resp), 200, "{method} {code}");
+            if method == "HEAD" {
+                let Value::Map(headers) = field(&resp, "headers") else { panic!() };
+                assert!(headers.contains_key(&tanda_core::value::Key(Value::str("x-method"))), "HEAD stays HEAD after {code}");
+                continue;
+            }
+            let becomes_get = code == 303 || method == "POST" && code < 303;
+            let sent = body(&resp);
+            let now = if becomes_get { "GET" } else { method };
+            assert!(sent.starts_with(&format!("{now} /end ")) && sent.contains("x-key: k"), "{method} {code}: {sent}");
+            assert_eq!(sent.ends_with("|data"), !becomes_get, "{method} {code}: {sent}");
+            assert_eq!(sent.contains("content-"), !becomes_get, "{method} {code}: {sent}");
+        }
+    }
+}
+
+#[test]
+fn a_redirected_request_stays_where_it_may_go() {
+    let other = serve(|line, head, body| reply("200 OK", "", &format!("{line}|{}|{body}", head.to_lowercase())));
+    let port = serve(move |line, _, _| {
+        let host = if line.contains("/evil") { "localhost" } else { "127.0.0.1" };
+        reply("307 X", &format!("Location: http://{host}:{other}/end\r\n"), "")
+    });
+    let p = Project::with(&[], |o| o.net = Allow::These(vec!["127.0.0.1".into()]));
+    let send =
+        |path: &str| request(&p, "PUT", &format!("http://127.0.0.1:{port}{path}"), "data", &[("Authorization", "key"), ("X-Key", "k")]);
+    let sent = body(&send("/far").unwrap());
+    assert!(sent.starts_with("PUT /end") && sent.ends_with("|data") && sent.contains("content-type"), "{sent}");
+    assert!(!sent.contains("authorization") && !sent.contains("x-key"), "another host does not get the headers: {sent}");
+    let e = send("/evil").unwrap_err();
+    assert!(e.code == "R011" && e.msg.contains("/evil leads elsewhere: cannot reach localhost"), "{e}");
+}
+
+#[test]
+fn an_address_without_a_host_says_so() {
+    let p = Project::with(&[], |o| o.net = Allow::Nothing);
+    for bad in [
+        "http:///healthz",
+        "http://",
+        "https:///",
+        "http:/healthz",
+        "http:healthz",
+        "http://?a=b",
+        "http://#x",
+        "http://:80/",
+        " HTTP:///x",
+        "http:/\t//x",
+    ] {
+        p.fails("R013", "has no host", "get", &[bad]);
+        let e = request(&p, "GET", bad, "", &[]).unwrap_err();
+        assert!(e.code == "R013" && e.msg.contains("has no host"), "{bad:?}: {e}");
+    }
+    p.fails("R011", "cannot reach healthz", "get", &["http://healthz/"]);
+}
+
+#[test]
+fn what_is_not_allowed_names_its_option() {
+    let p = Project::with(&[], |o| (o.net, o.exec, o.env) = (Allow::Nothing, Allow::Nothing, Allow::Nothing));
+    let ends = |e: Error, option: &str| {
+        assert!(e.code == "R011" && e.msg.ends_with(&format!("; the option {option} allows it")) && !e.msg.contains('\n'), "{option}: {e}")
+    };
+    ends(p.call("get", &["https://api.github.com/x"]).unwrap_err(), "--allow-net=api.github.com");
+    ends(p.call("get", &["http://localhost:8080/x"]).unwrap_err(), "--allow-net=localhost:8080");
+    ends(p.call("get", &["http://[::1]/x"]).unwrap_err(), "--allow-net=[::1]");
+    ends(p.call("env", &["HOME"]).unwrap_err(), "--allow-env=HOME");
+    ends(p.run("exec", "git", &[]).unwrap_err(), "--allow-exec=git");
+    ends(p.run("exec", "./my tool", &[]).unwrap_err(), "\"--allow-exec=./my tool\"");
+    // A comma separates names, so this one cannot be allowed alone.
+    // No option names this one, and the one that allows everything is never proposed.
+    assert!(!p.run("exec", "a,b", &[]).unwrap_err().msg.contains("--allow"));
+    for (effect, scope, option) in [
+        (Effect::Net, "https://API.x.com/v1", "--allow-net=api.x.com:443"),
+        (Effect::Net, "*.x.com", "--allow-net=*.x.com"),
+        (Effect::Exec, "git", "--allow-exec=git"),
+        (Effect::Env, "HOME", "--allow-env=HOME"),
+    ] {
+        ends(p.host.declare(&[need(effect, &[scope])]).unwrap_err(), option);
+        // What the message says is true.
+        if let Some(name) = option.split_once('=').map(|(_, name)| Allow::These(vec![name.into()])) {
+            let p = Project::with(&[], |o| {
+                (o.net, o.exec, o.env) = match effect {
+                    Effect::Net => (name, Allow::Nothing, Allow::Nothing),
+                    Effect::Exec => (Allow::Nothing, name, Allow::Nothing),
+                    _ => (Allow::Nothing, Allow::Nothing, name),
+                }
+            });
+            p.host.declare(&[need(effect, &[scope])]).unwrap();
+        }
+    }
+}
+
+// ---- Servers that mean harm, or are broken
+
+#[test]
+fn hostile_answers_end_with_an_error() {
+    let port = raw(|line, s| {
+        let ok = "HTTP/1.1 200 OK\r\n";
+        match line.split(' ').nth(1).unwrap_or("") {
+            "/long-header" => write!(s, "{ok}x: {}\r\n\r\n", "a".repeat(1 << 20)),
+            "/endless-header" => loop {
+                s.write_all(&[b'a'; 4096])?;
+            },
+            "/many-headers" => write!(s, "{ok}{}\r\n", "x: 1\r\n".repeat(5000)),
+            "/endless" => {
+                write!(s, "{ok}\r\n")?;
+                loop {
+                    s.write_all(&[b'a'; 4096])?;
+                }
+            }
+            "/endless-chunks" => {
+                write!(s, "{ok}transfer-encoding: chunked\r\n\r\n")?;
+                loop {
+                    s.write_all(b"4\r\naaaa\r\n")?;
+                }
+            }
+            "/huge-length" => write!(s, "{ok}content-length: 18446744073709551615\r\n\r\nabc"),
+            "/bad-chunk" => write!(s, "{ok}transfer-encoding: chunked\r\n\r\nzz\r\nabc\r\n0\r\n\r\n"),
+            "/cut-chunk" => write!(s, "{ok}transfer-encoding: chunked\r\n\r\nff\r\nabc"),
+            "/no-last-chunk" => write!(s, "{ok}transfer-encoding: chunked\r\n\r\n3\r\nabc\r\n"),
+            "/cut" => write!(s, "{ok}content-length: 10\r\n\r\nabc"),
+            "/two-lengths" => write!(s, "{ok}content-length: 3\r\ncontent-length: 5\r\n\r\nabcde"),
+            "/bad-gzip" => write!(s, "{ok}content-encoding: gzip\r\ncontent-length: 3\r\n\r\nabc"),
+            "/not-http" => write!(s, "220 mail ready\r\n\r\n"),
+            _ => Ok(()),
+        }
+    });
+    let p = Project::with(&[], |o| (o.file_bytes, o.seconds) = (100_000, 10));
+    let start = Instant::now();
+    for (path, code) in [
+        ("long-header", "R013"),
+        ("endless-header", "R013"),
+        ("many-headers", "R013"),
+        ("endless", "R009"),
+        ("endless-chunks", "R009"),
+        ("huge-length", "R013"),
+        ("bad-chunk", "R013"),
+        ("cut-chunk", "R013"),
+        ("no-last-chunk", "R013"),
+        ("cut", "R013"),
+        ("two-lengths", "R013"),
+        ("bad-gzip", "R013"),
+        ("not-http", "R013"),
+        ("nothing", "R013"),
+    ] {
+        let url = format!("http://127.0.0.1:{port}/{path}");
+        for method in ["GET", "PUT"] {
+            let e = request(&p, method, &url, "", &[]).err().unwrap_or_else(|| panic!("{method} {path} should fail"));
+            assert!(e.code == code && e.msg.contains(&url) && e.msg.len() < 400 && !e.msg.contains('\n'), "{method} {path}: {e}");
+        }
+    }
+    assert!(start.elapsed() < Duration::from_secs(8), "none of them waits for the time limit: {:?}", start.elapsed());
+}
+
+#[test]
+fn a_loop_of_redirections_ends() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let count = Arc::new(AtomicUsize::new(0));
+    let seen = count.clone();
+    let port = serve(move |line, _, _| {
+        seen.fetch_add(1, Ordering::SeqCst);
+        reply("308 X", &format!("Location: {}\r\n", if line.contains("/a") { "/b" } else { "/a" }), "")
+    });
+    let e = request(&Project::new(&[]), "PUT", &format!("http://127.0.0.1:{port}/a"), "x", &[]).unwrap_err();
+    assert!(e.code == "R013" && e.msg.contains("more than 10 redirections"), "{e}");
+    assert_eq!(count.load(Ordering::SeqCst), 11);
+}
+
+#[test]
+fn a_slow_server_does_not_get_more_time() {
+    let port = raw(|line, s| {
+        let drip = |s: &mut TcpStream| loop {
+            s.write_all(b"a")?;
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        match line.split(' ').nth(1).unwrap_or("") {
+            "/head" => {
+                write!(s, "HTTP/1.1 200 OK\r\nx: ")?;
+                drip(s)
+            }
+            "/body" => {
+                write!(s, "HTTP/1.1 200 OK\r\n\r\n")?;
+                drip(s)
+            }
+            // Each answer is in time, and all of them together are not.
+            _ => {
+                std::thread::sleep(Duration::from_millis(300));
+                write!(s, "HTTP/1.1 302 X\r\nlocation: /again\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+            }
+        }
+    });
+    for path in ["head", "body", "again"] {
+        let p = Project::with(&[], |o| o.seconds = 1);
+        let start = Instant::now();
+        let e = request(&p, "GET", &format!("http://127.0.0.1:{port}/{path}"), "", &[]).unwrap_err();
+        assert!(e.code == "R013" && e.msg.contains("time"), "{path}: {e}");
+        assert!(start.elapsed() < Duration::from_millis(2500), "{path}: {:?}", start.elapsed());
+    }
 }
 
 /// Needs the internet: cargo test -p tanda-host -- --ignored

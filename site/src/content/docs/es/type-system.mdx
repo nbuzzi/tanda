@@ -112,6 +112,8 @@ Todas las demás se escriben:
 | `[Int]` | `[Float]` | `xs.map(\|x\| x.float())` |
 | Json | un valor | `j.int()`, `j.str()`, `j.to::<Row>()` y otros |
 | Str | Bytes, y al revés | `text.bytes()`, `bytes.text()` |
+| `[Int]` | Bytes, y al revés | `[1, 2].bytes()`, `bytes.list()` |
+| Int, Float | Bytes | `n.bytes_be(4)`, `n.bytes_le(4)` |
 
 Dos structs con nombres distintos nunca son compatibles, ni siquiera con los mismos campos. Ningún valor cuenta como verdadero o falso, salvo un Bool.
 
@@ -127,7 +129,8 @@ count + 1
 
 ## Números
 
-- Int no da la vuelta. Un resultado que no entra en 64 bits, y `/` o `%` por cero, detienen el programa con [R001](/es/error-codes/#r001).
+- Int no da la vuelta. Un resultado que no entra en 64 bits, y `/` o `%` por cero, detienen el programa con [R001](/es/error-codes/#r001). Para los hashes están `wrapping_add` y `wrapping_mul`.
+- Los bits son métodos de Int: `bit_and`, `bit_or`, `bit_xor`, `bit_not`, `shl` y `shr`.
 - `/` y `%` en Int cortan hacia cero: `-7 / 2` es `-3` y `-7 % 3` es `-1`.
 - Float sigue IEEE 754: `7.0 / 0.0` es `inf`, y `0.1 + 0.2` es `0.30000000000000004`.
 - Un Float muestra el punto aunque sea entero, así que `2.0` se distingue de `2`.

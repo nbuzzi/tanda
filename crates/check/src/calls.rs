@@ -189,7 +189,7 @@ impl Cx<'_> {
             self.error("C022", span, msg);
             return self.visit(args, span);
         }
-        self.use_effect(effects::Use { effect: Effect::Lib, scope: Some(what.lib.to_string()), span });
+        self.use_effect(effects::Use { effect: Effect::Lib, scope: Some(what.lib.to_string()), span, lent: false });
         let mut lent = vec![];
         let args = args.into_iter().zip(&what.params).map(|(arg, ty)| match (ty, arg) {
             (CType::Out, Arg::Ast(e)) => match self.lent(e, &what.name, &mut lent) {
@@ -483,6 +483,7 @@ impl Cx<'_> {
             "list.fold" => ": .fold(0, |sum, x| sum + x)",
             "min" | "max" => ": the smallest of a list is xs.min()",
             "exec" | "try_exec" => ": exec(\"git\", [\"status\"])",
+            "request" => ": request(\"PUT\", url, body, {\"content-type\": \"application/json\"})",
             "print" => ": print(f\"{a} {b}\")",
             "str.trim" => ": .strip_prefix(...) and .strip_suffix(...) take a text",
             _ => "",
@@ -539,7 +540,16 @@ impl Cx<'_> {
         } else if matches!(ty, Type::Int | Type::Float) && word == "atan" && args.is_empty() {
             diag.msg.push_str(": write x.atan2(1.0)");
             diag.fix = Some(Fix { span: Span { start: name.span.start, end: span.end }, text: "atan2(1.0)".into() });
-        } else if matches!(ty, Type::Int | Type::Float) && matches!(word, "asin" | "acos" | "sinh" | "cosh") {
+        } else if matches!(ty, Type::Int | Type::Float) && word == "log" {
+            diag.msg.push_str(": write x.ln(), x.log2() or x.log10(), and x.ln() / b.ln() for another base");
+        } else if *ty == Type::Int && word == "wrapping_sub" {
+            diag.msg.push_str(": write x.wrapping_add(-y)");
+        } else if matches!(ty, Type::Int | Type::Float) && matches!(word, "to_be_bytes" | "to_le_bytes") {
+            diag.msg.push_str(&format!(": write x.bytes_{}(size)", &word[3..5]));
+        } else if matches!(ty, Type::Int | Type::Float)
+            && (matches!(word, "asin" | "acos" | "sinh" | "cosh" | "tanh" | "asinh" | "acosh" | "atanh" | "exp2" | "log1p" | "bit_count")
+                || word.starts_with("wrapping_"))
+        {
             // These are not there, and the names that look like them are no repair.
         } else if on("result") || on("option") || matches!(word, "map_err" | "unwrap_or_else" | "unwrap_or_default" | "is_ok" | "is_err") {
             diag.msg.push_str(match ty {
@@ -715,7 +725,7 @@ impl Cx<'_> {
         self.constraints(b.name, &letter, span);
         if b.effect != Effect::None {
             for scope in effects::scopes(b.name, &args) {
-                self.use_effect(effects::Use { effect: scope.0, scope: scope.1, span });
+                self.use_effect(effects::Use { effect: scope.0, scope: scope.1, span, lent: false });
             }
         }
         let types = asked.iter().map(|c| letter(*c)).collect();

@@ -66,6 +66,9 @@ The text of the value is made before `commit`, so that a value that cannot be sh
 | `vm::run` | `hir` | value | Makes a flat list of instructions with registers, and runs it. Short programs pay for this step each time, so it has one pass |
 | `Host::commit` | waiting changes | list of changes | The only moment in which files change, apart from starting a program |
 
+A program with `use "lib/a.tanda"` goes the same way. `syntax::load` asks for each file through the trait `Files` of `core`: `host/src/project.rs` answers for the command, and a program that embeds Tanda answers itself. `Sources` keeps the texts
+behind each other, so a `Span` is still two numbers, and the program itself lies at 0 and has the places it always had. Only `Sources` knows where a file begins, and it is asked when a message is made. Below `check` nothing knows that there were several.
+
 `check` and `vm` get a stack of their own, because programs nest deeper than a normal thread allows.
 
 `embed` stops this chain in the middle: `Program::load` goes as far as the instructions, for all functions, and each call begins there with values of the host, on its own thread. [embedding.md](embedding.md) says what that guarantees.

@@ -27,6 +27,7 @@ What the layout says about the project, such as its version and address, is in `
 | ` ```tanda test ` | has `test` declarations | runs `tanda test`; with `error=R005` too |
 | ` ```tanda plan ` | is shown with its diffs | runs `tanda plan` |
 | ` ```text output ` right after a program | what it prints | has to be equal |
+| ` ```tanda test title="lib/a.tanda" ` | a file with a folder in its title | does what the rest says, and is written before the programs that follow, for `use` |
 | ` ```csv title="sales.csv" ` | a file that the programs of the page read | is written before the programs that follow |
 
 - Programs with `exec`, `net` or `env` are only checked, unless `--run-exec` allows programs. The summary says how many.

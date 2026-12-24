@@ -331,10 +331,10 @@ impl Body<'_> {
                 self.expr(value);
                 let to = self.place(place, e);
                 self.same(&value.ty, &to, e);
-                if op.is_some() && !matches!(to, Type::Int | Type::Float | Type::Str | Type::List(_)) {
+                if op.is_some() && !matches!(to, Type::Int | Type::Float | Type::Str | Type::Bytes | Type::List(_)) {
                     self.fail(e, format!("{op:?} on {to}"));
                 }
-                if matches!(to, Type::Str | Type::List(_)) && !matches!(op, None | Some(BinOp::Add)) {
+                if matches!(to, Type::Str | Type::Bytes | Type::List(_)) && !matches!(op, None | Some(BinOp::Add)) {
                     self.fail(e, format!("{op:?} on {to}"));
                 }
             }
@@ -355,7 +355,7 @@ impl Body<'_> {
                     return;
                 }
                 let fine = match op {
-                    Add => matches!(a.ty, Type::Int | Type::Float | Type::Str | Type::List(_)) && fits(&a.ty, ty),
+                    Add => matches!(a.ty, Type::Int | Type::Float | Type::Str | Type::Bytes | Type::List(_)) && fits(&a.ty, ty),
                     Sub | Mul | Div | Rem => matches!(a.ty, Type::Int | Type::Float) && a.ty == *ty,
                     And | Or => a.ty == Type::Bool && *ty == Type::Bool,
                     Eq | Ne => *ty == Type::Bool,

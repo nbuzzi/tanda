@@ -212,6 +212,7 @@ impl Host for Memory {
     fn call(&self, name: &str, args: &[Value], _: &[Type]) -> Result<Value, Error> {
         match (name, args) {
             ("write", [Value::Str(path), _]) => self.writes.lock().unwrap().push(path.to_string()),
+            ("clock", []) => return Ok(Value::Float(0.0)),
             // Slow, to see how many run at once.
             ("exists", _) => {
                 let now = self.now.fetch_add(1, Ordering::SeqCst) + 1;

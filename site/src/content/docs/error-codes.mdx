@@ -127,6 +127,8 @@ let doubled = [x * 2 for x in xs];
 | `x ? a : b` | `if x { a } else { b }` |
 | `i++` | `i += 1` |
 | `a ** b` | `a.pow(b)` |
+| `a & b` `a \| b` `a ^ b` `~a` | `a.bit_and(b)` `a.bit_or(b)` `a.bit_xor(b)` `a.bit_not()` |
+| `a << 3` `a >> 3` | `a.shl(3)` `a.shr(3)` |
 | `3 as Float` | `3.float()` |
 | `while let Some(x) = f()` | `loop { match f() { Some(x) => ..., _ => break } }` |
 | `def f():` | `fn f() { ... }` |
@@ -150,7 +152,7 @@ A variable, a field, an item such as `xs[i]`, or a tuple of these can be assigne
 
 ### P009
 
-`needs` or `test` stands inside of a block.
+`needs`, `test` or the `use` of a file stands inside of a block. Or a file that is used has a statement or `fn main()`: put that into a function, or into the program.
 
 ```tanda error=P009
 fn save() {
@@ -166,6 +168,27 @@ needs write("a.txt")
 ```
 
 Move it out of the function, to the top level.
+
+### P010
+
+A file after `use` is not there or cannot be used.
+
+```tanda check title="lib/sizes.tanda"
+fn large(sizes: [Int]) -> [Int] { sizes.filter(|s| s > 1000) }
+```
+
+```tanda error=P010
+use "lib/size.tanda";
+large([])
+```
+
+```text output
+P010 1:5 there is no file "lib/size.tanda", did you mean "lib/sizes.tanda"? fix: "lib/sizes.tanda"
+use "lib/size.tanda";
+```
+
+The path begins at the file that has the `use`. The other reasons are in the message: the path is absolute, has `\\` or leads out of the project, also through a link; the file is a folder, larger than 100 MB or not UTF-8; files use each other in a
+circle; or the program itself lies outside of the project, which `--root` changes. Put what two files of a circle share into a third one.
 
 ## Checker
 
@@ -210,7 +233,7 @@ C011 2:4 area is defined twice, first in line 1
 fn area(w: Float, h: Float) -> Float { w * h }
 ```
 
-Rename one of them. There are no functions with one name and different parameters.
+Rename one of them. There are no functions with one name and different parameters. When they stand in two files that belong together, the message names the other file and its line.
 
 ### C020
 
@@ -418,7 +441,7 @@ C060 3:1 log.txt is not in needs write("out") fix: write("out", "log.txt")
 write("log.txt", "two\n");
 ```
 
-Take the line of `fix:`, after a look at what the program wants to touch. See [Effects](/effects/#needs).
+Take the line of `fix:`, after a look at what the program wants to touch. See [Effects](/effects/#needs). When a file that the program uses does it, the message names that file and stands at the `use`.
 
 ### C061
 
@@ -633,10 +656,10 @@ exec("git", ["status"]).out
 ```
 
 ```text output
-R011 needs exec("git") is more than what the user allowed
+R011 needs exec("git") is more than what the user allowed; the option --allow-exec=git allows it
 ```
 
-The message says which limit it was. The program widens its own with `needs`. Only the user widens the other one, with an [option](/command/#options).
+The message says which limit it was. The program widens its own with `needs`. Only the user widens the other one, with an [option](/command/#options), and for programs, the network and variables the message names it.
 
 ### R012
 
@@ -661,7 +684,7 @@ Use `try_exec` when other codes are normal: it gives the code, the output and th
 
 ### R013
 
-A request failed: no connection, a status of 400 or more, too many redirects or an address that is not HTTP.
+A request failed: no connection, no answer in time, a status of 400 or more, too many redirects, or an address that has no host or is not HTTP.
 
 ```sh
 tanda --allow-net=localhost -e 'needs net("localhost")
@@ -673,7 +696,7 @@ R013 2:1 GET http://localhost:1/: the connection was refused, nothing answers th
 get("http://localhost:1/").body
 ```
 
-To go on without the answer, use `try { get(...) }`.
+To go on without the answer, use `try { get(...) }`. For [`request`](/builtins/#fn-request) no status is an error.
 
 ### R014
 

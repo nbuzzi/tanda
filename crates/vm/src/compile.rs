@@ -879,7 +879,7 @@ impl<'e> Compiler<'e> {
     fn binary(&mut self, e: &'e Expr, op: BinOp, a: &'e Expr, b: &'e Expr, d: R) {
         let ty = if a.ty == Type::Never { &b.ty } else { &a.ty };
         match (op, ty) {
-            (BinOp::Add, Type::Str | Type::List(_)) => {
+            (BinOp::Add, Type::Str | Type::Bytes | Type::List(_)) => {
                 let mut parts = vec![];
                 chain(e, &mut parts);
                 if self.in_place(parts[0], d, &parts[1..]) {
@@ -906,7 +906,7 @@ impl<'e> Compiler<'e> {
         }
     }
 
-    /// Adds `parts` at the end of the text or list in `d`, after all of them have run. Each instruction counts the weight of its part;
+    /// Adds `parts` at the end of the text, list or Bytes in `d`, after all of them have run. Each instruction counts the weight of its part;
     /// a list that is written there with few items weighs nothing.
     fn append(&mut self, d: R, parts: &[&'e Expr]) {
         let mut ready = vec![];
@@ -986,7 +986,7 @@ impl<'e> Compiler<'e> {
         if place.path.is_empty() {
             return match (op, &value.ty) {
                 (None, _) => self.go(value, Dst::Reg(slot)),
-                (Some(BinOp::Add), Type::Str | Type::List(_)) => {
+                (Some(BinOp::Add), Type::Str | Type::Bytes | Type::List(_)) => {
                     let mut parts = vec![];
                     chain(value, &mut parts);
                     self.append(slot, &parts);
@@ -997,7 +997,7 @@ impl<'e> Compiler<'e> {
         // `x.y += a + b` is one chain, like `x += a + b`.
         let mut parts = vec![];
         match (op, &value.ty) {
-            (Some(BinOp::Add), Type::Str | Type::List(_)) => chain(value, &mut parts),
+            (Some(BinOp::Add), Type::Str | Type::Bytes | Type::List(_)) => chain(value, &mut parts),
             _ => parts.push(value),
         }
         let (path, used) = self.path(place, &parts);
@@ -1005,13 +1005,17 @@ impl<'e> Compiler<'e> {
         match (&parts[..], &value.ty) {
             ([_], ty) => {
                 self.go(value, Dst::Reg(v));
-                if op == Some(BinOp::Add) && matches!(ty, Type::Str | Type::List(_)) {
+                if op == Some(BinOp::Add) && matches!(ty, Type::Str | Type::Bytes | Type::List(_)) {
                     self.emit(Op::Cost(v));
                 }
             }
             (_, Type::Str) => self.chained(v, &parts, 0),
-            _ => {
-                self.emit(Op::NewList(v));
+            (_, ty) => {
+                if *ty == Type::Bytes {
+                    self.constant(&Value::Bytes(Default::default()), v);
+                } else {
+                    self.emit(Op::NewList(v));
+                }
                 self.append(v, &parts);
             }
         }
@@ -1723,10 +1727,10 @@ fn around_next(loops: &[Around]) -> Option<u32> {
     }
 }
 
-/// `a + b + c` of texts or lists as its parts, in order.
+/// `a + b + c` of texts, lists or Bytes as its parts, in order.
 fn chain<'e>(e: &'e Expr, parts: &mut Vec<&'e Expr>) {
     match &e.kind {
-        ExprKind::Binary(BinOp::Add, a, b) if matches!(e.ty, Type::Str | Type::List(_)) => {
+        ExprKind::Binary(BinOp::Add, a, b) if matches!(e.ty, Type::Str | Type::Bytes | Type::List(_)) => {
             chain(a, parts);
             chain(b, parts);
         }

@@ -16,7 +16,7 @@ text ──syntax──> ast ──check──> hir ──vm──> value ──
 | Where | Owns this decision |
 |---|---|
 | `SPEC.md` | What the language is. For people and agents who change it |
-| `crates/core` | What the parts share: tree of the parser (`ast.rs`), tree of the checker (`hir.rs`), types, values, the table of all builtins (`builtins.rs`), messages (`diag.rs`), codes of errors while running and the trait `Host` (`host.rs`) |
+| `crates/core` | What the parts share: tree of the parser (`ast.rs`), tree of the checker (`hir.rs`), types, values, the table of all builtins (`builtins.rs`), messages (`diag.rs`), the files of one program (`sources.rs`), codes of errors while running and the trait `Host` (`host.rs`) |
 | `crates/syntax` | What a text means as a tree, and which habits from Rust and Python are accepted (`habits.rs`). Codes `P...` |
 | `crates/check` | Names, types, effects, constants, whether a `match` is complete, and the repairs. Codes `C...`. What it lets through cannot mix up types |
 | `crates/vm` | How a checked program runs: `compile.rs` makes instructions with registers, `exec.rs` runs them. Limits of time, depth and size |

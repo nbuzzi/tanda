@@ -51,7 +51,7 @@ fn only_what_is_allowed_and_declared() {
         "./shapes.so is not declared: the program has to begin with needs lib(\"./shapes.so\")"
     );
     let e = p.host.declare(&[need(Effect::Lib, &["third"])]).unwrap_err();
-    assert_eq!((e.code, &*e.msg), ("R011", "needs lib(\"third\") is more than what the user allowed"));
+    assert_eq!((e.code, &*e.msg), ("R011", "needs lib(\"third\") is more than what the user allowed, and allowing a library is allowing everything; the option --allow-lib=third allows it"));
     let e = p.host.declare(&[need(Effect::Lib, &[]), need(Effect::Exec, &["x"])]);
     assert!(e.is_ok(), "without names it is whatever the user allowed: {e:?}");
     assert_eq!(same(&p, "shapes.so").unwrap_err().code, "R011");

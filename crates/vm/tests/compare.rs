@@ -541,12 +541,15 @@ impl Simple<'_> {
 
 /// `+` on these joins them.
 fn joins(ty: &Type) -> bool {
-    matches!(ty, Type::Str | Type::List(_))
+    matches!(ty, Type::Str | Type::Bytes | Type::List(_))
 }
 
 fn joined(parts: &[Value]) -> Value {
     match &parts[0] {
         Value::Str(_) => Value::str(parts.iter().map(|p| if let Value::Str(s) = p { &**s } else { panic!() }).collect::<String>()),
+        Value::Bytes(_) => {
+            Value::Bytes(Arc::new(parts.iter().flat_map(|p| if let Value::Bytes(b) = p { b.to_vec() } else { panic!() }).collect()))
+        }
         _ => Value::list(parts.iter().cloned().flat_map(items).collect()),
     }
 }
@@ -570,7 +573,7 @@ fn free(name: &str) -> bool {
         "map" => "len is_empty get has insert",
         "json" => "get has set list str int float bool is_null",
         "str" => "is_empty",
-        "bytes" => "len",
+        "bytes" => "len get int_be int_le float_be float_le",
         _ => "",
     };
     names.split(' ').any(|n| n == what)
@@ -620,7 +623,7 @@ fn binary(op: BinOp, a: &Value, b: &Value) -> Option<Value> {
         (BinOp::Le, a, b) => Value::Bool(a.order(b).is_le()),
         (BinOp::Gt, a, b) => Value::Bool(a.order(b).is_gt()),
         (BinOp::Ge, a, b) => Value::Bool(a.order(b).is_ge()),
-        (BinOp::Add, Value::Str(_), _) | (BinOp::Add, Value::List(_), _) => joined(&[a.clone(), b.clone()]),
+        (BinOp::Add, Value::Str(_) | Value::Bytes(_) | Value::List(_), _) => joined(&[a.clone(), b.clone()]),
         (op, Value::Int(a), Value::Int(b)) => Value::Int(match op {
             BinOp::Add => a.checked_add(*b),
             BinOp::Sub => a.checked_sub(*b),

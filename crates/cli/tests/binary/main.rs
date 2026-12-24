@@ -1,5 +1,6 @@
 //! The real command, as an agent or a client of the MCP server uses it.
 mod cases;
+mod files;
 #[cfg(all(target_arch = "x86_64", target_pointer_width = "64", any(windows, target_os = "linux")))]
 mod libraries;
 
@@ -372,6 +373,9 @@ fn a_session() {
     assert!(failed && text.starts_with("1\nR002 2:"), "{text}");
     let (text, failed) = session.call("tanda", json!({"code": "let x: Int = \"\";"}));
     assert!(failed && text.starts_with("C023 1:"), "{text}");
+    let (text, failed) = session.call("tanda", json!({"code": "needs net\nget(\"https://api.github.com/\").status"}));
+    let wanted = "R011 2:1 cannot reach api.github.com: the user has not allowed it; the option --allow-net=api.github.com allows it\n";
+    assert!(failed && text.starts_with(wanted), "{text}");
     assert_eq!(session.call("tanda", json!({"code": "1", "root": "/"})), ("tanda has no argument root; it takes: code, plan".into(), true));
     assert!(session.call("tanda", json!({"plan": true})).1);
     assert!(session.call("tanda", json!({"code": "1", "plan": "yes"})).1);
