@@ -317,11 +317,11 @@ tone("sine", 880.0, 0.3).play(0.5).finish();
 - After its end, or after `stop`, all of these do nothing and are no error, because a program cannot know in which moment a sound ends. Numbers that are not possible are R001 also then.
 - **Permission.** `needs sound` and the option `--allow-sound`, also in the MCP server: a sound disturbs people. Only playing needs it, not `sound` and `tone`. With `--plan` playing is R011.
 - **Without a device** playing is no error, and neither is a device that goes away: time goes on as if everything were heard. When another device is there, what plays is heard on it. When there was none from the start, none is looked for again, and the output has one line at the end:
-  `note: nothing was heard:` and why. No call waits for the device.
+  `note: nothing was heard:` and why. No call waits for the device: when it does not answer, or takes nothing for half a second, time goes on without it, and what plays is heard when it does.
 - **The end of a run**, also by an error or a stop, ends all sounds. They fade out, and that takes at most 1 s. A program that only wants to be heard ends with `finish()`. `finish()` counts for the limit of time, and a stop ends it at once.
 - **In a `test`** nothing is heard, and nobody has to allow it. Time goes on for sounds only with `w.show()`, by 1/60 s after the first time, with `wait(seconds)`, by so much, and with `finish()`, which does not wait. So a test is the same on every computer.
-- **Limits.** 128 sounds play at once. One more takes the place of the oldest that does not repeat, and when all repeat it is R009. At most 1000 sounds, 512 million bytes and 3600 s of them are in memory together, with those that play: R009. A sample takes 2 bytes, or 4 in a file with more than 16 bits.
-- Inside of `par_map` playing is R011, and so is everything with a `Playing`: what is heard would come in any order. `sound` and `tone` work there.
+- **Limits.** 128 sounds play at once. One more takes the place of the oldest that does not repeat, and when all repeat it is R009. At most 1000 sounds, 512 million bytes and 3600 s of them are in memory together, with those that play: R009, before one is made that would be too much. A sample takes 2 bytes, or 4 in a file with more than 16 bits.
+- Inside of `par_map` playing is R011, and so is everything with a `Playing`, also `close()`: what is heard would come in any order. `sound` and `tone` work there.
 - Windows, and Linux with PulseAudio or PipeWire. Everywhere else it is as without a device.
 
 ## 6. Output
