@@ -87,7 +87,7 @@ a loop with `push` stays cheap. `vm/src/info.rs` finds the last use of a variabl
 
 ## Steps
 
-[SPEC.md](../SPEC.md) says in section 7 what a step is, and native code will have to count the same. So the count in `vm/src/exec.rs` depends on the program and its data, and on nothing that the machine decides. `pay` counts. `hurry` is for work
+[SPEC.md](../SPEC.md) says in section 7 what a step is, [steps.md](steps.md) says it for each node of the checked tree, and native code will have to count the same. So the count in `vm/src/exec.rs` depends on the program and its data, and on nothing that the machine decides. `pay` counts. `hurry` is for work
 that only comes from how the machine does something, such as copying a shared list: it brings the next look at the clock closer. An instruction that is a shortcut for several operations has to count what they would have counted, and
 `vm/tests/compare.rs` finds out when it does not.
 
