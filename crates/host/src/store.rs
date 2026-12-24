@@ -469,7 +469,9 @@ impl Run {
     /// What the end of the process does, and nothing else.
     #[cfg(test)]
     pub fn cut(&mut self) {
-        self.folder = None;
+        if let Some((_, lock)) = self.folder.take() {
+            let _ = lock.unlock(); // as in discard: other tests start programs meanwhile
+        }
     }
 
     /// A started program has ended: what it did to files of ours belongs to this run too. The journal says
