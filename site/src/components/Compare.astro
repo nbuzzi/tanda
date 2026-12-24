@@ -1,0 +1,228 @@
+---
+// What Tanda has and lacks beside other languages. On a phone one language at a time stands beside Tanda.
+import { checked, marks, sources, table } from "../lib/compare.mjs";
+const { lang, short = false } = Astro.props as { lang: "en" | "es"; short?: boolean };
+const { languages, rows } = table(lang, short);
+const words = {
+  en: { pick: "Beside Tanda", table: "Tanda beside other languages", sources: (date: string) => `Facts about the others that change were looked up in their own documents on ${date}: ` },
+  es: { pick: "Al lado de Tanda", table: "Tanda al lado de otros lenguajes", sources: (date: string) => `Los datos de los otros que cambian se buscaron en su propia documentación el ${date}: ` },
+}[lang];
+const code = (text: string) => text.replace(/</g, "&lt;").replace(/`([^`]+)`/g, "<code>$1</code>");
+---
+
+<div class:list={["compare not-content", { short }]}>
+  <fieldset>
+    <legend>{words.pick}</legend>
+    {
+      languages.slice(1).map(({ id, name }, i) => (
+        <label>
+          <input type="radio" name={`beside${short ? "-short" : ""}`} value={i + 2} checked={i === 0} />
+          <span>{name}</span>
+        </label>
+      ))
+    }
+  </fieldset>
+  <div class="roll" tabindex="0" role="region" aria-label={words.table}>
+    <table>
+      <thead>
+        <tr><td></td>{languages.map(({ name }) => <th scope="col">{name}</th>)}</tr>
+      </thead>
+      <tbody>
+        {
+          rows.map(({ name, cells }) => (
+            <tr>
+              <th scope="row">{name}</th>
+              {cells.map(({ mark, text, known }: any) => (
+                <td>
+                  {mark ? (
+                    <>
+                      <b class={mark}>
+                        <svg viewBox="0 0 16 16" aria-hidden="true">
+                          {mark === "yes" && <><circle cx="8" cy="8" r="7.5" fill="currentColor" /><path d="M4.6 8.3 7 10.7 11.4 5.7" fill="none" stroke="var(--row-paper)" stroke-width="2" /></>}
+                          {mark === "part" && <><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="2" /><path d="M8 1.5a6.5 6.5 0 0 1 0 13Z" fill="currentColor" /></>}
+                          {mark === "no" && <path d="M3.5 3.5l9 9m0-9l-9 9" fill="none" stroke="currentColor" stroke-width="2.2" />}
+                        </svg>
+                        {marks[lang][mark as "yes"]}
+                      </b>
+                      <span set:html={code(text)} />
+                    </>
+                  ) : (
+                    <span class:list={[known && "number"]}>{text}</span>
+                  )}
+                </td>
+              ))}
+            </tr>
+          ))
+        }
+      </tbody>
+    </table>
+  </div>
+  {
+    !short && (
+      <p class="sources">
+        {words.sources(checked)}
+        {Object.values(sources as Record<string, string>).map((url, i) => (
+          <>
+            {i > 0 && ", "}
+            <a href={url}>{url.replace(/^https:\/\/(www\.)?/, "").replace(/\/$/, "")}</a>
+          </>
+        ))}.
+      </p>
+    )
+  }
+</div>
+
+<style>
+  .compare {
+    margin-top: 2rem;
+  }
+  fieldset {
+    display: flex;
+    flex-wrap: wrap;
+    margin: 0 0 1rem;
+    padding: 0;
+    border: 0;
+  }
+  legend {
+    padding: 0;
+    color: var(--ink-soft);
+    font-size: 0.9375rem;
+  }
+  label {
+    position: relative;
+    margin: 0;
+  }
+  input {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+  }
+  label span {
+    display: block;
+    padding: 0.5rem 0.8rem;
+    border-block: 1px solid var(--rule);
+  }
+  input:checked + span {
+    background: var(--band);
+    color: var(--ink-strong);
+    font-weight: 650;
+    box-shadow: inset 0 -4px var(--green);
+  }
+  input:focus-visible + span {
+    outline: 3px solid var(--green);
+    outline-offset: 2px;
+  }
+  .roll {
+    overflow-x: auto;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.875rem;
+    line-height: 1.4;
+  }
+  th,
+  td {
+    padding: 0.7rem 0.75rem;
+    text-align: start;
+    vertical-align: top;
+  }
+  thead :is(th, td) {
+    border-bottom: 2px solid var(--ink-strong);
+    color: var(--ink-strong);
+    font-size: 0.9375rem;
+  }
+  tbody th {
+    color: var(--ink-strong);
+    font-weight: 650;
+  }
+  tr {
+    --row-paper: var(--paper);
+  }
+  tbody tr:nth-child(odd) {
+    --row-paper: var(--band);
+    background: var(--band);
+  }
+  td b {
+    display: flex;
+    align-items: center;
+    gap: 0.4em;
+    color: var(--ink-strong);
+    font-weight: 650;
+  }
+  svg {
+    flex: none;
+    width: 1rem;
+    height: 1rem;
+  }
+  .yes svg {
+    color: var(--ahead);
+  }
+  .part svg {
+    color: var(--other);
+  }
+  .no svg {
+    color: var(--behind);
+  }
+  td :global(code) {
+    font-size: 0.9em;
+  }
+  .number {
+    color: var(--ink-strong);
+    font-size: 1rem;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+  }
+  .sources {
+    margin-top: 1rem;
+    color: var(--ink-soft);
+    font-size: 0.8125rem;
+    overflow-wrap: anywhere;
+  }
+  .sources a {
+    color: inherit;
+  }
+  /* Column 1 is the question and 2 is Tanda; the picked language is the third that stays. */
+  @media (max-width: 71.99rem) {
+    table {
+      table-layout: fixed;
+    }
+    tr > :is(td, th):nth-child(n + 3) {
+      display: none;
+    }
+    .compare:has(input[value="2"]:checked) tr > :nth-child(3),
+    .compare:has(input[value="3"]:checked) tr > :nth-child(4),
+    .compare:has(input[value="4"]:checked) tr > :nth-child(5),
+    .compare:has(input[value="5"]:checked) tr > :nth-child(6),
+    .compare:has(input[value="6"]:checked) tr > :nth-child(7),
+    .compare:has(input[value="7"]:checked) tr > :nth-child(8),
+    .compare:has(input[value="8"]:checked) tr > :nth-child(9) {
+      display: table-cell;
+    }
+  }
+  @media (max-width: 40rem) {
+    tbody tr {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
+    thead tr {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
+    thead td:first-child {
+      display: none;
+    }
+    tbody th {
+      grid-column: 1 / -1;
+      padding-bottom: 0;
+    }
+    :is(th, td) {
+      padding-inline: 0.6rem;
+    }
+  }
+  @media (min-width: 72rem) {
+    fieldset {
+      display: none;
+    }
+  }
+</style>
