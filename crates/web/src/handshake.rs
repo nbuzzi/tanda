@@ -1,5 +1,8 @@
 //! The opening handshake of WebSocket (RFC 6455, 4): a server checks the request and answers it, and a client writes the
 //! request and checks the answer. No extension is offered or accepted, so there is no compression.
+//!
+//! The header `Origin` is not looked at. A server that is only for the pages of some sites reads it from the request and
+//! refuses the others itself, before it calls `accept` (RFC 6455, 10.2): a browser sends it, and other clients may lie.
 use crate::hash::{base64_decode, base64_encode, sha1};
 use crate::request::{header_line, is_token, Headers, Method, Refusal, Request, Version, MAX_HEADERS, MAX_HEADER_BYTES};
 use crate::response::Response;

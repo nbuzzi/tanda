@@ -208,7 +208,17 @@ fn the_client_checks_the_answer() {
     // An answer that never ends is refused at the limit
     let endless = format!("HTTP/1.1 101 x\r\n{}", "A: 1\r\n".repeat(20_000));
     assert_eq!(check(&endless), Err(HandshakeError::TooLong));
-    for error in [HandshakeError::Status(200), HandshakeError::Accept, HandshakeError::TooLong, HandshakeError::Malformed("x".into())] {
+    let errors = [
+        HandshakeError::Input("x".into()),
+        HandshakeError::TooLong,
+        HandshakeError::Malformed("x".into()),
+        HandshakeError::Status(200),
+        HandshakeError::NotUpgraded,
+        HandshakeError::Accept,
+        HandshakeError::Protocol,
+        HandshakeError::Extension,
+    ];
+    for error in errors {
         assert!(!error.to_string().is_empty() && !error.to_string().contains('\n'));
     }
 }

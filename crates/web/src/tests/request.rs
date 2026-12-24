@@ -197,6 +197,10 @@ fn line_ends_are_cr_lf_and_nothing_else() {
     assert_eq!(status(b"GET / HTTP/1.1\r\nHost: a\r\r\n\r\n"), 400);
     assert_eq!(status(b"GET /\r HTTP/1.1\r\nHost: a\r\n\r\n"), 400);
     assert_eq!(status(b"\nGET / HTTP/1.1\r\nHost: a\r\n\r\n"), 400);
+    // The reason names the line end, and not what the line would have meant with it
+    let reason = |bytes: &[u8]| every_way(bytes).unwrap_err().reason;
+    assert!(reason(b"GET / HTTP/1.1\r\nHost: a\r\nX: a\rb\r\n\r\n").contains("CR that no LF follows"));
+    assert!(reason(b"GET / HTTP/1.1\r\nHost: a\n\r\n").contains("LF alone"));
 }
 
 /// RFC 9112, 2.2: empty lines before the request line are passed over, and count as used.
@@ -343,6 +347,11 @@ fn transfer_encodings_other_than_chunked_alone() {
     assert_eq!(status(&post("Transfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n", "0\r\n\r\n")), 400);
     assert_eq!(status(&post("Transfer-Encoding: gzip\r\nTransfer-Encoding: chunked\r\n", "0\r\n\r\n")), 501);
     assert_eq!(good(&post("Transfer-Encoding: CHUNKED\r\n", "0\r\n\r\n")).body, b"");
+    assert_eq!(good(&post("transfer-encoding:chunked\r\n", "0\r\n\r\n")).body, b"");
+    assert_eq!(te("identity"), 400);
+    assert_eq!(te("\x0bchunked"), 400);
+    assert_eq!(te("chunked\x0c"), 400);
+    assert_eq!(te("\"chunked\""), 400);
     // Words that only look like the header are other headers
     assert_eq!(status(&post("Transfer-Encoding : chunked\r\n", "0\r\n\r\n")), 400);
     assert_eq!(status(&post("Transfer-Encoding\t: chunked\r\n", "0\r\n\r\n")), 400);
@@ -388,6 +397,11 @@ fn bad_sizes_of_chunks() {
         "3;a\x01\r\nabc\r\n0\r\n\r\n",
         "11111111111111111\r\nabc\r\n0\r\n\r\n",
         "0;\x7f\r\n\r\n",
+        // A line end inside of an extension would let two programs see two different bodies
+        "3;a\nb\r\nabc\r\n0\r\n\r\n",
+        "3;a\rb\r\nabc\r\n0\r\n\r\n",
+        "3\r\nabc\r\n0 \r\n\r\n",
+        "3\r\nabc\r\n\r\n0\r\n\r\n",
     ] {
         assert_eq!(chunked(body), 400, "{body:?}");
     }
@@ -458,6 +472,16 @@ fn the_limit_of_the_body() {
     assert_eq!(status_with(&trailers(3), limits), 431);
     let wide = post("Transfer-Encoding: chunked\r\n", &format!("0\r\nT: {}\r\n\r\n", "t".repeat(200)));
     assert_eq!(status_with(&wide, limits), 431);
+}
+
+#[test]
+fn limits_as_high_as_they_go_do_not_break() {
+    let none = Limits { request_line: usize::MAX, header_bytes: usize::MAX, headers: usize::MAX, body: usize::MAX };
+    let request = every_way_with(&post("Content-Length: 5\r\n", "hello"), none).unwrap().0;
+    assert_eq!(request.body, b"hello");
+    let chunked = every_way_with(&post("Transfer-Encoding: chunked\r\n", "5\r\nhello\r\n0\r\nT: 1\r\n\r\n"), none).unwrap().0;
+    assert_eq!(chunked.body, b"hello");
+    assert_eq!(Limits::default(), Limits { request_line: 8192, header_bytes: 32768, headers: 100, body: 1048576 });
 }
 
 #[test]

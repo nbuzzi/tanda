@@ -177,7 +177,8 @@ pub enum Step {
     /// All bytes were taken, and the request is not complete: read more.
     More,
     /// All bytes were taken. The head is complete and has `Expect: 100-continue`, and the body is not complete: send
-    /// `response::CONTINUE` now, or answer without the body. It is said once for each request.
+    /// `response::CONTINUE` now and go on, or answer without the body and close the connection, because the parser
+    /// still waits for that body. It is said once for each request.
     Expects,
     /// A complete request, and how many of the bytes of this call belong to it. The rest is the start of the next request.
     Done { request: Request, used: usize },
@@ -408,7 +409,7 @@ impl Parser {
     fn take_line(&mut self, bytes: &[u8], at: &mut usize, which: Line) -> Result<Option<Vec<u8>>, Refusal> {
         let (limit, over) = self.line_limit(which);
         let rest = &bytes[*at..];
-        let room = (limit + 2).saturating_sub(self.line.len());
+        let room = limit.saturating_add(2).saturating_sub(self.line.len());
         let window = &rest[..rest.len().min(room)];
         let Some(end) = window.iter().position(|&b| b == b'\n') else {
             if window.len() == room {
@@ -429,9 +430,7 @@ impl Parser {
         if line.contains(&b'\r') {
             return Err(bad("a line has a CR that no LF follows"));
         }
-        if line.len() > limit {
-            return Err(over);
-        }
+        // The window had room for the limit and the line end, so the line is not longer than the limit
         Ok(Some(line))
     }
 

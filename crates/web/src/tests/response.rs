@@ -68,7 +68,19 @@ fn bad_names_and_values_are_never_written() {
     for status in [0, 99, 1000, 65535] {
         assert_eq!(Response::new(status).to_bytes(&get()).unwrap_err(), WriteError::Status(status));
     }
-    assert!(!WriteError::Status(99).to_string().contains('\n'));
+    let name = || "X".to_string();
+    let errors = [
+        WriteError::Status(99),
+        WriteError::HeaderName(name()),
+        WriteError::HeaderValue(name()),
+        WriteError::Reserved(name()),
+        WriteError::Body(204),
+        WriteError::Redirect(200),
+        WriteError::StreamWithBody,
+    ];
+    for error in errors {
+        assert!(!error.to_string().is_empty() && !error.to_string().contains('\n'));
+    }
 }
 
 #[test]
