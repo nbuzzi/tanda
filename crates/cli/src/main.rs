@@ -25,7 +25,11 @@ fn main() {
             eprintln!("{info}\n{}", std::backtrace::Backtrace::force_capture());
         }
     }));
-    let code = args::parse(std::env::args_os().skip(1).map(|arg| arg.to_string_lossy().into_owned()))
+    let words = std::env::args_os().skip(1).map(|arg| arg.into_string());
+    let code = words
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|arg| format!("the argument {arg:?} is not valid text"))
+        .and_then(args::parse)
         .map_err(|msg| Stop(2, msg))
         .and_then(|(command, settings)| start(command, settings))
         .unwrap_or_else(|Stop(code, msg)| {
@@ -69,6 +73,20 @@ fn start(command: Command, mut set: Settings) -> Result<i32, Stop> {
         Command::Fmt(from) => return fmt(&from, &set),
         Command::Undo => return undo(&set),
         Command::Lsp => return tanda_lsp::serve(std::io::stdin(), std::io::stdout()).map_err(|e| Stop(1, e.to_string())),
+        Command::IdeServer => {
+            tanda_ide::keep_pipes();
+            let engine = Arc::new(std::sync::OnceLock::<tanda_ide::Local>::new());
+            let ours = engine.clone();
+            on_stop(move || {
+                if let Some(engine) = ours.get() {
+                    tanda_ide::Engine::end(engine);
+                }
+                std::process::exit(130)
+            });
+            let options = tanda_ide::Options { tanda: std::env::current_exe().ok(), ..Default::default() };
+            let make = move |events| engine.get_or_init(|| tanda_ide::Local::new(events, options)).clone();
+            tanda_ide::serve(std::io::stdin(), std::io::stdout(), make, || std::process::exit(1))
+        }
         Command::Mcp => {
             let jobs = Arc::new(Jobs::default());
             let ours = jobs.clone();
@@ -141,13 +159,15 @@ fn refuse(failure: &Failure, file: Option<&str>, set: &Settings) -> i32 {
 
 fn run(from: &Source, set: &Settings) -> Result<i32, Stop> {
     let source = &source(from)?;
+    // Not when the program itself came from there
+    let stdin = *from != Source::Stdin;
     let job = job();
     let end = if set.json {
-        let report = run::run(source, set, set.plan, &job, output::data);
+        let report = run::run(source, set, run::Mode { plan: set.plan, stdin }, &job, output::data);
         show(&output::json(&report, set.plan).to_string());
         report.end.map(|_| ())
     } else {
-        let report = run::run(source, set, set.plan, &job, |value| Ok(output::Shown::new(value)));
+        let report = run::run(source, set, run::Mode { plan: set.plan, stdin }, &job, |value| Ok(output::Shown::new(value)));
         let (text, error) = output::text(&report, set.plan, if set.all { Cut::No } else { Cut::Command }, file_name(from, set).as_deref());
         show(&text);
         write(std::io::stderr(), &error);

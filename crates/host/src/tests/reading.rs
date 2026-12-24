@@ -369,3 +369,28 @@ fn junctions_and_names_of_windows() {
     assert_eq!(p.disk("Real/A.txt"), "b");
     assert!(outside.join("s.txt").exists() && !p.there("way"));
 }
+
+#[test]
+fn the_standard_input() {
+    use std::io::Cursor;
+    let p = Project::with(&[], |o| o.file_bytes = 1 << 20);
+    let read = |bytes: &[u8]| p.host.input_text(Cursor::new(bytes.to_vec()));
+    assert_eq!(read(b""), Ok(Value::str("")));
+    assert_eq!(read("\u{feff}añ\r\n".as_bytes()), Ok(Value::str("añ\r\n")));
+    assert_eq!(read(&vec![b'x'; 1 << 20]).map(|v| string(&v).len()), Ok(1 << 20));
+    assert_eq!(read(&vec![b'x'; (1 << 20) + 1]).unwrap_err().code, "R009");
+    assert_eq!(read(b"\xff\xff").unwrap_err().code, "R004");
+
+    /// Never gives anything and never ends
+    struct Silent;
+    impl std::io::Read for Silent {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            std::thread::sleep(Duration::from_secs(600));
+            Ok(0)
+        }
+    }
+    let p = Project::with(&[], |o| o.seconds = 1);
+    let begin = Instant::now();
+    let error = p.host.input_text(Silent).unwrap_err();
+    assert!(error.code == "R009" && begin.elapsed() < Duration::from_secs(30), "{error}");
+}

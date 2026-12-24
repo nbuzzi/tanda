@@ -20,6 +20,8 @@ pub enum Command {
     Builtins(Option<String>),
     Mcp,
     Lsp,
+    /// Not in the help: programs with the page of the IDE start it, not people.
+    IdeServer,
     Help,
     Version,
 }
@@ -49,6 +51,10 @@ pub struct Settings {
     pub seconds: u64,
     /// None is no limit.
     pub steps: Option<u64>,
+    /// What stands after `--`, for the program
+    pub args: Vec<String>,
+    /// Only for the server: agents may read what is open in the IDE.
+    pub ide: bool,
 }
 
 impl Default for Settings {
@@ -70,11 +76,13 @@ impl Default for Settings {
             file_names: false,
             seconds: 60,
             steps: None,
+            args: vec![],
+            ide: false,
         }
     }
 }
 
-const COMMANDS: &[&str] = &["check", "test", "fmt", "plan", "undo", "guide", "builtins", "mcp", "lsp", "help"];
+const COMMANDS: &[&str] = &["check", "test", "fmt", "plan", "undo", "guide", "builtins", "mcp", "lsp", "ide-server", "help"];
 const OPTIONS: &[&str] = &[
     "--root",
     "--allow-read",
@@ -92,6 +100,7 @@ const OPTIONS: &[&str] = &[
     "--file-names",
     "--seconds",
     "--steps",
+    "--ide",
     "--help",
     "--version",
 ];
@@ -99,6 +108,7 @@ const OPTIONS: &[&str] = &[
 pub const USAGE: &str = "\
 tanda FILE             run a program (- reads it from stdin)
 tanda -e 'CODE'        run this text
+tanda FILE -- a b      run it with arguments: args() gives them, and stdin() what is piped in
 tanda plan FILE        show what it would change, as diffs, and write nothing (also --plan)
 tanda check FILE       only check it; --fix applies the repairs that the messages propose
 tanda test FILE        run its tests; what they change in files is taken back; --only NAME runs one
@@ -106,7 +116,7 @@ tanda fmt FILE         put its spaces and indentation in order; --check only say
 tanda undo             take back the last run that wrote files
 tanda guide            the language, for agents
 tanda builtins [WORD]  the functions and methods
-tanda mcp              serve the tools 'tanda' and 'tanda_undo' over stdio
+tanda mcp              serve the tools 'tanda' and 'tanda_undo' over stdio; --ide adds a look at what the IDE has open
 tanda lsp              serve an editor over stdio (Language Server Protocol)
 
 A program reads and writes inside the project folder and nothing else, unless you say so:
@@ -133,7 +143,8 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
 
     while let Some(arg) = args.next() {
         if arg == "--" {
-            return Err("arguments for the program after -- are not supported; write the values into the program with -e".into());
+            set.args.extend(args.by_ref());
+            break;
         }
         if arg == "-e" {
             let text = args.next().ok_or("-e needs the text of a program")?;
@@ -199,6 +210,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
             "--fix" => set.fix = true,
             "--check" => set.check = true,
             "--file-names" => set.file_names = true,
+            "--ide" => set.ide = true,
             "--help" | "-h" => return Ok((Command::Help, set)),
             "--version" | "-V" => return Ok((Command::Version, set)),
             _ => {
@@ -220,7 +232,10 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
         let extra = words.last().map_or("", String::as_str);
         return Err(match open_grant {
             Some(grant) => format!("too many arguments: {extra}. To allow only some, write {grant}=NAME"),
-            None => format!("too many arguments: {extra}. Programs take no arguments"),
+            None if words.len() > takes && matches!(command.as_str(), "run" | "plan" | "test") => {
+                format!("too many arguments: {extra}. What is for the program stands after --, and args() gives it")
+            }
+            None => format!("too many arguments: {extra}"),
         });
     }
     let word = words.pop();
@@ -245,6 +260,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
         "guide" => Command::Guide,
         "mcp" => Command::Mcp,
         "lsp" => Command::Lsp,
+        "ide-server" => Command::IdeServer,
         _ => Command::Help,
     };
     if code.is_some() {
@@ -262,8 +278,14 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
     if set.plan && !matches!(command, Command::Run(_) | Command::Mcp) {
         return Err("--plan goes with running a program".into());
     }
+    if !set.args.is_empty() && !matches!(command, Command::Run(_) | Command::Test(_)) {
+        return Err("arguments after -- go with running or testing a program".into());
+    }
     if command == Command::Mcp && (set.json || set.all) {
         return Err("--json and --all do not go with tanda mcp".into());
+    }
+    if set.ide && command != Command::Mcp {
+        return Err("--ide goes with: tanda mcp --ide".into());
     }
     Ok((command, set))
 }
@@ -293,6 +315,7 @@ mod tests {
         assert_eq!(read(&["./check"]).unwrap().0, Command::Run(file("./check")));
         assert_eq!(read(&["mcp", "--root", "x"]).unwrap().0, Command::Mcp);
         assert_eq!(read(&["lsp"]).unwrap().0, Command::Lsp);
+        assert_eq!(read(&["ide-server"]).unwrap().0, Command::IdeServer);
         assert_eq!(read(&["-h", "nonsense"]).unwrap().0, Command::Help);
     }
 
@@ -302,6 +325,17 @@ mod tests {
             let (command, set) = read(line).unwrap();
             assert_eq!((command, set.plan), (Command::Run(file("a.tanda")), true));
         }
+    }
+
+    #[test]
+    fn arguments_of_the_program() {
+        let (command, set) = read(&["a.tanda", "--json", "--", "x y", "--plan", "", "--", "-e"]).unwrap();
+        assert_eq!(command, Command::Run(file("a.tanda")));
+        assert!(set.json && !set.plan);
+        assert_eq!(set.args, ["x y", "--plan", "", "--", "-e"]);
+        assert_eq!(read(&["-e", "1", "--", "a"]).unwrap().1.args, ["a"]);
+        assert_eq!(read(&["test", "a", "--", "a"]).unwrap().1.args, ["a"]);
+        assert!(read(&["a", "--"]).unwrap().1.args.is_empty());
     }
 
     #[test]
@@ -322,8 +356,10 @@ mod tests {
     fn explains_mistakes() {
         for (line, part) in [
             (&[][..], "give a FILE"),
-            (&["a", "--", "x"], "after -- are not supported"),
-            (&["a", "b"], "Programs take no arguments"),
+            (&["a", "b"], "stands after --"),
+            (&["check", "a", "--", "x"], "go with running"),
+            (&["undo", "--", "x"], "go with running"),
+            (&["--", "a"], "give a FILE"),
             (&["--allow-exec", "git", "a"], "--allow-exec=NAME"),
             (&["--allow-exec=", "a"], "needs names"),
             (&["--jsno", "a"], "did you mean --json?"),
@@ -347,6 +383,7 @@ mod tests {
             (&["undo", "--plan"], "--plan goes with"),
             (&["mcp", "--all"], "do not go with tanda mcp"),
             (&["mcp", "x"], "too many"),
+            (&["a", "--ide"], "--ide goes with"),
         ] {
             let message = read(line).unwrap_err();
             assert!(message.contains(part), "{line:?}: {message}");

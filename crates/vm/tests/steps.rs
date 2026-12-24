@@ -55,6 +55,8 @@ fn every_rule() {
         ("let mut n = 0; while n < 10 { n += 1; if n > 3 { continue; } }", 10),
         ("while false { }", 0),
         ("let mut n = 0; while even(n) { n += 1; }", 1 + 2),
+        // Looking at one place of Bytes costs nothing: only making them does
+        ("let b = t.bytes(); b.get(1); b.int_be(0, 2); b.int_le(0, 2);", 8),
         // Builtins with a function: a lambda is part of the loop, a name is a call
         ("let r = xs.map(|x| x);", 100),
         ("let r = xs.map(same);", 200),

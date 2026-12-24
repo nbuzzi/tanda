@@ -46,7 +46,7 @@ En lugar de `FILE`, `plan`, `check`, `test` y `fmt` también aceptan `-` para un
 - Las opciones pueden ir antes o después del archivo. `--root=DIR` y `--root DIR` son lo mismo, pero los nombres de `--allow-exec`, `--allow-net` y `--allow-env` van siempre después de un `=`.
 - `--allow-read`, `--allow-write` y las listas de nombres se pueden dar varias veces y se suman.
 - Una opción permite, y el `needs` del programa declara. Hacen falta las dos cosas: ver [Efectos](/es/effects/).
-- Un programa no recibe argumentos. Escribí los valores en el programa, o hacé que lea un archivo o una variable.
+- Lo que va después de `--` es para el programa, aunque parezca una opción: `tanda p.tanda -- a.csv 10`. `args()` lo da como una lista de textos, y `stdin()` da lo que llegó por un pipe.
 
 ## tanda FILE
 

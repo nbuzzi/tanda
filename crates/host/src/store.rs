@@ -9,6 +9,10 @@ use std::path::{Component, Path, PathBuf};
 use tanda_core::Error;
 
 pub const FOLDER: &str = ".tanda/undo";
+/// How the messages of `undo` begin that somebody may want to tell apart.
+pub const NO_RUN: &str = "there is no run to take back";
+pub const STILL_RUNNING: &str = "a program is still running in this project";
+pub const CHANGED: &str = "nothing was taken back, because this changed after the run";
 const RUNS: usize = 20;
 const BYTES: u64 = 200 << 20;
 
@@ -421,9 +425,9 @@ pub fn undo<T>(root: &Path, look: impl FnOnce(&[Undone]) -> T) -> Result<T, Erro
     let broken = |e: io::Error| failure("read", FOLDER, &e);
     let mut found = runs(root).map_err(broken)?;
     let (run, journal) = loop {
-        let Some(run) = found.pop() else { return fail("there is no run to take back".into()) };
+        let Some(run) = found.pop() else { return fail(NO_RUN.into()) };
         if in_use(&run) {
-            return fail("a program is still running in this project".into());
+            return fail(STILL_RUNNING.into());
         }
         match load(&run) {
             Ok(journal) => break (run, journal),
@@ -444,7 +448,7 @@ pub fn undo<T>(root: &Path, look: impl FnOnce(&[Undone]) -> T) -> Result<T, Erro
     let (states, changed) = compare(root, &journal.entries, &later);
     if !changed.is_empty() {
         let names: Vec<String> = changed.iter().take(10).map(|p| paths::shown(root, p)).collect();
-        return fail(format!("nothing was taken back, because this changed after the run: {}", names.join(", ")));
+        return fail(format!("{CHANGED}: {}", names.join(", ")));
     }
     let damaged =
         |s: &&State| matches!(&s.before, Was::Kept { number, seal } if !seal.holds(&run.join(number.to_string())).unwrap_or(false));

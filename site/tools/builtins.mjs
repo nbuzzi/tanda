@@ -57,9 +57,11 @@ function call({ name, sig }) {
   return `${first}.${method}(${commas.length ? sig.slice(commas[0] + 1, end).trim() : ""})${rest}`;
 }
 
+// They count as reading, and are no files.
+const given = ["args", "stdin"];
 const groups = [
-  { id: "files", en: "Files", es: "Archivos", has: (b) => ["read", "write"].includes(b.effect) },
-  { id: "programs", en: "Programs, network and environment", es: "Programas, red y entorno", has: (b) => ["exec", "net", "env"].includes(b.effect) },
+  { id: "files", en: "Files", es: "Archivos", has: (b) => ["read", "write"].includes(b.effect) && !given.includes(b.name) },
+  { id: "programs", en: "Programs, network and environment", es: "Programas, red y entorno", has: (b) => ["exec", "net", "env"].includes(b.effect) || given.includes(b.name) },
   { id: "anywhere", en: "Everywhere", es: "En todas partes", has: (b) => !b.effect && !b.name.includes(".") },
   ...[
     ["str", "Text: Str", "Texto: Str"],

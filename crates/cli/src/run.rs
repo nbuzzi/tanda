@@ -212,7 +212,15 @@ pub fn problems(diags: Vec<Diag>, source: &str) -> Failure {
     Failure::Refused(diags.into_iter().map(|d| Problem::diag(d, source)).collect())
 }
 
-fn options(set: &Settings, plan: bool) -> Options {
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Mode {
+    /// Nothing is written
+    pub plan: bool,
+    /// The program may read the standard input of this process. A server has its requests there.
+    pub stdin: bool,
+}
+
+fn options(set: &Settings, mode: Mode) -> Options {
     let allow = |grant: &Grant| match grant {
         None => Allow::Nothing,
         Some(names) if names.is_empty() => Allow::All,
@@ -226,8 +234,10 @@ fn options(set: &Settings, plan: bool) -> Options {
         exec: allow(&set.exec),
         net: allow(&set.net),
         env: allow(&set.env),
-        plan,
+        plan: mode.plan,
         seconds: set.seconds,
+        args: set.args.clone(),
+        stdin: mode.stdin,
         ..Options::default()
     }
 }
@@ -237,13 +247,13 @@ fn limits(set: &Settings) -> Limits {
 }
 
 /// Runs a program. `view` turns its value into what is shown, before anything is written: a value that cannot be shown changes nothing.
-pub fn run<T: Send>(source: &str, set: &Settings, plan: bool, job: &Job, view: fn(&Value) -> Result<T, Error>) -> Report<T> {
+pub fn run<T: Send>(source: &str, set: &Settings, mode: Mode, job: &Job, view: fn(&Value) -> Result<T, Error>) -> Report<T> {
     let work = || {
         let program = match compile(source) {
             Ok(program) => program,
             Err(failure) => return Report::refused(failure),
         };
-        let host = match LocalHost::new(options(set, plan)) {
+        let host = match LocalHost::new(options(set, mode)) {
             Ok(host) => Arc::new(host),
             Err(error) => return Report::refused(Problem::error(error, source).into()),
         };
@@ -292,7 +302,7 @@ pub fn tests(source: &str, set: &Settings, job: &Job) -> Result<(Vec<Tested>, Ve
             return Ok((out, names));
         }
         for (index, name) in names.iter().enumerate().filter(|(_, name)| set.only.is_empty() || set.only.contains(name)) {
-            let host = Arc::new(LocalHost::new(options(set, false)).map_err(|e| Problem::error(e, source))?);
+            let host = Arc::new(LocalHost::new(options(set, Mode::default())).map_err(|e| Problem::error(e, source))?);
             let door = Door(&host, job);
             let end = door
                 .declare(&program.needs)

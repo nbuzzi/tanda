@@ -46,7 +46,7 @@ In place of `FILE`, `plan`, `check`, `test` and `fmt` also take `-` for a progra
 - Options may stand before or after the file. `--root=DIR` and `--root DIR` are the same, but the names of `--allow-exec`, `--allow-net` and `--allow-env` always follow a `=`.
 - `--allow-read`, `--allow-write` and the lists of names may be given several times and add up.
 - An option allows, and the `needs` of the program declares. Both are necessary: see [Effects](/effects/).
-- A program takes no arguments. Write the values into it, or let it read a file or a variable.
+- What stands after `--` is for the program, also when it looks like an option: `tanda p.tanda -- a.csv 10`. `args()` gives it as a list of texts, and `stdin()` gives what was piped in.
 
 ## tanda FILE
 

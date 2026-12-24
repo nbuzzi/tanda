@@ -1,4 +1,5 @@
 //! Starts programs, without a shell in between.
+use crate::programs::{self, mark_tree, Group, Programs};
 use std::ffi::OsStr;
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
@@ -18,8 +19,16 @@ pub struct Out {
 }
 
 /// Runs a program in `root` until it ends, or until the time is over: then everything that it started is stopped. `began` is called
-/// once it runs.
-pub fn run(root: &Path, name: &str, args: &[&str], input: Option<&str>, time: Duration, began: impl FnOnce()) -> Result<Out, Error> {
+/// once it runs. With `hold`, what it leaves running can be stopped later too.
+pub fn run(
+    root: &Path,
+    name: &str,
+    args: &[&str],
+    input: Option<&str>,
+    time: Duration,
+    hold: Option<&Programs>,
+    began: impl FnOnce(),
+) -> Result<Out, Error> {
     let fail = |msg: String| Error::new("R012", msg);
     if let Some(arg) = args.iter().find(|a| a.contains('\0')) {
         return Err(fail(format!("an argument for {name} has a zero character: {arg:?}")));
@@ -32,9 +41,16 @@ pub fn run(root: &Path, name: &str, args: &[&str], input: Option<&str>, time: Du
     command.args(args).current_dir(root).stdout(Stdio::piped()).stderr(Stdio::piped());
     command.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() });
     prepare(&mut command);
+    let mark = if hold.is_some() { mark_tree(&mut command) } else { 0 };
     let mut child = command.spawn().map_err(|e| fail(format!("cannot start {name}: {e}")))?;
     began();
-    let group = Group::of(&child);
+    let group = match hold {
+        Some(programs) => {
+            programs.add(&child, mark);
+            None
+        }
+        None => Some(Group::of(&child, mark, false)),
+    };
     if let (Some(mut pipe), Some(text)) = (child.stdin.take(), input) {
         let text = text.to_string();
         // A program does not have to read its input, so an error here means nothing.
@@ -42,10 +58,20 @@ pub fn run(root: &Path, name: &str, args: &[&str], input: Option<&str>, time: Du
     }
     let (out, err) = (collect(child.stdout.take()), collect(child.stderr.take()));
     let end = Instant::now() + time;
-    let status = wait(&mut child, end).map_err(|e| fail(format!("cannot wait for {name}: {e}")))?;
-    let Some(status) = status else {
-        group.kill(&mut child);
-        let _ = child.wait(); // it was killed, and how does not matter
+    let status = wait(&mut child, end, hold).map_err(|e| fail(format!("cannot wait for {name}: {e}")))?;
+    if hold.is_some_and(Programs::stopped) {
+        return Err(Error::new("R009", format!("{name} was stopped, with everything it started")));
+    }
+    let Some(code) = status else {
+        match (group, hold) {
+            (Some(group), _) => {
+                group.kill();
+                let _ = child.kill(); // in case that it left the group
+                let _ = child.wait(); // it was killed, and how does not matter
+            }
+            (None, Some(programs)) => programs.end(&child),
+            (None, None) => {}
+        }
         let (out, err) = (out.text(), err.text());
         let last = tail(if err.trim().is_empty() { &out } else { &err });
         return Err(Error::new(
@@ -53,7 +79,7 @@ pub fn run(root: &Path, name: &str, args: &[&str], input: Option<&str>, time: Du
             format!("{name} was stopped after {} s, with everything it started{last}", time.as_secs_f64().ceil()),
         ));
     };
-    Ok(Out { code: code(&status), out: out.text(), err: err.text() })
+    Ok(Out { code, out: out.text(), err: err.text() })
 }
 
 /// `git exited with 128: fatal: not a git repository`
@@ -147,20 +173,25 @@ fn script_args(name: &str, args: &[&str]) -> Result<(), Error> {
 }
 
 #[cfg(unix)]
-fn code(status: &ExitStatus) -> i64 {
+pub fn code(status: &ExitStatus) -> i64 {
     use std::os::unix::process::ExitStatusExt;
     status.code().map_or_else(|| 128 + i64::from(status.signal().unwrap_or(0)), i64::from)
 }
 #[cfg(not(unix))]
-fn code(status: &ExitStatus) -> i64 {
+pub fn code(status: &ExitStatus) -> i64 {
     status.code().map_or(-1, i64::from)
 }
 
-fn wait(child: &mut Child, end: Instant) -> std::io::Result<Option<ExitStatus>> {
+/// The exit code, or None when the time is over or everything was stopped.
+fn wait(child: &mut Child, end: Instant, hold: Option<&Programs>) -> std::io::Result<Option<i64>> {
     let start = Instant::now();
     loop {
-        if let Some(status) = child.try_wait()? {
-            return Ok(Some(status));
+        if hold.is_some_and(Programs::stopped) {
+            return Ok(None);
+        }
+        let ended = if hold.is_some() { programs::ended(child)? } else { child.try_wait()?.map(|status| code(&status)) };
+        if ended.is_some() {
+            return Ok(ended);
         }
         let now = Instant::now();
         if now >= end {
@@ -247,56 +278,6 @@ fn prepare(command: &mut Command) {
 fn prepare(command: &mut Command) {
     std::os::windows::process::CommandExt::creation_flags(command, 0x0800_0000);
     // CREATE_NO_WINDOW
-}
-
-/// A program and everything that it started.
-#[cfg(unix)]
-struct Group(i32);
-#[cfg(unix)]
-impl Group {
-    fn of(child: &Child) -> Group {
-        Group(child.id() as i32)
-    }
-    fn kill(&self, child: &mut Child) {
-        // SAFETY: only sends a signal. The child was not waited for, so its number cannot belong to another program.
-        unsafe { libc::kill(-self.0, libc::SIGKILL) };
-        let _ = child.kill(); // in case that it left the group
-    }
-}
-
-/// A job holds a program and everything that it starts from then on.
-#[cfg(windows)]
-struct Group(windows_sys::Win32::Foundation::HANDLE);
-#[cfg(windows)]
-impl Group {
-    fn of(child: &Child) -> Group {
-        use std::os::windows::io::AsRawHandle;
-        use windows_sys::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW};
-        // SAFETY: both handles are open. When it fails, because the program has ended already, `kill` only reaches the program.
-        unsafe {
-            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-            if !job.is_null() {
-                AssignProcessToJobObject(job, child.as_raw_handle() as _);
-            }
-            Group(job)
-        }
-    }
-    fn kill(&self, child: &mut Child) {
-        if !self.0.is_null() {
-            // SAFETY: the handle stays open until this value is dropped.
-            unsafe { windows_sys::Win32::System::JobObjects::TerminateJobObject(self.0, 1) };
-        }
-        let _ = child.kill(); // in case that it was not in the job
-    }
-}
-#[cfg(windows)]
-impl Drop for Group {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            // SAFETY: nobody uses the handle after this. The programs in the job go on.
-            unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0) };
-        }
-    }
 }
 
 #[cfg(test)]

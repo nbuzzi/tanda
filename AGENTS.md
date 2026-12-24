@@ -23,6 +23,9 @@ text ──syntax──> ast ──check──> hir ──vm──> value ──
 | `crates/std` | Builtins that need only their arguments: text, numbers, JSON, CSV, YAML, TOML, lists, maps. How a value becomes text |
 | `crates/host` | Files, programs, HTTP, variables: what is allowed, changes that wait until the end, the journal, `undo` |
 | `crates/embed` | Tanda inside of a program in Rust: load once, call many times with values, and what may come in from outside. [docs/embedding.md](docs/embedding.md) |
+| `crates/lsp` | The language server, `tanda lsp`. It reads only what the editor sends |
+| `crates/ide` | The engine of the IDE, and `tanda ide-server`: files, runs, permissions, terminals, the language server. `lib.rs` says which module does what. [docs/ide-host.md](docs/ide-host.md) is its contract with the screen |
+| `editors/` | The extension for VS Code, and in `ide/ui` the screen of the IDE with a fake host for its tests |
 | `crates/cli` | The options, one run from start to end (`run.rs`), what is shown (`output.rs`), MCP (`mcp.rs`, `tools.rs`, `tool.txt`) |
 | `crates/lsp` | What an editor shows of a program that may be broken: `tanda lsp`. `editors/vscode` is the extension. [editors/README.md](editors/README.md) |
 | `GUIDE.md` | What an agent needs to write programs. `tanda guide` prints it. Every word is paid for in each conversation: at most 9,000 characters |
@@ -32,7 +35,7 @@ text ──syntax──> ast ──check──> hir ──vm──> value ──
 | `tools/` | `check.py` runs all tests, `lab.sh` runs a command on another machine, `feedback.py` runs the program of a report |
 | `docs/` | [architecture.md](docs/architecture.md) goes deeper than this page, [embedding.md](docs/embedding.md), [feedback.md](docs/feedback.md), [releasing.md](docs/releasing.md) |
 
-`syntax`, `check`, `vm`, `std` and `host` never call each other except through `core`, with two exceptions: `check` and `vm` use `std`. Only `cli` knows all of them; `embed` puts together the same without `host`.
+`syntax`, `check`, `vm`, `std` and `host` never call each other except through `core`, with two exceptions: `check` and `vm` use `std`. Only `cli` and `ide` know all of them; `embed` puts together the same without `host`.
 The first lines of each source file say what it is for; read them before you search.
 
 ## Build and test
@@ -40,7 +43,7 @@ The first lines of each source file say what it is for; read them before you sea
 You need stable Rust, Python 3.11 or newer for the benchmarks, and Node (version in `site/.nvmrc`) for the website.
 
 ```sh
-cargo test -p tanda-syntax                          # one part: also -check, -vm, -std, -host, -embed, -core, -cli
+cargo test -p tanda-syntax                          # one part: also -check, -vm, -std, -host, -embed, -lsp, -ide, -core, -cli
 cargo test -p tanda-check --test refuses            # one file of tests
 cargo test -p tanda-cli cases                       # programs and exactly what the command answers
 cargo run -q -p tanda-cli -- -e '[3, 1].sort()'     # try a program
