@@ -1,12 +1,12 @@
 ---
 title: Funciones incluidas
-description: Las 192 funciones y métodos incluidos, con sus tipos y lo que tocan.
+description: Las 193 funciones y métodos incluidos, con sus tipos y lo que tocan.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 192. `tanda builtins PALABRA` busca lo mismo en la terminal.
+Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 193. `tanda builtins PALABRA` busca lo mismo en la terminal.
 
 `[T].map(fn(T) -> U) -> [U]` es un método: se llama `xs.map(f)`. `T`, `U`, `K`, `V` y `E` son cualquier tipo. Una función sin punto adelante también se puede llamar como método de su primer argumento: `read(p)` y `p.read()` son lo mismo. Un rango sirve donde sirve una lista de Int.
 
@@ -41,8 +41,9 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-exec"><b>exec</b>(Str, [Str]) <i>-&#62;</i> Out</code> | `exec` | Ejecuta un programa y da su código de salida, su salida y sus errores. Error R012 si el código no es 0, con lo que dijo el programa, o si el programa no existe. No hay shell, así que cada argumento llega tal cual: `exec("git", ["log", "-1", "--format=%s"]).out.trim()`. |
 | <code id="fn-try_exec"><b>try_exec</b>(Str, [Str]) <i>-&#62;</i> Out</code> | `exec` | Como `exec`, pero un código distinto de 0 no es un error: mirá `.code`. Si el programa no existe, sigue siendo error R012. |
 | <code id="fn-exec_in"><b>exec_in</b>(Str, [Str], Str) <i>-&#62;</i> Out</code> | `exec` | Como `exec`, y le da al programa un texto como entrada: `exec_in("sort", ["-u"], "b\na\n").out`. |
-| <code id="fn-get"><b>get</b>(Str) <i>-&#62;</i> Resp</code> | `net` | Pide una dirección con HTTP GET. Error R013 si no hay conexión en 30 segundos, si el estado es 400 o más y después de 10 redirecciones; error R004 si la respuesta no es texto. Los nombres de `headers` van en minúsculas: `get(url).headers["content-type"]`. |
+| <code id="fn-get"><b>get</b>(Str) <i>-&#62;</i> Resp</code> | `net` | Pide una dirección con HTTP GET. Error R013 si no hay conexión en 30 segundos, si el estado es 400 o más, después de 10 redirecciones, y si la respuesta no es texto. Los nombres de `headers` van en minúsculas: `get(url).headers["content-type"]`. |
 | <code id="fn-post"><b>post</b>(Str, Str, &#123;Str: Str&#125;) <i>-&#62;</i> Resp</code> | `net` | Envía un texto con HTTP POST y estos encabezados. Sin `content-type` va como texto común, así que JSON lo necesita: `post(url, data.to_json(), {"content-type": "application/json"})`. Los errores son los de `get`. En un plan se rechaza, y nada lo puede deshacer. |
+| <code id="fn-request"><b>request</b>(Str, Str, Str, &#123;Str: Str&#125;) <i>-&#62;</i> Resp</code> | `net` | Envía un pedido con uno de los métodos GET, HEAD, POST, PUT, PATCH, DELETE y OPTIONS, escritos así; otro es error R013. `""` es sin cuerpo y `{:}` sin encabezados. Cualquier estado es una respuesta, también 404 y 500: `request("HEAD", url, "", {:}).status == 404`. Solo son error R013 que no haya conexión, que no haya respuesta en 30 segundos, más de 10 redirecciones, y una respuesta rota o que no es texto; una demasiado grande es R009. Un cuerpo sin `content-type` va como texto común. En un plan solo funcionan GET, HEAD y OPTIONS. |
 | <code id="fn-env"><b>env</b>(Str) <i>-&#62;</i> Option&#60;Str&#62;</code> | `env` | El valor de una variable del entorno, o None si no está definida. Una variable definida y vacía es `Some("")`. |
 | <code id="fn-args"><b>args</b>() <i>-&#62;</i> [Str]</code> | `read` | Los textos que van después de `--` en la línea de comandos: con `tanda p.tanda -- a.csv 10`, `args()` da `["a.csv", "10"]`. Sin ellos es una lista vacía, y siempre lo es en la herramienta del servidor MCP. Un número se lee con `args()[1].int()`. |
 | <code id="fn-stdin"><b>stdin</b>() <i>-&#62;</i> Str</code> | `read` | El texto de la entrada estándar, completo: `git log \| tanda p.tanda`. Si lo pedís otra vez, es el mismo texto. Error R010 si no llega nada por un pipe, si el programa mismo vino por la entrada estándar (`tanda -`), en los tests, y en la herramienta del servidor MCP. |

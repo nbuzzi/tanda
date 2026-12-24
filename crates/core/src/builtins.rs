@@ -58,6 +58,7 @@ pub const ALL: &[Builtin] = &[
     host("exec_in", "(Str, [Str], Str) -> Out", Exec, "exec with this text as its input"),
     host("get", "(Str) -> Resp", Net, "HTTP GET; a status of 400 or more is an error"),
     host("post", "(Str, Str, {Str: Str}) -> Resp", Net, "HTTP POST with body and headers"),
+    host("request", "(Str, Str, Str, {Str: Str}) -> Resp", Net, "request(\"PUT\", url, body, headers); any method, and any status is fine"),
     host("env", "(Str) -> Option<Str>", Env, "a variable of the environment"),
     // Given by who runs it. They count as reading inside the project, which needs no declaration.
     host("args", "() -> [Str]", Read, "what stands after -- in: tanda FILE -- a b"),

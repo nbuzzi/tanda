@@ -618,10 +618,10 @@ exec("git", ["status"]).out
 ```
 
 ```text output
-R011 needs exec("git") is more than what the user allowed
+R011 needs exec("git") is more than what the user allowed; the option --allow-exec=git allows it
 ```
 
-The message says which limit it was. The program widens its own with `needs`. Only the user widens the other one, with an [option](/command/#options).
+The message says which limit it was. The program widens its own with `needs`. Only the user widens the other one, with an [option](/command/#options), and for programs, the network and variables the message names it.
 
 ### R012
 
@@ -646,7 +646,7 @@ Use `try_exec` when other codes are normal: it gives the code, the output and th
 
 ### R013
 
-A request failed: no connection, a status of 400 or more, too many redirects or an address that is not HTTP.
+A request failed: no connection, no answer in time, a status of 400 or more, too many redirects, or an address that has no host or is not HTTP.
 
 ```sh
 tanda --allow-net=localhost -e 'needs net("localhost")
@@ -658,7 +658,7 @@ R013 2:1 GET http://localhost:1/: the connection was refused, nothing answers th
 get("http://localhost:1/").body
 ```
 
-To go on without the answer, use `try { get(...) }`.
+To go on without the answer, use `try { get(...) }`. For [`request`](/builtins/#fn-request) no status is an error.
 
 ### R014
 

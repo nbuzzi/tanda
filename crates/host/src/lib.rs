@@ -16,7 +16,7 @@ mod tests;
 mod text;
 mod tree;
 
-use grants::{refused, undeclared, Grants};
+use grants::{not_allowed, refused, undeclared, Grants};
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
@@ -350,34 +350,37 @@ impl LocalHost {
         Ok(record("Out", vec![Value::Int(out.code), Value::str(out.out), Value::str(out.err)]))
     }
 
-    fn http(&self, address: &str, post: Option<net::Post>) -> Result<Value, Error> {
-        if self.options.plan && post.is_some() {
-            return Err(refused("cannot send a POST: this is only a plan, and it would change something somewhere else".into()));
+    fn http(&self, address: &str, ask: net::Ask) -> Result<Value, Error> {
+        if self.options.plan && !ask.method.is_safe() {
+            let method = &ask.method;
+            return Err(refused(format!("cannot send a {method}: this is only a plan, and it would change something somewhere else")));
         }
         let declared = self.declared().net.clone();
         let allowed = |url: &url::Url| {
             let (host, port) = net::place(url)?;
             if !self.allowed.net.has(|r| r.allows(&host, port)) {
-                return Err(refused(format!("cannot reach {host}: the user has not allowed it")));
+                let name = if url.port().is_some() { format!("{host}:{port}") } else { host };
+                return Err(not_allowed(format!("cannot reach {name}: the user has not allowed it"), Effect::Net, &name));
             }
             match declared.has(|r| r.allows(&host, port)) {
                 true => Ok(()),
                 false => Err(undeclared(Effect::Net, &host, &declared)),
             }
         };
-        let resp = net::fetch(self.agent.get_or_init(net::agent), address, post, &allowed, self.options.file_bytes, self.left()?)?;
+        let resp = net::fetch(self.agent.get_or_init(net::agent), address, ask, &allowed, self.options.file_bytes, self.left()?)?;
         let headers = resp.headers.into_iter().map(|(k, v)| (tanda_core::value::Key(Value::str(k)), Value::str(v))).collect();
         Ok(record("Resp", vec![Value::Int(resp.status), Value::str(resp.body), Value::Map(Arc::new(headers))]))
     }
 
     fn post(&self, args: &[Value]) -> Result<Value, Error> {
-        let Some(Value::Map(map)) = args.get(2) else { return Err(wrong()) };
-        let headers = map.iter().map(|(k, v)| match (&k.0, v) {
-            (Value::Str(k), Value::Str(v)) => Ok((&**k, &**v)),
-            _ => Err(wrong()),
-        });
-        let headers = headers.collect::<Result<Vec<_>, _>>()?;
-        self.http(text(args, 0)?, Some(net::Post { body: text(args, 1)?, headers: &headers }))
+        let (address, body, headers) = (text(args, 0)?, text(args, 1)?, texts(args, 2)?);
+        self.http(address, net::Ask { method: net::Method::POST, body: Some(body), headers: &headers, any_status: false })
+    }
+
+    fn request(&self, args: &[Value]) -> Result<Value, Error> {
+        let (method, address, body, headers) = (text(args, 0)?, text(args, 1)?, text(args, 2)?, texts(args, 3)?);
+        let body = Some(body).filter(|b| !b.is_empty());
+        self.http(address, net::Ask { method: net::method(method)?, body, headers: &headers, any_status: true })
     }
 
     fn stdin(&self) -> Result<Value, Error> {
@@ -480,8 +483,9 @@ impl Host for LocalHost {
             "exec" => self.exec(args, None, true),
             "try_exec" => self.exec(args, None, false),
             "exec_in" => self.exec(args, Some(text(args, 2)?), true),
-            "get" => self.http(text(args, 0)?, None),
+            "get" => self.http(text(args, 0)?, net::Ask { method: net::Method::GET, body: None, headers: &[], any_status: false }),
             "post" => self.post(args),
+            "request" => self.request(args),
             "env" => self.env(text(args, 0)?),
             "args" => Ok(Value::list(self.options.args.iter().map(Value::str).collect())),
             "clock" => Ok(Value::Float(self.start.elapsed().as_secs_f64())),
@@ -557,6 +561,15 @@ fn text(args: &[Value], at: usize) -> Result<&str, Error> {
         Some(Value::Str(text)) => Ok(text),
         _ => Err(wrong()),
     }
+}
+
+fn texts(args: &[Value], at: usize) -> Result<Vec<(&str, &str)>, Error> {
+    let Some(Value::Map(map)) = args.get(at) else { return Err(wrong()) };
+    let pairs = map.iter().map(|(k, v)| match (&k.0, v) {
+        (Value::Str(k), Value::Str(v)) => Ok((&**k, &**v)),
+        _ => Err(wrong()),
+    });
+    pairs.collect()
 }
 
 /// A builtin record. The names of its fields are shared by all of them.

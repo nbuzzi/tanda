@@ -276,6 +276,8 @@ fn effects() {
         &["fix: needs exec(\"git\"), net(\"api.github.com\"), env(\"HOME\")\n"],
     );
     has("get(\"http://localhost:8080/x\")", &["net(\"localhost\")"]);
+    has("request(\"PUT\", \"https://api.x.com/v1\", \"\", {})", &["C060", "fix: needs net(\"api.x.com\")\n"]);
+    has("needs net(\"a.com\")\nrequest(\"GET\", \"https://b.com/\", \"\", {})", &["C060", "b.com is not in needs net(\"a.com\")"]);
     has("rename(\"a/x\", \"b/y\")", &["write(\"a/x\", \"b/y\")"]);
     has("read(\"../other/a\")", &["C060", "read(\"../other/a\")"]);
     has("test \"t\" { write(\"a\", \"\") }", &["C060"]);
