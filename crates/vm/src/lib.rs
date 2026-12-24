@@ -58,13 +58,19 @@ fn start(program: &hir::Program, main: &hir::Func, host: &dyn Host, limits: &Lim
     };
     let run = || {
         let mut machine = Machine::default();
-        let vm = exec::Vm::new(&code, host, limits, until(limits));
+        let cut = work::Cut::default();
+        let vm = exec::Vm::new(&code, host, limits, until(limits), &cut);
         (machine.enter(vm, 0, []), machine.steps)
     };
     if !code.deep {
         return run();
     }
     // Most programs do without a thread of their own, which costs more than running a small one.
+    let rehearsal = work::rehearsal();
+    let run = || {
+        work::rehearse(rehearsal);
+        run()
+    };
     std::thread::scope(|scope| {
         let thread = std::thread::Builder::new().stack_size(STACK).spawn_scoped(scope, run);
         match thread {
@@ -147,7 +153,8 @@ impl Machine {
         host: &dyn Host,
         limits: &Limits,
     ) -> Result<Value, Error> {
-        let mut vm = exec::Vm::new(&program.code, host, limits, until(limits));
+        let cut = work::Cut::default();
+        let mut vm = exec::Vm::new(&program.code, host, limits, until(limits), &cut);
         vm.alone(MAX_MAPS);
         self.enter(vm, func, args)
     }
@@ -162,8 +169,14 @@ impl Machine {
                 None => stack.push(arg),
             }
         }
-        let watch = work::watch(vm.until);
-        let result = vm.run(&mut stack, func, 0);
+        let watch = vm.watch();
+        let mut result = vm.run(&mut stack, func, 0);
+        debug_assert!(result.is_err() || !work::over(), "an instruction went on after something was cut short");
+        if vm.cut_short() {
+            // Nothing goes out, whatever the program made of it.
+            let span = result.err().and_then(|error| error.span);
+            result = Err(Error { span, ..*vm.late() }.into());
+        }
         drop(watch);
         self.steps = vm.used();
         self.text = take(&mut vm.text);

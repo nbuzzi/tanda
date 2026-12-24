@@ -1,8 +1,13 @@
 //! How much a thread goes through values. `==`, the order, the hash, text, JSON and letting go of a value take as long as there are values
 //! in it, and none of them asks the machine. So they count here what they go through, and after each `EACH` the clock is looked at. When
 //! the time is over they stop where they are, with a result that means nothing: who began the work asks `over` before using it.
-use std::cell::Cell;
+//!
+//! `over` is about the innermost `Watch` of this thread. What belongs to the whole run is its `Cut`: every watch of the run tells it, on
+//! any thread, and nothing takes that back.
+use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::Arc;
 use std::time::Instant;
 
 /// Values between two looks at the clock. A long text counts as one value for each `TEXT` bytes.
@@ -14,26 +19,74 @@ thread_local! {
     static LEFT: Cell<usize> = const { Cell::new(EACH) };
     static UNTIL: Cell<Option<Instant>> = const { Cell::new(None) };
     static OVER: Cell<bool> = const { Cell::new(false) };
+    static FORCED: Cell<bool> = const { Cell::new(false) };
+    static REHEARSAL: RefCell<Option<Rehearsal>> = const { RefCell::new(None) };
 }
 
-/// The time that the work of this thread has, until this is dropped. Then it is as before.
-pub struct Watch {
+/// Whether something was cut short in one run. Each run has its own.
+#[derive(Default)]
+pub struct Cut(AtomicBool);
+
+impl Cut {
+    pub fn happened(&self) -> bool {
+        self.0.load(SeqCst)
+    }
+}
+
+/// For tests: the time of every watch is over when so many values were gone through, whatever the clock says. `happened` tells that it came
+/// to that. It is for this thread, and the machine gives it to the threads of `par_map`.
+#[doc(hidden)]
+#[derive(Clone, Default)]
+pub struct Rehearsal {
+    pub after: usize,
+    pub happened: Arc<AtomicBool>,
+}
+
+#[doc(hidden)]
+pub fn rehearse(new: Option<Rehearsal>) {
+    REHEARSAL.set(new);
+}
+
+#[doc(hidden)]
+pub fn rehearsal() -> Option<Rehearsal> {
+    REHEARSAL.with_borrow(Clone::clone)
+}
+
+/// The time that the work of this thread has, until this is dropped. Then it is as before, but the run knows if something was cut short.
+pub struct Watch<'a> {
+    cut: &'a Cut,
     until: Option<Instant>,
     over: bool,
+    forced: bool,
     /// It belongs to this thread.
     here: PhantomData<*const ()>,
 }
 
-pub fn watch(until: Option<Instant>) -> Watch {
-    LEFT.set(EACH);
-    Watch { until: UNTIL.replace(until), over: OVER.replace(false), here: PhantomData }
+pub fn watch(until: Option<Instant>, cut: &Cut) -> Watch<'_> {
+    let forced = REHEARSAL.with_borrow(Option::is_some);
+    let watch = Watch { cut, until: UNTIL.replace(until), over: OVER.replace(false), forced: FORCED.replace(forced), here: PhantomData };
+    LEFT.set(first());
+    watch
 }
 
-impl Drop for Watch {
+/// Values until the first look
+fn first() -> usize {
+    if FORCED.get() {
+        REHEARSAL.with_borrow(|r| r.as_ref().map_or(EACH, |r| r.after))
+    } else {
+        EACH
+    }
+}
+
+impl Drop for Watch<'_> {
     fn drop(&mut self) {
+        if OVER.get() {
+            self.cut.0.store(true, SeqCst);
+        }
         UNTIL.set(self.until);
         OVER.set(self.over);
-        LEFT.set(if self.over { 0 } else { EACH });
+        FORCED.set(self.forced);
+        LEFT.set(if self.over { 0 } else { first() });
     }
 }
 
@@ -54,8 +107,21 @@ pub fn read(bytes: usize) -> bool {
     bytes < TEXT || went(bytes / TEXT)
 }
 
+/// Counts values that were let go. That cannot stop, so nothing is cut short, and only the next look comes sooner.
+#[inline]
+pub fn freed(values: usize) {
+    LEFT.set(match LEFT.get() {
+        0 => 0,
+        left => left.saturating_sub(values).max(1),
+    });
+}
+
 #[cold]
 fn look() -> bool {
+    if FORCED.get() {
+        REHEARSAL.with_borrow(|r| r.iter().for_each(|r| r.happened.store(true, SeqCst)));
+        OVER.set(true);
+    }
     if !OVER.get() && UNTIL.get().is_some_and(|until| Instant::now() >= until) {
         OVER.set(true);
     }
@@ -63,7 +129,7 @@ fn look() -> bool {
     !OVER.get()
 }
 
-/// The time is over, and something was cut short because of it or could have been.
+/// For the innermost watch of this thread: something was cut short because the time is over.
 #[inline]
 pub fn over() -> bool {
     OVER.get()
@@ -76,17 +142,45 @@ mod tests {
     #[test]
     fn the_time_is_seen_after_so_many_values() {
         assert!(went(usize::MAX) && !over());
-        let outer = watch(Some(Instant::now()));
+        let (run, other) = (Cut::default(), Cut::default());
+        let outer = watch(Some(Instant::now()), &run);
         assert!(went(EACH - 1) && !over());
         assert!(!went(1) && over());
         // It stays over, also for the smallest work.
         assert!(!went(0) && !went(1) && !read(TEXT) && read(TEXT - 1));
         {
-            let _inner = watch(None);
+            let _inner = watch(None, &other);
             assert!(went(EACH * 3) && !over());
         }
         assert!(over() && !went(0));
+        assert!(!run.happened());
         drop(outer);
         assert!(!over() && went(EACH * 3));
+        assert!(run.happened() && !other.happened());
+    }
+
+    #[test]
+    fn letting_go_cuts_nothing_short() {
+        let run = Cut::default();
+        let watch = watch(Some(Instant::now()), &run);
+        freed(EACH * 3);
+        assert!(!over() && !went(1) && over());
+        freed(1);
+        assert!(!went(0));
+        drop(watch);
+    }
+
+    #[test]
+    fn a_run_knows_what_an_inner_watch_cut_short() {
+        let run = Cut::default();
+        let outer = watch(None, &run);
+        drop({
+            let inner = watch(Some(Instant::now()), &run);
+            went(EACH);
+            inner
+        });
+        assert!(!over() && run.happened());
+        drop(outer);
+        assert!(run.happened());
     }
 }

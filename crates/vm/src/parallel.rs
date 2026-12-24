@@ -5,7 +5,7 @@ use crate::values::{error, fault, Fault};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::thread::{Builder, Scope};
-use tanda_core::{work, Value};
+use tanda_core::{work, Error, Value};
 
 /// Room for one thread. The system only gives what is used.
 const STACK: usize = 64 << 20;
@@ -79,7 +79,13 @@ impl Vm<'_> {
         };
         std::thread::scope(|scope| job.work(scope, threads - 1));
         let mut results = job.results.into_inner().unwrap_or_else(PoisonError::into_inner);
-        if let Some(failed) = job.error.into_inner().unwrap_or_else(PoisonError::into_inner) {
+        let failed = job.error.into_inner().unwrap_or_else(PoisonError::into_inner);
+        // Every thread told it when it ended.
+        if self.cut_short() {
+            let place = failed.filter(|failed| failed.error.code == "R009").and_then(|failed| failed.error.span);
+            return Err(Error { span: place, ..*self.late() }.into());
+        }
+        if let Some(failed) = failed {
             // As if they had run one after the other: what others did beyond this item does not count.
             let before = results.iter().filter(|done| done.start < failed.start).map(|done| done.steps);
             self.pay_much(before.sum::<u64>() + failed.steps)?;
@@ -100,15 +106,16 @@ impl Job<'_, '_> {
     /// Each thread starts the next one before it takes work, so a short list is done before many of them exist.
     fn work<'s>(&'s self, scope: &'s Scope<'s, '_>, more: usize) {
         if more > 0 && self.next.load(Ordering::Relaxed) < self.items.len() {
+            let rehearsal = work::rehearsal();
             // When the system has no thread to give, those that run do all the work.
-            let _ = Builder::new().stack_size(STACK).spawn_scoped(scope, move || self.work(scope, more - 1));
+            let _ = Builder::new().stack_size(STACK).spawn_scoped(scope, move || {
+                work::rehearse(rehearsal);
+                self.work(scope, more - 1)
+            });
         }
-        let mut vm = Vm::new(self.vm.code, self.vm.host, self.vm.limits, self.vm.until);
-        vm.depth = self.vm.depth;
-        vm.alone(self.vm.maps);
-        vm.inside = true;
+        let mut vm = self.vm.worker();
         let mut stack = vec![];
-        let _watch = work::watch(vm.until);
+        let _watch = vm.watch();
         loop {
             let start = self.next.fetch_add(self.chunk, Ordering::Relaxed);
             if start >= self.items.len() || start > self.failed.load(Ordering::Relaxed) {

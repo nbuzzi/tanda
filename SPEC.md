@@ -240,7 +240,7 @@ There is no limit on steps unless one is given (`--steps N`). Where one operatio
   What is inside of the items is not weighed. So a struct or an enum weighs 0, also one that contains itself, however deep it is: `==` of two trees costs nothing here, and a tree that grows by one value costs the same each time.
 
 **Time.** The clock is looked at every few thousand steps, and also while an operation goes through values, which may take long and cost nothing: `==`, `<`, sorting, `unique`, `contains`, keys of maps, text and JSON.
-After each 65,536 values that they go through, where 1024 bytes of a long text count as one, they look, and they stop inside when the time is over. This counts for no step. What cannot be stopped is a call of a library, and letting go of a value.
+After each 65,536 values that they go through, where 1024 bytes of a long text count as one, they look, and they stop inside when the time is over. Then the program ends at that place, and nothing uses what they had so far. This counts for no step. What cannot be stopped is a call of a library, and letting go of a value.
 
 | Operation | Costs the weight of |
 |---|---|

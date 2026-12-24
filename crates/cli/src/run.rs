@@ -265,7 +265,8 @@ fn limits(set: &Settings) -> Limits {
 
 /// Writing a large value is part of the run, and stops when its time is over.
 fn in_time<T>(until: Option<Instant>, seconds: u64, f: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
-    let _watch = work::watch(until);
+    let cut = work::Cut::default();
+    let _watch = work::watch(until, &cut);
     let out = f();
     if work::over() {
         return Err(Error::new("R009", format!("it took more than {seconds} s")));

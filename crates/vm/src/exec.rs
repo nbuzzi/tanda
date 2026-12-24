@@ -1,4 +1,17 @@
 //! The machine: one loop that runs instructions. Calls of the program do not call this function again, only `par_map` does.
+//!
+//! **What may be cut short.** `==`, the order, the hash, a look into a map, text and JSON stop where they are when the time is over, and what
+//! they give then means nothing: a cut `==` says yes or no (`core/src/work.rs`). So:
+//!
+//! 1. An instruction of the fast loop that can reach one of these has to ask `work::over()` after it, before anything uses the result, and
+//!    whatever the result is. That is so for every comparison or key that is no number or Bool. The ones in `other` are asked there, once
+//!    for all of them. Better leave such work in `other`.
+//! 2. Nobody calls the host but through `Vm::host`, and no value leaves a run before `Vm::cut_short` was asked. This is the net below the
+//!    first rule: it keeps a wrong value inside of the run, but the program went on with it. In a debug build it panics
+//!    when the first rule was forgotten.
+//!
+//! `nothing_leaves_a_run_that_was_cut_short` in `tests/compare.rs` tries this with random programs, and `tests/clock.rs` with chosen ones.
+//! A new instruction needs a program in `CUT` there.
 use crate::code::*;
 use crate::values::*;
 use crate::Limits;
@@ -17,7 +30,10 @@ const LOOK: u64 = 4096;
 
 pub struct Vm<'a> {
     pub code: &'a Code,
-    pub host: &'a dyn Host,
+    /// Only `host` gives it.
+    outside: &'a dyn Host,
+    /// Belongs to the whole run, with all of its threads.
+    cut: &'a work::Cut,
     pub limits: &'a Limits,
     pub until: Option<Instant>,
     /// Calls that are open around this run, with its own when it is one of `par_map`
@@ -51,11 +67,12 @@ struct Handler {
 }
 
 impl<'a> Vm<'a> {
-    pub fn new(code: &'a Code, host: &'a dyn Host, limits: &'a Limits, until: Option<Instant>) -> Self {
+    pub fn new(code: &'a Code, host: &'a dyn Host, limits: &'a Limits, until: Option<Instant>, cut: &'a work::Cut) -> Self {
         let left = limits.steps.min(LOOK);
         Vm {
             code,
-            host,
+            outside: host,
+            cut,
             limits,
             until,
             depth: 0,
@@ -66,6 +83,34 @@ impl<'a> Vm<'a> {
             rest: limits.steps - left,
             text: String::new(),
         }
+    }
+
+    /// Another one for the same run, on a thread of its own
+    pub fn worker(&self) -> Vm<'a> {
+        let mut vm = Vm::new(self.code, self.outside, self.limits, self.until, self.cut);
+        vm.depth = self.depth;
+        vm.alone(self.maps);
+        vm.inside = true;
+        vm
+    }
+
+    /// Counts what this thread goes through, for this run.
+    pub fn watch(&self) -> work::Watch<'a> {
+        work::watch(self.until, self.cut)
+    }
+
+    /// Something in this run was cut short, here or on a thread that has ended. Then it is over for good.
+    pub fn cut_short(&self) -> bool {
+        work::over() || self.cut.happened()
+    }
+
+    /// The only way to the world outside. No call may be made with what comes from work that was cut short.
+    fn host(&self) -> Result<&'a dyn Host, Fault> {
+        debug_assert!(!work::over(), "an instruction went on after something was cut short");
+        if self.cut_short() {
+            return Err(self.late());
+        }
+        Ok(self.outside)
     }
 
     /// From here on it starts no threads, and lets this many `par_map` run inside of each other.
@@ -87,14 +132,14 @@ impl<'a> Vm<'a> {
         let all = self.left + self.rest;
         self.left = all.min(LOOK);
         self.rest = all - self.left;
-        if self.until.is_some_and(|until| Instant::now() >= until) {
+        if self.cut_short() || self.until.is_some_and(|until| Instant::now() >= until) {
             return Err(self.late());
         }
         Ok(())
     }
 
     #[cold]
-    fn late(&self) -> Fault {
+    pub fn late(&self) -> Fault {
         error("R009", format!("it took more than {} s", self.limits.seconds))
     }
 
@@ -445,10 +490,19 @@ impl<'a> Vm<'a> {
                         Op::Index { d, a, i } => {
                             r!(d) = match (at!(a), at!(i)) {
                                 (Value::List(items), Value::Int(at)) => items[ok!(position(*at, items.len()))].clone(),
-                                (from, at) => ok!(index(from, at)),
+                                (from, at) => {
+                                    let found = index(from, at);
+                                    // Two keys can look equal when their comparison was cut short.
+                                    if work::over() {
+                                        break 'fail self.late();
+                                    }
+                                    ok!(found)
+                                }
                             }
                         }
-                        Op::Try { d, to } => trys.push(Handler { frames: frames.len(), d, to: to as usize, save: self.host.savepoint() }),
+                        Op::Try { d, to } => {
+                            trys.push(Handler { frames: frames.len(), d, to: to as usize, save: ok!(self.host()).savepoint() })
+                        }
                         Op::EndTry => drop(trys.pop()),
                         _ => {
                             if let Err(error) = self.other(op, regs) {
@@ -463,7 +517,7 @@ impl<'a> Vm<'a> {
                 }
             };
 
-            if work::over() {
+            if self.cut_short() {
                 // Whatever it says may come from work that was cut short.
                 error = Fault::from(Error { span: error.span, ..*self.late() });
             }
@@ -479,7 +533,7 @@ impl<'a> Vm<'a> {
                     Frame { proto, base, .. } = frame;
                 }
             }
-            if let Err(mut worse) = self.host.rollback(handler.save) {
+            if let Err(mut worse) = self.host()?.rollback(handler.save) {
                 worse.span = worse.span.or(error.span);
                 return Err(worse.into());
             }
@@ -543,7 +597,7 @@ impl<'a> Vm<'a> {
             Op::Host { d, start, call } => {
                 let call = &code.calls[call as usize];
                 let args = &regs[start as usize..start as usize + call.args];
-                let value = self.host.call(call.builtin.name, args, &call.types)?;
+                let value = self.host()?.call(call.builtin.name, args, &call.types)?;
                 self.fits(&value)?;
                 self.pay(args.iter().map(weight).sum::<usize>() + weight(&value))?;
                 r!(d) = value;
@@ -576,7 +630,7 @@ impl<'a> Vm<'a> {
                 let args = from..from + call.function.params.len();
                 let result = result
                     .and_then(|_| self.pay(1 + regs[args.clone()].iter().map(weight).sum::<usize>()))
-                    .and_then(|()| Ok(self.host.foreign(&call.function, &mut regs[args])?));
+                    .and_then(|()| Ok(self.host()?.foreign(&call.function, &mut regs[args])?));
                 for (i, slot, path) in &call.outs[..taken] {
                     let bytes = take_value(&mut regs[from + i]);
                     let mut root = take_value(&mut r!(*slot));
@@ -630,13 +684,13 @@ impl<'a> Vm<'a> {
             Op::Cost(a) => self.pay(weight(&r!(a)))?,
             Op::Print(a) => {
                 match &r!(a) {
-                    Value::Str(text) => self.host.print(text),
+                    Value::Str(text) => self.host()?.print(text),
                     other => {
                         let text = tanda_std::text(other);
                         if work::over() {
                             return Err(self.late());
                         }
-                        self.host.print(&text);
+                        self.host()?.print(&text);
                     }
                 }
                 self.pay(weight(&r!(a)))?;
@@ -982,4 +1036,75 @@ fn failed(fail: &FailCode, regs: &[Value]) -> Fault {
         msg = format!("{} ({msg})", tanda_std::text(&regs[why as usize]));
     }
     error(fail.code, msg)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+    use std::time::Duration;
+    use tanda_core::{hir, Change, Need, Type};
+
+    #[derive(Default)]
+    struct Lines(Mutex<Vec<String>>);
+
+    impl Host for Lines {
+        fn call(&self, _: &str, _: &[Value], _: &[Type]) -> Result<Value, Error> {
+            Ok(Value::Unit)
+        }
+        fn declare(&self, _: &[Need]) -> Result<(), Error> {
+            Ok(())
+        }
+        fn savepoint(&self) -> usize {
+            0
+        }
+        fn rollback(&self, _: usize) -> Result<(), Error> {
+            Ok(())
+        }
+        fn commit(&self) -> Result<Vec<Change>, Error> {
+            Ok(vec![])
+        }
+        fn print(&self, line: &str) {
+            self.0.lock().unwrap().push(line.into());
+        }
+    }
+
+    /// Dropping a watch puts the time of the one around it back. The run still knows.
+    #[test]
+    fn a_cut_inside_of_an_inner_watch_ends_the_run() {
+        let unit = hir::Expr { kind: hir::ExprKind::Const(Value::Int(7)), ty: Type::Int, span: Default::default() };
+        let main = hir::Func {
+            name: "main".into(),
+            params: 0,
+            types: vec![],
+            slots: 0,
+            result: Type::Int,
+            requires: vec![],
+            ensures: vec![],
+            result_slot: 0,
+            body: unit,
+            span: Default::default(),
+        };
+        let types = Default::default();
+        let program = hir::Program { types, needs: vec![], externs: vec![], funcs: vec![], main, tests: vec![] };
+        let code = crate::compile::compile(&program, &program.main).unwrap();
+        let (host, limits) = (Lines::default(), Limits::default());
+        for late in [true, false] {
+            let cut = work::Cut::default();
+            let mut vm = Vm::new(&code, &host, &limits, None, &cut);
+            let outer = vm.watch();
+            let until = Instant::now() + Duration::from_secs(if late { 0 } else { 3600 });
+            let inner = work::watch(Some(until), vm.cut);
+            assert_eq!(work::went(work::EACH), !late);
+            drop(inner);
+            assert!(!work::over());
+            let mut regs = [Value::str("a line")];
+            let done = vm.other(&Op::Print(0), &mut regs).map_err(|e| e.to_string());
+            let lines = std::mem::take(&mut *host.0.lock().unwrap());
+            assert_eq!((done.is_err(), lines.is_empty(), vm.look().is_err()), (late, late, late));
+            drop(outer);
+            let end = crate::Machine::default().enter(vm, 0, []).map_err(|e| e.to_string());
+            assert_eq!(end, if late { Err("R009 it took more than 60 s".into()) } else { Ok(Value::Int(7)) });
+        }
+    }
 }

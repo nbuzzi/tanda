@@ -1,6 +1,6 @@
 //! Values while a program runs. A copy is cheap, and a change never shows in another copy.
 use crate::types::EnumType;
-use crate::work::{read, went};
+use crate::work::{freed, read, went};
 use indexmap::IndexMap;
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -258,8 +258,7 @@ pub fn release(values: &mut Vec<Value>) {
     if !values.iter().any(holds) {
         return;
     }
-    // It has to end in any case, and the machine sees afterwards that it took long.
-    went(1 + values.len());
+    freed(1 + values.len());
     let depth = DEPTH.get();
     if depth >= OPEN {
         // While a thread ends this may be gone, and then they go the usual way.
@@ -483,7 +482,8 @@ mod tests {
         let build = || Value::list((0..2000).map(|i| Value::list(vec![Value::Int(i)])).collect());
         let wide = || Value::list((0..100).map(|_| build()).collect());
         let (a, b) = (wide(), wide());
-        let _watch = crate::work::watch(Some(std::time::Instant::now()));
+        let cut = crate::work::Cut::default();
+        let _watch = crate::work::watch(Some(std::time::Instant::now()), &cut);
         let mut left = Left::default();
         equal(&a, &b, &mut left);
         assert!(crate::work::over() && left.groups.len() < 100_000);
