@@ -11,7 +11,7 @@ function steps(cr, ci) {
   return 100;
 }
 
-const size = 300;
+const size = Number(process.argv[2]);
 let total = 0;
 for (let y = 0; y < size; y++) {
   for (let x = 0; x < size; x++) {

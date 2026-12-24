@@ -3,7 +3,7 @@ name = "speed-native"
 version = "0.0.0"
 edition = "2021"
 publish = false
-description = "The programs of bench/speed in Rust, and the small tool that measures all of them"
+description = "The programs of bench/speed in Rust, and the small tool that measures all of them, on Linux and Windows"
 
 # Not a member of the workspace of the language
 [workspace]

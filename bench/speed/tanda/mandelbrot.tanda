@@ -13,7 +13,7 @@ fn steps(cr: Float, ci: Float) -> Int {
   100
 }
 
-let size = 300;
+let size = args()[0].int();
 let mut total = 0;
 for y in 0..size {
   for x in 0..size {

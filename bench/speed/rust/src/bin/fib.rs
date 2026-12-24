@@ -1,5 +1,3 @@
-use std::hint::black_box;
-
 fn fib(n: i64) -> i64 {
     if n < 2 {
         n
@@ -9,5 +7,6 @@ fn fib(n: i64) -> i64 {
 }
 
 fn main() {
-    println!("{}", fib(black_box(30)));
+    let n = std::env::args().nth(1).unwrap().parse().unwrap();
+    println!("{}", fib(n));
 }

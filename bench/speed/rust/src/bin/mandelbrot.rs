@@ -1,5 +1,3 @@
-use std::hint::black_box;
-
 fn steps(cr: f64, ci: f64) -> i64 {
     let (mut r, mut i) = (0.0, 0.0);
     for n in 0..100 {
@@ -14,7 +12,7 @@ fn steps(cr: f64, ci: f64) -> i64 {
 }
 
 fn main() {
-    let size = black_box(300);
+    let size: i64 = std::env::args().nth(1).unwrap().parse().unwrap();
     let mut total = 0;
     for y in 0..size {
         for x in 0..size {

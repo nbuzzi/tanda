@@ -1,3 +1,6 @@
+import sys
+
+
 def steps(cr, ci):
     r = i = 0.0
     for n in range(100):
@@ -11,7 +14,7 @@ def steps(cr, ci):
 
 
 def main():
-    size = 300
+    size = int(sys.argv[1])
     total = 0
     for y in range(size):
         for x in range(size):
