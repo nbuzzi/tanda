@@ -129,9 +129,18 @@ async function all() {
   };
   const tests = doc.getText().slice(doc.getText().indexOf('test "a"'));
   await change("let xs = [1];\nxs[5]\n");
-  assert.equal(await command("run"), 1);
   const marks = () => vscode.languages.getDiagnostics(uri);
-  const mark = await until("the error of the run", () => marks().find((d) => (d.code?.value ?? d.code) === "R002"));
+  // An editor sometimes loses the output of a program that ends at once. The terminal shows it, but no mark comes, so it is run again.
+  let mark;
+  for (let i = 1; !mark && i <= 3; i++) {
+    assert.equal(await command("run"), 1);
+    for (let j = 0; !mark && j < 50; j++) {
+      mark = marks().find((d) => (d.code?.value ?? d.code) === "R002");
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    if (!mark) console.log(`no mark after run ${i}`);
+  }
+  assert.ok(mark, "the error of a run is marked");
   assert.equal(mark.range.start.line, 1);
 
   // ---- permissions: none was given, so no program is started. The text is saved before it runs ----

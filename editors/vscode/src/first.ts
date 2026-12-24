@@ -2,13 +2,13 @@
 export function first(spanish: boolean): string {
   const [plan, run, name] = spanish
     ? [
-        "// \"Ver el plan\", acá abajo, muestra el archivo que escribiría y no escribe nada.",
-        "// \"Ejecutar\" lo escribe, y el comando \"Tanda: Deshacer la última ejecución\" lo deshace.",
+        "// \"Ver el plan\" muestra qué escribiría, y no escribe nada.",
+        "// \"Ejecutar\" lo escribe. El comando \"Tanda: Deshacer\" lo quita.",
         "suma una sola ciudad",
       ]
     : [
-        "// \"Show plan\", below, shows the file that it would write, and writes nothing.",
-        "// \"Run\" writes it, and the command \"Tanda: Undo the Last Run\" takes it back.",
+        "// \"Show plan\" shows what it would write, and writes nothing.",
+        "// \"Run\" writes it. The command \"Tanda: Undo\" takes it away.",
         "adds up one city",
       ];
   return `${plan}

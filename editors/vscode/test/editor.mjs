@@ -1,7 +1,7 @@
 // Starts a real VS Code with the extension, with its own folders for the user and for extensions. Needs a screen (xvfb-run on a server).
 //   TANDA=/path/of/tanda npm run test:editor [trusted untrusted missing old packed]
 // `old` needs TANDA_OLD, a tanda without a language server, and `packed` the file of `npm run package`.
-// CODE=/path/of/an/editor uses that one, and VSCODE_VERSION=1.101.0 another version than the newest.
+// CODE=/path/of/an/editor uses that one (CLI is its command when that is not bin/code), and VSCODE_VERSION=1.101.0 another version than the newest.
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,7 +11,7 @@ import { downloadAndUnzipVSCode, resolveCliArgsFromVSCodeExecutablePath, runTest
 
 const here = fileURLToPath(new URL("..", import.meta.url));
 const vsix = join(here, "dist", "tanda.vsix");
-const { TANDA, TANDA_OLD, CODE, VSCODE_VERSION } = process.env;
+const { TANDA, TANDA_OLD, CODE, CLI, VSCODE_VERSION } = process.env;
 if (!TANDA) throw new Error("TANDA has to be the full path of the program");
 const editor = CODE ?? (await downloadAndUnzipVSCode(VSCODE_VERSION));
 const all = ["trusted", "untrusted", "missing", ...(TANDA_OLD ? ["old"] : []), ...(existsSync(vsix) ? ["packed"] : [])];
@@ -41,13 +41,14 @@ for (const mode of wanted.length ? wanted : all) {
   writeFileSync(join(user, "User", "settings.json"), JSON.stringify(settings));
   const profile = [`--user-data-dir=${user}`, `--extensions-dir=${extensions}`];
   // A small window
-  const window = { mode: 1, x: 20, y: 20, width: 720, height: 520 };
+  const window = { mode: 1, x: 20, y: 20, width: Number(process.env.WIDTH ?? 720), height: 520 };
   writeFileSync(join(user, "User", "globalStorage", "storage.json"), JSON.stringify({ windowsState: { lastActiveWindow: { uiState: window }, openedWindows: [] } }));
   try {
     if (mode === "packed") {
       const [cli, ...args] = resolveCliArgsFromVSCodeExecutablePath(editor, { reuseMachineInstall: true });
+      if (CLI) args.splice(0);
       const quote = (s) => (process.platform === "win32" ? `"${s}"` : s);
-      const done = spawnSync(quote(cli), [...args, ...profile, "--install-extension", vsix].map(quote), { encoding: "utf8", shell: process.platform === "win32" });
+      const done = spawnSync(quote(CLI ?? cli), [...args, ...profile, "--install-extension", vsix].map(quote), { encoding: "utf8", shell: process.platform === "win32" });
       if (done.status !== 0) throw new Error(`not installed: ${done.stdout}${done.stderr}${done.error ?? ""}`);
     }
     await runTests({
