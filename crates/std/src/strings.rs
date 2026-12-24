@@ -1,5 +1,5 @@
 //! Text and bytes. Positions and lengths count characters.
-use crate::{arg, bad, bytes, collect, quote, room, size, string, Lib, Table, MAX_BYTES};
+use crate::{arg, bad, bytes, collect, count, quote, room, size, string, Lib, Res, Table, MAX_BYTES};
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
 use base64::Engine;
 use sha2::{Digest, Sha256};
@@ -9,10 +9,16 @@ use tanda_core::{Error, Value};
 pub const TABLE: Table = &[
     ("str.len", Lib::Pure(|a, _| Ok(Value::Int(string(a, 0)?.chars().count() as i64)))),
     ("str.is_empty", Lib::Pure(|a, _| Ok(Value::Bool(string(a, 0)?.is_empty())))),
-    ("str.lines", Lib::Pure(|a, _| collect(string(a, 0)?.lines().map(Value::str)))),
-    ("str.words", Lib::Pure(|a, _| collect(string(a, 0)?.split_whitespace().map(Value::str)))),
+    ("str.lines", Lib::Pure(|a, _| parts(string(a, 0)?, Cut::Lines))),
+    ("str.words", Lib::Pure(|a, _| parts(string(a, 0)?, Cut::Words))),
     ("str.chars", Lib::Pure(|a, _| collect(string(a, 0)?.chars().map(char_value)))),
-    ("str.split", Lib::Pure(|a, _| collect(string(a, 0)?.split(separator(a)?).map(Value::str)))),
+    (
+        "str.split",
+        Lib::Pure(|a, _| match (string(a, 0)?, separator(a)?) {
+            (text, between) if between.len() == 1 => parts(text, Cut::At(between.as_bytes()[0])),
+            (text, between) => collect(text.split(between).map(Value::str)),
+        }),
+    ),
     (
         "str.split_once",
         Lib::Pure(|a, _| {
@@ -94,6 +100,146 @@ fn separator(args: &[Value]) -> Result<&str, Error> {
         "" => Err(bad("the separator is empty; chars() gives the characters")),
         s => Ok(s),
     }
+}
+
+/// Where a text is cut into a list of texts.
+#[derive(Clone, Copy)]
+enum Cut {
+    /// At line ends, as `str::lines` does.
+    Lines,
+    /// At white space, as `str::split_whitespace` does.
+    Words,
+    /// At each one of this byte of ASCII, as `str::split` does.
+    At(u8),
+}
+
+/// The parts of a text as a list. How many there are is found first, so that the list is made in one piece, with nothing freed between
+/// the texts, and so that a list over the limit is refused before any of it is made.
+fn parts(text: &str, how: Cut) -> Res {
+    let bytes = text.as_bytes();
+    let found = match how {
+        Cut::Lines => tally(bytes, |byte| byte == b'\n') + usize::from(!text.is_empty() && !text.ends_with('\n')),
+        Cut::Words if text.is_ascii() => {
+            // The bytes that begin a word: they are no space, and the one before is, or there is none before.
+            let begins = bytes.first().is_some_and(|byte| !space(*byte));
+            usize::from(begins) + tally_pairs(bytes, |before, byte| space(before) & !space(byte))
+        }
+        Cut::Words => {
+            let mut found = 0;
+            cut(text, how, |_| found += 1);
+            found
+        }
+        Cut::At(wanted) => tally(bytes, |byte| byte == wanted) + 1,
+    };
+    count(found)?;
+    let mut out = Vec::with_capacity(found);
+    cut(text, how, |part| out.push(Value::str(part)));
+    debug_assert_eq!(out.len(), found);
+    Ok(Value::list(out))
+}
+
+/// Hands over each part, in order. Only bytes of ASCII are looked for, and no character outside of ASCII has such a byte, so every
+/// part begins and ends between two characters.
+fn cut<'a>(text: &'a str, how: Cut, mut found: impl FnMut(&'a str)) {
+    let mut start = 0;
+    match how {
+        Cut::Lines => {
+            marked(
+                text.as_bytes(),
+                |bytes| equal(bytes, b'\n'),
+                |end| {
+                    let line = &text[start..end];
+                    found(line.strip_suffix('\r').unwrap_or(line));
+                    start = end + 1;
+                },
+            );
+            if start < text.len() {
+                found(&text[start..]);
+            }
+        }
+        Cut::Words => {
+            // The white space outside of ASCII is rare. A piece between two spaces of ASCII that could have some is cut once more.
+            let ascii = text.is_ascii();
+            let mut piece = |part: &'a str| match ascii || part.is_ascii() {
+                true => found(part),
+                false => part.split_whitespace().for_each(&mut found),
+            };
+            marked(text.as_bytes(), spaces, |end| {
+                if start < end {
+                    piece(&text[start..end]);
+                }
+                start = end + 1;
+            });
+            if start < text.len() {
+                piece(&text[start..]);
+            }
+        }
+        Cut::At(byte) => {
+            marked(
+                text.as_bytes(),
+                |bytes| equal(bytes, byte),
+                |end| {
+                    found(&text[start..end]);
+                    start = end + 1;
+                },
+            );
+            found(&text[start..]);
+        }
+    }
+}
+
+/// White space of ASCII: tab, line feed, the two feeds after it, carriage return and space. `char::is_whitespace` has no other below 128.
+fn space(byte: u8) -> bool {
+    (byte == b' ') | (byte.wrapping_sub(b'\t') < 5)
+}
+
+const ONES: u64 = u64::from_ne_bytes([1; 8]);
+const TOPS: u64 = ONES * 0x80;
+
+/// Eight bytes at once: the top bit of each byte that is `wanted`, and nothing else.
+fn equal(bytes: u64, wanted: u8) -> u64 {
+    let other = bytes ^ (ONES * wanted as u64);
+    // Adding 0x7f carries into the top bit of a byte unless its lower seven bits are all 0, and never into the next byte.
+    !(((other & !TOPS) + !TOPS) | other) & TOPS
+}
+
+/// Eight bytes at once: the top bit of each byte that is a `space`.
+fn spaces(bytes: u64) -> u64 {
+    let low = bytes & !TOPS;
+    let from_tab = low + ONES * (0x80 - 0x09);
+    let after_return = low + ONES * (0x80 - 0x0e);
+    (from_tab & !after_return & !bytes & TOPS) | equal(bytes, b' ')
+}
+
+/// Calls `found` with the place of each byte that `marks` marks, in order. `marks` never marks the byte 0xff.
+fn marked(bytes: &[u8], marks: impl Fn(u64) -> u64, mut found: impl FnMut(usize)) {
+    let (eights, rest) = bytes.as_chunks::<8>();
+    for (i, eight) in eights.iter().enumerate() {
+        each_mark(marks(u64::from_le_bytes(*eight)), i * 8, &mut found);
+    }
+    let mut last = [0xff; 8];
+    last[..rest.len()].copy_from_slice(rest);
+    each_mark(marks(u64::from_le_bytes(last)), eights.len() * 8, &mut found);
+}
+
+#[inline(always)]
+fn each_mark(mut marks: u64, at: usize, found: &mut impl FnMut(usize)) {
+    while marks != 0 {
+        found(at + marks.trailing_zeros() as usize / 8);
+        marks &= marks - 1;
+    }
+}
+
+/// How many bytes are like this. A sum of at most 255 fits in a byte, and with that the compiler counts 16 bytes or more at once.
+fn tally(bytes: &[u8], like: impl Fn(u8) -> bool) -> usize {
+    bytes.chunks(255).map(|part| part.iter().map(|byte| u8::from(like(*byte))).sum::<u8>() as usize).sum()
+}
+
+/// How many bytes are like this together with the byte before them.
+fn tally_pairs(bytes: &[u8], like: impl Fn(u8, u8) -> bool) -> usize {
+    let (before, after) = (&bytes[..bytes.len().saturating_sub(1)], bytes.get(1..).unwrap_or_default());
+    let pairs = before.chunks(255).zip(after.chunks(255));
+    pairs.map(|(before, after)| before.iter().zip(after).map(|(a, b)| u8::from(like(*a, *b))).sum::<u8>() as usize).sum()
 }
 
 fn replace(text: &str, old: &str, new: &str) -> Result<Value, Error> {

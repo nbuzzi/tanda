@@ -209,6 +209,58 @@ fn text_counts_characters() {
     assert_eq!(call("path_join", &[s("/"), s("b")]), s("/b"));
 }
 
+/// Texts out of pieces that matter for cutting: every kind of white space, line ends, and characters of two, three and four bytes whose
+/// bytes are close to the ones of white space.
+fn mixed_texts(seed: u64, count: usize) -> Vec<String> {
+    const PIECES: &[&str] = &[
+        "a", "b", "word", " ", "  ", "\n", "\r", "\r\n", "\t", "\u{b}", "\u{c}", ",", "\u{85}", "\u{a0}", "\u{1680}", "\u{2003}",
+        "\u{2028}", "\u{202f}", "\u{205f}", "\u{3000}", "ñ", "Â", "\u{2010}", "\u{200b}", "\u{feff}", "あ", "😀", "\u{1c}", "\u{1f}",
+        "\u{0}", "!", "\u{7f}",
+    ];
+    let mut random = Random(seed);
+    (0..count).map(|n| (0..random.next(n as u64 % 24 + 1)).map(|_| PIECES[random.next(PIECES.len() as u64) as usize]).collect()).collect()
+}
+
+#[test]
+fn cutting_text_is_the_same_as_in_rust() {
+    let texts = |parts: Vec<&str>| l(parts.into_iter().map(s));
+    for text in mixed_texts(11, 4000).iter().map(String::as_str).chain(["", " ", "\n", "\r", "a", "ñ", "\u{a0}", "a\r", "\r\n", "\n\r"]) {
+        assert_eq!(call("str.lines", &[s(text)]), texts(text.lines().collect()), "{text:?}");
+        assert_eq!(call("str.words", &[s(text)]), texts(text.split_whitespace().collect()), "{text:?}");
+        for between in [",", " ", "\n", "a", "\u{0}", "\u{7f}", "ñ", "\r\n", "  ", "あ"] {
+            assert_eq!(call("str.split", &[s(text), s(between)]), texts(text.split(between).collect()), "{text:?} at {between:?}");
+        }
+    }
+    // Long texts too.
+    for (seed, pieces) in [(5, 300), (6, 5000), (7, 40_000)] {
+        let text = mixed_texts(seed, pieces).join(if seed == 6 { "," } else { " " });
+        assert_eq!(call("str.lines", &[s(&text)]), texts(text.lines().collect()));
+        assert_eq!(call("str.words", &[s(&text)]), texts(text.split_whitespace().collect()));
+        assert_eq!(call("str.split", &[s(&text), s(",")]), texts(text.split(',').collect()));
+        assert_eq!(call("str.split", &[s(&text), s(" ")]), texts(text.split(' ').collect()));
+    }
+    // Every length around the eight bytes that are looked at together, with the mark in every place.
+    for length in 0..40 {
+        for at in 0..length {
+            for mark in ["\n", " ", "\t", "\r", "\u{b}", "\u{c}", ",", "\u{a0}", "\u{3000}"] {
+                let text: String = (0..length).map(|i| if i == at || i == at + 9 { mark } else { "x" }).collect();
+                assert_eq!(call("str.lines", &[s(&text)]), texts(text.lines().collect()), "{text:?}");
+                assert_eq!(call("str.words", &[s(&text)]), texts(text.split_whitespace().collect()), "{text:?}");
+                assert_eq!(call("str.split", &[s(&text), s(",")]), texts(text.split(',').collect()), "{text:?}");
+            }
+        }
+    }
+    // Every byte of ASCII is white space for `words` exactly when Rust says so, wherever it stands among eight.
+    for byte in 0..128u8 {
+        for at in 0..9 {
+            let text: String = (0..9).map(|i| if i == at { char::from(byte) } else { 'x' }).collect();
+            assert_eq!(call("str.words", &[s(&text)]), texts(text.split_whitespace().collect()), "{text:?}");
+            let between = char::from(byte).to_string();
+            assert_eq!(call("str.split", &[s(&text), s(&between)]), texts(text.split(&between).collect()), "{text:?}");
+        }
+    }
+}
+
 #[test]
 fn nothing_grows_without_limit() {
     // Exactly the limit is fine.
@@ -226,6 +278,12 @@ fn nothing_grows_without_limit() {
     assert!(error("str", &[l(vec![big.clone(); 5])]).starts_with("R009"));
     assert!(text(&l(vec![big; 5])).ends_with("..."));
     assert!(format(&i(1), "99999999999999999999").unwrap_err().to_string().starts_with("R009"));
+    // One part more than a list may have is refused before any part is made.
+    let many = s(&"a\n".repeat(MAX_ITEMS + 1));
+    for name in ["str.lines", "str.words"] {
+        assert_eq!(error(name, &[many.clone()]), format!("R009 a list of more than {MAX_ITEMS} values"));
+    }
+    assert_eq!(error("str.split", &[many, s("\n")]), format!("R009 a list of more than {MAX_ITEMS} values"));
     // Data whose parts are shared is small in memory and large as text.
     let shared = (0..60).fold(s("a"), |v, _| l([v.clone(), v]));
     let layered = |v| call_as("to_json", &[v], &[]).unwrap_err().code;
