@@ -138,6 +138,7 @@ fn dead(sign: u32) -> Option<char> {
         0xFE5A => '\u{30c}',
         0xFE5B => '\u{327}',
         0xFE5C => '\u{328}',
+        0xFE6E => '\u{326}',
         _ => return None,
     })
 }
@@ -174,6 +175,9 @@ pub(crate) fn character(sign: u32) -> Option<char> {
         0x13BD => Some('œ'),
         0x13BE => Some('Ÿ'),
         0x20AC => Some('€'),
+        0x8FB..=0x8FE => nth("←↑→↓", 0x8FB),
+        0xAC3..=0xAC6 => nth("⅛⅜⅝⅞", 0xAC3),
+        0xAC9 => Some('™'),
         0xAA9 => Some('—'),
         0xAAA => Some('–'),
         0xAAE => Some('…'),

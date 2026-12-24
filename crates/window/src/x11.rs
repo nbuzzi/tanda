@@ -6,7 +6,7 @@ use crate::input::{push, Button, Event};
 use crate::window::{at_scale, Options, System};
 use crate::{Error, Key};
 use keymap::Keymap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use wire::{Connection, Fields, Request};
 
 pub(crate) mod auth;
@@ -26,8 +26,11 @@ const WM_NORMAL_HINTS: u32 = 40;
 const WM_SIZE_HINTS: u32 = 41;
 const WM_CLASS: u32 = 67;
 
-/// Key and button down and up, movement, changes of the window, focus
-const WANTED: u32 = 0x1 | 0x2 | 0x4 | 0x8 | 0x40 | 0x2_0000 | 0x20_0000;
+/// Key and button down and up, movement, which keys are down after a change of the focus, what has to be drawn, changes of the window,
+/// focus
+const WANTED: u32 = 0x1 | 0x2 | 0x4 | 0x8 | 0x40 | 0x4000 | 0x8000 | 0x2_0000 | 0x20_0000;
+/// So often one look asks for a new keyboard. Each question can bring the next change.
+const KEYBOARDS: u32 = 8;
 
 pub(crate) struct Client {
     server: Connection,
@@ -38,13 +41,24 @@ pub(crate) struct Client {
     net_name: u32,
     utf8: u32,
     keymap: Keymap,
+    /// The keyboard is another one now, and nobody asked for it yet.
+    old_keymap: bool,
+    keyboards: u32,
+    /// The codes of the keys that are down, a bit for each
+    held: [u8; 32],
+    focused: bool,
+    /// The last picture as it was sent, and in how many messages
     out: Vec<u8>,
+    parts: u32,
+    /// The server has lost a part of it.
+    show_again: bool,
 }
 
 impl Client {
     pub fn open(options: &Options) -> Result<Client, Error> {
-        let (stream, screen, key) = auth::connect(PATIENCE)?;
-        Client::start(Connection::start(stream, screen, key)?, options)
+        let end = Instant::now() + PATIENCE;
+        let (stream, screen, key) = auth::connect(end)?;
+        Client::start(Connection::start(stream, screen, key, end)?, options)
     }
 
     pub(crate) fn start(mut server: Connection, options: &Options) -> Result<Client, Error> {
@@ -64,7 +78,23 @@ impl Client {
         let create = Request::new(1, 0).u32(window).u32(screen.root).u16(0).u16(0).u16(width as u16).u16(height as u16);
         server.send(create.u16(0).u16(1).u32(0).u32(0x2 | 0x800).u32(screen.black).u32(WANTED))?;
         server.send(Request::new(55, 0).u32(brush).u32(window).u32(0))?;
-        let mut client = Client { server, window, brush, protocols, delete, net_name, utf8, keymap, out: vec![] };
+        let mut client = Client {
+            server,
+            window,
+            brush,
+            protocols,
+            delete,
+            net_name,
+            utf8,
+            keymap,
+            old_keymap: false,
+            keyboards: 0,
+            held: [0; 32],
+            focused: false,
+            out: vec![],
+            parts: 0,
+            show_again: false,
+        };
         client.property(protocols, ATOM, 32, &delete.to_le_bytes())?;
         client.property(WM_CLASS, STRING, 8, b"tanda\0tanda\0")?;
         // It wants the keyboard.
@@ -79,6 +109,7 @@ impl Client {
         client.server.send(Request::new(8, 0).u32(window))?;
         // The answer to a question comes after the errors of everything before it.
         client.server.ask(Request::new(43, 0))?;
+        client.server.end = None;
         client.server.events.push_front(Event::Scaled(scale).into());
         client.server.events.push_front(Event::Resized { width, height }.into());
         Ok(client)
@@ -94,10 +125,41 @@ impl Client {
         self.property(name, kind, 32, &bytes)
     }
 
+    /// Asks for the keyboard when it is another one.
+    fn new_keymap(&mut self) -> Result<(), Error> {
+        if self.old_keymap && self.keyboards < KEYBOARDS {
+            self.old_keymap = false;
+            self.keyboards += 1;
+            let mark = self.keymap.mark;
+            self.keymap = Keymap { mark, ..Keymap::ask(&mut self.server)? };
+        }
+        Ok(())
+    }
+
+    fn focus(&mut self, focused: bool, events: &mut Vec<Event>) {
+        self.focused = focused;
+        if !focused {
+            self.keymap.forget();
+            self.held = [0; 32];
+        }
+        push(events, Event::Focused(focused));
+    }
+
+    /// Too much came, and a part of it is lost. No key may hang, so all are up.
+    fn gap(&mut self, events: &mut Vec<Event>) {
+        let focused = self.focused;
+        self.focus(false, events);
+        if focused {
+            self.focus(true, events);
+        }
+    }
+
     fn event(&mut self, packet: &[u8], events: &mut Vec<Event>) -> Result<(), Error> {
         let detail = packet.u8(1)?;
         match packet.u8(0)? & 0x7F {
             2 => {
+                self.new_keymap()?;
+                self.held[usize::from(detail / 8)] |= 1 << (detail % 8);
                 if let Some(key) = Key::from_linux(u32::from(detail).wrapping_sub(8)) {
                     push(events, Event::KeyDown(key));
                 }
@@ -106,6 +168,7 @@ impl Client {
                 }
             }
             3 => {
+                self.held[usize::from(detail / 8)] &= !(1 << (detail % 8));
                 if let Some(key) = Key::from_linux(u32::from(detail).wrapping_sub(8)) {
                     push(events, Event::KeyUp(key));
                 }
@@ -128,19 +191,31 @@ impl Client {
                 push(events, if down { Event::ButtonDown(button) } else { Event::ButtonUp(button) });
             }
             6 => push(events, moved(packet)?),
-            // Not when the focus went to a part of the window, or only follows the mouse
-            9 if !matches!(detail, 2 | 5..) => push(events, Event::Focused(true)),
-            10 if !matches!(detail, 2 | 5..) => {
-                self.keymap.forget();
-                push(events, Event::Focused(false));
+            // Not when the focus went to a part of the window, or only follows the mouse, and not when another program takes the keyboard
+            // for a moment (1) and gives it back (2)
+            kind @ (9 | 10) if !matches!(detail, 2 | 5..) && !matches!(packet.u8(8)?, 1 | 2) => self.focus(kind == 9, events),
+            // The keys that are down now, but for the first eight codes, which no key has. It comes after each change of the focus. Of a
+            // key that went up while another program had the keyboard nobody tells more than this.
+            11 => {
+                for (at, now) in packet.part(1, 31)?.iter().enumerate() {
+                    let up = self.held[at + 1] & !now;
+                    self.held[at + 1] &= now;
+                    for code in (0..8).filter(|bit| up >> bit & 1 == 1).map(|bit| (at as u32 + 1) * 8 + bit) {
+                        if let Some(key) = Key::from_linux(code - 8) {
+                            push(events, Event::KeyUp(key));
+                        }
+                    }
+                }
             }
+            // The number counts those that still come.
+            12 if packet.u32(4)? == self.window && packet.u16(16)? == 0 => self.show_again = true,
             17 if packet.u32(8)? == self.window => push(events, Event::Closed),
             22 if packet.u32(8)? == self.window => {
                 push(events, Event::Resized { width: packet.u16(20)?.into(), height: packet.u16(22)?.into() });
             }
             33 if packet.u32(8)? == self.protocols && packet.u32(12)? == self.delete => push(events, Event::Closed),
             // Another keyboard, or another layout
-            34 if packet.u8(4)? != 2 => self.keymap = Keymap::ask(&mut self.server)?,
+            34 => self.old_keymap = true,
             _ => {}
         }
         Ok(())
@@ -165,40 +240,70 @@ pub(crate) fn scale_from(resources: &str) -> f64 {
     dpi.filter(|d| (48.0..=960.0).contains(d)).map_or(1.0, |d| d / 96.0)
 }
 
+#[cfg(test)]
+impl Client {
+    /// As if all this came while the client waits for an answer
+    pub(crate) fn flood(&mut self, packets: impl Iterator<Item = Vec<u8>>, first: Vec<u8>) {
+        self.server.keep(first).unwrap();
+        packets.for_each(|p| self.server.keep(p).unwrap());
+    }
+
+    pub(crate) fn waiting(&self) -> usize {
+        self.server.events.len()
+    }
+}
+
 impl System for Client {
     fn events(&mut self, events: &mut Vec<Event>) -> Result<(), Error> {
         self.server.read()?;
-        while let Some(next) = self.server.events.pop_front() {
+        self.keyboards = 0;
+        // What comes while the keyboard is asked for is for the next time, so this ends.
+        for next in std::mem::take(&mut self.server.events) {
             match next {
                 wire::Incoming::Event(event) => push(events, event),
                 wire::Incoming::Packet(packet) => self.event(&packet, events)?,
+                wire::Incoming::Gap => self.gap(events),
             }
+        }
+        self.new_keymap()?;
+        // A window that was not on the screen yet, or was covered, has lost what it showed. A new picture comes only from the program.
+        if std::mem::take(&mut self.show_again) && !self.out.is_empty() {
+            (0..self.parts).for_each(|_| self.server.count());
+            self.server.write(&self.out)?;
         }
         Ok(())
     }
 
     fn show(&mut self, pixels: &[u32], width: u32, height: u32) -> Result<(), Error> {
-        // As many rows at once as fit into one message
-        let room = self.server.longest - 24;
-        let rows = (room / (width as usize * 4)).max(1);
+        // As many rows at once as fit into one message, or a part of a row
+        let room = (self.server.longest - 24) / 4;
+        let (width, height) = (width as usize, height as usize);
+        let (across, down) = (width.min(room), (room / width).max(1));
+        let (depth, big) = (self.server.screen.depth, self.server.screen.big_endian);
         self.out.clear();
-        for (part, some) in pixels.chunks(rows * width as usize).enumerate() {
-            let (top, high) = ((part * rows) as u16, (some.len() / width as usize) as u16);
-            let words = 6 + some.len() as u32;
-            let Ok(words) = u16::try_from(words) else { return Err(Error::Limit(format!("{width} by {height} is too big to be shown"))) };
-            self.out.extend([72, 2]);
-            self.out.extend(words.to_le_bytes());
-            self.out.extend([self.window, self.brush].iter().flat_map(|v| v.to_le_bytes()));
-            self.out.extend([width as u16, high, 0, top].iter().flat_map(|v| v.to_le_bytes()));
-            self.out.extend([0, self.server.screen.depth, 0, 0]);
-            let start = self.out.len();
-            self.out.resize(start + some.len() * 4, 0);
-            let big = self.server.screen.big_endian;
-            for (to, pixel) in self.out[start..].as_chunks_mut::<4>().0.iter_mut().zip(some) {
-                *to = if big { pixel.to_be_bytes() } else { pixel.to_le_bytes() };
+        self.parts = 0;
+        for top in (0..height).step_by(down) {
+            let high = down.min(height - top);
+            for left in (0..width).step_by(across) {
+                let wide = across.min(width - left);
+                self.out.extend([72, 2]);
+                self.out.extend(((6 + wide * high) as u16).to_le_bytes());
+                self.out.extend([self.window, self.brush].iter().flat_map(|v| v.to_le_bytes()));
+                self.out.extend([wide, high, left, top].iter().flat_map(|v| (*v as u16).to_le_bytes()));
+                self.out.extend([0, depth, 0, 0]);
+                for y in top..top + high {
+                    let row = &pixels[y * width + left..][..wide];
+                    let start = self.out.len();
+                    self.out.resize(start + wide * 4, 0);
+                    for (to, pixel) in self.out[start..].as_chunks_mut::<4>().0.iter_mut().zip(row) {
+                        *to = if big { pixel.to_be_bytes() } else { pixel.to_le_bytes() };
+                    }
+                }
+                self.server.count();
+                self.parts += 1;
             }
-            self.server.count();
         }
+        self.show_again = false;
         self.server.write(&self.out)
     }
 

@@ -145,6 +145,8 @@ impl Window {
     ///
     /// - The window lives in a thread of its own, and the child belongs to the thread that made it. On Windows that thread has to take in
     ///   its messages (`PeekMessageW`) in each frame: the two threads share their input, so one that does not can stop both.
+    /// - Opening a window makes the thread that opened it take sizes in real pixels (`SetThreadDpiAwarenessContext`). Another thread that
+    ///   asks for the size of the window has to do that itself, or gets a smaller one on a dense screen.
     /// - Nobody changes the size of the child. When the window has another size (`GetClientRect` with this handle), its owner moves it and
     ///   gives its buffers the new size.
     /// - What the user does with the mouse over the child, and with the keyboard while it has the focus, goes to the child and not to

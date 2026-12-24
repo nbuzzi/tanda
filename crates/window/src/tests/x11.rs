@@ -7,6 +7,12 @@ use crate::*;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+/// Long enough for every computer
+fn late() -> Instant {
+    Instant::now() + Duration::from_secs(600)
+}
 
 fn words(bytes: &[u8]) -> Vec<u32> {
     bytes.as_chunks().0.iter().map(|b| u32::from_le_bytes(*b)).collect()
@@ -53,8 +59,9 @@ fn signs(code: u8) -> [u32; 6] {
     }
 }
 
-/// Answers until the client is gone, and gives back everything that it asked for
-fn serve(mut stream: UnixStream, greeting: Vec<u8>, dpi: &'static str) -> JoinHandle<Vec<Vec<u8>>> {
+/// Answers until the client is gone, and gives back everything that it asked for. So many times as `restless` says, somebody changes the
+/// keyboard while the client asks for it.
+fn serve(mut stream: UnixStream, greeting: Vec<u8>, dpi: &'static str, mut restless: usize) -> JoinHandle<Vec<Vec<u8>>> {
     std::thread::spawn(move || {
         let mut hello = [0; 12];
         stream.read_exact(&mut hello).unwrap();
@@ -88,6 +95,10 @@ fn serve(mut stream: UnixStream, greeting: Vec<u8>, dpi: &'static str) -> JoinHa
                 98 => answer[8..10].copy_from_slice(&[1, 135]),
                 135 => answer[1] = 1,
                 101 => {
+                    if restless > 0 {
+                        restless -= 1;
+                        stream.write_all(&mapping()).unwrap();
+                    }
                     answer[1] = 6;
                     let (first, count) = (request[4], request[5]);
                     assert_eq!((first, count), (8, 248));
@@ -112,10 +123,14 @@ fn serve(mut stream: UnixStream, greeting: Vec<u8>, dpi: &'static str) -> JoinHa
 type Served = (Window, UnixStream, JoinHandle<Vec<Vec<u8>>>);
 
 fn connect(options: Options, greeting: Vec<u8>, dpi: &'static str) -> Result<Served, Error> {
+    connect_restless(options, greeting, dpi, 0)
+}
+
+fn connect_restless(options: Options, greeting: Vec<u8>, dpi: &'static str, restless: usize) -> Result<Served, Error> {
     let (mine, theirs) = UnixStream::pair().unwrap();
     let events = theirs.try_clone().unwrap();
-    let server = serve(theirs, greeting, dpi);
-    let client = Client::start(Connection::start(Box::new(mine), 0, (b"name".to_vec(), b"secret".to_vec()))?, &options)?;
+    let server = serve(theirs, greeting, dpi, restless);
+    let client = Client::start(Connection::start(Box::new(mine), 0, (b"name".to_vec(), b"secret".to_vec()), late())?, &options)?;
     Ok((Window::on(Box::new(client), options).unwrap(), events, server))
 }
 
@@ -130,6 +145,19 @@ fn packet(kind: u8, detail: u8, x: i16, y: i16, state: u16) -> [u8; 32] {
     p[24..26].copy_from_slice(&x.to_le_bytes());
     p[26..28].copy_from_slice(&y.to_le_bytes());
     p[28..30].copy_from_slice(&state.to_le_bytes());
+    p
+}
+
+fn mapping() -> [u8; 32] {
+    let mut mapping = packet(34, 0, 0, 0, 0);
+    mapping[4] = 1;
+    mapping
+}
+
+/// A packet with the number of the window at this place
+fn about(kind: u8, at: usize) -> [u8; 32] {
+    let mut p = packet(kind, 0, 0, 0, 0);
+    p[at..at + 4].copy_from_slice(&0x40_0001u32.to_le_bytes());
     p
 }
 
@@ -155,7 +183,7 @@ fn a_window_is_made_and_named() {
     let create = of(1)[0];
     let made = words(create);
     assert_eq!(made[1..5], [0x40_0001, 77, 0, 40 | 20 << 16]);
-    assert_eq!(made[5..], [1 << 16, 0, 0x802, 0x10, 0x22_004F]);
+    assert_eq!(made[5..], [1 << 16, 0, 0x802, 0x10, 0x22_C04F]);
     // Atoms in the order in which they were asked for: 101 is WM_PROTOCOLS, 102 WM_DELETE_WINDOW, 103 _NET_WM_NAME, 104 UTF8_STRING.
     let properties = of(18);
     let property = |name: u32| *properties.iter().find(|p| words(p)[2] == name).unwrap();
@@ -256,9 +284,7 @@ fn what_the_user_does() {
 #[test]
 fn a_new_keyboard_is_asked_for_and_no_event_gets_lost() {
     let (mut window, mut stream, server) = open();
-    let mut mapping = packet(34, 0, 0, 0, 0);
-    mapping[4] = 1;
-    send(&mut stream, &[mapping, packet(2, 24, 0, 0, 0)]);
+    send(&mut stream, &[mapping(), packet(2, 24, 0, 0, 0)]);
     window.pump().unwrap();
     assert_eq!(window.input().text(), "q");
     drop(window);
@@ -311,7 +337,9 @@ fn dead_keys_wait_for_their_letter() {
 fn signs_are_characters() {
     let some = [(0x1A3, 'Ł'), (0x1FF, '˙'), (0x2B9, 'ı'), (0x3FF, '˙'), (0x3BD, 'Ŋ'), (0x6C1, 'а'), (0x6FF, 'Ъ'), (0x6B1, 'Ђ')];
     let more = [(0x7C1, 'Α'), (0x7D9, 'Ω'), (0x7E1, 'α'), (0x7F3, 'ς'), (0x7F9, 'ω'), (0xCE0, 'א'), (0xCFA, 'ת'), (0xDA1, 'ก')];
-    let last = [(0x20AC, '€'), (0x0100_4E2D, '中'), (0x0101_F600, '😀'), (0xFFB9, '9'), (0xFFAF, '/'), (0x5AC, '،')];
+    let last =
+        [(0x20AC, '€'), (0x0100_4E2D, '中'), (0x0101_F600, '😀'), (0xFFB9, '9'), (0xFFAF, '/'), (0x5AC, '،'), (0x8FB, '←'), (0x8FE, '↓')];
+    let last = last.into_iter().chain([(0xAC3, '⅛'), (0xAC4, '⅜'), (0xAC5, '⅝'), (0xAC6, '⅞'), (0xAC9, '™')]);
     for (sign, c) in some.into_iter().chain(more).chain(last) {
         assert_eq!(character(sign), Some(c), "{sign:x}");
     }
@@ -327,7 +355,7 @@ fn servers_that_are_broken_or_hostile() {
         let (mine, mut theirs) = UnixStream::pair().unwrap();
         theirs.write_all(&bytes).unwrap();
         theirs.shutdown(std::net::Shutdown::Write).unwrap();
-        Connection::start(Box::new(mine), 0, Default::default()).map(|_| ()).map_err(|e| e.to_string())
+        Connection::start(Box::new(mine), 0, Default::default(), late()).map(|_| ()).map_err(|e| e.to_string())
     };
     assert_eq!(start(greeting(24, false)), Ok(()));
     let whole = greeting(24, false);
@@ -341,8 +369,8 @@ fn servers_that_are_broken_or_hostile() {
         }
     }
     let mut refused = vec![0, 10, 11, 0, 0, 0, 3, 0];
-    refused.extend(b"No entry!\n\0\0");
-    assert_eq!(start(refused).unwrap_err(), "the X server does not let this program in: No entry!");
+    refused.extend(b"\x1b[2J \x07!\n\n\n\0\0");
+    assert_eq!(start(refused).unwrap_err(), "the X server does not let this program in: [2J  !");
     assert!(start(greeting(16, false)).unwrap_err().contains("16 bits"));
 
     // Events that claim to be longer than anything, errors, and the end
@@ -399,15 +427,17 @@ fn the_key_to_the_server() {
         entry(256, "here", "0", COOKIE, "right"),
         entry(256, "here", "1", COOKIE, "one"),
     ];
-    let secret = |file: &[u8], name: &str, number| String::from_utf8(login(file, name, number).1).unwrap();
+    let secret = |file: &[u8], name: &str, number| String::from_utf8(login(file, name, number, None).1).unwrap();
     let whole = file.concat();
     assert_eq!(secret(&whole, "here", 0), "right");
     assert_eq!(secret(&whole, "here", 1), "one");
     assert_eq!(secret(&whole, "elsewhere", 0), "any");
-    assert_eq!(secret(&file[0], "here", 0), "far");
-    assert_eq!(login(&file[0], "here", 5), Default::default());
+    // A key for an address is not for this computer, and this one has another name now.
+    assert_eq!(secret(&file[0], "here", 0), "");
+    assert_eq!(secret(&file[3], "elsewhere", 0), "right");
+    assert_eq!(login(&file[3], "here", 5, None), Default::default());
     // Cut anywhere, it is only shorter.
-    (0..whole.len()).for_each(|len| drop(login(&whole[..len], "here", 0)));
+    (0..whole.len()).for_each(|len| drop(login(&whole[..len], "here", 0, None)));
 }
 
 #[test]
@@ -417,4 +447,257 @@ fn density_from_the_resources() {
     for wrong in ["", "Xft.dpi:", "Xft.dpi: x", "Xft.dpi: 0", "Xft.dpi: -96", "Xft.dpi: nan", "Xft.dpi: 1e9"] {
         assert_eq!(scale_from(wrong), 1.0, "{wrong}");
     }
+}
+
+#[test]
+fn a_key_goes_only_to_its_computer() {
+    let entry = |family: u16, address: &[u8], secret: &str| {
+        let text = |t: &[u8]| [&(t.len() as u16).to_be_bytes()[..], t].concat();
+        [family.to_be_bytes().to_vec(), text(address), text(b"7"), text(b"MIT-MAGIC-COOKIE-1"), text(secret.as_bytes())].concat()
+    };
+    let six = [&[0x20, 1, 0xD, 0xB8][..], &[0; 11], &[1]].concat();
+    let local = entry(256, b"here", "local");
+    let addresses = [entry(0, &[127, 0, 0, 1], "loop"), entry(0, &[192, 0, 2, 1], "far"), entry(6, &six, "six")].concat();
+    let whole = [local.clone(), addresses.clone()].concat();
+    let secret = |file: &[u8], peer: &str| {
+        let peer = (!peer.is_empty()).then(|| peer.parse().unwrap());
+        String::from_utf8(login(file, "here", 7, peer).1).unwrap()
+    };
+    let asked = ["", "127.0.0.1", "192.0.2.1", "2001:db8::1", "192.0.2.2", "::ffff:192.0.2.1"].map(|peer| secret(&whole, peer));
+    assert_eq!(asked, ["local", "loop", "far", "six", "", "far"]);
+    // ssh leaves a key for this computer, and its server listens on an address of it.
+    assert_eq!(["127.0.0.1", "::1", "192.0.2.1"].map(|peer| secret(&local, peer)), ["local", "local", ""]);
+    assert_eq!(secret(&addresses, ""), "");
+}
+
+/// Looks for events until the program sees what it waits for.
+fn until(window: &mut Window, seen: impl Fn(&Window) -> bool) {
+    while !seen(window) {
+        window.pump().unwrap();
+        std::thread::yield_now();
+    }
+}
+
+#[test]
+fn a_mouse_that_never_rests() {
+    let (mut window, mut stream, _server) = open();
+    send(&mut stream, &[packet(2, 24, 0, 0, 0)]);
+    let mut other = stream.try_clone().unwrap();
+    let writer = std::thread::spawn(move || {
+        let moves: Vec<_> = (0..110_000).map(|i| packet(6, 0, (i % 100) as i16, 1, 0)).collect();
+        send(&mut other, &moves);
+        send(&mut other, &[packet(6, 0, 7, 8, 0), packet(4, 3, 7, 8, 0)]);
+    });
+    // The program looks only when a picture is shown, and here not before the sender waits for it.
+    until(&mut window, |w| w.input().button_held(Button::Right));
+    assert_eq!((window.input().mouse(), window.input().held(Key::Q)), ((7.5, 8.5), true));
+    writer.join().unwrap();
+}
+
+#[test]
+fn too_much_input_is_forgotten_and_no_key_hangs() {
+    let (mine, theirs) = UnixStream::pair().unwrap();
+    let mut stream = theirs.try_clone().unwrap();
+    let _server = serve(theirs, greeting(24, false), "", 0);
+    let options = Options::new("", 20, 10);
+    let mut client = Client::start(Connection::start(Box::new(mine), 0, Default::default(), late()).unwrap(), &options).unwrap();
+    // All of it comes while the client waits for an answer.
+    client.flood((0..150_000).map(|i| packet(if i % 2 == 0 { 4 } else { 5 }, 1, 0, 0, 0).to_vec()), packet(2, 24, 0, 0, 0).to_vec());
+    let mut window = Window::on(Box::new(client), options).unwrap();
+    assert!(!window.input().held(Key::Q));
+    send(&mut stream, &[packet(2, 10, 0, 0, 0)]);
+    until(&mut window, |w| w.input().held(Key::Digit1));
+}
+
+#[test]
+fn too_much_of_anything_else_leaves_what_is_true_now() {
+    let (mine, theirs) = UnixStream::pair().unwrap();
+    let _server = serve(theirs, greeting(24, false), "", 0);
+    let options = Options::new("", 20, 10);
+    let mut client = Client::start(Connection::start(Box::new(mine), 0, Default::default(), late()).unwrap(), &options).unwrap();
+    // The focus comes and goes, and it came last.
+    client.flood((0..250_001).map(|i| packet(if i % 2 == 0 { 9 } else { 10 }, 3, 0, 0, 0).to_vec()), packet(9, 3, 0, 0, 0).to_vec());
+    assert!(client.waiting() <= 100_000);
+    let window = Window::on(Box::new(client), options).unwrap();
+    assert!(window.is_open() && window.is_focused());
+}
+
+#[test]
+fn a_window_that_comes_to_light_shows_its_picture() {
+    let (mut window, mut stream, server) = open();
+    window.canvas().clear(Color::rgb(1, 2, 3));
+    window.show().unwrap();
+    let mut first = about(12, 4);
+    first[16] = 1;
+    send(&mut stream, &[first, about(12, 4)]);
+    window.pump().unwrap();
+    window.pump().unwrap();
+    drop(window);
+    let asked = server.join().unwrap();
+    let images: Vec<_> = asked.iter().filter(|r| r[0] == 72).collect();
+    assert_eq!(images.len(), 2);
+    assert_eq!(images[0], images[1]);
+}
+
+#[test]
+fn a_picture_wider_than_a_message() {
+    let (mut window, mut stream, server) = connect(Options { rate: 1000, ..Options::new("", 5000, 2) }, greeting(24, false), "").unwrap();
+    let mut size = about(22, 8);
+    size[20..24].copy_from_slice(&[0x88, 0x13, 2, 0]);
+    for x in 0..5000 {
+        window.canvas().rect(Rect::new(x as f64, 1.0, 1.0, 1.0), Color::rgb((x >> 8) as u8, x as u8, 1));
+    }
+    // The screen of the test is small, and so is the window at first.
+    send(&mut stream, &[size]);
+    window.pump().unwrap();
+    window.show().unwrap();
+    drop((window, stream));
+    let asked = server.join().unwrap();
+    let mut seen = vec![9; 10_000];
+    for image in asked.iter().filter(|r| r[0] == 72) {
+        assert!(image.len() <= 4096 * 4);
+        let head = words(&image[..24]);
+        let (width, left, top) = (head[3] as usize & 0xFFFF, head[4] as usize & 0xFFFF, head[4] as usize >> 16);
+        for (i, pixel) in words(&image[24..]).into_iter().enumerate() {
+            seen[(top + i / width) * 5000 + left + i % width] = pixel;
+        }
+    }
+    let wanted: Vec<u32> = (0..10_000u32).map(|i| if i < 5000 { 0 } else { (i - 5000) << 8 | 1 }).collect();
+    assert_eq!(seen, wanted);
+}
+
+#[test]
+fn another_program_takes_the_keyboard_for_a_moment() {
+    let (mut window, mut stream, _server) = open();
+    let focus = |kind: u8, mode: u8| {
+        let mut p = packet(kind, 3, 0, 0, 0);
+        p[8] = mode;
+        p
+    };
+    send(&mut stream, &[focus(9, 0), packet(2, 24, 0, 0, 0), packet(2, 38, 0, 0, 0), focus(10, 1)]);
+    window.pump().unwrap();
+    assert!(window.is_focused() && window.input().held(Key::Q) && window.input().held(Key::A));
+    // It gives it back, and the server says which keys are down now: only q, and one that the window never saw.
+    let mut keys = [0; 32];
+    keys[0] = 11;
+    keys[24 / 8] |= 1 << (24 % 8);
+    keys[10 / 8] |= 1 << (10 % 8);
+    send(&mut stream, &[focus(9, 2), keys]);
+    window.pump().unwrap();
+    let input = window.input();
+    assert!(window.is_focused() && input.held(Key::Q) && input.released(Key::A) && !input.held(Key::A) && !input.held(Key::Digit1));
+    // The focus really went away while the keyboard was taken.
+    send(&mut stream, &[focus(10, 1), focus(10, 3)]);
+    window.pump().unwrap();
+    assert!(!window.is_focused() && window.input().released(Key::Q));
+}
+
+#[test]
+fn a_keyboard_that_changes_all_the_time() {
+    let options = Options { rate: 1000, ..Options::new("", 20, 10) };
+    let (mut window, mut stream, server) = connect_restless(options, greeting(24, false), "", 500).unwrap();
+    send(&mut stream, &[mapping(), packet(2, 24, 0, 0, 0)]);
+    window.pump().unwrap();
+    assert_eq!(window.input().text(), "q");
+    drop(window);
+    assert!(server.join().unwrap().iter().filter(|r| r[0] == 101).count() < 30);
+}
+
+/// Says hello, and then sends answers without a pause
+struct Talker {
+    hello: Vec<u8>,
+    sent: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+/// So much it sends at most, so that the test ends also when it fails.
+const ALL: usize = 100 << 20;
+
+impl Read for Talker {
+    fn read(&mut self, to: &mut [u8]) -> std::io::Result<usize> {
+        use std::sync::atomic::Ordering::SeqCst;
+        if self.hello.is_empty() {
+            if self.sent.load(SeqCst) >= ALL {
+                return Err(std::io::ErrorKind::WouldBlock.into());
+            }
+            self.hello = vec![0; 4096];
+            self.hello[0] = 1;
+            self.hello[4..8].copy_from_slice(&((4096u32 - 32) / 4).to_le_bytes());
+        }
+        let count = to.len().min(self.hello.len());
+        to[..count].copy_from_slice(&self.hello[..count]);
+        self.hello.drain(..count);
+        self.sent.fetch_add(count, SeqCst);
+        Ok(count)
+    }
+}
+
+impl Write for Talker {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl crate::x11::wire::Stream for Talker {
+    fn wait(&self, _: Option<Duration>) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn answers_that_nobody_wants_do_not_stop_the_program() {
+    let sent = std::sync::Arc::<std::sync::atomic::AtomicUsize>::default();
+    let talker = Talker { hello: greeting(24, false), sent: sent.clone() };
+    let mut server = Connection::start(Box::new(talker), 0, Default::default(), late()).unwrap();
+    server.read().unwrap();
+    assert!(sent.load(std::sync::atomic::Ordering::SeqCst) < ALL / 2);
+}
+
+#[test]
+fn a_window_that_somebody_destroyed_is_closed() {
+    for code in [3, 9] {
+        let (mut window, mut stream, _server) = open();
+        let mut error = [0; 32];
+        (error[1], error[10]) = (code, 72);
+        send(&mut stream, &[about(17, 8), error]);
+        assert_eq!(window.pump(), Ok(()));
+        assert!(!window.is_open());
+    }
+}
+
+#[test]
+fn a_server_that_is_too_slow() {
+    let soon = || Instant::now() + Duration::from_millis(100);
+    // Each byte comes in time, and all of them together do not.
+    let (mine, mut theirs) = UnixStream::pair().unwrap();
+    let writer = std::thread::spawn(move || {
+        for byte in greeting(24, false) {
+            std::thread::sleep(Duration::from_millis(5));
+            if theirs.write_all(&[byte]).is_err() {
+                break;
+            }
+        }
+    });
+    let result = Connection::start(Box::new(mine), 0, Default::default(), soon()).map(|_| ());
+    assert!(result.unwrap_err().to_string().contains("does not answer"));
+    writer.join().unwrap();
+    // It says hello and then takes in nothing.
+    let (mine, mut theirs) = UnixStream::pair().unwrap();
+    theirs.write_all(&greeting(24, false)).unwrap();
+    let mut server = Connection::start(Box::new(mine), 0, Default::default(), Instant::now() + Duration::from_secs(5)).unwrap();
+    server.end = Some(soon());
+    assert!(server.write(&vec![0; 20 << 20]).unwrap_err().to_string().contains("does not take in"));
+}
+
+#[test]
+fn a_file_of_keys_is_a_small_file() {
+    use crate::x11::auth::read_keys;
+    assert_eq!(read_keys("/dev/zero".as_ref()), b"");
+    assert_eq!(read_keys("/".as_ref()), b"");
+    assert_eq!(read_keys("/nothing/here".as_ref()), b"");
+    assert!(!read_keys("/proc/self/exe".as_ref()).is_empty());
+    assert!(read_keys("/proc/self/exe".as_ref()).len() <= 1 << 20);
 }
