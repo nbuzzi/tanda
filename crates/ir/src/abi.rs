@@ -1,0 +1,166 @@
+//! The hinge between compiled code and the runtime: the context, and the table of functions. crates/rt has their code, one entry for each
+//! line here, in the same order. docs/ir.md says how they are called.
+use crate::Kind::{self, *};
+
+// Places in the context
+pub const LEFT: i32 = 0;
+pub const DEPTH: i32 = 8;
+pub const STACK_END: i32 = 16;
+pub const FUNCTIONS: i32 = 24;
+pub const RUNTIME: i32 = 32;
+pub const AREA: i32 = 40;
+
+/// Registers for the arguments of a function of the runtime, besides the context
+pub const RT_ARGS: usize = 5;
+/// And for its results
+pub const RT_RESULTS: usize = 2;
+/// Between functions of the program
+pub const WHOLE_ARGS: usize = 6;
+pub const WHOLE_RESULTS: usize = 7;
+pub const FLOAT_REGS: usize = 8;
+/// A value with more components is a box.
+pub const MOST_PARTS: usize = 16;
+/// What `enter` leaves free on the stack for the frame of a function and for the runtime
+pub const STACK_ROOM: usize = 1 << 20;
+
+pub struct Rt {
+    pub name: &'static str,
+    /// The fixed ones
+    pub args: &'static [Kind],
+    pub results: &'static [Kind],
+    /// More arguments follow, all of them through `area`.
+    pub more_args: bool,
+    /// More results follow, all of them through `area`.
+    pub more_results: bool,
+    /// The first result is a status, and with 1 the error is in the context.
+    pub fails: bool,
+    /// Positions of arguments that it takes. All others are borrowed.
+    pub takes: &'static [u8],
+    /// It depends on nothing but its arguments and what they point to, and changes nothing that can be seen.
+    pub plain: bool,
+    pub about: &'static str,
+}
+
+const fn rt(name: &'static str, args: &'static [Kind], results: &'static [Kind], about: &'static str) -> Rt {
+    Rt { name, args, results, more_args: false, more_results: false, fails: false, takes: &[], plain: false, about }
+}
+const fn more(r: Rt) -> Rt {
+    Rt { more_args: true, ..r }
+}
+const fn gives_more(r: Rt) -> Rt {
+    Rt { more_results: true, ..r }
+}
+const fn fails(r: Rt) -> Rt {
+    Rt { fails: true, ..r }
+}
+const fn takes(r: Rt, takes: &'static [u8]) -> Rt {
+    Rt { takes, ..r }
+}
+const fn plain(r: Rt) -> Rt {
+    Rt { plain: true, ..r }
+}
+
+/// `site`, `type`, `call`, `check`, `constant` and `block` are positions: in `Module::sites`, in the tables that `lower` gives beside the
+/// module, and in `Module::blocks`.
+pub const TABLE: &[Rt] = &[
+    // Blocks
+    rt("free", &[Ptr], &[], "a block whose count became 0, with everything that only it refers to"),
+    rt("block_new", &[Int], &[Ptr], "(block) a box or function with count 1, whose contents are all 0"),
+    takes(rt("block_own", &[Ptr], &[Ptr], "a box that nobody else has: the same one, or a copy"), &[0]),
+    gives_more(rt("constant", &[Int], &[], "(constant) one that is no number and no text, owned")),
+    // Limits
+    fails(rt("look", &[Int, Int], &[Int], "(n, site) after `step n` went below 0: the budget and the clock")),
+    fails(rt("too_deep", &[Int], &[Int], "(site) always 1")),
+    // Errors. All give 1.
+    fails(rt("fail_int", &[Int, Int, Int, Int], &[Int], "(0 + 1 - 2 * 3 / 4 %, a, b, site) R001")),
+    fails(rt("fail_text", &[Ptr, Int], &[Int], "(message, site) R008, of fail()")),
+    fails(rt("fail_none", &[Int], &[Int], "(site) R008, `x?` of None")),
+    more(fails(rt("fail_err", &[Int, Int], &[Int], "(type, site, the value in Err) R008, `x?` of Err"))),
+    fails(rt("fail_index", &[Int, Int, Int], &[Int], "(position, length, site) R002 of a list")),
+    more(fails(rt("fail_check", &[Int, Int], &[Int], "(check, site, both sides if it has them, the message if it has one) R005 to R007"))),
+    // try
+    rt("savepoint", &[], &[Int], "of the host"),
+    fails(rt("catch", &[Int], &[Int, Ptr], "(savepoint) takes back the files. 0 and the message, or 1 when the error goes on: R009")),
+    // Lists
+    rt("list_new", &[Int, Int], &[Ptr], "(block, room) without items"),
+    takes(rt("list_own", &[Ptr], &[Ptr], "a list that nobody else has: the same one, or a copy"), &[0]),
+    takes(
+        fails(rt(
+            "list_room",
+            &[Ptr, Int, Int],
+            &[Int, Ptr],
+            "(list, more, site) one that nobody else has, with room for more items. R009",
+        )),
+        &[0],
+    ),
+    takes(fails(rt("list_extend", &[Ptr, Ptr, Int], &[Int, Ptr], "(list, other, site) adds the items. Costs the other one")), &[0]),
+    fails(rt("list_range", &[Int, Int, Int, Int], &[Int, Ptr], "(block, from, to, site) of Int. Costs the result")),
+    // Texts. Bytes are texts too, whose marks say nothing.
+    takes(fails(rt("text_add", &[Ptr, Ptr, Int], &[Int, Ptr], "(text, other, site) in place when it can. Costs the other one")), &[0]),
+    more(fails(rt("text_join", &[Int, Int], &[Int, Ptr], "(costs, site, texts) 0: costs all but the first, 1: costs the result"))),
+    plain(rt("text_equal", &[Ptr, Ptr], &[Bool], "without cost, for patterns")),
+    rt("next_char", &[Ptr, Int], &[Ptr, Int], "(text, position in bytes) a text of one character and the next position, or null"),
+    // Any type. Its components follow.
+    more(fails(rt("equal", &[Int, Int], &[Int, Bool], "(type, site, a, b) `==`. Costs the lighter one"))),
+    more(fails(rt(
+        "order",
+        &[Int, Int],
+        &[Int, Int],
+        "(type, site, a, b) for `<` and the like: 0 less, 1 equal, 2 greater, 3 none. Costs the lighter one",
+    ))),
+    more(rt("same", &[Int], &[Bool], "(type, a, b) `==` without cost, for patterns")),
+    more(rt("show", &[Int], &[Ptr], "(type, value) the text in an f-string, without cost")),
+    more(fails(rt("format", &[Int, Ptr, Int], &[Int, Ptr], "(type, format, site, value) with what stands after `:`"))),
+    rt("print", &[Ptr], &[], "one line"),
+    plain(rt("float_rem", &[Int, Int], &[Int], "(bits, bits) `%` of Float")),
+    // Everything that works on values of the interpreter until it has code of its own
+    gives_more(more(fails(rt("call", &[Int, Int], &[Int], "(call, site, arguments) gives the result. Costs what SPEC.md says")))),
+    gives_more(more(fails(rt(
+        "change",
+        &[Int, Int],
+        &[Int],
+        "(call, site, the place, which it takes, then arguments) gives the place, also with status 1, then the result, which is 0 then",
+    )))),
+    gives_more(rt("next_pair", &[Int, Ptr, Int], &[Bool], "(call, map, position) whether there is one, then key and value, owned")),
+];
+
+/// The position of a function in the table
+pub fn find(name: &str) -> Option<u16> {
+    TABLE.iter().position(|r| r.name == name).map(|i| i as u16)
+}
+
+impl crate::Module {
+    /// How many words `area` needs: the most that any call, result or parameter of the module puts there, and never less than what the
+    /// functions of the runtime may use for themselves.
+    pub fn area(&self) -> usize {
+        let mut most = LEAST_AREA;
+        for f in &self.funcs {
+            most = most.max(f.params.len()).max(f.results.len());
+            for inst in f.blocks.iter().flat_map(|b| &b.insts) {
+                let mut args = 0;
+                inst.op.uses(&mut |_| args += 1);
+                most = most.max(args).max(inst.out.len());
+            }
+        }
+        most
+    }
+}
+
+/// Room for the results of any function of the runtime: a place and a result, or a key and a value
+pub const LEAST_AREA: usize = 4 * MOST_PARTS;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_table_holds_together() {
+        for (i, r) in TABLE.iter().enumerate() {
+            assert_eq!(find(r.name), Some(i as u16), "{} is there twice", r.name);
+            assert!(!r.fails || r.results.first() == Some(&Int), "{}", r.name);
+            assert!(r.takes.iter().all(|t| r.args[*t as usize] == Ptr), "{}", r.name);
+            assert!(!r.args.contains(&Float) && !r.results.contains(&Float), "{}: floats go as their bits", r.name);
+            assert!(r.args.len() <= RT_ARGS && r.results.len() <= RT_RESULTS, "{}", r.name);
+        }
+    }
+}

@@ -1,0 +1,11 @@
+[package]
+name = "tanda-layout"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "How a value of each Tanda type lies in memory, for the compiler and its runtime"
+
+[dependencies]
+tanda-core.workspace = true
+tanda-ir.workspace = true

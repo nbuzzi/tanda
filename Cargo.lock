@@ -930,6 +930,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "tanda-ir"
+version = "0.2.0"
+
+[[package]]
+name = "tanda-layout"
+version = "0.2.0"
+dependencies = [
+ "tanda-core",
+ "tanda-ir",
+]
+
+[[package]]
 name = "tanda-lsp"
 version = "0.2.0"
 dependencies = [

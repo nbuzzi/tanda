@@ -23,6 +23,8 @@ text ──syntax──> ast ──check──> hir ──vm──> value ──
 | `crates/std` | Builtins that need only their arguments: text, numbers, JSON, CSV, YAML, TOML, lists, maps. How a value becomes text |
 | `crates/host` | Files, programs, HTTP, variables: what is allowed, changes that wait until the end, the journal, `undo` |
 | `crates/embed` | Tanda inside of a program in Rust: load once, call many times with values, and what may come in from outside. [docs/embedding.md](docs/embedding.md) |
+| `crates/ir` | What a program is between the checker and the code of the processor. [docs/ir.md](docs/ir.md) is the contract of native code |
+| `crates/layout` | How a value of each type lies in memory, for the compiler to native code and its runtime |
 | `crates/cli` | The options, one run from start to end (`run.rs`), what is shown (`output.rs`), MCP (`mcp.rs`, `tools.rs`, `tool.txt`) |
 | `GUIDE.md` | What an agent needs to write programs. `tanda guide` prints it. Every word is paid for in each conversation: at most 9,000 characters |
 | `bench/agents` | Does an agent need fewer tokens with it? Tasks, runner and report |
@@ -30,6 +32,8 @@ text ──syntax──> ast ──check──> hir ──vm──> value ──
 | `site/` | The website, in English and Spanish. [site/README.md](site/README.md) |
 | `tools/` | `check.py` runs all tests, `lab.sh` runs a command on another machine, `feedback.py` runs the program of a report |
 | `docs/` | [architecture.md](docs/architecture.md) goes deeper than this page, [embedding.md](docs/embedding.md), [feedback.md](docs/feedback.md), [releasing.md](docs/releasing.md) |
+
+Native code is being built: [docs/native-status.md](docs/native-status.md) says what is done, who has what, and what is free.
 
 `syntax`, `check`, `vm`, `std` and `host` never call each other except through `core`, with two exceptions: `check` and `vm` use `std`. Only `cli` knows all of them; `embed` puts together the same without `host`.
 The first lines of each source file say what it is for; read them before you search.
