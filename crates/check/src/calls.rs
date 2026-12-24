@@ -496,6 +496,11 @@ impl Cx<'_> {
             diag.msg.push_str(": write m[k] = m.get(k).or(first) + more, or make the lists with xs.group_by(|x| key)");
         } else if (ty, word) == (&Type::Str, "parse") {
             diag.msg.push_str(": use .int() or .float(), which stop the program when it is not a number");
+        } else if matches!(ty, Type::Int | Type::Float) && word == "atan" && args.is_empty() {
+            diag.msg.push_str(": write x.atan2(1.0)");
+            diag.fix = Some(Fix { span: Span { start: name.span.start, end: span.end }, text: "atan2(1.0)".into() });
+        } else if matches!(ty, Type::Int | Type::Float) && matches!(word, "asin" | "acos" | "sinh" | "cosh") {
+            // These are not there, and the names that look like them are no repair.
         } else if on("result") || on("option") || matches!(word, "map_err" | "unwrap_or_else" | "unwrap_or_default" | "is_ok" | "is_err") {
             diag.msg.push_str(match ty {
                 Type::Option(_) | Type::Result(..) => ": use .or(value) or match",

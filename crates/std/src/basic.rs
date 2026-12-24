@@ -1,5 +1,5 @@
 //! Numbers, order, time, Option and Result.
-use crate::{arg, float, int, string, wrong, Lib, Table};
+use crate::{arg, float, floats, int, string, wrong, Lib, Table};
 use std::cmp::Ordering;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tanda_core::{Error, Value};
@@ -15,7 +15,10 @@ pub const TABLE: Table = &[
     ("int.float", Lib::Pure(|a, _| Ok(Value::Float(int(a, 0)? as f64)))),
     ("float.abs", Lib::Pure(|a, _| Ok(Value::Float(float(a, 0)?.abs())))),
     ("float.sqrt", Lib::Pure(|a, _| Ok(Value::Float(float(a, 0)?.sqrt())))),
-    ("float.pow", Lib::Pure(|a, _| Ok(Value::Float(float(a, 0)?.powf(float(a, 1)?))))),
+    ("float.pow", Lib::Pure(|a, _| Ok(Value::Float(floats::pow(float(a, 0)?, float(a, 1)?))))),
+    ("float.sin", Lib::Pure(|a, _| Ok(Value::Float(floats::sin(float(a, 0)?))))),
+    ("float.cos", Lib::Pure(|a, _| Ok(Value::Float(floats::cos(float(a, 0)?))))),
+    ("float.atan2", Lib::Pure(|a, _| Ok(Value::Float(floats::atan2(float(a, 0)?, float(a, 1)?))))),
     ("float.floor", Lib::Pure(|a, _| whole(float(a, 0)?.floor()))),
     ("float.ceil", Lib::Pure(|a, _| whole(float(a, 0)?.ceil()))),
     ("float.round", Lib::Pure(|a, _| whole(float(a, 0)?.round()))),

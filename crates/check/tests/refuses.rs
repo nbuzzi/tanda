@@ -67,6 +67,14 @@ fn unknown_methods() {
     assert_eq!(fixed("let m = {\"a\": 1}; m.map(|(k, v)| v)"), "let m = {\"a\": 1}; m.pairs().map(|(k, v)| v)");
     assert_eq!(fixed("[\"a\"].first().upper()"), "[\"a\"].first()?.upper()");
     has("let j = \"{}\".json(); j.a.is_object()", &["C021", "try { j.keys() }"]);
+    assert_eq!(fixed("0.5.atan()"), "0.5.atan2(1.0)");
+    assert_eq!(fixed("let n = 2; n.atan() + 1.0"), "let n = 2; n.atan2(1.0) + 1.0");
+    for other in ["asin", "acos", "sinh", "cosh"] {
+        // `sin` and `cos` look like them and are no repair.
+        let source = format!("0.5.{other}()");
+        let errors = errors(&source);
+        assert!(errors.len() == 1 && errors[0].code == "C021" && errors[0].fix.is_none(), "{source}");
+    }
     has("read(\"a\").unwrap_or(\"\")", &["C021", "try"]);
     has("let r = {size: 1}; r.size()", &["C021", "is a field", "fix: size"]);
     has("let r = {f: |x: Int| x}; r.f(1)", &["C021", "(x.f)(...)"]);
