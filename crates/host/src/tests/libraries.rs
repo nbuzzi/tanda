@@ -814,6 +814,7 @@ fn an_error_at_the_end_of_a_program_is_not_lost() {
     use tanda_core::{foreign::Closing, End};
     let begin = |saves: bool| {
         let p = with_library(|_| {});
+        fs::copy(library::library(), p.root.join(here("shapes"))).unwrap();
         let closing = Arc::new(Closing::new("./shapes", "nothing", Default::default()));
         let f = Extern { name: "stack".into(), closing: Some(closing.clone()), ..closing.function() };
         if saves {
@@ -896,7 +897,8 @@ fn a_library_that_was_changed_in_its_place() {
 fn nobody_waits_for_a_loaded_library() {
     use crate::disk::{self, trouble::HELD};
     let p = with_library(|_| {});
-    let (lib, other) = (p.root.join(format!("shapes{}", std::env::consts::DLL_SUFFIX)), p.root.join("other"));
+    let (lib, other) = (p.root.join(here("shapes")), p.root.join("other"));
+    fs::copy(library::library(), &lib).unwrap();
     put(&other, b"1");
     let open = |path: &Path| disk::patient(|| disk::open_once(path, fs::File::options().read(true))).map(drop);
     type Does<'a> = &'a dyn Fn(&Path) -> std::io::Result<()>;
