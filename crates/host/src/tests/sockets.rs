@@ -785,3 +785,88 @@ fn who_waits_to_write_does_not_keep_a_processor_busy() {
         }
     });
 }
+
+#[test]
+fn whoever_is_at_the_other_end_finds_the_files() {
+    let p = Project::with(&[("a", "0")], |o| o.seconds = None);
+    let (a, mut out) = outside(&p);
+    for turn in 1..20 {
+        let text = turn.to_string();
+        std::thread::scope(|scope| {
+            let sees = scope.spawn(|| {
+                out.read_exact(&mut [0]).unwrap();
+                p.disk("a")
+            });
+            p.ok("write", &["a", &text]);
+            p.ok("save", &[]);
+            ok(&p, "tcp.write", &[a.clone(), s("x")]);
+            assert_eq!(sees.join().unwrap(), text, "after save()");
+        });
+    }
+    // At the end of the run the files come first, and then the end of the connection.
+    for (good, wants) in [(true, "new"), (false, "old")] {
+        let p = Project::new(&[("a", "old")]);
+        let (_a, mut out) = outside(&p);
+        p.ok("write", &["a", "new"]);
+        std::thread::scope(|scope| {
+            let at = p.root.join("a");
+            let sees = scope.spawn(move || {
+                assert_eq!(out.read(&mut [0]).unwrap(), 0);
+                std::fs::read_to_string(at).unwrap()
+            });
+            match good {
+                true => drop(p.commit()),
+                false => p.host.take_back().unwrap(),
+            }
+            assert_eq!(sees.join().unwrap(), wants);
+        });
+    }
+}
+
+#[test]
+fn a_save_that_fails_leaves_connections_open() {
+    let p = Project::with(&[("a", "0")], |o| o.seconds = None);
+    let (a, mut out) = outside(&p);
+    let l = ok(&p, "listen", &[s("0")]);
+    p.ok("read", &["a"]);
+    p.ok("write", &["a", "mine"]);
+    ok(&p, "tcp.write", &[a.clone(), s("before\n")]);
+    std::fs::write(p.root.join("a"), "another").unwrap();
+    let start = p.host.savepoint();
+    p.fails("R010", "a was changed by another program", "save", &[]);
+    p.host.rollback(start).unwrap();
+    assert_eq!(p.disk("a"), "another");
+    out.write_all(b"still\n").unwrap();
+    assert_eq!(ok(&p, "tcp.read_line", one(&a)), Value::some(s("still")));
+    ok(&p, "tcp.write", &[a, s("here\n")]);
+    let mut all = [0; 12];
+    out.read_exact(&mut all).unwrap();
+    assert_eq!(&all, b"before\nhere\n");
+    let _more = TcpStream::connect(("127.0.0.1", port_of(&p, &l) as u16)).unwrap();
+    ok(&p, "listener.accept", one(&l));
+    p.ok("write", &["a", "again"]);
+    p.ok("save", &[]);
+    assert_eq!(p.disk("a"), "again");
+}
+
+/// The files are written already, and only the other side of a connection holds up the end.
+#[test]
+fn a_stop_ends_the_wait_at_the_end_and_the_files_stay() {
+    let p = Project::with(&[], |o| o.seconds = None);
+    let (_a, out) = outside(&p);
+    let sends = std::thread::spawn(move || sends_forever(out));
+    p.ok("write", &["a", "1"]);
+    std::thread::scope(|scope| {
+        let end = scope.spawn(|| p.host.commit().map(|changes| changes.len()));
+        // The connection is only closed after the last step of writing.
+        while !p.host.open.is_empty() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let start = Instant::now();
+        p.host.interrupt();
+        assert_eq!(end.join().unwrap().unwrap(), 1);
+        assert!(start.elapsed() < Duration::from_millis(1500), "{:?}", start.elapsed());
+    });
+    assert_eq!(p.disk("a"), "1");
+    sends.join().unwrap();
+}

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Instant;
 use tanda_core::ast::BinOp;
 use tanda_core::builtins::Cost;
-use tanda_core::{Host, Value};
+use tanda_core::{clock, Host, Value};
 use tanda_std::Lib;
 
 /// Steps between two looks at the clock. SPEC.md, section 7, says what a step is. The count depends only on the program and its data,
@@ -32,6 +32,10 @@ pub struct Vm<'a> {
     left: u64,
     /// Steps that the limit allows after those
     rest: u64,
+    /// A part of a chain of `+` was too much, and the parts of the chain from this one on are not counted yet.
+    owes: bool,
+    /// Behind the last instruction that may take long. When its time is over, this is all that is left to know where that was.
+    at: usize,
     pub text: String,
 }
 
@@ -64,6 +68,8 @@ impl<'a> Vm<'a> {
             inside: false,
             left,
             rest: limits.steps - left,
+            owes: false,
+            at: 1,
             text: String::new(),
         }
     }
@@ -90,10 +96,23 @@ impl<'a> Vm<'a> {
         self.left = all.min(LOOK);
         self.rest = all - self.left;
         if self.until.is_some_and(|until| Instant::now() >= until) {
-            return Err(error("R009", format!("it took more than {} s", self.limits.seconds.unwrap_or(0))));
+            return Err(self.too_late());
         }
         self.host.going()?;
         Ok(())
+    }
+
+    fn too_late(&self) -> Fault {
+        error("R009", format!("it took more than {} s", self.limits.seconds.unwrap_or(0)))
+    }
+
+    /// Runs something with this machine, and ends it also when the time is over inside of one instruction.
+    pub fn in_time<T>(&mut self, run: impl FnOnce(&mut Self) -> Result<T, Fault>) -> Result<T, Fault> {
+        clock::within(self.until, || run(self)).unwrap_or_else(|clock::Over| {
+            let mut error = self.too_late();
+            error.span = self.code.spans.get(self.at - 1).copied();
+            Err(error)
+        })
     }
 
     /// When `left` is 0 and one more step is needed.
@@ -151,6 +170,21 @@ impl<'a> Vm<'a> {
             Value::Bytes(bytes) if bytes.len() > self.limits.bytes => Err(too_long(self.limits.bytes)),
             _ => Ok(()),
         }
+    }
+
+    /// The error of this instruction, or of the limit of steps: a chain of `+` counts all of its parts before they are joined, so when one is
+    /// too much, those that were not counted yet are counted here. Only the instructions that need it call this. In the way that all errors
+    /// go, the registers would have to stay at hand for it, and that made every loop slower.
+    #[cold]
+    #[inline(never)]
+    fn settled(&mut self, error: Fault, at: usize, regs: &[Value]) -> Fault {
+        if take(&mut self.owes) {
+            if let Err(mut passed) = self.pay(owed(self.code, at, regs)) {
+                passed.span = error.span;
+                return passed;
+            }
+        }
+        error
     }
 
     /// Calls a closure with one item of `par_map`: a turn and a call. Its registers are the ones of the stack from `base` on.
@@ -341,6 +375,7 @@ impl<'a> Vm<'a> {
                         Op::JumpNeK { a, k, to } => jump!(to, !matches!(*at!(a), Value::Int(x) if x == k as i64)),
                         Op::JumpFloat { test, a, b, to } => jump!(to, test.holds(float!(a).partial_cmp(&float!(b)))),
                         Op::JumpEqConst { free, a, k, to } => {
+                            self.at = pc;
                             let yes = *at!(a) == code.consts[k as usize];
                             if free {
                                 r!(a) = Value::Unit;
@@ -348,6 +383,7 @@ impl<'a> Vm<'a> {
                             jump!(to, yes);
                         }
                         Op::JumpNeConst { free, a, k, to } => {
+                            self.at = pc;
                             let yes = *at!(a) != code.consts[k as usize];
                             if free {
                                 r!(a) = Value::Unit;
@@ -387,6 +423,7 @@ impl<'a> Vm<'a> {
                             }
                         }
                         Op::JumpCmp { to, .. } => {
+                            self.at = pc;
                             let yes = ok!(self.test(op, regs));
                             jump!(to, yes);
                         }
@@ -425,7 +462,9 @@ impl<'a> Vm<'a> {
                         }
                         Op::Push(d, a) => {
                             let value = take_value(&mut r!(a));
-                            ok!(self.push(&mut r!(d), value));
+                            if let Err(error) = self.push(&mut r!(d), value) {
+                                break 'fail self.settled(error, pc - 1, regs);
+                            }
                         }
                         Op::Field { d, a, i } => {
                             r!(d) = match at!(a) {
@@ -436,14 +475,20 @@ impl<'a> Vm<'a> {
                         Op::Index { d, a, i } => {
                             r!(d) = match (at!(a), at!(i)) {
                                 (Value::List(items), Value::Int(at)) => items[ok!(position(*at, items.len()))].clone(),
-                                (from, at) => ok!(index(from, at)),
+                                (from, at) => {
+                                    self.at = pc;
+                                    ok!(index(from, at))
+                                }
                             }
                         }
-                        Op::Try { d, to } => trys.push(Handler { frames: frames.len(), d, to: to as usize, save: self.host.savepoint() }),
+                        Op::Try { d, to } => {
+                            trys.push(Handler { frames: frames.len(), d, to: to as usize, save: clock::paused(|| self.host.savepoint()) })
+                        }
                         Op::EndTry => drop(trys.pop()),
                         _ => {
+                            self.at = pc;
                             if let Err(error) = self.other(op, regs) {
-                                break 'fail error;
+                                break 'fail self.settled(error, pc - 1, regs);
                             }
                         }
                     }
@@ -462,10 +507,13 @@ impl<'a> Vm<'a> {
                     Frame { proto, base, .. } = frame;
                 }
             }
-            if let Err(mut worse) = self.host.rollback(handler.save) {
+            if let Err(mut worse) = clock::paused(|| self.host.rollback(handler.save)) {
                 worse.span = worse.span.or(error.span);
                 return Err(worse.into());
             }
+            // What failed may have taken long, also when its arguments weigh nothing: the host looked for something, or the message names
+            // long keys. The next step looks at the clock.
+            self.hurry(usize::MAX);
             clear(&mut stack[base + proto.regs..]);
             regs = &mut stack[base..base + proto.regs];
             regs[handler.d as usize] = Value::Err(Arc::new(Value::str(error.msg)));
@@ -513,10 +561,13 @@ impl<'a> Vm<'a> {
                 let call = &code.calls[call as usize];
                 let Some(Lib::Pure(run)) = call.lib else { return Err(fault("a builtin")) };
                 let args = &regs[start as usize..start as usize + call.args];
+                let price = args.iter().map(weight).sum::<usize>();
+                // It costs nothing when it fails, and has gone through its arguments anyway.
+                self.hurry(price);
                 let value = run(args, &call.types)?;
                 self.fits(&value)?;
                 if call.cost != Cost::Free {
-                    self.pay(args.iter().map(weight).sum::<usize>() + weight(&value))?;
+                    self.pay(price + weight(&value))?;
                 }
                 r!(d) = value;
             }
@@ -527,7 +578,7 @@ impl<'a> Vm<'a> {
                     let msg = "save cannot run inside of par_map: it would write what the other items have only half done";
                     return Err(error("R011", msg.to_string()));
                 }
-                let value = self.host.call(call.builtin.name, args, &call.types)?;
+                let value = clock::paused(|| self.host.call(call.builtin.name, args, &call.types))?;
                 self.fits(&value)?;
                 self.pay(args.iter().map(weight).sum::<usize>() + weight(&value))?;
                 r!(d) = value;
@@ -560,7 +611,7 @@ impl<'a> Vm<'a> {
                 let args = from..from + call.function.params.len();
                 let result = result
                     .and_then(|_| self.pay(1 + regs[args.clone()].iter().map(weight).sum::<usize>()))
-                    .and_then(|()| Ok(self.host.foreign(&call.function, &mut regs[args])?));
+                    .and_then(|()| Ok(clock::paused(|| self.host.foreign(&call.function, &mut regs[args]))?));
                 for (i, slot, path) in &call.outs[..taken] {
                     let bytes = take_value(&mut regs[from + i]);
                     let mut root = take_value(&mut r!(*slot));
@@ -601,21 +652,25 @@ impl<'a> Vm<'a> {
                 });
                 r!(slot) = root;
                 if let (Ok(_), "json.set") = (&result, call.builtin.name) {
-                    nested(&regs[start as usize + 1], inside(&call.path) + 1, &mut cost)?;
+                    nested(&regs[start as usize + 1], call.above, &mut cost)?;
                 }
-                self.hurry(cost);
+                price += regs[start as usize..start as usize + call.args].iter().map(weight).sum::<usize>();
+                self.hurry(cost + price);
                 let value = result?;
                 if call.cost != Cost::Free {
-                    let args = &regs[start as usize..start as usize + call.args];
-                    self.pay(price + args.iter().map(weight).sum::<usize>() + weight(&value))?;
+                    self.pay(price + weight(&value))?;
                 }
                 r!(d) = value;
             }
             Op::Cost(a) => self.pay(weight(&r!(a)))?,
             Op::Print(a) => {
                 match &r!(a) {
-                    Value::Str(text) => self.host.print(text),
-                    other => self.host.print(&tanda_std::text(other)),
+                    Value::Str(text) => clock::paused(|| self.host.print(text)),
+                    other => {
+                        // Making the text is work of the program.
+                        let text = tanda_std::text(other);
+                        clock::paused(|| self.host.print(&text))
+                    }
                 }
                 self.pay(weight(&r!(a)))?;
             }
@@ -652,6 +707,7 @@ impl<'a> Vm<'a> {
                 let Value::Bytes(more) = r!(a).clone() else { return Err(fault("Bytes")) };
                 let Value::Bytes(data) = &mut r!(d) else { return Err(fault("Bytes")) };
                 if data.len() + more.len() > self.limits.bytes {
+                    self.owes = true;
                     return Err(too_long(self.limits.bytes));
                 }
                 let mut cost = 0;
@@ -664,6 +720,7 @@ impl<'a> Vm<'a> {
                 let more = more.clone();
                 let Value::List(list) = &mut r!(d) else { return Err(fault("a list")) };
                 if list.len() + more.len() > self.limits.items {
+                    self.owes = true;
                     return Err(too_large(self.limits.items));
                 }
                 let mut cost = 0;
@@ -799,7 +856,7 @@ impl<'a> Vm<'a> {
         let yes = match test {
             Test::Eq => x == y,
             Test::Ne => x != y,
-            _ => test.holds(compare(x, y)),
+            _ => test.holds(x.compare(y)),
         };
         if free & 1 != 0 {
             regs[a as usize] = Value::Unit;
@@ -817,7 +874,10 @@ impl<'a> Vm<'a> {
             // It becomes a buffer, or a new text while it is short: a copy of what is there.
             self.hurry(old.len() / 1024);
         }
-        append(text, more, self.limits.bytes)?;
+        if let Err(error) = append(text, more, self.limits.bytes) {
+            self.owes = true;
+            return Err(error);
+        }
         self.pay(more.len() / 1024)
     }
 
@@ -825,6 +885,7 @@ impl<'a> Vm<'a> {
     fn push(&mut self, list: &mut Value, value: Value) -> Result<(), Fault> {
         let Value::List(list) = list else { return Err(fault("a list")) };
         if list.len() >= self.limits.items {
+            self.owes = true;
             return Err(too_large(self.limits.items));
         }
         let mut cost = 0;
@@ -848,6 +909,30 @@ impl<'a> Vm<'a> {
     fn join(&mut self, parts: &[PartCode], price: Price, regs: &[Value]) -> Result<Value, Fault> {
         let mut out = take(&mut self.text);
         out.clear();
+        let written = self.write(&mut out, parts, regs);
+        if written.is_err() || out.len() >= 1024 {
+            let part = |part: &PartCode| match part {
+                PartCode::Text(text) => text.len() / 1024,
+                PartCode::Reg(reg, ..) => weight(&regs[*reg as usize]),
+            };
+            match price {
+                // The parts of a chain count before they are joined, also when that fails.
+                Price::Parts { from } => self.pay(parts[from..].iter().map(part).sum())?,
+                Price::Whole if written.is_ok() => self.pay(out.len() / 1024)?,
+                Price::Whole => {}
+            }
+        }
+        written?;
+        let text = Value::str(&out);
+        // The space is used again for the next text, unless it is a lot.
+        if out.capacity() < 1 << 20 {
+            self.text = out;
+        }
+        Ok(text)
+    }
+
+    #[inline(always)]
+    fn write(&self, out: &mut String, parts: &[PartCode], regs: &[Value]) -> Result<(), Fault> {
         for part in parts {
             match part {
                 PartCode::Text(text) => out.push_str(text),
@@ -858,7 +943,7 @@ impl<'a> Vm<'a> {
                         }
                         out.push_str(text);
                     }
-                    (Value::Int(x), None) => decimal(&mut out, *x),
+                    (Value::Int(x), None) => decimal(out, *x),
                     (value, None) => out.push_str(&tanda_std::text(value)),
                     (value, Some(format)) => out.push_str(&tanda_std::format(value, format)?),
                 },
@@ -867,23 +952,23 @@ impl<'a> Vm<'a> {
                 return Err(too_long(self.limits.bytes));
             }
         }
-        if out.len() >= 1024 {
-            let part = |part: &PartCode| match part {
-                PartCode::Text(text) => text.len() / 1024,
-                PartCode::Reg(reg, ..) => weight(&regs[*reg as usize]),
-            };
-            self.pay(match price {
-                Price::Whole => out.len() / 1024,
-                Price::Parts { from } => parts[from..].iter().map(part).sum(),
-            })?;
-        }
-        let text = Value::str(&out);
-        // The space is used again for the next text, unless it is a lot.
-        if out.capacity() < 1 << 20 {
-            self.text = out;
-        }
-        Ok(text)
+        Ok(())
     }
+}
+
+/// What the parts of a chain of `+` weigh, from the one of the instruction at `at` on. All instructions of a chain have one place.
+#[cold]
+fn owed(code: &Code, at: usize, regs: &[Value]) -> usize {
+    let (Op::Append(d, _) | Op::AppendConst(d, _) | Op::Extend(d, _) | Op::Push(d, _)) = code.ops[at] else { return 0 };
+    let ops = code.ops[at..].iter().zip(&code.spans[at..]).take_while(|(_, span)| **span == code.spans[at]);
+    let part = |op: &Op| match *op {
+        Op::Append(to, a) | Op::Extend(to, a) if to == d => Some(weight(&regs[a as usize])),
+        Op::AppendConst(to, k) if to == d => Some(weight(&code.consts[k as usize])),
+        Op::Push(to, _) if to == d => Some(0),
+        Op::Clear(_) => Some(0),
+        _ => None,
+    };
+    ops.map_while(|(op, _)| part(op)).sum()
 }
 
 /// The next pair of a map or character of a text. False at the end.

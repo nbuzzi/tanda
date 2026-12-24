@@ -514,6 +514,27 @@ fn sorting_is_stable_and_total() {
     );
     let Value::List(sorted) = call("list.sort", &[l([f(0.0), f(-0.0), f(f64::NAN), f(-1.0)])]) else { panic!() };
     assert_eq!(format!("{sorted:?}"), "[-1.0, -0.0, 0.0, NaN]");
+    // Processors give NaN another sign. It counts for nothing, and equal ones keep their order.
+    for (nan, other) in [(f64::NAN, -f64::NAN), (-f64::NAN, f64::NAN)] {
+        let shown = |name: &str, items: &[Value]| format!("{:?}", call(name, &[l(items.iter().cloned())]));
+        assert_eq!(shown("list.sort", &[f(nan), f(f64::INFINITY), i(3), f(other), f(-1.0)]), "[-1.0, 3, inf, NaN, NaN]");
+        let pairs = [t([f(nan), i(2)]), t([f(1.0), i(9)]), t([f(other), i(1)])];
+        assert_eq!(shown("list.sort", &pairs), "[(1.0, 9), (NaN, 1), (NaN, 2)]");
+        assert_eq!(shown("list.min", &[f(nan), f(1.0), f(other)]), "Some(1.0)");
+        assert_eq!(shown("list.max", &[f(1.0), f(nan), f(2.0)]), "Some(NaN)");
+        // The first of several
+        assert_eq!(shown("list.max", &[t([f(nan), s("a")]), t([f(other), s("a")]), t([f(other), s("b")])]), "Some((NaN, \"b\"))");
+        for (a, b) in [(nan, 1.0), (1.0, nan)] {
+            assert_eq!(call("min", &[f(a), f(b)]), f(1.0));
+            assert!(matches!(call("max", &[f(a), f(b)]), Value::Float(x) if x.is_nan()));
+        }
+        assert_eq!(compare(&f(nan), &i(i64::MAX)), std::cmp::Ordering::Greater);
+        assert_eq!(compare(&i(i64::MIN), &f(nan)), std::cmp::Ordering::Less);
+        assert_eq!(compare(&f(nan), &f(other)), std::cmp::Ordering::Equal);
+        // `unique` goes by `==`, where NaN is not even itself.
+        assert_eq!(shown("list.unique", &[f(nan), f(other), f(nan)]), "[NaN, NaN, NaN]");
+        assert_eq!(shown("list.unique", &[t([f(nan)]), t([f(nan)])]), "[(NaN), (NaN)]".replace("(NaN)", "(NaN,)"));
+    }
     // Maps have no order, so they keep the one they came in.
     let maps = l((0..50).map(|n| m([(s("n"), i(n))])));
     assert_eq!(call("list.sort", &[maps.clone()]), maps);

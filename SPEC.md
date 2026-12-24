@@ -120,6 +120,8 @@ functions are refused.
 - `xs[i]`: error R002 when it is not there; `xs[-1]` is the last. `s[1..3]` and `xs[1..3]` cut out a part; `xs[2..]` and `xs[..2]` too. The ends of a part
   do not count from the end: that is R002.
 - `==` compares contents. `<` works on Int, Float, Str, Bool, and tuples and lists of these.
+- `sort`, `min`, `max`, `sort_by`, `min_by` and `max_by` have to give every Float a place: NaN comes after all others, whatever its sign, all NaN are equal
+  there, and -0.0 comes before 0.0. So `max` of NaN and a number is NaN, and `min` is the number. `==`, `<` and `unique` follow IEEE: NaN equals nothing, and -0.0 equals 0.0.
 - A method that is not builtin is a function of the program: `x.f(y)` is `f(x, y)`. Fields that hold functions are called `(r.f)(x)`.
 
 **Errors.** A builtin that fails stops the program, with its message and place, and no file changes. There is nothing to write for that. A `?` after such a call is accepted and
@@ -161,22 +163,40 @@ allowed. After 303 the method becomes GET, or stays HEAD, and after 301 and 302 
 
 **Files change together.** Changes are kept in memory, the program sees them as done, and they are written when it ends well, each file through a temporary one that takes its place. After an
 error nothing has changed. Before `exec` runs, or a function of a library, pending changes are written so that the program sees them, with a journal that takes them back if the program fails later. What the
-started program did itself stays done, and the output says so. A file that another program changed in the meantime is not overwritten: R010. `tanda undo` takes back the last run that
-wrote, when the files are still as it left them.
+started program did itself stays done, and the output says so. A file that another program changed in the meantime is not overwritten: R010. The next change of that file
+begins with what is there then. `tanda undo` takes back the last run that wrote, when the files are still as it left them.
+The last run is the one with the last change. When another run changed one of its files after it, that run goes first, and the output says how many were passed over and what stays. So it works towards the last run. When it can never reach it, because runs on the way changed files after each other in a circle, or anybody else changed
+one, nothing is taken back, and the message names the files. One case cannot be told: a run B changes a file while a program that run A has started is still running. When B is one of the runs that are not kept any more, `tanda undo` takes
+that change for one of the program, and takes it back with A. It never takes back an older run because you changed a file of the newer one.
+Whether a file is still the same is decided by its contents, never by length and time alone. So files that a run replaces, moves or deletes are read once when it writes. Only on FAT under Linux, a change that keeps length and time, in a file that the program never read, is not noticed before that. Its contents are in the backup. A file that nobody may read can be deleted, but `tanda undo` then
+says where its copy is and takes nothing back.
 
-**`save()`** writes all changes so far, together and with the same safety, for a program that goes on. When it fails, with R010 when another program changed a file, nothing was written, and the changes are still pending. When `try`
-catches that R010, they are taken back, and the next change of the file is made to what is there now.
+Of all runs with the same project folder, one writes at a time, also in `save()` and `tanda undo`: the others wait, as long as their own time lasts and at most 60 s. Whoever has just written stands behind those who wait. For that, the system locks `.tanda/undo/lock`, and frees it when
+the process ends. On a network folder this is as good as the locks of that folder, and where it has none, writing is R010. Taking back after an error or a stop waits 10 s and then
+goes on without the lock: the message says so, and that another run may still write. Programs that do not know this lock are noticed too, up to the moment right before a file is replaced; a
+change in the instant between the two is lost. Runs are ordered by their first change, and not by the clock.
+
+**`save()`** writes all changes so far, together and with the same safety, for a program that goes on. When it fails, nothing was written, and a later `save()` can try again. Only when another program changed
+one of the files, or their folders, all changes since the last `save()` are dropped: `state was changed by another program; the changes of 3 files since the last save() are dropped`. `save()` is a border, so that holds
+also for changes from before a `try` around it. The program sees the disk as it is now, and can do the turn again. For a program that has called `save()` before, `exec` and functions of a
+library do the same when they find such a change. For one that never did, nothing is dropped, and the end of the program is R010 too.
 
 - What is saved stays. A later error, the end of the time and a stop take back only what came after the last `save()`, and the output lists what was saved. That holds for `try { }` too: when a `save()` ran inside of it, an error takes back what came
   after the `save()`, and also what the program had changed before the `try` stays saved.
-- It does not touch what is open: connections go on as before, and what was sent before or after it is never taken back.
-- `tanda undo` takes back one `save()` at a time, the last one first, and what was written after it at the end of the run counts as one more. As with runs, the last 20 are kept, 200 MB together.
+- It does not touch what is open: connections go on as before, also when `save()` fails, and what was sent before or after it is never taken back.
+  When `save()` comes back, the files are there for whoever gets a message that is sent after it. A message that was sent before can arrive before the files are there, and its files may never come, so send "saved" after `save()`.
+- On Windows, `a0` and `A0` are one file, and `rename("a0", "A0")` is R010. To change only the case, rename it to another name, call `save()`, and rename that.
+- `save()` waits until the disk has everything, so a game saves at a quiet moment and not in each frame. When the disk says that it could not
+  write a file, `save()` is R010, `cannot write state to the disk: ...`, and all changes since the last `save()` are taken back. The end of a program that called `save()` does the same.
+- `tanda undo` takes back one `save()` at a time, the last one first, and what was written after it at the end of the run counts as one more. As with runs, the last 20 are kept, 200 MB together, and always the one that ended last.
 - When the program ends, the output has one line for each file, for the whole run. More than 10 000 files are not all listed, and a note says so.
 - It needs no `needs` of its own: what it writes was declared already. Where nothing may be written there is nothing to save, and it does nothing. It cannot stand in a contract (C061). Inside of `par_map` it is R011, because
   other items may have done half of their changes.
 - With `--plan` it writes nothing, and the diffs show all changes at the end. In a `test` nothing becomes final, and everything is taken back when the test ends. In both, an error in a `try` still goes back only to the last `save()`.
 - In the MCP server it is the same as in the command. A program inside of another one (`tanda-embed`) asks its host, which may refuse it.
-- After a crash or a power cut, also in the middle of a `save()`, every file is whole: as before that `save()` or as after it. Some files may be the one and some the other, and `tanda undo` takes that `save()` back. A temporary file, `.tanda-tmp-` and numbers, may stay beside them. From the first `save()` on, a
+- After a crash or a power cut, also in the middle of a `save()`, every file is whole: as before that `save()`, as after it, or as it was written for a program that was started in between. Some files may be the one and some the other. A file that moves to a free name is
+  there before the old name goes. Only a path that changes its kind in one `save()`, such as a folder or a link that becomes a file, can be missing for a moment. `tanda undo` takes all of that `save()` back. While `.tanda/undo` has the
+  only copy of something from such a run, the run stays there, beside the last 20 and the 200 MB, and the next run that writes says so in a note. Nothing else limits their number. A temporary file, `.tanda-tmp-` and numbers, may stay beside them. From the first `save()` on, a
   run waits for the disk at each step, so that this holds for a power cut too. A run that never calls it does not wait, and there it holds for a crash of the program.
 - After a `save()` the program keeps nothing of what it wrote, so it can be called without end. Without it, every change stays in memory until the end.
 
@@ -217,7 +237,8 @@ tells, and covers only itself. Listening does not allow reaching, nor the other 
   }
   ```
 - `s.close()` lets the other side have what was written. Only the sending ends at once. What still comes is dropped, until the other side closes too or is quiet for 200 ms, for 2 seconds and 16 MB at most. The program does not wait for that; the end of the run does,
-  for all its connections together, and a stop does not. When `close()` comes back, no thread uses the thing any more, so its port is free again.
+  for all its connections together, and a stop does not.
+  At the end the files are written, or taken back after an error, before the connections are closed; a stop closes them first. When `close()` comes back, no thread uses the thing any more, so its port is free again.
 - `s.write(x)` sends all of a Str or Bytes, and two threads that write at once do not mix. That it was sent does not say that the other side has read it. What was sent stays sent when the program fails, and `try` does not close anything.
 - **Every wait ends with the time of the run**, R009, and with a stop: Ctrl+C, a signal or a cancelled call, also without a limit of time. `x.wait(seconds)` is for a time of one's own: true when `read`, `accept` or `receive` has something to do, which can also be the end of a connection, and false when
   the time is over. It takes the same times as `wait(seconds)`. A whole line may still take longer, one byte after the other: `s.wait_line(seconds)` is
@@ -283,17 +304,20 @@ Written for a reader that pays for every word.
 - Then the changes, one line per file: `~ src/a.rs +3 -1`, `+ new.txt +10`, `- old.txt -4`, `> from.txt -> to.txt`. With `--plan`, the diffs, and nothing is written.
 - More than 200 lines or 16 KB is cut, and the last line says how much is left and how to see it: `... 812 more lines (--all, or take/skip)`.
 - An error is one line, `R003 7:12 no field "sise" in {name, size}`, then the line of the source, and nothing else. In a file that the program uses it begins with the name: `lib/vec.tanda: R003 7:12 ...`. Errors of the checker come all together, at most 10.
+- After an error, files are as before the run or as the last `save()` left them. When that was not possible, the message says `not taken back:` with their names, and whether `tanda undo` can try again.
 - After an error, two more things when there are any: `already ran: git; what it did is not taken back`, and `already saved, and not taken back:` with a line for each file that `save()` wrote.
 - Without a limit of time (`--seconds 0`) each line of `print` comes out at once, before the rest and never cut. With `--json`, in tests and in the MCP server lines wait for the end, and then the last 10 MB of them are kept, after a line that says how many are gone.
 - `--json` gives `{"ok":true,"value":...,"printed":[...],"changes":[...]}` or `{"ok":false,"errors":[{"code","line","column","msg","fix"}]}`. An error in a file that the program uses has its name in `file`, and others have no such field.
   After an error, `ran` and `saved` are there when they have something: names, and changes as in `changes`.
 - Exit code: 0 well, 1 error while running, 2 refused by the parser or checker, 130 stopped.
-- **A stop** is Ctrl+C or a signal to end (SIGTERM, and SIGHUP unless it was ignored from the start, as with `nohup`), and on Windows also Ctrl+Break, closing the console, logging off and shutting down. Programs that were started are stopped, with those that they started. What was not saved is
-  taken back, no temporary file stays, and a line on stderr says `tanda: stopped, no file was changed`, or `tanda: stopped` and what stays, as after an error. A second one ends the process at once: then `tanda undo` takes back what was not finished.
+- **A stop** is Ctrl+C or a signal to end (SIGINT, SIGTERM and SIGHUP, unless it was ignored from the start, as with `nohup` and with `&` in a script), and on Windows also Ctrl+Break, closing the console, logging off and shutting down. Programs that were started are stopped, with those that they started, except one that left for a session of its own (`setsid`) on Linux and macOS. What was not saved is
+  taken back, no temporary file stays, and a line on stderr says `tanda: stopped, no file was changed`, or `tanda: stopped` and what stays, as after an error. A second one, from 1 s later on, ends those programs and the process at once: then `tanda undo` takes back what was not finished.
+  When `tanda` itself is killed, the programs that it waits for end too: on Windows with all that they started, on Linux only the program itself, and on macOS none.
 
 ## 7. Limits
 
 Defaults, which options change: 60 s, 10 million values in one list, 1000 calls deep, 256 MB of text or data in one value, 100 MB per file read, 1000 things open at once. All files of a program together are smaller than 2 GB. Going over is R009, which `try` does not catch; only `accept` without room is R013.
+Json data has at most 256 lists and maps inside of each other, an empty one too: R009 where deeper data would be made. A constant has at most 256 levels of any kind and a million values: C023.
 There is no limit on steps unless one is given (`--steps N`). Where one operation passes two limits at once, either may be told.
 
 `--seconds 0` is no limit of time, for a program that stays. Only the user can give it, also for the MCP server. What the program waits for keeps a limit of its own: 30 s for a request, as always, and 600 s for a program that it starts. That
@@ -301,29 +325,40 @@ one is then stopped with everything that it started, and it is R012, which `try`
 
 **Steps.** The same program with the same data takes the same number of steps on every computer and in every implementation, however it works inside. A program that would take more than N ends with R009
 `more than N steps`, at the place of what passed N. What an operation costs is counted when it has ended, so when it fails its own error comes first, and it costs nothing. The exceptions are said here.
+[docs/steps.md](docs/steps.md) has the same rules for each node of the checked tree, and examples that a test counts.
 
-- **A call** of a function of the program or of a function value: 1, at the place of the call. It is counted before the function begins, when the arguments have their values.
-- **A call of a function of a library**: 1, and the weight of its arguments, at the place of the call. It is counted before the function begins, so it counts also when the call fails. It is not a call inside of another.
+- **A call** of a function of the program or of a function value: 1, at the place of the call. It is counted before the function begins, when the arguments have their values. So is the call of `fn main()` that nobody wrote, at the place
+  of `main`. What starts the program, a test, or a function from outside is not a call.
+- **A call of a function of a library**: 1, and the weight of its arguments, at the place of the call. It is counted before the function begins, when the arguments have their values and the variables that it writes into were found, so it
+  counts also when the call fails. The result costs nothing. It is not a call inside of another.
 - **A turn of a loop**: 1, at the place of the whole loop. `for` counts it when it has the next item, before the body. `while` and `loop` count it at its end, when they go back to the condition: after the last statement, or by
   `continue`. So a turn of `while` that is left with `break`, `return`, `?` or an error is not counted, and one of `for` is.
 - **A builtin that is given a function** goes over its list like `for`: 1 for each item that it takes, at the place of the builtin. `any`, `all`, `find` and `position` take no more items than they need. A lambda that is written
-  as the argument is the body of this loop and not a call. A name, of a function or of a variable with one, is called for each item: 1 more. `par_map` always calls its function, also a lambda, so an item costs it 2, however many
-  threads there are; when an item fails, the later ones do not count. `map` and `and_then` of Option and Result have no loop: only a call counts.
-- **Data** costs its weight. The weight of a value is 1 for each full 1024 bytes of a Str or Bytes, 32 items of a list or 16 entries of a map, and 0 for everything else. Json data weighs what the text, list or map in it weighs.
+  as the argument is the body of this loop and not a call. Everything else is called for each item, 1 more: a name of a function or of a variable, and an `if`, `match` or block with statements that gives a lambda. `par_map` always calls
+  its function, also a lambda, so an item costs it 2, however many threads there are; when an item fails, the later ones do not count. `map` and `and_then` of Option and Result have no loop: only a call counts.
+- **Data** costs its weight. The weight of a value is 1 for each full 1024 bytes of a Str (its UTF-8) or Bytes, 32 items of a list or 16 entries of a map, and 0 for everything else. Json data weighs what the text, list or map in it weighs.
   What is inside of the items is not weighed.
 
 | Operation | Costs the weight of |
 |---|---|
-| `a + b` of texts, Bytes or lists | each part but the first. `a + b + c` is one operation with three parts, whatever its brackets are, and `x += a + b` is `x + a + b`. Counted when all parts have their values, before the place `x` is looked for |
-| `f"..."`, `x[a..b]`, a range that becomes a list, a value that becomes Json | the result. A constant that becomes Json costs nothing, and a range that a loop or a builtin with a function goes over does not become a list |
+| `a + b` of texts, Bytes or lists | each part but the first. `a + b + c` is one operation with three parts, whatever its brackets are, and `x += a + b` is `x + a + b`. Counted whole when all parts have their values, before they are joined and before the place `x` is looked for, so also when that fails |
+| `f"..."`, `x[a..b]` | the result |
+| A range that becomes a list | the result, where it becomes one: in a `let`, an argument, or one branch of an `if`. Nothing when the range itself is what a `for` or a builtin with a function goes over |
+| A value that becomes Json | the result. Nothing when it is a constant |
 | `==` `!=` `<` `<=` `>` `>=` | the lighter side |
 | `flat_map` | each list that the function gives, besides the turns |
-| `sort_by` `min_by` `max_by` `group_by` `partition` | the list, besides the turns, when all of them are done |
+| `sort_by` `min_by` `max_by` `group_by` `partition` | the list, besides the turns, when all of them are done. Also when it is a range |
 | `list.insert` `list.remove` `map.remove` `json.remove` | the place before the change, the other arguments and the result |
 | What looks at or changes one place: `len is_empty first last get push pop` of lists, `len is_empty get has insert` of maps, `get has set list str int float bool is_null` of Json, `str.is_empty`, `len get int_be int_le float_be float_le` of Bytes, and everything of Option and Result | nothing |
 | Every other builtin, also of the host | the arguments and the result, without the place that it changes |
 
 Nothing else costs anything: literals, fields, `x[i]`, `x[i] = v`, patterns, arithmetic.
+
+**A constant** is a literal, a number with `-` in front, the name of a `const`, and a list, tuple, record, struct or variant with only constants in it. A map and what an operator gives are none. **A value becomes Json** once, as a whole, where Json
+is expected. Only in a list or map that is written there with items of different types, each item becomes Json on its own, and the list or map does not.
+
+**What is short for something else costs what the longer form costs:** `t[a..]` is `t[a..t.len()]`, and `t[..b]` is `t[0..b]`. `str` and `Some` as functions are `|x| str(x)` and `|x| Some(x)`. `x.to_string()` is `f"{x}"`, and an f-string without
+holes is a literal. `m.iter()` of a map is `m.pairs()`. `[x; n]` is `(0..n).map(|_| x)`, with `x` found out once.
 
 The limit of **calls inside of each other** counts what is a call here, and nothing else. So `xs.map(|x| f(x))` is one call deep, and `xs.map(f)` as well.
 

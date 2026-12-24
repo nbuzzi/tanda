@@ -51,7 +51,7 @@ impl Tools for Tanda {
         }
         if name == "tanda_undo" {
             return Some(match run::guarded(|| run::undo(&self.settings, job)) {
-                Ok(Ok(list)) => Reply { text: undone(&list), failed: false },
+                Ok(Ok(back)) => Reply { text: undone(&back), failed: false },
                 Ok(Err(error)) => Reply { text: output::problem(&Problem::alone(error)), failed: true },
                 Err(panic) => Reply { text: output::text(&Report::broken(panic), false, Cut::Tool).1, failed: true },
             });
@@ -74,11 +74,15 @@ impl Tools for Tanda {
     }
 }
 
-pub fn undone(list: &[tanda_core::Change]) -> String {
-    if list.is_empty() {
-        return "nothing to undo".into();
+pub fn undone(back: &tanda_host::TakenBack) -> String {
+    let mut text = match back.changes.is_empty() {
+        true => "nothing to undo".into(),
+        false => output::changes(&back.changes, false, Cut::No),
+    };
+    if let Some(note) = &back.note {
+        text = format!("{}\n{note}", text.trim_end());
     }
-    output::changes(list, false, Cut::No)
+    text
 }
 
 /// The description of the tool: how to write a program, the names of all builtins, and what the user allowed.

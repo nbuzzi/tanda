@@ -7,6 +7,8 @@ use std::os::fd::AsRawFd as Raw;
 use std::os::windows::io::AsRawHandle as Raw;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
+#[cfg(unix)]
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tanda_core::Error;
 
@@ -54,11 +56,11 @@ pub fn run(root: &Path, name: &str, args: &[&str], input: Option<&str>, limits: 
     }
     let mut output = Output::of(&mut child);
     let time = limits.time.unwrap_or(LONGEST);
-    let status = output.start().and_then(|()| watch(&mut child, &mut output, Instant::now() + time, limits.stopped));
+    let status = output.start().and_then(|()| watch(&group, &mut child, &mut output, Instant::now() + time, limits.stopped));
     // Once its end was seen its number may belong to another program, so then nothing is stopped.
     let runs = match &status {
         Ok(status) => status.is_none(),
-        Err(_) => !matches!(child.try_wait(), Ok(Some(_))),
+        Err(_) => !matches!(group.look(&mut child), Ok(Some(_))),
     };
     if runs {
         group.kill(&mut child);
@@ -187,7 +189,13 @@ fn code(status: &ExitStatus) -> i64 {
 ///
 /// Whoever waits for the end also reads, one after the other, so nothing depends on how fast another thread is: when the end is seen,
 /// all that the program wrote is stored here or waits in the pipes, and one more `take` has the whole of it.
-fn watch(child: &mut Child, output: &mut Output, end: Instant, stopped: &dyn Fn() -> bool) -> io::Result<Option<ExitStatus>> {
+fn watch(
+    group: &Group,
+    child: &mut Child,
+    output: &mut Output,
+    end: Instant,
+    stopped: &dyn Fn() -> bool,
+) -> io::Result<Option<ExitStatus>> {
     #[cfg(test)]
     std::thread::sleep(LATE.get());
     let mut ended = None;
@@ -195,10 +203,10 @@ fn watch(child: &mut Child, output: &mut Output, end: Instant, stopped: &dyn Fn(
     loop {
         if ended.is_none() {
             // A program may leave another one running that keeps the pipes open. It gets a second to say something, and no more.
-            ended = child.try_wait()?.map(|status| (status, end.min(Instant::now() + Duration::from_secs(1))));
+            ended = group.look(child)?.map(|status| (status, end.min(Instant::now() + Duration::from_secs(1))));
         }
         let now = Instant::now();
-        let news = output.take()?; // always after `try_wait`, and before every way out
+        let news = output.take()?; // always after `look`, and before every way out
         let until = match ended {
             Some((status, until)) if now >= until || output.is_closed() => return Ok(Some(status)),
             Some((_, until)) => until,
@@ -383,8 +391,22 @@ fn blocking(_: &dyn Pipe, _: bool) -> io::Result<()> {
 /// fails, instead of waiting for an answer that never comes.
 #[cfg(unix)]
 fn prepare(command: &mut Command) {
-    let session = || if unsafe { libc::setsid() } < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) };
-    // SAFETY: between fork and exec only setsid is called, which is allowed there.
+    #[cfg(target_os = "linux")]
+    let parent = std::process::id() as i32;
+    let session = move || {
+        // SAFETY: setsid takes nothing and changes only this process.
+        if unsafe { libc::setsid() } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // The program ends when the thread that started it does, which waits for it: so also when `tanda` is killed.
+        // SAFETY: both calls take only numbers and touch no memory.
+        #[cfg(target_os = "linux")]
+        if unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL as libc::c_ulong) < 0 || libc::getppid() != parent } {
+            return Err(ErrorKind::Interrupted.into()); // it was killed already
+        }
+        Ok(())
+    };
+    // SAFETY: between fork and exec only setsid, prctl and getppid are called, which is allowed there, and no memory is asked for.
     unsafe { std::os::unix::process::CommandExt::pre_exec(command, session) };
 }
 #[cfg(windows)]
@@ -393,22 +415,49 @@ fn prepare(command: &mut Command) {
     // CREATE_NO_WINDOW
 }
 
+/// The groups of the programs that run now. A number is here only as long as nobody waited for its program, so it belongs to no other.
+#[cfg(unix)]
+static RUNNING: Mutex<Vec<i32>> = Mutex::new(vec![]);
+
+/// Ends all programs that run now, with everything that they started, right before the process ends without waiting for anything.
+/// On Windows the system does that by itself: see `Group`.
+pub fn end_all() {
+    #[cfg(unix)]
+    for group in crate::lock(&RUNNING).iter() {
+        // SAFETY: only sends a signal, and the number belongs to a program of ours.
+        unsafe { libc::kill(-group, libc::SIGKILL) };
+    }
+}
+
 /// A program and everything that it started.
 #[cfg(unix)]
 struct Group(i32);
 #[cfg(unix)]
 impl Group {
     fn of(child: &Child) -> Group {
-        Group(child.id() as i32)
+        let group = child.id() as i32;
+        crate::lock(&RUNNING).push(group);
+        Group(group)
+    }
+    /// Has the program ended? What it leaves running goes on then.
+    fn look(&self, child: &mut Child) -> io::Result<Option<ExitStatus>> {
+        let mut all = crate::lock(&RUNNING);
+        let status = child.try_wait()?;
+        if status.is_some() {
+            all.retain(|group| *group != self.0);
+        }
+        Ok(status)
     }
     fn kill(&self, child: &mut Child) {
         // SAFETY: only sends a signal. The child was not waited for, so its number cannot belong to another program.
         unsafe { libc::kill(-self.0, libc::SIGKILL) };
         let _ = child.kill(); // in case that it left the group
+        crate::lock(&RUNNING).retain(|group| *group != self.0);
     }
 }
 
-/// A job holds a program and everything that it starts from then on.
+/// A job holds a program and everything that it starts from then on. While the program runs, all of them end when the job is closed,
+/// and the system closes it when this process ends, however that happens.
 #[cfg(windows)]
 struct Group(windows_sys::Win32::Foundation::HANDLE);
 #[cfg(windows)]
@@ -419,11 +468,33 @@ impl Group {
         // SAFETY: both handles are open. When it fails, because the program has ended already, `kill` only reaches the program.
         unsafe {
             let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            let group = Group(job);
             if !job.is_null() {
+                group.end_with_us(true);
                 AssignProcessToJobObject(job, child.as_raw_handle() as _);
             }
-            Group(job)
+            group
         }
+    }
+    fn end_with_us(&self, yes: bool) {
+        use windows_sys::Win32::System::JobObjects::*;
+        // SAFETY: the structure is only numbers, where zero is no limit. The call reads it, with its size, and the handle is open.
+        unsafe {
+            let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            if yes {
+                limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            }
+            let size = std::mem::size_of_val(&limits) as u32;
+            SetInformationJobObject(self.0, JobObjectExtendedLimitInformation, (&raw const limits).cast(), size);
+        }
+    }
+    /// Has the program ended? What it leaves running goes on then.
+    fn look(&self, child: &mut Child) -> io::Result<Option<ExitStatus>> {
+        let status = child.try_wait()?;
+        if status.is_some() && !self.0.is_null() {
+            self.end_with_us(false);
+        }
+        Ok(status)
     }
     fn kill(&self, child: &mut Child) {
         if !self.0.is_null() {
@@ -437,7 +508,7 @@ impl Group {
 impl Drop for Group {
     fn drop(&mut self) {
         if !self.0.is_null() {
-            // SAFETY: nobody uses the handle after this. The programs in the job go on.
+            // SAFETY: nobody uses the handle after this. The programs in the job go on when the first one ended by itself.
             unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0) };
         }
     }

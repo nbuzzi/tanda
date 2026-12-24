@@ -5,8 +5,9 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard};
-use tanda_core::{hir, Change, Diag, Error, Extern, Host, Need, Sources, Span, Type, Value};
-use tanda_host::{Allow, LocalHost, Options, Project};
+use std::time::{Duration, Instant};
+use tanda_core::{clock, hir, Change, Diag, Error, Extern, Host, Need, Sources, Span, Type, Value};
+use tanda_host::{Allow, LocalHost, Options, Project, TakenBack};
 use tanda_vm::Limits;
 
 /// For the machine and for the parser, which call themselves for what is nested. It is only reserved, and used as far as it is needed.
@@ -98,9 +99,9 @@ impl Job {
     /// and did not save is taken back. Waits for a run that is already writing its files.
     pub fn stop(&self) -> Result<(), Error> {
         self.stopped.store(true, SeqCst);
-        // The last step holds the lock.
-        if let Some(host) = &*lock(&self.seen) {
-            host.hurry();
+        // The last step may be waiting for another run or for the other side of a connection, and nobody else can tell it.
+        if let Some(host) = lock(&self.seen).as_deref() {
+            host.interrupt();
         }
         match lock(&self.active).take() {
             Some(host) => host.stop(),
@@ -317,11 +318,14 @@ pub fn run<T: Send>(script: &Script, set: &Settings, mode: Mode, job: &Job, view
             Err(error) => return Report::refused(Problem::error(error, &sources).into()),
         };
         let door = Door(&host, job);
+        // Data whose parts are shared is small in memory and can be very long as a text.
+        let until = set.seconds.and_then(|seconds| Instant::now().checked_add(Duration::from_secs(seconds)));
+        let late = || Error::new("R009", format!("it took more than {} s to write the value of the program", set.seconds.unwrap_or(0)));
         let end = door
             .declare(&program.needs)
             .and_then(|()| job.begin(&host))
             .and_then(|()| tanda_vm::run(&program, &door, &limits(set)))
-            .and_then(|value| view(&value))
+            .and_then(|value| clock::within(until, || view(&value)).unwrap_or_else(|clock::Over| Err(late())))
             .and_then(|shown| job.last(|| host.commit()).map(|changes| (shown, changes)));
         let end = end.map_err(|error| failed(error, job, &sources));
         Report { printed: host.printed(), live: host.is_live(), stays: Stays::of(&host), end }
@@ -376,6 +380,6 @@ pub fn tests(script: &Script, set: &Settings, job: &Job) -> Result<Vec<Tested>, 
 }
 
 /// Takes back the last run that wrote files.
-pub fn undo(set: &Settings, job: &Job) -> Result<Vec<Change>, Error> {
-    job.last(|| tanda_host::undo(&set.root))
+pub fn undo(set: &Settings, job: &Job) -> Result<TakenBack, Error> {
+    job.last(|| tanda_host::undo(&set.root, &|| job.check()))
 }

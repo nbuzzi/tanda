@@ -122,10 +122,10 @@ fn output_is_whole_however_late_it_is_read() {
 #[test]
 fn output_is_whole_when_the_pipe_stays_open_and_the_time_is_over() {
     // The program ends in time, and nobody looks before the time is over. Something that says nothing keeps both pipes open.
-    let p = Project::with(&[], |o| o.seconds = Some(1));
+    let p = Project::with(&[], |o| o.seconds = Some(4));
     let fill = "head -c 50000 /dev/zero | tr '\\0'";
     let script = format!("sleep 50 & echo $! > pid; {fill} o; {fill} e >&2; echo end; echo end >&2");
-    let (_, o, e) = late(3, || out(&sh(&p, &script).unwrap()));
+    let (_, o, e) = late(6, || out(&sh(&p, &script).unwrap()));
     kill(&p.disk("pid"));
     assert_eq!((o.len(), e.len()), (50_004, 50_004));
     assert!(o.ends_with("oend\n") && e.ends_with("eend\n"));
@@ -208,7 +208,7 @@ fn programs_see_pending_changes_and_a_failed_run_takes_them_back() {
     assert_eq!(p.disk("side"), "2\n", "what the program did stays");
     fs::remove_file(p.root.join("side")).unwrap();
     assert_eq!(p.tree(), first);
-    assert!(undo(&p.root).is_err());
+    assert!(undo(&p.root, &|| Ok(())).is_err());
 }
 
 #[test]
@@ -286,7 +286,7 @@ fn a_host_that_is_dropped_takes_back_what_it_wrote() {
     p.ok("write", &["a", "1"]);
     sh(&p, "true").unwrap();
     assert_eq!(p.disk("a"), "1");
-    assert!(undo(&p.root).unwrap_err().msg.contains("still running"));
+    assert!(undo(&p.root, &|| Ok(())).unwrap_err().msg.contains("still running"));
     p.again(|_| {});
     assert_eq!(p.disk("a"), "0");
 }

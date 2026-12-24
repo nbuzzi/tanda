@@ -112,23 +112,26 @@ impl Job<'_, '_> {
         vm.inside = true;
         let mut stack = vec![];
         host::works_for(Some(self.failed.clone()));
-        'parts: loop {
+        loop {
             let start = self.next.fetch_add(self.chunk, Ordering::Relaxed);
             if start >= self.items.len() || start > self.failed.load(Ordering::Relaxed) {
                 return;
             }
             let part = &self.items[start..self.items.len().min(start + self.chunk)];
             let (mut values, before) = (Vec::with_capacity(part.len()), vm.used());
-            for (i, item) in part.iter().enumerate() {
-                match vm.invoke(&mut stack, 0, self.f, item.clone()) {
-                    Ok(value) => values.push(value),
-                    // Another one failed, and that error is the one to show.
-                    Err(_) if host::gave_up() => {
-                        host::works_for(Some(self.failed.clone()));
-                        continue 'parts;
-                    }
-                    Err(error) => return self.fail(Failed { at: start + i, start, steps: vm.used() - before, error }),
+            let end = vm.in_time(|vm| {
+                part.iter().try_for_each(|item| {
+                    values.push(vm.invoke(&mut stack, 0, self.f, item.clone())?);
+                    Ok(())
+                })
+            });
+            if let Err(error) = end {
+                // Another one failed, and that error is the one to show.
+                if host::gave_up() {
+                    host::works_for(Some(self.failed.clone()));
+                    continue;
                 }
+                return self.fail(Failed { at: start + values.len(), start, steps: vm.used() - before, error });
             }
             let done = Done { start, steps: vm.used() - before, values };
             self.results.lock().unwrap_or_else(PoisonError::into_inner).push(done);
