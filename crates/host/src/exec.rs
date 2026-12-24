@@ -469,6 +469,37 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
+    fn time_is_over_for_the_whole_family_on_windows() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("later.bat"), "@ping -n 6 127.0.0.1 >nul\r\n@echo x> lives\r\n").unwrap();
+        std::fs::write(dir.path().join("main.bat"), "@start /b cmd /c later.bat\r\n@echo last words\r\n@ping -n 60 127.0.0.1 >nul\r\n")
+            .unwrap();
+        let start = Instant::now();
+        let e = run(dir.path(), "cmd", &["/d", "/c", "main.bat"], None, Duration::from_secs(3), || {}).unwrap_err();
+        assert!(e.code == "R009" && e.msg.ends_with(": last words"), "{e}");
+        assert!(start.elapsed() < Duration::from_secs(30), "{:?}", start.elapsed());
+        // What it started would write this file after 5 seconds.
+        std::thread::sleep(Duration::from_secs(8));
+        assert!(!dir.path().join("lives").exists());
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn several_at_once_on_windows() {
+        std::thread::scope(|s| {
+            for name in ["one", "two", "three", "four", "five", "six"] {
+                s.spawn(move || {
+                    let script = format!("for /l %i in (1,1,3000) do @echo {name} %i");
+                    let done = run(&std::env::temp_dir(), "cmd", &["/d", "/c", &script], None, Duration::from_secs(100), || {}).unwrap();
+                    let right: String = (1..=3000).map(|i| format!("{name} {i}\r\n")).collect();
+                    assert!(done.out == right && done.err.is_empty() && done.code == 0, "{name}: {}", done.out.len());
+                });
+            }
+        });
+    }
+
+    #[test]
     fn ends_of_output() {
         assert_eq!(tail(" \n"), "");
         assert_eq!(tail("a\nb\n"), ": a\nb");
