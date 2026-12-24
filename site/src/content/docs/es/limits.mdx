@@ -11,7 +11,7 @@ Pasarse de uno de estos detiene el programa con R009, y no cambia ningún archiv
 
 | Qué | Límite |
 |---|---|
-| Tiempo de una ejecución, con los programas que inicia y sus pedidos | 60 segundos, o `--seconds N` |
+| Tiempo de una ejecución, con los programas que inicia y sus pedidos | 60 segundos, o `--seconds N`; con `--seconds 0` no hay |
 | Pasos | ninguno, o `--steps N` |
 | Elementos de una lista o un mapa | 10 000 000 |
 | Texto o datos en un valor | 256 MB |
@@ -60,20 +60,21 @@ Para más profundidad, usá `loop`, `while` o una lista como pila. Para un árbo
 | Líneas de `print` y valor | 200 líneas o 16 KB; todo con `--all` |
 | Lista de cambios, o diffs de un plan | lo mismo, aparte |
 
-`--json` no corta nada. [Salida](/es/output/#qué-se-corta) muestra cómo se anuncia el resto.
+`--json` no corta nada. Con `--seconds 0`, las líneas salen a medida que se imprimen, sin corte; donde esperan hasta el final, como con `--json`, se guardan los últimos 10 MB. [Salida](/es/output/#qué-se-corta) muestra cómo se anuncia el resto.
 
 ## Programas y red
 
 | Qué | Límite | Cuando se pasa |
 |---|---|---|
 | Salida que se guarda de un programa iniciado | los primeros 5 MB y los últimos 5 MB de cada canal | se deja afuera lo del medio |
+| Un programa iniciado, con `--seconds 0` | 600 segundos | [R012](/es/error-codes/#r012), y se lo detiene |
 | Un pedido HTTP, con sus redirecciones | 30 segundos | [R013](/es/error-codes/#r013) |
 | Redirecciones de un pedido | 10 | R013 |
 | Cuerpo de una respuesta | 100 MB | R009 |
 
 ## Deshacer
 
-`tanda undo` guarda las últimas 20 ejecuciones, como máximo 200 MB entre todas. Una ejecución más grande se escribe, no se puede deshacer, y lo dice.
+`tanda undo` guarda las últimas 20 ejecuciones, como máximo 200 MB entre todas. Una ejecución más grande se escribe, no se puede deshacer, y lo dice. Cada `save()` cuenta como una ejecución.
 
 ## Números
 

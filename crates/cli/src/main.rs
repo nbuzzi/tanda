@@ -1,5 +1,7 @@
 //! The command `tanda`.
 mod args;
+#[cfg(windows)]
+mod closing;
 mod fix;
 mod mcp;
 mod output;
@@ -10,6 +12,7 @@ use args::{Command, Settings, Source};
 use output::Cut;
 use run::{Failure, Job, Jobs, Problem, Script};
 use std::io::{Read, Write};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::Arc;
 use tanda_core::{Error, Sources, Span};
 
@@ -82,10 +85,54 @@ fn start(command: Command, mut set: Settings) -> Result<i32, Stop> {
     Ok(0)
 }
 
-/// What Ctrl+C and the end of the terminal or the session do, instead of ending the process at once.
-fn on_stop(f: impl FnMut() + Send + 'static) {
+/// What Ctrl+C and the end of the terminal or the session do, instead of ending the process at once. The second time it does end at once.
+fn on_stop(f: impl Fn() + Send + Sync + 'static) {
+    let f = Arc::new(f);
+    let called = Arc::new(AtomicBool::new(false));
+    let first = move || {
+        let first = !called.swap(true, SeqCst);
+        if first {
+            let f = f.clone();
+            // Not on the thread of the handler, which has to notice the second time.
+            std::thread::spawn(move || f());
+        }
+        first
+    };
+    #[cfg(windows)]
+    let closed = first.clone();
+    #[cfg(unix)]
+    let quiet = ignores_hangup();
     // Without it the process ends at once, which is the usual behavior.
-    let _ = ctrlc::set_handler(f);
+    let _ = ctrlc::set_handler(move || {
+        if !first() {
+            std::process::exit(130);
+        }
+    });
+    #[cfg(unix)]
+    if quiet {
+        // SAFETY: no pointer is given, and no code of this program runs for the signal.
+        unsafe { libc::signal(libc::SIGHUP, libc::SIG_IGN) };
+    }
+    // The system asks the last one first.
+    #[cfg(windows)]
+    closing::on_close(closed);
+}
+
+/// Was this process started so that the end of the terminal does not end it, as with `nohup`? `ctrlc` would undo that.
+#[cfg(unix)]
+fn ignores_hangup() -> bool {
+    // SAFETY: a `sigaction` may be all zeros. The call changes nothing and only writes into this one.
+    unsafe {
+        let mut now: libc::sigaction = std::mem::zeroed();
+        libc::sigaction(libc::SIGHUP, std::ptr::null(), &mut now) == 0 && now.sa_sigaction == libc::SIG_IGN
+    }
+}
+
+/// After a stop, the thread that waits for the run may be faster than the one that stopped it. That one has the last word.
+fn unless_stopped(job: &Job) {
+    while job.stopped() && !job.finished() {
+        std::thread::park();
+    }
 }
 
 fn job() -> Arc<Job> {
@@ -95,7 +142,18 @@ fn job() -> Arc<Job> {
         let back = ours.stop();
         // After the last step only the output is missing.
         if !ours.finished() {
-            write(std::io::stderr(), &back.map_or_else(|error| error.to_string(), |()| "tanda: stopped, no file was changed".into()));
+            let stays = ours.stays();
+            let mut text = match back {
+                Err(error) => format!("tanda: stopped; {error}"),
+                Ok(()) if stays.saved.is_empty() => "tanda: stopped, no file was changed".to_string(),
+                Ok(()) => "tanda: stopped".to_string(),
+            };
+            let more = output::stays(&stays, Cut::Command);
+            if !more.is_empty() {
+                text.push('\n');
+                text.push_str(&more);
+            }
+            write(std::io::stderr(), &text);
             std::process::exit(130);
         }
     });
@@ -137,11 +195,16 @@ fn refuse(failure: &Failure, set: &Settings) -> i32 {
 fn run(script: &Script, set: &Settings, stdin: bool) -> Result<i32, Stop> {
     let job = job();
     let end = if set.json {
-        let report = run::run(script, set, run::Mode { plan: set.plan, stdin }, &job, output::data);
+        let report = run::run(script, set, run::Mode { plan: set.plan, stdin, live: None }, &job, output::data);
+        unless_stopped(&job);
         show(&output::json(&report, set.plan).to_string());
         report.end.map(|_| ())
     } else {
-        let report = run::run(script, set, run::Mode { plan: set.plan, stdin }, &job, |value| Ok(output::Shown::new(value)));
+        // A line at a time, also when nobody reads any more: that is no reason to end a service.
+        let live = |line: &str| drop(std::io::stdout().lock().write_all(format!("{line}\n").as_bytes()));
+        let mode = run::Mode { plan: set.plan, stdin, live: Some(live) };
+        let report = run::run(script, set, mode, &job, |value| Ok(output::Shown::new(value)));
+        unless_stopped(&job);
         let (text, error) = output::text(&report, set.plan, if set.all { Cut::No } else { Cut::Command });
         show(&text);
         write(std::io::stderr(), &error);
@@ -185,7 +248,10 @@ fn check(from: &Source, set: &Settings) -> Result<i32, Stop> {
 }
 
 fn test(script: &Script, set: &Settings) -> Result<i32, Stop> {
-    match run::tests(script, set, &job()) {
+    let job = job();
+    let done = run::tests(script, set, &job);
+    unless_stopped(&job);
+    match done {
         Err(failure) => Ok(refuse(&failure, set)),
         Ok(list) => {
             show(&if set.json { output::tested_json(&list).to_string() } else { output::tested(&list) });
@@ -195,8 +261,10 @@ fn test(script: &Script, set: &Settings) -> Result<i32, Stop> {
 }
 
 fn undo(set: &Settings) -> Result<i32, Stop> {
+    let job = job();
     let done =
-        run::guarded(|| run::undo(set, &job())).unwrap_or_else(|panic| Err(Error::new("R010", format!("error inside of tanda: {panic}"))));
+        run::guarded(|| run::undo(set, &job)).unwrap_or_else(|panic| Err(Error::new("R010", format!("error inside of tanda: {panic}"))));
+    unless_stopped(&job);
     match done {
         Err(error) => Ok(refuse(&Problem::alone(error).into(), set)),
         Ok(list) => {

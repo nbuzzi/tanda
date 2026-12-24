@@ -1,6 +1,6 @@
 //! What every kind of thing that stays open has in common.
 use super::*;
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
 struct Counts(Arc<AtomicUsize>);
 impl Thing for Counts {
@@ -30,7 +30,7 @@ fn what_is_open_is_closed_with_the_run() {
 
     p.again(|_| {});
     open(&p).unwrap();
-    p.host.stop();
+    p.host.stop().unwrap();
     assert_eq!(count(), 3, "after an error");
     assert_eq!(open(&p).unwrap_err().to_string(), "R009 stopped");
     assert_eq!((count(), p.host.open.len()), (4, 0));
@@ -42,6 +42,13 @@ fn what_is_open_is_closed_with_the_run() {
     open(&p).unwrap();
     drop(p);
     assert_eq!(count(), 6, "without an end");
+
+    let p = Project::new(&[]);
+    open(&p).unwrap();
+    p.ok("save", &[]);
+    assert_eq!(count(), 6, "a save closes nothing");
+    p.host.take_back().unwrap();
+    assert_eq!(count(), 7, "after an error");
 }
 
 #[test]

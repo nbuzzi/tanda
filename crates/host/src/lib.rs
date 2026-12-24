@@ -1,7 +1,7 @@
 //! Files, programs, HTTP, connections and the environment, for the builtins of `Run::Host`.
 //!
 //! Every use has to pass two limits: what the program declared with `needs`, and what the user allowed in `Options`. Changes to files
-//! wait in memory until `commit`, or until a program is started. The caller ends a run with `commit`, or with `rollback(0)` after an
+//! wait in memory until `commit`, `save()` or the start of a program. The caller ends a run with `commit`, or with `take_back` after an
 //! error, which says what could not be taken back. A host that is dropped without either does the same and says it on stderr.
 mod disk;
 mod exec;
@@ -21,10 +21,11 @@ mod tree;
 pub use project::Project;
 
 use grants::{not_allowed, refused, undeclared, Grants};
+use std::collections::VecDeque;
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::mpsc::RecvTimeoutError;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
 use tanda_core::open::{Table, Thing};
 use tanda_core::{Change, Effect, Error, Extern, Host, Need, Type, Value};
@@ -62,14 +63,18 @@ pub struct Options {
     pub lib: Allow,
     /// Nothing is written, and `commit` says what would be
     pub plan: bool,
-    /// For the whole run, from `declare` on
-    pub seconds: u64,
+    /// For the whole run, from `declare` on. None is no limit.
+    pub seconds: Option<u64>,
     /// The largest file or answer that is read
     pub file_bytes: u64,
     /// What `args()` gives
     pub args: Vec<String>,
     /// `stdin()` reads the standard input of this process
     pub stdin: bool,
+    /// Everything is taken back at the end, as after a test, so `save()` makes nothing final.
+    pub hold: bool,
+    /// Takes each line of `print` when it comes. Without it they are kept for `printed`.
+    pub live: Option<fn(&str)>,
 }
 
 impl Default for Options {
@@ -85,12 +90,78 @@ impl Default for Options {
             env: Allow::Nothing,
             lib: Allow::Nothing,
             plan: false,
-            seconds: 60,
+            seconds: Some(60),
             file_bytes: 100 << 20,
             args: vec![],
             stdin: false,
+            hold: false,
+            live: None,
         }
     }
+}
+
+/// So much of what a run without a limit of time prints is kept. Then the oldest lines go.
+const KEPT: usize = 10 << 20;
+
+/// What was printed
+#[derive(Default)]
+struct Lines {
+    list: VecDeque<String>,
+    bytes: usize,
+    /// So many lines are gone.
+    gone: usize,
+    /// They went out as they came.
+    live: bool,
+    /// The notes of `save()`, each one once
+    notes: Vec<String>,
+}
+
+impl Lines {
+    fn add(&mut self, line: &str, options: &Options) {
+        if let Some(show) = options.live {
+            self.live = true;
+            return show(line);
+        }
+        // Also an empty line takes room.
+        const EACH: usize = std::mem::size_of::<String>();
+        self.bytes += line.len() + EACH;
+        self.list.push_back(line.to_string());
+        while options.seconds.is_none() && self.bytes > KEPT && self.list.len() > 1 {
+            self.bytes -= self.list.pop_front().map_or(0, |line| line.len() + EACH);
+            self.gone += 1;
+        }
+    }
+}
+
+/// How a run is stopped from outside, by Ctrl+C or a client that cancels it.
+#[derive(Default)]
+struct Halt {
+    state: Mutex<HaltState>,
+    news: Condvar,
+}
+
+#[derive(Default)]
+struct HaltState {
+    stopped: bool,
+    /// Calls that run a program at this moment
+    running: usize,
+}
+
+/// A program runs as long as this is there.
+struct Running<'a>(&'a Halt);
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        lock(&self.0.state).running -= 1;
+        self.0.news.notify_all();
+    }
+}
+
+/// When a run is stopped, the programs that it started get this long to be gone. They are killed, so they need much less.
+const LAST: Duration = Duration::from_secs(10);
+
+fn stopped() -> Error {
+    Error::new("R009", "stopped")
 }
 
 pub struct LocalHost {
@@ -100,16 +171,16 @@ pub struct LocalHost {
     declared: RwLock<Grants>,
     /// Where `clock()` counts from
     start: Instant,
-    end: RwLock<Instant>,
+    end: RwLock<Option<Instant>>,
+    halt: Halt,
     tree: RwLock<Tree>,
-    printed: Mutex<Vec<String>>,
+    printed: Mutex<Lines>,
     started: Mutex<Vec<String>>,
     agent: OnceLock<ureq::Agent>,
     /// Read once, and the same for every call
     input: OnceLock<Result<Value, Error>>,
     /// Connections and everything else that stays open
     open: Table,
-    stopped: AtomicBool,
 }
 
 impl LocalHost {
@@ -124,7 +195,8 @@ impl LocalHost {
             declared: RwLock::new(Grants::none()),
             tree: RwLock::new(Tree::new(&root, options.file_bytes)),
             start: Instant::now(),
-            end: RwLock::new(Instant::now() + Duration::from_secs(options.seconds)),
+            end: RwLock::new(end_of(options.seconds)),
+            halt: Halt::default(),
             root,
             options,
             printed: Mutex::default(),
@@ -132,35 +204,32 @@ impl LocalHost {
             agent: OnceLock::new(),
             input: OnceLock::new(),
             open: Table::new(MAX_OPEN),
-            stopped: AtomicBool::new(false),
         })
     }
 
     /// The lines of `print`, and notes about the run.
     pub fn printed(&self) -> Vec<String> {
-        lock(&self.printed).clone()
+        let lines = lock(&self.printed);
+        let gone = (lines.gone > 0).then(|| format!("... {} earlier lines are gone", lines.gone));
+        gone.into_iter().chain(lines.list.iter().cloned()).collect()
+    }
+    /// Were there lines that went out as they were printed?
+    pub fn is_live(&self) -> bool {
+        lock(&self.printed).live
     }
 
-    /// The programs that ran and the libraries that were called. What they did themselves stays done after an error.
+    /// The programs that ran and the libraries that were called, each one once. What they did themselves stays done after an error.
     pub fn started(&self) -> Vec<String> {
         lock(&self.started).clone()
-    }
-
-    /// The run is over, or has to stop now: closes what is open, and nothing can be opened any more. Whoever waits for something in
-    /// another thread stops waiting.
-    pub fn stop(&self) {
-        self.stopped.store(true, SeqCst);
-        self.open.close_all();
     }
 
     /// Keeps something open, as a value of this kind of `core::open::KINDS`.
     fn keep(&self, kind: &str, thing: impl Thing) -> Result<Value, Error> {
         let value = self.open.add(kind, thing)?;
         // `stop` closes either everything that is there or, when it came first, nothing of this.
-        if self.stopped.load(SeqCst) {
+        self.going().inspect_err(|_| {
             self.open.close(&value);
-            return Err(stopped());
-        }
+        })?;
         Ok(value)
     }
 
@@ -173,15 +242,86 @@ impl LocalHost {
     fn declared(&self) -> RwLockReadGuard<'_, Grants> {
         self.declared.read().unwrap_or_else(|e| e.into_inner())
     }
-    fn end(&self) -> Instant {
-        *self.end.read().unwrap_or_else(|e| e.into_inner())
-    }
-    fn left(&self) -> Result<Duration, Error> {
-        let left = self.end().saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return Err(Error::new("R009", format!("the program took more than {} s", self.options.seconds)));
+    /// The time that is left for the run, or None when it has no limit. It is an error when the time is over and when the run was
+    /// stopped. Whoever waits for something asks here before, and again every now and then, at least 20 times a second.
+    fn left(&self) -> Result<Option<Duration>, Error> {
+        if lock(&self.halt.state).stopped {
+            return Err(stopped());
         }
-        Ok(left)
+        let Some(end) = *self.end.read().unwrap_or_else(|e| e.into_inner()) else { return Ok(None) };
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(Error::new("R009", format!("the program took more than {} s", self.options.seconds.unwrap_or(0))));
+        }
+        Ok(Some(left))
+    }
+
+    /// What was changed by the parts of the run that ended with `save()`. No error takes it back.
+    pub fn saved(&self) -> Vec<Change> {
+        self.tree().saved()
+    }
+
+    /// Takes back what the run changed since the last `save()`, or everything in a test, and closes what is open. For the end of a run.
+    pub fn take_back(&self) -> Result<(), Error> {
+        let done = self.change().take_back();
+        // Whoever is at the other end finds the files as they stay.
+        self.open.close_all();
+        done
+    }
+
+    /// Stops the run from outside. What is open is closed, the programs that it started are stopped, with everything that they started,
+    /// and then its changes are taken back as with `take_back`. From here on it opens and starts nothing and writes nothing.
+    pub fn stop(&self) -> Result<(), Error> {
+        let mut state = lock(&self.halt.state);
+        state.stopped = true;
+        self.halt.news.notify_all();
+        drop(state);
+        self.open.close_all();
+        let state = lock(&self.halt.state);
+        // A program that does not even go when it is killed must not hold up the end.
+        drop(self.halt.news.wait_timeout_while(state, LAST, |state| state.running > 0));
+        self.change().close()
+    }
+
+    fn running(&self) -> Result<Running<'_>, Error> {
+        let mut state = lock(&self.halt.state);
+        if state.stopped {
+            return Err(stopped());
+        }
+        state.running += 1;
+        Ok(Running(&self.halt))
+    }
+
+    /// Notes a program or library that is about to do something.
+    fn starts(&self, name: &str) {
+        let mut started = lock(&self.started);
+        if !started.iter().any(|s| s == name) {
+            started.push(name.to_string());
+        }
+    }
+
+    fn note(&self, note: Option<String>) {
+        let mut printed = lock(&self.printed);
+        // The same one may come after each `save()`.
+        if let Some(note) = note.filter(|note| !printed.notes.contains(note)) {
+            printed.add(&note, &self.options);
+            printed.notes.push(note);
+        }
+    }
+
+    fn wait(&self, args: &[Value]) -> Result<Value, Error> {
+        let end = until(args, 0)?;
+        loop {
+            let left = self.left()?;
+            let mine = end.map(|end| end.saturating_duration_since(Instant::now()));
+            if mine.is_some_and(|mine| mine.is_zero()) {
+                return Ok(Value::Unit);
+            }
+            // A stop wakes it up at once.
+            let pause = [left, mine].into_iter().flatten().min().unwrap_or(LAST);
+            let state = lock(&self.halt.state);
+            drop(self.halt.news.wait_timeout_while(state, pause, |state| !state.stopped));
+        }
     }
 
     fn check_read(&self, path: &Path) -> Result<(), Error> {
@@ -341,7 +481,7 @@ impl LocalHost {
             root: &self.root,
             resolve: &|text| self.readable(&tree, text),
             may_read: &|path| self.check_read(path).is_ok(),
-            until: self.end(),
+            in_time: &|| self.left().map(drop),
         };
         find::files(&scope, pattern)
     }
@@ -378,9 +518,12 @@ impl LocalHost {
                 "cannot run {name}: this is only a plan, and what a program does cannot be known without running it"
             )));
         }
+        // Until the end of this function, so that whoever stops the run finds everything in its place.
+        let _running = self.running()?;
         let time = self.left()?;
         self.change().flush()?;
-        let out = exec::run(&self.root, name, &list, input, time, || lock(&self.started).push(name.to_string()));
+        let limits = exec::Limits { time, stopped: &|| lock(&self.halt.state).stopped };
+        let out = exec::run(&self.root, name, &list, input, limits, || self.starts(name));
         self.change().started_ended();
         let out = out?;
         if check {
@@ -403,12 +546,7 @@ impl LocalHost {
         self.change().flush()?;
         let path = self.root.join(lib);
         let library = if tanda_ffi::is_path(lib) { Library::File(&path) } else { Library::Name(lib) };
-        let result = tanda_ffi::call(library, function, args, || {
-            let mut started = lock(&self.started);
-            if !started.iter().any(|s| s == lib) {
-                started.push(lib.to_string());
-            }
-        });
+        let result = tanda_ffi::call(library, function, args, || self.starts(lib));
         self.change().started_ended();
         result
     }
@@ -464,9 +602,13 @@ impl LocalHost {
             let mut bytes = vec![];
             let _ = send.send(from.take(max.saturating_add(1)).read_to_end(&mut bytes).map(|_| bytes));
         });
-        let bytes = match wait.recv_timeout(self.left()?) {
-            Ok(read) => read.map_err(|e| Error::new("R010", format!("cannot read the standard input: {e}")))?,
-            Err(_) => return Err(self.left().err().unwrap_or_else(|| Error::new("R010", "cannot read the standard input"))),
+        let look = Duration::from_millis(50);
+        let bytes = loop {
+            match wait.recv_timeout(self.left()?.map_or(look, |left| left.min(look))) {
+                Ok(read) => break read.map_err(|e| Error::new("R010", format!("cannot read the standard input: {e}")))?,
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return Err(Error::new("R010", "cannot read the standard input")),
+            }
         };
         if bytes.len() as u64 > max {
             return Err(Error::new("R009", format!("the standard input has more than {} MB", max >> 20)));
@@ -503,7 +645,7 @@ impl Host for LocalHost {
             }
             "search" => {
                 let items = self.files(text(args, 0)?)?;
-                let hits = find::search(items, text(args, 1)?, self.options.file_bytes, self.end())?;
+                let hits = find::search(items, text(args, 1)?, self.options.file_bytes, &|| self.left().map(drop))?;
                 Ok(Value::list(
                     hits.into_iter().map(|h| record("Hit", vec![Value::str(h.path), count(h.line), Value::str(h.text)])).collect(),
                 ))
@@ -543,6 +685,11 @@ impl Host for LocalHost {
                 let (from, to) = (self.readable(&tree, text(args, 0)?)?, self.writable(&tree, text(args, 1)?)?);
                 tree.copy(&from, &to).map(unit)
             }
+            "save" => {
+                let note = self.change().save(self.options.plan || self.options.hold)?;
+                self.note(note);
+                Ok(Value::Unit)
+            }
             "exec" => self.exec(args, None, true),
             "try_exec" => self.exec(args, None, false),
             "exec_in" => self.exec(args, Some(text(args, 2)?), true),
@@ -558,6 +705,7 @@ impl Host for LocalHost {
             _ if name.starts_with("udp.") => self.packets(name, args),
             "env" => self.env(text(args, 0)?),
             "args" => Ok(Value::list(self.options.args.iter().map(Value::str).collect())),
+            "wait" => self.wait(args),
             "clock" => Ok(Value::Float(self.start.elapsed().as_secs_f64())),
             "open.close" => args.first().and_then(|v| self.open.close(v)).map(unit).ok_or_else(wrong),
             "stdin" => self.input.get_or_init(|| self.stdin()).clone(),
@@ -572,7 +720,7 @@ impl Host for LocalHost {
     fn declare(&self, needs: &[Need]) -> Result<(), Error> {
         let declared = self.allowed.declared(&self.root, needs)?;
         *self.declared.write().unwrap_or_else(|e| e.into_inner()) = declared;
-        *self.end.write().unwrap_or_else(|e| e.into_inner()) = Instant::now() + Duration::from_secs(self.options.seconds);
+        *self.end.write().unwrap_or_else(|e| e.into_inner()) = end_of(self.options.seconds);
         Ok(())
     }
 
@@ -589,7 +737,7 @@ impl Host for LocalHost {
             self.tree().preview()?
         } else {
             let (changes, note) = self.change().commit()?;
-            lock(&self.printed).extend(note);
+            self.note(note);
             changes
         };
         // Whoever is at the other end finds the files written.
@@ -598,7 +746,14 @@ impl Host for LocalHost {
     }
 
     fn print(&self, line: &str) {
-        lock(&self.printed).push(line.to_string());
+        lock(&self.printed).add(line, &self.options);
+    }
+
+    fn going(&self) -> Result<(), Error> {
+        match lock(&self.halt.state).stopped {
+            true => Err(stopped()),
+            false => Ok(()),
+        }
     }
 }
 
@@ -606,7 +761,7 @@ impl Drop for LocalHost {
     fn drop(&mut self) {
         let tree = self.tree.get_mut().unwrap_or_else(|e| e.into_inner());
         if tree.has_written() {
-            if let Err(e) = tree.rollback(0) {
+            if let Err(e) = tree.take_back() {
                 eprintln!("{}", e.msg);
             }
         }
@@ -622,16 +777,29 @@ pub fn undo(root: &Path) -> Result<Vec<Change>, Error> {
     })
 }
 
+/// A limit so far away that the clock cannot say it is none either.
+fn end_of(seconds: Option<u64>) -> Option<Instant> {
+    Instant::now().checked_add(Duration::from_secs(seconds?))
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn not_text(path: &str, instead: &str) -> Error {
-    Error::new("R004", format!("{path} is not text in UTF-8 or UTF-16: {instead}"))
+/// When the time is over that a program gives to `wait` and `x.wait`. None when the clock cannot say it, so far away is it: then only the end
+/// of the run ends it.
+fn until(args: &[Value], at: usize) -> Result<Option<Instant>, Error> {
+    let Some(Value::Float(seconds)) = args.get(at) else { return Err(wrong()) };
+    let Ok(time) = Duration::try_from_secs_f64(*seconds) else {
+        // 1e300 would have 300 digits.
+        let shown = if seconds.abs() < 1e16 { seconds.to_string() } else { format!("{seconds:?}") };
+        return Err(Error::new("R001", format!("wait takes seconds from 0 to 1e19, and not {shown}")));
+    };
+    Ok(Instant::now().checked_add(time))
 }
 
-fn stopped() -> Error {
-    Error::new("R009", "stopped")
+fn not_text(path: &str, instead: &str) -> Error {
+    Error::new("R004", format!("{path} is not text in UTF-8 or UTF-16: {instead}"))
 }
 
 /// The checker makes sure that this does not happen.

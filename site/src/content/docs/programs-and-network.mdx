@@ -181,6 +181,43 @@ let server = listen("8080");
 The parts of a conversation can be items too, one that reads and one that writes. But an item must not wait for a later one that may not have begun, or it waits until the time is over. That happens with more than 16 items, and where `par_map`
 takes one item after the other: inside of another `par_map`, with `--steps`, and when its function has a `try` and also changes files or starts programs.
 
+### A server that stays
+
+This one answers one visitor after the other until Ctrl+C. `--seconds 0` takes the limit of time away, and `save()` writes the file at once:
+
+```tanda check title="visits.tanda"
+needs listen("8080"), write("visits.txt")
+
+let server = listen("8080");
+let mut visits = 0;
+loop {
+  let s = server.accept();
+  let visit = try {
+    if s.wait(5) {
+      if let Some(name) = s.read_line() {
+        append("visits.txt", f"{name}\n");
+        save();
+        visits += 1;
+        s.write(f"hello {name}, visit {visits}\n");
+      }
+    }
+  };
+  if let Err(e) = visit { print(f"a visit failed: {e}"); }
+  s.close();
+}
+```
+
+```sh
+tanda --allow-listen=8080 --seconds 0 visits.tanda
+```
+
+- `save()` closes nothing: `server` and `s` go on as before.
+- The `try` keeps one bad visitor from ending the server. `s.close()` matters: what is not closed stays open, up to 1000.
+- Ctrl+C closes the connections and takes back what was not saved.
+- A visitor who sends half a line and then nothing holds up all the others here. `par_map`, as above, serves several at once, but `save()` cannot run inside of it.
+
+### UDP
+
 UDP sends single packets, which can be lost:
 
 ```tanda check

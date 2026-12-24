@@ -35,7 +35,7 @@ En lugar de `FILE`, `plan`, `check` y `test` también aceptan `-` para un progra
 | `--allow-lib` `--allow-lib=user32` | llamar a funciones de cualquier biblioteca del sistema, o de estas. Permitir una biblioteca es permitir todo |
 | `--json` | el resultado como un objeto JSON, ver [Salida](/es/output/#json) |
 | `--all` | no corta los resultados largos |
-| `--seconds N` | el límite de tiempo; si no se da, 60 |
+| `--seconds N` | el límite de tiempo; si no se da, 60. Con 0 no hay límite, ver [un programa que se queda](/es/cookbook/#un-programa-que-se-queda) |
 | `--steps N` | un límite de pasos: llamadas, vueltas de bucles y trabajo con datos grandes. A diferencia de los segundos, se pasa en el mismo lugar en cualquier computadora. Si no se da, no hay |
 | `--plan` | lo mismo que `tanda plan` |
 | `--fix` | con `tanda check FILE` |
@@ -159,7 +159,7 @@ list.sort_by([T], fn(T) -> U) -> [T]  // sorted by a key; equal ones keep their 
 
 ## Códigos de salida
 
-0 es un buen final, 1 un error al ejecutar o un test que falló, 2 un programa rechazado o una línea de comando mal escrita, y 130 una detención con Ctrl+C. El valor va a stdout y los errores a stderr. Con `--json`, los dos van a stdout.
+0 es un buen final, 1 un error al ejecutar o un test que falló, 2 un programa rechazado o una línea de comando mal escrita, y 130 una detención con Ctrl+C o una señal. El valor va a stdout y los errores a stderr. Con `--json`, los dos van a stdout.
 
 ```sh
 tanda nofile.tanda; echo "exit $?"

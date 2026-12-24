@@ -88,7 +88,7 @@ not. Records written in a list have the same fields.
 - `Ptr` is an address that a library gave, or `Ptr::NULL` (section 5). It can be kept, compared with `==`, and given back to a library. There is no arithmetic with it, no order, no JSON, and no way
   to read what is behind it. It is shown as `<ptr>` or `<null ptr>`, without the address.
 - **Things that stay open** have a type for each kind: `Tcp`, `Listener` and `Udp` (section 5). Only builtins make them. Such a value refers to something that the host keeps, so a copy refers to the same thing, also in another
-  thread. `x.close()` closes it for all copies, and closing it again does nothing. What is still open is closed at the end of the run, also after an error. An error inside of `try` closes nothing. Using a closed one is error
+  thread. `x.close()` closes it for all copies, and closing it again does nothing. What is still open is closed at the end of the run, also after an error or a stop, and the other end sees the connection closed. An error inside of `try` closes nothing. Using a closed one is error
   R010. `==` says whether two values refer to the same thing, open or closed. They have no order, are no JSON and no key of a map. They are shown as `<Tcp>`, without a number.
 
 `Json`: `j.a.b` and `j["a"]` and `j[0]` give Json, or error R003/R002 with the names that are there. Comparing Json with a Str, Int, Float or Bool converts that side to Json, where
@@ -149,7 +149,7 @@ A program that writes and has no `needs write` is refused with C060, and the mes
 literal. Without arguments a word covers everything of that kind that the host allows. What the user allowed is a second, outer limit that a program cannot
 widen: `tanda` starts with the project folder for files, and no network, programs or libraries unless its options say so.
 
-`clock()` is the time in seconds on a clock that never goes back. Where it begins is not said: only the difference between two times means something. It comes from the host, which may give a time of its own, and needs no `needs`.
+`clock()` is the time in seconds on a clock that never goes back. Where it begins is not said: only the difference between two times means something. It comes from the host, which may give a time of its own, and needs no `needs`. `wait(seconds)` does nothing for so long, and is in everything else like `clock()`. A time below 0, one of more than 1e19 seconds, infinity and NaN are R001, here and in `x.wait(seconds)` of section 5.
 
 `args()` and `stdin()` are what the user gives to the program with the command, so they need no `needs`. Like reading and `clock()`, they cannot stand in a contract. The standard input is read once, whole, within the limit
 of time and of the size of a file. It is error R010 where there is none: for a program that came from there itself, in tests and in the MCP server.
@@ -163,6 +163,22 @@ allowed. After 303 the method becomes GET, or stays HEAD, and after 301 and 302 
 error nothing has changed. Before `exec` runs, or a function of a library, pending changes are written so that the program sees them, with a journal that takes them back if the program fails later. What the
 started program did itself stays done, and the output says so. A file that another program changed in the meantime is not overwritten: R010. `tanda undo` takes back the last run that
 wrote, when the files are still as it left them.
+
+**`save()`** writes all changes so far, together and with the same safety, for a program that goes on. When it fails, with R010 when another program changed a file, nothing was written, and the changes are still pending. When `try`
+catches that R010, they are taken back, and the next change of the file is made to what is there now.
+
+- What is saved stays. A later error, the end of the time and a stop take back only what came after the last `save()`, and the output lists what was saved. That holds for `try { }` too: when a `save()` ran inside of it, an error takes back what came
+  after the `save()`, and also what the program had changed before the `try` stays saved.
+- It does not touch what is open: connections go on as before, and what was sent before or after it is never taken back.
+- `tanda undo` takes back one `save()` at a time, the last one first, and what was written after it at the end of the run counts as one more. As with runs, the last 20 are kept, 200 MB together.
+- When the program ends, the output has one line for each file, for the whole run. More than 10 000 files are not all listed, and a note says so.
+- It needs no `needs` of its own: what it writes was declared already. Where nothing may be written there is nothing to save, and it does nothing. It cannot stand in a contract (C061). Inside of `par_map` it is R011, because
+  other items may have done half of their changes.
+- With `--plan` it writes nothing, and the diffs show all changes at the end. In a `test` nothing becomes final, and everything is taken back when the test ends. In both, an error in a `try` still goes back only to the last `save()`.
+- In the MCP server it is the same as in the command. A program inside of another one (`tanda-embed`) asks its host, which may refuse it.
+- After a crash or a power cut, also in the middle of a `save()`, every file is whole: as before that `save()` or as after it. Some files may be the one and some the other, and `tanda undo` takes that `save()` back. A temporary file, `.tanda-tmp-` and numbers, may stay beside them. From the first `save()` on, a
+  run waits for the disk at each step, so that this holds for a power cut too. A run that never calls it does not wait, and there it holds for a crash of the program.
+- After a `save()` the program keeps nothing of what it wrote, so it can be called without end. Without it, every change stays in memory until the end.
 
 Text files keep their BOM (UTF-8 or UTF-16) and their line ends. A file that is not valid text is refused by `read`, with the name of `read_bytes`, and never rewritten through a guess.
 
@@ -191,14 +207,14 @@ tells, and covers only itself. Listening does not allow reaching, nor the other 
 - `s.read(max)` waits for something and gives at most `max` bytes, and never more than 64 KB at once; empty is the end. `max` below 1 is R001. `s.read_line()` gives a line without `\n` or `\r\n`, also a last one without an end, and None when there is no more.
   A line of more than 1 MB is R013, and one that is not UTF-8 is R004.
 - `s.write(x)` sends all of a Str or Bytes, and two threads that write at once do not mix. That it was sent does not say that the other side has read it. What was sent stays sent when the program fails, and `try` does not close anything.
-- **Every wait ends with the time of the run**, R009, and with Ctrl+C. `x.wait(seconds)` is for a time of one's own: true when `read`, `accept` or `receive` has something to do, which can also be the end of a connection, and false when
-  the time is over. Less than 0 seconds, or NaN, is R001. A whole line may still take longer. `close()` in another thread ends a wait with R010.
+- **Every wait ends with the time of the run**, R009, and with a stop: Ctrl+C, a signal or a cancelled call, also without a limit of time. `x.wait(seconds)` is for a time of one's own: true when `read`, `accept` or `receive` has something to do, which can also be the end of a connection, and false when
+  the time is over. It takes the same times as `wait(seconds)`. A whole line may still take longer. `close()` in another thread ends a wait with R010.
 - `udp()` sends to whom it wants, with `net`, and receives only from the addresses that it sent to; it has a port after the first packet. When that one goes to this computer, the port is open to nobody else, and
   a later packet to another computer is R013: take another `udp()` for that. The same holds for `listen_udp("8080")`. `listen_udp(place)` receives from everybody, and `u.reply(from, x)` answers only an address that `receive`
   gave: any other is R011. A packet has at most 65507 bytes. Packets can be lost or come in another order, as always with UDP.
 - With `--plan`, `connect`, `listen`, `udp` and `listen_udp` are R011: nobody can know what the others would say.
 - In `par_map`, a function that uses files, programs or the network gets a thread for each item, 16 at most, also on a computer with fewer processors, so two ends of a connection can be in two items. When an item fails, the later ones stop waiting.
-  **An item must not wait for a later one where that may not have begun**, or it waits until the time of the run is over:
+  **An item must not wait for a later one where that may not have begun**, or it waits until the time of the run is over, and with `--seconds 0` until somebody stops it:
   - with more than 16 items, or when the system has no more threads to give;
   - inside of another `par_map`, with `--steps`, and when the function, with all that it calls, has a `try` and also changes files or starts programs. These take one item after the other.
 
@@ -252,13 +268,21 @@ Written for a reader that pays for every word.
 - Then the changes, one line per file: `~ src/a.rs +3 -1`, `+ new.txt +10`, `- old.txt -4`, `> from.txt -> to.txt`. With `--plan`, the diffs, and nothing is written.
 - More than 200 lines or 16 KB is cut, and the last line says how much is left and how to see it: `... 812 more lines (--all, or take/skip)`.
 - An error is one line, `R003 7:12 no field "sise" in {name, size}`, then the line of the source, and nothing else. In a file that the program uses it begins with the name: `lib/vec.tanda: R003 7:12 ...`. Errors of the checker come all together, at most 10.
+- After an error, two more things when there are any: `already ran: git; what it did is not taken back`, and `already saved, and not taken back:` with a line for each file that `save()` wrote.
+- Without a limit of time (`--seconds 0`) each line of `print` comes out at once, before the rest and never cut. With `--json`, in tests and in the MCP server lines wait for the end, and then the last 10 MB of them are kept, after a line that says how many are gone.
 - `--json` gives `{"ok":true,"value":...,"printed":[...],"changes":[...]}` or `{"ok":false,"errors":[{"code","line","column","msg","fix"}]}`. An error in a file that the program uses has its name in `file`, and others have no such field.
-- Exit code: 0 well, 1 error while running, 2 refused by the parser or checker.
+  After an error, `ran` and `saved` are there when they have something: names, and changes as in `changes`.
+- Exit code: 0 well, 1 error while running, 2 refused by the parser or checker, 130 stopped.
+- **A stop** is Ctrl+C or a signal to end (SIGTERM, and SIGHUP unless it was ignored from the start, as with `nohup`), and on Windows also Ctrl+Break, closing the console, logging off and shutting down. Programs that were started are stopped, with those that they started. What was not saved is
+  taken back, no temporary file stays, and a line on stderr says `tanda: stopped, no file was changed`, or `tanda: stopped` and what stays, as after an error. A second one ends the process at once: then `tanda undo` takes back what was not finished.
 
 ## 7. Limits
 
 Defaults, which options change: 60 s, 10 million values in one list, 1000 calls deep, 256 MB of text or data in one value, 100 MB per file read, 1000 things open at once. All files of a program together are smaller than 2 GB. Going over is R009, which `try` does not catch.
 There is no limit on steps unless one is given (`--steps N`). Where one operation passes two limits at once, either may be told.
+
+`--seconds 0` is no limit of time, for a program that stays. Only the user can give it, also for the MCP server. What the program waits for keeps a limit of its own: 30 s for a request, as always, and 600 s for a program that it starts. That
+one is then stopped with everything that it started, and it is R012, which `try` catches, because the time of the run is not over.
 
 **Steps.** The same program with the same data takes the same number of steps on every computer and in every implementation, however it works inside. A program that would take more than N ends with R009
 `more than N steps`, at the place of what passed N. What an operation costs is counted when it has ended, so when it fails its own error comes first, and it costs nothing. The exceptions are said here.

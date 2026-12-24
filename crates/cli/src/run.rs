@@ -34,6 +34,25 @@ pub struct Job {
     finished: AtomicBool,
     /// The host while the program runs. Locked during the last step.
     active: Mutex<Option<Arc<LocalHost>>>,
+    /// The same, also after the run
+    seen: Mutex<Option<Arc<LocalHost>>>,
+}
+
+/// What stays after a run that failed or was stopped.
+#[derive(Debug, Default, PartialEq)]
+pub struct Stays {
+    /// Programs that were started and libraries that were called
+    pub ran: Vec<String>,
+    /// What the program wrote with `save()`
+    pub saved: Vec<Change>,
+}
+
+impl Stays {
+    fn of(host: &LocalHost) -> Stays {
+        let mut ran = host.started();
+        ran.sort();
+        Stays { ran, saved: host.saved() }
+    }
 }
 
 impl Job {
@@ -54,6 +73,7 @@ impl Job {
         let mut active = lock(&self.active);
         self.check()?;
         *active = Some(host.clone());
+        *lock(&self.seen) = Some(host.clone());
         Ok(())
     }
     /// What must not be interrupted: `stop` waits for it, and after `stop` it is not done.
@@ -67,21 +87,25 @@ impl Job {
         }
         out
     }
-    /// Closes what is open, and takes back what the run changed in files so far.
+    /// Closes what is open, and takes back what the run changed in files and did not save.
     fn undo(&self) -> Result<(), Error> {
         match lock(&self.active).take() {
-            Some(host) => {
-                host.stop();
-                host.rollback(0)
-            }
+            Some(host) => host.take_back(),
             None => Ok(()),
         }
     }
-    /// From here on the program can do nothing outside of itself, and what it changed in files is taken back. Waits for a run that is
-    /// already writing its files.
+    /// From here on the program can do nothing outside of itself. The programs that it started are stopped, and what it changed in files
+    /// and did not save is taken back. Waits for a run that is already writing its files.
     pub fn stop(&self) -> Result<(), Error> {
         self.stopped.store(true, SeqCst);
-        self.undo()
+        match lock(&self.active).take() {
+            Some(host) => host.stop(),
+            None => Ok(()),
+        }
+    }
+    /// What it leaves behind, after `stop`
+    pub fn stays(&self) -> Stays {
+        lock(&self.seen).as_deref().map(Stays::of).unwrap_or_default()
     }
 }
 
@@ -146,6 +170,9 @@ impl Host for Door<'_> {
     fn print(&self, line: &str) {
         self.0.print(line)
     }
+    fn going(&self) -> Result<(), Error> {
+        self.1.check()
+    }
 }
 
 /// A program as the user gave it
@@ -205,14 +232,16 @@ impl From<Problem> for Failure {
 #[derive(Debug)]
 pub struct Report<T> {
     pub printed: Vec<String>,
-    /// Programs that were started and libraries that were called, for an error: what they did is not taken back.
-    pub ran: Vec<String>,
+    /// There were lines, and they went out as they were printed.
+    pub live: bool,
+    /// For an error: what is not taken back.
+    pub stays: Stays,
     pub end: Result<(T, Vec<Change>), Failure>,
 }
 
 impl<T> Report<T> {
     fn refused(failure: Failure) -> Self {
-        Report { printed: vec![], ran: vec![], end: Err(failure) }
+        Report { printed: vec![], live: false, stays: Stays::default(), end: Err(failure) }
     }
     /// For an error in this program itself, a panic.
     pub fn broken(msg: String) -> Self {
@@ -236,6 +265,8 @@ pub struct Mode {
     pub plan: bool,
     /// The program may read the standard input of this process. A server has its requests there.
     pub stdin: bool,
+    /// Takes the lines of `print` as they come, when the run has no limit of time.
+    pub live: Option<fn(&str)>,
 }
 
 fn options(set: &Settings, mode: Mode) -> Options {
@@ -258,6 +289,7 @@ fn options(set: &Settings, mode: Mode) -> Options {
         seconds: set.seconds,
         args: set.args.clone(),
         stdin: mode.stdin,
+        live: mode.live.filter(|_| set.seconds.is_none()),
         ..Options::default()
     }
 }
@@ -286,10 +318,7 @@ pub fn run<T: Send>(script: &Script, set: &Settings, mode: Mode, job: &Job, view
             .and_then(|value| view(&value))
             .and_then(|shown| job.last(|| host.commit()).map(|changes| (shown, changes)));
         let end = end.map_err(|error| failed(error, job, &sources));
-        let mut ran = host.started();
-        ran.sort();
-        ran.dedup();
-        Report { printed: host.printed(), ran, end }
+        Report { printed: host.printed(), live: host.is_live(), stays: Stays::of(&host), end }
     };
     guarded(work).unwrap_or_else(|panic| {
         let back = job.undo().err().map(|e| format!("; {e}")).unwrap_or_default();
@@ -319,7 +348,8 @@ pub fn tests(script: &Script, set: &Settings, job: &Job) -> Result<Vec<Tested>, 
         let program = check(&mut sources, script, set).map_err(|diags| problems(diags, &sources))?;
         let mut out = vec![];
         for (index, (name, _)) in program.tests.iter().enumerate() {
-            let host = Arc::new(LocalHost::new(options(set, Mode::default())).map_err(|e| Problem::error(e, &sources))?);
+            let set_up = Options { hold: true, ..options(set, Mode::default()) };
+            let host = Arc::new(LocalHost::new(set_up).map_err(|e| Problem::error(e, &sources))?);
             let door = Door(&host, job);
             let end = door
                 .declare(&program.needs)

@@ -80,7 +80,7 @@ printf '%s\n' \
 - Las llamadas se ejecutan en paralelo, así que sus respuestas pueden llegar en otro orden. Relacionalas por su `id`.
 - `notifications/cancelled` detiene una llamada. No cambia ningún archivo, y esa llamada no recibe respuesta.
 - Cuando se termina su entrada, el servidor espera las llamadas que siguen en curso, y termina.
-- Cada llamada tiene el límite de tiempo de `--seconds`; si no se da, 60 segundos.
+- Cada llamada tiene el límite de tiempo de `--seconds`; si no se da, 60 segundos. Con `--seconds 0` no hay límite, y ningún programa lo puede pedir. Una llamada cancelada termina en cualquier caso.
 
 | Código | Cuándo |
 |---|---|

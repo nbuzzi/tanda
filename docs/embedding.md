@@ -82,6 +82,7 @@ without `..`, and has to decide itself what it opens. Whoever needs more, such a
 
 Nothing, unless the host gives it. `Nothing` refuses files, programs, the network and variables with R011, and drops what is printed. `Prints(|line| ...)` gets each line. For more, write your own `Host`, the trait that the command uses too:
 `program.needs()` is what the program declared, `declare` and `commit` are yours to call, and after an error the call has taken back what the host still kept to itself, with `rollback`.
+A program that calls `save()` or `wait(1)` asks the host as well. A host that knows `save()` makes the changes final there, and a later `rollback` does not go behind it.
 
 ## Limits
 
@@ -89,7 +90,7 @@ Nothing, unless the host gives it. `Nothing` refuses files, programs, the networ
 
 - `steps` counts calls, turns of loops and work on big data, as [SPEC.md](../SPEC.md) says in section 7. The same call takes the same number on every computer, so take what a normal call needs (`caller.steps()`) and allow a few times as much. The
   default is no limit.
-- `seconds` is looked at now and then, not at every step. It is the net below the other one, for a host that is slow and for data that is large.
+- `seconds` is looked at now and then, not at every step. It is the net below the other one, for a host that is slow and for data that is large. `None` is no limit. At the same moments the host is asked with `going`, and its R009 ends the call.
 - `items`, `bytes` and `depth` are for one list, one text, and calls inside of each other. Arguments have to keep to them too.
 
 ## The stack

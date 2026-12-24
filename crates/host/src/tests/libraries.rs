@@ -108,6 +108,6 @@ fn a_plan_calls_nothing() {
 
 #[test]
 fn not_after_the_time_is_over() {
-    let p = with_library(|o| o.seconds = 0);
+    let p = with_library(|o| o.seconds = Some(0));
     assert_eq!(same(&p, "./shapes.so").unwrap_err().code, "R009");
 }

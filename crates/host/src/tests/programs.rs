@@ -29,7 +29,7 @@ fn output_code_and_input() {
     assert_eq!(out(&p.run("exec", "echo", &["$HOME; `x`", "*", "a b"]).unwrap()).1, "$HOME; `x` * a b\n", "there is no shell");
     let both = sh(&p, "head -c 3000000 /dev/zero | tr '\\0' e >&2; head -c 3000000 /dev/zero | tr '\\0' o").unwrap();
     assert_eq!((out(&both).1.len(), out(&both).2.len()), (3_000_000, 3_000_000));
-    assert_eq!(p.host.started().len(), 11);
+    assert_eq!(p.host.started(), ["sh", "cat", "true", "echo"], "each one once");
 }
 
 #[test]
@@ -64,7 +64,7 @@ fn alive(pid: &str) -> bool {
 
 #[test]
 fn time_is_over_for_the_whole_family() {
-    let p = Project::with(&[], |o| o.seconds = 1);
+    let p = Project::with(&[], |o| o.seconds = Some(1));
     let start = Instant::now();
     let e = sh(&p, "echo started; sh -c 'sleep 50 & echo $! > pid; wait' & wait").unwrap_err();
     assert!(e.code == "R009" && e.msg.contains("stopped after 1 s") && e.msg.contains("started"), "{e}");
@@ -122,7 +122,7 @@ fn output_is_whole_however_late_it_is_read() {
 #[test]
 fn output_is_whole_when_the_pipe_stays_open_and_the_time_is_over() {
     // The program ends in time, and nobody looks before the time is over. Something that says nothing keeps both pipes open.
-    let p = Project::with(&[], |o| o.seconds = 1);
+    let p = Project::with(&[], |o| o.seconds = Some(1));
     let fill = "head -c 50000 /dev/zero | tr '\\0'";
     let script = format!("sleep 50 & echo $! > pid; {fill} o; {fill} e >&2; echo end; echo end >&2");
     let (_, o, e) = late(3, || out(&sh(&p, &script).unwrap()));
@@ -133,11 +133,11 @@ fn output_is_whole_when_the_pipe_stays_open_and_the_time_is_over() {
 
 #[test]
 fn a_program_that_is_stopped_still_says_its_last_words() {
-    let p = Project::with(&[], |o| o.seconds = 1);
+    let p = Project::with(&[], |o| o.seconds = Some(1));
     let e = late(3, || sh(&p, "echo last words; sleep 50").unwrap_err());
     assert!(e.code == "R009" && e.msg.ends_with(": last words"), "{e}");
 
-    let p = Project::with(&[], |o| o.seconds = 1);
+    let p = Project::with(&[], |o| o.seconds = Some(1));
     let start = Instant::now();
     let e = p.run("exec", "yes", &["without end"]).unwrap_err();
     assert!(e.code == "R009" && e.msg.contains("without end"), "{e}");
@@ -186,7 +186,7 @@ fn a_program_can_close_its_output_and_go_on() {
 #[test]
 #[cfg(target_os = "linux")]
 fn a_program_that_reads_its_own_output() {
-    let p = Project::with(&[], |o| o.seconds = 3);
+    let p = Project::with(&[], |o| o.seconds = Some(3));
     let start = Instant::now();
     let _ = sh(&p, "cat < /proc/self/fd/1 > /dev/null & yes | head -c 9000000");
     assert!(start.elapsed() < Duration::from_secs(8), "{:?}", start.elapsed());
@@ -352,4 +352,92 @@ fn speed() {
     time("undo of 2000 files", 1, &mut || assert_eq!(p.undo().len(), 2000));
     p.ok("rename", &["m2", "z"]);
     time("commit of a folder of 1000 files", 1, &mut || assert_eq!(p.commit().len(), 1000));
+}
+
+/// Waits for a state, and fails only when it never comes.
+fn until(what: &str, mut there: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !there() {
+        assert!(start.elapsed() < Duration::from_secs(60), "never: {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_stop_ends_programs_and_takes_back_files() {
+    let p = Project::with(&[("a", "0"), ("b", "0")], |o| o.seconds = None);
+    p.ok("write", &["a", "1"]);
+    p.ok("save", &[]);
+    p.ok("write", &["b", "1"]);
+    std::thread::scope(|scope| {
+        let run = scope.spawn(|| sh(&p, "sleep 600 & echo $! > pid; wait"));
+        until("the program", || fs::read_to_string(p.root.join("pid")).is_ok_and(|pid| pid.ends_with('\n')));
+        assert_eq!(p.disk("b"), "1");
+        p.host.stop().unwrap();
+        let e = run.join().unwrap().unwrap_err();
+        assert_eq!((e.code, &*e.msg), ("R009", "stopped"));
+    });
+    let pid = p.disk("pid");
+    until("the end of the program that it started", || !alive(pid.trim()));
+    assert_eq!((p.disk("a"), p.disk("b")), ("1".into(), "0".into()));
+    // Nothing comes after it.
+    assert_eq!(sh(&p, "echo x > late").unwrap_err().msg, "stopped");
+    assert_eq!(p.call("write", &["b", "2"]).and_then(|_| p.call("save", &[])).unwrap_err().msg, "stopped");
+    assert_eq!(p.host.going().unwrap_err().msg, "stopped");
+    assert!(p.host.commit().is_err());
+    assert_eq!((p.disk("b"), p.there("late")), ("0".into(), false));
+}
+
+#[test]
+fn a_stop_wakes_up_who_waits() {
+    let p = Project::with(&[], |o| o.seconds = None);
+    std::thread::scope(|scope| {
+        let run = scope.spawn(|| p.host.call("wait", &[Value::Float(1e9)], &[]));
+        std::thread::sleep(Duration::from_millis(20));
+        p.host.stop().unwrap();
+        assert_eq!(run.join().unwrap().unwrap_err().msg, "stopped");
+    });
+}
+
+#[test]
+fn waiting() {
+    let p = Project::with(&[], |o| o.seconds = None);
+    let wait = |seconds: f64| p.host.call("wait", &[Value::Float(seconds)], &[]);
+    let start = Instant::now();
+    assert_eq!(wait(0.03), Ok(Value::Unit));
+    assert!(start.elapsed() >= Duration::from_millis(30));
+    assert_eq!(wait(0.0), Ok(Value::Unit));
+    for bad in [-0.5, f64::NAN, f64::INFINITY] {
+        assert_eq!(wait(bad).unwrap_err().code, "R001", "{bad}");
+    }
+    let p = Project::with(&[], |o| o.seconds = Some(1));
+    let e = p.host.call("wait", &[Value::Float(1e300)], &[]).unwrap_err();
+    assert_eq!(e.code, "R001", "{e}");
+    let e = p.host.call("wait", &[Value::Float(1e9)], &[]).unwrap_err();
+    assert_eq!((e.code, &*e.msg), ("R009", "the program took more than 1 s"));
+}
+
+#[test]
+fn no_limit_of_time_is_no_large_number() {
+    for (seconds, limited) in [(None, false), (Some(u64::MAX), false), (Some(1000), true)] {
+        let p = Project::with(&[], |o| o.seconds = seconds);
+        assert_eq!(p.host.left().unwrap().is_some(), limited, "{seconds:?}");
+        assert_eq!(out(&sh(&p, "echo x").unwrap()).1, "x\n");
+    }
+    let p = Project::with(&[], |o| o.seconds = Some(0));
+    assert_eq!(p.host.left().unwrap_err().code, "R009");
+}
+
+#[test]
+fn what_is_printed_does_not_grow_without_a_limit_of_time() {
+    let line = "x".repeat(1 << 20);
+    let print = |seconds| {
+        let p = Project::with(&[], |o| o.seconds = seconds);
+        (0..30).for_each(|i| p.host.print(&format!("{i} {line}")));
+        p.host.printed()
+    };
+    assert_eq!(print(Some(60)).len(), 30);
+    let kept = print(None);
+    assert_eq!(kept[0], "... 21 earlier lines are gone");
+    assert!(kept.len() == 10 && kept[9].starts_with("29 "), "{}", kept.len());
 }

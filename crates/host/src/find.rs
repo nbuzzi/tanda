@@ -11,7 +11,6 @@ use std::fs;
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::time::Instant;
 use tanda_core::Error;
 
 pub const HITS: usize = 10_000;
@@ -28,8 +27,11 @@ pub struct Scope<'a> {
     pub root: &'a Path,
     pub resolve: &'a dyn Fn(&str) -> Result<PathBuf, Error>,
     pub may_read: &'a dyn Fn(&Path) -> bool,
-    pub until: Instant,
+    /// An error when the time is over or the run was stopped
+    pub in_time: InTime<'a>,
 }
+
+pub type InTime<'a> = &'a (dyn Fn() -> Result<(), Error> + Sync);
 
 /// The files that fit, sorted by path. Without glob characters the pattern names a file, or a folder with everything in it.
 pub fn files(scope: &Scope, pattern: &str) -> Result<Vec<Item>, Error> {
@@ -118,7 +120,7 @@ impl Walk<'_> {
     }
 
     fn folder(&mut self, folder: &Path, inside: &str, level: usize) -> Result<(), Error> {
-        in_time(self.scope.until)?;
+        (self.scope.in_time)()?;
         let tree = self.scope.tree;
         let items = tree.list(folder)?;
         let before = self.rules.len();
@@ -158,13 +160,6 @@ impl Walk<'_> {
     }
 }
 
-fn in_time(until: Instant) -> Result<(), Error> {
-    match Instant::now() < until {
-        true => Ok(()),
-        false => Err(Error::new("R009", "the time for this program is over")),
-    }
-}
-
 pub struct Hit {
     pub path: String,
     pub line: usize,
@@ -172,7 +167,7 @@ pub struct Hit {
 }
 
 /// The lines that fit, in the order of the files.
-pub fn search(items: Vec<Item>, pattern: &str, max: u64, until: Instant) -> Result<Vec<Hit>, Error> {
+pub fn search(items: Vec<Item>, pattern: &str, max: u64, in_time: InTime) -> Result<Vec<Hit>, Error> {
     let bad = |e: regex::Error| {
         Error::new("R004", format!("bad regex {pattern:?}: {}", e.to_string().lines().last().unwrap_or("").trim_start_matches("error: ")))
     };
@@ -186,7 +181,7 @@ pub fn search(items: Vec<Item>, pattern: &str, max: u64, until: Instant) -> Resu
         line,
         whole,
         max,
-        until,
+        in_time,
         next: AtomicUsize::new(0),
         count: AtomicUsize::new(0),
         size: AtomicUsize::new(0),
@@ -212,24 +207,24 @@ pub fn search(items: Vec<Item>, pattern: &str, max: u64, until: Instant) -> Resu
     Ok(parts.into_iter().flat_map(|(_, hits)| hits).collect())
 }
 
-struct Search {
+struct Search<'a> {
     line: Regex,
     whole: Option<Regex>,
     max: u64,
-    until: Instant,
+    in_time: InTime<'a>,
     next: AtomicUsize,
     count: AtomicUsize,
     size: AtomicUsize,
     stop: AtomicBool,
 }
 
-impl Search {
+impl Search<'_> {
     fn work(&self, items: &[Item]) -> Result<Vec<(usize, Vec<Hit>)>, Error> {
         let mut out = vec![];
         while !self.stop.load(Ordering::Relaxed) {
             let i = self.next.fetch_add(1, Ordering::Relaxed);
             let Some(item) = items.get(i) else { break };
-            let hits = in_time(self.until).and_then(|_| self.file(item)).inspect_err(|_| self.stop.store(true, Ordering::Relaxed))?;
+            let hits = (self.in_time)().and_then(|_| self.file(item)).inspect_err(|_| self.stop.store(true, Ordering::Relaxed))?;
             if !hits.is_empty() {
                 out.push((i, hits));
             }

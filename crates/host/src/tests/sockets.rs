@@ -112,8 +112,11 @@ fn both_ends_talk() {
     for bad in [0, -1, i64::MIN] {
         fails(&p, "R001 read takes", "tcp.read", &[a.clone(), n(bad)]);
     }
-    for bad in [-0.1, f64::NAN, f64::NEG_INFINITY] {
-        fails(&p, "R001 wait takes", "tcp.wait", &[a.clone(), secs(bad)]);
+    // The same rule and the same words as in `wait(seconds)`
+    for (bad, shown) in [(-0.1, "-0.1"), (f64::NAN, "NaN"), (f64::NEG_INFINITY, "-inf"), (f64::INFINITY, "inf"), (1e300, "1e300")] {
+        let e = format!("R001 wait takes seconds from 0 to 1e19, and not {shown}");
+        fails(&p, &e, "tcp.wait", &[a.clone(), secs(bad)]);
+        fails(&p, &e, "wait", &[secs(bad)]);
     }
 }
 
@@ -180,8 +183,8 @@ fn waiting_with_a_time_of_its_own_is_no_error() {
     assert_eq!(wait("listener.wait", &l, 0.12), Value::Bool(false));
     let a = ok(&p, "connect", &[s(&format!("localhost:{}", port_of(&p, &l)))]);
     // Far more than a clock can count, and it comes at once.
-    assert_eq!(wait("listener.wait", &l, f64::INFINITY), Value::Bool(true));
-    assert_eq!(wait("listener.wait", &l, 1e300), Value::Bool(true), "it is still there");
+    assert_eq!(wait("listener.wait", &l, 1.8e19), Value::Bool(true));
+    assert_eq!(wait("listener.wait", &l, 1e18), Value::Bool(true), "it is still there");
     let b = ok(&p, "listener.accept", one(&l));
     assert_eq!(wait("tcp.wait", &a, 0.01), Value::Bool(false));
     ok(&p, "tcp.write", &[b, s("x\ny")]);
@@ -227,14 +230,14 @@ fn closing_ends_every_wait() {
 
 #[test]
 fn the_time_of_the_run_ends_every_wait() {
-    let p = Project::with(&[], |o| o.seconds = 1);
+    let p = Project::with(&[], |o| o.seconds = Some(1));
     let l = ok(&p, "listen", &[s("0")]);
     let (a, _out) = outside(&p);
     std::thread::scope(|scope| {
         for (name, args) in [
             ("listener.accept", vec![l.clone()]),
             ("tcp.read", vec![a.clone(), n(1)]),
-            ("tcp.wait", vec![a.clone(), secs(f64::INFINITY)]),
+            ("tcp.wait", vec![a.clone(), secs(1.8e19)]),
             // Nobody reads it, so it does not fit into what the system keeps.
             ("tcp.write", vec![a.clone(), Value::str("x".repeat(100 << 20))]),
         ] {
@@ -244,23 +247,83 @@ fn the_time_of_the_run_ends_every_wait() {
     });
 }
 
+/// Somebody who does not answer: the room for connections that nobody accepted is full, so the system leaves the next ones waiting.
+#[cfg(target_os = "linux")]
+fn silent() -> (TcpListener, Vec<TcpStream>) {
+    use std::os::fd::AsRawFd;
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    // SAFETY: the socket is open and listens already. This only makes its room smaller.
+    assert_eq!(unsafe { libc::listen(l.as_raw_fd(), 0) }, 0);
+    let to = l.local_addr().unwrap();
+    let mut full = vec![];
+    while let Ok(stream) = TcpStream::connect_timeout(&to, Duration::from_millis(500)) {
+        full.push(stream);
+        assert!(full.len() < 100, "it always answers");
+    }
+    (l, full)
+}
+
 #[test]
-fn stopping_the_run_ends_every_wait() {
-    let p = Project::new(&[]);
+fn stopping_the_run_ends_every_wait_also_without_a_limit_of_time() {
+    let p = Project::with(&[("a", "0")], |o| o.seconds = None);
     let l = ok(&p, "listen", &[s("0")]);
-    let (a, _out) = outside(&p);
+    let u = ok(&p, "listen_udp", &[s("0")]);
+    let (a, mut out) = outside(&p);
+    let (full, _nobody_reads) = outside(&p);
+    p.ok("write", &["a", "1"]);
+    let mut waits = vec![
+        ("listener.accept", vec![l.clone()]),
+        ("listener.wait", vec![l, secs(1e18)]),
+        ("tcp.read", vec![a.clone(), n(1)]),
+        ("tcp.read_line", vec![a.clone()]),
+        ("tcp.wait", vec![a, secs(1e18)]),
+        ("tcp.write", vec![full.clone(), Value::str("x".repeat(100 << 20))]),
+        // One of the two waits for the other.
+        ("tcp.write", vec![full, Value::str("y".repeat(100 << 20))]),
+        ("udp.receive", vec![u.clone()]),
+        ("udp.wait", vec![u, secs(1e18)]),
+    ];
+    #[cfg(target_os = "linux")]
+    let nobody = silent();
+    #[cfg(target_os = "linux")]
+    waits.push(("connect", vec![s(&nobody.0.local_addr().unwrap().to_string())]));
+    waits.push(("wait", vec![secs(1e18)]));
     std::thread::scope(|scope| {
-        let (p, l, a) = (&p, &l, &a);
-        let first = scope.spawn(move || call(p, "listener.accept", one(l)).unwrap_err());
-        let second = scope.spawn(move || call(p, "tcp.read", &[a.clone(), n(1)]).unwrap_err());
+        let p = &p;
+        let waits: Vec<_> = waits.into_iter().map(|(name, args)| (name, scope.spawn(move || call(p, name, &args)))).collect();
         soon();
-        p.host.stop();
-        for e in [first.join().unwrap(), second.join().unwrap()] {
-            assert!(matches!(e.code, "R009" | "R010"), "{e}");
+        let start = Instant::now();
+        let early: Vec<_> = waits.iter().map(|(_, wait)| wait.is_finished()).collect();
+        p.host.stop().unwrap();
+        for ((name, wait), early) in waits.into_iter().zip(early) {
+            let end = wait.join().unwrap();
+            assert!(!early, "{name} did not wait: {end:?}");
+            let e = end.unwrap_err();
+            assert!(e.to_string() == "R009 stopped" || e.to_string().ends_with(" is closed"), "{name}: {e}");
         }
+        // To reach an address may take 30 seconds, and nobody waits for that.
+        assert!(start.elapsed() < Duration::from_secs(20), "{:?}", start.elapsed());
     });
+    assert_eq!((out.read(&mut [0]).unwrap(), p.disk("a")), (0, "0".into()));
     fails(&p, "R009 stopped", "listen", &[s("0")]);
     fails(&p, "R009 stopped", "connect", &[s("127.0.0.1:1")]);
+}
+
+#[test]
+fn a_save_leaves_connections_open_and_an_error_closes_them() {
+    let p = Project::with(&[], |o| o.seconds = None);
+    let (a, mut out) = outside(&p);
+    for turn in ["1", "2"] {
+        p.ok("write", &["a", turn]);
+        p.ok("save", &[]);
+        ok(&p, "tcp.write", &[a.clone(), s("x")]);
+        out.read_exact(&mut [0]).unwrap();
+        out.write_all(b"y\n").unwrap();
+        assert_eq!(ok(&p, "tcp.read_line", one(&a)), Value::some(s("y")));
+    }
+    p.ok("write", &["a", "3"]);
+    p.host.take_back().unwrap();
+    assert_eq!((out.read(&mut [0]).unwrap(), p.disk("a")), (0, "2".into()));
 }
 
 #[test]

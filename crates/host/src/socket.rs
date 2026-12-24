@@ -232,10 +232,10 @@ impl LocalHost {
     /// How long the next piece of a wait may be, or the error that ends it: the time is over, the run was stopped, or another thread of
     /// `par_map` failed before. Everything that waits asks here.
     fn piece(&self) -> Result<Duration, Error> {
-        if self.stopped.load(SeqCst) || tanda_core::host::given_up() {
+        if tanda_core::host::given_up() {
             return Err(crate::stopped());
         }
-        Ok(self.left()?.min(PIECE))
+        Ok(self.left()?.map_or(PIECE, |left| left.min(PIECE)))
     }
 
     /// Tries until it works or fails. None when `end` came first.
@@ -416,7 +416,7 @@ impl LocalHost {
             }
             "tcp.wait" => {
                 let mut one = [0];
-                self.wait(&wait, args, || match lock(&tcp.input).left() {
+                self.ready(&wait, args, || match lock(&tcp.input).left() {
                     [] => tcp.stream.peek(&mut one).map(|_| ()),
                     _ => Ok(()),
                 })
@@ -447,13 +447,8 @@ impl LocalHost {
     }
 
     /// `x.wait(seconds)`: is there something, before this time is over?
-    fn wait<S: Raw>(&self, wait: &Wait<S>, args: &[Value], step: impl FnMut() -> io::Result<()>) -> Result<Value, Error> {
-        let Some(Value::Float(seconds)) = args.get(1) else { return Err(wrong()) };
-        if seconds.is_nan() || *seconds < 0.0 {
-            return Err(Error::new("R001", format!("wait takes seconds, 0 or more, and not {seconds}")));
-        }
-        // More than a clock can count is no end.
-        let end = Duration::try_from_secs_f64(*seconds).ok().and_then(|time| Instant::now().checked_add(time));
+    fn ready<S: Raw>(&self, wait: &Wait<S>, args: &[Value], step: impl FnMut() -> io::Result<()>) -> Result<Value, Error> {
+        let end = crate::until(args, 1)?;
         // An error is something too: whoever reads next gets it.
         Ok(Value::Bool(self.until(wait, end, step)?.is_some()))
     }
@@ -474,7 +469,7 @@ impl LocalHost {
                 })?;
                 self.keep_tcp(stream.map_err(|e| network(format!("cannot accept a connection: {e}")))?)
             }
-            "listener.wait" => self.wait(&wait, args, || {
+            "listener.wait" => self.ready(&wait, args, || {
                 let mut next = lock(&listener.next);
                 if next.is_none() {
                     *next = Some(accept()?);
@@ -551,7 +546,7 @@ impl LocalHost {
                 let (from, data) = packet.map_err(|e| network(format!("cannot receive: {e}")))?;
                 Ok(Value::Tuple(Arc::new(vec![Value::str(show(from)), Value::Bytes(Arc::new(data))])))
             }
-            "udp.wait" => self.wait(&wait, args, || {
+            "udp.wait" => self.ready(&wait, args, || {
                 let mut inbox = lock(&udp.inbox);
                 let next = take(&mut inbox)?;
                 inbox.next = Some(next);

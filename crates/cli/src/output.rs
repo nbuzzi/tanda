@@ -1,5 +1,5 @@
 //! What a reader sees who pays for every word: SPEC, section 6.
-use crate::run::{Failure, Problem, Report, Tested};
+use crate::run::{Failure, Problem, Report, Stays, Tested};
 use serde_json::{json, Value as Json};
 use tanda_core::{Change, Error, Value};
 
@@ -184,16 +184,27 @@ pub fn text(report: &Report<Shown>, plan: bool, how: Cut) -> (String, String) {
         Ok((value, list)) => {
             let mut out = body(&report.printed, &value.text, how);
             under(&mut out, &changes(list, plan, how));
-            (if out.is_empty() { value.alone.into() } else { out }, String::new())
+            (if out.is_empty() && !report.live { value.alone.into() } else { out }, String::new())
         }
         Err(failure) => {
             let mut error = failed(failure);
-            if !report.ran.is_empty() {
-                under(&mut error, &format!("already ran: {}; what it did is not taken back", report.ran.join(", ")));
-            }
+            under(&mut error, &stays(&report.stays, how));
             (body(&report.printed, "", how), error)
         }
     }
+}
+
+/// What a run that failed or was stopped leaves behind, and "" when that is nothing.
+pub fn stays(stays: &Stays, how: Cut) -> String {
+    let mut out = String::new();
+    if !stays.ran.is_empty() {
+        out = format!("already ran: {}; what it did is not taken back", stays.ran.join(", "));
+    }
+    if !stays.saved.is_empty() {
+        under(&mut out, "already saved, and not taken back:");
+        under(&mut out, &changes(&stays.saved, false, how));
+    }
+    out
 }
 
 pub fn failed(failure: &Failure) -> String {
@@ -280,8 +291,11 @@ pub fn json(report: &Report<Json>, plan: bool) -> Json {
             if !report.printed.is_empty() {
                 out["printed"] = report.printed.clone().into();
             }
-            if !report.ran.is_empty() {
-                out["ran"] = report.ran.clone().into();
+            if !report.stays.ran.is_empty() {
+                out["ran"] = report.stays.ran.clone().into();
+            }
+            if !report.stays.saved.is_empty() {
+                out["saved"] = report.stays.saved.iter().map(|c| change_json(c, false)).collect();
             }
             out
         }
@@ -332,7 +346,12 @@ mod tests {
         show(&value)
     }
     fn good(value: Value, printed: &[&str], list: Vec<Change>) -> Report<Shown> {
-        Report { printed: printed.iter().map(|s| s.to_string()).collect(), ran: vec![], end: Ok((Shown::new(&value), list)) }
+        Report {
+            printed: printed.iter().map(|s| s.to_string()).collect(),
+            live: false,
+            stays: Stays::default(),
+            end: Ok((Shown::new(&value), list)),
+        }
     }
     fn whole(report: &Report<Shown>, plan: bool) -> String {
         text(report, plan, Cut::Command).0
@@ -480,6 +499,10 @@ mod tests {
         assert_eq!(failed_json(&all)["errors"].as_array().unwrap().len(), 10);
     }
 
+    fn some_stays() -> Stays {
+        Stays { ran: vec!["git".into()], saved: vec![edit("a", "edit", 1, 2)] }
+    }
+
     #[test]
     fn a_long_line_is_shown_near_the_error() {
         let line = format!("{}HERE{}", "a".repeat(1000), "b".repeat(1000));
@@ -491,18 +514,26 @@ mod tests {
 
     #[test]
     fn a_failed_run_says_what_it_printed_and_started() {
-        let report = Report::<Shown> { printed: vec!["one".into()], ran: vec!["git".into()], end: Err(a_problem().into()) };
+        let report = Report::<Shown> { printed: vec!["one".into()], live: false, stays: some_stays(), end: Err(a_problem().into()) };
         let (out, error) = text(&report, false, Cut::Command);
         assert_eq!(out, "one\n");
-        assert!(error.ends_with("let x = j.sise;\nalready ran: git; what it did is not taken back"));
+        let ran = "already ran: git; what it did is not taken back";
+        assert!(error.ends_with(&format!("let x = j.sise;\n{ran}\nalready saved, and not taken back:\n~ a +1 -2")), "{error}");
+        let only = Stays { ran: vec!["git".into()], saved: vec![] };
+        assert_eq!((stays(&only, Cut::No), stays(&Stays::default(), Cut::No)), (ran.into(), String::new()));
     }
 
     #[test]
     fn json_form() {
-        let report = Report { printed: vec!["p".into()], ran: vec![], end: Ok((json!([1]), vec![edit("a", "edit", 1, 2)])) };
+        let report = Report {
+            printed: vec!["p".into()],
+            live: false,
+            stays: Stays::default(),
+            end: Ok((json!([1]), vec![edit("a", "edit", 1, 2)])),
+        };
         let expected = r#"{"ok":true,"value":[1],"printed":["p"],"changes":[{"path":"a","kind":"edit","added":1,"removed":2}]}"#;
         assert_eq!(json(&report, false).to_string(), expected);
-        let report = Report { printed: vec![], ran: vec![], end: Err(a_problem().into()) };
+        let report = Report { printed: vec![], live: false, stays: Stays::default(), end: Err(a_problem().into()) };
         let expected =
             r#"{"ok":false,"errors":[{"code":"R003","line":7,"column":12,"msg":"no field \"sise\" in {name, size}","fix":null}]}"#;
         assert_eq!(json(&report, false).to_string(), expected);

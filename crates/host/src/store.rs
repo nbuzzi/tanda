@@ -2,10 +2,11 @@
 use crate::disk::{self, trouble, Seal};
 use crate::paths;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File};
 use std::io;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Mutex;
 use tanda_core::Error;
 
 pub const FOLDER: &str = ".tanda/undo";
@@ -69,11 +70,14 @@ pub struct Run {
     folder: Option<(PathBuf, File)>,
     numbers: u32,
     journal: Journal,
+    /// The program calls `save`, so it stays: each step waits for the disk, and a power cut does no more than a crash. Runs that write once
+    /// and end do not pay for that.
+    pub lasting: bool,
 }
 
 impl Run {
     pub fn new(root: &Path) -> Run {
-        Run { root: root.into(), folder: None, numbers: 0, journal: Journal::default() }
+        Run { root: root.into(), folder: None, numbers: 0, journal: Journal::default(), lasting: false }
     }
 
     fn open(&mut self) -> io::Result<PathBuf> {
@@ -89,7 +93,14 @@ impl Run {
         if disk::look(&ignore)?.is_none() {
             fs::write(&ignore, "*\n")?;
         }
-        let folder = all.join(format!("{:020}-{}", disk::now(), std::process::id()));
+        // Later ones have a larger number, also when the clock stands still or goes back.
+        static LAST: Mutex<u64> = Mutex::new(0);
+        let number = {
+            let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+            *last = disk::now().max(*last + 1);
+            *last
+        };
+        let folder = all.join(format!("{number:020}-{}", std::process::id()));
         fs::create_dir(&folder)?;
         let lock = File::options().write(true).create_new(true).open(folder.join("lock"))?;
         lock.lock()?;
@@ -101,7 +112,28 @@ impl Run {
         let Some((folder, _)) = &self.folder else { return Ok(()) };
         let temp = folder.join("journal.tmp");
         fs::write(&temp, serde_json::to_vec(&self.journal)?)?;
-        fs::rename(temp, folder.join("journal.json"))
+        if self.lasting {
+            disk::settle(&temp)?;
+        }
+        fs::rename(temp, folder.join("journal.json"))?;
+        if self.lasting {
+            // The folder itself, and the names of those above it, which may be new
+            folder.ancestors().take_while(|above| above.starts_with(&self.root)).for_each(disk::settle_folder);
+        }
+        Ok(())
+    }
+
+    /// The changes themselves are on the disk before the journal says that they are complete.
+    fn settle(&self) {
+        let mut folders = BTreeSet::new();
+        for entry in &self.journal.entries {
+            let path = self.root.join(&entry.path);
+            if entry.after.is_file() {
+                let _ = disk::settle(&path); // a started program may have taken it away since
+            }
+            folders.extend(path.parent().map(PathBuf::from));
+        }
+        folders.iter().for_each(|folder| disk::settle_folder(folder));
     }
 
     /// Does all of it. After an error everything is as before, and the message says so when that was not possible.
@@ -155,6 +187,9 @@ impl Run {
         // The backups of files that are replaced come first: they change nothing that anyone sees.
         for (path, kept) in puts {
             trouble::step().and_then(|_| disk::link_or_copy(path, &kept)).map_err(at(path))?;
+            if self.lasting {
+                let _ = disk::settle(&kept); // undo notices a damaged copy
+            }
         }
         self.journal.later.retain(|(path, _)| !plan.iter().any(|e| e.path == *path));
         self.journal.entries.extend(plan.iter().cloned());
@@ -202,7 +237,7 @@ impl Run {
         if let Some((folder, lock)) = self.folder.take() {
             let _ = lock.unlock(); // closing it does the same, unless a program is being started in this moment
             drop(lock);
-            let _ = fs::remove_dir_all(folder); // only our own copies: what stays is removed with the old runs
+            let _ = forget(&folder); // only our own copies: what stays is removed with the old runs
         }
         self.journal = Journal::default();
     }
@@ -238,6 +273,9 @@ impl Run {
         if !fits {
             self.journal = Journal { dropped: true, bytes: Some(0), ..Default::default() };
         }
+        if self.lasting {
+            self.settle();
+        }
         let saved = self.save();
         if !fits && saved.is_ok() {
             for number in 1..=self.numbers {
@@ -245,7 +283,7 @@ impl Run {
             }
         }
         let _ = lock.unlock(); // as in discard
-        *self = Run::new(&self.root);
+        *self = Run { lasting: self.lasting, ..Run::new(&self.root) };
         match saved.and_then(|_| prune(&self.root)) {
             Err(e) => Some(format!("note: {FOLDER} could not be completed: {e}")),
             Ok(()) => (!fits).then(|| "note: these changes measure more than 200 MB, and undo cannot take them back".into()),
@@ -286,6 +324,14 @@ fn runs(root: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(out)
 }
 
+/// Removes a run. Its journal goes first: without it, what is left after a crash is known to be garbage.
+fn forget(run: &Path) -> io::Result<()> {
+    match fs::remove_file(run.join("journal.json")) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => fs::remove_dir_all(run),
+    }
+}
+
 fn load(run: &Path) -> io::Result<Journal> {
     Ok(serde_json::from_slice(&fs::read(run.join("journal.json"))?)?)
 }
@@ -312,7 +358,7 @@ fn prune(root: &Path) -> io::Result<()> {
         };
         (count, bytes) = (count + 1, bytes + size);
         if count > RUNS || bytes > BYTES {
-            fs::remove_dir_all(run)?;
+            forget(run)?;
             bytes = BYTES + 1; // and everything older
         }
     }
@@ -466,6 +512,6 @@ pub fn undo<T>(root: &Path, look: impl FnOnce(&[Undone]) -> T) -> Result<T, Erro
         let list: Vec<String> = failed.iter().map(|(p, why)| format!("{}: {why}", paths::shown(root, p))).collect();
         return fail(format!("some files were not taken back, and undo can be run again: {}", list.join("; ")));
     }
-    fs::remove_dir_all(&run).map_err(broken)?;
+    forget(&run).map_err(broken)?;
     Ok(seen)
 }

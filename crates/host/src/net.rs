@@ -7,7 +7,8 @@ use ureq::http::{HeaderName, HeaderValue, Request};
 use url::{Host, Url};
 
 const HOPS: usize = 10;
-const SECONDS: u64 = 30;
+/// For one request, also when the run has no limit of time
+const SECONDS: Duration = Duration::from_secs(30);
 
 /// The name or address of a computer, in the one form in which all are compared.
 pub fn host(name: &str) -> Option<Host> {
@@ -161,7 +162,7 @@ pub fn fetch(
     ask: Ask,
     allowed: &dyn Fn(&Url) -> Result<(), Error>,
     max: u64,
-    time: Duration,
+    time: Option<Duration>,
 ) -> Result<Resp, Error> {
     let Ask { mut method, mut body, headers: given, any_status } = ask;
     let fail = |method: &Method, url: &Url, why: String| Error::new("R013", format!("{method} {url}: {why}"));
@@ -181,7 +182,7 @@ pub fn fetch(
     if body.is_some() && !headers.iter().any(|(name, _)| name == "content-type") {
         headers.push((HeaderName::from_static("content-type"), HeaderValue::from_static("text/plain; charset=utf-8")));
     }
-    let end = std::time::Instant::now() + time.min(Duration::from_secs(SECONDS));
+    let end = std::time::Instant::now() + time.map_or(SECONDS, |time| time.min(SECONDS));
     let mut from: Option<Url> = None;
     for _ in 0..=HOPS {
         allowed(&url).map_err(|e| match &from {

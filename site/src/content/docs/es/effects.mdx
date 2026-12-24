@@ -93,7 +93,8 @@ R002 4:1 no item 5 in a list of 2
 `out/a.txt` no existe después de esta ejecución.
 
 - Si otro programa cambió un archivo después de que este lo leyó, el archivo no se pisa: [R010](/es/error-codes/#r010), y no cambia nada.
-- Un límite de tiempo, Ctrl+C o una llamada cancelada son errores como cualquier otro: no cambia ningún archivo.
+- Un límite de tiempo, Ctrl+C o una llamada cancelada son errores como cualquier otro: no cambia ningún archivo. También se detienen los programas iniciados.
+- Lo que `save()` escribió antes del error queda, y la salida lo lista. `tanda undo` deshace un `save()` por vez.
 - `try { ... }` deshace lo que cambió su bloque si falla, y el programa sigue.
 
 ```tanda

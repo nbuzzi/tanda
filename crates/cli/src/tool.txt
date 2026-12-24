@@ -1,4 +1,4 @@
-Runs a program in tanda, a typed language like Rust. One program replaces many tool calls: search and edit files, JSON/CSV/YAML/TOML, start programs. All files change when it ends well, or none. Returns the last expression (records as a table) and the changed files. Paths are relative to the project.
+Runs a program in tanda, a typed language like Rust. One program replaces many tool calls: search and edit files, JSON/CSV/YAML/TOML, start programs. All files change when it ends well, or none. Returns the last expression (records as a table) and changed files. Paths are relative to the project.
 
 needs write("src"), exec("cargo")
 struct Dep { size: Int, tag: Option<Str> }
@@ -12,7 +12,7 @@ deps.filter(|d| d.size > 1000).sort_by(|d| -d.size)
 let port = match try { read("a.json").json().server.port.int() } { Ok(p) => p, Err(_) => 80 };
 {port, next: port + 1}
 
-- needs comes first for write, exec, net, listen, env; reading needs none.
+- needs first for write, exec, net, listen, env; reading needs none.
 - A failing builtin ends the program with its message. try { } gives Result<T, Str>, only to go on.
 - No null: Option, with match, if let or .or(x). No traits, impl, while let. use "lib/a.tanda"; imports a file.
 - Types Int Float Str Bool [T] {K: V} {a: T} (A, B). Maps {"a": 1}, {:}. Json: j.a[0].int(), j.to::<{Str: Int}>(). s[0..5], xs[-1], f"{x:.2}", r"\d+", """raw lines""".

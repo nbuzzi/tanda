@@ -80,7 +80,7 @@ printf '%s\n' \
 - Calls run side by side, so their answers can come in another order. Match them by `id`.
 - `notifications/cancelled` stops a call. No file changes, and there is no answer to it.
 - When its input ends, the server waits for the calls that still run, and ends.
-- Each call has the time limit of `--seconds`, 60 seconds without it.
+- Each call has the time limit of `--seconds`, 60 seconds without it. `--seconds 0` is no limit, and no program can ask for that. A cancelled call ends in any case.
 
 | Code | When |
 |---|---|

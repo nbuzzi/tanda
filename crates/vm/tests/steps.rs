@@ -219,7 +219,7 @@ fn how_the_machine_works_does_not_count() {
 fn the_clock_is_still_seen_when_little_counts() {
     let source = "let mut xs = (0..2000000).sort(); loop { let ys = xs; xs.push(1); }";
     let start = std::time::Instant::now();
-    let limits = Limits { seconds: 1, ..Limits::default() };
+    let limits = Limits { seconds: Some(1), ..Limits::default() };
     let (result, used) = run_counted(&compiled(source), &Memory::default(), &limits);
     assert_eq!(result.unwrap_err().to_string(), "R009 it took more than 1 s");
     assert!(start.elapsed().as_secs() < 20 && used < 200_000, "{:?}, {used} steps", start.elapsed());

@@ -495,3 +495,192 @@ fn random_changes_agree_with_a_model() {
     }
     assert!(writes > 150, "{writes}");
 }
+
+/// What happens to files when a program is started
+fn starts(p: &Project) {
+    p.host.change().flush().unwrap();
+    p.host.change().started_ended();
+}
+
+#[test]
+fn an_error_takes_back_only_what_came_after_the_last_save() {
+    let mut p = Project::new(&[("a", "0\n"), ("b", "0\n")]);
+    let before = p.host.savepoint();
+    p.ok("write", &["a", "1\n"]);
+    p.ok("save", &[]);
+    assert_eq!(p.disk("a"), "1\n");
+    p.ok("write", &["a", "2\n"]);
+    p.ok("write", &["b", "2\n"]);
+    let inside = p.host.savepoint();
+    p.ok("write", &["b", "3\n"]);
+    p.host.rollback(inside).unwrap();
+    assert_eq!((p.text("a"), p.text("b")), ("2\n".into(), "2\n".into()));
+    // This one lies before the save.
+    p.host.rollback(before).unwrap();
+    assert_eq!((p.text("a"), p.text("b")), ("1\n".into(), "0\n".into()));
+    p.ok("write", &["b", "4\n"]);
+    p.host.take_back().unwrap();
+    assert_eq!((p.disk("a"), p.disk("b")), ("1\n".into(), "0\n".into()));
+    assert_eq!(show(&p.host.saved()), ["edit a +1 -1"]);
+    p.again(|_| {});
+    assert_eq!((p.disk("a"), p.disk("b")), ("1\n".into(), "0\n".into()));
+}
+
+#[test]
+fn the_end_names_each_file_once() {
+    let p = Project::new(&[("old", "x\n")]);
+    p.ok("save", &[]);
+    assert!(!p.there(".tanda"), "a save of nothing leaves nothing");
+    p.ok("write", &["new", "1\n"]);
+    p.ok("write", &["short", "1\n"]);
+    p.ok("save", &[]);
+    p.ok("append", &["new", "2\n"]);
+    p.ok("remove", &["short"]);
+    p.ok("remove", &["old"]);
+    p.ok("save", &[]);
+    p.ok("write", &["old", "y\n"]);
+    p.ok("append", &["new", "3\n"]);
+    assert_eq!(p.commit(), ["create new +3 -0", "edit old +1 -1"]);
+}
+
+#[test]
+fn undo_goes_back_save_by_save() {
+    let mut p = Project::new(&[("a", "0\n")]);
+    for text in ["1\n", "2\n", "3\n"] {
+        p.ok("write", &["a", text]);
+        p.ok("save", &[]);
+    }
+    p.ok("write", &["a", "4\n"]);
+    p.commit();
+    p.again(|_| {});
+    for text in ["3\n", "2\n", "1\n", "0\n"] {
+        assert_eq!(p.undo(), ["edit a +1 -1"]);
+        assert_eq!(p.disk("a"), text);
+    }
+    assert_eq!(undo(&p.root).unwrap_err().msg, "there is no run to take back");
+}
+
+#[test]
+fn many_saves_do_not_grow() {
+    let p = Project::new(&[]);
+    for i in 0..200 {
+        p.ok("write", &["a", &format!("{i}\n")]);
+        if i % 10 == 0 {
+            starts(&p);
+        }
+        p.ok("save", &[]);
+        p.ok("read", &["a"]);
+    }
+    let (events, nodes, used, seen) = p.host.tree().sizes();
+    assert!(events == 0 && nodes == 0 && used <= 1 && seen <= 1, "{events} {nodes} {used} {seen}");
+    assert!(fs::read_dir(p.root.join(".tanda/undo")).unwrap().count() <= 21);
+    assert_eq!(show(&p.host.saved()), ["create a +200 -199"]);
+    assert_eq!(p.tree().len(), 1, "no temporary file stays");
+}
+
+#[test]
+fn a_save_that_fails_at_any_step_writes_nothing() {
+    for failed in 0.. {
+        let p = Project::new(&[("a", "0"), ("gone", "x"), ("d/from", "y")]);
+        p.ok("write", &["a", "1"]);
+        p.ok("save", &[]);
+        let before = p.tree();
+        p.ok("write", &["a", "2"]);
+        p.ok("write", &["n/new", "2"]);
+        p.ok("remove", &["gone"]);
+        p.ok("rename", &["d/from", "d/to"]);
+        disk::trouble::LEFT.set(Some(failed));
+        let done = p.call("save", &[]);
+        if disk::trouble::LEFT.take().is_some() {
+            done.unwrap();
+            p.undo();
+            assert_eq!(p.tree(), before);
+            assert!(failed > 5, "{failed}");
+            break;
+        }
+        assert!(done.unwrap_err().msg.contains("made to fail"));
+        assert_eq!(p.tree(), before, "after {failed} steps");
+        // Nothing is lost: the changes are still pending.
+        p.ok("save", &[]);
+        assert_eq!((p.disk("a"), p.disk("n/new"), p.disk("d/to")), ("2".into(), "2".into(), "y".into()));
+        assert!(!p.there("gone"));
+    }
+}
+
+#[test]
+fn a_save_does_not_overwrite_what_someone_else_wrote() {
+    let p = Project::new(&[("a", "0"), ("b", "0")]);
+    p.ok("write", &["a", "1"]);
+    p.ok("save", &[]);
+    // Also after a save the file is one that the program knows.
+    put(&p.root.join("a"), b"other");
+    let start = p.host.savepoint();
+    p.ok("write", &["b", "2"]);
+    let e = p.call("append", &["a", "2"]).and_then(|_| p.call("save", &[])).unwrap_err();
+    assert!(e.code == "R010" && e.msg.contains("a"), "{e}");
+    assert_eq!((p.disk("a"), p.disk("b")), ("other".into(), "0".into()));
+    // After a `try` a program that stays may look at it again.
+    p.host.rollback(start).unwrap();
+    assert_eq!(p.text("a"), "other");
+    p.ok("append", &["a", "+"]);
+    p.ok("save", &[]);
+    assert_eq!(p.disk("a"), "other+");
+
+    // The same for one that writes and never reads, when it writes
+    put(&p.root.join("a"), b"once more");
+    p.fails("R010", "a was changed", "write", &["a", "mine"]);
+    p.host.rollback(p.host.savepoint()).unwrap();
+    // and when it saves.
+    let start = p.host.savepoint();
+    p.ok("write", &["a", "mine"]);
+    put(&p.root.join("a"), b"again");
+    p.fails("R010", "a was changed", "save", &[]);
+    p.fails("R010", "a was changed", "save", &[]);
+    assert_eq!(p.disk("a"), "again");
+    p.host.rollback(start).unwrap();
+    p.ok("write", &["a", "mine"]);
+    p.ok("save", &[]);
+    assert_eq!(p.disk("a"), "mine");
+}
+
+#[test]
+fn a_savepoint_before_a_save_takes_back_little_changes_after_it() {
+    let p = Project::new(&[("a", "0")]);
+    (0..5).for_each(|i| drop(p.ok("write", &[&format!("{i}"), "x"])));
+    let before = p.host.savepoint();
+    p.ok("save", &[]);
+    // Fewer changes than there were before the savepoint
+    p.ok("write", &["a", "1"]);
+    p.host.rollback(before).unwrap();
+    assert_eq!((p.text("a"), p.disk("4")), ("0".into(), "x".into()));
+}
+
+#[test]
+fn save_in_a_plan_a_test_and_when_nothing_may_be_written() {
+    let mut p = Project::with(&[("a", "0\n")], |o| o.plan = true);
+    let start = p.host.savepoint();
+    p.ok("write", &["a", "1\n"]);
+    p.ok("save", &[]);
+    p.ok("write", &["a", "2\n"]);
+    p.host.rollback(start).unwrap();
+    assert_eq!((p.text("a"), p.disk("a")), ("1\n".into(), "0\n".into()));
+    assert_eq!(p.commit(), ["edit a +1 -1"]);
+    assert_eq!(p.disk("a"), "0\n");
+
+    p.again(|o| o.hold = true);
+    p.ok("write", &["a", "1\n"]);
+    starts(&p);
+    p.ok("write", &["b", "1\n"]);
+    p.ok("save", &[]);
+    p.ok("write", &["a", "2\n"]);
+    starts(&p);
+    p.host.rollback(start).unwrap();
+    assert_eq!((p.text("a"), p.text("b")), ("1\n".into(), "1\n".into()));
+    p.host.take_back().unwrap();
+    assert_eq!((p.disk("a"), p.there("b")), ("0\n".into(), false));
+    assert!(p.host.saved().is_empty());
+
+    p.again(|o| o.read_only = true);
+    p.ok("save", &[]);
+    assert_eq!(p.commit(), [""; 0]);
+}
