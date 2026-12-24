@@ -1,0 +1,387 @@
+# Made by tests/vectors.py: `ok FILE PIXELS` has its pixels in PIXELS.txt, `bad FILE KIND WORDS` has to be refused
+ok gray1-plain-filter0.png gray1
+ok gray1-plain-filter1.png gray1
+ok gray1-plain-filter2.png gray1
+ok gray1-plain-filter3.png gray1
+ok gray1-plain-filter4.png gray1
+ok gray1-plain-mixed.png gray1
+ok gray1-adam7-filter0.png gray1
+ok gray1-adam7-filter1.png gray1
+ok gray1-adam7-filter2.png gray1
+ok gray1-adam7-filter3.png gray1
+ok gray1-adam7-filter4.png gray1
+ok gray1-adam7-mixed.png gray1
+ok gray2-plain-filter0.png gray2
+ok gray2-plain-filter1.png gray2
+ok gray2-plain-filter2.png gray2
+ok gray2-plain-filter3.png gray2
+ok gray2-plain-filter4.png gray2
+ok gray2-plain-mixed.png gray2
+ok gray2-adam7-filter0.png gray2
+ok gray2-adam7-filter1.png gray2
+ok gray2-adam7-filter2.png gray2
+ok gray2-adam7-filter3.png gray2
+ok gray2-adam7-filter4.png gray2
+ok gray2-adam7-mixed.png gray2
+ok gray4-plain-filter0.png gray4
+ok gray4-plain-filter1.png gray4
+ok gray4-plain-filter2.png gray4
+ok gray4-plain-filter3.png gray4
+ok gray4-plain-filter4.png gray4
+ok gray4-plain-mixed.png gray4
+ok gray4-adam7-filter0.png gray4
+ok gray4-adam7-filter1.png gray4
+ok gray4-adam7-filter2.png gray4
+ok gray4-adam7-filter3.png gray4
+ok gray4-adam7-filter4.png gray4
+ok gray4-adam7-mixed.png gray4
+ok gray8-plain-filter0.png gray8
+ok gray8-plain-filter1.png gray8
+ok gray8-plain-filter2.png gray8
+ok gray8-plain-filter3.png gray8
+ok gray8-plain-filter4.png gray8
+ok gray8-plain-mixed.png gray8
+ok gray8-adam7-filter0.png gray8
+ok gray8-adam7-filter1.png gray8
+ok gray8-adam7-filter2.png gray8
+ok gray8-adam7-filter3.png gray8
+ok gray8-adam7-filter4.png gray8
+ok gray8-adam7-mixed.png gray8
+ok gray16-plain-filter0.png gray16
+ok gray16-plain-filter1.png gray16
+ok gray16-plain-filter2.png gray16
+ok gray16-plain-filter3.png gray16
+ok gray16-plain-filter4.png gray16
+ok gray16-plain-mixed.png gray16
+ok gray16-adam7-filter0.png gray16
+ok gray16-adam7-filter1.png gray16
+ok gray16-adam7-filter2.png gray16
+ok gray16-adam7-filter3.png gray16
+ok gray16-adam7-filter4.png gray16
+ok gray16-adam7-mixed.png gray16
+ok rgb8-plain-filter0.png rgb8
+ok rgb8-plain-filter1.png rgb8
+ok rgb8-plain-filter2.png rgb8
+ok rgb8-plain-filter3.png rgb8
+ok rgb8-plain-filter4.png rgb8
+ok rgb8-plain-mixed.png rgb8
+ok rgb8-adam7-filter0.png rgb8
+ok rgb8-adam7-filter1.png rgb8
+ok rgb8-adam7-filter2.png rgb8
+ok rgb8-adam7-filter3.png rgb8
+ok rgb8-adam7-filter4.png rgb8
+ok rgb8-adam7-mixed.png rgb8
+ok rgb16-plain-filter0.png rgb16
+ok rgb16-plain-filter1.png rgb16
+ok rgb16-plain-filter2.png rgb16
+ok rgb16-plain-filter3.png rgb16
+ok rgb16-plain-filter4.png rgb16
+ok rgb16-plain-mixed.png rgb16
+ok rgb16-adam7-filter0.png rgb16
+ok rgb16-adam7-filter1.png rgb16
+ok rgb16-adam7-filter2.png rgb16
+ok rgb16-adam7-filter3.png rgb16
+ok rgb16-adam7-filter4.png rgb16
+ok rgb16-adam7-mixed.png rgb16
+ok palette1-plain-filter0.png palette1
+ok palette1-plain-filter1.png palette1
+ok palette1-plain-filter2.png palette1
+ok palette1-plain-filter3.png palette1
+ok palette1-plain-filter4.png palette1
+ok palette1-plain-mixed.png palette1
+ok palette1-adam7-filter0.png palette1
+ok palette1-adam7-filter1.png palette1
+ok palette1-adam7-filter2.png palette1
+ok palette1-adam7-filter3.png palette1
+ok palette1-adam7-filter4.png palette1
+ok palette1-adam7-mixed.png palette1
+ok palette2-plain-filter0.png palette2
+ok palette2-plain-filter1.png palette2
+ok palette2-plain-filter2.png palette2
+ok palette2-plain-filter3.png palette2
+ok palette2-plain-filter4.png palette2
+ok palette2-plain-mixed.png palette2
+ok palette2-adam7-filter0.png palette2
+ok palette2-adam7-filter1.png palette2
+ok palette2-adam7-filter2.png palette2
+ok palette2-adam7-filter3.png palette2
+ok palette2-adam7-filter4.png palette2
+ok palette2-adam7-mixed.png palette2
+ok palette4-plain-filter0.png palette4
+ok palette4-plain-filter1.png palette4
+ok palette4-plain-filter2.png palette4
+ok palette4-plain-filter3.png palette4
+ok palette4-plain-filter4.png palette4
+ok palette4-plain-mixed.png palette4
+ok palette4-adam7-filter0.png palette4
+ok palette4-adam7-filter1.png palette4
+ok palette4-adam7-filter2.png palette4
+ok palette4-adam7-filter3.png palette4
+ok palette4-adam7-filter4.png palette4
+ok palette4-adam7-mixed.png palette4
+ok palette8-plain-filter0.png palette8
+ok palette8-plain-filter1.png palette8
+ok palette8-plain-filter2.png palette8
+ok palette8-plain-filter3.png palette8
+ok palette8-plain-filter4.png palette8
+ok palette8-plain-mixed.png palette8
+ok palette8-adam7-filter0.png palette8
+ok palette8-adam7-filter1.png palette8
+ok palette8-adam7-filter2.png palette8
+ok palette8-adam7-filter3.png palette8
+ok palette8-adam7-filter4.png palette8
+ok palette8-adam7-mixed.png palette8
+ok graya8-plain-filter0.png graya8
+ok graya8-plain-filter1.png graya8
+ok graya8-plain-filter2.png graya8
+ok graya8-plain-filter3.png graya8
+ok graya8-plain-filter4.png graya8
+ok graya8-plain-mixed.png graya8
+ok graya8-adam7-filter0.png graya8
+ok graya8-adam7-filter1.png graya8
+ok graya8-adam7-filter2.png graya8
+ok graya8-adam7-filter3.png graya8
+ok graya8-adam7-filter4.png graya8
+ok graya8-adam7-mixed.png graya8
+ok graya16-plain-filter0.png graya16
+ok graya16-plain-filter1.png graya16
+ok graya16-plain-filter2.png graya16
+ok graya16-plain-filter3.png graya16
+ok graya16-plain-filter4.png graya16
+ok graya16-plain-mixed.png graya16
+ok graya16-adam7-filter0.png graya16
+ok graya16-adam7-filter1.png graya16
+ok graya16-adam7-filter2.png graya16
+ok graya16-adam7-filter3.png graya16
+ok graya16-adam7-filter4.png graya16
+ok graya16-adam7-mixed.png graya16
+ok rgba8-plain-filter0.png rgba8
+ok rgba8-plain-filter1.png rgba8
+ok rgba8-plain-filter2.png rgba8
+ok rgba8-plain-filter3.png rgba8
+ok rgba8-plain-filter4.png rgba8
+ok rgba8-plain-mixed.png rgba8
+ok rgba8-adam7-filter0.png rgba8
+ok rgba8-adam7-filter1.png rgba8
+ok rgba8-adam7-filter2.png rgba8
+ok rgba8-adam7-filter3.png rgba8
+ok rgba8-adam7-filter4.png rgba8
+ok rgba8-adam7-mixed.png rgba8
+ok rgba16-plain-filter0.png rgba16
+ok rgba16-plain-filter1.png rgba16
+ok rgba16-plain-filter2.png rgba16
+ok rgba16-plain-filter3.png rgba16
+ok rgba16-plain-filter4.png rgba16
+ok rgba16-plain-mixed.png rgba16
+ok rgba16-adam7-filter0.png rgba16
+ok rgba16-adam7-filter1.png rgba16
+ok rgba16-adam7-filter2.png rgba16
+ok rgba16-adam7-filter3.png rgba16
+ok rgba16-adam7-filter4.png rgba16
+ok rgba16-adam7-mixed.png rgba16
+ok gray1-trns-plain.png gray1-trns
+ok gray1-trns-adam7.png gray1-trns
+ok gray2-trns-plain.png gray2-trns
+ok gray2-trns-adam7.png gray2-trns
+ok gray4-trns-plain.png gray4-trns
+ok gray4-trns-adam7.png gray4-trns
+ok gray8-trns-plain.png gray8-trns
+ok gray8-trns-adam7.png gray8-trns
+ok gray16-trns-plain.png gray16-trns
+ok gray16-trns-adam7.png gray16-trns
+ok rgb8-trns-plain.png rgb8-trns
+ok rgb8-trns-adam7.png rgb8-trns
+ok rgb16-trns-plain.png rgb16-trns
+ok rgb16-trns-adam7.png rgb16-trns
+ok palette1-trns-plain.png palette1-trns
+ok palette1-trns-adam7.png palette1-trns
+ok palette2-trns-plain.png palette2-trns
+ok palette2-trns-adam7.png palette2-trns
+ok palette4-trns-plain.png palette4-trns
+ok palette4-trns-adam7.png palette4-trns
+ok palette8-trns-plain.png palette8-trns
+ok palette8-trns-adam7.png palette8-trns
+ok size-1x1-rgba8-adam7.png size-1x1-rgba8
+ok size-1x1-rgba8-plain.png size-1x1-rgba8
+ok size-1x1-gray1-adam7.png size-1x1-gray1
+ok size-1x1-gray1-plain.png size-1x1-gray1
+ok size-1x1-palette2-adam7.png size-1x1-palette2
+ok size-1x1-palette2-plain.png size-1x1-palette2
+ok size-1x2-rgba8-adam7.png size-1x2-rgba8
+ok size-1x2-rgba8-plain.png size-1x2-rgba8
+ok size-1x2-gray1-adam7.png size-1x2-gray1
+ok size-1x2-gray1-plain.png size-1x2-gray1
+ok size-1x2-palette2-adam7.png size-1x2-palette2
+ok size-1x2-palette2-plain.png size-1x2-palette2
+ok size-2x1-rgba8-adam7.png size-2x1-rgba8
+ok size-2x1-rgba8-plain.png size-2x1-rgba8
+ok size-2x1-gray1-adam7.png size-2x1-gray1
+ok size-2x1-gray1-plain.png size-2x1-gray1
+ok size-2x1-palette2-adam7.png size-2x1-palette2
+ok size-2x1-palette2-plain.png size-2x1-palette2
+ok size-2x2-rgba8-adam7.png size-2x2-rgba8
+ok size-2x2-rgba8-plain.png size-2x2-rgba8
+ok size-2x2-gray1-adam7.png size-2x2-gray1
+ok size-2x2-gray1-plain.png size-2x2-gray1
+ok size-2x2-palette2-adam7.png size-2x2-palette2
+ok size-2x2-palette2-plain.png size-2x2-palette2
+ok size-3x3-rgba8-adam7.png size-3x3-rgba8
+ok size-3x3-rgba8-plain.png size-3x3-rgba8
+ok size-3x3-gray1-adam7.png size-3x3-gray1
+ok size-3x3-gray1-plain.png size-3x3-gray1
+ok size-3x3-palette2-adam7.png size-3x3-palette2
+ok size-3x3-palette2-plain.png size-3x3-palette2
+ok size-4x4-rgba8-adam7.png size-4x4-rgba8
+ok size-4x4-rgba8-plain.png size-4x4-rgba8
+ok size-4x4-gray1-adam7.png size-4x4-gray1
+ok size-4x4-gray1-plain.png size-4x4-gray1
+ok size-4x4-palette2-adam7.png size-4x4-palette2
+ok size-4x4-palette2-plain.png size-4x4-palette2
+ok size-5x5-rgba8-adam7.png size-5x5-rgba8
+ok size-5x5-rgba8-plain.png size-5x5-rgba8
+ok size-5x5-gray1-adam7.png size-5x5-gray1
+ok size-5x5-gray1-plain.png size-5x5-gray1
+ok size-5x5-palette2-adam7.png size-5x5-palette2
+ok size-5x5-palette2-plain.png size-5x5-palette2
+ok size-1x9-rgba8-adam7.png size-1x9-rgba8
+ok size-1x9-rgba8-plain.png size-1x9-rgba8
+ok size-1x9-gray1-adam7.png size-1x9-gray1
+ok size-1x9-gray1-plain.png size-1x9-gray1
+ok size-1x9-palette2-adam7.png size-1x9-palette2
+ok size-1x9-palette2-plain.png size-1x9-palette2
+ok size-9x1-rgba8-adam7.png size-9x1-rgba8
+ok size-9x1-rgba8-plain.png size-9x1-rgba8
+ok size-9x1-gray1-adam7.png size-9x1-gray1
+ok size-9x1-gray1-plain.png size-9x1-gray1
+ok size-9x1-palette2-adam7.png size-9x1-palette2
+ok size-9x1-palette2-plain.png size-9x1-palette2
+ok size-8x8-rgba8-adam7.png size-8x8-rgba8
+ok size-8x8-rgba8-plain.png size-8x8-rgba8
+ok size-8x8-gray1-adam7.png size-8x8-gray1
+ok size-8x8-gray1-plain.png size-8x8-gray1
+ok size-8x8-palette2-adam7.png size-8x8-palette2
+ok size-8x8-palette2-plain.png size-8x8-palette2
+ok size-3x7-rgba8-adam7.png size-3x7-rgba8
+ok size-3x7-rgba8-plain.png size-3x7-rgba8
+ok size-3x7-gray1-adam7.png size-3x7-gray1
+ok size-3x7-gray1-plain.png size-3x7-gray1
+ok size-3x7-palette2-adam7.png size-3x7-palette2
+ok size-3x7-palette2-plain.png size-3x7-palette2
+ok size-7x3-rgba8-adam7.png size-7x3-rgba8
+ok size-7x3-rgba8-plain.png size-7x3-rgba8
+ok size-7x3-gray1-adam7.png size-7x3-gray1
+ok size-7x3-gray1-plain.png size-7x3-gray1
+ok size-7x3-palette2-adam7.png size-7x3-palette2
+ok size-7x3-palette2-plain.png size-7x3-palette2
+ok size-17x2-rgba8-adam7.png size-17x2-rgba8
+ok size-17x2-rgba8-plain.png size-17x2-rgba8
+ok size-17x2-gray1-adam7.png size-17x2-gray1
+ok size-17x2-gray1-plain.png size-17x2-gray1
+ok size-17x2-palette2-adam7.png size-17x2-palette2
+ok size-17x2-palette2-plain.png size-17x2-palette2
+ok big-stored.png big
+ok big-level1.png big
+ok big-level9.png big
+ok big-adam7.png big
+ok big-fixed.png big
+ok big-window512.png big
+ok big-idat-bytes.png big
+ok big-idat-three.png big
+ok big-idat-empty.png big
+ok skipped-gama.png skipped
+ok skipped-srgb.png skipped
+ok skipped-iccp.png skipped
+ok skipped-text.png skipped
+ok skipped-phys-time-bkgd.png skipped
+ok skipped-private.png skipped
+ok skipped-palette-in-rgb.png skipped
+ok skipped-animation.png skipped
+ok tiny.png tiny
+bad empty.png broken not a PNG file
+bad signature-short.png broken not a PNG file
+bad signature-wrong.png broken not a PNG file
+bad signature-only.png broken cut off
+bad is-a-jpeg.png broken not a PNG file
+bad crc-ihdr.png broken IHDR|CRC
+bad crc-ihdr-data.png broken IHDR|CRC
+bad crc-idat.png broken IDAT|CRC
+bad crc-iend.png broken IEND|CRC
+bad crc-text.png broken tEXt|CRC
+bad cut-in-ihdr.png broken cut off|IHDR
+bad cut-in-length.png broken cut off
+bad cut-in-idat.png broken cut off|IDAT
+bad cut-in-crc.png broken cut off|IDAT
+bad cut-before-iend.png broken cut off|IEND
+bad cut-in-iend.png broken cut off|IEND
+bad length-beyond-file.png broken cut off|IDAT
+bad length-too-big.png broken IDAT|2147483647
+bad name-not-letters.png broken four letters
+bad order-idat-first.png broken IDAT|not with IHDR
+bad order-two-ihdr.png broken IHDR|twice
+bad order-ihdr-late.png broken IHDR|twice
+bad order-no-idat.png broken no IDAT
+bad order-idat-apart.png broken IDAT|together
+bad order-after-iend.png broken follow IEND
+bad order-bytes-after-iend.png broken follow IEND
+bad iend-with-data.png broken IEND|not 0
+bad critical-unknown.png unsupported ABCD
+bad critical-apple.png broken CgBI|not with IHDR
+bad ihdr-short.png broken IHDR|not 13
+bad ihdr-long.png broken IHDR|not 13
+bad size-zero-width.png broken 0 by 3|no pixels
+bad size-zero-height.png broken 4 by 0|no pixels
+bad size-side-beyond.png limit 16385 by 1|too big|16384
+bad size-height-beyond.png limit 1 by 16385|too big
+bad size-pixels-beyond.png limit 6001 by 6000|too big|36000000
+bad size-huge.png limit too big
+bad size-signed.png limit too big
+bad ihdr-color1.png broken IHDR|color type 1
+bad ihdr-color5.png broken IHDR|color type 5
+bad ihdr-color7.png broken IHDR|color type 7
+bad ihdr-color255.png broken IHDR|color type 255
+bad ihdr-gray-depth3.png broken IHDR|bit depth of 3
+bad ihdr-gray-depth0.png broken IHDR|bit depth of 0
+bad ihdr-gray-depth32.png broken IHDR|bit depth of 32
+bad ihdr-rgb-depth4.png broken IHDR|bit depth of 4
+bad ihdr-rgb-depth1.png broken IHDR|bit depth of 1
+bad ihdr-palette-depth16.png broken IHDR|bit depth of 16
+bad ihdr-graya-depth4.png broken IHDR|bit depth of 4
+bad ihdr-rgba-depth2.png broken IHDR|bit depth of 2
+bad ihdr-rgba-depth12.png broken IHDR|bit depth of 12
+bad ihdr-compression.png broken IHDR|compression method 1
+bad ihdr-filter.png broken IHDR|filter method 1
+bad ihdr-interlace.png broken IHDR|interlace method 2
+ok tiny-palette.png tiny-palette
+bad plte-missing.png broken no PLTE
+bad plte-after-idat.png broken no PLTE
+bad plte-late-in-rgb.png broken PLTE|after IDAT
+bad plte-twice.png broken PLTE|twice
+bad plte-not-colors.png broken PLTE|10 bytes
+bad plte-empty.png broken PLTE|0 bytes
+bad plte-too-long.png broken PLTE|5 colors
+bad plte-257.png broken PLTE|771 bytes
+bad plte-in-gray.png broken PLTE|gray
+bad plte-index-beyond.png broken color 3|2 colors
+bad trns-before-plte.png broken tRNS|before PLTE
+bad trns-after-idat.png broken tRNS|after IDAT
+bad trns-too-long.png broken tRNS|5|4 colors
+bad trns-twice.png broken tRNS|twice
+bad trns-in-rgba.png broken tRNS|alpha
+bad trns-in-graya.png broken tRNS|alpha
+bad trns-gray-length.png broken tRNS|1 byte|not 2
+bad trns-rgb-length.png broken tRNS|2 bytes|not 6
+bad data-header-check.png broken IDAT|zlib|header
+bad data-method.png broken IDAT|zlib|method 7
+bad data-window.png broken IDAT|zlib|window
+bad data-dictionary.png broken IDAT|zlib|dictionary
+bad data-adler.png broken IDAT|Adler-32
+bad data-cut.png broken IDAT|ends too early
+bad data-empty.png broken IDAT
+bad data-too-short.png broken IDAT|38 bytes|39
+bad data-too-long.png broken IDAT|more
+bad data-one-row-more.png broken IDAT|more
+bad data-after-zlib.png broken IDAT|follow
+bad data-filter-5.png broken IDAT|row 1|filter 5
+bad data-block-type.png broken IDAT|type 3
+bad bomb.png broken IDAT|more
+bad bomb-length.png broken cut off

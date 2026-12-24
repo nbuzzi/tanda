@@ -941,6 +941,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "tanda-image"
+version = "0.2.0"
+
+[[package]]
 name = "tanda-lsp"
 version = "0.2.0"
 dependencies = [
