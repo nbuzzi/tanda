@@ -1,6 +1,8 @@
 //! HTTP to the hosts that are allowed, also when a server sends the request somewhere else.
 use std::io::Read;
 use std::time::Duration;
+
+use crate::proxy::Way;
 use tanda_core::Error;
 pub use ureq::http::Method;
 use ureq::http::{HeaderName, HeaderValue, Request};
@@ -145,17 +147,11 @@ fn leads(url: &Url, location: &HeaderValue) -> Result<Url, String> {
     Ok(next)
 }
 
-pub fn agent() -> ureq::Agent {
-    let config = ureq::Agent::config_builder().max_redirects(0).max_redirects_will_error(false).http_status_as_error(false);
-    config.user_agent(concat!("tanda/", env!("CARGO_PKG_VERSION"))).build().into()
-}
-
-/// `allowed` is asked for every address, before anything is sent there.
-pub fn fetch(
-    agent: &ureq::Agent,
+/// `way` is asked for every address, before anything is sent, and gives what sends it when that is allowed.
+pub fn fetch<'a>(
     address: &str,
     ask: Ask,
-    allowed: &dyn Fn(&Url) -> Result<(), Error>,
+    way: &dyn Fn(&Url) -> Result<Way<'a>, Error>,
     max: u64,
     time: Option<Duration>,
 ) -> Result<Resp, Error> {
@@ -180,7 +176,7 @@ pub fn fetch(
     let end = std::time::Instant::now() + time.map_or(SECONDS, |time| time.min(SECONDS));
     let mut from: Option<Url> = None;
     for _ in 0..=HOPS {
-        allowed(&url).map_err(|e| match &from {
+        let way = way(&url).map_err(|e| match &from {
             Some(from) => Error::new(e.code, format!("{from} leads elsewhere: {}", e.msg)),
             None => e,
         })?;
@@ -192,8 +188,8 @@ pub fn fetch(
         // These say that they have no body, and the others do not speak of it.
         let empty = [Method::POST, Method::PUT, Method::PATCH].contains(&method).then_some("");
         let sent = match body.or(empty) {
-            Some(body) => send(agent, request.body(body.as_bytes()), left),
-            None => send(agent, request.body(()), left),
+            Some(body) => send(&way, request.body(body.as_bytes()), left),
+            None => send(&way, request.body(()), left),
         };
         let response = sent.map_err(|why| fail(&method, &url, why))?;
         let status = response.status().as_u16();
@@ -246,12 +242,29 @@ pub fn fetch(
 }
 
 fn send<B: ureq::AsSendBody>(
-    agent: &ureq::Agent,
+    way: &Way,
     request: Result<Request<B>, ureq::http::Error>,
     left: Duration,
 ) -> Result<ureq::http::Response<ureq::Body>, String> {
-    let request = agent.configure_request(request.map_err(|e| e.to_string())?).timeout_global(Some(left)).build();
-    agent.run(request).map_err(why)
+    let request = way.agent.configure_request(request.map_err(|e| e.to_string())?).timeout_global(Some(left));
+    let Some(proxy) = &way.proxy else { return way.agent.run(request.build()).map_err(why) };
+    // Ends just before the other one, so that the error tells whether the proxy or what is behind it did not answer.
+    let connect = left.saturating_sub(Duration::from_millis(10)).max(Duration::from_millis(1));
+    way.agent.run(request.timeout_connect(Some(connect)).build()).map_err(|error| match error {
+        ureq::Error::ConnectProxyFailed(why) => format!("{proxy}: {why}"),
+        error if is_of_proxy(&error) => format!("{proxy}: {}", why(error)),
+        error => format!("through {proxy}: {}", why(error)),
+    })
+}
+
+/// Only the proxy is looked up and connected to. What comes later may be the fault of the server behind it.
+fn is_of_proxy(error: &ureq::Error) -> bool {
+    use std::io::ErrorKind::*;
+    match error {
+        ureq::Error::HostNotFound | ureq::Error::ConnectionFailed | ureq::Error::Timeout(ureq::Timeout::Connect) => true,
+        ureq::Error::Io(e) => matches!(e.kind(), ConnectionRefused | HostUnreachable | NetworkUnreachable | AddrNotAvailable | TimedOut),
+        _ => false,
+    }
 }
 
 fn why(error: ureq::Error) -> String {

@@ -785,3 +785,25 @@ mod signals {
         }
     }
 }
+
+/// The variables of the real environment. A connection to the proxy would wait in its listener.
+#[test]
+fn a_proxy_of_the_environment_has_to_be_allowed() {
+    let dir = project();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let names = ["ALL_PROXY", "all_proxy", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy"];
+    for name in &names[..6] {
+        let mut command =
+            command(dir.path(), &["--allow-net=allowed.invalid", "-e", "needs net(\"allowed.invalid\")\nget(\"http://allowed.invalid/\")"]);
+        for other in names {
+            command.env_remove(other);
+        }
+        let out = command.env(name, format!("http://ana:secret@127.0.0.1:{port}")).output().unwrap();
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(err.starts_with("R011 2:1 cannot reach allowed.invalid through the proxy") && !err.contains("secret"), "{name}: {err}");
+        assert!(err.contains(&format!("the option --allow-net=127.0.0.1:{port} allows it")), "{name}: {err}");
+        assert!(listener.accept().is_err(), "{name}: nothing was sent");
+    }
+}

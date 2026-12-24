@@ -54,7 +54,11 @@ struct Anchor {
 
 impl Reader<'_> {
     fn next(&mut self) -> Result<(Event, Marker), Error> {
-        self.parser.next_token().map_err(|e: ScanError| at(e.marker(), e.info()))
+        self.parser.next_token().map_err(|e: ScanError| match e.info() {
+            // It counts brackets in a byte.
+            "recursion limit exceeded" => Error::new("R009", "YAML nested deeper than 255 levels in brackets"),
+            info => at(e.marker(), info),
+        })
     }
 
     /// `depth` is how many lists and maps are around it.
