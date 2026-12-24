@@ -82,6 +82,9 @@ without `..`, and has to decide itself what it opens. Whoever needs more, such a
 
 Nothing, unless the host gives it. `Nothing` refuses files, programs, the network and variables with R011, and drops what is printed. `Prints(|line| ...)` gets each line. For more, write your own `Host`, the trait that the command uses too:
 `program.needs()` is what the program declared, `declare` and `commit` are yours to call, and after an error the call has taken back what the host still kept to itself, with `rollback`.
+A function of a library (`extern`) is asked from the host too, with `foreign`, and without that method it is R011. All callers share a library, because it is there once for the whole process. So `Program::load` refuses a program that has a `closing fn`,
+also in a file that it uses, with R011: the first caller that ends would close the library for the others. Write that function without `closing`, and call it from your program when nobody uses the library any more.
+
 A program that calls `save()` or `wait(1)` asks the host as well. A host that knows `save()` makes the changes final there, and a later `rollback` does not go behind it.
 
 ## Limits

@@ -7,6 +7,7 @@ mod values;
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use tanda_core::foreign::Closing;
 use tanda_core::value::{EnumValue, Record};
 use tanda_core::{closest, Change};
 use tanda_vm::{Compiled, Machine};
@@ -131,6 +132,18 @@ impl Program {
 fn load(sources: &mut Sources, files: &mut dyn Files) -> Result<Program, Vec<Diag>> {
     let tree = tanda_syntax::load(sources, files)?;
     let program = tanda_check::check_all(&tree, sources)?;
+    // A library is there once for the whole process, and no caller knows whether another one still needs it.
+    if !program.closing.is_empty() {
+        let refused = |c: &Arc<Closing>| {
+            let msg = format!(
+                "a program that is called from another one cannot have `closing fn {}`: the first caller that ends would close {} for all. \
+                 Write it without `closing`, and call it from the program around it when nobody uses the library any more",
+                c.name, c.lib
+            );
+            Diag::new("R011", c.span, msg)
+        };
+        return Err(program.closing.iter().map(refused).collect());
+    }
     let code = Compiled::new(&program).map_err(|e| vec![Diag::new(e.code, e.span.unwrap_or_default(), e.msg)])?;
     let mut names = Names { records: HashMap::new(), enums: HashMap::new() };
     let mut funcs = vec![];

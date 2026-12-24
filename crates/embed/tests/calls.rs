@@ -2,7 +2,9 @@
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use tanda_core::foreign::Closing;
 use tanda_core::value::{EnumValue, Key, Map, Record};
+use tanda_core::Extern;
 use tanda_embed::{field, Caller, Error, Host, Limits, Need, Nothing, Prints, Program, Sources, Type, Value, STACK};
 
 fn load(source: &str) -> Program {
@@ -365,6 +367,73 @@ fn several_threads_share_a_program() {
             std::thread::Builder::new().stack_size(STACK).spawn_scoped(scope, work).unwrap();
         }
     });
+}
+
+/// Has a library, and comes back from it only when two calls are inside of it at the same time.
+struct Engine(std::sync::Barrier);
+
+impl Host for Engine {
+    fn call(&self, name: &str, args: &[Value], types: &[Type]) -> Result<Value, Error> {
+        Nothing.call(name, args, types)
+    }
+    fn foreign(&self, function: &Extern, args: &mut [Value]) -> Result<Value, Error> {
+        self.0.wait();
+        assert_eq!((&*function.lib, &*function.name), ("./engine", "half"));
+        let [Value::Int(n)] = args else { panic!("{args:?}") };
+        Ok(Value::Int(*n / 2))
+    }
+    fn declare(&self, needs: &[Need]) -> Result<(), Error> {
+        Nothing.declare(needs)
+    }
+    fn savepoint(&self) -> usize {
+        Nothing.savepoint()
+    }
+    fn rollback(&self, savepoint: usize) -> Result<(), Error> {
+        Nothing.rollback(savepoint)
+    }
+    fn commit(&self) -> Result<Vec<tanda_core::Change>, Error> {
+        Nothing.commit()
+    }
+    fn print(&self, line: &str) {
+        Nothing.print(line)
+    }
+    fn end(&self, _: &[Arc<Closing>]) {
+        panic!("only the program around it knows when it is over");
+    }
+}
+
+#[test]
+fn several_threads_share_a_library() {
+    let program = load("extern \"./engine\" { fn half(n: i32) -> i32; fn close(); }\nfn f(n: Int) -> Int { half(n) + 1 }");
+    let f = program.function("f", "fn(Int) -> Int").unwrap();
+    let engine = Engine(std::sync::Barrier::new(2));
+    std::thread::scope(|scope| {
+        for n in [10, 20] {
+            let (mut caller, f, engine) = (caller(&program), f.clone(), &engine);
+            let work = move || (0..50).for_each(|_| assert_eq!(caller.call(&f, [int(n)], engine), Ok(int(n / 2 + 1))));
+            std::thread::Builder::new().stack_size(STACK).spawn_scoped(scope, work).unwrap();
+        }
+    });
+    assert_eq!(message(caller(&program).call(&f, [int(1)], &Nothing)).split(' ').next(), Some("R011"));
+}
+
+/// The first caller that ends would close it for the others.
+#[test]
+fn a_library_that_is_closed_at_the_end_is_refused() {
+    let library = "extern \"./engine\" { fn go(); closing fn stop(); }";
+    let source = format!("fn f() {{ go() }}\n{library}");
+    let errors = Program::load(&source).map(|_| ()).unwrap_err();
+    let msg = "a program that is called from another one cannot have `closing fn stop`: the first caller that ends would close ./engine for all. \
+               Write it without `closing`, and call it from the program around it when nobody uses the library any more";
+    assert_eq!((errors.len(), errors[0].code, &*errors[0].msg, errors[0].span.place(&source)), (1, "R011", msg, (2, 41)));
+    assert!(Program::load(&source.replace("closing ", "")).is_ok());
+
+    // Also when nobody calls it, in a file that is used, and for each library.
+    let mut files = |path: &str| (path == "a.tanda").then(|| format!("\n{library}\nextern \"b\" {{ closing fn end(); }}"));
+    let mut sources = Sources::new("use \"a.tanda\";\n1");
+    let errors = Program::load_with(&mut sources, &mut files).map(|_| ()).unwrap_err();
+    let shown: Vec<_> = errors.iter().map(|e| (e.code, sources.other(e.span), sources.place(e.span))).collect();
+    assert_eq!(shown, [("R011", Some("a.tanda"), (2, 41)), ("R011", Some("a.tanda"), (3, 25))]);
 }
 
 /// Types so deep that a value of them would need more stack than was promised are refused when the program is loaded.

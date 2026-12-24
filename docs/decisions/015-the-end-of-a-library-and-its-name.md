@@ -71,7 +71,9 @@ as today. An engine that must never leave something half done outside needs its 
 - Two programs at once would share one engine, and one would close it for the other. So from its first call to its closing such a library belongs to one run, and a call by another run is R012, `another program is using ./engine`. Without `closing fn` nothing changes.
 - When a client cancels a run and the library does not come back in 3 s, the answer does not wait any longer. The library is closed when it does come back, and belongs to that run until then.
 - **`tanda test`.** Each test is a run: closed after each test that called it, before the files of the test are taken back.
-- **`tanda-embed`.** It has no libraries of its own. A host that offers them learns which function closes from the declaration. `Caller` never says that it is the end, because only the program around it knows that.
+- **`tanda-embed`.** It has no libraries of its own. A host that offers them serves all callers with one library, and the first one that ends would close it for the others. So `Program::load` refuses a program that has a `closing fn`, also in a file that it uses, with R011:
+  the function is written without `closing`, and the program around it calls it when nobody uses the library any more. `Caller` never says that it is the end.
+- **One checked program that runs twice at once** in a process shares the marks too, not only the library. The rule for two programs holds for it as well: a library belongs to a run, not to a checked program, so the second run is refused or waits, and never closes it for the first.
 
 ## 2. One name on every system
 
@@ -120,7 +122,7 @@ Look at it again when real programs write the three lines above often, or forget
 3. `vm`: `run` and `run_test` call `Host::end()` on the thread of the program, also after a panic. `Machine` and `Caller` do not.
 4. `host`: the mark of each library, where native code can reach it too, the run that a library belongs to, the 3 s in `stop`, and point 5 above. `ffi` has to say when a function is entered, not only when its library is loaded.
 5. `cli`: the line `not closed:`, also in `--json`. `Jobs::exit` stops the runs one after the other today: it has to tell all of them first and then wait once. One function that starts the clean stop, for the window to call later.
-6. Tests with a library made for them, which notes each call, its thread and what was in a file: every end of the table, two libraries, two runs at once, a function that does not come back, a crash. Closing a console has to be tried on Windows by hand.
+6. Tests with a library made for them, which notes each call, its thread and what was in a file: every end of the table, two libraries, two runs at once (of two programs, and of the same checked one, where neither closes the library of the other), a function that does not come back, a crash. Closing a console has to be tried on Windows by hand.
 
 Sections 1 and 2 do not need each other. Section 2 is the smaller one, and should be there before `tanda build` fixes the names.
 

@@ -227,6 +227,7 @@ when it is called, for the user and the host as well as for the files that it us
   call of another one is R012.
 - From the moment that another function of the library is entered, the closing call is owed, until the closing one is entered. The machine tells the host when the program is over, on the thread of the program and however it ended (`Host::end`).
   This costs no steps.
+- A program inside of another one (`tanda-embed`) cannot have a `closing fn`: loading it is R011. Its callers share the library, and only the program around them knows when nobody uses it any more.
 - `GetLastError` of kernel32, right after another call, gives the error of that call.
 - It works on x86-64, on Windows and Linux. Everywhere else a program with `extern` is checked, and a call is R012. So is a library or a function that is not there.
 
