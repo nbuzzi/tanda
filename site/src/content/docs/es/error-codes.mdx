@@ -130,7 +130,6 @@ let doubled = [x * 2 for x in xs];
 | `a & b` `a \| b` `a ^ b` `~a` | `a.bit_and(b)` `a.bit_or(b)` `a.bit_xor(b)` `a.bit_not()` |
 | `a << 3` `a >> 3` | `a.shl(3)` `a.shr(3)` |
 | `3 as Float` | `3.float()` |
-| `while let Some(x) = f()` | `loop { match f() { Some(x) => ..., _ => break } }` |
 | `def f():` | `fn f() { ... }` |
 | `x \|> f` | `f(x)` o `x.f()` |
 
@@ -281,7 +280,7 @@ C022 2:1 join takes 2 arguments (a: Str, b: Str), found 1
 join("x")
 ```
 
-Dá todos los argumentos. No hay valores por defecto.
+Dá todos los argumentos. Solo se puede omitir un parámetro que tiene un valor, como `b: Str = ""`. Los argumentos no llevan nombre.
 
 ### C023
 
@@ -413,7 +412,7 @@ Escribí un patrón del tipo del valor. En el patrón de un registro, nombrá to
 
 ### C050
 
-Un `break` o `continue` fuera de un bucle, o un `return` en un contrato.
+Un `break` o `continue` fuera de un bucle, un `break` con un valor que sale de un `for` o un `while`, o un `return` en un contrato.
 
 ```tanda error=C050
 break;

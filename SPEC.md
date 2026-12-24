@@ -77,6 +77,9 @@ map, `{:}` is the empty map. `{}` is one too after `=`, `==`, `!=`, `(`, `[`, `,
 not. Records written in a list have the same fields.
 
 - The types of parameters and results of `fn` are written. Everything else is found out, also for lambdas. `_` asks for it.
+- The last parameters of a `fn` may have a value, for calls that leave them out from the end: `fn hi(name: Str, times: Int = 2)` is called as `hi("a")`, `hi("a", 3)` and `"a".hi()`. The value is only what a `const` may be: a literal, or built from
+  literals and constants. The checker works it out once and puts it into the call. So it costs no steps, cannot fail while the program runs, does not see the other parameters, and there is no order to think about. As a value, a function has all
+  of its parameters: `hi` is a `fn(Str, Int) -> Str`. A program in Rust that calls it gives all of them too. Arguments have no names. Lambdas and functions of `extern` have no such values.
 - **Nothing is converted silently**, except Int to Float where a Float is expected or the other side of an operator is Float, Range to `[Int]`, and any value
   that JSON can hold to Json where Json is expected. `1 == "1"` is an error of the checker.
 - **There is no null.** What may be missing is an `Option`. Json data has null; `j.get("a")` gives None for it.
@@ -101,7 +104,11 @@ functions are refused.
 
 ## 4. Expressions
 
-- `if`, `match`, blocks and `try` have a value. `if` without `else` is `()`. `if let` and `while let`-free: there is no `while let`.
+- `if`, `match`, blocks and `try` have a value. `if` without `else` is `()`. `if let P = e { }` runs its block when the pattern fits.
+- `while let P = e { }` works e out before every turn and ends when the pattern does not fit. It is `loop { match e { P => { }, _ => break } }`, also in steps. As in `if let`, e is one value and no condition with `&&` or `||`.
+- `loop` has a value: that of the `break e` that ends it, also with a label, `break 'out e`. The values of all its `break` become one type by the rules for `if` and `match`, and a `break` without a value gives `()`. A `loop` that no `break` leaves has the type of `return`. `break` with a value out of `for`, `while` or `while let` is C050, because they may also end without it. The value begins on the line of the `break`. It costs no steps of its own.
+- `for`, `while`, `while let` and `loop` may have a label, `'out: for x in xs { }`, which `break 'out` and `continue 'out` inside of it name. Without a label they mean the nearest loop, and of two loops with the same label the nearest is meant. A label that is not around is C010. A lambda is a function of its own, so nothing in it leaves a loop around the lambda (C050). The condition of a `while`, the value of a `while let` and what a `for` goes over are outside of their loop. Only the turn of a loop that goes on is counted, as if each loop inside of it were left with `break`.
+- A label is not a text: `'name:` before `for`, `while` or `loop`, and `'name` after `break` or `continue`, are labels only where the rest of the line cannot be read with a text in single quotes that begins there. So every text in single quotes stays one.
 - `match` must cover every case: C040 lists what is missing. Patterns: `_`, names, literals, `1..=9`, `(a, b)`, `Some(x)`, `None`, `Ok(x)`, `Err(e)`, `Shape::Circle(r)`,
   `Row { name, size: 0, .. }`, `a | b`, and `if` guards.
 - `for x in e` over a list, range, map (`for (k, v) in m`), Json list or Str (its characters).
@@ -129,6 +136,8 @@ the value, or returns the empty one when the function gives back the same kind, 
 proofs. They may only call functions without effects: C061.
 
 **Tests.** `test "name" { assert big([], 0).is_empty() }` runs with `tanda test`. A failed `assert a == b` shows both sides.
+`tanda test` takes several files, and folders: of a folder, every `.tanda` file in it and below it, without links and names that begin with a dot. All files are read before the first test runs. With several files a test
+and its errors have the name of the file, and a file that is refused does not keep the others from being tested. The same error in a file that several of them use is shown once.
 
 ## 5. Effects
 
@@ -146,6 +155,12 @@ What a program touches is seen before it runs.
 A program that writes and has no `needs write` is refused with C060, and the message carries the line that repairs it, with the scope taken from literal arguments when every one is
 literal. Without arguments a word covers everything of that kind that the host allows. What the user allowed is a second, outer limit that a program cannot
 widen: `tanda` starts with the project folder for files, and no network, programs or libraries unless its options say so.
+
+A program whose `needs` names something that the user has not allowed is R011 before it runs, also with `--plan` and in the MCP server. **`tanda test` is different in one thing:** the program may declare more than is allowed, and each
+use is refused with R011 when a test comes to it, with the option that allows it. So functions that touch nothing are tested without any option. Nothing more is allowed by it. When what was refused is something that `needs` names, the
+test fails also where a `try` catches the error: a run would not have started, so what the test finds out after that means nothing. Where `needs` names nothing, as in `needs exec`, a run starts too, and `try` works as there.
+
+On Windows a path can lead to another computer: `//server/share/file`. Outside of the shares where the project and the allowed folders are, it is refused with R011 before anything is asked over the network.
 
 `clock()` is the time in seconds on a clock that never goes back. Where it begins is not said: only the difference between two times means something. It comes from the host, which may give a time of its own, and needs no `needs`.
 
@@ -261,7 +276,7 @@ There is no limit on steps unless one is given (`--steps N`). Where one operatio
 
 Nothing else costs anything: literals, fields, `x[i]`, `x[i] = v`, patterns, arithmetic.
 
-**A constant** is a literal, a number with `-` in front, the name of a `const`, and a list, tuple, record, struct or variant with only constants in it. A map and what an operator gives are none. **A value becomes Json** once, as a whole, where Json
+**A constant** is a literal, a number with `-` in front, the name of a `const`, the value of a parameter that a call left out, and a list, tuple, record, struct or variant with only constants in it. A map and what an operator gives are none. **A value becomes Json** once, as a whole, where Json
 is expected. Only in a list or map that is written there with items of different types, each item becomes Json on its own, and the list or map does not.
 
 **What is short for something else costs what the longer form costs:** `t[a..]` is `t[a..t.len()]`, and `t[..b]` is `t[0..b]`. `str` and `Some` as functions are `|x| str(x)` and `|x| Some(x)`. `x.to_string()` is `f"{x}"`, and an f-string without

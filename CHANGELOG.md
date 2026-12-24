@@ -45,3 +45,14 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
   **Breaking**, in rare programs: where nothing says yet whether a name is an Int or a Float, such a pattern can now make it an Int earlier, and with it what stands beside it in a list, `if` or `match`.
   A value that became a Float by a later `let x: Float = v;` can then stay an Int, whose `/` drops the rest, or the program is refused with C023 or C041. Write the type, as in `|a: Float, b: Float|`.
 - `"a" + { return x; }`, a sum of texts, lists or Bytes with a side that never gives a value, no longer ends `tanda` with a stack overflow.
+- `tanda test` runs the tests of a program that declares more than you allowed, such as `needs net("api.x.com")`. A use that is not allowed is still refused, when a test comes to it, and the message names the option. Such a test fails
+  also when a `try` catches the error. Running a program, `--plan` and the MCP server refuse it before it begins, as before.
+- On Windows, a path such as `//server/share/x` that the user has not allowed is refused before the other computer is asked. Before, the error was the same, but the question had already gone over the network.
+- `tanda test` takes several files and folders: `tanda test .` runs the tests of every `.tanda` file of the project.
+- `while let Some(x) = xs.pop() { }`, as in Rust.
+- Loops can have a label: `'out: for x in xs { }`, with `break 'out` and `continue 'out`. Texts in single quotes stay what they were.
+- `loop` has a value: `let port = loop { ... break 8080; };`.
+- The last parameters of a function can have a value for calls that leave them out: `fn hi(name: Str, times: Int = 2)`. It is what a `const` may be.
+- A message only offers a repair for a wrong name when one name is the closest. With two that are as near, or a name of one letter, `tanda fix` leaves the program as it is.
+- `if Some(x) = f() { }` is repaired to `if let`. Before, the repair was `==`, which did not run.
+- A change of a list or map stays fast after `continue`, `break`, `?` or an error in a `try` left the arguments of a call. Before, each later change copied the whole list.

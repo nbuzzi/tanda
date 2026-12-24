@@ -766,7 +766,10 @@ impl<'a> Vm<'a> {
                 return Err(error);
             }
             let Some(handler) = trys.pop() else { return Err(error) };
+            // A function has its registers from where its arguments are, so they may be among those of its caller.
+            let mut above = base + proto.regs;
             while frames.len() > handler.frames {
+                above = base;
                 if let Some(frame) = frames.pop() {
                     Frame { proto, base, .. } = frame;
                 }
@@ -778,7 +781,7 @@ impl<'a> Vm<'a> {
             // What failed may have taken long, also when its arguments weigh nothing: the host looked for something, or the message names
             // long keys. The next step looks at the clock.
             self.hurry(usize::MAX);
-            clear(&mut stack[base + proto.regs..]);
+            clear(&mut stack[above..]);
             regs = &mut stack[base..base + proto.regs];
             regs[handler.d as usize] = Value::Err(Arc::new(Value::str(error.msg)));
             next = &ops[handler.to];

@@ -30,7 +30,7 @@ impl<'a> Parser<'a> {
 
     /// As a statement or the body of an arm: `if`, `match` and blocks end at their `}`, and what follows begins something new.
     pub fn stmt_expr(&mut self) -> P<Expr> {
-        if !matches!(self.tok(), Tok::Word("if" | "match" | "while" | "for" | "loop" | "try" | "{")) {
+        if !matches!(self.tok(), Tok::Word("if" | "match" | "while" | "for" | "loop" | "try" | "{") | Tok::Label(_)) {
             return self.expr();
         }
         self.nest(|p| {
@@ -70,6 +70,18 @@ impl<'a> Parser<'a> {
             _ => return Ok(left),
         };
         if self.place.head && op.is_none() {
+            // `if Some(x) = y`: the `let` was forgotten.
+            let i = self.tokens.partition_point(|t| t.span.start < left.span.start);
+            let first = i > 0 && matches!(self.tokens[i - 1].tok, Tok::Word("if" | "while"));
+            if first && takes_apart(&left) {
+                let span = self.span();
+                self.bump();
+                let value = self.expr()?;
+                let diag = Diag::new("P001", span, "expected `let` before a pattern, or `==` to compare");
+                let one = !matches!(value.kind, ExprKind::Binary(BinOp::And | BinOp::Or, ..));
+                let start = Span { start: left.span.start, end: left.span.start };
+                return Err(self.error(if one { diag.fix(start, "let ") } else { diag }));
+            }
             let diag = Diag::new("P001", self.span(), "expected `==` to compare, found `=`").fix(self.span(), "==");
             return Err(self.error(diag));
         }
@@ -286,6 +298,8 @@ impl<'a> Parser<'a> {
         match self.tok() {
             Tok::Open => self.interp(None),
             Tok::Name(name) => self.named(name),
+            Tok::Label(_) => self.labelled(),
+            Tok::Word("break" | "continue") => self.leave(),
             Tok::Word("(") => self.paren(),
             Tok::Word("[") => self.array(),
             Tok::Word("{") => self.brace(),
@@ -315,13 +329,7 @@ impl<'a> Parser<'a> {
             Tok::Str(at) => ExprKind::Str(self.text(at)),
             Tok::Word("true") => ExprKind::Bool(true),
             Tok::Word("false") => ExprKind::Bool(false),
-            Tok::Word("continue") => ExprKind::Continue,
-            Tok::Word("break") if starts_expr(self.peek(1)) && !self.ahead(1).nl => {
-                self.bump();
-                let diag = Diag::new("P007", self.span(), "`break` gives no value, put it in a variable before");
-                return Err(self.error(diag));
-            }
-            Tok::Word("break") => ExprKind::Break,
+
             _ => return Err(self.unexpected("a value")),
         };
         self.bump();
@@ -336,13 +344,63 @@ impl<'a> Parser<'a> {
 
     fn while_(&mut self) -> P<Expr> {
         let span = self.bump().span;
-        if self.is("let") {
-            let msg = "there is no `while let`, use `loop { match ... { ..., _ => break } }`";
-            return Err(self.error(Diag::new("P007", span.to(self.span()), msg)));
-        }
-        let cond = Box::new(self.head()?);
+        let (pat, value) = self.choice("while let")?;
         let body = self.block()?;
-        Ok(expr(ExprKind::While { cond, body }, self.since(span)))
+        let kind = match pat {
+            Some(pat) => ExprKind::WhileLet { pat, value, body },
+            None => ExprKind::While { cond: value, body },
+        };
+        Ok(expr(kind, self.since(span)))
+    }
+
+    /// What stands after `if` or `while`: a condition, or `let`, a pattern and a value
+    fn choice(&mut self, words: &str) -> P<(Option<Pat>, Box<Expr>)> {
+        if !self.eat("let") {
+            return Ok((None, Box::new(self.head()?)));
+        }
+        let pat = self.at_place(Place::default(), |p| p.pattern())?;
+        if !self.is("=") {
+            return Err(self.unexpected("`=` and a value"));
+        }
+        self.bump();
+        let value = Box::new(self.head()?);
+        if let ExprKind::Binary(BinOp::And | BinOp::Or, ..) = &value.kind {
+            let msg = format!("`{words}` takes one value, put the other condition in an `if` inside of it");
+            return Err(self.error(Diag::new("P007", value.span, msg)));
+        }
+        Ok((Some(pat), value))
+    }
+
+    /// `'out: for x in xs { }`
+    fn labelled(&mut self) -> P<Expr> {
+        let span = self.span();
+        let Some(name) = self.label() else { return Err(self.unexpected("a value")) };
+        self.expect(":")?;
+        if !matches!(self.tok(), Tok::Word("for" | "while" | "loop")) {
+            let msg = "only `for`, `while` and `loop` have a label";
+            return Err(self.error(Diag::new("P007", self.since(span), msg)));
+        }
+        let inner = Box::new(self.nest(Self::primary)?);
+        Ok(expr(ExprKind::Label(name, inner), self.since(span)))
+    }
+
+    fn label(&mut self) -> Option<Name> {
+        let Tok::Label(text) = self.tok() else { return None };
+        Some(Name { text: text.into(), span: self.bump().span })
+    }
+
+    /// `break` and `continue`, with the label of the loop that they mean and the value for a `loop`
+    fn leave(&mut self) -> P<Expr> {
+        let word = self.bump();
+        // A label with `:` begins a loop.
+        let label = if self.token().nl || self.is_ahead(1, ":") { None } else { self.label() };
+        if word.tok == Tok::Word("continue") {
+            return Ok(expr(ExprKind::Continue(label), self.since(word.span)));
+        }
+        // In the head of a loop a `{` begins its block.
+        let gives = self.starts_expr() && !self.token().nl && !(self.place.head && self.is("{"));
+        let value = if gives { Some(Box::new(self.expr()?)) } else { None };
+        Ok(expr(ExprKind::Break(label, value), self.since(word.span)))
     }
 
     fn loop_or_try(&mut self) -> P<Expr> {
@@ -575,21 +633,7 @@ impl<'a> Parser<'a> {
 
     fn if_(&mut self) -> P<Expr> {
         let span = self.bump().span;
-        let bound = if self.eat("let") {
-            let pat = self.at_place(Place::default(), |p| p.pattern())?;
-            if !self.is("=") {
-                return Err(self.unexpected("`=` and a value"));
-            }
-            self.bump();
-            Some(pat)
-        } else {
-            None
-        };
-        let value = Box::new(self.head()?);
-        if let (Some(_), ExprKind::Binary(BinOp::And | BinOp::Or, ..)) = (&bound, &value.kind) {
-            let msg = "`if let` takes one value, put the other condition in an `if` inside of it";
-            return Err(self.error(Diag::new("P007", value.span, msg)));
-        }
+        let (bound, value) = self.choice("if let")?;
         let then = self.block()?;
         if self.is(";") && self.is_ahead(1, "else") {
             self.bump();
@@ -689,9 +733,27 @@ impl<'a> Parser<'a> {
     }
 }
 
+/// `Some(x)` or `Shape::Circle(r)` where every part can be a pattern too
+fn takes_apart(e: &Expr) -> bool {
+    fn part(e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Name(_) | ExprKind::Int(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Path(..) => true,
+            ExprKind::Tuple(items) => items.iter().all(part),
+            _ => takes_apart(e),
+        }
+    }
+    let ExprKind::Call { func, types, args } = &e.kind else { return false };
+    let case = match &func.kind {
+        ExprKind::Name(name) => matches!(&name[..], "Some" | "Ok" | "Err"),
+        ExprKind::Path(_, case) => case.text.starts_with(|c: char| c.is_ascii_uppercase()),
+        _ => false,
+    };
+    case && types.is_empty() && args.iter().all(part)
+}
+
 fn starts_expr(tok: Tok) -> bool {
     match tok {
-        Tok::Int(_) | Tok::Float(_) | Tok::Str(_) | Tok::Open => true,
+        Tok::Int(_) | Tok::Float(_) | Tok::Str(_) | Tok::Open | Tok::Label(_) => true,
         Tok::Name(name) => !matches!(name, "and" | "or"),
         Tok::Word(word) => matches!(
             word,

@@ -456,4 +456,13 @@ fn constants_have_an_end() {
     common::ok(&chain(256, ": Json", "[X]"));
     // What is made from a wrong constant is not wrong as well.
     has("const A = 1 / 0\nconst B = A + 1\nconst C: Json = [B, -A]\nC", &["C023", "division by zero"]);
+    // The same holds for the value of a parameter.
+    has("const A = 1 / 0\nfn f(a: Int = A + 1, b: [Int] = [A]) -> Int { a }\nf()", &["C023", "division by zero"]);
+    let last = |chain: String, ty: &str, value: &str| {
+        let (lines, name) = chain.rsplit_once('\n').unwrap();
+        format!("{lines}\nfn f(a: {ty} = {}) -> Int {{ 1 }}\nf()", value.replace('X', name))
+    };
+    has(&last(chain(256, ": Json", "[X]"), "Json", "[X]"), &["C023", "data nested deeper than 256 levels"]);
+    has(&last(chain(15, ": Str", "X + X"), "Str", "X + X"), &["C023", "a constant with more than 1000000 bytes"]);
+    common::ok(&last(chain(255, ": Json", "[X]"), "Json", "[X]"));
 }

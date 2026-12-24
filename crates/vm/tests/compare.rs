@@ -17,8 +17,9 @@ use tanda_vm::{run_counted, Limits};
 // The interpreter
 
 enum Stop {
-    Break,
-    Continue,
+    /// Out of this many loops, and out of the one around them
+    Break(u32),
+    Continue(u32),
     Return(Value),
     Error(Error),
     /// A limit was passed here, which `try` does not catch
@@ -321,8 +322,10 @@ impl Simple<'_> {
             ExprKind::While(cond, body) => {
                 while self.eval(cond, env)? == Value::Bool(true) {
                     match self.eval(body, env) {
-                        Err(Stop::Break) => break,
-                        Err(Stop::Continue) => {}
+                        Err(Stop::Break(0)) => break,
+                        Err(Stop::Break(n)) => return Err(Stop::Break(n - 1)),
+                        Err(Stop::Continue(n)) if n > 0 => return Err(Stop::Continue(n - 1)),
+                        Err(Stop::Continue(_)) => {}
                         other => drop(other?),
                     }
                     // This turn is over, and it goes back to the condition.
@@ -335,15 +338,17 @@ impl Simple<'_> {
                     self.count(1, e.span)?;
                     assert!(fits(pat, &item, env));
                     match self.eval(body, env) {
-                        Err(Stop::Break) => break,
-                        Err(Stop::Continue) => {}
+                        Err(Stop::Break(0)) => break,
+                        Err(Stop::Break(n)) => return Err(Stop::Break(n - 1)),
+                        Err(Stop::Continue(n)) if n > 0 => return Err(Stop::Continue(n - 1)),
+                        Err(Stop::Continue(_)) => {}
                         other => drop(other?),
                     }
                 }
                 Value::Unit
             }
-            ExprKind::Break => return Err(Stop::Break),
-            ExprKind::Continue => return Err(Stop::Continue),
+            ExprKind::Break(n) => return Err(Stop::Break(*n)),
+            ExprKind::Continue(n) => return Err(Stop::Continue(*n)),
             ExprKind::Return(value) => {
                 let value = value.as_ref().map_or(Ok(Value::Unit), |v| self.eval(v, env))?;
                 return Err(Stop::Return(value));
@@ -676,7 +681,7 @@ struct Maker {
     /// Slot, type and whether it can change
     vars: Vec<(u32, Type, bool)>,
     slots: u32,
-    looping: bool,
+    looping: usize,
     /// Conditions of a function cannot leave it
     contract: bool,
     /// Without effects, for what `par_map` runs: several at once would print in any order
@@ -696,6 +701,14 @@ fn table() -> Type {
 /// A list of records: what the machine reads field by field where it can, without sharing the record.
 fn points() -> Type {
     list_of(point())
+}
+
+/// A record with a field that owns memory
+fn row_() -> Type {
+    Type::Record(Arc::new(tanda_core::types::Shape { name: None, fields: vec![("n".into(), Int), ("xs".into(), ints_())] }))
+}
+fn rows_() -> Type {
+    list_of(row_())
 }
 
 impl Maker {
@@ -742,9 +755,9 @@ impl Maker {
     }
 
     fn body(&mut self, depth: usize) -> Expr {
-        let outer = std::mem::replace(&mut self.looping, true);
+        self.looping += 1;
         let body = self.block(&Unit, depth);
-        self.looping = outer;
+        self.looping -= 1;
         body
     }
 
@@ -820,7 +833,7 @@ impl Maker {
                 let endless = self.random.one_in(3);
                 let cond = if endless { boolean(true) } else { bin(Lt, i(counter), most.clone()) };
                 let cond = if self.random.one_in(4) { bin(And, cond, self.expr(&Bool, depth)) } else { cond };
-                let leaves = when(bin(Gt, i(counter), most), leave(ExprKind::Break));
+                let leaves = when(bin(Gt, i(counter), most), leave(ExprKind::Break(0)));
                 let body = self.body(depth);
                 self.vars.truncate(known);
                 let start = set(counter, int(0));
@@ -853,7 +866,9 @@ impl Maker {
                         self.vars.truncate(known);
                         let part = |me: &mut Self| field(v(item, point()), me.random.below(2) as u32, Int);
                         let kind = if self.random.one_in(2) { ExprKind::Break } else { ExprKind::Continue };
-                        let mut body = vec![when(bin(Gt, part(self), self.literal(&Int)), leave(kind))];
+                        // Out of this loop, or of one around it
+                        let out = self.random.below(self.looping + 1) as u32;
+                        let mut body = vec![when(bin(Gt, part(self), self.literal(&Int)), leave(kind(out)))];
                         body.extend(sum.map(|sum| add_to(sum, part(self))));
                         body.push(self.body(depth));
                         return each(Pat::Bind(item), iter, body);
@@ -883,8 +898,9 @@ impl Maker {
                 run(items)
             }
             12 => when(self.expr(&Bool, depth), self.block(&Unit, depth)),
-            13 if self.looping => {
-                let kind = if self.random.one_in(2) { ExprKind::Break } else { ExprKind::Continue };
+            13 if self.looping > 0 => {
+                let out = self.random.below(self.looping) as u32;
+                let kind = if self.random.one_in(2) { ExprKind::Break(out) } else { ExprKind::Continue(out) };
                 when(self.expr(&Bool, depth), leave(kind))
             }
             13 if self.contract => unit(),
@@ -971,7 +987,98 @@ impl Maker {
             Bool => [Lt, Le, Gt, Ge, Eq, Ne][self.random.below(6)],
             _ => [Add, Sub, Mul, Div, Rem][self.random.below(5)],
         };
-        lambda(1, vec![], 1, bin(op, first, other))
+        if self.random.one_in(2) {
+            return lambda(1, vec![], 1, bin(op, first, other));
+        }
+        // The same after a loop that is left from two places
+        let part = |me: &mut Self| field(v(0, point()), me.random.below(2) as u32, Int);
+        let leaves = when(bin(Lt, part(self), self.literal(&Int)), leave(ExprKind::Break(0)));
+        let turns = whilst(boolean(true), vec![leaves, add_to(1, part(self)), leave(ExprKind::Break(0))]);
+        lambda(1, vec![], 2, block(vec![set(1, first), turns, bin(op, i(1), other)]))
+    }
+
+    /// A `loop` with a value around a loop over records, of which a field owns memory. Only fields are read, so the machine has the fields in
+    /// registers or only the position, while `break` and `continue` leave from everywhere, also in the middle of an expression.
+    fn leaving(&mut self, depth: usize) -> Expr {
+        let known = self.vars.len();
+        let row = |me: &mut Self| e(ExprKind::Record(vec![me.expr(&Int, 0), me.expr(&ints_(), 0)]), row_());
+        let all: Vec<Expr> = (0..1 + self.random.below(3)).map(|_| row(self)).collect();
+        let (rows, out) = (self.new_var(rows_(), true), self.new_var(option_of(ints_()), true));
+        // The loop variable, what `let` takes out of the list, and how often the outer loop turned
+        let (item, taken, turns) = (self.new_var(row_(), false), self.new_var(row_(), false), self.new_var(Int, false));
+        self.vars.retain(|(slot, ..)| ![rows, out, item, taken].contains(slot));
+        self.looping += 2;
+        let mut body = vec![];
+        if self.random.one_in(2) {
+            body.push(self.leaves(item, item, out, depth));
+        }
+        let at = int(self.random.below(3) as i64);
+        body.push(set(taken, index(v(rows, rows_()), at, row_())));
+        for _ in 0..1 + self.random.below(4) {
+            body.push(match self.random.below(7) {
+                0 => self.leaves(item, taken, out, depth),
+                1 => self.leaves(taken, item, out, depth),
+                2 => {
+                    // The place is looked up, and then the value may leave.
+                    let value = self.torn(&Int, item, taken, out, depth);
+                    let op = [None, Some(Add), Some(Sub)][self.random.below(3)];
+                    let at = int(self.random.below(3) as i64);
+                    assign(rows, vec![Step::Index(at), Step::Field(0)], op, value)
+                }
+                3 => {
+                    let value = self.torn(&ints_(), item, taken, out, depth);
+                    let op = [None, Some(Add)][self.random.below(2)];
+                    let at = int(self.random.below(3) as i64);
+                    assign(rows, vec![Step::Index(at), Step::Field(1)], op, value)
+                }
+                4 => {
+                    let at = int(self.random.below(3) as i64);
+                    let value = self.torn(&Int, item, taken, out, depth);
+                    change("list.push", rows, vec![Step::Index(at), Step::Field(1)], vec![value], Unit)
+                }
+                5 => {
+                    let seen = field(v(taken, row_()), 1, ints_());
+                    let value = self.torn(&ints_(), taken, item, out, depth);
+                    let slot = self.new_var(result_of(ints_()), false);
+                    self.vars.pop();
+                    set(slot, attempt(bin(Add, seen, value)))
+                }
+                _ => self.stmt(depth),
+            });
+        }
+        self.looping -= 2;
+        self.vars.truncate(known);
+        let over = each(Pat::Bind(item), v(rows, rows_()), body);
+        let more = when(bin(Gt, i(turns), int(1)), leave(ExprKind::Break(0)));
+        let around = whilst(boolean(true), vec![add_to(turns, int(1)), more, over]);
+        let start = vec![set(rows, e(ExprKind::List(all), rows_())), set(out, e(ExprKind::Variant(0, vec![]), option_of(ints_())))];
+        let first = field(index(v(rows, rows_()), int(0), row_()), 1, ints_());
+        let value = lib("option.or", vec![v(out, option_of(ints_())), first], ints_());
+        block(start.into_iter().chain([set(turns, int(0)), around, value]).collect())
+    }
+
+    /// `if CONDITION { out = Some(a.1); break 'outer }`, or another way to leave
+    fn leaves(&mut self, a: u32, b: u32, out: u32, depth: usize) -> Expr {
+        let part =
+            |slot: u32, me: &mut Self| if me.random.one_in(3) { me.expr(&Int, depth.min(1)) } else { field(v(slot, row_()), 0, Int) };
+        let cond = if self.random.one_in(8) {
+            // Both as a whole, which then have a register
+            bin([Eq, Ne][self.random.below(2)], v(a, row_()), v(b, row_()))
+        } else {
+            bin([Lt, Gt, Eq][self.random.below(3)], part(a, self), self.literal(&Int))
+        };
+        let from = if self.random.one_in(4) { b } else { a };
+        let given = assign(out, vec![], None, some(field(v(from, row_()), 1, ints_())));
+        let kind = if self.random.one_in(2) { ExprKind::Break } else { ExprKind::Continue };
+        let depth = self.random.below(2) as u32;
+        when(cond, block(vec![given, leave(kind(depth)), unit()]))
+    }
+
+    /// A value of this type that may leave the loops before it is there
+    fn torn(&mut self, ty: &Type, a: u32, b: u32, out: u32, depth: usize) -> Expr {
+        let leaves = self.leaves(a, b, out, depth);
+        let value = if self.random.one_in(2) { field(v(a, row_()), u32::from(*ty != Int), ty.clone()) } else { self.expr(ty, depth) };
+        block(vec![leaves, value])
     }
 
     /// Lists that are long enough to weigh something
@@ -1010,7 +1117,7 @@ impl Maker {
         let outer = std::mem::take(&mut self.vars);
         let captured: Vec<_> = outer.iter().filter(|_| self.random.one_in(2)).cloned().collect();
         let slots = std::mem::replace(&mut self.slots, 0);
-        let looping = std::mem::replace(&mut self.looping, false);
+        let looping = std::mem::replace(&mut self.looping, 0);
         let contract = std::mem::replace(&mut self.contract, false);
         let returns = std::mem::replace(&mut self.result, result.clone());
         let n = params.len() as u32;
@@ -1182,6 +1289,7 @@ impl Maker {
             Type::List(of) if **of == Bytes => {
                 e(ExprKind::List((0..self.random.below(4)).map(|_| self.expr(&Bytes, depth)).collect()), many_bytes())
             }
+            Type::List(_) if self.random.one_in(6) => self.leaving(depth),
             Type::List(_) => match self.random.below(16) {
                 0 | 1 => bin(Add, self.expr(&ints_(), depth), self.expr(&ints_(), depth)),
                 2 => self.over("list.map", &Int, ints_(), depth),
@@ -1297,7 +1405,7 @@ impl Maker {
 
 fn make(seed: u64) -> Program {
     let random = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
-    let mut maker = Maker { random, funcs: vec![], vars: vec![], slots: 0, looping: false, contract: false, quiet: true, result: Int };
+    let mut maker = Maker { random, funcs: vec![], vars: vec![], slots: 0, looping: 0, contract: false, quiet: true, result: Int };
     for ty in [Int, Bool, ints_()] {
         let f = maker.func(vec![Int], ty);
         maker.funcs.push(f);
@@ -1423,18 +1531,21 @@ fn short(text: &str) -> String {
 
 /// The value or the error of both, what they did, and their steps. True when it has a value.
 fn same(seed: u64) -> Option<bool> {
-    let program = make(seed);
+    does_the_same(&make(seed), seed).map(|result| result.is_ok())
+}
+
+fn does_the_same(program: &Program, seed: u64) -> Option<Result<Value, Error>> {
     let depth = match seed % 4 {
         0 => 1 + seed as usize / 4 % 5,
         _ => 1000,
     };
     let free = Limits { depth, ..Limits::default() };
     let both = |limits: &Limits| {
-        let (want, steps, wrote) = simple(&program, limits)?;
+        let (want, steps, wrote) = simple(program, limits)?;
         let host = Memory::default();
-        let (result, counted) = run_counted(&program, &host, limits);
+        let (result, counted) = run_counted(program, &host, limits);
         let got = result.clone().map_err(|error| (error.code, error.span));
-        let told = || format!("seed {seed} {limits:?} {}\n{}", short(&format!("{result:?}")), text_of(&program));
+        let told = || format!("seed {seed} {limits:?} {}\n{}", short(&format!("{result:?}")), text_of(program));
         let (got, want) = (format!("{got:?}"), format!("{want:?}"));
         assert!(got == want, "{}\n{}\ninstead of\n{}", told(), short(&got), short(&want));
         assert_eq!(did(host), wrote, "{}", told());
@@ -1448,10 +1559,10 @@ fn same(seed: u64) -> Option<bool> {
     for fewer in [1, 1 + seed % steps.max(1)] {
         if let Some(most) = steps.checked_sub(fewer) {
             let (stopped, _) = both(&Limits { steps: most, ..free })?;
-            assert_eq!(stopped.unwrap_err().msg, format!("more than {most} steps"), "seed {seed}\n{}", text_of(&program));
+            assert_eq!(stopped.unwrap_err().msg, format!("more than {most} steps"), "seed {seed}\n{}", text_of(program));
         }
     }
-    Some(result.is_ok())
+    Some(result)
 }
 
 #[test]
@@ -1468,4 +1579,101 @@ fn random_programs_do_the_same() {
     let [failed, good, long] = std::thread::Builder::new().stack_size(256 << 20).spawn(work).unwrap().join().unwrap();
     println!("{good} with a value, {failed} with an error, {long} too long");
     assert!(good > count / 4 && failed > count / 50 && long < count / 4, "the programs are not varied enough");
+}
+
+/// Loops that are left while the fields of a record are in registers of their own, or while only the position of a record is known. The
+/// value is written here, and the simple interpreter says how many steps it takes. With one less it has to stop.
+#[test]
+fn leaving_a_loop_over_records() {
+    let head = "struct P { f: Int, g: Str, h: [Int] }
+fn make(i: Int) -> P { P { f: i, g: f\"t{i}\", h: [i, i * 2] } }
+fn plus(p: P, n: Int = 1) -> Int { p.f + n }
+fn of(n: Int, p: P = P { f: 7, g: \"d\", h: [9] }) -> Int { n + p.f }
+let mut xs = [make(0), make(1), make(2), make(3)];
+let mut out = [];
+";
+    for (body, want) in [
+        // Let, leave, read
+        (r#"for i in 0..4 { let a = xs[i]; if i == 1 { continue; } out.push(a.g); if i == 2 { break; } out += [a.g + "!"]; } out"#, r#"["t0","t0!","t2"]"#),
+        ("'o: for k in 0..2 { for i in 0..4 { let a = xs[i]; if i == 1 && k == 0 { continue 'o; } out.push(a.g); if i == 2 { break 'o; } } } out", r#"["t0","t0","t1","t2"]"#),
+        ("for i in 0..4 { if i > 0 { let a = xs[i]; if i == 2 { continue; } out.push(a.h); } else { let a = xs[3]; out.push(a.h); } } out", "[[3,6],[1,2],[3,6]]"),
+        (r#"fn get(xs: [P], n: Int) -> Str { for i in 0..4 { let a = xs[i]; if a.f == n { return a.g; } let b = a.g + "x"; } "none" } [get(xs, 2), get(xs, 9)]"#, r#"["t2","none"]"#),
+        (r#"fn get(xs: [P], n: Int) -> Option<Str> { 'o: loop { for i in 0..4 { let a = xs[i]; let k = a.h.get(n)?; if k == 2 { break 'o; } } } Some("end") } [get(xs, 1), get(xs, 5)]"#, r#"["end",null]"#),
+        (r#"for i in 0..4 { let r = try { let a = xs[i]; if i % 2 == 0 { fail(a.g) } a.g + "ok" }; out.push(r.or("no")); } out"#, r#"["no","t1ok","no","t3ok"]"#),
+        (r#"'o: for k in 0..2 { for i in 0..4 { let r = try { let a = xs[i]; if i == 2 { continue 'o; } if i == k { fail(a.g) } a.g }; out.push(r.or("no")); } } out"#, r#"["no","t1","t0","no"]"#),
+        // Values of break
+        ("let v = loop { let a = xs[2]; if a.f > 0 { break a.f; } }; v", "2"),
+        ("let v = loop { let a = xs[2]; if a.f > 0 { break a; } }; (v.f, v.g, v.h)", r#"[2,"t2",[2,4]]"#),
+        (r#"let v = loop { let a = xs[2]; if a.f > 0 { break f"{a.f}{a.g}"; } }; v"#, "2t2"),
+        ("let v = loop { let a = xs[2]; if a.f > 0 { break [a.h, a.h]; } }; v", "[[2,4],[2,4]]"),
+        ("let v = 'o: loop { for i in 0..4 { let a = xs[i]; if a.f == 2 { break 'o a.g; } } }; v", "t2"),
+        ("let v = 'o: loop { for p in xs { if p.f == 2 { break 'o p.h; } } }; v", "[2,4]"),
+        ("let v = 'o: loop { for p in xs { for q in xs { if p.f + q.f == 5 { break 'o [p.h, q.h]; } } } }; v", "[[2,4],[3,6]]"),
+        (r#"let b = P { f: loop { let a = xs[3]; if a.f > 1 { break a.f; } }, g: "b", h: loop { let a = xs[1]; break a.h; } }; (b.f, b.h)"#, "[3,[1,2]]"),
+        ("let b = xs[loop { let a = xs[3]; break a.f - 1; }]; (b.f, b.h)", "[2,[2,4]]"),
+        ("let b = { let c = xs[1]; let v = loop { let a = xs[c.f + 1]; break a.h; }; (c.g, v, c.h) }; b", r#"["t1",[2,4],[1,2]]"#),
+        // Places
+        (r#"for i in 0..4 { let t = "s" + { let a = xs[i]; if i == 2 { break; } a.g }; out.push(t); } out"#, r#"["st0","st1"]"#),
+        ("for i in 0..4 { xs[i].f += { if i % 2 == 0 { continue; } 10 }; } xs.map(|p| p.f)", "[0,11,2,13]"),
+        (r#"for i in 0..4 { xs[i].g += { if i % 2 == 0 { continue; } "x" }; } xs.map(|p| p.g)"#, r#"["t0","t1x","t2","t3x"]"#),
+        ("for i in 0..4 { xs[i].h += { if i == 2 { break; } [i] }; } xs.map(|p| p.h)", "[[0,0,0],[1,2,1],[2,4],[3,6]]"),
+        ("let v = 'o: loop { for i in 0..4 { xs[i].f = { if i == 2 { break 'o i; } 9 }; } }; (v, xs.map(|p| p.f))", "[2,[9,9,2,3]]"),
+        ("let v = loop { xs[1].f = break 1; }; (v, xs.map(|p| p.f))", "[1,[0,1,2,3]]"),
+        ("let v = 'o: loop { for i in 0..4 { xs[i].h[1] += { let a = xs[i]; if a.f == 2 { break 'o a.h; } a.f }; } }; (v, xs.map(|p| p.h))", "[[2,4],[[0,0],[1,3],[2,4],[3,6]]]"),
+        ("'o: for i in 0..4 { for j in 0..4 { xs[j].h.push({ if j > i { continue 'o; } j }); } } xs.map(|p| p.h)", "[[0,0,0,0,0,0],[1,2,1,1,1],[2,4,2,2],[3,6,3]]"),
+        // While let
+        ("while let Some(p) = xs.pop() { if p.f == 1 { break; } if p.f == 2 { continue; } out.push(p.g); } (out, xs.len())", r#"[["t3"],1]"#),
+        ("'o: loop { while let Some(p) = xs.pop() { if p.f == 1 { break 'o; } out.push(p.h); } } (out, xs.len())", "[[[3,6],[2,4]],1]"),
+        ("while let Some(p) = xs.pop() { let f = |n: Int| p.f + n; if p.f == 1 { continue; } out.push(f(10)); } out", "[13,12,10]"),
+        ("let mut n = 0; while let Some(p) = xs.pop() { n += 1; if n < 3 { xs.push(p); continue; } out.push(p.g); } out", r#"["t3","t2","t1","t0"]"#),
+        (r#"let mut it = Some(P { f: 0, g: "a", h: [] }); while let Some(P { f, g, h }) = it { if f == 3 { break; } out.push(g); it = Some(P { f: f + 1, g: g + "a", h: h + [f] }); } (out, it.map(|p| p.h))"#, r#"[["a","aa","aaa"],[0,1,2]]"#),
+        ("for i in 0..4 { if let Some(p) = xs.get(i + 1) { if p.f == 2 { continue; } out.push(p.g); } } out", r#"["t1","t3"]"#),
+        ("while let Some(p) = xs.pop() { let a = p; if a.f == 1 { break; } if a.f == 3 { continue; } out.push(a.g); } out", r#"["t2"]"#),
+        // Positions
+        ("for p in xs { if p.f == 1 { continue; } if p.f == 3 { break; } out.push(p.g); } out", r#"["t0","t2"]"#),
+        ("'o: for p in xs { for q in xs { if q.f == p.f { continue 'o; } if p.f == 3 { break 'o; } out.push(p.g + q.g); } } out", r#"["t1t0","t2t0","t2t1"]"#),
+        ("'o: for p in xs { for q in xs { if q.f > p.f { break; } if p.f == 2 { continue 'o; } out.push(p.h + q.h); } } out", "[[0,0,0,0],[1,2,0,0],[1,2,1,2],[3,6,0,0],[3,6,1,2],[3,6,2,4],[3,6,3,6]]"),
+        ("for p in xs { xs[0].f += p.f; xs.push(make(p.f)); if p.f == 2 { break; } out.push(p.f); } (out, xs.map(|p| p.f))", "[[0,1],[3,1,2,3,0,1,2]]"),
+        ("'o: for k in 0..3 { for p in xs { xs[p.f].h.push(k); if p.f == k { continue 'o; } xs[3].g += p.g; } } xs.map(|p| (p.g, p.h))", r#"[["t0",[0,0,0,1,2]],["t1",[1,2,1,2]],["t2",[2,4,2]],["t3t0t0t1",[3,6]]]"#),
+        ("xs.map(|p| { let mut n = 0; for i in 0..9 { if i > p.f { break; } n += i; } n })", "[0,1,3,6]"),
+        (r#"xs.map(|p| 'o: loop { for i in p.h { for j in 0..9 { if i == j { break 'o (p.g, j); } } } break ("none", 0); })"#, r#"[["t0",0],["t1",1],["t2",2],["t3",3]]"#),
+        ("xs.filter(|p| { for i in p.h { if i == 4 { return false; } if i > 5 { break; } } p.f > 0 }).map(|p| p.g)", r#"["t1","t3"]"#),
+        ("xs.fold(0, |n, p| { let mut m = n; for i in 0..9 { if i == p.f { break; } m += p.f; } m })", "14"),
+        (r#"xs.fold("", |t, p| loop { if p.f == 1 { break t; } break t + p.g; })"#, "t0t2t3"),
+        ("xs.sort_by(|p| loop { if p.f % 2 == 0 { break -p.f; } break p.f; }).map(|p| p.f)", "[2,0,1,3]"),
+        ("xs.partition(|p| { let mut n = p.f; while true { n -= 2; if n < 0 { break; } } n == -1 }).1.map(|p| p.g)", r#"["t0","t2"]"#),
+        ("xs.each(|p| { for i in p.h { if i == 2 { continue; } if i > 3 { return; } print(p.g + str(i)); } }); xs.any(|p| loop { break p.f == 3; })", "true"),
+        ("for k in 0..3 { let ys = xs.map(|p| p.f + k); if k == 1 { continue; } out.push(ys); if k == 2 { break; } } out", "[[0,1,2,3],[2,3,4,5]]"),
+        ("for k in 0..3 { let r = try { xs.map(|p| { for h in p.h { if h > 2 + k { fail(p.g) } } p.f }) }; out.push(r.or([k])); } out", "[[0],[1],[2]]"),
+        // The record and not its position
+        ("let v = 'o: loop { for p in xs { if p.f == 2 { break 'o p; } } }; (v.f, v.g, v.h)", r#"[2,"t2",[2,4]]"#),
+        ("fn find(xs: [P], n: Int) -> Option<P> { for p in xs { if p.f == n { return Some(p); } } None } [find(xs, 1), find(xs, 8)].map(|o| o.map(|p| p.g))", r#"["t1",null]"#),
+        ("for (i, p) in xs.enumerate() { if i == 1 { continue; } if p.f == 3 { break; } out.push((i, p)); } out.map(|t| (t.0, t.1.g))", r#"[[0,"t0"],[2,"t2"]]"#),
+        ("let v = xs.find(|p| loop { break p.f == 2; }); v.map(|p| p.h)", "[2,4]"),
+        ("xs.map(|p| loop { if p.f == 2 { break p; } break xs[0]; }).map(|p| (p.f, p.g))", r#"[[0,"t0"],[0,"t0"],[2,"t2"],[0,"t0"]]"#),
+        ("xs.filter_map(|p| if p.f > 1 { Some(p) } else { None }).map(|p| p.g)", r#"["t2","t3"]"#),
+        ("xs.fold(None, |last, p| { if p.f == 2 { return Some(p); } last }).map(|p| p.g)", "t2"),
+        ("(xs.position(|p| loop { break p.f == 2; }), xs.filter(|p| loop { break p.f > 1; }).map(|p| p.g), xs.max_by(|p| loop { break -p.f; }).map(|p| p.g))", r#"[2,["t2","t3"],"t0"]"#),
+        ("for p in xs { let q = p; if q.f == 1 { continue; } out.push(q); } out.map(|p| p.g)", r#"["t0","t2","t3"]"#),
+        // Values of parameters
+        ("for i in 0..4 { let n = plus(xs[i], if i == 1 { continue; } else { xs[i].f }); out.push(n); } out", "[0,4,6]"),
+        ("for i in 0..4 { out.push(plus(xs[i])); if i == 2 { break; } out.push(of(xs[i].f)); } out", "[1,7,2,8,3]"),
+        ("for i in 0..4 { let a = xs[i]; out.push(of({ if a.f == 1 { continue; } a.f })); } out", "[7,9,10]"),
+        // Try around a loop
+        ("let r = try { for i in 0..4 { xs[i].f += 10; if i == 1 { break; } } }; xs.map(|p| p.f)", "[10,11,2,3]"),
+        (r#"let r = try { for i in 0..4 { xs[i].f += 10; if i == 1 { fail("x") } } }; xs.map(|p| p.f)"#, "[10,11,2,3]"),
+        ("let r = try { for i in 0..9 { xs[i].f += 10; xs[i].h += [i]; } }; xs.map(|p| (p.f, p.h))", "[[10,[0,0,0]],[11,[1,2,1]],[12,[2,4,2]],[13,[3,6,3]]]"),
+        ("let r = try { for p in xs { xs[p.f].f = 5 / (2 - p.f); } }; xs.map(|p| p.f)", "[2,5,2,3]"),
+        ("'o: for k in 0..3 { let r = try { for p in xs { xs[p.f % 4].f += k; if p.f == 2 { continue 'o; } if k == 1 { fail(p.g) } } }; out.push(r.is_ok()); } (out, xs.map(|p| p.f))", "[[false],[1,5,4,3]]"),
+        ("let r = try { 'o: loop { for p in xs { let a = xs[p.f]; xs[p.f].h = { if a.f == 2 { break 'o; } [xs[p.f + 3].f] }; } } }; (r.is_ok(), xs.map(|p| p.h))", "[false,[[3],[1,2],[2,4],[3,6]]]"),
+    ] {
+        let source = format!("{head}{body}");
+        let tree = tanda_syntax::parse(&source).unwrap_or_else(|errors| panic!("{errors:?}\n{source}"));
+        let program = tanda_check::check(&tree, &source).unwrap_or_else(|errors| panic!("{errors:?}\n{source}"));
+        let got = match does_the_same(&program, 1).unwrap_or_else(|| panic!("too long: {body}")) {
+            Ok(value) => tanda_std::text(&value),
+            Err(error) => error.to_string(),
+        };
+        assert_eq!(got, want, "{body}");
+    }
 }

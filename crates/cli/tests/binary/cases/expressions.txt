@@ -248,6 +248,23 @@ let took = clock() - start;
 --- 0
 [true,true]
 
+=== parameters that a call may leave out
+struct Row { name: Str, size: Int }
+const WIDE = 6;
+fn line(r: Row, width: Int = WIDE, fill: Str = ".", marks: [Str] = ["<", ">"]) -> Str {
+  marks[0] + r.name + fill.repeat(width - r.name.len()) + f"{r.size}" + marks[1]
+}
+let r = Row { name: "añ", size: 5 };
+print(line(r));
+print(r.line(3));
+print(line(r, 4, "_"));
+line(r, 2, "", ["[", "]"])
+--- 0
+<añ....5>
+<añ.5>
+<añ__5>
+[añ5]
+
 === the order of NaN
 let n = 0.0 / 0.0;
 for (a, b) in [(n, -n), (-n, n)] {
