@@ -785,7 +785,9 @@ impl Scan<'_> {
             let label = self.order.blocks[life.block as usize];
             let at = self.at(*v, life.last);
             let there = life.home.is_some() || at & STACK != 0;
-            if there || *cost > self.order.weight[label as usize] {
+            // Not for a little cold code more: perhaps the value is not needed on the most frequent way.
+            let weight = self.order.weight[label as usize];
+            if there || *cost >= weight + weight / 2 {
                 once.insert(*v);
                 if !there {
                     w.after.entry(life.last).or_default().push((STACK | v, From::Reg(at)));

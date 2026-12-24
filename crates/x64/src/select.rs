@@ -773,22 +773,9 @@ impl Select<'_> {
         if self.number(y).is_some() || self.kind(y) == Kind::Folded {
             return (x, y);
         }
-        // Around a loop the result becomes this parameter.
-        let becomes = |v: Val| {
-            let (block, at) = self.facts.made[v as usize];
-            at == u32::MAX
-                && self.facts.graph.before[block as usize].iter().any(|from| {
-                    let i = self.func.blocks[block as usize].params.iter().position(|p| *p == v);
-                    let ways = targets(&self.func.blocks[*from as usize].end);
-                    ways.iter().any(|t| t.block == block && i.is_some_and(|i| t.args.get(i) == Some(&d)))
-                })
-        };
-        let order = |v: Val| {
-            let (block, at) = self.facts.made[v as usize];
-            (self.facts.graph.at[block as usize], at.wrapping_add(1))
-        };
-        let rank = |v: Val| (becomes(v), self.facts.dies(v, b), order(v));
-        if rank(y) > rank(x) {
+        let dies = (self.facts.dies(x, b), self.facts.dies(y, b));
+        let better = || crate::facts::better(self.func, &self.facts.graph, &self.facts.made, d, y, x);
+        if dies.1 && !dies.0 || dies.0 == dies.1 && better() {
             (y, x)
         } else {
             (x, y)

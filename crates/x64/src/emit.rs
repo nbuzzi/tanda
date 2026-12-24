@@ -129,7 +129,7 @@ pub fn function(
     let place = layout.iter().position(|b| *b == entry).expect("the entry is a block");
     layout[..=place].rotate_right(1);
     let ways: Vec<Vec<Jump>> = bodies.iter().map(|b| b.iter().flat_map(|b| &b.1).map(|(cc, to)| (*cc, real(*to))).collect()).collect();
-    turn_loops(&mut layout, &ways);
+    turn_loops(&mut layout, &ways, order);
 
     let out = assemble(prologue, &bodies, &ways, &layout, order);
     for (cells, targets) in tables {
@@ -142,10 +142,14 @@ pub fn function(
 
 /// A loop that is tested at its beginning runs into a jump at its end each time. When the test stands at the end instead, that jump is
 /// gone, and only the way into the loop has one.
-fn turn_loops(layout: &mut Vec<Label>, ways: &[Vec<Jump>]) {
+fn turn_loops(layout: &mut [Label], ways: &[Vec<Jump>], order: &Order) {
     let mut found = vec![];
     for (end, b) in layout.iter().enumerate() {
         if let [(None, head)] = ways[*b as usize][..] {
+            // A way back from cold code is no loop.
+            if !order.head[head as usize] || order.weight[*b as usize] < order.weight[head as usize] {
+                continue;
+            }
             if let Some(start) = layout[1..=end].iter().position(|x| *x == head).map(|i| i + 1) {
                 if start < end {
                     found.push((end - start, head, *b));

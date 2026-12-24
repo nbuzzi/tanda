@@ -96,11 +96,43 @@ fn who_uses(func: &Func, graph: &Graph, module: &Module) -> (Vec<Vec<(Block, At)
     (users, kinds)
 }
 
+/// Where each value is made: `Facts::made`
+fn made(func: &Func) -> Vec<(Block, u32)> {
+    let mut made = vec![(0, u32::MAX); func.values.len()];
+    for (b, block) in func.blocks.iter().enumerate() {
+        block.params.iter().for_each(|v| made[*v as usize] = (b as Block, u32::MAX));
+        for (i, inst) in block.insts.iter().enumerate() {
+            inst.results().for_each(|v| made[v as usize] = (b as Block, i as u32));
+        }
+    }
+    made
+}
+
+/// Whether `d = x + y` had better be made in the register of x than in that of y, when nobody needs either of them afterwards: when d becomes
+/// x around a loop, and else when x was made later, because the older one is more often on the stack.
+pub fn better(func: &Func, graph: &Graph, made: &[(Block, u32)], d: Val, x: Val, y: Val) -> bool {
+    let becomes = |v: Val| {
+        let (block, at) = made[v as usize];
+        let i = func.blocks[block as usize].params.iter().position(|p| *p == v);
+        at == u32::MAX
+            && graph.before[block as usize].iter().any(|from| {
+                let ways = targets(&func.blocks[*from as usize].end);
+                ways.iter().any(|t| t.block == block && i.is_some_and(|i| t.args.get(i) == Some(&d)))
+            })
+    };
+    let rank = |v: Val| {
+        let (block, at) = made[v as usize];
+        (becomes(v), graph.at[block as usize], at.wrapping_add(1))
+    };
+    rank(x) > rank(y)
+}
+
 /// When `d = a + b` does not fit, the block for that often wants `a` again, for the words of the error. Then `a` would have to be kept in a
 /// second register in the good case, for nothing. But the sum is there, cut off to 64 bits, so `a` is `d - b`: it is calculated again.
 pub fn recover(func: &mut Func, module: &Module) {
     let graph = graph(func);
     let (users, _) = who_uses(func, &graph, module);
+    let made = made(func);
     for b in graph.order.clone() {
         let block = &func.blocks[b as usize];
         let End::Branch { cond, yes, .. } = &block.end else { continue };
@@ -114,7 +146,8 @@ pub fn recover(func: &mut Func, module: &Module) {
             continue;
         }
         let d = inst.out;
-        for (lost, other) in [(a, c), (c, a)] {
+        let (first, second) = if op == Checked::Add && better(func, &graph, &made, d, c, a) { (c, a) } else { (a, c) };
+        for (lost, other) in [(first, second), (second, first)] {
             if lost as usize >= users.len() {
                 continue;
             }
@@ -155,13 +188,7 @@ pub fn recover(func: &mut Func, module: &Module) {
 pub fn facts(func: &Func, module: &Module) -> Facts {
     let graph = graph(func);
     let (users, kinds) = who_uses(func, &graph, module);
-    let mut made = vec![(0, u32::MAX); func.values.len()];
-    for (b, block) in func.blocks.iter().enumerate() {
-        block.params.iter().for_each(|v| made[*v as usize] = (b as Block, u32::MAX));
-        for (i, inst) in block.insts.iter().enumerate() {
-            inst.results().for_each(|v| made[v as usize] = (b as Block, i as u32));
-        }
-    }
+    let made = made(func);
     let depth = depths(&graph);
     let mut f = Facts { graph, depth, kinds, users, made };
     for b in f.graph.order.clone() {
