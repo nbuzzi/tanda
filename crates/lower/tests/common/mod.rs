@@ -50,13 +50,8 @@ fn out((end, steps): (Result<Value, Error>, u64)) -> Out {
 pub fn native(program: &hir::Program, main: &hir::Func, host: &dyn Host, limits: &Limits) -> Out {
     let Lowered { module, tables } = lowered(program, main);
     let ty = tables.types.find(&main.result).expect("the type of the result");
-    let limits = tanda_rt::Limits {
-        seconds: limits.seconds,
-        items: limits.items,
-        depth: limits.depth,
-        bytes: limits.bytes,
-        steps: limits.steps,
-    };
+    let limits =
+        tanda_rt::Limits { seconds: limits.seconds, items: limits.items, depth: limits.depth, bytes: limits.bytes, steps: limits.steps };
     let checks = tanda_rt::Checks { keep: true, fail_at: None };
     let mut run = tanda_rt::Run::new(&module, &tables, host, &limits, &checks);
     let mut code = interp::Run::new(&module, &tanda_rt::FUNCTIONS).unwrap();

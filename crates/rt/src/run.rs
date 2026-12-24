@@ -2,12 +2,13 @@
 use crate::heap::Heap;
 use crate::memory::Checks;
 use crate::table::FUNCTIONS;
-use crate::value::{deeper, error, too_long, Fault};
+use crate::value::{error, too_long, Fault};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::panic::resume_unwind;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tanda_core::types::Shape;
+use tanda_core::value::Measure;
 use tanda_core::{Error, Host, Span, Value};
 use tanda_ir::abi::{Function, AREA, DEPTH, FUNCTIONS as FUNCTIONS_AT, LEFT, RUNTIME, STACK_END};
 use tanda_ir::{Module, Site};
@@ -334,7 +335,7 @@ impl<'a> Run<'a> {
             self.runtime.leaves.set(false);
             // SAFETY: as above.
             unsafe { self.runtime.release_words(self.runtime.parts(ty), &words) };
-            if deeper(&value, MAX_RESULT) {
+            if Measure::default().of(&value, MAX_RESULT).is_none() {
                 Err(Error::new("R009", format!("the result is nested more than {MAX_RESULT} levels")))
             } else {
                 Ok(value)

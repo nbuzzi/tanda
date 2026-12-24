@@ -131,7 +131,7 @@ let shapes = [Shape::Dot, Shape::Named("n", [1, 2]), Shape::Wide(1.0, 2.0, rows[
 let names = shapes.map(|s| match s { Shape::Dot => "dot", Shape::Named(n, xs) => n + f"{xs}", Shape::Wide(_, _, r) => r.name });
 let caught = try { rows.map(|r| r.at?.0) };
 let add = |x: Int| x + rows.len();
-let json = {"rows": rows.to_json(), "n": add(1)};
+let json: Json = {"rows": rows, "n": add(1)};
 f"{names} {caught:?} {seen} {json}".split(" ").sort_by(|w| w.len()).join("|")
 "#;
 
