@@ -232,7 +232,8 @@ impl<'a> Lexer<'a> {
             self.at += c.len_utf8();
             let span = Span::new(start, self.at);
             return self.error(match c {
-                '^' | '~' => Diag::new("P007", span, format!("there are no bit operators such as `{c}`")),
+                '^' => Diag::new("P007", span, "there is no `^`: bits are joined with `x.bit_xor(y)`, and a power is `x.pow(n)`"),
+                '~' => Diag::new("P007", span, "there is no `~`, use `x.bit_not()`"),
                 '@' => Diag::new("P007", span, "there is no `@`"),
                 '\\' => Diag::new("P004", span, "`\\` only stands inside of a text, and a line needs no mark to go on"),
                 c => Diag::new("P004", span, format!("unexpected character `{}`", c.escape_debug())),

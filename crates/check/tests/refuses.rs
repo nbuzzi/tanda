@@ -69,8 +69,23 @@ fn unknown_methods() {
     has("let j = \"{}\".json(); j.a.is_object()", &["C021", "try { j.keys() }"]);
     assert_eq!(fixed("0.5.atan()"), "0.5.atan2(1.0)");
     assert_eq!(fixed("let n = 2; n.atan() + 1.0"), "let n = 2; n.atan2(1.0) + 1.0");
-    for other in ["asin", "acos", "sinh", "cosh"] {
-        // `sin` and `cos` look like them and are no repair.
+    has("let mut b = \"\".bytes(); b -= b;", &["C023"]);
+    assert_eq!(fixed("needs write\nwrite_bytes(\"a\", [1, 2])"), "needs write\nwrite_bytes(\"a\", [1, 2].bytes())");
+    for (call, words) in [
+        ("0.5.log()", "x.ln(), x.log2() or x.log10()"),
+        ("8.0.log(2.0)", "x.ln() / b.ln()"),
+        ("5.wrapping_sub(7)", "x.wrapping_add(-y)"),
+        ("5.to_be_bytes()", "x.bytes_be(size)"),
+        ("0.5.to_le_bytes()", "x.bytes_le(size)"),
+        ("5.wrapping_neg()", "no method"),
+        ("5.bit_count()", "no method"),
+    ] {
+        let errors = errors(call);
+        assert!(errors.len() == 1 && errors[0].code == "C021" && errors[0].fix.is_none(), "{call}: {errors:?}");
+        has(call, &["C021", words]);
+    }
+    for other in ["asin", "acos", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "exp2", "log1p"] {
+        // `sin`, `cos`, `tan` and `exp` look like them and are no repair.
         let source = format!("0.5.{other}()");
         let errors = errors(&source);
         assert!(errors.len() == 1 && errors[0].code == "C021" && errors[0].fix.is_none(), "{source}");
@@ -261,6 +276,8 @@ fn effects() {
         &["fix: needs exec(\"git\"), net(\"api.github.com\"), env(\"HOME\")\n"],
     );
     has("get(\"http://localhost:8080/x\")", &["net(\"localhost\")"]);
+    has("request(\"PUT\", \"https://api.x.com/v1\", \"\", {})", &["C060", "fix: needs net(\"api.x.com\")\n"]);
+    has("needs net(\"a.com\")\nrequest(\"GET\", \"https://b.com/\", \"\", {})", &["C060", "b.com is not in needs net(\"a.com\")"]);
     has("rename(\"a/x\", \"b/y\")", &["write(\"a/x\", \"b/y\")"]);
     has("read(\"../other/a\")", &["C060", "read(\"../other/a\")"]);
     has("test \"t\" { write(\"a\", \"\") }", &["C060"]);

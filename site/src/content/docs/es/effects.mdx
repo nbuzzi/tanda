@@ -45,7 +45,7 @@ needs env("CI")
 - El `needs` de un archivo que se toma con `use` no da nada por sí mismo: tu programa tiene que declarar lo mismo o más. C060 trae la línea.
 - Si `needs` pide más de lo que el usuario permite, el programa se detiene antes de su primera sentencia.
 
-En [Funciones incluidas](/es/builtins/) cada función dice qué efecto tiene. `read`, `files` y `search` leen, `write` y `edit` escriben, `exec` inicia programas, y `get` y `post` usan la red.
+En [Funciones incluidas](/es/builtins/) cada función dice qué efecto tiene. `read`, `files` y `search` leen, `write` y `edit` escriben, `exec` inicia programas, y `get`, `post` y `request` usan la red.
 
 ### Rutas
 
@@ -137,7 +137,7 @@ stage.tanda
 
 ## Ver una ejecución antes de que pase
 
-`tanda plan FILE` ejecuta el programa y muestra sus cambios como diffs, sin escribir nada. En un plan, `exec` y `post` se rechazan con R011, porque no se puede saber qué hacen sin hacerlo. `get` funciona.
+`tanda plan FILE` ejecuta el programa y muestra sus cambios como diffs, sin escribir nada. En un plan, `exec`, `post` y todo `request` que no sea GET, HEAD u OPTIONS se rechazan con R011, porque no se puede saber qué hacen sin hacerlo. `get` funciona.
 
 ```sh
 tanda plan -e 'needs write("a.txt")
@@ -156,7 +156,7 @@ write("a.txt", "one\n")'
 `tanda undo` deshace la última ejecución que escribió archivos. Si lo llamás otra vez, deshace la anterior.
 
 - Se niega si un archivo ya no está como lo dejó la ejecución, y dice cuál. En ese caso no deshace nada.
-- Deshace archivos, y no lo que hicieron los programas iniciados ni lo que envió `post`.
+- Deshace archivos, y no lo que hicieron los programas iniciados ni lo que enviaron `post` y `request`.
 - No sale de la carpeta del proyecto.
 - Guarda las últimas 20 ejecuciones, como máximo 200 MB entre todas, en la carpeta `.tanda/undo` del proyecto. Una ejecución más grande que eso no se puede deshacer, y su salida lo dice.
 

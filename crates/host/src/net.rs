@@ -2,7 +2,8 @@
 use std::io::Read;
 use std::time::Duration;
 use tanda_core::Error;
-use ureq::http::{HeaderName, HeaderValue, Method, Request, StatusCode};
+pub use ureq::http::Method;
+use ureq::http::{HeaderName, HeaderValue, Request};
 use url::{Host, Url};
 
 const HOPS: usize = 10;
@@ -14,6 +15,14 @@ pub struct Rule {
     host: String,
     below: bool,
     port: Option<u16>,
+}
+
+/// As the option and `needs` take it
+impl std::fmt::Display for Rule {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{}{}", if self.below { "*." } else { "" }, self.host)?;
+        self.port.map_or(Ok(()), |port| write!(f, ":{port}"))
+    }
 }
 
 impl Rule {
@@ -53,7 +62,14 @@ impl Rule {
 
 pub fn parse(text: &str) -> Result<Url, Error> {
     let bad = |why: &str| Error::new("R013", format!("{text:?} {why}"));
-    let url = Url::parse(text).map_err(|e| bad(&format!("is not an address: {e}")))?;
+    let no_host = "has no host: it stands after the two slashes, as in http://localhost:8080/path";
+    if lacks_host(text) {
+        return Err(bad(no_host));
+    }
+    let url = Url::parse(text).map_err(|e| match e {
+        url::ParseError::EmptyHost => bad(no_host),
+        e => bad(&format!("is not an address: {e}")),
+    })?;
     if !matches!(url.scheme(), "http" | "https") {
         return Err(bad("is not http or https"));
     }
@@ -61,6 +77,17 @@ pub fn parse(text: &str) -> Result<Url, Error> {
         return Err(bad("has a user name before its host: use the header Authorization"));
     }
     Ok(url)
+}
+
+/// The rules for addresses would take `healthz` in `http:///healthz` as the host, because browsers do. Here it is a variable that was empty.
+fn lacks_host(text: &str) -> bool {
+    // What the rules skip, too
+    let text: String = text.trim_start_matches(|c: char| c <= ' ').chars().filter(|c| !matches!(c, '\t' | '\n' | '\r')).collect();
+    let Some((scheme, rest)) = text.split_once(':') else { return false };
+    let slash = |c: char| matches!(c, '/' | '\\');
+    let mut rest = rest.chars();
+    let two = rest.next().is_some_and(slash) && rest.next().is_some_and(slash);
+    (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")) && !(two && rest.next().is_some_and(|c| !slash(c)))
 }
 
 /// Host and port as `Rule` compares them.
@@ -77,11 +104,44 @@ pub struct Resp {
     pub headers: Vec<(String, String)>,
 }
 
-/// What a POST sends
-#[derive(Clone, Copy)]
-pub struct Post<'a> {
-    pub body: &'a str,
+/// What is sent
+pub struct Ask<'a> {
+    pub method: Method,
+    pub body: Option<&'a str>,
     pub headers: &'a [(&'a str, &'a str)],
+    /// A status of 400 or more is an answer as any other.
+    pub any_status: bool,
+}
+
+const METHODS: [Method; 7] = [Method::GET, Method::HEAD, Method::POST, Method::PUT, Method::PATCH, Method::DELETE, Method::OPTIONS];
+
+/// Methods have upper and lower case, and servers do not know `get`.
+pub fn method(name: &str) -> Result<Method, Error> {
+    METHODS.into_iter().find(|m| m.as_str() == name).ok_or_else(|| {
+        let all: Vec<String> = METHODS.iter().map(Method::to_string).collect();
+        Error::new("R013", format!("{name:?} is not a method of request: there are {}", all.join(", ")))
+    })
+}
+
+/// The method after a redirection, and whether the body is sent again: RFC 9110, section 15.4. A POST that becomes GET after 301 and 302
+/// is what the standard allows and everybody does. The other methods stay as they are, and so does everything after 307 and 308.
+fn redirected(status: u16, method: &Method) -> (Method, bool) {
+    match status {
+        303 if *method == Method::HEAD => (Method::HEAD, false),
+        303 => (Method::GET, false),
+        301 | 302 if *method == Method::POST => (Method::GET, false),
+        _ => (method.clone(), true),
+    }
+}
+
+/// Where a redirection leads, if it may be followed.
+fn leads(url: &Url, location: &HeaderValue) -> Result<Url, String> {
+    let next = location.to_str().ok().and_then(|text| url.join(text).ok()).ok_or("it leads to an address that cannot be read")?;
+    let next = parse(next.as_str()).map_err(|e| format!("it leads to an address that cannot be used: {}", e.msg))?;
+    if url.scheme() == "https" && next.scheme() == "http" {
+        return Err(format!("it leads to {next}, which is not protected"));
+    }
+    Ok(next)
 }
 
 pub fn agent() -> ureq::Agent {
@@ -93,66 +153,63 @@ pub fn agent() -> ureq::Agent {
 pub fn fetch(
     agent: &ureq::Agent,
     address: &str,
-    post: Option<Post>,
+    ask: Ask,
     allowed: &dyn Fn(&Url) -> Result<(), Error>,
     max: u64,
     time: Duration,
 ) -> Result<Resp, Error> {
-    let fail = |url: &Url, why: String| Error::new("R013", format!("{} {url}: {why}", if post.is_some() { "POST" } else { "GET" }));
+    let Ask { mut method, mut body, headers: given, any_status } = ask;
+    let fail = |method: &Method, url: &Url, why: String| Error::new("R013", format!("{method} {url}: {why}"));
     let mut url = parse(address)?;
-    let mut body = post.map(|p| p.body);
+    if method == Method::HEAD && body.is_some() {
+        return Err(fail(&method, &url, "HEAD sends no body, so it has to be \"\"".into()));
+    }
     let mut headers = vec![];
-    for (name, value) in post.map_or(&[][..], |p| p.headers) {
+    for (name, value) in given {
         let own = ["host", "content-length", "transfer-encoding", "connection"];
         let parsed = (HeaderName::try_from(*name), HeaderValue::try_from(*value));
         match parsed {
             (Ok(name), Ok(value)) if !own.contains(&name.as_str()) => headers.push((name, value)),
-            _ => return Err(fail(&url, format!("the header {name:?} cannot be sent"))),
+            _ => return Err(fail(&method, &url, format!("the header {name:?} cannot be sent"))),
         }
     }
     if body.is_some() && !headers.iter().any(|(name, _)| name == "content-type") {
         headers.push((HeaderName::from_static("content-type"), HeaderValue::from_static("text/plain; charset=utf-8")));
     }
     let end = std::time::Instant::now() + time.min(Duration::from_secs(SECONDS));
+    let mut from: Option<Url> = None;
     for _ in 0..=HOPS {
-        allowed(&url)?;
+        allowed(&url).map_err(|e| match &from {
+            Some(from) => Error::new(e.code, format!("{from} leads elsewhere: {}", e.msg)),
+            None => e,
+        })?;
         let left = end.saturating_duration_since(std::time::Instant::now()).max(Duration::from_millis(1));
-        let mut request = Request::builder().method(if body.is_some() { Method::POST } else { Method::GET }).uri(url.as_str());
+        let mut request = Request::builder().method(&method).uri(url.as_str());
         for (name, value) in &headers {
             request = request.header(name, value);
         }
-        let sent = match body {
-            Some(body) => request
-                .body(body.as_bytes())
-                .map_err(|e| fail(&url, e.to_string()))
-                .and_then(|r| agent.run(agent.configure_request(r).timeout_global(Some(left)).build()).map_err(|e| fail(&url, why(e)))),
-            None => request
-                .body(())
-                .map_err(|e| fail(&url, e.to_string()))
-                .and_then(|r| agent.run(agent.configure_request(r).timeout_global(Some(left)).build()).map_err(|e| fail(&url, why(e)))),
+        // These say that they have no body, and the others do not speak of it.
+        let empty = [Method::POST, Method::PUT, Method::PATCH].contains(&method).then_some("");
+        let sent = match body.or(empty) {
+            Some(body) => send(agent, request.body(body.as_bytes()), left),
+            None => send(agent, request.body(()), left),
         };
-        let response = sent?;
-        let status = response.status();
-        let next = response.headers().get("location").filter(|_| [301, 302, 303, 307, 308].contains(&status.as_u16()));
+        let response = sent.map_err(|why| fail(&method, &url, why))?;
+        let status = response.status().as_u16();
+        let next = response.headers().get("location").filter(|_| [301, 302, 303, 307, 308].contains(&status));
         if let Some(next) = next {
-            let next = next
-                .to_str()
-                .ok()
-                .and_then(|text| url.join(text).ok())
-                .ok_or_else(|| fail(&url, "it leads to an address that cannot be read".into()))?;
-            let next = parse(next.as_str())?;
-            if url.scheme() == "https" && next.scheme() == "http" {
-                return Err(fail(&url, format!("it leads to {next}, which is not protected")));
+            let next = leads(&url, next).map_err(|why| fail(&method, &url, why))?;
+            let (then, again) = redirected(status, &method);
+            method = then;
+            if !again {
+                body = None;
+                headers.retain(|(name, _)| !name.as_str().starts_with("content-"));
             }
             // Other hosts do not get the headers, which may have a key.
             if place(&url)? != place(&next)? {
                 headers.retain(|(name, _)| name == "content-type");
             }
-            if !matches!(status, StatusCode::TEMPORARY_REDIRECT | StatusCode::PERMANENT_REDIRECT) {
-                body = None;
-                headers.retain(|(name, _)| name != "content-type");
-            }
-            url = next;
+            from = Some(std::mem::replace(&mut url, next));
             continue;
         }
         let mut heads: Vec<(String, String)> = vec![];
@@ -169,19 +226,31 @@ pub fn fetch(
             .into_reader()
             .take(max + 1)
             .read_to_end(&mut bytes)
-            .map_err(|e| fail(&url, format!("the answer broke off: {e}")))?;
+            .map_err(|e| fail(&method, &url, format!("the answer broke off: {e}")))?;
         if bytes.len() as u64 > max {
             return Err(Error::new("R009", format!("the answer of {url} is larger than {} MB", max >> 20)));
         }
-        if status.as_u16() >= 400 {
+        if status >= 400 && !any_status {
             let said: String = String::from_utf8_lossy(&bytes).trim().chars().take(300).collect();
-            return Err(fail(&url, format!("status {}{}{said}", status.as_u16(), if said.is_empty() { "" } else { ": " })));
+            return Err(fail(&method, &url, format!("status {status}{}{said}", if said.is_empty() { "" } else { ": " })));
         }
         let kind = heads.iter().find(|(n, _)| n == "content-type").map_or("", |(_, v)| v);
-        let body = text(bytes, kind).ok_or_else(|| fail(&url, format!("the answer is not text ({kind})")))?;
-        return Ok(Resp { status: status.as_u16().into(), body, headers: heads });
+        let body = text(bytes, kind).ok_or_else(|| {
+            let status = if status >= 400 { format!("status {status}, and ") } else { String::new() };
+            fail(&method, &url, format!("{status}the answer is not text ({kind})"))
+        })?;
+        return Ok(Resp { status: status.into(), body, headers: heads });
     }
-    Err(fail(&url, format!("more than {HOPS} redirections")))
+    Err(fail(&method, &url, format!("more than {HOPS} redirections")))
+}
+
+fn send<B: ureq::AsSendBody>(
+    agent: &ureq::Agent,
+    request: Result<Request<B>, ureq::http::Error>,
+    left: Duration,
+) -> Result<ureq::http::Response<ureq::Body>, String> {
+    let request = agent.configure_request(request.map_err(|e| e.to_string())?).timeout_global(Some(left)).build();
+    agent.run(request).map_err(why)
 }
 
 fn why(error: ureq::Error) -> String {
@@ -232,9 +301,28 @@ mod tests {
 
     #[test]
     fn refuses_other_addresses() {
-        for bad in ["file:///etc/passwd", "ftp://x", "github.com", "https://github.com@evil.com/", "http://"] {
+        for bad in ["file:///etc/passwd", "ftp://x", "github.com", "https://github.com@evil.com/", "http://", "http:///x"] {
             assert_eq!(parse(bad).unwrap_err().code, "R013", "{bad}");
         }
+    }
+
+    #[test]
+    fn a_redirection_never_loses_its_protection() {
+        let leads = |from: &str, to: &str| leads(&parse(from).unwrap(), &HeaderValue::from_str(to).unwrap()).map(|u| u.to_string());
+        assert_eq!(leads("https://a.com/x/y", "z").unwrap(), "https://a.com/x/z");
+        assert_eq!(leads("https://a.com/x", "//b.com/y").unwrap(), "https://b.com/y");
+        assert_eq!(leads("http://a.com/", "https://a.com/").unwrap(), "https://a.com/");
+        for bad in ["http://a.com/", "HTTP://a.com:443/", "file:///etc/passwd", "javascript:1", "https://u:p@a.com/", "http://"] {
+            assert!(leads("https://a.com/", bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn rules_are_shown_as_they_are_written() {
+        for rule in ["api.x.com", "*.x.com", "localhost:81", "[::1]:80", "127.0.0.1"] {
+            assert_eq!(Rule::parse(rule).unwrap().to_string(), rule);
+        }
+        assert_eq!(Rule::parse("https://API.x.com/v1").unwrap().to_string(), "api.x.com:443");
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! What instructions do with values, apart from numbers.
 use crate::code::{How, StepCode};
+use crate::Limits;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::fmt::{self, Write};
@@ -186,6 +187,17 @@ pub fn items<'v>(list: &'v mut Arc<Vec<Value>>, more: usize, cost: &mut usize) -
     Arc::make_mut(list)
 }
 
+/// The same for Bytes.
+pub fn bytes<'v>(data: &'v mut Arc<Vec<u8>>, more: usize, cost: &mut usize) -> &'v mut Vec<u8> {
+    if Arc::strong_count(data) != 1 {
+        let mut copy = Vec::with_capacity(data.len() + more);
+        copy.extend_from_slice(data);
+        *cost += data.len() / 1024;
+        *data = Arc::new(copy);
+    }
+    Arc::make_mut(data)
+}
+
 pub fn entries<'v>(map: &'v mut Arc<Map>, cost: &mut usize) -> &'v mut Map {
     if Arc::strong_count(map) != 1 {
         *cost += map.len() / 16;
@@ -219,7 +231,15 @@ pub fn walk<'v>(root: &'v mut Value, path: &[StepCode], regs: &[Value], cost: &m
 }
 
 /// `root.path = value`, or `op=`.
-pub fn set(root: &mut Value, path: &[StepCode], op: Option<BinOp>, value: Value, regs: &[Value], cost: &mut usize) -> Result<(), Fault> {
+pub fn set(
+    root: &mut Value,
+    path: &[StepCode],
+    op: Option<BinOp>,
+    value: Value,
+    regs: &[Value],
+    limits: &Limits,
+    cost: &mut usize,
+) -> Result<(), Fault> {
     if let (None, Some((StepCode::Index(r), first))) = (op, path.split_last()) {
         if let Value::Map(map) = walk(root, first, regs, cost)? {
             entries(map, cost).insert(Key(regs[*r as usize].clone()), value);
@@ -229,8 +249,16 @@ pub fn set(root: &mut Value, path: &[StepCode], op: Option<BinOp>, value: Value,
     let place = walk(root, path, regs, cost)?;
     match (op, &mut *place, value) {
         (None, place, value) => *place = value,
+        (Some(BinOp::Add), Value::List(list), Value::List(more)) if list.len() + more.len() > limits.items => {
+            return Err(too_large(limits.items));
+        }
+        (Some(BinOp::Add), Value::Str(a), Value::Str(b)) if a.len() + b.len() > limits.bytes => return Err(too_long(limits.bytes)),
+        (Some(BinOp::Add), Value::Bytes(a), Value::Bytes(b)) if a.len() + b.len() > limits.bytes => return Err(too_long(limits.bytes)),
         (Some(BinOp::Add), Value::List(list), Value::List(more)) => {
             items(list, more.len(), cost).extend(more.iter().cloned());
+        }
+        (Some(BinOp::Add), Value::Bytes(data), Value::Bytes(more)) => {
+            bytes(data, more.len(), cost).extend_from_slice(&more);
         }
         (Some(BinOp::Add), Value::Str(a), Value::Str(b)) => {
             *cost += a.len() / 1024;
