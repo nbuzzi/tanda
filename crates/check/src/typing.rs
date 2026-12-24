@@ -41,6 +41,10 @@ pub struct Local {
     pub param_of: Option<Span>,
     /// It is the item of a `for`.
     pub item: bool,
+    /// A parameter with `&mut`: it can be lent on by its name alone.
+    pub lent: bool,
+    /// The place that was written after `&mut` in `let e = &mut xs[0]`
+    pub copy_of: Option<Span>,
 }
 
 pub struct Frame {
@@ -518,7 +522,17 @@ impl Cx<'_> {
 
     pub fn bind(&mut self, name: &str, ty: Type, mutable: bool, span: Span) -> u32 {
         let slot = self.slot();
-        self.frame().locals.push(Local { name: name.to_string(), slot, ty, mutable, span, param_of: None, item: false });
+        self.frame().locals.push(Local {
+            name: name.to_string(),
+            slot,
+            ty,
+            mutable,
+            span,
+            param_of: None,
+            item: false,
+            lent: false,
+            copy_of: None,
+        });
         slot
     }
 
@@ -531,13 +545,16 @@ impl Cx<'_> {
             span: Span::default(),
             param_of: None,
             item: false,
+            lent: false,
+            copy_of: None,
         });
     }
 
     /// The last name is a parameter of the function with this body.
-    pub fn param_place(&mut self, body: Span) {
+    pub fn param_place(&mut self, body: Span, lent: bool) {
         if let Some(local) = self.frame().locals.last_mut() {
             local.param_of = Some(body);
+            local.lent = lent;
         }
     }
 

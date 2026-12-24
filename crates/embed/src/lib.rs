@@ -41,6 +41,8 @@ struct Known {
     result: Type,
     /// Why it cannot be called from outside
     closed: bool,
+    /// It gives parameters back, so it needs places to call it.
+    changes: bool,
 }
 
 impl Program {
@@ -84,6 +86,10 @@ impl Program {
         }
         if known.closed {
             return Err(Error::new("C023", format!("{name} is {is}, and a function cannot go into a program or out of it")));
+        }
+        if known.changes {
+            let msg = format!("{name} changes a place of its caller, which only the program has: call one that gives back the new value");
+            return Err(Error::new("C023", msg));
         }
         Ok(Function { program: self.0.clone(), index })
     }
@@ -140,7 +146,7 @@ fn load(sources: &mut Sources, files: &mut dyn Files) -> Result<Program, Vec<Dia
         for ty in f.types.iter().chain([&f.result]) {
             closed |= names.learn(ty, &mut seen);
         }
-        funcs.push(Known { name: f.name, params: f.types, result: f.result, closed });
+        funcs.push(Known { name: f.name, params: f.types, result: f.result, closed, changes: !f.changes.is_empty() });
     }
     Ok(Program(Arc::new(Loaded { code, funcs, needs: program.needs, names })))
 }

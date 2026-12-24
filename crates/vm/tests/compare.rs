@@ -74,6 +74,11 @@ impl Simple<'_> {
     }
 
     fn call(&mut self, f: &Func, args: Vec<Value>) -> Res {
+        self.lend(f, args).map(|(value, _)| value)
+    }
+
+    /// Also what the parameters are at the end
+    fn lend(&mut self, f: &Func, args: Vec<Value>) -> Result<(Value, Vec<Value>), Stop> {
         let mut env = args;
         env.resize(f.slots as usize, Value::Unit);
         for e in &f.requires {
@@ -93,7 +98,7 @@ impl Simple<'_> {
                 return Err(stop("R007", e.span));
             }
         }
-        Ok(value)
+        Ok((value, env))
     }
 
     fn apply(&mut self, f: &Value, args: Vec<Value>) -> Res {
@@ -205,6 +210,30 @@ impl Simple<'_> {
                 let args = self.all(args, env)?;
                 let program = self.program;
                 self.enter(e.span, |me| me.call(&program.funcs[*f as usize], args))?
+            }
+            ExprKind::Lend(f, args) => {
+                let func = &self.program.funcs[*f as usize];
+                let (mut values, mut places) = (vec![], vec![]);
+                for (i, arg) in args.iter().enumerate() {
+                    values.push(match arg {
+                        Arg::Value(a) => self.eval(a, env)?,
+                        Arg::Place(place) => {
+                            places.push((i, place.slot as usize, self.steps(place, env)?));
+                            Value::Unit
+                        }
+                    });
+                }
+                assert!(places.iter().map(|p| p.0 as u32).eq(func.changes.iter().copied()));
+                for (i, slot, steps) in &places {
+                    values[*i] = find(&mut env[*slot].clone(), steps).map_err(|code| stop(code, e.span))?.clone();
+                }
+                self.enter(e.span, |me| {
+                    let (value, left) = me.lend(func, values)?;
+                    for (i, slot, steps) in &places {
+                        *find(&mut env[*slot], steps).unwrap_or_else(|code| panic!("{code}")) = left[*i].clone();
+                    }
+                    Ok(value)
+                })?
             }
             ExprKind::FuncRef(f) => Value::Func(Arc::new(Function::Named(*f))),
             ExprKind::CallValue(f, args) => {
@@ -750,7 +779,8 @@ impl Maker {
             return set(self.new_var(ty, true), value);
         }
         let depth = depth - 1;
-        match self.random.below(18) {
+        match self.random.below(20) {
+            18 | 19 if !self.quiet => self.lend(depth).unwrap_or_else(unit),
             16 | 17 if !self.quiet => self.mix(depth).unwrap_or_else(unit),
             0..=3 => {
                 let ty = self.ty();
@@ -861,6 +891,33 @@ impl Maker {
         Some(set(self.new_var(Int, true), call))
     }
 
+    /// A call of a function that changes places. They are in different variables.
+    fn lend(&mut self, depth: usize) -> Option<Expr> {
+        let fit: Vec<usize> = (0..self.funcs.len()).filter(|i| !self.funcs[*i].changes.is_empty()).collect();
+        let index = *fit.get(self.random.below(fit.len().max(1)))?;
+        let (types, changes, result) =
+            (self.funcs[index].types.clone(), self.funcs[index].changes.clone(), self.funcs[index].result.clone());
+        let mut args = vec![];
+        let mut used = vec![];
+        for (i, ty) in (0..).zip(&types) {
+            args.push(if changes.contains(&i) {
+                let (slot, path) = self.step(ty, depth).filter(|(slot, _)| !used.contains(slot))?;
+                used.push(slot);
+                Arg::Place(place(slot, path))
+            } else {
+                Arg::Value(self.expr(ty, depth))
+            });
+        }
+        let call = e(ExprKind::Lend(index as u32, args), result.clone());
+        // Sometimes the result goes to a variable that the function changed.
+        if let Some(slot) = used.iter().find(|s| self.vars.iter().any(|(v, t, _)| v == *s && *t == result)) {
+            if self.random.one_in(2) {
+                return Some(assign(*slot, vec![], None, call));
+            }
+        }
+        Some(set(self.new_var(result, true), call))
+    }
+
     /// `list.NAME(f)` for a function that gets an Int. Mostly a lambda that is written there, and sometimes a name.
     fn over(&mut self, name: &str, gives: &Type, ty: Type, depth: usize) -> Expr {
         if name == "list.par_map" && self.random.one_in(4) {
@@ -957,7 +1014,7 @@ impl Maker {
             1 => return self.block(ty, depth),
             2 | 3 => {
                 // Those with one parameter are quiet.
-                let good = |f: &Func| f.result == *ty && (f.types.len() == 1 || !self.quiet);
+                let good = |f: &Func| f.result == *ty && f.changes.is_empty() && (f.types.len() == 1 || !self.quiet);
                 let fit: Vec<usize> = (0..self.funcs.len()).filter(|i| good(&self.funcs[*i])).collect();
                 if !fit.is_empty() {
                     let f = fit[self.random.below(fit.len())];
@@ -992,7 +1049,7 @@ impl Maker {
                 return block(vec![made, set(seen, value), shows, matching(int(1), arms)]);
             }
             6 => {
-                let named = self.funcs.iter().position(|f| f.types == [ty.clone(), Int] && f.result == *ty);
+                let named = self.funcs.iter().position(|f| f.types == [ty.clone(), Int] && f.result == *ty && f.changes.is_empty());
                 let f = match named {
                     Some(f) if !self.quiet && self.random.one_in(2) => {
                         e(ExprKind::FuncRef(f as u32), Type::Fn(vec![ty.clone(), Int], Box::new(ty.clone())))
@@ -1159,11 +1216,15 @@ impl Maker {
     }
 
     fn func(&mut self, types: Vec<Type>, ty: Type) -> Func {
+        self.func_with(types, &[], ty)
+    }
+
+    fn func_with(&mut self, types: Vec<Type>, changes: &[u32], ty: Type) -> Func {
         self.vars.clear();
         self.slots = 0;
         self.result = ty.clone();
-        for ty in &types {
-            self.new_var(ty.clone(), false);
+        for (i, ty) in (0..).zip(&types) {
+            self.new_var(ty.clone(), changes.contains(&i));
         }
         self.contract = true;
         let requires = if self.random.one_in(4) { vec![self.expr(&Bool, 1)] } else { vec![] };
@@ -1172,6 +1233,7 @@ impl Maker {
         self.contract = true;
         let mut f = func("f", types.len() as u32, 0, body);
         f.types = types;
+        f.changes = changes.to_vec();
         f.requires = requires;
         if self.random.one_in(3) {
             f.result_slot = self.new_var(ty, false);
@@ -1195,6 +1257,11 @@ fn make(seed: u64) -> Program {
         let f = maker.func(vec![ints_(), Int], ty);
         maker.funcs.push(f);
     }
+    for (types, changes) in [(vec![Int, ints_()], vec![1]), (vec![Str, Int], vec![0]), (vec![ints_(), Bytes, Int], vec![0, 2])] {
+        let ty = maker.ty();
+        let f = maker.func_with(types, &changes, ty);
+        maker.funcs.push(f);
+    }
     let ty = maker.ty();
     let main = maker.func(vec![ints_(), Int], ty);
     let mut main = Func { params: 0, types: vec![], requires: vec![], ensures: vec![], ..main };
@@ -1215,7 +1282,14 @@ fn make(seed: u64) -> Program {
 fn text_of(program: &Program) -> String {
     let func = |(i, f): (usize, &Func)| {
         let all = |word: &str, list: &[Expr]| list.iter().map(|e| format!(" {word} {}", src(e))).collect::<String>();
-        format!("fn f{i}{}{} [result v{}] {}\n", all("requires", &f.requires), all("ensures", &f.ensures), f.result_slot, src(&f.body))
+        format!(
+            "fn f{i} changes {:?}{}{} [result v{}] {}\n",
+            f.changes,
+            all("requires", &f.requires),
+            all("ensures", &f.ensures),
+            f.result_slot,
+            src(&f.body)
+        )
     };
     program.funcs.iter().chain([&program.main]).enumerate().map(func).collect()
 }
@@ -1241,12 +1315,13 @@ fn src(e: &Expr) -> String {
         ExprKind::Binary(op, a, b) => format!("({} {op:?} {})", src(a), src(b)),
         ExprKind::Call(f, args) => format!("f{f}({})", all(args)),
         ExprKind::CallValue(f, args) => format!("{}({})", src(f), all(args)),
-        ExprKind::Extern(_, args) => {
+        ExprKind::Extern(_, args) | ExprKind::Lend(_, args) => {
             let args = args.iter().map(|a| match a {
                 Arg::Value(e) => src(e),
                 Arg::Place(p) => format!("&{}", place(p)),
             });
-            format!("mix({})", args.collect::<Vec<_>>().join(", "))
+            let name = if let ExprKind::Lend(f, _) = &e.kind { format!("f{f}") } else { "mix".into() };
+            format!("{name}({})", args.collect::<Vec<_>>().join(", "))
         }
         ExprKind::Builtin { id, change, args, .. } => {
             let place = change.as_ref().map_or(String::new(), place);

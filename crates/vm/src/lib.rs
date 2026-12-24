@@ -94,13 +94,14 @@ const MAX_MAPS: usize = 8;
 /// A program that was compiled once, with all of its functions, to call them many times.
 pub struct Compiled {
     code: code::Code,
-    params: Vec<usize>,
+    /// How many parameters, and whether it gives some back, which only a program can ask for
+    params: Vec<(usize, bool)>,
 }
 
 impl Compiled {
     pub fn new(program: &hir::Program) -> Result<Compiled, Error> {
         let code = compile::compile_all(program, MAX_TYPES)?;
-        Ok(Compiled { code, params: program.funcs.iter().map(|f| f.types.len()).collect() })
+        Ok(Compiled { code, params: program.funcs.iter().map(|f| (f.types.len(), !f.changes.is_empty())).collect() })
     }
 }
 
@@ -135,7 +136,7 @@ impl Machine {
         limits: &Limits,
     ) -> Result<Value, Error> {
         self.steps = 0;
-        if program.params.get(func) != Some(&args.len()) {
+        if program.params.get(func) != Some(&(args.len(), false)) {
             return Err(Error::new("R002", format!("there is no function {func} with {} parameters", args.len())));
         }
         // The first one in the code is the program itself.

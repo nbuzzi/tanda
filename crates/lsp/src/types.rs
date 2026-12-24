@@ -126,8 +126,8 @@ fn alone(program: &Program, piece: Piece) -> Program {
         if piece == Piece::Func(i) {
             return f.clone();
         }
-        let (of, name, params, result) = (f.of.clone(), f.name.clone(), f.params.clone(), f.result.clone());
-        FnDecl { of, name, params, result, requires: vec![], ensures: vec![], body: empty(f.body.span), span: f.span }
+        let (of, name, params, marks, result) = (f.of.clone(), f.name.clone(), f.params.clone(), f.marks.clone(), f.result.clone());
+        FnDecl { of, name, params, marks, result, requires: vec![], ensures: vec![], body: empty(f.body.span), span: f.span }
     });
     let tests = program.tests.iter().enumerate().filter(|(i, _)| piece == Piece::Test(*i));
     Program {
@@ -481,7 +481,7 @@ impl Types {
                 change.iter().for_each(|p| place(self, p));
                 args.iter().for_each(|e| self.expr(e));
             }
-            K::Extern(_, args) => args.iter().for_each(|a| match a {
+            K::Extern(_, args) | K::Lend(_, args) => args.iter().for_each(|a| match a {
                 hir::Arg::Value(e) => self.expr(e),
                 hir::Arg::Place(p) => place(self, p),
             }),

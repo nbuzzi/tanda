@@ -1,0 +1,265 @@
+=== a method that changes
+struct Player { name: Str, life: Int, bag: [Str] }
+impl Player {
+  fn new(name: Str) -> Self { Self { name, life: 10, bag: [] } }
+  fn hit(&mut self, n: Int) -> Int { self.life -= n; self.life }
+  fn take(&mut self, what: Str) { self.bag.push(what); self.name += "!"; }
+  fn both(&mut self) { self.take("a"); self.take("b"); self.hit(1); }
+  fn named(mut self, name: Str) -> Self { self.name = name; self }
+}
+fn heal(p: &mut Player, n: Int) { p.life += n; }
+fn twice(p: &mut Player) { heal(p, 1); heal(&mut p, 1); p.heal(1); }
+let mut p = Player::new("ñandú");
+let old = p;
+print(p.hit(3));
+p.both();
+heal(&mut p, 5);
+twice(&mut p);
+Player::hit(&mut p, 2);
+let other = p.named("x");
+(old, p, other)
+--- 0
+7
+[{"name":"ñandú","life":10,"bag":[]},{"name":"ñandú!!","life":12,"bag":["a","b"]},{"name":"x","life":12,"bag":["a","b"]}]
+
+=== a place in a list, a map, a field and a tuple
+struct Enemy { life: Int, tags: [Str] }
+struct World { enemies: [Enemy], by_name: {Str: Enemy}, pair: (Int, [Int]) }
+impl Enemy { fn hit(&mut self, n: Int) { self.life -= n; self.tags.push(f"{n}"); } }
+fn grow(xs: &mut [Int]) { xs.push(xs.len()); }
+fn next(n: &mut Int) -> Int { n += 1; n }
+let e = Enemy { life: 9, tags: [] };
+let mut w = World { enemies: [e, e], by_name: {"a": e}, pair: (0, []) };
+w.enemies[-1].hit(1);
+w.by_name["a"].hit(2);
+grow(&mut w.pair.1);
+grow(&mut w.pair.1);
+let mut i = -1;
+w.enemies[next(&mut i)].hit(next(&mut i));
+let all = [w, w].map(|x| x.enemies.len());
+(w, i, all, e)
+--- 0
+[{"enemies":[{"life":8,"tags":["1"]},{"life":8,"tags":["1"]}],"by_name":{"a":{"life":7,"tags":["2"]}},"pair":[0,[0,1]]},1,[2,2],{"life":9,"tags":[]}]
+
+=== the place is looked for after the arguments
+struct Enemy { life: Int }
+impl Enemy { fn hit(&mut self, n: Int) { self.life -= n; } }
+let mut xs = [1, 2, 3].map(|life| Enemy { life });
+xs[0].hit(xs.pop()?.life);
+print(xs);
+let mut m = {"a": Enemy { life: 1 }};
+print(try { m["a"].hit(m.remove("a")?.life) });
+print(m);
+xs[1].hit(xs.pop()?.life);
+--- 1
+[{"life":-2},{"life":2}]
+{"Err":"no key \"a\" in {}"}
+{}
+R002 9:1 no item 1 in a list of 1
+xs[1].hit(xs.pop()?.life);
+
+=== the length and the index before the call
+fn cut(xs: &mut [Int], i: &mut Int) { i = 7; xs = [0]; }
+struct Row { xs: [Int], i: Int }
+let mut r = Row { xs: [1, 2], i: 0 };
+cut(&mut r.xs, &mut r.i);
+let mut grid = [[1], [2]];
+let mut i = 1;
+cut(&mut grid[i], &mut i);
+(r, grid, i)
+--- 0
+[{"xs":[0],"i":7},[[1],[0]],7]
+
+=== after an error the place has its old value
+struct Bag { name: Str, items: [Str] }
+struct Room { bag: Bag, bags: [Bag], by: {Str: Bag} }
+fn fill(b: &mut Bag, n: Int) -> Int { b.name += "+"; b.items.push(b.name); 10 / n }
+fn deep(r: &mut Room, n: Int) -> Int { r.bag.items.push("deep"); fill(&mut r.bags[0], 1) + fill(&mut r.bag, n) }
+let b = Bag { name: "ñ", items: ["one"] };
+let mut v = b;
+let mut r = Room { bag: b, bags: [b, b], by: {"k": b} };
+for n in [0, 5] {
+  print(try { fill(&mut v, n) });
+  print(try { fill(&mut r.bag, n) });
+  print(try { fill(&mut r.bags[1], n) });
+  print(try { fill(&mut r.by["k"], n) });
+  print(try { deep(&mut r, n) });
+  print(v);
+  print(r);
+}
+r.bags[0] = Bag { name: "", items: [] };
+(b, r.bags[1].items.len())
+--- 0
+{"Err":"10 / 0: division by zero"}
+{"Err":"10 / 0: division by zero"}
+{"Err":"10 / 0: division by zero"}
+{"Err":"10 / 0: division by zero"}
+{"Err":"10 / 0: division by zero"}
+{"name":"ñ","items":["one"]}
+{"bag":{"name":"ñ","items":["one"]},"bags":[{"name":"ñ","items":["one"]},{"name":"ñ","items":["one"]}],"by":{"k":{"name":"ñ","items":["one"]}}}
+{"Ok":2}
+{"Ok":2}
+{"Ok":2}
+{"Ok":2}
+{"Ok":12}
+{"name":"ñ+","items":["one","ñ+"]}
+{"bag":{"name":"ñ++","items":["one","ñ+","deep","ñ++"]},"bags":[{"name":"ñ+","items":["one","ñ+"]},{"name":"ñ+","items":["one","ñ+"]}],"by":{"k":{"name":"ñ+","items":["one","ñ+"]}}}
+[{"name":"ñ","items":["one"]},2]
+
+=== an error without a try
+struct Bag { items: [Str] }
+fn fill(b: &mut Bag, n: Int) -> Int { b.items.push("x"); 10 / n }
+let mut bags = [Bag { items: ["a"] }];
+fill(&mut bags[0], 1);
+fill(&mut bags[0], 0)
+--- 1
+R001 2:58 10 / 0: division by zero
+fn fill(b: &mut Bag, n: Int) -> Int { b.items.push("x"); 10 / n }
+
+=== leaving a function gives the value back
+struct Bag { items: [Str], name: Str }
+fn early(b: &mut Bag, n: Int) -> Int { b.items.push("early"); if n == 0 { return 1; } b.name += "end"; 2 }
+fn empty(b: &mut Bag, x: Option<Int>) -> Option<Int> { b.items.push("ask"); let y = x?; b.name += f"{y}"; Some(y) }
+fn loops(b: &mut Bag) { for i in 0..9 { if i == 2 { break; } if i == 0 { continue; } b.items.push(f"{i}"); } b.name += "l"; }
+fn inner(b: &mut Bag) -> Int { let r = try { b.items.push("lost"); b.items[99] }; b.items.push("kept"); if r.is_ok() { 1 } else { 0 } }
+fn two(bs: &mut [Bag], x: Option<Int>) -> Option<Int> { early(&mut bs[0], 0); empty(&mut bs[1], x)?; loops(&mut bs[0]); None }
+let one = Bag { items: [], name: "é" };
+let mut bs = [one, one];
+let mut m = {1: one};
+early(&mut m[1], 0); early(&mut m[1], 1);
+empty(&mut m[1], None); empty(&mut m[1], Some(4));
+loops(&mut m[1]);
+inner(&mut m[1]);
+two(&mut bs, None);
+two(&mut bs, Some(3));
+print(m);
+print(try { two(&mut bs, Some(5)); inner(&mut bs[0]); loops(&mut bs[7]); });
+print(bs);
+one
+--- 0
+{"1":{"items":["early","early","ask","ask","1","lost","kept"],"name":"éend4l"}}
+{"Err":"no item 7 in a list of 2"}
+[{"items":["early","early","1","early","1","lost","kept"],"name":"éll"},{"items":["ask","ask","ask"],"name":"é35"}]
+{"items":[],"name":"é"}
+
+=== contracts of a function that changes
+struct Account { cents: Int }
+impl Account {
+  fn draw(&mut self, n: Int) -> Int
+    requires n <= self.cents
+    ensures self.cents >= 0, result == n
+  { self.cents -= n; if n == 13 { self.cents = -1; } n }
+}
+let mut a = Account { cents: 20 };
+print(a.draw(5));
+print(try { a.draw(16) });
+print(try { a.draw(13) });
+a
+--- 0
+5
+{"Err":"requires of Account::draw does not hold: left is 16, right is 15"}
+{"Err":"ensures 1 of Account::draw does not hold: left is -1, right is 0"}
+{"cents":15}
+
+=== a text that grows in a function
+fn add(out: &mut Str, n: Int) { for i in 0..n { out += "é"; } }
+struct Page { text: Str }
+impl Page { fn line(&mut self, s: Str) { self.text += s; self.text += "\n"; } }
+let mut out = "";
+out += "a";
+add(&mut out, 3);
+out += "b";
+let old = out;
+add(&mut out, 1);
+let mut p = Page { text: "" };
+p.line(out);
+p.line(old);
+(out, old, p.text)
+--- 0
+["aééébé","aéééb","aééébé\naéééb\n"]
+
+=== Json and enums that change
+enum State { Wait(Int), Done }
+impl State { fn step(&mut self) { self = match self { State::Wait(0) => State::Done, State::Wait(n) => State::Wait(n - 1), s => s }; } }
+fn mark(j: &mut Json) { j["seen"] = true; }
+let mut s = State::Wait(1);
+let mut seen = [s];
+while s != State::Done { s.step(); seen.push(s); }
+let mut j: Json = {a: {b: 1}, c: [{d: 2}]};
+mark(&mut j.a);
+mark(&mut j.c[0]);
+mark(&mut j);
+(seen, j)
+--- 0
+[[{"Wait":1},{"Wait":0},"Done"],{"a":{"b":1,"seen":true},"c":[{"d":2,"seen":true}],"seen":true}]
+
+=== a variable that a call may change has to be able to
+struct Player { life: Int }
+impl Player { fn hit(&mut self, n: Int) { self.life -= n; } }
+fn heal(p: &mut Player) { p.life += 1; }
+let p = Player { life: 1 };
+p.hit(1);
+let mut q = p;
+heal(q);
+heal(&mut Player { life: 3 });
+q.hit(1).hit(2);
+[q].map(Player::hit)
+--- 2
+C030 5:1 p cannot change: write let mut p fix: mut
+p.hit(1);
+C030 7:6 heal changes its p: write &mut q fix: &mut
+heal(q);
+C030 8:11 heal changes its p, and this is only a value: put it in a let mut first
+heal(&mut Player { life: 3 });
+C021 9:10 () has no method "hit": it is one of Player
+q.hit(1).hit(2);
+C030 10:9 Player::hit changes its self, and a function that is a value gets copies: call it in a for
+[q].map(Player::hit)
+
+=== a copy of a place
+struct Player { life: Int }
+impl Player { fn hit(&mut self) { self.life -= 1; } fn lose(self) { self.life -= 1; } }
+let mut xs = [Player { life: 1 }];
+let mut e = &mut xs[0];
+e.life -= 3;
+let f = &mut xs[0];
+f.hit();
+--- 2
+C030 2:69 self cannot change: write &mut self fix: &mut
+impl Player { fn hit(&mut self) { self.life -= 1; } fn lose(self) { self.life -= 1; } }
+C030 5:1 e is a copy of xs[0], there are no references: write xs[0] here fix: xs[0]
+e.life -= 3;
+C030 7:1 f is a copy of xs[0], there are no references: write xs[0] here fix: xs[0]
+f.hit();
+
+=== two parts in one call
+fn swap(a: &mut Int, b: &mut Int) { let t = a; a = b; b = t; }
+let mut xs = [1, 2];
+let mut p = {x: 1, y: 2};
+swap(&mut p.x, &mut p.y);
+swap(&mut xs[0], &mut xs[1]);
+swap(&mut p.x, &mut p.x);
+--- 2
+C030 5:23 swap would change xs twice in one call: take one of the values out first, and put it back after
+swap(&mut xs[0], &mut xs[1]);
+C030 6:21 swap would change p twice in one call: take one of the values out first, and put it back after
+swap(&mut p.x, &mut p.x);
+
+=== what a try changes by itself stays, and what a failed call does not
+fn add(xs: &mut [Int], n: Int) { xs.push(n); [1][n]; }
+let mut xs = [];
+print(try { xs.push(7); add(&mut xs, 0); add(&mut xs, 3); });
+for n in 0..3 {
+  let mut own = [n];
+  try { let mut own = [0]; add(&mut own, 1); };
+  try { add(&mut own, 0); try { add(&mut own, 2) }; add(&mut own, n); };
+  print(own);
+}
+xs
+--- 0
+{"Err":"no item 3 in a list of 1"}
+[0,0,0]
+[1,0]
+[2,0]
+7
+0

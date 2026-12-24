@@ -1,6 +1,6 @@
 //! Calls: functions of the program, builtins, methods and variants.
 use crate::effects;
-use crate::expr::{count, is_place, Spot};
+use crate::expr::{count, is_place, root, Spot};
 use crate::settle::Job;
 use crate::typing::{bad, ex, is_postfix, list, option};
 use crate::wants::Want;
@@ -13,6 +13,8 @@ use tanda_core::{builtins, closest, CType, Diag, Effect, Fix, Span, Type, Value}
 pub enum Arg<'e> {
     Ast(&'e ast::Expr),
     Done(Expr),
+    /// What stands before the dot of a method that changes it
+    Place(Spot),
 }
 
 /// What a method is called on. A method that changes it needs the place.
@@ -77,6 +79,7 @@ impl Cx<'_> {
         match arg {
             Arg::Ast(e) => self.check(e, want),
             Arg::Done(e) => self.coerce(e, want),
+            Arg::Place(spot) => self.coerce(spot.read(), want),
         }
     }
 
@@ -84,6 +87,7 @@ impl Cx<'_> {
         match arg {
             Arg::Ast(e) => self.expr(e, None),
             Arg::Done(e) => e,
+            Arg::Place(spot) => spot.read(),
         }
     }
 
@@ -210,9 +214,93 @@ impl Cx<'_> {
             self.error("C022", span, msg);
             return self.visit(args, span);
         }
+        let changes = sig.changes.clone();
         self.f.touch.call(index, span);
-        let args = args.into_iter().zip(&params).map(|(a, (_, t))| self.arg(a, t)).collect();
-        ex(ExprKind::Call(index, args), result, span)
+        if !changes.contains(&true) {
+            let args = args.into_iter().zip(&params).map(|(a, (_, t))| self.arg(a, t)).collect();
+            return ex(ExprKind::Call(index, args), result, span);
+        }
+        let mut lent: Vec<hir::Place> = vec![];
+        let mut out = vec![];
+        for (i, (arg, (param, ty))) in args.into_iter().zip(&params).enumerate() {
+            if !changes[i] {
+                out.push(hir::Arg::Value(self.arg(arg, ty)));
+                continue;
+            }
+            let name = &self.sigs[index as usize].name;
+            let name = if dotted { name.rsplit("::").next().unwrap_or_default() } else { name }.to_string();
+            let Some(place) = self.lend(arg, &format!("{name} changes its {param}"), ty) else {
+                out.push(hir::Arg::Value(bad(span)));
+                continue;
+            };
+            if lent.iter().any(|other| !apart(other, &place)) {
+                let of = self.text(place.span).split(['.', '[']).next().unwrap_or_default().to_string();
+                let msg = format!("{name} would change {of} twice in one call: take one of the values out first, and put it back after");
+                self.error("C030", place.span, msg);
+            }
+            lent.push(place.clone());
+            out.push(hir::Arg::Place(place));
+        }
+        ex(ExprKind::Lend(index, out), result, span)
+    }
+
+    /// The place that a function changes. `what` says that it does.
+    fn lend(&mut self, arg: Arg, what: &str, ty: &Type) -> Option<hir::Place> {
+        let only = format!("{what}, and this is only a value: put it in a let mut first");
+        let spot = match arg {
+            Arg::Place(spot) => spot,
+            Arg::Done(e) => {
+                if self.shallow(&e.ty) != Type::Never {
+                    self.error("C030", e.span, only);
+                }
+                return None;
+            }
+            Arg::Ast(e) => {
+                let place = e.plain();
+                let local = self.peek(root(place)).filter(|_| is_place(place)).map(|l| l.lent);
+                let Some(lent) = local else {
+                    let before = self.errors.len();
+                    self.expr(place, Some(ty));
+                    if self.errors.len() == before {
+                        self.error("C030", place.span, only);
+                    }
+                    return None;
+                };
+                let spot = self.spot(place)?;
+                let marked = matches!(e.kind, A::Lent(_)) || lent && matches!(place.kind, A::Name(_));
+                if spot.problem.is_none() && !marked {
+                    let at = Span { start: e.span.start, end: e.span.start };
+                    let msg = format!("{what}: write &mut {}", self.text(e.span));
+                    self.errors.push(Diag::new("C030", e.span, msg).fix(at, "&mut "));
+                    return None;
+                }
+                spot
+            }
+        };
+        if let Some(problem) = spot.problem {
+            self.problem(problem);
+            return None;
+        }
+        if !self.unify(&spot.ty, ty) {
+            let (have, ty) = (self.full(&spot.ty), self.full(ty));
+            self.error("C023", spot.span, format!("{what}, so the place has to be {ty} too, found {have}"));
+            return None;
+        }
+        Some(spot.place())
+    }
+
+    /// The first argument of a function, when it stands before a dot
+    fn before_dot(&self, index: u32, recv: Recv) -> Arg<'static> {
+        match recv {
+            Recv::Place(spot) if self.sigs[index as usize].changes_first() => Arg::Place(spot),
+            recv => Arg::Done(recv.read()),
+        }
+    }
+
+    /// Whether some function of the program changes what stands before `.name()`
+    fn may_change(&self, name: &str) -> bool {
+        let all = self.funcs.get(name).into_iter().chain(self.methods.values().filter_map(|m| m.get(name)));
+        all.into_iter().any(|index| self.sigs[*index as usize].changes_first())
     }
 
     /// A function of a library. What it writes into has to be a variable, and one only it writes into.
@@ -232,7 +320,8 @@ impl Cx<'_> {
                 Some(place) => hir::Arg::Place(place),
                 None => hir::Arg::Value(bad(e.span)),
             },
-            (CType::Out, Arg::Done(e)) => {
+            (CType::Out, arg) => {
+                let e = self.value(arg);
                 self.error("C030", e.span, format!("{} writes into this: call it as {}(...) with a variable", what.name, what.name));
                 hir::Arg::Value(e)
             }
@@ -378,7 +467,7 @@ impl Cx<'_> {
                 b.name.split_once('.').is_some_and(|(_, n)| n == name || builtins::SAME.iter().any(|(o, same)| *o == name && *same == n))
             });
         if let (true, Some(first)) = (is_method, args.first()) {
-            let recv = self.as_receiver(first.span);
+            let recv = self.as_receiver(first.plain().span);
             let rest: Vec<&str> = args[1..].iter().map(|a| self.text(a.span)).collect();
             let text = format!("{recv}.{name}({})", rest.join(", "));
             self.errors.push(Diag::new("C010", at, format!("{name} is a method: write {text}")).fix(span, text));
@@ -414,14 +503,8 @@ impl Cx<'_> {
         hint: Option<&Type>,
         span: Span,
     ) -> Expr {
-        let root = |mut e: &ast::Expr| loop {
-            match &e.kind {
-                A::Field(inner, _) | A::TupleField(inner, _) | A::Index(inner, _) => e = inner,
-                A::Name(n) => return n.clone(),
-                _ => return String::new(),
-            }
-        };
-        let place = is_changing(&name.text) && is_place(recv) && self.peek(&root(recv)).is_some();
+        let changes = is_changing(&name.text) || self.may_change(&name.text);
+        let place = changes && is_place(recv) && self.peek(root(recv)).is_some();
         let spot = if place { self.spot(recv) } else { None };
         let recv = match spot {
             Some(spot) => Recv::Place(spot),
@@ -449,7 +532,7 @@ impl Cx<'_> {
                 self.error("C022", span, format!("{word} takes no types"));
             }
             if self.sigs[index as usize].method {
-                let mut all = vec![Arg::Done(recv.read())];
+                let mut all = vec![self.before_dot(index, recv)];
                 all.extend(args);
                 return self.call_func(index, all, true, span);
             }
@@ -513,7 +596,7 @@ impl Cx<'_> {
         }
         let mut all = Vec::with_capacity(args.len() + 1);
         if let Some(index) = own {
-            all.push(Arg::Done(recv.read()));
+            all.push(self.before_dot(index, recv));
             all.extend(args);
             return self.call_func(index, all, true, span);
         }
@@ -959,4 +1042,9 @@ fn result_letters(ty: &Type) -> Vec<char> {
     let mut out = vec![];
     walk(ty, &mut out);
     out
+}
+
+/// Two places that cannot be one inside of the other: their ways part at a field. Two indexes may be the same.
+fn apart(a: &hir::Place, b: &hir::Place) -> bool {
+    a.slot != b.slot || a.path.iter().zip(&b.path).any(|pair| matches!(pair, (hir::Step::Field(x), hir::Step::Field(y)) if x != y))
 }

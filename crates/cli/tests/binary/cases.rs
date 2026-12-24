@@ -74,6 +74,10 @@ fn types() {
     run("types.txt");
 }
 #[test]
+fn changes() {
+    run("changes.txt");
+}
+#[test]
 fn expressions() {
     run("expressions.txt");
 }

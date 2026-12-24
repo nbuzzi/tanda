@@ -58,7 +58,10 @@ pub fn call_text(name: &str, params: &[String], result: &str) -> (String, Vec<(u
 }
 
 pub fn func_parts(f: &FnDecl) -> (Vec<String>, String) {
-    let params = f.params.iter().map(|(n, t)| format!("{}: {}", n.text, type_text(t))).collect();
+    let one = |((n, t), mark): (&(Name, TypeExpr), &Mark)| {
+        format!("{}: {}{}", n.text, if *mark == Mark::Lent { "&mut " } else { "" }, type_text(t))
+    };
+    let params = f.params.iter().zip(&f.marks).map(one).collect();
     (params, f.result.as_ref().map_or("()".into(), type_text))
 }
 

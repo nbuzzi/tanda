@@ -72,7 +72,7 @@ fn names_of_types() {
 #[test]
 fn marks_are_dropped() {
     same(&[
-        ("f(&x, &mut y, *z, &&w)", "f(x, y, z, w)"),
+        ("f(&x, &mut y, *z, &&w)", "f(x, &mut y, z, w)"),
         ("*x += 1", "x += 1"),
         ("*count.a = 2", "count.a = 2"),
         ("xs.filter(|&x| *x > 0)", "xs.filter(|x| x > 0)"),

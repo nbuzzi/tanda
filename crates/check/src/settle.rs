@@ -300,7 +300,7 @@ impl Cx<'_> {
                 }
                 args.iter_mut().for_each(|a| self.settle(a, at));
             }
-            ExprKind::Extern(_, args) => args.iter_mut().for_each(|a| match a {
+            ExprKind::Extern(_, args) | ExprKind::Lend(_, args) => args.iter_mut().for_each(|a| match a {
                 hir::Arg::Value(e) => self.settle(e, at),
                 hir::Arg::Place(p) => self.settle_place(p, at),
             }),

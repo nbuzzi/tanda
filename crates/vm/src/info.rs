@@ -26,6 +26,9 @@ pub struct Info {
     now: u32,
     loops: u32,
     trys: u32,
+    /// How many `try` were open where the slot got its value. With more of them around a call that changes the slot, somebody can see
+    /// the old value after an error.
+    pub born: Vec<u32>,
 }
 
 const NEVER: u32 = u32::MAX;
@@ -33,11 +36,20 @@ const NEVER: u32 = u32::MAX;
 impl Info {
     fn new(slots: u32) -> Info {
         let n = slots as usize;
-        Info { last: vec![null(); n], changed: vec![false; n], grows: vec![false; n], home: vec![0; n], ..Info::default() }
+        Info {
+            last: vec![null(); n],
+            changed: vec![false; n],
+            grows: vec![false; n],
+            home: vec![0; n],
+            born: vec![0; n],
+            ..Info::default()
+        }
     }
 
     pub fn of_func(func: &Func) -> Info {
         let mut info = Info::new(func.slots);
+        // The end of the function reads these.
+        func.changes.iter().for_each(|slot| info.home[*slot as usize] = NEVER);
         func.requires.iter().chain([&func.body]).chain(&func.ensures).for_each(|e| info.walk(e));
         if !func.ensures.is_empty() {
             info.last[func.result_slot as usize] = null();
@@ -58,7 +70,9 @@ impl Info {
         let found = match &e.kind {
             ExprKind::Local(s) => *s == slot && (std::ptr::eq(self.last[slot as usize], e) || self.replaced.contains(&(e as *const _))),
             ExprKind::Assign { place, .. } | ExprKind::Builtin { change: Some(place), .. } => place.slot == slot,
-            ExprKind::Extern(_, args) => args.iter().any(|a| matches!(a, Arg::Place(place) if place.slot == slot)),
+            ExprKind::Extern(_, args) | ExprKind::Lend(_, args) => {
+                args.iter().any(|a| matches!(a, Arg::Place(place) if place.slot == slot))
+            }
             _ => false,
         };
         found || any(e, &mut |child| self.disturbs(child, slot))
@@ -93,7 +107,7 @@ impl Info {
                 args.iter().for_each(|a| self.walk(a));
                 self.change(place.slot as usize);
             }
-            ExprKind::Extern(_, args) => {
+            ExprKind::Extern(_, args) | ExprKind::Lend(_, args) => {
                 args.iter().for_each(|a| match a {
                     Arg::Value(e) => self.walk(e),
                     Arg::Place(place) => self.steps(place),
@@ -157,7 +171,10 @@ impl Info {
 
     fn bind(&mut self, pat: &Pat) {
         match pat {
-            Pat::Bind(slot) => self.home[*slot as usize] = self.now,
+            Pat::Bind(slot) => {
+                self.home[*slot as usize] = self.now;
+                self.born[*slot as usize] = self.trys;
+            }
             Pat::Tuple(pats) | Pat::Variant(_, pats) | Pat::Or(pats) => pats.iter().for_each(|p| self.bind(p)),
             Pat::Record(fields) => fields.iter().for_each(|(_, p)| self.bind(p)),
             Pat::Any | Pat::Literal(_) | Pat::Range(..) => {}
@@ -200,7 +217,7 @@ pub fn indexes(place: &Place) -> impl Iterator<Item = &Expr> {
     })
 }
 
-/// What is evaluated for an argument of a function of a library
+/// What is evaluated for an argument that may be a place
 pub fn parts(arg: &Arg) -> impl Iterator<Item = &Expr> {
     let (value, place) = match arg {
         Arg::Value(e) => (Some(e), None),
@@ -231,7 +248,7 @@ fn any(e: &Expr, ask: &mut dyn FnMut(&Expr) -> bool) -> bool {
         Assign { place, value, .. } => indexes(place).any(&mut *ask) || ask(value),
         CallValue(f, args) => ask(f) || args.iter().any(ask),
         Builtin { change, args, .. } => change.iter().flat_map(indexes).any(&mut *ask) || args.iter().any(ask),
-        Extern(_, args) => args.iter().flat_map(parts).any(ask),
+        Extern(_, args) | Lend(_, args) => args.iter().flat_map(parts).any(ask),
         Map(pairs) => pairs.iter().any(|(k, v)| ask(k) || ask(v)),
         Update { base, fields } => ask(base) || fields.iter().any(|(_, v)| ask(v)),
         If(a, b, c) => ask(a) || ask(b) || c.as_ref().is_some_and(|c| ask(c)),

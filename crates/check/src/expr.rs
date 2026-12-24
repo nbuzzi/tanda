@@ -2,7 +2,7 @@
 use crate::calls::Arg;
 use crate::effects;
 use crate::settle::Job;
-use crate::typing::{bad, cst, ex, is_postfix, list, option, same_names, two_names, unit, Kind};
+use crate::typing::{bad, cst, ex, is_postfix, list, option, same_names, two_names, unit, Kind, Local};
 use crate::wants::Want;
 use crate::Cx;
 use std::sync::Arc;
@@ -127,6 +127,7 @@ impl Cx<'_> {
                 ex(ExprKind::Interp(parts.collect()), Type::Str, span)
             }
             A::Name(name) => self.name(name, span, hint),
+            A::Lent(e) => self.expr(e, hint),
             A::Path(of, name) => self.path(of, name, span, hint),
             A::List(items) => {
                 let (items, ty) = self.items(items.iter(), hint, |t| if let Type::List(t) = t { Some(t) } else { None });
@@ -510,7 +511,8 @@ impl Cx<'_> {
         let mut ends = false;
         for stmt in &b.stmts {
             let item = match stmt {
-                Stmt::Let { pat, mutable, ty, value, span } => {
+                Stmt::Let { pat, mutable, ty, value: written, span } => {
+                    let value = written;
                     let (value, ty) = match ty {
                         Some(ty) => {
                             let ty = self.type_of(ty, true);
@@ -523,7 +525,14 @@ impl Cx<'_> {
                         }
                     };
                     ends |= self.shallow(&value.ty) == Type::Never;
+                    let binds = matches!(pat.kind, PatKind::Bind(_));
                     let pat = self.pattern(pat, &ty, *mutable, false);
+                    if let (A::Lent(of), true) = (&written.kind, binds) {
+                        let place = is_place(of) && self.peek(root(of)).is_some();
+                        if let Some(local) = self.frame().locals.last_mut().filter(|_| place) {
+                            local.copy_of = Some(of.plain().span);
+                        }
+                    }
                     ex(ExprKind::Let { pat, value: Box::new(value) }, Type::Unit, *span)
                 }
                 Stmt::Expr(e) => {
@@ -612,6 +621,11 @@ impl Cx<'_> {
     /// A function of the program as a value. `func` is how it was written.
     fn func_ref(&mut self, index: u32, func: A, hint: Option<&Type>, span: Span) -> Expr {
         let sig = &self.sigs[index as usize];
+        if let Some(param) = sig.changed() {
+            let msg = format!("{} changes its {param}, and a function that is a value gets copies: call it in a for", sig.name);
+            self.error("C030", span, msg);
+            return bad(span);
+        }
         let ty = Type::Fn(sig.params.iter().map(|p| p.1.clone()).collect(), Box::new(sig.result.clone()));
         let count = sig.params.len();
         if hint.is_none_or(|h| self.try_unify(&ty, h)) {
@@ -1297,19 +1311,21 @@ impl Cx<'_> {
                 let problem = if found.captured {
                     let msg = format!("{name} was captured: a lambda works on a copy, so use for, or .fold(...), to change it");
                     Some(Diag::new("C031", span, msg))
+                } else if self.f.touch.contract && local.param_of.is_some() {
+                    Some(Diag::new(
+                        "C030",
+                        span,
+                        "a contract cannot change anything: requires sees what came, and ensures what is there at the end",
+                    ))
+                } else if let Some(of) = local.copy_of {
+                    let place = self.text(of).to_string();
+                    let diag = Diag::new("C030", span, format!("{name} is a copy of {place}, there are no references: write {place} here"));
+                    let same = self.peek(place.split(['.', '[']).next().unwrap_or_default()).is_some_and(|l| l.mutable);
+                    Some(if same { diag.fix(span, place) } else { diag })
                 } else if local.mutable {
                     None
-                } else if let Some(body) = local.param_of {
-                    let msg =
-                        format!("{name} is a parameter and cannot change: begin with let mut {name} = {name}, and give the new value back");
-                    let mut diag = Diag::new("C030", span, msg);
-                    // Without a result the function would change its own copy, and nobody would see it.
-                    let gives = self.f.rets.first().is_some_and(|t| *t != Type::Unit);
-                    if gives && self.source.as_bytes().get(body.start as usize) == Some(&b'{') {
-                        let at = Span { start: body.start + 1, end: body.start + 1 };
-                        diag = diag.fix(at, format!(" let mut {name} = {name};"));
-                    }
-                    Some(diag)
+                } else if local.param_of.is_some() {
+                    Some(self.fixed_param(&local, span))
                 } else if local.item {
                     let msg =
                         format!("{name} is a copy of the item: change xs[i] in for i in 0..xs.len(), or make a new list with .map(...)");
@@ -1324,6 +1340,7 @@ impl Cx<'_> {
                 };
                 return Some(Spot { slot: local.slot, root: local.ty.clone(), walks: vec![], ty: local.ty, span, problem });
             }
+            A::Lent(e) => return self.spot(e),
             A::Field(e, name) => {
                 let spot = self.spot(e)?;
                 let ty = self.known(&spot.ty);
@@ -1362,6 +1379,37 @@ impl Cx<'_> {
         Some(spot)
     }
 
+    /// A parameter that is changed, and has no mark that allows it.
+    fn fixed_param(&self, local: &Local, span: Span) -> Diag {
+        let name = &local.name;
+        let at = local.span;
+        let before = |text: &str| self.text(Span { start: at.start.saturating_sub(text.len() as u32), end: at.start }) == text;
+        let insert = |at: u32| Span { start: at, end: at };
+        // The result says what the change is for: a copy that is given back, or nothing but the change.
+        let result = self.f.rets.first().map(|t| self.shallow(t));
+        if name == "self" {
+            if result.as_ref() == Some(&local.ty) {
+                let diag =
+                    Diag::new("C030", span, "self cannot change: write mut self to change a copy, or &mut self to change the caller's");
+                let from = if before("&") { at.start - 1 } else { at.start };
+                return diag.fix(Span { start: from, end: at.start }, "mut ");
+            }
+            let diag = Diag::new("C030", span, "self cannot change: write &mut self");
+            return diag.fix(insert(at.start), if before("&") { "mut " } else { "&mut " });
+        }
+        let ty = self.full(&local.ty);
+        let msg =
+            format!("{name} is a parameter and cannot change: write {name}: &mut {ty} to change the caller's, or mut {name} for a copy");
+        let diag = Diag::new("C030", span, msg);
+        if result != Some(Type::Unit) {
+            return diag.fix(insert(at.start), "mut ");
+        }
+        let rest = self.text(Span { start: at.end, end: local.param_of.map_or(at.end, |body| body.start) });
+        let gap = rest.len() - rest.trim_start_matches([':', ' ']).len();
+        let lent = rest[gap..].starts_with('&');
+        diag.fix(insert(at.end + gap as u32 + u32::from(lent)), if lent { "mut " } else { "&mut " })
+    }
+
     fn assign(&mut self, op: Option<BinOp>, place: &ast::Expr, value: &ast::Expr, span: Span) -> Expr {
         let spot = if is_place(place) { self.spot(place) } else { None };
         let Some(spot) = spot else {
@@ -1392,6 +1440,7 @@ impl Cx<'_> {
 
     /// The place that a function of a library writes into. `lent` has the variables that this call already writes into.
     pub fn lent(&mut self, e: &ast::Expr, func: &str, lent: &mut Vec<u32>) -> Option<Place> {
+        let e = e.plain();
         let spot = if is_place(e) { self.spot(e) } else { None };
         let Some(spot) = spot else {
             match &e.kind {
@@ -1513,9 +1562,18 @@ fn still(e: &Expr) -> bool {
 pub fn is_place(e: &ast::Expr) -> bool {
     match &e.kind {
         A::Name(_) => true,
-        A::Field(e, _) | A::TupleField(e, _) => is_place(e),
+        A::Field(e, _) | A::TupleField(e, _) | A::Lent(e) => is_place(e),
         A::Index(e, index) => is_place(e) && !matches!(index.kind, A::Range { .. }),
         _ => false,
+    }
+}
+
+/// The variable that a place begins with
+pub fn root(e: &ast::Expr) -> &str {
+    match &e.kind {
+        A::Name(name) => name,
+        A::Field(e, _) | A::TupleField(e, _) | A::Index(e, _) | A::Lent(e) => root(e),
+        _ => "",
     }
 }
 

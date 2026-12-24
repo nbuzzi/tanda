@@ -411,6 +411,18 @@ impl<'a> Vm<'a> {
                             regs = &mut stack[base..base + proto.regs];
                             r!(frame.d) = value;
                         }
+                        Op::RetGive(a) => {
+                            let value = take_value(&mut r!(a));
+                            for (i, reg) in regs.iter_mut().enumerate() {
+                                if owns(reg) && proto.gives.get(i) != Some(&true) {
+                                    *reg = Value::Unit;
+                                }
+                            }
+                            let Some(frame) = frames.pop() else { return Ok(value) };
+                            Frame { proto, pc, base, .. } = frame;
+                            regs = &mut stack[base..base + proto.regs];
+                            r!(frame.d) = value;
+                        }
                         Op::ParMap { d, list, f } => {
                             let (list, f) = (take_value(&mut r!(list)), at!(f).clone());
                             let outer = self.depth;
@@ -566,6 +578,28 @@ impl<'a> Vm<'a> {
                 self.fits(&value)?;
                 r!(d) = value;
                 self.look()?;
+            }
+            Op::Take(places) => {
+                let mut cost = 0;
+                for one in &code.lends[places as usize] {
+                    let mut root = take_value(&mut r!(one.slot));
+                    let found = walk(&mut root, &one.path, regs, &mut cost).map(|at| if one.keep { at.clone() } else { take_value(at) });
+                    r!(one.slot) = root;
+                    r!(one.arg) = found?;
+                }
+                self.hurry(cost);
+            }
+            Op::Give(places) => {
+                let mut cost = 0;
+                for one in &code.lends[places as usize] {
+                    let value = take_value(&mut r!(one.arg));
+                    one.json.map_or(Ok(()), |above| nested(&value, above, &mut cost))?;
+                    let mut root = take_value(&mut r!(one.slot));
+                    let given = walk(&mut root, &one.path, regs, &mut cost).map(|at| *at = value);
+                    r!(one.slot) = root;
+                    given?;
+                }
+                self.hurry(cost);
             }
             Op::Change { d, slot, start, call } => {
                 let call = &code.calls[call as usize];

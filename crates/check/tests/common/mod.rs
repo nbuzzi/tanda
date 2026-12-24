@@ -380,9 +380,26 @@ impl Body<'_> {
             ExprKind::Call(i, args) => {
                 let f = &self.p.funcs[*i as usize];
                 assert_eq!(args.len(), f.types.len());
+                assert!(f.changes.is_empty(), "a call without places");
                 for (a, t) in args.iter().zip(&f.types) {
                     self.expr(a);
                     self.same(&a.ty, t, e);
+                }
+                self.same(&f.result, ty, e);
+            }
+            ExprKind::Lend(i, args) => {
+                let f = &self.p.funcs[*i as usize];
+                assert_eq!(args.len(), f.types.len());
+                let places = (0..).zip(args).filter(|(_, a)| matches!(a, Arg::Place(_))).map(|(i, _): (u32, _)| i);
+                assert!(!f.changes.is_empty() && places.eq(f.changes.iter().copied()), "places for {:?}", f.changes);
+                for (arg, t) in args.iter().zip(&f.types) {
+                    match arg {
+                        Arg::Value(v) => self.is(v, t),
+                        Arg::Place(place) => {
+                            let to = self.place(place, e);
+                            self.same(&to, t, e);
+                        }
+                    }
                 }
                 self.same(&f.result, ty, e);
             }

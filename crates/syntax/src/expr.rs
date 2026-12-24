@@ -91,6 +91,7 @@ impl<'a> Parser<'a> {
         loop {
             at = match &at.kind {
                 ExprKind::Name(_) => return Ok(()),
+                ExprKind::Lent(inner) => inner,
                 ExprKind::Field(inner, _) | ExprKind::TupleField(inner, _) | ExprKind::Index(inner, _) => inner,
                 _ => {
                     let text = &self.src[place.span.start as usize..place.span.end as usize];
@@ -170,9 +171,12 @@ impl<'a> Parser<'a> {
             Tok::Name("not") if starts_expr(self.peek(1)) => self.not(true),
             // Marks of Rust that mean nothing here
             Tok::Word("&" | "&&" | "*" | "**") => {
+                let start = self.span();
+                let lent = self.is("&") && self.is_ahead(1, "mut");
                 self.bump();
                 self.eat("mut");
-                self.nest(Self::unary)
+                let e = self.nest(Self::unary)?;
+                Ok(if lent { expr(ExprKind::Lent(Box::new(e)), self.since(start)) } else { e })
             }
             _ => {
                 let e = self.primary()?;

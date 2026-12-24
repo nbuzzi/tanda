@@ -10,7 +10,7 @@ mod wants;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use tanda_core::ast::{self, TypeExpr, TypeKind};
+use tanda_core::ast::{self, Mark, TypeExpr, TypeKind};
 use tanda_core::types::{EnumType, Shape};
 use tanda_core::{builtins, closest, hir, Diag, Extern, Sources, Span, Type, Value};
 use typing::Fun;
@@ -42,6 +42,20 @@ pub(crate) struct Sig {
     pub result: Type,
     /// `x.f()` calls it, and the first parameter is `self`.
     pub method: bool,
+    /// One for each parameter: the caller names a place, which has its value afterwards.
+    pub changes: Vec<bool>,
+}
+
+impl Sig {
+    /// The first parameter that is given back
+    pub fn changed(&self) -> Option<&str> {
+        self.changes.iter().position(|c| *c).map(|i| &*self.params[i].0)
+    }
+
+    /// `x.f()` changes x.
+    pub fn changes_first(&self) -> bool {
+        self.changes.first() == Some(&true)
+    }
 }
 
 /// A function of a library, with the names of its parameters for messages.
@@ -131,7 +145,8 @@ impl<'a> Cx<'a> {
                 }
             }
             let name = f.of.as_ref().map_or(String::new(), |of| format!("{}::", of.text)) + &f.name.text;
-            self.sigs.push(Sig { name, params, result, method: f.takes_self() });
+            let changes = f.marks.iter().map(|m| *m == Mark::Lent).collect();
+            self.sigs.push(Sig { name, params, result, method: f.takes_self(), changes });
         }
         self.check_wants();
         for c in &p.consts {
@@ -425,9 +440,9 @@ impl<'a> Cx<'a> {
         let result = self.sigs[index].result.clone();
         let params = self.sigs[index].params.clone();
         self.enter(typing::Kind::Contract, result.clone());
-        for ((name, ty), (at, _)) in params.iter().zip(&f.params) {
-            self.bind(name, ty.clone(), false, at.span);
-            self.param_place(f.body.span);
+        for (((name, ty), (at, _)), mark) in params.iter().zip(&f.params).zip(&f.marks) {
+            self.bind(name, ty.clone(), *mark == Mark::Lent, at.span);
+            self.param_place(f.body.span, *mark == Mark::Lent);
         }
         self.seal(params.len() as u32);
         let result_slot = self.slot();
@@ -439,6 +454,15 @@ impl<'a> Cx<'a> {
         self.finish_jobs(before);
         self.f.touch.contract = false;
         self.kind(typing::Kind::Fn);
+        // What `mut` stands before is a variable of the body that begins as a copy. The contract goes on seeing what came.
+        let mut own = vec![];
+        for (i, ((name, ty), (at, _))) in params.iter().zip(&f.params).enumerate() {
+            if f.marks[i] == Mark::Mut {
+                let pat = hir::Pat::Bind(self.bind(name, ty.clone(), true, at.span));
+                let value = Box::new(typing::ex(hir::ExprKind::Local(i as u32), ty.clone(), at.span));
+                own.push(typing::ex(hir::ExprKind::Let { pat, value }, Type::Unit, at.span));
+            }
+        }
 
         let mut body = self.block(&f.body, Some(&result), false);
         let end = f.body.tail.as_ref().map_or(f.body.span, |t| t.span);
@@ -461,12 +485,18 @@ impl<'a> Cx<'a> {
         } else {
             body = self.coerce(body, &result);
         }
+        if !own.is_empty() {
+            let (ty, span) = (body.ty.clone(), body.span);
+            own.push(body);
+            body = typing::ex(hir::ExprKind::Block { items: own, value: true }, ty, span);
+        }
         self.leave();
         self.close(before);
         let mut func = hir::Func {
             name: self.sigs[index].name.clone(),
             params: params.len() as u32,
             types: params.into_iter().map(|(_, ty)| ty).collect(),
+            changes: (0..).zip(&self.sigs[index].changes).filter(|(_, c)| **c).map(|(i, _)| i).collect(),
             slots: 0,
             result,
             requires,
@@ -537,6 +567,7 @@ impl<'a> Cx<'a> {
             name: name.to_string(),
             params: 0,
             types: vec![],
+            changes: vec![],
             slots: self.f.slots[0],
             result: self.closed(&ret),
             requires: vec![],

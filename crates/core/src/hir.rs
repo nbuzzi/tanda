@@ -21,12 +21,14 @@ pub struct Func {
     pub params: u32,
     /// The type of each parameter. Who calls a function from outside of the program has to check its arguments.
     pub types: Vec<Type>,
+    /// The parameters that are given back, in order: what they are at the end goes to the places that `Lend` names.
+    pub changes: Vec<u32>,
     pub slots: u32,
     pub result: Type,
     /// Checked on entry, with the arguments in place
     pub requires: Vec<Expr>,
-    /// Checked before returning. The returned value is in `result_slot`. The parameters still have the values they came with,
-    /// because a parameter cannot change.
+    /// Checked before returning. The returned value is in `result_slot`. Only the parameters in `changes` can have other values
+    /// than they came with.
     pub ensures: Vec<Expr>,
     pub result_slot: u32,
     pub body: Expr,
@@ -79,6 +81,10 @@ pub enum ExprKind {
     /// Wraps any value that JSON can hold, so that lists and records can mix types
     ToJson(Box<Expr>),
     Call(u32, Vec<Expr>),
+    /// A call of a function that gives parameters back, with a place for each of these. Arguments and steps to places are evaluated from
+    /// left to right. Then the values are read from the places (error R002 when one is not there), the function runs, and the places get
+    /// the new values, also after `return`. After an error in the function they have the old ones.
+    Lend(u32, Vec<Arg>),
     CallValue(Box<Expr>, Vec<Expr>),
     /// `id` is a position in `builtins::ALL`. When the signature changes its first argument, `change` is that place and `args` has the rest.
     Builtin {

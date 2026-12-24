@@ -218,6 +218,12 @@ pub enum Op {
         start: R,
         call: u32,
     },
+    /// Before a call of a function that gives parameters back: takes their values from the places in `Code::lends` to its arguments
+    Take(u32),
+    /// After that call: puts what the function left there into the places
+    Give(u32),
+    /// Like `Ret`, and leaves the parameters that are given back where they are
+    RetGive(R),
     ParMap {
         d: R,
         list: R,
@@ -468,6 +474,8 @@ pub struct Proto {
     pub params: usize,
     /// Some register may own memory, so all of them are cleared at the end
     pub owns: bool,
+    /// One for each of the first parameters: it is given back, and stays in its register at the end
+    pub gives: Vec<bool>,
     pub does: Does,
 }
 
@@ -504,6 +512,20 @@ pub enum Price {
 /// How many levels inside of Json data the end of a path can be. A field belongs to a record, so the data begins after it.
 pub fn inside(path: &[StepCode]) -> usize {
     path.iter().rev().take_while(|step| matches!(step, StepCode::Index(_))).count()
+}
+
+/// One place that a call of the program changes.
+#[derive(Debug, Clone)]
+pub struct LendCode {
+    /// The register of the argument
+    pub arg: R,
+    pub slot: R,
+    pub path: Vec<StepCode>,
+    /// A `try` around the call can see the old value after an error, so it stays in its place meanwhile. Without one nobody can, and the
+    /// value is moved.
+    pub keep: bool,
+    /// For Json inside of Json: how many levels are around it
+    pub json: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -559,6 +581,7 @@ pub struct Code {
     pub keys: Vec<Key>,
     pub calls: Vec<CallCode>,
     pub foreign: Vec<ForeignCode>,
+    pub lends: Vec<Vec<LendCode>>,
     pub shapes: Vec<Shape>,
     pub enums: Vec<(Arc<EnumType>, u32, usize)>,
     /// Function, and how many values it captures
@@ -593,7 +616,7 @@ impl Code {
             }
             let highest = match op {
                 Copy(a, b) | Move(a, b) | Push(a, b) => a.max(b),
-                Clear(a) | Const(a, _) | Int(a, _) | Bool(a, _) | Ret(a) => a,
+                Clear(a) | Const(a, _) | Int(a, _) | Bool(a, _) | Ret(a) | RetGive(a) => a,
                 AddInt(a, b, c) | SubInt(a, b, c) | MulInt(a, b, c) | DivInt(a, b, c) | RemInt(a, b, c) => a.max(b).max(c),
                 AddFloat(a, b, c) | SubFloat(a, b, c) | MulFloat(a, b, c) | DivFloat(a, b, c) => a.max(b).max(c),
                 AddIntK(a, b, _) | MulIntK(a, b, _) | DivIntK(a, b, _) | RemIntK(a, b, _) => a.max(b),

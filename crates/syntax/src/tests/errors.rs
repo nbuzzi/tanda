@@ -93,7 +93,7 @@ fn explains_what_does_not_exist_here() {
     one("impl Row { test \"a\" { } }", "P009 1:12 `test` stands outside");
     one("impl Row { let x = 1; }", "P001 1:12 expected `fn`");
     one("impl Row { fn f(x: Int, self) { } }", "P001 1:25 `self` is the first parameter");
-    one("impl Row { fn f(&mut self) { } }", "P007 1:17 a method cannot change its `self` yet");
+    one("fn f(g: fn(&mut Int, Int)) { }", "P007 1:12 a function that is a value gets copies");
     one("fn f(self) { }", "P007 1:6 `self` is a parameter in an `impl`");
     one("dbg!(x)", "P007 1:1 there are no macros and no `dbg!`");
     one("println!(\"{}\")", "P001 1:11 there is no value for this hole");

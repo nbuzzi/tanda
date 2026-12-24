@@ -217,9 +217,9 @@ fn types_that_cannot_be_found() {
 fn what_cannot_change() {
     has("let x = 1; x = 2; x", &["C030", "x cannot change", "fix: mut "]);
     assert_eq!(fixed("let xs = [1]; xs.push(2); xs"), "let mut xs = [1]; xs.push(2); xs");
-    assert_eq!(fixed("fn f(n: Int) -> Int { n += 1; n }\nf(1)"), "fn f(n: Int) -> Int { let mut n = n; n += 1; n }\nf(1)");
-    // Changing a copy that nobody gets back is not a repair.
-    assert!(!error("fn f(xs: &mut [Int]) { xs.push(1); }").contains("fix"));
+    assert_eq!(fixed("fn f(n: Int) -> Int { n += 1; n }\nf(1)"), "fn f(mut n: Int) -> Int { n += 1; n }\nf(1)");
+    // Changing a copy that nobody gets back would be no repair.
+    assert_eq!(fixed("fn f(xs: [Int]) { xs.push(1); }"), "fn f(xs: &mut [Int]) { xs.push(1); }");
     has("let x = 1; x += 1; x += 2; x", &["C030"]);
     has("const A = 1\nA = 2;", &["C030", "constant"]);
     has("[1].push(2)", &["C030", "let mut"]);

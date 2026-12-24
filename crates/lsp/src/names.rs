@@ -426,7 +426,9 @@ impl<'a> Resolver<'a> {
                 self.expr(from);
                 self.expr(to);
             }
-            ExprKind::Unary(_, e) | ExprKind::Propagate(e) | ExprKind::TupleField(e, _) | ExprKind::Return(Some(e)) => self.expr(e),
+            ExprKind::Unary(_, e) | ExprKind::Lent(e) | ExprKind::Propagate(e) | ExprKind::TupleField(e, _) | ExprKind::Return(Some(e)) => {
+                self.expr(e)
+            }
             ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
                 self.expr(a);
                 self.expr(b);

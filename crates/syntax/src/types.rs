@@ -72,7 +72,14 @@ impl<'a> Parser<'a> {
         if !self.is("(") {
             return Err(self.unexpected("`(`"));
         }
-        let (params, _) = self.list(")", |p| p.type_())?;
+        let (params, _) = self.list(")", |p| {
+            if p.is("&") && p.is_ahead(1, "mut") {
+                let msg = "a function that is a value gets copies, so `&mut` cannot stand here: take the value, and give back the new one";
+                let diag = Diag::new("P007", p.span(), msg);
+                return Err(p.error(diag));
+            }
+            p.type_()
+        })?;
         let result = if self.eat("->") { self.type_()? } else { TypeExpr { kind: TypeKind::Tuple(vec![]), span: self.gap() } };
         Ok(TypeKind::Fn(params, Box::new(result)))
     }

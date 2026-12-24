@@ -75,6 +75,8 @@ pub struct FnDecl {
     pub of: Option<Name>,
     pub name: Name,
     pub params: Vec<(Name, TypeExpr)>,
+    /// One for each parameter
+    pub marks: Vec<Mark>,
     /// None is the unit type.
     pub result: Option<TypeExpr>,
     pub requires: Vec<Expr>,
@@ -82,6 +84,17 @@ pub struct FnDecl {
     pub ensures: Vec<Expr>,
     pub body: Block,
     pub span: Span,
+}
+
+/// How a function gets a parameter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mark {
+    /// A value that does not change
+    Plain,
+    /// `mut n: Int`: a copy that the function can change
+    Mut,
+    /// `n: &mut Int`: the caller names a place, and it has the new value afterwards.
+    Lent,
 }
 
 impl FnDecl {
@@ -142,6 +155,16 @@ pub struct Expr {
     pub span: Span,
 }
 
+impl Expr {
+    /// Without the `&mut` in front of it
+    pub fn plain(&self) -> &Expr {
+        match &self.kind {
+            ExprKind::Lent(e) => e.plain(),
+            _ => self,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum ExprKind {
     Unit,
@@ -168,6 +191,8 @@ pub enum ExprKind {
         inclusive: bool,
     },
     Unary(UnOp, Box<Expr>),
+    /// `&mut x`: a call may change this place. Anywhere else it is the value of `x`.
+    Lent(Box<Expr>),
     Binary(BinOp, Box<Expr>, Box<Expr>),
     /// `f(x)`, and `Shape::Circle(1.0)` through `Path`
     Call {

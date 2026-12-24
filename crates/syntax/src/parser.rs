@@ -857,15 +857,13 @@ impl<'a> Parser<'a> {
         Err(self.error(diag))
     }
 
-    /// `self`, `&self` or `self: &Self`, when it stands here
-    fn receiver(&mut self, of: Option<&Name>, first: bool) -> P<Option<(Name, TypeExpr)>> {
-        let start = self.span();
-        let lent = self.is("&");
+    /// `self`, `&self`, `&mut self`, `mut self` or `self: &Self`, when it stands here
+    fn receiver(&mut self, of: Option<&Name>, first: bool) -> P<Option<(Name, TypeExpr, Mark)>> {
         let marks = (0..).take_while(|n| self.is_ahead(*n, "&") || self.is_ahead(*n, "mut")).count();
         if !matches!(self.peek(marks), Tok::Name("self")) {
             return Ok(None);
         }
-        let changes = lent && self.is_ahead(marks - 1, "mut");
+        let mark = self.mark();
         self.at += marks;
         let span = self.span();
         let Some(of) = of else {
@@ -875,14 +873,25 @@ impl<'a> Parser<'a> {
         if !first {
             return Err(self.error(Diag::new("P001", span, "`self` is the first parameter")));
         }
-        if changes {
-            let msg = "a method cannot change its `self` yet: take `self`, and give back the new value";
-            let diag = Diag::new("P007", start.to(span), msg);
-            return Err(self.error(diag));
-        }
         self.bump();
-        let ty = if self.eat(":") { self.type_()? } else { TypeExpr { kind: TypeKind::Name(of.text.clone(), vec![]), span } };
-        Ok(Some((Name { text: "self".into(), span }, ty)))
+        let (ty, mark) =
+            if self.eat(":") { self.param_type(mark)? } else { (TypeExpr { kind: TypeKind::Name(of.text.clone(), vec![]), span }, mark) };
+        Ok(Some((Name { text: "self".into(), span }, ty, mark)))
+    }
+
+    /// The marks that stand here say this. Reads nothing.
+    fn mark(&self) -> Mark {
+        match (self.is("&"), self.is("mut")) {
+            (true, _) if self.is_ahead(1, "mut") => Mark::Lent,
+            (_, true) => Mark::Mut,
+            _ => Mark::Plain,
+        }
+    }
+
+    /// The type of a parameter. `before` was written in front of its name.
+    fn param_type(&mut self, before: Mark) -> P<(TypeExpr, Mark)> {
+        let mark = if self.mark() == Mark::Lent { Mark::Lent } else { before };
+        Ok((self.type_()?, mark))
     }
 
     fn function(&mut self, of: Option<Name>) -> P<()> {
@@ -897,6 +906,7 @@ impl<'a> Parser<'a> {
             if let Some(receiver) = p.receiver(of.as_ref(), std::mem::take(&mut first))? {
                 return Ok(receiver);
             }
+            let mark = p.mark();
             while p.is("&") || p.is("mut") {
                 p.bump();
             }
@@ -905,8 +915,10 @@ impl<'a> Parser<'a> {
                 return Err(p.unexpected(&format!("`:` and the type of `{}`", name.text)));
             }
             p.bump();
-            Ok((name, p.type_()?))
+            let (ty, mark) = p.param_type(mark)?;
+            Ok((name, ty, mark))
         })?;
+        let (params, marks) = params.into_iter().map(|(name, ty, mark)| ((name, ty), mark)).unzip();
         if self.is(":") {
             let diag = Diag::new("P001", self.span(), "expected `->` before the type of the result").fix(self.span(), " ->");
             return Err(self.error(diag));
@@ -925,7 +937,7 @@ impl<'a> Parser<'a> {
         }
         let body = self.block()?;
         let span = self.since(start);
-        self.program.funcs.push(FnDecl { of, name, params, result, requires, ensures, body, span });
+        self.program.funcs.push(FnDecl { of, name, params, marks, result, requires, ensures, body, span });
         Ok(())
     }
 }

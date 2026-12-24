@@ -184,6 +184,7 @@ pub fn func(name: &str, params: u32, slots: u32, body: Expr) -> Func {
         name: name.into(),
         params,
         types: vec![Never; params as usize],
+        changes: vec![],
         slots,
         result: body.ty.clone(),
         requires: vec![],

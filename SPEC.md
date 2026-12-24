@@ -43,9 +43,8 @@ constants. Two declarations with one name are an error; a later `let` with the s
 
 **What agents write by habit is accepted when it can only mean one thing:** `fn main() { }` (called when there are no other
 statements), `pub`, `use std::fs;` and every other `use` without quotes (ignored), `let x: i64`, `i32 u32 u64 usize isize` as Int, `f32 f64` as Float, `String &str str string` as
-Str, `bool int float`, `Vec<T>`, `HashMap<K, V>` and `BTreeMap<K, V>`, `&x`, `&mut x`, `*x` (the marks are dropped), `println!(...)`,
-`print!`, `format!`, `vec![]`, `assert!`, `assert_eq!(a, b)`, `panic!(...)` (is `fail`), `"x".to_string()`, `.into()`, `String::from("x")`, `mut` on a
-parameter that is not changed, a comma or `;` too many, `and`, `or`, `not`, `True`, `False`, `null`-free code in single quotes
+Str, `bool int float`, `Vec<T>`, `HashMap<K, V>` and `BTreeMap<K, V>`, `&x`, `*x` (the marks are dropped, and so is `&mut` where section 4 gives it no meaning), `println!(...)`,
+`print!`, `format!`, `vec![]`, `assert!`, `assert_eq!(a, b)`, `panic!(...)` (is `fail`), `"x".to_string()`, `.into()`, `String::from("x")`, a comma or `;` too many, `and`, `or`, `not`, `True`, `False`, `null`-free code in single quotes
 (`'text'` is a Str), and `#` as a comment. `println!("{} {x}", y)` and `format!` take the Rust form of holes. `x.unwrap()` is `x?`, `.expect("...")` works on
 Result too, and `iter()`, `clone()` and `collect()` do nothing, except that `collect` makes the Str or map that the place asks for. `{}` is an empty map where a value is
 needed. Nothing accepted this way gives a message.
@@ -81,7 +80,7 @@ not. Records written in a list have the same fields.
   that JSON can hold to Json where Json is expected. `1 == "1"` is an error of the checker.
 - **There is no null.** What may be missing is an `Option`. Json data has null; `j.get("a")` gives None for it.
 - Values are copied. Changing a list never changes another variable. (The machine copies only when it has to.)
-- `let` cannot change, `let mut` can. Parameters and captured variables cannot. A lambda captures values when it is made, and cannot change what it
+- `let` cannot change, `let mut` can. Captured variables cannot, and parameters only with `mut` or `&mut` (section 4). A lambda captures values when it is made, and cannot change what it
   captured: C031 says to use `fold` or `for`.
 - Keys of maps are Bool, Int, Str or tuples of them. Maps keep the order of insertion.
 - Enums and structs may not contain themselves.
@@ -138,8 +137,29 @@ Player::new().alive()
 - A record without a name has none, also where it would fit the struct: C021 says which type has it.
 - An `impl` has functions only. `impl Trait for Type` is P007, as there are no traits, and a `test` in it is P009.
 
+**Functions that change a place.** `&mut` before the type of a parameter, or before `self`: the caller names a place, and when the function returns, the place has the value that the parameter has then.
+
+```rust
+impl Player { fn hit(&mut self, n: Int) -> Int { self.life -= n; self.life } }
+fn heal(p: &mut Player, n: Int) { p.life += n; }
+
+let mut team = [Player::new()];
+team[0].hit(3);
+heal(&mut team[0], 1);
+```
+
+- There are no references. The function works on a value of its own, and only the place that the call names changes. In `let e = &mut xs[0]`, `e` is a copy: changing it is C030, which names the place to write.
+- A place is a variable that can change, with fields and indexes behind it, as for `push`. In the call it stands after `&mut`. This is not needed before a dot, nor for a parameter with `&mut` that is given on as a whole. Only a value: C030. Its type
+  is exactly that of the parameter, without a conversion: C023. So a record without a name fits a struct only with its fields in the same order.
+- Indexes of places and arguments are evaluated from left to right. Then the values are read from the places, and an item or key that is not there now is R002: in `xs[2].hit(xs.pop().or(0))` the argument comes first. Then the call begins.
+- `return`, and a `?` that leaves the function, give the places the values of that moment. **After an error in the function every place has the value from before the call.** This is a promise about values. It does not say how the old value is kept.
+- Two places in one call may not be able to overlap: they are in different variables, or their ways part at a field. `swap(&mut a.x, &mut a.y)` is accepted, `swap(&mut xs[i], &mut xs[j])` is C030.
+- `requires` sees the value that came and `ensures` the one at the end. Neither can change anything: C030.
+- A function that changes places is no value, `xs.map(Player::hit)` is C030, and `fn(&mut T)` is no type: P007.
+- `mut n: T` and `mut self` are a copy that the function can change. The contract goes on seeing what came.
+
 **Errors.** A builtin that fails stops the program, with its message and place, and no file changes. There is nothing to write for that. A `?` after such a call is accepted and
-does nothing. To go on after an error: `try { read("a.txt") }` gives `Result<Str, Str>`, and takes back what the block changed in files. On an Option or Result, `x?` gives
+does nothing. To go on after an error: `try { read("a.txt") }` gives `Result<Str, Str>`, and takes back what the block changed in files. Variables that the block changed by itself keep the change. On an Option or Result, `x?` gives
 the value, or returns the empty one when the function gives back the same kind, and otherwise stops the program with R008.
 
 **Contracts.** `requires` is checked when a function is entered and `ensures` when it returns, where `result` is the returned value. They are checks while the program runs, not

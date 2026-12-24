@@ -141,6 +141,8 @@ struct Compiler<'e> {
     bound: Vec<R>,
     span: Span,
     does: Does,
+    /// The parameters of this function that are given back
+    gives: Vec<R>,
     /// A register of this function may own memory
     owns: bool,
     error: Option<Error>,
@@ -163,6 +165,7 @@ impl<'e> Compiler<'e> {
             bound: vec![],
             span: Span::default(),
             does: Does::default(),
+            gives: vec![],
             owns: false,
             error: None,
         }
@@ -201,6 +204,7 @@ impl<'e> Compiler<'e> {
         }
         let proto = self.proto(func.params, false);
         self.funcs[index as usize] = Some(proto);
+        self.out.protos[proto as usize].gives = (0..func.params).map(|i| func.changes.contains(&i)).collect();
         self.queue.push((proto, Job::Func(func)));
         proto
     }
@@ -216,6 +220,10 @@ impl<'e> Compiler<'e> {
         self.out.protos[proto as usize].start = self.out.ops.len();
         self.does = Does { light: true, ..Does::default() };
         self.owns = false;
+        self.gives = match &job {
+            Job::Func(f) => f.changes.iter().map(|i| *i as R).collect(),
+            Job::Lambda(..) => vec![],
+        };
         self.next = slots as usize;
         self.regs = self.next;
         self.grows = info.grows.clone();
@@ -239,7 +247,7 @@ impl<'e> Compiler<'e> {
                         self.land(jumps);
                     }
                     self.contracts(&f.ensures, "R007", "ensures", &f.name);
-                    self.emit(Op::Ret(result));
+                    self.ret(result);
                 }
             }
         }
@@ -452,6 +460,27 @@ impl<'e> Compiler<'e> {
         }
     }
 
+    /// Ends the function with the value in this register.
+    fn ret(&mut self, mut reg: R) {
+        if self.gives.is_empty() {
+            self.emit(Op::Ret(reg));
+            return;
+        }
+        if self.gives.contains(&reg) {
+            // The caller gets this value twice: as the result and in its place.
+            let t = self.temp();
+            self.load(t, reg, true);
+            reg = t;
+        }
+        for i in 0..self.gives.len() {
+            let given = self.gives[i];
+            if self.grows[given as usize] {
+                self.emit(Op::Text(given, given));
+            }
+        }
+        self.emit(Op::RetGive(reg));
+    }
+
     fn unit(&mut self, dst: Dst) {
         match dst {
             Dst::None => {}
@@ -461,7 +490,7 @@ impl<'e> Compiler<'e> {
             Dst::Ret => {
                 let t = self.temp();
                 self.emit(Op::Unit(t));
-                self.emit(Op::Ret(t));
+                self.ret(t);
             }
         }
     }
@@ -564,7 +593,7 @@ impl<'e> Compiler<'e> {
                 (Exit::Ret, Some(value)) => {
                     let o = self.operand(value, &[]);
                     self.end_trys(0);
-                    self.emit(Op::Ret(o.reg));
+                    self.ret(o.reg);
                 }
                 (Exit::Ret, None) => {
                     self.end_trys(0);
@@ -595,7 +624,7 @@ impl<'e> Compiler<'e> {
                 match dst {
                     Dst::Reg(_) => {}
                     Dst::None => drop(self.emit(Op::Clear(d))),
-                    Dst::Ret => drop(self.emit(Op::Ret(d))),
+                    Dst::Ret => self.ret(d),
                 }
             }
             ExprKind::Assert { cond, msg, text } => {
@@ -613,7 +642,7 @@ impl<'e> Compiler<'e> {
                 }
                 Dst::Ret => {
                     let o = self.operand(e, &[]);
-                    self.emit(Op::Ret(o.reg));
+                    self.ret(o.reg);
                 }
             },
         }
@@ -684,6 +713,7 @@ impl<'e> Compiler<'e> {
                 self.out.protos[func as usize].owns |= args.iter().any(|a| heap(&a.ty));
                 self.emit(Op::Call { d, start, func });
             }
+            ExprKind::Lend(func, args) => self.lend(*func, args, d),
             ExprKind::CallValue(f, args) => {
                 let later: Vec<&Expr> = args.iter().collect();
                 let o = self.operand(f, &later);
@@ -796,7 +826,7 @@ impl<'e> Compiler<'e> {
                     match self.scope.exit {
                         Exit::Ret => {
                             self.end_trys(0);
-                            self.emit(Op::Ret(o.reg));
+                            self.ret(o.reg);
                         }
                         Exit::Jump { result, .. } => {
                             self.load(result, o.reg, !o.temp);
@@ -1552,6 +1582,85 @@ impl<'e> Compiler<'e> {
             self.done(Operand { reg: start + i as R, temp: single.is_none_or(|o| o.temp) }, &a.ty);
         }
         used.into_iter().for_each(|(o, e)| self.done(o, &e.ty));
+    }
+
+    /// A call that changes places. The function works on its own parameters, which are the registers of the arguments, and what it leaves
+    /// there goes back.
+    fn lend(&mut self, index: u32, args: &'e [hir::Arg], d: R) {
+        let hir = self.hir;
+        let Some(types) = hir.funcs.get(index as usize).map(|f| &f.types) else { return self.broken("a function that is not there") };
+        let func = self.func(index);
+        self.out.protos[func as usize].owns |= types.iter().any(heap);
+        let places = || args.iter().filter_map(|a| if let hir::Arg::Place(place) = a { Some(place) } else { None });
+        let slots: Vec<u32> = places().map(|p| p.slot).collect();
+        // The result may go to a variable that is needed until the values are back.
+        let busy = |s: &u32| self.reg(*s) == d;
+        let read = places().flat_map(indexes).any(|e| matches!(&e.kind, ExprKind::Local(s) if busy(s)));
+        let to = if read || slots.iter().any(busy) { self.temp() } else { d };
+        // The call uses every register from the first argument on, so the steps to the places are below.
+        let mut free = self.next as R;
+        for _ in places().flat_map(indexes) {
+            self.temp();
+        }
+        let start = self.next as R;
+        for _ in args {
+            self.temp();
+        }
+        let (mut lends, mut used) = (vec![], vec![]);
+        for (i, arg) in args.iter().enumerate() {
+            let reg = start + i as R;
+            let place = match arg {
+                hir::Arg::Value(e) => {
+                    self.go(e, Dst::Reg(reg));
+                    continue;
+                }
+                hir::Arg::Place(place) => place,
+            };
+            let mut later: Vec<&Expr> = indexes(place).chain(args[i + 1..].iter().flat_map(parts)).collect();
+            let mut path = vec![];
+            for step in &place.path {
+                let e = match step {
+                    hir::Step::Field(i) => {
+                        path.push(StepCode::Field(*i));
+                        continue;
+                    }
+                    hir::Step::Index(e) => e,
+                };
+                later.remove(0);
+                // A variable is read where it is, unless something changes it before the values are back.
+                let o = match e.kind {
+                    ExprKind::Local(slot)
+                        if !slots.contains(&slot) && !self.grows[self.reg(slot) as usize] && self.stays(e, slot, &later) =>
+                    {
+                        Operand { reg: self.reg(slot), temp: false }
+                    }
+                    _ => {
+                        self.go(e, Dst::Reg(free));
+                        free += 1;
+                        Operand { reg: free - 1, temp: true }
+                    }
+                };
+                path.push(StepCode::Index(o.reg));
+                used.push((o, &e.ty));
+            }
+            let json = (types[i] == Type::Json).then(|| inside(&path)).filter(|above| *above > 0);
+            let keep = self.scope.trys > self.scope.info.born[place.slot as usize];
+            lends.push(LendCode { arg: reg, slot: self.reg(place.slot), path, keep, json });
+        }
+        for one in &lends {
+            if self.grows[one.slot as usize] {
+                self.emit(Op::Text(one.slot, one.slot));
+            }
+        }
+        self.out.lends.push(lends);
+        let lends = self.out.lends.len() as u32 - 1;
+        self.emit(Op::Take(lends));
+        self.emit(Op::Call { d: to, start, func });
+        self.emit(Op::Give(lends));
+        used.into_iter().for_each(|(o, ty)| self.done(o, ty));
+        if to != d {
+            self.emit(Op::Move(d, to));
+        }
     }
 
     fn foreign(&mut self, index: u32, args: &'e [hir::Arg], d: R) {

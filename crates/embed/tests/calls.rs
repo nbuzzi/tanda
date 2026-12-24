@@ -51,7 +51,8 @@ fn a_mistake_in_the_program_or_in_the_name_is_explained() {
     assert!(Program::load("fn f( {").is_err());
 
     let program = load(
-        "struct P { x: Int }\nfn decide(p: P, m: {Str: [Float]}) -> (Int, Bool) { (p.x, true) }\nfn g() { }\nfn h(f: fn(Int) -> Int) { }",
+        "struct P { x: Int }\nfn decide(p: P, m: {Str: [Float]}) -> (Int, Bool) { (p.x, true) }\nfn g() { }\nfn h(f: fn(Int) -> Int) { }
+         impl P { fn up(&mut self) { self.x += 1; } fn next(mut self) -> Self { self.up(); self } }",
     );
     assert!(program.function("decide", " fn( P,{Str:[Float]} )->(Int,Bool) ").is_ok());
     assert!(program.function("g", "fn() -> ()").is_ok() && program.function("g", "fn()").is_ok());
@@ -64,6 +65,12 @@ fn a_mistake_in_the_program_or_in_the_name_is_explained() {
         message(program.function("h", "fn(fn(Int) -> Int)")),
         "C023 h is fn(fn(Int) -> Int) -> (), and a function cannot go into a program or out of it"
     );
+
+    assert_eq!(
+        message(program.function("P::up", "fn(P)")),
+        "C023 P::up changes a place of its caller, which only the program has: call one that gives back the new value"
+    );
+    assert!(program.function("P::next", "fn(P) -> P").is_ok());
 
     assert_eq!(message(program.record("Q", [])), "C010 no function takes or gives back a struct \"Q\"");
     assert_eq!(message(program.record("P", [])), "C020 the field \"x\" of P is missing");

@@ -78,6 +78,7 @@ pub fn expr(e: &Expr) -> String {
         ExprKind::Tuple(items) => format!("({},)", join(items, expr)),
         ExprKind::Range { from, to, inclusive } => format!("({}..{}{})", expr(from), if *inclusive { "=" } else { "" }, expr(to)),
         ExprKind::Unary(op, e) => format!("({}{})", if *op == UnOp::Neg { "-" } else { "!" }, expr(e)),
+        ExprKind::Lent(e) => format!("&mut {}", expr(e)),
         ExprKind::Binary(op, a, b) => format!("({} {} {})", expr(a), sign(*op), expr(b)),
         ExprKind::Call { func, types: t, args } => format!("{}{}({})", expr(func), types(t), join(args, expr)),
         ExprKind::Method { recv, name, types: t, args } => format!("{}.{}{}({})", expr(recv), name.text, types(t), join(args, expr)),
