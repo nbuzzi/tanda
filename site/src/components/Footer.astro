@@ -2,11 +2,12 @@
 import Default from "@astrojs/starlight/components/Footer.astro";
 import ThemeSelect from "virtual:starlight/components/ThemeSelect";
 import { open, repo, version } from "../brand.mjs";
-import { to, wordsFor } from "../lib/words.mjs";
+import { otherPage, to, wordsFor } from "../lib/words.mjs";
 
 const { locale, entry } = Astro.locals.starlightRoute;
 const words = wordsFor(locale);
-const [name, path, lang] = words.other;
+const [name, lang] = words.other;
+const path = otherPage(Astro.url.pathname);
 ---
 
 {

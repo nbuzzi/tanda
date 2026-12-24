@@ -5,10 +5,14 @@ import SiteTitle from "virtual:starlight/components/SiteTitle";
 import SocialIcons from "virtual:starlight/components/SocialIcons";
 import ThemeSelect from "virtual:starlight/components/ThemeSelect";
 import ThemeButton from "./ThemeButton.astro";
-import { to, wordsFor } from "../lib/words.mjs";
+import { otherPage, to, wordsFor } from "../lib/words.mjs";
 
 const { locale, hasSidebar } = Astro.locals.starlightRoute;
 const words = wordsFor(locale);
+const [other, otherLang] = words.other;
+const otherPath = otherPage(Astro.url.pathname);
+/** The menu of a phone: where the links of the header have no room. Pages with a sidebar have their own. */
+const all = [...words.nav, ...words.links.filter(([, path]) => path.endsWith("/") && !words.nav.some(([, one]) => one === path))];
 ---
 
 <div class:list={["bar", { alone: !hasSidebar }]}>
@@ -23,7 +27,32 @@ const words = wordsFor(locale);
     <LanguageSelect />
     <SocialIcons />
   </div>
+  {!hasSidebar && (
+    <details class="menu">
+      <summary aria-label={words.menu}>
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18" stroke="currentColor" stroke-width="2"></path></svg>
+      </summary>
+      <ul>
+        {all.map(([text, path]) => <li><a href={to(locale, path)}>{text}</a></li>)}
+        <li><a href={otherPath} lang={otherLang} hreflang={otherLang}>{other}</a></li>
+      </ul>
+    </details>
+  )}
 </div>
+
+<script>
+  // Without this the menu opens and closes too. With it, it also closes with Escape and with a touch beside it.
+  for (const menu of document.querySelectorAll<HTMLDetailsElement>("details.menu")) {
+    document.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || !menu.open) return;
+      menu.open = false;
+      menu.querySelector("summary")!.focus();
+    });
+    document.addEventListener("click", (event) => {
+      if (!menu.contains(event.target as Node) || (event.target as Element).closest("a")) menu.open = false;
+    });
+  }
+</script>
 
 <style>
   .bar {
@@ -58,11 +87,52 @@ const words = wordsFor(locale);
     align-items: center;
     gap: 1rem;
   }
-  @media (max-width: 29.99rem) {
+  .menu summary {
+    display: grid;
+    place-items: center;
+    width: 2.5rem;
+    height: 2.5rem;
+    color: var(--ink-strong);
+    cursor: pointer;
+    list-style: none;
+  }
+  .menu summary::-webkit-details-marker {
+    display: none;
+  }
+  .menu[open] summary {
+    background: var(--band);
+  }
+  .menu ul {
+    position: absolute;
+    inset: 100% 0 auto;
+    max-height: calc(100dvh - var(--sl-nav-height));
+    margin: 0;
+    padding: 0;
+    overflow-y: auto;
+    border-block: 1px solid var(--rule);
+    background: var(--paper);
+    list-style: none;
+  }
+  .menu li:nth-child(odd) {
+    background: var(--band);
+  }
+  .menu a {
+    display: block;
+    padding: 0.7rem var(--sl-nav-pad-x);
+    color: var(--ink-strong);
+    font-weight: 650;
+    text-decoration: none;
+  }
+  .menu a:hover {
+    color: var(--green);
+    text-decoration: underline;
+    text-underline-offset: 0.3em;
+  }
+  @media (max-width: 35.99rem) {
     .bar {
-      gap: 1rem;
+      gap: 0.5rem;
     }
-    nav a:nth-child(n + 2) {
+    .alone nav {
       display: none;
     }
   }
@@ -89,6 +159,9 @@ const words = wordsFor(locale);
     }
   }
   @media (min-width: 64rem) {
+    .menu {
+      display: none;
+    }
     nav {
       display: flex;
     }

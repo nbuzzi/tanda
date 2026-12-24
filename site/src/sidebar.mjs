@@ -1,5 +1,7 @@
 // The order of the pages. The sidebar, llms.txt and llms-full.txt all come from here.
 import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 export const groups = [
   { label: "Start", es: "Empezar", pages: ["index", "why", "compare", "install", "first-program", "agents"] },
@@ -14,7 +16,8 @@ export const groups = [
   { label: "Project", es: "Proyecto", pages: ["benchmarks", "design", "status", "roadmap", "faq"] },
 ];
 
-const docs = new URL("./content/docs/", import.meta.url);
+// From the folder of the site and not from this file, which the build puts somewhere else.
+const docs = pathToFileURL(join(process.cwd(), "src/content/docs/"));
 export const file = (page, lang = "en") =>
   ["mdx", "md"].map((ext) => new URL(`${lang === "en" ? "" : `${lang}/`}${page}.${ext}`, docs)).find((url) => existsSync(url));
 
