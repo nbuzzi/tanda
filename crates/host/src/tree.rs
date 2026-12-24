@@ -1,7 +1,7 @@
 //! The files as the program sees them: what is on the disk, and on top of it what the program changed and is not written yet.
 use crate::disk::{self, Seal};
 use crate::paths::{self, key};
-use crate::store::{failure, Entry, Lock, Put, Run, Work};
+use crate::store::{clean, failure, Entry, Lock, Put, Run, Work};
 use crate::text;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsString;
@@ -600,7 +600,7 @@ impl Tree {
         if !self.used.is_empty() {
             self.used = self.nodes.values().filter_map(Node::source).map(|p| key(p)).collect();
         }
-        not_taken_back(left, alone)
+        not_taken_back(&self.run, left, alone)
     }
 
     /// Takes back everything, also what a `save` in a test only marked.
@@ -611,7 +611,8 @@ impl Tree {
             return done;
         }
         let lock = Lock::soon(&self.root);
-        done.and(not_taken_back(self.run.revert(&held), lock.is_some()))
+        let left = self.run.revert(&held);
+        done.and(not_taken_back(&self.run, left, lock.is_some()))
     }
 
     /// The same, and from here on nothing is written.
@@ -622,7 +623,7 @@ impl Tree {
 
     /// Makes final what the program changed so far: no later error takes it back, and for `undo` it is a run of its own. After an
     /// error nothing was written, and the changes are still pending, except when another program changed something: then all of them are
-    /// dropped, because what the program knew when it made them is no longer true. With `hold`, for a plan and for a test, nothing is written: only an
+    /// dropped, because what the program knew when it made them is no longer true. So are those that were written and that the disk could not keep. With `hold`, for a plan and for a test, nothing is written: only an
     /// error does not go back further than this. Gives a note, as `commit`.
     pub fn save(&mut self, hold: bool, going: Going) -> Result<Option<String>, Error> {
         if hold {
@@ -636,12 +637,16 @@ impl Tree {
         }
         self.run.lasting = true;
         let before = self.history.len();
-        let _lock = match self.write_all(true, going) {
+        let lock = match self.write_all(true, going) {
             Ok(lock) => lock,
             Err(e) => {
                 return Err(self.maybe_drop(e));
             }
         };
+        if let Err(e) = self.run.settle() {
+            drop(lock);
+            return Err(self.drop_changes(&[], &e.msg)); // the disk may say it only once, so nothing of it stays for the next `save`
+        }
         self.floor = self.savepoint();
         let written = self.history.len() > before;
         let mut raws = vec![];
@@ -705,12 +710,19 @@ impl Tree {
         let others = if e.code == "R010" { self.changed_by_others() } else { vec![] };
         match others.is_empty() {
             true => e,
-            false => self.drop_changes(&others),
+            false => {
+                let mut names = others.iter().take(10).map(|path| self.shown(path)).collect::<Vec<_>>().join(", ");
+                if others.len() > 10 {
+                    names.push_str(&format!(" and {} more", others.len() - 10));
+                }
+                let verb = if others.len() == 1 { "was" } else { "were" };
+                self.drop_changes(&others, &format!("{names} {verb} changed by another program"))
+            }
         }
     }
 
     /// Drops everything since the last `save`, also what was written for a started program, so that the program sees the disk as it is.
-    fn drop_changes(&mut self, others: &[PathBuf]) -> Error {
+    fn drop_changes(&mut self, others: &[PathBuf], why: &str) -> Error {
         let no_folder =
             |path: &Path, new: bool| new || self.base.get(&key(path)).is_some_and(|seal| !matches!(seal, Seal::Dir | Seal::Missing));
         let pending = self.nodes.iter().filter(|(at, node)| !self.is_same(at, node));
@@ -729,18 +741,13 @@ impl Tree {
         for path in others {
             self.base.remove(&key(path));
         }
-        let mut names = others.iter().take(10).map(|path| self.shown(path)).collect::<Vec<_>>().join(", ");
-        if others.len() > 10 {
-            names.push_str(&format!(" and {} more", others.len() - 10));
-        }
-        let verb = if others.len() == 1 { "was" } else { "were" };
         let which = match files.len() {
             0 => "the changes".into(),
             1 => "the changes of 1 file".into(),
             n => format!("the changes of {n} files"),
         };
         let more = back.err().map(|e| format!("; {}", e.msg)).unwrap_or_default();
-        Error::new("R010", format!("{names} {verb} changed by another program; {which} since the last save() are dropped{more}"))
+        Error::new("R010", format!("{why}; {which} since the last save() are dropped{more}"))
     }
 
     /// The process ends here, without a chance to put anything right.
@@ -826,7 +833,13 @@ impl Tree {
     /// Writes everything. After an error every file is as before the run or as the last `save` left it, also those written for a started
     /// program.
     pub fn commit(&mut self, going: Going) -> Result<(Vec<Change>, Option<String>), Error> {
-        let _lock = match self.write_all(false, going) {
+        let written = self.write_all(false, going).and_then(|lock| {
+            if self.run.lasting {
+                self.run.settle()?;
+            }
+            Ok(lock)
+        });
+        let _lock = match written {
             Ok(lock) => lock,
             Err(mut e) => {
                 if let Err(more) = self.rollback(0) {
@@ -1043,10 +1056,9 @@ impl Tree {
             match made {
                 Ok(after) => work.put.last_mut().into_iter().for_each(|p| p.after = after.clone()),
                 Err(e) => {
-                    for put in &work.put {
-                        let _ = fs::remove_file(&put.temp); // the last one may not be there
-                    }
-                    return Err(failure("write", &self.shown(&node.path), &e));
+                    let mut e = failure("write", &self.shown(&node.path), &e);
+                    e.msg.push_str(&clean(&self.root, &work.put));
+                    return Err(e);
                 }
             }
         }
@@ -1099,8 +1111,8 @@ impl Tree {
 }
 
 /// `alone` says that nobody else could write meanwhile.
-fn not_taken_back(left: Vec<String>, alone: bool) -> Result<(), Error> {
-    let left = (!left.is_empty()).then(|| format!("not taken back: {}", left.join(", ")));
+fn not_taken_back(run: &Run, left: Vec<String>, alone: bool) -> Result<(), Error> {
+    let left = (!left.is_empty()).then(|| run.not_taken_back(&left));
     let risk = (!alone).then(|| "taken back without the lock of the project after 10 s: another run may still write".to_string());
     match left.into_iter().chain(risk).collect::<Vec<_>>().join("; ") {
         msg if msg.is_empty() => Ok(()),

@@ -267,17 +267,19 @@ impl Run {
         Ok(())
     }
 
-    /// The changes themselves are on the disk before the journal says that they are complete.
-    fn settle(&self) {
+    /// Waits until the disk has the changes themselves, before `finish` says in the journal that they are complete. An error names the file.
+    pub fn settle(&self) -> Result<(), Error> {
         let mut folders = BTreeSet::new();
         for entry in &self.journal.entries {
             let path = self.root.join(&entry.path);
-            if entry.after.is_file() {
-                let _ = disk::settle(&path); // a started program may have taken it away since
-            }
+            settled(&path, &entry.after).map_err(|e| {
+                let shown = paths::shown(&self.root, &path);
+                Error::new("R010", format!("cannot write {shown} to the disk: {}", reason(&e)))
+            })?;
             folders.extend(path.parent().map(PathBuf::from));
         }
         folders.iter().for_each(|folder| disk::settle_folder(folder));
+        Ok(())
     }
 
     /// Does all of it. After an error everything is as before, and the message says so when that was not possible.
@@ -285,17 +287,16 @@ impl Run {
     pub fn apply(&mut self, work: &Work, _: &Lock) -> Result<Vec<Entry>, Error> {
         let (mut entries, mut done) = (vec![], 0);
         let Err((path, e)) = self.try_apply(work, &mut entries, &mut done) else { return Ok(entries) };
-        for put in &work.put {
-            let _ = fs::remove_file(&put.temp); // most of them are gone, and the rest is only garbage
-        }
+        let garbage = clean(&self.root, &work.put);
         let shown = paths::shown(&self.root, &path);
         let mut msg = e.map_or_else(|| changed(&shown), |e| failure("change", &shown, &e)).msg;
         // What was not reached is as someone else may have changed it in this moment, and there is nothing to take back.
         self.journal.entries.truncate(self.journal.entries.len() - (entries.len() - done));
         let left = self.revert(&entries[..done]);
         if !left.is_empty() {
-            msg.push_str(&format!("; and it was not possible to take back {}", left.join(", ")));
+            msg.push_str(&format!("; {}", self.not_taken_back(&left)));
         }
+        msg.push_str(&garbage);
         Err(Error::new("R010", msg))
     }
 
@@ -365,7 +366,7 @@ impl Run {
             }
             seen.insert(path, now);
             if self.lasting {
-                let _ = disk::settle(&kept); // undo notices a damaged copy
+                settled(&kept, &put.old).map_err(at(path))?;
             }
         }
         *entries = steps.iter().map(|(_, entry)| entry.clone()).collect();
@@ -416,23 +417,44 @@ impl Run {
         Ok(())
     }
 
-    /// Takes back these entries, which are the last ones, where the files are still as we left them. Gives the others.
+    /// Takes back these entries, which are the last ones, where the files are still as we left them. Gives the others. Those that failed stay
+    /// in the journal, and with it their copies, so that `undo` can try again.
     pub fn revert(&mut self, entries: &[Entry]) -> Vec<String> {
         let Some((folder, _)) = &self.folder else { return vec![] };
-        let (states, changed, closed) = compare(&self.root, entries, &HashMap::new());
-        let mut left: Vec<String> = changed.iter().map(|path| format!("{} (changed since)", paths::shown(&self.root, path))).collect();
-        left.extend(closed.iter().map(|(path, e)| format!("{} (cannot be read: {})", paths::shown(&self.root, path), reason(e))));
-        left.extend(restore(folder, &states).into_iter().map(|(path, why)| format!("{} ({why})", paths::shown(&self.root, &path))));
-        self.journal.entries.truncate(self.journal.entries.len() - entries.len());
+        // What came after them is gone already, except where that failed. There these wait for `undo` too.
+        let last = entries.iter().map(|e| e.at).max().unwrap_or(0);
+        let held: BTreeSet<PathBuf> = self.journal.entries.iter().filter(|e| e.at > last).map(|e| e.path.clone()).collect();
+        let free: Vec<Entry> = entries.iter().filter(|e| !held.contains(&e.path)).cloned().collect();
+        let (states, changed, closed) = compare(&self.root, &free, &HashMap::new());
+        let failed = restore(folder, &states);
+        let shown = |path: &Path| paths::shown(&self.root, path);
+        let mut left: Vec<String> = changed.iter().map(|path| format!("{} (changed since)", shown(path))).collect();
+        left.extend(closed.iter().map(|(path, e)| format!("{} (cannot be read: {})", shown(path), reason(e))));
+        left.extend(failed.iter().map(|(path, why)| format!("{} ({why})", shown(path))));
+        let again = failed.iter().filter(|(_, why)| why != CHANGED).map(|(path, _)| path).chain(closed.iter().map(|(path, _)| path));
+        let mut again: BTreeSet<&Path> = again.map(|path| path.strip_prefix(&self.root).unwrap_or(path)).collect();
+        again.extend(held.iter().map(PathBuf::as_path));
+        // The folders that they are in could not go either.
+        again.extend(again.iter().flat_map(|path| path.ancestors().skip(1)).collect::<Vec<_>>());
+        let gone: BTreeSet<(u64, &Path)> =
+            entries.iter().map(|e| (e.at, e.path.as_path())).filter(|(_, path)| !again.contains(path)).collect();
+        self.journal.entries.retain(|e| !gone.contains(&(e.at, &e.path)));
+        self.journal.undoing |= self.journal.entries.iter().any(|e| again.contains(e.path.as_path()));
         if self.journal.entries.is_empty() && left.is_empty() {
             self.discard();
         } else {
             self.look_again();
-            if let Err(e) = self.save() {
+            if let Err(e) = trouble::step().and_then(|_| self.save()) {
                 left.push(format!("{FOLDER} ({e})"));
             }
         }
         left
+    }
+
+    /// The end of a message about what `revert` gave.
+    pub fn not_taken_back(&self, left: &[String]) -> String {
+        let more = if self.journal.undoing { "; `tanda undo` can try again when the run has ended" } else { "" };
+        format!("not taken back: {}{more}", left.join(", "))
     }
 
     fn discard(&mut self) {
@@ -490,12 +512,10 @@ impl Run {
         let folder = folder.clone();
         let bytes = self.journal.size();
         self.journal.bytes = Some(bytes);
+        self.journal.undoing = false;
         let fits = bytes <= BYTES;
         if !fits {
             self.journal = Journal { dropped: true, bytes: Some(0), last: self.journal.last, ..Default::default() };
-        }
-        if self.lasting {
-            self.settle();
         }
         trouble::point();
         let saved = self.save();
@@ -516,6 +536,20 @@ impl Run {
                 (!notes.is_empty()).then(|| notes.join("\n"))
             }
         }
+    }
+}
+
+const CHANGED: &str = "it was changed meanwhile";
+
+/// Removes the temporary files that are still there. Gives the end of a message when that fails.
+pub fn clean(root: &Path, puts: &[Put]) -> String {
+    let stays =
+        |put: &&Put| trouble::step().and_then(|_| fs::remove_file(&put.temp)).is_err() && !matches!(disk::look(&put.temp), Ok(None));
+    let stay: Vec<String> = puts.iter().filter(stays).map(|put| paths::shown(root, &put.temp)).collect();
+    if stay.is_empty() {
+        String::new()
+    } else {
+        format!("; temporary files that can be deleted: {}", stay.join(", "))
     }
 }
 
@@ -790,21 +824,21 @@ fn restore(folder: &Path, states: &[State]) -> Vec<(PathBuf, String)> {
     // Right before something goes away, it has to be what was looked at.
     let still = |s: &State| match s.now.holds(&s.path)? {
         true => Ok(()),
-        false => Err(io::Error::other("it was changed meanwhile")),
+        false => Err(io::Error::other(CHANGED)),
     };
     for s in states.iter().filter(|s| (s.now.is_file() || s.now.is_other()) && !kept(s)) {
-        attempt(&s.path, still(s).and_then(|_| disk::remove(&s.path)));
+        attempt(&s.path, still(s).and_then(|_| trouble::step()).and_then(|_| disk::remove(&s.path)));
     }
     // States are sorted by path: outer folders come first.
     for s in states.iter().rev().filter(|s| matches!(s.now, Seal::Dir)) {
-        match fs::remove_dir(&s.path) {
+        match trouble::step().and_then(|_| fs::remove_dir(&s.path)) {
             // A program that was started has put something there, which stays.
             Err(e) if e.kind() == io::ErrorKind::DirectoryNotEmpty && !kept(s) => {}
             done => attempt(&s.path, done),
         }
     }
     for s in states.iter().filter(|s| matches!(s.before, Was::Dir)) {
-        attempt(&s.path, fs::create_dir(&s.path));
+        attempt(&s.path, trouble::step().and_then(|_| fs::create_dir(&s.path)));
     }
     for s in states {
         if let Was::Kept { number, seal } = &s.before {
@@ -812,7 +846,10 @@ fn restore(folder: &Path, states: &[State]) -> Vec<(PathBuf, String)> {
                 Seal::Dir if disk::look(&s.path).is_ok_and(|now| now.is_none()) => Ok(()), // removed right now
                 _ => still(s),
             };
-            attempt(&s.path, free.and_then(|_| put_back(&folder.join(number.to_string()), seal, &s.path, s.now.is_file())));
+            attempt(
+                &s.path,
+                free.and_then(|_| trouble::step()).and_then(|_| put_back(&folder.join(number.to_string()), seal, &s.path, s.now.is_file())),
+            );
         }
     }
     // Last, because they may forbid to put something in, and inner ones first.
@@ -832,12 +869,18 @@ fn put_back(kept: &Path, seal: &Seal, path: &Path, newer: bool) -> io::Result<()
     match fs::rename(kept, path) {
         Err(e) if e.kind() == io::ErrorKind::CrossesDevices && seal.is_file() => {
             let temp = disk::temp_for(path)?;
-            disk::copy(kept, &temp)?;
-            disk::settle(&temp)?; // the copy is removed after this
-            if seal.has_hash() && !seal.holds(&temp)? {
-                return Err(io::Error::other("the copy to restore it is damaged"));
-            }
-            fs::rename(temp, path)?;
+            let copied = || {
+                disk::copy(kept, &temp)?;
+                disk::settle(&temp)?; // the copy is removed after this
+                if seal.has_hash() && !seal.holds(&temp)? {
+                    return Err(io::Error::other("the copy to restore it is damaged"));
+                }
+                fs::rename(&temp, path)
+            };
+            copied().map_err(|e| match fs::remove_file(&temp).is_err() && !matches!(disk::look(&temp), Ok(None)) {
+                true => io::Error::other(format!("{e}; temporary file that can be deleted: {}", temp.display())),
+                false => e,
+            })?;
         }
         done => done?,
     }
@@ -845,6 +888,17 @@ fn put_back(kept: &Path, seal: &Seal, path: &Path, newer: bool) -> io::Result<()
         let _ = disk::touch(path); // a file of another user stays with its old time
     }
     Ok(())
+}
+
+/// Waits for one file of a run. A started program may have taken it away since.
+fn settled(path: &Path, seal: &Seal) -> io::Result<()> {
+    if !seal.is_file() {
+        return Ok(());
+    }
+    match disk::settle(path) {
+        Err(_) if !disk::look(path)?.is_some_and(|meta| meta.is_file()) => Ok(()),
+        done => done,
+    }
 }
 
 /// A file that undo changes: where its contents are now, and those that come back.
@@ -858,7 +912,8 @@ pub struct Undone {
 /// runs that stay.
 ///
 /// Runs may overlap. When another run that is still here changed a file of the last one after it, that one has to go first, and so on. This
-/// never leads to a run that is not in the way, because nobody asked for that, and to none at all when a circle keeps the last one there. A file that anybody else changed is a reason to do nothing.
+/// never leads to a run that is not in the way, because nobody asked for that, and to none at all when a circle keeps the last one there. A
+/// file that anybody else changed is a reason to do nothing.
 pub fn undo<T>(root: &Path, going: Going, look: impl FnOnce(&[Undone]) -> T) -> Result<(T, Option<String>), Error> {
     let fail = |msg: String| Err(Error::new("R010", msg));
     let broken = |e: io::Error| failure("read", FOLDER, &e);
@@ -1005,7 +1060,9 @@ pub fn undo<T>(root: &Path, going: Going, look: impl FnOnce(&[Undone]) -> T) -> 
         let list: Vec<String> = failed.iter().map(|(p, why)| format!("{}: {why}", paths::shown(root, p))).collect();
         return fail(format!("some files were not taken back, and undo can be run again: {}", list.join("; ")));
     }
-    forget(&run).map_err(|e| failure("change", FOLDER, &e))?;
+    forget(&run).map_err(|e| {
+        Error::new("R010", format!("all files are taken back, but {}", failure("remove", &paths::shown(root, &run), &e).msg))
+    })?;
     Ok((seen, note))
 }
 

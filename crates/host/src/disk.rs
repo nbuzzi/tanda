@@ -251,6 +251,8 @@ pub fn create(path: &Path, bytes: &[u8], private: bool) -> io::Result<()> {
 }
 
 /// Waits until the disk has the contents of this file, so that not even a power cut leaves a part of them.
+/// This is also where a disk tells late that it could not write: Rust drops the errors of closing a file, so a run that never calls `save`
+/// does not hear of them.
 pub fn settle(path: &Path) -> io::Result<()> {
     // Windows wants the right to write for this. Without it, the file is one that cannot be changed.
     let mut options = File::options();
@@ -258,13 +260,33 @@ pub fn settle(path: &Path) -> io::Result<()> {
     // A pipe that somebody has put there does not hold us up.
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
-    match options.open(path) {
+    let mut file = options.open(path);
+    // Another program, such as a virus scanner, may look at a new file for a moment.
+    for _ in 0..20 {
+        if !cfg!(windows) || !matches!(&file, Err(e) if matches!(e.raw_os_error(), Some(32 | 33))) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        file = options.open(path);
+    }
+    match file {
         Err(e) if cfg!(windows) && e.kind() == PermissionDenied => Ok(()),
-        file => file.and_then(|file| if file.metadata()?.is_file() && trouble::waits() { file.sync_all() } else { Ok(()) }),
+        file => file.and_then(|file| {
+            if !file.metadata()?.is_file() {
+                return Ok(());
+            }
+            trouble::settled()?;
+            if trouble::waits() {
+                file.sync_all()
+            } else {
+                Ok(())
+            }
+        }),
     }
 }
 
-/// The same for the names in a folder. The disks of Windows keep these in order by themselves, and some others cannot do it.
+/// The same for the names in a folder. The disks of Windows keep these in order by themselves, and some others cannot do it and say so with an
+/// error. That one cannot be told from a real one, so none is reported here. A name that is lost leaves the file as it was before.
 pub fn settle_folder(path: &Path) {
     if cfg!(unix) && trouble::waits() {
         let _ = File::open(path).and_then(|folder| folder.sync_all());
@@ -384,6 +406,9 @@ pub fn in_place(path: &Path) -> io::Result<bool> {
 pub mod trouble {
     use std::cell::Cell;
     thread_local!(pub static LEFT: Cell<Option<usize>> = const { Cell::new(None) });
+    // What `LEFT` is after a step failed: the next one that fails, or `Some(0)` for all of them with `BROKEN`.
+    thread_local!(pub static AGAIN: Cell<Option<usize>> = const { Cell::new(None) });
+    thread_local!(pub static BROKEN: Cell<bool> = const { Cell::new(false) });
     thread_local!(pub static BEFORE: std::cell::RefCell<Option<Box<dyn FnMut()>>> = const { std::cell::RefCell::new(None) });
     thread_local!(pub static OTHER_DISK: Cell<bool> = const { Cell::new(false) });
     /// Backups are copies, on a disk that knows only every second second.
@@ -394,6 +419,17 @@ pub mod trouble {
     /// Tests cut between steps and not the power, so they do not wait for the disk. One of them does.
     pub fn waits() -> bool {
         WAITS.get()
+    }
+    thread_local!(pub static BAD: Cell<Option<usize>> = const { Cell::new(None) });
+    /// After so many files the disk says once that it could not write one.
+    pub fn settled() -> std::io::Result<()> {
+        let left = BAD.get();
+        BAD.set(left.and_then(|n| n.checked_sub(1)));
+        if left == Some(0) {
+            Err(std::io::Error::other("the disk is broken"))
+        } else {
+            Ok(())
+        }
     }
     /// Files have no numbers, as on FAT.
     pub fn no_ids() -> bool {
@@ -408,7 +444,7 @@ pub mod trouble {
         point();
         match LEFT.get() {
             Some(0) => {
-                LEFT.set(None);
+                LEFT.set(if BROKEN.get() { Some(0) } else { AGAIN.take() });
                 Err(std::io::Error::other("made to fail"))
             }
             left => {
@@ -429,6 +465,10 @@ pub mod trouble {
     #[inline]
     pub fn waits() -> bool {
         true
+    }
+    #[inline]
+    pub fn settled() -> std::io::Result<()> {
+        Ok(())
     }
     #[inline]
     pub fn no_ids() -> bool {

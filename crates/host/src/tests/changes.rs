@@ -244,7 +244,7 @@ fn a_commit_that_fails_in_the_middle_changes_nothing() {
             break;
         }
         let e = done.unwrap_err();
-        assert!(e.msg.contains("made to fail") && !e.msg.contains("not possible"), "{failed}: {e}");
+        assert!(e.msg.contains("made to fail") && !e.msg.contains("not taken back"), "{failed}: {e}");
         assert_eq!(p.tree(), before, "after {failed} steps");
         assert_eq!(undo(&p.root, &|| Ok(())).unwrap_err().msg, "there is no run to take back");
         failed += 1;
@@ -2094,4 +2094,182 @@ fn undo_begins_with_the_newest_of_those_in_the_way() {
     }
     assert_eq!(taken_back(&p), Ok(None));
     assert_eq!(whole(&p).len(), 0);
+}
+
+/// `late` is written for a program that is started before the first `save`, so nothing waited for it then.
+fn with_a_program(p: &Project) {
+    p.ok("write", &["a", "1"]);
+    p.ok("write", &["late", "1"]);
+    p.ok("rename", &["d/from", "d/to"]);
+    p.host.change().flush(&|| Ok(())).unwrap();
+}
+
+#[test]
+fn a_disk_that_cannot_write_makes_save_fail() {
+    for good in 0.. {
+        let p = Project::new(&[("a", "0"), ("b", "0"), ("d/from", "y")]);
+        let before = p.tree();
+        with_a_program(&p);
+        p.ok("write", &["b", "1"]);
+        disk::trouble::BAD.set(Some(good));
+        let done = p.host.change().save(false, &|| Ok(()));
+        let hit = disk::trouble::BAD.take().is_none();
+        if let Ok(note) = done {
+            // At the end only the list for undo can fail, when the disk has all files.
+            assert_eq!(note.is_some_and(|note| note.contains("could not be completed: the disk is broken")), hit);
+            assert_eq!((p.disk("late"), p.disk("b")), ("1".into(), "1".into()));
+            p.undo();
+            assert_eq!(p.tree(), before);
+            assert!(good > 5, "{good}");
+            if hit {
+                continue;
+            }
+            break;
+        }
+        let e = done.unwrap_err();
+        assert!(e.code == "R010" && e.msg.contains("the disk is broken") && !e.msg.contains("not taken back"), "{good}: {e}");
+        // The program may go on, and whatever it does then is whole.
+        p.ok("write", &["c", "1"]);
+        p.ok("save", &[]);
+        assert_eq!(p.disk("c"), "1");
+        p.undo();
+        assert_eq!(p.tree(), before, "after {good} files");
+    }
+}
+
+/// A disk may say it only once, so what it could not write is not kept for the next `save`.
+#[test]
+fn what_the_disk_could_not_write_is_taken_back() {
+    let p = Project::new(&[("a", "0"), ("d/from", "y")]);
+    let before = p.tree();
+    with_a_program(&p);
+    disk::trouble::BAD.set(Some(0));
+    let e = p.call("save", &[]).unwrap_err().msg;
+    assert!(e.contains("cannot write a to the disk: the disk is broken") && e.contains("since the last save() are dropped"), "{e}");
+    assert_eq!(p.tree(), before);
+    p.ok("save", &[]);
+    assert_eq!(p.tree(), before);
+    assert_eq!(undo(&p.root, &|| Ok(())).unwrap_err().msg, "there is no run to take back");
+}
+
+#[test]
+fn a_disk_that_cannot_write_makes_the_end_fail() {
+    for good in 0.. {
+        let p = Project::new(&[("a", "0"), ("b", "0"), ("d/from", "y")]);
+        p.ok("write", &["a", "saved"]);
+        p.ok("save", &[]);
+        let before = p.tree();
+        with_a_program(&p);
+        p.ok("write", &["b", "1"]);
+        disk::trouble::BAD.set(Some(good));
+        let done = p.host.change().commit(&|| Ok(()));
+        let hit = disk::trouble::BAD.take().is_none();
+        if let Ok((_, note)) = done {
+            assert_eq!(note.is_some_and(|note| note.contains("could not be completed: the disk is broken")), hit);
+            assert_eq!(p.disk("b"), "1");
+            assert!(good > 5, "{good}");
+            if hit {
+                continue;
+            }
+            break;
+        }
+        assert!(done.unwrap_err().msg.contains("the disk is broken"));
+        assert_eq!(p.tree(), before, "after {good} files");
+    }
+}
+
+/// The list of a run that is too large for undo is empty, but its files are waited for.
+#[test]
+fn a_disk_that_cannot_write_is_told_for_large_runs_too() {
+    let p = Project::new(&[]);
+    fs::File::create(p.root.join("large")).unwrap().set_len(201 << 20).unwrap();
+    p.ok("remove", &["large"]);
+    p.ok("write", &["late", "1"]);
+    p.host.change().flush(&|| Ok(())).unwrap();
+    disk::trouble::BAD.set(Some(0));
+    let done = p.call("save", &[]);
+    disk::trouble::BAD.set(None);
+    assert!(done.unwrap_err().msg.contains("the disk is broken"));
+    assert!(p.root.join("large").exists() && !p.root.join("late").exists());
+}
+
+#[test]
+fn a_file_that_a_program_took_away_does_not_hold_up_save() {
+    let p = Project::new(&[("a", "0"), ("d/from", "y")]);
+    with_a_program(&p);
+    fs::remove_file(p.root.join("late")).unwrap();
+    fs::remove_file(p.root.join("a")).unwrap();
+    fs::create_dir(p.root.join("a")).unwrap();
+    p.ok("save", &[]);
+}
+
+/// Runs `work` with a disk that fails, and then sees that each file is as before, or that the message names it and `undo` brings it back.
+/// Gives whether a disk that is `BROKEN` failed.
+fn is_told(work: &dyn Fn(&Project) -> Result<(), Error>, at: &str) -> bool {
+    let p = Project::new(&[("a", "0"), ("gone", "x"), ("d/from", "y"), ("t/x", "z")]);
+    let before = p.tree();
+    let mut done = work(&p);
+    if let (Err(e), Err(more)) = (&mut done, p.host.take_back()) {
+        e.msg.push_str(&format!("; {}", more.msg)); // as the end of a run does
+    }
+    let failed = disk::trouble::BROKEN.take() && disk::trouble::LEFT.get() == Some(0);
+    disk::trouble::LEFT.set(None);
+    disk::trouble::AGAIN.set(None);
+    p.host.change().cut();
+    let Err(e) = done else {
+        assert_eq!((p.disk("a"), p.disk("n/new"), p.disk("d/to")), ("2".into(), "2".into(), "y".into()), "{at}");
+        return failed;
+    };
+    let after = p.tree();
+    let mut other: Vec<&String> = before.keys().chain(after.keys()).filter(|name| before.get(*name) != after.get(*name)).collect();
+    other.dedup();
+    for name in &other {
+        let name = name.trim_end_matches('/');
+        let outer = name.split('/').next().unwrap_or(name);
+        assert!(e.msg.contains(name) || e.msg.contains(&format!("{outer} (")), "{at}: {name} is not named in {e}");
+    }
+    let temp = |name: &&&String| name.contains(".tanda-tmp-");
+    if other.iter().any(|name| !temp(&name)) {
+        assert!(e.msg.contains("not taken back: ") && e.msg.contains("`tanda undo`"), "{at}: {e}");
+        // Another run comes before the user does it, and it does not throw the copies away.
+        let next = open(&p.root, |_| {});
+        next.call("write", &[Value::str("other"), Value::str("1")], &[]).unwrap();
+        next.commit().unwrap();
+        drop(next);
+        undo(&p.root, &|| Ok(())).unwrap();
+        undo(&p.root, &|| Ok(())).unwrap();
+    }
+    let mut last = p.tree();
+    last.retain(|name, _| !name.contains(".tanda-tmp-"));
+    assert_eq!(last, before, "{at}: {e}");
+    true
+}
+
+fn work_in_two_parts(p: &Project, first: usize, again: Option<usize>, broken: bool) -> Result<(), Error> {
+    p.ok("write", &["a", "1"]);
+    p.ok("rename", &["d/from", "d/to"]);
+    p.host.change().flush(&|| Ok(())).unwrap();
+    p.ok("write", &["a", "2"]);
+    p.ok("write", &["n/new", "2"]);
+    p.ok("remove", &["gone"]);
+    p.ok("rename", &["t", "u"]);
+    disk::trouble::AGAIN.set(again);
+    disk::trouble::BROKEN.set(broken);
+    disk::trouble::LEFT.set(Some(first));
+    p.host.change().commit(&|| Ok(())).map(drop)
+}
+
+#[test]
+fn a_disk_that_fails_from_one_step_on_is_told() {
+    let steps = (0..).find(|first| !is_told(&|p| work_in_two_parts(p, *first, None, true), &format!("from {first} on")));
+    assert!(steps > Some(8), "{steps:?}");
+}
+
+#[test]
+fn a_disk_that_fails_again_while_taking_back_is_told() {
+    for first in 0..10 {
+        for again in 0..12 {
+            is_told(&|p| work_in_two_parts(p, first, Some(again), false), &format!("{first} and {again}"));
+        }
+    }
 }
