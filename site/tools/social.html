@@ -16,8 +16,8 @@
 <main><b>Tanda</b><h1></h1><p></p></main>
 <script>
   const [title, text] = location.hash === "#es"
-    ? ["Muchas llamadas,\nun solo programa", "Un lenguaje chico y con tipos para agentes de IA. Se verifica antes de ejecutar. Los archivos cambian todos juntos o ninguno."]
-    : ["Many tool calls,\none program", "A small typed language for AI agents. Checked before it runs. Files change together or not at all."];
+    ? ["Un lenguaje\nchico, con tipos", "Para personas y agentes de IA. Se verifica entero antes de ejecutar, y los archivos cambian juntos o no cambia ninguno."]
+    : ["A small language\nwith types", "For people and AI agents. All of a program is checked before it runs, and files change together or not at all."];
   document.querySelector("h1").textContent = title;
   document.querySelector("p").textContent = text;
 </script>

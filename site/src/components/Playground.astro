@@ -3,7 +3,7 @@
 import { first, menu } from "../lib/examples.mjs";
 import { langOf, to } from "../lib/words.mjs";
 import { words } from "../playground/words.mjs";
-import { dark, light } from "../styles/code-themes.mjs";
+import { colors } from "../lib/inks.mjs";
 
 const { locale } = Astro.locals.starlightRoute;
 const lang = langOf(locale);
@@ -11,16 +11,6 @@ const text = words[lang];
 const base = import.meta.env.BASE_URL.replace(/\/$/, "");
 // In a script a text cannot have the end of a script.
 const start = JSON.stringify({ lang, first: first(lang), programs: `${base}/playground/programs/`, install: base + to(locale, "/install/") }).replace(/</g, "\\u003c");
-
-/** The inks of code-themes.mjs, for the text field. */
-const inks = (theme: typeof light) =>
-  theme.tokenColors
-    .map(({ settings }: any, i: number) => {
-      const style = settings.fontStyle ?? "";
-      return `--ink-${i}:${settings.foreground};--weight-${i}:${style.includes("bold") ? 700 : 400};--style-${i}:${style.includes("italic") ? "italic" : "normal"};`;
-    })
-    .join("");
-const colors = `:root{${inks(dark)}--pick:#2c5944}:root[data-theme="light"]{${inks(light)}--pick:#b5d9c2}`;
 ---
 
 <style is:inline set:html={colors}></style>
