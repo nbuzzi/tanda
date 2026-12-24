@@ -1,7 +1,8 @@
 //! Answers of HTTP/1.1 as a server writes them: status, headers and body become bytes, and the length is always right.
 //!
 //! The crate writes `Content-Length`, `Transfer-Encoding` and `Date` itself, so a caller cannot get them wrong.
-//! Nothing with a CR, LF or NUL is ever written into a header: that is how one answer would be split into two.
+//! Nothing with a CR, LF, NUL or another control character is ever written into a header: a line end there is how one
+//! answer would be split into two.
 use crate::request::{is_token, Method, Refusal, Request, Version};
 use std::fmt;
 
@@ -15,7 +16,7 @@ pub enum WriteError {
     Status(u16),
     /// The name of a header is empty or has a sign that a name may not have.
     HeaderName(String),
-    /// The value of the header with this name has a CR, LF or NUL.
+    /// The value of the header with this name has a CR, LF, NUL or another control character.
     HeaderValue(String),
     /// The crate writes this header itself.
     Reserved(String),
@@ -32,7 +33,7 @@ impl fmt::Display for WriteError {
         match self {
             WriteError::Status(status) => write!(f, "the status {status} is not between 100 and 999"),
             WriteError::HeaderName(name) => write!(f, "{name:?} is not the name of a header"),
-            WriteError::HeaderValue(name) => write!(f, "the value of the header {name} has a CR, LF or NUL"),
+            WriteError::HeaderValue(name) => write!(f, "the value of the header {name} has a line end or another control character"),
             WriteError::Reserved(name) => write!(f, "the header {name} is written by the server itself"),
             WriteError::Body(status) => write!(f, "an answer with status {status} has no body"),
             WriteError::Redirect(status) => write!(f, "a redirect needs status 301, 302, 303, 307 or 308 and a place, and not {status}"),
@@ -279,12 +280,12 @@ fn content_type(value: &str) -> (String, String) {
     ("Content-Type".to_string(), value.to_string())
 }
 
-/// RFC 9110, 5.1 and 5.5: a name is a token, and a value has no CR, LF or NUL.
+/// RFC 9110, 5.1 and 5.5: a name is a token, and a value has no CR, LF, NUL or other control character. A tab is fine.
 fn check_header(name: &str, value: &str) -> Result<(), WriteError> {
     if !is_token(name.as_bytes()) {
         return Err(WriteError::HeaderName(name.to_string()));
     }
-    if value.bytes().any(|b| matches!(b, b'\r' | b'\n' | 0)) {
+    if value.bytes().any(|b| (b < 0x20 && b != b'\t') || b == 0x7f) {
         return Err(WriteError::HeaderValue(name.to_string()));
     }
     if ["content-length", "transfer-encoding", "date"].iter().any(|own| name.eq_ignore_ascii_case(own)) {

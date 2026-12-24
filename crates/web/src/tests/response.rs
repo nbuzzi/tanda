@@ -54,13 +54,14 @@ fn the_date_comes_from_the_caller() {
 
 #[test]
 fn bad_names_and_values_are_never_written() {
-    for value in ["a\rb", "a\nb", "a\r\nSet-Cookie: x=1", "a\0b"] {
+    for value in ["a\rb", "a\nb", "a\r\nSet-Cookie: x=1", "a\0b", "a\x01b", "a\x7fb", "\x1b[0m"] {
         assert_eq!(Response::new(200).with("X-A", value).unwrap_err(), WriteError::HeaderValue("X-A".to_string()));
     }
     for name in ["", "X A", "X:A", "X\r\nY", "X\0", "é", "X\n"] {
         assert!(matches!(Response::new(200).with(name, "v"), Err(WriteError::HeaderName(_))), "{name:?}");
     }
     assert!(Response::redirect(302, "/a\r\nX: 1").is_err());
+    assert!(Response::new(200).with("X-A", "a\tb é").is_ok());
     let mut answer = Response::new(200);
     assert!(answer.set("X-A", "a\nb").is_err());
     assert!(answer.headers().is_empty());
