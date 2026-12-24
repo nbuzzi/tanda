@@ -48,7 +48,7 @@ mod tests {
                 n.wrapping_add(more) >> k
             }
             Divide::Multiply { by, add, shift } => {
-                let mut high = (i128::from(n) * i128::from(by) >> 64) as i64;
+                let mut high = ((i128::from(n) * i128::from(by)) >> 64) as i64;
                 if add {
                     high = high.wrapping_add(n);
                 }

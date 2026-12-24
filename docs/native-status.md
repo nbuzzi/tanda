@@ -19,7 +19,7 @@ Before you take a part: `git fetch`, look at the branches and `gh pr list`, writ
 | IR: data, text form, verifier, interpreter of the IR | taken | `native-ir` |
 | `lower`: hir to IR | taken | `native-lower` |
 | `x64`: selection, registers, encoder | taken | `native-x64` |
-| Runtime `rt`, memory, start of a program on Linux and Windows (`native`) | taken. `rt` has every function of the table, with tests; `native` waits for `lower` | `native-rt` |
+| Runtime `rt`, memory, start of a program on Linux and Windows (`native`) | done, to be reviewed. `tanda --native FILE` answers every case of the command like the interpreter on Linux x86-64; on Windows it was only compiled and never run | `native-rt` |
 | Comparing: random programs, making them smaller, all cases three ways | taken after these four | `native-compare` |
 | Repairs of what the review of steps and embedding found | taken | `steps-review` |
 | Publication: release, website, editor, making the repository public | taken by the agent of the publication | `editor` and others |

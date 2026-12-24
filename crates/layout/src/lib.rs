@@ -246,8 +246,7 @@ pub enum What {
     /// The same for one that changes a place. The path goes from the variable to it, and its indexes are the first arguments.
     Change(u16, Vec<Type>, Vec<Step>),
     /// `x.path = value`, or `op=`. The indexes of the path are the first arguments, the value is the last one. For paths through maps
-    /// and Json, and for every value that is Json, because it may not be nested too deeply there. All others are done by compiled code. It
-    /// costs nothing: `lower` counts the value of `+=` before.
+    /// and Json: all others are done by compiled code. It costs nothing: `lower` counts the value of `+=` before.
     Set(Vec<Step>, Option<BinOp>),
     /// `{}`, and one more entry of `{k: v}`: the place is the map, the arguments are the key and the value. Neither costs steps.
     NewMap,

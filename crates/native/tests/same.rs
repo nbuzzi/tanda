@@ -180,3 +180,40 @@ fn deep_calls() {
         }
     }
 }
+
+/// Where values change their form, or are the largest or deepest that there may be
+#[test]
+fn edges() {
+    let dir = project();
+    let wide = "let w = (1, \"b\", 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, [17], true);";
+    for code in [
+        "fn one(x: Int) -> Int { x + 1 } let m = {\"f\": one}; (m, one, |x: Int| x)",
+        "let k = 5; let m = {\"f\": |x: Int| x + k}; let g = m; (m[\"f\"])(1) + (g[\"f\"])(2)",
+        "let mut f = |x: Int| x; for i in 0..3000 { let g = f; f = |x: Int| x + i + g(0) * 0; } 1",
+        "let mut j: Json = 1; for i in 0..255 { j = [j]; } let mut o: Json = {\"a\": 1}; o.a = j; o.to_json().len()",
+        "let mut j: Json = 1; for i in 0..256 { j = [j]; } let mut o: Json = {\"a\": 1}; o.a = j; 1",
+        "let mut j: Json = 1; for i in 0..300 { j = [j]; } 1",
+        "let mut m: {Str: {Int: [(Str, Int)]}} = {}; m[\"a\"] = {1: [(\"x\", 1)]}; let old = m; m[\"a\"][1][0].1 += 5; m[\"a\"][1].push((\"y\", 2)); m[\"a\"][2][0].1 = 3; (old, m)",
+        "let mut m: {Str: {Int: [(Str, Int)]}} = {}; m[\"a\"] = {1: [(\"x\", 1)]}; let old = m; m[\"a\"][1][0].1 += 5; m[\"a\"][1].push((\"y\", 2)); (old, m)",
+        &format!("{wide} let mut v = w; v.0 += 1; v.16.push(1); v.1 += \"c\"; let l = [w, v, w]; (l.contains(v), l.index_of(v), l.sort_by(|x| -x.0), Some(v), l == l, l[0] < l[1])"),
+        &format!("{wide} fn f(a: Option<Int>) -> Result<Int, Str> {{ Ok(a?) }} let m = {{1: w}}; for (k, v) in m {{ print(v.1); }} for p in m {{ print(p.1); }} (m[1], m.get(2), m.get(1))"),
+        "[0.0, -0.0, 1.0 / 0.0, 0.0 / 0.0, -(0.0 / 0.0), 1.5].sort_by(|x| x).map(|x| f\"{x} {x:.2}\")",
+        "let n = 0.0 / 0.0; ([n] == [n], [n] < [n], [1.0, n] < [2.0, n], n == n, [n].contains(n))",
+        "let x = [(), ()]; (x.len(), x == [(), ()], x + [()], x.map(|u| 1))",
+        "let a: Option<Option<Str>> = Some(None); let b: Option<Option<Str>> = None; let c: Option<()> = Some(()); (a == b, a.is_some(), b.is_some(), c.is_some(), [a, b, Some(Some(\"\"))])",
+        "let s = \"añ日😀\"; (s.len(), s[1..3], s[2..], s.chars(), s.find(\"日\"), s[1..9])",
+        "let s = \"añ日😀\"; let mut o = \"\"; for c in s { o = c + o; } o + o[0..1]",
+        "9223372036854775807.pow(2)",
+        "let j = r#\"{\"a\": [1, 2.5, null, \"x\"]}\"#.json(); for x in j.a { print(x); } for x in j { print(x); }",
+        "let r = try { let xs = [1, 2]; let s = f\"{xs}\"; [s, \"b\"].map(|t| t.int()) }; r",
+        "let mut xs = 0..5000; let t = xs.map(|x| f\"{x}\").join(\",\"); (t.len(), t.sha256(), t.split(\",\").map(|x| x.int()).sum())",
+        "needs write(\"new\"); write(\"new/a.txt\", \"one\\ntwo\"); let r = try { write(\"new/b.txt\", \"x\"); fail(\"no\") }; (r, exists(\"new/b.txt\"), read(\"new/a.txt\").lines())",
+        "[3, 1, 2].par_map(|x| if x == 1 { fail(\"one\") } else { x })",
+    ] {
+        let program = checked(code).unwrap_or_else(|| panic!("{:?}", tanda_check::check(&tanda_syntax::parse(code).unwrap(), code).err()));
+        let (want, steps) = seen(dir.path(), &program, u64::MAX, None);
+        for engine in engines() {
+            assert_eq!(seen(dir.path(), &program, u64::MAX, Some(engine)), (want.clone(), steps), "{code}");
+        }
+    }
+}
