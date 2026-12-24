@@ -150,7 +150,8 @@ fn largest<T>(xs: [T]) -> Option<T> {
 fn both<A, B, F: Fn(A) -> B>(a: A, f: F) -> (A, B) { (a, f(a)) }
 ```
 
-- `T` is found out from the arguments and from the type that the place expects. Where that is not enough, C024 asks for `largest::<Int>(...)`. `_` can stand for one of several. A function of an `impl` may have type parameters too, and a `struct`, `enum` or `impl` may not: P007.
+- `T` is found out from the arguments and from the type that the place expects, in this order, wherever they stand: the places that the call changes, what is before the dot, the type that is expected, the other values, whole numbers written as `2` or `-2`, which
+  become Float where T is Float by then, and functions. They run in the order in which they are written. Where that is not enough, C024 asks for `largest::<Int>(...)`. `_` can stand for one of several. A function of an `impl` may have type parameters too, and a `struct`, `enum` or `impl` may not: P007.
 - The body is checked once, also when nobody calls it. In it, a T is only equal to the same T: it can be kept, given on and used where a builtin takes any type. It has no methods and no fields (C021, C020): take a function, `draw: fn(T)`.
 - What a body does with a T may need more of it: a number for `+ - * / %`, the minus sign and `.sum()`, an order, a key of a map, `==`, text, JSON. That is found out, also through the functions that it calls, and every call has to fulfil it: otherwise C023 says at the call what is needed,
   which place in the body needs it, and which type does not have it. `+` on a T is for Int and Float only.

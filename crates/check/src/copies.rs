@@ -139,6 +139,9 @@ impl Cx<'_> {
                     let name = &self.sigs[site.func as usize].name;
                     let (needs, lacks) = cond.want.words(&cond.letter, &ty);
                     let msg = format!("{name} needs {needs}, because of {}, and {lacks}", self.reason(cond.span));
+                    // `print(top([|x| x]))`: that its result cannot be shown is the same mistake.
+                    let shown = format!("{ty} cannot be shown as text");
+                    self.errors.retain(|d| d.msg != shown || d.span.start > site.span.start || d.span.end < site.span.end);
                     self.error("C023", site.span, msg);
                     // One reason for each call is enough.
                     break;

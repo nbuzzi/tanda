@@ -5,7 +5,7 @@ use crate::settle::Job;
 use crate::typing::{bad, ex, is_postfix, list, option};
 use crate::wants::Want;
 use crate::{builtin, signature, Cx};
-use tanda_core::ast::{self, ExprKind as A, Name, TypeExpr};
+use tanda_core::ast::{self, ExprKind as A, Name, TypeExpr, UnOp};
 use tanda_core::hir::{self, Expr, ExprKind};
 use tanda_core::{builtins, closest, CType, Diag, Effect, Fix, Span, Type, Value};
 
@@ -15,6 +15,16 @@ pub enum Arg<'e> {
     Done(Expr),
     /// What stands before the dot of a method that changes it
     Place(Spot),
+}
+
+impl Arg<'_> {
+    fn span(&self) -> Span {
+        match self {
+            Arg::Ast(e) => e.span,
+            Arg::Done(e) => e.span,
+            Arg::Place(spot) => spot.span,
+        }
+    }
 }
 
 /// What a method is called on. A method that changes it needs the place.
@@ -90,6 +100,21 @@ pub fn is_mathematics(name: &str) -> bool {
 pub fn mistaken(name: &str, for_this: &str) -> bool {
     let others = ["sin", "cos", "sqrt", "atan2", "pow", "abs", "floor", "ceil", "round"];
     !is_mathematics(name) || !(is_mathematics(for_this) || others.contains(&for_this))
+}
+
+/// `2` or `-2`, which is a Float where one is expected
+fn is_bare(arg: &Arg) -> bool {
+    match arg {
+        Arg::Ast(e) => match &e.kind {
+            A::Unary(UnOp::Neg, e) => matches!(e.kind, A::Int(_)),
+            kind => matches!(kind, A::Int(_)),
+        },
+        Arg::Done(e) => match &e.kind {
+            ExprKind::Unary(UnOp::Neg, e) => matches!(e.kind, ExprKind::Const(Value::Int(_))),
+            kind => matches!(kind, ExprKind::Const(Value::Int(_))),
+        },
+        Arg::Place(_) => false,
+    }
 }
 
 impl Cx<'_> {
@@ -239,26 +264,26 @@ impl Cx<'_> {
         let changes = sig.changes.clone();
         self.f.touch.call(index, span);
         let (params, result, id) = self.used(index, types, span);
-        let args = if id == index { args } else { self.first_values(args, &params, &changes, dotted, &result, hint) };
+        let args = if id == index { args } else { self.first_values(index, args, &params, dotted, &result, hint) };
         if !changes.contains(&true) {
             let args = args.into_iter().zip(&params).map(|(a, (_, t))| self.arg(a, t)).collect();
             return ex(ExprKind::Call(id, args), result, span);
         }
         let mut lent: Vec<hir::Place> = vec![];
         let mut out = vec![];
-        for (i, (arg, (param, ty))) in args.into_iter().zip(&params).enumerate() {
+        for (i, (arg, (_, ty))) in args.into_iter().zip(&params).enumerate() {
             if !changes[i] {
                 out.push(hir::Arg::Value(self.arg(arg, ty)));
                 continue;
             }
-            let name = &self.sigs[index as usize].name;
-            let name = if dotted { name.rsplit("::").next().unwrap_or_default() } else { name }.to_string();
-            let Some(place) = self.lend(arg, &format!("{name} changes its {param}"), ty) else {
+            let what = self.changes_its(index, i, dotted);
+            let Some(place) = self.lend(arg, &what, ty) else {
                 out.push(hir::Arg::Value(bad(span)));
                 continue;
             };
             if lent.iter().any(|other| !apart(other, &place)) {
                 let of = self.text(place.span).split(['.', '[']).next().unwrap_or_default().to_string();
+                let name = what.split(' ').next().unwrap_or_default();
                 let msg = format!("{name} would change {of} twice in one call: take one of the values out first, and put it back after");
                 self.error("C030", place.span, msg);
             }
@@ -268,39 +293,75 @@ impl Cx<'_> {
         ex(ExprKind::Lend(id, out), result, span)
     }
 
-    /// The type parameters of a call are found out in this order: what stands before the dot, what the place around expects, the other
-    /// values, and then functions, whose parameters are known by then.
+    /// The type parameters of a call are found out in this order: the places that it changes, whose types cannot bend, what stands before the
+    /// dot, what the place around expects, the other values, numbers like `2` and `-2`, which can still become Float, and then functions,
+    /// whose parameters are known by then. The arguments stay in their order, and so does what runs.
     fn first_values<'e>(
         &mut self,
+        index: u32,
         args: Vec<Arg<'e>>,
         params: &[(String, Type)],
-        changes: &[bool],
         dotted: bool,
         result: &Type,
         hint: Option<&Type>,
     ) -> Vec<Arg<'e>> {
-        let mut out = vec![];
-        for (i, arg) in args.into_iter().enumerate() {
-            if i == usize::from(dotted) {
+        let changes = self.sigs[index as usize].changes.clone();
+        let turn = |i: usize, arg: &Arg| match &params[i].1 {
+            _ if changes[i] => 0,
+            Type::Fn(..) => 4,
+            _ if is_bare(arg) => 3,
+            _ if dotted && i == 0 => 1,
+            _ => 2,
+        };
+        let turns: Vec<u8> = args.iter().enumerate().map(|(i, arg)| turn(i, arg)).collect();
+        let mut args: Vec<Option<Arg>> = args.into_iter().map(Some).collect();
+        for now in 0..4 {
+            if now == 2 {
                 if let Some(hint) = hint.filter(|h| **h != Type::Json) {
                     self.suggest(result, hint);
                 }
             }
-            let ty = &params[i].1;
-            out.push(match arg {
-                Arg::Place(spot) if changes[i] => {
-                    self.try_unify(&spot.ty, ty);
-                    Arg::Place(spot)
-                }
-                arg if changes[i] || matches!(ty, Type::Fn(..)) => arg,
-                arg => Arg::Done(self.arg(arg, ty)),
-            });
+            for i in (0..args.len()).filter(|i| turns[*i] == now) {
+                let Some(arg) = args[i].take() else { continue };
+                let ty = &params[i].1;
+                args[i] = Some(if now > 0 {
+                    Arg::Done(self.arg(arg, ty))
+                } else {
+                    let (span, what) = (arg.span(), self.changes_its(index, i, dotted));
+                    match self.lendable(arg, &what, ty) {
+                        Some(spot) => {
+                            self.try_unify(&spot.ty, ty);
+                            Arg::Place(spot)
+                        }
+                        // Its error was reported.
+                        None => Arg::Done(bad(span)),
+                    }
+                });
+            }
         }
-        out
+        args.into_iter().flatten().collect()
+    }
+
+    /// `heal changes its p`
+    fn changes_its(&self, index: u32, param: usize, dotted: bool) -> String {
+        let sig = &self.sigs[index as usize];
+        let name = if dotted { sig.name.rsplit("::").next().unwrap_or_default() } else { &sig.name };
+        format!("{name} changes its {}", sig.params[param].0)
     }
 
     /// The place that a function changes. `what` says that it does.
     fn lend(&mut self, arg: Arg, what: &str, ty: &Type) -> Option<hir::Place> {
+        let spot = self.lendable(arg, what, ty)?;
+        if !self.unify(&spot.ty, ty) {
+            let (have, ty) = (self.full(&spot.ty), self.full(ty));
+            self.error("C023", spot.span, format!("{what}, so the place has to be {ty} too, found {have}"));
+            return None;
+        }
+        Some(self.taken(spot))
+    }
+
+    /// The same place, whatever its type is
+    fn lendable(&mut self, arg: Arg, what: &str, ty: &Type) -> Option<Spot> {
         let only = format!("{what}, and this is only a value: put it in a let mut first");
         let spot = match arg {
             Arg::Place(spot) => spot,
@@ -336,12 +397,7 @@ impl Cx<'_> {
             self.problem(problem);
             return None;
         }
-        if !self.unify(&spot.ty, ty) {
-            let (have, ty) = (self.full(&spot.ty), self.full(ty));
-            self.error("C023", spot.span, format!("{what}, so the place has to be {ty} too, found {have}"));
-            return None;
-        }
-        Some(self.taken(spot))
+        Some(spot)
     }
 
     /// The first argument of a function, when it stands before a dot

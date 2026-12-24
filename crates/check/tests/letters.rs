@@ -42,7 +42,7 @@ fn types_come_from_the_call() {
     has(&format!("{first}first::<Int, Str>([1])"), &["C022", "first takes 1 type, found 2"]);
     has(&format!("{first}first::<Int>([\"a\"])"), &["C023", "expected Int, found Str"]);
     has("fn f(x: Int) -> Int { x }\nf::<Int>(1)", &["C022", "f takes no types"]);
-    has("fn pair<T>(a: T, b: T) -> [T] { [a, b] }\npair(1, \"a\")", &["C023", "expected Int, found Str"]);
+    has("fn pair<T>(a: T, b: T) -> [T] { [a, b] }\npair(1, \"a\")", &["C023 2:6", "expected Str, found Int"]);
 }
 
 #[test]
@@ -174,4 +174,53 @@ fn hostile_and_odd() {
     has("fn a<T>(xs: [T]) -> [T] { xs.sort() }\na([|x: Int| x])", &["a needs an order for T"]);
     is("fn a<T>(x: T) -> T { x }\ntest \"t\" { assert a(1) == 1; }\nconst N: Int = 3;\na(N)", "3");
     is("struct Box2 { of: [Int] }\nfn a<T>(x: T) -> T { x }\na(Box2 { of: a([1]) }).of", "[1]");
+}
+
+/// The type of a place cannot bend, so it decides before the values, and a bare `2` comes last.
+#[test]
+fn places_decide_before_numbers() {
+    let all = "fn push_twice<T>(xs: &mut [T], x: T) { xs.push(x); xs.push(x); }\nfn g<T>(x: T, xs: &mut [T]) { xs.push(x); }\n\
+        fn h<T>(x: T, xs: [T]) -> [T] { [x] + xs }\nfn two<T>(x: T, y: T) -> [T] { [x, y] }\n\
+        fn each<T, U>(x: T, xs: &mut [U], f: fn(T, U) -> U) { for y in xs { y = f(x, y); } }\nstruct S { a: [Float] }\n";
+    for (rest, out) in [
+        ("let mut b = [1.5]; push_twice(&mut b, 2); b", "[1.5, 2.0, 2.0]"),
+        ("let mut b = [1.5]; push_twice(&mut b, -2); b", "[1.5, -2.0, -2.0]"),
+        ("let mut b: [Float] = []; push_twice(&mut b, 2); b", "[2.0, 2.0]"),
+        ("let mut b = []; push_twice(&mut b, 2); b", "[2, 2]"),
+        ("let mut s = S { a: [] }; push_twice(&mut s.a, 2); s.a.push_twice(3); s.a", "[2.0, 2.0, 3.0, 3.0]"),
+        ("let mut m = {\"a\": [0.5]}; push_twice(&mut m[\"a\"], 2); m", "{\"a\": [0.5, 2.0, 2.0]}"),
+        ("let mut b = [1.5]; g(2, &mut b); b", "[1.5, 2.0]"),
+        ("let mut b = [1.5]; 2.g(&mut b); b", "[1.5, 2.0]"),
+        ("let mut b = [1.5]; let n = 2; g(n, &mut b); b", "[1.5, 2.0]"),
+        ("let mut b = [None]; g(Some(-2), &mut b); b", "[None, Some(-2)]"),
+        ("let b = [1.5]; (h(2, b), 2.h(b), h((-2), b), h(2, []), h(2, [1]))", "([2.0, 1.5], [2.0, 1.5], [-2.0, 1.5], [2], [2, 1])"),
+        ("(two(1, 2.5), two(2.5, 1), two(1, 2), 1.two(2.5))", "([1.0, 2.5], [2.5, 1.0], [1, 2], [1.0, 2.5])"),
+        ("let r: [Float] = two(1, 2); let j: Json = two(1, 2); (r, j)", "([1.0, 2.0], [1, 2])"),
+        ("let mut b = [1.5]; each(2, &mut b, |x, y| y * x); b", "[3.0]"),
+        // What runs keeps its order.
+        ("let mut b = [[1.5], [2.5]]; let mut n = [0]; g({ n.push(1); 7 }, &mut b[n.len() - 1]); b", "[[1.5], [2.5, 7.0]]"),
+        ("let mut b = [[1.5], [2.5]]; let mut n = [0]; push_twice(&mut b[n.len() - 1], { n.push(1); 7 }); b", "[[1.5, 7.0, 7.0], [2.5]]"),
+    ] {
+        is(&format!("{all}{rest}"), out);
+    }
+    has(&format!("{all}let mut b = [1.5]; push_twice(&mut b, \"a\");"), &["C023 7:39", "expected Float, found Str"]);
+    has(&format!("{all}let mut b = [1]; push_twice(&mut b, 2.5);"), &["C023 7:37", "expected Int, found Float"]);
+    has(&format!("{all}let mut b = [1.5]; push_twice(b, 2);"), &["C030 7:31", "write &mut b fix: &mut"]);
+    has(&format!("{all}let b = [1.5]; g(2, &mut b);"), &["C030", "let mut b"]);
+    has(&format!("{all}g(2, &mut [1.5]);"), &["C030", "this is only a value"]);
+    let mut wrong = 0;
+    for source in ["let mut b = [1.5]; push_twice(b, 2);", "g(2, &mut [1.5]);", "g(2, &mut c);", "let b = [1.5]; b.push_twice(2);"] {
+        let source = format!("{all}{source}");
+        let Err(d) = tanda_check::check(&parse(&source), &source) else { panic!("accepted: {source}") };
+        wrong += usize::from(d.len() != 1);
+    }
+    assert_eq!(wrong, 0, "one mistake is one message");
+}
+
+#[test]
+fn a_wrong_type_is_told_once() {
+    let source = "fn top<T>(xs: [T]) -> T { xs.sort()[0] }\nprint(top([|x: Int| x]))";
+    let Err(d) = tanda_check::check(&parse(source), source) else { panic!("accepted") };
+    assert_eq!(d.len(), 1, "{d:?}");
+    has(source, &["C023 2:7", "top needs an order for T"]);
 }
