@@ -177,8 +177,10 @@ impl Run {
         let number = disk::now().max(next);
         let folder = all.join(format!("{number:020}-{}", std::process::id()));
         fs::create_dir(&folder)?;
+        trouble::point();
         let lock = File::options().write(true).create_new(true).open(folder.join("lock"))?;
         lock.lock()?;
+        trouble::point();
         self.folder = Some((folder.clone(), lock));
         Ok(folder)
     }
@@ -190,6 +192,7 @@ impl Run {
         if self.lasting {
             disk::settle(&temp)?;
         }
+        trouble::point();
         fs::rename(temp, folder.join("journal.json"))?;
         if self.lasting {
             // The folder itself, and the names of those above it, which may be new
@@ -269,9 +272,10 @@ impl Run {
         let mut seen = HashMap::new();
         for (put, kept) in puts {
             let path = &put.path;
+            // Of the file itself, because a copy may have another time.
+            seen.insert(path, Seal::of(path, false).map_err(at(path))?);
             trouble::step().and_then(|_| disk::link_or_copy(path, &kept)).map_err(at(path))?;
-            same(put.old.holds(&kept).map_err(at(path))?, path)?;
-            seen.insert(path, Seal::of(&kept, false).map_err(at(path))?);
+            same(put.old.is_copied(&kept).map_err(at(path))?, path)?;
             if self.lasting {
                 let _ = disk::settle(&kept); // undo notices a damaged copy
             }
@@ -383,13 +387,16 @@ impl Run {
         if self.lasting {
             self.settle();
         }
+        trouble::point();
         let saved = self.save();
+        trouble::point();
         if !fits && saved.is_ok() {
             for number in 1..=self.numbers {
                 let _ = disk::remove(&folder.join(number.to_string())); // what stays goes with the old runs
             }
         }
         let _ = lock.unlock(); // as in discard
+        trouble::point();
         *self = Run { lasting: self.lasting, ..Run::new(&self.root) };
         match saved.and_then(|_| prune(&self.root, &folder)) {
             Err(e) => Some(format!("note: {FOLDER} could not be completed: {e}")),
@@ -438,10 +445,12 @@ fn number_of(name: &str) -> Option<u64> {
 
 /// Removes a run. Its journal goes first: without it, what is left after a crash is known to be garbage.
 fn forget(run: &Path) -> io::Result<()> {
+    trouble::point();
     match fs::remove_file(run.join("journal.json")) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-        _ => fs::remove_dir_all(run),
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => trouble::point(),
     }
+    fs::remove_dir_all(run)
 }
 
 fn load(run: &Path) -> io::Result<Journal> {
@@ -557,7 +566,7 @@ fn restore(folder: &Path, states: &[State]) -> Vec<(PathBuf, String)> {
 }
 
 fn put_back(kept: &Path, seal: &Seal, path: &Path) -> io::Result<()> {
-    if !seal.holds(kept)? {
+    if !seal.is_copied(kept)? {
         return Err(io::Error::other("the copy to restore it is damaged"));
     }
     match fs::rename(kept, path) {
@@ -619,7 +628,7 @@ pub fn undo<T>(root: &Path, going: Going, look: impl FnOnce(&[Undone]) -> T) -> 
         return fail(format!("nothing was taken back, because this changed after the run: {}", names.join(", ")));
     }
     let damaged =
-        |s: &&State| matches!(&s.before, Was::Kept { number, seal } if !seal.holds(&run.join(number.to_string())).unwrap_or(false));
+        |s: &&State| matches!(&s.before, Was::Kept { number, seal } if !seal.is_copied(&run.join(number.to_string())).unwrap_or(false));
     if let Some(s) = states.iter().find(damaged) {
         return fail(format!("nothing was taken back, because the copy of {} is damaged", paths::shown(root, &s.path)));
     }

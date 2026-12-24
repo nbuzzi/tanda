@@ -857,6 +857,7 @@ impl Tree {
                 if old.is_file() {
                     disk::keep_rights(&node.path, &temp)?;
                 }
+                disk::trouble::point();
                 if self.run.lasting {
                     disk::settle(&temp)?;
                 }

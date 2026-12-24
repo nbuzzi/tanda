@@ -38,6 +38,15 @@ impl Seal {
         let Seal::File { len, hash: Some(hash), .. } = self else { return Ok(Seal::of(path, false)? == *self) };
         Ok(matches!(look(path)?, Some(meta) if meta.is_file() && meta.len() == *len) && hash_file(path)? == *hash)
     }
+    /// Is this a copy of it? Without a hash its time may be up to 2 seconds away, because some disks round it.
+    pub fn is_copied(&self, path: &Path) -> io::Result<bool> {
+        match (self, Seal::of(path, false)?) {
+            (Seal::File { len, time, hash: None }, Seal::File { len: now, time: other, .. }) => {
+                Ok(*len == now && time.abs_diff(other) <= 2_000_000_000)
+            }
+            _ => self.holds(path),
+        }
+    }
     pub fn is_file(&self) -> bool {
         matches!(self, Seal::File { .. })
     }
@@ -147,6 +156,9 @@ pub fn settle_folder(path: &Path) {
 
 /// A second name for the same file, or a copy with the same time where that is not possible.
 pub fn link_or_copy(from: &Path, to: &Path) -> io::Result<()> {
+    if trouble::other_disk() {
+        return copy(from, to);
+    }
     fs::hard_link(from, to).or_else(|_| copy(from, to))
 }
 
@@ -157,12 +169,20 @@ pub fn copy(from: &Path, to: &Path) -> io::Result<()> {
     }
     let modified = fs::metadata(from)?.modified()?;
     fs::copy(from, to)?;
-    set_time(to, modified)
+    set_time(
+        to,
+        if trouble::other_disk() {
+            UNIX_EPOCH + std::time::Duration::from_secs(time(&fs::metadata(from)?) / 2_000_000_000 * 2)
+        } else {
+            modified
+        },
+    )
 }
 
 /// Moves a file or link, also to another disk.
 pub fn move_to(from: &Path, to: &Path) -> io::Result<()> {
-    match fs::rename(from, to) {
+    let moved = if trouble::other_disk() { Err(CrossesDevices.into()) } else { fs::rename(from, to) };
+    match moved {
         Err(e) if e.kind() == CrossesDevices && look(from)?.is_some_and(|m| m.is_file()) => {
             copy(from, to)?;
             settle(to)?;
@@ -244,6 +264,11 @@ pub mod trouble {
     use std::cell::Cell;
     thread_local!(pub static LEFT: Cell<Option<usize>> = const { Cell::new(None) });
     thread_local!(pub static BEFORE: std::cell::RefCell<Option<Box<dyn FnMut()>>> = const { std::cell::RefCell::new(None) });
+    thread_local!(pub static OTHER_DISK: Cell<bool> = const { Cell::new(false) });
+    /// Backups are copies, on a disk that knows only every second second.
+    pub fn other_disk() -> bool {
+        OTHER_DISK.get()
+    }
     /// A place where the process may end or somebody else may do something, but nothing fails.
     pub fn point() {
         BEFORE.with_borrow_mut(|before| before.iter_mut().for_each(|f| f()));
@@ -264,6 +289,12 @@ pub mod trouble {
 }
 #[cfg(not(test))]
 pub mod trouble {
+    #[inline]
+    pub fn point() {}
+    #[inline]
+    pub fn other_disk() -> bool {
+        false
+    }
     #[inline]
     pub fn step() -> std::io::Result<()> {
         Ok(())

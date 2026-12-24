@@ -1068,3 +1068,79 @@ fn a_pipe_in_the_place_of_a_file_does_not_halt_a_save() {
     });
     end.recv_timeout(Duration::from_secs(60)).expect("it waits for the pipe");
 }
+
+/// As if the process was killed at each place of a `save()`, one after the other
+#[test]
+fn a_save_that_is_cut_anywhere_can_be_taken_back() {
+    use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+    // Without the temporary files, which may stay
+    let tree = |p: &Project| p.tree().into_iter().filter(|(name, _)| !name.contains(disk::TEMP)).collect::<BTreeMap<_, _>>();
+    let mut mixed = 0;
+    for at in 0.. {
+        let mut p = Project::new(&[("a", "0"), ("gone", "x"), ("d/from", "y"), ("t/x", "z")]);
+        let first = tree(&p);
+        old_runs(&p.root, 1_700_000_000_000_000_000, 20);
+        p.ok("write", &["a", "1"]);
+        p.ok("save", &[]);
+        let before = tree(&p);
+        p.ok("write", &["a", "2"]);
+        p.ok("write", &["n/new", "2"]);
+        p.ok("remove", &["gone"]);
+        p.ok("rename", &["d/from", "d/to"]);
+        p.ok("remove_all", &["t"]);
+        let mut left = at;
+        disk::trouble::BEFORE.set(Some(Box::new(move || match left {
+            0 => resume_unwind(Box::new("cut")),
+            _ => left -= 1,
+        })));
+        let done = catch_unwind(AssertUnwindSafe(|| p.call("save", &[])));
+        disk::trouble::BEFORE.set(None);
+        if let Ok(done) = done {
+            done.unwrap();
+            assert!(at > 20 && mixed > 5, "{at} {mixed}");
+            break;
+        }
+        p.host.change().cut();
+        let after = tree(&p);
+        for (path, texts) in [("a", "12"), ("n/new", "2"), ("gone", "x"), ("d/from", "y"), ("d/to", "y"), ("t/x", "z")] {
+            assert!(!p.there(path) || (p.disk(path).len() == 1 && texts.contains(&p.disk(path))), "{path} cut at {at}");
+        }
+        assert!(p.there("a"), "cut at {at}");
+        mixed += usize::from(after != before);
+        // The next run works, and then everything can be taken back, one after the other.
+        p.again(|_| {});
+        p.ok("write", &["a", "3"]);
+        p.ok("save", &[]);
+        p.undo();
+        assert_eq!(tree(&p), after, "cut at {at}");
+        p.undo();
+        // The one that was cut left nothing to take back, or it was this one.
+        if tree(&p) != first {
+            assert_eq!(tree(&p), before, "cut at {at}");
+            p.undo();
+        }
+        assert_eq!(tree(&p), first, "cut at {at}");
+    }
+}
+
+/// The files are on one disk and the project on another, which cannot link them and knows only every second second.
+#[test]
+fn copies_on_a_disk_that_rounds_times_are_good_copies() {
+    let p = Project::new(&[("a", "0"), ("b", "1"), ("gone", "x")]);
+    let first = p.tree();
+    disk::trouble::OTHER_DISK.set(true);
+    p.ok("write", &["a", "2"]);
+    p.ok("remove", &["gone"]);
+    p.ok("save", &[]);
+    let second = p.tree();
+    for (from, to) in [("a", "t"), ("b", "a"), ("t", "b")] {
+        p.ok("rename", &[from, to]);
+    }
+    p.ok("save", &[]);
+    assert_eq!((p.disk("a"), p.disk("b")), ("1".into(), "2".into()));
+    p.undo();
+    assert_eq!(p.tree(), second);
+    p.undo();
+    assert_eq!(p.tree(), first);
+    disk::trouble::OTHER_DISK.set(false);
+}
