@@ -153,9 +153,7 @@ impl Run {
         }
         self.numbers = number;
         // The backups of files that are replaced come first: they change nothing that anyone sees.
-        for (path, kept) in puts {
-            trouble::step().and_then(|_| disk::link_or_copy(path, &kept)).map_err(at(path))?;
-        }
+        disk::each(&puts, |(path, kept)| disk::link_or_copy(path, kept)).map_err(|(i, e)| (puts[i].0.clone(), e))?;
         self.journal.later.retain(|(path, _)| !plan.iter().any(|e| e.path == *path));
         self.journal.entries.extend(plan.iter().cloned());
         *entries = plan;
@@ -170,13 +168,12 @@ impl Run {
         for path in &work.drop {
             trouble::step().and_then(|_| fs::remove_dir(path)).map_err(at(path))?;
         }
-        for put in &work.put {
-            let free = || match put.old.is_file() || disk::look(&put.path)?.is_none() {
-                true => Ok(()),
-                false => Err(io::ErrorKind::AlreadyExists.into()),
-            };
-            trouble::step().and_then(|_| free()).and_then(|_| fs::rename(&put.temp, &put.path)).map_err(at(&put.path))?;
-        }
+        // Each one has its own place, so their order does not matter: when one fails, those that are done are found by the journal.
+        let place = |put: &Put| match put.old.is_file() || disk::look(&put.path)?.is_none() {
+            true => fs::rename(&put.temp, &put.path),
+            false => Err(io::ErrorKind::AlreadyExists.into()),
+        };
+        disk::each(&work.put, place).map_err(|(i, e)| (work.put[i].path.clone(), e))?;
         Ok(())
     }
 

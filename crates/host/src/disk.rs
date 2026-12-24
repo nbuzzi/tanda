@@ -3,7 +3,8 @@ use serde::{Deserialize, Serialize};
 use std::fs::{self, File, Metadata};
 use std::io::{self, ErrorKind::*, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// What was at a path at some moment.
@@ -84,6 +85,23 @@ pub fn look(path: &Path) -> io::Result<Option<Metadata>> {
     }
 }
 
+/// An ordinary file, opened, with what `look` says about it: one question to the system in the place of two. None when it is something
+/// else or not there, when it cannot be opened, or when the system cannot do this: then the answer has to be found in the usual way.
+#[cfg(windows)]
+pub fn open_plain(path: &Path, write: bool) -> Option<(File, Metadata)> {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    const LINK_ITSELF: u32 = 0x0020_0000; // FILE_FLAG_OPEN_REPARSE_POINT
+    const LINK_OR_SIMILAR: u32 = 0x400; // FILE_ATTRIBUTE_REPARSE_POINT, which files in the cloud have too
+    let file = File::options().read(true).write(write).custom_flags(LINK_ITSELF).open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    (meta.is_file() && meta.file_attributes() & LINK_OR_SIMILAR == 0).then_some((file, meta))
+}
+/// Opening a pipe would wait for its other end, so there the first question is needed.
+#[cfg(not(windows))]
+pub fn open_plain(_: &Path, _: bool) -> Option<(File, Metadata)> {
+    None
+}
+
 /// Nanoseconds since 1970.
 pub fn time(meta: &Metadata) -> u64 {
     meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as u64)
@@ -95,14 +113,22 @@ pub fn now() -> u64 {
 
 pub const TEMP: &str = ".tanda-tmp-";
 
-/// A new name in the closest folder that is there, so that a rename to `path` stays on one disk. Links are not entered: one that is
-/// about to be deleted may still be in the way.
+/// A new name in the closest folder that is there, so that a rename to `path` stays on one disk.
 pub fn temp_for(path: &Path) -> io::Result<PathBuf> {
+    folder_for(path).map(|folder| temp_in(&folder))
+}
+
+pub fn temp_in(folder: &Path) -> PathBuf {
     static COUNT: AtomicU64 = AtomicU64::new(0);
+    folder.join(format!("{TEMP}{}-{}", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed)))
+}
+
+/// The closest folder above a path that is there. Links are not entered: one that is about to be deleted may still be in the way.
+pub fn folder_for(path: &Path) -> io::Result<PathBuf> {
     let mut above: Vec<&Path> = path.ancestors().skip(1).collect();
     above.reverse();
     let folder = above.into_iter().take_while(|p| look(p).is_ok_and(|m| m.is_some_and(|m| m.is_dir()))).last().ok_or(NotFound)?;
-    Ok(folder.join(format!("{TEMP}{}-{}", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed))))
+    Ok(folder.into())
 }
 
 /// Writes a file that must not be there yet. A private one is for nobody else until it gets the rights of the file it replaces.
@@ -174,7 +200,11 @@ pub fn keep_rights(like: &Path, temp: &Path) -> io::Result<()> {
 }
 #[cfg(not(unix))]
 pub fn keep_rights(like: &Path, temp: &Path) -> io::Result<()> {
-    fs::set_permissions(temp, fs::metadata(like)?.permissions())
+    let (want, have) = (fs::metadata(like)?.permissions(), fs::metadata(temp)?.permissions());
+    if want == have {
+        return Ok(());
+    }
+    fs::set_permissions(temp, want)
 }
 
 /// Removes a link or file, also one that is a link to a folder on Windows.
@@ -187,6 +217,48 @@ pub fn remove(path: &Path) -> io::Result<()> {
 pub fn in_place(path: &Path) -> io::Result<bool> {
     let Some(folder) = path.ancestors().skip(1).find(|p| look(p).is_ok_and(|m| m.is_some())) else { return Ok(true) };
     Ok(crate::paths::key(&dunce::canonicalize(folder)?) == crate::paths::key(folder))
+}
+
+/// So many at once: the system does part of the work for each file one after the other, and more threads only wait for it.
+const THREADS: usize = 8;
+/// For fewer files than this, starting threads takes longer than it saves.
+const MANY: usize = 16;
+
+/// Does one step of a commit for each item, side by side when there are many. Gives the results in the order of the items, or the first
+/// item that failed: of those after it, some are done and some are not.
+pub fn each<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> io::Result<R> + Sync) -> Result<Vec<R>, (usize, io::Error)> {
+    let threads = std::thread::available_parallelism().map_or(1, usize::from).min(THREADS);
+    if items.len() < MANY || threads < 2 {
+        return items.iter().enumerate().map(|(i, item)| trouble::step().and_then(|_| work(item)).map_err(|e| (i, e))).collect();
+    }
+    // Tests count the steps in this thread.
+    let steps: Vec<Mutex<Option<io::Result<()>>>> = items.iter().map(|_| Mutex::new(Some(trouble::step()))).collect();
+    let (next, stop) = (AtomicUsize::new(0), AtomicBool::new(false));
+    let run = || {
+        let mut done = vec![];
+        while !stop.load(Ordering::Relaxed) {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            let Some(item) = items.get(i) else { break };
+            let step = steps[i].lock().unwrap_or_else(|e| e.into_inner()).take().unwrap_or(Ok(()));
+            let result = step.and_then(|_| work(item));
+            if result.is_err() {
+                stop.store(true, Ordering::Relaxed);
+            }
+            done.push((i, result));
+        }
+        done
+    };
+    let mut all = std::thread::scope(|scope| {
+        // When the system has no thread to give, those that run do all the work.
+        let others: Vec<_> = (1..threads).filter_map(|_| std::thread::Builder::new().spawn_scoped(scope, run).ok()).collect();
+        let mut all = run();
+        for other in others {
+            all.extend(other.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)));
+        }
+        all
+    });
+    all.sort_unstable_by_key(|(i, _)| *i);
+    all.into_iter().map(|(i, result)| result.map_err(|e| (i, e))).collect()
 }
 
 /// Tests make the n-th change of the disk fail.

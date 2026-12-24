@@ -1,12 +1,13 @@
 //! The files as the program sees them: what is on the disk, and on top of it what the program changed and is not written yet.
 use crate::disk::{self, Seal};
 use crate::paths::{self, key};
-use crate::store::{failure, Entry, Put, Run, Work};
+use crate::store::{self, failure, Put, Run, Work};
 use crate::text;
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs;
-use std::io::Read;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tanda_core::{Change, Error};
@@ -81,7 +82,7 @@ enum Event {
     Flush {
         nodes: BTreeMap<PathBuf, Node>,
         base: HashMap<PathBuf, Seal>,
-        entries: Vec<Entry>,
+        entries: Vec<store::Entry>,
         raws: Vec<Raw>,
     },
 }
@@ -140,6 +141,16 @@ impl Tree {
         Ok(meta.map_or(Found::Missing, |meta| on_disk(path, &meta)))
     }
 
+    /// Reads an ordinary file of the disk, and opens it for writing too when it is about to change. None when the program has changed
+    /// something at this path or above it, or when it is anything else: then `find` says what it is.
+    pub fn read_plain(&self, path: &Path, write: bool) -> Option<Result<(Vec<u8>, Seal), Error>> {
+        if !self.nodes.is_empty() && key(path).ancestors().any(|p| self.nodes.contains_key(p)) {
+            return None;
+        }
+        let (file, meta) = disk::open_plain(path, write)?;
+        Some(read_opened(file, &meta, &self.shown(path), self.max))
+    }
+
     /// For a path with a change: is it a folder, and the one that the disk has? What the disk has in a new one is something else,
     /// for example behind a link that was deleted.
     fn still_there(&self, path: &Path) -> bool {
@@ -176,6 +187,11 @@ impl Tree {
 
     /// The bytes of a file that is about to change, or None when there is none.
     pub fn old(&mut self, path: &Path) -> Result<Option<Bytes>, Error> {
+        if let Some(read) = self.read_plain(path, true) {
+            let (bytes, seal) = read?;
+            self.agree(path, seal)?;
+            return Ok(Some(Arc::new(bytes)));
+        }
         let file = match self.find(path)? {
             Found::Missing => return Ok(None),
             Found::File(file) => file,
@@ -187,15 +203,22 @@ impl Tree {
             if key(&source) == key(path) {
                 // It is refused now and not at the end, so that a program does not work for nothing.
                 fs::File::options().write(true).open(path).map_err(|e| failure("change", &self.shown(path), &e))?;
-                if !self.base.get(&key(path)).is_none_or(|old| old.agrees(&seal)) {
-                    return Err(changed(&self.shown(path)));
-                }
-                self.base.insert(key(path), seal);
+                self.agree(path, seal)?;
             } else {
                 self.saw(source, seal)?;
             }
         }
         Ok(Some(bytes))
+    }
+
+    /// Notes what a file has that is about to change. It has to be what the program saw before.
+    fn agree(&mut self, path: &Path, seal: Seal) -> Result<(), Error> {
+        let at = key(path);
+        if !self.base.get(&at).is_none_or(|old| old.agrees(&seal)) {
+            return Err(changed(&self.shown(path)));
+        }
+        self.base.insert(at, seal);
+        Ok(())
     }
 
     /// Notes what the disk has there before the first change.
@@ -231,11 +254,15 @@ impl Tree {
 
     /// Creates a file or replaces what it has. The caller has made sure with `old` that it may.
     pub fn write(&mut self, path: &Path, bytes: Bytes) -> Result<(), Error> {
-        let (from, moved) = match self.find(path)? {
-            Found::File(file) => (file.from, file.moved),
+        let at = key(path);
+        let (from, moved) = match self.nodes.get(&at).map(|n| &n.what) {
+            Some(What::File(file)) => (file.from.clone(), file.moved),
             _ => (None, false),
         };
-        self.make_parents(path)?;
+        // A file that the program has read and not changed is in its folder.
+        if self.nodes.contains_key(&at) || !self.base.get(&at).is_some_and(Seal::is_file) {
+            self.make_parents(path)?;
+        }
         let len = bytes.len() as u64;
         self.set(path, What::File(Contents { data: Data::Memory(bytes), from, moved, time: disk::now(), len }))
     }
@@ -496,6 +523,7 @@ impl Tree {
             .values()
             .filter_map(|n| if let What::File(file) = &n.what { moved(file, &n.path).map(|p| key(&p)) } else { None })
             .collect();
+        let mut in_place = HashSet::new();
         for (at, node) in &self.nodes {
             let old = base(&node.path);
             let same = match (&node.what, old) {
@@ -509,8 +537,11 @@ impl Tree {
             if same {
                 continue;
             }
-            self.unchanged(&node.path, old)?;
-            let before = if old.is_file() && !gone.contains(at) { Some(part_of(&node.path, self.max)) } else { None };
+            let read = self.unchanged(&node.path, old, &mut in_place)?;
+            let before = match old.is_file() && !gone.contains(at) {
+                true => Some(read.unwrap_or_else(|| part_of(&node.path, self.max))),
+                false => None,
+            };
             let mut raw = Raw { path: node.path.clone(), from: None, before, after: None };
             match &node.what {
                 What::Gone => match old {
@@ -535,7 +566,7 @@ impl Tree {
                     raw.after = Some(match &file.data {
                         Data::Memory(bytes) => Part::Text(bytes.clone()),
                         Data::Disk(source) => {
-                            self.unchanged(source, base(source))?;
+                            self.unchanged(source, base(source), &mut in_place)?;
                             part_of(source, self.max)
                         }
                     });
@@ -564,68 +595,90 @@ impl Tree {
         Ok((work, files, raws))
     }
 
-    fn unchanged(&self, path: &Path, seal: &Seal) -> Result<(), Error> {
+    /// Gives the contents when it had to read all of them and they are small. `in_place` has the folders that were looked at already.
+    fn unchanged(&self, path: &Path, seal: &Seal, in_place: &mut HashSet<PathBuf>) -> Result<Option<Part>, Error> {
         if self.under_no_folder(path) {
-            return Ok(());
+            return Ok(None);
         }
         let io = |e| failure("read", &self.shown(path), &e);
-        match seal.holds(path).map_err(io)? && disk::in_place(path).map_err(io)? {
-            true => Ok(()),
-            false => Err(changed(&self.shown(path))),
+        let mut part = None;
+        let holds = match seal {
+            Seal::File { len, hash: Some(hash), .. } if *len <= COUNTED.min(self.max) => match disk::open_plain(path, false) {
+                Some((file, meta)) => {
+                    let (bytes, _) = read_opened(file, &meta, &self.shown(path), self.max)?;
+                    let same = bytes.len() as u64 == *len && disk::hash(&bytes) == *hash;
+                    part = Some(Part::Text(Arc::new(bytes)));
+                    same
+                }
+                None => seal.holds(path).map_err(io)?,
+            },
+            _ => seal.holds(path).map_err(io)?,
+        };
+        let folder = path.parent().unwrap_or(path);
+        if !holds || !(in_place.contains(folder) || disk::in_place(path).map_err(io)?) {
+            return Err(changed(&self.shown(path)));
         }
+        in_place.insert(folder.into());
+        Ok(part)
     }
 
     /// Everything that can fail without touching a file of the project happens here: new contents are written beside their place.
     fn plan(&self, last: bool) -> Result<(Work, Vec<Raw>), Error> {
         let (mut work, files, raws) = self.differences()?;
-        for (node, file) in files {
+        let mut folders: HashMap<&Path, PathBuf> = HashMap::new();
+        for (node, _) in &files {
+            let above = node.path.parent().unwrap_or(&node.path);
+            let folder = match folders.entry(above) {
+                Entry::Occupied(known) => known.into_mut(),
+                Entry::Vacant(new) => new.insert(disk::folder_for(&node.path).map_err(|e| failure("write", &self.shown(&node.path), &e))?),
+            };
             let old = self.base.get(&key(&node.path)).cloned().unwrap_or(Seal::Missing);
-            let made = disk::temp_for(&node.path).and_then(|temp| {
-                work.put.push(Put { path: node.path.clone(), temp: temp.clone(), after: Seal::Missing, old: old.clone() });
-                disk::trouble::step()?;
-                match &file.data {
-                    Data::Memory(bytes) => {
-                        let like = file.from.as_ref().filter(|p| !old.is_file() && p.exists());
-                        disk::create(&temp, bytes, like.is_some() || old.is_file())?;
-                        if let Some(from) = like {
-                            fs::set_permissions(&temp, fs::metadata(from)?.permissions())?;
-                        }
-                    }
-                    // A program that is started later could change the file through its second name, so then it is a real copy.
-                    Data::Disk(source)
-                        if last
-                            && file.moved
-                            && !old.is_file()
-                            && self.nodes.get(&key(source)).is_some_and(|n| matches!(n.what, What::Gone)) =>
-                    {
-                        disk::link_or_copy(source, &temp)?;
-                    }
-                    Data::Disk(source) => {
-                        disk::copy(source, &temp)?;
-                        if !file.moved {
-                            disk::touch(&temp)?;
-                        }
-                    }
+            work.put.push(Put { path: node.path.clone(), temp: disk::temp_in(folder), after: Seal::Missing, old });
+        }
+        let pairs: Vec<(&Put, &Contents)> = work.put.iter().zip(files.iter().map(|(_, file)| *file)).collect();
+        match disk::each(&pairs, |(put, file)| self.make_temp(put, file, last)) {
+            Ok(made) => work.put.iter_mut().zip(made).for_each(|(put, after)| put.after = after),
+            Err((i, e)) => {
+                for put in &work.put {
+                    let _ = fs::remove_file(&put.temp); // some may not be there
                 }
-                if old.is_file() {
-                    disk::keep_rights(&node.path, &temp)?;
-                }
-                Ok(match &file.data {
-                    Data::Memory(bytes) => Seal::text(bytes, disk::look(&temp)?.map_or(0, |m| disk::time(&m))),
-                    Data::Disk(_) => Seal::of(&temp, file.len <= COUNTED)?,
-                })
-            });
-            match made {
-                Ok(after) => work.put.last_mut().into_iter().for_each(|p| p.after = after.clone()),
-                Err(e) => {
-                    for put in &work.put {
-                        let _ = fs::remove_file(&put.temp); // the last one may not be there
-                    }
-                    return Err(failure("write", &self.shown(&node.path), &e));
-                }
+                return Err(failure("write", &self.shown(&work.put[i].path), &e));
             }
         }
         Ok((work, raws))
+    }
+
+    /// Writes the new contents of one file beside its place, and says what it wrote.
+    fn make_temp(&self, put: &Put, file: &Contents, last: bool) -> io::Result<Seal> {
+        let (temp, replaces) = (&put.temp, put.old.is_file());
+        match &file.data {
+            Data::Memory(bytes) => {
+                let like = file.from.as_ref().filter(|p| !replaces && p.exists());
+                disk::create(temp, bytes, like.is_some() || replaces)?;
+                if let Some(from) = like {
+                    fs::set_permissions(temp, fs::metadata(from)?.permissions())?;
+                }
+            }
+            // A program that is started later could change the file through its second name, so then it is a real copy.
+            Data::Disk(source)
+                if last && file.moved && !replaces && self.nodes.get(&key(source)).is_some_and(|n| matches!(n.what, What::Gone)) =>
+            {
+                disk::link_or_copy(source, temp)?;
+            }
+            Data::Disk(source) => {
+                disk::copy(source, temp)?;
+                if !file.moved {
+                    disk::touch(temp)?;
+                }
+            }
+        }
+        if replaces {
+            disk::keep_rights(&put.path, temp)?;
+        }
+        Ok(match &file.data {
+            Data::Memory(bytes) => Seal::text(bytes, disk::look(temp)?.map_or(0, |m| disk::time(&m))),
+            Data::Disk(_) => Seal::of(temp, file.len <= COUNTED)?,
+        })
     }
 
     /// One change per file for the whole run, whatever happened in between.
@@ -689,12 +742,17 @@ pub fn read_file(path: &Path, shown: &str, max: u64) -> Result<(Vec<u8>, Seal), 
     let io = |e| failure("read", shown, &e);
     let file = fs::File::open(path).map_err(io)?;
     let meta = file.metadata().map_err(io)?;
+    read_opened(file, &meta, shown, max)
+}
+
+fn read_opened(file: fs::File, meta: &fs::Metadata, shown: &str, max: u64) -> Result<(Vec<u8>, Seal), Error> {
+    let io = |e| failure("read", shown, &e);
     let mut bytes = Vec::with_capacity(meta.len().min(max) as usize + 1);
     file.take(max + 1).read_to_end(&mut bytes).map_err(io)?;
     if bytes.len() as u64 > max {
         return Err(Error::new("R009", format!("{shown} is larger than {} MB, the limit for one file", max >> 20)));
     }
-    let seal = Seal::text(&bytes, disk::time(&meta));
+    let seal = Seal::text(&bytes, disk::time(meta));
     Ok((bytes, seal))
 }
 

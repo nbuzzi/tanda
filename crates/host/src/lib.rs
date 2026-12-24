@@ -183,6 +183,12 @@ impl LocalHost {
         let (bytes, seen) = {
             let tree = self.tree();
             let path = self.readable(&tree, name)?;
+            if let Some(read) = tree.read_plain(&path, false) {
+                let (bytes, seal) = read?;
+                drop(tree);
+                self.change().saw(path, seal)?;
+                return Ok(Arc::new(bytes));
+            }
             let file = match tree.find(&path)? {
                 Found::File(file) => file,
                 Found::Dir => {
@@ -222,16 +228,17 @@ impl LocalHost {
         let (name, old, new) = (text(args, 0)?, text(args, 1)?, text(args, 2)?);
         let tree = &mut *self.change();
         let path = self.writable(tree, name)?;
-        if matches!(tree.find(&path)?, Found::Missing) {
-            return Err(tree.missing(&path));
-        }
-        let mut count = 0;
-        self.rewrite(tree, &path, |shown, raw| {
+        let (mut count, mut missing) = (0, false);
+        let done = self.rewrite(tree, &path, |shown, raw| {
+            missing = raw.is_none();
             let (text, found) = text::replace(shown, raw.unwrap_or(""), old, new, all)?;
             count = found;
             Ok(text)
-        })?;
-        Ok(count)
+        });
+        if missing {
+            return Err(tree.missing(&path));
+        }
+        done.map(|()| count)
     }
 
     fn patch(&self, patch: &str) -> Result<usize, Error> {

@@ -1001,6 +1001,7 @@ dependencies = [
 name = "tanda-vm"
 version = "0.2.0"
 dependencies = [
+ "indexmap",
  "tanda-check",
  "tanda-core",
  "tanda-std",

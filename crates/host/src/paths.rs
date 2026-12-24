@@ -71,6 +71,9 @@ pub fn resolve(root: &Path, text: &str, follow: bool, held: &dyn Fn(&Path) -> Op
             return refuse("has a form that is not accepted: write C:/folder/file");
         }
     }
+    if let Some(path) = as_written(root, &parts, held).filter(|_| follow) {
+        return Ok(path);
+    }
     let mut out = root.to_path_buf();
     for (i, part) in parts.iter().enumerate() {
         match part {
@@ -102,6 +105,28 @@ pub fn resolve(root: &Path, text: &str, follow: bool, held: &dyn Fn(&Path) -> Op
         }
     }
     Ok(real_case(out, follow, held))
+}
+
+/// The usual case on Windows, with one question to the system in the place of one for each part, where each costs as much as opening a
+/// file: no part is a link when the real path is the one that is written. None says nothing.
+fn as_written(root: &Path, parts: &[Component], held: &dyn Fn(&Path) -> Option<PathBuf>) -> Option<PathBuf> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let mut out = root.to_path_buf();
+    for part in parts {
+        match part {
+            Component::CurDir => {}
+            Component::Normal(name) if windows_trouble(name.to_str()?).is_none() => {
+                out.push(name);
+                if held(&out).is_some() {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+    }
+    dunce::canonicalize(&out).ok().filter(|real| key(real) == key(&out))
 }
 
 /// Where the case of letters does not matter, the names as they are on the disk.

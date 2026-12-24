@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+indexmap.workspace = true
 tanda-core.workspace = true
 tanda-std.workspace = true
 

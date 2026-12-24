@@ -1,8 +1,10 @@
 //! What instructions do with values, apart from numbers.
 use crate::code::{How, StepCode};
+use indexmap::map::raw_entry_v1::{RawEntryApiV1, RawEntryMut};
 use std::cmp::Ordering;
 use std::fmt::{self, Write};
-use std::mem::take;
+use std::hash::BuildHasher;
+use std::mem::{take, ManuallyDrop};
 use std::sync::{Arc, OnceLock};
 use tanda_core::ast::BinOp;
 use tanda_core::value::{Key, Map, Record};
@@ -110,10 +112,29 @@ pub fn position(at: i64, len: usize) -> Result<usize, Fault> {
     }
 }
 
+/// Looks something up with a value that stays where it is, without counting another owner of it.
+#[inline(always)]
+pub fn with_key<T>(value: &Value, look: impl FnOnce(&Key) -> T) -> T {
+    // SAFETY: the copy is only lent to `look`, while `value` is borrowed, and it is never dropped.
+    let key = ManuallyDrop::new(Key(unsafe { std::ptr::read(value) }));
+    look(&key)
+}
+
+/// `map[key] = value`
+pub fn put(map: &mut Map, key: &Value, value: Value) {
+    with_key(key, |same| {
+        let hash = map.hasher().hash_one(same);
+        match map.raw_entry_mut_v1().from_key_hashed_nocheck(hash, same) {
+            RawEntryMut::Occupied(mut place) => drop(place.insert(value)),
+            RawEntryMut::Vacant(place) => drop(place.insert_hashed_nocheck(hash, Key(key.clone()), value)),
+        }
+    })
+}
+
 pub fn index(from: &Value, at: &Value) -> Result<Value, Fault> {
     match (from, at) {
         (Value::List(items), Value::Int(i)) => Ok(items[position(*i, items.len())?].clone()),
-        (Value::Map(map), key) => map.get(&Key(key.clone())).cloned().ok_or_else(|| no_key(key, map)),
+        (Value::Map(map), key) => with_key(key, |k| map.get(k)).cloned().ok_or_else(|| no_key(key, map)),
         (from, at) => Err(error("R002", format!("{} cannot be read at {}", kind(from), show(at)))),
     }
 }
@@ -205,11 +226,9 @@ pub fn walk<'v>(root: &'v mut Value, path: &[StepCode], regs: &[Value], cost: &m
                 &mut items(list, 0, cost)[i]
             }
             (Value::Map(map), StepCode::Index(r)) => {
-                let key = Key(regs[*r as usize].clone());
-                if !map.contains_key(&key) {
-                    return Err(no_key(&key.0, map));
-                }
-                entries(map, cost).get_mut(&key).ok_or_else(|| fault("a key"))?
+                let key = &regs[*r as usize];
+                let Some(i) = with_key(key, |k| map.get_index_of(k)) else { return Err(no_key(key, map)) };
+                entries(map, cost).get_index_mut(i).ok_or_else(|| fault("a key"))?.1
             }
             (other, _) => return Err(error("R002", format!("{} has no parts that can change", kind(other)))),
         };
@@ -221,7 +240,7 @@ pub fn walk<'v>(root: &'v mut Value, path: &[StepCode], regs: &[Value], cost: &m
 pub fn set(root: &mut Value, path: &[StepCode], op: Option<BinOp>, value: Value, regs: &[Value], cost: &mut usize) -> Result<(), Fault> {
     if let (None, Some((StepCode::Index(r), first))) = (op, path.split_last()) {
         if let Value::Map(map) = walk(root, first, regs, cost)? {
-            entries(map, cost).insert(Key(regs[*r as usize].clone()), value);
+            put(entries(map, cost), &regs[*r as usize], value);
             return Ok(());
         }
     }

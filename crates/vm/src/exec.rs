@@ -609,11 +609,11 @@ impl<'a> Vm<'a> {
             }
             Op::MapGet { d, map, k } => {
                 let Value::Map(map) = &r!(map) else { return Err(fault("a map")) };
-                r!(d) = Value::option(map.get(&tanda_core::value::Key(r!(k).clone())).cloned());
+                r!(d) = Value::option(with_key(&r!(k), |k| map.get(k)).cloned());
             }
             Op::MapGetOr { d, map, k, other } => {
                 let Value::Map(map) = &r!(map) else { return Err(fault("a map")) };
-                r!(d) = map.get(&tanda_core::value::Key(r!(k).clone())).unwrap_or(&r!(other)).clone();
+                r!(d) = with_key(&r!(k), |k| map.get(k)).unwrap_or(&r!(other)).clone();
             }
             Op::Combine { how, d, list, keys } => {
                 let (list, keys) = (take_value(&mut r!(list)), take_value(&mut r!(keys)));
