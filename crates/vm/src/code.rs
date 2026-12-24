@@ -479,8 +479,8 @@ impl Test {
 /// A whole number to divide by, and what turns the division into a multiplication.
 #[derive(Debug, Clone, Copy)]
 pub struct Divisor {
-    pub by: i64,
     times: u64,
+    pub by: i32,
     shift: u32,
 }
 
@@ -488,7 +488,7 @@ impl Divisor {
     /// For a number from 2 on. With `l` the bits that `by - 1` needs and `times` the next whole number from `2^(63 + l) / by` up,
     /// `n * times / 2^(63 + l)` is `n / by` for every `n` below `2^63`: Granlund and Montgomery, "Division by Invariant Integers
     /// using Multiplication", theorem 4.2. `times` fits in 64 bits because `by` is more than `2^(l - 1)`.
-    pub fn new(by: i64) -> Option<Divisor> {
+    pub fn new(by: i32) -> Option<Divisor> {
         if by < 2 {
             return None;
         }
@@ -504,7 +504,7 @@ impl Divisor {
             return None;
         }
         let whole = ((n as u128 * self.times as u128) >> 64) as u64 >> self.shift;
-        Some((whole as i64, n - (whole as i64).wrapping_mul(self.by)))
+        Some((whole as i64, n - (whole as i64).wrapping_mul(self.by as i64)))
     }
 }
 
@@ -654,6 +654,9 @@ impl Code {
             }
             let mut op = self.ops[i];
             if op.target().is_some_and(|to| *to as usize >= end) {
+                return false;
+            }
+            if matches!(op, DivIntBy(_, _, k) | RemIntBy(_, _, k) if k as usize >= self.divisors.len()) {
                 return false;
             }
             let highest = match op {

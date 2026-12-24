@@ -1057,7 +1057,7 @@ impl<'e> Compiler<'e> {
             if let ExprKind::Const(Value::Int(k)) = b.kind {
                 let k = if op == BinOp::Sub { k.checked_neg() } else { Some(k) };
                 if let Some(k) = k.and_then(|k| i32::try_from(k).ok()) {
-                    let by = if matches!(op, BinOp::Div | BinOp::Rem) { Divisor::new(k as i64) } else { None };
+                    let by = if matches!(op, BinOp::Div | BinOp::Rem) { Divisor::new(k) } else { None };
                     let by = by.map(|by| {
                         self.out.divisors.push(by);
                         self.out.divisors.len() as u32 - 1

@@ -395,11 +395,12 @@ impl<'a> Vm<'a> {
                             Op::MulIntK(d, a, k) => ints!(Mul, d, a, k as i64),
                             Op::DivIntK(d, a, k) => ints!(Div, d, a, k as i64),
                             Op::RemIntK(d, a, k) => ints!(Rem, d, a, k as i64),
-                            Op::DivIntBy(d, a, k) => match code.divisors[k as usize].divide(int!(a)) {
+                            // SAFETY: `Code::verify` made sure that these two have a divisor.
+                            Op::DivIntBy(d, a, k) => match unsafe { code.divisors.get_unchecked(k as usize) }.divide(int!(a)) {
                                 Some((whole, _)) => put!(d, Int, whole),
                                 None => break 'rest op,
                             },
-                            Op::RemIntBy(d, a, k) => match code.divisors[k as usize].divide(int!(a)) {
+                            Op::RemIntBy(d, a, k) => match unsafe { code.divisors.get_unchecked(k as usize) }.divide(int!(a)) {
                                 Some((_, rest)) => put!(d, Int, rest),
                                 None => break 'rest op,
                             },
@@ -633,8 +634,8 @@ impl<'a> Vm<'a> {
                             go!(pc!() - 1);
                         }
                         // A negative number, which the processor divides itself.
-                        Op::DivIntBy(d, a, k) => r!(d) = Value::Int(ok!(whole(BinOp::Div, int!(a), code.divisors[k as usize].by))),
-                        Op::RemIntBy(d, a, k) => r!(d) = Value::Int(ok!(whole(BinOp::Rem, int!(a), code.divisors[k as usize].by))),
+                        Op::DivIntBy(d, a, k) => r!(d) = Value::Int(ok!(whole(BinOp::Div, int!(a), code.divisors[k as usize].by as i64))),
+                        Op::RemIntBy(d, a, k) => r!(d) = Value::Int(ok!(whole(BinOp::Rem, int!(a), code.divisors[k as usize].by as i64))),
                         Op::Copy(d, a) => r!(d) = at!(a).clone(),
                         Op::Move(d, a) => r!(d) = take_value(&mut r!(a)),
                         Op::Clear(a) => r!(a) = Value::Unit,
