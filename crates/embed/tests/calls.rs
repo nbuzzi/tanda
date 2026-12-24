@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tanda_core::value::{EnumValue, Key, Map, Record};
-use tanda_embed::{field, Caller, Error, Host, Limits, Need, Nothing, Prints, Program, Type, Value, STACK};
+use tanda_embed::{field, Caller, Error, Host, Limits, Need, Nothing, Prints, Program, Sources, Type, Value, STACK};
 
 fn load(source: &str) -> Program {
     Program::load(source).unwrap_or_else(|errors| panic!("{}", errors[0].render(source)))
@@ -344,4 +344,28 @@ fn types_that_are_too_deep_are_refused() {
     // Twice in each struct: looking at each of them once is enough.
     let twice: String = (1..60).map(|i| format!("struct T{i} {{ a: T{0}, b: T{0} }}\n", i - 1)).collect();
     assert!(Program::load(&format!("struct T0 {{ n: Int }}\n{twice}fn f(t: T59) {{ }}")).is_ok());
+}
+
+#[test]
+fn a_program_of_several_files() {
+    let mut files = |path: &str| match path {
+        "lib/a.tanda" => Some("use \"b.tanda\";\nfn half(n: Int) -> Int\n  requires n % TWO == 0\n{ n / TWO }".to_string()),
+        "lib/b.tanda" => Some("const TWO = 2;".to_string()),
+        _ => None,
+    };
+    let mut sources = Sources::new("use \"lib/a.tanda\";\nfn quarter(n: Int) -> Int { half(half(n)) }");
+    let program = Program::load_with(&mut sources, &mut files).unwrap_or_else(|e| panic!("{}", sources.render(&e[0])));
+    let quarter = program.function("quarter", "fn(Int) -> Int").unwrap();
+    let mut caller = caller(&program);
+    assert_eq!(caller.call(&quarter, [int(12)], &Nothing), Ok(int(3)));
+    let error = caller.call(&quarter, [int(6)], &Nothing).unwrap_err();
+    let span = error.span.unwrap();
+    assert_eq!((error.code, sources.other(span), sources.place(span)), ("R006", Some("lib/a.tanda"), (3, 12)));
+
+    let mut sources = Sources::new("use \"lib/c.tanda\";");
+    let errors = Program::load_with(&mut sources, &mut files).map(|_| ()).unwrap_err();
+    assert_eq!(sources.render(&errors[0]), "P010 1:5 there is no file \"lib/c.tanda\"");
+    // Nobody gave any
+    let errors = Program::load("use \"lib/a.tanda\";").map(|_| ()).unwrap_err();
+    assert_eq!((errors.len(), errors[0].code), (1, "P010"));
 }

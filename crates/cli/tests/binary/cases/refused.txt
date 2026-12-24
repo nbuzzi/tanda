@@ -372,3 +372,22 @@ slope.atan()
 --- 2
 C023 1:11 expected Float, found Str fix: 2
 1.0.atan2("2")
+
+=== P010 a file that is not there
+use "lib/vec.tanda";
+1
+--- 2
+P010 1:5 there is no file "lib/vec.tanda"
+use "lib/vec.tanda";
+
+=== P010 a file that is not text
+use "binary.dat";
+--- 2
+P010 1:5 cannot use "binary.dat": it is not UTF-8 text
+use "binary.dat";
+
+=== P010 out of the project
+use "../other.tanda";
+--- 2
+P010 1:5 the path "../other.tanda" leads out of the project
+use "../other.tanda";

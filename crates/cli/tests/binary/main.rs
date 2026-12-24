@@ -1,5 +1,6 @@
 //! The real command, as an agent or a client of the MCP server uses it.
 mod cases;
+mod files;
 
 use serde_json::{json, Value as Json};
 use std::io::{BufRead, BufReader, Write};
