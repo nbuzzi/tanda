@@ -180,3 +180,29 @@ impl Neg for W { fn neg(self) -> Self::Output { W { x: -self.x } } type Output =
     );
     is("struct Add { x: Int }\nimpl Add { fn two(self) -> Int { self.x * 2 } }\nAdd { x: 2 }.two()", "4");
 }
+
+/// `a * b` gives an Int: that can come from Ints, or from the operator of a type of the program.
+#[test]
+fn an_operator_that_gives_an_int() {
+    let own = "struct D { x: Int }\nimpl D { fn mul(self, o: D) -> Int { self.x * o.x } fn sub(self, o: D) -> Int { self.x - o.x } fn neg(self) -> Int { 0 - self.x } fn add(self, o: D) -> Str { \"é\" } }\nlet (d, e) = (D { x: 2 }, D { x: 3 });\n";
+    let is = |source: &str, out: &str| assert_eq!(value(&format!("{own}{source}")), out, "{source}");
+    // A pattern says early that the result is an Int, and the call says later what the sides are.
+    is("let f = |a, b| { match a * b { 6 => 1, _ => 2 } }; f(d, e)", "1");
+    is("let f = |a, b| { match a * b { 6 => 1, _ => 2 } }; f(2, 3)", "1");
+    is("let f = |a, b| { let n: Int = a - b; n }; f(d, e)", "-1");
+    is("let f = |a| { match -a { -2 => 1, _ => 2 } }; f(d)", "1");
+    is("let f = |a, b| { match a + b { \"é\" => 1, _ => 2 } }; f(d, e)", "1");
+    is("let f = |a, b| a * b; (f(d, e), f(e, e))", "(6, 9)");
+    // A side that is known to be an Int on the left is enough, and one on the right is not.
+    is("let mut n = 0; for i in [] { match 7 - i { 0 => { }, _ => { } } let v = if true { i } else { 3.5 }; n += 1; } n", "0");
+    let k = "struct K { x: Int }\nimpl K { fn mul(self, k: Int) -> Int { self.x * k } }\n";
+    is(&format!("{k}let f = |a| {{ match a * 3 {{ 12 => 1, _ => 2 }} }}; f(K {{ x: 4 }})"), "1");
+    // When nothing else says it, they are Ints.
+    for rest in ["i - j", "i * j", "-i", "i - 1", "(i - j) * i"] {
+        is(&format!("let mut n = 0; for i in [] {{ for j in [] {{ match {rest} {{ 0 => {{ }}, _ => {{ }} }} n += 1; }} }} n"), "0");
+    }
+    is("let mut n = 0; for a in [] { for b in [] { match a + b { \"x\" => { }, _ => { } } n += 1; } } n", "0");
+    // With a type parameter as its result
+    let t = "struct T1 { x: Int }\nimpl T1 { fn div<T>(self, o: T) -> T { o } }\n";
+    is(&format!("{t}let f = |a, b| {{ match a / b {{ 5 => 1, _ => 2 }} }}; f(T1 {{ x: 1 }}, 5)"), "1");
+}

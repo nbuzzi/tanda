@@ -34,6 +34,19 @@ impl Cx<'_> {
         self.method_for(left, word(op)?).filter(|index| self.fits_sign(*index, 2))
     }
 
+    /// Whether an operator of the program can give this type. Without `op` it is the minus sign in front of a value.
+    pub fn gives(&self, op: Option<BinOp>, result: &Type) -> bool {
+        let (name, params) = match op {
+            Some(op) => (word(op), 2),
+            None => (Some("neg"), 1),
+        };
+        // A type parameter can become this type. One inside of another type cannot make it a number or a text.
+        let fits = |ty: &Type| ty == result || matches!(ty, Type::Letter(_));
+        name.is_some_and(|name| {
+            self.with_method(name).into_iter().any(|i| self.fits_sign(i, params) && fits(&self.sigs[i as usize].result))
+        })
+    }
+
     /// `fn add(&mut self, item: Item)` puts something into a bag, and is no operator.
     fn fits_sign(&self, index: u32, params: usize) -> bool {
         let sig = &self.sigs[index as usize];

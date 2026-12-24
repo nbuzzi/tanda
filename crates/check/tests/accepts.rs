@@ -36,6 +36,12 @@ f"{rows.len()} rows"
 /// The items of an empty list have no type yet. What is accepted with `[1]` is accepted with `[]`.
 #[test]
 fn a_result_tells_what_its_operands_are() {
+    // Types with the usual operators, which give back their own type, change nothing.
+    let own = "struct V { x: Int }\nimpl V { fn add(self, o: V) -> V { o } fn sub(self, o: V) -> V { o } fn mul(self, k: Int) -> V { self } fn div(self, k: Int) -> Float { 0.5 } fn neg(self) -> V { self } }\n";
+    let ok = |source: &str| {
+        ok(source);
+        ok(&format!("{own}{source}"));
+    };
     for items in ["[]", "[1]"] {
         for first in [
             "match i % 3 { 0 => { }, _ => { } }",

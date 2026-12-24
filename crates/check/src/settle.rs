@@ -63,7 +63,7 @@ impl Cx<'_> {
     /// Does what was waiting and can be done now.
     pub fn solve(&mut self) {
         loop {
-            self.look_back();
+            self.look_back(false);
             let (now, wait): (Vec<_>, Vec<_>) = std::mem::take(&mut self.f.pending).into_iter().partition(|p| self.ready(&p.job));
             self.f.pending = wait;
             if now.is_empty() {
@@ -77,23 +77,32 @@ impl Cx<'_> {
 
     /// What a job gives can be known before its operands, from a pattern such as `match i % 3 { 0 => ... }`. An Int only comes from Ints, and a
     /// text only from texts. Without this, `i` could still become a Float, which then does not fit.
-    fn look_back(&mut self) {
+    /// When a type of the program has an operator that gives an Int, `i` could be one of these, so that is only tried `at_last`.
+    /// Says whether it found something out.
+    fn look_back(&mut self, at_last: bool) -> bool {
+        let mut found = false;
         for i in 0..self.f.pending.len() {
             let given = self.shallow(&self.f.pending[i].ty);
-            let sides = match &self.f.pending[i].job {
+            let (sides, own) = match &self.f.pending[i].job {
                 Job::Binary(op, l, r) if given == Type::Int && arithmetic(*op) || given == Type::Str && *op == BinOp::Add => {
-                    vec![l.ty.clone(), r.ty.clone()]
+                    (vec![l.ty.clone(), r.ty.clone()], self.gives(Some(*op), &given))
                 }
-                Job::Neg(e) if given == Type::Int => vec![e.ty.clone()],
+                Job::Neg(e) if given == Type::Int => (vec![e.ty.clone()], self.gives(None, &given)),
                 _ => continue,
             };
+            // The type on the left decides. In `a * 3` the 3 says nothing about `a`.
+            if own && !at_last && self.shallow(&sides[0]) != given {
+                continue;
+            }
             // With another type on one side the message is about that one.
             if sides.iter().all(|side| self.open(side) || self.shallow(side) == given) {
                 for side in &sides {
+                    found |= self.open(side);
                     self.unify(side, &given);
                 }
             }
         }
+        found
     }
 
     fn run(&mut self, p: Pending) {
@@ -133,7 +142,7 @@ impl Cx<'_> {
             if self.f.pending.is_empty() {
                 return;
             }
-            if self.guess() {
+            if self.guess() || self.look_back(true) {
                 continue;
             }
             for p in std::mem::take(&mut self.f.pending) {
