@@ -934,6 +934,25 @@ fn a_big_picture_goes_out_in_pieces() {
     assert_eq!(most.load(SeqCst), crate::x11::wire::PIECE);
 }
 
+/// A socket that takes a piece in two parts waits twice as long as it was told. Then there is a moment with room for the first part only.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_piece_goes_into_a_socket_whole_or_not_at_all() {
+    use crate::x11::wire::PIECE;
+    for room in 0..24 {
+        let (mut ours, mut server) = UnixStream::pair().unwrap();
+        ours.set_nonblocking(true).unwrap();
+        while ours.write(&[0; 4096]).is_ok() {}
+        for _ in 0..room {
+            server.read_exact(&mut [0; 4096]).unwrap();
+        }
+        match ours.write(&vec![0; PIECE]) {
+            Ok(count) => assert_eq!(count, PIECE, "with room for {room} small ones"),
+            Err(e) => assert_eq!(e.kind(), std::io::ErrorKind::WouldBlock),
+        }
+    }
+}
+
 #[test]
 fn a_file_of_keys_is_a_small_file() {
     use crate::x11::auth::read_keys;
