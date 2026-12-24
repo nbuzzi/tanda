@@ -29,7 +29,7 @@ pub fn compiled(source: &str) -> hir::Program {
 pub fn lowered(program: &hir::Program, main: &hir::Func) -> Lowered {
     let out = lower(program, main).unwrap_or_else(|error| panic!("{error}"));
     let text = tanda_ir::print(&out.module);
-    if let Err(wrong) = tanda_ir::verify(&out.module) {
+    if let Err(wrong) = tanda_ir::verify_ownership(&out.module) {
         panic!("{wrong}\n{text}");
     }
     assert_eq!(tanda_ir::parse(&text).as_ref(), Ok(&out.module), "the text form gives another module");

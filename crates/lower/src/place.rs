@@ -472,6 +472,10 @@ impl<'e> Lower<'e> {
         let block = self.block_of(id);
         let layout = self.block_layout(block);
         let from = self.item_at(layout, list, at);
+        self.load_all(layout, from)
+    }
+
+    fn load_all(&mut self, layout: u32, from: Val) -> Vec<Val> {
         (0..self.tables.types.layouts[layout as usize].parts.len()).map(|i| self.load_part(layout, i, from, 0)).collect()
     }
 
@@ -539,7 +543,17 @@ impl<'e> Lower<'e> {
         self.b.go_to(some);
         let one = self.b.int(1);
         let last = self.b.one(Op::Bin(IntOp::Sub, len, one), Kind::Int);
-        let item = self.item(spot.ty, list, last);
+        let block = self.block_of(spot.ty);
+        let layout = self.block_layout(block);
+        let from = self.item_at(layout, list, last);
+        let item = self.load_all(layout, from);
+        // The item is taken out for good: its place keeps nothing that somebody could release once more.
+        for (i, v) in item.iter().enumerate() {
+            if self.b.kind(*v) == Kind::Ptr {
+                let null = self.b.zero(Kind::Ptr);
+                self.store_part(layout, i, from, 0, null);
+            }
+        }
         self.b.store(Mem::Int, list, LEN, last);
         let some = self.variant(out, 1, item);
         self.meet(&mut end, some);

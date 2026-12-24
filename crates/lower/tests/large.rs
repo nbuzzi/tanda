@@ -4,6 +4,7 @@ mod common;
 use common::*;
 use std::fmt::Write;
 use tanda_ir::Module;
+use tanda_lower::lower;
 
 /// The stack of the thread on which the command compiles
 const STACK: usize = 256 << 20;
@@ -11,7 +12,13 @@ const STACK: usize = 256 << 20;
 fn module(source: &str) -> Module {
     let work = || {
         let program = compiled(source);
-        lowered(&program, &program.main).module
+        let module = lower(&program, &program.main).unwrap().module;
+        tanda_ir::verify(&module).unwrap_or_else(|wrong| panic!("{wrong}"));
+        // Its time grows much faster than the program.
+        if size(&module) < 5000 {
+            tanda_ir::verify_ownership(&module).unwrap_or_else(|wrong| panic!("{wrong}"));
+        }
+        module
     };
     std::thread::scope(|scope| std::thread::Builder::new().stack_size(STACK).spawn_scoped(scope, work).unwrap().join().unwrap())
 }
