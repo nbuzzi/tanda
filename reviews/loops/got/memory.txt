@@ -1,0 +1,75 @@
+ok
+ok
+RESULT memory continue label out of for over a list [(1000, '13 MB 0.0s 0'), (100000, '14 MB 1.0s 0')]
+ok
+ok
+RESULT memory break label out of two loops in try [(1000, '14 MB 0.1s 0'), (100000, '14 MB 1.0s 0')]
+ok
+ok
+RESULT memory break value [(1000, '14 MB 0.0s 0'), (100000, '14 MB 0.5s 0')]
+ok
+ok
+RESULT memory break label value out of for [(1000, '14 MB 0.0s 0'), (100000, '14 MB 1.0s 0')]
+ok
+ok
+RESULT memory while let [(1000, '14 MB 0.1s 0'), (100000, '14 MB 1.3s 0')]
+ok
+ok
+RESULT memory continue label out of while let value [(1000, '14 MB 0.1s 0'), (100000, '14 MB 1.3s 0')]
+ok
+ok
+RESULT memory jump in the middle of a list literal [(1000, '14 MB 0.0s 0'), (100000, '14 MB 0.5s 0')]
+ok
+ok
+RESULT memory one loop that goes on, jump from inside [(1000, '14 MB 0.1s 0'), (100000, '14 MB 0.4s 0')]
+1000c
+1000000c
+RESULT a million turns (14, 0.007119178771972656, 0) (14, 1.0129306316375732, 0)
+
+
+RESULT shared plain push ['0.14s 0', '0.04s 0']
+
+
+RESULT shared push after continue 'a out of for over it ['0.02s 0', '0.05s 0']
+
+
+RESULT shared push after break out of for over it (one loop) ['0.02s 0', '0.09s 0']
+
+
+RESULT shared push after continue 'a in try ['0.01s 0', '0.03s 0']
+
+
+RESULT shared push after continue 'a out of a list literal ['0.01s 0', '0.02s 0']
+
+
+RESULT shared same, one loop ['0.01s 0', '0.02s 0']
+
+
+RESULT shared push after continue 'a out of a call ['0.12s 0', '11.19s 0']
+
+
+RESULT shared same call, one loop ['0.06s 0', '8.12s 0']
+
+
+RESULT shared push after a match on it ['0.00s 0', '0.02s 0']
+
+
+RESULT shared match, one loop ['0.01s 0', '0.02s 0']
+
+
+RESULT shared push after while let Some(y) = Some(xs) ['0.01s 0', '0.02s 0']
+
+
+RESULT shared value of a loop, then changed ['0.01s 0', '0.03s 0']
+
+
+RESULT shared same without a loop ['0.01s 0', '0.06s 0']
+
+
+RESULT shared let from a loop, changed ['0.01s 0', '0.04s 0']
+
+
+RESULT shared break 'a with it out of for ['0.02s 0', '0.06s 0']
+
+
+RESULT shared same with if ['0.01s 0', '0.26s 0']

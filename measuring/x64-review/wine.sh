@@ -1,0 +1,6 @@
+set -x
+apt-get update -qq && apt-get install -y -qq --no-install-recommends wine64 wine gcc-mingw-w64-x86-64 >/dev/null 2>&1; echo apt $?
+rustup target add x86_64-pc-windows-gnu 2>&1 | tail -1
+export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUNNER=wine CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc WINEDEBUG=-all CARGO_BUILD_JOBS=2 CARGO_TARGET_DIR=/w/target-win TANDA_MODULES=20000
+cd /w/src; which wine
+timeout 2200 cargo test --release --target x86_64-pc-windows-gnu --no-fail-fast -p tanda-x64 -p tanda-native 2>&1 | tail -150

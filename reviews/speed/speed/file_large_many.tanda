@@ -1,0 +1,2 @@
+needs write("ascii.txt")
+write("ascii.txt", read("ascii.txt").replace("the", "THE"));

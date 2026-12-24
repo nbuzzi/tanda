@@ -1,0 +1,4 @@
+let mut m = {"a": [1, 2]};
+let z = m.len() - 1;
+print(try { m["no"][1 / z] });
+print(try { m["a"][{ m["a"] = []; 1 }] });

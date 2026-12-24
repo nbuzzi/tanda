@@ -1,0 +1,81 @@
+needs window, read, write("best.txt")
+
+const WIDTH: Float = 320.0;
+
+struct Game { x: Float, stones: [(Float, Float)], score: Int, over: Bool }
+
+fn start() -> Game { Game { x: 145.0, stones: [], score: 0, over: false } }
+
+// One picture later. `next` is where a new stone begins.
+fn step(g: Game, dt: Float, left: Bool, right: Bool, next: Float) -> Game {
+  let mut n = g;
+  if left { n.x -= 220.0 * dt; }
+  if right { n.x += 220.0 * dt; }
+  n.x = n.x.max(0.0).min(WIDTH - 30.0);
+  n.stones = g.stones.map(|(x, y)| (x, y + 130.0 * dt));
+  if n.stones.is_empty() || n.stones[-1].1 > 45.0 { n.stones.push((next, 0.0)); }
+  n.score += n.stones.filter(|(x, y)| y > 240.0).len();
+  n.stones = n.stones.filter(|(x, y)| y <= 240.0);
+  n.over = n.stones.any(|(x, y)| y > 205.0 && y < 225.0 && x + 10.0 > n.x && x - 10.0 < n.x + 30.0);
+  n
+}
+
+fn middle(w: Window, y: Float, size: Float, text: Str, color: Str) {
+  w.text((WIDTH - w.text_width(size, text)) / 2.0, y, size, text, color);
+}
+
+fn draw(w: Window, g: Game, best: Int) {
+  w.clear("#141828");
+  for (x, y) in g.stones { w.circle(x, y, 10.0, "gray"); }
+  w.round_rect(g.x, 215.0, 30.0, 10.0, 4.0, "orange");
+  w.text(8.0, 6.0, 18.0, f"{g.score}", "white");
+  w.text(WIDTH - 8.0 - w.text_width(18.0, f"best {best}"), 6.0, 18.0, f"best {best}", "gray");
+  if g.over {
+    middle(w, 80.0, 36.0, "Game over", "white");
+    middle(w, 124.0, 18.0, "Space: again", "yellow");
+  }
+}
+
+let w = window("Stones", 320, 240);
+let mut best = if exists("best.txt") { read("best.txt").trim().int() } else { 0 };
+let mut g = start();
+let mut seed = 7;
+let mut dt = 0.0;
+while w.is_open() {
+  seed = (seed * 1103515245 + 12345) % 2147483648;
+  if !g.over {
+    g = step(g, dt, w.held("left"), w.held("right"), (seed / 65536 % 300 + 10).float());
+    if g.over && g.score > best {
+      best = g.score;
+      write("best.txt", f"{best}\n");
+      save();
+    }
+  } else if w.pressed("space") {
+    g = start();
+  }
+  draw(w, g, best);
+  dt = w.show();
+}
+
+test "a stone that hits ends the game" {
+  let g = Game { x: 100.0, stones: [(110.0, 204.0)], score: 3, over: false };
+  assert step(g, 1.0 / 60.0, false, false, 9.0).over;
+  assert !step(Game { x: 200.0, ..g }, 1.0 / 60.0, false, false, 9.0).over;
+}
+
+test "a stone that is gone counts" {
+  let n = step(Game { x: 0.0, stones: [(200.0, 239.0)], score: 3, over: false }, 0.1, false, true, 9.0);
+  assert !n.over && n.score == 4 && n.x == 22.0;
+}
+
+test "a whole game can be drawn" {
+  let w = window("Test", 320, 240);
+  let mut g = start();
+  let mut dt = 0.0;
+  while !g.over {
+    g = step(g, dt, false, false, 160.0);
+    draw(w, g, 12);
+    dt = w.show();
+  }
+  assert g.score == 0;
+}

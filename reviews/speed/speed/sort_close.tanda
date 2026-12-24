@@ -1,0 +1,4 @@
+let xs = (0..300_000).map(|i| i * 7919 % 100_003);
+let mut n = 0;
+for k in 0..5 { n += xs.sort()[k]; }
+n

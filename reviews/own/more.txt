@@ -1,0 +1,18 @@
+=== contract with an operator that writes | C06
+struct V { n: Int } impl V { fn add(self, o: V) -> V needs write("a") { write("a", "b"); self } } fn f(v: V) needs write("a") requires (v + v).n > 0 { } f(V { n: 1 })
+=== contract with a += like call through a T that writes | C06
+fn a<T>(x: T) -> T needs write("a") { write("a", "b"); x } fn b(x: Int) needs write("a") requires a(x) > 0 { } b(1)
+=== the same without a T | C06
+fn a(x: Int) -> Int needs write("a") { write("a", "b"); x } fn b(x: Int) needs write("a") requires a(x) > 0 { } b(1)
+=== format of a text | ?
+let x = "abc"; print(f"{x:.2}"); 1
+=== for over Json with a mark | ?
+let mut j: Json = {a: [1, 2]}; for x in &mut j.a { x = 3; } j
+=== for over Json with a mark, whole | ?
+let mut j: Json = [1, 2]; for x in &mut j { x = 3; } j
+=== for over Json with iter_mut | ?
+let mut j: Json = [1, 2]; for x in j.iter_mut() { x = 3; } j
+=== for over a text with a mark | ?
+let mut s = "ab"; for c in &mut s { c = "x"; } s
+=== for over a map of Json with a mark | ?
+let mut j: Json = {a: 1}; for (k, v) in &mut j { v = 3; } j

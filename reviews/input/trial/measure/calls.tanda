@@ -1,0 +1,93 @@
+// What a call of a library costs. Each line is the best of seven rounds, in microseconds for one call, without the loop itself.
+needs lib("./libengine.so"), write("out")
+
+extern "./libengine.so" {
+  fn engine_nothing();
+  fn engine_take(from: in bytes, size: u32) -> u32;
+  fn engine_give(to: out bytes, size: u32) -> u32;
+}
+
+const KB = 1024;
+
+fn best(times: [Float]) -> Float { times.min().or(0.0) }
+
+fn zeros(size: Int) -> Bytes { "\0".repeat(size).bytes() }
+
+fn empty(n: Int) -> Float {
+  let from = clock();
+  for i in 0..n { }
+  (clock() - from) / n.float()
+}
+
+fn nothing(n: Int) -> Float {
+  let from = clock();
+  for i in 0..n { engine_nothing(); }
+  (clock() - from) / n.float()
+}
+
+fn take(data: Bytes, n: Int) -> Float {
+  let size = data.len();
+  let from = clock();
+  for i in 0..n { engine_take(data, size); }
+  (clock() - from) / n.float()
+}
+
+// The same buffer again and again
+fn give(size: Int, n: Int) -> Float {
+  let mut to = zeros(size);
+  let from = clock();
+  for i in 0..n { engine_give(to, size); }
+  (clock() - from) / n.float()
+}
+
+// A new buffer for each call, as a function that reads messages has it
+fn give_new(size: Int, n: Int) -> Float {
+  let from = clock();
+  for i in 0..n {
+    let mut to = zeros(size);
+    engine_give(to, size);
+  }
+  (clock() - from) / n.float()
+}
+
+// One buffer, and a copy of it is kept somewhere, so the call has to make its own
+fn give_shared(size: Int, n: Int) -> Float {
+  let mut to = zeros(size);
+  let from = clock();
+  for i in 0..n {
+    let old = to;
+    engine_give(to, size);
+  }
+  (clock() - from) / n.float()
+}
+
+// Only making the bytes, without a call
+fn made(size: Int, n: Int) -> Float {
+  let from = clock();
+  for i in 0..n { zeros(size); }
+  (clock() - from) / n.float()
+}
+
+let rounds = 0..7;
+let loop_only = best(rounds.map(|_| empty(100000)));
+let rows = [("nothing", 0, best(rounds.map(|_| nothing(100000))))]
+  + [(64, 100000), (4 * KB, 100000), (KB * KB, 2000)].flat_map(|p| {
+    let (size, n) = p;
+    let data = zeros(size);
+    [
+      ("in", size, best(rounds.map(|_| take(data, n)))),
+      ("out", size, best(rounds.map(|_| give(size, n)))),
+      ("out, shared", size, best(rounds.map(|_| give_shared(size, min(n, 20000))))),
+      ("out, new", size, best(rounds.map(|_| give_new(size, min(n, 20000))))),
+      ("only new", size, best(rounds.map(|_| made(size, min(n, 20000))))),
+    ]
+  });
+// Files that were written and not saved are looked at again after each call, because a library may have changed them.
+write("out/0", "x");
+let one = best(rounds.map(|_| nothing(10000)));
+for i in 1..100 { write(f"out/{i}", "x"); }
+let hundred = best(rounds.map(|_| nothing(200)));
+save();
+let saved = best(rounds.map(|_| nothing(100000)));
+let after_files = [("nothing, 1 file not saved", 0, one), ("nothing, 100 files not saved", 0, hundred), ("nothing, all saved", 0, saved)];
+(rows + after_files).map(|r| {what: r.0, bytes: r.1, us: ((r.2 - loop_only) * 1000000.0).fixed(3)})

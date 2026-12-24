@@ -1,0 +1,3 @@
+let j = args()[0].json();
+let s = j.to_json_pretty();
+(s, s.json() == j)

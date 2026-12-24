@@ -1,0 +1,14 @@
+needs window
+let w = window("Minutes", 640, 480);
+let mut t = 0;
+let mut seconds = 0.0;
+while w.is_open() {
+  t += 1;
+  let px = image(16, 16, (0..256).flat_map(|i| [(i + t) % 256, 90, 200, 255]).bytes());
+  w.clear("#141828");
+  for i in 0..40 { w.image(px, (i * 13 + t % 600).float(), (i * 11).float()); }
+  px.close();
+  w.text(10.0, 10.0, 20.0, f"{t} {seconds.floor()}", "white");
+  seconds += w.show();
+}
+f"{t} frames, {seconds.floor()} s"

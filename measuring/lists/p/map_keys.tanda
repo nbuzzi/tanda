@@ -1,0 +1,9 @@
+let mut map: {Str: Int} = {:};
+for i in 0..1_000_000 {
+  map[f"key{i}"] = i;
+}
+let mut total = 0;
+for i in 0..1_000_000 {
+  total += map[f"key{i}"];
+}
+f"{map.len()} {total}"

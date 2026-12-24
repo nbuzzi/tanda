@@ -1,0 +1,273 @@
+## text no-break space after a text
+   'let s = \'a: for x\'\xa0== "b";\ns'
+   [2] P003 1:18 this text is not closed, expected `'` | let s = 'a: for x' == "b";
+## text in a list nbsp
+   "let xs = ['a: loop'\xa0, 'b'];\nxs.len()"
+   [2] P003 1:25 this text is not closed, expected `'` | let xs = ['a: loop' , 'b'];
+## label lines
+   'let names = ["it\'s", "x"]; \'a: for n in names { if n == \'x\' { break \'a; } print(n); }'
+   [0] it's
+## label with comment of apostrophes
+   "'a: loop { // the users', and others\n  break 'a;\n}\n1"
+   [2] P001 1:25 expected `;`, found `,` | 'a: loop { // the users', and others | P002 3:1 this `}` closes nothing fix: (delete) | }
+## label, text with quote later
+   '\'a: for p in ["done"] { print("\'done\'.") }'
+   [0] 'done'.
+## break label comment
+   "for x in [1] { 'a: loop { break 'a; } // the users', and\n}\n2"
+   [2] P002 1:14 this `{` is not closed, expected `}` | for x in [1] { 'a: loop { break 'a; } // the users', and | P001 1:52 expected `;`, found `,` | for x in [1] { 'a: loop { break 'a; } // the users', and
+## old text and label in one line
+   "let t = 'x: for y'; 'a: loop { break 'a; } t"
+   [2] P001 1:18 expected `in`, found a text | let t = 'x: for y'; 'a: loop { break 'a; } t
+## label one line loop text
+   '\'a: for c in "a,b".split(\',\') { if c == \'a\' { continue \'a; } print(c) }'
+   [0] b
+## match arm on same line
+   '\'a: for c in ["x", "y"] { match c { \'x\' => continue \'a, \'y\' => break \'a, _ => {} } }\n3'
+   [0] 3
+## break text
+   "let v = loop { break 'a'; }; v"
+   [0] a
+## break text with words
+   "let v = loop { break 'ab cd'; }; v"
+   [0] ab cd
+## break one-letter label then text
+   "let v = 'a: loop { break 'a 'x'; }; v"
+   [0] x
+## break in f-string hole
+   'let v = f"{loop { break \'x\' }}"; v'
+   [0] x
+## label in f-string hole
+   'f"{\'a: loop { loop { break \'a 5; } }}"'
+   [2] P007 1:29 a quote inside of a text is written `\"` | f"{'a: loop { loop { break 'a 5; } }}"
+## label colon with space
+   "'a : for x in [1] { break 'a; }"
+   [2] P007 1:28 a quote inside of a text is written `\"` | 'a : for x in [1] { break 'a; } | P002 1:31 this `}` closes nothing fix: (delete) | 'a : for x in [1] { break 'a; }
+## keyword label
+   "'for: for x in [1] { break 'for; }\n4"
+   [0] 4
+## label unicode
+   "'ñ: for x in [1] { break 'ñ; }"
+   [2] P004 1:27 a name has only the letters a to z, digits and `_` | 'ñ: for x in [1] { break 'ñ; }
+## same label twice
+   "let mut n = 0; 'a: for i in 0..3 { 'a: for j in 0..3 { n += 1; continue 'a; } n += 100; } n"
+   [0] 309
+## label on block
+   "'a: { break 'a; }"
+   [2] P007 1:1 only `for`, `while` and `loop` have a label | 'a: { break 'a; }
+## label unused warning
+   "'a: for x in [1] { }\n5"
+   [0] 5
+## lambda names a loop outside
+   "'a: for x in [1, 2] { [1].map(|y| { if y == 1 { break 'a; } y }); }"
+   [2] C050 1:49 break cannot leave the function that it is in, and 'a is a loop around that one | 'a: for x in [1, 2] { [1].map(|y| { if y == 1 { break 'a; } y }); }
+## lambda continue without a label
+   'for x in [1, 2] { [1].map(|y| { if y == 1 { continue; } y }); }'
+   [2] C050 1:45 continue is not inside of a loop | for x in [1, 2] { [1].map(|y| { if y == 1 { continue; } y }); }
+## par_map
+   "'a: for x in [1, 2] { [1].par_map(|y| { 'a: loop { break 'a y; } }); if x == 1 { break 'a; } }\n6"
+   [0] 6
+## break in requires
+   'fn f(x: Int) -> Int requires loop { break x > 0; } { x }\nf(1)'
+   [0] 1
+## break value Option
+   'let mut i = 0; let v = loop { i += 1; if i == 9 { break None; } if i == 3 { break Some(i); } }; v'
+   [0] 3
+## break none first typed later
+   'let v = loop { if false { break None; } break Some("a"); }; v.or("z")'
+   [0] a
+## break empty list first
+   'let v = loop { if false { break []; } break [1]; }; v'
+   [0] 1
+## break record
+   'let v = loop { if false { break {a: 1, b: "x"}; } break {b: "y", a: 2}; }; v'
+   [0] {"a":2,"b":"y"}
+## break int and float
+   'let v = loop { if false { break 1.5; } break 2; }; v'
+   [0] 2.0
+## break range and list
+   'let v = loop { if false { break 0..2; } break [7]; }; v'
+   [0] 7
+## break int json
+   'let j: Json = loop { if false { break "a"; } break {a: 1}; }; j'
+   [0] a	1
+## break mismatch
+   'let v = loop { if true { break 1; } break "a"; }; v'
+   [2] C023 1:43 expected Int, found Str | let v = loop { if true { break 1; } break "a"; }; v
+## break unit and value
+   'let v = loop { if true { break; } break 1; }; v'
+   [2] C023 1:41 expected (), found Int | let v = loop { if true { break; } break 1; }; v
+## loop never breaks
+   'fn f(n: Int) -> Int { let mut i = n; loop { i += 1; if i > 5 { return i; } } }\nf(1)'
+   [0] 6
+## loop never breaks in a let
+   'fn f() -> Int { let x: Str = loop { return 1; }; x.len() }\nf()'
+   [0] 1
+## break Never
+   'fn f() -> Int { let x = loop { break return 7; }; x }\nf()'
+   [0] 7
+## break return in loop type
+   'fn f(a: Bool) -> Int { let x = loop { if a { break 3; } break return 7; }; x + 1 }\nf(true) * 100 + f(false)'
+   [0] 407
+## break nested in break
+   "let v = 'a: loop { break (loop { break 'a 5; }); }; v"
+   [0] 5
+## break nested mix types
+   "let v = 'a: loop { break loop { if true { break 'a 1.5; } break 2; }; }; v"
+   [0] 1.5
+## last expression of fn
+   'fn f() -> Str { \'x: loop { for i in 0.. { if i == 3 { break \'x f"{i}"; } } } }\nf()'
+   [2] P001 1:76 expected `{`, found `}` | fn f() -> Str { 'x: loop { for i in 0.. { if i == 3 { break 'x f"{i}"; } } } }
+## break e newline
+   'let mut n = 0; loop { n += 1; if n > 2 { break\n } }\nn'
+   [0] 3
+## break value in while let
+   'while let Some(x) = [1].first() { break x; }'
+   [2] C050 1:41 only a loop gets a value from break, and this is a while: put it in a variable before | while let Some(x) = [1].first() { break x; }
+## return value loop
+   'fn f() -> Int { return loop { break 4; }; }\nf()'
+   [0] 4
+## loop statement method
+   'let v = loop { break [3, 1]; }.sort(); v'
+   [0] 1 | 3
+## loop value in head
+   'if loop { break true; } { 1 } else { 2 }'
+   [0] 1
+## match loop value
+   'match loop { break Some(3); } { Some(x) => x, None => 0 }'
+   [0] 3
+## question after loop
+   'fn f() -> Option<Int> { let x = loop { break Some(1); }?; Some(x + 1) }\nf()'
+   [0] 2
+## try break ? in it
+   "fn f() -> Option<Int> { 'a: loop { let r = try { let y: Option<Int> = None; y?; break 'a Some(1); }; return Some(9); } }\nf()"
+   [0] 9
+## writes in try with break out
+   'needs write("out.txt")\n\'a: loop { try { write("out.txt", "one"); break \'a; }; }\nread("out.txt")'
+   [0] one | + out.txt +1
+## writes in try, break of the outer and error later
+   'needs write("out.txt")\nlet r = try { \'a: loop { try { write("out.txt", "one"); break \'a; }; } [0][4] };\n(r.is_err(), exists("out.txt"))'
+   [0] [true,false]
+## while let mutable pattern
+   'let mut xs = [(1, "a"), (2, "b")]; while let Some((n, s)) = xs.pop() { print(f"{n}{s}"); }'
+   [0] 2b | 1a
+## while let and
+   'while let Some(x) = [1].first() && true { }'
+   [2] P007 1:21 `while let` takes one value, put the other condition in an `if` inside of it | while let Some(x) = [1].first() && true { }
+## while let shadow
+   'let x = 5; let mut xs = [1, 2]; while let Some(x) = xs.pop() { print(x); } x'
+   [0] 2 | 1 | 5
+## while let irrefutable
+   'let mut n = 0; while let k = n { n += 1; if k > 3 { break; } } n'
+   [0] 5
+## while let guard habit
+   'while let Some(x) = [1].first() if true { break; }'
+   [2] P007 1:33 there is no `a if c else b`, use `if c { a } else { b }` | while let Some(x) = [1].first() if true { break; }
+## while let continue in value
+   'let mut n = 0; for i in 0..3 { while let Some(x) = { if i == 1 { continue; } [1].get(n) } { n += 1; } n += 10; } n'
+   [0] 21
+## python while
+   'let mut xs = [1]; while xs { xs.pop(); }'
+   [2] C023 1:25 expected Bool, found [Int]: write !x.is_empty() | let mut xs = [1]; while xs { xs.pop(); }
+## default order
+   'fn f(a: Int = 1, b: Int) -> Int { a + b }\nf(1)'
+   [2] P001 1:24 expected `=` and a value for `b`, like the parameter before it, found `)` | fn f(a: Int = 1, b: Int) -> Int { a + b }
+## default two with middle missing
+   'fn f(a: Int, b: Int = 2, c: Int = 3) -> Int { a * 100 + b * 10 + c }\n(f(1), f(1, 5), f(1, 5, 6), 1.f(), 1.f(7))'
+   [0] [123,153,156,123,173]
+## default too few
+   'fn f(a: Int, b: Int = 2) -> Int { a + b }\nf()'
+   [2] C022 2:1 f takes 1 to 2 arguments (a: Int, b: Int = 2), found 0 | f()
+## default too many
+   'fn f(a: Int, b: Int = 2) -> Int { a + b }\nf(1, 2, 3)'
+   [2] C022 2:1 f takes 1 to 2 arguments (a: Int, b: Int = 2), found 3 | f(1, 2, 3)
+## default named
+   'fn f(a: Int, b: Int = 2) -> Int { a + b }\nf(1, b = 3)'
+   [2] C022 2:6 arguments have no names: leave out b = and write them in the order of the parameters | f(1, b = 3)
+## default named with colon
+   'fn f(a: Int, b: Int = 2) -> Int { a + b }\nf(1, b: 3)'
+   [2] P001 2:7 expected `,` or `)`, found `:`. The `(` is from line 2 | f(1, b: 3)
+## default as value to map
+   'fn f(a: Int, b: Int = 2) -> Int { a + b }\n[1, 2].map(f)'
+   [2] C022 2:12 this function gets 1 argument (Int), and takes 2 | [1, 2].map(f)
+## default as value called
+   'fn f(a: Int, b: Int = 2) -> Int { a + b }\nlet g = f; g(1)'
+   [2] C022 2:12 fn(Int, Int) -> Int takes 2 arguments, found 1 | let g = f; g(1)
+## default Option without Some
+   'fn f(a: Option<Int> = 5) -> Int { a.or(0) }\nf()'
+   [2] C023 1:23 expected Option<Int>, found Int: write Some(...) fix: Some(5) | fn f(a: Option<Int> = 5) -> Int { a.or(0) }
+## default no space before =
+   'fn f(a: Option<Int>= None, b: [Int]= []) -> Int { a.or(0) }\nf()'
+   [0] 0
+## default changes
+   'fn f(xs: [Int] = [1]) -> [Int] { let mut ys = xs; ys.push(2); ys }\nf(); f()'
+   [0] 1 | 2
+## default mut parameter
+   'fn f(mut xs: [Int] = [1]) -> [Int] { xs }\nf()'
+   [0] 1
+## default json
+   'fn f(j: Json = {"a": [1, 2.5, null]}) -> Str { j.str() }\nf()'
+   [2] C010 1:31 no name "null": there is no null, what may be missing is an Option: None | fn f(j: Json = {"a": [1, 2.5, null]}) -> Str { j.str() }
+## default json none
+   'fn f(j: Json = None) -> Str { f"{j}" }\nf()'
+   [0] null
+## default range to list
+   'fn f(j: [Int] = 0..3) -> Int { j.len() }\nf()'
+   [2] C023 1:17 the value of a parameter is a literal, or built from literals and other constants with operators: use let, or a fn | fn f(j: [Int] = 0..3) -> Int { j.len() }
+## default f-string
+   'fn f(j: Str = f"a{1}") -> Str { j }\nf()'
+   [2] C023 1:15 the value of a parameter is a literal, or built from literals and other constants with operators: use let, or a fn | fn f(j: Str = f"a{1}") -> Str { j }
+## default loop
+   'fn f(j: Int = loop { break 1; }) -> Int { j }\nf()'
+   [2] C023 1:15 the value of a parameter is a literal, or built from literals and other constants with operators: use let, or a fn | fn f(j: Int = loop { break 1; }) -> Int { j }
+## const loop
+   'const J = loop { break 1; };\nJ'
+   [2] C023 1:11 a const is a literal, or built from literals and other constants with operators: use let, or a fn | const J = loop { break 1; };
+## default if
+   'fn f(j: Int = if true { 1 } else { 2 }) -> Int { j }\nf()'
+   [2] C023 1:15 the value of a parameter is a literal, or built from literals and other constants with operators: use let, or a fn | fn f(j: Int = if true { 1 } else { 2 }) -> Int { j }
+## default overflow
+   'fn f(j: Int = 9223372036854775807 + 1) -> Int { j }\nf()'
+   [2] C023 1:15 this number does not fit in Int | fn f(j: Int = 9223372036854775807 + 1) -> Int { j }
+## default min int
+   'fn f(j: Int = -9223372036854775808) -> Int { j }\nf()'
+   [0] -9223372036854775808
+## default method
+   'fn f(j: Int = "abc".len()) -> Int { j }\nf()'
+   [2] C023 1:15 the value of a parameter is a literal, or built from literals and other constants with operators: use let, or a fn | fn f(j: Int = "abc".len()) -> Int { j }
+## default parameter seen
+   'fn f(a: Int, b: Int = a) -> Int { b }\nf(1)'
+   [2] C010 1:23 no name "a", did you mean "f"? fix: f | fn f(a: Int, b: Int = a) -> Int { b }
+## default contract false
+   'fn f(a: Int = 0) -> Int requires a > 0 { a }\nf()'
+   [1] R006 1:34 requires of f does not hold: left is 0, right is 0 | fn f(a: Int = 0) -> Int requires a > 0 { a }
+## default enum
+   'enum C { Red, Mix(Int, Str) }\nfn f(c: C = C::Mix(1, "a")) -> C { c }\nf()'
+   [0] {"Mix":[1,"a"]}
+## default struct with missing field
+   'struct P { x: Int, y: Int }\nfn f(p: P = P { x: 1 }) -> Int { p.x }\nf()'
+   [2] C023 2:13 P needs y: Int | fn f(p: P = P { x: 1 }) -> Int { p.x }
+## default unit parameter named
+   'fn f(a: Int, b: () = ()) -> Int { a }\nlet mut b = (); f(1, b = ())'
+   [2] C022 2:22 arguments have no names: leave out b = and write them in the order of the parameters | let mut b = (); f(1, b = ())
+## default lambda
+   'let g = |a: Int, b: Int = 2| a + b; g(1)'
+   [2] P001 1:25 expected `,` or `|`, found `=` | let g = |a: Int, b: Int = 2| a + b; g(1)
+## default extern
+   'extern "x" { fn f(a: i32 = 1); }\n1'
+   [2] P001 1:26 expected `,` or `)`, found `=`. The `(` is from line 1 | extern "x" { fn f(a: i32 = 1); }
+## default of a type
+   'struct A { x: Int = 1 }\nA { }'
+   [2] P001 1:19 expected `,` or `}`, found `=`. The `{` is from line 1 | struct A { x: Int = 1 }
+## default recursion and shadow of builtin
+   'fn len(a: [Int], b: Int = 1) -> Int { b }\n([1].len(), len([1]))'
+   [0] [1,1]
+## default sort key function
+   'fn key(a: Int, down: Bool = false) -> Int { if down { -a } else { a } }\n[2, 1].sort_by(key)'
+   [2] C022 2:16 this function gets 1 argument (Int), and takes 2 | [2, 1].sort_by(key)
+## default steps
+   'fn f(xs: Str = "0123456789") -> Int { 1 }\nf()'
+   [0] 1
+## default none effect in contract
+   'fn ok(a: Int, b: Int = 3) -> Bool { a < b }\nfn f(a: Int) -> Int requires ok(a) { a }\nf(5)'
+   [1] R006 2:30 requires of f does not hold | fn f(a: Int) -> Int requires ok(a) { a }

@@ -1,0 +1,4 @@
+struct R { text: Str }
+let mut r = R { text: "" };
+for i in 0..2000 { r.text += "ab"; }
+print(r.text.len());

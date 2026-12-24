@@ -1,0 +1,2 @@
+needs write("ascii.txt")
+edit("ascii.txt", "UNIQUE", "CHANGED");

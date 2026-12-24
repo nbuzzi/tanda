@@ -1,0 +1,7 @@
+let a = try { args()[0].json::<{Int: Json}>() };
+let b = try { args()[0].json::<{Str: Json}>() };
+let c = try { args()[0].json::<[Int]>() };
+let d = try { args()[0].json::<[Float]>() };
+let e = try { args()[0].json::<[Str]>() };
+let f = try { args()[0].json::<Option<Bool>>() };
+(a, b, c, d, e, f)

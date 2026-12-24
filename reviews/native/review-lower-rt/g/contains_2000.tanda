@@ -1,0 +1,4 @@
+let xs = (0..2000).map(|x| x);
+let mut s = 0;
+for i in 0..2000 { if xs.contains(0) { s += 1; } }
+print(s);

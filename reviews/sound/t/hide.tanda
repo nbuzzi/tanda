@@ -1,0 +1,5 @@
+needs sound
+fn go(f: fn(Float) -> Playing) -> Bool { f(1.0).is_playing() }
+let s = tone("sine", 440.0, 0.5);
+print(try { go(|v| s.play(v)) });
+[1].map(|n| s.play_loop(1.0).is_playing())

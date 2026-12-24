@@ -1,0 +1,5 @@
+let mut m: {Str: Int} = {:}; let mut p: {(Int, Int): Int} = {:}; let words = (0..500).map(|i| f"word{i * 37 % 211}");
+for k in 0..400 { for w in words { m[w] = m.get(w).or(0) + 1; } }
+for i in 0..100000 { let k = (i % 100, i % 7); p[k] = p.get(k).or(0) + i; }
+let mut n = 0; for i in 0..100000 { if m.has("word5") { n += m["word5"]; } }
+(m.len(), p.len(), n)

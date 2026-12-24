@@ -1,0 +1,3 @@
+struct R { a: [Str] }
+let mut r = R { a: [str(1)] };
+assert r.a == [], { r.a = []; "msg" };

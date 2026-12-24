@@ -1,0 +1,13 @@
+let mut by = 2147483646;
+let mut two = 1;
+by += 1;
+two += 1;
+let mut x = 42;
+let mut even = 0;
+for _ in 0..5_000_000 {
+  x = x * 16807 % by;
+  if x % two == 0 {
+    even += 1;
+  }
+}
+f"{x} {even}"

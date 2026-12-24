@@ -1,0 +1,357 @@
+## name | what was meant, as the value after all fixes. `none` when a fix would guess
+=== parameter with a result that is not the parameter | 7
+struct P { life: Int }
+fn hit(p: P, n: Int) -> Bool { p.life -= n; p.life > 0 }
+let mut p = P { life: 10 };
+hit(p, 3);
+p.life
+=== the same as a method | 7
+struct P { life: Int }
+impl P { fn hit(self, n: Int) -> Bool { self.life -= n; self.life > 0 } }
+let mut p = P { life: 10 };
+p.hit(3);
+p.life
+=== add gives the new number | 1
+struct S { xs: [Int] }
+fn add(s: S, x: Int) -> Int { s.xs.push(x); s.xs.len() }
+let mut s = S { xs: [] };
+add(s, 4);
+s.xs.len()
+=== reference in a let, the index moves | [1, 7]
+let mut xs = [1, 2];
+let mut i = 0;
+let e = &mut xs[i + 1];
+i = 5;
+e += 5;
+xs
+=== reference in a let, the index is the loop | [4, 5]
+let mut xs = [1, 2];
+for i in 0..2 { let e = &mut xs[i]; e += 3; }
+xs
+=== get_mut | [5]
+let mut xs = [1];
+if let Some(x) = xs.get_mut(0) { x = 5; }
+xs
+=== iter_mut for_each | [2, 3]
+let mut xs = [1, 2];
+xs.iter_mut().for_each(|x| x += 1);
+xs
+=== map with a change | [2, 3]
+let mut xs = [1, 2];
+xs.iter_mut().for_each(|x| { *x += 1; });
+xs
+=== without &mut in the call | 2
+fn up(n: &mut Int) { n += 1; }
+let mut a = 1;
+up(a);
+a
+=== without &mut in the call and let | 2
+fn up(n: &mut Int) { n += 1; }
+let a = 1;
+up(a);
+a
+=== and instead of and-mut | 2
+fn up(n: &mut Int) { n += 1; }
+let mut a = 1;
+up(&a);
+a
+=== entry | {"a":1}
+let mut m: {Str: Int} = {:};
+*m.entry("a").or_insert(0) += 1;
+m.to_json()
+=== for without a mark over a field of self | 2
+struct W { xs: [Int] }
+impl W { fn up(&mut self) { for x in self.xs { x += 1; } } }
+let mut w = W { xs: [1] };
+w.up();
+w.xs[0]
+=== for without a mark over a parameter | 2
+fn up(xs: [Int]) { for x in xs { x += 1; } }
+let mut a = [1];
+up(a);
+a[0]
+=== match without a mark on self | 2
+enum E { A(Int) }
+impl E { fn up(self) { match self { E::A(n) => { n += 1; } } } }
+let mut e = E::A(1);
+e.up();
+match e { E::A(n) => n }
+=== values of a map | 2
+let mut m = {"a": 1};
+for (k, v) in m { v += 1; }
+m["a"]
+=== iter of a map | 2
+let mut m = {"a": 1};
+for (k, v) in m.iter() { v += 1; }
+m["a"]
+=== if let without a mark, Option of a struct | 2
+struct P { n: Int }
+let mut o = Some(P { n: 1 });
+if let Some(p) = o { p.n += 1; }
+o?.n
+=== if let as a value: the repair of a copy or the place? | 2
+let mut o = Some(1);
+let r = if let Some(n) = o { n += 1; n } else { 0 };
+o?
+=== lambda that changes outside | 3
+let mut n = 0;
+[1, 2].each(|x| n += x);
+n
+=== method on a temporary | 2
+struct P { n: Int }
+impl P { fn up(&mut self) -> P { self.n += 1; self } }
+P { n: 1 }.up().n
+=== builder that chains | 3
+struct P { n: Int }
+impl P { fn up(&mut self) -> &mut P { self.n += 1; self } }
+let mut p = P { n: 1 };
+p.up().up();
+p.n
+=== trait | 1
+trait Draw { fn draw(&self) -> Int; }
+struct P { n: Int }
+impl Draw for P { fn draw(&self) -> Int { self.n } }
+P { n: 1 }.draw()
+=== method on a T | 1
+struct P { n: Int }
+impl P { fn draw(&self) -> Int { self.n } }
+fn all<T: Draw>(x: T) -> Int { x.draw() }
+all(P { n: 1 })
+=== default | 0
+fn zero<T: Default>() -> T { T::default() }
+let x: Int = zero();
+x
+=== zero of a sum | 3
+fn sum<T: Add>(xs: [T]) -> T { let mut s = 0; for x in xs { s += x; } s }
+sum([1, 2])
+=== while let | 3
+let mut xs = [1, 2];
+let mut s = 0;
+while let Some(x) = xs.pop() { s += x; }
+s
+=== swap items | [2, 1]
+let mut xs = [1, 2];
+let t = &mut xs;
+t.swap(0, 1);
+xs
+=== retain | [2]
+let mut xs = [1, 2];
+xs.retain(|x| x > 1);
+xs
+=== generic struct | 1
+struct Box2<T> { x: T }
+let b = Box2 { x: 1 };
+b.x
+=== call by the plain name | 2
+struct P { n: Int }
+impl P { fn up(&mut self) { self.n += 1; } fn two(&mut self) { up(); } }
+let mut p = P { n: 1 };
+p.two();
+p.n
+=== self with a dot forgotten | 2
+struct P { n: Int }
+impl P { fn up(&mut self) { n += 1; } }
+let mut p = P { n: 1 };
+p.up();
+p.n
+=== the place while it is lent: index loop | [3, 4]
+let mut xs = [1, 2];
+for x in &mut xs { x += xs.len(); }
+xs
+=== nested reads of the others | [1, 1]
+struct F { x: Int }
+let mut fs = [F { x: 0 }, F { x: 1 }];
+for f in &mut fs { for g in fs { if g.x > f.x { f.x = g.x; } } }
+fs.map(|f| f.x)
+=== through three functions, a Bool comes back | 4
+struct P { life: Int }
+struct W { ps: [P] }
+fn hit(p: P, n: Int) -> Bool { p.life -= n; p.life > 0 }
+fn all(ps: [P], n: Int) -> Int { let mut k = 0; for p in ps { if hit(p, n) { k += 1; } } k }
+fn turn(w: W) -> Bool { all(w.ps, 3) > 0 }
+let mut w = W { ps: [P { life: 10 }] };
+turn(w);
+turn(w);
+w.ps[0].life
+=== through functions by index | 7
+struct P { life: Int }
+fn hit(p: P, n: Int) -> Bool { p.life -= n; p.life > 0 }
+fn first(ps: [P]) -> Bool { hit(ps[0], 3) }
+let mut ps = [P { life: 10 }];
+first(ps);
+ps[0].life
+=== called before the dot | 7
+struct P { life: Int }
+fn hit(p: P, n: Int) -> Bool { p.life -= n; p.life > 0 }
+let mut ps = [P { life: 10 }];
+ps[0].hit(3);
+ps[0].life
+=== called with an immutable variable | 7
+struct P { life: Int }
+fn hit(p: P, n: Int) -> Bool { p.life -= n; p.life > 0 }
+let p = P { life: 10 };
+hit(p, 3);
+p.life
+=== given to map | none
+struct P { life: Int }
+fn hit(p: P) -> Int { p.life -= 1; p.life }
+[P { life: 10 }].map(hit)
+=== given to map in a lambda | [9]
+struct P { life: Int }
+fn hit(p: P) -> Int { p.life -= 1; p.life }
+[P { life: 10 }].map(|p| hit(p))
+=== a list used up, a number comes back | 6
+fn total(xs: [Int]) -> Int { let mut s = 0; while xs.len() > 0 { s += xs.pop()?; } s }
+total([1, 2, 3])
+=== a number counted down | 3
+fn digits(n: Int) -> Str { let mut s = 0; while n > 0 { n /= 10; s += 1; } str(s) }
+digits(123)
+=== its own type comes back in an Option | 7
+struct P { life: Int }
+fn hit(p: P, n: Int) -> Option<P> { p.life -= n; Some(p) }
+let mut p = P { life: 10 };
+p = hit(p, 3)?;
+p.life
+=== two parameters, one changes the other | [1, 5]
+fn move_to(from: [Int], to: [Int]) -> Int { to.push(from.pop()?); to.len() }
+let mut a = [5];
+let mut b = [1];
+move_to(a, b);
+b
+=== a function that calls itself | 3
+struct T { n: Int }
+fn down(t: T, k: Int) -> Int { if k == 0 { 0 } else { t.n += 1; down(t, k - 1) } }
+let mut t = T { n: 0 };
+down(t, 3);
+t.n
+=== assignment of the result back | [1, 2]
+fn add(xs: [Int], x: Int) -> [Int] { xs.push(x); xs }
+let mut xs = [1];
+xs = add(xs, 2);
+xs
+=== a result of the same type that is no copy | 7
+struct P { life: Int }
+fn hit(p: P, n: Int) -> P { p.life -= n; p }
+let mut p = P { life: 10 };
+p = hit(p, 3);
+p.life
+=== a name that hides its place | 2
+struct S { t: Int }
+let mut t = S { t: 1 };
+let t = &mut t.t;
+t += 1;
+t
+=== a number on the left | 4.0
+struct V { x: Float }
+impl V { fn mul(self, k: Float) -> V { V { x: self.x * k } } }
+(2.0 * V { x: 2 }).x
+=== a number on the left, in a longer one | 14.0
+struct V { x: Float }
+impl V { fn mul(self, k: Float) -> V { V { x: self.x * k } } fn add(self, o: V) -> V { V { x: self.x + o.x } } }
+let v = V { x: 2 };
+let r = v + 2 * v * 3;
+r.x
+=== a sum on the left | 6.0
+struct V { x: Float }
+impl V { fn mul(self, k: Float) -> V { V { x: self.x * k } } }
+let v = V { x: 2 };
+((1.0 + 2.0) * v).x
+=== a text in front of a path: the order means something | "root/a"
+struct Path { s: Str }
+impl Path { fn add(self, o: Str) -> Path { Path { s: self.s + o } } }
+let p = Path { s: "a" };
+("root/" + p).s.to_json()
+=== a list in front of a bag | [1,2]
+struct Bag { xs: [Int] }
+impl Bag { fn add(self, o: [Int]) -> Bag { Bag { xs: self.xs + o } } }
+let b = Bag { xs: [2] };
+([1] + b).xs.to_json()
+=== a number in front of digits | 12
+struct D { n: Int }
+impl D { fn add(self, d: Int) -> D { D { n: self.n * 10 + d } } }
+let d = D { n: 2 };
+(1 + d).n
+=== the sides have effects | ["l","r"]
+struct V { x: Float }
+impl V { fn mul(self, k: Float) -> V { V { x: self.x * k } } }
+let mut log = [];
+fn two() -> Float { 2.0 }
+let r = two() * V { x: 1 };
+["l", "r"].to_json()
+=== AddAssign as in Rust | 3
+struct V { n: Int }
+impl AddAssign for V { fn add_assign(&mut self, o: V) { self.n += o.n; } }
+let mut a = V { n: 1 };
+a += V { n: 2 };
+a.n
+=== a parameter of an operator that changes | 3
+struct V { n: Int }
+impl V { fn add(self, o: V) -> V { self.n += o.n; self } }
+(V { n: 1 } + V { n: 2 }).n
+=== a vector as a parameter with += | 3
+struct V { n: Int }
+impl V { fn add(self, o: V) -> V { V { n: self.n + o.n } } }
+fn push(v: V, o: V) { v += o; }
+let mut a = V { n: 1 };
+push(a, V { n: 2 });
+a.n
+=== sum of own ones | 6
+struct V { n: Int }
+impl V { fn add(self, o: V) -> V { V { n: self.n + o.n } } }
+[V { n: 1 }, V { n: 5 }].sum().n
+=== Neg by hand | -1
+struct V { n: Int }
+let v = V { n: 1 };
+(-v).n
+=== reference in a let that is read after the change | [7, 7]
+struct E { life: Int }
+let mut xs = [E { life: 10 }];
+let e = &mut xs[0];
+e.life -= 3;
+[e.life, xs[0].life]
+=== let mut reference that is read after the change | dead
+struct E { life: Int }
+let mut xs = [E { life: 3 }];
+let mut e = &mut xs[0];
+e.life -= 3;
+if e.life <= 0 { "dead" } else { "alive" }
+=== reference to a variable of the loop | [[1, 9], [2, 9]]
+let mut g = [[1], [2]];
+for i in 0..2 { let r = &mut g[i]; r.push(9); }
+g
+=== a number as a parameter, nothing comes back | 2
+fn inc(n: Int) { n += 1; }
+let mut a = 1;
+inc(a);
+a
+=== a text as a parameter, nothing comes back | ab
+fn add(s: Str, x: Str) { s += x; }
+let mut a = "a";
+add(a, "b");
+a
+=== items that are changed and collected: the old list is used later | ([1, 2], [2, 3])
+let xs = [1, 2];
+let mut out = [];
+for x in xs { x += 1; out.push(x); }
+(xs, out)
+=== the same with a struct | 1
+struct P { n: Int }
+let ps = [P { n: 1 }];
+let mut best = P { n: 0 };
+for p in ps { p.n *= 10; if p.n > best.n { best = p; } }
+ps[0].n
+=== the same in a match with a value | (1, 2)
+let o = Some(1);
+let r = match o { Some(n) => { n += 1; n } None => 0 };
+(o?, r)
+=== mut in the pattern of a for | ([1, 2], [2, 3])
+let xs = [1, 2];
+let mut out = [];
+for mut x in xs { x += 1; out.push(x); }
+(xs, out)
+=== number variable on the left | 4
+struct V { x: Int }
+impl V { fn mul(self, k: Int) -> V { V { x: self.x * k } } }
+let k = 2;
+let v = V { x: 2 };
+(k * v).x

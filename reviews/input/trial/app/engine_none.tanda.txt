@@ -1,0 +1,7 @@
+// In place of engine.tanda on a computer without a compiler for C: takes every command and says nothing.
+use "messages.tanda";
+
+fn open_engine() -> Ptr { Ptr::NULL }
+fn send(engine: Ptr, message: Bytes) {}
+fn news(engine: Ptr) -> [Message] { [] }
+fn engine_close(engine: Ptr) {}

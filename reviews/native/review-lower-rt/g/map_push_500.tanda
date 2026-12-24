@@ -1,0 +1,4 @@
+let mut m: {Str: [Int]} = {:};
+m["a"] = [];
+for i in 0..500 { m["a"].push(i); }
+print(m["a"].len());

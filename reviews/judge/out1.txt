@@ -1,0 +1,10 @@
+[heavy] turno tras 922 s
+125c125
+<             self.tell_all(var);
+---
+>             let _ = var;
+judge 7f49f323943cd4f972347a811e57bf02269efb83
+f1cb108e88075e0e773736024dc9853ec29cf24f8ee6e5ffa1d3b9beca51f1a3
+d336a52b40822fd6781f9bc892f4ee4cbd0d7892e45d314ebb8ed496f42f6333
+peak of memory, all processes 6 MB
+build exit 0

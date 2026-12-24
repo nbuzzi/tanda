@@ -1,0 +1,16 @@
+### text no-break space after a text
+let s = 'a: for x' == "b";
+s
+### text in a list nbsp
+let xs = ['a: loop' , 'b'];
+xs.len()
+### while without let
+let mut xs = [1]; while Some(x) = xs.pop() { print(x) }
+### if without let
+let mut xs = [1]; if Some(x) = xs.pop() { print(x) }
+### label in a hole
+f"{'a: loop { loop { break 'a 5; } }}"
+### label in a hole, without break of it
+f"{'a: loop { break 5; }}"
+### label in a statement
+let v = 'a: loop { loop { break 'a 5; } }; v

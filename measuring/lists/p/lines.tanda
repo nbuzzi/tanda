@@ -1,0 +1,3 @@
+let text = read("app.log");
+let ls = text.lines();
+(ls.len(), ls.map(|l| l.len()).sum(), ls.join("\n").len(), ls.sort()[0])

@@ -1,0 +1,4 @@
+needs window
+let w = window("Shared", 50, 50);
+fn draw(w: Window, n: Int) -> Int { w.rect(n.float(), 0.0, 5.0, 5.0, "red"); n }
+[1, 2, 3].par_map(|n| draw(w, n))

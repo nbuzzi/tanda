@@ -1,0 +1,375 @@
+## C030: refused where plainly right?
+=== shadow if-let | Some(2)
+let mut t = Some(1); if let Some(t) = &mut t { t += 1; } t
+=== shadow for in param | [2, 3]
+fn up(xs: &mut [Int]) { for xs in xs { xs += 1; } } let mut a = [1, 2]; up(&mut a); a
+=== shadow field | [2,2]
+struct F { f: [Int] } let mut f = F { f: [1, 1] }; for f in &mut f.f { f += 1; } f.f.to_json()
+=== shadow match read only name | 3
+let mut p = (1, 2); match &mut p { (p, n) => { n += 1; } } p.1
+=== shadow of root by let inside | [2, 3]
+let mut xs = [1, 2]; for x in &mut xs { let xs = 1; x += xs; } xs
+=== shadow by lambda param | [2, 3]
+let mut xs = [1, 2]; for x in &mut xs { x += [1].map(|xs| xs).sum(); } xs
+=== other constant index | C030
+let mut a = [[1], [2]]; for x in &mut a[0] { x += a[1][0]; } a
+=== other key | C030
+let mut m = {"a": [1], "b": [2]}; for x in &mut m["a"] { x += m["b"][0]; } m
+=== swap constant indexes | C030
+fn swap(a: &mut Int, b: &mut Int) { let t = a; a = b; b = t; } let mut xs = [1, 2]; swap(&mut xs[0], &mut xs[1]); xs
+=== tuple parts | (2, 1)
+fn swap(a: &mut Int, b: &mut Int) { let t = a; a = b; b = t; } let mut p = (1, 2); swap(&mut p.0, &mut p.1); p
+=== use after the last change | C030
+let mut xs = [1, 2]; for x in &mut xs { x += 1; if x > 2 { print(xs.len()); break; } } xs
+=== a loop over the list and another field | 3
+struct W { foes: [Int], sum: Int } impl W { fn go(&mut self) { for f in &mut self.foes { f += 1; self.sum += f; } } } let mut w = W { foes: [0, 1], sum: 0 }; w.go(); w.sum
+## Two ways to one place: never too little
+=== same root through a method argument | C030
+struct A { x: Int, xs: [Int] } impl A { fn f(&mut self, n: &mut Int) { self.x = 5; n += 1; } } let mut a = A { x: 1, xs: [1] }; a.f(&mut a.x); a
+=== through a method argument, item | C030
+struct A { x: Int, xs: [Int] } impl A { fn f(&mut self, n: &mut Int) { n += 1; } } let mut a = [A { x: 1, xs: [1] }]; a[0].f(&mut a[0].xs[0]); a
+=== lent name and its part | C030
+fn f(a: &mut [Int], b: &mut Int) { b += 1; a.push(1); } let mut g = [[1]]; for r in &mut g { f(&mut r, &mut r[0]); } g
+=== lent name and the root | C030
+fn f(a: &mut [Int], b: &mut [Int]) { b.push(1); a.push(1); } let mut g = [[1]]; for r in &mut g { f(&mut r, &mut g[0]); } g
+=== root in an index | C030
+let mut g = [[0, 1], [1, 0]]; let mut o = [1, 2]; for r in &mut g { r.push(o[g[0][0]]); } g
+=== root as a receiver | C030
+let mut xs = [1, 2]; for x in &mut xs { x += xs.map(|y| y).sum(); } xs
+=== root in a text | C030
+let mut xs = [1, 2]; for x in &mut xs { x += 1; print(f"{xs}"); } xs
+=== root in a record | C030
+let mut xs = [1, 2]; for x in &mut xs { x += 1; let r = {xs}; } xs
+=== root in an update | C030
+struct R { a: [Int], b: Int } let mut r = R { a: [1], b: 1 }; for x in &mut r.a { x += 1; let q = {b: 2, ..r}; } r
+=== root in a lambda in a lambda | C030
+let mut xs = [1, 2]; for x in &mut xs { x += 1; let f = || [1].map(|_| xs.len()); f(); } xs
+=== root is replaced | C030
+let mut xs = [1, 2]; for x in &mut xs { x += 1; xs = []; } xs
+=== part of slice | C030
+let mut xs = [1, 2]; for x in &mut xs { x += xs[0..1].sum(); } xs
+=== root in the head of an inner loop | C030
+let mut xs = [1, 2]; for x in &mut xs { for y in xs { x += y; } } xs
+=== root in an inner match | C030
+let mut o = Some([1]); if let Some(v) = &mut o { match o { Some(w) => { v.push(1); } None => {} } } o
+=== outer root while an inner part is lent | C030
+let mut g = [[1], [2]]; for r in &mut g { for x in &mut r { x += g.len(); } } g
+=== middle root while an inner part is lent | C030
+let mut g = [[1], [2]]; for r in &mut g { for x in &mut r { x += 1; r.push(1); } } g
+=== builtin that changes both | C030
+let mut g = [[1], [2]]; for r in &mut g { r.extend(g[0]); } g
+=== late typed receiver | C030
+let mut xs = [1, 2]; let f = |q| q; for x in &mut xs { x += 1; f(xs); } xs
+=== after the turn it is free | [2, 3, 2]
+let mut xs = [1, 2]; for x in &mut xs { x += 1; } xs.push(xs.len()); xs
+=== captured place in a lambda, with an index | [[1, 2], [6, 6]]
+[1].map(|k| { let mut g = [[1, 2], [5, 5]]; let mut i = 1; for x in &mut g[i] { i = 0; x += k; } g })[0]
+=== match in a lambda, index with an effect | ([Some(1), Some(3)], 1)
+[1].map(|k| { let mut g = [Some(1), Some(2)]; let mut n = 0; match &mut g[{ n += 1; 1 }] { Some(x) => { x += k; } None => {} } (g, n) })[0]
+=== index twice in a call | ([1, 12], [0, 0])
+fn f(a: &mut Int, b: Int) { a += b; } let mut xs = [1, 2]; let mut n = [0]; f(&mut xs[n.len()], { n.push(0); 10 }); (xs, n)
+=== argument removes the item | R002
+struct P { n: Int } impl P { fn hit(&mut self, p: Option<P>) { self.n = 9; } } let mut xs = [P { n: 1 }]; xs[0].hit(xs.pop()); xs.len()
+=== try around that | (false, [])
+struct P { n: Int } impl P { fn hit(&mut self, p: Option<P>) { self.n = 9; } } let mut xs = [P { n: 1 }]; let r = try { xs[0].hit(xs.pop()); }; (r.is_ok(), xs)
+=== result into the same variable | 7
+fn f(a: &mut Int) -> Int { a = 1; 7 } let mut n = 0; n = f(&mut n); n
+=== result added to the same variable | ?
+fn f(a: &mut Int) -> Int { a = 10; 7 } let mut n = 1; n += f(&mut n); n
+=== left side read before | ?
+fn f(a: &mut Int) -> Int { a = 10; 7 } let mut n = 1; n + f(&mut n) + n
+=== list read before | ?
+fn f(a: &mut [Int]) -> Int { a.push(5); a.len() } let mut xs = [1]; (xs, f(&mut xs), xs)
+=== list, then the change, as an operand | ?
+fn f(a: &mut [Int]) -> [Int] { a.push(5); a } let mut xs = [1]; xs + f(&mut xs) + xs
+=== same with push for comparison | ?
+let mut xs = [1]; (xs, { xs.push(5); xs.len() }, xs)
+=== argument value read before the lend | ([1], [1, 9])
+fn f(old: [Int], a: &mut [Int]) -> [Int] { a.push(9); old } let mut xs = [1]; (f(xs, &mut xs), xs)
+=== recursion with lent | [3, 2, 1, 0]
+fn f(a: &mut [Int], n: Int) { a.push(n); if n > 0 { f(&mut a, n - 1); } } let mut xs = []; f(&mut xs, 3); xs
+=== return the lent name inside try | (5, [5, 2])
+fn f(a: &mut [Int]) -> Int { let r = try { for x in a { x = 5; return x; } }; 0 } let mut xs = [1, 2]; (f(&mut xs), xs)
+=== break inside try inside for | [5, 2]
+let mut xs = [1, 2]; for x in &mut xs { let r = try { x = 5; break; }; } xs
+=== error in ensures | (false, 1)
+fn f(a: &mut Int) ensures a < 5 { a = 9; } let mut n = 1; let r = try { f(&mut n) }; (r.is_ok(), n)
+=== error far below keeps the values | (false, [[1], [2]])
+fn g(a: &mut [Int]) { a.push(1); fail("x"); } fn f(a: &mut [[Int]]) { for r in a { g(&mut r); } } let mut n = [[1], [2]]; let r = try { f(&mut n) }; (r.is_ok(), n)
+=== par_map of a function that changes its own | [3, 4]
+fn f(a: &mut Int) { a += 1; } [1, 2].par_map(|x| { let mut y = x; f(&mut y); f(&mut y); y })
+=== par_map with an error in a lent part | (false, [1, 2])
+let mut xs = [1, 2]; let r = try { [1, 2, 3].par_map(|i| { let mut q = xs; for x in &mut q { x += i; if i == 2 { fail("x"); } } q }) }; (r.is_ok(), xs)
+=== steps: too few in a lent loop | ?
+let mut xs = [1, 2, 3]; let r = try { for x in &mut xs { x += 1; } }; xs
+=== a struct in a map in an option | {"a":{"o":{"n":4}}}
+struct Q { n: Int } struct O { o: Option<Q> } let mut m = {"a": O { o: Some(Q { n: 3 }) }}; for (k, v) in &mut m { if let Some(q) = &mut v.o { q.n += 1; } } m.to_json()
+=== json place | ?
+fn f(j: &mut Json) { j = 5; } let mut j: Json = {a: [1, 2]}; f(&mut j.a[1]); j
+=== json key that is missing | ?
+fn f(j: &mut Json) { j = 5; } let mut j: Json = {a: [1, 2]}; f(&mut j.b); j
+=== json loop | ?
+let mut j: Json = {a: [1, 2]}; for x in &mut j.a { x = 3; } j
+=== map key that is missing | R002
+fn f(n: &mut Int) { n += 1; } let mut m = {"a": 1}; f(&mut m["b"]); m
+=== or pattern | ?
+enum E { A(Int), B(Int) } let mut e = E::A(1); match &mut e { E::A(n) | E::B(n) => { n += 1; } } e
+=== record in other order | C023
+struct S { x: Int, y: Int } fn f(s: &mut S) { s.x = 9; } let mut r = {y: 1, x: 2}; f(&mut r); r
+=== list of records in other order, generic | C023
+struct S { x: Int, y: Int } fn f<T>(a: &mut T, b: T) { a = b; } let mut r = {y: 1, x: 2}; f(&mut r, S { x: 5, y: 6 }); r
+=== mut parameter in a method that changes | 1
+struct A { n: Int } impl A { fn f(&mut self, mut k: Int) { k += 1; self.n = k; } } let mut a = A { n: 5 }; a.f(0); a.n
+## What a T needs
+=== chain declared backwards | C023
+fn a<T>(x: T) -> Bool { b([x]) } fn b<T>(x: T) -> Bool { c(Some(x)) } fn c<T>(x: T) -> Bool { [x].contains(x) } a(|x: Int| x)
+=== order through an option | C023
+fn a<T>(x: T, y: T) -> Bool { b(Some(x), Some(y)) } fn b<T>(x: T, y: T) -> Bool { x < y } a(1, 2)
+=== the same, nobody calls it | ?
+fn a<T>(x: T, y: T) -> Bool { b(Some(x), Some(y)) } fn b<T>(x: T, y: T) -> Bool { x < y } 1
+=== circle that swaps its letters | C023
+fn a<T, U>(x: T, y: U, n: Int) -> Bool { if n == 0 { x == x } else { a(y, x, n - 1) } } a(1, |x: Int| x, 1)
+=== circle that swaps, fine | true
+fn a<T, U>(x: T, y: U, n: Int) -> Bool { if n == 0 { x == x } else { a(y, x, n - 1) } } a(1, "a", 1)
+=== not too much: only the other letter | true
+fn a<T, U>(x: T, y: U) -> Bool { x == x } a(1, |x: Int| x)
+=== key through group_by | C023
+fn g<T, K>(xs: [T], f: fn(T) -> K) -> Int { xs.group_by(f).len() } g([1], |x| [x])
+=== key inside of a signature | C023
+fn g<K>(m: {K: Int}) -> Int { m.len() } fn h<K>(k: K) -> Int { g({k: 1}) } h([1])
+=== key as a tuple | 1
+fn h<K>(k: K) -> Int { [((k, 1), 1)].to_map().len() } h("a")
+=== key by index | C023
+fn h<K>(k: K) -> Int { let mut m = {:}; m[k] = 1; m.len() } h([1])
+=== sort_by key | C023
+fn s<T, K>(xs: [T], f: fn(T) -> K) -> [T] { xs.sort_by(f) } s([1], |x| Some(x))
+=== max of T | C023
+fn s<T>(xs: [T]) -> Option<T> { xs.max() } s([Some(1)])
+=== max of two | C023
+fn s<T>(x: T, y: T) -> T { x.max(y) } s([Some(1)], [])
+=== sum through a lambda | C023
+fn s<T>(xs: [T]) -> T { let f = |a: T, b: T| a + b; f(xs[0], xs[0]) } s(["a"])
+=== plus-assign | C023
+fn s<T>(x: T) -> T { let mut y = x; y += x; y } s("a")
+=== remainder, division | (0.5, 1, 0)
+fn d<T>(x: T, y: T) -> T { x / y } fn r<T>(x: T, y: T) -> T { x % y } (d(1.0, 2.0), d(3, 2), r(4, 2))
+=== text, option of a function | C023
+fn s<T>(x: T) -> Str { str(x) } s(Some(|x: Int| x))
+=== print | C023
+fn s<T>(x: T) { print(x); } s(|x: Int| x)
+=== assert equal | C023
+fn s<T>(x: T) { assert x == x; } s(|x: Int| x)
+=== assert_eq | C023
+fn s<T>(x: T) { assert_eq!(x, x); } s(|x: Int| x)
+=== json by to_json | C023
+fn s<T>(x: T) -> Str { x.to_json() } s("a".bytes())
+=== json by to_yaml | C023
+fn s<T>(x: T) -> Str { x.to_yaml() } s("a".bytes())
+=== json as an argument | C023
+fn j(x: Json) -> Json { x } fn s<T>(x: T) -> Json { j({a: x}) } s("a".bytes())
+=== csv | C023
+fn s<T>(xs: [T]) -> Str { xs.csv() } s([1])
+=== csv fine | ?
+struct R { a: Int } fn s<T>(xs: [T]) -> Str { xs.csv() } s([R { a: 1 }])
+=== csv cell T | C023
+fn s<T>(x: T) -> Str { [{a: x}].csv() } s([1])
+=== csv option cell of T | ?
+fn s<T>(x: T) -> Str { [{a: Some(x)}].csv() } s(1)
+=== read csv | C023
+fn s<T>(t: Str) -> [T] { t.csv() } let x: [Int] = s("a\n1"); x
+=== read csv fine | [{"a":1}]
+struct R { a: Int } fn s<T>(t: Str) -> [T] { t.csv() } let x: [R] = s("a\n1"); x.to_json()
+=== jsonl | C023
+fn s<T>(t: Str) -> [T] { t.jsonl() } let x: [Bytes] = s("1"); x.len()
+=== read to | C023
+fn s<T>(j: Json) -> T { j.to() } let x: Range = s(1); 1
+=== T is a function that is compared deep | C023
+struct H { f: fn(Int) -> Int } fn s<T>(xs: [T]) -> [T] { xs.unique() } s([H { f: |x| x }]).len()
+=== T in an f-string in a list | C023
+fn s<T>(x: T) -> Str { f"{[x]}" } s(|x: Int| x)
+=== format through two | C023
+fn a<T>(x: T) -> Str { f"{x:.2}" } fn b<U>(x: U) -> Str { a(x) } b("a")
+=== two formats | ?
+fn a<T>(x: T) -> Str { f"{x:>5}|{x:05}" } a(1) + a(1.5)
+=== T compared with Json | ?
+fn a<T>(x: T, j: Json) -> Bool { j == x } a(1, 1)
+=== a contract needs it | C023
+fn a<T>(x: T) -> T ensures result == x { x } a(|x: Int| x)
+=== T is unit | ()
+fn a<T>(x: T) -> T { x } str(a(print("x")))
+=== T is Never | R008
+fn a<T>(x: T) -> T { x } let y: Int = a(fail("x")); y
+=== T from a range | [0,1,2]
+fn a<T>(xs: [T]) -> [T] { xs } a(0..3).to_json()
+=== T is a Range | ?
+fn a<T>(x: T) -> T { x } a(0..3).len()
+=== function value with T given on | [1,2]
+fn a<T>(x: T) -> T { x } fn m<T, U>(xs: [T], f: fn(T) -> U) -> [U] { xs.map(f) } m([1, 2], a).to_json()
+=== function value in a generic | [1, 2]
+fn a<T>(x: T) -> T { x } fn m<T>(xs: [T]) -> [T] { xs.map(a) } m([1, 2])
+=== effects through a function parameter | C060
+fn a<T>(x: T) -> T { write("a", "b"); x } a(1)
+=== effect in a contract through T | C061
+fn a<T>(x: T) -> T { print(x); x } fn b(x: Int) requires a(x) > 0 { } b(1)
+=== par_map of a generic | ["1", "2"]
+fn a<T>(x: T) -> Str { str(x) } [1, 2].par_map(a)
+=== generic that changes, lent items | [[2,4],["aa"]]
+fn dbl<T>(x: &mut T, f: fn(T, T) -> T) { x = f(x, x); } fn all<T>(xs: &mut [T], f: fn(T, T) -> T) { for x in xs { dbl(&mut x, f); } } let mut a = [1, 2]; let mut b = ["a"]; all(&mut a, |x, y| x + y); all(&mut b, |x, y| x + y); f"[{a},{b}]"
+=== literal pattern on T | C0
+fn a<T>(x: T) -> Int { match x { 1 => 1, _ => 0 } } a(1)
+=== index with a T | C0
+fn a<T>(xs: [Int], i: T) -> Int { xs[i] } a([1], 0)
+=== T in a range | C0
+fn a<T>(i: T) -> Int { (0..i).len() } a(1)
+=== Float in place of T by default | [1.5, 2.0]
+fn two<T>(x: T, y: T) -> [T] { [x, y] } two(1.5, 2)
+=== int variable and float | ?
+fn two<T>(x: T, y: T) -> [T] { [x, y] } let n = 2; two(1.5, n)
+=== int variable first and float | ?
+fn two<T>(x: T, y: T) -> [T] { [x, y] } let n = 2; two(n, 1.5)
+=== T is Json when Json is expected | ?
+fn id<T>(x: T) -> T { x } let j: Json = id(1); j
+=== struct against a record without a name | ?
+struct S { a: Int } fn same<T>(x: T, y: T) -> Bool { x == y } same(S { a: 1 }, {a: 1})
+=== the largest of an empty literal | C024
+fn len<T>(xs: [T]) -> Int { xs.len() } len([])
+## Programs of before
+=== mut parameter that does not change | 3
+fn f(mut n: Int) -> Int { n } f(3)
+=== and-mut before a value | 6
+fn f(xs: Vec<Int>) -> Int { xs.sum() } f(&mut vec![1, 2, 3])
+=== and-mut before a variable, plain parameter | 3
+fn f(xs: Vec<Int>) -> Int { xs.len() } let mut v = vec![1, 2, 3]; f(&mut v)
+=== slice with a mark | 5
+let mut xs = [1, 2, 3]; let mut s = 0; for x in &mut xs[1..] { s += x; } s
+=== slice with a mark that changes | C030
+let mut xs = [1, 2, 3]; for x in &mut xs[1..] { x += 1; } xs
+=== impl as a name | 2
+let impl = 2; impl
+=== self as a name | 2
+let self = 2; self
+=== function of the name Self or T | 1
+struct T { a: Int } fn f(x: T) -> Int { x.a } f(T { a: 1 })
+=== a function named iter_mut | 1
+fn enumerate(xs: [Int]) -> [Int] { [1] } let mut s = 0; for x in [5, 6].enumerate() { s += x; } s
+=== quotes that begin a lifetime | ["a", "b"]
+let a = ['a', 'b']; a
+## Repairs of 5958faa
+=== hidden twice | Some(Some(2))
+let mut t = Some(Some(1)); if let Some(t) = &mut t { if let Some(t) = &mut t { t += 1; } } t
+=== hidden, and the outer one used by another name | C030
+let mut t = [1]; let mut g = [t]; for t in &mut g { t.push(g.len()); } g
+=== hidden in a lambda | Some(2)
+[1].map(|k| { let mut t = Some(1); if let Some(t) = &mut t { t += k; } t })[0]
+=== hidden around a lambda that has the name | [2]
+let mut t = [1]; for t in &mut t { t += [1].map(|t| t).sum(); } t
+=== a guard with the hidden name | Some(2)
+let mut t = Some(1); match &mut t { Some(t) if t > 0 => { t += 1; } _ => {} } t
+=== hidden name of a position | C030
+let mut xs = [1, 2]; for (xs, x) in xs.iter_mut().enumerate() { x += xs; xs = 1; } xs
+=== hidden by the second name | [1, 3]
+let mut xs = [1, 2]; for (i, xs) in xs.iter_mut().enumerate() { xs += i; } xs
+## Operators for own types
+=== order: index, right side, then the place is read | [[12,20],["i","g"]]
+struct V { n: Int } impl V { fn add(self, o: V) -> V { V { n: self.n + o.n } } } let mut x = [V { n: 1 }, V { n: 20 }]; let mut log = []; x[{ log.push("i"); 0 }] += { log.push("g"); x[0].n = 10; V { n: 2 } }; f"[{x.map(|v| v.n).to_json()},{log.to_json()}]"
+=== the same with numbers | [[12,20],["i","g"]]
+let mut x = [1, 20]; let mut log = []; x[{ log.push("i"); 0 }] += { log.push("g"); x[0] = 10; 2 }; f"[{x.to_json()},{log.to_json()}]"
+=== the right side takes the item away | R002
+struct V { n: Int } impl V { fn add(self, o: V) -> V { V { n: self.n + o.n } } } let mut x = [V { n: 1 }]; x[0] += x.pop().or(V { n: 0 }); x
+=== the index variable moves in the right side | [11,20]
+struct V { n: Int } impl V { fn add(self, o: V) -> V { V { n: self.n + o.n } } } let mut x = [V { n: 1 }, V { n: 20 }]; let mut i = 0; x[i] += { i = 1; V { n: 10 } }; x.map(|v| v.n).to_json()
+=== error in add | (false, 1)
+struct V { n: Int } impl V { fn add(self, o: V) -> V { fail("no"); self } } let mut x = V { n: 1 }; let r = try { x += x; }; (r.is_ok(), x.n)
+=== error in add of a lent name | (false, [6, 2])
+struct V { n: Int } impl V { fn add(self, o: V) -> V { if self.n == 2 { fail("no"); } V { n: self.n + o.n } } } let mut xs = [V { n: 1 }, V { n: 2 }]; let r = try { for x in &mut xs { x += V { n: 5 }; } }; (r.is_ok(), xs.map(|v| v.n))
+=== a lent name and its place on the right | C030
+struct V { n: Int } impl V { fn add(self, o: V) -> V { V { n: self.n + o.n } } } let mut xs = [V { n: 1 }]; for x in &mut xs { x += xs[0]; } xs
+=== only the operator changes the lent name | [2]
+struct V { n: Int } impl V { fn mul(self, k: Int) -> V { V { n: self.n * k } } } let mut xs = [V { n: 1 }]; for x in &mut xs { x *= 2; } xs.map(|v| v.n)
+=== on self and a field of it | [3,5]
+struct V { n: Int } impl V { fn add(self, o: V) -> V { V { n: self.n + o.n } } fn up(&mut self, o: V) { self += o; self += o; } } struct S { v: V } fn go(s: &mut S) { s.v += V { n: 4 }; } let mut v = V { n: 1 }; v.up(V { n: 1 }); let mut s = S { v: V { n: 1 } }; go(&mut s); [v.n, s.v.n].to_json()
+=== on a parameter without a mark | C030
+struct V { n: Int } impl V { fn add(self, o: V) -> V { V { n: self.n + o.n } } } fn f(v: V) { v += v; } f(V { n: 1 })
+=== on a variable without mut | C030
+struct V { n: Int } impl V { fn add(self, o: V) -> V { V { n: self.n + o.n } } } let v = V { n: 1 }; v += v; v
+=== the result has another type | C023
+struct V { n: Int } impl V { fn mul(self, o: V) -> Int { self.n * o.n } } let mut v = V { n: 1 }; v *= v; v
+=== an operator of T | C023
+struct V { n: Int } impl V { fn add(self, o: V) -> V { V { n: self.n + o.n } } } fn two<T>(x: T) -> T { x + x } two(V { n: 1 })
+=== a function that is given to a T | 6
+struct V { n: Int } impl V { fn add(self, o: V) -> V { V { n: self.n + o.n } } } fn all<T>(xs: [T], z: T, f: fn(T, T) -> T) -> T { let mut s = z; for x in xs { s = f(s, x); } s } all([V { n: 1 }, V { n: 5 }], V { n: 0 }, |a, b| a + b).n
+=== the function itself as a value | 6
+struct V { n: Int } impl V { fn add(self, o: V) -> V { V { n: self.n + o.n } } } [V { n: 1 }, V { n: 5 }].fold(V { n: 0 }, V::add).n
+=== a lambda whose types are known late | 4
+struct V { n: Int } impl V { fn mul(self, k: Int) -> V { V { n: self.n * k } } } let f = |a, b| a * b; f(V { n: 2 }, 2).n
+=== late, a result that is Int | 6
+struct V { n: Int } impl V { fn mul(self, o: V) -> Int { self.n * o.n } } let f = |a, b| { let k: Int = a * b; k }; f(V { n: 2 }, V { n: 3 })
+=== late, a pattern on the result | true
+struct V { n: Int } impl V { fn sub(self, o: V) -> Int { self.n - o.n } } let f = |a, b| match a - b { 0 => true, _ => false }; f(V { n: 2 }, V { n: 2 })
+=== late, only the right side is known to be Int | 6
+struct V { n: Int } impl V { fn mul(self, k: Int) -> Int { self.n * k } } let f = |a| { let k: Int = a * 3; k }; f(V { n: 2 })
+=== late minus | -2
+struct V { n: Int } impl V { fn neg(self) -> Int { -self.n } } let f = |a| { let k: Int = -a; k }; f(V { n: 2 })
+=== late, a text | ab
+struct V { s: Str } impl V { fn add(self, o: V) -> Str { self.s + o.s } } let f = |a, b| { let k: Str = a + b; k }; f(V { s: "a" }, V { s: "b" })
+=== late += | C024
+struct V { n: Int } impl V { fn add(self, o: V) -> V { V { n: self.n + o.n } } } let f = |a| { let mut s = a; s += a; s }; f(V { n: 1 }).n
+=== right side late, left known | 3
+struct V { n: Int } impl V { fn add(self, o: V) -> V { V { n: self.n + o.n } } } let f = |b| (V { n: 1 } + b).n; f(V { n: 2 })
+=== left side late, right known | 3
+struct V { n: Int } impl V { fn add(self, o: V) -> V { V { n: self.n + o.n } } } let f = |a| (a + V { n: 1 }).n; f(V { n: 2 })
+=== a record without a name on the right | 3
+struct V { n: Int } impl V { fn add(self, o: V) -> V { V { n: self.n + o.n } } } (V { n: 1 } + {n: 2}).n
+=== fields in another order on the right | 13
+struct V { n: Int, m: Int } impl V { fn add(self, o: V) -> V { V { n: self.n * 10 + o.n, m: 0 } } } (V { n: 1, m: 5 } + {m: 7, n: 3}).n
+=== add that changes a place is no operator | C023
+struct B { xs: [Int] } impl B { fn add(&mut self, x: Int) { self.xs.push(x); } } let mut b = B { xs: [] }; b + 1
+=== and with += | C023
+struct B { xs: [Int] } impl B { fn add(&mut self, x: Int) { self.xs.push(x); } } let mut b = B { xs: [] }; b += 1; b
+=== order | C023
+struct V { n: Int } V { n: 1 } < V { n: 2 }
+=== equal compares contents | true
+struct V { n: Int } impl V { fn eq(self, o: V) -> Bool { false } } V { n: 1 } == V { n: 1 }
+=== an enum | 3
+enum E { A(Int), B } impl E { fn add(self, o: E) -> E { match (self, o) { (E::A(a), E::A(b)) => E::A(a + b), _ => E::B } } } match E::A(1) + E::A(2) { E::A(n) => n, _ => 0 }
+=== effect in an operator inside a contract | C061
+struct V { n: Int } impl V { fn add(self, o: V) -> V { print("x"); self } } fn f(v: V) requires (v + v).n > 0 { } f(V { n: 1 })
+=== effect in an operator without needs | C060
+struct V { n: Int } impl V { fn add(self, o: V) -> V { write("a", "b"); self } } V { n: 1 } + V { n: 1 }
+=== an operator that calls itself without end | R0
+struct V { n: Int } impl V { fn add(self, o: V) -> V { self + o } } V { n: 1 } + V { n: 1 }
+=== generic operator | (1, "a")
+struct V { n: Int } impl V { fn mul<T>(self, o: T) -> (Int, T) { (self.n, o) } } V { n: 1 } * "a"
+=== impl for two right sides | C011
+struct V { n: Int } impl Mul<Float> for V { type Output = V; fn mul(self, k: Float) -> V { self } } impl Mul<V> for V { type Output = Float; fn mul(self, k: V) -> Float { 1.0 } } 1
+=== impl of std::ops with a path and Self::Output | 3
+struct V { n: Int } impl std::ops::Add for V { type Output = Self; fn add(self, o: Self) -> Self::Output { V { n: self.n + o.n } } } (V { n: 1 } + V { n: 2 }).n
+=== with precedence | 11
+struct V { n: Int } impl V { fn add(self, o: V) -> V { V { n: self.n + o.n } } fn mul(self, k: Int) -> V { V { n: self.n * k } } } let a = V { n: 1 }; let b = V { n: 5 }; (a + b * 2).n
+=== += in the head of a match arm on a case | 3
+struct V { n: Int } impl V { fn add(self, o: V) -> V { V { n: self.n + o.n } } } let mut o = Some(V { n: 1 }); if let Some(v) = &mut o { v += V { n: 2 }; } o?.n
+=== += in a map with a missing key | R002
+struct V { n: Int } impl V { fn add(self, o: V) -> V { V { n: self.n + o.n } } } let mut m = {"a": V { n: 1 }}; m["b"] += V { n: 1 }; m
+=== return in the right side | 1
+struct V { n: Int } impl V { fn add(self, o: V) -> V { V { n: self.n + o.n } } } fn f(v: &mut V) -> Int { v += return 7; 0 } let mut v = V { n: 1 }; f(&mut v); v.n
+=== sum of own ones | C023
+struct V { n: Int } impl V { fn add(self, o: V) -> V { V { n: self.n + o.n } } } [V { n: 1 }].sum()
+## Fixes taken back though right? Only the messages count
+=== items changed and tested | ?
+struct E { life: Int } struct W { es: [E], dead: Int } impl W { fn go(&mut self) { for e in self.es { e.life -= 1; if e.life <= 0 { self.dead += 1; } } } } 1
+=== items changed and printed | ?
+struct E { life: Int } let mut es = [E { life: 2 }]; for e in es { e.life -= 1; print(e.life); } es
+=== a case changed and given on | ?
+struct E { life: Int } fn f(o: &mut Option<E>) -> Int { match o.or(E { life: 1 }) { e => { e.life -= 1; e.life } } } 1
+=== one use, nothing moves | ?
+let mut xs = [1, 2]; let e = &mut xs[0]; e += 1; xs
+=== one use, another name moves | ?
+let mut xs = [1, 2]; let mut k = 0; let e = &mut xs[0]; k += 1; e += 1; xs
+=== a parameter counted down and read by the loop only | ?
+fn f(n: Int) -> Int { let mut s = 0; while n > 0 { n -= 1; s += 1; } s } f(3)
+=== a parameter clamped, then used | ?
+fn f(n: Int) -> Int { if n > 9 { n = 9; } n * 2 } f(30)
+=== a list as a parameter that is sorted for the result | ?
+fn f(xs: [Int]) -> Int { xs.push(1); xs.sum() } f([1])
+=== else branch before the change in a loop | ?
+fn f(n: Int) -> Int { for i in 0..3 { if n > 5 { return n; } n += 2; } 0 } f(1)

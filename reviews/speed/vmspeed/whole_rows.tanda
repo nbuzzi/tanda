@@ -1,0 +1,6 @@
+struct Row { id: Int, name: Str, n: Int }
+fn cost(r: Row) -> Int { r.n * 2 + r.id }
+let mut rows = (0..100000).map(|i| Row { id: i, name: "x", n: i % 10 });
+let mut t = 0;
+for k in 0..5 { for r in rows { t += cost(r); } for i in 0..rows.len() { let mut r = rows[i]; r.n += 1; rows[i] = r; } }
+(t, rows.sort_by(|r| -r.n).take(2))

@@ -1,0 +1,32 @@
+lines 1000: parse 38.0 ms, check 3.4 ms, lower 5.8 ms, x64 6.9 ms; 133729 bytes of code, largest function 15004 values 4002 blocks
+lines 2000: parse 6.0 ms, check 6.8 ms, lower 21.6 ms, x64 46.3 ms; 267377 bytes of code, largest function 30004 values 8002 blocks
+lines 4000: parse 22.6 ms, check 14.5 ms, lower 64.9 ms, x64 192.1 ms; 535217 bytes of code, largest function 60004 values 16002 blocks
+lines 8000: parse 131.6 ms, check 70.2 ms, lower 101.7 ms, x64 245.6 ms; 1071009 bytes of code, largest function 120004 values 32002 blocks
+live 1000: parse 1.9 ms, check 8.6 ms, lower 63.8 ms, x64 78.6 ms; 103057 bytes of code, largest function 11005 values 4002 blocks
+live 2000: parse 4.2 ms, check 39.7 ms, lower 139.3 ms, x64 186.5 ms; 206577 bytes of code, largest function 22005 values 8002 blocks
+live 4000: parse 16.0 ms, check 119.2 ms, lower 803.5 ms, x64 974.1 ms; 413617 bytes of code, largest function 44005 values 16002 blocks
+live 8000: parse 19.7 ms, check 214.0 ms, lower 3113.7 ms, x64 5674.7 ms; 827713 bytes of code, largest function 88005 values 32002 blocks
+prints 1000: parse 6.0 ms, check 6.9 ms, lower 72.2 ms, x64 26.3 ms; 380797 bytes of code, largest function 23002 values 6002 blocks
+prints 2000: parse 8.5 ms, check 77.4 ms, lower 74.6 ms, x64 75.1 ms; 761789 bytes of code, largest function 46002 values 12002 blocks
+prints 4000: parse 21.4 ms, check 46.9 ms, lower 146.3 ms, x64 160.1 ms; 1523789 bytes of code, largest function 92002 values 24002 blocks
+prints 8000: parse 51.8 ms, check 27.1 ms, lower 168.5 ms, x64 298.7 ms; 3047789 bytes of code, largest function 184002 values 48002 blocks
+texts 1000: called `Result::unwrap()` on an `Err` value: Any { .. }
+texts 2000: called `Result::unwrap()` on an `Err` value: Any { .. }
+texts 4000: called `Result::unwrap()` on an `Err` value: Any { .. }
+texts 8000: called `Result::unwrap()` on an `Err` value: Any { .. }
+ifs 1000: parse 48.5 ms, check 10.1 ms, lower 27.5 ms, x64 58.6 ms; 150001 bytes of code, largest function 19005 values 7002 blocks
+ifs 2000: parse 15.1 ms, check 15.8 ms, lower 30.6 ms, x64 33.4 ms; 301009 bytes of code, largest function 38005 values 14002 blocks
+ifs 4000: parse 50.0 ms, check 23.7 ms, lower 67.2 ms, x64 66.4 ms; 603009 bytes of code, largest function 76005 values 28002 blocks
+ifs 8000: parse 83.8 ms, check 41.4 ms, lower 117.9 ms, x64 235.2 ms; 1206801 bytes of code, largest function 152005 values 56002 blocks
+list 1000: parse 0.3 ms, check 1.3 ms, lower 0.4 ms, x64 0.1 ms; 225 bytes of code, largest function 11 values 3 blocks
+list 2000: parse 0.7 ms, check 1.3 ms, lower 0.1 ms, x64 0.1 ms; 225 bytes of code, largest function 11 values 3 blocks
+list 4000: parse 1.4 ms, check 1.8 ms, lower 0.1 ms, x64 0.1 ms; 225 bytes of code, largest function 11 values 3 blocks
+list 8000: parse 3.1 ms, check 2.1 ms, lower 0.1 ms, x64 0.1 ms; 225 bytes of code, largest function 11 values 3 blocks
+records 1000: parse 3.0 ms, check 2.1 ms, lower 0.1 ms, x64 0.1 ms; 145 bytes of code, largest function 4 values 1 blocks
+records 2000: parse 12.7 ms, check 3.8 ms, lower 0.1 ms, x64 0.1 ms; 145 bytes of code, largest function 4 values 1 blocks
+records 4000: parse 11.8 ms, check 9.4 ms, lower 0.1 ms, x64 0.2 ms; 145 bytes of code, largest function 4 values 1 blocks
+records 8000: parse 26.4 ms, check 23.0 ms, lower 4.9 ms, x64 0.1 ms; 145 bytes of code, largest function 4 values 1 blocks
+funcs 1000: parse 9.1 ms, check 161.1 ms, lower 34.8 ms, x64 26.4 ms; 329073 bytes of code, largest function 20004 values 8002 blocks
+funcs 2000: parse 17.2 ms, check 15.4 ms, lower 56.5 ms, x64 65.3 ms; 658065 bytes of code, largest function 40004 values 16002 blocks
+funcs 4000: parse 51.7 ms, check 82.1 ms, lower 99.6 ms, x64 213.3 ms; 1316065 bytes of code, largest function 80004 values 32002 blocks
+funcs 8000: parse 69.8 ms, check 77.1 ms, lower 243.3 ms, x64 360.4 ms; 2632065 bytes of code, largest function 160004 values 64002 blocks

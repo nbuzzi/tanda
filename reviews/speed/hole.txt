@@ -1,0 +1,10 @@
+struct P { a: Int, b: Float }
+let ps = [P { a: 10, b: 1.5 }, P { a: 20, b: 2.5 }];
+ps.map(|p| { let f = |k: Int| f"{p}"; f"{p.a} {f(1)}" })
+=====
+struct P { a: Int, b: Float }
+let ps = [P { a: 10, b: 1.5 }, P { a: 20, b: 2.5 }];
+let mut out: [Str] = [];
+for p in ps { let f = |k: Int| f"{p}"; out.push(f"{p.a} {f(1)}"); }
+out
+=====

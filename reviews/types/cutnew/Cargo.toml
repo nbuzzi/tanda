@@ -1,0 +1,18 @@
+[package]
+name = "review-cutnew"
+version = "0.0.0"
+edition = "2021"
+[dependencies]
+tanda-core = { path = "../cutnewsrc/crates/core" }
+tanda-std = { path = "../cutnewsrc/crates/std" }
+tanda-syntax = { path = "../cutnewsrc/crates/syntax" }
+tanda-check = { path = "../cutnewsrc/crates/check" }
+tanda-vm = { path = "../cutnewsrc/crates/vm" }
+[profile.release]
+debug = false
+debug-assertions = true
+[workspace]
+
+[[bin]]
+name = "review-cutnew"
+path = "../cut/src/main.rs"

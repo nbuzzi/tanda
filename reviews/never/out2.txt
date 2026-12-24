@@ -1,0 +1,19 @@
+load of the laboratory: 32 of 12
+target/both/own: OK
+target/both/main: OK
+######## random programs against a model
+programs 1500 {'same': 1438, 'same Str': 442, 'same Int': 364, 'same Bytes': 217, 'same list': 415}
+"a" + { return "b"; }                own: exit 0 ['true', '1'] ''   main: exit -6 [''] "unknown>' (1301232) has overflowed its stack\nfatal runtime error: stack overflow, aborting"
+[1] + { return [2]; }                own: exit 0 ['true', '1'] ''   main: exit -6 [''] "unknown>' (1301468) has overflowed its stack\nfatal runtime error: stack overflow, aborting"
+"a" + ({ return "b"; } + "c")        own: exit 0 ['true', '1'] ''   main: exit -6 [''] "unknown>' (1301836) has overflowed its stack\nfatal runtime error: stack overflow, aborting"
+({ return "b"; }) + "a"              own: exit 0 ['true', '1'] ''   main: exit -6 [''] "unknown>' (1302093) has overflowed its stack\nfatal runtime error: stack overflow, aborting"
+"a" + fail("e")                      own: exit 0 ['false', '1'] ''   main: exit -6 [''] "unknown>' (1302522) has overflowed its stack\nfatal runtime error: stack overflow, aborting"
+"a" + { return "b"; } + "c"          own: exit 0 ['true', '1'] ''   main: exit -6 [''] "unknown>' (1302682) has overflowed its stack\nfatal runtime error: stack overflow, aborting"
+f"{"a" + { return "b"; }}"           own: exit 0 ['true', '1'] ''   main: exit -6 [''] "unknown>' (1302877) has overflowed its stack\nfatal runtime error: stack overflow, aborting"
+######## tanda-check --test mixed
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.02s
+######## tanda-vm --test source a_value_that_never_comes
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 10.88s
+######## tanda-cli --test binary
+test result: ok. 41 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.15s
+######## end

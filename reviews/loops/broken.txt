@@ -1,0 +1,118 @@
+### unknown label near
+'outer: for x in [1] { for y in [1] { break 'outr; } }
+### unknown label one letter
+'a: for x in [1, 2] { for y in [1, 2] { print("p"); break 'b; } }
+### unknown label two of one letter
+'a: for x in [1, 2] { 'c: for y in [1, 2] { print("p"); break 'b; } }
+### unknown of row col
+'row: for x in [1, 2] { 'rows: for y in [1, 2] { print("p"); continue 'rowz; } }
+### continue label value
+'a: loop { continue 'a 5 }
+### continue text
+loop { continue 'a' }
+### continue value
+loop { continue 5 }
+### break label missing semicolon
+let mut n = 0; 'a: loop { n += 1; if n > 1 { break 'a } n += 1 print("x") }
+### break two values
+let v = loop { break 1 2 }; v
+### break label two values
+let v = 'a: loop { break 'a 1 'x' }; v
+### label without colon
+'a for x in [1] { break 'a }
+### label not closed text
+let x = 'a: loop;
+x
+### label double colon
+'a:: for x in [1] { }
+### label with quotes
+'a': for x in [1] { break 'a' }
+### double quoted label
+"a": for x in [1] { break "a" }
+### bare label
+a: for x in [1] { break a }
+### bare break label
+'a: for x in [1] { break a }
+### bare break of a loop
+let a = 1; 'a: loop { break a }
+### break option some
+fn f() -> Option<Int> { loop { break 5 } }
+f()
+### break str
+let s: Str = loop { break 5 }; s
+### break value of for
+let v = for x in [1] { break x }; v
+### loop ; result
+fn f() -> Int { loop { break 5 }; }
+f()
+### loop unit
+fn f() -> Int { loop { break; } }
+f()
+### while let missing Some
+let mut xs = [1]; while let x = xs.pop() { print(x) }
+### while let some of int
+while let Some(x) = 5 { break }
+### while let == 
+let mut xs = [1]; while let Some(x) == xs.pop() { print(x) }
+### while let no let
+let mut xs = [1]; while Some(x) = xs.pop() { print(x) }
+### while let bad name
+let mut xs = [1]; while let Sme(x) = xs.pop() { print(x) }
+### while let and
+let mut xs = [1]; while let Some(x) = xs.pop() && x > 0 { print(x) }
+### walrus
+let mut xs = [1]; while (x := xs.pop()) { print(x) }
+### default some
+fn f(a: Option<Int> = 5) -> Int { a.or(0) }
+f()
+### default str
+fn f(a: Str = 5) -> Str { a }
+f()
+### default list
+fn f(a: [Int] = 5) -> Int { a.len() }
+f()
+### default null
+fn f(a: Option<Int> = null) -> Int { a.or(0) }
+f()
+### default python
+def f(a: Int = 1) -> Int { a }
+f()
+### default without type
+fn f(a = 1) -> Int { a }
+f()
+### default colon result
+fn f(a: Int = 1): Int { a }
+f()
+### default name wrong
+const LIMIT = 5;
+fn f(a: Int = LIMT) -> Int { a }
+f()
+### default string single
+fn f(a: Str = 'x: for y', b: Str = 'b') -> Str { a + b }
+f()
+### default named
+fn f(a: Int, b: Int = 2) -> Int { a + b }
+f(1, b = 3)
+### default needs
+fn f(a: Str = "o.txt") { write(a, "x") }
+f()
+### default == 
+fn f(a: Int == 1) -> Int { a }
+f()
+### default :=
+fn f(a: Int := 1) -> Int { a }
+f()
+### default order fix
+fn f(a: Int = 1, b: Int) -> Int { a + b }
+f(1)
+### loop result unused text
+loop { break "a" }
+print("x")
+### break if
+let mut n = 0; loop { n += 1; break if n > 3 { } }
+n
+### break if python
+let mut n = 0; loop { n += 1; break if n > 3; }
+n
+### return in lambda label
+'a: for x in [1, 2] { [1, 2].each(|y| { if y == 1 { continue 'a } }) }

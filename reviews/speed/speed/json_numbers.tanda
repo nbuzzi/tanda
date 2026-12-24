@@ -1,0 +1,3 @@
+let xs = read("numbers.json").json::<[Float]>();
+let ys = read("ints.json").json::<[Int]>();
+f"{xs.len()} {ys.len()}"

@@ -1,0 +1,2 @@
+needs write("many")
+for f in files("many/**/*") { edit(f.path, "old name", "new name"); }

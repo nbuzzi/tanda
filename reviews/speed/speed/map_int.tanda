@@ -1,0 +1,4 @@
+let m = (0..2000).map(|k| (k, 1)).to_map();
+let mut n = 0;
+for r in 0..150 { for k in 0..2000 { n += m[k]; if m.has(k) { n += m.get(k).or(0); } } }
+n

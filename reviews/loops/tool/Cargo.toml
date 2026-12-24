@@ -1,0 +1,22 @@
+[package]
+name = "review-tool"
+version = "0.0.0"
+edition = "2021"
+
+[dependencies]
+new_core = { package = "tanda-core", path = "../../crates/core" }
+new_syntax = { package = "tanda-syntax", path = "../../crates/syntax" }
+new_check = { package = "tanda-check", path = "../../crates/check" }
+new_vm = { package = "tanda-vm", path = "../../crates/vm" }
+old_core = { package = "tanda-core", path = "../old/crates/core" }
+old_syntax = { package = "tanda-syntax", path = "../old/crates/syntax" }
+old_check = { package = "tanda-check", path = "../old/crates/check" }
+old_vm = { package = "tanda-vm", path = "../old/crates/vm" }
+serde_json = "1"
+
+[workspace]
+
+[profile.dev]
+opt-level = 1
+debug = 0
+overflow-checks = true

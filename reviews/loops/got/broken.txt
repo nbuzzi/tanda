@@ -1,0 +1,182 @@
+## unknown label near
+   "'outer: for x in [1] { for y in [1] { break 'outr; } }"
+   [2] C010 1:45 no loop 'outr around this, did you mean "'outer"? fix: 'outer | 'outer: for x in [1] { for y in [1] { break 'outr; } }
+   FIXED "'outer: for x in [1] { for y in [1] { break 'outer; } }"
+   [0] ok
+## unknown label one letter
+   '\'a: for x in [1, 2] { for y in [1, 2] { print("p"); break \'b; } }'
+   [2] C010 1:59 no loop 'b around this, did you mean "'a"? fix: 'a | 'a: for x in [1, 2] { for y in [1, 2] { print("p"); break 'b; } }
+   FIXED '\'a: for x in [1, 2] { for y in [1, 2] { print("p"); break \'a; } }'
+   [0] p
+## unknown label two of one letter
+   '\'a: for x in [1, 2] { \'c: for y in [1, 2] { print("p"); break \'b; } }'
+   [2] C010 1:63 no loop 'b around this, did you mean "'c"? fix: 'c | 'a: for x in [1, 2] { 'c: for y in [1, 2] { print("p"); break 'b; } }
+   FIXED '\'a: for x in [1, 2] { \'c: for y in [1, 2] { print("p"); break \'c; } }'
+   [0] p | p
+## unknown of row col
+   '\'row: for x in [1, 2] { \'rows: for y in [1, 2] { print("p"); continue \'rowz; } }'
+   [2] C010 1:71 no loop 'rowz around this, did you mean "'rows"? fix: 'rows | 'row: for x in [1, 2] { 'rows: for y in [1, 2] { print("p"); continue 'rowz; } }
+   FIXED '\'row: for x in [1, 2] { \'rows: for y in [1, 2] { print("p"); continue \'rows; } }'
+   [0] p | p | p | p
+## continue label value
+   "'a: loop { continue 'a 5 }"
+   [2] P001 1:24 expected `;`, found `5` fix: ; | 'a: loop { continue 'a 5 }
+   FIXED "'a: loop { continue 'a; 5 }"
+   [1] R009 1:5 it took more than 3 s | 'a: loop { continue 'a; 5 }
+## continue text
+   "loop { continue 'a' }"
+   [2] P001 1:17 expected `;`, found a text fix: ; | loop { continue 'a' }
+   FIXED "loop { continue; 'a' }"
+   [1] R009 1:1 it took more than 3 s | loop { continue; 'a' }
+## continue value
+   'loop { continue 5 }'
+   [2] P001 1:17 expected `;`, found `5` fix: ; | loop { continue 5 }
+   FIXED 'loop { continue; 5 }'
+   [1] R009 1:1 it took more than 3 s | loop { continue; 5 }
+## break label missing semicolon
+   'let mut n = 0; \'a: loop { n += 1; if n > 1 { break \'a } n += 1 print("x") }'
+   [2] P001 1:64 expected `;`, found `print` fix: ; | let mut n = 0; 'a: loop { n += 1; if n > 1 { break 'a } n += 1 print("x") }
+   FIXED 'let mut n = 0; \'a: loop { n += 1; if n > 1 { break \'a } n += 1; print("x") }'
+   [0] x
+## break two values
+   'let v = loop { break 1 2 }; v'
+   [2] P001 1:24 expected `;`, found `2` fix: ; | let v = loop { break 1 2 }; v
+   FIXED 'let v = loop { break 1; 2 }; v'
+   [0] 1
+## break label two values
+   "let v = 'a: loop { break 'a 1 'x' }; v"
+   [2] P001 1:31 expected `;`, found a text fix: ; | let v = 'a: loop { break 'a 1 'x' }; v
+   FIXED "let v = 'a: loop { break 'a 1; 'x' }; v"
+   [0] 1
+## label without colon
+   "'a for x in [1] { break 'a }"
+   [2] P007 1:26 a quote inside of a text is written `\"` | 'a for x in [1] { break 'a }
+## label not closed text
+   "let x = 'a: loop;\nx"
+   [2] P001 1:17 expected `{`, found `;` | let x = 'a: loop;
+## label double colon
+   "'a:: for x in [1] { }"
+   [2] P003 1:1 this text is not closed, expected `'` | 'a:: for x in [1] { }
+## label with quotes
+   "'a': for x in [1] { break 'a' }"
+   [2] P007 1:4 this block begins with a field: a record as the value of a block is written `Row { ... }` or `({ ... })` | 'a': for x in [1] { break 'a' }
+## double quoted label
+   '"a": for x in [1] { break "a" }'
+   [2] P007 1:4 this block begins with a field: a record as the value of a block is written `Row { ... }` or `({ ... })` | "a": for x in [1] { break "a" }
+## bare label
+   'a: for x in [1] { break a }'
+   [2] P007 1:2 this block begins with a field: a record as the value of a block is written `Row { ... }` or `({ ... })` | a: for x in [1] { break a }
+## bare break label
+   "'a: for x in [1] { break a }"
+   [2] C050 1:26 only a loop gets a value from break, and this is a for: put it in a variable before | 'a: for x in [1] { break a }
+## bare break of a loop
+   "let a = 1; 'a: loop { break a }"
+   [0] 1
+## break option some
+   'fn f() -> Option<Int> { loop { break 5 } }\nf()'
+   [2] C023 1:38 expected Option<Int>, found Int: write Some(...) fix: Some(5) | fn f() -> Option<Int> { loop { break 5 } }
+   FIXED 'fn f() -> Option<Int> { loop { break Some(5) } }\nf()'
+   [0] 5
+## break str
+   'let s: Str = loop { break 5 }; s'
+   [2] C023 1:27 expected Str, found Int fix: "5" | let s: Str = loop { break 5 }; s
+   FIXED 'let s: Str = loop { break "5" }; s'
+   [0] 5
+## break value of for
+   'let v = for x in [1] { break x }; v'
+   [2] C050 1:30 only a loop gets a value from break, and this is a for: put it in a variable before | let v = for x in [1] { break x }; v
+## loop ; result
+   'fn f() -> Int { loop { break 5 }; }\nf()'
+   [2] C023 1:4 f has to give back Int, and ends without a value: leave out the last ; | fn f() -> Int { loop { break 5 }; }
+## loop unit
+   'fn f() -> Int { loop { break; } }\nf()'
+   [2] C023 1:24 expected Int, found (): this has no value | fn f() -> Int { loop { break; } }
+## while let missing Some
+   'let mut xs = [1]; while let x = xs.pop() { print(x) }'
+   [1] 1 | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | None | Non
+## while let some of int
+   'while let Some(x) = 5 { break }'
+   [2] C041 1:11 this pattern is for Option<_>, and the value is Int | while let Some(x) = 5 { break }
+## while let == 
+   'let mut xs = [1]; while let Some(x) == xs.pop() { print(x) }'
+   [2] P001 1:37 expected `=` and a value, found `==` | let mut xs = [1]; while let Some(x) == xs.pop() { print(x) }
+## while let no let
+   'let mut xs = [1]; while Some(x) = xs.pop() { print(x) }'
+   [2] P001 1:33 expected `==` to compare, found `=` fix: == | let mut xs = [1]; while Some(x) = xs.pop() { print(x) }
+   FIXED 'let mut xs = [1]; while Some(xs) == xs.pop() { print(xs) }'
+   [2] C023 1:25 == does not work on Option<[Int]> and Option<Int>: they are never equal | let mut xs = [1]; while Some(xs) == xs.pop() { print(xs) }
+## while let bad name
+   'let mut xs = [1]; while let Sme(x) = xs.pop() { print(x) }'
+   [2] C041 1:29 Sme is not a case of Option<Int> | let mut xs = [1]; while let Sme(x) = xs.pop() { print(x) }
+## while let and
+   'let mut xs = [1]; while let Some(x) = xs.pop() && x > 0 { print(x) }'
+   [2] P007 1:39 `while let` takes one value, put the other condition in an `if` inside of it | let mut xs = [1]; while let Some(x) = xs.pop() && x > 0 { print(x) }
+## walrus
+   'let mut xs = [1]; while (x := xs.pop()) { print(x) }'
+   [2] P001 1:28 expected `,` or `)`, found `:`. The `(` is from line 1 | let mut xs = [1]; while (x := xs.pop()) { print(x) }
+## default some
+   'fn f(a: Option<Int> = 5) -> Int { a.or(0) }\nf()'
+   [2] C023 1:23 expected Option<Int>, found Int: write Some(...) fix: Some(5) | fn f(a: Option<Int> = 5) -> Int { a.or(0) }
+   FIXED 'fn f(a: Option<Int> = Some(5)) -> Int { a.or(0) }\nf()'
+   [0] 5
+## default str
+   'fn f(a: Str = 5) -> Str { a }\nf()'
+   [2] C023 1:15 expected Str, found Int fix: "5" | fn f(a: Str = 5) -> Str { a }
+   FIXED 'fn f(a: Str = "5") -> Str { a }\nf()'
+   [0] 5
+## default list
+   'fn f(a: [Int] = 5) -> Int { a.len() }\nf()'
+   [2] C023 1:17 expected [Int], found Int: write [...] fix: [5] | fn f(a: [Int] = 5) -> Int { a.len() }
+   FIXED 'fn f(a: [Int] = [5]) -> Int { a.len() }\nf()'
+   [0] 1
+## default null
+   'fn f(a: Option<Int> = null) -> Int { a.or(0) }\nf()'
+   [2] C010 1:23 no name "null": there is no null, what may be missing is an Option: None | fn f(a: Option<Int> = null) -> Int { a.or(0) }
+## default python
+   'def f(a: Int = 1) -> Int { a }\nf()'
+   [2] P007 1:1 a function begins with `fn`: `fn f(x: Int) -> Int { ... }` | def f(a: Int = 1) -> Int { a }
+## default without type
+   'fn f(a = 1) -> Int { a }\nf()'
+   [2] P001 1:8 expected `:` and the type of `a`, found `=` | fn f(a = 1) -> Int { a }
+## default colon result
+   'fn f(a: Int = 1): Int { a }\nf()'
+   [2] P001 1:17 expected `->` before the type of the result fix:  -> | fn f(a: Int = 1): Int { a }
+   FIXED 'fn f(a: Int = 1) -> Int { a }\nf()'
+   [0] 1
+## default name wrong
+   'const LIMIT = 5;\nfn f(a: Int = LIMT) -> Int { a }\nf()'
+   [2] C010 2:15 no name "LIMT", did you mean "LIMIT"? fix: LIMIT | fn f(a: Int = LIMT) -> Int { a }
+   FIXED 'const LIMIT = 5;\nfn f(a: Int = LIMIT) -> Int { a }\nf()'
+   [0] 5
+## default string single
+   "fn f(a: Str = 'x: for y', b: Str = 'b') -> Str { a + b }\nf()"
+   [0] x: for yb
+## default named
+   'fn f(a: Int, b: Int = 2) -> Int { a + b }\nf(1, b = 3)'
+   [2] C022 2:6 arguments have no names: leave out b = and write them in the order of the parameters | f(1, b = 3)
+## default needs
+   'fn f(a: Str = "o.txt") { write(a, "x") }\nf()'
+   [2] C060 1:26 the program uses write and does not say so: add needs write fix: needs write | fn f(a: Str = "o.txt") { write(a, "x") }
+   FIXED 'needs write\nfn f(a: Str = "o.txt") { write(a, "x") }\nf()'
+   [0] + o.txt +1
+## default == 
+   'fn f(a: Int == 1) -> Int { a }\nf()'
+   [2] P001 1:13 expected `,` or `)`, found `==`. The `(` is from line 1 | fn f(a: Int == 1) -> Int { a }
+## default :=
+   'fn f(a: Int := 1) -> Int { a }\nf()'
+   [2] P001 1:13 expected `,` or `)`, found `:`. The `(` is from line 1 | fn f(a: Int := 1) -> Int { a }
+## default order fix
+   'fn f(a: Int = 1, b: Int) -> Int { a + b }\nf(1)'
+   [2] P001 1:24 expected `=` and a value for `b`, like the parameter before it, found `)` | fn f(a: Int = 1, b: Int) -> Int { a + b }
+## loop result unused text
+   'loop { break "a" }\nprint("x")'
+   [0] x
+## break if
+   'let mut n = 0; loop { n += 1; break if n > 3 { } }\nn'
+   [0] 1
+## break if python
+   'let mut n = 0; loop { n += 1; break if n > 3; }\nn'
+   [2] P001 1:45 expected `{`, found `;` | let mut n = 0; loop { n += 1; break if n > 3; }
+## return in lambda label
+   "'a: for x in [1, 2] { [1, 2].each(|y| { if y == 1 { continue 'a } }) }"
+   [2] C050 1:53 continue cannot leave the function that it is in, and 'a is a loop around that one | 'a: for x in [1, 2] { [1, 2].each(|y| { if y == 1 { continue 'a } }) }

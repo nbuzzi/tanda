@@ -1,0 +1,20 @@
+total 578249992
+     274936936  47.5%  <tanda_vm::exec::Vm>::run
+     167996246  29.1%  core::slice::sort::unstable::quicksort::quicksort::<i64, <i64 as core::cmp::PartialOrd>::lt>'2
+      29000000   5.0%  <alloc::sync::Arc<alloc::vec::Vec<tanda_core::value::Value>>>::make_mut
+      24000241   4.2%  <tanda_std::lists::TABLE::{closure#10} as core::ops::function::FnOnce<(&[tanda_core::value::Value], &[tanda_co
+      19421406   3.4%  core::slice::sort::unstable::quicksort::quicksort::<i64, <i64 as core::cmp::PartialOrd>::lt>
+      19000000   3.3%  tanda_vm::values::items
+      16000000   2.8%  core::ptr::drop_glue::<tanda_core::value::Value>'2
+      12000058   2.1%  <alloc::sync::Arc<alloc::vec::Vec<tanda_core::value::Value>>>::drop_slow
+       8000308   1.4%  core::ptr::drop_glue::<tanda_core::value::Value>
+       4124634   0.7%  core::slice::sort::shared::pivot::median3_rec::<i64, <i64 as core::cmp::PartialOrd>::lt>'2
+       1388462   0.2%  core::slice::sort::shared::pivot::median3_rec::<i64, <i64 as core::cmp::PartialOrd>::lt>
+       1021189   0.2%  0x0000000000197bc0
+        314565   0.1%  0x0000000000010720
+         93579   0.0%  0x000000000000ba10
+Traceback (most recent call last):
+  File "~/.labctl-work/tanda-pc-tanda-native-review/x64work/src/review-x64/hot.py", line 33, in <module>
+    base = min(addr); code = open(prefix + ".bin", "rb").read()
+                             ~~~~^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '~/.labctl-work/tanda-pc-tanda-native-review/x64work/none.bin'

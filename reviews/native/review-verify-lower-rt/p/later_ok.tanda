@@ -1,0 +1,3 @@
+let mut s = [str(1)];
+let t = s;
+assert s == [], { s = []; "msg" };

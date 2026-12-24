@@ -1,0 +1,4 @@
+needs sound
+tone("sine", 440.0, 60.0).play(1.0);
+wait(1.0);
+"left"

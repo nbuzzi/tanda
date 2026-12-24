@@ -1,0 +1,3 @@
+# get.sh NAME...
+cd ~/AppData/Local/Temp/claude/s/337187745920/scratchpad/lower-rt/lr-out
+for f in stages "$@"; do timeout 60 bash ~/tanda-lang/lab.sh --get tanda-native-review "lr-out/$f" . 2>&1 | tail -1; done; cat stages

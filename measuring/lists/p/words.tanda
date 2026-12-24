@@ -1,0 +1,4 @@
+let t = (0..300000).map(|i| f"w{i % 1000} b").join(" ");
+let mut n = 0;
+for w in t.words() { n += w.len(); }
+(n, t.split(" ").len(), t.chars().len(), t.words().unique().len())

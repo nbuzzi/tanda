@@ -1,0 +1,105 @@
+// The messages of the engine, as engine/engine.h describes them: packed, little-endian, 8 bytes in front of each.
+const ADD_SOURCE = 1;
+const SHOW_SOURCE = 2;
+const LEVEL = 3;
+const START = 4;
+const STOP = 5;
+
+enum Event {
+  Ready(Int),
+  Live(Bool),
+  // frames, bytes, dropped
+  Counters(Int, Int, Int),
+  // source and dB
+  Levels([(Int, Float)]),
+  Trouble(Int, Str),
+  Unknown(Int),
+}
+
+struct Message { number: Int, event: Event }
+
+fn packed_text(text: Str) -> Bytes {
+  let data = text.bytes();
+  data.len().bytes_le(2) + data
+}
+
+fn flag(on: Bool) -> Bytes { if on { 1.bytes_le(1) } else { 0.bytes_le(1) } }
+
+fn message(kind: Int, number: Int, body: Bytes) -> Bytes {
+  kind.bytes_le(2) + body.len().bytes_le(2) + number.bytes_le(4) + body
+}
+
+fn add_source(number: Int, id: Int, kind: Int, name: Str) -> Bytes {
+  message(ADD_SOURCE, number, id.bytes_le(4) + kind.bytes_le(1) + packed_text(name))
+}
+
+fn show_source(number: Int, id: Int, on: Bool) -> Bytes {
+  message(SHOW_SOURCE, number, id.bytes_le(4) + flag(on))
+}
+
+fn set_level(number: Int, id: Int, gain: Float, mute: Bool) -> Bytes {
+  message(LEVEL, number, id.bytes_le(4) + gain.bytes_le(4) + flag(mute))
+}
+
+fn start_stream(number: Int, kbit: Int, fps: Int, address: Str) -> Bytes {
+  message(START, number, kbit.bytes_le(4) + fps.bytes_le(2) + packed_text(address))
+}
+
+fn stop_stream(number: Int) -> Bytes { message(STOP, number, "".bytes()) }
+
+// int_le reads without a sign, so a number that can be negative needs this.
+fn signed(n: Int, size: Int) -> Int {
+  let half = 1.shl(8 * size - 1);
+  if n >= half { n - 2 * half } else { n }
+}
+
+fn text_at(body: Bytes, at: Int) -> Str {
+  let size = body.int_le(at, 2);
+  body[at + 2..at + 2 + size].text()
+}
+
+fn event(kind: Int, body: Bytes) -> Event {
+  match kind {
+    100 => Event::Ready(body.int_le(0, 4)),
+    101 => Event::Live(body.int_le(0, 1) == 1),
+    102 => Event::Counters(body.int_le(0, 8), body.int_le(8, 8), body.int_le(16, 4)),
+    103 => Event::Levels((0..body.int_le(0, 2)).map(|i| {
+      (body.int_le(2 + i * 6, 4), signed(body.int_le(6 + i * 6, 2), 2).float() / 100.0)
+    })),
+    104 => Event::Trouble(signed(body.int_le(0, 4), 4), text_at(body, 4)),
+    _ => Event::Unknown(kind),
+  }
+}
+
+// All events in the first `size` bytes.
+fn events(data: Bytes, size: Int) -> [Message] {
+  let mut found: [Message] = [];
+  let mut at = 0;
+  while at < size {
+    let end = at + 8 + data.int_le(at + 2, 2);
+    found.push(Message { number: data.int_le(at + 4, 4), event: event(data.int_le(at, 2), data[at + 8..end]) });
+    at = end;
+  }
+  found
+}
+
+test "a command as the engine expects it" {
+  assert add_source(7, 2, 1, "é").hex() == "0100" + "0900" + "07000000" + "02000000" + "01" + "0200" + "c3a9";
+  assert set_level(1, 2, 0.5, true).hex() == "0300090001000000020000000000003f01";
+}
+
+test "events that lie behind each other" {
+  let levels = message(103, 0, 2.bytes_le(2) + 5.bytes_le(4) + (-650).bytes_le(2) + 6.bytes_le(4) + (-9600).bytes_le(2));
+  let trouble = message(104, 9, (-20).bytes_le(4) + packed_text("no más"));
+  let all = levels + trouble + message(250, 0, "x".bytes());
+  assert events(all + "rest".bytes(), all.len()) == [
+    Message { number: 0, event: Event::Levels([(5, -6.5), (6, -96.0)]) },
+    Message { number: 9, event: Event::Trouble(-20, "no más") },
+    Message { number: 0, event: Event::Unknown(250) },
+  ];
+}
+
+test "a message that is cut" {
+  let whole = message(104, 9, (-20).bytes_le(4) + packed_text("lost"));
+  assert try { events(whole[..12], 12) }.is_err();
+}

@@ -1,0 +1,14 @@
+[package]
+name = "review-ending"
+version = "0.0.0"
+edition = "2021"
+[dependencies]
+tanda-core = { path = "../../crates/core" }
+tanda-syntax = { path = "../../crates/syntax" }
+tanda-check = { path = "../../crates/check" }
+tanda-vm = { path = "../../crates/vm" }
+tanda-host = { path = "../../crates/host" }
+tanda-embed = { path = "../../crates/embed" }
+[workspace]
+[profile.dev]
+opt-level = 1

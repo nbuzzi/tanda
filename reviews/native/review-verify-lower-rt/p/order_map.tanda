@@ -1,0 +1,3 @@
+let m = {"a": [1, 2]};
+fn i() -> Int { print("index runs"); 5 }
+print(try { m["no"][i()] });

@@ -1,0 +1,5 @@
+needs window
+let w = window("Par", 60, 60);
+let i = image(1, 1, "abcd".bytes());
+print([1, 2].par_map(|n| { w.close(); n }));
+w.is_open()

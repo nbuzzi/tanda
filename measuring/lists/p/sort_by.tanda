@@ -1,0 +1,5 @@
+let rows = (0..200000).map(|i| {id: i, name: f"n{i * 7919 % 1000}", x: i * 31 % 977});
+let a = rows.sort_by(|r| (-r.x, r.name));
+let b = rows.sort_by(|r| r.name);
+let c = rows.map(|r| r.x.float() / 3.0).sort();
+(a[0], a[-1], b[5], c[7], rows.min_by(|r| -r.x), rows.map(|r| r.name).sort()[3])

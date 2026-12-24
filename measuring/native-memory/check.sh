@@ -1,0 +1,1 @@
+python3 tools/check.py; echo "check: $?"; for f in fmt clippy test; do echo "== $f"; grep -E "^test result|warning|error|Finished|FAILED" target/check/$f.log | sort | uniq -c | sort -rn | head -12; done

@@ -1,0 +1,3 @@
+struct User { id: Int, note: Option<Str> }
+let users = read("typed.json").json::<[User]>();
+users.len()

@@ -1,0 +1,9 @@
+[package]
+name = "review-tomldeepold"
+version = "0.0.0"
+edition = "2021"
+[dependencies]
+tanda-embed = { path = "../old/crates/embed" }
+[profile.release]
+overflow-checks = true
+[workspace]

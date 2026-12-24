@@ -1,0 +1,2 @@
+let text = (0..1_000_000).map(|i| f"item {i}: {i * 3}").join("\n");
+f"{text.len()} {text[text.len() - 12..]}"

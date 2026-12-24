@@ -1,0 +1,203 @@
+load of the laboratory: 11 of 12
+19 | tanda-embed = { path = "crates/embed" }
+   | ^^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `tanda-embed`
+19 | tanda-embed = { path = "crates/embed" }
+   | ^^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `tanda-embed`
+~/.labctl-work/tanda-pc-tanda-review-settle/target/both/new ~/.labctl-work/tanda-pc-tanda-review-settle/target/both/main differ: byte 25, line 1
+
+######## hand (229 s)
+#### by hand
+same  let f = |a, b| { let y = a / b; let p: Int = a; let q: Int = b; let z: Float = y; (y / 2, z) }; f(7, 2)
+      new:  [1,3.0] /
+same  let f = |a, b| { let y = a / b; let p: Int = a; let q: Int = b; let z = [y, 0.5]; (y / 2, z) }; f(7, 2)
+      new:  [1,[3.0,0.5]] /
+same  let f = |a, b| { let y = a / b; let p: Int = a; let q: Int = b; let z = if true { y } else { 0.5 }; (y / 2, z) }; f(7, 2)
+      new:  [1,3.0] /
+same  let f = |a, b| { let y = a / b; let p: Int = a; let q: Int = b; let z: Json = y; y }; f(7, 2)
+      new:  3 /
+same  let f = |a, b| { let y = a + b; let p: Str = a; let z: Json = y; print(y); print(f"{[y]}"); y }; f("a", "b")
+      new:  ab / ["ab"] / ab /
+same  let f = |a: Int, b: Int| { let y = a / b; let z: Float = y; (y / 2, z) }; f(7, 2)
+      new:  [1,3.0] /
+same  let mut xs = []; let g = |i| xs[i]; xs.push(7); g(0)
+      new:  R002 1:30 no item 0 in a list of 0 / let mut xs = []; let g = |i| xs[i]; xs.push(7); g(0) /
+same  let f = |a| { let n: Int = a * 2; let v = if true { a } else { 0.5 }; v }; f(3)
+      new:  3.0 /
+same  let f = |a, b| { let n: Str = a + b; a + 1 }; f("a", "b")
+      new:  C023 1:38 + does not work on Str and Int: write f"{a}{b}", or str(...) around the other / let f = |a, b| { let n: Str = a + b; a + 1 }; f("a", "b") /
+same  let f = |a, b| { let n: Int = a - 1.5; n }; f(1, 2)
+      new:  C023 1:31 expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 / let f = |a, b| { let n: Int = a - 1.5; n }; f(1, 2) /
+same  let f = |a| { let n: Int = -a; let z: Float = a; z / 2 }; f(3)
+      new:  1.5 /
+same  let f = |a, b| { let n: Float = a / b; n }; f(7, 2)
+      new:  3.0 /
+same  let f = |a, b| { let n: Json = a / b; n }; f(7, 2)
+      new:  3 /
+same  let f = |a, b| { let n: [Int] = a + b; n }; f([1], 0..2)
+      new:  1 / 0 / 1 /
+same  let f = |a, b| { let n: [Int] = a + b; n }; f(0..2, 0..2)
+      new:  0 / 1 / 0 / 1 /
+same  let f = |a, b| { match a + b { "x" => 1, _ => 2 } }; f("a", 1)
+      new:  C023 1:24 + does not work on Str and Int: write f"{a}{b}", or str(...) around the other / let f = |a, b| { match a + b { "x" => 1, _ => 2 } }; f("a", 1) /
+same  let f = |a, b| { match a % b { 0 => 1, _ => 2 } }; f(1.5, 1)
+      new:  C023 1:24 expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 / let f = |a, b| { match a % b { 0 => 1, _ => 2 } }; f(1.5, 1) /
+same  let f = |a, b| { match a % b { 0 => 1, _ => 2 } }; f({k: 1}.k, 1)
+      new:  1 /
+same  [].fold(0, |s, x| s + x)
+      new:  0 /
+same  [].fold(0.0, |s, x| s + x * 2)
+      new:  0.0 /
+same  let s: Int = [].map(|x| x * 2).sum(); s
+      new:  0 /
+same  let s: Float = [].map(|x| x * 2).sum(); s
+      new:  0.0 /
+same  let mut t = None; if let Some(n) = t { match n % 2 { 0 => {}, _ => {} } } t = Some(2.5); t
+      new:  C023 1:46 expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 / let mut t = None; if let Some(n) = t { match n % 2 { 0 => {}, _ => {} } } t = Some(2.5); t /
+same  let mut m = {:}; for (k, v) in m { let s: Str = k + v; } m["a"] = 1; m
+      new:  C023 1:67 expected Str, found Int fix: "1" / let mut m = {:}; for (k, v) in m { let s: Str = k + v; } m["a"] = 1; m /
+same  fn f(x: Float) -> Float { x } let g = |a, b| { let y = a / b; let p: Int = a + b; (f(y), y) }; g(7, 2)
+      new:  [3.0,3] /
+same  let g = |a, b| { let y = a / b; let p: Int = a + b; let r = {x: y}; let q: {x: Float} = r; q }; g(7, 2)
+      new:  {"x":3.0} /
+#### time and memory
+300 lets, each of the one before               new    0.13 s exit 0    11 MB ok /
+300 lets, each of the one before               main   0.16 s exit 0    11 MB ok /
+300 open results in a list of Float            new    0.58 s exit 2    11 MB C024 1:33 this type cannot be found out: write it, as in |x: Str| or let x: Int / for i in [] { let v: [Float]
+300 open results in a list of Float            main   0.05 s exit 2    11 MB C024 1:33 this type cannot be found out: write it, as in |x: Str| or let x: Int / for i in [] { let v: [Float]
+300 open results as Json                       new    0.14 s exit 2    11 MB C024 1:29 this type cannot be found out: write it, as in |x: Str| or let x: Int / for i in [] { let v: Json = 
+300 open results as Json                       main   0.37 s exit 2    11 MB C024 1:29 this type cannot be found out: write it, as in |x: Str| or let x: Int / for i in [] { let v: Json = 
+300 open results in blocks with else           new    0.08 s exit 2    11 MB C024 1:25 this type cannot be found out: write it, as in |x: Str| or let x: Int / for i in [] { if true { i * 
+300 open results in blocks with else           main   0.09 s exit 2    11 MB C024 1:25 this type cannot be found out: write it, as in |x: Str| or let x: Int / for i in [] { if true { i * 
+300 open, one by one a pattern                 new    0.06 s exit 0    11 MB ok /
+300 open, one by one a pattern                 main   0.07 s exit 0    11 MB ok /
+300 that never get known                       new    0.18 s exit 2    11 MB C024 1:26 the type of what has the field x cannot be found out: write it, as in |x: Str| or let x: Int / let f
+300 that never get known                       main   0.22 s exit 2    11 MB C024 1:26 the type of what has the field x cannot be found out: write it, as in |x: Str| or let x: Int / let f
+1000 lets, each of the one before              new    0.17 s exit 0    11 MB ok /
+1000 lets, each of the one before              main   0.19 s exit 0    11 MB ok /
+1000 open results in a list of Float           new    0.21 s exit 2    11 MB C024 1:33 this type cannot be found out: write it, as in |x: Str| or let x: Int / for i in [] { let v: [Float]
+1000 open results in a list of Float           main   0.16 s exit 2    11 MB C024 1:33 this type cannot be found out: write it, as in |x: Str| or let x: Int / for i in [] { let v: [Float]
+1000 open results as Json                      new    0.16 s exit 2    11 MB C024 1:29 this type cannot be found out: write it, as in |x: Str| or let x: Int / for i in [] { let v: Json = 
+1000 open results as Json                      main   0.81 s exit 2    11 MB C024 1:29 this type cannot be found out: write it, as in |x: Str| or let x: Int / for i in [] { let v: Json = 
+1000 open results in blocks with else          new    0.12 s exit 2    11 MB C024 1:25 this type cannot be found out: write it, as in |x: Str| or let x: Int / for i in [] { if true { i * 
+1000 open results in blocks with else          main   0.90 s exit 2    11 MB C024 1:25 this type cannot be found out: write it, as in |x: Str| or let x: Int / for i in [] { if true { i * 
+1000 open, one by one a pattern                new    0.08 s exit 0    11 MB ok /
+1000 open, one by one a pattern                main   1.17 s exit 0    11 MB ok /
+1000 that never get known                      new    0.73 s exit 2    11 MB C024 1:26 the type of what has the field x cannot be found out: write it, as in |x: Str| or let x: Int / let f
+1000 that never get known                      main   0.82 s exit 2    12 MB C024 1:26 the type of what has the field x cannot be found out: write it, as in |x: Str| or let x: Int / let f
+3000 lets, each of the one before              new    0.87 s exit 0    13 MB ok /
+3000 lets, each of the one before              main   0.96 s exit 0    13 MB ok /
+3000 open results in a list of Float           new    1.47 s exit 2    12 MB C024 1:33 this type cannot be found out: write it, as in |x: Str| or let x: Int / for i in [] { let v: [Float]
+3000 open results in a list of Float           main   1.20 s exit 2    12 MB C024 1:33 this type cannot be found out: write it, as in |x: Str| or let x: Int / for i in [] { let v: [Float]
+3000 open results as Json                      new    0.90 s exit 2    14 MB C024 1:29 this type cannot be found out: write it, as in |x: Str| or let x: Int / for i in [] { let v: Json = 
+3000 open results as Json                      main   2.09 s exit 2    13 MB C024 1:29 this type cannot be found out: write it, as in |x: Str| or let x: Int / for i in [] { let v: Json = 
+3000 open results in blocks with else          new    0.71 s exit 2    16 MB C024 1:25 this type cannot be found out: write it, as in |x: Str| or let x: Int / for i in [] { if true { i * 
+3000 open results in blocks with else          main   0.57 s exit 2    16 MB C024 1:25 this type cannot be found out: write it, as in |x: Str| or let x: Int / for i in [] { if true { i * 
+3000 open, one by one a pattern                new    0.22 s exit 0    22 MB ok /
+3000 open, one by one a pattern                main   0.20 s exit 0    22 MB ok /
+3000 that never get known                      new    3.80 s exit 2    25 MB C024 1:26 the type of what has the field x cannot be found out: write it, as in |x: Str| or let x: Int / let f
+3000 that never get known                      main   3.03 s exit 2    24 MB C024 1:26 the type of what has the field x cannot be found out: write it, as in |x: Str| or let x: Int / let f
+8000 lets, each of the one before              new    6.19 s exit 0    24 MB ok /
+8000 lets, each of the one before              main   7.27 s exit 0    23 MB ok /
+8000 open results in a list of Float           new    4.43 s exit 2    21 MB C024 1:33 this type cannot be found out: write it, as in |x: Str| or let x: Int / for i in [] { let v: [Float]
+8000 open results in a list of Float           main   4.14 s exit 2    21 MB C024 1:33 this type cannot be found out: write it, as in |x: Str| or let x: Int / for i in [] { let v: [Float]
+8000 open results as Json                      new    4.84 s exit 2    24 MB C024 1:29 this type cannot be found out: write it, as in |x: Str| or let x: Int / for i in [] { let v: Json = 
+8000 open results as Json                      main   6.43 s exit 2    24 MB C024 1:29 this type cannot be found out: write it, as in |x: Str| or let x: Int / for i in [] { let v: Json = 
+8000 open results in blocks with else          new    5.09 s exit 2    32 MB C024 1:25 this type cannot be found out: write it, as in |x: Str| or let x: Int / for i in [] { if true { i * 
+8000 open results in blocks with else          main   4.72 s exit 2    31 MB C024 1:25 this type cannot be found out: write it, as in |x: Str| or let x: Int / for i in [] { if true { i * 
+8000 open, one by one a pattern                new    0.57 s exit 0    47 MB ok /
+8000 open, one by one a pattern                main   0.79 s exit 0    47 MB ok /
+8000 that never get known                      new   39.08 s exit 2    49 MB C024 1:26 the type of what has the field x cannot be found out: write it, as in |x: Str| or let x: Int / let f
+8000 that never get known                      main  35.72 s exit 2    49 MB C024 1:26 the type of what has the field x cannot be found out: write it, as in |x: Str| or let x: Int / let f
+50 operators in one expression                 new    0.13 s exit 0    11 MB ok /
+50 operators in one expression                 main   0.09 s exit 0    11 MB ok /
+50 brackets in one expression                  new    0.06 s exit 2    11 MB C024 1:79 this type cannot be found out: write it, as in |x: Str| or let x: Int / for i in [] { let v: Float =
+50 brackets in one expression                  main   0.09 s exit 2    11 MB C024 1:79 this type cannot be found out: write it, as in |x: Str| or let x: Int / for i in [] { let v: Float =
+150 operators in one expression                new    0.28 s exit 0    11 MB ok /
+150 operators in one expression                main   0.11 s exit 0    11 MB ok /
+150 brackets in one expression                 new    0.18 s exit 2    11 MB C024 1:89 this type cannot be found out: write it, as in |x: Str| or let x: Int / ...[] { let v: Float = (((((
+150 brackets in one expression                 main   0.09 s exit 2    11 MB C024 1:89 this type cannot be found out: write it, as in |x: Str| or let x: Int / ...[] { let v: Float = (((((
+400 operators in one expression                new    0.05 s exit 2    11 MB P006 1:803 this is nested more than 200 deep, use a `let` or a function for a part of it / ...i + i + i + i + 
+400 operators in one expression                main   0.05 s exit 2    11 MB P006 1:803 this is nested more than 200 deep, use a `let` or a function for a part of it / ...i + i + i + i + 
+400 brackets in one expression                 new    0.07 s exit 2    11 MB C024 1:89 this type cannot be found out: write it, as in |x: Str| or let x: Int / ...[] { let v: Float = (((((
+400 brackets in one expression                 main   0.05 s exit 2    11 MB C024 1:89 this type cannot be found out: write it, as in |x: Str| or let x: Int / ...[] { let v: Float = (((((
+
+######## random (378 s)
+== both unlike the typed twin seed 509
+let f = |a, b, c, d| { let v1: Bytes = c; let v2: Int = (b / b); print((a, b, c, d, v1, v2)); 4 };
+f(2, 0, "ab".bytes(), 5)
+1 {"ok":false,"errors":[{"code":"R001","line":1,"column":57,"msg":"0 / 0: division by zero","fix":null}]}
+
+1 {"ok":false,"errors":[{"code":"R001","line":1,"column":79,"msg":"0 / 0: division by zero","fix":null}]}
+
+== both unlike the typed twin seed 861
+let f = |a, b, c, d| { let v1 = a; let v2 = "x"; print((a, b, c, d, v1, v2)); 4 };
+f("ab", [1, 2.5], 0, None)
+0 {"ok":true,"value":4,"printed":["[\"ab\",[1.0,2.5],0,null,\"ab\",\"x\"]"],"changes":[]}
+
+0 {"ok":true,"value":4,"printed":["[\"ab\",[1,2.5],0,null,\"ab\",\"x\"]"],"changes":[]}
+
+== both unlike the typed twin seed 1017
+let f = |a, b, c, d| { let v1: Int = 0; let v2: [Float] = d; print((a, b, c, d, v1, v2)); 4 };
+f([1, 2.5], -0.5, 0, [1.5])
+0 {"ok":true,"value":4,"printed":["[[1.0,2.5],-0.5,0,[1.5],0,[1.5]]"],"changes":[]}
+
+0 {"ok":true,"value":4,"printed":["[[1,2.5],-0.5,0,[1.5],0,[1.5]]"],"changes":[]}
+
+== both unlike the typed twin seed 1113
+let f = |a| { let v1 = ((-1 % a) / (a % a)); let v2 = 0.5; let v3: Float = ((a % (a - v2)) / ((v1 + v1) * (2 % v1))); print((a, v1, v2, v3)); 1 };
+f(0)
+1 {"ok":false,"errors":[{"code":"R001","line":1,"column":25,"msg":"-1 % 0: division by zero","fix":null}]}
+
+1 {"ok":false,"errors":[{"code":"R001","line":1,"column":30,"msg":"-1 % 0: division by zero","fix":null}]}
+
+== both unlike the typed twin seed 1170
+let f = |a| { let v1 = a; let v2 = match (v1, ((v1 % a) % a)) { (0, _) => (2.0 % 1), _ => (v1 + 0.5) }; let v3 = match (((v2 - v1) + (v1 / 0.5)) / v1.abs()) { 1.5 => (-v1), _ => a }; print((a, v1, v2, v3)); 1 };
+f(0)
+1 {"ok":false,"errors":[{"code":"R001","line":1,"column":48,"msg":"0 % 0: division by zero","fix":null}]}
+
+1 {"ok":false,"errors":[{"code":"R001","line":1,"column":53,"msg":"0 % 0: division by zero","fix":null}]}
+
+== both unlike the typed twin seed 1683
+let f = |a| { let v1: Int = a; let v2 = v1; if let 0 = (((a / v1) % (v1 % v1)) + 2.0) { print(1); } print((a, v1, v2)); 1 };
+f(5)
+1 {"ok":false,"errors":[{"code":"R001","line":1,"column":57,"msg":"1 % 0: division by zero","fix":null}]}
+
+1 {"ok":false,"errors":[{"code":"R001","line":1,"column":62,"msg":"1 % 0: division by zero","fix":null}]}
+
+== both unlike the typed twin seed 2066
+let f = |a| { let v1: Json = ((a / a) % a); let v2 = v1; let v3 = "x"; print((a, v1, v2, v3)); 1 };
+f(0)
+1 {"ok":false,"errors":[{"code":"R001","line":1,"column":31,"msg":"0 / 0: division by zero","fix":null}]}
+
+1 {"ok":false,"errors":[{"code":"R001","line":1,"column":36,"msg":"0 / 0: division by zero","fix":null}]}
+
+== both unlike the typed twin seed 2311
+let f = |a, b| { let v1: Float = (((-a) - (3 / b)) / ((b * a) * b)); let v2 = v1; let v3: Int = b; let v4 = match b { 0 => (v2 * 7), _ => v1 }; let v5: Float = a; let v6 = (((v5 % 2) * (b / b)) - v5); print((a, b, v1, v2, v3, v4, v5, v6)); 2 };
+f(-0.5, 0)
+1 {"ok":false,"errors":[{"code":"R001","line":1,"column":43,"msg":"3 / 0: division by zero","fix":null}]}
+
+1 {"ok":false,"errors":[{"code":"R001","line":1,"column":55,"msg":"3 / 0: division by zero","fix":null}]}
+
+seeds up to 2511 {'programs': 2511, 'right on main': 90, 'both unlike the typed twin': 8}
+
+seeds up to 9002566 {'programs': 2566, 'right on main': 82, 'both unlike the typed twin': 9}
+
+######## texts (579 s)
+
+######## tests (729 s)
+warning: unused workspace dependency `tanda-embed`
+  --> Cargo.toml:19:1
+   |
+19 | tanda-embed = { path = "crates/embed" }
+   | ^^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `tanda-embed`
+
+######## end (879 s)

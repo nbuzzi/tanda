@@ -1,0 +1,20 @@
+total 2698031165
+     827020918  30.7%  <tanda_vm::exec::Vm>::other
+     381003953  14.1%  <tanda_vm::exec::Vm>::run
+     160080000   5.9%  <tanda_core::value::Key as core::hash::Hash>::hash::feed::<foldhash::fast::FoldHasher>
+     159578194   5.9%  core::str::converts::from_utf8
+     153221791   5.7%  <indexmap::map::IndexMap<tanda_core::value::Key, tanda_core::value::Value, foldhash::fast::RandomState>>::inse
+     122052954   4.5%  0x00000000000b2500
+     115857799   4.3%  0x00000000000b21e0
+     101016808   3.7%  free
+      93047076   3.4%  malloc
+      92225533   3.4%  0x0000000000197bc0
+      90092653   3.3%  <indexmap::map::IndexMap<tanda_core::value::Key, tanda_core::value::Value, foldhash::fast::RandomState>>::get_
+      74321145   2.8%  <hashbrown::raw::RawTable<usize>>::reserve_rehash::<indexmap::inner::get_hash<tanda_core::value::Key, tanda_co
+      74000208   2.7%  core::ptr::drop_glue::<tanda_core::value::Value>
+      48000000   1.8%  <tanda_core::value::Value as core::clone::Clone>::clone
+Traceback (most recent call last):
+  File "~/.labctl-work/tanda-pc-tanda-native-review/x64work/src/review-x64/hot.py", line 33, in <module>
+    base = min(addr); code = open(prefix + ".bin", "rb").read()
+                             ~~~~^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '~/.labctl-work/tanda-pc-tanda-native-review/x64work/none.bin'

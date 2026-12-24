@@ -1,0 +1,6 @@
+let p = args()[0].split(" ").map(|x| x.int());
+let xs = (0..p[0]).map(|i| i.wrapping_mul(p[1]).wrapping_add(p[2]) % p[3]).map(|x| x.wrapping_mul(p[4]).wrapping_add(p[5]));
+let s = xs.sort();
+let h = s.fold(7, |h, x| h.wrapping_mul(1000003).wrapping_add(x));
+let u = xs.unique();
+(s.take(5), s.len(), h, s.sort() == s, u.len(), u.take(5), xs.map(|x| str(x % 50)).sort().take(3), xs.map(|x| x.float()).sort().take(3))

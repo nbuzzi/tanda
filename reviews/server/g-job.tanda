@@ -1,0 +1,53 @@
+needs listen("8080"), write("jobs")
+
+// 10 minutes of work do not fit in one function (30 s), so the work is cut into slices by hand
+struct Job { id: Int, input: Str, done: Int, all: Int, sum: Int, error: Option<Str> }
+struct Jobs { next: Int, list: [Job] }
+struct New { input: Str }
+
+const ROUTES = {
+  "POST /jobs": start,
+  "GET /jobs/{id}": show,
+  "EVERY 1 s": (slice, store),
+}
+
+fn start(s: &mut Jobs, r: Req) -> Reply {
+  let input = r.json::<New>().input;
+  let job = Job { id: s.next, input: input, done: 0, all: 600, sum: 0, error: None };
+  s.next += 1;
+  s.list.push(job);
+  write("jobs/all.json", s.to_json());
+  reply(202, job).with("Location", f"/jobs/{job.id}")
+}
+
+fn show(s: Jobs, r: Req) -> Reply {
+  let id = r.int("id");
+  match s.list.find(|j| j.id == id) {
+    Some(j) => reply(200, j),
+    None => reply(404, {error: f"there is no job {id}"}),
+  }
+}
+
+fn work(input: Str, part: Int) -> Int { (0..1000000).fold(part, |a, n| (a * 31 + n) % 1000003) }
+
+fn slice(s: Jobs, dt: Float) -> Option<Job> {
+  let j = s.list.find(|j| j.done < j.all && j.error.is_none())?;
+  // If the next EVERY comes before this one is done, both do the same slice
+  match try { work(j.input, j.done) } {
+    Ok(n) => Some({done: j.done + 1, sum: j.sum + n, ..j}),
+    Err(e) => Some({error: Some(e), ..j}),
+  }
+}
+
+fn store(s: &mut Jobs, dt: Float, one: Option<Job>) {
+  if let Some(new) = one {
+    if let Some(i) = s.list.position(|j| j.id == new.id) {
+      s.list[i] = new;
+      write("jobs/all.json", s.to_json());
+    }
+  }
+}
+
+let mut jobs = Jobs { next: 1, list: [] };
+if exists("jobs/all.json") { jobs = read("jobs/all.json").json::<Jobs>(); }
+serve("8080", ROUTES, &mut jobs);

@@ -1,0 +1,63 @@
+needs window, read, write("notes.txt")
+
+struct Button { x: Float, y: Float, width: Float, height: Float, label: Str }
+
+fn inside(b: Button, at: (Float, Float)) -> Bool {
+  at.0 >= b.x && at.0 < b.x + b.width && at.1 >= b.y && at.1 < b.y + b.height
+}
+
+fn draw_button(w: Window, b: Button) {
+  let color = if inside(b, w.mouse()) { "#4a9f6c" } else { "#3c8c5a" };
+  w.round_rect(b.x, b.y, b.width, b.height, 8.0, color);
+  let left = b.x + (b.width - w.text_width(18.0, b.label)) / 2.0;
+  w.text(left, b.y + (b.height - 18.0) / 2.0, 18.0, b.label, "white");
+}
+
+fn add(notes: [Str], text: Str) -> [Str] {
+  if text.trim() == "" { notes } else { notes + [text.trim()] }
+}
+
+fn draw(w: Window, notes: [Str], text: Str, button: Button) {
+  w.clear("#f4f4f0");
+  w.round_rect(16.0, 16.0, 268.0, 36.0, 8.0, "white");
+  w.text(26.0, 25.0, 18.0, text + "|", "#202020");
+  draw_button(w, button);
+  // The newest are on top.
+  for (i, note) in notes.rev().take(8).enumerate() {
+    w.text(26.0, 68.0 + i.float() * 26.0, 18.0, note, "#404040");
+  }
+}
+
+let w = window("Notes", 400, 290);
+let button = Button { x: 294.0, y: 16.0, width: 90.0, height: 36.0, label: "Add" };
+let mut notes = if exists("notes.txt") { read("notes.txt").lines() } else { [] };
+let mut text = "";
+while w.is_open() {
+  text += w.typed();
+  if w.pressed("backspace") && text != "" { text = text.chars().take(text.len() - 1).join(""); }
+  if w.pressed("enter") || w.clicked("left") && inside(button, w.mouse()) {
+    notes = add(notes, text);
+    text = "";
+    write("notes.txt", notes.map(|n| n + "\n").join(""));
+    save();
+  }
+  draw(w, notes, text, button);
+  w.show();
+}
+
+test "the button is where it is drawn" {
+  let b = Button { x: 10.0, y: 10.0, width: 50.0, height: 20.0, label: "Add" };
+  assert inside(b, (10.0, 10.0)) && inside(b, (59.0, 29.0));
+  assert !inside(b, (60.0, 20.0)) && !inside(b, (20.0, 9.0));
+}
+
+test "an empty note is none" {
+  assert add(["a"], "  ") == ["a"];
+  assert add(["a"], " ñandú ") == ["a", "ñandú"];
+}
+
+test "it can be drawn" {
+  let w = window("Test", 400, 290);
+  draw(w, ["one", "two"], "thr", Button { x: 294.0, y: 16.0, width: 90.0, height: 36.0, label: "Add" });
+  w.show();
+}

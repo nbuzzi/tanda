@@ -1,0 +1,22 @@
+load of the laboratory: 8 of 12
+target/both-no-same: OK
+target/both-no-given: OK
+target/both-base: OK
+target/both-open: OK
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 101.05s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 101.18s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 101.06s
+######## control: without the wake-up for late defaults
+part 0 compared 13163
+part 1 compared 12155
+same 25318 different 0 {} | base accepts 2317 refuses 23001 | texts of the repository 0
+CONTROL WRONG: NO DIFFERENCE SEEN, THE COMPARISON SAYS NOTHING
+######## control: without the wake-up for types that became one
+part 0 compared 0
+part 1 compared 36
+same 10 different 26 {'NO instead of NO': 22, 'NO instead of OK': 4} | base accepts 4 refuses 32 | texts of the repository 0
+CONTROL as it should be: a difference is seen
+######## open against base: nothing may differ
+part 0 compared 9749
+part 1 compared 9809
+same 19558 different 0 {} | base accepts 1778 refuses 17780 | texts of the repository 0

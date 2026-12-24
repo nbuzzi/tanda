@@ -1,0 +1,96 @@
+layout l0 8 { ptr @0 }
+layout l1 8 { int @0 }
+layout l2 0 { }
+block k0 text
+static s0 text k0 " "
+site 0 34 126 f0
+site 1 64 73 f0
+site 2 110 119 f0
+site 3 127 140 f0
+export f0
+
+func f0 "main" () -> (int, ptr) {
+b0:
+  v0 = int 42
+  v1 = int 0
+  v2 = int 0
+  v3 = int 5000000
+  jump b1(v2, v0, v1)
+b1(v4: int, v5: int, v6: int):
+  v7 = lt v4, v3
+  br v7, b2, b14
+b2:
+  v8 = step 1
+  br v8, b3, b6
+b3 cold:
+  v9 = int 1
+  v10 = int 0
+  v11 = rt look(v9, v10)
+  v12 = int 0
+  v13 = ne v11, v12
+  br v13, b4, b5
+b4 cold:
+  v14 = int 1
+  v15 = null
+  ret v14, v15
+b5 cold:
+  jump b6
+b6:
+  v16 = int 1
+  v17 = add v4, v16
+  v18 = int 16807
+  v19, v20 = mul.over v5, v18
+  br v20, b7, b8
+b7 cold:
+  v21 = int 2
+  v22 = int 1
+  v23 = rt fail_int(v21, v5, v18, v22)
+  jump b4
+b8:
+  v24 = int 2147483647
+  v25 = rem v19, v24
+  v26 = int 2
+  v27 = rem v25, v26
+  v28 = int 0
+  v29 = eq v27, v28
+  br v29, b9, b12
+b9:
+  v30 = int 1
+  v31, v32 = add.over v6, v30
+  br v32, b10, b11
+b10 cold:
+  v33 = int 0
+  v34 = int 1
+  v35 = int 2
+  v36 = rt fail_int(v33, v6, v34, v35)
+  jump b4
+b11:
+  jump b13(v31)
+b12:
+  jump b13(v6)
+b13(v37: int):
+  jump b1(v17, v25, v37)
+b14:
+  v38 = int 1
+  v39 = rt show(v38, v5)
+  v40 = static s0
+  v41 = int 1
+  v42 = rt show(v41, v6)
+  v43 = int 3
+  v44 = int 1
+  v45 = int 3
+  v46, v47 = rt text_join(v43, v44, v45, v39, v40, v42)
+  v48 = int 0
+  v49 = ne v46, v48
+  br v49, b15, b16
+b15 cold:
+  release v42
+  release v39
+  jump b4
+b16:
+  release v42
+  release v39
+  v50 = int 0
+  ret v50, v47
+}
+

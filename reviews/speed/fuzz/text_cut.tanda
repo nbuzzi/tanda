@@ -1,0 +1,3 @@
+let t = args()[0];
+let w = t.words();
+(t.len(), t.lines(), w, t.split(" "), t.split("\n"), t.split(","), t.split("ab"), try { t.split("") }, t.split("é"), w.len())

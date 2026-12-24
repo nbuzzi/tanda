@@ -1,0 +1,1 @@
+struct P { a: Int, b: Float } let mut ps = (0..100).map(|i| P { a: i, b: 1.0 }); let mut i = 0; while true { ps[i].b *= 1.5; ps[i].a -= 1; i = (i + 1) % 100; } i

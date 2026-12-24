@@ -1,0 +1,53 @@
+// The engine, and nothing else of the program knows that it is a library.
+use "messages.tanda";
+
+needs lib("./libengine.so")
+
+extern "./libengine.so" {
+  fn engine_open(version: u32) -> ptr;
+  fn engine_error() -> cstr;
+  fn engine_command(engine: ptr, message: in bytes, size: u32) -> i32;
+  fn engine_poll(engine: ptr, to: out bytes, room: u32) -> i32;
+  fn engine_close(engine: ptr) -> i32;
+}
+
+const ROOM = 65536;
+
+fn open_engine() -> Ptr {
+  let engine = engine_open(1);
+  if engine == Ptr::NULL { fail(f"the engine does not open: {engine_error().or("no reason")}"); }
+  engine
+}
+
+fn send(engine: Ptr, message: Bytes) {
+  match engine_command(engine, message, message.len()) {
+    0 => {}
+    -1 => fail("the engine does not understand the command"),
+    -2 => fail("the engine has no such source"),
+    -3 => fail("the engine cannot do that now"),
+    code => fail(f"the engine is closed ({code})"),
+  }
+}
+
+// Everything that has happened since the last time.
+fn news(engine: Ptr) -> [Message] {
+  let mut to = "\0".repeat(ROOM).bytes();
+  let size = engine_poll(engine, to, ROOM);
+  if size < 0 { fail(f"the engine is closed ({size})"); }
+  events(to, size)
+}
+
+test "the engine takes commands and tells what happens" {
+  let engine = open_engine();
+  send(engine, add_source(1, 5, 2, "Microphone"));
+  let ready = news(engine);
+  let unknown = try { send(engine, show_source(2, 9, true)) };
+  let early = try { send(engine, stop_stream(3)) };
+  send(engine, start_stream(4, 6000, 60, ""));
+  let trouble = news(engine);
+  engine_close(engine);
+  assert ready == [Message { number: 1, event: Event::Ready(5) }];
+  assert unknown == Err("the engine has no such source") || str(unknown).contains("no such source");
+  assert early.is_err();
+  assert trouble == [Message { number: 4, event: Event::Trouble(-10, "no address to send to") }];
+}

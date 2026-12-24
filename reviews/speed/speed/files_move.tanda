@@ -1,0 +1,2 @@
+needs write
+for f in files("many/**/*") { rename(f.path, "moved/" + f.path); }

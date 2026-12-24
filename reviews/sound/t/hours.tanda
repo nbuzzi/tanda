@@ -1,0 +1,2 @@
+let mut all: [Sound] = [];
+for i in 0..61 { all.push(tone("sine", 440.0, 60.0)); print(i); }

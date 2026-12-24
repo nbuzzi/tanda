@@ -1,0 +1,14 @@
+struct Shot { name: Str, s: Sound }
+let a = tone("noise", 440.0, 0.1);
+let b = tone("noise", 440.0, 0.1);
+let x = Shot { name: "x", s: a };
+let y = Shot { name: "x", s: b };
+print(f"{a == a} {a == b} {x == y} {x == Shot { name: "x", s: a }}");
+print([a, b, a].unique().len());
+print([x, y, x].unique().len());
+print([a, b].contains(b));
+print(x);
+print([a, a, b]);
+let o: Option<Sound> = Some(a);
+print(match o { Some(s) => s == a, None => false });
+print({"a": a}["a"] == a);

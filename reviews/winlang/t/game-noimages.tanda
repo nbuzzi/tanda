@@ -1,0 +1,12 @@
+needs window
+let turns = args()[0].int();
+let w = window("Game", 1280, 720);
+let hero = image(32, 32, (0..1024).flat_map(|i| [i % 256, 90, 200, if i % 32 < 8 { 0 } else { 255 }]).bytes());
+let line = "The quick brown fox jumps over the lazy dog. 0123456789 and once more";
+let mut dt = 0.0;
+for t in 0..turns {
+  w.clear("#141828");
+
+  for i in 0..30 { w.text(20.0, 20.0 + i.float() * 22.0, 18.0, line, "white"); }
+  dt = w.show();
+}

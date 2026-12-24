@@ -1,0 +1,6 @@
+needs window
+let w = window("Inf", 40, 20);
+let inf = 1.0e308 * 10.0;
+w.rect(0.0, 5.0, inf, 5.0, "white");
+w.show();
+f"{w.mouse()} {w.view()} {w.wheel()} [{w.typed()}] {w.text_width(18.0, "")}"

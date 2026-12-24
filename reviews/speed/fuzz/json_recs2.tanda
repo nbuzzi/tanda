@@ -1,0 +1,6 @@
+struct P { a: Int, id: Option<Int>, name: Option<Str> }
+let r = try { args()[0].json::<[P]>() };
+let m = try { args()[0].json::<[{Str: Json}]>() };
+let n = try { args()[0].json::<[{Str: Int}]>() };
+let f = try { args()[0].json::<[{Str: Float}]>() };
+(r, m, n, f)

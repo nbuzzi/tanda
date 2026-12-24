@@ -1,0 +1,4 @@
+struct R { xs: [Int], n: Int }
+let mut m = {"a": R { xs: (0..2000).map(|x| x), n: 0 }};
+for i in 0..2000 { m["a"].n += 1; }
+print(m["a"].n);

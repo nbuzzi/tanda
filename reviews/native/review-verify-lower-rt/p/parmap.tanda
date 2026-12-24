@@ -1,0 +1,1 @@
+let r = try { [1, 2, 0].par_map(|x| str(10 / x)) }; (r, [1, 2].par_map(|x| str(x)), (0..3).par_map(|x| x))

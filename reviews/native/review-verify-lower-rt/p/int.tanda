@@ -1,0 +1,2 @@
+let mut n = 1;
+assert n == 2, { n = 5; "msg" };

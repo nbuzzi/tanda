@@ -1,0 +1,1 @@
+struct P { a: Int, t: [Int] } let mut ps = (0..2000).map(|i| P { a: i, t: (0..5000).map(|x| x) }); let mut n = 0; while true { for i in 0..2000 { let old = ps; ps[i].t.push(1); ps[i].t.pop(); n += old.len(); } } n

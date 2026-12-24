@@ -1,0 +1,23 @@
+fn steps(cr: Float, ci: Float) -> Int {
+  let mut r = 0.0;
+  let mut i = 0.0;
+  for n in 0..100 {
+    let rr = r * r;
+    let ii = i * i;
+    if rr + ii > 4.0 {
+      return n;
+    }
+    i = 2.0 * r * i + ci;
+    r = rr - ii + cr;
+  }
+  100
+}
+
+let size = 300;
+let mut total = 0;
+for y in 0..size {
+  for x in 0..size {
+    total += steps(3.0 * x.float() / size.float() - 2.0, 2.0 * y.float() / size.float() - 1.0);
+  }
+}
+total

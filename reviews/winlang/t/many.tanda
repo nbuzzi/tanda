@@ -1,0 +1,3 @@
+needs window
+let all = (0..16).map(|i| window(f"Many {i}", 300, 200));
+while all.any(|w| w.is_open()) { for w in all { w.clear("green"); w.show(); } }

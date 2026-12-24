@@ -1,0 +1,11 @@
+[package]
+name = "review-emb"
+version = "0.0.0"
+edition = "2021"
+[dependencies]
+tanda-core = { path = "../../crates/core" }
+tanda-embed = { path = "../../crates/embed" }
+[profile.release]
+debug = false
+debug-assertions = true
+[workspace]

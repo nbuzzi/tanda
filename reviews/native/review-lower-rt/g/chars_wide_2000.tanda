@@ -1,0 +1,4 @@
+let t = (0..2000).map(|x| "ñ").join("");
+let mut s = 0;
+for i in 0..2000 { if t[i..i + 1] == "ñ" { s += 1; } }
+print(s);

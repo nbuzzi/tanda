@@ -1,0 +1,10 @@
+needs window, write
+write("out.txt", "a");
+let w = window("Long", 7000, 7000);
+let line = "@".repeat(7350) + "\n";
+let t = line.repeat(7350);
+w.show();
+w.text(0.0, 0.0, 1.0, t, "white");
+w.show();
+print("drawn");
+while true { w.text(0.0, 0.0, 1.0, t, "white"); }

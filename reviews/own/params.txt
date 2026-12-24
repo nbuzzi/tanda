@@ -1,0 +1,112 @@
+=== through another function, all places | [1,4]
+fn put(ns: [Int]) { ns.push(4); } fn mid(ns: [Int]) { put(ns); }
+let ys = [1]; mid(ys); ys
+=== through another function that gets a value | 2
+fn put(ns: [Int]) -> Int { ns.push(4); ns.len() } fn mid(ns: [Int]) -> Int { put(ns) }
+mid([1])
+=== through two functions, one with a place and one with a value | 4
+fn put(ns: [Int]) -> Int { ns.push(4); ns.len() } fn a(ns: [Int]) -> Int { put(ns) } fn b() -> Int { put([1]) }
+let ys = [1]; a(ys) + b()
+=== given by name and called with a place | -
+fn left(ns: [Int]) -> Int { ns.push(4); ns.len() }
+let ys = [1]; let n = left(ys); [[1, 2]].map(left)[0] + n
+=== given by name and called with a value | 5
+fn left(ns: [Int]) -> Int { ns.push(4); ns.len() }
+left([1]) + [[1, 2]].map(left)[0]
+=== given by name in a let and called there | 2
+fn left(ns: [Int]) -> Int { ns.push(4); ns.len() }
+let f = left; f([1])
+=== calls itself with a place, called with a place | [1,3,2,1]
+fn down(ns: [Int], k: Int) { if k > 0 { ns.push(k); down(ns, k - 1); } }
+let ys = [1]; down(ys, 3); ys
+=== calls itself with a place, called with a value | -
+fn down(ns: [Int], k: Int) -> Int { if k > 0 { ns.push(k); down(ns, k - 1) } else { ns.len() } }
+down([1], 3)
+=== calls itself with a value | 4
+fn down(ns: [Int], k: Int) -> Int { ns.push(k); if k > 0 { down(ns + [], k - 1) } else { ns.len() } }
+down([], 3)
+=== two that call each other | [1,3,2,1]
+fn a(ns: [Int], k: Int) { if k > 0 { ns.push(k); b(ns, k - 1); } } fn b(ns: [Int], k: Int) { if k > 0 { ns.push(k); a(ns, k - 1); } }
+let ys = [1]; a(ys, 3); ys
+=== only in a test, with a value | 1
+fn left(ns: [Int]) -> Int { ns.push(4); ns.len() }
+test "t" { assert left([1]) == 2; }
+1
+=== only in a test, with a place | 1
+fn put(ns: [Int]) { ns.push(4); }
+test "t" { let ys = [1]; put(ys); assert ys == [1, 4]; }
+1
+=== a place in the program, a value in a test | -
+fn left(ns: [Int]) -> Int { ns.push(4); ns.len() }
+test "t" { assert left([1]) == 2; }
+let ys = [1]; left(ys)
+=== nobody calls it, something comes back | 1
+fn left(ns: [Int]) -> Int { ns.push(4); ns.len() }
+1
+=== nobody calls it, nothing comes back | 1
+fn put(ns: [Int]) { ns.push(4); }
+1
+=== a constant | 2
+const START: [Int] = [1];
+fn left(ns: [Int]) -> Int { ns.push(4); ns.len() }
+left(START)
+=== two types with a method of one name, one with a value | 9
+struct P { n: Int } struct Q { n: Int } impl P { fn hit(self) -> Int { self.n -= 1; self.n } } impl Q { fn hit(self) -> Int { self.n -= 1; self.n } }
+let p = P { n: 6 }; p.hit(); p.n + Q { n: 5 }.hit()
+=== a method with the name of a builtin, a value | 2
+struct P { xs: [Int] } impl P { fn push(self, x: Int) -> Int { self.xs.push(x); self.xs.len() } }
+P { xs: [1] }.push(2)
+=== a method that is called by its type, a place | 4
+struct P { n: Int } impl P { fn hit(self) -> Int { self.n -= 1; self.n } }
+let p = P { n: 5 }; P::hit(p); p.n
+=== a method that is called by its type, a value | 4
+struct P { n: Int } impl P { fn hit(self) -> Int { self.n -= 1; self.n } }
+P::hit(P { n: 5 })
+=== the second parameter gets a value, the first a place | [1,2]
+fn into(to: [Int], from: [Int]) { to.push(from.pop()?); }
+let ys = [1]; into(ys, [2]); ys
+=== a mark for reading only, a value | 2
+fn left(ns: &[Int]) -> Int { ns.push(4); ns.len() }
+left(&[1])
+=== a mark for reading only, a place | 2
+fn left(ns: &[Int]) -> Int { ns.push(4); ns.len() }
+let ys = [1]; left(&ys); ys.len()
+=== in a contract | -
+fn left(ns: [Int]) -> Int { ns.push(4); ns.len() } fn g(ns: [Int]) -> Int requires left(ns) > 0 { 1 }
+g([1])
+=== a name that hides the function | [1,4]
+fn put(ns: [Int]) { ns.push(4); }
+let ys = [1]; put(ys); if true { let put = |x: [Int]| x; put([5]); } ys
+=== items of a part of a list | 5
+fn left(ns: [Int]) -> Int { ns.push(4); ns.len() }
+let mut s = 0; let g = [[1], [1, 2]]; for r in g[0..] { s += left(r); } s
+=== items of a list in the other order | 5
+fn left(ns: [Int]) -> Int { ns.push(4); ns.len() }
+let mut s = 0; let g = [[1], [1, 2]]; for r in g.rev() { s += left(r); } s
+=== what an option has | 2
+fn left(ns: [Int]) -> Int { ns.push(4); ns.len() }
+let m = {"a": [1]}; if let Some(r) = m.get("a") { left(r) } else { 0 }
+=== an if as an argument | 2
+fn left(ns: [Int]) -> Int { ns.push(4); ns.len() }
+let a = [1]; let b = [1]; left(if a.len() > 0 { a } else { b })
+=== with a type parameter, a value | 2
+fn left<T>(ns: [T], x: T) -> Int { ns.push(x); ns.len() }
+left(["a"], "b")
+=== with a type parameter, a place | ["a","b"]
+fn put<T>(ns: [T], x: T) { ns.push(x); }
+let ys = ["a"]; put(ys, "b"); ys
+=== in a lambda in a lambda | [[2]]
+fn left(ns: [Int]) -> Int { ns.push(4); ns.len() }
+[[[1]]].map(|g| g.map(|r| left(r)))
+=== in par_map, a let of its own | [2,3]
+fn put(ns: [Int]) { ns.push(4); }
+[[1], [1, 2]].par_map(|r| { let q = r; put(q); q.len() })
+=== a number, a value | 3
+fn digits(n: Int) -> Int { let mut c = 0; while n > 0 { n /= 10; c += 1; } c }
+digits(100 + 23)
+=== a number, a place that is read afterwards | 126
+fn digits(n: Int) -> Int { let mut c = 0; while n > 0 { n /= 10; c += 1; } c }
+let k = 123; digits(k) + k
+=== an operator that changes self, called by name with a value | 3
+struct V { n: Int } impl V { fn add(self, o: V) -> Int { self.n += o.n; self.n } }
+V { n: 1 }.add(V { n: 2 })

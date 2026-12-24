@@ -1,0 +1,98 @@
+needs listen("8080", "8081")
+
+struct Player { key: Str, client: Option<Client>, addr: Str, seen: Float, x: Float, y: Float, dx: Int, dy: Int, step: Int }
+struct Game { udp: Udp, now: Float, next: Int, rooms: {Str: [Player]} }
+struct Input { dx: Int, dy: Int }
+
+const SPEED = 200.0;
+
+const ROUTES = {
+  "GET /{path...}": "game",
+  "OPEN /play/{room}": enter,
+  "MESSAGE /play/{room}": steer,
+  "CLOSE /play/{room}": leave,
+  "EVERY 1/30 s": tick,
+}
+
+fn find(g: Game, who: Client) -> Option<(Str, Int)> {
+  for (room, all) in g.rooms {
+    if let Some(i) = all.position(|p| p.client == Some(who)) { return Some((room, i)); }
+  }
+  None
+}
+
+fn enter(g: &mut Game, who: Client, r: Req) {
+  let room = r.str("room");
+  let key = r.str("key");   // made by the client: there are no random numbers here
+  let mut all = g.rooms.get(room).or([]);
+  match all.position(|p| p.key == key) {
+    Some(i) => {
+      if let Some(old) = all[i].client { old.close(); }
+      all[i].client = Some(who);
+      all[i].seen = g.now;
+    }
+    None => {
+      if all.len() >= 20 { who.send("{\"error\":\"full\"}"); return who.close(); }
+      all.push(Player { key: key, client: Some(who), addr: "", seen: g.now, x: 0.0, y: 0.0, dx: 0, dy: 0, step: 0 });
+    }
+  }
+  g.rooms[room] = all;
+}
+
+fn set(g: &mut Game, room: Str, i: Int, w: Input) {
+  g.rooms[room][i].dx = w.dx.max(-1).min(1);
+  g.rooms[room][i].dy = w.dy.max(-1).min(1);
+  g.rooms[room][i].seen = g.now;
+}
+
+fn steer(g: &mut Game, who: Client, text: Str) {
+  if let Some((room, i)) = find(g, who) {
+    match try { text.json::<Input>() } { Ok(w) => set(g, room, i, w), Err(_) => who.close() }
+  }
+}
+
+fn leave(g: &mut Game, who: Client) {
+  // The player stays for 30 s and may come back
+  if let Some((room, i)) = find(g, who) { g.rooms[room][i].client = None; }
+}
+
+// Packets: key of 16 bytes, number of the step, dx + 1, dy + 1
+fn packets(g: &mut Game) {
+  let mut n = 0;
+  while n < 2000 && g.udp.wait(0.0) {
+    n += 1;
+    let (from, b) = g.udp.receive();
+    if b.len() == 22 {
+      let key = b[0..16].hex();
+      let step = b.int_be(16, 4);
+      for room in g.rooms.keys() {
+        if let Some(i) = g.rooms[room].position(|p| p.key == key && step > p.step) {
+          g.rooms[room][i].addr = from;
+          g.rooms[room][i].step = step;
+          set(g, room, i, Input { dx: b.int_be(20, 1) - 1, dy: b.int_be(21, 1) - 1 });
+        }
+      }
+    }
+  }
+}
+
+fn tick(g: &mut Game, dt: Float) {
+  g.now += dt;
+  packets(g);
+  let way = SPEED * dt.min(0.1);
+  for room in g.rooms.keys() {
+    let t = g.now;
+    let all = g.rooms[room].filter(|p| t - p.seen < 30.0 || p.client.is_some())
+      .map(|p| {x: p.x + p.dx.float() * way, y: p.y + p.dy.float() * way, ..p});
+    if all.is_empty() { g.rooms.remove(room); continue; }
+    g.rooms[room] = all;
+    let state = all.enumerate().map(|(i, p)| {i: i, x: p.x.round(), y: p.y.round()}).to_json();
+    for p in all {
+      if p.addr != "" { g.udp.reply(p.addr, state); }
+      else if let Some(c) = p.client { c.send(state); }
+    }
+  }
+}
+
+let mut game = Game { udp: listen_udp("8081"), now: 0.0, next: 1, rooms: {:} };
+serve("8080", ROUTES, &mut game);

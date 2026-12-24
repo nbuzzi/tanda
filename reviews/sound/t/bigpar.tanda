@@ -1,0 +1,3 @@
+let b = read_bytes("big.wav");
+print(b.len());
+(0..16).par_map(|i| { let s = sound(b); s == s }).len()

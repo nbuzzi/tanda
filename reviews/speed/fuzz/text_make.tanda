@@ -1,0 +1,3 @@
+let t = args()[0];
+let w = t.words();
+(t.lower(), t.upper(), t.replace("a", "bb"), t.replace("é", ""), t.replace(" ", " "), try { t.replace("", "-") }, t.find("b"), t.find("é"), t.chars(), w.join(""), w.join(", "), w.take(1).join("x"), t.trim())

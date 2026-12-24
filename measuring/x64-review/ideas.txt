@@ -1,0 +1,16 @@
+with show and all before: map_keys summary: 5646998099 844a3775
+with show and all before: join_text summary: 2838964304 018d5610
+with show and all before: word_freq summary: 4329374780 4aa1fd88
+error[E0133]: call to unsafe function `convert::<impl Runtime<'a>>::close` is unsafe and requires unsafe function or block
+  --> crates/rt/src/call.rs:78:47
+   |
+78 |                         None if get => return self.run.close(call.result, 0, vec![]),
+   |                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ call to unsafe function
+   |
+   = note: consult the function's documentation for information on how to avoid undefined behavior
+
+For more information about this error, try `rustc --explain E0133`.
+error: could not compile `tanda-rt` (lib) due to 1 previous error
+with maps and all before: map_keys summary: 5647058278 844a3775
+with maps and all before: join_text summary: 2838964669 018d5610
+with maps and all before: word_freq summary: 4329122732 4aa1fd88

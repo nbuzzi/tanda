@@ -1,0 +1,6 @@
+fn f(s: Str) -> Str { "another text that takes the block " + str(s.len()) }
+let s = "the text that was compared" + str(1);
+let r = try { assert s == "b", f(s); };
+print(r);
+let t = "still " + str(2);
+print(t);

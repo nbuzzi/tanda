@@ -1,0 +1,143 @@
+layout l0 8 { int @0 }
+site 0 77 84 f0
+site 1 52 57 f1
+site 2 48 58 f1
+site 3 65 70 f1
+site 4 61 71 f1
+site 5 48 71 f1
+export f0
+
+func f0 "main" () -> (int, int) {
+b0:
+  v0 = int 30
+  v1 = step 1
+  br v1, b1, b4
+b1 cold:
+  v2 = int 1
+  v3 = int 0
+  v4 = rt look(v2, v3)
+  v5 = int 0
+  v6 = ne v4, v5
+  br v6, b2, b3
+b2 cold:
+  v7 = int 1
+  v8 = int 0
+  ret v7, v8
+b3 cold:
+  jump b4
+b4:
+  v9 = enter
+  br v9, b5, b6
+b5 cold:
+  leave
+  v10 = int 0
+  v11 = rt too_deep(v10)
+  jump b2
+b6:
+  v12, v13 = call f1(v0)
+  leave
+  v14 = int 0
+  v15 = ne v12, v14
+  br v15, b2, b7
+b7:
+  v16 = int 0
+  ret v16, v13
+}
+
+func f1 "fib" (int) -> (int, int) {
+b0(v0: int):
+  v1 = int 2
+  v2 = lt v0, v1
+  br v2, b1, b2
+b1:
+  jump b22(v0)
+b2:
+  v3 = int 1
+  v4, v5 = sub.over v0, v3
+  br v5, b3, b5
+b3 cold:
+  v6 = int 1
+  v7 = int 1
+  v8 = int 1
+  v9 = rt fail_int(v6, v0, v7, v8)
+  jump b4
+b4 cold:
+  v10 = int 1
+  v11 = int 0
+  ret v10, v11
+b5:
+  v12 = step 1
+  br v12, b6, b8
+b6 cold:
+  v13 = int 1
+  v14 = int 2
+  v15 = rt look(v13, v14)
+  v16 = int 0
+  v17 = ne v15, v16
+  br v17, b4, b7
+b7 cold:
+  jump b8
+b8:
+  v18 = enter
+  br v18, b9, b10
+b9 cold:
+  leave
+  v19 = int 2
+  v20 = rt too_deep(v19)
+  jump b4
+b10:
+  v21, v22 = call f1(v4)
+  leave
+  v23 = int 0
+  v24 = ne v21, v23
+  br v24, b4, b11
+b11:
+  v25 = int 2
+  v26, v27 = sub.over v0, v25
+  br v27, b12, b13
+b12 cold:
+  v28 = int 1
+  v29 = int 2
+  v30 = int 3
+  v31 = rt fail_int(v28, v0, v29, v30)
+  jump b4
+b13:
+  v32 = step 1
+  br v32, b14, b16
+b14 cold:
+  v33 = int 1
+  v34 = int 4
+  v35 = rt look(v33, v34)
+  v36 = int 0
+  v37 = ne v35, v36
+  br v37, b4, b15
+b15 cold:
+  jump b16
+b16:
+  v38 = enter
+  br v38, b17, b18
+b17 cold:
+  leave
+  v39 = int 4
+  v40 = rt too_deep(v39)
+  jump b4
+b18:
+  v41, v42 = call f1(v26)
+  leave
+  v43 = int 0
+  v44 = ne v41, v43
+  br v44, b4, b19
+b19:
+  v45, v46 = add.over v22, v42
+  br v46, b20, b21
+b20 cold:
+  v47 = int 0
+  v48 = int 5
+  v49 = rt fail_int(v47, v22, v42, v48)
+  jump b4
+b21:
+  jump b22(v45)
+b22(v50: int):
+  v51 = int 0
+  ret v51, v50
+}

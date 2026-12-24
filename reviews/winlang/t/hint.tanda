@@ -1,0 +1,4 @@
+needs window
+let w = window("Hint", 50, 50);
+let mut xs = (0..3000000).map(|i| i * 7919 % 3000017);
+while true { xs = xs.sort(); xs = xs.rev(); }

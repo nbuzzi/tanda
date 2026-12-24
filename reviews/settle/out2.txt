@@ -1,0 +1,321 @@
+load of the laboratory: 11 of 12
+crates/check/src/settle.rs:2
+base/crates/check/src/settle.rs:0
+
+######## build and run, new (10 s)
+running 1 test
+test outcomes has been running for over 60 seconds
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 211.09s
+
+######## build and run, main (291 s)
+running 1 test
+test outcomes has been running for over 60 seconds
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 211.28s
+
+######## differences (516 s)
+compared 27717 of 122576 texts: 2576
+CONTROL as it should be | new OK	3f607be0981a290e	()	Ok(()) | main NO	C023 Span { start: 20, end: 25 } expected Int, found Float: use .round(), .floor() or .
+CONTROL as it should be | new OK	83736e6c85baf910	()	Ok(()) | main NO	C023 Span { start: 27, end: 32 } expected Int, found Float: use .round(), .floor() or .
+CONTROL as it should be | new OK	204e4d074ba71a5c	()	Ok(()) | main NO	C023 Span { start: 20, end: 22 } - does not work on Json: take the number out with .int
+== text accepted now
+for i in [] { match -i { 1 => { }, _ => { } } let v = i; let w = i; }
+ new:  OK	36b8e07cf6780890	()	Ok(())
+ main: NO	C024 Span { start: 20, end: 22 } this type cannot be found out: write it, as in |x: Str| or let x: Int None
+== accepted now, like the twin
+let mut la = {:}; for (ka, a) in la { let mut lb = {:}; for (kb, b) in lb { let mut lc = {:}; for (kc, c) in lc { let v1 = ((b - (b * b)) * b); let v2 = [(v1 + ((b - v1) - (v1 - v1))), (b + (b + v1))][0]; let v3 = b; let v4: Int = (v3 - [b, [v1, b][0]][0]); let v5 = v4; let v6 = (([1, 2] + [[3], [3]][0]) + [1, 2]); let z = (a, b, c, v1, v2, v3, v4, v5, v6, 0); }}} 1
+ new:  OK	3946a2ca1374a240	Int	Ok(1)
+ main: NO	C024 Span { start: 129, end: 136 } this type cannot be found out: write it, as in |x: Str| or let x: Int None
+ typed: OK	a518255281196849	Int	Ok(1)
+== other message
+let f = |a, b, c| { let v1 = match (if true { (-3 - 2) } else { -3 }) { -1 => ["x", ((if true { a } else { a }) + (a + a))][0], _ => a }; let v2 = if true { ((5 / (2 - 2)) - ((b + 2) + 2)) } else { -3 }; (a, b, c, v1, v2, 0) };
+f("ab", 2.0, -0.5)
+ new:  NO	C023 Span { start: 174, end: 187 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 None
+ main: NO	C023 Span { start: 157, end: 188 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 None
+ typed: OK	3a03f0ac9436b86c	(Str, Float, Float, Str, Float, Int)	Err(Error { code: "R001", msg: "5 / 0: division by zero", span: Some(Span { start: 177, end: 190 }) })
+== other message
+let f = |a| { let v1: Float = ((a - (a - 2.0)) + ((a / a) - a)); let v2 = match v1 { 0.5 => (((if true { a } else { a }) + v1) * ([a, a][0] - a)), _ => a }; let v3 = "ab" == "x"; (a, v1, v2, v3, 0) };
+f(2)
+ new:  NO	C023 Span { start: 93, end: 126 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 None
+ main: NO	C023 Span { start: 92, end: 145 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 None
+ typed: OK	fa083ab2d002c4e5	(Int, Float, Float, Bool, Int)	Ok((2, 1.0, 2.0, false, 0))
+== other codes
+let f = |a, b| { let v1 = match (2, (b + b)) { (0, _) => ((([1, 2] + []) + ([3] + [])) + [1, 2]), (_, "x") => [1, 2], _ => ([3] + (0..3 + (0..3 + [1, 2]))) }; let v2 = match ((a - a) * (-(a + a))) { -1 => (v1 + ((v1 + v1) + v1)), _ => ((if true { v1 } else { v1 }) + v1) }; let v3: Json = b; let v4 = a; let v5: Int = (a * ((a + v4) % (a - v4))); let v6 = (v2 + v1); (a, b, v1, v2, v3, v4, v5, v6, 0) };
+f(-3, "x")
+ new:  NO	C023 Span { start: 134, end: 153 } + does not work on Int and Range None ;; C023 Span { start: 142, end: 152 } + does not work on Int and [Int] None
+ main: NO	C023 Span { start: 36, end: 43 } + does not work on Json: take the value out of the Json with .int(), .float() or .str() None ;; C023 Span { start: 134, end: 153 } + does not work on Int and Range None ;; C023 Span { start: 142, end: 152 } + does not work o
+ typed: NO	C023 Span { start: 144, end: 163 } + does not work on Int and Range None ;; C023 Span { start: 152, end: 162 } + does not work on Int and [Int] None
+== other message
+let f = |a| { let v1 = ((-0.5 + a) / ((a + a) + (2.0 / a))); let v2 = match (v1 * ((a / a) % a)) { 0.5 => "x", _ => ("ab" + (if true { ("x" + "ab") } else { ("x" + "x") })) }; let v3 = (((v2 + v2) + (if true { v2 } else { v2 })) + ((v2 + v2) + "x")); let v4 = if true { ((v1 * (a / a)) - ((a / a) / (if true { a } else { a }))) } else { 7 }; (a, v1, v2, v3, v4, 0) };
+f(2)
+ new:  NO	C023 Span { start: 23, end: 59 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 None
+ main: NO	C023 Span { start: 270, end: 327 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 None
+ typed: OK	1852219313ae8c39	(Int, Float, Str, Str, Float, Int)	Ok((2, 0.3, "abxab", "abxababxababxababxababxabx", 0.3, 0))
+== accepted now, like the twin
+let mut la = None; if let Some(a) = la { let mut lb = None; if let Some(b) = lb { let mut lc = None; if let Some(c) = lc { let v1 = c; let v2 = (v1 + v1); let v3 = match v2 { "x" => (((2 * 5) + (5 - 7)) + 2), _ => 5 }; let z = (a, b, c, v1, v2, v3, 0); }}} 1
+ new:  OK	9df8c73b8b70e030	Int	Ok(1)
+ main: NO	C024 Span { start: 144, end: 153 } this type cannot be found out: write it, as in |x: Str| or let x: Int None
+ typed: OK	28e60be8affe00ea	Int	Ok(1)
+== other message
+let f = |a, b| { let v1 = "ab"; let v2 = |q| q + (2 * b); let w2 = v2((b % ((b * b) % (b - 2)))); let v3 = match ("s", (((v1 + v1) + ("x" + v1)) + (v1 + v1))) { (0, _) => [(if true { (b + b) } else { 5 }), b][0], (_, "x") => (-b), _ => b }; let v4 = [(v3 - (a + (b - v3))), b][0]; let v5 = |q| q + 5; let w5 = v5((if true { 7 } else { b })); (a, b, v1, v3, v4, 0) };
+f(-0.5, -3)
+ new:  NO	C041 Span { start: 162, end: 163 } this pattern is for Int, and the value is Str None ;; C023 Span { start: 369, end: 373 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 None
+ main: NO	C041 Span { start: 162, end: 163 } this pattern is for Int, and the value is Str None ;; C023 Span { start: 251, end: 272 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 None
+ typed: NO	C041 Span { start: 174, end: 175 } this pattern is for Int, and the value is Str None
+== accepted now, like the twin
+let mut la = []; for a in la { let mut lb = []; for b in lb { let mut lc = []; for c in lc { let v1 = (a * c); let v2 = a; let v3 = ((2 % (v1 + c)) / -0.5); let z = (a, b, c, v1, v2, v3, 0); }}} 1
+ new:  OK	8dbb80ada05c46a	Int	Ok(1)
+ main: NO	C024 Span { start: 102, end: 109 } this type cannot be found out: write it, as in |x: Str| or let x: Int None
+ typed: OK	9aafdc080969120a	Int	Ok(1)
+== accepted now, like the twin
+let mut la = {:}; for (ka, a) in la { let v1 = if true { 5 } else { 1.5 }; let v2 = match 7 { 0 => 5, _ => (((7 % 5) % -3) * (7 * (2 * 2))) }; let v3 = [v1, ([-3, (v2 - v2)][0] - (5 + (v2 / v2)))][0]; let v4 = ("ab" + ((a + a) + a)); let v5 = v3; let v6: Float = (((v2 + v2) - 5) - (v2 * v2)); let z = (a, v1, v2, v3, v4, v5, v6, 0); } 1
+ new:  OK	d4d34f79d41c82f5	Int	Ok(1)
+ main: NO	C024 Span { start: 219, end: 226 } this type cannot be found out: write it, as in |x: Str| or let x: Int None
+ typed: OK	62a07cc1ad89f2c3	Int	Ok(1)
+== other message
+let f = |a, b| { let v1 = 5; let v2: Int = v1; let v3: Float = ((v2 / (v2 * v2)) - v2); let v4 = if true { (v2 * (-v1)) } else { (if true { ((if true { v1 } else { v2 }) * (b + v1)) } else { a }) }; let v5 = if true { v1 } else { v4 }; let v6 = ((v2 + (v1 - v1)) + (v1 + v2)); (a, b, v1, v2, v3, v4, v5, v6, 0) };
+f(-0.5, 1.5)
+ new:  NO	C023 Span { start: 172, end: 180 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 None ;; C023 Span { start: 316, end: 320 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instea
+ main: NO	C023 Span { start: 140, end: 181 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 None ;; C023 Span { start: 316, end: 320 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instea
+ typed: OK	683753dd7c72dc11	(Float, Float, Int, Int, Float, Float, Float, Int, Int)	Ok((-0.5, 1.5, 5, 5, -5.0, -25.0, 5.0, 15, 0))
+== accepted now, like the twin
+let f = |a, b| { let v1 = match "ab" { "x" => a, _ => (a - ((7 / a) - a)) }; let v2 = match (a + v1) { 0..3 => a, _ => v1 }; let v3: [Int] = [3]; let v4: Int = (7 - a); let v5 = [((-(a + -0.5)) + (a - (1.5 % a))), v2][1]; let v6: Str = (((if true { "x" } else { "ab" }) + ("x" + "x")) + "x"); (a, b, v1, v2, v3, v4, v5, v6, 0) };
+f(2, "ab".bytes())
+ new:  OK	511d14edc4d4f61c	(Int, Bytes, Int, Int, [Int], Int, Float, Str, Int)	Ok((2, <2 bytes>, 1, 1, [3], 5, 1.0, "xxxx", 0))
+ main: NO	C023 Span { start: 179, end: 212 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 None
+ typed: OK	e742bfc245c5763a	(Int, Bytes, Int, Int, [Int], Int, Float, Str, Int)	Ok((2, <2 bytes>, 1, 1, [3], 5, 1.0, "xxxx", 0))
+== other codes
+let f = |a| { let v1 = (if true { "ab" } else { "ab" }); let v2 = match ((a / ((a - a) + (a + a))), (v1 + ((if true { "x" } else { v1 }) + v1))) { (0, _) => a, (_, "x") => a, _ => a }; let v3: Json = ((7 + ("s" / a)) - 1.5); (a, v1, v2, v3, 0) };
+f(2)
+ new:  NO	C023 Span { start: 206, end: 215 } / does not work on Str and Int: write .int() after the text, or str(...) around the number None
+ main: NO	C023 Span { start: 73, end: 98 } / does not work on Str None ;; C023 Span { start: 79, end: 86 } - does not work on Str None ;; C023 Span { start: 206, end: 215 } / does not work on Str None ;; C023 Span { start: 249, end: 250 } expected Str, found Int Some
+ typed: NO	C023 Span { start: 211, end: 220 } / does not work on Str and Int: write .int() after the text, or str(...) around the number None
+== other message
+let f = |a, b, c| { let v1: Int = a; let v2 = [(a / a), ((b + -0.5) + b)][1]; let v3 = v1; (a, b, c, v1, v2, v3, 0) };
+f(5, -3, "x")
+ new:  NO	C023 Span { start: 57, end: 67 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 None
+ main: NO	C023 Span { start: 56, end: 72 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 None
+ typed: OK	78aefc29c2770c70	(Int, Int, Str, Int, Float, Int, Int)	Ok((5, -3, "x", 5, -6.5, 5, 0))
+== other message
+let f = |a, b, c| { let v1 = [5, (((c - c) - c) + a)][1]; let v2: Float = (if true { -3 } else { c }); let v3: Float = ((c - (-0.5 / v2)) * ((-3 + c) % (c / c))); (a, b, c, v1, v2, v3, 0) };
+f(1.5, "x", 2)
+ new:  NO	C023 Span { start: 193, end: 196 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 None
+ main: NO	C023 Span { start: 33, end: 52 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 None
+ typed: OK	29c5a1cf6c29659a	(Float, Str, Int, Float, Float, Float, Int)	Ok((1.5, "x", 2, -0.5, -3.0, 0.0, 0))
+== other codes
+let f = |a, b, c| { let v1 = match (a + ((b - 5) * b)) { 1 | 2 => [3], _ => (0..3 + (([1, 2] + [3]) + [1, 2])) }; let v2 = "ab" != "x"; let v3 = match a { 0 => "ab", _ => (if true { (("ab" + "ab") + "ab") } else { ("ab" + "ab") }) }; let v4: Float = a; let v5: Int = (((a - b) % (a / a)) + a); let v6: Float = b; (a, b, c, v1, v2, v3, v4, v5, v6, 0) };
+f(2, -3, 2.0)
+ new:  NO	C023 Span { start: 80, end: 109 } + does not work on Int and [Int] None
+ main: NO	C023 Span { start: 35, end: 54 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 None ;; C023 Span { start: 80, end: 109 } + does not work on Int and [Int] None ;; C023 Span { start: 267, end: 292 } expected Int,
+ typed: NO	C023 Span { start: 97, end: 126 } + does not work on Int and [Int] None
+== other codes
+let f = |a, b, c| { let v1 = [3]; let v2 = ((-c) + c); let v3 = (c - a); let v4 = match b { 0..3 => ((v1 + v1) + v1), _ => v1 }; let v5 = match (-v2) { -1 => ((-0.5 + (b % a)) + ((a - a) + -0.5)), _ => b }; let v6 = [c, (v5 + (v5 % [c, a][0]))][1]; (a, b, c, v1, v2, v3, v4, v5, v6, 0) };
+f(-3, -3, 2)
+ new:  NO	C023 Span { start: 159, end: 175 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 None ;; C023 Span { start: 178, end: 194 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instea
+ main: NO	C023 Span { start: 158, end: 195 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 None
+ typed: OK	2365029a698592d8	(Int, Int, Int, [Int], Int, Int, [Int], Float, Float, Int)	Ok((-3, -3, 2, [3], 0, 5, [3], -3.0, -4.0, 0))
+== other codes
+let f = |a| { let v1 = [a, (((2.0 % 1.5) / a) / (1.5 % a))][1]; let v2 = |q| q + a; let w2 = v2((a / a)); (a, v1, 0) };
+f(-3)
+ new:  NO	C023 Span { start: 28, end: 45 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 None ;; C023 Span { start: 48, end: 57 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of
+ main: NO	C023 Span { start: 27, end: 58 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 None
+ typed: OK	5b86983f8bd72c40	(Int, Float, Int)	Ok((-3, -0.1111111111111111, 0))
+== other codes
+let f = |a, b| { let v1 = match (b + -0.5) { 0.5 => b, _ => (b - ((2 / 5) * (b * -3))) }; let v2 = 5; let v3 = match "ab" { "x" => ["x", "x"][0], _ => (if true { (("x" + "ab") + "x") } else { (("ab" + "ab") + ("ab" + "x")) }) }; let v4 = [(((v1 + v2) * b) + (v2 - b)), (-v2)][0]; let v5: Int = v2; (a, b, v1, v2, v3, v4, v5, 0) };
+f([1, 2], 1.5)
+ new:  NO	C023 Span { start: 240, end: 255 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 None ;; C023 Span { start: 258, end: 266 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instea
+ main: NO	C023 Span { start: 239, end: 267 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 None
+ typed: OK	5281a278306d6661	([Int], Float, Float, Int, Str, Float, Int, Int)	Ok(([1, 2], 1.5, 1.5, 5, "xabx", 13.25, 5, 0))
+== accepted now, like the twin
+let mut la = {:}; for (ka, a) in la { let mut lb = {:}; for (kb, b) in lb { let mut lc = {:}; for (kc, c) in lc { let v1: Int = (c - ((7 / c) - c)); let v2 = 5 < 5; let v3: Float = c; let v4 = [[1, 2], (([1, 2] + [3]) + ([] + []))][0]; let v5: Str = ((("ab" + "x") + ("x" + "x")) + (("x" + "ab") + ("x" + "x"))); let v6 = (v3 - ((v1 - v1) + b)); let z = (a, b, c, v1, v2, v3, v4, v5, v6, 0); }}} 1
+ new:  OK	741e47a72f0bdaf3	Int	Ok(1)
+ main: NO	C023 Span { start: 128, end: 147 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 None
+ typed: OK	697d2f83be9ce3d0	Int	Ok(1)
+== accepted now, like the twin
+let mut la = {:}; for (ka, a) in la { let v1 = [((2 - (a - a)) - (a - a)), (1.5 - 1.5)][1]; let v2 = |q| q + (if true { ((a % a) * (a * a)) } else { a }); let w2 = v2(a); let v3 = match "x" { "x" => (a + (5 + (a - v1))), _ => (((a / -3) * (a + a)) * (-(a - a))) }; let v4 = [3]; let z = (a, v1, v3, v4, 0); } 1
+ new:  OK	7ef8112ecc9b322e	Int	Ok(1)
+ main: NO	C023 Span { start: 54, end: 61 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 None ;; C023 Span { start: 65, end: 72 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of
+ typed: OK	722bfe7ecfec301d	Int	Ok(1)
+== accepted now, NOT LIKE THE TWIN
+let f = |a, b, c| { let v1 = [((a / a) + c), c][1]; let v2 = match [c, (c - [a, a][0])][0] { 0..3 => a, _ => (if true { (a % (a - a)) } else { (c - (a * c)) }) }; let v3 = ((v2 + (c % -3)) / c); let v4 = [a, (5 + ([v1, v1][0] + v3))][0]; let v5: Float = v4; let v6 = match ((a + ((c - c) + c)), "ab") { (0, _) => (((v3 / 7) + (c * v3)) + ((c - a) % v3)), (_, "x") => (v2 + 2), _ => 2 }; (a, b, c, v1, v2, v3, v4, v5, v6, 0) };
+f(2, "ab".bytes(), 5)
+ new:  OK	63a6f02c1d92ae4b	(Int, Bytes, Int, Int, Int, Int, Int, Float, Int, Int)	Err(Error { code: "R001", msg: "2 % 0: division by zero", span: Some(Span { start: 120, end: 133 }) })
+ main: NO	C023 Span { start: 30, end: 43 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 None ;; C023 Span { start: 71, end: 86 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of
+ typed: OK	4c5834991d54223c	(Int, Bytes, Int, Int, Int, Int, Int, Float, Int, Int)	Err(Error { code: "R001", msg: "2 % 0: division by zero", span: Some(Span { start: 137, end: 150 }) })
+== accepted now, NOT LIKE THE TWIN
+let f = |a, b, c| { let v1: Json = 1.5; let v2 = ((b + (b + "ab")) + (if true { (b + b) } else { b })) != [("x" + (b + "ab")), b][0]; let v3 = match (if true { (c - c) } else { (-3 + c) }) { 0..3 => (c % (-c)), _ => (((c / c) * [c, c][0]) + c) }; let v4 = match [((-0.5 + 1.5) - c), (2.0 / c)][0] { 1.5 => [3], _ => ([3] + [3]) }; let v5 = [(2.0 / -3), c][0]; (a, b, c, v1, v2, v3, v4, v5, 0) };
+f({k: 3}.k, "x", 5)
+ new:  OK	43eb8348cbdf8f6b	(Int, Str, Int, Json, Bool, Int, [Int], Float, Int)	Ok((3, "x", 5, 1.5, true, 0, [3, 3], -0.6666666666666666, 0))
+ main: NO	C023 Span { start: 160, end: 167 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 None ;; C023 Span { start: 177, end: 185 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instea
+ typed: OK	bca2f73cf0722c95	(Json, Str, Int, Json, Bool, Int, [Int], Float, Int)	Ok((3, "x", 5, 1.5, true, 0, [3, 3], -0.6666666666666666, 0))
+== other codes
+let f = |a, b, c| { let v1 = [(((5 * c) % 2.0) - (-3 / (2 - c))), 2][1]; let v2: Json = (("x" + (a + a)) + a); (a, b, c, v1, v2, 0) };
+f("x", "ab".bytes(), -0.5)
+ new:  NO	C023 Span { start: 31, end: 46 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 None ;; C023 Span { start: 156, end: 160 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead 
+ main: NO	C023 Span { start: 30, end: 64 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 None
+ typed: OK	7cffedf3e073ba89	(Str, Bytes, Float, Float, Json, Int)	Ok(("x", <2 bytes>, -0.5, 2.0, "xxxx", 0))
+== accepted now, NOT LIKE THE TWIN
+let f = |a, b, c| { let v1 = a != a; let v2 = match (((-3 + a) + (-a)) + ((a - a) * (a + -3))) { 0..3 => (a / a), _ => ((-(a + a)) + (5 + a)) }; let v3 = if true { (2.0 / ((v2 + v2) * a)) } else { (((2 / a) - (a + 2)) % (if true { (2 - v2) } else { v2 })) }; (a, b, c, v1, v2, v3, 0) };
+f(5, [1, 2.5], "ab".bytes())
+ new:  OK	8efc424ec3ddefc8	(Int, [Float], Bytes, Bool, Int, Float, Int)	Ok((5, [1.0, 2.5], <2 bytes>, false, 0, inf, 0))
+ main: NO	C023 Span { start: 164, end: 187 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 None
+ typed: OK	f2e5f411bd270481	(Int, Json, Bytes, Bool, Int, Float, Int)	Ok((5, [1, 2.5], <2 bytes>, false, 0, inf, 0))
+== accepted now, NOT LIKE THE TWIN
+let f = |a, b, c| { let v1 = match [((-0.5 - -0.5) - (c % b)), -0.5][0] { 0.5 => b, _ => c }; let v2 = ((-(c - b)) - 2.0); let v3 = [(-((v2 % v2) * b)), ((if true { b } else { (b + -3) }) % [(b / c), (5 + 2)][0])][0]; let v4 = |q| q + ([3] + [1, 2]); let w4 = v4([1, 2]); let v5 = (v1 / v1); (a, b, c, v1, v2, v3, v5, 0) };
+f([1, 2.5], -3, 7)
+ new:  OK	bf44791d8bfbe2cc	([Float], Int, Int, Int, Float, Float, Int, Int)	Err(Error { code: "R001", msg: "-3 % 0: division by zero", span: Some(Span { start: 153, end: 212 }) })
+ main: NO	C023 Span { start: 133, end: 151 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 None
+ typed: OK	93953fddb807c5ac	(Json, Int, Int, Int, Float, Float, Int, Int)	Ok(([1, 2.5], -3, 7, 7, -12.0, -0.0, 1, 0))
+== accepted now, NOT LIKE THE TWIN
+let f = |a, b, c| { let v1 = a; let v2 = match (v1 % (-a)) { 0 => (a + (1.5 + (--0.5))), _ => a }; let v3: Float = -3; (a, b, c, v1, v2, v3, 0) };
+f(5, [1, 2.5], [1, 2])
+ new:  OK	26911d67ce7947a	(Int, [Float], [Int], Int, Float, Float, Int)	Ok((5, [1.0, 2.5], [1, 2], 5, 7.0, -3.0, 0))
+ main: NO	C023 Span { start: 66, end: 87 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 None
+ typed: OK	a098dd296c7ff927	(Int, Json, [Int], Int, Float, Float, Int)	Ok((5, [1, 2.5], [1, 2], 5, 7.0, -3.0, 0))
+== REFUSED NOW, TYPED IS RIGHT
+let f = |a, b| { let v1: Int = ((b + (5 - b)) % b); let v2 = [(((v1 * 1.5) % (v1 + b)) / [(v1 + a), a][0]), (((b - -3) - b) - v1)][0]; let v3 = ("ab" + ("x" + "x")); let v4 = if true { (((b - v1) / b) - [(v1 - v1), v1][0]) } else { a }; let v5 = match v3 { "x" => [b, v1][0], _ => b }; (a, b, v1, v2, v3, v4, v5, 0) };
+f(2.0, 5)
+ new:  NO	C023 Span { start: 62, end: 106 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 None ;; C023 Span { start: 321, end: 324 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead
+ main: OK	27aab3a4a24c7b8c	(Float, Int, Int, Float, Str, Float, Int, Int)	Ok((2.0, 5, 0, 0.0, "abxx", 1.0, 5, 0))
+ typed: OK	d0ce6be22a2b64a7	(Float, Int, Int, Float, Str, Float, Int, Int)	Ok((2.0, 5, 0, 0.0, "abxx", 1.0, 5, 0))
+== REFUSED NOW, TYPED IS RIGHT
+let f = |a, b, c| { let v1 = [c, (((5 - a) - a) * ((if true { a } else { a }) + -3))][1]; let v2: Int = ((if true { (a / a) } else { a }) * a); let v3 = a; let v4 = match (a - (v3 * (-3 - v1))) { 0.5 => (b + ((b + b) + [1, 2])), _ => b }; (a, b, c, v1, v2, v3, v4, 0) };
+f(7, [3], 2.0)
+ new:  NO	C041 Span { start: 196, end: 199 } this pattern is for Float, and the value is Int None ;; C023 Span { start: 281, end: 284 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 None
+ main: OK	18f35629547aa7aa	(Int, [Int], Float, Float, Int, Int, [Int], Int)	Ok((7, [3], 2.0, -36.0, 7, 7, [3], 0))
+ typed: OK	eded6a78369c4f00	(Int, [Int], Float, Float, Int, Int, [Int], Int)	Ok((7, [3], 2.0, -36.0, 7, 7, [3], 0))
+== accepted now, NOT LIKE THE TWIN
+let f = |a| { let v1 = (((a - a) / (a % a)) - a); let v2 = (if true { (v1 - 2) } else { (-a) }); let v3: Int = (v1 * a); let v4 = v1; let v5 = ((if true { "x" } else { ("x" + "ab") }) + (if true { "ab" } else { (if true { "x" } else { "ab" }) })) != ((("ab" + "x") + "x") + "ab"); let v6 = if true { [v2, [v2, (-0.5 + v2)][0]][0] } else { (v1 - v1) }; (a, v1, v2, v3, v4, v5, v6, 0) };
+f(-3)
+ new:  OK	f5855800932a2074	(Int, Int, Int, Int, Int, Bool, Float, Int)	Err(Error { code: "R001", msg: "0 / 0: division by zero", span: Some(Span { start: 24, end: 43 }) })
+ main: NO	C023 Span { start: 310, end: 321 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 None
+ typed: OK	c34b23ce23cb1c4b	(Int, Int, Int, Int, Int, Bool, Float, Int)	Err(Error { code: "R001", msg: "0 / 0: division by zero", span: Some(Span { start: 29, end: 48 }) })
+== accepted now, NOT LIKE THE TWIN
+let f = |a, b| { let v1 = (((a + a) + (a % a)) / ((a + a) - (-a))); let v2: Int = ((v1 + (a % 2)) - v1); let v3 = if true { (((v1 * v1) / (v1 % v2)) % (1.5 % 2.0)) } else { [7, (v2 + v2)][0] }; (a, b, v1, v2, v3, 0) };
+f(7, "x")
+ new:  OK	2b65e61994986bb6	(Int, Str, Int, Int, Float, Int)	Err(Error { code: "R001", msg: "0 / 0: division by zero", span: Some(Span { start: 125, end: 148 }) })
+ main: NO	C023 Span { start: 124, end: 163 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 None
+ typed: OK	5c5a05402b5f710a	(Int, Str, Int, Int, Float, Int)	Err(Error { code: "R001", msg: "0 / 0: division by zero", span: Some(Span { start: 135, end: 158 }) })
+== REFUSED NOW, TYPED IS RIGHT
+let f = |a, b| { let v1: Float = ((-b) - b); let v2 = [(((5 - b) + v1) - b), ([a, (a + b)][0] * (a * a))][0]; let v3: [Int] = [3]; let v4 = ["x", "ab"][0] != ((("ab" + "ab") + ("ab" + "ab")) + (("x" + "ab") + "ab")); let v5 = match ([((-a) + (b * a)), (a + b)][0], (("ab" + ["ab", "x"][0]) + "x")) { (0, _) => v1, (_, "x") => v2, _ => ((v1 % (if true { v1 } else { -0.5 })) / v2) }; (a, b, v1, v2, v3, v4, v5, 0) };
+f(5, 2)
+ new:  NO	C023 Span { start: 55, end: 75 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 None
+ main: OK	6abef4ec413389df	(Int, Int, Float, Float, [Int], Bool, Float, Int)	Ok((5, 2, -4.0, -3.0, [3], true, 0.0, 0))
+ typed: OK	e7226db13a356e7e	(Int, Int, Float, Float, [Int], Bool, Float, Int)	Ok((5, 2, -4.0, -3.0, [3], true, 0.0, 0))
+== BOTH ACCEPT, OTHER VALUE OR TYPE
+let f = |a, b, c| { let v1 = b < (b % b); let v2 = match ((b + b) % b) { 0 => ((b * (5 / b)) + -3), _ => ((b % (-b)) + (5 / (b + b))) }; let v3 = ((b % b) - b) != v2; let v4 = b; let v5 = match a { 0.5 => 1.5, _ => v2 }; let v6: Int = ((b - b) - v4); (a, b, c, v1, v2, v3, v4, v5, v6, 0) };
+f(-0.5, 5, "ab")
+ new:  OK	ee902e2d50421b7f	(Float, Int, Str, Bool, Int, Bool, Int, Float, Int, Int)	Ok((-0.5, 5, "ab", false, 2, true, 5, 2.0, -5, 0))
+ main: OK	b1a35f9205155862	(Float, Int, Str, Bool, Float, Bool, Int, Float, Int, Int)	Ok((-0.5, 5, "ab", false, 2.0, true, 5, 2.0, -5, 0))
+ typed: OK	5ec02f340e1ad099	(Float, Int, Str, Bool, Int, Bool, Int, Float, Int, Int)	Ok((-0.5, 5, "ab", false, 2, true, 5, 2.0, -5, 0))
+== REFUSED NOW, TYPED IS RIGHT
+let f = |a, b, c| { let v1 = [b, (a + ((c % c) - [c, c][0]))][0]; let v2 = match (a, "x") { (0, _) => (((--3) - (c + a)) * (a + (c - -3))), (_, "x") => ((a % (a - c)) + a), _ => ([(c % c), (a + a)][0] + (c - c)) }; let v3 = "ab"; (a, b, c, v1, v2, v3, 0) };
+f(5, 1.5, -3)
+ new:  NO	C023 Span { start: 263, end: 266 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 None
+ main: OK	507ccd8f3c53f2a5	(Int, Float, Int, Float, Int, Str, Int)	Ok((5, 1.5, -3, 1.5, 10, "ab", 0))
+ typed: OK	5d333431812b3e09	(Int, Float, Int, Float, Int, Str, Int)	Ok((5, 1.5, -3, 1.5, 10, "ab", 0))
+== REFUSED NOW, TYPED IS RIGHT
+let f = |a, b, c| { let v1 = [c, [((a - a) + a), (if true { (5 + a) } else { (a / a) })][0]][0]; let v2 = match (a / (a - (a - a))) { 1 | 2 => (a * (if true { (a / a) } else { (a + a) })), _ => (a * (a + (a * a))) }; (a, b, c, v1, v2, 0) };
+f(7, "ab".bytes(), 2.0)
+ new:  NO	C023 Span { start: 260, end: 263 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 None
+ main: OK	5a29987d35aa3cb8	(Int, Bytes, Float, Float, Int, Int)	Ok((7, <2 bytes>, 2.0, 2.0, 7, 0))
+ typed: OK	a5b65d15ce6aa532	(Int, Bytes, Float, Float, Int, Int)	Ok((7, <2 bytes>, 2.0, 2.0, 7, 0))
+== REFUSED NOW
+let f = |a, b, c| { let v1: Json = (c + ((a / a) + -3)); let v2 = (-(c + a)); let v3: Int = v2; let v4 = match (-(a + a)) { 1.5 => (if true { -0.5 } else { -0.5 }), _ => ([(a + -0.5), 2.0][0] - ((5 + c) + (-5))) }; let v5: Int = (c / c); let v6: Str = "ab"; (a, b, c, v1, v2, v3, v4, v5, v6, 0) };
+f(5, "ab".bytes(), -3)
+ new:  NO	C041 Span { start: 124, end: 127 } this pattern is for Float, and the value is Int None
+ main: OK	8893c0cf787e2e13	(Int, Bytes, Int, Json, Int, Int, Float, Int, Str, Int)	Ok((5, <2 bytes>, -3, -5, -2, -2, 7.5, 1, "ab", 0))
+ typed: NO	C041 Span { start: 141, end: 144 } this pattern is for Float, and the value is Int None
+== REFUSED NOW, TYPED IS RIGHT
+let f = |a, b, c| { let v1: Float = (b % (a * [a, a][0])); let v2 = if true { b } else { (((a + a) / a) - a) }; let v3 = match ((a * a), "x") { (0, _) => v1, (_, "x") => (((a % 7) / (a - a)) * v2), _ => b }; let v4 = a; let v5: [Int] = [3]; let v6: Int = v4; (a, b, c, v1, v2, v3, v4, v5, v6, 0) };
+f(7, -0.5, {k: 3}.k)
+ new:  NO	C023 Span { start: 304, end: 308 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 None
+ main: OK	d1f6989925a642c2	(Int, Float, Int, Float, Float, Float, Int, [Int], Int, Int)	Err(Error { code: "R001", msg: "0 / 0: division by zero", span: Some(Span { start: 171, end: 190 }) })
+ typed: OK	56ade4d9c525430	(Int, Float, Json, Float, Float, Float, Int, [Int], Int, Int)	Err(Error { code: "R001", msg: "0 / 0: division by zero", span: Some(Span { start: 189, end: 208 }) })
+== REFUSED NOW, TYPED IS RIGHT
+let f = |a, b| { let v1 = [(a - a), ((a - (a % 2)) * -0.5)][1]; let v2: Int = a; let v3: Json = []; let v4: Float = v1; (a, b, v1, v2, v3, v4, 0) };
+f(2, "ab")
+ new:  NO	C023 Span { start: 36, end: 58 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 None
+ main: OK	4d06e3074f7640a0	(Int, Str, Float, Int, Json, Float, Int)	Ok((2, "ab", -1.0, 2, [], -1.0, 0))
+ typed: OK	cda9e1210e463076	(Int, Str, Float, Int, Json, Float, Int)	Ok((2, "ab", -1.0, 2, [], -1.0, 0))
+== both accept, same value, another tree
+let f = |a, b| { let v1: Json = "ab"; let v2 = match (a - a) { 0 => (if true { (("ab" + "x") + "ab") } else { "ab" }), _ => "x" }; let v3 = [(a + (a - 2.0)), (-((a * 2) / (if true { 2 } else { a })))][0]; let v4: Float = a; (a, b, v1, v2, v3, v4, 0) };
+f(2, "ab".bytes())
+ new:  OK	44af668b20b89c31	(Int, Bytes, Json, Str, Float, Float, Int)	Ok((2, <2 bytes>, "ab", "abxab", 2.0, 2.0, 0))
+ main: OK	eb13e6485da8d5b0	(Int, Bytes, Json, Str, Float, Float, Int)	Ok((2, <2 bytes>, "ab", "abxab", 2.0, 2.0, 0))
+ typed: OK	a55589e4a846ca6c	(Int, Bytes, Json, Str, Float, Float, Int)	Ok((2, <2 bytes>, "ab", "abxab", 2.0, 2.0, 0))
+== BOTH ACCEPT, OTHER VALUE OR TYPE
+let f = |a| { let v1 = match ([(a - a), (if true { -3 } else { 5 })][0] * (a % a)) { 1 | 2 => (a % a), _ => (((a - a) % (-3 % a)) + a) }; let v2: Float = v1; (a, v1, v2, 0) };
+f(2)
+ new:  OK	3f9a9109cc4428dc	(Int, Int, Float, Int)	Ok((2, 2, 2.0, 0))
+ main: OK	8e9b8dd84d899ce9	(Int, Float, Float, Int)	Ok((2, 2.0, 2.0, 0))
+ typed: OK	6333484e7bdbc278	(Int, Int, Float, Int)	Ok((2, 2, 2.0, 0))
+== both accept, same value, another tree
+let f = |a, b| { let v1 = |q| q + b; let w1 = v1(-3); let v2 = |q| q + ((b + [a, a][0]) % (if true { (a - a) } else { (-3 * b) })); let w2 = v2((([a, b][0] - (a % a)) * ((a + a) - b))); let v3 = match ((b - a), "ab") { (0, _) => (a / b), (_, "x") => b, _ => b }; let v4: Float = [((a % v3) % b), ((b - b) + 5)][0]; let v5: Float = (((-b) - 5) - v4); (a, b, v3, v4, v5, 0) };
+f(2, 5)
+ new:  OK	a3419e631f422aa9	(Int, Int, Int, Float, Float, Int)	Err(Error { code: "R001", msg: "7 % 0: division by zero", span: Some(Span { start: 71, end: 130 }) })
+ main: OK	a2d62b64e4b93aaa	(Int, Int, Int, Float, Float, Int)	Err(Error { code: "R001", msg: "7 % 0: division by zero", span: Some(Span { start: 71, end: 130 }) })
+ typed: OK	489bc29e9c0afd2b	(Int, Int, Int, Float, Float, Int)	Err(Error { code: "R001", msg: "7 % 0: division by zero", span: Some(Span { start: 81, end: 140 }) })
+== both accept, same value, another tree
+let f = |a| { let v1 = (a % (a / a)); let v2 = match (v1 + ((a * a) % 2)) { 0..3 => ((if true { [1, 2] } else { ([3] + [1, 2]) }) + ([3] + [[3], [3]][0])), _ => [3] }; let v3 = match (("x" + "ab") + ("ab" + "x")) { "x" => ((v1 * (7 + 1.5)) - a), _ => (1.5 - ((if true { a } else { 7 }) % a)) }; let v4 = [(if true { v3 } else { v3 }), (((v1 - v1) - (v1 / v1)) * (2 + v1))][1]; (a, v1, v2, v3, v4, 0) };
+f(7)
+ new:  OK	88f11e69e00028bb	(Int, Int, [Int], Float, Float, Int)	Err(Error { code: "R001", msg: "0 / 0: division by zero", span: Some(Span { start: 349, end: 358 }) })
+ main: OK	793adaad5bcc7756	(Int, Int, [Int], Float, Float, Int)	Err(Error { code: "R001", msg: "0 / 0: division by zero", span: Some(Span { start: 349, end: 358 }) })
+ typed: OK	b2fa97e3e62a6eac	(Int, Int, [Int], Float, Float, Int)	Err(Error { code: "R001", msg: "0 / 0: division by zero", span: Some(Span { start: 354, end: 363 }) })
+== BOTH ACCEPT, OTHER VALUE OR TYPE
+let f = |a, b, c| { let v1 = match a { 1 | 2 => (a + ((a + 7) - a)), _ => a }; let v2 = ((-(c / v1)) - ((a - c) * (c - c))); let v3: Json = (([v1, v1][0] / v1) - c); let v4: Float = c; let v5: Json = v2; (a, b, c, v1, v2, v3, v4, v5, 0) };
+f(2, "x", 7)
+ new:  OK	830515b203acb84e	(Int, Str, Float, Int, Float, Json, Float, Json, Int)	Ok((2, "x", 7.0, 9, -0.7777777777777778, -6.0, 7.0, -0.7777777777777778, 0))
+ main: OK	a638e67b682e33d1	(Int, Str, Float, Int, Json, Json, Float, Json, Int)	Ok((2, "x", 7.0, 9, -0.7777777777777778, -6.0, 7.0, -0.7777777777777778, 0))
+ typed: OK	c3f7b620dd0a5e2e	(Int, Str, Int, Int, Int, Json, Float, Json, Int)	Ok((2, "x", 7, 9, 0, -6, 7.0, 0, 0))
+== both accept, same value, another tree
+let f = |a, b| { let v1: Str = [[b, b][0], (b + (b + b))][0]; let v2 = 2.0; let v3: Int = (a - 2); let v4: Float = ((v3 % (-3 % a)) % (v3 * a)); let v5 = if true { v4 } else { [((a - a) + v3), (a - (a + v3))][0] }; let v6: Json = (((if true { v5 } else { -0.5 }) % v3) * v2); (a, b, v1, v2, v3, v4, v5, v6, 0) };
+f(2, "ab")
+ new:  OK	f01da18ee2f4211d	(Int, Str, Str, Float, Int, Float, Float, Json, Int)	Err(Error { code: "R001", msg: "0 % 0: division by zero", span: Some(Span { start: 115, end: 143 }) })
+ main: OK	c0bd490303767b8	(Int, Str, Str, Float, Int, Float, Float, Json, Int)	Err(Error { code: "R001", msg: "0 % 0: division by zero", span: Some(Span { start: 115, end: 143 }) })
+ typed: OK	ef2bfdfa44881872	(Int, Str, Str, Float, Int, Float, Float, Json, Int)	Err(Error { code: "R001", msg: "0 % 0: division by zero", span: Some(Span { start: 125, end: 153 }) })
+== REFUSED NOW
+let f = |a, b, c| { let v1 = [a, (if true { a } else { ((a - a) / a) })][1]; let v2 = [-3, (a * (v1 + (a / a)))][0]; let v3 = match (v1 + ((5 - a) - a)) { 0.5 => a, _ => (a % a) }; let v4 = |q| q + v2; let w4 = v4(([[v2, v2][0], (v2 * v1)][0] + ((-3 - a) % v3))); let v5: [Int] = (if true { ([3] + [1, 2]) } else { (([] + [3]) + ([3] + [])) }); let v6 = match (-3 - (a + v3)) { -1 => (((v3 - v3) + v3) + (v3 % a)), _ => (v3 - v3) }; (a, b, c, v1, v2, v3, v5, v6, 0) };
+f(5, "ab", [1, 2.5])
+ new:  NO	C041 Span { start: 155, end: 158 } this pattern is for Float, and the value is Int None
+ main: OK	c8b0c97f397c8013	(Int, Str, [Float], Int, Int, Int, [Int], Int, Int)	Err(Error { code: "R001", msg: "-8 % 0: division by zero", span: Some(Span { start: 245, end: 260 }) })
+ typed: NO	C041 Span { start: 171, end: 174 } this pattern is for Float, and the value is Int None
+== REFUSED NOW
+let f = |a, b, c| { let v1 = match (c / (-c)) { 1.5 => a, _ => (a + ((a + a) + ([3] + a))) }; let v2 = if true { ((c / c) / (c % (-c))) } else { b }; let v3 = (c + c); let v4 = match (c, "x") { (0, _) => (if true { [1, 2] } else { a }), (_, "x") => [3], _ => (((a + v1) + a) + ((if true { [] } else { a }) + v1)) }; let v5: Json = v3; (a, b, c, v1, v2, v3, v4, v5, 0) };
+f([1, 2], -0.5, 2)
+ new:  NO	C023 Span { start: 381, end: 385 } expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 None
+ main: OK	df96e2474ead8c9f	([Int], Float, Int, [Int], Float, Json, [Int], Json, Int)	Err(Error { code: "R001", msg: "1 / 0: division by zero", span: Some(Span { start: 113, end: 135 }) })
+ typed: NO	C041 Span { start: 67, end: 70 } this pattern is for Float, and the value is Int None
+== both accept, same value, another tree
+let mut la = []; for a in la { let mut lb = []; for b in lb { let v1 = match "x" { "x" => (((-b) % b) + b), _ => b }; let v2 = [b, v1][0]; let v3 = match (if true { 5 } else { (v2 - (if true { v2 } else { b })) }) { -1 => [], _ => [1, 2] }; let v4: Float = ((-(v2 + b)) / (-(b + b))); let v5 = match (if true { (("ab" + "x") + ("x" + "ab")) } else { (("ab" + "x") + "ab") }) { "x" => (b * [(-3 + v1), v2][0]), _ => (-v2) }; let v6 = match ((("x" + "x") + "ab") + "ab") { "x" => v4, _ => v5 }; let z = (a, b, v1, v2, v3, v4, v5, v6, 0); }} 1
+ new:  OK	a867c9ad5885b2e	Int	Ok(1)
+ main: OK	b83930a1483afe99	Int	Ok(1)
+ typed: OK	8d837fd1a0a6f69d	Int	Ok(1)
+== BOTH ACCEPT, OTHER VALUE OR TYPE
+let f = |a, b, c| { let v1 = ((if true { (c * 7) } else { (c + 2) }) % c); let v2 = ((if true { 2 } else { c }) + c); let v3: Float = v1; let v4: Json = []; let v5: Float = (v1 / -3); (a, b, c, v1, v2, v3, v4, v5, 0) };
+f("ab", "ab".bytes(), 5)
+ new:  OK	a4496fa880881e4a	(Str, Bytes, Int, Int, Int, Float, Json, Float, Int)	Ok(("ab", <2 bytes>, 5, 0, 7, 0.0, [], 0.0, 0))
+ main: OK	9b4bca2ca1889bce	(Str, Bytes, Int, Float, Int, Float, Json, Float, Int)	Ok(("ab", <2 bytes>, 5, 0.0, 7, 0.0, [], -0.0, 0))
+ typed: OK	e746f852639f5cdb	(Str, Bytes, Int, Int, Int, Float, Json, Float, Int)	Ok(("ab", <2 bytes>, 5, 0, 7, 0.0, [], 0.0, 0))
+== BOTH ACCEPT, OTHER VALUE OR TYPE
+let f = |a| { let v1: Int = (((a - a) - (a - a)) + ([a, a][0] / (a + a))); let v2 = ((v1 / a) * -3); let v3 = [([1.5, (1.5 + 2.0)][0] * 1.5), [v2, (a + a)][0]][1]; let v4: Json = v3; let v5 = -3; (a, v1, v2, v3, v4, v5, 0) };
+f(7)
+ new:  OK	ffc68e243f8b5377	(Int, Int, Int, Float, Json, Int, Int)	Ok((7, 0, 0, 0.0, 0.0, -3, 0))
+ main: OK	edf184ddb6803a0a	(Int, Int, Float, Float, Json, Int, Int)	Ok((7, 0, 0.0, 0.0, 0.0, -3, 0))
+ typed: OK	1baac9533b247f01	(Int, Int, Int, Float, Json, Int, Int)	Ok((7, 0, 0, 0.0, 0.0, -3, 0))
+== both accept, same value, another tree
+let f = |a, b| { let v1 = match ((a % (a - a)) % ((a - a) - a)) { 0 => (a + (a * a)), _ => a }; let v2: Json = (-3 + (a - [a, a][0])); let v3: Float = [(a + (5 - a)), (-a)][0]; let v4 = ((["x", "ab"][0] + "ab") + (("x" + "ab") + "ab")); let v5: Int = (if true { (a % [a, a][0]) } else { a }); (a, b, v1, v2, v3, v4, v5, 0) };
+f(5, [1, 2])
+ new:  OK	c9c1df87cdb7aa61	(Int, [Int], Int, Json, Float, Str, Int, Int)	Err(Error { code: "R001", msg: "5 % 0: division by zero", span: Some(Span { start: 33, end: 46 }) })
+ main: OK	4913e0af09422f0	(Int, [Int], Int, Json, Float, Str, Int, Int)	Err(Error { code: "R001", msg: "5 % 0: division by zero", span: Some(Span { start: 33, end: 46 }) })
+ typed: OK	742245fa2b0835af	(Int, [Int], Int, Json, Float, Str, Int, Int)	Err(Error { code: "R001", msg: "5 % 0: division by zero", span: Some(Span { start: 45, end: 58 }) })
+== BOTH ACCEPT, OTHER VALUE OR TYPE
+let f = |a, b| { let v1 = if true { ((b - a) * ((b - a) + (b / b))) } else { ((a - 7) / a) }; let v2: Json = (a + ((b * a) + (-b))); let v3 = match (((b * (if true { a } else { b })) / a), ((("ab" + "ab") + ("ab" + "ab")) + (("ab" + "x") + "ab"))) { (0, _) => a, (_, "x") => ([(a - b), 2][0] % a), _ => ((-(b - b)) % ((a * a) + (2 - b))) }; let v4 = match (((v3 + (b + b)) - (-[a, b][0])), "ab") { (0, _) => (2.0 - a), (_, "x") => (v1 % v1), _ => v1 }; let v5 = (7 % (b % (if true { 2 } else { a }))); (a, b, v1, v2, v3, v4, v5, 0) };
+f(-3, 5)
+ new:  OK	d5d94d623af323a5	(Int, Int, Int, Json, Int, Float, Int, Int)	Ok((-3, 5, 72, -23, 0, 72.0, 0, 0))
+ main: OK	8236f04839c98154	(Int, Int, Float, Json, Int, Float, Int, Int)	Ok((-3, 5, 72.0, -23, 0, 72.0, 0, 0))
+ typed: OK	c471a01f807a5127	(Int, Int, Int, Json, Int, Float, Int, Int)	Ok((-3, 5, 72, -23, 0, 72.0, 0, 0))
+{'text programs': 2573, 'text accepted by main': 1148, 'text accepted by new': 1149, 'panics': 0, 'text accepted now': 1, 'programs': 25141, 'accepted by main': 19067, 'accepted by new': 19482, 'typed twin accepted': 10708, 'new refuses, twin is right': 1988, 'new accepts with another value or type than the twin': 2247, 'main refuses, twin is right': 2401, 'main accepts with another value or type than the twin': 2204, 'accepted now, like the twin': 381, 'other message': 376, 'other codes': 242, 'accepted now, NOT LIKE THE TWIN': 55, 'REFUSED NOW, TYPED IS RIGHT': 18, 'BOTH ACCEPT, OTHER VALUE OR TYPE': 6, 'REFUSED NOW': 3, 'both accept, same value, another tree': 6}
+
+######## end (517 s)

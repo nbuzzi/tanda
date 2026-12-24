@@ -1,0 +1,3 @@
+let data = "abcd".repeat(16000000).bytes();
+let mut n = 0;
+while true { let i = image(4000, 4000, data); n += 1; print(f"{n}"); }

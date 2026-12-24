@@ -1,0 +1,266 @@
+total 69946157
+      68662157  98.2%  MACHINE CODE
+        314565   0.4%  0x0000000000010720
+         93579   0.1%  0x000000000000ba10
+         74534   0.1%  tanda_x64::compile
+         65812   0.1%  0x00000000000b2500
+         54727   0.1%  0x000000000000c600
+         48923   0.1%  0x00000000000b21e0
+         46031   0.1%  0x0000000000070870
+         38017   0.1%  free
+         36981   0.1%  malloc
+         30699   0.0%  0x000000000002b4a0
+         28888   0.0%  <tanda_lower::Lower>::job
+         22178   0.0%  __strtoul_internal
+         20668   0.0%  <alloc::raw_vec::RawVecInner>::finish_grow
+         20084   0.0%  0x000000000000b880
+         17410   0.0%  0x0000000000197bc0
+         11691   0.0%  0x0000000000197460
+         11446   0.0%  tanda_x64::emit::function
+         11189   0.0%  <tanda_syntax::lexer::Lexer>::token
+         10684   0.0%  0x0000000000017d00
+         10582   0.0%  realloc
+          9100   0.0%  0x00000000000b1070
+          8528   0.0%  <tanda_rt::run::Rt>::look_after
+          8365   0.0%  0x00000000000b7ab0
+          7597   0.0%  0x0000000000017560
+          7000   0.0%  <tanda_x64::enc::Asm>::op
+          6780   0.0%  0x00000000000b4280
+          5862   0.0%  <tanda_x64::emit::Emit>::moves
+          5622   0.0%  tanda_x64::regs::give::{closure#8}
+          5501   0.0%  calloc
+          5294   0.0%  0x000000000001a6e0
+          4920   0.0%  tanda_rt::table::at::<4>
+          4824   0.0%  <alloc::raw_vec::RawVec<u32>>::grow_one
+          4572   0.0%  <tanda_ir::Op>::uses
+          3956   0.0%  _IO_sputbackc
+          3794   0.0%  0x0000000000008d50
+          3624   0.0%  <tanda_lower::ssa::Build>::one
+          3617   0.0%  getdelim
+          3558   0.0%  <tanda_ir::End>::uses
+          3492   0.0%  <tanda_x64::emit::Emit>::call
+who asks for memory:
+what machine code calls (calls, instructions with all inside):
+     2692536     1343820002 0x00000000156bb080'2
+           1       68679332 0x00000000156bb000
+           1       68679317 0x00000000156bb080
+dearest calls:
+     2692536     1343820002 MACHINE CODE -> 0x00000000156bb080'2
+           3       69264049 clone -> 0x00000000000a3be0
+           3       69226996 0x00000000000a3be0 -> <std::sys::thread::unix::Thread>::new::thread_start
+           1       69177328 <std::sys::thread::unix::Thread>::new::thread_start -> <std::thread::lifecycle::spawn_unchecked<tanda::run::run<tanda::output::Shown>::
+           1       69176942 <std::thread::lifecycle::spawn_unchecked<tanda::run::run<tanda::output -> std::sys::backtrace::__rust_begin_short_backtrace::<tanda::run::run<tanda::outpu
+           1       69110439 std::sys::backtrace::__rust_begin_short_backtrace::<tanda::run::run<ta -> tanda_native::run
+           1       69109546 tanda_native::run -> <tanda_native::run::{closure#0} as core::ops::function::FnOnce<(usize,)>>::call_
+           1       68679371 <tanda_native::run::{closure#0} as core::ops::function::FnOnce<(usize, -> tanda_rt::enter::enter
+           1       68679352 tanda_rt::enter::enter -> 0x00000000156bb220
+           1       68679332 MACHINE CODE -> 0x00000000156bb000
+           1       68679317 MACHINE CODE -> 0x00000000156bb080
+           1         566054 0x00000000000232c0 -> 0x0000000000023e60
+           1         565434 0x0000000000023e60 -> 0x0000000000022cc0
+           1         550201 0x0000000000022cc0 -> 0x0000000000024720
+           6         506112 0x0000000000024720 -> 0x00000000000144e0
+           4         505956 0x00000000000144e0 -> 0x0000000000010720
+           1         257593 <tanda_native::run::{closure#0} as core::ops::function::FnOnce<(usize, -> tanda_x64::compile
+         310         190383 0x0000000000010720 -> 0x000000000000c600
+           1         144191 <tanda_native::run::{closure#0} as core::ops::function::FnOnce<(usize, -> tanda_lower::lower
+           2         140479 tanda_lower::lower -> <tanda_lower::Lower>::job
+         316         139367 0x000000000000c600 -> 0x000000000000ba10
+           1         115105 0x00000000000232c0 -> (below main)
+           1         115093 (below main) -> (below main)
+           1         114531 (below main) -> 0x000000000002a580
+           1         114476 0x000000000002a580 -> main
+           1         114467 main -> std::rt::lang_start_internal
+           1          93559 std::rt::lang_start_internal -> pthread_getattr_np
+          43          81457 pthread_getattr_np -> __isoc23_sscanf
+           2          77970 <tanda_lower::Lower>::job -> <tanda_lower::Lower>::go_as
+           2          77132 <tanda_lower::Lower>::go_as -> <tanda_lower::Lower>::go
+           5          74955 <tanda_lower::Lower>::go_as'2 -> <tanda_lower::Lower>::go'2
+          43          73154 __isoc23_sscanf -> 0x0000000000070870
+           2          64597 tanda_x64::compile -> tanda_x64::emit::function
+         419          55431 malloc -> 0x00000000000b2500
+           2          55307 <tanda_lower::Lower>::go'2 -> <tanda_lower::Lower>::binary
+           1          54866 std::sys::backtrace::__rust_begin_short_backtrace::<tanda::run::run<ta -> tanda::run::compile
+           2          54772 <tanda_lower::Lower>::go -> <tanda_lower::Lower>::go_as'2
+           3          50256 <tanda_lower::Lower>::scalar -> <tanda_lower::Lower>::look_at
+           3          50010 <tanda_lower::Lower>::look_at -> <tanda_lower::Lower>::go'2
+           1          49035 tanda::run::compile -> tanda_syntax::parse
+           2          47807 <tanda_lower::Lower>::binary -> <tanda_lower::Lower>::scalar
+         307          45788 0x000000000000ba10 -> 0x000000000000b880
+         342          42475 <alloc::raw_vec::RawVecInner>::finish_grow -> malloc
+           1          39057 <std::sys::thread::unix::Thread>::new::thread_start -> <std::thread::lifecycle::spawn_unchecked<tanda_check::check::{closure#0}::{closu
+           1          38558 <std::thread::lifecycle::spawn_unchecked<tanda_check::check::{closure# -> std::sys::backtrace::__rust_begin_short_backtrace::<tanda_check::check::{closure
+           1          38291 std::sys::backtrace::__rust_begin_short_backtrace::<tanda_check::check -> <tanda_check::Cx>::program
+         201          36914 <alloc::raw_vec::RawVec<u32>>::grow_one -> <alloc::raw_vec::RawVecInner>::finish_grow
+         123          36704 <alloc::raw_vec::RawVecInner>::finish_grow -> realloc
+           2          32793 0x00000000000a3be0 -> 0x00000000000b7ab0
+          27          30161 tanda_x64::emit::function -> <tanda_x64::emit::Emit>::inst
+         108          26965 realloc -> 0x00000000000b4280
+           2          26354 <tanda_lower::Lower>::go'2 -> <tanda_lower::Lower>::invoke
+         536          25704 0x000000000000b880 -> 0x000000000002b4a0
+         229          25281 free -> 0x00000000000b21e0
+          38          24732 tanda_syntax::parse -> <tanda_syntax::lexer::Lexer>::token
+          12          24491 <tanda_x64::emit::Emit>::inst -> <tanda_x64::emit::Emit>::call
+         192          23988 0x00000000000b7ab0 -> 0x00000000000b21e0
+           3          22575 <tanda_lower::Lower>::args -> <tanda_lower::Lower>::go_as'2
+          86          22178 0x0000000000070870 -> __strtoul_internal
+           3          21290 <tanda_lower::Lower>::invoke -> <tanda_lower::Lower>::steps
+           1          21244 <tanda_native::run::{closure#0} as core::ops::function::FnOnce<(usize, -> core::ptr::drop_glue::<tanda_lower::Lowered>
+           2          20823 <tanda_lower::Lower>::go'2 -> <tanda_lower::Lower>::args
+           2          20260 <tanda_check::Cx>::block -> <tanda_check::Cx>::expr
+           1          19426 std::rt::lang_start_internal -> std::rt::lang_start::<()>::{closure#0}
+           1          19423 std::rt::lang_start::<()>::{closure#0} -> std::sys::backtrace::__rust_begin_short_backtrace::<fn(), ()>
+           1          19421 std::sys::backtrace::__rust_begin_short_backtrace::<fn(), ()> -> tanda::main
+           2          19219 <tanda_lower::Lower>::go'2 -> <tanda_lower::Lower>::binary'2
+           1          19110 tanda_syntax::parse -> <tanda_syntax::parser::Parser>::body
+         125          18516 core::ptr::drop_glue::<tanda_lower::Lowered> -> free
+           1          18248 <tanda_check::Cx>::program -> <tanda_check::Cx>::block
+found 99 % of it in the code
+by function: [('f1', 68661461), ('f0', 15)]
+
+f0 main: 1 (0.0%)
+             1       0  sub    rsp,0x8
+
+f0 b0: 2 (0.0%)
+             1       4  sub    QWORD PTR [r15],0x1
+             1       8  js     0x40
+
+f0 b4: 4 (0.0%)
+             1       e  sub    r14,0x1
+             1      12  js     0x63
+             1      18  cmp    rsp,QWORD PTR [r15+0x10]
+             1      1c  jb     0x63
+
+f0 b6: 5 (0.0%)
+             1      22  mov    edi,0x1e
+             1      27  call   0x80
+             1      2c  add    r14,0x1
+             1      30  test   rax,rax
+             1      33  jne    0x57
+
+f0 b7: 3 (0.0%)
+             1      39  xor    eax,eax
+             1      3b  add    rsp,0x8
+             1      3f  ret
+
+f1 fib: 8077611 (11.5%)
+       2692537      80  push   rbx
+       2692537      81  sub    rsp,0x10
+       2692537      85  mov    rdx,rdi
+
+f1 b0: 5385074 (7.7%)
+       2692537      88  cmp    rdx,0x2
+       2692537      8c  jl     0x126
+
+f1 b2: 4038804 (5.8%)
+       1346268      92  mov    rdi,rdx
+       1346268      95  sub    rdi,0x1
+       1346268      99  jo     0x12e
+
+f1 b5: 2692536 (3.8%)
+       1346268      9f  sub    QWORD PTR [r15],0x1
+       1346268      a3  js     0x156
+
+f1 b8: 5385072 (7.7%)
+       1346268      a9  sub    r14,0x1
+       1346268      ad  js     0x187
+       1346268      b3  cmp    rsp,QWORD PTR [r15+0x10]
+       1346268      b7  jb     0x187
+
+f1 b10: 9423876 (13.5%)
+       1346268      bd  mov    QWORD PTR [rsp],rdx
+       1346268      c1  call   0x80
+       1346268      c6  mov    rbx,rdx
+       1346268      c9  mov    rdx,QWORD PTR [rsp]
+       1346268      cd  add    r14,0x1
+       1346268      d1  test   rax,rax
+       1346268      d4  jne    0x149
+
+f1 b11: 4038804 (5.8%)
+       1346268      da  mov    rdi,rdx
+       1346268      dd  sub    rdi,0x2
+       1346268      e1  jo     0x19d
+
+f1 b13: 2692536 (3.8%)
+       1346268      e7  sub    QWORD PTR [r15],0x1
+       1346268      eb  js     0x1ba
+
+f1 b16: 5385072 (7.7%)
+       1346268      f1  sub    r14,0x1
+       1346268      f5  js     0x1e7
+       1346268      fb  cmp    rsp,QWORD PTR [r15+0x10]
+       1346268      ff  jb     0x1e7
+
+f1 b18: 6731340 (9.6%)
+       1346268     105  call   0x80
+       1346268     10a  mov    rcx,rdx
+       1346268     10d  add    r14,0x1
+       1346268     111  test   rax,rax
+       1346268     114  jne    0x149
+
+f1 b19: 4038804 (5.8%)
+       1346268     11a  mov    rdx,rbx
+       1346268     11d  add    rdx,rcx
+       1346268     120  jo     0x200
+
+f1 b22: 10770148 (15.4%)
+       2692537     126  xor    eax,eax
+       2692537     128  add    rsp,0x10
+       2692537     12c  pop    rbx
+       2692537     12d  ret
+
+f1 b6: 744 (0.0%)
+            62     156  mov    QWORD PTR [rsp],rdx
+            62     15a  mov    QWORD PTR [rsp+0x8],rdi
+            62     15f  mov    esi,0x1
+            62     164  mov    rdi,r15
+            62     167  mov    edx,0x2
+            62     16c  mov    r10,QWORD PTR [r15+0x18]
+            62     170  call   QWORD PTR [r10+0x20]
+            62     174  mov    rdx,QWORD PTR [rsp]
+            62     178  mov    rdi,QWORD PTR [rsp+0x8]
+            62     17d  test   rax,rax
+            62     180  jne    0x149
+            62     182  jmp    0xa9
+
+f1 b14: 1020 (0.0%)
+           102     1ba  mov    QWORD PTR [rsp+0x8],rdi
+           102     1bf  mov    esi,0x1
+           102     1c4  mov    rdi,r15
+           102     1c7  mov    edx,0x4
+           102     1cc  mov    r10,QWORD PTR [r15+0x18]
+           102     1d0  call   QWORD PTR [r10+0x20]
+           102     1d4  mov    rdi,QWORD PTR [rsp+0x8]
+           102     1d9  test   rax,rax
+           102     1dc  jne    0x149
+           102     1e2  jmp    0xf1
+
+f1 b20: 20 (0.0%)
+             0     200  xor    esi,esi
+             0     202  mov    rdi,r15
+             0     205  mov    r8d,0x5
+             0     20b  mov    rdx,rbx
+             0     20e  mov    r10,QWORD PTR [r15+0x18]
+             0     212  call   QWORD PTR [r10+0x30]
+             0     216  jmp    0x149
+             0     21b  nop    DWORD PTR [rax+rax*1+0x0]
+             1     220  push   rbx
+             1     221  push   rbp
+             1     222  push   r12
+             1     224  push   r13
+             1     226  push   r14
+             1     228  push   r15
+             1     22a  sub    rsp,0x8
+             1     22e  mov    r15,rdi
+             1     231  mov    r14,QWORD PTR [r15+0x8]
+             1     235  call   0x0
+             1     23a  mov    QWORD PTR [r15+0x28],rdx
+             1     23e  mov    QWORD PTR [r15+0x8],r14
+             1     242  add    rsp,0x8
+             1     246  pop    r15
+             1     248  pop    r14
+             1     24a  pop    r13
+             1     24c  pop    r12
+             1     24e  pop    rbp
+             1     24f  pop    rbx
+             1     250  ret

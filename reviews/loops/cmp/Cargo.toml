@@ -1,0 +1,15 @@
+[package]
+name = "review-cmp"
+version = "0.0.0"
+edition = "2021"
+[dependencies]
+tanda-core = { path = "../../crates/core" }
+tanda-std = { path = "../../crates/std" }
+tanda-vm = { path = "../../crates/vm" }
+tanda-check = { path = "../../crates/check" }
+tanda-syntax = { path = "../../crates/syntax" }
+[profile.dev]
+opt-level = 1
+debug = 0
+overflow-checks = true
+[workspace]

@@ -1,0 +1,115 @@
+needs listen("8080"), write("data"), lib("libcrypto.so.3")
+
+// Linux only. Windows needs bcrypt.dll with other functions.
+extern "libcrypto.so.3" {
+  fn RAND_bytes(to: out bytes, size: i32) -> i32;
+  fn EVP_sha256() -> ptr;
+  fn PKCS5_PBKDF2_HMAC(pass: in bytes, len: i32, salt: in bytes, salt_len: i32, turns: i32, kind: ptr, size: i32, to: out bytes) -> i32;
+}
+
+struct Account { id: Int, mail: Str, salt: Str, hash: Str }
+struct Token { account: Int, until: Int }
+struct Item { id: Int, owner: Int, text: Str, done: Bool }
+struct Db { next: Int, accounts: [Account], tokens: {Str: Token}, items: [Item] }
+struct Login { mail: Str, password: Str }
+struct New { text: Str }
+
+const ROUTES = {
+  "POST /accounts": register,
+  "POST /login": login,
+  "GET /items": list,
+  "POST /items": add,
+  "DELETE /items/{id}": drop_item,
+  "EVERY 10 min": sweep,
+}
+
+fn random(size: Int) -> Str {
+  let mut b = "\0".repeat(size).bytes();
+  if RAND_bytes(b, size) != 1 { fail("no random numbers"); }
+  b.hex()
+}
+
+fn hash(password: Str, salt: Str) -> Str {
+  let mut out = "\0".repeat(32).bytes();
+  let p = password.bytes();
+  let s = salt.unhex();
+  if PKCS5_PBKDF2_HMAC(p, p.len(), s, s.len(), 600000, EVP_sha256(), 32, out) != 1 { fail("no hash"); }
+  out.hex()
+}
+
+fn keep(db: Db) { write("data/db.json", db.to_json()); }
+
+fn wrong(field: Str, why: Str) -> Reply { reply(400, {error: why, field: field}) }
+
+fn who(db: Db, r: Req) -> Option<Int> {
+  let head = r.headers.get("authorization")?;
+  let token = head.strip_prefix("Bearer ")?;
+  let t = db.tokens.get(token.sha256())?;
+  if t.until > now() { Some(t.account) } else { None }
+}
+
+fn register(db: &mut Db, r: Req) -> Reply {
+  let l = r.json::<Login>();
+  if !l.mail.matches(r"^\S+@\S+$") { return wrong("mail", "this is no address"); }
+  if l.password.len() < 10 { return wrong("password", "at least 10 characters"); }
+  if db.accounts.any(|a| a.mail == l.mail) { return reply(409, {error: "this address has an account", field: "mail"}); }
+  let salt = random(16);
+  let a = Account { id: db.next, mail: l.mail, salt: salt, hash: hash(l.password, salt) };
+  db.next += 1;
+  db.accounts.push(a);
+  keep(db);
+  reply(201, {id: a.id, mail: a.mail})
+}
+
+fn login(db: &mut Db, r: Req) -> Reply {
+  let l = r.json::<Login>();
+  let a = match db.accounts.find(|a| a.mail == l.mail) {
+    Some(a) => a,
+    None => return reply(401, {error: "wrong address or password"}),
+  };
+  if hash(l.password, a.salt) != a.hash { return reply(401, {error: "wrong address or password"}); }
+  let token = random(32);
+  db.tokens[token.sha256()] = Token { account: a.id, until: now() + 86400 };
+  keep(db);
+  reply(200, {token: token})
+}
+
+fn list(db: Db, r: Req) -> Reply {
+  let me = match who(db, r) { Some(id) => id, None => return reply(401, {error: "log in first"}) };
+  // r.int("page") would be a 400 when the client leaves it out, and .int() on the query a 500 for ?page=x
+  let page = match try { r.query.get("page").or("1").int() } { Ok(n) => n, Err(_) => return wrong("page", "a whole number") };
+  if page < 1 { return wrong("page", "at least 1"); }
+  let done = r.query.get("done");
+  let text = r.query.get("text").or("");
+  let all = db.items.filter(|i| i.owner == me && i.text.contains(text) && (done.is_none() || done == Some(str(i.done))));
+  reply(200, {total: all.len(), page: page, items: all.skip((page - 1) * 50).take(50)})
+}
+
+fn add(db: &mut Db, r: Req) -> Reply {
+  let me = match who(db, r) { Some(id) => id, None => return reply(401, {error: "log in first"}) };
+  let text = r.json::<New>().text.trim();
+  if text.is_empty() || text.len() > 200 { return wrong("text", "1 to 200 characters"); }
+  let item = Item { id: db.next, owner: me, text: text, done: false };
+  db.next += 1;
+  db.items.push(item);
+  keep(db);
+  reply(201, item)
+}
+
+fn drop_item(db: &mut Db, r: Req) -> Reply {
+  let me = match who(db, r) { Some(id) => id, None => return reply(401, {error: "log in first"}) };
+  let id = r.int("id");
+  match db.items.position(|i| i.id == id && i.owner == me) {
+    Some(i) => { db.items.remove(i); keep(db); reply(204, "") }
+    None => reply(404, {error: f"there is no item {id}"}),
+  }
+}
+
+fn sweep(db: &mut Db, dt: Float) {
+  let t = now();
+  db.tokens = db.tokens.pairs().filter(|p| p.1.until > t).to_map();
+}
+
+let mut db = Db { next: 1, accounts: [], tokens: {:}, items: [] };
+if exists("data/db.json") { db = read("data/db.json").json::<Db>(); }
+serve("8080", ROUTES, &mut db);

@@ -1,0 +1,4 @@
+let j: Json = {"a": (0..2000).map(|x| x)};
+let mut s = 0;
+for i in 0..2000 { s += j.a[i].int(); }
+print(s);

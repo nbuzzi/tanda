@@ -1,0 +1,6 @@
+let mut n = 0;
+for i in 0..20000 { let s = tone("sine", 440.0, 0.01); if s == s { n += 1; } }
+let f = (0..900).map(|i| { let s = tone("sine", 440.0, 0.01); || s == s });
+print(f"{n} {f.len()}");
+let r = (0..5000).par_map(|i| { let s = tone("sine", 440.0, 0.01); s == s });
+r.len()

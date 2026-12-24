@@ -1,0 +1,1 @@
+bash "$(dirname "$0")/go.sh" 'ls -la target/release/tanda || cargo build --release -p tanda-cli 2>&1 | tail -1; for i in 1 2 3; do cut -d" " -f1-3 /proc/loadavg; target/release/tanda review/model16.tanda; done'

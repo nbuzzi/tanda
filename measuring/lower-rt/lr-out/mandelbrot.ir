@@ -1,0 +1,166 @@
+layout l0 8 { int @0 }
+layout l1 8 { float @0 }
+site 0 279 420 f0
+site 1 300 418 f0
+site 2 332 413 f0
+site 3 323 413 f0
+site 4 80 234 f1
+export f0
+
+func f0 "main" () -> (int, int) {
+b0:
+  v0 = int 300
+  v1 = int 0
+  v2 = int 0
+  jump b1(v2, v1)
+b1(v3: int, v4: int):
+  v5 = lt v3, v0
+  br v5, b2, b21
+b2:
+  v6 = step 1
+  br v6, b3, b6
+b3 cold:
+  v7 = int 1
+  v8 = int 0
+  v9 = rt look(v7, v8)
+  v10 = int 0
+  v11 = ne v9, v10
+  br v11, b4, b5
+b4 cold:
+  v12 = int 1
+  v13 = int 0
+  ret v12, v13
+b5 cold:
+  jump b6
+b6:
+  v14 = int 1
+  v15 = add v3, v14
+  v16 = int 0
+  jump b7(v16, v4)
+b7(v17: int, v18: int):
+  v19 = lt v17, v0
+  br v19, b8, b20
+b8:
+  v20 = step 1
+  br v20, b9, b11
+b9 cold:
+  v21 = int 1
+  v22 = int 1
+  v23 = rt look(v21, v22)
+  v24 = int 0
+  v25 = ne v23, v24
+  br v25, b4, b10
+b10 cold:
+  jump b11
+b11:
+  v26 = int 1
+  v27 = add v17, v26
+  v28 = float 0x4008000000000000 ; 3.0
+  v29 = tofloat v17
+  v30 = fmul v28, v29
+  v31 = tofloat v0
+  v32 = fdiv v30, v31
+  v33 = float 0x4000000000000000 ; 2.0
+  v34 = fsub v32, v33
+  v35 = float 0x4000000000000000 ; 2.0
+  v36 = tofloat v3
+  v37 = fmul v35, v36
+  v38 = tofloat v0
+  v39 = fdiv v37, v38
+  v40 = float 0x3ff0000000000000 ; 1.0
+  v41 = fsub v39, v40
+  v42 = step 1
+  br v42, b12, b14
+b12 cold:
+  v43 = int 1
+  v44 = int 2
+  v45 = rt look(v43, v44)
+  v46 = int 0
+  v47 = ne v45, v46
+  br v47, b4, b13
+b13 cold:
+  jump b14
+b14:
+  v48 = enter
+  br v48, b15, b16
+b15 cold:
+  leave
+  v49 = int 2
+  v50 = rt too_deep(v49)
+  jump b4
+b16:
+  v51, v52 = call f1(v34, v41)
+  leave
+  v53 = int 0
+  v54 = ne v51, v53
+  br v54, b4, b17
+b17:
+  v55, v56 = add.over v18, v52
+  br v56, b18, b19
+b18 cold:
+  v57 = int 0
+  v58 = int 3
+  v59 = rt fail_int(v57, v18, v52, v58)
+  jump b4
+b19:
+  jump b7(v27, v55)
+b20:
+  jump b1(v15, v18)
+b21:
+  v60 = int 0
+  ret v60, v4
+}
+
+func f1 "steps" (float, float) -> (int, int) {
+b0(v0: float, v1: float):
+  v2 = float 0x0000000000000000 ; 0.0
+  v3 = float 0x0000000000000000 ; 0.0
+  v4 = int 0
+  v5 = int 100
+  jump b1(v4, v2, v3)
+b1(v6: int, v7: float, v8: float):
+  v9 = lt v6, v5
+  br v9, b2, b9
+b2:
+  v10 = step 1
+  br v10, b3, b6
+b3 cold:
+  v11 = int 1
+  v12 = int 4
+  v13 = rt look(v11, v12)
+  v14 = int 0
+  v15 = ne v13, v14
+  br v15, b4, b5
+b4 cold:
+  v16 = int 1
+  v17 = int 0
+  ret v16, v17
+b5 cold:
+  jump b6
+b6:
+  v18 = int 1
+  v19 = add v6, v18
+  v20 = fmul v7, v7
+  v21 = fmul v8, v8
+  v22 = fadd v20, v21
+  v23 = float 0x4010000000000000 ; 4.0
+  v24 = fgt v22, v23
+  br v24, b7, b8
+b7:
+  jump b10(v6)
+b8:
+  v25 = float 0x4000000000000000 ; 2.0
+  v26 = fmul v25, v7
+  v27 = fmul v26, v8
+  v28 = fadd v27, v1
+  v29 = fsub v20, v21
+  v30 = fadd v29, v0
+  jump b1(v19, v30, v28)
+b9:
+  v31 = int 100
+  jump b10(v31)
+b10(v32: int):
+  v33 = int 0
+  ret v33, v32
+}
+

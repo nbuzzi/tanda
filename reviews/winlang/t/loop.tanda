@@ -1,0 +1,8 @@
+needs window, write("out.txt")
+let w = window("Loop", 90, 90);
+write("out.txt", "saved\n");
+save();
+write("out.txt", "not saved\n");
+while w.is_open() { w.clear("blue"); w.show(); }
+write("out.txt", "closed by its user\n");
+"a good end"

@@ -1,0 +1,232 @@
+### circle over files
+## p.tanda
+use "a.tanda";
+use "b.tanda";
+let x = A { b: [B { a: None }] };
+x == A { b: [B { a: Some(x) }] }
+## a.tanda
+struct A { b: [B] }
+## b.tanda
+struct B { a: Option<A> }
+### endless over files
+## p.tanda
+use "a.tanda";
+use "b.tanda";
+1
+## a.tanda
+struct A { n: Int, b: B }
+## b.tanda
+struct B { a: A }
+### same name in two files
+## p.tanda
+use "a.tanda";
+use "b.tanda";
+1
+## a.tanda
+struct T { t: [T] }
+## b.tanda
+enum T { L, N(T) }
+### same name, own file
+## p.tanda
+use "a.tanda";
+enum T { L, N(T) }
+1
+## a.tanda
+struct T { t: [T] }
+### through a function
+struct A { f: fn(A) -> A, n: Int }
+let a = A { f: |x| x, n: 2 };
+(a.f)(a).n
+### equal with a function far inside
+struct A { b: [B] } struct B { c: Option<C> } struct C { a: [A], f: fn(Int) -> Int }
+A { b: [] } == A { b: [] }
+### map
+struct D { d: {Str: D} }
+let a = D { d: {"x": D { d: {:} }, "y": D { d: {:} }} };
+let b = D { d: {"y": D { d: {:} }, "x": D { d: {:} }} };
+(a == b, a)
+### key of a map
+enum E { L, N(E) }
+let m: {E: Int} = {:}; m
+### key by itself
+struct D { d: {D: Int} }
+D { d: {:} }
+### result both
+struct A { r: Result<A, A> }
+1
+### result one side
+struct A { r: Result<Int, A> }
+A { r: Err(A { r: Ok(1) }) }
+### option of itself
+struct A { a: Option<Option<A>> }
+let a = A { a: Some(None) };
+let b: A = a.to_json().json();
+(a == b, a, b)
+### empty struct
+struct A { }
+struct B { a: A, b: [B] }
+B { a: A { }, b: [] } == B { a: {}, b: [] }
+### enum direct
+enum E { L, N(E) }
+E::N(E::N(E::L))
+### enum json
+enum E { L, N(E), P(E, E), T((E, E)), O(Option<E>), R(Result<E, E>), M({Str: E}) }
+let xs = [E::L, E::N(E::L), E::P(E::L, E::N(E::L)), E::T((E::L, E::L)), E::O(None), E::O(Some(E::L)), E::R(Ok(E::L)), E::R(Err(E::L)), E::M({"a": E::L})];
+let ys: [E] = xs.to_json().json();
+let zs: [E] = xs.to_yaml().yaml();
+print(xs);
+(xs == ys, xs == zs)
+### record without a name against struct
+struct M { t: Int, items: [M] }
+let m: M = {items: [{items: [], t: 2}], t: 1};
+let r: {items: [M], t: Int} = m;
+(r.items[0].t, m == {t: 1, items: [{t: 2, items: []}]})
+### two structs alike
+struct A { n: [A] } struct B { n: [B] }
+fn f(a: A) -> Int { 1 }
+f(B { n: [] })
+### two structs alike, record between
+struct A { n: [A] } struct B { n: [B] }
+fn f(a: A) -> Int { a.n.len() }
+let r: {n: [B]} = B { n: [] };
+f(r)
+### two structs alike, compare
+struct A { n: [A] } struct B { n: [B] }
+A { n: [] } == B { n: [] }
+### list mixes structs
+struct A { n: Int, k: Option<A> }
+let xs = [A { n: 1, k: None }, {n: 2, k: None}];
+xs.map(|x| x.n)
+### unknown type found later
+struct A { n: Int, k: Option<A> }
+let mut xs = [];
+xs.push(A { n: 1, k: None });
+let f = |a| a;
+f(xs[0]).n
+### order
+struct A { n: [A] }
+[A { n: [] }] < [A { n: [] }]
+### sort of tuples
+enum E { L, N(E) }
+[(1, E::L)].sort()
+### minus
+enum E { L, N(E) }
+E::L + 1
+### sum
+enum E { L, N(E) }
+[E::L].sum()
+### csv
+struct A { n: Int, k: Option<A> }
+[A { n: 1, k: None }].csv()
+### csv read
+struct A { n: Int, k: Option<A> }
+let r: [A] = "n,k\n1,\n".csv();
+r
+### csv flat in circle program
+enum K { X, Y } struct A { n: Int, k: K } struct T { t: [T] }
+let r: [A] = "n,k\n1,X\n".csv();
+(r, r.csv())
+### format
+struct A { n: [A] }
+f"{A { n: [] }:>8}"
+### format option
+struct A { n: [A] }
+let o: Option<Option<Int>> = Some(Some(3));
+f"{o:05}"
+### format of a struct by number
+struct A { n: [A] }
+f"{A { n: [] }:.2}"
+### const of itself
+enum E { L, N(E) }
+const C = E::N(E::L);
+C == E::N(E::L)
+### const pattern
+enum E { L(Int), N(E) }
+match E::N(E::N(E::L(3))) { E::L(n) => n, E::N(E::L(n)) => n, E::N(E::N(E::L(n))) => n * 100, _ => 0 }
+### pattern missing deep
+enum E { L(Int), N(E), P(E, E) }
+fn f(e: E) -> Int { match e { E::L(_) => 0, E::N(E::L(_)) => 1, E::P(E::N(_), _) => 2 } }
+f(E::L(1))
+### pattern missing through list
+struct M { items: [M], o: Option<M> }
+fn f(m: M) -> Int { match m { M { o: Some(M { o: None, .. }), .. } => 1, M { o: None, .. } => 2 } }
+f(M { items: [], o: None })
+### empty match
+enum E { L(Int), N(E), P(E, E) }
+fn f(e: E) -> Int { match e { } }
+1
+### empty match of a struct around it
+enum E { L(Int), N(E) } struct S { e: E, o: Option<S> }
+fn f(e: S) -> Int { match e { } }
+1
+### box
+struct Node { v: Int, next: Option<Box<Node>> }
+let n = Node { v: 1, next: Some(Box::new(Node { v: 2, next: None })) };
+match n.next { Some(b) => (*b).v + b.v, None => 0 }
+### box own enum
+enum Box { A, B(Box) }
+let b: Box = Box::B(Box::A);
+b
+### box own enum with new
+enum Box { new(Int), B }
+Box::new(3)
+### box with types when own
+struct Box { w: Int }
+let b: Box<Int> = Box { w: 2 };
+b.w
+### box two args
+Box::new(1, 2)
+### box field
+struct A { a: Box<[A]> }
+A { a: Box::new([]) }
+### box as_ref
+let b = Box::new(3);
+b.as_ref()
+### infinite type by inference
+let mut xs = [];
+xs.push(xs);
+xs
+### infinite function
+let f = |x| x(x);
+f
+### json too deep read
+struct N { next: Option<N> }
+let r = try { ("{\"next\":".repeat(300) + "null" + "}".repeat(300)).json::<N>() };
+r
+### json wrong deep
+struct N { next: Option<N>, v: Int }
+let r = try { "{\"v\":1,\"next\":{\"v\":2,\"next\":{\"v\":\"x\"}}}".json::<N>() };
+r
+### json missing deep
+struct N { next: [N], v: Int }
+let r = try { "{\"v\":1,\"next\":[{\"v\":2,\"next\":[{\"v\":3}]}]}".json::<N>() };
+r
+### name of a builtin record
+struct Response { status: Int, more: [Response] }
+Response { status: 1, more: [] }
+### name of a builtin record, enum
+enum Row { A, B(Row) }
+Row::B(Row::A)
+### path assignment
+struct M { t: Int, items: [M] }
+let mut m = M { t: 0, items: [M { t: 1, items: [M { t: 2, items: [] }] }] };
+let old = m;
+m.items[0].items[0].t = 9; m.items[0].items.push(old);
+(m, old.items[0].items[0].t)
+### self assignment
+struct M { t: Int, items: [M] }
+let mut m = M { t: 0, items: [] };
+m.items.push(m); m.items.push(m); m.items[1].items[0].t = 5;
+m
+### test with to
+struct M { t: Int, items: [M] }
+let j: Json = M { t: 0, items: [M { t: 1, items: [] }] };
+(j.items[0].t, j.to::<M>().items[0].t, j == j)
+### nan inside
+enum E { L(Float), N(E) }
+let z = 0.0; let e = E::N(E::L(z / z));
+(e == e, [e, e].unique().len(), [e].contains(e), E::L(-0.0) == E::L(0.0), [E::L(-0.0), E::L(0.0)].unique().len())
+### recursion of depth
+enum E { L, N(E) }
+fn f(e: E) -> Int { match e { E::L => 0, E::N(x) => 1 + f(x) } }
+let mut e = E::L; for i in 0..5000 { e = E::N(e); } f(e)

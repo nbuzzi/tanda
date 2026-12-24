@@ -1,0 +1,80 @@
+load of the laboratory: 11 of 12
+
+######## build (0 s)
+own  0528f1b
+main bdd1c26
+ee59079825f36c3be6b9cfbbfd4cc0921543e3f69745e13b54f0b840b71ee973  target/both/own
+57b02182eaa586940aa116ed613b718cb6de15b141a59632c89d51a3ff8cf837  target/both/main
+CONTROL own: 2
+CONTROL main: C030 1:22 n is a parameter and cannot change: begin with let mut n = n, and give the new value back
+ok    steps end the program inside of what is lent : R009 1:63 more than 60 steps / let mut xs = [1, 2]; let r = try { for x in &mut xs { x += 1; loop { x += 1; } } }; print("after"); print(xs) 
+ok    time ends the program inside of what is lent : R009 1:63 it took more than 1 s / let mut xs = [1, 2]; let r = try { for x in &mut xs { x += 1; loop { x = 1; } } }; print("after"); print(xs) 
+ok    the same without lending : R009 1:64 more than 60 steps / let mut xs = [1, 2]; let r = try { for i in 0..2 { xs[i] += 1; loop { xs[i] += 1; } } }; print("after"); print(xs) 
+ok    in a function : R009 1:44 more than 90 steps / fn f(a: &mut [Int]) { for x in a { x += 1; loop { x += 1; } } } let mut xs = [1, 2]; let r = try { f(&mut xs) }; print("after"); print(xs) 
+LOOK  depth of calls is an error that try catches: ask main what it does : R009 1:23 more than 1000 calls inside of each other / fn f(n: Int) -> Int { f(n + 1) } let mut xs = [1, 2]; let r = try { for x in &mut xs { x = 9; f(0); } }; print(r.is_ok()); print(xs) 
+ok    par_map inside of what is lent : [[1,9,5],[2]] 
+ok    the error is in the give back order: inner before outer : [[1,7]] 
+ok    try inside of the turn : [[1,7,3]] 
+ok    a function with a place, try outside: the old value : 1 / 2 
+ok    a function with a place, try inside: the new value : 6 / 2 
+ok    ? inside of a try : 6 / 2 
+ok    error in the function that a lent name is given to : [[1,8],[2]] 
+ok    error while two names are lent : [5,6] 
+ok    error in a guard, nothing is lent yet : 1 
+ok    error in the value of += on a lent name : 1 / 2 
+ok    a lambda with a try and a lent name : 6 
+LOOK  Json gets too deep when it is given back : R009 1:135 data nested more than 256 levels / ...Json = {a: 1}; for i in 0..200 { j = [j]; } let mut l: [Json] = [j]; let r = try { for x in &mut l { for i in 0..400 { x = [x]; } } }; print(r.is_ok()); l.len() 
+ok    own operator fails in += on a lent name that has changed : [{"n":11},{"n":2}] 
+ok    own operator on a field, first good, then bad : [{"v":{"n":6}}] 
+ok    a call fails after two calls that were good : 3 / 1 
+ok    three levels, an error in the deepest, and a try around each : [[2,9],[3,8],[7]] 
+ok    lambda with a try in map : [[2,3],[3,2],[4,5]] 
+ok    lambda with a try in par_map : [[2,3],[3,2],[4,5]] 
+ok    the same without a comprehension : true 
+ok    an error in par_map around it that is caught outside : [[1,9]] 
+ok    break out of a lent name inside of a try in the turn : 12 / 3 / 3 
+ok    continue out of a lent name inside of a try in the turn : 12 / 3 / 14 
+ok    break, then an error in the same try : [[2,3,3],[6,5]] 
+ok    break out of two lent names into a third, then an error : [[1,2,7],[4]] 
+ok    return out of a lent name inside of a try : 5 / 2 / 2 
+ok    return after an error in a try inside : 5 / 2 / 2 
+ok    100,000 errors in a loop : [100000,2] 
+ok    a text that grows : abc / z 
+ok    a text that grows, whole : abc! 
+ok    a name that is given to a call that fails : [[1,8],[2]] 
+ok    a name that is mapped to itself : [[1,8],[2]] 
+ok    a name plus something that fails : [[1,8],[2]] 
+ok    a name that is sorted by something that fails : [[1,8],[2]] 
+ok    a step into the lent name that is not there : [[1,8],[2]] 
+ok    the place of a second lending is not there : [[1,8],[2]] 
+ok    swap of two fields fails in the middle : [5,2] 
+ok    the limit of calls inside of a lent name : R009 1:23 more than 1000 calls inside of each other / fn f(n: Int) -> Int { f(n + 1) + 1 } let mut xs = [1, 2]; let r = try { for x in &mut xs { x = 9; f(0); } }; print(r.is_ok()); xs 
+LOOK  the limit of calls in a function with a place : R009 1:63 more than 1000 calls inside of each other / fn f(xs: &mut [Int], n: Int) -> Int { for x in xs { x += 1; } f(xs, n + 1) + 1 } let mut xs = [1, 2]; let r = try { for i in 0..2 { f(&mut xs, 0); } }; print(r.... 
+LOOK  Json in Json too deep at the end of its turn, inside of a try : true / 517 
+LOOK  Json in Json too deep at the moment of the error : after / false / 517 
+LOOK  the same written out : after / false / 517 
+LOOK  Json one level too deep at the end of its turn, inside of a try : R009 1:71 data nested more than 256 levels / let mut j: Json = {a: {b: 1}}; let r = try { match &mut j["a"] { x => { let mut k: Json = 1; for i in 0..256 { k = [k]; } x = k; } } }; print("after"); print(r.... 
+LOOK  Json one level too deep at the moment of the error : R009 1:130 data nested more than 256 levels / ...try { match &mut j["a"] { x => { let mut k: Json = 1; for i in 0..256 { k = [k]; } x = k; fail("e"); } } }; print("after"); print(r.is_ok()); j.to_json().len() 
+LOOK  the same written out, one level too deep : R009 1:96 data nested more than 256 levels / ...son = {a: {b: 1}}; let r = try { let mut k: Json = 1; for i in 0..256 { k = [k]; } j["a"] = k; fail("e"); }; print("after"); print(r.is_ok()); j.to_json().len() 
+
+######## model (63 s)
+new seeds 1000 to 3903 {'same': 2903, 'with error': 2042, 'with a limit': 968, 'stopped by it': 175, 'stopped without a word printed': 25, 'to the end': 861}
+
+######## keys of lent places (544 s)
+all ways of key, body and wrap done 952 of 1125 {'right': 10354, 'THE REFERENCE IS REFUSED': 2063, 'refused': 43}
+     755  reference: C023 3:12 [Int] cannot be a key of a map: keys are Bool, Int, Str or tuples of these
+     350  reference: C023 3:25 expected {C: [Int]}, found {_: _}
+     196  reference: C023 3:13 [Int] cannot be a key of a map: keys are Bool, Int, Str or tuples of these
+     110  reference: C023 3:20 [Int] cannot be a key of a map: keys are Bool, Int, Str or tuples of these
+     100  reference: C023 3:33 expected {C: Option<[Int]>}, found {_: _}
+     100  reference: C023 3:21 expected {C: P}, found {_: _}
+     100  reference: C023 3:30 expected {C: {C: [Int]}}, found {_: _}
+      89  reference: C023 3:21 expected {C: V}, found {_: _}
+      50  reference: C023 3:27 expected {C: [[Int]]}, found {_: _}
+      28  reference: C023 3:21 [Int] cannot be a key of a map: keys are Bool, Int, Str or tuples of these
+      22  reference: C023 3:170 {C: [Int]} has no index
+      22  reference: C023 3:180 {C: {C: [Int]}} has no index
+      22  reference: C023 3:159 {C: [Int]} has no index
+      11  reference: C041 3:182 this pattern is for Option<_>, and the value is {C: Option<[Int]>}
+
+######## end (1325 s)

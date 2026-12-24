@@ -1,0 +1,4 @@
+let xs = (0..500).map(|x| "k" + str(x));
+let mut s = 0;
+for i in 0..500 { s += xs.get(i).or("").len() + xs.first().or("").len(); }
+print(s);

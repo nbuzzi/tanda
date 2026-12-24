@@ -1,0 +1,5 @@
+struct Row { id: Int, name: Str, n: Int, w: Float }
+let rows = (0..100000).map(|i| Row { id: i, name: f"n{i % 100}", n: i * 7 % 1000, w: i.float() * 0.5 });
+let mut t = 0; let mut w = 0.0; let mut by: {Str: Int} = {:};
+for k in 0..5 { for r in rows { if r.n > 500 { t += r.n; w += r.w; by[r.name] = by.get(r.name).or(0) + r.n; } } }
+(t, w, by.len(), rows.filter(|r| r.n % 3 == 0).len(), rows.map(|r| r.n).sum(), rows.count(|r| r.w > 100.0), rows.fold(0, |a, r| a + r.id))

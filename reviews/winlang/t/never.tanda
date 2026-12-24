@@ -1,0 +1,4 @@
+needs window
+let w = window("Never", 90, 90);
+let mut n = 0;
+while true { w.show(); n += 1; }

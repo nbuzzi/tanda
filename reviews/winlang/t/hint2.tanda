@@ -1,0 +1,5 @@
+needs window
+let w = window("Hint", 50, 50);
+let xs = (0..200000).map(|i| i % 1000);
+let t = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".repeat(300000);
+while true { let n = xs.map(|x| f"{x}").join(","); if n.contains("zzz") || t.contains("aaaaab") { print(1); } }

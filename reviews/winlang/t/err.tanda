@@ -1,0 +1,7 @@
+needs window, write("out.txt")
+let w = window("Err", 90, 90);
+write("out.txt", "first\n");
+if args().len() > 0 { save(); }
+write("out.txt", "second\n");
+w.show();
+fail("on purpose");

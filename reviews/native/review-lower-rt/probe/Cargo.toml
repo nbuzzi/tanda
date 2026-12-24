@@ -1,0 +1,24 @@
+[package]
+name = "probe"
+version = "0.1.0"
+edition = "2021"
+
+[workspace]
+
+[dependencies]
+tanda-core = { path = "../../crates/core" }
+tanda-ir = { path = "../../crates/ir" }
+tanda-lower = { path = "../../crates/lower" }
+tanda-x64 = { path = "../../crates/x64" }
+tanda-rt = { path = "../../crates/rt", features = ["checks"] }
+tanda-native = { path = "../../crates/native" }
+tanda-vm = { path = "../../crates/vm" }
+tanda-check = { path = "../../crates/check" }
+tanda-syntax = { path = "../../crates/syntax" }
+tanda-host = { path = "../../crates/host" }
+
+[profile.release]
+debug-assertions = true
+overflow-checks = false
+opt-level = 2
+codegen-units = 16

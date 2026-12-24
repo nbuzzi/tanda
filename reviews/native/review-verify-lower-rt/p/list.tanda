@@ -1,0 +1,2 @@
+let mut s = [1, 2].map(|x| x + 1);
+assert s == [1], { s = []; "msg" };

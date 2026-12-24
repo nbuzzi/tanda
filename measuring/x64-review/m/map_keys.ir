@@ -1,0 +1,177 @@
+layout l0 8 { ptr @0 }
+layout l1 8 { int @0 }
+layout l2 0 { }
+block k0 text
+block k1 value
+static s0 text k0 "key"
+static s1 text k0 " "
+site 0 26 29 f0
+site 1 31 78 f0
+site 2 61 70 f0
+site 3 57 71 f0
+site 4 98 150 f0
+site 5 137 146 f0
+site 6 133 147 f0
+site 7 124 147 f0
+site 8 154 163 f0
+site 9 151 173 f0
+export f0
+
+func f0 "main" () -> (int, ptr) {
+b0:
+  v0 = int 0
+  v1 = int 0
+  v2, v3 = rt call(v0, v1) -> (int, ptr)
+  v4 = int 0
+  v5 = ne v2, v4
+  br v5, b1, b2
+b1 cold:
+  v6 = int 1
+  v7 = null
+  ret v6, v7
+b2:
+  v8 = int 0
+  v9 = int 1000000
+  jump b3(v8, v3)
+b3(v10: int, v11: ptr):
+  v12 = lt v10, v9
+  br v12, b4, b13
+b4:
+  v13 = step 1
+  br v13, b5, b8
+b5 cold:
+  v14 = int 1
+  v15 = int 1
+  v16 = rt look(v14, v15)
+  v17 = int 0
+  v18 = ne v16, v17
+  br v18, b6, b7
+b6 cold:
+  release v11
+  jump b1
+b7 cold:
+  jump b8
+b8:
+  v19 = int 1
+  v20 = add v10, v19
+  v21 = static s0
+  v22 = int 1
+  v23 = rt show(v22, v10)
+  v24 = int 2
+  v25 = int 1
+  v26 = int 2
+  v27, v28 = rt text_join(v24, v25, v26, v21, v23)
+  v29 = int 0
+  v30 = ne v27, v29
+  br v30, b9, b10
+b9 cold:
+  release v23
+  jump b6
+b10:
+  release v23
+  v31 = int 1
+  v32 = int 3
+  v33 = int 1
+  v34, v35 = rt change(v31, v32, v33, v11, v28, v10) -> (int, ptr)
+  v36 = int 0
+  v37 = ne v34, v36
+  br v37, b11, b12
+b11 cold:
+  release v28
+  release v35
+  jump b1
+b12:
+  release v28
+  jump b3(v20, v35)
+b13:
+  v38 = int 0
+  v39 = int 0
+  v40 = int 1000000
+  jump b14(v39, v38)
+b14(v41: int, v42: int):
+  v43 = lt v41, v40
+  br v43, b15, b26
+b15:
+  v44 = step 1
+  br v44, b16, b19
+b16 cold:
+  v45 = int 1
+  v46 = int 4
+  v47 = rt look(v45, v46)
+  v48 = int 0
+  v49 = ne v47, v48
+  br v49, b17, b18
+b17 cold:
+  release v11
+  jump b1
+b18 cold:
+  jump b19
+b19:
+  v50 = int 1
+  v51 = add v41, v50
+  v52 = static s0
+  v53 = int 1
+  v54 = rt show(v53, v41)
+  v55 = int 2
+  v56 = int 1
+  v57 = int 5
+  v58, v59 = rt text_join(v55, v56, v57, v52, v54)
+  v60 = int 0
+  v61 = ne v58, v60
+  br v61, b20, b21
+b20 cold:
+  release v54
+  jump b17
+b21:
+  release v54
+  v62 = int 2
+  v63 = int 6
+  v64, v65 = rt call(v62, v63, v11, v59) -> (int, int)
+  v66 = int 0
+  v67 = ne v64, v66
+  br v67, b22, b23
+b22 cold:
+  release v59
+  jump b17
+b23:
+  release v59
+  v68, v69 = add.over v42, v65
+  br v69, b24, b25
+b24 cold:
+  v70 = int 0
+  v71 = int 7
+  v72 = rt fail_int(v70, v42, v65, v71)
+  jump b17
+b25:
+  jump b14(v51, v68)
+b26:
+  v73 = int 3
+  v74 = int 8
+  v75, v76 = rt call(v73, v74, v11) -> (int, int)
+  v77 = int 0
+  v78 = ne v75, v77
+  br v78, b17, b27
+b27:
+  v79 = int 1
+  v80 = rt show(v79, v76)
+  v81 = static s1
+  v82 = int 1
+  v83 = rt show(v82, v42)
+  v84 = int 3
+  v85 = int 1
+  v86 = int 9
+  v87, v88 = rt text_join(v84, v85, v86, v80, v81, v83)
+  v89 = int 0
+  v90 = ne v87, v89
+  br v90, b28, b29
+b28 cold:
+  release v83
+  release v80
+  jump b17
+b29:
+  release v83
+  release v80
+  release v11
+  v91 = int 0
+  ret v91, v88
+}

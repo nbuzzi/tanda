@@ -1,0 +1,10 @@
+needs write("tree")
+
+let mut changed = 0;
+for f in files("tree/**/*.js") {
+  if read(f.path).contains("fetchUser") {
+    edit_all(f.path, "fetchUser", "loadUser");
+    changed += 1;
+  }
+}
+changed

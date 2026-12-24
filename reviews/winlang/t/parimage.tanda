@@ -1,0 +1,2 @@
+let i = image(1, 1, "abcd".bytes());
+print([1, 2].par_map(|n| { i.close(); n }));

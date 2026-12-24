@@ -1,0 +1,4 @@
+struct P { id: Int, name: Option<Str> }
+let a = try { args()[0].jsonl() };
+let b = try { args()[0].jsonl::<P>() };
+(a, b)

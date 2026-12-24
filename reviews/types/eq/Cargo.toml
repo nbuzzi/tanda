@@ -1,0 +1,11 @@
+[package]
+name = "review-eq"
+version = "0.0.0"
+edition = "2021"
+[dependencies]
+tanda-core = { path = "../../crates/core" }
+tanda-std = { path = "../../crates/std" }
+indexmap = "2"
+[profile.release]
+debug = false
+[workspace]

@@ -1,0 +1,1 @@
+read("mixed.json").json().list().len()

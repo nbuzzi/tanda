@@ -1,0 +1,100 @@
+=== steps end the program inside of what is lent | --steps 60 | R009
+let mut xs = [1, 2]; let r = try { for x in &mut xs { x += 1; loop { x += 1; } } }; print("after"); print(xs)
+=== time ends the program inside of what is lent | --seconds 1 | R0
+let mut xs = [1, 2]; let r = try { for x in &mut xs { x += 1; loop { x = 1; } } }; print("after"); print(xs)
+=== the same without lending | --steps 60 | R009
+let mut xs = [1, 2]; let r = try { for i in 0..2 { xs[i] += 1; loop { xs[i] += 1; } } }; print("after"); print(xs)
+=== in a function | --steps 90 | R009
+fn f(a: &mut [Int]) { for x in a { x += 1; loop { x += 1; } } } let mut xs = [1, 2]; let r = try { f(&mut xs) }; print("after"); print(xs)
+=== depth of calls is an error that try catches: ask main what it does | | ?
+fn f(n: Int) -> Int { f(n + 1) } let mut xs = [1, 2]; let r = try { for x in &mut xs { x = 9; f(0); } }; print(r.is_ok()); print(xs)
+=== par_map inside of what is lent | | [[1, 9, 5], [2]]
+let mut g = [[1], [2]]; let r = try { for x in &mut g { x.push(9); let y = [1, 2].par_map(|i| { let mut q = x; for z in &mut q { z += i; if i == 2 { fail("p"); } } q.len() }); x.push(y.len()); } }; if let Some(x) = g.get(0) { } g[0].push(5); g
+=== the error is in the give back order: inner before outer | | [[1, 7]]
+let mut g = [[1, 2]]; let r = try { for x in &mut g { for y in &mut x { if y == 2 { y = 7; fail("e"); } } } }; g
+=== try inside of the turn | | [[1, 7, 3]]
+let mut g = [[1, 2]]; for x in &mut g { let r = try { for y in &mut x { if y == 2 { y = 7; fail("e"); } } }; x.push(3); } g
+=== a function with a place, try outside: the old value | | [1, 2]
+fn f(a: &mut [Int]) { for x in a { x += 5; fail("e"); } } let mut xs = [1, 2]; let r = try { f(&mut xs) }; xs
+=== a function with a place, try inside: the new value | | [6, 2]
+fn f(a: &mut [Int]) { let r = try { for x in a { x += 5; fail("e"); } }; } let mut xs = [1, 2]; f(&mut xs); xs
+=== ? inside of a try | | [6, 2]
+let mut xs = [1, 2]; let n: Option<Int> = None; let r = try { for x in &mut xs { x += 5; n?; } }; xs
+=== error in the function that a lent name is given to | | [[1, 8], [2]]
+fn f(a: &mut [Int]) { a.push(9); fail("e"); } let mut g = [[1], [2]]; let r = try { for x in &mut g { x.push(8); f(&mut x); } }; g
+=== error while two names are lent | | (5, 6)
+let mut p = (1, 2); let r = try { match &mut p { (a, b) => { a = 5; b = 6; fail("e"); } } }; p
+=== error in a guard, nothing is lent yet | | Some(1)
+fn bad(n: Int) -> Bool { fail("e"); true } let mut o = Some(1); let r = try { match &mut o { Some(n) if bad(n) => { n = 5; } _ => {} } }; o
+=== error in the value of += on a lent name | | [1, 2]
+fn bad() -> Int { fail("e"); 1 } let mut xs = [1, 2]; let r = try { for x in &mut xs { x += bad(); } }; xs
+=== a lambda with a try and a lent name | | [6]
+let f = |k: Int| { let mut q = [1]; let r = try { for z in &mut q { z += k; fail("e"); } }; q }; f(5)
+=== Json gets too deep when it is given back | | ?
+let mut j: Json = {a: 1}; for i in 0..200 { j = [j]; } let mut l: [Json] = [j]; let r = try { for x in &mut l { for i in 0..400 { x = [x]; } } }; print(r.is_ok()); l.len()
+
+=== own operator fails in += on a lent name that has changed | | [{"n":11},{"n":2}]
+struct V { n: Int } impl V { fn add(self, o: V) -> V { if o.n == 3 { fail("add"); } V { n: self.n + o.n } } } let mut vs = [V { n: 1 }, V { n: 2 }]; let r = try { for v in &mut vs { v.n += 10; v += V { n: 3 }; } }; vs.to_json()
+=== own operator on a field, first good, then bad | | [{"v":{"n":6}}]
+struct V { n: Int } impl V { fn add(self, o: V) -> V { if o.n == 3 { fail("add"); } V { n: self.n + o.n } } } struct W { v: V } let mut ws = [W { v: V { n: 1 } }]; let r = try { for w in &mut ws { w.v += V { n: 5 }; w.v += V { n: 3 }; } }; ws.to_json()
+=== a call fails after two calls that were good | | [3, 1]
+fn up(n: &mut Int, stop: Int) { n += 1; if n > stop { fail("e"); } } let mut xs = [1, 1]; let r = try { for x in &mut xs { up(&mut x, 3); up(&mut x, 3); up(&mut x, 3); } }; xs
+=== three levels, an error in the deepest, and a try around each | | [[2, 9], [3, 8], [7]]
+let mut g = [[[1], [2]]]; let a = try { for x in &mut g { let b = try { for y in &mut x { let c = try { for z in &mut y { z += 1; fail("1"); } }; if y.len() == 1 && y[0] == 2 { y.push(9); } else { y.push(8); fail("2"); } } }; x.push([7]); fail("3"); } }; g[0]
+=== lambda with a try in map | | [[2, 3], [3, 2], [4, 5]]
+[1, 2, 3].map(|i| { let mut q = [1, 2]; let t = try { for z in &mut q { z += i; if i == 2 { fail("e"); } } }; q })
+=== lambda with a try in par_map | | [[2, 3], [3, 2], [4, 5]]
+[1, 2, 3].par_map(|i| { let mut q = [1, 2]; let t = try { for z in &mut q { z += i; if i == 2 { fail("e"); } } }; q })
+=== the same without a comprehension | | true
+let one = |i: Int| { let mut q = [[1, 2], [3]]; let t = try { for y in &mut q { for z in &mut y { z += i; if (i + z) % 3 == 0 { fail("e"); } if z % 5 == 0 { break; } } y.push(i); } }; q }; let mut xs = [0]; for i in 1..5000 { xs.push(i); } xs.map(one) == xs.par_map(one)
+=== an error in par_map around it that is caught outside | | [[1, 9]]
+let mut g = [[1]]; let r = try { for x in &mut g { x.push(9); let y = [1, 2].par_map(|i| { if i == 2 { fail("p"); } i }); x.push(y.len()); } }; g
+=== break out of a lent name inside of a try in the turn | | [12, 3, 3]
+let mut xs = [1, 2, 3]; for x in &mut xs { let r = try { x += 1; if x == 3 { break; } x += 10; }; } xs
+=== continue out of a lent name inside of a try in the turn | | [12, 3, 14]
+let mut xs = [1, 2, 3]; for x in &mut xs { let r = try { x += 1; if x == 3 { continue; } x += 10; }; } xs
+=== break, then an error in the same try | | ([2, 3, 3], [6, 5])
+let mut xs = [1, 2, 3]; let mut ys = [5, 5]; let r = try { for x in &mut xs { x += 1; if x == 3 { break; } } for y in &mut ys { y += 1; fail("e"); } }; (xs, ys)
+=== break out of two lent names into a third, then an error | | [[1, 2, 7], [4]]
+let mut g = [[1, 1], [4]]; let r = try { for x in &mut g { for y in &mut x { match &mut y { z => { if z == 1 { z = 2; } } } if y == 2 { y = 1; if true { break; } } } x[1] = 2; x.push(7); fail("e"); } }; g
+=== return out of a lent name inside of a try | | 5 / [2, 2]
+fn f(xs: &mut [Int]) -> Int { let r = try { for x in xs { x += 1; return 5; } }; 0 } let mut xs = [1, 2]; print(f(&mut xs)); xs
+=== return after an error in a try inside | | 5 / [2, 2]
+fn f(xs: &mut [Int]) -> Int { let r = try { for x in xs { x += 1; let q = try { fail("e"); }; return 5; } }; 0 } let mut xs = [1, 2]; print(f(&mut xs)); xs
+=== 100,000 errors in a loop | | (100000, 2)
+let mut p = (0, 2); for i in 0..100000 { let r = try { match &mut p { (a, b) => { a += 1; b = 2; fail("e"); } } }; } p
+=== a text that grows | | ["abc", "z"]
+let mut s = ["a", "z"]; let r = try { for x in &mut s { x += "b"; x += "c"; fail("e"); } }; s
+=== a text that grows, whole | | "abc!"
+let mut s = "a"; let r = try { match &mut s { x => { x += "b"; x += "c"; fail("e"); } } }; s += "!"; s
+=== a name that is given to a call that fails | | [[1, 8], [2]]
+fn bad(xs: [Int]) -> [Int] { fail("e"); xs } let mut g = [[1], [2]]; let r = try { for x in &mut g { x.push(8); x = bad(x); } }; g
+=== a name that is mapped to itself | | [[1, 8], [2]]
+let mut g = [[1], [2]]; let r = try { for x in &mut g { x.push(8); x = x.map(|k| { if k == 8 { fail("e"); } k + 1 }); } }; g
+=== a name plus something that fails | | [[1, 8], [2]]
+fn bad() -> Int { fail("e"); 1 } let mut g = [[1], [2]]; let r = try { for x in &mut g { x.push(8); x = x + [bad()]; } }; g
+=== a name that is sorted by something that fails | | [[1, 8], [2]]
+let mut g = [[1], [2]]; let r = try { for x in &mut g { x.push(8); x = x.sort_by(|k| { if k == 8 { fail("e"); } k }); } }; g
+=== a step into the lent name that is not there | | [[1, 8], [2]]
+let mut g = [[1], [2]]; let r = try { for x in &mut g { x.push(8); x[7] += 1; } }; g
+=== the place of a second lending is not there | | [[1, 8], [2]]
+let mut g = [[1], [2]]; let r = try { for x in &mut g { x.push(8); match &mut x[7] { y => { y = 1; } } } }; g
+=== swap of two fields fails in the middle | | (5, 2)
+fn both(a: &mut Int, b: &mut Int) { a = 9; b = 9; fail("e"); } let mut p = (1, 2); let r = try { match &mut p { (a, b) => { a = 5; both(&mut a, &mut b); } } }; p
+=== the limit of calls inside of a lent name | | R009
+fn f(n: Int) -> Int { f(n + 1) + 1 } let mut xs = [1, 2]; let r = try { for x in &mut xs { x = 9; f(0); } }; print(r.is_ok()); xs
+=== the limit of calls in a function with a place | | ?
+fn f(xs: &mut [Int], n: Int) -> Int { for x in xs { x += 1; } f(xs, n + 1) + 1 } let mut xs = [1, 2]; let r = try { for i in 0..2 { f(&mut xs, 0); } }; print(r.is_ok()); xs
+=== Json in Json too deep at the end of its turn, inside of a try | | ?
+let mut j: Json = {a: {b: 1}}; let r = try { match &mut j["a"] { x => { let mut k: Json = 1; for i in 0..255 { k = [k]; } x = k; } } }; print(r.is_ok()); j.to_json().len()
+=== Json in Json too deep at the moment of the error | | ?
+let mut j: Json = {a: {b: 1}}; let r = try { match &mut j["a"] { x => { let mut k: Json = 1; for i in 0..255 { k = [k]; } x = k; fail("e"); } } }; print("after"); print(r.is_ok()); j.to_json().len()
+=== the same written out | | ?
+let mut j: Json = {a: {b: 1}}; let r = try { let mut k: Json = 1; for i in 0..255 { k = [k]; } j["a"] = k; fail("e"); }; print("after"); print(r.is_ok()); j.to_json().len()
+
+=== Json one level too deep at the end of its turn, inside of a try | | ?
+let mut j: Json = {a: {b: 1}}; let r = try { match &mut j["a"] { x => { let mut k: Json = 1; for i in 0..256 { k = [k]; } x = k; } } }; print("after"); print(r.is_ok()); j.to_json().len()
+=== Json one level too deep at the moment of the error | | ?
+let mut j: Json = {a: {b: 1}}; let r = try { match &mut j["a"] { x => { let mut k: Json = 1; for i in 0..256 { k = [k]; } x = k; fail("e"); } } }; print("after"); print(r.is_ok()); j.to_json().len()
+=== the same written out, one level too deep | | ?
+let mut j: Json = {a: {b: 1}}; let r = try { let mut k: Json = 1; for i in 0..256 { k = [k]; } j["a"] = k; fail("e"); }; print("after"); print(r.is_ok()); j.to_json().len()

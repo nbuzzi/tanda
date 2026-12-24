@@ -1,0 +1,8 @@
+let mut m = {"a": 1, "b\"": 2};
+let old = m;
+print(try { m["zz"] }); print(m.get("zz")); print(m.get("a"));
+m["a"] = 5; m["c"] = 6; m["é"] = 7;
+print(try { m["q"] += 1; 0 });
+m["a"] += 1;
+print(m); print(old); print(m["é"]);
+[5, 3, -1].sort()

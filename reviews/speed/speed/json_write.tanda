@@ -1,0 +1,2 @@
+let rows = (0..100_000).map(|i| {id: i, name: "some name", price: 0.25, active: true, note: "a \"b\" é"});
+rows.to_json().len()

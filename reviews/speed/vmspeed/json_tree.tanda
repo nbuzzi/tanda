@@ -1,0 +1,3 @@
+let mut j = "{\"a\":{\"b\":[1,2,3]},\"n\":0}".json();
+for i in 0..100000 { j.n = i; j.a.b[i % 3] = i; j.a["b"][0] = j.n; }
+j.to_json()

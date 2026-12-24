@@ -1,0 +1,16 @@
+        // Statements on one line with texts in single quotes right after words, near something that looks like a label
+        "near" => {
+            const W: &[&str] = &["if", "a: for", "a: loop", "a: for b", "in", "x", "a: {", "b: while x", " if ", ",", "it", "", "a: loop {", "or", "a b", "}", "else x"];
+            const S: &[&str] = &["let s =~T", "assert~T~== s", "assert s ==~T", "return~T", "print(T)", "if~T~== s { }", "if s ==~T~{ g(1) }", "while~T~!= s { break }", "for c in~T~{ g(c) }", "match~T~{~T~=> 1, _ => 2 };", "let b = not~T~.is_empty()", "break~T", "let y = [T, T,~T]", "m[T]", "let m = {T: 1}", "g(T)", "use~T", "test~T~{ g(1) }", "extern~T~{ fn a(); }", "needs exec(T)", "let z = if a {~T~} else {~T~}", "let z = a and~T~== s", "let z = a or~T~== s", "let z = T~in s", "requires~T~== s",
+                "'a: for c in [T,~T] { if c ==~T~{ break 'a } }", "'a: loop { break 'a }", "let v = f'x' +~T", "let v = r'x' +~T", "let e = T~as Str", "const Q =~T", "fn h(a: Str =~T) { }", "let h = |x|~T", "g(1)?~", "let v: Str =~T", "defer~T", "raise~T", "throw~T", "elif~T~{ }", "let w = lambda x:~T", "print~T", "let~T"];
+            let mut r = Rng(num(2) * 32452843 + 7); let mut count = BTreeMap::new();
+            for _ in 0..num(1) {
+                let mut p = String::new();
+                for i in 0..1 + r.below(3) {
+                    if i > 0 { p.push_str(r.pick(&["; ", ";", "; ", " ", "\n"])) }
+                    for c in r.pick(S).chars() { match c { 'T' => { let q = if r.below(5) == 0 { '"' } else { '\'' }; p.push(q); p.push_str(r.pick(W)); p.push(q) } '~' => p.push_str(r.pick(&["", "", " "])), c => p.push(c) } }
+                }
+                same(&p, &mut count, false, true);
+            }
+            end(count)
+        }

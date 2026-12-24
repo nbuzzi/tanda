@@ -1,0 +1,12 @@
+needs window
+let a = window("Two A", 200, 100);
+let b = window("Two B", 100, 200);
+let mut n = 0;
+while a.is_open() || b.is_open() {
+  if a.is_open() { a.clear("red"); a.show(); }
+  if b.is_open() { b.clear("blue"); b.show(); }
+  n += 1;
+  if n == 200 { print(f"A {a.is_open()} B {b.is_open()}"); }
+  if n == 260 { b.close(); }
+}
+print(f"{n} turns, A {a.is_open()} B {b.is_open()}");

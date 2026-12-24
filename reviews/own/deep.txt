@@ -1,0 +1,52 @@
+=== end of the turn, 256 levels | ok / 517 | same
+J match &mut j["a"] { x => { x = deep(255); } } S
+=== end of the turn, 257 levels | DEEP / {"a":1} | R009
+J match &mut j["a"] { x => { x = deep(256); } } S
+=== at the moment of another error, 256 levels | e / 517 | same
+J match &mut j["a"] { x => { x = deep(255); fail("e"); } } S
+=== the change that does not fit comes before the other error | DEEP / {"a":1} | R009
+J match &mut j["a"] { x => { x = deep(256); fail("e"); } } S
+=== a value that fitted, then one that does not | DEEP / {"a":5} | R009
+J match &mut j["a"] { x => { x = 5; x = deep(256); } } S
+=== the same written out | DEEP / {"a":5} | same
+J j["a"] = 5; j["a"] = deep(256); S
+=== the inner one does not fit in its own place | DEEP / {"a":{"b":1}} | R009
+J match &mut j["a"] { y => { y = {b: 1}; match &mut y["b"] { x => { x = deep(256); } } } } S
+=== it fits in the inner place, and not with the levels of the outer one | DEEP / {"a":{"b":1}} | R009
+J match &mut j["a"] { y => { y = {b: 1}; match &mut y["b"] { x => { x = deep(255); } } } } S
+=== the same with one level less | ok / 519 | same
+J match &mut j["a"] { y => { y = {b: 1}; match &mut y["b"] { x => { x = deep(254); } } } } S
+=== the same through three lendings, 257 levels | DEEP / {"a":{"b":{"c":5}}} | R009
+J match &mut j["a"] { z => { z = {b: {c: 1}}; match &mut z["b"] { y => { match &mut y["c"] { x => { x = 5; x = deep(254); } } } } } } S
+=== a try around the inner one, then it goes on | ok / {"a":{"b":1,"c":2}} | R009
+J match &mut j["a"] { y => { y = {b: 1}; let q = try { match &mut y["b"] { x => { x = deep(255); } } }; y["c"] = 2; } } S
+=== a try around the change itself, then the name is used | ok / {"a":[5,7]} | any
+J match &mut j["a"] { x => { x = [5]; let q = try { x = deep(256); }; x.push(7); } } S
+=== a try in a loop, one of three fits | {"l":[LONG254,2,3]} | R009
+let mut j: Json = {l: [1, 2, 3]}; for i in 0..3 { let q = try { match &mut j["l"][i] { x => { x = deep(254 + i); } } }; } j
+=== break with a value that does not fit | DEEP / {"a":1} | R009
+J for i in 0..2 { match &mut j["a"] { x => { x = deep(256); break; } } } S
+=== return with a value that does not fit is caught in the function | 0 / {"a":1} | R009
+fn f(j: &mut Json) -> Int { let r = try { match &mut j["a"] { x => { x = deep(256); return 5; } } }; 0 } let mut j: Json = {a: 1}; print(f(&mut j)); j
+=== a call leaves something that does not fit | DEEP / {"a":1} | any
+fn f(x: &mut Json) { x = deep(256); } J f(&mut j["a"]); S
+=== a call leaves two, the first does not fit | DEEP / {"a":1} / {"b":OLD OR NEW} | any
+fn f(x: &mut Json, y: &mut Json) { x = deep(256); y = 3; } let mut h: Json = {b: 2}; J f(&mut j["a"], &mut h["b"]); S print(h.to_json());
+=== a call on a lent name leaves what does not fit | DEEP / {"a":5} | any
+fn f(x: &mut Json) { x = deep(256); } J match &mut j["a"] { x => { x = 5; f(&mut x); } } S
+=== pushed until it does not fit | DEEP / {"a":[3]} | R009
+J match &mut j["a"] { x => { x = [3]; x.push(deep(255)); } } S
+=== a new key that does not fit | DEEP / {"a":{"q":1}} | R009
+J match &mut j["a"] { x => { x = {q: 1}; x["r"] = deep(255); } } S
+=== an item deep inside that does not fit | DEEP / {"a":{"q":[1]}} | R009
+J match &mut j["a"] { x => { x = {q: [1]}; x["q"][0] = deep(254); } } S
+=== extend with what does not fit | DEEP / {"a":[1]} | R009
+J match &mut j["a"] { x => { x = [1]; x.extend([deep(255)]); } } S
+=== nobody catches it | R004 | R009
+let mut j: Json = {a: 1}; match &mut j["a"] { x => { x = deep(256); } } j
+=== it goes on after it, and the place can be used | ok / {"a":7} | R009
+J let q = try { match &mut j["a"] { x => { x = deep(256); } } }; match &mut j["a"] { x => { x = 7; } } S
+=== too deep already where it is built | DEEP / {"a":1} | same
+J match &mut j["a"] { x => { x = deep(257); } } S
+=== a name of a list of Json, whose items have no levels around them | ok / {"a":1} / 256 | same
+let mut l: [Json] = [1]; J for x in &mut l { x = deep(256); } S print((l[0].to_json().len() - 1) / 2);

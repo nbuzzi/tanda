@@ -1,0 +1,302 @@
+=== assert message takes the value it compares
+fn f(s: Str) -> Str { "msg" }
+let s = "a" + str(1);
+assert s == "b", f(s);
+=== assert message takes a list
+fn f(s: [Int]) -> Str { "msg" }
+let s = [1, 2].map(|x| x + 1);
+assert s == [1], f(s);
+=== assert message changes the value it compares
+let mut s = [1, 2].map(|x| x + 1);
+assert s == [1], { s = []; "msg" };
+=== assert message takes, in try
+fn f(s: Str) -> Str { "msg" }
+fn g() { let s = "a" + str(1); assert s == "b", f(s); }
+let r = try { g() };
+r
+=== assert message fails itself
+let s = "a" + str(1);
+assert s == "b", str([1][s.len()]);
+=== assert message with question mark
+fn g(o: Option<Str>) -> Option<Int> { let s = "a" + str(1); assert s == "b", o?; Some(1) }
+g(None)
+=== assert message in a loop with break
+let mut n = 0;
+for i in 0..3 { let s = "a" + str(i); assert s == "b", { if i == 0 { break; } "m" }; n += 1; }
+n
+=== assert message in a loop with continue
+let mut n = 0;
+for i in 0..3 { let s = "a" + str(i); assert s == "b", { if i < 9 { continue; } "m" }; n += 1; }
+n
+=== assert field against a changed record
+struct R { a: Str, b: [Int] }
+let mut r = R { a: "x" + str(1), b: [1] };
+assert r.a == "no", { r.a = "changed" + str(2); r.a };
+=== place aliasing
+fn f(x: [Int]) -> Int { x.len() }
+struct R { n: Int, xs: [Int] }
+let mut r = R { n: 1, xs: [1, 2] };
+r.n += f(r.xs);
+r.xs[0] += r.xs[1];
+r.xs += r.xs;
+r.xs[r.xs.len() - 1] = r.xs[0] + { r.xs.push(9); r.xs.len() };
+r
+=== list extended with itself
+let mut a = ["a" + str(1), "b"];
+a += a; a.extend(a); a = a + a; a = a + [a[0]] + a;
+let mut b = a; b.push("x"); (a.len(), b.len(), a == b)
+=== text added to itself
+let mut a = "a" + str(1); a += a; a = a + a; a += a + a; let b = a; a += "z"; (a, b)
+=== record text added to itself
+struct R { t: Str }
+let mut r = R { t: "a" + str(1) }; r.t += r.t; r.t += r.t + r.t; r
+=== index expression changes the list
+let mut a = [1, 2, 3];
+a[{ a.push(4); 3 }] = { a.push(5); 7 };
+a[{ a = [1]; 0 }] += { a.push(8); 1 };
+a
+=== index error after value
+let mut a = [1, 2, 3];
+let r = try { a[9] = { a.push(4); print("value"); 1 }; };
+(a, r)
+=== index and value both fail
+let mut a = [1]; a[5] = 1 / (a.len() - 1); a
+=== try keeps half of a change
+let mut a = [[1], [2]];
+let r = try { a[0].push(5); a[1][7] = 3; };
+(a, r)
+=== try with shared list and error in the path
+let mut a = [[1], [2]]; let b = a;
+let r = try { a[1][7] += 3; };
+(a, b, r)
+=== take in try
+fn f(x: [Int]) -> [Int] { if x.len() > 1 { fail("long") } else { x } }
+let mut x = [1, 2]; let r = try { x = f(x); }; (x, r)
+=== x is replaced by a call that fails in a loop
+fn f(x: [Str], n: Int) -> [Str] { let mut y = x; y.push(str(10 / n)); y }
+fn g() -> [Str] { let mut x = ["s" + str(1)]; for i in 0..5 { x = f(x, 3 - i); } x }
+try { g() }
+=== return in try
+fn g(n: Int) -> Str { let s = "a" + str(n); let r = try { if n > 1 { return s + "!"; } [1][n] }; f"{r:?}{s}" }
+(g(0), g(1), g(2))
+=== break in try in loop
+let mut out = [];
+for i in 0..5 { let s = "v" + str(i); let r = try { if i == 3 { break; } if i == 1 { continue; } s }; out.push(r); }
+out
+=== files in try
+needs write("*")
+let a = try { write("n.txt", "1"); append("n.txt", "2"); fail("x") };
+write("m.txt", "3");
+let b = try { let c = try { write("n.txt", "7"); fail("y") }; append("m.txt", "4"); str(c.is_err()) + read("m.txt") };
+(exists("n.txt"), read("m.txt"), a.is_err(), b)
+=== file changed and return from try
+needs write("*")
+fn g() -> Int { let r = try { write("n.txt", "1"); return 5; }; 6 }
+(g(), read("n.txt"))
+=== file error in par_map in try
+needs write("*")
+let r = try { [1, 2, 0, 4].map(|i| { write(f"p{i}.txt", "x"); 10 / i }) };
+(r, exists("p1.txt"), files("*").len())
+=== patterns with nested options
+fn f(x: Option<Option<Str>>) -> Str { match x { None => "none", Some(None) => "some none", Some(Some(s)) => s } }
+(f(None), f(Some(None)), f(Some(Some("a" + str(1)))))
+=== patterns with guards that take
+fn t(s: Str) -> Bool { s.len() > 3 }
+fn f(x: Option<Str>) -> Str { match x { Some(s) if t(s) => "long", Some(s) if s == "ab" => s + "!", Some(s) => s, None => "" } }
+(f(Some("abcd" + str(1))), f(Some("a" + "b")), f(Some("q" + str(1))), f(None))
+=== guard changes the matched value
+let mut x = Some("a" + str(1));
+let r = match x { Some(s) if { x = None; s == "b" } => "1", Some(s) => s, None => "none" };
+(r, x)
+=== arm changes the matched value
+let mut x = Some(["a" + str(1)]);
+let r = match x { Some(s) => { x = None; s }, None => [] };
+(r, x)
+=== loop over a list that is changed
+let mut xs = ["a" + str(1), "b" + str(2)];
+for x in xs { xs.push(x + "!"); xs[0] = x; }
+xs
+=== loop over a list that is replaced
+let mut xs = ["a" + str(1), "b" + str(2)];
+for x in xs { xs = [x]; }
+xs
+=== loop over a map that is changed
+let mut m = {"a": 1, "b": 2};
+for (k, v) in m { m[k + "x"] = v; m.remove(k); }
+m
+=== loop over a field that is changed
+struct R { xs: [Str] }
+let mut r = R { xs: ["a" + str(1), "b" + str(2)] };
+for x in r.xs { r.xs.push(x + "!"); r.xs.remove(0); }
+r
+=== loop item is changed
+let xs = [[1], [2]]; let mut out = [];
+for x in xs { let mut y = x; y.push(3); out.push(y); }
+(xs, out)
+=== closures keep the old value
+let mut x = ["a" + str(1)]; let f = |n: Int| x[0] + str(n); x[0] = "z"; x.push("q"); (f(1), f(2), x)
+=== closure in closure in list
+let a = "a" + str(1); let fs = [1, 2, 3].map(|i| |j: Int| a + str(i * j)); fs.map(|f| f(2))
+=== closure in map and option
+let a = "a" + str(1); let m = {"x": |j: Int| a + str(j)}; let o = Some(|j: Int| a + str(j)); (m["x"](1), (o?)(2))
+=== function values compared
+fn f(x: Int) -> Int { x }
+struct R { f: fn(Int) -> Int }
+let r = R { f: f }; (r.f)(3)
+=== wide record
+struct W { a: Int, b: Int, c: Int, d: Int, e: Int, f: Str, g: Int, h: Int, i: Int, j: Int, k: Int, l: Int, m: Int, n: Int, o: Int, p: Int, q: [Str] }
+fn w(n: Int) -> W { W { a: n, b: 2, c: 3, d: 4, e: 5, f: "f" + str(n), g: 7, h: 8, i: 9, j: 10, k: 11, l: 12, m: 13, n: 14, o: 15, p: 16, q: ["q" + str(n)] } }
+let mut a = w(1); let b = a; a.f += "x"; a.q.push(a.f); let c = W { f: b.f + "c", q: a.q, ..a };
+let mut xs = [a, b, c]; xs[0].q[0] = xs[1].f; xs[1].q += xs[2].q; let o = Some(xs[0]);
+(a == b, xs, o.map(|w| w.q), xs.sort_by(|w| w.f).map(|w| w.f))
+=== empty things
+let e: [Int] = []; let m: {Str: Int} = {:};
+(e.first(), e.last(), e.get(0), e.min(), e.sum(), e.sort(), e.rev(), m.keys(), "".chars(), "".split(","), "".lines(), e[0..0], ""[0..0], (0..0).map(|x| x), e.join())
+=== empty things without join2
+let e: [Int] = []; let m: {Str: Int} = {:};
+(e.first(), e.last(), e.get(0), e.min(), e.sum(), e.sort(), e.rev(), m.keys(), "".chars(), "".split(","), "".lines(), e[0..0], ""[0..0], (0..0).map(|x| x), e == [], m == {:})
+=== text that is not ascii
+let mut t = "añ" + str(1); t += "€"; let u = t[1..3]; (t.len(), u, u.len(), t.chars(), t[4..4], t.find("€"), (t[0..1]).len(), t.upper())
+=== text ascii after ascii
+let mut t = "a"; for c in "añ€b" { t += c; } let mut u = ""; u += t; u += "x"; (t.len(), u.len(), u[2..4])
+=== text slice outside
+let t = "añ€"; t[1..4]
+=== json at the border
+let mut j: Json = {"a": [1, {"b": "x"}], "n": 1.5};
+j.a[1].b = "y"; j["z"] = [1, "2"]; j.a[0] = 2; let k = j; j.set("q", k); j.remove("n");
+(j, k.a[1].b == "y", j.q.n.float(), j.get("no"))
+=== json errors
+let j: Json = {"a": [1, 2]}; (try { j.a[5] }, try { j.b }, try { j.a.x }, try { j.a.str() }, try { j["a"]["b"] }, try { for x in j { } })
+=== json loop
+let j: Json = [1, "a", null]; j
+=== json float nan
+let x = 0.0 / 0.0; let r = try { let j: Json = [1.0, x]; j }; r
+=== map of lists
+let mut m: {Str: [Str]} = {:}; for i in 0..4 { let k = str(i % 2); if !m.has(k) { m[k] = []; } m[k].push("v" + str(i)); m[k][0] += "!"; } let n = m; m["0"][0] = "z"; (m, n, try { m["9"].push("a"); })
+=== map with records
+struct R { n: Int, t: Str }
+let mut m = {1: R { n: 1, t: "a" }}; m[1].n += 5; m[1].t += "b"; m[2] = m[1]; m[2].n *= 3; (m, m.values().map(|r| r.n).sum())
+=== int borders
+let m = 9223372036854775807; let n = -m - 1;
+(try { m + 1 }, try { n - 1 }, try { -n }, try { n / -1 }, n % -1, try { n * -1 }, try { m * 2 }, try { 1 / 0 }, try { 1 % 0 }, try { n.abs() }, m / -1, try { 2 * m }, try { m - -5 }, try { n + -5 })
+=== int borders by variables
+let m = 9223372036854775807; let n = -m - 1; let z = m - m; let o = z - 1;
+(try { n / o }, n % o, try { 1 / z }, try { 1 % z }, -7 / 2, -7 % 2, 7 / o, 7 % o)
+=== ranges at the border
+let m = 9223372036854775807; let mut n = 0; for i in m - 2..m { n += 1; } let r = try { for i in m - 2..=m { n += 1; } }; for i in 5..1 { n += 100; } (n, r, (3..1).map(|x| x), try { (0..m).sum() })
+=== float borders
+let z = 0.0; let n = z / z; let i = 1.0 / z;
+(n == n, n < 1.0, n != n, i, -i, -z, i - i, 5.5 % 2.0, -5.5 % 2.0, 5.5 % z, [n] == [n], Some(n) == Some(n), (n, 1) < (n, 2), [1.0, n] < [1.0, 2.0], z == -z, Some(z) == Some(-z))
+=== min and max of floats
+let n = 0.0 / 0.0; (min(1.0, n), max(n, 1.0), min(0.0, -0.0), max(-0.0, 0.0), [n, 1.0].min(), [1.0, n].max(), [2.0, n, 1.0].sort())
+=== compare enums and results
+enum E { A, B(Str, Int), C(Float) }
+let a = E::B("x" + str(1), 2); (a == E::B("x1", 2), a == E::A, E::A == E::A, E::C(0.0) == E::C(-0.0), Some(a) == Some(a), try { "a" + str(1) } == Ok("a1"))
+=== depth
+fn f(n: Int) -> Int { if n == 0 { 0 } else { 1 + f(n - 1) } }
+(f(998), f(999))
+=== depth caught
+fn f(n: Int) -> Int { 1 + f(n + 1) }
+let r = try { f(0) }; r
+=== depth after errors
+fn f(n: Int) -> Int { if n == 0 { fail("x") } else { 1 + f(n - 1) } }
+let mut c = 0; for i in 0..30 { if (try { f(900) }).is_err() { c += 1; } } c
+=== deep recursion with text
+fn f(n: Int, s: Str) -> Str { if n == 0 { s } else { f(n - 1, s + "x") + s } }
+f(300, "").len()
+=== contracts
+fn f(x: [Int]) -> [Int] requires x.len() > 0 ensures result.len() == x.len() + 1, result[0] == x[0] { let mut y = x; y.push(1); if y.len() > 5 { return x; } y }
+(f([1]), try { f([]) }, try { f([1, 2, 3, 4, 5]) })
+=== propagate from nested
+fn a(x: Option<[Str]>) -> Option<Str> { let y = "k" + str(1); let z = x?; let w = z.get(1)?; Some(y + w) }
+fn b(x: Str) -> Result<Int, Str> { let y = "k" + str(1); if x == "" { return Err(y); } Ok(x.len()) }
+fn c(x: Str) -> Result<Str, Str> { let t = x + "!"; let n = b(x)?; Ok(t + str(n)) }
+(a(None), a(Some(["a"])), a(Some(["a", "b" + str(2)])), c(""), c("abc"))
+=== propagate in a lambda
+fn a(xs: [Option<Int>]) -> [Option<Int>] { xs.map(|x| { let y = x?; Some(y + 1) }) }
+a([Some(1), None])
+=== propagate in an argument
+fn g(a: Str, b: Int, c: Str) -> Int { a.len() + b + c.len() }
+fn f(o: Option<Int>) -> Option<Int> { Some(g("a" + str(1), o?, "b" + str(2))) }
+(f(None), f(Some(1)))
+=== question of err stops
+let e: Result<Int, [Str]> = Err(["a" + str(1)]); e?
+=== variables taken in both branches
+fn t(x: [Int]) -> Int { x.len() }
+fn f(c: Bool) -> Int { let x = [1, 2].map(|y| y); if c { t(x) } else { 0 } }
+(f(true), f(false))
+=== taken in a short circuit
+fn t(x: [Int]) -> Bool { x.len() > 5 }
+fn f(c: Bool) -> Bool { let x = [1, 2].map(|y| y); c && t(x) || c }
+(f(true), f(false))
+=== fold with a list
+let r = ["a", "b"].fold(["s" + str(1)], |a, x| { if x == "b" { a } else { a + [x + "!"] } }); r
+=== fold that fails with a list
+let r = try { [1, 0].fold(["s" + str(1)], |a, x| a + [str(1 / x)]) }; r
+=== return inside of a lambda
+let r = ["a", "b"].map(|x| { let y = x + "1"; if x == "a" { return y; } y + "2" }); r
+=== sort by keys of all kinds
+let xs = ["bb", "a", "ccc", "dd"]; (xs.sort_by(|x| (x.len(), x)), xs.sort_by(|x| -x.len()), xs.min_by(|x| x.len()), xs.max_by(|x| x.len()), xs.group_by(|x| x.len()), xs.partition(|x| x.len() == 2))
+=== list limit in try
+let mut x = [0]; let r = try { x += x; x += x; x += x; }; (x.len(), r)
+=== pop from shared
+let mut a = [["a" + str(1)], ["b"]]; let b = a; let c = a.pop(); let d = a[0].pop(); let e = a[0].pop(); (a, b, c, d, e)
+=== insert and remove
+let mut a = ["a" + str(1), "b"]; a.insert(0, a[1]); a.insert(a.len(), a[0]); let c = a.remove(-1); let r = try { a.remove(9) }; let q = try { a.insert(9, "x"); }; (a, c, r, q)
+=== map literal with failing value
+let r = try { {"a" + str(1): "x" + str(2), "b": str(1 / 0)} }; r
+=== duplicate keys
+{"a": 1, "a": 2}
+=== list literal long that fails
+let r = try { [str(1), str(2), str(3), str(4), str(1 / 0), str(5)] }; r
+=== unit things
+let a = [(), ()]; let mut b = a; b.push(()); (a.len(), b.len(), b == a, Some(()), b.pop())
+=== shadowing
+let x = "a" + str(1); let x = x + "b"; let x = [x, x]; x
+=== nested blocks as values
+let mut x = "a" + str(1); let y = { let z = x; x += "q"; z + x }; (x, y)
+=== operand changed by the next operand
+let mut x = "a" + str(1); let y = x + { x += "q"; x } + x; let mut n = 1; let m = n + { n = 5; n } * n; (x, y, m, n)
+=== compare changed by the next operand
+let mut x = [1, 2]; let y = x == { x.push(3); x }; (x, y)
+=== call argument changed by the next
+fn f(a: [Int], b: Int, c: [Int]) -> [Int] { a + [b] + c }
+let mut x = [1]; let y = f(x, { x.push(2); 7 }, x); (x, y)
+=== index of a call
+fn f() -> [Str] { ["a" + str(1), "b" + str(2)] }
+(f()[1], f()[-1], (f(), 1).0[0])
+=== slices
+let xs = ["a" + str(1), "b", "c"]; (xs[1..], xs[..2], xs[1..1], xs[3..], try { xs[2..1] }, try { xs[0..9] }, try { xs[-1..2] })
+=== format errors in f string
+let r = try { f"{1.5:.2} {"x":>4}|{12:05}|{-3:05}" }; r
+=== print in the middle
+print("a"); print([1, 2]); print(Some("x")); fail("end" + str(1))
+=== long constant list and pattern on floats
+match 1.5 { 1.5 => "yes", _ => "no" }
+=== match on tuples with text
+fn f(a: Str, b: Int) -> Int { match (a, b) { ("x", 1..=5) => 1, ("y" | "z", _) => 2, (_, 0) => 3, _ => 4 } }
+(f("x", 3), f("z", 9), f("q", 0), f("x", 9))
+=== par_map fails
+let r = try { [1, 2, 0].par_map(|x| str(10 / x)) }; (r, [1, 2].par_map(|x| str(x)), (0..3).par_map(|x| x))
+=== big enum
+enum E { A(Int, Int, Int, Int, Int, Int, Int, Int, Int, Int), B(Float, Float, Float, Float, Float, Float, Float, Float), C(Str) }
+let a = E::A(1, 2, 3, 4, 5, 6, 7, 8, 9, 10); let b = E::B(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0); let c = E::C("c" + str(1));
+let xs = [a, b, c, a]; (xs, xs[0] == xs[3], xs.map(|x| match x { E::A(p, .., q) => p, _ => 0 }))
+=== big enum fits
+enum E { A(Int, Int, Int, Int, Int, Int, Int, Int, Int, Int), B(Float, Float, Float, Float, Float, Float, Float, Float), C(Str) }
+let a = E::A(1, 2, 3, 4, 5, 6, 7, 8, 9, 10); let b = E::B(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0); let c = E::C("c" + str(1));
+let xs = [a, b, c, a]; let o = Some(b); (xs, xs[0] == xs[3], xs.map(|x| match x { E::A(p, _, _, _, _, _, _, _, _, q) => p + q, E::B(p, _, _, _, _, _, _, q) => (p + q).round(), E::C(s) => s.len() }), o)
+=== try in a condition of while
+let mut n = 0; while (try { [1, 2, 3][n] }).is_ok() { n += 1; } n
+=== try whose body never ends well
+let r: Result<Int, Str> = try { fail("a" + str(1)) }; r
+=== nested try with text
+let r = try { let a = "x" + str(1); let q = try { let b = a + "y"; [b][3] }; a + str(q.is_err()) + [a][1] }; r
+=== text limit
+let mut t = "ab"; loop { t += t; if t.len() > 100 { break; } } t.len()
+=== path through map in list
+let mut a = [{"x": {"y": [1]}}]; a[0]["x"]["y"].push(2); a[0]["x"]["z"] = []; let b = a; a[0]["x"]["y"][0] = 9; (a, b, try { a[0]["q"]["y"] = []; }, a)
+=== tuple fields change
+let mut t = ("a" + str(1), [1], (2, "b")); t.0 += "x"; t.1.push(3); t.2.1 += t.0; t.2.0 -= 5; t
+=== option holds list that changes
+let mut o = Some([1]); let q = o; o = o.map(|x| x + [2]); (o, q, o.or([]).len(), None.or(3))

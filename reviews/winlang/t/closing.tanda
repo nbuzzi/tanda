@@ -1,0 +1,6 @@
+needs window
+let mut n = 0;
+let data = "abcd".repeat(16000000).bytes();
+while n < 20 { let i = image(4000, 4000, data); i.close(); n += 1; }
+while n < 120 { let w = window(f"C{n}", 200, 200); w.show(); w.close(); n += 1; }
+n

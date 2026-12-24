@@ -1,0 +1,5 @@
+let m = {"a": (0..2000).map(|x| x)};
+let xs = m["a"];
+let mut s = 0;
+for i in 0..2000 { s += xs[i]; }
+print(s);

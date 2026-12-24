@@ -1,0 +1,2 @@
+let users = read("typed.json").json().list();
+f"{users.len()} {users[77].address.street.str()}"

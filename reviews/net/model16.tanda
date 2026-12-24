@@ -1,0 +1,25 @@
+needs write("state")
+struct Task { id: Int, text: Str, done: Bool }
+struct Tasks { next: Int, all: [Task] }
+fn ms(c: Float) -> Float { ((clock() - c) * 1000000.0).round() / 1000.0 }
+for n in [200, 1000, 10000, 100000] {
+  let mut s = Tasks { next: n, all: (0..n).map(|i| Task { id: i, text: f"task number {i}", done: false }) };
+  let times = if n > 10000 { 30 } else { 200 };
+  let c = clock();
+  for i in 0..times { let old = s; s.next += 1; s.all.push(Task { id: i, text: "new", done: false }); }
+  let push = ms(c) / times.float();
+  let c2 = clock();
+  for i in 0..times { let old = s; let mut t = s.all[i]; t.done = true; s.all[i] = t; }
+  let set = ms(c2) / times.float();
+  let c3 = clock(); let mut found = 0;
+  for i in 0..times { found += s.all.position(|t| t.id == n - 1).or(0); }
+  let find = ms(c3) / times.float();
+  let c4 = clock(); let mut len = 0;
+  for i in 0..5 { len = s.to_json().len(); }
+  print(f"{n} records, ms: change of the list {push} and {set}, position of the last {find}, to_json {ms(c4) / 5.0} for {len / 1000} KB");
+  let times5 = if n > 10000 { 5 } else { 20 };
+  let c5 = clock(); for i in 0..times5 { s.next += 1; write("state", s.to_json()); }
+  let w = ms(c5) / times5.float();
+  let c6 = clock(); for i in 0..times5 { s.next += 1; write("state", s.to_json()); save(); }
+  print(f"   keep, ms for each function: to_json and write {w}, with a save each {ms(c6) / times5.float()}");
+}

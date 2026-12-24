@@ -1,0 +1,2 @@
+let mut s = "abc" + str(1);
+assert s == "b", { s = ""; "new" + str(2) };

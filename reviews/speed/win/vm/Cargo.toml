@@ -1,0 +1,26 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/syntax", "crates/check", "crates/vm", "crates/std", "crates/ffi", "crates/host", "crates/embed", "crates/cli", "crates/lsp", "crates/window"]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/nbuzzi/tanda"
+
+[workspace.dependencies]
+tanda-core = { path = "crates/core" }
+tanda-syntax = { path = "crates/syntax" }
+tanda-check = { path = "crates/check" }
+tanda-vm = { path = "crates/vm" }
+tanda-std = { path = "crates/std" }
+tanda-ffi = { path = "crates/ffi" }
+tanda-host = { path = "crates/host" }
+tanda-embed = { path = "crates/embed" }
+indexmap = "2"
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "unwind"

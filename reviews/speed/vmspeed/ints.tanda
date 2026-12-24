@@ -1,0 +1,4 @@
+let mut a = 1; let mut s = 0;
+for i in 0..1000000 { a = (a * 1103515245 + 12345) % 2147483648; s += a / 7 % 10 - (i / 1000); }
+let mut c = 0; let mut n = 837799; while n != 1 { n = if n % 2 == 0 { n / 2 } else { 3 * n + 1 }; c += 1; }
+(s, c)

@@ -1,0 +1,20 @@
+total 597420521
+     559651340  93.7%  <tanda_vm::exec::Vm>::run
+      36894264   6.2%  core::ptr::drop_glue::<tanda_core::value::Value>
+        314565   0.1%  0x0000000000010720
+         93579   0.0%  0x000000000000ba10
+         54727   0.0%  0x000000000000c600
+         46031   0.0%  0x0000000000070870
+         30699   0.0%  0x000000000002b4a0
+         22178   0.0%  __strtoul_internal
+         21681   0.0%  <tanda_vm::exec::Vm>::more
+         20084   0.0%  0x000000000000b880
+         18630   0.0%  0x00000000000b2500
+         11404   0.0%  0x00000000000b21e0
+         11244   0.0%  0x0000000000197bc0
+         11189   0.0%  <tanda_syntax::lexer::Lexer>::token
+Traceback (most recent call last):
+  File "~/.labctl-work/tanda-pc-tanda-native-review/x64work/src/review-x64/hot.py", line 33, in <module>
+    base = min(addr); code = open(prefix + ".bin", "rb").read()
+                             ~~~~^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '~/.labctl-work/tanda-pc-tanda-native-review/x64work/none.bin'

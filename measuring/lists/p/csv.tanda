@@ -1,0 +1,3 @@
+struct Sale { region: Str, units: Int, price: Float }
+let rows = read("sales.csv").csv::<Sale>();
+(rows.len(), rows.map(|r| r.units).sum(), rows[-1])

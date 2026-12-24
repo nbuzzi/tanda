@@ -1,0 +1,5 @@
+let n = 300000; let mut p = (0..n + 1).map(|_| true); p[0] = false; p[1] = false;
+let mut i = 2; while i * i <= n { if p[i] { let mut j = i * i; while j <= n { p[j] = false; j += i; } } i += 1; }
+let mut xs: [Int] = []; for i in 0..n { if p[i] { xs.push(i); } }
+let mut g = (0..200).map(|_| (0..200).map(|j| j)); for k in 0..5 { for i in 1..199 { for j in 1..199 { g[i][j] = (g[i - 1][j] + g[i + 1][j]) % 97; } } }
+(xs.len(), xs[-1], g[100][100])

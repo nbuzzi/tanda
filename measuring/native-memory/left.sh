@@ -1,0 +1,1 @@
+docker ps --format '{{.ID}} {{.Image}} {{.RunningFor}} {{.Command}} {{.Mounts}}' --no-trunc | grep -i "valgrind\|native-memory"; echo listed; ps -eo pid,etime,args | grep "[t]anda-old\|[t]anda-new" | cut -c1-200

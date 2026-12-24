@@ -1,0 +1,18 @@
+[package]
+name = "x"
+version = "0.0.0"
+edition = "2021"
+publish = false
+[workspace]
+[dependencies]
+tanda-window = { path = "../../crates/window" }
+[profile.release]
+debug-assertions = true
+overflow-checks = true
+debug = 1
+[profile.speed]
+inherits = "release"
+debug-assertions = false
+overflow-checks = false
+lto = "thin"
+codegen-units = 1

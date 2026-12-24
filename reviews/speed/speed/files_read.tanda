@@ -1,0 +1,1 @@
+files("many/**/*").map(|f| read(f.path).len()).sum()

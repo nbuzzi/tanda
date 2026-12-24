@@ -1,0 +1,7 @@
+let w = args()[0].words();
+let n = w.map(|x| x.len());
+let i = w.map(|x| try { x.int() });
+let f = w.map(|x| try { x.float() });
+let fs = f.filter_map(|x| x.ok());
+let c: {Str: Int} = w.enumerate().map(|p| (p.1, p.0)).to_map();
+(w.sort(), w.unique(), n.sort(), n.unique(), i, f, fs.sort(), fs.unique(), i.unique(), c, w.map(|x| c[x]), c.has("ab"), c.get("b"), w.map(|x| (x, x.len())).unique(), w.map(|x| (x.len(), x)).sort())

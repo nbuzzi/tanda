@@ -1,0 +1,32 @@
+needs window
+struct Pane { name: Str, w: Window }
+let a = window("Values A", 90, 60);
+let b = window("Values B", 90, 60);
+let i = image(2, 1, [255, 0, 0, 255, 0, 0, 255, 128].bytes());
+let c = a;
+let p = Pane { name: "x", w: a };
+let q = Pane { name: "x", w: b };
+print(f"{a == c} {a == b} {p == q} {p == Pane { name: "x", w: c }} {i == i}");
+print([a, b, c].unique().len());
+print([p, q]);
+print([a, b].contains(b));
+for w in [a, b] { w.clear("red"); w.image(i, 3.0, 3.0); w.image(i, -1.0, -5.0); w.show(); }
+i.close();
+i.close();
+print(try { a.image(i, 1.0, 1.0) });
+c.close();
+print(f"{a.is_open()} {p.w.is_open()} {q.w.is_open()}");
+print(try { a.clear("red") });
+print(try { a.show() });
+print(try { p.w.held("a") });
+print(try { window("n", 0, 5) });
+print(try { window("n", 5, 16385) });
+print(try { window("n", 16384, 16384) });
+print(try { window("n", -1, 5) });
+print(try { image(2, 2, "abc".bytes()) });
+print(try { b.clear("nocolor".lower()) });
+b.close();
+print(b.is_open());
+let again = window("Values B", 30, 30);
+again.show();
+again.is_open()

@@ -1,0 +1,4 @@
+enum C { Red, Green, Blue }
+struct R { id: Int, name: Str, price: Float, ok: Option<Bool>, c: Option<C>, note: Option<Str>, n: Option<Int> }
+let rows = args()[0].csv::<R>();
+(rows, rows.csv(), rows.to_json())

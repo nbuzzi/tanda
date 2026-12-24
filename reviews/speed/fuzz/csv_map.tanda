@@ -1,0 +1,3 @@
+let rows = args()[0].csv();
+let out = rows.csv();
+(rows, out, out.csv() == rows)

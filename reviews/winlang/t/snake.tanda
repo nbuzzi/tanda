@@ -1,0 +1,45 @@
+// A small game from the documentation only: arrows turn, escape ends.
+needs window
+const SIDE: Int = 16;
+const SIZE: Float = 20.0;
+struct Snake { body: [(Int, Int)], go: (Int, Int), food: (Int, Int), seed: Int, over: Bool }
+fn next(seed: Int) -> Int { (seed * 1103515245 + 12345) % 2147483648 }
+fn turn(s: Snake, w: Window) -> (Int, Int) {
+  for (key, go) in [("left", (-1, 0)), ("right", (1, 0)), ("up", (0, -1)), ("down", (0, 1))] {
+    if w.pressed(key) && (go.0 + s.go.0 != 0 || go.1 + s.go.1 != 0) { return go; }
+  }
+  s.go
+}
+fn step(s: Snake) -> Snake {
+  let mut n = s;
+  let head = (s.body[0].0 + s.go.0, s.body[0].1 + s.go.1);
+  if head.0 < 0 || head.0 >= SIDE || head.1 < 0 || head.1 >= SIDE || s.body.contains(head) { n.over = true; return n; }
+  if head == s.food {
+    n.body = [head] + s.body;
+    n.seed = next(s.seed);
+    n.food = (n.seed / 65536 % SIDE, n.seed / 256 % SIDE);
+  } else { n.body = [head] + s.body.take(s.body.len() - 1); }
+  n
+}
+let w = window("Snake", 320, 320);
+let mut s = Snake { body: [(8, 8), (7, 8)], go: (1, 0), food: (12, 8), seed: 3, over: false };
+let mut time = 0.0;
+let mut turns: [Str] = [];
+while w.is_open() && !s.over {
+  let go = turn(s, w);
+  if go != s.go { turns.push(f"{go.0},{go.1}"); s.go = go; }
+  if w.pressed("escape") { break; }
+  if time > 0.25 { s = step(s); time = 0.0; }
+  w.clear("black");
+  for (x, y) in s.body { w.rect(x.float() * SIZE, y.float() * SIZE, SIZE - 1.0, SIZE - 1.0, "green"); }
+  w.circle((s.food.0.float() + 0.5) * SIZE, (s.food.1.float() + 0.5) * SIZE, SIZE / 2.0, "red");
+  time += w.show();
+}
+print(f"turns {turns.join(\" \")}, long {s.body.len()}, over {s.over}");
+test "it eats and hits the wall" {
+  let mut s = Snake { body: [(8, 8), (7, 8)], go: (1, 0), food: (12, 8), seed: 3, over: false };
+  for i in 0..4 { s = step(s); }
+  assert s.body.len() == 3;
+  while !s.over { s.go = (1, 0); s = step(s); }
+  assert s.body[0].0 == 15;
+}

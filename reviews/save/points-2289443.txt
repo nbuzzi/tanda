@@ -1,0 +1,157 @@
+load of the laboratory: 62 of 12
+   Compiling tanda-cli v0.2.0 (~/.labctl-work/tanda-pc-tanda-review-save/crates/cli)
+    Finished `release` profile [optimized] target(s) in 14m 48s
+== points ended with 0
+100 fsync .tanda-tmp-710666-9
+101 create d/.tanda-tmp-710666-10
+102 write d/.tanda-tmp-710666-10
+103 fsync d/.tanda-tmp-710666-10
+104 create .tanda-tmp-710666-11
+105 fchmod .tanda-tmp-710666-11
+106 copy_file_range .tanda-tmp-710666-11
+107 copy_file_range .tanda-tmp-710666-11
+108 futimens .tanda-tmp-710666-11
+109 fsync .tanda-tmp-710666-11
+110 create .tanda-tmp-710666-12
+111 write .tanda-tmp-710666-12
+112 fsync .tanda-tmp-710666-12
+113 mkdir .tanda/undo
+114 mkdir .tanda/undo/01798093084380147900-710666
+115 create .tanda/undo/01798093084380147900-710666/lock
+116 linkat a.txt .tanda/undo/01798093084380147900-710666/3
+117 fsync .tanda/undo/01798093084380147900-710666/3
+118 linkat big .tanda/undo/01798093084380147900-710666/4
+119 fsync .tanda/undo/01798093084380147900-710666/4
+120 create .tanda/undo/01798093084380147900-710666/journal.tmp
+121 write .tanda/undo/01798093084380147900-710666/journal.tmp
+122 fsync .tanda/undo/01798093084380147900-710666/journal.tmp
+123 rename .tanda/undo/01798093084380147900-710666/journal.tmp .tanda/undo/01798093084380147900-710666/journal.json
+124 fsync .tanda/undo/01798093084380147900-710666
+125 fsync .tanda/undo
+126 fsync .tanda
+127 fsync /dev/shm/tanda-rvsave-yykm2pv6
+128 rename c.txt .tanda/undo/01798093084380147900-710666/1
+129 rename n/m/new .tanda/undo/01798093084380147900-710666/2
+130 mkdir e
+131 rmdir n/m
+132 rmdir n
+133 rename .tanda-tmp-710666-7 a.txt
+134 rename .tanda-tmp-710666-8 big
+135 rename .tanda-tmp-710666-9 copy.sh
+136 rename d/.tanda-tmp-710666-10 d/x
+137 rename .tanda-tmp-710666-11 e/b2
+138 rename .tanda-tmp-710666-12 l
+139 fsync a.txt
+140 fsync big
+141 fsync copy.sh
+142 fsync d/x
+143 fsync e/b2
+144 fsync l
+145 fsync /dev/shm/tanda-rvsave-yykm2pv6
+146 fsync d
+147 fsync e
+148 create .tanda/undo/01798093084380147900-710666/journal.tmp
+149 write .tanda/undo/01798093084380147900-710666/journal.tmp
+150 fsync .tanda/undo/01798093084380147900-710666/journal.tmp
+151 rename .tanda/undo/01798093084380147900-710666/journal.tmp .tanda/undo/01798093084380147900-710666/journal.json
+152 fsync .tanda/undo/01798093084380147900-710666
+153 fsync .tanda/undo
+154 fsync .tanda
+155 fsync /dev/shm/tanda-rvsave-yykm2pv6
+156 create .tanda-tmp-710666-13
+157 write .tanda-tmp-710666-13
+158 chmod .tanda-tmp-710666-13
+159 fsync .tanda-tmp-710666-13
+160 mkdir .tanda/undo
+161 mkdir .tanda/undo/01798093084399973400-710666
+162 create .tanda/undo/01798093084399973400-710666/lock
+163 linkat a.txt .tanda/undo/01798093084399973400-710666/1
+164 fsync .tanda/undo/01798093084399973400-710666/1
+165 create .tanda/undo/01798093084399973400-710666/journal.tmp
+166 write .tanda/undo/01798093084399973400-710666/journal.tmp
+167 fsync .tanda/undo/01798093084399973400-710666/journal.tmp
+168 rename .tanda/undo/01798093084399973400-710666/journal.tmp .tanda/undo/01798093084399973400-710666/journal.json
+169 fsync .tanda/undo/01798093084399973400-710666
+170 fsync .tanda/undo
+171 fsync .tanda
+172 fsync /dev/shm/tanda-rvsave-yykm2pv6
+173 rename .tanda-tmp-710666-13 a.txt
+174 create .tanda-tmp-710666-14
+175 write .tanda-tmp-710666-14
+176 chmod .tanda-tmp-710666-14
+177 fsync .tanda-tmp-710666-14
+178 linkat a.txt .tanda/undo/01798093084399973400-710666/3
+179 fsync .tanda/undo/01798093084399973400-710666/3
+180 create .tanda/undo/01798093084399973400-710666/journal.tmp
+181 write .tanda/undo/01798093084399973400-710666/journal.tmp
+182 fsync .tanda/undo/01798093084399973400-710666/journal.tmp
+183 rename .tanda/undo/01798093084399973400-710666/journal.tmp .tanda/undo/01798093084399973400-710666/journal.json
+184 fsync .tanda/undo/01798093084399973400-710666
+185 fsync .tanda/undo
+186 fsync .tanda
+187 fsync /dev/shm/tanda-rvsave-yykm2pv6
+188 rename d/y .tanda/undo/01798093084399973400-710666/2
+189 rename .tanda-tmp-710666-14 a.txt
+190 create d/.tanda-tmp-710666-15
+191 write d/.tanda-tmp-710666-15
+192 fsync d/.tanda-tmp-710666-15
+193 create .tanda-tmp-710666-16
+194 write .tanda-tmp-710666-16
+195 chmod .tanda-tmp-710666-16
+196 fsync .tanda-tmp-710666-16
+197 linkat secret .tanda/undo/01798093084399973400-710666/5
+198 fsync .tanda/undo/01798093084399973400-710666/5
+199 create .tanda/undo/01798093084399973400-710666/journal.tmp
+200 write .tanda/undo/01798093084399973400-710666/journal.tmp
+201 fsync .tanda/undo/01798093084399973400-710666/journal.tmp
+202 rename .tanda/undo/01798093084399973400-710666/journal.tmp .tanda/undo/01798093084399973400-710666/journal.json
+203 fsync .tanda/undo/01798093084399973400-710666
+204 fsync .tanda/undo
+205 fsync .tanda
+206 fsync /dev/shm/tanda-rvsave-yykm2pv6
+207 rename f/in .tanda/undo/01798093084399973400-710666/4
+208 rmdir f
+209 rename d/.tanda-tmp-710666-15 d/z
+210 rename .tanda-tmp-710666-16 secret
+211 fsync a.txt
+212 fsync a.txt
+213 fsync d/z
+214 fsync secret
+215 fsync /dev/shm/tanda-rvsave-yykm2pv6
+216 fsync d
+217 create .tanda/undo/01798093084399973400-710666/journal.tmp
+218 write .tanda/undo/01798093084399973400-710666/journal.tmp
+219 fsync .tanda/undo/01798093084399973400-710666/journal.tmp
+220 rename .tanda/undo/01798093084399973400-710666/journal.tmp .tanda/undo/01798093084399973400-710666/journal.json
+221 fsync .tanda/undo/01798093084399973400-710666
+222 fsync .tanda/undo
+223 fsync .tanda
+224 fsync /dev/shm/tanda-rvsave-yykm2pv6
+runs: 1276
+
+[kill] a file is neither old nor new
+   23 times, first: [(52, 'rename g/in .tanda/undo/01798093084164907842-710666/4'), (53, 'rename l .tanda/undo/01798093084164907842-710666/5'), (54, 'mkdir f'), (58, 'rename .tanda-tmp-710666-0 a.txt')]
+
+[ENOSPC from there on] said it: files are mixed
+   62 times, first: [(50, 'rename d/x .tanda/undo/01798093084164907842-710666/2'), (51, 'rename f .tanda/undo/01798093084164907842-710666/3'), (52, 'rename g/in .tanda/undo/01798093084164907842-710666/4'), (53, 'rename l .tanda/undo/01798093084164907842-710666/5')]
+
+[ENOSPC from there on] a file is neither old nor new
+   23 times, first: [(52, 'rename g/in .tanda/undo/01798093084164907842-710666/4'), (53, 'rename l .tanda/undo/01798093084164907842-710666/5'), (54, 'mkdir f'), (58, 'rename .tanda-tmp-710666-0 a.txt')]
+
+[EROFS from there on] said it: files are mixed
+   62 times, first: [(50, 'rename d/x .tanda/undo/01798093084164907842-710666/2'), (51, 'rename f .tanda/undo/01798093084164907842-710666/3'), (52, 'rename g/in .tanda/undo/01798093084164907842-710666/4'), (53, 'rename l .tanda/undo/01798093084164907842-710666/5')]
+
+[EROFS from there on] a file is neither old nor new
+   23 times, first: [(52, 'rename g/in .tanda/undo/01798093084164907842-710666/4'), (53, 'rename l .tanda/undo/01798093084164907842-710666/5'), (54, 'mkdir f'), (58, 'rename .tanda-tmp-710666-0 a.txt')]
+
+[undo kill] a file is neither old nor new
+   10 times, first: [(4, 'unlink n/m/new'), (5, 'rmdir n/m'), (6, 'rmdir n'), (7, 'rmdir f')]
+
+[undo EIO once] a file is neither old nor new
+   2 times, first: [(8, 'mkdir g'), (13, 'rename .tanda/undo/01798093449162975036-799533/3 f')]
+
+[undo ENOSPC on] a file is neither old nor new
+   10 times, first: [(4, 'unlink n/m/new'), (5, 'rmdir n/m'), (6, 'rmdir n'), (7, 'rmdir f')]
+exit 0
+
+[exited with code 0]

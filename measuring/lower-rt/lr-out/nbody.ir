@@ -1,0 +1,951 @@
+layout l0 8 { ptr @0 }
+layout l1 8 { float @0 }
+layout l2 56 { float @0 float @8 float @16 float @24 float @32 float @40 float @48 }
+layout l3 8 { int @0 }
+layout l4 0 { }
+layout l5 64 { int @0 float @8 float @16 float @24 float @32 float @40 float @48 float @56 }
+block k0 text
+block k1 list l2
+block k2 list l5
+static s0 text k0 ".9"
+site 0 757 796 f0
+site 1 800 970 f0
+site 2 974 1143 f0
+site 3 1147 1318 f0
+site 4 1322 1492 f0
+site 5 1512 2212 f0
+site 6 1535 2063 f0
+site 7 1575 1580 f0
+site 8 1566 2059 f0
+site 9 1611 1620 f0
+site 10 1636 1645 f0
+site 11 1814 1826 f0
+site 12 1855 1867 f0
+site 13 1896 1908 f0
+site 14 1937 1949 f0
+site 15 1978 1990 f0
+site 16 2019 2031 f0
+site 17 2066 2210 f0
+site 18 2117 2126 f0
+site 19 2097 2108 f0
+site 20 2155 2164 f0
+site 21 2135 2146 f0
+site 22 2193 2202 f0
+site 23 2173 2184 f0
+site 24 2216 2230 f0
+site 25 2213 2235 f0
+site 26 264 282 f2
+site 27 250 540 f2
+site 28 377 382 f2
+site 29 365 383 f2
+site 30 356 536 f2
+export f0
+
+func f0 "main" () -> (int, ptr) {
+b0:
+  v0 = int 5
+  v1 = int 1
+  v2 = rt list_new(v1, v0)
+  v3 = float 0x0000000000000000 ; 0.0
+  v4 = float 0x0000000000000000 ; 0.0
+  v5 = float 0x0000000000000000 ; 0.0
+  v6 = float 0x0000000000000000 ; 0.0
+  v7 = float 0x0000000000000000 ; 0.0
+  v8 = float 0x0000000000000000 ; 0.0
+  v9 = float 0x3ff0000000000000 ; 1.0
+  v10 = step 1
+  br v10, b1, b5
+b1 cold:
+  v11 = int 1
+  v12 = int 0
+  v13 = rt look(v11, v12)
+  v14 = int 0
+  v15 = ne v13, v14
+  br v15, b3, b4
+b2 cold:
+  v16 = int 1
+  v17 = null
+  ret v16, v17
+b3 cold:
+  release v2
+  jump b2
+b4 cold:
+  jump b5
+b5:
+  v18 = enter
+  br v18, b6, b7
+b6 cold:
+  leave
+  v19 = int 0
+  v20 = rt too_deep(v19)
+  jump b3
+b7:
+  v21, v22, v23, v24, v25, v26, v27, v28 = call f1(v3, v4, v5, v6, v7, v8, v9)
+  leave
+  v29 = int 0
+  v30 = ne v21, v29
+  br v30, b3, b8
+b8:
+  v31 = int 0
+  v32 = item v2, v31, 56 + 32
+  store.float v32 + 0, v22
+  store.float v32 + 8, v23
+  store.float v32 + 16, v24
+  store.float v32 + 24, v25
+  store.float v32 + 32, v26
+  store.float v32 + 40, v27
+  store.float v32 + 48, v28
+  v33 = int 1
+  store.int v2 + 16, v33
+  v34 = float 0x40135da0343cd92c ; 4.841431442464721
+  v35 = float 0xbff290abc01fdb7c ; -1.1603200440274284
+  v36 = float 0xbfba86f96c25ebf0 ; -0.10362204447112311
+  v37 = float 0x3f5b32ddb8ec9209 ; 0.001660076642744037
+  v38 = float 0x3f7f88ff93f670b6 ; 0.007699011184197404
+  v39 = float 0xbf12199946debd80 ; -6.90460016972063e-5
+  v40 = float 0x3f4f49601333c135 ; 0.0009547919384243266
+  v41 = step 1
+  br v41, b9, b11
+b9 cold:
+  v42 = int 1
+  v43 = int 1
+  v44 = rt look(v42, v43)
+  v45 = int 0
+  v46 = ne v44, v45
+  br v46, b3, b10
+b10 cold:
+  jump b11
+b11:
+  v47 = enter
+  br v47, b12, b13
+b12 cold:
+  leave
+  v48 = int 1
+  v49 = rt too_deep(v48)
+  jump b3
+b13:
+  v50, v51, v52, v53, v54, v55, v56, v57 = call f1(v34, v35, v36, v37, v38, v39, v40)
+  leave
+  v58 = int 0
+  v59 = ne v50, v58
+  br v59, b3, b14
+b14:
+  v60 = int 1
+  v61 = item v2, v60, 56 + 32
+  store.float v61 + 0, v51
+  store.float v61 + 8, v52
+  store.float v61 + 16, v53
+  store.float v61 + 24, v54
+  store.float v61 + 32, v55
+  store.float v61 + 40, v56
+  store.float v61 + 48, v57
+  v62 = int 2
+  store.int v2 + 16, v62
+  v63 = float 0x4020afcdc332ca67 ; 8.34336671824458
+  v64 = float 0x40107fcb31de01b0 ; 4.124798564124305
+  v65 = float 0xbfd9d353e1eb467c ; -0.4035234171143214
+  v66 = float 0xbf66abb60a8df4e0 ; -0.002767425107264118
+  v67 = float 0x3f747956257578b8 ; 0.004998528012349172
+  v68 = float 0x3ef829379cad4ac0 ; 2.3041729757376393e-5
+  v69 = float 0x3f32bc5eeff5e6f8 ; 0.0002858859806661308
+  v70 = step 1
+  br v70, b15, b17
+b15 cold:
+  v71 = int 1
+  v72 = int 2
+  v73 = rt look(v71, v72)
+  v74 = int 0
+  v75 = ne v73, v74
+  br v75, b3, b16
+b16 cold:
+  jump b17
+b17:
+  v76 = enter
+  br v76, b18, b19
+b18 cold:
+  leave
+  v77 = int 2
+  v78 = rt too_deep(v77)
+  jump b3
+b19:
+  v79, v80, v81, v82, v83, v84, v85, v86 = call f1(v63, v64, v65, v66, v67, v68, v69)
+  leave
+  v87 = int 0
+  v88 = ne v79, v87
+  br v88, b3, b20
+b20:
+  v89 = int 2
+  v90 = item v2, v89, 56 + 32
+  store.float v90 + 0, v80
+  store.float v90 + 8, v81
+  store.float v90 + 16, v82
+  store.float v90 + 24, v83
+  store.float v90 + 32, v84
+  store.float v90 + 40, v85
+  store.float v90 + 48, v86
+  v91 = int 3
+  store.int v2 + 16, v91
+  v92 = float 0x4029c9eacea7d9cf ; 12.894369562139131
+  v93 = float 0xc02e38e8d626667e ; -15.111151401698631
+  v94 = float 0xbfcc9557be257da0 ; -0.22330757889265573
+  v95 = float 0x3f6849383e87d954 ; 0.002964601375647616
+  v96 = float 0x3f637c044ac0ace1 ; 0.0023784717395948095
+  v97 = float 0xbeff1983fedbfaa0 ; -2.9658956854023756e-5
+  v98 = float 0x3f06e44607a13bd6 ; 4.366244043351563e-5
+  v99 = step 1
+  br v99, b21, b23
+b21 cold:
+  v100 = int 1
+  v101 = int 3
+  v102 = rt look(v100, v101)
+  v103 = int 0
+  v104 = ne v102, v103
+  br v104, b3, b22
+b22 cold:
+  jump b23
+b23:
+  v105 = enter
+  br v105, b24, b25
+b24 cold:
+  leave
+  v106 = int 3
+  v107 = rt too_deep(v106)
+  jump b3
+b25:
+  v108, v109, v110, v111, v112, v113, v114, v115 = call f1(v92, v93, v94, v95, v96, v97, v98)
+  leave
+  v116 = int 0
+  v117 = ne v108, v116
+  br v117, b3, b26
+b26:
+  v118 = int 3
+  v119 = item v2, v118, 56 + 32
+  store.float v119 + 0, v109
+  store.float v119 + 8, v110
+  store.float v119 + 16, v111
+  store.float v119 + 24, v112
+  store.float v119 + 32, v113
+  store.float v119 + 40, v114
+  store.float v119 + 48, v115
+  v120 = int 4
+  store.int v2 + 16, v120
+  v121 = float 0x402ec267a905572a ; 15.379697114850917
+  v122 = float 0xc039eb5833c8a220 ; -25.919314609987964
+  v123 = float 0x3fc6f1f393abe540 ; 0.17925877295037118
+  v124 = float 0x3f65f5c9e51b4320 ; 0.0026806777249038932
+  v125 = float 0x3f5aad5736999d88 ; 0.001628241700382423
+  v126 = float 0xbf18f2070b7f9750 ; -9.515922545197159e-5
+  v127 = float 0x3f0b0213ca2d0eec ; 5.1513890204661145e-5
+  v128 = step 1
+  br v128, b27, b29
+b27 cold:
+  v129 = int 1
+  v130 = int 4
+  v131 = rt look(v129, v130)
+  v132 = int 0
+  v133 = ne v131, v132
+  br v133, b3, b28
+b28 cold:
+  jump b29
+b29:
+  v134 = enter
+  br v134, b30, b31
+b30 cold:
+  leave
+  v135 = int 4
+  v136 = rt too_deep(v135)
+  jump b3
+b31:
+  v137, v138, v139, v140, v141, v142, v143, v144 = call f1(v121, v122, v123, v124, v125, v126, v127)
+  leave
+  v145 = int 0
+  v146 = ne v137, v145
+  br v146, b3, b32
+b32:
+  v147 = int 4
+  v148 = item v2, v147, 56 + 32
+  store.float v148 + 0, v138
+  store.float v148 + 8, v139
+  store.float v148 + 16, v140
+  store.float v148 + 24, v141
+  store.float v148 + 32, v142
+  store.float v148 + 40, v143
+  store.float v148 + 48, v144
+  v149 = int 5
+  store.int v2 + 16, v149
+  v150 = float 0x3f847ae147ae147b ; 0.01
+  v151 = int 0
+  v152 = int 20000
+  jump b33(v151, v2)
+b33(v153: int, v154: ptr):
+  v155 = lt v153, v152
+  br v155, b34, b138
+b34:
+  v156 = step 1
+  br v156, b35, b38
+b35 cold:
+  v157 = int 1
+  v158 = int 5
+  v159 = rt look(v157, v158)
+  v160 = int 0
+  v161 = ne v159, v160
+  br v161, b36, b37
+b36 cold:
+  release v154
+  jump b2
+b37 cold:
+  jump b38
+b38:
+  v162 = int 1
+  v163 = add v153, v162
+  v164 = int 0
+  v165 = load.int v154 + 16
+  jump b39(v164, v154)
+b39(v166: int, v167: ptr):
+  v168 = lt v166, v165
+  br v168, b40, b98
+b40:
+  v169 = step 1
+  br v169, b41, b44
+b41 cold:
+  v170 = int 1
+  v171 = int 6
+  v172 = rt look(v170, v171)
+  v173 = int 0
+  v174 = ne v172, v173
+  br v174, b42, b43
+b42 cold:
+  release v167
+  jump b2
+b43 cold:
+  jump b44
+b44:
+  v175 = int 1
+  v176 = add v166, v175
+  v177 = int 1
+  v178, v179 = add.over v166, v177
+  br v179, b45, b46
+b45 cold:
+  v180 = int 0
+  v181 = int 1
+  v182 = int 7
+  v183 = rt fail_int(v180, v166, v181, v182)
+  jump b42
+b46:
+  v184 = load.int v167 + 16
+  jump b47(v178, v167)
+b47(v185: int, v186: ptr):
+  v187 = lt v185, v184
+  br v187, b48, b97
+b48:
+  v188 = step 1
+  br v188, b49, b52
+b49 cold:
+  v189 = int 1
+  v190 = int 8
+  v191 = rt look(v189, v190)
+  v192 = int 0
+  v193 = ne v191, v192
+  br v193, b50, b51
+b50 cold:
+  release v186
+  jump b2
+b51 cold:
+  jump b52
+b52:
+  v194 = int 1
+  v195 = add v185, v194
+  v196 = load.int v186 + 16
+  v197 = ult v166, v196
+  br v197, b56(v166), b53
+b53 cold:
+  v198 = add v166, v196
+  v199 = ult v198, v196
+  v200 = not v199
+  br v200, b54, b55
+b54 cold:
+  v201 = int 9
+  v202 = rt fail_index(v166, v196, v201)
+  jump b50
+b55 cold:
+  jump b56(v198)
+b56(v203: int):
+  v204 = item v186, v203, 56 + 32
+  v205 = load.float v204 + 0
+  v206 = load.float v204 + 8
+  v207 = load.float v204 + 16
+  v208 = load.float v204 + 48
+  v209 = load.int v186 + 16
+  v210 = ult v185, v209
+  br v210, b60(v185), b57
+b57 cold:
+  v211 = add v185, v209
+  v212 = ult v211, v209
+  v213 = not v212
+  br v213, b58, b59
+b58 cold:
+  v214 = int 10
+  v215 = rt fail_index(v185, v209, v214)
+  jump b50
+b59 cold:
+  jump b60(v211)
+b60(v216: int):
+  v217 = item v186, v216, 56 + 32
+  v218 = load.float v217 + 0
+  v219 = load.float v217 + 8
+  v220 = load.float v217 + 16
+  v221 = load.float v217 + 48
+  v222 = fsub v205, v218
+  v223 = fsub v206, v219
+  v224 = fsub v207, v220
+  v225 = fmul v222, v222
+  v226 = fmul v223, v223
+  v227 = fadd v225, v226
+  v228 = fmul v224, v224
+  v229 = fadd v227, v228
+  v230 = fsqrt v229
+  v231 = fmul v229, v230
+  v232 = fdiv v150, v231
+  v233 = fmul v222, v221
+  v234 = fmul v233, v232
+  v235 = load.int v186 + 16
+  v236 = ult v166, v235
+  br v236, b64(v166), b61
+b61 cold:
+  v237 = add v166, v235
+  v238 = ult v237, v235
+  v239 = not v238
+  br v239, b62, b63
+b62 cold:
+  v240 = int 11
+  v241 = rt fail_index(v166, v235, v240)
+  jump b50
+b63 cold:
+  jump b64(v237)
+b64(v242: int):
+  v243 = load.int v186 + 0
+  v244 = int 1
+  v245 = eq v243, v244
+  br v245, b66(v186), b65
+b65 cold:
+  v246 = rt list_own(v186)
+  jump b66(v246)
+b66(v247: ptr):
+  v248 = item v247, v242, 56 + 32
+  v249 = load.float v248 + 24
+  v250 = fsub v249, v234
+  store.float v248 + 24, v250
+  v251 = fmul v223, v221
+  v252 = fmul v251, v232
+  v253 = load.int v247 + 16
+  v254 = ult v166, v253
+  br v254, b70(v166), b67
+b67 cold:
+  v255 = add v166, v253
+  v256 = ult v255, v253
+  v257 = not v256
+  br v257, b68, b69
+b68 cold:
+  v258 = int 12
+  v259 = rt fail_index(v166, v253, v258)
+  release v247
+  jump b2
+b69 cold:
+  jump b70(v255)
+b70(v260: int):
+  v261 = load.int v247 + 0
+  v262 = int 1
+  v263 = eq v261, v262
+  br v263, b72(v247), b71
+b71 cold:
+  v264 = rt list_own(v247)
+  jump b72(v264)
+b72(v265: ptr):
+  v266 = item v265, v260, 56 + 32
+  v267 = load.float v266 + 32
+  v268 = fsub v267, v252
+  store.float v266 + 32, v268
+  v269 = fmul v224, v221
+  v270 = fmul v269, v232
+  v271 = load.int v265 + 16
+  v272 = ult v166, v271
+  br v272, b76(v166), b73
+b73 cold:
+  v273 = add v166, v271
+  v274 = ult v273, v271
+  v275 = not v274
+  br v275, b74, b75
+b74 cold:
+  v276 = int 13
+  v277 = rt fail_index(v166, v271, v276)
+  release v265
+  jump b2
+b75 cold:
+  jump b76(v273)
+b76(v278: int):
+  v279 = load.int v265 + 0
+  v280 = int 1
+  v281 = eq v279, v280
+  br v281, b78(v265), b77
+b77 cold:
+  v282 = rt list_own(v265)
+  jump b78(v282)
+b78(v283: ptr):
+  v284 = item v283, v278, 56 + 32
+  v285 = load.float v284 + 40
+  v286 = fsub v285, v270
+  store.float v284 + 40, v286
+  v287 = fmul v222, v208
+  v288 = fmul v287, v232
+  v289 = load.int v283 + 16
+  v290 = ult v185, v289
+  br v290, b82(v185), b79
+b79 cold:
+  v291 = add v185, v289
+  v292 = ult v291, v289
+  v293 = not v292
+  br v293, b80, b81
+b80 cold:
+  v294 = int 14
+  v295 = rt fail_index(v185, v289, v294)
+  release v283
+  jump b2
+b81 cold:
+  jump b82(v291)
+b82(v296: int):
+  v297 = load.int v283 + 0
+  v298 = int 1
+  v299 = eq v297, v298
+  br v299, b84(v283), b83
+b83 cold:
+  v300 = rt list_own(v283)
+  jump b84(v300)
+b84(v301: ptr):
+  v302 = item v301, v296, 56 + 32
+  v303 = load.float v302 + 24
+  v304 = fadd v303, v288
+  store.float v302 + 24, v304
+  v305 = fmul v223, v208
+  v306 = fmul v305, v232
+  v307 = load.int v301 + 16
+  v308 = ult v185, v307
+  br v308, b88(v185), b85
+b85 cold:
+  v309 = add v185, v307
+  v310 = ult v309, v307
+  v311 = not v310
+  br v311, b86, b87
+b86 cold:
+  v312 = int 15
+  v313 = rt fail_index(v185, v307, v312)
+  release v301
+  jump b2
+b87 cold:
+  jump b88(v309)
+b88(v314: int):
+  v315 = load.int v301 + 0
+  v316 = int 1
+  v317 = eq v315, v316
+  br v317, b90(v301), b89
+b89 cold:
+  v318 = rt list_own(v301)
+  jump b90(v318)
+b90(v319: ptr):
+  v320 = item v319, v314, 56 + 32
+  v321 = load.float v320 + 32
+  v322 = fadd v321, v306
+  store.float v320 + 32, v322
+  v323 = fmul v224, v208
+  v324 = fmul v323, v232
+  v325 = load.int v319 + 16
+  v326 = ult v185, v325
+  br v326, b94(v185), b91
+b91 cold:
+  v327 = add v185, v325
+  v328 = ult v327, v325
+  v329 = not v328
+  br v329, b92, b93
+b92 cold:
+  v330 = int 16
+  v331 = rt fail_index(v185, v325, v330)
+  release v319
+  jump b2
+b93 cold:
+  jump b94(v327)
+b94(v332: int):
+  v333 = load.int v319 + 0
+  v334 = int 1
+  v335 = eq v333, v334
+  br v335, b96(v319), b95
+b95 cold:
+  v336 = rt list_own(v319)
+  jump b96(v336)
+b96(v337: ptr):
+  v338 = item v337, v332, 56 + 32
+  v339 = load.float v338 + 40
+  v340 = fadd v339, v324
+  store.float v338 + 40, v340
+  jump b47(v195, v337)
+b97:
+  jump b39(v176, v186)
+b98:
+  v341 = int 0
+  v342 = load.int v167 + 16
+  jump b99(v341, v167)
+b99(v343: int, v344: ptr):
+  v345 = lt v343, v342
+  br v345, b100, b137
+b100:
+  v346 = step 1
+  br v346, b101, b104
+b101 cold:
+  v347 = int 1
+  v348 = int 17
+  v349 = rt look(v347, v348)
+  v350 = int 0
+  v351 = ne v349, v350
+  br v351, b102, b103
+b102 cold:
+  release v344
+  jump b2
+b103 cold:
+  jump b104
+b104:
+  v352 = int 1
+  v353 = add v343, v352
+  v354 = load.int v344 + 16
+  v355 = ult v343, v354
+  br v355, b108(v343), b105
+b105 cold:
+  v356 = add v343, v354
+  v357 = ult v356, v354
+  v358 = not v357
+  br v358, b106, b107
+b106 cold:
+  v359 = int 18
+  v360 = rt fail_index(v343, v354, v359)
+  jump b102
+b107 cold:
+  jump b108(v356)
+b108(v361: int):
+  v362 = item v344, v361, 56 + 32
+  v363 = load.float v362 + 24
+  v364 = fmul v150, v363
+  v365 = load.int v344 + 16
+  v366 = ult v343, v365
+  br v366, b112(v343), b109
+b109 cold:
+  v367 = add v343, v365
+  v368 = ult v367, v365
+  v369 = not v368
+  br v369, b110, b111
+b110 cold:
+  v370 = int 19
+  v371 = rt fail_index(v343, v365, v370)
+  jump b102
+b111 cold:
+  jump b112(v367)
+b112(v372: int):
+  v373 = load.int v344 + 0
+  v374 = int 1
+  v375 = eq v373, v374
+  br v375, b114(v344), b113
+b113 cold:
+  v376 = rt list_own(v344)
+  jump b114(v376)
+b114(v377: ptr):
+  v378 = item v377, v372, 56 + 32
+  v379 = load.float v378 + 0
+  v380 = fadd v379, v364
+  store.float v378 + 0, v380
+  v381 = load.int v377 + 16
+  v382 = ult v343, v381
+  br v382, b119(v343), b115
+b115 cold:
+  v383 = add v343, v381
+  v384 = ult v383, v381
+  v385 = not v384
+  br v385, b116, b118
+b116 cold:
+  v386 = int 20
+  v387 = rt fail_index(v343, v381, v386)
+  jump b117
+b117 cold:
+  release v377
+  jump b2
+b118 cold:
+  jump b119(v383)
+b119(v388: int):
+  v389 = item v377, v388, 56 + 32
+  v390 = load.float v389 + 32
+  v391 = fmul v150, v390
+  v392 = load.int v377 + 16
+  v393 = ult v343, v392
+  br v393, b123(v343), b120
+b120 cold:
+  v394 = add v343, v392
+  v395 = ult v394, v392
+  v396 = not v395
+  br v396, b121, b122
+b121 cold:
+  v397 = int 21
+  v398 = rt fail_index(v343, v392, v397)
+  jump b117
+b122 cold:
+  jump b123(v394)
+b123(v399: int):
+  v400 = load.int v377 + 0
+  v401 = int 1
+  v402 = eq v400, v401
+  br v402, b125(v377), b124
+b124 cold:
+  v403 = rt list_own(v377)
+  jump b125(v403)
+b125(v404: ptr):
+  v405 = item v404, v399, 56 + 32
+  v406 = load.float v405 + 8
+  v407 = fadd v406, v391
+  store.float v405 + 8, v407
+  v408 = load.int v404 + 16
+  v409 = ult v343, v408
+  br v409, b130(v343), b126
+b126 cold:
+  v410 = add v343, v408
+  v411 = ult v410, v408
+  v412 = not v411
+  br v412, b127, b129
+b127 cold:
+  v413 = int 22
+  v414 = rt fail_index(v343, v408, v413)
+  jump b128
+b128 cold:
+  release v404
+  jump b2
+b129 cold:
+  jump b130(v410)
+b130(v415: int):
+  v416 = item v404, v415, 56 + 32
+  v417 = load.float v416 + 40
+  v418 = fmul v150, v417
+  v419 = load.int v404 + 16
+  v420 = ult v343, v419
+  br v420, b134(v343), b131
+b131 cold:
+  v421 = add v343, v419
+  v422 = ult v421, v419
+  v423 = not v422
+  br v423, b132, b133
+b132 cold:
+  v424 = int 23
+  v425 = rt fail_index(v343, v419, v424)
+  jump b128
+b133 cold:
+  jump b134(v421)
+b134(v426: int):
+  v427 = load.int v404 + 0
+  v428 = int 1
+  v429 = eq v427, v428
+  br v429, b136(v404), b135
+b135 cold:
+  v430 = rt list_own(v404)
+  jump b136(v430)
+b136(v431: ptr):
+  v432 = item v431, v426, 56 + 32
+  v433 = load.float v432 + 16
+  v434 = fadd v433, v418
+  store.float v432 + 16, v434
+  jump b99(v353, v431)
+b137:
+  jump b33(v163, v344)
+b138:
+  v435 = step 1
+  br v435, b139, b141
+b139 cold:
+  v436 = int 1
+  v437 = int 24
+  v438 = rt look(v436, v437)
+  v439 = int 0
+  v440 = ne v438, v439
+  br v440, b36, b140
+b140 cold:
+  jump b141
+b141:
+  v441 = enter
+  br v441, b142, b143
+b142 cold:
+  leave
+  v442 = int 24
+  v443 = rt too_deep(v442)
+  jump b36
+b143:
+  v444, v445 = call f2(v154)
+  leave
+  v446 = int 0
+  v447 = ne v444, v446
+  br v447, b2, b144
+b144:
+  v448 = int 1
+  v449 = static s0
+  v450 = int 25
+  v451 = bits v445
+  v452, v453 = rt format(v448, v449, v450, v451)
+  v454 = int 0
+  v455 = ne v452, v454
+  br v455, b2, b145
+b145:
+  v456 = int 1
+  v457 = int 1
+  v458 = int 25
+  v459, v460 = rt text_join(v456, v457, v458, v453)
+  v461 = int 0
+  v462 = ne v459, v461
+  br v462, b146, b147
+b146 cold:
+  release v453
+  jump b2
+b147:
+  release v453
+  v463 = int 0
+  ret v463, v460
+}
+
+func f1 "body" (float, float, float, float, float, float, float) -> (int, float, float, float, float, float, float, float) {
+b0(v0: float, v1: float, v2: float, v3: float, v4: float, v5: float, v6: float):
+  v7 = float 0x4076d3d70a3d70a4 ; 365.24
+  v8 = fmul v3, v7
+  v9 = float 0x4076d3d70a3d70a4 ; 365.24
+  v10 = fmul v4, v9
+  v11 = float 0x4076d3d70a3d70a4 ; 365.24
+  v12 = fmul v5, v11
+  v13 = float 0x4043bd3cc9be45de ; 39.47841760435743
+  v14 = fmul v6, v13
+  v15 = int 0
+  ret v15, v0, v1, v2, v8, v10, v12, v14
+}
+
+func f2 "energy" (ptr) -> (int, float) {
+b0(v0: ptr):
+  v1 = float 0x0000000000000000 ; 0.0
+  v2 = int 0
+  v3 = int 26
+  v4, v5 = rt call(v2, v3, v0) -> (int, ptr)
+  v6 = int 0
+  v7 = ne v4, v6
+  br v7, b1, b2
+b1 cold:
+  release v0
+  v8 = int 1
+  v9 = float 0x0000000000000000 ; 0.0
+  ret v8, v9
+b2:
+  v10 = int 0
+  v11 = load.int v5 + 16
+  jump b3(v10, v1)
+b3(v12: int, v13: float):
+  v14 = lt v12, v11
+  br v14, b4, b19
+b4:
+  v15 = step 1
+  br v15, b5, b8
+b5 cold:
+  v16 = int 1
+  v17 = int 27
+  v18 = rt look(v16, v17)
+  v19 = int 0
+  v20 = ne v18, v19
+  br v20, b6, b7
+b6 cold:
+  release v5
+  jump b1
+b7 cold:
+  jump b8
+b8:
+  v21 = item v5, v12, 64 + 32
+  v22 = load.int v21 + 0
+  v23 = load.float v21 + 8
+  v24 = load.float v21 + 16
+  v25 = load.float v21 + 24
+  v26 = load.float v21 + 32
+  v27 = load.float v21 + 40
+  v28 = load.float v21 + 48
+  v29 = load.float v21 + 56
+  v30 = int 1
+  v31 = add v12, v30
+  v32 = float 0x3fe0000000000000 ; 0.5
+  v33 = fmul v32, v29
+  v34 = fmul v26, v26
+  v35 = fmul v27, v27
+  v36 = fadd v34, v35
+  v37 = fmul v28, v28
+  v38 = fadd v36, v37
+  v39 = fmul v33, v38
+  v40 = fadd v13, v39
+  v41 = int 1
+  v42, v43 = add.over v22, v41
+  br v43, b9, b10
+b9 cold:
+  v44 = int 0
+  v45 = int 1
+  v46 = int 28
+  v47 = rt fail_int(v44, v22, v45, v46)
+  jump b6
+b10:
+  v48 = int 1
+  v49 = int 29
+  v50, v51 = rt call(v48, v49, v0, v42) -> (int, ptr)
+  v52 = int 0
+  v53 = ne v50, v52
+  br v53, b6, b11
+b11:
+  v54 = int 0
+  v55 = load.int v51 + 16
+  jump b12(v54, v40)
+b12(v56: int, v57: float):
+  v58 = lt v56, v55
+  br v58, b13, b18
+b13:
+  v59 = step 1
+  br v59, b14, b17
+b14 cold:
+  v60 = int 1
+  v61 = int 30
+  v62 = rt look(v60, v61)
+  v63 = int 0
+  v64 = ne v62, v63
+  br v64, b15, b16
+b15 cold:
+  release v51
+  jump b6
+b16 cold:
+  jump b17
+b17:
+  v65 = item v51, v56, 56 + 32
+  v66 = load.float v65 + 0
+  v67 = load.float v65 + 8
+  v68 = load.float v65 + 16
+  v69 = load.float v65 + 48
+  v70 = int 1
+  v71 = add v56, v70
+  v72 = fsub v23, v66
+  v73 = fsub v24, v67
+  v74 = fsub v25, v68
+  v75 = fmul v29, v69
+  v76 = fmul v72, v72
+  v77 = fmul v73, v73
+  v78 = fadd v76, v77
+  v79 = fmul v74, v74
+  v80 = fadd v78, v79
+  v81 = fsqrt v80
+  v82 = fdiv v75, v81
+  v83 = fsub v57, v82
+  jump b12(v71, v83)
+b18:
+  release v51
+  jump b3(v31, v57)
+b19:
+  release v5
+  release v0
+  v84 = int 0
+  ret v84, v13
+}
+

@@ -1,0 +1,161 @@
+load of the laboratory: 12 of 12
+120c120
+<             all.extend(&watch.same);
+---
+> 
+112c112
+<             self.tell_all(var);
+---
+>             let _ = var;
+
+######## build (14 s)
+open 6f48000, base fc38502
+d7f4943e62898d8de2fbeba110155b9b8fbebb0cd869b480a7c8e652f0a7d41e  target/both-open
+5198ecfee5957beac2ce4b98c27ebeb386f242ecdf22dfb22bd724e669d376f5  target/both-base
+1abaa944538938229df059287f53e2866d09784663fe052ead457ed817a5aa59  target/both-no-same
+3d83f6b5d14074b79a77aa8c5420b5355614cd36314e97e2240bfe789d50b639  target/both-no-given
+
+######## outcomes (426 s)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 241.10s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 241.07s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 61.77s
+
+######## controls (1092 s)
+part 0 compared 1334
+part 1 compared 12557
+same 13623 different 268 {'NO instead of OK': 162, 'NO instead of NO': 103, 'OK instead of NO': 1, 'OK instead of OK': 2} | base accepts 9835 refuses 3339 | texts of the repository 2592
+CONTROL as it should be: a difference is seen
+==
+let x = [].find(|x| x > 1)?;
+print(x);
+
+  here:  NO	[Diag { code: "C024", msg: "this type cannot be found out: write it, as in |x: Str| or let x: Int", span: Span { start: 20, end: 25 }, fix: None }]
+  other: OK	f417592263057c79	()
+==
+[].filter(|x| x > 1).map(|x| x * 10).sort()
+  here:  NO	[Diag { code: "C024", msg: "this type cannot be found out: write it, as in |x: Str| or let x: Int", span: Span { start: 14, end: 19 }, fix: None }]
+  other: OK	858553e108005277	[Int]
+==
+let total = []
+  .filter(|n| n > 1)
+  .sum()
+total
+
+  here:  NO	[Diag { code: "C024", msg: "this type cannot be found out: write it, as in |x: Str| or let x: Int", span: Span { start: 29, end: 34 }, fix: None }]
+  other: OK	847df18c78a083bb	Int
+part 0 compared 5957
+part 1 compared 5773
+same 11730 different 0 {} | base accepts 4722 refuses 6306 | texts of the repository 2592
+CONTROL WRONG: NO DIFFERENCE SEEN, THE COMPARISON SAYS NOTHING
+
+######## open against base: nothing may differ (1094 s)
+part 0 compared 25724
+part 1 compared 28625
+same 54349 different 0 {} | base accepts 22979 refuses 30332 | texts of the repository 2592
+
+######## growth (1095 s)
+base TIME never known, let c = a.x + b.y            500     0.116 s     7 MB accepted false
+base TIME never known, let c = a.x + b.y           1000     0.759 s     9 MB accepted false
+base TIME never known, let c = a.x + b.y           2000     3.254 s    15 MB accepted false
+base TIME never known, let c = a.x + b.y           4000     9.371 s    25 MB accepted false
+base no answer in 45 s: kind 0, 8000
+open TIME never known, let c = a.x + b.y            500     0.143 s     6 MB accepted false
+open TIME never known, let c = a.x + b.y           1000     0.026 s     8 MB accepted false
+open TIME never known, let c = a.x + b.y           2000     0.031 s    12 MB accepted false
+open TIME never known, let c = a.x + b.y           4000     0.136 s    21 MB accepted false
+open TIME never known, let c = a.x + b.y           8000     0.496 s    38 MB accepted false
+open TIME never known, let c = a.x + b.y          16000     2.563 s    71 MB accepted false
+base TIME open to the end, let v: Json = i * i      500     0.080 s     5 MB accepted false
+base TIME open to the end, let v: Json = i * i     1000     0.103 s     6 MB accepted false
+base TIME open to the end, let v: Json = i * i     2000     0.293 s     8 MB accepted false
+base TIME open to the end, let v: Json = i * i     4000     3.216 s    13 MB accepted false
+base TIME open to the end, let v: Json = i * i     8000     8.101 s    22 MB accepted false
+base TIME open to the end, let v: Json = i * i    16000    29.680 s    39 MB accepted false
+open TIME open to the end, let v: Json = i * i      500     0.667 s     5 MB accepted false
+open TIME open to the end, let v: Json = i * i     1000     0.047 s     6 MB accepted false
+open TIME open to the end, let v: Json = i * i     2000     0.072 s     8 MB accepted false
+open TIME open to the end, let v: Json = i * i     4000     0.339 s    13 MB accepted false
+open TIME open to the end, let v: Json = i * i     8000     0.695 s    21 MB accepted false
+open TIME open to the end, let v: Json = i * i    16000     1.762 s    38 MB accepted false
+base TIME known at the end by a pattern             500     0.033 s     5 MB accepted true
+base TIME known at the end by a pattern            1000     0.167 s     6 MB accepted true
+base TIME known at the end by a pattern            2000     0.339 s     8 MB accepted true
+base TIME known at the end by a pattern            4000     0.865 s    13 MB accepted true
+base TIME known at the end by a pattern            8000     4.893 s    21 MB accepted true
+base TIME known at the end by a pattern           16000    15.347 s    38 MB accepted true
+open TIME known at the end by a pattern             500     0.006 s     5 MB accepted true
+open TIME known at the end by a pattern            1000     0.011 s     6 MB accepted true
+open TIME known at the end by a pattern            2000     0.039 s     9 MB accepted true
+open TIME known at the end by a pattern            4000     0.251 s    14 MB accepted true
+open TIME known at the end by a pattern            8000     0.278 s    24 MB accepted true
+open TIME known at the end by a pattern           16000     1.724 s    44 MB accepted true
+base TIME a chain, known at its end                 500     0.048 s     5 MB accepted true
+base TIME a chain, known at its end                1000     0.068 s     6 MB accepted true
+base TIME a chain, known at its end                2000     0.302 s     9 MB accepted true
+base TIME a chain, known at its end                4000     1.462 s    13 MB accepted true
+base TIME a chain, known at its end                8000     8.131 s    21 MB accepted true
+base TIME a chain, known at its end               16000    36.886 s    39 MB accepted true
+open TIME a chain, known at its end                 500     0.008 s     5 MB accepted true
+open TIME a chain, known at its end                1000     0.051 s     6 MB accepted true
+open TIME a chain, known at its end                2000     0.020 s     8 MB accepted true
+open TIME a chain, known at its end                4000     0.224 s    12 MB accepted true
+open TIME a chain, known at its end                8000     0.086 s    20 MB accepted true
+open TIME a chain, known at its end               16000     0.109 s    37 MB accepted true
+base TIME a chain, known at its beginning           500     0.180 s     5 MB accepted true
+base TIME a chain, known at its beginning          1000     0.084 s     6 MB accepted true
+base TIME a chain, known at its beginning          2000     0.550 s     8 MB accepted true
+base TIME a chain, known at its beginning          4000     2.058 s    12 MB accepted true
+base TIME a chain, known at its beginning          8000     9.497 s    21 MB accepted true
+base TIME a chain, known at its beginning         16000    35.291 s    38 MB accepted true
+open TIME a chain, known at its beginning           500     0.248 s     5 MB accepted true
+open TIME a chain, known at its beginning          1000     0.008 s     6 MB accepted true
+open TIME a chain, known at its beginning          2000     0.043 s     8 MB accepted true
+open TIME a chain, known at its beginning          4000     0.077 s    12 MB accepted true
+open TIME a chain, known at its beginning          8000     0.194 s    20 MB accepted true
+open TIME a chain, known at its beginning         16000     0.207 s    37 MB accepted true
+base TIME n open types that become one              500     0.222 s     7 MB accepted true
+base TIME n open types that become one             1000     0.378 s    10 MB accepted true
+base TIME n open types that become one             2000     0.655 s    17 MB accepted true
+base TIME n open types that become one             4000     2.361 s    29 MB accepted true
+base TIME n open types that become one             8000     6.584 s    54 MB accepted true
+base TIME n open types that become one            16000    30.293 s   104 MB accepted true
+open TIME n open types that become one              500     0.061 s     8 MB accepted true
+open TIME n open types that become one             1000     0.092 s    11 MB accepted true
+open TIME n open types that become one             2000     0.126 s    18 MB accepted true
+open TIME n open types that become one             4000     1.000 s    32 MB accepted true
+open TIME n open types that become one             8000     3.461 s    59 MB accepted true
+open TIME n open types that become one            16000     9.789 s   114 MB accepted true
+base TIME defaults that wait, "1".json()            500     0.016 s     6 MB accepted false
+base TIME defaults that wait, "1".json()           1000     0.156 s     9 MB accepted false
+base TIME defaults that wait, "1".json()           2000     0.041 s    14 MB accepted false
+base TIME defaults that wait, "1".json()           4000     0.153 s    24 MB accepted false
+base TIME defaults that wait, "1".json()           8000     0.167 s    43 MB accepted false
+base TIME defaults that wait, "1".json()          16000     0.465 s    83 MB accepted false
+open TIME defaults that wait, "1".json()            500     0.010 s     7 MB accepted false
+open TIME defaults that wait, "1".json()           1000     0.013 s     9 MB accepted false
+open TIME defaults that wait, "1".json()           2000     0.048 s    14 MB accepted false
+open TIME defaults that wait, "1".json()           4000     0.046 s    24 MB accepted false
+open TIME defaults that wait, "1".json()           8000     0.095 s    44 MB accepted false
+open TIME defaults that wait, "1".json()          16000     0.661 s    83 MB accepted false
+base TIME lambdas in a lambda                       500     0.368 s     7 MB accepted true
+base TIME lambdas in a lambda                      1000     1.727 s    10 MB accepted true
+base TIME lambdas in a lambda                      2000    15.576 s    15 MB accepted true
+base no answer in 45 s: kind 7, 4000
+open TIME lambdas in a lambda                       500     0.061 s     7 MB accepted true
+open TIME lambdas in a lambda                      1000     0.072 s    11 MB accepted true
+open TIME lambdas in a lambda                      2000     0.208 s    17 MB accepted true
+open TIME lambdas in a lambda                      4000     0.841 s    30 MB accepted true
+open TIME lambdas in a lambda                      8000     3.350 s    55 MB accepted true
+open TIME lambdas in a lambda                     16000    12.304 s   106 MB accepted true
+
+######## tests (1476 s)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.08s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.40s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.46s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.82s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.58s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+######## end (1547 s)

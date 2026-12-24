@@ -1,0 +1,5 @@
+struct In { a: Int, b: Option<Str>, c: Option<[Float]> }
+enum K { A, B(Int), C(Int, Str) }
+struct R { id: Int, name: Str, score: Option<Float>, inner: Option<In>, tags: Option<[Str]>, k: Option<K>, any: Option<Json>, m: Option<{Str: Int}> }
+let rs = args()[0].json::<[R]>();
+(rs, rs.to_json(), rs.map(|r| r.name).unique())

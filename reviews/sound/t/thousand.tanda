@@ -1,0 +1,5 @@
+let mut all: [Sound] = [];
+for i in 0..1000 { all.push(tone("sine", 440.0, 0.01)); }
+let copies = (0..100000).map(|i| all[i % 1000]);
+print(f"{all.len()} {copies.len()}");
+tone("sine", 440.0, 0.01)

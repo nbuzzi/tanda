@@ -1,0 +1,277 @@
+load of the laboratory: 10 of 12
+
+######## build (0 s)
+own  0528f1b
+main bdd1c26
+ee59079825f36c3be6b9cfbbfd4cc0921543e3f69745e13b54f0b840b71ee973  target/both/own
+57b02182eaa586940aa116ed613b718cb6de15b141a59632c89d51a3ff8cf837  target/both/main
+CONTROL own: 2
+CONTROL main: C030 1:22 n is a parameter and cannot change: begin with let mut n = n, and give the new value back
+ok    steps end the program inside of what is lent : R009 1:63 more than 60 steps / let mut xs = [1, 2]; let r = try { for x in &mut xs { x += 1; loop { x += 1; } } }; print("after"); print(xs) 
+ok    time ends the program inside of what is lent : R009 1:63 it took more than 1 s / let mut xs = [1, 2]; let r = try { for x in &mut xs { x += 1; loop { x = 1; } } }; print("after"); print(xs) 
+ok    the same without lending : R009 1:64 more than 60 steps / let mut xs = [1, 2]; let r = try { for i in 0..2 { xs[i] += 1; loop { xs[i] += 1; } } }; print("after"); print(xs) 
+ok    in a function : R009 1:44 more than 90 steps / fn f(a: &mut [Int]) { for x in a { x += 1; loop { x += 1; } } } let mut xs = [1, 2]; let r = try { f(&mut xs) }; print("after"); print(xs) 
+LOOK  depth of calls is an error that try catches: ask main what it does : R009 1:23 more than 1000 calls inside of each other / fn f(n: Int) -> Int { f(n + 1) } let mut xs = [1, 2]; let r = try { for x in &mut xs { x = 9; f(0); } }; print(r.is_ok()); print(xs) 
+WRONG par_map inside of what is lent : [[1,9,5],[2]]   instead of [[1, 9, 5], [2]]
+WRONG the error is in the give back order: inner before outer : [[1,7]]   instead of [[1, 7]]
+WRONG try inside of the turn : [[1,7,3]]   instead of [[1, 7, 3]]
+WRONG a function with a place, try outside: the old value : 1 / 2   instead of [1, 2]
+WRONG a function with a place, try inside: the new value : 6 / 2   instead of [6, 2]
+WRONG ? inside of a try : 6 / 2   instead of [6, 2]
+WRONG error in the function that a lent name is given to : [[1,8],[2]]   instead of [[1, 8], [2]]
+WRONG error while two names are lent : [5,6]   instead of (5, 6)
+WRONG error in a guard, nothing is lent yet : 1   instead of Some(1)
+WRONG error in the value of += on a lent name : 1 / 2   instead of [1, 2]
+WRONG a lambda with a try and a lent name : 6   instead of [6]
+LOOK  Json gets too deep when it is given back : R009 1:135 data nested more than 256 levels / ...Json = {a: 1}; for i in 0..200 { j = [j]; } let mut l: [Json] = [j]; let r = try { for x in &mut l { for i in 0..400 { x = [x]; } } }; print(r.is_ok()); l.len() 
+ok    own operator fails in += on a lent name that has changed : [{"n":11},{"n":2}] 
+ok    own operator on a field, first good, then bad : [{"v":{"n":6}}] 
+WRONG a call fails after two calls that were good : 3 / 1   instead of [3, 1]
+WRONG three levels, an error in the deepest, and a try around each : [[2,9],[3,8],[7]]   instead of [[2, 9], [3, 8], [7]]
+WRONG lambda with a try in map : [[2,3],[3,2],[4,5]]   instead of [[2, 3], [3, 2], [4, 5]]
+WRONG lambda with a try in par_map : [[2,3],[3,2],[4,5]]   instead of [[2, 3], [3, 2], [4, 5]]
+WRONG par_map of many is the same as map : P007 1:202 there is no `[f(x) for x in xs]`, use `xs.map(|x| f(x))` and `xs.filter(|x| ...)` / ...mut y { z += i; if (i + z) % 3 == 0 { fail("e"); } if z % 5 == 0 { break; } } y.push(i); } }; q }; let xs = [i for i in 0..5000]; xs.map(one) == xs.par_map(one)   instead of true
+ok    the same without a comprehension : true 
+WRONG an error in par_map around it that is caught outside : [[1,9]]   instead of [[1, 9]]
+WRONG break out of a lent name inside of a try in the turn : 12 / 3 / 3   instead of [12, 3, 3]
+WRONG continue out of a lent name inside of a try in the turn : 12 / 3 / 14   instead of [12, 3, 14]
+WRONG break, then an error in the same try : [[2,3,3],[6,5]]   instead of ([2, 3, 3], [6, 5])
+WRONG break out of two lent names into a third, then an error : [[1,2,7],[4]]   instead of [[1, 2, 7], [4]]
+WRONG return out of a lent name inside of a try : 5 / 2 / 2   instead of 5 / [2, 2]
+WRONG return after an error in a try inside : 5 / 2 / 2   instead of 5 / [2, 2]
+WRONG 100,000 errors in a loop : [100000,2]   instead of (100000, 2)
+WRONG a text that grows : abc / z   instead of ["abc", "z"]
+WRONG a text that grows, whole : abc!   instead of "abc!"
+WRONG a name that is given to a call that fails : [[1,8],[2]]   instead of [[1, 8], [2]]
+WRONG a name that is mapped to itself : [[1,8],[2]]   instead of [[1, 8], [2]]
+WRONG a name plus something that fails : [[1,8],[2]]   instead of [[1, 8], [2]]
+WRONG a name that is sorted by something that fails : [[1,8],[2]]   instead of [[1, 8], [2]]
+WRONG a step into the lent name that is not there : [[1,8],[2]]   instead of [[1, 8], [2]]
+WRONG the place of a second lending is not there : [[1,8],[2]]   instead of [[1, 8], [2]]
+WRONG swap of two fields fails in the middle : [5,2]   instead of (5, 2)
+ok    the limit of calls inside of a lent name : R009 1:23 more than 1000 calls inside of each other / fn f(n: Int) -> Int { f(n + 1) + 1 } let mut xs = [1, 2]; let r = try { for x in &mut xs { x = 9; f(0); } }; print(r.is_ok()); xs 
+LOOK  the limit of calls in a function with a place : R009 1:63 more than 1000 calls inside of each other / fn f(xs: &mut [Int], n: Int) -> Int { for x in xs { x += 1; } f(xs, n + 1) + 1 } let mut xs = [1, 2]; let r = try { for i in 0..2 { f(&mut xs, 0); } }; print(r.... 
+LOOK  Json in Json too deep at the end of its turn, inside of a try : true / 517 
+LOOK  Json in Json too deep at the moment of the error : after / false / 517 
+LOOK  the same written out : after / false / 517 
+
+######## control, the rule of before: this has to differ (397 s)
+== differs seed 1103 (9947 chars): line 18 of 24: ['{"ps":[{"n":1,"xs":[1]},{"n":1,"xs":[3]}],"m":{"a":1,"b":1},"o":null,"k":4,"e":{"C":{"n":0,"xs":[0,4]}},"t":[0,[1,0,8]],"v":{"a":1026,"b":1}}', '[{"n":3,"xs":[3,1]},{"n":2,"xs":[0]},{"n":0,"xs":[1]}]'] instead of ['{"ps":[{"n":1,"xs":[1]},{"n":1,"xs":[3]}],"m":{"a":1,"b":1},"o":null,"k":4,"e":{"C":{"n":0,"xs":[0,4]}},"t":[0,[1,0,8]],"v":{"a":-10,"b":1}}', '[{"n":3,"xs":[3,1]},{"n":2,"xs":[0]},{"n":0,"xs":[1]}]'], []
+== differs seed 1150 (23800 chars): line 17 of 23: ['{"ps":[{"n":0,"xs":[2,2]}],"m":{"a":3,"b":2},"o":{"n":2,"xs":[4]},"k":0,"e":{"B":[4,[1,2]]},"t":[4,[2]],"v":{"a":0,"b":3}}', '[{"n":5,"xs":[0,0,1]},{"n":7,"xs":[0,3]},{"n":3,"xs":[4]}]'] instead of ['{"ps":[{"n":0,"xs":[2,2]}],"m":{"a":3,"b":2},"o":{"n":1,"xs":[4]},"k":0,"e":{"B":[4,[1,2]]},"t":[4,[2]],"v":{"a":3,"b":3}}', '[{"n":5,"xs":[0,0,1]},{"n":7,"xs":[0,3]},{"n":3,"xs":[4]}]'], []
+== differs seed 1163 (29811 chars): line 14 of 19: ['[{"n":7,"xs":[2]},{"n":4,"xs":[1]},{"n":0,"xs":[1,3]}]', '[[2,1,2],[4],[7,3,4]]'] instead of ['[{"n":4,"xs":[2]},{"n":4,"xs":[1]},{"n":0,"xs":[1,3]}]', '[[2,1,2],[4],[7,3,4]]'], []
+new seeds 1000 to 1165 {'same': 159, 'with error': 118, 'to the end': 41, 'differs': 6}
+
+######## model (423 s)
+Traceback (most recent call last):
+  File "~/.labctl-work/tanda-pc-tanda-review-owntry/review/model.py", line 515, in <module>
+    elif CAUGHT and seed % 3 == 0 and not early(text, want, seed): pass
+                                          ~~~~~^^^^^^^^^^^^^^^^^^
+  File "~/.labctl-work/tanda-pc-tanda-review-owntry/review/model.py", line 496, in early
+    if got is None or got['printed'] != want[:len(got['printed'])] or 'R009' not in codes and len(got['printed']) != len(want): tell('stopped', text, f"steps {steps}: {raw[:300]}"); return False
+                      ~~~^^^^^^^^^^^
+KeyError: 'printed'
+
+######## programs of before with try (431 s)
+old seeds 5000000 to 5000188 {'same': 188, 'with error': 135, 'same as main': 188, 'to the end': 53}
+
+######## speed (531 s)
+a number of each enemy, 40 rounds            5000  without      30 ms  with try      28 ms  x0.93  same 12302509 
+a number of each enemy, 40 rounds           20000  without      89 ms  with try      91 ms  x1.02  same 199210009 
+a list in each enemy, 40 rounds              5000  without      55 ms  with try      57 ms  x1.04  same 12702509 
+a list in each enemy, 40 rounds             20000  without     223 ms  with try     230 ms  x1.03  same 200810009 
+the try inside of each turn                  5000  without      84 ms  with try     140 ms  x1.67  same 12702509 
+the try inside of each turn                 20000  without     258 ms  with try     475 ms  x1.84  same 200810009 
+the whole list lent once for each enemy      5000  without      44 ms  with try      22 ms  x0.51  same 12497509 
+the whole list lent once for each enemy     20000  without      50 ms  with try      28 ms  x0.56  same 199990009 
+written out with an index                    5000  without      82 ms  with try     105 ms  x1.29  same 12702509 
+written out with an index                   20000  without     183 ms  with try     186 ms  x1.02  same 200810009 
+a call with &mut on the name                 5000  without      46 ms  with try      71 ms  x1.55  same 12302509 
+a call with &mut on the name                20000  without     145 ms  with try     208 ms  x1.43  same 199210009 
+an error after each change                   5000  without      75 ms  with try     107 ms  x1.43  same 12702509 
+an error after each change                  20000  without     299 ms  with try     437 ms  x1.46  same 200810009 
+
+######## again (548 s)
+warning: unused workspace dependency `tanda-embed`
+  --> Cargo.toml:19:1
+   |
+19 | tanda-embed = { path = "crates/embed" }
+   | ^^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `tanda-embed`
+
+running 1 test
+AGAIN {
+    "f(1)": "R009 more than 3000 steps",
+    "f(2)": "[3, 2]",
+    "f(5)": "[6, 7]",
+    "g(1)": "[2, 3]",
+    "g(2)": "R008 e",
+    "g(5)": "[6, 7]",
+    "h(1)": "R009 more than 3000 steps",
+    "h(2)": "[3, 2, 3]",
+    "h(5)": "[6, 7, 8]",
+}
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+
+######## compare2 (600 s)
+warning: unused workspace dependency `tanda-embed`
+  --> Cargo.toml:19:1
+   |
+19 | tanda-embed = { path = "crates/embed" }
+   | ^^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `tanda-embed`
+
+running 1 test
+5453 with a value, 3520 with an error, 27 too long
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 27.72s
+
+
+######## compare3 is the control and has to fail (636 s)
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+error: test failed, to rerun pass `-p tanda-vm --test compare3`
+
+######## keys of lent places (640 s)
+== WRONG built in place | another value first | a call | plain
+struct P { xs: [[Int]], n: Int } struct V { xs: [Int] } impl V { fn add(self, o: V) -> V { V { xs: self.xs + o.xs } } } enum C { A(Str, Int), B }
+fn eat(x: Str) -> Int { let y = x; 1 } fn put(v: &mut [Int], x: Str) { let y = [x]; v.push(9); } fn putbad(v: &mut [Int], n: Int) { v.push(n); fail("e"); }
+let mut m: {Str: [Int]} = {"aa": [1], "bb": [1]}; let mut w: {Str: [Int]} = {"aa": [1], "bb": [1]}; let mut seen: [Str] = [];
+let mut s = "a"; { let v = [1]; s = "zz"; let j = 1; } put(&mut m[(s + s)], (s + s));
+print(m); print(w);
+   gives   'R002 4:56 no key "zzzz" in {aa, bb}\nlet mut s = "a"; { let v = [1]; s = "zz"; let j = 1; } put(&mut m[(s + s)], (s + s));'
+   instead of '{"aa":[1,9],"bb":[1]}\n{"aa":[1],"bb":[1]}'
+== WRONG built in place | another value first | own operator | plain
+struct P { xs: [[Int]], n: Int } struct V { xs: [Int] } impl V { fn add(self, o: V) -> V { V { xs: self.xs + o.xs } } } enum C { A(Str, Int), B }
+fn eat(x: Str) -> Int { let y = x; 1 } fn put(v: &mut [Int], x: Str) { let y = [x]; v.push(9); } fn putbad(v: &mut [Int], n: Int) { v.push(n); fail("e"); }
+let mut m: {Str: V} = {"aa": V { xs: [1] }, "bb": V { xs: [1] }}; let mut w: {Str: [Int]} = {"aa": [1], "bb": [1]}; let mut seen: [Str] = [];
+let mut s = "a"; { let v = [1]; s = "zz"; let j = 1; } m[(s + s)] += V { xs: [9] };
+print(m); print(w);
+   gives   'R002 4:56 no key "zzzz" in {aa, bb}\nlet mut s = "a"; { let v = [1]; s = "zz"; let j = 1; } m[(s + s)] += V { xs: [9] };'
+   instead of '{"aa":{"xs":[1,9]},"bb":{"xs":[1]}}\n{"aa":[1],"bb":[1]}'
+== WRONG part of a tuple | another value first | a call | in a lambda
+struct P { xs: [[Int]], n: Int } struct V { xs: [Int] } impl V { fn add(self, o: V) -> V { V { xs: self.xs + o.xs } } } enum C { A(Str, Int), B }
+fn eat(x: Str) -> Int { let y = x; 1 } fn put(v: &mut [Int], x: Str) { let y = [x]; v.push(9); } fn putbad(v: &mut [Int], n: Int) { v.push(n); fail("e"); }
+let mut m: {Str: [Int]} = {"aa": [1], "bb": [1]}; let mut w: {Str: [Int]} = {"aa": [1], "bb": [1]}; let mut seen: [Str] = [];
+ let both = [m].par_map(|m0| { let mut m = m0; let mut w: {Str: [Int]} = {"aa": [1], "bb": [1]}; let mut seen: [Str] = []; let mut t = ("a" + "a", 1); { let v = [1]; t = ("zz", 2); let j = 1; } put(&mut m[t.0], t.0); (m, w) }); m = both[0].0; w = both[0].1;
+print(m); print(w);
+   gives   'R002 4:195 no key "zz" in {aa, bb}\n...let mut seen: [Str] = []; let mut t = ("a" + "a", 1); { let v = [1]; t = ("zz", 2); let j = 1; } put(&mut m[t.0], t.0); (m, w) }); m = both[0].0; w = both[0].1;'
+   instead of '{"aa":[1,9],"bb":[1]}\n{"aa":[1],"bb":[1]}'
+== WRONG part of a tuple | another value first | own operator | in a lambda
+struct P { xs: [[Int]], n: Int } struct V { xs: [Int] } impl V { fn add(self, o: V) -> V { V { xs: self.xs + o.xs } } } enum C { A(Str, Int), B }
+fn eat(x: Str) -> Int { let y = x; 1 } fn put(v: &mut [Int], x: Str) { let y = [x]; v.push(9); } fn putbad(v: &mut [Int], n: Int) { v.push(n); fail("e"); }
+let mut m: {Str: V} = {"aa": V { xs: [1] }, "bb": V { xs: [1] }}; let mut w: {Str: [Int]} = {"aa": [1], "bb": [1]}; let mut seen: [Str] = [];
+ let both = [m].par_map(|m0| { let mut m = m0; let mut w: {Str: [Int]} = {"aa": [1], "bb": [1]}; let mut seen: [Str] = []; let mut t = ("a" + "a", 1); { let v = [1]; t = ("zz", 2); let j = 1; } m[t.0] += V { xs: [9] }; (m, w) }); m = both[0].0; w = both[0].1;
+print(m); print(w);
+   gives   'R002 4:195 no key "zz" in {aa, bb}\n...t mut seen: [Str] = []; let mut t = ("a" + "a", 1); { let v = [1]; t = ("zz", 2); let j = 1; } m[t.0] += V { xs: [9] }; (m, w) }); m = both[0].0; w = both[0].1;'
+   instead of '{"aa":{"xs":[1,9]},"bb":{"xs":[1]}}\n{"aa":[1],"bb":[1]}'
+== WRONG name | another value | a call | plain
+struct P { xs: [[Int]], n: Int } struct V { xs: [Int] } impl V { fn add(self, o: V) -> V { V { xs: self.xs + o.xs } } } enum C { A(Str, Int), B }
+fn eat(x: Str) -> Int { let y = x; 1 } fn put(v: &mut [Int], x: Str) { let y = [x]; v.push(9); } fn putbad(v: &mut [Int], n: Int) { v.push(n); fail("e"); }
+let mut m: {Str: [Int]} = {"aa": [1], "bb": [1]}; let mut w: {Str: [Int]} = {"aa": [1], "bb": [1]}; let mut seen: [Str] = [];
+let mut k = "a" + "a"; { let v = [1]; let j = k; k = "zz"; } put(&mut m[k], k);
+print(m); print(w);
+   gives   'R002 4:62 no key "zz" in {aa, bb}\nlet mut k = "a" + "a"; { let v = [1]; let j = k; k = "zz"; } put(&mut m[k], k);'
+   instead of '{"aa":[1,9],"bb":[1]}\n{"aa":[1],"bb":[1]}'
+== WRONG name | another value | own operator | plain
+struct P { xs: [[Int]], n: Int } struct V { xs: [Int] } impl V { fn add(self, o: V) -> V { V { xs: self.xs + o.xs } } } enum C { A(Str, Int), B }
+fn eat(x: Str) -> Int { let y = x; 1 } fn put(v: &mut [Int], x: Str) { let y = [x]; v.push(9); } fn putbad(v: &mut [Int], n: Int) { v.push(n); fail("e"); }
+let mut m: {Str: V} = {"aa": V { xs: [1] }, "bb": V { xs: [1] }}; let mut w: {Str: [Int]} = {"aa": [1], "bb": [1]}; let mut seen: [Str] = [];
+let mut k = "a" + "a"; { let v = [1]; let j = k; k = "zz"; } m[k] += V { xs: [9] };
+print(m); print(w);
+   gives   'R002 4:62 no key "zz" in {aa, bb}\nlet mut k = "a" + "a"; { let v = [1]; let j = k; k = "zz"; } m[k] += V { xs: [9] };'
+   instead of '{"aa":{"xs":[1,9]},"bb":{"xs":[1]}}\n{"aa":[1],"bb":[1]}'
+all ways of key, body and wrap done 589 of 1125 {'right': 6418, 'THE REFERENCE IS REFUSED': 1242, 'refused': 32, 'WRONG': 84, 'of them with no key ()': 0}
+     259  reference: P007 3:36 this block begins with a field: a record as the value of a block is written `Row { ... }` or `({ ... })`
+     210  reference: P007 3:39 this block begins with a field: a record as the value of a block is written `Row { ... }` or `({ ... })`
+     142  reference: P007 3:32 this block begins with a field: a record as the value of a block is written `Row { ... }` or `({ ... })`
+     134  reference: P007 3:44 this block begins with a field: a record as the value of a block is written `Row { ... }` or `({ ... })`
+     115  reference: P007 3:35 this block begins with a field: a record as the value of a block is written `Row { ... }` or `({ ... })`
+      74  reference: P007 3:45 this block begins with a field: a record as the value of a block is written `Row { ... }` or `({ ... })`
+      60  reference: P007 3:47 this block begins with a field: a record as the value of a block is written `Row { ... }` or `({ ... })`
+      42  reference: P007 4:36 this block begins with a field: a record as the value of a block is written `Row { ... }` or `({ ... })`
+      37  reference: P007 3:38 this block begins with a field: a record as the value of a block is written `Row { ... }` or `({ ... })`
+      35  reference: P007 4:39 this block begins with a field: a record as the value of a block is written `Row { ... }` or `({ ... })`
+      30  reference: P007 3:41 this block begins with a field: a record as the value of a block is written `Row { ... }` or `({ ... })`
+      24  reference: P007 4:32 this block begins with a field: a record as the value of a block is written `Row { ... }` or `({ ... })`
+      22  reference: P007 4:44 this block begins with a field: a record as the value of a block is written `Row { ... }` or `({ ... })`
+      20  reference: P007 4:35 this block begins with a field: a record as the value of a block is written `Row { ... }` or `({ ... })`
+
+######## the control for the keys, it has to go wrong (970 s)
+322c322
+<                 if !matches!(index.kind, ExprKind::Const(_)) {
+---
+>                 if !matches!(index.kind, ExprKind::Const(_) | ExprKind::Local(_)) {
+19 | tanda-embed = { path = "crates/embed" }
+   | ^^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `tanda-embed`
+d7a01af32ae2425196c495a317c681cf2f856df93c6dacfafddf955b0fc95a3a  target-ctl/debug/tanda
+== WRONG a tuple | another value first | match | try and an error
+struct P { xs: [[Int]], n: Int } struct V { xs: [Int] } impl V { fn add(self, o: V) -> V { V { xs: self.xs + o.xs } } } enum C { A(Str, Int), B }
+fn eat(x: (Str, Int)) -> Int { let y = x; 1 } fn put(v: &mut [Int], x: (Str, Int)) { let y = [x]; v.push(9); } fn putbad(v: &mut [Int], n: Int) { v.push(n); fail("e"); }
+let mut m: {(Str, Int): [Int]} = {("aa", 1): [1], ("bb", 2): [1]}; let mut w: {(Str, Int): [Int]} = {("aa", 1): [1], ("bb", 2): [1]}; let mut seen: [(Str, Int)] = [];
+let mut k = ("a" + "a", 1); let res = try { match &mut m[k] { v => { k = ("zz", 3); let j = 1; v.push(9); fail("e"); } } };
+print(m); print(w);
+   gives   'R002 4:107 no key ("zz", 3) in {("aa", 1), ("bb", 2)}\nlet mut k = ("a" + "a", 1); let res = try { match &mut m[k] { v => { k = ("zz", 3); let j = 1; v.push(9); fail("e"); } } };'
+   instead of '{"[\\"aa\\",1]":[1,9],"[\\"bb\\",2]":[1]}\n{"[\\"aa\\",1]":[1],"[\\"bb\\",2]":[1]}'
+== WRONG a tuple | another value first | if let | try and an error
+struct P { xs: [[Int]], n: Int } struct V { xs: [Int] } impl V { fn add(self, o: V) -> V { V { xs: self.xs + o.xs } } } enum C { A(Str, Int), B }
+fn eat(x: (Str, Int)) -> Int { let y = x; 1 } fn put(v: &mut [Int], x: (Str, Int)) { let y = [x]; v.push(9); } fn putbad(v: &mut [Int], n: Int) { v.push(n); fail("e"); }
+let mut m: {(Str, Int): Option<[Int]>} = {("aa", 1): Some([1]), ("bb", 2): Some([1])}; let mut w: {(Str, Int): [Int]} = {("aa", 1): [1], ("bb", 2): [1]}; let mut seen: [(Str, Int)] = [];
+let mut k = ("a" + "a", 1); let res = try { if let Some(v) = &mut m[k] { k = ("zz", 3); let j = 1; v.push(9); fail("e"); } };
+print(m); print(w);
+   gives   'R002 4:111 no key ("zz", 3) in {("aa", 1), ("bb", 2)}\nlet mut k = ("a" + "a", 1); let res = try { if let Some(v) = &mut m[k] { k = ("zz", 3); let j = 1; v.push(9); fail("e"); } };'
+   instead of '{"[\\"aa\\",1]":[1,9],"[\\"bb\\",2]":[1]}\n{"[\\"aa\\",1]":[1],"[\\"bb\\",2]":[1]}'
+== WRONG a tuple | another value first | for over a list in it | try and an error
+struct P { xs: [[Int]], n: Int } struct V { xs: [Int] } impl V { fn add(self, o: V) -> V { V { xs: self.xs + o.xs } } } enum C { A(Str, Int), B }
+fn eat(x: (Str, Int)) -> Int { let y = x; 1 } fn put(v: &mut [Int], x: (Str, Int)) { let y = [x]; v.push(9); } fn putbad(v: &mut [Int], n: Int) { v.push(n); fail("e"); }
+let mut m: {(Str, Int): [[Int]]} = {("aa", 1): [[1]], ("bb", 2): [[1]]}; let mut w: {(Str, Int): [Int]} = {("aa", 1): [1], ("bb", 2): [1]}; let mut seen: [(Str, Int)] = [];
+let mut k = ("a" + "a", 1); let res = try { for v in &mut m[k] { k = ("zz", 3); let j = 1; v.push(9); fail("e"); } };
+print(m); print(w);
+   gives   'R002 4:103 no key ("zz", 3) in {("aa", 1), ("bb", 2)}\nlet mut k = ("a" + "a", 1); let res = try { for v in &mut m[k] { k = ("zz", 3); let j = 1; v.push(9); fail("e"); } };'
+   instead of '{"[\\"aa\\",1]":[[1,9]],"[\\"bb\\",2]":[[1]]}\n{"[\\"aa\\",1]":[1],"[\\"bb\\",2]":[1]}'
+== WRONG a tuple | another value first | a list in a record in the map | try and an error
+struct P { xs: [[Int]], n: Int } struct V { xs: [Int] } impl V { fn add(self, o: V) -> V { V { xs: self.xs + o.xs } } } enum C { A(Str, Int), B }
+fn eat(x: (Str, Int)) -> Int { let y = x; 1 } fn put(v: &mut [Int], x: (Str, Int)) { let y = [x]; v.push(9); } fn putbad(v: &mut [Int], n: Int) { v.push(n); fail("e"); }
+let mut m: {(Str, Int): P} = {("aa", 1): P { xs: [[1]], n: 1 }, ("bb", 2): P { xs: [[1]], n: 1 }}; let mut w: {(Str, Int): [Int]} = {("aa", 1): [1], ("bb", 2): [1]}; let mut seen: [(Str, Int)] = [];
+let mut k = ("a" + "a", 1); let res = try { for v in &mut m[k].xs { k = ("zz", 3); let j = 1; v.push(9); fail("e"); } };
+print(m); print(w);
+   gives   'R002 4:106 no key ("zz", 3) in {("aa", 1), ("bb", 2)}\nlet mut k = ("a" + "a", 1); let res = try { for v in &mut m[k].xs { k = ("zz", 3); let j = 1; v.push(9); fail("e"); } };'
+   instead of '{"[\\"aa\\",1]":{"xs":[[1,9]],"n":1},"[\\"bb\\",2]":{"xs":[[1]],"n":1}}\n{"[\\"aa\\",1]":[1],"[\\"bb\\",2]":[1]}'
+== WRONG a tuple | another value first | a record with a pattern | try and an error
+struct P { xs: [[Int]], n: Int } struct V { xs: [Int] } impl V { fn add(self, o: V) -> V { V { xs: self.xs + o.xs } } } enum C { A(Str, Int), B }
+fn eat(x: (Str, Int)) -> Int { let y = x; 1 } fn put(v: &mut [Int], x: (Str, Int)) { let y = [x]; v.push(9); } fn putbad(v: &mut [Int], n: Int) { v.push(n); fail("e"); }
+let mut m: {(Str, Int): P} = {("aa", 1): P { xs: [[1]], n: 1 }, ("bb", 2): P { xs: [[1]], n: 1 }}; let mut w: {(Str, Int): [Int]} = {("aa", 1): [1], ("bb", 2): [1]}; let mut seen: [(Str, Int)] = [];
+let mut k = ("a" + "a", 1); let res = try { match &mut m[k] { P { xs: v, n } => { n += 0; k = ("zz", 3); let j = 1; v.push([9]); fail("e"); } } };
+print(m); print(w);
+   gives   'R002 4:130 no key ("zz", 3) in {("aa", 1), ("bb", 2)}\nlet mut k = ("a" + "a", 1); let res = try { match &mut m[k] { P { xs: v, n } => { n += 0; k = ("zz", 3); let j = 1; v.push([9]); fail("e"); } } };'
+   instead of '{"[\\"aa\\",1]":{"xs":[[1],[9]],"n":1},"[\\"bb\\",2]":{"xs":[[1]],"n":1}}\n{"[\\"aa\\",1]":[1],"[\\"bb\\",2]":[1]}'
+== WRONG a tuple | another value first | two keys | try and an error
+struct P { xs: [[Int]], n: Int } struct V { xs: [Int] } impl V { fn add(self, o: V) -> V { V { xs: self.xs + o.xs } } } enum C { A(Str, Int), B }
+fn eat(x: (Str, Int)) -> Int { let y = x; 1 } fn put(v: &mut [Int], x: (Str, Int)) { let y = [x]; v.push(9); } fn putbad(v: &mut [Int], n: Int) { v.push(n); fail("e"); }
+let mut m: {(Str, Int): {(Str, Int): [Int]}} = {("aa", 1): {("aa", 1): [1], ("bb", 2): [1]}, ("bb", 2): {("aa", 1): [1], ("bb", 2): [1]}}; let mut w: {(Str, Int): [Int]} = {("aa", 1): [1], ("bb", 2): [1]}; let mut seen: [(Str, Int)] = [];
+let mut k = ("a" + "a", 1); let res = try { match &mut m[k][k] { v => { k = ("zz", 3); let j = 1; v.push(9); fail("e"); } } };
+print(m); print(w);
+   gives   'R002 4:110 no key ("zz", 3) in {("aa", 1), ("bb", 2)}\nlet mut k = ("a" + "a", 1); let res = try { match &mut m[k][k] { v => { k = ("zz", 3); let j = 1; v.push(9); fail("e"); } } };'
+   instead of '{"[\\"aa\\",1]":{"[\\"aa\\",1]":[1,9],"[\\"bb\\",2]":[1]},"[\\"bb\\",2]":{"[\\"aa\\",1]":[1],"[\\"bb\\",2]":[1]}}\n{"[\\"aa\\",1]":[1],"[\\"bb\\",2]":[1]}'
+short ways of key, body and wrap done 677 of 1125 {'WRONG': 608, 'of them with no key ()': 391, 'right': 1198, 'refused': 10, 'THE REFERENCE IS REFUSED': 2}
+       2  C023 4:112 + does not work on {a: (Str, Int)} and V  [in a list and a record]
+       1  C023 4:128 + does not work on {a: Str} and V  [in a list and a record]
+       1  C023 4:91 + does not work on {a: Str} and V  [in a list and a record]
+
+######## own tests (1518 s)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.49s
+test a_failed_change_leaves_the_variable ... ok
+test result: ok. 36 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.15s
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.83s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+######## end (1549 s)

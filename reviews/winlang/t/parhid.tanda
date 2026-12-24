@@ -1,0 +1,5 @@
+needs window
+let w = window("Par", 60, 60);
+fn shut(w: Window) { w.close(); }
+print([1, 2].par_map(|n| { shut(w); n }));
+w.is_open()

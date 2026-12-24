@@ -1,0 +1,476 @@
+load of the laboratory: 14 of 12
+
+######## build (0 s)
+own  0528f1b
+main bdd1c26
+ee59079825f36c3be6b9cfbbfd4cc0921543e3f69745e13b54f0b840b71ee973  target/both/own
+57b02182eaa586940aa116ed613b718cb6de15b141a59632c89d51a3ff8cf837  target/both/main
+CONTROL own: 2
+CONTROL main: C030 1:22 n is a parameter and cannot change: begin with let mut n = n, and give the new value back
+######## cases
+WRONG shadow if-let: 2   instead of Some(2)
+WRONG shadow for in param: 2 / 3   instead of [2, 3]
+ok    shadow field: [2,2]
+ok    shadow match read only name: 3
+      main: C030 1:48 n cannot change: write let mut n / let mut p = (1, 2); match &mut p { (p, n) => { n += 1; } } p.1
+WRONG shadow of root by let inside: 2 / 3   instead of [2, 3]
+WRONG shadow by lambda param: 2 / 3   instead of [2, 3]
+ok    other constant index: C030 1:51 x is a part of a[0] that changes here, so nothing else can use a[0]: take what you need of it before the for, or write for i in 0..a[0].len() and a[0][i] / let mut a = [[1], [2]]; for x in &mut a[0] { x += a[1][0]; } a
+ok    other key: C030 1:63 x is a part of m["a"] that changes here, so nothing else can use m["a"]: take what you need of it before the for, or write for i in 0..m["a"].len() and m["a"][i] / let mut m = {"a": [1], "b": [2]}; for x in &mut m["a"] { x += m["b"][0]; } m
+ok    swap constant indexes: C030 1:107 swap would change xs twice in one call: take one of the values out first, and put it back after / fn swap(a: &mut Int, b: &mut Int) { let t = a; a = b; b = t; } let mut xs = [1, 2]; swap(&mut xs[0], &mut xs[1]); xs
+WRONG tuple parts: [2,1]   instead of (2, 1)
+ok    use after the last change: C030 1:66 x is a part of xs that changes here, so nothing else can use xs: take what you need of it before the for, or write for i in 0..xs.len() and xs[i] / let mut xs = [1, 2]; for x in &mut xs { x += 1; if x > 2 { print(xs.len()); break; } } xs
+ok    a loop over the list and another field: 3
+ok    same root through a method argument: C030 1:138 f would change a twice in one call: take one of the values out first, and put it back after / struct A { x: Int, xs: [Int] } impl A { fn f(&mut self, n: &mut Int) { self.x = 5; n += 1; } } let mut a = A { x: 1, xs: [1] }; a.f(&mut a.x); a
+ok    through a method argument, item: C030 1:131 f would change a twice in one call: take one of the values out first, and put it back after / struct A { x: Int, xs: [Int] } impl A { fn f(&mut self, n: &mut Int) { n += 1; } } let mut a = [A { x: 1, xs: [1] }]; a[0].f(&mut a[0].xs[0]); a
+ok    lent name and its part: C030 1:109 f would change r twice in one call: take one of the values out first, and put it back after / fn f(a: &mut [Int], b: &mut Int) { b += 1; a.push(1); } let mut g = [[1]]; for r in &mut g { f(&mut r, &mut r[0]); } g
+      main: C030 1:36 b is a parameter and cannot change: begin with let mut b = b, and give the new value back / fn f(a: &mut [Int], b: &mut Int) { b += 1; a.push(1); } let mut g = [[1]]; for r in &mut g { f(&mut r, &mut r[0]); } g / C030 1:44 a is a parameter and cannot change: begin with let mut a = a, and give the new value back / fn f(
+ok    lent name and the root: C030 1:114 r is a part of g that changes here, so nothing else can use g: take what you need of it before the for, or write for i in 0..g.len() and g[i] / fn f(a: &mut [Int], b: &mut [Int]) { b.push(1); a.push(1); } let mut g = [[1]]; for r in &mut g { f(&mut r, &mut g[0]); } g
+      main: C030 1:38 b is a parameter and cannot change: begin with let mut b = b, and give the new value back / fn f(a: &mut [Int], b: &mut [Int]) { b.push(1); a.push(1); } let mut g = [[1]]; for r in &mut g { f(&mut r, &mut g[0]); } g / C030 1:49 a is a parameter and cannot change: begin with let mut a = a, and give the new value back / 
+ok    root in an index: C030 1:78 r is a part of g that changes here, so nothing else can use g: take what you need of it before the for, or write for i in 0..g.len() and g[i] / let mut g = [[0, 1], [1, 0]]; let mut o = [1, 2]; for r in &mut g { r.push(o[g[0][0]]); } g
+ok    root as a receiver: C030 1:46 x is a part of xs that changes here, so nothing else can use xs: take what you need of it before the for, or write for i in 0..xs.len() and xs[i] / let mut xs = [1, 2]; for x in &mut xs { x += xs.map(|y| y).sum(); } xs
+ok    root in a text: C030 1:58 x is a part of xs that changes here, so nothing else can use xs: take what you need of it before the for, or write for i in 0..xs.len() and xs[i] / let mut xs = [1, 2]; for x in &mut xs { x += 1; print(f"{xs}"); } xs
+ok    root in a record: C030 1:58 x is a part of xs that changes here, so nothing else can use xs: take what you need of it before the for, or write for i in 0..xs.len() and xs[i] / let mut xs = [1, 2]; for x in &mut xs { x += 1; let r = {xs}; } xs
+ok    root in an update: C030 1:108 x is a part of r.a that changes here, so nothing else can use r.a: take what you need of it before the for, or write for i in 0..r.a.len() and r.a[i] / struct R { a: [Int], b: Int } let mut r = R { a: [1], b: 1 }; for x in &mut r.a { x += 1; let q = {b: 2, ..r}; } r
+ok    root in a lambda in a lambda: C030 1:72 x is a part of xs that changes here, so nothing else can use xs: take what you need of it before the for, or write for i in 0..xs.len() and xs[i] / let mut xs = [1, 2]; for x in &mut xs { x += 1; let f = || [1].map(|_| xs.len()); f(); } xs
+ok    root is replaced: C030 1:49 x is a part of xs that changes here, so nothing else can use xs: take what you need of it before the for, or write for i in 0..xs.len() and xs[i] / let mut xs = [1, 2]; for x in &mut xs { x += 1; xs = []; } xs
+ok    part of slice: C030 1:46 x is a part of xs that changes here, so nothing else can use xs: take what you need of it before the for, or write for i in 0..xs.len() and xs[i] / let mut xs = [1, 2]; for x in &mut xs { x += xs[0..1].sum(); } xs
+ok    root in the head of an inner loop: C030 1:50 x is a part of xs that changes here, so nothing else can use xs: take what you need of it before the for, or write for i in 0..xs.len() and xs[i] / let mut xs = [1, 2]; for x in &mut xs { for y in xs { x += y; } } xs
+ok    root in an inner match: C030 1:56 v is a part of o that changes here, so nothing else can use o: take what you need of it before the match / let mut o = Some([1]); if let Some(v) = &mut o { match o { Some(w) => { v.push(1); } None => {} } } o
+ok    outer root while an inner part is lent: C030 1:66 r is a part of g that changes here, so nothing else can use g: take what you need of it before the for, or write for i in 0..g.len() and g[i] / let mut g = [[1], [2]]; for r in &mut g { for x in &mut r { x += g.len(); } } g
+ok    middle root while an inner part is lent: C030 1:69 x is a part of r that changes here, so nothing else can use r: take what you need of it before the for, or write for i in 0..r.len() and r[i] / let mut g = [[1], [2]]; for r in &mut g { for x in &mut r { x += 1; r.push(1); } } g
+ok    builtin that changes both: C030 1:52 r is a part of g that changes here, so nothing else can use g: take what you need of it before the for, or write for i in 0..g.len() and g[i] / let mut g = [[1], [2]]; for r in &mut g { r.extend(g[0]); } g
+ok    late typed receiver: C030 1:66 x is a part of xs that changes here, so nothing else can use xs: take what you need of it before the for, or write for i in 0..xs.len() and xs[i] / let mut xs = [1, 2]; let f = |q| q; for x in &mut xs { x += 1; f(xs); } xs
+WRONG after the turn it is free: 2 / 3 / 2   instead of [2, 3, 2]
+WRONG captured place in a lambda, with an index: [[1,2],[6,6]]   instead of [[1, 2], [6, 6]]
+WRONG match in a lambda, index with an effect: [[1,3],1]   instead of ([Some(1), Some(3)], 1)
+WRONG index twice in a call: [[1,12],[0,0]]   instead of ([1, 12], [0, 0])
+ok    argument removes the item: R002 1:107 no item 0 in a list of 0 / struct P { n: Int } impl P { fn hit(&mut self, p: Option<P>) { self.n = 9; } } let mut xs = [P { n: 1 }]; xs[0].hit(xs.pop()); xs.len()
+WRONG try around that: [false,[]]   instead of (false, [])
+ok    result into the same variable: 7
+LOOK  result added to the same variable: 17
+LOOK  left side read before: 18
+      main: C030 1:28 a is a parameter and cannot change: begin with let mut a = a, and give the new value back fix:  let mut a = a; / fn f(a: &mut Int) -> Int { a = 10; 7 } let mut n = 1; n + f(&mut n) + n
+LOOK  list read before: [[1],2,[1,5]]
+      main: C030 1:30 a is a parameter and cannot change: begin with let mut a = a, and give the new value back fix:  let mut a = a; / fn f(a: &mut [Int]) -> Int { a.push(5); a.len() } let mut xs = [1]; (xs, f(&mut xs), xs)
+LOOK  list, then the change, as an operand: 1 / 1 / 5 / 1 / 5
+LOOK  same with push for comparison: [[1],2,[1,5]]
+WRONG argument value read before the lend: [[1],[1,9]]   instead of ([1], [1, 9])
+      main: C030 1:44 a is a parameter and cannot change: begin with let mut a = a, and give the new value back fix:  let mut a = a; / fn f(old: [Int], a: &mut [Int]) -> [Int] { a.push(9); old } let mut xs = [1]; (f(xs, &mut xs), xs)
+WRONG recursion with lent: 3 / 2 / 1 / 0   instead of [3, 2, 1, 0]
+WRONG return the lent name inside try: [5,[5,2]]   instead of (5, [5, 2])
+      main: C030 1:57 x is a copy of the item: change xs[i] in for i in 0..xs.len(), or make a new list with .map(...) / fn f(a: &mut [Int]) -> Int { let r = try { for x in a { x = 5; return x; } }; 0 } let mut xs = [1, 2]; (f(&mut xs), xs)
+WRONG break inside try inside for: 5 / 2   instead of [5, 2]
+WRONG error in ensures: [false,1]   instead of (false, 1)
+WRONG error far below keeps the values: [false,[[1],[2]]]   instead of (false, [[1], [2]])
+WRONG par_map of a function that changes its own: 3 / 4   instead of [3, 4]
+WRONG par_map with an error in a lent part: [false,[1,2]]   instead of (false, [1, 2])
+LOOK  steps: too few in a lent loop: 2 / 3 / 4
+ok    a struct in a map in an option: {"a":{"o":{"n":4}}}
+LOOK  json place: {"a":[1,5]}
+LOOK  json key that is missing: R002 1:62 no key "b" in {a} / fn f(j: &mut Json) { j = 5; } let mut j: Json = {a: [1, 2]}; f(&mut j.b); j
+LOOK  json loop: C030 1:52 x is a copy of a part: write .() after what for goes over, to change that, or let mut x = x; to change a copy fix: (delete) / let mut j: Json = {a: [1, 2]}; for x in &mut j.a { x = 3; } j
+ok    map key that is missing: R002 1:53 no key "b" in {a} / fn f(n: &mut Int) { n += 1; } let mut m = {"a": 1}; f(&mut m["b"]); m
+LOOK  or pattern: C041 1:63 names cannot stand in a pattern with |: write one arm for each / enum E { A(Int), B(Int) } let mut e = E::A(1); match &mut e { E::A(n) | E::B(n) => { n += 1; } } e / C030 1:86 n is a copy: for lends the items of a list and the values of a map, and no position, key or character / enum E { A(Int), B(Int) } let mut e = E:
+ok    record in other order: C023 1:91 f changes its s, so the place has to be S too, found {y: Int, x: Int} / struct S { x: Int, y: Int } fn f(s: &mut S) { s.x = 9; } let mut r = {y: 1, x: 2}; f(&mut r); r
+WRONG list of records in other order, generic: {"y":6,"x":5}   instead of C023
+ok    mut parameter in a method that changes: 1
+ok    chain declared backwards: C023 1:113 a needs a T that can be compared, because of `b([x])` in line 1, and fn(Int) -> Int cannot: functions are never equal / fn a<T>(x: T) -> Bool { b([x]) } fn b<T>(x: T) -> Bool { c(Some(x)) } fn c<T>(x: T) -> Bool { [x].contains(x) } a(|x: Int| x)
+ok    order through an option: C023 1:31 b needs an order for T, because of `x < y` in line 1, and Option<T> has none / fn a<T>(x: T, y: T) -> Bool { b(Some(x), Some(y)) } fn b<T>(x: T, y: T) -> Bool { x < y } a(1, 2)
+LOOK  the same, nobody calls it: C023 1:31 b needs an order for T, because of `x < y` in line 1, and Option<T> has none / fn a<T>(x: T, y: T) -> Bool { b(Some(x), Some(y)) } fn b<T>(x: T, y: T) -> Bool { x < y } 1
+ok    circle that swaps its letters: C023 1:89 a needs a U that can be compared, because of `a(y, x, n - 1)` in line 1, and fn(Int) -> Int cannot: functions are never equal / fn a<T, U>(x: T, y: U, n: Int) -> Bool { if n == 0 { x == x } else { a(y, x, n - 1) } } a(1, |x: Int| x, 1)
+ok    circle that swaps, fine: true
+ok    not too much: only the other letter: true
+ok    key through group_by: C023 1:68 g needs a key of a map for K, because of `xs.group_by(f)` in line 1, and [Int] cannot be one / fn g<T, K>(xs: [T], f: fn(T) -> K) -> Int { xs.group_by(f).len() } g([1], |x| [x])
+ok    key inside of a signature: C023 1:66 expected {_: Int}, found {k: Int} / fn g<K>(m: {K: Int}) -> Int { m.len() } fn h<K>(k: K) -> Int { g({k: 1}) } h([1])
+ok    key as a tuple: 1
+ok    key by index: C023 1:61 h needs a key of a map for K, because of `{:}` in line 1, and [Int] cannot be one / fn h<K>(k: K) -> Int { let mut m = {:}; m[k] = 1; m.len() } h([1])
+ok    sort_by key: C023 1:61 s needs an order for K, because of `xs.sort_by(f)` in line 1, and Option<Int> has none / fn s<T, K>(xs: [T], f: fn(T) -> K) -> [T] { xs.sort_by(f) } s([1], |x| Some(x))
+ok    max of T: C023 1:44 s needs an order for T, because of `xs.max()` in line 1, and Option<Int> has none / fn s<T>(xs: [T]) -> Option<T> { xs.max() } s([Some(1)])
+ok    max of two: C023 1:39 s needs an order for T, because of `x.max(y)` in line 1, and [Option<Int>] has none / fn s<T>(x: T, y: T) -> T { x.max(y) } s([Some(1)], [])
+ok    sum through a lambda: C023 1:71 s needs a number for T, because of `a + b` in line 1, and Str is none / fn s<T>(xs: [T]) -> T { let f = |a: T, b: T| a + b; f(xs[0], xs[0]) } s(["a"])
+ok    plus-assign: C023 1:49 s needs a number for T, because of `y += x` in line 1, and Str is none / fn s<T>(x: T) -> T { let mut y = x; y += x; y } s("a")
+WRONG remainder, division: [0.5,1,0]   instead of (0.5, 1, 0)
+ok    text, option of a function: C023 1:33 s needs a T that can be shown as text, because of `str(x)` in line 1, and Option<fn(Int) -> Int> cannot / fn s<T>(x: T) -> Str { str(x) } s(Some(|x: Int| x))
+ok    print: C023 1:29 s needs a T that can be shown as text, because of `print(x)` in line 1, and fn(Int) -> Int cannot / fn s<T>(x: T) { print(x); } s(|x: Int| x)
+ok    assert equal: C023 1:34 s needs a T that can be compared, because of `x == x` in line 1, and fn(Int) -> Int cannot: functions are never equal / fn s<T>(x: T) { assert x == x; } s(|x: Int| x)
+ok    assert_eq: C023 1:37 s needs a T that can be compared, because of `x, x` in line 1, and fn(Int) -> Int cannot: functions are never equal / fn s<T>(x: T) { assert_eq!(x, x); } s(|x: Int| x)
+ok    json by to_json: C023 1:38 s needs a T that fits in JSON, because of `x.to_json()` in line 1, and Bytes does not / fn s<T>(x: T) -> Str { x.to_json() } s("a".bytes())
+ok    json by to_yaml: C023 1:38 s needs a T that fits in JSON, because of `x.to_yaml()` in line 1, and Bytes does not / fn s<T>(x: T) -> Str { x.to_yaml() } s("a".bytes())
+ok    json as an argument: C023 1:65 s needs a T that fits in JSON, because of `{a: x}` in line 1, and Bytes does not / fn j(x: Json) -> Json { x } fn s<T>(x: T) -> Json { j({a: x}) } s("a".bytes())
+ok    csv: C023 1:38 s needs a row of CSV for T, because of `xs.csv()` in line 1, and Int is none / fn s<T>(xs: [T]) -> Str { xs.csv() } s([1])
+LOOK  csv fine: a / 1
+ok    csv cell T: C023 1:41 s needs a field of CSV for T, because of `[{a: x}].csv()` in line 1, and [Int] cannot be one / fn s<T>(x: T) -> Str { [{a: x}].csv() } s([1])
+LOOK  csv option cell of T: C023 1:24 a row of CSV is a record with simple fields or a map from Str, found {a: Option<T>} / fn s<T>(x: T) -> Str { [{a: Some(x)}].csv() } s(1)
+ok    read csv: C023 1:51 s needs a row of CSV for T, because of `t.csv()` in line 1, and Int is none / fn s<T>(t: Str) -> [T] { t.csv() } let x: [Int] = s("a\n1"); x
+ok    read csv fine: [{"a":1}]
+ok    jsonl: C023 1:55 s needs a T that can be read from text, because of `t.jsonl()` in line 1, and Bytes cannot / fn s<T>(t: Str) -> [T] { t.jsonl() } let x: [Bytes] = s("1"); x.len()
+ok    read to: C023 1:49 s needs a T that can be read from text, because of `j.to()` in line 1, and Range cannot / fn s<T>(j: Json) -> T { j.to() } let x: Range = s(1); 1
+ok    T is a function that is compared deep: C023 1:72 s needs a T that can be compared, because of `xs.unique()` in line 1, and H cannot: functions are never equal / struct H { f: fn(Int) -> Int } fn s<T>(xs: [T]) -> [T] { xs.unique() } s([H { f: |x| x }]).len()
+ok    T in an f-string in a list: C023 1:35 s needs a T that can be shown as text, because of `[x]` in line 1, and fn(Int) -> Int cannot / fn s<T>(x: T) -> Str { f"{[x]}" } s(|x: Int| x)
+WRONG format through two: a   instead of C023
+LOOK  two formats: 1|00001  1.5|001.5
+LOOK  T compared with Json: true
+ok    a contract needs it: C023 1:46 a needs a T that can be compared, because of `result == x` in line 1, and fn(Int) -> Int cannot: functions are never equal / fn a<T>(x: T) -> T ensures result == x { x } a(|x: Int| x)
+WRONG T is unit: x / ()   instead of ()
+ok    T is Never: R008 1:41 x / fn a<T>(x: T) -> T { x } let y: Int = a(fail("x")); y
+ok    T from a range: [0,1,2]
+LOOK  T is a Range: 3
+ok    function value with T given on: [1,2]
+WRONG function value in a generic: 1 / 2   instead of [1, 2]
+ok    effects through a function parameter: C060 1:22 the program uses write and does not say so: add needs write("a") fix: needs write("a") / fn a<T>(x: T) -> T { write("a", "b"); x } a(1)
+WRONG effect in a contract through T: 1   instead of C061
+WRONG par_map of a generic: 1 / 2   instead of ["1", "2"]
+ok    generic that changes, lent items: [[2,4],["aa"]]
+ok    literal pattern on T: C041 1:34 this pattern is for Int, and the value is T / fn a<T>(x: T) -> Int { match x { 1 => 1, _ => 0 } } a(1)
+ok    index with a T: C023 1:38 expected Int, found T / fn a<T>(xs: [Int], i: T) -> Int { xs[i] } a([1], 0)
+ok    T in a range: C023 1:28 expected Int, found T / fn a<T>(i: T) -> Int { (0..i).len() } a(1)
+WRONG Float in place of T by default: 1.5 / 2.0   instead of [1.5, 2.0]
+LOOK  int variable and float: 1.5 / 2.0
+LOOK  int variable first and float: C023 1:59 expected Int, found Float: use .round(), .floor() or .ceil(), or begin with 0.0 instead of 0 / fn two<T>(x: T, y: T) -> [T] { [x, y] } let n = 2; two(n, 1.5)
+LOOK  T is Json when Json is expected: 1
+LOOK  struct against a record without a name: true
+      main: P007 1:28 declarations have no type parameters, write the types / struct S { a: Int } fn same<T>(x: T, y: T) -> Bool { x == y } same(S { a: 1 }, {a: 1})
+ok    the largest of an empty literal: C024 1:40 the type T of len cannot be found out: write len::<Int>(...) / fn len<T>(xs: [T]) -> Int { xs.len() } len([])
+ok    mut parameter that does not change: 3
+      main: 3
+ok    and-mut before a value: 6
+      main: 6
+ok    and-mut before a variable, plain parameter: 3
+      main: 3
+ok    slice with a mark: 5
+      main: 5
+ok    slice with a mark that changes: C030 1:49 x is a copy of the item: change xs[i] in for i in 0..xs.len(), or make a new list with .map(...) / let mut xs = [1, 2, 3]; for x in &mut xs[1..] { x += 1; } xs
+      main: C030 1:49 x is a copy of the item: change xs[i] in for i in 0..xs.len(), or make a new list with .map(...) / let mut xs = [1, 2, 3]; for x in &mut xs[1..] { x += 1; } xs
+ok    impl as a name: 2
+      main: 2
+ok    self as a name: 2
+      main: 2
+ok    function of the name Self or T: 1
+      main: 1
+WRONG a function named iter_mut: C023 1:92 expected Int, found (Int, Int) / fn enumerate(xs: [Int]) -> [Int] { [1] } let mut s = 0; for x in [5, 6].enumerate() { s += x; } s   instead of 1
+      main: C023 1:92 expected Int, found (Int, Int) / fn enumerate(xs: [Int]) -> [Int] { [1] } let mut s = 0; for x in [5, 6].enumerate() { s += x; } s
+WRONG quotes that begin a lifetime: a / b   instead of ["a", "b"]
+WRONG hidden twice: 2   instead of Some(Some(2))
+ok    hidden, and the outer one used by another name: C030 1:60 t is a part of g that changes here, so nothing else can use g: take what you need of it before the for, or write for i in 0..g.len() and g[i] / let mut t = [1]; let mut g = [t]; for t in &mut g { t.push(g.len()); } g
+      main: C030 1:53 t is a copy of the item: change xs[i] in for i in 0..xs.len(), or make a new list with .map(...) / let mut t = [1]; let mut g = [t]; for t in &mut g { t.push(g.len()); } g
+WRONG hidden in a lambda: 2   instead of Some(2)
+WRONG hidden around a lambda that has the name: 2   instead of [2]
+      main: C030 1:36 t is a copy of the item: change xs[i] in for i in 0..xs.len(), or make a new list with .map(...) / let mut t = [1]; for t in &mut t { t += [1].map(|t| t).sum(); } t
+WRONG a guard with the hidden name: 2   instead of Some(2)
+      main: C030 1:59 t cannot change: write let mut t / let mut t = Some(1); match &mut t { Some(t) if t > 0 => { t += 1; } _ => {} } t
+ok    hidden name of a position: C030 1:74 xs is a copy: for lends the items of a list and the values of a map, and no position, key or character / let mut xs = [1, 2]; for (xs, x) in xs.iter_mut().enumerate() { x += xs; xs = 1; } xs
+      main: C030 1:65 x is a copy of the item: change xs[i] in for i in 0..xs.len(), or make a new list with .map(...) / let mut xs = [1, 2]; for (xs, x) in xs.iter_mut().enumerate() { x += xs; xs = 1; } xs / C030 1:74 xs is a copy of the item: change xs[i] in for i in 0..xs.len(), or make a new list with .map(...) / let mut xs = [1, 2]; fo
+WRONG hidden by the second name: 1 / 3   instead of [1, 3]
+      main: C030 1:65 xs is a copy of the item: change xs[i] in for i in 0..xs.len(), or make a new list with .map(...) / let mut xs = [1, 2]; for (i, xs) in xs.iter_mut().enumerate() { xs += i; } xs
+ok    order: index, right side, then the place is read: [[12,20],["i","g"]]
+ok    the same with numbers: [[12,20],["i","g"]]
+ok    the right side takes the item away: R002 1:108 no item 0 in a list of 0 / struct V { n: Int } impl V { fn add(self, o: V) -> V { V { n: self.n + o.n } } } let mut x = [V { n: 1 }]; x[0] += x.pop().or(V { n: 0 }); x
+ok    the index variable moves in the right side: [11,20]
+WRONG error in add: [false,1]   instead of (false, 1)
+WRONG error in add of a lent name: [false,[6,2]]   instead of (false, [6, 2])
+      main: P007 1:21 there is no such thing here, write functions: `fn area(s: Shape) -> Float`, called as `s.area()` / struct V { n: Int } impl V { fn add(self, o: V) -> V { if self.n == 2 { fail("no"); } V { n: self.n + o.n } } } let mut xs = [V { n: 1 }, V { n: 2 }]; let r = t...
+ok    a lent name and its place on the right: C030 1:133 x is a part of xs that changes here, so nothing else can use xs: take what you need of it before the for, or write for i in 0..xs.len() and xs[i] / struct V { n: Int } impl V { fn add(self, o: V) -> V { V { n: self.n + o.n } } } let mut xs = [V { n: 1 }]; for x in &mut xs { x += xs[0]; } xs
+      main: P007 1:21 there is no such thing here, write functions: `fn area(s: Shape) -> Float`, called as `s.area()` / struct V { n: Int } impl V { fn add(self, o: V) -> V { V { n: self.n + o.n } } } let mut xs = [V { n: 1 }]; for x in &mut xs { x += xs[0]; } xs
+WRONG only the operator changes the lent name: 2   instead of [2]
+      main: P007 1:21 there is no such thing here, write functions: `fn area(s: Shape) -> Float`, called as `s.area()` / struct V { n: Int } impl V { fn mul(self, k: Int) -> V { V { n: self.n * k } } } let mut xs = [V { n: 1 }]; for x in &mut xs { x *= 2; } xs.map(|v| v.n)
+ok    on self and a field of it: [3,5]
+ok    on a parameter without a mark: C030 1:95 v is a parameter and cannot change: write v: &mut V, and &mut in front of it in each call, to change the caller's, or mut v for a copy fix: &mut / struct V { n: Int } impl V { fn add(self, o: V) -> V { V { n: self.n + o.n } } } fn f(v: V) { v += v; } f(V { n: 1 })
+ok    on a variable without mut: C030 1:102 v cannot change: write let mut v fix: mut / struct V { n: Int } impl V { fn add(self, o: V) -> V { V { n: self.n + o.n } } } let v = V { n: 1 }; v += v; v
+ok    the result has another type: C023 1:99 a *= b is a = a * b, and that gives Int here, which cannot go into V / struct V { n: Int } impl V { fn mul(self, o: V) -> Int { self.n * o.n } } let mut v = V { n: 1 }; v *= v; v
+ok    an operator of T: C023 1:113 two needs a number for T, because of `x + x` in line 1, and V is none / struct V { n: Int } impl V { fn add(self, o: V) -> V { V { n: self.n + o.n } } } fn two<T>(x: T) -> T { x + x } two(V { n: 1 })
+ok    a function that is given to a T: 6
+ok    the function itself as a value: 6
+ok    a lambda whose types are known late: 4
+ok    late, a result that is Int: 6
+ok    late, a pattern on the result: true
+ok    late, only the right side is known to be Int: 6
+ok    late minus: -2
+ok    late, a text: ab
+ok    late +=: C024 1:111 that this is a V is found out only later, and += needs it here: write it, as in |x: V| / struct V { n: Int } impl V { fn add(self, o: V) -> V { V { n: self.n + o.n } } } let f = |a| { let mut s = a; s += a; s }; f(V { n: 1 }).n
+ok    right side late, left known: 3
+ok    left side late, right known: 3
+ok    a record without a name on the right: 3
+      main: P007 1:21 there is no such thing here, write functions: `fn area(s: Shape) -> Float`, called as `s.area()` / struct V { n: Int } impl V { fn add(self, o: V) -> V { V { n: self.n + o.n } } } (V { n: 1 } + {n: 2}).n
+ok    fields in another order on the right: 13
+ok    add that changes a place is no operator: C023 1:108 + does not work on B and Int: B::add changes a place, and an operator gives back a new value: call .add(...) / struct B { xs: [Int] } impl B { fn add(&mut self, x: Int) { self.xs.push(x); } } let mut b = B { xs: [] }; b + 1
+ok    and with +=: C023 1:108 + does not work on B and Int: B::add changes a place, and an operator gives back a new value: call .add(...) / struct B { xs: [Int] } impl B { fn add(&mut self, x: Int) { self.xs.push(x); } } let mut b = B { xs: [] }; b += 1; b
+ok    order: C023 1:21 V has no order: compare a field, as in .sort_by(|r| r.name) / struct V { n: Int } V { n: 1 } < V { n: 2 }
+ok    equal compares contents: true
+ok    an enum: 3
+WRONG effect in an operator inside a contract: x   instead of C061
+ok    effect in an operator without needs: C060 1:56 the program uses write and does not say so: add needs write("a") fix: needs write("a") / struct V { n: Int } impl V { fn add(self, o: V) -> V { write("a", "b"); self } } V { n: 1 } + V { n: 1 }
+ok    an operator that calls itself without end: R009 1:56 more than 1000 calls inside of each other / struct V { n: Int } impl V { fn add(self, o: V) -> V { self + o } } V { n: 1 } + V { n: 1 }
+WRONG generic operator: [1,"a"]   instead of (1, "a")
+ok    impl for two right sides: C011 1:145 V::mul is defined twice, first in line 1 / ...impl Mul<Float> for V { type Output = V; fn mul(self, k: Float) -> V { self } } impl Mul<V> for V { type Output = Float; fn mul(self, k: V) -> Float { 1.0 } } 1
+ok    impl of std::ops with a path and Self::Output: 3
+ok    with precedence: 11
+ok    += in the head of a match arm on a case: 3
+ok    += in a map with a missing key: R002 1:113 no key "b" in {a} / struct V { n: Int } impl V { fn add(self, o: V) -> V { V { n: self.n + o.n } } } let mut m = {"a": V { n: 1 }}; m["b"] += V { n: 1 }; m
+ok    return in the right side: 1
+ok    sum of own ones: C023 1:82 V cannot be added up: only Int and Float can, use .fold(zero, |a, b| a + b) with an add of V / struct V { n: Int } impl V { fn add(self, o: V) -> V { V { n: self.n + o.n } } } [V { n: 1 }].sum()
+LOOK  items changed and tested: C030 1:103 e is a copy of a part: write &mut before what for goes over, to change that, or let mut e = e; to change a copy / struct E { life: Int } struct W { es: [E], dead: Int } impl W { fn go(&mut self) { for e in self.es { e.life -= 1; if e.life <= 0 { self.dead += 1; } } } } 1
+LOOK  items changed and printed: C030 1:68 e is a copy of a part: write &mut before what for goes over, to change that, or let mut e = e; to change a copy / struct E { life: Int } let mut es = [E { life: 2 }]; for e in es { e.life -= 1; print(e.life); } es
+LOOK  a case changed and given on: C030 1:92 e is from a pattern and cannot change: write let mut e = e; before this, to change a copy fix:  let mut e = e; / struct E { life: Int } fn f(o: &mut Option<E>) -> Int { match o.or(E { life: 1 }) { e => { e.life -= 1; e.life } } } 1
+LOOK  one use, nothing moves: C030 1:42 e is a copy of xs[0], there are no references: write xs[0] here fix: xs[0] / let mut xs = [1, 2]; let e = &mut xs[0]; e += 1; xs
+LOOK  one use, another name moves: C030 1:65 e is a copy of xs[0], there are no references: write xs[0] here fix: xs[0] / let mut xs = [1, 2]; let mut k = 0; let e = &mut xs[0]; k += 1; e += 1; xs
+      main: C030 1:65 e cannot change: write let mut e fix: mut / let mut xs = [1, 2]; let mut k = 0; let e = &mut xs[0]; k += 1; e += 1; xs
+LOOK  a parameter counted down and read by the loop only: C030 1:52 n is a parameter and cannot change: write mut n to change a copy, or n: &mut Int to change the caller's fix: mut / fn f(n: Int) -> Int { let mut s = 0; while n > 0 { n -= 1; s += 1; } s } f(3)
+LOOK  a parameter clamped, then used: C030 1:34 n is a parameter and cannot change: write mut n to change a copy, or n: &mut Int to change the caller's fix: mut / fn f(n: Int) -> Int { if n > 9 { n = 9; } n * 2 } f(30)
+LOOK  a list as a parameter that is sorted for the result: C030 1:26 xs is a parameter and cannot change: write xs: &mut [Int], and &mut in front of it in each call, to change the caller's, or mut xs for a copy fix: &mut / fn f(xs: [Int]) -> Int { xs.push(1); xs.sum() } f([1])
+LOOK  else branch before the change in a loop: C030 1:62 n is a parameter and cannot change: write mut n to change a copy, or n: &mut Int to change the caller's fix: mut / fn f(n: Int) -> Int { for i in 0..3 { if n > 5 { return n; } n += 2; } 0 } f(1)
+      main: C030 1:62 n is a parameter and cannot change: begin with let mut n = n, and give the new value back fix:  let mut n = n; / fn f(n: Int) -> Int { for i in 0..3 { if n > 5 { return n; } n += 2; } 0 } f(1)
+######## fixes
+ok    parameter with a result that is not the parameter: C030 2:32 p is a parameter and cannot change: write p: &mut P, and &mut in front of it in each call, to change the caller's, or mut p for a copy fix: &mut
+      after the fixes: struct P { life: Int } / fn hit(p: &mut P, n: Int) -> Bool { p.life -= n; p.life > 0 } / let mut p = P { life: 10 }; / hit(&mut p, 3); / p.life => 7 
+ok    the same as a method: C030 2:41 self cannot change: write &mut self fix: &mut
+      after the fixes: struct P { life: Int } / impl P { fn hit(&mut self, n: Int) -> Bool { self.life -= n; self.life > 0 } } / let mut p = P { life: 10 }; / p.hit(3); / p.life => 7 
+ok    add gives the new number: C030 2:31 s is a parameter and cannot change: write s: &mut S, and &mut in front of it in each call, to change the caller's, or mut s for a copy fix: &mut
+      after the fixes: struct S { xs: [Int] } / fn add(s: &mut S, x: Int) -> Int { s.xs.push(x); s.xs.len() } / let mut s = S { xs: [] }; / add(&mut s, 4); / s.xs.len() => 1 
+no fix reference in a let, the index moves: C030 5:1 e is a copy of xs[i + 1], there are no references: write xs[i + 1] for e in every place, which is in line 5, and see that it still leads to the same one there
+WRONG reference in a let, the index is the loop: C030 2:37 e is a copy of xs[i], there are no references: write xs[i] here fix: xs[i]
+      after the fixes: let mut xs = [1, 2]; / for i in 0..2 { let e = &mut xs[i]; xs[i] += 3; } / xs => 4 / 5   (meant [4, 5])
+no fix get_mut: C021 2:21 [Int] has no method "get_mut": no function gives a place back, so write xs[...] itself, which can change || C030 2:34 x is from a pattern and cannot change: write let mut x = x; before this, to change a copy
+no fix iter_mut for_each: C030 2:28 x is a parameter of a lambda and cannot change: write let mut x = x; before this, to change a copy
+no fix map with a change: C030 2:31 x is a parameter of a lambda and cannot change: write let mut x = x; before this, to change a copy
+ok    without &mut in the call: C030 3:4 up changes its n: write &mut a fix: &mut
+      after the fixes: fn up(n: &mut Int) { n += 1; } / let mut a = 1; / up(&mut a); / a => 2 
+ok    without &mut in the call and let: C030 3:4 a cannot change: write let mut a fix: mut
+      after the fixes: fn up(n: &mut Int) { n += 1; } / let mut a = 1; / up(&mut a); / a => 2 
+ok    and instead of and-mut: C030 3:5 up changes its n: write &mut a fix: &mut
+      after the fixes: fn up(n: &mut Int) { n += 1; } / let mut a = 1; / up(&&mut &mut a); / a => 2 
+no fix entry: P008 2:2 there is no `entry` here, use `m[k] = m.get(k).or(0) + 1`
+ok    for without a mark over a field of self: C030 2:48 x is a copy of a part: write &mut before what for goes over, to change that, or let mut x = x; to change a copy fix: &mut
+      after the fixes: struct W { xs: [Int] } / impl W { fn up(&mut self) { for x in &mut self.xs { x += 1; } } } / let mut w = W { xs: [1] }; / w.up(); / w.xs[0] => 2 
+ok    for without a mark over a parameter: C030 1:34 x is a copy of a part: write &mut before what for goes over, to change that, or let mut x = x; to change a copy fix: &mut
+      after the fixes: fn up(xs: &mut [Int]) { for x in &mut xs { x += 1; } } / let mut a = [1]; / up(&mut a); / a[0] => 2 
+ok    match without a mark on self: C030 2:30 self cannot change: write &mut self fix: &mut
+      after the fixes: enum E { A(Int) } / impl E { fn up(&mut self) { match self { E::A(n) => { n += 1; } } } } / let mut e = E::A(1); / e.up(); / match e { E::A(n) => n } => 2 
+ok    values of a map: C030 2:19 v is a copy of a part: write &mut before what for goes over, to change that, or let mut v = v; to change a copy fix: &mut
+      after the fixes: let mut m = {"a": 1}; / for (k, v) in &mut m { v += 1; } / m["a"] => 2 
+ok    iter of a map: C030 2:26 v is a copy of a part: write .iter_mut() after what for goes over, to change that, or let mut v = v; to change a copy fix: iter_mut
+      after the fixes: let mut m = {"a": 1}; / for (k, v) in m.iter_mut() { v += 1; } / m["a"] => 2 
+ok    if let without a mark, Option of a struct: C030 3:22 p is a copy of a part: write &mut before what match looks at, to change that, or let mut p = p; to change a copy fix: &mut
+      after the fixes: struct P { n: Int } / let mut o = Some(P { n: 1 }); / if let Some(p) = &mut o { p.n += 1; } / o?.n => 2 
+no fix if let as a value: the repair of a copy or the place?: C030 2:30 n is a copy of a part: write &mut before what match looks at, to change that, or let mut n = n; to change a copy
+no fix lambda that changes outside: C031 2:17 n was captured: a lambda works on a copy, so use for, or .fold(...), to change it
+no fix method on a temporary: C030 3:1 up changes its self, and this is only a value: put it in a let mut first
+no fix builder that chains: C030 4:1 up changes its self, and this is only a value: put it in a let mut first
+WRONG trait: P007 1:1 there are no traits: put the types that have it in common in an `enum`, and write the method in its `impl` with a `match self` || P007 3:6 there are no traits: write `impl P { ... }` fix: P
+      after the fixes: trait Draw { fn draw(&self) -> Int; } / struct P { n: Int } / impl P { fn draw(&self) -> Int { self.n } } / P { n: 1 }.draw() => P007 1:1 there are no traits: put the types that have it in common in an `enum`, and write the method in its `impl` with a `match self` / trait Draw { fn draw(&self) -> Int; }   (meant 1)
+no fix method on a T: P007 3:11 there are no traits, so Draw says nothing about a type: take the function as a parameter, as in `f: fn(T) -> Str`, or put the types in an `enum`
+no fix default: C021 1:30 a T has no functions, as it can be any type: take the value or a function as a parameter, default: fn() -> T
+no fix zero of a sum: C023 1:66 expected Int, found T || C023 1:71 expected T, found Int
+no fix while let: P007 3:1 there is no `while let`, use `loop { match ... { ..., _ => break } }`
+no fix swap items: C021 3:3 [Int] has no method "swap"
+no fix retain: C021 2:4 [Int] has no method "retain"
+no fix generic struct: P007 1:12 only functions have type parameters: write the types here
+ok    call by the plain name: C010 2:64 up is a method: write self.up() fix: self.up
+      after the fixes: struct P { n: Int } / impl P { fn up(&mut self) { self.n += 1; } fn two(&mut self) { self.up(); } } / let mut p = P { n: 1 }; / p.two(); / p.n => 2 
+no fix self with a dot forgotten: C010 2:29 no name "n": functions do not see the variables of the top level: pass it as an argument, or make it a const
+no fix the place while it is lent: index loop: C030 2:25 x is a part of xs that changes here, so nothing else can use xs: take what you need of it before the for, or write for i in 0..xs.len() and xs[i]
+no fix nested reads of the others: C030 3:29 f is a part of fs that changes here, so nothing else can use fs: take what you need of it before the for, or write for i in 0..fs.len() and fs[i]
+ok    through three functions, a Bool comes back: C030 3:32 p is a parameter and cannot change: write p: &mut P, and &mut in front of it in each call, to change the caller's, or mut p for a copy fix: &mut
+      after the fixes: struct P { life: Int } / struct W { ps: [P] } / fn hit(p: &mut P, n: Int) -> Bool { p.life -= n; p.life > 0 } / fn all(ps: &mut [P], n: Int) -> Int { let mut k = 0; for p in &mut ps { if hit(p, n) { k += 1; } } k } / fn turn(w: &mut W) -> Bool { all(&mut w.ps, 3) > 0 } / let mut w = W { ps: [P { lif => 4 
+ok    through functions by index: C030 2:32 p is a parameter and cannot change: write p: &mut P, and &mut in front of it in each call, to change the caller's, or mut p for a copy fix: &mut
+      after the fixes: struct P { life: Int } / fn hit(p: &mut P, n: Int) -> Bool { p.life -= n; p.life > 0 } / fn first(ps: &mut [P]) -> Bool { hit(&mut ps[0], 3) } / let mut ps = [P { life: 10 }]; / first(&mut ps); / ps[0].life => 7 
+ok    called before the dot: C030 2:32 p is a parameter and cannot change: write p: &mut P, and &mut in front of it in each call, to change the caller's, or mut p for a copy fix: &mut
+      after the fixes: struct P { life: Int } / fn hit(p: &mut P, n: Int) -> Bool { p.life -= n; p.life > 0 } / let mut ps = [P { life: 10 }]; / ps[0].hit(3); / ps[0].life => 7 
+ok    called with an immutable variable: C030 2:32 p is a parameter and cannot change: write p: &mut P, and &mut in front of it in each call, to change the caller's, or mut p for a copy fix: &mut
+      after the fixes: struct P { life: Int } / fn hit(p: &mut P, n: Int) -> Bool { p.life -= n; p.life > 0 } / let mut p = P { life: 10 }; / hit(&mut p, 3); / p.life => 7 
+WRONG given to map: C030 2:23 p is a parameter and cannot change: write p: &mut P, and &mut in front of it in each call, to change the caller's, or mut p for a copy fix: &mut
+      after the fixes: struct P { life: Int } / fn hit(p: &mut P) -> Int { p.life -= 1; p.life } / [P { life: 10 }].map(hit) => C030 3:22 hit changes its p, and a function that is a value gets copies: call it in a for / [P { life: 10 }].map(hit)   (meant none)
+WRONG given to map in a lambda: C030 2:23 p is a parameter and cannot change: write p: &mut P, and &mut in front of it in each call, to change the caller's, or mut p for a copy fix: &mut
+      after the fixes: struct P { life: Int } / fn hit(p: &mut P) -> Int { p.life -= 1; p.life } / [P { life: 10 }].map(|p| hit(p)) => C030 3:30 p is a parameter of a lambda and cannot change: write let mut p = p; before this, to change a copy / [P { life: 10 }].map(|p| hit(p))   (meant [9])
+WRONG a list used up, a number comes back: C030 1:71 xs is a parameter and cannot change: write xs: &mut [Int], and &mut in front of it in each call, to change the caller's, or mut xs for a copy fix: &mut
+      after the fixes: fn total(xs: &mut [Int]) -> Int { let mut s = 0; while xs.len() > 0 { s += xs.pop()?; } s } / total([1, 2, 3]) => C030 2:7 total changes its xs, and this is only a value: put it in a let mut first / total([1, 2, 3])   (meant 6)
+ok    a number counted down: C030 1:57 n is a parameter and cannot change: write mut n to change a copy, or n: &mut Int to change the caller's fix: mut
+      after the fixes: fn digits(mut n: Int) -> Str { let mut s = 0; while n > 0 { n /= 10; s += 1; } str(s) } / digits(123) => 3 
+ok    its own type comes back in an Option: C030 2:37 p is a parameter and cannot change: write p: &mut P, and &mut in front of it in each call, to change the caller's, or mut p for a copy fix: &mut
+      after the fixes: struct P { life: Int } / fn hit(p: &mut P, n: Int) -> Option<P> { p.life -= n; Some(p) } / let mut p = P { life: 10 }; / p = hit(&mut p, 3)?; / p.life => 7 
+WRONG two parameters, one changes the other: C030 1:45 to is a parameter and cannot change: write to: &mut [Int], and &mut in front of it in each call, to change the caller's, or mut to for a copy fix: &mut || C030 1:53 from is a parameter and cannot change: write from: &mut [Int], and &mut in front of it in each call, to change the caller's, or mut from for a copy fix: &mut
+      after the fixes: fn move_to(from: &mut [Int], to: &mut [Int]) -> Int { to.push(from.pop()?); to.len() } / let mut a = [5]; / let mut b = [1]; / move_to(&mut a, &mut b); / b => 1 / 5   (meant [1, 5])
+ok    a function that calls itself: C030 2:55 t is a parameter and cannot change: write t: &mut T, and &mut in front of it in each call, to change the caller's, or mut t for a copy fix: &mut
+      after the fixes: struct T { n: Int } / fn down(t: &mut T, k: Int) -> Int { if k == 0 { 0 } else { t.n += 1; down(t, k - 1) } } / let mut t = T { n: 0 }; / down(&mut t, 3); / t.n => 3 
+WRONG assignment of the result back: C030 1:38 xs is a parameter and cannot change: write xs: &mut [Int], and &mut in front of it in each call, to change the caller's, or mut xs for a copy fix: mut
+      after the fixes: fn add(mut xs: [Int], x: Int) -> [Int] { xs.push(x); xs } / let mut xs = [1]; / xs = add(xs, 2); / xs => 1 / 2   (meant [1, 2])
+ok    a result of the same type that is no copy: C030 2:29 p is a parameter and cannot change: write p: &mut P, and &mut in front of it in each call, to change the caller's, or mut p for a copy fix: mut
+      after the fixes: struct P { life: Int } / fn hit(mut p: P, n: Int) -> P { p.life -= n; p } / let mut p = P { life: 10 }; / p = hit(p, 3); / p.life => 7 
+no fix a name that hides its place: C030 4:1 t is a copy of t.t, there are no references: give it another name, and write t.t here
+no fix a number on the left: C023 3:1 * does not work on Float and V: the type on the left decides, so write V { x: 2 } * 2.0, which calls V::mul
+ok    a number on the left, in a longer one: C023 4:13 * does not work on Int and V: the type on the left decides, so write v * 2, which calls V::mul fix: v * 2
+      after the fixes: struct V { x: Float } / impl V { fn mul(self, k: Float) -> V { V { x: self.x * k } } fn add(self, o: V) -> V { V { x: self.x + o.x } } } / let v = V { x: 2 }; / let r = v + v * 2 * 3; / r.x => 14.0 
+no fix a sum on the left: C023 4:1 * does not work on Float and V: the type on the left decides, so write v * (1.0 + 2.0), which calls V::mul
+no fix a text in front of a path: the order means something: C023 4:1 + does not work on Str and Path: the type on the left decides, and Path::add is for Path on the left
+no fix a list in front of a bag: C023 4:1 + does not work on [Int] and Bag: the type on the left decides, and Bag::add is for Bag on the left
+no fix a number in front of digits: C023 4:1 + does not work on Int and D: the type on the left decides, and D::add is for D on the left, as in d + 1
+no fix the sides have effects: C023 5:9 * does not work on Float and V: the type on the left decides, so write V { x: 1 } * two(), which calls V::mul
+no fix AddAssign as in Rust: P007 2:6 `a += b` is `a = a + b`, which calls `add` of V: leave this `impl` out
+ok    a parameter of an operator that changes: C030 2:36 self cannot change: write mut self to change a copy, or &mut self to change the caller's fix: mut
+      after the fixes: struct V { n: Int } / impl V { fn add(mut self, o: V) -> V { self.n += o.n; self } } / (V { n: 1 } + V { n: 2 }).n => 3 
+ok    a vector as a parameter with +=: C030 3:23 v is a parameter and cannot change: write v: &mut V, and &mut in front of it in each call, to change the caller's, or mut v for a copy fix: &mut
+      after the fixes: struct V { n: Int } / impl V { fn add(self, o: V) -> V { V { n: self.n + o.n } } } / fn push(v: &mut V, o: V) { v += o; } / let mut a = V { n: 1 }; / push(&mut a, V { n: 2 }); / a.n => 3 
+no fix sum of own ones: C023 3:1 V cannot be added up: only Int and Float can, use .fold(zero, |a, b| a + b) with an add of V
+no fix Neg by hand: C023 3:1 - does not work on V: for that write fn neg(self) -> V in an impl V
+no fix reference in a let that is read after the change: C030 4:1 e is a copy of xs[0], there are no references: write xs[0] for e in every place, which is in lines 4 and 5, and see that it still leads to the same one there
+no fix let mut reference that is read after the change: C030 4:1 e is a copy of xs[0], there are no references: write xs[0] for e in every place, which is in lines 4 and 5, and see that it still leads to the same one there
+WRONG reference to a variable of the loop: C030 2:36 r is a copy of g[i], there are no references: write g[i] here fix: g[i]
+      after the fixes: let mut g = [[1], [2]]; / for i in 0..2 { let r = &mut g[i]; g[i].push(9); } / g => [[1,9],[2,9]]   (meant [[1, 9], [2, 9]])
+no fix a number as a parameter, nothing comes back: C030 1:18 n is a copy that changes here, and nothing reads it after that: write n: &mut Int, and &mut in front of it in each call, to change the caller's, or mut n if that is meant
+no fix a text as a parameter, nothing comes back: C030 1:26 s is a copy that changes here, and nothing reads it after that: write s: &mut Str, and &mut in front of it in each call, to change the caller's, or mut s if that is meant
+no fix items that are changed and collected: the old list is used later: C030 3:15 x is a copy of a part: write &mut before what for goes over, to change that, or let mut x = x; to change a copy
+no fix the same with a struct: C030 4:15 p is a copy of a part: write &mut before what for goes over, to change that, or let mut p = p; to change a copy
+no fix the same in a match with a value: C030 2:32 n is a copy of a part: write &mut before what match looks at, to change that, or let mut n = n; to change a copy
+no fix mut in the pattern of a for: C030 3:19 x is a copy of a part: write &mut before what for goes over, to change that, or let mut x = x; to change a copy
+ok    number variable on the left: C023 5:1 * does not work on Int and V: the type on the left decides, so write v * k, which calls V::mul fix: v * k
+      after the fixes: struct V { x: Int } / impl V { fn mul(self, k: Int) -> V { V { x: self.x * k } } } / let k = 2; / let v = V { x: 2 }; / (v * k).x => 4 
+
+######## big (740 s)
+two ways from a type of 1 parts              own        99 bytes    0.4 s  exit 2  97 MB  C025 1:55 the copies of functions with type parameters are too many, or their types too large: f is there 22223 times / fn f<T>(x: T, n: Int) -> Int { if n == 0 { 0 } else { f([x], n - 1) + f(Some(x), n - 1) } } /
+two ways from a type of 60 parts             own       279 bytes    0.3 s  exit 2  71 MB  C025 1:55 the copies of functions with type parameters are too many, or their types too large: f is there 5400 times / fn f<T>(x: T, n: Int) -> Int { if n == 0 { 0 } else { f([x], n - 1) + f(Some(x), n - 1) } } /
+two ways from a type of 120 parts            own       459 bytes    1.0 s  exit 2  66 MB  C025 1:55 the copies of functions with type parameters are too many, or their types too large: f is there 3003 times / fn f<T>(x: T, n: Int) -> Int { if n == 0 { 0 } else { f([x], n - 1) + f(Some(x), n - 1) } } /
+two ways from a type of 240 parts            own       819 bytes    1.3 s  exit 2  64 MB  C025 1:71 the copies of functions with type parameters are too many, or their types too large: f is there 1587 times / fn f<T>(x: T, n: Int) -> Int { if n == 0 { 0 } else { f([x], n - 1) + f(Some(x), n - 1) } } /
+wide body, letters turn, 1 parts             own      8895 bytes    0.7 s  exit 2  45 MB  C025 1:8801 the copies of functions with type parameters are too many, or their types too large: f is there 145 times / ...(x, x, x); let y397 = (x, x, x); let y398 = (x, x, x); let y399 = (x, x, x); if n == 0 { 0 } else { f(b, a, c
+wide body, letters turn, 60 parts            own      9074 bytes    0.8 s  exit 2  53 MB  C025 1:8830 the copies of functions with type parameters are too many, or their types too large: f is there 93 times / ...(x, x, x); let y397 = (x, x, x); let y398 = (x, x, x); let y399 = (x, x, x); if n == 0 { 0 } else { f(b, a, c,
+wide body, letters turn, 240 parts           own      9614 bytes    0.3 s  exit 2  39 MB  C025 1:8830 the copies of functions with type parameters are too many, or their types too large: f is there 6 times / ...(x, x, x); let y397 = (x, x, x); let y398 = (x, x, x); let y399 = (x, x, x); if n == 0 { 0 } else { f(b, a, c,
+chain of 300, the need at the end            own     10923 bytes    0.1 s  exit 0  11 MB  ok /
+chain of 1000, the need at the end           own     36825 bytes    0.3 s  exit 0  12 MB  ok /
+chain of 3000, the need at the end           own    114825 bytes    1.6 s  exit 0  23 MB  ok /
+chain of 8000, the need at the end           own    309825 bytes   13.6 s  exit 0  50 MB  ok /
+the same, the other way round 1000           own     36825 bytes    0.2 s  exit 0  12 MB  ok /
+the same, the other way round 3000           own    114825 bytes    0.3 s  exit 0  23 MB  ok /
+the same, the other way round 8000           own    309825 bytes    0.6 s  exit 0  50 MB  ok /
+100 functions that all call each other       own     14376 bytes    0.3 s  exit 0  11 MB  ok /
+400 functions that all call each other       own    190176 bytes    1.3 s  exit 0  55 MB  ok /
+50 letters that go round                     own      1191 bytes    0.3 s  exit 0  11 MB  ok /
+250 letters that go round                    own      6391 bytes    0.9 s  exit 0  11 MB  ok /
+10 for in each other, not lent               own     25063 bytes    0.1 s  exit 0  11 MB  ok /
+10 for in each other, not lent               main    25063 bytes    0.3 s  exit 0  11 MB  ok /
+10 match in each other, not lent             own     25136 bytes    0.3 s  exit 0  12 MB  ok /
+10 match in each other, not lent             main    25136 bytes    0.3 s  exit 0  11 MB  ok /
+30 for in each other, not lent               own     25403 bytes    0.4 s  exit 0  12 MB  ok /
+30 for in each other, not lent               main    25403 bytes    0.4 s  exit 0  11 MB  ok /
+30 match in each other, not lent             own     25616 bytes    0.2 s  exit 0  12 MB  ok /
+30 match in each other, not lent             main    25616 bytes    0.4 s  exit 0  11 MB  ok /
+60 for in each other, not lent               own     25913 bytes    0.1 s  exit 0  12 MB  ok /
+60 for in each other, not lent               main    25913 bytes    0.1 s  exit 0  11 MB  ok /
+60 match in each other, not lent             own     26336 bytes    0.1 s  exit 0  12 MB  ok /
+60 match in each other, not lent             main    26336 bytes    0.2 s  exit 0  11 MB  ok /
+200 uses in 40 open turns                    own     36016 bytes    0.1 s  exit 0  14 MB  ok /
+800 uses in 40 open turns                    own    138016 bytes    0.7 s  exit 0  35 MB  ok /
+a generic call in itself, pairs, 7 deep      own        57 bytes    0.3 s  exit 0  11 MB  ok /
+a generic call in itself, pairs, 20 deep     own        96 bytes    0.2 s  exit 2  11 MB  C023 2:1 this type has more than 2,000 parts: declare a struct for what is there several times, which counts as one / p(p(p(p(p(p(p(p(p(p(p(p(p(p(p(p(p(p(p(p(1)))))))))))))))))))) / C023 2:21 this type has more than 2,000 parts: decla
+the same without a T, 20 lets                own       403 bytes    0.2 s  exit 2  11 MB  C023 2:173 this type has more than 2,000 parts: declare a struct for what is there several times, which counts as one / ...a6 = (a5, a5);let a7 = (a6, a6);let a8 = (a7, a7);let a9 = (a8, a8);let a10 = (a9, a9);let a11 = (a10, a10);l
+the same without a T, 20 lets                main      403 bytes    3.5 s  exit 0  566 MB  ok /
+a pair of the pair before, 9 times           own       174 bytes    0.1 s  exit 0  11 MB  ok /
+a pair of the pair before, 10 times          own       193 bytes    0.1 s  exit 2  11 MB  C023 2:173 this type has more than 2,000 parts: declare a struct for what is there several times, which counts as one / ...a2 = (a1, a1);let a3 = (a2, a2);let a4 = (a3, a3);let a5 = (a4, a4);let a6 = (a5, a5);let a7 = (a6, a6);let a
+a pair of the pair before, 11 times          own       214 bytes    0.0 s  exit 2  11 MB  C023 2:173 this type has more than 2,000 parts: declare a struct for what is there several times, which counts as one / ...= (a2, a2);let a4 = (a3, a3);let a5 = (a4, a4);let a6 = (a5, a5);let a7 = (a6, a6);let a8 = (a7, a7);let a9 =
+a pair of the pair before, 22 times          own       445 bytes    0.0 s  exit 2  11 MB  C023 2:173 this type has more than 2,000 parts: declare a struct for what is there several times, which counts as one / ...a6 = (a5, a5);let a7 = (a6, a6);let a8 = (a7, a7);let a9 = (a8, a8);let a10 = (a9, a9);let a11 = (a10, a10);l
+1000 expressions of 1,900 parts              own      8724 bytes    0.3 s  exit 0  37 MB  ok /
+2400 expressions of 1,900 parts              own     12924 bytes    1.8 s  exit 0  78 MB  ok /
+2700 expressions of 1,900 parts              own     13824 bytes    0.9 s  exit 0  87 MB  ok /
+a copy with 400 * 2 expressions of 250 parts own     11591 bytes    0.1 s  exit 0  21 MB  ok /
+a copy with 500 * 2 expressions of 250 parts own     14291 bytes    0.1 s  exit 0  25 MB  ok /
+a copy with 600 * 2 expressions of 250 parts own     16991 bytes    0.2 s  exit 0  28 MB  ok /
+20 levels of map over pairs                  own       635 bytes    0.1 s  exit 2  11 MB  C023 2:257 this type has more than 2,000 parts: declare a struct for what is there several times, which counts as one / ...));let x7 = x6.map(|q| (q, [q]));let x8 = x7.map(|q| (q, [q]));let x9 = x8.map(|q| (q, [q]));let x10 = x9.map
+1000 lets with an own +, known late          own     22804 bytes    0.3 s  exit 0  11 MB  ok /
+4000 lets with an own +, known late          own    100804 bytes    1.3 s  exit 0  16 MB  ok /
+
+######## fixes on known programs (778 s)
+Traceback (most recent call last):
+  File "~/.labctl-work/tanda-pc-tanda-review-own/review/fixes.py", line 61, in <module>
+    if got is None or got['printed'] != want: c['skipped: refused or unlike the model before'] += 1; continue
+                      ~~~^^^^^^^^^^^
+KeyError: 'printed'
+
+######## the same text for rustc (778 s)
+~/.cargo/bin/rustc
+programs 700 accepted by rustc 700
+== as written, accepted: OTHER THAN RUST seed 1 ['let from a let']
+ first: []
+  for _ in 0..2 { let e1 = &mut w.es[0]; let b = e1; b.life += 3; println!("{}", b.life); }
+ now:
+
+  for _ in 0..2 { let e1 = &mut w.es[0]; let b = e1; b.life += 3; println!("{}", b.life); }
+
+ rust ['6', '9', '9', '0', '6', '1', '1', '2', '4', '5', '6', '9', '7', '1', '0', '0', '1', '2']
+ here ['C030', '11:73', 'e', 'is', 'a', 'copy', 'of', 'self.es[i],', 'there', 'are', 'no', 'references:', 'write', 'self.es[i]', 'for', 'e', 'in', 'every', 'place,', 'which', 'is', 'in', 'line', '11,', 'and', 'see', 'that', 'it', 'still', 'leads', 'to', 'the', 'same', 'one', 'there', 'fn', 'hit(&mut', 'self,', 'i:', 'usize,']
+== as written, accepted: OTHER THAN RUST seed 2 ['let in a let']
+ first: []
+  let e1 = &mut w.es[0]; let c = e1.clone(); println!("{}", c.kind); *e1 = E { life: 5, kind: 0 };
+ now:
+
+  let e1 = &mut w.es[0]; let c = e1.clone(); println!("{}", c.kind); *e1 = E { life: 5, kind: 0 };
+
+ rust ['0', '5', '0', '6', '1', '1', '2', '4', '5', '6', '9', '7', '1', '0', '0', '1', '2']
+ here ['C030', '11:73', 'e', 'is', 'a', 'copy', 'of', 'self.es[i],', 'there', 'are', 'no', 'references:', 'write', 'self.es[i]', 'for', 'e', 'in', 'every', 'place,', 'which', 'is', 'in', 'line', '11,', 'and', 'see', 'that', 'it', 'still', 'leads', 'to', 'the', 'same', 'one', 'there', 'fn', 'hit(&mut', 'self,', 'i:', 'usize,']
+== as written, accepted: OTHER THAN RUST seed 3 ['let from a let']
+ first: []
+  let e1 = &mut w.es[i % 3]; let b = e1; b.life += 2; println!("{}", b.life);
+ now:
+
+  let e1 = &mut w.es[i % 3]; let b = e1; b.life += 2; println!("{}", b.life);
+
+ rust ['8', '3', '0', '8', '1', '1', '2', '4', '5', '6', '9', '7', '1', '0', '0', '1', '2']
+ here ['C030', '11:73', 'e', 'is', 'a', 'copy', 'of', 'self.es[i],', 'there', 'are', 'no', 'references:', 'write', 'self.es[i]', 'for', 'e', 'in', 'every', 'place,', 'which', 'is', 'in', 'line', '11,', 'and', 'see', 'that', 'it', 'still', 'leads', 'to', 'the', 'same', 'one', 'there', 'fn', 'hit(&mut', 'self,', 'i:', 'usize,']
+== as written, accepted: OTHER THAN RUST seed 4 ['option']
+ first: []
+  for _ in 0..2 { if let Some(e1) = w.opt.as_mut() { e1.kind = e1.life * 2; e1.kind = e1.life * 2; } }
+ now:
+
+  for _ in 0..2 { if let Some(e1) = w.opt.as_mut() { e1.kind = e1.life * 2; e1.kind = e1.life * 2; } }
+
+ rust ['3', '0', '6', '1', '1', '2', '4', '5', '6', '9', '7', '1', '0', '0', '1', '2']
+ here ['C030', '11:73', 'e', 'is', 'a', 'copy', 'of', 'self.es[i],', 'there', 'are', 'no', 'references:', 'write', 'self.es[i]', 'for', 'e', 'in', 'every', 'place,', 'which', 'is', 'in', 'line', '11,', 'and', 'see', 'that', 'it', 'still', 'leads', 'to', 'the', 'same', 'one', 'there', 'fn', 'hit(&mut', 'self,', 'i:', 'usize,']
+== as written, accepted: OTHER THAN RUST seed 5 ['last_mut or find', 'enumerate', 'iter_mut']
+ first: []
+  for _ in 0..2 { if let Some(e1) = w.es.first_mut() { e1.life += 1; let c = e1.clone(); println!("{}", c.kind); } }
+  for (j, e2) in w.es.iter_mut().enumerate() { let c = e2.clone(); println!("{}", c.kind); println!("{}", e2.life); println!("{}", j); }
+  for _ in 0..2 { for e3 in w.es.iter_mut() { s += e3.life; e3.kind = e3.life * 2; } }
+ now:
+
+  for _ in 0..2 { if let Some(e1) = w.es.first_mut() { e1.life += 1; let c = e1.clone(); println!("{}", c.kind); } }
+  for (j, e2) in w.es.iter_mut().enumerate() { let c = e2.clone(); println!("{}", c.kind); println!("{}", e2.life); println!("{}", j); }
+  for _ in 0..2 { for e3 in w.es.iter_mut() { s += e3.life; e3.kind = e3.life * 2; } }
+
+ rust ['0', '0', '0', '5', '0', '1', '6', '1', '2', '1', '2', '5', '10', '6', '12', '1', '2', '4', '5', '6', '9', '7', '1', '0', '24', '1', '2']
+ here ['C030', '11:73', 'e', 'is', 'a', 'copy', 'of', 'self.es[i],', 'there', 'are', 'no', 'references:', 'write', 'self.es[i]', 'for', 'e', 'in', 'every', 'place,', 'which', 'is', 'in', 'line', '11,', 'and', 'see', 'that', 'it', 'still', 'leads', 'to', 'the', 'same', 'one', 'there', 'fn', 'hit(&mut', 'self,', 'i:', 'usize,']
+   700 as written, accepted: OTHER THAN RUST
+
+######## texts (892 s)
+-- crates/check/tests/refuses.rs text 478 []
+   own:  '2 {"ok":false,"errors":[{"code":"C030","line":1,"column":23,"msg":"n is a parameter and cannot change: write mut n to change a copy, or n: &mut Int to change the caller\'s","fix":"mut "}]}'
+   main: '2 {"ok":false,"errors":[{"code":"C030","line":1,"column":23,"msg":"n is a parameter and cannot change: begin with let mut n = n, and give the new value back","fix":" let mut n = n;"}]}'
+-- crates/syntax/src/tests/errors.rs text 119 []
+   own:  '2 {"ok":false,"errors":[{"code":"C010","line":1,"column":6,"msg":"no type \\"Row\\"","fix":null}]}'
+   main: '2 {"ok":false,"errors":[{"code":"P007","line":1,"column":1,"msg":"there is no such thing here, write functions: `fn area(s: Shape) -> Float`, called as `s.area()`","fix":null}]}'
+texts 2709 compared 978 same 976 different 2 that run in main 363
+
+######## own tests (1092 s)
+     Running unittests src/lib.rs (target/debug/build/tanda-check/d8d597191049fa29/out/tanda_check-d8d597191049fa29)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/accepts.rs (target/debug/build/tanda-check/3d025b6183f1160e/out/accepts-3d025b6183f1160e)
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.49s
+     Running tests/changes.rs (target/debug/build/tanda-check/2548c7b19c886f4f/out/changes-2548c7b19c886f4f)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.45s
+     Running tests/files.rs (target/debug/build/tanda-check/77aa3d8062390dab/out/files-77aa3d8062390dab)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests/lends.rs (target/debug/build/tanda-check/43e75ac41cf63362/out/lends-43e75ac41cf63362)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.71s
+     Running tests/letters.rs (target/debug/build/tanda-check/c69f6a28fe493855/out/letters-c69f6a28fe493855)
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.50s
+     Running tests/methods.rs (target/debug/build/tanda-check/dd2263644b3eaa58/out/methods-dd2263644b3eaa58)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+     Running tests/mixed.rs (target/debug/build/tanda-check/270cc8645e0486cb/out/mixed-270cc8645e0486cb)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.97s
+     Running tests/operators.rs (target/debug/build/tanda-check/bd7192025cd5194e/out/operators-bd7192025cd5194e)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+     Running tests/programs.rs (target/debug/build/tanda-check/35fad84591b291a8/out/programs-35fad84591b291a8)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/refuses.rs (target/debug/build/tanda-check/1a21e856c6e11d86/out/refuses-1a21e856c6e11d86)
+test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.56s
+     Running tests/runs.rs (target/debug/build/tanda-check/83dd787a7151fe5c/out/runs-83dd787a7151fe5c)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+######## end (1201 s)

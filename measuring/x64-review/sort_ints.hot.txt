@@ -1,0 +1,515 @@
+total 487528487
+     167996246  34.5%  core::slice::sort::unstable::quicksort::quicksort::<i64, <i64 as core::cmp::PartialOrd>::lt>'2
+      65000000  13.3%  <tanda_rt::run::Runtime>::words_of'2
+      61000153  12.5%  <tanda_rt::run::Runtime>::words_of
+      47001998   9.6%  MACHINE CODE
+      33061718   6.8%  free
+      26086970   5.4%  malloc
+      24000241   4.9%  <tanda_std::lists::TABLE::{closure#10} as core::ops::function::FnOnce<(&[tanda_core::value::Value], &[tanda_co
+      19421406   4.0%  core::slice::sort::unstable::quicksort::quicksort::<i64, <i64 as core::cmp::PartialOrd>::lt>
+      16000000   3.3%  core::ptr::drop_glue::<tanda_core::value::Value>'2
+      12000058   2.5%  <alloc::sync::Arc<alloc::vec::Vec<tanda_core::value::Value>>>::drop_slow
+       7500055   1.5%  <alloc::vec::Vec<tanda_core::value::Value> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<tanda_core
+       4124634   0.8%  core::slice::sort::shared::pivot::median3_rec::<i64, <i64 as core::cmp::PartialOrd>::lt>'2
+       1388462   0.3%  core::slice::sort::shared::pivot::median3_rec::<i64, <i64 as core::cmp::PartialOrd>::lt>
+       1001651   0.2%  0x0000000000197bc0
+        314565   0.1%  0x0000000000010720
+        164029   0.0%  0x00000000000b2500
+        129270   0.0%  tanda_x64::compile
+         93579   0.0%  0x000000000000ba10
+         81818   0.0%  <str>::trim_matches::<<char>::is_whitespace>
+         77337   0.0%  0x00000000000b21e0
+         54727   0.0%  0x000000000000c600
+         46031   0.0%  0x0000000000070870
+         42723   0.0%  <tanda_lower::Lower>::job
+         38740   0.0%  <core::hash::sip::Hasher<core::hash::sip::Sip13Rounds> as core::hash::Hasher>::write
+         38553   0.0%  <alloc::raw_vec::RawVecInner>::finish_grow
+         38213   0.0%  tanda_core::types::signature
+         36491   0.0%  tanda_core::types::split
+         30699   0.0%  0x000000000002b4a0
+         24959   0.0%  <tanda_x64::enc::Asm>::op
+         24876   0.0%  <std::sync::once::Once>::call_once_force::<<std::sync::once_lock::OnceLock<std::collections::hash::map::HashMa
+         23403   0.0%  tanda_core::types::parse
+         22178   0.0%  __strtoul_internal
+         21560   0.0%  <std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&alloc::boxed::Box<str>>
+         20084   0.0%  0x000000000000b880
+         18391   0.0%  tanda_x64::regs::give::{closure#8}
+         17664   0.0%  realloc
+         16758   0.0%  <std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&alloc::string::String>
+         16383   0.0%  0x00000000000b1070
+         15300   0.0%  tanda_x64::emit::function
+         14701   0.0%  <alloc::vec::Vec<tanda_core::types::Type> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<tanda_core:
+who asks for memory:
+     1000000 malloc by <tanda_rt::run::Runtime>::words_of'2
+what machine code calls (calls, instructions with all inside):
+           1      485435653 0x00000000156bb000
+           1      438347478 tanda_rt::table::at::<30>
+dearest calls:
+       50318      718896706 core::slice::sort::unstable::quicksort::quicksort::<i64, <i64 as core: -> core::slice::sort::unstable::quicksort::quicksort::<i64, <i64 as core::cmp::Part
+           3      486846219 clone -> 0x00000000000a3be0
+           3      486807945 0x00000000000a3be0 -> <std::sys::thread::unix::Thread>::new::thread_start
+           1      486349266 <std::sys::thread::unix::Thread>::new::thread_start -> <std::thread::lifecycle::spawn_unchecked<tanda::run::run<tanda::output::Shown>::
+           1      486348880 <std::thread::lifecycle::spawn_unchecked<tanda::run::run<tanda::output -> std::sys::backtrace::__rust_begin_short_backtrace::<tanda::run::run<tanda::outpu
+           1      486261253 std::sys::backtrace::__rust_begin_short_backtrace::<tanda::run::run<ta -> tanda_native::run
+           1      486260494 tanda_native::run -> <tanda_native::run::{closure#0} as core::ops::function::FnOnce<(usize,)>>::call_
+           1      485435692 <tanda_native::run::{closure#0} as core::ops::function::FnOnce<(usize, -> tanda_rt::enter::enter
+           1      485435673 tanda_rt::enter::enter -> 0x00000000156bb660
+           1      485435653 MACHINE CODE -> 0x00000000156bb000
+           1      438347478 MACHINE CODE -> tanda_rt::table::at::<30>
+           1      438347387 tanda_rt::table::at::<30> -> <tanda_rt::run::Rt>::call
+           1      438347215 <tanda_rt::run::Rt>::call -> <tanda_rt::run::Rt>::called
+           1      217845314 <tanda_rt::run::Rt>::called -> <tanda_std::lists::TABLE::{closure#10} as core::ops::function::FnOnce<(&[tanda_c
+           1      193771226 <tanda_std::lists::TABLE::{closure#10} as core::ops::function::FnOnce< -> core::slice::sort::unstable::ipnsort::<i64, <i64 as core::cmp::PartialOrd>::lt>
+           1      193770928 core::slice::sort::unstable::ipnsort::<i64, <i64 as core::cmp::Partial -> core::slice::sort::unstable::quicksort::quicksort::<i64, <i64 as core::cmp::Part
+           1      185000739 <tanda_rt::run::Rt>::called -> <tanda_rt::run::Runtime>::words_of
+          17      174296470 core::slice::sort::unstable::quicksort::quicksort::<i64, <i64 as core: -> core::slice::sort::unstable::quicksort::quicksort::<i64, <i64 as core::cmp::Part
+     1000000       91000000 <tanda_rt::run::Runtime>::words_of -> <tanda_rt::run::Runtime>::words_of'2
+     1000000       33000000 <tanda_rt::run::Runtime>::words_of -> free
+           2       28000320 <tanda_rt::run::Rt>::called -> core::ptr::drop_glue::<tanda_core::value::Value>
+           2       28000296 core::ptr::drop_glue::<tanda_core::value::Value> -> <alloc::sync::Arc<alloc::vec::Vec<tanda_core::value::Value>>>::drop_slow
+     1000000       26000000 <tanda_rt::run::Runtime>::words_of'2 -> malloc
+     2000000       16000000 <alloc::sync::Arc<alloc::vec::Vec<tanda_core::value::Value>>>::drop_sl -> core::ptr::drop_glue::<tanda_core::value::Value>'2
+           1        7500587 <tanda_rt::run::Rt>::called -> <tanda_rt::run::Rt>::values
+           1        7500479 <tanda_rt::run::Rt>::values -> <tanda_rt::run::Runtime>::to_value
+           1        7500335 <tanda_rt::run::Runtime>::to_value -> <alloc::vec::Vec<tanda_core::value::Value> as alloc::vec::spec_from_iter_nested:
+       23924        5460044 core::slice::sort::unstable::quicksort::quicksort::<i64, <i64 as core: -> core::slice::sort::shared::pivot::median3_rec::<i64, <i64 as core::cmp::PartialO
+       71817        4124634 core::slice::sort::shared::pivot::median3_rec::<i64, <i64 as core::cmp -> core::slice::sort::shared::pivot::median3_rec::<i64, <i64 as core::cmp::PartialO
+       40068        2149308 core::slice::sort::shared::pivot::median3_rec::<i64, <i64 as core::cmp -> core::slice::sort::shared::pivot::median3_rec::<i64, <i64 as core::cmp::PartialO
+       28006         840180 core::slice::sort::unstable::quicksort::quicksort::<i64, <i64 as core: -> 0x0000000000197bc0
+           1         566054 0x00000000000232c0 -> 0x0000000000023e60
+           1         565434 0x0000000000023e60 -> 0x0000000000022cc0
+           1         550201 0x0000000000022cc0 -> 0x0000000000024720
+           6         506112 0x0000000000024720 -> 0x00000000000144e0
+           4         505956 0x00000000000144e0 -> 0x0000000000010720
+           1         467830 <tanda_native::run::{closure#0} as core::ops::function::FnOnce<(usize, -> tanda_x64::compile
+           1         448168 <std::sys::thread::unix::Thread>::new::thread_start -> <std::thread::lifecycle::spawn_unchecked<tanda_check::check::{closure#0}::{closu
+           1         447669 <std::thread::lifecycle::spawn_unchecked<tanda_check::check::{closure# -> std::sys::backtrace::__rust_begin_short_backtrace::<tanda_check::check::{closure
+           1         447402 std::sys::backtrace::__rust_begin_short_backtrace::<tanda_check::check -> <tanda_check::Cx>::program
+           1         445512 <tanda_check::Cx>::program -> <tanda_check::Cx>::body
+           1         431176 <tanda_check::Cx>::body -> <tanda_check::Cx>::block
+           2         429320 <tanda_check::Cx>::block -> <tanda_check::Cx>::expr
+           1         341450 <tanda_check::Cx>::expr -> <core::ops::range::Range<u16> as core::iter::traits::iterator::Iterator>::try_fo
+           1         337714 <core::ops::range::Range<u16> as core::iter::traits::iterator::Iterato -> <std::sync::once_lock::OnceLock<alloc::vec::Vec<tanda_core::types::Signature>>>:
+           1         337695 <std::sync::once_lock::OnceLock<alloc::vec::Vec<tanda_core::types::Sig -> <std::sys::sync::once::futex::Once>::call
+           1         337646 <std::sys::sync::once::futex::Once>::call -> <std::sync::once::Once>::call_once_force::<<std::sync::once_lock::OnceLock<alloc
+         171         334542 <std::sync::once::Once>::call_once_force::<<std::sync::once_lock::Once -> tanda_core::types::signature
+           1         234715 <tanda_native::run::{closure#0} as core::ops::function::FnOnce<(usize, -> tanda_lower::lower
+           1         231509 tanda_lower::lower -> <tanda_lower::Lower>::job
+         310         190383 0x0000000000010720 -> 0x000000000000c600
+         170         186237 realloc -> 0x00000000000b4280
+           1         152334 <tanda_lower::Lower>::job -> <tanda_lower::Lower>::go_as
+           1         151707 <tanda_lower::Lower>::go_as -> <tanda_lower::Lower>::go
+        1078         144016 malloc -> 0x00000000000b2500
+         316         139367 0x000000000000c600 -> 0x000000000000ba10
+         171         138151 MACHINE CODE -> 0x0000000000197bc0
+         113         137265 0x00000000000b4280 -> 0x00000000052ba6a0
+         171         133645 tanda_core::types::signature -> <alloc::vec::Vec<tanda_core::types::Type> as alloc::vec::spec_from_iter_nested::
+         179         130725 <alloc::raw_vec::RawVecInner>::finish_grow -> realloc
+           1         120297 tanda_x64::compile -> tanda_x64::emit::function
+           1         115214 0x00000000000232c0 -> (below main)
+           1         115202 (below main) -> (below main)
+           1         114640 (below main) -> 0x000000000002a580
+           1         114585 0x000000000002a580 -> main
+           1         114576 main -> std::rt::lang_start_internal
+           1          93559 std::rt::lang_start_internal -> pthread_getattr_np
+          77          88310 <alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<all -> <alloc::raw_vec::RawVecInner>::finish_grow
+           1          87276 <tanda_native::run::{closure#0} as core::ops::function::FnOnce<(usize, -> <tanda_rt::run::Run>::new
+           2          86815 <tanda_lower::Lower>::go_as'2 -> <tanda_lower::Lower>::go'2
+found 99 % of it in the code
+by function: [('f0', 47001215)]
+
+f0 main: 4 (0.0%)
+             1       0  push   rbx
+             1       1  push   rbp
+             1       2  push   r12
+             1       4  sub    rsp,0x20
+
+f0 b0: 8 (0.0%)
+             1       8  mov    esi,0x1
+             1       d  mov    rdi,r15
+             1      10  xor    edx,edx
+             1      12  mov    r10,QWORD PTR [r15+0x18]
+             1      16  call   QWORD PTR [r10+0x70]
+             1      1a  xor    ecx,ecx
+             1      1c  mov    rsi,rax
+             1      1f  jmp    0xef
+             0      24  nop    WORD PTR [rax+rax*1+0x0]
+             0      2d  nop    DWORD PTR [rax]
+
+f0 b2: 2000000 (0.4%)
+       1000000      30  sub    QWORD PTR [r15],0x1
+       1000000      34  js     0x313
+
+f0 b7: 4000000 (0.8%)
+       1000000      3a  lea    r8,[rcx+0x1]
+       1000000      3e  mov    rax,rcx
+       1000000      41  imul   rax,rcx
+       1000000      45  jo     0x371
+
+f0 b9: 13000000 (2.7%)
+       1000000      4b  mov    r11,rax
+       1000000      4e  movabs rax,0x8637a2a24e5ace35
+       1000000      58  imul   r11
+       1000000      5b  add    rdx,r11
+       1000000      5e  sar    rdx,0x13
+       1000000      62  mov    r10,r11
+       1000000      65  shr    r10,0x3f
+       1000000      69  add    r10,rdx
+       1000000      6c  imul   r10,r10,0xf4243
+       1000000      73  mov    rdx,r11
+       1000000      76  sub    rdx,r10
+       1000000      79  imul   rax,rdx,0x269
+       1000000      80  jo     0x396
+
+f0 b11: 22000000 (4.5%)
+       1000000      86  mov    r11,rax
+       1000000      89  movabs rax,0x8638528eeed008e7
+       1000000      93  imul   r11
+       1000000      96  add    rdx,r11
+       1000000      99  sar    rdx,0x13
+       1000000      9d  mov    r10,r11
+       1000000      a0  shr    r10,0x3f
+       1000000      a4  add    r10,rdx
+       1000000      a7  imul   r10,r10,0xf422f
+       1000000      ae  mov    rdi,r11
+       1000000      b1  sub    rdi,r10
+       1000000      b4  mov    rcx,QWORD PTR [rsi+0x10]
+       1000000      b8  mov    rdx,QWORD PTR [rsi+0x18]
+       1000000      bc  mov    rax,QWORD PTR [rsi]
+       1000000      bf  cmp    rax,0x1
+       1000000      c3  sete   al
+       1000000      c6  movzx  eax,al
+       1000000      c9  cmp    rcx,rdx
+       1000000      cc  mov    r11d,0x0
+       1000000      d2  cmovge rax,r11
+       1000000      d6  test   rax,rax
+       1000000      d9  je     0x3bd
+
+f0 b14: 4000000 (0.8%)
+       1000000      df  mov    QWORD PTR [rsi+rcx*8+0x20],rdi
+       1000000      e4  add    rcx,0x1
+       1000000      e8  mov    QWORD PTR [rsi+0x10],rcx
+       1000000      ec  mov    rcx,r8
+
+f0 b1: 2000002 (0.4%)
+       1000001      ef  cmp    rcx,0xf4240
+       1000001      f6  jl     0x30
+
+f0 b15: 11 (0.0%)
+             1      fc  mov    QWORD PTR [rsp+0x10],rsi
+             1     101  mov    edx,0x3
+             1     106  mov    rdi,r15
+             1     109  mov    QWORD PTR [r15+0x28],rsi
+             1     10d  xor    esi,esi
+             1     10f  mov    r10,QWORD PTR [r15+0x18]
+             1     113  call   QWORD PTR [r10+0xf0]
+             1     11a  mov    r12,QWORD PTR [r15+0x28]
+             1     11e  mov    rsi,QWORD PTR [rsp+0x10]
+             1     123  test   rax,rax
+             1     126  jne    0x355
+
+f0 b16: 19 (0.0%)
+             1     12c  test   rsi,rsi
+             1     12f  je     0x146
+             1     131  mov    r11,QWORD PTR [rsi]
+             1     134  test   r11,r11
+             1     137  js     0x146
+             1     139  sub    r11,0x1
+             1     13d  mov    QWORD PTR [rsi],r11
+             1     140  je     0x524
+             1     146  test   r12,r12
+             1     149  je     0x15c
+             1     14b  mov    r11,QWORD PTR [r12]
+             1     14f  test   r11,r11
+             1     152  js     0x15c
+             1     154  add    r11,0x1
+             1     158  mov    QWORD PTR [r12],r11
+             1     15c  mov    rdx,QWORD PTR [r12+0x10]
+             1     161  test   rdx,rdx
+             1     164  jbe    0x3ff
+             1     16a  xor    eax,eax
+
+f0 b21: 12 (0.0%)
+             1     16c  mov    rcx,QWORD PTR [r12+rax*8+0x20]
+             1     171  test   r12,r12
+             1     174  je     0x187
+             1     176  mov    r11,QWORD PTR [r12]
+             1     17a  test   r11,r11
+             1     17d  js     0x187
+             1     17f  add    r11,0x1
+             1     183  mov    QWORD PTR [r12],r11
+             1     187  mov    rdx,QWORD PTR [r12+0x10]
+             1     18c  cmp    rdx,0x7a120
+             1     193  jbe    0x45e
+             1     199  mov    eax,0x7a120
+
+f0 b26: 4 (0.0%)
+             1     19e  mov    rbx,QWORD PTR [r12+rax*8+0x20]
+             1     1a3  mov    rdx,QWORD PTR [r12+0x10]
+             1     1a8  cmp    rdx,0xffffffffffffffff
+             1     1ac  jbe    0x4a6
+             0     1b2  mov    rax,0xffffffffffffffff
+
+f0 b30: 38 (0.0%)
+             1     1b9  mov    r10,QWORD PTR [r12+rax*8+0x20]
+             1     1be  mov    QWORD PTR [rsp],r10
+             1     1c2  mov    esi,0x1
+             1     1c7  mov    rdi,r15
+             1     1ca  mov    QWORD PTR [r15+0x28],rcx
+             1     1ce  mov    r10,QWORD PTR [r15+0x18]
+             1     1d2  call   QWORD PTR [r10+0xd0]
+             1     1d9  mov    rbp,rax
+             1     1dc  mov    esi,0x1
+             1     1e1  mov    rdi,r15
+             1     1e4  mov    QWORD PTR [r15+0x28],rbx
+             1     1e8  mov    r10,QWORD PTR [r15+0x18]
+             1     1ec  call   QWORD PTR [r10+0xd0]
+             1     1f3  mov    rbx,rax
+             1     1f6  mov    esi,0x1
+             1     1fb  mov    rdi,r15
+             1     1fe  mov    r10,QWORD PTR [rsp]
+             1     202  mov    QWORD PTR [r15+0x28],r10
+             1     206  mov    r10,QWORD PTR [r15+0x18]
+             1     20a  call   QWORD PTR [r10+0xd0]
+             1     211  mov    rcx,rax
+             1     214  mov    QWORD PTR [rsp],rcx
+             1     218  mov    esi,0x5
+             1     21d  mov    rdi,r15
+             1     220  mov    QWORD PTR [r15+0x48],rcx
+             1     224  lea    r10,[rip+0xdf5]        # 0x1020
+             1     22b  mov    QWORD PTR [r15+0x40],r10
+             1     22f  mov    QWORD PTR [r15+0x38],rbx
+             1     233  lea    r10,[rip+0xde6]        # 0x1020
+             1     23a  mov    QWORD PTR [r15+0x30],r10
+             1     23e  mov    QWORD PTR [r15+0x28],rbp
+             1     242  mov    ecx,0x7
+             1     247  mov    edx,0x1
+             1     24c  mov    r10,QWORD PTR [r15+0x18]
+             1     250  call   QWORD PTR [r10+0xa0]
+             1     257  mov    rcx,QWORD PTR [rsp]
+             1     25b  test   rax,rax
+             1     25e  jne    0x4cf
+
+f0 b32: 51 (0.0%)
+             1     264  test   rcx,rcx
+             1     267  je     0x27e
+             1     269  mov    r11,QWORD PTR [rcx]
+             1     26c  test   r11,r11
+             1     26f  js     0x27e
+             1     271  sub    r11,0x1
+             1     275  mov    QWORD PTR [rcx],r11
+             1     278  je     0x533
+             1     27e  test   rbx,rbx
+             1     281  je     0x298
+             1     283  mov    r11,QWORD PTR [rbx]
+             1     286  test   r11,r11
+             1     289  js     0x298
+             1     28b  sub    r11,0x1
+             1     28f  mov    QWORD PTR [rbx],r11
+             1     292  je     0x54f
+             1     298  test   rbp,rbp
+             1     29b  je     0x2b4
+             1     29d  mov    r11,QWORD PTR [rbp+0x0]
+             1     2a1  test   r11,r11
+             1     2a4  js     0x2b4
+             0     2a6  sub    r11,0x1
+             0     2aa  mov    QWORD PTR [rbp+0x0],r11
+             0     2ae  je     0x56b
+             1     2b4  test   r12,r12
+             1     2b7  je     0x2d0
+             1     2b9  mov    r11,QWORD PTR [r12]
+             1     2bd  test   r11,r11
+             1     2c0  js     0x2d0
+             1     2c2  sub    r11,0x1
+             1     2c6  mov    QWORD PTR [r12],r11
+             1     2ca  je     0x587
+             1     2d0  test   r12,r12
+             1     2d3  je     0x2ec
+             1     2d5  mov    r11,QWORD PTR [r12]
+             1     2d9  test   r11,r11
+             1     2dc  js     0x2ec
+             1     2de  sub    r11,0x1
+             1     2e2  mov    QWORD PTR [r12],r11
+             1     2e6  je     0x5a3
+             1     2ec  test   r12,r12
+             1     2ef  je     0x308
+             1     2f1  mov    r11,QWORD PTR [r12]
+             1     2f5  test   r11,r11
+             1     2f8  js     0x308
+             1     2fa  sub    r11,0x1
+             1     2fe  mov    QWORD PTR [r12],r11
+             1     302  je     0x5bf
+             1     308  xor    eax,eax
+             1     30a  add    rsp,0x20
+             1     30e  pop    r12
+             1     310  pop    rbp
+             1     311  pop    rbx
+             1     312  ret
+
+f0 b3: 732 (0.0%)
+            61     313  mov    QWORD PTR [rsp],rcx
+            61     317  mov    QWORD PTR [rsp+0x10],rsi
+            61     31c  mov    esi,0x1
+            61     321  mov    rdi,r15
+            61     324  xor    edx,edx
+            61     326  mov    r10,QWORD PTR [r15+0x18]
+            61     32a  call   QWORD PTR [r10+0x20]
+            61     32e  mov    rcx,QWORD PTR [rsp]
+            61     332  mov    rsi,QWORD PTR [rsp+0x10]
+            61     337  test   rax,rax
+            61     33a  jne    0x355
+            61     340  jmp    0x3a
+
+f0 b12: 247 (0.0%)
+            19     3bd  mov    QWORD PTR [rsp],rcx
+            19     3c1  mov    QWORD PTR [rsp+0x8],rdi
+            19     3c6  mov    QWORD PTR [rsp+0x18],r8
+            19     3cb  mov    edx,0x1
+            19     3d0  mov    rdi,r15
+            19     3d3  xor    ecx,ecx
+            19     3d5  mov    r10,QWORD PTR [r15+0x18]
+            19     3d9  call   QWORD PTR [r10+0x80]
+            19     3e0  mov    rcx,QWORD PTR [rsp]
+            19     3e4  mov    rdi,QWORD PTR [rsp+0x8]
+            19     3e9  mov    r8,QWORD PTR [rsp+0x18]
+            19     3ee  test   rax,rax
+            19     3f1  jne    0x345
+
+f0 b13: 38 (0.0%)
+            19     3f7  mov    rsi,rdx
+            19     3fa  jmp    0xdf
+
+f0 b27: 4 (0.0%)
+             1     4a6  mov    rax,rdx
+             1     4a9  add    rax,0xffffffffffffffff
+             1     4ad  cmp    rax,rdx
+             1     4b0  jb     0x1b9
+
+f0 b31: 45 (0.0%)
+             0     4cf  test   rcx,rcx
+             0     4d2  je     0x4e9
+             0     4d4  mov    r11,QWORD PTR [rcx]
+             0     4d7  test   r11,r11
+             0     4da  js     0x4e9
+             0     4dc  sub    r11,0x1
+             0     4e0  mov    QWORD PTR [rcx],r11
+             0     4e3  je     0x620
+             0     4e9  test   rbx,rbx
+             0     4ec  je     0x503
+             0     4ee  mov    r11,QWORD PTR [rbx]
+             0     4f1  test   r11,r11
+             0     4f4  js     0x503
+             0     4f6  sub    r11,0x1
+             0     4fa  mov    QWORD PTR [rbx],r11
+             0     4fd  je     0x632
+             0     503  test   rbp,rbp
+             0     506  je     0x51f
+             0     508  mov    r11,QWORD PTR [rbp+0x0]
+             0     50c  test   r11,r11
+             0     50f  js     0x51f
+             0     511  sub    r11,0x1
+             0     515  mov    QWORD PTR [rbp+0x0],r11
+             0     519  je     0x644
+             0     51f  jmp    0x485
+             1     524  mov    rdi,r15
+             1     527  mov    r10,QWORD PTR [r15+0x18]
+             1     52b  call   QWORD PTR [r10]
+             1     52e  jmp    0x146
+             1     533  mov    QWORD PTR [rsp+0x8],rdx
+             1     538  mov    rsi,rcx
+             1     53b  mov    rdi,r15
+             1     53e  mov    r10,QWORD PTR [r15+0x18]
+             1     542  call   QWORD PTR [r10]
+             1     545  mov    rdx,QWORD PTR [rsp+0x8]
+             1     54a  jmp    0x27e
+             1     54f  mov    QWORD PTR [rsp+0x8],rdx
+             1     554  mov    rsi,rbx
+             1     557  mov    rdi,r15
+             1     55a  mov    r10,QWORD PTR [r15+0x18]
+             1     55e  call   QWORD PTR [r10]
+             1     561  mov    rdx,QWORD PTR [rsp+0x8]
+             1     566  jmp    0x298
+             0     56b  mov    QWORD PTR [rsp+0x8],rdx
+             0     570  mov    rsi,rbp
+             0     573  mov    rdi,r15
+             0     576  mov    r10,QWORD PTR [r15+0x18]
+             0     57a  call   QWORD PTR [r10]
+             0     57d  mov    rdx,QWORD PTR [rsp+0x8]
+             0     582  jmp    0x2b4
+             0     587  mov    QWORD PTR [rsp+0x8],rdx
+             0     58c  mov    rsi,r12
+             0     58f  mov    rdi,r15
+             0     592  mov    r10,QWORD PTR [r15+0x18]
+             0     596  call   QWORD PTR [r10]
+             0     599  mov    rdx,QWORD PTR [rsp+0x8]
+             0     59e  jmp    0x2d0
+             0     5a3  mov    QWORD PTR [rsp+0x8],rdx
+             0     5a8  mov    rsi,r12
+             0     5ab  mov    rdi,r15
+             0     5ae  mov    r10,QWORD PTR [r15+0x18]
+             0     5b2  call   QWORD PTR [r10]
+             0     5b5  mov    rdx,QWORD PTR [rsp+0x8]
+             0     5ba  jmp    0x2ec
+             1     5bf  mov    QWORD PTR [rsp+0x8],rdx
+             1     5c4  mov    rsi,r12
+             1     5c7  mov    rdi,r15
+             1     5ca  mov    r10,QWORD PTR [r15+0x18]
+             1     5ce  call   QWORD PTR [r10]
+             1     5d1  mov    rdx,QWORD PTR [rsp+0x8]
+             1     5d6  jmp    0x308
+             0     5db  mov    rdi,r15
+             0     5de  mov    r10,QWORD PTR [r15+0x18]
+             0     5e2  call   QWORD PTR [r10]
+             0     5e5  jmp    0x36f
+             0     5ea  mov    rsi,r12
+             0     5ed  mov    rdi,r15
+             0     5f0  mov    r10,QWORD PTR [r15+0x18]
+             0     5f4  call   QWORD PTR [r10]
+             0     5f7  jmp    0x43d
+             0     5fc  mov    rsi,r12
+             0     5ff  mov    rdi,r15
+             0     602  mov    r10,QWORD PTR [r15+0x18]
+             0     606  call   QWORD PTR [r10]
+             0     609  jmp    0x459
+             0     60e  mov    rsi,r12
+             0     611  mov    rdi,r15
+             0     614  mov    r10,QWORD PTR [r15+0x18]
+             0     618  call   QWORD PTR [r10]
+             0     61b  jmp    0x4a1
+             0     620  mov    rsi,rcx
+             0     623  mov    rdi,r15
+             0     626  mov    r10,QWORD PTR [r15+0x18]
+             0     62a  call   QWORD PTR [r10]
+             0     62d  jmp    0x4e9
+             0     632  mov    rsi,rbx
+             0     635  mov    rdi,r15
+             0     638  mov    r10,QWORD PTR [r15+0x18]
+             0     63c  call   QWORD PTR [r10]
+             0     63f  jmp    0x503
+             0     644  mov    rsi,rbp
+             0     647  mov    rdi,r15
+             0     64a  mov    r10,QWORD PTR [r15+0x18]
+             0     64e  call   QWORD PTR [r10]
+             0     651  jmp    0x51f
+             0     656  nop    WORD PTR [rax+rax*1+0x0]
+             0     65f  nop
+             1     660  push   rbx
+             1     661  push   rbp
+             1     662  push   r12
+             1     664  push   r13
+             1     666  push   r14
+             1     668  push   r15
+             1     66a  sub    rsp,0x8
+             1     66e  mov    r15,rdi
+             1     671  mov    r14,QWORD PTR [r15+0x8]
+             1     675  call   0x0
+             1     67a  mov    QWORD PTR [r15+0x28],rdx
+             1     67e  mov    QWORD PTR [r15+0x8],r14
+             1     682  add    rsp,0x8
+             1     686  pop    r15
+             1     688  pop    r14
+             1     68a  pop    r13
+             1     68c  pop    r12
+             1     68e  pop    rbp
+             1     68f  pop    rbx
+             1     690  ret

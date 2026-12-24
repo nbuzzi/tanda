@@ -1,0 +1,3 @@
+needs write("counter.txt")
+for i in 0..10_000 { edit("counter.txt", f"count = {i}\n", f"count = {i + 1}\n"); }
+read("counter.txt").lines().len()

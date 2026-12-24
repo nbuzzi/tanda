@@ -1,0 +1,2 @@
+needs window
+[1, 2].par_map(|n| window(f"w{n}", 50, 50).is_open())

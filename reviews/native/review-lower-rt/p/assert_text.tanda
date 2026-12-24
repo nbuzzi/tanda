@@ -1,0 +1,3 @@
+fn f(s: Str) -> Str { "msg" }
+let s = "abc" + str(1);
+assert s == "b", f(s);

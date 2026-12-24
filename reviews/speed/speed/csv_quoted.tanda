@@ -1,0 +1,3 @@
+struct Row { id: Int, title: Str, text: Str }
+let rows = read("quoted.csv").csv::<Row>();
+f"{rows.len()} {rows[77].text.len()}"

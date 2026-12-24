@@ -1,0 +1,7 @@
+let t = args()[0];
+let j = t.json();
+let back = j.to_json();
+assert back.json() == j;
+let p = try { j.list().map(|o| o.keys()) };
+let q = try { j.list().map(|o| (o.has("id"), o.get("name"), o["a"])) };
+(j, back, p, q)

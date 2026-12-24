@@ -1,0 +1,4 @@
+struct Place { street: Str, city: Str, country: Str }
+struct User { id: Int, name: Str, score: Float, active: Bool, tags: [Str], address: Place, note: Option<Str> }
+let users = read("typed.json").json::<[User]>();
+f"{users.len()} {users[77].address.street}"

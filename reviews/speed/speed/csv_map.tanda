@@ -1,0 +1,2 @@
+let rows = read("typed.csv").csv();
+f"{rows.len()} {rows[77]["name"]}"

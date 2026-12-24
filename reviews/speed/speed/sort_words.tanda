@@ -1,0 +1,2 @@
+let w = read("ascii.txt").words();
+w.sort()[1000]

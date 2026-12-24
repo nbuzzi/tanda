@@ -1,0 +1,13 @@
+[package]
+name = "x"
+version = "0.0.0"
+edition = "2021"
+publish = false
+[workspace]
+[dependencies]
+tanda-window = { path = "../../crates/window" }
+tanda-embed = { path = "../../crates/embed" }
+tanda-host = { path = "../../crates/host" }
+[profile.release]
+debug-assertions = true
+overflow-checks = true

@@ -1,0 +1,4 @@
+let m = (0..500).map(|x| (str(x), x)).to_map();
+let mut s = 0;
+for i in 0..500 { s += m.len(); }
+print(s);

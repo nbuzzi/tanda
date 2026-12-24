@@ -1,0 +1,20 @@
+total 1255447122
+     434940463  34.6%  <tanda_vm::exec::Vm>::run
+     260843409  20.8%  <tanda_vm::exec::Vm>::other
+     136500000  10.9%  tanda_vm::values::walk
+     101900000   8.1%  <alloc::sync::Arc<tanda_core::value::Record>>::make_mut
+      72583948   5.8%  core::ptr::drop_glue::<tanda_core::value::Value>
+      63402980   5.1%  <tanda_core::value::Value as core::clone::Clone>::clone
+      43500000   3.5%  <alloc::sync::Arc<alloc::vec::Vec<tanda_core::value::Value>>>::make_mut
+      31600395   2.5%  <alloc::sync::Arc<tanda_core::value::Record>>::drop_slow
+      28500000   2.3%  tanda_vm::values::items
+      26478412   2.1%  free
+      24103716   1.9%  malloc
+      22400604   1.8%  core::ptr::drop_glue::<tanda_core::value::Value>'2
+       3600180   0.3%  <tanda_std::basic::TABLE::{closure#9} as core::ops::function::FnOnce<(&[tanda_core::value::Value], &[tanda_cor
+       1200144   0.1%  <tanda_vm::exec::Vm>::fits
+Traceback (most recent call last):
+  File "~/.labctl-work/tanda-pc-tanda-native-review/x64work/src/review-x64/hot.py", line 33, in <module>
+    base = min(addr); code = open(prefix + ".bin", "rb").read()
+                             ~~~~^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '~/.labctl-work/tanda-pc-tanda-native-review/x64work/none.bin'

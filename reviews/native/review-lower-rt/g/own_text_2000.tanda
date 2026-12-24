@@ -1,0 +1,3 @@
+let mut t = "";
+for i in 0..2000 { t += "ab"; }
+print(t.len());

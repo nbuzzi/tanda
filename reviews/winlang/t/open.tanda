@@ -1,0 +1,4 @@
+needs window
+let w = window("Open", 90, 90);
+w.show();
+"opened"

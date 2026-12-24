@@ -1,0 +1,39 @@
+load of the laboratory: 12 of 12
+
+######## build (0 s)
+own  5d5fad7a070d54f4beda6d39858403220b933ed8
+main bdd1c26
+4d2d31ec3c6d0d1af4330675bdc5dff332447ec352aaedc1098957df0b3c111b  target/both/own
+57b02182eaa586940aa116ed613b718cb6de15b141a59632c89d51a3ff8cf837  target/both/main
+CONTROL own: b
+review/build.sh: line 12: 889435 Aborted                    (core dumped) $main target/control.tanda > target/control.out 2>&1
+CONTROL main: exit 134, thread '<unknown>' (889485) has overflowed its stack
+36a386dd89d938278000c07e5f9fe29e499c04dfdc45977fea4ec71c116a15c3  target-e1/debug/never-embed
+403c0f246ac1eba91c43f710961d6660b85c64ee72bfee539b7ce46559b52656  target-e2/debug/never-embed
+
+######## known programs, four ways (1930 s)
+to read  let g = |x: Str| "a" + { return x + "g"; }; g("b") + "c"
+   want None | run (0, 'bgc', '') | check (0, 'ok', '') | plan (0, 'bgc\n--- /dev/null\n+++ b/n.txt\n@@ -0,0 +1 @@\n+x', '') | file left False | embed 'bgc'
+to read  ["x", "y"].map(|w| "<" + { return "m"; }).join("")
+   want None | run (0, 'mm', '') | check (0, 'ok', '') | plan (0, 'mm\n--- /dev/null\n+++ b/n.txt\n@@ -0,0 +1 @@\n+x', '') | file left False | embed 'mm'
+30 programs, wrong on the branch: 0
+CONTROL main crashes on: {'run': 27, 'check': 0, 'plan': 27, 'embed': 27}
+
+######## random programs against a model (2127 s)
+Traceback (most recent call last):
+  File "~/.labctl-work/tanda-pc-tanda-review-never/review/never.py", line 115, in <module>
+    seed += 1; t, never, text, want = program(seed)
+                                      ~~~~~~~^^^^^^
+  File "~/.labctl-work/tanda-pc-tanda-review-never/review/never.py", line 105, in program
+    try: v = last[1](e)
+             ~~~~~~~^^^
+  File "~/.labctl-work/tanda-pc-tanda-review-never/review/never.py", line 46, in f
+    def f(e): x = a[1](e); return add(x, b[1](e))
+                                         ~~~~^^^
+  File "~/.labctl-work/tanda-pc-tanda-review-never/review/never.py", line 26, in <lambda>
+    if x < .6: n = r.choice(g.names); return n, lambda e: e[n]
+                                                          ~^^^
+KeyError: 'v1'
+
+######## its own tests (2229 s)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.74s

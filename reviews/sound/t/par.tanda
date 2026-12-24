@@ -1,0 +1,4 @@
+needs sound
+let p = tone("sine", 440.0, 1.0).play(0.5);
+print([1, 2].par_map(|n| { p.close(); n }));
+p.is_playing()

@@ -1,0 +1,3 @@
+needs window
+let w = window("M", 90, 90);
+w.held("up arrow")

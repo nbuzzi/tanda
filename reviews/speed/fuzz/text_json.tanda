@@ -1,0 +1,4 @@
+let t = args()[0];
+let w = t.words();
+let j = (t, w, w.map(|x| {k: x, n: x.len()})).to_json();
+(j, j.json().to_json() == j, w.map(|x| {k: x, n: x.len(), f: 0.1 * x.len().float(), b: x < "m"}).csv())

@@ -1,0 +1,1 @@
+pkill -f "x64work/job.sh"; pkill -f run-9b68ffd92cdc8465; rm -f x64work/*.txt; cp review-x64/job.sh x64work/; TOP=$PWD setsid nohup nice -n 10 bash x64work/job.sh snap build borders data count scale random > /dev/null 2>&1 & sleep 3; cat x64work/log.txt; date; (timeout 500 docker pull -q rust:1-slim-trixie > x64work/pull.txt 2>&1 &)

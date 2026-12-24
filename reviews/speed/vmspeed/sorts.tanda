@@ -1,0 +1,4 @@
+struct R { k: Int, s: Str }
+let mut x = 7; let mut rs: [R] = []; for i in 0..60000 { x = (x * 48271) % 2147483647; rs.push(R { k: x % 5000, s: f"{x}" }); }
+let a = rs.sort_by(|r| r.k); let b = rs.group_by(|r| r.k % 50); let c = rs.min_by(|r| r.k); let d = rs.find(|r| r.k == 4999); let e = rs.partition(|r| r.k > 100);
+(a[0].k, b.len(), c.map(|r| r.k), d.map(|r| r.s), e.0.len(), rs.any(|r| r.k > 5000), rs.position(|r| r.k == 17))

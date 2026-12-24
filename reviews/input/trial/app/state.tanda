@@ -1,0 +1,45 @@
+// What is known of the engine. `after` is the only place that changes it for an event.
+use "messages.tanda";
+use "settings.tanda";
+
+struct State { ready: [Int], live: Bool, frames: Int, sent: Int, dropped: Int, levels: {Int: Float}, trouble: Option<Str> }
+
+fn first_state() -> State {
+  State { ready: [], live: false, frames: 0, sent: 0, dropped: 0, levels: {:}, trouble: None }
+}
+
+fn after(s: State, e: Event) -> State {
+  match e {
+    Event::Ready(id) => State { ready: s.ready + [id], ..s },
+    Event::Live(on) => State { live: on, ..s },
+    Event::Counters(frames, sent, dropped) => State { frames: frames, sent: sent, dropped: dropped, ..s },
+    Event::Levels(all) => State { levels: all.to_map(), ..s },
+    Event::Trouble(code, text) => State { trouble: Some(f"{text} ({code})"), ..s },
+    Event::Unknown(_) => s,
+  }
+}
+
+// One line of the mixer: twenty places from -60 dB to 0 dB.
+fn meter(db: Float) -> Str {
+  let full = max(0, min(20, ((db + 60.0) / 3.0).round()));
+  "#".repeat(full) + ".".repeat(20 - full)
+}
+
+fn status(s: State, set: Settings) -> Str {
+  let head = f"{if s.live { "live" } else { "off" }}  scene {set.scene}  {s.frames} frames  {s.sent / 1000} kB  {s.dropped} dropped";
+  let lines = set.sources.filter_map(|x| s.levels.get(x.id).map(|db| f"  {x.name:<12}{meter(db)} {db:>7.1} dB"));
+  ([head] + lines).join("\n")
+}
+
+test "what events change" {
+  let s = [Event::Ready(1), Event::Live(true), Event::Counters(60, 750000, 2), Event::Levels([(1, -6.0)])].fold(first_state(), after);
+  assert s.ready == [1] && s.live && s.frames == 60 && s.dropped == 2;
+  assert s.levels.get(1) == Some(-6.0);
+  assert after(s, Event::Unknown(9)) == s;
+}
+
+test "the mixer" {
+  assert meter(-96.0) == ".".repeat(20);
+  assert meter(0.0) == "#".repeat(20);
+  assert meter(-30.0).chars().count(|c| c == "#") == 10;
+}

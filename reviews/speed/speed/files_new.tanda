@@ -1,0 +1,2 @@
+needs write("made")
+for i in 0..2000 { write(f"made/d{i % 20}/f{i}.txt", f"some text {i}\nand more\n"); }

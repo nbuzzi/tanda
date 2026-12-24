@@ -1,0 +1,9 @@
+struct A { id: Int }
+struct B { name: Str, id: Str }
+struct D { id: Option<Float> }
+let a = try { args()[0].csv::<A>() };
+let b = try { args()[0].csv::<B>() };
+let c = try { args()[0].csv::<D>() };
+let d = try { args()[0].csv::<{Str: Int}>() };
+let e = try { args()[0].csv::<Json>() };
+(a, b, c, d, e)

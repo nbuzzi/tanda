@@ -1,0 +1,112 @@
+// The control program: scenes, sources, a mixer and the state of the stream. Commands come from the standard input while it goes on.
+//   sh ../engine/build.sh
+//   tanda --seconds 0 --allow-lib=./libengine.so,libc.so.6 main.tanda
+use "commands.tanda";
+use "console.tanda";
+use "engine.tanda";
+use "messages.tanda";
+use "settings.tanda";
+use "state.tanda";
+
+needs lib("./libengine.so", "libc.so.6"), write("settings.json")
+
+const FILE = "settings.json";
+const TURNS = 60.0;
+
+struct App { set: Settings, saved: Settings, state: State, number: Int, input: Input, quiet_until: Float, done: Bool }
+
+// Sends one command, and gives back the program with the next number.
+fn tell(app: App, engine: Ptr, make: fn(Int) -> Bytes) -> App {
+  let number = app.number + 1;
+  send(engine, make(number));
+  App { number: number, ..app }
+}
+
+fn show_scene(app: App, engine: Ptr) -> App {
+  let on = scene_of(app.set, app.set.scene).expect("a scene").sources;
+  app.set.sources.fold(app, |a, x| tell(a, engine, |n| show_source(n, x.id, on.contains(x.id))))
+}
+
+fn mix(app: App, engine: Ptr, id: Int, change: fn(Source) -> Source) -> App {
+  let sources = app.set.sources.map(|x| if x.id == id { change(x) } else { x });
+  let x = sources.find(|x| x.id == id).expect(f"there is no source {id}");
+  tell(App { set: check(Settings { sources: sources, ..app.set }), ..app }, engine, |n| set_level(n, id, x.gain, x.mute))
+}
+
+fn act(app: App, engine: Ptr, c: Command) -> App {
+  match c {
+    Command::Go => tell(app, engine, |n| start_stream(n, app.set.kbit, app.set.fps, app.set.address)),
+    Command::End => tell(app, engine, |n| stop_stream(n)),
+    Command::Show(name) => {
+      if scene_of(app.set, name).is_none() { fail(f"there is no scene {name}"); }
+      show_scene(App { set: Settings { scene: name, ..app.set }, ..app }, engine)
+    }
+    Command::Gain(id, gain) => mix(app, engine, id, |x| Source { gain: gain, ..x }),
+    Command::Mute(id, on) => mix(app, engine, id, |x| Source { mute: on, ..x }),
+    Command::Address(a) => App { set: Settings { address: a, ..app.set }, ..app },
+    Command::Status => { print(status(app.state, app.set)); app }
+    Command::Wait(seconds) => App { quiet_until: clock() + seconds, ..app },
+    Command::Quit => App { done: true, ..app },
+    Command::Wrong(why) => fail(why),
+  }
+}
+
+fn hear(app: App, m: Message) -> App {
+  match m.event {
+    Event::Live(on) => print(if on { "live" } else { "off" }),
+    Event::Trouble(code, text) => print(f"the engine says about command {m.number}: {text} ({code})"),
+    _ => {}
+  }
+  App { state: after(app.state, m.event), ..app }
+}
+
+// One turn: what was typed, what the engine says, what is to be saved.
+fn turn(app: App, engine: Ptr) -> App {
+  let mut a = App { input: look(app.input), ..app };
+  while !a.input.lines.is_empty() && clock() >= a.quiet_until && !a.done {
+    let line = a.input.lines[0];
+    a = App { input: Input { lines: a.input.lines[1..], ..a.input }, ..a };
+    if line.trim().is_empty() { continue; }
+    match try { act(a, engine, command(line)) } {
+      Ok(next) => { a = next; }
+      Err(why) => print(f"not done: {why}"),
+    }
+  }
+  if !a.input.open && a.input.lines.is_empty() && clock() >= a.quiet_until { a = App { done: true, ..a }; }
+  a = news(engine).fold(a, hear);
+  if a.set != a.saved {
+    // A disk that is full must not end the stream. The next change tries again.
+    match try { store_settings(FILE, a.set) } {
+      Ok(_) => {}
+      Err(why) => print(f"the settings are not saved: {why}"),
+    }
+    a = App { saved: a.set, ..a };
+  }
+  a
+}
+
+let set = load_settings(FILE);
+let engine = open_engine();
+let ended = try {
+  let mut app = App {
+    set: set, saved: set, state: first_state(), number: 0, input: first_input(), quiet_until: 0.0, done: false,
+  };
+  for x in set.sources {
+    app = tell(app, engine, |n| add_source(n, x.id, if x.kind == "video" { 1 } else { 2 }, x.name));
+    app = tell(app, engine, |n| set_level(n, x.id, x.gain, x.mute));
+  }
+  app = show_scene(app, engine);
+  let mut next = clock();
+  let mut turns = 0;
+  while !app.done {
+    app = turn(app, engine);
+    turns += 1;
+    // The time of the next turn is counted from the last one that should have been, so errors do not add up.
+    next = max(next + 1.0 / TURNS, clock() - 1.0);
+    wait(max(0.0, next - clock()));
+  }
+  turns
+};
+// Whatever happened, the engine ends what it does.
+engine_close(engine);
+match ended { Ok(turns) => f"{turns} turns", Err(why) => fail(why) }

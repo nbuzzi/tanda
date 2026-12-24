@@ -1,0 +1,2 @@
+needs write
+print("hello"); write("seen.txt", "x"); print(args()); let xs = [1, 2]; xs[7]

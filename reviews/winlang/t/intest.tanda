@@ -1,0 +1,5 @@
+needs window
+fn play() -> Int { let w = window("Inside", 90, 90); let mut n = 0; while w.is_open() && n < 5 { w.show(); n += 1; } n }
+let top = window("Top", 50, 50);
+test "in a test" { assert play() == 5; }
+test "for ever" { let w = window("Ever", 90, 90); while w.is_open() { w.show(); } }

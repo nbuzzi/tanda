@@ -1,0 +1,4 @@
+needs window
+let w = window("NeverDraw", 90, 90);
+w.show();
+while true { w.clear("red"); }

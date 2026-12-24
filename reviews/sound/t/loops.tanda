@@ -1,0 +1,3 @@
+needs sound
+let s = tone("sine", 440.0, 0.1);
+for i in 0..129 { s.play_loop(0.1); }

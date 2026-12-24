@@ -1,0 +1,3 @@
+let t = read("ascii.txt");
+let u = read("utf8.txt");
+t.lower().len() + t.upper().len() + t.replace("the", "THE").len() + t.replace("zzzzzz", "").len() + u.lower().len() + u.len()

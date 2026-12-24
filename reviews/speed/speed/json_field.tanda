@@ -1,0 +1,4 @@
+let j = read("typed.json").json().list();
+let mut n = 0;
+for u in j { n += u.id.int() + u.address.street.str().len(); if u.get("note").is_some() { n += 1; } }
+n

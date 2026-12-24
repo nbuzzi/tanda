@@ -1,0 +1,3 @@
+let mut s = [str(1)];
+print(try { assert s == [], { s = []; "msg" }; });
+print("after");

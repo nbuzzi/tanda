@@ -1,0 +1,1 @@
+read("matrix.json").json::<[[Int]]>().len()

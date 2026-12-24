@@ -1,0 +1,19 @@
+[package]
+name = "review-mem"
+version = "0.0.0"
+edition = "2021"
+[dependencies]
+new_core = { package = "tanda-core", path = "../../crates/core" }
+new_syntax = { package = "tanda-syntax", path = "../../crates/syntax" }
+new_check = { package = "tanda-check", path = "../../crates/check" }
+old_core = { package = "tanda-core", path = "../old/crates/core" }
+old_syntax = { package = "tanda-syntax", path = "../old/crates/syntax" }
+old_check = { package = "tanda-check", path = "../old/crates/check" }
+mid_core = { package = "tanda-core", path = "../mid/crates/core" }
+mid_syntax = { package = "tanda-syntax", path = "../mid/crates/syntax" }
+mid_check = { package = "tanda-check", path = "../mid/crates/check" }
+[workspace]
+[profile.dev]
+opt-level = 1
+debug = 0
+overflow-checks = true

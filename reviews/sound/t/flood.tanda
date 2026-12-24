@@ -1,0 +1,7 @@
+needs sound
+let s = tone("sine", 440.0, 30.0);
+let first = s.play(0.1);
+for i in 0..100000 { s.play(0.01); }
+print(first.is_playing());
+wait(0.3);
+"end"

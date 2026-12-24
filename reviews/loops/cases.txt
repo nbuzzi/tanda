@@ -1,0 +1,244 @@
+### text no-break space after a text
+let s = 'a: for x' == "b";
+s
+### text in a list nbsp
+let xs = ['a: loop' , 'b'];
+xs.len()
+### label lines
+let names = ["it's", "x"]; 'a: for n in names { if n == 'x' { break 'a; } print(n); }
+### label with comment of apostrophes
+'a: loop { // the users', and others
+  break 'a;
+}
+1
+### label, text with quote later
+'a: for p in ["done"] { print("'done'.") }
+### break label comment
+for x in [1] { 'a: loop { break 'a; } // the users', and
+}
+2
+### old text and label in one line
+let t = 'x: for y'; 'a: loop { break 'a; } t
+### label one line loop text
+'a: for c in "a,b".split(',') { if c == 'a' { continue 'a; } print(c) }
+### match arm on same line
+'a: for c in ["x", "y"] { match c { 'x' => continue 'a, 'y' => break 'a, _ => {} } }
+3
+### break text
+let v = loop { break 'a'; }; v
+### break text with words
+let v = loop { break 'ab cd'; }; v
+### break one-letter label then text
+let v = 'a: loop { break 'a 'x'; }; v
+### break in f-string hole
+let v = f"{loop { break 'x' }}"; v
+### label in f-string hole
+f"{'a: loop { loop { break 'a 5; } }}"
+### label colon with space
+'a : for x in [1] { break 'a; }
+### keyword label
+'for: for x in [1] { break 'for; }
+4
+### label unicode
+'ñ: for x in [1] { break 'ñ; }
+### same label twice
+let mut n = 0; 'a: for i in 0..3 { 'a: for j in 0..3 { n += 1; continue 'a; } n += 100; } n
+### label on block
+'a: { break 'a; }
+### label unused warning
+'a: for x in [1] { }
+5
+### lambda names a loop outside
+'a: for x in [1, 2] { [1].map(|y| { if y == 1 { break 'a; } y }); }
+### lambda continue without a label
+for x in [1, 2] { [1].map(|y| { if y == 1 { continue; } y }); }
+### par_map
+'a: for x in [1, 2] { [1].par_map(|y| { 'a: loop { break 'a y; } }); if x == 1 { break 'a; } }
+6
+### break in requires
+fn f(x: Int) -> Int requires loop { break x > 0; } { x }
+f(1)
+### break value Option
+let mut i = 0; let v = loop { i += 1; if i == 9 { break None; } if i == 3 { break Some(i); } }; v
+### break none first typed later
+let v = loop { if false { break None; } break Some("a"); }; v.or("z")
+### break empty list first
+let v = loop { if false { break []; } break [1]; }; v
+### break record
+let v = loop { if false { break {a: 1, b: "x"}; } break {b: "y", a: 2}; }; v
+### break int and float
+let v = loop { if false { break 1.5; } break 2; }; v
+### break range and list
+let v = loop { if false { break 0..2; } break [7]; }; v
+### break int json
+let j: Json = loop { if false { break "a"; } break {a: 1}; }; j
+### break mismatch
+let v = loop { if true { break 1; } break "a"; }; v
+### break unit and value
+let v = loop { if true { break; } break 1; }; v
+### loop never breaks
+fn f(n: Int) -> Int { let mut i = n; loop { i += 1; if i > 5 { return i; } } }
+f(1)
+### loop never breaks in a let
+fn f() -> Int { let x: Str = loop { return 1; }; x.len() }
+f()
+### break Never
+fn f() -> Int { let x = loop { break return 7; }; x }
+f()
+### break return in loop type
+fn f(a: Bool) -> Int { let x = loop { if a { break 3; } break return 7; }; x + 1 }
+f(true) * 100 + f(false)
+### break nested in break
+let v = 'a: loop { break (loop { break 'a 5; }); }; v
+### break nested mix types
+let v = 'a: loop { break loop { if true { break 'a 1.5; } break 2; }; }; v
+### last expression of fn
+fn f() -> Str { 'x: loop { for i in 0.. { if i == 3 { break 'x f"{i}"; } } } }
+f()
+### break e newline
+let mut n = 0; loop { n += 1; if n > 2 { break
+ } }
+n
+### break value in while let
+while let Some(x) = [1].first() { break x; }
+### return value loop
+fn f() -> Int { return loop { break 4; }; }
+f()
+### loop statement method
+let v = loop { break [3, 1]; }.sort(); v
+### loop value in head
+if loop { break true; } { 1 } else { 2 }
+### match loop value
+match loop { break Some(3); } { Some(x) => x, None => 0 }
+### question after loop
+fn f() -> Option<Int> { let x = loop { break Some(1); }?; Some(x + 1) }
+f()
+### try break ? in it
+fn f() -> Option<Int> { 'a: loop { let r = try { let y: Option<Int> = None; y?; break 'a Some(1); }; return Some(9); } }
+f()
+### writes in try with break out
+needs write("out.txt")
+'a: loop { try { write("out.txt", "one"); break 'a; }; }
+read("out.txt")
+### writes in try, break of the outer and error later
+needs write("out.txt")
+let r = try { 'a: loop { try { write("out.txt", "one"); break 'a; }; } [0][4] };
+(r.is_err(), exists("out.txt"))
+### while let mutable pattern
+let mut xs = [(1, "a"), (2, "b")]; while let Some((n, s)) = xs.pop() { print(f"{n}{s}"); }
+### while let and
+while let Some(x) = [1].first() && true { }
+### while let shadow
+let x = 5; let mut xs = [1, 2]; while let Some(x) = xs.pop() { print(x); } x
+### while let irrefutable
+let mut n = 0; while let k = n { n += 1; if k > 3 { break; } } n
+### while let guard habit
+while let Some(x) = [1].first() if true { break; }
+### while let continue in value
+let mut n = 0; for i in 0..3 { while let Some(x) = { if i == 1 { continue; } [1].get(n) } { n += 1; } n += 10; } n
+### python while
+let mut xs = [1]; while xs { xs.pop(); }
+### default order
+fn f(a: Int = 1, b: Int) -> Int { a + b }
+f(1)
+### default two with middle missing
+fn f(a: Int, b: Int = 2, c: Int = 3) -> Int { a * 100 + b * 10 + c }
+(f(1), f(1, 5), f(1, 5, 6), 1.f(), 1.f(7))
+### default too few
+fn f(a: Int, b: Int = 2) -> Int { a + b }
+f()
+### default too many
+fn f(a: Int, b: Int = 2) -> Int { a + b }
+f(1, 2, 3)
+### default named
+fn f(a: Int, b: Int = 2) -> Int { a + b }
+f(1, b = 3)
+### default named with colon
+fn f(a: Int, b: Int = 2) -> Int { a + b }
+f(1, b: 3)
+### default as value to map
+fn f(a: Int, b: Int = 2) -> Int { a + b }
+[1, 2].map(f)
+### default as value called
+fn f(a: Int, b: Int = 2) -> Int { a + b }
+let g = f; g(1)
+### default Option without Some
+fn f(a: Option<Int> = 5) -> Int { a.or(0) }
+f()
+### default no space before =
+fn f(a: Option<Int>= None, b: [Int]= []) -> Int { a.or(0) }
+f()
+### default changes
+fn f(xs: [Int] = [1]) -> [Int] { let mut ys = xs; ys.push(2); ys }
+f(); f()
+### default mut parameter
+fn f(mut xs: [Int] = [1]) -> [Int] { xs }
+f()
+### default json
+fn f(j: Json = {"a": [1, 2.5, null]}) -> Str { j.str() }
+f()
+### default json none
+fn f(j: Json = None) -> Str { f"{j}" }
+f()
+### default range to list
+fn f(j: [Int] = 0..3) -> Int { j.len() }
+f()
+### default f-string
+fn f(j: Str = f"a{1}") -> Str { j }
+f()
+### default loop
+fn f(j: Int = loop { break 1; }) -> Int { j }
+f()
+### const loop
+const J = loop { break 1; };
+J
+### default if
+fn f(j: Int = if true { 1 } else { 2 }) -> Int { j }
+f()
+### default overflow
+fn f(j: Int = 9223372036854775807 + 1) -> Int { j }
+f()
+### default min int
+fn f(j: Int = -9223372036854775808) -> Int { j }
+f()
+### default method
+fn f(j: Int = "abc".len()) -> Int { j }
+f()
+### default parameter seen
+fn f(a: Int, b: Int = a) -> Int { b }
+f(1)
+### default contract false
+fn f(a: Int = 0) -> Int requires a > 0 { a }
+f()
+### default enum
+enum C { Red, Mix(Int, Str) }
+fn f(c: C = C::Mix(1, "a")) -> C { c }
+f()
+### default struct with missing field
+struct P { x: Int, y: Int }
+fn f(p: P = P { x: 1 }) -> Int { p.x }
+f()
+### default unit parameter named
+fn f(a: Int, b: () = ()) -> Int { a }
+let mut b = (); f(1, b = ())
+### default lambda
+let g = |a: Int, b: Int = 2| a + b; g(1)
+### default extern
+extern "x" { fn f(a: i32 = 1); }
+1
+### default of a type
+struct A { x: Int = 1 }
+A { }
+### default recursion and shadow of builtin
+fn len(a: [Int], b: Int = 1) -> Int { b }
+([1].len(), len([1]))
+### default sort key function
+fn key(a: Int, down: Bool = false) -> Int { if down { -a } else { a } }
+[2, 1].sort_by(key)
+### default steps
+fn f(xs: Str = "0123456789") -> Int { 1 }
+f()
+### default none effect in contract
+fn ok(a: Int, b: Int = 3) -> Bool { a < b }
+fn f(a: Int) -> Int requires ok(a) { a }
+f(5)

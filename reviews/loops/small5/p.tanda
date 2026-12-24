@@ -1,0 +1,8 @@
+struct R { a: [Str], b: Int, c: [Int], d: Int }
+fn add3(a: Int, b: Int, c: Int) -> Int { b }
+fn with(l: [Str], a: Int, b: Int, c: Int) -> Int { b + l.len() * 0 }
+fn work() -> [Str] { let mut log: [Str] = []; let mut fuel = 60; log.push("t1");
+if fuel % 5 == 2 { 'out: loop { fuel -= 1; if fuel < 0 { return log; } match try { 'x1: loop { fuel -= 1; if fuel < 0 { return log; } if fuel % 2 == 0 { let s2 = add3(add3(9, 8, 1), 1, [2, 9, 6][1]); log.push(f"s2={s2}"); log.push("t3"); log.push("t4"); log.push("t5"); continue; } } let v12 = loop { fuel -= 1; if fuel < 0 { return log; } let mut w6 = 0; while w6 < 3 { w6 += 1; fuel -= 1; if fuel < 0 { return log; } log.push(f"t7:{w6}"); log.push(f"t8:{w6}"); log.push(f"t9:{w6}"); } 'a: for i10 in "xñz!" { fuel -= 1; if fuel < 0 { return log; } let s11 = 7; log.push(f"s11={s11}"); } if fuel % 2 == 0 { break ""; } }; log.push(f"v12={v12}"); if fuel % 3 == 2 { [0][9]; } } { Ok(_) => { }, Err(_) => { log.push("err"); } } } }
+log.push("t13");
+let s14 = R { a: log, b: 8, c: [0], d: add3(9, 7, 1) }.c[0]; log.push(f"s14={s14}"); log.push("end"); log }
+print(work().join(" "));

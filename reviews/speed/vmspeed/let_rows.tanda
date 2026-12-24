@@ -1,0 +1,17 @@
+struct Body { x: Float, y: Float, vx: Float, vy: Float, m: Float }
+let mut bs = (0..5).map(|i| Body { x: i.float(), y: 1.0, vx: 0.1, vy: 0.2, m: 1.5 });
+for step in 0..40000 {
+  for i in 0..5 {
+    let a = bs[i];
+    for j in i + 1..5 {
+      let b = bs[j];
+      let dx = a.x - b.x; let dy = a.y - b.y;
+      let d = dx * dx + dy * dy + 0.01;
+      bs[i].vx -= dx * b.m * 0.001 / d;
+      bs[j].vx += dx * a.m * 0.001 / d;
+      bs[j].vy += dy * a.m * 0.001 / d;
+    }
+  }
+  for i in 0..5 { bs[i].x += 0.01 * bs[i].vx; bs[i].y += 0.01 * bs[i].vy; }
+}
+bs.map(|b| b.x)

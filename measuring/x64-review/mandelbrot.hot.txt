@@ -1,0 +1,334 @@
+total 64770498
+      62584823  96.6%  MACHINE CODE
+        314565   0.5%  0x0000000000010720
+        154373   0.2%  0x00000000000b2500
+        115699   0.2%  tanda_x64::compile
+         93579   0.1%  0x000000000000ba10
+         89352   0.1%  malloc
+         81818   0.1%  <str>::trim_matches::<<char>::is_whitespace>
+         76112   0.1%  0x00000000000b21e0
+         65469   0.1%  free
+         54727   0.1%  0x000000000000c600
+         46889   0.1%  <tanda_syntax::lexer::Lexer>::token
+         46031   0.1%  0x0000000000070870
+         42833   0.1%  0x0000000000197bc0
+         39758   0.1%  <alloc::raw_vec::RawVecInner>::finish_grow
+         38965   0.1%  <tanda_lower::Lower>::job
+         38517   0.1%  0x0000000000197460
+         38213   0.1%  tanda_core::types::signature
+         36491   0.1%  tanda_core::types::split
+         30699   0.0%  0x000000000002b4a0
+         23403   0.0%  tanda_core::types::parse
+         22542   0.0%  <std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&(u32, u32)>
+         22323   0.0%  <std::hash::random::DefaultHasher as core::hash::Hasher>::write
+         22178   0.0%  __strtoul_internal
+         20084   0.0%  0x000000000000b880
+         19725   0.0%  <core::hash::sip::Hasher<core::hash::sip::Sip13Rounds> as core::hash::Hasher>::write
+         19369   0.0%  tanda_x64::regs::give::{closure#8}
+         16856   0.0%  <std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&alloc::string::String>
+         16126   0.0%  realloc
+         14825   0.0%  <core::ops::range::Range<u16> as core::iter::traits::iterator::Iterator>::try_fold::<(), core::iter::traits::i
+         14701   0.0%  <alloc::vec::Vec<tanda_core::types::Type> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<tanda_core:
+         14624   0.0%  0x00000000000b1070
+         14035   0.0%  tanda_core::types::parse'2
+         13692   0.0%  core::ptr::drop_glue::<tanda_core::types::Type>
+         13649   0.0%  tanda_x64::emit::function
+         11906   0.0%  <tanda_core::types::Type as core::clone::Clone>::clone
+         11713   0.0%  <std::sync::once_lock::OnceLock<std::collections::hash::map::HashMap<&str, u16>>>::initialize::<<std::sync::on
+         10916   0.0%  0x00000000000b4280
+         10684   0.0%  0x0000000000017d00
+         10395   0.0%  <tanda_x64::enc::Asm>::op
+          9619   0.0%  0x00000000000b7ab0
+who asks for memory:
+what machine code calls (calls, instructions with all inside):
+           1       62603733 0x00000000156bb000
+       90000       59359629 0x00000000156bb1e0
+dearest calls:
+           3       64088126 clone -> 0x00000000000a3be0
+           3       64045742 0x00000000000a3be0 -> <std::sys::thread::unix::Thread>::new::thread_start
+           1       63523138 <std::sys::thread::unix::Thread>::new::thread_start -> <std::thread::lifecycle::spawn_unchecked<tanda::run::run<tanda::output::Shown>::
+           1       63522752 <std::thread::lifecycle::spawn_unchecked<tanda::run::run<tanda::output -> std::sys::backtrace::__rust_begin_short_backtrace::<tanda::run::run<tanda::outpu
+           1       63301146 std::sys::backtrace::__rust_begin_short_backtrace::<tanda::run::run<ta -> tanda_native::run
+           1       63300292 tanda_native::run -> <tanda_native::run::{closure#0} as core::ops::function::FnOnce<(usize,)>>::call_
+           1       62603772 <tanda_native::run::{closure#0} as core::ops::function::FnOnce<(usize, -> tanda_rt::enter::enter
+           1       62603753 tanda_rt::enter::enter -> 0x00000000156bb2d0
+           1       62603733 MACHINE CODE -> 0x00000000156bb000
+       90000       59359629 MACHINE CODE -> 0x00000000156bb1e0
+          42        1267452 <tanda_check::Cx>::expr'2 -> <tanda_check::Cx>::expr'2
+           8         895871 <tanda_check::Cx>::block'2 -> <tanda_check::Cx>::expr'2
+           1         566068 0x00000000000232c0 -> 0x0000000000023e60
+           1         565448 0x0000000000023e60 -> 0x0000000000022cc0
+           1         550215 0x0000000000022cc0 -> 0x0000000000024720
+           1         513173 <std::sys::thread::unix::Thread>::new::thread_start -> <std::thread::lifecycle::spawn_unchecked<tanda_check::check::{closure#0}::{closu
+           1         512674 <std::thread::lifecycle::spawn_unchecked<tanda_check::check::{closure# -> std::sys::backtrace::__rust_begin_short_backtrace::<tanda_check::check::{closure
+           1         512407 std::sys::backtrace::__rust_begin_short_backtrace::<tanda_check::check -> <tanda_check::Cx>::program
+           6         506112 0x0000000000024720 -> 0x00000000000144e0
+           4         505956 0x00000000000144e0 -> 0x0000000000010720
+           8         476515 <tanda_check::Cx>::block -> <tanda_check::Cx>::expr
+           2         468496 <tanda_check::Cx>::expr -> <tanda_check::Cx>::pass
+           2         467617 <tanda_check::Cx>::pass -> <tanda_check::Cx>::block'2
+           1         451987 <tanda_check::Cx>::program -> <tanda_check::Cx>::body
+           3         445696 <tanda_check::Cx>::expr'2 -> <tanda_check::Cx>::assign
+           1         442099 <tanda_check::Cx>::body -> <tanda_check::Cx>::block
+           3         441059 <tanda_check::Cx>::assign -> <tanda_check::Cx>::expr'2
+           1         431406 <tanda_check::Cx>::expr'2 -> <tanda_check::Cx>::pass'2
+           1         431200 <tanda_check::Cx>::pass'2 -> <tanda_check::Cx>::block'2
+           1         427867 <tanda_check::Cx>::expr'2 -> <tanda_check::Cx>::call_func
+           2         425915 <tanda_check::Cx>::call_func -> <tanda_check::Cx>::expr'2
+           1         384525 <tanda_native::run::{closure#0} as core::ops::function::FnOnce<(usize, -> tanda_x64::compile
+           4         352231 <tanda_check::Cx>::expr'2 -> <core::ops::range::Range<u16> as core::iter::traits::iterator::Iterator>::try_fo
+           1         337406 <core::ops::range::Range<u16> as core::iter::traits::iterator::Iterato -> <std::sync::once_lock::OnceLock<alloc::vec::Vec<tanda_core::types::Signature>>>:
+           1         337387 <std::sync::once_lock::OnceLock<alloc::vec::Vec<tanda_core::types::Sig -> <std::sys::sync::once::futex::Once>::call
+           1         337338 <std::sys::sync::once::futex::Once>::call -> <std::sync::once::Once>::call_once_force::<<std::sync::once_lock::OnceLock<alloc
+         171         334234 <std::sync::once::Once>::call_once_force::<<std::sync::once_lock::Once -> tanda_core::types::signature
+           1         277494 <tanda_native::run::{closure#0} as core::ops::function::FnOnce<(usize, -> tanda_lower::lower
+           2         274571 tanda_lower::lower -> <tanda_lower::Lower>::job
+           1         197200 std::sys::backtrace::__rust_begin_short_backtrace::<tanda::run::run<ta -> tanda::run::compile
+         310         190383 0x0000000000010720 -> 0x000000000000c600
+           2         181926 <tanda_lower::Lower>::job -> <tanda_lower::Lower>::go_as
+           2         181088 <tanda_lower::Lower>::go_as -> <tanda_lower::Lower>::go
+           6         178004 <tanda_lower::Lower>::go -> <tanda_lower::Lower>::go'2
+           1         175836 tanda::run::compile -> tanda_syntax::parse
+           2         169672 <tanda_lower::Lower>::go'2 -> <tanda_lower::Lower>::for_
+         316         139367 0x000000000000c600 -> 0x000000000000ba10
+        1052         137090 malloc -> 0x00000000000b2500
+         171         133645 tanda_core::types::signature -> <alloc::vec::Vec<tanda_core::types::Type> as alloc::vec::spec_from_iter_nested::
+           2         116887 <tanda_lower::Lower>::for_ -> <tanda_lower::Lower>::go'2
+           1         115304 0x00000000000232c0 -> (below main)
+           1         115292 (below main) -> (below main)
+           1         114730 (below main) -> 0x000000000002a580
+           1         114675 0x000000000002a580 -> main
+           1         114666 main -> std::rt::lang_start_internal
+          13         100873 <tanda_lower::Lower>::go'2 -> <tanda_lower::Lower>::go'2
+           1          93559 std::rt::lang_start_internal -> pthread_getattr_np
+         144          92598 tanda_syntax::parse -> <tanda_syntax::lexer::Lexer>::token
+         263          86172 <alloc::vec::Vec<tanda_core::types::Type> as alloc::vec::spec_from_ite -> tanda_core::types::parse
+          43          81457 pthread_getattr_np -> __isoc23_sscanf
+           2          78354 tanda_x64::compile -> tanda_x64::emit::function
+         157          75804 tanda_core::types::signature -> tanda_core::types::parse
+           1          75053 <tanda_lower::Lower>::go'2 -> <tanda_lower::Lower>::for_'2
+           3          73182 <tanda_lower::Lower>::go'2 -> <tanda_lower::Lower>::assign
+          43          73154 __isoc23_sscanf -> 0x0000000000070870
+          16          69690 <tanda_lower::Lower>::scalar -> <tanda_lower::Lower>::look_at
+           1          68779 tanda_syntax::parse -> <tanda_syntax::parser::Parser>::body
+         706          67068 <alloc::raw_vec::RawVecInner>::finish_grow -> malloc
+         188          64116 <alloc::raw_vec::RawVecInner>::finish_grow -> realloc
+           4          58885 <tanda_check::Cx>::expr'2 -> <tanda_check::Cx>::method_on
+found 99 % of it in the code
+by function: [('f1', 59340901), ('f0', 3243123)]
+
+f0 main: 5 (0.0%)
+             1       0  push   rbx
+             1       1  push   rbp
+             1       2  push   r12
+             1       4  push   r13
+             1       6  sub    rsp,0x18
+
+f0 b0: 3 (0.0%)
+             1       a  xor    r12d,r12d
+             1       d  xor    ebp,ebp
+             1       f  jmp    0xf3
+             0      14  nop    WORD PTR [rax+rax*1+0x0]
+             0      1d  nop    DWORD PTR [rax]
+
+f0 b2: 600 (0.0%)
+           300      20  sub    QWORD PTR [r15],0x1
+           300      24  js     0x110
+
+f0 b6: 900 (0.0%)
+           300      2a  lea    r13,[r12+0x1]
+           300      2f  xor    eax,eax
+           300      31  jmp    0xe4
+             0      36  nop    WORD PTR [rax+rax*1+0x0]
+             0      3f  nop
+
+f0 b8: 180000 (0.3%)
+         90000      40  sub    QWORD PTR [r15],0x1
+         90000      44  js     0x13d
+
+f0 b11: 1710000 (2.6%)
+         90000      4a  lea    rbx,[rax+0x1]
+         90000      4e  xorps  xmm0,xmm0
+         90000      51  cvtsi2sd xmm0,rax
+         90000      56  mulsd  xmm0,QWORD PTR [rip+0xfc2]        # 0x1020
+         90000      5e  mov    r10d,0x12c
+         90000      64  xorps  xmm1,xmm1
+         90000      67  cvtsi2sd xmm1,r10
+         90000      6c  divsd  xmm0,xmm1
+         90000      70  subsd  xmm0,QWORD PTR [rip+0xfb0]        # 0x1028
+         90000      78  xorps  xmm1,xmm1
+         90000      7b  cvtsi2sd xmm1,r12
+         90000      80  mulsd  xmm1,QWORD PTR [rip+0xfa0]        # 0x1028
+         90000      88  mov    r10d,0x12c
+         90000      8e  xorps  xmm2,xmm2
+         90000      91  cvtsi2sd xmm2,r10
+         90000      96  divsd  xmm1,xmm2
+         90000      9a  subsd  xmm1,QWORD PTR [rip+0xf8e]        # 0x1030
+         90000      a2  sub    QWORD PTR [r15],0x1
+         90000      a6  js     0x167
+
+f0 b14: 360000 (0.6%)
+         90000      ac  sub    r14,0x1
+         90000      b0  js     0x19c
+         90000      b6  cmp    rsp,QWORD PTR [r15+0x10]
+         90000      ba  jb     0x19c
+
+f0 b16: 360000 (0.6%)
+         90000      c0  call   0x1e0
+         90000      c5  add    r14,0x1
+         90000      c9  test   rax,rax
+         90000      cc  jne    0x12b
+
+f0 b17: 270000 (0.4%)
+         90000      d2  mov    rax,rbp
+         90000      d5  add    rax,rdx
+         90000      d8  jo     0x1b5
+
+f0 b19: 180000 (0.3%)
+         90000      de  mov    rbp,rax
+         90000      e1  mov    rax,rbx
+
+f0 b7: 180600 (0.3%)
+         90300      e4  cmp    rax,0x12c
+         90300      ea  jl     0x40
+
+f0 b20: 300 (0.0%)
+           300      f0  mov    r12,r13
+
+f0 b1: 602 (0.0%)
+           301      f3  cmp    r12,0x12c
+           301      fa  jl     0x20
+
+f0 b21: 8 (0.0%)
+             1     100  xor    eax,eax
+             1     102  mov    rdx,rbp
+             1     105  add    rsp,0x18
+             1     109  pop    r13
+             1     10b  pop    r12
+             1     10d  pop    rbp
+             1     10e  pop    rbx
+             1     10f  ret
+
+f0 b9: 33 (0.0%)
+             3     13d  mov    QWORD PTR [rsp],rax
+             3     141  mov    esi,0x1
+             3     146  mov    rdi,r15
+             3     149  mov    edx,0x1
+             3     14e  mov    r10,QWORD PTR [r15+0x18]
+             3     152  call   QWORD PTR [r10+0x20]
+             3     156  mov    rcx,rax
+             3     159  mov    rax,QWORD PTR [rsp]
+             3     15d  test   rcx,rcx
+             3     160  jne    0x12b
+             3     162  jmp    0x4a
+
+f0 b12: 72 (0.0%)
+             6     167  movsd  QWORD PTR [rsp],xmm1
+             6     16c  movsd  QWORD PTR [rsp+0x8],xmm0
+             6     172  mov    esi,0x1
+             6     177  mov    rdi,r15
+             6     17a  mov    edx,0x2
+             6     17f  mov    r10,QWORD PTR [r15+0x18]
+             6     183  call   QWORD PTR [r10+0x20]
+             6     187  movsd  xmm1,QWORD PTR [rsp]
+             6     18c  movsd  xmm0,QWORD PTR [rsp+0x8]
+             6     192  test   rax,rax
+             6     195  jne    0x12b
+             6     197  jmp    0xac
+
+f1 steps: 270000 (0.4%)
+         90000     1e0  sub    rsp,0x28
+         90000     1e4  movaps xmm5,xmm0
+         90000     1e7  movaps xmm6,xmm1
+
+f1 b0: 360000 (0.6%)
+         90000     1ea  xor    eax,eax
+         90000     1ec  xorps  xmm4,xmm4
+         90000     1ef  xorps  xmm1,xmm1
+         90000     1f2  jmp    0x252
+             0     1f7  nop    WORD PTR [rax+rax*1+0x0]
+
+f1 b2: 5601120 (8.6%)
+       2800560     200  sub    QWORD PTR [r15],0x1
+       2800560     204  js     0x267
+
+f1 b6: 25205040 (38.9%)
+       2800560     20a  lea    rcx,[rax+0x1]
+       2800560     20e  movaps xmm2,xmm1
+       2800560     211  mulsd  xmm2,xmm1
+       2800560     215  movaps xmm3,xmm4
+       2800560     218  mulsd  xmm3,xmm4
+       2800560     21c  movaps xmm0,xmm2
+       2800560     21f  addsd  xmm0,xmm3
+       2800560     223  ucomisd xmm0,QWORD PTR [rip+0xe0d]        # 0x1038
+       2800560     22b  ja     0x25d
+
+f1 b8: 21870680 (33.8%)
+       2733835     231  mulsd  xmm1,QWORD PTR [rip+0xdef]        # 0x1028
+       2733835     239  mulsd  xmm1,xmm4
+       2733835     23d  addsd  xmm1,xmm6
+       2733835     241  subsd  xmm2,xmm3
+       2733835     245  addsd  xmm2,xmm5
+       2733835     249  mov    rax,rcx
+       2733835     24c  movaps xmm4,xmm1
+       2733835     24f  movaps xmm1,xmm2
+
+f1 b1: 5647670 (8.7%)
+       2823835     252  cmp    rax,0x64
+       2823835     256  jl     0x200
+
+f1 b9: 23275 (0.0%)
+         23275     258  mov    eax,0x64
+
+f1 b10: 360000 (0.6%)
+         90000     25d  mov    rdx,rax
+         90000     260  xor    eax,eax
+         90000     262  add    rsp,0x28
+         90000     266  ret
+
+f1 b3: 3096 (0.0%)
+           172     267  movsd  QWORD PTR [rsp],xmm1
+           172     26c  movsd  QWORD PTR [rsp+0x8],xmm4
+           172     272  mov    QWORD PTR [rsp+0x10],rax
+           172     277  movsd  QWORD PTR [rsp+0x18],xmm5
+           172     27d  movsd  QWORD PTR [rsp+0x20],xmm6
+           172     283  mov    esi,0x1
+           172     288  mov    rdi,r15
+           172     28b  mov    edx,0x4
+           172     290  mov    r10,QWORD PTR [r15+0x18]
+           172     294  call   QWORD PTR [r10+0x20]
+           172     298  mov    rcx,rax
+           172     29b  movsd  xmm1,QWORD PTR [rsp]
+           172     2a0  movsd  xmm4,QWORD PTR [rsp+0x8]
+           172     2a6  mov    rax,QWORD PTR [rsp+0x10]
+           172     2ab  movsd  xmm5,QWORD PTR [rsp+0x18]
+           172     2b1  movsd  xmm6,QWORD PTR [rsp+0x20]
+           172     2b7  test   rcx,rcx
+           172     2ba  je     0x20a
+
+f1 b4: 20 (0.0%)
+             0     2c0  mov    eax,0x1
+             0     2c5  xor    edx,edx
+             0     2c7  add    rsp,0x28
+             0     2cb  ret
+             0     2cc  nop    DWORD PTR [rax+0x0]
+             1     2d0  push   rbx
+             1     2d1  push   rbp
+             1     2d2  push   r12
+             1     2d4  push   r13
+             1     2d6  push   r14
+             1     2d8  push   r15
+             1     2da  sub    rsp,0x8
+             1     2de  mov    r15,rdi
+             1     2e1  mov    r14,QWORD PTR [r15+0x8]
+             1     2e5  call   0x0
+             1     2ea  mov    QWORD PTR [r15+0x28],rdx
+             1     2ee  mov    QWORD PTR [r15+0x8],r14
+             1     2f2  add    rsp,0x8
+             1     2f6  pop    r15
+             1     2f8  pop    r14
+             1     2fa  pop    r13
+             1     2fc  pop    r12
+             1     2fe  pop    rbp
+             1     2ff  pop    rbx
+             1     300  ret

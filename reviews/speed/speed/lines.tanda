@@ -1,0 +1,1 @@
+read("ascii.txt").lines().len() + read("typed.csv").lines().len()

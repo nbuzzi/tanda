@@ -1,0 +1,2 @@
+needs sound
+let a = tone("noise", 440.0, 0.1); a.play(-1.0)

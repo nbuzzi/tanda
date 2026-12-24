@@ -1,0 +1,20 @@
+total 2702135629
+     273540787  10.1%  tanda_std::show::quoted
+     227290743   8.4%  0x00000000000b2500
+     219635070   8.1%  <tanda_std::json::Parser>::string
+     155191655   5.7%  0x00000000000b21e0
+     145605179   5.4%  <indexmap::map::IndexMap<tanda_core::value::Key, tanda_core::value::Value, foldhash::fast::RandomState>>::inse
+     139648454   5.2%  <tanda_std::show::Writer>::value'2
+     117725532   4.4%  <tanda_std::json::Parser>::map
+     101179968   3.7%  <tanda_core::value::Key as core::hash::Hash>::hash::feed::<foldhash::fast::FoldHasher>
+     101108414   3.7%  tanda_host::text::like
+      98108953   3.6%  free
+      96050862   3.6%  <core::str::pattern::StrSearcher as core::str::pattern::Searcher>::next_match
+      93525299   3.5%  <tanda_std::json::Parser>::value'2
+      90833108   3.4%  malloc
+      76985034   2.8%  0x0000000000197bc0
+Traceback (most recent call last):
+  File "~/.labctl-work/tanda-pc-tanda-native-review/x64work/src/review-x64/hot.py", line 33, in <module>
+    base = min(addr); code = open(prefix + ".bin", "rb").read()
+                             ~~~~^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '~/.labctl-work/tanda-pc-tanda-native-review/x64work/none.bin'
