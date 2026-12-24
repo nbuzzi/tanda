@@ -5,8 +5,9 @@ use crate::tree::{changed, Going};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File, TryLockError};
-use std::io;
+use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 use tanda_core::Error;
 
@@ -51,7 +52,7 @@ impl Lock {
             if disk::look(&path).map_err(io)?.is_some_and(|meta| !meta.is_file()) {
                 return Err(io(io::Error::other(format!("its file {name:?} is something else"))));
             }
-            let file = File::options().write(true).create(true).truncate(false).open(&path).map_err(io)?;
+            let file = disk::patient(|| File::options().write(true).create(true).truncate(false).open(&path)).map_err(io)?;
             match file.try_lock() {
                 // Somebody may have deleted the folder meanwhile, and then the next one takes another file.
                 Ok(()) if is_at(&file, &path) => return Ok(Lock(file)),
@@ -180,7 +181,7 @@ impl Journal {
             disk::settle(&temp)?;
         }
         trouble::point();
-        fs::rename(temp, folder.join("journal.json"))
+        disk::patient(|| disk::rename(&temp, &folder.join("journal.json")))
     }
 
     fn size(&self) -> u64 {
@@ -256,6 +257,7 @@ impl Run {
             return Ok(folder.clone());
         }
         let all = make_folder(&self.root)?;
+        drop_doubles(&self.root)?;
         // Before anything changes, because now it can still be seen how far they came.
         for run in runs(&self.root)? {
             if !in_use(&run) {
@@ -408,23 +410,29 @@ impl Run {
                 Step::Put(put) => &put.path,
             };
             trouble::step().map_err(at(path))?;
-            match step {
-                Step::Make(path) => fs::create_dir(path),
-                Step::Drop(path) => fs::remove_dir(path),
-                Step::Take(path, seal, kept) => {
-                    same(seal.holds(path).map_err(at(path))?, path)?;
-                    disk::move_to(path, kept, seal).inspect(|_| {
-                        if let (false, Was::Kept { seal, .. }, Ok(now)) = (seal.has_hash(), &mut entries[i].before, Seal::of(kept, false)) {
-                            *seal = now; // it could not be read, and now it has another name
-                        }
-                    })
+            let old = match step {
+                Step::Take(_, seal, _) => Some(*seal),
+                Step::Put(_) => Some(seen.get(path).unwrap_or(&Seal::Missing)),
+                _ => None,
+            };
+            let changed = disk::patient(|| {
+                if old.map_or(Ok(true), |old| old.holds(path))? {
+                    match step {
+                        Step::Make(path) => fs::create_dir(path)?,
+                        Step::Drop(path) => fs::remove_dir(path)?,
+                        Step::Take(path, seal, kept) => disk::move_to(path, kept, seal)?,
+                        Step::Put(put) => disk::rename(&put.temp, path)?,
+                    }
+                    return Ok(false);
                 }
-                Step::Put(put) => {
-                    same(seen.get(path).unwrap_or(&Seal::Missing).holds(path).map_err(at(path))?, path)?;
-                    fs::rename(&put.temp, path)
+                Ok(true)
+            });
+            same(!changed.map_err(at(path))?, path)?;
+            if let Step::Take(_, seal, kept) = step {
+                if let (false, Was::Kept { seal, .. }, Ok(now)) = (seal.has_hash(), &mut entries[i].before, Seal::of(kept, false)) {
+                    *seal = now; // it could not be read, and now it has another name
                 }
             }
-            .map_err(at(path))?;
             *done += 1;
         }
         for put in &work.put {
@@ -438,7 +446,8 @@ impl Run {
     /// in the journal, and with it their copies, so that `undo` can try again.
     pub fn revert(&mut self, entries: &[Entry]) -> Vec<String> {
         let Some((folder, _)) = &self.folder else { return vec![] };
-        // What came after them is gone already, except where that failed. There these wait for `undo` too.
+        let _patience = disk::wait_while(Rc::new(|| true)); // also after a stop
+                                                            // What came after them is gone already, except where that failed. There these wait for `undo` too.
         let last = entries.iter().map(|e| e.at).max().unwrap_or(0);
         let held: BTreeSet<PathBuf> = self.journal.entries.iter().filter(|e| e.at > last).map(|e| e.path.clone()).collect();
         let free: Vec<Entry> = entries.iter().filter(|e| !held.contains(&e.path)).cloned().collect();
@@ -464,7 +473,7 @@ impl Run {
         } else {
             self.look_again();
             if let Err(e) = trouble::step().and_then(|_| self.save()) {
-                left.push(format!("{FOLDER} ({e})"));
+                left.push(format!("{FOLDER} ({})", reason(&e)));
             }
         }
         left
@@ -632,7 +641,7 @@ impl Run {
         trouble::point();
         *self = Run { lasting: self.lasting, ..Run::new(&self.root) };
         match whole.and(saved).and_then(|_| prune(&self.root, &folder)) {
-            Err(e) => Some(format!("note: {FOLDER} could not be completed: {e}")),
+            Err(e) => Some(format!("note: {FOLDER} could not be completed: {}", reason(&e))),
             Ok(note) => {
                 let unread = (!unread.is_empty())
                     .then(|| format!("note: undo cannot take back {}, which a started program may have changed", unread.join(", ")));
@@ -644,12 +653,34 @@ impl Run {
     }
 }
 
+/// A run that was cut in `split` is in two folders. The first one still has all of it, so the other one goes, before anything is taken back
+/// or changed: its copies may be second names of the same files. Only under the lock of the project.
+fn drop_doubles(root: &Path) -> io::Result<()> {
+    let all = kept(root)?;
+    let names = |run: &Kept| -> BTreeSet<(u64, PathBuf)> {
+        let entries = run.journal.iter().flat_map(|j| &j.entries).filter(|e| e.at > 0);
+        entries.map(|e| (e.at, e.path.clone())).collect()
+    };
+    for run in all.iter().filter(|run| run.journal.as_ref().is_ok_and(|j| j.undoing) && !in_use(&run.folder)) {
+        let these = names(run);
+        let whole = |other: &&Kept| {
+            let there = names(other);
+            there.len() > these.len() && there.is_superset(&these)
+        };
+        if !these.is_empty() && all.iter().any(|other| whole(&other)) {
+            forget(&run.folder)?;
+        }
+    }
+    Ok(())
+}
+
 const CHANGED: &str = "it was changed meanwhile";
 
 /// Removes the temporary files that are still there. Gives the end of a message when that fails.
 pub fn clean(root: &Path, puts: &[Put]) -> String {
-    let stays =
-        |put: &&Put| trouble::step().and_then(|_| fs::remove_file(&put.temp)).is_err() && !matches!(disk::look(&put.temp), Ok(None));
+    let stays = |put: &&Put| {
+        trouble::step().and_then(|_| disk::patient(|| disk::remove(&put.temp))).is_err() && !matches!(disk::look(&put.temp), Ok(None))
+    };
     let stay: Vec<String> = puts.iter().filter(stays).map(|put| paths::shown(root, &put.temp)).collect();
     if stay.is_empty() {
         String::new()
@@ -662,12 +693,21 @@ pub fn failure(what: &str, path: &str, e: &io::Error) -> Error {
     Error::new("R010", format!("cannot {what} {path}: {}", reason(e)))
 }
 
-fn reason(e: &io::Error) -> String {
+/// Always the same words, because those of the system come in the language of the computer.
+pub fn reason(e: &io::Error) -> String {
+    if disk::in_use(e) {
+        return "another program is using it".into();
+    }
     match e.kind() {
         io::ErrorKind::PermissionDenied => "permission denied".to_string(),
         io::ErrorKind::NotFound => "no such file or folder".into(),
         io::ErrorKind::AlreadyExists => "something else is there now".into(),
         io::ErrorKind::DirectoryNotEmpty => "the folder has files that were not there before".into(),
+        io::ErrorKind::NotADirectory => "it is not a folder".into(),
+        io::ErrorKind::IsADirectory => "it is a folder".into(),
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => "the disk is full".into(),
+        io::ErrorKind::ReadOnlyFilesystem => "the disk cannot be written to".into(),
+        io::ErrorKind::InvalidFilename => "the system does not take this name".into(),
         _ => e.to_string(),
     }
 }
@@ -750,24 +790,27 @@ fn number_of(name: &str) -> Option<u64> {
 /// Removes a run. Its journal goes first: without it, what is left after a crash is known to be garbage.
 fn forget(run: &Path) -> io::Result<()> {
     trouble::point();
-    match fs::remove_file(run.join("journal.json")) {
+    match disk::patient(|| disk::remove(&run.join("journal.json"))) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
         _ => trouble::point(),
     }
-    fs::remove_dir_all(run)
+    disk::patient(|| fs::remove_dir_all(run))
 }
 
 fn load(run: &Path) -> io::Result<Journal> {
-    Ok(serde_json::from_slice(&fs::read(run.join("journal.json"))?)?)
+    let mut bytes = vec![];
+    disk::open(&run.join("journal.json"))?.read_to_end(&mut bytes)?;
+    Ok(serde_json::from_slice(&bytes)?)
 }
 
 /// Is the process that made this run still working on it?
 fn in_use(run: &Path) -> bool {
-    File::options().write(true).open(run.join("lock")).is_ok_and(|f| match f.try_lock() {
+    match disk::patient(|| disk::open_once(&run.join("lock"), File::options().write(true))) {
         // Closing it is not enough when a program is being started in this moment: until it runs, it has the file open too.
-        Ok(()) => f.unlock().is_err(),
-        Err(_) => true,
-    })
+        Ok(f) => f.try_lock().is_err() || f.unlock().is_err(),
+        // Nobody can say, and one that still runs must not be taken for one that was cut.
+        Err(e) => disk::in_use(&e),
+    }
 }
 
 /// Finds out what a run was doing when its process was killed. When the old contents of each file are still at their place, or when it
@@ -835,7 +878,7 @@ fn moved_to<'a>(root: &Path, journal: &'a Journal, before: &Was) -> io::Result<O
 
 fn prune(root: &Path, just: &Path) -> io::Result<Option<String>> {
     let (mut count, mut bytes) = (0, 0);
-    let (mut cut, mut cut_bytes, mut waits, mut new) = (0, 0, 0, vec![]);
+    let (mut cut, mut cut_bytes, mut waits, mut wait_bytes, mut new) = (0, 0, 0, 0, vec![]);
     let runs = kept(root)?;
     for run in std::iter::once(just).chain(runs.iter().rev().map(|run| run.folder.as_path()).filter(|run| *run != just)) {
         if in_use(run) {
@@ -847,7 +890,7 @@ fn prune(root: &Path, just: &Path) -> io::Result<Option<String>> {
         let size: u64 = match load(run) {
             Ok(journal) if journal.cut => {
                 match journal.undoing {
-                    true => waits += 1,
+                    true => (waits, wait_bytes) = (waits + 1, wait_bytes + journal.size()),
                     false => (cut, cut_bytes) = (cut + 1, cut_bytes + journal.size()),
                 }
                 if !journal.told {
@@ -877,19 +920,21 @@ fn prune(root: &Path, just: &Path) -> io::Result<Option<String>> {
         journal.write(run, false)?;
     }
     let runs = |n: i32| if n == 1 { "1 run was".to_string() } else { format!("{n} runs were") };
+    let size = |n: u64| if n < 1 << 20 { format!("{} KB", n.div_ceil(1024)) } else { format!("{} MB", n >> 20) };
     let which = |n: i32| if n == 1 { "it" } else { "them" };
     let mut notes = vec![];
     if tell_cut {
-        let size = if cut_bytes < 1 << 20 { format!("{} KB", cut_bytes.div_ceil(1024)) } else { format!("{} MB", cut_bytes >> 20) };
         notes.push(format!(
-            "note: {} cut in the middle, and only {FOLDER} has some old contents ({size}): tanda undo takes {} back, after the later runs",
+            "note: {} cut in the middle, and only {FOLDER} has some old contents ({}): tanda undo takes {} back, after the later runs",
             runs(cut),
+            size(cut_bytes),
             which(cut)
         ));
     }
     if tell_waits {
         let runs = if waits == 1 { "1 run".to_string() } else { format!("{waits} runs") };
-        notes.push(format!("note: {runs} could not be taken back completely: tanda undo tries it again, after the later runs"));
+        notes.push(format!("note: {runs} could not be taken back completely, with old contents in {FOLDER} ({}): tanda undo tries it again, after the later runs",
+            size(wait_bytes)));
     }
     Ok(Some(notes.join("\n")))
 }
@@ -947,7 +992,7 @@ fn restore(folder: &Path, states: &[State]) -> Vec<(PathBuf, String)> {
     let mut attempt = |path: &Path, done: io::Result<()>| {
         trouble::point();
         if let Err(e) = done {
-            failed.push((path.to_path_buf(), e.to_string()));
+            failed.push((path.to_path_buf(), reason(&e)));
         }
     };
     let kept = |s: &State| matches!(s.before, Was::Kept { .. });
@@ -957,11 +1002,11 @@ fn restore(folder: &Path, states: &[State]) -> Vec<(PathBuf, String)> {
         false => Err(io::Error::other(CHANGED)),
     };
     for s in states.iter().filter(|s| (s.now.is_file() || s.now.is_other()) && !kept(s)) {
-        attempt(&s.path, still(s).and_then(|_| trouble::step()).and_then(|_| disk::remove(&s.path)));
+        attempt(&s.path, trouble::step().and_then(|_| disk::patient(|| still(s).and_then(|_| disk::remove(&s.path)))));
     }
     // States are sorted by path: outer folders come first.
     for s in states.iter().rev().filter(|s| matches!(s.now, Seal::Dir)) {
-        match trouble::step().and_then(|_| fs::remove_dir(&s.path)) {
+        match trouble::step().and_then(|_| disk::patient(|| fs::remove_dir(&s.path))) {
             // A program that was started has put something there, which stays.
             Err(e) if e.kind() == io::ErrorKind::DirectoryNotEmpty && !kept(s) => {}
             done => attempt(&s.path, done),
@@ -972,14 +1017,14 @@ fn restore(folder: &Path, states: &[State]) -> Vec<(PathBuf, String)> {
     }
     for s in states {
         if let Was::Kept { number, seal } = &s.before {
-            let free = match s.now {
-                Seal::Dir if disk::look(&s.path).is_ok_and(|now| now.is_none()) => Ok(()), // removed right now
-                _ => still(s),
+            let back = || {
+                match s.now {
+                    Seal::Dir if disk::look(&s.path).is_ok_and(|now| now.is_none()) => {} // removed right now
+                    _ => still(s)?,
+                }
+                put_back(&folder.join(number.to_string()), seal, &s.path, s.now.is_file())
             };
-            attempt(
-                &s.path,
-                free.and_then(|_| trouble::step()).and_then(|_| put_back(&folder.join(number.to_string()), seal, &s.path, s.now.is_file())),
-            );
+            attempt(&s.path, trouble::step().and_then(|_| disk::patient(back)));
         }
     }
     // Last, because they may forbid to put something in, and inner ones first.
@@ -996,7 +1041,7 @@ fn put_back(kept: &Path, seal: &Seal, path: &Path, newer: bool) -> io::Result<()
     if !seal.holds(kept)? {
         return Err(io::Error::other("the copy to restore it is damaged"));
     }
-    match fs::rename(kept, path) {
+    match disk::rename(kept, path) {
         Err(e) if e.kind() == io::ErrorKind::CrossesDevices && seal.is_file() => {
             let temp = disk::temp_for(path)?;
             let copied = || {
@@ -1005,10 +1050,10 @@ fn put_back(kept: &Path, seal: &Seal, path: &Path, newer: bool) -> io::Result<()
                 if seal.has_hash() && !seal.holds(&temp)? {
                     return Err(io::Error::other("the copy to restore it is damaged"));
                 }
-                fs::rename(&temp, path)
+                disk::rename(&temp, path)
             };
-            copied().map_err(|e| match fs::remove_file(&temp).is_err() && !matches!(disk::look(&temp), Ok(None)) {
-                true => io::Error::other(format!("{e}; temporary file that can be deleted: {}", temp.display())),
+            copied().map_err(|e| match disk::remove(&temp).is_err() && !matches!(disk::look(&temp), Ok(None)) {
+                true => io::Error::other(format!("{}; temporary file that can be deleted: {}", reason(&e), temp.display())),
                 false => e,
             })?;
         }
@@ -1053,6 +1098,7 @@ pub fn undo<T>(root: &Path, going: Going, look: impl FnOnce(&[Undone]) -> T) -> 
         return none();
     }
     let _lock = Lock::take(root, going)?;
+    drop_doubles(root).map_err(broken)?;
     for run in runs(root).map_err(broken)? {
         if !in_use(&run) {
             if !run.join("journal.json").exists() {
@@ -1078,7 +1124,7 @@ pub fn undo<T>(root: &Path, going: Going, look: impl FnOnce(&[Undone]) -> T) -> 
         }
         let journal = match &run.journal {
             Ok(journal) => journal,
-            Err(e) => return fail(failure("read", FOLDER, &io::Error::new(e.kind(), e.to_string())).msg),
+            Err(e) => return fail(failure("read", FOLDER, e).msg),
         };
         if journal.dropped {
             return fail("the last run changed more than 200 MB, and that is not kept".into());
@@ -1091,9 +1137,10 @@ pub fn undo<T>(root: &Path, going: Going, look: impl FnOnce(&[Undone]) -> T) -> 
         let later = journal.later.iter().map(|(p, s)| (p.as_path(), s)).collect();
         let (states, changed, closed) = compare(root, &journal.entries, &later);
         if let Some((path, e)) = closed.first() {
+            let more = if disk::in_use(e) { "" } else { ". Another program may be using it" };
+            let path = paths::shown(root, path);
             return fail(format!(
-                "nothing was taken back, because {} cannot be read: {}. Another program may be using it: run it again when it is free",
-                paths::shown(root, path),
+                "nothing was taken back, because {path} cannot be read: {}{more}: run it again when it is free",
                 reason(e)
             ));
         }

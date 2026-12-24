@@ -23,6 +23,7 @@ use grants::{not_allowed, refused, undeclared, Grants};
 use std::collections::VecDeque;
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
@@ -164,7 +165,7 @@ pub struct LocalHost {
     /// Where `clock()` counts from
     start: Instant,
     end: RwLock<Option<Instant>>,
-    halt: Halt,
+    halt: Arc<Halt>,
     tree: RwLock<Tree>,
     printed: Mutex<Lines>,
     started: Mutex<Vec<String>>,
@@ -186,7 +187,7 @@ impl LocalHost {
             tree: RwLock::new(Tree::new(&root, options.file_bytes)),
             start: Instant::now(),
             end: RwLock::new(end_of(options.seconds)),
-            halt: Halt::default(),
+            halt: Arc::default(),
             root,
             options,
             printed: Mutex::default(),
@@ -233,6 +234,12 @@ impl LocalHost {
             return Err(Error::new("R009", format!("the program took more than {} s", self.options.seconds.unwrap_or(0))));
         }
         Ok(Some(left))
+    }
+
+    /// For a file that another program is using, a call waits as long as the run may go on. What takes changes back does not end early.
+    fn patience(&self) -> disk::While {
+        let (halt, end) = (self.halt.clone(), *self.end.read().unwrap_or_else(|e| e.into_inner()));
+        disk::wait_while(Rc::new(move || !lock(&halt.state).stopped && end.is_none_or(|end| Instant::now() < end)))
     }
 
     /// What was changed by the parts of the run that ended with `save()`. No error takes it back.
@@ -617,6 +624,7 @@ impl Host for LocalHost {
     fn call(&self, name: &str, args: &[Value], _types: &[Type]) -> Result<Value, Error> {
         let unit = |()| Value::Unit;
         let count = |n: usize| Value::Int(n as i64);
+        let _patience = self.patience();
         match name {
             "read" => self.read_text(text(args, 0)?),
             "read_bytes" => self.read(text(args, 0)?).map(Value::Bytes),
@@ -711,6 +719,7 @@ impl Host for LocalHost {
         if self.options.plan {
             return self.tree().preview();
         }
+        let _patience = self.patience();
         let (changes, note) = self.change().commit(&|| self.left().map(drop))?;
         self.note(note);
         Ok(changes)

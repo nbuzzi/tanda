@@ -344,7 +344,8 @@ impl Tree {
         if let Some((source, seal)) = from_disk {
             if key(&source) == key(path) {
                 // It is refused now and not at the end, so that a program does not work for nothing.
-                fs::File::options().write(true).open(path).map_err(|e| failure("change", &self.shown(path), &e))?;
+                disk::patient(|| disk::open_once(path, fs::File::options().write(true)))
+                    .map_err(|e| failure("change", &self.shown(path), &e))?;
                 if !self.base.get(&key(path)).is_none_or(|old| old.agrees(&seal)) {
                     // The program knows it now. Its next change begins with what is there.
                     self.base.remove(&key(path));
@@ -1142,7 +1143,7 @@ fn on_disk(path: &Path, meta: &fs::Metadata) -> Found {
 /// Reads a whole file, up to the limit.
 pub fn read_file(path: &Path, shown: &str, max: u64) -> Result<(Vec<u8>, Seal), Error> {
     let io = |e| failure("read", shown, &e);
-    let file = fs::File::open(path).map_err(io)?;
+    let file = disk::open(path).map_err(io)?;
     let meta = file.metadata().map_err(io)?;
     let id = disk::Id::of(&file);
     let mut bytes = Vec::with_capacity(meta.len().min(max) as usize + 1);

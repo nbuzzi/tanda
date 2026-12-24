@@ -1957,6 +1957,9 @@ fn all_this_holds_on_a_disk_without_numbers_for_files() {
         return;
     }
     let mut again = std::process::Command::new(std::env::current_exe().unwrap());
+    // Slow where files and folders are slow, and cut runs without numbers are looked at on the other systems.
+    let slow = ["--skip", "an_undo_that_is_cut", "--skip", "a_run_that_was_cut_stays"];
+    again.args(slow.iter().filter(|_| cfg!(windows)));
     let done = again.arg("tests::changes::").env("TANDA_TEST_NO_IDS", "1").output().unwrap();
     let out = String::from_utf8_lossy(&done.stdout);
     assert!(done.status.success() && out.contains("test result: ok"), "{out}");
@@ -2468,5 +2471,171 @@ fn closing_a_run_with_a_part_that_waits_can_fail_anywhere() {
                 break;
             }
         }
+    }
+}
+
+/// Runs `f` while another program holds each file for so many tries. Gives how many were made.
+fn while_held<T>(tries: usize, f: impl FnOnce() -> T) -> (T, usize) {
+    disk::trouble::HELD.set(tries);
+    let done = f();
+    (done, tries - disk::trouble::HELD.replace(0))
+}
+
+/// As a virus scanner does with new files
+#[test]
+fn a_file_that_is_in_use_for_a_moment_is_waited_for() {
+    for tries in 1..8 {
+        let mut p = Project::new(&[("a", "0"), ("gone", "x"), ("d/from", "y"), ("t/x", "z")]);
+        let before = p.tree();
+        let held = |f: &dyn Fn()| assert_eq!(while_held(tries, f).1, tries);
+        held(&|| assert_eq!(p.text("a"), "0"));
+        held(&|| drop(p.ok("write", &["a", "1"])));
+        held(&|| p.host.change().flush(&|| Ok(())).unwrap());
+        p.ok("write", &["a", "2"]);
+        p.ok("remove", &["gone"]);
+        p.ok("rename", &["d/from", "d/to"]);
+        p.ok("remove_all", &["t"]);
+        held(&|| drop(p.ok("save", &[])));
+        assert_eq!((p.disk("a"), p.disk("d/to")), ("2".into(), "y".into()));
+        p.again(|_| {});
+        held(&|| drop(p.undo()));
+        assert_eq!(p.tree(), before);
+    }
+}
+
+/// Half a second for all of them, and not for each file of a long run
+#[test]
+fn a_file_that_stays_in_use_is_waited_for_once() {
+    let p = Project::new(&[("a", "0"), ("b", "0")]);
+    let read = |name: &str| while_held(usize::MAX, || p.call("read", &[name]).unwrap_err().msg);
+    let (e, tries) = read("a");
+    assert_eq!(e, "cannot read a: another program is using it");
+    assert!(tries > 1, "{tries}");
+    for name in ["a", "b", "a"] {
+        assert_eq!(read(name).1, 1);
+    }
+    assert_eq!(p.text("a"), "0");
+}
+
+#[test]
+fn a_stop_ends_the_wait_for_a_file() {
+    let p = Project::new(&[("a", "0")]);
+    p.host.interrupt();
+    let (_, tries) = while_held(usize::MAX, || p.call("read", &["a"]).unwrap_err());
+    assert!(tries <= 1, "{tries}");
+}
+
+/// Somebody who holds a file may be writing it, so before each try it is compared again.
+#[test]
+fn what_is_written_while_waiting_is_not_lost() {
+    let p = Project::new(&[("a", "0")]);
+    p.ok("write", &["a", "1"]);
+    let file = p.root.join("a");
+    disk::trouble::WRITES.set(Some(Box::new(move || put(&file, b"theirs"))));
+    let (done, _) = while_held(3, || p.call("save", &[]));
+    assert!(disk::trouble::WRITES.take().is_none());
+    assert!(done.unwrap_err().msg.contains("a was changed by another program"));
+    assert_eq!(p.disk("a"), "theirs");
+}
+
+/// Nobody can say whether that run still goes on, so it is not taken for one that was cut.
+#[test]
+fn a_run_whose_lock_is_held_counts_as_running() {
+    let p = Project::new(&[("a", "0")]);
+    p.ok("write", &["a", "1"]);
+    p.ok("save", &[]);
+    let (e, _) = while_held(usize::MAX, || undo(&p.root, &|| Ok(())).unwrap_err().msg);
+    assert!(e.contains("another program is using it") || e.contains("still running"), "{e}");
+    assert_eq!(p.disk("a"), "1");
+    p.undo();
+}
+
+/// A program that opens and closes a file all the time without sharing it
+#[cfg(windows)]
+#[test]
+fn a_file_that_a_scanner_opens_all_the_time_can_be_written() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+    let p = Project::new(&[("a", "0")]);
+    let end = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !end.load(SeqCst) {
+                let file = fs::File::options().read(true).share_mode(0).open(p.root.join("a"));
+                std::thread::sleep(std::time::Duration::from_millis(15));
+                drop(file);
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
+        });
+        let done = catch_unwind(AssertUnwindSafe(|| {
+            for i in 0..10 {
+                p.ok("write", &["a", &i.to_string()]);
+                p.ok("save", &[]);
+            }
+        }));
+        end.store(true, SeqCst);
+        done.unwrap();
+    });
+    assert_eq!(p.disk("a"), "9");
+}
+
+/// Cut while it was closed as two, a run is there twice for a moment. That must not take back twice.
+#[test]
+fn a_run_that_was_cut_while_it_was_closed_as_two_goes_back_once() {
+    let mut twice = 0;
+    for at in 0.. {
+        let mut p = Project::new(&[("a", "0"), ("b", "0"), ("c", "0")]);
+        p.ok("write", &["c", "1"]);
+        p.host.change().flush(&|| Ok(())).unwrap();
+        let before = p.host.savepoint();
+        stays_half(&p, || p.host.change().flush(&|| Ok(())));
+        p.host.change().rollback(before).unwrap();
+        p.ok("write", &["n", "1"]);
+        let mut left = at;
+        disk::trouble::BEFORE.set(Some(Box::new(move || match left {
+            0 => resume_unwind(Box::new("cut")),
+            _ => left -= 1,
+        })));
+        let done = catch_unwind(AssertUnwindSafe(|| p.call("save", &[]))).is_ok();
+        disk::trouble::BEFORE.set(None);
+        p.host.change().cut();
+        let entries = |run: &u64| {
+            let all = fs::read_dir(p.root.join(".tanda/undo")).unwrap().flatten().map(|f| f.path().join("journal.json"));
+            let one = all.filter(|f| f.to_string_lossy().contains(&run.to_string())).find_map(|f| fs::read_to_string(f).ok());
+            one.is_some_and(|text| text.contains(r#""path":"a""#))
+        };
+        twice += (numbers(&p.root).iter().filter(|run| entries(run)).count() > 1) as usize;
+        p.again(|_| {});
+        p.ok("write", &["a", "later"]);
+        p.ok("save", &[]);
+        p.undo();
+        assert_eq!(p.disk("a"), "1", "{at}");
+        for _ in 0..3 {
+            if (p.disk("a"), p.disk("c"), p.root.join("n").exists()) != ("0".into(), "0".into(), false) {
+                p.undo();
+            }
+        }
+        assert_eq!((p.disk("a"), p.disk("c"), p.root.join("n").exists()), ("0".into(), "0".into(), false), "{at}");
+        put(&p.root.join("a"), b"1"); // by hand, and by chance the same
+        assert_eq!(undo(&p.root, &|| Ok(())).unwrap_err().msg, "there is no run to take back", "{at}");
+        assert_eq!(p.disk("a"), "1", "{at}");
+        if done {
+            break;
+        }
+    }
+    assert!(twice > 0);
+}
+
+/// Nothing deletes them, so each new one is told, with how many there are and what they measure.
+#[test]
+fn each_run_that_waits_is_told() {
+    let mut p = Project::new(&[("a", "0"), ("b", "0")]);
+    for n in 1..4 {
+        put(&p.root.join("a"), b"0");
+        save_that_stays_half(&p);
+        p.host.change().cut();
+        let said = saves(&mut p, 2);
+        let runs = if n == 1 { "1 run could".to_string() } else { format!("{n} runs could") };
+        assert!(said.len() == 1 && said[0].contains(&runs) && said[0].contains("(1 KB)"), "{said:?}");
     }
 }
