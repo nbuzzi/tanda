@@ -15,7 +15,8 @@ impl<'e> Lower<'e> {
             let mark = self.held.len();
             let x = self.look(a, &[b], None)?;
             let y = self.look(b, &[], None)?;
-            let light = [a, b].iter().any(|e| matches!(&e.kind, ExprKind::Const(Value::Str(text)) if text.len() <= LIGHT));
+            let short = |e: &Expr| matches!(&e.kind, ExprKind::Const(Value::Str(text)) if text.len() <= LIGHT);
+            let light = a.ty == Type::Str && (short(a) || short(b));
             let id = self.id(&a.ty);
             let yes = self.compare(op, id, &x, &y, light);
             self.give_back(mark);
