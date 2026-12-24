@@ -9,3 +9,8 @@ tanda-core.workspace = true
 tanda-std.workspace = true
 tanda-ir.workspace = true
 indexmap.workspace = true
+
+[dev-dependencies]
+tanda-check.workspace = true
+tanda-syntax.workspace = true
+tanda-vm.workspace = true
