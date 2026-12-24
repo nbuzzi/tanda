@@ -1,8 +1,9 @@
 //! Reads a program that is not finished. The parser says what is wrong and where; what is missing is put in there, and a line that
 //! cannot be understood is left out, until the parser takes the rest. The tree has the places of the text as it was written.
-use crate::{scan, walk};
+use crate::scan;
 use tanda_core::ast::Program;
 use tanda_core::{Diag, Span};
+use tanda_syntax::walk;
 
 /// Never gives a value, so it fits everywhere and causes no message of its own.
 const NOTHING: &str = " loop {} ";

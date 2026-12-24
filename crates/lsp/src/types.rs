@@ -1,11 +1,11 @@
 //! The types of a program, also when the checker refuses it. The checker gives types only for a program without mistakes, so what it
 //! complains about is taken out of the tree, piece by piece, until the rest passes. What was taken out keeps its parts:
 //! `rows.siez.max()` becomes `{ let _ = rows; loop { } }`, and the type of `rows` is still found.
-use crate::walk::{parts, pat_parts, type_parts, Node};
 use std::collections::HashMap;
 use tanda_core::ast::*;
 use tanda_core::hir;
 use tanda_core::{Diag, Span, Type};
+use tanda_syntax::walk::{parts, pat_parts, type_parts, Node};
 
 /// A piece of a program that the checker can look at alone, because functions say their types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

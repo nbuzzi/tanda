@@ -1,7 +1,7 @@
 //! What agents write by habit from Rust and Python: turned into the plain form, or explained when it does not exist here.
 use crate::expr::{expr, name_expr};
 use crate::lexer::{lex_holes, Tok, Token};
-use crate::parser::{brackets, Parser, Place, Stop, P};
+use crate::parser::{brackets, Parser, Place, Stop, JOINS, P, PREFIX};
 use crate::types::type_word;
 use std::mem::swap;
 use tanda_core::ast::*;
@@ -164,6 +164,7 @@ impl<'a> Parser<'a> {
             }
             ("String" | "Vec" | "HashMap" | "BTreeMap", "from") if calls => {
                 let open = self.at;
+                self.mark(JOINS);
                 self.bump();
                 let value = self.at_place(Place::default(), |p| {
                     let value = p.expr()?;
@@ -192,6 +193,7 @@ impl<'a> Parser<'a> {
             let diag = Diag::new("P007", span.to(bang), format!("there are no macros and no `{name}!`, functions are called without `!`"));
             return Err(self.error(diag.fix(bang, "")));
         }
+        self.mark_ahead(1, JOINS | PREFIX);
         self.at += 2;
         let open = self.at;
         let word = match self.tok() {
@@ -272,15 +274,18 @@ impl<'a> Parser<'a> {
             return Err(lexed.errors.into_iter().map(|e| self.error(e)).last().unwrap_or(Stop));
         }
         let mut close = brackets(&lexed.tokens);
-        let mut at = 0;
+        // What is noted about these tokens is not needed.
+        let (mut marks, mut at) = (vec![0; lexed.tokens.len()], 0);
         swap(&mut self.tokens, &mut lexed.tokens);
         swap(&mut self.texts, &mut lexed.texts);
         swap(&mut self.close, &mut close);
+        swap(&mut self.marks, &mut marks);
         swap(&mut self.at, &mut at);
         let text = self.interp(Some(&mut given));
         swap(&mut self.tokens, &mut lexed.tokens);
         swap(&mut self.texts, &mut lexed.texts);
         swap(&mut self.close, &mut close);
+        swap(&mut self.marks, &mut marks);
         self.at = if self.stopped { self.tokens.len() - 1 } else { at };
         let mut text = text?;
         // A value that is shown once goes right into its hole. One that is shown more often gets a name.

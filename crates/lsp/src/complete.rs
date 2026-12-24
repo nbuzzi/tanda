@@ -5,11 +5,11 @@ use crate::names::{prefix, Kind};
 use crate::scan::{self, Kind as Bits};
 use crate::show;
 use crate::types::Piece;
-use crate::walk::{parts, pat_parts, type_parts, Node};
 use serde_json::{json, Value};
 use tanda_core::ast::*;
 use tanda_core::builtins::{self, Builtin};
 use tanda_core::{Span, Type};
+use tanda_syntax::walk::{parts, pat_parts, type_parts, Node};
 
 const MARK: &str = "tanda__cursor";
 

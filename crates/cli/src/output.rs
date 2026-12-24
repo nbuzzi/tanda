@@ -179,7 +179,8 @@ fn body(printed: &[String], value: &str, how: Cut) -> String {
 }
 
 /// What the program showed, and its error if it failed. The command writes them to different places.
-pub fn text(report: &Report<Shown>, plan: bool, how: Cut) -> (String, String) {
+/// `file` is how errors call the program, if they are to say it.
+pub fn text(report: &Report<Shown>, plan: bool, how: Cut, file: Option<&str>) -> (String, String) {
     match &report.end {
         Ok((value, list)) => {
             let mut out = body(&report.printed, &value.text, how);
@@ -187,7 +188,7 @@ pub fn text(report: &Report<Shown>, plan: bool, how: Cut) -> (String, String) {
             (if out.is_empty() { value.alone.into() } else { out }, String::new())
         }
         Err(failure) => {
-            let mut error = failed(failure);
+            let mut error = failed(failure, file);
             if !report.ran.is_empty() {
                 under(&mut error, &format!("already ran: {}; what it did is not taken back", report.ran.join(", ")));
             }
@@ -196,11 +197,11 @@ pub fn text(report: &Report<Shown>, plan: bool, how: Cut) -> (String, String) {
     }
 }
 
-pub fn failed(failure: &Failure) -> String {
+pub fn failed(failure: &Failure, file: Option<&str>) -> String {
     match failure {
-        Failure::Failed(one) => problem(one),
+        Failure::Failed(one) => problem(one, file),
         Failure::Refused(all) => {
-            let mut out = all.iter().take(ERRORS).map(problem).collect::<Vec<_>>().join("\n");
+            let mut out = all.iter().take(ERRORS).map(|p| problem(p, file)).collect::<Vec<_>>().join("\n");
             if all.len() > ERRORS {
                 out.push_str(&format!("\n... {}", plural(all.len() - ERRORS, "error")));
             }
@@ -209,12 +210,15 @@ pub fn failed(failure: &Failure) -> String {
     }
 }
 
-/// `C020 3:14 Row has no field "sise" fix: size`, and the line of the program.
-pub fn problem(p: &Problem) -> String {
-    let mut out = p.code.to_string();
-    if let Some((line, column)) = p.place {
-        out.push_str(&format!(" {line}:{column}"));
-    }
+/// `C020 3:14 Row has no field "sise" fix: size`, and the line of the program. With a file it begins with `a.tanda:3:14: C020`, the form
+/// that editors know.
+pub fn problem(p: &Problem, file: Option<&str>) -> String {
+    let mut out = match (file, p.place) {
+        (None, None) => p.code.to_string(),
+        (None, Some((line, column))) => format!("{} {line}:{column}", p.code),
+        (Some(file), None) => format!("{file}: {}", p.code),
+        (Some(file), Some((line, column))) => format!("{file}:{line}:{column}: {}", p.code),
+    };
     out.push_str(&format!(" {}", p.msg.trim_end()));
     if let Some(fix) = &p.fix {
         out.push_str(&format!(" fix: {}", if fix.is_empty() { "(delete)".into() } else { row(fix.trim_end()) }));
@@ -285,13 +289,13 @@ pub fn json(report: &Report<Json>, plan: bool) -> Json {
 
 // ---- Tests of a program
 
-pub fn tested(list: &[Tested]) -> String {
+pub fn tested(list: &[Tested], file: Option<&str>) -> String {
     let mut out = String::new();
     let mut bad = 0;
     for test in list {
         if let Some(p) = &test.problem {
             bad += 1;
-            under(&mut out, &format!("FAILED {}\n{}", row(&test.name), body(&test.printed, &problem(p), Cut::Command)));
+            under(&mut out, &format!("FAILED {}\n{}", row(&test.name), body(&test.printed, &problem(p, file), Cut::Command)));
         }
     }
     under(&mut out, &format!("{} passed, {bad} failed", list.len() - bad));
@@ -330,7 +334,7 @@ mod tests {
         Report { printed: printed.iter().map(|s| s.to_string()).collect(), ran: vec![], end: Ok((Shown::new(&value), list)) }
     }
     fn whole(report: &Report<Shown>, plan: bool) -> String {
-        text(report, plan, Cut::Command).0
+        text(report, plan, Cut::Command, None).0
     }
     fn edit(path: &str, kind: &'static str, added: usize, removed: usize) -> Change {
         Change { path: path.into(), kind, added, removed, diff: String::new() }
@@ -443,8 +447,8 @@ mod tests {
     fn the_changes_are_never_cut_away_by_the_result() {
         let report = good(Value::str("x\n".repeat(500)), &[], vec![edit("a", "edit", 1, 0)]);
         assert!(whole(&report, false).ends_with("x\n... 300 more lines (--all, or take/skip)\n~ a +1"));
-        assert!(text(&report, false, Cut::No).0.ends_with("x\n~ a +1"));
-        assert!(text(&report, false, Cut::Tool).0.contains("300 more lines (take/skip)\n"));
+        assert!(text(&report, false, Cut::No, None).0.ends_with("x\n~ a +1"));
+        assert!(text(&report, false, Cut::Tool, None).0.contains("300 more lines (take/skip)\n"));
     }
 
     fn a_problem() -> Problem {
@@ -460,14 +464,16 @@ mod tests {
     #[test]
     fn errors() {
         let one = a_problem();
-        assert_eq!(problem(&one), "R003 7:12 no field \"sise\" in {name, size}\nlet x = j.sise;");
+        assert_eq!(problem(&one, None), "R003 7:12 no field \"sise\" in {name, size}\nlet x = j.sise;");
         let fix = Problem { code: "C060", fix: Some("needs write(\"a\")\n".into()), ..one.clone() };
-        assert_eq!(problem(&fix), "C060 7:12 no field \"sise\" in {name, size} fix: needs write(\"a\")\nlet x = j.sise;");
+        assert_eq!(problem(&fix, None), "C060 7:12 no field \"sise\" in {name, size} fix: needs write(\"a\")\nlet x = j.sise;");
+        assert!(problem(&one, Some("a b.tanda")).starts_with("a b.tanda:7:12: R003 no field"));
         let nowhere = Problem { place: None, line: String::new(), ..one.clone() };
-        assert_eq!(problem(&nowhere), "R003 no field \"sise\" in {name, size}");
+        assert_eq!(problem(&nowhere, None), "R003 no field \"sise\" in {name, size}");
+        assert!(problem(&nowhere, Some("a.tanda")).starts_with("a.tanda: R003 no field"));
         let all = Failure::Refused(vec![one; 12]);
-        assert_eq!(failed(&all).lines().count(), 21);
-        assert!(failed(&all).ends_with("\n... 2 more errors"));
+        assert_eq!(failed(&all, None).lines().count(), 21);
+        assert!(failed(&all, None).ends_with("\n... 2 more errors"));
         assert_eq!(failed_json(&all)["errors"].as_array().unwrap().len(), 10);
     }
 
@@ -483,7 +489,7 @@ mod tests {
     #[test]
     fn a_failed_run_says_what_it_printed_and_started() {
         let report = Report::<Shown> { printed: vec!["one".into()], ran: vec!["git".into()], end: Err(Failure::Failed(a_problem())) };
-        let (out, error) = text(&report, false, Cut::Command);
+        let (out, error) = text(&report, false, Cut::Command, None);
         assert_eq!(out, "one\n");
         assert!(error.ends_with("let x = j.sise;\nalready ran: git; what it did is not taken back"));
     }
@@ -503,8 +509,11 @@ mod tests {
     fn results_of_tests() {
         let test = |name: &str, problem| Tested { name: name.into(), printed: vec!["seen".into()], problem };
         let list = [test("good", None), test("bad", Some(a_problem()))];
-        assert_eq!(tested(&list), "FAILED bad\nseen\nR003 7:12 no field \"sise\" in {name, size}\nlet x = j.sise;\n1 passed, 1 failed");
-        assert_eq!(tested(&[]), "0 passed, 0 failed");
+        assert_eq!(
+            tested(&list, None),
+            "FAILED bad\nseen\nR003 7:12 no field \"sise\" in {name, size}\nlet x = j.sise;\n1 passed, 1 failed"
+        );
+        assert_eq!(tested(&[], None), "0 passed, 0 failed");
         assert_eq!(tested_json(&list)["ok"], false);
     }
 }

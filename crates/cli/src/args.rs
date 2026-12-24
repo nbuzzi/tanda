@@ -14,6 +14,7 @@ pub enum Command {
     Run(Source),
     Check(Source),
     Test(Source),
+    Fmt(Source),
     Undo,
     Guide,
     Builtins(Option<String>),
@@ -39,6 +40,12 @@ pub struct Settings {
     pub json: bool,
     pub all: bool,
     pub fix: bool,
+    /// Only says if the text is formatted.
+    pub check: bool,
+    /// The names of the tests to run. Empty is all of them.
+    pub only: Vec<String>,
+    /// Errors begin with the file: `a.tanda:3:14: C020 ...`
+    pub file_names: bool,
     pub seconds: u64,
     /// None is no limit.
     pub steps: Option<u64>,
@@ -58,13 +65,16 @@ impl Default for Settings {
             json: false,
             all: false,
             fix: false,
+            check: false,
+            only: vec![],
+            file_names: false,
             seconds: 60,
             steps: None,
         }
     }
 }
 
-const COMMANDS: &[&str] = &["check", "test", "plan", "undo", "guide", "builtins", "mcp", "lsp", "help"];
+const COMMANDS: &[&str] = &["check", "test", "fmt", "plan", "undo", "guide", "builtins", "mcp", "lsp", "help"];
 const OPTIONS: &[&str] = &[
     "--root",
     "--allow-read",
@@ -77,6 +87,9 @@ const OPTIONS: &[&str] = &[
     "--json",
     "--all",
     "--fix",
+    "--check",
+    "--only",
+    "--file-names",
     "--seconds",
     "--steps",
     "--help",
@@ -88,7 +101,8 @@ tanda FILE             run a program (- reads it from stdin)
 tanda -e 'CODE'        run this text
 tanda plan FILE        show what it would change, as diffs, and write nothing (also --plan)
 tanda check FILE       only check it; --fix applies the repairs that the messages propose
-tanda test FILE        run its tests; what they change in files is taken back
+tanda test FILE        run its tests; what they change in files is taken back; --only NAME runs one
+tanda fmt FILE         put its spaces and indentation in order; --check only says if they are
 tanda undo             take back the last run that wrote files
 tanda guide            the language, for agents
 tanda builtins [WORD]  the functions and methods
@@ -104,6 +118,7 @@ A program reads and writes inside the project folder and nothing else, unless yo
 Other options:
   --json               the result as one JSON object
   --all                do not cut long results
+  --file-names         errors begin with FILE:LINE:COLUMN, for editors
   --seconds N          time limit (default 60)
   --steps N            limit on calls, turns of loops and work on big data, the same on every computer
 ";
@@ -151,6 +166,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
                 let steps = text.parse().ok().filter(|n| *n > 0).ok_or(format!("--steps needs a whole number from 1, not {text}"))?;
                 set.steps = Some(steps);
             }
+            "--only" => set.only.push(needs("the name of a test")?),
             "--allow-exec" | "--allow-net" | "--allow-env" => {
                 let grant = match name.as_str() {
                     "--allow-exec" => &mut set.exec,
@@ -181,6 +197,8 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
             "--json" => set.json = true,
             "--all" => set.all = true,
             "--fix" => set.fix = true,
+            "--check" => set.check = true,
+            "--file-names" => set.file_names = true,
             "--help" | "-h" => return Ok((Command::Help, set)),
             "--version" | "-V" => return Ok((Command::Version, set)),
             _ => {
@@ -195,7 +213,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
         _ => "run".into(),
     };
     let takes = match command.as_str() {
-        "run" | "check" | "test" | "plan" | "builtins" => 1,
+        "run" | "check" | "test" | "fmt" | "plan" | "builtins" => 1,
         _ => 0,
     };
     if words.len() > takes || (code.is_some() && !words.is_empty()) {
@@ -221,6 +239,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
         }
         "check" => Command::Check(source()?),
         "test" => Command::Test(source()?),
+        "fmt" => Command::Fmt(source()?),
         "builtins" => Command::Builtins(word),
         "undo" => Command::Undo,
         "guide" => Command::Guide,
@@ -229,10 +248,16 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
         _ => Command::Help,
     };
     if code.is_some() {
-        return Err("-e goes with running, check, test or plan".into());
+        return Err("-e goes with running, check, test, fmt or plan".into());
     }
     if set.fix && !matches!(command, Command::Check(Source::File(_))) {
         return Err("--fix goes with: tanda check --fix FILE".into());
+    }
+    if set.check && !matches!(command, Command::Fmt(_)) {
+        return Err("--check goes with: tanda fmt --check FILE".into());
+    }
+    if !set.only.is_empty() && !matches!(command, Command::Test(_)) {
+        return Err("--only goes with: tanda test --only NAME FILE".into());
     }
     if set.plan && !matches!(command, Command::Run(_) | Command::Mcp) {
         return Err("--plan goes with running a program".into());
@@ -261,6 +286,8 @@ mod tests {
         assert_eq!(read(&["-e", "--1"]).unwrap().0, Command::Run(Source::Text("--1".into())));
         assert_eq!(read(&["--json", "check", "a.tanda"]).unwrap().0, Command::Check(file("a.tanda")));
         assert_eq!(read(&["test", "-e", "1"]).unwrap().0, Command::Test(Source::Text("1".into())));
+        assert_eq!(read(&["fmt", "a.tanda"]).unwrap().0, Command::Fmt(file("a.tanda")));
+        assert_eq!(read(&["test", "--only", "a b", "--only=c", "a.tanda"]).unwrap().1.only, ["a b", "c"]);
         assert_eq!(read(&["builtins"]).unwrap().0, Command::Builtins(None));
         assert_eq!(read(&["builtins", "map"]).unwrap().0, Command::Builtins(Some("map".into())));
         assert_eq!(read(&["./check"]).unwrap().0, Command::Run(file("./check")));
@@ -313,6 +340,10 @@ mod tests {
             (&["check"], "needs a FILE"),
             (&["check", "--fix", "-"], "--fix goes with"),
             (&["a", "--fix"], "--fix goes with"),
+            (&["fmt"], "needs a FILE"),
+            (&["a", "--check"], "--check goes with"),
+            (&["check", "a", "--only", "x"], "--only goes with"),
+            (&["test", "a", "--only"], "needs the name of a test"),
             (&["undo", "--plan"], "--plan goes with"),
             (&["mcp", "--all"], "do not go with tanda mcp"),
             (&["mcp", "x"], "too many"),

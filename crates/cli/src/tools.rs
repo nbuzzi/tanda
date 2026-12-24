@@ -51,8 +51,8 @@ impl Tools for Tanda {
         if name == "tanda_undo" {
             return Some(match run::guarded(|| run::undo(&self.settings, job)) {
                 Ok(Ok(list)) => Reply { text: undone(&list), failed: false },
-                Ok(Err(error)) => Reply { text: output::problem(&Problem::error(error, "")), failed: true },
-                Err(panic) => Reply { text: output::text(&Report::broken(panic), false, Cut::Tool).1, failed: true },
+                Ok(Err(error)) => Reply { text: output::problem(&Problem::error(error, ""), None), failed: true },
+                Err(panic) => Reply { text: output::text(&Report::broken(panic), false, Cut::Tool, None).1, failed: true },
             });
         }
         let Some(code) = args.get("code").and_then(Json::as_str) else {
@@ -65,7 +65,7 @@ impl Tools for Tanda {
         };
         let plan = plan || self.settings.plan;
         let report = run::run(code, &self.settings, plan, job, |value| Ok(output::Shown::new(value)));
-        let (mut text, error) = output::text(&report, plan, Cut::Tool);
+        let (mut text, error) = output::text(&report, plan, Cut::Tool, None);
         text.push_str(&error);
         Some(Reply { text, failed: report.end.is_err() })
     }

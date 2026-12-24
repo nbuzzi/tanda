@@ -25,10 +25,27 @@ pub(crate) struct Place {
     pub arm: bool,
 }
 
+/// No space before this token: the `(` of a call
+pub(crate) const JOINS: u8 = 1;
+/// No space after it: the `-` of `-x`
+pub(crate) const PREFIX: u8 = 2;
+/// An operator between two values
+pub(crate) const INFIX: u8 = 4;
+/// A `{` without spaces inside: `{name: 1}`, and not `{ name }`
+pub(crate) const TIGHT: u8 = 8;
+/// Begins a part of a declaration or statement that may stand on a line of its own: `requires`
+pub(crate) const PART: u8 = 16;
+/// The word that begins something with a body: `if`, `match`, `fn`
+pub(crate) const HEAD: u8 = 32;
+/// The `{` of a body
+pub(crate) const BODY: u8 = 64;
+
 pub(crate) struct Parser<'a> {
     pub src: &'a str,
     pub tokens: Vec<Token<'a>>,
     pub texts: Vec<String>,
+    /// For each token, what the formatter has to know and only the parser finds out. See `mark`.
+    pub marks: Vec<u8>,
     /// For each opening bracket, the token that closes it
     pub close: Vec<usize>,
     pub at: usize,
@@ -57,6 +74,7 @@ impl<'a> Parser<'a> {
             src,
             declared: declared.collect(),
             close: brackets(&lexed.tokens),
+            marks: vec![0; lexed.tokens.len()],
             tokens: lexed.tokens,
             texts: lexed.texts,
             at: 0,
@@ -71,7 +89,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    pub fn program(mut self) -> Result<Program, Vec<Diag>> {
+    pub fn program(&mut self) -> Result<Program, Vec<Diag>> {
         let whole = Span::new(0, self.src.len());
         if let Ok(main) = self.body(None, None) {
             self.program.main = main;
@@ -80,7 +98,7 @@ impl<'a> Parser<'a> {
             self.errors.extend(self.misplaced.take());
         }
         if !self.errors.is_empty() {
-            return Err(self.errors);
+            return Err(std::mem::take(&mut self.errors));
         }
         let main = &mut self.program.main;
         main.span = whole;
@@ -91,7 +109,7 @@ impl<'a> Parser<'a> {
                 main.tail = Some(Box::new(Expr { kind, span: f.name.span }));
             }
         }
-        Ok(self.program)
+        Ok(std::mem::take(&mut self.program))
     }
 
     // Tokens
@@ -135,6 +153,17 @@ impl<'a> Parser<'a> {
         let token = self.token();
         self.at = (self.at + 1).min(self.tokens.len() - 1);
         token
+    }
+
+    /// Notes something about the next token.
+    pub fn mark(&mut self, what: u8) {
+        self.mark_ahead(0, what);
+    }
+
+    pub fn mark_ahead(&mut self, n: usize, what: u8) {
+        if let Some(mark) = self.marks.get_mut(self.at + n) {
+            *mark |= what;
+        }
     }
 
     pub fn is(&self, word: &str) -> bool {
@@ -337,6 +366,7 @@ impl<'a> Parser<'a> {
     /// Takes a `{`. When it was forgotten, that is reported and reading goes on as if it were there.
     pub fn opened(&mut self) -> P<usize> {
         let open = self.at;
+        self.mark(BODY);
         if self.eat("{") {
             return Ok(open);
         }
@@ -526,6 +556,7 @@ impl<'a> Parser<'a> {
             let group = if self.is_ahead(1, "(") { 4 } else { 1 };
             let declares = |t| matches!(t, Tok::Word("fn" | "struct" | "enum" | "const") | Tok::Name("use" | "static"));
             if declares(self.peek(group)) {
+                self.mark_ahead(1, if group == 4 { JOINS } else { 0 });
                 self.at += group;
             }
         }
@@ -571,9 +602,11 @@ impl<'a> Parser<'a> {
     fn use_(&mut self) {
         self.bump();
         while !self.is(";") && self.tok() != Tok::End && !self.token().nl {
-            match self.close[self.at] {
-                close if close < self.tokens.len() => self.at = close + 1,
-                _ => self.at += 1,
+            let to = self.close[self.at];
+            let steps = if to < self.tokens.len() { to + 1 - self.at } else { 1 };
+            for _ in 0..steps {
+                self.mark(if self.is("{") { TIGHT } else { 0 });
+                self.at += 1;
             }
         }
     }
@@ -584,6 +617,7 @@ impl<'a> Parser<'a> {
             let kind = self.name("read, write, exec, net or env")?;
             let mut args = vec![];
             if self.is("(") {
+                self.mark(JOINS);
                 args = self
                     .list(")", |p| match p.tok() {
                         Tok::Str(text) => Ok((p.text(text), p.bump().span)),
@@ -596,6 +630,7 @@ impl<'a> Parser<'a> {
             if !self.commas() || !matches!(self.tok(), Tok::Name(_)) {
                 return Ok(());
             }
+            self.mark(PART);
         }
     }
 
@@ -624,7 +659,9 @@ impl<'a> Parser<'a> {
         let mut fields = vec![];
         while !self.is("}") {
             if self.is_name("pub") && !self.is_ahead(1, ":") {
-                self.at += if self.is_ahead(1, "(") { 4 } else { 1 };
+                let group = self.is_ahead(1, "(");
+                self.mark_ahead(1, if group { JOINS } else { 0 });
+                self.at += if group { 4 } else { 1 };
             }
             let name = self.field_name()?;
             if !self.is(":") {
@@ -667,6 +704,7 @@ impl<'a> Parser<'a> {
                 let diag = Diag::new("P007", p.span(), msg);
                 return Err(p.error(diag));
             }
+            p.mark(if p.is("(") { JOINS } else { 0 });
             let types = if p.is("(") { p.list(")", |p| p.type_())?.0 } else { vec![] };
             Ok((name, types))
         })?;
@@ -675,14 +713,17 @@ impl<'a> Parser<'a> {
     }
 
     fn function(&mut self) -> P<()> {
+        self.mark(HEAD);
         let start = self.bump().span;
         let name = self.name("the name of the function")?;
         self.no_type_params()?;
         if !self.is("(") {
             return Err(self.unexpected("`(`"));
         }
+        self.mark(JOINS);
         let (params, _) = self.list(")", |p| {
             while p.is("&") || p.is("mut") {
+                p.mark(if p.is("&") { PREFIX } else { 0 });
                 p.bump();
             }
             if p.is_name("self") {
@@ -704,12 +745,14 @@ impl<'a> Parser<'a> {
         let (mut requires, mut ensures) = (vec![], vec![]);
         while self.is_name("requires") || self.is_name("ensures") {
             let into = if self.is_name("requires") { &mut requires } else { &mut ensures };
+            self.mark(PART);
             self.bump();
             loop {
                 into.push(self.head()?);
                 if !self.commas() {
                     break;
                 }
+                self.mark(PART);
             }
         }
         let body = self.block()?;

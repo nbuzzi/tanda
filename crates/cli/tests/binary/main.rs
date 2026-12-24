@@ -211,6 +211,56 @@ fn runs_tests() {
 }
 
 #[test]
+fn runs_one_test() {
+    let dir = project();
+    let root = dir.path();
+    let code = "test \"one, two\" { print(1) }\ntest \"bad\" { assert false }\ntest \"last\" { fail(\"no\") }";
+    let out = tanda(root, &["test", "--only", "one, two", "-e", code]);
+    assert_eq!((out.code, out.out.as_str()), (0, "1 passed, 0 failed\n"), "{}", out.err);
+    let out = tanda(root, &["--json", "test", "--only=bad", "--only=one, two", "-e", code]);
+    let json: Json = serde_json::from_str(&out.out).unwrap();
+    assert_eq!((out.code, &json["tests"][0]["name"], &json["tests"][1]["name"]), (1, &json!("one, two"), &json!("bad")));
+    let none = tanda(root, &["test", "--only", "lost", "-e", code]);
+    assert_eq!((none.code, none.err.as_str()), (2, "tanda: no test \"lost\", did you mean \"last\"?\n"));
+}
+
+#[test]
+fn errors_can_begin_with_the_file() {
+    let dir = project();
+    let root = dir.path();
+    put(root, "my files/a.tanda", "let x: Int = 1;\nx.nothing()\n");
+    put(root, "my files/b.tanda", "test \"t\" { assert 1 == 2 }\n[1][5]\n");
+    let err = |args: &[&str]| tanda(root, &[&["--file-names"], args].concat()).err;
+    for args in [&["check", "my files/a.tanda"][..], &["my files/a.tanda"], &["plan", "my files/a.tanda"], &["test", "my files/a.tanda"]] {
+        assert!(err(args).starts_with("my files/a.tanda:2:3: C0"), "{args:?} {}", err(args));
+    }
+    assert!(err(&["my files/b.tanda"]).starts_with("my files/b.tanda:2:1: R002 "), "{}", err(&["my files/b.tanda"]));
+    let tests = tanda(root, &["--file-names", "test", "my files/b.tanda"]).out;
+    assert!(tests.starts_with("FAILED t\nmy files/b.tanda:1:"), "{tests}");
+}
+
+#[test]
+fn formats() {
+    let dir = project();
+    let root = dir.path();
+    put(root, "p.tanda", "\u{feff}let x=1;\r\n\r\n\r\nx+1 // sum\r\n");
+    let bad = tanda(root, &["fmt", "--check", "p.tanda"]);
+    assert_eq!((bad.code, bad.out.as_str(), bad.err.as_str()), (1, "", "not formatted; tanda fmt FILE does it\n"));
+    assert_eq!(tanda(root, &["fmt", "p.tanda"]).out, "formatted p.tanda\n");
+    assert_eq!(get(root, "p.tanda"), "\u{feff}let x = 1;\r\n\r\nx + 1 // sum\r\n");
+    for args in [&["fmt", "p.tanda"][..], &["fmt", "p.tanda", "--check"]] {
+        let out = tanda(root, args);
+        assert_eq!((out.code, out.out.as_str()), (0, "ok\n"));
+    }
+    assert_eq!(tanda_in(root, &["fmt", "-"], "f( 1,2 )").out, "f(1, 2)\n");
+    assert_eq!(tanda(root, &["fmt", "--json", "-e", "1+1"]).out, "{\"ok\":true,\"formatted\":false,\"text\":\"1 + 1\\n\"}\n");
+    put(root, "q.tanda", "let x=;");
+    let refused = tanda(root, &["fmt", "q.tanda"]);
+    assert!(refused.code == 2 && refused.err.starts_with("P0"), "{}", refused.err);
+    assert_eq!(get(root, "q.tanda"), "let x=;");
+}
+
+#[test]
 fn time_is_limited() {
     let dir = project();
     let start = Instant::now();

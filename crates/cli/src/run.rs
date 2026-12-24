@@ -281,12 +281,17 @@ pub struct Tested {
     pub problem: Option<Problem>,
 }
 
-/// Runs the tests of a program one after the other. Each one starts with the files as they are, and its changes are taken back.
-pub fn tests(source: &str, set: &Settings, job: &Job) -> Result<Vec<Tested>, Failure> {
+/// Runs the tests of a program one after the other, or only those that the settings name. Each one starts with the files as they are, and
+/// its changes are taken back. Also gives the names of all its tests; when one of the settings is not there, nothing runs.
+pub fn tests(source: &str, set: &Settings, job: &Job) -> Result<(Vec<Tested>, Vec<String>), Failure> {
     let work = || {
         let program = compile(source)?;
+        let names: Vec<String> = program.tests.iter().map(|(name, _)| name.to_string()).collect();
         let mut out = vec![];
-        for (index, (name, _)) in program.tests.iter().enumerate() {
+        if !set.only.iter().all(|only| names.contains(only)) {
+            return Ok((out, names));
+        }
+        for (index, name) in names.iter().enumerate().filter(|(_, name)| set.only.is_empty() || set.only.contains(name)) {
             let host = Arc::new(LocalHost::new(options(set, false)).map_err(|e| Problem::error(e, source))?);
             let door = Door(&host, job);
             let end = door
@@ -299,11 +304,11 @@ pub fn tests(source: &str, set: &Settings, job: &Job) -> Result<Vec<Tested>, Fai
             };
             out.push(Tested { name: name.clone(), printed: host.printed(), problem });
         }
-        Ok(out)
+        Ok((out, names))
     };
     guarded(work).unwrap_or_else(|panic| {
         let _ = job.undo();
-        Report::<()>::broken(panic).end.map(|_| vec![])
+        Report::<()>::broken(panic).end.map(|_| (vec![], vec![]))
     })
 }
 

@@ -1,6 +1,6 @@
 //! Types and patterns.
 use crate::lexer::Tok;
-use crate::parser::{Parser, P};
+use crate::parser::{Parser, JOINS, P, PREFIX, TIGHT};
 use tanda_core::ast::*;
 use tanda_core::Diag;
 
@@ -27,6 +27,7 @@ impl<'a> Parser<'a> {
     fn type_kind(&mut self) -> P<TypeKind> {
         match self.tok() {
             Tok::Word("&" | "&&" | "*") => {
+                self.mark(PREFIX);
                 self.bump();
                 self.eat("mut");
                 Ok(self.type_()?.kind)
@@ -72,6 +73,7 @@ impl<'a> Parser<'a> {
         if !self.is("(") {
             return Err(self.unexpected("`(`"));
         }
+        self.mark(JOINS);
         let (params, _) = self.list(")", |p| p.type_())?;
         let result = if self.eat("->") { self.type_()? } else { TypeExpr { kind: TypeKind::Tuple(vec![]), span: self.gap() } };
         Ok(TypeKind::Fn(params, Box::new(result)))
@@ -110,6 +112,7 @@ impl<'a> Parser<'a> {
 
     /// `{Str: Int}` is a map and `{name: Str}` a record. One pair whose name is a type that can be a key is a map.
     fn map_or_record(&mut self) -> P<TypeKind> {
+        self.mark(TIGHT);
         let open = self.at;
         if matches!(self.peek(1), Tok::Name(n) if n != "_") && self.is_ahead(2, ":") || self.is_ahead(1, "}") || self.is_word_field() {
             let mut fields = self.typed_fields()?;
@@ -142,6 +145,7 @@ impl<'a> Parser<'a> {
     pub fn type_args(&mut self) -> P<Vec<TypeExpr>> {
         self.eat("::");
         let open = self.at;
+        self.mark(JOINS | PREFIX);
         self.bump();
         let mut types = vec![];
         while !self.is(">") && !self.is(">=") {
@@ -150,6 +154,7 @@ impl<'a> Parser<'a> {
                 break;
             }
         }
+        self.mark(JOINS);
         // In `let x: Vec<Int>= y` the end of the type and the `=` were read as one.
         if self.is(">=") {
             let token = &mut self.tokens[self.at];
@@ -198,6 +203,7 @@ impl<'a> Parser<'a> {
             || (self.is_name("ref") && matches!(self.peek(1), Tok::Name(_) | Tok::Word("mut")))
         {
             *mutable |= self.is("mut");
+            self.mark(if self.is("&") || self.is("&&") { PREFIX } else { 0 });
             self.bump();
         }
         let span = self.span();
@@ -252,6 +258,7 @@ impl<'a> Parser<'a> {
                     name = self.name("the name of a variant")?;
                 }
                 if self.is("(") {
+                    self.mark(JOINS);
                     let args = self.list(")", |p| p.pattern_with(mutable))?.0;
                     return Ok(PatKind::Variant { of, name, args });
                 }
@@ -274,8 +281,9 @@ impl<'a> Parser<'a> {
         if !inclusive && !self.is("..") {
             return Ok(PatKind::Literal(Box::new(from.unwrap_or(ExprKind::Int(0)))));
         }
+        let ends = matches!(self.peek(1), Tok::Int(_) | Tok::Word("-"));
+        self.mark(if from.is_some() { JOINS } else { 0 } | if ends { PREFIX } else { 0 });
         self.bump();
-        let ends = matches!(self.tok(), Tok::Int(_) | Tok::Word("-"));
         let to = if ends || inclusive || from.is_none() { Some(self.number(false)?) } else { None };
         let int = |kind: Option<ExprKind>, open: i64| match kind {
             Some(ExprKind::Int(n)) => n,
@@ -287,6 +295,7 @@ impl<'a> Parser<'a> {
 
     /// A number with its sign. Only a literal alone may be a Float.
     fn number(&mut self, float: bool) -> P<ExprKind> {
+        self.mark(if self.is("-") { PREFIX } else { 0 });
         let minus = self.eat("-");
         let kind = match self.tok() {
             Tok::Int(n) if minus && n <= 1 << 63 => ExprKind::Int((n as i64).wrapping_neg()),
@@ -304,12 +313,14 @@ impl<'a> Parser<'a> {
 
     fn record_pattern(&mut self, ty: Option<Name>, mutable: &mut bool) -> P<PatKind> {
         let (mut rest, mut fields) = (false, vec![]);
+        self.mark(if ty.is_none() { TIGHT } else { 0 });
         let (parts, _) = self.list("}", |p| {
             if p.eat("..") {
                 return Ok(None);
             }
             while matches!(p.tok(), Tok::Word("mut" | "&")) || (p.is_name("ref") && matches!(p.peek(1), Tok::Name(_))) {
                 *mutable |= p.is("mut");
+                p.mark(if p.is("&") { PREFIX } else { 0 });
                 p.bump();
             }
             let short = matches!(p.tok(), Tok::Name(_));

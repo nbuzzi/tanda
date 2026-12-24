@@ -1,6 +1,6 @@
 //! Expressions, by precedence climbing.
 use crate::lexer::{Tok, Token};
-use crate::parser::{Parser, Place, P};
+use crate::parser::{Parser, Place, HEAD, INFIX, JOINS, P, PART, PREFIX, TIGHT};
 use crate::types::type_word;
 use tanda_core::ast::*;
 use tanda_core::{Diag, Span};
@@ -107,6 +107,8 @@ impl<'a> Parser<'a> {
     /// The end of a range whose start was read: `..5`, `..=5`, and in an index also just `..`
     fn range(&mut self, from: Expr) -> P<Expr> {
         let inclusive = self.is("..=");
+        let ends = self.place.index && self.is_ahead(1, "]");
+        self.mark(if ends { JOINS } else { JOINS | PREFIX });
         self.bump();
         let to = if self.place.index && self.is("]") { expr(ExprKind::Int(i64::MAX), self.gap()) } else { self.operand(1)? };
         let span = Span { start: from.span.start, end: self.end() };
@@ -141,6 +143,7 @@ impl<'a> Parser<'a> {
     }
 
     fn joined(&mut self, left: Expr, op: BinOp, strength: u8) -> P<Expr> {
+        self.mark(INFIX);
         let sign = self.bump().span;
         let right = self.operand(strength + 1)?;
         self.wrapped()?;
@@ -170,6 +173,7 @@ impl<'a> Parser<'a> {
             Tok::Name("not") if starts_expr(self.peek(1)) => self.not(true),
             // Marks of Rust that mean nothing here
             Tok::Word("&" | "&&" | "*" | "**") => {
+                self.mark(PREFIX);
                 self.bump();
                 self.eat("mut");
                 self.nest(Self::unary)
@@ -182,6 +186,7 @@ impl<'a> Parser<'a> {
     }
 
     fn minus(&mut self) -> P<Expr> {
+        self.mark(PREFIX);
         let start = self.bump().span;
         // The smallest Int has no positive twin.
         if self.tok() == Tok::Int(1 << 63) && !matches!(self.peek(1), Tok::Word("." | "?")) {
@@ -193,6 +198,7 @@ impl<'a> Parser<'a> {
     }
 
     fn not(&mut self, whole: bool) -> P<Expr> {
+        self.mark(if whole { 0 } else { PREFIX });
         let start = self.bump().span;
         let e = Box::new(if whole { self.operand(COMPARE)? } else { self.nest(Self::unary)? });
         Ok(expr(ExprKind::Unary(UnOp::Not, e), self.since(start)))
@@ -264,12 +270,14 @@ impl<'a> Parser<'a> {
     }
 
     pub fn args(&mut self) -> P<Vec<Expr>> {
+        self.mark(JOINS);
         Ok(self.list(")", |p| p.expr())?.0)
     }
 
     /// `[i]`, `[1..3]`, `[2..]`, `[..2]`, and `[1:3]` as in Python
     fn index(&mut self) -> P<Expr> {
         let open = self.at;
+        self.mark(JOINS);
         self.bump();
         self.at_place(Place { index: true, ..Place::default() }, |p| {
             let opens = |p: &Self| p.is("..") || p.is("..=") || p.is(":");
@@ -335,6 +343,7 @@ impl<'a> Parser<'a> {
     }
 
     fn while_(&mut self) -> P<Expr> {
+        self.mark(HEAD);
         let span = self.bump().span;
         if self.is("let") {
             let msg = "there is no `while let`, use `loop { match ... { ..., _ => break } }`";
@@ -461,12 +470,14 @@ impl<'a> Parser<'a> {
         let named = matches!(next, Tok::Name(_)) || matches!(next, Tok::Word(w) if w.starts_with(char::is_alphabetic));
         let literal = matches!(next, Tok::Word("true" | "false") | Tok::Name("True" | "False"));
         let kind = if next == Tok::Word(":") && self.is_ahead(2, "}") {
+            self.mark(TIGHT);
             self.at += 3;
             ExprKind::Map(vec![])
         } else if next == Tok::Word("}") && self.after_value_sign() {
             self.at += 2;
             ExprKind::Map(vec![])
         } else if next == Tok::Word("..") || (named && !literal && (self.is_ahead(2, ":") || self.is_ahead(2, ","))) {
+            self.mark(TIGHT);
             self.record(None)?
         } else if literal || matches!(next, Tok::Str(_) | Tok::Open | Tok::Int(_) | Tok::Float(_) | Tok::Word("(" | "-")) {
             self.bump();
@@ -492,6 +503,7 @@ impl<'a> Parser<'a> {
 
     /// The rest of a map whose first key was read
     fn map(&mut self, open: usize, first: Expr) -> P<ExprKind> {
+        self.marks[open] |= TIGHT;
         self.at_place(Place::default(), |p| {
             let (mut pairs, mut key) = (vec![], first);
             loop {
@@ -518,6 +530,7 @@ impl<'a> Parser<'a> {
             let (mut fields, mut base) = (vec![], None);
             while !p.is("}") {
                 if p.is("..") && base.is_none() {
+                    p.mark(PREFIX);
                     p.bump();
                     base = Some(Box::new(p.expr()?));
                 } else {
@@ -549,6 +562,7 @@ impl<'a> Parser<'a> {
         let span = self.span();
         let mut params = vec![];
         if !self.eat("||") {
+            self.mark(PREFIX);
             self.bump();
             while !self.is("|") {
                 let pat = self.at_place(Place::default(), |p| p.param())?;
@@ -558,6 +572,7 @@ impl<'a> Parser<'a> {
                     break;
                 }
             }
+            self.mark(JOINS);
             if !self.eat("|") {
                 return Err(self.unexpected("`,` or `|`"));
             }
@@ -574,6 +589,7 @@ impl<'a> Parser<'a> {
     }
 
     fn if_(&mut self) -> P<Expr> {
+        self.mark(HEAD);
         let span = self.bump().span;
         let bound = if self.eat("let") {
             let pat = self.at_place(Place::default(), |p| p.pattern())?;
@@ -616,6 +632,7 @@ impl<'a> Parser<'a> {
     }
 
     fn for_(&mut self) -> P<Expr> {
+        self.mark(HEAD);
         let span = self.bump().span;
         let mut pat = self.at_place(Place::default(), |p| p.pattern())?;
         // `for k, v in m` as in Python
@@ -634,6 +651,7 @@ impl<'a> Parser<'a> {
     }
 
     fn match_(&mut self) -> P<Expr> {
+        self.mark(HEAD);
         let span = self.bump().span;
         let value = Box::new(self.head()?);
         let open = self.opened()?;
@@ -677,6 +695,7 @@ impl<'a> Parser<'a> {
         let more = if self.place.arm { text && !next } else { starts_expr(self.peek(1)) };
         if msg.is_none() && self.is(",") && more {
             self.bump();
+            self.mark(PART);
             msg = Some(Box::new(self.expr()?));
         }
         Ok(expr(ExprKind::Assert { cond: Box::new(cond), msg }, self.since(span)))

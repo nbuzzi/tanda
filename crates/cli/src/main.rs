@@ -11,7 +11,7 @@ use output::Cut;
 use run::{Failure, Job, Jobs, Problem};
 use std::io::{Read, Write};
 use std::sync::Arc;
-use tanda_core::{Error, Span};
+use tanda_core::{closest, Error, Span};
 
 const GUIDE: &str = include_str!("../../../GUIDE.md");
 
@@ -63,9 +63,10 @@ fn start(command: Command, mut set: Settings) -> Result<i32, Stop> {
         Command::Version => show(concat!("tanda ", env!("CARGO_PKG_VERSION"))),
         Command::Guide => show(GUIDE),
         Command::Builtins(word) => show(&tools::builtins(word.as_deref()).map_err(|msg| Stop(1, msg))?),
-        Command::Run(from) => return run(&source(&from)?, &set),
+        Command::Run(from) => return run(&from, &set),
         Command::Check(from) => return check(&from, &set),
-        Command::Test(from) => return test(&source(&from)?, &set),
+        Command::Test(from) => return test(&from, &set),
+        Command::Fmt(from) => return fmt(&from, &set),
         Command::Undo => return undo(&set),
         Command::Lsp => return tanda_lsp::serve(std::io::stdin(), std::io::stdout()).map_err(|e| Stop(1, e.to_string())),
         Command::Mcp => {
@@ -120,16 +121,26 @@ fn exit_code(failure: &Failure) -> i32 {
     }
 }
 
-fn refuse(failure: &Failure, set: &Settings) -> i32 {
+/// How errors call the program, if they are to say it
+fn file_name(from: &Source, set: &Settings) -> Option<String> {
+    set.file_names.then(|| match from {
+        Source::File(path) => path.display().to_string(),
+        Source::Text(_) => "-e".into(),
+        Source::Stdin => "-".into(),
+    })
+}
+
+fn refuse(failure: &Failure, file: Option<&str>, set: &Settings) -> i32 {
     if set.json {
         show(&output::failed_json(failure).to_string());
     } else {
-        write(std::io::stderr(), &output::failed(failure));
+        write(std::io::stderr(), &output::failed(failure, file));
     }
     exit_code(failure)
 }
 
-fn run(source: &str, set: &Settings) -> Result<i32, Stop> {
+fn run(from: &Source, set: &Settings) -> Result<i32, Stop> {
+    let source = &source(from)?;
     let job = job();
     let end = if set.json {
         let report = run::run(source, set, set.plan, &job, output::data);
@@ -137,7 +148,7 @@ fn run(source: &str, set: &Settings) -> Result<i32, Stop> {
         report.end.map(|_| ())
     } else {
         let report = run::run(source, set, set.plan, &job, |value| Ok(output::Shown::new(value)));
-        let (text, error) = output::text(&report, set.plan, if set.all { Cut::No } else { Cut::Command });
+        let (text, error) = output::text(&report, set.plan, if set.all { Cut::No } else { Cut::Command }, file_name(from, set).as_deref());
         show(&text);
         write(std::io::stderr(), &error);
         report.end.map(|_| ())
@@ -154,9 +165,7 @@ fn check(from: &Source, set: &Settings) -> Result<i32, Stop> {
     if let (true, Source::File(path)) = (set.fix, from) {
         let fixed = fix::repair(&text, messages);
         if fixed != text {
-            // What was cut off in `source` stays in the file.
-            let mark = if std::fs::read(path).is_ok_and(|b| b.starts_with(b"\xef\xbb\xbf")) { "\u{feff}" } else { "" };
-            fix::replace(path, &format!("{mark}{fixed}")).map_err(|e| Stop(1, format!("{}: {e}", path.display())))?;
+            save(path, &fixed)?;
             text = fixed;
             if !set.json {
                 write(std::io::stderr(), &format!("repaired {}", path.display()));
@@ -165,17 +174,59 @@ fn check(from: &Source, set: &Settings) -> Result<i32, Stop> {
     }
     let diags = messages(&text);
     if !diags.is_empty() {
-        return Ok(refuse(&run::problems(diags, &text), set));
+        return Ok(refuse(&run::problems(diags, &text), file_name(from, set).as_deref(), set));
     }
     show(if set.json { r#"{"ok":true}"# } else { "ok" });
     Ok(0)
 }
 
-fn test(source: &str, set: &Settings) -> Result<i32, Stop> {
-    match run::tests(source, set, &job()) {
-        Err(failure) => Ok(refuse(&failure, set)),
-        Ok(list) => {
-            show(&if set.json { output::tested_json(&list).to_string() } else { output::tested(&list) });
+/// Puts a new text into the file of a program. The mark that was cut off in `source` stays.
+fn save(path: &std::path::Path, text: &str) -> Result<(), Stop> {
+    let mark = if std::fs::read(path).is_ok_and(|b| b.starts_with(b"\xef\xbb\xbf")) { "\u{feff}" } else { "" };
+    fix::replace(path, &format!("{mark}{text}")).map_err(|e| Stop(1, format!("{}: {e}", path.display())))
+}
+
+/// Formats the file, or shows the new text when the program is not one.
+fn fmt(from: &Source, set: &Settings) -> Result<i32, Stop> {
+    let text = source(from)?;
+    let broken = |panic| Err(vec![tanda_core::Diag::new("P000", Span::default(), format!("error inside of tanda: {panic}"))]);
+    let new = match run::guarded(|| tanda_syntax::format(&text)).unwrap_or_else(broken) {
+        Ok(new) => new,
+        Err(diags) => return Ok(refuse(&run::problems(diags, &text), file_name(from, set).as_deref(), set)),
+    };
+    let changes = new != text;
+    let bad = set.check && changes;
+    match from {
+        Source::File(path) if changes && !set.check => save(path, &new)?,
+        _ => {}
+    }
+    if set.json {
+        let mut out = serde_json::json!({"ok": !bad, "formatted": !changes});
+        if !set.check && !matches!(from, Source::File(_)) {
+            out["text"] = new.into();
+        }
+        show(&out.to_string());
+    } else {
+        match from {
+            _ if bad => write(std::io::stderr(), "not formatted; tanda fmt FILE does it"),
+            Source::File(path) if changes => show(&format!("formatted {}", path.display())),
+            Source::Text(_) | Source::Stdin if !set.check => show(&new),
+            _ => show("ok"),
+        }
+    }
+    Ok(bad as i32)
+}
+
+fn test(from: &Source, set: &Settings) -> Result<i32, Stop> {
+    let file = file_name(from, set);
+    match run::tests(&source(from)?, set, &job()) {
+        Err(failure) => Ok(refuse(&failure, file.as_deref(), set)),
+        Ok((list, names)) => {
+            if let Some(name) = set.only.iter().find(|only| !names.contains(only)) {
+                let near = closest(name, names.iter().map(String::as_str)).map(|n| format!(", did you mean \"{n}\"?")).unwrap_or_default();
+                return Err(Stop(2, format!("no test \"{name}\"{near}")));
+            }
+            show(&if set.json { output::tested_json(&list).to_string() } else { output::tested(&list, file.as_deref()) });
             Ok(list.iter().any(|t| t.problem.is_some()) as i32)
         }
     }
@@ -185,7 +236,7 @@ fn undo(set: &Settings) -> Result<i32, Stop> {
     let done =
         run::guarded(|| run::undo(set, &job())).unwrap_or_else(|panic| Err(Error::new("R010", format!("error inside of tanda: {panic}"))));
     match done {
-        Err(error) => Ok(refuse(&Problem::error(error, "").into(), set)),
+        Err(error) => Ok(refuse(&Problem::error(error, "").into(), None, set)),
         Ok(list) => {
             if set.json {
                 let list: Vec<_> = list.iter().map(|c| output::change_json(c, false)).collect();

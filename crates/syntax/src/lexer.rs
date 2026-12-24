@@ -74,6 +74,17 @@ pub(crate) fn lex_holes(src: &str, start: usize) -> Lexed<'_> {
     lexer.finish()
 }
 
+/// The length of the comment or attribute at the beginning of `src`. Nothing in it is wrong: it was read before.
+pub(crate) fn comment_length(src: &str) -> usize {
+    let mut lexer = Lexer::new(src, 0);
+    match (lexer.byte(0), lexer.byte(1)) {
+        (b'/', b'*') => lexer.comment(),
+        (b'#', _) if lexer.attribute() => {}
+        _ => lexer.line(),
+    }
+    lexer.at.max(1)
+}
+
 struct Lexer<'a> {
     src: &'a str,
     bytes: &'a [u8],
