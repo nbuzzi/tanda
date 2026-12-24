@@ -133,9 +133,84 @@ fn parts(text: &str, how: Cut) -> Res {
     };
     count(found)?;
     let mut out = Vec::with_capacity(found);
-    cut(text, how, |part| out.push(Value::str(part)));
+    match how {
+        // A whole line is seldom there twice.
+        Cut::Lines => cut(text, how, |part| out.push(Value::str(part))),
+        Cut::Words | Cut::At(_) => {
+            let mut texts = Texts::new(found);
+            cut(text, how, |part| out.push(texts.text(part)));
+        }
+    }
     debug_assert_eq!(out.len(), found);
     Ok(Value::list(out))
+}
+
+/// Makes the texts of a long list. A short one that it made a moment ago is handed out again: words and the fields of a table repeat, and
+/// to share a text costs much less than to make an equal one, to compare the two later byte by byte, and to free both.
+struct Texts {
+    /// The last text that was made for each of this many hashes. Empty when sharing does not pay.
+    recent: Vec<Option<Arc<str>>>,
+    asked: usize,
+    shared: usize,
+}
+
+impl Texts {
+    /// A longer text is seldom there twice.
+    const LONGEST: usize = 24;
+    /// The most texts that are remembered. More of them find more, and cost memory that is seldom in the processor's cache.
+    const MOST: usize = 1 << 17;
+    /// After this many texts, and at least once for each one that can be remembered, it is decided again whether enough are shared.
+    /// One in eight is about where sharing begins to pay.
+    const LOOK: usize = 4096;
+
+    fn new(parts: usize) -> Texts {
+        let slots = if parts < 256 { 0 } else { (parts / 4).next_power_of_two().min(Self::MOST) };
+        Texts { recent: vec![None; slots], asked: 0, shared: 0 }
+    }
+
+    fn text(&mut self, part: &str) -> Value {
+        if self.recent.is_empty() || part.len() > Self::LONGEST {
+            return Value::str(part);
+        }
+        if self.asked == Self::LOOK.max(self.recent.len()) {
+            if self.shared < self.asked / 8 {
+                self.recent = vec![];
+                return Value::str(part);
+            }
+            (self.asked, self.shared) = (0, 0);
+        }
+        self.asked += 1;
+        let slot = mixed(part.as_bytes()) as usize & (self.recent.len() - 1);
+        match &mut self.recent[slot] {
+            Some(same) if **same == *part => {
+                self.shared += 1;
+                Value::Str(same.clone())
+            }
+            other => {
+                let new: Arc<str> = Arc::from(part);
+                *other = Some(new.clone());
+                Value::Str(new)
+            }
+        }
+    }
+}
+
+/// A number that depends on every byte of a text of up to 24 bytes, and differs for most texts. Not for anything that has to be safe.
+fn mixed(bytes: &[u8]) -> u64 {
+    let (first, middle, last) = match (bytes.first_chunk::<8>(), bytes.last_chunk::<8>()) {
+        // The first and the last eight overlap in a text of less than 16.
+        (Some(first), Some(last)) => {
+            let middle = bytes.get(8..16).and_then(|part| part.first_chunk::<8>()).map_or(0, |part| u64::from_le_bytes(*part));
+            (u64::from_le_bytes(*first), middle, u64::from_le_bytes(*last))
+        }
+        _ => match (bytes.first_chunk::<4>(), bytes.last_chunk::<4>()) {
+            (Some(first), Some(last)) => (u32::from_le_bytes(*first) as u64, 0, u32::from_le_bytes(*last) as u64),
+            _ => (bytes.iter().fold(0, |all, byte| all << 8 | *byte as u64), 0, 0),
+        },
+    };
+    let mixed = (first ^ bytes.len() as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        ^ (last.rotate_left(32) ^ middle).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    (mixed ^ (mixed >> 29)).wrapping_mul(0x94d0_49bb_1331_11eb) >> 32
 }
 
 /// Hands over each part, in order. Only bytes of ASCII are looked for, and no character outside of ASCII has such a byte, so every

@@ -231,7 +231,7 @@ fn cutting_text_is_the_same_as_in_rust() {
             assert_eq!(call("str.split", &[s(text), s(between)]), texts(text.split(between).collect()), "{text:?} at {between:?}");
         }
     }
-    // Long texts too.
+    // Long lists share the texts that repeat, and that changes nothing in them.
     for (seed, pieces) in [(5, 300), (6, 5000), (7, 40_000)] {
         let text = mixed_texts(seed, pieces).join(if seed == 6 { "," } else { " " });
         assert_eq!(call("str.lines", &[s(&text)]), texts(text.lines().collect()));
@@ -239,6 +239,11 @@ fn cutting_text_is_the_same_as_in_rust() {
         assert_eq!(call("str.split", &[s(&text), s(",")]), texts(text.split(',').collect()));
         assert_eq!(call("str.split", &[s(&text), s(" ")]), texts(text.split(' ').collect()));
     }
+    let numbers: Vec<String> = (0..30_000).map(|n| (n * 7919 % 100_003).to_string()).collect();
+    assert_eq!(call("str.words", &[s(&numbers.join(" "))]), texts(numbers.iter().map(String::as_str).collect()));
+    let Value::List(words) = call("str.words", &[s(&"one two three ".repeat(200))]) else { panic!() };
+    let (Value::Str(first), Value::Str(again)) = (&words[0], &words[3]) else { panic!() };
+    assert!(Arc::ptr_eq(first, again) && words.len() == 600);
     // Every length around the eight bytes that are looked at together, with the mark in every place.
     for length in 0..40 {
         for at in 0..length {
