@@ -362,7 +362,8 @@ mod tests {
         for round in 0..6000 {
             let (ends, words) = ([&["\n"][..], &["\r\n"], &["\n", "\r\n", "\r", "\n\r", ""]][round % 3], [2, 5, 400][next(3)]);
             let size = if round % 20 == 0 { 400 } else { 14 };
-            let a: Vec<String> = (0..next(size)).map(|_| format!("{}{}", ["", "ñ", "x"][next(3)], next(words)) + ends[next(ends.len())]).collect();
+            let a: Vec<String> =
+                (0..next(size)).map(|_| format!("{}{}", ["", "ñ", "x"][next(3)], next(words)) + ends[next(ends.len())]).collect();
             let mut b = a.clone();
             let changes = if next(4) == 0 { size } else { 4 };
             for _ in 0..next(changes) {

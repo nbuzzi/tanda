@@ -1120,7 +1120,8 @@ fn both_ways(context: &str, f: impl Fn() -> Res) -> Res {
     match (&fast, &simple) {
         (Ok(a), Ok(b)) => {
             // Looked up in both directions, because each map finds its keys by its own hashes. The text tells -0.0 from 0.0.
-            assert!(a == b && b == a, "{context}: {a:?} and {b:?}");
+            let (there, back) = (a == b, b == a);
+            assert!(there && back, "{context}: {a:?} and {b:?}");
             assert_eq!(format!("{a:?}"), format!("{b:?}"), "{context}");
         }
         (Err(a), Err(b)) => assert_eq!(a, b, "{context}"),
@@ -1132,12 +1133,20 @@ fn both_ways(context: &str, f: impl Fn() -> Res) -> Res {
 #[test]
 fn scanning_eight_bytes_at_a_time_finds_the_same() {
     let mut random = Random(6);
-    let bytes = [0, 1, 0x1f, 0x20, 0x21, b'"', b'#', b',', b'-', b'\\', b']', b'\n', 0x0b, b'\r', 0x0e, b'a', 0x7f, 0x80, 0x9f, 0xa2, 0xef, 0xff];
+    let bytes =
+        [0, 1, 0x1f, 0x20, 0x21, b'"', b'#', b',', b'-', b'\\', b']', b'\n', 0x0b, b'\r', 0x0e, b'a', 0x7f, 0x80, 0x9f, 0xa2, 0xef, 0xff];
     for round in 0..50_000 {
         let plain = random.next(4) > 0;
-        let text: Vec<u8> = (0..random.next(40))
-            .map(|_| if plain && random.next(12) > 0 { b'a' + random.next(26) as u8 } else { bytes[random.next(bytes.len() as u64) as usize] })
-            .collect();
+        let text: Vec<u8> =
+            (0..random.next(40))
+                .map(|_| {
+                    if plain && random.next(12) > 0 {
+                        b'a' + random.next(26) as u8
+                    } else {
+                        bytes[random.next(bytes.len() as u64) as usize]
+                    }
+                })
+                .collect();
         for at in [0, random.next(text.len() as u64 + 1) as usize] {
             let end = |is: fn(u8) -> bool| text[at..].iter().position(|b| is(*b)).map_or(text.len(), |n| at + n);
             assert_eq!(scan::field_end(&text, at), end(|b| b",\n\r".contains(&b)), "{round}: {text:?}");
@@ -1193,7 +1202,9 @@ fn short_numbers_are_read_like_all_others() {
         }
     }
     assert!(whole > 10_000 && decimal > 10_000, "{whole} {decimal}");
-    for (text, x) in [("-0", Some(0)), ("999999999999999999", Some(999999999999999999)), ("1000000000000000000", None), ("-", None), ("", None)] {
+    for (text, x) in
+        [("-0", Some(0)), ("999999999999999999", Some(999999999999999999)), ("1000000000000000000", None), ("-", None), ("", None)]
+    {
         assert_eq!(scan::whole(text), x, "{text}");
     }
     assert_eq!(scan::decimal("-0.0").map(f64::to_bits), Some((-0.0f64).to_bits()));
@@ -1245,7 +1256,8 @@ fn objects_that_are_nearly_alike_stay_right() {
     let (mut good, mut bad) = (0, 0);
     for _ in 0..6_000 {
         let any = |random: &mut Random| names[random.next(names.len() as u64) as usize];
-        let usual: Vec<&str> = (0..random.next(6)).map(|i| if random.next(20) > 0 { names[i as usize] } else { any(&mut random) }).collect();
+        let usual: Vec<&str> =
+            (0..random.next(6)).map(|i| if random.next(20) > 0 { names[i as usize] } else { any(&mut random) }).collect();
         let mut objects = vec![];
         for _ in 0..random.next(12) {
             let mut fields = usual.clone();
@@ -1291,7 +1303,10 @@ fn objects_that_are_nearly_alike_stay_right() {
 #[test]
 fn csv_is_the_same_in_both_ways() {
     let mut random = Random(9);
-    let color = Type::Enum(Arc::new(EnumType { name: Arc::from("Color"), variants: vec![(Arc::from("Red"), vec![]), (Arc::from("Blue"), vec![])] }));
+    let color = Type::Enum(Arc::new(EnumType {
+        name: Arc::from("Color"),
+        variants: vec![(Arc::from("Red"), vec![]), (Arc::from("Blue"), vec![])],
+    }));
     let kinds = [Type::Str, Type::Int, Type::Float, Type::Bool, ty("Option<Int>"), ty("Option<Str>"), color, Type::Json];
     let (mut good, mut bad) = (0, 0);
     for _ in 0..10_000 {
