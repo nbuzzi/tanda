@@ -56,4 +56,58 @@ impl Picture {
     pub fn is_opaque(&self) -> bool {
         self.rgba.chunks_exact(4).all(|pixel| pixel[3] == 255)
     }
+
+    /// The rectangle of `width` by `height` whose upper left corner is at `x` and `y`: one sprite of a sheet. It has to lie inside.
+    pub fn crop(&self, x: u32, y: u32, width: u32, height: u32) -> Result<Picture, Error> {
+        if width == 0 || height == 0 {
+            return broken(format!("a picture of {width} by {height} has no pixels"));
+        }
+        if x > self.width || width > self.width - x || y > self.height || height > self.height - y {
+            return broken(format!(
+                "a rectangle of {width} by {height} at {x}, {y} is not inside of a picture of {} by {}",
+                self.width, self.height
+            ));
+        }
+        let (start, length) = (x as usize * 4, width as usize * 4);
+        let rows = self.rows().skip(y as usize).take(height as usize);
+        Ok(Picture { width, height, rgba: rows.flat_map(|row| &row[start..start + length]).copied().collect() })
+    }
+
+    /// The picture with left and right exchanged, as in a mirror: a figure that looks the other way.
+    pub fn flip_horizontal(&self) -> Picture {
+        let rgba = self.rows().flat_map(|row| row.chunks_exact(4).rev().flatten()).copied().collect();
+        Picture { width: self.width, height: self.height, rgba }
+    }
+
+    /// The picture with top and bottom exchanged.
+    pub fn flip_vertical(&self) -> Picture {
+        Picture { width: self.width, height: self.height, rgba: self.rows().rev().flatten().copied().collect() }
+    }
+
+    /// The picture `times` as wide and as high: each pixel becomes a square of its own color, and nothing is smoothed. `times` is
+    /// at least 1, and the result has to be within `MAX_SIDE` and `MAX_PIXELS`.
+    pub fn scale(&self, times: u32) -> Result<Picture, Error> {
+        if times == 0 {
+            return broken("a picture cannot be scaled by 0: the smallest number is 1");
+        }
+        let (width, height) = (self.width.saturating_mul(times), self.height.saturating_mul(times));
+        Limits::default().size(width, height)?;
+        let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
+        for row in self.rows() {
+            let start = rgba.len();
+            for pixel in row.chunks_exact(4) {
+                for _ in 0..times {
+                    rgba.extend_from_slice(pixel);
+                }
+            }
+            for _ in 1..times {
+                rgba.extend_from_within(start..start + width as usize * 4);
+            }
+        }
+        Ok(Picture { width, height, rgba })
+    }
+
+    fn rows(&self) -> std::slice::ChunksExact<'_, u8> {
+        self.rgba.chunks_exact(self.width as usize * 4)
+    }
 }
