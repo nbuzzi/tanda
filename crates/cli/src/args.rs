@@ -19,6 +19,8 @@ pub enum Command {
     Builtins(Option<String>),
     Mcp,
     Lsp,
+    /// Not in the help: programs with the page of the IDE start it, not people.
+    IdeServer,
     Help,
     Version,
 }
@@ -64,7 +66,7 @@ impl Default for Settings {
     }
 }
 
-const COMMANDS: &[&str] = &["check", "test", "plan", "undo", "guide", "builtins", "mcp", "lsp", "help"];
+const COMMANDS: &[&str] = &["check", "test", "plan", "undo", "guide", "builtins", "mcp", "lsp", "ide-server", "help"];
 const OPTIONS: &[&str] = &[
     "--root",
     "--allow-read",
@@ -226,6 +228,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
         "guide" => Command::Guide,
         "mcp" => Command::Mcp,
         "lsp" => Command::Lsp,
+        "ide-server" => Command::IdeServer,
         _ => Command::Help,
     };
     if code.is_some() {
@@ -266,6 +269,7 @@ mod tests {
         assert_eq!(read(&["./check"]).unwrap().0, Command::Run(file("./check")));
         assert_eq!(read(&["mcp", "--root", "x"]).unwrap().0, Command::Mcp);
         assert_eq!(read(&["lsp"]).unwrap().0, Command::Lsp);
+        assert_eq!(read(&["ide-server"]).unwrap().0, Command::IdeServer);
         assert_eq!(read(&["-h", "nonsense"]).unwrap().0, Command::Help);
     }
 

@@ -68,6 +68,7 @@ fn start(command: Command, mut set: Settings) -> Result<i32, Stop> {
         Command::Test(from) => return test(&source(&from)?, &set),
         Command::Undo => return undo(&set),
         Command::Lsp => return tanda_lsp::serve(std::io::stdin(), std::io::stdout()).map_err(|e| Stop(1, e.to_string())),
+        Command::IdeServer => tanda_ide::serve(std::io::stdin(), std::io::stdout(), |_| tanda_ide::Basic, || std::process::exit(1)),
         Command::Mcp => {
             let jobs = Arc::new(Jobs::default());
             let ours = jobs.clone();
