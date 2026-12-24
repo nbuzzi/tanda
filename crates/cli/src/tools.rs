@@ -122,7 +122,7 @@ fn receiver(builtin: &Builtin) -> (&'static str, &'static str) {
     (of.iter().find(|(k, _)| *k == kind).map_or(kind, |(_, shown)| shown), name)
 }
 
-/// All names on one line per receiver.
+/// All names on one line per receiver. Two that differ only in the order of the bytes are together: `int_be/_le`.
 fn names() -> String {
     let mut groups: Vec<(&str, Vec<&str>)> = vec![("", vec![])];
     for builtin in ALL {
@@ -133,7 +133,11 @@ fn names() -> String {
         }
     }
     let lines = groups.iter().map(|(of, list)| format!("{}: {}", if of.is_empty() { "Functions" } else { of }, list.join(" ")));
-    lines.collect::<Vec<_>>().join("\n")
+    let mut text = lines.collect::<Vec<_>>().join("\n");
+    for name in ALL.iter().filter_map(|b| receiver(b).1.strip_suffix("_be")) {
+        text = text.replace(&format!(" {name}_be {name}_le"), &format!(" {name}_be/_le"));
+    }
+    text
 }
 
 /// `tanda builtins [word]`: one line each, with the signature. `Err` when nothing fits.
@@ -177,7 +181,9 @@ mod tests {
         let text = about(&Settings { exec: Some(vec!["git".into()]), net: Some(vec![]), ..Settings::default() });
         assert!(!text.contains("{names}") && !text.contains("{allowed}") && !text.contains("{records}"));
         for builtin in ALL {
-            assert!(text.contains(receiver(builtin).1), "{}", builtin.name);
+            let name = receiver(builtin).1;
+            let both = name.strip_suffix("_le").map(|start| format!(" {start}_be/_le"));
+            assert!(text.contains(name) || both.is_some_and(|both| text.contains(&both)), "{}", builtin.name);
         }
         assert!(text.contains("Hit {path line text}, Out {code out err}, Resp {status body headers}"));
         assert!(text.ends_with("Allowed: files of the project; exec git; any net; no env."), "{text}");
