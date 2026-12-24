@@ -101,7 +101,7 @@ function page(file) {
         count.fragment++;
         continue;
       }
-      const effects = [...text.matchAll(/^\s*needs\b(.*)$/gm)].flatMap(([, rest]) => [...rest.replace(/"[^"]*"/g, "").matchAll(/\b(exec|net|env|lib)\b/g)].map(([word]) => word));
+      const effects = [...text.matchAll(/^\s*needs\b(.*)$/gm)].flatMap(([, rest]) => [...rest.replace(/"[^"]*"/g, "").matchAll(/\b(exec|net|listen|env|lib)\b/g)].map(([word]) => word));
       if (error) {
         const codes = error.split(",");
         const running = codes.every((code) => code.startsWith("R"));

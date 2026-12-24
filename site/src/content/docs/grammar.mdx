@@ -58,7 +58,7 @@ program     = { use | needs | test | declaration | statement } [ expression ] ;
 
 use         = "use" text end ;
 needs       = "needs" need { "," need } end ;
-need        = ( "read" | "write" | "exec" | "net" | "env" | "lib" ) [ "(" text { "," text } [ "," ] ")" ] ;
+need        = ( "read" | "write" | "exec" | "net" | "listen" | "env" | "lib" ) [ "(" text { "," text } [ "," ] ")" ] ;
 test        = "test" text block ;
 
 declaration = const | struct | enum | function | extern ;

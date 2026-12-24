@@ -37,7 +37,7 @@
       "beginCaptures": { "1": { "name": "keyword.other.needs.tanda" } },
       "end": "$|;",
       "patterns": [
-        { "name": "support.function.effect.tanda", "match": "\\b(read|write|exec|net|env|lib)\\b" },
+        { "name": "support.function.effect.tanda", "match": "\\b(read|write|exec|net|listen|env|lib)\\b" },
         { "include": "#comments" },
         { "include": "#strings" },
         { "name": "punctuation.separator.tanda", "match": "[(),]" }

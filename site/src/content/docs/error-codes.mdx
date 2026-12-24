@@ -629,7 +629,7 @@ loop { }
 
 ### R010
 
-A file or folder: it is not there, is of another kind, exists already where another one is moved, or was changed by someone else during the run.
+A file or folder: it is not there, is of another kind, exists already where another one is moved, or was changed by someone else during the run. Also a connection that is used after `close()`.
 
 ```toml title="config.toml"
 port = 80
@@ -684,7 +684,7 @@ Use `try_exec` when other codes are normal: it gives the code, the output and th
 
 ### R013
 
-A request failed: no connection, no answer in time, a status of 400 or more, too many redirects, or an address that has no host or is not HTTP.
+A request failed: no connection, no answer in time, a status of 400 or more, too many redirects, or an address that has no host or is not HTTP. For TCP and UDP also a port that is taken, a connection that broke off, a line of more than 1 MB or a packet that is too large.
 
 ```sh
 tanda --allow-net=localhost -e 'needs net("localhost")

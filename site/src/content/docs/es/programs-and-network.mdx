@@ -13,6 +13,7 @@ Un programa *declara* lo que toca con `needs`. El usuario lo *permite* al inicia
 |---|---|
 | `needs exec("git")` | `--allow-exec=git` |
 | `needs net("api.github.com")` | `--allow-net=api.github.com` |
+| `needs listen("8080")` | `--allow-listen=8080` |
 | `needs env("CI")` | `--allow-env=CI` |
 | `needs lib("user32")` | `--allow-lib=user32` |
 
@@ -139,6 +140,59 @@ request("GET", url, "", {:}).status == 404
 Cuando un servicio manda el pedido a otro host, ese host también tiene que estar permitido, y no recibe tus encabezados, solo el `content-type` de un cuerpo. Después de un 303, y en un POST también después de un 301 o 302, el
 pedido sigue como GET sin su cuerpo. En todos los demás casos conserva su método y su cuerpo.
 
+## TCP y UDP
+
+`connect` abre una conexión, y `listen` espera las de otros. Este programa hace las dos cosas y habla consigo mismo, con `--allow-net=localhost --allow-listen=0`:
+
+```tanda check
+needs net("localhost"), listen("0")
+
+let server = listen("0");
+let client = connect(f"localhost:{server.port()}");
+let other = server.accept();
+client.write("hello\n");
+other.write(f"{other.read_line().expect(\"a line\")} to you\n");
+client.read_line()
+```
+
+- `s.read(1000)` da lo que llegó, 1000 bytes como máximo, y nada al final. `s.read_line()` da una línea, y None al final. `s.write(x)` toma un texto o Bytes.
+- **`listen("8080")` es solo para programas de esta computadora.** Para todos los que llegan a ella, escribí `listen("0.0.0.0:8080")`, con lo mismo en `needs` y en `--allow-listen`. Con el puerto 0 lo elige el sistema.
+- Toda espera termina con el tiempo de la ejecución. `s.wait(5)` espera 5 segundos como máximo y dice si hay algo, sin error.
+- Lo que queda abierto se cierra al final, también después de un error. Una copia de `s` es la misma conexión. Una ejecución tiene como máximo 1000 cosas abiertas, así que cerrá lo que ya no necesitás.
+- Lo que se envió queda enviado aunque el programa falle. Nada va cifrado.
+
+Varias conexiones a la vez son `par_map`, donde cada elemento puede tomar una detrás de otra:
+
+```tanda check
+needs listen("8080")
+
+let server = listen("8080");
+(0..16).par_map(|_| {
+  while server.wait(10) {
+    let s = server.accept();
+    while s.wait(5) {
+      match s.read_line() { Some(line) => s.write(f"{line.upper()}\n"), None => break }
+    }
+    s.close();
+  }
+});
+```
+
+UDP envía paquetes sueltos, que se pueden perder:
+
+```tanda check
+needs net("localhost:9999")
+
+let u = udp();
+u.send_to("localhost:9999", "are you there?");
+if u.wait(2) {
+  let (from, data) = u.receive();
+  f"{from} says {data.text()}"
+} else { "no answer in 2 seconds" }
+```
+
+`udp()` solo recibe de aquellos a quienes les envió. `listen_udp("9999")` recibe de cualquiera, y `u.reply(from, data)` les responde.
+
 ## Varios a la vez
 
 `par_map` es `map` con varias llamadas al mismo tiempo. Los resultados vienen en el orden de la lista. Ayuda cuando cada llamada espera: a la red o a otro programa.
@@ -226,7 +280,7 @@ extern "libc.so.6" { fn strerror(code: i32) -> cstr; }
 
 ## Con un plan
 
-`tanda plan` muestra los cambios sin escribirlos. No inicia programas, no llama a bibliotecas ni manda un `post` o un `request` que pueda cambiar algo, porque nadie puede saber de antemano qué harían. Un programa que llega
+`tanda plan` muestra los cambios sin escribirlos. No inicia programas, no llama a bibliotecas ni manda un `post` o un `request` que pueda cambiar algo, porque nadie puede saber de antemano qué harían. Tampoco abre conexiones. Un programa que llega
 a una llamada así se detiene ahí con `R011`. Un `get` funciona, y también `request` con GET, HEAD y OPTIONS.
 
 Para planear un programa que termina con sus tests, planeá la parte que cambia archivos y después ejecutalo entero.
