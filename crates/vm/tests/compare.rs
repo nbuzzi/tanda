@@ -9,7 +9,8 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 use tanda_core::ast::{BinOp, UnOp};
 use tanda_core::hir::{Arg, Expr, ExprKind, Func, Lambda, Lent, Part, Pat, Place, Program, Step};
-use tanda_core::value::{Key, Map, Record};
+use tanda_core::types::EnumType;
+use tanda_core::value::{EnumValue, Key, Map, Record};
 use tanda_core::{builtins, CType, Error, Extern, Host, Span, Type, Value};
 use tanda_std::Lib;
 use tanda_vm::{run_counted, Limits};
@@ -283,6 +284,10 @@ impl Simple<'_> {
                     new.fields[*i as usize] = self.eval(value, env)?;
                 }
                 Value::Record(Arc::new(new))
+            }
+            ExprKind::Variant(n, args) if matches!(e.ty, Type::Enum(_)) => {
+                let Type::Enum(of) = &e.ty else { panic!() };
+                Value::Enum(Arc::new(EnumValue { of: of.clone(), variant: *n, args: self.all(args, env)? }))
             }
             ExprKind::Variant(0, _) => Value::None,
             ExprKind::Variant(_, args) => Value::some(self.eval(&args[0], env)?),
@@ -649,6 +654,8 @@ fn find<'v>(root: &'v mut Value, steps: &[Result<u32, Value>]) -> Result<&'v mut
     for step in steps {
         at = match (at, step) {
             (Value::Record(r), Ok(i)) => &mut Arc::make_mut(r).fields[*i as usize],
+            (Value::Tuple(t), Ok(i)) => &mut Arc::make_mut(t)[*i as usize],
+            (Value::Enum(v), Ok(i)) => &mut Arc::make_mut(v).args[*i as usize],
             (Value::Some(v), Ok(0)) => Arc::make_mut(v),
             (Value::List(list), Err(Value::Int(i))) => {
                 let i = if *i < 0 { i + list.len() as i64 } else { *i };
@@ -692,6 +699,7 @@ fn fits(pat: &Pat, value: &Value, env: &mut Vec<Value>) -> bool {
         (Pat::Literal(a), b) => a == b,
         (Pat::Range(a, b), Value::Int(x)) => a <= x && x <= b,
         (Pat::Tuple(pats), Value::Tuple(items)) => pats.iter().zip(items.iter()).all(|(p, v)| fits(p, v, env)),
+        (Pat::Variant(n, pats), Value::Enum(v)) => *n == v.variant && pats.iter().zip(&v.args).all(|(p, v)| fits(p, v, env)),
         (Pat::Variant(0, _), value) => *value == Value::None,
         (Pat::Variant(1, pats), Value::Some(v)) => fits(&pats[0], v, env),
         (Pat::Record(fields), Value::Record(r)) => fields.iter().all(|(i, p)| fits(p, &r.fields[*i as usize], env)),
@@ -741,11 +749,41 @@ fn many_bytes() -> Type {
 fn table() -> Type {
     map_of(Int, ints_())
 }
+fn names() -> Type {
+    map_of(Str, ints_())
+}
+fn spot() -> Type {
+    Type::Tuple(vec![Int, Int])
+}
+fn cells() -> Type {
+    map_of(spot(), Int)
+}
+fn pair() -> Type {
+    Type::Tuple(vec![Int, ints_()])
+}
+/// `enum G { None, One(Int), Two(Int, [Int]), In((Int, [Int])) }`
+fn cases() -> Type {
+    let variants = vec![("None", vec![]), ("One", vec![Int]), ("Two", vec![Int, ints_()]), ("In", vec![pair()])];
+    Type::Enum(Arc::new(EnumType { name: "G".into(), variants: variants.into_iter().map(|(name, types)| (name.into(), types)).collect() }))
+}
+fn case(n: u32, args: Vec<Expr>) -> Expr {
+    e(ExprKind::Variant(n, args), cases())
+}
+/// The type of a field of a record or tuple
+fn field_type(of: &Type, i: u32) -> Type {
+    if let Type::Tuple(items) = of {
+        items[i as usize].clone()
+    } else {
+        Int
+    }
+}
 
 impl Maker {
     fn ty(&mut self) -> Type {
         let all = [Int, Int, Bool, Str, ints_(), ints_(), table(), option_of(ints_()), option_of(Int), point(), Bytes, many_bytes()];
-        all[self.random.below(12)].clone()
+        let more = [pair(), pair(), cases(), cases(), names(), cells()];
+        let n = self.random.below(18);
+        all.get(n).unwrap_or(&more[n % 6]).clone()
     }
 
     fn var(&mut self, ty: &Type, change: bool) -> Option<u32> {
@@ -782,6 +820,21 @@ impl Maker {
         let small = self.random.below(3) as i64;
         let at = if self.random.one_in(3) { self.expr(&Int, depth) } else { int(small) };
         match (ty, self.random.below(3)) {
+            (Int, _) if self.random.one_in(3) => match self.random.below(3) {
+                0 => Some((self.var(&pair(), true)?, vec![Step::Field(0)])),
+                1 => Some((self.var(&pair(), true)?, vec![Step::Field(1), Step::Index(at)])),
+                _ => {
+                    let slot = self.var(&cells(), true)?;
+                    Some((slot, vec![Step::Index(self.expr(&spot(), depth))]))
+                }
+            },
+            (t, _) if *t == ints_() && self.random.one_in(3) => {
+                if self.random.one_in(2) {
+                    return Some((self.var(&pair(), true)?, vec![Step::Field(1)]));
+                }
+                let slot = self.var(&names(), true)?;
+                Some((slot, vec![Step::Index(self.expr(&Str, depth))]))
+            }
             (Int, 0) => Some((self.var(&ints_(), true)?, vec![Step::Index(at)])),
             (Int, 1) => Some((self.var(&point(), true)?, vec![Step::Field(small as u32 % 2)])),
             (Int, _) if self.random.one_in(2) => Some((self.var(&table(), true)?, vec![Step::Index(int(small)), Step::Index(at)])),
@@ -807,6 +860,10 @@ impl Maker {
             }
             18 | 19 if !self.quiet => self.lend(depth).unwrap_or_else(unit),
             16 | 17 if !self.quiet => self.mix(depth).unwrap_or_else(unit),
+            0 if self.random.one_in(3) => {
+                let value = self.expr(&pair(), depth);
+                bind(Pat::Tuple(vec![Pat::Bind(self.new_var(Int, true)), Pat::Bind(self.new_var(ints_(), true))]), value)
+            }
             0..=3 => {
                 let ty = self.ty();
                 let value = self.expr(&ty, depth);
@@ -834,6 +891,16 @@ impl Maker {
                     _ => change("list.push", slot, path, vec![self.expr(&Int, depth)], Unit),
                 }
             }
+            9 if self.random.one_in(2) => {
+                let (ty, key, value) = if self.random.one_in(2) { (names(), Str, ints_()) } else { (cells(), spot(), Int) };
+                let Some(slot) = self.var(&ty, true) else { return unit() };
+                let key = self.expr(&key, depth);
+                if self.random.one_in(4) {
+                    return change("map.remove", slot, vec![], vec![key], option_of(value));
+                }
+                let args = vec![key, self.expr(&value, depth)];
+                change("map.insert", slot, vec![], args, Unit)
+            }
             9 => {
                 let Some(slot) = self.var(&table(), true) else { return unit() };
                 if self.random.one_in(4) {
@@ -858,7 +925,16 @@ impl Maker {
             }
             11 => {
                 let known = self.vars.len();
-                let (pat, iter) = match self.random.below(5) {
+                let (pat, iter) = match self.random.below(7) {
+                    5 => {
+                        let iter = self.expr(&names(), depth);
+                        (Pat::Tuple(vec![Pat::Bind(self.new_var(Str, false)), Pat::Any]), iter)
+                    }
+                    6 => {
+                        let iter = self.expr(&cells(), depth);
+                        let key = Pat::Tuple(vec![Pat::Bind(self.new_var(Int, false)), Pat::Any]);
+                        (Pat::Tuple(vec![key, Pat::Bind(self.new_var(Int, false))]), iter)
+                    }
                     0 => {
                         let to = int(self.random.below(4) as i64);
                         (Pat::Bind(self.new_var(Int, false)), range(int(0), to))
@@ -975,7 +1051,22 @@ impl Maker {
     }
 
     fn lendable(&mut self) -> Type {
-        [ints_(), ints_(), table(), option_of(ints_()), option_of(Int), point(), Str][self.random.below(7)].clone()
+        let all = [
+            ints_(),
+            ints_(),
+            table(),
+            option_of(ints_()),
+            option_of(Int),
+            point(),
+            Str,
+            names(),
+            cells(),
+            pair(),
+            pair(),
+            cases(),
+            cases(),
+        ];
+        all[self.random.below(13)].clone()
     }
 
     /// The body of something that is lent to `x`. When a `try` is around it, `x` often changes first, and then something may fail.
@@ -1006,9 +1097,10 @@ impl Maker {
                 }
             }
         }
+        let path_of = path.clone();
         let read = path.iter().fold(v(root, self.vars_type(&outer, root)), |of, step| match (step, of.ty.clone()) {
             (Step::Index(at), Type::List(t) | Type::Map(_, t)) => index(of, at.clone(), *t),
-            (Step::Field(i), _) => field(of, *i, Int),
+            (Step::Field(i), ty) => field(of, *i, field_type(&ty, *i)),
             _ => panic!(),
         });
         let part = |slot: u32, ty: Type, more: Option<Step>| {
@@ -1044,6 +1136,39 @@ impl Maker {
                 let value =
                     matching(read, vec![(Pat::Variant(1, vec![Pat::Bind(x)]), guard, body), (Pat::Any, None, self.block(&result, depth))]);
                 self.keep(&outer, &path, root, result, value)
+            }
+            Type::Tuple(_) => {
+                let (x, y) = (self.new_var(Int, true), self.new_var(ints_(), true));
+                let result = self.ty();
+                let mut parts = vec![part(x, Int, Some(Step::Field(0))), part(y, ints_(), Some(Step::Field(1)))];
+                parts.truncate(1 + self.random.below(2));
+                first.push(set(y, ints(int(0), int(2))));
+                let body = self.block(&result, depth);
+                let value = within(parts, self.shaken(x, &Int, body));
+                self.keep(&outer, &path, root, result, value)
+            }
+            Type::Enum(_) => {
+                let result = self.ty();
+                let known = self.vars.len();
+                let (x, y) = (self.new_var(Int, true), self.new_var(ints_(), true));
+                let guard = self.random.one_in(3).then(|| self.expr(&Bool, depth));
+                let body = self.block(&result, depth);
+                let parts = vec![part(x, Int, Some(Step::Case(0))), part(y, ints_(), Some(Step::Case(1)))];
+                let two = within(parts, self.shaken(y, &ints_(), body));
+                self.vars.truncate(known);
+                // A part of a part
+                let z = self.new_var(ints_(), true);
+                let body = self.block(&result, depth);
+                let path = path.iter().cloned().chain([Step::Case(0), Step::Field(1)]).collect();
+                let inside = within(vec![Lent { slot: z, ty: ints_(), place: place(root, path) }], self.shaken(z, &ints_(), body));
+                self.vars.truncate(known);
+                let arms = vec![
+                    (Pat::Variant(2, vec![Pat::Bind(x), Pat::Bind(y)]), guard, two),
+                    (Pat::Variant(3, vec![Pat::Tuple(vec![Pat::Any, Pat::Bind(z)])]), None, inside),
+                    (Pat::Any, None, self.block(&result, depth)),
+                ];
+                let value = matching(read, arms);
+                self.keep(&outer, &path_of, root, result, value)
             }
             Type::Record(_) => {
                 let (x, y) = (self.new_var(Int, true), self.new_var(Int, true));
@@ -1188,6 +1313,30 @@ impl Maker {
                     return call(f as u32, args, ty.clone());
                 }
             }
+            4 if self.random.one_in(2) => {
+                let known = self.vars.len();
+                let value = self.expr(&cases(), depth);
+                let (n, list) = (self.new_var(Int, false), self.new_var(ints_(), false));
+                let both = || vec![Pat::Bind(n), Pat::Bind(list)];
+                let guard = self.random.one_in(2).then(|| self.expr(&Bool, depth));
+                let one = if self.random.one_in(2) {
+                    Pat::Or(vec![Pat::Variant(2, both()), Pat::Variant(3, vec![Pat::Tuple(both())])])
+                } else {
+                    Pat::Variant(2, both())
+                };
+                let first = (one, guard, self.expr(ty, depth));
+                self.vars.truncate(known + 1);
+                let second = (Pat::Variant(1, vec![Pat::Bind(n)]), None, self.expr(ty, depth));
+                self.vars.truncate(known);
+                let third = (
+                    Pat::Or(vec![Pat::Variant(0, vec![]), Pat::Variant(1, vec![Pat::Literal(Value::Int(1))])]),
+                    None,
+                    self.expr(ty, depth),
+                );
+                let mut arms = vec![first, second, (Pat::Any, None, self.expr(ty, depth))];
+                arms.insert(self.random.below(3), third);
+                return matching(value, arms);
+            }
             4 => {
                 let known = self.vars.len();
                 let value = self.expr(&option_of(ints_()), depth);
@@ -1244,7 +1393,11 @@ impl Maker {
                 }
                 4 => index(self.expr(&ints_(), depth), self.expr(&Int, depth), Int),
                 5 => lib("list.len", vec![self.expr(&ints_(), depth)], Int),
-                6 => field(self.expr(&point(), depth), self.random.below(2) as u32, Int),
+                6 => match self.random.below(4) {
+                    0 => field(self.expr(&pair(), depth), 0, Int),
+                    1 => index(self.expr(&cells(), depth), self.expr(&spot(), depth), Int),
+                    _ => field(self.expr(&point(), depth), self.random.below(2) as u32, Int),
+                },
                 7 => neg(self.expr(&Int, depth)),
                 8 => self.over("list.count", &Bool, Int, depth),
                 9 => lib("str.len", vec![self.expr(&Str, depth)], Int),
@@ -1290,7 +1443,7 @@ impl Maker {
                 2 => self.part(&Str, depth),
                 3 => lib("str.upper", vec![self.expr(&Str, depth)], Str),
                 4 => {
-                    let ty = [Str, ints_(), option_of(ints_()), point()][self.random.below(4)].clone();
+                    let ty = [Str, ints_(), option_of(ints_()), point(), pair(), cases(), names()][self.random.below(7)].clone();
                     let data = e(ExprKind::ToJson(Box::new(self.expr(&ty, depth))), Json);
                     lib("to_json", vec![data], Str)
                 }
@@ -1323,6 +1476,8 @@ impl Maker {
                 10 => self.some_ints(),
                 11 => self.part(&ints_(), depth),
                 12 => lib("list.sort", vec![self.expr(&ints_(), depth)], ints_()),
+                14 => field(self.expr(&pair(), depth), 1, ints_()),
+                15 => index(self.expr(&names(), depth), self.expr(&Str, depth), ints_()),
                 13 => lib("map.keys", vec![self.expr(&table(), depth)], ints_()),
                 4 => lib(
                     "option.or",
@@ -1334,10 +1489,15 @@ impl Maker {
                 ),
                 _ => e(ExprKind::List((0..self.random.below(4)).map(|_| self.expr(&Int, depth)).collect()), ints_()),
             },
-            Type::Map(..) if self.random.one_in(4) => self.over("list.group_by", &Int, table(), depth),
-            Type::Map(..) => {
-                let pairs = (0..self.random.below(3)).map(|_| (self.expr(&Int, depth), self.expr(&ints_(), depth))).collect();
-                map(Int, ints_(), pairs)
+            Type::Map(k, v) if **v == ints_() && self.random.one_in(4) => self.over("list.group_by", k, ty.clone(), depth),
+            Type::Map(k, v) => {
+                let pairs = (0..self.random.below(3)).map(|_| (self.expr(k, depth), self.expr(v, depth))).collect();
+                map((**k).clone(), (**v).clone(), pairs)
+            }
+            Type::Tuple(types) => tuple(types.iter().map(|t| self.expr(t, depth)).collect()),
+            Type::Enum(of) => {
+                let n = self.random.below(4);
+                case(n as u32, of.variants[n].1.iter().map(|t| self.expr(t, depth)).collect())
             }
             Type::Option(inner) if **inner == Int && self.random.one_in(4) => {
                 let (name, gives) = [("list.find", Bool), ("list.position", Bool), ("list.min_by", Int), ("list.max_by", Str)]
@@ -1373,7 +1533,12 @@ impl Maker {
             Bytes => lib("str.bytes", vec![self.literal(&Str)], Bytes),
             Type::List(of) if **of == Bytes => e(ExprKind::List((0..n.max(0)).map(|_| self.literal(&Bytes)).collect()), ty.clone()),
             Type::List(_) => e(ExprKind::List((0..n.max(0)).map(int).collect()), ty.clone()),
-            Type::Map(..) => map(Int, ints_(), vec![(int(n), e(ExprKind::List(vec![int(n)]), ints_()))]),
+            Type::Map(k, v) => map((**k).clone(), (**v).clone(), vec![(self.literal(k), self.literal(v))]),
+            Type::Tuple(types) => tuple(types.iter().map(|t| self.literal(t)).collect()),
+            Type::Enum(of) => {
+                let n = self.random.below(4);
+                case(n as u32, of.variants[n].1.iter().map(|t| self.literal(t)).collect())
+            }
             Type::Option(_) if n < 1 => e(ExprKind::Variant(0, vec![]), ty.clone()),
             Type::Option(inner) => some(self.literal(inner)),
             Type::Unit => unit(),
@@ -1424,7 +1589,12 @@ fn make(seed: u64) -> Program {
         let f = maker.func(vec![ints_(), Int], ty);
         maker.funcs.push(f);
     }
-    for (types, changes) in [(vec![Int, ints_()], vec![1]), (vec![Str, Int], vec![0]), (vec![ints_(), Bytes, Int], vec![0, 2])] {
+    for (types, changes) in [
+        (vec![Int, ints_()], vec![1]),
+        (vec![Str, Int], vec![0]),
+        (vec![ints_(), Bytes, Int], vec![0, 2]),
+        (vec![pair(), cases(), Str], vec![0, 1]),
+    ] {
         let ty = maker.ty();
         let f = maker.func_with(types, &changes, ty);
         maker.funcs.push(f);
@@ -1519,7 +1689,8 @@ fn src(e: &Expr) -> String {
         ExprKind::FuncRef(f) => format!("f{f}"),
         ExprKind::Return(Some(v)) => format!("return {}", src(v)),
         ExprKind::Try(body) => format!("try {}", src(body)),
-        ExprKind::Variant(_, args) => format!("Option({})", all(args)),
+        ExprKind::Variant(n, args) => format!("{} {n}({})", if let Type::Enum(_) = e.ty { "G" } else { "Option" }, all(args)),
+        ExprKind::Tuple(items) => format!("({})", all(items)),
         ExprKind::Record(items) => format!("P({})", all(items)),
         ExprKind::Map(pairs) => pairs.iter().map(|(k, v)| format!("{{{}: {}}}", src(k), src(v))).collect(),
         ExprKind::Interp(parts) => {
