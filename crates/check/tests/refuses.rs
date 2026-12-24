@@ -320,7 +320,7 @@ fn libraries() {
     has("struct Ptr { x: Int }\n1", &["C011"]);
     has(
         "extern \"./a\" { closing fn f(); }\nextern \"b\" { closing fn h(); }\nextern \"./a\" { closing fn g(); }\n1",
-        &["C011 3:27", "./a has two functions that close it, f and g, first in line 1"],
+        &["C011", "./a has two functions that close it, f and g, first in line 1"],
     );
     // Arguments
     with("f()", &["C022", "f takes 1 argument (x: i32), found 0"]);

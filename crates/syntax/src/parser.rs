@@ -638,6 +638,9 @@ impl<'a> Parser<'a> {
             let closing = self.is_name("closing");
             if closing {
                 self.bump();
+                if !self.is("fn") {
+                    return Err(self.unexpected("`fn`"));
+                }
             }
             if !self.eat("fn") {
                 return Err(self.close(open, "}", "`fn`").err().unwrap_or(Stop));
