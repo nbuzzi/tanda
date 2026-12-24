@@ -569,6 +569,12 @@ fn sums_and_limits_of_lists() {
 
 #[test]
 fn unique_keeps_the_first_of_each() {
+    // Flat ones are compared and hashed on a shorter way, and it does not matter who else holds a part.
+    let inner = t([i(1), s("a")]);
+    let pairs = [t([i(1), s("a")]), t([f(1.0), s("a")]), t([i(1), s("b")]), t([i(1)]), l([]), l([])];
+    assert_eq!(call("list.unique", &[l(pairs)]), l([t([i(1), s("a")]), t([i(1), s("b")]), t([i(1)]), l([])]));
+    let nested = [t([i(1), inner.clone()]), t([i(1), t([f(1.0), s("a")])]), t([inner.clone(), i(1)]), t([i(1), i(1)])];
+    assert_eq!(call("list.unique", &[l(nested.clone())]), l([nested[0].clone(), nested[2].clone(), nested[3].clone()]));
     assert_eq!(call("list.unique", &[l([i(2), i(1), i(2)])]), l([i(2), i(1)]));
     assert_eq!(call("list.unique", &[l([f(0.0), f(-0.0), i(0), s("0")])]), l([f(0.0), s("0")]));
     // An Int equals a Float only when it is exactly the same number.

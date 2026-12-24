@@ -210,7 +210,7 @@ fn hash(value: &Value, state: &RandomState) -> u64 {
         /// The parts of this one are done: they are the last of `done`.
         Out(&'a Value),
     }
-    if let Some(found) = plain(value, state) {
+    if let Some(found) = plain(value, state).or_else(|| flat(value, state)) {
         return found;
     }
     let (mut left, mut done): (Vec<Step>, Vec<u64>) = (vec![Step::Into(value)], vec![]);
@@ -248,15 +248,7 @@ fn hash(value: &Value, state: &RandomState) -> u64 {
                         (12u8, sum).hash(&mut h);
                     }
                     value => {
-                        let kind = match value {
-                            Value::Record(_) => (8u8, 0),
-                            Value::Enum(e) => (9u8, e.variant),
-                            Value::Some(_) => (10u8, 0),
-                            Value::Ok(_) => (10u8, 1),
-                            Value::Err(_) => (10u8, 2),
-                            _ => (7u8, 0),
-                        };
-                        (kind, count).hash(&mut h);
+                        (shape(value), count).hash(&mut h);
                         inside.for_each(|part| h.write_u64(part));
                     }
                 }
@@ -271,25 +263,54 @@ fn hash(value: &Value, state: &RandomState) -> u64 {
     done.pop().unwrap_or(0)
 }
 
+fn shape(value: &Value) -> (u8, u32) {
+    match value {
+        Value::Record(_) => (8, 0),
+        Value::Enum(e) => (9, e.variant),
+        Value::Some(_) => (10, 0),
+        Value::Ok(_) => (10, 1),
+        Value::Err(_) => (10, 2),
+        _ => (7, 0),
+    }
+}
+
+/// The hash of what has only parts without parts, such as a pair of numbers: the most frequent case, which needs no list of what is left.
+/// It is another one than below, and equal values still have the same, because all of them are flat or none is.
+fn flat(value: &Value, state: &RandomState) -> Option<u64> {
+    if matches!(value, Value::Map(_)) {
+        return None;
+    }
+    let parts = parts(value);
+    went(1 + parts.len());
+    let mut h = state.build_hasher();
+    (shape(value), parts.len()).hash(&mut h);
+    parts.iter().all(|part| feed(part, &mut h)).then(|| h.finish())
+}
+
 /// The hash of what has no parts
 fn plain(value: &Value, state: &RandomState) -> Option<u64> {
     let mut h = state.build_hasher();
+    feed(value, &mut h).then(|| h.finish())
+}
+
+/// False for what has parts
+fn feed(value: &Value, h: &mut impl Hasher) -> bool {
     match value {
-        Value::Bool(x) => (1u8, x).hash(&mut h),
-        Value::Int(x) => (2u8, x).hash(&mut h),
+        Value::Bool(x) => (1u8, x).hash(h),
+        Value::Int(x) => (2u8, x).hash(h),
         // As the Int that it equals. That covers -0.0 too.
         Value::Float(x) => match whole(*x) {
-            Some(x) => (2u8, x).hash(&mut h),
-            None => (3u8, x.to_bits()).hash(&mut h),
+            Some(x) => (2u8, x).hash(h),
+            None => (3u8, x.to_bits()).hash(h),
         },
-        Value::Str(x) if read(x.len()) => (4u8, x).hash(&mut h),
-        Value::Bytes(x) if read(x.len()) => (5u8, x).hash(&mut h),
-        Value::Range(a, b) => (6u8, a, b).hash(&mut h),
-        Value::Ptr(x) => (14u8, x).hash(&mut h),
-        Value::Unit | Value::None | Value::Null | Value::Func(_) | Value::Str(_) | Value::Bytes(_) => 13u8.hash(&mut h),
-        _ => return None,
+        Value::Str(x) if read(x.len()) => (4u8, x).hash(h),
+        Value::Bytes(x) if read(x.len()) => (5u8, x).hash(h),
+        Value::Range(a, b) => (6u8, a, b).hash(h),
+        Value::Ptr(x) => (14u8, x).hash(h),
+        Value::Unit | Value::None | Value::Null | Value::Func(_) | Value::Str(_) | Value::Bytes(_) => 13u8.hash(h),
+        _ => return false,
     }
-    Some(h.finish())
+    true
 }
 
 /// What is directly in a value that is no map

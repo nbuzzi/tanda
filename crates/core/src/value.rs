@@ -229,10 +229,33 @@ impl PartialEq for Value {
         match (self, other) {
             (Value::Int(a), Value::Int(b)) => return a == b,
             (Value::Str(a), Value::Str(b)) => return same_text(a, b),
+            (Value::List(a), Value::List(b)) | (Value::Tuple(a), Value::Tuple(b)) => {
+                if let Some(same) = flat(a, b) {
+                    return same;
+                }
+            }
             _ => {}
         }
         equal(self, other, &mut Left::default())
     }
+}
+
+/// Compares numbers and texts, such as those of a pair, without getting ready for more. None at the first part that is something else.
+fn flat(a: &[Value], b: &[Value]) -> Option<bool> {
+    if a.len() != b.len() || !went(1 + a.len()) {
+        return Some(false);
+    }
+    for pair in a.iter().zip(b) {
+        let same = match pair {
+            (Value::Int(a), Value::Int(b)) => a == b,
+            (Value::Str(a), Value::Str(b)) => same_text(a, b),
+            _ => return None,
+        };
+        if !same {
+            return Some(false);
+        }
+    }
+    Some(true)
 }
 
 fn equal<'a>(a: &'a Value, b: &'a Value, left: &mut Left<'a>) -> bool {
@@ -301,7 +324,12 @@ impl Left<'_> {
 fn same<'a>(a: &'a Value, b: &'a Value, calls: u32, left: &mut Left<'a>) -> bool {
     use Value::*;
     let all = |a: &'a [Value], b: &'a [Value], left: &mut Left<'a>| {
-        a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b, calls - 1, left))
+        a.len() == b.len()
+            && a.iter().zip(b).all(|pair| match pair {
+                // Without a call for each, which is most of the time for a list of them.
+                (Int(a), Int(b)) => a == b,
+                (a, b) => same(a, b, calls - 1, left),
+            })
     };
     match (a, b) {
         (Unit, Unit) | (None, None) | (Null, Null) => true,
