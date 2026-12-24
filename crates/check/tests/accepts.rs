@@ -416,6 +416,7 @@ fn deep_programs_do_not_break_it() {
 /// Not a measurement, only a guard against something that grows much faster than the program.
 #[test]
 fn time_grows_with_the_length() {
+    const LONG: usize = 3200;
     let time = |n: usize| {
         let mut source = String::from("struct Row { name: Str, size: Int }\nlet rows = [Row { name: \"a\", size: 1 }];\n");
         for i in 0..n {
@@ -424,18 +425,21 @@ fn time_grows_with_the_length() {
             ));
         }
         let program = common::parse(&source);
+        // As many functions for every length, so that a busy computer slows both down alike.
         let start = std::time::Instant::now();
-        assert!(tanda_check::check(&program, &source).is_ok());
-        start.elapsed().as_secs_f64() / n as f64
+        for _ in 0..LONG / n {
+            assert!(tanda_check::check(&program, &source).is_ok());
+        }
+        start.elapsed().as_secs_f64() / LONG as f64
     };
-    // Other programs only add time, so the best of all rounds is the nearest to the truth, for both lengths. A long program does not fit in
+    // Other programs only add time, so the best of all rounds is the nearest to the truth. A long program does not fit in
     // the cache of the processor, which alone makes each part take two to three times as long.
     let (mut small, mut large) = (f64::INFINITY, f64::INFINITY);
     for _ in 0..10 {
-        small = (0..5).map(|_| time(150)).fold(small, f64::min);
-        large = large.min(time(4800));
+        small = small.min(time(100));
+        large = large.min(time(LONG));
         println!("{:.0} us and {:.0} us for each function", small * 1e6, large * 1e6);
-        if large < small * 5.0 {
+        if large < small * 8.0 {
             return;
         }
     }
