@@ -952,6 +952,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "tanda-rt"
+version = "0.2.0"
+dependencies = [
+ "tanda-core",
+ "tanda-ir",
+ "tanda-layout",
+ "tanda-std",
+]
+
+[[package]]
 name = "tanda-std"
 version = "0.2.0"
 dependencies = [
