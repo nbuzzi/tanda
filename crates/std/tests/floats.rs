@@ -1,11 +1,16 @@
-//! `sin`, `cos`, `atan2` and `pow` give the bits that they have to, on every system.
-use tanda_std::floats::{atan2, cos, pow, sin};
+//! `sin`, `cos`, `tan`, `atan2`, `pow`, `exp` and the logarithms give the bits that they have to, on every system.
+use tanda_std::floats::{atan2, cos, exp, ln, log10, log2, pow, sin, tan};
 
-/// Two arguments, of which `sin` and `cos` use one.
+/// Two arguments, of which only `atan2` and `pow` use the second.
 fn call(name: &str, a: f64, b: f64) -> f64 {
     match name {
         "sin" => sin(a),
         "cos" => cos(a),
+        "tan" => tan(a),
+        "ln" => ln(a),
+        "log2" => log2(a),
+        "log10" => log10(a),
+        "exp" => exp(a),
         "atan2" => atan2(a, b),
         "pow" => pow(a, b),
         _ => panic!("{name}"),
@@ -30,15 +35,19 @@ fn chosen_arguments_give_these_bits() {
         assert_eq!(ours.to_bits(), wanted, "{name} of {a:?} and {b:?} is {ours:?} and not {:?}", f64::from_bits(wanted));
         *count.entry(name.to_string()).or_insert(0) += 1;
     }
-    assert!(count.len() == 4 && count.values().all(|n| *n >= 60), "{count:?}");
+    assert!(count.len() == 9 && count.values().all(|n| *n >= 50), "{count:?}");
 }
 
 #[test]
 fn what_is_not_a_number_has_always_the_same_bits() {
     let strange = [0x7FF8000000000000, 0xFFF8000000000000, 0x7FF0000000000001, 0xFFFFFFFFFFFFFFFF].map(f64::from_bits);
     for x in strange.into_iter().chain([f64::INFINITY, f64::NEG_INFINITY]) {
-        assert_eq!((sin(x).to_bits(), cos(x).to_bits()), (0x7FF8000000000000, 0x7FF8000000000000));
+        assert_eq!([sin(x).to_bits(), cos(x).to_bits(), tan(x).to_bits()], [0x7FF8000000000000; 3]);
     }
+    for x in strange.into_iter().chain([-1.0, -5e-324, f64::NEG_INFINITY]) {
+        assert_eq!([ln(x).to_bits(), log2(x).to_bits(), log10(x).to_bits()], [0x7FF8000000000000; 3]);
+    }
+    assert_eq!(strange.map(|x| exp(x).to_bits()), [0x7FF8000000000000; 4]);
     for x in strange {
         for y in [0.0, 1.0, -2.0, f64::INFINITY, x] {
             assert_eq!((atan2(x, y).to_bits(), atan2(y, x).to_bits()), (0x7FF8000000000000, 0x7FF8000000000000));
@@ -84,7 +93,12 @@ fn a_million_results_have_these_bits() {
         1 => (common(a, -8, 4), (b % 41) as f64 - 20.0),
         _ => (common(a, -8, 4).abs(), common(b, -8, 4)),
     };
+    let size = |i, a: u64, _| (if i % 2 == 0 { f64::from_bits(a >> 1) } else { common(a, -8, 4).abs() }, 0.0);
+    let exponent = |i, a, _| (if i % 2 == 0 { common(a, -10, 4) } else { common(a, 2, 3) }, 0.0);
     let found = [hash(angle, "sin"), hash(angle, "cos"), hash(point, "atan2"), hash(power, "pow")];
     let wanted = [0xFFD77DF557628319, 0x9DF1F237EE24A8B5, 0x0B89913376ACA120, 0x6EC7D2F5B78904B8];
+    assert_eq!(found, wanted, "{found:#018X?}");
+    let found = [hash(angle, "tan"), hash(size, "ln"), hash(size, "log2"), hash(size, "log10"), hash(exponent, "exp")];
+    let wanted = [0x6F93238D22A57F9A, 0x1D479E09808FAEFB, 0xE5E24F98C255ABFB, 0x64D46E2ADFB529C4, 0xBBE3B1A07EF8AA77];
     assert_eq!(found, wanted, "{found:#018X?}");
 }

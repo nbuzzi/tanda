@@ -1,4 +1,4 @@
-//! `sin`, `cos`, `atan2` and `pow` of this crate from outside of the tests.
+//! `sin`, `cos`, `tan`, `atan2`, `pow`, `exp` and the logarithms of this crate from outside of the tests.
 //!
 //! Without arguments: how long one call takes, next to the same function of the system.
 //! With `bits`: reads lines such as `pow 4000000000000000 3FE0000000000000` and answers each with the bits of the result. That is how
@@ -6,12 +6,21 @@
 use std::hint::black_box;
 use std::io::{BufWriter, Read, Write};
 use std::time::Instant;
-use tanda_std::floats::{atan2, cos, pow, sin};
+use tanda_std::floats::{atan2, cos, exp, ln, log10, log2, pow, sin, tan};
 
 type Function = fn(f64, f64) -> f64;
 
-const ALL: [(&str, Function, Function); 4] =
-    [("sin", |x, _| sin(x), |x, _| x.sin()), ("cos", |x, _| cos(x), |x, _| x.cos()), ("atan2", atan2, f64::atan2), ("pow", pow, f64::powf)];
+const ALL: [(&str, Function, Function); 9] = [
+    ("sin", |x, _| sin(x), |x, _| x.sin()),
+    ("cos", |x, _| cos(x), |x, _| x.cos()),
+    ("tan", |x, _| tan(x), |x, _| x.tan()),
+    ("ln", |x, _| ln(x), |x, _| x.ln()),
+    ("log2", |x, _| log2(x), |x, _| x.log2()),
+    ("log10", |x, _| log10(x), |x, _| x.log10()),
+    ("exp", |x, _| exp(x), |x, _| x.exp()),
+    ("atan2", atan2, f64::atan2),
+    ("pow", pow, f64::powf),
+];
 
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("bits") {
@@ -37,13 +46,19 @@ fn answer() {
 
 fn measure() {
     // From, to, and the same for the second argument
-    let ranges: [(&str, [f64; 4]); 8] = [
+    let ranges: [(&str, [f64; 4]); 14] = [
         ("sin", [-0.7, 0.7, 0.0, 0.0]),
         ("sin", [-100.0, 100.0, 0.0, 0.0]),
         ("sin", [1e9, 1e12, 0.0, 0.0]),
         ("cos", [-0.7, 0.7, 0.0, 0.0]),
         ("cos", [-100.0, 100.0, 0.0, 0.0]),
         ("cos", [1e9, 1e12, 0.0, 0.0]),
+        ("tan", [-0.7, 0.7, 0.0, 0.0]),
+        ("tan", [-100.0, 100.0, 0.0, 0.0]),
+        ("ln", [0.0, 100.0, 0.0, 0.0]),
+        ("log2", [0.0, 100.0, 0.0, 0.0]),
+        ("log10", [0.0, 100.0, 0.0, 0.0]),
+        ("exp", [-20.0, 20.0, 0.0, 0.0]),
         ("atan2", [-100.0, 100.0, -100.0, 100.0]),
         ("pow", [0.0, 100.0, -20.0, 20.0]),
     ];
