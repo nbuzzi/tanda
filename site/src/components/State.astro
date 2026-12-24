@@ -29,6 +29,10 @@ const state: "works" | "testing" | "planned" = of ? feature(of, lang).state : As
     line-height: 1.3;
     white-space: nowrap;
   }
+  /* Texts of pages have a distance between neighbours. */
+  .state > * {
+    margin-block: 0 !important;
+  }
   i {
     color: var(--ink);
     font-size: 1rem;

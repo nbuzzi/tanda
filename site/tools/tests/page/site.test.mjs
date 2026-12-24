@@ -41,7 +41,7 @@ async function begin({ theme, ...options } = {}) {
 
 const NEW = ["/tools/", "/apis/", "/desktop-apps/", "/games/", "/examples/", "/ide/", "/vscode/", "/roadmap/"];
 // And one or two of each kind: long text, tables, many listings, the playground.
-const KINDS = ["/why/", "/tour/", "/data/", "/effects/", "/type-system/", "/from-python/", "/builtins/", "/error-codes/", "/playground/"];
+const KINDS = ["/why/", "/faq/", "/design/", "/cookbook/", "/tour/", "/data/", "/effects/", "/type-system/", "/from-python/", "/builtins/", "/error-codes/", "/playground/"];
 const PAGES = ["/", "/compare/", "/benchmarks/", "/status/", "/install/", "/first-program/", ...NEW, ...KINDS];
 for (const theme of ["light", "dark"]) {
   for (const width of [390, 768, 1440]) {
