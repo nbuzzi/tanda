@@ -1,11 +1,12 @@
 //! CSV with a header. The separator is always a comma, and nothing is guessed about the fields: their type comes from the program.
 use crate::read::{enum_value, expected, names, plan, variant, At, Bad, Fields, Kind, Plan, Reading, Step};
-use crate::{bad, count, kind, maps::describe, quote, room, show, strings};
+use crate::share::{Name, Names, Pool};
+use crate::{bad, count, kind, maps::describe, quote, room, scan, show, strings};
 use indexmap::IndexSet;
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::Arc;
-use tanda_core::value::{Key, Map};
+use tanda_core::value::{Key, Record};
 use tanda_core::{Error, Type, Value};
 
 struct Reader<'a> {
@@ -50,7 +51,7 @@ impl<'a> Reader<'a> {
         let (text, bytes) = (self.text, self.text.as_bytes());
         if bytes.get(self.pos) != Some(&b'"') {
             let start = self.pos;
-            let end = bytes[start..].iter().position(|b| matches!(b, b',' | b'\n' | b'\r')).map_or(bytes.len(), |n| start + n);
+            let end = scan::field_end(bytes, start);
             self.pos = end;
             return Ok(Cow::Borrowed(&text[start..end]));
         }
@@ -91,6 +92,47 @@ enum Row<'a> {
     Map(&'a Plan<'a>),
 }
 
+/// Texts that are kept for one column, to share them
+const TEXTS: usize = 256;
+
+/// A column whose place and type are known
+struct Column<'a> {
+    /// Nobody asked for it when there is none
+    goal: Option<(usize, &'a Plan<'a>)>,
+    texts: Pool,
+}
+
+/// The next row straight into its record, when everything in it is as it should be. Otherwise None, and the row has to be read again in
+/// the usual way, which finds out what is wrong, or that this was the last one.
+fn record(reader: &mut Reader, columns: &mut [Column], fields: &Fields) -> Option<Value> {
+    let bytes = reader.text.as_bytes();
+    while let Some(b'\n' | b'\r') = bytes.get(reader.pos) {
+        reader.end_of_line();
+    }
+    if reader.pos == bytes.len() {
+        return None;
+    }
+    // A field without a column stays None: the type allows it, or the header was refused.
+    let mut values = vec![Value::None; fields.plans.len()];
+    let last = columns.len() - 1;
+    for (i, column) in columns.iter_mut().enumerate() {
+        let text = reader.field().ok()?;
+        if let Some((at, plan)) = column.goal {
+            values[at] = match &plan.kind {
+                Kind::Str => Value::Str(column.texts.text(&text)),
+                _ => field(&text, plan).ok()?,
+            };
+        }
+        match bytes.get(reader.pos) {
+            Some(b',') if i < last => reader.pos += 1,
+            Some(b'\n' | b'\r') if i == last => reader.end_of_line(),
+            None if i == last => {}
+            _ => return None,
+        }
+    }
+    Some(Value::Record(Arc::new(Record { name: fields.name.clone(), names: fields.names.clone(), fields: values })))
+}
+
 /// `ty` is the type of one row, `{Str: Str}` when there is none.
 pub fn read(text: &str, ty: Option<&Type>) -> Result<Value, Error> {
     let text_map = Type::Map(Box::new(Type::Str), Box::new(Type::Str));
@@ -125,8 +167,26 @@ pub fn read(text: &str, ty: Option<&Type>) -> Result<Value, Error> {
         }
         _ => return Err(bad(format!("a row of CSV is a record or {{Str: Str}}, not {ty}"))),
     };
+    let shared = Names::new();
+    let title: Vec<Name> = header.iter().map(|name| shared.name(name.clone())).collect();
+    let mut columns: Vec<Column> = match &kind {
+        Row::Record(fields, places) if !scan::simply() => {
+            let goal = |place: &Option<usize>| place.map(|i| (i, &fields.plans[i]));
+            places.iter().map(|place| Column { goal: goal(place), texts: Pool::new(TEXTS) }).collect()
+        }
+        _ => vec![],
+    };
     let mut rows = vec![];
     loop {
+        if let (Row::Record(fields, _), false) = (&kind, columns.is_empty()) {
+            let mut before = (reader.pos, reader.line);
+            while let Some(value) = record(&mut reader, &mut columns, fields) {
+                count(rows.len() + 1)?;
+                rows.push(value);
+                before = (reader.pos, reader.line);
+            }
+            (reader.pos, reader.line) = before;
+        }
         let line = reader.row(&mut row)?;
         if line == 0 {
             return Ok(Value::list(rows));
@@ -135,7 +195,7 @@ pub fn read(text: &str, ty: Option<&Type>) -> Result<Value, Error> {
             return Err(bad(format!("CSV line {line}: {} fields, and the header has {}", row.len(), header.len())));
         }
         count(rows.len() + 1)?;
-        let value = value(&header, &row, &kind).at(|| Step::Index(rows.len()));
+        let value = value(&title, &shared, &row, &kind).at(|| Step::Index(rows.len()));
         rows.push(value.map_err(|e| {
             let error = e.error();
             Error { msg: format!("{} (line {line})", error.msg), ..error }
@@ -153,21 +213,22 @@ fn simple(plan: &Plan) -> Reading<()> {
     }
 }
 
-fn value(header: &[Arc<str>], row: &[Cow<str>], kind: &Row) -> Reading<Value> {
+fn value(header: &[Name], shared: &Names, row: &[Cow<str>], kind: &Row) -> Reading<Value> {
     match kind {
         Row::Record(fields, places) => {
             let mut found = vec![None; fields.plans.len()];
             for ((place, text), name) in places.iter().zip(row).zip(header) {
                 if let Some(i) = place {
-                    found[*i] = Some(field(text, &fields.plans[*i]).at(|| Step::Name(name.to_string()))?);
+                    found[*i] = Some(field(text, &fields.plans[*i]).at(|| Step::Name(name.text.to_string()))?);
                 }
             }
             fields.build(found, &mut std::iter::empty())
         }
         Row::Map(plan) => {
-            let mut map = Map::with_capacity_and_hasher(row.len(), Default::default());
+            let mut map = shared.map(row.len());
             for (name, text) in header.iter().zip(row) {
-                map.insert(Key(Value::Str(name.clone())), field(text, plan).at(|| Step::Name(name.to_string()))?);
+                let value = field(text, plan).at(|| Step::Name(name.text.to_string()))?;
+                Names::put(&mut map, name.clone(), value);
             }
             Ok(Value::Map(Arc::new(map)))
         }
@@ -253,7 +314,8 @@ fn cell(out: &mut String, value: &Value) -> Result<(), Error> {
         Value::None | Value::Null => {}
         Value::Str(s) => put(out, s),
         Value::Float(x) => show::float(out, *x),
-        Value::Int(_) | Value::Bool(_) => out.push_str(&crate::text(value)),
+        Value::Int(x) => show::int(out, *x),
+        Value::Bool(x) => out.push_str(if *x { "true" } else { "false" }),
         Value::Enum(e) if e.args.is_empty() => put(out, &e.of.variants[e.variant as usize].0),
         other => return Err(bad(format!("a field of CSV cannot be {}; to_json() makes text of it", describe(other)))),
     }
@@ -261,7 +323,7 @@ fn cell(out: &mut String, value: &Value) -> Result<(), Error> {
 }
 
 fn put(out: &mut String, text: &str) {
-    if text.contains([',', '"', '\n', '\r', '\u{feff}']) {
+    if scan::needs_quotes(text) {
         out.push('"');
         out.push_str(&text.replace('"', "\"\""));
         out.push('"');

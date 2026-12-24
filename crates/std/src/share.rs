@@ -1,0 +1,130 @@
+//! What is there many times in data is made once: short texts, and the names of fields with their hash.
+use crate::scan::simply;
+use std::hash::BuildHasher;
+use std::sync::Arc;
+use tanda_core::value::{Key, Map};
+use tanda_core::Value;
+
+/// Texts longer than this are not looked for.
+const SHORT: usize = 32;
+
+#[inline]
+fn slot(text: &str, slots: usize) -> usize {
+    let mut hash = text.len() as u64;
+    let (words, rest) = text.as_bytes().as_chunks::<8>();
+    let mut mix = |word: u64| hash = (hash.rotate_left(23) ^ word).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    words.iter().for_each(|word| mix(u64::from_le_bytes(*word)));
+    if !rest.is_empty() {
+        mix(rest.iter().fold(0, |word, b| word << 8 | u64::from(*b)));
+    }
+    (hash >> 40) as usize % slots
+}
+
+/// Texts that were made before, for a column or a field. It stops looking when most of them are new.
+pub struct Pool {
+    slots: Vec<Option<Arc<str>>>,
+    size: usize,
+    asked: usize,
+    found: usize,
+}
+
+impl Pool {
+    pub fn new(size: usize) -> Pool {
+        Pool { slots: vec![], size: if simply() { 0 } else { size }, asked: 0, found: 0 }
+    }
+
+    #[inline]
+    pub fn text(&mut self, text: &str) -> Arc<str> {
+        if self.size == 0 || text.len() > SHORT {
+            return Arc::from(text);
+        }
+        self.look(text)
+    }
+
+    fn look(&mut self, text: &str) -> Arc<str> {
+        // After as many as it holds, one in four has to be there already.
+        self.asked += 1;
+        if self.asked == self.size * 2 {
+            if self.found * 4 < self.asked {
+                *self = Pool::new(0);
+                return Arc::from(text);
+            }
+            (self.asked, self.found) = (0, 0);
+        }
+        if self.slots.is_empty() {
+            self.slots.resize(self.size, None);
+        }
+        let place = &mut self.slots[slot(text, self.size)];
+        match place {
+            Some(kept) if **kept == *text => {
+                self.found += 1;
+                kept.clone()
+            }
+            _ => place.insert(Arc::from(text)).clone(),
+        }
+    }
+}
+
+/// A name with its hash, for maps that are made by the same `Names`
+#[derive(Clone)]
+pub struct Name {
+    pub text: Arc<str>,
+    hash: u64,
+}
+
+/// The names of fields that were read. All maps made here hash in the same way, so each name is hashed once.
+pub struct Names {
+    kept: Vec<Option<Name>>,
+    /// Every map gets a copy of its hasher.
+    empty: Map,
+}
+
+/// How many names are kept, and one more than the largest number of one
+pub const SLOTS: usize = 256;
+
+impl Names {
+    pub fn new() -> Names {
+        Names { kept: vec![], empty: Map::default() }
+    }
+
+    pub fn name(&self, text: Arc<str>) -> Name {
+        let key = Key(Value::Str(text.clone()));
+        Name { text, hash: self.empty.hasher().hash_one(&key) }
+    }
+
+    /// The same name for the same text, while it is short, and its number: names that are different can have the same one.
+    pub fn find(&mut self, text: &str) -> (Name, usize) {
+        let i = slot(&text[..text.floor_char_boundary(SHORT)], SLOTS);
+        if text.len() > SHORT || simply() {
+            return (self.name(Arc::from(text)), i);
+        }
+        if self.kept.is_empty() {
+            self.kept.resize(SLOTS, None);
+        }
+        if let Some(kept) = self.kept[i].as_ref().filter(|kept| *kept.text == *text) {
+            return (kept.clone(), i);
+        }
+        let name = self.name(Arc::from(text));
+        self.kept[i] = Some(name.clone());
+        (name, i)
+    }
+
+    /// A map with room for this many fields, and not less than a map takes that grows to this size.
+    pub fn map(&self, fields: usize) -> Map {
+        let room = [0, 3, 7, 14, 28, 56].into_iter().find(|room| *room >= fields).unwrap_or(fields);
+        Map::with_capacity_and_hasher(room, self.empty.hasher().clone())
+    }
+
+    /// Puts a field in a map that was made here. False when it has the name already, and then nothing changes.
+    pub fn put(map: &mut Map, name: Name, value: Value) -> bool {
+        use indexmap::map::raw_entry_v1::{RawEntryApiV1, RawEntryMut};
+        let same = |key: &Key| matches!(&key.0, Value::Str(text) if Arc::ptr_eq(text, &name.text) || **text == *name.text);
+        match map.raw_entry_mut_v1().from_hash(name.hash, same) {
+            RawEntryMut::Occupied(_) => false,
+            RawEntryMut::Vacant(place) => {
+                place.insert_hashed_nocheck(name.hash, Key(Value::Str(name.text)), value);
+                true
+            }
+        }
+    }
+}

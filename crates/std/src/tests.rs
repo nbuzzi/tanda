@@ -1067,6 +1067,180 @@ fn csv_reads_back_equal() {
     }
 }
 
+/// The result of the usual way and of the simple one. Both have to be the same: values, their order, and the words of an error.
+#[track_caller]
+fn both_ways(context: &str, f: impl Fn() -> Res) -> Res {
+    let fast = f();
+    scan::SIMPLY.set(true);
+    let simple = f();
+    scan::SIMPLY.set(false);
+    match (&fast, &simple) {
+        (Ok(a), Ok(b)) => {
+            // Looked up in both directions, because each map finds its keys by its own hashes. The text tells -0.0 from 0.0.
+            assert!(a == b && b == a, "{context}: {a:?} and {b:?}");
+            assert_eq!(format!("{a:?}"), format!("{b:?}"), "{context}");
+        }
+        (Err(a), Err(b)) => assert_eq!(a, b, "{context}"),
+        _ => panic!("{context}: {fast:?} and {simple:?}"),
+    }
+    fast
+}
+
+#[test]
+fn scanning_eight_bytes_at_a_time_finds_the_same() {
+    let mut random = Random(6);
+    let bytes = [0, 1, 0x1f, 0x20, 0x21, b'"', b'#', b',', b'-', b'\\', b']', b'\n', 0x0b, b'\r', 0x0e, b'a', 0x7f, 0x80, 0x9f, 0xa2, 0xef, 0xff];
+    for round in 0..200_000 {
+        let plain = random.next(4) > 0;
+        let text: Vec<u8> = (0..random.next(40))
+            .map(|_| if plain && random.next(12) > 0 { b'a' + random.next(26) as u8 } else { bytes[random.next(bytes.len() as u64) as usize] })
+            .collect();
+        for at in [0, random.next(text.len() as u64 + 1) as usize] {
+            let end = |is: fn(u8) -> bool| text[at..].iter().position(|b| is(*b)).map_or(text.len(), |n| at + n);
+            assert_eq!(scan::field_end(&text, at), end(|b| b",\n\r".contains(&b)), "{round}: {text:?}");
+            assert_eq!(scan::special(&text, at), end(|b| b < 0x20 || b == b'"' || b == b'\\'), "{round}: {text:?}");
+        }
+    }
+    for _ in 0..100_000 {
+        let signs = [',', '"', '\n', '\r', '\u{feff}', '\u{fefe}', '\u{f000}', 'ñ', '😀', ' '];
+        let text: String =
+            (0..random.next(30)).map(|_| if random.next(20) > 0 { 'x' } else { signs[random.next(signs.len() as u64) as usize] }).collect();
+        assert_eq!(scan::needs_quotes(&text), text.contains([',', '"', '\n', '\r', '\u{feff}']), "{text:?}");
+    }
+}
+
+#[test]
+fn short_numbers_are_read_like_all_others() {
+    let mut random = Random(7);
+    let (mut whole, mut decimal) = (0, 0);
+    for _ in 0..500_000 {
+        let odd = random.next(6) == 0;
+        let signs = if odd { "0123456789.-+e x" } else { "0123456789" };
+        let mut text: String =
+            (0..random.next(21)).map(|_| char::from(signs.as_bytes()[random.next(signs.len() as u64) as usize])).collect();
+        if random.next(2) == 0 {
+            text.insert(random.next(text.len() as u64 + 1) as usize, '.');
+        }
+        if random.next(3) == 0 {
+            text.insert(0, '-');
+        }
+        if let Some(x) = scan::whole(&text) {
+            assert_eq!(text.parse(), Ok(x), "{text}");
+            whole += 1;
+        }
+        if let Some(x) = scan::decimal(&text) {
+            assert_eq!(text.parse::<f64>().map(f64::to_bits), Ok(x.to_bits()), "{text}");
+            decimal += 1;
+        }
+    }
+    assert!(whole > 50_000 && decimal > 50_000, "{whole} {decimal}");
+    for (text, x) in [("-0", Some(0)), ("999999999999999999", Some(999999999999999999)), ("1000000000000000000", None), ("-", None), ("", None)] {
+        assert_eq!(scan::whole(text), x, "{text}");
+    }
+    assert_eq!(scan::decimal("-0.0").map(f64::to_bits), Some((-0.0f64).to_bits()));
+}
+
+impl Random {
+    /// Breaks a text in up to three places, or not at all.
+    fn broken(&mut self, text: &str) -> String {
+        let mut chars: Vec<char> = text.chars().collect();
+        for _ in 0..self.next(4) {
+            let at = self.next(chars.len() as u64 + 1) as usize;
+            match self.next(8) {
+                0 => chars.truncate(at),
+                1 | 2 if at < chars.len() => drop(chars.remove(at)),
+                3 if at < chars.len() => chars.insert(at, chars[at]),
+                4 => chars.splice(at..at, ["1", "-", "0.5", "null", "{}", "[1]"][self.next(6) as usize].chars()).for_each(drop),
+                5 => chars.splice(at..at, [",", "\"", "\n", "\r\n", ":", "\r"][self.next(6) as usize].chars()).for_each(drop),
+                _ => chars.splice(at..at, self.text().chars()).for_each(drop),
+            }
+        }
+        chars.into_iter().collect()
+    }
+}
+
+#[test]
+fn json_is_the_same_in_both_ways() {
+    let mut random = Random(8);
+    let (mut good, mut bad) = (0, 0);
+    for _ in 0..40_000 {
+        let ty = random.ty(3);
+        // Several of the same type, so that names, texts and sizes come again.
+        let values = l((0..random.next(5)).map(|_| random.value(&ty, 3)).collect::<Vec<_>>());
+        let written = both_ways("to_json", || call_as("to_json", &[values.clone()], &[])).unwrap();
+        let Value::Str(text) = written else { panic!() };
+        let text = random.broken(&text);
+        for ty in [Type::List(Box::new(ty)), Type::Json] {
+            let done = both_ways(&format!("{text} as {ty}"), || read("json", &text, &ty));
+            *(if done.is_ok() { &mut good } else { &mut bad }) += 1;
+        }
+    }
+    assert!(good > 10_000 && bad > 10_000, "{good} {bad}");
+}
+
+#[test]
+fn csv_is_the_same_in_both_ways() {
+    let mut random = Random(9);
+    let color = Type::Enum(Arc::new(EnumType { name: Arc::from("Color"), variants: vec![(Arc::from("Red"), vec![]), (Arc::from("Blue"), vec![])] }));
+    let kinds = [Type::Str, Type::Int, Type::Float, Type::Bool, ty("Option<Int>"), ty("Option<Str>"), color, Type::Json];
+    let (mut good, mut bad) = (0, 0);
+    for _ in 0..40_000 {
+        let n = 1 + random.next(5) as usize;
+        let columns: Vec<Type> = (0..n).map(|_| kinds[random.next(8) as usize].clone()).collect();
+        let end = ["\n", "\r\n", "\r"][random.next(3) as usize];
+        let mut text = (0..n).map(|i| format!("c{i}")).collect::<Vec<_>>().join(",") + end;
+        for _ in 0..random.next(6) {
+            let cell = |random: &mut Random, ty: &Type| match ty {
+                Type::Str | Type::Json => match random.next(3) {
+                    0 => format!("\"{}\"", random.text().replace('"', "\"\"")),
+                    1 => "same".into(),
+                    _ => random.next(100).to_string(),
+                },
+                Type::Int => format!("{}", random.next(5000) as i64 - 2500),
+                Type::Float => format!("{}", random.next(100_000) as f64 / 100.0),
+                Type::Bool => "true".into(),
+                Type::Enum(_) => "Blue".into(),
+                _ if random.next(2) == 0 => String::new(),
+                _ => "7".into(),
+            };
+            text += &(columns.iter().map(|ty| cell(&mut random, ty)).collect::<Vec<_>>().join(",") + end);
+        }
+        let text = random.broken(&text);
+        // In another order, without some columns, and sometimes with one that is not there
+        let mut fields: Vec<(String, Type)> = columns.into_iter().enumerate().map(|(i, ty)| (format!("c{i}"), ty)).collect();
+        for _ in 0..random.next(3) {
+            let last = fields.pop();
+            fields.splice(0..0, last.filter(|_| random.next(2) == 0));
+        }
+        if random.next(4) == 0 {
+            fields.push(("more".into(), if random.next(4) == 0 { Type::Str } else { ty("Option<Str>") }));
+        }
+        let named: Vec<(&str, Type)> = fields.iter().map(|(name, ty)| (name.as_str(), ty.clone())).collect();
+        let of = shape(Some("Row"), &named);
+        let done = both_ways(&format!("{text:?} as {of}"), || read("csv", &text, &of));
+        *(if done.is_ok() { &mut good } else { &mut bad }) += 1;
+        let maps = both_ways(&format!("{text:?}"), || call_as("str.csv", &[s(&text)], &[]));
+        for rows in [done, maps].into_iter().flatten() {
+            let _ = both_ways("list.csv", || call_as("list.csv", &[rows.clone()], &[]));
+        }
+    }
+    assert!(good > 10_000 && bad > 10_000, "{good} {bad}");
+}
+
+#[test]
+fn texts_that_come_again_are_shared_and_others_stay_right() {
+    let words = |n: usize, of: usize| (0..n).map(|i| format!("w{}", i * 7919 % of)).collect::<Vec<_>>().join(" ");
+    for of in [1, 10, 5000, 100_000] {
+        let text = words(60_000, of);
+        both_ways("words", || call_as("str.words", &[s(&text)], &[])).unwrap();
+    }
+    let Value::List(items) = call("str.words", &[s("same other same")]) else { panic!() };
+    assert!(matches!((&items[0], &items[2]), (Value::Str(a), Value::Str(b)) if Arc::ptr_eq(a, b)));
+    let rows: String = (0..20_000).map(|i| format!("{},{i},{}\n", ["north", "south"][i % 2], i % 300)).collect();
+    let of = shape(None, &[("a", Type::Str), ("b", Type::Str), ("c", Type::Str)]);
+    both_ways("rows", || read("csv", &format!("a,b,c\n{rows}"), &of)).unwrap();
+}
+
 /// `cargo test -p tanda-std --release speed -- --ignored --nocapture`
 #[test]
 #[ignore = "measures"]

@@ -3,11 +3,12 @@
 //! Strict: no comments, no trailing commas, no text after the value, no key twice in one object. A whole number that does not fit in 64
 //! bits is an error and never becomes a Float, unless Float was asked for.
 use crate::read::{self, expected, key, names, too_many, twice, At, Bad, Fields, Kind, Plan, Reading, Step};
-use crate::{bad, count, quote, MAX_DEPTH, MAX_ITEMS};
+use crate::share::{self, Names, Pool};
+use crate::{bad, count, quote, scan, MAX_DEPTH, MAX_ITEMS};
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::Arc;
-use tanda_core::value::{Key, Map};
+use tanda_core::value::Map;
 use tanda_core::{Error, Type, Value};
 
 pub fn read(text: &str, plan: &Plan) -> Result<Value, Error> {
@@ -46,20 +47,37 @@ pub fn read_lines(text: &str, plan: &Plan) -> Result<Value, Error> {
 }
 
 const JSON: &Plan = &Plan { ty: &Type::Json, kind: Kind::Json };
-const SLOTS: usize = 256;
+/// Texts that are kept for one field, to share them
+const TEXTS: usize = 64;
+/// Room for more fields than this is not made before they are there: a large object says nothing about the next one.
+const MOST_ROOM: usize = 56;
 
 struct Parser<'a> {
     text: &'a str,
     pos: usize,
     first_line: usize,
     depth: usize,
-    /// Keys that were read, so that the objects of a list share them
-    keys: Vec<Option<Arc<str>>>,
+    /// Names of fields that were read, so that the objects of a list share them
+    names: Names,
+    /// The number of the field that is being read, and the texts that fields had
+    field: usize,
+    texts: Vec<Option<Pool>>,
+    /// How many fields the last object had at each depth: the next one most likely has as many.
+    sizes: Vec<usize>,
 }
 
 impl<'a> Parser<'a> {
     fn new(text: &'a str) -> Self {
-        Parser { text: text.strip_prefix('\u{feff}').unwrap_or(text), pos: 0, first_line: 1, depth: 0, keys: vec![] }
+        Parser {
+            text: text.strip_prefix('\u{feff}').unwrap_or(text),
+            pos: 0,
+            first_line: 1,
+            depth: 0,
+            names: Names::new(),
+            field: 0,
+            texts: vec![],
+            sizes: vec![],
+        }
     }
 
     fn whole(&mut self, plan: &Plan) -> Reading<Value> {
@@ -109,7 +127,7 @@ impl<'a> Parser<'a> {
         }
         match first {
             b'"' => match &plan.kind {
-                Kind::Str | Kind::Json => self.string().map(Value::str),
+                Kind::Str | Kind::Json => self.string().map(|text| self.shared(&text)),
                 Kind::Enum(of, _) => {
                     let name = self.string()?;
                     read::enum_value(of, read::variant(of, &name)?, vec![])
@@ -180,12 +198,12 @@ impl<'a> Parser<'a> {
         let (text, whole) = self.digits()?;
         let shown = if text.len() > 40 { "a long number" } else { text };
         match &plan.kind {
-            Kind::Int | Kind::Json if whole => match text.parse() {
-                Ok(x) => Ok(Value::Int(x)),
-                Err(_) => Err(Bad::new(format!("{shown} does not fit in Int; only Float can hold it, with fewer digits"))),
+            Kind::Int | Kind::Json if whole => match scan::whole(text).or_else(|| text.parse().ok()) {
+                Some(x) => Ok(Value::Int(x)),
+                None => Err(Bad::new(format!("{shown} does not fit in Int; only Float can hold it, with fewer digits"))),
             },
-            Kind::Float | Kind::Json => match text.parse::<f64>() {
-                Ok(x) if x.is_finite() => Ok(Value::Float(x)),
+            Kind::Float | Kind::Json => match scan::decimal(text).or_else(|| text.parse::<f64>().ok()) {
+                Some(x) if x.is_finite() => Ok(Value::Float(x)),
                 _ => Err(Bad::new(format!("{shown} does not fit in Float"))),
             },
             _ => Err(expected(plan.ty, shown)),
@@ -225,6 +243,7 @@ impl<'a> Parser<'a> {
         let mut plain = start + 1;
         let mut at = plain;
         loop {
+            at = scan::special(bytes, at);
             match bytes.get(at) {
                 Some(b'"') => {
                     self.pos = at + 1;
@@ -252,11 +271,10 @@ impl<'a> Parser<'a> {
                     at += 2;
                     plain = at;
                 }
-                Some(0..=0x1f) => {
+                Some(_) => {
                     self.pos = at;
                     return Err(self.syntax("a line break or other control character inside a text has to be written with \\"));
                 }
-                Some(_) => at += 1,
                 None => {
                     self.pos = start;
                     return Err(self.syntax("this text has no end"));
@@ -387,44 +405,55 @@ impl<'a> Parser<'a> {
     fn map(&mut self, keys: Option<&Plan>, values: &Plan) -> Reading<Value> {
         let keys = keys.filter(|k| !matches!(k.kind, Kind::Str));
         self.enter()?;
-        let mut map = Map::default();
         if self.peek() == Some(b'}') {
             self.leave(b'}')?;
-            return Ok(Value::Map(Arc::new(map)));
+            return Ok(Value::Map(Arc::default()));
         }
+        let depth = self.depth;
+        if self.sizes.len() <= depth {
+            self.sizes.resize(depth + 1, 0);
+        }
+        let mut map = if keys.is_none() { self.names.map(self.sizes[depth]) } else { Map::default() };
         loop {
             let name = self.name()?;
-            let key = match keys {
-                Some(plan) => key(&name, plan)?,
-                None => Key(Value::Str(self.shared(&name))),
+            let new = match keys {
+                Some(plan) => {
+                    let key = key(&name, plan)?;
+                    self.room(&map)?;
+                    let value = self.value(values).at(|| Step::Name(name.to_string()))?;
+                    map.insert(key, value).is_none()
+                }
+                None => {
+                    self.room(&map)?;
+                    let (field, number) = self.names.find(&name);
+                    self.field = number;
+                    let value = self.value(values).at(|| Step::Name(name.to_string()))?;
+                    Names::put(&mut map, field, value)
+                }
             };
-            if map.len() == MAX_ITEMS {
-                return Err(too_many());
-            }
-            let value = self.value(values).at(|| Step::Name(name.to_string()))?;
-            if map.insert(key, value).is_some() {
+            if !new {
                 return Err(twice(&name));
             }
             if !self.more(b'}')? {
+                self.sizes[depth] = map.len().min(MOST_ROOM);
                 return Ok(Value::Map(Arc::new(map)));
             }
         }
     }
 
-    /// The same text for the same key, while it is short.
-    fn shared(&mut self, name: &str) -> Arc<str> {
-        if name.len() > 32 {
-            return Arc::from(name);
+    fn room(&self, map: &Map) -> Reading<()> {
+        if map.len() == MAX_ITEMS {
+            return Err(too_many());
         }
-        if self.keys.is_empty() {
-            self.keys.resize(SLOTS, None);
+        Ok(())
+    }
+
+    /// The value for a text, and the same one for the same text in the same field, when that happens often.
+    fn shared(&mut self, text: &str) -> Value {
+        if self.texts.is_empty() {
+            self.texts.resize_with(share::SLOTS, || None);
         }
-        let hash = name.bytes().fold(name.len(), |h, b| h.wrapping_mul(31).wrapping_add(usize::from(b)));
-        let slot = &mut self.keys[hash % SLOTS];
-        match slot {
-            Some(kept) if **kept == *name => kept.clone(),
-            _ => slot.insert(Arc::from(name)).clone(),
-        }
+        Value::Str(self.texts[self.field % share::SLOTS].get_or_insert_with(|| Pool::new(TEXTS)).text(text))
     }
 
     fn record(&mut self, fields: &Fields) -> Reading<Value> {
@@ -432,7 +461,7 @@ impl<'a> Parser<'a> {
         let mut found: Vec<Option<Value>> = vec![None; fields.plans.len()];
         // Names that the type does not have, in order, and quick to look up when there are many
         let mut others: Vec<Cow<str>> = vec![];
-        let mut seen: HashSet<Cow<str>> = HashSet::new();
+        let mut seen: Option<HashSet<Cow<str>>> = None;
         let mut next = 0;
         if self.peek() == Some(b'}') {
             self.leave(b'}')?;
@@ -442,6 +471,8 @@ impl<'a> Parser<'a> {
             let name = self.name()?;
             if let Some(i) = fields.index(&name, next) {
                 next = i + 1;
+                // The plan of a field has the same address each time.
+                self.field = std::ptr::from_ref(&fields.plans[i]).addr() / size_of::<Plan>();
                 let value = self.value(&fields.plans[i]).at(|| Step::Name(name.to_string()))?;
                 if found[i].replace(value).is_some() {
                     return Err(twice(&name));
@@ -451,10 +482,7 @@ impl<'a> Parser<'a> {
                 let known = if others.len() < 16 {
                     others.contains(&name)
                 } else {
-                    if seen.is_empty() {
-                        seen.extend(others.iter().cloned());
-                    }
-                    !seen.insert(name.clone())
+                    !seen.get_or_insert_with(|| others.iter().cloned().collect()).insert(name.clone())
                 };
                 if known {
                     return Err(twice(&name));

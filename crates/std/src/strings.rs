@@ -1,5 +1,5 @@
 //! Text and bytes. Positions and lengths count characters.
-use crate::{arg, bad, bytes, collect, quote, room, size, string, Lib, Table, MAX_BYTES};
+use crate::{arg, bad, bytes, collect, quote, room, scan, share::Pool, size, string, Lib, Table, MAX_BYTES};
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
 use base64::Engine;
 use sha2::{Digest, Sha256};
@@ -10,7 +10,13 @@ pub const TABLE: Table = &[
     ("str.len", Lib::Pure(|a, _| Ok(Value::Int(string(a, 0)?.chars().count() as i64)))),
     ("str.is_empty", Lib::Pure(|a, _| Ok(Value::Bool(string(a, 0)?.is_empty())))),
     ("str.lines", Lib::Pure(|a, _| collect(string(a, 0)?.lines().map(Value::str)))),
-    ("str.words", Lib::Pure(|a, _| collect(string(a, 0)?.split_whitespace().map(Value::str)))),
+    (
+        "str.words",
+        Lib::Pure(|a, _| {
+            let mut texts = Pool::new(WORDS);
+            collect(string(a, 0)?.split_whitespace().map(|word| Value::Str(texts.text(word))))
+        }),
+    ),
     ("str.chars", Lib::Pure(|a, _| collect(string(a, 0)?.chars().map(char_value)))),
     ("str.split", Lib::Pure(|a, _| collect(string(a, 0)?.split(separator(a)?).map(Value::str)))),
     (
@@ -75,6 +81,9 @@ pub const TABLE: Table = &[
     ("bytes.base64", Lib::Pure(|a, _| base64(bytes(a, 0)?))),
 ];
 
+/// Words that are kept while a text is cut into words, to share them
+const WORDS: usize = 4096;
+
 /// One character as text. The ones of ASCII are made once and shared.
 pub fn char_value(c: char) -> Value {
     static ASCII: OnceLock<Vec<Arc<str>>> = OnceLock::new();
@@ -105,11 +114,14 @@ fn replace(text: &str, old: &str, new: &str) -> Result<Value, Error> {
 
 /// Spaces around it do not matter: the output of programs has them.
 pub fn parse_int(text: &str) -> Option<i64> {
-    text.trim().parse().ok()
+    scan::whole(text).or_else(|| text.trim().parse().ok())
 }
 
 /// As Rust reads it. Of the special values only `NaN`, `inf` and `-inf`, which is how they are shown, and no number too large for Float.
 pub fn parse_float(text: &str) -> Option<f64> {
+    if let Some(x) = scan::decimal(text) {
+        return Some(x);
+    }
     let text = text.trim();
     let x: f64 = text.parse().ok()?;
     (x.is_finite() || matches!(text, "NaN" | "inf" | "-inf")).then_some(x)

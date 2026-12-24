@@ -4,7 +4,7 @@
 //! JSON and in CSV. An enum is its name, or `{"Name": value}` when it carries values, with a list for more than one. A Result is
 //! `{"Ok": value}` or `{"Err": value}`. None and () are null, so None inside of Some reads back as None. Keys that are not text are
 //! written as text, tuples among them as compact JSON. Bytes, functions, NaN and infinity cannot be JSON.
-use crate::{arg, bad, count, kind, room, Lib, Table, MAX_BYTES, MAX_DEPTH, MAX_ITEMS};
+use crate::{arg, bad, count, kind, room, scan, Lib, Table, MAX_BYTES, MAX_DEPTH, MAX_ITEMS};
 use serde_json::Value as Json;
 use std::fmt::Write;
 use std::sync::Arc;
@@ -58,11 +58,10 @@ fn written(value: &Value, pretty: bool) -> Result<String, Error> {
 pub fn quoted(out: &mut String, text: &str) {
     out.push('"');
     let mut plain = 0;
-    for (i, b) in text.bytes().enumerate() {
-        if b >= 0x20 && b != b'"' && b != b'\\' {
-            continue;
-        }
+    loop {
+        let i = scan::special(text.as_bytes(), plain);
         out.push_str(&text[plain..i]);
+        let Some(b) = text.as_bytes().get(i) else { break };
         plain = i + 1;
         match b {
             b'"' => out.push_str("\\\""),
@@ -75,7 +74,6 @@ pub fn quoted(out: &mut String, text: &str) {
             _ => out.push_str(&format!("\\u{b:04x}")),
         }
     }
-    out.push_str(&text[plain..]);
     out.push('"');
 }
 
@@ -88,7 +86,7 @@ pub fn float(out: &mut String, x: f64) {
     };
 }
 
-fn int(out: &mut String, x: i64) {
+pub fn int(out: &mut String, x: i64) {
     let mut digits = [0u8; 20];
     let (mut at, mut rest) = (20, x.unsigned_abs());
     loop {
@@ -102,7 +100,7 @@ fn int(out: &mut String, x: i64) {
     if x < 0 {
         out.push('-');
     }
-    out.extend(digits[at..].iter().map(|b| char::from(*b)));
+    out.push_str(std::str::from_utf8(&digits[at..]).unwrap_or_default());
 }
 
 struct Writer {
