@@ -3,6 +3,7 @@ mod cases;
 mod files;
 #[cfg(all(target_arch = "x86_64", target_pointer_width = "64", any(windows, target_os = "linux")))]
 mod libraries;
+mod tests;
 
 use serde_json::{json, Value as Json};
 use std::io::{BufRead, BufReader, Write};

@@ -12,6 +12,7 @@ use args::{Command, Settings, Source};
 use output::Cut;
 use run::{Failure, Job, Jobs, Problem, Script};
 use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tanda_core::{Error, Sources, Span};
@@ -70,7 +71,7 @@ fn start(command: Command, mut set: Settings) -> Result<i32, Stop> {
         Command::Builtins(word) => drop(show(&tools::builtins(word.as_deref()).map_err(|msg| Stop(1, msg))?)),
         Command::Run(from) => return run(&source(&from)?, &set, from != Source::Stdin),
         Command::Check(from) => return check(&from, &set),
-        Command::Test(from) => return test(&source(&from)?, &set),
+        Command::Test(from) => return test(&from, &set),
         Command::Undo => return undo(&set),
         Command::Mcp => {
             let jobs = Arc::new(Jobs::default());
@@ -202,14 +203,14 @@ fn say(failure: &Failure, set: &Settings) -> bool {
 fn run(script: &Script, set: &Settings, stdin: bool) -> Result<i32, Stop> {
     let job = job();
     let end = if set.json {
-        let report = run::run(script, set, run::Mode { plan: set.plan, stdin, live: None }, &job, output::data);
+        let report = run::run(script, set, run::Mode { plan: set.plan, stdin, live: None, late: false }, &job, output::data);
         unless_stopped(&job);
         show(&output::json(&report, set.plan).to_string());
         report.end.map(|_| ())
     } else {
         // A line at a time, also when nobody reads any more: that is no reason to end a service.
         let live = |line: &str| drop(std::io::stdout().lock().write_all(format!("{line}\n").as_bytes()));
-        let mode = run::Mode { plan: set.plan, stdin, live: Some(live) };
+        let mode = run::Mode { plan: set.plan, stdin, live: Some(live), late: false };
         let report = run::run(script, set, mode, &job, |value| Ok(output::Shown::new(value)));
         unless_stopped(&job);
         let (text, error) = output::text(&report, set.plan, if set.all { Cut::No } else { Cut::Command });
@@ -254,17 +255,99 @@ fn check(from: &Source, set: &Settings) -> Result<i32, Stop> {
     Ok(0)
 }
 
-fn test(script: &Script, set: &Settings) -> Result<i32, Stop> {
-    let job = job();
-    let done = run::tests(script, set, &job);
-    unless_stopped(&job);
-    match done {
-        Err(failure) => Ok(refuse(&failure, set)),
-        Ok(list) => {
-            show(&if set.json { output::tested_json(&list).to_string() } else { output::tested(&list) });
-            Ok(list.iter().any(|t| t.problem.is_some()) as i32)
+/// The programs in a folder and below it, in order. Links and what begins with a dot are left out.
+fn programs(folder: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    let mut entries = std::fs::read_dir(folder)?.collect::<Result<Vec<_>, _>>()?;
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let (path, kind) = (folder.join(entry.file_name()), entry.file_type()?);
+        if entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        if kind.is_dir() {
+            programs(&path, out)?;
+        } else if kind.is_file() && path.extension().is_some_and(|e| e == "tanda") {
+            out.push(path);
         }
     }
+    Ok(())
+}
+
+/// What is to be tested, each with its name when there can be several. All of them are read before the first test runs.
+fn to_test(from: &[Source]) -> Result<Vec<(Option<String>, Script)>, Stop> {
+    let folder = |from: &Source| matches!(from, Source::File(path) if path.is_dir());
+    if let [one] = from {
+        if !folder(one) {
+            return Ok(vec![(None, source(one)?)]);
+        }
+    }
+    let mut files: Vec<PathBuf> = vec![];
+    let mut out = vec![];
+    for from in from {
+        let mut these = vec![];
+        match from {
+            Source::File(path) if folder(from) => {
+                programs(path, &mut these).map_err(|e| Stop(2, format!("{}: {e}", path.display())))?;
+                if these.is_empty() {
+                    return Err(Stop(2, format!("{} has no .tanda file", path.display())));
+                }
+            }
+            Source::File(path) => these.push(path.clone()),
+            other => out.push((Some("-".into()), source(other)?)),
+        }
+        // `./lib/a.tanda` is `lib/a.tanda`.
+        for path in &mut these {
+            if let Ok(short) = path.strip_prefix(".") {
+                *path = short.to_path_buf();
+            }
+        }
+        these.retain(|path| !files.contains(path));
+        files.append(&mut these);
+    }
+    for path in files {
+        let name = path.display().to_string();
+        let name = if cfg!(windows) { name.replace('\\', "/") } else { name };
+        out.push((Some(name), source(&Source::File(path))?));
+    }
+    Ok(out)
+}
+
+fn test(from: &[Source], set: &Settings) -> Result<i32, Stop> {
+    let scripts = to_test(from)?;
+    let job = job();
+    let (mut list, mut refused, mut said) = (vec![], vec![], vec![]);
+    for (name, script) in &scripts {
+        let done = run::tests(script, set, &job);
+        unless_stopped(&job);
+        match (done, name) {
+            (Err(failure), None) => return Ok(refuse(&failure, set)),
+            (Err(mut failure), Some(name)) => {
+                failure.of(name);
+                // What is wrong in a file that many use is said once.
+                if let Failure::Refused(problems) = &mut failure {
+                    problems.retain(|problem| !said.contains(problem));
+                    said.extend(problems.iter().cloned());
+                }
+                refused.push(failure);
+            }
+            (Ok(mut tests), name) => {
+                if let Some(name) = name {
+                    tests.iter_mut().for_each(|test| test.of(name));
+                }
+                list.append(&mut tests);
+            }
+        }
+    }
+    if set.json {
+        show(&output::tested_json(&list, &refused).to_string());
+    } else {
+        for failure in &refused {
+            write(std::io::stderr(), &output::failed(failure));
+        }
+        show(&output::tested(&list, refused.len()));
+    }
+    let failed = list.iter().any(|t| t.problem.is_some()) as i32;
+    Ok(refused.iter().map(exit_code).max().unwrap_or(0).max(failed))
 }
 
 fn undo(set: &Settings) -> Result<i32, Stop> {

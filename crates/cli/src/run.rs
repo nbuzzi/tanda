@@ -224,6 +224,10 @@ impl Problem {
     pub fn alone(error: Error) -> Problem {
         Problem::error(error, &Sources::new(""))
     }
+    /// For the errors of several programs together
+    fn of(&mut self, file: &str) {
+        self.file.get_or_insert_with(|| file.into());
+    }
     fn diag(diag: Diag, sources: &Sources) -> Problem {
         Problem::new(diag.code, diag.msg, Some(diag.span), diag.fix.map(|f| f.text), sources)
     }
@@ -234,6 +238,25 @@ pub enum Failure {
     /// The parser or the checker refused it, and nothing ran.
     Refused(Vec<Problem>),
     Failed(Box<Problem>),
+}
+
+impl Failure {
+    /// The errors of the program itself get its name.
+    pub fn of(&mut self, file: &str) {
+        match self {
+            Failure::Refused(all) => all.iter_mut().for_each(|p| p.of(file)),
+            Failure::Failed(one) => one.of(file),
+        }
+    }
+}
+
+impl Tested {
+    pub fn of(&mut self, file: &str) {
+        self.file = Some(file.into());
+        if let Some(problem) = &mut self.problem {
+            problem.of(file);
+        }
+    }
 }
 
 impl From<Problem> for Failure {
@@ -281,6 +304,8 @@ pub struct Mode {
     pub stdin: bool,
     /// Takes the lines of `print` as they come, when the run has no limit of time.
     pub live: Option<fn(&str)>,
+    /// What the user has not allowed is refused when it is used, and not because the program declares it
+    pub late: bool,
 }
 
 fn options(set: &Settings, mode: Mode) -> Options {
@@ -303,6 +328,7 @@ fn options(set: &Settings, mode: Mode) -> Options {
         args: set.args.clone(),
         stdin: mode.stdin,
         live: mode.live.filter(|_| set.seconds.is_none()),
+        late: mode.late,
         ..Options::default()
     }
 }
@@ -352,30 +378,40 @@ fn failed(mut error: Error, job: &Job, sources: &Sources) -> Failure {
 
 /// One test of a program: its name, what it printed and its error.
 pub struct Tested {
+    /// The file with the test, when several are tested
+    pub file: Option<String>,
     pub name: String,
     pub printed: Vec<String>,
     pub problem: Option<Problem>,
 }
 
 /// Runs the tests of a program one after the other. Each one starts with the files as they are, and its changes are taken back.
+/// The program may declare more than the user allowed, because a test may need none of it. A test that uses it fails, also when a `try`
+/// catches the error: without the option the program would not run at all, so what the test found out would mean nothing.
 pub fn tests(script: &Script, set: &Settings, job: &Job) -> Result<Vec<Tested>, Failure> {
     let work = || {
         let mut sources = Sources::new(&*script.text);
         let program = check(&mut sources, script, set).map_err(|diags| problems(diags, &sources))?;
         let mut out = vec![];
         for (index, (name, _)) in program.tests.iter().enumerate() {
-            let set_up = Options { hold: true, ..options(set, Mode::default()) };
+            let set_up = Options { hold: true, ..options(set, Mode { late: true, ..Mode::default() }) };
             let host = Arc::new(LocalHost::new(set_up).map_err(|e| Problem::error(e, &sources))?);
             let door = Door(&host, job);
             let end = door
                 .declare(&program.needs)
                 .and_then(|()| job.begin(&host))
                 .and_then(|()| tanda_vm::run_test(&program, index, &door, &limits(set)));
+            // What the test itself says about it has a place.
+            let end = match (end, host.refused()) {
+                (Err(error), Some(refused)) if error.msg.contains(&refused.msg) => Err(error),
+                (_, Some(refused)) => Err(refused),
+                (end, None) => end,
+            };
             let problem = match (end, job.undo()) {
                 (Err(error), _) | (Ok(()), Err(error)) => Some(Problem::error(error, &sources)),
                 (Ok(()), Ok(())) => None,
             };
-            out.push(Tested { name: name.clone(), printed: host.printed(), problem });
+            out.push(Tested { file: None, name: name.clone(), printed: host.printed(), problem });
         }
         Ok(out)
     };

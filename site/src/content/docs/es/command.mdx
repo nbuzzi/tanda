@@ -11,7 +11,7 @@ Después de esta página podés ejecutar, verificar, probar, planear y deshacer 
 | [`tanda -e 'CODE'`](#tanda-file) | ejecuta este texto |
 | [`tanda plan FILE`](#tanda-plan) | muestra lo que cambiaría, y no escribe nada |
 | [`tanda check FILE`](#tanda-check) | solo lo verifica |
-| [`tanda test FILE`](#tanda-test) | ejecuta sus tests |
+| [`tanda test FILE`](#tanda-test) | ejecuta sus tests, o los de una carpeta |
 | [`tanda undo`](#tanda-undo) | deshace la última ejecución que escribió archivos |
 | [`tanda guide`](#tanda-guide-y-tanda-builtins) | imprime el lenguaje resumido, para agentes |
 | [`tanda builtins [WORD]`](#tanda-guide-y-tanda-builtins) | imprime las funciones y los métodos |
@@ -137,6 +137,27 @@ R005 6:10 assert double(0) == 1: left is 0, right is 1
 assert double(0) == 1
 1 passed, 1 failed
 exit 1
+```
+
+Para una app de varios archivos, pasá una carpeta, o varios archivos. `tanda test .` ejecuta los tests de todos los archivos `.tanda` del proyecto, salvo los enlaces y los nombres que empiezan con un punto. En ese caso cada test que falla se muestra con su archivo, y un archivo con errores no oculta los tests de los demás.
+
+El programa puede declarar en su `needs` más de lo que permitiste, así que las funciones que no tocan nada se prueban sin ninguna opción. Un test que sí usa algo que no está permitido falla con [R011](/es/error-codes/#r011), y el mensaje nombra la opción. Falla también cuando un `try` atrapa el error, si `needs` nombra lo que se usó: sin la opción, el programa ni siquiera empezaría.
+
+```tanda test error=R011
+needs net("shop.example.com")
+
+fn total(prices: [Int]) -> Int { prices.sum() }
+fn prices() -> Str { get("https://shop.example.com/prices").body }
+
+test "adds" { assert total([1, 2]) == 3 }
+test "asks the shop" { assert prices() != "" }
+```
+
+```text output
+FAILED asks the shop
+R011 4:22 cannot reach shop.example.com: the user has not allowed it; the option --allow-net=shop.example.com allows it
+fn prices() -> Str { get("https://shop.example.com/prices").body }
+1 passed, 1 failed
 ```
 
 ## tanda undo
