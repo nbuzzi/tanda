@@ -166,11 +166,12 @@ impl<'a> Vm<'a> {
         }
     }
 
-    /// The error of a limit that was passed at this instruction. A chain of `+` counts all of its parts before they are joined, so what
-    /// was not counted yet is, and may pass the limit of steps first.
+    /// The error of this instruction, or of the limit of steps: a chain of `+` counts all of its parts before they are joined, so when one is
+    /// too much, those that were not counted yet are counted here. Only the instructions that need it call this. In the way that all errors
+    /// go, the registers would have to stay at hand for it, and that made every loop slower.
     #[cold]
     #[inline(never)]
-    fn limit(&mut self, error: Fault, at: usize, regs: &[Value]) -> Fault {
+    fn settled(&mut self, error: Fault, at: usize, regs: &[Value]) -> Fault {
         if take(&mut self.owes) {
             if let Err(mut passed) = self.pay(owed(self.code, at, regs)) {
                 passed.span = error.span;
@@ -455,7 +456,9 @@ impl<'a> Vm<'a> {
                         }
                         Op::Push(d, a) => {
                             let value = take_value(&mut r!(a));
-                            ok!(self.push(&mut r!(d), value));
+                            if let Err(error) = self.push(&mut r!(d), value) {
+                                break 'fail self.settled(error, pc - 1, regs);
+                            }
                         }
                         Op::Field { d, a, i } => {
                             r!(d) = match at!(a) {
@@ -479,7 +482,7 @@ impl<'a> Vm<'a> {
                         _ => {
                             self.at = pc;
                             if let Err(error) = self.other(op, regs) {
-                                break 'fail error;
+                                break 'fail self.settled(error, pc - 1, regs);
                             }
                         }
                     }
@@ -490,7 +493,7 @@ impl<'a> Vm<'a> {
                 error.span = Some(code.spans[pc - 1]);
             }
             if error.code == "R009" {
-                return Err(self.limit(error, pc - 1, regs));
+                return Err(error);
             }
             let Some(handler) = trys.pop() else { return Err(error) };
             while frames.len() > handler.frames {
