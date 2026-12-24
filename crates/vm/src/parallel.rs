@@ -115,11 +115,14 @@ impl Job<'_, '_> {
             }
             let part = &self.items[start..self.items.len().min(start + self.chunk)];
             let (mut values, before) = (Vec::with_capacity(part.len()), vm.used());
-            for (i, item) in part.iter().enumerate() {
-                match vm.invoke(&mut stack, 0, self.f, item.clone()) {
-                    Ok(value) => values.push(value),
-                    Err(error) => return self.fail(Failed { at: start + i, start, steps: vm.used() - before, error }),
-                }
+            let end = vm.in_time(|vm| {
+                part.iter().try_for_each(|item| {
+                    values.push(vm.invoke(&mut stack, 0, self.f, item.clone())?);
+                    Ok(())
+                })
+            });
+            if let Err(error) = end {
+                return self.fail(Failed { at: start + values.len(), start, steps: vm.used() - before, error });
             }
             let done = Done { start, steps: vm.used() - before, values };
             self.results.lock().unwrap_or_else(PoisonError::into_inner).push(done);
