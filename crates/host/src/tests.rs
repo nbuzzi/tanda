@@ -91,7 +91,7 @@ impl Project {
     }
     #[track_caller]
     fn undo(&self) -> Vec<String> {
-        show(&undo(&self.root).unwrap())
+        show(&undo(&self.root, &|| Ok(())).unwrap())
     }
     fn tree(&self) -> BTreeMap<String, String> {
         snapshot(&self.root)

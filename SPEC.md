@@ -158,21 +158,28 @@ allowed. After 303 the method becomes GET, or stays HEAD, and after 301 and 302 
 
 **Files change together.** Changes are kept in memory, the program sees them as done, and they are written when it ends well, each file through a temporary one that takes its place. After an
 error nothing has changed. Before `exec` runs, or a function of a library, pending changes are written so that the program sees them, with a journal that takes them back if the program fails later. What the
-started program did itself stays done, and the output says so. A file that another program changed in the meantime is not overwritten: R010. `tanda undo` takes back the last run that
-wrote, when the files are still as it left them.
+started program did itself stays done, and the output says so. A file that another program changed in the meantime is not overwritten: R010. The next change of that file
+begins with what is there then. `tanda undo` takes back the last run that wrote, when the files are still as it left them.
 
-**`save()`** writes all changes so far, together and with the same safety, for a program that goes on. When it fails, with R010 when another program changed a file, nothing was written, and the changes are still pending. When `try`
-catches that R010, they are taken back, and the next change of the file is made to what is there now.
+Of all runs with the same project folder, one writes at a time, also in `save()` and `tanda undo`: the others wait, as long as their own time lasts and at most 60 s. For that, the system locks `.tanda/undo/lock`, and frees it when
+the process ends. On a network folder this is as good as the locks of that folder, and where it has none, writing is R010. Programs that do not know this lock are noticed too, up to the moment right before a file is replaced; a
+change in the instant between the two is lost. Runs are ordered by their first change, and not by the clock.
+
+**`save()`** writes all changes so far, together and with the same safety, for a program that goes on. When it fails, nothing was written, and a later `save()` can try again. Only when another program changed
+one of the files, or their folders, all changes since the last `save()` are dropped: `state was changed by another program; the changes of 3 files since the last save() are dropped`. `save()` is a border, so that holds
+also for changes from before a `try` around it. The program sees the disk as it is now, and can do the turn again.
 
 - What is saved stays. A later error, the end of the time and a stop take back only what came after the last `save()`, and the output lists what was saved. That holds for `try { }` too: when a `save()` ran inside of it, an error takes back what came
   after the `save()`, and also what the program had changed before the `try` stays saved.
-- `tanda undo` takes back one `save()` at a time, the last one first, and what was written after it at the end of the run counts as one more. As with runs, the last 20 are kept, 200 MB together.
+- `tanda undo` takes back one `save()` at a time, the last one first, and what was written after it at the end of the run counts as one more. As with runs, the last 20 are kept, 200 MB together, and always the one that ended last.
 - When the program ends, the output has one line for each file, for the whole run. More than 10 000 files are not all listed, and a note says so.
 - It needs no `needs` of its own: what it writes was declared already. Where nothing may be written there is nothing to save, and it does nothing. It cannot stand in a contract (C061). Inside of `par_map` it is R011, because
   other items may have done half of their changes.
 - With `--plan` it writes nothing, and the diffs show all changes at the end. In a `test` nothing becomes final, and everything is taken back when the test ends. In both, an error in a `try` still goes back only to the last `save()`.
 - In the MCP server it is the same as in the command. A program inside of another one (`tanda-embed`) asks its host, which may refuse it.
-- After a crash or a power cut, also in the middle of a `save()`, every file is whole: as before that `save()` or as after it. Some files may be the one and some the other, and `tanda undo` takes that `save()` back. A temporary file, `.tanda-tmp-` and numbers, may stay beside them. From the first `save()` on, a
+- After a crash or a power cut, also in the middle of a `save()`, every file is whole: as before that `save()`, as after it, or as it was written for a program that was started in between. Some files may be the one and some the other. A file that moves to a free name is
+  there before the old name goes. Only a path that changes its kind in one `save()`, such as a folder or a link that becomes a file, can be missing for a moment. `tanda undo` takes all of that `save()` back. While `.tanda/undo` has the
+  only copy of something from such a run, the run stays there, beside the last 20 and the 200 MB, and the next run that writes says so in a note. Nothing else limits their number. A temporary file, `.tanda-tmp-` and numbers, may stay beside them. From the first `save()` on, a
   run waits for the disk at each step, so that this holds for a power cut too. A run that never calls it does not wait, and there it holds for a crash of the program.
 - After a `save()` the program keeps nothing of what it wrote, so it can be called without end. Without it, every change stays in memory until the end.
 
@@ -245,8 +252,9 @@ Written for a reader that pays for every word.
 - `--json` gives `{"ok":true,"value":...,"printed":[...],"changes":[...]}` or `{"ok":false,"errors":[{"code","line","column","msg","fix"}]}`. An error in a file that the program uses has its name in `file`, and others have no such field.
   After an error, `ran` and `saved` are there when they have something: names, and changes as in `changes`.
 - Exit code: 0 well, 1 error while running, 2 refused by the parser or checker, 130 stopped.
-- **A stop** is Ctrl+C or a signal to end (SIGTERM, and SIGHUP unless it was ignored from the start, as with `nohup`), and on Windows also Ctrl+Break, closing the console, logging off and shutting down. Programs that were started are stopped, with those that they started. What was not saved is
-  taken back, no temporary file stays, and a line on stderr says `tanda: stopped, no file was changed`, or `tanda: stopped` and what stays, as after an error. A second one ends the process at once: then `tanda undo` takes back what was not finished.
+- **A stop** is Ctrl+C or a signal to end (SIGINT, SIGTERM and SIGHUP, unless it was ignored from the start, as with `nohup` and with `&` in a script), and on Windows also Ctrl+Break, closing the console, logging off and shutting down. Programs that were started are stopped, with those that they started, except one that left for a session of its own (`setsid`) on Linux and macOS. What was not saved is
+  taken back, no temporary file stays, and a line on stderr says `tanda: stopped, no file was changed`, or `tanda: stopped` and what stays, as after an error. A second one, from 1 s later on, ends those programs and the process at once: then `tanda undo` takes back what was not finished.
+  When `tanda` itself is killed, the programs that it waits for end too: on Windows with all that they started, on Linux only the program itself, and on macOS none.
 
 ## 7. Limits
 

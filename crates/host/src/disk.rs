@@ -38,6 +38,15 @@ impl Seal {
         let Seal::File { len, hash: Some(hash), .. } = self else { return Ok(Seal::of(path, false)? == *self) };
         Ok(matches!(look(path)?, Some(meta) if meta.is_file() && meta.len() == *len) && hash_file(path)? == *hash)
     }
+    /// Is this a copy of it? Without a hash its time may be up to 2 seconds away, because some disks round it.
+    pub fn is_copied(&self, path: &Path) -> io::Result<bool> {
+        match (self, Seal::of(path, false)?) {
+            (Seal::File { len, time, hash: None }, Seal::File { len: now, time: other, .. }) => {
+                Ok(*len == now && time.abs_diff(other) <= 2_000_000_000)
+            }
+            _ => self.holds(path),
+        }
+    }
     pub fn is_file(&self) -> bool {
         matches!(self, Seal::File { .. })
     }
@@ -113,7 +122,13 @@ pub fn temp_for(path: &Path) -> io::Result<PathBuf> {
     let mut above: Vec<&Path> = path.ancestors().skip(1).collect();
     above.reverse();
     let folder = above.into_iter().take_while(|p| look(p).is_ok_and(|m| m.is_some_and(|m| m.is_dir()))).last().ok_or(NotFound)?;
-    Ok(folder.join(format!("{TEMP}{}-{}", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed))))
+    loop {
+        let temp = folder.join(format!("{TEMP}{}-{}", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed)));
+        // One that a crash left may have the same name: in a container each run can get the same process number.
+        if look(&temp)?.is_none() {
+            return Ok(temp);
+        }
+    }
 }
 
 /// Writes a file that must not be there yet. A private one is for nobody else until it gets the rights of the file it replaces.
@@ -132,9 +147,14 @@ pub fn create(path: &Path, bytes: &[u8], private: bool) -> io::Result<()> {
 /// Waits until the disk has the contents of this file, so that not even a power cut leaves a part of them.
 pub fn settle(path: &Path) -> io::Result<()> {
     // Windows wants the right to write for this. Without it, the file is one that cannot be changed.
-    match File::options().read(true).write(cfg!(windows)).open(path) {
+    let mut options = File::options();
+    options.read(true).write(cfg!(windows));
+    // A pipe that somebody has put there does not hold us up.
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
+    match options.open(path) {
         Err(e) if cfg!(windows) && e.kind() == PermissionDenied => Ok(()),
-        file => file?.sync_all(),
+        file => file.and_then(|file| if file.metadata()?.is_file() { file.sync_all() } else { Ok(()) }),
     }
 }
 
@@ -147,6 +167,9 @@ pub fn settle_folder(path: &Path) {
 
 /// A second name for the same file, or a copy with the same time where that is not possible.
 pub fn link_or_copy(from: &Path, to: &Path) -> io::Result<()> {
+    if trouble::other_disk() {
+        return copy(from, to);
+    }
     fs::hard_link(from, to).or_else(|_| copy(from, to))
 }
 
@@ -157,14 +180,26 @@ pub fn copy(from: &Path, to: &Path) -> io::Result<()> {
     }
     let modified = fs::metadata(from)?.modified()?;
     fs::copy(from, to)?;
-    set_time(to, modified)
+    set_time(
+        to,
+        if trouble::other_disk() {
+            UNIX_EPOCH + std::time::Duration::from_secs(time(&fs::metadata(from)?) / 2_000_000_000 * 2)
+        } else {
+            modified
+        },
+    )
 }
 
 /// Moves a file or link, also to another disk.
 pub fn move_to(from: &Path, to: &Path) -> io::Result<()> {
-    match fs::rename(from, to) {
+    let moved = if trouble::other_disk() { Err(CrossesDevices.into()) } else { fs::rename(from, to) };
+    match moved {
         Err(e) if e.kind() == CrossesDevices && look(from)?.is_some_and(|m| m.is_file()) => {
             copy(from, to)?;
+            settle(to)?;
+            if let Some(folder) = to.parent() {
+                settle_folder(folder);
+            }
             fs::remove_file(from)
         }
         done => done,
@@ -204,6 +239,24 @@ pub fn keep_rights(like: &Path, temp: &Path) -> io::Result<()> {
     fs::set_permissions(temp, fs::metadata(like)?.permissions())
 }
 
+/// The rights of a folder, as a number for the journal. On Windows the folder above decides.
+#[cfg(unix)]
+pub fn rights(folder: &Path) -> Option<u32> {
+    fs::metadata(folder).ok().map(|meta| std::os::unix::fs::MetadataExt::mode(&meta) & 0o7777)
+}
+#[cfg(not(unix))]
+pub fn rights(_: &Path) -> Option<u32> {
+    None
+}
+#[cfg(unix)]
+pub fn set_rights(folder: &Path, mode: u32) -> io::Result<()> {
+    fs::set_permissions(folder, std::os::unix::fs::PermissionsExt::from_mode(mode))
+}
+#[cfg(not(unix))]
+pub fn set_rights(_: &Path, _: u32) -> io::Result<()> {
+    Ok(())
+}
+
 /// Removes a link or file, also one that is a link to a folder on Windows.
 pub fn remove(path: &Path) -> io::Result<()> {
     fs::remove_file(path)
@@ -216,12 +269,23 @@ pub fn in_place(path: &Path) -> io::Result<bool> {
     Ok(crate::paths::key(&dunce::canonicalize(folder)?) == crate::paths::key(folder))
 }
 
-/// Tests make the n-th change of the disk fail.
+/// Tests make the n-th change of the disk fail, or do something else right before it.
 #[cfg(test)]
 pub mod trouble {
     use std::cell::Cell;
     thread_local!(pub static LEFT: Cell<Option<usize>> = const { Cell::new(None) });
+    thread_local!(pub static BEFORE: std::cell::RefCell<Option<Box<dyn FnMut()>>> = const { std::cell::RefCell::new(None) });
+    thread_local!(pub static OTHER_DISK: Cell<bool> = const { Cell::new(false) });
+    /// Backups are copies, on a disk that knows only every second second.
+    pub fn other_disk() -> bool {
+        OTHER_DISK.get()
+    }
+    /// A place where the process may end or somebody else may do something, but nothing fails.
+    pub fn point() {
+        BEFORE.with_borrow_mut(|before| before.iter_mut().for_each(|f| f()));
+    }
     pub fn step() -> std::io::Result<()> {
+        point();
         match LEFT.get() {
             Some(0) => {
                 LEFT.set(None);
@@ -236,6 +300,12 @@ pub mod trouble {
 }
 #[cfg(not(test))]
 pub mod trouble {
+    #[inline]
+    pub fn point() {}
+    #[inline]
+    pub fn other_disk() -> bool {
+        false
+    }
     #[inline]
     pub fn step() -> std::io::Result<()> {
         Ok(())

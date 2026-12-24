@@ -215,7 +215,7 @@ fn folders_outside_that_the_user_allows() {
     p.fails("R011", "has to stay", "remove_all", &["../lib"]);
     assert_eq!(p.commit().len(), 2);
     assert_eq!(fs::read(p.dir.path().join("lib/a.txt")).unwrap(), b"b");
-    let e = undo(&p.root).unwrap_err();
+    let e = undo(&p.root, &|| Ok(())).unwrap_err();
     assert!(e.msg.contains("outside of the project"), "{e}");
     assert!(p.there("in.txt"), "undo is all or nothing");
 }
