@@ -965,6 +965,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "tanda-rt"
+version = "0.2.0"
+dependencies = [
+ "tanda-core",
+ "tanda-ir",
+ "tanda-layout",
+ "tanda-std",
+]
+
+[[package]]
 name = "tanda-std"
 version = "0.2.0"
 dependencies = [
@@ -993,6 +1003,15 @@ dependencies = [
  "tanda-core",
  "tanda-std",
  "tanda-syntax",
+]
+
+[[package]]
+name = "tanda-x64"
+version = "0.2.0"
+dependencies = [
+ "libc",
+ "tanda-ir",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

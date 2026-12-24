@@ -1,0 +1,418 @@
+488b00 mov rax, [rax+0]
+488d3c98 lea rdi, [nosplit rax+rbx*4+0]
+f2460f1064c080 movsd xmm12, [nosplit rax+r8*8-128]
+f2420f100468 movsd xmm0, [nosplit rax+r13*2+0]
+4c8b24c1 mov r12, [nosplit rcx+rax*8+0]
+488b843180000000 mov rax, [nosplit rcx+rsi*1+128]
+4a8d3c91 lea rdi, [nosplit rcx+r10*4+0]
+f2460f1064f180 movsd xmm12, [nosplit rcx+r14*8-128]
+f20f10845280000000 movsd xmm0, [nosplit rdx+rdx*2+128]
+4c8b24fa mov r12, [nosplit rdx+rdi*8+0]
+4a8b842280000000 mov rax, [nosplit rdx+r12*1+128]
+488dbb7fffffff lea rdi, [rbx-129]
+f2440f10242b movsd xmm12, [nosplit rbx+rbp*1+0]
+f2420f10844b80000000 movsd xmm0, [nosplit rbx+r9*2+128]
+4e8b24eb mov r12, [nosplit rbx+r13*8+0]
+488b444c80 mov rax, [nosplit rsp+rcx*2-128]
+488dbcb480000000 lea rdi, [nosplit rsp+rsi*4+128]
+f2460f10241c movsd xmm12, [nosplit rsp+r11*1+0]
+f2420f10847c80000000 movsd xmm0, [nosplit rsp+r15*2+128]
+4c8ba4d580000000 mov r12, [nosplit rbp+rdx*8+128]
+4a8b444580 mov rax, [nosplit rbp+r8*2-128]
+4a8dbca580000000 lea rdi, [nosplit rbp+r12*4+128]
+f2440f10a40680000000 movsd xmm12, [nosplit rsi+rax*1+128]
+f20f1044ae80 movsd xmm0, [nosplit rsi+rbp*4-128]
+4e8ba4ce80000000 mov r12, [nosplit rsi+r9*8+128]
+4a8b447680 mov rax, [nosplit rsi+r14*2-128]
+488d7ccf80 lea rdi, [nosplit rdi+rcx*8-128]
+f2440f10a43f80000000 movsd xmm12, [nosplit rdi+rdi*1+128]
+f2420f10449f80 movsd xmm0, [nosplit rdi+r11*4-128]
+4e8ba4ff80000000 mov r12, [nosplit rdi+r15*8+128]
+498b0498 mov rax, [nosplit r8+rbx*4+0]
+4b8d7cc080 lea rdi, [nosplit r8+r8*8-128]
+f2470f10a42880000000 movsd xmm12, [nosplit r8+r13*1+128]
+f2410f1004c1 movsd xmm0, [nosplit r9+rax*8+0]
+4d8b643180 mov r12, [nosplit r9+rsi*1-128]
+4b8b0491 mov rax, [nosplit r9+r10*4+0]
+4b8d7cf180 lea rdi, [nosplit r9+r14*8-128]
+f2450f10645280 movsd xmm12, [nosplit r10+rdx*2-128]
+f2410f1004fa movsd xmm0, [nosplit r10+rdi*8+0]
+4f8b642280 mov r12, [nosplit r10+r12*1-128]
+498b837fffffff mov rax, [r11-129]
+498d3c2b lea rdi, [nosplit r11+rbp*1+0]
+f2470f10644b80 movsd xmm12, [nosplit r11+r9*2-128]
+f2430f1004eb movsd xmm0, [nosplit r11+r13*8+0]
+4d8b244c mov r12, [nosplit r12+rcx*2+0]
+498b84b480000000 mov rax, [nosplit r12+rsi*4+128]
+4b8d3c1c lea rdi, [nosplit r12+r11*1+0]
+f2470f10647c80 movsd xmm12, [nosplit r12+r15*2-128]
+f2410f1084d580000000 movsd xmm0, [nosplit r13+rdx*8+128]
+4f8b644500 mov r12, [nosplit r13+r8*2+0]
+4b8b84a580000000 mov rax, [nosplit r13+r12*4+128]
+498dbc0680000000 lea rdi, [nosplit r14+rax*1+128]
+f2450f1024ae movsd xmm12, [nosplit r14+rbp*4+0]
+f2430f1084ce80000000 movsd xmm0, [nosplit r14+r9*8+128]
+4f8b2476 mov r12, [nosplit r14+r14*2+0]
+498b44cf80 mov rax, [nosplit r15+rcx*8-128]
+498dbc3f80000000 lea rdi, [nosplit r15+rdi*1+128]
+f2470f10249f movsd xmm12, [nosplit r15+r11*4+0]
+f2430f1084ff80000000 movsd xmm0, [nosplit r15+r15*8+128]
+490f4dc4 cmovge rax, r12
+4a8b44c880 mov rax, [nosplit rax+r9*8-128]
+480b8280000000 or rax, [rdx+128]
+4a2b0413 sub rax, [nosplit rbx+r10*1+0]
+4a3b046c cmp rax, [nosplit rsp+r13*2+0]
+4a6b44a50001 imul rax, [nosplit rbp+r12*4+0], 1
+4a6904fe7fffffff imul rax, [nosplit rsi+r15*8+0], -129
+490f4100 cmovno rax, [r8+0]
+490f454180 cmovne rax, [r9-128]
+490f49441a80 cmovns rax, [nosplit r10+rbx*1-128]
+490f4d445380 cmovge rax, [nosplit r11+rdx*2-128]
+498b04ec mov rax, [nosplit r12+rbp*8+0]
+490b44be80 or rax, [nosplit r14+rdi*4-128]
+492b44f780 sub rax, [nosplit r15+rsi*8-128]
+418b4680 mov eax, [r14-128]
+66410f2ec1 ucomisd xmm0, xmm9
+f20f10442480 movsd xmm0, [rsp-128]
+f2410f5e44c880 divsd xmm0, [nosplit r8+rcx*8-128]
+410f54443e80 andps xmm0, [nosplit r14+rdi*1-128]
+480f43ca cmovae rcx, rdx
+490f47cf cmova rcx, r15
+480f4b8980000000 cmovnp rcx, [rcx+128]
+4a0f4f0c1a cmovg rcx, [nosplit rdx+r11*1+0]
+4a034c5380 add rcx, [nosplit rbx+r10*2-128]
+4a234cac80 and rcx, [nosplit rsp+r13*4-128]
+4a334ce580 xor rcx, [nosplit rbp+r12*8-128]
+480faf8f80000000 imul rcx, [rdi+128]
+496b0c087f imul rcx, [nosplit r8+rcx*1+0], 127
+49690c4100000080 imul rcx, [nosplit r9+rax*2+0], -2147483648
+490f430c9a cmovae rcx, [nosplit r10+rbx*4+0]
+490f470cd3 cmova rcx, [nosplit r11+rdx*8+0]
+490f4b4d00 cmovnp rcx, [r13+0]
+490f4f4cfe80 cmovg rcx, [nosplit r14+rdi*8-128]
+8909 mov [rcx+0], ecx
+0fb609 movzx ecx, byte [rcx+0]
+f2420f100c48 movsd xmm1, [nosplit rax+r9*2+0]
+f20f5e4d80 divsd xmm1, [rbp-128]
+410f544cc180 andps xmm1, [nosplit r9+rax*8-128]
+f2410f5c0c77 subsd xmm1, [nosplit r15+rsi*2+0]
+4869d57fffffff imul rdx, rbp, -129
+480f415080 cmovno rdx, [rax-128]
+4a0f45540180 cmovne rdx, [nosplit rcx+r8*1-128]
+4a0f49545a80 cmovns rdx, [nosplit rdx+r11*2-128]
+4a0f4d549380 cmovge rdx, [nosplit rbx+r10*4-128]
+488b5500 mov rdx, [rbp+0]
+480b5680 or rdx, [rsi-128]
+4a2b543780 sub rdx, [nosplit rdi+r14*1-128]
+493b544880 cmp rdx, [nosplit r8+rcx*2-128]
+496b54818001 imul rdx, [nosplit r9+rax*4-128], 1
+496954da807fffffff imul rdx, [nosplit r10+rbx*8-128], -129
+490f41942480000000 cmovno rdx, [r12+128]
+490f4516 cmovne rdx, [r14+0]
+490f495780 cmovns rdx, [r15-128]
+4289146c mov [nosplit rsp+r13*2+0], edx
+0fb65680 movzx edx, byte [rsi-128]
+f2420f5e1441 divsd xmm2, [nosplit rcx+r8*2+0]
+0f545680 andps xmm2, [rsi-128]
+f2410f5c13 subsd xmm2, [r11+0]
+f20f119580000000 movsd [rbp+128], xmm2
+490fafd8 imul rbx, r8
+4a6b1c487f imul rbx, [nosplit rax+r9*2+0], 127
+4a691c8100000080 imul rbx, [nosplit rcx+r8*4+0], -2147483648
+4a0f431cda cmovae rbx, [nosplit rdx+r11*8+0]
+480f471c24 cmova rbx, [rsp+0]
+480f4b5d80 cmovnp rbx, [rbp-128]
+4a0f4f5c3e80 cmovg rbx, [nosplit rsi+r15*1-128]
+4a031cb7 add rbx, [nosplit rdi+r14*4+0]
+49231cc8 and rbx, [nosplit r8+rcx*8+0]
+49331a xor rbx, [r10+0]
+490faf5b80 imul rbx, [r11-128]
+496b5c2c807f imul rbx, [nosplit r12+rbp*1-128], 127
+49691c3e00000080 imul rbx, [nosplit r14+rdi*1+0], -2147483648
+490f431c77 cmovae rbx, [nosplit r15+rsi*2+0]
+42895cf780 mov [nosplit rdi+r14*8-128], ebx
+410fb65c1380 movzx ebx, byte [nosplit r11+rdx*1-128]
+420f541c5a andps xmm3, [nosplit rdx+r11*2+0]
+f2420f5c1c37 subsd xmm3, [nosplit rdi+r14*1+0]
+66410f2e1c24 ucomisd xmm3, [r12+0]
+66480f7ec3 movq rbx, xmm0
+4c29dc sub rsp, r11
+4a3b648880 cmp rsp, [nosplit rax+r9*4-128]
+4a6b64c18001 imul rsp, [nosplit rcx+r8*8-128], 1
+4869a3800000007fffffff imul rsp, [rbx+128], -129
+4a0f41242c cmovno rsp, [nosplit rsp+r13*1+0]
+4a0f45646500 cmovne rsp, [nosplit rbp+r12*2+0]
+4a0f4924be cmovns rsp, [nosplit rsi+r15*4+0]
+4a0f4d24f7 cmovge rsp, [nosplit rdi+r14*8+0]
+498ba180000000 mov rsp, [r9+128]
+490b241a or rsp, [nosplit r10+rbx*1+0]
+492b2453 sub rsp, [nosplit r11+rdx*2+0]
+493b24ac cmp rsp, [nosplit r12+rbp*4+0]
+496b647e8001 imul rsp, [nosplit r14+rdi*2-128], 1
+496964b7807fffffff imul rsp, [nosplit r15+rsi*4-128], -129
+4189641380 mov [nosplit r11+rdx*1-128], esp
+0f54e2 andps xmm4, xmm2
+f2420f5c645380 subsd xmm4, [nosplit rbx+r10*2-128]
+66410f2e2408 ucomisd xmm4, [nosplit r8+rcx*1+0]
+f2410f10a580000000 movsd xmm4, [r13+128]
+480f4fe8 cmovg rbp, rax
+4c01f5 add rbp, r14
+482329 and rbp, [rcx+0]
+48336a80 xor rbp, [rdx-128]
+4a0faf6c1380 imul rbp, [nosplit rbx+r10*1-128]
+4a6b6c6c807f imul rbp, [nosplit rsp+r13*2-128], 127
+4a696ca58000000080 imul rbp, [nosplit rbp+r12*4-128], -2147483648
+4a0f436cfe80 cmovae rbp, [nosplit rsi+r15*8-128]
+490f47a880000000 cmova rbp, [r8+128]
+490f4b2c01 cmovnp rbp, [nosplit r9+rax*1+0]
+490f4f2c5a cmovg rbp, [nosplit r10+rbx*2+0]
+49036c9380 add rbp, [nosplit r11+rdx*4-128]
+49236cec80 and rbp, [nosplit r12+rbp*8-128]
+49332cfe xor rbp, [nosplit r14+rdi*8+0]
+4863ec movsxd rbp, esp
+41896c7780 mov [nosplit r15+rsi*2-128], ebp
+f2410f5cee subsd xmm5, xmm14
+66420f2e6c6c80 ucomisd xmm5, [nosplit rsp+r13*2-128]
+f2410f106c0180 movsd xmm5, [nosplit r9+rax*1-128]
+f2410f5e2cfe divsd xmm5, [nosplit r14+rdi*8+0]
+480f49f3 cmovns rsi, rbx
+480f4d30 cmovge rsi, [rax+0]
+4a8b3401 mov rsi, [nosplit rcx+r8*1+0]
+4a0b345a or rsi, [nosplit rdx+r11*2+0]
+4a2b3493 sub rsi, [nosplit rbx+r10*4+0]
+4a3b34ec cmp rsi, [nosplit rsp+r13*8+0]
+486b3601 imul rsi, [rsi+0], 1
+486977807fffffff imul rsi, [rdi-128], -129
+490f41740880 cmovno rsi, [nosplit r8+rcx*1-128]
+490f45744180 cmovne rsi, [nosplit r9+rax*2-128]
+490f49749a80 cmovns rsi, [nosplit r10+rbx*4-128]
+490f4d74d380 cmovge rsi, [nosplit r11+rdx*8-128]
+498b7580 mov rsi, [r13-128]
+490bb780000000 or rsi, [r15+128]
+4a63741a80 movsxd rsi, dword [nosplit rdx+r11*1-128]
+0fb6b380000000 movzx esi, byte [rbx+128]
+66420f2e34c8 ucomisd xmm6, [nosplit rax+r9*8+0]
+f2420f1074a500 movsd xmm6, [nosplit rbp+r12*4+0]
+f2410f5e741a80 divsd xmm6, [nosplit r10+rbx*1-128]
+410f5434f7 andps xmm6, [nosplit r15+rsi*8+0]
+480f43fe cmovae rdi, rsi
+4a0f473c08 cmova rdi, [nosplit rax+r9*1+0]
+4a0f4b3c41 cmovnp rdi, [nosplit rcx+r8*2+0]
+4a0f4f3c9a cmovg rdi, [nosplit rdx+r11*4+0]
+4a037cd380 add rdi, [nosplit rbx+r10*8-128]
+4823bd80000000 and rdi, [rbp+128]
+4a333c3e xor rdi, [nosplit rsi+r15*1+0]
+4a0faf3c77 imul rdi, [nosplit rdi+r14*2+0]
+496b3c887f imul rdi, [nosplit r8+rcx*4+0], 127
+49693cc100000080 imul rdi, [nosplit r9+rax*8+0], -2147483648
+490f433b cmovae rdi, [r11+0]
+490f477c2480 cmova rdi, [r12-128]
+490f4bbe80000000 cmovnp rdi, [r14+128]
+490f4f3c37 cmovg rdi, [nosplit r15+rsi*1+0]
+4a637ce500 movsxd rdi, dword [nosplit rbp+r12*8+0]
+410fb63c08 movzx edi, byte [nosplit r8+rcx*1+0]
+f2420f107cc180 movsd xmm7, [nosplit rcx+r8*8-128]
+f2420f5e3cbe divsd xmm7, [nosplit rsi+r15*4+0]
+410f547c1380 andps xmm7, [nosplit r11+rdx*1-128]
+f2410f113c01 movsd [nosplit r9+rax*1+0], xmm7
+4d69c17fffffff imul r8, r9, -129
+4e0f41444880 cmovno r8, [nosplit rax+r9*2-128]
+4e0f45448180 cmovne r8, [nosplit rcx+r8*4-128]
+4e0f4944da80 cmovns r8, [nosplit rdx+r11*8-128]
+4c0f4d842480000000 cmovge r8, [rsp+128]
+4e8b442580 mov r8, [nosplit rbp+r12*1-128]
+4e0b447e80 or r8, [nosplit rsi+r15*2-128]
+4e2b44b780 sub r8, [nosplit rdi+r14*4-128]
+4d3b44c880 cmp r8, [nosplit r8+rcx*8-128]
+4d6b828000000001 imul r8, [r10+128], 1
+4d6904137fffffff imul r8, [nosplit r11+rdx*1+0], -129
+4d0f41046c cmovno r8, [nosplit r12+rbp*2+0]
+4d0f45443e80 cmovne r8, [nosplit r14+rdi*1-128]
+4d0f49447780 cmovns r8, [nosplit r15+rsi*2-128]
+4d630401 movsxd r8, dword [nosplit r9+rax*1+0]
+450fb64680 movzx r8d, byte [r14-128]
+f2460f5e44da80 divsd xmm8, [nosplit rdx+r11*8-128]
+460f5404b7 andps xmm8, [nosplit rdi+r14*4+0]
+f2450f5c046c subsd xmm8, [nosplit r12+rbp*2+0]
+41b800000000 mov r8d, 0
+4d0fafcc imul r9, r12
+4e6b0cc87f imul r9, [nosplit rax+r9*8+0], 127
+4c690a00000080 imul r9, [rdx+0], -2147483648
+4c0f434b80 cmovae r9, [rbx-128]
+4e0f474c2c80 cmova r9, [nosplit rsp+r13*1-128]
+4e0f4b4c6580 cmovnp r9, [nosplit rbp+r12*2-128]
+4e0f4f4cbe80 cmovg r9, [nosplit rsi+r15*4-128]
+4d0308 add r9, [r8+0]
+4d234980 and r9, [r9-128]
+4d334c1a80 xor r9, [nosplit r10+rbx*1-128]
+4d0faf4c5380 imul r9, [nosplit r11+rdx*2-128]
+4d6b4cac807f imul r9, [nosplit r12+rbp*4-128], 127
+4d690cbe00000080 imul r9, [nosplit r14+rdi*4+0], -2147483648
+4d0f430cf7 cmovae r9, [nosplit r15+rsi*8+0]
+4d634cac80 movsxd r9, dword [nosplit r12+rbp*4-128]
+f2440f5ecf divsd xmm9, xmm7
+460f544cd380 andps xmm9, [nosplit rbx+r10*8-128]
+f2450f5c4c8880 subsd xmm9, [nosplit r8+rcx*4-128]
+66450f2e4e80 ucomisd xmm9, [r14-128]
+4909d2 or r10, rdx
+4d29fa sub r10, r15
+4c3b9180000000 cmp r10, [rcx+128]
+4e6b141a01 imul r10, [nosplit rdx+r11*1+0], 1
+4e6914537fffffff imul r10, [nosplit rbx+r10*2+0], -129
+4e0f4114ac cmovno r10, [nosplit rsp+r13*4+0]
+4e0f4554e500 cmovne r10, [nosplit rbp+r12*8+0]
+4c0f4917 cmovns r10, [rdi+0]
+4d0f4d5080 cmovge r10, [r8-128]
+4d8b1441 mov r10, [nosplit r9+rax*2+0]
+4d0b149a or r10, [nosplit r10+rbx*4+0]
+4d2b14d3 sub r10, [nosplit r11+rdx*8+0]
+4d3b5500 cmp r10, [r13+0]
+4d6b54fe8001 imul r10, [nosplit r14+rdi*8-128], 1
+468b540880 mov r10d, [nosplit rax+r9*1-128]
+440fb610 movzx r10d, byte [rax+0]
+440f545080 andps xmm10, [rax-128]
+f2440f5c5500 subsd xmm10, [rbp+0]
+66450f2e548180 ucomisd xmm10, [nosplit r9+rax*4-128]
+f2450f101437 movsd xmm10, [nosplit r15+rsi*1+0]
+4c0f4fdc cmovg r11, rsp
+4c035880 add r11, [rax-128]
+4e235c0180 and r11, [nosplit rcx+r8*1-128]
+4e335c5a80 xor r11, [nosplit rdx+r11*2-128]
+4e0faf5c9380 imul r11, [nosplit rbx+r10*4-128]
+4e6b5cec807f imul r11, [nosplit rsp+r13*8-128], 127
+4c699e8000000000000080 imul r11, [rsi+128], -2147483648
+4e0f431c37 cmovae r11, [nosplit rdi+r14*1+0]
+4d0f471c48 cmova r11, [nosplit r8+rcx*2+0]
+4d0f4b1c81 cmovnp r11, [nosplit r9+rax*4+0]
+4d0f4f1cda cmovg r11, [nosplit r10+rbx*8+0]
+4d039c2480000000 add r11, [r12+128]
+4d231e and r11, [r14+0]
+4d335f80 xor r11, [r15-128]
+468b1cd3 mov r11d, [nosplit rbx+r10*8+0]
+440fb65d80 movzx r11d, byte [rbp-128]
+f2460f5c1c01 subsd xmm11, [nosplit rcx+r8*1+0]
+66440f2e1e ucomisd xmm11, [rsi+0]
+f2450f101cda movsd xmm11, [nosplit r10+rbx*8+0]
+f2440f119b80000000 movsd [rbx+128], xmm11
+4c0f49e7 cmovns r12, rdi
+4e0f4d640880 cmovge r12, [nosplit rax+r9*1-128]
+4e8b2481 mov r12, [nosplit rcx+r8*4+0]
+4e0b24da or r12, [nosplit rdx+r11*8+0]
+4c2b2424 sub r12, [rsp+0]
+4c3b6580 cmp r12, [rbp-128]
+4e6b643e8001 imul r12, [nosplit rsi+r15*1-128], 1
+4e696477807fffffff imul r12, [nosplit rdi+r14*2-128], -129
+4d0f41648880 cmovno r12, [nosplit r8+rcx*4-128]
+4d0f4564c180 cmovne r12, [nosplit r9+rax*8-128]
+4d0f49a380000000 cmovns r12, [r11+128]
+4d0f4d242c cmovge r12, [nosplit r12+rbp*1+0]
+4d8b243e mov r12, [nosplit r14+rdi*1+0]
+4d0b2477 or r12, [nosplit r15+rsi*2+0]
+468b2437 mov r12d, [nosplit rdi+r14*1+0]
+450fb6641a80 movzx r12d, byte [nosplit r10+rbx*1-128]
+66460f2e241a ucomisd xmm12, [nosplit rdx+r11*1+0]
+f2440f10a780000000 movsd xmm12, [rdi+128]
+f2450f5e24d3 divsd xmm12, [nosplit r11+rdx*8+0]
+f2450f116680 movsd [r14-128], xmm12
+4d0f43ea cmovae r13, r10
+4e0f472c88 cmova r13, [nosplit rax+r9*4+0]
+4e0f4b2cc1 cmovnp r13, [nosplit rcx+r8*8+0]
+4c0f4f2b cmovg r13, [rbx+0]
+4e032c2c add r13, [nosplit rsp+r13*1+0]
+4e236c6500 and r13, [nosplit rbp+r12*2+0]
+4e332cbe xor r13, [nosplit rsi+r15*4+0]
+4e0faf2cf7 imul r13, [nosplit rdi+r14*8+0]
+4d6b297f imul r13, [r9+0], 127
+4d696a8000000080 imul r13, [r10-128], -2147483648
+4d0f436c1380 cmovae r13, [nosplit r11+rdx*1-128]
+4d0f476c6c80 cmova r13, [nosplit r12+rbp*2-128]
+4d0f4b2c7e cmovnp r13, [nosplit r14+rdi*2+0]
+4d0f4f2cb7 cmovg r13, [nosplit r15+rsi*4+0]
+458b6c9a80 mov r13d, [nosplit r10+rbx*4-128]
+66440f2ee8 ucomisd xmm13, xmm0
+f2460f106c1380 movsd xmm13, [nosplit rbx+r10*1-128]
+f2450f5ea880000000 divsd xmm13, [r8+128]
+450f542cec andps xmm13, [nosplit r12+rbp*8+0]
+4c6bf001 imul r14, rax, 1
+4d69f57fffffff imul r14, r13, -129
+4e0f4174c880 cmovno r14, [nosplit rax+r9*8-128]
+4c0f45b280000000 cmovne r14, [rdx+128]
+4e0f493413 cmovns r14, [nosplit rbx+r10*1+0]
+4e0f4d346c cmovge r14, [nosplit rsp+r13*2+0]
+4e8b74a580 mov r14, [nosplit rbp+r12*4-128]
+4e0b74fe80 or r14, [nosplit rsi+r15*8-128]
+4d2bb080000000 sub r14, [r8+128]
+4d3b3401 cmp r14, [nosplit r9+rax*1+0]
+4d6b345a01 imul r14, [nosplit r10+rbx*2+0], 1
+4d6934937fffffff imul r14, [nosplit r11+rdx*4+0], -129
+4d0f4134ec cmovno r14, [nosplit r12+rbp*8+0]
+4d0f4574be80 cmovne r14, [nosplit r14+rdi*4-128]
+4d0f4974f780 cmovns r14, [nosplit r15+rsi*8-128]
+458b74fe80 mov r14d, [nosplit r14+rdi*8-128]
+450f28f4 movaps xmm14, xmm12
+f2460f5e742c80 divsd xmm14, [nosplit rsp+r13*1-128]
+450f54b180000000 andps xmm14, [r9+128]
+f2450f5c34be subsd xmm14, [nosplit r14+rdi*4+0]
+4931df xor r15, rbx
+4c0faf38 imul r15, [rax+0]
+4c6b79807f imul r15, [rcx-128], 127
+4e697c1a8000000080 imul r15, [nosplit rdx+r11*1-128], -2147483648
+4e0f437c5380 cmovae r15, [nosplit rbx+r10*2-128]
+4e0f477cac80 cmova r15, [nosplit rsp+r13*4-128]
+4e0f4b7ce580 cmovnp r15, [nosplit rbp+r12*8-128]
+4c0f4fbf80000000 cmovg r15, [rdi+128]
+4d037c0880 add r15, [nosplit r8+rcx*1-128]
+4d237c4180 and r15, [nosplit r9+rax*2-128]
+4d337c9a80 xor r15, [nosplit r10+rbx*4-128]
+4d0faf7cd380 imul r15, [nosplit r11+rdx*8-128]
+4d6bbd800000007f imul r15, [r13+128], 127
+4d693f00000080 imul r15, [r15+0], -2147483648
+46897c8180 mov [nosplit rcx+r8*4-128], r15d
+440fb6ba80000000 movzx r15d, byte [rdx+128]
+f2460f5e3c88 divsd xmm15, [nosplit rax+r9*4+0]
+460f547c2580 andps xmm15, [nosplit rbp+r12*1-128]
+f2450f5c7a80 subsd xmm15, [r10-128]
+66450f2e3cb7 ucomisd xmm15, [nosplit r15+rsi*4+0]
+48c1e302 shl qword rbx, 2
+49c1eb02 shr qword r11, 2
+4ac13c0802 sar qword [nosplit rax+r9*1+0], 2
+48f739 idiv qword [rcx+0]
+4a8304c100 add qword [nosplit rcx+r8*8+0], 0
+4a81445a8080000000 add qword [nosplit rdx+r11*2-128], 128
+4a830c1300 or qword [nosplit rbx+r10*1+0], 0
+48810c2480000000 or qword [rsp+0], 128
+4a8364ac8000 and qword [nosplit rsp+r13*4-128], 0
+4a8164650080000000 and qword [nosplit rbp+r12*2+0], 128
+48836e8000 sub qword [rsi-128], 0
+4a816cfe8080000000 sub qword [nosplit rsi+r15*8-128], 128
+4a8334b700 xor qword [nosplit rdi+r14*4+0], 0
+498174088080000000 xor qword [nosplit r8+rcx*1-128], 128
+4983b98000000000 cmp qword [r9+128], 0
+49813cc180000000 cmp qword [nosplit r9+rax*8+0], 128
+49d1645a80 shl qword [nosplit r10+rbx*2-128], 1
+49d12c13 shr qword [nosplit r11+rdx*1+0], 1
+49d13c24 sar qword [r12+0], 1
+49f75cac80 neg qword [nosplit r12+rbp*4-128]
+41ff5680 call [r14-128]
+4983077f add qword [r15+0], 127
+498144b78000000080 add qword [nosplit r15+rsi*4-128], -2147483648
+42c7441380ffffffff mov dword [nosplit rbx+r10*1-128], -1
+41c70488ffffff7f mov dword [nosplit r8+rcx*4+0], 2147483647
+41c704be00000080 mov dword [nosplit r14+rdi*4+0], -2147483648
+7505e9700300000f806a03000070f10f816203000071e90f825a03000072e10f835203000073d90f844a03000074d10f854203000075c90f863a03000076c10f
+873203000077b90f882a03000078b10f892203000079a90f8a1a0300007aa10f8b120300007b990f8c0a0300007c910f8d020300007d890f8efa0200007e810f
+8ff20200000f8f75ffffff488d056e030000488d058f0f0000488b05900f0000f20f1005600f0000f20f5905600f00000f5705690f0000488d0d42030000488d
+0d630f0000488b0d640f0000f20f100d340f0000f20f590d340f00000f570d3d0f0000488d1516030000488d15370f0000488b15380f0000f20f1015080f0000
+f20f5915080f00000f5715110f0000488d1dea020000488d1d0b0f0000488b1d0c0f0000f20f101ddc0e0000f20f591ddc0e00000f571de50e0000488d25be02
+0000488d25df0e0000488b25e00e0000f20f1025b00e0000f20f5925b00e00000f5725b90e0000488d2d92020000488d2db30e0000488b2db40e0000f20f102d
+840e0000f20f592d840e00000f572d8d0e0000488d3566020000488d35870e0000488b35880e0000f20f1035580e0000f20f5935580e00000f5735610e000048
+8d3d3a020000488d3d5b0e0000488b3d5c0e0000f20f103d2c0e0000f20f593d2c0e00000f573d350e00004c8d050e0200004c8d052f0e00004c8b05300e0000
+f2440f1005ff0d0000f2440f5905fe0d0000440f5705060e00004c8d0ddf0100004c8d0d000e00004c8b0d010e0000f2440f100dd00d0000f2440f590dcf0d00
+00440f570dd70d00004c8d15b00100004c8d15d10d00004c8b15d20d0000f2440f1015a10d0000f2440f5915a00d0000440f5715a80d00004c8d1d810100004c
+8d1da20d00004c8b1da30d0000f2440f101d720d0000f2440f591d710d0000440f571d790d00004c8d25520100004c8d25730d00004c8b25740d0000f2440f10
+25430d0000f2440f5925420d0000440f57254a0d00004c8d2d230100004c8d2d440d00004c8b2d450d0000f2440f102d140d0000f2440f592d130d0000440f57
+2d1b0d00004c8d35f40000004c8d35150d00004c8b35160d0000f2440f1035e50c0000f2440f5935e40c0000440f5735ec0c00004c8d3dc50000004c8d3de60c
+00004c8b3de70c0000f2440f103db60c0000f2440f593db50c0000440f573dbd0c0000e998fcffffe90a000000e805000000e889000000c3c3c3c3c3c3c3c3c3
+c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3
+c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c37480e97bffffff0f1f4000
+0f0b

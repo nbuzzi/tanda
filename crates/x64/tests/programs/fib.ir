@@ -1,0 +1,67 @@
+; fn fib(n: Int) -> Int { if n < 2 { n } else { fib(n - 1) + fib(n - 2) } }
+site 0 0 0 f0
+export f0
+
+func f0 "fib" (int) -> (int, int) {
+b0(v0: int):
+  v1 = int 2
+  v2 = int 0
+  v3 = int 1
+  v4 = lt v0, v1
+  br v4, b1, b2
+b1:
+  ret v2, v0
+b2:
+  v5, v6 = sub.over v0, v3
+  br v6, b12(v0, v3), b3
+b3:
+  v7 = step 1
+  br v7, b10, b4
+b4:
+  v8 = enter
+  br v8, b14, b5
+b5:
+  v9, v10 = call f0(v5)
+  leave
+  v11 = eq v9, v2
+  br v11, b6, b16
+b6:
+  v12, v13 = sub.over v0, v1
+  br v13, b12(v0, v1), b7
+b7:
+  v14 = step 1
+  br v14, b11, b8
+b8:
+  v15 = enter
+  br v15, b14, b9
+b9:
+  v16, v17 = call f0(v12)
+  leave
+  v18 = eq v16, v2
+  br v18, b17, b16
+b10 cold:
+  v19 = rt look(v3, v2)
+  v20 = eq v19, v2
+  br v20, b4, b16
+b11 cold:
+  v21 = rt look(v3, v2)
+  v22 = eq v21, v2
+  br v22, b8, b16
+b12(v23: int, v24: int) cold:
+  v25 = rt fail_int(v3, v23, v24, v2)
+  jump b16
+b13(v26: int, v27: int) cold:
+  v28 = rt fail_int(v2, v26, v27, v2)
+  jump b16
+b14 cold:
+  leave
+  v29 = rt too_deep(v2)
+  jump b16
+b15:
+  ret v2, v30
+b16 cold:
+  ret v3, v2
+b17:
+  v30, v31 = add.over v10, v17
+  br v31, b13(v10, v17), b15
+}
