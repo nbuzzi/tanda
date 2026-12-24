@@ -810,6 +810,11 @@ impl Tree {
         }
     }
 
+    /// The next thing that happens is that a program is started, after `flush`.
+    pub fn starts(&mut self) {
+        self.run.look_before();
+    }
+
     /// A started program has ended. What it changed is not a conflict with what was read before.
     pub fn started_ended(&mut self) {
         self.forget();

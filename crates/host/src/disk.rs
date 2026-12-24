@@ -266,6 +266,11 @@ const WAITS: [u64; 11] = [5, 12, 4, 8, 3, 5, 6, 5, 8, 19, 12];
 thread_local!(static GAVE_UP: Cell<Option<Instant>> = const { Cell::new(None) });
 thread_local!(static GOING: RefCell<Option<Rc<dyn Fn() -> bool>>> = const { RefCell::new(None) });
 
+/// Windows says "access denied" too when another program has the file, and that one may have let go of it before anybody could ask who it
+/// was. So this is tried again, but only a few times, and not at each file when it is really not allowed.
+const DENIED: usize = 3;
+thread_local!(static WAS_DENIED: Cell<Option<Instant>> = const { Cell::new(None) });
+
 /// For as long as this is there, `patient` ends early when the function says no.
 pub struct While(Option<Rc<dyn Fn() -> bool>>);
 
@@ -286,13 +291,22 @@ pub fn in_use(e: &io::Error) -> bool {
 
 /// Tries again for a while when a file is in use. Whatever has to be true right before a change belongs into `f`.
 pub fn patient<T>(mut f: impl FnMut() -> io::Result<T>) -> io::Result<T> {
-    let (start, mut tries) = (Instant::now(), 0);
+    let (start, mut tries, mut denied) = (Instant::now(), 0, 0);
+    let recent = |at: Option<Instant>| at.is_some_and(|at| at.elapsed() < LATER);
     loop {
         let e = match f() {
             Err(e) if in_use(&e) => e,
+            Err(e) if cfg!(any(windows, test)) && e.kind() == PermissionDenied && !recent(WAS_DENIED.get()) => {
+                denied += 1;
+                if denied > DENIED {
+                    WAS_DENIED.set(Some(Instant::now()));
+                    return Err(e);
+                }
+                e
+            }
             done => return done,
         };
-        if GAVE_UP.get().is_some_and(|at| at.elapsed() < LATER) || GOING.with_borrow(|going| going.as_ref().is_some_and(|going| !going())) {
+        if (in_use(&e) && recent(GAVE_UP.get())) || GOING.with_borrow(|going| going.as_ref().is_some_and(|going| !going())) {
             return Err(e);
         }
         let wait = Duration::from_millis(WAITS[tries % WAITS.len()]);
@@ -300,7 +314,7 @@ pub fn patient<T>(mut f: impl FnMut() -> io::Result<T>) -> io::Result<T> {
         // Tests count, because a busy computer is slow, or have a clock of their own.
         let clock = trouble::clock(Duration::ZERO);
         let enough = if cfg!(test) && clock.is_none() { tries > 20 } else { clock.unwrap_or_else(|| start.elapsed()) >= PATIENCE };
-        if enough {
+        if enough && in_use(&e) {
             GAVE_UP.set(Some(Instant::now()));
             return Err(e);
         }
@@ -524,8 +538,13 @@ pub mod trouble {
     }
     thread_local!(pub static HELD: Cell<usize> = const { Cell::new(0) });
     thread_local!(pub static WRITES: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) });
-    /// Another program holds the file for so many tries, and may write something meanwhile.
+    thread_local!(pub static DENIED: Cell<usize> = const { Cell::new(0) });
+    /// Another program holds the file for so many tries, and may write something meanwhile. Or the system only says that it is not allowed.
     pub fn held() -> std::io::Result<()> {
+        if let Some(left) = DENIED.get().checked_sub(1) {
+            DENIED.set(left);
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
         let Some(left) = HELD.get().checked_sub(1) else { return Ok(()) };
         HELD.set(left);
         WRITES.take().into_iter().for_each(|write| write());
