@@ -2,7 +2,7 @@
 use crate::basic::compare;
 use crate::{arg, bad, count, int, kind, list, room, size, string, wrong, Lib, Res, Table};
 use std::collections::HashSet;
-use std::hash::{BuildHasher, Hash, Hasher, RandomState};
+use std::hash::{BuildHasher, Hash, Hasher};
 use std::sync::Arc;
 use tanda_core::value::{whole, Key, Map};
 use tanda_core::{Error, Type, Value};
@@ -266,13 +266,15 @@ impl Hash for Hashed<'_> {
 }
 
 fn unique(items: &[Value]) -> Value {
-    let state = RandomState::new();
+    // The hash of maps: it starts at random as the one of the standard library does, and is several times faster for short values.
+    let state = Map::<()>::default().hasher().clone();
     let hash = |v: &Value| {
         let mut hasher = state.build_hasher();
         feed(v, &mut hasher, &state);
         hasher.finish()
     };
-    let mut seen = HashSet::with_capacity(items.len());
+    // The set begins small: a long list with few different values never touches a table for all of them.
+    let mut seen = HashSet::with_capacity_and_hasher(items.len().min(1 << 14), state.clone());
     let mut out = vec![];
     for v in items {
         // NaN is not equal to itself, so there is nothing to look up.
@@ -284,7 +286,7 @@ fn unique(items: &[Value]) -> Value {
 }
 
 /// Equal values give the same hash.
-fn feed(value: &Value, h: &mut impl Hasher, state: &RandomState) {
+fn feed(value: &Value, h: &mut impl Hasher, state: &impl BuildHasher) {
     match value {
         Value::Bool(x) => (1u8, x).hash(h),
         Value::Int(x) => (2u8, x).hash(h),
