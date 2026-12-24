@@ -1518,10 +1518,11 @@ impl<'e> Compiler<'e> {
     }
 
     /// The same when `f` is written there and only reads fields of its item, which is a record: then no item is shared for it.
-    /// `at` is the register that the loop gives to the function.
+    /// `at` is the register that the loop gives to the function, as its last argument.
     fn places(&mut self, iter: Iter, f: &Callee<'e>, list: &Expr, at: R) -> Iter {
         let Callee::Inline(lambda) = f else { return iter };
-        if iter.kind != Kind::Items || !records(&list.ty) || lambda.params != 1 || Info::of_lambda(lambda).fields[0].is_none() {
+        let item = (lambda.params as usize).checked_sub(1).and_then(|last| Info::of_lambda(lambda).fields[last].take());
+        if iter.kind != Kind::Items || !records(&list.ty) || item.is_none() {
             return iter;
         }
         self.places = Some((at, iter.state));
@@ -1621,7 +1622,7 @@ impl<'e> Compiler<'e> {
         }
         // The loop gives the position of an item, and the body reads the fields of the item in the list.
         let place = match self.places.take() {
-            Some((at, list)) if args == [at] => Some((0, list, at)),
+            Some((at, list)) if args.last() == Some(&at) => Some((args.len() as u32 - 1, list, at)),
             Some(_) => return self.broken("positions for another function"),
             None => None,
         };
@@ -1768,14 +1769,17 @@ impl<'e> Compiler<'e> {
                 let (iter, f) = (self.over(list, true), self.callee(f));
                 let (out, item, t) = (self.temp(), self.temp(), self.temp());
                 self.emit(Op::NewList(out));
-                // `filter` hands on the item itself.
-                let iter = if name == "list.filter" { iter } else { self.places(iter, &f, list, item) };
+                let iter = self.places(iter, &f, list, item);
                 let iter = self.open(iter);
                 match name {
                     "list.filter" => {
                         let mut no = vec![];
                         self.ask(&f, item, true, false, &mut no);
-                        self.emit(Op::Push(out, item));
+                        // After a loop over the positions, the item that passed is fetched.
+                        if iter.kind == Kind::Places {
+                            self.emit(Op::Index { d: t, a: iter.state, i: item });
+                        }
+                        self.emit(Op::Push(out, if iter.kind == Kind::Places { t } else { item }));
                         self.land(no);
                     }
                     _ => {
@@ -1808,6 +1812,7 @@ impl<'e> Compiler<'e> {
                 let (f, item) = (self.callee(f), self.temp());
                 let grows = init.ty == Type::Str && matches!(f, Callee::Inline(_));
                 self.grows[acc as usize] = grows;
+                let iter = self.places(iter, &f, list, item);
                 let iter = self.open(iter);
                 self.apply(&f, &[acc, item], false, acc);
                 self.close(&iter, item, None);
@@ -1846,10 +1851,15 @@ impl<'e> Compiler<'e> {
                 let (iter, f) = (self.over(list, name == "list.find"), self.callee(f));
                 let item = self.temp();
                 let mut no = vec![];
+                let iter = self.places(iter, &f, list, item);
                 let iter = self.open(iter);
                 self.ask(&f, item, true, false, &mut no);
-                if name == "list.position" {
-                    self.emit(Op::AddIntK(item, iter.state + 1, -1));
+                match (name, iter.kind) {
+                    // The loop went over the positions.
+                    ("list.position", Kind::Places) => {}
+                    ("list.position", _) => drop(self.emit(Op::AddIntK(item, iter.state + 1, -1))),
+                    (_, Kind::Places) => drop(self.emit(Op::Index { d: item, a: iter.state, i: item })),
+                    _ => {}
                 }
                 self.emit(Op::Wrap { how: Wrap::Some, d, a: item });
                 let end = self.jump();
