@@ -7,7 +7,7 @@ For whoever goes on with [the plan](native.md). Only what was tried is called do
 | Phase | Stands | What proves it |
 |---|---|---|
 | 0. Ground | Done on Linux. Windows was run for the language as it came to `main` in pull request 1, not for all that followed | `tools/check.sh` three times in a row on a busy machine; `bench/speed/before-native.json` from a quiet one; decisions [001](decisions/001-layout.md), [002](decisions/002-errors.md), [003](decisions/003-steps.md) |
-| 1. First native programs | Begun. The contract between the parts is in [ir.md](ir.md), `crates/ir` and `crates/layout` | |
+| 1. First native programs | `tanda --native FILE` runs on Linux x86-64 and answers every case of the command like the interpreter. Missing for the gate: one million random programs three ways, 24 hours of fuzzing, Windows, and a review by somebody who did not write it | `tools/check.sh`, `crates/native/tests/same.rs`, `crates/lower/tests`. All 14 programs of `bench/speed` give the right output. On a quiet machine fib, int_loop, mandelbrot and nbody are over 4 times faster than the interpreter, starting included |
 | 2 to 6 | Not begun | |
 
 ## Who has what
@@ -16,12 +16,12 @@ Before you take a part: `git fetch`, look at the branches and `gh pr list`, writ
 
 | Part | State | Branch |
 |---|---|---|
-| IR: data, text form, verifier, interpreter of the IR | taken | `native-ir` |
-| `lower`: hir to IR | done, to be reviewed. What the checker accepts of the cases, the documentation and the solutions of the benchmark gives the value, error, output and steps of the interpreter, through `ir::interp` and the real runtime, also when a limit ends it early. `par_map` runs on one thread | `native-lower` |
-| `x64`: selection, registers, encoder | written, and run on Linux only. Waits for somebody else to review it, and for `cargo test -p tanda-x64` on Windows | `native-x64` |
-| Runtime `rt`, memory, start of a program on Linux and Windows (`native`) | done, to be reviewed. `tanda --native FILE` answers every case of the command like the interpreter on Linux x86-64; on Windows it was only compiled and never run | `native-rt` |
-| Comparing: random programs, making them smaller, all cases three ways | taken after these four | `native-compare` |
-| Repairs of what the review of steps and embedding found | taken | `steps-review` |
+| IR: data, text form, verifier, interpreter of the IR | done, to be reviewed | in `native-first` |
+| `lower`: hir to IR | done, to be reviewed. What the checker accepts of the cases, the documentation and the solutions of the benchmark gives the value, error, output and steps of the interpreter, through `ir::interp` and the real runtime, also when a limit ends it early. `par_map` runs on one thread | in `native-first` |
+| `x64`: selection, registers, encoder | written, and run on Linux only. Waits for somebody else to review it, and for `cargo test -p tanda-x64` on Windows | in `native-first` |
+| Runtime `rt`, memory, start of a program on Linux and Windows (`native`) | done, to be reviewed. `tanda --native FILE` answers every case of the command like the interpreter on Linux x86-64; on Windows it was only compiled and never run | in `native-first` |
+| Comparing: random programs, making them smaller, all cases three ways, long runs | taken | `native-compare` |
+| Repairs of what the review of steps and embedding found | done, pull request open | `steps-review` |
 | Publication: release, website, editor, making the repository public | taken by the agent of the publication | `editor` and others |
 | Files, libraries of the system, programs that go on running ([decision 010](decisions/010-libraries-and-the-system.md)) | taken by its author | `libraries-plan` |
 | `object`: writers for ELF and PE with everything a loader needs, tested with `readelf` and `llvm-readobj` | **free**. Needs only `ir.md` | |
