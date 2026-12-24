@@ -1,0 +1,384 @@
+//! TCP and UDP, only on this computer and with ports that the system chooses.
+use super::*;
+use std::io::{Read as _, Write as _};
+use std::net::{TcpListener, TcpStream, UdpSocket};
+
+fn call(p: &Project, name: &str, args: &[Value]) -> Result<Value, Error> {
+    p.host.call(name, args, &[])
+}
+#[track_caller]
+fn ok(p: &Project, name: &str, args: &[Value]) -> Value {
+    call(p, name, args).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+#[track_caller]
+fn fails(p: &Project, wants: &str, name: &str, args: &[Value]) {
+    let e = call(p, name, args).err().unwrap_or_else(|| panic!("{name} {args:?} should fail"));
+    assert!(e.to_string().contains(wants) && !e.msg.contains('\n'), "{name} {args:?}: {e}");
+}
+fn int(value: Value) -> i64 {
+    let Value::Int(n) = value else { panic!("{value:?}") };
+    n
+}
+fn data(value: Value) -> Vec<u8> {
+    let Value::Bytes(bytes) = value else { panic!("{value:?}") };
+    bytes.to_vec()
+}
+fn one(value: &Value) -> &[Value] {
+    std::slice::from_ref(value)
+}
+fn at(value: &Value, i: usize) -> Value {
+    let Value::Tuple(items) = value else { panic!("{value:?}") };
+    items[i].clone()
+}
+fn s(text: &str) -> Value {
+    Value::str(text)
+}
+fn n(x: i64) -> Value {
+    Value::Int(x)
+}
+fn secs(x: f64) -> Value {
+    Value::Float(x)
+}
+fn these(names: &[&str]) -> Allow {
+    Allow::These(names.iter().map(|n| n.to_string()).collect())
+}
+fn port_of(p: &Project, listener: &Value) -> i64 {
+    int(ok(p, "listener.port", one(listener)))
+}
+
+/// Both ends of one connection, made by the program itself
+fn pair(p: &Project) -> (Value, Value) {
+    let l = ok(p, "listen", &[s("0")]);
+    let a = ok(p, "connect", &[s(&format!("127.0.0.1:{}", port_of(p, &l)))]);
+    let b = ok(p, "listener.accept", one(&l));
+    ok(p, "open.close", &[l]);
+    (a, b)
+}
+
+/// A connection of the program to an end that the test has in its hand
+fn outside(p: &Project) -> (Value, TcpStream) {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let a = ok(p, "connect", &[s(&l.local_addr().unwrap().to_string())]);
+    (a, l.accept().unwrap().0)
+}
+
+/// Gives other threads time to begin to wait. The tests are right as well when they did not.
+fn soon() {
+    std::thread::sleep(Duration::from_millis(100));
+}
+
+#[test]
+fn both_ends_talk() {
+    let p = Project::new(&[]);
+    let (a, b) = pair(&p);
+    ok(&p, "tcp.write", &[a.clone(), s("uno\r\nñandú\n\nlast")]);
+    ok(&p, "tcp.write", &[a.clone(), Value::Bytes(Arc::new(vec![b'!', b'\n', 0xff, 0]))]);
+    let line = || ok(&p, "tcp.read_line", one(&b));
+    for text in ["uno", "ñandú", "", "last!"] {
+        assert_eq!(line(), Value::some(s(text)));
+    }
+    let mut seen = vec![];
+    while seen.len() < 2 {
+        let some = data(ok(&p, "tcp.read", &[b.clone(), n(1)]));
+        assert_eq!(some.len(), 1);
+        seen.extend(some);
+    }
+    assert_eq!(seen, [0xff, 0]);
+    ok(&p, "tcp.write", &[b.clone(), s("")]);
+    ok(&p, "tcp.write", &[b.clone(), s("back")]);
+    ok(&p, "open.close", one(&b));
+    let mut all = vec![];
+    loop {
+        let some = data(ok(&p, "tcp.read", &[a.clone(), n(i64::MAX)]));
+        if some.is_empty() {
+            break;
+        }
+        all.extend(some);
+    }
+    assert_eq!(all, b"back");
+    // The end stays the end.
+    assert!(data(ok(&p, "tcp.read", &[a.clone(), n(5)])).is_empty());
+    assert_eq!(ok(&p, "tcp.read_line", one(&a)), Value::None);
+    assert_eq!(ok(&p, "tcp.wait", &[a.clone(), secs(0.0)]), Value::Bool(true), "the end does not have to be waited for");
+    for name in ["tcp.read_line", "tcp.read", "tcp.write", "tcp.wait"] {
+        let more = match name {
+            "tcp.read" => vec![b.clone(), n(1)],
+            "tcp.write" => vec![b.clone(), s("x")],
+            "tcp.wait" => vec![b.clone(), secs(0.0)],
+            _ => vec![b.clone()],
+        };
+        fails(&p, "R010 this Tcp is closed", name, &more);
+    }
+    for bad in [0, -1, i64::MIN] {
+        fails(&p, "R004 read takes", "tcp.read", &[a.clone(), n(bad)]);
+    }
+    for bad in [-0.1, f64::NAN, f64::NEG_INFINITY] {
+        fails(&p, "R004 wait takes", "tcp.wait", &[a.clone(), secs(bad)]);
+    }
+}
+
+#[test]
+fn an_outside_that_does_what_it_wants() {
+    let p = Project::new(&[]);
+    // The last line has no end, and it is one.
+    let (a, mut out) = outside(&p);
+    out.write_all(b"a\nb").unwrap();
+    drop(out);
+    let line = |a: &Value| call(&p, "tcp.read_line", one(a));
+    assert_eq!((line(&a).unwrap(), line(&a).unwrap(), line(&a).unwrap()), (Value::some(s("a")), Value::some(s("b")), Value::None));
+
+    // A line that never ends is an error that the program can catch, and stays one.
+    let (a, mut out) = outside(&p);
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            // The program closes it when it had enough.
+            let _ = out.write_all(&vec![b'x'; (1 << 20) + (64 << 10)]);
+            let _ = out.read(&mut [0]);
+        });
+        for _ in 0..2 {
+            let e = line(&a).unwrap_err();
+            assert_eq!(e.to_string(), "R013 the other side sent more than 1 MB without the end of a line");
+        }
+        ok(&p, "open.close", one(&a));
+    });
+
+    // A line that is not text is an error, and the next one is fine.
+    let (a, mut out) = outside(&p);
+    out.write_all(b"\xff\xfe\nfine\n").unwrap();
+    assert!(line(&a).unwrap_err().to_string().starts_with("R004 the line is not text"));
+    assert_eq!(line(&a).unwrap(), Value::some(s("fine")));
+
+    // Writing to who is gone ends in an error.
+    drop(out);
+    let e = (0..).find_map(|_| call(&p, "tcp.write", &[a.clone(), s("x")]).err()).unwrap();
+    assert!(e.code == "R013" && e.msg.contains("closed the connection"), "{e}");
+}
+
+#[test]
+fn a_large_write_waits_for_the_reader() {
+    let p = Project::new(&[]);
+    let (a, mut out) = outside(&p);
+    let size = 20 << 20;
+    std::thread::scope(|scope| {
+        let (p, a) = (&p, &a);
+        // Two threads write at once, and what each one writes stays together.
+        for letter in ["a", "b"] {
+            scope.spawn(move || ok(p, "tcp.write", &[a.clone(), Value::str(letter.repeat(size))]));
+        }
+        let mut all = vec![0; size * 2];
+        out.read_exact(&mut all).unwrap();
+        assert!(all[..size].iter().all(|b| *b == all[0]) && all[size..].iter().all(|b| *b == all[size]) && all[0] != all[size]);
+    });
+}
+
+#[test]
+fn waiting_with_a_time_of_its_own_is_no_error() {
+    let p = Project::new(&[]);
+    let l = ok(&p, "listen", &[s("0")]);
+    let wait = |name: &str, of: &Value, time: f64| ok(&p, name, &[of.clone(), secs(time)]);
+    assert_eq!(wait("listener.wait", &l, 0.0), Value::Bool(false));
+    assert_eq!(wait("listener.wait", &l, 0.12), Value::Bool(false));
+    let a = ok(&p, "connect", &[s(&format!("localhost:{}", port_of(&p, &l)))]);
+    // Far more than a clock can count, and it comes at once.
+    assert_eq!(wait("listener.wait", &l, f64::INFINITY), Value::Bool(true));
+    assert_eq!(wait("listener.wait", &l, 1e300), Value::Bool(true), "it is still there");
+    let b = ok(&p, "listener.accept", one(&l));
+    assert_eq!(wait("tcp.wait", &a, 0.01), Value::Bool(false));
+    ok(&p, "tcp.write", &[b, s("x\ny")]);
+    assert_eq!(wait("tcp.wait", &a, 50.0), Value::Bool(true));
+    ok(&p, "tcp.read_line", one(&a));
+    assert_eq!(wait("tcp.wait", &a, 50.0), Value::Bool(true), "what was read ahead counts");
+    assert_eq!(data(ok(&p, "tcp.read", &[a.clone(), n(9)])), b"y");
+    assert_eq!(wait("tcp.wait", &a, 0.0), Value::Bool(false));
+}
+
+#[test]
+fn closing_ends_every_wait() {
+    let p = Project::new(&[]);
+    let (a, b) = pair(&p);
+    let l = ok(&p, "listen", &[s("0")]);
+    let u = ok(&p, "listen_udp", &[s("0")]);
+    std::thread::scope(|scope| {
+        let mut waits = vec![];
+        for (name, args) in [
+            ("tcp.read", vec![a.clone(), n(1)]),
+            ("tcp.read_line", vec![a.clone()]),
+            ("tcp.wait", vec![a.clone(), secs(1e9)]),
+            ("listener.accept", vec![l.clone()]),
+            ("listener.wait", vec![l.clone(), secs(1e9)]),
+            ("udp.receive", vec![u.clone()]),
+        ] {
+            let p = &p;
+            waits.push(scope.spawn(move || call(p, name, &args).unwrap_err().to_string()));
+        }
+        soon();
+        // Another thread uses the same connection meanwhile.
+        ok(&p, "tcp.write", &[a.clone(), s("still works")]);
+        assert_eq!(data(ok(&p, "tcp.read", &[b.clone(), n(5)])), b"still");
+        for open in [&a, &l, &u] {
+            ok(&p, "open.close", one(open));
+        }
+        for wait in waits {
+            let said = wait.join().unwrap();
+            assert!(said.starts_with("R010 this ") && said.ends_with(" is closed"), "{said}");
+        }
+    });
+}
+
+#[test]
+fn the_time_of_the_run_ends_every_wait() {
+    let p = Project::with(&[], |o| o.seconds = 1);
+    let l = ok(&p, "listen", &[s("0")]);
+    let (a, _out) = outside(&p);
+    std::thread::scope(|scope| {
+        for (name, args) in [
+            ("listener.accept", vec![l.clone()]),
+            ("tcp.read", vec![a.clone(), n(1)]),
+            ("tcp.wait", vec![a.clone(), secs(f64::INFINITY)]),
+            // Nobody reads it, so it does not fit into what the system keeps.
+            ("tcp.write", vec![a.clone(), Value::str("x".repeat(100 << 20))]),
+        ] {
+            let p = &p;
+            scope.spawn(move || fails(p, "R009 the program took more than 1 s", name, &args));
+        }
+    });
+}
+
+#[test]
+fn stopping_the_run_ends_every_wait() {
+    let p = Project::new(&[]);
+    let l = ok(&p, "listen", &[s("0")]);
+    let (a, _out) = outside(&p);
+    std::thread::scope(|scope| {
+        let (p, l, a) = (&p, &l, &a);
+        let first = scope.spawn(move || call(p, "listener.accept", one(l)).unwrap_err());
+        let second = scope.spawn(move || call(p, "tcp.read", &[a.clone(), n(1)]).unwrap_err());
+        soon();
+        p.host.stop();
+        for e in [first.join().unwrap(), second.join().unwrap()] {
+            assert!(matches!(e.code, "R009" | "R010"), "{e}");
+        }
+    });
+    fails(&p, "R009 stopped", "listen", &[s("0")]);
+    fails(&p, "R009 stopped", "connect", &[s("127.0.0.1:1")]);
+}
+
+#[test]
+fn packets() {
+    let p = Project::new(&[]);
+    let (server, client) = (ok(&p, "listen_udp", &[s("0")]), ok(&p, "udp", &[]));
+    fails(&p, "R013 nothing was sent from this Udp yet", "udp.receive", one(&client));
+    fails(&p, "R013 nothing was sent", "udp.port", one(&client));
+    let to = s(&format!("localhost:{}", int(ok(&p, "udp.port", one(&server)))));
+    assert_eq!(ok(&p, "udp.wait", &[server.clone(), secs(0.0)]), Value::Bool(false));
+    ok(&p, "udp.send_to", &[client.clone(), to.clone(), s("ñ")]);
+    assert_eq!(ok(&p, "udp.wait", &[server.clone(), secs(50.0)]), Value::Bool(true));
+    let got = ok(&p, "udp.receive", one(&server));
+    assert_eq!(data(at(&got, 1)), "ñ".as_bytes());
+    let from = at(&got, 0);
+    assert_eq!(string(&from), format!("127.0.0.1:{}", int(ok(&p, "udp.port", one(&client)))));
+    // An empty packet is one too, and so is the largest.
+    ok(&p, "udp.reply", &[server.clone(), from.clone(), s("")]);
+    assert!(data(at(&ok(&p, "udp.receive", one(&client)), 1)).is_empty());
+    ok(&p, "udp.reply", &[server.clone(), from.clone(), Value::Bytes(Arc::new(vec![7; 65_507]))]);
+    assert_eq!(data(at(&ok(&p, "udp.receive", one(&client)), 1)).len(), 65_507);
+    let e = "R013 a packet of UDP has at most 65507 bytes, and this one 65508";
+    fails(&p, e, "udp.reply", &[server.clone(), from, Value::Bytes(Arc::new(vec![7; 65_508]))]);
+    for stranger in ["127.0.0.1:1", "", "localhost:80", "ñ"] {
+        fails(&p, "R011 cannot reply to", "udp.reply", &[server.clone(), s(stranger), s("x")]);
+    }
+
+    // Who was never asked does not get in.
+    let stranger = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let port = int(ok(&p, "udp.port", one(&client)));
+    stranger.send_to(b"evil", format!("127.0.0.1:{port}")).unwrap();
+    assert_eq!(ok(&p, "udp.wait", &[client.clone(), secs(0.2)]), Value::Bool(false));
+    let from = at(&got, 0);
+    ok(&p, "udp.reply", &[server.clone(), from, s("good")]);
+    assert_eq!(data(at(&ok(&p, "udp.receive", one(&client)), 1)), b"good");
+    fails(&p, "that address is IPv6", "udp.send_to", &[client, s("[::1]:9"), s("x")]);
+}
+
+#[test]
+fn reaching_takes_net_with_host_and_port() {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    let to = |host: &str| [s(&format!("{host}:{port}"))];
+    let p = Project::with(&[], |o| o.net = these(&[&format!("127.0.0.1:{port}")]));
+    p.host.declare(&[need(Effect::Net, &[&format!("127.0.0.1:{port}")])]).unwrap();
+    // Every way to write the same address is the same address.
+    for host in ["127.0.0.1", "127.1", "0x7f.0.0.1", "2130706433"] {
+        ok(&p, "connect", &to(host));
+    }
+    for host in ["localhost", "0.0.0.0", "[::ffff:127.0.0.1]", "127.0.0.2", "127.0.0.1.example.com"] {
+        let shown = if host.starts_with('[') { "[::ffff:7f00:1]" } else { host };
+        fails(&p, &format!("R011 cannot reach {shown}:{port}: "), "connect", &to(host));
+        let e = call(&p, "connect", &to(host)).unwrap_err();
+        assert!(e.msg.ends_with(&format!("; the option --allow-net={shown}:{port} allows it")), "{e}");
+    }
+    let u = ok(&p, "udp", &[]);
+    fails(&p, "R011 cannot reach localhost:9: ", "udp.send_to", &[u, s("localhost:9"), s("x")]);
+    p.host.declare(&[need(Effect::Listen, &[])]).unwrap();
+    fails(&p, &format!("R011 127.0.0.1:{port} is not declared"), "connect", &to("127.0.0.1"));
+
+    let p = Project::new(&[]);
+    drop(l);
+    fails(&p, "nothing answers there", "connect", &to("127.0.0.1"));
+    fails(&p, "R013", "connect", &[s("no-such-name.invalid:80")]);
+    fails(&p, "has no port", "connect", &[s("localhost")]);
+}
+
+#[test]
+fn listening_takes_a_word_of_its_own() {
+    let p = Project::with(&[], |o| (o.listen, o.net) = (these(&["0"]), Allow::All));
+    let l = ok(&p, "listen", &[s("localhost:0")]);
+    // Without an address only this computer can come.
+    assert!(ok(&p, "connect", &[s(&format!("127.0.0.1:{}", port_of(&p, &l)))]) != l);
+    for (place, shown) in [("0.0.0.0:0", "0.0.0.0:0"), ("[::]:0", "[::]:0"), ("127.0.0.1:81", "81"), ("[::ffff:0.0.0.0]:0", "0.0.0.0:0")] {
+        for name in ["listen", "listen_udp"] {
+            let e = call(&p, name, &[s(place)]).unwrap_err();
+            assert_eq!(
+                e.to_string(),
+                format!("R011 cannot listen on {shown}: the user has not allowed it; the option --allow-listen={shown} allows it")
+            );
+        }
+    }
+    let e = p.host.declare(&[need(Effect::Listen, &["0.0.0.0:0"])]).unwrap_err();
+    assert!(e.msg.ends_with("; the option --allow-listen=0.0.0.0:0 allows it"), "{e}");
+    assert_eq!(p.host.declare(&[need(Effect::Listen, &["*"])]).unwrap_err().code, "R011");
+    p.host.declare(&[need(Effect::Net, &[])]).unwrap();
+    fails(&p, "R011 0 is not declared: the program has to begin with needs listen(\"0\")", "listen", &[s("0")]);
+
+    let p = Project::with(&[], |o| o.listen = these(&["0.0.0.0:0"]));
+    ok(&p, "listen", &[s("0")]);
+    ok(&p, "listen", &[s("0.0.0.0:0")]);
+    for bad in ["", "localhost", "*:80", "example.com:80", "-1", "65536"] {
+        fails(&p, "R013 cannot listen on", "listen", &[s(bad)]);
+    }
+    let p = Project::new(&[]);
+    let l = ok(&p, "listen", &[s("0")]);
+    fails(&p, "has this port", "listen", &[s(&port_of(&p, &l).to_string())]);
+    let port = s(&port_of(&p, &l).to_string());
+    ok(&p, "open.close", &[l]);
+    ok(&p, "listen", &[port]);
+
+    let dir = tempfile::tempdir().unwrap();
+    let options = Options { root: dir.path().into(), listen: these(&["everywhere"]), ..Default::default() };
+    assert_eq!(LocalHost::new(options).err().unwrap().code, "R011");
+}
+
+#[test]
+fn a_plan_opens_nothing() {
+    let p = Project::with(&[], |o| o.plan = true);
+    for (name, args) in [("connect", &["127.0.0.1:1"][..]), ("listen", &["0"]), ("listen_udp", &["0"]), ("udp", &[])] {
+        p.fails("R011", "only a plan", name, args);
+    }
+}
+
+#[test]
+fn the_end_of_the_run_closes_connections() {
+    let p = Project::new(&[]);
+    let (_a, mut out) = outside(&p);
+    p.commit();
+    assert_eq!(out.read(&mut [0]).unwrap(), 0);
+}

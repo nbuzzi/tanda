@@ -3,6 +3,7 @@ use crate::net::Rule;
 use crate::{exec, paths, Allow, Options};
 use std::path::{Path, PathBuf};
 use tanda_core::foreign::plain;
+use tanda_core::net::Local;
 use tanda_core::{Effect, Error, Need};
 
 /// What is granted of one kind.
@@ -45,6 +46,7 @@ pub struct Grants {
     pub write: Scope<PathBuf>,
     pub exec: Scope<String>,
     pub net: Scope<Rule>,
+    pub listen: Scope<Local>,
     pub env: Scope<String>,
     /// As `foreign::plain` writes them
     pub lib: Scope<String>,
@@ -57,6 +59,7 @@ impl Grants {
             write: Scope::Nothing,
             exec: Scope::Nothing,
             net: Scope::Nothing,
+            listen: Scope::Nothing,
             env: Scope::Nothing,
             lib: Scope::Nothing,
         }
@@ -76,6 +79,7 @@ impl Grants {
             write: folders(&options.write, !options.read_only)?,
             exec: Scope::of(&options.exec, |s| Ok(s.to_string()))?,
             net: Scope::of(&options.net, Rule::parse)?,
+            listen: Scope::of(&options.listen, local)?,
             env: Scope::of(&options.env, |s| Ok(s.to_string()))?,
             lib: Scope::of(&options.lib, |s| Ok(library(s)))?,
         })
@@ -120,11 +124,25 @@ impl Grants {
                     }
                     all.net.add(hosts);
                 }
+                Effect::Listen => {
+                    let places = need.scope.iter().map(|place| local(place)).collect::<Result<Vec<_>, _>>()?;
+                    if let Some(i) = places.iter().position(|p| !self.listen.has(|a| a.covers(p))) {
+                        return Err(not_allowed(more(&need.scope[i]), Effect::Listen, &places[i].to_string()));
+                    }
+                    all.listen.add(places);
+                }
                 Effect::None => {}
             }
         }
         Ok(all)
     }
+}
+
+/// Where a program may listen
+fn local(text: &str) -> Result<Local, Error> {
+    Local::parse(text).ok_or_else(|| {
+        refused(format!("{text:?} is not a place to listen: write it like \"8080\", for this computer only, or \"0.0.0.0:8080\""))
+    })
 }
 
 /// A path of `needs`, also written as `src/**`.

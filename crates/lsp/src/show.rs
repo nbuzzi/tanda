@@ -144,6 +144,7 @@ pub fn builtin_help(b: &Builtin) -> String {
         Effect::Write => say("Takes `needs write(...)`"),
         Effect::Exec => say("Takes `needs exec(...)`"),
         Effect::Net => say("Takes `needs net(...)`"),
+        Effect::Listen => say("Takes `needs listen(...)`"),
         Effect::Env => say("Takes `needs env(...)`"),
         Effect::Lib => say("Takes `needs lib(...)`"),
     }
@@ -254,7 +255,8 @@ pub fn effect_help(word: &str) -> Option<&'static str> {
         "read" => "Files that the program reads: paths or folders. Inside of the project it needs no word.",
         "write" => "Files that the program changes: paths or folders.",
         "exec" => "Programs that it starts, by name, such as \"git\".",
-        "net" => "Hosts that it talks to over HTTP, such as \"api.github.com\".",
+        "net" => "Hosts that it talks to, such as \"api.github.com\" or \"localhost:5432\".",
+        "listen" => "Where it waits for others: \"8080\" for this computer only, \"0.0.0.0:8080\" for all who reach it.",
         "env" => "Variables of the environment, by name.",
         "lib" => "Libraries of the system whose functions it calls, such as \"user32\". A library can do everything that the user can.",
         _ => return None,

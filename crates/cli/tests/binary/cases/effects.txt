@@ -165,3 +165,67 @@ request("PUT", "http://127.0.0.1:9/", "x", {:}).status
 --- 1
 R011 2:1 cannot send a PUT: this is only a plan, and it would change something somewhere else
 request("PUT", "http://127.0.0.1:9/", "x", {:}).status
+
+=== a server and its clients in one program | --allow-net=127.0.0.1 --allow-listen=0
+needs listen("0"), net("127.0.0.1")
+let l = listen("0");
+let address = f"127.0.0.1:{l.port()}";
+let all = (0..5).par_map(|i| {
+  if i == 0 {
+    for _ in 1..5 {
+      let s = l.accept();
+      while let_line(s) { }
+      s.close();
+    }
+    return "served";
+  }
+  let s = connect(address);
+  s.write(f"{i} ñ\n");
+  s.read_line().expect("an answer")
+});
+fn let_line(s: Tcp) -> Bool {
+  match s.read_line() { Some(line) => { s.write(f"got {line}\n"); false }, None => false }
+}
+(all, l.wait(0), f"{l}")
+--- 0
+[["served","got 1 ñ","got 2 ñ","got 3 ñ","got 4 ñ"],false,"<Listener>"]
+
+=== one thread reads and another writes | --allow-net=127.0.0.1 --allow-listen=0
+needs listen("0"), net("127.0.0.1")
+let l = listen("0");
+let a = connect(f"127.0.0.1:{l.port()}");
+let b = l.accept();
+["read", "write"].par_map(|what| {
+  if what == "read" { return a.read_line().or("the end"); }
+  a.write("ping\n");
+  let said = b.read_line().or("");
+  b.write(f"{said} pong\n");
+  "written"
+})
+--- 0
+ping pong
+written
+
+=== packets | --allow-net=127.0.0.1 --allow-listen
+needs listen, net("127.0.0.1")
+let server = listen_udp("0");
+let client = udp();
+client.send_to(f"127.0.0.1:{server.port()}", "hello");
+let (from, data) = server.receive();
+server.reply(from, data + " you".bytes());
+(client.receive().1.text(), client.wait(0))
+--- 0
+["hello you",false]
+
+=== a plan does not listen | --allow-listen=0 --plan
+needs listen("0")
+listen("0").port()
+--- 1
+R011 2:1 cannot listen on 0: this is only a plan, and who comes cannot be known without it
+listen("0").port()
+
+=== listening is not reaching | --allow-net
+needs net, listen("0.0.0.0:8080")
+listen("0.0.0.0:8080").port()
+--- 1
+R011 needs listen("0.0.0.0:8080") is more than what the user allowed; the option --allow-listen=0.0.0.0:8080 allows it

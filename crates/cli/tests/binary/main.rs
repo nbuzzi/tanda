@@ -457,4 +457,30 @@ mod signals {
         signal(&session.child, "-TERM");
         session.child.wait().unwrap();
     }
+
+    /// The same, and then it waits for a connection that never comes.
+    const WAITS: &str = "needs write, exec, listen\nwrite(\"x\", \"1\"); let l = listen(\"0\"); exec(\"touch\", [\"started\"]);
+[1, 2].par_map(|_| l.accept().read(1))";
+
+    #[test]
+    fn a_run_that_waits_can_be_stopped() {
+        let dir = project();
+        let child = command(dir.path(), &["--allow-exec", "--allow-listen", "--seconds", "600", "-e", WAITS]);
+        let child = { child }.stderr(Stdio::piped()).spawn().unwrap();
+        wait_for(&dir.path().join("started"));
+        signal(&child, "-INT");
+        assert_eq!(child.wait_with_output().unwrap().status.code(), Some(130));
+        assert!(!dir.path().join("x").exists());
+
+        let dir = project();
+        let mut session = Session::start(dir.path(), &["--allow-exec", "--allow-listen", "--seconds", "600"]);
+        session.send(5, "tools/call", json!({"name": "tanda", "arguments": {"code": WAITS}}));
+        wait_for(&dir.path().join("started"));
+        let line = json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 5}});
+        writeln!(session.child.stdin.as_mut().unwrap(), "{line}").unwrap();
+        assert_eq!(session.call("tanda", json!({"code": "1"})), ("1".into(), false));
+        // The server only ends when no run is left.
+        assert_eq!(session.end(), 0);
+        assert!(!dir.path().join("x").exists());
+    }
 }

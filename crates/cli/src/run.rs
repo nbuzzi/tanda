@@ -251,6 +251,7 @@ fn options(set: &Settings, mode: Mode) -> Options {
         read_only: set.read_only,
         exec: allow(&set.exec),
         net: allow(&set.net),
+        listen: allow(&set.listen),
         env: allow(&set.env),
         lib: allow(&set.lib),
         plan: mode.plan,

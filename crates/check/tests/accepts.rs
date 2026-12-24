@@ -462,3 +462,24 @@ fn f(s: Tcp, u: Udp) -> [Peer] {
 1";
     assert_eq!(gives(source), "Int");
 }
+
+#[test]
+fn connections() {
+    let source = "needs net(\"localhost\", \"*.example.com\"), listen(\"0.0.0.0:0\", \"8080\")
+let l = listen(\"0\");
+let web = listen(\"localhost:8080\");
+let s = connect(f\"localhost:{l.port()}\");
+let t = connect(\"LocalHost:81\");
+let more = connect(\"a.example.com:1\");
+s.write(\"a\"); s.write(\"a\".bytes());
+if s.wait(1) && l.wait(0.5) { let r: Bytes = l.accept().read(10); }
+let u = udp();
+u.send_to(\"localhost:9\", \"x\");
+if u.wait(0) { let (from, data) = u.receive(); u.reply(from, data); }
+s.close(); u.close(); l.close();
+s.read_line()";
+    assert_eq!(gives(source), "Option<Str>");
+    // A connection may be handed on, and who uses it declares nothing.
+    assert_eq!(gives("fn f(s: Tcp) -> Bytes { s.write(\"x\"); s.read(1) }\n1"), "Int");
+    assert_eq!(gives("needs net(\"[::1]:80\")\nlet s = connect(\"[::1]:80\"); get(\"http://[::1]/\").status"), "Int");
+}

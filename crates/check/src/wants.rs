@@ -18,6 +18,8 @@ pub enum Want {
     Data,
     /// Read from JSON, YAML or TOML
     Read,
+    /// What goes over the network: Str or Bytes
+    Sent,
     /// A row to write as CSV
     Row,
     /// A row to read from CSV
@@ -62,6 +64,13 @@ impl Cx<'_> {
                 }
                 Want::Read => {
                     ("C023", format!("{ty} cannot be read from text: use Str for bytes, [Int] for a range, and no Ptr or functions"))
+                }
+                Want::Sent => {
+                    let hint = match &ty {
+                        t if holds(Want::Data, t) => ": make a text of it, as in .to_json() or str(...)",
+                        _ => "",
+                    };
+                    ("C023", format!("{ty} cannot be sent, only Str and Bytes can{hint}"))
                 }
                 Want::Row => ("C023", format!("a row of CSV is a record with simple fields or a map from Str, found {ty}")),
                 Want::ReadRow => ("C023", format!("a row of CSV is read as a record with simple fields or as {{Str: Str}}, not as {ty}")),
@@ -110,6 +119,7 @@ fn holds(want: Want, ty: &Type) -> bool {
         Want::Same | Want::Show => no_function(ty),
         Want::Data => !has(ty, &|t| matches!(t, Type::Fn(..) | Type::Bytes | Type::Ptr | Type::Open(_))),
         Want::Read => !has(ty, &|t| matches!(t, Type::Fn(..) | Type::Bytes | Type::Range | Type::Ptr | Type::Open(_))),
+        Want::Sent => matches!(ty, Type::Str | Type::Bytes),
         Want::Row => match ty {
             Type::Record(s) => s.fields.iter().all(|(_, t)| cell(t)),
             Type::Map(k, v) => **k == Type::Str && cell(v),

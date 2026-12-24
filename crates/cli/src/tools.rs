@@ -109,8 +109,9 @@ fn allowed(set: &Settings) -> String {
         None => String::new(),
         lib => format!("; {}: extern \"m\" {{ fn f(n: i32); }}", grant("lib", lib)),
     };
+    let listen = if set.listen.is_some() { format!("; {}", grant("listen", &set.listen)) } else { String::new() };
     let (exec, net, env) = (grant("exec", &set.exec), grant("net", &set.net), grant("env", &set.env));
-    format!("Allowed: files of the project{write}; {exec}; {net}; {env}{lib}.")
+    format!("Allowed: files of the project{write}; {exec}; {net}; {env}{listen}{lib}.")
 }
 
 /// The type of the value before the dot, as programs write it. "" for functions.
@@ -209,7 +210,9 @@ mod tests {
         assert!(text.ends_with("Allowed: files of the project; exec git; any net; no env."), "{text}");
         assert!(text.len() < 2900, "{} characters: every conversation pays for this", text.len());
 
-        assert!(text.contains(" bit_and/_or/_xor/_not "), "{text}");
+        assert!(text.contains(" bit_and/_or/_xor/_not ") && text.contains("Tcp: read read_line write wait\n"), "{text}");
+        let listens = about(&Settings { listen: Some(vec!["80".into()]), ..Settings::default() });
+        assert!(listens.ends_with("no env; listen 80."), "{listens}");
 
         // The form of a declaration is only there for who allowed a library, and nobody else pays for it.
         assert!(!text.contains("extern"));

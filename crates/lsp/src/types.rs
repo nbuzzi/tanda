@@ -156,7 +156,7 @@ impl Doctor<'_> {
     fn program(&self, p: &mut Program) {
         let at = self.e.span;
         if self.e.code == "C060" {
-            let kinds = ["read", "write", "exec", "net", "env", "lib"];
+            let kinds = tanda_core::Effect::ALL.map(tanda_core::Effect::word);
             let need = |kind: &&str| NeedDecl { kind: Name { text: kind.to_string(), span: at }, args: vec![], span: at };
             p.needs = kinds.iter().map(need).collect();
             return;

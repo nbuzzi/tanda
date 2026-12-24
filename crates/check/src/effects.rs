@@ -3,6 +3,7 @@ use crate::Cx;
 use std::collections::HashSet;
 use tanda_core::ast::{self, NeedDecl};
 use tanda_core::hir::{Expr, ExprKind, Part};
+use tanda_core::net::Local;
 use tanda_core::{Diag, Effect, Need, Span, Value};
 
 /// One use of a builtin that touches something. `scope` is there when its argument is a literal.
@@ -22,8 +23,6 @@ pub struct Uses {
     pub roots: Vec<crate::typing::Touch>,
 }
 
-const ORDER: [Effect; 6] = [Effect::Read, Effect::Write, Effect::Exec, Effect::Net, Effect::Env, Effect::Lib];
-
 impl crate::typing::Touch {
     pub fn call(&mut self, index: u32, span: Span) {
         if self.contract {
@@ -38,7 +37,12 @@ impl crate::typing::Touch {
 pub fn scopes(name: &str, args: &[Expr]) -> Vec<(Effect, Option<String>)> {
     let at = |i: usize, effect: Effect| {
         let scope = args.get(i).and_then(|e| match effect {
+            Effect::Net if matches!(name, "connect" | "udp.send_to") => reached(e),
             Effect::Net => host(e),
+            Effect::Listen => match &e.kind {
+                ExprKind::Const(Value::Str(s)) => Local::parse(s).map(|l| l.to_string()),
+                _ => None,
+            },
             Effect::Read | Effect::Write => path(e),
             _ => match &e.kind {
                 ExprKind::Const(Value::Str(s)) => Some(s.to_string()),
@@ -50,8 +54,8 @@ pub fn scopes(name: &str, args: &[Expr]) -> Vec<(Effect, Option<String>)> {
     match name {
         "rename" => vec![at(0, Effect::Write), at(1, Effect::Write)],
         "copy" => vec![at(0, Effect::Read), at(1, Effect::Write)],
-        // Its first argument is the method.
-        "request" => vec![at(1, Effect::Net)],
+        // The first argument is the method, or what sends.
+        "request" | "udp.send_to" => vec![at(1, Effect::Net)],
         // Its argument is the diff, and the paths are inside of it.
         "patch" => vec![(Effect::Write, None)],
         _ => {
@@ -95,6 +99,26 @@ fn host(e: &Expr) -> Option<String> {
     (!name.is_empty()).then(|| name.to_lowercase())
 }
 
+/// `example.com:80` of `connect`. `f"localhost:{port}"` is somewhere on localhost.
+fn reached(e: &Expr) -> Option<String> {
+    let text = match &e.kind {
+        ExprKind::Const(Value::Str(s)) => s.to_lowercase(),
+        ExprKind::Interp(parts) => match parts.first() {
+            Some(Part::Text(t)) if split_port(t).1.is_some() => split_port(t).0.to_lowercase(),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    (!split_port(&text).0.is_empty() && !text.contains("://")).then_some(text)
+}
+
+/// Host and port of `host:port`, `[::1]:port` or `host:port/path`
+fn split_port(text: &str) -> (&str, Option<&str>) {
+    let text = text.split('/').next().unwrap_or(text);
+    let end = if text.starts_with('[') { text.find(']').map_or(text.len(), |i| i + 1) } else { text.find(':').unwrap_or(text.len()) };
+    (&text[..end], text[end..].strip_prefix(':'))
+}
+
 /// Without `./`, empty parts and backslashes.
 fn plain(path: &str) -> String {
     let path = path.replace('\\', "/");
@@ -117,9 +141,19 @@ fn outside(effect: Effect, scope: &str, declared: &[String]) -> bool {
         }
         Effect::Net => {
             let d = d.to_lowercase();
-            let d = d.split_once("://").map_or(&*d, |(_, r)| r);
-            !(d.contains('*') || d.split([':', '/']).next() == Some(scope))
+            // The port of a whole address is not always written: the host finds it out.
+            let (d, port) = d.split_once("://").map_or_else(|| split_port(&d), |(_, r)| (split_port(r).0, None));
+            let (host, wanted) = split_port(scope);
+            let same_port = match (port, wanted) {
+                (Some(a), Some(b)) => a == b,
+                _ => true,
+            };
+            !(d.contains('*') || d == host && same_port)
         }
+        Effect::Listen => match (Local::parse(d), Local::parse(scope)) {
+            (Some(d), Some(scope)) => !d.covers(&scope),
+            _ => false,
+        },
         Effect::Exec => {
             let name = |p: &str| {
                 let p = plain(p).to_lowercase();
@@ -143,8 +177,7 @@ fn is_lacking(u: &Use, declared: &[String]) -> bool {
         Effect::Net => {
             let scope = scope.to_lowercase();
             let scope = scope.split_once("://").map_or(&*scope, |(_, rest)| rest);
-            !declared.iter().any(|d| d.eq_ignore_ascii_case(scope))
-                && outside(Effect::Net, scope.split([':', '/']).next().unwrap_or(""), declared)
+            !declared.iter().any(|d| d.eq_ignore_ascii_case(scope)) && outside(Effect::Net, split_port(scope).0, declared)
         }
         _ => outside(u.effect, scope, declared),
     }
@@ -189,7 +222,7 @@ impl Cx<'_> {
         let mut lent: Vec<Use> = vec![];
         for decl in &p.needs {
             let Some(effect) = Effect::from_word(&decl.kind.text) else {
-                let words = ORDER.map(Effect::word);
+                let words = Effect::ALL.map(Effect::word);
                 let hint = format!("there are {}", words.join(", "));
                 self.unknown("C010", &format!("needs has no \"{}\"", decl.kind.text), &decl.kind.text, decl.kind.span, &words, &hint);
                 continue;
@@ -243,7 +276,7 @@ impl Cx<'_> {
         let mut wrong: Vec<Need> = vec![];
         let mut at = None;
         let mut narrow = vec![];
-        for effect in ORDER {
+        for effect in Effect::ALL {
             let used: Vec<&&Use> = uses.iter().filter(|u| u.effect == effect).collect();
             let declared = needs.iter().find(|n| n.effect == effect);
             let lacking: Vec<&&Use> = match declared {

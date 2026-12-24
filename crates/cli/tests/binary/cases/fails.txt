@@ -388,3 +388,23 @@ f(1)
 --- 1
 R011 3:1 cannot call f: this is only a plan, and what a library does cannot be known without calling it
 f(1)
+
+=== a closed connection | --allow-listen=0
+needs listen("0")
+let l = listen("0");
+let copy = l;
+let e = try { copy.close(); l.accept() };
+print(e.is_err());
+l.port()
+--- 1
+true
+R010 6:1 this Listener is closed
+l.port()
+
+=== an item that failed ends those that wait after it | --allow-listen=0 --seconds 600
+needs listen("0")
+let l = listen("0");
+[0, 1, 2].par_map(|i| { if i == 0 { fail("first") } l.accept().read(1) })
+--- 1
+R008 3:37 first
+[0, 1, 2].par_map(|i| { if i == 0 { fail("first") } l.accept().read(1) })

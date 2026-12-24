@@ -140,7 +140,8 @@ What a program touches is seen before it runs.
 | `read` | files | paths or folders. Inside the project no `needs` is needed |
 | `write` | files | paths or folders |
 | `exec` | programs | names, such as "git" |
-| `net` | HTTP | hosts, such as "api.github.com" |
+| `net` | HTTP, TCP and UDP to others | hosts, such as "api.github.com", with a port or without |
+| `listen` | waiting for others | ports, such as "8080", with an address or without |
 | `env` | variables | names |
 | `lib` | libraries of the system | names, such as "user32", or paths |
 
@@ -167,6 +168,36 @@ Text files keep their BOM (UTF-8 or UTF-16) and their line ends. A file that is 
 
 `edit(path, old, new)`: `old` must be there exactly once. Line ends do not matter. When it is not there, R014 shows the most similar lines with their numbers; when it is there several
 times, the numbers of each.
+
+### TCP and UDP
+
+```rust
+needs net("localhost"), listen("0")
+
+let server = listen("0");
+let client = connect(f"localhost:{server.port()}");
+let other = server.accept();
+client.write("hello\n");
+other.read_line()
+```
+
+`connect` takes a host and a port from 1 to 65535; an IPv6 address stands in brackets, `"[::1]:80"`. It is allowed and declared as for HTTP, by the name as it is written, and the messages name the host with its port. All addresses of a
+name are tried, for 30 seconds together.
+
+`listen` and `listen_udp` take a place: a port, or an address with a port. **Without an address only programs on this computer can connect**: `"8080"` is `"127.0.0.1:8080"`, and so is `"localhost:8080"`. All who reach the computer can with
+`"0.0.0.0:8080"`, or `"[::]:8080"`, and that has to be written out in the program, in `needs` and in `--allow-listen`. Such a place covers the narrower ones of its port, and never the other way round. Port 0 is any that is free, which `port()`
+tells, and covers only itself. Listening does not allow reaching, nor the other way round.
+
+- `s.read(max)` waits for something and gives at most `max` bytes, and never more than 64 KB at once; empty is the end. `max` is at least 1. `s.read_line()` gives a line without `\n` or `\r\n`, also a last one without an end, and None when there is no more.
+  A line of more than 1 MB is R013, and one that is not UTF-8 is R004.
+- `s.write(x)` sends all of a Str or Bytes, and two threads that write at once do not mix. That it was sent does not say that the other side has read it. What was sent stays sent when the program fails, and `try` does not close anything.
+- **Every wait ends with the time of the run**, R009, and with Ctrl+C. `x.wait(seconds)` is for a time of one's own: true when `read`, `accept` or `receive` has something to do, which can also be the end of a connection, and false when
+  the time is over. A whole line may still take longer. `close()` in another thread ends a wait with R010.
+- `udp()` sends to whom it wants, with `net`, and receives only from the addresses that it sent to; it has a port after the first packet. `listen_udp(place)` receives from everybody, and `u.reply(from, x)` answers only an address that `receive`
+  gave: any other is R011. A packet has at most 65507 bytes. Packets can be lost or come in another order, as always with UDP.
+- With `--plan`, `connect`, `listen`, `udp` and `listen_udp` are R011: nobody can know what the others would say.
+- In `par_map`, a function that uses files, programs or the network gets a thread for each item, 16 at most, also on a computer with fewer processors, so two ends of a connection can be in two items. With more items than that, or with `--steps`,
+  which takes one item after the other, an item must not wait for a later one. When an item fails, the later ones stop waiting.
 
 ### Libraries of the system
 

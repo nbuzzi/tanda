@@ -1,4 +1,4 @@
-//! Files, programs, HTTP and the environment, for the builtins of `Run::Host`.
+//! Files, programs, HTTP, connections and the environment, for the builtins of `Run::Host`.
 //!
 //! Every use has to pass two limits: what the program declared with `needs`, and what the user allowed in `Options`. Changes to files
 //! wait in memory until `commit`, or until a program is started. The caller ends a run with `commit`, or with `rollback(0)` after an
@@ -11,6 +11,7 @@ mod net;
 mod patch;
 mod paths;
 mod project;
+mod socket;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -54,6 +55,8 @@ pub struct Options {
     pub exec: Allow,
     /// Hosts such as `api.github.com` or `*.example.com`
     pub net: Allow,
+    /// Where programs wait for others: `8080` for this computer only, `0.0.0.0:8080` for all
+    pub listen: Allow,
     pub env: Allow,
     /// Libraries such as `user32`. A path has to be allowed as it is written. Allowing a library is allowing everything.
     pub lib: Allow,
@@ -78,6 +81,7 @@ impl Default for Options {
             read_only: false,
             exec: Allow::Nothing,
             net: Allow::Nothing,
+            listen: Allow::Nothing,
             env: Allow::Nothing,
             lib: Allow::Nothing,
             plan: false,
@@ -150,7 +154,6 @@ impl LocalHost {
     }
 
     /// Keeps something open, as a value of this kind of `core::open::KINDS`.
-    #[allow(dead_code)] // until there is a first builtin that opens something
     fn keep(&self, kind: &str, thing: impl Thing) -> Result<Value, Error> {
         let value = self.open.add(kind, thing)?;
         // `stop` closes either everything that is there or, when it came first, nothing of this.
@@ -546,6 +549,13 @@ impl Host for LocalHost {
             "get" => self.http(text(args, 0)?, net::Ask { method: net::Method::GET, body: None, headers: &[], any_status: false }),
             "post" => self.post(args),
             "request" => self.request(args),
+            "connect" => self.connect(text(args, 0)?),
+            "listen" => self.listen(text(args, 0)?),
+            "udp" => self.udp(),
+            "listen_udp" => self.listen_udp(text(args, 0)?),
+            _ if name.starts_with("tcp.") => self.tcp(name, args),
+            _ if name.starts_with("listener.") => self.listener(name, args),
+            _ if name.starts_with("udp.") => self.packets(name, args),
             "env" => self.env(text(args, 0)?),
             "args" => Ok(Value::list(self.options.args.iter().map(Value::str).collect())),
             "clock" => Ok(Value::Float(self.start.elapsed().as_secs_f64())),
@@ -620,7 +630,6 @@ fn not_text(path: &str, instead: &str) -> Error {
     Error::new("R004", format!("{path} is not text in UTF-8 or UTF-16: {instead}"))
 }
 
-#[allow(dead_code)] // until there is a first builtin that opens something
 fn stopped() -> Error {
     Error::new("R009", "stopped")
 }

@@ -64,7 +64,7 @@ pub fn complete(doc: &Doc, at: usize, trigger: Option<&str>, snippets: bool) -> 
         Place::Case(of) => list.cases(&of),
         Place::Type => list.types(),
         Place::Effect => {
-            for word in ["read", "write", "exec", "net", "env", "lib"] {
+            for word in tanda_core::Effect::ALL.map(tanda_core::Effect::word) {
                 let text = if list.snippets { format!("{word}(\"$1\")$0") } else { word.into() };
                 list.add(word, 14, "effect", show::effect_help(word).unwrap_or(""), "1", text);
             }

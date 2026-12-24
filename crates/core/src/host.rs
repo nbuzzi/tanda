@@ -1,6 +1,9 @@
 //! Errors while running, and the only door to files, programs and the network.
 use crate::{Extern, Span, Type, Value};
+use std::cell::{Cell, RefCell};
 use std::fmt;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
 /// An error while a program runs. `try` turns it into `Err(msg)`.
 #[derive(Debug, Clone, PartialEq)]
@@ -41,9 +44,14 @@ pub enum Effect {
     Env,
     /// Functions of libraries of the system
     Lib,
+    /// Waiting for connections and packets from others
+    Listen,
 }
 
 impl Effect {
+    /// All that have a word, in the order in which messages name them
+    pub const ALL: [Effect; 7] = [Effect::Read, Effect::Write, Effect::Exec, Effect::Net, Effect::Listen, Effect::Env, Effect::Lib];
+
     /// The word after `needs`.
     pub fn word(self) -> &'static str {
         match self {
@@ -54,10 +62,11 @@ impl Effect {
             Effect::Net => "net",
             Effect::Env => "env",
             Effect::Lib => "lib",
+            Effect::Listen => "listen",
         }
     }
     pub fn from_word(word: &str) -> Option<Effect> {
-        [Effect::Read, Effect::Write, Effect::Exec, Effect::Net, Effect::Env, Effect::Lib].into_iter().find(|e| e.word() == word)
+        Effect::ALL.into_iter().find(|e| e.word() == word)
     }
 }
 
@@ -101,4 +110,24 @@ pub trait Host: Send + Sync {
     fn commit(&self) -> Result<Vec<Change>, Error>;
     /// One line of `print`.
     fn print(&self, line: &str);
+}
+
+thread_local! {
+    /// For a thread of `par_map`: the first item that is known to have failed, and the one that this thread works on
+    static FAILED: RefCell<Option<Arc<AtomicUsize>>> = const { RefCell::new(None) };
+    static ITEM: Cell<usize> = const { Cell::new(0) };
+}
+
+/// For `par_map`: this thread works for a list whose first failed item is in `failed`, or no longer.
+pub fn works_for(failed: Option<Arc<AtomicUsize>>) {
+    FAILED.set(failed);
+}
+/// For `par_map`: the item that comes now
+pub fn works_on(item: usize) {
+    ITEM.set(item);
+}
+/// An item before this one has failed, so nobody wants the result of this thread any more. A builtin that waits for others has to ask,
+/// because what it waits for may never come. It ends with any error then, and nobody sees it.
+pub fn given_up() -> bool {
+    FAILED.with_borrow(|failed| failed.as_ref().is_some_and(|failed| failed.load(Ordering::Relaxed) < ITEM.get()))
 }

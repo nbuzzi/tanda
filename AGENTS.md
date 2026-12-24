@@ -21,7 +21,7 @@ text ──syntax──> ast ──check──> hir ──vm──> value ──
 | `crates/check` | Names, types, effects, constants, whether a `match` is complete, and the repairs. Codes `C...`. What it lets through cannot mix up types |
 | `crates/vm` | How a checked program runs: `compile.rs` makes instructions with registers, `exec.rs` runs them. Limits of time, depth and size |
 | `crates/std` | Builtins that need only their arguments: text, numbers, JSON, CSV, YAML, TOML, lists, maps. How a value becomes text |
-| `crates/host` | Files, programs, HTTP, variables: what is allowed, changes that wait until the end, the journal, `undo` |
+| `crates/host` | Files, programs, HTTP, sockets, variables: what is allowed, changes that wait until the end, the journal, `undo` |
 | `crates/ffi` | Calls functions of libraries of the system: finds them, turns values into words of the processor and makes the call. The only place for `unsafe` code of libraries |
 | `crates/embed` | Tanda inside of a program in Rust: load once, call many times with values, and what may come in from outside. [docs/embedding.md](docs/embedding.md) |
 | `crates/cli` | The options, one run from start to end (`run.rs`), what is shown (`output.rs`), MCP (`mcp.rs`, `tools.rs`, `tool.txt`) |

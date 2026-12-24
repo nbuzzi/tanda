@@ -798,6 +798,7 @@ impl Cx<'_> {
             "list.contains" | "list.index_of" | "list.unique" => (Want::Same, 'T'),
             "print" | "str" => (Want::Show, 'T'),
             "to_json" | "to_json_pretty" | "to_yaml" => (Want::Data, 'T'),
+            "tcp.write" | "udp.send_to" | "udp.reply" => (Want::Sent, 'T'),
             "list.csv" => (Want::Row, 'T'),
             "str.csv" => (Want::ReadRow, 'T'),
             "str.json" | "str.jsonl" | "str.yaml" | "str.toml" | "json.to" => (Want::Read, 'T'),

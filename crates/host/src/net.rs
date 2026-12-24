@@ -9,6 +9,11 @@ use url::{Host, Url};
 const HOPS: usize = 10;
 const SECONDS: u64 = 30;
 
+/// The name or address of a computer, in the one form in which all are compared.
+pub fn host(name: &str) -> Option<Host> {
+    Host::parse(name).ok().filter(|_| !name.contains('*'))
+}
+
 /// `api.github.com`, `*.example.com` for everything below it, `localhost:8080`. Without a port every port is fine.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Rule {
