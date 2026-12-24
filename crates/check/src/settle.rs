@@ -4,7 +4,7 @@ use crate::typing::{bad, Kind, CAPTURED, HOLE};
 use crate::{pattern, Cx};
 use std::sync::Arc;
 use tanda_core::ast::{BinOp, Name};
-use tanda_core::hir::{Expr, ExprKind, Lambda, Part, Pat, Place, Step};
+use tanda_core::hir::{self, Expr, ExprKind, Lambda, Part, Pat, Place, Step};
 use tanda_core::types::EnumType;
 use tanda_core::value::{EnumValue, Record};
 use tanda_core::{builtins, Span, Type, Value};
@@ -290,6 +290,10 @@ impl Cx<'_> {
                 }
                 args.iter_mut().for_each(|a| self.settle(a, at));
             }
+            ExprKind::Extern(_, args) => args.iter_mut().for_each(|a| match a {
+                hir::Arg::Value(e) => self.settle(e, at),
+                hir::Arg::Place(p) => self.settle_place(p, at),
+            }),
             ExprKind::Lambda(lambda) => {
                 let lambda: &mut Lambda = Arc::make_mut(lambda);
                 // Until here `slots` is the number of its frame.

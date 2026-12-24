@@ -8,9 +8,9 @@ use common::*;
 use std::cmp::Ordering;
 use std::sync::Arc;
 use tanda_core::ast::{BinOp, UnOp};
-use tanda_core::hir::{Expr, ExprKind, Func, Lambda, Part, Pat, Place, Program, Step};
+use tanda_core::hir::{Arg, Expr, ExprKind, Func, Lambda, Part, Pat, Place, Program, Step};
 use tanda_core::value::{Key, Map, Record};
-use tanda_core::{builtins, Error, Host, Span, Type, Value};
+use tanda_core::{builtins, CType, Error, Extern, Host, Span, Type, Value};
 use tanda_std::Lib;
 use tanda_vm::{run_counted, Limits};
 
@@ -374,6 +374,32 @@ impl Simple<'_> {
                 self.count(out.len() / 1024, e.span)?;
                 Value::str(out)
             }
+            ExprKind::Extern(f, args) => {
+                let mut values = vec![];
+                let mut places = vec![];
+                for (i, arg) in args.iter().enumerate() {
+                    values.push(match arg {
+                        Arg::Value(a) => self.eval(a, env)?,
+                        Arg::Place(place) => {
+                            places.push((i, place, self.steps(place, env)?));
+                            Value::Unit
+                        }
+                    });
+                }
+                for (i, place, steps) in &places {
+                    let mut root = env[place.slot as usize].clone();
+                    let found = find(&mut root, steps).map_err(|code| stop(code, e.span))?;
+                    let Value::Bytes(bytes) = found else { panic!("{found:?}") };
+                    values[*i] = Value::Bytes(Arc::new(bytes.to_vec()));
+                }
+                self.spend(values.iter().map(size).sum())?;
+                self.count(1 + values.iter().map(weigh).sum::<usize>(), e.span)?;
+                let result = self.host.foreign(&self.program.externs[*f as usize], &mut values);
+                for (i, place, steps) in &places {
+                    *find(&mut env[place.slot as usize], steps).unwrap_or_else(|code| panic!("{code}")) = values[*i].clone();
+                }
+                result.map_err(|error| stop(error.code, e.span))?
+            }
             ExprKind::Builtin { id, change, args, .. } => {
                 let name = builtins::ALL[*id as usize].name;
                 let steps = change.as_ref().map_or(Ok(vec![]), |place| self.steps(place, env))?;
@@ -658,13 +684,17 @@ struct Maker {
 fn ints_() -> Type {
     list_of(Int)
 }
+fn many_bytes() -> Type {
+    list_of(Bytes)
+}
 fn table() -> Type {
     map_of(Int, ints_())
 }
 
 impl Maker {
     fn ty(&mut self) -> Type {
-        [Int, Int, Bool, Str, ints_(), ints_(), table(), option_of(ints_()), option_of(Int), point()][self.random.below(10)].clone()
+        let all = [Int, Int, Bool, Str, ints_(), ints_(), table(), option_of(ints_()), option_of(Int), point(), Bytes, many_bytes()];
+        all[self.random.below(12)].clone()
     }
 
     fn var(&mut self, ty: &Type, change: bool) -> Option<u32> {
@@ -705,6 +735,7 @@ impl Maker {
             (Int, 1) => Some((self.var(&point(), true)?, vec![Step::Field(small as u32 % 2)])),
             (Int, _) if self.random.one_in(2) => Some((self.var(&table(), true)?, vec![Step::Index(int(small)), Step::Index(at)])),
             (t, 0 | 1) if *t == ints_() => Some((self.var(&table(), true)?, vec![Step::Index(at)])),
+            (Bytes, 0) => Some((self.var(&many_bytes(), true)?, vec![Step::Index(at)])),
             _ => Some((self.var(ty, true)?, vec![])),
         }
     }
@@ -716,7 +747,8 @@ impl Maker {
             return set(self.new_var(ty, true), value);
         }
         let depth = depth - 1;
-        match self.random.below(16) {
+        match self.random.below(18) {
+            16 | 17 if !self.quiet => self.mix(depth).unwrap_or_else(unit),
             0..=3 => {
                 let ty = self.ty();
                 let value = self.expr(&ty, depth);
@@ -814,6 +846,16 @@ impl Maker {
             }
             _ => self.over("list.each", &Unit, Unit, depth),
         }
+    }
+
+    /// A function of a library. What it writes into can also be what it reads, before and after.
+    fn mix(&mut self, depth: usize) -> Option<Expr> {
+        let a = self.expr(&Int, depth);
+        let b = self.expr(&Bytes, depth);
+        let (slot, path) = self.step(&Bytes, depth)?;
+        let args = vec![Arg::Value(a), Arg::Value(b), Arg::Place(place(slot, path))];
+        let call = e(ExprKind::Extern(0, args), Int);
+        Some(set(self.new_var(Int, true), call))
     }
 
     /// `list.NAME(f)` for a function that gets an Int. Mostly a lambda that is written there, and sometimes a name.
@@ -1028,6 +1070,15 @@ impl Maker {
                 }
                 _ => bin(Add, self.expr(&Str, depth), self.expr(&Str, depth)),
             },
+            Bytes if self.random.one_in(2) => lib("str.bytes", vec![self.expr(&Str, depth)], Bytes),
+            Bytes => {
+                let list = self.expr(&many_bytes(), depth);
+                let at = self.expr(&Int, depth);
+                index(list, at, Bytes)
+            }
+            Type::List(of) if **of == Bytes => {
+                e(ExprKind::List((0..self.random.below(4)).map(|_| self.expr(&Bytes, depth)).collect()), many_bytes())
+            }
             Type::List(_) => match self.random.below(16) {
                 0 | 1 => bin(Add, self.expr(&ints_(), depth), self.expr(&ints_(), depth)),
                 2 => self.over("list.map", &Int, ints_(), depth),
@@ -1093,6 +1144,8 @@ impl Maker {
             Int => int(if self.random.one_in(30) { i64::MAX - n.max(0) } else { n }),
             Bool => boolean(n > 1),
             Str => text(["", "a", "bc", "ñ", "a text that is longer than the others"][self.random.below(5)]),
+            Bytes => lib("str.bytes", vec![self.literal(&Str)], Bytes),
+            Type::List(of) if **of == Bytes => e(ExprKind::List((0..n.max(0)).map(|_| self.literal(&Bytes)).collect()), ty.clone()),
             Type::List(_) => e(ExprKind::List((0..n.max(0)).map(int).collect()), ty.clone()),
             Type::Map(..) => map(Int, ints_(), vec![(int(n), e(ExprKind::List(vec![int(n)]), ints_()))]),
             Type::Option(_) if n < 1 => e(ExprKind::Variant(0, vec![]), ty.clone()),
@@ -1145,7 +1198,14 @@ fn make(seed: u64) -> Program {
     // The arguments of the others are variables here.
     let start = vec![set(0, e(ExprKind::List(vec![int(1), int(2), int(3)]), ints_())), set(1, int(2)), main.body];
     main.body = block(start);
-    Program { needs: vec![], funcs: maker.funcs, main, tests: vec![] }
+    let mix = Extern {
+        lib: "a".into(),
+        name: "mix".into(),
+        params: vec![CType::I32, CType::In, CType::Out],
+        result: Some(CType::I64),
+        span: Default::default(),
+    };
+    Program { needs: vec![], externs: vec![Arc::new(mix)], funcs: maker.funcs, main, tests: vec![] }
 }
 
 /// A program as text, for the message when something differs.
@@ -1178,6 +1238,13 @@ fn src(e: &Expr) -> String {
         ExprKind::Binary(op, a, b) => format!("({} {op:?} {})", src(a), src(b)),
         ExprKind::Call(f, args) => format!("f{f}({})", all(args)),
         ExprKind::CallValue(f, args) => format!("{}({})", src(f), all(args)),
+        ExprKind::Extern(_, args) => {
+            let args = args.iter().map(|a| match a {
+                Arg::Value(e) => src(e),
+                Arg::Place(p) => format!("&{}", place(p)),
+            });
+            format!("mix({})", args.collect::<Vec<_>>().join(", "))
+        }
         ExprKind::Builtin { id, change, args, .. } => {
             let place = change.as_ref().map_or(String::new(), place);
             format!("{}({place}; {})", builtins::ALL[*id as usize].name, all(args))

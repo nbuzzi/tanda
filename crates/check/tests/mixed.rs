@@ -22,6 +22,7 @@ const PARTS: &[&str] = &[
     "let fs = [|x: Int| x, |x| x * 2]; fs.map(|h| h(3)).sum()",
     "[[1], [2, 3]].flatten().enumerate().map(|(i, x)| { let y = i * x; y - 1 }).unique().rev()",
     "let mut r = {a: [1], b: {c: \"x\"}}; r.a.push(2); r.b.c += \"y\"; r.a[-1] = 5; let z = {b: r.b, a: r.a}; r == z",
+    "needs lib(\"a\")\nextern \"a\" { fn sum(x: i32, y: f64) -> f64; fn text(s: cstr) -> cstr; fn fill(out: out bytes, from: in bytes); fn at() -> ptr; }\nlet mut r = {b: \"ab\".bytes(), n: 1}; let old = r.b; fill(r.b, old); let p = at(); (sum(r.n, 2), text(\"a\").or(\"\"), r.b == old, p == Ptr::NULL, r.b.len())",
     "let u = [3, 1, 2].sort_by(|x| (x % 2, x)).group_by(|x| x > 1); u[true].zip(0..2)",
 ];
 

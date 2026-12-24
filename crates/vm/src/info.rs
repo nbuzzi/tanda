@@ -2,12 +2,12 @@
 //! value can be handed over instead of shared, and which variables are changed.
 use std::ptr::null;
 use tanda_core::ast::BinOp;
-use tanda_core::hir::{Expr, ExprKind, Func, Lambda, Part, Pat, Place, Step};
+use tanda_core::hir::{Arg, Expr, ExprKind, Func, Lambda, Part, Pat, Place, Step};
 use tanda_core::Type;
 
 /// Kinds of values that own memory. Sharing one of these makes a later change copy it.
 pub fn heap(ty: &Type) -> bool {
-    !matches!(ty, Type::Unit | Type::Bool | Type::Int | Type::Float | Type::Range | Type::Never)
+    !matches!(ty, Type::Unit | Type::Bool | Type::Int | Type::Float | Type::Range | Type::Ptr | Type::Never)
 }
 
 #[derive(Default)]
@@ -58,6 +58,7 @@ impl Info {
         let found = match &e.kind {
             ExprKind::Local(s) => *s == slot && (std::ptr::eq(self.last[slot as usize], e) || self.replaced.contains(&(e as *const _))),
             ExprKind::Assign { place, .. } | ExprKind::Builtin { change: Some(place), .. } => place.slot == slot,
+            ExprKind::Extern(_, args) => args.iter().any(|a| matches!(a, Arg::Place(place) if place.slot == slot)),
             _ => false,
         };
         found || any(e, &mut |child| self.disturbs(child, slot))
@@ -91,6 +92,17 @@ impl Info {
                 self.steps(place);
                 args.iter().for_each(|a| self.walk(a));
                 self.change(place.slot as usize);
+            }
+            ExprKind::Extern(_, args) => {
+                args.iter().for_each(|a| match a {
+                    Arg::Value(e) => self.walk(e),
+                    Arg::Place(place) => self.steps(place),
+                });
+                args.iter().for_each(|a| {
+                    if let Arg::Place(place) = a {
+                        self.change(place.slot as usize);
+                    }
+                });
             }
             ExprKind::Lambda(lambda) => lambda.captures.iter().for_each(|slot| self.last[*slot as usize] = null()),
             ExprKind::While(cond, body) => self.inside(|me| {
@@ -188,6 +200,15 @@ pub fn indexes(place: &Place) -> impl Iterator<Item = &Expr> {
     })
 }
 
+/// What is evaluated for an argument of a function of a library
+pub fn parts(arg: &Arg) -> impl Iterator<Item = &Expr> {
+    let (value, place) = match arg {
+        Arg::Value(e) => (Some(e), None),
+        Arg::Place(place) => (None, Some(place)),
+    };
+    value.into_iter().chain(place.into_iter().flat_map(indexes))
+}
+
 /// Asks about the parts of an expression in the order in which they run, until one says yes. Does not go into lambdas.
 fn any(e: &Expr, ask: &mut dyn FnMut(&Expr) -> bool) -> bool {
     use ExprKind::*;
@@ -210,6 +231,7 @@ fn any(e: &Expr, ask: &mut dyn FnMut(&Expr) -> bool) -> bool {
         Assign { place, value, .. } => indexes(place).any(&mut *ask) || ask(value),
         CallValue(f, args) => ask(f) || args.iter().any(ask),
         Builtin { change, args, .. } => change.iter().flat_map(indexes).any(&mut *ask) || args.iter().any(ask),
+        Extern(_, args) => args.iter().flat_map(parts).any(ask),
         Map(pairs) => pairs.iter().any(|(k, v)| ask(k) || ask(v)),
         Update { base, fields } => ask(base) || fields.iter().any(|(_, v)| ask(v)),
         If(a, b, c) => ask(a) || ask(b) || c.as_ref().is_some_and(|c| ask(c)),

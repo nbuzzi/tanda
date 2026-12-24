@@ -57,7 +57,9 @@ impl Cx<'_> {
                     let hint = if has(&ty, &|t| *t == Type::Bytes) { ": turn the bytes into text with .text() or .base64()" } else { "" };
                     ("C023", format!("{ty} does not fit in JSON{hint}"))
                 }
-                Want::Read => ("C023", format!("{ty} cannot be read from text: use Str for bytes, [Int] for a range, and no functions")),
+                Want::Read => {
+                    ("C023", format!("{ty} cannot be read from text: use Str for bytes, [Int] for a range, and no Ptr or functions"))
+                }
                 Want::Row => ("C023", format!("a row of CSV is a record with simple fields or a map from Str, found {ty}")),
                 Want::ReadRow => ("C023", format!("a row of CSV is read as a record with simple fields or as {{Str: Str}}, not as {ty}")),
             };
@@ -103,8 +105,8 @@ fn holds(want: Want, ty: &Type) -> bool {
             _ => matches!(ty, Type::Int | Type::Str | Type::Bool),
         },
         Want::Same | Want::Show => no_function(ty),
-        Want::Data => !has(ty, &|t| matches!(t, Type::Fn(..) | Type::Bytes)),
-        Want::Read => !has(ty, &|t| matches!(t, Type::Fn(..) | Type::Bytes | Type::Range)),
+        Want::Data => !has(ty, &|t| matches!(t, Type::Fn(..) | Type::Bytes | Type::Ptr)),
+        Want::Read => !has(ty, &|t| matches!(t, Type::Fn(..) | Type::Bytes | Type::Range | Type::Ptr)),
         Want::Row => match ty {
             Type::Record(s) => s.fields.iter().all(|(_, t)| cell(t)),
             Type::Map(k, v) => **k == Type::Str && cell(v),

@@ -12,6 +12,8 @@ pub enum Type {
     Bytes,
     /// Data whose shape is only known when it runs. A field that is not there is an error, never an empty value.
     Json,
+    /// An address that a library gave, or null. It can be kept, compared with `==` and given back, and nothing else.
+    Ptr,
     /// `0..n`. Accepted wherever `[Int]` is.
     Range,
     List(Box<Type>),
@@ -66,6 +68,7 @@ impl fmt::Display for Type {
             Type::Str => write!(f, "Str"),
             Type::Bytes => write!(f, "Bytes"),
             Type::Json => write!(f, "Json"),
+            Type::Ptr => write!(f, "Ptr"),
             Type::Range => write!(f, "Range"),
             Type::List(t) => write!(f, "[{t}]"),
             Type::Map(k, v) => write!(f, "{{{k}: {v}}}"),
@@ -155,6 +158,7 @@ pub fn parse(text: &str) -> Type {
         "Str" => return Type::Str,
         "Bytes" => return Type::Bytes,
         "Json" => return Type::Json,
+        "Ptr" => return Type::Ptr,
         "Range" => return Type::Range,
         _ => {}
     }

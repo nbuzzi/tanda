@@ -94,6 +94,7 @@ fn kind(value: &Value) -> &'static str {
         Value::Float(_) => "Float",
         Value::Str(_) => "Str",
         Value::Bytes(_) => "Bytes",
+        Value::Ptr(_) => "a Ptr",
         Value::Range(..) => "a range",
         Value::List(_) => "a list",
         Value::Map(_) => "a map",

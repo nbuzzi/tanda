@@ -1,5 +1,5 @@
 //! Errors while running, and the only door to files, programs and the network.
-use crate::{Span, Type, Value};
+use crate::{Extern, Span, Type, Value};
 use std::fmt;
 
 /// An error while a program runs. `try` turns it into `Err(msg)`.
@@ -26,7 +26,7 @@ impl fmt::Display for Error {
 
 /// `R001` whole number out of range or divided by zero, `R002` index or key that is not there, `R003` field that is not in the data,
 /// `R004` text or data that cannot be read as asked, `R005` assert, `R006` requires, `R007` ensures, `R008` fail() or an empty
-/// Option/Result, `R009` too much work, memory or depth, `R010` file, `R011` not allowed, `R012` program, `R013` network, `R014` edit
+/// Option/Result, `R009` too much work, memory or depth, `R010` file, `R011` not allowed, `R012` program or library, `R013` network, `R014` edit
 /// that does not fit in exactly one place.
 pub const CODES: &[&str] =
     &["R001", "R002", "R003", "R004", "R005", "R006", "R007", "R008", "R009", "R010", "R011", "R012", "R013", "R014"];
@@ -39,6 +39,8 @@ pub enum Effect {
     Exec,
     Net,
     Env,
+    /// Functions of libraries of the system
+    Lib,
 }
 
 impl Effect {
@@ -51,10 +53,11 @@ impl Effect {
             Effect::Exec => "exec",
             Effect::Net => "net",
             Effect::Env => "env",
+            Effect::Lib => "lib",
         }
     }
     pub fn from_word(word: &str) -> Option<Effect> {
-        [Effect::Read, Effect::Write, Effect::Exec, Effect::Net, Effect::Env].into_iter().find(|e| e.word() == word)
+        [Effect::Read, Effect::Write, Effect::Exec, Effect::Net, Effect::Env, Effect::Lib].into_iter().find(|e| e.word() == word)
     }
 }
 
@@ -83,6 +86,12 @@ pub struct Change {
 pub trait Host: Send + Sync {
     /// Runs the builtin of this name, one whose effect is not None. `types` are its type arguments.
     fn call(&self, name: &str, args: &[Value], types: &[Type]) -> Result<Value, Error>;
+    /// Calls a function of a library. The arguments fit its declaration. The ones for `out bytes` are changed in place, also when the
+    /// call then ends with an error, and nobody else sees that change. A host without libraries does not need to say anything.
+    fn foreign(&self, function: &Extern, args: &mut [Value]) -> Result<Value, Error> {
+        let _ = args;
+        Err(Error::new("R011", format!("{}: there are no libraries of the system here", function.name)))
+    }
     /// Called once, before the program runs.
     fn declare(&self, needs: &[Need]) -> Result<(), Error>;
     fn savepoint(&self) -> usize;

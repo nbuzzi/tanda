@@ -20,7 +20,7 @@ pub struct Uses {
     pub roots: Vec<crate::typing::Touch>,
 }
 
-const ORDER: [Effect; 5] = [Effect::Read, Effect::Write, Effect::Exec, Effect::Net, Effect::Env];
+const ORDER: [Effect; 6] = [Effect::Read, Effect::Write, Effect::Exec, Effect::Net, Effect::Env, Effect::Lib];
 
 impl crate::typing::Touch {
     pub fn call(&mut self, index: u32, span: Span) {
@@ -124,6 +124,7 @@ fn outside(effect: Effect, scope: &str, declared: &[String]) -> bool {
             };
             name(d) != name(scope)
         }
+        Effect::Lib => tanda_core::foreign::plain(d) != tanda_core::foreign::plain(scope),
         _ => !d.eq_ignore_ascii_case(scope),
     })
 }
@@ -178,6 +179,7 @@ impl Cx<'_> {
             }
         }
         self.contracts(uses);
+        self.several(uses);
 
         let mut seen: HashSet<u32> = HashSet::new();
         let mut open: Vec<u32> = vec![];
@@ -280,7 +282,8 @@ impl Cx<'_> {
         };
         for touch in &uses.funcs {
             for u in &touch.contract_uses {
-                self.error("C061", u.span, format!("a contract may not {}: it only looks at its arguments and at result", u.effect.word()));
+                let what = if u.effect == Effect::Lib { "call a library" } else { u.effect.word() };
+                self.error("C061", u.span, format!("a contract may not {what}: it only looks at its arguments and at result"));
             }
             for (index, span) in &touch.contract_calls {
                 if let Some(effect) = touches(*index) {
@@ -289,6 +292,33 @@ impl Cx<'_> {
                 }
             }
         }
+    }
+
+    /// `par_map` runs its function in several threads, and many libraries belong to one.
+    fn several(&mut self, uses: &Uses) {
+        for touch in uses.funcs.iter().chain(&uses.roots) {
+            for (start, span) in &touch.several {
+                let mut seen = HashSet::new();
+                let mut open = vec![*start];
+                while let Some(index) = open.pop() {
+                    if !seen.insert(index) {
+                        continue;
+                    }
+                    let inner = &uses.funcs[index as usize];
+                    if inner.uses.iter().any(|u| u.effect == Effect::Lib) {
+                        let (name, start) = (&self.sigs[index as usize].name, &self.sigs[*start as usize].name);
+                        let what = if name == start { name.clone() } else { format!("{start}, which calls {name},") };
+                        self.no_library(*span, &format!("{what} uses a library"));
+                        break;
+                    }
+                    open.extend(&inner.calls);
+                }
+            }
+        }
+    }
+
+    pub fn no_library(&mut self, span: Span, what: &str) {
+        self.error("C062", span, format!("{what}, and many libraries belong to one thread: use .map(...) instead of .par_map(...)"));
     }
 }
 

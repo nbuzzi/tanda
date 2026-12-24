@@ -3,7 +3,7 @@ use crate::lexer::{Lexed, Tok, Token};
 use crate::MAX_ERRORS;
 use std::collections::HashSet;
 use tanda_core::ast::*;
-use tanda_core::{Diag, Span};
+use tanda_core::{closest, CType, Diag, Span};
 
 /// How deep a program may be nested, where a block and an expression count as one each. It also bounds the height of the tree, so that everything that walks over it later is safe.
 pub(crate) const MAX_DEPTH: usize = 200;
@@ -541,6 +541,7 @@ impl<'a> Parser<'a> {
                 self.needs()?;
                 self.at_top(top, start, "`needs` stands outside of functions and blocks");
             }
+            (Tok::Name("extern"), Tok::Str(_) | Tok::Word("{" | "fn")) => self.library()?,
             (Tok::Name("test"), Tok::Str(text)) => {
                 self.at += 2;
                 let name = self.text(text);
@@ -581,7 +582,7 @@ impl<'a> Parser<'a> {
     fn needs(&mut self) -> P<()> {
         self.bump();
         loop {
-            let kind = self.name("read, write, exec, net or env")?;
+            let kind = self.name("read, write, exec, net, env or lib")?;
             let mut args = vec![];
             if self.is("(") {
                 args = self
@@ -597,6 +598,118 @@ impl<'a> Parser<'a> {
                 return Ok(());
             }
         }
+    }
+
+    /// `extern "user32" { fn GetSystemMetrics(index: i32) -> i32; }`
+    fn library(&mut self) -> P<()> {
+        self.bump();
+        let Tok::Str(text) = self.tok() else { return Err(self.unexpected("the name of a library in quotes")) };
+        let span = self.span();
+        let lib = (self.text(text), span);
+        if lib.0.is_empty() || lib.0.contains('\0') {
+            let diag = Diag::new("P001", span, "this is not the name of a library: it is empty or has a zero character");
+            return Err(self.error(diag));
+        }
+        if matches!(lib.0.as_str(), "C" | "C-unwind" | "cdecl" | "stdcall" | "system" | "sysv64" | "win64") {
+            let msg =
+                format!("{:?} is a way to call and no library: write its file, as in extern \"user32\" or extern \"libm.so.6\"", lib.0);
+            return Err(self.error(Diag::new("P007", span, msg)));
+        }
+        self.bump();
+        let open = self.at;
+        let whole = self.eat("{");
+        if !whole {
+            let stop = self.unexpected("`{`");
+            // The functions are read all the same, so that this is the only message.
+            if !self.is("fn") {
+                return Err(stop);
+            }
+        }
+        while if whole { !self.is("}") } else { self.is("fn") } {
+            if self.is_name("pub") {
+                self.bump();
+            }
+            let start = self.span();
+            if !self.eat("fn") {
+                return Err(self.close(open, "}", "`fn`").err().unwrap_or(Stop));
+            }
+            let name = self.name("the name of the function")?;
+            if !self.is("(") {
+                return Err(self.unexpected("`(`"));
+            }
+            let (params, _) = self.list(")", |p| {
+                let name = p.field_name()?;
+                if !p.eat(":") {
+                    return Err(p.unexpected(&format!("`:` and the type of `{}`", name.text)));
+                }
+                Ok((name, p.c_type(false)?))
+            })?;
+            let result = if self.eat("->") { Some(self.c_type(true)?) } else { None };
+            self.program.externs.push(ExternDecl { lib: lib.clone(), name, params, result, span: self.since(start) });
+            if !self.is("}") {
+                self.expect(";")?;
+            }
+            while self.eat(";") {}
+        }
+        if !whole {
+            self.eat("}");
+            return Ok(());
+        }
+        self.close(open, "}", "`fn`")
+    }
+
+    /// A type of C. The types of the language are not accepted here, because each of them could be several.
+    fn c_type(&mut self, result: bool) -> P<CType> {
+        let start = self.span();
+        let lent = match self.tok() {
+            Tok::Word("in") => Some(CType::In),
+            Tok::Name("out") => Some(CType::Out),
+            _ => None,
+        };
+        if let Some(lent) = lent {
+            self.bump();
+            if !self.is_name("bytes") {
+                return Err(self.unexpected("`bytes`"));
+            }
+            self.bump();
+            if result {
+                let msg = "memory of a library is no result: write ptr, or cstr or wstr for a text";
+                let diag = Diag::new("P007", self.since(start), msg);
+                return Err(self.error(diag));
+            }
+            return Ok(lent);
+        }
+        let word = match self.tok() {
+            Tok::Name(word) => word,
+            Tok::Word("*" | "&") => {
+                let msg = "a pointer is ptr, a text cstr or wstr, and lent memory `in bytes` or `out bytes`";
+                return Err(self.error(Diag::new("P007", start, msg)));
+            }
+            _ => return Err(self.unexpected("a type of C, such as i32")),
+        };
+        if let Some(found) = CType::from_word(word) {
+            self.bump();
+            return Ok(found);
+        }
+        let all: Vec<&str> = CType::ALL.iter().map(|t| t.word()).collect();
+        let fix = match word {
+            "Int" | "isize" | "long_long" => Some("i64"),
+            "Float" | "double" => Some("f64"),
+            "float" => Some("f32"),
+            "int" | "c_int" | "BOOL" => Some("i32"),
+            "usize" | "size_t" => Some("u64"),
+            "Bool" => Some("bool"),
+            "Str" | "String" | "str" => Some("cstr"),
+            "Ptr" | "HANDLE" | "HWND" => Some("ptr"),
+            "Bytes" | "bytes" => None,
+            _ => closest(word, all.iter().copied()),
+        };
+        let msg = format!("{word} is not a type of C here, there are {}", all.join(", "));
+        let mut diag = Diag::new("P001", start, msg);
+        if let Some(fix) = fix {
+            diag = diag.fix(start, fix);
+        }
+        Err(self.error(diag))
     }
 
     fn constant(&mut self) -> P<()> {
