@@ -193,10 +193,23 @@ fn an_operator_that_gives_an_int() {
     is("let f = |a| { match -a { -2 => 1, _ => 2 } }; f(d)", "1");
     is("let f = |a, b| { match a + b { \"é\" => 1, _ => 2 } }; f(d, e)", "1");
     is("let f = |a, b| a * b; (f(d, e), f(e, e))", "(6, 9)");
+    // The `if` asks what `a` is before the call says it.
+    let (six, asks) = ("6 => 1, _ => 2", "let s = if true { a } else { b };");
+    for (sum, arms, call, out) in [
+        ("a * b", six, "f(d, e)", "1"),
+        ("a * b", six, "f(2, 3)", "1"),
+        ("a - b", "-1 => 1, _ => 2", "f(d, e)", "1"),
+        ("-a", "-2 => 1, _ => 2", "f(d, e)", "1"),
+        ("a + b", "\"é\" => 1, _ => 2", "f(d, e)", "1"),
+        ("a + b", "\"éx\" => 1, _ => 2", "f(\"é\", \"x\")", "1"),
+    ] {
+        is(&format!("let f = |a, b| {{ let r = match {sum} {{ {arms} }}; {asks} r }}; {call}"), out);
+    }
     // A side that is known to be an Int on the left is enough, and one on the right is not.
     is("let mut n = 0; for i in [] { match 7 - i { 0 => { }, _ => { } } let v = if true { i } else { 3.5 }; n += 1; } n", "0");
     let k = "struct K { x: Int }\nimpl K { fn mul(self, k: Int) -> Int { self.x * k } }\n";
     is(&format!("{k}let f = |a| {{ match a * 3 {{ 12 => 1, _ => 2 }} }}; f(K {{ x: 4 }})"), "1");
+    is(&format!("{k}let f = |a, b| {{ let r = match a * 3 {{ 12 => 1, _ => 2 }}; {asks} r }}; f(K {{ x: 4 }}, K {{ x: 5 }})"), "1");
     // When nothing else says it, they are Ints.
     for rest in ["i - j", "i * j", "-i", "i - 1", "(i - j) * i"] {
         is(&format!("let mut n = 0; for i in [] {{ for j in [] {{ match {rest} {{ 0 => {{ }}, _ => {{ }} }} n += 1; }} }} n"), "0");
