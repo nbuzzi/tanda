@@ -31,6 +31,8 @@ pub enum Type {
     Var(u32),
     /// `T` in a signature. Never leaves the checker.
     Param(char),
+    /// A type parameter of a function of the program, while its body is checked. Never leaves the checker.
+    Letter(Arc<str>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -98,6 +100,7 @@ impl fmt::Display for Type {
             Type::Never => write!(f, "!"),
             Type::Var(_) => write!(f, "_"),
             Type::Param(c) => write!(f, "{c}"),
+            Type::Letter(name) => write!(f, "{name}"),
         }
     }
 }

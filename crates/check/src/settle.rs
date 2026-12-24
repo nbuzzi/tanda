@@ -1,6 +1,7 @@
 //! What waits for a type, and the last walk over a body: holes are filled in, slots get their numbers and types are final.
 use crate::calls::{Arg, Recv};
 use crate::typing::{bad, Kind, CAPTURED, HOLE};
+use crate::wants::Want;
 use crate::{pattern, Cx};
 use std::sync::Arc;
 use tanda_core::ast::{BinOp, Name};
@@ -211,10 +212,13 @@ impl Cx<'_> {
             }
         }
         let clean = self.errors.len() == before;
+        self.f.clean = clean;
         for (spec, ty, span) in std::mem::take(&mut self.f.formats) {
             let known = self.closed(&ty);
             // A type that nobody knows was reported already.
-            if clean {
+            if let (true, Type::Letter(letter)) = (clean, &known) {
+                self.needs(Want::Format(Arc::from(&*spec)), letter.clone(), span);
+            } else if clean {
                 if let Err(error) = tanda_std::check_format(&spec, &known) {
                     self.error("C023", span, error.msg);
                 }
@@ -266,14 +270,18 @@ impl Cx<'_> {
         }
         e.ty = self.closed(&e.ty);
         match &mut e.kind {
-            ExprKind::Const(_) | ExprKind::FuncRef(_) | ExprKind::Break | ExprKind::Continue => {}
+            ExprKind::Const(_) | ExprKind::Break | ExprKind::Continue => {}
+            ExprKind::FuncRef(id) => *id = self.site(*id),
             ExprKind::Local(slot) => *slot = self.place(*slot, at),
             ExprKind::Block { items, .. }
             | ExprKind::List(items)
             | ExprKind::Tuple(items)
             | ExprKind::Record(items)
-            | ExprKind::Variant(_, items)
-            | ExprKind::Call(_, items) => items.iter_mut().for_each(|i| self.settle(i, at)),
+            | ExprKind::Variant(_, items) => items.iter_mut().for_each(|i| self.settle(i, at)),
+            ExprKind::Call(id, args) => {
+                *id = self.site(*id);
+                args.iter_mut().for_each(|a| self.settle(a, at));
+            }
             ExprKind::Let { pat, value } => {
                 self.settle_pat(pat, at);
                 self.settle(value, at);
@@ -308,10 +316,11 @@ impl Cx<'_> {
                 }
                 args.iter_mut().for_each(|a| self.settle(a, at));
             }
-            ExprKind::Extern(_, args) | ExprKind::Lend(_, args) => args.iter_mut().for_each(|a| match a {
-                hir::Arg::Value(e) => self.settle(e, at),
-                hir::Arg::Place(p) => self.settle_place(p, at),
-            }),
+            ExprKind::Extern(_, args) => self.settle_args(args, at),
+            ExprKind::Lend(id, args) => {
+                *id = self.site(*id);
+                self.settle_args(args, at);
+            }
             ExprKind::Within { parts, body } => {
                 for one in parts {
                     one.slot = self.place(one.slot, at);
@@ -383,6 +392,13 @@ impl Cx<'_> {
             }),
         }
         fold(e);
+    }
+
+    fn settle_args(&mut self, args: &mut [hir::Arg], at: usize) {
+        args.iter_mut().for_each(|a| match a {
+            hir::Arg::Value(e) => self.settle(e, at),
+            hir::Arg::Place(p) => self.settle_place(p, at),
+        });
     }
 
     fn settle_place(&mut self, place: &mut Place, at: usize) {

@@ -88,6 +88,9 @@ b: 1
 | `let e = &mut xs[0]; e.life -= 3;` | `xs[0].life -= 3;`: `e` sería una copia, y cambiarla es un error |
 | `for e in &mut xs { e.hit(3); }`, `match self { Hero(p) => p.hit(3), ... }` | lo mismo ([Funciones](/es/functions/#cada-elemento-o-lo-que-hay-en-un-caso)) |
 | `if let Some(e) = xs.get_mut(0) { e.hit(3); }` | `xs[0].hit(3);`, con `if xs.len() > 0` cuando puede no estar |
+| `fn largest<T: PartialOrd>(xs: &[T]) -> &T` | lo mismo; los límites se pueden omitir ([Funciones](/es/functions/#funciones-para-muchos-tipos)) |
+| `fn show<T: Draw>(x: T) { x.draw() }` | `fn show<T>(x: T, draw: fn(T)) { draw(x) }` |
+| `Rc<RefCell<Node>>` | las cosas en una lista, y sus posiciones en otra parte |
 | `trait Draw`, `impl Draw for Row` | un `enum` de los tipos, y un método con `match self` |
 
 ## Trampas
@@ -127,5 +130,5 @@ Y `xs[-1]` es el último elemento, así que una cuenta equivocada que da `-1` en
 
 ## Lo que no hay
 
-Traits, genéricos propios, lifetimes, macros propias, `mod`, crates, `async`, threads, `unsafe`, `while let`, patrones para listas y enums que se contienen a sí mismos. Para
+Traits, structs y enums con parámetros de tipo, macros propias, `mod`, crates, `async`, threads, `unsafe`, `while let`, patrones para listas y enums que se contienen a sí mismos. Para
 hacer varias llamadas a la vez está `par_map`, y [`use "lib/a.tanda";`](/es/functions/#funciones-de-otro-archivo) toma otro archivo.

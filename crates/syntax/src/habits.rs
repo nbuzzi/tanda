@@ -86,6 +86,37 @@ pub(crate) fn foreign_word(word: &str) -> Option<&'static str> {
     })
 }
 
+/// Bounds of a type parameter that can be left out, as the checker finds out what a function needs
+pub(crate) fn is_bound(name: &str) -> bool {
+    let of_types = [
+        "Clone",
+        "Copy",
+        "Debug",
+        "Default",
+        "Deserialize",
+        "DeserializeOwned",
+        "Display",
+        "Eq",
+        "Hash",
+        "Ord",
+        "PartialEq",
+        "PartialOrd",
+        "Send",
+        "Serialize",
+        "Sized",
+        "Sync",
+        "ToString",
+        "Unpin",
+    ];
+    let of_numbers = ["Add", "AddAssign", "Div", "DivAssign", "Mul", "MulAssign", "Neg", "Product", "Rem", "Sub", "SubAssign", "Sum"];
+    of_types.contains(&name) || of_numbers.contains(&name)
+}
+
+/// For `T: Draw`, `dyn Draw` and `impl Draw`
+pub(crate) fn no_interface(name: &str) -> String {
+    format!("there are no traits, so {name} says nothing about a type: take the function as a parameter, as in `f: fn(T) -> Str`, or put the types in an `enum`")
+}
+
 /// A value after the text of `println!`, and the parts of the text where it goes
 pub(crate) struct Given<'a> {
     name: Option<&'a str>,

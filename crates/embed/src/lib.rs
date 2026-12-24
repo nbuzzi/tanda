@@ -30,6 +30,8 @@ pub struct Program(Arc<Loaded>);
 struct Loaded {
     code: Compiled,
     funcs: Vec<Known>,
+    /// The names of functions with type parameters, of which there are only the copies that the program uses
+    open: Vec<String>,
     needs: Vec<Need>,
     names: Names,
 }
@@ -72,6 +74,10 @@ impl Program {
     /// The function with this name, when it has this signature, written as in `fn([Float], State) -> [Float]`. An error says what the
     /// signature is. The names of structs and enums are compared here, and what is in them when a value comes.
     pub fn function(&self, name: &str, signature: &str) -> Result<Function, Error> {
+        if self.0.open.iter().any(|open| open == name) {
+            let msg = format!("{name} has type parameters: write a function in the program that calls it with the types you need");
+            return Err(Error::new("C023", msg));
+        }
         let Some(index) = self.0.funcs.iter().position(|f| f.name == name) else {
             let near = closest(name, self.0.funcs.iter().map(|f| f.name.as_str()));
             let near = near.map(|n| format!(", did you mean \"{n}\"?")).unwrap_or_default();
@@ -139,6 +145,10 @@ fn load(sources: &mut Sources, files: &mut dyn Files) -> Result<Program, Vec<Dia
     let program = tanda_check::check_all(&tree, sources)?;
     let code = Compiled::new(&program).map_err(|e| vec![Diag::new(e.code, e.span.unwrap_or_default(), e.msg)])?;
     let mut names = Names { records: HashMap::new(), enums: HashMap::new() };
+    let mut open = vec![];
+    for f in tree.funcs.iter().filter(|f| f.letters.iter().any(|l| l.is.is_none())) {
+        open.push(f.of.as_ref().map_or(String::new(), |of| format!("{}::", of.text)) + &f.name.text);
+    }
     let mut funcs = vec![];
     for f in program.funcs {
         let mut closed = false;
@@ -148,7 +158,7 @@ fn load(sources: &mut Sources, files: &mut dyn Files) -> Result<Program, Vec<Dia
         }
         funcs.push(Known { name: f.name, params: f.types, result: f.result, closed, changes: !f.changes.is_empty() });
     }
-    Ok(Program(Arc::new(Loaded { code, funcs, needs: program.needs, names })))
+    Ok(Program(Arc::new(Loaded { code, funcs, open, needs: program.needs, names })))
 }
 
 /// A function of a loaded program, to be called with a `Caller` of the same program.

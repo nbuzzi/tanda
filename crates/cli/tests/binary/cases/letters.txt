@@ -1,0 +1,89 @@
+=== the largest, a count, and two functions with types of their own
+fn largest<T: PartialOrd>(xs: [T]) -> Option<T> {
+  let mut best = xs.first()?;
+  for x in xs { if x > best { best = x; } }
+  Some(best)
+}
+fn count<K>(ks: [K]) -> {K: Int} {
+  let mut m: {K: Int} = {:};
+  for k in ks { m[k] = m.get(k).or(0) + 1; }
+  m
+}
+fn both<A, B, F: Fn(A) -> B>(a: A, f: F) -> (A, B) { (a, f(a)) }
+print(largest([3, 9, 2]));
+print(largest(["é", "a"]));
+print(count(["a", "b", "a"]));
+both(4, |n| f"n{n}")
+--- 0
+9
+é
+{"a":2,"b":1}
+[4,"n4"]
+
+=== a function that needs more than the type has
+struct Enemy { hp: Int }
+fn largest<T>(xs: [T]) -> T {
+  let mut a = xs[0];
+  for b in xs { if a < b { a = b; } }
+  a
+}
+fn best<T>(a: T, b: T) -> T { largest([a, b]) }
+best(1, 2);
+best(Enemy { hp: 1 }, Enemy { hp: 2 });
+largest([]);
+--- 2
+C023 9:1 best needs an order for T, because of `largest([a, b])` in line 7, and Enemy has none
+best(Enemy { hp: 1 }, Enemy { hp: 2 });
+C024 10:1 the type T of largest cannot be found out: write largest::<Int>(...)
+largest([]);
+
+=== nothing but numbers has +
+fn sum<T>(a: T, b: T) -> T { a + b }
+print(sum(1, 2) + sum(3, 4));
+print(sum(0.5, 0.25));
+sum("a", "b")
+--- 2
+C023 4:1 sum needs a number for T, because of `a + b` in line 1, and Str is none
+sum("a", "b")
+
+=== a T has no methods
+fn show<T>(x: T) -> Str { x.draw() }
+fn new<T>() -> T { T::new() }
+fn width<T>(x: T) -> Int { x.width }
+--- 2
+C021 1:29 a T has no methods, as it can be any type: take a function as a parameter, draw: fn(T), and call draw(...)
+fn show<T>(x: T) -> Str { x.draw() }
+C021 2:20 a T has no functions, as it can be any type: take the value or a function as a parameter, new: fn() -> T
+fn new<T>() -> T { T::new() }
+C020 3:30 T has no field "width": it can be any type, so take a function as a parameter, as in width: fn(T) -> Int
+fn width<T>(x: T) -> Int { x.width }
+
+=== a contract and an error inside of a copy
+fn at<T>(xs: [T], i: Int) -> T requires i >= 0 { xs[i] }
+print(at(["ñ"], 0));
+print(try { at([1], 5) });
+at([1], -1)
+--- 1
+ñ
+{"Err":"no item 5 in a list of 1"}
+R006 1:41 requires of at does not hold: left is -1, right is 0
+fn at<T>(xs: [T], i: Int) -> T requires i >= 0 { xs[i] }
+
+=== types that never end
+fn f<T>(x: T, n: Int) -> Int { if n == 0 { 0 } else { f([x], n - 1) } }
+f(1, 2)
+--- 2
+C025 1:55 f calls itself with a larger type each time, and never ends: Int, then [Int], then [[Int]] ...
+fn f<T>(x: T, n: Int) -> Int { if n == 0 { 0 } else { f([x], n - 1) } }
+
+=== bounds that say nothing here
+trait Draw { }
+fn f<T: Draw>(x: T) { }
+fn g(x: Rc<Int>) { }
+--- 2
+P007 1:1 there are no traits: put the types that have it in common in an `enum`, and write the method in its `impl` with a `match self`
+trait Draw { }
+P007 2:9 there are no traits, so Draw says nothing about a type: take the function as a parameter, as in `f: fn(T) -> Str`, or put the types in an `enum`
+fn f<T: Draw>(x: T) { }
+P007 3:9 there is no Rc, as values are copied: keep the things in one list, and their positions elsewhere
+fn g(x: Rc<Int>) { }

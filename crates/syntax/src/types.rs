@@ -57,11 +57,25 @@ impl<'a> Parser<'a> {
             }
             Tok::Name("impl" | "dyn") if matches!(self.peek(1), Tok::Name(_)) => {
                 let dynamic = self.is_name("dyn");
-                self.bump();
-                match self.type_()?.kind {
-                    TypeKind::Name(name, _) if dynamic && name == "Error" => Ok(TypeKind::Name("Str".into(), vec![])),
-                    kind => Ok(kind),
+                let start = self.bump().span;
+                let kind = match self.type_()?.kind {
+                    TypeKind::Name(name, _) if dynamic && name == "Error" => TypeKind::Name("Str".into(), vec![]),
+                    TypeKind::Name(name, args) if !matches!(type_word(&name), "Str" | "Int" | "Float" | "Bool") => {
+                        if !self.declared.contains(&name[..]) {
+                            let diag = Diag::new("P007", self.since(start), crate::habits::no_interface(&name));
+                            return Err(self.error(diag));
+                        }
+                        TypeKind::Name(name, args)
+                    }
+                    kind => kind,
+                };
+                // `Box<dyn Fn(Int) -> Int + Send + 'static>`
+                while self.eat("+") {
+                    if matches!(self.tok(), Tok::Name(_)) {
+                        self.name("a bound")?;
+                    }
                 }
+                Ok(kind)
             }
             Tok::Name(_) => self.named_type(),
             _ => Err(self.unexpected("a type")),
@@ -93,6 +107,12 @@ impl<'a> Parser<'a> {
         if matches!(&name.text[..], "Fn" | "FnMut" | "FnOnce") && self.is("(") {
             return self.function_type();
         }
+        let shared = matches!(&name.text[..], "Rc" | "Arc" | "RefCell" | "Cell" | "Mutex" | "RwLock" | "Weak");
+        if shared && self.is("<") && !self.declared.contains(&name.text[..]) {
+            let msg =
+                format!("there is no {}, as values are copied: keep the things in one list, and their positions elsewhere", name.text);
+            return Err(self.error(Diag::new("P007", name.span, msg)));
+        }
         let mut args = if self.is("<") || (self.is("::") && self.is_ahead(1, "<")) { self.type_args()? } else { vec![] };
         let wanted = match &name.text[..] {
             "Vec" | "Box" => 1,
@@ -121,7 +141,7 @@ impl<'a> Parser<'a> {
         if matches!(self.peek(1), Tok::Name(n) if n != "_") && self.is_ahead(2, ":") || self.is_ahead(1, "}") || self.is_word_field() {
             let mut fields = self.typed_fields()?;
             let key = |name: &str| matches!(type_word(name), "Str" | "Int" | "Bool" | "Float");
-            if fields.len() == 1 && key(&fields[0].0.text) {
+            if fields.len() == 1 && (key(&fields[0].0.text) || self.letters.iter().any(|l| l.name.text == fields[0].0.text)) {
                 let (name, value) = fields.remove(0);
                 let key = TypeExpr { kind: TypeKind::Name(type_word(&name.text).into(), vec![]), span: name.span };
                 return Ok(TypeKind::Map(Box::new(key), Box::new(value)));
@@ -151,6 +171,8 @@ impl<'a> Parser<'a> {
         let open = self.at;
         self.bump();
         let mut types = vec![];
+        // What a lifetime leaves
+        while self.eat(",") {}
         while !self.is(">") && !self.is(">=") {
             types.push(self.type_()?);
             if !self.commas() {
@@ -171,6 +193,106 @@ impl<'a> Parser<'a> {
             return Err(self.error(diag));
         }
         Ok(types)
+    }
+
+    /// `<T: Clone, F: Fn(T) -> U>` after the name of a function, when it is there
+    pub fn letters(&mut self) -> P<Vec<Letter>> {
+        let open = self.at;
+        let mut letters: Vec<Letter> = vec![];
+        if !self.eat("<") {
+            return Ok(letters);
+        }
+        while !self.is(">") {
+            // What a lifetime leaves
+            if self.eat(",") || self.eat(":") {
+                continue;
+            }
+            if self.is("const") {
+                let msg = "a type parameter is a type: a number is a parameter like the others, as in `n: Int`";
+                return Err(self.error(Diag::new("P007", self.span(), msg)));
+            }
+            let name = self.name("the name of a type parameter")?;
+            let is = if self.eat(":") { self.bounds()? } else { None };
+            letters.push(Letter { name, is });
+            if !self.commas() {
+                break;
+            }
+        }
+        if !self.eat(">") {
+            let line = self.line(self.tokens[open].span.start);
+            let msg = format!("expected `,` or `>`, found {}. The `<` is from line {line}", self.found());
+            let diag = Diag::new("P002", self.span(), msg).fix(self.gap(), ">");
+            return Err(self.error(diag));
+        }
+        Ok(letters)
+    }
+
+    /// `where T: Clone, F: Fn(T) -> U`
+    pub fn wheres(&mut self) -> P<()> {
+        if !self.is_name("where") {
+            return Ok(());
+        }
+        self.bump();
+        while !self.is("{") && !self.is_name("requires") && !self.is_name("ensures") {
+            if self.eat(",") {
+                continue;
+            }
+            let ty = self.type_()?;
+            self.expect(":")?;
+            let is = self.bounds()?;
+            let of = |l: &&mut Letter| matches!(&ty.kind, TypeKind::Name(name, _) if *name == l.name.text);
+            if let (Some(is), Some(letter)) = (is, self.letters.iter_mut().find(of)) {
+                letter.is = Some(is);
+            }
+            if !self.is(",") {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// What stands after `T:`. Only a function says something: what a body needs of a T is found out.
+    fn bounds(&mut self) -> P<Option<TypeExpr>> {
+        let mut is = None;
+        loop {
+            self.eat("?");
+            // `for<'a> Fn(&'a T)`
+            if self.eat("for") {
+                self.letters()?;
+            }
+            if !matches!(self.tok(), Tok::Name(_)) {
+                return Ok(is);
+            }
+            let mut name = self.name("a bound")?;
+            while self.eat("::") {
+                name = self.name("a bound")?;
+            }
+            if matches!(&name.text[..], "Fn" | "FnMut" | "FnOnce") && self.is("(") {
+                let kind = self.function_type()?;
+                is = Some(TypeExpr { kind, span: self.since(name.span) });
+            } else {
+                if self.eat("<") {
+                    // `Add<Output = T>`
+                    while !self.is(">") {
+                        if matches!(self.tok(), Tok::Name(_)) && self.is_ahead(1, "=") {
+                            self.at += 2;
+                        }
+                        self.type_()?;
+                        if !self.commas() {
+                            break;
+                        }
+                    }
+                    self.expect(">")?;
+                }
+                if !crate::habits::is_bound(&name.text) {
+                    let msg = crate::habits::no_interface(&name.text);
+                    return Err(self.error(Diag::new("P007", name.span, msg)));
+                }
+            }
+            if !self.eat("+") {
+                return Ok(is);
+            }
+        }
     }
 
     // Patterns

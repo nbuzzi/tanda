@@ -448,4 +448,38 @@ let a = A::new();
         let shown = crate::help::hover(&doc, TEXT.rfind("go(), B").unwrap()).unwrap();
         assert!(shown["contents"]["value"].as_str().unwrap().contains("fn A::go(self: A) -> Int"), "{shown}");
     }
+
+    #[test]
+    fn functions_with_type_parameters() {
+        let text = "fn big(n: Int) -> Bool { n > 9 }
+fn pair<T, F: Fn(T) -> Bool>(x: T, f: F) -> (T, Bool) { let y = f(x); (x, y) }
+fn last(n: Int) -> Int { let more = n + 1; more }
+(pair(1, big), pair(\"a\", |s| s == \"b\"), last(2))
+";
+        let doc = Doc::new(text.into(), Value::Null);
+        assert_eq!(doc.errors().len(), 0);
+        let shown = |find: &str| crate::help::hover(&doc, text.rfind(find).unwrap()).map_or(String::new(), |v| v.to_string());
+        assert!(shown("pair(1").contains("fn pair<T, F: fn(T) -> Bool>(x: T, f: F) -> (T, Bool)"), "{}", shown("pair(1"));
+        // In the text the function is there once, and those behind it keep their types.
+        assert!(shown("x); (x").contains("x: T"), "{}", shown("x); (x"));
+        assert!(shown("y) }").contains("let y: Bool"), "{}", shown("y) }"));
+        assert!(shown("more }").contains("let more: Int"), "{}", shown("more }"));
+        assert_eq!(doc.rename(text.find("pair").unwrap(), "both").unwrap().len(), 3);
+        // Half written, and a use of T that is wrong
+        for text in [
+            "fn f<",
+            "fn f<T",
+            "fn f<T: ",
+            "fn f<T>(x: T) -> T { x. }",
+            "fn f<T>(x: T) -> T { x.len() }\nf(1)",
+            "struct T { }\nfn f<T>(x: T) { }",
+        ] {
+            let doc = Doc::new(text.into(), Value::Null);
+            assert!(!doc.errors().is_empty(), "{text}");
+            for at in 0..=text.len() {
+                crate::help::hover(&doc, at);
+                crate::complete::complete(&doc, at, None, false);
+            }
+        }
+    }
 }

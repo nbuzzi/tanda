@@ -49,6 +49,8 @@ pub(crate) struct Parser<'a> {
     misplaced: Option<Diag>,
     /// The type of the `impl` that is read, which `Self` stands for
     own: Option<String>,
+    /// The type parameters of the function that is read
+    pub letters: Vec<Letter>,
 }
 
 impl<'a> Parser<'a> {
@@ -71,6 +73,7 @@ impl<'a> Parser<'a> {
             program: Program::default(),
             misplaced: None,
             own: None,
+            letters: vec![],
         }
     }
 
@@ -736,7 +739,14 @@ impl<'a> Parser<'a> {
         if !self.is("<") {
             return Ok(());
         }
-        let diag = Diag::new("P007", self.span(), "declarations have no type parameters, write the types");
+        let from = self.at;
+        self.bump();
+        while self.eat(",") {}
+        // `impl<'a> Row<'a>`
+        if self.eat(">") {
+            return Ok(());
+        }
+        let diag = Diag::new("P007", self.tokens[from].span, "only functions have type parameters: write the types here");
         Err(self.error(diag))
     }
 
@@ -897,7 +907,8 @@ impl<'a> Parser<'a> {
     fn function(&mut self, of: Option<Name>) -> P<()> {
         let start = self.bump().span;
         let name = self.name("the name of the function")?;
-        self.no_type_params()?;
+        let outer = std::mem::take(&mut self.letters);
+        self.letters = self.letters()?;
         if !self.is("(") {
             return Err(self.unexpected("`(`"));
         }
@@ -924,6 +935,7 @@ impl<'a> Parser<'a> {
             return Err(self.error(diag));
         }
         let result = if self.eat("->") { Some(self.type_()?) } else { None };
+        self.wheres()?;
         let (mut requires, mut ensures) = (vec![], vec![]);
         while self.is_name("requires") || self.is_name("ensures") {
             let into = if self.is_name("requires") { &mut requires } else { &mut ensures };
@@ -935,9 +947,11 @@ impl<'a> Parser<'a> {
                 }
             }
         }
+        self.wheres()?;
         let body = self.block()?;
         let span = self.since(start);
-        self.program.funcs.push(FnDecl { of, name, params, marks, result, requires, ensures, body, span });
+        let letters = std::mem::replace(&mut self.letters, outer);
+        self.program.funcs.push(FnDecl { of, name, letters, params, marks, result, requires, ensures, body, span });
         Ok(())
     }
 }

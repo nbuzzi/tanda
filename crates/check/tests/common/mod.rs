@@ -141,7 +141,7 @@ pub fn sound(p: &Program, source: &str) {
 
 fn closed(ty: &Type) {
     match ty {
-        Type::Var(_) | Type::Param(_) => panic!("open type {ty:?}"),
+        Type::Var(_) | Type::Param(_) | Type::Letter(_) => panic!("open type {ty:?}"),
         Type::List(t) | Type::Option(t) => closed(t),
         Type::Map(a, b) | Type::Result(a, b) => {
             closed(a);

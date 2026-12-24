@@ -144,10 +144,8 @@ impl Cx<'_> {
                     return self.call_value(func, given, span);
                 }
                 if let Some(&index) = self.funcs.get(name.as_str()) {
-                    if !types.is_empty() {
-                        self.error("C022", span, format!("{name} takes no types"));
-                    }
-                    return self.call_func(index, given, false, span);
+                    let types: Vec<Type> = types.iter().map(|t| self.type_of(t, true)).collect();
+                    return self.call_func(index, &types, given, false, hint, span);
                 }
                 if let Some(&index) = self.externs.get(name.as_str()) {
                     if !types.is_empty() {
@@ -165,7 +163,13 @@ impl Cx<'_> {
                 self.no_function(name, func.span, args, span);
                 self.visit(given, span)
             }
-            A::Path(of, name) => self.call_path(of, name, given, hint, span),
+            A::Path(of, name) => match self.own(&of.text, &name.text) {
+                Some(index) => {
+                    let types: Vec<Type> = types.iter().map(|t| self.type_of(t, true)).collect();
+                    self.call_func(index, &types, given, false, hint, span)
+                }
+                None => self.call_path(of, name, given, hint, span),
+            },
             _ => self.call_value(func, given, span),
         }
     }
@@ -202,9 +206,9 @@ impl Cx<'_> {
     }
 
     /// `dotted`: the first argument was written before the dot.
-    fn call_func(&mut self, index: u32, args: Vec<Arg>, dotted: bool, span: Span) -> Expr {
+    fn call_func(&mut self, index: u32, types: &[Type], args: Vec<Arg>, dotted: bool, hint: Option<&Type>, span: Span) -> Expr {
         let sig = &self.sigs[index as usize];
-        let (params, result) = (sig.params.clone(), sig.result.clone());
+        let params = &sig.params;
         if params.len() != args.len() {
             let skip = usize::from(dotted && sig.method && !args.is_empty());
             let name = if skip == 1 { sig.name.rsplit("::").next().unwrap_or_default() } else { &sig.name };
@@ -216,9 +220,11 @@ impl Cx<'_> {
         }
         let changes = sig.changes.clone();
         self.f.touch.call(index, span);
+        let (params, result, id) = self.used(index, types, span);
+        let args = if id == index { args } else { self.first_values(args, &params, &changes, dotted, &result, hint) };
         if !changes.contains(&true) {
             let args = args.into_iter().zip(&params).map(|(a, (_, t))| self.arg(a, t)).collect();
-            return ex(ExprKind::Call(index, args), result, span);
+            return ex(ExprKind::Call(id, args), result, span);
         }
         let mut lent: Vec<hir::Place> = vec![];
         let mut out = vec![];
@@ -241,7 +247,38 @@ impl Cx<'_> {
             lent.push(place.clone());
             out.push(hir::Arg::Place(place));
         }
-        ex(ExprKind::Lend(index, out), result, span)
+        ex(ExprKind::Lend(id, out), result, span)
+    }
+
+    /// The type parameters of a call are found out in this order: what stands before the dot, what the place around expects, the other
+    /// values, and then functions, whose parameters are known by then.
+    fn first_values<'e>(
+        &mut self,
+        args: Vec<Arg<'e>>,
+        params: &[(String, Type)],
+        changes: &[bool],
+        dotted: bool,
+        result: &Type,
+        hint: Option<&Type>,
+    ) -> Vec<Arg<'e>> {
+        let mut out = vec![];
+        for (i, arg) in args.into_iter().enumerate() {
+            if i == usize::from(dotted) {
+                if let Some(hint) = hint.filter(|h| **h != Type::Json) {
+                    self.suggest(result, hint);
+                }
+            }
+            let ty = &params[i].1;
+            out.push(match arg {
+                Arg::Place(spot) if changes[i] => {
+                    self.try_unify(&spot.ty, ty);
+                    Arg::Place(spot)
+                }
+                arg if changes[i] || matches!(ty, Type::Fn(..)) => arg,
+                arg => Arg::Done(self.arg(arg, ty)),
+            });
+        }
+        out
     }
 
     /// The place that a function changes. `what` says that it does.
@@ -388,7 +425,14 @@ impl Cx<'_> {
             _ => {}
         }
         if let Some(index) = self.own(&of.text, &name.text) {
-            return self.call_func(index, args, false, span);
+            return self.call_func(index, &[], args, false, hint, span);
+        }
+        if self.letters.iter().any(|l| *l.0 == *of.text) {
+            let (t, word) = (&of.text, &name.text);
+            let msg =
+                format!("a {t} has no functions, as it can be any type: take the value or a function as a parameter, {word}: fn() -> {t}");
+            self.error("C021", span, msg);
+            return self.visit(args, span);
         }
         let ty = self.named(&of.text, of.span);
         let mut own: Vec<&str> = self.methods.get(of.text.as_str()).into_iter().flat_map(|m| m.keys().copied()).collect();
@@ -528,13 +572,10 @@ impl Cx<'_> {
         }
         let own = self.funcs.get(word).copied();
         if let Some(index) = self.own_of(&ty, word) {
-            if !types.is_empty() {
-                self.error("C022", span, format!("{word} takes no types"));
-            }
             if self.sigs[index as usize].method {
                 let mut all = vec![self.before_dot(index, recv)];
                 all.extend(args);
-                return self.call_func(index, all, true, span);
+                return self.call_func(index, &types, all, true, hint, span);
             }
             let full = self.sigs[index as usize].name.clone();
             let call = format!("{full}{}", self.text(Span { start: name.span.end, end: span.end }));
@@ -598,7 +639,7 @@ impl Cx<'_> {
         if let Some(index) = own {
             all.push(self.before_dot(index, recv));
             all.extend(args);
-            return self.call_func(index, all, true, span);
+            return self.call_func(index, &types, all, true, hint, span);
         }
         if let Some(&index) = self.externs.get(word) {
             all.push(Arg::Done(recv.read()));
@@ -678,6 +719,14 @@ impl Cx<'_> {
         let shown = self.full(ty);
         // It stands in an `impl` that cannot be, and that was said.
         if self.own(&shown.to_string(), word).is_some() {
+            return;
+        }
+        if let Type::Letter(letter) = ty {
+            let more = ", _".repeat(args.len());
+            let msg = format!(
+                "a {letter} has no methods, as it can be any type: take a function as a parameter, {word}: fn({letter}{more}), and call {word}(...)"
+            );
+            self.error("C021", name.span, msg);
             return;
         }
         let mut diag = Diag::new("C021", name.span, format!("{shown} has no method \"{word}\""));

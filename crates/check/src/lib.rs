@@ -1,6 +1,7 @@
 //! Names, types and effects: from the tree of the parser to the one that the machine runs. What passes here cannot mix up types.
 mod calls;
 mod consts;
+mod copies;
 mod effects;
 mod expr;
 mod lends;
@@ -26,6 +27,14 @@ pub fn check(program: &ast::Program, source: &str) -> Result<hir::Program, Vec<D
 
 /// A program with the files that it uses, as `tanda_syntax::load` read them
 pub fn check_all(program: &ast::Program, sources: &Sources) -> Result<hir::Program, Vec<Diag>> {
+    check_written(program, sources).map(|(program, _)| program)
+}
+
+/// A program, and its functions as they were written when some of them have type parameters. In the program itself these are there once
+/// for each set of types in use.
+pub type Checked = (hir::Program, Option<Vec<hir::Func>>);
+
+pub fn check_written(program: &ast::Program, sources: &Sources) -> Result<Checked, Vec<Diag>> {
     // Expressions nest as deep as the parser allows, and this walks them with calls: more room than a thread has by default.
     std::thread::scope(|scope| {
         let run = || Cx::new(sources).program(program);
@@ -39,6 +48,8 @@ pub fn check_all(program: &ast::Program, sources: &Sources) -> Result<hir::Progr
 /// A function of the program as its callers see it.
 pub(crate) struct Sig {
     pub name: String,
+    /// Its type parameters, with the type of a function for those that stand for one
+    pub letters: Vec<(Arc<str>, Option<Type>)>,
     pub params: Vec<(String, Type)>,
     pub result: Type,
     /// `x.f()` calls it, and the first parameter is `self`.
@@ -96,6 +107,14 @@ pub(crate) struct Cx<'a> {
     unknown: HashSet<String>,
     /// The function that is being checked
     pub f: Fun,
+    /// Its number, when it has type parameters
+    pub owner: Option<u32>,
+    /// What its type parameters are called, and what they are
+    pub letters: Vec<(Arc<str>, Type)>,
+    /// The calls of functions with type parameters
+    sites: Vec<copies::Site>,
+    /// What these functions need of their type parameters
+    conds: HashMap<u32, Vec<copies::Cond>>,
     /// The value of the next expression is not used, so its branches may differ.
     pub discard: bool,
 }
@@ -115,11 +134,15 @@ impl<'a> Cx<'a> {
             errors: vec![],
             unknown: HashSet::new(),
             f: Fun::default(),
+            owner: None,
+            letters: vec![],
+            sites: vec![],
+            conds: HashMap::new(),
             discard: false,
         }
     }
 
-    fn program(mut self, p: &'a ast::Program) -> Result<hir::Program, Vec<Diag>> {
+    fn program(mut self, p: &'a ast::Program) -> Result<Checked, Vec<Diag>> {
         self.declare(p);
         for s in &p.structs {
             self.named(&s.name.text, s.name.span);
@@ -131,6 +154,8 @@ impl<'a> Cx<'a> {
             self.implements(&i.of);
         }
         for f in &p.funcs {
+            let letters = self.letters(&f.letters);
+            self.owner = letters.iter().any(|l| l.1.is_none()).then_some(self.sigs.len() as u32);
             let mut params: Vec<(String, Type)> = vec![];
             for (name, ty) in &f.params {
                 if params.iter().any(|(n, _)| *n == name.text) {
@@ -147,9 +172,10 @@ impl<'a> Cx<'a> {
             }
             let name = f.of.as_ref().map_or(String::new(), |of| format!("{}::", of.text)) + &f.name.text;
             let changes = f.marks.iter().map(|m| *m == Mark::Lent).collect();
-            self.sigs.push(Sig { name, params, result, method: f.takes_self(), changes });
+            self.sigs.push(Sig { name, letters, params, result, method: f.takes_self(), changes });
+            self.check_wants();
         }
-        self.check_wants();
+        (self.owner, self.letters) = (None, vec![]);
         for c in &p.consts {
             self.constant(&c.name.text, c.name.span);
         }
@@ -157,11 +183,15 @@ impl<'a> Cx<'a> {
         let mut uses = effects::Uses::default();
         let mut funcs = vec![];
         for (i, f) in p.funcs.iter().enumerate() {
+            let own = self.sigs[i].letters.clone();
+            self.owner = own.iter().any(|l| l.1.is_none()).then_some(i as u32);
+            self.letters = own.into_iter().map(|(name, is)| (name.clone(), is.unwrap_or(Type::Letter(name)))).collect();
             let func = self.func(f, i);
             uses.funcs.push(std::mem::take(&mut self.f.touch));
             funcs.push(func);
         }
-        let main = self.main(p);
+        (self.owner, self.letters) = (None, vec![]);
+        let mut main = self.main(p);
         uses.roots.push(std::mem::take(&mut self.f.touch));
         let mut tests = vec![];
         for t in &p.tests {
@@ -170,10 +200,17 @@ impl<'a> Cx<'a> {
             tests.push((t.name.clone(), func));
         }
         let needs = self.effects(p, &uses);
+        self.conditions();
+        let mut made = vec![];
+        if self.errors.is_empty() && !self.conds.is_empty() | p.funcs.iter().any(|f| !f.letters.is_empty()) {
+            made = self.copies(&funcs, &mut main, &mut tests);
+        }
 
         if self.errors.is_empty() {
             let externs = self.foreign.into_iter().map(|f| f.what).collect();
-            return Ok(hir::Program { needs, funcs, externs, main, tests });
+            let written = p.funcs.iter().any(|f| !f.letters.is_empty());
+            let (funcs, written) = if written { (made, Some(funcs)) } else { (funcs, None) };
+            return Ok((hir::Program { needs, funcs, externs, main, tests }, written));
         }
         // The missing `needs` goes first: its place is the top of the file.
         self.errors.sort_by_key(|d| (d.code != "C060", d.span.start));
@@ -227,6 +264,31 @@ impl<'a> Cx<'a> {
             }
             self.types.insert(&name.text, decl);
         }
+    }
+
+    /// The type parameters of a function, which its types can use from here on
+    fn letters(&mut self, written: &[ast::Letter]) -> Vec<(Arc<str>, Option<Type>)> {
+        self.letters.clear();
+        for letter in written {
+            let name = letter.name.text.as_str();
+            if self.letters.iter().any(|l| *l.0 == *name) {
+                self.error("C011", letter.name.span, format!("{name} is there twice"));
+            } else if self.types.contains_key(name) || typing::plain_type(name).is_some() || tanda_core::types::record(name).is_some() {
+                let msg = format!("{name} is a type: take another name for the type parameter, such as T");
+                self.error("C011", letter.name.span, msg);
+            }
+            let name: Arc<str> = Arc::from(name);
+            self.letters.push((name.clone(), Type::Letter(name)));
+        }
+        let mut out: Vec<(Arc<str>, Option<Type>)> = self.letters.iter().map(|l| (l.0.clone(), None)).collect();
+        for (i, letter) in written.iter().enumerate() {
+            if let Some(is) = &letter.is {
+                let ty = self.type_of(is, false);
+                self.letters[i].1 = ty.clone();
+                out[i].1 = Some(ty);
+            }
+        }
+        out
     }
 
     /// The type of an `impl` has to be one of the program.
@@ -339,6 +401,9 @@ impl<'a> Cx<'a> {
             TypeKind::Infer => {
                 self.error("C024", t.span, "_ cannot stand here: write the type");
                 Type::Never
+            }
+            TypeKind::Name(name, args) if args.is_empty() && self.letters.iter().any(|l| *l.0 == **name) => {
+                self.letters.iter().find(|l| *l.0 == **name).map_or(Type::Never, |l| l.1.clone())
             }
             TypeKind::Name(name, args) => {
                 let mut args: Vec<Type> = args.iter().map(|t| self.type_of(t, open)).collect();

@@ -43,7 +43,7 @@ constants. Two declarations with one name are an error; a later `let` with the s
 
 **What agents write by habit is accepted when it can only mean one thing:** `fn main() { }` (called when there are no other
 statements), `pub`, `use std::fs;` and every other `use` without quotes (ignored), `let x: i64`, `i32 u32 u64 usize isize` as Int, `f32 f64` as Float, `String &str str string` as
-Str, `bool int float`, `Vec<T>`, `HashMap<K, V>` and `BTreeMap<K, V>`, `&x`, `*x` (the marks are dropped, and so is `&mut` where section 4 gives it no meaning), `println!(...)`,
+Str, `bool int float`, `Vec<T>`, `Box<T>` (is T), lifetimes such as `<'a>` and `&'a`, `HashMap<K, V>` and `BTreeMap<K, V>`, `&x`, `*x` (the marks are dropped, and so is `&mut` where section 4 gives it no meaning), `println!(...)`,
 `print!`, `format!`, `vec![]`, `assert!`, `assert_eq!(a, b)`, `panic!(...)` (is `fail`), `"x".to_string()`, `.into()`, `String::from("x")`, a comma or `;` too many, `and`, `or`, `not`, `True`, `False`, `null`-free code in single quotes
 (`'text'` is a Str), and `#` as a comment. `println!("{} {x}", y)` and `format!` take the Rust form of holes. `x.unwrap()` is `x?`, `.expect("...")` works on
 Result too, and `iter()`, `clone()` and `collect()` do nothing, except that `collect` makes the Str or map that the place asks for. `{}` is an empty map where a value is
@@ -75,7 +75,7 @@ map, `{:}` is the empty map. `{}` is one too after `=`, `==`, `!=`, `(`, `[`, `,
 `struct` and `enum`. A `struct` fits where a record with the same fields in any order is expected, and the other way round; two structs with different names do
 not. Records written in a list have the same fields.
 
-- The types of parameters and results of `fn` are written. Everything else is found out, also for lambdas. `_` asks for it.
+- The types of parameters and results of `fn` are written. They may have type parameters: `fn first<T>(xs: [T]) -> Option<T>` (section 4). Everything else is found out, also for lambdas. `_` asks for it.
 - **Nothing is converted silently**, except Int to Float where a Float is expected or the other side of an operator is Float, Range to `[Int]`, and any value
   that JSON can hold to Json where Json is expected. `1 == "1"` is an error of the checker.
 - **There is no null.** What may be missing is an `Option`. Json data has null; `j.get("a")` gives None for it.
@@ -136,6 +136,24 @@ Player::new().alive()
 - `f"{p}"`, `==`, `sort`, JSON and the other builtins never call them.
 - A record without a name has none, also where it would fit the struct: C021 says which type has it.
 - An `impl` has functions only. `impl Trait for Type` is P007, as there are no traits, and a `test` in it is P009.
+
+**Functions for many types.** A type parameter stands in the types of a function, and each call says what it is.
+
+```rust
+fn largest<T>(xs: [T]) -> Option<T> {
+  let mut best = xs.first()?;
+  for x in xs { if x > best { best = x; } }
+  Some(best)
+}
+fn both<A, B, F: Fn(A) -> B>(a: A, f: F) -> (A, B) { (a, f(a)) }
+```
+
+- `T` is found out from the arguments and from the type that the place expects. Where that is not enough, C024 asks for `largest::<Int>(...)`. `_` can stand for one of several. A function of an `impl` may have type parameters too, and a `struct`, `enum` or `impl` may not: P007.
+- The body is checked once, also when nobody calls it. In it, a T is only equal to the same T: it can be kept, given on and used where a builtin takes any type. It has no methods and no fields (C021, C020): take a function, `draw: fn(T)`.
+- What a body does with a T may need more of it: a number for `+ - * / %`, the minus sign and `.sum()`, an order, a key of a map, `==`, text, JSON. That is found out, also through the functions that it calls, and every call has to fulfil it: otherwise C023 says at the call what is needed,
+  which place in the body needs it, and which type does not have it. `+` on a T is for Int and Float only.
+- Bounds after `:` and in `where` do nothing, as `T: Clone + PartialOrd`, except `F: Fn(A) -> B`, which makes F that type. A name that is not one of Rust's usual ones is P007. Lifetimes do nothing.
+- The program that runs has a copy of the function for each set of types in use, so a T costs nothing. C025: the types of the copies grow without end, up to 256 parts for one type, or the copies together have more than 200,000 expressions.
 
 **Functions that change a place.** `&mut` before the type of a parameter, or before `self`: the caller names a place, and when the function returns, the place has the value that the parameter has then.
 
@@ -309,6 +327,6 @@ The limit of **calls inside of each other** counts what is a call here, and noth
 ## 8. Codes
 
 `P0xx` parser: P001 something else was expected, P002 bracket not closed, P003 text or comment not closed, P004 unknown character or escape, P005 number too large, P006 nested too deep,
-P007 something of another language, P008 cannot be assigned, P009 declaration or statement out of place, P010 a file of `use` that is not there or cannot be used. `C0xx` checker: C010 unknown name, C011 defined twice, C020 unknown field, C021 unknown method, C022 wrong number of arguments, C023 type does not fit, C024 type cannot be found out,
+P007 something of another language, P008 cannot be assigned, P009 declaration or statement out of place, P010 a file of `use` that is not there or cannot be used. `C0xx` checker: C010 unknown name, C011 defined twice, C020 unknown field, C021 unknown method, C022 wrong number of arguments, C023 type does not fit, C024 type cannot be found out, C025 too many copies of a function with type parameters,
 C030 cannot change, C031 change of a captured variable, C040 match not complete, C041 pattern does not fit, C050 `break` or `return` out of place, C060 missing `needs`, C061 effect in a contract, C062 a library inside of `par_map`. `R0xx` are in `core/src/host.rs`.
 Unknown names, fields and methods say which one was probably meant.

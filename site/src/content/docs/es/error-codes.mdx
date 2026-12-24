@@ -336,6 +336,22 @@ let f = |x| x;
 
 Escribí el tipo, como en `|x: Int|` o `let xs: [Int] = [];`.
 
+### C025
+
+Una función con parámetros de tipo está una vez por cada conjunto de tipos que la llama. Acá no terminan nunca.
+
+```tanda error=C025
+fn f<T>(x: T, n: Int) -> Int { if n == 0 { 0 } else { f([x], n - 1) } }
+f(1, 2)
+```
+
+```text output
+C025 1:55 f calls itself with a larger type each time, and never ends: Int, then [Int], then [[Int]] ...
+fn f<T>(x: T, n: Int) -> Int { if n == 0 { 0 } else { f([x], n - 1) } }
+```
+
+Pasá el mismo tipo, y poné lo que crece en una lista. El otro motivo es que las copias juntas son demasiado grandes: una función con varios parámetros de tipo que se llama a sí misma con muchas combinaciones.
+
 ### C030
 
 Esta variable no puede cambiar.

@@ -118,6 +118,10 @@ pub struct Fun {
     /// Types that somebody has to know: parameters of lambdas
     pub must: Vec<(String, Type, Span)>,
     pub touch: Touch,
+    /// Functions with type parameters that are used, with the types and the place
+    pub uses: Vec<(u32, Vec<Type>, Span)>,
+    /// The body had no mistakes until its end.
+    pub clean: bool,
     /// Loops and matches over a place, by the number that `lent_later` gives them
     pub lendings: Vec<Option<Lending>>,
     pub turns: Vec<Turn>,

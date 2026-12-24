@@ -88,6 +88,9 @@ b: 1
 | `let e = &mut xs[0]; e.life -= 3;` | `xs[0].life -= 3;`: `e` would be a copy, and changing it is an error |
 | `for e in &mut xs { e.hit(3); }`, `match self { Hero(p) => p.hit(3), ... }` | the same ([Functions](/functions/#every-item-or-what-is-in-a-case)) |
 | `if let Some(e) = xs.get_mut(0) { e.hit(3); }` | `xs[0].hit(3);`, with `if xs.len() > 0` when it may not be there |
+| `fn largest<T: PartialOrd>(xs: &[T]) -> &T` | the same; the bounds may be left out ([Functions](/functions/#functions-for-many-types)) |
+| `fn show<T: Draw>(x: T) { x.draw() }` | `fn show<T>(x: T, draw: fn(T)) { draw(x) }` |
+| `Rc<RefCell<Node>>` | the things in one list, and their positions elsewhere |
 | `trait Draw`, `impl Draw for Row` | an `enum` of the types, and one method with `match self` |
 
 ## Traps
@@ -127,5 +130,5 @@ And `xs[-1]` is the last item, so a wrong calculation that gives `-1` finds some
 
 ## What there is not
 
-Traits, generics of your own, lifetimes, macros of your own, `mod`, crates, `async`, threads, `unsafe`, `while let`, patterns for lists, and enums that contain themselves. For
+Traits, structs and enums with type parameters, macros of your own, `mod`, crates, `async`, threads, `unsafe`, `while let`, patterns for lists, and enums that contain themselves. For
 several calls at once there is `par_map`, and [`use "lib/a.tanda";`](/functions/#functions-of-another-file) takes in another file.

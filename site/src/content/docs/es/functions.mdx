@@ -118,6 +118,50 @@ true
 
 Un `const` es un literal, o se arma con literales y otras constantes.
 
+## Funciones para muchos tipos
+
+Un parámetro de tipo como `T` representa el tipo que trae cada llamada.
+
+```tanda
+struct Foe { name: Str, life: Int }
+
+fn largest<T>(xs: [T]) -> Option<T> {
+  let mut best = xs.first()?;
+  for x in xs { if x > best { best = x; } }
+  Some(best)
+}
+fn both<A, B>(a: A, f: fn(A) -> B) -> (A, B) { (a, f(a)) }
+
+(largest([3, 9, 2]), largest(["é", "a"]), both(Foe { name: "bat", life: 2 }, |foe| foe.life))
+```
+
+```text output
+[9,"é",[{"name":"bat","life":2},2]]
+```
+
+- `T` se deduce de los argumentos, o del tipo que espera el lugar. Si nada lo dice, escribí `largest::<Int>([])`.
+- La función sirve para todos los tipos que tienen lo que su cuerpo necesita. Tanda lo averigua, y lo dice en la llamada:
+
+```tanda error=C023
+struct Foe { life: Int }
+fn largest<T>(xs: [T]) -> T {
+  let mut best = xs[0];
+  for x in xs { if x > best { best = x; } }
+  best
+}
+largest([Foe { life: 1 }])
+```
+
+```text output
+C023 7:1 largest needs an order for T, because of `x > best` in line 4, and Foe has none
+largest([Foe { life: 1 }])
+```
+
+- Un `T` puede ser cualquier tipo, así que no tiene métodos ni campos. Recibí una función como parámetro: `fn show<T>(xs: [T], draw: fn(T) -> Str)`, y llamala como `show(foes, Foe::draw)`.
+- `+` y los otros operadores de números sirven con un `T` cuando todas las llamadas traen Int o Float.
+- Los límites y lifetimes de Rust, como en `T: Clone + PartialOrd` o `<'a>`, se aceptan y no significan nada. `F: Fn(T) -> U` es el tipo de una función.
+- Los structs, los enums y un `impl` no tienen parámetros de tipo.
+
 ## Cambiar un valor de quien llama
 
 Un parámetro es una copia y no se puede cambiar. Con `&mut` antes de su tipo, o antes de `self`, la función cambia un *lugar* de quien la llama: una variable, un campo o un elemento.
@@ -308,7 +352,6 @@ xs[0]
 
 ## Lo que no hay
 
-- No hay funciones genéricas propias: escribí el tipo que necesitás. Las funciones incluidas sirven para todos los tipos.
 - No hay parámetros opcionales ni con nombre. Pasá un registro cuando son muchos.
 - No hay traits. Poné los tipos que tienen algo en común en un `enum`, con un `match self` en su método.
 - No hay paquetes ni rutas de búsqueda: `use` toma un archivo del proyecto, y nada viene de la red. `use std::fs;` sin comillas se acepta y no hace nada.

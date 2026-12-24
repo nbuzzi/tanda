@@ -52,7 +52,8 @@ fn a_mistake_in_the_program_or_in_the_name_is_explained() {
 
     let program = load(
         "struct P { x: Int }\nfn decide(p: P, m: {Str: [Float]}) -> (Int, Bool) { (p.x, true) }\nfn g() { }\nfn h(f: fn(Int) -> Int) { }
-         impl P { fn up(&mut self) { self.x += 1; } fn next(mut self) -> Self { self.up(); self } }",
+         impl P { fn up(&mut self) { self.x += 1; } fn next(mut self) -> Self { self.up(); self } }
+         fn first<T>(xs: [T]) -> T { xs[0] }\nfn best(xs: [Int]) -> Int { first(xs) }",
     );
     assert!(program.function("decide", " fn( P,{Str:[Float]} )->(Int,Bool) ").is_ok());
     assert!(program.function("g", "fn() -> ()").is_ok() && program.function("g", "fn()").is_ok());
@@ -71,6 +72,11 @@ fn a_mistake_in_the_program_or_in_the_name_is_explained() {
         "C023 P::up changes a place of its caller, which only the program has: call one that gives back the new value"
     );
     assert!(program.function("P::next", "fn(P) -> P").is_ok());
+    assert_eq!(
+        message(program.function("first", "fn([Int]) -> Int")),
+        "C023 first has type parameters: write a function in the program that calls it with the types you need"
+    );
+    assert!(program.function("best", "fn([Int]) -> Int").is_ok());
 
     assert_eq!(message(program.record("Q", [])), "C010 no function takes or gives back a struct \"Q\"");
     assert_eq!(message(program.record("P", [])), "C020 the field \"x\" of P is missing");

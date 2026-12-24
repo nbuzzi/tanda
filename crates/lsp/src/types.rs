@@ -39,8 +39,14 @@ const CHECKER_STOPS: usize = 10;
 const MOST_ROUNDS: usize = 40;
 
 /// A panic of the checker is one message, and not the end of the server.
+///
+/// The functions are those of the text: one with type parameters is there once, with its `T`.
 fn check(program: &Program, source: &str) -> Result<hir::Program, Vec<Diag>> {
-    let run = std::panic::AssertUnwindSafe(|| tanda_check::check(program, source));
+    let run = std::panic::AssertUnwindSafe(|| {
+        let (mut hir, written) = tanda_check::check_written(program, &tanda_core::Sources::new(source))?;
+        hir.funcs = written.unwrap_or(hir.funcs);
+        Ok(hir)
+    });
     std::panic::catch_unwind(run)
         .unwrap_or_else(|_| Err(vec![Diag::new("P000", Span::default(), "error inside of tanda: the checker cannot read this program")]))
 }
@@ -126,8 +132,7 @@ fn alone(program: &Program, piece: Piece) -> Program {
         if piece == Piece::Func(i) {
             return f.clone();
         }
-        let (of, name, params, marks, result) = (f.of.clone(), f.name.clone(), f.params.clone(), f.marks.clone(), f.result.clone());
-        FnDecl { of, name, params, marks, result, requires: vec![], ensures: vec![], body: empty(f.body.span), span: f.span }
+        FnDecl { requires: vec![], ensures: vec![], body: empty(f.body.span), ..f.clone() }
     });
     let tests = program.tests.iter().enumerate().filter(|(i, _)| piece == Piece::Test(*i));
     Program {
@@ -237,6 +242,14 @@ impl Doctor<'_> {
                 f.body.stmts.extend(f.body.tail.take().map(|e| Stmt::Expr(*e)));
                 f.body.tail = Some(Box::new(nothing(f.body.span)));
                 return;
+            }
+            for letter in &mut f.letters {
+                if letter.name.span == at {
+                    return new(&mut letter.name);
+                }
+                if letter.is.iter_mut().any(|t| self.ty(t)) {
+                    return;
+                }
             }
             for (name, ty) in &mut f.params {
                 if name.span == at {

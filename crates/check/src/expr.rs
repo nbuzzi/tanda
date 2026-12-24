@@ -710,11 +710,12 @@ impl Cx<'_> {
             self.error("C030", span, msg);
             return bad(span);
         }
-        let ty = Type::Fn(sig.params.iter().map(|p| p.1.clone()).collect(), Box::new(sig.result.clone()));
         let count = sig.params.len();
+        let (params, result, id) = self.used(index, &[], span);
+        let ty = Type::Fn(params.into_iter().map(|p| p.1).collect(), Box::new(result));
         if hint.is_none_or(|h| self.try_unify(&ty, h)) {
             self.f.touch.call(index, span);
-            return ex(ExprKind::FuncRef(index), ty, span);
+            return ex(ExprKind::FuncRef(id), ty, span);
         }
         self.wrapped(func, count, hint, span)
     }
@@ -814,6 +815,9 @@ impl Cx<'_> {
             }
             Type::List(t) if matches!(self.shallow(t), Type::Record(_) | Type::Json) => {
                 format!("its items may have it, as in .map(|x| x.{})", name.text)
+            }
+            Type::Letter(letter) => {
+                format!("it can be any type, so take a function as a parameter, as in {}: fn({letter}) -> Int", name.text)
             }
             Type::Tuple(_) => "the parts of a tuple are .0, .1 and so on".to_string(),
             _ if self.has_method(ty, &name.text) || self.method_for(ty, &name.text).is_some() => {
@@ -1041,6 +1045,10 @@ impl Cx<'_> {
         match (&ty, &e.kind) {
             (Type::Int, ExprKind::Const(Value::Int(i))) if *i != i64::MIN => cst(Value::Int(-i), ty, span),
             (Type::Float, ExprKind::Const(Value::Float(f))) => cst(Value::Float(-f), ty, span),
+            (Type::Letter(_), _) => {
+                self.want(Want::Number, &ty, span);
+                ex(ExprKind::Unary(UnOp::Neg, Box::new(e)), ty, span)
+            }
             (Type::Int | Type::Float | Type::Never, _) => ex(ExprKind::Unary(UnOp::Neg, Box::new(e)), ty, span),
             _ => {
                 let hint = match ty {
@@ -1078,6 +1086,7 @@ impl Cx<'_> {
     fn unlike(&mut self, op: BinOp, l: &Expr, r: &Expr, span: Span) -> Expr {
         let (a, b) = (self.full(&l.ty), self.full(&r.ty));
         let hint = match (&a, &b) {
+            (Type::Letter(_), _) | (_, Type::Letter(_)) => ": what T will be is not known here, so it only goes together with another T",
             (Type::Json, _) | (_, Type::Json) => ": take the value out of the Json with .int(), .float() or .str()",
             (Type::Option(t), u) | (u, Type::Option(t)) if **t == *u => {
                 ": take the value out of the Option with ? or .or(...), or write Some(...)"
@@ -1114,6 +1123,10 @@ impl Cx<'_> {
         let (a, b) = (self.shallow(&l.ty), self.shallow(&r.ty));
         if arithmetic(op) {
             if number(&a) && a == b {
+                return build(l, r, a);
+            }
+            if a == b && matches!(a, Type::Letter(_)) {
+                self.want(Want::Number, &a, span);
                 return build(l, r, a);
             }
             if op == BinOp::Add {
@@ -1609,6 +1622,10 @@ impl Cx<'_> {
         }
         let works = match ty {
             Type::Int | Type::Float => true,
+            Type::Letter(_) => {
+                self.want(Want::Number, ty, span);
+                true
+            }
             Type::Str | Type::Bytes | Type::List(_) => op == BinOp::Add,
             _ => false,
         };

@@ -69,9 +69,12 @@ enum        = "enum" name "{" [ case { "," case } [ "," ] ] "}" ;
 case        = name [ "(" type { "," type } [ "," ] ")" ] ;
 impl        = "impl" name "{" { function } "}" ;
 
-function    = "fn" name "(" [ parameter { "," parameter } [ "," ] ] ")" [ "->" type ]
+function    = "fn" name [ "<" letter { "," letter } [ "," ] ">" ] "(" [ parameter { "," parameter } [ "," ] ] ")" [ "->" type ]
+              [ "where" bound { "," bound } [ "," ] ]
               { "requires" head { "," head } | "ensures" head { "," head } }
               block ;
+letter      = name [ ":" name { "+" name } | ":" "Fn" "(" [ type { "," type } ] ")" [ "->" type ] ] ;
+bound       = letter ;
 parameter   = [ "mut" ] name ":" [ "&" "mut" ] type | [ [ "&" ] "mut" ] "self" ;
 field-name  = ? a name or a reserved word ? ;
 

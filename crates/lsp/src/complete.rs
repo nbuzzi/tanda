@@ -94,7 +94,7 @@ fn statement(doc: &Doc, at: usize) -> bool {
     let bit = doc.bits()[i];
     let text = bit.text(&doc.text);
     let goes_on = bit.kind == Bits::Sign && !matches!(text, ")" | "]" | "}" | "?" | ";" | "{");
-    matches!(text, ";" | "{" | "}") || (doc.text[bit.end..at].contains('\n') && !goes_on)
+    matches!(text, ";" | "{" | "}") || (doc.text.get(bit.end..at).is_some_and(|t| t.contains('\n')) && !goes_on)
 }
 
 // ---- where the cursor is ----
@@ -130,6 +130,9 @@ fn look(p: &mut Program) -> Option<Place> {
     }
     for f in &mut p.funcs {
         found = found.or_else(|| new(&f.name));
+        for letter in &mut f.letters {
+            found = found.or_else(|| new(&letter.name)).or_else(|| letter.is.iter_mut().find_map(|t| node(Node::Type(t))));
+        }
         for (name, ty) in &mut f.params {
             found = found.or_else(|| new(name)).or_else(|| node(Node::Type(ty)));
         }

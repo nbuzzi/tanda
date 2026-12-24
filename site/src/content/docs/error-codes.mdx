@@ -336,6 +336,22 @@ let f = |x| x;
 
 Write the type, as in `|x: Int|` or `let xs: [Int] = [];`.
 
+### C025
+
+A function with type parameters is there once for each set of types that calls it. Here these never end.
+
+```tanda error=C025
+fn f<T>(x: T, n: Int) -> Int { if n == 0 { 0 } else { f([x], n - 1) } }
+f(1, 2)
+```
+
+```text output
+C025 1:55 f calls itself with a larger type each time, and never ends: Int, then [Int], then [[Int]] ...
+fn f<T>(x: T, n: Int) -> Int { if n == 0 { 0 } else { f([x], n - 1) } }
+```
+
+Give the same type on, and put what grows into a list. The other reason is that the copies together are too large: a function with several type parameters that calls itself with many combinations of them.
+
 ### C030
 
 This variable cannot change.

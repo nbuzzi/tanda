@@ -36,3 +36,5 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - **Breaking:** after `let mut e = &mut xs[0];`, changing `e` is C030. It changed a copy, and `xs` stayed as it was. Write `xs[0].life -= 3`, or `let mut e = xs[0]` when you want the copy.
 - Loops and patterns can change what they look at: `for e in &mut enemies { e.hit(3); }`, `for (k, v) in &mut m { v += 1; }`, `match self { Thing::Hero(p) => p.hit(n), ... }` in a method with `&mut self`, and `if let Some(t) = &mut target { ... }`. `.iter_mut()`,
   `.iter_mut().enumerate()` and `.values_mut()` in a `for` are the same. `tanda check --fix` puts the `&mut` in.
+- Functions can have type parameters: `fn largest<T>(xs: [T]) -> Option<T> { ... }`. The checker finds out what the body needs of a `T`, such as an order, and says it at a call that does not have it. Bounds such as `T: PartialOrd`, `where` and lifetimes are accepted and do nothing,
+  and `F: Fn(T) -> U` is the type of a function. New code C025, for copies without end.

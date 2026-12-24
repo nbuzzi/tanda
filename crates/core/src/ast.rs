@@ -74,6 +74,8 @@ pub struct FnDecl {
     /// The type of the `impl` that it stands in
     pub of: Option<Name>,
     pub name: Name,
+    /// `<T, U>`
+    pub letters: Vec<Letter>,
     pub params: Vec<(Name, TypeExpr)>,
     /// One for each parameter
     pub marks: Vec<Mark>,
@@ -84,6 +86,14 @@ pub struct FnDecl {
     pub ensures: Vec<Expr>,
     pub body: Block,
     pub span: Span,
+}
+
+/// A type parameter of a function
+#[derive(Debug, Clone, PartialEq)]
+pub struct Letter {
+    pub name: Name,
+    /// `F: Fn(T) -> U` makes F another name for `fn(T) -> U`. Other bounds do nothing.
+    pub is: Option<TypeExpr>,
 }
 
 /// How a function gets a parameter.

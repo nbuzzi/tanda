@@ -86,8 +86,8 @@ fn explains_what_does_not_exist_here() {
     one("impl Draw for Row { fn draw(self) { } }", "P007 1:6 there are no traits: write `impl Row { ... }` fix: Row");
     one("impl std::fmt::Display for Row { fn fmt(&self) { } }", "P007 1:6 there are no traits, and f\"{x}\" shows every value");
     one("impl PartialOrd for Row { }", "P007 1:6 `==` compares contents, and other orders are");
-    one("impl<T> Row<T> { }", "P007 1:5 declarations have no type parameters");
-    one("impl Row<Int> { }", "P007 1:9 declarations have no type parameters");
+    one("impl<T> Row<T> { }", "P007 1:5 only functions have type parameters");
+    one("impl Row<Int> { }", "P007 1:9 only functions have type parameters");
     one("impl Row { const A: Int = 1; }", "P007 1:12 a `const` stands outside of the `impl`");
     one("impl Row { type A = Int; }", "P007 1:12 types have no second name");
     one("impl Row { test \"a\" { } }", "P009 1:12 `test` stands outside");
@@ -99,7 +99,13 @@ fn explains_what_does_not_exist_here() {
     one("println!(\"{}\")", "P001 1:11 there is no value for this hole");
     one("println!(\"a\", b)", "P001 1:15 the text has no `{}` for this value");
     one("fn f() { needs write(\"a\") }", "P009 1:10 `needs` stands outside");
-    one("fn f<T>(x: T) { }", "P007 1:5 declarations have no type parameters");
+    one("struct A<T> { x: T }", "P007 1:9 only functions have type parameters");
+    one("enum A<T> { X(T) }", "P007 1:7 only functions have type parameters");
+    one("fn f<T: Draw>(x: T) { }", "P007 1:9 there are no traits, so Draw says nothing about a type: take the function as a parameter");
+    one("fn f<const N: usize>(x: Int) { }", "P007 1:6 a type parameter is a type");
+    one("fn f(x: &dyn Draw) { }", "P007 1:10 there are no traits, so Draw");
+    one("fn f(x: Rc<RefCell<Int>>) { }", "P007 1:9 there is no Rc, as values are copied");
+    one("fn f<T(x: T) { }", "P002 1:7 expected `,` or `>`, found `(`. The `<` is from line 1 fix: >");
     one("break 5", "P007 1:7 `break` gives no value");
     one("f() = 1", "P008 1:1 this cannot be assigned");
     one("(a, 1) = b", "P008 1:5 this cannot be assigned");

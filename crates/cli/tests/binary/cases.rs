@@ -82,6 +82,10 @@ fn lends() {
     run("lends.txt");
 }
 #[test]
+fn letters() {
+    run("letters.txt");
+}
+#[test]
 fn expressions() {
     run("expressions.txt");
 }

@@ -206,6 +206,7 @@ impl<'a> Resolver<'a> {
         for (i, f) in p.funcs.iter().enumerate() {
             self.piece = Piece::Func(i);
             self.scopes = vec![vec![]];
+            f.letters.iter().flat_map(|l| &l.is).for_each(|t| self.ty(t));
             for (name, ty) in &f.params {
                 self.ty(ty);
                 let pat = Pat { kind: PatKind::Bind(name.text.clone()), span: name.span };

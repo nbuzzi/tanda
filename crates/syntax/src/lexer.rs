@@ -360,11 +360,26 @@ impl<'a> Lexer<'a> {
         self.push(Tok::Int(value.unwrap_or(0)), start);
     }
 
-    /// Skips the `'static` of `&'static str`.
+    /// Skips the `'static` of `&'static str`, and `'a` at the beginning of `<'a, 'b, T>` or after `:` and `+`, when it is `'static`.
     fn lifetime(&mut self) -> bool {
         let word = self.bytes[self.at + 1..].iter().take_while(|b| word_byte(**b)).count();
         let after = matches!(self.tokens.last(), Some(t) if matches!(t.tok, Tok::Word("&" | "&&")) && t.span.end as usize == self.at);
-        let found = after && word > 0 && self.byte(1 + word) != b'\'';
+        let mut before = self.tokens.iter().rev();
+        let last = before.next().map(|t| (t.tok, t.span.end as usize == self.at));
+        let bound = matches!(last, Some((Tok::Word(":" | "+"), _)))
+            && self.rest()[1..].starts_with("static")
+            && word == 6
+            && matches!(self.byte(1 + word), b',' | b'>' | b')' | b' ');
+        // `x<'a'` compares: a list of types touches the name before it.
+        let first = match last {
+            Some((Tok::Word("<"), true)) => self.at < 2 || !self.bytes[self.at - 2].is_ascii_whitespace(),
+            Some((Tok::Word("," | ":" | "+"), _)) => {
+                before.find(|t| !matches!(t.tok, Tok::Word("," | ":" | "+"))).is_some_and(|t| t.tok == Tok::Word("<"))
+            }
+            _ => false,
+        };
+        let listed = first && matches!(self.byte(1 + word), b',' | b'>' | b':' | b' ');
+        let found = (after || bound || listed) && word > 0 && self.byte(1 + word) != b'\'';
         if found {
             self.at += 1 + word;
         }

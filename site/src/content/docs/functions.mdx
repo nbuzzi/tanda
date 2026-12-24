@@ -118,6 +118,50 @@ true
 
 A `const` is a literal, or is made from literals and other constants.
 
+## Functions for many types
+
+A type parameter such as `T` stands for the type that a call brings.
+
+```tanda
+struct Foe { name: Str, life: Int }
+
+fn largest<T>(xs: [T]) -> Option<T> {
+  let mut best = xs.first()?;
+  for x in xs { if x > best { best = x; } }
+  Some(best)
+}
+fn both<A, B>(a: A, f: fn(A) -> B) -> (A, B) { (a, f(a)) }
+
+(largest([3, 9, 2]), largest(["é", "a"]), both(Foe { name: "bat", life: 2 }, |foe| foe.life))
+```
+
+```text output
+[9,"é",[{"name":"bat","life":2},2]]
+```
+
+- `T` is found out from the arguments, or from the type that the place expects. If nothing says it, write `largest::<Int>([])`.
+- The function works for every type that has what its body needs. Tanda finds that out, and says it at the call:
+
+```tanda error=C023
+struct Foe { life: Int }
+fn largest<T>(xs: [T]) -> T {
+  let mut best = xs[0];
+  for x in xs { if x > best { best = x; } }
+  best
+}
+largest([Foe { life: 1 }])
+```
+
+```text output
+C023 7:1 largest needs an order for T, because of `x > best` in line 4, and Foe has none
+largest([Foe { life: 1 }])
+```
+
+- A `T` can be any type, so it has no methods and no fields. Take a function as a parameter: `fn show<T>(xs: [T], draw: fn(T) -> Str)`, called as `show(foes, Foe::draw)`.
+- `+` and the other operators of numbers work on a `T` when every call brings Int or Float.
+- Bounds and lifetimes from Rust, as in `T: Clone + PartialOrd` or `<'a>`, are accepted and mean nothing. `F: Fn(T) -> U` is the type of a function.
+- Structs, enums and an `impl` have no type parameters.
+
 ## Change a value of the caller
 
 A parameter is a copy and cannot be changed. With `&mut` before its type, or before `self`, the function changes a *place* of its caller: a variable, a field or an item.
@@ -308,7 +352,6 @@ xs[0]
 
 ## What there is not
 
-- No generic functions of your own: write the type that you need. The builtin functions work on every type.
 - No optional or named parameters. Pass a record when there are many.
 - No traits. Put types that have something in common in an `enum`, with a `match self` in its method.
 - No packages and no search paths: `use` takes a file of the project, and nothing comes from the network. `use std::fs;` without quotes is accepted and does nothing.

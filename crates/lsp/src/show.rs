@@ -71,6 +71,17 @@ pub fn extern_parts(f: &ExternDecl) -> (Vec<String>, String) {
     (params, f.result.map_or("()", |t| t.word()).into())
 }
 
+/// `<T, F: fn(T) -> Bool>`, or nothing
+fn letters(f: &FnDecl) -> String {
+    let one = |l: &Letter| l.name.text.clone() + &l.is.as_ref().map_or(String::new(), |t| format!(": {}", type_text(t)));
+    let list: Vec<String> = f.letters.iter().map(one).collect();
+    if list.is_empty() {
+        String::new()
+    } else {
+        format!("<{}>", list.join(", "))
+    }
+}
+
 /// `Player::new` for a function of an `impl`
 pub fn full_name(f: &FnDecl) -> String {
     f.of.as_ref().map_or(String::new(), |of| format!("{}::", of.text)) + &f.name.text
@@ -78,7 +89,7 @@ pub fn full_name(f: &FnDecl) -> String {
 
 pub fn func_text(f: &FnDecl) -> String {
     let (params, result) = func_parts(f);
-    call_text(&full_name(f), &params, &result).0
+    call_text(&(full_name(f) + &letters(f)), &params, &result).0
 }
 
 /// The signature of a builtin with the letters filled in that the type of its first argument decides: `[Row]` makes `T` a `Row`.
