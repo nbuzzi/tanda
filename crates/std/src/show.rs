@@ -4,12 +4,12 @@
 //! JSON and in CSV. An enum is its name, or `{"Name": value}` when it carries values, with a list for more than one. A Result is
 //! `{"Ok": value}` or `{"Err": value}`. None and () are null, so None inside of Some reads back as None. Keys that are not text are
 //! written as text, tuples among them as compact JSON. Bytes, functions, NaN and infinity cannot be JSON.
-use crate::{arg, bad, count, kind, room, Lib, Table, MAX_BYTES, MAX_DEPTH, MAX_ITEMS};
+use crate::{arg, bad, count, kind, room, Lib, Table, MAX_BYTES, MAX_ITEMS};
 use serde_json::Value as Json;
 use std::fmt::Write;
 use std::sync::Arc;
-use tanda_core::value::{Key, Map};
-use tanda_core::{Error, Value};
+use tanda_core::value::{Key, Map, Seen, MAX_LEVELS};
+use tanda_core::{clock, Error, Value};
 
 pub const TABLE: Table = &[
     (
@@ -139,8 +139,8 @@ impl Writer {
         }
     }
 
+    /// `depth` is how many lists and maps are around it.
     fn value(&mut self, value: &Value, depth: usize) -> Result<(), Error> {
-        deep(depth)?;
         if self.out.len() > MAX_BYTES {
             return room(self.out.len());
         }
@@ -218,6 +218,8 @@ impl Writer {
         depth: usize,
         mut each: impl FnMut(&mut Self, T) -> Result<(), Error>,
     ) -> Result<(), Error> {
+        deep(depth + 1)?;
+        clock::values(items.len());
         let empty = items.len() == 0;
         self.out.push(open);
         for (i, item) in items.enumerate() {
@@ -242,9 +244,10 @@ impl Writer {
     }
 }
 
-fn deep(depth: usize) -> Result<(), Error> {
-    if depth > MAX_DEPTH {
-        return Err(Error::new("R009", format!("data nested deeper than {MAX_DEPTH} levels")));
+/// Refuses this many lists and maps inside of each other.
+fn deep(levels: usize) -> Result<(), Error> {
+    if levels > MAX_LEVELS {
+        return Err(Error::new("R009", format!("data nested deeper than {MAX_LEVELS} levels")));
     }
     Ok(())
 }
@@ -274,83 +277,159 @@ fn key_text(key: &Value) -> Result<String, Error> {
 /// The most values in one piece of data. Parts that are shared are small in memory and can still be endless as data.
 const MAX_NODES: usize = if cfg!(test) { 1_000_000 } else { 5 * MAX_ITEMS };
 
-/// Into the form of Json: only Null, Bool, Int, Float, Str, List, and Map with Str keys. Data that already has it is not copied.
+/// Into the form of Json: only Null, Bool, Int, Float, Str, List, and Map with Str keys. What already has it is not copied, and a part that
+/// is there several times is looked at once and stays one part.
 pub fn to_data(value: Value) -> Result<Value, Error> {
-    if is_data(&value, 0, &mut 0)? {
-        return Ok(value);
-    }
-    data(&value, 0, &mut 0)
+    let new = Converter::default().data(&value, 0)?;
+    Ok(new.unwrap_or(value))
 }
 
-fn visit(depth: usize, nodes: &mut usize) -> Result<(), Error> {
-    *nodes += 1;
-    if *nodes > MAX_NODES {
-        return Err(Error::new("R009", format!("data of more than {MAX_NODES} values")));
-    }
-    deep(depth)
+#[derive(Default)]
+struct Converter {
+    values: usize,
+    /// The deepest level so far of the part that is being made
+    deepest: usize,
+    known: Seen<Known>,
 }
 
-fn is_data(value: &Value, depth: usize, nodes: &mut usize) -> Result<bool, Error> {
-    visit(depth, nodes)?;
-    match value {
-        Value::Null | Value::Bool(_) | Value::Int(_) | Value::Str(_) => Ok(true),
-        Value::Float(x) => Ok(x.is_finite()),
-        Value::List(items) => {
-            for v in items.iter() {
-                if !is_data(v, depth + 1, nodes)? {
-                    return Ok(false);
+/// A shared part: what became of it, the values in it, and its levels
+#[derive(Clone)]
+struct Known {
+    new: Option<Value>,
+    values: usize,
+    levels: usize,
+}
+
+impl Converter {
+    fn count(&mut self, values: usize) -> Result<(), Error> {
+        self.values = self.values.saturating_add(values);
+        if self.values > MAX_NODES {
+            return Err(Error::new("R009", format!("data of more than {MAX_NODES} values")));
+        }
+        Ok(())
+    }
+
+    /// A list or a map with this many of them around it, or something that becomes one
+    fn enter(&mut self, around: usize) -> Result<(), Error> {
+        self.deepest = self.deepest.max(around + 1);
+        deep(around + 1)
+    }
+
+    /// None when the value is data already. `around` is how many lists and maps it is in.
+    fn data(&mut self, value: &Value, around: usize) -> Result<Option<Value>, Error> {
+        let shared = value.shared();
+        if let Some(Known { new, values, levels }) = shared.and_then(|at| self.known.get(&at)).cloned() {
+            self.count(values)?;
+            deep(around + levels)?;
+            self.deepest = self.deepest.max(around + levels);
+            return Ok(new);
+        }
+        let (before, outer) = (self.values, std::mem::replace(&mut self.deepest, around));
+        self.count(1)?;
+        let new = self.convert(value, around)?;
+        if let Some(at) = shared {
+            self.known.insert(at, Known { new: new.clone(), values: self.values - before, levels: self.deepest - around });
+        }
+        self.deepest = self.deepest.max(outer);
+        Ok(new)
+    }
+
+    /// The value as data, a new one or not
+    fn whole(&mut self, value: &Value, around: usize) -> Result<Value, Error> {
+        Ok(self.data(value, around)?.unwrap_or_else(|| value.clone()))
+    }
+
+    fn list(&mut self, items: &[Value], around: usize) -> Result<Option<Value>, Error> {
+        self.enter(around)?;
+        clock::values(items.len());
+        for (i, item) in items.iter().enumerate() {
+            let Some(new) = self.data(item, around + 1)? else { continue };
+            // Everything before it was data already.
+            let mut all = Vec::with_capacity(items.len());
+            all.extend_from_slice(&items[..i]);
+            all.push(new);
+            for item in &items[i + 1..] {
+                all.push(self.whole(item, around + 1)?);
+            }
+            return Ok(Some(Value::list(all)));
+        }
+        Ok(None)
+    }
+
+    fn map(&mut self, map: &Map, around: usize) -> Result<Option<Value>, Error> {
+        self.enter(around)?;
+        clock::values(map.len());
+        for (i, (key, item)) in map.iter().enumerate() {
+            let new = self.data(item, around + 1)?;
+            if new.is_none() && matches!(key.0, Value::Str(_)) {
+                continue;
+            }
+            let mut all = Map::with_capacity_and_hasher(map.len(), Default::default());
+            all.extend(map.iter().take(i).map(|(k, v)| (k.clone(), v.clone())));
+            all.insert(name(key)?, new.unwrap_or_else(|| item.clone()));
+            for (key, item) in map.iter().skip(i + 1) {
+                all.insert(name(key)?, self.whole(item, around + 1)?);
+            }
+            return Ok(Some(Value::Map(Arc::new(all))));
+        }
+        Ok(None)
+    }
+
+    fn convert(&mut self, value: &Value, around: usize) -> Result<Option<Value>, Error> {
+        Ok(Some(match value {
+            Value::Null | Value::Bool(_) | Value::Int(_) | Value::Str(_) => return Ok(None),
+            Value::Float(x) if x.is_finite() => return Ok(None),
+            Value::Unit | Value::None => Value::Null,
+            Value::Float(_) | Value::Bytes(_) | Value::Ptr(_) | Value::Func(_) => return Err(not_json(value)),
+            Value::Range(a, b) => {
+                self.enter(around)?;
+                Value::list(range(*a, *b)?)
+            }
+            Value::List(items) => return self.list(items, around),
+            Value::Map(map) => return self.map(map, around),
+            Value::Tuple(items) => self.list(items, around)?.unwrap_or_else(|| Value::List(items.clone())),
+            Value::Record(r) => {
+                self.enter(around)?;
+                let mut all = Map::with_capacity_and_hasher(r.fields.len(), Default::default());
+                for (name, field) in r.names.iter().zip(&r.fields) {
+                    all.insert(Key(Value::Str(name.clone())), self.whole(field, around + 1)?);
+                }
+                Value::Map(Arc::new(all))
+            }
+            Value::Some(v) => self.whole(v, around)?,
+            Value::Ok(v) => self.tagged("Ok", v, around)?,
+            Value::Err(v) => self.tagged("Err", v, around)?,
+            Value::Enum(e) => {
+                let name = &e.of.variants[e.variant as usize].0;
+                match e.args.as_slice() {
+                    [] => Value::Str(name.clone()),
+                    [one] => self.tagged(name, one, around)?,
+                    many => {
+                        self.enter(around)?;
+                        let list = self.list(many, around + 1)?.unwrap_or_else(|| Value::list(many.to_vec()));
+                        tagged(name, list)
+                    }
                 }
             }
-            Ok(true)
-        }
-        Value::Map(map) => {
-            for (k, v) in map.iter() {
-                if !matches!(k.0, Value::Str(_)) || !is_data(v, depth + 1, nodes)? {
-                    return Ok(false);
-                }
-            }
-            Ok(true)
-        }
-        _ => Ok(false),
+        }))
+    }
+
+    fn tagged(&mut self, name: &str, value: &Value, around: usize) -> Result<Value, Error> {
+        self.enter(around)?;
+        Ok(tagged(name, self.whole(value, around + 1)?))
     }
 }
 
-fn data(value: &Value, depth: usize, nodes: &mut usize) -> Result<Value, Error> {
-    visit(depth, nodes)?;
-    let list = |items: &[Value], depth, nodes: &mut usize| {
-        Ok(Value::list(items.iter().map(|v| data(v, depth, nodes)).collect::<Result<_, Error>>()?))
-    };
-    let tagged = |name: &str, inner| Ok(Value::Map(Arc::new(Map::from_iter([(Key(Value::str(name)), inner)]))));
-    match value {
-        Value::Unit | Value::None | Value::Null => Ok(Value::Null),
-        Value::Bool(_) | Value::Int(_) | Value::Str(_) => Ok(value.clone()),
-        Value::Float(x) if x.is_finite() => Ok(value.clone()),
-        Value::Float(_) | Value::Bytes(_) | Value::Ptr(_) | Value::Func(_) => Err(not_json(value)),
-        Value::Range(a, b) => range(*a, *b).map(Value::list),
-        Value::List(items) | Value::Tuple(items) => list(items, depth + 1, nodes),
-        Value::Map(map) => {
-            let entry = |(k, v): (&Key, &Value)| {
-                let key = if let Value::Str(_) = k.0 { k.clone() } else { Key(Value::str(key_text(&k.0)?)) };
-                Ok((key, data(v, depth + 1, nodes)?))
-            };
-            Ok(Value::Map(Arc::new(map.iter().map(entry).collect::<Result<_, Error>>()?)))
-        }
-        Value::Record(r) => {
-            let entry = |(k, v): (&Arc<str>, &Value)| Ok((Key(Value::Str(k.clone())), data(v, depth + 1, nodes)?));
-            Ok(Value::Map(Arc::new(r.names.iter().zip(&r.fields).map(entry).collect::<Result<_, Error>>()?)))
-        }
-        Value::Some(v) => data(v, depth, nodes),
-        Value::Ok(v) => tagged("Ok", data(v, depth + 1, nodes)?),
-        Value::Err(v) => tagged("Err", data(v, depth + 1, nodes)?),
-        Value::Enum(e) => {
-            let name = &e.of.variants[e.variant as usize].0;
-            match e.args.as_slice() {
-                [] => Ok(Value::Str(name.clone())),
-                [one] => tagged(name, data(one, depth + 1, nodes)?),
-                many => tagged(name, list(many, depth + 2, nodes)?),
-            }
-        }
+fn tagged(name: &str, value: Value) -> Value {
+    Value::Map(Arc::new(Map::from_iter([(Key(Value::str(name)), value)])))
+}
+
+/// A key of a map as text
+fn name(key: &Key) -> Result<Key, Error> {
+    if let Value::Str(_) = key.0 {
+        return Ok(key.clone());
     }
+    key_text(&key.0).map(|text| Key(Value::str(text)))
 }
 
 /// The same data as the builtin `to_json` writes.
