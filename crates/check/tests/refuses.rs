@@ -417,6 +417,8 @@ fn one_mistake_is_one_message() {
     has("fn f(x: Foo) -> Int { x.a }", &["C010"]);
     // Two that have nothing to do with each other are two.
     assert_eq!(errors("let a: Int = \"x\"; let b: Str = 1; a").len(), 2);
+    // A message is one line, also when it quotes several.
+    has("let n = map(|x| {\n  x + 1\n})", &["map is a method: write (|x| { x + 1 }).map()"]);
     // Not more than ten
     let many: String = (0..50).map(|i| format!("let a{i}: Int = \"x\";\n")).collect();
     assert_eq!(errors(&many).len(), 10);

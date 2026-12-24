@@ -220,6 +220,10 @@ impl<'a> Cx<'a> {
         self.errors.sort_by_key(|d| (d.code != "C060", d.span.start));
         self.errors.dedup_by(|a, b| a.code == b.code && a.span == b.span);
         self.errors.truncate(MOST);
+        // Some quote the program, where a lambda can have several lines.
+        for diag in self.errors.iter_mut().filter(|d| d.msg.contains(['\n', '\r'])) {
+            diag.msg = diag.msg.split_whitespace().collect::<Vec<_>>().join(" ");
+        }
         Err(self.errors)
     }
 
