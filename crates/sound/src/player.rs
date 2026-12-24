@@ -2,16 +2,21 @@
 //! to begin, a few numbers for each sound, and numbers for all. The program only ever holds the lock for the time of a push, and the other
 //! side does not wait for it: a sound whose turn does not come begins 10 ms later.
 use crate::mixer::{Frame, Mixer, Voice as Playing};
+use crate::output::ASLEEP;
 use crate::{Error, Sound};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::*};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, TryLockError};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 /// Sounds at the same time. One more takes the place of the oldest that does not repeat.
 pub const MAX_VOICES: usize = 128;
 pub const MAX_VOLUME: f64 = 10.0;
 /// So many samples are mixed at once: 10 ms. A change is heard at the next piece.
 const PIECE: usize = crate::RATE as usize / 100;
+
+/// The end of a player waits so long at most for a system that does not answer. With what a busy computer adds it stays under a second.
+const END: Duration = Duration::from_millis(800);
 
 /// How a sound is played
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -102,6 +107,8 @@ pub(crate) struct Shared {
     pub gaps: AtomicU64,
     pub lost: AtomicU64,
     pub working: AtomicBool,
+    /// Whether the system has not said yet if there is a device, for a player that does not wait for it
+    pub asked: AtomicBool,
     /// Why there was no device from the start, for a player that did not wait for one
     pub trouble: OnceLock<Error>,
 }
@@ -180,7 +187,7 @@ pub struct Player {
     shared: Arc<Shared>,
     started: Vec<Started>,
     last: u64,
-    thread: Option<JoinHandle<()>>,
+    threads: Vec<JoinHandle<()>>,
 }
 
 fn volume_from(volume: f64) -> Result<f64, Error> {
@@ -208,17 +215,20 @@ impl Player {
     }
 
     /// The same for a program that cannot wait, because a system may take seconds to say whether it has sound. Sounds that are started
-    /// before the device is there begin with it. When there is none, they go on by the clock as with `unheard`, and `close` says why.
+    /// before the device is there begin with it, or after half a second without it. Until there is one, and when there is none, they go on by
+    /// the clock as with `unheard`, and `close` says why.
     pub fn start() -> Result<Player, Error> {
         let (player, engine) = Player::new();
         player.with(start_system(engine))
     }
 
-    /// Ends it as dropping it does. The error is there when nobody heard anything because `start` found no device.
+    /// Ends it as dropping it does. The error is there when nobody heard anything because `start` found no device, or no answer.
     pub fn close(self) -> Option<Error> {
         let shared = self.shared.clone();
         drop(self);
-        shared.trouble.get().cloned()
+        // First whether it was still asked for: when it was not, its error is there.
+        let silent = shared.asked.load(Acquire).then(|| Error::NoDevice("the system for sound does not answer".into()));
+        shared.trouble.get().cloned().or(silent)
     }
 
     /// A player that nobody hears, for a computer without sound. Its sounds go on by the clock and end when they would have ended. It
@@ -230,19 +240,19 @@ impl Player {
 
     /// The sound goes to a device of the test
     #[cfg(test)]
-    pub(crate) fn on(open: impl crate::output::Open) -> Result<Player, Error> {
+    pub(crate) fn on(open: impl crate::output::Open, patience: Duration) -> Result<Player, Error> {
         let (player, engine) = Player::new();
-        player.with(crate::output::start(engine, open))
+        player.with(crate::output::start(engine, open, patience))
     }
 
     #[cfg(test)]
-    pub(crate) fn soon_on(open: impl crate::output::Open) -> Result<Player, Error> {
+    pub(crate) fn soon_on(open: impl crate::output::Open, patience: Duration) -> Result<Player, Error> {
         let (player, engine) = Player::new();
-        player.with(crate::output::start_soon(engine, open))
+        player.with(crate::output::start_soon(engine, open, patience))
     }
 
-    fn with(mut self, thread: Result<JoinHandle<()>, Error>) -> Result<Player, Error> {
-        self.thread = Some(thread?);
+    fn with(mut self, threads: Result<Vec<JoinHandle<()>>, Error>) -> Result<Player, Error> {
+        self.threads = threads?;
         Ok(self)
     }
 
@@ -262,11 +272,12 @@ impl Player {
             gaps: AtomicU64::new(0),
             lost: AtomicU64::new(0),
             working: AtomicBool::new(false),
+            asked: AtomicBool::new(false),
             trouble: OnceLock::new(),
         });
         // Twice as many, for those that fade out while others begin
         let engine = Engine { shared: shared.clone(), mixer: Mixer::new(2 * MAX_VOICES) };
-        (Player { shared, started: vec![], last: 0, thread: None }, engine)
+        (Player { shared, started: vec![], last: 0, threads: vec![] }, engine)
     }
 
     /// Starts a sound. It does not wait for anything. The same sound can play many times at once.
@@ -352,16 +363,26 @@ impl Drop for Player {
     /// Everything fades out, and the device is closed. That takes less than a tenth of a second.
     fn drop(&mut self) {
         self.shared.leaving.store(true, Relaxed);
-        let Some(thread) = self.thread.take() else { return };
         // A system that does not answer shall not hold up the end of the program.
-        for _ in 0..500 {
-            if thread.is_finished() {
+        let end = Instant::now() + END;
+        for thread in self.threads.drain(..) {
+            if until(end, || thread.is_finished()) {
                 let _ = thread.join();
-                return;
             }
-            std::thread::sleep(std::time::Duration::from_millis(2));
         }
     }
+}
+
+/// Waits for something, and not longer than until `end`. By the clock: on a busy computer a short sleep may take ten times as long.
+pub(crate) fn until(end: Instant, mut is: impl FnMut() -> bool) -> bool {
+    while !is() {
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return false;
+        }
+        std::thread::sleep(left.min(Duration::from_millis(2)));
+    }
+    true
 }
 
 /// The other end of a player without a device
@@ -378,33 +399,33 @@ impl Remote {
 }
 
 #[cfg(windows)]
-fn open_system(engine: Engine) -> Result<JoinHandle<()>, Error> {
-    crate::output::start(engine, crate::wasapi::open)
+fn open_system(engine: Engine) -> Result<Vec<JoinHandle<()>>, Error> {
+    crate::output::start(engine, crate::wasapi::open, ASLEEP)
 }
 
 #[cfg(windows)]
-fn start_system(engine: Engine) -> Result<JoinHandle<()>, Error> {
-    crate::output::start_soon(engine, crate::wasapi::open)
+fn start_system(engine: Engine) -> Result<Vec<JoinHandle<()>>, Error> {
+    crate::output::start_soon(engine, crate::wasapi::open, ASLEEP)
 }
 
 #[cfg(all(unix, not(target_vendor = "apple")))]
-fn open_system(engine: Engine) -> Result<JoinHandle<()>, Error> {
-    crate::output::start(engine, crate::pulse::open)
+fn open_system(engine: Engine) -> Result<Vec<JoinHandle<()>>, Error> {
+    crate::output::start(engine, crate::pulse::open, ASLEEP)
 }
 
 #[cfg(all(unix, not(target_vendor = "apple")))]
-fn start_system(engine: Engine) -> Result<JoinHandle<()>, Error> {
-    crate::output::start_soon(engine, crate::pulse::open)
+fn start_system(engine: Engine) -> Result<Vec<JoinHandle<()>>, Error> {
+    crate::output::start_soon(engine, crate::pulse::open, ASLEEP)
 }
 
 #[cfg(not(any(windows, all(unix, not(target_vendor = "apple")))))]
-fn open_system(_: Engine) -> Result<JoinHandle<()>, Error> {
+fn open_system(_: Engine) -> Result<Vec<JoinHandle<()>>, Error> {
     Err(nowhere())
 }
 
 #[cfg(not(any(windows, all(unix, not(target_vendor = "apple")))))]
-fn start_system(engine: Engine) -> Result<JoinHandle<()>, Error> {
-    crate::output::start_soon(engine, || Err(nowhere()))
+fn start_system(engine: Engine) -> Result<Vec<JoinHandle<()>>, Error> {
+    crate::output::start_soon(engine, || Err(nowhere()), ASLEEP)
 }
 
 #[cfg(not(any(windows, all(unix, not(target_vendor = "apple")))))]

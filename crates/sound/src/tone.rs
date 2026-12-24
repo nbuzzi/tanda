@@ -1,6 +1,6 @@
 //! Sounds that need no file.
 use crate::sound::Samples;
-use crate::{Error, Sound, RATE};
+use crate::{Error, Size, Sound, RATE};
 
 pub const MAX_TONE_SECONDS: f64 = 60.0;
 
@@ -28,11 +28,9 @@ impl Tone {
     pub fn new(wave: Wave, hz: f64, seconds: f64) -> Tone {
         Tone { wave, hz, seconds, falling: true }
     }
-}
 
-impl Sound {
-    pub fn tone(tone: Tone) -> Result<Sound, Error> {
-        let Tone { wave, hz, seconds, falling } = tone;
+    fn count(&self) -> Result<usize, Error> {
+        let Tone { hz, seconds, .. } = *self;
         let rate = f64::from(RATE);
         // Both are written so that NaN is refused.
         if !(1.0..=rate / 2.0).contains(&hz) {
@@ -41,7 +39,21 @@ impl Sound {
         if !(seconds > 0.0 && seconds <= MAX_TONE_SECONDS) {
             return Err(Error::Limit(format!("a tone is longer than 0 seconds and at most {MAX_TONE_SECONDS}, and this is {seconds}")));
         }
-        let count = ((seconds * rate).round() as usize).max(1);
+        Ok(((seconds * rate).round() as usize).max(1))
+    }
+
+    /// What the sound will take. The errors are those of `Sound::tone`.
+    pub fn size(&self) -> Result<Size, Error> {
+        let count = self.count()?;
+        Ok(Size { bytes: count * size_of::<i16>(), seconds: count as f64 / f64::from(RATE) })
+    }
+}
+
+impl Sound {
+    pub fn tone(tone: Tone) -> Result<Sound, Error> {
+        let Tone { wave, hz, falling, .. } = tone;
+        let rate = f64::from(RATE);
+        let count = tone.count()?;
         let step = hz / rate;
         let (mut at, mut random) = (0.0, 0x2545_F491_u32);
         let mut noise = || {

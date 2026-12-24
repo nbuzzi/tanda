@@ -35,8 +35,9 @@ mod wasapi;
 mod wav;
 
 pub use player::{Play, Player, Remote, Stats, Voice, MAX_VOICES, MAX_VOLUME};
-pub use sound::{Sound, MAX_SAMPLES};
+pub use sound::{Size, Sound, MAX_SAMPLES};
 pub use tone::{Tone, Wave, MAX_TONE_SECONDS};
+pub use wav::Wav;
 
 /// Samples a second that every device gets, in two channels. Sounds with another rate are changed to it while they play.
 pub const RATE: u32 = 48_000;

@@ -201,3 +201,23 @@ fn says_what_it_takes_in_memory() {
     assert_eq!(Sound::tone(Tone::new(Wave::Sine, 440.0, 1.0)).unwrap().bytes(), 96_000);
     assert_eq!(Sound::from_samples(100, 2, vec![0.0; 6]).unwrap().bytes(), 24);
 }
+
+#[test]
+fn the_size_is_known_before() {
+    for (kind, channels, bits) in [(1, 1, 8), (1, 2, 16), (1, 2, 24), (1, 1, 32), (3, 2, 32), (3, 1, 64)] {
+        // Half a frame too much
+        let file = wav(kind, channels, 8000, bits, &vec![0; 4807]);
+        let wav = Wav::read(&file).unwrap();
+        let sound = wav.sound().unwrap();
+        assert_eq!(wav.size(), Size { bytes: sound.bytes(), seconds: sound.seconds() }, "{kind} {channels} {bits}");
+    }
+    let empty = wav(1, 1, 8000, 8, &[]);
+    assert_eq!(Wav::read(&empty).unwrap().size(), Size { bytes: 0, seconds: 0.0 });
+    for seconds in [0.000_001, 0.1, 0.123_456, 60.0] {
+        let tone = Tone::new(Wave::Square, 440.0, seconds);
+        let sound = Sound::tone(tone).unwrap();
+        assert_eq!(tone.size(), Ok(Size { bytes: sound.bytes(), seconds: sound.seconds() }));
+    }
+    let long = Tone::new(Wave::Square, 440.0, 61.0);
+    assert_eq!(long.size().unwrap_err(), Sound::tone(long).unwrap_err());
+}

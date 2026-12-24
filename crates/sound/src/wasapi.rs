@@ -9,6 +9,7 @@ use crate::output::{Device, READY};
 use crate::{Error, RATE};
 use api::{Api, AudioClient, Com, Endpoint, Enumerator, RenderClient};
 use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use windows_sys::core::HRESULT;
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
@@ -98,7 +99,29 @@ struct Speaker {
     looked: Instant,
 }
 
+/// A thread that asks Windows for a device. No call here has a limit of time, and nobody can end such a thread, so a service that hangs
+/// gets only a few of them, also in a process that runs many programs.
+struct Opening;
+
+static OPENING: AtomicUsize = AtomicUsize::new(0);
+const MOST_OPENING: usize = 8;
+
+impl Opening {
+    fn begin() -> Option<Opening> {
+        let before = OPENING.fetch_add(1, Relaxed);
+        // One too many is dropped here, and that counts it back.
+        (before < MOST_OPENING).then_some(Opening)
+    }
+}
+
+impl Drop for Opening {
+    fn drop(&mut self) {
+        OPENING.fetch_sub(1, Relaxed);
+    }
+}
+
 pub(crate) fn open() -> Result<Box<dyn Device>, Error> {
+    let _opening = Opening::begin().ok_or_else(|| Error::NoDevice("the service of Windows for sound does not answer".into()))?;
     let api = api::load()?;
     let apartment = Apartment::enter(api).map_err(|code| match code {
         WRONG_APARTMENT => Error::NoDevice("Windows cannot play sound: this thread uses COM in another way".into()),

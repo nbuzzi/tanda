@@ -1,13 +1,18 @@
 //! A small server at the other end of the socket. It reads what the crate sends as the protocol of PulseAudio says, and answers.
 use crate::mixer::Frame;
 use crate::output::Device;
-use crate::pulse::{parse, Address, Client};
+use crate::pulse::tries::Tries;
+use crate::pulse::{connect, parse, Address, Client};
 use crate::Error;
 use std::io::{Read, Write};
-use std::os::unix::net::UnixStream;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 const NONE: u32 = u32::MAX;
+/// Nobody waits so long, unless something is wrong.
+const LONG: Duration = Duration::from_secs(600);
+const SHORT: Duration = Duration::from_millis(50);
 
 fn message(fields: &[u32]) -> Vec<u8> {
     let body: Vec<u8> = fields.iter().flat_map(|v| [&b"L"[..], &v.to_be_bytes()].concat()).collect();
@@ -50,7 +55,7 @@ fn serve<T: Send + 'static>(then: impl FnOnce(UnixStream, Vec<Vec<u8>>) -> T + S
         }
         then(theirs, asked)
     });
-    (Client::start(Box::new(ours), &[42; 256]), server)
+    (Client::start(Box::new(ours), &[42; 256], LONG), server)
 }
 
 fn room(client: &mut Client) -> usize {
@@ -143,7 +148,7 @@ fn refused(answers: Vec<Vec<u8>>) -> String {
             let _ = theirs.write_all(&answer);
         }
     });
-    let error = Client::start(Box::new(ours), &[0; 256]).err().unwrap().to_string();
+    let error = Client::start(Box::new(ours), &[0; 256], LONG).err().unwrap().to_string();
     server.join().unwrap();
     error
 }
@@ -185,4 +190,71 @@ fn where_the_server_is() {
     assert_eq!(parse("tcp:host:99 tcp4:host host"), [far("host", 99), far("host", 4713), far("host", 4713)]);
     assert_eq!(parse("tcp6:[::1]:99 tcp:::1 [::1]"), [far("::1", 99), far("::1", 4713), far("::1", 4713)]);
     assert_eq!(parse(" {} {abc tcp: host:99999 : tcp:[]"), [far("{abc", 4713)]);
+}
+
+const NO_ANSWER: &str = "the connection to the server for sound is lost: it does not answer";
+
+#[test]
+fn a_server_that_says_nothing_or_does_not_stop_talking() {
+    let (ours, _theirs) = UnixStream::pair().unwrap();
+    assert_eq!(Client::start(Box::new(ours), &[0; 256], SHORT).err().unwrap().to_string(), NO_ANSWER);
+
+    // Sound comes in, though nobody records, and there is always more of it.
+    let talk = |mut stream: UnixStream| while stream.write_all(&packet(7, &[0; 1000])).is_ok() {};
+    let (ours, theirs) = UnixStream::pair().unwrap();
+    let server = std::thread::spawn(move || talk(theirs));
+    assert_eq!(Client::start(Box::new(ours), &[0; 256], SHORT).err().unwrap().to_string(), NO_ANSWER);
+    server.join().unwrap();
+
+    let (client, server) = serve(move |stream, _| talk(stream));
+    let mut client = client.unwrap();
+    client.wanted_nothing();
+    assert_eq!(client.room(), Ok(0));
+    client.finish();
+    drop(client);
+    server.join().unwrap();
+}
+
+#[test]
+fn a_server_that_does_not_read() {
+    let (client, server) = serve(|stream, _| stream);
+    let mut client = client.unwrap();
+    let stream = server.join().unwrap();
+    client.within(SHORT);
+    let error = std::iter::repeat_with(|| client.write(&[[0.0; 2]; 2400])).find_map(Result::err).unwrap();
+    assert_eq!(error.to_string(), NO_ANSWER);
+    // Nor at the end
+    client.finish();
+    drop(stream);
+}
+
+#[test]
+fn a_socket_that_nobody_accepts_has_an_end() {
+    let tries = Tries::new();
+    let (hold, held) = std::sync::mpsc::channel::<i32>();
+    let stuck = tries.in_time("a", SHORT, move || held.recv().map_err(std::io::Error::other));
+    assert_eq!(stuck.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
+    // The next one waits for the same thread, and one for another server does not.
+    let again = tries.in_time("a", SHORT, || panic!("one thread is enough"));
+    assert_eq!(again.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
+    assert_eq!(tries.in_time("b", LONG, || Ok(5)).unwrap(), 5);
+    hold.send(6).unwrap();
+    assert_eq!(tries.in_time("a", LONG, || Ok(6)).unwrap(), 6);
+    assert_eq!(tries.in_time("a", LONG, || Ok(7)).unwrap(), 7);
+}
+
+#[test]
+fn the_first_server_that_is_there() {
+    let dir = std::env::temp_dir().join(format!("tanda-sound-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (missing, there) = (dir.join("missing"), dir.join("there"));
+    let listener = UnixListener::bind(&there).unwrap();
+    let found = connect(&[Address::Local(missing.clone()), Address::Local(there)], Instant::now() + LONG);
+    let none = connect(&[Address::Local(missing.clone())], Instant::now() + LONG).err().unwrap().to_string();
+    let nowhere = connect(&[], Instant::now() + LONG).err().unwrap().to_string();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(found.is_ok() && listener.accept().is_ok());
+    let begin = "there is no sound on this computer: neither PipeWire nor PulseAudio answers";
+    assert!(none.starts_with(&format!("{begin}: {}: ", missing.display())), "{none}");
+    assert_eq!(nowhere, begin);
 }

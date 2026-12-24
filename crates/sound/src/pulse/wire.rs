@@ -91,7 +91,7 @@ impl Fields for &[u8] {
 }
 
 /// A socket
-pub(crate) trait Stream: Read + Write {
+pub(crate) trait Stream: Read + Write + Send {
     fn patience(&self, read: Duration, write: Duration) -> std::io::Result<()>;
 }
 

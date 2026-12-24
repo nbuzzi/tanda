@@ -13,14 +13,16 @@ use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
+use tries::Tries;
 use wire::{Fields, Message, Stream};
 
+pub(crate) mod tries;
 pub(crate) mod wire;
 
 const VERSION: u32 = 14;
 /// Longer than this no server needs for an answer.
 const PATIENCE: Duration = Duration::from_secs(5);
-/// So long one look for messages waits.
+/// So long one look for messages waits, and one try to send some.
 const GLANCE: Duration = Duration::from_millis(100);
 const FRAME: usize = size_of::<Frame>();
 /// The biggest message that is read. A real one has less than 1 KB.
@@ -55,21 +57,31 @@ pub(crate) struct Client {
     /// Bytes that the server wants
     wanted: usize,
     gaps: u64,
+    /// How long everything may take that it is asked for at once
+    patience: Duration,
 }
 
+/// Always comes to an end, whatever the server does.
 pub(crate) fn open() -> Result<Box<dyn Device>, Error> {
-    Ok(Box::new(Client::start(connect()?, &cookie())?))
+    let (stream, cookie) = connect(&addresses(), Instant::now() + PATIENCE)?;
+    Ok(Box::new(Client::start(stream, &cookie, PATIENCE)?))
+}
+
+/// Nothing happened in the time of a `GLANCE`.
+fn is_early(error: &std::io::Error) -> bool {
+    matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted)
 }
 
 impl Client {
-    pub(crate) fn start(stream: Box<dyn Stream>, cookie: &[u8; 256]) -> Result<Client, Error> {
-        stream.patience(GLANCE, PATIENCE).map_err(lost)?;
-        let mut client = Client { stream, input: vec![], output: vec![], tag: 0, channel: NONE, wanted: 0, gaps: 0 };
-        let theirs = client.ask(AUTH, Message::default().u32(VERSION).bytes(cookie))?.as_slice().u32()? & 0xFFFF;
+    pub(crate) fn start(stream: Box<dyn Stream>, cookie: &[u8; 256], patience: Duration) -> Result<Client, Error> {
+        stream.patience(GLANCE, GLANCE).map_err(lost)?;
+        let mut client = Client { stream, input: vec![], output: vec![], tag: 0, channel: NONE, wanted: 0, gaps: 0, patience };
+        let end = Instant::now() + patience;
+        let theirs = client.ask(AUTH, Message::default().u32(VERSION).bytes(cookie), end)?.as_slice().u32()? & 0xFFFF;
         if theirs < VERSION {
             return Err(Error::NoDevice(format!("the server for sound is too old: it speaks version {theirs}, and {VERSION} is needed")));
         }
-        client.ask(SET_NAME, Message::default().properties(&[("application.name", "Tanda")]))?;
+        client.ask(SET_NAME, Message::default().properties(&[("application.name", "Tanda")]), end)?;
 
         let ready = (READY.as_millis() as usize * RATE as usize / 1000 * FRAME) as u32;
         let volume = 0x1_0000;
@@ -94,7 +106,7 @@ impl Client {
             .properties(&[("media.name", "Tanda"), ("media.role", "game")])
             // The volume is the one that the user gave Tanda before. It asks for more only when it is time.
             .flags(&[false, false]);
-        let answer = client.ask(CREATE_STREAM, create)?;
+        let answer = client.ask(CREATE_STREAM, create, end)?;
         let mut answer = answer.as_slice();
         client.channel = answer.u32()?;
         answer.u32()?;
@@ -107,24 +119,39 @@ impl Client {
         self.wanted = self.wanted.saturating_add(bytes as usize).min(RATE as usize * FRAME);
     }
 
-    fn send(&mut self, command: u32, message: Message) -> Result<u32, Error> {
+    fn send(&mut self, command: u32, message: Message, end: Instant) -> Result<u32, Error> {
         self.tag = self.tag.wrapping_add(1);
         let head = Message::default().u32(command).u32(self.tag);
         self.output.clear();
         wire::head(&mut self.output, head.0.len() + message.0.len(), NONE);
         self.output.extend(head.0);
         self.output.extend(message.0);
-        self.stream.write_all(&self.output).map_err(lost)?;
+        self.push(end)?;
         Ok(self.tag)
     }
 
-    fn ask(&mut self, command: u32, message: Message) -> Result<Vec<u8>, Error> {
-        self.ask_within(command, message, PATIENCE)
+    /// Sends what is in `output`. A server that reads nothing, or a byte now and then, does not hold it up for longer than until `end`.
+    fn push(&mut self, end: Instant) -> Result<(), Error> {
+        let mut left = &self.output[..];
+        loop {
+            match self.stream.write(left) {
+                Ok(0) => return Err(lost("it was closed")),
+                Ok(n) => left = &left[n..],
+                Err(e) if is_early(&e) => {}
+                Err(e) => return Err(lost(e)),
+            }
+            if left.is_empty() {
+                return Ok(());
+            }
+            if Instant::now() >= end {
+                return Err(lost("it does not answer"));
+            }
+        }
     }
 
-    fn ask_within(&mut self, command: u32, message: Message, patience: Duration) -> Result<Vec<u8>, Error> {
-        let (tag, start) = (self.send(command, message)?, Instant::now());
-        while start.elapsed() < patience {
+    fn ask(&mut self, command: u32, message: Message, end: Instant) -> Result<Vec<u8>, Error> {
+        let tag = self.send(command, message, end)?;
+        while Instant::now() < end {
             let Some(packet) = self.receive()? else { continue };
             let mut fields = packet.as_slice();
             match (fields.u32()?, fields.u32()?) {
@@ -143,8 +170,9 @@ impl Client {
         Err(lost("it does not answer"))
     }
 
-    /// The next message that is no sound. None when there is none for a moment
+    /// The next message that is no sound. None when there is none for a moment, also when there is only sound without an end
     fn receive(&mut self) -> Result<Option<Vec<u8>>, Error> {
+        let start = Instant::now();
         loop {
             while let Some((head, rest)) = self.input.split_first_chunk::<{ wire::HEAD }>() {
                 let (size, channel) = wire::read_head(head);
@@ -158,11 +186,14 @@ impl Client {
                     return Ok(packet);
                 }
             }
+            if start.elapsed() >= GLANCE {
+                return Ok(None);
+            }
             let mut some = [0; 4096];
             match self.stream.read(&mut some) {
                 Ok(0) => return Err(lost("it was closed")),
                 Ok(n) => self.input.extend(&some[..n]),
-                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted) => return Ok(None),
+                Err(e) if is_early(&e) => return Ok(None),
                 Err(e) => return Err(lost(e)),
             }
         }
@@ -184,8 +215,9 @@ impl Client {
 impl Device for Client {
     fn room(&mut self) -> Result<usize, Error> {
         // Not without an end, whatever the server talks about
+        let start = Instant::now();
         for _ in 0..100 {
-            if self.wanted >= FRAME {
+            if self.wanted >= FRAME || start.elapsed() >= GLANCE {
                 break;
             }
             let Some(packet) = self.receive()? else { return Ok(0) };
@@ -199,7 +231,7 @@ impl Device for Client {
         wire::head(&mut self.output, samples.len() * FRAME, self.channel);
         self.output.extend(samples.iter().flatten().flat_map(|s| s.to_le_bytes()));
         self.wanted = self.wanted.saturating_sub(samples.len() * FRAME);
-        self.stream.write_all(&self.output).map_err(lost)
+        self.push(Instant::now() + self.patience)
     }
 
     fn gaps(&mut self) -> u64 {
@@ -207,11 +239,11 @@ impl Device for Client {
     }
 
     fn finish(&mut self) {
-        let _ = self.ask_within(DRAIN, Message::default().u32(self.channel), 2 * GLANCE);
+        let _ = self.ask(DRAIN, Message::default().u32(self.channel), Instant::now() + 2 * GLANCE);
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Address {
     Local(PathBuf),
     Far(String, u16),
@@ -246,15 +278,31 @@ fn addresses() -> Vec<Address> {
     folders.into_iter().flatten().map(|f| Address::Local(f.join("native"))).collect()
 }
 
-fn connect() -> Result<Box<dyn Stream>, Error> {
+type Found = (Box<dyn Stream>, [u8; 256]);
+
+/// The first server that lets us connect, and what shows it who we are. Each address has its part of the time that is left, so that one
+/// that is dead leaves some for the others.
+pub(crate) fn connect(addresses: &[Address], end: Instant) -> Result<Found, Error> {
+    // A server that hangs accepts nobody, and when enough others wait for it, `connect` waits for ever. So may the search for a name, and
+    // a file in a folder of another computer.
+    static TRIES: Tries<Found> = Tries::new();
     let mut why = String::new();
-    for address in addresses() {
-        let (name, tried) = match &address {
-            Address::Local(path) => (path.display().to_string(), UnixStream::connect(path).map(|s| Box::new(s) as Box<dyn Stream>)),
-            Address::Far(host, port) => (format!("{host}:{port}"), far(host, *port)),
+    for (i, address) in addresses.iter().enumerate() {
+        let name = match address {
+            Address::Local(path) => path.display().to_string(),
+            Address::Far(host, port) => format!("{host}:{port}"),
         };
-        match tried {
-            Ok(stream) => return Ok(stream),
+        let to = address.clone();
+        let find = move || {
+            let stream = match to {
+                Address::Local(path) => Box::new(UnixStream::connect(path)?) as Box<dyn Stream>,
+                Address::Far(host, port) => far(&host, port)?,
+            };
+            Ok((stream, cookie()))
+        };
+        let time = end.saturating_duration_since(Instant::now()) / (addresses.len() - i) as u32;
+        match TRIES.in_time(&name, time, find) {
+            Ok(found) => return Ok(found),
             Err(error) => why = format!(": {name}: {error}"),
         }
     }
@@ -278,7 +326,9 @@ fn cookie() -> [u8; 256] {
     let home = env("HOME");
     let config = env("XDG_CONFIG_HOME").or_else(|| Some(home.as_ref()?.join(".config")));
     let files = [env("PULSE_COOKIE"), config.map(|c| c.join("pulse/cookie")), home.map(|h| h.join(".pulse-cookie"))];
-    files.into_iter().flatten().find_map(|f| std::fs::read(f).ok()?.try_into().ok()).unwrap_or([0; 256])
+    // Something else than a file could go on for ever.
+    let files = files.into_iter().flatten().filter(|f| std::fs::metadata(f).is_ok_and(|m| m.is_file()));
+    files.filter_map(|f| std::fs::read(f).ok()?.try_into().ok()).next().unwrap_or([0; 256])
 }
 
 #[cfg(test)]
@@ -286,5 +336,9 @@ impl Client {
     /// As if it had written everything that the server wanted
     pub(crate) fn wanted_nothing(&mut self) {
         self.wanted = 0;
+    }
+
+    pub(crate) fn within(&mut self, patience: Duration) {
+        self.patience = patience;
     }
 }

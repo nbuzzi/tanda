@@ -9,6 +9,13 @@ const RATES: std::ops::RangeInclusive<u32> = 100..=768_000;
 /// A file with float samples may be louder than 1. Much more is not a sound, and many of them could not be added.
 const LOUDEST: f32 = 8.0;
 
+/// What a sound takes, known before it is made
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Size {
+    pub bytes: usize,
+    pub seconds: f64,
+}
+
 #[derive(Clone, Debug)]
 pub struct Sound(Arc<Inner>);
 
@@ -52,7 +59,7 @@ pub(crate) fn check(rate: u32, channels: usize, samples: usize) -> Result<(), Er
 impl Sound {
     /// Reads a WAV file: 8, 16, 24 or 32 bits, or float with 32 or 64, and one or two channels.
     pub fn from_wav(bytes: &[u8]) -> Result<Sound, Error> {
-        crate::wav::read(bytes)
+        crate::Wav::read(bytes)?.sound()
     }
 
     /// Samples from -1 to 1. With two channels, left and right take turns. What is no number becomes silence.

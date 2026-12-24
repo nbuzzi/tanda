@@ -1,6 +1,6 @@
 //! Reads WAV files. The time and the memory follow the bytes that are there, and never what the file says about itself.
 use crate::sound::{check, Samples};
-use crate::{Error, Sound};
+use crate::{Error, Size, Sound};
 
 const PCM: u16 = 1;
 const FLOAT: u16 = 3;
@@ -13,6 +13,7 @@ fn bad(text: impl Into<String>) -> Error {
     Error::Format(text.into())
 }
 
+#[derive(Debug, Clone, Copy)]
 struct Format {
     kind: u16,
     channels: u16,
@@ -20,7 +21,37 @@ struct Format {
     bits: u16,
 }
 
-pub(crate) fn read(bytes: &[u8]) -> Result<Sound, Error> {
+/// A WAV file that was understood. Its samples are not made yet, so that whoever has a limit can look at the size before.
+#[derive(Debug, Clone, Copy)]
+pub struct Wav<'a> {
+    format: Format,
+    /// Whole samples for all channels
+    data: &'a [u8],
+}
+
+impl Wav<'_> {
+    /// Reads 8, 16, 24 or 32 bits, or float with 32 or 64, and one or two channels.
+    pub fn read(bytes: &[u8]) -> Result<Wav<'_>, Error> {
+        read(bytes)
+    }
+
+    fn count(&self) -> usize {
+        self.data.len() / usize::from(self.format.bits / 8)
+    }
+
+    /// What the sound will take
+    pub fn size(&self) -> Size {
+        let width = if self.format.bits <= 16 { size_of::<i16>() } else { size_of::<f32>() };
+        let frames = self.count() / usize::from(self.format.channels);
+        Size { bytes: self.count() * width, seconds: frames as f64 / f64::from(self.format.rate) }
+    }
+
+    pub fn sound(&self) -> Result<Sound, Error> {
+        samples(&self.format, self.data)
+    }
+}
+
+fn read(bytes: &[u8]) -> Result<Wav<'_>, Error> {
     let mut rest = match bytes {
         [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'A', b'V', b'E', rest @ ..] => rest,
         _ => return Err(bad(format!("this is no WAV file{}", guess(bytes)))),
@@ -39,7 +70,11 @@ pub(crate) fn read(bytes: &[u8]) -> Result<Sound, Error> {
                     None if size >= UNKNOWN => body,
                     None => return Err(bad(format!("the WAV file is cut off: {} of its {size} bytes of sound are there", body.len()))),
                 };
-                return samples(&format, data);
+                // Half a frame at the end is dropped.
+                let frame = usize::from(format.channels * (format.bits / 8));
+                let wav = Wav { format, data: &data[..data.len() / frame * frame] };
+                check(format.rate, format.channels.into(), wav.count())?;
+                return Ok(wav);
             }
             _ => {}
         }
@@ -84,11 +119,6 @@ fn read_format(part: &[u8]) -> Result<Format, Error> {
 }
 
 fn samples(format: &Format, data: &[u8]) -> Result<Sound, Error> {
-    let (channels, width) = (usize::from(format.channels), usize::from(format.bits / 8));
-    // Half a frame at the end is dropped.
-    let count = data.len() / (channels * width) * channels;
-    check(format.rate, channels, count)?;
-    let data = &data[..count * width];
     let samples = match (format.kind, format.bits) {
         (_, 8) => Samples::Short(data.iter().map(|b| (i16::from(*b) - 128) << 8).collect()),
         (_, 16) => Samples::Short(data.as_chunks().0.iter().map(|b| i16::from_le_bytes(*b)).collect()),
@@ -97,7 +127,7 @@ fn samples(format: &Format, data: &[u8]) -> Result<Sound, Error> {
         (_, 32) => Samples::Float(data.as_chunks().0.iter().map(|b| f32::from_le_bytes(*b)).collect()),
         _ => Samples::Float(data.as_chunks().0.iter().map(|b| f64::from_le_bytes(*b) as f32).collect()),
     };
-    Sound::new(format.rate, channels, samples)
+    Sound::new(format.rate, format.channels.into(), samples)
 }
 
 fn whole(bytes: [u8; 4]) -> f32 {

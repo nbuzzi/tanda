@@ -28,7 +28,7 @@ The other ways were built as a small program that plays, in release, `lto = "thi
 - **`libasound`, opened by us when the first sound plays,** would also work on a Linux with neither PulseAudio nor PipeWire. It needs `unsafe` code and a library that is there, and on a desktop it only leads to the same server. A static file without a C library, which is planned for
   [native code](../native.md), could not load it.
 - **A computer without sound:** `Player::open` is an error that says what is missing, such as `there is no sound on this computer: neither PipeWire nor PulseAudio answers: ...`. Servers and labs have no device, and `tanda` does not get a single library more to load.
-- **Threads:** one, which feeds the device. The program never talks to the system.
+- **Threads:** two. One feeds the device, and the other looks at the clock. The program never talks to the system.
 
 ## How a busy program makes no gap
 
@@ -41,6 +41,7 @@ sounds, and their memory is given back by the program.
 - 40 ms lie ready in the device. That is the delay of a shot, and the time that a computer may let the thread wait.
 - **Another device:** on Linux the server moves the sound. On Windows the thread sees that the device is gone, or, once a second, that the user has chosen another one, and opens that. Without any device time goes on, sounds end as if they were heard, and once a second it looks for a new one.
   The program sees none of this.
+- **A system that does not answer:** any call of it may hang, on Linux even `connect`, when the queue of the server is full. So a thread that does nothing else talks to it. When the device has taken nothing for half a second, the thread with the clock lets the sounds go on.
 
 ## What it does not do
 
@@ -117,10 +118,10 @@ music.stop();
 
 Decided while building:
 
-- **`play` does not wait for the device.** A server of sound that does not answer would hold up a game for up to 5 s with `Player::open`. `Player::start` looks for the device in its own thread, and sounds that are started meanwhile begin with it. `Player::close` gives the error for the line at the end.
+- **`play` does not wait for the device.** A server of sound that does not answer would hold up a game for up to 5 s with `Player::open`. `Player::start` looks for the device in its own thread, and sounds that are started meanwhile begin with it, or without it after half a second. `Player::close` gives the error for the line at the end.
 - **A `Sound` is no thing that stays open,** or its memory would be lost until the end of the run. It is a new kind of value, `Value::Data`, whose memory goes with its last copy.
 - **`finish` for one that repeats is R010,** as for a window whose user has closed it: the program would never end. Numbers that are not possible are R001, and a file that is no sound R004.
-- **Limits:** 1000 sounds, 512 million bytes and an hour of them in memory, with those that play: R009. When 128 repeat, one more is R009 too.
+- **Limits:** 1000 sounds, 512 million bytes and an hour of them in memory, with those that play: R009. The size is known before the samples are made, and its part is taken then, so many in `par_map` keep the limit too. When 128 repeat, one more is R009 too.
 - **The time in a test** goes on with `show`, `wait` and `finish`. So `is_playing` gives the same on every computer.
 - `sound` and `tone` work in `par_map`, as `image` does.
 
