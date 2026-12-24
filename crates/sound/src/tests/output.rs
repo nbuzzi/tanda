@@ -174,3 +174,37 @@ fn the_clock_loses_and_adds_nothing() {
     assert_eq!(owed(&mut heard, now), 480_000);
     assert_eq!(owed(&mut heard, now), 0);
 }
+
+#[test]
+fn a_program_does_not_wait_for_a_slow_device() {
+    let world = Arc::new(World::default());
+    world.plugged.store(true, Relaxed);
+    let (theirs, (ready, wait)) = (world.clone(), std::sync::mpsc::channel::<()>());
+    let open = move || {
+        let _ = wait.recv();
+        Ok(Box::new(Fake(theirs.clone())) as Box<dyn Device>)
+    };
+    let mut p = Player::soon_on(open).unwrap();
+    // The device is not there, and the program has gone on. What waits has not begun, and can be stopped.
+    let short = p.play(&flat(0.5, 4800), Play::default()).unwrap();
+    let gone = p.play(&flat(0.25, 4800), Play::default()).unwrap();
+    p.stop(gone);
+    assert!(p.is_playing(short) && !p.is_playing(gone) && !p.stats().working);
+    ready.send(()).unwrap();
+    until("heard to its end", || !p.is_playing(short));
+    assert_eq!(p.close(), None);
+    let heard = world.heard.lock().unwrap();
+    // All but the edges, and nothing of the other one
+    assert!(heard.iter().filter(|f| **f == [0.5; 2]).count() > 4000 && heard.iter().all(|f| f[0] <= 0.5));
+}
+
+#[test]
+fn without_a_device_the_end_says_why() {
+    let nothing = || Error::NoDevice("nothing there".into());
+    let mut p = Player::soon_on(move || Err(nothing())).unwrap();
+    let short = p.play(&flat(0.5, 480), Play::default()).unwrap();
+    until("ends unheard", || !p.is_playing(short));
+    assert_eq!(p.close(), Some(nothing()));
+    // Also when it ends at once
+    assert_eq!(Player::soon_on(move || Err(nothing())).unwrap().close(), Some(nothing()));
+}

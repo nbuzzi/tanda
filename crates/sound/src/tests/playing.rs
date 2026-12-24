@@ -167,3 +167,18 @@ fn nothing_keeps_a_sound_that_has_ended() {
     }
     assert!(p.kept() <= 1);
 }
+
+#[test]
+fn what_cannot_be_played_is_known_before() {
+    for (volume, pan, good) in [
+        (0.0, -1.0, true),
+        (10.0, 1.0, true),
+        (10.01, 0.0, false),
+        (-0.1, 0.0, false),
+        (f64::NAN, 0.0, false),
+        (1.0, f64::NAN, false),
+        (1.0, 1.1, false),
+    ] {
+        assert_eq!(Play { volume, pan, repeat: false }.check().is_ok(), good, "{volume} {pan}");
+    }
+}

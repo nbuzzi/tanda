@@ -52,9 +52,27 @@ pub(crate) fn start(engine: Engine, mut open: impl Open) -> Result<JoinHandle<()
     Ok(thread)
 }
 
+/// The same without waiting for it. The time of the sounds begins when it is known whether there is a device, so none loses its beginning.
+pub(crate) fn start_soon(engine: Engine, mut open: impl Open) -> Result<JoinHandle<()>, Error> {
+    spawn(move || match open() {
+        Ok(device) => {
+            engine.shared.working.store(true, Relaxed);
+            Output::new(engine, open, Some(device)).run();
+        }
+        Err(error) => {
+            let _ = engine.shared.trouble.set(error);
+            unheard(engine);
+        }
+    })
+}
+
 /// Never looks for a device: the sounds only go on by the clock.
 pub(crate) fn start_unheard(engine: Engine) -> Result<JoinHandle<()>, Error> {
-    spawn(|| Output::new(engine, || Err(Error::NoDevice("no device is wanted".into())), None).run())
+    spawn(|| unheard(engine))
+}
+
+fn unheard(engine: Engine) {
+    Output::new(engine, || Err(Error::NoDevice("no device is wanted".into())), None).run()
 }
 
 fn spawn(run: impl FnOnce() + Send + 'static) -> Result<JoinHandle<()>, Error> {

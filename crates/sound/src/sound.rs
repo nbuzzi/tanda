@@ -71,6 +71,14 @@ impl Sound {
         Ok(Sound(Arc::new(Inner { samples, channels, rate })))
     }
 
+    /// What it takes in memory
+    pub fn bytes(&self) -> usize {
+        match &self.0.samples {
+            Samples::Short(s) => std::mem::size_of_val(&s[..]),
+            Samples::Float(s) => std::mem::size_of_val(&s[..]),
+        }
+    }
+
     pub fn rate(&self) -> u32 {
         self.0.rate
     }

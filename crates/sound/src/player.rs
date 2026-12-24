@@ -4,7 +4,7 @@
 use crate::mixer::{Frame, Mixer, Voice as Playing};
 use crate::{Error, Sound};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::*};
-use std::sync::{Arc, Mutex, PoisonError, TryLockError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, TryLockError};
 use std::thread::JoinHandle;
 
 /// Sounds at the same time. One more takes the place of the oldest that does not repeat.
@@ -27,6 +27,14 @@ pub struct Play {
 impl Default for Play {
     fn default() -> Play {
         Play { volume: 1.0, pan: 0.0, repeat: false }
+    }
+}
+
+impl Play {
+    /// Is it possible? `play` looks too, and for a sound that has ended this is the only one who does.
+    pub fn check(&self) -> Result<(), Error> {
+        volume_from(self.volume)?;
+        pan_from(self.pan).map(drop)
     }
 }
 
@@ -94,6 +102,8 @@ pub(crate) struct Shared {
     pub gaps: AtomicU64,
     pub lost: AtomicU64,
     pub working: AtomicBool,
+    /// Why there was no device from the start, for a player that did not wait for one
+    pub trouble: OnceLock<Error>,
 }
 
 /// The side that mixes. It never waits for the program, and allocates nothing.
@@ -197,6 +207,20 @@ impl Player {
         player.with(open_system(engine))
     }
 
+    /// The same for a program that cannot wait, because a system may take seconds to say whether it has sound. Sounds that are started
+    /// before the device is there begin with it. When there is none, they go on by the clock as with `unheard`, and `close` says why.
+    pub fn start() -> Result<Player, Error> {
+        let (player, engine) = Player::new();
+        player.with(start_system(engine))
+    }
+
+    /// Ends it as dropping it does. The error is there when nobody heard anything because `start` found no device.
+    pub fn close(self) -> Option<Error> {
+        let shared = self.shared.clone();
+        drop(self);
+        shared.trouble.get().cloned()
+    }
+
     /// A player that nobody hears, for a computer without sound. Its sounds go on by the clock and end when they would have ended. It
     /// never looks for a device, and `Stats::working` is false. It is an error only where a program can have no second thread.
     pub fn unheard() -> Result<Player, Error> {
@@ -209,6 +233,12 @@ impl Player {
     pub(crate) fn on(open: impl crate::output::Open) -> Result<Player, Error> {
         let (player, engine) = Player::new();
         player.with(crate::output::start(engine, open))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn soon_on(open: impl crate::output::Open) -> Result<Player, Error> {
+        let (player, engine) = Player::new();
+        player.with(crate::output::start_soon(engine, open))
     }
 
     fn with(mut self, thread: Result<JoinHandle<()>, Error>) -> Result<Player, Error> {
@@ -232,6 +262,7 @@ impl Player {
             gaps: AtomicU64::new(0),
             lost: AtomicU64::new(0),
             working: AtomicBool::new(false),
+            trouble: OnceLock::new(),
         });
         // Twice as many, for those that fade out while others begin
         let engine = Engine { shared: shared.clone(), mixer: Mixer::new(2 * MAX_VOICES) };
@@ -351,15 +382,35 @@ fn open_system(engine: Engine) -> Result<JoinHandle<()>, Error> {
     crate::output::start(engine, crate::wasapi::open)
 }
 
+#[cfg(windows)]
+fn start_system(engine: Engine) -> Result<JoinHandle<()>, Error> {
+    crate::output::start_soon(engine, crate::wasapi::open)
+}
+
 #[cfg(all(unix, not(target_vendor = "apple")))]
 fn open_system(engine: Engine) -> Result<JoinHandle<()>, Error> {
     crate::output::start(engine, crate::pulse::open)
 }
 
+#[cfg(all(unix, not(target_vendor = "apple")))]
+fn start_system(engine: Engine) -> Result<JoinHandle<()>, Error> {
+    crate::output::start_soon(engine, crate::pulse::open)
+}
+
 #[cfg(not(any(windows, all(unix, not(target_vendor = "apple")))))]
 fn open_system(_: Engine) -> Result<JoinHandle<()>, Error> {
+    Err(nowhere())
+}
+
+#[cfg(not(any(windows, all(unix, not(target_vendor = "apple")))))]
+fn start_system(engine: Engine) -> Result<JoinHandle<()>, Error> {
+    crate::output::start_soon(engine, || Err(nowhere()))
+}
+
+#[cfg(not(any(windows, all(unix, not(target_vendor = "apple")))))]
+fn nowhere() -> Error {
     let here = if std::env::consts::OS.is_empty() { std::env::consts::ARCH } else { std::env::consts::OS };
-    Err(Error::NoDevice(format!("sound works on Windows and Linux, and this is {here}")))
+    Error::NoDevice(format!("sound works on Windows and Linux, and this is {here}"))
 }
 
 #[cfg(test)]

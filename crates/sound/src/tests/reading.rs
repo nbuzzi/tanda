@@ -195,3 +195,9 @@ fn samples_from_the_program() {
     assert_eq!([sound.frame(0), sound.frame(1), sound.frame(2)], [[0.5, 0.0], [8.0, -0.5], [0.0, 0.0]]);
     assert!(crate::sound::check(48_000, 2, MAX_SAMPLES).is_ok() && crate::sound::check(48_000, 2, MAX_SAMPLES + 1).is_err());
 }
+
+#[test]
+fn says_what_it_takes_in_memory() {
+    assert_eq!(Sound::tone(Tone::new(Wave::Sine, 440.0, 1.0)).unwrap().bytes(), 96_000);
+    assert_eq!(Sound::from_samples(100, 2, vec![0.0; 6]).unwrap().bytes(), 24);
+}
