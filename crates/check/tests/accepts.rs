@@ -491,6 +491,9 @@ if i.wait_line(0) { now.line = i.read_line(); }
 i.close();
 \"{}\".json::<Input>().left || turn(now) || i == input()";
     assert_eq!(gives(program), "Bool");
+    // The builtin method of a value goes first, as with every type. A function of the program does not take it away.
+    let close = "struct Input { x: Int }\nfn close(i: Input) -> Int { i.x }\nlet i = input();";
+    assert_eq!(gives(&format!("{close} (i.close(), Input {{ x: 1 }}.close(), close(Input {{ x: 2 }}))")), "((), Int, Int)");
 }
 
 #[test]

@@ -982,6 +982,8 @@ impl Cx<'_> {
             _ if matches!(op, BinOp::Eq | BinOp::Ne) => ": they are never equal",
             _ => "",
         };
+        let twins = self.twins_meet(&a, &b, span).map(|why| format!(": {why}"));
+        let hint = twins.as_deref().unwrap_or(hint);
         let msg = if a == b {
             format!("{} does not work on {a}{hint}", sign(op))
         } else {

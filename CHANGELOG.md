@@ -18,6 +18,7 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - Programs take arguments: `tanda FILE -- a b`, and `args()` is `["a", "b"]`. `stdin()` is the text that was piped in. Neither needs a `needs`.
 - `stdin()` inside of `par_map` ends when another item fails, and the error of that item is shown. Before, it waited for the end of the input.
 - `input()` gives the lines of the standard input while the program goes on, also from a console: `i.read_line()` waits for a line, and `i.wait_line(0)` says at once if one is there.
+- A pattern for another type than the value has is one error. The advice to add `_ => ...` does not follow any more, which did not help there.
 - A program can have several files: `use "lib/vec.tanda";` brings the `fn`, `struct`, `enum`, `const` and `extern` of another file of the project. Messages about it begin with its name, and in `--json` such an error has the field `file`. The program declares
   the `needs` of all its files. New code P010. `use std::fs;` without quotes is still ignored. For programs in Rust: `Program::load_with`.
 - Bits of Int, as methods: `bit_and`, `bit_or`, `bit_xor`, `bit_not`, `shl` and `shr`. A shift that does not fit is an error. `wrapping_add` and `wrapping_mul` are for hashes and checksums. The messages for `&`, `|`, `^`, `~`, `<<` and `>>` name the method.

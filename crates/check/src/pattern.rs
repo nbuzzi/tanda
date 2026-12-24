@@ -130,6 +130,8 @@ impl Cx<'_> {
             Type::Json if matches!(needs, Type::Option(_)) => ": use .get(\"name\") or .is_null()",
             _ => "",
         };
+        let twins = self.twins_meet(&ty, &needs, span).map(|why| format!(": {why}"));
+        let hint = twins.as_deref().unwrap_or(hint);
         self.error("C041", span, format!("this pattern is for {needs}, and the value is {ty}{hint}"));
         false
     }
@@ -191,7 +193,8 @@ impl Cx<'_> {
             };
             self.known(ty);
             if !self.fits(ty, &needs, span) {
-                return inside(self, index, &nothing);
+                let pat = inside(self, index, &nothing);
+                return self.of_another(pat, ty);
             }
             // `Ok()` has the unit in it.
             if args.is_empty() && types.first().is_some_and(|t| self.shallow(t) == Type::Unit) {
@@ -221,7 +224,8 @@ impl Cx<'_> {
             return inside(self, 0, &nothing);
         };
         if !self.fits(ty, &found, span) {
-            return inside(self, 0, &nothing);
+            let pat = inside(self, 0, &nothing);
+            return self.of_another(pat, ty);
         }
         let Some(index) = e.variants.iter().position(|(n, _)| **n == *name.text) else {
             let names: Vec<&str> = e.variants.iter().map(|(n, _)| &**n).collect();
@@ -322,7 +326,18 @@ impl Cx<'_> {
                 self.error("C041", span, format!("the pattern does not name {}: add .. for the rest", missing.join(", ")));
             }
         }
-        Pat::Record(out)
+        match shape {
+            Some(_) => Pat::Record(out),
+            None => self.of_another(Pat::Record(out), ty),
+        }
+    }
+
+    /// A pattern for another type than the value has was reported. It says nothing of the cases that are missing, and nor does the match.
+    fn of_another(&mut self, pat: Pat, ty: &Type) -> Pat {
+        match self.known(ty) {
+            Type::Never => pat,
+            _ => Pat::Any,
+        }
     }
 }
 

@@ -291,7 +291,8 @@ impl Cx<'_> {
         if let Some(Type::Enum(e)) = &ty {
             let Some(index) = e.variants.iter().position(|(n, _)| **n == *name.text) else {
                 let names: Vec<&str> = e.variants.iter().map(|(n, _)| &**n).collect();
-                let hint = format!("it has {}", names.join(", "));
+                let twin = self.twin_has(&Type::Enum(e.clone()), &name.text, span).map(|why| format!(", and {why}"));
+                let hint = format!("it has {}{}", names.join(", "), twin.unwrap_or_default());
                 self.unknown("C010", &format!("{} has no case \"{}\"", e.name, name.text), &name.text, name.span, &names, &hint);
                 return self.visit(args, span);
             };
@@ -314,7 +315,8 @@ impl Cx<'_> {
             return self.visit(args, span);
         }
         if self.names_type(&of.text) {
-            self.error("C010", span, format!("{} has no \"{}\"", of.text, name.text));
+            let twin = ty.and_then(|t| self.twin_has(&t, &name.text, span)).map(|why| format!(": {why}"));
+            self.error("C010", span, format!("{} has no \"{}\"{}", of.text, name.text, twin.unwrap_or_default()));
         } else {
             let names = self.enum_names();
             let names: Vec<&str> = names.iter().map(String::as_str).collect();

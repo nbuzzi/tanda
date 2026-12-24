@@ -475,7 +475,20 @@ fn an_own_type_with_the_name_of_a_builtin_one() {
     // A name that neither has is an error as always.
     has("struct Input { left: Int }\nInput { left: 1 }.lefd", &["C020", "fix: left"]);
     assert!(!error("struct Input { x: Int }\ninput().red_line()").contains("own type"));
-    has("struct Input { x: Int }\nInput::read_line(input())", &["C010", "Input has no \"read_line\""]);
+    own("Input::read_line(input());", &["C010", &format!("Input has no \"read_line\": {to}")]);
+    has("enum Tcp { Open }\nTcp::read(1)", &["C010", "it has Open, and this Tcp is the program's own type in line 1"]);
+    has("enum Tcp { Open, Closed }\nTcp::close(Tcp::Open)", &["C010", "fix: Closed"]);
+    // Compared, and in a pattern, which then is the only error: `add _ => ...` would not help.
+    own("Input { x: 1 } == input();", &["C023", &format!("== does not work on Input and Input: {to}")]);
+    own("[input()] != [Input { x: 1 }];", &["C023", to]);
+    own("match input() { Input { x } => x };", &["C041", &format!("this pattern is for Input, and the value is Input: {from}")]);
+    own("let Input { x } = input();", &["C041", from]);
+    own("if let Some(Input { x }) = Some(input()) { print(x); }", &["C041", from]);
+    has("enum Input { A }\nmatch input() { Input::A => 1 }", &["C041", from]);
+    has("enum A { X }\nenum B { Y }\nmatch A::X { B::Y => 1 }", &["C041", "this pattern is for B, and the value is A"]);
+    has("match 1 { Some(x) => x }", &["C041", "the value is Int"]);
+    has("struct R { a: Int }\nmatch 1 { R { a } => a }", &["C041", "the value is Int"]);
+    own("match (input(), true) { (Input { x }, true) => x, (_, false) => 0 };", &["C041", from]);
     has("enum Input { A }\nInput::B", &["C010"]);
     has("struct Input { x: Int }\nstruct Input { y: Int }\n1", &["C011", "is defined twice"]);
 }
