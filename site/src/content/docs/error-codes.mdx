@@ -463,6 +463,23 @@ requires exists(path)
 
 A contract looks at its arguments and at `result`. Check the rest in the body with `assert`.
 
+### C062
+
+A function of a library is called inside of `par_map`.
+
+```tanda error=C062
+needs lib("a")
+extern "a" { fn f(x: i32) -> i32; }
+[1, 2].par_map(|x| f(x))
+```
+
+```text output
+C062 3:20 this calls a library inside of par_map, and many libraries belong to one thread: use .map(...) instead of .par_map(...)
+[1, 2].par_map(|x| f(x))
+```
+
+Many libraries only work in the thread that started them. Use `map`.
+
 ## While running
 
 ### R001
@@ -646,7 +663,7 @@ The message says which limit it was. The program widens its own with `needs`. On
 
 ### R012
 
-A program could not be started, or ended with a code other than 0.
+A program could not be started, or ended with a code other than 0. Or a library or one of its functions is not there.
 
 ```tanda check title="look.tanda"
 needs exec("git")

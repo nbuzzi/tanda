@@ -103,7 +103,13 @@ fn allowed(set: &Settings) -> String {
         Some(names) => format!("{what} {}", names.join(" ")),
     };
     let write = if set.read_only || set.plan { ", nothing is written" } else { "" };
-    format!("Allowed: files of the project{write}; {}; {}; {}.", grant("exec", &set.exec), grant("net", &set.net), grant("env", &set.env))
+    // Only for those who can use it: everybody else would pay for it in every conversation.
+    let lib = match &set.lib {
+        None => String::new(),
+        lib => format!("; {}: extern \"m\" {{ fn f(n: i32); }}", grant("lib", lib)),
+    };
+    let (exec, net, env) = (grant("exec", &set.exec), grant("net", &set.net), grant("env", &set.env));
+    format!("Allowed: files of the project{write}; {exec}; {net}; {env}{lib}.")
 }
 
 /// The type of the value before the dot, as programs write it. "" for functions.
@@ -189,6 +195,11 @@ mod tests {
         assert!(text.contains("Hit {path line text}, Out {code out err}, Resp {status body headers}"));
         assert!(text.ends_with("Allowed: files of the project; exec git; any net; no env."), "{text}");
         assert!(text.len() < 2900, "{} characters: every conversation pays for this", text.len());
+
+        // The form of a declaration is only there for who allowed a library, and nobody else pays for it.
+        assert!(!text.contains("extern"));
+        let text = about(&Settings { lib: Some(vec!["user32".into()]), ..Settings::default() });
+        assert!(text.contains("no env; lib user32: extern "), "{text}");
     }
 
     #[test]

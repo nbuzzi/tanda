@@ -6,8 +6,8 @@ use crate::typing::{bad, ex, is_postfix, list, option};
 use crate::wants::Want;
 use crate::{builtin, signature, Cx};
 use tanda_core::ast::{self, ExprKind as A, Name, TypeExpr};
-use tanda_core::hir::{Expr, ExprKind};
-use tanda_core::{builtins, closest, Diag, Effect, Fix, Span, Type, Value};
+use tanda_core::hir::{self, Expr, ExprKind};
+use tanda_core::{builtins, closest, CType, Diag, Effect, Fix, Span, Type, Value};
 
 /// An argument: not looked at yet, or already done because the method was not known in time.
 pub enum Arg<'e> {
@@ -100,7 +100,9 @@ impl Cx<'_> {
         match &func.kind {
             A::Name(name) => {
                 let local = self.peek(name).map(|l| l.ty.clone()).map(|t| self.known(&t));
-                let known = self.funcs.contains_key(name.as_str()) || builtin(name).is_some_and(|_| !name.contains('.'));
+                let known = self.funcs.contains_key(name.as_str())
+                    || self.externs.contains_key(name.as_str())
+                    || builtin(name).is_some_and(|_| !name.contains('.'));
                 // `let files = files("*")` hides the function only for what is not a call.
                 if local.as_ref().is_some_and(|t| matches!(t, Type::Fn(..) | Type::Var(_) | Type::Never) || !known) {
                     return self.call_value(func, given, span);
@@ -110,6 +112,12 @@ impl Cx<'_> {
                         self.error("C022", span, format!("{name} takes no types"));
                     }
                     return self.call_func(index, given, span);
+                }
+                if let Some(&index) = self.externs.get(name.as_str()) {
+                    if !types.is_empty() {
+                        self.error("C022", span, format!("{name} takes no types"));
+                    }
+                    return self.call_extern(index, given, span);
                 }
                 if let "Some" | "Ok" | "Err" = name.as_str() {
                     return self.wrap(name, given, hint, span);
@@ -169,6 +177,33 @@ impl Cx<'_> {
         self.f.touch.call(index, span);
         let args = args.into_iter().zip(&params).map(|(a, (_, t))| self.arg(a, t)).collect();
         ex(ExprKind::Call(index, args), result, span)
+    }
+
+    /// A function of a library. What it writes into has to be a variable, and one only it writes into.
+    fn call_extern(&mut self, index: u32, args: Vec<Arg>, span: Span) -> Expr {
+        let f = &self.foreign[index as usize];
+        let (what, names) = (f.what.clone(), f.params.clone());
+        if names.len() != args.len() {
+            let list: Vec<String> = names.iter().zip(&what.params).map(|(n, t)| format!("{n}: {}", t.word())).collect();
+            let msg = format!("{} takes {} ({}), found {}", what.name, count(names.len(), "argument"), list.join(", "), args.len());
+            self.error("C022", span, msg);
+            return self.visit(args, span);
+        }
+        self.use_effect(effects::Use { effect: Effect::Lib, scope: Some(what.lib.to_string()), span, lent: false });
+        let mut lent = vec![];
+        let args = args.into_iter().zip(&what.params).map(|(arg, ty)| match (ty, arg) {
+            (CType::Out, Arg::Ast(e)) => match self.lent(e, &what.name, &mut lent) {
+                Some(place) => hir::Arg::Place(place),
+                None => hir::Arg::Value(bad(e.span)),
+            },
+            (CType::Out, Arg::Done(e)) => {
+                self.error("C030", e.span, format!("{} writes into this: call it as {}(...) with a variable", what.name, what.name));
+                hir::Arg::Value(e)
+            }
+            (ty, arg) => hir::Arg::Value(self.arg(arg, &ty.argument())),
+        });
+        let args = args.collect();
+        ex(ExprKind::Extern(index, args), what.result.map_or(Type::Unit, CType::result), span)
     }
 
     /// `Some(x)`, `Ok(x)` and `Err(x)`
@@ -283,7 +318,7 @@ impl Cx<'_> {
             self.errors.push(Diag::new("C010", at, format!("{name} is a method: write {text}")).fix(span, text));
             return;
         }
-        let mut names: Vec<&str> = self.funcs.keys().copied().collect();
+        let mut names: Vec<&str> = self.funcs.keys().chain(self.externs.keys()).copied().collect();
         names.extend(builtins::ALL.iter().map(|b| b.name).filter(|n| !n.contains('.')));
         names.sort_unstable();
         let names: Vec<String> = names.into_iter().map(String::from).collect();
@@ -386,6 +421,11 @@ impl Cx<'_> {
             all.push(Arg::Done(recv.read()));
             all.extend(args);
             return self.call_func(index, all, span);
+        }
+        if let Some(&index) = self.externs.get(word) {
+            all.push(Arg::Done(recv.read()));
+            all.extend(args);
+            return self.call_extern(index, all, span);
         }
         let plain = builtin(word).filter(|_| !word.contains('.'));
         // Also a name of another language, such as reduce for fold
@@ -662,6 +702,7 @@ impl Cx<'_> {
             now = at.into_iter().zip(values.into_iter().map(Arg::Done)).collect();
         }
         now.append(&mut functions);
+        let (uses, calls) = (self.f.touch.uses.len(), self.f.touch.calls.len());
         for (i, arg) in now {
             let json = wants_json(b.name) && i == 0;
             done[i] = Some(match arg {
@@ -674,6 +715,13 @@ impl Cx<'_> {
             });
         }
         let args: Vec<Expr> = done.into_iter().flatten().collect();
+        if b.name == "list.par_map" {
+            if let Some(at) = self.f.touch.uses[uses..].iter().find(|u| u.effect == Effect::Lib).map(|u| u.span) {
+                self.no_library(at, "this calls a library inside of par_map");
+            }
+            let calls: Vec<(u32, Span)> = self.f.touch.calls[calls..].iter().map(|i| (*i, span)).collect();
+            self.f.touch.several.extend(calls);
+        }
         self.constraints(b.name, &letter, span);
         if b.effect != Effect::None {
             for scope in effects::scopes(b.name, &args) {

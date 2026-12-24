@@ -27,7 +27,9 @@ fn steps(source: &str) -> u64 {
 }
 
 /// `xs` is a list of 100 (weight 3), `t` a text of 5000 bytes (4), `m` a map of 40 (2), `j` the list as Json. Making them is not counted.
-const DATA: &str = "fn even(n: Int) -> Bool { n % 2 == 0 }
+const DATA: &str = "needs lib(\"a\")
+extern \"a\" { fn seen(text: cstr) -> cstr; fn mix(n: i32, a: in bytes, b: out bytes) -> i64; }
+fn even(n: Int) -> Bool { n % 2 == 0 }
 fn same(n: Int) -> Int { n }
 let xs = (0..100).sort(); let t = \"x\".repeat(5000); let m = xs[..40].map(|x| (x, x)).to_map(); let j: Json = xs;\n";
 
@@ -40,6 +42,11 @@ fn every_rule() {
         ("same(same(1));", 2),
         ("let f = |x: Int| x; f(1) + f(2);", 2),
         ("let f = same; f(1);", 1),
+        // Of a library: one for the call, and the weight of what is lent, before it runs
+        ("seen(\"a\");", 1),
+        ("seen(t);", 1 + 4),
+        ("let mut b = t.bytes(); mix(1, t.bytes(), b);", 8 + 8 + 1 + 4 + 4),
+        ("let mut b = t.bytes(); let r = try { mix(4, t.bytes(), b) };", 8 + 8 + 1 + 4 + 4),
         // Loops
         ("for x in 0..10 { }", 10),
         ("for x in xs { }", 100),

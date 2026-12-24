@@ -306,6 +306,67 @@ fn effects_in_contracts() {
     );
 }
 
+const LIB: &str =
+    "needs lib(\"a\")\nextern \"a\" { fn f(x: i32) -> i32; fn g(b: out bytes, c: out bytes); fn h(s: cstr) -> cstr; fn k(p: ptr); }\n";
+
+#[test]
+fn libraries() {
+    let with = |rest: &str, parts: &[&str]| has(&format!("{LIB}{rest}"), parts);
+    // Its permission
+    let source = "extern \"user32\" { fn f(); }\nf()";
+    has(source, &["C060", "needs lib(\"user32\")", "fix: needs lib(\"user32\")\n"]);
+    assert!(fixed(source).starts_with("needs lib(\"user32\")\n"));
+    has("needs lib(\"b\")\nextern \"a\" { fn f(); }\nf()", &["C060", "a is not in needs lib(\"b\")", "fix: lib(\"b\", \"a\")"]);
+    has("needs libs(\"b\")\n1", &["C010", "fix: lib"]);
+    // Names
+    has("extern \"a\" { fn f(); fn f(); }\n1", &["C011", "f is defined twice"]);
+    has("extern \"a\" { fn f(); }\nfn f() { }\n1", &["C011"]);
+    has("extern \"a\" { fn f(); }\nneeds lib\nff()", &["C010", "fix: f"]);
+    has("struct Ptr { x: Int }\n1", &["C011"]);
+    // Arguments
+    with("f()", &["C022", "f takes 1 argument (x: i32), found 0"]);
+    with("f(1.5)", &["C023", "expected Int, found Float"]);
+    with("f(\"a\")", &["C023", "expected Int, found Str"]);
+    with("f::<Int>(1)", &["C022"]);
+    with("let x: Str = h(\"a\"); x", &["C023", "expected Str, found Option<Str>", "fix: ?"]);
+    with("k(0)", &["C023", "expected Ptr, found Int", "Ptr::NULL"]);
+    with("k(None)", &["C023", "Ptr::NULL"]);
+    with("k(null)", &["C010", "Ptr::NULL"]);
+    // What is written into
+    with("let a = \"a\".bytes(); let mut b = a; g(a, b)", &["C030", "a cannot change", "fix: mut"]);
+    with("let mut a = \"a\".bytes(); g(a, a)", &["C030", "twice"]);
+    with("let mut a = [\"a\".bytes(), \"b\".bytes()]; g(a[0], a[1])", &["C030", "twice"]);
+    with("let mut a = \"a\".bytes(); g(a, \"b\".bytes())", &["C030", "only a value"]);
+    with("let mut a = \"a\".bytes(); let mut b = \"b\"; g(a, b)", &["C023", "expected a variable of type Bytes, found Str"]);
+    with("let mut a = \"a\".bytes(); [1].each(|x| { let mut b = a; g(a, b) });", &["C031"]);
+    with("let q = g; 1", &["C030", "can only be called"]);
+    // A Ptr is only kept, compared and given back.
+    with("Ptr::NULL < Ptr::NULL", &["C023", "Ptr has no order"]);
+    with("[Ptr::NULL].sort()", &["C023", "Ptr has no order"]);
+    with("Ptr::NULL + 1", &["C023"]);
+    with("Ptr::NULL.to_json()", &["C023", "Ptr does not fit in JSON"]);
+    with("let j: Json = [Ptr::NULL]; j", &["C023", "does not fit in JSON"]);
+    with("\"1\".json::<Ptr>()", &["C023", "cannot be read from text"]);
+    with("{(Ptr::NULL): 1}", &["C023", "cannot be a key"]);
+    // Where nothing may be touched
+    has(&format!("{LIB}fn a(x: Int) -> Int requires f(x) > 0 {{ x }}\na(1)"), &["C061", "may not call a library"]);
+    with("const A = f(1)\nA", &["C023", "a const is"]);
+}
+
+#[test]
+fn libraries_in_several_threads() {
+    let with = |rest: &str, parts: &[&str]| has(&format!("{LIB}{rest}"), parts);
+    with("[1].par_map(|x| f(x))", &["C062", "a library inside of par_map", ".map(...)"]);
+    with("[1].par_map(f)", &["C062"]);
+    with("fn a(x: Int) -> Int { f(x) }\n[1].par_map(a)", &["C062", "a uses a library"]);
+    with(
+        "fn a(x: Int) -> Int { f(x) }\nfn b(x: Int) -> Int { if x > 0 { b(x - 1) } else { a(x) } }\n[1].par_map(|x| b(x) + 1)",
+        &["C062", "b, which calls a,"],
+    );
+    // What does not run in it is fine.
+    common::ok(&format!("{LIB}fn a(x: Int) -> Int {{ f(x) }}\n[a(1), f(1)].map(f).par_map(|x| x + 1).map(a)"));
+}
+
 #[test]
 fn one_mistake_is_one_message() {
     has("let x = nothing(1); let y = x.a.b(2) + 1; for z in y { print(z.q); } match y { 1 => 2 }", &["C010"]);

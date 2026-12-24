@@ -22,9 +22,9 @@ write("reports/big.json", big(rows, 1000).to_json());
 big(rows, 1000)
 ```
 
-- Declarations (`needs const struct enum fn test`) in any order, then statements. The last expression without `;` is the result. No `main`.
-- `use "lib/a.tanda";` brings the `fn struct enum const` of another file of the project. The path begins at the file that has the `use`. Such a file has declarations only.
-- `needs` says what a program touches: `write("folder or file")`, `exec("git")`, `net("api.github.com")`, `env("HOME")`. Without arguments it covers everything the user allows.
+- Declarations (`needs const struct enum fn extern test`) in any order, then statements. The last expression without `;` is the result. No `main`.
+- `use "lib/a.tanda";` brings the `fn struct enum const extern` of another file of the project. The path begins at the file that has the `use`. Such a file has declarations only.
+- `needs` says what a program touches: `write("folder or file")`, `exec("git")`, `net("api.github.com")`, `env("HOME")`, `lib("user32")`. Without arguments it covers everything the user allows.
   Reading inside the project needs nothing. When it is missing, the error shows the line to add.
 - Paths are relative to the project and use `/`.
 - `tanda FILE -- a b` gives the program arguments: `args()` is `["a", "b"]`. `stdin()` is the text that was piped in.
@@ -120,6 +120,9 @@ f"{changed.len()} files, {repo.stargazers_count.int()} stars"
 
 No shell: the arguments are a list. `exec` fails when the exit code is not 0, `try_exec` gives it in `code`. Both have `out` and `err`. Changes made before are on disk when the program starts, and are
 taken back if yours fails later; what the started program did is not. The user has to allow programs, hosts and variables (`--allow-exec=git`).
+
+Functions of system libraries, with `--allow-lib`: `needs lib("user32")` and `extern "user32" { fn GetSystemMetrics(index: i32) -> i32; }`. Types: `i8`-`i64 u8`-`u64 f32 f64 bool ptr cstr wstr`, `in bytes`, and
+`out bytes` for a `let mut` buffer. A result `cstr` or `wstr` is an Option. On Linux the name is that of the file, `"libm.so.6"`. A wrong declaration crashes the program.
 
 ## Loops, maps, enums, tests
 

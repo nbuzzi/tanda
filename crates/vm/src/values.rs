@@ -39,7 +39,7 @@ pub fn too_long(bytes: usize) -> Fault {
 #[inline(always)]
 pub fn owns(value: &Value) -> bool {
     use Value::*;
-    !matches!(value, Unit | Bool(_) | Int(_) | Float(_) | Range(..) | None | Null)
+    !matches!(value, Unit | Bool(_) | Int(_) | Float(_) | Ptr(_) | Range(..) | None | Null)
 }
 
 /// The weight of a value, as in SPEC.md, section 7: what it costs in steps to do something with all of it.

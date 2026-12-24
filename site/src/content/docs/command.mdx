@@ -31,6 +31,7 @@ In place of `FILE`, `plan`, `check` and `test` also take `-` for a program from 
 | `--allow-exec` `--allow-exec=git,node` | start every program, or these |
 | `--allow-net` `--allow-net=api.github.com` | reach every host, or these |
 | `--allow-env` `--allow-env=CI,HOME` | read every variable, or these |
+| `--allow-lib` `--allow-lib=user32` | call functions of every library of the system, or of these. Allowing a library is allowing everything |
 | `--json` | the result as one JSON object, see [Output](/output/#json) |
 | `--all` | does not cut long results |
 | `--seconds N` | the time limit, 60 without it |
@@ -38,7 +39,7 @@ In place of `FILE`, `plan`, `check` and `test` also take `-` for a program from 
 | `--plan` | the same as `tanda plan` |
 | `--fix` | with `tanda check FILE` |
 
-- Options may stand before or after the file. `--root=DIR` and `--root DIR` are the same, but the names of `--allow-exec`, `--allow-net` and `--allow-env` always follow a `=`.
+- Options may stand before or after the file. `--root=DIR` and `--root DIR` are the same, but the names of `--allow-exec`, `--allow-net`, `--allow-env` and `--allow-lib` always follow a `=`.
 - `--allow-read`, `--allow-write` and the lists of names may be given several times and add up.
 - An option allows, and the `needs` of the program declares. Both are necessary: see [Effects](/effects/).
 - What stands after `--` is for the program, also when it looks like an option: `tanda p.tanda -- a.csv 10`. `args()` gives it as a list of texts, and `stdin()` gives what was piped in.
@@ -61,7 +62,7 @@ FROM STDIN
 
 ## tanda plan
 
-Runs the program, shows the value and the changes as unified diffs, and writes nothing. `exec`, `post` and a `request` that may change something are refused, see [Effects](/effects/#seeing-a-run-before-it-happens).
+Runs the program, shows the value and the changes as unified diffs, and writes nothing. `exec`, `post`, functions of libraries and a `request` that may change something are refused, see [Effects](/effects/#seeing-a-run-before-it-happens).
 
 ```text title="config.toml"
 port = 80

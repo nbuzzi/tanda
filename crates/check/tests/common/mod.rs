@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use tanda_core::ast::{BinOp, UnOp};
 use tanda_core::hir::*;
 use tanda_core::types::signature;
-use tanda_core::{builtins, Change, Diag, Error, Host, Need, Type, Value};
+use tanda_core::{builtins, CType, Change, Diag, Error, Extern, Host, Need, Type, Value};
 
 pub fn parse(source: &str) -> tanda_core::ast::Program {
     tanda_syntax::parse(source).unwrap_or_else(|d| panic!("parser: {}\n{source}", render(&d, source)))
@@ -39,6 +39,23 @@ impl Host for Outside {
             "files" => Ok(Value::list(vec![])),
             _ => Err(Error::new("R011", format!("{name} is not there"))),
         }
+    }
+    /// Gives something of the right type, and writes into what it may write.
+    fn foreign(&self, f: &Extern, args: &mut [Value]) -> Result<Value, Error> {
+        for (arg, ty) in args.iter_mut().zip(&f.params) {
+            assert!(holds(arg, &ty.argument()), "{arg:?} for {ty:?}");
+            if let (Value::Bytes(bytes), CType::Out) = (arg, ty) {
+                std::sync::Arc::make_mut(bytes).iter_mut().for_each(|b| *b = b.wrapping_add(1));
+            }
+        }
+        Ok(match f.result.map_or(Type::Unit, CType::result) {
+            Type::Int => Value::Int(args.len() as i64),
+            Type::Float => Value::Float(0.5),
+            Type::Bool => Value::Bool(true),
+            Type::Ptr => Value::Ptr(8),
+            Type::Option(_) => Value::some(Value::str("é")),
+            _ => Value::Unit,
+        })
     }
     fn declare(&self, _: &[Need]) -> Result<(), Error> {
         Ok(())
@@ -162,11 +179,8 @@ pub fn fits(a: &Type, b: &Type) -> bool {
 pub fn holds(v: &Value, ty: &Type) -> bool {
     match (v, ty) {
         (Value::Unit, Type::Unit) | (Value::Bool(_), Type::Bool) | (Value::Int(_), Type::Int) | (Value::Float(_), Type::Float) => true,
-        (_, Type::Never)
-        | (Value::Str(_), Type::Str)
-        | (Value::Bytes(_), Type::Bytes)
-        | (Value::Range(..), Type::Range)
-        | (Value::None, Type::Option(_)) => true,
+        (Value::Ptr(_), Type::Ptr) | (Value::Bytes(_), Type::Bytes) | (Value::Func(_), Type::Fn(..)) => true,
+        (_, Type::Never) | (Value::Str(_), Type::Str) | (Value::Range(..), Type::Range) | (Value::None, Type::Option(_)) => true,
         (Value::Null | Value::Bool(_) | Value::Int(_) | Value::Float(_) | Value::Str(_), Type::Json) => true,
         (Value::List(items), Type::Json) => items.iter().all(|i| holds(i, ty)),
         (Value::Map(m), Type::Json) => m.iter().all(|(k, v)| holds(&k.0, &Type::Str) && holds(v, ty)),
@@ -407,6 +421,24 @@ impl Body<'_> {
                         self.fail(e, format!("{} got {t} for {c}", b.name));
                     }
                 }
+            }
+            ExprKind::Extern(i, args) => {
+                let f = &self.p.externs[*i as usize];
+                assert_eq!(args.len(), f.params.len());
+                let mut written = vec![];
+                for (arg, param) in args.iter().zip(&f.params) {
+                    match arg {
+                        Arg::Value(v) if *param != CType::Out => self.is(v, &param.argument()),
+                        Arg::Place(place) if *param == CType::Out => {
+                            assert!(!written.contains(&place.slot), "two places in one variable");
+                            written.push(place.slot);
+                            let to = self.place(place, e);
+                            self.same(&to, &Type::Bytes, e);
+                        }
+                        _ => self.fail(e, format!("{arg:?} for {param:?}")),
+                    }
+                }
+                self.same(&f.result.map_or(Type::Unit, CType::result), ty, e);
             }
             ExprKind::Lambda(l) => {
                 let Type::Fn(params, r) = ty else { self.fail(e, "a lambda without a function type".into()) };

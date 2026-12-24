@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard};
-use tanda_core::{hir, Change, Diag, Error, Host, Need, Sources, Span, Type, Value};
+use tanda_core::{hir, Change, Diag, Error, Extern, Host, Need, Sources, Span, Type, Value};
 use tanda_host::{Allow, LocalHost, Options, Project};
 use tanda_vm::Limits;
 
@@ -123,6 +123,10 @@ impl Host for Door<'_> {
         self.1.check()?;
         self.0.call(name, args, types)
     }
+    fn foreign(&self, function: &Extern, args: &mut [Value]) -> Result<Value, Error> {
+        self.1.check()?;
+        self.0.foreign(function, args)
+    }
     fn declare(&self, needs: &[Need]) -> Result<(), Error> {
         self.0.declare(needs)
     }
@@ -198,7 +202,7 @@ impl From<Problem> for Failure {
 #[derive(Debug)]
 pub struct Report<T> {
     pub printed: Vec<String>,
-    /// Programs that were started, for an error: what they did is not taken back.
+    /// Programs that were started and libraries that were called, for an error: what they did is not taken back.
     pub ran: Vec<String>,
     pub end: Result<(T, Vec<Change>), Failure>,
 }
@@ -245,6 +249,7 @@ fn options(set: &Settings, mode: Mode) -> Options {
         exec: allow(&set.exec),
         net: allow(&set.net),
         env: allow(&set.env),
+        lib: allow(&set.lib),
         plan: mode.plan,
         seconds: set.seconds,
         args: set.args.clone(),

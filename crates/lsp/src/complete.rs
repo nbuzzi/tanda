@@ -64,7 +64,7 @@ pub fn complete(doc: &Doc, at: usize, trigger: Option<&str>, snippets: bool) -> 
         Place::Case(of) => list.cases(&of),
         Place::Type => list.types(),
         Place::Effect => {
-            for word in ["read", "write", "exec", "net", "env"] {
+            for word in ["read", "write", "exec", "net", "env", "lib"] {
                 let text = if list.snippets { format!("{word}(\"$1\")$0") } else { word.into() };
                 list.add(word, 14, "effect", show::effect_help(word).unwrap_or(""), "1", text);
             }
@@ -388,6 +388,8 @@ impl List<'_> {
             for name in ["MAX", "MIN"] {
                 self.add(name, 21, of, "", "1", name.into());
             }
+        } else if of == "Ptr" {
+            self.add("NULL", 21, of, "", "1", "NULL".into());
         }
     }
 
@@ -439,6 +441,12 @@ impl List<'_> {
         for def in doc.names().defs.iter().filter(|d| matches!(d.kind, Kind::Const(_)) && !marks(&d.name)) {
             self.add(&def.name, 21, &show::def_text(p, def, None), "", "2", def.name.clone());
         }
+        for f in p.externs.iter().filter(|f| !marks(&f.name.text)) {
+            let (params, result) = show::extern_parts(f);
+            let (text, _) = show::call_text(&f.name.text, &params, &result);
+            let new = self.call(&f.name.text, &vec![Type::Unit; params.len()]);
+            self.add(&f.name.text, 3, &text, "", "2", new);
+        }
         for s in p.structs.iter().filter(|s| !marks(&s.name.text)) {
             let fields: Vec<String> = s.fields.iter().enumerate().map(|(i, (n, _))| format!("{}: ${}", n.text, i + 1)).collect();
             let new = if self.snippets { format!("{} {{ {} }}$0", s.name.text, fields.join(", ")) } else { s.name.text.clone() };
@@ -463,7 +471,7 @@ impl List<'_> {
 
     fn words(&mut self, statement: bool) {
         let values = ["if", "match", "try", "true", "false", "return", "break", "continue", "loop"];
-        let more = ["let", "for", "while", "assert", "fn", "struct", "enum", "const", "test", "needs"];
+        let more = ["let", "for", "while", "assert", "fn", "struct", "enum", "const", "test", "needs", "extern"];
         for word in values.iter().chain(if statement { &more[..] } else { &[] }) {
             self.add(word, 14, "", show::word_help(word).unwrap_or(""), "5", word.to_string());
         }
@@ -476,7 +484,7 @@ impl List<'_> {
             let kind = if let Kind::Struct(_) = def.kind { 22 } else { 13 };
             self.add(&def.name, kind, &show::def_text(p, def, None), "", "1", def.name.clone());
         }
-        for name in ["Int", "Float", "Str", "Bool", "Bytes", "Json", "Range", "Option", "Result", "File", "Hit", "Out", "Resp"] {
+        for name in ["Int", "Float", "Str", "Bool", "Bytes", "Json", "Range", "Ptr", "Option", "Result", "File", "Hit", "Out", "Resp"] {
             let new = match name {
                 "Option" if self.snippets => "Option<$1>$0".into(),
                 "Result" if self.snippets => "Result<$1, ${2:Str}>$0".into(),

@@ -35,11 +35,14 @@ pub fn load(sources: &mut Sources, files: &mut dyn Files) -> Result<Program, Vec
             Ok(program) if file == 0 => whole = program,
             Ok(program) => {
                 errors.extend(statement(&program));
-                whole.needs.extend(program.needs);
-                whole.consts.extend(program.consts);
-                whole.structs.extend(program.structs);
-                whole.enums.extend(program.enums);
-                whole.funcs.extend(program.funcs);
+                // Every part by its name, so that a new kind of declaration cannot be forgotten here.
+                let Program { needs, consts, structs, enums, funcs, externs, tests: _, main: _ } = program;
+                whole.needs.extend(needs);
+                whole.consts.extend(consts);
+                whole.structs.extend(structs);
+                whole.enums.extend(enums);
+                whole.funcs.extend(funcs);
+                whole.externs.extend(externs);
             }
         }
     }

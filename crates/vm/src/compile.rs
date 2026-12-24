@@ -4,7 +4,7 @@
 //! `x = [x[1], x[0]]` can write straight into `x`. And a variable is read in place, without a copy, unless something that runs before
 //! the reading instruction disturbs it.
 use crate::code::*;
-use crate::info::{heap, indexes, Info};
+use crate::info::{heap, indexes, parts, Info};
 use std::collections::HashMap;
 use std::mem::replace;
 use std::ptr::null;
@@ -274,6 +274,10 @@ impl<'e> Compiler<'e> {
             Op::Host { call, .. } => {
                 let effect = self.out.calls[call as usize].builtin.effect;
                 self.does.writes |= matches!(effect, Effect::Write | Effect::Exec);
+                self.does.light = false;
+            }
+            Op::Foreign { .. } => {
+                self.does.writes = true;
                 self.does.light = false;
             }
             Op::Pure { .. } | Op::Change { .. } | Op::Combine { .. } | Op::Loop { .. } | Op::NextInt { .. } => self.does.light = false,
@@ -694,6 +698,7 @@ impl<'e> Compiler<'e> {
                     self.builtin(*id, types, change.as_ref(), args, d);
                 }
             }
+            ExprKind::Extern(index, args) => self.foreign(*index, args, d),
             ExprKind::Lambda(lambda) => {
                 let start = self.next as R;
                 for slot in &lambda.captures {
@@ -1545,6 +1550,36 @@ impl<'e> Compiler<'e> {
         };
         for (i, a) in args.iter().enumerate() {
             self.done(Operand { reg: start + i as R, temp: single.is_none_or(|o| o.temp) }, &a.ty);
+        }
+        used.into_iter().for_each(|(o, e)| self.done(o, &e.ty));
+    }
+
+    fn foreign(&mut self, index: u32, args: &'e [hir::Arg], d: R) {
+        let Some(function) = self.hir.externs.get(index as usize).cloned() else { return self.broken("a function that is not there") };
+        let start = self.next as R;
+        for _ in args {
+            self.temp();
+        }
+        let (mut outs, mut used) = (vec![], vec![]);
+        for (i, arg) in args.iter().enumerate() {
+            let reg = start + i as R;
+            match arg {
+                hir::Arg::Value(e) => self.go(e, Dst::Reg(reg)),
+                hir::Arg::Place(place) => {
+                    let later: Vec<&Expr> = args[i + 1..].iter().flat_map(parts).collect();
+                    let (path, more) = self.path(place, &later);
+                    outs.push((i, self.reg(place.slot), path));
+                    used.extend(more);
+                }
+            }
+        }
+        self.out.foreign.push(ForeignCode { function, outs });
+        let call = self.out.foreign.len() as u32 - 1;
+        self.emit(Op::Foreign { d, start, call });
+        for (i, arg) in args.iter().enumerate() {
+            if let hir::Arg::Value(e) = arg {
+                self.done(Operand { reg: start + i as R, temp: true }, &e.ty);
+            }
         }
         used.into_iter().for_each(|(o, e)| self.done(o, &e.ty));
     }

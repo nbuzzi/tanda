@@ -61,7 +61,9 @@ impl Vm<'_> {
                 return Err(error("R009", format!("more than {} par_map inside of each other", crate::MAX_MAPS)));
             }
             self.maps -= 1;
+            let outer = std::mem::replace(&mut self.inside, true);
             let result = items.iter().map(|item| self.invoke(stack, base, f, item.clone())).collect::<Result<_, _>>();
+            self.inside = outer;
             self.maps += 1;
             return result.map(Value::list);
         }
@@ -104,6 +106,7 @@ impl Job<'_, '_> {
         let mut vm = Vm::new(self.vm.code, self.vm.host, self.vm.limits, self.vm.until);
         vm.depth = self.vm.depth;
         vm.alone(self.vm.maps);
+        vm.inside = true;
         let mut stack = vec![];
         loop {
             let start = self.next.fetch_add(self.chunk, Ordering::Relaxed);
