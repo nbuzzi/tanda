@@ -276,7 +276,7 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | Form | Touches | What it does |
 |---|---|---|
 | <code id="fn-tcp-read">Tcp.<b>read</b>(Int) <i>-&#62;</i> Bytes</code> | `read` | Waits until something has come and gives at most this many bytes. Empty means that the other side has ended. The parts have nothing to do with how it was sent: read until you have what you need. |
-| <code id="fn-tcp-read_line">Tcp.<b>read_line</b>() <i>-&#62;</i> Option&#60;Str&#62;</code> | `read` | The next line without its end, or None when no more come. Error R013 for a line of more than 1 MB. For a time of your own, ask `wait_line` first. |
+| <code id="fn-tcp-read_line">Tcp.<b>read_line</b>() <i>-&#62;</i> Option&#60;Str&#62;</code> | `read` | The next line without its end, or None when no more come. Error R013 for a line of more than 1 MB, and then the next line follows. For a time of your own, ask `wait_line` first. |
 | <code id="fn-tcp-write">Tcp.<b>write</b>(T)</code> | `read` | Sends all of a text or Bytes, and waits while the other side is slow. It adds no line end. |
 | <code id="fn-tcp-wait">Tcp.<b>wait</b>(Float) <i>-&#62;</i> Bool</code> | `read` | Waits this many seconds at most, and tells whether `read` has something to do: something has come, or the other side has ended. It is no error when the time is over. |
 | <code id="fn-tcp-wait_line">Tcp.<b>wait_line</b>(Float) <i>-&#62;</i> Bool</code> | `read` | Waits this many seconds at most for a whole line, and tells whether `read_line` can go on without waiting. The other side may send a line in many small parts, and this is the time for all of them. |

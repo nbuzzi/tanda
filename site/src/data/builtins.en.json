@@ -31,7 +31,7 @@
   "udp": "Something that sends packets with `send_to`. It receives only from those that it sent to. When the first packet goes to this computer, it only reaches this computer.",
   "listen_udp": "Receives packets from everybody, at a place written as in `listen`.",
   "tcp.read": "Waits until something has come and gives at most this many bytes. Empty means that the other side has ended. The parts have nothing to do with how it was sent: read until you have what you need.",
-  "tcp.read_line": "The next line without its end, or None when no more come. Error R013 for a line of more than 1 MB. For a time of your own, ask `wait_line` first.",
+  "tcp.read_line": "The next line without its end, or None when no more come. Error R013 for a line of more than 1 MB, and then the next line follows. For a time of your own, ask `wait_line` first.",
   "tcp.write": "Sends all of a text or Bytes, and waits while the other side is slow. It adds no line end.",
   "tcp.wait": "Waits this many seconds at most, and tells whether `read` has something to do: something has come, or the other side has ended. It is no error when the time is over.",
   "tcp.wait_line": "Waits this many seconds at most for a whole line, and tells whether `read_line` can go on without waiting. The other side may send a line in many small parts, and this is the time for all of them.",

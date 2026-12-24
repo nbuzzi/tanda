@@ -232,7 +232,7 @@ other.read_line()
 
 `connect` takes a host and a port from 1 to 65535; an IPv6 address stands in brackets, `"[::1]:80"`. It is allowed and declared as for HTTP, by the name as it is written, and the messages name the host with its port. The user allows
 the name, and with it every address that the system gives for it at that moment. The next address is tried when one fails, or after 250 ms while the first ones may still answer, for 30 seconds together, and `localhost` begins with `127.0.0.1`. The first that
-answers is taken and the others are closed. Two ways to write the same host are the same host, also in `needs`: `127.1` is `127.0.0.1`, and `ñ.com` is `xn--ida.com`. A whole address in `needs` or `--allow-net`, `"http://localhost:9"`, stands for its host and port.
+answers is taken and the others are closed. `connect` and `send_to` always go there directly: a proxy of the environment is only for HTTP, and is neither used nor asked for here. Two ways to write the same host are the same host, also in `needs`: `127.1` is `127.0.0.1`, and `ñ.com` is `xn--ida.com`. A whole address in `needs` or `--allow-net`, `"http://localhost:9"`, stands for its host and port.
 
 `listen` and `listen_udp` take a place: a port, or an address with a port. **Without an address only programs on this computer can connect**: `"8080"` is `"127.0.0.1:8080"`, and so is `"localhost:8080"`. All who reach the computer can with
 `"0.0.0.0:8080"`, or `"[::]:8080"` for IPv6 (on Windows normally only IPv6, and on Linux mostly both), and that has to be written out in the program, in `needs` and in `--allow-listen`. Such a place covers the narrower ones of its port, and never the other way round. Port 0 is any that is free, which `port()`

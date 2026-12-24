@@ -33,6 +33,7 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - TCP and UDP: `connect("example.com:80")`, `listen("8080")` with `accept`, `read`, `read_line`, `write` and `wait`, and `udp()` and `listen_udp("8080")` with `send_to`, `receive` and `reply`. Reaching others takes `needs net`, as HTTP does. Waiting for
   others takes the new `needs listen("8080")` and the option `--allow-listen=8080`: only this computer can connect, and `0.0.0.0:8080` is for all. Section 5 of `SPEC.md` has the rest.
 - **`--allow-net=localhost` allows more than before:** also raw TCP and UDP, so a program can reach a database or any other service of this computer that asks for no password. Name the port: `--allow-net=localhost:8080`.
+- A failed HTTP request says why in the same words on every computer. Before, some came from the system, in its language.
 - `s.wait_line(seconds)` is the time for one whole line. With `s.wait(seconds)` alone, a visitor who sends one byte at a time could hold up a server.
 - Two ways to write a host are one host, in `needs`, in the options and in the program: `127.1` is `127.0.0.1`. A whole address in `needs` counts with its port, also in the check before the run.
 - `par_map` inside of another `par_map` always takes one item after the other. Before, it could use several threads when the outer one did not, and its effects came in any order.

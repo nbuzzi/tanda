@@ -644,6 +644,41 @@ print(\"all\"); l.accept()";
         all.into_iter().for_each(|sends| sends.join().unwrap());
     }
 
+    /// The accept loop of a server, and clients that never end their line
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn lines_without_end_leave_no_memory_behind() {
+        use std::io::{BufRead, BufReader, Read};
+        let dir = project();
+        let code = "needs listen\nlet l = listen(\"0\"); print(l.port());
+loop { let s = l.accept(); match try { s.read_line() } { Ok(_) => s.write(\"a line\"), Err(e) => s.write(e) }; s.close(); }";
+        let args = ["--allow-listen", "--seconds", "0", "-e", code];
+        let mut child = command(dir.path(), &args).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let port: u16 = lines.next().unwrap().unwrap().parse().unwrap();
+        let long = vec![b'x'; (1 << 20) + 1];
+        let visit = || {
+            let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            s.write_all(&long).unwrap();
+            let mut said = String::new();
+            s.read_to_string(&mut said).unwrap();
+            assert_eq!(said, "the other side sent more than 1 MB without the end of a line");
+        };
+        let peak = || {
+            let text = std::fs::read_to_string(format!("/proc/{}/status", child.id())).unwrap();
+            let line = text.lines().find_map(|line| line.strip_prefix("VmHWM:")).unwrap();
+            line.trim().trim_end_matches(" kB").parse::<usize>().unwrap()
+        };
+        (0..20).for_each(|_| visit());
+        let first = peak();
+        (0..1000).for_each(|_| visit());
+        let more = peak() - first;
+        println!("{first} kB, and {more} kB more");
+        assert!(more < 8 << 10, "{first} kB, and after a thousand clients {more} kB more");
+        signal(&child, "-TERM");
+        assert_eq!(end(child).0, Some(130));
+    }
+
     /// The run takes back its files by itself when its wait ends, or the stop does it. Whoever does, what stays is told.
     #[test]
     fn a_stop_says_what_could_not_be_taken_back() {
@@ -947,6 +982,25 @@ loop { match try { l.accept() } { Ok(s) => s.close(), Err(e) => print(e) } }";
 }
 
 /// The variables of the real environment. A connection to the proxy would wait in its listener.
+/// A proxy speaks HTTP, so `connect` goes to its target itself, and the proxy hears nothing of it.
+#[test]
+fn connections_do_not_go_through_a_proxy() {
+    let (proxy, server) = (std::net::TcpListener::bind("127.0.0.1:0").unwrap(), std::net::TcpListener::bind("127.0.0.1:0").unwrap());
+    let port = |of: &std::net::TcpListener| of.local_addr().unwrap().port();
+    let (dir, code) = (project(), format!("needs net\nlet s = connect(\"127.0.0.1:{}\"); s.read_line()", port(&server)));
+    let mut command = command(dir.path(), &[&format!("--allow-net=127.0.0.1:{}", port(&server)), "-e", &code]);
+    command.env_remove("NO_PROXY").env_remove("no_proxy");
+    for name in ["ALL_PROXY", "HTTPS_PROXY", "HTTP_PROXY", "http_proxy"] {
+        command.env(name, format!("http://127.0.0.1:{}", port(&proxy)));
+    }
+    let child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    server.accept().unwrap().0.write_all(b"direct\n").unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!((String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)), ("direct\n".into(), "".into()));
+    proxy.set_nonblocking(true).unwrap();
+    assert_eq!(proxy.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+}
+
 #[test]
 fn a_proxy_of_the_environment_has_to_be_allowed() {
     let dir = project();

@@ -31,7 +31,7 @@
   "udp": "Algo que envía paquetes con `send_to`. Solo recibe de aquellos a quienes les envió. Si el primer paquete va a esta computadora, solo llega a esta computadora.",
   "listen_udp": "Recibe paquetes de cualquiera, en un lugar escrito como en `listen`.",
   "tcp.read": "Espera hasta que llegue algo y da como máximo esta cantidad de bytes. Vacío significa que el otro lado terminó. Las partes no tienen que ver con cómo se envió: leé hasta tener lo que necesitás.",
-  "tcp.read_line": "La próxima línea sin su final, o None cuando no vienen más. Error R013 si una línea tiene más de 1 MB. Para un tiempo propio, preguntá antes con `wait_line`.",
+  "tcp.read_line": "La próxima línea sin su final, o None cuando no vienen más. Error R013 si una línea tiene más de 1 MB, y después sigue la próxima. Para un tiempo propio, preguntá antes con `wait_line`.",
   "tcp.write": "Envía todo un texto o Bytes, y espera si el otro lado es lento. No agrega un fin de línea.",
   "tcp.wait": "Espera como máximo estos segundos, y dice si `read` tiene algo que hacer: llegó algo, o el otro lado terminó. No es un error que se acabe el tiempo.",
   "tcp.wait_line": "Espera como máximo estos segundos una línea entera, y dice si `read_line` puede seguir sin esperar. El otro lado puede enviar una línea en muchas partes chicas, y este es el tiempo para todas.",

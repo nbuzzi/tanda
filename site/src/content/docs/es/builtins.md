@@ -276,7 +276,7 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | Forma | Toca | Qué hace |
 |---|---|---|
 | <code id="fn-tcp-read">Tcp.<b>read</b>(Int) <i>-&#62;</i> Bytes</code> | `read` | Espera hasta que llegue algo y da como máximo esta cantidad de bytes. Vacío significa que el otro lado terminó. Las partes no tienen que ver con cómo se envió: leé hasta tener lo que necesitás. |
-| <code id="fn-tcp-read_line">Tcp.<b>read_line</b>() <i>-&#62;</i> Option&#60;Str&#62;</code> | `read` | La próxima línea sin su final, o None cuando no vienen más. Error R013 si una línea tiene más de 1 MB. Para un tiempo propio, preguntá antes con `wait_line`. |
+| <code id="fn-tcp-read_line">Tcp.<b>read_line</b>() <i>-&#62;</i> Option&#60;Str&#62;</code> | `read` | La próxima línea sin su final, o None cuando no vienen más. Error R013 si una línea tiene más de 1 MB, y después sigue la próxima. Para un tiempo propio, preguntá antes con `wait_line`. |
 | <code id="fn-tcp-write">Tcp.<b>write</b>(T)</code> | `read` | Envía todo un texto o Bytes, y espera si el otro lado es lento. No agrega un fin de línea. |
 | <code id="fn-tcp-wait">Tcp.<b>wait</b>(Float) <i>-&#62;</i> Bool</code> | `read` | Espera como máximo estos segundos, y dice si `read` tiene algo que hacer: llegó algo, o el otro lado terminó. No es un error que se acabe el tiempo. |
 | <code id="fn-tcp-wait_line">Tcp.<b>wait_line</b>(Float) <i>-&#62;</i> Bool</code> | `read` | Espera como máximo estos segundos una línea entera, y dice si `read_line` puede seguir sin esperar. El otro lado puede enviar una línea en muchas partes chicas, y este es el tiempo para todas. |
