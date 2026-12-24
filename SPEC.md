@@ -117,6 +117,8 @@ functions are refused.
 - `xs[i]`: error R002 when it is not there; `xs[-1]` is the last. `s[1..3]` and `xs[1..3]` cut out a part; `xs[2..]` and `xs[..2]` too. The ends of a part
   do not count from the end: that is R002.
 - `==` compares contents. `<` works on Int, Float, Str, Bool, and tuples and lists of these.
+- `sort`, `min`, `max`, `sort_by`, `min_by` and `max_by` have to give every Float a place: NaN comes after all others, whatever its sign, all NaN are equal
+  there, and -0.0 comes before 0.0. So `max` of NaN and a number is NaN, and `min` is the number. `==`, `<` and `unique` follow IEEE: NaN equals nothing, and -0.0 equals 0.0.
 - A method that is not builtin is a function of the program: `x.f(y)` is `f(x, y)`. Fields that hold functions are called `(r.f)(x)`.
 
 **Errors.** A builtin that fails stops the program, with its message and place, and no file changes. There is nothing to write for that. A `?` after such a call is accepted and
@@ -259,6 +261,7 @@ Written for a reader that pays for every word.
 ## 7. Limits
 
 Defaults, which options change: 60 s, 10 million values in one list, 1000 calls deep, 256 MB of text or data in one value, 100 MB per file read. All files of a program together are smaller than 2 GB. Going over is R009, which `try` does not catch.
+Json data has at most 256 lists and maps inside of each other, an empty one too: R009 where deeper data would be made. A constant has at most 256 levels of any kind and a million values: C023.
 There is no limit on steps unless one is given (`--steps N`). Where one operation passes two limits at once, either may be told.
 
 `--seconds 0` is no limit of time, for a program that stays. Only the user can give it, also for the MCP server. What the program waits for keeps a limit of its own: 30 s for a request, as always, and 600 s for a program that it starts. That
@@ -266,29 +269,40 @@ one is then stopped with everything that it started, and it is R012, which `try`
 
 **Steps.** The same program with the same data takes the same number of steps on every computer and in every implementation, however it works inside. A program that would take more than N ends with R009
 `more than N steps`, at the place of what passed N. What an operation costs is counted when it has ended, so when it fails its own error comes first, and it costs nothing. The exceptions are said here.
+[docs/steps.md](docs/steps.md) has the same rules for each node of the checked tree, and examples that a test counts.
 
-- **A call** of a function of the program or of a function value: 1, at the place of the call. It is counted before the function begins, when the arguments have their values.
-- **A call of a function of a library**: 1, and the weight of its arguments, at the place of the call. It is counted before the function begins, so it counts also when the call fails. It is not a call inside of another.
+- **A call** of a function of the program or of a function value: 1, at the place of the call. It is counted before the function begins, when the arguments have their values. So is the call of `fn main()` that nobody wrote, at the place
+  of `main`. What starts the program, a test, or a function from outside is not a call.
+- **A call of a function of a library**: 1, and the weight of its arguments, at the place of the call. It is counted before the function begins, when the arguments have their values and the variables that it writes into were found, so it
+  counts also when the call fails. The result costs nothing. It is not a call inside of another.
 - **A turn of a loop**: 1, at the place of the whole loop. `for` counts it when it has the next item, before the body. `while` and `loop` count it at its end, when they go back to the condition: after the last statement, or by
   `continue`. So a turn of `while` that is left with `break`, `return`, `?` or an error is not counted, and one of `for` is.
 - **A builtin that is given a function** goes over its list like `for`: 1 for each item that it takes, at the place of the builtin. `any`, `all`, `find` and `position` take no more items than they need. A lambda that is written
-  as the argument is the body of this loop and not a call. A name, of a function or of a variable with one, is called for each item: 1 more. `par_map` always calls its function, also a lambda, so an item costs it 2, however many
-  threads there are; when an item fails, the later ones do not count. `map` and `and_then` of Option and Result have no loop: only a call counts.
-- **Data** costs its weight. The weight of a value is 1 for each full 1024 bytes of a Str or Bytes, 32 items of a list or 16 entries of a map, and 0 for everything else. Json data weighs what the text, list or map in it weighs.
+  as the argument is the body of this loop and not a call. Everything else is called for each item, 1 more: a name of a function or of a variable, and an `if`, `match` or block with statements that gives a lambda. `par_map` always calls
+  its function, also a lambda, so an item costs it 2, however many threads there are; when an item fails, the later ones do not count. `map` and `and_then` of Option and Result have no loop: only a call counts.
+- **Data** costs its weight. The weight of a value is 1 for each full 1024 bytes of a Str (its UTF-8) or Bytes, 32 items of a list or 16 entries of a map, and 0 for everything else. Json data weighs what the text, list or map in it weighs.
   What is inside of the items is not weighed.
 
 | Operation | Costs the weight of |
 |---|---|
-| `a + b` of texts, Bytes or lists | each part but the first. `a + b + c` is one operation with three parts, whatever its brackets are, and `x += a + b` is `x + a + b`. Counted when all parts have their values, before the place `x` is looked for |
-| `f"..."`, `x[a..b]`, a range that becomes a list, a value that becomes Json | the result. A constant that becomes Json costs nothing, and a range that a loop or a builtin with a function goes over does not become a list |
+| `a + b` of texts, Bytes or lists | each part but the first. `a + b + c` is one operation with three parts, whatever its brackets are, and `x += a + b` is `x + a + b`. Counted whole when all parts have their values, before they are joined and before the place `x` is looked for, so also when that fails |
+| `f"..."`, `x[a..b]` | the result |
+| A range that becomes a list | the result, where it becomes one: in a `let`, an argument, or one branch of an `if`. Nothing when the range itself is what a `for` or a builtin with a function goes over |
+| A value that becomes Json | the result. Nothing when it is a constant |
 | `==` `!=` `<` `<=` `>` `>=` | the lighter side |
 | `flat_map` | each list that the function gives, besides the turns |
-| `sort_by` `min_by` `max_by` `group_by` `partition` | the list, besides the turns, when all of them are done |
+| `sort_by` `min_by` `max_by` `group_by` `partition` | the list, besides the turns, when all of them are done. Also when it is a range |
 | `list.insert` `list.remove` `map.remove` `json.remove` | the place before the change, the other arguments and the result |
 | What looks at or changes one place: `len is_empty first last get push pop` of lists, `len is_empty get has insert` of maps, `get has set list str int float bool is_null` of Json, `str.is_empty`, `len get int_be int_le float_be float_le` of Bytes, and everything of Option and Result | nothing |
 | Every other builtin, also of the host | the arguments and the result, without the place that it changes |
 
 Nothing else costs anything: literals, fields, `x[i]`, `x[i] = v`, patterns, arithmetic.
+
+**A constant** is a literal, a number with `-` in front, the name of a `const`, and a list, tuple, record, struct or variant with only constants in it. A map and what an operator gives are none. **A value becomes Json** once, as a whole, where Json
+is expected. Only in a list or map that is written there with items of different types, each item becomes Json on its own, and the list or map does not.
+
+**What is short for something else costs what the longer form costs:** `t[a..]` is `t[a..t.len()]`, and `t[..b]` is `t[0..b]`. `str` and `Some` as functions are `|x| str(x)` and `|x| Some(x)`. `x.to_string()` is `f"{x}"`, and an f-string without
+holes is a literal. `m.iter()` of a map is `m.pairs()`. `[x; n]` is `(0..n).map(|_| x)`, with `x` found out once.
 
 The limit of **calls inside of each other** counts what is a call here, and nothing else. So `xs.map(|x| f(x))` is one call deep, and `xs.map(f)` as well.
 

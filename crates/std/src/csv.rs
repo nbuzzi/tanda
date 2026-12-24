@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::Arc;
 use tanda_core::value::{Key, Map};
-use tanda_core::{Error, Type, Value};
+use tanda_core::{clock, Error, Type, Value};
 
 struct Reader<'a> {
     text: &'a str,
@@ -135,6 +135,7 @@ pub fn read(text: &str, ty: Option<&Type>) -> Result<Value, Error> {
             return Err(bad(format!("CSV line {line}: {} fields, and the header has {}", row.len(), header.len())));
         }
         count(rows.len() + 1)?;
+        clock::work(1);
         let value = value(&header, &row, &kind).at(|| Step::Index(rows.len()));
         rows.push(value.map_err(|e| {
             let error = e.error();

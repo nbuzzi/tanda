@@ -239,6 +239,33 @@ fn runs_tests() {
     assert!(!root.join("t").exists());
 }
 
+/// The value of the program is written before its files, so when that takes too long nothing has changed.
+#[test]
+fn time_is_limited_for_the_value_too() {
+    let dir = project();
+    let source = "needs write\nwrite(\"a\", \"b\"); let mut a: Json = [1]; for i in 0..60 { a = [a, a]; } a";
+    // As JSON it is refused for its size, which may be sooner.
+    for (more, want) in [(&[][..], "it took more than 1 s to write the value"), (&["--json"], "R009")] {
+        let start = Instant::now();
+        let out = tanda(dir.path(), &[more, &["--seconds", "1", "-e", source]].concat());
+        let text = out.out + &out.err;
+        assert!(out.code == 1 && text.contains(want), "{text:.300}");
+        assert!(start.elapsed() < Duration::from_secs(20) && !dir.path().join("a").exists(), "{:?}", start.elapsed());
+    }
+}
+
+/// What was saved stays, and what came after it is not written.
+#[test]
+fn a_value_that_takes_too_long_comes_after_save() {
+    let dir = project();
+    let source = "needs write\nwrite(\"a\", \"1\"); save(); write(\"b\", \"1\"); let mut a: Json = [1]; for i in 0..60 { a = [a, a]; } a";
+    let out = tanda(dir.path(), &["--seconds", "1", "-e", source]);
+    assert!(out.code == 1 && out.err.contains("to write the value") && out.err.contains("already saved"), "{} {}", out.out, out.err);
+    assert!(dir.path().join("a").exists() && !dir.path().join("b").exists());
+    assert_eq!(tanda(dir.path(), &["undo"]).code, 0);
+    assert!(!dir.path().join("a").exists());
+}
+
 #[test]
 fn time_is_limited() {
     let dir = project();
