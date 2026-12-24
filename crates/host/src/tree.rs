@@ -461,7 +461,11 @@ impl Tree {
             return Err(self.missing(from));
         }
         if key(from) == key(to) {
-            return fail(format!("{a} and {b} are the same file"));
+            let hint = match a != b && a.to_lowercase() == b.to_lowercase() {
+                true => format!(" here: to change only the case, rename it to another name, call save(), and rename that to {b}"),
+                false => String::new(),
+            };
+            return fail(format!("{a} and {b} are the same file{hint}"));
         }
         if key(to).starts_with(key(from)) {
             return fail(format!("{a} cannot be moved into itself"));

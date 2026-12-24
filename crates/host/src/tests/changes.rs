@@ -1967,13 +1967,103 @@ fn all_this_holds_on_a_disk_without_numbers_for_files() {
 #[test]
 fn a_save_that_waits_for_the_disk_works() {
     disk::trouble::WAITS.set(true);
-    let p = Project::new(&BEFORE);
-    let first = whole(&p);
     for steps in CHANGES {
+        let p = Project::new(&BEFORE);
+        let first = whole(&p);
         steps.iter().for_each(|step| drop(p.ok(step[0], &step[1..])));
         p.ok("save", &[]);
         p.undo();
         assert_eq!(whole(&p), first, "{steps:?}");
     }
     disk::trouble::WAITS.set(false);
+}
+
+/// Nobody changed it, so nothing says that.
+fn undo_waits_for(p: &Project, name: &str) {
+    let e = taken_back(p).unwrap_err();
+    assert!(e.contains(&format!("{name} cannot be read: ")) && e.contains("run it again") && !e.contains("changed"), "{e}");
+}
+
+#[cfg(unix)]
+#[test]
+fn undo_says_when_a_file_cannot_be_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let p = Project::new(&[("one", "1"), ("two", "2")]);
+    p.ok("write", &["one", "new"]);
+    p.ok("write", &["two", "new"]);
+    p.commit();
+    let rights = |mode| fs::set_permissions(p.root.join("two"), fs::Permissions::from_mode(mode)).unwrap();
+    rights(0o000);
+    if fs::read(p.root.join("two")).is_ok() {
+        return; // root reads everything
+    }
+    undo_waits_for(&p, "two");
+    assert_eq!(p.disk("one"), "new");
+    rights(0o644);
+    p.undo();
+    assert_eq!((p.disk("one"), p.disk("two")), ("1".into(), "2".into()));
+}
+
+#[cfg(windows)]
+#[test]
+fn undo_says_when_another_program_holds_a_file() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let p = Project::new(&[("one", "1"), ("two", "2")]);
+    p.ok("write", &["one", "new"]);
+    p.ok("write", &["two", "new"]);
+    p.commit();
+    let other = fs::File::options().read(true).share_mode(0).open(p.root.join("two")).unwrap();
+    undo_waits_for(&p, "two");
+    assert_eq!(p.disk("one"), "new");
+    drop(other);
+    p.undo();
+    assert_eq!((p.disk("one"), p.disk("two")), ("1".into(), "2".into()));
+}
+
+/// Whether the run is needed cannot be said now, so nothing is decided.
+#[cfg(unix)]
+#[test]
+fn a_cut_run_with_a_file_that_cannot_be_read_is_looked_at_again() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut p = Project::new(&BEFORE);
+    p.ok("rename", &["a", "b"]);
+    cut_when(&p, |root| root.join("b").exists());
+    let rights = |p: &Project, mode| {
+        // One file with two names
+        fs::set_permissions(p.root.join("b"), fs::Permissions::from_mode(mode)).unwrap();
+    };
+    rights(&p, 0o000);
+    if fs::read(p.root.join("b")).is_ok() {
+        return;
+    }
+    assert_eq!(saves(&mut p, 25), [""; 0]);
+    assert_eq!(numbers(&p.root).len(), 21);
+    rights(&p, 0o644);
+    assert_eq!(saves(&mut p, 1), [""; 0]);
+    assert_eq!(numbers(&p.root).len(), 20);
+}
+
+/// The disk of Windows takes both for one name, so it needs a name in between.
+#[cfg(windows)]
+#[test]
+fn upper_and_lower_case_change_in_two_steps() {
+    let names = |p: &Project| {
+        let mut all: Vec<String> = fs::read_dir(&p.root).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
+        all.retain(|name| name != ".tanda");
+        all.sort();
+        all
+    };
+    let p = Project::new(&[("a0", "1"), ("d/x", "2")]);
+    for (old, new) in [("a0", "A0"), ("d", "D")] {
+        p.fails("R010", "to change only the case", "rename", &[old, new]);
+        p.ok("rename", &[old, "between"]);
+        p.ok("save", &[]);
+        p.ok("rename", &["between", new]);
+        p.ok("save", &[]);
+    }
+    assert_eq!(names(&p), ["A0", "D"]);
+    assert_eq!((p.disk("A0"), p.disk("D/x")), ("1".into(), "2".into()));
+    (0..4).for_each(|_| drop(p.undo()));
+    assert_eq!(names(&p), ["a0", "d"]);
+    assert_eq!((p.disk("a0"), p.disk("d/x")), ("1".into(), "2".into()));
 }

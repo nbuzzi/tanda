@@ -645,7 +645,7 @@ mod signals {
             child.wait().unwrap();
             let there = |name: &str| std::fs::read_to_string(dir.path().join(name)).is_ok_and(|now| now == text);
             assert!(there("d/a") || there("e/a"), "round {round}");
-            let more = "needs write\nfor i in 1..=25 { write(\"other\", f\"{i}\"); save(); }\nif exists(\"d/a\") && exists(\"e/a\") { remove_all(\"e\"); }\nif !exists(\"d/a\") && exists(\"d\") { remove_all(\"d\"); }";
+            let more = "needs write\nfor i in 1..=25 { write(\"other\", f\"{i}\"); save(); }\nif exists(\"d/a\") && exists(\"e/a\") { remove_all(\"e\"); }\nfor f in [\"d\", \"e\"] { if exists(f) && !exists(f\"{f}/a\") { remove_all(f); } }";
             let done = tanda(dir.path(), &["-e", more]);
             assert_eq!(done.code, 0, "{}", done.err);
             assert!(there("d/a") || there("e/a"), "round {round}, after more saves");

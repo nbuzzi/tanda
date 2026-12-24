@@ -117,13 +117,12 @@ impl Was {
             Was::Kept { seal: old, .. } => old.agrees(seal),
         }
     }
-    fn holds(&self, path: &Path) -> bool {
+    fn holds(&self, path: &Path) -> io::Result<bool> {
         match self {
             Was::Missing => Seal::Missing.holds(path),
             Was::Dir => Seal::Dir.holds(path),
             Was::Kept { seal, .. } => seal.holds(path),
         }
-        .unwrap_or(false)
     }
 }
 
@@ -420,8 +419,9 @@ impl Run {
     /// Takes back these entries, which are the last ones, where the files are still as we left them. Gives the others.
     pub fn revert(&mut self, entries: &[Entry]) -> Vec<String> {
         let Some((folder, _)) = &self.folder else { return vec![] };
-        let (states, changed) = compare(&self.root, entries, &HashMap::new());
+        let (states, changed, closed) = compare(&self.root, entries, &HashMap::new());
         let mut left: Vec<String> = changed.iter().map(|path| format!("{} (changed since)", paths::shown(&self.root, path))).collect();
+        left.extend(closed.iter().map(|(path, e)| format!("{} (cannot be read: {})", paths::shown(&self.root, path), reason(e))));
         left.extend(restore(folder, &states).into_iter().map(|(path, why)| format!("{} ({why})", paths::shown(&self.root, &path))));
         self.journal.entries.truncate(self.journal.entries.len() - entries.len());
         if self.journal.entries.is_empty() && left.is_empty() {
@@ -520,14 +520,17 @@ impl Run {
 }
 
 pub fn failure(what: &str, path: &str, e: &io::Error) -> Error {
-    let why = match e.kind() {
+    Error::new("R010", format!("cannot {what} {path}: {}", reason(e)))
+}
+
+fn reason(e: &io::Error) -> String {
+    match e.kind() {
         io::ErrorKind::PermissionDenied => "permission denied".to_string(),
         io::ErrorKind::NotFound => "no such file or folder".into(),
         io::ErrorKind::AlreadyExists => "something else is there now".into(),
         io::ErrorKind::DirectoryNotEmpty => "the folder has files that were not there before".into(),
         _ => e.to_string(),
-    };
-    Error::new("R010", format!("cannot {what} {path}: {why}"))
+    }
 }
 
 fn journal_in_place(root: &Path) -> bool {
@@ -643,20 +646,23 @@ fn look_at_cut(root: &Path, run: &Path) -> io::Result<()> {
     for (path, seal) in &journal.later {
         paths.entry(path).and_modify(|(_, after)| *after = seal);
     }
-    let was = |path: &Path, before: &Was| before.holds(&root.join(path));
-    let copied =
-        |before: &Was| matches!(before, Was::Kept { number, .. } if disk::look(&run.join(number.to_string())).is_ok_and(|c| c.is_some()));
-    // Without a copy the run had not come to this file, and whoever changed it was somebody else.
-    if paths.iter().all(|(path, (before, _))| was(path, before) || (matches!(before, Was::Kept { .. }) && !copied(before))) {
+    // What cannot be read now is no answer, and then nothing is decided.
+    let (mut complete, mut there, mut untouched) = (true, true, true);
+    for (path, (before, after)) in &paths {
+        let was = before.holds(&root.join(path))?;
+        let copied = match before {
+            Was::Kept { number, .. } => disk::look(&run.join(number.to_string()))?.is_some(),
+            _ => false,
+        };
+        complete &= after.holds(&root.join(path))?;
+        there &= !copied || was || (!journal.undoing && moved_to(root, &journal, before)?.is_some());
+        // Without a copy the run had not come to this file, and whoever changed it was somebody else.
+        untouched &= was || (matches!(before, Was::Kept { .. }) && !copied);
+    }
+    if untouched {
         return forget(run);
     }
-    let complete = paths.iter().all(|(path, (_, after))| after.holds(&root.join(path)).unwrap_or(false));
-    let there = || {
-        paths.iter().all(|(path, (before, _))| {
-            !copied(before) || was(path, before) || (!journal.undoing && moved_to(root, &journal, before).is_some())
-        })
-    };
-    if complete || there() {
+    if complete || there {
         journal.bytes = Some(journal.size());
     } else {
         journal.cut = true;
@@ -667,10 +673,14 @@ fn look_at_cut(root: &Path, run: &Path) -> io::Result<()> {
 /// Keeps the last runs that fit into the limits, and always `just`, which has ended now and may have begun before many others. Those that
 /// were cut do not count and stay, whatever they measure. Gives a note when nobody was told of one of them.
 /// Where the run itself has put these contents, when they are still there
-fn moved_to<'a>(root: &Path, journal: &'a Journal, before: &Was) -> Option<&'a Path> {
-    let Was::Kept { seal, .. } = before else { return None };
-    let new = |entry: &&Entry| seal.is_file() && seal.agrees(&entry.after) && entry.after.holds(&root.join(&entry.path)).unwrap_or(false);
-    journal.entries.iter().find(new).map(|entry| &*entry.path)
+fn moved_to<'a>(root: &Path, journal: &'a Journal, before: &Was) -> io::Result<Option<&'a Path>> {
+    let Was::Kept { seal, .. } = before else { return Ok(None) };
+    for entry in journal.entries.iter().filter(|entry| seal.is_file() && seal.agrees(&entry.after)) {
+        if entry.after.holds(&root.join(&entry.path))? {
+            return Ok(Some(&entry.path));
+        }
+    }
+    Ok(None)
 }
 
 fn prune(root: &Path, just: &Path) -> io::Result<Option<String>> {
@@ -681,7 +691,9 @@ fn prune(root: &Path, just: &Path) -> io::Result<Option<String>> {
         if in_use(run) {
             continue;
         }
-        look_at_cut(root, run)?;
+        if look_at_cut(root, run).is_err() {
+            continue; // it stays, and the next run looks again
+        }
         let size: u64 = match load(run) {
             Ok(journal) if journal.cut => {
                 (cut, cut_bytes) = (cut + 1, cut_bytes + journal.size());
@@ -727,17 +739,25 @@ struct State {
 }
 
 /// Compares each path with what the entries left there. Gives what to restore, and the paths that someone else has changed.
-fn compare(root: &Path, entries: &[Entry], later: &HashMap<&Path, &Seal>) -> (Vec<State>, Vec<PathBuf>) {
+/// The third are those that cannot be read, of which nobody can say anything.
+fn compare(root: &Path, entries: &[Entry], later: &HashMap<&Path, &Seal>) -> (Vec<State>, Vec<PathBuf>, Vec<(PathBuf, io::Error)>) {
     let mut paths: BTreeMap<&Path, Vec<&Entry>> = BTreeMap::new();
     for entry in entries {
         paths.entry(&entry.path).or_default().push(entry);
     }
-    let (mut states, mut changed) = (vec![], vec![]);
+    let (mut states, mut changed, mut closed) = (vec![], vec![], vec![]);
     for (path, entries) in paths {
         let full = root.join(path);
-        let Ok(now) = Seal::of(&full, true) else {
-            changed.push(full);
-            continue;
+        let now = match Seal::of(&full, true) {
+            Ok(now) if now.has_hash() => now,
+            Ok(_) => {
+                closed.push((full, io::ErrorKind::PermissionDenied.into()));
+                continue;
+            }
+            Err(e) => {
+                closed.push((full, e));
+                continue;
+            }
         };
         let is = |seal: &Seal| seal.agrees(&now);
         let was = |entry: &Entry| entry.before.agrees(&now);
@@ -754,7 +774,7 @@ fn compare(root: &Path, entries: &[Entry], later: &HashMap<&Path, &Seal>) -> (Ve
             false => changed.push(full),
         }
     }
-    (states, changed)
+    (states, changed, closed)
 }
 
 /// Puts everything back, and gives what did not work.
@@ -880,7 +900,14 @@ pub fn undo<T>(root: &Path, going: Going, look: impl FnOnce(&[Undone]) -> T) -> 
             return fail(format!("the last run also changed {}, outside of the project, and undo does not go there", entry.path.display()));
         }
         let later = journal.later.iter().map(|(p, s)| (p.as_path(), s)).collect();
-        let (states, changed) = compare(root, &journal.entries, &later);
+        let (states, changed, closed) = compare(root, &journal.entries, &later);
+        if let Some((path, e)) = closed.first() {
+            return fail(format!(
+                "nothing was taken back, because {} cannot be read: {}. Another program may be using it: run it again when it is free",
+                paths::shown(root, path),
+                reason(e)
+            ));
+        }
         let after = |path: &Path| {
             let first = run.changes(path).map_or(0, |(first, _)| first);
             let is_after = |other: &&Kept| other.folder != run.folder && other.changes(path).is_some_and(|(_, last)| last > first);
@@ -921,18 +948,22 @@ pub fn undo<T>(root: &Path, going: Going, look: impl FnOnce(&[Undone]) -> T) -> 
         let more = if stay.len() > 10 { format!(" and {} more", stay.len() - 10) } else { String::new() };
         format!("note: {runs} passed over, because another one had changed the same files after that; what stays: {}{more}", list(&stay))
     });
-    let damaged =
-        |s: &&State| matches!(&s.before, Was::Kept { number, seal } if !seal.holds(&run.join(number.to_string())).unwrap_or(false));
-    if let Some(s) = states.iter().find(damaged) {
-        let Was::Kept { number, seal } = &s.before else { return none() };
-        if let Some(new) = moved_to(root, &journal, &s.before) {
+    for s in &states {
+        let Was::Kept { number, seal } = &s.before else { continue };
+        let copy = run.join(number.to_string());
+        let why = match seal.holds(&copy) {
+            Ok(true) => continue,
+            Ok(false) if seal.has_hash() => "is damaged".into(),
+            Ok(false) => "has no hash, so nobody can say whether it is whole".into(),
+            Err(e) => format!("cannot be read: {}", reason(&e)),
+        };
+        if let Ok(Some(new)) = moved_to(root, &journal, &s.before) {
             let (path, new, run) = (paths::shown(root, &s.path), paths::shown(root, &root.join(new)), paths::shown(root, &run));
             return fail(format!(
                 "nothing was taken back, because {path} was deleted by someone else: what {path} had is in {new} now, so rename that yourself if you want it back, and then delete {run}"
             ));
         }
-        let why = if seal.has_hash() { "is damaged" } else { "has no hash, so nobody can say whether it is whole" };
-        let (path, copy) = (paths::shown(root, &s.path), paths::shown(root, &run.join(number.to_string())));
+        let (path, copy) = (paths::shown(root, &s.path), paths::shown(root, &copy));
         return fail(format!("nothing was taken back, because the copy of {path} {why}; its copy is {copy}"));
     }
     let files: Vec<Undone> = states
