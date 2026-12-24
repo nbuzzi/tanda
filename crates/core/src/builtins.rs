@@ -59,6 +59,9 @@ pub const ALL: &[Builtin] = &[
     host("get", "(Str) -> Resp", Net, "HTTP GET; a status of 400 or more is an error"),
     host("post", "(Str, Str, {Str: Str}) -> Resp", Net, "HTTP POST with body and headers"),
     host("env", "(Str) -> Option<Str>", Env, "a variable of the environment"),
+    // Given by who runs it. They count as reading inside the project, which needs no declaration.
+    host("args", "() -> [Str]", Read, "what stands after -- in: tanda FILE -- a b"),
+    host("stdin", "() -> Str", Read, "the text that was piped in"),
     // Program
     machine("print", "(T)", "shows a line before the result"),
     machine("fail", "(Str) -> !", "stops with this message"),
@@ -114,6 +117,11 @@ pub const ALL: &[Builtin] = &[
     pure("bytes.text", "(Bytes) -> Str", "error when it is not UTF-8"),
     pure("bytes.sha256", "(Bytes) -> Str", "in hex"),
     pure("bytes.base64", "(Bytes) -> Str", ""),
+    pure("bytes.get", "(Bytes, Int) -> Option<Int>", "one byte, 0 to 255"),
+    pure("bytes.list", "(Bytes) -> [Int]", "every byte, 0 to 255"),
+    pure("bytes.hex", "(Bytes) -> Str", "2 characters for each byte"),
+    pure("bytes.int_be", "(Bytes, Int, Int) -> Int", "b.int_be(at, size): the number without a sign in 1 to 8 bytes, big-endian"),
+    pure("bytes.int_le", "(Bytes, Int, Int) -> Int", "the same, little-endian"),
     pure("str.sha256", "(Str) -> Str", "in hex"),
     pure("str.base64", "(Str) -> Str", ""),
     pure("str.unbase64", "(Str) -> Bytes", ""),
@@ -224,6 +232,9 @@ pub enum Cost {
 const FREE: &[&str] = &[
     "str.is_empty",
     "bytes.len",
+    "bytes.get",
+    "bytes.int_be",
+    "bytes.int_le",
     "json.get",
     "json.has",
     "json.list",
