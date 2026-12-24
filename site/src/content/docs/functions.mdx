@@ -228,7 +228,7 @@ if let Some(n) = &mut best { n *= 2; }
 - `self` of a method with `&mut self` needs no mark. `xs.iter_mut()`, `xs.iter_mut().enumerate()` and `m.values_mut()` work in a `for` as well.
 - While a name is lent, nothing else can use its place: `for x in &mut xs { x += xs.len(); }` is [C030](/error-codes/#c030). Take `let n = xs.len();` before the loop, or go over `0..xs.len()` and write `xs[i]`. Other fields of the same value are free.
 - When an arm changes a name and the whole gets another case, give it back: `self = match self { ... }`.
-- After an error the turns that had ended keep their changes, and the item of this turn is as it was before it.
+- After an error that a `try` in the same function catches, the changes stay, those of this turn too, as if you had written `xs[i]`. A call such as `e.hit(3)` that fails takes back its own.
 
 `mut` before the name is something else: a copy that only the function changes.
 

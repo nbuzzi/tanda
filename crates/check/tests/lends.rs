@@ -1,6 +1,6 @@
 //! `&mut` in the head of `for`, `match` and `if let`: names that stand for a part of a place.
 mod common;
-use common::{error, fixed, value};
+use common::{error, fixed, ok, run, value};
 
 const TYPES: &str = "struct Foe { life: Int, name: Str }
 struct World { foes: [Foe], log: [Str], best: Option<Foe> }
@@ -105,18 +105,94 @@ fn ways_out() {
     is("fn f(xs: &mut [Option<Int>]) -> Option<Int> { let mut sum = 0; for x in xs { let n = x?; x = Some(n + 1); sum += n; } Some(sum) }\nlet mut xs = [Some(1), None, Some(3)]; (f(&mut xs), xs)", "(None, [Some(2), None, Some(3)])");
     is("fn f(g: &mut [[Int]]) -> Int { for row in g { for x in &mut row { x += 1; if x > 2 { return x; } } row.push(0); } 0 }\nlet mut g = [[1], [2, 3], [4]]; (f(&mut g), g)", "(3, [[2, 0], [3, 3], [4]])");
     is("fn f(o: &mut Option<Int>) -> Int ensures result > 0 { if let Some(n) = o { n += 1; return n; } 1 }\nlet mut o = Some(1); (f(&mut o), o)", "(2, Some(2))");
-    // An error: the turns that ended, and this part as it was
-    is("let mut xs = [1, 2, 0, 4]; let r = try { for x in &mut xs { x += 1; 10 / (x - 1); } }; (r.is_ok(), xs)", "(false, [2, 3, 0, 4])");
+    // An error: the turns that ended, and this part as it is then
+    is("let mut xs = [1, 2, 0, 4]; let r = try { for x in &mut xs { x += 1; 10 / (x - 1); } }; (r.is_ok(), xs)", "(false, [2, 3, 1, 4])");
     is(
         "let mut xs = [\"a\", \"b\"]; let r = try { for x in &mut xs { x += \"!\"; if x == \"b!\" { fail(\"no\"); } } }; xs",
-        "[\"a!\", \"b\"]",
+        "[\"a!\", \"b!\"]",
     );
     is(
         "let mut g = [[1], [2]]; let r = try { for row in &mut g { row.push(5); for x in &mut row { x += 1; assert x != 3; } } }; g",
-        "[[2, 6], [2]]",
+        "[[2, 6], [3, 5]]",
     );
     is("let mut xs = [1, 0, 3]; for x in &mut xs { let old = x; x += 1; let r = try { x = 50; 1 / old }; } xs", "[50, 50, 50]");
-    is("let mut o = Some([1]); let r = try { if let Some(v) = &mut o { v.push(2); fail(\"x\"); } }; o", "Some([1])");
+    is("let mut o = Some([1]); let r = try { if let Some(v) = &mut o { v.push(2); fail(\"x\"); } }; o", "Some([1, 2])");
+}
+
+/// A change through a name and the same change written out leave the same, when a `try` catches what comes after it.
+#[test]
+fn an_error_while_something_is_lent() {
+    let head = "struct P { life: Int, at: (Int, Int), log: [Int] }
+impl P { fn hit(&mut self, n: Int) { self.life -= n; } fn bad(&mut self) { self.life = 77; self.log.push(9); fail(\"x\"); } }
+fn p(life: Int) -> P { P { life, at: (0, 0), log: [] } }
+fn risky() -> Int { fail(\"r\") }
+let mut xs = [p(5), p(7)]; let mut i = 0;\n";
+    for (source, want) in [
+        ("try { xs[0].life = 1; risky(); }; xs[0].life", "1"),
+        ("try { match &mut xs[0] { e => { e.life = 1; risky(); } } }; xs[0].life", "1"),
+        ("try { for e in &mut xs { e.life += 1; if e.life == 8 { risky(); } } }; (xs[0].life, xs[1].life)", "(6, 8)"),
+        ("let mut o = Some((1, 2)); try { if let Some((a, b)) = &mut o { a = 5; b = 6; risky(); } }; o", "Some((5, 6))"),
+        ("let mut m = {\"a\": 1, \"b\": 2}; try { for (k, v) in &mut m { v = 9; risky(); } }; m", "{\"a\": 9, \"b\": 2}"),
+        ("let mut t = [\"a\"]; try { for s in &mut t { s += \"é\"; s += \"b\"; risky(); } }; t", "[\"aéb\"]"),
+        ("let mut t = [\"a\"]; try { for s in &mut t { s = \"\"; [1][5]; } }; t", "[\"\"]"),
+        // The steps were found before, whatever changes later
+        ("try { match &mut xs[i] { e => { i = 1; e.life = 1; risky(); } } }; (xs[0].life, xs[1].life)", "(1, 7)"),
+        // A call takes back its own changes, and only these.
+        ("try { match &mut xs[0] { e => { e.life = 1; e.hit(3); e.bad(); } } }; xs[0]", "P { life: -2, at: (0, 0), log: [] }"),
+        ("try { for e in &mut xs { e.life = 1; let q = try { e.bad() }; e.log.push(e.life); } risky(); }; xs[1]", "P { life: 1, at: (0, 0), log: [1] }"),
+        ("fn f(p: &mut P) { try { match &mut p.log { l => { l.push(1); risky(); } } }; p.life = 0; }\nf(&mut xs[0]); xs[0]", "P { life: 0, at: (0, 0), log: [1] }"),
+        ("fn f(p: &mut P) { match &mut p.log { l => { l.push(1); risky(); } } }\ntry { f(&mut xs[0]) }; xs[0]", "P { life: 5, at: (0, 0), log: [] }"),
+        // The innermost first: `l` into `e`, and then `e`
+        ("try { match &mut xs[0] { e => { e.life = 1; match &mut e.log { l => { l.push(4); e.at.0 = 3; risky(); } } } } }; xs[0]", "P { life: 1, at: (3, 0), log: [4] }"),
+        ("let mut g = [[[1, 2]], [[3]]]; try { for a in &mut g { a.push([0]); for b in &mut a { b.push(8); for c in &mut b { c += 1; if c == 3 { risky(); } } } } }; g", "[[[2, 3, 8], [0]], [[3]]]"),
+        // Only what began in this `try`
+        ("try { match &mut xs[0] { e => { let q = try { for l in &mut e.log { l = 5; } match &mut e.at { a => { a.0 = 2; risky(); } } }; e.at.1 = e.at.0 + 1; risky(); } } }; xs[0].at", "(2, 3)"),
+        ("match &mut xs[0] { e => { e.life = 1; let q = try { e.life = 2; risky() }; e.life += 1; } } xs[0].life", "3"),
+        // Left before: nothing goes back twice
+        ("try { while true { match &mut xs[0] { e => { e.life = 0; let q = try { e.life = 3; break; }; } } } xs[0].life += 1; risky(); }; xs[0].life", "4"),
+        ("try { for k in 0..2 { match &mut xs[k] { e => { try { e.life = 3; if k == 0 { continue; } risky(); }; e.life += 1; risky(); } } } }; (xs[0].life, xs[1].life)", "(3, 4)"),
+        ("fn f(xs: &mut [P]) -> Int { try { for e in xs { e.life = 1; return 4; } }; 0 }\nlet n = f(&mut xs); (n, xs[0].life)", "(4, 1)"),
+        ("fn f(o: &mut Option<Int>) -> Option<Int> { let r = try { if let Some(n) = o { n += 1; let x: Int = [Some(1), None].get(n)??; } risky(); }; Some(0) }\nlet mut o = Some(0); (f(&mut o), o)", "(Some(0), Some(1))"),
+        // Made in the `try` or in a function that is called there
+        ("[1, 2].map(|n| { let mut ys = [n]; try { for y in &mut ys { y += 5; risky(); } }; ys[0] })", "[6, 7]"),
+        ("[1, 2].par_map(|n| { let mut ys = [n]; try { for y in &mut ys { y += 5; risky(); } }; ys[0] })", "[6, 7]"),
+        ("try { let mut ys = [1]; for y in &mut ys { y += 1; risky(); } }; try { for e in &mut xs { e.life = 0; [1].map(|n| risky()); } }; xs[0].life", "0"),
+        // Json
+        ("let mut j: Json = {\"a\": [1]}; try { match &mut j[\"a\"] { a => { a = [2]; risky(); } } }; j", "{\"a\": [2]}"),
+    ] {
+        is(&format!("{head}{source}"), want);
+    }
+    // Many of them inside of each other
+    let (mut open, mut close, mut ty) = (String::new(), String::new(), String::from("0"));
+    for n in 0..40 {
+        let of = if n == 0 { "v".into() } else { format!("a{}", n - 1) };
+        open += &format!("for a{n} in &mut {of} {{ ");
+        close += " }";
+        ty = format!("[{ty}]");
+    }
+    is(&format!("let mut v = {ty}; try {{ {open}a39 += 7; fail(\"x\");{close} }}; v"), &ty.replace('0', "7"));
+}
+
+#[track_caller]
+fn fails(source: &str) -> &'static str {
+    run(&ok(source)).unwrap_err().code
+}
+
+/// Json that is too deep for its place cannot go back. That ends the program, as when it is written there, whatever the first error was.
+#[test]
+fn no_way_back() {
+    let deep = "let mut d: Json = [1]; for i in 0..250 { d = [d]; }\nlet mut j: Json = {\"a\": 1}; for i in 0..9 { j = {\"a\": j}; }\n";
+    let way = "j[\"a\"][\"a\"][\"a\"][\"a\"][\"a\"][\"a\"]";
+    for source in [
+        format!("{deep}{way} = d;"),
+        format!("{deep}match &mut {way} {{ a => {{ a = d; }} }}"),
+        format!("{deep}let r = try {{ match &mut {way} {{ a => {{ a = d; }} }} }}; 1"),
+        format!("{deep}let r = try {{ match &mut {way} {{ a => {{ a = d; fail(\"x\"); }} }} }}; 1"),
+    ] {
+        assert_eq!(fails(&source), "R009", "{source}");
+    }
+    // The limit of calls ends it too.
+    assert_eq!(fails("fn f(n: Int) -> Int { f(n + 1) }\nlet mut xs = [1]; let r = try { for x in &mut xs { x = 2; f(0); } }; xs"), "R009");
 }
 
 #[test]

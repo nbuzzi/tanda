@@ -244,7 +244,7 @@ impl Simple<'_> {
                 }
                 self.spend(places.iter().map(|p| size(&env[p.1])).sum())?;
                 let value = self.eval(body, env);
-                if !matches!(value, Err(Stop::Error(_) | Stop::Limit(_) | Stop::Enough)) {
+                if !matches!(value, Err(Stop::Limit(_) | Stop::Enough)) {
                     for (slot, root, steps) in places {
                         *find(&mut env[root], &steps).unwrap() = env[slot].clone();
                     }

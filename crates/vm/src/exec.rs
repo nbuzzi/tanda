@@ -36,6 +36,8 @@ pub struct Vm<'a> {
     owes: bool,
     /// Behind the last instruction that may take long. When its time is over, this is all that is left to know where that was.
     at: usize,
+    /// What is lent now, for each `Within` that a `try` around it can see the end of. The `try` is in the same frame.
+    lent: Vec<u32>,
     pub text: String,
 }
 
@@ -52,6 +54,8 @@ struct Handler {
     d: R,
     to: usize,
     save: usize,
+    /// How many of `Vm::lent` were there
+    lent: usize,
 }
 
 impl<'a> Vm<'a> {
@@ -70,6 +74,7 @@ impl<'a> Vm<'a> {
             rest: limits.steps - left,
             owes: false,
             at: 1,
+            lent: vec![],
             text: String::new(),
         }
     }
@@ -200,6 +205,22 @@ impl<'a> Vm<'a> {
             *reg = value.clone();
         }
         self.run(stack, f.func, base)
+    }
+
+    /// Puts the values of arguments or names back in their places.
+    fn give(&mut self, places: u32, regs: &mut [Value]) -> Result<(), Fault> {
+        let mut cost = 0;
+        for one in &self.code.lends[places as usize] {
+            let value = settle(&mut regs[one.arg as usize]);
+            regs[one.arg as usize] = Value::Unit;
+            one.json.map_or(Ok(()), |above| nested(&value, above, &mut cost))?;
+            let mut root = take_value(&mut regs[one.slot as usize]);
+            let given = walk(&mut root, &one.path, regs, &mut cost).map(|at| *at = value);
+            regs[one.slot as usize] = root;
+            given?;
+        }
+        self.hurry(cost);
+        Ok(())
     }
 
     pub fn run(&mut self, stack: &mut Vec<Value>, func: u32, mut base: usize) -> Result<Value, Fault> {
@@ -490,9 +511,13 @@ impl<'a> Vm<'a> {
                                 }
                             }
                         }
-                        Op::Try { d, to } => {
-                            trys.push(Handler { frames: frames.len(), d, to: to as usize, save: clock::paused(|| self.host.savepoint()) })
-                        }
+                        Op::Try { d, to } => trys.push(Handler {
+                            frames: frames.len(),
+                            d,
+                            to: to as usize,
+                            save: clock::paused(|| self.host.savepoint()),
+                            lent: self.lent.len(),
+                        }),
                         Op::EndTry => drop(trys.pop()),
                         _ => {
                             self.at = pc;
@@ -525,6 +550,14 @@ impl<'a> Vm<'a> {
             self.hurry(usize::MAX);
             clear(&mut stack[base + proto.regs..]);
             regs = &mut stack[base..base + proto.regs];
+            // What was lent since then goes back as it is, the innermost first. Json that is too deep for its place ends the run.
+            while self.lent.len() > handler.lent {
+                let Some(places) = self.lent.pop() else { break };
+                if let Err(mut worse) = self.give(places, regs) {
+                    worse.span = error.span;
+                    return Err(worse);
+                }
+            }
             regs[handler.d as usize] = Value::Err(Arc::new(Value::str(error.msg)));
             pc = handler.to;
         }
@@ -638,19 +671,16 @@ impl<'a> Vm<'a> {
                     r!(one.slot) = root;
                     r!(one.arg) = found?;
                 }
+                if code.lends[places as usize].iter().any(|one| one.back) {
+                    self.lent.push(places);
+                }
                 self.hurry(cost);
             }
             Op::Give(places) => {
-                let mut cost = 0;
-                for one in &code.lends[places as usize] {
-                    let value = take_value(&mut r!(one.arg));
-                    one.json.map_or(Ok(()), |above| nested(&value, above, &mut cost))?;
-                    let mut root = take_value(&mut r!(one.slot));
-                    let given = walk(&mut root, &one.path, regs, &mut cost).map(|at| *at = value);
-                    r!(one.slot) = root;
-                    given?;
+                if code.lends[places as usize].iter().any(|one| one.back) {
+                    self.lent.pop();
                 }
-                self.hurry(cost);
+                self.give(places, regs)?;
             }
             Op::Change { d, slot, start, call } => {
                 let call = &code.calls[call as usize];

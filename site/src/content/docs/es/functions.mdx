@@ -228,7 +228,7 @@ if let Some(n) = &mut best { n *= 2; }
 - El `self` de un método con `&mut self` no necesita marca. `xs.iter_mut()`, `xs.iter_mut().enumerate()` y `m.values_mut()` también sirven en un `for`.
 - Mientras un nombre está prestado, nada más puede usar su lugar: `for x in &mut xs { x += xs.len(); }` es [C030](/es/error-codes/#c030). Sacá `let n = xs.len();` antes del bucle, o recorré `0..xs.len()` y escribí `xs[i]`. Los otros campos del mismo valor están libres.
 - Cuando una rama cambia un nombre y el total pasa a otro caso, devolvelo: `self = match self { ... }`.
-- Después de un error, las vueltas que habían terminado conservan sus cambios, y el elemento de esta vuelta queda como estaba antes.
+- Después de un error que atrapa un `try` de la misma función, los cambios quedan, también los de esta vuelta, como si hubieras escrito `xs[i]`. Una llamada como `e.hit(3)` que falla deshace los suyos.
 
 `mut` antes del nombre es otra cosa: una copia que solo cambia la función.
 

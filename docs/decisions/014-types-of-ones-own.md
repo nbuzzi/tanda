@@ -102,14 +102,14 @@ The same rule for a part of a place: it is lent to the name for one turn or one 
 - **Only what the body changes is lent.** When it changes no name of the pattern, all of them are copies as today, and the place can be read and assigned: `match self { State::Wait(n) => { if n == 0 { self = State::Done } } ... }`.
 - **The place is not to be touched meanwhile.** In a turn or arm that has something lent, reading or changing the place, a part of it or something around it is C030, also through a lambda that captures it. Another field of the same variable is fine. The message says: take what you need before it, or
   `for i in 0..enemies.len()` and `enemies[i]`. So the list keeps its length, and nobody sees a hole in it. An arm that changes a name of its pattern and also wants another case gives it back: `self = match self { ... }`.
-- **`break`, `continue`, `return` and a `?` that leaves** give back what is lent, the innermost first, and then leave. **An error** gives nothing back: a `try` around it sees the turns that had ended, and this part as it was before its turn. This last rule is to change: condition 3 below.
+- **`break`, `continue`, `return` and a `?` that leaves** give back what is lent, the innermost first, and then leave. **An error** that a `try` in the same function catches gives back too, as it is at that moment. So a change through a name leaves the same as the change written out.
 - **Maps:** `for (k, v) in &mut m` lends `v`. `k` is a copy, and changing it is C030: a new key could be one that is there. A Str, a range and Json have no parts that can be lent.
 - **Patterns** are tested, and guards run, before anything is taken. A guard cannot change anything. Several names of one pattern are different parts, so all of them can be lent.
 - **Nesting** needs nothing more: `row` in `for row in &mut grid` is a variable that can change, so `for cell in &mut row` works inside.
 
-**Lent for a turn, or for the whole loop?** Lending the whole list once would mean one move instead of one for each item, and an error would undo the turns that had ended too. It was not taken: a loop with `enemies[i]` keeps the ended turns, and the two should do the same. Inside of a `try` it would also have to keep the whole list, where now only the item of this turn is kept. What the body may touch is the same in both.
+**Lent for a turn, or for the whole loop?** Lending the whole list once would mean one move instead of one for each item. Both leave the same, also after an error, and the body may touch the same. It stays a turn, because that is what one arm of a `match` does too.
 
-**What it costs.** For each turn or arm one move out and one back, no step of its own, and no copy of the list when nobody else has it. A `try` inside of which the place is lent keeps the old value, as for a call: the first change copies that part.
+**What it costs.** For each turn or arm one move out and one back, no step of its own, and no copy of the list when nobody else has it. A `try` around it costs nothing more, because the value goes back and no old one is kept. A call with `&mut` inside of that `try` does keep the old value, so a list that it changes is copied for each call, as with `enemies[i].hit(3)`.
 
 **What does not hold.** A name in an `if let` that lends cannot leave its block, and there is no function that gives back a place: `enemies.get_mut(0)` and `.iter_mut().find(...)` say to find the position and write `enemies[i]`.
 
@@ -142,7 +142,7 @@ The repair cannot always be made: with several uses each of them has to become `
 
 The second is taken. With the first one, the message would come in programs that Rust accepts, and an agent would not know why. A use in a loop or in a lambda makes the whole statement around it count.
 
-**What it costs.** In the tree nothing: it is a `Within` with one name around a block, so the two engines, `docs/steps.md` and both second opinions stay as they are, apart from tests and from condition 3. One move out and one back, and no step. In the checker: `block` cuts its statements at such a `let` and at the last use, and gives the part between them to what `match` uses (`head`, `lending`, `arm`, `lower`). What is declared between them has to be visible after it, which is new, because an arm ends its names. When the last use is in the value of the block, the `Within` has that value. Names that live at the same time nest, so they have to count for the limit of depth. The editor needs to know that the name has the type of the place, as today.
+**What it costs.** In the tree nothing: it is a `Within` with one name around a block, so the two engines, `docs/steps.md` and both second opinions stay as they are, apart from tests. One move out and one back, and no step. In the checker: `block` cuts its statements at such a `let` and at the last use, and gives the part between them to what `match` uses (`head`, `lending`, `arm`, `lower`). What is declared between them has to be visible after it, which is new, because an arm ends its names. When the last use is in the value of the block, the `Within` has that value. Names that live at the same time nest, so they have to count for the limit of depth. The editor needs to know that the name has the type of the place, as today.
 
 **What it would refuse,** each with C030 and what to write instead:
 
@@ -160,7 +160,7 @@ The second is taken. With the first one, the message would come in programs that
    is changed there, the message says that it is a copy of the place, without a repair. In Rust all of these would be the reference.
 3. **After an error that a `try` in the same function catches, what is lent goes back as it is at that moment,** in `match`, `for` and `if let` as well. `try { let e = &mut xs[0]; e.n = 1; risky()?; }` leaves 1, as in Rust, and as `xs[0].n = 1` written out does here.
    A `&mut` parameter keeps its rule, the value from before the call, because an error is the end of a call. So a call that got `e` lent on and fails takes back its own changes, and then `e` goes back with what it had before that call.
-   This changes a rule of `for` and `match` above, so it is decided before a release and not after. It is not built.
+   This changed a rule of `for` and `match` above, before a release and not after. For these it is built.
 
 **Against it.** One more thing that looks like a reference and is none. The message with all the lines may be enough: whether agents then write the right program was not measured, and `bench/agents` could tell before anything is built.
 

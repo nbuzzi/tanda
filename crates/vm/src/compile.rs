@@ -1688,7 +1688,7 @@ impl<'e> Compiler<'e> {
             }
             let json = (types[i] == Type::Json).then(|| self.scope.info.above(place)).filter(|above| *above > 0);
             let keep = self.scope.trys > self.scope.info.born[place.slot as usize];
-            lends.push(LendCode { arg: reg, slot: self.reg(place.slot), path, keep, json });
+            lends.push(LendCode { arg: reg, slot: self.reg(place.slot), path, keep, back: false, json });
         }
         for one in &lends {
             if self.grows[one.slot as usize] {
@@ -1727,9 +1727,9 @@ impl<'e> Compiler<'e> {
                 });
             }
             let json = (one.ty == Type::Json).then(|| self.scope.info.above(&one.place)).filter(|above| *above > 0);
-            let keep = self.scope.trys > self.scope.info.born[one.place.slot as usize];
+            let back = self.scope.trys > self.scope.info.born[one.place.slot as usize];
             self.owns |= heap(&one.ty);
-            lends.push(LendCode { arg: self.reg(one.slot), slot: self.reg(one.place.slot), path, keep, json });
+            lends.push(LendCode { arg: self.reg(one.slot), slot: self.reg(one.place.slot), path, keep: false, back, json });
         }
         for one in &lends {
             if self.grows[one.slot as usize] {

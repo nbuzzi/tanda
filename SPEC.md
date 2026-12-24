@@ -190,7 +190,7 @@ heal(&mut team[0], 1);
 - A place is a variable that can change, with fields and indexes behind it, as for `push`. In the call it stands after `&mut`. This is not needed before a dot, nor for a parameter with `&mut` that is given on as a whole. Only a value: C030. Its type
   is exactly that of the parameter, without a conversion: C023. So a record without a name fits a struct only with its fields in the same order.
 - Indexes of places and arguments are evaluated from left to right. Then the values are read from the places, and an item or key that is not there now is R002: in `xs[2].hit(xs.pop().or(0))` the argument comes first. Then the call begins.
-- `return`, and a `?` that leaves the function, give the places the values of that moment. **After an error in the function every place has the value from before the call.** This is a promise about values. It does not say how the old value is kept.
+- `return`, and a `?` that leaves the function, give the places the values of that moment. **After an error in the function every place has the value from before the call.** This is a promise about values. It does not say how the old value is kept, but it costs something: inside of a `try` in the same function, a list or text that the call changes is copied, once for each call.
 - Two places in one call may not be able to overlap: they are in different variables, or their ways part at a field. `swap(&mut a.x, &mut a.y)` is accepted, `swap(&mut xs[i], &mut xs[j])` is C030.
 - `requires` sees the value that came and `ensures` the one at the end. Neither can change anything: C030.
 - A function that changes places is no value, `xs.map(Player::hit)` is C030, and `fn(&mut T)` is no type: P007.
@@ -209,7 +209,7 @@ match &mut shape { Shape::Circle(r) => { r += 1; } _ => {} }
   not: with `self.foes` lent, `self.log` is free, and with `xs[0]` lent, `xs[1]` is not. In an arm or loop where nothing is lent, the place can be read and changed, and a loop goes over the items that were there when it began.
 - What can be lent: the items of a list, the values of a map, and in them the fields, the parts of tuples and the values of a case. A position, a key and a character are copies, and changing them is C030. Json, Str and ranges have no parts that a `for` lends.
 - The steps to the place are evaluated once, before the first turn or test. An item or key that is not there is R002. Patterns are tested and guards run before anything is lent, and a guard cannot change a name of its pattern: C030.
-- `break`, `continue`, `return` and a `?` that leaves give back what is lent, the innermost first, and then leave. **After an error** the turns that had ended keep their changes, and the part of the turn or arm with the error has the value from before it.
+- `break`, `continue`, `return` and a `?` that leaves give back what is lent, the innermost first, and then leave. **After an error** that a `try` in the same function catches, they are given back as well, as they are then: `for x in &mut xs { x += 1; f(); }` leaves what `xs[i] += 1; f();` leaves. A function that got the name with `&mut` and failed has taken back its own changes before.
 - Lending costs no steps. A loop that lends the values of a map costs its turns and those of `m.keys()`. With `.enumerate()` a loop that lends costs nothing more for the positions.
 
 **Errors.** A builtin that fails stops the program, with its message and place, and no file changes. There is nothing to write for that. A `?` after such a call is accepted and

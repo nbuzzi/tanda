@@ -519,6 +519,8 @@ pub struct LendCode {
     /// A `try` around the call can see the old value after an error, so it stays in its place meanwhile. Without one nobody can, and the
     /// value is moved.
     pub keep: bool,
+    /// A name whose value goes back to its place after an error that a `try` around it catches
+    pub back: bool,
     /// For Json inside of Json: how many levels are around it
     pub json: Option<usize>,
 }

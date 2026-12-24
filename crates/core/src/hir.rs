@@ -86,8 +86,7 @@ pub enum ExprKind {
     /// the new values, also after `return`. After an error in the function they have the old ones.
     Lend(u32, Vec<Arg>),
     /// Parts of variables are lent to names while `body` runs: the value of each place goes to its slot, and what the slot has at the end
-    /// goes back, also when `break`, `continue`, `return` or `x?` leaves the body. After an error the places have their old values, as with
-    /// `Lend`. The places are there, and no two overlap. Their steps are constants and variables that the body does not change, and the
+    /// goes back, also when `break`, `continue`, `return`, `x?` or an error leaves the body. The places are there, and no two overlap. Their steps are constants and variables that the body does not change, and the
     /// body does not touch the places.
     Within {
         parts: Vec<Lent>,

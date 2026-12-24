@@ -74,7 +74,7 @@ ns
 31
 4
 
-=== an error keeps the turns that ended
+=== an error keeps the changes before it
 let mut grid = [["a"], ["b", "c"], ["d"]];
 let r = try { for row in &mut grid { row.push("x"); for s in &mut row { s += "!"; if s == "c!" { fail("no c"); } } } };
 print((r, grid));
@@ -83,7 +83,7 @@ for x in &mut xs { let r = try { let y = 10 / x; x = y; y }; x += 1; }
 print(xs);
 for x in &mut xs { x = 1 / (x - 1); }
 --- 1
-[{"Err":"no c"},[["a!","x!"],["b","c"],["d"]]]
+[{"Err":"no c"},[["a!","x!"],["b!","c!","x"],["d"]]]
 [11,1,6]
 R001 7:24 1 / 0: division by zero
 for x in &mut xs { x = 1 / (x - 1); }
