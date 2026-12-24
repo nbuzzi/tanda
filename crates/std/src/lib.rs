@@ -26,7 +26,7 @@ mod tests;
 mod toml;
 mod yaml;
 
-pub use basic::compare;
+pub use basic::{compare, simple, sorted};
 pub use format::{check_format, format};
 pub use show::{text, to_data, to_json};
 

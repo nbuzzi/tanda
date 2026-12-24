@@ -5,7 +5,7 @@ use crate::values::{error, fault, Fault};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::thread::{Builder, Scope};
-use tanda_core::Value;
+use tanda_core::{work, Value};
 
 /// Room for one thread. The system only gives what is used.
 const STACK: usize = 64 << 20;
@@ -108,6 +108,7 @@ impl Job<'_, '_> {
         vm.alone(self.vm.maps);
         vm.inside = true;
         let mut stack = vec![];
+        let _watch = work::watch(vm.until);
         loop {
             let start = self.next.fetch_add(self.chunk, Ordering::Relaxed);
             if start >= self.items.len() || start > self.failed.load(Ordering::Relaxed) {

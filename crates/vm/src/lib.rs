@@ -9,7 +9,7 @@ mod values;
 
 use std::mem::take;
 use std::time::{Duration, Instant};
-use tanda_core::{hir, Error, Host, Value};
+use tanda_core::{hir, work, Error, Host, Value};
 
 /// When one of these is passed the program stops with R009, which `try` does not catch.
 #[derive(Debug, Clone)]
@@ -162,7 +162,9 @@ impl Machine {
                 None => stack.push(arg),
             }
         }
+        let watch = work::watch(vm.until);
         let result = vm.run(&mut stack, func, 0);
+        drop(watch);
         self.steps = vm.used();
         self.text = take(&mut vm.text);
         debug_assert!(result.is_err() || !stack.iter().any(values::owns), "a register still owns memory");

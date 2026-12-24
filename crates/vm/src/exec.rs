@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Instant;
 use tanda_core::ast::BinOp;
 use tanda_core::builtins::Cost;
-use tanda_core::{Host, Value};
+use tanda_core::{work, Error, Host, Value};
 use tanda_std::Lib;
 
 /// Steps between two looks at the clock. SPEC.md, section 7, says what a step is. The count depends only on the program and its data,
@@ -88,9 +88,14 @@ impl<'a> Vm<'a> {
         self.left = all.min(LOOK);
         self.rest = all - self.left;
         if self.until.is_some_and(|until| Instant::now() >= until) {
-            return Err(error("R009", format!("it took more than {} s", self.limits.seconds)));
+            return Err(self.late());
         }
         Ok(())
+    }
+
+    #[cold]
+    fn late(&self) -> Fault {
+        error("R009", format!("it took more than {} s", self.limits.seconds))
     }
 
     /// When `left` is 0 and one more step is needed.
@@ -342,12 +347,19 @@ impl<'a> Vm<'a> {
                             if free {
                                 r!(a) = Value::Unit;
                             }
+                            // Only what differs, or was cut short
+                            if !yes && work::over() {
+                                break 'fail self.late();
+                            }
                             jump!(to, yes);
                         }
                         Op::JumpNeConst { free, a, k, to } => {
                             let yes = *at!(a) != code.consts[k as usize];
                             if free {
                                 r!(a) = Value::Unit;
+                            }
+                            if work::over() {
+                                break 'fail self.late();
                             }
                             jump!(to, yes);
                         }
@@ -442,11 +454,19 @@ impl<'a> Vm<'a> {
                             if let Err(error) = self.other(op, regs) {
                                 break 'fail error;
                             }
+                            // What it went through may have been cut short.
+                            if work::over() {
+                                break 'fail self.late();
+                            }
                         }
                     }
                 }
             };
 
+            if work::over() {
+                // Whatever it says may come from work that was cut short.
+                error = Fault::from(Error { span: error.span, ..*self.late() });
+            }
             if error.span.is_none() {
                 error.span = Some(code.spans[pc - 1]);
             }
@@ -611,7 +631,13 @@ impl<'a> Vm<'a> {
             Op::Print(a) => {
                 match &r!(a) {
                     Value::Str(text) => self.host.print(text),
-                    other => self.host.print(&tanda_std::text(other)),
+                    other => {
+                        let text = tanda_std::text(other);
+                        if work::over() {
+                            return Err(self.late());
+                        }
+                        self.host.print(&text);
+                    }
                 }
                 self.pay(weight(&r!(a)))?;
             }
@@ -802,6 +828,9 @@ impl<'a> Vm<'a> {
         }
         if free & 2 != 0 {
             regs[b as usize] = Value::Unit;
+        }
+        if work::over() {
+            return Err(self.late());
         }
         self.pay(cost)?;
         Ok(yes)

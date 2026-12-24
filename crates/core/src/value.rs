@@ -1,10 +1,11 @@
 //! Values while a program runs. A copy is cheap, and a change never shows in another copy.
 use crate::types::EnumType;
+use crate::work::{read, went};
 use indexmap::IndexMap;
 use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -72,14 +73,15 @@ impl Value {
     pub fn option(value: Option<Value>) -> Value {
         value.map_or(Value::None, Value::some)
     }
-    /// The order that `sort` uses. The checker makes sure that both have the same type; floats use the total order.
+    /// The order that `sort` uses. The checker makes sure that both have the same type; floats use the total order. It means nothing when
+    /// `work::over`.
     pub fn order(&self, other: &Value) -> Ordering {
         match (self, other) {
             (Value::Bool(a), Value::Bool(b)) => a.cmp(b),
             (Value::Int(a), Value::Int(b)) => a.cmp(b),
             (Value::Float(a), Value::Float(b)) => a.total_cmp(b),
-            (Value::Str(a), Value::Str(b)) => a.cmp(b),
-            (Value::Bytes(a), Value::Bytes(b)) => a.cmp(b),
+            (Value::Str(a), Value::Str(b)) => text_order(a, b),
+            (Value::Bytes(a), Value::Bytes(b)) if read(a.len().min(b.len())) => a.cmp(b),
             (Value::List(a), Value::List(b)) | (Value::Tuple(a), Value::Tuple(b)) => orders(a, b),
             (Value::Record(a), Value::Record(b)) => orders(&a.fields, &b.fields),
             (Value::Enum(a), Value::Enum(b)) => a.variant.cmp(&b.variant).then_with(|| orders(&a.args, &b.args)),
@@ -91,7 +93,23 @@ impl Value {
     }
 }
 
+/// Equal when there is no time to compare long ones.
+pub fn text_order(a: &str, b: &str) -> Ordering {
+    if read(a.len().min(b.len())) {
+        a.cmp(b)
+    } else {
+        Ordering::Equal
+    }
+}
+
+fn same_text(a: &str, b: &str) -> bool {
+    a.len() == b.len() && read(a.len()) && a == b
+}
+
 fn orders(a: &[Value], b: &[Value]) -> Ordering {
+    if !went(1 + a.len().min(b.len())) {
+        return Ordering::Equal;
+    }
     a.iter().zip(b).map(|(x, y)| x.order(y)).find(|o| o.is_ne()).unwrap_or_else(|| a.len().cmp(&b.len()))
 }
 
@@ -100,45 +118,77 @@ fn orders(a: &[Value], b: &[Value]) -> Ordering {
 const CALLS: u32 = 32;
 
 /// Different kinds are never equal: `1` is not `"1"`, and null is not `"null"`. Functions are never equal. Only `1` and `1.0` are, which
-/// the checker keeps apart except in Json data, where both are the same number.
+/// the checker keeps apart except in Json data, where both are the same number. The answer means nothing when `work::over`.
 impl PartialEq for Value {
     fn eq(&self, other: &Value) -> bool {
         match (self, other) {
             (Value::Int(a), Value::Int(b)) => return a == b,
-            (Value::Str(a), Value::Str(b)) => return a == b,
+            (Value::Str(a), Value::Str(b)) => return same_text(a, b),
             _ => {}
         }
-        let mut left = Left { pairs: vec![], count: 0, seen: HashSet::new() };
-        if !same(self, other, CALLS, &mut left) {
-            return false;
-        }
-        while let Some((a, b)) = left.pairs.pop() {
-            if !same(a, b, CALLS, &mut left) {
-                return false;
-            }
-        }
-        true
+        equal(self, other, &mut Left::default())
     }
 }
 
+fn equal<'a>(a: &'a Value, b: &'a Value, left: &mut Left<'a>) -> bool {
+    if !same(a, b, CALLS, left) {
+        return false;
+    }
+    while let Some((a, b)) = left.pairs.pop() {
+        if !same(a, b, CALLS, left) {
+            return false;
+        }
+    }
+    true
+}
+
 /// What a comparison has still to do.
+#[derive(Default)]
 struct Left<'a> {
     pairs: Vec<(&'a Value, &'a Value)>,
     count: u32,
-    /// The pairs that were met already, when there are many: a part that is there twice in each level of a value would be compared twice
-    /// as often with each of them.
-    seen: HashSet<(usize, usize)>,
+    /// When there are many: where each part lies, and the one that stands for its group. Two parts that met are in one group, because if
+    /// they differ the comparison is over. So two of one group are equal, or they are being compared. Without this a part that is there
+    /// twice in each level of a value would be compared twice as often with each of them. Remembering the pairs is not enough: a few
+    /// thousand parts on each side can meet in all combinations. This never has more entries than there are parts in memory.
+    groups: HashMap<usize, usize, foldhash::fast::RandomState>,
 }
 
 impl Left<'_> {
-    /// Is this the first time that these two meet? If they differ the comparison is over, so it is enough to look once.
-    fn first<T>(&mut self, a: &Arc<T>, b: &Arc<T>) -> bool {
+    /// Do these two have to be compared, which have this many parts? Also false when the time is over.
+    fn first<T>(&mut self, a: &Arc<T>, b: &Arc<T>, parts: usize) -> bool {
         const MANY: u32 = 10_000;
+        if !went(1 + parts) {
+            return false;
+        }
         if self.count < MANY {
             self.count += 1;
             return true;
         }
-        self.seen.insert((Arc::as_ptr(a) as usize, Arc::as_ptr(b) as usize))
+        let (a, b) = (Arc::as_ptr(a) as usize, Arc::as_ptr(b) as usize);
+        if a == b {
+            // What contains NaN or a function is not equal to itself. One that has met another is compared already.
+            return self.groups.insert(a, a).is_none_or(|group| {
+                self.groups.insert(a, group);
+                false
+            });
+        }
+        let (a, b) = (self.group(a), self.group(b));
+        self.groups.insert(a, b);
+        a != b
+    }
+
+    fn group(&mut self, mut at: usize) -> usize {
+        loop {
+            let next = *self.groups.entry(at).or_insert(at);
+            if next == at {
+                return at;
+            }
+            // Each look makes the way shorter for the next one.
+            let after = self.groups.get(&next).copied().unwrap_or(next);
+            self.groups.insert(at, after);
+            at = after;
+        }
     }
 }
 
@@ -153,8 +203,8 @@ fn same<'a>(a: &'a Value, b: &'a Value, calls: u32, left: &mut Left<'a>) -> bool
         (Int(a), Int(b)) => a == b,
         (Float(a), Float(b)) => a == b,
         (Int(a), Float(b)) | (Float(b), Int(a)) => whole(*b) == Option::Some(*a),
-        (Str(a), Str(b)) => a == b,
-        (Bytes(a), Bytes(b)) => a == b,
+        (Str(a), Str(b)) => same_text(a, b),
+        (Bytes(a), Bytes(b)) => a.len() == b.len() && read(a.len()) && a == b,
         (Ptr(a), Ptr(b)) => a == b,
         (Range(a, b), Range(c, d)) => (a, b) == (c, d),
         (List(_), List(_)) | (Tuple(_), Tuple(_)) | (Map(_), Map(_)) | (Record(_), Record(_)) | (Enum(_), Enum(_)) if calls == 0 => {
@@ -165,13 +215,16 @@ fn same<'a>(a: &'a Value, b: &'a Value, calls: u32, left: &mut Left<'a>) -> bool
             left.pairs.push((a, b));
             true
         }
-        (List(a), List(b)) | (Tuple(a), Tuple(b)) => !left.first(a, b) || all(a, b, left),
+        (List(a), List(b)) | (Tuple(a), Tuple(b)) => !left.first(a, b, a.len()) || all(a, b, left),
         (Map(a), Map(b)) => {
-            !left.first(a, b) || a.len() == b.len() && a.iter().all(|(k, v)| b.get(k).is_some_and(|other| same(v, other, calls - 1, left)))
+            !left.first(a, b, a.len())
+                || a.len() == b.len() && a.iter().all(|(k, v)| b.get(k).is_some_and(|other| same(v, other, calls - 1, left)))
         }
-        (Record(a), Record(b)) => !left.first(a, b) || a.names == b.names && all(&a.fields, &b.fields, left),
-        (Enum(a), Enum(b)) => !left.first(a, b) || a.of.name == b.of.name && a.variant == b.variant && all(&a.args, &b.args, left),
-        (Some(a), Some(b)) | (Ok(a), Ok(b)) | (Err(a), Err(b)) => !left.first(a, b) || same(a, b, calls - 1, left),
+        (Record(a), Record(b)) => !left.first(a, b, a.fields.len()) || a.names == b.names && all(&a.fields, &b.fields, left),
+        (Enum(a), Enum(b)) => {
+            !left.first(a, b, a.args.len()) || a.of.name == b.of.name && a.variant == b.variant && all(&a.args, &b.args, left)
+        }
+        (Some(a), Some(b)) | (Ok(a), Ok(b)) | (Err(a), Err(b)) => !left.first(a, b, 1) || same(a, b, calls - 1, left),
         _ => false,
     }
 }
@@ -204,6 +257,8 @@ pub fn release(values: &mut Vec<Value>) {
     if !values.iter().any(holds) {
         return;
     }
+    // It has to end in any case, and the machine sees afterwards that it took long.
+    went(1 + values.len());
     let depth = DEPTH.get();
     if depth >= OPEN {
         // While a thread ends this may be gone, and then they go the usual way.
@@ -239,8 +294,10 @@ impl Hash for Key {
             match value {
                 Value::Bool(b) => (0u8, b).hash(state),
                 Value::Int(i) => (1u8, i).hash(state),
+                Value::Str(s) if !read(s.len()) => {}
                 Value::Str(s) => (2u8, s).hash(state),
                 Value::Tuple(items) => {
+                    went(1 + items.len());
                     (3u8, items.len()).hash(state);
                     items.iter().for_each(|item| feed(item, state));
                 }
@@ -388,6 +445,36 @@ mod tests {
         // What is not equal to itself is not made equal by that.
         let odd = (0..100).fold(Value::Float(f64::NAN), |v, _| Value::list(vec![v.clone(), v]));
         assert!(odd != odd.clone());
+    }
+
+    /// 13 levels of lists of 4. In the one the first bit of a position leads to the next part, in the other the second bit. So the 8192 parts
+    /// at the end of each meet in all combinations, 67 million, although there are only 16,383 on each side.
+    #[test]
+    fn parts_that_meet_in_all_combinations() {
+        let build = |bit: usize, end: i64| {
+            let last = (0..1 << 13).map(|i| Value::list(vec![Value::Int(if i == 0 { end } else { 1 })])).collect();
+            let level = |below: Vec<Value>, k: u32| {
+                let part = |i: usize| Value::list((0..4).map(|at| below[2 * i + (at >> bit & 1)].clone()).collect());
+                (0..1 << k).map(part).collect()
+            };
+            (0..13).rev().fold(last, level).remove(0)
+        };
+        let (a, b) = (build(0, 1), build(1, 1));
+        let mut left = Left::default();
+        assert!(equal(&a, &b, &mut left));
+        assert!(left.groups.len() <= 2 * 16_383, "{}", left.groups.len());
+        assert!(a != build(1, 2) && build(0, 2) != b);
+    }
+
+    #[test]
+    fn a_comparison_stops_when_the_time_is_over() {
+        let build = || Value::list((0..2000).map(|i| Value::list(vec![Value::Int(i)])).collect());
+        let wide = || Value::list((0..100).map(|_| build()).collect());
+        let (a, b) = (wide(), wide());
+        let _watch = crate::work::watch(Some(std::time::Instant::now()));
+        let mut left = Left::default();
+        equal(&a, &b, &mut left);
+        assert!(crate::work::over() && left.groups.len() < 100_000);
     }
 
     #[test]

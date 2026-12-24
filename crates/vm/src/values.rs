@@ -8,6 +8,7 @@ use std::mem::take;
 use std::sync::{Arc, OnceLock};
 use tanda_core::ast::BinOp;
 use tanda_core::value::{Key, Map, Record};
+use tanda_core::work::went;
 use tanda_core::{Error, Value};
 
 /// Json data nested deeper than this is refused, like when it is read.
@@ -163,6 +164,9 @@ pub fn compare(a: &Value, b: &Value) -> Option<Ordering> {
     match (a, b) {
         (Value::Float(a), Value::Float(b)) => a.partial_cmp(b),
         (Value::List(a), Value::List(b)) | (Value::Tuple(a), Value::Tuple(b)) => {
+            if !went(1 + a.len().min(b.len())) {
+                return None;
+            }
             for (a, b) in a.iter().zip(b.iter()) {
                 match compare(a, b) {
                     Some(Ordering::Equal) => {}
@@ -443,7 +447,10 @@ pub fn combine(how: How, list: Arc<Vec<Value>>, keys: Arc<Vec<Value>>) -> Result
                     pairs.sort_unstable();
                     order.iter_mut().zip(pairs).for_each(|(o, (_, i))| *o = i);
                 }
-                None => order.sort_by(|a, b| tanda_std::compare(&keys[*a as usize], &keys[*b as usize])),
+                None => {
+                    let by_key = |a: &u32, b: &u32| tanda_std::compare(&keys[*a as usize], &keys[*b as usize]);
+                    order = tanda_std::sorted(order, keys.iter().all(tanda_std::simple), by_key, |i| *i);
+                }
             }
             let mut items = taken(list);
             Value::list(order.into_iter().map(|i| take_value(&mut items[i as usize])).collect())

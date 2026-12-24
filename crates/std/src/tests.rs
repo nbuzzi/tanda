@@ -1332,3 +1332,20 @@ fn a_type_that_contains_itself() {
     }
     assert!(super::text(&deep).ends_with("..."));
 }
+
+/// More than the standard library gets at once, and what is not quick to compare. The second number says where an item was.
+#[test]
+fn a_long_list_keeps_the_order_of_equal_ones() {
+    for n in [0, 1, 2, 3, 7, 1000, 65_536, 65_537, 200_000i64] {
+        let next = |i: i64| i.wrapping_mul(7919).rem_euclid(n / 3 + 1);
+        let mut want: Vec<(i64, i64)> = (0..n).map(|i| (next(i), i)).collect();
+        want.sort();
+        for quick in [true, false] {
+            let by_key = |a: &(i64, i64), b: &(i64, i64)| a.0.cmp(&b.0);
+            assert!(crate::sorted((0..n).map(|i| (next(i), i)).collect(), quick, by_key, |i| *i) == want, "{n} {quick}");
+        }
+    }
+    let text = |i: i64| Value::str(format!("{:05}", i * 7919 % 70_000));
+    let want = Value::list((0..70_000).map(|i| Value::str(format!("{i:05}"))).collect());
+    assert!(call("list.sort", &[Value::list((0..70_000).map(text).collect())]) == want);
+}

@@ -1,10 +1,11 @@
 //! Lists. What has to compare many values with many others hashes them.
-use crate::basic::compare;
+use crate::basic::{compare, simple, sorted};
 use crate::{arg, bad, count, int, kind, list, room, size, string, wrong, Lib, Res, Table};
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, Hash, Hasher, RandomState};
 use std::sync::Arc;
 use tanda_core::value::{whole, Key, Map};
+use tanda_core::work::{over, read, went};
 use tanda_core::{Error, Type, Value};
 
 pub const TABLE: Table = &[
@@ -138,7 +139,7 @@ fn change(place: &mut Value) -> Result<&mut Vec<Value>, Error> {
 fn index_of(items: &[Value], wanted: &Value) -> Option<usize> {
     match wanted {
         Value::Int(w) => items.iter().position(|v| matches!(v, Value::Int(x) if x == w)),
-        Value::Str(w) => items.iter().position(|v| matches!(v, Value::Str(x) if x == w)),
+        Value::Str(w) => items.iter().position(|v| matches!(v, Value::Str(x) if x.len() == w.len() && read(w.len()) && x == w)),
         _ => items.iter().position(|v| v == wanted),
     }
 }
@@ -157,9 +158,7 @@ fn sort(items: &[Value]) -> Value {
         ints.sort_unstable();
         return Value::list(ints.into_iter().map(Value::Int).collect());
     }
-    let mut out = items.to_vec();
-    out.sort_by(compare);
-    Value::list(out)
+    Value::list(sorted(items.to_vec(), items.iter().all(simple), compare, |v| std::mem::replace(v, Value::Unit)))
 }
 
 /// The first of the smallest or largest ones.
@@ -186,6 +185,9 @@ fn unique(items: &[Value]) -> Value {
     let mut seen = HashSet::with_capacity(items.len());
     let mut out = vec![];
     for v in items {
+        if over() {
+            break;
+        }
         // NaN is not equal to itself, so there is nothing to look up.
         if matches!(v, Value::Float(x) if x.is_nan()) || seen.insert(Hashed(v, hash(v, &state))) {
             out.push(v.clone());
@@ -196,6 +198,7 @@ fn unique(items: &[Value]) -> Value {
 
 /// Equal values give the same hash. The parts come first and the whole after them, with a list of what is left instead of a call for each
 /// level, because a struct or an enum that contains itself can be as deep as the memory allows. What is shared is hashed once.
+/// It means nothing when `work::over`.
 fn hash(value: &Value, state: &RandomState) -> u64 {
     enum Step<'a> {
         Into(&'a Value),
@@ -212,6 +215,9 @@ fn hash(value: &Value, state: &RandomState) -> u64 {
             Step::Into(value) => match plain(value, state).or_else(|| seen.get(&shared(value)?).copied()) {
                 Some(found) => done.push(found),
                 None => {
+                    if !went(1 + if let Value::Map(map) = value { map.len() } else { parts(value).len() }) {
+                        return 0;
+                    }
                     left.push(Step::Out(value));
                     match value {
                         Value::Map(map) => left.extend(map.values().map(Step::Into)),
@@ -271,11 +277,11 @@ fn plain(value: &Value, state: &RandomState) -> Option<u64> {
             Some(x) => (2u8, x).hash(&mut h),
             None => (3u8, x.to_bits()).hash(&mut h),
         },
-        Value::Str(x) => (4u8, x).hash(&mut h),
-        Value::Bytes(x) => (5u8, x).hash(&mut h),
+        Value::Str(x) if read(x.len()) => (4u8, x).hash(&mut h),
+        Value::Bytes(x) if read(x.len()) => (5u8, x).hash(&mut h),
         Value::Range(a, b) => (6u8, a, b).hash(&mut h),
         Value::Ptr(x) => (14u8, x).hash(&mut h),
-        Value::Unit | Value::None | Value::Null | Value::Func(_) => 13u8.hash(&mut h),
+        Value::Unit | Value::None | Value::Null | Value::Func(_) | Value::Str(_) | Value::Bytes(_) => 13u8.hash(&mut h),
         _ => return None,
     }
     Some(h.finish())

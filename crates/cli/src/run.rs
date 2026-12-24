@@ -5,7 +5,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard};
-use tanda_core::{hir, Change, Diag, Error, Extern, Host, Need, Sources, Span, Type, Value};
+use std::time::{Duration, Instant};
+use tanda_core::{hir, work, Change, Diag, Error, Extern, Host, Need, Sources, Span, Type, Value};
 use tanda_host::{Allow, LocalHost, Options, Project};
 use tanda_vm::Limits;
 
@@ -262,6 +263,16 @@ fn limits(set: &Settings) -> Limits {
     Limits { seconds: set.seconds, steps: set.steps.unwrap_or(u64::MAX), ..Limits::default() }
 }
 
+/// Writing a large value is part of the run, and stops when its time is over.
+fn in_time<T>(until: Option<Instant>, seconds: u64, f: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
+    let _watch = work::watch(until);
+    let out = f();
+    if work::over() {
+        return Err(Error::new("R009", format!("it took more than {seconds} s")));
+    }
+    out
+}
+
 /// Runs a program. `view` turns its value into what is shown, before anything is written: a value that cannot be shown changes nothing.
 pub fn run<T: Send>(script: &Script, set: &Settings, mode: Mode, job: &Job, view: fn(&Value) -> Result<T, Error>) -> Report<T> {
     let work = || {
@@ -275,11 +286,12 @@ pub fn run<T: Send>(script: &Script, set: &Settings, mode: Mode, job: &Job, view
             Err(error) => return Report::refused(Problem::error(error, &sources).into()),
         };
         let door = Door(&host, job);
+        let until = Instant::now().checked_add(Duration::from_secs(set.seconds));
         let end = door
             .declare(&program.needs)
             .and_then(|()| job.begin(&host))
             .and_then(|()| tanda_vm::run(&program, &door, &limits(set)))
-            .and_then(|value| view(&value))
+            .and_then(|value| in_time(until, set.seconds, || view(&value)))
             .and_then(|shown| job.last(|| host.commit()).map(|changes| (shown, changes)));
         let end = end.map_err(|error| failed(error, job, &sources));
         let mut ran = host.started();

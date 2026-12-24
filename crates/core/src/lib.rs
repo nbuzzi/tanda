@@ -8,6 +8,7 @@ pub mod host;
 pub mod sources;
 pub mod types;
 pub mod value;
+pub mod work;
 
 pub use diag::{closest, Diag, Fix, Span};
 pub use foreign::{CType, Extern};

@@ -244,6 +244,7 @@ fn spaces(out: &mut String, n: usize) {
 
 /// `inline`: the first line continues one that already has its indentation.
 fn write_map(out: &mut String, map: &Map, indent: usize, inline: bool) -> Result<(), Error> {
+    crate::show::go_on(1 + map.len())?;
     for (i, (key, value)) in map.iter().enumerate() {
         if i > 0 || !inline {
             spaces(out, indent);
@@ -277,6 +278,7 @@ fn write_map(out: &mut String, map: &Map, indent: usize, inline: bool) -> Result
 }
 
 fn write_list(out: &mut String, items: &[Value], indent: usize, inline: bool) -> Result<(), Error> {
+    crate::show::go_on(1 + items.len())?;
     for (i, value) in items.iter().enumerate() {
         if i > 0 || !inline {
             spaces(out, indent);

@@ -2,6 +2,8 @@
 use crate::{arg, float, floats, int, string, wrong, Lib, Table};
 use std::cmp::Ordering;
 use std::time::{SystemTime, UNIX_EPOCH};
+use tanda_core::value::text_order;
+use tanda_core::work::{went, TEXT};
 use tanda_core::{Error, Value};
 
 pub const TABLE: Table = &[
@@ -71,6 +73,7 @@ fn result(args: &[Value]) -> Result<Result<&Value, &Value>, Error> {
 }
 
 /// `Value::order`, and different kinds inside of Json data have an order as well, so that sorting them is well defined.
+/// It means nothing when `work::over`.
 pub fn compare(a: &Value, b: &Value) -> Ordering {
     fn rank(value: &Value) -> u8 {
         match value {
@@ -83,11 +86,15 @@ pub fn compare(a: &Value, b: &Value) -> Ordering {
             _ => 6,
         }
     }
-    let all =
-        |a: &[Value], b: &[Value]| a.iter().zip(b).map(|(x, y)| compare(x, y)).find(|o| o.is_ne()).unwrap_or_else(|| a.len().cmp(&b.len()));
+    let all = |a: &[Value], b: &[Value]| {
+        if !went(1 + a.len().min(b.len())) {
+            return Ordering::Equal;
+        }
+        a.iter().zip(b).map(|(x, y)| compare(x, y)).find(|o| o.is_ne()).unwrap_or_else(|| a.len().cmp(&b.len()))
+    };
     match (a, b) {
         (Value::Int(a), Value::Int(b)) => a.cmp(b),
-        (Value::Str(a), Value::Str(b)) => a.cmp(b),
+        (Value::Str(a), Value::Str(b)) => text_order(a, b),
         (Value::Int(a), Value::Float(b)) => mixed(*a, *b),
         (Value::Float(a), Value::Int(b)) => mixed(*b, *a).reverse(),
         (Value::List(a), Value::List(b)) | (Value::Tuple(a), Value::Tuple(b)) => all(a, b),
@@ -95,6 +102,60 @@ pub fn compare(a: &Value, b: &Value) -> Ordering {
         (Value::Enum(a), Value::Enum(b)) => a.variant.cmp(&b.variant).then_with(|| all(&a.args, &b.args)),
         (Value::Some(a), Value::Some(b)) => compare(a, b),
         _ => rank(a).cmp(&rank(b)).then_with(|| a.order(b)),
+    }
+}
+
+/// Sorts, and equal ones keep their order. The sort of the standard library cannot be stopped, and it may panic when the time ends within it
+/// and the order stops making sense. So it only gets short parts of what is `quick` to compare, and the rest is merged here.
+/// `order` is `compare`, of the items or of their keys, and `take` moves an item out of its place. The result means nothing when `work::over`.
+pub fn sorted<T>(mut items: Vec<T>, quick: bool, order: impl Fn(&T, &T) -> Ordering, take: impl Fn(&mut T) -> T) -> Vec<T> {
+    let mut run = if quick { SORTED } else { 1 };
+    if quick {
+        for part in items.chunks_mut(run) {
+            if !went(part.len()) {
+                return items;
+            }
+            part.sort_by(&order);
+        }
+    }
+    while run < items.len() {
+        let mut out = Vec::with_capacity(items.len());
+        for start in (0..items.len()).step_by(run * 2) {
+            let (middle, end) = (items.len().min(start + run), items.len().min(start + run * 2));
+            let (mut a, mut b) = (start, middle);
+            // Nothing to do when all of the first part comes before the second one.
+            if a < middle && b < end && order(&items[middle - 1], &items[middle]).is_gt() {
+                while a < middle && b < end {
+                    let from = if order(&items[b], &items[a]).is_lt() { &mut b } else { &mut a };
+                    out.push(take(&mut items[*from]));
+                    *from += 1;
+                    if out.len() % LOOK == 0 && !went(LOOK) {
+                        return items;
+                    }
+                }
+            }
+            out.extend(items[a..middle].iter_mut().map(&take));
+            out.extend(items[b..end].iter_mut().map(&take));
+        }
+        if !went(1) {
+            return items;
+        }
+        items = out;
+        run *= 2;
+    }
+    items
+}
+
+/// What the standard library sorts at once, and how many items are merged between two counts
+const SORTED: usize = 65_536;
+const LOOK: usize = 4096;
+
+/// Whether comparing it is quick, whatever is in it
+pub fn simple(value: &Value) -> bool {
+    match value {
+        Value::Str(text) => text.len() < TEXT,
+        Value::Bool(_) | Value::Int(_) | Value::Float(_) | Value::None | Value::Null | Value::Unit => true,
+        _ => false,
     }
 }
 

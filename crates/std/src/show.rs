@@ -9,6 +9,7 @@ use serde_json::Value as Json;
 use std::fmt::Write;
 use std::sync::Arc;
 use tanda_core::value::{Key, Map};
+use tanda_core::work::went;
 use tanda_core::{Error, Value};
 
 pub const TABLE: Table = &[
@@ -226,6 +227,7 @@ impl Writer {
         mut each: impl FnMut(&mut Self, T) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let empty = items.len() == 0;
+        go_on(1 + items.len())?;
         self.out.push(open);
         for (i, item) in items.enumerate() {
             if i > 0 {
@@ -247,6 +249,14 @@ impl Writer {
             (0..depth).for_each(|_| self.out.push_str("  "));
         }
     }
+}
+
+/// The machine says it in its own words.
+pub fn go_on(values: usize) -> Result<(), Error> {
+    if went(values) {
+        return Ok(());
+    }
+    Err(Error::new("R009", "it took too long"))
 }
 
 fn deep(depth: usize) -> Result<(), Error> {
@@ -303,6 +313,7 @@ fn is_data(value: &Value, depth: usize, nodes: &mut usize) -> Result<bool, Error
         Value::Null | Value::Bool(_) | Value::Int(_) | Value::Str(_) => Ok(true),
         Value::Float(x) => Ok(x.is_finite()),
         Value::List(items) => {
+            go_on(1 + items.len())?;
             for v in items.iter() {
                 if !is_data(v, depth + 1, nodes)? {
                     return Ok(false);
@@ -311,6 +322,7 @@ fn is_data(value: &Value, depth: usize, nodes: &mut usize) -> Result<bool, Error
             Ok(true)
         }
         Value::Map(map) => {
+            go_on(1 + map.len())?;
             for (k, v) in map.iter() {
                 if !matches!(k.0, Value::Str(_)) || !is_data(v, depth + 1, nodes)? {
                     return Ok(false);
@@ -326,6 +338,7 @@ fn data(value: &Value, depth: usize, nodes: &mut usize) -> Result<Value, Error> 
     visit(depth, nodes)?;
     let value = inside(value);
     let list = |items: &[Value], depth, nodes: &mut usize| {
+        go_on(1 + items.len())?;
         Ok(Value::list(items.iter().map(|v| data(v, depth, nodes)).collect::<Result<_, Error>>()?))
     };
     let tagged = |name: &str, inner| Ok(Value::Map(Arc::new(Map::from_iter([(Key(Value::str(name)), inner)]))));
@@ -337,6 +350,7 @@ fn data(value: &Value, depth: usize, nodes: &mut usize) -> Result<Value, Error> 
         Value::Range(a, b) => range(*a, *b).map(Value::list),
         Value::List(items) | Value::Tuple(items) => list(items, depth + 1, nodes),
         Value::Map(map) => {
+            go_on(1 + map.len())?;
             let entry = |(k, v): (&Key, &Value)| {
                 let key = if let Value::Str(_) = k.0 { k.clone() } else { Key(Value::str(key_text(&k.0)?)) };
                 Ok((key, data(v, depth + 1, nodes)?))
@@ -344,6 +358,7 @@ fn data(value: &Value, depth: usize, nodes: &mut usize) -> Result<Value, Error> 
             Ok(Value::Map(Arc::new(map.iter().map(entry).collect::<Result<_, Error>>()?)))
         }
         Value::Record(r) => {
+            go_on(1 + r.fields.len())?;
             let entry = |(k, v): (&Arc<str>, &Value)| Ok((Key(Value::Str(k.clone())), data(v, depth + 1, nodes)?));
             Ok(Value::Map(Arc::new(r.names.iter().zip(&r.fields).map(entry).collect::<Result<_, Error>>()?)))
         }
