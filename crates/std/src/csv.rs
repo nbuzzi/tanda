@@ -39,6 +39,43 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// The next row as the record that it is, when nothing about it is unusual: no field in quotes, as many fields as the header has,
+    /// and every value of the kind that its field wants. Any other row is left where it is, for `row` and what comes after it to read
+    /// or to refuse. A field that has no column is an Option, which was looked at with the header, and stays None.
+    fn record(&mut self, fields: &Fields, places: &[Option<usize>]) -> Option<Value> {
+        let (text, bytes) = (self.text, self.text.as_bytes());
+        while let Some(b'\n' | b'\r') = bytes.get(self.pos) {
+            self.end_of_line();
+        }
+        if self.pos == bytes.len() {
+            return None;
+        }
+        let mut values = vec![Value::None; fields.plans.len()];
+        let mut start = self.pos;
+        for (n, place) in places.iter().enumerate() {
+            if bytes.get(start) == Some(&b'"') {
+                return None;
+            }
+            let end = scan::in_csv(bytes, start);
+            if let Some(i) = place {
+                values[*i] = field(&text[start..end], &fields.plans[*i]).ok()?;
+            }
+            let last = n + 1 == places.len();
+            match bytes.get(end) {
+                Some(b',') if !last => start = end + 1,
+                Some(b'\n' | b'\r') | None if last => {
+                    self.pos = end;
+                    if end < bytes.len() {
+                        self.end_of_line();
+                    }
+                    return Some(fields.record(values));
+                }
+                _ => return None,
+            }
+        }
+        None
+    }
+
     /// A line ends with CR LF, LF or CR.
     fn end_of_line(&mut self) {
         let crlf = self.text.as_bytes()[self.pos..].starts_with(b"\r\n");
@@ -127,6 +164,13 @@ pub fn read(text: &str, ty: Option<&Type>) -> Result<Value, Error> {
     };
     let mut rows = vec![];
     loop {
+        if let Row::Record(fields, places) = &kind {
+            if let Some(record) = reader.record(fields, places) {
+                count(rows.len() + 1)?;
+                rows.push(record);
+                continue;
+            }
+        }
         let line = reader.row(&mut row)?;
         if line == 0 {
             return Ok(Value::list(rows));

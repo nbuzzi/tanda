@@ -119,8 +119,12 @@ impl Fields<'_> {
             let there = (0..found.len()).filter(|i| found[*i].is_some()).map(|i| self.names[i].to_string());
             return Err(Bad::new(format!("no field {:?} in {}", self.names[i], names(there.chain(others)))));
         }
-        let fields = found.into_iter().map(|v| v.unwrap_or(Value::None)).collect();
-        Ok(Value::Record(Arc::new(Record { name: self.name.clone(), names: self.names.clone(), fields })))
+        Ok(self.record(found.into_iter().map(|v| v.unwrap_or(Value::None)).collect()))
+    }
+
+    /// The record with these values, one for each field.
+    pub fn record(&self, fields: Vec<Value>) -> Value {
+        Value::Record(Arc::new(Record { name: self.name.clone(), names: self.names.clone(), fields }))
     }
 }
 

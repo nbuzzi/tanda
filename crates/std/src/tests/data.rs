@@ -386,3 +386,99 @@ fn records_of_json_with_other_names() {
     let outer = r#"{"in":{"name":"a","size":1,"p":1},"r":3}"#;
     assert_eq!(read("json", outer, &inner).unwrap_err().msg, r#"no field "n" in {in, r}"#);
 }
+
+/// The same CSV with every field in quotes, which is read field by field.
+fn in_quotes(text: &str) -> String {
+    let lines = text.split_inclusive(['\n', '\r']).map(|line| {
+        let (fields, end) = line.split_at(line.trim_end_matches(['\n', '\r']).len());
+        let quoted: Vec<String> = fields.split(',').map(|field| format!("\"{field}\"")).collect();
+        if fields.is_empty() {
+            end.to_string()
+        } else {
+            quoted.join(",") + end
+        }
+    });
+    lines.collect()
+}
+
+#[test]
+fn plain_rows_of_csv_are_read_as_rows_in_quotes() {
+    let colors = Arc::new(EnumType { name: Arc::from("Color"), variants: vec![(Arc::from("Red"), vec![]), (Arc::from("Blue"), vec![])] });
+    let kinds = [Type::Str, Type::Int, Type::Float, Type::Bool, ty("Option<Int>"), ty("Option<Str>"), Type::Enum(colors), Type::Json];
+    const CELLS: &[&str] = &[
+        "",
+        "1",
+        "-7",
+        "007",
+        "1.5",
+        "-0.0",
+        "0.1",
+        "12kb",
+        " 5",
+        "5 ",
+        "+3",
+        "1e3",
+        "inf",
+        "NaN",
+        "true",
+        "False",
+        "TRUE",
+        "yes",
+        "Red",
+        "Blue",
+        "red",
+        "north",
+        "south",
+        "ñandú",
+        "9223372036854775807",
+        "9223372036854775808",
+        "123456789012345.5",
+        "1.",
+        ".5",
+        "a b",
+        "'",
+        "x;y",
+    ];
+    let mut random = Random(17);
+    let (mut good, mut refused) = (0, 0);
+    for _ in 0..10_000 {
+        let names = ["a", "b", "c", "d", "e"];
+        let columns = 1 + random.next(5) as usize;
+        let mut fields: Vec<(&str, Type)> = vec![];
+        for name in &names[..columns] {
+            // The type has not every column, and now and then one that the text does not have.
+            if random.next(4) > 0 {
+                fields.push((name, kinds[random.next(kinds.len() as u64) as usize].clone()));
+            }
+        }
+        if random.next(20) == 0 {
+            fields.push(("z", kinds[random.next(kinds.len() as u64) as usize].clone()));
+        }
+        let ty = shape(Some("Line"), &fields);
+        let end = ["\n", "\r\n", "\r"][random.next(3) as usize];
+        let mut text = names[..columns].join(",") + end;
+        for _ in 0..random.next(6) {
+            // Now and then a field too few or too many, an empty line, or a last line without its end
+            let count = match random.next(30) {
+                0 => columns - 1,
+                1 => columns + 1,
+                _ => columns,
+            };
+            let cells: Vec<&str> = (0..count).map(|_| CELLS[random.next(CELLS.len() as u64) as usize]).collect();
+            text.push_str(&cells.join(","));
+            text.push_str([end, end, end, "\n\n", "\r\n\r\n", ""][random.next(6) as usize]);
+        }
+        for ty in [&ty, &super::ty("{Str: Str}"), &super::ty("{Str: Option<Float>}")] {
+            let (plain, quoted) = (read("csv", &text, ty), read("csv", &in_quotes(&text), ty));
+            match (&plain, &quoted) {
+                // Not a number is not equal to itself, and is shown the same.
+                (Ok(a), Ok(b)) => assert_eq!(format!("{a:?}"), format!("{b:?}"), "{text:?}"),
+                (Err(a), Err(b)) => assert_eq!(a.to_string(), b.to_string(), "{text:?}"),
+                _ => panic!("{text:?} as {ty}: {plain:?} {quoted:?}"),
+            }
+            good += usize::from(plain.is_ok());
+            refused += usize::from(plain.is_err());
+        }
+    }
+    assert!(good > 5000 && refused > 5000, "{good} {refused}");
+}
