@@ -3,7 +3,7 @@ use std::io::Read;
 use std::time::Duration;
 use tanda_core::net::Rule;
 
-use crate::proxy::Way;
+use crate::{proxy::Way, socket};
 use tanda_core::Error;
 pub use ureq::http::Method;
 use ureq::http::{HeaderName, HeaderValue, Request};
@@ -182,7 +182,7 @@ pub fn fetch<'a>(
             .into_reader()
             .take(max + 1)
             .read_to_end(&mut bytes)
-            .map_err(|e| fail(&method, &url, format!("the answer broke off: {e}")))?;
+            .map_err(|e| fail(&method, &url, format!("the answer broke off: {}", socket::reason(&e))))?;
         if bytes.len() as u64 > max {
             return Err(Error::new("R009", format!("the answer of {url} is larger than {} MB", max >> 20)));
         }
@@ -221,7 +221,9 @@ fn is_of_proxy(error: &ureq::Error) -> bool {
     use std::io::ErrorKind::*;
     match error {
         ureq::Error::HostNotFound | ureq::Error::ConnectionFailed | ureq::Error::Timeout(ureq::Timeout::Connect) => true,
-        ureq::Error::Io(e) => matches!(e.kind(), ConnectionRefused | HostUnreachable | NetworkUnreachable | AddrNotAvailable | TimedOut),
+        ureq::Error::Io(e) => {
+            no_name(e) || matches!(e.kind(), ConnectionRefused | HostUnreachable | NetworkUnreachable | AddrNotAvailable | TimedOut)
+        }
         _ => false,
     }
 }
@@ -231,9 +233,18 @@ fn why(error: ureq::Error) -> String {
         ureq::Error::Io(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => {
             "the connection was refused, nothing answers there".into()
         }
-        ureq::Error::Io(e) => e.to_string(),
+        ureq::Error::HostNotFound => socket::NO_NAME.into(),
+        ureq::Error::Io(e) if no_name(&e) => socket::NO_NAME.into(),
+        ureq::Error::Io(e) => socket::reason(&e),
         error => error.to_string(),
     }
+}
+
+/// Did the search for a name end with this error? Unix has no number for it, and only the beginning of the text is always the same.
+fn no_name(e: &std::io::Error) -> bool {
+    // WSAHOST_NOT_FOUND and the three that follow it
+    let of_windows = cfg!(windows) && e.raw_os_error().is_some_and(|code| (11001..=11004).contains(&code));
+    of_windows || cfg!(unix) && e.raw_os_error().is_none() && e.to_string().starts_with("failed to lookup address information")
 }
 
 fn text(bytes: Vec<u8>, kind: &str) -> Option<String> {
@@ -296,6 +307,20 @@ mod tests {
             assert_eq!(super::rule(rule).unwrap().to_string(), rule);
         }
         assert_eq!(super::rule("https://API.x.com/v1").unwrap().to_string(), "api.x.com:443");
+    }
+
+    /// Nobody has a name below `.invalid`, and to know that needs no network.
+    #[test]
+    fn a_name_that_does_not_exist_has_words_of_our_own() {
+        use std::net::ToSocketAddrs;
+        let e = || "no-such-name.invalid:80".to_socket_addrs().unwrap_err();
+        assert!(no_name(&e()), "{:?}", e());
+        assert_eq!(why(ureq::Error::Io(e())), "there is no computer with this name, or it cannot be found");
+        assert!(is_of_proxy(&ureq::Error::Io(e())));
+        assert_eq!(why(ureq::Error::HostNotFound), why(ureq::Error::Io(e())));
+        let reset = || std::io::Error::from(std::io::ErrorKind::ConnectionReset);
+        assert!(!no_name(&reset()) && why(ureq::Error::Io(reset())) == "the other side has closed the connection");
+        assert!(!why(ureq::Error::Io(std::io::Error::from_raw_os_error(9_999))).contains("os error"));
     }
 
     #[test]

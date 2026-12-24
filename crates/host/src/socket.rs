@@ -1079,8 +1079,10 @@ fn bytes(args: &[Value], at: usize) -> Result<&[u8], Error> {
     }
 }
 
+pub const NO_NAME: &str = "there is no computer with this name, or it cannot be found";
+
 /// Always the same words, as `store::reason` has them for files: those of the system come in the language of the computer.
-fn reason(e: &io::Error) -> String {
+pub fn reason(e: &io::Error) -> String {
     #[cfg(windows)]
     const FULL: [i32; 2] = [10024, 10055];
     #[cfg(unix)]
@@ -1092,7 +1094,7 @@ fn reason(e: &io::Error) -> String {
         ErrorKind::AddrInUse => "the system has no free port for it".into(),
         ErrorKind::AddrNotAvailable => "this computer has no address for it".into(),
         ErrorKind::ConnectionRefused => "nothing answers there".into(),
-        ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted | ErrorKind::BrokenPipe => {
+        ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted | ErrorKind::BrokenPipe | ErrorKind::UnexpectedEof => {
             "the other side has closed the connection".into()
         }
         ErrorKind::NotConnected => "there is no connection any more".into(),
@@ -1160,7 +1162,7 @@ impl Target {
             return Ok(vec![address]);
         }
         let found = (&*self.host.to_string(), self.port).to_socket_addrs();
-        let all: Vec<SocketAddr> = found.map_err(|_| "there is no computer with this name, or it cannot be found")?.collect();
+        let all: Vec<SocketAddr> = found.map_err(|_| NO_NAME)?.collect();
         if all.is_empty() {
             return Err("this name has no address".into());
         }
