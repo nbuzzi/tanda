@@ -508,3 +508,42 @@ fn csv_shares_the_texts_of_a_column() {
     assert_eq!((map.get_index_of(&Key(s("b"))), map.get_index_of(&Key(s("a"))), map.get(&Key(s("c")))), (Some(0), Some(1), None));
     assert_eq!(map.capacity(), 2, "a row has room for its columns and no more");
 }
+
+#[test]
+fn csv_is_written_as_before() {
+    let colors = Arc::new(EnumType { name: Arc::from("Color"), variants: vec![(Arc::from("Red, dark"), vec![])] });
+    let cells = [
+        (i(0), "0"),
+        (i(-1), "-1"),
+        (i(i64::MIN), "-9223372036854775808"),
+        (i(i64::MAX), "9223372036854775807"),
+        (Value::Bool(true), "true"),
+        (Value::Bool(false), "false"),
+        (f(-0.0), "-0.0"),
+        (f(1e16), "1e+16"),
+        (Value::None, ""),
+        (some(i(5)), "5"),
+        (Value::Null, ""),
+        (s("plain ñ"), "plain ñ"),
+        (s("a,b"), "\"a,b\""),
+        (s("\""), "\"\"\"\""),
+        (s("say \"hi\" twice \"\""), "\"say \"\"hi\"\" twice \"\"\"\"\""),
+        (s("two\nlines"), "\"two\nlines\""),
+        (s("\r"), "\"\r\""),
+        (s("\u{feff}mark"), "\"\u{feff}mark\""),
+        (s("ï is not the mark"), "ï is not the mark"),
+        (variant(&colors, 0, vec![]), "\"Red, dark\""),
+    ];
+    for (value, written) in cells {
+        let rows = l([m([(s("a"), value.clone()), (s("b"), i(1))])]);
+        assert_eq!(call("list.csv", &[rows]), s(&format!("a,b\n{written},1\n")), "{value:?}");
+    }
+    let mut random = Random(18);
+    for _ in 0..5000 {
+        let text = random.text();
+        let Value::Str(written) = call("list.csv", &[l([m([(s("a"), s(&text)), (s("b"), s("x"))])])]) else { panic!() };
+        let quotes = text.contains([',', '"', '\n', '\r', '\u{feff}']);
+        let expected = if quotes { format!("\"{}\"", text.replace('"', "\"\"")) } else { text.clone() };
+        assert_eq!(*written, format!("a,b\n{expected},x\n"));
+    }
+}

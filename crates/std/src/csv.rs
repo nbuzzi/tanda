@@ -4,6 +4,7 @@ use crate::{bad, count, kind, maps::describe, quote, room, scan, show};
 use indexmap::IndexSet;
 use std::borrow::Cow;
 use std::collections::HashSet;
+use std::fmt::Write;
 use std::sync::Arc;
 use tanda_core::value::{Key, Map};
 use tanda_core::{Error, Type, Value};
@@ -347,7 +348,9 @@ fn cell(out: &mut String, value: &Value) -> Result<(), Error> {
         Value::None | Value::Null => {}
         Value::Str(s) => put(out, s),
         Value::Float(x) => show::float(out, *x),
-        Value::Int(_) | Value::Bool(_) => out.push_str(&crate::text(value)),
+        // Writing to a String cannot fail.
+        Value::Int(x) => drop(write!(out, "{x}")),
+        Value::Bool(x) => out.push_str(if *x { "true" } else { "false" }),
         Value::Enum(e) if e.args.is_empty() => put(out, &e.of.variants[e.variant as usize].0),
         other => return Err(bad(format!("a field of CSV cannot be {}; to_json() makes text of it", describe(other)))),
     }
@@ -355,11 +358,15 @@ fn cell(out: &mut String, value: &Value) -> Result<(), Error> {
 }
 
 fn put(out: &mut String, text: &str) {
-    if text.contains([',', '"', '\n', '\r', '\u{feff}']) {
-        out.push('"');
-        out.push_str(&text.replace('"', "\"\""));
-        out.push('"');
-    } else {
-        out.push_str(text);
+    // Most fields have none of the bytes that need quotes. 0xef is the first one of the mark of the byte order.
+    let plain = !text.bytes().any(|b| matches!(b, b',' | b'"' | b'\n' | b'\r' | 0xef));
+    if plain || !text.contains([',', '"', '\n', '\r', '\u{feff}']) {
+        return out.push_str(text);
     }
+    out.push('"');
+    for (i, part) in text.split('"').enumerate() {
+        out.push_str(if i > 0 { "\"\"" } else { "" });
+        out.push_str(part);
+    }
+    out.push('"');
 }
