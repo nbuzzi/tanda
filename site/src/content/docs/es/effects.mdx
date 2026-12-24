@@ -42,6 +42,7 @@ needs env("CI")
 - Una palabra sin paréntesis abarca todo lo de su clase que el usuario permite. El mensaje de C060 propone esa forma cuando una ruta o un nombre recién se conoce al ejecutar.
 - Leer dentro del proyecto no necesita `needs`.
 - Lo que va entre paréntesis se escribe como texto entre comillas, porque se verifica antes de ejecutar el programa.
+- El `needs` de un archivo que se toma con `use` no da nada por sí mismo: tu programa tiene que declarar lo mismo o más. C060 trae la línea.
 - Si `needs` pide más de lo que el usuario permite, el programa se detiene antes de su primera sentencia.
 
 En [Funciones incluidas](/es/builtins/) cada función dice qué efecto tiene. `read`, `files` y `search` leen, `write` y `edit` escriben, `exec` inicia programas, y `get` y `post` usan la red.

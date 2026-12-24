@@ -93,8 +93,8 @@ being written, a journal helps to take the change back, but this is not a databa
 
 ## No packages
 
-**Decision.** There are no modules, no imports and no packages. What programs need often is built in.
+**Decision.** There are no packages. What programs need often is built in, and `use "lib/a.tanda";` takes in another file of the same project.
 
-**Why.** Nothing has to be installed, no version can be wrong, and a program is one text. The names of all functions fit into the description of the tool.
+**Why.** Nothing has to be installed, no version can be wrong, and all of a program lies in the project. The names of all functions fit into the description of the tool.
 
 **Given up.** What is not built in is not there. Then the program has to start another one with `exec`, or you use another language.

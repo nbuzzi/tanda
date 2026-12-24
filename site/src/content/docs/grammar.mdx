@@ -54,8 +54,9 @@ comment    = "//" ? to the end of the line ?
 ## Programs and declarations
 
 ```text
-program     = { needs | test | declaration | statement } [ expression ] ;
+program     = { use | needs | test | declaration | statement } [ expression ] ;
 
+use         = "use" text end ;
 needs       = "needs" need { "," need } end ;
 need        = ( "read" | "write" | "exec" | "net" | "env" ) [ "(" text { "," text } [ "," ] ")" ] ;
 test        = "test" text block ;
@@ -73,6 +74,9 @@ function    = "fn" name "(" [ parameter { "," parameter } [ "," ] ] ")" [ "->" t
 parameter   = name ":" type ;
 field-name  = ? a name or a reserved word ? ;
 ```
+
+- `use` with a text on the same line takes in a file. Everywhere else `use` is a name, and `use std::fs;` is a [form from other languages](/syntax/#forms-from-other-languages) that is ignored.
+- In a file that is used there are no statements, no last expression and no `fn main()` without parameters.
 
 A declaration in a block means the same as one at the top level.
 

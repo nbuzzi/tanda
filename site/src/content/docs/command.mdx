@@ -84,7 +84,7 @@ edit("config.toml", "port = 80", "port = 8080")'
 
 Parses the program and checks its types and effects, and does not run it. It answers `ok` or the errors.
 
-With `--fix` it writes the repairs into the file. A repair is the text after `fix:` in a message. The check and the repairs repeat until nothing is left to repair. Look at the result: a repair is the likely one, and not always what was meant.
+With `--fix` it writes the repairs into the file, and only into this one: errors in a file that it takes in with `use` are shown. A repair is the text after `fix:` in a message. The check and the repairs repeat until nothing is left to repair. Look at the result: a repair is the likely one, and not always what was meant.
 
 ```tanda title="sizes.tanda" error=C060
 let limit: Int = "100";

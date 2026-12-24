@@ -94,6 +94,8 @@ function page(file) {
     const title = value(meta, "title");
     if (lang === "tanda") {
       last = undefined;
+      // Others can take it in with `use`. A name without a folder is only the title of a program.
+      if (title?.includes("/")) files.set(normalize(title), `${text}\n`);
       const error = value(meta, "error");
       if (flag(meta, "fragment")) {
         count.fragment++;
@@ -115,7 +117,7 @@ function page(file) {
         const extra = allow.includes("exec") ? ["--allow-exec"] : [];
         const got = start(command, text, extra);
         count.refused++;
-        const missing = codes.filter((code) => !new RegExp(`^${code}\\b`, "m").test(got.all));
+        const missing = codes.filter((code) => !new RegExp(`^(\\S+: )?${code}\\b`, "m").test(got.all));
         if (missing.length || got.code !== (running ? 1 : 2)) say(block, `should end with ${error}, exit code ${got.code}`, got.out);
         else last = { got, block, command, extra };
         continue;

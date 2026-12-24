@@ -42,6 +42,7 @@ needs env("CI")
 - A word without parentheses covers everything of its kind that the user allows. The message of C060 proposes that form when a path or name is only known while the program runs.
 - Reading inside of the project needs no `needs`.
 - What stands in parentheses is written as text in quotes, because it is checked before the program runs.
+- The `needs` of a file that is taken in with `use` gives nothing by itself: your program has to declare the same or more. C060 brings the line.
 - When `needs` asks for more than the user allows, the program stops before its first statement.
 
 Which builtin has which effect is said for each one in [Builtins](/builtins/). `read`, `files` and `search` read, `write` and `edit` write, `exec` starts programs, and `get` and `post` use the network.

@@ -150,7 +150,7 @@ Se puede asignar una variable, un campo, un elemento como `xs[i]`, o una tupla d
 
 ### P009
 
-`needs` o `test` está dentro de un bloque.
+`needs`, `test` o el `use` de un archivo está dentro de un bloque. O un archivo que se usa tiene una sentencia o `fn main()`: ponelo en una función, o en el programa.
 
 ```tanda error=P009
 fn save() {
@@ -166,6 +166,27 @@ needs write("a.txt")
 ```
 
 Sacalo de la función, al nivel superior.
+
+### P010
+
+Un archivo que está después de `use` no existe o no se puede usar.
+
+```tanda check title="lib/sizes.tanda"
+fn large(sizes: [Int]) -> [Int] { sizes.filter(|s| s > 1000) }
+```
+
+```tanda error=P010
+use "lib/size.tanda";
+large([])
+```
+
+```text output
+P010 1:5 there is no file "lib/size.tanda", did you mean "lib/sizes.tanda"? fix: "lib/sizes.tanda"
+use "lib/size.tanda";
+```
+
+La ruta empieza en el archivo que tiene el `use`. El mensaje dice los otros motivos: la ruta es absoluta, tiene `\\` o sale del proyecto, también por un enlace; el archivo es una carpeta, pasa los 100 MB o no es UTF-8; los archivos se usan en
+círculo; o el programa mismo está fuera del proyecto, que se cambia con `--root`. Poné en un tercer archivo lo que comparten dos de un círculo.
 
 ## Verificador
 
@@ -418,7 +439,7 @@ C060 3:1 log.txt is not in needs write("out") fix: write("out", "log.txt")
 write("log.txt", "two\n");
 ```
 
-Tomá la línea de `fix:`, después de mirar qué quiere tocar el programa. Ver [Efectos](/es/effects/#needs).
+Tomá la línea de `fix:`, después de mirar qué quiere tocar el programa. Ver [Efectos](/es/effects/#needs). Si lo hace un archivo que el programa usa, el mensaje nombra ese archivo y señala el `use`.
 
 ### C061
 

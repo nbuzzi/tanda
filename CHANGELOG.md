@@ -16,3 +16,5 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - The crate `tanda-embed`, for programs in Rust that load a Tanda program once and call its functions many times, with values, limits for each call, and no access to anything that they do not give. [docs/embedding.md](docs/embedding.md)
 - `Bytes` can be looked into: `b.get(i)`, `b.list()`, `b.hex()`, and `b.int_be(at, size)` and `b.int_le(at, size)` for numbers of 1 to 8 bytes without a sign.
 - Programs take arguments: `tanda FILE -- a b`, and `args()` is `["a", "b"]`. `stdin()` is the text that was piped in. Neither needs a `needs`.
+- A program can have several files: `use "lib/vec.tanda";` brings the `fn`, `struct`, `enum` and `const` of another file of the project. Messages about it begin with its name, and in `--json` such an error has the field `file`. The program declares
+  the `needs` of all its files. New code P010. `use std::fs;` without quotes is still ignored. For programs in Rust: `Program::load_with`.

@@ -129,7 +129,7 @@ Con `--all` no se corta nada. Esa opción no existe en [MCP](/es/mcp/), donde es
 
 ## Errores
 
-Un error es una línea con su código, su línea y columna, el mensaje y, después de `fix:`, el texto que lo repara si lo hay. Debajo va la línea del programa.
+Un error es una línea con su código, su línea y columna, el mensaje y, después de `fix:`, el texto que lo repara si lo hay. Debajo va la línea del programa. En un archivo que el programa toma con `use`, el nombre del archivo va antes del código: `lib/sizes.tanda: C010 3:5 ...`.
 
 ```tanda error=C020
 struct Row { name: Str, size: Int }
@@ -171,7 +171,7 @@ tanda --json -e 'print("start"); [1][3]'
 | `value` | terminó bien | el valor como JSON; null para `()` y None |
 | `printed` | siempre si terminó bien; si no, solo cuando hay líneas | las líneas de `print` |
 | `changes` | terminó bien | `path`, `kind` (`create`, `edit`, `delete`, `move`), `added`, `removed`, y `diff` en un plan |
-| `errors` | falló | `code`, `line`, `column`, `msg`, `fix`; `fix` puede ser null |
+| `errors` | falló | `code`, `line`, `column`, `msg`, `fix`; `fix` puede ser null. `file` está solo si el error es de otro archivo que el programa usa |
 | `ran` | falló después de iniciar programas | sus nombres |
 
 `tanda check --json` da `{"ok":true}` o los errores. `tanda test --json` da `tests`, con un objeto por cada test.
