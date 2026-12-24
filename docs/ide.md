@@ -1,6 +1,6 @@
 # The Tanda IDE: plan
 
-The language server, the VS Code extension and the contract between the screen and the engine ([ide-host.md](ide-host.md)) exist. The rest does not. This page says what is built, in which order, and when a part counts as done, so that anybody can take the next part.
+The language server, the VS Code extension and the engine with its contract ([ide-host.md](ide-host.md)) exist. The rest does not. This page says what is built, in which order, and when a part counts as done, so that anybody can take the next part.
 
 Decision of the owner (2026-12-23): the IDE is a program of its own. The same IDE is also a page inside of labctl, his desktop program for working with agents.
 
@@ -41,9 +41,9 @@ Second version: the debugger (stop at a line, step, see variables), building a p
 
 An agent uses the same IDE as the person, not a copy of it.
 
-- `tanda mcp` is offered to the agents of the user with one click, and the settings that it writes are shown first.
-- What an agent wants to change arrives as a plan: the person sees the differences and accepts all, some files, or none. An automatic mode is a choice for each folder, off at the start.
-- The IDE itself offers a few tools to an agent: open file and selection, current errors, last run, last test result. Reading only.
+- `tanda mcp` is offered to the agents of the user with one click, and the settings that it writes are shown first. The engine does this for Claude Code, Codex, Cursor and VS Code.
+- Not built yet: what an agent wants to change arrives as a plan: the person sees the differences and accepts all, some files, or none. An automatic mode is a choice for each folder, off at the start.
+- The IDE itself offers a few tools to an agent: open file and selection, current errors, last run, last test result. Reading only, and only when the user turned it on: `tanda mcp --ide`.
 - It brings no model, no account and no key. It works with the agent that the user already has. Before choosing how a chat is connected, read the current official documentation of each agent; labctl already has a chat, so there it is not shown twice.
 
 ## Safety
@@ -57,7 +57,7 @@ An agent uses the same IDE as the person, not a copy of it.
 | Step | Needs | Done when |
 |---|---|---|
 | 1. Language server and VS Code | the parts of the language joined | its tests drive it with real messages, also with broken text |
-| 2. Engine and `host` | step 1 | tests cover files, runs, permissions and a server that dies |
+| 2. Engine and `host` | step 1 | tests cover files, runs, permissions and a server that dies. They do, on Windows and Linux |
 | 3. Screen | the shape of `host`, with a fake one | it can be used by keyboard alone, in English and Spanish, at 700 px and with text at 150 % |
 | 4. Program | 2 and 3 | a person installs it on a clean Windows and a clean Linux, opens a folder and runs a program |
 | 5. Page in labctl | 2 and 3, and the new window layout of labctl | the same tests of the screen pass there, and closing the page leaves nothing running |

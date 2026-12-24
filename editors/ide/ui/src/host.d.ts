@@ -307,6 +307,8 @@ export interface Settings {
   shell: string;
   /** 1 to 3600 */
   runSeconds: number;
+  /** May `tanda mcp --ide` show agents what is open here? Not there: no. */
+  agents?: boolean;
 }
 
 export interface SettingsCalls {
@@ -316,6 +318,24 @@ export interface SettingsCalls {
   set: Call<{ settings: Partial<Settings> }, { settings: Settings }>;
 }
 
+export interface Agent {
+  id: string;
+  name: string;
+  /** Its settings in this folder */
+  path: Path;
+  /** They have `tanda mcp --ide` already. */
+  ready: boolean;
+}
+export interface AgentCalls {
+  /** `sharing` is the setting `agents`. */
+  list: Call<Nothing, { agents: Agent[]; sharing: boolean }>;
+  /** What would change in its settings. Nothing is written. An empty `diff`: all is there already. E_EXISTS: there is a server with this name that the engine does not change. */
+  show: Call<{ agent: string }, { agent: string; path: Path; diff: string; words: Record<Language, string>; token: string }>;
+  /** Writes what was shown, and turns the setting `agents` on. E_CHANGED: the file is another one now. */
+  write: Call<{ token: string }, { path: Path }>;
+  /** What the person has open: for agents, when the setting allows it. Lines and columns begin at 1. */
+  look: Call<{ path: Path | null; line?: number; column?: number; selected?: string; unsaved?: boolean }, Nothing>;
+}
 export interface TextCalls {
   /** The texts of the engine: `error.E_...` for every code. The screen has its own for the rest. */
   get: Call<{ language: Language }, { language: Language; texts: Record<string, string> }>;
@@ -366,6 +386,7 @@ export interface Host {
   trust: TrustCalls;
   language: LanguageCalls;
   terminal: TerminalCalls;
+  agents: AgentCalls;
   settings: SettingsCalls;
   texts: TextCalls;
   /** The answer takes the listener away. An event that nobody wants is dropped. */

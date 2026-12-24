@@ -11,4 +11,5 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - `--steps N` limits the steps of a program: calls, turns of loops, and work on big data. Unlike `--seconds`, it ends a program at the same place on every computer. `Limits::steps` and `run_counted` are the same for programs that
   use the crates. Section 7 of `SPEC.md` says exactly what a step is.
 - Json data nested more than 256 levels is always refused, at the place where it would be made. Before, a program could hide deeper data behind other parts, and it was found only at the end, or the program crashed. In YAML, anchors inside of anchors count too.
+- The engine of the coming IDE: `tanda ide-server`, for programs that put a window around it. With `tanda mcp --ide`, an agent can read what is open in such a window, when its user turned that on. [docs/ide-host.md](docs/ide-host.md)
 - The crate `tanda-embed`, for programs in Rust that load a Tanda program once and call its functions many times, with values, limits for each call, and no access to anything that they do not give. [docs/embedding.md](docs/embedding.md)

@@ -44,6 +44,8 @@ pub struct Settings {
     pub seconds: u64,
     /// None is no limit.
     pub steps: Option<u64>,
+    /// Only for the server: agents may read what is open in the IDE.
+    pub ide: bool,
 }
 
 impl Default for Settings {
@@ -62,6 +64,7 @@ impl Default for Settings {
             fix: false,
             seconds: 60,
             steps: None,
+            ide: false,
         }
     }
 }
@@ -81,6 +84,7 @@ const OPTIONS: &[&str] = &[
     "--fix",
     "--seconds",
     "--steps",
+    "--ide",
     "--help",
     "--version",
 ];
@@ -94,7 +98,7 @@ tanda test FILE        run its tests; what they change in files is taken back
 tanda undo             take back the last run that wrote files
 tanda guide            the language, for agents
 tanda builtins [WORD]  the functions and methods
-tanda mcp              serve the tools 'tanda' and 'tanda_undo' over stdio
+tanda mcp              serve the tools 'tanda' and 'tanda_undo' over stdio; --ide adds a look at what the IDE has open
 tanda lsp              serve an editor over stdio (Language Server Protocol)
 
 A program reads and writes inside the project folder and nothing else, unless you say so:
@@ -183,6 +187,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
             "--json" => set.json = true,
             "--all" => set.all = true,
             "--fix" => set.fix = true,
+            "--ide" => set.ide = true,
             "--help" | "-h" => return Ok((Command::Help, set)),
             "--version" | "-V" => return Ok((Command::Version, set)),
             _ => {
@@ -242,6 +247,9 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
     }
     if command == Command::Mcp && (set.json || set.all) {
         return Err("--json and --all do not go with tanda mcp".into());
+    }
+    if set.ide && command != Command::Mcp {
+        return Err("--ide goes with: tanda mcp --ide".into());
     }
     Ok((command, set))
 }
@@ -320,6 +328,7 @@ mod tests {
             (&["undo", "--plan"], "--plan goes with"),
             (&["mcp", "--all"], "do not go with tanda mcp"),
             (&["mcp", "x"], "too many"),
+            (&["a", "--ide"], "--ide goes with"),
         ] {
             let message = read(line).unwrap_err();
             assert!(message.contains(part), "{line:?}: {message}");
