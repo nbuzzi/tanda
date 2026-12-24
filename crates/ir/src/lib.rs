@@ -7,8 +7,11 @@ pub mod abi;
 pub mod fake;
 pub mod flow;
 pub mod interp;
+mod owner;
+pub mod random;
 mod text;
 mod verify;
+pub use owner::verify_ownership;
 pub use text::{parse, print, print_func};
 pub use verify::verify;
 

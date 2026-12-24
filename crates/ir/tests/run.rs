@@ -179,3 +179,42 @@ func f1 \"code\" (ptr, int) -> (int, int) {{\nb0(v0: ptr, v1: int):\n{body}\n}}\
     assert_eq!(unsafe { run.call(fake.context(), 0, &[5]) }, Ok(vec![1, 0]));
     assert_eq!(*fake.word(abi::DEPTH), 1000);
 }
+
+/// `MODULES=100000 cargo test --release -p tanda-ir --test run random` makes more of them, `SEED=5` begins there.
+#[test]
+fn random_modules_keep_every_rule() {
+    let number = |name: &str, usual: u64| std::env::var(name).ok().and_then(|n| n.parse().ok()).unwrap_or(usual);
+    let (first, count) = (number("SEED", 0), number("MODULES", 400));
+    let (mut calls, mut failed, mut blocks, mut deep) = (0, 0, 0, 0);
+    let mut words = std::collections::BTreeMap::new();
+    for seed in first..first + count {
+        let made = random::module(seed, 3 + seed as usize % 40);
+        let module = &made.module;
+        let show = |e: String| format!("seed {seed}: {e}\n{}", print(module));
+        let mut run = Run::new(module, fake::table()).unwrap_or_else(|e| panic!("{}", show(e)));
+        run.most = 1_000_000;
+        assert!(parse(&print(module)).as_ref() == Ok(module), "seed {seed} is not read as it was printed");
+        for word in print(module).split_whitespace() {
+            *words.entry(word.to_string()).or_insert(0) += 1;
+        }
+        for (i, args) in made.args.iter().enumerate() {
+            // A few get few steps or little depth, so that these ways are taken too.
+            let mut fake = Fake::new(module, if i == 6 { 5 } else { 1_000_000 });
+            *fake.word(abi::DEPTH) = if i == 7 { 1 } else { 1000 };
+            let results = unsafe { run.call(fake.context(), 0, args) }.unwrap_or_else(|e| panic!("{}", show(e)));
+            assert_eq!(fake.live(), 0, "{}", show(format!("blocks are left after {args:?}")));
+            assert_eq!(*fake.word(abi::DEPTH), if i == 7 { 1 } else { 1000 });
+            assert_eq!(results[0] == 1, fake.error().is_some(), "seed {seed} {args:?}");
+            calls += 1;
+            failed += results[0];
+            blocks += fake.made();
+            deep += fake.error().is_some_and(|e| e.0 == "too_deep") as usize;
+        }
+    }
+    assert!(failed * 20 > calls && failed * 2 < calls, "{failed} of {calls} calls ended with an error");
+    let forms = include_str!("forms.ir").lines().filter(|l| l.starts_with("  ")).map(|l| l.split(" = ").last().unwrap_or(l));
+    let forms: std::collections::BTreeSet<&str> = forms.filter_map(|l| l.split_whitespace().next()).collect();
+    let missing: Vec<_> = forms.iter().filter(|f| !words.contains_key(**f) && !["gone", "trap", "context"].contains(f)).collect();
+    assert!(missing.is_empty(), "never made: {missing:?}");
+    assert!(blocks > 0 && deep > 0, "{blocks} blocks, {deep} too deep");
+}
