@@ -47,6 +47,10 @@ docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp/home -v "$PWD:/tanda" ta
 | `--work DIR` | where the inputs go. Without it, a temporary folder, which many systems keep in memory; give a folder on a disk to measure the disk too |
 | `--out FILE` | instead of `results.json` |
 
+**What was tried so far.** On Windows 11, all 18 programs gave the same output in Python, Tanda, Node.js, Rust, C# (.NET 9) and Java 21.
+The programs in C, Go, Lua and LuaJIT, `tanda --native`, the Dockerfile, and this version of `run.py` on Linux have not yet run to the end: start with `--check` there, and correct this
+paragraph when it passes.
+
 ## The programs
 
 | | Reads | |
