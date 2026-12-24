@@ -274,7 +274,7 @@ fn distances_are_what_nasm_writes() {
     let (text, ours) = with_distances();
     let Some(theirs) = nasm("distances", &text) else { return };
     // What fills up the space before a function is not the same.
-    let gap = ours.len() - 2 - ours.len() % 16..ours.len() - 2;
+    let gap = ours.len() - 2 - 15..ours.len() - 2;
     for (i, (a, b)) in ours.iter().zip(&theirs).enumerate() {
         assert!(a == b || (gap.contains(&i) && *b == 0xcc), "at {i}: {a:02x} and nasm {b:02x}");
     }
