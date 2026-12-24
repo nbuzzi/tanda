@@ -1,106 +1,453 @@
-// The screen, as far as it goes today: one file of the folder in an editor, which can be saved. Everything is inside of a shadow root, so that
-// no style goes in or out, and the editor can bring its styles without `style-src 'unsafe-inline'`.
-import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
-import { bracketMatching, defaultHighlightStyle, syntaxHighlighting } from "@codemirror/language";
+// The screen of the IDE. mount() puts it into an element, inside of a shadow root, so that no style goes in or out, and nothing of it is left
+// after dispose(). It reaches the computer only through the host.
 import { EditorState } from "@codemirror/state";
-import { EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
-import type { HostError, Language, Mount, TextFile } from "./host";
+import { EditorView } from "@codemirror/view";
+import xterm from "@xterm/xterm/css/xterm.css" with { type: "text" };
+import { App } from "./app.ts";
+import { Changes } from "./changes.ts";
+import { Commands } from "./commands.ts";
+import { Docs, type Tab } from "./docs.ts";
+import { arrows, fill, h, icon, isTanda, mark, nameOf } from "./dom.ts";
+import { rename, showMistakes } from "./editor.ts";
+import type { Folder, Mount } from "./host";
 import css from "./ide.css" with { type: "text" };
-
-const words = {
-  en: { empty: "No file is open.", editor: "Text of the file", saved: "Saved.", unsaved: "Not saved. Ctrl+S saves it.", error: "Something failed." },
-  es: { empty: "No hay ningún archivo abierto.", editor: "Texto del archivo", saved: "Guardado.", unsaved: "Sin guardar. Se guarda con Ctrl+S.", error: "Algo falló." },
-};
+import { languageOf } from "./languages.ts";
+import { Layers } from "./layers.ts";
+import { Both, SettingsPage, tour, Welcome } from "./pages.ts";
+import { Panel } from "./panel.ts";
+import { Programs } from "./programs.ts";
+import { Server } from "./server.ts";
+import { Side } from "./side.ts";
+import { Terminals } from "./terminals.ts";
 
 export const mount: Mount = (element, host, options = {}) => {
-  const language: Language = options.language ?? (navigator.language.startsWith("es") ? "es" : "en");
-  const t = words[language];
   const outer = document.createElement("div");
-  outer.lang = language;
-  outer.style.height = "100%";
+  outer.className = "tanda-ide";
   const root = outer.attachShadow({ mode: "open" });
-  const sheet = new CSSStyleSheet();
-  sheet.replaceSync(css);
-  root.adoptedStyleSheets = [sheet];
-  const head = root.appendChild(document.createElement("header"));
-  const title = head.appendChild(document.createElement("strong"));
-  const state = head.appendChild(document.createElement("span"));
-  state.setAttribute("role", "status");
-  const main = root.appendChild(document.createElement("main"));
-  title.textContent = t.empty;
+  const sheets = [xterm, css].map((text) => {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(text);
+    return sheet;
+  });
+  root.adoptedStyleSheets = sheets;
+  const frame = h("div", { class: "frame" });
+  const main = h("div", { class: "screen" });
+  const app = new App(host, root, frame, options);
+  const t = () => app.t;
+  const layers = (app.layers = new Layers(root, main, () => t()));
+  root.append(frame);
+  frame.append(main, layers.element);
   element.append(outer);
 
-  let file: TextFile | undefined;
-  let changed = false;
-  let opening = 0;
-  const texts = host.texts.get({ language }).then((answer) => answer.texts, () => ({}) as Record<string, string>);
-  const fail = async (error: unknown) => {
-    state.textContent = (await texts)[`error.${(error as HostError).code}`] ?? t.error;
-  };
-  // The editor counts every end of a line as one character. The file keeps its own.
-  const text = () => view.state.doc.toString().replaceAll("\n", file?.text.includes("\r\n") ? "\r\n" : "\n");
+  app.commands = new Commands(app);
+  app.docs = new Docs(app);
+  app.server = new Server(app);
+  app.programs = new Programs(app);
+  app.changes = new Changes(app);
+  app.side = new Side(app);
+  app.panel = new Panel(app);
+  app.terminals = new Terminals(app);
+  const { docs, server, side, panel, commands, changes } = app;
+  const welcome = new Welcome(app);
+  const pages = { changes: changes.element, settings: new SettingsPage(app).element, both: new Both(app).element, welcome: welcome.element };
 
-  async function save() {
-    if (!file || !changed) return;
-    const [now, old] = [text(), file];
-    try {
-      const { version } = await host.files.write({ path: old.path, text: now, mark: old.mark, version: old.version });
-      if (file !== old) return;
-      file = { ...old, text: now, version };
-      changed = text() !== now;
-      state.textContent = changed ? t.unsaved : t.saved;
-    } catch (error) {
-      await fail(error);
-    }
-  }
-  const draft = async () => {
-    if (file && changed) await host.drafts.save({ path: file.path, text: text(), mark: file.mark, version: file.version });
-  };
+  const top = h("div", { class: "top", role: "region" });
+  const banner = h("div", { class: "banners" });
+  const tabs = h("div", { class: "tabs" });
+  const code = h("div", { class: "view code-view", "data-tour": "editor" });
+  const keys = h("p", { class: "unseen", id: "editor-keys" });
+  const views = h("div", { class: "views", role: "region" }, code, ...Object.values(pages), keys);
+  const status = h("div", { class: "status", role: "region" });
+  const sideSplit = h("div", { class: "split upright" });
+  const panelSplit = h("div", { class: "split flat" });
+  const center = h("div", { class: "center" }, tabs, views, panelSplit, panel.element);
+  const work = h("div", { class: "work" }, side.element, sideSplit, center);
+  main.append(top, banner, work, status);
+  side.element.dataset.tour = "tree";
+  panel.element.dataset.tour = "panel";
 
-  const extensions = [
-    lineNumbers(),
-    history(),
-    bracketMatching(),
-    highlightActiveLine(),
-    syntaxHighlighting(defaultHighlightStyle),
-    keymap.of([{ key: "Mod-s", preventDefault: true, run: () => (void save(), true) }, ...defaultKeymap, ...historyKeymap]),
-    EditorView.contentAttributes.of({ "aria-label": t.editor }),
-    EditorView.updateListener.of((update) => {
-      if (!update.docChanged) return;
-      changed = true;
-      state.textContent = t.unsaved;
-    }),
+  docs.view = new EditorView({ root, parent: code, state: EditorState.create() });
+  server.found = (doc) => {
+    if (isTanda(doc.path)) showMistakes(app, doc);
+  };
+  arrows(tabs, ".tab-name", "across", (tab) => tab.click());
+
+  // ---- Sizes. On a small screen the side lies over the editor.
+
+  const small = () => getComputedStyle(side.element).position === "absolute";
+  const sizes = { side: 17, panel: 16 };
+  let chosenPanel = false;
+  const setSizes = () => {
+    main.style.setProperty("--side", `${sizes.side}`);
+    main.style.setProperty("--panel", `${sizes.panel}`);
+  };
+  setSizes();
+  const unit = () => Number.parseFloat(getComputedStyle(main).fontSize);
+  const splitter = (bar: HTMLElement, name: "side" | "panel", least: number, most: () => number) => {
+    const set = (size: number) => {
+      if (name === "panel") chosenPanel = true;
+      sizes[name] = Math.round(Math.max(least, Math.min(size, most())) * 10) / 10;
+      setSizes();
+      draw();
+    };
+    bar.setAttribute("role", "separator");
+    bar.tabIndex = 0;
+    bar.setAttribute("aria-orientation", name === "side" ? "vertical" : "horizontal");
+    bar.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      bar.setPointerCapture(event.pointerId);
+      const [x, y, was] = [event.clientX, event.clientY, sizes[name]];
+      const move = (e: PointerEvent) => set(was + (name === "side" ? e.clientX - x : y - e.clientY) / unit());
+      bar.addEventListener("pointermove", move);
+      bar.addEventListener("lostpointercapture", () => bar.removeEventListener("pointermove", move), { once: true });
+    });
+    bar.addEventListener("keydown", (event) => {
+      const step = { ArrowLeft: name === "side" ? -1 : 0, ArrowRight: name === "side" ? 1 : 0, ArrowUp: name === "side" ? 0 : 1, ArrowDown: name === "side" ? 0 : -1 }[event.key];
+      if (!step) return;
+      event.preventDefault();
+      set(sizes[name] + step);
+    });
+    return () => {
+      bar.setAttribute("aria-label", name === "side" ? t().resizeSide : t().resizePanel);
+      bar.setAttribute("aria-valuemin", String(least));
+      bar.setAttribute("aria-valuemax", String(Math.max(least, Math.round(most()))));
+      bar.setAttribute("aria-valuenow", String(Math.round(sizes[name])));
+    };
+  };
+  const drawSplits = [
+    splitter(sideSplit, "side", 11, () => main.clientWidth / unit() / 2),
+    splitter(panelSplit, "panel", 5, () => (center.clientHeight / unit()) * 0.75),
   ];
-  const view = new EditorView({ root, parent: main });
-  view.dom.hidden = true;
 
+  // ---- Drawing the frame
+
+  const button = (id: string, text: string, image: Parameters<typeof icon>[0], look = "") => {
+    const there = commands.list().find((command) => command.id === id);
+    return h(
+      "button",
+      {
+        class: `button ${look}`,
+        "data-key": id,
+        "data-tour": id,
+        "aria-disabled": there && !app.programs.job ? null : "true",
+        title: there ? `${there.text} (${commands.keyName(there.keys!)})` : t().needsProgram,
+        on: { click: () => (there ? void there.run() : layers.notice(t().needsProgram, { key: "program" })) },
+      },
+      icon(image),
+      h("span", {}, text),
+    );
+  };
+  const folderMenu = async (at: HTMLElement) => {
+    const { folders } = app.can("folder.recent") ? await host.folder.recent({}).catch(() => ({ folders: [] })) : { folders: [] };
+    const recent = folders.filter(({ id }) => id !== app.folder?.id).slice(0, 8);
+    layers.menu(at, t().folder, [
+      commands.items("folder"),
+      app.can("folder.reopen") ? recent.map((folder) => ({ text: folder.name, note: folder.place, run: () => void commands.choose(folder.id) })) : [],
+      commands.items("trust", "closeFolder"),
+    ]);
+  };
+
+  function drawTop() {
+    const { folder, programs } = app;
+    top.setAttribute("aria-label", t().commands);
+    const program = ["plan", "run", "test"].filter((what) => app.can(`program.${what}`));
+    fill(
+      top,
+      folder ? h("button", { class: "bare", "data-key": "side", "data-tour": side.open && !small() ? null : "tree", "aria-label": t().sidebar, title: `${t().showSidebar} (${commands.keysOf("side")})`, "aria-expanded": String(side.open), on: { click: () => commands.toggleSide() } }, icon("side")) : null,
+      h("button", { class: "folder-button", "data-key": "folder", "data-home": true, "aria-haspopup": "menu", title: folder?.place ?? "", on: { click: (event) => void folderMenu(event.currentTarget as HTMLElement) } }, mark(), h("span", { class: "unseen" }, `${t().folder}: `), h("span", { class: "folder-name" }, folder?.name ?? t().noFolder), icon("down")),
+      folder && app.can("files.list")
+        ? h("button", { class: "goto", "data-key": "goto", "data-tour": "goto", title: `${t().goTo} (${commands.keysOf("goto")})`, on: { click: () => commands.find("") } }, icon("search"), h("span", {}, t().goTo), h("kbd", {}, commands.keysOf("goto")))
+        : h("button", { class: "goto", "data-key": "goto", "data-tour": "goto", on: { click: () => commands.find(">") } }, icon("search"), h("span", {}, t().allCommands), h("kbd", {}, commands.keysOf("commands"))),
+      folder && program.length
+        ? h(
+            "div",
+            { class: "programs", role: "group", "aria-label": t().runActions },
+            program.includes("test") ? button("test", t().tests, "test") : null,
+            program.includes("plan") ? button("plan", t().plan, "changes") : null,
+            program.includes("run")
+              ? programs.job
+                ? h("button", { class: "button main", "data-key": "run", on: { click: () => programs.stop() } }, icon("stop"), h("span", {}, t().stop))
+                : button("run", t().run, "run", "main")
+              : null,
+          )
+        : null,
+      h("button", { class: "bare", "data-key": "more", "aria-label": t().moreActions, title: t().moreActions, "aria-haspopup": "menu", on: { click: (event) => layers.menu(event.currentTarget as HTMLElement, t().moreActions, [commands.items("commands"), commands.items("new", "save", "saveAll"), commands.items("undo", "newTerminal"), commands.items("side", "panel"), commands.items("tour", "welcome", "settings")]) } }, icon("more")),
+    );
+  }
+
+  const titleOf = (tab: Tab) => (tab.kind === "file" ? nameOf(tab.doc.path) : tab.kind === "changes" ? t().changesOf[changes.shown?.how ?? "plan"] : tab.kind === "settings" ? t().settings : t().bothTitle(nameOf(tab.doc.path)));
+  let seen: Tab | null = null;
+  function drawTabs() {
+    tabs.hidden = !docs.tabs.length;
+    const same = new Map<string, number>();
+    for (const doc of docs.all) same.set(nameOf(doc.path), (same.get(nameOf(doc.path)) ?? 0) + 1);
+    fill(
+      tabs,
+      h(
+        "ul",
+        { "aria-label": t().openTabs },
+        ...docs.tabs.map((tab, i) => {
+          const title = titleOf(tab);
+          const on = tab === docs.current;
+          const unsaved = tab.kind === "file" && docs.changed(tab.doc);
+          const folder = tab.kind === "file" && same.get(title)! > 1 ? tab.doc.path.slice(0, -title.length - 1) : "";
+          return h(
+            "li",
+            { class: `tab ${on ? "on" : ""}`, on: { auxclick: (event) => event.button === 1 && (event.preventDefault(), void docs.close(tab)) } },
+            h(
+              "button",
+              {
+                class: "tab-name",
+                "aria-current": on ? "page" : null,
+                tabindex: on || (!docs.current && !i) ? "0" : "-1",
+                "data-key": `tab-${i}`,
+                title: tab.kind === "file" ? tab.doc.path : "",
+                on: { click: () => docs.show(tab, false), dblclick: () => docs.focus(), keydown: (event) => event.key === "Delete" && void docs.close(tab) },
+              },
+              icon(tab.kind === "file" ? (isTanda(tab.doc.path) ? "program" : "file") : tab.kind === "settings" ? "settings" : "changes"),
+              h("span", {}, title),
+              folder ? h("small", {}, folder) : null,
+              unsaved ? h("span", { class: "dot" }, h("span", { class: "unseen" }, t().unsavedMark)) : null,
+            ),
+            h("button", { class: "bare", tabindex: "-1", "aria-label": t().closeTab(title), title: `${t().closeTab(title)}${on ? ` (${commands.keyName("Alt-w")})` : ""}`, on: { click: () => void docs.close(tab) } }, icon("close")),
+          );
+        }),
+      ),
+    );
+    if (seen !== docs.current) tabs.querySelector(".on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    seen = docs.current;
+  }
+
+  let drawnBanner = "";
+  function drawBanner() {
+    const { folder } = app;
+    const doc = docs.doc;
+    const conflict = doc?.conflict;
+    const key = JSON.stringify([app.language, app.ended, folder?.id, folder?.trusted, doc?.path, conflict?.kind, doc?.writable]);
+    if (key === drawnBanner) return;
+    drawnBanner = key;
+    const both = () => doc && docs.show(docs.tabs.find((tab) => tab.kind === "both" && tab.doc === doc) ?? { kind: "both", doc });
+    fill(
+      banner,
+      app.ended ? h("div", { class: "banner bad", role: "alert" }, icon("warn"), h("p", {}, t().ended)) : null,
+      folder && !folder.trusted && !app.ended && app.can("trust.ask")
+        ? h("div", { class: "banner" }, icon("warn"), h("p", {}, t().trustNote), h("button", { class: "button small", "data-key": "trust", on: { click: () => void app.programs.trust() } }, t().trustLook))
+        : null,
+      doc && conflict
+        ? h(
+            "div",
+            { class: "banner bad", role: "alert" },
+            icon("warn"),
+            h("p", {}, h("strong", {}, `${nameOf(doc.path)}: `), conflict.kind === "gone" ? t().goneOutside : t().changedOutside),
+            ...(conflict.kind === "gone"
+              ? [h("button", { class: "button small", "data-key": "again", on: { click: () => void docs.settle(doc, "mine") } }, t().writeAgain)]
+              : [
+                  h("button", { class: "button small", "data-key": "both", on: { click: both } }, t().seeBoth),
+                  h("button", { class: "button small", "data-key": "theirs", on: { click: () => void docs.settle(doc, "theirs") } }, t().takeTheirs),
+                  h("button", { class: "button small", "data-key": "mine", on: { click: () => void docs.settle(doc, "mine") } }, t().keepMine),
+                ]),
+          )
+        : null,
+    );
+  }
+
+  function drawStatus() {
+    const { folder, programs } = app;
+    const { doc } = docs;
+    status.setAttribute("aria-label", t().statusBar);
+    const wrong = [...server.mistakes.values()].reduce((n, all) => n + all.length, 0);
+    const head = doc?.state.selection.main.head ?? 0;
+    const line = doc?.state.doc.lineAt(head);
+    const unsaved = docs.unsaved.length;
+    fill(
+      status,
+      folder && app.can("trust.ask") ? h("button", { "data-key": "trust", class: folder.trusted ? "" : "careful", on: { click: () => void (folder.trusted ? docs.show(docs.kind("settings")) : app.programs.trust()) } }, icon(folder.trusted ? "test" : "warn"), folder.trusted ? t().trusted : t().notTrusted) : null,
+      server.state === "ended" && !app.ended ? h("button", { "data-key": "help", class: "careful", on: { click: () => void server.start() } }, icon("warn"), t().helpOff) : null,
+      server.state === "on" ? h("button", { "data-key": "problems", class: wrong ? "wrong" : "", on: { click: () => panel.show("problems") } }, icon(wrong ? "warn" : "test"), wrong ? t().problemsSome(wrong) : t().problemsNone) : null,
+      programs.job ? h("span", {}, h("span", { class: "spin", "aria-hidden": "true" }), programs.job.waiting ? t().waiting : { plan: t().planning, run: t().running, test: t().testing }[programs.job.what](nameOf(programs.job.path))) : null,
+      h("span", { class: "space" }),
+      unsaved ? h("button", { "data-key": "save", on: { click: () => void docs.saveAll() } }, h("span", { class: "dot" }), t().unsaved(unsaved)) : null,
+      doc && !doc.writable ? h("span", {}, t().readOnly) : null,
+      line ? h("button", { "data-key": "line", class: "position", title: t().line, on: { click: () => commands.find(":") } }, t().position(line.number, head - line.from + 1)) : null,
+      doc ? h("span", {}, languageOf(doc.path)?.name ?? "") : null,
+    );
+  }
+
+  let focused: Element | null = null;
+  function draw() {
+    const { settings, folder } = app;
+    focused = root.activeElement;
+    const kind = docs.current?.kind ?? "welcome";
+    outer.style.setProperty("--text", String(settings.textSize / 100));
+    outer.dataset.theme = settings.theme;
+    views.setAttribute("aria-label", t().editorArea);
+    keys.textContent = t().editorKeys;
+    code.hidden = kind !== "file";
+    for (const [name, page] of Object.entries(pages)) page.hidden = name !== kind;
+    side.element.hidden = !folder || !side.open;
+    sideSplit.hidden = side.element.hidden || small();
+    panel.element.hidden = !folder;
+    panelSplit.hidden = panel.element.hidden || !panel.open;
+    drawTop();
+    drawBanner();
+    drawTabs();
+    drawStatus();
+    drawSplits.forEach((work) => work());
+  }
+  app.onDraw(draw, true);
+  // What had the focus may be gone with its view. The keys must go on working.
+  app.onDraw(() => {
+    if (focused && !layers.busy && !root.activeElement?.getClientRects().length) docs.focus();
+    focused = null;
+  });
+
+  // ---- The keyboard
+
+  commands.tour = () => tour(app);
+  commands.welcome = () => {
+    docs.current = null;
+    app.draw();
+    void welcome.read();
+    queueMicrotask(() => queueMicrotask(() => docs.focus()));
+  };
+  commands.toggleSide = () => {
+    if (!app.folder) return;
+    side.open = !side.open;
+    const inside = side.element.contains(root.activeElement);
+    app.draw();
+    if (side.open) queueMicrotask(() => queueMicrotask(() => side.focus()));
+    else if (inside) docs.focus();
+  };
+  commands.leaveSide = () => {
+    if (!small()) return;
+    side.open = false;
+    app.draw();
+  };
+  const areas: [HTMLElement, () => void][] = [
+    [top, () => top.querySelector<HTMLElement>("[data-key=goto]")?.focus()],
+    [side.element, () => side.focus()],
+    [tabs, () => tabs.querySelector<HTMLElement>("[tabindex='0']")?.focus()],
+    [views, () => docs.focus()],
+    [panel.element, () => (panel.open ? panel.focus() : panel.element.querySelector<HTMLElement>("[tabindex='0']")?.focus())],
+    [status, () => status.querySelector<HTMLElement>("button")?.focus()],
+  ];
+  commands.nextPlace = (step) => {
+    const all = areas.filter(([area]) => area.getClientRects().length && area.querySelector("button, [tabindex='0'], .cm-content"));
+    const at = all.findIndex(([area]) => area.contains(root.activeElement));
+    all[(at + step + all.length) % all.length]?.[1]();
+  };
+  main.addEventListener(
+    "keydown",
+    (event) => {
+      // In a terminal the keys belong to the program there; it asks for the few that are ours.
+      if ((event.target as Element).closest?.(".xterm")) return;
+      if (event.key === "Escape" && small() && side.open && side.element.contains(event.target as Node)) return void (event.preventDefault(), commands.toggleSide());
+      if (!commands.press(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+    },
+    true,
+  );
+  // Outside of the side, on a small screen, a click closes it.
+  center.addEventListener("pointerdown", () => commands.leaveSide());
+
+  // ---- The style may change with the window or the system: the terminal needs to hear of it.
+
+  const dark = matchMedia("(prefers-color-scheme: dark)");
+  const restyle = () => app.terminals.restyle();
+  dark.addEventListener("change", restyle);
+  app.onEnd(() => dark.removeEventListener("change", restyle));
+  let wasSmall = false;
+  const watcher = new ResizeObserver(() => {
+    const now = small();
+    if (now !== wasSmall && now) side.open = false;
+    if (now !== wasSmall && !now) side.open = true;
+    wasSmall = now;
+    // Until somebody chooses: a third of what there is.
+    if (!chosenPanel) sizes.panel = Math.round(Math.max(6, Math.min(16, (center.clientHeight / unit()) * 0.34)));
+    setSizes();
+    app.draw();
+  });
+  watcher.observe(frame);
+  app.onEnd(() => watcher.disconnect());
+
+  // ---- Folder, settings, language
+
+  app.onLanguage(() => {
+    for (const doc of docs.all) docs.change(doc, { effects: rename(app, doc) }), server.found(doc);
+  });
+  app.listen("settings.changed", ({ settings }) => {
+    app.settings = settings;
+    void app.setLanguage();
+    queueMicrotask(() => queueMicrotask(restyle));
+  });
+  async function enter(folder: Folder | null) {
+    const other = folder?.id !== app.folder?.id;
+    const lost = app.folder?.trusted && !folder?.trusted;
+    app.folder = folder;
+    if (other || lost) app.terminals.clear();
+    if (other) {
+      server.forget();
+      docs.clear();
+      app.programs.clear();
+      changes.clear();
+      side.reset();
+      panel.clear();
+      await server.stop();
+      if (folder && app.folder === folder) {
+        void server.start();
+        await docs.restore().catch((error) => app.fail(error));
+      } else void welcome.read();
+    }
+    app.draw();
+  }
+  app.listen("folder.changed", ({ folder }) => void enter(folder));
+  void host.ended.then(() => {
+    if (app.disposed) return;
+    app.ended = true;
+    app.programs.job = null;
+    server.state = "off";
+    layers.close();
+    app.draw();
+  });
+
+  const begin = async () => {
+    void welcome.read();
+    try {
+      if (app.can("settings.get")) {
+        const { settings, shells } = await host.settings.get({});
+        Object.assign(app, { settings, shells });
+      }
+      await app.setLanguage();
+      const { folder } = app.can("folder.current") ? await host.folder.current({}) : { folder: null };
+      app.ready = true;
+      if (!app.disposed) await enter(folder);
+    } catch (error) {
+      app.ready = true;
+      app.fail(error);
+      app.draw();
+    }
+  };
+  void app.setLanguage();
+  const began = begin();
+
+  let gone: Promise<void> | null = null;
   return {
-    async open({ path, line, column = 1 }) {
-      const own = ++opening;
-      await draft();
-      const next = await host.files.read({ path });
-      if (own !== opening) return;
-      if (file?.path !== path || !changed) {
-        file = next;
-        changed = false;
-        view.setState(EditorState.create({ doc: next.text, extensions: [...extensions, EditorState.readOnly.of(!next.writable)] }));
-        view.dom.hidden = false;
-        title.textContent = path;
-        state.textContent = "";
-      }
-      if (line === undefined) return;
-      const at = view.state.doc.line(Math.min(Math.max(line, 1), view.state.doc.lines));
-      view.dispatch({ selection: { anchor: Math.min(at.from + column - 1, at.to) }, scrollIntoView: true });
+    async open({ path, line, column }) {
+      await began;
+      if (!app.disposed) await docs.open(path, line === undefined ? undefined : { line, column });
     },
-    focus: () => view.focus(),
-    async dispose() {
-      opening++;
-      try {
-        await draft();
-      } finally {
-        view.destroy();
-        outer.remove();
-      }
-    },
+    focus: () => docs.focus(),
+    dispose: () =>
+      (gone ??= (async () => {
+        layers.dispose();
+        try {
+          await app.end();
+        } finally {
+          docs.view.destroy();
+          outer.remove();
+          root.adoptedStyleSheets = [];
+        }
+      })()),
   };
 };
