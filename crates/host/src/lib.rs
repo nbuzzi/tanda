@@ -511,7 +511,7 @@ impl LocalHost {
         // Until the end of this function, so that whoever stops the run finds everything in its place.
         let _running = self.running()?;
         let time = self.left()?;
-        self.flush_and_start()?;
+        self.change().starts(&|| self.left().map(drop))?;
         let limits = exec::Limits { time, stopped: &|| lock(&self.halt.state).stopped };
         let out = exec::run(&self.root, name, &list, input, limits, || self.starts(name));
         self.change().started_ended();
@@ -520,14 +520,6 @@ impl LocalHost {
             exec::check(name, &out)?;
         }
         Ok(record("Out", vec![Value::Int(out.code), Value::str(out.out), Value::str(out.err)]))
-    }
-
-    /// Under one lock, so that no other thread writes in between
-    fn flush_and_start(&self) -> Result<(), Error> {
-        let mut change = self.change();
-        change.flush(&|| self.left().map(drop))?;
-        change.starts();
-        Ok(())
     }
 
     /// The clock cannot stop a function of a library, so it is only looked at before.
@@ -541,7 +533,7 @@ impl LocalHost {
             )));
         }
         self.left()?;
-        self.flush_and_start()?;
+        self.change().starts(&|| self.left().map(drop))?;
         let path = self.root.join(lib);
         let library = if tanda_ffi::is_path(lib) { Library::File(&path) } else { Library::Name(lib) };
         let result = tanda_ffi::call(library, function, args, || self.starts(lib));

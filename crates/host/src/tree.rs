@@ -118,6 +118,8 @@ pub struct Tree {
     /// Files on the disk that wait to be copied somewhere else
     used: HashSet<PathBuf>,
     history: Vec<Event>,
+    /// What the program saw of files that somebody else changed since. A program that was started has nothing to do with it.
+    stale: HashMap<PathBuf, Seal>,
     /// Savepoints below this one lie before the last `save`, which no rollback passes.
     floor: usize,
     /// What a `save` did not make final, because it is a test: see `save`
@@ -258,6 +260,7 @@ impl Tree {
             base: HashMap::new(),
             used: HashSet::new(),
             history: vec![],
+            stale: HashMap::new(),
             floor: 0,
             held: vec![],
             saved: Saved::default(),
@@ -325,6 +328,7 @@ impl Tree {
         if (self.used.contains(&at) || self.nodes.contains_key(&at)) && !self.base.get(&at).is_none_or(|old| old.agrees(&seal)) {
             return Err(self.run.refused(&source));
         }
+        self.stale.remove(&at);
         self.base.insert(at, seal);
         if self.base.len() > SEEN {
             self.forget();
@@ -671,6 +675,7 @@ impl Tree {
         }
         self.nodes.clear();
         self.used.clear();
+        self.stale.clear();
         self.base.retain(|_, seal| seal.is_file());
         if self.base.len() > SEEN {
             self.forget();
@@ -744,6 +749,7 @@ impl Tree {
         let border = self.savepoint();
         let back = self.rollback(self.floor);
         self.floor = border;
+        self.stale.clear();
         self.base.retain(|_, seal| seal.is_file());
         for path in others {
             self.base.remove(&key(path));
@@ -797,7 +803,7 @@ impl Tree {
                 _ => None,
             })
             .collect();
-        self.base.retain(|path, _| nodes.contains_key(path) || sources.contains(path));
+        self.base.retain(|path, _| nodes.contains_key(path) || sources.contains(path) || self.stale.contains_key(path));
     }
 
     /// Writes what is pending, so that a program that is started sees it.
@@ -810,9 +816,20 @@ impl Tree {
         }
     }
 
-    /// The next thing that happens is that a program is started, after `flush`.
-    pub fn starts(&mut self) {
-        self.run.look_before();
+    /// Writes what is pending, so that the program or library that is started next sees it. `started_ended` follows whatever happens.
+    pub fn starts(&mut self, going: Going) -> Result<(), Error> {
+        let events = self.history.len();
+        self.flush(going)?;
+        if let Some(edited) = self.run.look_before() {
+            let flushed = self.history[events..].iter().find_map(|e| if let Event::Flush { base, .. } = e { Some(base) } else { None });
+            let seen = |at: &PathBuf| self.base.get(at).or(flushed?.get(at)).cloned();
+            self.stale = edited
+                .iter()
+                .filter_map(|path| seen(&key(path)).filter(|seal| !seal.holds(path).unwrap_or(false)).map(|seal| (key(path), seal)))
+                .collect();
+        }
+        self.base.extend(self.stale.clone());
+        Ok(())
     }
 
     /// A started program has ended. What it changed is not a conflict with what was read before.

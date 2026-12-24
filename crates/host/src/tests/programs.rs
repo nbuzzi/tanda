@@ -447,7 +447,6 @@ fn what_is_printed_does_not_grow_without_a_limit_of_time() {
 }
 
 /// Changes `p` by hand: other contents, others of the same length, or none.
-#[cfg(unix)]
 fn by_hand(p: &Project, text: Option<&str>) {
     match text {
         Some(text) => fs::write(p.root.join("p"), text).unwrap(),
@@ -455,45 +454,7 @@ fn by_hand(p: &Project, text: Option<&str>) {
     }
 }
 
-/// What somebody did by hand while no program was running is not the work of the next one, and not ours after a `try` that failed.
-#[cfg(unix)]
-#[test]
-fn undo_never_overwrites_an_edit_by_hand_between_two_programs() {
-    let edits = [Some("by hand"), Some("B"), None];
-    for second in ["ends well", "fails in a try", "is not there", "ends well in a try that fails"] {
-        for (new, edited) in edits.iter().flat_map(|edited| [(false, *edited), (true, *edited)]) {
-            if new && edited.is_none() {
-                continue; // it is as before, and there is nothing to take back
-            }
-            let p = Project::new(if new { &[] } else { &[("p", "0")] });
-            p.ok("write", &["p", "A"]);
-            sh(&p, "true").unwrap();
-            // The clock of the disk goes on in steps, and a later change is seen by its time.
-            std::thread::sleep(std::time::Duration::from_millis(20));
-            by_hand(&p, edited);
-            if second == "ends well" {
-                sh(&p, "true").unwrap();
-            } else {
-                let start = p.host.savepoint();
-                p.ok("write", &["x", "A"]);
-                match second {
-                    "fails in a try" => drop(p.run("exec", "false", &[]).unwrap_err()),
-                    "is not there" => drop(p.run("exec", "no-such-program", &[]).unwrap_err()),
-                    _ => drop(p.run("exec", "true", &[]).unwrap()),
-                }
-                p.host.rollback(start).unwrap();
-                assert!(!p.there("x"));
-            }
-            p.commit();
-            let e = undo(&p.root).err().unwrap_or_else(|| panic!("{second} {edited:?}: {:?}", p.tree()));
-            assert!(e.msg.contains("this changed after the run: p"), "{e}");
-            assert_eq!(p.there("p").then(|| p.disk("p")).as_deref(), edited, "{second}");
-        }
-    }
-}
-
 /// An edit is not forgotten when the run itself writes the file again and takes that back.
-#[cfg(unix)]
 #[test]
 fn an_edit_by_hand_stays_one_after_a_change_that_is_taken_back() {
     for by_program in [true, false] {
@@ -519,14 +480,13 @@ fn an_edit_by_hand_stays_one_after_a_change_that_is_taken_back() {
         p.commit();
         match by_program {
             true => p.undo(),
-            false => vec![undo(&p.root).err().unwrap().msg],
+            false => vec![undo(&p.root, &|| Ok(())).err().unwrap().msg],
         };
         assert_eq!(p.disk("p"), if by_program { "0" } else { "changed" });
     }
 }
 
 /// What a program did to a file that was then taken back only in part is still of the run.
-#[cfg(unix)]
 #[test]
 fn what_a_program_did_in_a_try_that_failed_can_be_undone() {
     let p = Project::new(&[("p", "0")]);
@@ -538,12 +498,14 @@ fn what_a_program_did_in_a_try_that_failed_can_be_undone() {
     assert!(p.host.rollback(start).unwrap_err().msg.contains("p (changed since)"));
     sh(&p, "true").unwrap();
     p.commit();
-    p.undo();
-    assert_eq!(p.disk("p"), "0");
+    // What could not be taken back is a run of its own.
+    for text in ["A", "0"] {
+        p.undo();
+        assert_eq!(p.disk("p"), text);
+    }
 }
 
 /// While one program runs or has just ended, another one that starts does not take its work for that of somebody else.
-#[cfg(unix)]
 #[test]
 fn programs_that_run_at_once_do_not_take_each_other_for_a_stranger() {
     for _ in 0..10 {
@@ -569,7 +531,6 @@ fn programs_that_run_at_once_do_not_take_each_other_for_a_stranger() {
 }
 
 /// As a program that synchronizes folders does it: other contents with the same length and time. Undo reads them.
-#[cfg(unix)]
 #[test]
 fn undo_never_overwrites_an_edit_that_kept_the_length_and_the_time() {
     for first in ["true", "printf C > p"] {
@@ -588,7 +549,7 @@ fn undo_never_overwrites_an_edit_that_kept_the_length_and_the_time() {
             }
             sh(&p, "true").unwrap();
             p.commit();
-            assert!(undo(&p.root).err().unwrap().msg.contains("this changed after the run: p"), "{first} {second}");
+            assert!(undo(&p.root, &|| Ok(())).err().unwrap().msg.contains("this changed after the run: p"), "{first} {second}");
             assert_eq!(p.disk("p"), "B");
         }
     }

@@ -1784,7 +1784,8 @@ fn undo_refuses_what_nothing_explains() {
         write(&a, if again { "x" } else { "z" }, "a");
         a.commit().unwrap();
         let e = taken_back(&p).unwrap_err();
-        assert!(e.ends_with(": x"), "{again} {e}");
+        assert!(e.contains(": x"), "{again} {e}");
+        assert_eq!(kept(&p, &e).as_deref(), again.then_some("b"), "{e}");
         assert_eq!(p.disk("x"), if again { "a" } else { "b" });
     }
 }
@@ -3138,26 +3139,78 @@ fn a_run_that_was_cut_is_not_in_the_way_either() {
     }
 }
 
+/// A program that does nothing but end, well or not
+fn ends(p: &Project, well: bool) -> Result<Value, Error> {
+    match (cfg!(windows), well) {
+        (true, _) => p.run("exec", "cmd", &["/d", "/c", if well { "exit 0" } else { "exit 1" }]),
+        (false, true) => p.run("exec", "true", &[]),
+        (false, false) => p.run("exec", "false", &[]),
+    }
+}
+
+/// What somebody did by hand while no program was running is not the work of the next one, and not ours after a `try` that failed.
+#[test]
+fn undo_never_overwrites_an_edit_by_hand_between_two_programs() {
+    let edits = [Some("by hand"), Some("B"), None];
+    for second in ["ends well", "fails in a try", "is not there", "ends well in a try that fails"] {
+        for (new, edited) in edits.iter().flat_map(|edited| [(false, *edited), (true, *edited)]) {
+            if new && edited.is_none() {
+                continue; // it is as before, and there is nothing to take back
+            }
+            let p = Project::new(if new { &[] } else { &[("p", "0")] });
+            p.ok("write", &["p", "A"]);
+            ends(&p, true).unwrap();
+            // The clock of the disk goes on in steps, and a later change is seen by its time.
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            match edited {
+                Some(text) => put(&p.root.join("p"), text.as_bytes()),
+                None => fs::remove_file(p.root.join("p")).unwrap(),
+            }
+            if second == "ends well" {
+                ends(&p, true).unwrap();
+            } else {
+                let start = p.host.savepoint();
+                p.ok("write", &["x", "A"]);
+                match second {
+                    "fails in a try" => drop(ends(&p, false).unwrap_err()),
+                    "is not there" => drop(p.run("exec", "no-such-program", &[]).unwrap_err()),
+                    _ => drop(ends(&p, true).unwrap()),
+                }
+                p.host.rollback(start).unwrap();
+                assert!(!p.there("x"));
+            }
+            p.commit();
+            let e = undo(&p.root, &|| Ok(())).err().unwrap_or_else(|| panic!("{second} {edited:?}: {:?}", p.tree()));
+            assert!(e.msg.contains("this changed after the run: p"), "{e}");
+            assert_eq!(p.there("p").then(|| p.disk("p")).as_deref(), edited, "{second}");
+        }
+    }
+}
+
 /// Before a program is started, somebody changed a file that the run had written.
-#[cfg(unix)]
 #[test]
 fn an_edit_by_hand_before_a_program_is_not_its_work() {
     for edited in [Some("by hand"), Some("AA"), None] {
         let p = Project::new(&[("p", "0")]);
         p.ok("write", &["p", "A"]);
-        p.run("exec", "true", &[]).unwrap();
+        ends(&p, true).unwrap();
         match edited {
             Some(text) => put(&p.root.join("p"), text.as_bytes()),
             None => fs::remove_file(p.root.join("p")).unwrap(),
         }
-        p.run("exec", "true", &[]).unwrap();
+        ends(&p, true).unwrap();
         let (_, note) = p.host.change().commit(&|| Ok(())).unwrap();
         assert!(note.unwrap().contains("somebody else changed p while the program ran"));
         let e = taken_back(&p).unwrap_err();
         assert!(e.contains("this changed after the run: p"), "{e}");
         assert_eq!(p.there("p").then(|| p.disk("p")).as_deref(), edited);
     }
-    // What the program itself does is still of the run, one after the other, and so is a file that somebody only looked at or linked.
+}
+
+/// What the program itself does is still of the run, one after the other, and so is a file that somebody only looked at or linked.
+#[cfg(unix)]
+#[test]
+fn what_one_program_after_the_other_does_belongs_to_the_run() {
     let p = Project::new(&[("p", "0")]);
     p.ok("write", &["p", "A"]);
     for text in ["1", "2", "A", "3"] {
@@ -3199,21 +3252,23 @@ fn a_change_that_is_denied_for_a_moment_is_tried_again() {
 }
 
 /// The everyday case, without any fault of the disk: a `try` takes back what was written for a program.
-#[cfg(unix)]
 #[test]
 fn a_try_that_fails_does_not_make_an_edit_by_hand_its_own() {
-    for program in ["false", "no-such-program"] {
+    for program in ["one that fails", "no-such-program"] {
         for edited in [Some("by hand"), None] {
             let p = Project::new(&[("p", "0")]);
             p.ok("write", &["p", "A"]);
-            p.run("exec", "true", &[]).unwrap();
+            ends(&p, true).unwrap();
             match edited {
                 Some(text) => put(&p.root.join("p"), text.as_bytes()),
                 None => fs::remove_file(p.root.join("p")).unwrap(),
             }
             let start = p.host.savepoint();
             p.ok("write", &["x", "A"]);
-            let _ = p.run("exec", program, &[]);
+            match program {
+                "no-such-program" => p.run("exec", program, &[]).unwrap_err(),
+                _ => ends(&p, false).unwrap_err(),
+            };
             p.host.rollback(start).unwrap();
             assert!(!p.there("x"));
             let (_, note) = p.host.change().commit(&|| Ok(())).unwrap();
@@ -3222,4 +3277,216 @@ fn a_try_that_fails_does_not_make_an_edit_by_hand_its_own() {
             assert_eq!(p.there("p").then(|| p.disk("p")).as_deref(), edited, "{program}");
         }
     }
+}
+
+/// What the host does around a program that is started, on every system. `work` is what the program does.
+fn program(p: &Project, work: impl FnOnce()) {
+    p.host.change().starts(&|| Ok(())).unwrap();
+    work();
+    p.host.change().started_ended();
+}
+
+/// The text of a file in the folder of the last run, by the name that undo gives.
+fn kept(p: &Project, e: &str) -> Option<String> {
+    let at = e.split("what they wrote is here: ").nth(1)?;
+    Some(p.disk(at.split(" (").next().unwrap()))
+}
+
+/// The run changes a file again that somebody changed by hand since: undo must not go back behind that.
+#[test]
+fn undo_does_not_go_behind_an_edit_that_the_run_wrote_over() {
+    for (old, again, reads) in [None, Some("0")]
+        .iter()
+        .flat_map(|old| [false, true].map(|again| (*old, again)))
+        .flat_map(|(old, again)| ["never", "before", "after", "both"].map(|reads| (old, again, reads)))
+    {
+        for change in ["write", "append", "edit", "remove", "rename", "folder"] {
+            for edited in [Some("A by hand"), None] {
+                if edited.is_none() && (matches!(change, "edit" | "remove" | "rename") || ["after", "both"].contains(&reads)) {
+                    continue;
+                }
+                let at = format!("{old:?} {again} {reads} {change} {edited:?}");
+                let p = Project::new(&old.map(|old| ("p", old)).into_iter().chain([("other", "0")]).collect::<Vec<_>>());
+                p.ok("write", &["p", "A"]);
+                program(&p, || ());
+                if ["before", "both"].contains(&reads) {
+                    p.ok("read", &["p"]);
+                }
+                match edited {
+                    Some(text) => put(&p.root.join("p"), text.as_bytes()),
+                    None => fs::remove_file(p.root.join("p")).unwrap(),
+                }
+                p.ok("write", &["other", "1"]);
+                if again {
+                    program(&p, || ());
+                }
+                if ["after", "both"].contains(&reads) {
+                    p.ok("read", &["p"]);
+                }
+                let done = match change {
+                    "write" | "append" => p.call(change, &["p", "C"]),
+                    "edit" => p.call("edit", &["p", "A", "C"]),
+                    "remove" => p.call("remove", &["p"]),
+                    "rename" => p.call("rename", &["p", "q"]),
+                    _ if edited.is_some() => p.call("remove", &["p"]).and_then(|_| p.call("write", &["p/x", "C"])),
+                    _ => p.call("write", &["p/x", "C"]),
+                };
+                let done = done.and_then(|_| p.host.commit());
+                if reads == "before" {
+                    // It would change what it does not know.
+                    assert!(done.unwrap_err().msg.contains("p was changed by someone else"), "{at}");
+                    assert_eq!(p.there("p").then(|| p.disk("p")).as_deref(), edited, "{at}");
+                    continue;
+                }
+                done.unwrap();
+                let tree = p.tree();
+                for _ in 0..2 {
+                    let e = undo(&p.root, &|| Ok(())).err().unwrap_or_else(|| panic!("{at}: {:?}", p.tree())).msg;
+                    assert!(e.contains("somebody else changed this during the run, and then the run changed it again: p"), "{at}: {e}");
+                    assert_eq!((kept(&p, &e).as_deref(), p.tree()), (edited, tree.clone()), "{at}: {e}");
+                }
+            }
+        }
+    }
+}
+
+/// When the change that wrote over an edit is taken back in the run, the edit is there again.
+#[test]
+fn an_edit_that_the_run_wrote_over_comes_back_with_an_error() {
+    for whole in [false, true] {
+        let p = Project::new(&[("p", "0")]);
+        p.ok("write", &["p", "A"]);
+        program(&p, || ());
+        put(&p.root.join("p"), b"by hand");
+        program(&p, || ());
+        let start = p.host.savepoint();
+        p.ok("append", &["p", "C"]);
+        program(&p, || ());
+        assert_eq!(p.disk("p"), "by handC");
+        let e = p.host.rollback(if whole { 0 } else { start });
+        assert_eq!((e.is_err(), p.disk("p")), (whole, "by hand".into()));
+        program(&p, || ());
+        p.commit();
+        if !whole {
+            assert!(undo(&p.root, &|| Ok(())).err().unwrap().msg.contains("this changed after the run: p"));
+        }
+        assert_eq!(p.disk("p"), "by hand");
+    }
+}
+
+/// What the run and its programs do to one file after the other is never taken for the work of somebody else.
+#[test]
+fn a_run_without_a_stranger_can_be_undone_whatever_it_does() {
+    let file = |p: &Project| p.root.join("p");
+    for by_program in ["nothing", "writes", "touches", "removes", "makes a folder"] {
+        for change in ["write", "append", "remove", "rename", "folder"] {
+            if change == "append" && by_program == "makes a folder" || change != "write" && by_program == "removes" {
+                continue;
+            }
+            for twice in [false, true] {
+                let at = format!("{by_program} {change} {twice}");
+                let p = Project::new(&[("p", "0")]);
+                p.ok("write", &["p", "A"]);
+                program(&p, || match by_program {
+                    "nothing" => {}
+                    "writes" => put(&file(&p), b"by the program"),
+                    "touches" => disk::touch(&file(&p)).unwrap(),
+                    "removes" => fs::remove_file(file(&p)).unwrap(),
+                    _ => {
+                        fs::remove_file(file(&p)).unwrap();
+                        fs::create_dir(file(&p)).unwrap();
+                    }
+                });
+                if twice {
+                    program(&p, || ());
+                }
+                let folder = file(&p).is_dir();
+                match change {
+                    "write" if folder => p.ok("write", &["p/x", "C"]),
+                    "write" | "append" => p.ok(change, &["p", "C"]),
+                    "rename" if folder => p.ok("write", &["p/y", "C"]),
+                    "rename" => p.ok("rename", &["p", "q"]),
+                    _ => p.ok("remove", &["p"]),
+                };
+                if change == "folder" {
+                    program(&p, || ());
+                    p.ok("write", &["p/x", "C"]);
+                }
+                program(&p, || ());
+                p.commit();
+                undo(&p.root, &|| Ok(())).unwrap_or_else(|e| panic!("{at}: {e}"));
+                assert_eq!(p.disk("p"), "0", "{at}");
+                assert!(!p.there("q"), "{at}");
+            }
+        }
+    }
+}
+
+/// A sync client keeps length and time. A file that is only moved or removed is read for that.
+#[test]
+fn an_edit_with_the_same_length_and_time_is_kept_too() {
+    for change in ["write", "remove", "rename"] {
+        let p = Project::new(&[("p", "0")]);
+        p.ok("write", &["p", "A"]);
+        program(&p, || ());
+        let path = p.root.join("p");
+        let time = fs::metadata(&path).unwrap().modified().unwrap();
+        put(&path, b"B");
+        fs::File::options().write(true).open(&path).unwrap().set_modified(time).unwrap();
+        program(&p, || ());
+        match change {
+            "remove" => p.ok("remove", &["p"]),
+            "rename" => p.ok("rename", &["p", "q"]),
+            _ => p.ok("write", &["p", "C"]),
+        };
+        p.commit();
+        let e = undo(&p.root, &|| Ok(())).err().unwrap_or_else(|| panic!("{change}")).msg;
+        assert_eq!(kept(&p, &e).as_deref(), Some("B"), "{change}: {e}");
+    }
+}
+
+/// The journal of a version before this one does not say it, and is read as before.
+#[test]
+fn an_old_journal_can_still_be_undone() {
+    let p = Project::new(&[("p", "0")]);
+    p.ok("write", &["p", "A"]);
+    p.commit();
+    let run = fs::read_dir(p.root.join(".tanda/undo")).unwrap().map(|f| f.unwrap().path()).find(|f| f.is_dir()).unwrap();
+    let text = fs::read_to_string(run.join("journal.json")).unwrap();
+    assert!(text.contains(",\"foreign\":false"), "{text}");
+    fs::write(run.join("journal.json"), text.replace(",\"foreign\":false", "")).unwrap();
+    p.undo();
+    assert_eq!(p.disk("p"), "0");
+}
+
+/// Such a run can never go back, so it is only said once, and then the runs before it can be reached.
+#[test]
+fn a_run_that_wrote_over_an_edit_is_not_in_the_way_of_older_ones() {
+    let mut p = Project::new(&[("p", "0"), ("old", "0"), ("older", "0")]);
+    for file in ["older", "old"] {
+        p.ok("write", &[file, "1"]);
+        p.commit();
+        p.again(|_| {});
+    }
+    p.ok("write", &["p", "A"]);
+    program(&p, || ());
+    put(&p.root.join("p"), b"by hand");
+    program(&p, || ());
+    p.ok("write", &["p", "C"]);
+    p.commit();
+    let e = taken_back(&p).unwrap_err();
+    assert!(e.ends_with("; from now on undo goes past that run") && p.disk("old") == "1", "{e}");
+    for file in ["old", "older"] {
+        let note = taken_back(&p).unwrap().unwrap();
+        assert!(note.starts_with("note: a run was passed over, because somebody else changed this during the run"), "{note}");
+        assert_eq!((kept(&p, &note).as_deref(), p.disk(file), p.disk("p")), (Some("by hand"), "0".into(), "C".into()));
+    }
+    let e = taken_back(&p).unwrap_err();
+    assert_eq!((kept(&p, &e).as_deref(), p.disk("p")), (Some("by hand"), "C".into()), "{e}");
+    // A run after it is taken back first, as always.
+    p.again(|_| {});
+    p.ok("write", &["p", "D"]);
+    p.commit();
+    taken_back(&p).unwrap();
+    assert_eq!(p.disk("p"), "C");
 }

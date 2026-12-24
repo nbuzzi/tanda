@@ -171,6 +171,9 @@ struct Journal {
     /// Somebody was told so.
     #[serde(default)]
     told: bool,
+    /// The run wrote over a change by hand, and `undo` has said where the copy of that is. From then on it goes past this run.
+    #[serde(default)]
+    passed: bool,
     /// The number of its last change, as in the entries, which are gone when it was too large
     #[serde(default)]
     last: u64,
@@ -424,7 +427,10 @@ impl Run {
             let left = self.journal.later.iter().find(|(p, _)| p == path).map(|(_, seal)| seal);
             let last = left.or_else(|| self.journal.entries.iter().rev().find(|e| e.path == *path).map(|e| &e.after));
             // While a program runs it may have been that one, which is looked at when it has ended.
-            let other = self.running == 0 && last.is_some_and(|last| !entries[i].before.agrees(last));
+            let before = &entries[i].before;
+            let left = |id: Option<disk::Id>| matches!(before, Was::Kept { seal: Seal::File { id: now, .. }, .. } if id.zip(*now).is_some_and(|(a, b)| a.is(&b)));
+            let unread = self.unread.iter().any(|(p, _, id)| p == path && left(*id));
+            let other = self.running == 0 && !unread && last.is_some_and(|last| !before.agrees(last));
             entries[i].foreign = other || self.edited.contains(path);
         }
         self.journal.last = now;
@@ -738,15 +744,16 @@ impl Run {
     }
 
     /// Right before a program or a library is started: what is not as the journal says now was not done by it. While another one runs,
-    /// nobody can tell.
-    pub fn look_before(&mut self) {
+    /// nobody can tell, and it gives nothing. Else it gives all paths that somebody else changed.
+    pub fn look_before(&mut self) -> Option<Vec<PathBuf>> {
         self.running += 1;
         if self.running > 1 {
-            return;
+            return None;
         }
         self.look_at_unread();
         self.shown = self.journal.last;
         self.look_for_edits();
+        Some(self.edited.iter().map(|path| self.root.join(path)).collect())
     }
 
     /// Gives the files that differ for sure.
@@ -1362,6 +1369,8 @@ pub struct Undone {
     pub back: Option<PathBuf>,
 }
 
+const NOTHING: &str = "nothing was taken back, because ";
+
 /// Takes back the last run that wrote, or nothing. `look` sees the files before anything happens. The second result is a note about newer
 /// runs that stay.
 ///
@@ -1393,7 +1402,7 @@ pub fn undo<T>(root: &Path, going: Going, look: impl FnOnce(&[Undone]) -> T) -> 
     let mut aside: BTreeMap<usize, String> = BTreeMap::new();
     let (at, mut seen) = 'again: loop {
         let why = || aside.values().map(String::as_str).collect::<Vec<_>>().join(". Also ");
-        let also = || if aside.is_empty() { String::new() } else { format!(". A run that waits was passed over, because {}", why()) };
+        let also = || if aside.is_empty() { String::new() } else { format!(". A run was passed over, because {}", why()) };
         let Some(newest) = (0..all.len()).rev().find(|at| !aside.contains_key(at)) else {
             return if aside.is_empty() { none() } else { fail(format!("nothing was taken back, because {}", why())) };
         };
@@ -1446,15 +1455,36 @@ pub fn undo<T>(root: &Path, going: Going, look: impl FnOnce(&[Undone]) -> T) -> 
             };
             let changed = changed.iter().map(|path| path.strip_prefix(root).unwrap_or(path));
             let mut strange: Vec<&Path> = changed.filter(|path| !after(path).iter().any(|i| all[*i].left(root, path))).collect();
-            strange.extend(journal.entries.iter().filter(|e| e.foreign).map(|e| e.path.as_path()).filter(|path| after(path).is_empty()));
-            strange.sort();
-            strange.dedup();
             let mut why = vec![];
             if !strange.is_empty() {
                 why.push(format!("this changed after the run: {}", list(&strange)));
             }
+            // Going back behind a change by hand would lose it, and only this run has what it was.
+            let foreign: Vec<&Entry> = journal.entries.iter().filter(|e| e.foreign && after(&e.path).is_empty()).collect();
+            if !foreign.is_empty() {
+                let mut names: Vec<&Path> = foreign.iter().map(|e| e.path.as_path()).collect();
+                names.sort();
+                names.dedup();
+                why.push(format!("somebody else changed this during the run, and then the run changed it again: {}", list(&names)));
+                strange.extend(names);
+            }
             if !why.is_empty() && !journal.half() {
-                let mut msg = format!("nothing was taken back, because {}", why.join(""));
+                let mut msg = format!("{NOTHING}{}", why.join(", and "));
+                let copies: Vec<String> = foreign.iter().filter_map(|e| copy_of(root, &run.folder, journal, e)).collect();
+                if !copies.is_empty() {
+                    msg.push_str(&format!("; what they wrote is here: {}", copies.join(", ")));
+                }
+                // This never gets better, so it is not in the way of older runs after it was said once.
+                if !foreign.is_empty() {
+                    if journal.passed {
+                        aside.insert(at, msg.trim_start_matches(NOTHING).into());
+                        continue 'again;
+                    }
+                    let passed = load(&run.folder).and_then(|journal| Journal { passed: true, ..journal }.write(&run.folder, true));
+                    if passed.is_ok() {
+                        msg.push_str("; from now on undo goes past that run");
+                    }
+                }
                 if journal.bytes.is_none() {
                     msg.push_str(&where_kept(root, &run.folder, journal));
                 }
@@ -1528,7 +1558,7 @@ pub fn undo<T>(root: &Path, going: Going, look: impl FnOnce(&[Undone]) -> T) -> 
     let run = all.swap_remove(at);
     let Kept { folder: run, journal, .. } = run;
     let mut journal = journal.map_err(broken)?;
-    let mut notes: Vec<String> = aside.values().map(|why| format!("note: a run that waits was passed over, because {why}")).collect();
+    let mut notes: Vec<String> = aside.values().map(|why| format!("note: a run was passed over, because {why}")).collect();
     notes.extend((!passed.is_empty()).then(|| {
         let runs = if passed.len() == 1 { "1 newer run was".into() } else { format!("{} runs were", passed.len()) };
         let stay: Vec<&Path> = stay.iter().map(PathBuf::as_path).collect();
@@ -1606,13 +1636,14 @@ fn fault(run: &Path, before: &Was) -> Option<String> {
 
 /// The places of the old contents of a run, with the names that they had
 fn old_contents(root: &Path, run: &Path, journal: &Journal) -> Vec<String> {
-    let place = |entry: &Entry| {
-        let Was::Kept { number, .. } = &entry.before else { return None };
-        let copy = run.join(number.to_string());
-        let place = if copy.exists() { copy } else { root.join(moved_to(root, journal, &entry.before).ok()??) };
-        Some(format!("{} ({})", paths::shown(root, &place), entry.path.display()))
-    };
-    journal.entries.iter().filter_map(place).take(10).collect()
+    journal.entries.iter().filter_map(|entry| copy_of(root, run, journal, entry)).take(10).collect()
+}
+
+fn copy_of(root: &Path, run: &Path, journal: &Journal, entry: &Entry) -> Option<String> {
+    let Was::Kept { number, .. } = &entry.before else { return None };
+    let copy = run.join(number.to_string());
+    let place = if copy.exists() { copy } else { root.join(moved_to(root, journal, &entry.before).ok()??) };
+    Some(format!("{} ({})", paths::shown(root, &place), entry.path.display()))
 }
 
 /// Where the old contents of a run are that was cut
