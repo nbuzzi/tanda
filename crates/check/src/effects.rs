@@ -48,6 +48,8 @@ pub fn scopes(name: &str, args: &[Expr]) -> Vec<(Effect, Option<String>)> {
     match name {
         "rename" => vec![at(0, Effect::Write), at(1, Effect::Write)],
         "copy" => vec![at(0, Effect::Read), at(1, Effect::Write)],
+        // Its first argument is the method.
+        "request" => vec![at(1, Effect::Net)],
         // Its argument is the diff, and the paths are inside of it.
         "patch" => vec![(Effect::Write, None)],
         _ => {
