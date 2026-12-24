@@ -206,6 +206,32 @@ One for each run and thread. Its first words are at fixed places, which compiled
 | 32 | `runtime`: where the runtime keeps everything of its own |
 | 40 | `area`: as many words as the module needs, which `Module::area` says. It comes last, because its size differs |
 
+How `enter` and `step` count is exact, because errors depend on it: `depth` of 1000 allows 1000 calls inside of each other, and `left` of 5 allows five steps.
+
+## The interpreter of the IR
+
+`ir::interp::Run` runs a verified module on real memory, with the same context and table as machine code: `Run::new(&module, table)`, then `call(context, func, args)` as often as wanted. It tells a mistake of `lower` from one of a code generator.
+
+- An `Err` is a broken promise and never an error of the program: a division that cannot be done, a load through null or at a place that is no multiple of its size, a shift over 63, a Float that does not fit into `toint`,
+  a bool that is neither 0 nor 1, `trap`, a status that is neither 0 nor 1, results that are not 0 beside status 1, a reference to a block whose count is 0. It names the operation and its values.
+- Calls of the program take no stack of the interpreter, so 1000 of them inside of each other work on any thread.
+- `func fN` gives a number that no processor can jump to. A block of a function that the interpreter made can be read, copied and freed by the runtime like any other, but its code can only be called by the interpreter, and that of
+  machine code only by machine code.
+- `trace` writes each operation and what it gave.
+
+`ir::fake` is a small runtime for tests: blocks, lists, limits. It never uses freed memory again, fills it with 0xd5, and counts what is left. `fake::PROGRAMS` are the files `crates/ir/tests/*.ir` with what each call gives, in lines
+such as `;= f0(5, 1.5) -> (0, 8) steps 15`. `ir::random` makes modules that keep every rule here, for comparing whoever runs them.
+
+## Calling back
+
+Nothing in the runtime does this yet: builtins that get a function are loops that `lower` makes. When one needs it, this is the smallest thing that works for the interpreter and for machine code:
+
+- The runtime keeps one pointer among its own data, `invoke: extern "sysv64-unwind" fn(context, code: u64) -> u64`, which whoever starts a run puts there. `code` is the word at 16 in the block of the function. The arguments stand in `area`, the block first. It gives the status,
+  and the other results are in `area` afterwards. This is the form of an exported function with one argument more.
+- For the interpreter it is `interp::invoke`, which exists and is tested.
+- A code generator makes an entry as for an export for each function whose address is taken, puts its distance into the 8 bytes before the code of that function, and `invoke` jumps there.
+- `r14` has the depth while compiled code runs, and the functions of the runtime do not know it. So the call of a function that may call back writes it to `depth` before.
+
 ## From outside to inside
 
 For each function in `exports` the code generator makes a small one that the runtime can call, with the form `extern "sysv64" fn(context: *mut Context) -> u64`. It keeps the registers that its caller wants back, puts the

@@ -3,7 +3,10 @@
 //!
 //! Plain data with positions instead of references, because this will be written in Tanda one day.
 pub mod abi;
+#[cfg(target_arch = "x86_64")]
+pub mod fake;
 pub mod flow;
+pub mod interp;
 mod text;
 mod verify;
 pub use text::{parse, print, print_func};

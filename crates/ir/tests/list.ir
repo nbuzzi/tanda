@@ -1,0 +1,162 @@
+; Lists of numbers and lists of records with a pointer, made, changed and walked through, as `lower` does it
+;= f0(0) -> (0, 0) steps 0
+;= f0(10) -> (0, 285) steps 20
+;= f0(1000) -> (0, 332833500) steps 2000
+;= f2(5) -> (0, 30, 5) steps 10
+;= f2(100) -> (0, 10100, 100) steps 200
+;= f4(3, 0) -> (0, 3) steps 0
+;= f4(3, 1) -> (0, 4) steps 0
+;= f4(3, 2) -> (1, 0) steps 0
+;= f4(3, -1) -> (1, 0) steps 0
+layout l0 8 { int @0 }
+layout l1 16 { ptr @0 bool @8 }
+block k0 list l0
+block k1 box l0
+block k2 list l1
+site 0 3 9 f1
+export f0, f2, f4
+
+func f0 "squares" (int) -> (int, int) {
+b0(v0: int):
+  v1 = int 0
+  v2 = int 1
+  v3 = rt list_new(v1, v1)
+  jump b1(v3, v1)
+b1(v4: ptr, v5: int):
+  v6 = lt v5, v0
+  br v6, b2, b5
+b2:
+  v7 = step 1
+  v8 = mul v5, v5
+  v9, v10 = rt list_room(v4, v2, v1)
+  v11 = ne v9, v1
+  br v11, b3, b4
+b3 cold:
+  ret v2, v1
+b4:
+  v12 = load.int v10 + 16
+  v13 = item v10, v12, 8 + 32
+  store.int v13 + 0, v8
+  v14 = add v12, v2
+  store.int v10 + 16, v14
+  v15 = add v5, v2
+  jump b1(v10, v15)
+b5:
+  v16, v17 = call f1(v4)
+  ret v16, v17
+}
+
+func f1 "sum" (ptr) -> (int, int) {
+b0(v0: ptr):
+  v1 = int 0
+  v2 = int 1
+  jump b1(v1, v1)
+b1(v3: int, v4: int):
+  v5 = load.int v0 + 16
+  v6 = lt v3, v5
+  br v6, b2, b5
+b2:
+  v7 = step 1
+  v8 = item v0, v3, 8 + 32
+  v9 = load.int v8 + 0
+  v10, v11 = add.over v4, v9
+  br v11, b3, b4
+b3 cold:
+  v12 = rt fail_int(v1, v4, v9, v1)
+  release v0
+  ret v12, v1
+b4:
+  v13 = add v3, v2
+  jump b1(v13, v10)
+b5:
+  release v0
+  ret v1, v4
+}
+
+; A list of (box, flag). Every box is there twice: in the list, and for a moment in our hands.
+func f2 "boxes" (int) -> (int, int, int) {
+b0(v0: int):
+  v1 = int 0
+  v2 = int 1
+  v3 = int 2
+  v4 = rt list_new(v3, v0)
+  jump b1(v4, v1)
+b1(v5: ptr, v6: int):
+  v7 = lt v6, v0
+  br v7, b2, b5
+b2:
+  v8 = step 1
+  v9 = rt block_new(v2)
+  v10 = mul v6, v3
+  store.int v9 + 16, v10
+  v11, v12 = rt list_room(v5, v2, v1)
+  v13 = eq v11, v1
+  br v13, b4, b3
+b3 cold:
+  release v9
+  ret v2, v1, v1
+b4:
+  v14 = item v12, v6, 16 + 32
+  store.ptr v14 + 0, v9
+  v15 = and v6, v2
+  v16 = eq v15, v1
+  store.bool v14 + 8, v16
+  v17 = add v6, v2
+  store.int v12 + 16, v17
+  jump b1(v12, v17)
+b5:
+  jump b6(v5, v1, v1)
+b6(v18: ptr, v19: int, v20: int):
+  v21 = load.int v18 + 16
+  v22 = ult v19, v21
+  br v22, b7, b8
+b7:
+  v23 = step 1
+  v24 = item v18, v19, 16 + 32
+  v25 = load.ptr v24 + 0
+  retain v25
+  v26, v27 = call f3(v25)
+  v28 = add v20, v27
+  v29 = add v19, v2
+  v30 = rt list_own(v18)
+  jump b6(v30, v29, v28)
+b8:
+  v31 = load.int v18 + 16
+  release v18
+  v32 = mul v31, v3
+  v33 = add v20, v32
+  ret v1, v33, v31
+}
+
+func f3 "open" (ptr) -> (int, int) {
+b0(v0: ptr):
+  v1 = load.int v0 + 16
+  release v0
+  v2 = int 0
+  ret v2, v1
+}
+
+; [n, n + 1][at]
+func f4 "index" (int, int) -> (int, int) {
+b0(v0: int, v1: int):
+  v2 = int 0
+  v3 = int 1
+  v4 = int 2
+  v5 = rt list_new(v2, v4)
+  store.int v5 + 32, v0
+  v6 = add v0, v3
+  store.int v5 + 40, v6
+  store.int v5 + 16, v4
+  v7 = load.int v5 + 16
+  v8 = ult v1, v7
+  br v8, b1, b2
+b1:
+  v9 = item v5, v1, 8 + 32
+  v10 = load.int v9 + 0
+  release v5
+  ret v2, v10
+b2 cold:
+  v11 = rt fail_index(v1, v7, v2)
+  release v5
+  ret v11, v2
+}

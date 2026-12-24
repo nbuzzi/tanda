@@ -1,0 +1,133 @@
+; Two calls in each call, as `lower` writes them: the depth, the steps, the status, and sums that may not fit.
+;= f0(0) -> (0, 0) steps 1
+;= f0(1) -> (0, 1) steps 1
+;= f0(10) -> (0, 55) steps 177
+;= f0(20) -> (0, 6765) steps 21891
+;= f0(-5) -> (0, -5) steps 1
+;= f2(5) -> (0, 5) steps 6
+;= f2(998) -> (0, 998) steps 999
+;= f2(999) -> (0, 999) steps 1000
+;= f2(1000) -> (1, 0) steps 1000
+site 0 40 46 f1
+site 1 49 55 f1
+site 2 70 80 f3
+export f0, f2
+
+func f0 "main" (int) -> (int, int) {
+b0(v0: int):
+  v1 = int 0
+  v2 = int 1
+  v3 = step 1
+  br v3, b1, b2
+b1 cold:
+  v4 = rt look(v2, v1)
+  v5 = ne v4, v1
+  br v5, b3, b2
+b2:
+  v6 = enter
+  v7, v8 = call f1(v0)
+  leave
+  v9 = ne v7, v1
+  br v9, b3, b4
+b3 cold:
+  ret v2, v1
+b4:
+  ret v1, v8
+}
+
+func f1 "fib" (int) -> (int, int) {
+b0(v0: int):
+  v1 = int 0
+  v2 = int 1
+  v3 = int 2
+  v4 = lt v0, v3
+  br v4, b1, b2
+b1:
+  ret v1, v0
+b2:
+  v5, v6 = sub.over v0, v2
+  br v6, b10(v2, v0, v2, v1), b3
+b3:
+  v7 = step 1
+  br v7, b11(v1), b4
+b4:
+  v8 = enter
+  br v8, b12(v1), b5
+b5:
+  v9, v10 = call f1(v5)
+  leave
+  v11 = ne v9, v1
+  br v11, b13, b6
+b6:
+  v12, v13 = sub.over v0, v3
+  br v13, b10(v2, v0, v3, v2), b7
+b7:
+  v14 = step 1
+  br v14, b11(v2), b8
+b8:
+  v15 = enter
+  br v15, b12(v2), b9
+b9:
+  v16, v17 = call f1(v12)
+  leave
+  v18 = ne v16, v1
+  br v18, b13, b14
+b10(v19: int, v20: int, v21: int, v22: int) cold:
+  v23 = rt fail_int(v19, v20, v21, v22)
+  jump b13
+b11(v24: int) cold:
+  v25 = rt look(v2, v24)
+  jump b13
+b12(v26: int) cold:
+  leave
+  v27 = rt too_deep(v26)
+  jump b13
+b13 cold:
+  ret v2, v1
+b14:
+  v28, v29 = add.over v10, v17
+  br v29, b10(v1, v10, v17, v2), b15
+b15:
+  ret v1, v28
+}
+
+func f2 "deep" (int) -> (int, int) {
+b0(v0: int):
+  v1 = int 0
+  v2 = step 1
+  v3 = enter
+  v4, v5 = call f3(v0)
+  leave
+  ret v4, v5
+}
+
+; Counts down, one call in the other. The limit of the small runtime is 1000 calls.
+func f3 "down" (int) -> (int, int) {
+b0(v0: int):
+  v1 = int 0
+  v2 = int 1
+  v3 = eq v0, v1
+  br v3, b1, b2
+b1:
+  ret v1, v1
+b2:
+  v4 = sub v0, v2
+  v5 = enter
+  br v5, b3, b4
+b3 cold:
+  leave
+  v6 = int 2
+  v7 = rt too_deep(v6)
+  ret v7, v1
+b4:
+  v8 = step 1
+  v9, v10 = call f3(v4)
+  leave
+  v11 = ne v9, v1
+  br v11, b5, b6
+b5 cold:
+  ret v9, v10
+b6:
+  v12 = add v10, v2
+  ret v1, v12
+}

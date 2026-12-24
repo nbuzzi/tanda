@@ -1,0 +1,50 @@
+; let mut x = 42; let mut even = 0;
+; for _ in 0..n { x = x * 16807 % 2147483647; if x % 2 == 0 { even += 1; } }
+site 0 0 0 f0
+export f0
+
+func f0 "int_loop" (int) -> (int, int, int) {
+b0(v0: int):
+  v1 = int 42
+  v2 = int 0
+  v3 = int 1
+  v4 = int 16807
+  v5 = int 2147483647
+  v6 = int 2
+  jump b1(v2, v1, v2)
+b1(v7: int, v8: int, v9: int):
+  v10 = lt v7, v0
+  br v10, b2, b9
+b2:
+  v11 = step 1
+  br v11, b10, b3
+b3:
+  v12, v13 = mul.over v8, v4
+  br v13, b11(v6, v8, v4), b4
+b4:
+  v14 = rem v12, v5
+  v15 = rem v14, v6
+  v16 = eq v15, v2
+  br v16, b5, b7(v9)
+b5:
+  v17, v18 = add.over v9, v3
+  br v18, b11(v2, v9, v3), b6
+b6:
+  jump b7(v17)
+b7(v19: int):
+  v20 = add v7, v3
+  jump b1(v20, v14, v19)
+b8:
+  trap
+b9:
+  ret v2, v8, v9
+b10 cold:
+  v21 = rt look(v3, v2)
+  v22 = eq v21, v2
+  br v22, b3, b12
+b11(v23: int, v24: int, v25: int) cold:
+  v26 = rt fail_int(v23, v24, v25, v2)
+  jump b12
+b12 cold:
+  ret v3, v2, v2
+}
