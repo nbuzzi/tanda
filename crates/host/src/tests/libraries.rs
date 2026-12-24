@@ -891,6 +891,36 @@ fn a_library_that_was_changed_in_its_place() {
     assert_eq!(again(), Err("R012"));
 }
 
+/// Another program lets go of a file at some time, and this process never does.
+#[test]
+fn nobody_waits_for_a_loaded_library() {
+    use crate::disk::{self, trouble::HELD};
+    let p = with_library(|_| {});
+    let (lib, other) = (p.root.join(format!("shapes{}", std::env::consts::DLL_SUFFIX)), p.root.join("other"));
+    put(&other, b"1");
+    let open = |path: &Path| disk::patient(|| disk::open_once(path, fs::File::options().read(true))).map(drop);
+    type Does<'a> = &'a dyn Fn(&Path) -> std::io::Result<()>;
+    let does: [(&str, Does); 3] = [
+        ("open", &open),
+        ("rename", &|path| disk::patient(|| disk::rename(&other, path))),
+        ("remove", &|path| disk::patient(|| disk::remove(path))),
+    ];
+    let tries = |f: Does| {
+        HELD.set(5);
+        let done = f(&lib);
+        (done, 5 - HELD.replace(0))
+    };
+    same(&p, "./shapes").unwrap();
+    for (name, f) in does {
+        let (done, tried) = tries(f);
+        let e = done.unwrap_err();
+        assert!(tried == 1 && !disk::in_use(&e) && e.to_string().contains("loaded as a library"), "{name}: {tried} {e}");
+    }
+    HELD.set(5);
+    open(&other).unwrap();
+    assert_eq!(HELD.get(), 0);
+}
+
 /// What a program can do about it is in the message, and works.
 #[cfg(windows)]
 #[test]

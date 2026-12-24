@@ -1,10 +1,13 @@
 //! What is on the disk: a short description of it to notice changes, and the few ways in which this crate changes it.
 use serde::{Deserialize, Serialize};
+use std::cell::{Cell, RefCell};
 use std::fs::{self, File, Metadata};
 use std::io::{self, ErrorKind::*, Read, Seek, Write};
+use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// What was at a path at some moment.
 ///
@@ -145,7 +148,11 @@ pub fn hash(bytes: &[u8]) -> u64 {
 }
 
 fn hash_file(path: &Path) -> io::Result<u64> {
-    let (mut file, mut buf) = (File::open(path)?, vec![0; 1 << 16]);
+    patient(|| hash_once(path))
+}
+
+fn hash_once(path: &Path) -> io::Result<u64> {
+    let (mut file, mut buf) = (open_once(path, File::options().read(true))?, vec![0; 1 << 16]);
     let mut state = xxhash_rust::xxh3::Xxh3::new();
     loop {
         match file.read(&mut buf) {
@@ -227,6 +234,95 @@ pub fn create(path: &Path, bytes: &[u8], private: bool) -> io::Result<()> {
     options.open(path)?.write_all(bytes)
 }
 
+/// How long to wait for a file that another program is using, such as a virus scanner that looks at new files. Only Windows has this.
+const PATIENCE: Duration = Duration::from_millis(500);
+/// Nobody waits again for so long after a file did not become free: a run with many files would stand still at each of them.
+const LATER: Duration = Duration::from_secs(if cfg!(test) { 3600 } else { 5 });
+thread_local!(static GAVE_UP: Cell<Option<Instant>> = const { Cell::new(None) });
+type Going = Option<Rc<dyn Fn() -> bool>>;
+// `While` drops it. If the thread did that at its end, Linux would let the first use wait for a library that another thread is loading, and
+// so a stop would wait for it too.
+thread_local!(static GOING: RefCell<ManuallyDrop<Going>> = const { RefCell::new(ManuallyDrop::new(None)) });
+
+/// For as long as this is there, `patient` ends early when the function says no.
+pub struct While(Going);
+
+pub fn wait_while(going: Rc<dyn Fn() -> bool>) -> While {
+    While(ManuallyDrop::into_inner(GOING.replace(ManuallyDrop::new(Some(going)))))
+}
+
+impl Drop for While {
+    fn drop(&mut self) {
+        drop(ManuallyDrop::into_inner(GOING.replace(ManuallyDrop::new(self.0.take()))));
+    }
+}
+
+/// Another program has it open and does not share it, or has locked a part of it.
+pub fn in_use(e: &io::Error) -> bool {
+    cfg!(any(windows, test)) && matches!(e.raw_os_error(), Some(32 | 33))
+}
+
+/// Tries again for a while when a file is in use. Whatever has to be true right before a change belongs into `f`.
+pub fn patient<T>(mut f: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    let (start, mut tries) = (Instant::now(), 0);
+    loop {
+        let e = match f() {
+            Err(e) if in_use(&e) => e,
+            done => return done,
+        };
+        if GAVE_UP.get().is_some_and(|at| at.elapsed() < LATER) || GOING.with_borrow(|going| going.as_ref().is_some_and(|going| !going())) {
+            return Err(e);
+        }
+        tries += 1;
+        // Tests count, because a busy computer is slow.
+        let enough = if cfg!(test) { tries > 20 } else { start.elapsed() >= PATIENCE };
+        if enough {
+            GAVE_UP.set(Some(Instant::now()));
+            return Err(e);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A library that this process has loaded is in use until the process ends, so nobody waits for it.
+fn or_library(e: io::Error, paths: &[&Path]) -> io::Error {
+    let is = |path: &&Path| tanda_ffi::is_loaded(path) || crate::written::is_loading(path);
+    match in_use(&e) && paths.iter().any(is) {
+        true => io::Error::other("it is loaded as a library in this process"),
+        false => e,
+    }
+}
+
+pub fn open_once(path: &Path, options: &fs::OpenOptions) -> io::Result<File> {
+    trouble::held().and_then(|_| options.open(path)).map_err(|e| or_library(e, &[path]))
+}
+
+pub fn open(path: &Path) -> io::Result<File> {
+    patient(|| open_once(path, File::options().read(true)))
+}
+
+/// Without waiting, because the caller compares the file before each try.
+pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    trouble::held().and_then(|_| fs::rename(from, to)).map_err(|e| or_library(or_in_use(e, &[to, from]), &[to, from]))
+}
+
+/// Windows says "access denied" when another program holds the file whose place is to be taken. This finds out.
+#[cfg(windows)]
+fn or_in_use(e: io::Error, paths: &[&Path]) -> io::Error {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT};
+    if e.kind() != PermissionDenied {
+        return e;
+    }
+    let flags = FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT;
+    let held = |path: &&Path| File::options().access_mode(DELETE).custom_flags(flags).open(path).err().filter(in_use);
+    paths.iter().find_map(held).unwrap_or(e)
+}
+#[cfg(not(windows))]
+fn or_in_use(e: io::Error, _: &[&Path]) -> io::Error {
+    e
+}
+
 /// Waits until the disk has the contents of this file, so that not even a power cut leaves a part of them.
 /// This is also where a disk tells late that it could not write: Rust drops the errors of closing a file, so a run that never calls `save`
 /// does not hear of them.
@@ -237,16 +333,7 @@ pub fn settle(path: &Path) -> io::Result<()> {
     // A pipe that somebody has put there does not hold us up.
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
-    let mut file = options.open(path);
-    // Another program, such as a virus scanner, may look at a new file for a moment.
-    for _ in 0..20 {
-        if !cfg!(windows) || !matches!(&file, Err(e) if matches!(e.raw_os_error(), Some(32 | 33))) {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(25));
-        file = options.open(path);
-    }
-    match file {
+    match patient(|| open_once(path, &options)) {
         Err(e) if cfg!(windows) && e.kind() == PermissionDenied => Ok(()),
         file => file.and_then(|file| {
             if !file.metadata()?.is_file() {
@@ -275,7 +362,7 @@ pub fn link_or_copy(from: &Path, to: &Path) -> io::Result<()> {
     if trouble::other_disk() {
         return copy(from, to);
     }
-    fs::hard_link(from, to).or_else(|_| copy(from, to))
+    patient(|| trouble::held().and_then(|_| fs::hard_link(from, to).or_else(|_| copy(from, to))))
 }
 
 /// Copies contents, rights and time.
@@ -284,7 +371,7 @@ pub fn copy(from: &Path, to: &Path) -> io::Result<()> {
         return Err(AlreadyExists.into());
     }
     let modified = fs::metadata(from)?.modified()?;
-    fs::copy(from, to)?;
+    patient(|| fs::copy(from, to))?;
     set_time(
         to,
         if trouble::other_disk() {
@@ -297,7 +384,7 @@ pub fn copy(from: &Path, to: &Path) -> io::Result<()> {
 
 /// Moves a file or link, also to another disk. `seal` is what is there.
 pub fn move_to(from: &Path, to: &Path, seal: &Seal) -> io::Result<()> {
-    let moved = if trouble::other_disk() { Err(CrossesDevices.into()) } else { fs::rename(from, to) };
+    let moved = if trouble::other_disk() { Err(CrossesDevices.into()) } else { rename(from, to) };
     match moved {
         Err(e) if e.kind() == CrossesDevices && look(from)?.is_some_and(|m| m.is_file()) => {
             copy(from, to)?;
@@ -306,10 +393,12 @@ pub fn move_to(from: &Path, to: &Path, seal: &Seal) -> io::Result<()> {
                 settle_folder(folder);
             }
             // What is deleted now has no other copy.
-            if !seal.holds(from)? || (seal.has_hash() && !seal.holds(to)?) {
-                return Err(io::Error::other("it was changed meanwhile"));
-            }
-            fs::remove_file(from)
+            patient(|| {
+                if !seal.holds(from)? || (seal.has_hash() && !seal.holds(to)?) {
+                    return Err(io::Error::other("it was changed meanwhile"));
+                }
+                remove(from)
+            })
         }
         done => done,
     }
@@ -321,7 +410,7 @@ fn set_time(path: &Path, time: SystemTime) -> io::Result<()> {
     std::os::windows::fs::OpenOptionsExt::access_mode(&mut options, 0x100); // FILE_WRITE_ATTRIBUTES, also for read-only files
     #[cfg(not(windows))]
     options.read(true);
-    options.open(path)?.set_modified(time)
+    patient(|| open_once(path, &options))?.set_modified(time)
 }
 
 /// Programs such as make and cargo only see a restored file as changed when it is newer than what they built.
@@ -368,8 +457,13 @@ pub fn set_rights(_: &Path, _: u32) -> io::Result<()> {
 
 /// Removes a link or file, also one that is a link to a folder on Windows.
 pub fn remove(path: &Path) -> io::Result<()> {
-    fs::remove_file(path)
-        .or_else(|e| if cfg!(windows) && look(path)?.is_some_and(|m| m.is_symlink()) { fs::remove_dir(path) } else { Err(e) })
+    trouble::held().and_then(|_| fs::remove_file(path)).map_err(|e| or_library(or_in_use(e, &[path]), &[path])).or_else(|e| {
+        if cfg!(windows) && look(path)?.is_some_and(|m| m.is_symlink()) {
+            fs::remove_dir(path)
+        } else {
+            Err(e)
+        }
+    })
 }
 
 /// The folder of this path is where it seems to be, and no link leads somewhere else. A folder that is not there yet is made by us.
@@ -408,6 +502,15 @@ pub mod trouble {
             Ok(())
         }
     }
+    thread_local!(pub static HELD: Cell<usize> = const { Cell::new(0) });
+    thread_local!(pub static WRITES: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) });
+    /// Another program holds the file for so many tries, and may write something meanwhile.
+    pub fn held() -> std::io::Result<()> {
+        let Some(left) = HELD.get().checked_sub(1) else { return Ok(()) };
+        HELD.set(left);
+        WRITES.take().into_iter().for_each(|write| write());
+        Err(std::io::Error::from_raw_os_error(32))
+    }
     /// Files have no numbers, as on FAT.
     pub fn no_ids() -> bool {
         static NO: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -442,6 +545,10 @@ pub mod trouble {
     #[inline]
     pub fn waits() -> bool {
         true
+    }
+    #[inline]
+    pub fn held() -> std::io::Result<()> {
+        Ok(())
     }
     #[inline]
     pub fn settled() -> std::io::Result<()> {

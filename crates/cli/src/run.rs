@@ -38,6 +38,8 @@ pub struct Job {
     active: Mutex<Option<Arc<LocalHost>>>,
     /// The same, also after the run
     seen: Mutex<Option<Arc<LocalHost>>>,
+    /// What the run could not take back by itself. A stop that comes at that moment has to say it, because the run says nothing any more.
+    left: Mutex<Option<Error>>,
 }
 
 /// What stays after a run that failed or was stopped.
@@ -94,7 +96,7 @@ impl Job {
     /// Takes back what the run changed in files and did not save.
     fn undo(&self) -> Result<(), Error> {
         match lock(&self.active).take() {
-            Some(host) => host.take_back(),
+            Some(host) => host.take_back().inspect_err(|e| *lock(&self.left) = Some(e.clone())),
             None => Ok(()),
         }
     }
@@ -104,7 +106,7 @@ impl Job {
         self.tell();
         match lock(&self.active).take() {
             Some(host) => host.stop(),
-            None => Ok(()),
+            None => lock(&self.left).take().map_or(Ok(()), Err),
         }
     }
     /// Only the beginning of `stop`: from here on the run comes to its end by itself.
@@ -401,6 +403,8 @@ pub fn undo(set: &Settings, job: &Job) -> Result<TakenBack, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use tanda_core::Effect;
 
     /// Notes how it ended, and knows nothing else.
     #[derive(Default)]
@@ -438,5 +442,25 @@ mod tests {
         assert!(door.call("exists", &[], &[]).is_err());
         door.end(&program.closing, End::Failed);
         assert_eq!(*lock(&host.0), [(1, End::Good), (1, End::Failed)]);
+    }
+
+    /// The run ends its wait and takes back its files before the stop comes to it.
+    #[cfg(unix)]
+    #[test]
+    fn a_stop_says_what_the_run_could_not_take_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let options = Options { root: dir.path().into(), exec: Allow::All, ..Options::default() };
+        let host = Arc::new(LocalHost::new(options).unwrap());
+        host.declare(&[Effect::Write, Effect::Exec].map(|effect| Need { effect, scope: vec![] })).unwrap();
+        let job = Job::default();
+        job.begin(&host).unwrap();
+        host.call("write", &[Value::str("x"), Value::str("1")], &[]).unwrap();
+        // It finds the change on the disk.
+        host.call("exec", &[Value::str("true"), Value::list(vec![])], &[]).unwrap();
+        std::fs::write(dir.path().join("x"), "another").unwrap();
+        let told = job.undo().unwrap_err();
+        assert!(told.msg.contains('x'), "{told}");
+        assert_eq!(job.stop(), Err(told));
+        assert_eq!(job.stop(), Ok(()));
     }
 }

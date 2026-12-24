@@ -46,7 +46,7 @@ pub fn run(root: &Path, name: &str, args: &[&str], input: Option<&str>, limits: 
     command.args(args).current_dir(root).stdout(Stdio::piped()).stderr(Stdio::piped());
     command.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() });
     prepare(&mut command);
-    let mut child = command.spawn().map_err(|e| fail(format!("cannot start {name}: {e}")))?;
+    let mut child = command.spawn().map_err(|e| fail(format!("cannot start {name}: {}", crate::store::reason(&e))))?;
     began();
     let group = Group::of(&child);
     if let (Some(mut pipe), Some(text)) = (child.stdin.take(), input) {

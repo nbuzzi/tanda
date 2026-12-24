@@ -1,7 +1,7 @@
 //! The files as the program sees them: what is on the disk, and on top of it what the program changed and is not written yet.
 use crate::disk::{self, Seal};
 use crate::paths::{self, key};
-use crate::store::{clean, failure, unchanged, Entry, Lock, Put, Run, Work};
+use crate::store::{clean, failure, unchanged, Entry, Lock, Put, Run, Work, GARBAGE};
 use crate::text;
 use crate::written::{self, Made, Number};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -142,7 +142,7 @@ pub struct Tree {
     saved: Saved,
     /// The run was stopped, and nothing is written any more.
     closed: bool,
-    run: Run,
+    pub run: Run,
 }
 
 /// What the parts of a run did that ended with a `save`: one line per file, and no contents, so it stays small.
@@ -378,9 +378,7 @@ impl Tree {
         if let Some((source, seal)) = from_disk {
             if key(&source) == key(path) {
                 // It is refused now and not at the end, so that a program does not work for nothing.
-                fs::File::options()
-                    .write(true)
-                    .open(path)
+                disk::patient(|| disk::open_once(path, fs::File::options().write(true)))
                     .map_err(|e| unchanged(path, &self.shown(path), &e, ", or remove it and write a new one"))?;
                 if !self.base.get(&key(path)).is_none_or(|old| old.agrees(&seal)) {
                     // The program knows it now. Its next change begins with what is there.
@@ -680,8 +678,9 @@ impl Tree {
 
     /// Makes final what the program changed so far: no later error takes it back, and for `undo` it is a run of its own. After an
     /// error nothing was written, and the changes are still pending, except when another program changed something: then all of them are
-    /// dropped, because what the program knew when it made them is no longer true. So are those that were written and that the disk could not keep. With `hold`, for a plan and for a test, nothing is written: only an
-    /// error does not go back further than this. Gives a note, as `commit`.
+    /// dropped, because what the program knew when it made them is no longer true. So are those that were written and that the disk could
+    /// not keep, or that could not be taken back. With `hold`, for a plan and for a test, nothing is written: only an error does not go
+    /// back further than this. Gives a note, as `commit`.
     pub fn save(&mut self, hold: bool, going: Going) -> Result<Option<String>, Error> {
         if hold {
             self.floor = self.savepoint();
@@ -767,13 +766,16 @@ impl Tree {
         let others = if e.code == "R010" { self.changed_by_others() } else { vec![] };
         match others.is_empty() {
             true => e,
+            // Then it is our own change that is still there, and the error says so.
+            false if self.run.waits() => self.drop_changes(&others, &e.msg),
             false => {
                 let mut names = others.iter().take(10).map(|path| self.shown(path)).collect::<Vec<_>>().join(", ");
                 if others.len() > 10 {
                     names.push_str(&format!(" and {} more", others.len() - 10));
                 }
                 let verb = if others.len() == 1 { "was" } else { "were" };
-                self.drop_changes(&others, &format!("{names} {verb} changed by another program"))
+                let garbage = e.msg.find(GARBAGE).map_or("", |at| &e.msg[at..]);
+                self.drop_changes(&others, &format!("{names} {verb} changed by another program{garbage}"))
             }
         }
     }
@@ -1249,7 +1251,7 @@ fn on_disk(path: &Path, meta: &fs::Metadata) -> Found {
 /// Reads a whole file, up to the limit.
 pub fn read_file(path: &Path, shown: &str, max: u64) -> Result<(Vec<u8>, Seal), Error> {
     let io = |e| failure("read", shown, &e);
-    let file = fs::File::open(path).map_err(io)?;
+    let file = disk::open(path).map_err(io)?;
     let meta = file.metadata().map_err(io)?;
     let id = disk::id_of(&file);
     let mut bytes = Vec::with_capacity(meta.len().min(max) as usize + 1);
