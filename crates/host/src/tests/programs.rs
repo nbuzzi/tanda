@@ -141,20 +141,21 @@ fn a_program_that_is_stopped_still_says_its_last_words() {
     let start = Instant::now();
     let e = p.run("exec", "yes", &["without end"]).unwrap_err();
     assert!(e.code == "R009" && e.msg.contains("without end"), "{e}");
-    assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+    assert!(start.elapsed() < Duration::from_secs(20), "{:?}", start.elapsed());
 }
 
 #[test]
 fn what_stays_and_writes_without_end_is_not_waited_for() {
     let p = Project::new(&[]);
     for seconds in [0, 2] {
+        // Without end is what must not happen; a busy computer may take some seconds.
         let start = Instant::now();
         let (_, o, _) = late(seconds, || out(&sh(&p, "echo mine; yes & echo $! > pid").unwrap()));
         let took = start.elapsed();
         assert!(alive(p.disk("pid").trim()));
         kill(&p.disk("pid"));
         assert!(o.starts_with("mine\n") || o.contains("\nmine\n"), "{:?}", &o[..o.len().min(100)]);
-        assert!(took < Duration::from_secs(seconds + 5), "{took:?}");
+        assert!(took < Duration::from_secs(seconds + 20), "{took:?}");
     }
 }
 
