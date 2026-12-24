@@ -379,6 +379,7 @@ fn windows() {
     with("w.clicked(\"centre\")", &["C010", "\"middle\""]);
     with("w.clear(\"#12345\")", &["C010", "no color \"#12345\"", "#ff8800"]);
     with("w.rect(1, 2, 3, 4, \"wite\")", &["C010", "fix: \"white\""]);
+    with("w.round_rect(1, 2, 3, 4, 5, \"wite\")", &["C010", "fix: \"white\""]);
     with("w.text(1, 2, 3, \"wite\", \"rde\")", &["C010", "\"rde\""]);
     with("w.rect(1, 2, 3, 4)", &["C022"]);
     with("w.write(\"a\")", &["C021"]);

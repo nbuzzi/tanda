@@ -61,9 +61,11 @@ fn draws_and_shows() {
     let count = |pixels: &[u32], color: u32| pixels.iter().filter(|p| **p == color).count();
     let pixels = shown(&[("rect", &[f(1.0), f(2.0), f(3.0), f(1.0), s("#ff8800")])]);
     assert_eq!((pixels[2 * 8 + 1], pixels[2 * 8 + 3], count(&pixels, 0xFF8800)), (0xFF8800, 0xFF8800, 3));
-    let pixels = shown(&[("circle", &[f(4.0), f(2.0), f(1.0), s("white")])]);
+    let pixels = shown(&[("round_rect", &[f(0.0), f(0.0), f(8.0), f(4.0), f(2.0), s("white")])]);
+    assert_eq!((count(&pixels, 0xFFFFFF), count(&pixels, 0)), (20, 0), "each corner has three gray pixels");
+    let pixels = shown(&[("circle", &[f(4.0), f(2.0), f(2.0), s("white")])]);
     assert_eq!((pixels[8 + 3], count(&pixels, 0xFFFFFF)), (0xFFFFFF, 4));
-    let pixels = shown(&[("line", &[f(0.0), f(0.5), f(8.0), f(0.5), f(1.0), s("red")])]);
+    let pixels = shown(&[("line", &[f(0.0), f(0.0), f(8.0), f(0.0), f(1.0), s("red")])]);
     assert_eq!((pixels[7], count(&pixels, 0xFF0000)), (0xFF0000, 8));
     let corner = |x: f64, y: f64| Value::Tuple(Arc::new(vec![f(x), f(y)]));
     let square = Value::list(vec![corner(0.0, 0.0), corner(2.0, 0.0), corner(2.0, 2.0), corner(0.0, 2.0)]);
@@ -79,7 +81,7 @@ fn draws_and_shows() {
     // Places that are no numbers draw nothing.
     let pixels = shown(&[("rect", &[f(f64::NAN), f(0.0), f(f64::INFINITY), f(1.0), s("red")])]);
     assert_eq!(count(&pixels, 0), 32);
-    assert_eq!(r.frames(), 7);
+    assert_eq!(r.frames(), 8);
 }
 
 #[test]
@@ -113,6 +115,39 @@ fn tells_what_the_user_did() {
     show();
     assert!(is("held", "left") && !is("pressed", "left") && !is("clicked", "right") && is("dragging", "right"));
     assert_eq!((of(&p, &w, "typed", &[]), of(&p, &w, "wheel", &[])), (s(""), f(0.0)));
+}
+
+#[test]
+fn where_the_canvas_stands() {
+    let p = held(|_| {});
+    let (w, r) = window(&p, 100, 50);
+    let view = || {
+        of(&p, &w, "show", &[]);
+        of(&p, &w, "view", &[])
+    };
+    let is = |left: f64, top: f64, scale: f64| Value::Tuple(Arc::new(vec![f(left), f(top), f(scale)]));
+    assert_eq!(view(), is(0.0, 0.0, 1.0));
+    r.send(Event::Resized { width: 300, height: 100 });
+    assert_eq!(view(), is(50.0, 0.0, 2.0));
+    r.send(Event::Resized { width: 50, height: 125 });
+    assert_eq!(view(), is(0.0, 50.0, 0.5));
+    // Made so small that nothing is seen
+    r.send(Event::Resized { width: 0, height: 0 });
+    assert_eq!(view(), is(0.0, 0.0, 0.0));
+}
+
+#[test]
+fn how_wide_a_text_is() {
+    let p = held(|_| {});
+    let (w, _) = window(&p, 1, 1);
+    let width = |size: f64, text: &str| match of(&p, &w, "text_width", &[f(size), s(text)]) {
+        Value::Float(x) => x,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(width(24.0, "Año"), tanda_window::text_size(24.0, "Año").0);
+    assert!(width(24.0, "Año") > 24.0 && width(24.0, "ii") < width(24.0, "mm"));
+    assert_eq!(width(24.0, "a\nabc"), width(24.0, "abc"), "the widest line");
+    assert_eq!((width(24.0, ""), width(-1.0, "a"), width(f64::NAN, "a")), (0.0, 0.0, 0.0));
 }
 
 #[test]
@@ -261,6 +296,8 @@ fn windows_go_last() {
     }
 }
 
+/// A window is locked while `show` waits, so to close it can take a frame, and for each of the 16 windows that is at most 0.3 s together.
+/// The end of a session on Windows gives a stop 3 s, and these are a part of them.
 #[test]
 fn a_stop_ends_a_loop_that_shows() {
     let p = held(|o| o.seconds = None);

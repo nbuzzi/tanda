@@ -211,6 +211,11 @@ impl LocalHost {
                 let (x, y) = input.mouse();
                 return Ok(Value::Tuple(Arc::new(vec![Value::Float(x), Value::Float(y)])));
             }
+            "window.view" => {
+                let (left, top, scale) = window.view();
+                return Ok(Value::Tuple(Arc::new(vec![Value::Float(left), Value::Float(top), Value::Float(scale)])));
+            }
+            "window.text_width" => return Ok(Value::Float(tanda_window::text_size(float(args, 1)?, text(args, 2)?).0)),
             "window.wheel" => return Ok(Value::Float(input.wheel().1)),
             "window.clicked" => return Ok(Value::Bool(input.button_pressed(button(args)?))),
             "window.dragging" => return Ok(Value::Bool(input.button_held(button(args)?))),
@@ -222,6 +227,10 @@ impl LocalHost {
             "window.rect" => {
                 let [x, y, width, height] = floats(args, 1)?;
                 canvas.rect(Rect::new(x, y, width, height), color(args, 5)?);
+            }
+            "window.round_rect" => {
+                let [x, y, width, height, radius] = floats(args, 1)?;
+                canvas.round_rect(Rect::new(x, y, width, height), radius, color(args, 6)?);
             }
             "window.circle" => {
                 let [x, y, radius] = floats(args, 1)?;

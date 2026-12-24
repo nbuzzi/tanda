@@ -1,12 +1,12 @@
 ---
 title: Funciones incluidas
-description: Las 231 funciones y métodos incluidos, con sus tipos y lo que tocan.
+description: Las 234 funciones y métodos incluidos, con sus tipos y lo que tocan.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 231. `tanda builtins PALABRA` busca lo mismo en la terminal.
+Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 234. `tanda builtins PALABRA` busca lo mismo en la terminal.
 
 `[T].map(fn(T) -> U) -> [U]` es un método: se llama `xs.map(f)`. `T`, `U`, `K`, `V` y `E` son cualquier tipo. Una función sin punto adelante también se puede llamar como método de su primer argumento: `read(p)` y `p.read()` son lo mismo. Un rango sirve donde sirve una lista de Int.
 
@@ -321,11 +321,14 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-window-dragging">Window.<b>dragging</b>(Str) <i>-&#62;</i> Bool</code> | `read` | Dice si un botón del mouse está apretado ahora. |
 | <code id="fn-window-clear">Window.<b>clear</b>(Str)</code> | `read` | Llena todo el lienzo. Los colores son `"#ff8800"`, `"#ff880080"` con alfa, o un nombre como `"red"`. |
 | <code id="fn-window-rect">Window.<b>rect</b>(Float, Float, Float, Float, Str)</code> | `read` | Un rectángulo lleno: `w.rect(x, y, width, height, color)`, con x e y en su esquina superior izquierda. |
+| <code id="fn-window-round_rect">Window.<b>round_rect</b>(Float, Float, Float, Float, Float, Str)</code> | `read` | Un rectángulo lleno con esquinas redondas: `w.round_rect(x, y, width, height, radius, color)`. El radio es como máximo la mitad del lado más corto. |
 | <code id="fn-window-circle">Window.<b>circle</b>(Float, Float, Float, Str)</code> | `read` | Un círculo lleno: `w.circle(x, y, radius, color)`, con x e y en el centro. |
 | <code id="fn-window-line">Window.<b>line</b>(Float, Float, Float, Float, Float, Str)</code> | `read` | Una línea de este ancho: `w.line(x1, y1, x2, y2, width, color)`. |
 | <code id="fn-window-polygon">Window.<b>polygon</b>([(Float, Float)], Str)</code> | `read` | Una forma llena con estas esquinas, 4096 como máximo: `w.polygon([(0.0, 0.0), (9.0, 0.0), (0.0, 9.0)], "red")`. |
 | <code id="fn-window-text">Window.<b>text</b>(Float, Float, Float, Str, Str)</code> | `read` | Escribe un texto: `w.text(x, y, size, text, color)`, con x e y en su esquina superior izquierda. `size` es el alto de una línea en píxeles. |
+| <code id="fn-window-text_width">Window.<b>text_width</b>(Float, Str) <i>-&#62;</i> Float</code> | `read` | Cuánto va a medir de ancho un texto: `w.text_width(size, text)`. En el medio del lienzo empieza en `(width - w.text_width(size, text)) / 2.0`. De varias líneas cuenta la más ancha. |
 | <code id="fn-window-image">Window.<b>image</b>(Image, Float, Float)</code> | `read` | Dibuja una imagen que hizo `image`, con su esquina superior izquierda acá. |
+| <code id="fn-window-view">Window.<b>view</b>() <i>-&#62;</i> (Float, Float, Float)</code> | `read` | Dónde está el lienzo en la ventana: izquierda, arriba y escala, en píxeles de la ventana. Es para una biblioteca que dibuja en la ventana; cambia con el tamaño de la ventana. |
 | <code id="fn-window-handle">Window.<b>handle</b>() <i>-&#62;</i> Ptr</code> | `lib` | El número de la ventana en el sistema, para una biblioteca que dibuja en ella: el HWND en Windows. En un test es `Ptr::NULL`. |
 
 ## Registros que devuelven

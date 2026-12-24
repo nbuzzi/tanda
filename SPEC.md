@@ -283,8 +283,9 @@ canvas from its left upper corner, also those of the mouse. What lies outside is
   `w.mouse()` the place of the mouse, which can lie outside of the canvas.
 - **Keys** are named by their place on an English keyboard: `"a"`, `"1"`, `"left"`, `"space"`, `"enter"`, `"escape"`, `"f1"`, `"pad_1"`; `"shift"`, `"ctrl"`, `"alt"` and `"super"` are both keys of that name, and `"left_shift"` is one. **Buttons** are `"left"`,
   `"middle"` and `"right"`. **Colors** are `"#ff8800"`, `"#f80"`, `"#ff880080"` with alpha, or black, white, gray, red, green, blue, yellow, orange, purple, pink, cyan and brown. A text that is none of these is C010 when it is a literal, and otherwise R004.
-- `w.clear(color)`, `w.rect(x, y, width, height, color)`, `w.circle(x, y, radius, color)` with x and y in the middle, `w.line(x1, y1, x2, y2, width, color)`, `w.polygon([(x, y)], color)` with at most 4096 corners, and `w.text(x, y, size, text, color)`,
-  where `size` is the height of a line.
+- `w.clear(color)`, `w.rect(x, y, width, height, color)`, `w.round_rect(x, y, width, height, radius, color)`, `w.circle(x, y, radius, color)` with x and y in the middle, `w.line(x1, y1, x2, y2, width, color)`, `w.polygon([(x, y)], color)` with at most 4096 corners, and `w.text(x, y, size, text, color)`,
+  where `size` is the height of a line. `w.text_width(size, text)` is how wide it will be; the digits are all as wide as each other.
+- Edges are smooth: a pixel that a shape covers in part gets a part of the color, so whole numbers are sharp. The letters are in `tanda`: Latin with its accents, and any other is an empty box. Pixels are the same on every system.
 - `image(width, height, rgba)` makes a picture from Bytes, 4 for each pixel, row by row from the top, and `w.image(image, x, y)` draws it. It needs no `needs`. Windows and images that are open have at most 128 million pixels together: R009.
 - **The end of a window.** When its user closes it, `w.is_open()` is false from the next `show()` on. That is no error, and neither is what the program still draws, so it comes to a good end and its files are written. After 600 more calls of `show()` it is
   R010, because a program that does not look would never end. After `w.close()` everything but `is_open()` is R010. The host closes windows at the end of the run, after everything else that is open.
@@ -292,6 +293,7 @@ canvas from its left upper corner, also those of the mouse. What lies outside is
 - **In a `test`** a window has no screen and nobody has to allow it. `show()` does not wait there and gives 0 and then always 1/60, so a test is the same on every computer. Nobody presses a key.
 - **Time.** A window counts for the limit of 60 s as anything else, so a game is started with `--seconds 0`. The message of R009 says so.
 - Inside of `par_map` windows are R011: what is drawn would come in any order. `image` works there.
+- `w.view()` is `(left, top, scale)` of the canvas in the window, in pixels of the window. All are 0 when nothing of it is seen. It changes when the user changes the size of the window.
 - `w.handle()` is a Ptr for a library that puts something of its own into the window: the HWND on Windows, the number of the window on X11, and `Ptr::NULL` in a test. It needs `lib`, declared and allowed.
 - Windows and Linux with X11 or Xwayland. Everywhere else `window` is R012.
 

@@ -188,6 +188,13 @@ impl Window {
         shown
     }
 
+    /// Where the canvas stands in the window: its left upper corner in pixels of the screen, and how much bigger it is there. All are 0
+    /// when nothing of it can be seen.
+    pub fn view(&self) -> (f64, f64, f64) {
+        let place = fit::place((self.canvas.width(), self.canvas.height()), self.inside);
+        (f64::from(place.x), f64::from(place.y), f64::from(place.width) / f64::from(self.canvas.width()))
+    }
+
     /// Gives the canvas to the system.
     fn give(&mut self) -> Result<(), Error> {
         let (width, height) = self.inside;

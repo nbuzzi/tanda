@@ -37,7 +37,7 @@ impl Word {
             "window.polygon" => (2, Word::Color),
             "window.circle" => (4, Word::Color),
             "window.rect" | "window.text" => (5, Word::Color),
-            "window.line" => (6, Word::Color),
+            "window.line" | "window.round_rect" => (6, Word::Color),
             _ => return None,
         })
     }

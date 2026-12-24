@@ -1,12 +1,12 @@
 ---
 title: Builtin functions
-description: All 231 builtin functions and methods, with their types and what they touch.
+description: All 234 builtin functions and methods, with their types and what they touch.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 231. `tanda builtins WORD` finds the same in the terminal.
+This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 234. `tanda builtins WORD` finds the same in the terminal.
 
 `[T].map(fn(T) -> U) -> [U]` is a method: it is called as `xs.map(f)`. `T`, `U`, `K`, `V` and `E` stand for any type. A function without a dot in front can also be called as a method of its first argument: `read(p)` and `p.read()` are the same. A range works wherever a list of Int does.
 
@@ -321,11 +321,14 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-window-dragging">Window.<b>dragging</b>(Str) <i>-&#62;</i> Bool</code> | `read` | Tells whether a button of the mouse is down now. |
 | <code id="fn-window-clear">Window.<b>clear</b>(Str)</code> | `read` | Fills the whole canvas. Colors are `"#ff8800"`, `"#ff880080"` with alpha, or a name such as `"red"`. |
 | <code id="fn-window-rect">Window.<b>rect</b>(Float, Float, Float, Float, Str)</code> | `read` | A filled rectangle: `w.rect(x, y, width, height, color)`, with x and y at its left upper corner. |
+| <code id="fn-window-round_rect">Window.<b>round_rect</b>(Float, Float, Float, Float, Float, Str)</code> | `read` | A filled rectangle with round corners: `w.round_rect(x, y, width, height, radius, color)`. The radius is at most half of the shorter side. |
 | <code id="fn-window-circle">Window.<b>circle</b>(Float, Float, Float, Str)</code> | `read` | A filled circle: `w.circle(x, y, radius, color)`, with x and y in the middle. |
 | <code id="fn-window-line">Window.<b>line</b>(Float, Float, Float, Float, Float, Str)</code> | `read` | A line of this width: `w.line(x1, y1, x2, y2, width, color)`. |
 | <code id="fn-window-polygon">Window.<b>polygon</b>([(Float, Float)], Str)</code> | `read` | A filled shape with these corners, 4096 at most: `w.polygon([(0.0, 0.0), (9.0, 0.0), (0.0, 9.0)], "red")`. |
 | <code id="fn-window-text">Window.<b>text</b>(Float, Float, Float, Str, Str)</code> | `read` | Writes a text: `w.text(x, y, size, text, color)`, with x and y at its left upper corner. `size` is the height of a line in pixels. |
+| <code id="fn-window-text_width">Window.<b>text_width</b>(Float, Str) <i>-&#62;</i> Float</code> | `read` | How wide a text will be: `w.text_width(size, text)`. In the middle of the canvas it begins at `(width - w.text_width(size, text)) / 2.0`. Of several lines the widest counts. |
 | <code id="fn-window-image">Window.<b>image</b>(Image, Float, Float)</code> | `read` | Draws a picture that `image` made, with its left upper corner here. |
+| <code id="fn-window-view">Window.<b>view</b>() <i>-&#62;</i> (Float, Float, Float)</code> | `read` | Where the canvas stands in the window: left, top and scale, in pixels of the window. For a library that draws into the window; it changes with the size of the window. |
 | <code id="fn-window-handle">Window.<b>handle</b>() <i>-&#62;</i> Ptr</code> | `lib` | The number of the window in the system, for a library that draws into it: the HWND on Windows. It is `Ptr::NULL` in a test. |
 
 ## Records that builtins give back
