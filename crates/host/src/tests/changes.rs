@@ -1962,3 +1962,18 @@ fn all_this_holds_on_a_disk_without_numbers_for_files() {
     let out = String::from_utf8_lossy(&done.stdout);
     assert!(done.status.success() && out.contains("test result: ok"), "{out}");
 }
+
+/// The only one that really waits for the disk
+#[test]
+fn a_save_that_waits_for_the_disk_works() {
+    disk::trouble::WAITS.set(true);
+    let p = Project::new(&BEFORE);
+    let first = whole(&p);
+    for steps in CHANGES {
+        steps.iter().for_each(|step| drop(p.ok(step[0], &step[1..])));
+        p.ok("save", &[]);
+        p.undo();
+        assert_eq!(whole(&p), first, "{steps:?}");
+    }
+    disk::trouble::WAITS.set(false);
+}

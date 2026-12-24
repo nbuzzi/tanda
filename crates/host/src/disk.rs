@@ -260,13 +260,13 @@ pub fn settle(path: &Path) -> io::Result<()> {
     std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
     match options.open(path) {
         Err(e) if cfg!(windows) && e.kind() == PermissionDenied => Ok(()),
-        file => file.and_then(|file| if file.metadata()?.is_file() { file.sync_all() } else { Ok(()) }),
+        file => file.and_then(|file| if file.metadata()?.is_file() && trouble::waits() { file.sync_all() } else { Ok(()) }),
     }
 }
 
 /// The same for the names in a folder. The disks of Windows keep these in order by themselves, and some others cannot do it.
 pub fn settle_folder(path: &Path) {
-    if cfg!(unix) {
+    if cfg!(unix) && trouble::waits() {
         let _ = File::open(path).and_then(|folder| folder.sync_all());
     }
 }
@@ -390,6 +390,11 @@ pub mod trouble {
     pub fn other_disk() -> bool {
         OTHER_DISK.get()
     }
+    thread_local!(pub static WAITS: Cell<bool> = const { Cell::new(false) });
+    /// Tests cut between steps and not the power, so they do not wait for the disk. One of them does.
+    pub fn waits() -> bool {
+        WAITS.get()
+    }
     /// Files have no numbers, as on FAT.
     pub fn no_ids() -> bool {
         static NO: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -420,6 +425,10 @@ pub mod trouble {
     #[inline]
     pub fn other_disk() -> bool {
         false
+    }
+    #[inline]
+    pub fn waits() -> bool {
+        true
     }
     #[inline]
     pub fn no_ids() -> bool {
