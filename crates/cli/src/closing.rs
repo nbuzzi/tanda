@@ -1,5 +1,7 @@
 //! Closing the console window, logging off and shutting down, on Windows. The system ends the process as soon as its handler for these
 //! returns, so the one of `ctrlc`, which only wakes up another thread, is not enough for them.
+//!
+//! For logging off and shutting down Windows does not call it in a process that has opened a window: that one is told, see `on_stop`.
 use std::sync::OnceLock;
 use std::time::Duration;
 use windows_sys::Win32::Foundation::{BOOL, FALSE};

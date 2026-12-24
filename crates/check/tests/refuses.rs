@@ -384,7 +384,8 @@ fn windows() {
     with("w.write(\"a\")", &["C021"]);
     has("fn f(w: Window) { w.handle(); }\nneeds window\nf(window(\"a\", 1, 1))", &["C060", "needs lib"]);
     has("needs window, lib\nlet w = window(\"a\", 1, 1); [1].par_map(|x| w.handle())", &["C062"]);
-    has("fn f() requires { window(\"a\", 1, 1).is_open() } { }\n1", &["C061", "may not open a window"]);
+    let contract = errors("fn f() requires { window(\"a\", 1, 1).is_open() } { }\n1");
+    assert!(contract[0].code == "C061" && contract[0].msg.contains("may not open a window"), "{contract:?}");
     has("struct Window { x: Int }\n1", &["C011", "is a type of the language"]);
     // What is not written out is looked at when the program runs.
     common::ok("fn f(w: Window, key: Str) -> Bool { w.held(key) && w.held(f\"{key}\") }\n1");

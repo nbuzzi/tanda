@@ -108,7 +108,12 @@ fn sides(args: &[Value], from: usize) -> Result<(u32, u32), Error> {
         }),
         _ => Err(wrong()),
     };
-    Ok((side(from)?, side(from + 1)?))
+    let (width, height) = (side(from)?, side(from + 1)?);
+    if u64::from(width) * u64::from(height) > tanda_window::MAX_PIXELS {
+        let most = tanda_window::MAX_PIXELS;
+        return Err(Error::new("R001", format!("a picture of {width} by {height} is too big: at most {most} pixels together")));
+    }
+    Ok((width, height))
 }
 
 fn corners(value: Option<&Value>) -> Result<Vec<(f64, f64)>, Error> {

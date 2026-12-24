@@ -587,7 +587,7 @@ impl<'a> Parser<'a> {
     fn needs(&mut self) -> P<()> {
         self.bump();
         loop {
-            let kind = self.name("read, write, exec, net, env or lib")?;
+            let kind = self.name("read, write, exec, net, listen, env, lib or window")?;
             let mut args = vec![];
             if self.is("(") {
                 args = self

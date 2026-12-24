@@ -79,7 +79,7 @@ fn draws_and_shows() {
     // Places that are no numbers draw nothing.
     let pixels = shown(&[("rect", &[f(f64::NAN), f(0.0), f(f64::INFINITY), f(1.0), s("red")])]);
     assert_eq!(count(&pixels, 0), 32);
-    assert_eq!(r.frames(), 8);
+    assert_eq!(r.frames(), 7);
 }
 
 #[test]

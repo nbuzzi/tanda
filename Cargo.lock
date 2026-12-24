@@ -935,6 +935,7 @@ dependencies = [
  "similar",
  "tanda-core",
  "tanda-ffi",
+ "tanda-window",
  "tempfile",
  "ureq",
  "url",

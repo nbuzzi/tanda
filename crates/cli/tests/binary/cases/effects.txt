@@ -363,16 +363,22 @@ a
 needs window
 window("a", 10, 10).show()
 --- 1
+R011 2:1 cannot open a window: the user has not allowed it; the option --allow-window allows it
+window("a", 10, 10).show()
 
 === a plan opens no window | --allow-window --plan
 needs window
 window("a", 10, 10).show()
 --- 1
+R011 2:1 cannot open a window: this is only a plan, and what its user does cannot be known without it
+window("a", 10, 10).show()
 
 === no window inside of par_map | --allow-window
 needs window
 [1].par_map(|n| { window("a", 10, 10); n })
 --- 1
+R011 2:19 a window cannot be used inside of par_map: what is drawn first would be different each time
+[1].par_map(|n| { window("a", 10, 10); n })
 
 === a test has a window without a screen | test
 needs window
@@ -398,3 +404,7 @@ test "a closed one" {
   w.show();
 }
 --- 1
+FAILED a closed one
+R010 21:3 this Window is closed
+w.show();
+1 passed, 1 failed
