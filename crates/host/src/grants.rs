@@ -163,11 +163,14 @@ pub fn refused(msg: String) -> Error {
 pub fn not_allowed(msg: String, effect: Effect, name: &str) -> Error {
     let word = effect.word();
     let plain = |c: char| c.is_alphanumeric() || "-_./:*[]\\".contains(c);
-    let option = match name {
-        // The option has several names with commas between them, so this one cannot be named.
-        _ if name.trim() != name || name.is_empty() || name.contains(|c: char| c == ',' || c.is_control()) => format!("--allow-{word}"),
-        _ if name.chars().all(plain) => format!("--allow-{word}={name}"),
-        _ => format!("\"--allow-{word}={name}\""),
+    // The option has several names with commas between them, so this one cannot be named. Without a name it would allow everything,
+    // which nobody should do because of a message.
+    if name.trim() != name || name.is_empty() || name.contains(|c: char| c == ',' || c.is_control()) {
+        return refused(msg);
+    }
+    let option = match name.chars().all(plain) {
+        true => format!("--allow-{word}={name}"),
+        false => format!("\"--allow-{word}={name}\""),
     };
     refused(format!("{msg}; the option {option} allows it"))
 }

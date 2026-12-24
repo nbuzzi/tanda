@@ -327,7 +327,8 @@ fn what_is_not_allowed_names_its_option() {
     ends(p.run("exec", "git", &[]).unwrap_err(), "--allow-exec=git");
     ends(p.run("exec", "./my tool", &[]).unwrap_err(), "\"--allow-exec=./my tool\"");
     // A comma separates names, so this one cannot be allowed alone.
-    ends(p.run("exec", "a,b", &[]).unwrap_err(), "--allow-exec");
+    // No option names this one, and the one that allows everything is never proposed.
+    assert!(!p.run("exec", "a,b", &[]).unwrap_err().msg.contains("--allow"));
     for (effect, scope, option) in [
         (Effect::Net, "https://API.x.com/v1", "--allow-net=api.x.com:443"),
         (Effect::Net, "*.x.com", "--allow-net=*.x.com"),
