@@ -166,7 +166,7 @@ impl<'e> Lower<'e> {
         if let ("list.push", [value]) = (name, args) {
             let vals = self.go(value)?;
             self.hold(&vals);
-            let mut spot = self.walk(place, &indexes, false)?;
+            let mut spot = self.walk(place, &indexes)?;
             if spot.in_reach() {
                 self.given(mark, &vals);
                 self.push(&mut spot, &vals);
@@ -181,7 +181,7 @@ impl<'e> Lower<'e> {
             let vals = self.look(arg, &later[i + 1..], Some(place.slot))?;
             all.push((self.id(&arg.ty), vals));
         }
-        let mut spot = self.walk(place, &indexes, name == "json.set")?;
+        let mut spot = self.walk(place, &indexes)?;
         if spot.in_reach() && name == "list.pop" {
             let out = self.pop(&mut spot, ty)?;
             self.give_back(mark);

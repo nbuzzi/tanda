@@ -224,7 +224,7 @@ impl<'e> Lower<'e> {
         new: &[Val],
         mark: usize,
     ) -> Option<()> {
-        let mut spot = self.walk(place, indexes, value.ty == Type::Json)?;
+        let mut spot = self.walk(place, indexes)?;
         if !spot.rest.is_empty() {
             let what = What::Set(spot.path(), op);
             let mut args = spot.left(indexes);
@@ -278,11 +278,9 @@ impl<'e> Lower<'e> {
 
     // Places
 
-    /// Goes along a path as far as records and lists reach, and makes each block on the way the own one of the variable. With `json` some
-    /// data is put there. The runtime looks how deep it is, for which it counts the indexes at the end of the path, so it gets all of them.
-    pub fn walk(&mut self, place: &'e Place, indexes: &[(u32, Vec<Val>)], json: bool) -> Option<Spot> {
-        let last = place.path.iter().rev().take_while(|step| matches!(step, hir::Step::Index(_))).count();
-        let end = place.path.len() - if json { last } else { 0 };
+    /// Goes along a path as far as records and lists reach, and makes each block on the way the own one of the variable. The steps inside of
+    /// maps and Json data are left for the runtime.
+    pub fn walk(&mut self, place: &'e Place, indexes: &[(u32, Vec<Val>)]) -> Option<Spot> {
         let slot = self.slot(place.slot);
         let mut spot = Spot { memory: None, first: slot.first, layout: 0, part: 0, ty: slot.ty, rest: vec![], indexes: 0 };
         for (i, step) in place.path.iter().enumerate() {
@@ -298,7 +296,7 @@ impl<'e> Lower<'e> {
                     spot.part += from;
                     spot.ty = ty;
                 }
-                (hir::Step::Index(_), Type::List(item)) if i < end => {
+                (hir::Step::Index(_), Type::List(item)) => {
                     let at = indexes[spot.indexes].1[0];
                     // Whether it is there does not depend on whose list it is.
                     let list = self.spot_values(&mut spot)[0];
@@ -413,6 +411,8 @@ impl<'e> Lower<'e> {
         let types = args.iter().map(|(id, _)| *id).collect();
         self.tables.calls.push(Call { what, args: types, place: Some(spot.ty), result });
         let old = self.read(spot, 0);
+        let null = self.b.zero(Kind::Ptr);
+        self.put(spot, 0, null);
         let mut all = vec![self.b.int(self.tables.calls.len() as i64 - 1), self.site(), self.b.int(1), old];
         for (_, vals) in args {
             all.extend(self.words(vals));

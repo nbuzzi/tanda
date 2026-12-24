@@ -244,7 +244,7 @@ let mut m = {\"a\": [1], \"b\": [2, 3]}; let mut deep = {k: {\"x\": [p]}, n: (1,
     }
 }
 
-/// Data may have 256 levels, and what is around the place counts.
+/// Data may have 256 levels, and data around the place counts.
 #[test]
 fn deep_data() {
     let data = "let mut j: Json = 1; for _ in 0..255 { let k: Json = [j]; j = k; } let mut js: [Json] = [1, \"b\"]; let mut r = {j: js, one: js[0]};\n";
@@ -266,6 +266,15 @@ fn deep_data() {
         "js[5] = j;",
         "js.push(j); js.len()",
         "let x: Json = js; js[0] = x; js[1] = js[0]; js",
+        "let mut m: {Str: Json} = {:}; m[\"a\"] = j; m.len()",
+        "let mut m = {\"a\": js}; m[\"a\"][0] = [j];",
+        "let mut m = {\"a\": {xs: js}}; m[\"a\"].xs[0] = j; m.len()",
+        "let o: Json = {a: 1}; let mut m = {\"a\": [o]}; m[\"a\"][0][\"a\"] = j[0]; m.len()",
+        "let o: Json = {a: 1}; let mut m = {\"a\": [o]}; m[\"a\"][0][\"a\"] = j;",
+        "let o: Json = [[1]]; let mut xs = [o]; xs[0][0][0] = j[0][0]; xs.len()",
+        "let o: Json = [[1]]; let mut xs = [o]; xs[0][0][0] = j[0];",
+        "let o: Json = {b: 1}; let mut m: {Str: Json} = {\"a\": o}; m[\"a\"].set(\"b\", j[0]); m[\"a\"].set(\"b\", j);",
+        "let (_, mut t) = (1, (js, 1)); t.0[0] = j; t.0.len()",
     ] {
         same(&format!("{data}{source}"));
     }
