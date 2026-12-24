@@ -11,6 +11,7 @@ mod net;
 mod patch;
 mod paths;
 mod project;
+mod proxy;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -95,7 +96,7 @@ pub struct LocalHost {
     tree: RwLock<Tree>,
     printed: Mutex<Vec<String>>,
     started: Mutex<Vec<String>>,
-    agent: OnceLock<ureq::Agent>,
+    ways: OnceLock<proxy::Ways>,
     /// Read once, and the same for every call
     input: OnceLock<Result<Value, Error>>,
 }
@@ -117,7 +118,7 @@ impl LocalHost {
             options,
             printed: Mutex::default(),
             started: Mutex::default(),
-            agent: OnceLock::new(),
+            ways: OnceLock::new(),
             input: OnceLock::new(),
         })
     }
@@ -387,18 +388,20 @@ impl LocalHost {
             return Err(refused(format!("cannot send a {method}: this is only a plan, and it would change something somewhere else")));
         }
         let declared = self.declared().net.clone();
-        let allowed = |url: &url::Url| {
+        let ways = self.ways.get_or_init(proxy::Ways::of_environment);
+        let way = |url: &url::Url| {
             let (host, port) = net::place(url)?;
             if !self.allowed.net.has(|r| r.allows(&host, port)) {
                 let name = if url.port().is_some() { format!("{host}:{port}") } else { host };
                 return Err(not_allowed(format!("cannot reach {name}: the user has not allowed it"), Effect::Net, &name));
             }
-            match declared.has(|r| r.allows(&host, port)) {
-                true => Ok(()),
-                false => Err(undeclared(Effect::Net, &host, &declared)),
+            if !declared.has(|r| r.allows(&host, port)) {
+                return Err(undeclared(Effect::Net, &host, &declared));
             }
+            // The program does not know the proxy, so only the user is asked for it.
+            ways.to(url, |host, port| self.allowed.net.has(|r| r.allows(host, port)))
         };
-        let resp = net::fetch(self.agent.get_or_init(net::agent), address, ask, &allowed, self.options.file_bytes, self.left()?)?;
+        let resp = net::fetch(address, ask, &way, self.options.file_bytes, self.left()?)?;
         let headers = resp.headers.into_iter().map(|(k, v)| (tanda_core::value::Key(Value::str(k)), Value::str(v))).collect();
         Ok(record("Resp", vec![Value::Int(resp.status), Value::str(resp.body), Value::Map(Arc::new(headers))]))
     }

@@ -59,6 +59,7 @@ En [Funciones incluidas](/es/builtins/) cada función dice qué efecto tiene. `r
 
 - `"example.com"` abarca este host en todos los puertos, `"example.com:8080"` solo este puerto, y `"*.example.com"` todos los hosts que están debajo, pero no `example.com`.
 - Cada redirección se verifica de la misma manera, y una de `https` a `http` se rechaza.
+- Un proxy del entorno (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`) también tiene que estar permitido, con su host y su puerto: `--allow-net=api.github.com,proxy.example.com:3128`. Si no, no se envía nada, y el mensaje nombra la opción. A los hosts de `NO_PROXY` se llega sin él.
 
 ### Programas
 

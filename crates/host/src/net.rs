@@ -144,17 +144,11 @@ fn leads(url: &Url, location: &HeaderValue) -> Result<Url, String> {
     Ok(next)
 }
 
-pub fn agent() -> ureq::Agent {
-    let config = ureq::Agent::config_builder().max_redirects(0).max_redirects_will_error(false).http_status_as_error(false);
-    config.user_agent(concat!("tanda/", env!("CARGO_PKG_VERSION"))).build().into()
-}
-
-/// `allowed` is asked for every address, before anything is sent there.
-pub fn fetch(
-    agent: &ureq::Agent,
+/// `way` is asked for every address, before anything is sent, and gives what sends it when that is allowed.
+pub fn fetch<'a>(
     address: &str,
     ask: Ask,
-    allowed: &dyn Fn(&Url) -> Result<(), Error>,
+    way: &dyn Fn(&Url) -> Result<&'a ureq::Agent, Error>,
     max: u64,
     time: Duration,
 ) -> Result<Resp, Error> {
@@ -179,7 +173,7 @@ pub fn fetch(
     let end = std::time::Instant::now() + time.min(Duration::from_secs(SECONDS));
     let mut from: Option<Url> = None;
     for _ in 0..=HOPS {
-        allowed(&url).map_err(|e| match &from {
+        let agent = way(&url).map_err(|e| match &from {
             Some(from) => Error::new(e.code, format!("{from} leads elsewhere: {}", e.msg)),
             None => e,
         })?;
