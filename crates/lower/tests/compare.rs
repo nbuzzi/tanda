@@ -5,17 +5,14 @@ use tanda_vm::Limits;
 
 /// Runs a program with every limit of steps below what it takes, as far as there are few, and with few calls inside of each other.
 fn everywhere(source: &str) {
-    let out = same(source);
-    let few = out.steps.min(40);
-    for steps in (0..few).chain((1..8).map(|part| out.steps * part / 8)) {
-        same_with(source, &Limits { steps, ..Limits::default() });
-    }
-    for few in 0..4 {
-        same_with(source, &Limits { depth: few, ..Limits::default() });
-    }
-    for items in [2, 5, 40] {
-        same_with(source, &Limits { items, ..Limits::default() });
-    }
+    same_with(source, |out| {
+        let steps = (0..out.steps.min(40)).chain((1..8).map(|part| out.steps * part / 8));
+        let steps = steps.map(|steps| Limits { steps, ..Limits::default() });
+        let depth = (0..4).map(|depth| Limits { depth, ..Limits::default() });
+        let items = [2, 5, 40].map(|items| Limits { items, ..Limits::default() });
+        let bytes = [3, 6000].map(|bytes| Limits { bytes, ..Limits::default() });
+        steps.chain(depth).chain(items).chain(bytes).collect()
+    });
 }
 
 /// `PROGRAM=file cargo test -p tanda-lower --test compare one -- --nocapture`
@@ -192,6 +189,20 @@ let mut m = {\"a\": [1], \"b\": [2, 3]}; let mut deep = {k: {\"x\": [p]}, n: (1,
         "let mut j = \"[1]\".json(); j[0] = j; j[0][0] = j; j[3] = 1;", "let mut js: [Json] = [1, \"a\"]; js[1] = js[0]; js[0] = \"b\"; js",
     ] {
         everywhere(&format!("{data}{source}"));
+    }
+}
+
+/// Data may have 256 levels, and what is around the place counts.
+#[test]
+fn deep_data() {
+    let data = "let mut j: Json = 1; for _ in 0..255 { let k: Json = [j]; j = k; } let mut js: [Json] = [1, \"b\"]; let mut r = {j: js, one: js[0]};\n";
+    for source in [
+        "js[0] = j; js", "js[0] = j[0]; js.len()", "js[0] = [j]; js", "r.one = [j]; r.one.list().len()", "r.j[1] = j; r", "r.j[1] = j[0]; r.j.len()",
+        "js[0].set(\"a\", 1);", "let mut o = \"{}\".json(); o[\"a\"] = j; o", "let mut o = \"{}\".json(); o.set(\"a\", j[0]); o.set(\"b\", j);",
+        "let mut os = [\"{}\".json()]; os[0].set(\"a\", j[0]);", "let mut os = [\"{}\".json()]; os[0].set(\"a\", j[0][0]); os.len()", "let mut m = {\"a\": js}; m[\"a\"][0] = j;",
+        "let x: Json = [[j]]; x", "let x: Json = {a: j}; x", "js[5] = j;", "js.push(j); js.len()", "let x: Json = js; js[0] = x; js[1] = js[0]; js",
+    ] {
+        same(&format!("{data}{source}"));
     }
 }
 

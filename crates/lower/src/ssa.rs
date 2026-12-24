@@ -365,6 +365,9 @@ impl Build {
         }
         for draft in &mut self.blocks {
             draft.insts.iter_mut().for_each(|inst| operands(&mut inst.op, &mut |v| *v = is[*v as usize]));
+            // Only now it is known that some variables are always empty.
+            let known = &self.known;
+            draft.insts.retain(|inst| !matches!(inst.op, Op::Retain(v) | Op::Release(v) if known[v as usize] == Known::Free));
             if let Some(end) = &mut draft.end {
                 end_operands(end, &mut |v| *v = is[*v as usize]);
             }

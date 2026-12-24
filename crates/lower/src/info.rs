@@ -25,6 +25,9 @@ pub struct Info {
 }
 
 const NEVER: u32 = u32::MAX;
+/// In a function where more variables than this are handed over, none is. What an error has to give back changes with each of them, so the
+/// code for errors would grow with the square of the program.
+const MOST: usize = 64;
 
 impl Info {
     fn new(slots: u32) -> Info {
@@ -38,7 +41,7 @@ impl Info {
         if !func.ensures.is_empty() {
             info.last[func.result_slot as usize] = null();
         }
-        info
+        info.few()
     }
 
     pub fn of_lambda(lambda: &Lambda) -> Info {
@@ -46,12 +49,24 @@ impl Info {
         let captured = lambda.params as usize..lambda.params as usize + lambda.captures.len();
         info.home[captured].fill(NEVER);
         info.walk(&lambda.body);
-        info
+        info.few()
+    }
+
+    fn few(mut self) -> Info {
+        if self.last.iter().filter(|e| !e.is_null()).count() > MOST {
+            self.last.fill(null());
+        }
+        self
     }
 
     /// Whether this read of the variable takes its value.
     pub fn takes(&self, e: &Expr, slot: u32) -> bool {
         std::ptr::eq(self.last[slot as usize], e) || self.replaced.contains(&(e as *const _))
+    }
+
+    /// Whether some read takes its value.
+    pub fn taken(&self, slot: u32) -> bool {
+        !self.last[slot as usize].is_null()
     }
 
     /// Whether the variable that `e` reads still has this value after `later` has run.

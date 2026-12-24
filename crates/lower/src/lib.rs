@@ -206,23 +206,26 @@ impl<'e> Lower<'e> {
             let vals = self.params(ty, &mut params);
             self.bind(slot, ty, vals, true);
         }
-        self.conditions(&f.requires, "R006", "requires", &f.name);
+        self.body(f);
+        (f.name.clone(), params)
+    }
+
+    /// Everything after the parameters. None when nothing gets to the end.
+    fn body(&mut self, f: &'e hir::Func) -> Option<()> {
+        self.conditions(&f.requires, "R006", "requires", &f.name)?;
         self.scope.exit = Exit { block: None, base: self.held.len(), ty: Some(&f.result) };
         let value = self.go_as(&f.body, &f.result);
-        if let Some(value) = self.exits(value) {
+        let mut value = self.exits(value)?;
+        if !f.ensures.is_empty() {
             let base = self.held.len();
-            let value = if f.ensures.is_empty() {
-                value
-            } else {
-                self.bind(f.result_slot, &f.result, value, true);
-                self.conditions(&f.ensures, "R007", "ensures", &f.name);
-                self.held.truncate(base);
-                self.values(f.result_slot)
-            };
-            self.give_back(0);
-            self.ret(value);
+            self.bind(f.result_slot, &f.result, value, true);
+            self.conditions(&f.ensures, "R007", "ensures", &f.name)?;
+            self.held.truncate(base);
+            value = self.values(f.result_slot);
         }
-        (f.name.clone(), params)
+        self.give_back(0);
+        self.ret(value);
+        Some(())
     }
 
     /// The code of a function value: its block, which it does not own, and then the arguments.
@@ -300,14 +303,12 @@ impl<'e> Lower<'e> {
         self.b.end(End::Ret(out));
     }
 
-    fn conditions(&mut self, conditions: &'e [Expr], code: &'static str, word: &str, name: &str) {
+    fn conditions(&mut self, conditions: &'e [Expr], code: &'static str, word: &str, name: &str) -> Option<()> {
         for (i, e) in conditions.iter().enumerate() {
             let which = if conditions.len() > 1 { format!("{word} {}", i + 1) } else { word.to_string() };
-            if self.b.here() == NOWHERE {
-                return;
-            }
-            self.check(e, None, code, format!("{which} of {name} does not hold").into());
+            self.check(e, None, code, format!("{which} of {name} does not hold").into())?;
         }
+        Some(())
     }
 
     // The module

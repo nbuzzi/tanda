@@ -101,7 +101,9 @@ impl<'e> Lower<'e> {
         for (var, v) in vars.iter().zip(&vals) {
             self.b.set(*var, *v);
             if self.b.kind(*v) == Kind::Ptr && (has || changes) {
-                self.held.push(Held::Var(*var, changes));
+                // It keeps its value when nothing changes it and no read takes it.
+                let stays = !changes && !self.scope.info.taken(slot);
+                self.held.push(if stays { Held::Name(*v) } else { Held::Var(*var, changes) });
             }
         }
         self.scope.slots[slot as usize] = Some(Slot { ty, first: vars.first().copied().unwrap_or(0) });
@@ -214,7 +216,7 @@ impl<'e> Lower<'e> {
 
     /// Puts a value, or what `op` makes of the old one and it, in a place that is inside of a variable. It takes the value from `held`.
     fn set(&mut self, place: &'e Place, indexes: &[(u32, Vec<Val>)], op: Option<BinOp>, value: &'e Expr, new: &[Val], mark: usize) -> Option<()> {
-        let mut spot = self.walk(place, indexes)?;
+        let mut spot = self.walk(place, indexes, value.ty == Type::Json)?;
         if !spot.rest.is_empty() {
             let what = What::Set(spot.path(), op);
             let mut args = spot.left(indexes);
@@ -268,8 +270,11 @@ impl<'e> Lower<'e> {
 
     // Places
 
-    /// Goes along a path as far as records and lists reach, and makes each block on the way the own one of the variable.
-    pub fn walk(&mut self, place: &'e Place, indexes: &[(u32, Vec<Val>)]) -> Option<Spot> {
+    /// Goes along a path as far as records and lists reach, and makes each block on the way the own one of the variable. With `json` some
+    /// data is put there. The runtime looks how deep it is, for which it counts the indexes at the end of the path, so it gets all of them.
+    pub fn walk(&mut self, place: &'e Place, indexes: &[(u32, Vec<Val>)], json: bool) -> Option<Spot> {
+        let last = place.path.iter().rev().take_while(|step| matches!(step, hir::Step::Index(_))).count();
+        let end = place.path.len() - if json { last } else { 0 };
         let slot = self.slot(place.slot);
         let mut spot = Spot { memory: None, first: slot.first, layout: 0, part: 0, ty: slot.ty, rest: vec![], indexes: 0 };
         for (i, step) in place.path.iter().enumerate() {
@@ -285,7 +290,7 @@ impl<'e> Lower<'e> {
                     spot.part += from;
                     spot.ty = ty;
                 }
-                (hir::Step::Index(_), Type::List(item)) => {
+                (hir::Step::Index(_), Type::List(item)) if i < end => {
                     let at = indexes[spot.indexes].1[0];
                     // Whether it is there does not depend on whose list it is.
                     let list = self.spot_values(&mut spot)[0];

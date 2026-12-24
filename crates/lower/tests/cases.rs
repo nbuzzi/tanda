@@ -3,8 +3,9 @@
 mod common;
 use common::*;
 use std::path::{Path, PathBuf};
-use tanda_core::Host;
+use tanda_core::{hir, Host};
 use tanda_host::{Allow, LocalHost, Options};
+use tanda_lower::Lowered;
 use tanda_vm::Limits;
 
 /// The project of the cases, as `crates/cli/tests/binary/main.rs` makes it
@@ -104,7 +105,7 @@ fn options(program: &Program, dir: &Path) -> (Options, Limits) {
 }
 
 /// The value or the error, the steps, what was printed, and the changes
-fn run(program: &Program, tree: &tanda_core::hir::Program, main: Option<usize>, native_code: bool, limit: &dyn Fn(&mut Limits)) -> (Out, Vec<String>, String) {
+fn run_in(program: &Program, tree: &hir::Program, main: Option<usize>, code: Option<&Lowered>, limit: Option<&dyn Fn(&mut Limits)>) -> (Out, Vec<String>, String) {
     let dir = tempfile::tempdir().unwrap();
     for (path, text) in FILES {
         let path = dir.path().join(path);
@@ -113,14 +114,16 @@ fn run(program: &Program, tree: &tanda_core::hir::Program, main: Option<usize>, 
     }
     std::fs::write(dir.path().join("binary.dat"), [0, 159, 146, 150]).unwrap();
     let (options, mut limits) = options(program, dir.path());
-    limit(&mut limits);
+    if let Some(limit) = limit {
+        limit(&mut limits);
+    }
     let host = LocalHost::new(options).unwrap();
-    let mut out = match (host.declare(&tree.needs), main) {
-        (Err(error), _) => Out { end: Err(error), steps: 0 },
-        (Ok(()), None) if native_code => native(tree, &tree.main, &host, &limits),
-        (Ok(()), None) => interpreted(tree, &host, &limits),
-        (Ok(()), Some(i)) if native_code => native(tree, &tree.tests[i].1, &host, &limits),
-        (Ok(()), Some(i)) => {
+    let result = &main.map_or(&tree.main, |i| &tree.tests[i].1).result;
+    let mut out = match (host.declare(&tree.needs), code, main) {
+        (Err(error), ..) => Out { end: Err(error), steps: 0 },
+        (Ok(()), Some(code), _) => run(code, result, &host, &limits),
+        (Ok(()), None, None) => interpreted(tree, &host, &limits),
+        (Ok(()), None, Some(i)) => {
             let end = tanda_vm::run_test(tree, i, &host, &limits);
             Out { end: end.map(|()| "()".into()), steps: 0 }
         }
@@ -133,7 +136,8 @@ fn run(program: &Program, tree: &tanda_core::hir::Program, main: Option<usize>, 
         out.end = Ok("()".into());
     }
     let place = dir.path().display().to_string();
-    let changes = if out.end.is_ok() { format!("{:?}", host.commit()) } else { String::new() };
+    // Writing them takes most of the time, so once is enough.
+    let changes = if out.end.is_ok() && limit.is_none() { format!("{:?}", host.commit()) } else { String::new() };
     (out, host.printed(), changes.replace(&place, "PROJECT"))
 }
 
@@ -147,22 +151,23 @@ fn compare(programs: Vec<Program>) {
                 let mains = std::iter::once(None).chain((0..tree.tests.len()).map(Some));
                 let mut differs = String::new();
                 for main in mains {
-                    let mut both = |limit: &dyn Fn(&mut Limits)| {
-                        let (want, found) = (run(program, &tree, main, false, limit), run(program, &tree, main, true, limit));
+                    let code = lowered(&tree, main.map_or(&tree.main, |i| &tree.tests[i].1));
+                    let mut both = |limit: Option<&dyn Fn(&mut Limits)>| {
+                        let (want, found) = (run_in(program, &tree, main, None, limit), run_in(program, &tree, main, Some(&code), limit));
                         if want != found && differs.is_empty() {
                             differs = format!("expected {want:?}\nfound    {found:?}");
                         }
                         want.0.steps
                     };
-                    let steps = both(&|_| {});
+                    let steps = both(None);
                     // Every place where the program may have to stop
                     for part in [1, 2, 3, 5, 8] {
-                        both(&|limits| limits.steps = steps.saturating_sub(1) * part / 8);
+                        both(Some(&|limits| limits.steps = steps.saturating_sub(1) * part / 8));
                     }
                     for few in 0..4 {
-                        both(&|limits| limits.depth = few);
+                        both(Some(&|limits| limits.depth = few));
                         // One of them has two items in an Option, where nobody looks until it is taken out.
-                        both(&|limits| limits.items = few + 2);
+                        both(Some(&|limits| limits.items = few + 2));
                     }
                 }
                 Some(differs)
@@ -186,6 +191,20 @@ fn compare(programs: Vec<Program>) {
     println!("{ran} of {} programs ran", programs.len());
     assert!(ran > programs.len() / 3, "only {ran} of {} programs were accepted", programs.len());
     assert!(wrong.is_empty(), "{} of {ran}\n{}", wrong.len(), wrong.join("\n\n"));
+}
+
+/// The examples of docs/steps.md: each line stands after the same beginning.
+fn counted() -> Vec<Program> {
+    let text = std::fs::read_to_string(root().join("docs/steps.md")).unwrap().replace("\r\n", "\n");
+    let part = |name: &str| text.split(&format!("```rust {name}\n")).nth(1).unwrap().split("\n```").next().unwrap().to_string();
+    let (data, lines) = (part("data"), part("counted"));
+    let lines = lines.lines().filter(|line| !line.is_empty() && !line.starts_with("//"));
+    lines.map(|line| Program { name: line.into(), options: vec![], code: format!("{data}\n{line}") }).collect()
+}
+
+#[test]
+fn examples_of_steps() {
+    compare(counted());
 }
 
 #[test]

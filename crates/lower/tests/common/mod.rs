@@ -48,8 +48,13 @@ fn out((end, steps): (Result<Value, Error>, u64)) -> Out {
 }
 
 pub fn native(program: &hir::Program, main: &hir::Func, host: &dyn Host, limits: &Limits) -> Out {
-    let Lowered { module, tables } = lowered(program, main);
-    let ty = tables.types.find(&main.result).expect("the type of the result");
+    run(&lowered(program, main), &main.result, host, limits)
+}
+
+/// Runs the first function of a module, whose result has this type.
+pub fn run(lowered: &Lowered, result: &Type, host: &dyn Host, limits: &Limits) -> Out {
+    let Lowered { module, tables } = lowered;
+    let ty = tables.types.find(result).expect("the type of the result");
     let limits = tanda_rt::Limits {
         seconds: limits.seconds,
         items: limits.items,
@@ -58,12 +63,12 @@ pub fn native(program: &hir::Program, main: &hir::Func, host: &dyn Host, limits:
         steps: limits.steps,
     };
     let checks = tanda_rt::Checks { keep: true, fail_at: None };
-    let mut run = tanda_rt::Run::new(&module, &tables, host, &limits, &checks);
-    let mut code = interp::Run::new(&module, &tanda_rt::FUNCTIONS).unwrap();
+    let mut run = tanda_rt::Run::new(module, tables, host, &limits, &checks);
+    let mut code = interp::Run::new(module, &tanda_rt::FUNCTIONS).unwrap();
     code.trace = std::env::var_os("TRACE").is_some();
     // SAFETY: the module comes from `lower`, and the context from the runtime.
     let words = unsafe { code.call(run.context(), 0, &[]) };
-    let words = words.unwrap_or_else(|wrong| panic!("{wrong}\n{}", tanda_ir::print(&module)));
+    let words = words.unwrap_or_else(|wrong| panic!("{wrong}\n{}", tanda_ir::print(module)));
     run.set_results(&words[1..]);
     out(run.end(words[0], ty))
 }
@@ -72,22 +77,28 @@ pub fn interpreted(program: &hir::Program, host: &dyn Host, limits: &Limits) -> 
     out(tanda_vm::run_counted(program, host, limits))
 }
 
-/// Runs a program both ways without a host that does anything. Gives what came out.
-pub fn same_with(source: &str, limits: &Limits) -> Out {
+/// Runs a program both ways with each of these limits, without a host that does anything. `limits` gets what came out without any.
+pub fn same_with(source: &str, limits: impl FnOnce(&Out) -> Vec<Limits> + Send) -> Out {
     deep(|| {
         let program = compiled(source);
-        let (one, two) = (Memory::default(), Memory::default());
-        let want = interpreted(&program, &one, limits);
-        let found = native(&program, &program.main, &two, limits);
-        let show = || format!("{source}\n{}", tanda_ir::print(&lowered(&program, &program.main).module));
-        assert_eq!(found, want, "{}", show());
-        assert_eq!(two.seen(), one.seen(), "{}", show());
-        want
+        let code = lowered(&program, &program.main);
+        let both = |limits: &Limits| {
+            let (one, two) = (Memory::default(), Memory::default());
+            let want = interpreted(&program, &one, limits);
+            let found = run(&code, &program.main.result, &two, limits);
+            let show = || format!("{source}\n{limits:?}\n{}", tanda_ir::print(&code.module));
+            assert_eq!(found, want, "{}", show());
+            assert_eq!(two.seen(), one.seen(), "{}", show());
+            want
+        };
+        let out = both(&Limits::default());
+        limits(&out).iter().for_each(|limits| drop(both(limits)));
+        out
     })
 }
 
 pub fn same(source: &str) -> Out {
-    same_with(source, &Limits::default())
+    same_with(source, |_| vec![])
 }
 
 /// A host that keeps files in memory and what was printed.

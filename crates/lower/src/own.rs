@@ -16,6 +16,9 @@ use tanda_ir::{Block, End, Op, Val};
 pub enum Held {
     /// One component of a variable of the program, and whether the program changes it
     Var(Var, bool),
+    /// The same of a variable that keeps its value until it ends
+    Name(Val),
+    /// A value that waits
     Val(Val),
     /// A value that grows while others wait, such as the list that `map` makes
     Temp(Var),
@@ -29,11 +32,13 @@ pub struct Level {
     root: Option<Block>,
     /// The block that releases this value and then goes to that block
     nodes: HashMap<(Block, Val), Block>,
+    /// The way of the last error: each value with its block. The next one often begins in the same way.
+    way: Vec<(Val, Block)>,
 }
 
 impl Level {
     pub fn new(base: usize) -> Level {
-        Level { base, root: None, nodes: HashMap::new() }
+        Level { base, root: None, nodes: HashMap::new(), way: vec![] }
     }
 }
 
@@ -98,7 +103,7 @@ impl Lower<'_> {
     fn held_now(&mut self, held: Held) -> Val {
         match held {
             Held::Var(var, _) | Held::Temp(var) => self.b.get(var),
-            Held::Val(v) => v,
+            Held::Name(v) | Held::Val(v) => v,
         }
     }
 
@@ -123,19 +128,32 @@ impl Lower<'_> {
         let Some(base) = self.levels.last().map(|l| l.base) else { return at };
         // What changes least comes first, which is given back last, so that many errors have the same blocks at the end of their way.
         let turn = |held: &Held| match held {
+            Held::Name(_) => 0,
             Held::Var(_, changes) => u8::from(*changes),
             Held::Val(_) | Held::Temp(_) => 2,
         };
+        let mut way = self.levels.last_mut().map(|l| std::mem::take(&mut l.way)).unwrap_or_default();
+        let mut done = 0;
         for now in 0..3 {
             for i in base..self.held.len() {
                 let held = self.held[i];
-                if turn(&held) == now {
-                    let v = self.held_now(held);
-                    if self.b.counts(v) {
-                        at = self.node(at, v);
-                    }
+                if turn(&held) != now {
+                    continue;
                 }
+                let v = self.held_now(held);
+                if !self.b.counts(v) {
+                    continue;
+                }
+                if way.get(done).is_none_or(|(before, _)| *before != v) {
+                    way.truncate(done);
+                    way.push((v, self.node(at, v)));
+                }
+                at = way[done].1;
+                done += 1;
             }
+        }
+        if let Some(level) = self.levels.last_mut() {
+            level.way = way;
         }
         at
     }
