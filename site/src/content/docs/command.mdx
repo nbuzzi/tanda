@@ -34,7 +34,7 @@ In place of `FILE`, `plan`, `check` and `test` also take `-` for a program from 
 | `--allow-lib` `--allow-lib=user32` | call functions of every library of the system, or of these. Allowing a library is allowing everything |
 | `--json` | the result as one JSON object, see [Output](/output/#json) |
 | `--all` | does not cut long results |
-| `--seconds N` | the time limit, 60 without it |
+| `--seconds N` | the time limit, 60 without it. 0 is no limit, see [a program that stays](/cookbook/#a-program-that-stays) |
 | `--steps N` | a limit on steps: calls, turns of loops, and work on big data. Unlike seconds, it is passed at the same place on every computer. Without it there is none |
 | `--plan` | the same as `tanda plan` |
 | `--fix` | with `tanda check FILE` |
@@ -158,7 +158,7 @@ list.sort_by([T], fn(T) -> U) -> [T]  // sorted by a key; equal ones keep their 
 
 ## Exit codes
 
-0 is a good end, 1 an error while running or a failed test, 2 a program that is refused or a wrong command line, and 130 a stop by Ctrl+C. The value goes to stdout and errors go to stderr. With `--json` both go to stdout.
+0 is a good end, 1 an error while running or a failed test, 2 a program that is refused or a wrong command line, and 130 a stop by Ctrl+C or a signal. The value goes to stdout and errors go to stderr. With `--json` both go to stdout.
 
 ```sh
 tanda nofile.tanda; echo "exit $?"

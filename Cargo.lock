@@ -889,6 +889,7 @@ dependencies = [
  "tanda-syntax",
  "tanda-vm",
  "tempfile",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

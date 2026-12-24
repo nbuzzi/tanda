@@ -86,7 +86,8 @@ R002 4:1 no item 5 in a list of 2
 `out/a.txt` does not exist after this run.
 
 - When another program changed a file since this one read it, the file is not overwritten: [R010](/error-codes/#r010), and nothing changes.
-- A limit of time, Ctrl+C or a cancelled call are errors like any other: no file changes.
+- A limit of time, Ctrl+C or a cancelled call are errors like any other: no file changes. Programs that were started are stopped too.
+- What `save()` wrote before the error stays, and the output lists it. `tanda undo` takes back one `save()` at a time.
 - `try { ... }` takes back what its block changed when it fails, and the program goes on.
 
 ```tanda

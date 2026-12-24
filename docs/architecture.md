@@ -103,11 +103,11 @@ stateDiagram-v2
   [*] --> Waiting: write, edit, remove ...
   Waiting --> Waiting: the program reads its own changes
   Waiting --> Nothing: error, time over, Ctrl+C
-  Waiting --> Journal: end of the program, or exec
+  Waiting --> Journal: end of the program, save, or exec
   Journal --> Changed: each file by a rename
   Journal --> Restored: an error on the way
   Changed --> Restored: the program fails after exec
-  Changed --> Kept: the program ended well
+  Changed --> Kept: the program ended well, or save
   Kept --> Restored: tanda undo
   Nothing --> [*]
   Restored --> [*]
