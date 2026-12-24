@@ -1,6 +1,6 @@
 //! A rough cut of a text into words, signs, texts and comments. The parser refuses a broken program as a whole; this never refuses
 //! anything, so it says where the cursor is while a line is being written.
-use tanda_syntax::Labels;
+use tanda_syntax::{blank, Labels};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -70,6 +70,7 @@ impl Scan<'_> {
             let (start, b) = (self.at, self.byte(0));
             match b {
                 b' ' | b'\t' | b'\r' | b'\n' => self.at += 1,
+                128.. if blank(&self.src[self.at..]) > 0 => self.at += blank(&self.src[self.at..]),
                 b'/' if self.byte(1) == b'/' => self.line(),
                 b'#' => self.line(),
                 b'/' if self.byte(1) == b'*' => self.comment(),
@@ -93,9 +94,9 @@ impl Scan<'_> {
                     }
                 }
                 _ if word_byte(b) || b >= 128 => {
-                    while word_byte(self.byte(0)) || self.byte(0) >= 128 {
-                        self.at += 1;
-                    }
+                    let rest = &self.src[start..];
+                    let ends = |(i, c): &(usize, char)| if c.is_ascii() { !word_byte(*c as u8) } else { blank(&rest[*i..]) > 0 };
+                    self.at += rest.char_indices().find(ends).map_or(rest.len(), |(i, _)| i);
                     let word = &self.bytes[start..self.at];
                     let quote = matches!(self.byte(0), b'"' | b'\'');
                     let hashes = self.bytes[self.at..].iter().take_while(|b| **b == b'#').count();
@@ -256,6 +257,8 @@ mod tests {
         assert_eq!(cut("r#\"a\"b\"# 1.5 1..2 a::b"), ["r#\"a\"b\"#", "1.5", "1", "..", "2", "a", "::", "b"]);
         assert_eq!(cut("/* a /* b */ */ x // y\nz"), ["/* a /* b */ */", "x", "// y", "z"]);
         assert_eq!(cut("'a: for c in ['x'] { break 'a; }"), ["'a", ":", "for", "c", "in", "[", "'x'", "]", "{", "break", "'a", ";", "}"]);
+        assert_eq!(cut("'a : loop { break\u{a0}'a }"), ["'a", ":", "loop", "{", "break", "'a", "}"]);
+        assert_eq!(cut("['a: for b'\u{a0}, 'c']"), ["[", "'a: for b'", ",", "'c'", "]"]);
         assert_eq!(cut("['a: for b', 'c']"), ["[", "'a: for b'", ",", "'c'", "]"]);
     }
 

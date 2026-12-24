@@ -67,7 +67,7 @@
         },
         {
           "name": "entity.name.label.tanda",
-          "match": "'[A-Za-z_]\\w*(?=:\\s*(for|while|loop)\\b[^']*('[^']*'[^']*)*$)"
+          "match": "'[A-Za-z_]\\w*(?=\\s*:\\s*(for|while|loop)\\b[^']*('[^']*'[^']*)*$)"
         }
       ]
     },

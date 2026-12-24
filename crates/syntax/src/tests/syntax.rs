@@ -104,6 +104,17 @@ fn labels_and_texts_in_single_quotes() {
         ("'a: loop' and b", "(\"a: loop\" && b)"),
         ("if x == 'a: loop' { 1 } else { 2 }", "if (x == \"a: loop\") {1} else {2}"),
         ("['a: loop', r'\\d', f'{b}', '''c''']", "[\"a: loop\", \"\\\\d\", f(b), \"c\"]"),
+        // A special space, as copied text has it, is a space.
+        ("['a: for b'\u{a0}, 'c']", "[\"a: for b\", \"c\"]"),
+        ("['a: for b'\u{2028}\u{feff} , 'c']", "[\"a: for b\", \"c\"]"),
+        ("'a: loop'\u{3000}== 'b'", "(\"a: loop\" == \"b\")"),
+        ("'a: loop'\u{a0}and\u{3000}b", "(\"a: loop\" && b)"),
+        ("'a: for x in [1] { print(x) } //'\u{a0}+ \"b\"", "(\"a: for x in [1] { print(x) } //\" + \"b\")"),
+        ("print('a: for x in [1] { } //'\u{a0}\n)", "print(\"a: for x in [1] { } //\")"),
+        ("'a:\u{a0}loop { break\u{a0}'a }", "'a: loop {break 'a}"),
+        // As in Rust
+        ("'a : loop { break 'a }", "'a: loop {break 'a}"),
+        ("['a : loop', 'b']", "[\"a : loop\", \"b\"]"),
         ("'a: loop' # don't", "\"a: loop\""),
         ("'a: it\\'s for'", "\"a: it's for\""),
         ("f\"{m['a: loop']}\"", "f(m[\"a: loop\"])"),

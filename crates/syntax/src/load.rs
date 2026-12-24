@@ -1,5 +1,5 @@
 //! `use "lib/vec.tanda";`: finds the files of a program, each of them once, and makes one tree of all.
-use crate::lexer::{lex, Lexed, Tok, Token};
+use crate::lexer::{lex, Lexed, Maybe, Tok, Token};
 use crate::parser::{declared, Parser};
 use crate::{line_start, sorted};
 use std::collections::{HashMap, HashSet};
@@ -56,6 +56,7 @@ pub fn load(sources: &mut Sources, files: &mut dyn Files) -> Result<Program, Vec
 /// One file, which begins at `from` and goes to the end of `src`
 fn parse(src: &str, from: usize, lexed: Lexed, others: &HashSet<String>) -> Result<Program, Vec<Diag>> {
     let mut errors = lexed.errors.clone();
+    let maybe = lexed.maybe.clone();
     if !lexed.open_text {
         let bad: Vec<usize> = errors.iter().map(|e| line_start(src, e)).collect();
         match Parser::new(src, from, lexed, others).program() {
@@ -65,7 +66,36 @@ fn parse(src: &str, from: usize, lexed: Lexed, others: &HashSet<String>) -> Resu
             Err(found) => errors.extend(found.into_iter().filter(|e| !bad.contains(&line_start(src, e)))),
         }
     }
-    Err(sorted(errors))
+    let mut errors = sorted(errors);
+    labels_meant(src, &maybe, &mut errors);
+    Err(errors)
+}
+
+/// A label that was read as a text gives messages about something else. The first one that comes from it says so.
+fn labels_meant(src: &str, maybe: &[Maybe], errors: &mut [Diag]) {
+    for m in maybe {
+        let name = &src[m.start..m.end];
+        let line = src[..m.start].rfind('\n').map_or(0, |i| i + 1)..src[m.after..].find('\n').map_or(src.len(), |i| m.after + i);
+        let text = &src[m.start..m.after];
+        // The brackets of the loop are missing then, wherever that is seen.
+        let torn = text.matches('{').count() != text.matches('}').count();
+        let from = |e: &&mut Diag| {
+            let at = e.span.start as usize;
+            // A text that does not end is told at its quote, and a hole at its brace.
+            let quotes = (m.hole || e.code == "P003") && line.contains(&at);
+            quotes || !m.hole && at >= m.after && (torn || src[m.after..at].trim().is_empty())
+        };
+        let Some(e) = errors.iter_mut().find(from) else { continue };
+        e.msg.push_str(&match m.hole {
+            true => format!(". If {name} is a label: a loop with a label cannot stand inside of a text"),
+            false => format!(
+                ". If {name} is a label: its line may have no other `'`, so put the body of the loop on lines of its own, and write texts with `\"`"
+            ),
+        });
+        // What repairs a text would not repair a loop.
+        e.fix = None;
+        return;
+    }
 }
 
 /// The path in a `use`, and where it stands

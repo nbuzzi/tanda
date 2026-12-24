@@ -27,6 +27,32 @@ fn says_what_was_expected() {
 }
 
 #[test]
+fn a_label_that_was_read_as_a_text() {
+    let own = "If 'a is a label: its line may have no other `'`, so put the body of the loop on lines of its own";
+    for source in ["'a: for c in ['if', ','] { if s == 'if' { break 'a } }", "let b = 1;\n'a: for x in xs { // of the dogs'\n  f(x);\n}"] {
+        let found = errors(source);
+        assert!(found.contains(own) && found.matches("is a label").count() == 1 && !found.contains(" fix: "), "{source}\n{found}");
+    }
+    let found = errors("f\"{'a: loop { break 'a 1 }}\"");
+    assert!(found.contains("If 'a is a label: a loop with a label cannot stand inside of a text"), "{found}");
+    // Where no loop is meant, nothing is said about labels.
+    for source in [
+        "['a: for b', 'c' 'd']",
+        "let x = 'a: for b c';\nlet y = ;",
+        "let x = 'a: for b c'; let y = ;",
+        "let m = {'a: loop {': 1, 2};",
+        "let x = 'it: is {'; let y = ;",
+        "f('a: loop {';",
+        "let x = 'abc;\nlet y = 1;",
+        "f\"{'a: b' c}\"",
+        "loop { break 'x, y' + ; }",
+    ] {
+        let found = errors(source);
+        assert!(!found.contains("label"), "{source}\n{found}");
+    }
+}
+
+#[test]
 fn a_pattern_without_let() {
     one("while Some(x) = xs.pop() { }", "P001 1:15 expected `let` before a pattern, or `==` to compare fix: let ");
     one("if a { } else if Shape::Circle(r, _) = s { }", "P001 1:38 expected `let` before a pattern");
