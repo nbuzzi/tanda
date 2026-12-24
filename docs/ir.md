@@ -150,6 +150,41 @@ What `ir::verify` asks, after every pass in tests:
 - An address that `offset` or `item` made is used only in the block of code that made it. `lower` keeps to the rest of the rule: such an address crosses no call that may move or free its block.
 - `block_new`, `list_new` and `list_range` get the position of a fitting block, when it is a constant.
 
+## Who owns what
+
+`ir::verify_ownership` looks at the counts of references before a program runs. It is a check of its own, because a test may want a module without it. These are the rules, for `lower` and for every pass. A mistake is
+said with the operation, where the value comes from, and who takes its reference.
+
+At each place a `ptr` has a number of references **of its own**, or it is only **borrowed**.
+
+| It begins with | |
+|---|---|
+| One reference | parameters of a function, results of `call`, `callptr` and `rt` |
+| As many as anybody wants | `null` and `static`. `retain` and `release` do nothing with them, and are allowed |
+| None: it is borrowed | what `load.ptr` gives, as long as the block lives that it was read from; what `select` gives, as long as both values do; the block of a function value, for the whole of its code |
+
+| What happens to it | |
+|---|---|
+| `retain` | one more. The value must be alive |
+| `release`, an argument of `call` or `callptr`, one that `rt` takes, `store.ptr`, `ret` | one less. It must have one |
+| `rt` with an argument that it borrows, the first argument of `callptr`, `load`, `store` and reading through an address | nothing, but it must be alive, also after the other arguments of the same call are gone |
+
+- **On every way out each reference is used up.** At `ret` nothing may be left, and neither when a jump goes to a block that cannot see the value. `trap` is no way out.
+- **All ways to a block agree.** A value that is still used or known there has the same number of references, whichever way was taken. So there are no marks such as "is already released": the other way releases it.
+- **A jump gives the reference of its value to the parameter.** When the value has none, the parameter borrows from the same place. All ways do the same, except that null fits to both.
+- **A value stays alive where it was stored.** After `store.ptr v1 + 16, v0` nobody has to retain `v0` to read it, as long as `v1` lives.
+- **What stood in a place belongs to whoever loaded it, once something else is stored there.** This is how a part is changed: `load` the old one, `store` the new one, `release` the old one, in this order. For
+  `x.name += s` the old one is taken out for good: `load`, `store` a null, then `text_add` takes it. A function never takes a reference that its place still has. When nobody loaded the old one, nobody can release it either; this
+  is only seen when the same function stored it.
+- **A change needs a block that nobody else has:** one from `block_new`, `block_own`, `list_new`, `list_own` or `list_room`, which was not retained since and not lent to a function of the runtime that may have kept it. Code that looks at the
+  count itself, `load.int p + 0` and `eq` with 1, is understood.
+- **Null is known where the code asked.** Behind `br` on `eq p, null`, and behind a status that is not 0, for the other results of that operation: `br` on `eq` or `ne` with a constant, also with `not`, or `switch`. `change` gives its
+  place back with status 1, too. Behind the first result of `next_pair` being 0. Nothing is known from a tag: where a variant has no text its place is null, but the checker cannot see it, so release all places of the value whatever the tag says.
+- With `ret` of a constant status that is not 0, all other results are null.
+- A function whose address is taken with `func` is the code of a function value, and borrows its first parameter also when `call` names it. Functions that no export leads to are not looked at.
+
+What it cannot see: a place of a list whose index is only known when the program runs is taken for a different one than each other index. An address that comes from a parameter or a `load.addr` belongs to nobody.
+
 ## Functions of the program
 
 - The first result is the status, an `int`: 0, or 1 when there is an error, which then stands in the context. With status 1 all other results are 0.
