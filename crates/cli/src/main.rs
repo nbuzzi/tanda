@@ -118,7 +118,9 @@ fn on_stop(f: impl Fn() + Send + Sync + 'static) {
     closing::on_close(closed);
     // With a window the console is told nothing about the end of the session, and the window is.
     #[cfg(windows)]
-    tanda_host::on_session_end(move || drop(ended()));
+    tanda_host::on_session_end(move || {
+        ended();
+    });
 }
 
 /// Was this process started so that the end of the terminal does not end it, as with `nohup`? `ctrlc` would undo that.
