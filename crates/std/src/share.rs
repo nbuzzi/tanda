@@ -8,6 +8,15 @@ use tanda_core::Value;
 /// Texts longer than this are not looked for.
 const SHORT: usize = 32;
 
+/// Room for `most` things that were made, and less for short data: a program may read thousands of small texts, and each one would pay
+/// for all of it. Always a power of two when `most` is one.
+fn room(most: usize, data: usize) -> usize {
+    (data / 32).next_power_of_two().clamp(8, most)
+}
+
+/// No texts are kept of data with fewer bytes: looking for them would take longer than making them.
+pub const LITTLE: usize = 1024;
+
 #[inline]
 fn slot(text: &str, slots: usize) -> usize {
     let bytes = text.as_bytes();
@@ -34,8 +43,9 @@ pub struct Pool {
 }
 
 impl Pool {
-    pub fn new(size: usize) -> Pool {
-        Pool { slots: vec![], size: if simply() { 0 } else { size }, asked: 0, found: 0 }
+    /// Keeps at most this many texts out of data with this many bytes.
+    pub fn new(most: usize, data: usize) -> Pool {
+        Pool { slots: vec![], size: if simply() || data < LITTLE { 0 } else { room(most, data) }, asked: 0, found: 0 }
     }
 
     #[inline]
@@ -51,7 +61,7 @@ impl Pool {
         self.asked += 1;
         if self.asked == self.size * 2 {
             if self.found * 4 < self.asked {
-                *self = Pool::new(0);
+                (self.slots, self.size) = (vec![], 0);
                 return Arc::from(text);
             }
             (self.asked, self.found) = (0, 0);
@@ -80,6 +90,7 @@ pub struct Name {
 /// The names of fields that were read. All maps made here hash in the same way, so each name is hashed once.
 pub struct Names {
     kept: Vec<Option<Name>>,
+    size: usize,
     /// Every map gets a copy of its hasher.
     empty: Map,
 }
@@ -88,8 +99,9 @@ pub struct Names {
 pub const SLOTS: usize = 256;
 
 impl Names {
-    pub fn new() -> Names {
-        Names { kept: vec![], empty: Map::default() }
+    /// For data with this many bytes
+    pub fn new(data: usize) -> Names {
+        Names { kept: vec![], size: room(SLOTS, data), empty: Map::default() }
     }
 
     pub fn name(&self, text: Arc<str>) -> Name {
@@ -99,12 +111,12 @@ impl Names {
 
     /// The same name for the same text, while it is short, and its number: names that are different can have the same one.
     pub fn find(&mut self, text: &str) -> (Name, usize) {
-        let i = slot(&text[..text.floor_char_boundary(SHORT)], SLOTS);
+        let i = slot(&text[..text.floor_char_boundary(SHORT)], self.size);
         if text.len() > SHORT || simply() {
             return (self.name(Arc::from(text)), i);
         }
         if self.kept.is_empty() {
-            self.kept.resize(SLOTS, None);
+            self.kept.resize(self.size, None);
         }
         if let Some(kept) = self.kept[i].as_ref().filter(|kept| *kept.text == *text) {
             return (kept.clone(), i);

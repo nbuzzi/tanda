@@ -13,8 +13,8 @@ pub const TABLE: Table = &[
     (
         "str.words",
         Lib::Pure(|a, _| {
-            let mut texts = Pool::new(WORDS);
             let text = string(a, 0)?;
+            let mut texts = Pool::new(WORDS, text.len());
             let mut shared = |word: &str| Value::Str(texts.text(word));
             match text.is_ascii() && !scan::simply() {
                 true => collect(scan::words(text).map(&mut shared)),

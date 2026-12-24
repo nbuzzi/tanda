@@ -153,10 +153,10 @@ impl Hash for Look<'_> {
             match value {
                 Value::Bool(b) => (0u8, b).hash(state),
                 Value::Int(i) => (1u8, i).hash(state),
-                // The number after the text also marks its end, as the one that `str` writes itself would.
+                // This byte marks the end, because no text has it. Without it ("a", "bc") and ("ab", "c") would be alike.
                 Value::Str(s) => {
                     state.write(s.as_bytes());
-                    state.write_u8(2);
+                    state.write_u8(0xff);
                 }
                 Value::Tuple(items) => {
                     (3u8, items.len()).hash(state);
@@ -228,6 +228,34 @@ mod tests {
         assert_ne!(Value::Float(5.5), Value::Int(5));
         assert_ne!(Value::Int(9007199254740993), Value::Float(9007199254740992.0));
         assert_ne!(Value::Int(i64::MAX), Value::Float(9223372036854775808.0));
+    }
+
+    /// Everything that a key gives to be hashed, one byte after the other
+    #[derive(Default)]
+    struct Fed(Vec<u8>);
+    impl Hasher for Fed {
+        fn write(&mut self, bytes: &[u8]) {
+            self.0.extend(bytes);
+        }
+        fn finish(&self) -> u64 {
+            0
+        }
+    }
+
+    /// Otherwise many keys that somebody chose could have one hash, whatever the hash is, and a map with them would be slow.
+    #[test]
+    fn keys_that_differ_are_hashed_differently() {
+        let fed = |parts: &[&str]| {
+            let mut state = Fed::default();
+            Key(Value::Tuple(Arc::new(parts.iter().map(Value::str).collect()))).hash(&mut state);
+            state.0
+        };
+        assert_ne!(fed(&["a", "bc"]), fed(&["ab", "c"]));
+        assert_ne!(fed(&["", "\u{2}"]), fed(&["\u{2}", ""]));
+        assert_ne!(fed(&["a\u{2}b", "c"]), fed(&["a", "b\u{2}c"]));
+        let mut look = Fed::default();
+        Look(&Value::str("a")).hash(&mut look);
+        assert_eq!(look.0, b"a\xff");
     }
 
     #[test]

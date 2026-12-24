@@ -1359,8 +1359,15 @@ fn texts_that_come_again_are_shared_and_others_stay_right() {
         let text = words(60_000, of);
         both_ways("words", || call_as("str.words", &[s(&text)], &[])).unwrap();
     }
-    let Value::List(items) = call("str.words", &[s("same other same")]) else { panic!() };
-    assert!(matches!((&items[0], &items[2]), (Value::Str(a), Value::Str(b)) if Arc::ptr_eq(a, b)));
+    let shared = |items: &Value| {
+        let Value::List(items) = items else { panic!("{items:?}") };
+        matches!((&items[0], &items[2]), (Value::Str(a), Value::Str(b)) if Arc::ptr_eq(a, b))
+    };
+    let json = |words: &str| read("json", &format!("[\"{}\"]", words.replace(' ', "\",\"")), &Type::Json).unwrap();
+    let (short, long) = ("same other same", ["same other same"; 100].join(" "));
+    assert!(shared(&call("str.words", &[s(&long)])) && shared(&json(&long)));
+    // Programs read thousands of short texts, and each one would pay for the table where the texts are looked for.
+    assert!(!shared(&call("str.words", &[s(short)])) && !shared(&json(short)));
     let rows: String = (0..20_000).map(|i| format!("{},{i},{}\n", ["north", "south"][i % 2], i % 300)).collect();
     let of = shape(None, &[("a", Type::Str), ("b", Type::Str), ("c", Type::Str)]);
     both_ways("rows", || read("csv", &format!("a,b,c\n{rows}"), &of)).unwrap();

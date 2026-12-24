@@ -61,7 +61,9 @@ struct Parser<'a> {
     names: Names,
     /// The number of the field that is being read, and the texts that fields had
     field: usize,
-    texts: Vec<Option<Pool>>,
+    texts: Vec<Option<Box<Pool>>>,
+    /// How many bytes all of the data has, which says how much is worth keeping
+    size: usize,
     /// The last object at each depth: the next one is most likely like it.
     last: Vec<Last>,
 }
@@ -88,9 +90,10 @@ impl<'a> Parser<'a> {
             pos: 0,
             first_line: 1,
             depth: 0,
-            names: Names::new(),
+            names: Names::new(text.len()),
             field: 0,
             texts: vec![],
+            size: text.len(),
             last: vec![],
         }
     }
@@ -545,10 +548,14 @@ impl<'a> Parser<'a> {
 
     /// The value for a text, and the same one for the same text in the same field, when that happens often.
     fn shared(&mut self, text: &str) -> Value {
-        if self.texts.is_empty() {
-            self.texts.resize_with(share::SLOTS, || None);
+        if self.size < share::LITTLE {
+            return Value::str(text);
         }
-        Value::Str(self.texts[self.field % share::SLOTS].get_or_insert_with(|| Pool::new(TEXTS)).text(text))
+        let (field, size) = (self.field % share::SLOTS, self.size);
+        if self.texts.len() <= field {
+            self.texts.resize_with(field + 1, || None);
+        }
+        Value::Str(self.texts[field].get_or_insert_with(|| Box::new(Pool::new(TEXTS, size))).text(text))
     }
 
     fn record(&mut self, fields: &Fields) -> Reading<Value> {

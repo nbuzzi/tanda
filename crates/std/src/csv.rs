@@ -167,12 +167,12 @@ pub fn read(text: &str, ty: Option<&Type>) -> Result<Value, Error> {
         }
         _ => return Err(bad(format!("a row of CSV is a record or {{Str: Str}}, not {ty}"))),
     };
-    let shared = Names::new();
+    let shared = Names::new(text.len());
     let title: Vec<Name> = header.iter().map(|name| shared.name(name.clone())).collect();
     let mut columns: Vec<Column> = match &kind {
         Row::Record(fields, places) if !scan::simply() => {
             let goal = |place: &Option<usize>| place.map(|i| (i, &fields.plans[i]));
-            places.iter().map(|place| Column { goal: goal(place), texts: Pool::new(TEXTS) }).collect()
+            places.iter().map(|place| Column { goal: goal(place), texts: Pool::new(TEXTS, text.len()) }).collect()
         }
         _ => vec![],
     };
