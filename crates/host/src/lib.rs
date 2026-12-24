@@ -215,7 +215,7 @@ impl LocalHost {
 
     /// The place that a program means. Without `follow` a link at the end stands for itself.
     fn place(&self, tree: &Tree, text: &str, follow: bool) -> Result<PathBuf, Error> {
-        paths::resolve(&self.root, text, follow, &|path| tree.held(path))
+        paths::resolve(&self.root, text, follow, &self.allowed.shares, &|path| tree.held(path))
     }
     fn readable(&self, tree: &Tree, text: &str) -> Result<PathBuf, Error> {
         let path = self.place(tree, text, true)?;

@@ -52,6 +52,8 @@ pub struct Grants {
     pub env: Scope<String>,
     /// As `foreign::plain` writes them
     pub lib: Scope<String>,
+    /// Where the project and the folders that the user named are. Only there may a path lead to another computer.
+    pub shares: Vec<paths::Share>,
 }
 
 impl Grants {
@@ -63,21 +65,32 @@ impl Grants {
             net: Scope::Nothing,
             env: Scope::Nothing,
             lib: Scope::Nothing,
+            shares: vec![],
         }
     }
 
     pub fn allowed(root: &Path, options: &Options) -> Result<Grants, Error> {
+        let named = options.read.iter().chain(&options.write).chain([&options.root]);
+        let mut shares: Vec<paths::Share> = named.filter_map(|path| paths::share(path)).collect();
         let folder = |path: &PathBuf| {
             let text = path.to_str().ok_or_else(|| Error::new("R010", format!("the path {} is not valid text", path.display())))?;
-            paths::resolve(root, text, true, &|_| None)
+            paths::resolve(root, text, true, &shares, &|_| None)
         };
         let folders = |more: &[PathBuf], with_root: bool| -> Result<Scope<PathBuf>, Error> {
             let more = more.iter().map(folder).collect::<Result<Vec<_>, _>>()?;
             Ok(Scope::These(with_root.then(|| root.to_path_buf()).into_iter().chain(more).collect()))
         };
+        let (read, write) = (folders(&options.read, true)?, folders(&options.write, !options.read_only)?);
+        // A drive or a link may lead to a share with another name.
+        for folders in [&read, &write] {
+            if let Scope::These(folders) = folders {
+                shares.extend(folders.iter().filter_map(|path| paths::share(path)));
+            }
+        }
         Ok(Grants {
-            read: folders(&options.read, true)?,
-            write: folders(&options.write, !options.read_only)?,
+            read,
+            write,
+            shares,
             exec: Scope::of(&options.exec, |s| Ok(s.to_string()))?,
             net: Scope::of(&options.net, Rule::parse)?,
             env: Scope::of(&options.env, |s| Ok(s.to_string()))?,
@@ -94,7 +107,7 @@ impl Grants {
             let more = |what: &str| format!("needs {word}({what:?}) is more than what the user allowed");
             let folders = |allowed: &Scope<PathBuf>| -> Result<Vec<PathBuf>, Error> {
                 let place = |text: &String| {
-                    let path = declared_path(root, text)?;
+                    let path = declared_path(root, text, &self.shares)?;
                     if late || allowed.has(|folder| paths::inside(&path, folder)) {
                         Ok(path)
                     } else {
@@ -133,12 +146,12 @@ impl Grants {
 }
 
 /// A path of `needs`, also written as `src/**`.
-fn declared_path(root: &Path, text: &str) -> Result<PathBuf, Error> {
+fn declared_path(root: &Path, text: &str, shares: &[paths::Share]) -> Result<PathBuf, Error> {
     let folder = text.strip_suffix("/**").unwrap_or(text);
     if folder.contains(['*', '?']) {
         return Err(refused(format!("needs takes a file or a folder, and {text:?} is a glob")));
     }
-    paths::resolve(root, folder, true, &|_| None)
+    paths::resolve(root, folder, true, shares, &|_| None)
 }
 
 /// Programs and variables have no upper and lower case on Windows.
