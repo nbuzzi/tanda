@@ -2639,3 +2639,28 @@ fn each_run_that_waits_is_told() {
         assert!(said.len() == 1 && said[0].contains(&runs) && said[0].contains("(1 KB)"), "{said:?}");
     }
 }
+
+#[test]
+fn temporary_files_that_stay_are_named_when_somebody_else_changed_a_file_too() {
+    let p = Project::new(&[("a", "0"), ("b", "0")]);
+    p.ok("write", &["a", "1"]);
+    p.ok("write", &["b", "1"]);
+    let root = p.root.clone();
+    let temp = |root: &Path| {
+        let mut names = fs::read_dir(root).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap());
+        names.find(|name| name.starts_with(".tanda-tmp-"))
+    };
+    disk::trouble::BEFORE.set(Some(Box::new(move || {
+        if temp(&root).is_some() {
+            put(&root.join("b"), b"theirs");
+            disk::trouble::BROKEN.set(true);
+            disk::trouble::LEFT.set(Some(0));
+        }
+    })));
+    let e = p.call("save", &[]).unwrap_err().msg;
+    disk::trouble::BEFORE.set(None);
+    disk::trouble::BROKEN.set(false);
+    disk::trouble::LEFT.set(None);
+    let stays = temp(&p.root).unwrap();
+    assert!(e.contains("b was changed by another program") && e.contains(&stays) && e.contains("are dropped"), "{e}");
+}

@@ -259,7 +259,7 @@ pub fn create(path: &Path, bytes: &[u8], private: bool) -> io::Result<()> {
 /// How long to wait for a file that another program is using, such as a virus scanner that looks at new files. Only Windows has this.
 const PATIENCE: Duration = Duration::from_millis(500);
 /// Nobody waits again for so long after a file did not become free: a run with many files would stand still at each of them.
-const LATER: Duration = Duration::from_secs(5);
+const LATER: Duration = Duration::from_secs(if cfg!(test) { 3600 } else { 5 });
 thread_local!(static GAVE_UP: Cell<Option<Instant>> = const { Cell::new(None) });
 thread_local!(static GOING: RefCell<Option<Rc<dyn Fn() -> bool>>> = const { RefCell::new(None) });
 
@@ -283,7 +283,7 @@ pub fn in_use(e: &io::Error) -> bool {
 
 /// Tries again for a while when a file is in use. Whatever has to be true right before a change belongs into `f`.
 pub fn patient<T>(mut f: impl FnMut() -> io::Result<T>) -> io::Result<T> {
-    let start = Instant::now();
+    let (start, mut tries) = (Instant::now(), 0);
     loop {
         let e = match f() {
             Err(e) if in_use(&e) => e,
@@ -292,7 +292,10 @@ pub fn patient<T>(mut f: impl FnMut() -> io::Result<T>) -> io::Result<T> {
         if GAVE_UP.get().is_some_and(|at| at.elapsed() < LATER) || GOING.with_borrow(|going| going.as_ref().is_some_and(|going| !going())) {
             return Err(e);
         }
-        if start.elapsed() >= PATIENCE {
+        tries += 1;
+        // Tests count, because a busy computer is slow.
+        let enough = if cfg!(test) { tries > 20 } else { start.elapsed() >= PATIENCE };
+        if enough {
             GAVE_UP.set(Some(Instant::now()));
             return Err(e);
         }

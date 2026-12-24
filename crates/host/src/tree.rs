@@ -1,7 +1,7 @@
 //! The files as the program sees them: what is on the disk, and on top of it what the program changed and is not written yet.
 use crate::disk::{self, Seal};
 use crate::paths::{self, key};
-use crate::store::{clean, failure, Entry, Lock, Put, Run, Work};
+use crate::store::{clean, failure, Entry, Lock, Put, Run, Work, GARBAGE};
 use crate::text;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsString;
@@ -720,7 +720,8 @@ impl Tree {
                     names.push_str(&format!(" and {} more", others.len() - 10));
                 }
                 let verb = if others.len() == 1 { "was" } else { "were" };
-                self.drop_changes(&others, &format!("{names} {verb} changed by another program"))
+                let garbage = e.msg.find(GARBAGE).map_or("", |at| &e.msg[at..]);
+                self.drop_changes(&others, &format!("{names} {verb} changed by another program{garbage}"))
             }
         }
     }

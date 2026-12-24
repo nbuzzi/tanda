@@ -674,6 +674,8 @@ fn drop_doubles(root: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// How the part of a message about temporary files begins
+pub const GARBAGE: &str = "; temporary files that can be deleted: ";
 const CHANGED: &str = "it was changed meanwhile";
 
 /// Removes the temporary files that are still there. Gives the end of a message when that fails.
@@ -685,7 +687,7 @@ pub fn clean(root: &Path, puts: &[Put]) -> String {
     if stay.is_empty() {
         String::new()
     } else {
-        format!("; temporary files that can be deleted: {}", stay.join(", "))
+        format!("{GARBAGE}{}", stay.join(", "))
     }
 }
 
