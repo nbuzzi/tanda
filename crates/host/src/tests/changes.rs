@@ -495,3 +495,23 @@ fn random_changes_agree_with_a_model() {
     }
     assert!(writes > 150, "{writes}");
 }
+
+#[test]
+fn without_diffs_the_lines_are_counted_all_the_same() {
+    let files = [("a", "1\n2\n3\n"), ("gone", "x\ny"), ("wide", "\u{feff}a\r\nb\r\n"), ("bin", "\0")];
+    let run = |diffs: bool, plan: bool| {
+        let p = Project::with(&files, |o| (o.diffs, o.plan) = (diffs, plan));
+        p.ok("edit", &["a", "2\n", "two\n2b\n"]);
+        p.ok("remove", &["gone"]);
+        p.ok("write", &["new", "n\nn"]);
+        p.ok("append", &["wide", "c\n"]);
+        p.host.call("write_bytes", &[Value::str("bin"), Value::Bytes(Arc::new(vec![0xff, b'\n']))], &[]).unwrap();
+        let changes = p.host.commit().unwrap();
+        (show(&changes), changes.iter().filter(|c| !c.diff.is_empty()).count())
+    };
+    let lines = ["edit a +2 -1", "edit bin +0 -0", "delete gone +0 -2", "create new +2 -0", "edit wide +1 -0"];
+    for plan in [false, true] {
+        assert_eq!(run(true, plan), (lines.map(String::from).to_vec(), 4));
+        assert_eq!(run(false, plan), (lines.map(String::from).to_vec(), 0));
+    }
+}

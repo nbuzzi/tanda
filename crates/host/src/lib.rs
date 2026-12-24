@@ -54,6 +54,8 @@ pub struct Options {
     pub lib: Allow,
     /// Nothing is written, and `commit` says what would be
     pub plan: bool,
+    /// Every change that `commit` gives has its diff. Without it only the lines are counted, which is all that a run shows.
+    pub diffs: bool,
     /// For the whole run, from `declare` on
     pub seconds: u64,
     /// The largest file or answer that is read
@@ -76,6 +78,7 @@ impl Default for Options {
             env: Allow::Nothing,
             lib: Allow::Nothing,
             plan: false,
+            diffs: true,
             seconds: 60,
             file_bytes: 100 << 20,
             args: vec![],
@@ -546,9 +549,9 @@ impl Host for LocalHost {
 
     fn commit(&self) -> Result<Vec<Change>, Error> {
         if self.options.plan {
-            return self.tree().preview();
+            return self.tree().preview(self.options.diffs);
         }
-        let (changes, note) = self.change().commit()?;
+        let (changes, note) = self.change().commit(self.options.diffs)?;
         lock(&self.printed).extend(note);
         Ok(changes)
     }
@@ -574,7 +577,7 @@ pub fn undo(root: &Path) -> Result<Vec<Change>, Error> {
     let root = dunce::canonicalize(root).map_err(|e| store::failure("open", &root.display().to_string(), &e))?;
     let part = |path: &Option<PathBuf>| -> Option<Part> { path.as_ref().map(|p| tree::part_of(p, u64::MAX)) };
     store::undo(&root, |files| {
-        files.iter().map(|f| tree::change(&root, &f.path, None, part(&f.now).as_ref(), part(&f.back).as_ref())).collect()
+        files.iter().map(|f| tree::change(&root, &f.path, None, part(&f.now).as_ref(), part(&f.back).as_ref(), true)).collect()
     })
 }
 

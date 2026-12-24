@@ -458,7 +458,7 @@ impl Tree {
     }
 
     /// Writes everything. After an error every file is as before the run, also those written for a started program.
-    pub fn commit(&mut self) -> Result<(Vec<Change>, Option<String>), Error> {
+    pub fn commit(&mut self, diffs: bool) -> Result<(Vec<Change>, Option<String>), Error> {
         if let Err(mut e) = self.write_all(false) {
             if let Err(more) = self.rollback(0) {
                 e.msg.push_str(&format!("; {}", more.msg));
@@ -467,16 +467,16 @@ impl Tree {
         }
         let raws = self.history.drain(..).filter_map(|e| if let Event::Flush { raws, .. } = e { Some(raws) } else { None });
         let raws: Vec<Raw> = raws.flatten().collect();
-        let changes = self.changes(raws);
+        let changes = self.changes(raws, diffs);
         self.nodes.clear();
         self.base.clear();
         Ok((changes, self.run.finish()))
     }
 
     /// What a commit would do.
-    pub fn preview(&self) -> Result<Vec<Change>, Error> {
+    pub fn preview(&self, diffs: bool) -> Result<Vec<Change>, Error> {
         let (_, _, raws) = self.differences()?;
-        Ok(self.changes(raws))
+        Ok(self.changes(raws, diffs))
     }
 
     pub fn has_written(&self) -> bool {
@@ -629,7 +629,7 @@ impl Tree {
     }
 
     /// One change per file for the whole run, whatever happened in between.
-    fn changes(&self, raws: Vec<Raw>) -> Vec<Change> {
+    fn changes(&self, raws: Vec<Raw>, diffs: bool) -> Vec<Change> {
         let mut all: BTreeMap<PathBuf, Raw> = BTreeMap::new();
         for mut raw in raws {
             let at = raw.path.clone();
@@ -662,7 +662,7 @@ impl Tree {
             if same && raw.from.is_none() {
                 continue;
             }
-            out.push(change(&self.root, &raw.path, raw.from.as_deref(), raw.before.as_ref(), raw.after.as_ref()));
+            out.push(change(&self.root, &raw.path, raw.from.as_deref(), raw.before.as_ref(), raw.after.as_ref(), diffs));
         }
         out
     }
@@ -702,17 +702,24 @@ pub fn part_of(path: &Path, max: u64) -> Part {
     read_file(path, "", max.min(COUNTED)).map_or(Part::Opaque, |(bytes, _)| Part::Text(Arc::new(bytes)))
 }
 
-/// How a change is shown. A move has the path `old -> new`.
-pub fn change(root: &Path, path: &Path, from: Option<&Path>, before: Option<&Part>, after: Option<&Part>) -> Change {
+/// How a change is shown. A move has the path `old -> new`. Without `diffs` it has its lines counted and no diff.
+pub fn change(root: &Path, path: &Path, from: Option<&Path>, before: Option<&Part>, after: Option<&Part>, diffs: bool) -> Change {
     let to = paths::shown(root, path);
     let old = from.map_or(to.clone(), |f| paths::shown(root, f));
-    let text = |part: Option<&Part>| match part {
-        None => Some(None),
-        Some(Part::Text(bytes)) => text::decode(bytes).map(|(t, _)| Some(t.into_owned())),
-        Some(Part::Opaque) => None,
-    };
+    /// None for what is not text, and inside of it None for a file that is not there.
+    fn text(part: Option<&Part>) -> Option<Option<std::borrow::Cow<'_, str>>> {
+        match part {
+            None => Some(None),
+            Some(Part::Text(bytes)) => text::decode(bytes).map(|(t, _)| Some(t)),
+            Some(Part::Opaque) => None,
+        }
+    }
     let (added, removed, diff) = match (text(before), text(after)) {
-        (Some(a), Some(b)) => text::diff(a.as_deref().map(|t| (&*old, t)), b.as_deref().map(|t| (&*to, t))),
+        (Some(a), Some(b)) if diffs => text::diff(a.as_deref().map(|t| (&*old, t)), b.as_deref().map(|t| (&*to, t))),
+        (Some(a), Some(b)) => {
+            let (added, removed) = text::count(a.as_deref().unwrap_or(""), b.as_deref().unwrap_or(""));
+            (added, removed, String::new())
+        }
         _ => (0, 0, String::new()),
     };
     let kind = match (before, after, from) {
