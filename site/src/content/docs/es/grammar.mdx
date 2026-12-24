@@ -138,7 +138,7 @@ primary     = int | float | text | ftext | "true" | "false"
             | "[" [ arguments ] "]"
             | "[" expression ";" expression "]"
             | record | map | lambda | block-like
-            | "return" [ expression ] | "break" [ label ] | "continue" [ label ]
+            | "return" [ expression ] | "break" [ label ] [ expression ] | "continue" [ label ]
             | "assert" expression [ "," expression ] ;
 
 record      = [ name ] "{" [ field-value { "," field-value } [ "," ] ] [ ".." expression ] "}" ;

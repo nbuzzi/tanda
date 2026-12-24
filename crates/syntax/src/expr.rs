@@ -377,7 +377,7 @@ impl<'a> Parser<'a> {
         Some(Name { text: text.into(), span: self.bump().span })
     }
 
-    /// `break` and `continue`, with the label of the loop that they mean
+    /// `break` and `continue`, with the label of the loop that they mean and the value for a `loop`
     fn leave(&mut self) -> P<Expr> {
         let word = self.bump();
         // A label with `:` begins a loop.
@@ -385,11 +385,10 @@ impl<'a> Parser<'a> {
         if word.tok == Tok::Word("continue") {
             return Ok(expr(ExprKind::Continue(label), self.since(word.span)));
         }
-        if self.starts_expr() && !self.token().nl {
-            let diag = Diag::new("P007", self.span(), "`break` gives no value, put it in a variable before");
-            return Err(self.error(diag));
-        }
-        Ok(expr(ExprKind::Break(label), self.since(word.span)))
+        // In the head of a loop a `{` begins its block.
+        let gives = self.starts_expr() && !self.token().nl && !(self.place.head && self.is("{"));
+        let value = if gives { Some(Box::new(self.expr()?)) } else { None };
+        Ok(expr(ExprKind::Break(label, value), self.since(word.span)))
     }
 
     fn loop_or_try(&mut self) -> P<Expr> {

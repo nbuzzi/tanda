@@ -1,4 +1,5 @@
 //! Open types, how two types become one, what is converted, and the names that can be seen at a place.
+use crate::expr::Join;
 use crate::settle::{Job, Pending};
 use crate::wants::Want;
 use crate::Cx;
@@ -60,8 +61,14 @@ pub struct Loop {
     pub label: Option<String>,
     /// It stands around the value of a `while let`, which a program sees as outside of the loop.
     pub hidden: bool,
+    /// `for`, `while` or `loop`
+    pub word: &'static str,
     /// It has a `break`.
     pub stops: bool,
+    /// Of a `loop`: how the values of each `break` become one
+    pub join: Option<Join>,
+    /// Those values, when somebody uses them: the hole where the `break` goes, the value, and how many loops it leaves before
+    pub values: Vec<(u32, Expr, u32)>,
 }
 
 /// A name that was found.

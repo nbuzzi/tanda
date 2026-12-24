@@ -79,3 +79,44 @@ fn while_let_has_the_types_of_if_let() {
     assert_eq!(gives("fn f() -> Int { while let Some(x) = [1].first() { return x; } 0 }\nf()"), "Int");
     ok("let mut xs = [[1], []]; while let Some(x) = xs.pop() { for y in x { if y == 1 { break; } } }");
 }
+
+#[test]
+fn a_loop_has_the_value_of_its_break() {
+    all(&[
+        ("let mut n = 0; let v = loop { n += 1; if n * n > 50 { break n; } }; v", "8"),
+        ("loop { break \"a\"; }", "\"a\""),
+        ("let v = 'a: loop { loop { break 'a 1; } }; v", "1"),
+        ("let v = 'a: loop { let w = loop { break 2; }; break 'a w + 1; }; v", "3"),
+        ("let v = loop { break loop { break 7; }; }; v", "7"),
+        ("let v = 'a: loop { break loop { break 'a 7; }; }; v", "7"),
+        ("let v = 'a: loop { for x in [1, 2, 3] { if x == 2 { break 'a Some(x); } } break None; }; v", "Some(2)"),
+        // As for `if` and `match`: numbers become Float, a Range a list, and anything Json where that is wanted.
+        ("let mut n = 0; let v = loop { n += 1; if n == 3 { break 1; } if n > 5 { break 2.5; } }; v", "1.0"),
+        ("let v: Float = loop { break 1; }; v", "1.0"),
+        ("let v: [Int] = loop { break []; }; v", "[]"),
+        ("let j: Json = loop { if false { break \"a\"; } break 1; }; j", "1"),
+        ("fn f(xs: [Int]) -> Option<Int> { let mut i = 0; loop { if i == xs.len() { break None; } if xs[i] > 1 { break Some(xs[i]); } i += 1; } }\n(f([1, 5]), f([]))", "(Some(5), None)"),
+        ("let f = |x: Int| loop { break x + 1; }; f(1)", "2"),
+        // Again in every turn of the loop around
+        ("let mut out = []; for i in 0..3 { let v = loop { break i * 2; }; out.push(v); } out", "[0, 2, 4]"),
+        ("fn f() -> Int { let x: Int = loop { break return 5; }; x + 1 }\nf()", "5"),
+        ("let v = loop { let r = try { break 5; }; r.or(()); }; v", "5"),
+        ("let v = loop { break; }; v", "()"),
+        ("fn f() -> () { loop { break (); } }\nf()", "()"),
+        ("let mut n = 0; loop { n += 1; if n == 1 { continue; } if n == 2 { break 5; } break \"a\"; } n", "2"),
+    ]);
+}
+
+#[test]
+fn a_break_that_does_not_fit() {
+    has("let v = loop { if true { break 1; } break \"a\"; };", &["C023", "Int", "Str"]);
+    has("let v = loop { if true { break 1; } break; }; v + 1", &["C023"]);
+    has("fn f() -> Int { loop { break; } }", &["C023", "Int"]);
+    has("for x in [1] { break x; }", &["C050", "a for", "loop"]);
+    has("while true { break 1; }", &["C050", "a while"]);
+    has("while let Some(x) = [1].first() { break x; }", &["C050", "while"]);
+    has("let v = loop { for x in [1] { break x; } };", &["C050", "for"]);
+    has("loop { [1].each(|x| { break x; }); }", &["C050"]);
+    has("break 5;", &["C050", "break is not inside of a loop"]);
+    has("let v = loop { break y; }; v + \"a\"", &["C010", "y"]);
+}

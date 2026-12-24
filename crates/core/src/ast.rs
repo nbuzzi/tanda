@@ -208,7 +208,8 @@ pub enum ExprKind {
     Loop(Block),
     /// `'out: for ...`. What is inside is a loop. The name stands without its quote.
     Label(Name, Box<Expr>),
-    Break(Option<Name>),
+    /// Only a `loop` takes a value.
+    Break(Option<Name>, Option<Box<Expr>>),
     Continue(Option<Name>),
     Return(Option<Box<Expr>>),
     Lambda {

@@ -362,7 +362,7 @@ negative
 | `while let pattern = e { ... }` | as long as the pattern fits the value, which is worked out again each time |
 | `loop { ... }` | until `break` or `return` |
 
-`for` goes over a list, a range, the characters of a text, the list in a Json, and a map, which gives pairs in the order of insertion. `break` leaves the innermost loop and `continue` starts its next round. Loops have no value.
+`for` goes over a list, a range, the characters of a text, the list in a Json, and a map, which gives pairs in the order of insertion. `break` leaves the innermost loop and `continue` starts its next round.
 
 With a label they mean a loop further out: `break 'out` leaves the loop that begins with `'out:`, and `continue 'out` starts its next round.
 
@@ -380,6 +380,21 @@ good
 
 ```text output
 [[1,2],[6]]
+```
+
+`break` can give a value to a `loop`, also with a label. All of them become one type, as in `if` and `match`. `for` and `while` have no value, because they may end without a `break`.
+
+```tanda
+let mut n = 1;
+let power = loop {
+  n *= 2;
+  if n > 1000 { break n; }
+};
+power
+```
+
+```text output
+1024
 ```
 
 ```tanda

@@ -362,7 +362,7 @@ negative
 | `while let pattern = e { ... }` | mientras el patrón coincida con el valor, que se calcula de nuevo cada vez |
 | `loop { ... }` | hasta un `break` o un `return` |
 
-`for` recorre una lista, un rango, los caracteres de un texto, la lista que hay en un Json, y un mapa, que da pares en el orden en que entraron. `break` sale del bucle más interno y `continue` empieza su próxima vuelta. Los bucles no tienen valor.
+`for` recorre una lista, un rango, los caracteres de un texto, la lista que hay en un Json, y un mapa, que da pares en el orden en que entraron. `break` sale del bucle más interno y `continue` empieza su próxima vuelta.
 
 Con una etiqueta se refieren a un bucle de más afuera: `break 'out` sale del bucle que empieza con `'out:`, y `continue 'out` empieza su próxima vuelta.
 
@@ -380,6 +380,21 @@ good
 
 ```text output
 [[1,2],[6]]
+```
+
+`break` puede darle un valor a un `loop`, también con una etiqueta. Todos pasan a ser de un mismo tipo, como en `if` y `match`. `for` y `while` no tienen valor, porque pueden terminar sin un `break`.
+
+```tanda
+let mut n = 1;
+let power = loop {
+  n *= 2;
+  if n > 1000 { break n; }
+};
+power
+```
+
+```text output
+1024
 ```
 
 ```tanda

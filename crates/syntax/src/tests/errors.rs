@@ -90,7 +90,6 @@ fn explains_what_does_not_exist_here() {
     one("println!(\"a\", b)", "P001 1:15 the text has no `{}` for this value");
     one("fn f() { needs write(\"a\") }", "P009 1:10 `needs` stands outside");
     one("fn f<T>(x: T) { }", "P007 1:5 declarations have no type parameters");
-    one("break 5", "P007 1:7 `break` gives no value");
     one("f() = 1", "P008 1:1 this cannot be assigned");
     one("(a, 1) = b", "P008 1:5 this cannot be assigned");
     one("if let Some(x) = a && b { }", "P007 1:18 `if let` takes one value");

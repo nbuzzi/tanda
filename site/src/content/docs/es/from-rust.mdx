@@ -81,7 +81,6 @@ b: 1
 | `xs.sort_by_key(f);` | `let sorted = xs.sort_by(f);` |
 | `xs.iter().nth(2)` | `xs.get(2)` |
 | `while let Some(x) = it.next() { }` | `for x in xs { }`. No hay iteradores. `while let Some(x) = xs.pop() { }` funciona |
-| `let v = loop { break 5; };` | `break` no da un valor: guardalo antes en una variable |
 | `enum E { A { x: i32 } }` | `enum E { A(Int) }`: los valores de un caso no llevan nombre |
 | `impl Row { fn big(&self) -> bool }` | `fn big(r: Row) -> Bool`, que se llama `r.big()` |
 

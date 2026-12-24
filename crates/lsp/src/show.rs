@@ -235,7 +235,7 @@ pub fn word_help(word: &str) -> Option<&'static str> {
         "while" | "loop" | "for" | "in" => {
             "Repeats. `for x in xs` goes over a list, a range, a map, a Json list or the characters of a Str."
         }
-        "break" => "Leaves the loop, or with a label the one that has it: `break 'out`.",
+        "break" => "Leaves the loop, or with a label the one that has it: `break 'out`. A `loop` has the value that stands after it.",
         "continue" => "Goes on with the next pass of the loop, or with a label of the one that has it.",
         "return" => "Leaves the function with this value.",
         "try" => "Gives a `Result`: the value, or the message of the error. What the block changed in files is taken back.",

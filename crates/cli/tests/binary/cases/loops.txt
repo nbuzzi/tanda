@@ -113,3 +113,63 @@ print(f"{find([[], ["-c"]], "c")}");
 ["found c 1",["1:","xc","c","-c"]]
 ["found z?",[]]
 ["found c?",[]]
+
+=== a loop with a value, with a text and a list alive at every level
+let texts = ["a b", "ñ c", "stop now"];
+let mut log: [Str] = [];
+let mut round = 0;
+let last = 'all: loop {
+  let start = f"round {round}";
+  let words = loop {
+    let line = texts[round];
+    let parts = line.words();
+    round += 1;
+    for (i, p) in parts.enumerate() {
+      let near = [start, p];
+      while let Some(t) = near.get(i) {
+        let r = try {
+          let both = t + p;
+          if p == "stop" { break 'all (both, parts + near); }
+          if p == "ñ" { continue 'all; }
+          both
+        };
+        log.push(r?);
+        break;
+      }
+    }
+    if round < 5 { break parts + [line]; }
+  };
+  log.push(words.join("|"));
+};
+(last, log)
+--- 0
+[["round 2stop",["stop","now","round 2","stop"]],["round 0a","bb","a|b|a b"]]
+
+=== break with a value in a function that also returns out of the loops
+fn pick(xs: [[Str]], stop: Str) -> [Str] {
+  let mut i = 0;
+  let found = 'out: loop {
+    let row = xs.get(i).or(["none"]);
+    i += 1;
+    for x in row {
+      let kept = [x, stop];
+      if x == stop { break 'out kept + row; }
+      if x == "back" { return [x] + kept; }
+      if x == "none" { break 'out []; }
+      try { if x.len() > 3 { break 'out [x + x]; } };
+    }
+  };
+  found + ["end"]
+}
+[pick([["a", "b"], ["c", "d"]], "c"), pick([["a"], ["back"]], "z"), pick([], "z"), pick([["long text"]], "z")]
+--- 0
+[["c","c","c","d","end"],["back","back","z"],["end"],["long textlong text","end"]]
+
+=== numbers that become one type, and a loop in the condition
+let mut n = 0;
+let half = loop { n += 1; if n == 4 { break n / 2; } if n > 9 { break 0.5; } };
+if loop { break half == 2.0; } { print("two"); }
+half
+--- 0
+two
+2.0

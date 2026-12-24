@@ -102,7 +102,10 @@ pub fn expr(e: &Expr) -> String {
         ExprKind::For { pat: p, iter, body } => format!("for {} in {} {}", pat(p), expr(iter), block(body)),
         ExprKind::Loop(b) => format!("loop {}", block(b)),
         ExprKind::Label(name, inner) => format!("'{}: {}", name.text, expr(inner)),
-        ExprKind::Break(label) => leave("break", label),
+        ExprKind::Break(label, value) => {
+            let value = value.as_ref().map_or(String::new(), |v| format!(" {}", expr(v)));
+            leave("break", label) + &value
+        }
         ExprKind::Continue(label) => leave("continue", label),
         ExprKind::Return(e) => e.as_ref().map_or("return".into(), |e| format!("return {}", expr(e))),
         ExprKind::Lambda { params, body } => {

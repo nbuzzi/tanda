@@ -71,6 +71,9 @@ fn every_rule() {
         // The turn of each loop that goes on is counted, and not the one that is left
         ("'a: for i in 0..3 { for j in 0..5 { if j == 1 { continue 'a; } } }", 3 + 3 * 2),
         ("'a: for i in 0..3 { for j in 0..5 { if j == 1 { break 'a; } } }", 1 + 2),
+        // A value given by `break` costs nothing.
+        ("let v = loop { break 5; };", 0),
+        ("let mut n = 0; let v = 'a: loop { loop { n += 1; if n == 4 { break 'a [n]; } } };", 3),
         ("let mut n = 0; 'a: while n < 3 { n += 1; loop { continue 'a; } }", 3),
         ("let mut n = 0; 'a: loop { loop { n += 1; if n == 4 { break 'a; } } }", 3),
         // Looking at one place of Bytes costs nothing: only making them does
