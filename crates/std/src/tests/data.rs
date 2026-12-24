@@ -579,3 +579,49 @@ fn objects_whose_keys_keep_changing() {
         assert_eq!(e.msg, format!("[{twice}]: the key \"{key}\" is there twice"));
     }
 }
+
+#[test]
+fn a_key_is_found_again_only_as_what_it_is() {
+    let found = |name: &str, data: &str| call_as(name, &[s(data)], &[]).map(|v| text(&v)).map_err(|e| e.msg);
+    let (good, bad) = (|text: &str| Ok(text.to_string()), |text: &str| Err(text.to_string()));
+    let control = "a line break or other control character inside a text has to be written with \\";
+    // A key that the object before had is looked for as its bytes between quotes, which is right only for a key that is written as it
+    // is: after a key with `\"`, `\\` or `\t`, the same bytes without the `\` are something else. Each text is read as it is, and with
+    // one object per line.
+    for (data, whole, lines) in [
+        (r#"[{"q\"x":1},{"q\"x":2},{"q"x":3}]"#, bad(r#"JSON 1:28: expected :, found "x""#), bad(r#"JSON 3:5: expected :, found "x""#)),
+        (
+            r#"[{"a\\b":1},{"a\\b":2},{"a\b":3}]"#,
+            good(r#"[{"a\\b":1},{"a\\b":2},{"a\b":3}]"#),
+            good(r#"[{"a\\b":1},{"a\\b":2},{"a\b":3}]"#),
+        ),
+        ("[{\"a\\tb\":1},{\"a\\tb\":2},{\"a\tb\":3}]", bad(&format!("JSON 1:27: {control}")), bad(&format!("JSON 3:4: {control}"))),
+        // A key with a `\` that it does not need is the key without it.
+        (
+            r#"[{"\u0061b":1},{"ab":2},{"a\u0062":3},{"ab":4},{"a\/b":5},{"a/b":6},{"a\/b":7}]"#,
+            good(r#"[{"ab":1},{"ab":2},{"ab":3},{"ab":4},{"a/b":5},{"a/b":6},{"a/b":7}]"#),
+            good(r#"[{"ab":1},{"ab":2},{"ab":3},{"ab":4},{"a/b":5},{"a/b":6},{"a/b":7}]"#),
+        ),
+        // After an object with the keys in another order, the keys that are remembered are those of two objects, and one of them is
+        // there twice. The next object is not compared with them as if they were the keys of one.
+        (
+            r#"[{"a":1,"b":2},{"b":1,"a":2},{"b":1,"b":2}]"#,
+            bad(r#"[2]: the key "b" is there twice"#),
+            bad(r#"[2]: the key "b" is there twice (line 3)"#),
+        ),
+        (
+            r#"[{"a":1,"b":2,"c":3},{"c":1,"a":2,"b":3},{"c":1,"b":2,"c":3}]"#,
+            bad(r#"[2]: the key "c" is there twice"#),
+            bad(r#"[2]: the key "c" is there twice (line 3)"#),
+        ),
+        (
+            r#"[{"a":1,"b":2},{"b":1,"a":2},{"b":1,"a":2},{"b":1,"a":2,"b":3}]"#,
+            bad(r#"[3]: the key "b" is there twice"#),
+            bad(r#"[3]: the key "b" is there twice (line 4)"#),
+        ),
+    ] {
+        assert_eq!(found("str.json", data), whole, "{data}");
+        let one_per_line = data[1..data.len() - 1].replace("},{", "}\n{");
+        assert_eq!(found("str.jsonl", &one_per_line), lines, "{one_per_line}");
+    }
+}
