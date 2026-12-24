@@ -26,6 +26,7 @@ text ──syntax──> ast ──check──> hir ──vm──> value ──
 | `crates/ir` | What a program is between the checker and the code of the processor. [docs/ir.md](docs/ir.md) is the contract of native code |
 | `crates/layout` | How a value of each type lies in memory, for the compiler to native code and its runtime |
 | `crates/rt` | The runtime of native code: every function in the table of `crates/ir/src/abi.rs`, blocks of memory, limits, errors |
+| `crates/native` | Runs a program as code of the processor: `lower`, `x64` and `rt` together, memory for code, enough stack. `tanda --native FILE`, not in the help yet |
 | `crates/cli` | The options, one run from start to end (`run.rs`), what is shown (`output.rs`), MCP (`mcp.rs`, `tools.rs`, `tool.txt`) |
 | `GUIDE.md` | What an agent needs to write programs. `tanda guide` prints it. Every word is paid for in each conversation: at most 9,000 characters |
 | `bench/agents` | Does an agent need fewer tokens with it? Tasks, runner and report |

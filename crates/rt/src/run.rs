@@ -80,6 +80,7 @@ pub struct Runtime<'a> {
     /// Functions in a value that is made now are only marks, because it leaves the run.
     pub leaves: Cell<bool>,
     /// The stack of who entered compiled code, to go back there at once. 0 when there is none.
+    #[cfg(target_arch = "x86_64")]
     back: Cell<u64>,
     /// Code was left in this way, so blocks are still there that nobody can reach.
     broken: Cell<bool>,
@@ -273,6 +274,7 @@ impl<'a> Run<'a> {
             calls: tables.calls.iter().map(crate::call::Ready::new).collect(),
             work: Cell::new(0),
             leaves: Cell::new(false),
+            #[cfg(target_arch = "x86_64")]
             back: Cell::new(0),
             broken: Cell::new(false),
             text: RefCell::default(),
