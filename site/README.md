@@ -16,7 +16,7 @@ npm run test:page  # the playground in a browser. Needs dist/ and npx playwright
 ## What is true today
 
 - **`src/brand.mjs` has the switch `open`.** While it is `false` nobody can download Tanda or see the source, so no page sends a visitor there. In a page, `<When open>...</When>` and `<When closed>...</When>` hold what is said in each case, and `<Repo path="tree/main/bench">text</Repo>` is a link only when it is open. On the day that this changes, turn the switch and read the pages again.
-- **`src/data/features.json` has the state of each part**: `works` (in the main version), `testing` (written, not there yet) or `planned`. Every page takes it from there: `<Features />` with all of them or with `only` some, and `<Builds />`; `<State />` shows the sign of a state. Change it there and nowhere else.
+- **`src/data/features.json` has the state of each part**: `works` (in the main version), `testing` (written, not there yet) or `planned`. Every page takes it from there: `<Features />` with all of them or with `only` some, and `<Builds />`; `<State of="sockets" lang="en" />` shows the sign of one. `<When before="sockets">...</When>` holds what is only true until that part works, and `<When after="sockets">` what is true from then on. Change a state there and nowhere else: a test looks for pages that say one on their own.
 - **`src/data/languages.json` has the comparison** with other languages, with the pages it was checked against and the day. Look at them again when a row changes.
 
 The charts are `<Versus of="linux" />` (Tanda beside one language) and `<Speed of="linux" />` (each program). They are drawn by the build, without a library, and have a table for whoever cannot see them.

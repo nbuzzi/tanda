@@ -175,7 +175,7 @@ It is a way to make sprites, maps and icons with a program. For a game that move
 
 A game at 60 frames per second has 16.7 ms for each frame, for everything. Today's Tanda runs programs in an interpreter. With it, the rules of a board game or a snake are no problem, and thousands of objects that push each other are.
 
-That is why there is an experiment with **native code** (<State of="native" lang="en" />). These are the programs that are closest to the work of a game: `nbody` is physics, `mandelbrot` calculates every pixel, and the others sort, count and put texts together. Look also at the ones where native code is slower than the interpreter: each says why.
+That is why there is an experiment with **native code** <State of="native" lang="en" brackets />. These are the programs that are closest to the work of a game: `nbody` is physics, `mandelbrot` calculates every pixel, and the others sort, count and put texts together. Look also at the ones where native code is slower than the interpreter: each says why.
 
 <Speed lang="en" of="windows" only={["nbody", "mandelbrot", "sort_ints", "map_keys", "join_text"]} />
 
@@ -183,11 +183,11 @@ All programs and both systems are under [Benchmarks](/benchmarks/#speed).
 
 ## The way there
 
-1. **Programs that stay open**, with `wait` and a clock (<State of="stay" lang="en" />). A game is a loop that does not end by itself.
-2. **A window with keyboard, mouse and 2D drawing**, on Windows and Linux (<State of="windows" lang="en" />). When the part below is ready, the language needs functions for it.
-3. **Sound** (<State of="sound" lang="en" />).
-4. **One file to give away**, with `tanda build` (<State of="build" lang="en" />).
-5. **3D** (<State of="three" lang="en" />), after 2D has proved itself.
+1. **Programs that stay open**, with `wait` and a clock <State of="stay" lang="en" brackets />. A game is a loop that does not end by itself.
+2. **A window with keyboard, mouse and 2D drawing**, on Windows and Linux <State of="windows" lang="en" brackets />. When the part below is ready, the language needs functions for it.
+3. **Sound** <State of="sound" lang="en" brackets />.
+4. **One file to give away**, with `tanda build` <State of="build" lang="en" brackets />.
+5. **3D** <State of="three" lang="en" brackets />, after 2D has proved itself.
 
 The [roadmap](/roadmap/) always has the current state. There will be a small game to play on this page as soon as one runs.
 

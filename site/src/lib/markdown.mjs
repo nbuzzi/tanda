@@ -48,7 +48,10 @@ export function plain(body) {
 /** Signs of a state inside of a line, and the few tags that pages have around text. */
 const inline = (line) =>
   line
-    .replace(/<State (state|of)="([\w-]+)" lang="(\w+)" \/>/g, (_, how, name, lang) => `**${stateWords[lang][how === "of" ? feature(name, lang).state : name]}**`)
+    .replace(/<State (state|of)="([\w-]+)" lang="(\w+)"( brackets)? \/>/g, (_, how, name, lang, brackets) => {
+      const word = `**${stateWords[lang][how === "of" ? feature(name, lang).state : name]}**`;
+      return brackets ? `(${word})` : word;
+    })
     .replace(/^\s*<\/?(p|figure|figcaption)\b[^>]*>|<\/(p|figcaption)>$/g, "")
     .replaceAll("&ensp;", " ");
 

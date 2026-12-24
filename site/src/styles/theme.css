@@ -1,7 +1,52 @@
+/* Letters of the system with the widths of ours, so that nothing moves when ours arrive. */
+@font-face {
+  font-family: "Archivo Before";
+  src: local("Arial"), local("Liberation Sans"), local("Helvetica Neue");
+  size-adjust: 97.9%;
+  ascent-override: 89.7%;
+  descent-override: 21.5%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "Archivo Before";
+  src: local("Arial Bold"), local("Liberation Sans Bold");
+  font-weight: 600 900;
+  font-stretch: 110% 125%;
+  size-adjust: 118.5%;
+  ascent-override: 74.1%;
+  descent-override: 17.7%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "Archivo Before";
+  src: local("Arial Bold"), local("Liberation Sans Bold");
+  font-weight: 600 900;
+  size-adjust: 97.9%;
+  ascent-override: 89.7%;
+  descent-override: 21.5%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "Archivo Phone";
+  src: local("Roboto");
+  size-adjust: 98.7%;
+  ascent-override: 89.0%;
+  descent-override: 21.3%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "Commit Mono Before";
+  src: local("Consolas");
+  size-adjust: 109.2%;
+  ascent-override: 82.4%;
+  descent-override: 18.3%;
+  line-gap-override: 0%;
+}
+
 /* The page is a program listing: paper with bands, one line of text to a band. */
 :root {
-  --sl-font: "Archivo Variable";
-  --sl-font-mono: "Commit Mono";
+  --sl-font: "Archivo Variable", "Archivo Before", "Archivo Phone";
+  --sl-font-mono: "Commit Mono", "Commit Mono Before";
   --row: 1.625rem;
   --code-size: 0.9375rem;
   --wrap: 78rem;
