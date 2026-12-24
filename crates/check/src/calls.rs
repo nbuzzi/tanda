@@ -134,8 +134,17 @@ impl Cx<'_> {
                     let types = types.iter().map(|t| self.type_of(t, true)).collect();
                     return self.call_builtin(id, None, given, types, hint, span);
                 }
-                self.no_function(name, func.span, args, span);
-                self.visit(given, span)
+                let given: Vec<Type> = given.into_iter().map(|a| self.value(a).ty).collect();
+                // In Python `bytes(4)` is a buffer, and here `4.bytes()` is nothing.
+                match (name.as_str(), args) {
+                    ("bytes", [size]) if self.known(&given[0]) == Type::Int => {
+                        let text = format!("\"\\0\".repeat({}).bytes()", self.text(size.span));
+                        let msg = format!("no function \"bytes\": a buffer of zeros is {text}");
+                        self.errors.push(Diag::new("C010", func.span, msg).fix(span, text));
+                    }
+                    _ => self.no_function(name, func.span, args, span),
+                }
+                bad(span)
             }
             A::Path(of, name) => self.call_path(of, name, given, hint, span),
             _ => self.call_value(func, given, span),
@@ -318,12 +327,6 @@ impl Cx<'_> {
 
     /// `len(xs)` is a method here, and other names may be typing mistakes.
     fn no_function(&mut self, name: &str, at: Span, args: &[ast::Expr], span: Span) {
-        // In Python `bytes(4)` is a buffer, and here `4.bytes()` is nothing.
-        if let ("bytes", [ast::Expr { kind: A::Int(size), .. }]) = (name, args) {
-            let text = format!("\"\\0\".repeat({size}).bytes()");
-            self.errors.push(Diag::new("C010", at, format!("no function \"bytes\": Bytes with {size} zeros are {text}")).fix(span, text));
-            return;
-        }
         let is_method = builtins::ALL.iter().any(|b| {
             b.name.split_once('.').is_some_and(|(_, n)| n == name || builtins::SAME.iter().any(|(o, same)| *o == name && *same == n))
         });
