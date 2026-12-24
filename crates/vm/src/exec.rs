@@ -347,8 +347,8 @@ impl<'a> Vm<'a> {
                             if free {
                                 r!(a) = Value::Unit;
                             }
-                            // Only what differs, or was cut short
-                            if !yes && work::over() {
+                            // One that was cut short can say yes or no.
+                            if work::over() {
                                 break 'fail self.late();
                             }
                             jump!(to, yes);
