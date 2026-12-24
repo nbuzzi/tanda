@@ -102,7 +102,7 @@ The same rule for a part of a place: it is lent to the name for one turn or one 
 - **Only what the body changes is lent.** When it changes no name of the pattern, all of them are copies as today, and the place can be read and assigned: `match self { State::Wait(n) => { if n == 0 { self = State::Done } } ... }`.
 - **The place is not to be touched meanwhile.** In a turn or arm that has something lent, reading or changing the place, a part of it or something around it is C030, also through a lambda that captures it. Another field of the same variable is fine. The message says: take what you need before it, or
   `for i in 0..enemies.len()` and `enemies[i]`. So the list keeps its length, and nobody sees a hole in it. An arm that changes a name of its pattern and also wants another case gives it back: `self = match self { ... }`.
-- **`break`, `continue`, `return` and a `?` that leaves** give back what is lent, the innermost first, and then leave. **An error** gives nothing back: a `try` around it sees the turns that had ended, and this part as it was before its turn.
+- **`break`, `continue`, `return` and a `?` that leaves** give back what is lent, the innermost first, and then leave. **An error** gives nothing back: a `try` around it sees the turns that had ended, and this part as it was before its turn. This last rule is to change: condition 3 below.
 - **Maps:** `for (k, v) in &mut m` lends `v`. `k` is a copy, and changing it is C030: a new key could be one that is there. A Str, a range and Json have no parts that can be lent.
 - **Patterns** are tested, and guards run, before anything is taken. A guard cannot change anything. Several names of one pattern are different parts, so all of them can be lent.
 - **Nesting** needs nothing more: `row` in `for row in &mut grid` is a variable that can change, so `for cell in &mut row` works inside.
@@ -113,9 +113,9 @@ The same rule for a part of a place: it is lent to the name for one turn or one 
 
 **What does not hold.** A name in an `if let` that lends cannot leave its block, and there is no function that gives back a place: `enemies.get_mut(0)` and `.iter_mut().find(...)` say to find the position and write `enemies[i]`.
 
-### Open: a name for a place in a `let`
+### A name for a place in a `let`
 
-**Not decided and not built.** Games in Rust are full of this, and here `e` is a copy, so every change of it is C030:
+**Decided in its form, not built.** It gets a branch of its own after this one. Games in Rust are full of this, and here `e` is a copy, so every change of it is C030:
 
 ```rust
 let e = &mut enemies[i];
@@ -123,9 +123,9 @@ e.life -= 3;
 if e.life <= 0 { e.alive = false; }
 ```
 
-The repair cannot always be made: with several uses each of them has to become `enemies[i]`, and `i` can change in between. The proposal is that `e` stands for the place, as the names of `for` and `match` do.
+The repair cannot always be made: with several uses each of them has to become `enemies[i]`, and `i` can change in between. So `e` stands for the place, as the names of `for` and `match` do.
 
-**It is a `match` with one arm.** `match &mut enemies[i] { e => { ... } }` means this already and runs today, with a `return` inside, with `heal(e, 3)`, with `e = Enemy::new()`, and with a second name for another field of the same enemy. So the `let` would be another way to write it, where the arm is what follows the `let`:
+**It is a `match` with one arm,** apart from condition 1 below. `match &mut enemies[i] { e => { ... } }` means this already and runs today, with a `return` inside, with `heal(e, 3)`, with `e = Enemy::new()`, and with a second name for another field of the same enemy. So the `let` would be another way to write it, where the arm is what follows the `let`:
 
 - The indexes are evaluated once, at the `let`. `i += 1` after it changes nothing about `e`.
 - While `e` lives, the place, a part of it and something around it are not to be touched, when `e` changes: C030. Another field is fine. When nothing changes `e`, it is a copy as today, and no program that is accepted now changes.
@@ -140,19 +140,27 @@ The repair cannot always be made: with several uses each of them has to become `
 | To explain | One sentence | "until it is used for the last time", as in Rust |
 | The checker has to know | Nothing new | The last use, before it reads the statements. `uses.rs` finds it for the repairs now, and would run for each such `let` |
 
-The second is proposed. With the first one, the message would come in programs that Rust accepts, and an agent would not know why. A use in a loop or in a lambda makes the whole statement around it count.
+The second is taken. With the first one, the message would come in programs that Rust accepts, and an agent would not know why. A use in a loop or in a lambda makes the whole statement around it count.
 
-**What it costs.** In the tree nothing: it is a `Within` with one name around a block, so the two engines, `docs/steps.md` and both second opinions stay as they are, apart from tests. One move out and one back, and no step. In the checker: `block` cuts its statements at such a `let` and at the last use, and gives the part between them to what `match` uses (`head`, `lending`, `arm`, `lower`). What is declared between them has to be visible after it, which is new, because an arm ends its names. When the last use is in the value of the block, the `Within` has that value. Names that live at the same time nest, so they have to count for the limit of depth. The editor needs to know that the name has the type of the place, as today.
+**What it costs.** In the tree nothing: it is a `Within` with one name around a block, so the two engines, `docs/steps.md` and both second opinions stay as they are, apart from tests and from condition 3. One move out and one back, and no step. In the checker: `block` cuts its statements at such a `let` and at the last use, and gives the part between them to what `match` uses (`head`, `lending`, `arm`, `lower`). What is declared between them has to be visible after it, which is new, because an arm ends its names. When the last use is in the value of the block, the `Within` has that value. Names that live at the same time nest, so they have to count for the limit of depth. The editor needs to know that the name has the type of the place, as today.
 
 **What it would refuse,** each with C030 and what to write instead:
 
 - Two places of one list at the same time, `let a = &mut xs[0]; let b = &mut xs[1];`. Rust refuses it as well.
-- `e = &mut xs[1]`, to go on to another place. In Rust this moves the name and `*e = v` changes the value, but here both would be `e = v`.
+- `e = &mut xs[1]` and every other plain `e = ...`, to go on to another place: condition 1.
 - A place that is chosen or searched: `if c { &mut a } else { &mut b }`, `xs.iter_mut().find(...)`, `xs.get_mut(0)`. Write a position and `xs[i]`.
-- A change of `e` in a lambda, C031 as today. A lambda that reads `e`, a list that `e` is put into and a result get a copy. In Rust these would be the reference, but a copy can only be told apart after a later change.
+- A change of `e` in a lambda, C031 as today. A lambda that only reads `e`, and a result, get a copy. For what is changed there: condition 2.
 - A function cannot give back a place, as before.
 
-**What does not hold.** After an error, a `try` in the same function sees the place as it was at the `let`, also when `e` had changed before the error. With `enemies[i].life -= 3` written out it sees the change, and so does Rust. This is so for `match` today and is said there.
+**Three conditions,** from an attack on this design by reading:
+
+1. **`*` stays in the tree.** `*e = v` changes the value. `e = v` on such a name is C030, because in Rust a plain `e = ...` always means another place. `e += 1`, `e.life = 1` and `e.hit(3)` are clear without it. If the parser drops the `*`, as it does now, two programs do
+   something else than in Rust and nobody is told: `let e = &mut xs[0]; let b = &mut ys[0]; e = b; e.n = 2;` makes `xs[0]` a copy of `ys[0]`, and the walk `while let Some(k) = &mut at.next { at = k; }` puts the child in the place of its parent.
+2. **A second name is never a silent copy.** `let b = e` is a name of the same place, lent from `e` until its own last use, or C030. It never gets the repair `let mut b`, which would change a copy that nobody reads. When `e` is put into a record, a list or a closure and
+   is changed there, the message says that it is a copy of the place, without a repair. In Rust all of these would be the reference.
+3. **After an error that a `try` in the same function catches, what is lent goes back as it is at that moment,** in `match`, `for` and `if let` as well. `try { let e = &mut xs[0]; e.n = 1; risky()?; }` leaves 1, as in Rust, and as `xs[0].n = 1` written out does here.
+   A `&mut` parameter keeps its rule, the value from before the call, because an error is the end of a call. So a call that got `e` lent on and fails takes back its own changes, and then `e` goes back with what it had before that call.
+   This changes a rule of `for` and `match` above, so it is decided before a release and not after. It is not built.
 
 **Against it.** One more thing that looks like a reference and is none. The message with all the lines may be enough: whether agents then write the right program was not measured, and `bench/agents` could tell before anything is built.
 
