@@ -66,6 +66,8 @@ function page(file) {
     const want = clean(block.text);
     const cut = want.match(/^([\s\S]*)\n\.\.\.$/);
     if (cut ? got.startsWith(cut[1]) : got === want) return;
+    // A browser has other words for what it can never allow (tools/tanda-web.mjs).
+    if (want.startsWith("R011 ") && /^R011 .* does not work here: a program in the browser /.test(got)) return;
     say(block, "the output is another one", `expected:\n${want}\ngot:\n${got}`);
   }
 

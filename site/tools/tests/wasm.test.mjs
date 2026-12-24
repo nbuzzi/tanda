@@ -88,7 +88,7 @@ test("the cases of the command have the same answer", () => {
   console.log(`${count} cases compared`);
   assert.ok(count > 150);
   // A page has other words for what it can never allow.
-  const said = other.filter((text) => !/^fails.txt: R011 (a program that the user did not allow|the network)\n[\s\S]*web: --- 1\nR011 .* does not work here/.test(text));
+  const said = other.filter((text) => !/^fails.txt: R011 (a program that the user did not allow|a library that the user did not allow|the network)\n[\s\S]*web: --- 1\nR011 .* does not work here/.test(text));
   assert.deepEqual(said, []);
 });
 
