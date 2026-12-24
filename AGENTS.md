@@ -24,7 +24,7 @@ text ──syntax──> ast ──check──> hir ──vm──> value ──
 | `crates/host` | Files, programs, HTTP, variables: what is allowed, changes that wait until the end, the journal, `undo` |
 | `crates/ffi` | Calls functions of libraries of the system: finds them, turns values into words of the processor and makes the call. The only place for `unsafe` code of libraries |
 | `crates/embed` | Tanda inside of a program in Rust: load once, call many times with values, and what may come in from outside. [docs/embedding.md](docs/embedding.md) |
-| `crates/cli` | The options, one run from start to end (`run.rs`), what is shown (`output.rs`), MCP (`mcp.rs`, `tools.rs`, `tool.txt`) |
+| `crates/cli` | The options, one run from start to end (`run.rs`), what is shown (`output.rs`), one file from a program (`build/`, `pack.rs`) and how that starts (`built.rs`), MCP (`mcp.rs`, `tools.rs`, `tool.txt`) |
 | `GUIDE.md` | What an agent needs to write programs. `tanda guide` prints it. Every word is paid for in each conversation: at most 9,000 characters |
 | `bench/agents` | Does an agent need fewer tokens with it? Tasks, runner and report |
 | `bench/speed` | How fast programs run, next to other languages |

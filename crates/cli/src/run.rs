@@ -1,6 +1,7 @@
 //! Runs programs: from the text to the committed changes, on a thread with enough stack, and so that a run can be stopped at any moment
 //! without leaving files half changed.
 use crate::args::{Grant, Settings};
+use crate::pack::{Pack, Packed};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
@@ -143,35 +144,50 @@ impl Jobs {
 }
 
 /// What the program sees of the host: nothing after the run was stopped.
-struct Door<'a>(&'a LocalHost, &'a Job);
+struct Door<'a> {
+    host: &'a LocalHost,
+    job: &'a Job,
+    /// For a built program, whose user has no options to give
+    built: bool,
+}
+
+impl Door<'_> {
+    fn error(&self, error: Error) -> Error {
+        if self.built {
+            crate::built::for_its_user(error)
+        } else {
+            error
+        }
+    }
+}
 
 impl Host for Door<'_> {
     fn call(&self, name: &str, args: &[Value], types: &[Type]) -> Result<Value, Error> {
-        self.1.check()?;
-        self.0.call(name, args, types)
+        self.job.check()?;
+        self.host.call(name, args, types).map_err(|e| self.error(e))
     }
     fn foreign(&self, function: &Extern, args: &mut [Value]) -> Result<Value, Error> {
-        self.1.check()?;
-        self.0.foreign(function, args)
+        self.job.check()?;
+        self.host.foreign(function, args).map_err(|e| self.error(e))
     }
     fn declare(&self, needs: &[Need]) -> Result<(), Error> {
-        self.0.declare(needs)
+        self.host.declare(needs).map_err(|e| self.error(e))
     }
     fn savepoint(&self) -> usize {
-        self.0.savepoint()
+        self.host.savepoint()
     }
     fn rollback(&self, savepoint: usize) -> Result<(), Error> {
-        self.1.check()?;
-        self.0.rollback(savepoint)
+        self.job.check()?;
+        self.host.rollback(savepoint)
     }
     fn commit(&self) -> Result<Vec<Change>, Error> {
-        self.0.commit()
+        self.host.commit()
     }
     fn print(&self, line: &str) {
-        self.0.print(line)
+        self.host.print(line)
     }
     fn going(&self) -> Result<(), Error> {
-        self.1.check()
+        self.job.check()
     }
 }
 
@@ -181,6 +197,8 @@ pub struct Script {
     pub text: String,
     /// None when it came as a text. Then the files that it uses are looked for from the project folder on.
     pub file: Option<PathBuf>,
+    /// For a built program: everything comes from here, and nothing from the project.
+    pub pack: Option<Arc<Pack>>,
 }
 
 /// One error, ready to be shown.
@@ -251,7 +269,10 @@ impl<T> Report<T> {
 
 /// Parser and checker. The files that the program uses are added to `sources`.
 pub fn check(sources: &mut Sources, script: &Script, set: &Settings) -> Result<hir::Program, Vec<Diag>> {
-    let tree = tanda_syntax::load(sources, &mut Project::new(&set.root, script.file.as_deref()))?;
+    let tree = match &script.pack {
+        Some(pack) => tanda_syntax::load(sources, &mut Packed(pack))?,
+        None => tanda_syntax::load(sources, &mut Project::new(&set.root, script.file.as_deref()))?,
+    };
     tanda_check::check_all(&tree, sources)
 }
 
@@ -267,6 +288,13 @@ pub struct Mode {
     pub stdin: bool,
     /// Takes the lines of `print` as they come, when the run has no limit of time.
     pub live: Option<fn(&str)>,
+    /// This is a program made by `tanda build`.
+    pub built: bool,
+}
+
+/// Does what the program declares fit into what is allowed?
+pub fn fits(needs: &[Need], set: &Settings) -> Result<(), Error> {
+    LocalHost::new(options(set, Mode::default()))?.declare(needs)
 }
 
 fn options(set: &Settings, mode: Mode) -> Options {
@@ -289,6 +317,7 @@ fn options(set: &Settings, mode: Mode) -> Options {
         args: set.args.clone(),
         stdin: mode.stdin,
         live: mode.live.filter(|_| set.seconds.is_none()),
+        undo: !mode.built,
         ..Options::default()
     }
 }
@@ -309,7 +338,7 @@ pub fn run<T: Send>(script: &Script, set: &Settings, mode: Mode, job: &Job, view
             Ok(host) => Arc::new(host),
             Err(error) => return Report::refused(Problem::error(error, &sources).into()),
         };
-        let door = Door(&host, job);
+        let door = Door { host: &host, job, built: mode.built };
         let end = door
             .declare(&program.needs)
             .and_then(|()| job.begin(&host))
@@ -349,7 +378,7 @@ pub fn tests(script: &Script, set: &Settings, job: &Job) -> Result<Vec<Tested>, 
         for (index, (name, _)) in program.tests.iter().enumerate() {
             let set_up = Options { hold: true, ..options(set, Mode::default()) };
             let host = Arc::new(LocalHost::new(set_up).map_err(|e| Problem::error(e, &sources))?);
-            let door = Door(&host, job);
+            let door = Door { host: &host, job, built: false };
             let end = door
                 .declare(&program.needs)
                 .and_then(|()| job.begin(&host))

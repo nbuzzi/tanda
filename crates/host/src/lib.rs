@@ -68,6 +68,8 @@ pub struct Options {
     pub hold: bool,
     /// Takes each line of `print` when it comes. Without it they are kept for `printed`.
     pub live: Option<fn(&str)>,
+    /// The user has `tanda undo`. Without it no note speaks of that.
+    pub undo: bool,
 }
 
 impl Default for Options {
@@ -88,6 +90,7 @@ impl Default for Options {
             stdin: false,
             hold: false,
             live: None,
+            undo: true,
         }
     }
 }
@@ -274,6 +277,7 @@ impl LocalHost {
     }
 
     fn note(&self, note: Option<String>) {
+        let note = note.filter(|note| self.options.undo || !note.contains("undo"));
         let mut printed = lock(&self.printed);
         // The same one may come after each `save()`.
         if let Some(note) = note.filter(|note| !printed.notes.contains(note)) {

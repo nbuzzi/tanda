@@ -1,4 +1,5 @@
 //! Reads the command line.
+use crate::build::image::{Target, TARGETS};
 use std::path::PathBuf;
 use tanda_core::closest;
 
@@ -14,6 +15,7 @@ pub enum Command {
     Run(Source),
     Check(Source),
     Test(Source),
+    Build(Source),
     Undo,
     Guide,
     Builtins(Option<String>),
@@ -25,7 +27,21 @@ pub enum Command {
 /// What the user allows for programs, the network, variables or libraries. None is nothing, and an empty list is everything.
 pub type Grant = Option<Vec<String>>;
 
-#[derive(Debug, PartialEq)]
+/// What only `tanda build` asks for
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Order {
+    pub out: Option<PathBuf>,
+    pub target: Option<Target>,
+    /// The `tanda` of the other system
+    pub runtime: Option<PathBuf>,
+    pub own_folder: bool,
+    pub no_console: bool,
+    pub icon: Option<PathBuf>,
+    pub name: Option<String>,
+    pub version: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
     pub root: PathBuf,
     pub read: Vec<PathBuf>,
@@ -45,6 +61,7 @@ pub struct Settings {
     pub steps: Option<u64>,
     /// What stands after `--`, for the program
     pub args: Vec<String>,
+    pub build: Order,
 }
 
 impl Default for Settings {
@@ -65,11 +82,12 @@ impl Default for Settings {
             seconds: Some(60),
             steps: None,
             args: vec![],
+            build: Order::default(),
         }
     }
 }
 
-const COMMANDS: &[&str] = &["check", "test", "plan", "undo", "guide", "builtins", "mcp", "help"];
+const COMMANDS: &[&str] = &["check", "test", "plan", "build", "undo", "guide", "builtins", "mcp", "help"];
 const OPTIONS: &[&str] = &[
     "--root",
     "--allow-read",
@@ -85,6 +103,13 @@ const OPTIONS: &[&str] = &[
     "--fix",
     "--seconds",
     "--steps",
+    "--target",
+    "--runtime",
+    "--own-folder",
+    "--no-console",
+    "--icon",
+    "--name",
+    "--app-version",
     "--help",
     "--version",
 ];
@@ -96,6 +121,7 @@ tanda FILE -- a b      run it with arguments: args() gives them, and stdin() wha
 tanda plan FILE        show what it would change, as diffs, and write nothing (also --plan)
 tanda check FILE       only check it; --fix applies the repairs that the messages propose
 tanda test FILE        run its tests; what they change in files is taken back
+tanda build FILE       make one file that runs without tanda (-o NAME says which)
 tanda undo             take back the last run that wrote files
 tanda guide            the language, for agents
 tanda builtins [WORD]  the functions and methods
@@ -113,6 +139,16 @@ Other options:
   --all                do not cut long results
   --seconds N          time limit (default 60); 0 is none, and lines come out as they are printed
   --steps N            limit on calls, turns of loops and work on big data, the same on every computer
+
+With tanda build, the options above say what the built program may do. It cannot get more later, and NAME --tanda-needs shows it.
+  -o NAME              the file to make; for Windows it ends in .exe
+  --own-folder         its project folder is the one it lies in, and not the current one
+  --no-console         for Windows: no console window. Errors come in a window
+  --icon FILE.ico      for Windows
+  --name TEXT          what messages and Windows call it
+  --app-version 1.2.3  its version
+  --target SYSTEM      windows-x64, linux-x64 or linux-arm64
+  --runtime FILE       the tanda of that system, of this version. Nothing is downloaded
 ";
 
 /// `Err` is one line for the user.
@@ -133,6 +169,10 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
             if code.replace(text).is_some() {
                 return Err("-e can be given once".into());
             }
+            continue;
+        }
+        if arg == "-o" {
+            set.build.out = Some(args.next().filter(|name| !name.is_empty()).ok_or("-o needs the name of a file")?.into());
             continue;
         }
         if !arg.starts_with('-') || arg == "-" {
@@ -160,6 +200,17 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
                 let steps = text.parse().ok().filter(|n| *n > 0).ok_or(format!("--steps needs a whole number from 1, not {text}"))?;
                 set.steps = Some(steps);
             }
+            "--target" => {
+                let text = needs("a system")?;
+                let known = || TARGETS.iter().map(|(name, _)| *name).collect::<Vec<_>>().join(", ");
+                let target =
+                    TARGETS.iter().find(|(name, _)| *name == text).ok_or_else(|| format!("no system {text}; there are {}", known()))?;
+                set.build.target = Some(target.1);
+            }
+            "--runtime" => set.build.runtime = Some(needs("a file")?.into()),
+            "--icon" => set.build.icon = Some(needs("a file")?.into()),
+            "--name" => set.build.name = Some(needs("a name")?),
+            "--app-version" => set.build.version = Some(needs("a version")?),
             "--allow-exec" | "--allow-net" | "--allow-env" | "--allow-lib" => {
                 let grant = match name.as_str() {
                     "--allow-exec" => &mut set.exec,
@@ -191,6 +242,8 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
             "--json" => set.json = true,
             "--all" => set.all = true,
             "--fix" => set.fix = true,
+            "--own-folder" => set.build.own_folder = true,
+            "--no-console" => set.build.no_console = true,
             "--help" | "-h" => return Ok((Command::Help, set)),
             "--version" | "-V" => return Ok((Command::Version, set)),
             _ => {
@@ -205,7 +258,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
         _ => "run".into(),
     };
     let takes = match command.as_str() {
-        "run" | "check" | "test" | "plan" | "builtins" => 1,
+        "run" | "check" | "test" | "plan" | "build" | "builtins" => 1,
         _ => 0,
     };
     if words.len() > takes || (code.is_some() && !words.is_empty()) {
@@ -234,6 +287,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
         }
         "check" => Command::Check(source()?),
         "test" => Command::Test(source()?),
+        "build" => Command::Build(source()?),
         "builtins" => Command::Builtins(word),
         "undo" => Command::Undo,
         "guide" => Command::Guide,
@@ -241,7 +295,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
         _ => Command::Help,
     };
     if code.is_some() {
-        return Err("-e goes with running, check, test or plan".into());
+        return Err("-e goes with running, check, test, plan or build".into());
     }
     if set.fix && !matches!(command, Command::Check(Source::File(_))) {
         return Err("--fix goes with: tanda check --fix FILE".into());
@@ -251,6 +305,12 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
     }
     if !set.args.is_empty() && !matches!(command, Command::Run(_) | Command::Test(_)) {
         return Err("arguments after -- go with running or testing a program".into());
+    }
+    if set.build != Order::default() && !matches!(command, Command::Build(_)) {
+        return Err("-o, --target, --runtime, --own-folder, --no-console, --icon, --name and --app-version go with tanda build".into());
+    }
+    if matches!(command, Command::Build(_)) && set.all {
+        return Err("--all does not go with tanda build: a built program shows everything".into());
     }
     if command == Command::Mcp && (set.json || set.all) {
         return Err("--json and --all do not go with tanda mcp".into());
@@ -289,6 +349,15 @@ mod tests {
             let (command, set) = read(line).unwrap();
             assert_eq!((command, set.plan), (Command::Run(file("a.tanda")), true));
         }
+    }
+
+    #[test]
+    fn what_to_build() {
+        let (command, set) = read(&["build", "a.tanda", "-o", "b", "--allow-net=x.org", "--target=linux-x64", "--name", "B c"]).unwrap();
+        assert_eq!((command, set.net), (Command::Build(file("a.tanda")), Some(vec!["x.org".into()])));
+        let order = Order { out: Some("b".into()), target: Some(Target::LinuxX64), name: Some("B c".into()), ..Order::default() };
+        assert_eq!(set.build, order);
+        assert_eq!(read(&["build", "-e", "1"]).unwrap().0, Command::Build(Source::Text("1".into())));
     }
 
     #[test]
@@ -349,6 +418,16 @@ mod tests {
             (&["undo", "--plan"], "--plan goes with"),
             (&["mcp", "--all"], "do not go with tanda mcp"),
             (&["mcp", "x"], "too many"),
+            (&["build"], "needs a FILE"),
+            (&["build", "a", "-o"], "-o needs"),
+            (&["build", "a", "-o", ""], "-o needs"),
+            (&["a", "-o", "b"], "go with tanda build"),
+            (&["a", "--own-folder"], "go with tanda build"),
+            (&["build", "a", "--target", "macos"], "there are windows-x64, linux-x64, linux-arm64"),
+            (&["build", "a", "--no-console=1"], "takes no value"),
+            (&["build", "a", "--all"], "shows everything"),
+            (&["build", "a", "--plan"], "--plan goes with"),
+            (&["build", "a", "--", "x"], "go with running"),
         ] {
             let message = read(line).unwrap_err();
             assert!(message.contains(part), "{line:?}: {message}");

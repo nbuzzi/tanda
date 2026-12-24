@@ -12,13 +12,14 @@ After this page you can run, check, test, plan and take back programs from a ter
 | [`tanda plan FILE`](#tanda-plan) | shows what it would change, and writes nothing |
 | [`tanda check FILE`](#tanda-check) | only checks it |
 | [`tanda test FILE`](#tanda-test) | runs its tests |
+| [`tanda build FILE`](#tanda-build) | makes one file that runs without `tanda` |
 | [`tanda undo`](#tanda-undo) | takes back the last run that wrote files |
 | [`tanda guide`](#tanda-guide-and-tanda-builtins) | prints the language in short, for agents |
 | [`tanda builtins [WORD]`](#tanda-guide-and-tanda-builtins) | prints the functions and methods |
 | `tanda mcp` | serves the language to agents over stdio, see [MCP](/mcp/) |
 | `tanda --help` `tanda --version` | the options, the version |
 
-In place of `FILE`, `plan`, `check` and `test` also take `-` for a program from stdin, or `-e 'CODE'`. A file that is called like a command is written with a path: `tanda ./check`.
+In place of `FILE`, `plan`, `check`, `test` and `build` also take `-` for a program from stdin, or `-e 'CODE'`. A file that is called like a command is written with a path: `tanda ./check`.
 
 ## Options
 
@@ -138,6 +139,23 @@ assert double(0) == 1
 1 passed, 1 failed
 exit 1
 ```
+
+## tanda build
+
+`tanda build app.tanda -o app` makes `app.exe` for Windows or `app` for Linux. The options that allow something say what the built program may do. The other ones are only for this command:
+
+| Option | Meaning |
+|---|---|
+| `-o NAME` | the file to make; without it, the name of the program in the current folder |
+| `--own-folder` | its project folder is the one in which the file lies, and not the current one |
+| `--no-console` | for Windows: no console window |
+| `--icon FILE.ico` | for Windows |
+| `--name TEXT` | what messages and Windows call it; without it, the name of the file |
+| `--app-version 1.2.3` | one to four numbers |
+| `--target SYSTEM` | `windows-x64`, `linux-x64` or `linux-arm64` |
+| `--runtime FILE` | the `tanda` of that system, with the same version |
+
+[A program to give away](/build/) explains all of it.
 
 ## tanda undo
 
