@@ -35,9 +35,6 @@ pub enum Op {
     MulIntK(R, R, i32),
     DivIntK(R, R, i32),
     RemIntK(R, R, i32),
-    /// By a number of `Code::divisors`, which is 2 or more: a multiplication does it when the other number is not negative
-    DivIntBy(R, R, u32),
-    RemIntBy(R, R, u32),
     NegInt(R, R),
     AddFloat(R, R, R),
     SubFloat(R, R, R),
@@ -476,38 +473,6 @@ impl Test {
     }
 }
 
-/// A whole number to divide by, and what turns the division into a multiplication.
-#[derive(Debug, Clone, Copy)]
-pub struct Divisor {
-    pub by: i64,
-    times: u64,
-    shift: u32,
-}
-
-impl Divisor {
-    /// For a number from 2 on. With `l` the bits that `by - 1` needs and `times` the next whole number from `2^(63 + l) / by` up,
-    /// `n * times / 2^(63 + l)` is `n / by` for every `n` below `2^63`: Granlund and Montgomery, "Division by Invariant Integers
-    /// using Multiplication", theorem 4.2. `times` fits in 64 bits because `by` is more than `2^(l - 1)`.
-    pub fn new(by: i64) -> Option<Divisor> {
-        if by < 2 {
-            return None;
-        }
-        let bits = 64 - (by as u64 - 1).leading_zeros();
-        let times = (1u128 << (63 + bits)).div_ceil(by as u128);
-        Some(Divisor { by, times: u64::try_from(times).ok()?, shift: bits - 1 })
-    }
-
-    /// `n / by` and what is left, for an `n` that is not negative.
-    #[inline(always)]
-    pub fn divide(&self, n: i64) -> Option<(i64, i64)> {
-        if n < 0 {
-            return None;
-        }
-        let whole = ((n as u128 * self.times as u128) >> 64) as u64 >> self.shift;
-        Some((whole as i64, n - (whole as i64).wrapping_mul(self.by)))
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum How {
     Sort,
@@ -620,7 +585,6 @@ pub struct Code {
     pub protos: Vec<Proto>,
     pub consts: Vec<Value>,
     pub floats: Vec<f64>,
-    pub divisors: Vec<Divisor>,
     pub keys: Vec<Key>,
     pub calls: Vec<CallCode>,
     pub foreign: Vec<ForeignCode>,
@@ -662,7 +626,6 @@ impl Code {
                 AddInt(a, b, c) | SubInt(a, b, c) | MulInt(a, b, c) | DivInt(a, b, c) | RemInt(a, b, c) => a.max(b).max(c),
                 AddFloat(a, b, c) | SubFloat(a, b, c) | MulFloat(a, b, c) | DivFloat(a, b, c) => a.max(b).max(c),
                 AddIntK(a, b, _) | MulIntK(a, b, _) | DivIntK(a, b, _) | RemIntK(a, b, _) => a.max(b),
-                DivIntBy(a, b, _) | RemIntBy(a, b, _) => a.max(b),
                 AddFloatK(a, b, _) | MulFloatK(a, b, _) | DivFloatK(a, b, _) => a.max(b),
                 NegInt(a, b) | NegFloat(a, b) | ToFloat(a, b) | Sqrt(a, b) | Len(a, b) => a.max(b),
                 JumpFloatK { a, .. } => a,

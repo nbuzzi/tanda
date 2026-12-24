@@ -333,7 +333,7 @@ fn lists_that_grow() {
     assert_eq!(with("(0..100).map(|i| i * 2).map(|i| [i]).flat_map(|l| l + l).len()"), Err("a list of more than 100 values".into()));
 }
 
-/// A division by a written number is a multiplication in the machine. It gives what the division of Rust gives, for numbers of
+/// A division by a written number has its own instruction. It gives what the division of Rust gives, for numbers of
 /// every size and both signs, at the edges of each divisor and of Int.
 #[test]
 fn divisions_by_a_written_number() {
