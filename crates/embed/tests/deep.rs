@@ -41,25 +41,26 @@ fn work(kind: Int) -> Int {
     13 => match try { "a.".repeat(50).toml::<Json>() } { Ok(_) => 0, Err(e) => e.len() },
     14 => { let k: Json = [deep(256)]; 1 },
     15 => [(a, 2), (make(), 1)].sort_by(|x| x.1).len(),
-    16 => if chain(200000) == chain(200000) { 1 } else { 0 },
-    17 => f"{chain(200000)}".len(),
-    18 => { let text = "{\"next\":".repeat(255) + "null" + "}".repeat(255); let n: Next = text.json(); n.to_json_pretty().json::<Next>().to_yaml().yaml::<Next>().to_json().len() },
-    19 => { let j: Json = chain(1000); 1 },
-    20 => match try { assert chain(200000) == Next { next: None } } { Ok(_) => 0, Err(e) => e.len() },
-    21 => { let text = nested_toml(); match try { text.toml::<Json>() } { Ok(_) => 0, Err(e) => e.len() } },
-    22 => { let text = nested_toml(); match try { (text + "\n" + text).toml::<Json>() } { Ok(_) => 0, Err(e) => e.len() } },
-    23 => { let top = "a.".repeat(54) + "a"; ("[" + top + "]\n" + ("a.".repeat(49) + "a = {").repeat(4) + "a = 1" + "}".repeat(4)).toml::<Json>(); 1 },
-    24 => broken_toml("a = {", "\n= {"),
-    25 => broken_toml("a = {", " {"),
-    26 => broken_toml("a = {", ", = {"),
-    27 => broken_toml("a = {", "] = {"),
-    28 => broken_toml("a = {", " # [\n= {"),
-    29 => broken_toml("a = [{", " = [{"),
-    30 => {
+    16 => { let text = nested_toml(); match try { text.toml::<Json>() } { Ok(_) => 0, Err(e) => e.len() } },
+    17 => { let text = nested_toml(); match try { (text + "\n" + text).toml::<Json>() } { Ok(_) => 0, Err(e) => e.len() } },
+    18 => { let top = "a.".repeat(54) + "a"; ("[" + top + "]\n" + ("a.".repeat(49) + "a = {").repeat(4) + "a = 1" + "}".repeat(4)).toml::<Json>(); 1 },
+    19 => broken_toml("a = {", "\n= {"),
+    20 => broken_toml("a = {", " {"),
+    21 => broken_toml("a = {", ", = {"),
+    22 => broken_toml("a = {", "] = {"),
+    23 => broken_toml("a = {", " # [\n= {"),
+    24 => broken_toml("a = [{", " = [{"),
+    25 => {
       let tables = (1..81).map(|n| "[[" + "a.".repeat(n - 1) + "a]]\n").join("");
       match try { (tables + ("b.".repeat(49) + "b = {").repeat(5) + "b.b.b.b.b = 1" + "}".repeat(5)).toml::<Json>() } { Ok(_) => 0, Err(e) => e.len() }
     },
-    31 => broken_toml("a = " + "[".repeat(81) + "{x = 1 ]" + "]".repeat(80) + "\n= {", " = {"),
+    26 => broken_toml("a = " + "[".repeat(81) + "{x = 1 ]" + "]".repeat(80) + "\n= {", " = {"),
+    27 => broken_toml("a = {", "\r\n= {"),
+    28 => if chain(200000) == chain(200000) { 1 } else { 0 },
+    29 => f"{chain(200000)}".len(),
+    30 => { let text = "{\"next\":".repeat(255) + "null" + "}".repeat(255); let n: Next = text.json(); n.to_json_pretty().json::<Next>().to_yaml().yaml::<Next>().to_json().len() },
+    31 => { let j: Json = chain(1000); 1 },
+    32 => match try { assert chain(200000) == Next { next: None } } { Ok(_) => 0, Err(e) => e.len() },
     _ => 0,
   }
 }
@@ -91,7 +92,7 @@ fn on_the_promised_stack(work: impl FnOnce() + Send) {
     });
 }
 
-const KINDS: i64 = 32;
+const KINDS: i64 = 33;
 /// `par_map` inside of `par_map`
 const MAPS: i64 = 8;
 

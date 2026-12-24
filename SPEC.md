@@ -88,7 +88,6 @@ not. Records written in a list have the same fields.
   trees and no circles. A type of which no value can be made is C023: `struct A { a: A }` needs an `Option`, a list, a map or a Result around it, and an enum needs a case without itself. `Box<T>` is `T`, and `Box::new(x)` is `x`.
 - A value may be as deep as the memory allows: making, copying, changing, dropping and comparing it with `==` never runs out of stack. As data and as text it has at most 256 levels, as Json has. More is R009 in JSON and YAML, both ways, in TOML,
   in a conversion to Json, and in `str()`. An f-string, `print` and the result show `...` for what is deeper.
-  YAML has at most 255 levels in brackets, and TOML 80 brackets in one value and 80 names in one key: more is R009 too.
 - `Ptr` is an address that a library gave, or `Ptr::NULL` (section 5). It can be kept, compared with `==`, and given back to a library. There is no arithmetic with it, no order, no JSON, and no way
   to read what is behind it. It is shown as `<ptr>` or `<null ptr>`, without the address.
 
@@ -228,6 +227,7 @@ Written for a reader that pays for every word.
 
 Defaults, which options change: 60 s, 10 million values in one list, 1000 calls deep, 256 MB of text or data in one value, 100 MB per file read. All files of a program together are smaller than 2 GB. Going over is R009, which `try` does not catch.
 Json data has at most 256 lists and maps inside of each other, an empty one too: R009 where deeper data would be made. A constant has at most 256 levels of any kind and a million values: C023.
+YAML has at most 255 levels in brackets, and TOML 80 brackets in one value and 80 names in one key: more is R009 too.
 There is no limit on steps unless one is given (`--steps N`). Where one operation passes two limits at once, either may be told.
 
 **Steps.** The same program with the same data takes the same number of steps on every computer and in every implementation, however it works inside. A program that would take more than N ends with R009
