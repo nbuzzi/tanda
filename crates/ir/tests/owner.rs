@@ -152,6 +152,9 @@ fn sensible_code_passes() {
         ("the code is called by its name", "v7 = int 3 | v8 = rt block_new(v7) | v9 = func f2 | store.addr v8 + 16, v9 | store.ptr v8 + 24, v0 | v10, v11 = call f2(v8, v1) | release v8 | release v2 | ret v10, v11"),
         ("one of two is borrowed", "v7 = select v3, v0, v6 | v8 = load.int v0 + 16 | retain v7 | release v0 | release v7 | release v1 | release v2 | ret v4, v6"),
         ("the code looks at the count itself", "v7 = load.int v1 + 0 | v8 = eq v7, v5 | br v8, b1(v1), b2 |b1(v9: ptr): | store.int v9 + 16, v4 | jump b3(v9) |b2: | v10 = rt list_own(v1) | jump b3(v10) |b3(v11: ptr): | release v0 | release v2 | ret v4, v11"),
+        ("room and count at once", "v7 = load.int v1 + 0 | v8 = eq v7, v5 | v9 = bool 0 | v10 = select v3, v8, v9 | br v10, b1(v1), b2 |b1(v11: ptr): | store.int v11 + 16, v4 | release v0 | release v2 | ret v4, v11 |b2: | v12, v13 = rt list_room(v1, v5, v4) | v14 = eq v12, v4 | br v14, b1(v13), b3 |b3: | release v0 | release v2 | ret v5, v6"),
+        ("null, or not wanted", "v7 = bool 1 | v8 = eq v0, v6 | v9 = select v3, v7, v8 | br v9, b1, b2 |b1: | release v0 | jump b3 |b2: | release v0 | jump b3 |b3: | release v1 | release v2 | ret v4, v6"),
+        ("a text of an item, changed where it stands", "v7 = rt block_own(v2) | v8 = load.ptr v7 + 16 | v9 = load.int v8 + 0 | v10 = eq v9, v5 | br v10, b1(v8), b2 |b1(v11: ptr): | store.int v11 + 16, v4 | release v0 | release v1 | ret v4, v7 |b2: | v12 = rt list_own(v8) | store.ptr v7 + 16, v12 | jump b1(v12)"),
         ("owned for a whole loop", "v7 = rt list_own(v1) | jump b1(v7, v4) |b1(v8: ptr, v9: int): | v10 = lt v9, v5 | br v10, b2, b3 |b2: | store.int v8 + 16, v9 | v11 = add v9, v5 | jump b1(v8, v11) |b3: | release v0 | release v2 | ret v4, v8"),
     ] {
         let found = check(body);
@@ -179,7 +182,9 @@ fn mistakes_are_said_where_they_are() {
         ("written twice", "v7 = int 2 | v8 = rt block_new(v7) | store.ptr v8 + 16, v0 | store.ptr v8 + 16, v1 | release v2 | ret v4, v8", "`ret v4, v8`: v0 still has 1 reference"),
         ("stored in two places", "v7 = rt list_own(v1) | store.ptr v7 + 32, v0 | store.ptr v7 + 40, v0 | release v2 | ret v4, v7", "`store.ptr v7 + 40, v0`: v0 has no reference to give away, and the place that has it still does afterwards"),
         ("taken by the runtime while its place still has it", "v7 = rt block_own(v2) | v8 = load.ptr v7 + 16 | v9, v10 = rt text_add(v8, v0, v4) | store.ptr v7 + 16, v10 | release v0 | release v1 | ret v4, v7", "`v9, v10 = rt text_add(v8, v0, v4)`: v8 has no reference to give away"),
+        ("made its own and not put back", "v7 = rt block_own(v2) | v8 = load.ptr v7 + 16 | v9 = rt list_own(v8) | release v0 | release v1 | release v9 | ret v4, v7", "`v9 = rt list_own(v8)`: v8 has no reference to give away, and the place that has it still does afterwards"),
         ("changed while others have it", "store.int v1 + 16, v4 | release v0 | release v2 | ret v4, v1", "`store.int v1 + 16, v4`: others may have the block of v1 too: `block_own` or `list_own` comes before a change"),
+        ("only one of the two looks was wrong", "v7 = load.int v1 + 0 | v8 = eq v7, v5 | v9 = bool 1 | v10 = select v3, v9, v8 | br v10, b1, b2 |b1: | store.int v1 + 16, v4 | release v0 | release v2 | ret v4, v1 |b2: | release v0 | release v1 | release v2 | ret v4, v6", "others may have the block of v1 too"),
         ("retained and then changed", "v7 = rt list_own(v1) | retain v7 | store.int v7 + 16, v4 | release v7 | release v0 | release v2 | ret v4, v7", "others may have the block of v7 too"),
         ("a constant is changed", "v7 = static s0 | store.int v7 + 16, v4 | release v0 | release v1 | release v2 | ret v4, v7", "v7 is null or a constant and cannot be changed"),
         ("an error with a result", "release v1 | release v2 | ret v5, v0", "`ret v5, v0`: with status 1 nothing is given back, and v0 may be more than null"),
