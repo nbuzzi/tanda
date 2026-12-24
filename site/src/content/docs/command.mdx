@@ -156,7 +156,7 @@ test "asks the shop" { assert prices() != "" }
 
 ```text output
 FAILED asks the shop
-R011 4:22 cannot reach shop.example.com: the user has not allowed it; the option --allow-net=shop.example.com allows it
+R011 4:22 cannot reach shop.example.com: the user has not allowed it; the option --allow-net=shop.example.com:443 allows it
 fn prices() -> Str { get("https://shop.example.com/prices").body }
 1 passed, 1 failed
 ```
