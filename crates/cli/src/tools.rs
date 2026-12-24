@@ -2,7 +2,7 @@
 use crate::args::{Grant, Settings};
 use crate::mcp::{Reply, Tools};
 use crate::output::{self, Cut};
-use crate::run::{self, Job, Problem, Report};
+use crate::run::{self, Job, Problem, Report, Script};
 use serde_json::{json, Map, Value as Json};
 use tanda_core::builtins::{Builtin, ALL, SAME};
 use tanda_core::types::RECORDS;
@@ -51,7 +51,7 @@ impl Tools for Tanda {
         if name == "tanda_undo" {
             return Some(match run::guarded(|| run::undo(&self.settings, job)) {
                 Ok(Ok(list)) => Reply { text: undone(&list), failed: false },
-                Ok(Err(error)) => Reply { text: output::problem(&Problem::error(error, "")), failed: true },
+                Ok(Err(error)) => Reply { text: output::problem(&Problem::alone(error)), failed: true },
                 Err(panic) => Reply { text: output::text(&Report::broken(panic), false, Cut::Tool).1, failed: true },
             });
         }
@@ -64,7 +64,8 @@ impl Tools for Tanda {
             Some(_) => return bad("plan has to be true or false".into()),
         };
         let plan = plan || self.settings.plan;
-        let report = run::run(code, &self.settings, run::Mode { plan, stdin: false }, job, |value| Ok(output::Shown::new(value)));
+        let script = Script { text: code.into(), file: None };
+        let report = run::run(&script, &self.settings, run::Mode { plan, stdin: false }, job, |value| Ok(output::Shown::new(value)));
         let (mut text, error) = output::text(&report, plan, Cut::Tool);
         text.push_str(&error);
         Some(Reply { text, failed: report.end.is_err() })

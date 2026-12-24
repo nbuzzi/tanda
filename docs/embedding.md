@@ -53,6 +53,7 @@ assert!(caller.call(&decide, [Value::list(vec![Value::Float(0.0); 3]), state], &
 | | |
 |---|---|
 | `Program::load(source)` | Parses, checks and compiles. Nothing of the program runs. All errors come together, as `Diag`: `render(source)` makes one line of it, `span.place(source)` gives line and column |
+| `Program::load_with(&mut sources, &mut files)` | The same for a program with [several files](#a-program-of-several-files) |
 | `program.function(name, signature)` | Finds a function. The signature is written as in Tanda, and when it is another one, the error says which. Do this once, and keep the `Function` |
 | `Caller::new(&program, limits)` | Calls functions, one after the other, and keeps the memory that they need. Each thread that calls at the same time has its own. All of them share the program |
 | `caller.call(&function, args, host)` | One call. `caller.steps()` says afterwards how many steps it took |
@@ -61,6 +62,21 @@ assert!(caller.call(&decide, [Value::list(vec![Value::Float(0.0); 3]), state], &
 
 Data is not copied on its way in or out: a `Value` is small, and what is large in it is shared. The host may keep a value that it gave, and it never changes. When a list, map or record goes from one call to the next, such as a state, hand it
 over instead of keeping a copy: then the program can change it in place.
+
+## A program of several files
+
+`use "lib/rules.tanda";` takes in another file. Nothing here looks at a disk: you give a function from the path to the text. The path begins at the project, so `use "b.tanda";` inside of `lib/a.tanda` asks for `lib/b.tanda`.
+
+```rust
+use tanda_embed::{Program, Sources};
+
+let mut sources = Sources::new("use \"lib/rules.tanda\";\nfn price(n: Int) -> Int { n * RATE }");
+let mut files = |path: &str| (path == "lib/rules.tanda").then(|| "const RATE = 3;".to_string());
+let program = Program::load_with(&mut sources, &mut files).unwrap_or_else(|errors| panic!("{}", sources.render(&errors[0])));
+```
+
+The places of all errors, also of those of a call, are places in `sources`: `sources.other(span)` is the name of the file, or `None` for the program itself, and `sources.place(span)` is line and column in it. The function sees only paths
+without `..`, and has to decide itself what it opens. Whoever needs more, such as two names for one file or a reason why a file is refused, implements the trait `Files`. `Program::load` refuses every `use "..."` with P010.
 
 ## What the program may do
 

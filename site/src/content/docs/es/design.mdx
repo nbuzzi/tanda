@@ -93,8 +93,8 @@ los archivos, un registro ayuda a deshacer el cambio, pero esto no es una base d
 
 ## Sin paquetes
 
-**Decisión.** No hay módulos, imports ni paquetes. Lo que los programas necesitan seguido viene incorporado.
+**Decisión.** No hay paquetes. Lo que los programas necesitan seguido viene incorporado, y `use "lib/a.tanda";` toma otro archivo del mismo proyecto.
 
-**Por qué.** No hay nada que instalar, ninguna versión puede ser la equivocada y un programa es un solo texto. Los nombres de todas las funciones entran en la descripción de la herramienta.
+**Por qué.** No hay nada que instalar, ninguna versión puede ser la equivocada y todo el programa está en el proyecto. Los nombres de todas las funciones entran en la descripción de la herramienta.
 
 **A qué se renunció.** Lo que no viene incorporado no está. Entonces el programa tiene que iniciar otro con `exec`, o usás otro lenguaje.

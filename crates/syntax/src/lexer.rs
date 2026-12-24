@@ -51,10 +51,11 @@ const INT_ENDS: &[&str] = &["i8", "i16", "i32", "i64", "isize", "u8", "u16", "u3
 const ATTRIBUTES: &[&str] = &["derive", "allow", "warn", "deny", "cfg", "inline", "must_use", "test", "doc", "rustfmt", "tokio"];
 const MAX_HOLES: usize = 100;
 
-pub(crate) fn lex(src: &str) -> Lexed<'_> {
-    let mut lexer = Lexer::new(src, 0);
-    if src.starts_with('\u{feff}') {
-        lexer.at = 3;
+/// Reads the file that begins at `from` and goes to the end of `src`.
+pub(crate) fn lex(src: &str, from: usize) -> Lexed<'_> {
+    let mut lexer = Lexer::new(src, from);
+    if src[from..].starts_with('\u{feff}') {
+        lexer.at += 3;
     }
     loop {
         lexer.space();

@@ -1,6 +1,6 @@
 //! Messages of the parser and the checker. Written for an agent: one line, the place, and the text that repairs it.
 
-/// Byte offsets in the source, end not included.
+/// Byte offsets in the source, end not included. With several files, in all of them behind each other: `Sources`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 pub struct Span {
     pub start: u32,
@@ -53,7 +53,9 @@ impl Diag {
     }
     /// `C020 3:14 Row has no field "sise", did you mean "size"? fix: size`
     pub fn render(&self, source: &str) -> String {
-        let (line, column) = self.span.place(source);
+        self.shown(self.span.place(source))
+    }
+    pub(crate) fn shown(&self, (line, column): (usize, usize)) -> String {
         let mut out = format!("{} {line}:{column} {}", self.code, self.msg);
         if let Some(fix) = &self.fix {
             out.push_str(" fix: ");

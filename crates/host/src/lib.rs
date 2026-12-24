@@ -10,11 +10,14 @@ mod grants;
 mod net;
 mod patch;
 mod paths;
+mod project;
 mod store;
 #[cfg(test)]
 mod tests;
 mod text;
 mod tree;
+
+pub use project::Project;
 
 use grants::{not_allowed, refused, undeclared, Grants};
 use std::io::{IsTerminal, Read};

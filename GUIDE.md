@@ -22,7 +22,8 @@ write("reports/big.json", big(rows, 1000).to_json());
 big(rows, 1000)
 ```
 
-- Declarations (`needs const struct enum fn test`) in any order, then statements. The last expression without `;` is the result. No `main`, no imports.
+- Declarations (`needs const struct enum fn test`) in any order, then statements. The last expression without `;` is the result. No `main`.
+- `use "lib/a.tanda";` brings the `fn struct enum const` of another file of the project. The path begins at the file that has the `use`. Such a file has declarations only.
 - `needs` says what a program touches: `write("folder or file")`, `exec("git")`, `net("api.github.com")`, `env("HOME")`. Without arguments it covers everything the user allows.
   Reading inside the project needs nothing. When it is missing, the error shows the line to add.
 - Paths are relative to the project and use `/`.

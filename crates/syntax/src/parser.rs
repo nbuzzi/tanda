@@ -26,7 +26,9 @@ pub(crate) struct Place {
 }
 
 pub(crate) struct Parser<'a> {
+    /// The file that is read begins at `from` and ends where this ends. Other files may stand before it.
     pub src: &'a str,
+    from: usize,
     pub tokens: Vec<Token<'a>>,
     pub texts: Vec<String>,
     /// For each opening bracket, the token that closes it
@@ -42,20 +44,18 @@ pub(crate) struct Parser<'a> {
     /// There were too many errors, or one after which nothing makes sense.
     pub stopped: bool,
     program: Program,
-    /// Names of all functions and enums of the program. A habit such as `x.into()` gives way to them.
+    /// Names of all functions and enums of the program, in all of its files. A habit such as `x.into()` gives way to them.
     pub declared: HashSet<&'a str>,
     misplaced: Option<Diag>,
 }
 
 impl<'a> Parser<'a> {
-    pub fn new(src: &'a str, lexed: Lexed<'a>) -> Self {
-        let declared = lexed.tokens.windows(2).filter_map(|w| match (w[0].tok, w[1].tok) {
-            (Tok::Word("fn" | "enum"), Tok::Name(name)) => Some(name),
-            _ => None,
-        });
+    /// `others`: names that other files of the program declare
+    pub fn new(src: &'a str, from: usize, lexed: Lexed<'a>, others: &'a HashSet<String>) -> Self {
         Parser {
             src,
-            declared: declared.collect(),
+            from,
+            declared: declared(&lexed.tokens).chain(others.iter().map(String::as_str)).collect(),
             close: brackets(&lexed.tokens),
             tokens: lexed.tokens,
             texts: lexed.texts,
@@ -72,7 +72,7 @@ impl<'a> Parser<'a> {
     }
 
     pub fn program(mut self) -> Result<Program, Vec<Diag>> {
-        let whole = Span::new(0, self.src.len());
+        let whole = Span::new(self.from, self.src.len());
         if let Ok(main) = self.body(None, None) {
             self.program.main = main;
         }
@@ -235,7 +235,7 @@ impl<'a> Parser<'a> {
     }
 
     pub fn line(&self, at: u32) -> usize {
-        self.src.as_bytes()[..at as usize].iter().filter(|b| **b == b'\n').count() + 1
+        self.src.as_bytes()[self.from..at as usize].iter().filter(|b| **b == b'\n').count() + 1
     }
 
     /// Takes the bracket that closes the one at `open`.
@@ -537,6 +537,11 @@ impl<'a> Parser<'a> {
             (Tok::Word("const"), _) => self.constant()?,
             (Tok::Name("static"), Tok::Name(_)) => self.constant()?,
             (Tok::Name("use"), Tok::Name(_) | Tok::Word("::")) => self.use_(),
+            (Tok::Name("use"), Tok::Str(_)) if !self.ahead(1).nl => {
+                // `load` has already looked for the file.
+                self.at += 2;
+                self.at_top(top, start, "`use` of a file stands outside of functions and blocks");
+            }
             (Tok::Name("needs"), Tok::Name(_)) => {
                 self.needs()?;
                 self.at_top(top, start, "`needs` stands outside of functions and blocks");
@@ -717,6 +722,14 @@ impl<'a> Parser<'a> {
         self.program.funcs.push(FnDecl { name, params, result, requires, ensures, body, span });
         Ok(())
     }
+}
+
+/// The names of functions and enums, also of those inside of blocks
+pub(crate) fn declared<'t, 'a: 't>(tokens: &'t [Token<'a>]) -> impl Iterator<Item = &'a str> + 't {
+    tokens.windows(2).filter_map(|w| match (w[0].tok, w[1].tok) {
+        (Tok::Word("fn" | "enum"), Tok::Name(name)) => Some(name),
+        _ => None,
+    })
 }
 
 /// Words that begin a statement, so that reading can go on there after an error
