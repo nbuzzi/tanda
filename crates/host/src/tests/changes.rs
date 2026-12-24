@@ -471,7 +471,7 @@ fn random_changes_agree_with_a_model() {
                 }
                 // As before a program is started
                 _ => {
-                    p.host.change().flush().unwrap();
+                    p.host.change().starts().unwrap();
                     p.host.change().started_ended();
                     assert_eq!(files(&p.tree()), model, "round {round}");
                 }
@@ -582,4 +582,193 @@ fn changes_with_very_many_folders_above_them_are_found() {
     for (i, file) in all.iter().enumerate() {
         assert_eq!(p.disk(file), format!("{i}+"));
     }
+}
+
+/// What the host does around a program that is started, on every system. `work` is what the program does.
+fn program(p: &Project, work: impl FnOnce()) {
+    p.host.change().starts().unwrap();
+    work();
+    p.host.change().started_ended();
+}
+
+/// The text of a file in the folder of the last run, by the name that undo gives.
+fn kept(p: &Project, e: &str) -> Option<String> {
+    let at = e.split("what they wrote is here: ").nth(1)?;
+    Some(p.disk(at.split(" (").next().unwrap()))
+}
+
+/// The run changes a file again that somebody changed by hand since: undo must not go back behind that.
+#[test]
+fn undo_does_not_go_behind_an_edit_that_the_run_wrote_over() {
+    for (old, again, reads) in [None, Some("0")]
+        .iter()
+        .flat_map(|old| [false, true].map(|again| (*old, again)))
+        .flat_map(|(old, again)| ["never", "before", "after", "both"].map(|reads| (old, again, reads)))
+    {
+        for change in ["write", "append", "edit", "remove", "rename", "folder", "copy", "onto"] {
+            // Without and with something to write before the second program
+            for (edited, pending) in [(Some("A by hand"), false), (Some("A by hand"), true), (None, false), (None, true)] {
+                if edited.is_none() && (matches!(change, "edit" | "remove" | "rename" | "copy") || ["after", "both"].contains(&reads)) {
+                    continue;
+                }
+                if change == "copy" && reads != "before" {
+                    continue; // it leaves the edit as it is
+                }
+                let at = format!("{old:?} {again} {reads} {change} {edited:?} {pending}");
+                let p = Project::new(&old.map(|old| ("p", old)).into_iter().chain([("other", "0"), ("more", "0")]).collect::<Vec<_>>());
+                p.ok("write", &["p", "A"]);
+                program(&p, || ());
+                if ["before", "both"].contains(&reads) {
+                    p.ok("read", &["p"]);
+                }
+                match edited {
+                    Some(text) => put(&p.root.join("p"), text.as_bytes()),
+                    None => fs::remove_file(p.root.join("p")).unwrap(),
+                }
+                if pending {
+                    p.ok("write", &["other", "1"]);
+                }
+                if again {
+                    program(&p, || ());
+                }
+                if ["after", "both"].contains(&reads) {
+                    p.ok("read", &["p"]);
+                }
+                let done = match change {
+                    "write" | "append" => p.call(change, &["p", "C"]),
+                    "edit" => p.call("edit", &["p", "A", "C"]),
+                    "remove" => p.call("remove", &["p"]),
+                    "rename" | "copy" => p.call(change, &["p", "q"]),
+                    "onto" => p
+                        .call("rename", &["more", "p"])
+                        .or_else(|_| p.call("remove", &["p"]).and_then(|_| p.call("rename", &["more", "p"]))),
+                    _ if edited.is_some() => p.call("remove", &["p"]).and_then(|_| p.call("write", &["p/x", "C"])),
+                    _ => p.call("write", &["p/x", "C"]),
+                };
+                let done = done.and_then(|_| p.host.commit());
+                if reads == "before" {
+                    // It would change what it does not know.
+                    assert!(done.unwrap_err().msg.contains("p was changed by someone else"), "{at}");
+                    assert_eq!(p.there("p").then(|| p.disk("p")).as_deref(), edited, "{at}");
+                    continue;
+                }
+                done.unwrap();
+                let tree = p.tree();
+                for _ in 0..2 {
+                    let e = undo(&p.root).err().unwrap_or_else(|| panic!("{at}: {:?}", p.tree())).msg;
+                    assert!(e.contains("somebody else changed this during the run, and then the run changed it again: p"), "{at}: {e}");
+                    assert_eq!((kept(&p, &e).as_deref(), p.tree()), (edited, tree.clone()), "{at}: {e}");
+                }
+            }
+        }
+    }
+}
+
+/// When the change that wrote over an edit is taken back in the run, the edit is there again.
+#[test]
+fn an_edit_that_the_run_wrote_over_comes_back_with_an_error() {
+    for whole in [false, true] {
+        let p = Project::new(&[("p", "0")]);
+        p.ok("write", &["p", "A"]);
+        program(&p, || ());
+        put(&p.root.join("p"), b"by hand");
+        program(&p, || ());
+        let start = p.host.savepoint();
+        p.ok("append", &["p", "C"]);
+        program(&p, || ());
+        assert_eq!(p.disk("p"), "by handC");
+        let e = p.host.rollback(if whole { 0 } else { start });
+        assert_eq!((e.is_err(), p.disk("p")), (whole, "by hand".into()));
+        program(&p, || ());
+        p.commit();
+        if !whole {
+            assert!(undo(&p.root).err().unwrap().msg.contains("this changed after the run: p"));
+        }
+        assert_eq!(p.disk("p"), "by hand");
+    }
+}
+
+/// What the run and its programs do to one file after the other is never taken for the work of somebody else.
+#[test]
+fn a_run_without_a_stranger_can_be_undone_whatever_it_does() {
+    let file = |p: &Project| p.root.join("p");
+    for by_program in ["nothing", "writes", "touches", "removes", "makes a folder"] {
+        for change in ["write", "append", "remove", "rename", "folder"] {
+            if change == "append" && by_program == "makes a folder" || change != "write" && by_program == "removes" {
+                continue;
+            }
+            for twice in [false, true] {
+                let at = format!("{by_program} {change} {twice}");
+                let p = Project::new(&[("p", "0")]);
+                p.ok("write", &["p", "A"]);
+                program(&p, || match by_program {
+                    "nothing" => {}
+                    "writes" => put(&file(&p), b"by the program"),
+                    "touches" => disk::touch(&file(&p)).unwrap(),
+                    "removes" => fs::remove_file(file(&p)).unwrap(),
+                    _ => {
+                        fs::remove_file(file(&p)).unwrap();
+                        fs::create_dir(file(&p)).unwrap();
+                    }
+                });
+                if twice {
+                    program(&p, || ());
+                }
+                let folder = file(&p).is_dir();
+                match change {
+                    "write" if folder => p.ok("write", &["p/x", "C"]),
+                    "write" | "append" => p.ok(change, &["p", "C"]),
+                    "rename" if folder => p.ok("write", &["p/y", "C"]),
+                    "rename" => p.ok("rename", &["p", "q"]),
+                    _ => p.ok("remove", &["p"]),
+                };
+                if change == "folder" {
+                    program(&p, || ());
+                    p.ok("write", &["p/x", "C"]);
+                }
+                program(&p, || ());
+                p.commit();
+                undo(&p.root).unwrap_or_else(|e| panic!("{at}: {e}"));
+                assert_eq!(p.disk("p"), "0", "{at}");
+                assert!(!p.there("q"), "{at}");
+            }
+        }
+    }
+}
+
+/// A sync client keeps length and time. A file that is only moved or removed is read for that.
+#[test]
+fn an_edit_with_the_same_length_and_time_is_kept_too() {
+    for change in ["write", "remove", "rename"] {
+        let p = Project::new(&[("p", "0")]);
+        p.ok("write", &["p", "A"]);
+        program(&p, || ());
+        let path = p.root.join("p");
+        let time = fs::metadata(&path).unwrap().modified().unwrap();
+        put(&path, b"B");
+        fs::File::options().write(true).open(&path).unwrap().set_modified(time).unwrap();
+        program(&p, || ());
+        match change {
+            "remove" => p.ok("remove", &["p"]),
+            "rename" => p.ok("rename", &["p", "q"]),
+            _ => p.ok("write", &["p", "C"]),
+        };
+        p.commit();
+        let e = undo(&p.root).err().unwrap_or_else(|| panic!("{change}")).msg;
+        assert_eq!(kept(&p, &e).as_deref(), Some("B"), "{change}: {e}");
+    }
+}
+
+/// The journal of a version before this one does not say it, and is read as before.
+#[test]
+fn an_old_journal_can_still_be_undone() {
+    let p = Project::new(&[("p", "0")]);
+    p.ok("write", &["p", "A"]);
+    p.commit();
+    let run = fs::read_dir(p.root.join(".tanda/undo")).unwrap().map(|f| f.unwrap().path()).find(|f| f.is_dir()).unwrap();
+    let text = fs::read_to_string(run.join("journal.json")).unwrap();
+    assert!(text.contains(",\"foreign\":false"), "{text}");
+    fs::write(run.join("journal.json"), text.replace(",\"foreign\":false", "")).unwrap();
+    p.undo();
+    assert_eq!(p.disk("p"), "0");
 }

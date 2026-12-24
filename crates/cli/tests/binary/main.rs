@@ -239,6 +239,21 @@ fn runs_tests() {
     assert!(!root.join("t").exists());
 }
 
+/// The value of the program is written before its files, so when that takes too long nothing has changed.
+#[test]
+fn time_is_limited_for_the_value_too() {
+    let dir = project();
+    let source = "needs write\nwrite(\"a\", \"b\"); let mut a: Json = [1]; for i in 0..60 { a = [a, a]; } a";
+    // As JSON it is refused for its size, which may be sooner.
+    for (more, want) in [(&[][..], "it took more than 1 s to write the value"), (&["--json"], "R009")] {
+        let start = Instant::now();
+        let out = tanda(dir.path(), &[more, &["--seconds", "1", "-e", source]].concat());
+        let text = out.out + &out.err;
+        assert!(out.code == 1 && text.contains(want), "{text:.300}");
+        assert!(start.elapsed() < Duration::from_secs(20) && !dir.path().join("a").exists(), "{:?}", start.elapsed());
+    }
+}
+
 #[test]
 fn time_is_limited() {
     let dir = project();
@@ -456,5 +471,27 @@ mod signals {
         assert_eq!(session.call("tanda", json!({"code": "1"})), ("1".into(), false));
         signal(&session.child, "-TERM");
         session.child.wait().unwrap();
+    }
+}
+
+/// The variables of the real environment. A connection to the proxy would wait in its listener.
+#[test]
+fn a_proxy_of_the_environment_has_to_be_allowed() {
+    let dir = project();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let names = ["ALL_PROXY", "all_proxy", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy"];
+    for name in &names[..6] {
+        let mut command =
+            command(dir.path(), &["--allow-net=allowed.invalid", "-e", "needs net(\"allowed.invalid\")\nget(\"http://allowed.invalid/\")"]);
+        for other in names {
+            command.env_remove(other);
+        }
+        let out = command.env(name, format!("http://ana:secret@127.0.0.1:{port}")).output().unwrap();
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(err.starts_with("R011 2:1 cannot reach allowed.invalid through the proxy") && !err.contains("secret"), "{name}: {err}");
+        assert!(err.contains(&format!("the option --allow-net=127.0.0.1:{port} allows it")), "{name}: {err}");
+        assert!(listener.accept().is_err(), "{name}: nothing was sent");
     }
 }

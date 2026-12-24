@@ -1,5 +1,5 @@
 //! Expressions, statements and places.
-use crate::calls::Arg;
+use crate::calls::{is_mathematics, mistaken, Arg};
 use crate::effects;
 use crate::settle::Job;
 use crate::typing::{bad, cst, ex, is_postfix, list, option, same_names, two_names, unit, Kind};
@@ -71,7 +71,7 @@ impl Walk {
     }
 }
 
-fn arithmetic(op: BinOp) -> bool {
+pub fn arithmetic(op: BinOp) -> bool {
     matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem)
 }
 
@@ -444,6 +444,9 @@ impl Cx<'_> {
     }
 
     fn joined(&mut self, join: Join, items: Vec<Expr>) -> (Vec<Expr>, Type) {
+        if items.iter().any(|e| matches!(self.shallow(&e.ty), Type::Var(_))) {
+            self.solve();
+        }
         let types: Vec<Type> = items.iter().map(|e| self.shallow(&e.ty)).filter(|t| *t != Type::Never).collect();
         if join.discard {
             let ty = if types.is_empty() && !items.is_empty() { Type::Never } else { Type::Unit };
@@ -620,7 +623,8 @@ impl Cx<'_> {
         let mut names: Vec<String> = self.f.frames.iter().flat_map(|f| f.locals.iter().map(|l| l.name.clone())).collect();
         names.extend(self.const_names());
         names.extend(self.funcs.keys().chain(self.externs.keys()).map(|n| n.to_string()));
-        names.extend(tanda_core::builtins::ALL.iter().map(|b| b.name.to_string()).filter(|n| !n.contains('.')));
+        names.extend(tanda_core::builtins::ALL.iter().map(|b| b.name.to_string()).filter(|n| !n.contains('.') && !is_mathematics(name)));
+        names.retain(|other| mistaken(name, other));
         names.sort();
         names.dedup();
         if let Some(full) = self.variant_path(name) {
