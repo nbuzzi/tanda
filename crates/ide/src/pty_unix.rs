@@ -42,6 +42,8 @@ pub fn start(shell: &Shell, place: &Path, columns: u16, rows: u16) -> io::Result
     }
     let mut command = Command::new(&shell.program);
     command.args(&shell.args).current_dir(place);
+    #[cfg(target_os = "linux")]
+    tanda_host::outside(&mut command);
     command.env("TERM", "xterm-256color").env("COLORTERM", "truecolor").env("TERM_PROGRAM", "tanda-ide");
     command.stdin(Stdio::from(theirs.try_clone()?)).stdout(Stdio::from(theirs.try_clone()?)).stderr(Stdio::from(theirs));
     // SAFETY: only system calls, between `fork` and the start of the shell.

@@ -39,6 +39,8 @@ pub fn run(
     }
     let mut command = Command::new(&program);
     command.args(args).current_dir(root).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(target_os = "linux")]
+    crate::outside(&mut command);
     command.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() });
     prepare(&mut command);
     let mark = if hold.is_some() { mark_tree(&mut command) } else { 0 };

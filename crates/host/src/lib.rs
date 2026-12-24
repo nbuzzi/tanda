@@ -3,6 +3,8 @@
 //! Every use has to pass two limits: what the program declared with `needs`, and what the user allowed in `Options`. Changes to files
 //! wait in memory until `commit`, or until a program is started. The caller ends a run with `commit`, or with `rollback(0)` after an
 //! error, which says what could not be taken back. A host that is dropped without either does the same and says it on stderr.
+#[cfg(target_os = "linux")]
+mod appimage;
 mod disk;
 mod exec;
 mod find;
@@ -17,6 +19,8 @@ mod tests;
 mod text;
 mod tree;
 
+#[cfg(target_os = "linux")]
+pub use appimage::outside;
 pub use programs::{end_tree, mark_tree, watch_tree, Programs};
 pub use store::{CHANGED, NO_RUN, STILL_RUNNING};
 
