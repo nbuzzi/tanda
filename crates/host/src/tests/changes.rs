@@ -982,3 +982,22 @@ fn a_change_is_refused_once_and_not_for_ever() {
     put(&p.root.join("a"), b"changed");
     assert_eq!(p.text("a"), "changed");
 }
+
+/// Longer than what is read to count its lines
+#[test]
+fn undo_knows_large_files_that_were_moved_and_copied() {
+    let big = "x".repeat(1_100_000);
+    let p = Project::new(&[("a", &big)]);
+    let first = p.tree();
+    p.ok("copy", &["a", "c"]);
+    p.ok("rename", &["a", "b"]);
+    p.ok("save", &[]);
+    let second = p.tree();
+    p.ok("append", &["b", "x"]);
+    p.ok("append", &["c", "x"]);
+    p.ok("save", &[]);
+    p.undo();
+    assert!(p.tree() == second);
+    p.undo();
+    assert!(p.tree() == first);
+}

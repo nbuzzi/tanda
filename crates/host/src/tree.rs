@@ -854,7 +854,8 @@ impl Tree {
                 }
                 Ok(match &file.data {
                     Data::Memory(bytes) => Seal::text(bytes, disk::look(&temp)?.map_or(0, |m| disk::time(&m))),
-                    Data::Disk(_) => Seal::of(&temp, file.len <= COUNTED)?,
+                    // Always with a hash: the time of what we wrote changes when undo puts it back.
+                    Data::Disk(_) => Seal::of(&temp, true)?,
                 })
             });
             match made {
