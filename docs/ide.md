@@ -25,6 +25,9 @@ Rules that keep both windows possible:
 - It takes colors, fonts and text size from CSS variables of the window around it, and brings its own light and dark values for the program.
 - It touches nothing outside of its element: no global keys, no global styles, more than one at a time.
 - labctl uses a fixed version of the library, never a path on somebody's disk.
+- **The page in labctl waits for the new window of labctl.** Another session writes that window on the branch `feat/v0.13-window` of its repository, and says when the frame is pushed and how a page registers itself. As long as that branch is not on the remote with its frame,
+  whoever has the task of the page writes nothing in the repository of labctl, and reports it as not done. Then the page starts from that branch, not from an older one, and has files of its own only: `features/tanda*` and `src-tauri/src/tanda.rs`.
+- labctl gets a new name. The page shows no fixed name of the product. The folder `desktop/`, the CSS variables and `questions::ask` stay. The editor of labctl is not part of this: it uses `tanda lsp` on its own.
 
 ## What the first version does
 
