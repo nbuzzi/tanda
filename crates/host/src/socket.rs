@@ -635,7 +635,7 @@ impl LocalHost {
 
     pub fn listen(&self, text: &str) -> Result<Value, Error> {
         let place = self.spot(text)?;
-        let socket = TcpListener::bind((place.ip, place.port)).and_then(|s| s.set_nonblocking(true).map(|()| s));
+        let socket = bind_tcp((place.ip, place.port).into()).and_then(|s| s.set_nonblocking(true).map(|()| s));
         let socket = socket.map_err(|e| cannot_listen(place, e))?;
         self.keep("Listener", Listener { socket, closed: AtomicBool::new(false), next: Mutex::default() })
     }
@@ -809,7 +809,7 @@ impl LocalHost {
 
     pub fn listen_udp(&self, text: &str) -> Result<Value, Error> {
         let place = self.spot(text)?;
-        let socket = UdpSocket::bind((place.ip, place.port)).and_then(|s| s.set_nonblocking(true).map(|()| s));
+        let socket = bind_udp((place.ip, place.port).into()).and_then(|s| s.set_nonblocking(true).map(|()| s));
         self.keep("Udp", Udp::new(Some(socket.map_err(|e| cannot_listen(place, e))?)))
     }
 
@@ -954,6 +954,44 @@ fn is_of_one(e: &io::Error) -> bool {
     #[cfg(not(target_os = "linux"))]
     let network = false;
     kinds.contains(&e.kind()) || network
+}
+
+#[cfg(unix)]
+fn bind_tcp(address: SocketAddr) -> io::Result<TcpListener> {
+    TcpListener::bind(address)
+}
+#[cfg(unix)]
+fn bind_udp(address: SocketAddr) -> io::Result<UdpSocket> {
+    UdpSocket::bind(address)
+}
+#[cfg(windows)]
+fn bind_tcp(address: SocketAddr) -> io::Result<TcpListener> {
+    let socket = alone(address, socket2::Type::STREAM)?;
+    socket.listen(128)?;
+    Ok(socket.into())
+}
+#[cfg(windows)]
+fn bind_udp(address: SocketAddr) -> io::Result<UdpSocket> {
+    alone(address, socket2::Type::DGRAM).map(Into::into)
+}
+/// On Windows another program may take over a port that is in use, unless the first one forbids it. The system does not always allow that,
+/// for example while connections of an earlier listener are still open, and then it is a port as usual.
+#[cfg(windows)]
+fn alone(address: SocketAddr, kind: socket2::Type) -> io::Result<socket2::Socket> {
+    use std::os::windows::io::AsRawSocket;
+    use windows_sys::Win32::Networking::WinSock::{setsockopt, SOL_SOCKET, SO_EXCLUSIVEADDRUSE};
+    let bound = |only: bool| {
+        let socket = socket2::Socket::new(socket2::Domain::for_address(address), kind, None)?;
+        let yes = 1i32;
+        // SAFETY: the socket is open, and the pointer is to four bytes that live longer than the call.
+        if only && unsafe { setsockopt(socket.as_raw_socket() as usize, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (&raw const yes).cast(), 4) } != 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        socket.bind(&address.into())?;
+        Ok(socket)
+    };
+    bound(true).or_else(|_| bound(false))
 }
 
 /// Begins to connect and does not wait for the answer.
