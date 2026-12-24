@@ -253,7 +253,7 @@ tells, and covers only itself. Listening does not allow reaching, nor the other 
   ```
 - `s.close()` lets the other side have what was written. Only the sending ends at once. What still comes is dropped, until the other side closes too or is quiet for 200 ms, for 2 seconds and 16 MB at most. The program does not wait for that; the end of the run does,
   for all its connections together, and a stop does not.
-  At the end the files are written, or taken back after an error, before the connections are closed; a stop closes them first. When `close()` comes back, no thread uses the thing any more, so its port is free again.
+  At the end the files are written, or taken back after an error, before the connections are closed; a stop closes them first. When `close()` comes back, no thread uses the thing any more, so its port is free again. That holds for each of several that close it at once.
 - `s.write(x)` sends all of a Str or Bytes, and two threads that write at once do not mix. That it was sent does not say that the other side has read it. What was sent stays sent when the program fails, and `try` does not close anything.
 - **Every wait ends with the time of the run**, R009, and with a stop: Ctrl+C, a signal or a cancelled call, also without a limit of time. `x.wait(seconds)` is for a time of one's own: true when `read`, `accept` or `receive` has something to do, which can also be the end of a connection, and false when
   the time is over. It takes the same times as `wait(seconds)`. A whole line may still take longer, one byte after the other: `s.wait_line(seconds)` is

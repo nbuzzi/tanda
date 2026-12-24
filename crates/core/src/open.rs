@@ -4,9 +4,9 @@
 //! only its own builtins are left to write. docs/architecture.md says how.
 use crate::{Error, Value};
 use std::any::Any;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 pub struct About {
@@ -94,6 +94,9 @@ impl Entry {
 pub struct Table {
     max: usize,
     things: Mutex<HashMap<u64, Entry>>,
+    /// What is being closed at this moment. Locked before `things` where both are.
+    closing: Mutex<HashSet<u64>>,
+    closed: Condvar,
     /// How many `Room` there are
     held: AtomicUsize,
 }
@@ -119,11 +122,15 @@ static NEXT: AtomicU64 = AtomicU64::new(1);
 
 impl Table {
     pub fn new(max: usize) -> Table {
-        Table { max, things: Mutex::default(), held: AtomicUsize::new(0) }
+        Table { max, things: Mutex::default(), closing: Mutex::default(), closed: Condvar::new(), held: AtomicUsize::new(0) }
     }
 
     fn things(&self) -> MutexGuard<'_, HashMap<u64, Entry>> {
         self.things.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn closing(&self) -> MutexGuard<'_, HashSet<u64>> {
+        self.closing.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Keeps this and gives the value that refers to it.
@@ -165,15 +172,23 @@ impl Table {
         thing.downcast().ok().map(Ok)
     }
 
-    /// Closes it, and comes back when no other thread uses it any more. One that is closed already stays as it is.
+    /// Closes it, and comes back when no other thread uses it any more, also when another one is just closing it. One that is closed already
+    /// stays as it is.
     pub fn close(&self, value: &Value) -> Option<()> {
         let Value::Open(_, id) = value else { return None };
-        // Not in the same expression: closing may take a while, and others go on meanwhile.
+        let mut closing = self.closing();
         let entry = self.things().remove(id);
-        if let Some(entry) = entry {
-            entry.close();
-            entry.gone(Instant::now() + LAST);
-        }
+        let Some(entry) = entry else {
+            drop(self.closed.wait_timeout_while(closing, LAST, |closing| closing.contains(id)));
+            return Some(());
+        };
+        closing.insert(*id);
+        // Closing may take a while, and others go on meanwhile.
+        drop(closing);
+        entry.close();
+        entry.gone(Instant::now() + LAST);
+        self.closing().remove(id);
+        self.closed.notify_all();
         Some(())
     }
 
@@ -277,6 +292,34 @@ mod tests {
             assert_eq!(gone.load(Ordering::SeqCst), 1);
             user.join().unwrap();
         }
+    }
+
+    #[test]
+    fn whoever_closes_second_waits_too() {
+        let (table, gone) = (Table::new(1), Arc::new(AtomicUsize::new(0)));
+        let value = table.add("Listener", Port(gone.clone())).unwrap();
+        let used = table.get::<Port>(&value).unwrap().unwrap();
+        std::thread::scope(|scope| {
+            let first = scope.spawn(|| table.close(&value).unwrap());
+            while !table.is_empty() {
+                std::thread::yield_now();
+            }
+            let all: Vec<_> = (0..3)
+                .map(|_| {
+                    scope.spawn(|| {
+                        table.close(&value).unwrap();
+                        gone.load(Ordering::SeqCst)
+                    })
+                })
+                .collect();
+            std::thread::sleep(Duration::from_millis(100));
+            assert!(!first.is_finished() && all.iter().all(|second| !second.is_finished()));
+            drop(used);
+            assert!(all.into_iter().all(|second| second.join().unwrap() == 1));
+        });
+        // Afterwards nobody waits.
+        assert!(table.closing().is_empty());
+        table.close(&value).unwrap();
     }
 
     #[test]
