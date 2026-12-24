@@ -91,6 +91,7 @@ b: 1
 | `fn largest<T: PartialOrd>(xs: &[T]) -> &T` | the same; the bounds may be left out ([Functions](/functions/#functions-for-many-types)) |
 | `fn show<T: Draw>(x: T) { x.draw() }` | `fn show<T>(x: T, draw: fn(T)) { draw(x) }` |
 | `Rc<RefCell<Node>>` | the things in one list, and their positions elsewhere |
+| `impl Add for Vec2 { type Output = Vec2; ... }` | the same, or `impl Vec2 { fn add(self, o: Vec2) -> Vec2 { ... } }` ([Functions](/functions/#operators-for-your-own-types)) |
 | `trait Draw`, `impl Draw for Row` | an `enum` of the types, and one method with `match self` |
 
 ## Traps

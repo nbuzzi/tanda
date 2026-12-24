@@ -86,6 +86,10 @@ fn letters() {
     run("letters.txt");
 }
 #[test]
+fn operators() {
+    run("operators.txt");
+}
+#[test]
 fn expressions() {
     run("expressions.txt");
 }

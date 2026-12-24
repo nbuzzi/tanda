@@ -86,6 +86,11 @@ pub(crate) fn foreign_word(word: &str) -> Option<&'static str> {
     })
 }
 
+/// The traits behind the operators that a type of the program can have
+pub(crate) fn is_operator(name: &str) -> bool {
+    matches!(name, "Add" | "Sub" | "Mul" | "Div" | "Neg")
+}
+
 /// Bounds of a type parameter that can be left out, as the checker finds out what a function needs
 pub(crate) fn is_bound(name: &str) -> bool {
     let of_types = [
@@ -136,6 +141,19 @@ pub(crate) fn no_trait(name: &str, of: &Name, span: Span) -> Diag {
         }
         "PartialEq" | "Eq" | "PartialOrd" | "Ord" | "Hash" => {
             Diag::new("P007", span, "`==` compares contents, and other orders are `xs.sort_by(|x| key)`: leave this `impl` out")
+        }
+        "AddAssign" | "SubAssign" | "MulAssign" | "DivAssign" => {
+            let (word, sign) = match name {
+                "AddAssign" => ("add", "+"),
+                "SubAssign" => ("sub", "-"),
+                "MulAssign" => ("mul", "*"),
+                _ => ("div", "/"),
+            };
+            let msg = format!("`a {sign}= b` is `a = a {sign} b`, which calls `{word}` of {ty}: leave this `impl` out");
+            Diag::new("P007", span, msg)
+        }
+        "Rem" | "RemAssign" | "Not" | "Index" | "IndexMut" => {
+            Diag::new("P007", span, "a type of the program can only have `+ - * /` and the minus sign: write a function with another name")
         }
         _ => Diag::new("P007", span, format!("there are no traits: write `impl {ty} {{ ... }}`")).fix(span, ty.clone()),
     }

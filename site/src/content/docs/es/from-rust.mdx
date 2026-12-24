@@ -91,6 +91,7 @@ b: 1
 | `fn largest<T: PartialOrd>(xs: &[T]) -> &T` | lo mismo; los límites se pueden omitir ([Funciones](/es/functions/#funciones-para-muchos-tipos)) |
 | `fn show<T: Draw>(x: T) { x.draw() }` | `fn show<T>(x: T, draw: fn(T)) { draw(x) }` |
 | `Rc<RefCell<Node>>` | las cosas en una lista, y sus posiciones en otra parte |
+| `impl Add for Vec2 { type Output = Vec2; ... }` | lo mismo, o `impl Vec2 { fn add(self, o: Vec2) -> Vec2 { ... } }` ([Funciones](/es/functions/#operadores-para-tus-tipos)) |
 | `trait Draw`, `impl Draw for Row` | un `enum` de los tipos, y un método con `match self` |
 
 ## Trampas

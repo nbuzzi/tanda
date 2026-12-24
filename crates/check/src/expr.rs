@@ -2,6 +2,7 @@
 use crate::calls::{is_mathematics, mistaken, Arg, Recv};
 use crate::effects;
 use crate::lends::Head;
+use crate::operators;
 use crate::settle::Job;
 use crate::typing::{bad, cst, ex, is_postfix, list, option, same_names, two_names, unit, Kind, Local, Origin};
 use crate::wants::Want;
@@ -204,8 +205,14 @@ impl Cx<'_> {
                 let same = hint.filter(|t| arithmetic(*op) && matches!(t, Type::Float | Type::List(_)));
                 let l = self.expr(l, same);
                 let left = self.shallow(&l.ty);
-                let r = self
-                    .expr(r, same.or(Some(&left).filter(|t| matches!(t, Type::Record(_) | Type::Option(_) | Type::List(_) | Type::Json))));
+                // `v * 2` with a Float on the right of the `mul` of `v`
+                let own = self.right_of(*op, &left);
+                let r = self.expr(
+                    r,
+                    own.as_ref()
+                        .or(same)
+                        .or(Some(&left).filter(|t| matches!(t, Type::Record(_) | Type::Option(_) | Type::List(_) | Type::Json))),
+                );
                 if matches!(op, BinOp::And | BinOp::Or) {
                     let (l, r) = (self.coerce(l, &Type::Bool), self.coerce(r, &Type::Bool));
                     return ex(ExprKind::Binary(*op, Box::new(l), Box::new(r)), Type::Bool, span);
@@ -1048,6 +1055,9 @@ impl Cx<'_> {
 
     pub fn negate(&mut self, e: Expr, span: Span) -> Expr {
         let ty = self.shallow(&e.ty);
+        if let Some(index) = self.minus(&ty) {
+            return self.call_func(index, &[], vec![Arg::Done(e)], true, None, span);
+        }
         match (&ty, &e.kind) {
             (Type::Int, ExprKind::Const(Value::Int(i))) if *i != i64::MIN => cst(Value::Int(-i), ty, span),
             (Type::Float, ExprKind::Const(Value::Float(f))) => cst(Value::Float(-f), ty, span),
@@ -1064,6 +1074,7 @@ impl Cx<'_> {
                     _ => "",
                 };
                 let ty = self.full(&ty);
+                let hint = if operators::is_own(&ty) { self.no_minus(&ty) } else { hint.to_string() };
                 self.error("C023", span, format!("- does not work on {ty}{hint}"));
                 bad(span)
             }
@@ -1075,6 +1086,14 @@ impl Cx<'_> {
         let open = |t: &Type| matches!(t, Type::Var(_));
         if !open(&a) && !open(&b) || a == Type::Never || b == Type::Never {
             return self.binary(op, l, r, span);
+        }
+        // What is on the right of an operator of the program has a type of its own, and so has what is on the left.
+        if self.operator(op, &a).is_some() {
+            return self.binary(op, l, r, span);
+        }
+        if arithmetic(op) && operators::is_own(&b) {
+            let ty = self.fresh();
+            return self.later(Job::Binary(op, l, r), ty, span);
         }
         // A number may still be converted to the other side. Everything else needs the same type on both.
         for (known, other) in [(&a, &b), (&b, &a)] {
@@ -1089,7 +1108,11 @@ impl Cx<'_> {
         self.later(Job::Binary(op, l, r), ty, span)
     }
 
-    fn unlike(&mut self, op: BinOp, l: &Expr, r: &Expr, span: Span) -> Expr {
+    pub fn unlike(&mut self, op: BinOp, l: &Expr, r: &Expr, span: Span) -> Expr {
+        if let Some(diag) = self.no_operator(op, l, r, span) {
+            self.errors.push(diag);
+            return bad(span);
+        }
         let (a, b) = (self.full(&l.ty), self.full(&r.ty));
         let hint = match (&a, &b) {
             (Type::Letter(_), _) | (_, Type::Letter(_)) => ": what T will be is not known here, so it only goes together with another T",
@@ -1123,6 +1146,9 @@ impl Cx<'_> {
         let build = |l, r, ty| ex(ExprKind::Binary(op, Box::new(l), Box::new(r)), ty, span);
         if a == Type::Never || b == Type::Never {
             return build(l, r, if arithmetic(op) { Type::Never } else { Type::Bool });
+        }
+        if let Some(index) = self.operator(op, &a) {
+            return self.operate(index, op, l, r, span);
         }
         let number = |t: &Type| matches!(t, Type::Int | Type::Float);
         let (l, r) = if number(&a) && number(&b) && a != b { (self.coerce(l, &Type::Float), self.coerce(r, &Type::Float)) } else { (l, r) };
@@ -1582,7 +1608,15 @@ impl Cx<'_> {
         let value = match op {
             None => self.check(value, &ty),
             Some(op) => {
-                let value = self.expr(value, Some(&ty));
+                let right = self.right_of(op, &ty);
+                let value = self.expr(value, Some(right.as_ref().unwrap_or(&ty)));
+                if let Some(index) = self.operator(op, &ty) {
+                    if let Some(problem) = spot.problem {
+                        self.problem(problem);
+                        return bad(span);
+                    }
+                    return self.assign_own(index, op, spot, value, span);
+                }
                 self.stepped(op, &ty, value, span)
             }
         };

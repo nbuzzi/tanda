@@ -16,6 +16,8 @@ The count belongs to the longer form. In the tree nothing else is left.
 | `x.to_string()`, `format!("{}", x)` | `f"{x}"` |
 | `println!("{}", x)` | `print(f"{x}")` |
 | `for x in &mut xs { ... }`, where the body changes `x` | A `For` over the positions of `xs`, with a `Within` for `xs[i]` as its body. The range of the positions does not become a list. For a map, a `For` over `m.keys()` |
+| `a + b`, `-a`, for a struct or enum | A `Call` of its `add` or `neg`, at the place of the operator |
+| `x[i] += b`, for a struct or enum | `{ let k = i; let r = b; x[k] = x[k].add(r); }`, where a constant needs no `let`: only the call counts |
 | A function with type parameters | One function for each set of types. A call costs what each call costs |
 | `m.iter()`, for a map | `m.pairs()`, also after `for ... in` |
 | `x.iter()` for everything else, `x.clone()`, `x.into()` | `x` |
@@ -129,6 +131,11 @@ let mut ys = xs; for (i, y) in ys.iter_mut().enumerate() { y += i; } // 100
 let mut n = m; for (k, v) in &mut n { v += k; }   // 43: 40 turns, 3 for m.keys()
 let mut o = Some(1); if let Some(v) = &mut o { v += 1; } // 0
 fn id<T>(x: T) -> T { x } id(t); id(1);           // 2
+
+// Operators of own types
+struct N { n: Int } impl N { fn add(self, o: N) -> N { N { n: self.n + o.n } } } let a = N { n: 1 }; let b = a + a + a; // 2
+struct N { n: Int } impl N { fn neg(self) -> N { N { n: -self.n } } } let b = -N { n: 1 }; // 1
+struct N { n: Int } impl N { fn add(self, n: Int) -> N { N { n: self.n + n } } } let mut a = [N { n: 1 }]; a[0] += 2; // 1
 
 // Functions of a library
 seen(t);                                          // 5: the call and the argument. The text that comes back costs nothing

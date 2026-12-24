@@ -249,7 +249,7 @@ impl Cx<'_> {
     }
 
     /// `dotted`: the first argument was written before the dot.
-    fn call_func(&mut self, index: u32, types: &[Type], args: Vec<Arg>, dotted: bool, hint: Option<&Type>, span: Span) -> Expr {
+    pub fn call_func(&mut self, index: u32, types: &[Type], args: Vec<Arg>, dotted: bool, hint: Option<&Type>, span: Span) -> Expr {
         let sig = &self.sigs[index as usize];
         let params = &sig.params;
         if params.len() != args.len() {

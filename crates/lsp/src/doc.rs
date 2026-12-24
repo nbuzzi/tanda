@@ -450,6 +450,18 @@ let a = A::new();
     }
 
     #[test]
+    fn what_an_operator_calls_keeps_its_name() {
+        let text = "struct A { n: Int }\nimpl A { fn add(self, o: A) -> A { A { n: self.n + o.n } } fn sub(self, o: A) -> A { self } }\nlet mut a = A { n: 1 }; a += a; (a + a).n";
+        let doc = Doc::new(text.into(), Value::Null);
+        assert_eq!(doc.errors().len(), 0);
+        let why = doc.rename(text.find("add").unwrap(), "plus").unwrap_err();
+        assert!(why.contains("fn add(self, other: A) -> A"), "{why}");
+        assert_eq!(doc.rename(text.find("sub").unwrap(), "minus").unwrap().len(), 1);
+        assert_eq!(doc.rename(text.rfind("a + a").unwrap(), "b").unwrap().len(), 5);
+        assert_eq!(doc.rename(text.find("n: Int").unwrap(), "count").unwrap().len(), 6);
+    }
+
+    #[test]
     fn functions_with_type_parameters() {
         let text = "fn big(n: Int) -> Bool { n > 9 }
 fn pair<T, F: Fn(T) -> Bool>(x: T, f: F) -> (T, Bool) { let y = f(x); (x, y) }

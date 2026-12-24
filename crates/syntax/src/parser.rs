@@ -49,6 +49,8 @@ pub(crate) struct Parser<'a> {
     misplaced: Option<Diag>,
     /// The type of the `impl` that is read, which `Self` stands for
     own: Option<String>,
+    /// What `Self::Output` stands for in it
+    pub output: Option<TypeExpr>,
     /// The type parameters of the function that is read
     pub letters: Vec<Letter>,
 }
@@ -73,6 +75,7 @@ impl<'a> Parser<'a> {
             program: Program::default(),
             misplaced: None,
             own: None,
+            output: None,
             letters: vec![],
         }
     }
@@ -813,6 +816,8 @@ impl<'a> Parser<'a> {
         self.no_type_params()?;
         let from = self.span();
         let named = |p: &mut Self| {
+            // `impl Add for &Vec2`
+            while p.eat("&") {}
             let mut name = p.name("the name of a type")?;
             while p.eat("::") {
                 name = p.name("the name of a type")?;
@@ -820,11 +825,36 @@ impl<'a> Parser<'a> {
             Ok(name)
         };
         let mut of = named(self)?;
+        let operator = crate::habits::is_operator(&of.text);
+        // `impl Mul<Float> for Vec2`, and not `impl Row<Int> {`
+        let ends = |tok: &Tok| matches!(tok, Tok::Word("{") | Tok::End);
+        let of_trait = self.is("<") && (0..).map(|n| self.peek(n)).take_while(|tok| !ends(tok)).any(|tok| tok == Tok::Word("for"));
+        let right = if of_trait && self.eat("<") {
+            let right = self.type_()?;
+            self.expect(">")?;
+            Some(right)
+        } else {
+            None
+        };
         if self.is("for") {
             self.bump();
             let word = std::mem::replace(&mut of, named(self)?).text;
+            if operator {
+                return self.functions(of, start, right.as_ref());
+            }
             let diag = crate::habits::no_trait(&word, &of, self.since(from));
             return Err(self.error(diag));
+        }
+        self.functions(of, start, None)
+    }
+
+    /// What stands in an `impl`. `impl Add for Vec2` is one like any other, as it can only mean that: `right` is the type in `Add<Float>`.
+    fn functions(&mut self, of: Name, start: Span, right: Option<&TypeExpr>) -> P<()> {
+        if let (Some(right), "Int" | "Float") = (right, crate::types::type_word(&of.text)) {
+            if let TypeKind::Name(right, _) = &right.kind {
+                let msg = format!("the type on the left decides, and a number has no functions of the program: write the number on the right, with a mul in an impl {right}");
+                return Err(self.error(Diag::new("P007", of.span, msg)));
+            }
         }
         self.no_type_params()?;
         let open = self.at;
@@ -833,6 +863,8 @@ impl<'a> Parser<'a> {
         }
         let end = self.close.get(open).map_or(NONE, |i| *i).min(self.tokens.len() - 1);
         let outer = self.own.replace(of.text.clone());
+        let output = self.output_of(end);
+        let output = std::mem::replace(&mut self.output, output);
         self.at_place(Place::default(), |p| {
             while !p.is("}") && p.tok() != Tok::End {
                 let at = p.at;
@@ -843,10 +875,26 @@ impl<'a> Parser<'a> {
             Ok(())
         })?;
         self.own = outer;
+        self.output = output;
         self.closed(self.tokens[open].span)?;
         let span = self.since(start);
         self.program.impls.push(ImplDecl { of, span });
         Ok(())
+    }
+
+    /// The type in `type Output = Vec2;` of the `impl` that begins here, which `Self::Output` stands for. Reads nothing.
+    fn output_of(&mut self, end: usize) -> Option<TypeExpr> {
+        let at = self.at;
+        let found = (at..end).find(|i| {
+            let tok = |n: usize| self.tokens.get(i + n).map(|t| t.tok);
+            matches!((tok(0), tok(1), tok(2)), (Some(Tok::Name("type")), Some(Tok::Name("Output")), Some(Tok::Word("="))))
+        })?;
+        let errors = self.errors.len();
+        self.at = found + 3;
+        let ty = self.type_().ok();
+        self.errors.truncate(errors);
+        self.at = at;
+        ty
     }
 
     /// One function of an `impl`
@@ -857,6 +905,13 @@ impl<'a> Parser<'a> {
         let span = self.span();
         let diag = match (self.tok(), self.peek(1)) {
             (Tok::Word("fn"), _) => return self.nest(|p| p.function(Some(of.clone()))),
+            // `type Output = Vec2;` says what the result of the function says.
+            (Tok::Name("type"), Tok::Name("Output")) if self.is_ahead(2, "=") => {
+                self.at += 3;
+                self.type_()?;
+                self.expect(";")?;
+                return Ok(());
+            }
             (Tok::Word("const"), _) => Diag::new("P007", span, "a `const` stands outside of the `impl`, and is used by its name alone"),
             (Tok::Name("test"), Tok::Str(_)) => Diag::new("P009", span, "`test` stands outside of functions, blocks and `impl`"),
             (Tok::Name(word), Tok::Name(_)) if crate::habits::foreign_word(word).is_some() => {

@@ -1,0 +1,65 @@
+=== a vector moves
+struct Vec2 { x: Float, y: Float }
+impl Vec2 {
+  fn add(self, o: Vec2) -> Vec2 { Vec2 { x: self.x + o.x, y: self.y + o.y } }
+  fn mul(self, k: Float) -> Vec2 { Vec2 { x: self.x * k, y: self.y * k } }
+  fn neg(self) -> Vec2 { self * -1 }
+}
+struct Ship { at: Vec2, speed: Vec2 }
+let mut ships = [Ship { at: Vec2 { x: 0, y: 0 }, speed: Vec2 { x: 2, y: 4 } }];
+for ship in &mut ships { ship.at += ship.speed * 0.5; }
+ships[0].at *= 3;
+print(ships[0].at);
+-ships[0].at + ships[0].speed
+--- 0
+{"x":3.0,"y":6.0}
+{"x":-1.0,"y":-2.0}
+
+=== an operator that the type does not have
+struct Vec2 { x: Float, y: Float }
+impl Vec2 {
+  fn mul(self, k: Float) -> Vec2 { Vec2 { x: self.x * k, y: self.y * k } }
+}
+let v = Vec2 { x: 1, y: 2 };
+v + v;
+v * v;
+2.0 * v;
+-v
+--- 2
+C023 6:1 + does not work on Vec2: for that write fn add(self, other: Vec2) -> Vec2 in an impl Vec2
+v + v;
+C023 7:5 * on Vec2 is its Vec2::mul, which takes k: Float, found Vec2
+v * v;
+C023 8:1 * does not work on Float and Vec2: the type on the left decides, so write v * 2.0, which calls Vec2::mul fix: v * 2.0
+2.0 * v;
+C023 9:1 - does not work on Vec2: for that write fn neg(self) -> Vec2 in an impl Vec2
+-v
+
+=== an error inside of an operator
+struct Money { cents: Int, of: Str }
+impl Money {
+  fn add(self, o: Money) -> Money requires self.of == o.of { Money { cents: self.cents + o.cents, ..self } }
+}
+let mut sum = Money { cents: 1, of: "é" };
+print(try { sum += Money { cents: 1, of: "$" }; });
+sum += Money { cents: 2, of: "é" };
+print(sum);
+sum + Money { cents: 1, of: "$" }
+--- 1
+{"Err":"requires of Money::add does not hold: left is \"é\", right is \"$\""}
+{"cents":3,"of":"é"}
+R006 3:44 requires of Money::add does not hold: left is "é", right is "$"
+fn add(self, o: Money) -> Money requires self.of == o.of { Money { cents: self.cents + o.cents, ..self } }
+
+=== traits of operators that do not exist here
+struct A { x: Int }
+impl AddAssign for A { fn add_assign(&mut self, o: A) { self.x += o.x; } }
+impl Index<usize> for A { }
+impl Mul<A> for f64 { type Output = A; fn mul(self, a: A) -> A { a } }
+--- 2
+P007 2:6 `a += b` is `a = a + b`, which calls `add` of A: leave this `impl` out
+impl AddAssign for A { fn add_assign(&mut self, o: A) { self.x += o.x; } }
+P007 3:6 a type of the program can only have `+ - * /` and the minus sign: write a function with another name
+impl Index<usize> for A { }
+P007 4:17 the type on the left decides, and a number has no functions of the program: write the number on the right, with a mul in an impl A
+impl Mul<A> for f64 { type Output = A; fn mul(self, a: A) -> A { a } }

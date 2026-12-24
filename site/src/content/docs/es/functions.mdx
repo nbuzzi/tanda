@@ -290,6 +290,39 @@ b.log	2500
 - Dos tipos pueden tener cada uno su `large`, y al lado puede haber una función `large(items)`. Un método va antes que una función incluida con el mismo nombre, pero solo donde lo llama tu programa: `f"{item}"` y el `to_json` de una lista no lo usan.
 - Un tipo puede tener varios `impl`, también en otros archivos. Los tipos del lenguaje no tienen: escribí `fn shout(s: Str)`, que se llama con `s.shout()`.
 
+## Operadores para tus tipos
+
+Un struct o enum con una función `add` se puede sumar con `+`.
+
+```tanda
+struct Vec2 { x: Float, y: Float }
+impl Vec2 {
+  fn add(self, o: Vec2) -> Vec2 { Vec2 { x: self.x + o.x, y: self.y + o.y } }
+  fn mul(self, k: Float) -> Vec2 { Vec2 { x: self.x * k, y: self.y * k } }
+}
+let speed = Vec2 { x: 2, y: 4 };
+let mut at = Vec2 { x: 1, y: 1 };
+at += speed * 0.5;
+at
+```
+
+```text output
+{"x":2.0,"y":3.0}
+```
+
+| Escrito | Llama a |
+|---|---|
+| `a + b`, `a += b` | `a.add(b)` |
+| `a - b`, `a -= b` | `a.sub(b)` |
+| `a * b`, `a *= b` | `a.mul(b)` |
+| `a / b`, `a /= b` | `a.div(b)` |
+| `-a` | `a.neg()` |
+
+- Decide el tipo de la izquierda: escribí `v * 2.0` y no `2.0 * v`. Un tipo tiene un solo `mul`.
+- La función recibe `self` y devuelve el valor nuevo. Una con `&mut self`, como el `add` de una bolsa, no es un operador.
+- `==` siempre compara contenidos, y los registros no tienen orden: ordenalos con `sort_by`.
+- `impl Add for Vec2 { type Output = Vec2; ... }`, como en Rust, significa lo mismo que `impl Vec2 { ... }`.
+
 ## Funciones de otro archivo
 
 `use` trae las funciones, structs, enums, `impl`, constantes y `extern` de otro archivo del proyecto. Un archivo que se usa así solo tiene declaraciones, y sus propios tests:

@@ -85,6 +85,10 @@ fn explains_what_does_not_exist_here() {
     one("mod a { }", "P007 1:1 there are no modules");
     one("impl Draw for Row { fn draw(self) { } }", "P007 1:6 there are no traits: write `impl Row { ... }` fix: Row");
     one("impl std::fmt::Display for Row { fn fmt(&self) { } }", "P007 1:6 there are no traits, and f\"{x}\" shows every value");
+    one("impl AddAssign for Row { }", "P007 1:6 `a += b` is `a = a + b`, which calls `add` of Row: leave this `impl` out");
+    one("impl Index<usize> for Row { }", "P007 1:6");
+    one("impl Mul<Row> for f64 { }", "P007 1:19 the type on the left decides, and a number has no functions of the program");
+    one("impl Row { type Output = Int; type A = Int; }", "P007 1:31 types have no second name");
     one("impl PartialOrd for Row { }", "P007 1:6 `==` compares contents, and other orders are");
     one("impl<T> Row<T> { }", "P007 1:5 only functions have type parameters");
     one("impl Row<Int> { }", "P007 1:9 only functions have type parameters");

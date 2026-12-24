@@ -137,7 +137,24 @@ Player::new().alive()
 - These functions have names of their own. Two types may have a `draw`, and next to them there may be a function `draw(p)`. The same name twice for one type, also as a case of the enum, is C011. A field and a function may share a name: `p.life` and `p.life()`.
 - `f"{p}"`, `==`, `sort`, JSON and the other builtins never call them.
 - A record without a name has none, also where it would fit the struct: C021 says which type has it.
-- An `impl` has functions only. `impl Trait for Type` is P007, as there are no traits, and a `test` in it is P009.
+- An `impl` has functions only. `impl Trait for Type` is P007, as there are no traits, except for those of the operators, and a `test` in it is P009.
+
+**Operators.** For a struct or enum of the program, `a + b`, `a - b`, `a * b`, `a / b` and `-a` are `a.add(b)`, `a.sub(b)`, `a.mul(b)`, `a.div(b)` and `a.neg()`.
+
+```rust
+impl Vec2 {
+  fn add(self, o: Vec2) -> Vec2 { Vec2 { x: self.x + o.x, y: self.y + o.y } }
+  fn mul(self, k: Float) -> Vec2 { Vec2 { x: self.x * k, y: self.y * k } }
+}
+at += speed * dt;
+```
+
+- It is a call like any other: the left side, the right side, then one step, at the place of the operator. The type on the left decides, so `2.0 * v` is C023 and the repair is `v * 2.0`. The right side fits as an argument does.
+- `a += b` is `a = a + b`, and the same for `-= *= /=`. The indexes of `a` are evaluated once and first, then `b`, and then `a` is read, as for numbers. The result has to have the type of `a`. After an error `a` has its old value.
+- A function that changes a place, such as `fn add(&mut self, item: Item)`, or that takes another number of parameters is no operator.
+- An operator may give any type, also an Int or a Str: `v * w` can be a dot product. So where no type is written, as in `|a, b| a * b`, the result alone does not say what the two sides are when a type of the program has that operator.
+- `==` and `<` cannot be defined: `==` compares contents, also for keys, `unique` and `contains`, and a struct or enum has no order. `%`, indexes and `+=` of their own cannot be defined either. On a T, the operators are for Int and Float only.
+- `impl Add for Vec2 { type Output = Vec2; ... }` is accepted as `impl Vec2 { ... }`, also for `Sub Mul Div Neg` and as `impl Mul<Float> for Vec2`. `Self::Output` is the type written there. As a type has one `mul`, a second one is C011.
 
 **Functions for many types.** A type parameter stands in the types of a function, and each call says what it is.
 

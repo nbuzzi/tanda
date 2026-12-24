@@ -99,7 +99,13 @@ impl<'a> Parser<'a> {
     }
 
     fn named_type(&mut self) -> P<TypeKind> {
+        let own = self.is_name("Self");
         let mut name = self.name("a type")?;
+        if let (true, Some(output)) = (own && self.is("::") && matches!(self.peek(1), Tok::Name("Output")), &self.output) {
+            let kind = output.kind.clone();
+            self.at += 2;
+            return Ok(kind);
+        }
         while self.is("::") && matches!(self.peek(1), Tok::Name(_)) {
             self.bump();
             name = self.name("a type")?;

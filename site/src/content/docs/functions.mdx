@@ -290,6 +290,39 @@ b.log	2500
 - Two types can each have a `large`, and a function `large(items)` can stand beside them. A method goes before a builtin with the same name, but only where your program calls it: `f"{item}"` and `to_json` of a list do not use it.
 - A type can have several `impl`, also in other files. Types of the language have none: write `fn shout(s: Str)`, which `s.shout()` calls.
 
+## Operators for your own types
+
+A struct or enum with a function `add` can be added with `+`.
+
+```tanda
+struct Vec2 { x: Float, y: Float }
+impl Vec2 {
+  fn add(self, o: Vec2) -> Vec2 { Vec2 { x: self.x + o.x, y: self.y + o.y } }
+  fn mul(self, k: Float) -> Vec2 { Vec2 { x: self.x * k, y: self.y * k } }
+}
+let speed = Vec2 { x: 2, y: 4 };
+let mut at = Vec2 { x: 1, y: 1 };
+at += speed * 0.5;
+at
+```
+
+```text output
+{"x":2.0,"y":3.0}
+```
+
+| Written | Calls |
+|---|---|
+| `a + b`, `a += b` | `a.add(b)` |
+| `a - b`, `a -= b` | `a.sub(b)` |
+| `a * b`, `a *= b` | `a.mul(b)` |
+| `a / b`, `a /= b` | `a.div(b)` |
+| `-a` | `a.neg()` |
+
+- The type on the left decides: write `v * 2.0` and not `2.0 * v`. A type has one `mul`.
+- The function takes `self` and gives back the new value. One with `&mut self`, such as `add` of a bag, is no operator.
+- `==` always compares contents, and records have no order: sort them with `sort_by`.
+- `impl Add for Vec2 { type Output = Vec2; ... }`, as in Rust, means the same as `impl Vec2 { ... }`.
+
 ## Functions of another file
 
 `use` brings the functions, structs, enums, `impl`, constants and `extern` of another file of the project. A file that is used has declarations only, and its own tests:

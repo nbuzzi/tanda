@@ -5,6 +5,7 @@ mod copies;
 mod effects;
 mod expr;
 mod lends;
+mod operators;
 mod pattern;
 mod settle;
 mod typing;

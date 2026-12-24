@@ -71,7 +71,13 @@ impl Cx<'_> {
                 continue;
             }
             let (code, msg) = match want {
+                Want::Number if crate::operators::is_own(&ty) => {
+                    ("C023", format!("{ty} cannot be added up: only Int and Float can, use .fold(zero, |a, b| a + b) with an add of {ty}"))
+                }
                 Want::Number => ("C023", format!("{ty} cannot be added up: only Int and Float can, use .map(|x| ...) first")),
+                Want::Adds if crate::operators::is_own(&ty) => {
+                    ("C024", format!("that this is a {ty} is found out only later, and += needs it here: write it, as in |x: {ty}|"))
+                }
                 Want::Adds => ("C023", format!("+= does not work on {ty}")),
                 Want::Ordered => {
                     let hint = match &ty {
