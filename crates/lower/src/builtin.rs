@@ -187,6 +187,14 @@ impl<'e> Lower<'e> {
             self.give_back(mark);
             return Some(out);
         }
+        if spot.in_reach() && name == "list.extend" {
+            let other = all[0].1[0];
+            self.extend(&mut spot, other);
+            let n = self.weight(&args[0].ty, other);
+            self.steps_by(n);
+            self.give_back(mark);
+            return Some(vec![]);
+        }
         let all = [spot.left(&indexes), all].concat();
         self.change_far(&mut spot, id, types, &all, ty, mark)
     }

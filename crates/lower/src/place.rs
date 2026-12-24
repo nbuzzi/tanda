@@ -198,8 +198,7 @@ impl<'e> Lower<'e> {
             let new = self.go(value)?;
             if joins {
                 self.hold(&new);
-                let n = self.weight(&value.ty, new[0]);
-                self.steps_by(n);
+                self.count(&[(value, new[0])]);
             }
             new
         };
@@ -233,10 +232,7 @@ impl<'e> Lower<'e> {
             return Some(());
         }
         match (op, &value.ty) {
-            (Some(BinOp::Add), Type::List(_)) => {
-                let ty = spot.ty;
-                self.extend(&mut spot, ty, new[0]);
-            }
+            (Some(BinOp::Add), Type::List(_)) => self.extend(&mut spot, new[0]),
             (Some(BinOp::Add), Type::Str) => {
                 let old = self.spot_values(&mut spot)[0];
                 let text = self.join(&[old, new[0]], 3);
@@ -558,35 +554,16 @@ impl<'e> Lower<'e> {
         out[1]
     }
 
-    /// Adds all items of another list, which stays as it is, without counting them.
-    fn extend(&mut self, spot: &mut Spot, id: u32, other: Val) {
-        let n = self.b.load(Mem::Int, other, LEN);
+    /// Adds a text or list at the end of the one in this place. Costs nothing. The other one stays as it is.
+    pub fn extend(&mut self, spot: &mut Spot, other: Val) {
         let old = self.read(spot, 0);
-        let new = self.make_room(spot, old, n);
-        self.put(spot, 0, new);
-        let len = self.b.load(Mem::Int, new, LEN);
-        let i = self.b.var(Kind::Int);
-        let zero = self.b.int(0);
-        self.b.set(i, zero);
-        let (top, inside, out) = (self.b.block(), self.b.block(), self.b.block());
-        self.b.jump(top, vec![]);
-        self.b.go_to(top);
-        let at = self.b.get(i);
-        let more = self.b.cmp(Cmp::Lt, at, n);
-        self.b.branch(more, inside, out);
-        self.enter(inside);
-        let vals = self.item(id, other, at);
-        self.retain(&vals);
-        let to = self.b.one(Op::Bin(IntOp::Add, len, at), Kind::Int);
-        self.put_item(id, new, to, &vals);
-        let one = self.b.int(1);
-        let after = self.b.one(Op::Bin(IntOp::Add, at, one), Kind::Int);
-        self.b.set(i, after);
-        self.b.jump(top, vec![]);
-        self.b.seal(top);
-        self.enter(out);
-        let len = self.b.one(Op::Bin(IntOp::Add, len, n), Kind::Int);
-        self.b.store(Mem::Int, new, LEN, len);
+        let null = self.b.zero(Kind::Ptr);
+        self.put(spot, 0, null);
+        let name = if self.type_of(spot.ty) == Type::Str { "text_add" } else { "list_extend" };
+        let site = self.site();
+        let out = self.rt(name, vec![old, other, site], &[]);
+        self.ok(out[0]);
+        self.put(spot, 0, out[1]);
     }
 
     // Texts and lists that are joined
@@ -609,7 +586,11 @@ impl<'e> Lower<'e> {
                 _ => ready.push(Joined::Value(self.look(part, &parts[i + 1..], avoid)?)),
             }
         }
-        let text = self.type_of(id) == Type::Str;
+        let weighs = parts.iter().zip(&ready).filter_map(|(e, part)| match part {
+            Joined::Items(_) => None,
+            Joined::Value(vals) => Some((*e, vals[0])),
+        });
+        self.count(&weighs.collect::<Vec<_>>());
         let mut spot = Self::var_spot(var, id);
         for part in ready {
             match part {
@@ -619,21 +600,30 @@ impl<'e> Lower<'e> {
                         self.push(&mut spot, &vals);
                     }
                 }
-                Joined::Value(vals) => self.add_all(var, vals[0], text),
+                Joined::Value(vals) => self.extend(&mut spot, vals[0]),
             }
         }
         self.give_back(mark);
         Some(())
     }
 
-    /// Adds a text or list at the end of the one in a variable. Costs its weight.
-    pub fn add_all(&mut self, var: Var, other: Val, text: bool) {
-        let old = self.b.get(var);
-        self.empty(var);
-        let site = self.site();
-        let out = self.rt(if text { "text_add" } else { "list_extend" }, vec![old, other, site], &[]);
-        self.ok(out[0]);
-        self.b.set(var, out[1]);
+    /// Counts the weight of these texts or lists.
+    fn count(&mut self, parts: &[(&Expr, Val)]) {
+        let mut all = None;
+        for (e, v) in parts {
+            // Most constants weigh nothing.
+            if matches!(&e.kind, ExprKind::Const(Value::Str(text)) if text.len() < 1024) {
+                continue;
+            }
+            let weight = self.weight(&e.ty, *v);
+            all = Some(match all {
+                Some(before) => self.b.one(Op::Bin(IntOp::Add, before, weight), Kind::Int),
+                None => weight,
+            });
+        }
+        if let Some(all) = all {
+            self.steps_by(all);
+        }
     }
 
     /// `a + b + c` of texts or lists

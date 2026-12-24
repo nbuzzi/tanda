@@ -9,6 +9,9 @@ use tanda_core::{Type, Value};
 use tanda_ir::{abi, Block, Cmp, End, Kind, Mem, One, Op, To, Val, CAPTURED, CODE, LEN};
 use tanda_layout::{Check, What};
 
+/// A list with more items than this is written like one that grows, which looks at the limit, as in the interpreter.
+const LONG: usize = 64;
+
 /// What is called
 pub enum Callee {
     Func(u32),
@@ -251,22 +254,7 @@ impl<'e> Lower<'e> {
                 Some(out)
             }
             ExprKind::Builtin { id, types, change, args } => self.builtin(*id, types, change.as_ref(), args, &e.ty),
-            ExprKind::List(items) => {
-                let Type::List(ty) = &e.ty else { return self.broken("a list without its type") };
-                let id = self.id(&e.ty);
-                let room = self.b.int(items.len() as i64);
-                let list = self.new_list(id, room);
-                self.hold(&[list]);
-                for (i, item) in items.iter().enumerate() {
-                    let vals = self.go_as(item, ty)?;
-                    let at = self.b.int(i as i64);
-                    self.put_item(id, list, at, &vals);
-                    let len = self.b.int(i as i64 + 1);
-                    self.b.store(Mem::Int, list, LEN, len);
-                }
-                self.forget(mark);
-                Some(vec![list])
-            }
+            ExprKind::List(items) => self.list(&e.ty, items),
             ExprKind::Map(pairs) => self.map(&e.ty, pairs),
             ExprKind::Tuple(items) | ExprKind::Record(items) => {
                 let mut all = vec![];
@@ -508,6 +496,36 @@ impl<'e> Lower<'e> {
         let out = self.call(What::ToJson, &[(from, vals)], to);
         self.give_back(mark);
         Some(out)
+    }
+
+    fn list(&mut self, ty: &Type, items: &'e [Expr]) -> Option<Vec<Val>> {
+        let Type::List(item) = ty else { return self.broken("a list without its type") };
+        let (id, mark) = (self.id(ty), self.held.len());
+        let long = items.len() > LONG;
+        let room = self.b.int(if long { 0 } else { items.len() as i64 });
+        let list = self.new_list(id, room);
+        // Its length is always right, so that an error gives back what is there.
+        if long {
+            let var = self.temp(list);
+            let mut spot = Self::var_spot(var, id);
+            for e in items {
+                let vals = self.go_as(e, item)?;
+                self.push(&mut spot, &vals);
+            }
+            let list = self.b.get(var);
+            self.forget(mark);
+            return Some(vec![list]);
+        }
+        self.hold(&[list]);
+        for (i, e) in items.iter().enumerate() {
+            let vals = self.go_as(e, item)?;
+            let at = self.b.int(i as i64);
+            self.put_item(id, list, at, &vals);
+            let len = self.b.int(i as i64 + 1);
+            self.b.store(Mem::Int, list, LEN, len);
+        }
+        self.forget(mark);
+        Some(vec![list])
     }
 
     fn update(&mut self, base: &'e Expr, fields: &'e [(u32, Expr)]) -> Option<Vec<Val>> {

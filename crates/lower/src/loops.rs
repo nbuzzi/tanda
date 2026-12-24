@@ -318,10 +318,8 @@ impl<'e> Lower<'e> {
             (over, count, self.given_function(f)?)
         };
         let id = self.id(ty);
-        let room = match over {
-            Over::Items(_, _, len) if name == "list.map" || name == "list.par_map" => len,
-            _ => self.b.int(0),
-        };
+        // It grows as in the interpreter, even when it is known how long it gets: only the runtime knows how long it may get.
+        let room = self.b.int(0);
         let new = self.new_list(id, room);
         let before = self.held.len();
         let out = self.temp(new);
@@ -352,7 +350,9 @@ impl<'e> Lower<'e> {
                 }
                 "list.flat_map" => {
                     self.hold(&vals);
-                    self.add_all(out, vals[0], false);
+                    let n = self.weight(result, vals[0]);
+                    self.steps_by(n);
+                    self.extend(&mut spot, vals[0]);
                     self.give_back(turn.base);
                 }
                 _ => self.push(&mut spot, &vals),
@@ -463,9 +463,10 @@ impl<'e> Lower<'e> {
     fn combine(&mut self, how: How, list: &'e Expr, f: &'e Expr, result: &'e Type, ty: &'e Type) -> Option<Vec<Val>> {
         let (over, count) = self.over(list, false, &[f])?;
         let f = self.given_function(f)?;
-        let Over::Items(id, items, len) = over else { return self.broken("a list") };
+        let Over::Items(id, items, _) = over else { return self.broken("a list") };
         let keys = self.id(&Type::List(Box::new(result.clone())));
-        let new = self.new_list(keys, len);
+        let room = self.b.int(0);
+        let new = self.new_list(keys, room);
         let all = self.temp(new);
         let mut spot = Self::var_spot(all, keys);
         let turn = self.turn(&over, count);

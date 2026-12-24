@@ -184,9 +184,9 @@ extern "sysv64-unwind" fn(context: *mut Context, a: u64, b: u64, c: u64, d: u64,
 - Some take or give a number of values that differs from call to call, such as the components of any type. These are written after the fixed ones and all go through `area`, from its beginning. In the text form the kinds
   of the results are written: `v3, v4 = rt call(v1, v2, v9) -> (int, ptr)`.
 - `change` takes the first values after its fixed arguments and borrows the others. How many it takes is its third argument, a constant, so that the IR alone says who owns what.
-- What costs steps (`SPEC.md`, section 7) counts them itself, after its work. What `lower` counts instead, with `step`: calls, turns, and the value of `x.path += value`, before
-  the place is looked for, so `change` with `Set` costs nothing. A text or list of several parts there is made with `text_join(2)` or `list_extend`, which count each part. The old text in the place
-  and the new one become one with `text_join(3)`, which costs nothing. A constant that becomes Json costs nothing, so it is a `constant` and not a call of `ToJson`.
+- What costs steps (`SPEC.md`, section 7) counts them itself, after its work. These are counted by `lower` instead, with `step` and `stepby`: calls, turns, and what is added to a list or a text. All parts
+  of `x += a + b` count before the first one is added, so `list_extend` and `text_add` cost nothing. The value of `x.path += value` counts before the place is looked for, so `change` with `Set` costs nothing, and
+  neither does `text_join(3)`, which puts the old text of the place and the new one together. A constant that becomes Json costs nothing, so it is a `constant` and not a call of `ToJson`.
 - Compiled code adds an item to a list itself for as long as there is room, without looking at the limit. So no list ever gets more room than the limit allows.
 - A function that may run code of the program, move a block or free one is marked in the table. The optimizer reads these marks.
 - A panic never leaves such a function: it becomes R009.

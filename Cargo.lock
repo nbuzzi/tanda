@@ -948,11 +948,14 @@ version = "0.2.0"
 dependencies = [
  "tanda-check",
  "tanda-core",
+ "tanda-host",
  "tanda-ir",
  "tanda-layout",
+ "tanda-rt",
  "tanda-std",
  "tanda-syntax",
  "tanda-vm",
+ "tempfile",
 ]
 
 [[package]]
