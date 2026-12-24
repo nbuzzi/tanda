@@ -94,12 +94,82 @@ enum Row<'a> {
 /// `ty` is the type of one row, `{Str: Str}` when there is none.
 pub fn read(text: &str, ty: Option<&Type>) -> Result<Value, Error> {
     let text_map = Type::Map(Box::new(Type::Str), Box::new(Type::Str));
-    let ty = ty.unwrap_or(&text_map);
+    let mut rows = vec![];
+    each_row(text, ty.unwrap_or(&text_map), |header, row, kind, place| {
+        rows.push(place.fits(value(header, row, kind))?);
+        Ok(())
+    })?;
+    Ok(Value::list(rows))
+}
+
+/// What is in a field. Only what is neither a number nor a text is a value.
+pub enum Cell<'a> {
+    Int(i64),
+    Float(f64),
+    Bool(bool),
+    Str(&'a str),
+    Other(Value),
+}
+
+/// Who takes records out of CSV without making values of them
+pub trait Records {
+    /// One more record. Fields for which there is no column are None.
+    fn begin(&mut self) -> Result<(), Error>;
+    /// The field at this position of the type. Each one comes at most once.
+    fn put(&mut self, field: usize, cell: Cell) -> Result<(), Error>;
+}
+
+/// The same as `read` for a record type, with the same errors
+pub fn read_records(text: &str, ty: &Type, to: &mut impl Records) -> Result<(), Error> {
+    each_row(text, ty, |header, row, kind, place| {
+        let Row::Record(fields, places) = kind else { return Err(bad(format!("{ty} is no record"))) };
+        to.begin()?;
+        for ((column, text), name) in places.iter().zip(row).zip(header) {
+            if let Some(i) = column {
+                let cell = cell_of(text, &fields.plans[*i]).at(|| Step::Name(name.to_string()));
+                to.put(*i, place.fits(cell)?)?;
+            }
+        }
+        Ok(())
+    })
+}
+
+fn cell_of<'a>(text: &'a str, plan: &Plan) -> Reading<Cell<'a>> {
+    let cell = match &plan.kind {
+        Kind::Str => Some(Cell::Str(text)),
+        Kind::Int => strings::parse_int(text).map(Cell::Int),
+        Kind::Float => strings::parse_float(text).map(Cell::Float),
+        Kind::Bool => match field(text, plan)? {
+            Value::Bool(b) => Some(Cell::Bool(b)),
+            _ => None,
+        },
+        _ => return field(text, plan).map(Cell::Other),
+    };
+    cell.ok_or_else(|| expected(plan.ty, &quote(text)))
+}
+
+/// Where a row is, for its errors
+struct Place {
+    row: usize,
+    line: usize,
+}
+
+impl Place {
+    fn fits<T>(&self, value: Reading<T>) -> Result<T, Error> {
+        value.at(|| Step::Index(self.row)).map_err(|e| {
+            let error = e.error();
+            Error { msg: format!("{} (line {})", error.msg, self.line), ..error }
+        })
+    }
+}
+
+/// Calls `run` with the header and each row below it, which has as many fields.
+fn each_row(text: &str, ty: &Type, mut run: impl FnMut(&[Arc<str>], &[Cow<str>], &Row, &Place) -> Result<(), Error>) -> Result<(), Error> {
     let plan = plan(ty)?;
     let mut reader = Reader { text: text.strip_prefix('\u{feff}').unwrap_or(text), pos: 0, line: 1 };
     let mut row = vec![];
     if reader.row(&mut row)? == 0 {
-        return Ok(Value::list(vec![]));
+        return Ok(());
     }
     let header: Vec<Arc<str>> = row.iter().map(|name| Arc::from(&**name)).collect();
     let mut seen = HashSet::new();
@@ -125,22 +195,19 @@ pub fn read(text: &str, ty: Option<&Type>) -> Result<Value, Error> {
         }
         _ => return Err(bad(format!("a row of CSV is a record or {{Str: Str}}, not {ty}"))),
     };
-    let mut rows = vec![];
+    let mut rows = 0;
     loop {
         let line = reader.row(&mut row)?;
         if line == 0 {
-            return Ok(Value::list(rows));
+            return Ok(());
         }
         if row.len() != header.len() {
             return Err(bad(format!("CSV line {line}: {} fields, and the header has {}", row.len(), header.len())));
         }
-        count(rows.len() + 1)?;
+        count(rows + 1)?;
         clock::work(1);
-        let value = value(&header, &row, &kind).at(|| Step::Index(rows.len()));
-        rows.push(value.map_err(|e| {
-            let error = e.error();
-            Error { msg: format!("{} (line {line})", error.msg), ..error }
-        })?);
+        run(&header, &row, &kind, &Place { row: rows, line })?;
+        rows += 1;
     }
 }
 

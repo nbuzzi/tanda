@@ -24,6 +24,7 @@ mod toml;
 mod yaml;
 
 pub use basic::compare;
+pub use csv::{read_records, Cell, Records};
 pub use format::{check_format, format};
 pub use show::{text, to_data, to_json};
 

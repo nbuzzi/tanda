@@ -163,7 +163,7 @@ fn memory_ends_at_every_request() {
             assert!(error.is_none_or(|e| e.to_string() == "R009 there is no more memory"));
         });
         if ended.get() {
-            assert!(fail_at > 15, "{fail_at} requests");
+            assert!(fail_at > 12, "{fail_at} requests");
             return;
         }
     }

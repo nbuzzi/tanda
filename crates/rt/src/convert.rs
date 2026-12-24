@@ -158,6 +158,8 @@ impl<'a> Runtime<'a> {
     /// # Safety
     /// See above.
     pub unsafe fn to_value(&self, ty: u32, words: &[u64]) -> Value {
+        #[cfg(test)]
+        self.converted.set(self.converted.get() + 1);
         let entry = self.entry(ty);
         match (&entry.form, &entry.ty) {
             (Form::Unit, _) => Value::Unit,
@@ -252,6 +254,8 @@ impl<'a> Runtime<'a> {
 
     /// The components of a new value, which who calls owns. Nothing is left behind after an error.
     pub fn words_of(&self, ty: u32, value: &Value) -> Result<Vec<u64>, Fault> {
+        #[cfg(test)]
+        self.converted.set(self.converted.get() + 1);
         let entry = self.entry(ty);
         // SAFETY: everything that is released or put together here was made here, with these types.
         unsafe {
