@@ -115,6 +115,7 @@ fn closing() {
     assert_eq!(r.frames(), 0);
 
     let (mut w, r) = window(4, 4);
+    assert_eq!(w.handle(), None, "nobody sees this one");
     w.set_title("Señal").unwrap();
     assert_eq!(r.title().as_deref(), Some("Señal"));
     w.close();

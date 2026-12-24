@@ -39,6 +39,12 @@ The other ways were built as a small program that opens a window and shows pixel
 - The font has Latin letters, numbers, signs and a few arrows. Anything else is a box.
 - Edges are not smoothed, and images are not turned.
 
+## What was tried, and what not
+
+- Drawing, input and the fitting of a picture are tested pixel by pixel and event by event without a screen. The part for X11 is tested against a small server in the test, and what it sends was read once by `x11rb-protocol`, which understood all of it.
+- **No real window has been opened yet, on no system.** The part for Windows only passes the type checker and clippy. `cargo run -p tanda-window --example moving -- --frames 120` opens one, ends by itself and checks what it can. That has to pass on Windows
+  and on a Linux with a screen before a builtin uses the crate.
+
 ## The builtins
 
 `Window` and `Image` are things that stay open (decision 010, section 3). A color is a text: `"#ff8800"`, `"#ff880080"` with alpha, or a name such as `"red"`. Numbers for places are Float.
@@ -53,7 +59,11 @@ The other ways were built as a small program that opens a window and shows pixel
 | `w.mouse() -> (Float, Float)`, `w.wheel() -> Float` | In pixels of the canvas |
 | `w.clicked(button)`, `w.dragging(button)` | `"left"`, `"right"`, `"middle"`: since the last frame, and now |
 | `w.clear(color)`, `w.rect(x, y, width, height, color)`, `w.circle(x, y, radius, color)`, `w.line(x1, y1, x2, y2, width, color)`, `w.polygon([(x, y)], color)`, `w.text(x, y, size, text, color)` | |
+| `w.handle() -> Ptr` | For a library (`needs lib`) that puts a child window into this one and draws there, for example with Direct3D: the HWND, or the id on X11. `Ptr::NULL` for a window without a screen |
 | `image(width, height, rgba) -> Image`, `w.image(img, x, y)` | From Bytes. PNG may come later |
+
+`w.show()` does not paint over a child. The window lives in a thread of its own, and the child in the thread that made it. So the program takes in the messages of the child in each frame, gives it a new size when the window has one, and
+destroys it before `w.close()`. The mouse over a child belongs to the child. The documentation of `Window::handle` has the details.
 
 The loop is written by the program. There are no callbacks, so there is nothing new to learn about lambdas, and an error has the place where it happened.
 

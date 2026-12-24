@@ -209,4 +209,8 @@ impl System for Client {
         self.property(WM_NAME, STRING, 8, &old)?;
         self.property(self.net_name, self.utf8, 8, title.as_bytes())
     }
+
+    fn handle(&self) -> Option<usize> {
+        Some(self.window as usize)
+    }
 }

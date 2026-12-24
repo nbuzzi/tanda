@@ -100,9 +100,10 @@ fn run(frames: Option<u32>) -> Result<bool, Error> {
         (format!("they took {took:.2} s, and at 60 a second it is {expected:.2} s"), took >= expected * 0.95),
         (format!("the density of the screen is {}", window.scale()), window.scale() >= 0.5),
         ("the window is open until the program closes it".into(), window.is_open()),
+        ("the system knows it by a number".into(), window.handle().is_some_and(|h| h != 0)),
         ("it is closed after that, and showing is no error".into(), {
             window.close();
-            !window.is_open() && window.show().is_ok()
+            !window.is_open() && window.handle().is_none() && window.show().is_ok()
         }),
         ("a second window can be opened after the first one".into(), {
             let mut second = Window::open(Options { resizable: false, ..Options::new("Second", 100, 100) })?;

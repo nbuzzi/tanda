@@ -144,6 +144,11 @@ fn a_window_is_made_and_named() {
             .unwrap();
     assert!(window.is_open());
     assert_eq!(window.scale(), 2.0);
+    // The number is there until the program closes it.
+    assert_eq!(window.handle(), Some(0x40_0001));
+    let mut window = window;
+    window.close();
+    assert_eq!(window.handle(), None);
     drop(window);
     let asked = server.join().unwrap();
     let of = |code: u8| asked.iter().filter(|r| r[0] == code).collect::<Vec<_>>();

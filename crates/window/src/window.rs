@@ -41,6 +41,10 @@ pub(crate) trait System: Send {
     /// Shows pixels of 0x00RRGGBB in the left upper corner of the window
     fn show(&mut self, pixels: &[u32], width: u32, height: u32) -> Result<(), Error>;
     fn title(&mut self, title: &str) -> Result<(), Error>;
+    /// The number of the window, while there is one
+    fn handle(&self) -> Option<usize> {
+        None
+    }
 }
 
 /// Closed when it is dropped, and by `close`. It may go to another thread.
@@ -131,6 +135,24 @@ impl Window {
     pub fn set_title(&mut self, title: &str) -> Result<(), Error> {
         self.options.title = title.into();
         self.system.as_mut().map_or(Ok(()), |s| s.title(title))
+    }
+
+    /// The number by which the system knows the window: the HWND on Windows, the id of the window on X11. A library can put a window of
+    /// its own into it, as a child, and draw there, for example with Direct3D. `show` does not paint over children. It is `None` after
+    /// `close` and for a window without a screen. When the user closed the window, it is still there until the program closes it.
+    ///
+    /// What the owner of a child has to know:
+    ///
+    /// - The window lives in a thread of its own, and the child belongs to the thread that made it. On Windows that thread has to take in
+    ///   its messages (`PeekMessageW`) in each frame: the two threads share their input, so one that does not can stop both.
+    /// - Nobody changes the size of the child. When the window has another size (`GetClientRect` with this handle), its owner moves it and
+    ///   gives its buffers the new size.
+    /// - What the user does with the mouse over the child, and with the keyboard while it has the focus, goes to the child and not to
+    ///   `input`.
+    /// - The child has to go first: free what draws into it and destroy it before `close` and before the window is dropped. The system
+    ///   destroys children that are left together with the window, and what still draws into them then fails.
+    pub fn handle(&self) -> Option<usize> {
+        self.system.as_ref()?.handle()
     }
 
     /// Closes it at once. After that nothing is an error, and nothing happens.

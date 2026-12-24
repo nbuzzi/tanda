@@ -39,6 +39,9 @@ fn pixels_get_bigger() {
     // One and a half: the pixel in the middle is half of each.
     let cross = scaled(&[0xFF_0000, 0, 0, 0xFF_0000], (2, 2), (3, 3));
     assert_eq!(cross, [0xFF_0000, 0x7F_0000, 0, 0x7F_0000, 0x7F_0000, 0x7F_0000, 0, 0x7F_0000, 0xFF_0000]);
+    // Each row that is mixed takes the one below it, and not one from before.
+    let rows = scaled(&[0, 0, 0x10, 0x10, 0x20, 0x20, 0x80, 0x80], (2, 4), (3, 6));
+    assert_eq!(rows.iter().step_by(3).copied().collect::<Vec<_>>(), [0, 0x08, 0x10, 0x20, 0x50, 0x80]);
 }
 
 #[test]

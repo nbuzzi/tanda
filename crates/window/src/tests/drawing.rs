@@ -107,6 +107,10 @@ fn alpha_mixes() {
     assert_eq!(canvas.get(0, 0), Some(Color::rgb(120, 20, 160)));
     canvas.rect(Rect::new(0.0, 0.0, 1.0, 1.0), Color::rgba(1, 2, 3, 255));
     assert_eq!(canvas.get(0, 0), Some(Color::rgb(1, 2, 3)));
+    // 50.6 is 51.
+    canvas.clear(Color::BLACK);
+    canvas.clear(Color::rgba(100, 100, 100, 129));
+    assert_eq!(canvas.get(0, 0), Some(Color::rgb(51, 51, 51)));
     assert_eq!(canvas.get(1, 0), None);
     assert_eq!(canvas.get(0, u32::MAX), None);
 }

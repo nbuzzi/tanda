@@ -67,10 +67,6 @@ impl Desktop {
         let window = told.recv().unwrap_or_else(|_| Err(Error::NoScreen("cannot open a window".into())))?;
         Ok(Desktop { api, shared, window, thread: Some(thread) })
     }
-
-    fn handle(&self) -> HWND {
-        self.window as HWND
-    }
 }
 
 impl System for Desktop {
@@ -86,23 +82,38 @@ impl System for Desktop {
         (picture.width, picture.height) = (width, height);
         drop(picture);
         // SAFETY: no pointer to anything, and any thread may ask for this. A window that is gone gives an error that does not matter.
-        unsafe { (self.api.user.InvalidateRect)(self.handle(), null(), 0) };
+        unsafe { (self.api.user.InvalidateRect)(self.window as HWND, null(), 0) };
         Ok(())
     }
 
     fn title(&mut self, title: &str) -> Result<(), Error> {
         let title = wide(title);
         // SAFETY: the text ends in a zero and lives until the end of the call, which waits for the thread of the window.
-        unsafe { (self.api.user.SetWindowTextW)(self.handle(), title.as_ptr()) };
+        unsafe { (self.api.user.SetWindowTextW)(self.window as HWND, title.as_ptr()) };
         Ok(())
+    }
+
+    fn handle(&self) -> Option<usize> {
+        // The thread ends when the window is gone, also when somebody else destroyed it.
+        self.thread.as_ref().filter(|t| !t.is_finished()).map(|_| self.window)
     }
 }
 
 impl Drop for Desktop {
     fn drop(&mut self) {
         // SAFETY: no pointer to anything.
-        let asked = unsafe { (self.api.user.PostMessageW)(self.handle(), LEAVE, 0, 0) } != 0;
+        let asked = unsafe { (self.api.user.PostMessageW)(self.window as HWND, LEAVE, 0, 0) } != 0;
         if let Some(thread) = self.thread.take().filter(|t| asked || t.is_finished()) {
+            // A library may have put a child into the window that belongs to this thread. Windows asks it when the child is destroyed,
+            // and waits for the answer: so this thread cannot only wait. Looking for a message is what gives the answer.
+            while !thread.is_finished() {
+                // SAFETY: `message` lives until the end of the call. No message is taken away.
+                unsafe {
+                    let mut message: MSG = zeroed();
+                    (self.api.user.PeekMessageW)(&mut message, null_mut(), 0, 0, PM_NOREMOVE);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
             let _ = thread.join();
         }
     }
@@ -174,7 +185,9 @@ fn make(desk: &Desk, options: &Options) -> Result<HWND, Error> {
         };
         // From the second window on it is there already, and then this changes nothing.
         (user.RegisterClassW)(&class);
-        let style = if options.resizable { WS_OVERLAPPEDWINDOW } else { WS_OVERLAPPEDWINDOW & !(WS_THICKFRAME | WS_MAXIMIZEBOX) };
+        // The canvas does not paint over a child that a library puts into the window.
+        let style = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
+        let style = if options.resizable { style } else { style & !(WS_THICKFRAME | WS_MAXIMIZEBOX) };
         let (width, height) = outside(desk.api, options, scale, style);
         let title = wide(&options.title);
         let place = (CW_USEDEFAULT, CW_USEDEFAULT);
