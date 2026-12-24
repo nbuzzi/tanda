@@ -73,6 +73,7 @@ pub const ALL: &[Builtin] = &[
     // Given by who runs it. They count as reading inside the project, which needs no declaration.
     host("args", "() -> [Str]", Read, "what stands after -- in: tanda FILE -- a b"),
     host("stdin", "() -> Str", Read, "the text that was piped in"),
+    host("input", "() -> Input", Read, "the standard input line by line, while the program goes on"),
     host("clock", "() -> Float", Read, "seconds on a clock that never goes back: take two and subtract, to measure"),
     host("wait", "(Float)", Read, "does nothing for this many seconds"),
     // Things that stay open, of every kind in `open.rs`. Who has one was allowed to open it, so using it needs no declaration.
@@ -82,6 +83,8 @@ pub const ALL: &[Builtin] = &[
     host("tcp.write", "(Tcp, T)", Read, "sends all of a Str or Bytes"),
     host("tcp.wait", "(Tcp, Float) -> Bool", Read, "is there something to read, or the end, within this many seconds?"),
     host("tcp.wait_line", "(Tcp, Float) -> Bool", Read, "is there a whole line, or the end, within this many seconds?"),
+    host("input.read_line", "(Input) -> Option<Str>", Read, "waits for a line and gives it without its end; None at the end"),
+    host("input.wait_line", "(Input, Float) -> Bool", Read, "is there a whole line, or the end, within this many seconds? 0 asks at once"),
     host("listener.accept", "(Listener) -> Tcp", Read, "waits for the next connection"),
     host("listener.wait", "(Listener, Float) -> Bool", Read, "is there a connection within this many seconds?"),
     host("listener.port", "(Listener) -> Int", Read, "its port, also when the system chose it"),

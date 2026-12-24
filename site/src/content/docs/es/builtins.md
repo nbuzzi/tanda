@@ -1,12 +1,12 @@
 ---
 title: Funciones incluidas
-description: Las 213 funciones y métodos incluidos, con sus tipos y lo que tocan.
+description: Las 216 funciones y métodos incluidos, con sus tipos y lo que tocan.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 213. `tanda builtins PALABRA` busca lo mismo en la terminal.
+Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 216. `tanda builtins PALABRA` busca lo mismo en la terminal.
 
 `[T].map(fn(T) -> U) -> [U]` es un método: se llama `xs.map(f)`. `T`, `U`, `K`, `V` y `E` son cualquier tipo. Una función sin punto adelante también se puede llamar como método de su primer argumento: `read(p)` y `p.read()` son lo mismo. Un rango sirve donde sirve una lista de Int.
 
@@ -52,6 +52,7 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-env"><b>env</b>(Str) <i>-&#62;</i> Option&#60;Str&#62;</code> | `env` | El valor de una variable del entorno, o None si no está definida. Una variable definida y vacía es `Some("")`. |
 | <code id="fn-args"><b>args</b>() <i>-&#62;</i> [Str]</code> | `read` | Los textos que van después de `--` en la línea de comandos: con `tanda p.tanda -- a.csv 10`, `args()` da `["a.csv", "10"]`. Sin ellos es una lista vacía, y siempre lo es en la herramienta del servidor MCP. Un número se lee con `args()[1].int()`. |
 | <code id="fn-stdin"><b>stdin</b>() <i>-&#62;</i> Str</code> | `read` | El texto de la entrada estándar, completo: `git log \| tanda p.tanda`. Si lo pedís otra vez, es el mismo texto. Error R010 si no llega nada por un pipe, si el programa mismo vino por la entrada estándar (`tanda -`), en los tests, y en la herramienta del servidor MCP. |
+| <code id="fn-input"><b>input</b>() <i>-&#62;</i> Input</code> | `read` | Las líneas de la entrada estándar, mientras el programa sigue: `let i = input();`. Cada llamada da la misma. También lee una consola. Error R010 después de `stdin()`, si el programa mismo vino por la entrada estándar (`tanda -`), en los tests, y en la herramienta del servidor MCP. |
 | <code id="fn-wait"><b>wait</b>(Float)</code> | `read` | No hace nada durante esa cantidad de segundos: `wait(0.5)`. Entre dos miradas a algo que cambia, le deja la computadora a los demás. Cuenta para el límite de tiempo, así que un programa que se queda necesita la opción `--seconds 0`. Un tiempo negativo es error R001. |
 
 ## En todas partes
@@ -299,7 +300,14 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-udp-wait">Udp.<b>wait</b>(Float) <i>-&#62;</i> Bool</code> | `read` | Espera como máximo estos segundos, y dice si hay un paquete. |
 | <code id="fn-udp-port">Udp.<b>port</b>() <i>-&#62;</i> Int</code> | `read` | Su puerto. Uno de `udp()` tiene puerto después de su primer paquete. |
 
-## Todo lo que queda abierto: Tcp, Listener, Udp
+## Líneas de la entrada estándar: Input
+
+| Forma | Toca | Qué hace |
+|---|---|---|
+| <code id="fn-input-read_line">Input.<b>read_line</b>() <i>-&#62;</i> Option&#60;Str&#62;</code> | `read` | Espera la próxima línea y la da sin su final, o None al final de la entrada. Error R004 si una línea tiene más de 1 MB o no es UTF-8, una sola vez: la próxima llamada sigue con la línea siguiente. |
+| <code id="fn-input-wait_line">Input.<b>wait_line</b>(Float) <i>-&#62;</i> Bool</code> | `read` | Espera como máximo estos segundos una línea entera, y dice si `read_line` puede seguir sin esperar, lo que también es cierto al final. Con 0 responde enseguida. |
+
+## Todo lo que queda abierto: Tcp, Listener, Udp, Input
 
 | Forma | Toca | Qué hace |
 |---|---|---|

@@ -27,14 +27,14 @@ found out.
 | `Json` | `text.json()` | Data whose shape is only known when it runs |
 | `fn(A) -> B` | `\|x\| x + 1` | A function |
 | `Ptr` | `Ptr::NULL` | An address that a [library](/programs-and-network/#libraries-of-the-system) gave |
-| `Tcp`, `Listener`, `Udp` | | Connections and other [things that stay open](#things-that-stay-open) |
+| `Tcp`, `Listener`, `Udp`, `Input` | | Connections, the lines of the input and other [things that stay open](#things-that-stay-open) |
 | `()` | | Nothing. The value of a statement |
 
 Keys of maps are `Bool`, `Int`, `Str` or tuples of them.
 
 ## Things that stay open
 
-A `Tcp`, `Listener` or `Udp` is not copied like other values: it refers to something that `tanda` keeps for you. A copy refers to the same thing.
+A `Tcp`, `Listener`, `Udp` or `Input` is not copied like other values: it refers to something that `tanda` keeps for you. A copy refers to the same thing.
 
 - `x.close()` closes it for all copies. Using it afterwards is error `R010`. What you leave open is closed at the end of the run, also after an error.
 - `==` says whether two of them are the same thing. They have no order, do not fit in JSON and are no keys of a map. Shown, one is `<Tcp>`.

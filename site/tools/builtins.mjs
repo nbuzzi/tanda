@@ -58,7 +58,7 @@ function call({ name, sig }) {
 }
 
 // They count as reading, and are no files.
-const given = ["args", "stdin", "wait", "udp"];
+const given = ["args", "stdin", "input", "wait", "udp"];
 const groups = [
   { id: "files", en: "Files", es: "Archivos", has: (b) => ["read", "write"].includes(b.effect) && !b.name.includes(".") && !given.includes(b.name) },
   { id: "programs", en: "Programs, network and environment", es: "Programas, red y entorno", has: (b) => (["exec", "net", "listen", "env"].includes(b.effect) && !b.name.includes(".")) || given.includes(b.name) },
@@ -76,7 +76,8 @@ const groups = [
     ["tcp", "Connections: Tcp", "Conexiones: Tcp"],
     ["listener", "Waiting for connections: Listener", "Esperar conexiones: Listener"],
     ["udp", "Packets: Udp", "Paquetes: Udp"],
-    ["open", "Everything that stays open: Tcp, Listener, Udp", "Todo lo que queda abierto: Tcp, Listener, Udp"],
+    ["input", "Lines of the standard input: Input", "Líneas de la entrada estándar: Input"],
+    ["open", "Everything that stays open: Tcp, Listener, Udp, Input", "Todo lo que queda abierto: Tcp, Listener, Udp, Input"],
   ].map(([id, en, es]) => ({ id, en, es, has: (b) => b.name.startsWith(`${id}.`) })),
 ];
 const lost = builtins.filter((b) => groups.filter((group) => group.has(b)).length !== 1);

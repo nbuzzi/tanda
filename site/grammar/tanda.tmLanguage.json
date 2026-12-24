@@ -113,7 +113,7 @@
     },
     "types": {
       "patterns": [
-        { "name": "support.type.tanda", "match": "\\b(Int|Float|Str|Bool|Bytes|Json|Range|Ptr|Tcp|Listener|Udp|Option|Result|File|Hit|Out|Resp)\\b" },
+        { "name": "support.type.tanda", "match": "\\b(Int|Float|Str|Bool|Bytes|Json|Range|Ptr|Tcp|Listener|Udp|Input|Option|Result|File|Hit|Out|Resp)\\b" },
         { "name": "entity.name.type.tanda", "match": "\\b[A-Z][A-Za-z0-9_]*\\b" }
       ]
     },

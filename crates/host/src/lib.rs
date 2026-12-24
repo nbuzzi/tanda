@@ -7,6 +7,7 @@ mod disk;
 mod exec;
 mod find;
 mod grants;
+mod input;
 mod net;
 mod patch;
 mod paths;
@@ -22,7 +23,7 @@ pub use project::Project;
 
 use grants::{not_allowed, refused, undeclared, Grants};
 use std::collections::VecDeque;
-use std::io::{IsTerminal, Read};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::RecvTimeoutError;
@@ -70,7 +71,7 @@ pub struct Options {
     pub file_bytes: u64,
     /// What `args()` gives
     pub args: Vec<String>,
-    /// `stdin()` reads the standard input of this process
+    /// `stdin()` and `input()` read the standard input of this process
     pub stdin: bool,
     /// Everything is taken back at the end, as after a test, so `save()` makes nothing final.
     pub hold: bool,
@@ -178,8 +179,8 @@ pub struct LocalHost {
     printed: Mutex<Lines>,
     started: Mutex<Vec<String>>,
     agent: OnceLock<ureq::Agent>,
-    /// Read once, and the same for every call
-    input: OnceLock<Result<Value, Error>>,
+    /// The standard input, and who has it: `stdin()` or `input()`
+    input: Mutex<input::Taken>,
     /// Connections and everything else that stays open
     open: Table,
     /// Connections that are closed for the program and not yet for the other side
@@ -207,7 +208,7 @@ impl LocalHost {
             printed: Mutex::default(),
             started: Mutex::default(),
             agent: OnceLock::new(),
-            input: OnceLock::new(),
+            input: Mutex::default(),
             open: Table::new(MAX_OPEN),
             leaving: Arc::default(),
             names: Mutex::default(),
@@ -620,16 +621,6 @@ impl LocalHost {
         self.http(address, net::Ask { method: net::method(method)?, body, headers: &headers, any_status: true })
     }
 
-    fn stdin(&self) -> Result<Value, Error> {
-        if !self.options.stdin {
-            return Err(Error::new("R010", "this program has no standard input: only one that is run with tanda FILE or tanda -e has"));
-        }
-        if std::io::stdin().is_terminal() {
-            return Err(Error::new("R010", "nothing is given to the standard input: use a pipe, or < FILE"));
-        }
-        self.input_text(std::io::stdin())
-    }
-
     /// Whoever writes the input may never end it, so it is read apart and waited for until the time is over.
     fn input_text(&self, from: impl Read + Send + 'static) -> Result<Value, Error> {
         let max = self.options.file_bytes;
@@ -745,7 +736,9 @@ impl LocalHost {
             "wait" => self.wait(args),
             "clock" => Ok(Value::Float(self.start.elapsed().as_secs_f64())),
             "open.close" => args.first().and_then(|v| self.open.close(v)).map(unit).ok_or_else(wrong),
-            "stdin" => self.input.get_or_init(|| self.stdin()).clone(),
+            "stdin" => self.stdin(),
+            "input" => self.lines(),
+            _ if name.starts_with("input.") => self.input(name, args),
             _ => Err(Error::new("R010", format!("the host has no function {name}"))),
         }
     }
@@ -756,8 +749,8 @@ impl Host for LocalHost {
         let done = self.answer(name, args, types);
         // A stop closes what is open, and that is no error of the program, which could catch it and go on. An error of files stays as it is,
         // because it may say what could not be taken back.
-        let network = ["connect", "listen", "tcp.", "udp"].iter().any(|start| name.starts_with(start));
-        done.map_err(|e| if network { self.going().err().unwrap_or(e) } else { e })
+        let waits = ["connect", "listen", "tcp.", "udp", "input"].iter().any(|start| name.starts_with(start));
+        done.map_err(|e| if waits { self.going().err().unwrap_or(e) } else { e })
     }
 
     fn foreign(&self, function: &Extern, args: &mut [Value]) -> Result<Value, Error> {

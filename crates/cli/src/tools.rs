@@ -138,10 +138,15 @@ fn receiver(builtin: &Builtin) -> (&'static str, &'static str) {
     (of.into_iter().find(|(k, _)| *k == kind).map_or(kind, |(_, shown)| shown), name)
 }
 
+/// The standard input is the one of the server, so a program that comes through it has none, and no conversation pays for these names.
+fn has_no_use(builtin: &Builtin) -> bool {
+    builtin.name == "stdin" || builtin.name == "input" || builtin.name.starts_with("input.")
+}
+
 /// All names on one line per receiver. Neighbors that differ only after their last `_` are together: `int_be/_le`.
 fn names() -> String {
     let mut groups: Vec<(&str, Vec<&str>)> = vec![("", vec![])];
-    for builtin in ALL {
+    for builtin in ALL.iter().filter(|b| !has_no_use(b)) {
         let (of, name) = receiver(builtin);
         match groups.iter_mut().find(|(g, _)| *g == of) {
             Some((_, list)) => list.push(name),
@@ -204,7 +209,8 @@ mod tests {
     fn the_description_has_everything_and_stays_short() {
         let text = about(&Settings { exec: Some(vec!["git".into()]), net: Some(vec![]), ..Settings::default() });
         assert!(!text.contains("{names}") && !text.contains("{allowed}") && !text.contains("{records}"));
-        for builtin in ALL {
+        assert!(!text.contains("stdin") && !text.contains("Input"));
+        for builtin in ALL.iter().filter(|b| !has_no_use(b)) {
             let name = receiver(builtin).1;
             let both = name.rsplit_once('_').is_some_and(|(start, end)| {
                 text.split_whitespace().any(|word| word.starts_with(&format!("{start}_")) && word.contains(&format!("/_{end}")))

@@ -21,6 +21,7 @@ pub struct About {
 pub const KINDS: &[About] = &[
     About { name: "Tcp", word: "tcp", about: "A connection to another program, from `connect` or `l.accept()`." },
     About { name: "Listener", word: "listener", about: "Waits for connections from others, from `listen`." },
+    About { name: "Input", word: "input", about: "The lines of the standard input, from `input`." },
     About { name: "Udp", word: "udp", about: "Sends and receives packets, from `udp` or `listen_udp`." },
 ];
 

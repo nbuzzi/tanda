@@ -25,7 +25,7 @@ const CHUNK: usize = 64 << 10;
 /// Most that is given to the system at once. Windows takes any size when there is any room, and keeps it all in memory.
 const SEND: usize = 64 << 10;
 /// The longest line of `read_line`, without its end. The other side decides how much it sends, so this is no limit of the program (R009).
-const LINE: usize = 1 << 20;
+pub(crate) const LINE: usize = 1 << 20;
 /// The most that fits into one packet of UDP over IPv4
 const PACKET: usize = 65_507;
 /// So many addresses are remembered for `receive` and `reply`.
@@ -207,15 +207,16 @@ impl Leaving {
     }
 }
 
+/// What came and was not given to the program yet, also of the standard input
 #[derive(Default)]
-struct Input {
+pub(crate) struct Input {
     bytes: Vec<u8>,
     /// What was given away already
     start: usize,
     /// Up to here there is no end of a line.
     seen: usize,
     /// An error that `wait` found, for the next one who reads
-    error: Option<io::Error>,
+    pub(crate) error: Option<io::Error>,
 }
 
 /// Is there nothing yet? Everything else is an answer, also an error.
@@ -225,16 +226,20 @@ fn nothing(e: &io::Error) -> bool {
 
 impl Input {
     /// More from the other side, after what is there already
-    fn more(&mut self, mut stream: &TcpStream, buffer: &mut [u8]) -> io::Result<usize> {
+    fn more(&mut self, mut stream: impl Read, buffer: &mut [u8]) -> io::Result<usize> {
         match self.error.take() {
             Some(e) => Err(e),
             None => stream.read(buffer),
         }
     }
-    fn left(&self) -> &[u8] {
+    #[cfg(test)]
+    pub(crate) fn capacity(&self) -> usize {
+        self.bytes.capacity()
+    }
+    pub(crate) fn left(&self) -> &[u8] {
         &self.bytes[self.start..]
     }
-    fn take(&mut self, n: usize) -> Vec<u8> {
+    pub(crate) fn take(&mut self, n: usize) -> Vec<u8> {
         let out = self.left()[..n].to_vec();
         self.start += n;
         self.seen = self.start;
@@ -251,7 +256,7 @@ impl Input {
     }
     /// Reads on until the first line is whole, or the other side has ended, and says how long it is with its end. None is one that is too
     /// long. It stays there, so the next call says the same.
-    fn line(&mut self, stream: &TcpStream) -> io::Result<Option<usize>> {
+    pub(crate) fn line(&mut self, mut stream: impl Read) -> io::Result<Option<usize>> {
         loop {
             let end = self.bytes[self.seen..].iter().position(|b| *b == b'\n');
             // The end stays unseen, so that it is found again when the line is not taken.
@@ -265,7 +270,7 @@ impl Input {
                 return Ok(whole);
             }
             let mut buffer = [0; 8 << 10];
-            match self.more(stream, &mut buffer)? {
+            match self.more(&mut stream, &mut buffer)? {
                 // Here a \r is no end.
                 0 => return Ok(Some(self.left().len()).filter(|n| *n <= LINE)),
                 n => self.bytes.extend_from_slice(&buffer[..n]),
@@ -435,7 +440,7 @@ impl<S: Raw> Wait<'_, S> {
 impl LocalHost {
     /// How long the next piece of a wait may be, or the error that ends it: the time is over, the run was stopped, or another item of
     /// `par_map` failed. Everything that waits asks here.
-    fn piece(&self) -> Result<Duration, Error> {
+    pub(crate) fn piece(&self) -> Result<Duration, Error> {
         if tanda_core::host::given_up() {
             return Err(crate::stopped());
         }
@@ -507,7 +512,7 @@ impl LocalHost {
         }
     }
 
-    fn thing<T: Thing>(&self, args: &[Value]) -> Result<Arc<T>, Error> {
+    pub(crate) fn thing<T: Thing>(&self, args: &[Value]) -> Result<Arc<T>, Error> {
         args.first().and_then(|value| self.open.get::<T>(value)).ok_or_else(wrong)?
     }
 
@@ -657,7 +662,7 @@ impl LocalHost {
                         return Ok(input.take(there));
                     }
                     buffer.resize(max, 0);
-                    let n = input.more(&tcp.stream, &mut buffer)?;
+                    let n = input.more(&*tcp.stream, &mut buffer)?;
                     buffer.truncate(n);
                     // The program may keep it, and mostly less came than it asked for.
                     if n < max / 2 {
@@ -670,7 +675,7 @@ impl LocalHost {
             "tcp.read_line" => {
                 let line = self.always(&wait, || {
                     let mut input = lock(&tcp.input);
-                    let end = input.line(&tcp.stream)?;
+                    let end = input.line(&*tcp.stream)?;
                     Ok(end.map(|end| input.take(end)))
                 })?;
                 let line = line.map_err(broken)?;
@@ -702,7 +707,7 @@ impl LocalHost {
                 let mut input = lock(&tcp.input);
                 // An error is for the next read, as in `wait`.
                 if input.error.is_none() {
-                    match input.line(&tcp.stream) {
+                    match input.line(&*tcp.stream) {
                         Err(e) if nothing(&e) => return Err(e),
                         other => input.error = other.err(),
                     }
@@ -936,7 +941,7 @@ fn pick(own: IpAddr, all: &[SocketAddr]) -> Result<SocketAddr, String> {
 }
 
 /// A line without its end
-fn bare(line: &[u8]) -> &[u8] {
+pub(crate) fn bare(line: &[u8]) -> &[u8] {
     let line = line.strip_suffix(b"\n").unwrap_or(line);
     line.strip_suffix(b"\r").unwrap_or(line)
 }

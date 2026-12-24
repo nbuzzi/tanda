@@ -44,6 +44,19 @@ En lugar de `FILE`, `plan`, `check` y `test` también aceptan `-` para un progra
 - `--allow-read`, `--allow-write` y las listas de nombres se pueden dar varias veces y se suman.
 - Una opción permite, y el `needs` del programa declara. Hacen falta las dos cosas: ver [Efectos](/es/effects/).
 - Lo que va después de `--` es para el programa, aunque parezca una opción: `tanda p.tanda -- a.csv 10`. `args()` lo da como una lista de textos, y `stdin()` da lo que llegó por un pipe.
+- `input()` da las líneas de la entrada mientras el programa sigue, también desde una consola. `wait_line(0)` dice enseguida si hay una, y `read_line()` la da, o None al final:
+
+```tanda check
+let i = input();
+loop {
+  if i.wait_line(0) {
+    match i.read_line() { Some(line) => print(line), None => break }
+  }
+  wait(0.016);
+}
+```
+
+  Un programa usa `stdin()` o `input()`, no los dos. `tanda` lee por adelantado, así que en `(tanda a.tanda; cat)` al segundo programa le pueden faltar líneas que el primero no usó.
 
 ## tanda FILE
 

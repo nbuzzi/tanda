@@ -87,7 +87,7 @@ not. Records written in a list have the same fields.
 - Enums and structs may not contain themselves.
 - `Ptr` is an address that a library gave, or `Ptr::NULL` (section 5). It can be kept, compared with `==`, and given back to a library. There is no arithmetic with it, no order, no JSON, and no way
   to read what is behind it. It is shown as `<ptr>` or `<null ptr>`, without the address.
-- **Things that stay open** have a type for each kind: `Tcp`, `Listener` and `Udp` (section 5). Only builtins make them. Such a value refers to something that the host keeps, so a copy refers to the same thing, also in another
+- **Things that stay open** have a type for each kind: `Tcp`, `Listener`, `Udp` and `Input` (section 5). Only builtins make them. Such a value refers to something that the host keeps, so a copy refers to the same thing, also in another
   thread. `x.close()` closes it for all copies, and closing it again does nothing. What is still open is closed at the end of the run, also after an error or a stop, and the other end sees the connection closed. An error inside of `try` closes nothing. Using a closed one is error
   R010. `==` says whether two values refer to the same thing, open or closed. They have no order, are no JSON and no key of a map. They are shown as `<Tcp>`, without a number.
 
@@ -153,8 +153,26 @@ widen: `tanda` starts with the project folder for files, and no network, program
 
 `clock()` is the time in seconds on a clock that never goes back. Where it begins is not said: only the difference between two times means something. It comes from the host, which may give a time of its own, and needs no `needs`. `wait(seconds)` does nothing for so long, and is in everything else like `clock()`. A time below 0, one of more than 1e19 seconds, infinity and NaN are R001, here and in `x.wait(seconds)` of section 5.
 
-`args()` and `stdin()` are what the user gives to the program with the command, so they need no `needs`. Like reading and `clock()`, they cannot stand in a contract. The standard input is read once, whole, within the limit
-of time and of the size of a file. It is error R010 where there is none: for a program that came from there itself, in tests and in the MCP server.
+`args()`, `stdin()` and `input()` are what the user gives to the program with the command, so they need no `needs`. Like reading and `clock()`, they cannot stand in a contract. The standard input is error R010 where there is none: for a program
+that came from there itself, in tests and in the MCP server. `stdin()` reads it once, whole, within the limit of time and of the size of a file, and is R010 for a console.
+
+`input()` gives an `Input`, one of the things that stay open, for the lines of the standard input while the program goes on, also of a console. Each call gives the same one. After it `stdin()` is R010, and after `stdin()` it is.
+
+```rust
+let i = input();
+loop {
+  if i.wait_line(0) {
+    match i.read_line() { Some(line) => print(line), None => break }
+  }
+  wait(0.016);
+}
+```
+
+- `i.read_line()` waits for a line and gives it without `\n` or `\r\n`, also a last one without an end, and None at the end, each time again. `i.wait_line(seconds)` is true when `read_line` does not have to wait, for a line, the end or an error, and
+  false when the time is over. 0 asks and returns at once, which right after `input()` can be false although a line is there. A piece of a line stays until the rest comes. The waits end as those of a connection do.
+- **Every error comes once, and what follows is a line or the end.** A line that is not UTF-8 is R004, with its number and the byte. One of more than 1 MB (1 048 576 bytes without its end) is R004 as soon as it is too long, and the rest of it is thrown away:
+  `wait_line` is false until the next line or the end is there. An input that cannot be read is R010, and then it has ended. A byte order mark of UTF-8 at the start is left out.
+- A line that was taken is not given back by a `try` that fails, although files are. `tanda` reads ahead, so what the program did not take is gone for the next program that has the same input, as in `(tanda a.tanda; cat)`.
 
 **HTTP.** For `get` and `post` a status of 400 or more is error R013. For `request(method, url, body, headers)` every status is an answer, and only no connection, no encryption, too much time, too large an answer or one that is
 broken or not text are errors. The methods are GET, HEAD, POST, PUT, PATCH, DELETE and OPTIONS, in capitals. An empty body is no body, and HEAD takes none. At most 10 redirections are followed, and each host has to be declared and

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fs;
 
 mod changes;
+mod input;
 #[cfg(all(target_arch = "x86_64", target_pointer_width = "64", any(windows, target_os = "linux")))]
 mod libraries;
 mod open;
@@ -164,6 +165,7 @@ fn every_builtin_of_the_host_is_here() {
     let p = Project::new(&[]);
     assert_eq!(p.ok("args", &[]), Value::list(vec![]));
     p.fails("R010", "no standard input", "stdin", &[]);
+    p.fails("R010", "no standard input", "input", &[]);
     let clock = || if let Value::Float(t) = p.ok("clock", &[]) { t } else { panic!() };
     let first = clock();
     std::thread::sleep(std::time::Duration::from_millis(20));

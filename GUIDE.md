@@ -27,7 +27,7 @@ big(rows, 1000)
 - `needs` says what a program touches: `write("folder or file")`, `exec("git")`, `net("api.github.com")`, `env("HOME")`, `lib("user32")`. Without arguments it covers everything the user allows.
   Reading inside the project needs nothing. When it is missing, the error shows the line to add.
 - Paths are relative to the project and use `/`.
-- `tanda FILE -- a b` gives the program arguments: `args()` is `["a", "b"]`. `stdin()` is the text that was piped in.
+- `tanda FILE -- a b` gives the program arguments: `args()` is `["a", "b"]`. `stdin()` is the text that was piped in. `let i = input();` gives its lines as they come: `i.read_line()` waits, `i.wait_line(0)` asks if one is there.
 
 ## Files
 
