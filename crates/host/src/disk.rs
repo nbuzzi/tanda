@@ -47,6 +47,9 @@ impl Seal {
             _ => self.holds(path),
         }
     }
+    pub fn has_hash(&self) -> bool {
+        matches!(self, Seal::File { hash: Some(_), .. })
+    }
     pub fn is_file(&self) -> bool {
         matches!(self, Seal::File { .. })
     }

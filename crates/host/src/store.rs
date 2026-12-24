@@ -326,6 +326,10 @@ impl Run {
             let path = &put.path;
             // Of the file itself, because a copy may have another time.
             seen.insert(path, Seal::of(path, false).map_err(at(path))?);
+            if !put.old.has_hash() {
+                // The copy may have a time that was rounded, so the exact one is compared here.
+                same(put.old.holds(path).map_err(at(path))?, path)?;
+            }
             trouble::step().and_then(|_| disk::link_or_copy(path, &kept)).map_err(at(path))?;
             same(put.old.is_copied(&kept).map_err(at(path))?, path)?;
             if self.lasting {

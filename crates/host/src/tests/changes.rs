@@ -1429,3 +1429,23 @@ fn an_undo_that_is_cut_loses_nothing() {
         }
     }
 }
+
+/// Of files that were only moved we know length and time, and the time has to be exactly the same.
+#[test]
+fn a_change_of_the_same_length_in_the_same_second_is_noticed() {
+    let p = Project::new(&[("a", "1"), ("b", "2")]);
+    for (from, to) in [("a", "t"), ("b", "a"), ("t", "b")] {
+        p.ok("rename", &[from, to]);
+    }
+    let (file, mut done) = (p.root.join("a"), false);
+    disk::trouble::BEFORE.set(Some(Box::new(move || {
+        if !std::mem::replace(&mut done, true) {
+            std::thread::sleep(Duration::from_millis(50)); // for another time also where a clock is coarse
+            fs::write(&file, "X").unwrap();
+        }
+    })));
+    let end = p.call("save", &[]);
+    disk::trouble::BEFORE.set(None);
+    assert!(end.unwrap_err().msg.contains("a was changed by another program"));
+    assert_eq!((p.disk("a"), p.disk("b")), ("X".into(), "2".into()));
+}
