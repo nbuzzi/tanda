@@ -1,5 +1,5 @@
-//! Going through values costs no steps, so the clock has to be looked at in another way: after each 65,536 values that something goes through,
-//! also in the middle of one operation.
+//! Going through values costs no steps, so the clock has to be looked at in another way: after each 65,536 values that something goes
+//! through, also in the middle of one operation.
 mod common;
 use common::Memory;
 use std::time::Instant;

@@ -146,27 +146,24 @@ fn equal<'a>(a: &'a Value, b: &'a Value, left: &mut Left<'a>) -> bool {
 #[derive(Default)]
 struct Left<'a> {
     pairs: Vec<(&'a Value, &'a Value)>,
-    count: u32,
-    /// When there are many that are shared: where each part lies, and the one that stands for its group. Two parts that met are in one group, because if
-    /// they differ the comparison is over. So two of one group are equal, or they are being compared. Without this a part that is there
-    /// twice in each level of a value would be compared twice as often with each of them. Remembering the pairs is not enough: a few
-    /// thousand parts on each side can meet in all combinations. This never has more entries than there are parts in memory.
+    count: usize,
+    /// When there are many: where each part that others share lies, and the one that stands for its group. Two parts that met are in one
+    /// group, because if they differ the comparison is over. So two of one group are equal, or they are being compared. Without this a
+    /// part that is there twice in each level of a value would be compared twice as often with each of them. Remembering the pairs is not
+    /// enough: a few thousand parts on each side can meet in all combinations. This never has more entries than there are parts in memory.
     groups: HashMap<usize, usize, foldhash::fast::RandomState>,
 }
 
 impl Left<'_> {
     /// Do these two have to be compared, which have this many parts? Also false when the time is over.
     fn first<T>(&mut self, a: &Arc<T>, b: &Arc<T>, parts: usize) -> bool {
-        const MANY: u32 = 10_000;
+        const MANY: usize = 10_000;
         if !went(1 + parts) {
             return false;
         }
+        self.count += 1;
         // Parts that only one other holds meet again only when those do, so remembering the ones that hold them is enough.
-        if Arc::strong_count(a) == 1 && Arc::strong_count(b) == 1 {
-            return true;
-        }
-        if self.count < MANY {
-            self.count += 1;
+        if self.count <= MANY || Arc::strong_count(a) == 1 && Arc::strong_count(b) == 1 {
             return true;
         }
         let (a, b) = (Arc::as_ptr(a) as usize, Arc::as_ptr(b) as usize);
@@ -468,6 +465,17 @@ mod tests {
         assert!(equal(&a, &b, &mut left));
         assert!(left.groups.len() <= 2 * 16_383, "{}", left.groups.len());
         assert!(a != build(1, 2) && build(0, 2) != b);
+    }
+
+    /// Its own parts are held by nobody else.
+    #[test]
+    fn a_large_part_that_is_there_many_times() {
+        let large = || Value::list((0..5000).map(|i| Value::list(vec![Value::Int(i)])).collect());
+        let often = |v: Value| Value::list((0..1_000_000).map(|_| v.clone()).collect());
+        let (a, b) = (often(large()), often(large()));
+        let mut left = Left::default();
+        assert!(equal(&a, &b, &mut left));
+        assert!(left.count < 1_100_000 && left.groups.len() <= 2, "{}", left.count);
     }
 
     #[test]

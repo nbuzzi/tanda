@@ -111,9 +111,10 @@ pub fn order(a: &Value, b: &Value, counts: bool) -> Ordering {
     }
 }
 
-/// Sorts, and equal ones keep their order. The sort of the standard library cannot be stopped, and it may panic when the time ends within it
-/// and the order stops making sense. So it only gets short parts of what is `quick`, because all of it is `simple`, and the rest is merged here.
-/// `order` is the one above, of the items or of their keys, and `take` moves an item out of its place. The result means nothing when `work::over`.
+/// Sorts, and equal ones keep their order. The sort of the standard library cannot be stopped, and it may panic when the time ends within
+/// it and the order stops making sense. So it only gets short parts, and only when the caller says that this is `quick`, because all of it
+/// is `simple`. The rest is merged here. `order` is the one above, of the items or of their keys, and `take` moves an item out of its
+/// place. The result means nothing when `work::over`.
 pub fn sorted<T>(mut items: Vec<T>, quick: bool, order: impl Fn(&T, &T, bool) -> Ordering, take: impl Fn(&mut T) -> T) -> Vec<T> {
     let mut run = if quick { SORTED } else { 1 };
     if quick {
