@@ -147,7 +147,6 @@ impl Engine {
         }
     }
 
-    #[cfg(any(windows, all(unix, not(target_vendor = "apple")), test))]
     pub fn is_silent(&self) -> bool {
         self.mixer.voices.is_empty()
     }
@@ -196,6 +195,13 @@ impl Player {
     pub fn open() -> Result<Player, Error> {
         let (player, engine) = Player::new();
         player.with(open_system(engine))
+    }
+
+    /// A player that nobody hears, for a computer without sound. Its sounds go on by the clock and end when they would have ended. It
+    /// never looks for a device, and `Stats::working` is false. It is an error only where a program can have no second thread.
+    pub fn unheard() -> Result<Player, Error> {
+        let (player, engine) = Player::new();
+        player.with(crate::output::start_unheard(engine))
     }
 
     /// The sound goes to a device of the test

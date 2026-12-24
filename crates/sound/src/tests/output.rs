@@ -1,7 +1,7 @@
 //! Devices that are not there: the thread and everything around it are real.
 use super::*;
 use crate::mixer::Frame;
-use crate::output::Device;
+use crate::output::{owed, Device};
 use crate::*;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::*};
 use std::sync::{Arc, Mutex};
@@ -138,4 +138,39 @@ fn time_goes_on_while_the_device_sleeps() {
 fn no_device_is_an_error_at_the_start() {
     let error = Player::on(|| Err(Error::NoDevice("nothing there".into()))).err();
     assert_eq!(error, Some(Error::NoDevice("nothing there".into())));
+}
+
+#[test]
+fn a_player_that_nobody_hears_ends_its_sounds() {
+    let mut p = Player::unheard().unwrap();
+    let music = p.play(&flat(0.5, 100), Play { repeat: true, ..Play::default() }).unwrap();
+    let short = p.play(&flat(0.5, 4800), Play::default()).unwrap();
+    until("ends", || !p.is_playing(short));
+    // Also one that begins later
+    let short = p.play(&flat(0.5, 480), Play::default()).unwrap();
+    until("ends", || !p.is_playing(short));
+    assert!(p.is_playing(music));
+    assert_eq!(p.stats(), Stats { frames: 0, gaps: 0, lost: 0, working: false });
+    // The end does not wait for sounds that repeat.
+    drop(p);
+}
+
+#[test]
+fn the_clock_loses_and_adds_nothing() {
+    let start = Instant::now();
+    let (mut heard, mut now, mut sum) = (start, start, 0);
+    // Turns of different length, some shorter than a sample, 10 s in all
+    let mut i = 0;
+    while now < start + Duration::from_secs(10) {
+        now = (now + Duration::from_nanos([3, 7_000, 10_000_001, 333_333][i % 4])).min(start + Duration::from_secs(10));
+        sum += owed(&mut heard, now);
+        assert!(heard <= now);
+        i += 1;
+    }
+    assert!((479_999..=480_000).contains(&sum), "{sum}");
+    assert_eq!(owed(&mut heard, start), 0);
+    // After a long sleep of the computer only 10 s are caught up, and only once.
+    now += Duration::from_secs(36_000);
+    assert_eq!(owed(&mut heard, now), 480_000);
+    assert_eq!(owed(&mut heard, now), 0);
 }

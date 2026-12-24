@@ -43,15 +43,36 @@ pub(crate) fn start(engine: Engine, mut open: impl Open) -> Result<JoinHandle<()
         Ok(device) => {
             engine.shared.working.store(true, Relaxed);
             if tell.send(Ok(())).is_ok() {
-                let now = Instant::now();
-                Output { engine, open, device: Some(device), samples: vec![[0.0; 2]; MOST], heard: now, tried: None }.run();
+                Output::new(engine, open, Some(device)).run();
             }
         }
     };
-    let thread = std::thread::Builder::new().name("sound".into()).spawn(run);
-    let thread = thread.map_err(|e| Error::NoDevice(format!("cannot play sound: {e}")))?;
+    let thread = spawn(run)?;
     told.recv().unwrap_or_else(|_| Err(Error::NoDevice("cannot play sound".into())))?;
     Ok(thread)
+}
+
+/// Never looks for a device: the sounds only go on by the clock.
+pub(crate) fn start_unheard(engine: Engine) -> Result<JoinHandle<()>, Error> {
+    spawn(|| Output::new(engine, || Err(Error::NoDevice("no device is wanted".into())), None).run())
+}
+
+fn spawn(run: impl FnOnce() + Send + 'static) -> Result<JoinHandle<()>, Error> {
+    let thread = std::thread::Builder::new().name("sound".into()).spawn(run);
+    thread.map_err(|e| Error::NoDevice(format!("cannot play sound: {e}")))
+}
+
+/// How many samples the time since `heard` is, at most those of `CATCH_UP`. `heard` goes on by exactly these, so that nothing is lost
+/// between two calls.
+pub(crate) fn owed(heard: &mut Instant, now: Instant) -> usize {
+    let late = now.saturating_duration_since(*heard);
+    if late > CATCH_UP {
+        *heard += late - CATCH_UP;
+    }
+    let frames = late.min(CATCH_UP).as_nanos() as u64 * u64::from(RATE) / 1_000_000_000;
+    // Rounded up, or the same sample could be owed twice
+    *heard += Duration::from_nanos((frames * 1_000_000_000).div_ceil(RATE.into()));
+    frames as usize
 }
 
 struct Output<O> {
@@ -66,6 +87,10 @@ struct Output<O> {
 }
 
 impl<O: Open> Output<O> {
+    fn new(engine: Engine, open: O, device: Option<Box<dyn Device>>) -> Output<O> {
+        Output { engine, open, device, samples: vec![[0.0; 2]; MOST], heard: Instant::now(), tried: None }
+    }
+
     fn run(mut self) {
         while !self.engine.shared.leaving.load(Relaxed) || !self.engine.is_silent() {
             self.turn();
@@ -95,9 +120,8 @@ impl<O: Open> Output<O> {
                 std::thread::sleep(Duration::from_millis(10));
             }
         }
-        let late = self.heard.elapsed();
-        if self.device.is_none() || late >= ASLEEP {
-            self.unheard(late.min(CATCH_UP));
+        if self.device.is_none() || self.heard.elapsed() >= ASLEEP {
+            self.unheard();
         }
     }
 
@@ -118,9 +142,8 @@ impl<O: Open> Output<O> {
         Ok(true)
     }
 
-    fn unheard(&mut self, time: Duration) {
-        self.heard = Instant::now();
-        let mut left = (time.as_secs_f64() * f64::from(RATE)) as usize;
+    fn unheard(&mut self) {
+        let mut left = owed(&mut self.heard, Instant::now());
         while left > 0 {
             let some = left.min(MOST);
             self.engine.mix(&mut self.samples[..some]);

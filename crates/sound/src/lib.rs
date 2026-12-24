@@ -19,7 +19,8 @@
 #![deny(unsafe_code)]
 
 mod mixer;
-#[cfg(any(windows, all(unix, not(target_vendor = "apple")), test))]
+// Without a device only the clock of it is used.
+#[cfg_attr(not(any(windows, all(unix, not(target_vendor = "apple")))), allow(dead_code))]
 mod output;
 mod player;
 #[cfg(all(unix, not(target_vendor = "apple")))]

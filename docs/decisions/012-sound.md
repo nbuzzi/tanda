@@ -105,8 +105,8 @@ music.stop();
 
 - **Permission:** `needs sound`, and the option `--allow-sound`, also in the MCP server. A sound changes no file and reads nothing. But it disturbs people, at night or in a meeting, and an agent shall not do that without being asked. `sound(...)` and `tone(...)` need nothing: only playing does.
   With `--plan` nothing plays: it is R011, as for a window.
-- **Without a device** `play` should not be an error of the program: a game is still a game without sound, and who writes it does not think of a computer without speakers. Time goes on as if it were heard, and the output says once at the end why nothing was. The crate has the text for that line
-  from `Player::open`. It still needs a way to open a player that goes on without a device.
+- **Without a device** `play` should not be an error of the program: a game is still a game without sound, and who writes it does not think of a computer without speakers. Time goes on as if it were heard, and the output says once at the end why nothing was. The text for that line
+  is the error of `Player::open`, and `Player::unheard` is the player that goes on by the clock.
 - **At the end of a run,** also after an error, the host stops all sounds. They fade out, and closing the device waits at most a second, normally much less than a tenth. A script that only wants to say that it is done writes `tone("sine", 880.0, 0.3).play(0.5).finish();`.
 - **With a stop,** by Ctrl+C or the limit of time, it is the same. `finish` looks for both while it waits, and its time counts. When the process is killed, what lies ready is still heard: 40 ms.
 - **Steps:** `sound` and `tone` cost the weight of their data, everything else one step.
