@@ -634,8 +634,7 @@ impl Tree {
         let _lock = match self.write_all(true, going) {
             Ok(lock) => lock,
             Err(e) => {
-                let others = if e.code == "R010" { self.changed_by_others() } else { vec![] };
-                return Err(if others.is_empty() { e } else { self.drop_changes(&others) });
+                return Err(self.maybe_drop(e));
             }
         };
         self.floor = self.savepoint();
@@ -694,6 +693,15 @@ impl Tree {
         out.sort();
         out.dedup();
         out
+    }
+
+    /// After an error of writing: when another program changed something, all is dropped and the error says so.
+    fn maybe_drop(&mut self, e: Error) -> Error {
+        let others = if e.code == "R010" { self.changed_by_others() } else { vec![] };
+        match others.is_empty() {
+            true => e,
+            false => self.drop_changes(&others),
+        }
     }
 
     /// Drops everything since the last `save`, also what was written for a started program, so that the program sees the disk as it is.
@@ -775,7 +783,12 @@ impl Tree {
 
     /// Writes what is pending, so that a program that is started sees it.
     pub fn flush(&mut self, going: Going) -> Result<(), Error> {
-        self.write_all(true, going).map(drop)
+        match self.write_all(true, going) {
+            // One that saves goes on after this, and would be stuck. For the others it stays an error until the end, which nobody can
+            // take for a good one.
+            Err(e) if self.run.lasting => Err(self.maybe_drop(e)),
+            done => done.map(drop),
+        }
     }
 
     /// A started program has ended. What it changed is not a conflict with what was read before.

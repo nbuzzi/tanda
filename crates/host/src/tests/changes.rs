@@ -1522,3 +1522,45 @@ fn taking_back_without_the_lock_says_so() {
     assert!(e.code == "R010" && e.msg.contains("taken back") && e.msg.contains("another run may still write"), "{e}");
     assert_eq!(p.disk("a"), "0");
 }
+
+#[test]
+fn a_program_that_saves_is_not_stuck_before_exec_either() {
+    for changed_since in [false, true] {
+        let p = Project::new(&[("a", "0"), ("b", "0")]);
+        p.ok("write", &["first", "1"]);
+        p.ok("save", &[]);
+        p.ok("write", &["a", "1"]);
+        p.host.change().flush(&|| Ok(())).unwrap();
+        p.host.change().started_ended();
+        p.ok("write", &["b", "1"]);
+        put(&p.root.join("b"), b"other");
+        if changed_since {
+            put(&p.root.join("a"), b"somebody else");
+        }
+        let start = p.host.savepoint();
+        let flush = || p.host.change().flush(&|| Ok(()));
+        let e = flush().unwrap_err();
+        assert!(e.msg.starts_with("b was changed by another program; the changes of 2 files since the last save() are dropped"), "{e}");
+        p.host.rollback(start).unwrap();
+        assert_eq!((p.disk("b"), p.disk("first")), ("other".into(), "1".into()));
+        match changed_since {
+            false => assert_eq!(p.disk("a"), "0"),
+            true => assert!(p.disk("a") == "somebody else" && e.msg.contains("not taken back: a (changed since)"), "{e}"),
+        }
+        flush().unwrap();
+        p.ok("write", &["b", "2"]);
+        p.ok("save", &[]);
+        assert_eq!(p.disk("b"), "2");
+    }
+    // Without any `save()` nothing is dropped, and the end is an error too.
+    let p = Project::new(&[("b", "0")]);
+    p.ok("write", &["b", "1"]);
+    put(&p.root.join("b"), b"other");
+    let start = p.host.savepoint();
+    for _ in 0..2 {
+        let e = p.host.change().flush(&|| Ok(())).unwrap_err();
+        assert!(e.msg.contains("b was changed by someone else"), "{e}");
+        p.host.rollback(start).unwrap();
+    }
+    assert_eq!(p.host.commit().unwrap_err().code, "R010");
+}
