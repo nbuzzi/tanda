@@ -288,12 +288,16 @@ fn undo(set: &Settings) -> Result<i32, Stop> {
     unless_stopped(&job);
     match done {
         Err(error) => Ok(refuse(&Problem::alone(error).into(), set)),
-        Ok(list) => {
+        Ok(back) => {
             if set.json {
-                let list: Vec<_> = list.iter().map(|c| output::change_json(c, false)).collect();
-                show(&serde_json::json!({"ok": true, "changes": list}).to_string());
+                let list: Vec<_> = back.changes.iter().map(|c| output::change_json(c, false)).collect();
+                let mut all = serde_json::json!({"ok": true, "changes": list});
+                if let Some(note) = back.note {
+                    all["note"] = note.into();
+                }
+                show(&all.to_string());
             } else {
-                show(&tools::undone(&list));
+                show(&tools::undone(&back));
             }
             Ok(0)
         }

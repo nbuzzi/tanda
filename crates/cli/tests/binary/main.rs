@@ -254,6 +254,18 @@ fn time_is_limited_for_the_value_too() {
     }
 }
 
+/// What was saved stays, and what came after it is not written.
+#[test]
+fn a_value_that_takes_too_long_comes_after_save() {
+    let dir = project();
+    let source = "needs write\nwrite(\"a\", \"1\"); save(); write(\"b\", \"1\"); let mut a: Json = [1]; for i in 0..60 { a = [a, a]; } a";
+    let out = tanda(dir.path(), &["--seconds", "1", "-e", source]);
+    assert!(out.code == 1 && out.err.contains("to write the value") && out.err.contains("already saved"), "{} {}", out.out, out.err);
+    assert!(dir.path().join("a").exists() && !dir.path().join("b").exists());
+    assert_eq!(tanda(dir.path(), &["undo"]).code, 0);
+    assert!(!dir.path().join("a").exists());
+}
+
 #[test]
 fn time_is_limited() {
     let dir = project();
@@ -660,11 +672,30 @@ mod signals {
             child.wait().unwrap();
             let there = |name: &str| std::fs::read_to_string(dir.path().join(name)).is_ok_and(|now| now == text);
             assert!(there("d/a") || there("e/a"), "round {round}");
-            let more = "needs write\nfor i in 1..=25 { write(\"other\", f\"{i}\"); save(); }\nif exists(\"d/a\") && exists(\"e/a\") { remove_all(\"e\"); }\nif !exists(\"d/a\") && exists(\"d\") { remove_all(\"d\"); }";
+            let more = "needs write\nfor i in 1..=25 { write(\"other\", f\"{i}\"); save(); }\nif exists(\"d/a\") && exists(\"e/a\") { remove_all(\"e\"); }\nfor f in [\"d\", \"e\"] { if exists(f) && !exists(f\"{f}/a\") { remove_all(f); } }";
             let done = tanda(dir.path(), &["-e", more]);
             assert_eq!(done.code, 0, "{}", done.err);
             assert!(there("d/a") || there("e/a"), "round {round}, after more saves");
         }
+    }
+
+    /// B writes while the program that A started still runs.
+    #[test]
+    fn undo_of_two_runs_that_overlap() {
+        let dir = project();
+        put(dir.path(), "x", "0\n");
+        let code = "needs write, exec\nwrite(\"x\", \"a\\n\"); exec(\"sh\", [\"-c\", \"touch started; until [ -e go ]; do sleep 0.02; done\"]); write(\"z\", \"a\");";
+        let mut a = stays(dir.path(), code);
+        wait_for(&dir.path().join("started"));
+        assert_eq!(tanda(dir.path(), &["-e", "needs write\nwrite(\"x\", \"b\\n\"); write(\"y\", \"b\");"]).code, 0);
+        put(dir.path(), "go", "");
+        assert!(a.wait().unwrap().success());
+        let first = tanda(dir.path(), &["undo", "--json"]);
+        assert!(first.code == 0 && first.out.contains("\"note\":\"note: 1 newer run was passed over"), "{} {}", first.out, first.err);
+        assert_eq!((get(dir.path(), "x"), dir.path().join("y").exists()), ("a\n".into(), false));
+        let second = tanda(dir.path(), &["undo"]);
+        assert_eq!(second.code, 0, "{}", second.err);
+        assert_eq!((get(dir.path(), "x"), dir.path().join("z").exists()), ("0\n".into(), false));
     }
 
     /// Two files that only change together, and the run is killed at any moment.

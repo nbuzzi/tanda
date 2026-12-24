@@ -96,8 +96,9 @@ A program that calls `save()` or `wait(1)` asks the host as well. A host that kn
 
 - `steps` counts calls, turns of loops and work on big data, as [SPEC.md](../SPEC.md) says in section 7. The same call takes the same number on every computer, so take what a normal call needs (`caller.steps()`) and allow a few times as much. The
   default is no limit.
-- `seconds` is looked at now and then, not at every step. It is the net below the other one, for a host that is slow and for data that is large. `None` is no limit. At the same moments the host is asked with `going`, and its R009 ends the call. One operation on a lot of data, such as a sort,
+- `seconds` is looked at now and then, not at every step. It is the net below the other one, for a host that is slow and for data that is large. One operation on a lot of data, such as a sort,
   can end in the middle. For that the crate unwinds the stack inside of the call, without a message. A program with `panic = "abort"` in its profile cannot do that: there an operation ends before the time is looked at.
+  `None` is no limit. At the same moments, but not inside of one operation, the host is asked with `going`, and its R009 ends the call.
 - `items`, `bytes` and `depth` are for one list, one text, and calls inside of each other. Arguments have to keep to them too.
 
 ## The stack

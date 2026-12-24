@@ -162,17 +162,27 @@ allowed. After 303 the method becomes GET, or stays HEAD, and after 301 and 302 
 error nothing has changed. Before `exec` runs, or a function of a library, pending changes are written so that the program sees them, with a journal that takes them back if the program fails later. What the
 started program did itself stays done, and the output says so. A file that another program changed in the meantime is not overwritten: R010. The next change of that file
 begins with what is there then. `tanda undo` takes back the last run that wrote, when the files are still as it left them.
+The last run is the one with the last change. When another run changed one of its files after it, that run goes first, and the output says how many were passed over and what stays. So it works towards the last run. When it can never reach it, because runs on the way changed files after each other in a circle, or anybody else changed
+one, nothing is taken back, and the message names the files. One case cannot be told: a run B changes a file while a program that run A has started is still running. When B is one of the runs that are not kept any more, `tanda undo` takes
+that change for one of the program, and takes it back with A. It never takes back an older run because you changed a file of the newer one.
+Whether a file is still the same is decided by its contents, never by length and time alone. So files that a run replaces, moves or deletes are read once when it writes. Only on FAT under Linux, a change that keeps length and time, in a file that the program never read, is not noticed before that. Its contents are in the backup. A file that nobody may read can be deleted, but `tanda undo` then
+says where its copy is and takes nothing back.
 
-Of all runs with the same project folder, one writes at a time, also in `save()` and `tanda undo`: the others wait, as long as their own time lasts and at most 60 s. For that, the system locks `.tanda/undo/lock`, and frees it when
-the process ends. On a network folder this is as good as the locks of that folder, and where it has none, writing is R010. Programs that do not know this lock are noticed too, up to the moment right before a file is replaced; a
+Of all runs with the same project folder, one writes at a time, also in `save()` and `tanda undo`: the others wait, as long as their own time lasts and at most 60 s. Whoever has just written stands behind those who wait. For that, the system locks `.tanda/undo/lock`, and frees it when
+the process ends. On a network folder this is as good as the locks of that folder, and where it has none, writing is R010. Taking back after an error or a stop waits 10 s and then
+goes on without the lock: the message says so, and that another run may still write. Programs that do not know this lock are noticed too, up to the moment right before a file is replaced; a
 change in the instant between the two is lost. Runs are ordered by their first change, and not by the clock.
 
 **`save()`** writes all changes so far, together and with the same safety, for a program that goes on. When it fails, nothing was written, and a later `save()` can try again. Only when another program changed
 one of the files, or their folders, all changes since the last `save()` are dropped: `state was changed by another program; the changes of 3 files since the last save() are dropped`. `save()` is a border, so that holds
-also for changes from before a `try` around it. The program sees the disk as it is now, and can do the turn again.
+also for changes from before a `try` around it. The program sees the disk as it is now, and can do the turn again. For a program that has called `save()` before, `exec` and functions of a
+library do the same when they find such a change. For one that never did, nothing is dropped, and the end of the program is R010 too.
 
 - What is saved stays. A later error, the end of the time and a stop take back only what came after the last `save()`, and the output lists what was saved. That holds for `try { }` too: when a `save()` ran inside of it, an error takes back what came
   after the `save()`, and also what the program had changed before the `try` stays saved.
+- On Windows, `a0` and `A0` are one file, and `rename("a0", "A0")` is R010. To change only the case, rename it to another name, call `save()`, and rename that.
+- `save()` waits until the disk has everything, so a game saves at a quiet moment and not in each frame. When the disk says that it could not
+  write a file, `save()` is R010, `cannot write state to the disk: ...`, and all changes since the last `save()` are taken back. The end of a program that called `save()` does the same.
 - `tanda undo` takes back one `save()` at a time, the last one first, and what was written after it at the end of the run counts as one more. As with runs, the last 20 are kept, 200 MB together, and always the one that ended last.
 - When the program ends, the output has one line for each file, for the whole run. More than 10 000 files are not all listed, and a note says so.
 - It needs no `needs` of its own: what it writes was declared already. Where nothing may be written there is nothing to save, and it does nothing. It cannot stand in a contract (C061). Inside of `par_map` it is R011, because
@@ -255,6 +265,7 @@ Written for a reader that pays for every word.
 - Then the changes, one line per file: `~ src/a.rs +3 -1`, `+ new.txt +10`, `- old.txt -4`, `> from.txt -> to.txt`. With `--plan`, the diffs, and nothing is written.
 - More than 200 lines or 16 KB is cut, and the last line says how much is left and how to see it: `... 812 more lines (--all, or take/skip)`.
 - An error is one line, `R003 7:12 no field "sise" in {name, size}`, then the line of the source, and nothing else. In a file that the program uses it begins with the name: `lib/vec.tanda: R003 7:12 ...`. Errors of the checker come all together, at most 10.
+- After an error, files are as before the run or as the last `save()` left them. When that was not possible, the message says `not taken back:` with their names, and whether `tanda undo` can try again.
 - After an error, two more things when there are any: `already ran: git; what it did is not taken back`, and `already saved, and not taken back:` with a line for each file that `save()` wrote.
 - Without a limit of time (`--seconds 0`) each line of `print` comes out at once, before the rest and never cut. With `--json`, in tests and in the MCP server lines wait for the end, and then the last 10 MB of them are kept, after a line that says how many are gone.
 - `--json` gives `{"ok":true,"value":...,"printed":[...],"changes":[...]}` or `{"ok":false,"errors":[{"code","line","column","msg","fix"}]}`. An error in a file that the program uses has its name in `file`, and others have no such field.

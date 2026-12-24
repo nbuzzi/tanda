@@ -668,6 +668,70 @@ fn a_library_that_takes_long_to_load_holds_up_nobody() {
     write_library(&beside(p).host, "slow/helper.x").unwrap();
 }
 
+/// Whatever writes waits in the same way, and then looks at everything again. Here nothing is really loaded.
+#[test]
+fn a_save_waits_for_a_library_like_the_end_of_a_run() {
+    type Work = fn(&Project) -> Result<(), Error>;
+    let save: Work = |p| p.call("save", &[]).map(drop);
+    let commit: Work = |p| p.host.commit().map(drop);
+    let p = Project::with(&[], |o| o.seconds = None);
+    put(&p.root.join("slow/slow.x"), &bytes());
+    let wait = |work: Work, meanwhile: &dyn Fn(&Project)| {
+        put(&p.root.join("n"), b"0");
+        let _ = fs::remove_file(p.root.join("slow/new.x"));
+        let run = beside(&p);
+        run.ok("write", &["first", "1"]);
+        run.ok("save", &[]);
+        run.ok("edit", &["n", "0", "1"]);
+        run.host.call("write_bytes", &[Value::str("slow/new.x"), Value::Bytes(Arc::new(bytes()))], &[]).unwrap();
+        let Ok(loading) = crate::written::load(0, &[p.root.join("slow/slow.x")]) else { panic!() };
+        let end = std::thread::scope(|scope| {
+            let end = scope.spawn(|| work(&run));
+            until("it waits", || crate::written::waiting(&p.root));
+            let other = beside(&p);
+            other.ok("write", &["text", "1"]);
+            other.host.commit().unwrap();
+            assert!(!end.is_finished());
+            meanwhile(&run);
+            drop(loading);
+            end.join().unwrap()
+        });
+        let names = fs::read_dir(p.root.join("slow")).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap());
+        let mut names: Vec<_> = names.collect();
+        names.sort();
+        assert_eq!(names, if end.is_ok() { vec!["new.x", "slow.x"] } else { vec!["slow.x"] }, "no temporary files");
+        (run, end)
+    };
+    let changes = |_: &Project| {
+        let other = beside(&p);
+        other.ok("write", &["n", "2"]);
+        other.host.commit().unwrap();
+    };
+    // Good: what is saved is there, and nobody loads it before the run has ended.
+    let (run, end) = wait(save, &|_| {});
+    end.unwrap();
+    assert_eq!((p.disk("n"), same(&beside(&p), "slow/new.x").unwrap_err().code), ("1".into(), "R011"));
+    run.host.take_back().unwrap();
+    assert!(p.disk("n") == "1" && same(&beside(&p), "slow/slow.x").is_ok());
+    // Somebody changed a file meanwhile: all since the last `save` is dropped, no library stays noted, and the run goes on.
+    let (run, end) = wait(save, &changes);
+    let e = end.unwrap_err();
+    assert_eq!(e.msg, "n was changed by another program; the changes of 2 files since the last save() are dropped");
+    assert!(p.disk("n") == "2" && same(&beside(&p), "slow/slow.x").is_ok());
+    run.ok("edit", &["n", "2", "3"]);
+    run.ok("save", &[]);
+    assert_eq!(p.disk("n"), "3");
+    // The end of a run says it in its own way.
+    let (_run, end) = wait(commit, &changes);
+    assert!(end.unwrap_err().msg.starts_with("n was changed by someone else") && p.disk("n") == "2");
+    // Stopped while it waits
+    for work in [save, commit] {
+        let (_run, end) = wait(work, &|run| run.host.stop().unwrap());
+        assert_eq!((end.unwrap_err().code, p.disk("n"), p.disk("first")), ("R009", "0".into(), "1".into()));
+        assert!(same(&beside(&p), "slow/slow.x").is_ok());
+    }
+}
+
 /// One file is written, the next one fails, and somebody has changed the first, so it stays.
 #[test]
 fn a_library_that_could_not_be_taken_back_is_not_called() {

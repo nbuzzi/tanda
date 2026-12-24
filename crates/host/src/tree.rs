@@ -1,7 +1,7 @@
 //! The files as the program sees them: what is on the disk, and on top of it what the program changed and is not written yet.
 use crate::disk::{self, Seal};
 use crate::paths::{self, key};
-use crate::store::{failure, unchanged, Entry, Lock, Put, Run, Work};
+use crate::store::{clean, failure, unchanged, Entry, Lock, Put, Run, Work};
 use crate::text;
 use crate::written::{self, Made, Number};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -333,13 +333,13 @@ impl Tree {
     /// for example behind a link that was deleted.
     fn still_there(&self, path: &Path) -> bool {
         let at = key(path);
-        matches!(self.nodes.get(&at), Some(Node { what: What::Dir, .. })) && self.base.get(&at) == Some(&Seal::Dir)
+        matches!(self.nodes.get(&at), Some(Node { what: What::Dir, .. })) && matches!(self.base.get(&at), Some(Seal::Dir))
     }
 
     /// The disk has no folder where this path has one, so there is nothing of someone else to look for.
     fn under_no_folder(&self, path: &Path) -> bool {
         let above = path.ancestors().skip(1).map(key).find(|p| self.nodes.contains_key(p));
-        above.and_then(|p| self.base.get(&p)).is_some_and(|seal| *seal != Seal::Dir)
+        above.and_then(|p| self.base.get(&p)).is_some_and(|seal| !matches!(seal, Seal::Dir))
     }
 
     /// The contents, and what they were read from when that was the disk.
@@ -498,7 +498,11 @@ impl Tree {
             return Err(self.missing(from));
         }
         if key(from) == key(to) {
-            return fail(format!("{a} and {b} are the same file"));
+            let hint = match a != b && a.to_lowercase() == b.to_lowercase() {
+                true => format!(" here: to change only the case, rename it to another name, call save(), and rename that to {b}"),
+                false => String::new(),
+            };
+            return fail(format!("{a} and {b} are the same file{hint}"));
         }
         if key(to).starts_with(key(from)) {
             return fail(format!("{a} cannot be moved into itself"));
@@ -613,14 +617,17 @@ impl Tree {
 
     /// Goes back to a savepoint, or only to the last `save` when that came after it.
     pub fn rollback(&mut self, savepoint: usize) -> Result<(), Error> {
-        let (mut left, mut lock) = (vec![], None);
+        let (mut left, mut lock, mut alone) = (vec![], None, true);
         while self.savepoint() > savepoint {
             match self.history.pop() {
                 Some(Event::Set(at, Some(node))) => drop(self.nodes.insert(at, node)),
                 Some(Event::Set(at, None)) => drop(self.nodes.remove(&at)),
                 Some(Event::Flush { nodes, base, entries, libraries, .. }) => {
                     (self.nodes, self.base) = (nodes, base);
-                    lock = lock.or_else(|| Lock::soon(&self.root));
+                    if lock.is_none() && alone {
+                        lock = Lock::soon(&self.root);
+                        alone = lock.is_some();
+                    }
                     let stays = self.run.revert(&entries);
                     let any = !libraries.is_empty();
                     if !stays.is_empty() {
@@ -631,6 +638,7 @@ impl Tree {
                         false => written::changed(),
                     }
                     left.extend(stays);
+                    self.renew();
                 }
                 None => break,
             }
@@ -638,7 +646,7 @@ impl Tree {
         if !self.used.is_empty() {
             self.used = self.nodes.values().filter_map(Node::source).map(|p| key(p)).collect();
         }
-        not_taken_back(left)
+        not_taken_back(&self.run, left, alone)
     }
 
     /// Takes back everything, also what a `save` in a test only marked.
@@ -648,8 +656,9 @@ impl Tree {
         let done = if held.is_empty() {
             done
         } else {
-            let _lock = Lock::soon(&self.root);
-            done.and(not_taken_back(self.run.revert(&held)))
+            let lock = Lock::soon(&self.root);
+            let left = self.run.revert(&held);
+            done.and(not_taken_back(&self.run, left, lock.is_some()))
         };
         self.has_ended();
         done
@@ -671,7 +680,7 @@ impl Tree {
 
     /// Makes final what the program changed so far: no later error takes it back, and for `undo` it is a run of its own. After an
     /// error nothing was written, and the changes are still pending, except when another program changed something: then all of them are
-    /// dropped, because what the program knew when it made them is no longer true. With `hold`, for a plan and for a test, nothing is written: only an
+    /// dropped, because what the program knew when it made them is no longer true. So are those that were written and that the disk could not keep. With `hold`, for a plan and for a test, nothing is written: only an
     /// error does not go back further than this. Gives a note, as `commit`.
     pub fn save(&mut self, hold: bool, going: Going) -> Result<Option<String>, Error> {
         if hold {
@@ -686,13 +695,14 @@ impl Tree {
         }
         self.run.lasting = true;
         let before = self.history.len();
-        let _lock = match self.write_all(true, going) {
+        let lock = match self.write_all(true, going) {
             Ok(lock) => lock,
-            Err(e) => {
-                let others = if e.code == "R010" { self.changed_by_others() } else { vec![] };
-                return Err(if others.is_empty() { e } else { self.drop_changes(&others) });
-            }
+            Err(e) => return Err(self.maybe_drop(e)),
         };
+        if let Err(e) = self.run.settle() {
+            drop(lock);
+            return Err(self.drop_changes(&[], &e.msg)); // the disk may say it only once, so nothing of it stays for the next `save`
+        }
         self.floor = self.savepoint();
         let written = self.history.len() > before;
         let mut raws = vec![];
@@ -740,7 +750,7 @@ impl Tree {
                 }
             }
             // The folder that goes away has something new.
-            if !matches!(node.what, What::Dir) && *seen(&node.path) == Seal::Dir {
+            if !matches!(node.what, What::Dir) && matches!(seen(&node.path), Seal::Dir) {
                 let new = |item: std::io::Result<fs::DirEntry>| item.is_ok_and(|item| !self.nodes.contains_key(&key(&item.path())));
                 if fs::read_dir(&node.path).is_ok_and(|mut items| items.any(new)) {
                     out.push(node.path.clone());
@@ -752,10 +762,26 @@ impl Tree {
         out
     }
 
+    /// After an error of writing: when another program changed something, all is dropped and the error says so.
+    fn maybe_drop(&mut self, e: Error) -> Error {
+        let others = if e.code == "R010" { self.changed_by_others() } else { vec![] };
+        match others.is_empty() {
+            true => e,
+            false => {
+                let mut names = others.iter().take(10).map(|path| self.shown(path)).collect::<Vec<_>>().join(", ");
+                if others.len() > 10 {
+                    names.push_str(&format!(" and {} more", others.len() - 10));
+                }
+                let verb = if others.len() == 1 { "was" } else { "were" };
+                self.drop_changes(&others, &format!("{names} {verb} changed by another program"))
+            }
+        }
+    }
+
     /// Drops everything since the last `save`, also what was written for a started program, so that the program sees the disk as it is.
-    fn drop_changes(&mut self, others: &[PathBuf]) -> Error {
+    fn drop_changes(&mut self, others: &[PathBuf], why: &str) -> Error {
         let no_folder =
-            |path: &Path, new: bool| new || self.base.get(&key(path)).is_some_and(|seal| *seal != Seal::Dir && *seal != Seal::Missing);
+            |path: &Path, new: bool| new || self.base.get(&key(path)).is_some_and(|seal| !matches!(seal, Seal::Dir | Seal::Missing));
         let pending = self.nodes.iter().filter(|(at, node)| !self.is_same(at, node));
         let mut files: HashSet<PathBuf> =
             pending.filter(|(_, n)| no_folder(&n.path, matches!(n.what, What::File(_)))).map(|(at, _)| at.clone()).collect();
@@ -772,18 +798,13 @@ impl Tree {
         for path in others {
             self.base.remove(&key(path));
         }
-        let mut names = others.iter().take(10).map(|path| self.shown(path)).collect::<Vec<_>>().join(", ");
-        if others.len() > 10 {
-            names.push_str(&format!(" and {} more", others.len() - 10));
-        }
-        let verb = if others.len() == 1 { "was" } else { "were" };
         let which = match files.len() {
             0 => "the changes".into(),
             1 => "the changes of 1 file".into(),
             n => format!("the changes of {n} files"),
         };
         let more = back.err().map(|e| format!("; {}", e.msg)).unwrap_or_default();
-        Error::new("R010", format!("{names} {verb} changed by another program; {which} since the last save() are dropped{more}"))
+        Error::new("R010", format!("{why}; {which} since the last save() are dropped{more}"))
     }
 
     /// The process ends here, without a chance to put anything right.
@@ -831,7 +852,12 @@ impl Tree {
 
     /// Writes what is pending, so that a program that is started sees it.
     pub fn flush(&mut self, going: Going) -> Result<(), Error> {
-        self.write_all(true, going).map(drop)
+        match self.write_all(true, going) {
+            // One that saves goes on after this, and would be stuck. For the others it stays an error until the end, which nobody can
+            // take for a good one.
+            Err(e) if self.run.lasting => Err(self.maybe_drop(e)),
+            done => done.map(drop),
+        }
     }
 
     /// A started program has ended. What it changed is not a conflict with what was read before.
@@ -870,6 +896,7 @@ impl Tree {
             return Ok(Wrote::Done(None));
         }
         let lock = Lock::take(&self.root, going)?;
+        self.know_contents()?;
         let (work, raws) = self.plan(!more_follows)?;
         if work.take.is_empty() && work.make.is_empty() && work.drop.is_empty() && work.put.is_empty() {
             return Ok(Wrote::Done(Some(lock)));
@@ -880,13 +907,18 @@ impl Tree {
         if any {
             self.number.publish([self.libraries(), libraries.clone()].concat());
             if written::blocks(&libraries) {
-                work.put.iter().for_each(|put| drop(fs::remove_file(&put.temp)));
+                let garbage = clean(&self.root, &work.put);
+                if !garbage.is_empty() {
+                    self.number.publish(self.libraries());
+                    return Err(Error::new("R010", format!("cannot wait for a library that is being loaded{garbage}")));
+                }
                 return Ok(Wrote::Later(libraries));
             }
         }
         let entries = match self.run.apply(&work, &lock) {
             Ok(entries) => entries,
             Err(e) => {
+                self.renew();
                 // One that could not be taken back is still one of this run.
                 self.libraries.extend(libraries.into_iter().filter(|made| made.is_there()));
                 self.number.publish(self.libraries());
@@ -908,7 +940,13 @@ impl Tree {
     /// Writes everything. After an error every file is as before the run or as the last `save` left it, also those written for a started
     /// program.
     pub fn commit(&mut self, going: Going) -> Result<(Vec<Change>, Option<String>), Error> {
-        let _lock = match self.write_all(false, going) {
+        let written = self.write_all(false, going).and_then(|lock| {
+            if self.run.lasting {
+                self.run.settle()?;
+            }
+            Ok(lock)
+        });
+        let _lock = match written {
             Ok(lock) => lock,
             Err(mut e) => {
                 if let Err(more) = self.rollback(0) {
@@ -948,6 +986,39 @@ impl Tree {
         !self.held.is_empty() || self.history.iter().any(|e| matches!(e, Event::Flush { .. }))
     }
 
+    /// All files that are about to change or go get a hash, also those that the program did not read. The backups are compared with it for as
+    /// long as they stay, whatever the disk says about names and times.
+    fn know_contents(&mut self) -> Result<(), Error> {
+        let mut known = vec![];
+        for (_, node) in self.nodes.iter().filter(|(at, node)| !self.is_same(at, node)) {
+            for (path, goes) in std::iter::once((&node.path, !matches!(node.what, What::File(_)))).chain(node.source().map(|p| (p, false)))
+            {
+                let Some(old) = self.base.get(&key(path)).filter(|old| !old.has_hash()) else { continue };
+                let io = |e| failure("read", &self.shown(path), &e);
+                let now = Seal::of(path, true).map_err(io)?;
+                if !old.agrees(&now) {
+                    return Err(changed(&self.shown(path)));
+                }
+                // One that nobody may read can still be deleted.
+                if !now.has_hash() && !goes {
+                    return Err(io(std::io::ErrorKind::PermissionDenied.into()));
+                }
+                known.push((key(path), now));
+            }
+        }
+        self.base.extend(known);
+        Ok(())
+    }
+
+    /// After something was taken back. Of the files that change, only those that nobody may read are without a hash now.
+    fn renew(&mut self) {
+        for (at, node) in &self.nodes {
+            if let Some(seal) = self.base.get(at).and_then(|old| old.renewed(&node.path)) {
+                self.base.insert(at.clone(), seal);
+            }
+        }
+    }
+
     /// Would writing this change nothing?
     fn is_same(&self, at: &Path, node: &Node) -> bool {
         match (&node.what, self.base.get(at).unwrap_or(&Seal::Missing)) {
@@ -965,7 +1036,7 @@ impl Tree {
         let (mut work, mut files, mut raws) = (Work::default(), vec![], vec![]);
         let base = |path: &Path| self.base.get(&key(path)).unwrap_or(&Seal::Missing);
         let moved = |file: &Contents, to: &Path| -> Option<PathBuf> {
-            let from = file.from.as_ref().filter(|_| file.moved && *base(to) == Seal::Missing)?;
+            let from = file.from.as_ref().filter(|_| file.moved && matches!(base(to), Seal::Missing))?;
             matches!(self.nodes.get(&key(from))?.what, What::Gone).then(|| from.clone())
         };
         let gone: HashSet<PathBuf> = self
@@ -986,11 +1057,11 @@ impl Tree {
                     Seal::Dir => work.drop.push(node.path.clone()),
                     _ => {
                         work.take.push((node.path.clone(), old.clone()));
-                        raw.before = raw.before.or((*old == Seal::Other).then_some(Part::Opaque));
+                        raw.before = raw.before.or(old.is_other().then_some(Part::Opaque));
                     }
                 },
                 What::Dir => {
-                    if *old != Seal::Missing {
+                    if !matches!(old, Seal::Missing) {
                         work.take.push((node.path.clone(), old.clone()));
                     }
                     work.make.push(node.path.clone());
@@ -998,7 +1069,7 @@ impl Tree {
                 What::File(file) => {
                     match old {
                         Seal::Dir => work.drop.push(node.path.clone()),
-                        Seal::Other => work.take.push((node.path.clone(), old.clone())),
+                        Seal::Other | Seal::Link(_) => work.take.push((node.path.clone(), old.clone())),
                         _ => {}
                     }
                     raw.after = Some(match &file.data {
@@ -1084,18 +1155,20 @@ impl Tree {
                     disk::settle(&temp)?;
                 }
                 Ok(match &file.data {
-                    Data::Memory(bytes) => Seal::text(bytes, disk::look(&temp)?.map_or(0, |m| disk::time(&m))),
-                    // Always with a hash: the time of what we wrote changes when undo puts it back.
+                    Data::Memory(bytes) => Seal::text(bytes, None),
+                    // The source is compared with its seal again before it goes.
+                    Data::Disk(source) if disk::one_file(source, &temp) => {
+                        self.base.get(&key(source)).cloned().ok_or(std::io::ErrorKind::NotFound)?
+                    }
                     Data::Disk(_) => Seal::of(&temp, true)?,
                 })
             });
             match made {
                 Ok(after) => work.put.last_mut().into_iter().for_each(|p| p.after = after.clone()),
                 Err(e) => {
-                    for put in &work.put {
-                        let _ = fs::remove_file(&put.temp); // the last one may not be there
-                    }
-                    return Err(failure("write", &self.shown(&node.path), &e));
+                    let mut e = failure("write", &self.shown(&node.path), &e);
+                    e.msg.push_str(&clean(&self.root, &work.put));
+                    return Err(e);
                 }
             }
         }
@@ -1147,10 +1220,13 @@ impl Tree {
     }
 }
 
-fn not_taken_back(left: Vec<String>) -> Result<(), Error> {
-    match left.is_empty() {
-        true => Ok(()),
-        false => Err(Error::new("R010", format!("not taken back: {}", left.join(", ")))),
+/// `alone` says that nobody else could write meanwhile.
+fn not_taken_back(run: &Run, left: Vec<String>, alone: bool) -> Result<(), Error> {
+    let left = (!left.is_empty()).then(|| run.not_taken_back(&left));
+    let risk = (!alone).then(|| "taken back without the lock of the project after 10 s: another run may still write".to_string());
+    match left.into_iter().chain(risk).collect::<Vec<_>>().join("; ") {
+        msg if msg.is_empty() => Ok(()),
+        msg => Err(Error::new("R010", msg)),
     }
 }
 
@@ -1175,12 +1251,13 @@ pub fn read_file(path: &Path, shown: &str, max: u64) -> Result<(Vec<u8>, Seal), 
     let io = |e| failure("read", shown, &e);
     let file = fs::File::open(path).map_err(io)?;
     let meta = file.metadata().map_err(io)?;
+    let id = disk::Id::of(&file);
     let mut bytes = Vec::with_capacity(meta.len().min(max) as usize + 1);
     file.take(max + 1).read_to_end(&mut bytes).map_err(io)?;
     if bytes.len() as u64 > max {
         return Err(Error::new("R009", format!("{shown} is larger than {} MB, the limit for one file", max >> 20)));
     }
-    let seal = Seal::text(&bytes, disk::time(&meta));
+    let seal = Seal::text(&bytes, id);
     Ok((bytes, seal))
 }
 

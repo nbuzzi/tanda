@@ -244,7 +244,7 @@ fn a_commit_that_fails_in_the_middle_changes_nothing() {
             break;
         }
         let e = done.unwrap_err();
-        assert!(e.msg.contains("made to fail") && !e.msg.contains("not possible"), "{failed}: {e}");
+        assert!(e.msg.contains("made to fail") && !e.msg.contains("not taken back"), "{failed}: {e}");
         assert_eq!(p.tree(), before, "after {failed} steps");
         assert_eq!(undo(&p.root, &|| Ok(())).unwrap_err().msg, "there is no run to take back");
         failed += 1;
@@ -346,7 +346,7 @@ fn a_journal_from_somewhere_else_cannot_lead_out() {
     let run = p.root.join(".tanda/undo/00000000000000000001-1");
     put(&run.join("1"), b"evil");
     let entry = |path: &str| {
-        let seal = serde_json::to_string(&disk::Seal::text(b"evil", 0)).unwrap();
+        let seal = serde_json::to_string(&disk::Seal::text(b"evil", None)).unwrap();
         format!(
             r#"{{"entries":[{{"path":{path:?},"before":{{"Kept":{{"number":1,"seal":{seal}}}}},"after":"Missing"}}],"later":[],"bytes":4,"dropped":false}}"#
         )
@@ -573,7 +573,7 @@ fn many_saves_do_not_grow() {
     }
     let (events, nodes, used, seen) = p.host.tree().sizes();
     assert!(events == 0 && nodes == 0 && used <= 1 && seen <= 1, "{events} {nodes} {used} {seen}");
-    assert!(fs::read_dir(p.root.join(".tanda/undo")).unwrap().count() <= 22);
+    assert!(fs::read_dir(p.root.join(".tanda/undo")).unwrap().count() <= 23);
     assert_eq!(show(&p.host.saved()), ["create a +200 -199"]);
     assert_eq!(p.tree().len(), 1, "no temporary file stays");
 }
@@ -1254,16 +1254,20 @@ fn saves(p: &mut Project, count: usize) -> Vec<String> {
 }
 
 type Steps = &'static [&'static [&'static str]];
-const CHANGES: [Steps; 7] = [
+const CHANGES: [Steps; 9] = [
     &[&["rename", "a", "b"]],
     &[&["rename", "d", "e"]],
     &[&["write", "a", "new"], &["remove", "d/x"]],
     &[&["remove", "a"], &["write", "a/in", "new"]],
     &[&["remove_all", "d"], &["write", "d", "new"]],
     &[&["rename", "a", "t"], &["rename", "c", "a"], &["rename", "t", "c"]],
+    &[&["rename", "a", "t"], &["rename", "c", "a"], &["rename", "d/x", "c"], &["rename", "t", "d/x"]],
+    &[&["rename", "d", "t"], &["rename", "g", "d"], &["rename", "t", "g"]],
     &[&["rename", "a", "n/b"], &["rename", "d/x", "a"], &["write", "d/x", "new"]],
 ];
-const BEFORE: [(&str, &str); 4] = [("a", "text of a"), ("c", "text of c"), ("d/x", "text of x"), ("d/in/y", "text of y")];
+/// All of one length, and `put` gives them one time.
+const BEFORE: [(&str, &str); 5] =
+    [("a", "text of a"), ("c", "text of c"), ("d/x", "text of x"), ("d/in/y", "text of y"), ("g/x", "text of g")];
 
 #[test]
 fn a_moved_file_is_always_under_one_of_its_names() {
@@ -1426,6 +1430,846 @@ fn an_undo_that_is_cut_loses_nothing() {
             fs::remove_file(p.root.join("other")).unwrap();
             let _ = undo(&p.root, &|| Ok(()));
             assert_eq!(whole(&p), first, "{steps:?} cut at {at}: {after:?}");
+        }
+    }
+}
+
+/// Another file with the same length and time, in the same place on the disk when the system uses that again.
+#[cfg(unix)]
+fn replaced(path: &Path, text: &str) {
+    use std::os::unix::fs::MetadataExt;
+    let old = fs::metadata(path).unwrap();
+    for _ in 0..200 {
+        fs::remove_file(path).unwrap();
+        put(path, text.as_bytes());
+        fs::File::open(path).unwrap().set_modified(old.modified().unwrap()).unwrap();
+        let new = fs::metadata(path).unwrap();
+        assert_eq!((new.len(), new.mtime(), new.mtime_nsec()), (old.len(), old.mtime(), old.mtime_nsec()));
+        if new.ino() == old.ino() {
+            return;
+        }
+    }
+}
+
+/// A program has looked at these files, and not into them.
+#[cfg(unix)]
+#[test]
+fn a_file_with_the_same_length_and_time_is_not_the_same_file() {
+    for wait in [0, 2100] {
+        for step in [&["remove", "a"][..], &["write", "a", "new"], &["rename", "a", "b"], &["copy", "a", "b"]] {
+            for in_place in [false, true] {
+                let p = Project::new(&BEFORE);
+                std::thread::sleep(Duration::from_millis(wait)); // after 2 s the time of the last change is good enough
+                p.ok(step[0], &step[1..]);
+                match in_place {
+                    false => replaced(&p.root.join("a"), "other one"),
+                    true => put(&p.root.join("a"), b"other one"),
+                }
+                let e = p.host.commit().map(|_| panic!("{step:?} {wait} {in_place}")).unwrap_err();
+                assert!(e.msg.contains("a was changed by someone else"), "{e}");
+                assert_eq!(p.disk("a"), "other one");
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn undo_does_not_take_another_file_for_its_own() {
+    for steps in [CHANGES[0], CHANGES[2], CHANGES[5]] {
+        let p = Project::new(&BEFORE);
+        steps.iter().for_each(|step| drop(p.ok(step[0], &step[1..])));
+        p.commit();
+        let path = if p.root.join("a").exists() { "a" } else { "b" };
+        let other = "x".repeat(p.disk(path).len());
+        replaced(&p.root.join(path), &other);
+        let before = whole(&p);
+        let e = undo(&p.root, &|| Ok(())).unwrap_err();
+        assert!(e.msg.contains(&format!("this changed after the run: {path}")), "{e}");
+        assert_eq!(whole(&p), before);
+    }
+    // A cut run, where the file that it had not reached is another one now
+    let mut p = Project::new(&BEFORE);
+    cut_between(&p, "new");
+    replaced(&p.root.join("c"), "other one");
+    let said = saves(&mut p, 25);
+    assert!(said.iter().any(|note| note.contains("1 run was cut")), "{said:?}");
+    (0..20).for_each(|_| drop(p.undo()));
+    let e = undo(&p.root, &|| Ok(())).unwrap_err();
+    assert!(e.msg.contains(": c. That run was cut") && e.msg.contains("(a)"), "{e}");
+    assert_eq!((p.disk("a"), p.disk("c")), ("new".into(), "other one".into()));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_somewhere_else_is_another_link() {
+    use std::os::unix::fs::symlink;
+    let mut p = Project::new(&[("a", "1"), ("c", "2")]);
+    let link = p.root.join("l");
+    symlink("a", &link).unwrap();
+    p.ok("remove", &["l"]);
+    fs::remove_file(&link).unwrap();
+    symlink("c", &link).unwrap();
+    assert_eq!(p.host.commit().unwrap_err().code, "R010");
+    p.again(|_| {});
+    p.ok("remove", &["l"]);
+    p.commit();
+    symlink("a", &link).unwrap();
+    assert!(undo(&p.root, &|| Ok(())).unwrap_err().msg.contains("this changed after the run: l"));
+    fs::remove_file(&link).unwrap();
+    p.undo();
+    assert_eq!(fs::read_link(&link).unwrap(), Path::new("c"));
+}
+
+/// Nobody may read it, so nothing says what is in it.
+#[cfg(unix)]
+#[test]
+fn a_file_that_cannot_be_read_can_be_removed_and_is_kept() {
+    use std::os::unix::fs::PermissionsExt;
+    let p = Project::new(&[("a", "1"), ("c", "2")]);
+    let rights = |path: &Path, mode| fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    rights(&p.root.join("a"), 0o000);
+    if fs::read(p.root.join("a")).is_ok() || disk::trouble::no_ids() {
+        return; // root reads everything, and disks without numbers have no such rights
+    }
+    p.ok("remove", &["a"]);
+    let start = p.host.savepoint();
+    p.host.change().flush(&|| Ok(())).unwrap();
+    p.host.rollback(start).unwrap();
+    assert!(p.root.join("a").exists());
+    p.commit();
+    let e = undo(&p.root, &|| Ok(())).unwrap_err();
+    let place = e.msg.split_once("its copy is ").unwrap_or_else(|| panic!("{e}")).1;
+    assert!(p.root.join(place).exists() && !p.root.join("a").exists(), "{e}");
+}
+
+/// A run of before, whose journal has only length and time of a file
+#[test]
+fn an_old_journal_without_hashes_is_refused() {
+    let p = Project::new(&[("b", "text of a")]);
+    let run = p.root.join(".tanda/undo/00000000000000000001-1");
+    put(&run.join("1"), b"text of a");
+    let time = 1_600_000_000_000_000_000u64;
+    let file = format!(r#"{{"File":{{"len":9,"time":{time},"hash":null}}}}"#);
+    let entry = format!(r#"{{"path":"a","before":{{"Kept":{{"number":1,"seal":{file}}}}},"after":"Missing"}}"#);
+    put(&run.join("journal.json"), format!(r#"{{"entries":[{entry}],"later":[],"bytes":9,"dropped":false}}"#).as_bytes());
+    let e = undo(&p.root, &|| Ok(())).unwrap_err();
+    assert!(e.msg.contains("nothing was taken back") && e.msg.contains(".tanda/undo/00000000000000000001-1/1"), "{e}");
+    assert!(run.join("1").exists() && !p.root.join("a").exists());
+}
+
+/// Of files that were only moved we know length and time, and the time has to be exactly the same.
+#[test]
+fn a_change_of_the_same_length_in_the_same_second_is_noticed() {
+    let p = Project::new(&[("a", "1"), ("b", "2")]);
+    for (from, to) in [("a", "t"), ("b", "a"), ("t", "b")] {
+        p.ok("rename", &[from, to]);
+    }
+    let (file, mut done) = (p.root.join("a"), false);
+    disk::trouble::BEFORE.set(Some(Box::new(move || {
+        if !std::mem::replace(&mut done, true) {
+            std::thread::sleep(Duration::from_millis(50)); // for another time also where a clock is coarse
+            fs::write(&file, "X").unwrap();
+        }
+    })));
+    let end = p.call("save", &[]);
+    disk::trouble::BEFORE.set(None);
+    assert!(end.unwrap_err().msg.contains("a was changed by another program"));
+    assert_eq!((p.disk("a"), p.disk("b")), ("X".into(), "2".into()));
+}
+
+/// The one that saves without a pause has to stand behind the one that waits.
+#[test]
+fn whoever_waits_to_write_has_a_turn() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+    let p = Project::new(&[]);
+    let (saves, end) = (AtomicUsize::new(0), AtomicBool::new(false));
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            let host = open(&p.root, |_| {});
+            while !end.load(SeqCst) {
+                host.call("write", &[Value::str("busy"), Value::str(saves.load(SeqCst).to_string())], &[]).unwrap();
+                host.call("save", &[], &[]).unwrap();
+                saves.fetch_add(1, SeqCst);
+            }
+        });
+        let mut waited = vec![];
+        for i in 0..20 {
+            let before = saves.load(SeqCst);
+            while saves.load(SeqCst) == before {
+                std::thread::yield_now();
+            }
+            p.ok("write", &["a", &i.to_string()]);
+            let before = saves.load(SeqCst);
+            p.ok("save", &[]);
+            waited.push(saves.load(SeqCst) - before);
+        }
+        end.store(true, SeqCst);
+        waited.sort();
+        // Counted in saves of the other one, and not in time. The middle one, because a computer may be busy.
+        assert!(waited[10] <= 4, "{waited:?}");
+    });
+}
+
+#[test]
+fn whoever_gives_up_waiting_blocks_nobody() {
+    let p = Project::with(&[("a", "0")], |o| o.seconds = Some(1));
+    p.ok("write", &["a", "1"]);
+    p.ok("save", &[]);
+    let file =
+        |name: &str| fs::File::options().write(true).create(true).truncate(false).open(p.root.join(".tanda/undo").join(name)).unwrap();
+    let first = file("lock");
+    first.lock().unwrap();
+    p.ok("write", &["a", "2"]);
+    p.fails("R009", "more than 1 s", "save", &[]);
+    first.unlock().unwrap();
+    let next = file("next");
+    next.try_lock().unwrap();
+    // The one before in the line is halted: the limits count there too.
+    let other = open(&p.root, |o| o.seconds = Some(1));
+    other.call("write", &[Value::str("b"), Value::str("1")], &[]).unwrap();
+    assert_eq!(other.commit().unwrap_err().code, "R009");
+    // Taking back does not stand in the line.
+    let other = open(&p.root, |_| {});
+    next.unlock().unwrap();
+    other.call("write", &[Value::str("a"), Value::str("3")], &[]).unwrap();
+    other.change().flush(&|| Ok(())).unwrap();
+    next.lock().unwrap();
+    other.rollback(0).unwrap();
+    assert_eq!(p.disk("a"), "1");
+}
+
+#[test]
+fn taking_back_without_the_lock_says_so() {
+    let p = Project::new(&[("a", "0")]);
+    p.ok("write", &["a", "1"]);
+    p.host.change().flush(&|| Ok(())).unwrap();
+    let other = fs::File::options().write(true).open(p.root.join(".tanda/undo/lock")).unwrap();
+    other.lock().unwrap();
+    let e = p.host.rollback(0).expect_err("it says nothing");
+    assert!(e.code == "R010" && e.msg.contains("taken back") && e.msg.contains("another run may still write"), "{e}");
+    assert_eq!(p.disk("a"), "0");
+}
+
+#[test]
+fn a_program_that_saves_is_not_stuck_before_exec_either() {
+    for changed_since in [false, true] {
+        let p = Project::new(&[("a", "0"), ("b", "0")]);
+        p.ok("write", &["first", "1"]);
+        p.ok("save", &[]);
+        p.ok("write", &["a", "1"]);
+        p.host.change().flush(&|| Ok(())).unwrap();
+        p.host.change().started_ended();
+        p.ok("write", &["b", "1"]);
+        put(&p.root.join("b"), b"other");
+        if changed_since {
+            put(&p.root.join("a"), b"somebody else");
+        }
+        let start = p.host.savepoint();
+        let flush = || p.host.change().flush(&|| Ok(()));
+        let e = flush().unwrap_err();
+        assert!(e.msg.starts_with("b was changed by another program; the changes of 2 files since the last save() are dropped"), "{e}");
+        p.host.rollback(start).unwrap();
+        assert_eq!((p.disk("b"), p.disk("first")), ("other".into(), "1".into()));
+        match changed_since {
+            false => assert_eq!(p.disk("a"), "0"),
+            true => assert!(p.disk("a") == "somebody else" && e.msg.contains("not taken back: a (changed since)"), "{e}"),
+        }
+        flush().unwrap();
+        p.ok("write", &["b", "2"]);
+        p.ok("save", &[]);
+        assert_eq!(p.disk("b"), "2");
+    }
+    // Without any `save()` nothing is dropped, and the end is an error too.
+    let p = Project::new(&[("b", "0")]);
+    p.ok("write", &["b", "1"]);
+    put(&p.root.join("b"), b"other");
+    let start = p.host.savepoint();
+    for _ in 0..2 {
+        let e = p.host.change().flush(&|| Ok(())).unwrap_err();
+        assert!(e.msg.contains("b was changed by someone else"), "{e}");
+        p.host.rollback(start).unwrap();
+    }
+    assert_eq!(p.host.commit().unwrap_err().code, "R010");
+}
+
+/// A program is started and ends, so what is pending is on the disk.
+fn starts_one(host: &LocalHost) {
+    host.change().flush(&|| Ok(())).unwrap();
+    host.change().started_ended();
+}
+fn write(host: &LocalHost, path: &str, text: &str) {
+    host.call("write", &[Value::str(path), Value::str(text)], &[]).unwrap();
+}
+fn taken_back(p: &Project) -> Result<Option<String>, String> {
+    undo(&p.root, &|| Ok(())).map(|back| back.note).map_err(|e| e.msg)
+}
+
+#[test]
+fn undo_goes_by_the_last_change_of_runs_that_overlap() {
+    let p = Project::new(&[("x", "0"), ("y", "0"), ("old", "0")]);
+    write(&p.host, "old", "1");
+    p.commit();
+    let (a, b) = (open(&p.root, |_| {}), open(&p.root, |_| {}));
+    write(&a, "x", "a");
+    starts_one(&a);
+    write(&b, "y", "b");
+    b.commit().unwrap();
+    write(&a, "y", "a after b");
+    a.commit().unwrap();
+    for (x, y, old) in [("0", "b", "1"), ("0", "0", "1"), ("0", "0", "0")] {
+        assert_eq!(taken_back(&p), Ok(None));
+        assert_eq!((p.disk("x"), p.disk("y"), p.disk("old")), (x.into(), y.into(), old.into()));
+    }
+}
+
+#[test]
+fn undo_passes_over_a_run_only_for_another_run() {
+    let p = Project::new(&[("x", "0"), ("y", "0"), ("z", "0")]);
+    let (a, b) = (open(&p.root, |_| {}), open(&p.root, |_| {}));
+    write(&a, "x", "a");
+    starts_one(&a);
+    write(&b, "x", "b");
+    write(&b, "y", "b");
+    b.commit().unwrap();
+    write(&a, "z", "a");
+    a.commit().unwrap();
+    // A ended last, and B wrote `x` after it. So B goes first.
+    let note = taken_back(&p).unwrap().unwrap();
+    assert!(note.contains("passed over") && note.ends_with(": x, z"), "{note}");
+    assert_eq!((p.disk("x"), p.disk("y"), p.disk("z")), ("a".into(), "0".into(), "a".into()));
+    assert_eq!(taken_back(&p), Ok(None));
+    assert_eq!((p.disk("x"), p.disk("z")), ("0".into(), "0".into()));
+}
+
+#[test]
+fn undo_takes_back_no_older_run_after_a_change_by_hand() {
+    let p = Project::new(&[("a", "0"), ("b", "0")]);
+    write(&p.host, "a", "1");
+    p.ok("save", &[]);
+    write(&p.host, "b", "1");
+    p.ok("save", &[]);
+    put(&p.root.join("b"), b"by hand");
+    let e = taken_back(&p).unwrap_err();
+    assert!(e.contains("this changed after the run: b"), "{e}");
+    assert_eq!((p.disk("a"), p.disk("b")), ("1".into(), "by hand".into()));
+}
+
+#[test]
+fn undo_refuses_runs_that_are_in_each_others_way() {
+    let p = Project::new(&[("x", "0"), ("old", "0")]);
+    let (a, b) = (open(&p.root, |_| {}), open(&p.root, |_| {}));
+    write(&a, "x", "a");
+    starts_one(&a);
+    write(&b, "x", "b");
+    b.commit().unwrap();
+    write(&a, "x", "a again");
+    a.commit().unwrap();
+    let e = taken_back(&p).unwrap_err();
+    assert!(e.contains("two runs changed this at the same time") && e.contains(": x"), "{e}");
+    assert_eq!(p.disk("x"), "a again");
+}
+
+/// The run that would explain it is gone, or never did it.
+#[test]
+fn undo_refuses_what_nothing_explains() {
+    for again in [false, true] {
+        let mut p = Project::new(&[("x", "0"), ("z", "0")]);
+        let (a, b) = (open(&p.root, |_| {}), open(&p.root, |_| {}));
+        write(&a, "x", "a");
+        starts_one(&a);
+        write(&b, "x", "b");
+        b.commit().unwrap();
+        saves(&mut p, 25);
+        write(&a, if again { "x" } else { "z" }, "a");
+        a.commit().unwrap();
+        let e = taken_back(&p).unwrap_err();
+        assert!(e.ends_with(": x"), "{again} {e}");
+        assert_eq!(p.disk("x"), if again { "a" } else { "b" });
+    }
+}
+
+#[test]
+fn a_cut_run_explains_only_what_it_did() {
+    for by_hand in [false, true] {
+        let p = Project::new(&[("a", "0"), ("c", "0"), ("z", "0")]);
+        let (long, cut) = (open(&p.root, |_| {}), open(&p.root, |_| {}));
+        write(&long, if by_hand { "c" } else { "a" }, "long");
+        starts_one(&long);
+        let cut = Project { host: cut, root: p.root.clone(), dir: tempfile::tempdir().unwrap() };
+        cut_between(&cut, "cut");
+        if by_hand {
+            put(&p.root.join("c"), b"by hand"); // the cut run has it in its list, and did not come so far
+        }
+        write(&long, "z", "long");
+        long.commit().unwrap();
+        if by_hand {
+            let e = taken_back(&p).unwrap_err();
+            assert!(e.contains("this changed after the run: c"), "{e}");
+            continue;
+        }
+        let note = taken_back(&p).unwrap().unwrap();
+        assert!(note.ends_with(": a, z"), "{note}");
+        assert_eq!((p.disk("a"), p.disk("c")), ("long".into(), "0".into()));
+        assert_eq!(taken_back(&p), Ok(None));
+        assert_eq!((p.disk("a"), p.disk("z")), ("0".into(), "0".into()));
+    }
+}
+
+#[test]
+fn a_run_that_was_too_large_is_the_last_one_by_its_last_change() {
+    let p = Project::new(&[("x", "0"), ("y", "0")]);
+    // Sparse where the disk can do that.
+    fs::File::create(p.root.join("large")).unwrap().set_len(201 << 20).unwrap();
+    let (a, b) = (open(&p.root, |_| {}), open(&p.root, |_| {}));
+    write(&a, "x", "a");
+    starts_one(&a);
+    write(&b, "y", "b");
+    b.commit().unwrap();
+    a.call("remove", &[Value::str("large")], &[]).unwrap();
+    a.commit().unwrap();
+    assert!(taken_back(&p).unwrap_err().contains("200 MB"));
+    assert_eq!(p.disk("y"), "b");
+}
+
+/// Writes these files, one after the other. Each run stays open, as with programs that are started in between.
+fn in_turns(p: &Project, turns: &[(usize, &str)]) {
+    let hosts: Vec<LocalHost> = (0..5).map(|_| open(&p.root, |_| {})).collect();
+    for (i, (host, path)) in turns.iter().enumerate() {
+        write(&hosts[*host], path, &format!("{host} {i}"));
+        starts_one(&hosts[*host]);
+    }
+    hosts.iter().for_each(|host| drop(host.commit().unwrap()));
+}
+
+/// An older run that has nothing to do with it is not what was asked for.
+#[test]
+fn undo_goes_only_to_runs_that_are_in_the_way() {
+    let circles: [&[(usize, &str)]; 3] = [
+        &[(0, "x"), (1, "x"), (0, "x")],
+        &[(0, "x"), (1, "x"), (1, "y"), (0, "y")],
+        &[(0, "x"), (1, "y"), (2, "z"), (1, "x"), (2, "y"), (0, "z")],
+    ];
+    let chain: &[(usize, &str)] = &[(0, "x"), (1, "y"), (1, "x"), (2, "y"), (0, "w")];
+    for (i, turns) in circles.into_iter().chain([chain]).enumerate() {
+        for by_hand in [false, true] {
+            let mut p = Project::new(&[("x", "0"), ("y", "0"), ("z", "0"), ("w", "0"), ("old", "0")]);
+            p.ok("write", &["old", "1"]);
+            p.commit();
+            p.again(|_| {});
+            in_turns(&p, turns);
+            let last = turns.iter().rfind(|(_, path)| *path != "w").unwrap().1;
+            if by_hand {
+                put(&p.root.join(last), b"by hand");
+            }
+            let before = whole(&p);
+            let end = taken_back(&p);
+            if by_hand {
+                let e = end.unwrap_err();
+                assert!(e.contains(&format!("this changed after the run: {last}")), "{i} {e}");
+                assert_eq!(whole(&p), before);
+            } else if turns == chain {
+                let note = end.unwrap().unwrap();
+                assert!(note.contains("2 runs were passed over") && note.ends_with(": w, x, y"), "{note}");
+                assert_eq!((p.disk("y"), p.disk("x")), ("1 1".into(), "1 2".into()));
+                assert_eq!(taken_back(&p).map(|note| note.is_some()), Ok(true));
+                assert_eq!((p.disk("y"), p.disk("x"), p.disk("w")), ("0".into(), "0 0".into(), "0 4".into()));
+                assert_eq!(taken_back(&p), Ok(None));
+                assert_eq!((p.disk("x"), p.disk("w"), p.disk("old")), ("0".into(), "0".into(), "1".into()));
+            } else {
+                let e = end.unwrap_err();
+                assert!(e.contains("runs changed this at the same time"), "{i} {e}");
+                assert_eq!(whole(&p), before);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_run_that_is_too_large_says_what_was_cut_too() {
+    let mut p = Project::new(&BEFORE);
+    fs::File::create(p.root.join("large")).unwrap().set_len(201 << 20).unwrap();
+    cut_between(&p, "new");
+    p.again(|_| {});
+    p.ok("remove", &["large"]);
+    p.commit();
+    let said = p.host.printed().join("\n");
+    assert!(said.contains("undo cannot") && said.contains("1 run was cut"), "{said}");
+}
+
+/// Ends the save as soon as `when` holds.
+fn cut_when(p: &Project, when: impl Fn(&Path) -> bool + 'static) {
+    let root = p.root.clone();
+    disk::trouble::BEFORE.set(Some(Box::new(move || {
+        if when(&root) {
+            std::panic::resume_unwind(Box::new("cut"));
+        }
+    })));
+    let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| p.call("save", &[])));
+    disk::trouble::BEFORE.set(None);
+    assert!(done.is_err());
+    p.host.change().cut();
+}
+
+/// Both files have their new names, and one old name is gone.
+#[test]
+fn a_cut_run_stays_only_for_contents_that_are_nowhere_else() {
+    let mut p = Project::new(&BEFORE);
+    p.ok("rename", &["d", "e"]);
+    cut_when(&p, |root| root.join("e").exists() && !(root.join("d/x").exists() && root.join("d/in/y").exists()));
+    let there = |p: &Project| p.disk("e/x") == "text of x" && p.disk("e/in/y") == "text of y";
+    assert!(there(&p));
+    assert_eq!(saves(&mut p, 25), [""; 0]);
+    assert!(there(&p) && numbers(&p.root).len() == 20);
+}
+
+#[test]
+fn a_run_that_was_cut_before_it_changed_anything_is_forgotten() {
+    let mut p = Project::new(&BEFORE);
+    p.ok("write", &["c", "1"]);
+    p.commit();
+    p.again(|_| {});
+    p.ok("rename", &["a", "b"]);
+    cut_when(&p, |root| {
+        fs::read_dir(root.join(".tanda/undo")).unwrap().flatten().filter(|f| f.path().join("journal.json").exists()).count() == 2
+    });
+    assert!(p.disk("a") == "text of a" && !p.root.join("b").exists());
+    put(&p.root.join("a"), b"by hand");
+    p.undo();
+    assert_eq!((p.disk("a"), p.disk("c")), ("by hand".into(), "text of c".into()));
+}
+
+/// The run was cut between the new name and the old one, and then somebody deleted the old one.
+#[test]
+fn undo_says_where_moved_contents_are() {
+    let p = Project::new(&BEFORE);
+    p.ok("rename", &["a", "b"]);
+    cut_when(&p, |root| root.join("b").exists());
+    fs::remove_file(p.root.join("a")).unwrap();
+    let e = undo(&p.root, &|| Ok(())).unwrap_err();
+    assert!(e.msg.contains("what a had is in b") && !e.msg.contains("damaged"), "{e}");
+    assert_eq!(p.disk("b"), "text of a");
+}
+
+/// Also where the disk has no numbers for its files, such as FAT: then all is read. The same tests again, in a process of their own.
+#[test]
+fn all_this_holds_on_a_disk_without_numbers_for_files() {
+    if disk::trouble::no_ids() {
+        return;
+    }
+    let mut again = std::process::Command::new(std::env::current_exe().unwrap());
+    let done = again.arg("tests::changes::").env("TANDA_TEST_NO_IDS", "1").output().unwrap();
+    let out = String::from_utf8_lossy(&done.stdout);
+    assert!(done.status.success() && out.contains("test result: ok"), "{out}");
+}
+
+/// The only one that really waits for the disk
+#[test]
+fn a_save_that_waits_for_the_disk_works() {
+    disk::trouble::WAITS.set(true);
+    for steps in CHANGES {
+        let p = Project::new(&BEFORE);
+        let first = whole(&p);
+        steps.iter().for_each(|step| drop(p.ok(step[0], &step[1..])));
+        p.ok("save", &[]);
+        p.undo();
+        assert_eq!(whole(&p), first, "{steps:?}");
+    }
+    disk::trouble::WAITS.set(false);
+}
+
+/// Nobody changed it, so nothing says that.
+fn undo_waits_for(p: &Project, name: &str) {
+    let e = taken_back(p).unwrap_err();
+    assert!(e.contains(&format!("{name} cannot be read: ")) && e.contains("run it again") && !e.contains("changed"), "{e}");
+}
+
+#[cfg(unix)]
+#[test]
+fn undo_says_when_a_file_cannot_be_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let p = Project::new(&[("one", "1"), ("two", "2")]);
+    p.ok("write", &["one", "new"]);
+    p.ok("write", &["two", "new"]);
+    p.commit();
+    let rights = |mode| fs::set_permissions(p.root.join("two"), fs::Permissions::from_mode(mode)).unwrap();
+    rights(0o000);
+    if fs::read(p.root.join("two")).is_ok() {
+        return; // root reads everything
+    }
+    undo_waits_for(&p, "two");
+    assert_eq!(p.disk("one"), "new");
+    rights(0o644);
+    p.undo();
+    assert_eq!((p.disk("one"), p.disk("two")), ("1".into(), "2".into()));
+}
+
+#[cfg(windows)]
+#[test]
+fn undo_says_when_another_program_holds_a_file() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let p = Project::new(&[("one", "1"), ("two", "2")]);
+    p.ok("write", &["one", "new"]);
+    p.ok("write", &["two", "new"]);
+    p.commit();
+    let other = fs::File::options().read(true).share_mode(0).open(p.root.join("two")).unwrap();
+    undo_waits_for(&p, "two");
+    assert_eq!(p.disk("one"), "new");
+    drop(other);
+    p.undo();
+    assert_eq!((p.disk("one"), p.disk("two")), ("1".into(), "2".into()));
+}
+
+/// Whether the run is needed cannot be said now, so nothing is decided.
+#[cfg(unix)]
+#[test]
+fn a_cut_run_with_a_file_that_cannot_be_read_is_looked_at_again() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut p = Project::new(&BEFORE);
+    p.ok("rename", &["a", "b"]);
+    cut_when(&p, |root| root.join("b").exists());
+    let rights = |p: &Project, mode| {
+        // One file with two names
+        fs::set_permissions(p.root.join("b"), fs::Permissions::from_mode(mode)).unwrap();
+    };
+    rights(&p, 0o000);
+    if fs::read(p.root.join("b")).is_ok() {
+        return;
+    }
+    assert_eq!(saves(&mut p, 25), [""; 0]);
+    assert_eq!(numbers(&p.root).len(), 21);
+    rights(&p, 0o644);
+    assert_eq!(saves(&mut p, 1), [""; 0]);
+    assert_eq!(numbers(&p.root).len(), 20);
+}
+
+/// The disk of Windows takes both for one name, so it needs a name in between.
+#[cfg(windows)]
+#[test]
+fn upper_and_lower_case_change_in_two_steps() {
+    let names = |p: &Project| {
+        let mut all: Vec<String> = fs::read_dir(&p.root).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
+        all.retain(|name| name != ".tanda");
+        all.sort();
+        all
+    };
+    let p = Project::new(&[("a0", "1"), ("d/x", "2")]);
+    for (old, new) in [("a0", "A0"), ("d", "D")] {
+        p.fails("R010", "to change only the case", "rename", &[old, new]);
+        p.ok("rename", &[old, "between"]);
+        p.ok("save", &[]);
+        p.ok("rename", &["between", new]);
+        p.ok("save", &[]);
+    }
+    assert_eq!(names(&p), ["A0", "D"]);
+    assert_eq!((p.disk("A0"), p.disk("D/x")), ("1".into(), "2".into()));
+    (0..4).for_each(|_| drop(p.undo()));
+    assert_eq!(names(&p), ["a0", "d"]);
+    assert_eq!((p.disk("a0"), p.disk("d/x")), ("1".into(), "2".into()));
+}
+
+/// The newest run can never be reached, so nothing is taken back for it, though 1 has nothing in its way.
+#[test]
+fn undo_does_nothing_when_the_way_to_the_newest_run_has_a_circle() {
+    let one: &[(usize, &str)] = &[(0, "x"), (0, "y"), (2, "z"), (3, "z"), (2, "z"), (2, "y"), (1, "x"), (0, "w")];
+    let two: &[(usize, &str)] = &[(0, "x"), (0, "y"), (4, "u"), (4, "y"), (2, "z"), (3, "z"), (2, "z"), (2, "u"), (1, "x"), (0, "w")];
+    for turns in [one, two] {
+        let p = Project::new(&[]);
+        in_turns(&p, turns);
+        let before = whole(&p);
+        let e = taken_back(&p).unwrap_err();
+        assert!(e.contains("two runs changed this at the same time") && e.ends_with(": z"), "{e}");
+        assert_eq!(whole(&p), before);
+    }
+}
+
+#[test]
+fn undo_begins_with_the_newest_of_those_in_the_way() {
+    let p = Project::new(&[]);
+    in_turns(&p, &[(0, "x"), (0, "y"), (1, "x"), (2, "y"), (0, "w")]);
+    for (x, y) in [("1 2", "0 1"), ("0 0", "0 1")] {
+        let note = taken_back(&p).unwrap().unwrap();
+        assert!(note.contains("1 newer run was passed over") && note.ends_with(": w, x, y"), "{note}");
+        assert_eq!((p.disk("x"), p.disk("y")), (x.into(), y.into()));
+    }
+    assert_eq!(taken_back(&p), Ok(None));
+    assert_eq!(whole(&p).len(), 0);
+}
+
+/// `late` is written for a program that is started before the first `save`, so nothing waited for it then.
+fn with_a_program(p: &Project) {
+    p.ok("write", &["a", "1"]);
+    p.ok("write", &["late", "1"]);
+    p.ok("rename", &["d/from", "d/to"]);
+    p.host.change().flush(&|| Ok(())).unwrap();
+}
+
+#[test]
+fn a_disk_that_cannot_write_makes_save_fail() {
+    for good in 0.. {
+        let p = Project::new(&[("a", "0"), ("b", "0"), ("d/from", "y")]);
+        let before = p.tree();
+        with_a_program(&p);
+        p.ok("write", &["b", "1"]);
+        disk::trouble::BAD.set(Some(good));
+        let done = p.host.change().save(false, &|| Ok(()));
+        let hit = disk::trouble::BAD.take().is_none();
+        if let Ok(note) = done {
+            // At the end only the list for undo can fail, when the disk has all files.
+            assert_eq!(note.is_some_and(|note| note.contains("could not be completed: the disk is broken")), hit);
+            assert_eq!((p.disk("late"), p.disk("b")), ("1".into(), "1".into()));
+            p.undo();
+            assert_eq!(p.tree(), before);
+            assert!(good > 5, "{good}");
+            if hit {
+                continue;
+            }
+            break;
+        }
+        let e = done.unwrap_err();
+        assert!(e.code == "R010" && e.msg.contains("the disk is broken") && !e.msg.contains("not taken back"), "{good}: {e}");
+        // The program may go on, and whatever it does then is whole.
+        p.ok("write", &["c", "1"]);
+        p.ok("save", &[]);
+        assert_eq!(p.disk("c"), "1");
+        p.undo();
+        assert_eq!(p.tree(), before, "after {good} files");
+    }
+}
+
+/// A disk may say it only once, so what it could not write is not kept for the next `save`.
+#[test]
+fn what_the_disk_could_not_write_is_taken_back() {
+    let p = Project::new(&[("a", "0"), ("d/from", "y")]);
+    let before = p.tree();
+    with_a_program(&p);
+    disk::trouble::BAD.set(Some(0));
+    let e = p.call("save", &[]).unwrap_err().msg;
+    assert!(e.contains("cannot write a to the disk: the disk is broken") && e.contains("since the last save() are dropped"), "{e}");
+    assert_eq!(p.tree(), before);
+    p.ok("save", &[]);
+    assert_eq!(p.tree(), before);
+    assert_eq!(undo(&p.root, &|| Ok(())).unwrap_err().msg, "there is no run to take back");
+}
+
+#[test]
+fn a_disk_that_cannot_write_makes_the_end_fail() {
+    for good in 0.. {
+        let p = Project::new(&[("a", "0"), ("b", "0"), ("d/from", "y")]);
+        p.ok("write", &["a", "saved"]);
+        p.ok("save", &[]);
+        let before = p.tree();
+        with_a_program(&p);
+        p.ok("write", &["b", "1"]);
+        disk::trouble::BAD.set(Some(good));
+        let done = p.host.change().commit(&|| Ok(()));
+        let hit = disk::trouble::BAD.take().is_none();
+        if let Ok((_, note)) = done {
+            assert_eq!(note.is_some_and(|note| note.contains("could not be completed: the disk is broken")), hit);
+            assert_eq!(p.disk("b"), "1");
+            assert!(good > 5, "{good}");
+            if hit {
+                continue;
+            }
+            break;
+        }
+        assert!(done.unwrap_err().msg.contains("the disk is broken"));
+        assert_eq!(p.tree(), before, "after {good} files");
+    }
+}
+
+/// The list of a run that is too large for undo is empty, but its files are waited for.
+#[test]
+fn a_disk_that_cannot_write_is_told_for_large_runs_too() {
+    let p = Project::new(&[]);
+    fs::File::create(p.root.join("large")).unwrap().set_len(201 << 20).unwrap();
+    p.ok("remove", &["large"]);
+    p.ok("write", &["late", "1"]);
+    p.host.change().flush(&|| Ok(())).unwrap();
+    disk::trouble::BAD.set(Some(0));
+    let done = p.call("save", &[]);
+    disk::trouble::BAD.set(None);
+    assert!(done.unwrap_err().msg.contains("the disk is broken"));
+    assert!(p.root.join("large").exists() && !p.root.join("late").exists());
+}
+
+#[test]
+fn a_file_that_a_program_took_away_does_not_hold_up_save() {
+    let p = Project::new(&[("a", "0"), ("d/from", "y")]);
+    with_a_program(&p);
+    fs::remove_file(p.root.join("late")).unwrap();
+    fs::remove_file(p.root.join("a")).unwrap();
+    fs::create_dir(p.root.join("a")).unwrap();
+    p.ok("save", &[]);
+}
+
+/// Runs `work` with a disk that fails, and then sees that each file is as before, or that the message names it and `undo` brings it back.
+/// Gives whether a disk that is `BROKEN` failed.
+fn is_told(work: &dyn Fn(&Project) -> Result<(), Error>, at: &str) -> bool {
+    let p = Project::new(&[("a", "0"), ("gone", "x"), ("d/from", "y"), ("t/x", "z")]);
+    let before = p.tree();
+    let mut done = work(&p);
+    if let (Err(e), Err(more)) = (&mut done, p.host.take_back()) {
+        e.msg.push_str(&format!("; {}", more.msg)); // as the end of a run does
+    }
+    let failed = disk::trouble::BROKEN.take() && disk::trouble::LEFT.get() == Some(0);
+    disk::trouble::LEFT.set(None);
+    disk::trouble::AGAIN.set(None);
+    p.host.change().cut();
+    let Err(e) = done else {
+        assert_eq!((p.disk("a"), p.disk("n/new"), p.disk("d/to")), ("2".into(), "2".into(), "y".into()), "{at}");
+        return failed;
+    };
+    let after = p.tree();
+    let mut other: Vec<&String> = before.keys().chain(after.keys()).filter(|name| before.get(*name) != after.get(*name)).collect();
+    other.dedup();
+    for name in &other {
+        let name = name.trim_end_matches('/');
+        let outer = name.split('/').next().unwrap_or(name);
+        assert!(e.msg.contains(name) || e.msg.contains(&format!("{outer} (")), "{at}: {name} is not named in {e}");
+    }
+    let temp = |name: &&&String| name.contains(".tanda-tmp-");
+    if other.iter().any(|name| !temp(&name)) {
+        assert!(e.msg.contains("not taken back: ") && e.msg.contains("`tanda undo`"), "{at}: {e}");
+        // Another run comes before the user does it, and it does not throw the copies away.
+        let next = open(&p.root, |_| {});
+        next.call("write", &[Value::str("other"), Value::str("1")], &[]).unwrap();
+        next.commit().unwrap();
+        drop(next);
+        undo(&p.root, &|| Ok(())).unwrap();
+        undo(&p.root, &|| Ok(())).unwrap();
+    }
+    let mut last = p.tree();
+    last.retain(|name, _| !name.contains(".tanda-tmp-"));
+    assert_eq!(last, before, "{at}: {e}");
+    true
+}
+
+fn work_in_two_parts(p: &Project, first: usize, again: Option<usize>, broken: bool) -> Result<(), Error> {
+    p.ok("write", &["a", "1"]);
+    p.ok("rename", &["d/from", "d/to"]);
+    p.host.change().flush(&|| Ok(())).unwrap();
+    p.ok("write", &["a", "2"]);
+    p.ok("write", &["n/new", "2"]);
+    p.ok("remove", &["gone"]);
+    p.ok("rename", &["t", "u"]);
+    disk::trouble::AGAIN.set(again);
+    disk::trouble::BROKEN.set(broken);
+    disk::trouble::LEFT.set(Some(first));
+    p.host.change().commit(&|| Ok(())).map(drop)
+}
+
+#[test]
+fn a_disk_that_fails_from_one_step_on_is_told() {
+    let steps = (0..).find(|first| !is_told(&|p| work_in_two_parts(p, *first, None, true), &format!("from {first} on")));
+    assert!(steps > Some(8), "{steps:?}");
+}
+
+#[test]
+fn a_disk_that_fails_again_while_taking_back_is_told() {
+    for first in 0..10 {
+        for again in 0..12 {
+            is_told(&|p| work_in_two_parts(p, first, Some(again), false), &format!("{first} and {again}"));
         }
     }
 }

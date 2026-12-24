@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tanda_core::foreign::Closing;
 use tanda_core::{clock, hir, Change, Diag, End, Error, Extern, Host, Need, Sources, Span, Type, Value};
-use tanda_host::{Allow, LocalHost, Options, Project};
+use tanda_host::{Allow, LocalHost, Options, Project, TakenBack};
 use tanda_vm::Limits;
 
 /// For the machine and for the parser, which call themselves for what is nested. It is only reserved, and used as far as it is needed.
@@ -382,7 +382,7 @@ pub fn tests(script: &Script, set: &Settings, job: &Job) -> Result<Vec<Tested>, 
 }
 
 /// Takes back the last run that wrote files.
-pub fn undo(set: &Settings, job: &Job) -> Result<Vec<Change>, Error> {
+pub fn undo(set: &Settings, job: &Job) -> Result<TakenBack, Error> {
     job.last(|| tanda_host::undo(&set.root, &|| job.check()))
 }
 

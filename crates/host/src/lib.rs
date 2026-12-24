@@ -830,14 +830,23 @@ impl Drop for LocalHost {
     }
 }
 
+/// What `undo` did
+#[derive(Debug, Clone, PartialEq)]
+pub struct TakenBack {
+    pub changes: Vec<Change>,
+    /// Newer runs that stay, and their files
+    pub note: Option<String>,
+}
+
 /// Takes back the last run that wrote in this project, when its files are still as it left them, and says what changed. It waits
 /// for a run that is writing as long as `going` lets it.
-pub fn undo(root: &Path, going: tree::Going) -> Result<Vec<Change>, Error> {
+pub fn undo(root: &Path, going: tree::Going) -> Result<TakenBack, Error> {
     let root = dunce::canonicalize(root).map_err(|e| store::failure("open", &root.display().to_string(), &e))?;
     let part = |path: &Option<PathBuf>| -> Option<Part> { path.as_ref().map(|p| tree::part_of(p, u64::MAX)) };
     store::undo(&root, going, |files| {
         files.iter().map(|f| tree::change(&root, &f.path, None, part(&f.now).as_ref(), part(&f.back).as_ref())).collect()
     })
+    .map(|(changes, note)| TakenBack { changes, note })
 }
 
 /// Ends the programs that all runs of this process have started and wait for. For the end of the process, when nothing else is waited for.
