@@ -110,10 +110,10 @@ fn both_ends_talk() {
         fails(&p, "R010 this Tcp is closed", name, &more);
     }
     for bad in [0, -1, i64::MIN] {
-        fails(&p, "R004 read takes", "tcp.read", &[a.clone(), n(bad)]);
+        fails(&p, "R001 read takes", "tcp.read", &[a.clone(), n(bad)]);
     }
     for bad in [-0.1, f64::NAN, f64::NEG_INFINITY] {
-        fails(&p, "R004 wait takes", "tcp.wait", &[a.clone(), secs(bad)]);
+        fails(&p, "R001 wait takes", "tcp.wait", &[a.clone(), secs(bad)]);
     }
 }
 
@@ -297,6 +297,21 @@ fn packets() {
     ok(&p, "udp.reply", &[server.clone(), from, s("good")]);
     assert_eq!(data(at(&ok(&p, "udp.receive", one(&client)), 1)), b"good");
     fails(&p, "that address is IPv6", "udp.send_to", &[client, s("[::1]:9"), s("x")]);
+}
+
+#[test]
+fn what_began_on_this_computer_stays_there() {
+    let p = Project::new(&[]);
+    let to = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let port = to.local_addr().unwrap().port();
+    // 192.0.2.1 is an address for documentation, and nothing goes there.
+    let e = "R013 cannot send to 192.0.2.1:9: this Udp only reaches this computer";
+    let u = ok(&p, "udp", &[]);
+    ok(&p, "udp.send_to", &[u.clone(), s(&format!("localhost:{port}")), s("x")]);
+    fails(&p, e, "udp.send_to", &[u.clone(), s("192.0.2.1:9"), s("x")]);
+    ok(&p, "udp.send_to", &[u, s(&format!("127.0.0.1:{port}")), s("still works")]);
+    let l = ok(&p, "listen_udp", &[s("0")]);
+    fails(&p, e, "udp.send_to", &[l, s("192.0.2.1:9"), s("x")]);
 }
 
 #[test]

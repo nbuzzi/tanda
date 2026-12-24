@@ -229,3 +229,20 @@ needs net, listen("0.0.0.0:8080")
 listen("0.0.0.0:8080").port()
 --- 1
 R011 needs listen("0.0.0.0:8080") is more than what the user allowed; the option --allow-listen=0.0.0.0:8080 allows it
+
+=== par_map takes one item after the other inside of another, and with try and changes | --allow-net=127.0.0.1 --allow-listen=0
+needs listen("0"), net("127.0.0.1"), write("a")
+let l = listen("0");
+let address = f"127.0.0.1:{l.port()}";
+fn both(l: Listener, address: Str, i: Int) -> Bool {
+  if i == 0 { return l.wait(0.1); }
+  connect(address).close();
+  l.accept().close();
+  true
+}
+let inside = [0, 1].par_map(|n| if n == 0 { [0, 1].par_map(|i| both(l, address, i)) } else { [] });
+let changes = [0, 1].par_map(|i| { let _ = try { write("a", "") }; both(l, address, i) });
+(inside, changes)
+--- 0
+[[[false,true],[]],[false,true]]
++ a

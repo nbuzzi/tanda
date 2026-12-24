@@ -27,7 +27,7 @@ impl fmt::Display for Error {
     }
 }
 
-/// `R001` whole number out of range or divided by zero, `R002` index or key that is not there, `R003` field that is not in the data,
+/// `R001` number out of range or divided by zero, `R002` index or key that is not there, `R003` field that is not in the data,
 /// `R004` text or data that cannot be read as asked, `R005` assert, `R006` requires, `R007` ensures, `R008` fail() or an empty
 /// Option/Result, `R009` too much work, memory or depth, `R010` file, or something that
 /// was closed, `R011` not allowed, `R012` program or library, `R013` network, `R014` edit that does not fit in exactly one place.

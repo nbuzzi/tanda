@@ -366,7 +366,7 @@ impl LocalHost {
                 let Some(Value::Int(max)) = args.get(1) else { return Err(wrong()) };
                 let max = usize::try_from(*max).ok().filter(|n| *n > 0);
                 let max =
-                    max.ok_or_else(|| Error::new("R004", "read takes how many bytes to read at most, and that is 1 or more"))?.min(CHUNK);
+                    max.ok_or_else(|| Error::new("R001", "read takes how many bytes to read at most, and that is 1 or more"))?.min(CHUNK);
                 let mut buffer = vec![];
                 let read = self.always(&wait, || {
                     let mut input = lock(&tcp.input);
@@ -450,7 +450,7 @@ impl LocalHost {
     fn wait<S: Raw>(&self, wait: &Wait<S>, args: &[Value], step: impl FnMut() -> io::Result<()>) -> Result<Value, Error> {
         let Some(Value::Float(seconds)) = args.get(1) else { return Err(wrong()) };
         if seconds.is_nan() || *seconds < 0.0 {
-            return Err(Error::new("R004", format!("wait takes seconds, 0 or more, and not {seconds}")));
+            return Err(Error::new("R001", format!("wait takes seconds, 0 or more, and not {seconds}")));
         }
         // More than a clock can count is no end.
         let end = Duration::try_from_secs_f64(*seconds).ok().and_then(|time| Instant::now().checked_add(time));
@@ -507,20 +507,13 @@ impl LocalHost {
             let target = self.target(crate::text(args, 1)?, "send to")?;
             let shown = target.to_string();
             let all = self.aside(move || target.addresses())?.map_err(|why| network(format!("cannot send to {shown}: {why}")))?;
-            // One packet goes to one address, and nobody says if it came. Most servers have IPv4.
-            let family = udp.socket.get().and_then(|s| s.local_addr().ok()).map(|a| a.is_ipv4());
-            let fits = |a: &&SocketAddr| family.is_none_or(|v4| a.is_ipv4() == v4);
-            let to = all.iter().filter(fits).min_by_key(|a| !a.is_ipv4());
-            let to = *to.ok_or_else(|| {
-                let (own, other) = if family == Some(true) { ("IPv4", "IPv6") } else { ("IPv6", "IPv4") };
-                network(format!("cannot send to {shown}: this Udp uses {own}, and that address is {other}"))
-            })?;
             if udp.socket.get().is_none() {
-                let any = if to.is_ipv4() { IpAddr::V4(Ipv4Addr::UNSPECIFIED) } else { IpAddr::V6(Ipv6Addr::UNSPECIFIED) };
-                let socket = UdpSocket::bind((any, 0)).and_then(|s| s.set_nonblocking(true).map(|()| s));
+                let socket = UdpSocket::bind((own_address(&all), 0)).and_then(|s| s.set_nonblocking(true).map(|()| s));
                 // Another thread may have been first, and its socket is used then.
                 let _ = udp.socket.set(socket.map_err(|e| network(format!("cannot use UDP: {e}")))?);
             }
+            let own = udp.socket()?.local_addr().map_err(|e| network(format!("cannot use UDP: {e}")))?.ip();
+            let to = pick(own, &all).map_err(|why| network(format!("cannot send to {shown}: this Udp {why}")))?;
             lock(&udp.peers).add(to);
             return self.send(&udp, to, data);
         }
@@ -581,6 +574,28 @@ impl LocalHost {
         })?;
         sent.map(|_| Value::Unit).map_err(|e| network(format!("cannot send to {}: {e}", show(to))))
     }
+}
+
+/// Where a Udp gets its port when it sends to one of these first. A packet to this computer opens no port to others, so no firewall asks.
+/// Most servers have IPv4, so that comes first.
+fn own_address(all: &[SocketAddr]) -> IpAddr {
+    match all.iter().map(|a| a.ip().to_canonical()).min_by_key(|ip| !ip.is_ipv4()) {
+        Some(IpAddr::V6(ip)) if ip.is_loopback() => Ipv6Addr::LOCALHOST.into(),
+        Some(IpAddr::V6(_)) => Ipv6Addr::UNSPECIFIED.into(),
+        Some(IpAddr::V4(ip)) if !ip.is_loopback() => Ipv4Addr::UNSPECIFIED.into(),
+        _ => Ipv4Addr::LOCALHOST.into(),
+    }
+}
+
+/// The address that a Udp with this one of its own can send to. One packet goes to one address, and nobody says if it came.
+fn pick(own: IpAddr, all: &[SocketAddr]) -> Result<SocketAddr, String> {
+    let mut same = all.iter().map(|a| SocketAddr::new(a.ip().to_canonical(), a.port())).filter(|a| a.is_ipv4() == own.is_ipv4()).peekable();
+    if same.peek().is_none() {
+        let (own, other) = if own.is_ipv4() { ("IPv4", "IPv6") } else { ("IPv6", "IPv4") };
+        return Err(format!("uses {own}, and that address is {other}"));
+    }
+    let to = same.find(|a| !own.is_loopback() || a.ip().is_loopback());
+    to.ok_or_else(|| "only reaches this computer, because it began here: use another one for others".into())
 }
 
 fn port(address: io::Result<SocketAddr>) -> Result<Value, Error> {
@@ -684,6 +699,21 @@ impl Target {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tanda_core::Host as _;
+
+    #[test]
+    fn a_first_packet_to_this_computer_opens_nothing_to_others() {
+        let dir = tempfile::tempdir().unwrap();
+        let options = crate::Options { root: dir.path().into(), net: crate::Allow::All, ..Default::default() };
+        let host = LocalHost::new(options).unwrap();
+        host.declare(&[tanda_core::Need { effect: Effect::Net, scope: vec![] }]).unwrap();
+        for to in ["127.0.0.1:9", "localhost:9", "[::ffff:127.0.0.1]:9"] {
+            let u = host.udp().unwrap();
+            host.packets("udp.send_to", &[u.clone(), Value::str(to), Value::str("x")]).unwrap();
+            let udp = host.open.get::<Udp>(&u).unwrap().unwrap();
+            assert!(udp.socket().unwrap().local_addr().unwrap().ip().is_loopback(), "{to}");
+        }
+    }
 
     #[test]
     fn addresses_are_read_strictly() {
