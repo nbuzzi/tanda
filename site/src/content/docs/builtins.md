@@ -1,12 +1,12 @@
 ---
 title: Builtin functions
-description: All 234 builtin functions and methods, with their types and what they touch.
+description: All 243 builtin functions and methods, with their types and what they touch.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 234. `tanda builtins WORD` finds the same in the terminal.
+This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 243. `tanda builtins WORD` finds the same in the terminal.
 
 `[T].map(fn(T) -> U) -> [U]` is a method: it is called as `xs.map(f)`. `T`, `U`, `K`, `V` and `E` stand for any type. A function without a dot in front can also be called as a method of its first argument: `read(p)` and `p.read()` are the same. A range works wherever a list of Int does.
 
@@ -298,7 +298,7 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-udp-wait">Udp.<b>wait</b>(Float) <i>-&#62;</i> Bool</code> | `read` | Waits this many seconds at most, and tells whether there is a packet. |
 | <code id="fn-udp-port">Udp.<b>port</b>() <i>-&#62;</i> Int</code> | `read` | Its port. One from `udp()` has a port after its first packet. |
 
-## Everything that stays open: Tcp, Listener, Udp, Window, Image
+## Everything that stays open: Tcp, Listener, Udp, Window, Image, Playing
 
 | Form | Touches | What it does |
 |---|---|---|
@@ -330,6 +330,20 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-window-image">Window.<b>image</b>(Image, Float, Float)</code> | `read` | Draws a picture that `image` made, with its left upper corner here. |
 | <code id="fn-window-view">Window.<b>view</b>() <i>-&#62;</i> (Float, Float, Float)</code> | `read` | Where the canvas stands in the window: left, top and scale, in pixels of the window. For a library that draws into the window; it changes with the size of the window. |
 | <code id="fn-window-handle">Window.<b>handle</b>() <i>-&#62;</i> Ptr</code> | `lib` | The number of the window in the system, for a library that draws into it: the HWND on Windows. It is `Ptr::NULL` in a test. |
+
+## Sound: Sound, Playing
+
+| Form | Touches | What it does |
+|---|---|---|
+| <code id="fn-sound"><b>sound</b>(Bytes) <i>-&#62;</i> Sound</code> | `read` | A sound from the Bytes of a WAV file: `sound(read_bytes("shot.wav"))`. 8, 16, 24 or 32 bits or float, with one or two channels. Error R004 for anything else, such as MP3. |
+| <code id="fn-tone"><b>tone</b>(Str, Float, Float) <i>-&#62;</i> Sound</code> | `read` | A sound without a file: `tone("square", 660.0, 0.15)` with a wave, its pitch in Hz and its seconds, 60 at most. `"sine"` is soft, `"square"` sharp and `"noise"` has no pitch. It gets softer until its end. |
+| <code id="fn-sound-play">Sound.<b>play</b>(Float) <i>-&#62;</i> Playing</code> | `sound` | Starts the sound and does not wait. The volume 1.0 is as it was recorded, and 10.0 the most. It needs the option `--allow-sound`. Without a device it is no error, and in a test nothing is heard. |
+| <code id="fn-sound-play_loop">Sound.<b>play_loop</b>(Float) <i>-&#62;</i> Playing</code> | `sound` | The same, again and again until `p.stop()`: for music. |
+| <code id="fn-playing-volume">Playing.<b>volume</b>(Float)</code> | `read` | Changes the volume while it plays. |
+| <code id="fn-playing-side">Playing.<b>side</b>(Float)</code> | `read` | From which side it is heard: -1.0 is left, 1.0 is right. |
+| <code id="fn-playing-stop">Playing.<b>stop</b>()</code> | `read` | Ends it. After its end this and all other methods do nothing. |
+| <code id="fn-playing-is_playing">Playing.<b>is_playing</b>() <i>-&#62;</i> Bool</code> | `read` | Tells whether it still plays. |
+| <code id="fn-playing-finish">Playing.<b>finish</b>()</code> | `read` | Waits until its end: `tone("sine", 880.0, 0.3).play(0.5).finish();`. Error R010 for one that repeats. |
 
 ## Records that builtins give back
 

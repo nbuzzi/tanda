@@ -40,6 +40,7 @@ needs env("CI")
 | `env` | variables del entorno | nombres | `--allow-env=CI` |
 | `lib` | bibliotecas del sistema | nombres, como `"user32"`, o rutas | `--allow-lib=user32` |
 | `window` | ventanas en la pantalla, con lo que se escribe en ellas | nada | `--allow-window` |
+| `sound` | reproducir sonido | nada | `--allow-sound` |
 
 - `needs` va en el nivel superior y puede aparecer varias veces. Se suman todos.
 - Una palabra sin paréntesis abarca todo lo de su clase que el usuario permite. El mensaje de C060 propone esa forma cuando una ruta o un nombre recién se conoce al ejecutar.
