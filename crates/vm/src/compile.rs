@@ -5,6 +5,7 @@
 //! the reading instruction disturbs it.
 use crate::code::*;
 use crate::info::{heap, indexes, Info};
+use std::collections::HashMap;
 use std::mem::replace;
 use std::ptr::null;
 use std::sync::Arc;
@@ -20,21 +21,30 @@ use tanda_std::Lib;
 const MAX_REGS: usize = 65_000;
 
 pub fn compile<'e>(hir: &'e hir::Program, main: &'e Func) -> Result<Code, Error> {
-    let mut c = Compiler { hir, funcs: vec![None; hir.funcs.len()], ..Compiler::new(hir) };
+    let mut c = Compiler::new(hir);
     let proto = c.proto(main.params, true);
     c.queue.push((proto, Job::Func(main)));
-    while let Some((proto, job)) = c.queue.pop() {
-        c.function(proto, job);
-        if let Some(error) = c.error.take() {
-            return Err(error);
-        }
+    c.finish()
+}
+
+/// The program and all of its functions, each one after the program at its own position. Refuses types with more than `levels` inside of
+/// each other.
+pub fn compile_all(hir: &hir::Program, levels: usize) -> Result<Code, Error> {
+    let mut c = Compiler::new(hir);
+    c.levels = Some((levels, HashMap::new()));
+    let proto = c.proto(0, true);
+    c.queue.push((proto, Job::Func(&hir.main)));
+    for (i, f) in (0..).zip(&hir.funcs) {
+        let proto = c.func(i);
+        // It may be called with arguments that nobody else holds on to.
+        c.out.protos[proto as usize].owns = f.types.iter().any(heap);
+        c.span = f.span;
+        f.types.iter().chain([&f.result]).for_each(|ty| c.shallow(ty));
     }
-    // The statements of the program run once. In a function `par_map` can run inside of `par_map`.
-    c.out.deep |= c.out.protos.iter().skip(1).any(|p| p.does.maps);
-    if !c.out.verify() {
-        c.broken("instructions that do not hold together");
+    if let Some(error) = c.error.take() {
+        return Err(error);
     }
-    c.error.map_or(Ok(c.out), Err)
+    c.finish()
 }
 
 /// Where the value of an expression goes.
@@ -81,6 +91,8 @@ enum Next {
 }
 
 struct Around {
+    /// The whole loop: where its turns are counted
+    span: Span,
     breaks: Vec<usize>,
     next: Next,
     trys: u32,
@@ -116,6 +128,8 @@ struct Compiler<'e> {
     hir: &'e hir::Program,
     out: Code,
     funcs: Vec<Option<u32>>,
+    /// The most levels that a type may have, when there is a limit, and those of the records and enums that were seen
+    levels: Option<(usize, HashMap<*const (), usize>)>,
     queue: Vec<(u32, Job<'e>)>,
     shapes: Vec<*const Fields>,
     scope: Scope,
@@ -138,7 +152,8 @@ impl<'e> Compiler<'e> {
         Compiler {
             hir,
             out: Code::default(),
-            funcs: vec![],
+            funcs: vec![None; hir.funcs.len()],
+            levels: None,
             queue: vec![],
             shapes: vec![],
             scope,
@@ -151,6 +166,21 @@ impl<'e> Compiler<'e> {
             owns: false,
             error: None,
         }
+    }
+
+    fn finish(mut self) -> Result<Code, Error> {
+        while let Some((proto, job)) = self.queue.pop() {
+            self.function(proto, job);
+            if let Some(error) = self.error.take() {
+                return Err(error);
+            }
+        }
+        // The statements of the program run once. In a function `par_map` can run inside of `par_map`.
+        self.out.deep |= self.out.protos.iter().skip(1).any(|p| p.does.maps);
+        if !self.out.verify() {
+            self.broken("instructions that do not hold together");
+        }
+        self.error.map_or(Ok(self.out), Err)
     }
 
     // Functions
@@ -339,6 +369,16 @@ impl<'e> Compiler<'e> {
         }
     }
 
+    /// Keeps to the limit for types inside of each other.
+    fn shallow(&mut self, ty: &Type) {
+        if let Some((most, known)) = &mut self.levels {
+            if levels(ty, known) > *most {
+                let why = format!("a type with more than {most} levels inside of each other");
+                self.error = Some(Error { span: Some(self.span), ..Error::new("R009", why) });
+            }
+        }
+    }
+
     // Expressions
 
     /// Runs `e` and puts its value there.
@@ -346,6 +386,7 @@ impl<'e> Compiler<'e> {
         let (span, mark) = (replace(&mut self.span, e.span), self.next);
         self.out.deep |= e.ty == Type::Json;
         self.owns |= heap(&e.ty);
+        self.shallow(&e.ty);
         self.expr(e, dst);
         self.next = mark;
         self.span = span;
@@ -497,14 +538,16 @@ impl<'e> Compiler<'e> {
             ExprKind::For { pat, iter, body } => self.for_each(pat, iter, body, dst),
             ExprKind::Break | ExprKind::Continue => {
                 let Some(around) = self.scope.loops.last() else { return self.broken("no loop here") };
-                let (trys, bound) = (around.trys, around.bound);
+                let (trys, bound, whole) = (around.trys, around.bound, around.span);
                 self.end_trys(trys);
                 self.clear(bound);
                 let back = match around_next(&self.scope.loops) {
                     Some(top) if matches!(e.kind, ExprKind::Continue) => Some(top),
                     _ => None,
                 };
+                let span = replace(&mut self.span, whole);
                 let at = self.emit(back.map_or(Op::Jump { to: 0 }, |to| Op::Loop { to }));
+                self.span = span;
                 if let (Some(around), None) = (self.scope.loops.last_mut(), back) {
                     match &mut around.next {
                         Next::Jumps(jumps) if matches!(e.kind, ExprKind::Continue) => jumps.push(at),
@@ -610,14 +653,26 @@ impl<'e> Compiler<'e> {
             ExprKind::RangeToList(a) => {
                 let o = self.operand(a, &[]);
                 self.emit(Op::RangeToList(d, o.reg));
+                self.emit(Op::Cost(d));
             }
             ExprKind::ToJson(a) => {
+                let counts = !matches!(a.kind, ExprKind::Const(_));
                 if matches!(a.ty, Type::Json | Type::Int | Type::Str | Type::Bool | Type::Never) {
-                    return self.go(a, Dst::Reg(d));
+                    self.go(a, Dst::Reg(d));
+                    if a.ty == Type::Str && counts {
+                        self.emit(Op::Cost(d));
+                    }
+                    return;
                 }
                 let t = self.temp();
                 self.go(a, Dst::Reg(t));
-                self.emit(Op::ToJson { d, a: t, convert: !is_json(&a.ty) });
+                self.emit(match is_json(&a.ty) {
+                    Some(false) => Op::Move(d, t),
+                    kind => Op::ToJson { d, a: t, convert: kind.is_none() },
+                });
+                if counts {
+                    self.emit(Op::Cost(d));
+                }
             }
             ExprKind::Call(func, args) => {
                 let func = self.func(*func);
@@ -758,15 +813,26 @@ impl<'e> Compiler<'e> {
                     Part::Value(e, format) => regs.next().map(|o| PartCode::Reg(o.reg, format.clone(), o.temp && heap(&e.ty))),
                 });
                 let parts = parts.collect();
-                self.join(d, parts);
+                self.join(d, parts, Price::Whole);
             }
             _ => self.go(e, Dst::Reg(d)),
         }
     }
 
-    fn join(&mut self, d: R, parts: Vec<PartCode>) {
-        self.out.parts.push(parts);
+    fn join(&mut self, d: R, parts: Vec<PartCode>, price: Price) {
+        self.out.parts.push((parts, price));
         self.emit(Op::Join { d, parts: self.out.parts.len() as u32 - 1 });
+    }
+
+    /// A text from the parts of a chain of `+`, of which those from `from` on count.
+    fn chained(&mut self, d: R, parts: &[&'e Expr], from: usize) {
+        let regs = self.operands(parts);
+        let parts = regs.iter().zip(parts).map(|(o, e)| match &e.kind {
+            ExprKind::Const(Value::Str(text)) => PartCode::Text(text.clone()),
+            _ => PartCode::Reg(o.reg, None, o.temp),
+        });
+        let parts = parts.collect();
+        self.join(d, parts, Price::Parts { from });
     }
 
     fn shape(&mut self, fields: &Arc<Fields>) -> u32 {
@@ -815,13 +881,7 @@ impl<'e> Compiler<'e> {
                     return self.append(d, &parts[1..]);
                 }
                 if *ty == Type::Str {
-                    let regs = self.operands(&parts);
-                    let parts = regs.iter().zip(&parts).map(|(o, e)| match &e.kind {
-                        ExprKind::Const(Value::Str(text)) => PartCode::Text(text.clone()),
-                        _ => PartCode::Reg(o.reg, None, o.temp),
-                    });
-                    let parts = parts.collect();
-                    return self.join(d, parts);
+                    return self.chained(d, &parts, 1);
                 }
                 let t = self.temp();
                 self.go(parts[0], Dst::Reg(t));
@@ -841,7 +901,8 @@ impl<'e> Compiler<'e> {
         }
     }
 
-    /// Adds `parts` at the end of the text or list in `d`, after all of them have run.
+    /// Adds `parts` at the end of the text or list in `d`, after all of them have run. Each instruction counts the weight of its part;
+    /// a list that is written there with few items weighs nothing.
     fn append(&mut self, d: R, parts: &[&'e Expr]) {
         let mut ready = vec![];
         for (i, part) in parts.iter().enumerate() {
@@ -928,10 +989,29 @@ impl<'e> Compiler<'e> {
                 (Some(op), ty) => self.arithmetic(op, ty, slot, slot, value),
             };
         }
-        let (path, used) = self.path(place, &[value]);
+        // `x.y += a + b` is one chain, like `x += a + b`.
+        let mut parts = vec![];
+        match (op, &value.ty) {
+            (Some(BinOp::Add), Type::Str | Type::List(_)) => chain(value, &mut parts),
+            _ => parts.push(value),
+        }
+        let (path, used) = self.path(place, &parts);
         let v = self.temp();
-        self.go(value, Dst::Reg(v));
-        self.out.sets.push(SetCode { path, op, json: value.ty == Type::Json });
+        match (&parts[..], &value.ty) {
+            ([_], ty) => {
+                self.go(value, Dst::Reg(v));
+                if op == Some(BinOp::Add) && matches!(ty, Type::Str | Type::List(_)) {
+                    self.emit(Op::Cost(v));
+                }
+            }
+            (_, Type::Str) => self.chained(v, &parts, 0),
+            _ => {
+                self.emit(Op::NewList(v));
+                self.append(v, &parts);
+            }
+        }
+        let json = (value.ty == Type::Json).then(|| inside(&path));
+        self.out.sets.push(SetCode { path, op, json });
         let span = replace(&mut self.span, place.span);
         self.emit(Op::Set { slot, v, path: self.out.sets.len() as u32 - 1 });
         self.span = span;
@@ -1021,7 +1101,8 @@ impl<'e> Compiler<'e> {
                 (ExprKind::Const(k), _) => Some((b, k)),
                 _ => None,
             };
-            if let Some((e, k)) = sides {
+            // One that weighs something is compared like a variable, which counts it.
+            if let Some((e, k)) = sides.filter(|(_, k)| crate::values::weight(k) == 0) {
                 let o = self.operand(e, &[]);
                 let (a, k, free) = (o.reg, self.add_const(k.clone()), o.temp && heap(&e.ty));
                 jumps.push(self.emit(match test {
@@ -1167,7 +1248,7 @@ impl<'e> Compiler<'e> {
     // Loops
 
     fn enter(&mut self, next: Next) {
-        self.scope.loops.push(Around { breaks: vec![], next, trys: self.scope.trys, bound: self.bound.len() });
+        self.scope.loops.push(Around { span: self.span, breaks: vec![], next, trys: self.scope.trys, bound: self.bound.len() });
     }
 
     /// The jumps of `break`, and those of `continue`.
@@ -1220,11 +1301,11 @@ impl<'e> Compiler<'e> {
         }
     }
 
-    /// Runs what a loop goes over. With `lazy` a list made from a range is not made.
+    /// Runs what a loop goes over. With `lazy` a list made from a range is not made. Otherwise it is, and that is not counted either.
     fn over(&mut self, list: &'e Expr, lazy: bool) -> Iter {
         let (state, position) = (self.temp(), self.temp());
         let list = match &list.kind {
-            ExprKind::RangeToList(range) if lazy => range,
+            ExprKind::RangeToList(range) => range,
             _ => list,
         };
         let kind = match (&list.ty, &list.kind) {
@@ -1243,7 +1324,9 @@ impl<'e> Compiler<'e> {
         };
         self.go(list, Dst::Reg(state));
         let kind = if kind == Kind::Ints && !lazy {
+            let span = replace(&mut self.span, list.span);
             self.emit(Op::RangeToList(state, state));
+            self.span = span;
             Kind::Items
         } else {
             kind
@@ -1278,7 +1361,8 @@ impl<'e> Compiler<'e> {
                 let end = self.jump();
                 self.land([more]);
                 self.emit(Op::Tuple { d, start: k, n: 2 });
-                self.emit(Op::Loop { to });
+                // The turn was counted by the instruction that gave the pair.
+                self.emit(Op::Jump { to });
                 self.land([end]);
             }
         }
@@ -1448,7 +1532,7 @@ impl<'e> Compiler<'e> {
             _ => None,
         };
         let start = single.map_or_else(|| self.window(args), |o| o.reg);
-        self.out.calls.push(CallCode { builtin: b, lib, types: types.to_vec(), args: args.len(), path });
+        self.out.calls.push(CallCode { builtin: b, lib, cost: builtins::cost(b.name), types: types.to_vec(), args: args.len(), path });
         let call = self.out.calls.len() as u32 - 1;
         match change {
             Some(place) => self.emit(Op::Change { d, slot: self.reg(place.slot), start, call }),
@@ -1496,6 +1580,8 @@ impl<'e> Compiler<'e> {
             }
             ("list.par_map", [list, f]) => {
                 let t = self.temp();
+                // Like the other loops it goes over a range itself.
+                let list = if let ExprKind::RangeToList(range) = &list.kind { range } else { list };
                 self.go(list, Dst::Reg(t));
                 let o = self.operand(f, &[]);
                 self.emit(Op::ParMap { d, list: t, f: o.reg });
@@ -1613,13 +1699,37 @@ fn chain<'e>(e: &'e Expr, parts: &mut Vec<&'e Expr>) {
     }
 }
 
-/// Whether a value of this type already has the form of Json data.
-fn is_json(ty: &Type) -> bool {
+/// How many values of this type can be inside of each other, without what Json data and functions hold.
+fn levels(ty: &Type, known: &mut HashMap<*const (), usize>) -> usize {
+    let mut most = |types: &mut dyn Iterator<Item = &Type>| 1 + types.map(|ty| levels(ty, known)).max().unwrap_or(0);
+    let (at, found) = match ty {
+        Type::List(a) | Type::Option(a) => return most(&mut [&**a].into_iter()),
+        Type::Map(a, b) | Type::Result(a, b) => return most(&mut [&**a, &**b].into_iter()),
+        Type::Tuple(items) => return most(&mut items.iter()),
+        Type::Record(shape) => (Arc::as_ptr(shape).cast(), known.get(&Arc::as_ptr(shape).cast()).copied()),
+        Type::Enum(of) => (Arc::as_ptr(of).cast(), known.get(&Arc::as_ptr(of).cast()).copied()),
+        _ => return 0,
+    };
+    found.unwrap_or_else(|| {
+        let found = match ty {
+            Type::Record(shape) => shape.fields.iter().map(|(_, ty)| levels(ty, known)).max(),
+            Type::Enum(of) => of.variants.iter().flat_map(|(_, types)| types).map(|ty| levels(ty, known)).max(),
+            _ => None,
+        };
+        known.insert(at, 1 + found.unwrap_or(0));
+        1 + found.unwrap_or(0)
+    })
+}
+
+/// None when a value of this type does not have the form of Json data yet. Otherwise whether there is Json inside, so that only the
+/// value knows how deep it is.
+fn is_json(ty: &Type) -> Option<bool> {
     match ty {
-        Type::Json | Type::Int | Type::Str | Type::Bool => true,
+        Type::Json => Some(true),
+        Type::Int | Type::Str | Type::Bool => Some(false),
         Type::List(item) => is_json(item),
-        Type::Map(k, v) => **k == Type::Str && is_json(v),
-        _ => false,
+        Type::Map(k, v) if **k == Type::Str => is_json(v),
+        _ => None,
     }
 }
 

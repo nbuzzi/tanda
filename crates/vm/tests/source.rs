@@ -1,7 +1,7 @@
 //! Programs as they are written, through the parser and the checker.
 mod common;
 use common::Memory;
-use tanda_core::Error;
+use tanda_core::{Error, Value};
 use tanda_vm::{run, run_test, Limits};
 
 fn compiled(source: &str) -> tanda_core::hir::Program {
@@ -71,4 +71,89 @@ fn tests_of_a_program() {
     let test = |i| run_test(&program, i, &Memory::default(), &Limits::default()).map_err(|e| e.to_string());
     assert_eq!(test(0), Ok(()));
     assert_eq!(test(1), Err("R005 assert two() + 1 == 2: left is 3, right is 2".into()));
+}
+
+/// However well the deep part is hidden: what goes through data calls itself for each level.
+#[test]
+fn data_is_never_deeper_than_its_limit() {
+    for (source, at) in [
+        ("let mut j: Json = 1; for i in 0..300 { j = [[0], j, [0], [0], [0], [0]]; } 1", "[[0], j, [0], [0], [0], [0]]"),
+        ("struct S { j: Json } let mut s = S { j: 1 }; for i in 0..300 { let new: Json = [s.j]; s.j = new; } 1", "[s.j]"),
+        ("struct S { j: Json } let mut s = S { j: {a: 1} }; for i in 0..300 { s.j[\"a\"] = s.j; } 1", "s.j[\"a\"]"),
+        ("let mut j: Json = {:}; for i in 0..300 { let old = j; j.set(\"b\", 1); j.set(\"a\", [old]); } 1", "j.set(\"a\", [old])"),
+        ("let one: Json = 1; let mut rows: [Json] = [one]; for i in 0..300 { let j: Json = rows; rows = [j]; } 1", "rows"),
+    ] {
+        assert_eq!(show(source), format!("R009 data nested more than 256 levels | {at}"), "{source}");
+    }
+    // 256 levels are fine, and the same part many times is not counted again and again.
+    assert_eq!(show("let mut j: Json = 1; for i in 0..255 { j = [[0], j]; } 1"), "1");
+    assert_eq!(show("let mut j: Json = 1; for i in 0..200 { j = [j, j]; } 1"), "1");
+    assert_eq!(show("let mut j: Json = 1; for i in 0..255 { j = [j]; } let mut k: Json = {a: 1}; k[\"a\"] = j; 1"), "1");
+}
+
+/// `Machine` does not check its arguments, and its fast part reads registers without looking. A wrong value may end in an error or a panic,
+/// and both leave a machine that works.
+#[test]
+fn a_machine_survives_wrong_values() {
+    let source = "struct P { x: Int, y: [Int] }
+fn ints(a: Int, b: Int) -> Int { let mut n = a; for i in 0..b { if i < a { n += i * 2; } } while n > 100 { n = n / 2; } n % 7 }
+fn floats(a: Float, b: Float) -> Float { if a < b { a * b - 1.5 } else { -a / b } }
+fn texts(a: Str, b: Str) -> Str { let mut t = a; for c in b { t += c + b; } if t == a { a } else { f\"{t}{b}\"[1..] } }
+fn lists(a: [Int], b: [Int]) -> [Int] { let mut xs = a + b; xs.push(b[0]); xs[0] += a[0]; xs.sort_by(|x| -x).map(|x| x + b.len()) }
+fn records(a: P, b: P) -> Int { let mut p = a; p.x += b.x; p.y.push(1); match b { P { x: 1, y } => y[0], _ => p.y.len() } }
+fn options(a: Option<Int>, b: Option<Int>) -> Option<Int> { Some(a? + b.or(1)) }
+fn maps(a: {Str: Int}, b: {Str: Int}) -> Int { let mut m = a; for (k, v) in b { m[k] = v; } m[\"a\"] + b.get(\"a\").or(0) }
+fn functions(a: fn(Int) -> Int, b: fn(Int) -> Int) -> [Int] { [a(1), b(2)].map(a) }
+fn work(a: Json, b: Json) -> Str { let mut j = a; j.k = b; for x in b { print(x); } j.to_json() }
+fn both(a: Int, b: [Int]) -> [Int] { b.par_map(|x| x + a) }";
+    let program = compiled(source);
+    let compiled = tanda_vm::Compiled::new(&program).unwrap();
+    let foreign = run(&compiled_program_with_a_function(), &Memory::default(), &Limits::default()).unwrap();
+    let values = [
+        Value::Unit,
+        Value::Bool(true),
+        Value::Int(3),
+        Value::Float(0.5),
+        Value::str("text"),
+        Value::Bytes(Default::default()),
+        Value::Range(0, 3),
+        Value::list(vec![]),
+        Value::list(vec![Value::Int(1), Value::str("a")]),
+        Value::Map(Default::default()),
+        Value::Tuple(vec![Value::Int(1)].into()),
+        Value::None,
+        Value::some(Value::Int(1)),
+        Value::Err(Value::Unit.into()),
+        Value::Null,
+        Value::Func(std::sync::Arc::new(5)),
+        foreign,
+    ];
+    let mut machine = tanda_vm::Machine::default();
+    let limits = Limits { steps: 10_000, ..Limits::default() };
+    std::panic::set_hook(Box::new(|_| {}));
+    for func in 0..program.funcs.len() {
+        for a in &values {
+            for b in &values {
+                let args = [a.clone(), b.clone()];
+                let call = || machine.call(&compiled, func, args.into_iter(), &Memory::default(), &limits);
+                drop(std::panic::catch_unwind(std::panic::AssertUnwindSafe(call)));
+                let good = machine.call(&compiled, 0, [Value::Int(5), Value::Int(3)].into_iter(), &Memory::default(), &limits);
+                assert_eq!(good.unwrap(), Value::Int(4), "after {a:?} and {b:?}");
+            }
+        }
+    }
+    drop(std::panic::take_hook());
+    assert!(machine.call(&compiled, 0, [Value::Int(5)].into_iter(), &Memory::default(), &limits).is_err());
+    assert!(machine.call(&compiled, 99, [].into_iter(), &Memory::default(), &limits).is_err());
+}
+
+/// Its value is a function with a number that the other program does not have.
+fn compiled_program_with_a_function() -> tanda_core::hir::Program {
+    let many: String = (0..50).map(|i| format!("fn f{i}(n: Int) -> Int {{ n }} ")).collect();
+    let used: Vec<String> = (0..50).map(|i| format!("f{i}")).collect();
+    let mut program = compiled(&format!("{many} let n = [{}]; 1", used.join(", ")));
+    // The checker does not let a function be the value of a program.
+    let last = common::e(tanda_core::hir::ExprKind::FuncRef(49), tanda_core::Type::Unit);
+    program.main.body = common::block(vec![program.main.body.clone(), last]);
+    program
 }

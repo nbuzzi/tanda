@@ -7,6 +7,7 @@ For whoever changes it. [AGENTS.md](../AGENTS.md) has the commands and the steps
 ```mermaid
 flowchart TD
   cli["cli<br>options, one run, output, MCP"]
+  embed["embed<br>load once, call many times"]
   syntax["syntax<br>text to ast"]
   check["check<br>ast to hir"]
   vm["vm<br>hir to value"]
@@ -15,6 +16,7 @@ flowchart TD
   core["core<br>ast, hir, types, values, builtins, codes, trait Host"]
 
   cli --> syntax & check & vm & std & host
+  embed --> syntax & check & vm
   check --> std
   vm --> std
   syntax --> core
@@ -24,7 +26,7 @@ flowchart TD
 ```
 
 An arrow means "uses". `vm` does not know `host`: it gets something that has the trait `Host` of `core`. The tests of the machine give it one in memory, and a program that embeds Tanda can give it its own.
-Everything in `crates/` uses `core`; the drawing leaves two of these arrows out.
+Everything in `crates/` uses `core`; the drawing leaves three of these arrows out.
 
 ## From text to output
 
@@ -64,6 +66,9 @@ The text of the value is made before `commit`, so that a value that cannot be sh
 
 `check` and `vm` get a stack of their own, because programs nest deeper than a normal thread allows.
 
+`embed` stops this chain in the middle: `Program::load` goes as far as the instructions, for all functions, and each call begins there with values of the host, on its own thread. [embedding.md](embedding.md) says what that guarantees.
+Values that come in are checked against the types of the function, because the machine believes the types of the checker.
+
 ## One table for all builtins
 
 `core/src/builtins.rs` has one line for each builtin: name, signature, who runs it, effect, a few words. The checker takes types and effects from it, the machine finds the code by the name, `tanda builtins`, the
@@ -79,6 +84,12 @@ description of the MCP tool and the page of the website are made from it. Tests 
 
 A `Value` is small, and what is large is behind an `Arc`: handing it on copies a pointer. A change copies the contents only when somebody else still has them. So values behave as if they were always copied, and
 a loop with `push` stays cheap. `vm/src/info.rs` finds the last use of a variable, where the value can be handed over instead of shared. When a program is slower than it should be, look there first: one owner too many turns a loop over `n` into `n²`.
+
+## Steps
+
+[SPEC.md](../SPEC.md) says in section 7 what a step is, and native code will have to count the same. So the count in `vm/src/exec.rs` depends on the program and its data, and on nothing that the machine decides. `pay` counts. `hurry` is for work
+that only comes from how the machine does something, such as copying a shared list: it brings the next look at the clock closer. An instruction that is a shortcut for several operations has to count what they would have counted, and
+`vm/tests/compare.rs` finds out when it does not.
 
 ## Files
 
@@ -123,9 +134,9 @@ care, and measure with `bench/agents`.
 ## What holds it back
 
 - One value has a limit, and all memory together has none.
-- The limit of work is in seconds, so the same program can end on one computer and not on another.
+- The limit of work is in seconds unless `--steps` is given, so the same program can end on one computer and not on another.
 - A file is read whole. A file larger than 100 MB is refused, and no option changes that.
 - The machine is an interpreter.
-- No crate is published for others to use, and their functions change without notice.
+- No crate is published for others to use, and their functions change without notice. `embed` is the one that is made for others.
 
 [ROADMAP.md](../ROADMAP.md) says what comes of that.

@@ -1,6 +1,7 @@
 //! What instructions do with values, apart from numbers.
 use crate::code::{How, StepCode};
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::fmt::{self, Write};
 use std::mem::take;
 use std::sync::{Arc, OnceLock};
@@ -40,7 +41,7 @@ pub fn owns(value: &Value) -> bool {
     !matches!(value, Unit | Bool(_) | Int(_) | Float(_) | Range(..) | None | Null)
 }
 
-/// A measure of the work that something with all of this value takes, in steps of the machine.
+/// The weight of a value, as in SPEC.md, section 7: what it costs in steps to do something with all of it.
 pub fn weight(value: &Value) -> usize {
     match value {
         Value::Str(s) => s.len() / 1024,
@@ -229,10 +230,12 @@ pub fn set(root: &mut Value, path: &[StepCode], op: Option<BinOp>, value: Value,
     match (op, &mut *place, value) {
         (None, place, value) => *place = value,
         (Some(BinOp::Add), Value::List(list), Value::List(more)) => {
-            *cost += more.len() / 32;
             items(list, more.len(), cost).extend(more.iter().cloned());
         }
-        (Some(BinOp::Add), Value::Str(a), Value::Str(b)) => *a = joined(a, &b),
+        (Some(BinOp::Add), Value::Str(a), Value::Str(b)) => {
+            *cost += a.len() / 1024;
+            *a = joined(a, &b);
+        }
         (Some(op), Value::Int(a), Value::Int(b)) => *a = whole(op, *a, b)?,
         (Some(op), Value::Float(a), Value::Float(b)) => *a = float(op, *a, b),
         _ => return Err(fault("two values that can be added")),
@@ -342,23 +345,60 @@ pub fn set_field(value: &mut Value, i: usize, new: Value) -> Result<(), Fault> {
     Ok(())
 }
 
-/// Looks for data nested too deeply along one way down. Data grows deep one level at a time, so it is noticed long before it matters,
-/// and the cost does not depend on its size.
-pub fn nested(value: &Value) -> Result<(), Fault> {
-    let inside = |v: &&Value| matches!(v, Value::List(_) | Value::Map(_));
-    let mut at = value;
-    for _ in 0..MAX_NESTED {
-        let next = match at {
-            Value::List(items) => items.iter().take(4).chain(items.last()).find(inside),
-            Value::Map(map) => map.values().take(4).chain(map.last().map(|(_, v)| v)).find(inside),
-            _ => None,
-        };
-        match next {
-            Some(next) => at = next,
-            None => return Ok(()),
-        }
+/// Refuses Json data of more than `MAX_NESTED` levels, when `above` levels are around it. Everything that goes through data calls itself
+/// for each level, so nothing deeper may ever exist: a stack of the documented size would not be enough to free it. Adds to `cost`
+/// the work of looking.
+pub fn nested(value: &Value, above: usize, cost: &mut usize) -> Result<(), Fault> {
+    if !matches!(value, Value::List(_) | Value::Map(_)) {
+        return Ok(());
     }
-    Err(error("R009", format!("data nested more than {MAX_NESTED} levels")))
+    let mut levels = Levels { known: HashMap::new(), seen: 0 };
+    let found = levels.of(value, MAX_NESTED.saturating_sub(above));
+    *cost += levels.seen / 32;
+    found.map(drop).ok_or_else(|| error("R009", format!("data nested more than {MAX_NESTED} levels")))
+}
+
+struct Levels {
+    /// Of lists and maps that are there more than once. Without this `j = [j, j]` would take twice as long each time.
+    known: HashMap<*const (), usize>,
+    seen: usize,
+}
+
+impl Levels {
+    /// None when there are more than `left`.
+    fn of(&mut self, value: &Value, left: usize) -> Option<usize> {
+        let (at, shared) = match value {
+            Value::List(items) => (Arc::as_ptr(items).cast::<()>(), Arc::strong_count(items) > 1),
+            Value::Map(map) => (Arc::as_ptr(map).cast(), Arc::strong_count(map) > 1),
+            _ => return Some(0),
+        };
+        if left == 0 {
+            return None;
+        }
+        if let Some(levels) = self.known.get(&at).filter(|_| shared) {
+            return Some(*levels).filter(|levels| *levels <= left);
+        }
+        let mut most = 0;
+        match value {
+            Value::List(items) => {
+                self.seen += items.len();
+                for item in items.iter() {
+                    most = most.max(self.of(item, left - 1)?);
+                }
+            }
+            Value::Map(map) => {
+                self.seen += map.len();
+                for item in map.values() {
+                    most = most.max(self.of(item, left - 1)?);
+                }
+            }
+            _ => {}
+        }
+        if shared {
+            self.known.insert(at, most + 1);
+        }
+        Some(most + 1)
+    }
 }
 
 /// Whether some part is deeper than `left` levels.
