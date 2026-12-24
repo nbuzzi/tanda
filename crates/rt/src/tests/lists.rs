@@ -225,7 +225,7 @@ fn what_they_cost_and_their_limits() {
     });
 }
 
-/// One list that is long, looked at many times: the work may not grow with its length more than looking does.
+/// The ends of `sort_by`, `min_by` and `partition` move the items, and do not make a value of an item or of a key.
 #[test]
 fn keys_are_not_converted() {
     let mut plan = Plan::new();
@@ -234,7 +234,6 @@ fn keys_are_not_converted() {
     let best = end(How::Min, "[Float]", "Option<(Str, Int)>");
     let split = end(How::Partition, "[Bool]", "([(Str, Int)], [(Str, Int)])");
     let lists = end(How::Sort, "[[Int]]", "[(Str, Int)]");
-    let group = end(How::Group, "[(Str, Bool)]", "{(Str, Bool): [(Str, Int)]}");
     plan.test(Limits::default(), |kit| {
         let item = |i: i64| tuple(vec![Value::str(format!("item {}", i % 10)), Value::Int(i)]);
         let all: Vec<Value> = (0..200).map(item).collect();
@@ -255,14 +254,6 @@ fn keys_are_not_converted() {
         let (yes, no): (Vec<_>, Vec<_>) = all.iter().cloned().zip(0..).partition(|(_, i)| i % 7 == 0);
         let side = |side: Vec<(Value, i32)>| Value::list(side.into_iter().map(|(v, _)| v).collect());
         assert_eq!(call(kit, split, &[list.clone(), by]), (Ok(tuple(vec![side(yes), side(no)])), 0));
-        let key = |i: i64| tuple(vec![Value::str(format!("k{}", i * 7 % 5)), Value::Bool(i % 2 == 0)]);
-        let mut groups: tanda_core::value::Map<Vec<Value>> = Default::default();
-        (0..200).for_each(|i| groups.entry(tanda_core::value::Key(key(i))).or_default().push(all[i as usize].clone()));
-        let want: tanda_core::value::Map = groups.into_iter().map(|(k, v)| (k, Value::list(v))).collect();
-        let (got, converted) = call(kit, group, &[list, keys(&key)]);
-        assert_eq!(seen(&got.unwrap()), seen(&Value::Map(Arc::new(want))));
-        // Each item and its two parts, each of the ten groups, and the map
-        assert!(converted < 200 * 3 + 10 * 4 + 3, "{converted}");
     });
 }
 

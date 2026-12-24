@@ -8,7 +8,7 @@ use crate::heap::{ascii, bytes, len, load, read, retain, text, write, Heap};
 use crate::run::{Rt, Runtime};
 use crate::value::{error, too_large, Fault};
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::hash::{BuildHasher, Hash, Hasher};
 use tanda_core::value::Seen;
 use tanda_core::Type;
@@ -404,25 +404,6 @@ impl Looks {
     pub unsafe fn best(&self, heap: &Heap, list: *mut u8, wanted: Ordering) -> Option<usize> {
         let (from, size) = (first(list), heap.shape(list).size);
         (0..len(list)).reduce(|best, i| if self.order(from.add(i * size), from.add(best * size)) == wanted { i } else { best })
-    }
-
-    /// For each different item the position of the first one, and which of these each item is
-    ///
-    /// # Safety
-    /// As above
-    pub unsafe fn groups(&self, heap: &Heap, list: *mut u8) -> (Vec<u32>, Vec<u32>) {
-        let (from, size) = (first(list), heap.shape(list).size);
-        let mut known: HashMap<Item, u32, _> = HashMap::with_hasher(hasher());
-        let (mut firsts, mut which) = (vec![], Vec::with_capacity(len(list)));
-        for i in 0..len(list) {
-            let next = firsts.len() as u32;
-            let group = *known.entry(Item { at: from.add(i * size), looks: self }).or_insert(next);
-            if group == next {
-                firsts.push(i as u32);
-            }
-            which.push(group);
-        }
-        (firsts, which)
     }
 }
 

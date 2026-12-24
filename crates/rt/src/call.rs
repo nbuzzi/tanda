@@ -324,22 +324,6 @@ impl Rt<'_> {
                     None => run.close(call.result, 0, vec![])?,
                 }
             }
-            How::Group if run.looks(key).is_some() => {
-                let Some(looks) = run.looks(key) else { return Err(fault("a key")) };
-                let (firsts, which) = looks.groups(heap, keys);
-                // A map still holds values of the interpreter.
-                let mut lists = vec![vec![]; firsts.len()];
-                for (i, group) in which.into_iter().enumerate() {
-                    let words = words_at(heap.item(list, i), &heap.shape(list).parts);
-                    lists[group as usize].push(run.to_value(item, &words));
-                }
-                let mut map = Map::with_capacity_and_hasher(firsts.len(), Default::default());
-                for (first, list) in firsts.into_iter().zip(lists) {
-                    let words = words_at(heap.item(keys, first as usize), &heap.shape(keys).parts);
-                    map.insert(Key(run.to_value(key, &words)), Value::list(list));
-                }
-                run.words_of(call.result, &Value::Map(Arc::new(map)))?
-            }
             How::Group => {
                 let values = self.values(&call.args, words);
                 let [Value::List(list), Value::List(keys)] = &values[..] else { return Err(fault("a list")) };
