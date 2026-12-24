@@ -60,6 +60,13 @@ impl Node {
             _ => None,
         }
     }
+    /// The file that it was before
+    fn moved_from(&self) -> Option<&PathBuf> {
+        match &self.what {
+            What::File(file) if file.moved => file.from.as_ref(),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -124,9 +131,31 @@ pub struct Tree {
 /// What the parts of a run did that ended with a `save`: one line per file, and no contents, so it stays small.
 #[derive(Default)]
 struct Saved {
-    changes: BTreeMap<String, Change>,
+    /// By the name that the file has now, or had when it is gone
+    lines: BTreeMap<String, Line>,
     /// Some are missing, because there are too many files
     full: bool,
+}
+
+/// One file over all these parts
+struct Line {
+    /// Its name before the run. None for a new one.
+    first: Option<String>,
+    there: bool,
+    /// Its contents were changed too.
+    edited: bool,
+    added: usize,
+    removed: usize,
+}
+
+impl Line {
+    fn new(first: Option<&str>) -> Line {
+        Line { first: first.map(String::from), there: true, edited: false, added: 0, removed: 0 }
+    }
+    fn count(&mut self, added: usize, removed: usize) {
+        self.added = self.added.saturating_add(added);
+        self.removed = self.removed.saturating_add(removed);
+    }
 }
 
 impl Saved {
@@ -134,24 +163,90 @@ impl Saved {
         self.full.then(|| format!("note: more than {NAMED} files changed, and the others are not listed"))
     }
 
-    fn add(&mut self, new: Change) {
-        let new = Change { diff: String::new(), ..new };
-        let Some(old) = self.changes.get_mut(&new.path) else {
-            match self.changes.len() < NAMED {
-                true => drop(self.changes.insert(new.path.clone(), new)),
-                false => self.full = true,
-            }
-            return;
-        };
-        old.kind = match (old.kind, new.kind) {
-            ("create", "delete") => return drop(self.changes.remove(&new.path)),
-            ("create", _) => "create",
-            ("delete", "create") => "edit",
-            (_, kind) => kind,
-        };
-        old.added = old.added.saturating_add(new.added);
-        old.removed = old.removed.saturating_add(new.removed);
+    fn take(&mut self, name: &str) -> Line {
+        match self.lines.get(name) {
+            Some(line) if line.there => self.lines.remove(name).unwrap_or_else(|| Line::new(Some(name))),
+            _ => Line::new(Some(name)),
+        }
     }
+
+    fn put(&mut self, name: &str, line: Line) {
+        match self.lines.len() < NAMED || self.lines.contains_key(name) {
+            true => drop(self.lines.insert(name.into(), line)),
+            false => self.full = true,
+        }
+    }
+
+    /// The file that had this name before the run is gone. When another one has the name now, it was edited.
+    fn gone(&mut self, name: &str, was: Line) {
+        let Some(line) = self.lines.get_mut(name).filter(|line| line.there) else {
+            return self.put(name, Line { first: Some(name.into()), there: false, ..was });
+        };
+        line.count(was.added, was.removed);
+        let other = line.first.replace(name.into());
+        line.edited = true;
+        if let Some(other) = other.filter(|other| other != name) {
+            self.gone(&other, Line::new(None));
+        }
+    }
+
+    /// A file is at this name now, where no other one is any more.
+    fn arrives(&mut self, name: &str, line: Line) {
+        let replaced = self.lines.remove(name);
+        if line.first.as_deref() == Some(name) && !line.edited {
+            return; // it is back
+        }
+        self.put(name, line);
+        if let Some(replaced) = replaced {
+            self.gone(name, replaced);
+        }
+    }
+
+    /// The changes of one part. They happened at the same time, so first all files leave their old names.
+    fn add(&mut self, new: Vec<Step>) {
+        let mut arriving = vec![];
+        for step in new {
+            let Step { from, to, before, after, change } = step;
+            let mut line = match (&from, before) {
+                (Some(from), _) => self.take(from),
+                (None, true) => self.take(&to),
+                (None, false) => Line::new(None),
+            };
+            line.edited |= from.is_none() || change.added + change.removed > 0;
+            line.count(change.added, change.removed);
+            arriving.push((to, line, after));
+        }
+        for (_, line, _) in arriving.iter_mut().filter(|(_, _, after)| !after) {
+            if let Some(first) = line.first.clone() {
+                self.gone(&first, std::mem::replace(line, Line::new(None)));
+            }
+        }
+        for (to, line, _) in arriving.into_iter().filter(|(_, _, after)| *after) {
+            self.arrives(&to, line);
+        }
+    }
+
+    fn list(&self) -> Vec<Change> {
+        let change = |(name, line): (&String, &Line)| {
+            let (kind, path) = match &line.first {
+                None => ("create", name.clone()),
+                Some(_) if !line.there => ("delete", name.clone()),
+                Some(first) if first == name => ("edit", name.clone()),
+                Some(first) => ("move", format!("{first} -> {name}")),
+            };
+            Change { path, kind, added: line.added, removed: line.removed, diff: String::new() }
+        };
+        self.lines.iter().map(change).collect()
+    }
+}
+
+/// One line of a part that ended with a `save`
+struct Step {
+    from: Option<String>,
+    to: String,
+    before: bool,
+    after: bool,
+    change: Change,
 }
 
 impl Tree {
@@ -380,6 +475,8 @@ impl Tree {
         }
         self.make_parents(to)?;
         let mut old = vec![];
+        // The files whose old contents are at another place already
+        let mut moved = None;
         for (path, found) in all {
             let target = match path.strip_prefix(from) {
                 Ok(rest) if !rest.as_os_str().is_empty() => to.join(rest),
@@ -388,7 +485,12 @@ impl Tree {
             let what = match found {
                 Found::File(mut file) => {
                     self.mark(&path)?;
-                    if file.from.is_none() && self.base.get(&key(&path)).is_some_and(Seal::is_file) {
+                    let at = key(&path);
+                    let mut first = || {
+                        let all = || self.nodes.values().filter_map(Node::moved_from).map(|from| key(from)).collect::<HashSet<_>>();
+                        !self.nodes.contains_key(&at) || !moved.get_or_insert_with(all).contains(&at)
+                    };
+                    if file.from.is_none() && self.base.get(&at).is_some_and(Seal::is_file) && first() {
                         (file.from, file.moved) = (Some(path.clone()), true);
                     }
                     What::File(file)
@@ -557,9 +659,7 @@ impl Tree {
         if self.base.len() > SEEN {
             self.forget();
         }
-        for change in self.changes(raws) {
-            self.saved.add(change);
-        }
+        self.note_saved(raws);
         Ok(self.run.finish().or(self.saved.note()))
     }
 
@@ -642,7 +742,19 @@ impl Tree {
 
     /// What was changed by the parts that ended with a `save`.
     pub fn saved(&self) -> Vec<Change> {
-        self.saved.changes.values().cloned().collect()
+        self.saved.list()
+    }
+
+    fn note_saved(&mut self, raws: Vec<Raw>) {
+        let step = |(raw, change): (Raw, Change)| Step {
+            from: raw.from.as_ref().map(|from| self.shown(from)),
+            to: self.shown(&raw.path),
+            before: raw.before.is_some(),
+            after: raw.after.is_some(),
+            change,
+        };
+        let steps = self.differing(raws).into_iter().map(step).collect();
+        self.saved.add(steps);
     }
 
     /// From here on only what is about to be written is compared with what the program saw before.
@@ -703,14 +815,18 @@ impl Tree {
         };
         let raws = self.history.drain(..).filter_map(|e| if let Event::Flush { raws, .. } = e { Some(raws) } else { None });
         let raws: Vec<Raw> = raws.flatten().collect();
-        let mut changes = self.changes(raws);
+        let changes;
+        if self.run.lasting {
+            // One list for the whole run
+            self.note_saved(raws);
+            changes = self.saved();
+        } else {
+            changes = self.changes(raws);
+        }
         self.nodes.clear();
         self.base.clear();
         let mut note = self.run.finish();
         if self.run.lasting {
-            // One list for the whole run
-            changes.into_iter().for_each(|change| self.saved.add(change));
-            changes = self.saved();
             note = note.or(self.saved.note());
         }
         Ok((changes, note))
@@ -882,6 +998,10 @@ impl Tree {
 
     /// One change per file for the whole run, whatever happened in between.
     fn changes(&self, raws: Vec<Raw>) -> Vec<Change> {
+        self.differing(raws).into_iter().map(|(_, change)| change).collect()
+    }
+
+    fn differing(&self, raws: Vec<Raw>) -> Vec<(Raw, Change)> {
         let mut all: BTreeMap<PathBuf, Raw> = BTreeMap::new();
         for mut raw in raws {
             let at = raw.path.clone();
@@ -908,13 +1028,14 @@ impl Tree {
                 all.insert(raw.path.clone(), raw);
             }
         }
-        let mut out: Vec<Change> = vec![];
-        for raw in all.values() {
+        let mut out = vec![];
+        for raw in all.into_values() {
             let same = matches!((&raw.before, &raw.after), (Some(Part::Text(a)), Some(Part::Text(b))) if a == b);
             if same && raw.from.is_none() {
                 continue;
             }
-            out.push(change(&self.root, &raw.path, raw.from.as_deref(), raw.before.as_ref(), raw.after.as_ref()));
+            let change = change(&self.root, &raw.path, raw.from.as_deref(), raw.before.as_ref(), raw.after.as_ref());
+            out.push((raw, change));
         }
         out
     }

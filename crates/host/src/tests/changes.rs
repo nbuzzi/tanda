@@ -1017,6 +1017,82 @@ fn undo_after_a_crash_knows_what_a_started_program_changed() {
 }
 
 #[test]
+fn a_file_that_moves_between_saves_has_one_line() {
+    let p = Project::new(&[("old", "1\n"), ("x", "x\n"), ("y", "y\n")]);
+    let steps: [&[&str]; 9] = [
+        &["write", "a", "1\n"],
+        &["rename", "a", "b"],
+        &["append", "b", "2\n"],
+        &["rename", "b", "c"],
+        &["rename", "old", "mid"],
+        &["append", "mid", "2\n"],
+        &["rename", "mid", "new"],
+        &["rename", "x", "away"],
+        &["rename", "away", "x"],
+    ];
+    for step in steps {
+        p.ok(step[0], &step[1..]);
+        p.ok("save", &[]);
+    }
+    p.ok("remove", &["y"]);
+    p.ok("save", &[]);
+    p.ok("rename", &["new", "y"]);
+    // `y` had another file before, so it was edited and not only moved to.
+    assert_eq!(p.commit(), ["create c +2 -0", "delete old +0 -0", "edit y +1 -1"]);
+}
+
+/// The lines of a run with many saves say which files were there before and which are there now.
+#[test]
+fn the_lines_of_many_saves_agree_with_the_disk() {
+    let mut seed = 11u64;
+    let mut pick = move |n: usize| {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (seed >> 33) as usize % n
+    };
+    let names = ["a", "b", "c", "d"];
+    for round in 0..200 {
+        let p = Project::new(&[("a", "0\n"), ("b", "0\n")]);
+        let before = p.tree();
+        for step in 0..12 {
+            let (x, y) = (names[pick(4)], names[pick(4)]);
+            let _ = match pick(6) {
+                0 => p.call("write", &[x, &format!("{step}\n")]),
+                1 | 2 | 3 => p.call("rename", &[x, y]),
+                4 => p.call("remove", &[x]),
+                _ => p.call("save", &[]),
+            };
+        }
+        p.ok("save", &[]);
+        let (lines, after) = (p.commit(), p.tree());
+        let mut now: Vec<String> = before.keys().cloned().collect();
+        let mut named: Vec<&str> = vec![];
+        for line in &lines {
+            let words: Vec<&str> = line.split(' ').collect();
+            let (gone, new) = match words[0] {
+                "move" => (Some(words[1]), Some(words[3])),
+                "delete" => (Some(words[1]), None),
+                "create" => (None, Some(words[1])),
+                _ => {
+                    assert!(before.contains_key(words[1]) && after.contains_key(words[1]), "round {round}: {lines:?}");
+                    named.push(words[1]);
+                    continue;
+                }
+            };
+            if let Some(gone) = gone {
+                let at = now.iter().position(|n| n == gone).unwrap_or_else(|| panic!("round {round}: {lines:?}"));
+                now.remove(at);
+            }
+            now.extend(new.map(String::from));
+            named.extend(new);
+        }
+        now.sort();
+        assert_eq!(now, after.keys().cloned().collect::<Vec<_>>(), "round {round}: {lines:?}");
+        named.sort();
+        assert!(named.windows(2).all(|two| two[0] != two[1]), "round {round}: {lines:?}");
+    }
+}
+
+#[test]
 fn what_a_crash_left_beside_a_file_is_not_in_the_way() {
     let p = Project::new(&[("a", "0")]);
     let next = disk::temp_for(&p.root.join("a")).unwrap();
