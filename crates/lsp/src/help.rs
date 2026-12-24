@@ -230,6 +230,9 @@ pub fn signature(doc: &Doc, at: usize) -> Option<Value> {
     } else if let Some(f) = func() {
         let (params, result) = show::func_parts(f);
         show::call_text(word, &params, &result)
+    } else if let Some(f) = p.externs.iter().find(|f| f.name.text == word) {
+        let (params, result) = show::extern_parts(f);
+        show::call_text(word, &params, &result)
     } else if let "Some" | "Ok" | "Err" = word {
         let result = if word == "Some" { "Option<T>" } else { "Result<T, E>" };
         show::call_text(word, &[if word == "Err" { "E".into() } else { "T".into() }], result)

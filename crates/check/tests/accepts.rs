@@ -303,6 +303,10 @@ fn habits() {
         ("{\"a\": 1}.iter().map(|(k, v)| f\"{k}{v}\").collect::<Vec<_>>()", "[Str]"),
         ("[1, 2].iter().cloned().max().unwrap()", "Int"),
         ("[1, 2].first().unwrap_or(0)", "Int"),
+        ("5.bitxor(3).bitand(1).bitor(2)", "Int"),
+        ("(0..3).bytes() + 7.bytes_be(4) + 7.5.bytes_le(8)", "Bytes"),
+        ("4.ln()", "Float"),
+        ("clock() - clock()", "Float"),
         ("[1, 2].first().expect(\"no\")", "Int"),
         ("\"12\".int().unwrap() + \"12\".int()?", "Int"),
         ("[\"a\"].map(str)", "[Str]"),
@@ -424,4 +428,21 @@ fn long_programs_are_quick() {
     let time = start.elapsed();
     println!("{} lines in {time:?}", source.lines().count());
     assert!(time.as_secs() < 20, "{time:?}");
+}
+
+#[test]
+fn functions_of_libraries() {
+    const LIB: &str = "needs lib(\"a\")\nextern \"a\" { fn f(x: i32) -> i32; fn g(b: out bytes, c: in bytes) -> bool; fn h(s: cstr) -> wstr; fn k(p: ptr) -> ptr; fn n(x: f32, u: u64); }\n";
+    let with = |rest: &str| gives(&format!("{LIB}{rest}"));
+    assert_eq!(with("(f(1), k(Ptr::NULL), h(\"a\"), n(1, 2))"), "(Int, Ptr, Option<Str>, ())");
+    assert_eq!(with("let mut r = {a: [\"a\".bytes()], b: 1}; (g(r.a[0], r.a[0]), r)"), "(Bool, {a: [Bytes], b: Int})");
+    assert_eq!(with("[1, 2].map(f)"), "[Int]");
+    assert_eq!(with("1.f()"), "Int");
+    assert_eq!(with("fn keep(p: Ptr) -> Bool { p != Ptr::NULL }\nlet r = {window: k(Ptr::NULL), more: [Ptr::NULL]}; print(r); (keep(r.window), r.more.unique())"), "(Bool, [Ptr])");
+    assert_eq!(with("let f = 1; f + f(2)"), "Int");
+    // Declared and never called: nothing is touched.
+    assert_eq!(gives("extern \"a\" { fn f(); }\n1"), "Int");
+    let p = ok(&format!("{LIB}f(1)"));
+    assert_eq!((p.needs[0].effect, &*p.needs[0].scope[0], &*p.externs[0].lib, p.externs.len()), (Effect::Lib, "a", "a", 5));
+    assert!(format!("{:?}", p.main.body.kind).contains("Extern(0, [Value("));
 }

@@ -3,12 +3,12 @@
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tanda_core::ast::{BinOp, UnOp};
-use tanda_core::hir::{Arm, Expr, ExprKind, Func, Lambda, Part, Pat, Place, Program, Step};
+use tanda_core::hir::{Arg, Arm, Expr, ExprKind, Func, Lambda, Part, Pat, Place, Program, Step};
 use tanda_core::types::{EnumType, Shape};
-use tanda_core::{builtins, Change, Error, Host, Need, Span, Type, Value};
+use tanda_core::{builtins, Change, Error, Extern, Host, Need, Span, Type, Value};
 
 pub use tanda_core::ast::BinOp::*;
-pub use tanda_core::Type::{Bool, Float, Int, Json, Never, Str, Unit};
+pub use tanda_core::Type::{Bool, Bytes, Float, Int, Json, Never, Str, Unit};
 
 /// Every expression gets a span of its own, so that a test can ask where an error comes from.
 pub fn e(kind: ExprKind, ty: Type) -> Expr {
@@ -195,7 +195,7 @@ pub fn func(name: &str, params: u32, slots: u32, body: Expr) -> Func {
 }
 /// A program with these functions, whose statements give the value of the last one.
 pub fn program(funcs: Vec<Func>, slots: u32, main: Vec<Expr>) -> Program {
-    Program { needs: vec![], funcs, main: func("the program", 0, slots, block(main)), tests: vec![] }
+    Program { needs: vec![], externs: vec![], funcs, main: func("the program", 0, slots, block(main)), tests: vec![] }
 }
 
 /// A host that keeps files in memory and what was printed.
@@ -212,6 +212,7 @@ impl Host for Memory {
     fn call(&self, name: &str, args: &[Value], _: &[Type]) -> Result<Value, Error> {
         match (name, args) {
             ("write", [Value::Str(path), _]) => self.writes.lock().unwrap().push(path.to_string()),
+            ("clock", []) => return Ok(Value::Float(0.0)),
             // Slow, to see how many run at once.
             ("exists", _) => {
                 let now = self.now.fetch_add(1, Ordering::SeqCst) + 1;
@@ -227,6 +228,25 @@ impl Host for Memory {
             _ => return Err(Error::new("R010", format!("{name} is not there"))),
         }
         Ok(Value::Unit)
+    }
+    /// `mix(n, a, b)` writes into `b`, and then fails when `n` is over 3. `seen` gives back a text that it gets.
+    fn foreign(&self, function: &Extern, args: &mut [Value]) -> Result<Value, Error> {
+        let sum = |bytes: &[u8]| bytes.iter().map(|b| i64::from(*b)).sum::<i64>();
+        match (&*function.name, args) {
+            ("mix", [Value::Int(n), Value::Bytes(a), Value::Bytes(b)]) => {
+                let more = (*n + sum(a)) as u8;
+                Arc::make_mut(b).iter_mut().for_each(|x| *x = x.wrapping_add(more));
+                if *n > 3 {
+                    return Err(Error::new("R001", "the number is too large"));
+                }
+                Ok(Value::Int(sum(b)))
+            }
+            ("seen", [Value::Str(text)]) => {
+                self.printed.lock().unwrap().push(format!("seen {}", text.len()));
+                Ok(Value::some(Value::Str(text.clone())))
+            }
+            _ => Err(Error::new("R012", format!("{} is not there", function.name))),
+        }
     }
     fn declare(&self, _: &[Need]) -> Result<(), Error> {
         Ok(())

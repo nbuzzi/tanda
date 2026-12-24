@@ -26,6 +26,8 @@ pub struct Vm<'a> {
     worker: bool,
     /// How many `par_map` may still run inside of each other. Each of them takes room on the stack of the thread.
     pub maps: usize,
+    /// It runs the function of a `par_map`
+    pub inside: bool,
     /// Steps until the next look at the clock
     left: u64,
     /// Steps that the limit allows after those
@@ -51,7 +53,19 @@ struct Handler {
 impl<'a> Vm<'a> {
     pub fn new(code: &'a Code, host: &'a dyn Host, limits: &'a Limits, until: Option<Instant>) -> Self {
         let left = limits.steps.min(LOOK);
-        Vm { code, host, limits, until, depth: 0, worker: false, maps: usize::MAX, left, rest: limits.steps - left, text: String::new() }
+        Vm {
+            code,
+            host,
+            limits,
+            until,
+            depth: 0,
+            worker: false,
+            maps: usize::MAX,
+            inside: false,
+            left,
+            rest: limits.steps - left,
+            text: String::new(),
+        }
     }
 
     /// From here on it starts no threads, and lets this many `par_map` run inside of each other.
@@ -512,6 +526,47 @@ impl<'a> Vm<'a> {
                 r!(d) = value;
                 self.look()?;
             }
+            Op::Foreign { d, start, call } => {
+                let call = &code.foreign[call as usize];
+                if self.inside {
+                    let msg = "calls a library, and many of them belong to one thread: use .map(...) instead of .par_map(...)";
+                    return Err(error("R011", format!("{} {msg}", call.function.name)));
+                }
+                let mut cost = 0;
+                let from = start as usize;
+                // Out of their places while the function writes into them, so that nobody else has them. They always go back.
+                let mut taken = 0;
+                let mut result = Ok(Value::Unit);
+                for (i, slot, path) in &call.outs {
+                    let mut root = take_value(&mut r!(*slot));
+                    let found = walk(&mut root, path, regs, &mut cost).map(take_value);
+                    r!(*slot) = root;
+                    match found {
+                        Ok(bytes) => regs[from + i] = bytes,
+                        Err(error) => {
+                            result = Err(error);
+                            break;
+                        }
+                    }
+                    taken += 1;
+                }
+                let args = from..from + call.function.params.len();
+                let result = result
+                    .and_then(|_| self.pay(1 + regs[args.clone()].iter().map(weight).sum::<usize>()))
+                    .and_then(|()| Ok(self.host.foreign(&call.function, &mut regs[args])?));
+                for (i, slot, path) in &call.outs[..taken] {
+                    let bytes = take_value(&mut regs[from + i]);
+                    let mut root = take_value(&mut r!(*slot));
+                    let back = walk(&mut root, path, regs, &mut cost).map(|place| *place = bytes);
+                    r!(*slot) = root;
+                    back?;
+                }
+                self.hurry(cost);
+                let value = result?;
+                self.fits(&value)?;
+                r!(d) = value;
+                self.look()?;
+            }
             Op::Change { d, slot, start, call } => {
                 let call = &code.calls[call as usize];
                 let Some(Lib::Change(run)) = call.lib else { return Err(fault("a builtin")) };
@@ -586,6 +641,17 @@ impl<'a> Vm<'a> {
                 Value::None => {}
                 _ => return Err(fault("an Option")),
             },
+            Op::Extend(d, a) if matches!(r!(a), Value::Bytes(_)) => {
+                let Value::Bytes(more) = r!(a).clone() else { return Err(fault("Bytes")) };
+                let Value::Bytes(data) = &mut r!(d) else { return Err(fault("Bytes")) };
+                if data.len() + more.len() > self.limits.bytes {
+                    return Err(too_long(self.limits.bytes));
+                }
+                let mut cost = 0;
+                bytes(data, more.len(), &mut cost).extend_from_slice(&more);
+                self.hurry(cost);
+                self.pay(more.len() / 1024)?;
+            }
             Op::Extend(d, a) => {
                 let Value::List(more) = &r!(a) else { return Err(fault("a list")) };
                 let more = more.clone();
@@ -659,7 +725,7 @@ impl<'a> Vm<'a> {
                 let mut root = take_value(&mut r!(slot));
                 let mut cost = 0;
                 let deep = json.map_or(Ok(()), |above| nested(&value, above, &mut cost));
-                let result = set(&mut root, path, *op, value, regs, &mut cost);
+                let result = set(&mut root, path, *op, value, regs, self.limits, &mut cost);
                 self.hurry(cost);
                 r!(slot) = root;
                 result.and(deep)?;

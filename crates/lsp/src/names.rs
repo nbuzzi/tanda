@@ -12,6 +12,8 @@ pub enum Kind {
     },
     Param,
     Func(usize),
+    /// Of a library
+    Extern(usize),
     Const(usize),
     Struct(usize),
     Enum(usize),
@@ -168,6 +170,10 @@ impl<'a> Resolver<'a> {
         }
         for (i, f) in p.funcs.iter().enumerate() {
             let def = self.def(Kind::Func(i), &f.name);
+            self.top.entry(&f.name.text).or_insert(def);
+        }
+        for (i, f) in p.externs.iter().enumerate() {
+            let def = self.def(Kind::Extern(i), &f.name);
             self.top.entry(&f.name.text).or_insert(def);
         }
         for (i, c) in p.consts.iter().enumerate() {
@@ -534,7 +540,9 @@ impl Names {
         let mut out = vec![];
         for ask in self.asks.iter().filter(|a| only.is_none_or(|p| p == a.piece)) {
             let types = types(ask.piece);
-            let function = || self.defs.iter().position(|d| matches!(d.kind, Kind::Func(_) | Kind::Const(_)) && d.name == ask.name.text);
+            let function = || {
+                self.defs.iter().position(|d| matches!(d.kind, Kind::Func(_) | Kind::Extern(_) | Kind::Const(_)) && d.name == ask.name.text)
+            };
             let def = match ask.of {
                 Of::Value(span) => types.of(span).and_then(|t| self.field_of(t, &ask.name.text)),
                 Of::Record(span) => types.of(span).and_then(|t| self.field_of(t, &ask.name.text)),

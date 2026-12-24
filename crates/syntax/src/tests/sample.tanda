@@ -10,6 +10,11 @@ struct Row { name: Str, size: Int, tags: [Str], owner: Option<Str> }
 
 struct Empty {}
 
+extern "libc.so.6" {
+    fn strlen(text: cstr) -> u64;
+    fn memcpy(to: out bytes, from: in bytes, n: u64) -> ptr;
+}
+
 enum Shape {
     Circle(Float),
     Rect(Float, Float),

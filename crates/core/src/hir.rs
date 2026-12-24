@@ -1,12 +1,14 @@
 //! What the checker produces and the machine runs: names are slots, every expression has its final type, and nothing can be missing.
 use crate::ast::{BinOp, UnOp};
-use crate::{Need, Span, Type, Value};
+use crate::{Extern, Need, Span, Type, Value};
 use std::sync::Arc;
 
 #[derive(Debug, Clone)]
 pub struct Program {
     pub needs: Vec<Need>,
     pub funcs: Vec<Func>,
+    /// Functions of libraries of the system
+    pub externs: Vec<Arc<Extern>>,
     /// The statements outside of functions. Its value is what the program gives back.
     pub main: Func,
     pub tests: Vec<(String, Func)>,
@@ -70,7 +72,7 @@ pub enum ExprKind {
         value: Box<Expr>,
     },
     Unary(UnOp, Box<Expr>),
-    /// Both sides have the same type. `And` and `Or` stop early. `Add` also joins Str and lists.
+    /// Both sides have the same type. `And` and `Or` stop early. `Add` also joins Str, Bytes and lists.
     Binary(BinOp, Box<Expr>, Box<Expr>),
     IntToFloat(Box<Expr>),
     RangeToList(Box<Expr>),
@@ -85,6 +87,8 @@ pub enum ExprKind {
         change: Option<Place>,
         args: Vec<Expr>,
     },
+    /// A call of one of `Program::externs`. Its arguments are evaluated from left to right, and the steps to a place are part of that.
+    Extern(u32, Vec<Arg>),
     Lambda(Arc<Lambda>),
     List(Vec<Expr>),
     Map(Vec<(Expr, Expr)>),
@@ -148,6 +152,14 @@ pub enum ExprKind {
 pub enum Part {
     Text(Arc<str>),
     Value(Expr, Option<Arc<str>>),
+}
+
+/// An argument of a function of a library
+#[derive(Debug, Clone)]
+pub enum Arg {
+    Value(Expr),
+    /// `out bytes`: Bytes that the function changes. No two of one call are in the same variable.
+    Place(Place),
 }
 
 #[derive(Debug, Clone)]

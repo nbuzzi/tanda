@@ -1,4 +1,5 @@
 mod errors;
+mod files;
 mod habits;
 mod robust;
 mod show;

@@ -121,7 +121,7 @@ impl Writer {
             Value::Unit => self.out.push_str("()"),
             Value::None => self.out.push_str("None"),
             Value::Enum(e) if e.args.is_empty() => self.out.push_str(&e.of.variants[e.variant as usize].0),
-            Value::Range(..) | Value::Float(_) | Value::Bytes(_) | Value::Func(_) => self.special(value),
+            Value::Range(..) | Value::Float(_) | Value::Bytes(_) | Value::Ptr(_) | Value::Func(_) => self.special(value),
             other => self.value(other, 0)?,
         }
         room(self.out.len())
@@ -133,6 +133,8 @@ impl Writer {
             Value::Float(x) => float(&mut self.out, *x),
             Value::Range(a, b) => self.out.push_str(&format!("{a}..{b}")),
             Value::Bytes(b) => self.out.push_str(&format!("<{} bytes>", b.len())),
+            Value::Ptr(0) => self.out.push_str("<null ptr>"),
+            Value::Ptr(_) => self.out.push_str("<ptr>"),
             _ => self.out.push_str("<fn>"),
         }
     }
@@ -152,7 +154,7 @@ impl Writer {
                 let items = range(*a, *b)?;
                 self.items('[', items.iter(), ']', depth, |w, v| w.value(v, depth + 1))?;
             }
-            Value::Float(_) | Value::Bytes(_) | Value::Func(_) | Value::Range(..) => {
+            Value::Float(_) | Value::Bytes(_) | Value::Ptr(_) | Value::Func(_) | Value::Range(..) => {
                 if self.strict {
                     return Err(not_json(value));
                 }
@@ -323,7 +325,7 @@ fn data(value: &Value, depth: usize, nodes: &mut usize) -> Result<Value, Error> 
         Value::Unit | Value::None | Value::Null => Ok(Value::Null),
         Value::Bool(_) | Value::Int(_) | Value::Str(_) => Ok(value.clone()),
         Value::Float(x) if x.is_finite() => Ok(value.clone()),
-        Value::Float(_) | Value::Bytes(_) | Value::Func(_) => Err(not_json(value)),
+        Value::Float(_) | Value::Bytes(_) | Value::Ptr(_) | Value::Func(_) => Err(not_json(value)),
         Value::Range(a, b) => range(*a, *b).map(Value::list),
         Value::List(items) | Value::Tuple(items) => list(items, depth + 1, nodes),
         Value::Map(map) => {

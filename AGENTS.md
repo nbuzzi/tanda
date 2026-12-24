@@ -16,12 +16,13 @@ text ──syntax──> ast ──check──> hir ──vm──> value ──
 | Where | Owns this decision |
 |---|---|
 | `SPEC.md` | What the language is. For people and agents who change it |
-| `crates/core` | What the parts share: tree of the parser (`ast.rs`), tree of the checker (`hir.rs`), types, values, the table of all builtins (`builtins.rs`), messages (`diag.rs`), codes of errors while running and the trait `Host` (`host.rs`) |
+| `crates/core` | What the parts share: tree of the parser (`ast.rs`), tree of the checker (`hir.rs`), types, values, the table of all builtins (`builtins.rs`), messages (`diag.rs`), the files of one program (`sources.rs`), codes of errors while running and the trait `Host` (`host.rs`) |
 | `crates/syntax` | What a text means as a tree, and which habits from Rust and Python are accepted (`habits.rs`). Codes `P...` |
 | `crates/check` | Names, types, effects, constants, whether a `match` is complete, and the repairs. Codes `C...`. What it lets through cannot mix up types |
 | `crates/vm` | How a checked program runs: `compile.rs` makes instructions with registers, `exec.rs` runs them. Limits of time, depth and size |
 | `crates/std` | Builtins that need only their arguments: text, numbers, JSON, CSV, YAML, TOML, lists, maps. How a value becomes text |
 | `crates/host` | Files, programs, HTTP, variables: what is allowed, changes that wait until the end, the journal, `undo` |
+| `crates/ffi` | Calls functions of libraries of the system: finds them, turns values into words of the processor and makes the call. The only place for `unsafe` code of libraries |
 | `crates/embed` | Tanda inside of a program in Rust: load once, call many times with values, and what may come in from outside. [docs/embedding.md](docs/embedding.md) |
 | `crates/cli` | The options, one run from start to end (`run.rs`), what is shown (`output.rs`), MCP (`mcp.rs`, `tools.rs`, `tool.txt`) |
 | `GUIDE.md` | What an agent needs to write programs. `tanda guide` prints it. Every word is paid for in each conversation: at most 9,000 characters |
@@ -31,7 +32,7 @@ text ──syntax──> ast ──check──> hir ──vm──> value ──
 | `tools/` | `check.py` runs all tests, `lab.sh` runs a command on another machine, `feedback.py` runs the program of a report |
 | `docs/` | [architecture.md](docs/architecture.md) goes deeper than this page, [embedding.md](docs/embedding.md), [feedback.md](docs/feedback.md), [releasing.md](docs/releasing.md) |
 
-`syntax`, `check`, `vm`, `std` and `host` never call each other except through `core`, with two exceptions: `check` and `vm` use `std`. Only `cli` knows all of them; `embed` puts together the same without `host`.
+`syntax`, `check`, `vm`, `std` and `host` never call each other except through `core`, with three exceptions: `check` and `vm` use `std`, and `host` uses `ffi`. Only `cli` knows all of them; `embed` puts together the same without `host`.
 The first lines of each source file say what it is for; read them before you search.
 
 ## Build and test

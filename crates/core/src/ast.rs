@@ -1,5 +1,5 @@
 //! What the parser produces. Names are not resolved and nothing has a type yet.
-use crate::Span;
+use crate::{CType, Span};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Name {
@@ -15,6 +15,8 @@ pub struct Program {
     pub structs: Vec<StructDecl>,
     pub enums: Vec<EnumDecl>,
     pub funcs: Vec<FnDecl>,
+    /// The functions of every `extern` block, in the order of the text
+    pub externs: Vec<ExternDecl>,
     pub tests: Vec<TestDecl>,
     pub main: Block,
 }
@@ -45,6 +47,17 @@ pub struct EnumDecl {
     pub name: Name,
     /// Variants carry values by position: `Circle(Float)`.
     pub variants: Vec<(Name, Vec<TypeExpr>)>,
+}
+
+/// One function of `extern "user32" { }`
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExternDecl {
+    /// The library, as it was written
+    pub lib: (String, Span),
+    pub name: Name,
+    pub params: Vec<(Name, CType)>,
+    pub result: Option<CType>,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq)]

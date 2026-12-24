@@ -27,7 +27,9 @@ fn steps(source: &str) -> u64 {
 }
 
 /// `xs` is a list of 100 (weight 3), `t` a text of 5000 bytes (4), `m` a map of 40 (2), `j` the list as Json. Making them is not counted.
-const DATA: &str = "fn even(n: Int) -> Bool { n % 2 == 0 }
+const DATA: &str = "needs lib(\"a\")
+extern \"a\" { fn seen(text: cstr) -> cstr; fn mix(n: i32, a: in bytes, b: out bytes) -> i64; }
+fn even(n: Int) -> Bool { n % 2 == 0 }
 fn same(n: Int) -> Int { n }
 let xs = (0..100).sort(); let t = \"x\".repeat(5000); let m = xs[..40].map(|x| (x, x)).to_map(); let j: Json = xs;\n";
 
@@ -40,6 +42,11 @@ fn every_rule() {
         ("same(same(1));", 2),
         ("let f = |x: Int| x; f(1) + f(2);", 2),
         ("let f = same; f(1);", 1),
+        // Of a library: one for the call, and the weight of what is lent, before it runs
+        ("seen(\"a\");", 1),
+        ("seen(t);", 1 + 4),
+        ("let mut b = t.bytes(); mix(1, t.bytes(), b);", 8 + 8 + 1 + 4 + 4),
+        ("let mut b = t.bytes(); let r = try { mix(4, t.bytes(), b) };", 8 + 8 + 1 + 4 + 4),
         // Loops
         ("for x in 0..10 { }", 10),
         ("for x in xs { }", 100),
@@ -57,6 +64,12 @@ fn every_rule() {
         ("let mut n = 0; while even(n) { n += 1; }", 1 + 2),
         // Looking at one place of Bytes costs nothing: only making them does
         ("let b = t.bytes(); b.get(1); b.int_be(0, 2); b.int_le(0, 2);", 8),
+        ("let b = t.bytes(); b.float_be(0, 4); b.float_le(1, 8);", 8),
+        ("let b = \"a\".bytes() + t.bytes() + t.bytes();", 8 + 8 + 4 + 4),
+        ("let mut b = t.bytes(); b += [1].bytes(); b = b + 7.bytes_be(8);", 8),
+        ("let mut r = {a: \"\".bytes()}; let b = t.bytes(); r.a += b + b;", 8 + 8),
+        ("let mut r = {a: \"\".bytes()}; let b = t.bytes(); r.a += b;", 8 + 4),
+        ("7.shl(3).bit_xor(1).wrapping_mul(9).bytes_le(8); clock();", 0),
         // Builtins with a function: a lambda is part of the loop, a name is a call
         ("let r = xs.map(|x| x);", 100),
         ("let r = xs.map(same);", 200),
@@ -210,4 +223,22 @@ fn the_clock_is_still_seen_when_little_counts() {
     let (result, used) = run_counted(&compiled(source), &Memory::default(), &limits);
     assert_eq!(result.unwrap_err().to_string(), "R009 it took more than 1 s");
     assert!(start.elapsed().as_secs() < 20 && used < 200_000, "{:?}, {used} steps", start.elapsed());
+}
+
+/// What grows inside of a record or map has the same limits as a variable.
+#[test]
+fn a_place_does_not_grow_beyond_the_limits() {
+    let limits = Limits { bytes: 10_000, items: 1_000, ..Limits::default() };
+    let (text, items) = ("text of more than 10000 bytes", "list of more than 1000 values");
+    for (start, msg) in [("\"x\"", text), ("\"x\".bytes()", text), ("[1]", items)] {
+        for source in [
+            format!("let mut a = {start}; for i in 0..14 {{ a += a; }}"),
+            format!("let mut a = {start}; for i in 0..14 {{ a = a + a; }}"),
+            format!("let mut r = {{a: {start}}}; for i in 0..14 {{ r.a += r.a; }}"),
+            format!("let mut m = {{1: {start}}}; for i in 0..14 {{ m[1] += m[1] + m[1]; }}"),
+        ] {
+            let error = run_counted(&compiled(&source), &Memory::default(), &limits).0.expect_err(&source);
+            assert!(error.code == "R009" && error.msg.contains(msg), "{error}\n{source}");
+        }
+    }
 }

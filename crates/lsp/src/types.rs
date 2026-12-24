@@ -136,6 +136,7 @@ fn alone(program: &Program, piece: Piece) -> Program {
         structs: program.structs.clone(),
         enums: program.enums.clone(),
         funcs: funcs.collect(),
+        externs: program.externs.clone(),
         tests: tests.map(|(_, t)| t.clone()).collect(),
         main: if piece == Piece::Main { program.main.clone() } else { empty(Span::default()) },
     }
@@ -155,7 +156,7 @@ impl Doctor<'_> {
     fn program(&self, p: &mut Program) {
         let at = self.e.span;
         if self.e.code == "C060" {
-            let kinds = ["read", "write", "exec", "net", "env"];
+            let kinds = ["read", "write", "exec", "net", "env", "lib"];
             let need = |kind: &&str| NeedDecl { kind: Name { text: kind.to_string(), span: at }, args: vec![], span: at };
             p.needs = kinds.iter().map(need).collect();
             return;
@@ -473,6 +474,10 @@ impl Types {
                 change.iter().for_each(|p| place(self, p));
                 args.iter().for_each(|e| self.expr(e));
             }
+            K::Extern(_, args) => args.iter().for_each(|a| match a {
+                hir::Arg::Value(e) => self.expr(e),
+                hir::Arg::Place(p) => place(self, p),
+            }),
             K::Lambda(l) => self.expr(&l.body),
             K::Map(pairs) => pairs.iter().for_each(|(k, v)| {
                 self.expr(k);

@@ -1,12 +1,12 @@
 ---
 title: Funciones incluidas
-description: Las 171 funciones y métodos incluidos, con sus tipos y lo que tocan.
+description: Las 193 funciones y métodos incluidos, con sus tipos y lo que tocan.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 171. `tanda builtins PALABRA` busca lo mismo en la terminal.
+Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 193. `tanda builtins PALABRA` busca lo mismo en la terminal.
 
 `[T].map(fn(T) -> U) -> [U]` es un método: se llama `xs.map(f)`. `T`, `U`, `K`, `V` y `E` son cualquier tipo. Una función sin punto adelante también se puede llamar como método de su primer argumento: `read(p)` y `p.read()` son lo mismo. Un rango sirve donde sirve una lista de Int.
 
@@ -32,6 +32,7 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-remove_all"><b>remove_all</b>(Str) <i>-&#62;</i> Int</code> | `write` | Borra una carpeta con todo lo que tiene, también lo que git ignora, y dice cuántos archivos eran. Error R010 si no está. |
 | <code id="fn-rename"><b>rename</b>(Str, Str)</code> | `write` | Mueve un archivo o una carpeta a otra ruta, y crea las carpetas que falten ahí. Error R010 si en la ruta nueva ya hay algo. |
 | <code id="fn-copy"><b>copy</b>(Str, Str)</code> | `write` | Copia un archivo. Si en la ruta nueva ya hay uno, lo reemplaza, y crea las carpetas que falten. No copia carpetas enteras: recorré `files(...)`. |
+| <code id="fn-clock"><b>clock</b>() <i>-&#62;</i> Float</code> | `read` | Segundos en un reloj que nunca retrocede, para medir: `let start = clock();`, y después `clock() - start`. Un solo valor no dice nada, porque no está fijado desde dónde cuenta el reloj. Para la fecha está `now()`. |
 
 ## Programas, red y entorno
 
@@ -97,6 +98,7 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-str-sha256">Str.<b>sha256</b>() <i>-&#62;</i> Str</code> | El SHA-256 del texto en UTF-8, en hexadecimal con minúsculas. `"a".sha256()[..8]` da `"ca978112"`. |
 | <code id="fn-str-base64">Str.<b>base64</b>() <i>-&#62;</i> Str</code> | El texto en UTF-8 como Base64. `"hi".base64()` da `"aGk="`. |
 | <code id="fn-str-unbase64">Str.<b>unbase64</b>() <i>-&#62;</i> Bytes</code> | Los bytes que hay detrás de un texto en Base64. También lee la forma para direcciones, con `-` y `_`, y un texto sin `=` al final. Cualquier otra cosa es error R004. `"aGk=".unbase64().text()` da `"hi"`. |
+| <code id="fn-str-unhex">Str.<b>unhex</b>() <i>-&#62;</i> Bytes</code> | Los bytes que hay detrás de un texto en hexadecimal, con 2 dígitos por cada uno, en minúscula o mayúscula. Los espacios y saltos de línea entre bytes se saltean. `"6869".unhex().text()` da `"hi"`. Cualquier otra cosa es error R004, también un `0x` al principio. |
 | <code id="fn-str-json">Str.<b>json</b>() <i>-&#62;</i> T</code> | Lee JSON como el tipo que le pidas, o como Json. `"[1, 2]".json::<[Int]>()` da `[1, 2]`. Un campo que falta, un valor de otra clase y un texto que no es JSON son error R004, con la ruta o la línea. Los campos que el tipo no tiene se ignoran. Los comentarios, una coma al final y una clave repetida se rechazan. |
 | <code id="fn-str-jsonl">Str.<b>jsonl</b>() <i>-&#62;</i> [T]</code> | Lee un valor JSON de cada línea y saltea las vacías. `"1\n\n2\n".jsonl::<Int>()` da `[1, 2]`. Error R004 con el número de la línea. Un texto vacío da una lista vacía. |
 | <code id="fn-str-yaml">Str.<b>yaml</b>() <i>-&#62;</i> T</code> | Lee un documento YAML 1.2, como un tipo o como Json. Ahí `no`, `007` y las fechas son texto, y no otros valores. Funcionan las anclas y `<<`; un segundo documento es error R004. Un texto vacío es null. |
@@ -110,6 +112,16 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-int-abs">Int.<b>abs</b>() <i>-&#62;</i> Int</code> | El número sin su signo. `(-3).abs()` da `3`. Sin los paréntesis, `-3.abs()` da `-3`, porque el método va antes que el signo. |
 | <code id="fn-int-pow">Int.<b>pow</b>(Int) <i>-&#62;</i> Int</code> | El número elevado a una potencia. `2.pow(10)` da `1024`. Una potencia negativa, o un resultado que no entra en 64 bits, es error R001. |
 | <code id="fn-int-float">Int.<b>float</b>() <i>-&#62;</i> Float</code> | El mismo número como Float. `3.float()` da `3.0`. Casi nunca hace falta, porque un Int pasa a Float al lado de otro Float. |
+| <code id="fn-int-bit_and">Int.<b>bit_and</b>(Int) <i>-&#62;</i> Int</code> | Los bits que tienen los dos números. `0b1100.bit_and(0b1010)` da `8`, y `flags.bit_and(4) != 0` pregunta por un solo indicador. No hay un operador `&` para esto. |
+| <code id="fn-int-bit_or">Int.<b>bit_or</b>(Int) <i>-&#62;</i> Int</code> | Los bits que tiene al menos uno de los números. `0b1100.bit_or(0b1010)` da `14`. |
+| <code id="fn-int-bit_xor">Int.<b>bit_xor</b>(Int) <i>-&#62;</i> Int</code> | Los bits que tiene solo uno de los números. `0b1100.bit_xor(0b1010)` da `6`. |
+| <code id="fn-int-bit_not">Int.<b>bit_not</b>() <i>-&#62;</i> Int</code> | Cada uno de los 64 bits al revés, que es `-x - 1`. `0.bit_not()` da `-1`. Para quedarse en 32 bits: `x.bit_xor(0xffffffff)`. |
+| <code id="fn-int-shl">Int.<b>shl</b>(Int) <i>-&#62;</i> Int</code> | Corre los bits a la izquierda de 0 a 63 lugares, que es `x * 2.pow(n)`. `1.shl(10)` da `1024`. Un resultado que no entra en 64 bits es error R001, y también otra cantidad de lugares. `x.wrapping_mul(1.shl(n))` descarta los bits de arriba. |
+| <code id="fn-int-shr">Int.<b>shr</b>(Int) <i>-&#62;</i> Int</code> | Corre los bits a la derecha de 0 a 63 lugares y conserva el signo, así que divide y redondea hacia abajo. `1000.shr(3)` da `125` y `(-5).shr(1)` da `-3`. Para que entren ceros por la izquierda, `x.shr(1).bit_and(0x7fffffffffffffff)` corre 1 lugar. Error R001 con otra cantidad de lugares. |
+| <code id="fn-int-wrapping_add">Int.<b>wrapping_add</b>(Int) <i>-&#62;</i> Int</code> | La suma sin los bits que pasan de 64, para hashes y sumas de control, donde `+` sería error R001. `0x7fffffffffffffff.wrapping_add(1)` da `-9223372036854775808`. Una resta es `x.wrapping_add(-y)`. |
+| <code id="fn-int-wrapping_mul">Int.<b>wrapping_mul</b>(Int) <i>-&#62;</i> Int</code> | El producto sin los bits que pasan de 64, para hashes. Un paso de FNV-1a es `h.bit_xor(b).wrapping_mul(0x100000001b3)`. |
+| <code id="fn-int-bytes_be">Int.<b>bytes_be</b>(Int) <i>-&#62;</i> Bytes</code> | `n.bytes_be(size)` escribe el número en 1 a 8 bytes, con la parte más grande primero. `258.bytes_be(2).hex()` da `"0102"`. Un número negativo se escribe en complemento a dos: `(-1).bytes_be(2).hex()` da `"ffff"`, que `int_be` lee como `65535`. Error R001 si no entra. Las partes de un archivo se unen con `+`. |
+| <code id="fn-int-bytes_le">Int.<b>bytes_le</b>(Int) <i>-&#62;</i> Bytes</code> | Como `bytes_be`, con la parte más chica primero. `258.bytes_le(4).hex()` da `"02010000"`. |
 
 ## Float
 
@@ -119,8 +131,15 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-float-sqrt">Float.<b>sqrt</b>() <i>-&#62;</i> Float</code> | La raíz cuadrada. `9.0.sqrt()` da `3.0`. La de un número negativo es `NaN`, y no un error. |
 | <code id="fn-float-pow">Float.<b>pow</b>(Float) <i>-&#62;</i> Float</code> | El número elevado a una potencia, que puede tener decimales. `9.0.pow(0.5)` da `3.0`. Un resultado demasiado grande es `inf`. |
 | <code id="fn-float-sin">Float.<b>sin</b>() <i>-&#62;</i> Float</code> | El seno de un ángulo en radianes: `1.0.sin()` da `0.8414709848078965`. Desde grados: `(a * 3.141592653589793 / 180).sin()`. El de `inf` es `NaN`, y no un error. El resultado tiene los mismos dígitos en todos los sistemas. |
-| <code id="fn-float-cos">Float.<b>cos</b>() <i>-&#62;</i> Float</code> | El coseno de un ángulo en radianes. `0.0.cos()` da `1.0`. Como en `sin`, el de `inf` es `NaN`, y los dígitos son los mismos en todos los sistemas. La tangente es `x.sin() / x.cos()`. |
+| <code id="fn-float-cos">Float.<b>cos</b>() <i>-&#62;</i> Float</code> | El coseno de un ángulo en radianes. `0.0.cos()` da `1.0`. Como en `sin`, el de `inf` es `NaN`, y los dígitos son los mismos en todos los sistemas. |
+| <code id="fn-float-tan">Float.<b>tan</b>() <i>-&#62;</i> Float</code> | La tangente de un ángulo en radianes. `1.0.tan()` da `1.5574077246549023`. Como en `sin`, la de `inf` es `NaN`, y los dígitos son los mismos en todos los sistemas. |
 | <code id="fn-float-atan2">Float.<b>atan2</b>(Float) <i>-&#62;</i> Float</code> | El ángulo desde el centro hasta el punto (x, y) en radianes, de -pi a pi, con y antes del punto: `1.0.atan2(-1.0)` da `2.356194490192345`, que son 135 grados. No se divide nada, así que x puede ser 0. El arco tangente de un solo número es `x.atan2(1.0)`. Los dígitos son los mismos en todos los sistemas. |
+| <code id="fn-float-ln">Float.<b>ln</b>() <i>-&#62;</i> Float</code> | El logaritmo natural. `2.0.ln()` da `0.6931471805599453`. El de 0 es `-inf` y el de un número negativo es `NaN`, sin error. Con otra base: `x.ln() / b.ln()`. Los dígitos son los mismos en todos los sistemas. |
+| <code id="fn-float-log2">Float.<b>log2</b>() <i>-&#62;</i> Float</code> | El logaritmo en base 2. `8.0.log2()` da `3.0`, y es exacto para toda potencia de 2. En lo demás, como `ln`. |
+| <code id="fn-float-log10">Float.<b>log10</b>() <i>-&#62;</i> Float</code> | El logaritmo en base 10. `1000.0.log10()` da `3.0`, exacto para las potencias de 10 hasta 10^22. En lo demás, como `ln`. |
+| <code id="fn-float-exp">Float.<b>exp</b>() <i>-&#62;</i> Float</code> | El número e elevado a esta potencia. `1.0.exp()` da `2.718281828459045`. Un resultado demasiado grande es `inf`. Los dígitos son los mismos en todos los sistemas. |
+| <code id="fn-float-bytes_be">Float.<b>bytes_be</b>(Int) <i>-&#62;</i> Bytes</code> | `x.bytes_be(size)` escribe el número en 4 u 8 bytes, como dice IEEE 754, con el signo primero. `1.5.bytes_be(4).hex()` da `"3fc00000"`. En 4 bytes es el número más cercano que entra en ellos. Error R001 si es demasiado grande para ellos, R004 con otro tamaño. |
+| <code id="fn-float-bytes_le">Float.<b>bytes_le</b>(Int) <i>-&#62;</i> Bytes</code> | Como `bytes_be`, en el otro orden. `1.5.bytes_le(4).hex()` da `"0000c03f"`. |
 | <code id="fn-float-floor">Float.<b>floor</b>() <i>-&#62;</i> Int</code> | Hacia abajo, a un número entero. `(-1.5).floor()` da `-2`. Error R001 con `NaN` y con lo que no entra en un Int. |
 | <code id="fn-float-ceil">Float.<b>ceil</b>() <i>-&#62;</i> Int</code> | Hacia arriba, a un número entero. `1.2.ceil()` da `2`. Error R001 como en `floor`. |
 | <code id="fn-float-round">Float.<b>round</b>() <i>-&#62;</i> Int</code> | Al número entero más cercano, y desde la mitad hacia afuera del cero. `2.5.round()` da `3` y `(-2.5).round()` da `-3`. Para decimales, usá `fixed` o `f"{x:.2}"`. Error R001 como en `floor`. |
@@ -139,6 +158,8 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-bytes-hex">Bytes.<b>hex</b>() <i>-&#62;</i> Str</code> | Los bytes en hexadecimal, con 2 letras minúsculas o dígitos por cada uno. `"hi".bytes().hex()` da `"6869"`. |
 | <code id="fn-bytes-int_be">Bytes.<b>int_be</b>(Int, Int) <i>-&#62;</i> Int</code> | `b.int_be(at, size)` lee el número sin signo que hay en `size` bytes, de 1 a 8, desde la posición `at`, con la parte más grande primero. `"AQI=".unbase64().int_be(0, 2)` da `258`. Error R002 si se pasa del final, R001 si 8 bytes son más de lo que entra en un Int. |
 | <code id="fn-bytes-int_le">Bytes.<b>int_le</b>(Int, Int) <i>-&#62;</i> Int</code> | Como `int_be`, con la parte más chica primero. `"AQI=".unbase64().int_le(0, 2)` da `513`. |
+| <code id="fn-bytes-float_be">Bytes.<b>float_be</b>(Int, Int) <i>-&#62;</i> Float</code> | `b.float_be(at, size)` lee el Float que hay en 4 u 8 bytes desde la posición `at`, con el signo primero. `"3fc00000".unhex().float_be(0, 4)` da `1.5`. Error R002 si pasa el final, R004 con otro tamaño. |
+| <code id="fn-bytes-float_le">Bytes.<b>float_le</b>(Int, Int) <i>-&#62;</i> Float</code> | Como `float_be`, en el otro orden. `"0000c03f".unhex().float_le(0, 4)` da `1.5`. |
 
 ## Json
 
@@ -175,6 +196,7 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-list-sort">[T].<b>sort</b>() <i>-&#62;</i> [T]</code> | Una copia ordenada de menor a mayor; la lista en sí no cambia. Sirve para números, textos, Bool, y tuplas y listas de estos. Para registros usá `sort_by`, y para el orden contrario agregá `.rev()`. |
 | <code id="fn-list-unique">[T].<b>unique</b>() <i>-&#62;</i> [T]</code> | Sin elementos repetidos; queda el primero de cada uno, en su lugar. `[2, 1, 2].unique()` da `[2, 1]`. La lista no necesita estar ordenada. |
 | <code id="fn-list-flatten">[[T]].<b>flatten</b>() <i>-&#62;</i> [T]</code> | Los elementos de las listas que hay en una lista, un solo nivel. `[[1], [2, 3], [4]].flatten()` da `[1, 2, 3, 4]`. |
+| <code id="fn-list-bytes">[Int].<b>bytes</b>() <i>-&#62;</i> Bytes</code> | Bytes a partir de una lista de números de 0 a 255. `[104, 105].bytes().text()` da `"hi"`. Otro número es error R001. Para empezar con Bytes vacíos: `"".bytes()`. |
 | <code id="fn-list-join">[Str].<b>join</b>(Str) <i>-&#62;</i> Str</code> | Un texto a partir de varios, con un separador entre ellos. `["a", "b"].join(", ")` da `"a, b"`. De una lista vacía es `""`. Para números, primero `.map(\|n\| str(n))`. |
 | <code id="fn-list-sum">[T].<b>sum</b>() <i>-&#62;</i> T</code> | La suma de los elementos. `[1, 2, 3].sum()` da `6`, y 0 si la lista está vacía. Una suma que no entra en un Int es error R001. De un campo: `rows.map(\|r\| r.size).sum()`. |
 | <code id="fn-list-min">[T].<b>min</b>() <i>-&#62;</i> Option&#60;T&#62;</code> | El elemento más chico, o None si la lista está vacía. `[3, 1, 2].min()` da `Some(1)`. |
@@ -289,5 +311,8 @@ Estos nombres se aceptan y significan la función que está al lado.
 | `items` | `pairs` |
 | `split_whitespace` | `words` |
 | `sort_by_key` | `sort_by` |
+| `bitand` | `bit_and` |
+| `bitor` | `bit_or` |
+| `bitxor` | `bit_xor` |
 
 Estos métodos de otros lenguajes se aceptan y no hacen nada, porque los valores se copian cuando hace falta: `iter`, `into_iter`, `iter_mut`, `collect`, `clone`, `cloned`, `copied`, `to_vec`, `to_owned`, `as_str`, `to_string_lossy`.

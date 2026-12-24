@@ -12,7 +12,7 @@ Tanda tomó el aspecto de Rust porque los modelos y las personas lo conocen. No 
 Podés escribir esto por costumbre. No da ningún mensaje y no tiene efecto:
 
 - `&x`, `&mut x`, `*x`, `.clone()`, `.iter()`, `.into_iter()`, `.collect()`, `.to_vec()`, `.as_str()`, `.to_owned()`
-- `pub`, `use ...;`, `#[derive(...)]`
+- `pub`, `use std::fs;`, `#[derive(...)]`
 - `?` después de una función incluida que de todos modos detiene el programa
 
 Estos son otros nombres para algo que existe:
@@ -122,5 +122,5 @@ Y `xs[-1]` es el último elemento, así que una cuenta equivocada que da `-1` en
 
 ## Lo que no hay
 
-Traits, `impl`, genéricos propios, lifetimes, macros propias, módulos, crates, `async`, threads, `unsafe`, `while let`, patrones para listas y enums que se contienen a sí mismos. Para
-hacer varias llamadas a la vez está `par_map`.
+Traits, `impl`, genéricos propios, lifetimes, macros propias, `mod`, crates, `async`, threads, `unsafe`, `while let`, patrones para listas y enums que se contienen a sí mismos. Para
+hacer varias llamadas a la vez está `par_map`, y [`use "lib/a.tanda";`](/es/functions/#funciones-de-otro-archivo) toma otro archivo.

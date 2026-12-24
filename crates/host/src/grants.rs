@@ -2,6 +2,7 @@
 use crate::net::Rule;
 use crate::{exec, paths, Allow, Options};
 use std::path::{Path, PathBuf};
+use tanda_core::foreign::plain;
 use tanda_core::{Effect, Error, Need};
 
 /// What is granted of one kind.
@@ -45,11 +46,20 @@ pub struct Grants {
     pub exec: Scope<String>,
     pub net: Scope<Rule>,
     pub env: Scope<String>,
+    /// As `foreign::plain` writes them
+    pub lib: Scope<String>,
 }
 
 impl Grants {
     pub fn none() -> Grants {
-        Grants { read: Scope::Nothing, write: Scope::Nothing, exec: Scope::Nothing, net: Scope::Nothing, env: Scope::Nothing }
+        Grants {
+            read: Scope::Nothing,
+            write: Scope::Nothing,
+            exec: Scope::Nothing,
+            net: Scope::Nothing,
+            env: Scope::Nothing,
+            lib: Scope::Nothing,
+        }
     }
 
     pub fn allowed(root: &Path, options: &Options) -> Result<Grants, Error> {
@@ -67,6 +77,7 @@ impl Grants {
             exec: Scope::of(&options.exec, |s| Ok(s.to_string()))?,
             net: Scope::of(&options.net, Rule::parse)?,
             env: Scope::of(&options.env, |s| Ok(s.to_string()))?,
+            lib: Scope::of(&options.lib, |s| Ok(library(s)))?,
         })
     }
 
@@ -96,6 +107,12 @@ impl Grants {
                 Effect::Write => all.write.add(folders(&self.write)?),
                 Effect::Exec => all.exec.add(names(&self.exec)?),
                 Effect::Env => all.env.add(names(&self.env)?),
+                Effect::Lib => {
+                    if let Some(name) = need.scope.iter().find(|n| !self.lib.has(|a| *a == library(n))) {
+                        return Err(library_not_allowed(more(name), name));
+                    }
+                    all.lib.add(need.scope.iter().map(|n| library(n)).collect());
+                }
                 Effect::Net => {
                     let hosts = need.scope.iter().map(|host| Rule::parse(host)).collect::<Result<Vec<_>, _>>()?;
                     if let Some(i) = hosts.iter().position(|h| !self.net.has(|a| a.covers(h))) {
@@ -151,6 +168,31 @@ pub fn check_name(effect: Effect, name: &str, allowed: &Scope<String>, declared:
     }
     if !declared.has(same) {
         return Err(undeclared(effect, name, declared));
+    }
+    Ok(())
+}
+
+/// Names of libraries have no upper and lower case on Windows, and `user32.dll` is `user32`. A path stays as it is written.
+fn library(name: &str) -> String {
+    if cfg!(windows) && !tanda_ffi::is_path(name) {
+        plain(name)
+    } else {
+        name.to_string()
+    }
+}
+
+/// Who follows the message has to know what it means.
+fn library_not_allowed(msg: String, lib: &str) -> Error {
+    not_allowed(format!("{msg}, and allowing a library is allowing everything"), Effect::Lib, lib)
+}
+
+pub fn check_library(lib: &str, allowed: &Scope<String>, declared: &Scope<String>) -> Result<(), Error> {
+    let name = library(lib);
+    if !allowed.has(|a| *a == name) {
+        return Err(library_not_allowed(format!("cannot load the library {lib}: the user has not allowed it"), lib));
+    }
+    if !declared.has(|d| *d == name) {
+        return Err(undeclared(Effect::Lib, lib, declared));
     }
     Ok(())
 }

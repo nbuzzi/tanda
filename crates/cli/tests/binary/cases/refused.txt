@@ -372,3 +372,91 @@ slope.atan()
 --- 2
 C023 1:11 expected Float, found Str fix: 2
 1.0.atan2("2")
+
+=== P010 a file that is not there
+use "lib/vec.tanda";
+1
+--- 2
+P010 1:5 there is no file "lib/vec.tanda"
+use "lib/vec.tanda";
+
+=== P010 a file that is not text
+use "binary.dat";
+--- 2
+P010 1:5 cannot use "binary.dat": it is not UTF-8 text
+use "binary.dat";
+
+=== P010 out of the project
+use "../other.tanda";
+--- 2
+P010 1:5 the path "../other.tanda" leads out of the project
+use "../other.tanda";
+
+=== P007 bits have methods
+let n = 5 ^ 3;
+--- 2
+P007 1:11 there is no `^`: bits are joined with `x.bit_xor(y)`, and a power is `x.pow(n)`
+let n = 5 ^ 3;
+
+=== P007 a shift is a method
+let n = 1 << 3;
+--- 2
+P007 1:11 there is no `<<`, use `x.shl(n)`
+let n = 1 << 3;
+
+=== C021 which logarithm
+let x = 8.0;
+x.log()
+--- 2
+C021 2:3 Float has no method "log": write x.ln(), x.log2() or x.log10(), and x.ln() / b.ln() for another base
+x.log()
+
+=== C023 Bytes and a list
+"a".bytes() + [1, 2]
+--- 2
+C023 1:1 + does not work on Bytes and [Int]: write .bytes() after the other one
+"a".bytes() + [1, 2]
+
+=== C061 the time in a contract
+fn f(n: Int) -> Int requires clock() > 0.0 { n }
+f(1)
+--- 2
+C061 1:30 a contract may not read: it only looks at its arguments and at result
+fn f(n: Int) -> Int requires clock() > 0.0 { n }
+
+=== C062 a library in several threads
+needs lib("a")
+extern "a" { fn f(x: i32) -> i32; }
+[1, 2].par_map(|x| f(x))
+--- 2
+C062 3:20 this calls a library inside of par_map, and many libraries belong to one thread: use .map(...) instead of .par_map(...)
+[1, 2].par_map(|x| f(x))
+
+=== C060 a library that is not declared
+extern "user32" { fn GetSystemMetrics(index: i32) -> i32; }
+GetSystemMetrics(0)
+--- 2
+C060 2:1 the program uses lib and does not say so: add needs lib("user32") fix: needs lib("user32")
+GetSystemMetrics(0)
+
+=== C030 what a library writes into is a variable
+needs lib("a")
+extern "a" { fn f(to: out bytes); }
+f("abc".bytes());
+--- 2
+C030 3:3 f writes into this, and it is only a value: put it in a let mut first
+f("abc".bytes());
+
+=== P001 a type of the language in extern
+extern "a" { fn f(x: Int); }
+--- 2
+P001 1:22 Int is not a type of C here, there are i8, i16, i32, i64, u8, u16, u32, u64, f32, f64, bool, ptr, cstr, wstr, in bytes, out bytes fix: i64
+extern "a" { fn f(x: Int); }
+
+=== C021 a Ptr cannot be read
+needs lib("a")
+extern "a" { fn f() -> ptr; }
+f().len()
+--- 2
+C021 3:5 Ptr has no method "len": it is one of Str
+f().len()

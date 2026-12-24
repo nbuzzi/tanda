@@ -77,7 +77,8 @@ fn explains_what_does_not_exist_here() {
     one("t.json<Row>()", "P001 1:7 expected `::<`");
     one("2 ** 3", "P007 1:3 there is no `**`");
     one("xs |> len", "P007 1:4 there is no `|>`");
-    one("a & b", "P007 1:3 there are no bit operators");
+    one("a & b", "P007 1:3 there is no `&`: conditions are joined with `&&`, and bits with `x.bit_and(y)`");
+    one("a | b", "P007 1:3 there is no `|`: conditions are joined with `||`, and bits with `x.bit_or(y)`");
     one("def f(x): x", "P007 1:1 a function begins with `fn`");
     one("impl Row { fn f(self) { } }", "P007 1:1 there is no such thing here");
     one("dbg!(x)", "P007 1:1 there are no macros and no `dbg!`");
@@ -90,9 +91,15 @@ fn explains_what_does_not_exist_here() {
     one("(a, 1) = b", "P008 1:5 this cannot be assigned");
     one("if let Some(x) = a && b { }", "P007 1:18 `if let` takes one value");
     one("'outer: for x in xs { }\nf();", "P007 1:1 loops have no labels");
-    one("a ^ b", "P007 1:3 there are no bit operators");
-    one("1 << 4", "P007 1:3 there are no bit operators such as `<<`: `x << n` is `x * 2.pow(n)`");
-    one("a.b >> 4", "P007 1:5 there are no bit operators such as `>>`");
+    one("a ^ b", "P007 1:3 there is no `^`: bits are joined with `x.bit_xor(y)`, and a power is `x.pow(n)`");
+    one("~a", "P007 1:1 there is no `~`, use `x.bit_not()`");
+    one("1 << 4", "P007 1:3 there is no `<<`, use `x.shl(n)`");
+    one("a.b >> 4", "P007 1:5 there is no `>>`, use `x.shr(n)`");
+    one("a >>> 4", "P007 1:3 there is no `>>`, use `x.shr(n)`");
+    one("a <<= 4;", "P007 1:3 there is no `<<=`, use `x = x.shl(n)`");
+    one("a >>= 4;", "P007 1:3 there is no `>>=`, use `x = x.shr(n)`");
+    one("a &= 4;", "P007 1:3 there is no `&`");
+    one("a < <= b", "P001 1:5 expected a value");
     one("a < < b", "P001 1:5 expected a value");
     one("a – b;", "P004 1:3 unexpected character `–` fix: -");
 }
@@ -148,5 +155,33 @@ fn fixes_repair() {
     for source in cases {
         let text = repaired(source);
         assert!(parse(&text).is_ok(), "{source}\n{text}\n{:?}", parse(&text));
+    }
+}
+
+#[test]
+fn declarations_of_libraries() {
+    one("extern { fn f(); }", "P001 1:8 expected the name of a library in quotes");
+    one("extern fn f(x: i32) -> i32;", "P001 1:8 expected the name of a library in quotes");
+    one("extern \"\" { }", "P001 1:8 this is not the name of a library");
+    one("extern \"a\\0b\" { }", "P001 1:8 this is not the name of a library");
+    one("extern \"C\" { fn f(); }", "P007 1:8 \"C\" is a way to call and no library");
+    one("extern \"a\" { fn f() -> in bytes; }", "P007 1:24 memory of a library is no result");
+    one("extern \"a\" { fn f(x: *const u8); }", "P007 1:22 a pointer is ptr");
+    one("extern \"a\" { fn f(x: in u8); }", "P001 1:25 expected `bytes`, found `u8`");
+    one("extern \"a\" { fn f(x: Bytes); }", "P001 1:22 Bytes is not a type of C here, there are i8, i16");
+    one("extern \"a\" { fn f(i32); }", "P001 1:22 expected `:` and the type of `i32`");
+    one("extern \"a\" { let x = 1; }", "P001 1:14 expected `fn` or `}`, found `let`");
+    one("extern \"a\" { fn f() { } }", "P001 1:21 expected `;`, found `{`");
+    one("extern \"a\" { fn f();", "P002");
+    for (source, want) in [
+        ("extern \"a\" { fn f(x: Int) -> usize; }", "extern \"a\" { fn f(x: i64) -> u64; }"),
+        ("extern \"a\" { fn f(x: Str, y: i23) }", "extern \"a\" { fn f(x: cstr, y: i32) }"),
+        ("extern \"a\" { fn f()\n fn g(); }", "extern \"a\" { fn f();\n fn g(); }"),
+    ] {
+        let mut text = source.to_string();
+        while parse(&text).is_err() {
+            text = repaired(&text);
+        }
+        assert_eq!(text, want);
     }
 }

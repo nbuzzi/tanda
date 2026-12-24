@@ -94,4 +94,4 @@ Un argumento equivocado para una herramienta, como que falte `code`, es una resp
 
 ## De qué no protege
 
-El servidor se ejecuta con los permisos del usuario que lo inicia. `--allow-exec` le permite al modelo iniciar esos programas con cualquier argumento, y lo que hagan no tiene límite. Poné nombres en la opción, y no la uses si no hace falta. Un programa puede leer cualquier archivo de la carpeta del proyecto, y su resultado va al modelo.
+El servidor se ejecuta con los permisos del usuario que lo inicia. `--allow-exec` le permite al modelo iniciar esos programas con cualquier argumento, y lo que hagan no tiene límite. `--allow-lib` le permite llamar a código del sistema dentro del propio servidor, lo que permite todo y puede tirarlo abajo. Poné nombres en la opción, y no la uses si no hace falta. Un programa puede leer cualquier archivo de la carpeta del proyecto, y su resultado va al modelo.

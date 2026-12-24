@@ -2,10 +2,11 @@
 //! without leaving files half changed.
 use crate::args::{Grant, Settings};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard};
-use tanda_core::{hir, Change, Diag, Error, Host, Need, Span, Type, Value};
-use tanda_host::{Allow, LocalHost, Options};
+use tanda_core::{hir, Change, Diag, Error, Extern, Host, Need, Sources, Span, Type, Value};
+use tanda_host::{Allow, LocalHost, Options, Project};
 use tanda_vm::Limits;
 
 /// For the machine and for the parser, which call themselves for what is nested. It is only reserved, and used as far as it is needed.
@@ -122,6 +123,10 @@ impl Host for Door<'_> {
         self.1.check()?;
         self.0.call(name, args, types)
     }
+    fn foreign(&self, function: &Extern, args: &mut [Value]) -> Result<Value, Error> {
+        self.1.check()?;
+        self.0.foreign(function, args)
+    }
     fn declare(&self, needs: &[Need]) -> Result<(), Error> {
         self.0.declare(needs)
     }
@@ -140,11 +145,21 @@ impl Host for Door<'_> {
     }
 }
 
+/// A program as the user gave it
+#[derive(Debug, PartialEq)]
+pub struct Script {
+    pub text: String,
+    /// None when it came as a text. Then the files that it uses are looked for from the project folder on.
+    pub file: Option<PathBuf>,
+}
+
 /// One error, ready to be shown.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Problem {
     pub code: &'static str,
     pub msg: String,
+    /// The name of the file, when it is not the one of the program itself
+    pub file: Option<String>,
     /// Line and column, from 1
     pub place: Option<(usize, usize)>,
     /// The text of that line
@@ -153,16 +168,20 @@ pub struct Problem {
 }
 
 impl Problem {
-    fn new(code: &'static str, msg: String, span: Option<Span>, fix: Option<String>, source: &str) -> Problem {
-        let place = span.map(|s| s.place(source));
-        let line = place.and_then(|(line, _)| source.split('\n').nth(line - 1)).unwrap_or("").trim_end_matches('\r').to_string();
-        Problem { code, msg, place, line, fix }
+    fn new(code: &'static str, msg: String, span: Option<Span>, fix: Option<String>, sources: &Sources) -> Problem {
+        let file = span.and_then(|s| sources.other(s)).map(String::from);
+        let line = span.map_or("", |s| sources.line(s)).to_string();
+        Problem { code, msg, file, place: span.map(|s| sources.place(s)), line, fix }
     }
-    pub fn error(error: Error, source: &str) -> Problem {
-        Problem::new(error.code, error.msg, error.span, None, source)
+    pub fn error(error: Error, sources: &Sources) -> Problem {
+        Problem::new(error.code, error.msg, error.span, None, sources)
     }
-    fn diag(diag: Diag, source: &str) -> Problem {
-        Problem::new(diag.code, diag.msg, Some(diag.span), diag.fix.map(|f| f.text), source)
+    /// Without a program
+    pub fn alone(error: Error) -> Problem {
+        Problem::error(error, &Sources::new(""))
+    }
+    fn diag(diag: Diag, sources: &Sources) -> Problem {
+        Problem::new(diag.code, diag.msg, Some(diag.span), diag.fix.map(|f| f.text), sources)
     }
 }
 
@@ -170,12 +189,12 @@ impl Problem {
 pub enum Failure {
     /// The parser or the checker refused it, and nothing ran.
     Refused(Vec<Problem>),
-    Failed(Problem),
+    Failed(Box<Problem>),
 }
 
 impl From<Problem> for Failure {
     fn from(problem: Problem) -> Failure {
-        Failure::Failed(problem)
+        Failure::Failed(Box::new(problem))
     }
 }
 
@@ -183,7 +202,7 @@ impl From<Problem> for Failure {
 #[derive(Debug)]
 pub struct Report<T> {
     pub printed: Vec<String>,
-    /// Programs that were started, for an error: what they did is not taken back.
+    /// Programs that were started and libraries that were called, for an error: what they did is not taken back.
     pub ran: Vec<String>,
     pub end: Result<(T, Vec<Change>), Failure>,
 }
@@ -194,22 +213,18 @@ impl<T> Report<T> {
     }
     /// For an error in this program itself, a panic.
     pub fn broken(msg: String) -> Self {
-        Report::refused(Problem::error(Error::new("R009", format!("error inside of tanda: {msg}")), "").into())
+        Report::refused(Problem::alone(Error::new("R009", format!("error inside of tanda: {msg}"))).into())
     }
 }
 
-/// Parser and checker.
-pub fn check(source: &str) -> Result<hir::Program, Vec<Diag>> {
-    let tree = tanda_syntax::parse(source)?;
-    tanda_check::check(&tree, source)
+/// Parser and checker. The files that the program uses are added to `sources`.
+pub fn check(sources: &mut Sources, script: &Script, set: &Settings) -> Result<hir::Program, Vec<Diag>> {
+    let tree = tanda_syntax::load(sources, &mut Project::new(&set.root, script.file.as_deref()))?;
+    tanda_check::check_all(&tree, sources)
 }
 
-fn compile(source: &str) -> Result<hir::Program, Failure> {
-    check(source).map_err(|diags| problems(diags, source))
-}
-
-pub fn problems(diags: Vec<Diag>, source: &str) -> Failure {
-    Failure::Refused(diags.into_iter().map(|d| Problem::diag(d, source)).collect())
+pub fn problems(diags: Vec<Diag>, sources: &Sources) -> Failure {
+    Failure::Refused(diags.into_iter().map(|d| Problem::diag(d, sources)).collect())
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -234,6 +249,7 @@ fn options(set: &Settings, mode: Mode) -> Options {
         exec: allow(&set.exec),
         net: allow(&set.net),
         env: allow(&set.env),
+        lib: allow(&set.lib),
         plan: mode.plan,
         seconds: set.seconds,
         args: set.args.clone(),
@@ -247,15 +263,16 @@ fn limits(set: &Settings) -> Limits {
 }
 
 /// Runs a program. `view` turns its value into what is shown, before anything is written: a value that cannot be shown changes nothing.
-pub fn run<T: Send>(source: &str, set: &Settings, mode: Mode, job: &Job, view: fn(&Value) -> Result<T, Error>) -> Report<T> {
+pub fn run<T: Send>(script: &Script, set: &Settings, mode: Mode, job: &Job, view: fn(&Value) -> Result<T, Error>) -> Report<T> {
     let work = || {
-        let program = match compile(source) {
+        let mut sources = Sources::new(&*script.text);
+        let program = match check(&mut sources, script, set) {
             Ok(program) => program,
-            Err(failure) => return Report::refused(failure),
+            Err(diags) => return Report::refused(problems(diags, &sources)),
         };
         let host = match LocalHost::new(options(set, mode)) {
             Ok(host) => Arc::new(host),
-            Err(error) => return Report::refused(Problem::error(error, source).into()),
+            Err(error) => return Report::refused(Problem::error(error, &sources).into()),
         };
         let door = Door(&host, job);
         let end = door
@@ -264,7 +281,7 @@ pub fn run<T: Send>(source: &str, set: &Settings, mode: Mode, job: &Job, view: f
             .and_then(|()| tanda_vm::run(&program, &door, &limits(set)))
             .and_then(|value| view(&value))
             .and_then(|shown| job.last(|| host.commit()).map(|changes| (shown, changes)));
-        let end = end.map_err(|error| failed(error, job, source));
+        let end = end.map_err(|error| failed(error, job, &sources));
         let mut ran = host.started();
         ran.sort();
         ran.dedup();
@@ -277,11 +294,11 @@ pub fn run<T: Send>(source: &str, set: &Settings, mode: Mode, job: &Job, view: f
 }
 
 /// Takes back the changes. When that does not work, the message says it.
-fn failed(mut error: Error, job: &Job, source: &str) -> Failure {
+fn failed(mut error: Error, job: &Job, sources: &Sources) -> Failure {
     if let Err(second) = job.undo() {
         error.msg.push_str(&format!("; {}", second.msg));
     }
-    Problem::error(error, source).into()
+    Problem::error(error, sources).into()
 }
 
 /// One test of a program: its name, what it printed and its error.
@@ -292,19 +309,20 @@ pub struct Tested {
 }
 
 /// Runs the tests of a program one after the other. Each one starts with the files as they are, and its changes are taken back.
-pub fn tests(source: &str, set: &Settings, job: &Job) -> Result<Vec<Tested>, Failure> {
+pub fn tests(script: &Script, set: &Settings, job: &Job) -> Result<Vec<Tested>, Failure> {
     let work = || {
-        let program = compile(source)?;
+        let mut sources = Sources::new(&*script.text);
+        let program = check(&mut sources, script, set).map_err(|diags| problems(diags, &sources))?;
         let mut out = vec![];
         for (index, (name, _)) in program.tests.iter().enumerate() {
-            let host = Arc::new(LocalHost::new(options(set, Mode::default())).map_err(|e| Problem::error(e, source))?);
+            let host = Arc::new(LocalHost::new(options(set, Mode::default())).map_err(|e| Problem::error(e, &sources))?);
             let door = Door(&host, job);
             let end = door
                 .declare(&program.needs)
                 .and_then(|()| job.begin(&host))
                 .and_then(|()| tanda_vm::run_test(&program, index, &door, &limits(set)));
             let problem = match (end, job.undo()) {
-                (Err(error), _) | (Ok(()), Err(error)) => Some(Problem::error(error, source)),
+                (Err(error), _) | (Ok(()), Err(error)) => Some(Problem::error(error, &sources)),
                 (Ok(()), Ok(())) => None,
             };
             out.push(Tested { name: name.clone(), printed: host.printed(), problem });

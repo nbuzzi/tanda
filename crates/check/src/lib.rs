@@ -12,19 +12,25 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tanda_core::ast::{self, TypeExpr, TypeKind};
 use tanda_core::types::{EnumType, Shape};
-use tanda_core::{builtins, closest, hir, Diag, Span, Type, Value};
+use tanda_core::{builtins, closest, hir, Diag, Extern, Sources, Span, Type, Value};
 use typing::Fun;
 
 /// At most this many messages: what follows is often a result of the first ones.
 const MOST: usize = 10;
 
+/// A program of one file
 pub fn check(program: &ast::Program, source: &str) -> Result<hir::Program, Vec<Diag>> {
+    check_all(program, &Sources::new(source))
+}
+
+/// A program with the files that it uses, as `tanda_syntax::load` read them
+pub fn check_all(program: &ast::Program, sources: &Sources) -> Result<hir::Program, Vec<Diag>> {
     // Expressions nest as deep as the parser allows, and this walks them with calls: more room than a thread has by default.
     std::thread::scope(|scope| {
-        let run = || Cx::new(source).program(program);
+        let run = || Cx::new(sources).program(program);
         match std::thread::Builder::new().stack_size(256 << 20).spawn_scoped(scope, run) {
             Ok(handle) => handle.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
-            Err(_) => Cx::new(source).program(program),
+            Err(_) => Cx::new(sources).program(program),
         }
     })
 }
@@ -34,6 +40,12 @@ pub(crate) struct Sig {
     pub name: String,
     pub params: Vec<(String, Type)>,
     pub result: Type,
+}
+
+/// A function of a library, with the names of its parameters for messages.
+pub(crate) struct Foreign {
+    pub what: Arc<Extern>,
+    pub params: Vec<String>,
 }
 
 enum Named<'a> {
@@ -51,11 +63,15 @@ enum Constant<'a> {
 }
 
 pub(crate) struct Cx<'a> {
+    /// The texts of all files. A `Span` is a place in it.
     pub source: &'a str,
+    pub files: &'a Sources<'a>,
     types: HashMap<&'a str, Named<'a>>,
     consts: HashMap<&'a str, Constant<'a>>,
     pub funcs: HashMap<&'a str, u32>,
     pub sigs: Vec<Sig>,
+    pub externs: HashMap<&'a str, u32>,
+    pub foreign: Vec<Foreign>,
     pub errors: Vec<Diag>,
     /// Unknown names that were already reported
     unknown: HashSet<String>,
@@ -66,13 +82,16 @@ pub(crate) struct Cx<'a> {
 }
 
 impl<'a> Cx<'a> {
-    fn new(source: &'a str) -> Self {
+    fn new(files: &'a Sources<'a>) -> Self {
         Cx {
-            source,
+            source: files.text(),
+            files,
             types: HashMap::new(),
             consts: HashMap::new(),
             funcs: HashMap::new(),
             sigs: vec![],
+            externs: HashMap::new(),
+            foreign: vec![],
             errors: vec![],
             unknown: HashSet::new(),
             f: Fun::default(),
@@ -122,7 +141,8 @@ impl<'a> Cx<'a> {
         let needs = self.effects(p, &uses);
 
         if self.errors.is_empty() {
-            return Ok(hir::Program { needs, funcs, main, tests });
+            let externs = self.foreign.into_iter().map(|f| f.what).collect();
+            return Ok(hir::Program { needs, funcs, externs, main, tests });
         }
         // The missing `needs` goes first: its place is the top of the file.
         self.errors.sort_by_key(|d| (d.code != "C060", d.span.start));
@@ -135,11 +155,18 @@ impl<'a> Cx<'a> {
         let mut seen: HashMap<&str, Span> = HashMap::new();
         let names = (p.consts.iter().map(|c| &c.name)).chain(p.structs.iter().map(|s| &s.name));
         let names = names.chain(p.enums.iter().map(|e| &e.name)).chain(p.funcs.iter().map(|f| &f.name));
+        let names = names.chain(p.externs.iter().map(|f| &f.name));
         for name in names {
             if let Some(other) = seen.insert(&name.text, name.span) {
                 let (first, later) = if other.start < name.span.start { (other, name.span) } else { (name.span, other) };
-                let (line, _) = first.place(self.source);
-                self.error("C011", later, format!("{} is defined twice, first in line {line}", name.text));
+                let (line, _) = self.files.place(first);
+                let (at, msg) = match (self.files.other(first), self.files.other(later)) {
+                    // The program itself is what its author can change.
+                    (None, Some(file)) => (first, format!("also in line {} of {file}", self.files.place(later).0)),
+                    (Some(file), _) if !self.files.same_file(first, later) => (later, format!("first in line {line} of {file}")),
+                    _ => (later, format!("first in line {line}")),
+                };
+                self.error("C011", at, format!("{} is defined twice, {msg}", name.text));
             }
         }
         for c in &p.consts {
@@ -147,6 +174,12 @@ impl<'a> Cx<'a> {
         }
         for (i, f) in p.funcs.iter().enumerate() {
             self.funcs.insert(&f.name.text, i as u32);
+        }
+        for (i, f) in p.externs.iter().enumerate() {
+            self.externs.insert(&f.name.text, i as u32);
+            let (params, types) = f.params.iter().map(|(name, ty)| (name.text.clone(), *ty)).unzip();
+            let (lib, name) = (Arc::from(&*f.lib.0), Arc::from(&*f.name.text));
+            self.foreign.push(Foreign { what: Arc::new(Extern { lib, name, params: types, result: f.result, span: f.span }), params });
         }
         let own = p.structs.iter().map(|s| (&s.name, Named::Struct(s))).chain(p.enums.iter().map(|e| (&e.name, Named::Enum(e))));
         for (name, decl) in own {
@@ -282,8 +315,10 @@ impl<'a> Cx<'a> {
                     }
                     None => {
                         let own: Vec<&str> = self.types.keys().copied().collect();
-                        let known =
-                            ["Int", "Float", "Str", "Bool", "Bytes", "Json", "Range", "Option", "Result", "File", "Hit", "Out", "Resp"];
+                        let known = [
+                            "Int", "Float", "Str", "Bool", "Bytes", "Json", "Range", "Ptr", "Option", "Result", "File", "Hit", "Out",
+                            "Resp",
+                        ];
                         let names: Vec<&str> = own.into_iter().chain(known).collect();
                         let hint = if name.contains("Set") { "there are no sets, a list with .unique() does that" } else { "" };
                         self.unknown("C010", &format!("no type \"{name}\""), name, t.span, &names, hint);
@@ -417,7 +452,9 @@ impl<'a> Cx<'a> {
     fn main(&mut self, p: &ast::Program) -> hir::Func {
         let mut func = self.body("main", &p.main, p.main.span, None);
         if p.main.stmts.is_empty() && p.main.tail.is_none() {
-            if let Some(&index) = self.funcs.get("main") {
+            // A `main` of another file is a function like any other.
+            let own = |index: &&u32| self.files.other(p.funcs[**index as usize].name.span).is_none();
+            if let Some(&index) = self.funcs.get("main").filter(own) {
                 let sig = &self.sigs[index as usize];
                 if sig.params.is_empty() {
                     let span = p.funcs[index as usize].span;
