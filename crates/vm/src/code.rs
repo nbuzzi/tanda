@@ -1,6 +1,7 @@
 //! What runs: one flat list of instructions for a machine with registers. The slots of a function are its first registers.
 use std::cmp::Ordering;
 use std::sync::Arc;
+use tanda_core::ast::BinOp;
 use tanda_core::builtins::{Builtin, Cost};
 use tanda_core::types::EnumType;
 use tanda_core::value::Key;
@@ -294,6 +295,13 @@ pub enum Op {
         a: R,
         i: u16,
     },
+    /// `d = a[i].field`, where `a` is a list of records. The record is not shared for it.
+    ItemField {
+        d: R,
+        a: R,
+        i: R,
+        field: u16,
+    },
     /// Takes the value
     SetField {
         a: R,
@@ -320,6 +328,14 @@ pub enum Op {
         slot: R,
         v: R,
         path: u32,
+    },
+    /// `slot[at].field = v` or `op=`, where `slot` is a list of records and `v` a number. Takes the value.
+    SetItemField {
+        op: Option<BinOp>,
+        slot: R,
+        at: R,
+        field: u16,
+        v: R,
     },
     Range {
         d: R,
@@ -504,7 +520,7 @@ pub enum StepCode {
 #[derive(Debug, Clone)]
 pub struct SetCode {
     pub path: Vec<StepCode>,
-    pub op: Option<tanda_core::ast::BinOp>,
+    pub op: Option<BinOp>,
     /// It puts Json data into Json data, at most this many levels inside
     pub json: Option<usize>,
 }
@@ -591,7 +607,8 @@ impl Code {
                 CallValue { d, f, .. } => d.max(f),
                 ParMap { d, list, f } => d.max(list).max(f),
                 Field { d, a, .. } => d.max(a),
-                Index { d, a, i } => d.max(a).max(i),
+                Index { d, a, i } | ItemField { d, a, i, .. } => d.max(a).max(i),
+                SetItemField { slot, at, v, .. } => slot.max(at).max(v),
                 // The rest looks at each register when it runs.
                 _ => continue,
             };

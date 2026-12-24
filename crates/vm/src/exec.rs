@@ -508,6 +508,50 @@ impl<'a> Vm<'a> {
                                 }
                                 _ => break 'rest op,
                             },
+                            Op::ItemField { d, a, i, field } => match (at!(a), at!(i)) {
+                                (Value::List(items), &Value::Int(at)) => {
+                                    let at = if at < 0 { at.wrapping_add(items.len() as i64) } else { at };
+                                    let Some(Value::Record(record)) = items.get(at as usize) else { break 'rest op };
+                                    match record.fields.get(field as usize) {
+                                        Some(&Value::Float(x)) => put!(d, Float, x),
+                                        Some(&Value::Int(x)) => put!(d, Int, x),
+                                        _ => break 'rest op,
+                                    }
+                                }
+                                _ => break 'rest op,
+                            },
+                            Op::SetItemField { op: how, slot, at, field, v } => {
+                                // Only where nobody else has the list or the record, and nothing can go wrong.
+                                let &Value::Int(at) = at!(at) else { break 'rest op };
+                                let (x, new, whole) = match *at!(v) {
+                                    Value::Float(x) => (x, 0, false),
+                                    Value::Int(new) => (0.0, new, true),
+                                    _ => break 'rest op,
+                                };
+                                let Value::List(list) = &mut r!(slot) else { break 'rest op };
+                                let Some(items) = Arc::get_mut(list) else { break 'rest op };
+                                let at = if at < 0 { at.wrapping_add(items.len() as i64) } else { at };
+                                let Some(Value::Record(record)) = items.get_mut(at as usize) else { break 'rest op };
+                                let Some(record) = Arc::get_mut(record) else { break 'rest op };
+                                match record.fields.get_mut(field as usize) {
+                                    Some(Value::Float(old)) if !whole => {
+                                        *old = match how {
+                                            None => x,
+                                            Some(BinOp::Add) => *old + x,
+                                            Some(BinOp::Sub) => *old - x,
+                                            Some(BinOp::Mul) => *old * x,
+                                            Some(BinOp::Div) => *old / x,
+                                            // The rest of a division of floats calls a function.
+                                            Some(_) => break 'rest op,
+                                        }
+                                    }
+                                    Some(Value::Int(old)) if whole => {
+                                        let Some(x) = how.map_or(Some(new), |how| int(how, *old, new)) else { break 'rest op };
+                                        *old = x;
+                                    }
+                                    _ => break 'rest op,
+                                }
+                            }
                             Op::Len(d, a) => {
                                 let n = match at!(a) {
                                     Value::List(items) => items.len(),
@@ -653,6 +697,10 @@ impl<'a> Vm<'a> {
                                     ok!(index(from, at))
                                 }
                             }
+                        }
+                        Op::ItemField { d, a, i, field: f } => {
+                            let (Value::List(items), Value::Int(at)) = (at!(a), at!(i)) else { break 'fail fault("a list") };
+                            r!(d) = ok!(field(&items[ok!(position(*at, items.len()))], f as usize));
                         }
                         Op::Try { d, to } => {
                             trys.push(Handler { frames: frames.len(), d, to: to as usize, save: clock::paused(|| self.host.savepoint()) })
@@ -899,6 +947,16 @@ impl<'a> Vm<'a> {
                 self.hurry(cost);
                 r!(slot) = root;
                 result.and(deep)?;
+            }
+            Op::SetItemField { op, slot, at, field, v } => {
+                let path = [StepCode::Index(at), StepCode::Field(field as u32)];
+                let value = take_value(&mut r!(v));
+                let mut root = take_value(&mut r!(slot));
+                let mut cost = 0;
+                let result = set(&mut root, &path, op, value, regs, self.limits, &mut cost);
+                self.hurry(cost);
+                r!(slot) = root;
+                result?;
             }
             Op::Range { d, a, b, inclusive } => {
                 let (from, to) = (int_of(&r!(a))?, int_of(&r!(b))?);

@@ -19,6 +19,13 @@ pub struct Info<'e> {
     pub changed: Vec<bool>,
     /// Texts that grow with `+=`, which are held as a buffer
     pub grows: Vec<bool>,
+    /// A record that is only read field by field has no register of its own: `let a = xs[i]` reads these fields, and nothing shares
+    /// the record. So a later `xs[i].x = 1` changes it where it is, instead of copying it first because `a` still has it.
+    pub fields: Vec<Option<Vec<u32>>>,
+    /// How often the slot is read, as a variable or by a lambda that captures it
+    reads: Vec<u32>,
+    /// How often a pattern gives the slot a value. Parameters have theirs from the start.
+    binds: Vec<u32>,
     /// What `let` gave the slot, for those that are changed in some part. None for everything else.
     types: Vec<Option<&'e Type>>,
     /// Something leaves the function before its end
@@ -39,6 +46,9 @@ impl<'e> Info<'e> {
             last: vec![null(); n],
             changed: vec![false; n],
             grows: vec![false; n],
+            fields: vec![None; n],
+            reads: vec![0; n],
+            binds: vec![0; n],
             types: vec![None; n],
             home: vec![0; n],
             ..Info::default()
@@ -51,6 +61,7 @@ impl<'e> Info<'e> {
         if !func.ensures.is_empty() {
             info.last[func.result_slot as usize] = null();
         }
+        info.split();
         info
     }
 
@@ -59,7 +70,22 @@ impl<'e> Info<'e> {
         let captured = lambda.params as usize..lambda.params as usize + lambda.captures.len();
         info.home[captured].fill(NEVER);
         info.walk(&lambda.body);
+        info.split();
         info
+    }
+
+    /// Keeps the fields only for the variables that one `let` gives a record, and that are never changed or read as a whole.
+    fn split(&mut self) {
+        for slot in 0..self.fields.len() {
+            let fields = self.fields[slot].take().filter(|fields| {
+                self.binds[slot] == 1 && !self.changed[slot] && self.reads[slot] as usize == fields.len() && !fields.is_empty()
+            });
+            self.fields[slot] = fields.map(|mut fields| {
+                fields.sort_unstable();
+                fields.dedup();
+                fields
+            });
+        }
     }
 
     /// Whether running `e` changes the slot or takes its value.
@@ -77,11 +103,24 @@ impl<'e> Info<'e> {
             ExprKind::Local(slot) => {
                 let slot = *slot as usize;
                 self.last[slot] = if heap(&e.ty) && self.home[slot] == self.now { e } else { null() };
+                self.reads[slot] += 1;
+            }
+            ExprKind::Field(of, field) => {
+                // Only a variable that `let` gave a record has a list here.
+                if let ExprKind::Local(slot) = of.kind {
+                    if let Some(fields) = &mut self.fields[slot as usize] {
+                        fields.push(*field);
+                    }
+                }
+                self.walk(of);
             }
             ExprKind::Let { pat, value } => {
                 self.walk(value);
                 self.bind(pat);
                 self.name(pat, &value.ty);
+                if let (Pat::Bind(slot), Type::Record(_)) = (pat, &value.ty) {
+                    self.fields[*slot as usize] = Some(vec![]);
+                }
             }
             ExprKind::Assign { place, op, value } => {
                 self.steps(place);
@@ -102,7 +141,10 @@ impl<'e> Info<'e> {
                 args.iter().for_each(|a| self.walk(a));
                 self.change(place.slot as usize);
             }
-            ExprKind::Lambda(lambda) => lambda.captures.iter().for_each(|slot| self.last[*slot as usize] = null()),
+            ExprKind::Lambda(lambda) => lambda.captures.iter().for_each(|slot| {
+                self.last[*slot as usize] = null();
+                self.reads[*slot as usize] += 1;
+            }),
             ExprKind::While(cond, body) => self.inside(|me| {
                 me.walk(cond);
                 me.walk(body);
@@ -184,7 +226,10 @@ impl<'e> Info<'e> {
 
     fn bind(&mut self, pat: &Pat) {
         match pat {
-            Pat::Bind(slot) => self.home[*slot as usize] = self.now,
+            Pat::Bind(slot) => {
+                self.home[*slot as usize] = self.now;
+                self.binds[*slot as usize] += 1;
+            }
             Pat::Tuple(pats) | Pat::Variant(_, pats) | Pat::Or(pats) => pats.iter().for_each(|p| self.bind(p)),
             Pat::Record(fields) => fields.iter().for_each(|(_, p)| self.bind(p)),
             Pat::Any | Pat::Literal(_) | Pat::Range(..) => {}

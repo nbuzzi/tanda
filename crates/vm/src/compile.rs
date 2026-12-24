@@ -103,6 +103,8 @@ struct Around {
 struct Scope<'e> {
     /// The register of each slot
     map: Vec<R>,
+    /// For a slot that is held field by field: the fields that are read, and the register of each
+    split: Vec<Vec<(u32, R)>>,
     info: Info<'e>,
     exit: Exit,
     trys: u32,
@@ -148,7 +150,7 @@ struct Compiler<'e> {
 
 impl<'e> Compiler<'e> {
     fn new(hir: &'e hir::Program) -> Self {
-        let scope = Scope { map: vec![], info: Info::default(), exit: Exit::Ret, trys: 0, loops: vec![] };
+        let scope = Scope { map: vec![], split: vec![], info: Info::default(), exit: Exit::Ret, trys: 0, loops: vec![] };
         Compiler {
             hir,
             out: Code::default(),
@@ -220,7 +222,8 @@ impl<'e> Compiler<'e> {
         self.regs = self.next;
         self.grows = info.grows.clone();
         self.bound.clear();
-        self.scope = Scope { map: (0..slots as R).collect(), info, exit: Exit::Ret, trys: 0, loops: vec![] };
+        let split = self.split(&info);
+        self.scope = Scope { map: (0..slots as R).collect(), split, info, exit: Exit::Ret, trys: 0, loops: vec![] };
         match job {
             Job::Lambda(l, span) => {
                 self.span = span;
@@ -330,6 +333,19 @@ impl<'e> Compiler<'e> {
         self.scope.map[slot as usize]
     }
 
+    /// Registers for the fields of the variables that are held field by field. They stay for the whole function.
+    fn split(&mut self, info: &Info) -> Vec<Vec<(u32, R)>> {
+        let fields = |fields: &Option<Vec<u32>>| fields.iter().flatten().map(|field| (*field, self.temp())).collect();
+        info.fields.iter().map(fields).collect()
+    }
+
+    /// The register of `e`, when it is a field of a variable that is held field by field. Nothing changes it while the variable lives.
+    fn part(&self, e: &Expr) -> Option<R> {
+        let ExprKind::Field(of, field) = &e.kind else { return None };
+        let ExprKind::Local(slot) = of.kind else { return None };
+        self.scope.split.get(slot as usize)?.iter().find(|(f, _)| f == field).map(|(_, reg)| *reg)
+    }
+
     fn done(&mut self, o: Operand, ty: &Type) {
         if o.temp && heap(ty) {
             self.emit(Op::Clear(o.reg));
@@ -394,6 +410,9 @@ impl<'e> Compiler<'e> {
 
     /// Runs `e` for an instruction that reads its value after `later` has run.
     fn operand(&mut self, e: &'e Expr, later: &[&'e Expr]) -> Operand {
+        if let Some(reg) = self.part(e) {
+            return Operand { reg, temp: false };
+        }
         if let ExprKind::Local(slot) = e.kind {
             let reg = self.reg(slot);
             if !self.grows[reg as usize] && self.stays(e, slot, later) {
@@ -484,6 +503,7 @@ impl<'e> Compiler<'e> {
             ExprKind::Let { pat, value } => {
                 match pat {
                     Pat::Any => self.go(value, Dst::None),
+                    Pat::Bind(slot) if !self.scope.split[*slot as usize].is_empty() => self.fields(*slot, value),
                     Pat::Bind(slot) => {
                         let reg = self.reg(*slot);
                         self.go(value, Dst::Reg(reg));
@@ -612,6 +632,40 @@ impl<'e> Compiler<'e> {
                     self.emit(Op::Ret(o.reg));
                 }
             },
+        }
+    }
+
+    /// `let slot = value` for a variable that is held field by field: reads the fields that are used and lets go of the record.
+    fn fields(&mut self, slot: u32, value: &'e Expr) {
+        let Type::Record(shape) = &value.ty else { return self.broken("fields of something else") };
+        let parts = self.scope.split[slot as usize].clone();
+        match &value.kind {
+            // Straight out of the list, so that not even for a moment somebody else has the record.
+            ExprKind::Index(a, i) if matches!(a.ty, Type::List(_)) && i.ty == Type::Int => {
+                let (span, mark) = (replace(&mut self.span, value.span), self.next);
+                self.shallow(&value.ty);
+                let (oa, oi) = (self.operand(a, &[i]), self.operand(i, &[]));
+                for (field, d) in &parts {
+                    self.emit(Op::ItemField { d: *d, a: oa.reg, i: oi.reg, field: *field as u16 });
+                }
+                self.done(oa, &a.ty);
+                self.done(oi, &i.ty);
+                self.next = mark;
+                self.span = span;
+            }
+            _ => {
+                let o = self.operand(value, &[]);
+                for (field, d) in &parts {
+                    self.emit(Op::Field { d: *d, a: o.reg, i: *field as u16 });
+                }
+                self.done(o, &value.ty);
+            }
+        }
+        for (field, reg) in parts {
+            if shape.fields.get(field as usize).is_none_or(|(_, ty)| heap(ty)) {
+                self.owns = true;
+                self.bound.push(reg);
+            }
         }
     }
 
@@ -763,6 +817,22 @@ impl<'e> Compiler<'e> {
                 self.emit(Op::Range { d, a: a.reg, b: b.reg, inclusive: *inclusive });
             }
             ExprKind::Field(a, i) => {
+                if let Some(reg) = self.part(e) {
+                    return self.load(d, reg, true);
+                }
+                // A field of an item of a list is read where it is.
+                if let (ExprKind::Index(list, at), Type::Record(_)) = (&a.kind, &a.ty) {
+                    if matches!(list.ty, Type::List(_)) && at.ty == Type::Int {
+                        let span = replace(&mut self.span, a.span);
+                        self.shallow(&a.ty);
+                        let (ol, oa) = (self.operand(list, &[at]), self.operand(at, &[]));
+                        self.emit(Op::ItemField { d, a: ol.reg, i: oa.reg, field: *i as u16 });
+                        self.done(ol, &list.ty);
+                        self.done(oa, &at.ty);
+                        self.span = span;
+                        return;
+                    }
+                }
                 let o = self.operand(a, &[]);
                 self.emit(Op::Field { d, a: o.reg, i: *i as u16 });
                 self.done(o, &a.ty);
@@ -937,7 +1007,8 @@ impl<'e> Compiler<'e> {
                 }
                 (None, kind) => {
                     self.emit(if part.ty == Type::Str { Op::Append(d, reg) } else { Op::Extend(d, reg) });
-                    if !matches!(kind, ExprKind::Local(slot) if self.reg(*slot) == reg) {
+                    // Not the register of a variable, or of a field of one.
+                    if !matches!(kind, ExprKind::Local(slot) if self.reg(*slot) == reg) && self.part(part).is_none() {
                         self.emit(Op::Clear(reg));
                     }
                 }
@@ -1011,9 +1082,17 @@ impl<'e> Compiler<'e> {
             }
         }
         let json = (value.ty == Type::Json).then(|| self.scope.info.above(place));
-        self.out.sets.push(SetCode { path, op, json });
         let span = replace(&mut self.span, place.span);
-        self.emit(Op::Set { slot, v, path: self.out.sets.len() as u32 - 1 });
+        match (&path[..], &value.ty) {
+            // A number in a record of a list has an instruction of its own.
+            (&[StepCode::Index(at), StepCode::Field(field)], Type::Int | Type::Float) if field <= u16::MAX as u32 => {
+                self.emit(Op::SetItemField { op, slot, at, field: field as u16, v });
+            }
+            _ => {
+                self.out.sets.push(SetCode { path, op, json });
+                self.emit(Op::Set { slot, v, path: self.out.sets.len() as u32 - 1 });
+            }
+        }
         self.span = span;
         used.into_iter().for_each(|(o, e)| self.done(o, &e.ty));
     }
@@ -1439,7 +1518,8 @@ impl<'e> Compiler<'e> {
             map.push(t);
         }
         let exit = Exit::Jump { result, jumps: vec![], bound: self.bound.len() };
-        let outer = replace(&mut self.scope, Scope { map, info, exit, trys: 0, loops: vec![] });
+        let split = self.split(&info);
+        let outer = replace(&mut self.scope, Scope { map, split, info, exit, trys: 0, loops: vec![] });
         run(self);
         if let Exit::Jump { jumps, .. } = replace(&mut self.scope, outer).exit {
             self.land(jumps);

@@ -59,6 +59,71 @@ fn errors_point_at_the_expression() {
     }
 }
 
+/// A record of a list that is only read field by field is not shared, and a number in it changes where it is. The meaning is that of
+/// a copy all the same.
+#[test]
+fn fields_of_records_in_a_list() {
+    let p = "struct P { x: Int, y: Float, name: Str } let mut ps = [P { x: 1, y: 1.5, name: \"a\" }, P { x: 2, y: 2.5, name: \"b\" }];";
+    let q = "struct P { x: Int } let mut ps = [P { x: 1 }, P { x: 2 }];";
+    for (source, want) in [
+        // What was read before a change stays as it was.
+        (
+            format!("{p} let a = ps[0]; ps[0].x += 10; ps[0].y *= 2.0; ps[1].x = a.x + ps[0].x; (a.x, a.y, a.name, ps)"),
+            r#"[1,1.5,"a",[{"x":11,"y":3.0,"name":"a"},{"x":12,"y":2.5,"name":"b"}]]"#,
+        ),
+        // Somebody else has the list, or the record.
+        (
+            format!("{p} let qs = ps; let first = ps[0]; ps[-1].x -= 5; ps[0].y /= 4.0; ps[0].y %= 0.25; (qs[1].x, first.y, ps[-2].y, ps[1].x)"),
+            "[2,1.5,0.125,-3]",
+        ),
+        (format!("{q} let whole = ps[1]; ps[1].x = 7; let f = |n: Int| n + whole.x; (f(1), whole, ps[1].x)"), r#"[3,{"x":2},7]"#),
+        // Every way to change a whole number, and the ones that fail leave it.
+        (format!("{q} ps[0].x += 6; ps[0].x %= 4; ps[0].x *= -3; ps[0].x -= 1; ps[0].x /= 2; ps[0].x"), "-5"),
+        (
+            format!("{q} ps[0].x = 9223372036854775807; (try {{ ps[0].x += 1 }}, try {{ ps[0].x *= 2 }}, try {{ ps[0].x /= 0 }}, ps[0].x)"),
+            r#"[{"Err":"9223372036854775807 + 1 does not fit in Int"},{"Err":"9223372036854775807 * 2 does not fit in Int"},{"Err":"9223372036854775807 / 0: division by zero"},9223372036854775807]"#,
+        ),
+        // The fields are read again in each turn, and a variable with the same name inside is another one.
+        (format!("{q} let mut sum = 0; for i in 0..2 {{ let a = ps[i]; ps[i].x += a.x * 10; sum += a.x; }} (sum, ps[0].x, ps[1].x)"), "[3,11,22]"),
+        (format!("{q} let a = ps[0]; let b = if a.x > 0 {{ let a = ps[1]; ps[1].x = 30; a.x + 100 }} else {{ 0 }}; (a.x, b, ps[1].x)"), "[1,102,30]"),
+        (format!("{q} let mut i = 0; let a = ps[i]; i += 1; let b = ps[i]; ps[i].x = a.x + b.x + 10; ps[1].x"), "13"),
+        // Fields that own memory, records inside of records, and what does not come from a list.
+        (
+            "struct P { x: Int, tags: [Str] } let mut ps = [P { x: 1, tags: [\"a\"] }]; let a = ps[0]; ps[0].tags.push(\"b\"); ps[0].x = 5; \
+             (a.tags, a.x, ps[0].tags, ps[0].x)"
+                .to_string(),
+            r#"[["a"],1,["a","b"],5]"#,
+        ),
+        (
+            "struct In { n: Int } struct Out { a: In, k: Int } let mut os = [Out { a: In { n: 1 }, k: 2 }]; let o = os[0]; \
+             os[0].k += o.a.n + o.k; os[0].a.n = 7; (o.a, o.k, os[0].a.n, os[0].k)"
+                .to_string(),
+            r#"[{"n":1},2,7,5]"#,
+        ),
+        (
+            "struct P { x: Int, y: Int } fn make(n: Int) -> P { P { x: n, y: n * 2 } } let p = make(4); let mut total = 0; \
+             for i in 0..3 { let r = make(i); total += r.x * r.y + p.y; } (total, p.x + p.y)"
+                .to_string(),
+            "[34,12]",
+        ),
+        ("struct P { x: Int, s: Str } let ps = [P { x: 1, s: \"one\" }]; let p = ps[-1]; let mut out = \"\"; out += p.s + f\"{p.x}\"; out + p.s".to_string(), "one1one"),
+        // A map of records and a list of tuples go the general way.
+        (
+            "struct P { x: Int } let mut m: {Int: P} = {:}; m[0] = P { x: 1 }; m[5] = P { x: 2 }; m[5].x += 40; let a = m[0]; m[0].x = 9; \
+             (a.x, m[0].x, m[5].x)"
+                .to_string(),
+            "[1,9,42]",
+        ),
+        ("let mut ts = [(1, 2.0), (3, 4.0)]; let t = ts[1]; ts[1].0 = 9; ts[0].1 += 0.5; (t.0, t.1, ts)".to_string(), "[3,4.0,[[1,2.5],[9,4.0]]]"),
+        // Where there is no such item, the place is the same as before.
+        (format!("{q} let a = ps[3]; a.x"), "R002 no item 3 in a list of 2 | ps[3]"),
+        (format!("{q} let i = -3; ps[i].x"), "R002 no item -3 in a list of 2 | ps[i]"),
+        (format!("{q} ps[0].x += 1; ps[2].x += 1; ps"), "R002 no item 2 in a list of 2 | ps[2].x"),
+    ] {
+        assert_eq!(show(&source), want, "{source}");
+    }
+}
+
 #[test]
 fn an_expression_as_deep_as_the_parser_allows() {
     let source = format!("let one = 1; {}", vec!["one"; 190].join(" + "));
