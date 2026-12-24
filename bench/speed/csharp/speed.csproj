@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- One project for all programs. run.py builds it once for each, with the usual release options:
+       dotnet build -c Release -p:Program=fib -p:Net=10 -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <Net Condition="'$(Net)' == ''">10</Net>
+    <TargetFramework>net$(Net).0</TargetFramework>
+    <AssemblyName>$(Program)</AssemblyName>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(Program).cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(Program)' == 'csv_group' Or '$(Program)' == 'json_csv_join'">
+    <PackageReference Include="CsvHelper" Version="33.1.0" />
+  </ItemGroup>
+</Project>
