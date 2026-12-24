@@ -18,6 +18,8 @@ tanda-native.workspace = true
 tanda-std.workspace = true
 tanda-host.workspace = true
 serde_json.workspace = true
+# Only an experiment, see main.rs
+mimalloc = { version = "0.1", default-features = false }
 ctrlc = { version = "3", features = ["termination"] }
 
 [dev-dependencies]

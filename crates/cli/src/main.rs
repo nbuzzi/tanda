@@ -13,6 +13,10 @@ use std::io::{Read, Write};
 use std::sync::Arc;
 use tanda_core::{Error, Span};
 
+/// Only an experiment: how much time does the allocator of the system cost? The plan is an allocator of our own.
+#[global_allocator]
+static MEMORY: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 const GUIDE: &str = include_str!("../../../GUIDE.md");
 
 /// Something that kept `tanda` from doing what was asked: one line on stderr, and this exit code.
