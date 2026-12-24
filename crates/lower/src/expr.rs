@@ -237,7 +237,7 @@ impl<'e> Lower<'e> {
                 let ends = self.look(a, &[], None)?;
                 Some(vec![self.range_list(&ends, true)])
             }
-            ExprKind::ToJson(a) => self.to_json(e, a),
+            ExprKind::ToJson(a) => self.json(e, a),
             ExprKind::Call(func, args) => {
                 let f = &self.hir.funcs[*func as usize];
                 let vals = self.args(args, &f.types)?;
@@ -480,7 +480,7 @@ impl<'e> Lower<'e> {
         out[1]
     }
 
-    fn to_json(&mut self, e: &'e Expr, a: &'e Expr) -> Option<Vec<Val>> {
+    fn json(&mut self, e: &'e Expr, a: &'e Expr) -> Option<Vec<Val>> {
         if a.ty == Type::Json {
             return self.go(a);
         }

@@ -511,11 +511,8 @@ fn zero(kind: Kind) -> Op {
 
 /// It only makes its values.
 fn quiet(op: &Op) -> bool {
-    match op {
-        Op::Store(..) | Op::Retain(_) | Op::Release(_) | Op::Step(_) | Op::StepBy(_) | Op::Enter | Op::Leave => false,
-        Op::Call(..) | Op::CallPtr(..) | Op::Rt(..) => false,
-        _ => true,
-    }
+    let changes = matches!(op, Op::Store(..) | Op::Retain(_) | Op::Release(_) | Op::Step(_) | Op::StepBy(_) | Op::Enter | Op::Leave);
+    !changes && !matches!(op, Op::Call(..) | Op::CallPtr(..) | Op::Rt(..))
 }
 
 fn ways(end: &mut End, f: &mut dyn FnMut(&mut To)) {
