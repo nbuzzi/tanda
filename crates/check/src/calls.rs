@@ -742,7 +742,7 @@ impl Cx<'_> {
                     let (msg, near) = word.wrong(text);
                     let diag = Diag::new("C010", *span, msg);
                     self.errors.push(match near {
-                        Some(near) if self.text(*span).starts_with('"') => diag.fix(*span, &format!("{near:?}")),
+                        Some(near) if self.text(*span).starts_with('"') => diag.fix(*span, format!("{near:?}")),
                         _ => diag,
                     });
                 }
