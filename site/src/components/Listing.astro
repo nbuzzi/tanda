@@ -1,0 +1,35 @@
+---
+// A program inside of a component, in the colors of the listings. In the text of a page a code block does this.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { Code } from "astro:components";
+import { dark, light } from "../styles/code-themes.mjs";
+const grammar = JSON.parse(readFileSync(join(process.cwd(), "grammar/tanda.tmLanguage.json"), "utf8"));
+const { code } = Astro.props as { code: string };
+---
+
+<div class="listing"><Code code={code} lang={grammar} themes={{ light, dark }} defaultColor={false} /></div>
+
+<style>
+  .listing :global(pre) {
+    margin: 0;
+    padding: 0.75rem 1rem;
+    overflow-x: auto;
+    background: var(--band);
+    font-size: var(--code-size);
+    line-height: var(--row);
+    scrollbar-width: thin;
+    scrollbar-color: var(--rule) transparent;
+  }
+  .listing :global(code) {
+    font-family: var(--__sl-font-mono);
+  }
+  .listing :global(pre span) {
+    color: var(--shiki-light);
+    font-weight: var(--shiki-light-font-weight, inherit);
+    font-style: var(--shiki-light-font-style, inherit);
+  }
+  :global(:root:not([data-theme="light"])) .listing :global(pre span) {
+    color: var(--shiki-dark);
+  }
+</style>

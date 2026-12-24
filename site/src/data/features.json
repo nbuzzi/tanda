@@ -83,17 +83,17 @@
       "es": { "name": "Algo para descargar", "text": "El comando, para cada sistema. El código fuente se abre con él." } }
   ],
   "builds": [
-    { "page": "tools", "parts": ["files", "modules", "tests", "build"],
-      "en": { "name": "Tools", "text": "Turn data into other data, change a whole project, check a folder." },
-      "es": { "name": "Herramientas", "text": "Convertir datos, cambiar un proyecto entero, revisar una carpeta." } },
-    { "page": "apis", "parts": ["http", "sockets", "server"],
-      "en": { "name": "APIs", "text": "Ask one today, with an answer that has types. Serve one later." },
-      "es": { "name": "APIs", "text": "Consultar una hoy, con una respuesta que tiene tipos. Servir una, más adelante." } },
-    { "page": "desktop-apps", "parts": ["extern", "stay", "windows"],
-      "en": { "name": "Apps for Windows and Linux", "text": "Programs with a window of their own, without a browser inside." },
-      "es": { "name": "Aplicaciones para Windows y Linux", "text": "Programas con su propia ventana, sin un navegador adentro." } },
-    { "page": "games", "parts": ["windows", "sound", "three"],
-      "en": { "name": "Games", "text": "2D first: draw, read the keyboard, keep the time." },
-      "es": { "name": "Juegos", "text": "Primero en 2D: dibujar, leer el teclado, llevar el tiempo." } }
+    { "page": "tools", "parts": ["files", "modules", "tests", "build"], "show": { "example": "translations" },
+      "en": { "name": "Tools", "text": "Turn data into other data, change a whole project, check a folder.", "caption": "Which texts of a web page still have to be translated." },
+      "es": { "name": "Herramientas", "text": "Convertir datos, cambiar un proyecto entero, revisar una carpeta.", "caption": "Los textos de una página web que falta traducir." } },
+    { "page": "apis", "parts": ["http", "sockets", "server"], "show": { "example": "ask-api" },
+      "en": { "name": "APIs", "text": "Ask one today, with an answer that has types. Serve one later.", "caption": "The orders of a shop, from a small server that the page about APIs has." },
+      "es": { "name": "APIs", "text": "Consultar una hoy, con una respuesta que tiene tipos. Servir una, más adelante.", "caption": "Los pedidos de una tienda, de un servidor chico que está en la página de APIs." } },
+    { "page": "desktop-apps", "parts": ["extern", "stay", "windows"], "show": { "picture": "ask", "width": 200 },
+      "en": { "name": "Apps for Windows and Linux", "text": "Today a program can ask in a dialog of the system. A window of its own is what comes next.", "caption": "A dialog of Windows that a program in Tanda opened, in a real run.", "alt": "A dialog of Windows with the title New prices. It asks: Save these prices? Desk lamp: 13200, Stool: 23100. Two buttons, Yes and No." },
+      "es": { "name": "Aplicaciones para Windows y Linux", "text": "Hoy un programa puede preguntar en un diálogo del sistema. Lo que sigue es una ventana propia.", "caption": "Un diálogo de Windows que abrió un programa en Tanda, en una corrida real.", "alt": "Un diálogo de Windows con el título New prices. Pregunta: Save these prices? Desk lamp: 13200, Stool: 23100. Dos botones, Yes y No." } },
+    { "page": "games", "parts": ["windows", "sound", "three"], "show": { "picture": "scene", "width": 480 },
+      "en": { "name": "Games", "text": "Rules, levels and their tests work today. The window to play in does not yet.", "caption": "A picture that a program of 20 lines computed, point by point. It does not move.", "alt": "A yellow sun in a sky that goes from blue to a light yellow, over two rows of green hills." },
+      "es": { "name": "Juegos", "text": "Las reglas, los niveles y sus tests ya funcionan. La ventana para jugar, todavía no.", "caption": "Una imagen que calculó un programa de 20 líneas, punto por punto. No se mueve.", "alt": "Un sol amarillo en un cielo que va del azul a un amarillo claro, sobre dos filas de colinas verdes." } }
   ]
 }

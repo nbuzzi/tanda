@@ -12,7 +12,7 @@ hero:
     - text: Probalo ahora
       link: "#try"
       variant: primary
-    - text: Ver todo el lenguaje
+    - text: Ver el lenguaje
       link: "/es/tour/"
       variant: secondary
     - text: Qué funciona hoy
@@ -39,7 +39,7 @@ import Versus from "../../../components/Versus.astro";
     { name: "Un informe desde un CSV", about: "Filas con tipos, un archivo nuevo" },
     { name: "Lo que respondió una API", about: "JSON que tiene que cumplir con su tipo" },
     { name: "Cambiar archivos juntos", about: "Todos, o ninguno" },
-    { name: "Un juego de la vida", about: "Reglas y tablero en 15 líneas" },
+    { name: "El juego de la vida", about: "Reglas y tablero en 15 líneas" },
     { name: "Tests junto al código", about: "Y contratos que se cumplen mientras corre" },
   ]}
 >
@@ -185,7 +185,7 @@ Estos son los 14 programas que medimos, y Tanda al lado de un lenguaje por vez. 
 
 <Versus lang="es" of="linux" />
 
-Hoy los programas los ejecuta un intérprete. El código nativo está escrito y en prueba: en Windows [ejecuta algunos de estos programas muchas veces más rápido](/es/benchmarks/#nativo-en-windows), y tres de ellos más lento.
+Hoy los programas los ejecuta un intérprete. El código nativo está escrito y en prueba: en Windows [ejecuta algunos de estos programas muchas veces más rápido](/es/benchmarks/#nativo-en-windows), y otros más lento.
 
 </Part>
 
@@ -350,6 +350,24 @@ timeout = 30
 
 <Part look="wide">
 
+## Un editor que muestra lo que va a pasar
+
+El IDE para Windows y Linux subraya los errores mientras escribís, ofrece el arreglo y muestra qué va a cambiar un programa antes de que lo ejecutes.
+
+<p><State state="testing" lang="es" />&ensp;Todavía no se puede descargar. [Qué hace](/es/ide/)</p>
+
+<Shots lang="es" only={["plan", "mistake"]} />
+
+### También para VS Code
+
+Si trabajás en VS Code, te podés quedar ahí: una extensión trae los mismos colores, errores, arreglos y autocompletado, del mismo language server.
+
+<p><State state="testing" lang="es" />&ensp;Tampoco se puede descargar todavía. [Qué hace la extensión](/es/vscode/)</p>
+
+</Part>
+
+<Part look="wide">
+
 ## La primera línea dice qué toca
 
 Leer dentro del proyecto es libre. Escribir, iniciar programas, usar la red y leer variables se declara, así una persona o un agente lo ve sin leer el resto. Lo que permitís en la línea de comandos es un segundo límite, y ningún programa puede ampliarlo. Al principio es la carpeta del proyecto, sin programas y sin red.
@@ -359,24 +377,6 @@ Leer dentro del proyecto es libre. Escribir, iniciar programas, usar la red y le
   { word: "exec", scope: "git", means: "Este programa, sin shell. Puede hacer todo lo que puede tu cuenta" },
   { word: "net", scope: "api.github.com", means: "HTTP con este host" },
 ]} />
-
-</Part>
-
-<Part look="wide">
-
-## Un editor que muestra lo que va a pasar
-
-El IDE para Windows y Linux subraya los errores mientras escribís, ofrece el arreglo y muestra qué va a cambiar un programa antes de que lo ejecutes.
-
-<p><State state="testing" lang="es" />&ensp;Todavía no se puede descargar. [Qué hace](/es/ide/)</p>
-
-<Shots lang="es" only={["plan", "mistake"]} />
-
-### Y VS Code
-
-Si trabajás en VS Code, te podés quedar ahí: una extensión trae los mismos colores, errores, arreglos y autocompletado, del mismo language server.
-
-<p><State state="testing" lang="es" />&ensp;Tampoco se puede descargar todavía. [Qué hace la extensión](/es/vscode/)</p>
 
 </Part>
 

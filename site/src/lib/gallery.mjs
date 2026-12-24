@@ -2,7 +2,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { stateWords } from "./features.mjs";
-import { blocks, branchOf, idOf, outside, programs, runs, value } from "./programs.mjs";
+import { blocks, branchOf, flag, idOf, outside, programs, runs, value } from "./programs.mjs";
 
 const data = JSON.parse(readFileSync(join(process.cwd(), "src/data/gallery.json"), "utf8"));
 const docs = join(process.cwd(), "src/content/docs");
@@ -19,11 +19,13 @@ function marked(lang) {
   for (const file of readdirSync(folder).filter((name) => /\.mdx?$/.test(name))) {
     const page = file.replace(/\.mdx?$/, "");
     const source = readFileSync(join(folder, file), "utf8");
-    for (const block of blocks(source)) {
+    const all = blocks(source);
+    for (const [i, block] of all.entries()) {
       const name = value(block.meta, "gallery");
       if (!name) continue;
       if (found.has(name)) throw new Error(`the gallery has ${name} twice: ${found.get(name).page} and ${page}`);
-      found.set(name, { page, block, runs: runs(block) && programs(source).some(({ id }) => id === idOf(block.text)) });
+      const next = all[i + 1];
+      found.set(name, { page, block, output: next?.lang === "text" && flag(next.meta, "output") ? next.text : "", runs: runs(block) && programs(source).some(({ id }) => id === idOf(block.text)) });
     }
   }
   for (const { name, page } of data.items) if (found.get(name)?.page !== page) throw new Error(`gallery.json: ${lang} has no program gallery="${name}" in ${page}`);
@@ -55,6 +57,13 @@ export function gallery(lang) {
       };
     }),
   };
+}
+
+/** The program of a page and what it printed, by its name in the gallery. */
+export function example(lang, name) {
+  const one = marked(lang).get(name);
+  if (!one) throw new Error(`the gallery has no ${name}`);
+  return { code: one.block.text, output: one.output };
 }
 
 /** The same as Markdown. */

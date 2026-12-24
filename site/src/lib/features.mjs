@@ -42,7 +42,7 @@ export const roadmap = (lang) =>
   }));
 
 /** What one can make: tools, APIs, apps, games. `page` may not be written yet. */
-export const buildList = (lang) => builds.map(({ page, parts, ...build }) => ({ page, ...build[lang], parts: parts.map((id) => feature(id, lang)) }));
+export const buildList = (lang) => builds.map(({ page, parts, show, ...build }) => ({ page, show, ...build[lang], parts: parts.map((id) => feature(id, lang)) }));
 
 /** The same as Markdown. */
 export const featuresText = (lang, only) =>
