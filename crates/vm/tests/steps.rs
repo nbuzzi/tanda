@@ -1,7 +1,8 @@
 //! What a program costs in steps, counted by hand from section 7 of SPEC.md. `compare.rs` has the same rules for random programs.
 mod common;
 use common::Memory;
-use tanda_core::{Error, Value};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use tanda_core::{Change, Error, Extern, Host, Need, Type, Value};
 use tanda_vm::{run_counted, Limits};
 
 fn compiled(source: &str) -> tanda_core::hir::Program {
@@ -240,5 +241,252 @@ fn a_place_does_not_grow_beyond_the_limits() {
             let error = run_counted(&compiled(&source), &Memory::default(), &limits).0.expect_err(&source);
             assert!(error.code == "R009" && error.msg.contains(msg), "{error}\n{source}");
         }
+    }
+}
+
+/// The examples of docs/steps.md, each with the number that stands behind it.
+#[test]
+fn the_examples_of_the_page_are_right() {
+    let page = include_str!("../../../docs/steps.md");
+    let code = |name: &str| {
+        let from = page.split_once(&format!("```rust {name}\n")).unwrap_or_else(|| panic!("no code {name}")).1;
+        from.split_once("\n```").unwrap().0
+    };
+    let before = steps(code("data"));
+    let mut wrong = vec![];
+    let lines: Vec<_> = code("counted").lines().filter(|line| !line.is_empty() && !line.starts_with("//")).collect();
+    for line in &lines {
+        let (program, note) = line.rsplit_once("// ").unwrap();
+        let want: u64 = note.split([':', ' ']).next().unwrap().parse().unwrap_or_else(|_| panic!("no number: {line}"));
+        let got = steps(&format!("{}\n{program}", code("data"))) - before;
+        if got != want {
+            wrong.push(format!("{got} and not {want}: {program}"));
+        }
+    }
+    assert!(wrong.is_empty() && lines.len() > 50, "{wrong:#?}");
+}
+
+/// The parts of a chain are counted together before they are joined, so what stops it in the middle changes nothing.
+#[test]
+fn a_chain_that_gets_too_long_has_counted_all_of_its_parts() {
+    let data =
+        "let t = \"x\".repeat(5000); let xs = (0..100).sort(); let mut r = {a: \"a\", b: [1]}; let mut u = \"a\"; let mut ys = [1]; \
+         let d = t.bytes(); let mut e = \"a\".bytes(); let mut q = {a: e};\n";
+    let run = |source: &str, steps: u64| {
+        let limits = Limits { steps, bytes: 9000, items: 150, ..Limits::default() };
+        let (result, used) = run_counted(&compiled(source), &Memory::default(), &limits);
+        (result.unwrap_err().to_string(), used)
+    };
+    let before = steps(data);
+    for (chain, want) in [
+        ("let v = u + t + t + t;", 12),
+        ("u = u + t + t + t;", 12),
+        ("u += t + t + t;", 12),
+        ("u += \"b\" + t + t;", 8),
+        ("r.a += t + t + t;", 12),
+        ("r.a = t; r.a += t;", 4),
+        ("let zs = ys + xs + xs + xs;", 9),
+        ("ys = ys + xs + xs + xs;", 9),
+        ("ys += xs + [1] + xs;", 6),
+        ("ys = xs + (0..50).map(|x| x); ys += [1] + xs;", 50 + 1 + 3),
+        ("r.b += xs + xs;", 6),
+        ("r.b = xs; r.b += xs;", 3),
+        ("let f = e + d + d + d;", 12),
+        ("e = e + d + d + d;", 12),
+        ("e += d + d + d;", 12),
+        ("q.a += d + d + d;", 12),
+        ("q.a = d; q.a += d;", 4),
+    ] {
+        let source = format!("{data}{chain}");
+        let (error, used) = run(&source, u64::MAX);
+        assert!(
+            error.starts_with("R009 a text of more than 9000") || error.starts_with("R009 a list of more than 150"),
+            "{error}: {chain}"
+        );
+        assert_eq!(used - before, want, "{chain}");
+        // One less, and that is what is told.
+        assert_eq!(run(&source, used - 1), (format!("R009 more than {} steps", used - 1), used - 1), "{chain}");
+    }
+}
+
+/// What fails costs nothing, and going through a long text to find out takes its time.
+#[test]
+fn the_clock_is_seen_when_everything_fails() {
+    for source in [
+        "let t = \"1\".repeat(10000000); loop { try { t.int() } }",
+        "let xs = (0..300000).map(|x| x) + [9223372036854775807]; loop { try { xs.sum() } }",
+    ] {
+        let start = std::time::Instant::now();
+        let limits = Limits { seconds: 1, ..Limits::default() };
+        let (result, used) = run_counted(&compiled(source), &Memory::default(), &limits);
+        assert_eq!(result.unwrap_err().to_string(), "R009 it took more than 1 s", "{source}");
+        assert!(start.elapsed().as_secs() < 20 && used < 2_000_000, "{:?}, {used} steps", start.elapsed());
+    }
+}
+
+/// One operation can be very long. The time is over all the same, and at the right place.
+#[test]
+fn the_clock_is_seen_inside_of_one_operation() {
+    let twice = "let mut a: Json = [1]; let mut b: Json = [1]; for i in 0..60 { a = [a, a]; b = [b, b]; }\n";
+    let lists = "let a = (0..100000).sort(); let xs = (0..30).map(|i| a + [i]); let other = (0..100000).sort() + [-1];\n";
+    let texts = "let t = \"e\".repeat(3000000); let xs = (0..30).map(|i| t + str(i)); let same = t + \"x\"; let m = {(t): 1};\n";
+    let programs = [
+        // Parts that are there again and again
+        (twice, "a == b", "a == b"),
+        (twice, "[a].contains(b)", "[a].contains(b)"),
+        (twice, "[a, b].unique().len()", "[a, b].unique()"),
+        (twice, "(0..1).map(|x| [a == b])", "a == b"),
+        (twice, "(0..9).par_map(|x| a == b)", "a == b"),
+        // Large values inside of others
+        (lists, "loop { xs.contains(other); }", "xs.contains(other)"),
+        (lists, "loop { let y = xs.sort(); }", "xs.sort()"),
+        (lists, "loop { let y = xs.sort_by(|x| (x, 1)); }", "xs.sort_by(|x| (x, 1))"),
+        (lists, "loop { let y = [xs].unique(); }", "[xs].unique()"),
+        (lists, "loop { if [xs] == [xs] { } }", "[xs] == [xs]"),
+        (texts, "loop { let y = xs.sort(); }", "xs.sort()"),
+        (texts, "loop { if {a: xs} == {a: xs} { } }", "{a: xs} == {a: xs}"),
+        (texts, "loop { xs.contains(same); }", "xs.contains(same)"),
+        (texts, "loop { m[t]; }", "m[t]"),
+        (texts, "loop { t[0..1]; }", "t[0..1]"),
+    ];
+    let run = |(data, work, place): (&str, &str, &str)| {
+        let source = format!("{data}{work}");
+        let program = compiled(&source);
+        let start = std::time::Instant::now();
+        let limits = Limits { seconds: 1, ..Limits::default() };
+        let error = run_counted(&program, &Memory::default(), &limits).0.unwrap_err();
+        let span = error.span.unwrap();
+        assert_eq!(error.to_string(), "R009 it took more than 1 s", "{work}");
+        // Between two of them, the place is the loop. On a busy machine the time may be over before the work begins.
+        let at = &source[span.start as usize..span.end as usize];
+        assert!(at == place || at == work || span.start < data.len() as u32, "{at} and not {place}");
+        assert!(start.elapsed().as_secs() < 20, "{work}: {:?}", start.elapsed());
+    };
+    // Each of them takes its second.
+    // The result is not followed without end either.
+    assert!(with(&format!("{twice}{{x: a}}"), u64::MAX).0.is_ok());
+    std::thread::scope(|scope| programs.map(|program| scope.spawn(move || run(program))).map(|thread| thread.join().unwrap()));
+}
+
+/// A host whose answers take their time: a large file that is no text, a library that is slow.
+#[derive(Default)]
+struct Slow {
+    begun: AtomicUsize,
+    ended: AtomicUsize,
+}
+
+impl Slow {
+    fn pause(&self) {
+        self.begun.fetch_add(1, Ordering::SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        // As if it compared large values. The time of the program is no reason to end a host in the middle.
+        tanda_core::clock::work(1 << 20);
+        self.ended.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+impl Host for Slow {
+    fn call(&self, name: &str, _: &[Value], _: &[Type]) -> Result<Value, Error> {
+        self.pause();
+        Err(Error::new("R010", format!("no {name}")))
+    }
+    fn foreign(&self, function: &Extern, args: &mut [Value]) -> Result<Value, Error> {
+        self.pause();
+        match args.last() {
+            Some(Value::Str(text)) if text.is_empty() => Err(Error::new("R004", "no text")),
+            _ if &*function.name == "seen" => Ok(Value::None),
+            _ => Ok(Value::Int(0)),
+        }
+    }
+    fn declare(&self, _: &[Need]) -> Result<(), Error> {
+        Ok(())
+    }
+    fn savepoint(&self) -> usize {
+        0
+    }
+    fn rollback(&self, _: usize) -> Result<(), Error> {
+        Ok(())
+    }
+    fn commit(&self) -> Result<Vec<Change>, Error> {
+        Ok(vec![])
+    }
+    fn print(&self, _: &str) {}
+}
+
+/// 4096 turns that count one step each are 80 seconds here.
+#[test]
+fn the_clock_is_seen_after_each_answer_of_the_host() {
+    let head = "needs lib(\"a\"), read\nextern \"a\" { fn seen(text: cstr) -> cstr; }\n";
+    let run = |source: &str| {
+        let source = format!("{head}{source}");
+        let start = std::time::Instant::now();
+        let limits = Limits { seconds: 1, ..Limits::default() };
+        let host = Slow::default();
+        let error = run_counted(&compiled(&source), &host, &limits).0.unwrap_err();
+        assert_eq!(host.begun.into_inner(), host.ended.into_inner(), "{source}");
+        assert_eq!(error.to_string(), "R009 it took more than 1 s", "{source}");
+        assert!(start.elapsed().as_secs() < 20, "{source}: {:?}", start.elapsed());
+    };
+    let programs = [
+        "loop { seen(\"a\"); }",
+        "loop { try { seen(\"\") } }",
+        "loop { try { read(\"a\") } }",
+        // So does an operation of the machine whose arguments weigh nothing: the message names the keys, 100 MB.
+        "let m = (0..20).map(|i| (\"k\".repeat(5000000) + str(i), 1)).to_map(); loop { try { m[\"a\"] } }",
+    ];
+    std::thread::scope(|scope| programs.map(|program| scope.spawn(move || run(program))).map(|thread| thread.join().unwrap()));
+}
+
+/// The text of what is printed is made by the machine and not by the host.
+#[test]
+fn the_clock_is_seen_while_the_text_for_print_is_made() {
+    let source = "let mut a: Json = [1]; for i in 0..60 { a = [a, a]; } loop { print(a); }";
+    let limits = Limits { seconds: 1, ..Limits::default() };
+    let start = std::time::Instant::now();
+    let error = run_counted(&compiled(source), &Slow::default(), &limits).0.unwrap_err();
+    let span = error.span.unwrap();
+    assert_eq!((error.to_string().as_str(), &source[span.start as usize..span.end as usize]), ("R009 it took more than 1 s", "print(a)"));
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+}
+
+/// The call of a library is counted before it begins, so a program that has no steps left does not begin it.
+#[test]
+fn a_function_of_a_library_is_counted_before_it_begins() {
+    let head = "needs lib(\"a\")\nextern \"a\" { fn seen(text: cstr) -> cstr; fn mix(n: i32, a: in bytes, b: out bytes) -> i64; }\nlet t = \"x\".repeat(5000);\n";
+    let run = |source: &str, steps: u64| {
+        let (source, host) = (format!("{head}{source}"), Memory::default());
+        let (end, used) = run_counted(&compiled(&source), &host, &Limits { steps, ..Limits::default() });
+        let place = end.err().map(|e| (e.msg, e.span.map(|s| source[s.start as usize..s.end as usize].to_string())));
+        let printed = host.printed.lock().unwrap().len();
+        (place, used, printed)
+    };
+    let stopped = |n: u64, place: &str| Some((format!("more than {n} steps"), Some(place.to_string())));
+    assert_eq!(run("seen(t); seen(t);", 14), (None, 14, 2));
+    assert_eq!(run("seen(t); seen(t);", 13), (stopped(13, "seen(t)"), 13, 1));
+    // As a function value it is |x| seen(x): a turn, and the call of the library.
+    assert_eq!(run("let r = [t, t].map(seen);", u64::MAX).1, 4 + 2 * (1 + 1 + 4));
+    assert_eq!(run("let f = seen; let r = [t, t].map(f);", u64::MAX).1, 4 + 2 * (1 + 1 + 1 + 4));
+    // A place that is not there: nothing was called.
+    assert_eq!(run("let mut l = [t.bytes()]; let r = try { mix(1, l[0], l[3]) };", u64::MAX).1, 4 + 8);
+    // It is not a call inside of another.
+    let limits = Limits { depth: 1, ..Limits::default() };
+    let source = format!("{head}fn f(t: Str) -> Int {{ seen(t); 1 }}\nf(t)");
+    assert_eq!(run_counted(&compiled(&source), &Memory::default(), &limits).0, Ok(Value::Int(1)));
+}
+
+/// What is sent counts, and an answer is a record, which weighs nothing.
+#[test]
+fn a_request_counts_what_is_sent() {
+    let source = |rest: &str| format!("needs net\nlet t = \"x\".repeat(5000); let h = (0..40).map(|i| (str(i), \"a\")).to_map();\n{rest}");
+    let before = steps(&source(""));
+    for (rest, want) in [
+        ("let r = request(\"PUT\", \"http://a\", t, {:});", 4),
+        ("let r = request(\"PUT\", \"http://a\", t, h);", 4 + 2),
+        ("let r = post(\"http://a\", t, h);", 4 + 2),
+        ("let r = get(\"http://a\" + t);", 4 + 4),
+        ("let r = request(\"PUT\", \"http://a\", t, {:}).body + t;", 4 + 4),
+        ("let r = try { request(\"NO\", \"http://a\", t, h) };", 0),
+    ] {
+        assert_eq!(steps(&source(rest)) - before, want, "{rest}");
     }
 }

@@ -1,5 +1,5 @@
 //! Expressions, statements and places.
-use crate::calls::{Arg, Recv};
+use crate::calls::{is_mathematics, mistaken, Arg, Recv};
 use crate::effects;
 use crate::lends::Head;
 use crate::settle::Job;
@@ -724,7 +724,8 @@ impl Cx<'_> {
         let mut names: Vec<String> = self.f.frames.iter().flat_map(|f| f.locals.iter().map(|l| l.name.clone())).collect();
         names.extend(self.const_names());
         names.extend(self.funcs.keys().chain(self.externs.keys()).map(|n| n.to_string()));
-        names.extend(tanda_core::builtins::ALL.iter().map(|b| b.name.to_string()).filter(|n| !n.contains('.')));
+        names.extend(tanda_core::builtins::ALL.iter().map(|b| b.name.to_string()).filter(|n| !n.contains('.') && !is_mathematics(name)));
+        names.retain(|other| mistaken(name, other));
         names.sort();
         names.dedup();
         if let Some(full) = self.variant_path(name) {

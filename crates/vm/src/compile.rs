@@ -102,10 +102,10 @@ struct Around {
 }
 
 /// The function that is being compiled, or the lambda inside of it that becomes part of it.
-struct Scope {
+struct Scope<'e> {
     /// The register of each slot
     map: Vec<R>,
-    info: Info,
+    info: Info<'e>,
     exit: Exit,
     trys: u32,
     loops: Vec<Around>,
@@ -136,7 +136,7 @@ struct Compiler<'e> {
     levels: Option<(usize, HashMap<*const (), usize>)>,
     queue: Vec<(u32, Job<'e>)>,
     shapes: Vec<*const Fields>,
-    scope: Scope,
+    scope: Scope<'e>,
     next: usize,
     regs: usize,
     /// Registers that hold a text as a buffer
@@ -1071,7 +1071,7 @@ impl<'e> Compiler<'e> {
                 self.append(v, &parts);
             }
         }
-        let json = (value.ty == Type::Json).then(|| inside(&path));
+        let json = (value.ty == Type::Json).then(|| self.scope.info.above(place));
         self.out.sets.push(SetCode { path, op, json });
         let span = replace(&mut self.span, place.span);
         self.emit(Op::Set { slot, v, path: self.out.sets.len() as u32 - 1 });
@@ -1601,7 +1601,16 @@ impl<'e> Compiler<'e> {
             _ => None,
         };
         let start = single.map_or_else(|| self.window(args), |o| o.reg);
-        self.out.calls.push(CallCode { builtin: b, lib, cost: builtins::cost(b.name), types: types.to_vec(), args: args.len(), path });
+        let above = change.map_or(0, |place| self.scope.info.above(place) + 1);
+        self.out.calls.push(CallCode {
+            builtin: b,
+            lib,
+            cost: builtins::cost(b.name),
+            types: types.to_vec(),
+            args: args.len(),
+            path,
+            above,
+        });
         let call = self.out.calls.len() as u32 - 1;
         match change {
             Some(place) => self.emit(Op::Change { d, slot: self.reg(place.slot), start, call }),
@@ -1677,7 +1686,7 @@ impl<'e> Compiler<'e> {
                 path.push(StepCode::Index(o.reg));
                 used.push((o, &e.ty));
             }
-            let json = (types[i] == Type::Json).then(|| inside(&path)).filter(|above| *above > 0);
+            let json = (types[i] == Type::Json).then(|| self.scope.info.above(place)).filter(|above| *above > 0);
             let keep = self.scope.trys > self.scope.info.born[place.slot as usize];
             lends.push(LendCode { arg: reg, slot: self.reg(place.slot), path, keep, json });
         }
@@ -1717,7 +1726,7 @@ impl<'e> Compiler<'e> {
                     },
                 });
             }
-            let json = (one.ty == Type::Json).then(|| inside(&path)).filter(|above| *above > 0);
+            let json = (one.ty == Type::Json).then(|| self.scope.info.above(&one.place)).filter(|above| *above > 0);
             let keep = self.scope.trys > self.scope.info.born[one.place.slot as usize];
             self.owns |= heap(&one.ty);
             lends.push(LendCode { arg: self.reg(one.slot), slot: self.reg(one.place.slot), path, keep, json });

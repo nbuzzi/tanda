@@ -199,6 +199,12 @@ pub fn program(funcs: Vec<Func>, slots: u32, main: Vec<Expr>) -> Program {
     Program { needs: vec![], externs: vec![], funcs, main: func("the program", 0, slots, block(main)), tests: vec![] }
 }
 
+fn answer(body: Value) -> Value {
+    let names = ["status", "body", "headers"].map(Arc::from).into();
+    let fields = vec![Value::Int(200), body, Value::Map(Arc::default())];
+    Value::Record(Arc::new(tanda_core::value::Record { name: Some("Resp".into()), names, fields }))
+}
+
 /// A host that keeps files in memory and what was printed.
 #[derive(Default)]
 pub struct Memory {
@@ -214,6 +220,10 @@ impl Host for Memory {
         match (name, args) {
             ("write", [Value::Str(path), _]) => self.writes.lock().unwrap().push(path.to_string()),
             ("clock", []) => return Ok(Value::Float(0.0)),
+            // Gives back the body.
+            ("request", [Value::Str(method), _, body, _]) if &**method != "NO" => return Ok(answer(body.clone())),
+            ("post", [_, body, _]) => return Ok(answer(body.clone())),
+            ("get", [_]) => return Ok(answer(Value::str("x".repeat(5000)))),
             // Slow, to see how many run at once.
             ("exists", _) => {
                 let now = self.now.fetch_add(1, Ordering::SeqCst) + 1;

@@ -89,6 +89,32 @@ fn data_is_never_deeper_than_its_limit() {
     assert_eq!(show("let mut j: Json = 1; for i in 0..255 { j = [[0], j]; } 1"), "1");
     assert_eq!(show("let mut j: Json = 1; for i in 0..200 { j = [j, j]; } 1"), "1");
     assert_eq!(show("let mut j: Json = 1; for i in 0..255 { j = [j]; } let mut k: Json = {a: 1}; k[\"a\"] = j; 1"), "1");
+    // What is around data without being data does not count: data of all levels goes into every place of this type.
+    for (start, place) in [
+        ("let mut xs: [Json] = [one];", "xs[0]"),
+        ("let mut m: {Str: Json} = {:};", "m[\"a\"]"),
+        ("let mut m: {Str: [Json]} = {\"a\": [one]};", "m[\"a\"][0]"),
+        ("struct S { xs: [Json] } let mut s = S { xs: [one] };", "s.xs[0]"),
+        ("let mut t: ([Json], Int) = ([one], 1);", "t.0[0]"),
+        ("let mut (xs, n) = ([one], 1);", "xs[0]"),
+        ("let o: Json = {a: 1}; let mut xs = [o];", "xs[0][\"a\"]"),
+        ("let o: Json = [[1]]; let mut xs = [o];", "xs[0][0][0]"),
+    ] {
+        let inside = place.matches("[\"a\"]").count() * usize::from(start.contains("{a: 1}")) + 2 * usize::from(start.contains("[[1"));
+        let put = |levels: usize| {
+            show(&format!("let one: Json = 1; let mut d: Json = 1; for i in 0..{levels} {{ d = [d]; }} {start} {place} = d; 1"))
+        };
+        assert_eq!(put(256 - inside), "1", "{place}");
+        if inside > 0 {
+            assert!(put(257 - inside).starts_with("R009 data nested more than 256 levels"), "{place}");
+        }
+    }
+    let set = |levels: usize| {
+        show(&format!(
+            "let mut d: Json = 1; for i in 0..{levels} {{ d = [d]; }} let o: Json = {{a: 1}}; let mut xs = [o]; xs[0].set(\"b\", d); 1"
+        ))
+    };
+    assert_eq!((set(255).as_str(), &set(256)[..5]), ("1", "R009 "));
 }
 
 /// `Machine` does not check its arguments, and its fast part reads registers without looking. A wrong value may end in an error or a panic,
@@ -200,4 +226,66 @@ fn functions_of_libraries() {
         let got = with(source);
         assert!(got == want || (want.starts_with('R') && got.starts_with(want)), "{source}\n{got}\n{want}");
     }
+}
+
+/// `x.y += z` and `m[k] = v` make a value larger, like `x += z` and `m.insert(k, v)`.
+#[test]
+fn a_place_inside_of_a_variable_has_the_same_limits() {
+    let limits = Limits { items: 100, bytes: 1000, ..Limits::default() };
+    for (source, want) in [
+        ("let mut r = {a: \"ab\"}; for i in 0..12 { r.a += r.a; }", "R009 a text of more than 1000 bytes"),
+        ("let mut r = [\"ab\"]; for i in 0..12 { r[0] += r[0]; }", "R009 a text of more than 1000 bytes"),
+        ("let mut r = {a: [1]}; for i in 0..12 { r.a += r.a; }", "R009 a list of more than 100 values"),
+        ("let mut m: {Int: Int} = {:}; for i in 0..200 { m[i] = i; }", "R009 a list of more than 100 values"),
+        ("let mut r = {a: \"ab\"}; for i in 0..8 { r.a += r.a; } r.a.len()", "512"),
+    ] {
+        let end = run(&compiled(source), &Memory::default(), &limits);
+        assert_eq!(end.map_or_else(|error| error.to_string(), |value| format!("{value:?}")), want, "{source}");
+    }
+}
+
+/// Every way to make data has the same limit: 256 lists and maps inside of each other, an empty one too.
+#[test]
+fn every_way_to_data_counts_the_levels_in_the_same_way() {
+    let data = "fn deep(n: Int) -> Json { let e: [Int] = []; let mut j: Json = e; for i in 1..n { j = [j]; } j }
+enum E { A(Json), B(Json, Int) }
+fn text(n: Int) -> Str { \"[\".repeat(n) + \"]\".repeat(n) }
+fn half(n: Int) -> Str { \"x: &a \" + text(100) + \"\\ny: \" + \"[\".repeat(n - 101) + \"*a\" + \"]\".repeat(n - 101) }\n";
+    for (way, name) in [
+        ("deep(@)", "deep"),
+        ("text(@).json()", "json"),
+        ("half(@).yaml()", "an anchor of yaml"),
+        ("{ let r = {j: Some(deep(@ - 1))}; r }", "a record"),
+        ("{ let r = {j: Some(1), k: deep(@ - 1)}; r }", "a field that is data already"),
+        ("{ let t = (1, deep(@ - 1), None); t }", "a tuple"),
+        ("{ let r = E::A(deep(@ - 1)); r }", "a variant"),
+        ("{ let r = E::B(deep(@ - 2), 1); r }", "a variant with two values"),
+        ("{ let r: Result<Json, Int> = Ok(deep(@ - 1)); r }", "Ok"),
+        ("{ let r = {(1): deep(@ - 1)}; r }", "a map"),
+    ] {
+        let run = |n: usize| show(&format!("{data}let j: Json = {}; str(j).len() > 500", way.replace('@', &n.to_string())));
+        assert_eq!(run(256), "true", "{name}");
+        assert!(run(257).starts_with("R009 "), "{name}: {}", run(257));
+    }
+    // A part that a function or a loop changes is as deep as data may be, less the lists of data around it. `[Json]` is no data.
+    for (way, most) in [
+        ("let mut j: Json = [1]; put(&mut j[0], @);", 255),
+        ("let mut j: Json = {\"a\": [1]}; put(&mut j.a[0], @);", 254),
+        ("let mut j = [one]; put(&mut j[0], @);", 256),
+        ("let mut j = [one]; first(&mut j, @);", 256),
+        ("let mut j = [one]; for i in &mut j { i = deep(@); }", 256),
+        ("let mut j = [many]; for i in &mut j { i[0] = deep(@); }", 255),
+        ("let mut j = [many]; for i in &mut j { put(&mut i[0], @); }", 255),
+        ("let mut j = [E::A(1)]; match &mut j[0] { E::A(i) => { i = deep(@); } _ => {} }", 256),
+        ("let mut j = {\"a\": Some(R { j: [1] })}; if let Some(r) = &mut j[\"a\"] { r.j[0] = deep(@); }", 255),
+    ] {
+        let own =
+            "struct R { j: Json }\nfn put(j: &mut Json, n: Int) { j = deep(n); }\nfn first(j: &mut [Json], n: Int) { j[0] = deep(n); }\nlet one: Json = 1; let many: Json = [1];\n";
+        let run = |n: usize| show(&format!("{data}{own}{} true", way.replace('@', &n.to_string())));
+        assert_eq!(run(most), "true", "{way}");
+        assert!(run(most + 1).starts_with("R009 "), "{way}: {}", run(most + 1));
+    }
+    // Text is written up to the same level.
+    let write = |n: usize| show(&format!("{data}let r = {{j: deep({n})}}; r.to_json().len() > 500"));
+    assert_eq!((write(255).as_str(), &write(256)[..5]), ("true", "R009 "));
 }

@@ -509,11 +509,6 @@ pub enum Price {
     Parts { from: usize },
 }
 
-/// How many levels inside of Json data the end of a path can be. A field belongs to a record, so the data begins after it.
-pub fn inside(path: &[StepCode]) -> usize {
-    path.iter().rev().take_while(|step| matches!(step, StepCode::Index(_))).count()
-}
-
 /// One place that a call of the program changes, or a name in a loop or an arm.
 #[derive(Debug, Clone)]
 pub struct LendCode {
@@ -551,6 +546,8 @@ pub struct CallCode {
     pub types: Vec<Type>,
     pub args: usize,
     pub path: Vec<StepCode>,
+    /// The levels of Json data that are around what `json.set` puts there
+    pub above: usize,
 }
 
 pub struct ForeignCode {
