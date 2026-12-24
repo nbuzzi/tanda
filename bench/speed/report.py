@@ -4,8 +4,9 @@ import json
 import sys
 from pathlib import Path
 
-NAMES = {"tanda": "Tanda", "python": "Python", "node": "Node.js", "rust": "Rust"}
-GROUPS = {"work": "Work: what agents do", "core": "Core: the language itself"}
+from languages import NAMES
+
+GROUPS = {"work": "Work: what agents do", "core": "Core: the language itself", "long": "Core with more work: starting the process counts less"}
 
 
 def number(x: float) -> str:
@@ -13,7 +14,14 @@ def number(x: float) -> str:
 
 
 def ran(cell) -> bool:
-    return bool(cell) and "error" not in cell
+    return bool(cell) and "error" not in cell and "left_out" not in cell
+
+
+def shown(cell, show) -> str:
+    """What stands in a table: a value, or why there is none."""
+    if ran(cell):
+        return show(cell)
+    return "failed" if cell and "error" in cell else "–"
 
 
 def compare(tanda: dict, other: dict, by: str) -> tuple[str, str]:
@@ -37,7 +45,9 @@ def report(data: dict) -> str:
         sys.exit(f"this program reads format 1, not {data['format']}")
     programs = data["programs"]
     languages = [k for k in NAMES if any(k in p["languages"] for p in programs)]
-    against = [k for k in languages if k != "tanda"] if "tanda" in languages else []
+    # Tanda in its two ways, and whatever is not Tanda
+    tanda = [k for k in ("tanda", "tanda_native") if k in languages]
+    against = [k for k in languages if k not in tanda]
     machine, load, versions = data["system"], data["load"], data["versions"]
     out = []
 
@@ -52,52 +62,62 @@ def report(data: dict) -> str:
         f"{data['date']}, {machine['processor']}, {machine['cores']} cores{' of a virtual machine' if machine['virtual_machine'] else ''}, "
         f"{machine['memory_gb']:g} GB, {machine['os']}. " + ", ".join(f"{NAMES[k]} {versions[k]}" for k in languages) + ".")
 
-    def rows(group, show):
-        out = []
-        for p in programs:
-            if p["group"] == group:
-                cells = [show(p["languages"][k]) if ran(p["languages"].get(k)) else "failed" for k in languages]
-                out.append((p, [f"`{p['name']}` {p['about']}", *cells]))
-        return out
+    if data.get("options"):
+        out.append("How each one was built and started: " + "; ".join(f"**{NAMES[k]}** {data['options'][k]}" for k in languages) + ".")
+    missing = [f"{NAMES[k]}: {reason}" for k, reason in data.get("left_out", {}).items()]
+    skipped = [f"`{p['name']}` in {NAMES[k]}: {cell['left_out']}" for p in programs for k, cell in p["languages"].items() if "left_out" in cell]
+    failed = [f"`{p['name']}` in {NAMES[k]}: {cell['error']}" for p in programs for k, cell in p["languages"].items() if "error" in cell]
+    for title, lines in (("Failed", failed), ("Left out, shown as –", missing + skipped)):
+        if lines:
+            out.append(f"**{title}**\n\n" + "\n".join(f"- {line}" for line in lines))
 
-    def times(title, note, what):
-        out.append(f"## {title}\n\n{note}")
+    def rows(group, show):
+        return [[f"`{p['name']}` {p['about']}", *(shown(p["languages"].get(k), show) for k in languages)] for p in programs if p["group"] == group]
+
+    def groups(show):
         for group, title in GROUPS.items():
+            if lines := rows(group, show):
+                out.append(table([title, *(NAMES[k] for k in languages)], lines))
+
+    def comparison(what):
+        for one in tanda:
             lines = []
-            for p, cells in rows(group, lambda c: number(c[what]["median"])):
+            for p in programs:
+                a, cells = p["languages"].get(one), [f"`{p['name']}`"]
                 for k in against:
-                    a, b = p["languages"].get("tanda"), p["languages"].get(k)
-                    verdict, text = compare(a, b, what) if ran(a) and ran(b) else ("", "")
+                    b = p["languages"].get(k)
+                    verdict, text = compare(a, b, what) if ran(a) and ran(b) else ("", "–")
                     cells.append(f"unclear, {text}" if verdict == "unclear" else text)
                 lines.append(cells)
-            if lines:
-                out.append(table([title, *(NAMES[k] for k in languages), *(f"Tanda against {NAMES[k]}" for k in against)], lines))
+            if against:
+                out.append(table([f"{NAMES[one]} against", *(NAMES[k] for k in against)], lines))
 
     def simple(title, note, show):
         out.append(f"## {title}\n\n{note}")
-        out.append(table(["", *(NAMES[k] for k in languages)], [cells for group in GROUPS for _, cells in rows(group, show)]))
+        groups(show)
 
-    if against:
+    if tanda and against:
         out.append(
             "## In short\n\nBy the time from start to end, and by the processor time of all threads. Where the two disagree, both count. "
             "*Unclear*: the middle halves of the runs overlap, and the number is only that of the medians.")
-        lines = []
-        for k in against:
-            for what, title in (("wall_ms", "time"), ("cpu_ms", "processor time")):
-                found = {"faster": [], "slower": [], "unclear": []}
-                for p in programs:
-                    a, b = p["languages"].get("tanda"), p["languages"].get(k)
-                    if ran(a) and ran(b):
-                        verdict, text = compare(a, b, what)
-                        found[verdict].append(f"`{p['name']}` " + (text if verdict == "unclear" else text.split()[0]))
-                lines.append([f"Against {NAMES[k]}, {title}", *(", ".join(v) or "none" for v in found.values())])
-        out.append(table(["Tanda is", "faster", "slower", "unclear"], lines).replace("--:", ":--"))
-        failed = [f"`{p['name']}`: {p['languages']['tanda']['error']}" for p in programs if "error" in p["languages"].get("tanda", {})]
-        if failed:
-            out.append("**Tanda failed** in " + "; ".join(failed))
+        for one in tanda:
+            lines = []
+            for k in against:
+                for what, title in (("wall_ms", "time"), ("cpu_ms", "processor time")):
+                    found = {"faster": [], "slower": [], "unclear": []}
+                    for p in programs:
+                        a, b = p["languages"].get(one), p["languages"].get(k)
+                        if ran(a) and ran(b):
+                            verdict, text = compare(a, b, what)
+                            found[verdict].append(f"`{p['name']}` " + (text if verdict == "unclear" else text.split()[0]))
+                    lines.append([f"Against {NAMES[k]}, {title}", *(", ".join(v) or "none" for v in found.values())])
+            out.append(table([f"{NAMES[one]} is", "faster", "slower", "unclear"], lines).replace("--:", ":--"))
 
-    times("Time", "From start to end, with the start of the program itself. Median in milliseconds, less is better.", "wall_ms")
-    times("Processor time", "Of all threads together, median in milliseconds. Other programs on the machine disturb it less, and waiting for files is not in it.", "cpu_ms")
+    simple("Time", "From start to end, with the start of the program itself. Median in milliseconds, less is better.", lambda c: number(c["wall_ms"]["median"]))
+    comparison("wall_ms")
+    simple("Processor time", "Of all threads together, median in milliseconds. Other programs on the machine disturb it less, and waiting for files is not in it.",
+           lambda c: number(c["cpu_ms"]["median"]))
+    comparison("cpu_ms")
     simple("Memory", "Most memory in use at one moment, median in MB.", lambda c: number(c["peak_mb"]))
     simple("Size of the program", "Bytes of source, without empty lines and comments.",
            lambda c: f"{c['source_bytes']:,}")
