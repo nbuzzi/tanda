@@ -10,6 +10,7 @@ use std::sync::Arc;
 use tanda_core::ast::{BinOp, UnOp};
 use tanda_core::hir::{Arg, Expr, ExprKind, Func, Lambda, Part, Pat, Place, Program, Step};
 use tanda_core::value::{Key, Map, Record};
+use tanda_core::work::{self, Rehearsal};
 use tanda_core::{builtins, CType, Error, Extern, Host, Span, Type, Value};
 use tanda_std::Lib;
 use tanda_vm::{run_counted, Limits};
@@ -1015,7 +1016,7 @@ impl Maker {
             _ => {}
         }
         match ty {
-            Int => match self.random.below(11) {
+            Int => match self.random.below(12) {
                 0..=3 => {
                     let op = [Add, Add, Sub, Mul, Div, Rem][self.random.below(6)];
                     bin(op, self.expr(&Int, depth), self.expr(&Int, depth))
@@ -1026,12 +1027,19 @@ impl Maker {
                 7 => neg(self.expr(&Int, depth)),
                 8 => self.over("list.count", &Bool, Int, depth),
                 9 => lib("str.len", vec![self.expr(&Str, depth)], Int),
+                10 => {
+                    // A map with pairs as keys, where the machine has to compare them
+                    let pair = |a, b| tuple(vec![int(a), int(b)]);
+                    let pairs = vec![(pair(1, 1), self.expr(&Int, depth)), (pair(1, 2), self.expr(&Int, depth))];
+                    let key = if self.random.one_in(4) { tuple(vec![self.expr(&Int, depth), int(1)]) } else { pair(1, 2) };
+                    index(map(Type::Tuple(vec![Int, Int]), Int, pairs), key, Int)
+                }
                 _ => {
                     let leaves = !self.contract && matches!(self.result, Type::Option(_)) && self.random.one_in(2);
                     e(ExprKind::Propagate { value: Box::new(self.expr(&option_of(Int), depth)), leaves }, Int)
                 }
             },
-            Bool => match self.random.below(9) {
+            Bool => match self.random.below(10) {
                 0 => bin([And, Or][self.random.below(2)], self.expr(&Bool, depth), self.expr(&Bool, depth)),
                 1 => not(self.expr(&Bool, depth)),
                 2 => {
@@ -1045,6 +1053,10 @@ impl Maker {
                     let other = if self.random.one_in(2) { long.clone() } else { self.expr(&long.ty.clone(), depth) };
                     let sides = if self.random.one_in(2) { (long, other) } else { (other, long) };
                     bin([Eq, Ne, Lt, Ge][self.random.below(4)], sides.0, sides.1)
+                }
+                6 => {
+                    let whole = Value::list(vec![Value::Int(1), Value::Int(2)]);
+                    bin([Eq, Ne][self.random.below(2)], self.expr(&ints_(), depth), e(ExprKind::Const(whole), ints_()))
                 }
                 5 => {
                     let ty = self.ty();
@@ -1342,10 +1354,59 @@ fn same(seed: u64) -> Option<bool> {
     Some(result.is_ok())
 }
 
+/// The time is over after so many values. When something was cut short nothing but that comes out, from the instruction that did it, and
+/// otherwise it is the same as always, which is `want`. True when it came to that.
+fn cut(seed: u64, program: &Program, (want, wrote): &(End, Did), after: usize) -> bool {
+    let rehearsal = Rehearsal { after, ..Rehearsal::default() };
+    let host = Strict::default();
+    work::rehearse(Some(rehearsal.clone()));
+    let result = run_counted(program, &host, &Limits::default()).0;
+    work::rehearse(None);
+    let cut = rehearsal.happened.load(std::sync::atomic::Ordering::SeqCst);
+    let told = || format!("seed {seed} after {after} {}\n{}", short(&format!("{result:?}")), text_of(program));
+    let did = did(host.0);
+    if cut {
+        let right = result.as_ref().is_err_and(|e| e.msg == "it took more than 60 s" && e.code == "R009" && e.span.is_some());
+        assert!(right, "{}", told());
+        // What it did is the beginning of what it would have done.
+        assert!(wrote.0.starts_with(&did.0), "{}", told());
+    } else {
+        let got = result.clone().map_err(|error| (error.code, error.span));
+        assert_eq!((format!("{got:?}"), did), (format!("{want:?}"), wrote.clone()), "{}", told());
+    }
+    cut
+}
+
+#[test]
+fn nothing_leaves_a_run_that_was_cut_short() {
+    let (first, count) = programs();
+    let work = move || {
+        let mut n = [0; 2];
+        // Half of them, because each runs three times
+        for seed in first..first + count / 2 {
+            let program = make(seed);
+            let Some((end, _, did)) = simple(&program, &Limits::default()) else { continue };
+            let want = (end, did);
+            for after in [1, 2 + seed as usize % 7] {
+                n[usize::from(cut(seed, &program, &want, after))] += 1;
+            }
+        }
+        n
+    };
+    let [whole, cut] = std::thread::Builder::new().stack_size(256 << 20).spawn(work).unwrap().join().unwrap();
+    println!("{cut} cut short, {whole} not");
+    assert!(cut > count / 20 && whole > count / 20, "the programs are not varied enough: {cut} cut short, {whole} not");
+}
+
+/// The first seed, and how many
+fn programs() -> (u64, u64) {
+    let number = |name, other| std::env::var(name).ok().and_then(|n| n.parse().ok()).unwrap_or(other);
+    (number("SEED", 1), number("PROGRAMS", 4000))
+}
+
 #[test]
 fn random_programs_do_the_same() {
-    let count = std::env::var("PROGRAMS").ok().and_then(|n| n.parse().ok()).unwrap_or(4000u64);
-    let first = std::env::var("SEED").ok().and_then(|n| n.parse().ok()).unwrap_or(1u64);
+    let (first, count) = programs();
     // The simple interpreter calls itself for every part of an expression.
     let work = move || {
         (first..first + count).map(same).fold([0; 3], |mut n, end| {

@@ -273,3 +273,38 @@ impl Host for Memory {
         self.printed.lock().unwrap().push(line.into());
     }
 }
+
+/// The same, and nobody may call it after something was cut short.
+#[derive(Default)]
+pub struct Strict(pub Memory);
+
+impl Strict {
+    fn open(&self) -> &Memory {
+        assert!(!tanda_core::work::over(), "the host is called after something was cut short");
+        &self.0
+    }
+}
+
+impl Host for Strict {
+    fn call(&self, name: &str, args: &[Value], types: &[Type]) -> Result<Value, Error> {
+        self.open().call(name, args, types)
+    }
+    fn foreign(&self, function: &Extern, args: &mut [Value]) -> Result<Value, Error> {
+        self.open().foreign(function, args)
+    }
+    fn declare(&self, needs: &[Need]) -> Result<(), Error> {
+        self.0.declare(needs)
+    }
+    fn savepoint(&self) -> usize {
+        self.open().savepoint()
+    }
+    fn rollback(&self, savepoint: usize) -> Result<(), Error> {
+        self.open().rollback(savepoint)
+    }
+    fn commit(&self) -> Result<Vec<Change>, Error> {
+        self.open().commit()
+    }
+    fn print(&self, line: &str) {
+        self.open().print(line)
+    }
+}

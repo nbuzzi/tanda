@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tanda_core::value::{EnumValue, Key, Map, Record};
+use tanda_core::work;
 use tanda_embed::{field, Caller, Error, Host, Limits, Need, Nothing, Prints, Program, Sources, Type, Value, STACK};
 
 fn load(source: &str) -> Program {
@@ -455,4 +456,23 @@ fn grow(it: Item) -> Item { Item { value: it.value + 1, next: Some(it) } }",
     let same = load("enum Tree { Leaf(Int), Node([Tree]) } fn same(t: Tree) -> Tree { t }");
     let f = same.function("same", "fn(Tree) -> Tree").unwrap();
     assert!(Caller::new(&same, Limits::default()).call(&f, [double.clone()], &Nothing).unwrap() == double);
+}
+
+/// Each call has its own time. One that was cut short gives nothing, and neither the next one on this thread nor the one around it, whose
+/// host makes calls of its own, learns of it.
+#[test]
+fn a_call_that_was_cut_short_is_over_alone() {
+    let program = load("fn f(n: Int) -> Int { print(\"before\"); let m = [((1, 1), 5), ((3, 4), n)].to_map(); m[(3, 4)] }");
+    let f = program.function("f", "fn(Int) -> Int").unwrap();
+    let cut = || {
+        work::rehearse(Some(work::Rehearsal { after: 1, ..Default::default() }));
+        let result = caller(&program).call(&f, [int(6)], &Nothing);
+        work::rehearse(None);
+        assert_eq!(message(result), "R009 it took more than 60 s");
+    };
+    let mut outer = caller(&program);
+    for _ in 0..3 {
+        cut();
+        assert_eq!(outer.call(&f, [int(6)], &Prints(|_: &str| cut())), Ok(int(6)));
+    }
 }

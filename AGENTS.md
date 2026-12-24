@@ -53,7 +53,8 @@ The quickest test of a whole behavior is a case in `crates/cli/tests/binary/case
 
 Three tests find what nobody thought of. When one fails, the bug is nearly always in the code and not in the test:
 
-- `vm/tests/compare.rs` runs random programs in the machine and in a second, very simple interpreter. Both have to agree.
+- `vm/tests/compare.rs` runs random programs in the machine and in a second, very simple interpreter. Both have to agree. It also ends the time in the
+  middle of them: a new instruction that compares values or looks into a map has to follow the rule at the top of `vm/src/exec.rs`.
 - `check/tests/mixed.rs` mixes pieces of programs. What the checker accepts has to pass a second, simple checker in `check/tests/common`.
 - `syntax/src/tests/robust.rs` gives broken text to the parser, which may refuse it but never crash.
 

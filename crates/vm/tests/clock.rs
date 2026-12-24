@@ -1,8 +1,10 @@
 //! Going through values costs no steps, so the clock has to be looked at in another way: after each 65,536 values that something goes
 //! through, also in the middle of one operation.
 mod common;
-use common::Memory;
+use common::{Memory, Strict};
+use std::sync::atomic::Ordering;
 use std::time::Instant;
+use tanda_core::work::{self, Rehearsal};
 use tanda_core::Value;
 use tanda_vm::{run_counted, Limits};
 
@@ -101,4 +103,77 @@ fn nothing_happens_after_the_time() {
     let small = "let a = [[1, 2], [3]]; a == [[1, 2], [3]]";
     let program = tanda_check::check(&tanda_syntax::parse(small).unwrap(), small).unwrap();
     assert!(matches!(run_counted(&program, &host, &Limits::default()).0, Ok(Value::Bool(true))));
+}
+
+/// Programs that go through values, and the place of the instruction that does it. One for each that can.
+const CUT: &[(&str, &str)] = &[
+    // In the fast loop
+    ("let m = [((1, 1), 5), ((3, 4), 6)].to_map(); m[(3, 4)]", "m[(3, 4)]"),
+    ("let xs = [1, 2]; if xs == [1, 3] { 1 } else { 2 }", "xs == [1, 3]"),
+    ("let xs = [1, 2]; if xs != [1, 2] { 1 } else { 2 }", "xs != [1, 2]"),
+    ("let xs = [1, 2]; let ys = [1, 3]; if xs == ys { 1 } else { 2 }", "xs == ys"),
+    ("let xs = [1, 2]; let ys = [1, 3]; if xs < ys { 1 } else { 2 }", "xs < ys"),
+    ("let xs = [1, 2]; let ys = [1, 3]; xs != ys", "xs != ys"),
+    ("let f = |p: (Int, Int)| match p { (1, 2) => 1, _ => 2 }; let xs = [(1, 2)]; f(xs[0]) + [xs, xs].unique().len()", "[xs, xs].unique()"),
+    // Builtins, and what looks into a map
+    ("let xs = [(1, 2), (3, 4)]; xs.contains((3, 4))", "xs.contains((3, 4))"),
+    ("let xs = [(1, 2), (3, 4)]; xs.unique()", "xs.unique()"),
+    ("let xs = [(3, 4), (1, 2)]; xs.sort()", "xs.sort()"),
+    ("let xs = [(3, 4), (1, 2)]; xs.max()", "xs.max()"),
+    ("let xs = [3, 4]; xs.sort_by(|x| ((x, 1), 2))", "xs.sort_by(|x| ((x, 1), 2))"),
+    ("let xs = [3, 4]; xs.min_by(|x| (x, 1))", "xs.min_by(|x| (x, 1))"),
+    ("let xs = [3, 4]; xs.group_by(|x| (x, 1))", "xs.group_by(|x| (x, 1))"),
+    ("let m = [((1, 1), 5), ((3, 4), 6)].to_map(); m.get((3, 4))", "m.get((3, 4))"),
+    ("let m = [((1, 1), 5), ((3, 4), 6)].to_map(); m.get((3, 4)).or(1)", "m.get((3, 4)).or(1)"),
+    ("let m = [((1, 1), 5), ((3, 4), 6)].to_map(); m.has((3, 4))", "m.has((3, 4))"),
+    ("let mut m = [((1, 1), 5), ((3, 4), 6)].to_map(); m[(3, 4)] = 7; m.len()", "m[(3, 4)]"),
+    ("let mut m = [((1, 1), 5), ((3, 4), 6)].to_map(); m[(3, 4)] += 7; m.len()", "m[(3, 4)]"),
+    ("let mut m = [((1, 1), [5]), ((3, 4), [6])].to_map(); m[(3, 4)].push(7); m.len()", "m[(3, 4)].push(7)"),
+    ("let mut m = [((1, 1), 5), ((3, 4), 6)].to_map(); m.remove((3, 4))", "m.remove((3, 4))"),
+    // Text and data
+    ("let xs = [1, 2]; str(xs)", "str(xs)"),
+    ("let xs = [1, 2]; f\"{xs}\"", "f\"{xs}\""),
+    ("let xs = [1, 2]; xs.to_json()", "xs.to_json()"),
+    ("let xs = [1, 2]; xs.to_yaml()", "xs.to_yaml()"),
+    ("let xs = [1, 2]; print(xs); 1", "print(xs)"),
+    // `try` is no way around it, and threads tell it to the one that waits.
+    ("let xs = [1, 2]; let ys = [1, 3]; let r = try { xs == ys }; print(\"after\"); 1", "xs == ys"),
+    ("let m = [((1, 1), 5), ((3, 4), 6)].to_map(); (0..5000).par_map(|i| m[(3, 4)]).len()", "m[(3, 4)]"),
+];
+
+/// The time is over after the first value, the second one and so on. Whenever something was cut short, it is R009 at its own place, and
+/// nothing is printed or given afterwards.
+#[test]
+fn whatever_is_cut_short_ends_the_run_there() {
+    let mut missing = vec![];
+    for (source, place) in CUT {
+        let program = tanda_check::check(&tanda_syntax::parse(source).unwrap(), source).unwrap_or_else(|e| panic!("{e:?}\n{source}"));
+        let run = |host: &Strict| run_counted(&program, host, &Limits::default()).0;
+        let host = Strict::default();
+        let want = format!("{:?}", run(&host).unwrap_or_else(|e| panic!("{e}\n{source}")));
+        let printed = host.0.printed.into_inner().unwrap();
+        let mut places = vec![];
+        for after in 1..40 {
+            let rehearsal = Rehearsal { after, ..Rehearsal::default() };
+            work::rehearse(Some(rehearsal.clone()));
+            let host = Strict::default();
+            let end = run(&host);
+            work::rehearse(None);
+            let wrote = host.0.printed.into_inner().unwrap();
+            if !rehearsal.happened.load(Ordering::SeqCst) {
+                assert_eq!((format!("{:?}", end.unwrap()), &wrote), (want.clone(), &printed), "{source}");
+                continue;
+            }
+            let error = end.expect_err(source);
+            assert_eq!(error.to_string(), "R009 it took more than 60 s", "{source}");
+            assert!(wrote.is_empty(), "{source}: {wrote:?}");
+            let span = error.span.unwrap_or_else(|| panic!("nobody asked after it: {source}"));
+            places.push(&source[span.start as usize..span.end as usize]);
+            places.dedup();
+        }
+        if !places.contains(place) {
+            missing.push(format!("{place} is not in {places:?}"));
+        }
+    }
+    assert!(missing.is_empty(), "{}", missing.join("\n"));
 }
