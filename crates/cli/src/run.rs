@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
-use tanda_core::{clock, hir, Change, Diag, Error, Extern, Host, Need, Sources, Span, Type, Value};
+use tanda_core::{clock, hir, Change, Diag, Error, Extern, Host, Need, Sources, Type, Value};
 use tanda_host::{Allow, LocalHost, Options, Project};
 use tanda_vm::Limits;
 
