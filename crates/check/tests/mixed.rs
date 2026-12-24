@@ -26,6 +26,8 @@ const PARTS: &[&str] = &[
     "let u = [3, 1, 2].sort_by(|x| (x % 2, x)).group_by(|x| x > 1); u[true].zip(0..2)",
     "struct P { x: Int, tags: [Str] }\nimpl P { fn new(x: Int) -> Self { Self { x, tags: [] } } fn big(self, n: Int) -> Bool { self.x > n } fn add(self, t: Str) -> P { P { x: self.x + 1, tags: self.tags + [t] } } }\nlet p = P::new(2).add(\"a\"); let f = P::big; [p, P::new(0)].filter(|q| q.big(1)).map(|q| q.tags.len()).sum() + if f(p, 1) { 1 } else { p.x }",
     "struct Q { x: Int, y: Int, m: {Str: [Int]} }\nimpl Q { fn up(&mut self, n: Int) -> Int { self.x += n; add(&mut self.m[\"a\"], self.x); self.x } fn with(mut self, n: Int) -> Self { self.up(n); self } }\nfn add(xs: &mut [Int], n: Int) requires n > 0 ensures xs.len() > 0 { xs.push(n); }\nfn swap(a: &mut Int, b: &mut Int) { let t = a; a = b; b = t; }\nlet mut qs = [Q { x: 1, y: 2, m: {\"a\": []} }]; qs[0].up(qs[0].y); swap(&mut qs[0].x, &mut qs[0].y); (try { qs[0].up(1) }, Q::up(&mut qs[-1], 1), qs[0].with(3).x)",
+    "enum G { H(Int, [Str]), W }\nimpl G { fn go(&mut self) -> Int { match self { G::H(n, xs) if n > 0 => { n += 1; for s in &mut xs { s += \"!\"; if n == 3 { return n; } } n } _ => 0 } } }\nlet mut gs = [G::H(1, [\"a\"]), G::W]; for g in &mut gs { g.go(); } (gs[0].go(), gs)",
+    "let mut m = {\"a\": [1], \"b\": []}; for (i, (k, v)) in m.iter_mut().enumerate() { v.push(i); let n = v.len(); for x in &mut v { x += n; } } let mut o = Some((1, 2)); if let Some((a, b)) = &mut o { a = b; b += 1; } for v in m.values_mut() { v = []; } (m, o)",
 ];
 
 struct Random(u64);

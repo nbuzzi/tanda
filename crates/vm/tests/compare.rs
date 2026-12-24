@@ -8,7 +8,7 @@ use common::*;
 use std::cmp::Ordering;
 use std::sync::Arc;
 use tanda_core::ast::{BinOp, UnOp};
-use tanda_core::hir::{Arg, Expr, ExprKind, Func, Lambda, Part, Pat, Place, Program, Step};
+use tanda_core::hir::{Arg, Expr, ExprKind, Func, Lambda, Lent, Part, Pat, Place, Program, Step};
 use tanda_core::value::{Key, Map, Record};
 use tanda_core::{builtins, CType, Error, Extern, Host, Span, Type, Value};
 use tanda_std::Lib;
@@ -125,7 +125,7 @@ impl Simple<'_> {
 
     fn steps(&mut self, place: &Place, env: &mut Vec<Value>) -> Result<Vec<Result<u32, Value>>, Stop> {
         let step = |step: &Step| match step {
-            Step::Field(i) => Ok(Ok(*i)),
+            Step::Field(i) | Step::Case(i) => Ok(Ok(*i)),
             Step::Index(e) => self.eval(e, env).map(Err),
         };
         place.path.iter().map(step).collect()
@@ -234,6 +234,22 @@ impl Simple<'_> {
                     }
                     Ok(value)
                 })?
+            }
+            ExprKind::Within { parts, body } => {
+                let mut places = vec![];
+                for one in parts {
+                    let steps = self.steps(&one.place, env)?;
+                    env[one.slot as usize] = find(&mut env[one.place.slot as usize], &steps).unwrap().clone();
+                    places.push((one.slot as usize, one.place.slot as usize, steps));
+                }
+                self.spend(places.iter().map(|p| size(&env[p.1])).sum())?;
+                let value = self.eval(body, env);
+                if !matches!(value, Err(Stop::Error(_) | Stop::Limit(_) | Stop::Enough)) {
+                    for (slot, root, steps) in places {
+                        *find(&mut env[root], &steps).unwrap() = env[slot].clone();
+                    }
+                }
+                value?
             }
             ExprKind::FuncRef(f) => Value::Func(Arc::new(Function::Named(*f))),
             ExprKind::CallValue(f, args) => {
@@ -633,6 +649,7 @@ fn find<'v>(root: &'v mut Value, steps: &[Result<u32, Value>]) -> Result<&'v mut
     for step in steps {
         at = match (at, step) {
             (Value::Record(r), Ok(i)) => &mut Arc::make_mut(r).fields[*i as usize],
+            (Value::Some(v), Ok(0)) => Arc::make_mut(v),
             (Value::List(list), Err(Value::Int(i))) => {
                 let i = if *i < 0 { i + list.len() as i64 } else { *i };
                 Arc::make_mut(list).get_mut(usize::try_from(i).map_err(|_| "R002")?).ok_or("R002")?
@@ -779,7 +796,8 @@ impl Maker {
             return set(self.new_var(ty, true), value);
         }
         let depth = depth - 1;
-        match self.random.below(20) {
+        match self.random.below(23) {
+            20..=22 => self.within(depth).unwrap_or_else(unit),
             18 | 19 if !self.quiet => self.lend(depth).unwrap_or_else(unit),
             16 | 17 if !self.quiet => self.mix(depth).unwrap_or_else(unit),
             0..=3 => {
@@ -916,6 +934,97 @@ impl Maker {
             }
         }
         Some(set(self.new_var(result, true), call))
+    }
+
+    /// A loop or a match whose names stand for parts of a variable, which nothing touches meanwhile.
+    fn within(&mut self, depth: usize) -> Option<Expr> {
+        let ty = [ints_(), ints_(), table(), option_of(ints_()), option_of(Int), point(), Str][self.random.below(7)].clone();
+        let (root, path) = self.step(&ty, depth)?;
+        let outer = self.vars.clone();
+        self.vars.retain(|(slot, ..)| *slot != root);
+        // The steps are found before.
+        let mut first = vec![];
+        let mut path: Vec<Step> = path;
+        for step in &mut path {
+            if let Step::Index(at) = step {
+                if !matches!(at.kind, ExprKind::Const(_)) {
+                    let slot = self.new_var(at.ty.clone(), false);
+                    let read = v(slot, at.ty.clone());
+                    first.push(set(slot, std::mem::replace(at, read)));
+                }
+            }
+        }
+        let read = path.iter().fold(v(root, self.vars_type(&outer, root)), |of, step| match (step, of.ty.clone()) {
+            (Step::Index(at), Type::List(t) | Type::Map(_, t)) => index(of, at.clone(), *t),
+            (Step::Field(i), _) => field(of, *i, Int),
+            _ => panic!(),
+        });
+        let part = |slot: u32, ty: Type, more: Option<Step>| {
+            let path = path.iter().cloned().chain(more).collect();
+            Lent { slot, ty, place: place(root, path) }
+        };
+        let within = |parts: Vec<Lent>, body: Expr| {
+            let ty = body.ty.clone();
+            e(ExprKind::Within { parts, body: Box::new(body) }, ty)
+        };
+        let done = match &ty {
+            Type::List(t) => {
+                let i = self.new_var(Int, false);
+                let x = self.new_var((**t).clone(), true);
+                let body = within(vec![part(x, (**t).clone(), Some(Step::Index(v(i, Int))))], self.body(depth));
+                each(Pat::Bind(i), range(int(0), lib("list.len", vec![read], Int)), vec![body])
+            }
+            Type::Map(k, t) => {
+                let (i, x) = (self.new_var((**k).clone(), false), self.new_var((**t).clone(), true));
+                let body = within(vec![part(x, (**t).clone(), Some(Step::Index(v(i, (**k).clone()))))], self.body(depth));
+                each(Pat::Bind(i), lib("map.keys", vec![read], list_of((**k).clone())), vec![body])
+            }
+            Type::Option(t) => {
+                let result = self.ty();
+                let known = self.vars.len();
+                let x = self.new_var((**t).clone(), true);
+                let guard = self.random.one_in(3).then(|| self.expr(&Bool, depth));
+                let body = within(vec![part(x, (**t).clone(), Some(Step::Case(0)))], self.block(&result, depth));
+                self.vars.truncate(known);
+                let value =
+                    matching(read, vec![(Pat::Variant(1, vec![Pat::Bind(x)]), guard, body), (Pat::Any, None, self.block(&result, depth))]);
+                self.keep(&outer, &path, root, result, value)
+            }
+            Type::Record(_) => {
+                let (x, y) = (self.new_var(Int, true), self.new_var(Int, true));
+                let result = self.ty();
+                let mut parts = vec![part(x, Int, Some(Step::Field(1))), part(y, Int, Some(Step::Field(0)))];
+                parts.truncate(1 + self.random.below(2));
+                let start = set(y, int(3));
+                let value = within(parts, self.block(&result, depth));
+                first.push(start);
+                self.keep(&outer, &path, root, result, value)
+            }
+            _ => {
+                let x = self.new_var(ty.clone(), true);
+                let result = self.ty();
+                let check = bind(Pat::Any, read);
+                first.push(check);
+                let value = within(vec![part(x, ty.clone(), None)], self.block(&result, depth));
+                self.keep(&outer, &path, root, result, value)
+            }
+        };
+        self.vars = outer;
+        first.push(done);
+        first.push(unit());
+        Some(block(first))
+    }
+
+    fn vars_type(&self, vars: &[(u32, Type, bool)], slot: u32) -> Type {
+        vars.iter().find(|(s, ..)| *s == slot).map(|(_, t, _)| t.clone()).unwrap()
+    }
+
+    /// The value goes to a new variable, or to the one that was lent.
+    fn keep(&mut self, vars: &[(u32, Type, bool)], path: &[Step], root: u32, ty: Type, value: Expr) -> Expr {
+        if path.is_empty() && self.vars_type(vars, root) == ty {
+            return assign(root, vec![], None, value);
+        }
+        set(self.new_var(ty, false), value)
     }
 
     /// `list.NAME(f)` for a function that gets an Int. Mostly a lambda that is written there, and sometimes a name.
@@ -1299,6 +1408,7 @@ fn src(e: &Expr) -> String {
     let place = |p: &Place| {
         let steps = p.path.iter().map(|s| match s {
             Step::Field(i) => format!(".{i}"),
+            Step::Case(i) => format!(".case {i}"),
             Step::Index(e) => format!("[{}]", src(e)),
         });
         format!("v{}{}", p.slot, steps.collect::<String>())
@@ -1315,6 +1425,10 @@ fn src(e: &Expr) -> String {
         ExprKind::Binary(op, a, b) => format!("({} {op:?} {})", src(a), src(b)),
         ExprKind::Call(f, args) => format!("f{f}({})", all(args)),
         ExprKind::CallValue(f, args) => format!("{}({})", src(f), all(args)),
+        ExprKind::Within { parts, body } => {
+            let parts = parts.iter().map(|one| format!("v{} = &{}", one.slot, place(&one.place))).collect::<Vec<_>>().join(", ");
+            format!("within {parts} {}", src(body))
+        }
         ExprKind::Extern(_, args) | ExprKind::Lend(_, args) => {
             let args = args.iter().map(|a| match a {
                 Arg::Value(e) => src(e),

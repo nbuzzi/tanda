@@ -3,6 +3,7 @@ mod calls;
 mod consts;
 mod effects;
 mod expr;
+mod lends;
 mod pattern;
 mod settle;
 mod typing;

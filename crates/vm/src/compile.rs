@@ -97,6 +97,8 @@ struct Around {
     next: Next,
     trys: u32,
     bound: usize,
+    /// How much was lent when the loop began
+    within: usize,
 }
 
 /// The function that is being compiled, or the lambda inside of it that becomes part of it.
@@ -107,6 +109,8 @@ struct Scope {
     exit: Exit,
     trys: u32,
     loops: Vec<Around>,
+    /// Positions in `Code::lends` of what is lent here, the innermost last
+    within: Vec<u32>,
 }
 
 /// What a loop goes over. `state` and the register after it hold the values and the position.
@@ -150,7 +154,7 @@ struct Compiler<'e> {
 
 impl<'e> Compiler<'e> {
     fn new(hir: &'e hir::Program) -> Self {
-        let scope = Scope { map: vec![], info: Info::default(), exit: Exit::Ret, trys: 0, loops: vec![] };
+        let scope = Scope { map: vec![], info: Info::default(), exit: Exit::Ret, trys: 0, loops: vec![], within: vec![] };
         Compiler {
             hir,
             out: Code::default(),
@@ -228,7 +232,7 @@ impl<'e> Compiler<'e> {
         self.regs = self.next;
         self.grows = info.grows.clone();
         self.bound.clear();
-        self.scope = Scope { map: (0..slots as R).collect(), info, exit: Exit::Ret, trys: 0, loops: vec![] };
+        self.scope = Scope { map: (0..slots as R).collect(), info, exit: Exit::Ret, trys: 0, loops: vec![], within: vec![] };
         match job {
             Job::Lambda(l, span) => {
                 self.span = span;
@@ -557,6 +561,7 @@ impl<'e> Compiler<'e> {
                 }
             }
             ExprKind::Match { value, arms } => self.matches(value, arms, dst),
+            ExprKind::Within { parts, body } => self.within(parts, body, dst),
             ExprKind::While(cond, body) => {
                 let top = self.here();
                 let mut out = vec![];
@@ -571,7 +576,8 @@ impl<'e> Compiler<'e> {
             ExprKind::For { pat, iter, body } => self.for_each(pat, iter, body, dst),
             ExprKind::Break | ExprKind::Continue => {
                 let Some(around) = self.scope.loops.last() else { return self.broken("no loop here") };
-                let (trys, bound, whole) = (around.trys, around.bound, around.span);
+                let (trys, bound, whole, within) = (around.trys, around.bound, around.span, around.within);
+                self.give_back(within);
                 self.end_trys(trys);
                 self.clear(bound);
                 let back = match around_next(&self.scope.loops) {
@@ -589,13 +595,22 @@ impl<'e> Compiler<'e> {
                 }
             }
             ExprKind::Return(value) => match (&self.scope.exit, value) {
-                (Exit::Ret, Some(value)) if self.scope.trys == 0 => self.go(value, Dst::Ret),
+                (Exit::Ret, Some(value)) if self.scope.trys == 0 && self.scope.within.is_empty() => self.go(value, Dst::Ret),
+                (Exit::Ret, Some(value)) if !self.scope.within.is_empty() => {
+                    // In a register of its own: the value can be a name that goes back.
+                    let t = self.temp();
+                    self.go(value, Dst::Reg(t));
+                    self.give_back(0);
+                    self.end_trys(0);
+                    self.ret(t);
+                }
                 (Exit::Ret, Some(value)) => {
                     let o = self.operand(value, &[]);
                     self.end_trys(0);
                     self.ret(o.reg);
                 }
                 (Exit::Ret, None) => {
+                    self.give_back(0);
                     self.end_trys(0);
                     self.unit(Dst::Ret);
                 }
@@ -650,6 +665,7 @@ impl<'e> Compiler<'e> {
 
     /// To the end of a function whose result is in its register.
     fn exit(&mut self) {
+        self.give_back(0);
         self.end_trys(0);
         if let Exit::Jump { bound, .. } = self.scope.exit {
             self.clear(bound);
@@ -825,8 +841,14 @@ impl<'e> Compiler<'e> {
                 if *leaves {
                     match self.scope.exit {
                         Exit::Ret => {
+                            let mut reg = o.reg;
+                            if !o.temp && !self.scope.within.is_empty() {
+                                reg = self.temp();
+                                self.load(reg, o.reg, true);
+                            }
+                            self.give_back(0);
                             self.end_trys(0);
-                            self.ret(o.reg);
+                            self.ret(reg);
                         }
                         Exit::Jump { result, .. } => {
                             self.load(result, o.reg, !o.temp);
@@ -1065,6 +1087,7 @@ impl<'e> Compiler<'e> {
         let mut regs = used.iter().map(|(o, _)| StepCode::Index(o.reg));
         let path = place.path.iter().filter_map(|step| match step {
             Step::Field(i) => Some(StepCode::Field(*i)),
+            Step::Case(i) => Some(StepCode::Case(*i)),
             Step::Index(_) => regs.next(),
         });
         (path.collect(), used)
@@ -1287,7 +1310,14 @@ impl<'e> Compiler<'e> {
     // Loops
 
     fn enter(&mut self, next: Next) {
-        self.scope.loops.push(Around { span: self.span, breaks: vec![], next, trys: self.scope.trys, bound: self.bound.len() });
+        self.scope.loops.push(Around {
+            span: self.span,
+            breaks: vec![],
+            next,
+            trys: self.scope.trys,
+            bound: self.bound.len(),
+            within: self.scope.within.len(),
+        });
     }
 
     /// The jumps of `break`, and those of `continue`.
@@ -1478,7 +1508,7 @@ impl<'e> Compiler<'e> {
             map.push(t);
         }
         let exit = Exit::Jump { result, jumps: vec![], bound: self.bound.len() };
-        let outer = replace(&mut self.scope, Scope { map, info, exit, trys: 0, loops: vec![] });
+        let outer = replace(&mut self.scope, Scope { map, info, exit, trys: 0, loops: vec![], within: vec![] });
         run(self);
         if let Exit::Jump { jumps, .. } = replace(&mut self.scope, outer).exit {
             self.land(jumps);
@@ -1624,6 +1654,10 @@ impl<'e> Compiler<'e> {
                         path.push(StepCode::Field(*i));
                         continue;
                     }
+                    hir::Step::Case(i) => {
+                        path.push(StepCode::Case(*i));
+                        continue;
+                    }
                     hir::Step::Index(e) => e,
                 };
                 later.remove(0);
@@ -1660,6 +1694,71 @@ impl<'e> Compiler<'e> {
         used.into_iter().for_each(|(o, ty)| self.done(o, ty));
         if to != d {
             self.emit(Op::Move(d, to));
+        }
+    }
+
+    /// A body with names that stand for parts of variables.
+    fn within(&mut self, parts: &'e [hir::Lent], body: &'e Expr, dst: Dst) {
+        let (mut lends, mut used) = (vec![], vec![]);
+        for one in parts {
+            let mut path = vec![];
+            for step in &one.place.path {
+                path.push(match step {
+                    Step::Field(i) => StepCode::Field(*i),
+                    Step::Case(i) => StepCode::Case(*i),
+                    Step::Index(e) => match e.kind {
+                        ExprKind::Local(slot) if !self.grows[self.reg(slot) as usize] => StepCode::Index(self.reg(slot)),
+                        _ => {
+                            let reg = self.temp();
+                            self.go(e, Dst::Reg(reg));
+                            used.push((Operand { reg, temp: true }, &e.ty));
+                            StepCode::Index(reg)
+                        }
+                    },
+                });
+            }
+            let json = (one.ty == Type::Json).then(|| inside(&path)).filter(|above| *above > 0);
+            let keep = self.scope.trys > self.scope.info.born[one.place.slot as usize];
+            self.owns |= heap(&one.ty);
+            lends.push(LendCode { arg: self.reg(one.slot), slot: self.reg(one.place.slot), path, keep, json });
+        }
+        for one in &lends {
+            if self.grows[one.slot as usize] {
+                self.emit(Op::Text(one.slot, one.slot));
+            }
+        }
+        let busy = |d: R| lends.iter().any(|one| one.slot == d || one.arg == d);
+        let to = match dst {
+            Dst::Reg(d) if busy(d) => Dst::Reg(self.temp()),
+            Dst::Ret => Dst::Reg(self.temp()),
+            dst => dst,
+        };
+        self.out.lends.push(lends);
+        let lends = self.out.lends.len() as u32 - 1;
+        self.emit(Op::Take(lends));
+        self.scope.within.push(lends);
+        self.go(body, to);
+        self.give_back(self.scope.within.len() - 1);
+        self.scope.within.pop();
+        used.into_iter().for_each(|(o, ty)| self.done(o, ty));
+        match (dst, to) {
+            (Dst::Reg(d), Dst::Reg(t)) if d != t => drop(self.emit(Op::Move(d, t))),
+            (Dst::Ret, Dst::Reg(t)) => self.ret(t),
+            _ => {}
+        }
+    }
+
+    /// Gives back what was lent after the first `n`, the innermost first.
+    fn give_back(&mut self, n: usize) {
+        for i in (n..self.scope.within.len()).rev() {
+            let lends = self.scope.within[i];
+            for at in 0..self.out.lends[lends as usize].len() {
+                let arg = self.out.lends[lends as usize][at].arg;
+                if self.grows[arg as usize] {
+                    self.emit(Op::Text(arg, arg));
+                }
+            }
+            self.emit(Op::Give(lends));
         }
     }
 

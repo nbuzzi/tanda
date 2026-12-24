@@ -514,10 +514,10 @@ pub fn inside(path: &[StepCode]) -> usize {
     path.iter().rev().take_while(|step| matches!(step, StepCode::Index(_))).count()
 }
 
-/// One place that a call of the program changes.
+/// One place that a call of the program changes, or a name in a loop or an arm.
 #[derive(Debug, Clone)]
 pub struct LendCode {
-    /// The register of the argument
+    /// The register of the argument or name
     pub arg: R,
     pub slot: R,
     pub path: Vec<StepCode>,
@@ -531,6 +531,8 @@ pub struct LendCode {
 #[derive(Debug, Clone, Copy)]
 pub enum StepCode {
     Field(u32),
+    /// Of the case that is there
+    Case(u32),
     Index(R),
 }
 

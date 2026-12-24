@@ -85,6 +85,14 @@ pub enum ExprKind {
     /// left to right. Then the values are read from the places (error R002 when one is not there), the function runs, and the places get
     /// the new values, also after `return`. After an error in the function they have the old ones.
     Lend(u32, Vec<Arg>),
+    /// Parts of variables are lent to names while `body` runs: the value of each place goes to its slot, and what the slot has at the end
+    /// goes back, also when `break`, `continue`, `return` or `x?` leaves the body. After an error the places have their old values, as with
+    /// `Lend`. The places are there, and no two overlap. Their steps are constants and variables that the body does not change, and the
+    /// body does not touch the places.
+    Within {
+        parts: Vec<Lent>,
+        body: Box<Expr>,
+    },
     CallValue(Box<Expr>, Vec<Expr>),
     /// `id` is a position in `builtins::ALL`. When the signature changes its first argument, `change` is that place and `args` has the rest.
     Builtin {
@@ -175,9 +183,19 @@ pub struct Place {
     pub span: Span,
 }
 
+/// A name that stands for a part of a variable for a while
+#[derive(Debug, Clone)]
+pub struct Lent {
+    pub slot: u32,
+    pub ty: Type,
+    pub place: Place,
+}
+
 #[derive(Debug, Clone)]
 pub enum Step {
     Field(u32),
+    /// A value inside of the case that an enum, Option or Result has now. Only in `Within`, after a pattern found the case.
+    Case(u32),
     /// Setting a key that is not in a map adds it. On a list it has to be there.
     Index(Expr),
 }

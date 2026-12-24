@@ -83,7 +83,7 @@ c-type      = "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "f32
 - `use` con un texto en la misma línea toma un archivo. En cualquier otro lugar `use` es un nombre, y `use std::fs;` es una [forma de otros lenguajes](/es/syntax/#formas-de-otros-lenguajes) que se ignora.
 - En un archivo que se usa no hay sentencias, ni última expresión, ni `fn main()` sin parámetros.
 
-- `&mut` antes de una expresión nombra un lugar que la llamada cambia, y no significa nada en otra parte.
+- `&mut` antes de una expresión nombra un lugar que cambia una llamada, o cuyas partes cambia un `for`, `match` o `if let`. No significa nada en otra parte.
 - `self` es solo el primer parámetro de una función en un `impl`. Ahí, `Self` es el nombre del tipo.
 
 Una declaración dentro de un bloque significa lo mismo que una en el nivel superior.

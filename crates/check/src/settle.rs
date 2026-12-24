@@ -201,6 +201,7 @@ impl Cx<'_> {
                 }
             }
         }
+        self.check_turns();
         self.check_wants();
         for (name, ty, span) in std::mem::take(&mut self.f.must) {
             if let Type::Var(v) = self.shallow(&ty) {
@@ -256,6 +257,13 @@ impl Cx<'_> {
             // A hole is only empty after an error, and then nothing of this is used.
             *e = hole.unwrap_or_else(|| bad(e.span));
         }
+        if let ExprKind::Within { parts, body } = &mut e.kind {
+            if let Some(lending) = parts.first().map(|one| one.slot).filter(|slot| slot & HOLE != 0) {
+                let body = std::mem::replace(&mut **body, bad(e.span));
+                *e = self.lower(lending as usize & !HOLE as usize, body, at);
+                return self.settle(e, at);
+            }
+        }
         e.ty = self.closed(&e.ty);
         match &mut e.kind {
             ExprKind::Const(_) | ExprKind::FuncRef(_) | ExprKind::Break | ExprKind::Continue => {}
@@ -304,6 +312,13 @@ impl Cx<'_> {
                 hir::Arg::Value(e) => self.settle(e, at),
                 hir::Arg::Place(p) => self.settle_place(p, at),
             }),
+            ExprKind::Within { parts, body } => {
+                for one in parts {
+                    one.slot = self.place(one.slot, at);
+                    self.settle_place(&mut one.place, at);
+                }
+                self.settle(body, at);
+            }
             ExprKind::Lambda(lambda) => {
                 let lambda: &mut Lambda = Arc::make_mut(lambda);
                 // Until here `slots` is the number of its frame.

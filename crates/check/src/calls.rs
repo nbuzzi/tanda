@@ -286,7 +286,7 @@ impl Cx<'_> {
             self.error("C023", spot.span, format!("{what}, so the place has to be {ty} too, found {have}"));
             return None;
         }
-        Some(spot.place())
+        Some(self.taken(spot))
     }
 
     /// The first argument of a function, when it stands before a dot
@@ -714,6 +714,13 @@ impl Cx<'_> {
         } else if *ty == Type::Json && on("str") {
             diag.msg.push_str(": write .str() before it");
             diag.fix = Some(insert(".str()"));
+        } else if word == "get_mut" && matches!(ty, Type::List(_) | Type::Map(..)) {
+            let of = self.text(recv.span());
+            diag.msg.push_str(&format!(": no function gives a place back, so write {of}[...] itself, which can change"));
+        } else if let ("as_mut" | "as_deref_mut", Type::Option(_) | Type::Result(..)) = (word, ty) {
+            diag.msg.push_str(&format!(": write &mut {} after match or if let, to change what is in it", self.text(recv.span())));
+        } else if word == "values_mut" && matches!(ty, Type::Map(..)) {
+            diag.msg.push_str(": it stands only in the head of a for, as in for v in m.values_mut()");
         } else if matches!(ty, Type::Map(..)) && on("list") {
             diag.msg.push_str(": write .pairs() before it, and |(k, v)| for its items");
             diag.fix = Some(insert(".pairs()"));
@@ -935,7 +942,8 @@ impl Cx<'_> {
             }
         }
         let types = asked.iter().map(|c| letter(*c)).collect();
-        ex(ExprKind::Builtin { id, types, change: change.map(Spot::place), args }, result, span)
+        let change = change.map(|spot| self.taken(spot));
+        ex(ExprKind::Builtin { id, types, change, args }, result, span)
     }
 
     /// The types in `text.json::<Row>()`.

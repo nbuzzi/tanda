@@ -1,6 +1,7 @@
 //! Expressions, statements and places.
-use crate::calls::Arg;
+use crate::calls::{Arg, Recv};
 use crate::effects;
+use crate::lends::Head;
 use crate::settle::Job;
 use crate::typing::{bad, cst, ex, is_postfix, list, option, same_names, two_names, unit, Kind, Local, Origin};
 use crate::wants::Want;
@@ -23,6 +24,7 @@ pub struct Join {
 }
 
 /// One step into a value.
+#[derive(Clone)]
 pub enum Walk {
     Field(u32),
     Json(Arc<str>),
@@ -30,14 +32,17 @@ pub enum Walk {
 }
 
 /// A place that can change: a variable, and the way from it.
+#[derive(Clone)]
 pub struct Spot {
     slot: u32,
     root: Type,
-    walks: Vec<(Walk, Type)>,
+    pub walks: Vec<(Walk, Type)>,
     pub ty: Type,
     pub span: Span,
     /// Why it cannot change
     pub problem: Option<Diag>,
+    /// The turn or arm in which the variable stands for a part of another place, and its slot
+    pub part: Option<(usize, u32)>,
 }
 
 impl Spot {
@@ -106,6 +111,13 @@ impl Cx<'_> {
         let hint = hint.map(|t| self.shallow(t)).filter(|t| !matches!(t, Type::Var(_) | Type::Never));
         let hint = hint.as_ref();
         let discard = std::mem::take(&mut self.discard) || hint == Some(&Type::Unit);
+        let inside = std::mem::take(&mut self.f.inside);
+        if !self.f.open.is_empty() && is_place(e) {
+            if !inside {
+                self.touch(e);
+            }
+            self.f.inside = !matches!(e.kind, A::Name(_));
+        }
         match &e.kind {
             A::Unit => unit(span),
             A::Bool(b) => cst(Value::Bool(*b), Type::Bool, span),
@@ -260,13 +272,17 @@ impl Cx<'_> {
                 ex(ExprKind::If(cond, then, parts.next().map(Box::new)), ty, span)
             }
             A::IfLet { pat, value, then, other } => {
-                let value = self.expr(value, None);
+                let head = self.head(value, false);
+                let (value, lending) = self.looked_at(value, head.as_ref());
                 let ty = self.known(&value.ty);
                 let mut join = self.join(hint, discard);
                 let mark = self.frame().locals.len();
                 let pat = self.pattern(pat, &ty, false, true);
                 self.named_by(mark, Origin::Case(front(then)));
+                let turn = self.case(head.as_ref(), lending, &pat, mark);
+                self.f.open.extend(turn);
                 let mut parts = vec![self.branch(&mut join, |cx, hint, discard| cx.block(then, hint, discard))];
+                turn.and_then(|_| self.f.open.pop());
                 self.frame().locals.truncate(mark);
                 match other {
                     Some(other) => parts.push(self.branch(&mut join, |cx, hint, discard| cx.other(other, hint, discard))),
@@ -277,10 +293,12 @@ impl Cx<'_> {
                 }
                 let (parts, ty) = self.joined(join, parts);
                 let arms = [pat, Pat::Any].into_iter().zip(parts).map(|(pat, body)| Arm { pat, guard: None, body });
-                ex(ExprKind::Match { value: Box::new(value), arms: arms.collect() }, ty, span)
+                let e = ex(ExprKind::Match { value: Box::new(value), arms: arms.collect() }, ty, span);
+                lending.map_or(e.clone(), |id| self.lent_later(id, e))
             }
             A::Match { value, arms } => {
-                let value = self.expr(value, None);
+                let head = self.head(value, false);
+                let (value, lending) = self.looked_at(value, head.as_ref());
                 let ty = self.known(&value.ty);
                 let mut join = self.join(hint, discard);
                 let (mut heads, mut bodies, mut rows) = (vec![], vec![], vec![]);
@@ -288,12 +306,17 @@ impl Cx<'_> {
                     let mark = self.frame().locals.len();
                     let pat = self.pattern(&arm.pat, &ty, false, true);
                     self.named_by(mark, Origin::Case(None));
+                    let turn = self.case(head.as_ref(), lending, &pat, mark);
+                    turn.iter().for_each(|t| self.guarded(*t, true));
                     let guard = arm.guard.as_ref().map(|g| self.check(g, &Type::Bool));
+                    turn.iter().for_each(|t| self.guarded(*t, false));
                     self.named_by(mark, Origin::Case(front_of(&arm.body)));
+                    self.f.open.extend(turn);
                     if guard.is_none() {
                         rows.push(pat.clone());
                     }
                     bodies.push(self.branch(&mut join, |cx, hint, discard| cx.other(&arm.body, hint, discard)));
+                    turn.and_then(|_| self.f.open.pop());
                     heads.push((pat, guard));
                     self.frame().locals.truncate(mark);
                 }
@@ -302,7 +325,8 @@ impl Cx<'_> {
                 }
                 let (bodies, ty) = if arms.is_empty() { (vec![], Type::Never) } else { self.joined(join, bodies) };
                 let arms = heads.into_iter().zip(bodies).map(|((pat, guard), body)| Arm { pat, guard, body });
-                ex(ExprKind::Match { value: Box::new(value), arms: arms.collect() }, ty, span)
+                let e = ex(ExprKind::Match { value: Box::new(value), arms: arms.collect() }, ty, span);
+                lending.map_or(e.clone(), |id| self.lent_later(id, e))
             }
             A::While { cond, body } => {
                 let cond = self.check(cond, &Type::Bool);
@@ -316,7 +340,11 @@ impl Cx<'_> {
                 ex(ExprKind::While(Box::new(forever), Box::new(body)), ty, span)
             }
             A::For { pat, iter, body } => {
-                let iter = self.expr(iter, None);
+                let (head, written) = (self.head(iter, true), iter.span);
+                let (iter, lending) = match &head {
+                    Some(head) if head.marked => self.over_place(head, iter),
+                    _ => (self.expr(iter, None), None),
+                };
                 let (iter, item) = if let Type::Var(_) = self.known(&iter.ty) {
                     let (item, at) = (self.fresh(), iter.span);
                     (self.later(Job::Each(iter), item.clone(), at), item)
@@ -326,9 +354,25 @@ impl Cx<'_> {
                 let mark = self.frame().locals.len();
                 let pat = self.pattern(pat, &item, false, false);
                 self.named_by(mark, Origin::Item);
+                let turn = match (&head, lending) {
+                    (Some(head), Some(id)) => Some(self.turns(id, head, &pat, mark)),
+                    (Some(head), None) if matches!(self.shallow(&iter.ty), Type::List(_) | Type::Map(..)) => {
+                        self.could_be_lent(head, &pat, mark);
+                        None
+                    }
+                    _ => None,
+                };
+                if head.is_none() && self.text(written).contains(".iter_mut()") {
+                    let why =
+                        "is a copy: only .iter_mut() and .iter_mut().enumerate() lend the items, so go over that, with an if in the loop";
+                    self.frame().locals[mark..].iter_mut().for_each(|local| local.why = Some((why.to_string(), None)));
+                }
+                self.f.open.extend(turn);
                 let (body, _) = self.pass(body);
+                turn.and_then(|_| self.f.open.pop());
                 self.frame().locals.truncate(mark);
-                ex(ExprKind::For { pat, iter: Box::new(iter), body: Box::new(body) }, Type::Unit, span)
+                let e = ex(ExprKind::For { pat, iter: Box::new(iter), body: Box::new(body) }, Type::Unit, span);
+                lending.map_or(e.clone(), |id| self.lent_later(id, e))
             }
             A::Break | A::Continue => {
                 let stops = matches!(e.kind, A::Break);
@@ -382,6 +426,43 @@ impl Cx<'_> {
                 ex(ExprKind::Assert { cond, msg, text }, Type::Unit, span)
             }
         }
+    }
+
+    /// What `match` looks at. With a place that can be lent, also the number of its lending.
+    fn looked_at(&mut self, value: &ast::Expr, head: Option<&Head>) -> (Expr, Option<usize>) {
+        let Some(head) = head.filter(|head| head.marked) else { return (self.expr(value, None), None) };
+        let Some(mut spot) = self.spot(head.place) else { return (bad(value.span), None) };
+        spot.ty = self.known(&spot.ty);
+        (spot.clone().read(), Some(self.lending(spot)))
+    }
+
+    /// The names of an arm or `if let`, whose pattern was read. Gives its turn when they can be lent.
+    fn case(&mut self, head: Option<&Head>, lending: Option<usize>, pat: &Pat, from: usize) -> Option<usize> {
+        let head = head?;
+        if lending.is_none() {
+            self.could_be_lent(head, pat, from);
+        }
+        lending.map(|id| self.arm(id, head, pat, from))
+    }
+
+    /// What a `for` goes over when it says that it changes the parts of a place.
+    fn over_place(&mut self, head: &Head, iter: &ast::Expr) -> (Expr, Option<usize>) {
+        let Some(mut spot) = self.spot(head.place) else { return (bad(iter.span), None) };
+        spot.ty = self.known(&spot.ty);
+        let ty = spot.ty.clone();
+        let mut e = spot.clone().read();
+        let name = |text: &str| Name { text: text.to_string(), span: iter.span };
+        if head.values {
+            e = self.method_on(Recv::Value(e), &name("values"), vec![], vec![], None, iter.span);
+        }
+        if head.counts {
+            if let (Type::Map(..), false) = (&ty, head.values) {
+                e = self.method_on(Recv::Value(e), &name("pairs"), vec![], vec![], None, iter.span);
+            }
+            e = self.method_on(Recv::Value(e), &name("enumerate"), vec![], vec![], None, iter.span);
+        }
+        let parts = matches!(ty, Type::Map(..)) || matches!(ty, Type::List(_)) && !head.values;
+        (e, parts.then(|| self.lending(spot)))
     }
 
     /// The body of an `else` or of an arm: its last value may be left out like that of a statement.
@@ -1307,6 +1388,11 @@ impl Cx<'_> {
 
     /// The place that an expression stands for, when `is_place` says that it is one. Errors in it are reported.
     pub fn spot(&mut self, e: &ast::Expr) -> Option<Spot> {
+        self.touch(e);
+        self.way_to(e)
+    }
+
+    fn way_to(&mut self, e: &ast::Expr) -> Option<Spot> {
         let span = e.span;
         let (mut spot, walk) = match &e.kind {
             A::Name(name) => {
@@ -1326,6 +1412,8 @@ impl Cx<'_> {
                     let diag = Diag::new("C030", span, format!("{name} is a copy of {place}, there are no references: write {place} here"));
                     let same = self.peek(place.split(['.', '[']).next().unwrap_or_default()).is_some_and(|l| l.mutable);
                     Some(if same { diag.fix(span, place) } else { diag })
+                } else if let Some(turn) = local.part {
+                    self.part_problem(&local, turn, span)
                 } else if local.mutable {
                     None
                 } else if local.param_of.is_some() {
@@ -1333,23 +1421,24 @@ impl Cx<'_> {
                 } else {
                     Some(self.fixed(&local, span))
                 };
-                return Some(Spot { slot: local.slot, root: local.ty.clone(), walks: vec![], ty: local.ty, span, problem });
+                let part = local.part.map(|turn| (turn, local.slot));
+                return Some(Spot { slot: local.slot, root: local.ty.clone(), walks: vec![], ty: local.ty, span, problem, part });
             }
-            A::Lent(e) => return self.spot(e),
+            A::Lent(e) => return self.way_to(e),
             A::Field(e, name) => {
-                let spot = self.spot(e)?;
+                let spot = self.way_to(e)?;
                 let ty = self.known(&spot.ty);
                 let walk = self.walk_field(&ty, name);
                 (spot, walk)
             }
             A::TupleField(e, index) => {
-                let spot = self.spot(e)?;
+                let spot = self.way_to(e)?;
                 let ty = self.known(&spot.ty);
                 let walk = self.walk_tuple(&ty, *index, span);
                 (spot, walk)
             }
             A::Index(e, index) => {
-                let spot = self.spot(e)?;
+                let spot = self.way_to(e)?;
                 let ty = self.known(&spot.ty);
                 let walk = match ty {
                     Type::Range => self.walk_index(&list(Type::Int), Arg::Ast(index), span),
@@ -1381,6 +1470,13 @@ impl Cx<'_> {
     /// A name of a `let`, a pattern or a lambda that is changed and cannot be.
     fn fixed(&self, local: &Local, span: Span) -> Diag {
         let name = &local.name;
+        if let Some((why, repair)) = &local.why {
+            let diag = Diag::new("C030", span, format!("{name} {why}"));
+            return match repair {
+                Some((at, text)) => diag.fix(*at, *text),
+                None => diag,
+            };
+        }
         let (what, front) = match local.origin {
             Origin::Let => {
                 let at = Span { start: local.span.start, end: local.span.start };
@@ -1460,7 +1556,10 @@ impl Cx<'_> {
             self.problem(problem);
             return bad(span);
         }
-        ex(ExprKind::Assign { place: spot.place(), op, value: Box::new(value) }, Type::Unit, span)
+        if op.is_none() {
+            self.given_anew(place.span);
+        }
+        ex(ExprKind::Assign { place: self.taken(spot), op, value: Box::new(value) }, Type::Unit, span)
     }
 
     /// The place that a function of a library writes into. `lent` has the variables that this call already writes into.
@@ -1489,7 +1588,7 @@ impl Cx<'_> {
             return None;
         }
         lent.push(spot.slot);
-        Some(spot.place())
+        Some(self.taken(spot))
     }
 
     /// The right side of `x += value`, as the type of x.

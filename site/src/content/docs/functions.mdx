@@ -151,6 +151,41 @@ heal(&mut team[0], 1);
 - One call cannot change `xs[0]` and `xs[1]`: they could be the same item. Two fields of a record are fine.
 - Such a function cannot be passed to `map` or another function. Call it in a `for`.
 
+### Every item, or what is in a case
+
+`&mut` after `for ... in`, `match` or `if let ... =` lends the parts to the names of the pattern. What the body changes goes back at the end of the turn or arm.
+
+```tanda
+enum Shape { Circle(Int), Box(Int, Int), Dot }
+
+impl Shape {
+  fn grow(&mut self, n: Int) {
+    match self {
+      Shape::Circle(r) => { r += n; }
+      Shape::Box(w, h) => { w += n; h += n; }
+      Shape::Dot => {}
+    }
+  }
+}
+
+let mut shapes = [Shape::Circle(1), Shape::Box(2, 3), Shape::Dot];
+for s in &mut shapes { s.grow(1); }
+let mut ages = {"ana": 30, "leo": 41};
+for (name, age) in &mut ages { age += 1; }
+let mut best = Some(7);
+if let Some(n) = &mut best { n *= 2; }
+(shapes, ages, best)
+```
+
+```text output
+[[{"Circle":2},{"Box":[3,4]},"Dot"],{"ana":31,"leo":42},14]
+```
+
+- `self` of a method with `&mut self` needs no mark. `xs.iter_mut()`, `xs.iter_mut().enumerate()` and `m.values_mut()` work in a `for` as well.
+- While a name is lent, nothing else can use its place: `for x in &mut xs { x += xs.len(); }` is [C030](/error-codes/#c030). Take `let n = xs.len();` before the loop, or go over `0..xs.len()` and write `xs[i]`. Other fields of the same value are free.
+- When an arm changes a name and the whole gets another case, give it back: `self = match self { ... }`.
+- After an error the turns that had ended keep their changes, and the item of this turn is as it was before it.
+
 `mut` before the name is something else: a copy that only the function changes.
 
 ```tanda

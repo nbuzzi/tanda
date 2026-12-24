@@ -78,6 +78,10 @@ fn changes() {
     run("changes.txt");
 }
 #[test]
+fn lends() {
+    run("lends.txt");
+}
+#[test]
 fn expressions() {
     run("expressions.txt");
 }

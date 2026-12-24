@@ -1,0 +1,174 @@
+//! `&mut` in the head of `for`, `match` and `if let`: names that stand for a part of a place.
+mod common;
+use common::{error, fixed, value};
+
+const TYPES: &str = "struct Foe { life: Int, name: Str }
+struct World { foes: [Foe], log: [Str], best: Option<Foe> }
+enum Thing { Hero(Foe), Pair(Int, [Int]), Wall, Wait(Int) }
+impl Foe { fn hit(&mut self, n: Int) -> Int { self.life -= n; self.life } }
+impl Thing {
+  fn hit(&mut self, n: Int) { match self { Thing::Hero(f) => { f.hit(n); } Thing::Pair(a, b) => { a += n; b.push(a); } _ => {} } }
+}
+fn foe(life: Int) -> Foe { Foe { life, name: \"ñ\" } }
+fn grow(n: &mut Int) { n += 1; }
+";
+
+#[track_caller]
+fn is(source: &str, out: &str) {
+    assert_eq!(value(&format!("{TYPES}{source}")), out, "{source}");
+}
+
+#[track_caller]
+fn has(source: &str, parts: &[&str]) {
+    let e = error(&format!("{TYPES}{source}"));
+    for part in parts {
+        assert!(e.contains(part), "{e:?} lacks {part:?}\n{source}");
+    }
+}
+
+#[track_caller]
+fn repair(source: &str, out: &str) {
+    let now = fixed(&format!("{TYPES}{source}"));
+    assert_eq!(now.strip_prefix(TYPES).unwrap(), out);
+    value(&now);
+}
+
+#[test]
+fn the_items_of_a_list() {
+    is("let mut xs = [1, 2, 3]; for x in &mut xs { x *= 2; } xs", "[2, 4, 6]");
+    is("let mut xs = [1, 2, 3]; for x in &mut xs { *x = *x + 1; } xs", "[2, 3, 4]");
+    is("let mut xs = [1, 2]; let old = xs; for x in xs.iter_mut() { x += 1; } (old, xs)", "([1, 2], [2, 3])");
+    is(
+        "let mut xs = [foe(5), foe(6)]; for f in &mut xs { f.hit(2); f.name += \"!\"; } xs.map(|f| (f.life, f.name))",
+        "[(3, \"ñ!\"), (4, \"ñ!\")]",
+    );
+    is("let mut xs: [Int] = []; for x in &mut xs { x += 1; } xs", "[]");
+    is("let mut xs = [[1], [2, 3]]; for row in &mut xs { for x in &mut row { x += 1; } row.push(0); } xs", "[[2, 0], [3, 4, 0]]");
+    is("let mut w = World { foes: [foe(1)], log: [], best: None }; for f in &mut w.foes { f.hit(1); w.log.push(f\"{f.life}\"); } (w.foes[0].life, w.log)", "(0, [\"0\"])");
+    is("let mut xs = [1, 2, 3]; for (i, x) in xs.iter_mut().enumerate() { x = i * x; } xs", "[0, 2, 6]");
+    is("let mut xs = [(1, \"a\"), (2, \"b\")]; for (n, s) in &mut xs { n += 1; s += \"é\"; } xs", "[(2, \"aé\"), (3, \"bé\")]");
+    is("let mut xs = [(1, 5), (2, 6)]; for (n, m) in &mut xs { n += m; } xs", "[(6, 5), (8, 6)]");
+    is("let mut xs = [1, 2]; for x in &mut xs { grow(x); grow(&mut x); } xs", "[3, 4]");
+    is("fn up(xs: &mut [Int]) { for x in xs { x += 1; } }\nlet mut xs = [1]; up(&mut xs); xs", "[2]");
+    // The type of the items is known only after the loop.
+    is("let mut xs = []; for x in &mut xs { x.push(1); } xs.push([2]); for x in &mut xs { x.push(3); } xs", "[[2, 3]]");
+    is("let f = |n| { let mut xs = [n, n]; for x in &mut xs { x += 1; } xs }; f(1)", "[2, 2]");
+    is("[1, 2].map(|n| { let mut o = Some(n); match &mut o { Some(m) => { m += 1; return m; } None => 0 } })", "[2, 3]");
+    // The step to the place is found once.
+    is("let mut g = [[1], [5]]; let mut i = 0; for x in &mut g[i] { i = 1; x += 1; } (g, i)", "([[2], [5]], 1)");
+    is("fn next(n: &mut Int) -> Int { n += 1; n }\nlet mut g = [[1, 1], [5]]; let mut i = -1; for x in &mut g[next(&mut i)] { x += 1; } (g, i)", "([[2, 2], [5]], 0)");
+}
+
+#[test]
+fn the_values_of_a_map() {
+    is("let mut m = {\"a\": 1, \"é\": 2}; for (k, v) in &mut m { v += k.len(); } m", "{\"a\": 2, \"é\": 3}");
+    is("let mut m = {\"a\": [1]}; for v in m.values_mut() { v.push(2); } m", "{\"a\": [1, 2]}");
+    is("let mut m = {\"a\": 1, \"b\": 2}; for (i, (k, v)) in m.iter_mut().enumerate() { v = i; } m", "{\"a\": 0, \"b\": 1}");
+    is("let mut m = {\"a\": 1, \"b\": 2}; for (i, v) in m.values_mut().enumerate() { v += i; } m", "{\"a\": 1, \"b\": 3}");
+    is("let mut m: {Int: Int} = {}; for (_, v) in m.iter_mut() { v += 1; } m", "{}");
+    has("let mut m = {\"a\": 1}; for (k, v) in &mut m { k = \"b\"; v = 2; }", &["C030", "k is a copy", "no position, key"]);
+    has("let mut xs = [1]; for (i, x) in xs.iter_mut().enumerate() { i += 1; }", &["C030", "i is a copy"]);
+}
+
+#[test]
+fn the_values_of_a_case() {
+    is("let mut t = Thing::Hero(foe(5)); t.hit(2); match t { Thing::Hero(f) => f.life, _ => 0 }", "3");
+    is("let mut t = Thing::Pair(1, []); t.hit(2); t.hit(3); match t { Thing::Pair(a, b) => (a, b), _ => (0, []) }", "(6, [3, 6])");
+    is("let mut o = Some(1); if let Some(n) = &mut o { n += 1; } o", "Some(2)");
+    is("let mut w = World { foes: [], log: [], best: Some(foe(3)) }; if let Some(f) = &mut w.best { f.hit(1); w.log.push(\"x\"); } (w.best?.life, w.log)", "(2, [\"x\"])");
+    is("let mut r: Result<Int, Str> = Err(\"a\"); match &mut r { Ok(n) => n += 1, Err(e) => e += \"ñ\" } r", "Err(\"añ\")");
+    is("let mut p = (1, foe(2)); match &mut p { (n, {life, ..}) => { n = life; life = 7; } } (p.0, p.1.life)", "(2, 7)");
+    // The value of the arm, also one that the name has
+    is("let mut o = Some(1); let a = match &mut o { Some(n) => { n += 1; n } None => 0 }; (a, o)", "(2, Some(2))");
+    is("let mut o = Some(\"a\"); o = match &mut o { Some(s) => { s += \"b\"; Some(s + \"c\") } None => None }; o", "Some(\"abc\")");
+    // A guard reads what is there.
+    is("let mut o = Some(5); match &mut o { Some(n) if n > 9 => n = 0, Some(n) if n > 4 => n = 1, _ => {} } o", "Some(1)");
+    is(
+        "let mut o = Some(Some((1, foe(2)))); match &mut o { Some(Some((a, {life, ..}))) => { a += 1; life += 1; } _ => {} } o??.1.life",
+        "3",
+    );
+    is("let mut t = Thing::Hero(foe(5)); if let Thing::Hero({life, name}) = &mut t { life = 1; name = \"é\"; } match t { Thing::Hero(f) => (f.life, f.name), _ => (0, \"\") }", "(1, \"é\")");
+    // Without a change the place is free.
+    is("impl Thing { fn next(&mut self) { match self { Thing::Wait(n) => { if n == 0 { self = Thing::Wall; } else { self = Thing::Wait(n - 1); } } _ => {} } } }\nlet mut t = Thing::Wait(1); t.next(); t.next(); t == Thing::Wall", "true");
+    is("let mut xs = [1, 2]; for x in &mut xs { xs.push(x); } xs", "[1, 2, 1, 2]");
+    is("impl Thing { fn next(&mut self) { self = match self { Thing::Wait(n) => { n -= 1; if n == 0 { Thing::Wall } else { self_of(n) } } other => other }; } }\nfn self_of(n: Int) -> Thing { Thing::Wait(n) }\nlet mut t = Thing::Wait(2); t.next(); t.next(); t == Thing::Wall", "true");
+    has("let mut o = Some(5); match &mut o { Some(n) if { n = 2; true } => {} _ => {} }", &["C030", "condition of an arm"]);
+}
+
+#[test]
+fn ways_out() {
+    is(
+        "let mut xs = [1, 2, 3, 4]; for x in &mut xs { x += 10; if x == 11 { continue; } if x == 13 { break; } x += 100; } xs",
+        "[11, 112, 13, 4]",
+    );
+    is("fn f(xs: &mut [Str]) -> Str { for x in xs { x += \"!\"; if x == \"b!\" { return x; } } \"none\" }\nlet mut xs = [\"a\", \"b\", \"c\"]; (f(&mut xs), xs)", "(\"b!\", [\"a!\", \"b!\", \"c\"])");
+    is("fn f(xs: &mut [Option<Int>]) -> Option<Int> { let mut sum = 0; for x in xs { let n = x?; x = Some(n + 1); sum += n; } Some(sum) }\nlet mut xs = [Some(1), None, Some(3)]; (f(&mut xs), xs)", "(None, [Some(2), None, Some(3)])");
+    is("fn f(g: &mut [[Int]]) -> Int { for row in g { for x in &mut row { x += 1; if x > 2 { return x; } } row.push(0); } 0 }\nlet mut g = [[1], [2, 3], [4]]; (f(&mut g), g)", "(3, [[2, 0], [3, 3], [4]])");
+    is("fn f(o: &mut Option<Int>) -> Int ensures result > 0 { if let Some(n) = o { n += 1; return n; } 1 }\nlet mut o = Some(1); (f(&mut o), o)", "(2, Some(2))");
+    // An error: the turns that ended, and this part as it was
+    is("let mut xs = [1, 2, 0, 4]; let r = try { for x in &mut xs { x += 1; 10 / (x - 1); } }; (r.is_ok(), xs)", "(false, [2, 3, 0, 4])");
+    is(
+        "let mut xs = [\"a\", \"b\"]; let r = try { for x in &mut xs { x += \"!\"; if x == \"b!\" { fail(\"no\"); } } }; xs",
+        "[\"a!\", \"b\"]",
+    );
+    is(
+        "let mut g = [[1], [2]]; let r = try { for row in &mut g { row.push(5); for x in &mut row { x += 1; assert x != 3; } } }; g",
+        "[[2, 6], [2]]",
+    );
+    is("let mut xs = [1, 0, 3]; for x in &mut xs { let old = x; x += 1; let r = try { x = 50; 1 / old }; } xs", "[50, 50, 50]");
+    is("let mut o = Some([1]); let r = try { if let Some(v) = &mut o { v.push(2); fail(\"x\"); } }; o", "Some([1])");
+}
+
+#[test]
+fn the_place_is_lent_away() {
+    has(
+        "let mut xs = [1]; for x in &mut xs { x += 1; xs.push(1); }",
+        &["C030", "x is a part of xs that changes here", "for i in 0..xs.len()", "xs[i]"],
+    );
+    has("let mut xs = [1]; for x in &mut xs { x += xs.len(); }", &["C030", "x is a part of xs"]);
+    has("let mut xs = [1]; for x in &mut xs { x += 1; [1].each(|n| print(xs)); }", &["C030", "x is a part of xs"]);
+    has(
+        "let mut w = World { foes: [foe(1)], log: [], best: None }; for f in &mut w.foes { f.hit(1); print(w); }",
+        &["C030", "f is a part of w.foes"],
+    );
+    has(
+        "impl Thing { fn next(&mut self) { match self { Thing::Wait(n) => { n -= 1; if n == 0 { self = Thing::Wall; } } _ => {} } } }",
+        &["C030", "n is a part of self", "self = match self { ... }"],
+    );
+    has("impl World { fn all(&mut self) { for f in &mut self.foes { f.hit(1); self.note(); } } fn note(&mut self) { self.log.push(\"\"); } }", &["C030", "f is a part of self.foes"]);
+    has("let mut xs = [1]; for x in &mut xs { [1].each(|n| x += n); }", &["C031", "x was captured"]);
+}
+
+#[test]
+fn without_the_mark() {
+    repair(
+        "let mut xs = [foe(1)]; for f in xs { f.hit(1); } xs[0].life",
+        "let mut xs = [foe(1)]; for f in &mut xs { f.hit(1); } xs[0].life",
+    );
+    repair(
+        "let mut xs = [foe(1)]; for f in &xs { f.hit(1); } xs[0].life",
+        "let mut xs = [foe(1)]; for f in &mut xs { f.hit(1); } xs[0].life",
+    );
+    repair("let mut xs = [1]; for x in xs.iter() { x += 1; } xs", "let mut xs = [1]; for x in xs.iter_mut() { x += 1; } xs");
+    repair(
+        "let mut xs = [1]; for (i, x) in xs.iter().enumerate() { x += i; } xs",
+        "let mut xs = [1]; for (i, x) in xs.iter_mut().enumerate() { x += i; } xs",
+    );
+    repair(
+        "let mut xs = [1]; for (i, x) in xs.enumerate() { x += i; } xs",
+        "let mut xs = [1]; for (i, x) in xs.iter_mut().enumerate() { x += i; } xs",
+    );
+    repair("let mut m = {\"a\": 1}; for v in m.values() { v += 1; } m", "let mut m = {\"a\": 1}; for v in m.values_mut() { v += 1; } m");
+    repair("let xs = [1]; for x in xs { x += 1; } xs", "let mut xs = [1]; for x in &mut xs { x += 1; } xs");
+    repair("let mut o = Some(1); if let Some(n) = o { n += 1; } o", "let mut o = Some(1); if let Some(n) = &mut o { n += 1; } o");
+    repair(
+        "impl Thing { fn up(&self) { match self { Thing::Wait(n) => n += 1, _ => {} } } }\nlet mut t = Thing::Wall; t.up();",
+        "impl Thing { fn up(&mut self) { match self { Thing::Wait(n) => n += 1, _ => {} } } }\nlet mut t = Thing::Wall; t.up();",
+    );
+    has("let mut xs = [1]; for x in xs.iter_mut().filter(|x| x > 0) { x += 1; }", &["C030", "only .iter_mut()", "an if in the loop"]);
+    has("for x in [1] { x += 1; }", &["C030", "x is a copy of the item"]);
+    has("let mut xs = [foe(1)]; if let Some(f) = xs.get_mut(0) { f.hit(1); }", &["C021", "xs[...]"]);
+    has("let mut o = Some(1); if let Some(n) = o.as_mut() { print(n); }", &["C021", "&mut o"]);
+    has("let mut s = \"abc\"; for c in &mut s { c = \"x\"; }", &["C030", "c is a copy"]);
+    has("let mut o = Some(1); if let Some(n) = &mut o { n = \"a\"; }", &["C023"]);
+}

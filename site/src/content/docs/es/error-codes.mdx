@@ -360,6 +360,8 @@ El mismo código dice que una función necesita un lugar para cambiar, y recibi�
 | `hit changes its self, and this is only a value` | poné el valor primero en un `let mut` |
 | `e is a copy of xs[0]` | cambiá `xs[0]` mismo |
 | `swap would change xs twice in one call` | sacá uno de los valores, y devolvelo después |
+| `x is a copy of a part: write &mut before what for goes over` | agregá el `&mut`: `for x in &mut xs` |
+| `x is a part of xs that changes here, so nothing else can use xs` | sacá lo que necesites de `xs` antes del bucle, o recorré `0..xs.len()` |
 | `hit changes its self, and a function that is a value gets copies` | llamala en un `for`, no con `map` |
 
 ### C031

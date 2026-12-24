@@ -1,4 +1,5 @@
 //! Open types, how two types become one, what is converted, and the names that can be seen at a place.
+use crate::lends::{Lending, Turn};
 use crate::settle::{Job, Pending};
 use crate::wants::Want;
 use crate::Cx;
@@ -54,6 +55,10 @@ pub struct Local {
     pub origin: Origin,
     /// A parameter with `&mut`: it can be lent on by its name alone.
     pub lent: bool,
+    /// The arm or turn in which it stands for a part of a place, by its position in `Fun::turns`
+    pub part: Option<usize>,
+    /// Why it cannot change, after its name, with a repair. Better than what `origin` says
+    pub why: Option<(String, Option<(Span, &'static str)>)>,
     /// The place that was written after `&mut` in `let e = &mut xs[0]`
     pub copy_of: Option<Span>,
 }
@@ -113,6 +118,13 @@ pub struct Fun {
     /// Types that somebody has to know: parameters of lambdas
     pub must: Vec<(String, Type, Span)>,
     pub touch: Touch,
+    /// Loops and matches over a place, by the number that `lent_later` gives them
+    pub lendings: Vec<Option<Lending>>,
+    pub turns: Vec<Turn>,
+    /// The turns around what is being checked
+    pub open: Vec<usize>,
+    /// What comes next is the beginning of a place that was noted as a whole.
+    pub inside: bool,
     /// A function of an `impl` that has no `self`
     pub no_self: bool,
 }
@@ -542,6 +554,8 @@ impl Cx<'_> {
             param_of: None,
             origin: Origin::Let,
             lent: false,
+            part: None,
+            why: None,
             copy_of: None,
         });
         slot
@@ -557,6 +571,8 @@ impl Cx<'_> {
             param_of: None,
             origin: Origin::Let,
             lent: false,
+            part: None,
+            why: None,
             copy_of: None,
         });
     }

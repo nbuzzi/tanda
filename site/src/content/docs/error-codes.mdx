@@ -360,6 +360,8 @@ The same code says that a function needs a place to change, and got only a value
 | `hit changes its self, and this is only a value` | put the value in a `let mut` first |
 | `e is a copy of xs[0]` | change `xs[0]` itself |
 | `swap would change xs twice in one call` | take one of the values out, and put it back after |
+| `x is a copy of a part: write &mut before what for goes over` | add the `&mut`: `for x in &mut xs` |
+| `x is a part of xs that changes here, so nothing else can use xs` | take what you need of `xs` before the loop, or go over `0..xs.len()` |
 | `hit changes its self, and a function that is a value gets copies` | call it in a `for`, not with `map` |
 
 ### C031

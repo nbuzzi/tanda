@@ -212,6 +212,8 @@ pub fn walk<'v>(root: &'v mut Value, path: &[StepCode], regs: &[Value], cost: &m
         at = match (at, step) {
             (Value::Record(r), StepCode::Field(i)) => Arc::make_mut(r).fields.get_mut(*i as usize).ok_or_else(|| fault("a field"))?,
             (Value::Tuple(t), StepCode::Field(i)) => Arc::make_mut(t).get_mut(*i as usize).ok_or_else(|| fault("a field"))?,
+            (Value::Some(v) | Value::Ok(v) | Value::Err(v), StepCode::Case(0)) => Arc::make_mut(v),
+            (Value::Enum(e), StepCode::Case(i)) => Arc::make_mut(e).args.get_mut(*i as usize).ok_or_else(|| fault("a value"))?,
             (Value::List(list), StepCode::Index(r)) => {
                 let Value::Int(i) = regs[*r as usize] else { return Err(error("R002", "a list is read by position")) };
                 let i = position(i, list.len())?;

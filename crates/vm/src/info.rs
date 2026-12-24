@@ -73,6 +73,7 @@ impl Info {
             ExprKind::Extern(_, args) | ExprKind::Lend(_, args) => {
                 args.iter().any(|a| matches!(a, Arg::Place(place) if place.slot == slot))
             }
+            ExprKind::Within { parts, .. } => parts.iter().any(|one| one.place.slot == slot),
             _ => false,
         };
         found || any(e, &mut |child| self.disturbs(child, slot))
@@ -117,6 +118,17 @@ impl Info {
                         self.change(place.slot as usize);
                     }
                 });
+            }
+            ExprKind::Within { parts, body } => {
+                parts.iter().for_each(|one| self.steps(&one.place));
+                for one in parts {
+                    // Its end reads the name.
+                    self.home[one.slot as usize] = NEVER;
+                    self.born[one.slot as usize] = self.trys;
+                    self.last[one.slot as usize] = null();
+                }
+                self.walk(body);
+                parts.iter().for_each(|one| self.change(one.place.slot as usize));
             }
             ExprKind::Lambda(lambda) => lambda.captures.iter().for_each(|slot| self.last[*slot as usize] = null()),
             ExprKind::While(cond, body) => self.inside(|me| {
@@ -213,7 +225,7 @@ fn reads(e: &Expr, slot: u32) -> bool {
 pub fn indexes(place: &Place) -> impl Iterator<Item = &Expr> {
     place.path.iter().filter_map(|step| match step {
         Step::Index(e) => Some(e),
-        Step::Field(_) => None,
+        Step::Field(_) | Step::Case(_) => None,
     })
 }
 
@@ -249,6 +261,7 @@ fn any(e: &Expr, ask: &mut dyn FnMut(&Expr) -> bool) -> bool {
         CallValue(f, args) => ask(f) || args.iter().any(ask),
         Builtin { change, args, .. } => change.iter().flat_map(indexes).any(&mut *ask) || args.iter().any(ask),
         Extern(_, args) | Lend(_, args) => args.iter().flat_map(parts).any(ask),
+        Within { parts, body } => parts.iter().flat_map(|one| indexes(&one.place)).any(&mut *ask) || ask(body),
         Map(pairs) => pairs.iter().any(|(k, v)| ask(k) || ask(v)),
         Update { base, fields } => ask(base) || fields.iter().any(|(_, v)| ask(v)),
         If(a, b, c) => ask(a) || ask(b) || c.as_ref().is_some_and(|c| ask(c)),

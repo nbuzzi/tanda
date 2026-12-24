@@ -485,6 +485,10 @@ impl Types {
                 hir::Arg::Value(e) => self.expr(e),
                 hir::Arg::Place(p) => place(self, p),
             }),
+            K::Within { parts, body } => {
+                parts.iter().for_each(|one| place(self, &one.place));
+                self.expr(body);
+            }
             K::Lambda(l) => self.expr(&l.body),
             K::Map(pairs) => pairs.iter().for_each(|(k, v)| {
                 self.expr(k);

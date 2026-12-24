@@ -1,0 +1,117 @@
+=== the items of a list, of a list in a list, and with their position
+struct Foe { life: Int, name: Str, bag: [Str] }
+impl Foe { fn hit(&mut self, n: Int) { self.life -= n; self.name += "!"; } }
+let mut foes = [3, 5].map(|life| Foe { life, name: "ñ", bag: [] });
+let old = foes;
+for f in &mut foes { f.hit(1); f.bag.push(f.name); }
+for (i, f) in foes.iter_mut().enumerate() { f.life += i * 10; }
+print(foes);
+let mut grid = [[1], [2, 3], []];
+for row in &mut grid { for c in &mut row { c *= 2; } row.push(0); }
+(grid, old)
+--- 0
+[{"life":2,"name":"ñ!","bag":["ñ!"]},{"life":14,"name":"ñ!","bag":["ñ!"]}]
+[[[2,0],[4,6,0],[0]],[{"life":3,"name":"ñ","bag":[]},{"life":5,"name":"ñ","bag":[]}]]
+
+=== the values of a map
+let mut m = {"a": [1], "é": []};
+for (k, v) in &mut m { v.push(k.len()); }
+for v in m.values_mut() { v.push(9); }
+for (i, (k, v)) in m.iter_mut().enumerate() { v.push(i); }
+m
+--- 0
+{"a":[1,1,9,0],"é":[1,9,1]}
+
+=== the values of a case
+enum State { Wait(Int, Str), Play(Int), Done }
+impl State {
+  fn step(&mut self) {
+    match self {
+      State::Wait(n, why) if n > 0 => { n -= 1; why += "."; }
+      State::Wait(_, _) => { self = State::Play(2); }
+      State::Play(life) => { life -= 1; }
+      State::Done => {}
+    }
+  }
+}
+let mut s = State::Wait(2, "ñ");
+for _ in 0..5 { s.step(); print(s); }
+let mut o = Some([1]);
+if let Some(v) = &mut o { v.push(2); }
+o
+--- 0
+{"Wait":[1,"ñ."]}
+{"Wait":[0,"ñ.."]}
+{"Play":2}
+{"Play":1}
+{"Play":0}
+1
+2
+
+=== ways out of a loop
+fn first(xs: &mut [Str], limit: Int) -> Str {
+  for x in xs { x += "+"; if x.len() > limit { return x; } }
+  "none"
+}
+fn all(xs: &mut [Option<Int>]) -> Option<Int> {
+  for x in xs { let n = x?; x = Some(n + 1); }
+  Some(0)
+}
+let mut xs = ["a", "ñandú", "b"];
+let r = first(&mut xs, 3);
+print((r, xs));
+let mut os = [Some(1), None, Some(1)];
+let r = all(&mut os);
+print((r, os));
+let mut ns = [1, 2, 3, 4];
+for n in &mut ns { n *= 10; if n == 20 { continue; } n += 1; if n == 31 { break; } }
+ns
+--- 0
+["ñandú+",["a+","ñandú+","b"]]
+[null,[2,null,1]]
+11
+20
+31
+4
+
+=== an error keeps the turns that ended
+let mut grid = [["a"], ["b", "c"], ["d"]];
+let r = try { for row in &mut grid { row.push("x"); for s in &mut row { s += "!"; if s == "c!" { fail("no c"); } } } };
+print((r, grid));
+let mut xs = [1, 0, 2];
+for x in &mut xs { let r = try { let y = 10 / x; x = y; y }; x += 1; }
+print(xs);
+for x in &mut xs { x = 1 / (x - 1); }
+--- 1
+[{"Err":"no c"},[["a!","x!"],["b","c"],["d"]]]
+[11,1,6]
+R001 7:24 1 / 0: division by zero
+for x in &mut xs { x = 1 / (x - 1); }
+
+=== items that are Json
+let mut j = "[]".json();
+let mut k = [j];
+for x in &mut k { x = "[1]".json(); }
+k
+--- 0
+[[1]]
+
+=== what cannot be lent
+let mut xs = [1];
+for x in &mut xs { x += 1; xs.push(x); }
+for x in xs { x += 1; }
+let mut m = {"a": 1};
+for (k, v) in &mut m { k += "b"; }
+for x in xs.iter_mut().rev() { x += 1; }
+match xs { ys => ys.push(1) }
+--- 2
+C030 2:28 x is a part of xs that changes here, so nothing else can use xs: take what you need of it before the for, or write for i in 0..xs.len() and xs[i]
+for x in &mut xs { x += 1; xs.push(x); }
+C030 3:15 x is a copy of a part: write &mut before what for goes over, to change that fix: &mut
+for x in xs { x += 1; }
+C030 5:24 k is a copy: for lends the items of a list and the values of a map, and no position, key or character
+for (k, v) in &mut m { k += "b"; }
+C030 6:32 x is a copy: only .iter_mut() and .iter_mut().enumerate() lend the items, so go over that, with an if in the loop
+for x in xs.iter_mut().rev() { x += 1; }
+C030 7:18 ys is a copy of a part: write &mut before what match looks at, to change that, or let mut ys = ys; to change a copy fix: &mut
+match xs { ys => ys.push(1) }

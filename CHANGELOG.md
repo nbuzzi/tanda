@@ -34,3 +34,5 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
   are a copy that the function can change. `tanda check --fix` puts the marks in.
 - **Breaking:** a parameter with `&mut` needs a place that can change, and `&mut` in the call. Before, the mark meant nothing and the change was refused. Take the `&mut` away from a parameter that is only read. In the type `fn(&mut T)` it is refused: write `fn(T) -> T`.
 - **Breaking:** after `let mut e = &mut xs[0];`, changing `e` is C030. It changed a copy, and `xs` stayed as it was. Write `xs[0].life -= 3`, or `let mut e = xs[0]` when you want the copy.
+- Loops and patterns can change what they look at: `for e in &mut enemies { e.hit(3); }`, `for (k, v) in &mut m { v += 1; }`, `match self { Thing::Hero(p) => p.hit(n), ... }` in a method with `&mut self`, and `if let Some(t) = &mut target { ... }`. `.iter_mut()`,
+  `.iter_mut().enumerate()` and `.values_mut()` in a `for` are the same. `tanda check --fix` puts the `&mut` in.

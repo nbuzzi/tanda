@@ -262,6 +262,13 @@ impl Body<'_> {
             ty = match (step, ty) {
                 (Step::Field(i), Type::Record(s)) => s.fields[*i as usize].1.clone(),
                 (Step::Field(i), Type::Tuple(t)) => t[*i as usize].clone(),
+                (Step::Case(0), Type::Option(t)) => *t,
+                // Which case it is does not stand here, so one of them has to have such a value.
+                (Step::Case(0), Type::Result(..)) => Type::Never,
+                (Step::Case(i), Type::Enum(of)) => {
+                    assert!(of.variants.iter().any(|(_, types)| types.len() > *i as usize));
+                    Type::Never
+                }
                 (Step::Index(i), Type::List(t)) => {
                     self.is(i, &Type::Int);
                     *t
@@ -275,6 +282,7 @@ impl Body<'_> {
                     assert!(matches!(i.ty, Type::Int | Type::Str));
                     Type::Json
                 }
+                (_, Type::Never) => Type::Never,
                 (_, ty) => self.fail(e, format!("a step into {ty}")),
             };
         }
@@ -402,6 +410,20 @@ impl Body<'_> {
                     }
                 }
                 self.same(&f.result, ty, e);
+            }
+            ExprKind::Within { parts, body } => {
+                assert!(!parts.is_empty());
+                for (i, one) in parts.iter().enumerate() {
+                    let to = self.place(&one.place, e);
+                    self.same(&to, &one.ty, e);
+                    let quiet = |s: &Step| !matches!(s, Step::Index(i) if !matches!(i.kind, ExprKind::Const(_) | ExprKind::Local(_)));
+                    assert!(one.place.path.iter().all(quiet), "a step that does something");
+                    if parts[..i].iter().any(|other| overlap(&other.place, &one.place)) || uses(body, &one.place) {
+                        self.fail(e, format!("{:?} is lent and used", one.place));
+                    }
+                }
+                parts.iter().for_each(|one| self.put(one.slot, &one.ty, e));
+                self.is(body, ty);
             }
             ExprKind::CallValue(f, args) => {
                 self.expr(f);
@@ -624,6 +646,110 @@ impl Body<'_> {
                 }
             }),
         }
+    }
+}
+
+/// Does one lie inside of the other? Items are not told apart.
+fn overlap(a: &Place, b: &Place) -> bool {
+    let apart = |(a, b): (&Step, &Step)| matches!((a, b), (Step::Field(x), Step::Field(y)) | (Step::Case(x), Step::Case(y)) if x != y);
+    a.slot == b.slot && !a.path.iter().zip(&b.path).any(apart)
+}
+
+/// Does this read or change the place, a part of it or something around it?
+fn uses(e: &Expr, place: &Place) -> bool {
+    // The fields that are read from a variable
+    fn read(e: &Expr) -> Option<Place> {
+        match &e.kind {
+            ExprKind::Local(slot) => Some(Place { slot: *slot, path: vec![], span: e.span }),
+            ExprKind::Field(of, i) => read(of).map(|mut p| {
+                p.path.push(Step::Field(*i));
+                p
+            }),
+            ExprKind::Index(of, i) => read(of).map(|mut p| {
+                p.path.push(Step::Index((**i).clone()));
+                p
+            }),
+            _ => None,
+        }
+    }
+    if let Some(found) = read(e) {
+        let indexes = found.path.iter().any(|s| matches!(s, Step::Index(i) if uses(i, place)));
+        return indexes || overlap(&found, place);
+    }
+    let on = |p: &Place| overlap(p, place) || p.path.iter().any(|s| matches!(s, Step::Index(i) if uses(i, place)));
+    let mut found = match &e.kind {
+        ExprKind::Assign { place, .. } | ExprKind::Builtin { change: Some(place), .. } => on(place),
+        ExprKind::Lend(_, args) | ExprKind::Extern(_, args) => args.iter().any(|a| matches!(a, Arg::Place(p) if on(p))),
+        ExprKind::Within { parts, .. } => parts.iter().any(|one| on(&one.place)),
+        _ => false,
+    };
+    children(e, &mut |child| found |= uses(child, place));
+    found
+}
+
+/// The expressions directly inside of this one, without lambdas
+fn children(e: &Expr, each: &mut dyn FnMut(&Expr)) {
+    use ExprKind::*;
+    match &e.kind {
+        Const(_) | Local(_) | FuncRef(_) | Lambda(_) | Break | Continue | Return(None) => {}
+        Let { value: a, .. }
+        | Unary(_, a)
+        | IntToFloat(a)
+        | RangeToList(a)
+        | ToJson(a)
+        | Field(a, _)
+        | JsonField(a, _)
+        | Propagate { value: a, .. }
+        | Return(Some(a))
+        | Assign { value: a, .. }
+        | Within { body: a, .. }
+        | Try(a) => each(a),
+        Binary(_, a, b) | Range { from: a, to: b, .. } | Index(a, b) | Slice(a, b) | While(a, b) | For { iter: a, body: b, .. } => {
+            each(a);
+            each(b);
+        }
+        Block { items, .. } | Call(_, items) | List(items) | Tuple(items) | Record(items) | Variant(_, items) => {
+            items.iter().for_each(each)
+        }
+        CallValue(f, args) => {
+            each(f);
+            args.iter().for_each(each);
+        }
+        Builtin { args, .. } => args.iter().for_each(each),
+        Extern(_, args) | Lend(_, args) => args.iter().for_each(|a| {
+            if let Arg::Value(a) = a {
+                each(a);
+            }
+        }),
+        Map(pairs) => pairs.iter().for_each(|(k, v)| {
+            each(k);
+            each(v);
+        }),
+        Update { base, fields } => {
+            each(base);
+            fields.iter().for_each(|(_, v)| each(v));
+        }
+        If(a, b, c) => {
+            each(a);
+            each(b);
+            c.iter().for_each(|c| each(c));
+        }
+        Match { value, arms } => {
+            each(value);
+            arms.iter().for_each(|arm| {
+                arm.guard.iter().for_each(&mut *each);
+                each(&arm.body);
+            });
+        }
+        Assert { cond, msg, .. } => {
+            each(cond);
+            msg.iter().for_each(|m| each(m));
+        }
+        Interp(parts) => parts.iter().for_each(|p| {
+            if let Part::Value(e, _) = p {
+                each(e);
+            }
+        }),
     }
 }
 

@@ -86,7 +86,8 @@ b: 1
 | `impl Row { fn big(&self) -> bool { ... } }` | the same; `self` is a value ([Functions](/functions/#functions-of-a-type)) |
 | `fn hit(&mut self)`, `p.hit()`, `heal(&mut p)` | the same; the place gets the new value when the function returns ([Functions](/functions/#change-a-value-of-the-caller)) |
 | `let e = &mut xs[0]; e.life -= 3;` | `xs[0].life -= 3;`: `e` would be a copy, and changing it is an error |
-| `for e in &mut xs { e.hit(3); }` | `for i in 0..xs.len() { xs[i].hit(3); }` |
+| `for e in &mut xs { e.hit(3); }`, `match self { Hero(p) => p.hit(3), ... }` | the same ([Functions](/functions/#every-item-or-what-is-in-a-case)) |
+| `if let Some(e) = xs.get_mut(0) { e.hit(3); }` | `xs[0].hit(3);`, with `if xs.len() > 0` when it may not be there |
 | `trait Draw`, `impl Draw for Row` | an `enum` of the types, and one method with `match self` |
 
 ## Traps
