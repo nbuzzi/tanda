@@ -20,7 +20,7 @@ resultados, sean los que sean.
 
 ## ¿Es rápido?
 
-Los programas se ejecutan en un intérprete, así que para cálculo pesado usá otro lenguaje. Hay una comparación con Python, Node.js y Rust; la página de [mediciones](/es/benchmarks/#velocidad) tiene los resultados, o dice que todavía no hay.
+Los programas se ejecutan en un intérprete, así que para cálculo pesado usá otro lenguaje. Hay una comparación con Python, Node.js y Rust; la página de [mediciones](/es/benchmarks/#velocidad) tiene los resultados.
 
 ## ¿Por qué no Python?
 
@@ -63,7 +63,7 @@ Es otro lenguaje, con archivos propios que terminan en `.tanda`. Toma prestada u
 ## ¿Tiene relación con Rattle, o con Anthropic?
 
 No. Tanda es un proyecto independiente y no tiene relación con Anthropic. [Rattle](https://github.com/anthropics/rattle) es un lenguaje de Anthropic, publicado como vista previa de investigación, en el que se escribe código de
-sistemas junto con demostraciones verificadas por la máquina, y se compila a ejecutables para Linux x86-64. Tanda no demuestra nada ni produce ejecutables: ejecuta programas cortos que cambian archivos. Comparten una sintaxis parecida a Rust y las palabras
+sistemas junto con demostraciones verificadas por la máquina, y se compila a ejecutables para Linux x86-64. Tanda no demuestra nada: ejecuta programas cortos que cambian archivos. Comparten una sintaxis parecida a Rust y las palabras
 `requires` y `ensures`, que allá son una demostración y acá un control.
 
 ## ¿Puedo agregar mis propias funciones o bibliotecas?
@@ -72,12 +72,19 @@ Desde afuera no: no hay paquetes. Dentro de un programa escribís funciones. Un 
 
 ## ¿Funciona en Windows?
 
-El código tiene las partes para Windows, macOS y Linux. Los ejemplos de esta documentación se ejecutaron en Linux. Si algo no funciona en tu sistema, [abrí un issue](https://github.com/nbuzzi/tanda/issues).
+El código tiene las partes para Windows, macOS y Linux. Los ejemplos de esta documentación se ejecutaron en Linux. <When open>Si algo no funciona en tu sistema, [abrí un issue](https://github.com/nbuzzi/tanda/issues).</When>
 
+<When open>
 ## ¿Cómo informo un problema?
 
 Abrí un issue en el [repositorio](https://github.com/nbuzzi/tanda/issues), con el programa, lo que salió y lo que esperabas. No incluyas datos privados.
+</When>
+<When closed>
+## ¿Dónde lo descargo?
+
+Todavía en ningún lado. El [playground](/es/playground/) ejecuta el lenguaje en tu navegador, y la [página de estado](/es/status/) va a decir cuándo cambia.
+</When>
 
 ## ¿Cuánto cuesta?
 
-Nada. Tiene la licencia MIT.
+<When open>Nada. Tiene la licencia MIT.</When><When closed>El playground no cuesta nada. El comando va a salir con la licencia MIT, y tampoco va a costar nada.</When>

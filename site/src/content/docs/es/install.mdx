@@ -1,7 +1,35 @@
 ---
 title: Instalación
-description: Compilá Tanda desde el código fuente con Cargo y comprobá que funciona.
+description: Qué podés usar de Tanda hoy, y qué viene cuando se pueda instalar.
 ---
+
+import Features from "../../../components/Features.astro";
+
+<When closed>
+
+Después de esta página sabés qué podés usar hoy, y qué falta para tener el comando `tanda` en tu computadora.
+
+**Todavía no hay nada para descargar.** Ni un programa, ni un paquete, ni un instalador, y el código no está abierto a visitantes. Esta página va a cambiar el día que lo esté.
+
+## Qué podés usar ahora
+
+- El [playground](/es/playground/): el lenguaje mismo, en tu navegador. Verifica, ejecuta y prueba programas, con archivos que agregás, y muestra qué cambian. Nada de lo que escribís se manda a otro lado.
+- Cada ejemplo de estas páginas que tiene el enlace «Probalo», que lo abre ahí con sus archivos.
+
+Falta lo que un navegador no tiene: otros programas, la red y las bibliotecas de tu sistema.
+
+## Qué viene
+
+<Features lang="es" only={["download", "build", "ide", "vscode"]} />
+
+La [página de estado](/es/status/) tiene todas las partes.
+
+## Cómo seguir
+
+Hacé el [recorrido](/es/tour/) y probá sus ejemplos. O abrí el [playground](/es/playground/) y cambiá un programa.
+
+</When>
+<When open>
 
 Después de esta página tenés el comando `tanda` en tu computadora y ya ejecutaste un programa con él.
 
@@ -71,3 +99,5 @@ Para desinstalarlo, ejecutá `cargo uninstall tanda-cli`, o borrá el archivo si
 ## Cómo seguir
 
 Escribí [tu primer programa](/es/first-program/), o [conectá `tanda` a tu agente](/es/agents/).
+
+</When>

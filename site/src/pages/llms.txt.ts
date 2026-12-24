@@ -1,6 +1,6 @@
 import type { APIRoute } from "astro";
 import { getCollection } from "astro:content";
-import { name, repo, version } from "../brand.mjs";
+import { name, open, repo, version } from "../brand.mjs";
 import { inOrder, markdownPath } from "../lib/markdown.mjs";
 
 export const GET: APIRoute = async ({ site }) => {
@@ -13,7 +13,7 @@ export const GET: APIRoute = async ({ site }) => {
     "",
     `> ${home.data.hero?.tagline ?? home.data.description}`,
     "",
-    `Early version, ${version}. Source: ${repo}. Everything below in one file: ${url(`${base}/llms-full.txt`)}. The same pages in Spanish have es/ in front of the name.`,
+    `Early version, ${version}. ${open ? `Source: ${repo}.` : "The command cannot be downloaded yet; the playground runs the language in a browser."} Everything below in one file: ${url(`${base}/llms-full.txt`)}. The same pages in Spanish have es/ in front of the name.`,
     ...groups.flatMap(({ label, pages }) => [
       "",
       `## ${label}`,

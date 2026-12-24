@@ -1,7 +1,35 @@
 ---
 title: Install
-description: Build Tanda from source with Cargo and check that it works.
+description: What you can use of Tanda today, and what comes when it can be installed.
 ---
+
+import Features from "../../components/Features.astro";
+
+<When closed>
+
+After this page you know what you can use today, and what is still missing before you can have the command `tanda` on your computer.
+
+**There is nothing to download yet.** No program, no package and no installer, and the source is not open to visitors. This page changes on the day that it is.
+
+## What you can use now
+
+- The [playground](/playground/): the language itself, in your browser. It checks, runs and tests programs, with files that you add, and shows what they change. Nothing that you write is sent anywhere.
+- Every example of these pages with the link “Try it”, which opens it there with its files.
+
+What a browser does not have is missing there: other programs, the network, and libraries of your system.
+
+## What comes
+
+<Features lang="en" only={["download", "build", "ide", "vscode"]} />
+
+The [status page](/status/) has every part.
+
+## Next
+
+Take the [tour](/tour/), and try its examples. Or open the [playground](/playground/) and change a program.
+
+</When>
+<When open>
 
 After this page you have the command `tanda` on your computer and have run one program with it.
 
@@ -71,3 +99,5 @@ To remove it, run `cargo uninstall tanda-cli`, or delete the file if you copied 
 ## Next
 
 Write [your first program](/first-program/), or [connect `tanda` to your agent](/agents/).
+
+</When>

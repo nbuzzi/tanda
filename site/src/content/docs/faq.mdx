@@ -20,7 +20,7 @@ results, whatever they are.
 
 ## Is it fast?
 
-Programs run on an interpreter, so for heavy computing use another language. There is a comparison with Python, Node.js and Rust; the [benchmarks](/benchmarks/#speed) page has its results, or says that there are none yet.
+Programs run on an interpreter, so for heavy computing use another language. There is a comparison with Python, Node.js and Rust; the [benchmarks](/benchmarks/#speed) page has its results.
 
 ## Why not just Python?
 
@@ -63,7 +63,7 @@ It is another language, with files of its own that end in `.tanda`. It borrows a
 ## Is it related to Rattle, or to Anthropic?
 
 No. Tanda is an independent project and is not related to Anthropic. [Rattle](https://github.com/anthropics/rattle) is a language by Anthropic, published as a research preview, in which systems
-code is written together with machine-checked proofs and compiled to executables for x86-64 Linux. Tanda proves nothing and makes no executables: it runs short programs that change files. They share syntax that looks like Rust, and the words
+code is written together with machine-checked proofs and compiled to executables for x86-64 Linux. Tanda proves nothing: it runs short programs that change files. They share syntax that looks like Rust, and the words
 `requires` and `ensures`, which mean a proof there and a check here.
 
 ## Can I add my own functions or libraries?
@@ -72,12 +72,19 @@ Not from outside: there are no packages. Within a program you write functions. A
 
 ## Does it work on Windows?
 
-The source has the parts for Windows, macOS and Linux. The examples of this documentation were run on Linux. If something does not work on your system, [open an issue](https://github.com/nbuzzi/tanda/issues).
+The source has the parts for Windows, macOS and Linux. The examples of this documentation were run on Linux. <When open>If something does not work on your system, [open an issue](https://github.com/nbuzzi/tanda/issues).</When>
 
+<When open>
 ## How do I report a problem?
 
 Open an issue in the [repository](https://github.com/nbuzzi/tanda/issues), with the program, what came out and what you expected. Leave out private data.
+</When>
+<When closed>
+## Where can I download it?
+
+Nowhere yet. The [playground](/playground/) runs the language in your browser, and the [status page](/status/) says when that changes.
+</When>
 
 ## What does it cost?
 
-Nothing. It is under the MIT license.
+<When open>Nothing. It is under the MIT license.</When><When closed>The playground costs nothing. The command is to come out under the MIT license, and will cost nothing either.</When>

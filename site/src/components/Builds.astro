@@ -1,0 +1,90 @@
+---
+// What one can make with Tanda, each with the parts that it needs and their states.
+import { file } from "../sidebar.mjs";
+import { buildList } from "../lib/features.mjs";
+import { to } from "../lib/words.mjs";
+import State from "./State.astro";
+const { lang } = Astro.props as { lang: "en" | "es" };
+const more = lang === "es" ? "Ver ejemplos" : "See examples";
+---
+
+<ul class="builds not-content" role="list">
+  {
+    buildList(lang).map(({ page, name, text, parts }) => (
+      <li>
+        <h3>{name}</h3>
+        <p>{text}</p>
+        <ul role="list">
+          {parts.map((part) => (
+            <li>
+              <span>{part.name}</span>
+              <State state={part.state} lang={lang} />
+            </li>
+          ))}
+        </ul>
+        {file(page, lang) && <a href={to(lang, `/${page}/`)} aria-label={`${more}: ${name}`}>{more}</a>}
+      </li>
+    ))
+  }
+</ul>
+
+<style>
+  ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .builds {
+    margin-top: 2.5rem;
+  }
+  .builds > li {
+    display: grid;
+    gap: 0.25rem 3rem;
+    align-content: start;
+    padding-block: 1.5rem;
+    border-top: 1px solid var(--rule);
+  }
+  .builds > li:last-child {
+    border-bottom: 1px solid var(--rule);
+  }
+  h3 {
+    margin: 0;
+    color: var(--ink-strong);
+    font-size: clamp(1.375rem, 1.1rem + 1vw, 1.875rem);
+    font-weight: 680;
+    line-height: 1.15;
+  }
+  p {
+    margin: 0;
+  }
+  .builds ul {
+    margin-top: 0.75rem;
+  }
+  .builds ul li {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0 1rem;
+    padding: 0.45rem 0.75rem;
+    line-height: 1.4;
+  }
+  .builds ul li:nth-child(odd) {
+    background: var(--band);
+  }
+  a {
+    color: var(--green);
+    font-weight: 650;
+    text-underline-offset: 0.25em;
+  }
+  @media (min-width: 58rem) {
+    .builds > li {
+      grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+      grid-template-rows: auto auto 1fr;
+    }
+    .builds ul {
+      grid-column: 2;
+      grid-row: 1 / 4;
+      margin: 0;
+    }
+  }
+</style>

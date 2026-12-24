@@ -1,7 +1,7 @@
 ---
 import Default from "@astrojs/starlight/components/Footer.astro";
 import ThemeSelect from "virtual:starlight/components/ThemeSelect";
-import { repo, version } from "../brand.mjs";
+import { open, repo, version } from "../brand.mjs";
 import { to, wordsFor } from "../lib/words.mjs";
 
 const { locale, entry } = Astro.locals.starlightRoute;
@@ -15,7 +15,7 @@ const [name, path, lang] = words.other;
       <div class="page-width">
         <ul>
           {words.links.map(([text, path]) => <li><a href={to(locale, path)}>{text}</a></li>)}
-          <li><a href={repo}>GitHub</a></li>
+          {open && <li><a href={repo}>GitHub</a></li>}
           <li><a href={path} lang={lang} hreflang={lang}>{name}</a></li>
         </ul>
         <div class="theme"><ThemeSelect /></div>

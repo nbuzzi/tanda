@@ -4,6 +4,7 @@ import starlight from "@astrojs/starlight";
 import { basePath } from "./src/lib/base-path.mjs";
 import * as brand from "./src/brand.mjs";
 import { contentPolicy } from "./src/lib/csp.mjs";
+import { switches } from "./src/lib/switch.mjs";
 import { sidebar } from "./src/sidebar.mjs";
 
 const { SITE_URL = brand.url, BASE_PATH = "/" } = process.env;
@@ -13,14 +14,17 @@ export default defineConfig({
   base: BASE_PATH,
   trailingSlash: "always",
   devToolbar: { enabled: false },
+  vite: { plugins: [switches()] },
   integrations: [
     starlight({
       title: brand.name,
-      description: "A small typed language for programs that AI agents write, run once and throw away.",
+      description: "A small language with types, for tools, APIs, apps and games. All of a program is checked before it runs.",
       defaultLocale: "root",
       locales: { root: { label: "English", lang: "en" }, es: { label: "Español", lang: "es" } },
-      social: [{ icon: "github", label: "GitHub", href: brand.repo }],
-      editLink: { baseUrl: `${brand.repo}/edit/main/site/` },
+      ...(brand.open && {
+        social: [{ icon: "github", label: "GitHub", href: brand.repo }],
+        editLink: { baseUrl: `${brand.repo}/edit/main/site/` },
+      }),
       sidebar: sidebar(),
       customCss: [
         "@fontsource-variable/archivo/wdth.css",

@@ -4,6 +4,7 @@ import Search from "virtual:starlight/components/Search";
 import SiteTitle from "virtual:starlight/components/SiteTitle";
 import SocialIcons from "virtual:starlight/components/SocialIcons";
 import ThemeSelect from "virtual:starlight/components/ThemeSelect";
+import ThemeButton from "./ThemeButton.astro";
 import { to, wordsFor } from "../lib/words.mjs";
 
 const { locale, hasSidebar } = Astro.locals.starlightRoute;
@@ -16,6 +17,7 @@ const words = wordsFor(locale);
     {words.nav.map(([text, path]) => <a href={to(locale, path)}>{text}</a>)}
   </nav>
   <div class="search"><Search /></div>
+  <div class="small"><ThemeButton label={words.theme} /></div>
   <div class="tools">
     <ThemeSelect />
     <LanguageSelect />
@@ -64,7 +66,7 @@ const words = wordsFor(locale);
       display: none;
     }
   }
-  @media (max-width: 35.99rem) {
+  @media (max-width: 43.99rem) {
     nav a:nth-child(n + 4) {
       display: none;
     }
@@ -72,6 +74,9 @@ const words = wordsFor(locale);
   @media (min-width: 50rem) {
     .tools {
       display: flex;
+    }
+    .small {
+      display: none;
     }
   }
   /* The tools need the room of some links. */

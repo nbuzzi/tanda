@@ -1,7 +1,10 @@
 // Pages as plain Markdown, for agents and for "copy page".
 import { groups } from "../sidebar.mjs";
 import { state } from "./measured.mjs";
-import { speedText } from "./speed.mjs";
+import { compareText } from "./compare.mjs";
+import { buildsText, featuresText, stateWords } from "./features.mjs";
+import { speedText, tallyText } from "./speed.mjs";
+import { settle } from "./switch.mjs";
 
 const BASE = (import.meta.env?.BASE_URL ?? "/").replace(/\/$/, "");
 export const markdownPath = (id) => `${BASE}/${id === "" ? "index" : id === "es" ? "es/index" : id}.md`;
@@ -48,7 +51,15 @@ function component(tag) {
     const [first, rest] = state(attribute(tag, "lang") ?? "en", measured === "Measured");
     return ["", `**${first}** ${rest}`, ""];
   }
-  if (tag.startsWith("<Speed")) return ["", speedText(attribute(tag, "lang") ?? "en"), ""];
+  const lang = attribute(tag, "lang") ?? "en";
+  if (tag.startsWith("<Speed")) return ["", speedText(attribute(tag, "of"), lang), ""];
+  if (tag.startsWith("<Versus")) return ["", tallyText(attribute(tag, "of"), lang, attribute(tag, "own")), ""];
+  if (tag.startsWith("<Features")) return ["", featuresText(lang, tag.match(/only=\{(\[.*?\])\}/) && JSON.parse(tag.match(/only=\{(\[.*?\])\}/)[1])), ""];
+  if (tag.startsWith("<Builds")) return ["", buildsText(lang), ""];
+  if (tag.startsWith("<State")) return [`**${stateWords[lang][attribute(tag, "state")]}**`];
+  if (tag.startsWith("<Steps")) return ["", ...[...tag.matchAll(/title: "([^"]*)", href: "([^"]*)", text: "([^"]*)"/g)].map(([, title, href, text]) => `- [${title}](${href}): ${text}`), ""];
+  if (/^<(Try|Shots)\b/.test(tag)) return [""];
+  if (tag.startsWith("<Compare")) return ["", compareText(lang, /\bshort\b/.test(tag)), ""];
   if (tag.startsWith("<Needs")) {
     return ["", ...[...tag.matchAll(/word: "([^"]*)", scope: "([^"]*)", means: "([^"]*)"/g)].map(([, word, scope, means]) => `- \`${word}("${scope}")\`: ${means}`), ""];
   }
@@ -70,7 +81,7 @@ function backticks(_, tag, inner) {
 export function pageText(entry) {
   const { title, description, hero } = entry.data;
   const lead = hero?.tagline ?? description;
-  const body = plain(entry.body ?? "").replace(/^<!--.*-->\n+/gm, "").replace(/<(code|span) id="[^"]*">(.*?)<\/\1>/g, backticks);
+  const body = plain(settle(entry.body ?? "")).replace(/^<!--.*-->\n+/gm, "").replace(/<(code|span) id="[^"]*">(.*?)<\/\1>/g, backticks);
   return `# ${hero?.title ?? title}\n\n${lead ? `${lead}\n\n` : ""}${body}`;
 }
 
@@ -78,5 +89,5 @@ export function pageText(entry) {
 export function inOrder(entries, lang = "en") {
   const at = new Map(entries.map((entry) => [entry.id, entry]));
   const id = (page) => (lang === "en" ? page : page === "index" ? lang : `${lang}/${page}`);
-  return groups.map(({ label, pages }) => ({ label, pages: pages.map((page) => at.get(id(page))).filter(Boolean) }));
+  return groups.map(({ label, pages }) => ({ label, pages: pages.map((page) => at.get(id(page))).filter((entry) => entry && !/(^|\/)playground$/.test(entry.id)) })).filter(({ pages }) => pages.length);
 }
