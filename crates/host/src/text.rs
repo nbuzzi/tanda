@@ -1,4 +1,5 @@
 //! Text files: how they are encoded, their line ends, and changes that leave everything else as it was.
+use similar::{DiffOp, DiffTag};
 use std::borrow::Cow;
 use tanda_core::Error;
 
@@ -211,19 +212,76 @@ fn alike(a: &[u64], b: &[u64]) -> f64 {
 
 /// Lines added and removed, and a unified diff. None stands for a file that is not there.
 pub fn diff(old: Option<(&str, &str)>, new: Option<(&str, &str)>) -> (usize, usize, String) {
-    let (a, b) = (old.map_or("", |o| o.1), new.map_or("", |n| n.1));
-    let diff = similar::TextDiff::configure().timeout(std::time::Duration::from_secs(2)).diff_lines(a, b);
-    let (mut added, mut removed) = (0, 0);
-    for change in diff.iter_all_changes() {
-        match change.tag() {
-            similar::ChangeTag::Insert => added += 1,
-            similar::ChangeTag::Delete => removed += 1,
-            similar::ChangeTag::Equal => {}
+    let (a, b) = (lines_of(old.map_or("", |o| o.1)), lines_of(new.map_or("", |n| n.1)));
+    let ops = differences(&a, &b);
+    let added = ops.iter().filter(|op| op.tag() != DiffTag::Equal).map(|op| op.new_range().len()).sum();
+    let removed = ops.iter().filter(|op| op.tag() != DiffTag::Equal).map(|op| op.old_range().len()).sum();
+    let name = |side: Option<(&str, &str)>, mark: &str| side.map_or("/dev/null".to_string(), |(path, _)| format!("{mark}/{path}"));
+    (added, removed, unified(ops, &a, &b, &name(old, "a"), &name(new, "b")))
+}
+
+/// Each line with its end, which is LF, CR LF or CR.
+fn lines_of(text: &str) -> Vec<&str> {
+    if !text.contains('\r') {
+        return text.split_inclusive('\n').collect();
+    }
+    let mut lines = vec![];
+    for mut line in text.split_inclusive('\n') {
+        while let Some(at) = line.find('\r').filter(|at| at + 1 < line.len() && line[at + 1..] != *"\n") {
+            lines.push(&line[..=at]);
+            line = &line[at + 1..];
+        }
+        lines.push(line);
+    }
+    lines
+}
+
+fn differences(a: &[&str], b: &[&str]) -> Vec<DiffOp> {
+    let head = a.iter().zip(b).take_while(|(a, b)| a == b).count();
+    let tail = a[head..].iter().rev().zip(b[head..].iter().rev()).take_while(|(a, b)| a == b).count();
+    let (gone, new) = (a.len() - head - tail, b.len() - head - tail);
+    // For large differences each line gets a number first, which takes longer than comparing a few lines.
+    if gone.saturating_mul(new) <= 10_000 {
+        return similar::capture_diff_slices(similar::Algorithm::Myers, a, b);
+    }
+    similar::TextDiff::configure().timeout(std::time::Duration::from_secs(2)).diff_slices(a, b).ops().to_vec()
+}
+
+/// The form of `diff -u`, with two lines around each change. Nothing when there is no change.
+fn unified(ops: Vec<DiffOp>, a: &[&str], b: &[&str], old: &str, new: &str) -> String {
+    let range = |start: usize, end: usize| match end - start {
+        1 => format!("{}", start + 1),
+        0 => format!("{start},0"),
+        count => format!("{},{count}", start + 1),
+    };
+    let mut out = String::new();
+    for hunk in similar::group_diff_ops(ops, 2) {
+        let (Some(first), Some(last)) = (hunk.first(), hunk.last()) else { continue };
+        if out.is_empty() {
+            out = format!("--- {old}\n+++ {new}\n");
+        }
+        let before = range(first.old_range().start, last.old_range().end);
+        out.push_str(&format!("@@ -{before} +{} @@\n", range(first.new_range().start, last.new_range().end)));
+        let mut put = |mark: char, lines: &[&str]| {
+            out.reserve(lines.iter().map(|line| line.len() + 1).sum());
+            for line in lines {
+                out.push(mark);
+                out.push_str(line);
+                if !line.ends_with(['\n', '\r']) {
+                    out.push_str("\n\\ No newline at end of file\n");
+                }
+            }
+        };
+        for op in &hunk {
+            if op.tag() == DiffTag::Equal {
+                put(' ', &a[op.old_range()]);
+            } else {
+                put('-', &a[op.old_range()]);
+                put('+', &b[op.new_range()]);
+            }
         }
     }
-    let name = |side: Option<(&str, &str)>, mark: &str| side.map_or("/dev/null".to_string(), |(path, _)| format!("{mark}/{path}"));
-    let text = diff.unified_diff().context_radius(2).header(&name(old, "a"), &name(new, "b")).to_string();
-    (added, removed, text)
+    out
 }
 
 #[cfg(test)]
@@ -290,5 +348,40 @@ mod tests {
         assert!(text.starts_with("--- a/f\n+++ b/f\n@@ -1,4 +1,5 @@\n"), "{text}");
         assert!(diff(None, Some(("f", "a\n"))).2.starts_with("--- /dev/null\n+++ b/f\n"));
         assert_eq!(diff(Some(("f", "a")), Some(("f", "a"))), (0, 0, String::new()));
+    }
+
+    /// The same as the crate `similar` makes by itself, which takes longer.
+    #[test]
+    fn diffs_are_those_of_similar() {
+        let mut state = 7u64;
+        let mut next = |n: usize| {
+            state = state.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(0x1405_7b7e_f767_814f);
+            (state >> 33) as usize % n
+        };
+        let mut large = 0;
+        for round in 0..6000 {
+            let (ends, words) = ([&["\n"][..], &["\r\n"], &["\n", "\r\n", "\r", "\n\r", ""]][round % 3], [2, 5, 400][next(3)]);
+            let size = if round % 20 == 0 { 400 } else { 14 };
+            let a: Vec<String> = (0..next(size)).map(|_| format!("{}{}", ["", "ñ", "x"][next(3)], next(words)) + ends[next(ends.len())]).collect();
+            let mut b = a.clone();
+            let changes = if next(4) == 0 { size } else { 4 };
+            for _ in 0..next(changes) {
+                let at = next(b.len() + 1);
+                match next(3) {
+                    0 if at < b.len() => drop(b.remove(at)),
+                    1 if at < b.len() => b[at] = format!("{}{}", next(words), ends[next(ends.len())]),
+                    _ => b.insert(at, format!("{}{}", next(words), ends[next(ends.len())])),
+                }
+            }
+            let cut = |text: String| if round % 7 == 0 { text.trim_end().to_string() } else { text };
+            let (a, b) = (cut(a.concat()), cut(b.concat()));
+            let theirs = similar::TextDiff::configure().diff_lines(&a, &b);
+            let count = |tag| theirs.iter_all_changes().filter(|c| c.tag() == tag).count();
+            let text = theirs.unified_diff().context_radius(2).header("a/f", "b/f").to_string();
+            large += usize::from(count(similar::ChangeTag::Delete) > 100);
+            let ours = diff(Some(("f", &a)), Some(("f", &b)));
+            assert_eq!(ours, (count(similar::ChangeTag::Insert), count(similar::ChangeTag::Delete), text), "{a:?} and {b:?}");
+        }
+        assert!(large > 5, "{large}");
     }
 }
