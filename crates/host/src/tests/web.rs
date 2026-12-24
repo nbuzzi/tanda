@@ -83,6 +83,14 @@ fn raw(talk: impl Fn(&str, &mut TcpStream) -> std::io::Result<()> + Send + Sync 
 
 const METHODS: [&str; 7] = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 
+/// A port where nobody answers. As long as the first value lives, it is the end of a connection, so that no other test gets it.
+fn closed_port() -> ((TcpListener, TcpStream), u16) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let port = stream.local_addr().unwrap().port();
+    ((listener, stream), port)
+}
+
 #[test]
 fn get_and_post() {
     let port = serve(|line, head, body| match line.split(' ').nth(1).unwrap_or("") {
@@ -117,7 +125,7 @@ fn get_and_post() {
     p.fails("R013", "not http or https", "get", &["file:///etc/passwd"]);
     assert_eq!(post(&p, &url("/ok"), "", &[("Host", "evil.com")]).unwrap_err().code, "R013");
     assert_eq!(post(&p, &url("/ok"), "", &[("X", "a\r\nY: b")]).unwrap_err().code, "R013");
-    let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let (_taken, closed) = closed_port();
     p.fails("R013", "GET http://127.0.0.1", "get", &[&format!("http://127.0.0.1:{closed}/")]);
 }
 
@@ -233,7 +241,7 @@ fn any_status_is_an_answer_of_request() {
     }
     p.fails("R013", "status 404: said", "get", &[&format!("http://127.0.0.1:{port}/404")]);
     assert!(post(&p, &format!("http://127.0.0.1:{port}/500"), "", &[]).unwrap_err().msg.contains("status 500: said"));
-    let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let (_taken, closed) = closed_port();
     let e = request(&p, "DELETE", &format!("http://127.0.0.1:{closed}/"), "", &[]).unwrap_err();
     assert!(e.code == "R013" && e.msg.starts_with("DELETE http://127.0.0.1") && e.msg.contains("refused"), "{e}");
 }
