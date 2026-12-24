@@ -37,7 +37,34 @@ The other ways were built as a small program that opens a window and shows pixel
 - On Linux no input methods, so Chinese and Japanese cannot be typed, and only the first two layouts of a keyboard. Dead keys work.
 - Pictures go to the X server through its socket, without shared memory. How fast that is with a real server has not been measured.
 - The font has Latin letters, numbers, signs and a few arrows. Anything else is a box.
-- Edges are not smoothed, and images are not turned.
+- Images are not turned, and one that is not at whole numbers moves to the nearest pixel.
+
+## The letters
+
+Text has to look the same on every system, in several sizes, with accents and ñ.
+
+| | The one of the system | A font file in the program | Our own strokes |
+|---|---|---|---|
+| Looks the same everywhere | no, and a small Linux has none | yes | yes |
+| In the program | nothing | 50 to 400 KB, or a part cut out with another tool | 11 KB of text, `letters.txt` |
+| Licence | that of the system | OFL or similar, with its text in each copy | that of Tanda |
+| Code | GDI on Windows, and on Linux finding and reading a font | reading TrueType and filling outlines, or a crate | the strokes and one rule for the distance to them |
+| Languages | those of the system | those of the font | Latin with its marks |
+
+**Our own strokes.** A letter is a few lines and bends that a round pen follows. A pixel is as full as the pen covers it, which is one square root for each piece of a stroke. The first letters of this crate, points in a cell of 5 by 7, were
+sharp only at 12, 24 and 36. The new ones have the same heights: capitals 7 of 12, small letters 5.
+
+- The edges that lie along a row (the line, the top of small letters and of capitals) are moved to whole pixels, so text is sharp at every size. Below 12 the pen stays one pixel thick.
+- Letters have different widths, and digits all the same one, so a number that counts does not move. `w.text_width(size, text)` gives the width.
+- A letter that was drawn is kept for the next time, 4 MB of them at most.
+- One weight and no italics. Other alphabets are a box. A program that needs them is the reason to look at a font file again, and nothing in the builtins would change.
+
+## Smooth edges
+
+A pixel on the edge of a shape gets a part of the color. For rectangles, lines and polygons it is the exact area, and for circles, round corners and letters it comes from the distance. So whole numbers give the same pixels as before, and a
+thing that moves by half a pixel is seen to move. Two shapes that touch at a fraction of a pixel let a little of what is behind them shine through there: tiles belong to whole numbers.
+
+**The same on every computer:** only `+ - * /`, the square root and rounding are used, whose results the standard for numbers fixes to the last bit. `sin`, `hypot` and the like differ between systems, and a test looks for them.
 
 ## What was tried, and what not
 
@@ -61,6 +88,9 @@ The other ways were built as a small program that opens a window and shows pixel
 | `w.mouse() -> (Float, Float)`, `w.wheel() -> Float` | In pixels of the canvas |
 | `w.clicked(button)`, `w.dragging(button)` | `"left"`, `"right"`, `"middle"`: since the last frame, and now |
 | `w.clear(color)`, `w.rect(x, y, width, height, color)`, `w.circle(x, y, radius, color)`, `w.line(x1, y1, x2, y2, width, color)`, `w.polygon([(x, y)], color)`, `w.text(x, y, size, text, color)` | |
+| `w.round_rect(x, y, width, height, radius, color)` | A rectangle with round corners |
+| `w.text_width(size, text) -> Float` | To put text in the middle or at the right. The widest line counts |
+| `w.view() -> (Float, Float, Float)` | Left, top and scale of the canvas in the window, in pixels of the window, for a library that draws into `w.handle()`. It changes with the size of the window, so it is asked in each frame |
 | `w.handle() -> Ptr` | For a library (`needs lib`) that puts a child window into this one and draws there, for example with Direct3D: the HWND, or the id on X11. `Ptr::NULL` for a window without a screen |
 | `image(width, height, rgba) -> Image`, `w.image(img, x, y)` | From Bytes. PNG may come later |
 
