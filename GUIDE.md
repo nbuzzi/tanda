@@ -3,7 +3,7 @@
 A small typed language close to Rust, for programs that you write, run once and throw away. One program does what would take many tool calls. It is checked before
 it runs, and the files it changes are written all together when it ends well. After any error, no file has changed.
 
-`tanda FILE`, `tanda -e 'CODE'`, `tanda -` (stdin). `tanda plan FILE` shows the diffs and writes nothing, `tanda check` only checks, `tanda test` runs the tests, `tanda undo` takes
+`tanda FILE`, `tanda -e 'CODE'`, `tanda -` (stdin). `tanda plan FILE` shows the diffs and writes nothing, `tanda check` only checks, `tanda test` runs the tests (of a file or folder), `tanda undo` takes
 back the last run that wrote files, `tanda builtins WORD` finds functions (`tanda builtins regex`).
 
 ## A program

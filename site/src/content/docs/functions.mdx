@@ -214,7 +214,7 @@ b.log	2500
 - All files of a program share their names. The same name in two of them is [C011](/error-codes/#c011).
 - A file is there once, also when several others use it. Files cannot use each other in a circle: [P010](/error-codes/#p010).
 - What the other file touches has to stand in the `needs` of your program. So the first file shows everything that can happen: see [Effects](/effects/#needs).
-- `tanda test lib/sizes.tanda` runs the tests of that file. Testing your program does not.
+- `tanda test lib/sizes.tanda` runs the tests of that file. Testing your program does not. `tanda test .` runs those of all files.
 
 An error in another file begins with its name. Line and column are those in that file:
 
