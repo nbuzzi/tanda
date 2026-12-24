@@ -11,7 +11,7 @@ pub fn heap(ty: &Type) -> bool {
 }
 
 #[derive(Default)]
-pub struct Info {
+pub struct Info<'e> {
     /// The expression that reads the slot last, when its value may be taken there
     pub last: Vec<*const Expr>,
     /// Reads of `x` in `x = f(x)`, whose value may be taken because it is replaced right after
@@ -19,6 +19,8 @@ pub struct Info {
     pub changed: Vec<bool>,
     /// Texts that grow with `+=`, which are held as a buffer
     pub grows: Vec<bool>,
+    /// What `let` gave the slot, for those that are changed in some part. None for everything else.
+    types: Vec<Option<&'e Type>>,
     /// Something leaves the function before its end
     pub leaves: bool,
     /// The loop in which the slot gets its value. A read in another loop may run again.
@@ -30,13 +32,20 @@ pub struct Info {
 
 const NEVER: u32 = u32::MAX;
 
-impl Info {
-    fn new(slots: u32) -> Info {
+impl<'e> Info<'e> {
+    fn new(slots: u32) -> Self {
         let n = slots as usize;
-        Info { last: vec![null(); n], changed: vec![false; n], grows: vec![false; n], home: vec![0; n], ..Info::default() }
+        Info {
+            last: vec![null(); n],
+            changed: vec![false; n],
+            grows: vec![false; n],
+            types: vec![None; n],
+            home: vec![0; n],
+            ..Info::default()
+        }
     }
 
-    pub fn of_func(func: &Func) -> Info {
+    pub fn of_func(func: &'e Func) -> Self {
         let mut info = Info::new(func.slots);
         func.requires.iter().chain([&func.body]).chain(&func.ensures).for_each(|e| info.walk(e));
         if !func.ensures.is_empty() {
@@ -45,7 +54,7 @@ impl Info {
         info
     }
 
-    pub fn of_lambda(lambda: &Lambda) -> Info {
+    pub fn of_lambda(lambda: &'e Lambda) -> Self {
         let mut info = Info::new(lambda.slots);
         let captured = lambda.params as usize..lambda.params as usize + lambda.captures.len();
         info.home[captured].fill(NEVER);
@@ -64,7 +73,7 @@ impl Info {
         found || any(e, &mut |child| self.disturbs(child, slot))
     }
 
-    fn walk(&mut self, e: &Expr) {
+    fn walk(&mut self, e: &'e Expr) {
         match &e.kind {
             ExprKind::Local(slot) => {
                 let slot = *slot as usize;
@@ -73,6 +82,7 @@ impl Info {
             ExprKind::Let { pat, value } => {
                 self.walk(value);
                 self.bind(pat);
+                self.name(pat, &value.ty);
             }
             ExprKind::Assign { place, op, value } => {
                 self.steps(place);
@@ -143,7 +153,7 @@ impl Info {
         self.changed[slot] = true;
     }
 
-    fn steps(&mut self, place: &Place) {
+    fn steps(&mut self, place: &'e Place) {
         indexes(place).for_each(|e| self.walk(e));
     }
 
@@ -153,6 +163,35 @@ impl Info {
         self.now = self.loops;
         run(self);
         self.now = outer;
+    }
+
+    fn name(&mut self, pat: &Pat, ty: &'e Type) {
+        match (pat, ty) {
+            (Pat::Bind(slot), ty) => self.types[*slot as usize] = Some(ty),
+            (Pat::Tuple(pats), Type::Tuple(types)) => pats.iter().zip(types).for_each(|(pat, ty)| self.name(pat, ty)),
+            (Pat::Record(pats), Type::Record(shape)) => pats.iter().for_each(|(i, pat)| self.name(pat, &shape.fields[*i as usize].1)),
+            _ => {}
+        }
+    }
+
+    /// How many lists and maps of Json data are around this place. A list with the type `[Json]` is none of them: its items are as deep as
+    /// data may be. When the type is not known, each index counts.
+    pub fn above(&self, place: &Place) -> usize {
+        let mut levels = 0;
+        let mut at = self.types[place.slot as usize];
+        for step in &place.path {
+            at = match (step, at) {
+                (Step::Index(_), Some(Type::List(ty) | Type::Map(_, ty))) => Some(ty),
+                (Step::Index(_), ty) => {
+                    levels += 1;
+                    ty
+                }
+                (Step::Field(i), Some(Type::Tuple(types))) => types.get(*i as usize),
+                (Step::Field(i), Some(Type::Record(shape))) => shape.fields.get(*i as usize).map(|(_, ty)| ty),
+                (Step::Field(_), _) => None,
+            };
+        }
+        levels
     }
 
     fn bind(&mut self, pat: &Pat) {
@@ -210,7 +249,7 @@ pub fn parts(arg: &Arg) -> impl Iterator<Item = &Expr> {
 }
 
 /// Asks about the parts of an expression in the order in which they run, until one says yes. Does not go into lambdas.
-fn any(e: &Expr, ask: &mut dyn FnMut(&Expr) -> bool) -> bool {
+fn any<'e>(e: &'e Expr, ask: &mut dyn FnMut(&'e Expr) -> bool) -> bool {
     use ExprKind::*;
     match &e.kind {
         Const(_) | Local(_) | FuncRef(_) | Lambda(_) | Break(_) | Continue(_) | Return(None) => false,

@@ -388,9 +388,9 @@ impl<'a> Cx<'a> {
         self.settle(&mut value, 0);
         let mut done = None;
         if self.errors.len() == before {
-            match consts::eval(&value, what) {
+            match consts::eval(&value, what).and_then(|v| consts::fits(&v, value.span).map(|()| v)) {
                 Ok(v) => done = Some((v, value.ty)),
-                Err(diag) => self.errors.push(diag),
+                Err(diag) => self.errors.extend(diag),
             }
         }
         self.f = outer;

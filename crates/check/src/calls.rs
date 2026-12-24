@@ -72,6 +72,24 @@ fn is_changing(name: &str) -> bool {
     changes(name) || builtins::SAME.iter().any(|(other, same)| *other == name && changes(same))
 }
 
+/// Names that look like a builtin with another meaning: `sign` like `sin`, `atanh` like `atan2`, `rint` like `print`, `tan` like `atan`.
+/// Whoever writes one knows what it means, so the closest builtin is no repair. Some of them are builtins themselves. Those that mean the
+/// same, such as `powf` and `fabs`, are not in this list.
+const MATHEMATICS: &str = " sign sgn signum tan cot sec csc asin acos atan acot sinh cosh tanh coth sech csch asinh acosh atanh acoth sind cosd tand \
+    cotd asind acosd atand atan2d sinpi cospi tanpi sinc cis sincos csin ccos exp exp2 exp10 expm1 ln log log2 log10 log1p lg sqr square cube \
+    cbrt isqrt rsqrt hypot rint trunc fract mod fmod rem inv recip rad deg std var mean ";
+
+pub fn is_mathematics(name: &str) -> bool {
+    MATHEMATICS.split_whitespace().any(|known| known == name)
+}
+
+/// Can `name` be a typing mistake for this one? Not when both belong to mathematics: `asin` is not a `sin` that the program has itself or
+/// takes from a library.
+pub fn mistaken(name: &str, for_this: &str) -> bool {
+    let others = ["sin", "cos", "sqrt", "atan2", "pow", "abs", "floor", "ceil", "round"];
+    !is_mathematics(name) || !(is_mathematics(for_this) || others.contains(&for_this))
+}
+
 impl Cx<'_> {
     pub fn arg(&mut self, arg: Arg, want: &Type) -> Expr {
         match arg {
@@ -339,7 +357,8 @@ impl Cx<'_> {
             return;
         }
         let mut names: Vec<&str> = self.funcs.keys().chain(self.externs.keys()).copied().collect();
-        names.extend(builtins::ALL.iter().map(|b| b.name).filter(|n| !n.contains('.')));
+        names.extend(builtins::ALL.iter().map(|b| b.name).filter(|n| !n.contains('.') && !is_mathematics(name)));
+        names.retain(|other| mistaken(name, other));
         names.sort_unstable();
         let names: Vec<String> = names.into_iter().map(String::from).collect();
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -566,11 +585,6 @@ impl Cx<'_> {
             diag.msg.push_str(": write x.wrapping_add(-y)");
         } else if matches!(ty, Type::Int | Type::Float) && matches!(word, "to_be_bytes" | "to_le_bytes") {
             diag.msg.push_str(&format!(": write x.bytes_{}(size)", &word[3..5]));
-        } else if matches!(ty, Type::Int | Type::Float)
-            && (matches!(word, "asin" | "acos" | "sinh" | "cosh" | "tanh" | "asinh" | "acosh" | "atanh" | "exp2" | "log1p" | "bit_count")
-                || word.starts_with("wrapping_"))
-        {
-            // These are not there, and the names that look like them are no repair.
         } else if on("result") || on("option") || matches!(word, "map_err" | "unwrap_or_else" | "unwrap_or_default" | "is_ok" | "is_err") {
             diag.msg.push_str(match ty {
                 Type::Option(_) | Type::Result(..) => ": use .or(value) or match",
@@ -578,13 +592,16 @@ impl Cx<'_> {
             });
         } else {
             let own = builtins::ALL.iter().filter_map(|b| b.name.split_once('.')).filter(|(p, _)| *p == prefix(ty)).map(|(_, n)| n);
-            let mut names: Vec<&str> = own.collect();
+            // Not there either, and the names that look like them mean something else.
+            let bits = word == "bit_count" || word.starts_with("wrapping_");
+            let known = matches!(ty, Type::Int | Type::Float) && (bits || is_mathematics(word));
+            let mut names: Vec<&str> = own.filter(|_| !known).collect();
             names.extend(
                 self.funcs
                     .iter()
-                    .filter(|(_, i)| {
+                    .filter(|(n, i)| {
                         let params = &self.sigs[**i as usize].params;
-                        params.first().is_some_and(|(_, t)| t == &shown)
+                        params.first().is_some_and(|(_, t)| t == &shown) && mistaken(word, n)
                     })
                     .map(|(n, _)| *n),
             );

@@ -417,3 +417,34 @@ fn a_caller_gives_every_parameter() {
     assert_eq!(caller.call(&f, [int(1), int(5), ints(&[4])], &Nothing).unwrap(), int(10));
     assert!(caller.call(&f, [int(1)], &Nothing).is_err());
 }
+
+/// A step costs the same in whatever file it is, and what passes a limit is told in the file where it is.
+#[test]
+fn steps_and_places_in_a_file_that_is_used() {
+    let library = "const PART = \"ab\";\nfn long(n: Int) -> Str {\n  let t = PART.repeat(n * 1024);\n  \"a\" + t + t\n}";
+    let own = "fn twice(n: Int) -> Int { (long(n) + long(n)).len() }";
+    let source = format!("use \"lib/a.tanda\";\n{own}");
+    let mut sources = Sources::new(&source);
+    let mut files = |path: &str| (path == "lib/a.tanda").then(|| library.to_string());
+    let several = Program::load_with(&mut sources, &mut files).unwrap_or_else(|e| panic!("{}", sources.render(&e[0])));
+    let one = load(&format!("{library}\n{own}"));
+    let run = |program: &Program, steps: u64| {
+        let twice = program.function("twice", "fn(Int) -> Int").unwrap();
+        let mut caller = Caller::new(program, Limits { steps, ..Limits::default() });
+        (caller.call(&twice, [int(10)], &Nothing), caller.steps())
+    };
+    let all = run(&one, u64::MAX);
+    assert_eq!(all.0, Ok(int(2 * 40961)));
+    assert_eq!(run(&several, u64::MAX), all);
+    // The call, the 20 of repeat, and the first chain with 40, which is on line 4
+    for steps in [21, 60] {
+        let (end, used) = run(&several, steps);
+        let error = end.unwrap_err();
+        let span = error.span.unwrap();
+        assert_eq!((error.msg.as_str(), used), (format!("more than {steps} steps").as_str(), steps));
+        assert_eq!((sources.other(span), sources.place(span)), (Some("lib/a.tanda"), (4, 3)));
+    }
+    // Taking in a file is no step.
+    let mut caller = caller(&several);
+    assert_eq!((caller.run(&Nothing), caller.steps()), (Ok(Value::Unit), 0));
+}
