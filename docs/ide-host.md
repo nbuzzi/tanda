@@ -10,9 +10,8 @@
 
 A test compares the three.
 
-**State.** Built and tested: the wire, its checks (the first message, folder, trust, limits, cancelling, the end), the tokens, the texts, the check of paths as text, the JavaScript side of the wire, and the fake host. The engine of
-this version answers only `texts.get`; every other call ends with `E_NOT_BUILT`, and `hello` says so in `methods`. Rules below about files, runs, permissions, terminals and settings are what the engine **has to** do.
-The fake host does them for tests, without a computer behind it.
+**State.** Built and tested on Windows and Linux: all that this page says about the engine (`crates/ide`, `tanda ide-server`), the JavaScript side of the wire, and the fake host, which keeps the same rules for tests, without a computer
+behind it. The code for macOS exists and was never run. An engine that lacks a call says so in `methods` of `hello`, and the call ends with `E_NOT_BUILT`.
 
 ## The parts
 
@@ -56,19 +55,29 @@ Every call takes one object and gives a promise. It ends exactly once, with a re
 | Trust | `trust.ask`, `trust.answer`, `trust.forget` | `folder.changed` |
 | Language server | `language.start`, `language.send`, `language.stop` | `language.message`, `language.ended` |
 | Terminal | `terminal.open`, `terminal.write`, `terminal.resize`, `terminal.taken`, `terminal.close` | `terminal.data`, `terminal.ended` |
+| Agents | `agents.list`, `agents.show`, `agents.write`, `agents.look` | |
 | Settings | `settings.get`, `settings.set` | `settings.changed` |
 | Texts | `texts.get` | |
 
 What is not obvious from the types:
 
-- **Writing.** `files.write` takes the version that the text was made from. When the file has another one now, nothing is written: `E_CHANGED`. The screen shows both and lets the person decide; it never writes again by itself with the new version.
-- **Drafts.** The screen saves one after a short pause in the typing, and drops it after saving the file. So a crash of the window or of the engine costs a few seconds of typing at most. The engine writes a draft to the disk before it answers.
+- **Opening.** The input of `folder.open` is `{"path": "C:/work/shop"}`: a whole path, from the dialog of the system or from the command line. A folder that was open is closed first, when the new one can be opened.
+- **Writing.** `files.write` takes the version that the text was made from. When the file has another one now, nothing is written: `E_CHANGED`. The screen shows both and lets the person decide; it never writes again by itself with the new version. A new text appears as a whole or not at all: it goes to a file beside the old one,
+  which then takes its place. The rights of the old file stay, and so do its line ends and its mark, because `text` and `mark` carry them.
+- **Drafts.** The screen saves one after a short pause in the typing, and drops it after saving the file. So a crash of the window or of the engine costs a few seconds of typing at most. They are outside of the folder, where only this user can read. The engine writes a draft to the disk before it answers.
 - **What runs is what the person sees.** `program.*` gets the text of the editor, saved or not. The engine checks, asks about and runs that same text. It does not read the file again in between.
 - **A program that fails is an answer**, with `ok: false` and its problems. An error means that the call itself did not happen.
 - **A plan is not a promise.** `program.run` runs the program again. When files or answers from the network changed in between, its changes can be others. The screen shows what the run really changed, with undo beside it.
 - **A plan starts nothing and sends no POST**, so a program that does ends there with R011. It does read files, variables and pages, so it needs trust and asks for permissions, though not for `exec`.
 - **Undo** takes back the last run in this folder, also one of the command `tanda`, and only when no file changed after it. It does not take back what a started program did. `ran` names those, and the screen says it.
-- **Several calls.** They run side by side, and answers come in any order. Programs are the exception: one plan, run, test or undo at a time, `E_BUSY` for the next one.
+- **Several calls.** They run side by side, and answers come in any order. Programs are one exception: one plan, run, test or undo at a time, `E_BUSY` for the next one. The other one is what loses its sense in another order: writes to one
+  terminal, messages to the language server, changes of files, drafts and settings each keep the order in which they were sent.
+- **Removing.** `files.remove` moves things to a place of the engine, and `files.restore` brings them back until the folder is closed. After a crash they stay there for up to 7 days, but no call reaches them any more.
+- **What others change** is in `files.changed`, together for a short time; `paths: null` means "look at everything again". What the window itself did is not told again. The inside of `.git` and of `.tanda/undo` is never told. On Linux, folders
+  that Git ignores are watched once `files.list` asked for them. Where the system cannot watch, the engine looks every 2 seconds at the folders that were asked for.
+- **Search** leaves out what Git ignores, unless `ignored` is true, and always `.git`, `.tanda/undo`, links, and files that are not text or too large.
+- **The language server** is a process of its own, without files, network and programs. When it dies, `language.ended` says so, and `language.start` starts another one. The screen then sends its open texts again.
+- **More than one window** can have the same folder. They share trust, permissions, settings and drafts, and hear about changes of the others within a second. Undo takes back the last run of any of them, and answers `E_BUSY` while another one is still running.
 - **Tags.** The screen invents a `tag` for each search and each program, and the events bring it back. All events of a call come before its answer.
 
 ### Errors
@@ -90,7 +99,7 @@ What is not obvious from the types:
 | `E_OUTSIDE` | It leads out of the folder |
 | `E_NOT_FOUND`, `E_EXISTS` | Not there, or already there |
 | `E_CHANGED` | Not the version that was named |
-| `E_NOT_TEXT` | Not UTF-8 |
+| `E_NOT_TEXT` | Not UTF-8, or not an ordinary file: a folder, a pipe |
 | `E_IO` | The system refused. Its words are in `message` |
 | `E_ENDED` | The engine is gone. In JavaScript every open and later call gets it |
 | `E_INTERNAL` | A mistake inside of the engine. It goes on working |
@@ -117,9 +126,12 @@ Three messages exist only here:
 
 ```text
 > {"id":1,"method":"hello","params":{"protocols":[1]}}
-< {"id":1,"result":{"protocol":1,"tanda":"0.2.0","system":"linux","methods":["texts.get"],"limits":{...}}}
-> {"id":2,"method":"program.run","params":{"tag":"r1","path":"a.tanda","text":"1"}}
-< {"id":2,"error":{"code":"E_NOT_BUILT","message":"program.run is not in this version"}}
+< {"id":1,"result":{"protocol":1,"tanda":"0.2.0","system":"linux","methods":["folder.open",...],"limits":{...}}}
+> {"id":2,"method":"folder.open","params":{"path":"/home/ana/shop"}}
+< {"event":"folder.changed","data":{"folder":{"id":"...","name":"shop","place":"/home/ana/shop","trusted":false}}}
+< {"id":2,"result":{"folder":{"id":"...","name":"shop","place":"/home/ana/shop","trusted":false}}}
+> {"id":3,"method":"program.run","params":{"tag":"r1","path":"a.tanda","text":"1"}}
+< {"id":3,"error":{"code":"E_TRUST","message":"..."}}
 ```
 
 ### Versions
@@ -137,7 +149,7 @@ In JavaScript it is `signal`, as with `fetch`. Closing a folder and taking its t
 - **The server lives as long as its input.** When the window dies, however it dies, the system closes the pipe. The end of the input is like `shutdown` without an answer. When nobody reads the output any more, that ends it too, at the next message.
 - It then cancels all calls, takes back an unfinished run, stops terminals and started programs with everything they started, and ends with exit code 0. After 5 seconds it stops waiting for calls, and a second later it ends by force, with exit code 1.
 - **This only works when nobody else holds the pipe.** The adapter must not let other programs that it starts inherit its end of it. Node and the standard library of Rust take care of that by themselves.
-- **When the server itself is killed,** the engine has made sure that its programs go with it: a job object on Windows; on Linux a process group and the signal for a dead parent. A run that was writing is in the journal on the disk, as after a killed `tanda`.
+- **When the server itself is killed,** the engine has made sure that its programs go with it: a job object on Windows, and on Linux a small process that waits for the end of the server and then ends the rest. A run that was writing is in the journal on the disk, as after a killed `tanda`.
 - When the server dies, the adapter says so to the page, and all open calls end with `E_ENDED`. It may start a new one, opens the folder again, and the drafts are there. It does not run a program again by itself.
 
 ### Limits
@@ -171,10 +183,11 @@ When the window does not read, the output fills up and the engine waits. It does
 - A path is relative to the folder and written with `/`. `""` is the folder. Not accepted (`E_PATH`): `..`, `.`, an empty part, a beginning or end with `/`, a zero character. On Windows also `\`, `:`, names of devices such as `nul`, an end with a dot
   or a space, and signs that Windows does not allow. This is `crates/ide/src/paths.rs`.
 - **The text is only the first wall.** At the disk the engine opens first and then asks the system what it has opened, and that has to be inside of the folder. It does not look first and open later, because a link can be exchanged in between. On Linux:
-  `openat2` with `RESOLVE_BENEATH`, or step by step without following links. On Windows: the final path of the open handle. Junctions count as links.
+  a handle that only names the place (`O_PATH`), and what `/proc/self/fd` says about it; changes go through that same handle. On Windows: the final path of the open handle, and a folder that nobody can rename while something in it is changed.
+  Junctions count as links. A link to another computer or to a device is refused without looking there. This is `crates/ide/src/disk.rs`. On macOS a change goes by the checked name, so there a moment remains in which somebody could exchange a folder.
 - A link that ends inside of the folder works. One that ends outside is shown in the list with `to: "outside"`, and opening it gives `E_OUTSIDE`. Renaming and removing mean the link and never what is at its end.
 - Only normal files are opened. Pipes, sockets and devices are `kind: "other"`, and opening them must not wait.
-- `.tanda/undo` belongs to undo. `files.*` can read there and not write.
+- `.tanda/undo` belongs to undo. `files.*` can read there and not write, rename or remove it, nor `.tanda` around it.
 - A name that is not valid Unicode is listed as `other` and cannot be opened.
 - No call of the page takes a path outside of the folder, and `folder.place` is only for showing.
 
@@ -185,11 +198,11 @@ When the window does not read, the output fills up and the engine waits. It does
 A folder is not trusted when it is opened for the first time. Without trust there are files, search, drafts, and the language server, which only reads the text that it is sent. These calls end with `E_TRUST` before the engine even sees them:
 
 <!-- trust -->
-`program.plan`, `program.run`, `program.test`, `program.undo`, `permissions.answer`, `terminal.open`, `terminal.write`, `terminal.resize`, `terminal.taken`
+`program.plan`, `program.run`, `program.test`, `program.undo`, `permissions.answer`, `terminal.open`, `terminal.write`, `terminal.resize`, `terminal.taken`, `agents.show`, `agents.write`
 <!-- /trust -->
 
 - Trust is for exactly this folder, by its real path. The folder above, one inside of it, and a copy are others.
-- It is kept outside of the folder, with the settings of the user. **Nothing in a folder is ever read as a setting, a permission or the name of a program to start.**
+- It is kept outside of the folder, with the settings of the user: in `Tanda/ide` of `%APPDATA%`, in `~/.config/tanda/ide`, or in `~/Library/Application Support/Tanda/ide`. When that file cannot be read, nothing is trusted. **Nothing in a folder is ever read as a setting, a permission or the name of a program to start.**
 - `trust.forget` stops everything that runs and forgets the permissions.
 
 ### Permissions
@@ -200,13 +213,24 @@ A folder is not trusted when it is opened for the first time. Without trust ther
 - `reach: "all"` is on every permission to start a program, because Tanda does not limit what that one does. The screen shows this as clearly as the name.
 - "folder" is remembered for all programs of this folder, by kind and name. It is not bound to one file, because files change with every edit.
 
+### Agents
+
+What an agent gets from the IDE is small, and all of it is for reading.
+
+- `agents.show` makes the change of the settings of one agent and shows it as a diff: `tanda mcp --ide` as a server, in the file of the project that this agent reads. `agents.write` takes the token of what was shown and writes exactly that, and only
+  when the file is still the same. It also turns on the setting `agents`. A file that cannot be read stays as it is. All else in the file stays, but a file in JSON is laid out again.
+- `tanda mcp --ide` has one tool more, `ide`. It says what is open and selected, the errors, the last run or plan, or the last tests. The screen says with `agents.look` what is open.
+- **No agent talks to the engine.** While the setting `agents` is on, the engine writes these things to a file of the window, outside of the folder, which only this user can read. `tanda mcp --ide` reads it. Without the setting, and after the end, there
+  is no such file. So there is no way back: an agent cannot save, run, allow or trust anything there. The text of a question and its token are never in it.
+- What an agent runs with `tanda mcp` has the permissions of its own command line, not those of the IDE.
+
 ### The token
 
 A yes counts only with the token of its question: 256 random bits, valid once, for exactly the text and the permissions that were asked about, until the call ends, the folder closes or trust is taken away.
 
 - The engine gives it to the window, in `permissions.asked` and in the answer of `trust.ask`, and to nobody else. It is not in a log, a file, an argument, a variable or an answer to an agent.
-- An agent reaches the engine over a connection of its own, never over the pipe of the window. That connection has none of `trust.*`, `permissions.*`, `terminal.*` and `settings.set`. When an agent causes a question, the question appears in the window, and the agent
-  only learns the end. Version 1 has no such connection. Whoever adds it makes a second table of calls, and does not share this one.
+- An agent has no connection to the engine. Whoever adds one makes a second table of calls, without `trust.*`, `permissions.*`, `terminal.*`, `agents.*` and `settings.set`, and does not share the pipe of the window. When an agent causes a question
+  there, the question appears in the window, and the agent only learns the end.
 - Programs that the engine starts do not inherit its pipes.
 
 The screen does its part: the button that has the focus is always "no", a yes needs an action of its own that is not the key that started the run, and all text of the engine and of files is shown as text, never as HTML.
@@ -238,7 +262,7 @@ The screen does its part: the button that has the focus is always "no", a yes ne
 | To write a program into the folder that you run later | It needs the permission to write | The next run asks for whatever else that one declares, unless it is remembered |
 | To flood the window | Limits on what is printed and on unread output of a terminal | |
 | To send signs to a terminal that change its title or the clipboard | The screen turns those off | |
-| To stay alive after the end | Everything it started ends with it | A program that makes itself a service of the system |
+| To stay alive after the end | Everything it started ends with it | A program that makes itself a service of the system. On Linux also one that leaves its session **and** clears its variables, because the engine finds them by a mark there |
 
 **A page: code that got into the window, for example in labctl**
 
@@ -247,6 +271,7 @@ The screen does its part: the button that has the focus is always "no", a yes ne
 | To come from the network | The content policy: no foreign scripts, no `eval`, no inline scripts. The screen makes no HTML from texts | |
 | To open any folder of the disk | `folder.open` belongs to the adapter. The page can only cause the dialog, or open one of `recent` | It can read and change all files of the open folder and of the recent ones |
 | To hide a forbidden call in an odd message | The adapter reads the JSON, compares `method` with the calls that the page may make, and writes the message **again** from what it read. It never searches in the text and never passes the line on as it came | |
+| To give itself a program through the settings of an agent | `agents.write` writes only what the engine made: `tanda mcp --ide` | |
 | To choose another program as the shell | `settings.set` takes only the id of a shell that the engine found | |
 | To say yes by itself | **Nothing in this protocol.** A page that shows the questions also has their tokens | It can trust the folder, open a terminal, and so do all that your user can |
 | To answer the calls of another page | One host, one process, one pipe for each window | |
@@ -256,7 +281,7 @@ dialog of the system with `words`, sends the answer, and refuses `trust.answer`,
 
 **An agent, or another program of the same user**
 
-An agent that uses its own connection cannot answer a question. An agent that has a shell of your user, also in a terminal of the IDE, can do everything that you can: start `tanda --allow-exec` itself, or write the file with the permissions. No token changes this.
+An agent that only has `tanda mcp --ide` cannot answer a question. An agent that has a shell of your user, also in a terminal of the IDE, can do everything that you can: start `tanda --allow-exec` itself, or write the file with the permissions. No token changes this.
 Whoever needs that wall runs the agent as another user or in a container.
 
 As for all limits of Tanda: nobody from outside has reviewed them. [SECURITY.md](../SECURITY.md)

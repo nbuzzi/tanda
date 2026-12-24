@@ -4,6 +4,7 @@ use crate::values::*;
 use crate::Limits;
 use std::fmt::Write;
 use std::mem::take;
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::Arc;
 use std::time::Instant;
 use tanda_core::ast::BinOp;
@@ -73,6 +74,9 @@ impl<'a> Vm<'a> {
         let all = self.left + self.rest;
         self.left = all.min(LOOK);
         self.rest = all - self.left;
+        if self.limits.stop.as_ref().is_some_and(|stop| stop.load(Relaxed)) {
+            return Err(error("R009", "stopped".to_string()));
+        }
         if self.until.is_some_and(|until| Instant::now() >= until) {
             return Err(error("R009", format!("it took more than {} s", self.limits.seconds)));
         }

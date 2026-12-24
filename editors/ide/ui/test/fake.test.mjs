@@ -112,3 +112,17 @@ test("search, terminal, settings, and an engine that ends", async () => {
   await host.ended;
   await assert.rejects(host.settings.get({}), code("E_ENDED"));
 });
+
+test("the settings of an agent are shown, and then written once", async () => {
+  const { host, control } = fakeHost({ trusted: true });
+  assert.equal((await host.agents.list({})).agents[0].ready, false);
+  const old = await host.agents.show({ agent: "claude" });
+  assert.match(old.diff, /\+.*--ide/);
+  control.change(".mcp.json", "{}");
+  await assert.rejects(host.agents.write({ token: old.token }), code("E_CHANGED"));
+  const { token } = await host.agents.show({ agent: "claude" });
+  await host.agents.write({ token });
+  await assert.rejects(host.agents.write({ token }), code("E_TOKEN"));
+  assert.deepEqual(await host.agents.list({}), { agents: [{ id: "claude", name: "Claude Code", path: ".mcp.json", ready: true }], sharing: true });
+  await host.agents.look({ path: "a.tanda", line: 1, column: 1 });
+});

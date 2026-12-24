@@ -14,6 +14,11 @@ const words = {
   en: "Programs in this folder can change its files. Trust it only when you know where it comes from.",
   es: "Los programas de esta carpeta pueden cambiar sus archivos. Confiá en ella solo si sabés de dónde viene.",
 };
+const agent = `${JSON.stringify({ mcpServers: { tanda: { command: "tanda", args: ["mcp", "--ide"] } } }, null, 2)}\n`;
+const agentWords = {
+  en: ".mcp.json is changed. With it, Claude Code can run Tanda programs that read and change the files of this folder.",
+  es: "Se cambia .mcp.json. Con eso, Claude Code puede correr programas de Tanda que leen y cambian los archivos de esta carpeta.",
+};
 const bytes = (/** @type {string} */ text) => new TextEncoder().encode(text).length;
 const parent = (/** @type {string} */ path) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
 const lines = (/** @type {string} */ text) => (text === "" ? [] : text.replace(/\n$/, "").split("\n"));
@@ -64,7 +69,7 @@ export function fakeHost(options = {}) {
   let folder = options.folder === null ? null : make(options.folder ?? "shop");
   const recent = folder ? [folder] : [];
   /** @type {import("./host").Settings} */
-  let settings = { language: "auto", theme: "auto", textSize: 100, shell: "bash", runSeconds: 60, ...options.settings };
+  let settings = { language: "auto", theme: "auto", textSize: 100, shell: "bash", runSeconds: 60, agents: false, ...options.settings };
   const shells = [{ id: "bash", name: "Bash" }, { id: "sh", name: "sh" }];
   /** @type {Map<string, import("./host").Draft>} */
   const drafts = new Map();
@@ -439,6 +444,28 @@ export function fakeHost(options = {}) {
       return {};
     },
 
+    // One agent, with a file that has only our server
+    "agents.list": () => ({ agents: [{ id: "claude", name: "Claude Code", path: ".mcp.json", ready: files.get(".mcp.json") === agent }], sharing: settings.agents }),
+    "agents.show": ({ agent: id }) => {
+      if (id !== "claude") throw fail("E_INPUT");
+      const token = next("token");
+      questions.set(token, { version: version(".mcp.json") });
+      const { diff } = change(".mcp.json", /** @type {any} */ (files.get(".mcp.json")), agent);
+      return { agent: id, path: ".mcp.json", diff: diff ?? "", words: agentWords, token };
+    },
+    "agents.write": ({ token }) => {
+      const shown = questions.get(token);
+      if (!shown || !("version" in shown)) throw fail("E_TOKEN");
+      questions.delete(token);
+      if (version(".mcp.json") !== shown.version) throw fail("E_CHANGED", { version: version(".mcp.json") });
+      put(".mcp.json", agent);
+      settings = { ...settings, agents: true };
+      tell("files.changed", { paths: [".mcp.json"] });
+      tell("settings.changed", { settings });
+      return { path: ".mcp.json" };
+    },
+    "agents.look": ({ path }) => (path !== null && place(path), {}),
+
     "settings.get": () => ({ settings, shells }),
     "settings.set": ({ settings: some }) => {
       const now = { ...settings, ...some };
@@ -449,7 +476,8 @@ export function fakeHost(options = {}) {
         between(now.textSize, 80, 200) &&
         between(now.runSeconds, 1, 3600) &&
         shells.some((shell) => shell.id === now.shell) &&
-        Object.keys(now).length === 5;
+        typeof now.agents === "boolean" &&
+        Object.keys(now).length === 6;
       if (!good) throw fail("E_INPUT");
       settings = now;
       tell("settings.changed", { settings });

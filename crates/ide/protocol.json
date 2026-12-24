@@ -54,6 +54,10 @@
     "terminal.resize": { "folder": true, "trust": true },
     "terminal.taken": { "folder": true, "trust": true },
     "terminal.close": { "folder": true, "trust": false },
+    "agents.list": { "folder": true, "trust": false },
+    "agents.show": { "folder": true, "trust": true },
+    "agents.write": { "folder": true, "trust": true },
+    "agents.look": { "folder": true, "trust": false },
     "settings.get": { "folder": false, "trust": false },
     "settings.set": { "folder": false, "trust": false },
     "texts.get": { "folder": false, "trust": false }

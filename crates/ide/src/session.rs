@@ -2,7 +2,7 @@
 //! `protocol.json`, so that an engine cannot forget it.
 use crate::protocol::{self, Fault};
 use serde_json::{json, Value as Json};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -19,6 +19,11 @@ pub trait Engine: Send + Sync + 'static {
     fn trusted(&self) -> bool;
     /// On a thread of its own. It has to look at `call.cancelled()` when it takes long.
     fn call(&self, method: &str, input: &Json, call: &Call) -> Result<Json, Fault>;
+    /// Calls with the same lane are done one after the other, in the order in which they came. None: side by side with all others.
+    fn lane(&self, method: &str, input: &Json) -> Option<String> {
+        let _ = (method, input);
+        None
+    }
     /// Stops everything that was started, and takes back what an unfinished run changed. It can be called twice.
     fn end(&self);
 }
@@ -79,7 +84,11 @@ struct Calls {
 struct Pending {
     calls: Mutex<Calls>,
     less: Condvar,
+    /// The lanes in which something runs, and what waits there
+    lanes: Mutex<HashMap<String, VecDeque<Work>>>,
 }
+
+type Work = Box<dyn FnOnce() + Send>;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|broken| broken.into_inner())
@@ -204,9 +213,15 @@ impl<E: Engine> Session<E> {
             calls.open.insert(id, call.clone());
             calls.running += 1;
         }
+        let lane = self.engine.lane(method, &input);
         let (engine, out, pending, method) = (self.engine.clone(), self.out.clone(), self.pending.clone(), method.to_string());
         let work = move || {
-            let answer = catch_unwind(AssertUnwindSafe(|| engine.call(&method, &input, &call)))
+            let work = || match call.cancelled() {
+                // It waited for another one.
+                true => Err(Fault::new("E_CANCELLED", "it was stopped before it began")),
+                false => engine.call(&method, &input, &call),
+            };
+            let answer = catch_unwind(AssertUnwindSafe(work))
                 .unwrap_or_else(|_| Err(Fault::new("E_INTERNAL", format!("error inside of tanda in {method}"))));
             // Before the answer: whoever has it may use the id again at once.
             lock(&pending.calls).open.remove(&id);
@@ -214,12 +229,35 @@ impl<E: Engine> Session<E> {
             lock(&pending.calls).running -= 1;
             pending.less.notify_all();
         };
-        std::thread::Builder::new().spawn(work).map(drop).map_err(|e| {
+        let failed = |e: std::io::Error| {
             let mut calls = lock(&self.pending.calls);
             calls.open.remove(&id);
             calls.running -= 1;
             Fault::new("E_IO", format!("no thread for the call: {e}"))
-        })
+        };
+        let Some(lane) = lane else { return std::thread::Builder::new().spawn(work).map(drop).map_err(failed) };
+        // Held until the thread is there: nobody waits behind one that never came.
+        let mut lanes = lock(&self.pending.lanes);
+        if let Some(waiting) = lanes.get_mut(&lane) {
+            waiting.push_back(Box::new(work));
+            return Ok(());
+        }
+        let (pending, own) = (self.pending.clone(), lane.clone());
+        let all = move || {
+            work();
+            loop {
+                let mut lanes = lock(&pending.lanes);
+                let Some(next) = lanes.get_mut(&own).and_then(VecDeque::pop_front) else {
+                    lanes.remove(&own);
+                    return;
+                };
+                drop(lanes);
+                next();
+            }
+        };
+        std::thread::Builder::new().spawn(all).map_err(failed)?;
+        lanes.insert(lane, VecDeque::new());
+        Ok(())
     }
 
     /// Cancels all calls, ends the engine, and waits a moment for the last answers.

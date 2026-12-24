@@ -1260,11 +1260,11 @@ fn same(seed: u64) -> Option<bool> {
     };
     let (result, steps) = both(&free)?;
     // The same with just enough steps, and with fewer it ends at the same place.
-    let (again, _) = both(&Limits { steps, ..free })?;
+    let (again, _) = both(&Limits { steps, ..free.clone() })?;
     assert_eq!(format!("{again:?}"), format!("{result:?}"), "seed {seed}");
     for fewer in [1, 1 + seed % steps.max(1)] {
         if let Some(most) = steps.checked_sub(fewer) {
-            let (stopped, _) = both(&Limits { steps: most, ..free })?;
+            let (stopped, _) = both(&Limits { steps: most, ..free.clone() })?;
             assert_eq!(stopped.unwrap_err().msg, format!("more than {most} steps"), "seed {seed}\n{}", text_of(&program));
         }
     }
