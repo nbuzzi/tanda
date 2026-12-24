@@ -91,6 +91,105 @@ fn what_stays_in_the_background_is_not_waited_for() {
     std::process::Command::new("kill").arg(pid.trim()).status().unwrap();
 }
 
+/// Runs `f` while the output of programs is read only after this time, as on a computer that is busy.
+fn late<T>(seconds: u64, f: impl FnOnce() -> T) -> T {
+    exec::LATE.set(Duration::from_secs(seconds));
+    let done = f();
+    exec::LATE.set(Duration::ZERO);
+    done
+}
+
+fn kill(pid: &str) {
+    assert!(std::process::Command::new("kill").arg(pid.trim()).status().unwrap().success());
+}
+
+#[test]
+fn output_is_whole_however_late_it_is_read() {
+    let p = Project::new(&[]);
+    assert_eq!(late(2, || out(&sh(&p, "pwd").unwrap())).1.trim(), p.root.to_str().unwrap());
+    let done = late(2, || out(&sh(&p, "echo a; echo b >&2; exit 0").unwrap()));
+    assert_eq!(done, (0, "a\n".into(), "b\n".into()));
+    let e = late(2, || sh(&p, "echo why >&2; exit 3").unwrap_err());
+    assert_eq!((e.code, &*e.msg), ("R012", "sh exited with 3: why"));
+
+    // More than a pipe holds, on both at the same time.
+    let script = "head -c 4000000 /dev/zero | tr '\\0' e >&2 & head -c 4000000 /dev/zero | tr '\\0' o; wait; echo end; echo end >&2";
+    let (_, o, e) = late(2, || out(&sh(&p, script).unwrap()));
+    assert_eq!((o.len(), e.len()), (4_000_004, 4_000_004));
+    assert!(o.ends_with("oend\n") && e.ends_with("eend\n"));
+}
+
+#[test]
+fn output_is_whole_when_the_pipe_stays_open_and_the_time_is_over() {
+    // The program ends in time, and nobody looks before the time is over. Something that says nothing keeps both pipes open.
+    let p = Project::with(&[], |o| o.seconds = 1);
+    let fill = "head -c 50000 /dev/zero | tr '\\0'";
+    let script = format!("sleep 50 & echo $! > pid; {fill} o; {fill} e >&2; echo end; echo end >&2");
+    let (_, o, e) = late(3, || out(&sh(&p, &script).unwrap()));
+    kill(&p.disk("pid"));
+    assert_eq!((o.len(), e.len()), (50_004, 50_004));
+    assert!(o.ends_with("oend\n") && e.ends_with("eend\n"));
+}
+
+#[test]
+fn a_program_that_is_stopped_still_says_its_last_words() {
+    let p = Project::with(&[], |o| o.seconds = 1);
+    let e = late(3, || sh(&p, "echo last words; sleep 50").unwrap_err());
+    assert!(e.code == "R009" && e.msg.ends_with(": last words"), "{e}");
+
+    let p = Project::with(&[], |o| o.seconds = 1);
+    let start = Instant::now();
+    let e = p.run("exec", "yes", &["without end"]).unwrap_err();
+    assert!(e.code == "R009" && e.msg.contains("without end"), "{e}");
+    assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+}
+
+#[test]
+fn what_stays_and_writes_without_end_is_not_waited_for() {
+    let p = Project::new(&[]);
+    for seconds in [0, 2] {
+        let start = Instant::now();
+        let (_, o, _) = late(seconds, || out(&sh(&p, "echo mine; yes & echo $! > pid").unwrap()));
+        let took = start.elapsed();
+        assert!(alive(p.disk("pid").trim()));
+        kill(&p.disk("pid"));
+        assert!(o.starts_with("mine\n") || o.contains("\nmine\n"), "{:?}", &o[..o.len().min(100)]);
+        assert!(took < Duration::from_secs(seconds + 5), "{took:?}");
+    }
+}
+
+#[test]
+fn what_stays_can_go_on_writing() {
+    // It would be stopped by its first line if the pipe was closed.
+    let p = Project::new(&[]);
+    let done = sh(&p, "(sleep 2; echo later; echo later >&2; echo x > lives) & echo hi").unwrap();
+    assert_eq!(out(&done).1, "hi\n");
+    for _ in 0..500 {
+        if p.there("lives") {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!("it was stopped");
+}
+
+#[test]
+fn a_program_can_close_its_output_and_go_on() {
+    let p = Project::new(&[]);
+    let done = p.run("try_exec", "sh", &["-c", "echo a; exec >&- 2>&-; sleep 1; exit 3"]).unwrap();
+    assert_eq!(out(&done), (3, "a\n".into(), String::new()));
+}
+
+/// On Linux a program can open its own output for reading and take away what it wrote. That must not hold us up.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_program_that_reads_its_own_output() {
+    let p = Project::with(&[], |o| o.seconds = 3);
+    let start = Instant::now();
+    let _ = sh(&p, "cat < /proc/self/fd/1 > /dev/null & yes | head -c 9000000");
+    assert!(start.elapsed() < Duration::from_secs(8), "{:?}", start.elapsed());
+}
+
 #[test]
 fn programs_see_pending_changes_and_a_failed_run_takes_them_back() {
     let p = Project::new(&[("a", "0\n"), ("d/x", "x\n"), ("gone", "g\n")]);
