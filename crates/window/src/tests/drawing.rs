@@ -243,12 +243,13 @@ fn letters_of_other_languages() {
     let look = |text: &str| draw(12, 12, |c| c.text(0.0, 0.0, 12.0, text, W));
     let box_ = look("\u{4e2d}");
     assert_eq!(box_.matches('#').count(), 20);
-    for c in "áéíóúüñÁÉÍÓÚÜÑ¿¡çÇãõâêôàèìòùäöåßæøłŁœŒ€°«»“”‘’–—…←→↑↓♥ışŞğĞčžűőąę".chars()
+    for c in "áéíóúüñÁÉÍÓÚÜÑ¿¡çÇãõâêôàèìòùäöåßæøłŁœŒ€°«»“”‘’–—…←→↑↓♥ışŞğĞčžűőąę´¨§©²½µșțȘȚ".chars()
     {
         assert_ne!(look(&c.to_string()), box_, "{c} is not there");
     }
     // Each has another look than the letter without its mark.
-    for (a, b) in [("á", "a"), ("ñ", "n"), ("Ñ", "N"), ("ç", "c"), ("í", "i"), ("ü", "ú"), ("à", "á"), ("â", "ä")] {
+    for (a, b) in [("á", "a"), ("ñ", "n"), ("Ñ", "N"), ("ç", "c"), ("í", "i"), ("ü", "ú"), ("à", "á"), ("â", "ä"), ("ș", "ş"), ("´", "¨")]
+    {
         assert_ne!(look(a), look(b), "{a} {b}");
     }
     assert_eq!(look("e\u{301}"), look("é"), "a letter and its mark in two characters");
@@ -303,4 +304,24 @@ fn far_away_is_still_right() {
     canvas.text(0.0, 0.0, 12.0, &long, W);
     canvas.text(0.0, 0.0, 1e-9, &long, W);
     assert_eq!(painted(&canvas), 5);
+}
+
+#[test]
+fn an_image_in_its_own_size_is_the_same_as_a_part_with_all_of_it() {
+    let rgba: Vec<u8> = (0..7 * 5 * 4).map(|i| (i * 37 % 256) as u8).collect();
+    let image = Image::from_rgba(7, 5, rgba).unwrap();
+    for (x, y) in
+        [(0.0, 0.0), (3.25, 2.75), (-2.25, -1.75), (8.0, 9.0), (-7.0, 0.0), (1e300, 0.0), (f64::NAN, 0.0), (0.0, f64::NEG_INFINITY)]
+    {
+        for clip in [None, Some(Rect::new(2.0, 1.0, 5.0, 6.0))] {
+            let mut two = [Canvas::new(11, 10).unwrap(), Canvas::new(11, 10).unwrap()];
+            two.iter_mut().for_each(|c| {
+                c.clear(Color::rgb(9, 99, 199));
+                c.clip(clip);
+            });
+            two[0].image(&image, x, y);
+            two[1].image_part(&image, Rect::new(0.0, 0.0, 7.0, 5.0), Rect::new(x, y, 7.0, 5.0), false);
+            assert_eq!(two[0], two[1], "{x} {y} {clip:?}");
+        }
+    }
 }

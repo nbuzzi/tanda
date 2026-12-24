@@ -16,14 +16,14 @@ use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
-use windows_sys::Win32::Foundation::{GetLastError, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{GetLastError, HMODULE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{BITMAPINFO, BITMAPINFOHEADER, BLACKNESS, PAINTSTRUCT, SRCCOPY};
-use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleExW, GetModuleHandleW};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 mod api;
 
-const NAME: [u16; 6] = [b'T' as u16, b'a' as u16, b'n' as u16, b'd' as u16, b'a' as u16, 0];
+static NAME_OF_CLASS: [u16; 6] = [b'T' as u16, b'a' as u16, b'n' as u16, b'd' as u16, b'a' as u16, 0];
 /// Asks the thread of the window to end
 const LEAVE: u32 = WM_APP;
 const MOUSE_WHEEL_SIDEWAYS: u32 = 0x020E;
@@ -33,6 +33,11 @@ const DPI_CHANGED: u32 = 0x02E0;
 const LAST: Duration = Duration::from_secs(3);
 const VK_CONTROL: usize = 0x11;
 const VK_MENU: usize = 0x12;
+const VK_SHIFT: usize = 0x10;
+const VK_SNAPSHOT: usize = 0x2C;
+
+/// Held while the class of the windows comes and goes, so that no other window loses it between two calls
+static CLASS: Mutex<()> = Mutex::new(());
 
 #[derive(Default)]
 struct Shared {
@@ -64,6 +69,9 @@ pub(crate) struct Desktop {
 impl Desktop {
     pub fn open(options: &Options) -> Result<Desktop, Error> {
         let api = api::load()?;
+        // The thread of the program takes sizes in real pixels too, as the one of the window does. Otherwise a library that asks for the
+        // size of the window there gets a smaller one on a dense screen, and cannot put a child into it.
+        real_pixels(api);
         let shared = Arc::<Shared>::default();
         let (tell, told) = mpsc::channel();
         let (options, theirs) = (options.clone(), shared.clone());
@@ -130,6 +138,26 @@ impl Drop for Desktop {
     }
 }
 
+fn real_pixels(api: &Api) {
+    if let Some(aware) = api.scale.SetThreadDpiAwarenessContext {
+        // Each screen by itself, second version. SAFETY: no pointer, and it only changes this thread.
+        unsafe { aware(-4) };
+    }
+}
+
+/// The program or library that this code is in. A class belongs to it, so two of them in one process do not get the windows of each other.
+fn module() -> HMODULE {
+    const FROM_ADDRESS_AND_NOT_COUNTED: u32 = 4 | 2;
+    let mut module = null_mut();
+    // SAFETY: with these flags the second argument is an address inside of the module and no text. `module` is a place for the answer.
+    unsafe {
+        if GetModuleHandleExW(FROM_ADDRESS_AND_NOT_COUNTED, NAME_OF_CLASS.as_ptr(), &mut module) == 0 {
+            module = GetModuleHandleW(null());
+        }
+    }
+    module
+}
+
 fn wide(text: &str) -> Vec<u16> {
     text.chars().filter(|c| *c != '\0').take(1000).collect::<String>().encode_utf16().chain([0]).collect()
 }
@@ -149,6 +177,7 @@ fn run(api: &'static Api, shared: Arc<Shared>, options: &Options, tell: &mpsc::S
     let desk = Desk { api, shared, half: Cell::new(0), buttons: Cell::new(0) };
     let window = match make(&desk, options) {
         Err(error) => {
+            forget_class(api);
             let _ = tell.send(Err(error));
             return;
         }
@@ -165,6 +194,15 @@ fn run(api: &'static Api, shared: Arc<Shared>, options: &Options, tell: &mpsc::S
         // The window is gone by now. Should it ever not be, it must not find the desk any more.
         (api.user.SetWindowLongPtrW)(window, GWLP_USERDATA, 0);
     }
+    forget_class(api);
+}
+
+/// Windows does not do this when a library is unloaded, and the next window would call code that is gone. It refuses while there are other
+/// windows.
+fn forget_class(api: &Api) {
+    let _alone = lock(&CLASS);
+    // SAFETY: the name ends in a zero and is always there.
+    unsafe { (api.user.UnregisterClassW)(NAME_OF_CLASS.as_ptr(), module()) };
 }
 
 fn make(desk: &Desk, options: &Options) -> Result<HWND, Error> {
@@ -172,16 +210,13 @@ fn make(desk: &Desk, options: &Options) -> Result<HWND, Error> {
     if !can_be_seen(desk.api) {
         return Err(Error::NoScreen("there is no screen for a window: this program runs as a service or without a desktop".into()));
     }
+    // Windows before 10 does not know this, and then makes the window bigger itself.
+    real_pixels(desk.api);
     // SAFETY: the texts end in a zero, and all structures live until the end of their calls. The class has a procedure with the right
     // form, and `desk` outlives the window: `run` keeps it until the loop of the window has ended.
     unsafe {
-        // This thread takes sizes in real pixels. Windows before 10 does not know it, and then makes the window bigger itself.
-        if let Some(aware) = desk.api.scale.SetThreadDpiAwarenessContext {
-            // Each screen by itself, second version
-            aware(-4);
-        }
         let scale = desk.api.scale.GetDpiForSystem.map_or(1.0, |dpi| f64::from(dpi()) / 96.0);
-        let module = GetModuleHandleW(null());
+        let module = module();
         let class = WNDCLASSW {
             style: 0,
             lpfnWndProc: Some(procedure),
@@ -192,8 +227,9 @@ fn make(desk: &Desk, options: &Options) -> Result<HWND, Error> {
             hCursor: (user.LoadCursorW)(null_mut(), IDC_ARROW),
             hbrBackground: null_mut(),
             lpszMenuName: null(),
-            lpszClassName: NAME.as_ptr(),
+            lpszClassName: NAME_OF_CLASS.as_ptr(),
         };
+        let alone = lock(&CLASS);
         // From the second window on it is there already, and then this changes nothing.
         (user.RegisterClassW)(&class);
         // The canvas does not paint over a child that a library puts into the window.
@@ -204,7 +240,7 @@ fn make(desk: &Desk, options: &Options) -> Result<HWND, Error> {
         let place = (CW_USEDEFAULT, CW_USEDEFAULT);
         let window = (user.CreateWindowExW)(
             0,
-            NAME.as_ptr(),
+            NAME_OF_CLASS.as_ptr(),
             title.as_ptr(),
             style,
             place.0,
@@ -219,6 +255,7 @@ fn make(desk: &Desk, options: &Options) -> Result<HWND, Error> {
         if window.is_null() {
             return Err(Error::NoScreen(format!("cannot open a window: error {} of Windows", GetLastError())));
         }
+        drop(alone);
         // It may stand on a screen with another density than the first one.
         let here = desk.api.scale.GetDpiForWindow.map_or(scale, |dpi| f64::from(dpi(window)) / 96.0);
         if here != scale && here > 0.0 {
@@ -423,6 +460,23 @@ impl Desk {
         // Bit 30: it was down before, so it only repeats.
         if down && l >> 30 & 1 == 1 {
             return;
+        }
+        if !down {
+            match w {
+                // With both shifts down Windows tells nothing when the first one goes up. This is the last one.
+                VK_SHIFT => {
+                    self.push(Event::KeyUp(Key::ShiftLeft));
+                    self.push(Event::KeyUp(Key::ShiftRight));
+                    return;
+                }
+                // Windows takes this key for itself, and tells only that it went up.
+                VK_SNAPSHOT => {
+                    self.push(Event::KeyDown(Key::PrintScreen));
+                    self.push(Event::KeyUp(Key::PrintScreen));
+                    return;
+                }
+                _ => {}
+            }
         }
         // AltGr comes as the left control key and the right alt key. The first one was not touched.
         if w == VK_CONTROL && !extended {

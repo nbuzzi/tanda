@@ -89,6 +89,7 @@ functions! {
         ShowWindow(HWND, i32) -> BOOL;
         SystemParametersInfoW(u32, u32, *mut c_void, u32) -> BOOL;
         TranslateMessage(*const MSG) -> BOOL;
+        UnregisterClassW(PCWSTR, HINSTANCE) -> BOOL;
     }
 }
 

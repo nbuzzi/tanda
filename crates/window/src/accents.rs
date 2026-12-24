@@ -1,7 +1,7 @@
 //! Letters with a mark, taken apart and put together: for keys that type only the mark, and for the font.
 
 /// The mark as a combining character, and pairs of a letter and the same letter with the mark
-const PAIRS: [(char, &str); 13] = [
+const PAIRS: [(char, &str); 14] = [
     ('\u{300}', "AÀEÈIÌNǸOÒUÙWẀYỲaàeèiìnǹoòuùwẁyỳ"),
     ('\u{301}', "AÁCĆEÉGǴIÍKḰLĹMḾNŃOÓPṔRŔSŚUÚWẂYÝZŹaácćeégǵiíkḱlĺmḿnńoópṕrŕsśuúwẃyýzź"),
     ('\u{302}', "AÂCĈEÊGĜHĤIÎJĴOÔSŜUÛWŴYŶZẐaâcĉeêgĝhĥiîjĵoôsŝuûwŵyŷzẑ"),
@@ -13,6 +13,7 @@ const PAIRS: [(char, &str); 13] = [
     ('\u{30a}', "AÅUŮaåuůwẘyẙ"),
     ('\u{30b}', "OŐUŰoőuű"),
     ('\u{30c}', "AǍCČDĎEĚGǦHȞIǏKǨLĽNŇOǑRŘSŠTŤUǓZŽaǎcčdďeěgǧhȟiǐjǰkǩlľnňoǒrřsštťuǔzž"),
+    ('\u{326}', "SȘTȚsștț"),
     ('\u{327}', "CÇDḐEȨGĢHḨKĶLĻNŅRŖSŞTŢcçdḑeȩgģhḩkķlļnņrŗsştţ"),
     ('\u{328}', "AĄEĘIĮOǪUŲaąeęiįoǫuų"),
 ];
@@ -50,6 +51,7 @@ pub fn alone(mark: char) -> char {
         '\u{30a}' => '°',
         '\u{30b}' => '˝',
         '\u{30c}' => 'ˇ',
+        '\u{326}' => ',',
         '\u{327}' => '¸',
         '\u{328}' => '˛',
         other => other,

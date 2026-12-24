@@ -303,8 +303,24 @@ impl Canvas {
 
     /// The whole image in its own size, with its left upper corner here
     pub fn image(&mut self, image: &Image, x: f64, y: f64) {
-        let (width, height) = (f64::from(image.width), f64::from(image.height));
-        self.image_part(image, Rect::new(0.0, 0.0, width, height), Rect::new(x, y, width, height), false);
+        let (width, row) = (image.width as usize, self.width as usize);
+        let xs = span(x, x + f64::from(image.width), &self.clip.0);
+        let ys = span(y, y + f64::from(image.height), &self.clip.1);
+        if xs.is_empty() {
+            return;
+        }
+        // The pixel of the image below the middle of the first one of the canvas
+        let first = |start: usize, from: f64| (start as f64 + 0.5 - from).floor().max(0.0) as usize;
+        let (left, top) = (first(xs.start, x), first(ys.start, y));
+        for (y, line) in ys.zip(image.rgba.chunks_exact(width * 4).skip(top)) {
+            for (to, &[r, g, b, a]) in self.pixels[y * row..][xs.clone()].iter_mut().zip(line.as_chunks().0.iter().skip(left)) {
+                match a {
+                    0 => {}
+                    255 => *to = Color { r, g, b, a }.word(),
+                    _ => *to = over(*to, Color { r, g, b, a }),
+                }
+            }
+        }
     }
 
     /// A part of the image, made as big as `to`, and mirrored from left to right with `flip`. Each pixel is the one of the image that

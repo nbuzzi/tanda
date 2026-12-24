@@ -4,7 +4,7 @@ use crate::input::Event;
 use crate::Error;
 use std::collections::VecDeque;
 use std::io::{ErrorKind, Read, Write};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub(crate) fn lost(text: impl std::fmt::Display) -> Error {
     Error::Lost(format!("the connection to the X server is lost: {text}"))
@@ -57,21 +57,31 @@ impl Request {
     }
 }
 
-/// A socket. Reading can be told not to wait.
+/// A socket. What comes next, reading or writing, waits so long, or not at all.
 pub(crate) trait Stream: Read + Write + Send {
-    fn wait(&self, wait: bool) -> std::io::Result<()>;
+    fn wait(&self, longest: Option<Duration>) -> std::io::Result<()>;
 }
 
-impl Stream for std::os::unix::net::UnixStream {
-    fn wait(&self, wait: bool) -> std::io::Result<()> {
-        self.set_nonblocking(!wait)
-    }
+macro_rules! stream {
+    ($name:ty) => {
+        impl Stream for $name {
+            fn wait(&self, longest: Option<Duration>) -> std::io::Result<()> {
+                self.set_nonblocking(longest.is_none())?;
+                if longest.is_some() {
+                    self.set_read_timeout(longest)?;
+                    self.set_write_timeout(longest)?;
+                }
+                Ok(())
+            }
+        }
+    };
 }
+stream!(std::os::unix::net::UnixStream);
+stream!(std::net::TcpStream);
 
-impl Stream for std::net::TcpStream {
-    fn wait(&self, wait: bool) -> std::io::Result<()> {
-        self.set_nonblocking(!wait)
-    }
+/// The time that is left, or the error
+pub(crate) fn left(end: Instant, error: &str) -> Result<Duration, Error> {
+    end.checked_duration_since(Instant::now()).filter(|left| !left.is_zero()).ok_or_else(|| lost(error))
 }
 
 #[derive(Debug, Clone, Default)]
@@ -89,6 +99,8 @@ pub(crate) struct Screen {
 pub(crate) enum Incoming {
     Event(Event),
     Packet(Vec<u8>),
+    /// Here keys, buttons and movements were forgotten, because there were too many.
+    Gap,
 }
 
 impl From<Event> for Incoming {
@@ -111,6 +123,10 @@ pub(crate) struct Connection {
     ids: (u32, u32),
     /// The most bytes of one request
     pub longest: usize,
+    /// Until then everything has to be answered, while the window opens. After that each question has its own time.
+    pub end: Option<Instant>,
+    /// Somebody destroyed the window. What the program still sent to it gives errors.
+    gone: bool,
     pub screen: Screen,
 }
 
@@ -118,28 +134,68 @@ pub(crate) struct Connection {
 const LONGEST: usize = 16 << 20;
 /// Packets that wait because the program asks for something else
 const WAITING: usize = 100_000;
+/// One look at what is there reads no more than the first number of bytes, and after the second one it also ends when the time is over.
+/// Otherwise a server that sends without a pause would keep the program for ever.
+const LOOK: (usize, usize) = (8 << 20, 64 << 10);
+const LOOK_TIME: Duration = Duration::from_millis(20);
+
+const SLOW: &str = "it does not answer";
+
+/// Reads exactly this much before the end.
+fn read_all(stream: &mut dyn Stream, mut to: &mut [u8], end: Instant) -> Result<(), Error> {
+    while !to.is_empty() {
+        stream.wait(Some(left(end, SLOW)?)).map_err(lost)?;
+        match stream.read(to) {
+            Ok(0) => return Err(lost("it ended")),
+            Ok(count) => to = &mut to[count..],
+            Err(e) if again(&e) => {}
+            Err(e) => return Err(lost(e)),
+        }
+    }
+    Ok(())
+}
+
+fn write_all(stream: &mut dyn Stream, mut bytes: &[u8], end: Instant) -> Result<(), Error> {
+    while !bytes.is_empty() {
+        stream.wait(Some(left(end, "it does not take in anything")?)).map_err(lost)?;
+        match stream.write(bytes) {
+            Ok(0) => return Err(lost("it ended")),
+            Ok(count) => bytes = &bytes[count..],
+            Err(e) if again(&e) => {}
+            Err(e) => return Err(lost(e)),
+        }
+    }
+    Ok(())
+}
+
+/// Nothing is wrong, it only was not ready.
+fn again(error: &std::io::Error) -> bool {
+    matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted)
+}
 
 impl Connection {
-    /// Says hello, and reads what the server is
-    pub fn start(mut stream: Box<dyn Stream>, screen: usize, (name, secret): Login) -> Result<Connection, Error> {
+    /// Says hello, and reads what the server is. All that opens a window has to be done at the end.
+    pub fn start(mut stream: Box<dyn Stream>, screen: usize, (name, secret): Login, end: Instant) -> Result<Connection, Error> {
         let padded = |bytes: &[u8]| [bytes, &[0; 3][..(4 - bytes.len() % 4) % 4]].concat();
         let mut hello = vec![b'l', 0];
         hello.extend([11, 0, name.len() as u16, secret.len() as u16, 0].iter().flat_map(|v: &u16| v.to_le_bytes()));
         hello.extend(padded(&name));
         hello.extend(padded(&secret));
-        stream.write_all(&hello).map_err(lost)?;
+        write_all(&mut *stream, &hello, end)?;
         let mut head = [0; 8];
-        stream.read_exact(&mut head).map_err(lost)?;
+        read_all(&mut *stream, &mut head, end)?;
         let mut body = vec![0; usize::from(head.u16(6)?) * 4];
-        stream.read_exact(&mut body).map_err(lost)?;
+        read_all(&mut *stream, &mut body, end)?;
         if head[0] != 1 {
-            let reason = String::from_utf8_lossy(body.get(..usize::from(head[1])).unwrap_or(&body)).replace(['\n', '\0'], " ");
+            let reason = String::from_utf8_lossy(body.get(..usize::from(head[1])).unwrap_or(&body)).replace(char::is_control, " ");
             return Err(Error::NoScreen(format!("the X server does not let this program in: {}", reason.trim())));
         }
         let mut server = Connection {
             stream,
             inbox: vec![],
             events: VecDeque::new(),
+            end: Some(end),
+            gone: false,
             sent: 0,
             ids: (body.u32(4)?, body.u32(8)?.trailing_zeros() % 32),
             longest: usize::from(body.u16(18)?) * 4,
@@ -163,10 +219,9 @@ impl Connection {
     }
 
     pub fn write(&mut self, bytes: &[u8]) -> Result<(), Error> {
-        self.stream.write_all(bytes).map_err(|e| match e.kind() {
-            ErrorKind::WouldBlock | ErrorKind::TimedOut => lost("it does not take in anything"),
-            _ => lost(e),
-        })
+        // A big picture may take longer: a second for each 256 KB.
+        let time = super::PATIENCE + Duration::from_secs((bytes.len() >> 18) as u64);
+        write_all(&mut *self.stream, bytes, self.end.unwrap_or_else(|| Instant::now() + time))
     }
 
     pub fn send(&mut self, request: Request) -> Result<(), Error> {
@@ -181,7 +236,7 @@ impl Connection {
     /// Sends a request and waits for its answer. Events that come before it are kept.
     pub fn ask(&mut self, request: Request) -> Result<Vec<u8>, Error> {
         self.send(request)?;
-        let start = Instant::now();
+        let end = self.end.unwrap_or_else(|| Instant::now() + super::PATIENCE);
         loop {
             while let Some(packet) = self.packet()? {
                 if packet[0] == 1 && packet.u16(2)? == self.sent {
@@ -189,54 +244,90 @@ impl Connection {
                 }
                 self.keep(packet)?;
             }
-            if start.elapsed() > super::PATIENCE {
-                return Err(lost("it does not answer"));
-            }
+            self.stream.wait(Some(left(end, SLOW)?)).map_err(lost)?;
             self.fill()?;
         }
     }
 
-    /// Takes in what is there, without waiting
+    /// Takes in what is there, without waiting. What does not fit into one look is there at the next one.
     pub fn read(&mut self) -> Result<(), Error> {
-        self.stream.wait(false).map_err(lost)?;
-        let mut result = Ok(true);
-        while let Ok(true) = result {
-            result = self.fill();
+        self.stream.wait(None).map_err(lost)?;
+        let (start, mut bytes) = (Instant::now(), 0);
+        while bytes < LOOK.0 && (bytes < LOOK.1 || start.elapsed() < LOOK_TIME) {
+            let count = self.fill()?;
             while let Some(packet) = self.packet()? {
                 self.keep(packet)?;
             }
+            if count == 0 {
+                break;
+            }
+            bytes += count;
         }
-        self.stream.wait(true).map_err(lost)?;
-        result.map(|_| ())
+        Ok(())
     }
 
-    fn keep(&mut self, packet: Vec<u8>) -> Result<(), Error> {
+    /// Keeps a packet that nobody waits for, when it says something about the window.
+    pub(super) fn keep(&mut self, packet: Vec<u8>) -> Result<(), Error> {
+        let kind = packet[0] & 0x7F;
         match packet[0] {
-            0 => Err(lost(format!("error {} for request {}", packet.u8(1)?, packet.u8(10)?))),
-            // An answer that nobody waits for, or an event of an extension
-            1 | 35 => Ok(()),
-            _ if self.events.len() >= WAITING => Err(lost("it sends too much")),
-            _ => {
-                self.events.push_back(Incoming::Packet(packet));
-                Ok(())
+            // The window or what is drawn into is not there any more.
+            0 if self.gone && matches!(packet.u8(1)?, 3 | 9) => return Ok(()),
+            0 => return Err(lost(format!("error {} for request {}", packet.u8(1)?, packet.u8(10)?))),
+            17 if packet.u32(8)? == self.id(1) => self.gone = true,
+            _ => {}
+        }
+        // Answers, and events that are not looked at. With 34 and 2 only the buttons of the mouse have other places.
+        if !matches!(kind, 2..=6 | 9..=12 | 17 | 22 | 33 | 34) || kind == 34 && packet.u8(4)? == 2 {
+            return Ok(());
+        }
+        // Of movements, sizes and the like only the last one counts.
+        if let (6 | 12 | 22 | 34, Some(Incoming::Packet(last))) = (kind, self.events.back_mut()) {
+            // A size names its window.
+            if last[0] & 0x7F == kind && (kind != 22 || last[4..12] == packet[4..12]) {
+                *last = packet;
+                return Ok(());
             }
         }
+        if self.events.len() >= WAITING {
+            self.forget();
+        }
+        self.events.push_back(Incoming::Packet(packet));
+        Ok(())
     }
 
-    /// Reads once. It is false when nothing is there yet.
-    fn fill(&mut self) -> Result<bool, Error> {
+    /// Makes room: what the user did is forgotten, and what the window is stays.
+    fn forget(&mut self) {
+        let kind = |event: &Incoming| match event {
+            Incoming::Packet(packet) => packet[0] & 0x7F,
+            _ => 0,
+        };
+        self.events.retain(|event| !matches!(kind(event), 2..=6 | 11) && !matches!(event, Incoming::Gap));
+        if self.events.len() > WAITING / 2 {
+            // Only the last one of each kind. No server does this.
+            let mut seen = 0u128;
+            let mut kept: VecDeque<_> = std::mem::take(&mut self.events);
+            while let Some(event) = kept.pop_back() {
+                let bit = 1 << kind(&event);
+                if kind(&event) == 0 || seen & bit == 0 {
+                    self.events.push_front(event);
+                }
+                seen |= bit;
+            }
+        }
+        self.events.push_front(Incoming::Gap);
+    }
+
+    /// Reads once, and gives how many bytes came: 0 when nothing is there yet.
+    fn fill(&mut self) -> Result<usize, Error> {
         let mut some = [0; 4096];
         match self.stream.read(&mut some) {
             Ok(0) => Err(lost("it ended")),
             Ok(count) => {
                 self.inbox.extend(&some[..count]);
-                Ok(true)
+                Ok(count)
             }
-            Err(e) => match e.kind() {
-                ErrorKind::WouldBlock | ErrorKind::TimedOut => Ok(false),
-                ErrorKind::Interrupted => Ok(true),
-                _ => Err(lost(e)),
-            },
+            Err(e) if again(&e) => Ok(0),
+            Err(e) => Err(lost(e)),
         }
     }
 

@@ -41,6 +41,8 @@ The other ways were built as a small program that opens a window and shows pixel
 
 ## What was tried, and what not
 
+- **What an X server may do** is limited, because it can be slow, broken or on another computer: opening has 10 s for everything together, one look at the events ends after 8 MB, movements of the mouse replace each other, and input beyond 100,000 events is
+  forgotten with all keys up. The key to a server (`XAUTHORITY`) goes only to the computer that it is for. Finding the address of a server by its name has only the limit of the system.
 - Drawing, input and the fitting of a picture are tested pixel by pixel and event by event without a screen. The part for X11 is tested against a small server in the test, and what it sends was read once by `x11rb-protocol`, which understood all of it.
 - **On Windows 10** a real window opened with `cargo run -p tanda-window --example moving -- --frames 120`, which ends by itself and checks what it can: 120 frames in 1.99 s. **On a Linux with a screen it has not been tried yet.**
 - The end of the session on Windows has not been tried with a real one.
@@ -64,6 +66,7 @@ The other ways were built as a small program that opens a window and shows pixel
 
 `w.show()` does not paint over a child. The window lives in a thread of its own, and the child in the thread that made it. So the program takes in the messages of the child in each frame, gives it a new size when the window has one, and
 destroys it before `w.close()`. The mouse over a child belongs to the child. The documentation of `Window::handle` has the details.
+On Windows, opening a window makes the thread of the program take sizes in real pixels, or a library would get a smaller size there on a dense screen.
 
 The loop is written by the program. There are no callbacks, so there is nothing new to learn about lambdas, and an error has the place where it happened.
 
