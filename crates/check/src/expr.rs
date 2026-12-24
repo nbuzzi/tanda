@@ -9,7 +9,7 @@ use std::sync::Arc;
 use tanda_core::ast::{self, BinOp, Block, ExprKind as A, Name, PatKind, Stmt, UnOp};
 use tanda_core::hir::{Arm, Expr, ExprKind, Lambda, Part, Pat, Place, Step};
 use tanda_core::types::Shape;
-use tanda_core::{Diag, Fix, Span, Type, Value};
+use tanda_core::{closest, Diag, Fix, Span, Type, Value};
 
 /// Values that become one: the items of a list, the arms of a match.
 #[derive(Clone)]
@@ -352,7 +352,8 @@ impl Cx<'_> {
             A::Label(name, inner) => {
                 self.label = Some(name.text.clone());
                 self.discard = discard;
-                self.expr(inner, hint)
+                // The value stands where the label begins, as in the tree of the program.
+                Expr { span, ..self.expr(inner, hint) }
             }
             A::Break(label, value) => {
                 let Some(depth) = self.target("break", label.as_ref(), span) else { return bad(span) };
@@ -502,9 +503,19 @@ impl Cx<'_> {
             self.error("C050", span, msg);
             return None;
         }
-        let labels: Vec<String> = seen().filter_map(|(_, l)| l.label.as_ref()).map(|l| format!("'{l}")).collect();
-        let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
-        self.unknown("C010", &format!("no loop {quoted} around this"), &quoted, name.span, &labels, "");
+        let labels: Vec<&str> = seen().filter_map(|(_, l)| l.label.as_deref()).collect();
+        let mut diag = Diag::new("C010", name.span, format!("no loop {quoted} around this"));
+        if let Some(near) = closest(&name.text, labels.iter().copied()) {
+            diag.msg.push_str(&format!(", did you mean '{near}?"));
+            diag = diag.fix(name.span, format!("'{near}"));
+        } else if !labels.is_empty() {
+            let mut all: Vec<String> = labels.iter().map(|l| format!("'{l}")).collect();
+            all.dedup();
+            diag.msg.push_str(&format!(", only {}", all.join(", ")));
+        }
+        if self.unknown.insert(quoted) {
+            self.errors.push(diag);
+        }
         None
     }
 

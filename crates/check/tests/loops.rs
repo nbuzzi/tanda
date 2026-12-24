@@ -60,7 +60,7 @@ fn labels_say_which_loop() {
 #[test]
 fn a_label_that_is_not_there() {
     has("for x in [1] { break 'out; }", &["C010", "no loop 'out around this"]);
-    has("'outer: for x in [1] { break 'outr; }", &["C010", "did you mean \"'outer\"?"]);
+    has("'outer: for x in [1] { break 'outr; }", &["C010", "did you mean 'outer?"]);
     assert_eq!(fixed("'outer: for x in [1] { continue 'outr; }"), "'outer: for x in [1] { continue 'outer; }");
     has("'a: for x in [1] { } loop { break 'a; }", &["C010", "'a"]);
     has("'a: while let Some(x) = { break 'a; Some(1) } { }", &["C010", "'a"]);
@@ -119,4 +119,17 @@ fn a_break_that_does_not_fit() {
     has("loop { [1].each(|x| { break x; }); }", &["C050"]);
     has("break 5;", &["C050", "break is not inside of a loop"]);
     has("let v = loop { break y; }; v + \"a\"", &["C010", "y"]);
+}
+
+#[test]
+fn a_wrong_label_is_only_repaired_when_one_is_meant() {
+    has("'a: for x in [1] { 'c: for y in [2] { break 'b; } }", &["C010", "no loop 'b around this, only 'c, 'a"]);
+    has("'left: loop { 'lift: loop { continue 'loft; } }", &["C010", "only 'lift, 'left"]);
+    has("'row: loop { 'cell: loop { break 'cel; } }", &["C010", "did you mean 'cell?"]);
+    for (source, fix) in
+        [("'a: loop { break 'b; }", None), ("'row: loop { break 'raw; }", Some("'row")), ("'ab: loop { break 'cd; }", None)]
+    {
+        let found = tanda_check::check(&tanda_syntax::parse(source).unwrap(), source).unwrap_err();
+        assert_eq!(found[0].fix.as_ref().map(|f| &f.text[..]), fix, "{source}");
+    }
 }
