@@ -1,8 +1,9 @@
 //! The files as the program sees them: what is on the disk, and on top of it what the program changed and is not written yet.
 use crate::disk::{self, Seal};
 use crate::paths::{self, key};
-use crate::store::{failure, Entry, Put, Run, Work};
+use crate::store::{self, failure, Put, Run, Work};
 use crate::text;
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs;
@@ -81,7 +82,7 @@ enum Event {
     Flush {
         nodes: BTreeMap<PathBuf, Node>,
         base: HashMap<PathBuf, Seal>,
-        entries: Vec<Entry>,
+        entries: Vec<store::Entry>,
         raws: Vec<Raw>,
     },
 }
@@ -231,11 +232,15 @@ impl Tree {
 
     /// Creates a file or replaces what it has. The caller has made sure with `old` that it may.
     pub fn write(&mut self, path: &Path, bytes: Bytes) -> Result<(), Error> {
-        let (from, moved) = match self.find(path)? {
-            Found::File(file) => (file.from, file.moved),
+        let at = key(path);
+        let (from, moved) = match self.nodes.get(&at).map(|n| &n.what) {
+            Some(What::File(file)) => (file.from.clone(), file.moved),
             _ => (None, false),
         };
-        self.make_parents(path)?;
+        // A file that the program has read and not changed is in its folder.
+        if self.nodes.contains_key(&at) || !self.base.get(&at).is_some_and(Seal::is_file) {
+            self.make_parents(path)?;
+        }
         let len = bytes.len() as u64;
         self.set(path, What::File(Contents { data: Data::Memory(bytes), from, moved, time: disk::now(), len }))
     }
@@ -496,6 +501,7 @@ impl Tree {
             .values()
             .filter_map(|n| if let What::File(file) = &n.what { moved(file, &n.path).map(|p| key(&p)) } else { None })
             .collect();
+        let mut in_place = HashSet::new();
         for (at, node) in &self.nodes {
             let old = base(&node.path);
             let same = match (&node.what, old) {
@@ -509,8 +515,11 @@ impl Tree {
             if same {
                 continue;
             }
-            self.unchanged(&node.path, old)?;
-            let before = if old.is_file() && !gone.contains(at) { Some(part_of(&node.path, self.max)) } else { None };
+            let read = self.unchanged(&node.path, old, &mut in_place)?;
+            let before = match old.is_file() && !gone.contains(at) {
+                true => Some(read.unwrap_or_else(|| part_of(&node.path, self.max))),
+                false => None,
+            };
             let mut raw = Raw { path: node.path.clone(), from: None, before, after: None };
             match &node.what {
                 What::Gone => match old {
@@ -535,8 +544,8 @@ impl Tree {
                     raw.after = Some(match &file.data {
                         Data::Memory(bytes) => Part::Text(bytes.clone()),
                         Data::Disk(source) => {
-                            self.unchanged(source, base(source))?;
-                            part_of(source, self.max)
+                            let read = self.unchanged(source, base(source), &mut in_place)?;
+                            read.unwrap_or_else(|| part_of(source, self.max))
                         }
                     });
                     if let Some(from) = moved(file, &node.path) {
@@ -564,23 +573,48 @@ impl Tree {
         Ok((work, files, raws))
     }
 
-    fn unchanged(&self, path: &Path, seal: &Seal) -> Result<(), Error> {
+    /// Gives the contents of a small file, which had to be read for this. `in_place` has the folders that were looked at already.
+    fn unchanged(&self, path: &Path, seal: &Seal, in_place: &mut HashSet<PathBuf>) -> Result<Option<Part>, Error> {
         if self.under_no_folder(path) {
-            return Ok(());
+            return Ok(None);
         }
         let io = |e| failure("read", &self.shown(path), &e);
-        match seal.holds(path).map_err(io)? && disk::in_place(path).map_err(io)? {
-            true => Ok(()),
-            false => Err(changed(&self.shown(path))),
+        let mut part = None;
+        let holds = match seal {
+            Seal::File { len, hash: Some(hash), .. } if *len <= COUNTED.min(self.max) => {
+                let there = matches!(disk::look(path).map_err(io)?, Some(meta) if meta.is_file() && meta.len() == *len);
+                there && {
+                    let bytes = fs::read(path).map_err(io)?;
+                    let same = disk::hash(&bytes) == *hash;
+                    part = Some(Part::Text(Arc::new(bytes)));
+                    same
+                }
+            }
+            _ => seal.holds(path).map_err(io)?,
+        };
+        let folder = path.parent().unwrap_or(path);
+        if !holds || !(in_place.contains(folder) || disk::in_place(path).map_err(io)?) {
+            return Err(changed(&self.shown(path)));
         }
+        if !in_place.contains(folder) {
+            in_place.insert(folder.into());
+        }
+        Ok(part)
     }
 
     /// Everything that can fail without touching a file of the project happens here: new contents are written beside their place.
     fn plan(&self, last: bool) -> Result<(Work, Vec<Raw>), Error> {
         let (mut work, files, raws) = self.differences()?;
+        let mut folders: HashMap<&Path, PathBuf> = HashMap::new();
         for (node, file) in files {
             let old = self.base.get(&key(&node.path)).cloned().unwrap_or(Seal::Missing);
-            let made = disk::temp_for(&node.path).and_then(|temp| {
+            let above = node.path.parent().unwrap_or(&node.path);
+            let folder = match folders.entry(above) {
+                Entry::Occupied(known) => Ok(&*known.into_mut()),
+                Entry::Vacant(new) => disk::folder_for(&node.path).map(|folder| &*new.insert(folder)),
+            };
+            let made = folder.and_then(|folder| {
+                let temp = disk::temp_in(folder);
                 work.put.push(Put { path: node.path.clone(), temp: temp.clone(), after: Seal::Missing, old: old.clone() });
                 disk::trouble::step()?;
                 match &file.data {

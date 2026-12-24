@@ -232,16 +232,18 @@ impl LocalHost {
         let (name, old, new) = (text(args, 0)?, text(args, 1)?, text(args, 2)?);
         let tree = &mut *self.change();
         let path = self.writable(tree, name)?;
-        if matches!(tree.find(&path)?, Found::Missing) {
-            return Err(tree.missing(&path));
-        }
-        let mut count = 0;
-        self.rewrite(tree, &path, |shown, raw| {
-            let (text, found) = text::replace(shown, raw.unwrap_or(""), old, new, all)?;
+        let (mut count, mut missing) = (0, false);
+        let done = self.rewrite(tree, &path, |shown, raw| {
+            missing = raw.is_none();
+            let raw = raw.ok_or_else(|| Error::new("R010", "there is no such file"))?;
+            let (text, found) = text::replace(shown, raw, old, new, all)?;
             count = found;
             Ok(text)
-        })?;
-        Ok(count)
+        });
+        match missing {
+            true => Err(tree.missing(&path)),
+            false => done.map(|()| count),
+        }
     }
 
     fn patch(&self, patch: &str) -> Result<usize, Error> {

@@ -95,14 +95,22 @@ pub fn now() -> u64 {
 
 pub const TEMP: &str = ".tanda-tmp-";
 
-/// A new name in the closest folder that is there, so that a rename to `path` stays on one disk. Links are not entered: one that is
-/// about to be deleted may still be in the way.
+/// A new name in the closest folder that is there, so that a rename to `path` stays on one disk.
 pub fn temp_for(path: &Path) -> io::Result<PathBuf> {
+    folder_for(path).map(|folder| temp_in(&folder))
+}
+
+pub fn temp_in(folder: &Path) -> PathBuf {
     static COUNT: AtomicU64 = AtomicU64::new(0);
+    folder.join(format!("{TEMP}{}-{}", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed)))
+}
+
+/// The closest folder above a path that is there. Links are not entered: one that is about to be deleted may still be in the way.
+pub fn folder_for(path: &Path) -> io::Result<PathBuf> {
     let mut above: Vec<&Path> = path.ancestors().skip(1).collect();
     above.reverse();
     let folder = above.into_iter().take_while(|p| look(p).is_ok_and(|m| m.is_some_and(|m| m.is_dir()))).last().ok_or(NotFound)?;
-    Ok(folder.join(format!("{TEMP}{}-{}", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed))))
+    Ok(folder.into())
 }
 
 /// Writes a file that must not be there yet. A private one is for nobody else until it gets the rights of the file it replaces.
