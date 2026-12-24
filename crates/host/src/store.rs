@@ -265,7 +265,7 @@ impl Run {
             let _ = fs::remove_file(&put.temp); // most of them are gone, and the rest is only garbage
         }
         let shown = paths::shown(&self.root, &path);
-        let mut msg = e.map_or_else(|| changed(&shown), |e| failure("change", &shown, &e)).msg;
+        let mut msg = e.map_or_else(|| changed(&shown), |e| unchanged(&path, &shown, &e, "")).msg;
         // What was not reached is as someone else may have changed it in this moment, and there is nothing to take back.
         self.journal.entries.truncate(self.journal.entries.len() - (entries.len() - done));
         let left = self.revert(&entries[..done]);
@@ -456,6 +456,15 @@ impl Run {
             Ok(note) => note,
         }
     }
+}
+
+/// A file could not be changed. Windows says of a loaded library only that somebody uses it.
+pub fn unchanged(path: &Path, shown: &str, e: &io::Error, instead: &str) -> Error {
+    if cfg!(windows) && tanda_ffi::is_loaded(path) {
+        let msg = format!("{shown} is loaded as a library in this process, so it cannot be changed: start the server again{instead}");
+        return Error::new("R010", msg);
+    }
+    failure("change", shown, e)
 }
 
 pub fn failure(what: &str, path: &str, e: &io::Error) -> Error {

@@ -42,6 +42,17 @@ fn main() {
     std::process::exit(code)
 }
 
+/// The end after a stop. The usual one of Linux waits for a library that is being loaded, and runs code of all the others.
+fn leave() -> ! {
+    #[cfg(unix)]
+    // SAFETY: it takes a number and does not come back. Nothing of ours waits to be written: `write` leaves nothing behind.
+    unsafe {
+        libc::_exit(130)
+    }
+    #[cfg(not(unix))]
+    std::process::exit(130)
+}
+
 /// Writes and ends the line. Nobody reading any more is not an error.
 fn write(mut to: impl Write, text: &str) {
     if !text.is_empty() {
@@ -87,9 +98,16 @@ fn start(command: Command, mut set: Settings) -> Result<i32, Stop> {
 
 /// What Ctrl+C and the end of the terminal or the session do, instead of ending the process at once. The second time it does end at once,
 /// except when that comes together with the first: `timeout` and a terminal that closes send the same stop twice.
-fn on_stop(f: impl Fn() + Send + Sync + 'static) {
+fn on_stop(f: impl FnOnce() + Send + 'static) {
     const TOGETHER: Duration = Duration::from_secs(1);
-    let f = Arc::new(f);
+    // Not on the thread of the handler, which has to notice the second time. It is there from the beginning, because no system lets a new
+    // thread begin while it loads a library.
+    let (stop, stops) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        if stops.recv().is_ok() {
+            f();
+        }
+    });
     let first = Arc::new(Mutex::new(None::<Instant>));
     let again = move || {
         let mut first = first.lock().unwrap_or_else(|e| e.into_inner());
@@ -97,9 +115,7 @@ fn on_stop(f: impl Fn() + Send + Sync + 'static) {
             return first.elapsed() >= TOGETHER;
         }
         *first = Some(Instant::now());
-        let f = f.clone();
-        // Not on the thread of the handler, which has to notice the second time.
-        std::thread::spawn(move || f());
+        let _ = stop.send(());
         false
     };
     #[cfg(windows)]
@@ -110,7 +126,7 @@ fn on_stop(f: impl Fn() + Send + Sync + 'static) {
     let _ = ctrlc::set_handler(move || {
         if again() {
             tanda_host::end_programs();
-            std::process::exit(130);
+            leave();
         }
     });
     #[cfg(unix)]
@@ -159,7 +175,7 @@ fn job() -> Arc<Job> {
                 text.push_str(&more);
             }
             write(std::io::stderr(), &text);
-            std::process::exit(130);
+            leave();
         }
     });
     job

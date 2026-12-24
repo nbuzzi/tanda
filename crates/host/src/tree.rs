@@ -1,7 +1,7 @@
 //! The files as the program sees them: what is on the disk, and on top of it what the program changed and is not written yet.
 use crate::disk::{self, Seal};
 use crate::paths::{self, key};
-use crate::store::{failure, Entry, Lock, Put, Run, Work};
+use crate::store::{failure, unchanged, Entry, Lock, Put, Run, Work};
 use crate::text;
 use crate::written::{self, Made, Number};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -287,7 +287,7 @@ impl Tree {
     }
 
     pub fn number(&self) -> u64 {
-        self.number.0
+        self.number.id
     }
 
     /// All files that this run has put on the disk, that are not taken back, and that a system could load as a library.
@@ -370,7 +370,10 @@ impl Tree {
         if let Some((source, seal)) = from_disk {
             if key(&source) == key(path) {
                 // It is refused now and not at the end, so that a program does not work for nothing.
-                fs::File::options().write(true).open(path).map_err(|e| failure("change", &self.shown(path), &e))?;
+                fs::File::options()
+                    .write(true)
+                    .open(path)
+                    .map_err(|e| unchanged(path, &self.shown(path), &e, ", or remove it and write a new one"))?;
                 if !self.base.get(&key(path)).is_none_or(|old| old.agrees(&seal)) {
                     // The program knows it now. Its next change begins with what is there.
                     self.base.remove(&key(path));
@@ -616,7 +619,7 @@ impl Tree {
                         self.libraries.extend(libraries);
                     }
                     match any {
-                        true => self.number.publish(&mut written::writing(), self.libraries()),
+                        true => self.number.publish(self.libraries()),
                         false => written::changed(),
                     }
                     left.extend(stays);
@@ -648,7 +651,7 @@ impl Tree {
     fn has_ended(&mut self) {
         if !self.libraries.is_empty() {
             self.libraries.clear();
-            self.number.publish(&mut written::writing(), vec![]);
+            self.number.publish(vec![]);
         }
     }
 
@@ -842,15 +845,32 @@ impl Tree {
         if work.take.is_empty() && work.make.is_empty() && work.drop.is_empty() && work.put.is_empty() {
             return Ok(Some(lock));
         }
-        // Nobody loads one of them between the moment it is there and the one it is known.
-        let new: Vec<&PathBuf> = work.put.iter().filter(|put| self.watch && disk::is_library(&put.temp)).map(|put| &put.path).collect();
-        let table = (!new.is_empty()).then(written::writing);
-        let entries = self.run.apply(&work, &lock)?;
-        let libraries: Vec<Arc<Made>> = new.into_iter().map(|path| Arc::new(Made::at(path))).collect();
-        match table {
-            Some(mut table) => self.number.publish(&mut table, [self.libraries(), libraries.clone()].concat()),
-            None => written::changed(),
+        let new = work.put.iter().filter(|put| self.watch && disk::is_library(&put.temp));
+        let mut libraries: Vec<Arc<Made>> = new.map(|put| Arc::new(Made::from(&put.path, &put.temp))).collect();
+        let any = !libraries.is_empty();
+        if any {
+            self.number.publish([self.libraries(), libraries.clone()].concat());
+            if let Err(e) = self.number.wait(&libraries, going) {
+                work.put.iter().for_each(|put| drop(fs::remove_file(&put.temp)));
+                self.number.publish(self.libraries());
+                return Err(e);
+            }
         }
+        let entries = match self.run.apply(&work, &lock) {
+            Ok(entries) => entries,
+            Err(e) => {
+                // One that could not be taken back is still one of this run.
+                self.libraries.extend(libraries.into_iter().filter(|made| made.is_there()));
+                self.number.publish(self.libraries());
+                return Err(e);
+            }
+        };
+        if any {
+            // Now their folders are there too.
+            libraries = libraries.iter().map(|made| Arc::new(made.again())).collect();
+            self.number.publish([self.libraries(), libraries.clone()].concat());
+        }
+        written::changed();
         let (nodes, base) = (std::mem::take(&mut self.nodes), std::mem::take(&mut self.base));
         self.used.clear();
         self.history.push(Event::Flush { nodes, base, entries, raws, libraries });
@@ -882,7 +902,7 @@ impl Tree {
         self.base.clear();
         // Those of this last part are in the table, and not in the list.
         self.libraries.clear();
-        self.number.publish(&mut written::writing(), vec![]);
+        self.number.publish(vec![]);
         let mut note = self.run.finish();
         if self.run.lasting {
             note = note.or(self.saved.note());

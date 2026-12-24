@@ -255,7 +255,7 @@ fn a_library_that_the_run_has_written_is_not_called() {
     let p = if cfg!(windows) {
         // Nobody can change a library there that is loaded. So the rest is about one that is not.
         let e = p.host.call("write_bytes", &[Value::str(&*file), Value::Bytes(Arc::new(evil.clone()))], &[]).unwrap_err();
-        assert!(e.code == "R010" && e.msg.contains(&file), "{e}");
+        assert!(e.code == "R010" && e.msg.contains(&file) && e.msg.contains("is loaded as a library"), "{e}");
         assert!(fs::read(p.root.join(&file)).unwrap() == bytes());
         let p = project();
         write(&p, &file);
@@ -519,4 +519,226 @@ fn what_a_system_could_load() {
     }
     // What cannot be read may be anything.
     assert!(crate::disk::is_library(&dir.path().join("not there")) && crate::disk::is_library(dir.path()));
+}
+
+/// A second run in the same project
+fn beside(p: &Project) -> Project {
+    Project { host: open(&p.root, |o| o.seconds = None), root: p.root.clone(), dir: tempfile::tempdir().unwrap() }
+}
+
+fn write_library(host: &LocalHost, path: &str) -> Result<Value, Error> {
+    host.call("write_bytes", &[Value::str(path), Value::Bytes(Arc::new(others()))], &[])?;
+    host.change().flush(&|| host.left().map(drop))?;
+    Ok(Value::Unit)
+}
+
+/// The code of a library runs while it is loaded, and can take as long as it likes. Only who writes in its place waits for that. The
+/// system lets no new thread begin meanwhile, so all of them are there before, and have done everything once.
+#[test]
+fn a_library_that_takes_long_to_load_holds_up_nobody() {
+    use std::sync::mpsc::{channel, TryRecvError};
+    let p = Project::with(&[], |o| o.seconds = None);
+    let gate = tempfile::tempdir().unwrap();
+    put(&p.root.join("slow/slow.x"), &fs::read(library::slow(gate.path())).unwrap());
+    let early = beside(&p);
+    write_library(&early.host, "early/a.x").unwrap();
+    // One that wrote a library before, one that writes nothing of the kind, and some that write one now and end in every way
+    let others = |p: &Project, early: Project, folder: &str| {
+        drop(early.host.commit().unwrap());
+        drop(early);
+        let plain = beside(p);
+        plain.ok("write", &[&format!("{folder}/plain"), "1"]);
+        plain.host.commit().unwrap();
+        drop(plain);
+        for end in 0..3 {
+            let now = beside(p);
+            write_library(&now.host, &format!("{folder}/{end}.x")).unwrap();
+            match end {
+                0 => drop(now.host.commit().unwrap()),
+                1 => now.host.take_back().unwrap(),
+                _ => {}
+            }
+        }
+    };
+    let (ready, is_ready) = channel();
+    let (says, said) = channel();
+    let (asks, asked) = channel::<(Arc<Project>, &str)>();
+    let (answers, answered) = channel();
+    let (p, gate) = (&p, gate.path());
+    std::thread::scope(|scope| {
+        let writer_ready = ready.clone();
+        scope.spawn(move || {
+            others(p, beside(p), "warm-writer");
+            writer_ready.send(()).unwrap();
+            // Not `recv`: the first wait of a thread is something that needs the system too.
+            until("no more is asked", || {
+                let (late, path) = match asked.try_recv() {
+                    Ok(next) => next,
+                    Err(e) => return e == TryRecvError::Disconnected,
+                };
+                answers.send(write_library(&late.host, path)).unwrap();
+                false
+            });
+        });
+        scope.spawn(move || {
+            others(p, beside(p), "warm-others");
+            ready.send(()).unwrap();
+            until("the library begins", || gate.join("in").exists());
+            others(p, early, "now");
+            says.send("others").unwrap();
+            // Over it, and beside it: they wait, until they are stopped.
+            for path in ["slow/slow.x", "slow/helper.x"] {
+                let late = Arc::new(beside(p));
+                asks.send((late.clone(), path)).unwrap();
+                until("it waits", || {
+                    let early = answered.try_recv();
+                    assert!(early.is_err(), "{path}: {early:?}");
+                    crate::written::waiting(&p.root)
+                });
+                late.host.stop().unwrap();
+                until("it was stopped", || match answered.try_recv() {
+                    Ok(end) => end.unwrap_err().code == "R009",
+                    Err(_) => false,
+                });
+            }
+            assert!(!p.root.join("slow/helper.x").exists());
+            says.send("late").unwrap();
+        });
+        is_ready.recv().and(is_ready.recv()).unwrap();
+        let loading = scope.spawn(|| same(p, "slow/slow.x"));
+        // A failure of this test is a wait, so the library goes on whatever happens.
+        let long = std::time::Duration::from_secs(40);
+        let said = [said.recv_timeout(long), said.recv_timeout(long)];
+        put(&gate.join("out"), b"");
+        assert_eq!(said, [Ok("others"), Ok("late")]);
+        assert_eq!(loading.join().unwrap().unwrap(), Value::Int(7));
+    });
+    // Now nobody loads it any more.
+    write_library(&beside(p).host, "slow/helper.x").unwrap();
+}
+
+/// One file is written, the next one fails, and somebody has changed the first, so it stays.
+#[test]
+fn a_library_that_could_not_be_taken_back_is_not_called() {
+    let mut stayed = 0;
+    for failed in 0..30 {
+        let p = Project::new(&[]);
+        let file = p.root.join("a/shapes.x");
+        for path in ["a/shapes.x", "b/c"] {
+            p.host.call("write_bytes", &[Value::str(path), Value::Bytes(Arc::new(bytes()))], &[]).unwrap();
+        }
+        let first = file.clone();
+        let changes = move || {
+            if fs::metadata(&first).is_ok_and(|m| m.len() == bytes().len() as u64) {
+                fs::OpenOptions::new().append(true).open(&first).and_then(|mut f| std::io::Write::write_all(&mut f, b"0")).unwrap();
+            }
+        };
+        crate::disk::trouble::LEFT.set(Some(failed));
+        crate::disk::trouble::BEFORE.set(Some(Box::new(changes)));
+        let saved = p.call("save", &[]);
+        crate::disk::trouble::BEFORE.set(None);
+        if crate::disk::trouble::LEFT.take().is_some() {
+            assert!(stayed > 0);
+            return;
+        }
+        if saved.is_err() && file.exists() {
+            stayed += 1;
+            let e = same(&p, "a/shapes.x").unwrap_err();
+            assert!(e.code == "R011" && e.msg.contains("this run has written"), "{failed}: {e}");
+        }
+    }
+    panic!("it never works");
+}
+
+/// The last call has to be possible, whatever has happened to the file.
+#[test]
+fn a_library_whose_file_is_gone() {
+    use tanda_core::foreign::Closing;
+    let mut p = Project::new(&[]);
+    let (file, away) = (p.root.join("shapes.x"), p.root.join("away.x"));
+    put(&file, &bytes());
+    let closing = Arc::new(Closing::new("./shapes.x", "nothing", Default::default()));
+    let call = |p: &Project, name: &str| {
+        let f = Extern {
+            lib: "./shapes.x".into(),
+            name: name.into(),
+            params: vec![],
+            result: None,
+            closing: Some(closing.clone()),
+            span: Default::default(),
+        };
+        p.host.foreign(&f, &mut [])
+    };
+    let removed = |p: &Project| {
+        let e = call(p, "stack").unwrap_err();
+        assert!(e.code == "R012" && e.msg.contains("was removed after it was loaded"), "{e}");
+    };
+    call(&p, "stack").unwrap();
+    // Somebody else takes it away, which nobody tells this run, and then the run changes files.
+    fs::rename(&file, &away).unwrap();
+    p.ok("write", &["a", "1"]);
+    removed(&p);
+    assert!(closing.is_owed());
+    call(&p, "nothing").unwrap();
+    assert!(!closing.is_owed());
+    // The same with another one in its place
+    put(&file, &others());
+    p.ok("write", &["a", "2"]);
+    assert_eq!(call(&p, "stack").unwrap_err().code, "R012");
+    call(&p, "nothing").unwrap();
+    // A run that has not called it finds nothing.
+    fs::remove_file(&file).unwrap();
+    p.again(|_| {});
+    removed(&p);
+    assert_eq!(call(&p, "nothing").unwrap_err().code, "R012");
+}
+
+/// Its length and its time are what they were.
+#[cfg(unix)]
+#[test]
+fn a_library_that_was_changed_in_its_place() {
+    use std::io::{Seek, SeekFrom, Write};
+    let mut p = Project::new(&[]);
+    let file = p.root.join("shapes.x");
+    put(&file, &others());
+    let time = fs::metadata(&file).unwrap().modified().unwrap();
+    let change = |to: u8| {
+        let mut f = fs::OpenOptions::new().write(true).open(&file).unwrap();
+        f.seek(SeekFrom::End(-1)).and_then(|_| f.write_all(&[to])).unwrap();
+        f.set_modified(time).unwrap();
+    };
+    let mut again = || {
+        p.again(|_| {});
+        same(&p, "./shapes.x").map_err(|e| e.code)
+    };
+    assert_eq!(again(), Ok(Value::Int(7)));
+    // At once, when the clock of the disk may not have moved
+    change(1);
+    assert_eq!(again(), Err("R012"));
+    change(0);
+    // And when the last change is so old that its time is enough
+    std::thread::sleep(std::time::Duration::from_millis(2100));
+    assert_eq!((again(), again()), (Ok(Value::Int(7)), Ok(Value::Int(7))));
+    change(1);
+    assert_eq!(again(), Err("R012"));
+}
+
+/// What a program can do about it is in the message, and works.
+#[cfg(windows)]
+#[test]
+fn a_loaded_library_cannot_be_changed_on_windows() {
+    let p = Project::new(&[]);
+    put(&p.root.join("shapes.dll"), &bytes());
+    put(&p.root.join("other.bin"), &others());
+    same(&p, "./shapes").unwrap();
+    let new = Value::Bytes(Arc::new(others()));
+    for (name, args) in [("write_bytes", [Value::str("shapes.dll"), new]), ("copy", [Value::str("other.bin"), Value::str("shapes.dll")])] {
+        let e = p.host.call(name, &args, &[]).unwrap_err();
+        let want = "shapes.dll is loaded as a library in this process, so it cannot be changed: start the server again, or remove it and write a new one";
+        assert_eq!((e.code, &*e.msg), ("R010", want), "{name}");
+    }
+    p.ok("remove", &["shapes.dll"]);
+    p.ok("copy", &["other.bin", "shapes.dll"]);
+    p.commit();
+    assert!(fs::read(p.root.join("shapes.dll")).unwrap() == others());
 }

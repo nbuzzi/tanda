@@ -45,7 +45,8 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - `needs lib(...)` is not needed for an `extern` of the program itself. For one of a file that comes with `use` it still is.
 - **Breaking:** a library that the same run has written, copied or moved to its place is R011, and so is one beside which the run has put another library. Put it there in a run of its own. Other runs of the MCP server
   cannot call it either until that run has ended, and no other name of the file helps.
-- When the file of a library has other contents than when it was loaded, a call of a later run is R012 and says to start the server again. Before, the server went on with the old one.
+- When the file of a library is gone or has other contents than when it was loaded, a call of a later run is R012 and says to start the server again. Before, the server went on with the old one.
+- On Linux, Ctrl+C also ends `tanda` while a library is being loaded. On Windows, the message about a library that is loaded and cannot be changed says so.
 - A program can remove a link to a folder and make a folder in its place, also when a link or a file with the same name is where the old one led. Before, that could be R011.
 - **Breaking:** the path of a library has `..` only at its beginning. `a/../engine` is P001, and the message has the short name.
 - A program can have an `extern` for `./engine.dll` and one for `./engine.so`, and each one that is called has to be allowed. A `needs lib` in a program with `use` has to name the file that the host loads, with the same upper and lower case: C060 says it

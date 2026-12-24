@@ -1,17 +1,23 @@
 //! The libraries that the runs of this process have written and that have not ended. The user allowed the files that were there before, so
 //! no run may load one of these: not the run that wrote it, and no other one of a server. A system keeps what was loaded once, also when the
 //! run that wrote it is taken back.
+//!
+//! The code of a library runs while it is loaded, for as long as it likes. Nothing is locked meanwhile: whoever loads says what, and only a
+//! run that writes in the same place waits.
 use crate::paths::key;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
-use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+use tanda_core::Error;
 use tanda_ffi::{identity, Identity};
 
-/// A file that a system could load as a library
-#[derive(Debug)]
+/// A file that a system could load as a library, or that it loads
+#[derive(Debug, Clone)]
 pub struct Made {
     path: PathBuf,
+    key: PathBuf,
     /// Of the file, and of its folder. None when the disk has no such numbers.
     file: Option<Identity>,
     folder: Option<Identity>,
@@ -19,15 +25,48 @@ pub struct Made {
 
 impl Made {
     pub fn at(path: &Path) -> Made {
-        Made { path: path.into(), file: identity(path).ok(), folder: path.parent().and_then(|p| identity(p).ok()) }
+        Made::from(path, path)
+    }
+    /// A file that is going to have this path, and is somewhere else now
+    pub fn from(path: &Path, now: &Path) -> Made {
+        Made { path: path.into(), key: key(path), file: identity(now), folder: path.parent().and_then(identity) }
+    }
+    pub fn again(&self) -> Made {
+        Made::at(&self.path)
+    }
+    pub fn is_there(&self) -> bool {
+        self.file.map_or(self.path.exists(), |file| identity(&self.path).is_some_and(|now| now.is_file(&file)))
+    }
+    /// Is it the same file as `other`, or one in its folder?
+    fn meets(&self, other: &Made, beside: bool) -> bool {
+        // A system gives the number of a file that is gone to the next one, so it has to be there still.
+        let same = |ours: Option<Identity>, theirs: Option<Identity>, at: Option<&Path>| {
+            let is = |a: Option<Identity>| a.zip(ours).is_some_and(|(a, b)| a.is_file(&b));
+            is(theirs) && is(at.and_then(identity))
+        };
+        match beside {
+            false => self.key == other.key || same(self.file, other.file, Some(&self.path)),
+            true => self.key.parent() == other.key.parent() || same(self.folder, other.folder, self.path.parent()),
+        }
     }
 }
 
-/// By the number of the run
-pub type Table = BTreeMap<u64, Vec<Arc<Made>>>;
+struct Table {
+    /// By the number of the run
+    made: BTreeMap<u64, Vec<Arc<Made>>>,
+    /// The libraries that are being loaded in this moment, each with its paths
+    loading: BTreeMap<u64, Vec<Made>>,
+}
 
-static TABLE: RwLock<Table> = RwLock::new(BTreeMap::new());
+static TABLE: Mutex<Table> = Mutex::new(Table { made: BTreeMap::new(), loading: BTreeMap::new() });
+static LOADED: Condvar = Condvar::new();
+static NEXT: AtomicU64 = AtomicU64::new(1);
 static CHANGES: AtomicU64 = AtomicU64::new(0);
+
+/// Only for a moment, never while a library is loaded or a file is written
+fn table() -> MutexGuard<'static, Table> {
+    TABLE.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// Another number means that some run has changed files, so whatever was found out about libraries has to be looked at again.
 pub fn changes() -> u64 {
@@ -37,66 +76,93 @@ pub fn changed() {
     CHANGES.fetch_add(1, SeqCst);
 }
 
-/// Held from the look at a library until it is loaded, so that nobody puts another one there in between.
-pub fn loading() -> RwLockReadGuard<'static, Table> {
-    TABLE.read().unwrap_or_else(PoisonError::into_inner)
-}
-/// Held while libraries are written.
-pub fn writing() -> RwLockWriteGuard<'static, Table> {
-    TABLE.write().unwrap_or_else(PoisonError::into_inner)
-}
-
 /// Why a library is not to be loaded
-pub struct Clash<'a> {
+pub struct Clash {
     pub own: bool,
     /// It was not written itself, but another one was put into its folder.
     pub beside: bool,
-    pub path: &'a Path,
+    pub path: PathBuf,
+}
+
+/// A library that is being loaded. Until this is dropped nobody of this process writes there.
+pub struct Loading(u64);
+
+impl Drop for Loading {
+    fn drop(&mut self) {
+        table().loading.remove(&self.0);
+        LOADED.notify_all();
+    }
 }
 
 /// `places` are the paths of one library: a link to it, and where that leads.
-pub fn clash<'a>(table: &'a Table, run: u64, places: &[PathBuf]) -> Option<Clash<'a>> {
-    if table.values().all(Vec::is_empty) {
-        return None;
+pub fn load(run: u64, places: &[PathBuf]) -> Result<Loading, Clash> {
+    let places: Vec<Made> = places.iter().map(|path| Made::at(path)).collect();
+    let mut table = table();
+    for (beside, own) in [(false, true), (false, false), (true, true), (true, false)] {
+        let mut all = table.made.iter().filter(|(of, _)| (**of == run) == own).flat_map(|(_, made)| made);
+        if let Some(found) = all.find(|made| places.iter().any(|place| made.meets(place, beside))) {
+            return Err(Clash { own, beside, path: found.path.clone() });
+        }
     }
-    let known: Vec<(PathBuf, Made)> = places.iter().map(|path| (key(path), Made::at(path))).collect();
-    let same = |a: Option<Identity>, b: Option<Identity>| a.is_some() && a == b;
-    let find = |beside: bool, own: bool| {
-        let all = table.iter().filter(|(of, _)| (**of == run) == own).flat_map(|(_, made)| made);
-        let hit = |made: &&Arc<Made>| {
-            let at = key(&made.path);
-            // A system gives the number of a file that is gone to the next one.
-            let is = |then: Option<Identity>, now, path: Option<&Path>| same(then, now) && same(then, path.and_then(|p| identity(p).ok()));
-            known.iter().any(|(path, now)| match beside {
-                false => at == *path || is(made.file, now.file, Some(&made.path)),
-                true => at.parent() == path.parent() || is(made.folder, now.folder, made.path.parent()),
-            })
-        };
-        let found = { all }.find(hit)?;
-        Some(Clash { own, beside, path: &found.path })
-    };
-    [(false, true), (false, false), (true, true), (true, false)].into_iter().find_map(|(beside, own)| find(beside, own))
+    let id = NEXT.fetch_add(1, SeqCst);
+    table.loading.insert(id, places);
+    Ok(Loading(id))
 }
 
 /// The number of a run, which is gone from the table when the run is.
-pub struct Number(pub u64);
+pub struct Number {
+    pub id: u64,
+    published: bool,
+}
 
 impl Number {
     pub fn new() -> Number {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        Number(NEXT.fetch_add(1, SeqCst))
+        Number { id: NEXT.fetch_add(1, SeqCst), published: false }
     }
-    pub fn publish(&self, table: &mut Table, made: Vec<Arc<Made>>) {
-        match made.is_empty() {
-            true => drop(table.remove(&self.0)),
-            false => drop(table.insert(self.0, made)),
+
+    /// Says which libraries the run has written. A run without any never touches the table.
+    pub fn publish(&mut self, made: Vec<Arc<Made>>) {
+        if !made.is_empty() {
+            table().made.insert(self.id, made);
+            self.published = true;
+        } else if self.published {
+            table().made.remove(&self.id);
+            self.published = false;
         }
         changed();
     }
+
+    /// After `publish` and before the files are there: from then on nobody begins to load one of `new`, and this waits for those who have
+    /// begun, as long as `going` lets it.
+    pub fn wait(&self, new: &[Arc<Made>], going: crate::tree::Going) -> Result<(), Error> {
+        loop {
+            let table = table();
+            if !is_loaded(&table, new) {
+                return Ok(());
+            }
+            drop(LOADED.wait_timeout(table, Duration::from_millis(50)));
+            going()?;
+        }
+    }
+}
+
+fn is_loaded(table: &Table, new: &[Arc<Made>]) -> bool {
+    let mut places = table.loading.values().flatten();
+    places.any(|place| new.iter().any(|made| made.meets(place, false) || made.meets(place, true)))
 }
 
 impl Drop for Number {
     fn drop(&mut self) {
-        self.publish(&mut writing(), vec![]);
+        if self.published {
+            self.publish(vec![]);
+        }
     }
+}
+
+/// Does a run of this project wait for a library that is being loaded?
+#[cfg(test)]
+pub fn waiting(root: &Path) -> bool {
+    let table = table();
+    let ours: Vec<Arc<Made>> = table.made.values().flatten().filter(|made| made.path.starts_with(root)).cloned().collect();
+    is_loaded(&table, &ours)
 }

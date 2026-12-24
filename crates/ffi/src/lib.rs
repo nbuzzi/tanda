@@ -39,19 +39,39 @@ mod here {
 #[derive(Debug, Clone, Copy)]
 pub struct Address(#[allow(dead_code)] usize);
 
+/// A function, and the one that closes its library when that is another one
+#[derive(Debug, Clone, Copy)]
+pub struct Found {
+    pub function: Address,
+    pub closing: Option<Address>,
+}
+
 /// Loads the library when it is not there yet, and finds the function. `start` is told when the library is there. The function that closes
-/// the library is looked for before the first call, so that it is not missing at the end. A file that is another one than when it was loaded
-/// is an error, because the system would give the old one.
+/// the library is looked for too, so that it is not missing at the end: whoever calls it then takes the address that it got before the first
+/// call. A file that is gone, or another one than when it was loaded, is an error, because the system would give the old one.
 #[cfg(all(target_arch = "x86_64", target_pointer_width = "64", any(windows, target_os = "linux")))]
-pub fn find(library: Library, function: &Extern, start: impl FnOnce()) -> Result<Address, Error> {
+pub fn find(library: Library, function: &Extern, start: impl FnOnce()) -> Result<Found, Error> {
     let mut start = Some(start);
-    if let Some(closing) = function.closing.as_ref().filter(|c| !c.is_owed() && c.name != function.name) {
-        here::load::find(library, &function.lib, &closing.name, &mut start).map_err(|mut error| {
+    let closing = match function.closing.as_ref().filter(|c| c.name != function.name) {
+        Some(closing) => Some(here::load::find(library, &function.lib, &closing.name, &mut start).map_err(|mut error| {
             error.msg.push_str(", and that call closes it");
             error
-        })?;
-    }
-    here::load::find(library, &function.lib, &function.name, &mut start).map(Address)
+        })?),
+        None => None,
+    };
+    let function = here::load::find(library, &function.lib, &function.name, &mut start)?;
+    Ok(Found { function: Address(function), closing: closing.map(Address) })
+}
+
+/// Is this file, under any of its names, in the memory of this process as a library?
+#[cfg(all(target_arch = "x86_64", target_pointer_width = "64", any(windows, target_os = "linux")))]
+pub fn is_loaded(path: &Path) -> bool {
+    here::load::is_loaded(path)
+}
+
+#[cfg(not(all(target_arch = "x86_64", target_pointer_width = "64", any(windows, target_os = "linux"))))]
+pub fn is_loaded(_: &Path) -> bool {
+    false
 }
 
 /// Calls the function that `find` found. The arguments have the types of its declaration, and the ones for `out bytes` are changed in place,
@@ -63,7 +83,7 @@ pub fn enter(address: Address, function: &Extern, args: &mut [Value]) -> Result<
 
 /// Both together
 pub fn call(library: Library, function: &Extern, args: &mut [Value], start: impl FnOnce()) -> Result<Value, Error> {
-    enter(find(library, function, start)?, function, args)
+    enter(find(library, function, start)?.function, function, args)
 }
 
 #[cfg(not(all(target_arch = "x86_64", target_pointer_width = "64", any(windows, target_os = "linux"))))]
@@ -72,7 +92,7 @@ pub fn enter(_: Address, function: &Extern, _: &mut [Value]) -> Result<Value, Er
 }
 
 #[cfg(not(all(target_arch = "x86_64", target_pointer_width = "64", any(windows, target_os = "linux"))))]
-pub fn find(_: Library, function: &Extern, _: impl FnOnce()) -> Result<Address, Error> {
+pub fn find(_: Library, function: &Extern, _: impl FnOnce()) -> Result<Found, Error> {
     let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
     let here = if os.is_empty() { arch.to_string() } else { format!("{os} on {arch}") };
     Err(fail(format!("{} cannot be called: libraries work on x86-64 with Windows or Linux, and this is {here}", function.name)))

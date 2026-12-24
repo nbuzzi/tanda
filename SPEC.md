@@ -228,7 +228,8 @@ when it is called, for the user and the host as well as for the files that it us
 - The user allows the library that is there. One that this run has written, copied or moved to its place is R011, also after `save()`, through a link, and when it was loaded before. So is one beside which the run has put another library,
   because it may load that. Beside is the same folder: a library that is found in another one, for example through an rpath, is not looked at. What counts as a library is seen in how the file begins. What `try` took back does not count, and neither does what a started program or an earlier run did. Runs of one process, as in the MCP server, know this of each other until the one that wrote it has ended. Two processes
   do not. What counts is which file is opened, whatever its path looks like.
-- A library stays loaded until the process ends. When its file has other contents since then, a call from the next run on, or after files have changed, is R012: start the server again.
+- A library stays loaded until the process ends. When its file is gone or has other contents since then, a call from the next run on, or after files have changed, is R012: start the server again. The function that closes it is called all the same.
+- The code of a library runs already while it is loaded, and nothing can stop that. A run that writes in its folder waits until then, or until it is stopped itself. The system lets no new thread begin meanwhile, so new calls of the MCP server wait too.
 - Pending changes go to the disk before a call, as with `exec`. What a library did stays done after an error, and the output says which ones were called. After a crash every file
   is whole, and `tanda undo` takes back what was written.
 - The limit of time is looked at before a call. It cannot stop a function that does not come back.

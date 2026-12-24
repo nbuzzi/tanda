@@ -143,7 +143,7 @@ impl Jobs {
                 eprintln!("{error}");
             }
         }
-        std::process::exit(130)
+        crate::leave()
     }
 }
 

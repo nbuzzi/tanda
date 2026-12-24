@@ -101,6 +101,15 @@ impl Project {
     }
 }
 
+/// Waits for a state, and fails only when it never comes.
+fn until(what: &str, mut there: impl FnMut() -> bool) {
+    let start = std::time::Instant::now();
+    while !there() {
+        assert!(start.elapsed() < std::time::Duration::from_secs(60), "never: {what}");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
 fn open(root: &Path, change: impl FnOnce(&mut Options)) -> LocalHost {
     let mut options =
         Options { root: root.into(), exec: Allow::All, net: Allow::All, env: Allow::All, lib: Allow::All, ..Default::default() };

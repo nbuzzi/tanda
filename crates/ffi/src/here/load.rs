@@ -1,12 +1,11 @@
 //! Finds functions in libraries. What was loaded stays loaded: a library may have started threads, or given out addresses.
 use crate::{fail, identity, Identity, Library};
 use std::collections::hash_map::RandomState;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasher, Hasher};
 use std::io::{ErrorKind, Read};
 use std::path::Path;
 use std::sync::{Mutex, OnceLock, PoisonError};
-use std::time::SystemTime;
 use tanda_core::foreign::{whole, ENDINGS};
 use tanda_core::Error;
 
@@ -26,17 +25,15 @@ struct Stamp {
 }
 
 /// Seen without reading it
-#[derive(PartialEq)]
 struct Quick {
+    /// With the time of its last change, which a program cannot set back
     file: Option<Identity>,
     len: u64,
-    time: Option<SystemTime>,
 }
 
 impl Quick {
     fn of(path: &Path) -> std::io::Result<Quick> {
-        let meta = std::fs::metadata(path)?;
-        Ok(Quick { file: identity(path).ok(), len: meta.len(), time: meta.modified().ok() })
+        Ok(Quick { file: identity(path), len: std::fs::metadata(path)?.len() })
     }
 }
 
@@ -45,10 +42,10 @@ impl Stamp {
         Ok(Stamp { quick: Quick::of(path)?, hash: hash(path)? })
     }
 
-    /// A file that was put back is the same, also when it has another time.
+    /// Does the file have the same contents? One that was put back is the same.
     fn holds(&mut self, path: &Path) -> std::io::Result<bool> {
         let now = Quick::of(path)?;
-        if now != self.quick {
+        if !self.quick.file.zip(now.file).is_some_and(|(then, now)| then.is_untouched(&now)) {
             if now.len != self.quick.len || hash(path)? != self.hash {
                 return Ok(false);
             }
@@ -76,9 +73,40 @@ fn replaced(lib: &str) -> Error {
     fail(format!("{lib} was replaced after it was loaded: start the server again, or the program when it is no server"))
 }
 
+static KNOWN: Mutex<BTreeMap<String, Known>> = Mutex::new(BTreeMap::new());
+/// Held while one is loaded, which runs its own code for as long as that takes. Functions that are known already do not wait for it.
+static LOADING: Mutex<()> = Mutex::new(());
+
+/// The address of a function when its library is there already, and has not changed since
+fn known(key: &str, library: Library, lib: &str, name: &str) -> Result<Option<usize>, Error> {
+    let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(it) = known.get_mut(key) else { return Ok(None) };
+    if let (Library::File(path), Some(stamp)) = (library, it.stamp.as_mut()) {
+        match stamp.holds(path) {
+            Ok(true) => {}
+            Ok(false) => return Err(replaced(lib)),
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                return Err(fail(format!("{lib} was removed after it was loaded: put it back, or start again without it")))
+            }
+            Err(e) => return Err(unread(lib, e)),
+        }
+    }
+    Ok(it.functions.get(name).copied())
+}
+
+pub fn is_loaded(path: &Path) -> bool {
+    let Some(file) = identity(path) else { return false };
+    let known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    let is = |k: &Known| k.stamp.as_ref().and_then(|s| s.quick.file).is_some_and(|f| f.is_file(&file));
+    known.values().any(is)
+}
+
+fn unread(lib: &str, e: std::io::Error) -> Error {
+    fail(format!("cannot read {lib}: {e}"))
+}
+
 /// The address of a function. The library is loaded the first time, which runs its own code for that.
 pub fn find(library: Library, lib: &str, name: &str, start: &mut Option<impl FnOnce()>) -> Result<usize, Error> {
-    static KNOWN: Mutex<Option<HashMap<String, Known>>> = Mutex::new(None);
     let lib = &*whole(lib);
     // A path has a sign that no name has, so the two cannot be mixed up.
     let key = match library {
@@ -90,52 +118,54 @@ pub fn find(library: Library, lib: &str, name: &str, start: &mut Option<impl FnO
     if key.is_empty() || key.contains('\0') || name.contains('\0') {
         return Err(fail("the name of the library is empty or has a zero character"));
     }
-    let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
-    let known = known.get_or_insert_default();
-    if let (Library::File(path), Some(stamp)) = (library, known.get_mut(key).and_then(|k| k.stamp.as_mut())) {
-        if path.exists() && !stamp.holds(path).map_err(|e| fail(format!("cannot read {lib}: {e}")))? {
-            return Err(replaced(lib));
+    if let Some(address) = known(key, library, lib, name)? {
+        return Ok(address);
+    }
+    let _one = LOADING.lock().unwrap_or_else(PoisonError::into_inner);
+    // Another thread may have loaded it meanwhile.
+    if let Some(address) = known(key, library, lib, name)? {
+        return Ok(address);
+    }
+    let all = || KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    let loaded = all().get(key).map(|k| k.handle);
+    let handle = match loaded {
+        Some(handle) => handle,
+        None => {
+            let (handle, stamp) = load(library, lib)?;
+            all().insert(key.to_string(), Known { handle, stamp, functions: HashMap::new() });
+            handle
         }
-    }
-    if let Some(address) = known.get(key).and_then(|k| k.functions.get(name)) {
-        return Ok(*address);
-    }
-    let mut stamp = None;
-    let handle = match known.get(key) {
-        Some(k) => k.handle,
-        None => match library {
-            Library::File(path) if !path.exists() => return Err(absent(path, lib)),
-            // Windows would open a file without the dot, and perhaps give it another ending.
-            Library::File(_) if cfg!(windows) && lib.ends_with(['.', ' ']) => {
-                return Err(fail(format!("{lib} ends in a dot or space, which Windows drops")))
-            }
-            Library::File(path) => {
-                let cannot = |e| fail(format!("cannot read {lib}: {e}"));
-                let mut now = Stamp::of(path).map_err(cannot)?;
-                // A system gives what it has in memory for any name of a file.
-                let other = |k: &Known| k.stamp.as_ref().is_some_and(|s| s.quick.file.is_some() && s.quick.file == now.quick.file);
-                if known.values().any(|k| other(k) && k.stamp.as_ref().is_some_and(|s| s.hash != now.hash)) {
-                    return Err(replaced(lib));
-                }
-                let handle = system::load(library, lib)?;
-                if !now.holds(path).map_err(cannot)? {
-                    return Err(replaced(lib));
-                }
-                stamp = Some(now);
-                handle
-            }
-            Library::Name(_) => system::load(library, lib)?,
-        },
     };
     if let Some(start) = start.take() {
         start();
     }
-    let entry = known.entry(key.to_string()).or_default();
-    entry.handle = handle;
-    entry.stamp = entry.stamp.take().or(stamp);
     let address = system::function(handle, name).ok_or_else(|| fail(format!("{lib} has no function {name:?}")))?;
-    entry.functions.insert(name.to_string(), address);
+    if let Some(known) = all().get_mut(key) {
+        known.functions.insert(name.to_string(), address);
+    }
     Ok(address)
+}
+
+fn load(library: Library, lib: &str) -> Result<(usize, Option<Stamp>), Error> {
+    let Library::File(path) = library else { return Ok((system::load(library, lib)?, None)) };
+    if !path.exists() {
+        return Err(absent(path, lib));
+    }
+    // Windows would open a file without the dot, and perhaps give it another ending.
+    if cfg!(windows) && lib.ends_with(['.', ' ']) {
+        return Err(fail(format!("{lib} ends in a dot or space, which Windows drops")));
+    }
+    let mut stamp = Stamp::of(path).map_err(|e| unread(lib, e))?;
+    // A system gives what it has in memory for any name of a file.
+    let other = |s: &Stamp| s.quick.file.zip(stamp.quick.file).is_some_and(|(a, b)| a.is_file(&b)) && s.hash != stamp.hash;
+    if KNOWN.lock().unwrap_or_else(PoisonError::into_inner).values().any(|k| k.stamp.as_ref().is_some_and(other)) {
+        return Err(replaced(lib));
+    }
+    let handle = system::load(library, lib)?;
+    match stamp.holds(path).map_err(|e| unread(lib, e))? {
+        true => Ok((handle, Some(stamp))),
+        false => Err(replaced(lib)),
+    }
 }
 
 /// Nothing is there, and nothing else is taken instead. But it can be said.

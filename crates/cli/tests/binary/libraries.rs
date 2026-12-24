@@ -162,3 +162,27 @@ fn the_server_does_not_call_a_library_that_was_taken_back() {
     assert!(failed && text.contains("R012") && text.contains("start the server again"), "{text}");
     assert_eq!(session.end(), 0);
 }
+
+/// The system waits for a library that is being loaded before it ends a process in the usual way.
+#[cfg(unix)]
+#[test]
+fn a_stop_does_not_wait_for_a_library_that_is_loaded() {
+    let (dir, gate) = (project(), tempfile::tempdir().unwrap());
+    std::fs::rename(library::slow(gate.path()), dir.path().join("slow.so")).unwrap();
+    let code = "needs write\nextern \"./slow\" { fn same(x: i64) -> i64; }\nwrite(\"x\", \"1\"); same(1)";
+    let mut child = command(dir.path(), &["--allow-lib", "--seconds", "0", "-e", code]).stderr(Stdio::piped()).spawn().unwrap();
+    let wait = |what: &mut dyn FnMut() -> bool| {
+        let start = std::time::Instant::now();
+        while !what() && start.elapsed().as_secs() < 30 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        what()
+    };
+    assert!(wait(&mut || gate.path().join("in").exists()) && dir.path().join("x").exists());
+    assert!(Command::new("kill").args(["-INT", &child.id().to_string()]).status().unwrap().success());
+    let ended = wait(&mut || child.try_wait().unwrap().is_some());
+    std::fs::write(gate.path().join("out"), "").unwrap();
+    assert!(ended);
+    assert_eq!(child.wait().unwrap().code(), Some(130));
+    assert!(!dir.path().join("x").exists());
+}

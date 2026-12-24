@@ -175,6 +175,8 @@ pub struct LocalHost {
     agent: OnceLock<ureq::Agent>,
     /// Functions of libraries that were looked at, and `written::changes` at that moment
     found: Mutex<(u64, Functions)>,
+    /// The function that closes each library that was called
+    closers: Mutex<HashMap<Arc<str>, Address>>,
     /// Read once, and the same for every call
     input: OnceLock<Result<Value, Error>>,
 }
@@ -202,6 +204,7 @@ impl LocalHost {
             started: Mutex::default(),
             agent: OnceLock::new(),
             found: Mutex::default(),
+            closers: Mutex::default(),
             input: OnceLock::new(),
         })
     }
@@ -528,16 +531,20 @@ impl LocalHost {
 
     /// The user allowed the library that was there, and not one that a program makes. The library may load others from its own folder, so those
     /// count as well. `path` is the file without links on the way to it.
-    fn not_written(&self, table: &written::Table, run: u64, file: &str, path: PathBuf) -> Result<(), Error> {
+    fn loading(&self, file: &str, path: PathBuf) -> Result<written::Loading, Error> {
         // The file itself, and the link that may lead to it
         let places = [self.library_file(file, true)?, path];
-        let Some(clash) = written::clash(table, run, &places) else { return Ok(()) };
+        let run = self.tree().number();
+        let clash = match written::load(run, &places) {
+            Ok(loading) => return Ok(loading),
+            Err(clash) => clash,
+        };
         let (who, when) = match clash.own {
             true => ("this run", "Another run may call it"),
             false => ("another run that has not ended", "Call it when that run is over"),
         };
         let what = match clash.beside {
-            true => format!("{} beside it, which it may load", self.shown(clash.path)),
+            true => format!("{} beside it, which it may load", self.shown(&clash.path)),
             false => "it".into(),
         };
         Err(refused(format!(
@@ -574,24 +581,29 @@ impl LocalHost {
             self.starts(lib);
             return Ok(address);
         }
-        let address = if tanda_ffi::is_path(lib) {
+        // The one that closes a library was found before the first call. What has happened to the file since then changes nothing.
+        let closes = function.closing.as_ref().is_some_and(|c| c.name == function.name);
+        if let Some(address) = lock(&self.closers).get(lib).filter(|_| closes) {
+            return Ok(*address);
+        }
+        let found = if tanda_ffi::is_path(lib) {
             let file = tanda_core::foreign::whole(lib);
             // What is looked at is what is loaded. Windows itself reads `link/../x` as `x`, wherever the link leads.
             let path = self.library_file(&file, false)?;
-            // Asked first: whoever writes holds the tree when it waits for the table.
-            let run = self.tree().number();
-            let table = written::loading();
-            self.not_written(&table, run, &file, path.clone())?;
+            let _loading = self.loading(&file, path.clone())?;
             tanda_ffi::find(Library::File(&path), function, || self.starts(lib))?
         } else {
             tanda_ffi::find(Library::Name(lib), function, || self.starts(lib))?
         };
+        if let Some(closing) = found.closing {
+            lock(&self.closers).entry(lib.clone()).or_insert(closing);
+        }
         let mut known = lock(&self.found);
         if known.0 != now {
             *known = (now, Functions::default());
         }
-        known.1.entry(lib.clone()).or_default().insert(function.name.clone(), address);
-        Ok(address)
+        known.1.entry(lib.clone()).or_default().insert(function.name.clone(), found.function);
+        Ok(found.function)
     }
 
     fn http(&self, address: &str, ask: net::Ask) -> Result<Value, Error> {

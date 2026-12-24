@@ -354,15 +354,6 @@ fn speed() {
     time("commit of a folder of 1000 files", 1, &mut || assert_eq!(p.commit().len(), 1000));
 }
 
-/// Waits for a state, and fails only when it never comes.
-fn until(what: &str, mut there: impl FnMut() -> bool) {
-    let start = Instant::now();
-    while !there() {
-        assert!(start.elapsed() < Duration::from_secs(60), "never: {what}");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-}
-
 #[test]
 fn a_stop_ends_programs_and_takes_back_files() {
     let p = Project::with(&[("a", "0"), ("b", "0")], |o| o.seconds = None);
