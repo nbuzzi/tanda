@@ -1,4 +1,5 @@
 //! What comes in from outside: values that the program made itself, values with shared parts, the answers of a host, and its panics.
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Arc;
 use std::time::Instant;
 use tanda_embed::{Caller, Change, Error, Host, Limits, Need, Nothing, Program, Type, Value};
@@ -129,4 +130,33 @@ fn f() -> Str { read(\"x\") }\nfn g() -> Str { let mut s = \"\"; for i in 0..3 {
     assert_eq!(caller.call(&f, [], &Answers(|_| Ok(Value::str("good")))), Ok(Value::str("good")));
     let long = caller.call(&f, [], &Answers(|_| Ok(Value::str("x".repeat(1001))))).unwrap_err();
     assert_eq!(long.to_string(), "R009 the answer of the host to read: a text of more than 1000 bytes");
+}
+
+#[test]
+fn a_panic_of_the_host_leaves_nothing_behind() {
+    let program =
+        load("needs read\nfn f(xs: [Int], t: Str) -> Int { let ys = xs + [1]; let r = try { read(\"x\") }; print(\"line\"); ys.len() }");
+    let f = program.function("f", "fn([Int], Str) -> Int").unwrap();
+    let mut caller = Caller::new(&program, Limits::default());
+    let xs = Arc::new(vec![Value::Int(1); 40]);
+    for place in ["savepoint", "read", "rollback", "line"] {
+        let host = Answers(|name| match name {
+            name if name == place => panic!("a mistake"),
+            "read" => Err(Error::new("R010", "no")),
+            _ => Ok(Value::Unit),
+        });
+        let end = catch_unwind(AssertUnwindSafe(|| caller.call(&f, [Value::List(xs.clone()), Value::str("abc")], &host)));
+        assert!(end.is_err(), "{place}");
+        assert_eq!(Arc::strong_count(&xs), 1, "{place}");
+    }
+    // The arguments may panic too.
+    let mut left = 2;
+    let args = std::iter::from_fn(|| {
+        left -= 1;
+        assert!(left > 0);
+        Some(Value::List(xs.clone()))
+    });
+    assert!(catch_unwind(AssertUnwindSafe(|| caller.call(&f, args, &Nothing))).is_err());
+    assert_eq!(Arc::strong_count(&xs), 1);
+    assert_eq!(caller.call(&f, [Value::List(xs), Value::str("abc")], &Nothing), Ok(Value::Int(41)));
 }

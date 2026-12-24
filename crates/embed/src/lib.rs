@@ -6,6 +6,7 @@
 mod values;
 
 use std::collections::HashMap;
+use std::mem::take;
 use std::sync::Arc;
 use tanda_core::closest;
 use tanda_core::types::RECORDS;
@@ -180,28 +181,33 @@ impl Caller {
     /// `host` still keeps to itself are taken back, nothing of the call remains, and the next call works.
     pub fn call(&mut self, function: &Function, args: impl IntoIterator<Item = Value>, host: &dyn Host) -> Result<Value, Error> {
         self.steps = 0;
-        self.args.clear();
         let known = function.known();
         if !Arc::ptr_eq(&function.program, &self.program) {
             return Err(Error::new("R004", format!("{} belongs to another program than this caller", known.name)));
         }
+        // Out of `self` meanwhile, so that nothing is left behind when the host panics.
+        let mut all = take(&mut self.args);
         // One more than fits is enough to know.
-        self.args.extend(args.into_iter().take(known.params.len() + 1));
-        if self.args.len() != known.params.len() {
-            let (most, n) = (known.params.len(), self.args.len());
-            self.args.clear();
+        all.extend(args.into_iter().take(known.params.len() + 1));
+        if all.len() != known.params.len() {
+            let (most, n) = (known.params.len(), all.len());
+            all.clear();
+            self.args = all;
             let found = if n > most { "more".to_string() } else { n.to_string() };
             return Err(Error::new("R004", format!("{} takes {most} arguments, found {found}", known.name)));
         }
-        for (i, (arg, ty)) in self.args.iter().zip(&known.params).enumerate() {
+        for (i, (arg, ty)) in all.iter().zip(&known.params).enumerate() {
             if let Err(wrong) = check(arg, ty, &self.program.names, &self.limits) {
-                self.args.clear();
+                all.clear();
+                self.args = all;
                 return Err(wrong.error(&format!("argument {} of {}", i + 1, known.name)));
             }
         }
         let save = host.savepoint();
         let checked = Checked { host, names: &self.program.names, limits: &self.limits };
-        let result = self.machine.call(&self.program.code, function.index, self.args.drain(..), &checked, &self.limits);
+        let result = self.machine.call(&self.program.code, function.index, all.drain(..), &checked, &self.limits);
+        all.clear();
+        self.args = all;
         self.steps = self.machine.steps();
         clean(result, host, save)
     }
