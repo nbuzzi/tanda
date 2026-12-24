@@ -410,7 +410,7 @@ fn sounds() {
     has("tone(\"sine\", 440, 1).close()", &["C021"]);
     has("needs sound\nfn f(p: Playing) { p.play(1); }\n1", &["C021"]);
     has("tone(\"sine\", 440, 1).to_json()", &["C023", "Sound does not fit in JSON"]);
-    has("let m = {tone(\"sine\", 440, 1): 1};", &["C023"]);
+    has("print({(tone(\"sine\", 440, 1)): 1})", &["C023", "cannot be a key"]);
     has("\"1\".json::<Sound>()", &["C023", "cannot be read from text"]);
     let contract = errors("fn f(s: Sound) requires { s.play(1).is_playing() } { }\n1");
     assert!(contract[0].code == "C061" && contract[0].msg.contains("may not play a sound"), "{contract:?}");

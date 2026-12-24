@@ -251,7 +251,10 @@ fn a_stop_and_the_time_end_a_wait() {
     let waiting = |seconds: Option<u64>, stop: bool| {
         let p = Project::with(&[], |o| (o.sound, o.seconds) = (true, seconds));
         lock(&p.host.sounds.speaker).without_device();
-        let playing = play(&p, &tone(&p, 60.0), 1.0);
+        // On a busy computer a second may be over before anything plays, so it begins here.
+        *p.host.end.write().unwrap() = None;
+        let playing = play(&p, &ok(&p, "sound", &[wav(100, &[128; 60_000])]), 1.0);
+        *p.host.end.write().unwrap() = end_of(seconds);
         std::thread::scope(|scope| {
             let run = scope.spawn(|| call(&p, "playing.finish", one(&playing)).unwrap_err().to_string());
             if stop {
