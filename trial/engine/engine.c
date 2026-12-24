@@ -1,10 +1,9 @@
-/* See engine.h. Build: sh build.sh */
-#define _POSIX_C_SOURCE 200809L
+/* See engine.h. Build: sh build.sh, or build.bat on Windows */
 #include "engine.h"
-#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <threads.h>
 #include <time.h>
 
 enum { SOURCES = 32, QUEUE = 1 << 16, VERSION = 1 };
@@ -16,8 +15,8 @@ typedef struct {
 } Source;
 
 typedef struct {
-    pthread_t thread;
-    pthread_mutex_t lock;
+    thrd_t thread;
+    mtx_t lock;
     int closing, live;
     Source sources[SOURCES];
     int count;
@@ -65,18 +64,18 @@ static void state(Engine *e, uint32_t number) {
 
 static double since(const struct timespec *from) {
     struct timespec now;
-    clock_gettime(CLOCK_MONOTONIC, &now);
+    timespec_get(&now, TIME_UTC);
     return (now.tv_sec - from->tv_sec) + (now.tv_nsec - from->tv_nsec) / 1e9;
 }
 
 /* Fifty times a second: levels each time, counters each tenth time. */
-static void *work(void *with) {
+static int work(void *with) {
     Engine *e = with;
     struct timespec pause = {0, 20000000};
     for (uint32_t turn = 0;; turn++) {
-        nanosleep(&pause, NULL);
-        pthread_mutex_lock(&e->lock);
-        if (e->closing) { pthread_mutex_unlock(&e->lock); return NULL; }
+        thrd_sleep(&pause, NULL);
+        mtx_lock(&e->lock);
+        if (e->closing) { mtx_unlock(&e->lock); return 0; }
         uint8_t body[2 + SOURCES * 6];
         int shown = 0;
         for (int i = 0; i < e->count; i++) {
@@ -106,7 +105,7 @@ static void *work(void *with) {
                 state(e, e->last);
             }
         }
-        pthread_mutex_unlock(&e->lock);
+        mtx_unlock(&e->lock);
     }
 }
 
@@ -114,8 +113,8 @@ void *engine_open(uint32_t version) {
     if (version != VERSION) { problem = "this engine speaks version 1"; return NULL; }
     Engine *e = calloc(1, sizeof *e);
     if (!e) { problem = "no memory"; return NULL; }
-    pthread_mutex_init(&e->lock, NULL);
-    if (pthread_create(&e->thread, NULL, work, e)) { problem = "no thread"; free(e); return NULL; }
+    mtx_init(&e->lock, mtx_plain);
+    if (thrd_create(&e->thread, work, e) != thrd_success) { problem = "no thread"; free(e); return NULL; }
     problem = "";
     return e;
 }
@@ -155,7 +154,7 @@ static int32_t command(Engine *e, uint32_t kind, uint32_t number, const uint8_t 
         e->last = size == 12 && !memcmp(body + 8, "lost", 4) ? number : 0;
         e->frames = e->bytes = 0;
         e->live = 1;
-        clock_gettime(CLOCK_MONOTONIC, &e->started);
+        timespec_get(&e->started, TIME_UTC);
         state(e, number);
         return 0;
     case 5:
@@ -171,16 +170,16 @@ int32_t engine_command(void *engine, const uint8_t *message, uint32_t size) {
     Engine *e = engine;
     if (!e) return -4;
     if (size < 8 || get16(message + 2) != size - 8) return -1;
-    pthread_mutex_lock(&e->lock);
+    mtx_lock(&e->lock);
     int32_t back = command(e, get16(message), get32(message + 4), message + 8, size - 8);
-    pthread_mutex_unlock(&e->lock);
+    mtx_unlock(&e->lock);
     return back;
 }
 
 int32_t engine_poll(void *engine, uint8_t *to, uint32_t room) {
     Engine *e = engine;
     if (!e) return -4;
-    pthread_mutex_lock(&e->lock);
+    mtx_lock(&e->lock);
     size_t size = 0;
     while (size < e->used) {
         size_t next = size + 8 + get16(e->queue + size + 2);
@@ -190,18 +189,18 @@ int32_t engine_poll(void *engine, uint8_t *to, uint32_t room) {
     memcpy(to, e->queue, size);
     memmove(e->queue, e->queue + size, e->used - size);
     e->used -= size;
-    pthread_mutex_unlock(&e->lock);
+    mtx_unlock(&e->lock);
     return size;
 }
 
 int32_t engine_close(void *engine) {
     Engine *e = engine;
     if (!e) return -4;
-    pthread_mutex_lock(&e->lock);
+    mtx_lock(&e->lock);
     e->closing = 1;
-    pthread_mutex_unlock(&e->lock);
-    pthread_join(e->thread, NULL);
-    pthread_mutex_destroy(&e->lock);
+    mtx_unlock(&e->lock);
+    thrd_join(e->thread, NULL);
+    mtx_destroy(&e->lock);
     free(e);
     /* So that a test can see that it was closed. */
     const char *file = getenv("ENGINE_CLOSED");

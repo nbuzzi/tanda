@@ -14,19 +14,24 @@
 #ifndef ENGINE_H
 #define ENGINE_H
 #include <stdint.h>
+#ifdef _WIN32
+#define API __declspec(dllexport)
+#else
+#define API
+#endif
 
 /* Null when it cannot open, and then engine_error() says why. */
-void *engine_open(uint32_t version);
-const char *engine_error(void);
+API void *engine_open(uint32_t version);
+API const char *engine_error(void);
 /* 0, or below 0 when the command is not accepted: -1 broken, -2 unknown source, -3 not now, -4 closed. */
-int32_t engine_command(void *engine, const uint8_t *message, uint32_t size);
+API int32_t engine_command(void *engine, const uint8_t *message, uint32_t size);
 /* Writes as many whole events as fit and gives back their bytes; 0 when there is nothing. */
-int32_t engine_poll(void *engine, uint8_t *to, uint32_t room);
+API int32_t engine_poll(void *engine, uint8_t *to, uint32_t room);
 /* Ends what is going on. Its last events are lost. */
-int32_t engine_close(void *engine);
+API int32_t engine_close(void *engine);
 
 /* Only to measure what a call costs. */
-void engine_nothing(void);
-uint32_t engine_take(const uint8_t *from, uint32_t size);
-uint32_t engine_give(uint8_t *to, uint32_t size);
+API void engine_nothing(void);
+API uint32_t engine_take(const uint8_t *from, uint32_t size);
+API uint32_t engine_give(uint8_t *to, uint32_t size);
 #endif

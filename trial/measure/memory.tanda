@@ -1,4 +1,4 @@
-// 100,000 turns of the app without waiting, and a line at each 10,000, where measure.py looks at the memory.
+// 100,000 turns of the app without waiting, and a line after 1,000 and at each 10,000, where measure.py looks at the memory.
 use "messages.tanda";
 use "engine.tanda";
 use "settings.tanda";
@@ -22,7 +22,8 @@ for i in 1..=100000 {
     if i % 1000 == 0 { send(engine, show_source(n, 77, true)); }
   };
   if i % 1000 == 0 { store_settings("settings.json", Settings { kbit: 1000 + i / 1000, ..set }); }
-  if i % 10000 == 0 { print(f"{i}"); }
+  // The pause is for measure.py, which looks at the memory when it reads the line.
+  if i == 1000 || i % 10000 == 0 { print(f"turn {i}"); wait(0.2); }
 }
 engine_close(engine);
 state.frames
