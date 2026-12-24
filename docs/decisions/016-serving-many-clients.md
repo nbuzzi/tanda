@@ -48,7 +48,7 @@ The patterns are those of `tanda-web`: a word wins over `{id}`, and `{id}` over 
 | begins with `s: State` | a copy, with nothing in it that could still be taken back (section 4) | **beside** the others, up to 16 at once |
 | has no state | | beside the others |
 
-**What runs in turn may not wait for anybody.** `get`, `post`, `request`, `connect`, plain sockets, `exec`, `wait`, a library and `password_hash` are an error of the checker there, because everybody would wait too. The review asked for a warning. It is an error because the checker has no warnings, because a pair is always there instead, and because then
+**What runs in turn may not wait for anybody.** `get`, `post`, `request`, `connect`, plain sockets, `exec`, `wait`, a library and `password_hash` are an error of the checker there, because everybody would wait too. The review asked for a warning. It is an error (decided) because the checker has no warnings, because a pair is always there instead, and because then
 every function in turn can be taken back without a rest, which section 4 needs.
 
 **A pair** `(work, store)` is that way out: slow work whose result changes the state. `work` always runs beside, also with `exec` or a library, and changes no files. Its result is the last argument of `store`, which runs in turn: `"POST /login": (check, enter)`, `"EVERY 1 min": (fetch, store)`. When `work` fails or refuses, `store` does not run.
@@ -579,8 +579,10 @@ So the state in memory never has something in it that the disk refused, and no c
 
 ### Kill, power cut, undo, stop
 
-- **Killed before the end of step 4:** no answer of this group went out, and every file is whole, as after a `save()` that was cut. But some files may be new and others old, and now they can be those of several functions. A server is started again by a script, and nobody is there who types `tanda undo`. So one thing is added: **before a program
-  with `serve` begins, a group that was cut and is the last thing that was written here is taken back,** with a line that says so. This happens before its first statement, because it reads its state there. When somebody changed the files since, nothing is touched and the line names them. So after a new start all functions of a group are there, or none.
+- **Killed before the end of step 4:** no answer of this group went out, and every file is whole, as after a `save()` that was cut. But some files may be new and others old, and now they can be those of several functions. A server is started again by a script, and nobody is there who types `tanda undo`. So one thing is added (decided): **before a program
+  with `serve` begins, a group of the same program that was cut is taken back,** with a line that says so. This happens before its first statement, because it reads its state there. The same program is the same file, or the same text when it has no file. A group of another program is not touched, and there is the note of today.
+  **When somebody has changed one of its files since, the server does not begin,** because its state would come from half a group. It says which file and what to do: `R010 tasks.json was changed after this server was killed in the middle of writing it. Its old contents are in .tanda/undo/<run>. Make the files right, and delete that folder to begin with them as they are`.
+  So a server that begins after a kill has all functions of a group in its files, or none, or what a person has decided.
 - **Killed after step 4 and before step 6:** the changes are on the disk, and the clients do not know it. That is so with one save for each too, and in every server.
 - **`tanda undo`** takes back a whole group, and not one function out of it: it goes in larger steps, and with the 20 that are kept also further. What it goes back to was on the disk once, with all its answers sent, and it refuses files that somebody changed since, as today. What a program did that `exec` started beside is not in it.
 - **Stop:** no new event, the group is saved, its answers go out, and then `serve` returns. When the 5 seconds end before that, the changes of the group are taken back, and nobody had an answer.
@@ -613,7 +615,7 @@ Read on that branch as it is today (`crates/host/src`):
 | `Run::apply`, `revert`, the journal | As they are. One journal for each group |
 | `Run::settle` | **It drops its errors** (`let _ = disk::settle`), because a started program may have taken the file away. An answer promises more: an error for a file that is still there has to fail the save, before `floor` moves, so that `rollback` can still take it back. This would be right for `save()` too |
 | `Lock::take` | As it is, with an end after 30 s through `going` |
-| `look_at_cut`, `undo` | The journal needs a field that says that it is of a group. `look_at_cut` makes a normal run of one that was cut when all old contents are there. For a group it has to remember that it was cut, so that the next start finds it |
+| `look_at_cut`, `undo` | The journal needs a field that says that it is of a group, and of which program. `look_at_cut` makes a normal run of one that was cut when all old contents are there. For a group it has to remember that it was cut, so that the next start finds it |
 | `LocalHost::change()` | `save` holds it to the end, so a read beside waits. The thread with the connections never asks the tree: it reads the files of a folder from the disk, and may give one that a failed save takes back a moment later |
 
 It is tested with `trouble::step` and `trouble::point`, which can fail or end the process at every step of a save: at each of them, for groups of three functions with one file, with three files and with a stranger who changes the second, the answers that went out are compared with the files after a new start.
@@ -710,6 +712,7 @@ What the client sent is shown only with the characters that an address can have,
 - **All of them are part of step 1.** Without them a program makes its tokens from `clock()`, and its passwords with one `sha256`. They work in every program, need no `needs`, and cannot stand in a contract.
 - **Nothing is written by us.** Random bytes: `getrandom` 0.4.4, which asks the kernel on Linux and `ProcessPrng` on Windows. Password: PBKDF2 with HMAC-SHA-256 from `aws-lc-rs` 1.20.0, which `rustls` brings. Both are in `Cargo.lock`, and each is one line in `crates/host/Cargo.toml`. `argon2`, which uses memory too and is harder to attack, is not there. The text begins with
   the name and the number of rounds, so a better one can come later and old ones still fit. HMAC: from `aws-lc-rs` too. `tanda-embed` asks its host for all of them.
+- **PBKDF2 for now** (decided). Kind and rounds are read from the stored text, never assumed.
 - **600,000 rounds,** which OWASP recommends for this kind. With Python this took 385 to 599 ms on one busy Windows computer. This is why `password_hash` and `password_fits` are an error in turn, and count among those that reach out: 12 at once, and not 16.
 - **Tests stay the same:** in a `test`, `random_bytes` gives a fixed row that begins again with each test, the SHA-256 of 0, 1, 2 and so on. So two tokens of a test differ, and are the same on every computer. A password has 1 round there. Inside of `par_map` in a test it is R011, because the order is not fixed. When the system gives nothing, it is R010 and never a weaker number.
 - It is not for dice in a game: those want a row that can be repeated, from a number that the program chooses.
