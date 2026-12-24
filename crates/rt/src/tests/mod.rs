@@ -4,6 +4,7 @@ mod calls;
 mod convert;
 mod enter;
 mod limits;
+mod memory;
 mod texts;
 
 use crate::heap::{self, count, len};
