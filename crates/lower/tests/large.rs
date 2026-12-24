@@ -39,14 +39,20 @@ fn code_grows_with_the_program() {
     grows(|n| format!("let t = args(); {}", lines(n, |i| format!("let x{i} = t[{i}] + \"a\";"))), 250, 5);
     grows(|n| format!("let mut t = \"\"; {} t", lines(n, |i| format!("t += str({i});"))), 250, 5);
     grows(|n| format!("let mut xs = [\"\"]; {} xs", lines(n, |i| format!("if xs.len() > {i} {{ xs.push(str({i})); }}"))), 250, 5);
-    grows(|n| format!("fn f(x: Str) -> Int {{ {} 0 }} f(\"\")", lines(n, |i| format!("if x == \"{i}\" {{ return x.int() + {i}; }}"))), 250, 5);
+    grows(
+        |n| format!("fn f(x: Str) -> Int {{ {} 0 }} f(\"\")", lines(n, |i| format!("if x == \"{i}\" {{ return x.int() + {i}; }}"))),
+        250,
+        5,
+    );
     grows(|n| format!("[{}]", lines(n, |i| format!("str({i}),"))), 250, 5);
 }
 
 #[test]
 fn many_variables() {
     // Each one is read last after all others were made.
-    let first = |n| format!("{}{}", lines(n, |i| format!("let x{i} = str({i});")), lines(n, |i| format!("print(x{i} + \"a\"); let y{i} = [x{i}];")));
+    let first = |n| {
+        format!("{}{}", lines(n, |i| format!("let x{i} = str({i});")), lines(n, |i| format!("print(x{i} + \"a\"); let y{i} = [x{i}];")))
+    };
     grows(first, 100, 5);
     module(&first(3000));
 }
@@ -54,11 +60,22 @@ fn many_variables() {
 #[test]
 fn nested_deeply() {
     for (open, inside, close) in [
-        ("(1 + ", "1", ")"), ("[", "1", "]"), ("if n > 1 { ", "n", " } else { 0 }"), ("{ let a = ", "n", "; a }"), ("Some(", "n", ")"), ("half(", "n", ")"), ("(n, ", "\"\"", ")"),
-        ("match n { 1 => ", "n", ", _ => 0 }"), ("try { ", "n", " }"), ("[n].map(|x| ", "x", ")"), ("f\"{", "n", "}\""),
-        ("while n > 5 { ", "", " }"), ("(\"a\" + str(", "n", "))"),
+        ("(1 + ", "1", ")"),
+        ("[", "1", "]"),
+        ("if n > 1 { ", "n", " } else { 0 }"),
+        ("{ let a = ", "n", "; a }"),
+        ("Some(", "n", ")"),
+        ("half(", "n", ")"),
+        ("(n, ", "\"\"", ")"),
+        ("match n { 1 => ", "n", ", _ => 0 }"),
+        ("try { ", "n", " }"),
+        ("[n].map(|x| ", "x", ")"),
+        ("f\"{", "n", "}\""),
+        ("while n > 5 { ", "", " }"),
+        ("(\"a\" + str(", "n", "))"),
     ] {
-        let source = |n: usize| format!("fn half(n: Int) -> Int {{ n / 2 }} let n = 3; let r = {}{inside}{};", open.repeat(n), close.repeat(n));
+        let source =
+            |n: usize| format!("fn half(n: Int) -> Int {{ n / 2 }} let n = 3; let r = {}{inside}{};", open.repeat(n), close.repeat(n));
         // As deep as the parser lets it be
         let deepest = (1..=200).rev().find(|n| deep(|| checked(&source(*n)).is_some())).unwrap();
         assert!(deepest > 30, "{open} {deepest}");

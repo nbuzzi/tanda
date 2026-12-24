@@ -127,14 +127,60 @@ fn everything_that_costs() {
 fn whole_numbers() {
     let min = "let min = -9223372036854775807 - 1; let max = 9223372036854775807;";
     for source in [
-        "max + 1", "1 + max", "-1 + min", "min + -1", "min - 1", "max - -1", "min - max", "max - min", "max * 2", "2 * max", "max * min", "-min", "--max",
-        "1 / 0", "let z = 0; 5 / z", "let z = 0; 5 % z", "7 % 0", "min / -1", "min % -1", "let n = -1; min / n", "let n = -1; min % n", "let n = -1; 7 / n",
-        "7 / -2", "-7 / 2", "-7 % 2", "7 % -2", "let n = -2; (7 / n, 7 % n, -7 / n, -7 % n)", "max + 5000000000", "5000000000 + max", "min - 5000000000",
-        "let mut x = max; x += 1;", "let mut x = min; x -= 1;", "let mut x = min; x -= -1; x += -5;", "let mut x = max; x *= 2;", "let mut x = 1; x /= 0;",
-        "let mut x = 1; x %= 0;", "let mut p = {x: max}; p.x += 1;", "let mut p = [max]; p[0] -= -1;", "let mut p = [min]; p[0] /= -1;",
-        "let mut p = {:}; p[\"a\"] = max; p[\"a\"] += 1;", "0..=max", "for i in 0..=max { }", "let xs = [1, 2]; xs[0..=max]", "for i in max - 1..max { print(i); }",
-        "min.abs()", "max.abs()", "(-5).abs()", "(min(3, 4), max(3, 4), min(4, 3), max(4, 3))", "min..max", "(min..max).sum()", "max.float()",
-        "(1 < 2, 2 <= 2, 3 > 4, 4 >= 4, 5 == 5, 5 != 5)", "true < false", "(true <= true, false > true, true == true, true != false)",
+        "max + 1",
+        "1 + max",
+        "-1 + min",
+        "min + -1",
+        "min - 1",
+        "max - -1",
+        "min - max",
+        "max - min",
+        "max * 2",
+        "2 * max",
+        "max * min",
+        "-min",
+        "--max",
+        "1 / 0",
+        "let z = 0; 5 / z",
+        "let z = 0; 5 % z",
+        "7 % 0",
+        "min / -1",
+        "min % -1",
+        "let n = -1; min / n",
+        "let n = -1; min % n",
+        "let n = -1; 7 / n",
+        "7 / -2",
+        "-7 / 2",
+        "-7 % 2",
+        "7 % -2",
+        "let n = -2; (7 / n, 7 % n, -7 / n, -7 % n)",
+        "max + 5000000000",
+        "5000000000 + max",
+        "min - 5000000000",
+        "let mut x = max; x += 1;",
+        "let mut x = min; x -= 1;",
+        "let mut x = min; x -= -1; x += -5;",
+        "let mut x = max; x *= 2;",
+        "let mut x = 1; x /= 0;",
+        "let mut x = 1; x %= 0;",
+        "let mut p = {x: max}; p.x += 1;",
+        "let mut p = [max]; p[0] -= -1;",
+        "let mut p = [min]; p[0] /= -1;",
+        "let mut p = {:}; p[\"a\"] = max; p[\"a\"] += 1;",
+        "0..=max",
+        "for i in 0..=max { }",
+        "let xs = [1, 2]; xs[0..=max]",
+        "for i in max - 1..max { print(i); }",
+        "min.abs()",
+        "max.abs()",
+        "(-5).abs()",
+        "(min(3, 4), max(3, 4), min(4, 3), max(4, 3))",
+        "min..max",
+        "(min..max).sum()",
+        "max.float()",
+        "(1 < 2, 2 <= 2, 3 > 4, 4 >= 4, 5 == 5, 5 != 5)",
+        "true < false",
+        "(true <= true, false > true, true == true, true != false)",
         "3 * 4 - 2 * 5 + 7 / 2 % 2",
     ] {
         same(&format!("{min}\n{source}"));
@@ -151,9 +197,15 @@ fn floats() {
         "(nan, 1.0) == (nan, 1.0)",
         "([nan] < [nan], (nan, 1) <= (nan, 1), (1, nan) < (2, nan), [1.0] >= [nan], [z] == [-z])",
         "(x.sqrt(), (-x).sqrt(), (-x).abs(), n.float(), n + x, x * n, x.floor(), x.round(), x.pow(2.0), x.sin())",
-        "inf.floor()", "nan.round()", "let mut y = x; y += 1; y *= 2.0; y -= 0.5; y /= 3.0; y %= 0.3; y",
-        "[nan, inf, -inf, z, -z, x].sort()", "[3.0, nan, 1.0].min_by(|x| x)", "(min(nan, 1.0), max(1.0, nan), min(z, -z))",
-        "let j: Json = nan; j", "let j: Json = x; j == 1.5", "f\"{x} {nan} {inf} {z:.2} {x:>8}\"",
+        "inf.floor()",
+        "nan.round()",
+        "let mut y = x; y += 1; y *= 2.0; y -= 0.5; y /= 3.0; y %= 0.3; y",
+        "[nan, inf, -inf, z, -z, x].sort()",
+        "[3.0, nan, 1.0].min_by(|x| x)",
+        "(min(nan, 1.0), max(1.0, nan), min(z, -z))",
+        "let j: Json = nan; j",
+        "let j: Json = x; j == 1.5",
+        "f\"{x} {nan} {inf} {z:.2} {x:>8}\"",
         "let mut p = {x: 1.0, y: 2.0}; p.x += p.y; p.y = p.x * p.x; p",
     ] {
         same(&format!("{data}\n{source}"));
@@ -197,10 +249,23 @@ let mut m = {\"a\": [1], \"b\": [2, 3]}; let mut deep = {k: {\"x\": [p]}, n: (1,
 fn deep_data() {
     let data = "let mut j: Json = 1; for _ in 0..255 { let k: Json = [j]; j = k; } let mut js: [Json] = [1, \"b\"]; let mut r = {j: js, one: js[0]};\n";
     for source in [
-        "js[0] = j; js", "js[0] = j[0]; js.len()", "js[0] = [j]; js", "r.one = [j]; r.one.list().len()", "r.j[1] = j; r", "r.j[1] = j[0]; r.j.len()",
-        "js[0].set(\"a\", 1);", "let mut o = \"{}\".json(); o[\"a\"] = j; o", "let mut o = \"{}\".json(); o.set(\"a\", j[0]); o.set(\"b\", j);",
-        "let mut os = [\"{}\".json()]; os[0].set(\"a\", j[0]);", "let mut os = [\"{}\".json()]; os[0].set(\"a\", j[0][0]); os.len()", "let mut m = {\"a\": js}; m[\"a\"][0] = j;",
-        "let x: Json = [[j]]; x", "let x: Json = {a: j}; x", "js[5] = j;", "js.push(j); js.len()", "let x: Json = js; js[0] = x; js[1] = js[0]; js",
+        "js[0] = j; js",
+        "js[0] = j[0]; js.len()",
+        "js[0] = [j]; js",
+        "r.one = [j]; r.one.list().len()",
+        "r.j[1] = j; r",
+        "r.j[1] = j[0]; r.j.len()",
+        "js[0].set(\"a\", 1);",
+        "let mut o = \"{}\".json(); o[\"a\"] = j; o",
+        "let mut o = \"{}\".json(); o.set(\"a\", j[0]); o.set(\"b\", j);",
+        "let mut os = [\"{}\".json()]; os[0].set(\"a\", j[0]);",
+        "let mut os = [\"{}\".json()]; os[0].set(\"a\", j[0][0]); os.len()",
+        "let mut m = {\"a\": js}; m[\"a\"][0] = j;",
+        "let x: Json = [[j]]; x",
+        "let x: Json = {a: j}; x",
+        "js[5] = j;",
+        "js.push(j); js.len()",
+        "let x: Json = js; js[0] = x; js[1] = js[0]; js",
     ] {
         same(&format!("{data}{source}"));
     }
@@ -251,8 +316,15 @@ fn contracts() {
 { if x == \"early\" { return [x]; } if x == \"odd\" { return xs + [\"other\"]; } xs + [x] }
 fn first(xs: [Str]) -> Option<Str> ensures result != Some(\"no\") { let x = xs.first()?; Some(x) }\n";
     for source in [
-        "add([\"a\"], \"b\")", "add([], \"\")", "add([\"a\", \"b\", \"c\"], \"b\")", "add([], \"early\")", "add([\"a\"], \"early\")", "add([\"a\"], \"odd\")",
-        "(first([]), first([\"a\"]))", "first([\"no\"])", "try { add([\"a\"], \"early\") }",
+        "add([\"a\"], \"b\")",
+        "add([], \"\")",
+        "add([\"a\", \"b\", \"c\"], \"b\")",
+        "add([], \"early\")",
+        "add([\"a\"], \"early\")",
+        "add([\"a\"], \"odd\")",
+        "(first([]), first([\"a\"]))",
+        "first([\"no\"])",
+        "try { add([\"a\"], \"early\") }",
     ] {
         everywhere(&format!("{data}{source}"));
     }
@@ -306,9 +378,13 @@ fn options_and_results() {
 let list = Some([1, 2]); let unit = Some(()); let two: Option<(Int, Str)> = Some((1, \"b\"));\n";
     for source in [
         "(some.is_some(), none.is_some(), some.is_none(), none.is_none(), ok.is_ok(), err.is_ok(), ok.is_err(), err.is_err())",
-        "(some.or(\"b\"), none.or(\"b\"), n.or(5), ok.or(\"y\"), err.or(\"y\"), list.or([]))", "(some.ok_or(1), none.ok_or(2), n.ok_or(\"e\"), two.ok_or([5]))",
-        "(ok.ok(), ok.err(), err.ok(), err.err())", "(some == none, some == Some(\"a\"), n == Some(3), unit == Some(()), two == Some((1, \"b\")), ok == err)",
-        "[none, some, none, some].unique()", "(some, none, n, ok, err, list, unit, two)", "f\"{some} {none} {n} {ok} {err} {two}\"",
+        "(some.or(\"b\"), none.or(\"b\"), n.or(5), ok.or(\"y\"), err.or(\"y\"), list.or([]))",
+        "(some.ok_or(1), none.ok_or(2), n.ok_or(\"e\"), two.ok_or([5]))",
+        "(ok.ok(), ok.err(), err.ok(), err.err())",
+        "(some == none, some == Some(\"a\"), n == Some(3), unit == Some(()), two == Some((1, \"b\")), ok == err)",
+        "[none, some, none, some].unique()",
+        "(some, none, n, ok, err, list, unit, two)",
+        "f\"{some} {none} {n} {ok} {err} {two}\"",
     ] {
         everywhere(&format!("{data}{source}"));
     }
@@ -319,7 +395,9 @@ let list = Some([1, 2]); let unit = Some(()); let two: Option<(Int, Str)> = Some
 fn large_values() {
     let fields: String = (0..20).map(|i| format!("f{i}: {}, ", if i % 3 == 0 { "Str" } else { "Int" })).collect();
     let values: String = (0..20).map(|i| if i % 3 == 0 { format!("f{i}: \"t{i}\", ") } else { format!("f{i}: {i}, ") }).collect();
-    let data = format!("struct Big {{ {fields} }} let big = Big {{ {values} }}; let mut b = big; struct Around {{ big: Big, n: Int, o: Option<Big> }}\n");
+    let data = format!(
+        "struct Big {{ {fields} }} let big = Big {{ {values} }}; let mut b = big; struct Around {{ big: Big, n: Int, o: Option<Big> }}\n"
+    );
     for source in [
         "b.f0 = \"new\"; b.f1 += 5; b.f3 += \"more\"; (big, b)", "let c = Big { f0: \"x\", ..big }; let d = Big { f1: 9, f3: c.f0, ..b }; (c.f0, d.f1, d.f3, b.f3)",
         "let mut xs = [big, b]; xs[0].f0 = \"q\"; xs[1].f2 = xs[0].f2 + 1; (big.f0, xs)", "big == b", "[big, b].map(|x| x.f0 + x.f3)",

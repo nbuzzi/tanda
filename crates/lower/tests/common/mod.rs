@@ -55,13 +55,8 @@ pub fn native(program: &hir::Program, main: &hir::Func, host: &dyn Host, limits:
 pub fn run(lowered: &Lowered, result: &Type, host: &dyn Host, limits: &Limits) -> Out {
     let Lowered { module, tables } = lowered;
     let ty = tables.types.find(result).expect("the type of the result");
-    let limits = tanda_rt::Limits {
-        seconds: limits.seconds,
-        items: limits.items,
-        depth: limits.depth,
-        bytes: limits.bytes,
-        steps: limits.steps,
-    };
+    let limits =
+        tanda_rt::Limits { seconds: limits.seconds, items: limits.items, depth: limits.depth, bytes: limits.bytes, steps: limits.steps };
     let checks = tanda_rt::Checks { keep: true, fail_at: None };
     let mut run = tanda_rt::Run::new(module, tables, host, &limits, &checks);
     let mut code = interp::Run::new(module, &tanda_rt::FUNCTIONS).unwrap();

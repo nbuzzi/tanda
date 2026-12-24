@@ -215,7 +215,15 @@ impl<'e> Lower<'e> {
     }
 
     /// Puts a value, or what `op` makes of the old one and it, in a place that is inside of a variable. It takes the value from `held`.
-    fn set(&mut self, place: &'e Place, indexes: &[(u32, Vec<Val>)], op: Option<BinOp>, value: &'e Expr, new: &[Val], mark: usize) -> Option<()> {
+    fn set(
+        &mut self,
+        place: &'e Place,
+        indexes: &[(u32, Vec<Val>)],
+        op: Option<BinOp>,
+        value: &'e Expr,
+        new: &[Val],
+        mark: usize,
+    ) -> Option<()> {
         let mut spot = self.walk(place, indexes, value.ty == Type::Json)?;
         if !spot.rest.is_empty() {
             let what = What::Set(spot.path(), op);
@@ -371,11 +379,7 @@ impl<'e> Lower<'e> {
     fn block_in(&mut self, spot: &mut Spot, old: Val, good: Val, rare: impl FnOnce(&mut Self, &mut Spot) -> Val) -> Val {
         let (bad, next) = (self.b.cold(), self.b.next());
         self.b.param(next, Kind::Ptr);
-        self.b.end(End::Branch(
-            good,
-            To { block: next, args: vec![old] },
-            To { block: bad, args: vec![] },
-        ));
+        self.b.end(End::Branch(good, To { block: next, args: vec![old] }, To { block: bad, args: vec![] }));
         self.b.go_to(bad);
         let new = rare(self, spot);
         if spot.memory.is_some() {
@@ -448,11 +452,7 @@ impl<'e> Lower<'e> {
         let good = self.b.cmp(Cmp::Ult, at, len);
         let (other, next) = (self.b.cold(), self.b.next());
         self.b.param(next, Kind::Int);
-        self.b.end(End::Branch(
-            good,
-            To { block: next, args: vec![at] },
-            To { block: other, args: vec![] },
-        ));
+        self.b.end(End::Branch(good, To { block: next, args: vec![at] }, To { block: other, args: vec![] }));
         self.b.go_to(other);
         // Without a sign, one past the end only gets larger, and one before the beginning stays large.
         let back = self.b.one(Op::Bin(IntOp::Add, at, len), Kind::Int);

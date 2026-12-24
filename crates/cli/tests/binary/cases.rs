@@ -32,22 +32,29 @@ fn read(text: &str) -> Vec<Case<'_>> {
     parts.map(case).collect()
 }
 
-fn answer(case: &Case) -> String {
+fn answer(case: &Case, native: bool) -> String {
     let dir = project();
     let mut args = case.options.clone();
+    if native {
+        args.push("--native");
+    }
     args.extend(["-e", case.code.trim_end()]);
     let out = tanda(dir.path(), &args);
     format!("--- {}\n{}{}", out.code, out.out, out.err).trim_end_matches('\n').to_string()
 }
 
 fn run(file: &str) {
+    compare(file, false)
+}
+
+fn compare(file: &str, native: bool) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/binary/cases").join(file);
     let text = std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
     let cases = read(&text);
-    let bless = std::env::var_os("TANDA_BLESS").is_some();
+    let bless = !native && std::env::var_os("TANDA_BLESS").is_some();
     let (mut new, mut wrong) = (String::new(), String::new());
     for case in &cases {
-        let found = answer(case);
+        let found = answer(case, native);
         let options = if case.options.is_empty() { String::new() } else { format!(" | {}", case.options.join(" ")) };
         writeln!(new, "=== {}{options}\n{}\n{found}\n", case.name, case.code.trim_end()).unwrap();
         if found != case.expected {
@@ -96,6 +103,49 @@ fn output() {
 #[test]
 fn faults_of_the_old_language() {
     run("old-faults.txt");
+}
+
+/// The same answers, byte by byte, from code of the processor. With `TANDA_NATIVE=interpreter` they come from the interpreter of the IR.
+#[cfg(target_arch = "x86_64")]
+mod native {
+    use super::compare;
+
+    #[test]
+    fn a_program_and_habits() {
+        compare("section-1-and-habits.txt", true);
+    }
+    #[test]
+    fn text_of_a_program() {
+        compare("text.txt", true);
+    }
+    #[test]
+    fn types() {
+        compare("types.txt", true);
+    }
+    #[test]
+    fn expressions() {
+        compare("expressions.txt", true);
+    }
+    #[test]
+    fn refused() {
+        compare("refused.txt", true);
+    }
+    #[test]
+    fn fails() {
+        compare("fails.txt", true);
+    }
+    #[test]
+    fn effects() {
+        compare("effects.txt", true);
+    }
+    #[test]
+    fn output() {
+        compare("output.txt", true);
+    }
+    #[test]
+    fn faults_of_the_old_language() {
+        compare("old-faults.txt", true);
+    }
 }
 
 /// An agent relies on the codes, so each one is shown at least once with its whole message.

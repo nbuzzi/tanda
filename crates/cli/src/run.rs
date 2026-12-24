@@ -246,6 +246,37 @@ fn limits(set: &Settings) -> Limits {
     Limits { seconds: set.seconds, steps: set.steps.unwrap_or(u64::MAX), ..Limits::default() }
 }
 
+/// Runs the statements of a program, or one of its tests, in the interpreter or as code of the processor.
+fn execute(program: &hir::Program, test: Option<usize>, host: &dyn Host, set: &Settings) -> Result<Value, Error> {
+    let limits = limits(set);
+    if set.native {
+        use tanda_native::Start;
+        let Limits { seconds, items, depth, bytes, steps } = limits;
+        let limits = tanda_native::Limits { seconds, items, depth, bytes, steps };
+        return tanda_native::run(program, test.map_or(Start::Main, Start::Test), host, &limits, &native_options()).0;
+    }
+    match test {
+        None => tanda_vm::run(program, host, &limits),
+        Some(index) => tanda_vm::run_test(program, index, host, &limits).map(|()| Value::Unit),
+    }
+}
+
+/// In a debug build `TANDA_NATIVE` can ask for the interpreter of the IR, or for no memory from the n-th request on: `interpreter`,
+/// `memory=17`, or both with a comma.
+fn native_options() -> tanda_native::Options {
+    let mut options = tanda_native::Options::default();
+    if cfg!(debug_assertions) {
+        for word in std::env::var("TANDA_NATIVE").unwrap_or_default().split(',') {
+            match word.strip_prefix("memory=") {
+                Some(n) => options.checks.fail_at = n.parse().ok(),
+                None if word == "interpreter" => options.engine = tanda_native::Engine::Interpreter,
+                None => {}
+            }
+        }
+    }
+    options
+}
+
 /// Runs a program. `view` turns its value into what is shown, before anything is written: a value that cannot be shown changes nothing.
 pub fn run<T: Send>(source: &str, set: &Settings, mode: Mode, job: &Job, view: fn(&Value) -> Result<T, Error>) -> Report<T> {
     let work = || {
@@ -261,7 +292,7 @@ pub fn run<T: Send>(source: &str, set: &Settings, mode: Mode, job: &Job, view: f
         let end = door
             .declare(&program.needs)
             .and_then(|()| job.begin(&host))
-            .and_then(|()| tanda_vm::run(&program, &door, &limits(set)))
+            .and_then(|()| execute(&program, None, &door, set))
             .and_then(|value| view(&value))
             .and_then(|shown| job.last(|| host.commit()).map(|changes| (shown, changes)));
         let end = end.map_err(|error| failed(error, job, source));
@@ -299,13 +330,11 @@ pub fn tests(source: &str, set: &Settings, job: &Job) -> Result<Vec<Tested>, Fai
         for (index, (name, _)) in program.tests.iter().enumerate() {
             let host = Arc::new(LocalHost::new(options(set, Mode::default())).map_err(|e| Problem::error(e, source))?);
             let door = Door(&host, job);
-            let end = door
-                .declare(&program.needs)
-                .and_then(|()| job.begin(&host))
-                .and_then(|()| tanda_vm::run_test(&program, index, &door, &limits(set)));
+            let end =
+                door.declare(&program.needs).and_then(|()| job.begin(&host)).and_then(|()| execute(&program, Some(index), &door, set));
             let problem = match (end, job.undo()) {
-                (Err(error), _) | (Ok(()), Err(error)) => Some(Problem::error(error, source)),
-                (Ok(()), Ok(())) => None,
+                (Err(error), _) | (Ok(_), Err(error)) => Some(Problem::error(error, source)),
+                (Ok(_), Ok(())) => None,
             };
             out.push(Tested { name: name.clone(), printed: host.printed(), problem });
         }

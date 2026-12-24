@@ -28,7 +28,8 @@ fn loops_of_numbers_do_not_call_the_runtime() {
         let mut found = 0;
         for (at, func) in module.funcs.iter().enumerate() {
             // `energy` runs once, and has lists of its own.
-            let all: Vec<usize> = if func.name == "fib" { (0..func.blocks.len()).filter(|b| !func.blocks[*b].cold).collect() } else { loops(func) };
+            let all: Vec<usize> =
+                if func.name == "fib" { (0..func.blocks.len()).filter(|b| !func.blocks[*b].cold).collect() } else { loops(func) };
             for b in all.into_iter().filter(|_| func.name != "energy") {
                 found += 1;
                 for inst in &func.blocks[b].insts {

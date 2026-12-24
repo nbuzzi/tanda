@@ -1,0 +1,145 @@
+//! Runs a checked program as code of the processor: `lower` makes the IR, `x64` the code, and `rt` is what the code calls. The answer is the
+//! one of `tanda_vm::run`: the same value or error, and the same number of steps.
+#[cfg(target_arch = "x86_64")]
+mod machine;
+#[cfg(target_arch = "x86_64")]
+mod memory;
+mod stack;
+#[cfg(test)]
+mod tests;
+
+use machine::Machine;
+use tanda_core::{hir, Error, Host, Type, Value};
+use tanda_ir::abi::STACK_ROOM;
+use tanda_lower::Lowered;
+use tanda_rt::Run;
+pub use tanda_rt::{Checks, Limits};
+
+/// What of a program to run
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Start {
+    /// The statements outside of functions
+    Main,
+    /// One `test`, by its position
+    Test(usize),
+}
+
+/// How to run the IR
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Engine {
+    /// As code of the processor
+    Machine,
+    /// Operation by operation, slowly: it tells a mistake of `lower` or of the runtime from one in the machine code.
+    Interpreter,
+}
+
+#[derive(Debug, Clone)]
+pub struct Options {
+    pub engine: Engine,
+    /// Only in a debug build, or with the feature `checks` of `tanda-rt`
+    pub checks: Checks,
+}
+
+impl Default for Options {
+    /// A debug build looks for blocks that are left, freed twice or used after they were freed.
+    fn default() -> Self {
+        Options { engine: Engine::Machine, checks: Checks { keep: cfg!(debug_assertions), fail_at: None } }
+    }
+}
+
+/// Runs a program and gives its value and the steps that it took, up to the error when there is one. The caller calls `declare` before and
+/// `commit` after.
+pub fn run(program: &hir::Program, start: Start, host: &dyn Host, limits: &Limits, options: &Options) -> (Result<Value, Error>, u64) {
+    let work = |stack_end| {
+        let compiled = match Compiled::new(program, start, options.engine) {
+            Ok(compiled) => compiled,
+            Err(error) => return (Err(error), 0),
+        };
+        compiled.run(stack_end, host, limits, options)
+    };
+    stack::with_enough(work).unwrap_or_else(|e| (Err(Error::new("R009", format!("the system gives no thread to run in: {e}"))), 0))
+}
+
+struct Compiled {
+    ir: Lowered,
+    /// The position of the type of the result
+    result: u32,
+    /// None for the interpreter
+    machine: Option<Machine>,
+}
+
+impl Compiled {
+    fn new(program: &hir::Program, start: Start, engine: Engine) -> Result<Compiled, Error> {
+        let main = match start {
+            Start::Main => &program.main,
+            Start::Test(i) => &program.tests.get(i).ok_or_else(|| Error::new("R002", format!("there is no test {i}")))?.1,
+        };
+        let ir = tanda_lower::lower(program, main)?;
+        Compiled::of(ir, &main.result, engine)
+    }
+
+    fn of(ir: Lowered, result: &Type, engine: Engine) -> Result<Compiled, Error> {
+        let result = ir.tables.types.find(result).ok_or_else(|| mistake("the type of the result is not there"))?;
+        let machine = match engine {
+            Engine::Machine => Some(Machine::new(&ir.module)?),
+            Engine::Interpreter => None,
+        };
+        Ok(Compiled { ir, result, machine })
+    }
+
+    fn run(&self, stack_end: usize, host: &dyn Host, limits: &Limits, options: &Options) -> (Result<Value, Error>, u64) {
+        let module = &self.ir.module;
+        let mut run = Run::new(module, &self.ir.tables, host, limits, &options.checks);
+        // No frame can be larger than all values of its function.
+        let frame = 16 * module.funcs.iter().map(|f| f.kinds.len()).max().unwrap_or(0);
+        run.set_stack_end(stack_end + STACK_ROOM + frame);
+        match &self.machine {
+            Some(machine) => {
+                let status = machine.run(&mut run);
+                run.end(status, self.result)
+            }
+            None => interpret(run, module, self.result),
+        }
+    }
+}
+
+fn mistake(what: &str) -> Error {
+    Error::new("R009", format!("a mistake of tanda itself: {what}"))
+}
+
+/// Other processors have no code yet, and the interpreter of the IR.
+#[cfg(not(target_arch = "x86_64"))]
+mod machine {
+    use tanda_core::Error;
+
+    pub enum Machine {}
+
+    impl Machine {
+        pub fn new(_: &tanda_ir::Module) -> Result<Machine, Error> {
+            let this = std::env::consts::ARCH;
+            Err(Error::new("R009", format!("there is no native code for this processor ({this}) yet, only for x86-64: leave out --native")))
+        }
+        pub fn run(&self, _: &mut tanda_rt::Run) -> u64 {
+            match *self {}
+        }
+    }
+}
+
+fn interpret(mut run: Run, module: &tanda_ir::Module, result: u32) -> (Result<Value, Error>, u64) {
+    let made = tanda_ir::interp::Run::new(module, &tanda_rt::FUNCTIONS);
+    let interpreter = match made {
+        Ok(interpreter) => interpreter,
+        Err(wrong) => return (Err(mistake(&wrong)), 0),
+    };
+    // SAFETY: the context belongs to this module, and `main` has no parameters.
+    match unsafe { interpreter.call(run.context(), module.exports[0], &[]) } {
+        Ok(results) => {
+            run.set_results(&results[1..]);
+            run.end(results[0], result)
+        }
+        Err(wrong) => {
+            let steps = run.end(1, result).1;
+            (Err(mistake(&wrong)), steps)
+        }
+    }
+}

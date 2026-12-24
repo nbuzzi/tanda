@@ -486,6 +486,7 @@ impl Rt<'_> {
             }
             (Some(BinOp::Add), Type::List(_)) => {
                 let other = words[0] as *mut u8;
+                self.few_enough(len(spot.at[0].get() as *mut u8) + len(other))?;
                 let p = self.own_list(&spot.at[0], len(other))?;
                 run.heap.extend(p, other);
                 return Ok(());

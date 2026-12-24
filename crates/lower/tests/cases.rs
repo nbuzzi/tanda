@@ -55,7 +55,11 @@ fn cases() -> Vec<Program> {
             let (name, options) = head.split_once(" | ").unwrap_or((head, ""));
             let end = (0..10).find_map(|code| rest.find(&format!("\n--- {code}\n")));
             let code = &rest[..end.unwrap_or(rest.len())];
-            out.push(Program { name: name.into(), options: options.split_whitespace().map(String::from).collect(), code: code.trim_end().into() });
+            out.push(Program {
+                name: name.into(),
+                options: options.split_whitespace().map(String::from).collect(),
+                code: code.trim_end().into(),
+            });
         }
     }
     out
@@ -105,7 +109,13 @@ fn options(program: &Program, dir: &Path) -> (Options, Limits) {
 }
 
 /// The value or the error, the steps, what was printed, and the changes
-fn run_in(program: &Program, tree: &hir::Program, main: Option<usize>, code: Option<&Lowered>, limit: Option<&dyn Fn(&mut Limits)>) -> (Out, Vec<String>, String) {
+fn run_in(
+    program: &Program,
+    tree: &hir::Program,
+    main: Option<usize>,
+    code: Option<&Lowered>,
+    limit: Option<&dyn Fn(&mut Limits)>,
+) -> (Out, Vec<String>, String) {
     let dir = tempfile::tempdir().unwrap();
     for (path, text) in FILES {
         let path = dir.path().join(path);

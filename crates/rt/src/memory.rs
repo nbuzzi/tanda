@@ -124,7 +124,7 @@ mod looks {
     /// What fills a block that was freed. As a count of references it is below 0, and as an address it is nowhere.
     const PATTERN: u8 = 0xdd;
     /// Bytes that are kept before the oldest ones go back to the system
-    const KEPT: usize = 256 << 20;
+    const KEPT: usize = 64 << 20;
 
     #[derive(Default)]
     pub struct Looks {

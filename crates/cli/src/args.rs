@@ -43,6 +43,8 @@ pub struct Settings {
     pub steps: Option<u64>,
     /// What stands after `--`, for the program
     pub args: Vec<String>,
+    /// Runs programs as code of the processor. Not in the help yet: it is only tried here and there.
+    pub native: bool,
 }
 
 impl Default for Settings {
@@ -62,6 +64,7 @@ impl Default for Settings {
             seconds: 60,
             steps: None,
             args: vec![],
+            native: false,
         }
     }
 }
@@ -184,6 +187,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
             "--json" => set.json = true,
             "--all" => set.all = true,
             "--fix" => set.fix = true,
+            "--native" => set.native = true,
             "--help" | "-h" => return Ok((Command::Help, set)),
             "--version" | "-V" => return Ok((Command::Version, set)),
             _ => {
@@ -195,6 +199,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
 
     let command = match words.first() {
         Some(word) if COMMANDS.contains(&word.as_str()) => words.remove(0),
+        Some(word) if set.native && word == "run" => words.remove(0),
         _ => "run".into(),
     };
     let takes = match command.as_str() {
@@ -244,6 +249,9 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
     }
     if !set.args.is_empty() && !matches!(command, Command::Run(_) | Command::Test(_)) {
         return Err("arguments after -- go with running or testing a program".into());
+    }
+    if set.native && !matches!(command, Command::Run(_) | Command::Test(_)) {
+        return Err("--native goes with running or testing a program".into());
     }
     if command == Command::Mcp && (set.json || set.all) {
         return Err("--json and --all do not go with tanda mcp".into());
@@ -296,6 +304,16 @@ mod tests {
     }
 
     #[test]
+    fn native_is_there_and_not_told() {
+        for line in [&["--native", "a"][..], &["run", "--native", "a"], &["a", "--native"]] {
+            let (command, set) = read(line).unwrap();
+            assert_eq!((command, set.native), (Command::Run(file("a")), true));
+        }
+        assert!(!read(&["a"]).unwrap().1.native);
+        assert!(!USAGE.contains("native"));
+    }
+
+    #[test]
     fn grants() {
         let set = |line: &[&str]| read(line).unwrap().1;
         assert_eq!(set(&["a"]).exec, None);
@@ -334,6 +352,7 @@ mod tests {
             (&["check", "--fix", "-"], "--fix goes with"),
             (&["a", "--fix"], "--fix goes with"),
             (&["undo", "--plan"], "--plan goes with"),
+            (&["check", "--native", "a"], "--native goes with"),
             (&["mcp", "--all"], "do not go with tanda mcp"),
             (&["mcp", "x"], "too many"),
         ] {
