@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
-use tanda_core::{Change, Effect, Error, Extern, Host, Need, Type, Value};
+use tanda_core::{Change, Effect, End, Error, Extern, Host, Need, Type, Value};
 use tanda_ffi::{Address, Library};
 use tree::{Bytes, Found, Part, Tree};
 
@@ -779,6 +779,7 @@ impl Host for LocalHost {
     fn print(&self, line: &str) {
         lock(&self.printed).add(line, &self.options);
     }
+    fn end(&self, _: &[Arc<tanda_core::foreign::Closing>], _: End) {}
 
     fn going(&self) -> Result<(), Error> {
         match lock(&self.halt.state).stopped {

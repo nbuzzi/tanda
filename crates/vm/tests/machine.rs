@@ -802,6 +802,7 @@ impl Host for Impatient {
     fn print(&self, line: &str) {
         self.0.print(line)
     }
+    fn end(&self, _: &[std::sync::Arc<tanda_core::foreign::Closing>], _: tanda_core::End) {}
     fn going(&self) -> Result<(), Error> {
         match self.1.fetch_add(1, Ordering::SeqCst) < 3 {
             true => Ok(()),

@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tanda_core::foreign::Closing;
 use tanda_core::value::{EnumValue, Key, Map, Record};
-use tanda_core::Extern;
+use tanda_core::{End, Extern};
 use tanda_embed::{field, Caller, Error, Host, Limits, Need, Nothing, Prints, Program, Sources, Type, Value, STACK};
 
 fn load(source: &str) -> Program {
@@ -270,6 +270,7 @@ impl Host for Files {
         Ok(vec![])
     }
     fn print(&self, _: &str) {}
+    fn end(&self, _: &[Arc<Closing>], _: End) {}
 }
 
 #[test]
@@ -319,6 +320,7 @@ impl Host for Quarters {
     fn print(&self, line: &str) {
         Nothing.print(line)
     }
+    fn end(&self, _: &[Arc<Closing>], _: End) {}
 }
 
 #[test]
@@ -397,7 +399,7 @@ impl Host for Engine {
     fn print(&self, line: &str) {
         Nothing.print(line)
     }
-    fn end(&self, _: &[Arc<Closing>]) {
+    fn end(&self, _: &[Arc<Closing>], _: End) {
         panic!("only the program around it knows when it is over");
     }
 }

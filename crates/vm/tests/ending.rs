@@ -2,14 +2,14 @@
 use std::sync::{Arc, Mutex};
 use std::thread::ThreadId;
 use tanda_core::foreign::{owed, Closing};
-use tanda_core::{hir, Change, Error, Extern, Host, Need, Type, Value};
+use tanda_core::{hir, Change, End, Error, Extern, Host, Need, Type, Value};
 use tanda_vm::{run, run_test, Compiled, Limits, Machine};
 
 /// Its libraries note each call. `fails` ends with an error after it was entered, `refused` before, and `panics` is a mistake of a host.
 #[derive(Default)]
 struct Noted {
     calls: Mutex<Vec<(String, ThreadId)>>,
-    ends: Mutex<usize>,
+    ends: Mutex<Vec<End>>,
 }
 
 impl Noted {
@@ -55,8 +55,8 @@ impl Host for Noted {
     fn print(&self, line: &str) {
         self.note(line);
     }
-    fn end(&self, closing: &[Arc<Closing>]) {
-        *self.ends.lock().unwrap() += 1;
+    fn end(&self, closing: &[Arc<Closing>], how: End) {
+        self.ends.lock().unwrap().push(how);
         for library in owed(closing) {
             let _ = self.foreign(&library.function(), &mut []);
             assert!(!library.is_owed());
@@ -80,7 +80,8 @@ fn program(code: &str) -> hir::Program {
 fn ended(code: &str, limits: &Limits) -> (String, String) {
     let host = Noted::default();
     let end = run(&program(code), &host, limits);
-    assert_eq!(*host.ends.lock().unwrap(), 1, "{code}");
+    let how = if end.is_ok() { End::Good } else { End::Failed };
+    assert_eq!(*host.ends.lock().unwrap(), [how], "{code}");
     (end.err().map_or(String::new(), |e| e.code.to_string()), host.said())
 }
 
@@ -120,6 +121,10 @@ fn however_the_program_ends() {
     // A program with a thread of its own, for what is nested deeply
     let nested = "fn grow(n: Int, j: Json) -> Json { if n == 0 { j } else { grow(n - 1, [j]) } }\na(); grow(9, 1); [1, 2].par_map(|x| x + 1); print(\"x\")";
     assert_eq!(all(nested), (String::new(), "a x a_ends".into()));
+    // A result that nobody can take is an error like the others.
+    let grow = "fn grow(n: Int, j: Json) -> Json { if n == 0 { j } else { grow(n - 1, [j]) } }\n";
+    let deep = format!("{grow}let j = grow(250, 1); a(); {}j{}", "[".repeat(60), "]".repeat(60));
+    assert_eq!(swap(all(&deep)), after("R009"));
 }
 
 #[test]
@@ -129,7 +134,7 @@ fn also_after_a_panic() {
     let end = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&p, &host, &Limits::default())));
     let said = end.unwrap_err();
     assert_eq!(said.downcast_ref::<&str>(), Some(&"a mistake"));
-    assert_eq!(host.said(), "a a_panics a_ends");
+    assert_eq!((host.said(), host.ends.lock().unwrap().clone()), ("a a_panics a_ends".into(), vec![End::Failed]));
 }
 
 #[test]
@@ -137,7 +142,7 @@ fn each_test_is_a_run() {
     let p = program("a();\ntest \"one\" { a(); }\ntest \"two\" { print(\"x\"); }\ntest \"three\" { b(); assert false }");
     let host = Noted::default();
     let ends: Vec<bool> = (0..3).map(|i| run_test(&p, i, &host, &Limits::default()).is_ok()).collect();
-    assert_eq!((ends, *host.ends.lock().unwrap()), (vec![true, true, false], 3));
+    assert_eq!((ends, host.ends.lock().unwrap().clone()), (vec![true, true, false], vec![End::Good, End::Good, End::Failed]));
     let calls: Vec<String> = host.calls.lock().unwrap().iter().map(|(name, _)| name.clone()).collect();
     assert_eq!(calls.join(" "), "a a_ends x b b_fails");
 }
@@ -151,7 +156,7 @@ fn a_machine_that_is_kept_closes_nothing() {
     for _ in 0..2 {
         machine.run(&code, &host, &Limits::default()).unwrap();
     }
-    assert_eq!((host.said(), *host.ends.lock().unwrap()), ("a a".into(), 0));
-    host.end(&p.closing);
+    assert_eq!((host.said(), host.ends.lock().unwrap().len()), ("a a".into(), 0));
+    host.end(&p.closing, End::Good);
     assert_eq!(host.said(), "a a a_ends");
 }

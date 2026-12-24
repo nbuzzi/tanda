@@ -66,10 +66,10 @@ pub fn clash<'a>(table: &'a Table, run: u64, places: &[PathBuf]) -> Option<Clash
         let hit = |made: &&Arc<Made>| {
             let at = key(&made.path);
             // A system gives the number of a file that is gone to the next one.
-            let is = |now: Option<Identity>| same(made.file, now) && same(made.file, identity(&made.path).ok());
+            let is = |then: Option<Identity>, now, path: Option<&Path>| same(then, now) && same(then, path.and_then(|p| identity(p).ok()));
             known.iter().any(|(path, now)| match beside {
-                false => at == *path || is(now.file),
-                true => at.parent() == path.parent() || same(made.folder, now.folder),
+                false => at == *path || is(made.file, now.file, Some(&made.path)),
+                true => at.parent() == path.parent() || is(made.folder, now.folder, made.path.parent()),
             })
         };
         let found = { all }.find(hit)?;

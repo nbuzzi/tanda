@@ -10,7 +10,7 @@ mod values;
 use std::mem::take;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::time::{Duration, Instant};
-use tanda_core::{hir, Error, Host, Value};
+use tanda_core::{hir, End, Error, Host, Value};
 
 /// When one of these is passed the program stops with R009, which `try` does not catch.
 #[derive(Debug, Clone)]
@@ -64,20 +64,17 @@ fn start(program: &hir::Program, main: &hir::Func, host: &dyn Host, limits: &Lim
     let run = || {
         let mut machine = Machine::default();
         let vm = exec::Vm::new(&code, host, limits, until(limits));
-        let result = catch_unwind(AssertUnwindSafe(|| machine.enter(vm, 0, [])));
-        host.end(&program.closing);
+        let mut result = catch_unwind(AssertUnwindSafe(|| machine.enter(vm, 0, [])));
+        if matches!(&result, Ok(Ok(value)) if code.deep && values::deeper(value, MAX_RESULT)) {
+            result = Ok(Err(Error::new("R009", format!("the result is nested more than {MAX_RESULT} levels"))));
+        }
+        host.end(&program.closing, if matches!(result, Ok(Ok(_))) { End::Good } else { End::Failed });
         (result.unwrap_or_else(|panic| resume_unwind(panic)), machine.steps)
     };
+    // Most programs do without a thread of their own, which costs more than running a small one.
     if !code.deep {
         return run();
     }
-    // Most programs do without a thread of their own, which costs more than running a small one.
-    let run = || match run() {
-        (Ok(value), steps) if values::deeper(&value, MAX_RESULT) => {
-            (Err(Error::new("R009", format!("the result is nested more than {MAX_RESULT} levels"))), steps)
-        }
-        end => end,
-    };
     std::thread::scope(|scope| {
         let thread = std::thread::Builder::new().stack_size(STACK).spawn_scoped(scope, run);
         match thread {

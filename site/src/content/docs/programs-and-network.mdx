@@ -216,8 +216,9 @@ extern "libc.so.6" { fn strerror(code: i32) -> cstr; }
 - The library does not know how long your bytes are. Give the length in another parameter, and make the buffer large enough: `"\0".repeat(256).bytes()`.
 - To read what is behind a Ptr, declare a function that copies it, such as `fn memcpy(to: out bytes, from: ptr, len: u64) -> ptr;`.
 - A name is only looked for in the folders of the system.
-- A path such as `"./engine"` starts at the project folder. Without a dot in the last part it gets the ending of the system, so the same program calls `engine.dll` on Windows and `engine.so` on Linux. The user allows it as `--allow-lib=./engine`, which is that one file.
-- A program cannot call a library that it has written, copied or moved itself in the same run, nor one beside which it has put another library: that is `R011`. Put it there in a run of its own.
+- A path such as `"./engine"` starts at the project folder. Without a dot in the last part it gets the ending of the system, so the same program calls `engine.dll` on Windows and `engine.so` on Linux. The user allows it as `--allow-lib=./engine`, which is that one file. A `..` is only for the beginning, as in `"../lib/engine"`.
+- A program cannot call a library that it has written, copied or moved itself in the same run, nor one beside which it has put another library: that is `R011`. Put it there in a run of its own. Until that run has ended, other runs of the MCP server cannot call it either.
+- A library stays loaded until the process ends. If its file has changed since, a call of a later run in the MCP server is `R012`: start the server again.
 - An `extern` of your program counts as its `needs lib(...)`. For the `extern` of a file that comes with `use`, your program has to write it.
 - Pending changes to files are written before a call. After a crash no file is half written, and `tanda undo` takes back what was written.
 - Functions of libraries cannot run inside of `par_map`, and a library cannot call back a function of the program.

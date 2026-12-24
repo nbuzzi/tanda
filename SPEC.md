@@ -236,7 +236,7 @@ when it is called, for the user and the host as well as for the files that it us
 - `closing fn NAME();` in an `extern` names the function that closes the library. It has no parameters (P001), and a result is not looked at. A library has at most one: C011. There `./engine` is the same library as `./engine.dll` and
   as `./engine.so`, on every system, and the last two are two libraries. `closing` is a word only there. When the library does not have the function, the first
   call of another one is R012.
-- From the moment that another function of the library is entered, the closing call is owed, until the closing one is entered. The machine tells the host when the program is over, on the thread of the program and however it ended (`Host::end`).
+- From the moment that another function of the library is entered, the closing call is owed, until the closing one is entered. The machine tells the host when the program is over, on the thread of the program and however it ended, and whether that was a good end (`Host::end`).
   This costs no steps.
 - A program inside of another one (`tanda-embed`) cannot have a `closing fn`: loading it is R011. Its callers share the library, and only the program around them knows when nobody uses it any more.
 - `GetLastError` of kernel32, right after another call, gives the error of that call.

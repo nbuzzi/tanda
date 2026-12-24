@@ -83,6 +83,15 @@ pub struct Change {
     pub diff: String,
 }
 
+/// How the code of a program ended
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum End {
+    /// Its last statement is done.
+    Good,
+    /// An error, a limit, a stop from outside or a panic
+    Failed,
+}
+
 /// Everything outside of the program. Changes to files are kept apart until `commit`, and the program sees them as if they were done.
 /// Before a program is started they are written down, with what is needed to take them back.
 pub trait Host: Send + Sync {
@@ -110,9 +119,8 @@ pub trait Host: Send + Sync {
         Ok(())
     }
     /// The last thing of a run, on the thread that ran the program, also after an error, a limit or a panic. No code of the program comes after
-    /// it. The host closes the libraries that `foreign::owed` finds in `closing`, and then what it keeps itself. Changes to files are written
-    /// or taken back after it. Whoever calls single functions of a program does not call it.
-    fn end(&self, closing: &[Arc<Closing>]) {
-        let _ = closing;
-    }
+    /// it. The host closes the libraries that `foreign::owed` finds in `closing`, and then what it keeps itself. After a good end, changes to
+    /// files that wait are written before that, and otherwise they are dropped. Whoever calls single functions of a program does not call it.
+    /// A host around another one passes it on, whatever it refuses otherwise.
+    fn end(&self, closing: &[Arc<Closing>], how: End);
 }

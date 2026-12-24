@@ -5,7 +5,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard};
-use tanda_core::{hir, Change, Diag, Error, Extern, Host, Need, Sources, Span, Type, Value};
+use tanda_core::foreign::Closing;
+use tanda_core::{hir, Change, Diag, End, Error, Extern, Host, Need, Sources, Span, Type, Value};
 use tanda_host::{Allow, LocalHost, Options, Project};
 use tanda_vm::Limits;
 
@@ -147,7 +148,7 @@ impl Jobs {
 }
 
 /// What the program sees of the host: nothing after the run was stopped.
-struct Door<'a>(&'a LocalHost, &'a Job);
+struct Door<'a>(&'a dyn Host, &'a Job);
 
 impl Host for Door<'_> {
     fn call(&self, name: &str, args: &[Value], types: &[Type]) -> Result<Value, Error> {
@@ -176,6 +177,10 @@ impl Host for Door<'_> {
     }
     fn going(&self) -> Result<(), Error> {
         self.1.check()
+    }
+    /// Also after a stop, or its libraries would never be closed.
+    fn end(&self, closing: &[Arc<Closing>], how: End) {
+        self.0.end(closing, how)
     }
 }
 
@@ -313,7 +318,7 @@ pub fn run<T: Send>(script: &Script, set: &Settings, mode: Mode, job: &Job, view
             Ok(host) => Arc::new(host),
             Err(error) => return Report::refused(Problem::error(error, &sources).into()),
         };
-        let door = Door(&host, job);
+        let door = Door(&*host, job);
         let end = door
             .declare(&program.needs)
             .and_then(|()| job.begin(&host))
@@ -353,7 +358,7 @@ pub fn tests(script: &Script, set: &Settings, job: &Job) -> Result<Vec<Tested>, 
         for (index, (name, _)) in program.tests.iter().enumerate() {
             let set_up = Options { hold: true, ..options(set, Mode::default()) };
             let host = Arc::new(LocalHost::new(set_up).map_err(|e| Problem::error(e, &sources))?);
-            let door = Door(&host, job);
+            let door = Door(&*host, job);
             let end = door
                 .declare(&program.needs)
                 .and_then(|()| job.begin(&host))
@@ -375,4 +380,47 @@ pub fn tests(script: &Script, set: &Settings, job: &Job) -> Result<Vec<Tested>, 
 /// Takes back the last run that wrote files.
 pub fn undo(set: &Settings, job: &Job) -> Result<Vec<Change>, Error> {
     job.last(|| tanda_host::undo(&set.root, &|| job.check()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Notes how it ended, and knows nothing else.
+    #[derive(Default)]
+    struct Ends(Mutex<Vec<(usize, End)>>);
+    impl Host for Ends {
+        fn call(&self, _: &str, _: &[Value], _: &[Type]) -> Result<Value, Error> {
+            Ok(Value::Unit)
+        }
+        fn declare(&self, _: &[Need]) -> Result<(), Error> {
+            Ok(())
+        }
+        fn savepoint(&self) -> usize {
+            0
+        }
+        fn rollback(&self, _: usize) -> Result<(), Error> {
+            Ok(())
+        }
+        fn commit(&self) -> Result<Vec<Change>, Error> {
+            Ok(vec![])
+        }
+        fn print(&self, _: &str) {}
+        fn end(&self, closing: &[Arc<Closing>], how: End) {
+            lock(&self.0).push((closing.len(), how));
+        }
+    }
+
+    #[test]
+    fn a_stopped_run_is_told_that_it_is_over() {
+        let source = "needs lib\nextern \"./a\" { closing fn a_ends(); }\n1";
+        let program = tanda_check::check(&tanda_syntax::parse(source).unwrap(), source).unwrap();
+        let (host, job) = (Ends::default(), Job::default());
+        let door = Door(&host, &job);
+        tanda_vm::run(&program, &door, &Limits::default()).unwrap();
+        job.stop().unwrap();
+        assert!(door.call("exists", &[], &[]).is_err());
+        door.end(&program.closing, End::Failed);
+        assert_eq!(*lock(&host.0), [(1, End::Good), (1, End::Failed)]);
+    }
 }

@@ -7,13 +7,13 @@ mod values;
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use tanda_core::foreign::Closing;
 use tanda_core::value::{EnumValue, Record};
 use tanda_core::{closest, Change};
 use tanda_vm::{Compiled, Machine};
 use values::{check, Names, Struct};
 
-pub use tanda_core::{Diag, Error, Files, Found, Host, Lost, Need, Sources, Span, Type, Value};
+pub use tanda_core::foreign::Closing;
+pub use tanda_core::{Diag, End, Error, Files, Found, Host, Lost, Need, Sources, Span, Type, Value};
 pub use tanda_vm::Limits;
 
 /// The stack that a thread has to have left when it calls something here, in bytes. The deepest data that the limits allow needs a part of
@@ -277,6 +277,7 @@ impl Host for Nothing {
         Ok(vec![])
     }
     fn print(&self, _: &str) {}
+    fn end(&self, _: &[Arc<Closing>], _: End) {}
 }
 
 impl<F: Fn(&str) + Send + Sync> Host for Prints<F> {
@@ -298,6 +299,7 @@ impl<F: Fn(&str) + Send + Sync> Host for Prints<F> {
     fn print(&self, line: &str) {
         (self.0)(line)
     }
+    fn end(&self, _: &[Arc<Closing>], _: End) {}
 }
 
 /// The example in the documentation is compiled and run as a test.

@@ -216,8 +216,9 @@ extern "libc.so.6" { fn strerror(code: i32) -> cstr; }
 - La biblioteca no sabe cuánto miden tus bytes. Dale el largo en otro parámetro y hacé el buffer bastante grande: `"\0".repeat(256).bytes()`.
 - Para leer lo que hay detrás de un Ptr, declará una función que lo copie, como `fn memcpy(to: out bytes, from: ptr, len: u64) -> ptr;`.
 - Un nombre se busca solo en las carpetas del sistema.
-- Una ruta como `"./engine"` empieza en la carpeta del proyecto. Si la última parte no tiene punto, recibe la terminación del sistema, así que el mismo programa llama a `engine.dll` en Windows y a `engine.so` en Linux. El usuario la permite con `--allow-lib=./engine`, que es ese único archivo.
-- Un programa no puede llamar a una biblioteca que él mismo escribió, copió o movió en la misma ejecución, ni a una junto a la que puso otra biblioteca: eso es `R011`. Ponela ahí en una ejecución aparte.
+- Una ruta como `"./engine"` empieza en la carpeta del proyecto. Si la última parte no tiene punto, recibe la terminación del sistema, así que el mismo programa llama a `engine.dll` en Windows y a `engine.so` en Linux. El usuario la permite con `--allow-lib=./engine`, que es ese único archivo. Un `..` va solo al principio, como en `"../lib/engine"`.
+- Un programa no puede llamar a una biblioteca que él mismo escribió, copió o movió en la misma ejecución, ni a una junto a la que puso otra biblioteca: eso es `R011`. Ponela ahí en una ejecución aparte. Hasta que esa termine, las otras ejecuciones del servidor MCP tampoco pueden llamarla.
+- Una biblioteca queda cargada hasta que termina el proceso. Si su archivo cambió desde entonces, una llamada de una ejecución posterior en el servidor MCP es `R012`: reiniciá el servidor.
 - Un `extern` de tu programa cuenta como su `needs lib(...)`. Para el `extern` de un archivo que viene con `use`, tu programa tiene que escribirlo.
 - Los cambios pendientes en archivos se escriben antes de una llamada. Después de una caída ningún archivo queda a medio escribir, y `tanda undo` deshace lo escrito.
 - Las funciones de bibliotecas no se pueden ejecutar dentro de `par_map`, y una biblioteca no puede llamar a una función del programa.

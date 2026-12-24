@@ -51,4 +51,4 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - A program can have an `extern` for `./engine.dll` and one for `./engine.so`, and each one that is called has to be allowed. A `needs lib` in a program with `use` has to name the file that the host loads, with the same upper and lower case: C060 says it
   before anything runs.
 - `closing fn engine_close();` in an `extern` names the function that closes the library. `closing` is a word only there. `tanda-embed` refuses such a program with R011, because its callers share the library.
-- For programs in Rust: `Host` has `end`, which `run` and `run_test` call on the thread of the program when it is over, however it ended. A host that calls functions of libraries itself tells `Extern::enter` before each one. **Breaking:** `Extern` has the field `closing`.
+- For programs in Rust: `Host` has `end`, which `run` and `run_test` call on the thread of the program when it is over, with an `End` that says how it ended. A host that calls functions of libraries itself tells `Extern::enter` before each one. **Breaking:** each `Host` needs `end`, and `Extern` has the field `closing`.

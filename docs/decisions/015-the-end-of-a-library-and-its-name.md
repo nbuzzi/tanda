@@ -118,7 +118,7 @@ Look at it again when real programs write the three lines above often, or forget
 
 ## To build it
 
-1. `core`: the name of the closing function in `Extern`, the ending of a path in `foreign.rs`, and `Host::end()`, which does nothing by default.
+1. `core`: the name of the closing function in `Extern`, the ending of a path in `foreign.rs`, and `Host::end()` with how the run ended. It has no default, because a host around another one that forgets it would close nothing, without a word.
 2. `syntax` and `check`: `closing fn`, C011, P001, and an `extern` of the own file that counts as `needs`. The words also in the editor and the colors of the website.
 3. `vm`: `run` and `run_test` call `Host::end()` on the thread of the program, also after a panic. `Machine` and `Caller` do not.
 4. `host`: the mark of each library, where native code can reach it too, the run that a library belongs to, the 3 s in `stop`, and point 5 above. `ffi` has to say when a function is entered, not only when its library is loaded.

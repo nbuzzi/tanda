@@ -265,4 +265,5 @@ impl Host for Memory {
     fn print(&self, line: &str) {
         self.printed.lock().unwrap().push(line.into());
     }
+    fn end(&self, _: &[std::sync::Arc<tanda_core::foreign::Closing>], _: tanda_core::End) {}
 }

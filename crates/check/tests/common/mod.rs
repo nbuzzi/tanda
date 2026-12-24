@@ -70,6 +70,7 @@ impl Host for Outside {
         Ok(vec![])
     }
     fn print(&self, _: &str) {}
+    fn end(&self, _: &[std::sync::Arc<tanda_core::foreign::Closing>], _: tanda_core::End) {}
 }
 
 pub fn run(p: &Program) -> Result<Value, Error> {
