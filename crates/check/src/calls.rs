@@ -64,6 +64,14 @@ fn method_of(prefix: &str, name: &str, args: usize) -> Option<u16> {
     fits(name).or_else(|| builtins::SAME.iter().filter(|(other, _)| *other == name).find_map(|(_, same)| fits(same)))
 }
 
+/// A function of the program or of a library with the name of a builtin takes its place in the whole program, also when the other was meant.
+fn hidden(name: &str) -> String {
+    match builtin(name) {
+        Some(_) => format!("; it has the name of the builtin {name}, which nothing can call now"),
+        None => String::new(),
+    }
+}
+
 fn is_changing(name: &str) -> bool {
     let changes = |name: &str| {
         (0..builtins::ALL.len() as u16)
@@ -171,6 +179,7 @@ impl Cx<'_> {
         if params.len() != args.len() {
             let list: Vec<String> = params.iter().map(|(n, t)| format!("{n}: {t}")).collect();
             let msg = format!("{} takes {} ({}), found {}", sig.name, count(params.len(), "argument"), list.join(", "), args.len());
+            let msg = msg + &hidden(&sig.name);
             self.error("C022", span, msg);
             return self.visit(args, span);
         }
@@ -186,6 +195,7 @@ impl Cx<'_> {
         if names.len() != args.len() {
             let list: Vec<String> = names.iter().zip(&what.params).map(|(n, t)| format!("{n}: {}", t.word())).collect();
             let msg = format!("{} takes {} ({}), found {}", what.name, count(names.len(), "argument"), list.join(", "), args.len());
+            let msg = msg + &hidden(&what.name);
             self.error("C022", span, msg);
             return self.visit(args, span);
         }

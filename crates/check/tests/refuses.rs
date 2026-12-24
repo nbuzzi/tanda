@@ -323,6 +323,8 @@ fn libraries() {
     // Names
     has("extern \"a\" { fn f(); fn f(); }\n1", &["C011", "f is defined twice"]);
     has("extern \"a\" { fn f(); }\nfn f() { }\n1", &["C011"]);
+    has("needs lib\nextern \"a\" { fn read(file: i32, room: u64) -> i64; }\nread(\"a\")", &["C022", "the name of the builtin read"]);
+    has("fn min(a: Int) -> Int { a }\nmin(1, 2)", &["C022", "the name of the builtin min"]);
     has("extern \"a\" { fn f(); }\nneeds lib\nff()", &["C010", "fix: f"]);
     has("struct Ptr { x: Int }\n1", &["C011"]);
     // Arguments
