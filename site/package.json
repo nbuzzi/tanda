@@ -3,7 +3,9 @@
   "private": true,
   "type": "module",
   "license": "MIT",
-  "engines": { "node": ">=22.23.4" },
+  "engines": {
+    "node": ">=22.23.4"
+  },
   "scripts": {
     "dev": "node tools/builtins.mjs && node tools/wasm.mjs && astro dev",
     "build": "node tools/builtins.mjs && node tools/wasm.mjs && astro build && node tools/check-links.mjs",
@@ -26,6 +28,7 @@
     "astro": "7.5.3"
   },
   "devDependencies": {
+    "axe-core": "4.14.1",
     "playwright-core": "1.66.1"
   }
 }

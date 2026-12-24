@@ -13,6 +13,15 @@ npm run test:page  # the playground in a browser. Needs dist/ and npx playwright
 
 `dev` and `build` need Rust too, for the playground: `rustup target add wasm32-unknown-unknown`. Without Rust, see [The playground](#the-playground).
 
+## What is true today
+
+- **`src/brand.mjs` has the switch `open`.** While it is `false` nobody can download Tanda or see the source, so no page sends a visitor there. In a page, `<When open>...</When>` and `<When closed>...</When>` hold what is said in each case, and `<Repo path="tree/main/bench">text</Repo>` is a link only when it is open. On the day that this changes, turn the switch and read the pages again.
+- **`src/data/features.json` has the state of each part**: `works` (in the main version), `testing` (written, not there yet) or `planned`. Every page takes it from there: `<Features />` with all of them or with `only` some, and `<Builds />`; `<State />` shows the sign of a state. Change it there and nowhere else.
+- **`src/data/languages.json` has the comparison** with other languages, with the pages it was checked against and the day. Look at them again when a row changes.
+
+The charts are `<Versus of="linux" />` (Tanda beside one language) and `<Speed of="linux" />` (each program). They are drawn by the build, without a library, and have a table for whoever cannot see them.
+Pages that are still to be written have their place already: `tools`, `apis`, `desktop-apps`, `games`, `ide` and `vscode`. Write `src/content/docs/NAME.mdx` and `es/NAME.mdx`, and the menu and the links of the front page appear.
+
 ## Write a page
 
 Pages are in `src/content/docs/` and `src/content/docs/es/`. The order is in `src/sidebar.mjs`; a page that is not there yet is left out with a warning.
@@ -77,8 +86,8 @@ What cannot be written into a page, such as `frame-ancestors`, belongs in the he
 - `src/content/docs/builtins.md` and `es/builtins.md`: `tools/builtins.mjs`, from `crates/core/src` and `src/data/builtins.*.json`. Runs before each build.
 - `/llms.txt`, `/llms-full.txt` and `/PAGE.md`: from the pages, during the build.
 - `src/data/benchmarks.json`: `python3 tools/benchmarks.py RESULTS.jsonl`, from results of `bench/agents/run.py`. While `runs` is empty the site says that nothing was measured.
-- `src/data/speed.json`: `node tools/speed.mjs`, from `bench/speed/results.json`. The state is `none`, `preliminary` or `measured`, and only the last one has numbers and charts. When the English text of a program changes in `run.py`, the tool stops until its Spanish text is there too.
-- **Never write a number into these two by hand.**
+- `src/data/speed/NAME.json`: `node tools/speed.mjs RESULTS NAME`, from the `results.json` of `bench/speed/run.py`, or from a table in Markdown that was made by hand and says so. One file for each machine; `linux` and `windows` are there. It has any number of languages. The tool stops when the date, the machine, a version or a text in one of the languages is missing.
+- **Never write a number into these by hand.** What people write is beside them: `src/data/programs.json` has the text of each program in both languages, and why Tanda is slower where it is.
 - `public/social-*.png`: from `tools/social.html`, a picture of 1200 × 630.
 
 ## Host it
