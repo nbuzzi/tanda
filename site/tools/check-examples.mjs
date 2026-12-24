@@ -1,31 +1,56 @@
 // Runs every program of the pages with the real compiler and compares what comes out. How blocks are marked is in README.md.
-// usage: node tools/check-examples.mjs PATH_TO_TANDA [--run-exec] [--only PART_OF_A_FILE_NAME] [--verbose]
-import { spawnSync } from "node:child_process";
+// usage: node tools/check-examples.mjs PATH_TO_TANDA [--run-exec] [--branch NAME] [--only PART_OF_A_FILE_NAME] [--verbose]
+import { spawn, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { blocks, flag, outside as effectsOf, value } from "../src/lib/programs.mjs";
+import { blocks, branchOf, flag, outside as effectsOf, value } from "../src/lib/programs.mjs";
 
 const args = process.argv.slice(2);
 const option = (name) => args.includes(name) && args.splice(args.indexOf(name), 1).length > 0;
 const runExec = option("--run-exec");
 const verbose = option("--verbose");
-const onlyAt = args.indexOf("--only");
-const only = onlyAt >= 0 ? args.splice(onlyAt, 2)[1] : "";
+const named = (name) => (args.includes(name) ? args.splice(args.indexOf(name), 2)[1] : "");
+const only = named("--only");
+// Only the programs that are marked with this branch, with a `tanda` that was built from it. Without it, all others.
+const branch = named("--branch");
 if (args.length !== 1) {
-  console.error("usage: node tools/check-examples.mjs PATH_TO_TANDA [--run-exec] [--only PART] [--verbose]");
+  console.error("usage: node tools/check-examples.mjs PATH_TO_TANDA [--run-exec] [--branch NAME] [--only PART] [--verbose]");
   process.exit(2);
 }
 // A script stands in for the compiler in tests/.
 const tanda = /\.m?js$/.test(args[0]) ? [process.execPath, resolve(args[0])] : [args[0].includes("/") || args[0].includes("\\") ? resolve(args[0]) : args[0]];
+/** The playground has no network and no libraries. */
+const inBrowser = /tanda-web\.mjs$/.test(args[0]);
+const system = { win32: "windows", linux: "linux" }[process.platform];
 const site = fileURLToPath(new URL("../", import.meta.url));
 const docs = process.env.DOCS ? resolve(process.env.DOCS) : join(site, "src/content/docs");
 const fixtures = process.env.FIXTURES ? resolve(process.env.FIXTURES) : join(site, "tools/fixtures");
 
 const clean = (text) => text.replace(/\r\n/g, "\n").split("\n").map((line) => line.trimEnd()).join("\n").trim();
 
-const count = { run: 0, refused: 0, tested: 0, checked: 0, fragment: 0, output: 0, unseen: 0 };
+const node = (code, ...more) => spawnSync(process.execPath, ["-e", code, ...more], { encoding: "utf8", timeout: 15_000 });
+/** The address in the pages. Here the server gets a port that is free. */
+const SHOWN = "localhost:8787";
+
+/** Starts a server that the page shows, and comes back when it answers. */
+function serve(file, folder) {
+  const port = node('const s = require("net").createServer().listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close(); })').stdout.trim();
+  // Not in the folder of the program: Windows would not let it be deleted.
+  const child = spawn(process.execPath, [join(folder, file)], { cwd: tmpdir(), env: { ...process.env, PORT: port }, stdio: "ignore" });
+  const ready = node(
+    'const [port] = process.argv.slice(1); const go = () => require("net").connect(port, "127.0.0.1").on("connect", () => process.exit(0)).on("error", () => setTimeout(go, 50)); go(); setTimeout(() => process.exit(1), 10000)',
+    port,
+  );
+  if (ready.status !== 0) {
+    child.kill();
+    throw new Error(`${file} does not answer`);
+  }
+  return { at: `localhost:${port}`, stop: () => child.kill() };
+}
+
+const count = { branch: 0, run: 0, refused: 0, tested: 0, checked: 0, fragment: 0, output: 0, unseen: 0 };
 const failures = [];
 
 function page(file) {
@@ -36,16 +61,19 @@ function page(file) {
   let last;
 
   /** Runs a program in a clean folder with the files of the page so far. */
-  function start(command, program, extra = []) {
+  function start(command, program, extra = [], server) {
     const folder = mkdtempSync(join(tmpdir(), "tanda-docs-"));
+    let up;
     try {
       if (existsSync(own)) cpSync(own, folder, { recursive: true });
       for (const [path, text] of files) {
         mkdirSync(dirname(join(folder, path)), { recursive: true });
         writeFileSync(join(folder, path), text);
       }
-      const input = program.endsWith("\n") ? program : `${program}\n`;
-      const result = spawnSync(tanda[0], [...tanda.slice(1), ...command, "-", ...extra], { cwd: folder, input, encoding: "utf8", timeout: 30_000 });
+      up = server && serve(server, folder);
+      const [there, here] = up ? [(text) => text.replaceAll(SHOWN, up.at), (text) => text.replaceAll(up.at, SHOWN)] : [String, String];
+      const input = there(program.endsWith("\n") ? program : `${program}\n`);
+      const result = spawnSync(tanda[0], [...tanda.slice(1), ...command, "-", ...extra.map(there)], { cwd: folder, input, encoding: "utf8", timeout: 30_000 });
       if (result.error) {
         if (result.error.code === "ENOENT") {
           console.error(`${tanda[0]} cannot be started`);
@@ -53,9 +81,10 @@ function page(file) {
         }
         return { code: -1, out: String(result.error.message), all: String(result.error.message) };
       }
-      const [out, err] = [clean(result.stdout), clean(result.stderr)];
+      const [out, err] = [here(clean(result.stdout)), here(clean(result.stderr))];
       return { code: result.status, out: [out, err].filter(Boolean).join("\n"), all: `${out}\n${err}` };
     } finally {
+      up?.stop();
       rmSync(folder, { recursive: true, force: true });
     }
   }
@@ -79,11 +108,27 @@ function page(file) {
       // Others can take it in with `use`. A name without a folder is only the title of a program.
       if (title?.includes("/")) files.set(normalize(title), `${text}\n`);
       const error = value(meta, "error");
+      if ((branchOf(block) ?? "") !== branch) {
+        if (!branch) count.branch++;
+        continue;
+      }
       if (flag(meta, "fragment")) {
         count.fragment++;
         continue;
       }
       const effects = effectsOf(text);
+      // What this program may do here: ask the server that the page shows, call libraries of this system, or talk to itself.
+      const server = value(meta, "serve");
+      const at = value(meta, "on");
+      const allowed = server ? [`--allow-net=${SHOWN}`] : at ? ["--allow-lib"] : branch ? (/\blisten\b/.test(text) ? ["--allow-net=localhost", "--allow-listen"] : []) : undefined;
+      if (allowed && !flag(meta, "check") && !inBrowser && (!at || at === system)) {
+        const command = flag(meta, "test") ? ["test"] : [];
+        const got = start(command, text, allowed, server);
+        count[error ? "refused" : flag(meta, "test") ? "tested" : "run"]++;
+        if (error ? got.code !== 1 || !new RegExp(`^${error}\\b`, "m").test(got.all) : got.code !== 0) say(block, error ? `should end with ${error}, exit code ${got.code}` : `should end well, exit code ${got.code}`, got.out);
+        else last = { got, block, command, extra: allowed, server };
+        continue;
+      }
       if (error) {
         const codes = error.split(",");
         const running = codes.every((code) => code.startsWith("R"));
@@ -139,7 +184,7 @@ function page(file) {
       }
       if (last.changed) {
         // The program again, with the file that was shown after it. What it should do is in the output.
-        last.got = start(last.command, last.block.text, last.extra);
+        last.got = start(last.command, last.block.text, last.extra, last.server);
         last.changed = false;
         const at = failures.findIndex((failure) => failure.from === last.block);
         if (at >= 0) failures.splice(at, 1);
@@ -153,6 +198,6 @@ for (const file of readdirSync(docs, { recursive: true }).filter((name) => /\.md
 
 for (const { at, what, out } of failures) console.log(`${at}  ${what}${out ? `\n${out.split("\n").slice(0, verbose ? undefined : 16).map((line) => `    ${line}`).join("\n")}` : ""}`);
 console.log(
-  `${count.run} run, ${count.refused} refused as they should, ${count.tested} tested, ${count.checked} only checked, ${count.fragment} fragments not run, ${count.output} outputs compared, ${count.unseen} not: ${failures.length} failures`,
+  `${count.run} run, ${count.refused} refused as they should, ${count.tested} tested, ${count.checked} only checked, ${count.fragment} fragments not run, ${count.output} outputs compared, ${count.unseen} not${count.branch ? `, ${count.branch} need another branch` : ""}: ${failures.length} failures`,
 );
 process.exit(failures.length ? 1 : 0);

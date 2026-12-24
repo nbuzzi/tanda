@@ -39,7 +39,8 @@ async function begin({ theme, ...options } = {}) {
   page.on("request", (request) => new URL(request.url()).origin === site.url || /^(data|blob):/.test(request.url()) || wrong.push(`asked ${request.url()}`));
 }
 
-const PAGES = ["/", "/compare/", "/benchmarks/", "/status/", "/install/", "/first-program/"];
+const NEW = ["/tools/", "/apis/", "/desktop-apps/", "/games/", "/examples/", "/ide/", "/vscode/", "/roadmap/"];
+const PAGES = ["/", "/compare/", "/benchmarks/", "/status/", "/install/", "/first-program/", ...NEW];
 for (const theme of ["light", "dark"]) {
   for (const width of [390, 768, 1440]) {
     test(`pages fit and can be read by all: ${theme}, ${width}`, async () => {
@@ -149,4 +150,38 @@ test("everything of the front page can be read and picked without JavaScript", a
   await page.locator('.versus label:has-text("Rust")').click();
   assert.ok(await page.locator(".versus .pane").nth(2).isVisible());
   assert.ok(!(await page.locator(".versus .pane").nth(0).isVisible()));
+});
+
+test("the examples can be searched and picked by topic, open in the playground, and are all there without JavaScript", async () => {
+  for (const [base, word, only] of [["", "snake", "The rules of a snake"], ["/es", "PAGINA web", "Una página web desde una tabla"]]) {
+    await begin();
+    await page.goto(`${site.url}${base}/examples/`);
+    const items = page.locator("example-gallery li:visible h3");
+    const all = await items.count();
+    assert.ok(all > 25, `${all} examples`);
+    await page.locator('example-gallery [type="search"]').fill(word);
+    assert.ok((await items.allInnerTexts()).includes(only), await items.allInnerTexts());
+    assert.ok((await items.count()) < 5);
+    await page.locator('example-gallery [type="search"]').fill("nothing has this");
+    assert.ok(await page.locator("example-gallery .none").isVisible());
+    await page.locator('example-gallery [type="search"]').fill("");
+    await page.locator('example-gallery input[value="games"]').check();
+    const games = await items.count();
+    assert.ok(games > 2 && games < all);
+    // Every one that says so opens with its program.
+    const links = await page.locator('example-gallery li a[href*="#example="]').evaluateAll((found) => found.map((a) => a.href));
+    assert.ok(links.length > 15);
+    await page.goto(links[0]);
+    for (const link of links) {
+      const [, id] = link.split("#example=");
+      const [, at, name] = id.match(/^(.*)\/([^/]+)$/);
+      const programs = await page.evaluate(async (url) => (await fetch(url)).json(), `${site.url}/playground/programs/${at}.json`);
+      assert.ok(programs.some((one) => one.id === name), id);
+    }
+    await page.locator("#playground.ready").waitFor();
+  }
+  await begin({ javaScriptEnabled: false });
+  await page.goto(`${site.url}/examples/`);
+  assert.ok((await page.locator("example-gallery li:visible").count()) > 25);
+  assert.ok(!(await page.locator("example-gallery form").isVisible()));
 });

@@ -38,7 +38,11 @@ function same(mode, source, files, at) {
     const left = there.map((item) => join(item.parentPath, item.name));
     const now = web.files ?? files;
     assert.equal(now.length, left.length, at);
-    for (const { path, text } of now) assert.equal(text, readFileSync(join(folder, path), "utf8"), `${at} ${path}`);
+    for (const { path, text, base64 } of now) {
+      const disk = readFileSync(join(folder, path));
+      if (text !== undefined) assert.equal(text, disk.toString("utf8"), `${at} ${path}`);
+      else assert.ok(Buffer.from(base64, "base64").equals(disk), `${at} ${path} has other bytes`);
+    }
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }

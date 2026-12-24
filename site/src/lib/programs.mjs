@@ -25,15 +25,18 @@ export function blocks(source) {
 export const flag = (meta, name) => new RegExp(`(^|\\s)${name}(?=\\s|$)`).test(meta.replace(/"[^"]*"/g, '""'));
 export const value = (meta, name) => meta.match(new RegExp(`(?:^|\\s)${name}=(?:"([^"]*)"|(\\S+))`))?.slice(1).find((v) => v !== undefined);
 
-/** What a program declares that is outside of its project: exec, net, env, lib. */
+/** What a program declares that is outside of its project: exec, net, listen, env, lib. */
 export const outside = (text) =>
-  [...text.matchAll(/^\s*needs\b(.*)$/gm)].flatMap(([, rest]) => [...rest.replace(/"[^"]*"/g, "").matchAll(/\b(exec|net|env|lib)\b/g)].map(([word]) => word));
+  [...text.matchAll(/^\s*needs\b(.*)$/gm)].flatMap(([, rest]) => [...rest.replace(/"[^"]*"/g, "").matchAll(/\b(exec|net|listen|env|lib)\b/g)].map(([word]) => word));
 
 /** The file that a block shows, or undefined. */
 export const fileOf = ({ lang, meta }) => (lang === "tanda" || ["sh", "bash", "console"].includes(lang) ? undefined : value(meta, "title"));
 
+/** The branch that a program needs, when it uses something that is not in the main version yet. */
+export const branchOf = ({ meta }) => value(meta, "branch");
+
 /** Can this block run in a browser, as it is? */
-export const runs = ({ lang, meta, text }) => lang === "tanda" && !flag(meta, "fragment") && !flag(meta, "check") && outside(text).length === 0;
+export const runs = ({ lang, meta, text }) => lang === "tanda" && !flag(meta, "fragment") && !flag(meta, "check") && !branchOf({ meta }) && outside(text).length === 0;
 
 /** A short name for a program that stays when the page around it changes. */
 export function idOf(text) {

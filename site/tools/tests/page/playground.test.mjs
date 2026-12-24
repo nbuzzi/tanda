@@ -289,6 +289,17 @@ test("Try it opens a program of the pages with its files, in both languages", as
   assert.match(await program(), /needs write/);
 });
 
+test("a picture that a program drew can be seen", async () => {
+  await page.goto(`${site.url}/examples/`);
+  await page.locator('example-gallery li:has-text("Draw a picture") a[href*="#example="]').click();
+  await page.locator("#playground.ready").waitFor();
+  await at("run").click();
+  await said("It ended well");
+  await page.getByRole("button", { name: "scene.bmp" }).first().click();
+  await page.waitForFunction(() => document.querySelector('[data-at="binary"] img')?.naturalWidth === 320);
+  await picture("drawn");
+});
+
 test("with the keyboard alone", async () => {
   await visit();
   await at("example").focus();
