@@ -7,11 +7,11 @@ use std::sync::{Arc, OnceLock};
 use tanda_core::{Error, Value};
 
 pub const TABLE: Table = &[
-    ("str.len", Lib::Pure(|a, _| Ok(Value::Int(string(a, 0)?.chars().count() as i64)))),
+    ("str.len", Lib::Pure(|a, _| Ok(Value::Int(length(string(a, 0)?) as i64)))),
     ("str.is_empty", Lib::Pure(|a, _| Ok(Value::Bool(string(a, 0)?.is_empty())))),
     ("str.lines", Lib::Pure(|a, _| parts(string(a, 0)?, Cut::Lines))),
     ("str.words", Lib::Pure(|a, _| parts(string(a, 0)?, Cut::Words))),
-    ("str.chars", Lib::Pure(|a, _| collect(string(a, 0)?.chars().map(char_value)))),
+    ("str.chars", Lib::Pure(|a, _| chars(string(a, 0)?))),
     (
         "str.split",
         Lib::Pure(|a, _| match (string(a, 0)?, separator(a)?) {
@@ -40,7 +40,7 @@ pub const TABLE: Table = &[
         "str.find",
         Lib::Pure(|a, _| {
             let text = string(a, 0)?;
-            Ok(Value::option(text.find(string(a, 1)?).map(|at| Value::Int(text[..at].chars().count() as i64))))
+            Ok(Value::option(text.find(string(a, 1)?).map(|at| Value::Int(length(&text[..at]) as i64))))
         }),
     ),
     ("str.replace", Lib::Pure(|a, _| replace(a))),
@@ -81,11 +81,22 @@ pub const TABLE: Table = &[
     ("bytes.base64", Lib::Pure(|a, _| base64(bytes(a, 0)?))),
 ];
 
-/// One character as text. The ones of ASCII are made once and shared.
-pub fn char_value(c: char) -> Value {
+/// How many characters a text has: the bytes that do not continue a character.
+fn length(text: &str) -> usize {
+    tally(text.as_bytes(), |byte| byte as i8 >= -0x40)
+}
+
+/// Each character as a text. The ones of ASCII are made once and shared.
+fn chars(text: &str) -> Res {
     static ASCII: OnceLock<Vec<Arc<str>>> = OnceLock::new();
     let ascii = ASCII.get_or_init(|| (0..128u8).map(|b| Arc::from(char::from(b).encode_utf8(&mut [0; 4]) as &str)).collect());
-    Value::Str(ascii.get(c as usize).cloned().unwrap_or_else(|| Arc::from(c.encode_utf8(&mut [0; 4]) as &str)))
+    let found = length(text);
+    count(found)?;
+    let mut out = Vec::with_capacity(found);
+    for c in text.chars() {
+        out.push(Value::Str(ascii.get(c as usize).cloned().unwrap_or_else(|| Arc::from(c.encode_utf8(&mut [0; 4]) as &str))));
+    }
+    Ok(Value::list(out))
 }
 
 /// A text in capital or in small letters. One of ASCII keeps its length: it is handed back itself when no letter changes, and is
