@@ -277,6 +277,11 @@ impl LocalHost {
         done
     }
 
+    /// The end of the run waits no longer for the other sides of its connections. For who has to wait for that end before it can `stop`.
+    pub fn hurry(&self) {
+        self.leaving.stop();
+    }
+
     /// At the end of a run, when what was sent last still has to arrive
     fn close_all(&self) {
         self.leaving.all();

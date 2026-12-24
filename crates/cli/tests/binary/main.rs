@@ -495,6 +495,24 @@ mod signals {
         }
     }
 
+    /// The program could catch an error that only came from the stop, and say so after it was stopped.
+    #[test]
+    fn a_program_says_nothing_after_it_was_stopped() {
+        let code = "needs write, exec, listen\nlet l = listen(\"0\"); exec(\"touch\", [\"started\"]);
+loop { match try { l.accept() } { Ok(s) => s.close(), Err(e) => print(e) } }";
+        for _ in 0..8 {
+            let dir = project();
+            let args = ["--allow-exec", "--allow-listen", "--seconds", "0", "-e", code];
+            let child = command(dir.path(), &args).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+            wait_for(&dir.path().join("started"));
+            signal(&child, "-INT");
+            let out = child.wait_with_output().unwrap();
+            let text = String::from_utf8_lossy(&out.stderr);
+            assert!(text.starts_with("tanda: stopped") && !text.contains("R0"), "{text}");
+            assert_eq!((out.status.code(), String::from_utf8_lossy(&out.stdout)), (Some(130), "".into()));
+        }
+    }
+
     /// The server of the page about the network, in both languages
     #[test]
     fn the_server_of_the_website_stays() {

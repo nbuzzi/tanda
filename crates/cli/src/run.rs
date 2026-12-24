@@ -98,6 +98,10 @@ impl Job {
     /// and did not save is taken back. Waits for a run that is already writing its files.
     pub fn stop(&self) -> Result<(), Error> {
         self.stopped.store(true, SeqCst);
+        // The last step holds the lock.
+        if let Some(host) = &*lock(&self.seen) {
+            host.hurry();
+        }
         match lock(&self.active).take() {
             Some(host) => host.stop(),
             None => Ok(()),
@@ -168,7 +172,9 @@ impl Host for Door<'_> {
         self.0.commit()
     }
     fn print(&self, line: &str) {
-        self.0.print(line)
+        if !self.1.stopped() {
+            self.0.print(line)
+        }
     }
     fn going(&self) -> Result<(), Error> {
         self.1.check()
