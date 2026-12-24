@@ -37,5 +37,7 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - `save()` writes all changes so far, together, for a program that goes on. A later error takes back only what came after it, and the output says what stays. `tanda undo` takes back one `save()` at a time.
 - `--seconds 0` is no limit of time. Lines of `print` then come out at once. A program that is started still ends after 600 s, with R012, and a request after 30 s.
 - `wait(seconds)` does nothing for so long, also under the name `sleep`.
+- Windows, for games and small apps on Windows and Linux: `let w = window("Title", 320, 240);`, a loop with `w.is_open()` and `w.show()`, drawing with `rect`, `circle`, `line`, `polygon`, `text` and `image`, and keys, mouse and typed text. It takes the new `needs window`
+  and the option `--allow-window`, and a game also `--seconds 0`. In `tanda test` a window has no screen. Section 5 of `SPEC.md` has the rest. **Breaking:** `Window` and `Image` are types now, so a `struct` or `enum` needs another name.
 - Ctrl+C and the other ways to stop a run also stop the programs that it started, and say what stays. A second Ctrl+C ends at once. On Windows this holds for closing the console too. A call of the MCP server that is cancelled ends, also when it is in a loop.
 - For programs in Rust: `Limits::seconds` is an `Option`, where `None` is no limit, and `Host` has `going`, which a host can use to end a program. **Breaking:** write `seconds: Some(5)`.

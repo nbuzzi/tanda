@@ -171,7 +171,8 @@ impl Host for Door<'_> {
         self.0.print(line)
     }
     fn going(&self) -> Result<(), Error> {
-        self.1.check()
+        self.1.check()?;
+        self.0.going()
     }
 }
 
@@ -285,6 +286,7 @@ fn options(set: &Settings, mode: Mode) -> Options {
         listen: allow(&set.listen),
         env: allow(&set.env),
         lib: allow(&set.lib),
+        window: set.window,
         plan: mode.plan,
         seconds: set.seconds,
         args: set.args.clone(),

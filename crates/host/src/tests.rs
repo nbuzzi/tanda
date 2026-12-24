@@ -11,6 +11,7 @@ mod programs;
 mod reading;
 mod sockets;
 mod web;
+mod windows;
 
 /// A folder of its own, with a host that may do everything inside and has declared it.
 struct Project {

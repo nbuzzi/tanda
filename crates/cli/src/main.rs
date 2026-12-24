@@ -99,7 +99,7 @@ fn on_stop(f: impl Fn() + Send + Sync + 'static) {
         first
     };
     #[cfg(windows)]
-    let closed = first.clone();
+    let (closed, ended) = (first.clone(), first.clone());
     #[cfg(unix)]
     let quiet = ignores_hangup();
     // Without it the process ends at once, which is the usual behavior.
@@ -116,6 +116,9 @@ fn on_stop(f: impl Fn() + Send + Sync + 'static) {
     // The system asks the last one first.
     #[cfg(windows)]
     closing::on_close(closed);
+    // With a window the console is told nothing about the end of the session, and the window is.
+    #[cfg(windows)]
+    tanda_host::on_session_end(move || drop(ended()));
 }
 
 /// Was this process started so that the end of the terminal does not end it, as with `nohup`? `ctrlc` would undo that.

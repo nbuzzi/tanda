@@ -358,3 +358,43 @@ a
 
 1
 + a.txt +1
+
+=== a window that nobody allowed
+needs window
+window("a", 10, 10).show()
+--- 1
+
+=== a plan opens no window | --allow-window --plan
+needs window
+window("a", 10, 10).show()
+--- 1
+
+=== no window inside of par_map | --allow-window
+needs window
+[1].par_map(|n| { window("a", 10, 10); n })
+--- 1
+
+=== a test has a window without a screen | test
+needs window
+fn step(w: Window, x: Float) -> Float {
+  w.clear("#141828");
+  w.rect(x, 20, 40, 10, "white");
+  w.text(8, 8, 24, f"{x:.0}", "#ffffff80");
+  let after = x + 60.0 * w.show();
+  if w.held("right") { after + 1.0 } else { after }
+}
+test "moves" {
+  let w = window("Moving", 320, 240);
+  let mut x = 0.0;
+  for i in 0..61 { x = step(w, x); }
+  assert x > 59.9 && x < 60.1;
+  assert w.is_open();
+  w.close();
+  assert !w.is_open();
+}
+test "a closed one" {
+  let w = window("a", 1, 1);
+  w.close();
+  w.show();
+}
+--- 1

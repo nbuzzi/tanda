@@ -10,6 +10,7 @@ pub mod open;
 pub mod sources;
 pub mod types;
 pub mod value;
+pub mod window;
 
 pub use diag::{closest, Diag, Fix, Span};
 pub use foreign::{CType, Extern};

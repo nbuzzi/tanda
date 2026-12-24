@@ -7,6 +7,7 @@ license.workspace = true
 [dependencies]
 tanda-core.workspace = true
 tanda-ffi.workspace = true
+tanda-window.workspace = true
 dunce = "1"
 globset = "0.4"
 ignore = "0.4"

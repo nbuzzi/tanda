@@ -42,8 +42,8 @@ The other ways were built as a small program that opens a window and shows pixel
 ## What was tried, and what not
 
 - Drawing, input and the fitting of a picture are tested pixel by pixel and event by event without a screen. The part for X11 is tested against a small server in the test, and what it sends was read once by `x11rb-protocol`, which understood all of it.
-- **No real window has been opened yet, on no system.** The part for Windows only passes the type checker and clippy. `cargo run -p tanda-window --example moving -- --frames 120` opens one, ends by itself and checks what it can. That has to pass on Windows
-  and on a Linux with a screen before a builtin uses the crate.
+- **On Windows 10** a real window opened with `cargo run -p tanda-window --example moving -- --frames 120`, which ends by itself and checks what it can: 120 frames in 1.99 s. **On a Linux with a screen it has not been tried yet.**
+- The end of the session on Windows has not been tried with a real one.
 
 ## The builtins
 
@@ -53,7 +53,7 @@ The other ways were built as a small program that opens a window and shows pixel
 |---|---|
 | `window(title, width, height) -> Window` | The canvas always has this size. The window shows it as big as possible, so a program needs to know nothing about screens |
 | `w.show() -> Float` | Shows the canvas, waits for the next of 60 frames a second, takes in what the user did, and gives the seconds since the last time |
-| `w.is_open() -> Bool` | Until the user closes it or the program calls `w.close()`. The only one that is no error R010 after that |
+| `w.is_open() -> Bool` | Until the user closes it or the program calls `w.close()`. The only one that is no error R010 after `w.close()` |
 | `w.held(key)`, `w.pressed(key)` | `"left"`, `"a"`, `"space"`, `"shift"`: the place on an English keyboard. A name that does not exist is an error, for a constant already in the checker |
 | `w.typed() -> Str` | The text that was typed since the last frame |
 | `w.mouse() -> (Float, Float)`, `w.wheel() -> Float` | In pixels of the canvas |
@@ -117,12 +117,20 @@ f"{time:.1} s"
 
 - **Permission:** `needs window`, and the option `--allow-window`, also in the MCP server. A window changes no file, but it takes the keyboard from what the user does, gets what is typed into it, and can look like the window of another program. An agent
   shall not open one without being asked. With `--plan` no window opens: it is R011, as for other things that cannot be planned.
-- **Time:** the limit of 60 s holds for a game too, and what `show` waits counts. A game is started with `tanda --seconds 0 --allow-window game.tanda`. `show` never waits longer than one frame, so the limit and Ctrl+C are seen at once. Without a
+- **Time:** the limit of 60 s holds for a game too, and what `show` waits counts. A game is started with `tanda --seconds 0 --allow-window game.tanda`, and the error at the end of the time says so. `show` never waits longer than one frame, so the limit and Ctrl+C are seen at once. Without a
   window that is open, nothing about time is new.
 - **Steps:** drawing costs one step and the weight of its arguments, as any builtin of the host. The pixels are not counted, but they are bounded by the canvas. A polygon has at most 4096 corners.
-- **At the end of a run,** also after an error, the host closes the window. Files are written then, or by `save()`.
-- **Tests:** a window of the crate can be without a screen. It gets events and gives back its pixels, so the host tests the builtins with it, and in `tanda test` a program gets such a window.
-- Not in `par_map`: R011.
+- **The user closes it:** a good end. `is_open` is false from the next `show` on, and what the program still draws is no error, so its files are written. But a program that never asks would go on for ever without a limit of time. So `show` is R010 after 600 more
+  calls, 10 seconds, and says what the loop has to look like.
+- **At the end of a run,** also after an error, the host closes the window. Files are written then, or by `save()`. The order is fixed, because a library may draw into the window: the last code of the program, the libraries (decision 015),
+  connections and images, and windows last, from a table of their own (`LocalHost::windows`). On a stop, files are taken back before that. Nobody has to wake up a program that waits in `show`, so the window can wait too.
+- **The end of the session on Windows:** a console says nothing about it to a program that has loaded `user32`. So the window does: `WM_ENDSESSION` starts the same clean stop as Ctrl+C and answers after at most 3 s, because Windows may end the process after the
+  answer. `WM_QUERYENDSESSION` is answered with yes and does nothing, since another program can still say no. After `w.close()` nobody is told any more, and Windows ends a program that goes on as if it were killed: files are whole, and `tanda undo` helps.
+- **A child that does not answer:** Windows waits for the thread of a child when the window is destroyed. After 3 s the host gives up, and the window goes with the process.
+- **Limits:** 16 windows, and 128 million pixels in all canvases and images that are open, which is 512 MB.
+- **Tests:** a window of the crate can be without a screen. It gets events and gives back its pixels, so the host tests the builtins with it, and in `tanda test` a program gets such a window. Nobody has to allow that one, because nothing comes to the screen. `show` does not wait
+  there, and gives always the same time. A test cannot press a key: what a program does with one belongs into a function that is given the key.
+- Not in `par_map`: R011. The window would allow it, because it has a thread of its own, but what is drawn would come in another order each time. `image` works there.
 
 ## What would change this
 

@@ -147,6 +147,7 @@ pub fn builtin_help(b: &Builtin) -> String {
         Effect::Listen => say("Takes `needs listen(...)`"),
         Effect::Env => say("Takes `needs env(...)`"),
         Effect::Lib => say("Takes `needs lib(...)`"),
+        Effect::Window => say("Takes `needs window`"),
     }
     out
 }
@@ -259,6 +260,7 @@ pub fn effect_help(word: &str) -> Option<&'static str> {
         "listen" => "Where it waits for others: \"8080\" for this computer only, \"0.0.0.0:8080\" for all who reach it.",
         "env" => "Variables of the environment, by name.",
         "lib" => "Libraries of the system whose functions it calls, such as \"user32\". A library can do everything that the user can.",
+        "window" => "Windows on the screen, with what is typed into them. It takes no name.",
         _ => return None,
     })
 }

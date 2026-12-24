@@ -85,7 +85,7 @@ pub fn undone(list: &[tanda_core::Change]) -> String {
 fn about(set: &Settings) -> String {
     include_str!("tool.txt")
         .replace("{records}", &records())
-        .replace("{names}", &names())
+        .replace("{names}", &names(set.window))
         .replace("{allowed}", &allowed(set))
         .trim_end()
         .to_string()
@@ -111,8 +111,9 @@ fn allowed(set: &Settings) -> String {
         lib => format!("; {}: extern \"m\" {{ fn f(n: i32); }}", grant("lib", lib)),
     };
     let listen = if set.listen.is_some() { format!("; {}", grant("listen", &set.listen)) } else { String::new() };
+    let window = if set.window { "; window: while w.is_open() { w.clear(\"#123456\"); w.show(); }" } else { "" };
     let (exec, net, env) = (grant("exec", &set.exec), grant("net", &set.net), grant("env", &set.env));
-    format!("Allowed: files of the project{write}; {exec}; {net}; {env}{listen}{lib}.")
+    format!("Allowed: files of the project{write}; {exec}; {net}; {env}{listen}{lib}{window}.")
 }
 
 /// The type of the value before the dot, as programs write it. "" for functions.
@@ -134,10 +135,11 @@ fn receiver(builtin: &Builtin) -> (&'static str, &'static str) {
     (of.into_iter().find(|(k, _)| *k == kind).map_or(kind, |(_, shown)| shown), name)
 }
 
-/// All names on one line per receiver. Neighbors that differ only after their last `_` are together: `int_be/_le`.
-fn names() -> String {
+/// All names on one line per receiver. Neighbors that differ only after their last `_` are together: `int_be/_le`. Those of windows are
+/// only for who can open one: everybody else would pay for them in every conversation.
+fn names(window: bool) -> String {
     let mut groups: Vec<(&str, Vec<&str>)> = vec![("", vec![])];
-    for builtin in ALL {
+    for builtin in ALL.iter().filter(|b| window || !is_of_windows(b)) {
         let (of, name) = receiver(builtin);
         match groups.iter_mut().find(|(g, _)| *g == of) {
             Some((_, list)) => list.push(name),
@@ -158,6 +160,10 @@ fn names() -> String {
         line
     };
     groups.iter().map(line).collect::<Vec<_>>().join("\n")
+}
+
+fn is_of_windows(builtin: &Builtin) -> bool {
+    matches!(builtin.name, "window" | "image") || builtin.name.starts_with("window.")
 }
 
 /// `tanda builtins [word]`: one line each, with the signature. `Err` when nothing fits.
@@ -199,14 +205,19 @@ mod tests {
     #[test]
     fn the_description_has_everything_and_stays_short() {
         let text = about(&Settings { exec: Some(vec!["git".into()]), net: Some(vec![]), ..Settings::default() });
+        let with_windows = about(&Settings { window: true, ..Settings::default() });
         assert!(!text.contains("{names}") && !text.contains("{allowed}") && !text.contains("{records}"));
         for builtin in ALL {
             let name = receiver(builtin).1;
             let both = name.rsplit_once('_').is_some_and(|(start, end)| {
                 text.split_whitespace().any(|word| word.starts_with(&format!("{start}_")) && word.contains(&format!("/_{end}")))
             });
-            assert!(text.contains(name) || both, "{}", builtin.name);
+            assert!(is_of_windows(builtin) || text.contains(name) || both, "{}", builtin.name);
         }
+        // Who cannot open a window does not pay for it.
+        assert!(!text.contains("Window") && !text.contains("window") && !text.contains(" image"), "{text}");
+        assert!(with_windows.contains("Window: show is_open held") && with_windows.contains(" window image "), "{with_windows}");
+        assert!(with_windows.contains("no env; window: while w.is_open()"), "{with_windows}");
         assert!(text.contains("Hit {path line text}, Out {code out err}, Resp {status body headers}"));
         assert!(text.ends_with("Allowed: files of the project; exec git; any net; no env."), "{text}");
         assert!(text.len() < 2900, "{} characters: every conversation pays for this", text.len());

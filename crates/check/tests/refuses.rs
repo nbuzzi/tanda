@@ -368,6 +368,31 @@ fn libraries_in_several_threads() {
 }
 
 #[test]
+fn windows() {
+    has("window(\"a\", 1, 1).close()", &["C060", "uses window", "needs window"]);
+    assert_eq!(fixed("window(\"a\", 1, 1).close()"), "needs window\nwindow(\"a\", 1, 1).close()");
+    has("needs window(\"a\")\nwindow(\"a\", 1, 1).close()", &["C022", "takes nothing more", "fix: window"]);
+    assert_eq!(fixed("needs exec, window(\"a\")\n1"), "needs exec, window\n1");
+    let with = |body: &str, wants: &[&str]| has(&format!("fn f(w: Window) {{ {body}; }}\n1"), wants);
+    with("w.held(\"Left\")", &["C010", "no key \"Left\"", "fix: \"left\""]);
+    with("w.pressed(\"arrow\")", &["C010", "keys are"]);
+    with("w.clicked(\"centre\")", &["C010", "\"middle\""]);
+    with("w.clear(\"#12345\")", &["C010", "no color \"#12345\"", "#ff8800"]);
+    with("w.rect(1, 2, 3, 4, \"wite\")", &["C010", "fix: \"white\""]);
+    with("w.text(1, 2, 3, \"wite\", \"rde\")", &["C010", "\"rde\""]);
+    with("w.rect(1, 2, 3, 4)", &["C022"]);
+    with("w.write(\"a\")", &["C021"]);
+    has("fn f(w: Window) { w.handle(); }\nneeds window\nf(window(\"a\", 1, 1))", &["C060", "needs lib"]);
+    has("needs window, lib\nlet w = window(\"a\", 1, 1); [1].par_map(|x| w.handle())", &["C062"]);
+    has("fn f() requires { window(\"a\", 1, 1).is_open() } { }\n1", &["C061", "may not open a window"]);
+    has("struct Window { x: Int }\n1", &["C011", "is a type of the language"]);
+    // What is not written out is looked at when the program runs.
+    common::ok("fn f(w: Window, key: Str) -> Bool { w.held(key) && w.held(f\"{key}\") }\n1");
+    // An image touches nothing outside.
+    common::ok("image(1, 1, [1, 2, 3, 4].bytes()).close()");
+}
+
+#[test]
 fn one_mistake_is_one_message() {
     has("let x = nothing(1); let y = x.a.b(2) + 1; for z in y { print(z.q); } match y { 1 => 2 }", &["C010"]);
     has("let xs = [1].fliter(|x| x.a); xs.map(|x| x.b).sum()", &["C021"]);

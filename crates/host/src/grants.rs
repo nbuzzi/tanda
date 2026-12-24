@@ -50,6 +50,8 @@ pub struct Grants {
     pub env: Scope<String>,
     /// As `foreign::plain` writes them
     pub lib: Scope<String>,
+    /// It has no names: all windows, or none
+    pub window: bool,
 }
 
 impl Grants {
@@ -62,6 +64,7 @@ impl Grants {
             listen: Scope::Nothing,
             env: Scope::Nothing,
             lib: Scope::Nothing,
+            window: false,
         }
     }
 
@@ -82,6 +85,7 @@ impl Grants {
             listen: Scope::of(&options.listen, local)?,
             env: Scope::of(&options.env, |s| Ok(s.to_string()))?,
             lib: Scope::of(&options.lib, |s| Ok(library(s)))?,
+            window: options.window,
         })
     }
 
@@ -131,6 +135,7 @@ impl Grants {
                     }
                     all.listen.add(places);
                 }
+                Effect::Window => all.window = true,
                 Effect::None => {}
             }
         }
@@ -233,6 +238,11 @@ pub fn not_allowed(msg: String, effect: Effect, name: &str) -> Error {
         false => format!("\"--allow-{word}={name}\""),
     };
     refused(format!("{msg}; the option {option} allows it"))
+}
+
+/// The same for what has no names.
+pub fn not_allowed_at_all(msg: &str, effect: Effect) -> Error {
+    refused(format!("{msg}; the option --allow-{} allows it", effect.word()))
 }
 
 pub fn undeclared<T>(effect: Effect, what: &str, declared: &Scope<T>) -> Error {

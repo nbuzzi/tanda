@@ -17,13 +17,17 @@ mod store;
 mod tests;
 mod text;
 mod tree;
+mod window;
 
 pub use project::Project;
+#[cfg(windows)]
+pub use tanda_window::on_session_end;
 
 use grants::{not_allowed, refused, undeclared, Grants};
 use std::collections::VecDeque;
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
@@ -61,6 +65,8 @@ pub struct Options {
     pub env: Allow,
     /// Libraries such as `user32`. A path has to be allowed as it is written. Allowing a library is allowing everything.
     pub lib: Allow,
+    /// Windows on the screen, with what is typed into them. With `hold` they have no screen and need no permission.
+    pub window: bool,
     /// Nothing is written, and `commit` says what would be
     pub plan: bool,
     /// For the whole run, from `declare` on. None is no limit.
@@ -89,6 +95,7 @@ impl Default for Options {
             listen: Allow::Nothing,
             env: Allow::Nothing,
             lib: Allow::Nothing,
+            window: false,
             plan: false,
             seconds: Some(60),
             file_bytes: 100 << 20,
@@ -181,6 +188,12 @@ pub struct LocalHost {
     input: OnceLock<Result<Value, Error>>,
     /// Connections and everything else that stays open
     open: Table,
+    /// Windows. They are closed after everything else: a library may draw into one, so it has to come to its end before.
+    windows: Table,
+    /// Was there a window in this run?
+    has_window: AtomicBool,
+    /// Pixels of what is open
+    pixels: Arc<AtomicU64>,
 }
 
 impl LocalHost {
@@ -204,6 +217,9 @@ impl LocalHost {
             agent: OnceLock::new(),
             input: OnceLock::new(),
             open: Table::new(MAX_OPEN),
+            windows: Table::new(window::MAX_WINDOWS),
+            has_window: AtomicBool::new(false),
+            pixels: Arc::default(),
         })
     }
 
@@ -223,12 +239,22 @@ impl LocalHost {
         lock(&self.started).clone()
     }
 
+    /// Where a value of this kind is kept
+    fn table(&self, kind: &str) -> &Table {
+        if kind == "Window" {
+            &self.windows
+        } else {
+            &self.open
+        }
+    }
+
     /// Keeps something open, as a value of this kind of `core::open::KINDS`.
     fn keep(&self, kind: &str, thing: impl Thing) -> Result<Value, Error> {
-        let value = self.open.add(kind, thing)?;
+        let table = self.table(kind);
+        let value = table.add(kind, thing)?;
         // `stop` closes either everything that is there or, when it came first, nothing of this.
         self.going().inspect_err(|_| {
-            self.open.close(&value);
+            table.close(&value);
         })?;
         Ok(value)
     }
@@ -251,7 +277,11 @@ impl LocalHost {
         let Some(end) = *self.end.read().unwrap_or_else(|e| e.into_inner()) else { return Ok(None) };
         let left = end.saturating_duration_since(Instant::now());
         if left.is_zero() {
-            return Err(Error::new("R009", format!("the program took more than {} s", self.options.seconds.unwrap_or(0))));
+            let mut msg = format!("the program took more than {} s", self.options.seconds.unwrap_or(0));
+            if self.has_window.load(Relaxed) {
+                msg.push_str(": a program with a window needs as long as its user, and the option --seconds 0 is no limit");
+            }
+            return Err(Error::new("R009", msg));
         }
         Ok(Some(left))
     }
@@ -266,6 +296,7 @@ impl LocalHost {
         let done = self.change().take_back();
         // Whoever is at the other end finds the files as they stay.
         self.open.close_all();
+        self.windows.close_all();
         done
     }
 
@@ -280,7 +311,10 @@ impl LocalHost {
         let state = lock(&self.halt.state);
         // A program that does not even go when it is killed must not hold up the end.
         drop(self.halt.news.wait_timeout_while(state, LAST, |state| state.running > 0));
-        self.change().close()
+        let done = self.change().close();
+        // No call waits for a window longer than one frame, so nobody has to be woken up before.
+        self.windows.close_all();
+        done
     }
 
     fn running(&self) -> Result<Running<'_>, Error> {
@@ -703,11 +737,17 @@ impl Host for LocalHost {
             _ if name.starts_with("tcp.") => self.tcp(name, args),
             _ if name.starts_with("listener.") => self.listener(name, args),
             _ if name.starts_with("udp.") => self.packets(name, args),
+            "window" => self.window(args),
+            "image" => self.image(args),
+            _ if name.starts_with("window.") => self.pane(name, args),
             "env" => self.env(text(args, 0)?),
             "args" => Ok(Value::list(self.options.args.iter().map(Value::str).collect())),
             "wait" => self.wait(args),
             "clock" => Ok(Value::Float(self.start.elapsed().as_secs_f64())),
-            "open.close" => args.first().and_then(|v| self.open.close(v)).map(unit).ok_or_else(wrong),
+            "open.close" => match args.first() {
+                Some(value @ Value::Open(kind, _)) => self.table(kind.name()).close(value).map(unit).ok_or_else(wrong),
+                _ => Err(wrong()),
+            },
             "stdin" => self.input.get_or_init(|| self.stdin()).clone(),
             _ => Err(Error::new("R010", format!("the host has no function {name}"))),
         }
@@ -742,6 +782,7 @@ impl Host for LocalHost {
         };
         // Whoever is at the other end finds the files written.
         self.open.close_all();
+        self.windows.close_all();
         Ok(changes)
     }
 
@@ -750,6 +791,10 @@ impl Host for LocalHost {
     }
 
     fn going(&self) -> Result<(), Error> {
+        // The message of the end of the time is one of the host when there is a window.
+        if self.has_window.load(Relaxed) {
+            return self.left().map(drop);
+        }
         match lock(&self.halt.state).stopped {
             true => Err(stopped()),
             false => Ok(()),

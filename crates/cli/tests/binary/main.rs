@@ -68,6 +68,19 @@ fn good(root: &Path, code: &str) -> String {
     out.out
 }
 
+/// Never on Windows, where a window would open on the screen of whoever runs the tests.
+#[cfg(unix)]
+#[test]
+fn a_window_needs_a_screen() {
+    let dir = project();
+    let code = "needs window\nwindow(\"a\", 10, 10).show()";
+    let mut command = command(dir.path(), &["--allow-window", "-e", code]);
+    let out = command.env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY").output().unwrap();
+    let text = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{text}");
+    assert!(text.starts_with("R012 2:1 there is no screen for a window: "), "{text}");
+}
+
 #[test]
 fn shows_results() {
     let dir = project();

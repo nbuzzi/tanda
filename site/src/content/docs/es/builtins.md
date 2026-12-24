@@ -1,12 +1,12 @@
 ---
 title: Funciones incluidas
-description: Las 212 funciones y métodos incluidos, con sus tipos y lo que tocan.
+description: Las 231 funciones y métodos incluidos, con sus tipos y lo que tocan.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 212. `tanda builtins PALABRA` busca lo mismo en la terminal.
+Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 231. `tanda builtins PALABRA` busca lo mismo en la terminal.
 
 `[T].map(fn(T) -> U) -> [U]` es un método: se llama `xs.map(f)`. `T`, `U`, `K`, `V` y `E` son cualquier tipo. Una función sin punto adelante también se puede llamar como método de su primer argumento: `read(p)` y `p.read()` son lo mismo. Un rango sirve donde sirve una lista de Int.
 
@@ -298,11 +298,35 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-udp-wait">Udp.<b>wait</b>(Float) <i>-&#62;</i> Bool</code> | `read` | Espera como máximo estos segundos, y dice si hay un paquete. |
 | <code id="fn-udp-port">Udp.<b>port</b>() <i>-&#62;</i> Int</code> | `read` | Su puerto. Uno de `udp()` tiene puerto después de su primer paquete. |
 
-## Todo lo que queda abierto: Tcp, Listener, Udp
+## Todo lo que queda abierto: Tcp, Listener, Udp, Window, Image
 
 | Forma | Toca | Qué hace |
 |---|---|---|
 | <code id="fn-open-close">T.<b>close</b>()</code> | `read` | Lo cierra, para todas las copias del valor. Cerrarlo otra vez no hace nada, y usarlo después es error R010, también para quien lo esté esperando en otro hilo. Lo que sigue abierto se cierra cuando termina el programa, también si termina con un error. |
+
+## Ventanas: Window, Image
+
+| Forma | Toca | Qué hace |
+|---|---|---|
+| <code id="fn-window"><b>window</b>(Str, Int, Int) <i>-&#62;</i> Window</code> | `window` | Abre una ventana con un lienzo de este tamaño en píxeles: `window("Stones", 320, 240)`. La ventana muestra el lienzo lo más grande que puede. Necesita la opción `--allow-window`, y en un test no tiene pantalla. Error R012 si no hay pantalla. |
+| <code id="fn-image"><b>image</b>(Int, Int, Bytes) <i>-&#62;</i> Image</code> | `read` | Una imagen a partir de Bytes: 4 por píxel (rojo, verde, azul, alfa), fila por fila desde arriba. Error R004 si la cantidad de bytes no corresponde. |
+| <code id="fn-window-show">Window.<b>show</b>() <i>-&#62;</i> Float</code> | `read` | Muestra lo dibujado, espera el próximo de 60 cuadros por segundo y recibe lo que hizo el usuario. Da los segundos desde el cuadro anterior, para mover las cosas igual de rápido en cualquier computadora: `x += 100.0 * dt`. |
+| <code id="fn-window-is_open">Window.<b>is_open</b>() <i>-&#62;</i> Bool</code> | `read` | Hasta que la cierra el usuario o el programa: `while w.is_open() { ... }`. Es el único método que no es un error después de `w.close()`. |
+| <code id="fn-window-held">Window.<b>held</b>(Str) <i>-&#62;</i> Bool</code> | `read` | Dice si una tecla está apretada ahora. Los nombres son los de un teclado inglés: `"left"`, `"a"`, `"space"`, `"enter"`, `"escape"`, `"shift"`. |
+| <code id="fn-window-pressed">Window.<b>pressed</b>(Str) <i>-&#62;</i> Bool</code> | `read` | Dice si una tecla se apretó desde el cuadro anterior, una sola vez por cada vez. |
+| <code id="fn-window-typed">Window.<b>typed</b>() <i>-&#62;</i> Str</code> | `read` | El texto que se escribió desde el cuadro anterior, en el idioma del teclado. Enter y backspace son teclas y no texto. |
+| <code id="fn-window-mouse">Window.<b>mouse</b>() <i>-&#62;</i> (Float, Float)</code> | `read` | Dónde está el mouse, en píxeles del lienzo: `let (x, y) = w.mouse();`. Puede estar afuera. |
+| <code id="fn-window-wheel">Window.<b>wheel</b>() <i>-&#62;</i> Float</code> | `read` | Cuánto giró la rueda desde el cuadro anterior. Hacia arriba es positivo. |
+| <code id="fn-window-clicked">Window.<b>clicked</b>(Str) <i>-&#62;</i> Bool</code> | `read` | Dice si un botón del mouse se apretó desde el cuadro anterior: `"left"`, `"middle"` o `"right"`. |
+| <code id="fn-window-dragging">Window.<b>dragging</b>(Str) <i>-&#62;</i> Bool</code> | `read` | Dice si un botón del mouse está apretado ahora. |
+| <code id="fn-window-clear">Window.<b>clear</b>(Str)</code> | `read` | Llena todo el lienzo. Los colores son `"#ff8800"`, `"#ff880080"` con alfa, o un nombre como `"red"`. |
+| <code id="fn-window-rect">Window.<b>rect</b>(Float, Float, Float, Float, Str)</code> | `read` | Un rectángulo lleno: `w.rect(x, y, width, height, color)`, con x e y en su esquina superior izquierda. |
+| <code id="fn-window-circle">Window.<b>circle</b>(Float, Float, Float, Str)</code> | `read` | Un círculo lleno: `w.circle(x, y, radius, color)`, con x e y en el centro. |
+| <code id="fn-window-line">Window.<b>line</b>(Float, Float, Float, Float, Float, Str)</code> | `read` | Una línea de este ancho: `w.line(x1, y1, x2, y2, width, color)`. |
+| <code id="fn-window-polygon">Window.<b>polygon</b>([(Float, Float)], Str)</code> | `read` | Una forma llena con estas esquinas, 4096 como máximo: `w.polygon([(0.0, 0.0), (9.0, 0.0), (0.0, 9.0)], "red")`. |
+| <code id="fn-window-text">Window.<b>text</b>(Float, Float, Float, Str, Str)</code> | `read` | Escribe un texto: `w.text(x, y, size, text, color)`, con x e y en su esquina superior izquierda. `size` es el alto de una línea en píxeles. |
+| <code id="fn-window-image">Window.<b>image</b>(Image, Float, Float)</code> | `read` | Dibuja una imagen que hizo `image`, con su esquina superior izquierda acá. |
+| <code id="fn-window-handle">Window.<b>handle</b>() <i>-&#62;</i> Ptr</code> | `lib` | El número de la ventana en el sistema, para una biblioteca que dibuja en ella: el HWND en Windows. En un test es `Ptr::NULL`. |
 
 ## Registros que devuelven
 
