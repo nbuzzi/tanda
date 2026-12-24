@@ -44,6 +44,157 @@ fn programs_with_a_value() {
     }
 }
 
+/// Places for a value, each between ‹ and ›. What is there runs in some order, and may leave instead of giving a value.
+const PLACES: &[&str] = &[
+    "let out = ‹1› + ‹2›;",
+    "let out = ‹1› - ‹2› * ‹3›;",
+    "let out = ‹7› / ‹2› % ‹3›;",
+    "let out = 2 * ‹3›;",
+    "let out = ‹1.5› + ‹2.5› / ‹0.5›;",
+    "let out = ‹1› + ‹2.5›;",
+    "let out = ‹\"a\"› + ‹\"é\"›;",
+    "let out = \"a\" + ‹\"b\"› + \"c\";",
+    "let out = ‹\"a\"› + ‹\"b\"› + ‹\"c\"›;",
+    "let out = ‹\"a\"› + (‹\"b\"› + ‹\"c\"›);",
+    "let out = ‹[1]› + ‹[2]› + ‹[3]›;",
+    "let out = ‹[1]› + ([2] + ‹[3]›);",
+    "let out = ‹\"é\".bytes()› + ‹\"b\".bytes()› + ‹\"c\".bytes()›;",
+    "let out = -‹1›;",
+    "let out = !‹true›;",
+    "let out = ‹1› < ‹2›;",
+    "let out = ‹1.5› >= ‹2.5›;",
+    "let out = ‹\"a\"› == ‹\"b\"›;",
+    "let out = ‹[1]› != ‹[2]›;",
+    "let out = ‹true› && ‹true› && ‹false›;",
+    "let out = ‹false› && ‹true› || ‹false›;",
+    "let out = ‹true› || ‹true›;",
+    "if ‹1› < ‹2› && ‹true› { print(\"yes\"); }",
+    "if !(‹1› == ‹2›) || ‹true› { print(\"yes\"); }",
+    "let out = if ‹true› { ‹1› } else { ‹2› };",
+    "let mut n = 0; while n < ‹2› { n += ‹1›; }",
+    "let mut n = 2; n += ‹1›; n -= ‹2›; n *= ‹3›;",
+    "let mut n = 2.5; n += ‹1.5›; n /= ‹2›;",
+    "let mut n = 2; n = n + ‹1›;",
+    "let mut s = \"a\"; s += ‹\"b\"›; s += \"c\" + ‹\"d\"›; s = s + ‹\"e\"›;",
+    "let mut s = \"a\"; s += ‹\"b\"› + s + ‹\"c\"›;",
+    "let mut xs = [1]; xs += ‹[2]›; xs += [3] + ‹[4]›; xs = xs + ‹[5]›;",
+    "let mut b = \"a\".bytes(); b += ‹\"b\".bytes()›; b = b + ‹\"c\".bytes()›;",
+    "let mut r = {s: \"a\", xs: [1]}; r.s += ‹\"b\"›; r.xs += ‹[2]›; r.xs[‹0›] += ‹4›; r.s = ‹\"c\"› + ‹\"d\"›;",
+    "let mut xs = [1, 2]; xs[‹0›] = ‹3›; xs[‹1›] += ‹4›;",
+    "let mut xs = [\"a\"]; xs[‹0›] += ‹\"b\"› + ‹\"c\"›;",
+    "let mut m = {\"a\": 1}; m[‹\"a\"›] = ‹2›; m[‹\"b\"›] = ‹3›; m[‹\"a\"›] += ‹4›;",
+    "let mut m = {\"a\": [1]}; m[‹\"a\"›].push(‹2›);",
+    "let mut j: Json = {a: [1]}; j.a[‹0›] = ‹2›; j.b = ‹3›;",
+    "let out = ‹[1, 2]›[‹1›];",
+    "let out = ‹[1, 2, 3]›[‹0›..‹2›];",
+    "let out = ‹\"abc\"›[‹0›..=‹1›];",
+    "let out = ‹\"abc\"›[‹1›..];",
+    "let out = [1, 2][‹0›] + [1, 2][..‹1›].len();",
+    "let out = {\"a\": 1}[‹\"a\"›];",
+    "let out = [‹1›, ‹2›, ‹3›];",
+    "let out = (‹1›, ‹\"a\"›);",
+    "let out = {‹\"a\"›: ‹1›, ‹\"b\"›: ‹2›};",
+    "let out = {a: ‹1›, b: ‹2›};",
+    "let out: Json = {a: ‹1›, b: [‹2›]};",
+    "let out = P { x: ‹1›, y: ‹[2]› };",
+    "let out = P { x: ‹1›, ..‹P { x: 1, y: [] }› };",
+    "let out = ‹P { x: 1, y: [2] }›.x;",
+    "let out = ‹(1, 2)›.0;",
+    "let out = E::B(‹1›, ‹2.5›);",
+    "let out = Some(‹1›);",
+    "let out = two(‹1›, ‹2›);",
+    "let out = two(two(‹1›, ‹2›), ‹3›);",
+    "let out = ‹1›.two(‹2›);",
+    "let f = |a: Int, b: Int| a + b; let out = f(‹1›, ‹2›);",
+    "let f = ‹|x: Int| x›; f(‹1›);",
+    "let out = ‹[1, 2]›.map(‹|x| x + 1›);",
+    "let out = ‹[1, 2]›.fold(‹0›, |a: Int, x| a + x);",
+    "let out = ‹\"a b\"›.replace(‹\"a\"›, ‹\"b\"›).len();",
+    "let out = ‹\"a\"›.repeat(‹2›);",
+    "let mut xs = [1]; xs.push(‹2›); xs.insert(‹0›, ‹3›); xs.remove(‹1›);",
+    "let mut xs = [1]; xs.extend(‹[2]›); xs.extend(‹0..3›);",
+    "let out = max(‹1›, ‹2›);",
+    "let out = str(‹1›);",
+    "print(‹\"a\"›);",
+    "let out = \"a\" + str(‹1›) + ‹\"b\"›;",
+    "let out = f\"{‹1›} {‹2.5›:.1}\";",
+    "for x in ‹[1, 2]› { let y = x + ‹1›; }",
+    "for x in ‹0›..‹2› { let y = ‹x› + 1; }",
+    "for x in 0..=‹1› { }",
+    "for c in ‹\"ab\"› { let y = c + ‹\"c\"›; }",
+    "for (k, v) in ‹{\"a\": 1}› { let y = k + ‹\"c\"›; }",
+    "let out = match ‹1› { 1 => ‹2›, _ => ‹3› };",
+    "let out = match ‹2› { n if n > ‹1› => ‹2›, _ => ‹3› };",
+    "let out = match ‹Some(1)› { Some(n) => n + ‹2›, None => ‹3› };",
+    "if let Some(n) = ‹Some(1)› { let y = n + ‹2›; }",
+    "let out = ‹Some(1)›.or(‹2›);",
+    "assert ‹true›;",
+    "assert ‹1› == ‹1›, ‹\"a\"›;",
+    "let out = { let a = ‹1›; a + ‹2› };",
+    "let (a, b) = (‹1›, ‹2›);",
+    "let (a, b) = ‹(1, 2)›;",
+    "‹1› + ‹2›;",
+    "‹[1]› == ‹[2]›;",
+];
+
+/// The value of each place prints its number first. So a program without anything that leaves says in which order they run, and one with
+/// some that leave has to do the same up to the first of them.
+#[test]
+fn a_value_that_never_comes() {
+    let head = "struct P { x: Int, y: [Int] }\nenum E { A, B(Int, Float) }\nfn two(a: Int, b: Int) -> Int { a + b }\n";
+    // What leaves, the program around it, and what comes after the first that leaves, or when none does
+    let ways = [
+        ("return \"left\"", "fn f() -> Str { @ \"end\" }\nprint(f());", "left"),
+        ("break", "for i in 0..2 { @ print(\"end\"); } print(\"after\");", "after"),
+        ("continue", "for i in 0..1 { @ print(\"end\"); } print(\"after\");", "after"),
+        ("fail(\"no\")", "@ print(\"end\");", "R008"),
+    ];
+    let does = |source: &str| {
+        let host = Memory::default();
+        let end = run(&compiled(source), &host, &Limits::default());
+        let mut lines = host.printed.into_inner().unwrap();
+        lines.extend(end.err().map(|error| error.code.to_string()));
+        lines
+    };
+    let mut wrong = vec![];
+    for place in PLACES {
+        let parts: Vec<&str> = place.split(['‹', '›']).collect();
+        let count = parts.len() / 2;
+        for (leave, around, left) in ways {
+            // A loop there would be the one that ends.
+            if left == "after" && ["while ", "for "].iter().any(|word| place.contains(word)) {
+                continue;
+            }
+            let program = |leaving: usize| {
+                let mut text = String::new();
+                for (i, part) in parts.iter().enumerate() {
+                    match (i % 2, leaving >> (i / 2) & 1) {
+                        (0, _) => text += part,
+                        (_, 0) => text += &format!("({{ print(\"{}\"); {part} }})", i / 2),
+                        _ => text += &format!("({{ print(\"{}\"); {leave}; }})", i / 2),
+                    }
+                }
+                format!("{head}{}", around.replace('@', &text))
+            };
+            let good = does(&program(0));
+            assert!(good.iter().any(|line| line == "end"), "{}\n{good:?}", program(0));
+            // One that leaves, and all of them
+            for leaving in (0..count).map(|i| 1 << i).chain([(1 << count) - 1]) {
+                let first = good.iter().position(|line| line.parse::<usize>().is_ok_and(|n| leaving >> n & 1 == 1));
+                let want: Vec<&str> = match first {
+                    Some(first) => good[..=first].iter().map(String::as_str).chain([left]).collect(),
+                    None => good.iter().map(String::as_str).collect(),
+                };
+                let found = does(&program(leaving));
+                if found != want {
+                    wrong.push(format!("{}\nwant  {want:?}\nfound {found:?}", program(leaving)));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
+}
+
 #[test]
 fn errors_point_at_the_expression() {
     for (source, want) in [

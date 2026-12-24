@@ -15,6 +15,7 @@ const PARTS: &[&str] = &[
     "let f = |a, b| a + b; let g = |x| x.len(); (f(1, 2), g(\"abc\"))",
     "let mut n = 0; while n < 5 { n += 1; if n == 3 { continue; } if n > 4 { break; } } let t = (n, \"a\"); t.0",
     "let r = try { [1, 2].get(7)? }; match r { Ok(x) => x, Err(e) => e.len() }",
+    "fn f(n: Int) -> Str { let s = \"a\" + { return \"b\"; } + str(n); for i in 0..n { let t = [i] + { continue; }; let b = i < { break; }; } s[{ return s; }..] } f(2) + (if true { \"c\" } else { fail(\"no\") })",
     "let x = if let Some(v) = [1].first() { v } else { 2.5 }; f\"{x:.2}\" + \"!\"",
     "let p = [(\"a\", 1), (\"b\", 2)].to_map(); let q = p.values().fold(0.5, |a, b| a + b); q < 3 && p.has(\"a\")",
     "const A = [1, 2]\nlet s = A.map(|x| {k: x, v: [x]}); s[0].v[0] + s.map(|t| t.k).max().or(0)",
