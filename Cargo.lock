@@ -942,6 +942,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "tanda-lower"
+version = "0.2.0"
+dependencies = [
+ "tanda-check",
+ "tanda-core",
+ "tanda-ir",
+ "tanda-layout",
+ "tanda-std",
+ "tanda-syntax",
+ "tanda-vm",
+]
+
+[[package]]
 name = "tanda-lsp"
 version = "0.2.0"
 dependencies = [

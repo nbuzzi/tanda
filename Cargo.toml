@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/ir", "crates/layout", "crates/core", "crates/syntax", "crates/check", "crates/vm", "crates/std", "crates/host", "crates/embed", "crates/cli", "crates/lsp"]
+members = ["crates/ir", "crates/layout", "crates/lower", "crates/core", "crates/syntax", "crates/check", "crates/vm", "crates/std", "crates/host", "crates/embed", "crates/cli", "crates/lsp"]
 
 [workspace.package]
 version = "0.2.0"
@@ -11,6 +11,7 @@ repository = "https://github.com/nbuzzi/tanda"
 [workspace.dependencies]
 tanda-ir = { path = "crates/ir" }
 tanda-layout = { path = "crates/layout" }
+tanda-lower = { path = "crates/lower" }
 tanda-core = { path = "crates/core" }
 tanda-syntax = { path = "crates/syntax" }
 tanda-check = { path = "crates/check" }
