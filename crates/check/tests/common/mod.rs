@@ -73,7 +73,7 @@ impl Host for Outside {
 }
 
 pub fn run(p: &Program) -> Result<Value, Error> {
-    tanda_vm::run(p, &Outside, &tanda_vm::Limits { seconds: 10, ..Default::default() })
+    tanda_vm::run(p, &Outside, &tanda_vm::Limits { seconds: 10, steps: 1_000_000, ..Default::default() })
 }
 
 /// Runs a program that is accepted: its value, or its error.
@@ -127,7 +127,7 @@ pub fn sound(p: &Program, source: &str) {
         assert_eq!(f.types.len(), f.params as usize, "the types of the parameters of {}", f.name);
         f.types.iter().chain([&f.result]).for_each(closed);
         let slots = (0..).zip(f.types.iter().cloned()).collect();
-        let mut b = Body { p, slots, count: f.slots, ret: f.result.clone(), source };
+        let mut b = Body { p, slots, count: f.slots, ret: f.result.clone(), loops: 0, source };
         assert!(f.params <= f.result_slot && f.result_slot < f.slots, "result slot of {}", f.name);
         b.slots.insert(f.result_slot, f.result.clone());
         f.requires.iter().chain(&f.ensures).for_each(|e| {
@@ -206,6 +206,8 @@ struct Body<'a> {
     slots: HashMap<u32, Type>,
     count: u32,
     ret: Type,
+    /// How many loops are around
+    loops: u32,
     source: &'a str,
 }
 
@@ -450,7 +452,7 @@ impl Body<'_> {
                         None => self.fail(e, format!("captures {from}, which is empty")),
                     }
                 }
-                let mut inner = Body { p: self.p, slots, count: l.slots, ret: (**r).clone(), source: self.source };
+                let mut inner = Body { p: self.p, slots, count: l.slots, ret: (**r).clone(), loops: 0, source: self.source };
                 assert!(l.slots >= l.params + l.captures.len() as u32);
                 inner.is(&l.body, r);
             }
@@ -566,7 +568,9 @@ impl Body<'_> {
             }
             ExprKind::While(c, b) => {
                 self.is(c, &Type::Bool);
+                self.loops += 1;
                 self.expr(b);
+                self.loops -= 1;
             }
             ExprKind::For { pat, iter, body } => {
                 self.expr(iter);
@@ -579,9 +583,14 @@ impl Body<'_> {
                     t => self.fail(e, format!("for over {t}")),
                 };
                 self.pat(pat, &item, e);
+                self.loops += 1;
                 self.expr(body);
+                self.loops -= 1;
             }
-            ExprKind::Break | ExprKind::Continue => assert_eq!(*ty, Type::Never),
+            ExprKind::Break(n) | ExprKind::Continue(n) => {
+                assert_eq!(*ty, Type::Never);
+                assert!(*n < self.loops, "leaves {n} of {} loops\n{}", self.loops, self.source);
+            }
             ExprKind::Return(v) => {
                 let ret = self.ret.clone();
                 match v {

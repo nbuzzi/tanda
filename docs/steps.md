@@ -18,6 +18,8 @@ The count belongs to the longer form. In the tree nothing else is left.
 | `m.iter()`, for a map | `m.pairs()`, also after `for ... in` |
 | `x.iter()` for everything else, `x.clone()`, `x.into()` | `x` |
 | `xs.collect()`, where a Str or a map is expected | `xs.join("")`, `xs.to_map()` |
+| `while let P = e { body }` | `loop { match e { P => { body }, _ => break } }`, and `loop` is `while true` |
+| `f(a)`, where `f` has more parameters with a value | `f(a, v)`. `v` is a `Const` |
 | `[x; n]` | `(0..n).map(\|_\| x)`. When `x` is not a literal, it is evaluated once, before |
 | `(e)`, `{ e }` | `e` |
 | `fn main() { ... }` without other statements | The call `main()`, at the place of the function |
@@ -31,7 +33,7 @@ The count belongs to the longer form. In the tree nothing else is left.
 | `Call`, `CallValue` | 1, after the function and the arguments were evaluated, and before the first `requires`. Then the depth is looked at |
 | `Extern` | 1 and the weights of all arguments, also of the Bytes that it writes into, as they are before the call. After the arguments and the indexes were evaluated and the places were found, and before the function begins, so a call that fails has counted. When a place is not there, or inside of `par_map`, nothing is counted: it does not begin. The result costs nothing, and it is no level of depth |
 | `For` | 1 for each item, when it was taken and before the body |
-| `While` | 1 each time that it goes back to the condition, by the end of the body or by `Continue`. The place is the whole loop |
+| `While` | 1 each time that it goes back to the condition, by the end of the body or by a `Continue` that means this loop. The place is the whole loop, from its label on when it has one |
 | `RangeToList` | The weight of the list. 0 when the node stands itself where `For` or a builtin with a function goes over it, and not when it is inside of an `If` or `Block` there |
 | `ToJson(a)` | The weight of the result. 0 when `a` is a `Const` |
 | `Binary(Add)` of Str, Bytes or lists | The weights of all parts but the first. The parts are what is left when every `Binary(Add)` directly inside of it is opened, on both sides. All are evaluated, then all are counted together, then they are joined. So a text that gets too long has counted all of its parts |
@@ -58,7 +60,7 @@ A builtin that is given a function evaluates its arguments, and then:
 
 ## What is a constant
 
-Only `ToJson` asks for this. A `Const` node is a literal, a number with `-` in front, the name of a `const`, and a list, tuple, record, struct or variant whose parts are all `Const`. A map with pairs, an operator, a range and a call never are. What
+Only `ToJson` asks for this. A `Const` node is a literal, a number with `-` in front, the name of a `const`, the value of a parameter that a call left out, and a list, tuple, record, struct or variant whose parts are all `Const`. A map with pairs, an operator, a range and a call never are. What
 became Json by `ToJson` is none either; Bool, Int, Float and Str become Json without that node.
 
 ## Examples
@@ -98,6 +100,13 @@ let r = xs.map({ let y = 1; |x| x + y });         // 200
 let r = xs.map(if true { |x| x } else { |x| 0 }); // 200
 let r = xs.map(match 1 { _ => |x| x });           // 200
 fn half(x: Float) -> Float { x / 2.0 } xs.map(half); // 200: is |x| half(x), so there is one call for each
+
+// Loops with a label or a value, and what a call leaves out
+'a: for x in xs { loop { continue 'a; } }         // 100: the inner loop is left before its turn ends
+let v = 'a: loop { loop { break 'a t; } };        // 0
+let mut ys = xs; while let Some(y) = ys.pop() { } // 100
+fn f(a: Int, b: Str = "b", c: [Int] = [1]) -> Int { a } f(1); // 1
+fn f(j: Json = [0,1,2,3,4,5,6,7,8,9,0,1,2,3,4,5,6,7,8,9,0,1,2,3,4,5,6,7,8,9,0,1,1 + 1]) -> Int { 1 } f(); // 1: worked out before the program runs
 
 // What is short for something else
 let u = t[2000..];                                // 6: 4 for t.len(), 2 for the result

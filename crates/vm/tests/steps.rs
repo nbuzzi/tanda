@@ -41,6 +41,8 @@ fn every_rule() {
         // Calls
         ("same(1);", 1),
         ("same(same(1));", 2),
+        // What a call leaves out costs nothing.
+        ("fn some(n: Int, xs: [Int] = [1, 2, 3], t: Str = \"abc\") -> Int { n } some(1);", 1),
         ("let f = |x: Int| x; f(1) + f(2);", 2),
         ("let f = same; f(1);", 1),
         // Of a library: one for the call, and the weight of what is lent, before it runs
@@ -62,7 +64,21 @@ fn every_rule() {
         ("let mut n = 0; loop { n += 1; if n == 10 { break; } }", 9),
         ("let mut n = 0; while n < 10 { n += 1; if n > 3 { continue; } }", 10),
         ("while false { }", 0),
+        // The same as `loop { match xs.pop() { Some(x) => { ... }, _ => break } }`
+        ("let mut ys = [1, 2, 3]; while let Some(y) = ys.pop() { }", 3),
+        ("let mut ys = [1, 2, 3]; loop { match ys.pop() { Some(y) => { }, _ => break } }", 3),
+        ("let mut ys = [1, 2, 3]; while let Some(y) = ys.pop() { if y == 2 { continue; } if y == 1 { break; } }", 2),
+        ("while let Some(y) = xs.get(100) { }", 0),
+        ("let mut n = 0; while let true = even(n) { n += 1; }", 1 + 2),
         ("let mut n = 0; while even(n) { n += 1; }", 1 + 2),
+        // The turn of each loop that goes on is counted, and not the one that is left
+        ("'a: for i in 0..3 { for j in 0..5 { if j == 1 { continue 'a; } } }", 3 + 3 * 2),
+        ("'a: for i in 0..3 { for j in 0..5 { if j == 1 { break 'a; } } }", 1 + 2),
+        // A value given by `break` costs nothing.
+        ("let v = loop { break 5; };", 0),
+        ("let mut n = 0; let v = 'a: loop { loop { n += 1; if n == 4 { break 'a [n]; } } };", 3),
+        ("let mut n = 0; 'a: while n < 3 { n += 1; loop { continue 'a; } }", 3),
+        ("let mut n = 0; 'a: loop { loop { n += 1; if n == 4 { break 'a; } } }", 3),
         // Looking at one place of Bytes costs nothing: only making them does
         ("let b = t.bytes(); b.get(1); b.int_be(0, 2); b.int_le(0, 2);", 8),
         ("let b = t.bytes(); b.float_be(0, 4); b.float_le(1, 8);", 8),
@@ -172,6 +188,8 @@ fn passing_it_is_told_where_it_happens() {
         ("let xs = (0..5).map(|x| x);", 3, "(0..5).map(|x| x)"),
         ("for x in 0..5 { let y = x; }", 3, "for x in 0..5 { let y = x; }"),
         ("let mut n = 0; while n < 5 { n += 1; if n > 2 { continue; } }", 3, "while n < 5 { n += 1; if n > 2 { continue; } }"),
+        ("'a: loop { while true { continue 'a; } }", 3, "'a: loop { while true { continue 'a; } }"),
+        ("let mut n = [1, 2]; while let Some(x) = n.pop() { }", 1, "while let Some(x) = n.pop() { }"),
         ("let t = \"x\".repeat(5000); let u = \"a\" + t; let v = \"b\" + t;", 9, "\"b\" + t"),
         ("let t = try { \"x\".repeat(5000) };", 3, "\"x\".repeat(5000)"),
         ("let xs = try { (0..50).par_map(|x| x) };", 49, "(0..50).par_map(|x| x)"),
