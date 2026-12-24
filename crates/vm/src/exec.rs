@@ -26,6 +26,8 @@ pub struct Vm<'a> {
     worker: bool,
     /// How many `par_map` may still run inside of each other. Each of them takes room on the stack of the thread.
     pub maps: usize,
+    /// It runs the function of a `par_map`
+    pub inside: bool,
     /// Steps until the next look at the clock
     left: u64,
     /// Steps that the limit allows after those
@@ -68,6 +70,7 @@ impl<'a> Vm<'a> {
             depth: 0,
             worker: false,
             maps: usize::MAX,
+            inside: false,
             left,
             rest: limits.steps - left,
             owes: false,
@@ -783,6 +786,9 @@ impl<'a> Vm<'a> {
                 worse.span = worse.span.or(error.span);
                 return Err(worse.into());
             }
+            // What failed may have taken long, also when its arguments weigh nothing: the host looked for something, or the message names
+            // long keys. The next step looks at the clock.
+            self.hurry(usize::MAX);
             clear(&mut stack[base + proto.regs..]);
             regs = &mut stack[base..base + proto.regs];
             regs[handler.d as usize] = Value::Err(Arc::new(Value::str(error.msg)));
@@ -846,6 +852,47 @@ impl<'a> Vm<'a> {
                 r!(d) = value;
                 self.look()?;
             }
+            Op::Foreign { d, start, call } => {
+                let call = &code.foreign[call as usize];
+                if self.inside {
+                    let msg = "calls a library, and many of them belong to one thread: use .map(...) instead of .par_map(...)";
+                    return Err(error("R011", format!("{} {msg}", call.function.name)));
+                }
+                let mut cost = 0;
+                let from = start as usize;
+                // Out of their places while the function writes into them, so that nobody else has them. They always go back.
+                let mut taken = 0;
+                let mut result = Ok(Value::Unit);
+                for (i, slot, path) in &call.outs {
+                    let mut root = take_value(&mut r!(*slot));
+                    let found = walk(&mut root, path, regs, &mut cost).map(take_value);
+                    r!(*slot) = root;
+                    match found {
+                        Ok(bytes) => regs[from + i] = bytes,
+                        Err(error) => {
+                            result = Err(error);
+                            break;
+                        }
+                    }
+                    taken += 1;
+                }
+                let args = from..from + call.function.params.len();
+                let result = result
+                    .and_then(|_| self.pay(1 + regs[args.clone()].iter().map(weight).sum::<usize>()))
+                    .and_then(|()| Ok(clock::paused(|| self.host.foreign(&call.function, &mut regs[args]))?));
+                for (i, slot, path) in &call.outs[..taken] {
+                    let bytes = take_value(&mut regs[from + i]);
+                    let mut root = take_value(&mut r!(*slot));
+                    let back = walk(&mut root, path, regs, &mut cost).map(|place| *place = bytes);
+                    r!(*slot) = root;
+                    back?;
+                }
+                self.hurry(cost);
+                let value = result?;
+                self.fits(&value)?;
+                r!(d) = value;
+                self.look()?;
+            }
             Op::Change { d, slot, start, call } => {
                 let call = &code.calls[call as usize];
                 let Some(Lib::Change(run)) = call.lib else { return Err(fault("a builtin")) };
@@ -887,7 +934,11 @@ impl<'a> Vm<'a> {
             Op::Print(a) => {
                 match &r!(a) {
                     Value::Str(text) => clock::paused(|| self.host.print(text)),
-                    other => clock::paused(|| self.host.print(&tanda_std::text(other))),
+                    other => {
+                        // Making the text is work of the program.
+                        let text = tanda_std::text(other);
+                        clock::paused(|| self.host.print(&text))
+                    }
                 }
                 self.pay(weight(&r!(a)))?;
             }
@@ -920,6 +971,18 @@ impl<'a> Vm<'a> {
                 Value::None => {}
                 _ => return Err(fault("an Option")),
             },
+            Op::Extend(d, a) if matches!(r!(a), Value::Bytes(_)) => {
+                let Value::Bytes(more) = r!(a).clone() else { return Err(fault("Bytes")) };
+                let Value::Bytes(data) = &mut r!(d) else { return Err(fault("Bytes")) };
+                if data.len() + more.len() > self.limits.bytes {
+                    self.owes = true;
+                    return Err(too_long(self.limits.bytes));
+                }
+                let mut cost = 0;
+                bytes(data, more.len(), &mut cost).extend_from_slice(&more);
+                self.hurry(cost);
+                self.pay(more.len() / 1024)?;
+            }
             Op::Extend(d, a) => {
                 let Value::List(more) = &r!(a) else { return Err(fault("a list")) };
                 let more = more.clone();
@@ -1088,7 +1151,7 @@ impl<'a> Vm<'a> {
         let yes = match test {
             Test::Eq => x == y,
             Test::Ne => x != y,
-            _ => test.holds(compare(x, y)),
+            _ => test.holds(x.compare(y)),
         };
         if free & 1 != 0 {
             regs[a as usize] = Value::Unit;

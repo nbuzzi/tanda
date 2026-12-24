@@ -160,3 +160,103 @@ fn a_panic_of_the_host_leaves_nothing_behind() {
     assert_eq!(Arc::strong_count(&xs), 1);
     assert_eq!(caller.call(&f, [Value::List(xs), Value::str("abc")], &Nothing), Ok(Value::Int(41)));
 }
+
+/// A host with a library: `open` gives a handle, `fill` writes into the bytes and `name` gives a text.
+struct Library<F: Fn(&str, &mut [Value]) -> Result<Value, Error> + Send + Sync>(F);
+
+impl<F: Fn(&str, &mut [Value]) -> Result<Value, Error> + Send + Sync> Host for Library<F> {
+    fn call(&self, name: &str, args: &[Value], types: &[Type]) -> Result<Value, Error> {
+        Nothing.call(name, args, types)
+    }
+    fn foreign(&self, function: &tanda_embed::Extern, args: &mut [Value]) -> Result<Value, Error> {
+        (self.0)(&function.name, args)
+    }
+    fn declare(&self, needs: &[Need]) -> Result<(), Error> {
+        Nothing.declare(needs)
+    }
+    fn savepoint(&self) -> usize {
+        Nothing.savepoint()
+    }
+    fn rollback(&self, savepoint: usize) -> Result<(), Error> {
+        Nothing.rollback(savepoint)
+    }
+    fn commit(&self) -> Result<Vec<Change>, Error> {
+        Nothing.commit()
+    }
+    fn print(&self, line: &str) {
+        Nothing.print(line)
+    }
+}
+
+const LIBRARY: &str = "needs lib(\"a\")
+extern \"a\" { fn open(name: cstr) -> ptr; fn fill(at: ptr, to: out bytes) -> i32; fn name(at: ptr) -> cstr; fn close(at: ptr); }
+struct State { at: Ptr, n: Int }
+fn start() -> State { State { at: open(\"x\"), n: 0 } }
+fn next(s: State) -> (State, Str) { let mut b = \"ab\".bytes(); let n = fill(s.at, b); (State { at: s.at, n: s.n + n }, b.text()) }
+fn who(at: Ptr) -> Str { name(at).or(\"nobody\") }
+fn end(at: Ptr) { close(at) }
+fn tried(at: Ptr) -> Int { let mut b = \"ab\".bytes(); let r = try { fill(at, b) }; b.len() }";
+
+/// The host decides about libraries as about everything else, and a handle goes out and comes in again.
+#[test]
+fn a_host_can_have_libraries() {
+    let program = load(LIBRARY);
+    let host = Library(|name, args| match (name, args) {
+        ("open", _) => Ok(Value::Ptr(7)),
+        ("fill", [Value::Ptr(7), Value::Bytes(to)]) => {
+            Arc::make_mut(to)[0] = b'z';
+            Ok(Value::Int(2))
+        }
+        ("name", [Value::Ptr(7)]) => Ok(Value::some(Value::str("seven"))),
+        ("name", _) => Ok(Value::None),
+        _ => Ok(Value::Unit),
+    });
+    let mut caller = Caller::new(&program, Limits::default());
+    let start = program.function("start", "fn() -> State").unwrap();
+    let next = program.function("next", "fn(State) -> (State, Str)").unwrap();
+    let who = program.function("who", "fn(Ptr) -> Str").unwrap();
+    let state = caller.call(&start, [], &host).unwrap();
+    let Value::Tuple(both) = caller.call(&next, [state], &host).unwrap() else { panic!() };
+    assert_eq!(both[1], Value::str("zb"));
+    assert_eq!((tanda_embed::field(&both[0], "at"), tanda_embed::field(&both[0], "n")), (Some(&Value::Ptr(7)), Some(&Value::Int(2))));
+    assert_eq!(caller.call(&who, [Value::Ptr(7)], &host), Ok(Value::str("seven")));
+    assert_eq!(caller.call(&who, [Value::Ptr(0)], &host), Ok(Value::str("nobody")));
+    let wrong = caller.call(&who, [Value::Int(7)], &host).unwrap_err();
+    assert_eq!(wrong.to_string(), "R004 argument 1 of who: expected Ptr, found Int");
+    assert_eq!(caller.call(&start, [], &Nothing).unwrap_err().code, "R011");
+}
+
+#[test]
+fn a_wrong_answer_of_a_library_is_an_error() {
+    let program = load(LIBRARY);
+    let mut caller = Caller::new(&program, Limits { bytes: 1000, ..Limits::default() });
+    let at = || [Value::Ptr(1)];
+    for (name, signature) in [("who", "fn(Ptr) -> Str"), ("end", "fn(Ptr)"), ("tried", "fn(Ptr) -> Int")] {
+        let f = program.function(name, signature).unwrap();
+        for value in [Value::Null, Value::Float(1.0), Value::list(vec![]), Value::some(Value::Int(1)), Value::Func(Arc::new(1u8))] {
+            let end = caller.call(&f, at(), &Library(|_, _| Ok(value.clone())));
+            if name == "tried" {
+                assert_eq!(end, Ok(Value::Int(2)));
+            } else {
+                let error = end.unwrap_err().to_string();
+                assert!(error.starts_with("R004 the answer of the host to "), "{name} {value:?}: {error}");
+            }
+        }
+    }
+    let who = program.function("who", "fn(Ptr) -> Str").unwrap();
+    let long = caller.call(&who, at(), &Library(|_, _| Ok(Value::some(Value::str("x".repeat(1001)))))).unwrap_err();
+    assert_eq!(long.to_string(), "R009 the answer of the host to name: a text of more than 1000 bytes");
+    // What it leaves in the place of the bytes has to be Bytes too, also after an error.
+    let tried = program.function("tried", "fn(Ptr) -> Int").unwrap();
+    for good in [true, false] {
+        let host = Library(|_, args| {
+            args[1] = Value::Int(5);
+            if good {
+                Ok(Value::Int(1))
+            } else {
+                Err(Error::new("R012", "no"))
+            }
+        });
+        assert_eq!(caller.call(&tried, at(), &host), Ok(Value::Int(0)), "{good}");
+    }
+}

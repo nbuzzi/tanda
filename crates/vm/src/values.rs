@@ -35,7 +35,7 @@ pub fn too_long(bytes: usize) -> Fault {
 #[inline(always)]
 pub fn owns(value: &Value) -> bool {
     use Value::*;
-    !matches!(value, Unit | Bool(_) | Int(_) | Float(_) | Range(..) | None | Null)
+    !matches!(value, Unit | Bool(_) | Int(_) | Float(_) | Ptr(_) | Range(..) | None | Null)
 }
 
 /// The weight of a value, as in SPEC.md, section 7: what it costs in steps to do something with all of it.
@@ -158,24 +158,6 @@ pub fn slice(from: &Value, range: &Value) -> Result<Value, Fault> {
     }
 }
 
-/// `<` and the like inside of lists and tuples. A Float that is not a number has no order, so every comparison with it is false.
-pub fn compare(a: &Value, b: &Value) -> Option<Ordering> {
-    match (a, b) {
-        (Value::Float(a), Value::Float(b)) => a.partial_cmp(b),
-        (Value::List(a), Value::List(b)) | (Value::Tuple(a), Value::Tuple(b)) => {
-            clock::values(a.len().min(b.len()));
-            for (a, b) in a.iter().zip(b.iter()) {
-                match compare(a, b) {
-                    Some(Ordering::Equal) => {}
-                    other => return other,
-                }
-            }
-            Some(a.len().cmp(&b.len()))
-        }
-        _ => Some(a.order(b)),
-    }
-}
-
 /// The items of a list, to change them. When the list is shared this makes a copy, with room for more, and adds its size to `cost`.
 #[inline]
 pub fn items<'v>(list: &'v mut Arc<Vec<Value>>, more: usize, cost: &mut usize) -> &'v mut Vec<Value> {
@@ -186,6 +168,17 @@ pub fn items<'v>(list: &'v mut Arc<Vec<Value>>, more: usize, cost: &mut usize) -
         *list = Arc::new(copy);
     }
     Arc::make_mut(list)
+}
+
+/// The same for Bytes.
+pub fn bytes<'v>(data: &'v mut Arc<Vec<u8>>, more: usize, cost: &mut usize) -> &'v mut Vec<u8> {
+    if Arc::strong_count(data) != 1 {
+        let mut copy = Vec::with_capacity(data.len() + more);
+        copy.extend_from_slice(data);
+        *cost += data.len() / 1024;
+        *data = Arc::new(copy);
+    }
+    Arc::make_mut(data)
 }
 
 pub fn entries<'v>(map: &'v mut Arc<Map>, cost: &mut usize) -> &'v mut Map {
@@ -261,16 +254,18 @@ pub fn set(
     let place = walk(root, path, regs, cost)?;
     match (op, &mut *place, value) {
         (None, place, value) => *place = value,
+        (Some(BinOp::Add), Value::List(list), Value::List(more)) if list.len() + more.len() > limits.items => {
+            return Err(too_large(limits.items));
+        }
+        (Some(BinOp::Add), Value::Str(a), Value::Str(b)) if a.len() + b.len() > limits.bytes => return Err(too_long(limits.bytes)),
+        (Some(BinOp::Add), Value::Bytes(a), Value::Bytes(b)) if a.len() + b.len() > limits.bytes => return Err(too_long(limits.bytes)),
         (Some(BinOp::Add), Value::List(list), Value::List(more)) => {
-            if list.len() + more.len() > limits.items {
-                return Err(too_large(limits.items));
-            }
             items(list, more.len(), cost).extend(more.iter().cloned());
         }
+        (Some(BinOp::Add), Value::Bytes(data), Value::Bytes(more)) => {
+            bytes(data, more.len(), cost).extend_from_slice(&more);
+        }
         (Some(BinOp::Add), Value::Str(a), Value::Str(b)) => {
-            if a.len() + b.len() > limits.bytes {
-                return Err(too_long(limits.bytes));
-            }
             *cost += a.len() / 1024;
             *a = joined(a, &b);
         }

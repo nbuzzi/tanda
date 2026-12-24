@@ -4,6 +4,7 @@ import io
 import json
 import os
 import random
+import re
 import signal
 import subprocess
 import sys
@@ -87,7 +88,9 @@ class Running(unittest.TestCase):
         self.assertIn("CLAUDE_CODE_OAUTH_TOKEN", env)
         self.assertFalse({"CLAUDE_CODE_SOMETHING", "CLAUDECODE", "ANTHROPIC_MODEL"} & set(env))
         for arm in run.ARMS:
-            self.assertNotRegex(starts[arm]["cwd"].removeprefix(str(self.work.resolve())), "tanda|normal|01")
+            # The end of the name is random, so it can have a "01" of its own.
+            folder = re.sub(r"work-\w{8}", "work-", starts[arm]["cwd"].removeprefix(str(self.work.resolve())))
+            self.assertNotRegex(folder, "tanda|normal|01")
             self.assertIn("--strict-mcp-config", starts[arm]["argv"])
 
     def test_goes_on_where_it_stopped(self):

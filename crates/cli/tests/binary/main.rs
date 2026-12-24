@@ -1,5 +1,8 @@
 //! The real command, as an agent or a client of the MCP server uses it.
 mod cases;
+mod files;
+#[cfg(all(target_arch = "x86_64", target_pointer_width = "64", any(windows, target_os = "linux")))]
+mod libraries;
 
 use serde_json::{json, Value as Json};
 use std::io::{BufRead, BufReader, Write};
@@ -234,6 +237,21 @@ fn runs_tests() {
     assert_eq!(out.code, 1);
     assert!(out.out.starts_with("FAILED bad\nseen\nR005 4:") && out.out.ends_with("\n1 passed, 1 failed\n"), "{}{}", out.out, out.err);
     assert!(!root.join("t").exists());
+}
+
+/// The value of the program is written before its files, so when that takes too long nothing has changed.
+#[test]
+fn time_is_limited_for_the_value_too() {
+    let dir = project();
+    let source = "needs write\nwrite(\"a\", \"b\"); let mut a: Json = [1]; for i in 0..60 { a = [a, a]; } a";
+    // As JSON it is refused for its size, which may be sooner.
+    for (more, want) in [(&[][..], "it took more than 1 s to write the value"), (&["--json"], "R009")] {
+        let start = Instant::now();
+        let out = tanda(dir.path(), &[more, &["--seconds", "1", "-e", source]].concat());
+        let text = out.out + &out.err;
+        assert!(out.code == 1 && text.contains(want), "{text:.300}");
+        assert!(start.elapsed() < Duration::from_secs(20) && !dir.path().join("a").exists(), "{:?}", start.elapsed());
+    }
 }
 
 #[test]

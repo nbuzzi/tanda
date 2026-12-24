@@ -31,6 +31,7 @@ En lugar de `FILE`, `plan`, `check` y `test` también aceptan `-` para un progra
 | `--allow-exec` `--allow-exec=git,node` | iniciar cualquier programa, o estos |
 | `--allow-net` `--allow-net=api.github.com` | llegar a cualquier host, o a estos |
 | `--allow-env` `--allow-env=CI,HOME` | leer cualquier variable, o estas |
+| `--allow-lib` `--allow-lib=user32` | llamar a funciones de cualquier biblioteca del sistema, o de estas. Permitir una biblioteca es permitir todo |
 | `--json` | el resultado como un objeto JSON, ver [Salida](/es/output/#json) |
 | `--all` | no corta los resultados largos |
 | `--seconds N` | el límite de tiempo; si no se da, 60 |
@@ -38,7 +39,7 @@ En lugar de `FILE`, `plan`, `check` y `test` también aceptan `-` para un progra
 | `--plan` | lo mismo que `tanda plan` |
 | `--fix` | con `tanda check FILE` |
 
-- Las opciones pueden ir antes o después del archivo. `--root=DIR` y `--root DIR` son lo mismo, pero los nombres de `--allow-exec`, `--allow-net` y `--allow-env` van siempre después de un `=`.
+- Las opciones pueden ir antes o después del archivo. `--root=DIR` y `--root DIR` son lo mismo, pero los nombres de `--allow-exec`, `--allow-net`, `--allow-env` y `--allow-lib` van siempre después de un `=`.
 - `--allow-read`, `--allow-write` y las listas de nombres se pueden dar varias veces y se suman.
 - Una opción permite, y el `needs` del programa declara. Hacen falta las dos cosas: ver [Efectos](/es/effects/).
 - Lo que va después de `--` es para el programa, aunque parezca una opción: `tanda p.tanda -- a.csv 10`. `args()` lo da como una lista de textos, y `stdin()` da lo que llegó por un pipe.
@@ -61,7 +62,7 @@ FROM STDIN
 
 ## tanda plan
 
-Ejecuta el programa, muestra el valor y los cambios como diffs unificados, y no escribe nada. `exec`, `post` y un `request` que pueda cambiar algo se rechazan, ver [Efectos](/es/effects/#ver-una-ejecución-antes-de-que-pase).
+Ejecuta el programa, muestra el valor y los cambios como diffs unificados, y no escribe nada. `exec`, `post`, las funciones de bibliotecas y un `request` que pueda cambiar algo se rechazan, ver [Efectos](/es/effects/#ver-una-ejecución-antes-de-que-pase).
 
 ```text title="config.toml"
 port = 80
@@ -84,7 +85,7 @@ edit("config.toml", "port = 80", "port = 8080")'
 
 Analiza el programa y verifica sus tipos y efectos, sin ejecutarlo. Responde `ok` o los errores.
 
-Con `--fix` escribe las reparaciones en el archivo. Una reparación es el texto que sigue a `fix:` en un mensaje. La verificación y las reparaciones se repiten hasta que no queda nada por reparar. Mirá el resultado: una reparación es la más probable, y no siempre lo que querías.
+Con `--fix` escribe las reparaciones en el archivo, y solo en este: los errores de un archivo que toma con `use` se muestran. Una reparación es el texto que sigue a `fix:` en un mensaje. La verificación y las reparaciones se repiten hasta que no queda nada por reparar. Mirá el resultado: una reparación es la más probable, y no siempre lo que querías.
 
 ```tanda title="sizes.tanda" error=C060
 let limit: Int = "100";

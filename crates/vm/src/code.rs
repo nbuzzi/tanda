@@ -228,6 +228,12 @@ pub enum Op {
         start: R,
         call: u32,
     },
+    /// Calls a function of a library. Its arguments stand from `start` on, and the ones that it writes into are taken from their places.
+    Foreign {
+        d: R,
+        start: R,
+        call: u32,
+    },
     ParMap {
         d: R,
         list: R,
@@ -586,6 +592,12 @@ pub struct CallCode {
     pub above: usize,
 }
 
+pub struct ForeignCode {
+    pub function: Arc<tanda_core::Extern>,
+    /// What it writes into: which argument, and the register and the path of the place
+    pub outs: Vec<(usize, R, Vec<StepCode>)>,
+}
+
 /// A condition that did not hold.
 #[derive(Debug, Clone)]
 pub struct FailCode {
@@ -611,6 +623,7 @@ pub struct Code {
     pub divisors: Vec<Divisor>,
     pub keys: Vec<Key>,
     pub calls: Vec<CallCode>,
+    pub foreign: Vec<ForeignCode>,
     pub shapes: Vec<Shape>,
     pub enums: Vec<(Arc<EnumType>, u32, usize)>,
     /// Function, and how many values it captures

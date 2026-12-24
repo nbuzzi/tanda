@@ -4,7 +4,7 @@
 //! `x = [x[1], x[0]]` can write straight into `x`. And a variable is read in place, without a copy, unless something that runs before
 //! the reading instruction disturbs it.
 use crate::code::*;
-use crate::info::{heap, indexes, records, Info};
+use crate::info::{heap, indexes, parts, records, Info};
 use std::collections::HashMap;
 use std::mem::replace;
 use std::ptr::null;
@@ -291,6 +291,10 @@ impl<'e> Compiler<'e> {
             Op::Host { call, .. } => {
                 let effect = self.out.calls[call as usize].builtin.effect;
                 self.does.writes |= matches!(effect, Effect::Write | Effect::Exec);
+                self.does.light = false;
+            }
+            Op::Foreign { .. } => {
+                self.does.writes = true;
                 self.does.light = false;
             }
             Op::Pure { .. } | Op::Change { .. } | Op::Combine { .. } | Op::Loop { .. } | Op::NextInt { .. } => self.does.light = false,
@@ -767,6 +771,7 @@ impl<'e> Compiler<'e> {
                     self.builtin(*id, types, change.as_ref(), args, d);
                 }
             }
+            ExprKind::Extern(index, args) => self.foreign(*index, args, d),
             ExprKind::Lambda(lambda) => {
                 let start = self.next as R;
                 for slot in &lambda.captures {
@@ -969,7 +974,7 @@ impl<'e> Compiler<'e> {
     fn binary(&mut self, e: &'e Expr, op: BinOp, a: &'e Expr, b: &'e Expr, d: R) {
         let ty = if a.ty == Type::Never { &b.ty } else { &a.ty };
         match (op, ty) {
-            (BinOp::Add, Type::Str | Type::List(_)) => {
+            (BinOp::Add, Type::Str | Type::Bytes | Type::List(_)) => {
                 let mut parts = vec![];
                 chain(e, &mut parts);
                 if self.in_place(parts[0], d, &parts[1..]) {
@@ -997,7 +1002,7 @@ impl<'e> Compiler<'e> {
         }
     }
 
-    /// Adds `parts` at the end of the text or list in `d`, after all of them have run. Each instruction counts the weight of its part;
+    /// Adds `parts` at the end of the text, list or Bytes in `d`, after all of them have run. Each instruction counts the weight of its part;
     /// a list that is written there with few items weighs nothing.
     fn append(&mut self, d: R, parts: &[&'e Expr]) {
         let mut ready = vec![];
@@ -1099,7 +1104,7 @@ impl<'e> Compiler<'e> {
         if place.path.is_empty() {
             return match (op, &value.ty) {
                 (None, _) => self.go(value, Dst::Reg(slot)),
-                (Some(BinOp::Add), Type::Str | Type::List(_)) => {
+                (Some(BinOp::Add), Type::Str | Type::Bytes | Type::List(_)) => {
                     let mut parts = vec![];
                     chain(value, &mut parts);
                     self.append(slot, &parts);
@@ -1110,7 +1115,7 @@ impl<'e> Compiler<'e> {
         // `x.y += a + b` is one chain, like `x += a + b`.
         let mut parts = vec![];
         match (op, &value.ty) {
-            (Some(BinOp::Add), Type::Str | Type::List(_)) => chain(value, &mut parts),
+            (Some(BinOp::Add), Type::Str | Type::Bytes | Type::List(_)) => chain(value, &mut parts),
             _ => parts.push(value),
         }
         let (path, used) = self.path(place, &parts);
@@ -1118,13 +1123,17 @@ impl<'e> Compiler<'e> {
         match (&parts[..], &value.ty) {
             ([_], ty) => {
                 self.go(value, Dst::Reg(v));
-                if op == Some(BinOp::Add) && matches!(ty, Type::Str | Type::List(_)) {
+                if op == Some(BinOp::Add) && matches!(ty, Type::Str | Type::Bytes | Type::List(_)) {
                     self.emit(Op::Cost(v));
                 }
             }
             (_, Type::Str) => self.chained(v, &parts, 0),
-            _ => {
-                self.emit(Op::NewList(v));
+            (_, ty) => {
+                if *ty == Type::Bytes {
+                    self.constant(&Value::Bytes(Default::default()), v);
+                } else {
+                    self.emit(Op::NewList(v));
+                }
                 self.append(v, &parts);
             }
         }
@@ -1758,6 +1767,36 @@ impl<'e> Compiler<'e> {
         used.into_iter().for_each(|(o, e)| self.done(o, &e.ty));
     }
 
+    fn foreign(&mut self, index: u32, args: &'e [hir::Arg], d: R) {
+        let Some(function) = self.hir.externs.get(index as usize).cloned() else { return self.broken("a function that is not there") };
+        let start = self.next as R;
+        for _ in args {
+            self.temp();
+        }
+        let (mut outs, mut used) = (vec![], vec![]);
+        for (i, arg) in args.iter().enumerate() {
+            let reg = start + i as R;
+            match arg {
+                hir::Arg::Value(e) => self.go(e, Dst::Reg(reg)),
+                hir::Arg::Place(place) => {
+                    let later: Vec<&Expr> = args[i + 1..].iter().flat_map(parts).collect();
+                    let (path, more) = self.path(place, &later);
+                    outs.push((i, self.reg(place.slot), path));
+                    used.extend(more);
+                }
+            }
+        }
+        self.out.foreign.push(ForeignCode { function, outs });
+        let call = self.out.foreign.len() as u32 - 1;
+        self.emit(Op::Foreign { d, start, call });
+        for (i, arg) in args.iter().enumerate() {
+            if let hir::Arg::Value(e) = arg {
+                self.done(Operand { reg: start + i as R, temp: true }, &e.ty);
+            }
+        }
+        used.into_iter().for_each(|(o, e)| self.done(o, &e.ty));
+    }
+
     /// Builtins that call a function that they were given: loops that are written out here, so nothing runs inside of another run.
     fn machine(&mut self, name: &str, args: &'e [Expr], d: R) {
         match (name, args) {
@@ -1927,10 +1966,10 @@ fn float_of(e: &Expr) -> Option<f64> {
     (!x.is_nan()).then_some(x)
 }
 
-/// `a + b + c` of texts or lists as its parts, in order.
+/// `a + b + c` of texts, lists or Bytes as its parts, in order.
 fn chain<'e>(e: &'e Expr, parts: &mut Vec<&'e Expr>) {
     match &e.kind {
-        ExprKind::Binary(BinOp::Add, a, b) if matches!(e.ty, Type::Str | Type::List(_)) => {
+        ExprKind::Binary(BinOp::Add, a, b) if matches!(e.ty, Type::Str | Type::Bytes | Type::List(_)) => {
             chain(a, parts);
             chain(b, parts);
         }

@@ -222,6 +222,7 @@ fn feed(value: &Value, h: &mut impl Hasher, state: &RandomState) {
             (5u8, x).hash(h)
         }
         Value::Range(a, b) => (6u8, a, b).hash(h),
+        Value::Ptr(x) => (14u8, x).hash(h),
         Value::List(items) | Value::Tuple(items) => {
             clock::values(items.len());
             (7u8, items.len()).hash(h);

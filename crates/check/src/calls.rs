@@ -6,8 +6,8 @@ use crate::typing::{bad, ex, is_postfix, list, option};
 use crate::wants::Want;
 use crate::{builtin, signature, Cx};
 use tanda_core::ast::{self, ExprKind as A, Name, TypeExpr};
-use tanda_core::hir::{Expr, ExprKind};
-use tanda_core::{builtins, closest, Diag, Effect, Fix, Span, Type, Value};
+use tanda_core::hir::{self, Expr, ExprKind};
+use tanda_core::{builtins, closest, CType, Diag, Effect, Fix, Span, Type, Value};
 
 /// An argument: not looked at yet, or already done because the method was not known in time.
 pub enum Arg<'e> {
@@ -72,15 +72,22 @@ fn is_changing(name: &str) -> bool {
     changes(name) || builtins::SAME.iter().any(|(other, same)| *other == name && changes(same))
 }
 
-/// Names of functions that are not here, and that look like one with another meaning: `sign` like `sin`, `atanh` like `atan2`, `rint` like
-/// `print`. Whoever writes one knows what it means, so the closest builtin is no repair. Those that mean the same, such as `powf` and `fabs`,
-/// are not in this list.
+/// Names that look like a builtin with another meaning: `sign` like `sin`, `atanh` like `atan2`, `rint` like `print`, `tan` like `atan`.
+/// Whoever writes one knows what it means, so the closest builtin is no repair. Some of them are builtins themselves. Those that mean the
+/// same, such as `powf` and `fabs`, are not in this list.
 const MATHEMATICS: &str = " sign sgn signum tan cot sec csc asin acos atan acot sinh cosh tanh coth sech csch asinh acosh atanh acoth sind cosd tand \
     cotd asind acosd atand atan2d sinpi cospi tanpi sinc cis sincos csin ccos exp exp2 exp10 expm1 ln log log2 log10 log1p lg sqr square cube \
     cbrt isqrt rsqrt hypot rint trunc fract mod fmod rem inv recip rad deg std var mean ";
 
 pub fn is_mathematics(name: &str) -> bool {
     MATHEMATICS.split_whitespace().any(|known| known == name)
+}
+
+/// Can `name` be a typing mistake for this one? Not when both belong to mathematics: `asin` is not a `sin` that the program has itself or
+/// takes from a library.
+pub fn mistaken(name: &str, for_this: &str) -> bool {
+    let others = ["sin", "cos", "sqrt", "atan2", "pow", "abs", "floor", "ceil", "round"];
+    !is_mathematics(name) || !(is_mathematics(for_this) || others.contains(&for_this))
 }
 
 impl Cx<'_> {
@@ -111,7 +118,9 @@ impl Cx<'_> {
         match &func.kind {
             A::Name(name) => {
                 let local = self.peek(name).map(|l| l.ty.clone()).map(|t| self.known(&t));
-                let known = self.funcs.contains_key(name.as_str()) || builtin(name).is_some_and(|_| !name.contains('.'));
+                let known = self.funcs.contains_key(name.as_str())
+                    || self.externs.contains_key(name.as_str())
+                    || builtin(name).is_some_and(|_| !name.contains('.'));
                 // `let files = files("*")` hides the function only for what is not a call.
                 if local.as_ref().is_some_and(|t| matches!(t, Type::Fn(..) | Type::Var(_) | Type::Never) || !known) {
                     return self.call_value(func, given, span);
@@ -121,6 +130,12 @@ impl Cx<'_> {
                         self.error("C022", span, format!("{name} takes no types"));
                     }
                     return self.call_func(index, given, span);
+                }
+                if let Some(&index) = self.externs.get(name.as_str()) {
+                    if !types.is_empty() {
+                        self.error("C022", span, format!("{name} takes no types"));
+                    }
+                    return self.call_extern(index, given, span);
                 }
                 if let "Some" | "Ok" | "Err" = name.as_str() {
                     return self.wrap(name, given, hint, span);
@@ -180,6 +195,33 @@ impl Cx<'_> {
         self.f.touch.call(index, span);
         let args = args.into_iter().zip(&params).map(|(a, (_, t))| self.arg(a, t)).collect();
         ex(ExprKind::Call(index, args), result, span)
+    }
+
+    /// A function of a library. What it writes into has to be a variable, and one only it writes into.
+    fn call_extern(&mut self, index: u32, args: Vec<Arg>, span: Span) -> Expr {
+        let f = &self.foreign[index as usize];
+        let (what, names) = (f.what.clone(), f.params.clone());
+        if names.len() != args.len() {
+            let list: Vec<String> = names.iter().zip(&what.params).map(|(n, t)| format!("{n}: {}", t.word())).collect();
+            let msg = format!("{} takes {} ({}), found {}", what.name, count(names.len(), "argument"), list.join(", "), args.len());
+            self.error("C022", span, msg);
+            return self.visit(args, span);
+        }
+        self.use_effect(effects::Use { effect: Effect::Lib, scope: Some(what.lib.to_string()), span, lent: false });
+        let mut lent = vec![];
+        let args = args.into_iter().zip(&what.params).map(|(arg, ty)| match (ty, arg) {
+            (CType::Out, Arg::Ast(e)) => match self.lent(e, &what.name, &mut lent) {
+                Some(place) => hir::Arg::Place(place),
+                None => hir::Arg::Value(bad(e.span)),
+            },
+            (CType::Out, Arg::Done(e)) => {
+                self.error("C030", e.span, format!("{} writes into this: call it as {}(...) with a variable", what.name, what.name));
+                hir::Arg::Value(e)
+            }
+            (ty, arg) => hir::Arg::Value(self.arg(arg, &ty.argument())),
+        });
+        let args = args.collect();
+        ex(ExprKind::Extern(index, args), what.result.map_or(Type::Unit, CType::result), span)
     }
 
     /// `Some(x)`, `Ok(x)` and `Err(x)`
@@ -294,8 +336,9 @@ impl Cx<'_> {
             self.errors.push(Diag::new("C010", at, format!("{name} is a method: write {text}")).fix(span, text));
             return;
         }
-        let mut names: Vec<&str> = self.funcs.keys().copied().collect();
+        let mut names: Vec<&str> = self.funcs.keys().chain(self.externs.keys()).copied().collect();
         names.extend(builtins::ALL.iter().map(|b| b.name).filter(|n| !n.contains('.') && !is_mathematics(name)));
+        names.retain(|other| mistaken(name, other));
         names.sort_unstable();
         let names: Vec<String> = names.into_iter().map(String::from).collect();
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -397,6 +440,11 @@ impl Cx<'_> {
             all.push(Arg::Done(recv.read()));
             all.extend(args);
             return self.call_func(index, all, span);
+        }
+        if let Some(&index) = self.externs.get(word) {
+            all.push(Arg::Done(recv.read()));
+            all.extend(args);
+            return self.call_extern(index, all, span);
         }
         let plain = builtin(word).filter(|_| !word.contains('.'));
         // Also a name of another language, such as reduce for fold
@@ -511,6 +559,12 @@ impl Cx<'_> {
         } else if matches!(ty, Type::Int | Type::Float) && word == "atan" && args.is_empty() {
             diag.msg.push_str(": write x.atan2(1.0)");
             diag.fix = Some(Fix { span: Span { start: name.span.start, end: span.end }, text: "atan2(1.0)".into() });
+        } else if matches!(ty, Type::Int | Type::Float) && word == "log" {
+            diag.msg.push_str(": write x.ln(), x.log2() or x.log10(), and x.ln() / b.ln() for another base");
+        } else if *ty == Type::Int && word == "wrapping_sub" {
+            diag.msg.push_str(": write x.wrapping_add(-y)");
+        } else if matches!(ty, Type::Int | Type::Float) && matches!(word, "to_be_bytes" | "to_le_bytes") {
+            diag.msg.push_str(&format!(": write x.bytes_{}(size)", &word[3..5]));
         } else if on("result") || on("option") || matches!(word, "map_err" | "unwrap_or_else" | "unwrap_or_default" | "is_ok" | "is_err") {
             diag.msg.push_str(match ty {
                 Type::Option(_) | Type::Result(..) => ": use .or(value) or match",
@@ -518,14 +572,16 @@ impl Cx<'_> {
             });
         } else {
             let own = builtins::ALL.iter().filter_map(|b| b.name.split_once('.')).filter(|(p, _)| *p == prefix(ty)).map(|(_, n)| n);
-            let known = matches!(ty, Type::Int | Type::Float) && is_mathematics(word);
+            // Not there either, and the names that look like them mean something else.
+            let bits = word == "bit_count" || word.starts_with("wrapping_");
+            let known = matches!(ty, Type::Int | Type::Float) && (bits || is_mathematics(word));
             let mut names: Vec<&str> = own.filter(|_| !known).collect();
             names.extend(
                 self.funcs
                     .iter()
-                    .filter(|(_, i)| {
+                    .filter(|(n, i)| {
                         let params = &self.sigs[**i as usize].params;
-                        params.first().is_some_and(|(_, t)| t == &shown)
+                        params.first().is_some_and(|(_, t)| t == &shown) && mistaken(word, n)
                     })
                     .map(|(n, _)| *n),
             );
@@ -663,6 +719,7 @@ impl Cx<'_> {
             now = at.into_iter().zip(values.into_iter().map(Arg::Done)).collect();
         }
         now.append(&mut functions);
+        let (uses, calls) = (self.f.touch.uses.len(), self.f.touch.calls.len());
         for (i, arg) in now {
             let json = wants_json(b.name) && i == 0;
             done[i] = Some(match arg {
@@ -675,10 +732,17 @@ impl Cx<'_> {
             });
         }
         let args: Vec<Expr> = done.into_iter().flatten().collect();
+        if b.name == "list.par_map" {
+            if let Some(at) = self.f.touch.uses[uses..].iter().find(|u| u.effect == Effect::Lib).map(|u| u.span) {
+                self.no_library(at, "this calls a library inside of par_map");
+            }
+            let calls: Vec<(u32, Span)> = self.f.touch.calls[calls..].iter().map(|i| (*i, span)).collect();
+            self.f.touch.several.extend(calls);
+        }
         self.constraints(b.name, &letter, span);
         if b.effect != Effect::None {
             for scope in effects::scopes(b.name, &args) {
-                self.use_effect(effects::Use { effect: scope.0, scope: scope.1, span });
+                self.use_effect(effects::Use { effect: scope.0, scope: scope.1, span, lent: false });
             }
         }
         let types = asked.iter().map(|c| letter(*c)).collect();

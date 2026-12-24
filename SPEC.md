@@ -26,13 +26,23 @@ write("reports/big.json", big(rows, 1000).to_json());
 f"{rows.len()} rows"
 ```
 
-`needs`, `const`, `struct`, `enum`, `fn` and `test` may stand anywhere at the top level, in any order. The rest are statements, which run
+`needs`, `extern`, `const`, `struct`, `enum`, `fn` and `test` may stand anywhere at the top level, in any order. The rest are statements, which run
 from top to bottom. The value of the last expression without `;` is the result of the program. Functions do not see the variables of
 the top level, only constants. Functions may call themselves and each other. A `const` is a literal, or built from literals and other
 constants. Two declarations with one name are an error; a later `let` with the same name hides the earlier one, as in Rust.
 
+**Files that belong together.** `use "lib/vec.tanda";` at the top level brings the `fn`, `struct`, `enum`, `const` and `extern` of another file, under their names.
+
+- The path is a literal in quotes on the same line. It begins at the folder of the file that has the `use`, or at the project folder for a program without a file (`-e`, `-`, MCP). It is written with `/` and in the case of the
+  letters on the disk, on every system. `..` is fine as long as it stays inside of the project; absolute paths, `:` and links that lead out are not. `--allow-read` does not widen this.
+- All files of a program share one space of names: what one of them brings, all of them see. The same name from two files is C011 and says both places. A file is there once, whatever number of paths and links lead to it. Files that use
+  each other in a circle are P010.
+- A file that is used has declarations only: a statement or `fn main()` in it is P009. Its tests are left out. They run with `tanda test` of that file.
+- Its `needs` gives nothing by itself. The program that is run has to declare the same or more, also when it calls nothing of it: C060 stands at its `use` and brings the line. Reading inside of the project is free here too.
+- Everything is read and checked before anything runs. A message about another file begins with its name, and line and column are those in that file.
+
 **What agents write by habit is accepted when it can only mean one thing:** `fn main() { }` (called when there are no other
-statements), `pub`, `use ...;` (ignored), `let x: i64`, `i32 u32 u64 usize isize` as Int, `f32 f64` as Float, `String &str str string` as
+statements), `pub`, `use std::fs;` and every other `use` without quotes (ignored), `let x: i64`, `i32 u32 u64 usize isize` as Int, `f32 f64` as Float, `String &str str string` as
 Str, `bool int float`, `Vec<T>`, `HashMap<K, V>` and `BTreeMap<K, V>`, `&x`, `&mut x`, `*x` (the marks are dropped), `println!(...)`,
 `print!`, `format!`, `vec![]`, `assert!`, `assert_eq!(a, b)`, `panic!(...)` (is `fail`), `"x".to_string()`, `.into()`, `String::from("x")`, `mut` on a
 parameter that is not changed, a comma or `;` too many, `and`, `or`, `not`, `True`, `False`, `null`-free code in single quotes
@@ -44,7 +54,7 @@ needed. Nothing accepted this way gives a message.
 
 - Comments: `// to the end of the line`, `/* nested /* ok */ */`.
 - Names: `[A-Za-z_][A-Za-z0-9_]*`. Words of the language: `needs const struct enum fn test let mut if else match while for in loop break
-  continue return try assert requires ensures true false`. `needs`, `test`, `requires`, `ensures` and `result` are only special where they are
+  continue return try assert requires ensures true false`. `needs`, `extern`, `test`, `requires`, `ensures` and `result` are only special where they are
   expected, and are names elsewhere.
 - Int: `10`, `1_000`, `0xff`, `0b101`, 64 bits with sign. Float: `1.5`, `1e9`. `1.` is not a number, and `1.max(2)` is a method.
 - Str: `"..."` with `\n \r \t \0 \\ \" \' \u{1F600}`; may span lines. `r"..."` and `r#"..."#` are raw. `"""..."""` is raw as well: a line break right after
@@ -62,7 +72,7 @@ map, `{:}` is the empty map. `{}` is one too after `=`, `==`, `!=`, `(`, `[`, `,
 
 ## 3. Types
 
-`Bool Int Float Str Bytes Json Range ()`, lists `[T]`, maps `{K: V}`, records `{a: T, b: U}`, tuples `(A, B)`, `Option<T>`, `Result<T, E>`, `fn(A) -> B`, and named
+`Bool Int Float Str Bytes Json Range Ptr ()`, lists `[T]`, maps `{K: V}`, records `{a: T, b: U}`, tuples `(A, B)`, `Option<T>`, `Result<T, E>`, `fn(A) -> B`, and named
 `struct` and `enum`. A `struct` fits where a record with the same fields in any order is expected, and the other way round; two structs with different names do
 not. Records written in a list have the same fields.
 
@@ -75,6 +85,8 @@ not. Records written in a list have the same fields.
   captured: C031 says to use `fold` or `for`.
 - Keys of maps are Bool, Int, Str or tuples of them. Maps keep the order of insertion.
 - Enums and structs may not contain themselves.
+- `Ptr` is an address that a library gave, or `Ptr::NULL` (section 5). It can be kept, compared with `==`, and given back to a library. There is no arithmetic with it, no order, no JSON, and no way
+  to read what is behind it. It is shown as `<ptr>` or `<null ptr>`, without the address.
 
 `Json`: `j.a.b` and `j["a"]` and `j[0]` give Json, or error R003/R002 with the names that are there. Comparing Json with a Str, Int, Float or Bool converts that side to Json, where
 `5` and `5.0` are the same number. A Json in an f-string or in `str()` shows text without quotes. To calculate, take it out: `j.a.int()`, `j.to::<Row>()`. `for` works over a Json list.
@@ -93,12 +105,20 @@ functions are refused.
 - `match` must cover every case: C040 lists what is missing. Patterns: `_`, names, literals, `1..=9`, `(a, b)`, `Some(x)`, `None`, `Ok(x)`, `Err(e)`, `Shape::Circle(r)`,
   `Row { name, size: 0, .. }`, `a | b`, and `if` guards.
 - `for x in e` over a list, range, map (`for (k, v) in m`), Json list or Str (its characters).
-- `/` and `%` on Int cut toward zero. Overflow and division by zero are error R001. Float follows IEEE. `sin`, `cos`, `atan2` and
-  `pow` of Float give the same bits on every system, wrong by less than 1 unit in the last place, and what C99 (annex F) says for NaN, infinity and zero.
-- `+` joins two Str and two lists.
+- `/` and `%` on Int cut toward zero. Overflow and division by zero are error R001. Float follows IEEE. `sin`, `cos`, `tan`, `atan2`, `pow`, `exp`, `ln`, `log2` and
+  `log10` of Float give the same bits on every system, wrong by less than 1 unit in the last place, and what C99 (annex F) says for NaN, infinity and zero.
+  There is no builtin constant: a program that needs pi writes `const PI = 3.141592653589793;`.
+- Bits are methods of Int and not operators, on its 64 bits in two's complement: `bit_and bit_or bit_xor bit_not shl shr`. `x.shl(n)` is `x * 2^n`, and R001 when that does not fit, as for a product.
+  `x.shr(n)` keeps the sign, so it is `x / 2^n` rounded down: `(-1).shr(1)` is `-1`. An n below 0 or above 63 is R001. Only `wrapping_add` and `wrapping_mul` drop what does not fit in 64 bits, so
+  `x.wrapping_mul(1.shl(n))` is a shift that loses the upper bits.
+- `+` joins two Str, two Bytes and two lists.
+- `n.bytes_be(size)` and `bytes_le` write an Int in 1 to 8 bytes. What fits there without a sign, or as two's complement when it is negative, is written, and everything else is R001. `b.int_be(at, size)` and `int_le` read
+  without a sign. A Float has 8 bytes, or 4, which hold the nearest number of 32 bits; one that is too large for them is R001. NaN is always written and read with the same bits.
 - `xs[i]`: error R002 when it is not there; `xs[-1]` is the last. `s[1..3]` and `xs[1..3]` cut out a part; `xs[2..]` and `xs[..2]` too. The ends of a part
   do not count from the end: that is R002.
 - `==` compares contents. `<` works on Int, Float, Str, Bool, and tuples and lists of these.
+- `sort`, `min`, `max`, `sort_by`, `min_by` and `max_by` have to give every Float a place: NaN comes after all others, whatever its sign, all NaN are equal
+  there, and -0.0 comes before 0.0. So `max` of NaN and a number is NaN, and `min` is the number. `==`, `<` and `unique` follow IEEE: NaN equals nothing, and -0.0 equals 0.0.
 - A method that is not builtin is a function of the program: `x.f(y)` is `f(x, y)`. Fields that hold functions are called `(r.f)(x)`.
 
 **Errors.** A builtin that fails stops the program, with its message and place, and no file changes. There is nothing to write for that. A `?` after such a call is accepted and
@@ -121,12 +141,15 @@ What a program touches is seen before it runs.
 | `exec` | programs | names, such as "git" |
 | `net` | HTTP | hosts, such as "api.github.com" |
 | `env` | variables | names |
+| `lib` | libraries of the system | names, such as "user32", or paths |
 
 A program that writes and has no `needs write` is refused with C060, and the message carries the line that repairs it, with the scope taken from literal arguments when every one is
 literal. Without arguments a word covers everything of that kind that the host allows. What the user allowed is a second, outer limit that a program cannot
-widen: `tanda` starts with the project folder for files, and no network or programs unless its options say so.
+widen: `tanda` starts with the project folder for files, and no network, programs or libraries unless its options say so.
 
-`args()` and `stdin()` are what the user gives to the program with the command, so they need no `needs`. Like reading, they cannot stand in a contract. The standard input is read once, whole, within the limit
+`clock()` is the time in seconds on a clock that never goes back. Where it begins is not said: only the difference between two times means something. It comes from the host, which may give a time of its own, and needs no `needs`.
+
+`args()` and `stdin()` are what the user gives to the program with the command, so they need no `needs`. Like reading and `clock()`, they cannot stand in a contract. The standard input is read once, whole, within the limit
 of time and of the size of a file. It is error R010 where there is none: for a program that came from there itself, in tests and in the MCP server.
 
 **HTTP.** For `get` and `post` a status of 400 or more is error R013. For `request(method, url, body, headers)` every status is an answer, and only no connection, no encryption, too much time, too large an answer or one that is
@@ -135,7 +158,7 @@ allowed. After 303 the method becomes GET, or stays HEAD, and after 301 and 302 
 `content-type` of a body, and https never goes on as http. With `--plan`, all but GET, HEAD and OPTIONS is R011. An address has a host after its two slashes: `http:///x` is R013.
 
 **Files change together.** Changes are kept in memory, the program sees them as done, and they are written when it ends well, each file through a temporary one that takes its place. After an
-error nothing has changed. Before `exec` runs, pending changes are written so that the program sees them, with a journal that takes them back if the program fails later. What the
+error nothing has changed. Before `exec` runs, or a function of a library, pending changes are written so that the program sees them, with a journal that takes them back if the program fails later. What the
 started program did itself stays done, and the output says so. A file that another program changed in the meantime is not overwritten: R010. `tanda undo` takes back the last run that
 wrote, when the files are still as it left them.
 
@@ -143,6 +166,47 @@ Text files keep their BOM (UTF-8 or UTF-16) and their line ends. A file that is 
 
 `edit(path, old, new)`: `old` must be there exactly once. Line ends do not matter. When it is not there, R014 shows the most similar lines with their numbers; when it is there several
 times, the numbers of each.
+
+### Libraries of the system
+
+```rust
+needs lib("user32")
+
+extern "user32" {
+  fn GetSystemMetrics(index: i32) -> i32;
+}
+
+GetSystemMetrics(0)
+```
+
+**Allowing a library is allowing everything.** `--allow-lib=user32` lets the program call every function of it, with any arguments, and such code can do all that the user can: no limit of this section holds for it. Nothing can
+check that a declaration is right either. A wrong one can crash `tanda`, change memory of it or give nonsense, as in C. No library is loaded without the option, also not in the MCP server, whose process ends when a library crashes.
+
+`extern "LIBRARY" { fn NAME(name: type, ...) -> type; }` declares functions of a library. They are called by their name like functions of the program, share their names with them, and need `lib("LIBRARY")`. One that has no
+`out bytes` can also be a value: `xs.map(abs)`. The types are those of C, and exist only here:
+
+| Type | In the program | |
+|---|---|---|
+| `i8 i16 i32 i64 u8 u16 u32 u64` | Int | A number that does not fit is error R001 and never cut. So is a result of `u64` over 2^63 - 1 |
+| `f32 f64` | Float | For `f32` the nearest one is taken, as always with fractions. A number too large for it is R001 |
+| `bool` | Bool | One byte, as in C. `BOOL` of Windows is `i32` |
+| `ptr` | Ptr | `Ptr::NULL` is null |
+| `cstr` `wstr` | Str | Text in UTF-8, or in UTF-16 as the functions of Windows with a `W` take it, with a zero at the end. A text with a zero character inside is R004 |
+| `cstr` `wstr` as a result | Option<Str> | Copied at once, and None for null. Not valid text is R004, and more than 64 MB is R009. It is not freed: where the library asks for that, declare `ptr` |
+| `in bytes` | Bytes | Only a parameter: the address of the first byte, to read |
+| `out bytes` | Bytes | Only a parameter: the same, to write. The argument is a place that can change, a `let mut` variable or a part of one. No other variable changes with it |
+
+- The library cannot see how long lent bytes are: give the length in another parameter, and make the buffer large enough, as in `let mut to = "\0".repeat(256).bytes();`. What a call writes past the end, or
+  later through an address that it kept, breaks the program.
+- To read what is behind a Ptr, declare a function that copies it: `fn memcpy(to: out bytes, from: ptr, len: u64) -> ptr;`. To give null where a function takes text, declare that parameter as `ptr`.
+- A name is only looked for in the folders of the system: System32 on Windows, where `user32` and `USER32.dll` are the same, and the usual ones of Linux, where the name is that of the file, such as `"libm.so.6"`. It is never
+  looked for in the project, the current folder or `PATH`. A name with a `/` is a path from the project folder, also in a file that is used, has to be allowed as it is written, and is never searched for.
+- Pending changes go to the disk before a call, as with `exec`. What a library did stays done after an error, and the output says which ones were called. After a crash every file
+  is whole, and `tanda undo` takes back what was written.
+- The limit of time is looked at before a call. It cannot stop a function that does not come back.
+- Many libraries belong to one thread, so they are refused inside of `par_map`: C062, or R011 where the checker cannot see it. With `--plan` a call is R011. There are no functions that a library calls back, and at most 1000 arguments.
+- `GetLastError` of kernel32, right after another call, gives the error of that call.
+- It works on x86-64, on Windows and Linux. Everywhere else a program with `extern` is checked, and a call is R012. So is a library or a function that is not there.
 
 ## 6. Output
 
@@ -152,13 +216,13 @@ Written for a reader that pays for every word.
   record. A list of simple values is one per line. A map of simple values is `key<TAB>value`. Everything else is compact JSON. Tabs and line breaks inside a cell are written `\t` and `\n`.
 - Then the changes, one line per file: `~ src/a.rs +3 -1`, `+ new.txt +10`, `- old.txt -4`, `> from.txt -> to.txt`. With `--plan`, the diffs, and nothing is written.
 - More than 200 lines or 16 KB is cut, and the last line says how much is left and how to see it: `... 812 more lines (--all, or take/skip)`.
-- An error is one line, `R003 7:12 no field "sise" in {name, size}`, then the line of the source, and nothing else. Errors of the checker come all together, at most 10.
-- `--json` gives `{"ok":true,"value":...,"printed":[...],"changes":[...]}` or `{"ok":false,"errors":[{"code","line","column","msg","fix"}]}`.
+- An error is one line, `R003 7:12 no field "sise" in {name, size}`, then the line of the source, and nothing else. In a file that the program uses it begins with the name: `lib/vec.tanda: R003 7:12 ...`. Errors of the checker come all together, at most 10.
+- `--json` gives `{"ok":true,"value":...,"printed":[...],"changes":[...]}` or `{"ok":false,"errors":[{"code","line","column","msg","fix"}]}`. An error in a file that the program uses has its name in `file`, and others have no such field.
 - Exit code: 0 well, 1 error while running, 2 refused by the parser or checker.
 
 ## 7. Limits
 
-Defaults, which options change: 60 s, 10 million values in one list, 1000 calls deep, 256 MB of text or data in one value, 100 MB per file read. Going over is R009, which `try` does not catch.
+Defaults, which options change: 60 s, 10 million values in one list, 1000 calls deep, 256 MB of text or data in one value, 100 MB per file read. All files of a program together are smaller than 2 GB. Going over is R009, which `try` does not catch.
 Json data has at most 256 lists and maps inside of each other, an empty one too: R009 where deeper data would be made. A constant has at most 256 levels of any kind and a million values: C023.
 There is no limit on steps unless one is given (`--steps N`). Where one operation passes two limits at once, either may be told.
 
@@ -168,6 +232,8 @@ There is no limit on steps unless one is given (`--steps N`). Where one operatio
 
 - **A call** of a function of the program or of a function value: 1, at the place of the call. It is counted before the function begins, when the arguments have their values. So is the call of `fn main()` that nobody wrote, at the place
   of `main`. What starts the program, a test, or a function from outside is not a call.
+- **A call of a function of a library**: 1, and the weight of its arguments, at the place of the call. It is counted before the function begins, when the arguments have their values and the variables that it writes into were found, so it
+  counts also when the call fails. The result costs nothing. It is not a call inside of another.
 - **A turn of a loop**: 1, at the place of the whole loop. `for` counts it when it has the next item, before the body. `while` and `loop` count it at its end, when they go back to the condition: after the last statement, or by
   `continue`. So a turn of `while` that is left with `break`, `return`, `?` or an error is not counted, and one of `for` is.
 - **A builtin that is given a function** goes over its list like `for`: 1 for each item that it takes, at the place of the builtin. `any`, `all`, `find` and `position` take no more items than they need. A lambda that is written
@@ -178,7 +244,7 @@ There is no limit on steps unless one is given (`--steps N`). Where one operatio
 
 | Operation | Costs the weight of |
 |---|---|
-| `a + b` of texts or lists | each part but the first. `a + b + c` is one operation with three parts, whatever its brackets are, and `x += a + b` is `x + a + b`. Counted whole when all parts have their values, before they are joined and before the place `x` is looked for, so also when that fails |
+| `a + b` of texts, Bytes or lists | each part but the first. `a + b + c` is one operation with three parts, whatever its brackets are, and `x += a + b` is `x + a + b`. Counted whole when all parts have their values, before they are joined and before the place `x` is looked for, so also when that fails |
 | `f"..."`, `x[a..b]` | the result |
 | A range that becomes a list | the result, where it becomes one: in a `let`, an argument, or one branch of an `if`. Nothing when the range itself is what a `for` or a builtin with a function goes over |
 | A value that becomes Json | the result. Nothing when it is a constant |
@@ -186,7 +252,7 @@ There is no limit on steps unless one is given (`--steps N`). Where one operatio
 | `flat_map` | each list that the function gives, besides the turns |
 | `sort_by` `min_by` `max_by` `group_by` `partition` | the list, besides the turns, when all of them are done. Also when it is a range |
 | `list.insert` `list.remove` `map.remove` `json.remove` | the place before the change, the other arguments and the result |
-| What looks at or changes one place: `len is_empty first last get push pop` of lists, `len is_empty get has insert` of maps, `get has set list str int float bool is_null` of Json, `str.is_empty`, `len get int_be int_le` of Bytes, and everything of Option and Result | nothing |
+| What looks at or changes one place: `len is_empty first last get push pop` of lists, `len is_empty get has insert` of maps, `get has set list str int float bool is_null` of Json, `str.is_empty`, `len get int_be int_le float_be float_le` of Bytes, and everything of Option and Result | nothing |
 | Every other builtin, also of the host | the arguments and the result, without the place that it changes |
 
 Nothing else costs anything: literals, fields, `x[i]`, `x[i] = v`, patterns, arithmetic.
@@ -202,6 +268,6 @@ The limit of **calls inside of each other** counts what is a call here, and noth
 ## 8. Codes
 
 `P0xx` parser: P001 something else was expected, P002 bracket not closed, P003 text or comment not closed, P004 unknown character or escape, P005 number too large, P006 nested too deep,
-P007 something of another language, P008 cannot be assigned, P009 declaration out of place. `C0xx` checker: C010 unknown name, C011 defined twice, C020 unknown field, C021 unknown method, C022 wrong number of arguments, C023 type does not fit, C024 type cannot be found out,
-C030 cannot change, C031 change of a captured variable, C040 match not complete, C041 pattern does not fit, C050 `break` or `return` out of place, C060 missing `needs`, C061 effect in a contract. `R0xx` are in `core/src/host.rs`.
+P007 something of another language, P008 cannot be assigned, P009 declaration or statement out of place, P010 a file of `use` that is not there or cannot be used. `C0xx` checker: C010 unknown name, C011 defined twice, C020 unknown field, C021 unknown method, C022 wrong number of arguments, C023 type does not fit, C024 type cannot be found out,
+C030 cannot change, C031 change of a captured variable, C040 match not complete, C041 pattern does not fit, C050 `break` or `return` out of place, C060 missing `needs`, C061 effect in a contract, C062 a library inside of `par_map`. `R0xx` are in `core/src/host.rs`.
 Unknown names, fields and methods say which one was probably meant.

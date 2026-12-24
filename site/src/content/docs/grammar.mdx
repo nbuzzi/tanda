@@ -47,20 +47,21 @@ comment    = "//" ? to the end of the line ?
 ```
 
 - Reserved words: `const struct enum fn let mut if else match while for in loop break continue return try assert true false`.
-- `needs`, `test`, `requires` and `ensures` are names, except where the rules below expect them. `result` is a name that `ensures` gives.
+- `needs`, `extern`, `test`, `requires` and `ensures` are names, except where the rules below expect them. `result` is a name that `ensures` gives.
 - Spaces, line breaks and comments separate tokens and mean nothing else, apart from the ends of statements below.
 - After a `.`, digits are a position in a tuple and no float: `t.0.1` is `(t.0).1`.
 
 ## Programs and declarations
 
 ```text
-program     = { needs | test | declaration | statement } [ expression ] ;
+program     = { use | needs | test | declaration | statement } [ expression ] ;
 
+use         = "use" text end ;
 needs       = "needs" need { "," need } end ;
-need        = ( "read" | "write" | "exec" | "net" | "env" ) [ "(" text { "," text } [ "," ] ")" ] ;
+need        = ( "read" | "write" | "exec" | "net" | "env" | "lib" ) [ "(" text { "," text } [ "," ] ")" ] ;
 test        = "test" text block ;
 
-declaration = const | struct | enum | function ;
+declaration = const | struct | enum | function | extern ;
 const       = "const" name [ ":" type ] "=" expression end ;
 struct      = "struct" name "{" [ field-type { "," field-type } [ "," ] ] "}" ;
 field-type  = field-name ":" type ;
@@ -72,7 +73,14 @@ function    = "fn" name "(" [ parameter { "," parameter } [ "," ] ] ")" [ "->" t
               block ;
 parameter   = name ":" type ;
 field-name  = ? a name or a reserved word ? ;
+
+extern      = "extern" text "{" { "fn" name "(" [ c-parameter { "," c-parameter } [ "," ] ] ")" [ "->" c-type ] ";" } "}" ;
+c-parameter = field-name ":" ( c-type | ( "in" | "out" ) "bytes" ) ;
+c-type      = "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "f32" | "f64" | "bool" | "ptr" | "cstr" | "wstr" ;
 ```
+
+- `use` with a text on the same line takes in a file. Everywhere else `use` is a name, and `use std::fs;` is a [form from other languages](/syntax/#forms-from-other-languages) that is ignored.
+- In a file that is used there are no statements, no last expression and no `fn main()` without parameters.
 
 A declaration in a block means the same as one at the top level.
 

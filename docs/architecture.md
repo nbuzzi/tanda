@@ -13,6 +13,7 @@ flowchart TD
   vm["vm<br>hir to value"]
   std["std<br>builtins without effects"]
   host["host<br>files, programs, HTTP"]
+  ffi["ffi<br>functions of libraries"]
   core["core<br>ast, hir, types, values, builtins, codes, trait Host"]
 
   cli --> syntax & check & vm & std & host
@@ -22,11 +23,12 @@ flowchart TD
   syntax --> core
   check --> core
   std --> core
-  host --> core
+  host --> ffi
+  ffi --> core
 ```
 
 An arrow means "uses". `vm` does not know `host`: it gets something that has the trait `Host` of `core`. The tests of the machine give it one in memory, and a program that embeds Tanda can give it its own.
-Everything in `crates/` uses `core`; the drawing leaves three of these arrows out.
+Everything in `crates/` uses `core`; the drawing leaves some of these arrows out.
 
 ## From text to output
 
@@ -63,6 +65,9 @@ The text of the value is made before `commit`, so that a value that cannot be sh
 | `check::check` | `ast` | `core::hir` | Names are numbers of slots, every expression has its type, constants and conversions are in place. The machine does not have to ask any more |
 | `vm::run` | `hir` | value | Makes a flat list of instructions with registers, and runs it. Short programs pay for this step each time, so it has one pass |
 | `Host::commit` | waiting changes | list of changes | The only moment in which files change, apart from starting a program |
+
+A program with `use "lib/a.tanda"` goes the same way. `syntax::load` asks for each file through the trait `Files` of `core`: `host/src/project.rs` answers for the command, and a program that embeds Tanda answers itself. `Sources` keeps the texts
+behind each other, so a `Span` is still two numbers, and the program itself lies at 0 and has the places it always had. Only `Sources` knows where a file begins, and it is asked when a message is made. Below `check` nothing knows that there were several.
 
 `check` and `vm` get a stack of their own, because programs nest deeper than a normal thread allows.
 

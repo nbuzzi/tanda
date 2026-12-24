@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 use std::fs;
 
 mod changes;
+#[cfg(all(target_arch = "x86_64", target_pointer_width = "64", any(windows, target_os = "linux")))]
+mod libraries;
 mod programs;
 mod reading;
 mod web;
@@ -17,7 +19,7 @@ struct Project {
 }
 
 fn all_needs() -> Vec<Need> {
-    [Effect::Read, Effect::Write, Effect::Exec, Effect::Net, Effect::Env].map(|effect| Need { effect, scope: vec![] }).to_vec()
+    [Effect::Read, Effect::Write, Effect::Exec, Effect::Net, Effect::Env, Effect::Lib].map(|effect| Need { effect, scope: vec![] }).to_vec()
 }
 
 fn need(effect: Effect, scope: &[&str]) -> Need {
@@ -90,7 +92,8 @@ impl Project {
 }
 
 fn open(root: &Path, change: impl FnOnce(&mut Options)) -> LocalHost {
-    let mut options = Options { root: root.into(), exec: Allow::All, net: Allow::All, env: Allow::All, ..Default::default() };
+    let mut options =
+        Options { root: root.into(), exec: Allow::All, net: Allow::All, env: Allow::All, lib: Allow::All, ..Default::default() };
     change(&mut options);
     let host = LocalHost::new(options).unwrap();
     host.declare(&all_needs()).unwrap();
@@ -149,6 +152,11 @@ fn every_builtin_of_the_host_is_here() {
     let p = Project::new(&[]);
     assert_eq!(p.ok("args", &[]), Value::list(vec![]));
     p.fails("R010", "no standard input", "stdin", &[]);
+    let clock = || if let Value::Float(t) = p.ok("clock", &[]) { t } else { panic!() };
+    let first = clock();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    // Not how much more: that depends on what else the computer does.
+    assert!(first >= 0.0 && clock() - first >= 0.02);
     let takes = |b: &&tanda_core::builtins::Builtin| b.run == tanda_core::builtins::Run::Host && !b.sig.starts_with("()");
     for b in tanda_core::builtins::ALL.iter().filter(takes) {
         let e = p.host.call(b.name, &[], &[]).unwrap_err();

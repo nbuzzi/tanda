@@ -209,9 +209,9 @@ pub fn failed(failure: &Failure) -> String {
     }
 }
 
-/// `C020 3:14 Row has no field "sise" fix: size`, and the line of the program.
+/// `C020 3:14 Row has no field "sise" fix: size`, and the line of the program. The name of another file stands before it.
 pub fn problem(p: &Problem) -> String {
-    let mut out = p.code.to_string();
+    let mut out = p.file.as_ref().map(|file| format!("{}: ", row(file))).unwrap_or_default() + p.code;
     if let Some((line, column)) = p.place {
         out.push_str(&format!(" {line}:{column}"));
     }
@@ -252,7 +252,12 @@ pub fn change_json(change: &Change, diffs: bool) -> Json {
 
 fn problem_json(p: &Problem) -> Json {
     let place = |n: Option<usize>| n.map_or(Json::Null, Json::from);
-    json!({"code": p.code, "line": place(p.place.map(|p| p.0)), "column": place(p.place.map(|p| p.1)), "msg": p.msg, "fix": p.fix})
+    let mut out =
+        json!({"code": p.code, "line": place(p.place.map(|p| p.0)), "column": place(p.place.map(|p| p.1)), "msg": p.msg, "fix": p.fix});
+    if let Some(file) = &p.file {
+        out["file"] = file.as_str().into();
+    }
+    out
 }
 
 pub fn failed_json(failure: &Failure) -> Json {
@@ -451,6 +456,7 @@ mod tests {
         Problem {
             code: "R003",
             msg: "no field \"sise\" in {name, size}".into(),
+            file: None,
             place: Some((7, 12)),
             line: "    let x = j.sise;".into(),
             fix: None,
@@ -465,6 +471,9 @@ mod tests {
         assert_eq!(problem(&fix), "C060 7:12 no field \"sise\" in {name, size} fix: needs write(\"a\")\nlet x = j.sise;");
         let nowhere = Problem { place: None, line: String::new(), ..one.clone() };
         assert_eq!(problem(&nowhere), "R003 no field \"sise\" in {name, size}");
+        let other = Problem { file: Some("lib/a.tanda".into()), ..one.clone() };
+        assert_eq!(problem(&other), "lib/a.tanda: R003 7:12 no field \"sise\" in {name, size}\nlet x = j.sise;");
+        assert_eq!((problem_json(&other)["file"].as_str(), problem_json(&one).get("file")), (Some("lib/a.tanda"), None));
         let all = Failure::Refused(vec![one; 12]);
         assert_eq!(failed(&all).lines().count(), 21);
         assert!(failed(&all).ends_with("\n... 2 more errors"));
@@ -482,7 +491,7 @@ mod tests {
 
     #[test]
     fn a_failed_run_says_what_it_printed_and_started() {
-        let report = Report::<Shown> { printed: vec!["one".into()], ran: vec!["git".into()], end: Err(Failure::Failed(a_problem())) };
+        let report = Report::<Shown> { printed: vec!["one".into()], ran: vec!["git".into()], end: Err(a_problem().into()) };
         let (out, error) = text(&report, false, Cut::Command);
         assert_eq!(out, "one\n");
         assert!(error.ends_with("let x = j.sise;\nalready ran: git; what it did is not taken back"));
@@ -493,7 +502,7 @@ mod tests {
         let report = Report { printed: vec!["p".into()], ran: vec![], end: Ok((json!([1]), vec![edit("a", "edit", 1, 2)])) };
         let expected = r#"{"ok":true,"value":[1],"printed":["p"],"changes":[{"path":"a","kind":"edit","added":1,"removed":2}]}"#;
         assert_eq!(json(&report, false).to_string(), expected);
-        let report = Report { printed: vec![], ran: vec![], end: Err(Failure::Failed(a_problem())) };
+        let report = Report { printed: vec![], ran: vec![], end: Err(a_problem().into()) };
         let expected =
             r#"{"ok":false,"errors":[{"code":"R003","line":7,"column":12,"msg":"no field \"sise\" in {name, size}","fix":null}]}"#;
         assert_eq!(json(&report, false).to_string(), expected);

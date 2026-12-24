@@ -524,6 +524,50 @@ fn compiled_program_with_a_function() -> tanda_core::hir::Program {
     program
 }
 
+#[test]
+fn functions_of_libraries() {
+    let with = |source: &str| {
+        let head = "needs lib(\"a\")\nextern \"a\" { fn mix(n: i32, a: in bytes, b: out bytes) -> i64; fn seen(s: cstr) -> cstr; }\n";
+        show(&format!("{head}{source}"))
+    };
+    for (source, want) in [
+        // Nobody else sees the change, wherever the bytes are.
+        (r#"let mut a = "ab".bytes(); let old = a; mix(1, "".bytes(), a); (a.text(), old.text())"#, r#"["bc","ab"]"#),
+        (r#"let mut a = "ab".bytes(); let old = a; mix(1, a, a); (a == old, old.text())"#, r#"[false,"ab"]"#),
+        (
+            r#"let mut r = {x: "ab".bytes(), y: ["b".bytes(), "c".bytes()]}; let old = r; mix(1, "".bytes(), r.y[-1]); (r.y[1].text(), old.y[1].text(), r.y[0].text())"#,
+            r#"["d","c","b"]"#,
+        ),
+        (r#"let mut m = {"k": "ab".bytes()}; let old = m; mix(2, "".bytes(), m["k"]); (m["k"].text(), old["k"].text())"#, r#"["cd","ab"]"#),
+        (r#"let mut a = "ab".bytes(); let f = || a.text(); mix(1, "".bytes(), a); (a.text(), f())"#, r#"["bc","ab"]"#),
+        // What was written stays written after an error, and the variable is whole.
+        (r#"let mut a = "ab".bytes(); let r = try { mix(5, "".bytes(), a) }; (r.is_ok(), a.text())"#, r#"[false,"fg"]"#),
+        (r#"let mut l = ["ab".bytes()]; let r = try { mix(1, "".bytes(), l[3]) }; (r.is_ok(), l[0].text())"#, r#"[false,"ab"]"#),
+        // From left to right
+        (
+            r#"let mut n = 0; let mut l = ["a".bytes(), "a".bytes()]; mix({ n = 1; 1 }, "".bytes(), l[n]); l.map(|b| b.text())"#,
+            r#"["a","b"]"#,
+        ),
+        // As a value
+        (r#"let f = seen; ["ñ", "b"].map(f).map(|x| x.or(""))"#, r#"["ñ","b"]"#),
+        (r#"["ñ", "b"].map(seen).len()"#, "2"),
+        ("(Ptr::NULL == Ptr::NULL, f\"{Ptr::NULL}\")", r#"[true,"<null ptr>"]"#),
+        // The checker cannot see which function a variable has.
+        (
+            r#"let f = seen; ["a"].par_map(f).len()"#,
+            "R011 seen calls a library, and many of them belong to one thread: use .map(...) instead of .par_map(...)",
+        ),
+        (
+            r#"let f = seen; (0..100).par_map(|x| ["a"].map(f).len()).len()"#,
+            "R011 seen calls a library, and many of them belong to one thread: use .map(...) instead of .par_map(...)",
+        ),
+        (r#"let f = seen; (0..100).par_map(|x| x); ["a"].map(f).len()"#, "1"),
+    ] {
+        let got = with(source);
+        assert!(got == want || (want.starts_with('R') && got.starts_with(want)), "{source}\n{got}\n{want}");
+    }
+}
+
 /// `x.y += z` and `m[k] = v` make a value larger, like `x += z` and `m.insert(k, v)`.
 #[test]
 fn a_place_inside_of_a_variable_has_the_same_limits() {

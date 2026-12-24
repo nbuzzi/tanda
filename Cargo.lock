@@ -910,6 +910,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "tanda-ffi"
+version = "0.2.0"
+dependencies = [
+ "libc",
+ "tanda-core",
+ "tempfile",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
 name = "tanda-host"
 version = "0.2.0"
 dependencies = [
@@ -922,6 +932,7 @@ dependencies = [
  "serde_json",
  "similar",
  "tanda-core",
+ "tanda-ffi",
  "tempfile",
  "ureq",
  "url",

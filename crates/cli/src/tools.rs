@@ -2,7 +2,7 @@
 use crate::args::{Grant, Settings};
 use crate::mcp::{Reply, Tools};
 use crate::output::{self, Cut};
-use crate::run::{self, Job, Problem, Report};
+use crate::run::{self, Job, Problem, Report, Script};
 use serde_json::{json, Map, Value as Json};
 use tanda_core::builtins::{Builtin, ALL, SAME};
 use tanda_core::types::RECORDS;
@@ -51,7 +51,7 @@ impl Tools for Tanda {
         if name == "tanda_undo" {
             return Some(match run::guarded(|| run::undo(&self.settings, job)) {
                 Ok(Ok(list)) => Reply { text: undone(&list), failed: false },
-                Ok(Err(error)) => Reply { text: output::problem(&Problem::error(error, "")), failed: true },
+                Ok(Err(error)) => Reply { text: output::problem(&Problem::alone(error)), failed: true },
                 Err(panic) => Reply { text: output::text(&Report::broken(panic), false, Cut::Tool).1, failed: true },
             });
         }
@@ -64,7 +64,8 @@ impl Tools for Tanda {
             Some(_) => return bad("plan has to be true or false".into()),
         };
         let plan = plan || self.settings.plan;
-        let report = run::run(code, &self.settings, run::Mode { plan, stdin: false }, job, |value| Ok(output::Shown::new(value)));
+        let script = Script { text: code.into(), file: None };
+        let report = run::run(&script, &self.settings, run::Mode { plan, stdin: false }, job, |value| Ok(output::Shown::new(value)));
         let (mut text, error) = output::text(&report, plan, Cut::Tool);
         text.push_str(&error);
         Some(Reply { text, failed: report.end.is_err() })
@@ -102,7 +103,13 @@ fn allowed(set: &Settings) -> String {
         Some(names) => format!("{what} {}", names.join(" ")),
     };
     let write = if set.read_only || set.plan { ", nothing is written" } else { "" };
-    format!("Allowed: files of the project{write}; {}; {}; {}.", grant("exec", &set.exec), grant("net", &set.net), grant("env", &set.env))
+    // Only for those who can use it: everybody else would pay for it in every conversation.
+    let lib = match &set.lib {
+        None => String::new(),
+        lib => format!("; {}: extern \"m\" {{ fn f(n: i32); }}", grant("lib", lib)),
+    };
+    let (exec, net, env) = (grant("exec", &set.exec), grant("net", &set.net), grant("env", &set.env));
+    format!("Allowed: files of the project{write}; {exec}; {net}; {env}{lib}.")
 }
 
 /// The type of the value before the dot, as programs write it. "" for functions.
@@ -122,7 +129,7 @@ fn receiver(builtin: &Builtin) -> (&'static str, &'static str) {
     (of.iter().find(|(k, _)| *k == kind).map_or(kind, |(_, shown)| shown), name)
 }
 
-/// All names on one line per receiver.
+/// All names on one line per receiver. Two that differ only in the order of the bytes are together: `int_be/_le`.
 fn names() -> String {
     let mut groups: Vec<(&str, Vec<&str>)> = vec![("", vec![])];
     for builtin in ALL {
@@ -133,7 +140,11 @@ fn names() -> String {
         }
     }
     let lines = groups.iter().map(|(of, list)| format!("{}: {}", if of.is_empty() { "Functions" } else { of }, list.join(" ")));
-    lines.collect::<Vec<_>>().join("\n")
+    let mut text = lines.collect::<Vec<_>>().join("\n");
+    for name in ALL.iter().filter_map(|b| receiver(b).1.strip_suffix("_be")) {
+        text = text.replace(&format!(" {name}_be {name}_le"), &format!(" {name}_be/_le"));
+    }
+    text
 }
 
 /// `tanda builtins [word]`: one line each, with the signature. `Err` when nothing fits.
@@ -177,11 +188,18 @@ mod tests {
         let text = about(&Settings { exec: Some(vec!["git".into()]), net: Some(vec![]), ..Settings::default() });
         assert!(!text.contains("{names}") && !text.contains("{allowed}") && !text.contains("{records}"));
         for builtin in ALL {
-            assert!(text.contains(receiver(builtin).1), "{}", builtin.name);
+            let name = receiver(builtin).1;
+            let both = name.strip_suffix("_le").map(|start| format!(" {start}_be/_le"));
+            assert!(text.contains(name) || both.is_some_and(|both| text.contains(&both)), "{}", builtin.name);
         }
         assert!(text.contains("Hit {path line text}, Out {code out err}, Resp {status body headers}"));
         assert!(text.ends_with("Allowed: files of the project; exec git; any net; no env."), "{text}");
         assert!(text.len() < 2900, "{} characters: every conversation pays for this", text.len());
+
+        // The form of a declaration is only there for who allowed a library, and nobody else pays for it.
+        assert!(!text.contains("extern"));
+        let text = about(&Settings { lib: Some(vec!["user32".into()]), ..Settings::default() });
+        assert!(text.contains("no env; lib user32: extern "), "{text}");
     }
 
     #[test]
@@ -192,6 +210,8 @@ mod tests {
         assert!(builtins(Some("exec")).unwrap().contains("needs exec"));
         assert!(builtins(Some("Option")).unwrap().contains("option.expect"));
         assert!(builtins(Some("REGEX")).unwrap().contains("str.captures"));
+        assert!(builtins(Some("xor")).unwrap().starts_with("int.bit_xor(Int, Int) -> Int"));
+        assert!(builtins(Some("shift")).unwrap().contains("int.shl"));
         assert!(builtins(Some("hit")).unwrap().contains("struct Hit { path: Str"));
         assert_eq!(builtins(Some("fliter")).unwrap_err(), "no builtin fits \"fliter\", did you mean filter?");
     }

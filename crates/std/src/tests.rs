@@ -340,6 +340,144 @@ fn numbers_out_of_bytes() {
 }
 
 #[test]
+fn bits() {
+    let two = |name: &str, a: i64, b: i64| call(name, &[Value::Int(a), Value::Int(b)]);
+    assert_eq!(two("int.bit_and", 0b1100, 0b1010), i(0b1000));
+    assert_eq!(two("int.bit_or", 0b1100, 0b1010), i(0b1110));
+    assert_eq!(two("int.bit_xor", 0b1100, 0b1010), i(0b0110));
+    assert_eq!(two("int.bit_and", -1, i64::MIN), i(i64::MIN));
+    assert_eq!(call("int.bit_not", &[i(0)]), i(-1));
+    assert_eq!(call("int.bit_not", &[i(i64::MAX)]), i(i64::MIN));
+    for (x, n, right) in [(1, 0, 1), (1, 62, 1 << 62), (3, 4, 48), (-1, 63, i64::MIN), (-3, 2, -12), (0, 63, 0), (i64::MIN, 0, i64::MIN)] {
+        assert_eq!(two("int.shl", x, n), i(right), "{x} {n}");
+    }
+    // The sign stays, so it is a division that rounds down.
+    for (x, n, right) in [(48, 4, 3), (-1, 1, -1), (-5, 1, -3), (i64::MIN, 63, -1), (i64::MAX, 63, 0), (i64::MAX, 0, i64::MAX)] {
+        assert_eq!(two("int.shr", x, n), i(right), "{x} {n}");
+    }
+    let of = |name: &str, a: i64, b: i64| error(name, &[Value::Int(a), Value::Int(b)]);
+    for (x, n) in [(1, 63), (2, 62), (i64::MAX, 1), (i64::MIN, 1), (-3, 63)] {
+        assert!(of("int.shl", x, n).starts_with(&format!("R001 {x}.shl({n}) does not fit in Int")), "{x} {n}");
+    }
+    assert!(of("int.shl", i64::MAX, 1).ends_with("x.wrapping_mul(1.shl(n)) drops the upper bits"));
+    for n in [-1, 64, i64::MIN, i64::MAX] {
+        for name in ["int.shl", "int.shr"] {
+            assert_eq!(of(name, 0, n), format!("R001 a shift goes 0 to 63 bits, not {n}"));
+        }
+    }
+    assert_eq!(two("int.wrapping_add", i64::MAX, 1), i(i64::MIN));
+    assert_eq!(two("int.wrapping_add", 2, -3), i(-1));
+    assert_eq!(two("int.wrapping_mul", i64::MAX, 2), i(-2));
+    assert_eq!(two("int.wrapping_mul", i64::MIN, -1), i(i64::MIN));
+    // FNV-1a of "foobar", one of its published values
+    let hash = b"foobar".iter().fold(i(0xCBF29CE484222325u64 as i64), |hash, b| {
+        call("int.wrapping_mul", &[call("int.bit_xor", &[hash, i(i64::from(*b))]), i(0x100000001B3)])
+    });
+    assert_eq!(hash, i(0x85944171F73967E8u64 as i64));
+}
+
+#[test]
+fn numbers_into_bytes() {
+    let hex = |name: &str, n: Value, size: i64| call("bytes.hex", &[call(name, &[n, Value::Int(size)])]);
+    assert_eq!(hex("int.bytes_be", i(0x010203), 3), s("010203"));
+    assert_eq!(hex("int.bytes_le", i(0x010203), 4), s("03020100"));
+    assert_eq!(hex("int.bytes_be", i(0), 1), s("00"));
+    assert_eq!(hex("int.bytes_be", i(-2), 2), s("fffe"));
+    assert_eq!(hex("int.bytes_le", i(-2), 8), s("feffffffffffffff"));
+    assert_eq!(hex("int.bytes_be", i(i64::MIN), 8), s("8000000000000000"));
+    // What fits with or without a sign, and nothing beyond it
+    for size in 1..=7i64 {
+        let (low, high) = (-(1i64 << (8 * size - 1)), (1i64 << (8 * size)) - 1);
+        for (name, read) in [("int.bytes_be", "bytes.int_be"), ("int.bytes_le", "bytes.int_le")] {
+            for n in [0, 1, high] {
+                assert_eq!(call(read, &[call(name, &[i(n), i(size)]), i(0), i(size)]), i(n));
+            }
+            assert_eq!(call(read, &[call(name, &[i(low), i(size)]), i(0), i(size)]), i(1 << (8 * size - 1)));
+            for n in [low - 1, high + 1, i64::MIN, i64::MAX] {
+                let unit = if size == 1 { "byte" } else { "bytes" };
+                assert_eq!(error(name, &[i(n), i(size)]), format!("R001 {n} does not fit in {size} {unit}"));
+            }
+        }
+    }
+    for size in [0, 9, -1, i64::MAX] {
+        assert_eq!(error("int.bytes_le", &[i(1), i(size)]), format!("R004 a number has 1 to 8 bytes, not {size}"));
+    }
+
+    assert_eq!(hex("float.bytes_be", f(1.5), 4), s("3fc00000"));
+    assert_eq!(hex("float.bytes_le", f(1.5), 4), s("0000c03f"));
+    assert_eq!(hex("float.bytes_be", f(-0.1), 8), s("bfb999999999999a"));
+    assert_eq!(hex("float.bytes_be", f(0.1), 4), s("3dcccccd"));
+    assert_eq!(hex("float.bytes_be", f(-0.0), 4), s("80000000"));
+    assert_eq!(hex("float.bytes_be", f(f64::NEG_INFINITY), 4), s("ff800000"));
+    assert_eq!(hex("float.bytes_be", f(1e-60), 4), s("00000000"));
+    // The largest that is rounded down, and the first that is rounded up to infinity
+    assert_eq!(hex("float.bytes_be", f(f64::from_bits(0x47EFFFFFEFFFFFFF)), 4), s("7f7fffff"));
+    assert!(error("float.bytes_be", &[f(-f64::from_bits(0x47EFFFFFF0000000)), i(4)]).ends_with("does not fit in 4 bytes"));
+    // What is not a number has the same bits everywhere, whatever they were.
+    for bits in [0x7FF8000000000000, 0xFFF8000000000001, 0x7FF0000000000001] {
+        assert_eq!(hex("float.bytes_be", f(f64::from_bits(bits)), 8), s("7ff8000000000000"));
+        assert_eq!(hex("float.bytes_be", f(f64::from_bits(bits)), 4), s("7fc00000"));
+    }
+    for size in [0, 2, 5, 16, -4] {
+        assert_eq!(error("float.bytes_be", &[f(1.0), i(size)]), format!("R004 a Float has 4 or 8 bytes, not {size}"));
+    }
+}
+
+#[test]
+fn floats_out_of_bytes() {
+    let b = |x: &[u8]| Value::Bytes(Arc::new(x.to_vec()));
+    let data = b(&[0, 0x3F, 0xC0, 0, 0, 0, 0, 0, 0, 0]);
+    let args = |at: i64, size: i64| [data.clone(), Value::Int(at), Value::Int(size)];
+    assert_eq!(call("bytes.float_be", &args(1, 4)), f(1.5));
+    assert_eq!(call("bytes.float_be", &args(1, 8)), f(0.125));
+    for x in [0.0, -0.0, 0.1, f64::MAX, 5e-324, f64::INFINITY] {
+        for (write, read) in [("float.bytes_be", "bytes.float_be"), ("float.bytes_le", "bytes.float_le")] {
+            let Value::Float(back) = call(read, &[call(write, &[f(x), i(8)]), i(0), i(8)]) else { panic!() };
+            assert_eq!(back.to_bits(), x.to_bits());
+        }
+    }
+    let bits = |v: Value| if let Value::Float(x) = v { x.to_bits() } else { panic!("{v:?}") };
+    assert_eq!(bits(call("bytes.float_le", &[b(&[1, 0, 0xA0, 0xFF]), i(0), i(4)])), 0x7FF8000000000000);
+    assert_eq!(bits(call("bytes.float_be", &[b(&[0xFF; 8]), i(0), i(8)])), 0x7FF8000000000000);
+    assert_eq!(error("bytes.float_be", &args(3, 8)), "R002 8 bytes at 3 are outside of 10 bytes");
+    assert_eq!(error("bytes.float_le", &args(-1, 4)), "R002 -1 is negative");
+    assert_eq!(error("bytes.float_le", &args(i64::MAX, 4)), format!("R002 4 bytes at {} are outside of 10 bytes", i64::MAX));
+    for size in [0, 3, 7, 9, -8] {
+        assert_eq!(error("bytes.float_le", &args(0, size)), format!("R004 a Float has 4 or 8 bytes, not {size}"));
+    }
+}
+
+#[test]
+fn bytes_from_a_list_and_from_hex() {
+    let b = |x: &[u8]| Value::Bytes(Arc::new(x.to_vec()));
+    assert_eq!(call("list.bytes", &[l([i(0), i(255), i(7)])]), b(&[0, 255, 7]));
+    assert_eq!(call("list.bytes", &[l([])]), b(b""));
+    for n in [256, -1, i64::MAX] {
+        assert_eq!(error("list.bytes", &[l([i(1), i(n)])]), format!("R001 [1] is {n}, and a byte is 0 to 255"));
+    }
+    for text in ["00fF7a", "00 ff\n7A\n", " 00FF7a"] {
+        assert_eq!(call("str.unhex", &[s(text)]), b(&[0, 255, 0x7A]), "{text}");
+    }
+    assert_eq!(call("str.unhex", &[s("")]), b(b""));
+    assert_eq!(error("str.unhex", &[s("abc")]), "R004 not hex: the last byte has only one digit");
+    assert_eq!(error("str.unhex", &[s("a b")]), "R004 not hex: a byte has two digits, found \"a \"");
+    assert_eq!(error("str.unhex", &[s("a\nb")]), "R004 not hex: a byte has two digits, found \"a\\n\"");
+    assert_eq!(error("str.unhex", &[s("0x12")]), "R004 not hex: a byte has two digits, found \"0x\"");
+    assert_eq!(error("str.unhex", &[s("aañb")]), "R004 not hex: a byte has two digits, found \"ñb\"");
+    assert_eq!(error("str.unhex", &[s("+1")]), "R004 not hex: a byte has two digits, found \"+1\"");
+}
+
+#[test]
+fn logarithms_of_powers_are_whole() {
+    let whole = |name: &str, x: f64, n: i32| assert_eq!(call(name, &[f(x)]), f(f64::from(n)), "{name} of {x:?}");
+    (-1074..1024).for_each(|n| whole("float.log2", floats::pow(2.0, f64::from(n)), n));
+    // Above 10^22 the power itself is no Float.
+    (0..=22).for_each(|n| whole("float.log10", 10f64.powi(n), n));
+    whole("float.ln", 1.0, 0);
+    whole("float.exp", 0.0, 1);
+}
+
+#[test]
 fn lists() {
     let abc = l([s("a"), s("b"), s("c")]);
     assert_eq!(call("list.get", &[abc.clone(), i(-1)]), some(s("c")));
@@ -376,6 +514,27 @@ fn sorting_is_stable_and_total() {
     );
     let Value::List(sorted) = call("list.sort", &[l([f(0.0), f(-0.0), f(f64::NAN), f(-1.0)])]) else { panic!() };
     assert_eq!(format!("{sorted:?}"), "[-1.0, -0.0, 0.0, NaN]");
+    // Processors give NaN another sign. It counts for nothing, and equal ones keep their order.
+    for (nan, other) in [(f64::NAN, -f64::NAN), (-f64::NAN, f64::NAN)] {
+        let shown = |name: &str, items: &[Value]| format!("{:?}", call(name, &[l(items.iter().cloned())]));
+        assert_eq!(shown("list.sort", &[f(nan), f(f64::INFINITY), i(3), f(other), f(-1.0)]), "[-1.0, 3, inf, NaN, NaN]");
+        let pairs = [t([f(nan), i(2)]), t([f(1.0), i(9)]), t([f(other), i(1)])];
+        assert_eq!(shown("list.sort", &pairs), "[(1.0, 9), (NaN, 1), (NaN, 2)]");
+        assert_eq!(shown("list.min", &[f(nan), f(1.0), f(other)]), "Some(1.0)");
+        assert_eq!(shown("list.max", &[f(1.0), f(nan), f(2.0)]), "Some(NaN)");
+        // The first of several
+        assert_eq!(shown("list.max", &[t([f(nan), s("a")]), t([f(other), s("a")]), t([f(other), s("b")])]), "Some((NaN, \"b\"))");
+        for (a, b) in [(nan, 1.0), (1.0, nan)] {
+            assert_eq!(call("min", &[f(a), f(b)]), f(1.0));
+            assert!(matches!(call("max", &[f(a), f(b)]), Value::Float(x) if x.is_nan()));
+        }
+        assert_eq!(compare(&f(nan), &i(i64::MAX)), std::cmp::Ordering::Greater);
+        assert_eq!(compare(&i(i64::MIN), &f(nan)), std::cmp::Ordering::Less);
+        assert_eq!(compare(&f(nan), &f(other)), std::cmp::Ordering::Equal);
+        // `unique` goes by `==`, where NaN is not even itself.
+        assert_eq!(shown("list.unique", &[f(nan), f(other), f(nan)]), "[NaN, NaN, NaN]");
+        assert_eq!(shown("list.unique", &[t([f(nan)]), t([f(nan)])]), "[(NaN), (NaN)]".replace("(NaN)", "(NaN,)"));
+    }
     // Maps have no order, so they keep the one they came in.
     let maps = l((0..50).map(|n| m([(s("n"), i(n))])));
     assert_eq!(call("list.sort", &[maps.clone()]), maps);

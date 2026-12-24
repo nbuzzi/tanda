@@ -142,7 +142,7 @@ Both are good at the end of a program that changes files: check the result, and 
 | `C030`, `C031` | A variable that cannot change; a captured one |
 | `C040`, `C041` | `match` does not cover every case; a pattern does not fit |
 | `C050` | `break`, `continue` or `return` where there is nothing to leave |
-| `C060`, `C061` | `needs` is missing; an effect inside of a contract |
+| `C060`, `C061`, `C062` | `needs` is missing; an effect inside of a contract; a library inside of `par_map` |
 | `R001` | A number out of range, or a division by zero |
 | `R002` | No item or key like this |
 | `R003` | The data has no field with this name |
@@ -153,6 +153,6 @@ Both are good at the end of a program that changes files: check the result, and 
 | `R009` | Too much time, memory or depth |
 | `R010` | A file |
 | `R011` | Not allowed by the user |
-| `R012` | A program that was started |
+| `R012` | A program that was started, or a library |
 | `R013` | The network |
 | `R014` | An `edit` that does not fit in exactly one place |

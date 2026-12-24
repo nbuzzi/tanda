@@ -112,6 +112,8 @@ Everything else is written:
 | `[Int]` | `[Float]` | `xs.map(\|x\| x.float())` |
 | Json | a value | `j.int()`, `j.str()`, `j.to::<Row>()` and others |
 | Str | Bytes, and back | `text.bytes()`, `bytes.text()` |
+| `[Int]` | Bytes, and back | `[1, 2].bytes()`, `bytes.list()` |
+| Int, Float | Bytes | `n.bytes_be(4)`, `n.bytes_le(4)` |
 
 Two structs with different names never fit, not even with the same fields. No value counts as true or false except a Bool.
 
@@ -127,7 +129,8 @@ count + 1
 
 ## Numbers
 
-- Int does not wrap around. A result outside of 64 bits, and `/` or `%` by zero, stop the program with [R001](/error-codes/#r001).
+- Int does not wrap around. A result outside of 64 bits, and `/` or `%` by zero, stop the program with [R001](/error-codes/#r001). For hashes there are `wrapping_add` and `wrapping_mul`.
+- Bits are methods of Int: `bit_and`, `bit_or`, `bit_xor`, `bit_not`, `shl` and `shr`.
 - `/` and `%` on Int cut toward zero: `-7 / 2` is `-3` and `-7 % 3` is `-1`.
 - Float follows IEEE 754: `7.0 / 0.0` is `inf`, and `0.1 + 0.2` is `0.30000000000000004`.
 - A Float shows a point even when it is whole, so `2.0` stays different from `2`.

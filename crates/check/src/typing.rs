@@ -65,6 +65,8 @@ pub struct Found {
 pub struct Touch {
     pub uses: Vec<crate::effects::Use>,
     pub calls: Vec<u32>,
+    /// What a function given to `par_map` calls, and where that `par_map` is
+    pub several: Vec<(u32, Span)>,
     pub contract_uses: Vec<crate::effects::Use>,
     pub contract_calls: Vec<(u32, Span)>,
     pub contract: bool,
@@ -127,6 +129,7 @@ pub fn plain_type(name: &str) -> Option<Type> {
         "Bool" | "bool" => Type::Bool,
         "Bytes" => Type::Bytes,
         "Json" => Type::Json,
+        "Ptr" => Type::Ptr,
         "Range" => Type::Range,
         _ => return None,
     })
@@ -429,8 +432,10 @@ impl Cx<'_> {
             (Type::List(t), Type::Str) if **t == Type::Str => say("use .join(\"\\n\")"),
             (Type::Record(s), Type::Str) if s.index("path").is_some() => after(".path"),
             (Type::List(_) | Type::Map(..) | Type::Record(_) | Type::Tuple(_), Type::Str) => say("use str(...) or .to_json()"),
+            (Type::Int | Type::Option(_), Type::Ptr) => ("null is Ptr::NULL, and other addresses only come from a library".into(), None),
             (Type::Bytes, Type::Str) => after(".text()"),
             (Type::Str, Type::Bytes) => after(".bytes()"),
+            (Type::List(t), Type::Bytes) if **t == Type::Int => after(".bytes()"),
             (Type::Unit, _) => say("this has no value"),
             (Type::Record(a), Type::Record(b)) => (difference(a, b), None),
             (Type::List(a), Type::List(b)) | (Type::Option(a), Type::Option(b)) => match (&**a, &**b) {

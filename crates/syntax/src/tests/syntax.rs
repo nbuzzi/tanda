@@ -301,3 +301,27 @@ fn a_bracket_on_a_new_line_begins_something_new() {
     assert_eq!(shown("const M = {\"a\": 1}\n[1]"), "[1]");
     assert_eq!(shown("a(\n1)[\n0]\n.b(2)"), "a(1)[0].b(2)");
 }
+
+#[test]
+fn functions_of_libraries() {
+    let p = program(
+        "extern \"user32\" {\n  fn GetSystemMetrics(index: i32) -> i32; // one\n  pub fn Beep();\n}\n\
+         extern \"/opt/libé.so\" { fn mix(a: u8, in: in bytes, out: out bytes, w: wstr,) -> cstr }\nextern \"empty\" { }\nlet extern = 1; extern",
+    );
+    let shown = p.externs.iter().map(|f| {
+        let params: Vec<String> = f.params.iter().map(|(n, t)| format!("{}: {}", n.text, t.word())).collect();
+        format!("{} {}({}) {}", f.lib.0, f.name.text, params.join(", "), f.result.map_or("-", |t| t.word()))
+    });
+    assert_eq!(
+        shown.collect::<Vec<_>>(),
+        [
+            "user32 GetSystemMetrics(index: i32) i32",
+            "user32 Beep() -",
+            "/opt/libé.so mix(a: u8, in: in bytes, out: out bytes, w: wstr) cstr"
+        ]
+    );
+    assert_eq!(show::body(&p.main), "let extern = 1; extern");
+    for t in tanda_core::CType::ALL {
+        assert_eq!(program(&format!("extern \"a\" {{ fn f(x: {}); }}", t.word())).externs[0].params[0].1, t);
+    }
+}

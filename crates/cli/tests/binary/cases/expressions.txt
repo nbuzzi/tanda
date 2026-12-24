@@ -191,3 +191,92 @@ print((b.len(), b.hex(), b.list(), b.get(3), b.get(4)));
 --- 0
 [4,"010203ff",[1,2,3,255],255,null]
 [258,513,132095,261]
+
+=== bits, and sums and products that wrap
+let flags = 0b1010;
+print((flags.bit_and(2) != 0, flags.bit_or(1), flags.bit_xor(0xff), flags.bit_not(), 1.shl(10), 1000.shr(3), (-5).shr(1)));
+// Zeros instead of the sign: shr once, without the sign, and then the rest
+print((-1).shr(1).bit_and(0x7fffffffffffffff).shr(59));
+let fnv = "foobar".bytes().list().fold("cbf29ce4".unhex().int_be(0, 4).wrapping_mul(0x100000000).bit_or(0x84222325), |h, b| h.bit_xor(b).wrapping_mul(0x100000001b3));
+(fnv.bytes_be(8).hex(), 0x7fffffffffffffff.wrapping_add(1))
+--- 0
+[true,11,245,-11,1024,125,-3]
+15
+["85944171f73967e8",-9223372036854775808]
+
+=== a file of bytes, written and read
+needs write
+let name = "ñ".bytes();
+let mut out = "89 50".unhex() + [1, 2].bytes() + 258.bytes_be(2) + 258.bytes_le(4) + (-1).bytes_be(2);
+out += name.len().bytes_be(1) + name;
+out += 1.5.bytes_be(4) + 0.1.bytes_le(8);
+write_bytes("out.bin", out);
+let b = read_bytes("out.bin");
+print((b.hex(), b == out, b.int_be(4, 2), b.int_le(6, 4), b[13..15].text(), b.float_be(15, 4), b.float_le(19, 8)));
+let mut r = {data: "".bytes(), n: 1};
+r.data += b[..2] + b[..2];
+r.data += b[..1];
+(r.data.hex(), r.data != b[..1], ("a".bytes() + "b".bytes()).text())
+--- 0
+["89500102010202010000ffff02c3b13fc000009a9999999999b93f",true,258,258,"ñ",1.5,0.1]
+["8950895089",true,"ab"]
++ out.bin
+
+=== a CRC-32, as in zip and PNG
+let table = (0..256).map(|n| {
+  let mut c = n;
+  for _ in 0..8 { c = if c.bit_and(1) == 1 { c.shr(1).bit_xor(0xedb88320) } else { c.shr(1) }; }
+  c
+});
+let crc = "123456789".bytes().list().fold(0xffffffff, |c, b| table[c.bit_xor(b).bit_and(0xff)].bit_xor(c.shr(8)));
+crc.bit_xor(0xffffffff).bytes_be(4).hex()
+--- 0
+cbf43926
+
+=== logarithms, exponential and tangent
+const PI = 3.141592653589793;
+print((8.0.log2(), 1000.log10(), 1.exp(), 10.ln(), 0.001.log10(), (PI / 4).tan(), (180.0 / 180 * PI).cos()));
+(0.0.ln(), (-1.0).ln(), 710.0.exp(), (-800.0).exp(), (1.0 / 0.0).log2(), (0.0 / 0.0).exp())
+--- 0
+[3.0,3.0,2.718281828459045,2.302585092994046,-3.0,0.9999999999999999,-1.0]
+["-inf","NaN","inf",0.0,"inf","NaN"]
+
+=== a clock that never goes back
+let start = clock();
+let took = clock() - start;
+(took >= 0.0, took < 60.0)
+--- 0
+[true,true]
+
+=== the order of NaN
+let n = 0.0 / 0.0;
+for (a, b) in [(n, -n), (-n, n)] {
+  print(([a, 1.0, b, 1.0 / 0.0].sort(), [a, 1.0, b].min(), [1.0, a].max(), min(a, 1.0), min(1.0, a), max(a, 1.0), max(1.0, a)));
+  let rows = [{x: a, id: 1}, {x: 0.0, id: 2}, {x: b, id: 3}, {x: -0.0, id: 4}];
+  print((rows.sort_by(|r| r.x).map(|r| r.id), rows.min_by(|r| r.x).map(|r| r.id), rows.max_by(|r| r.x).map(|r| r.id)));
+  print((rows.sort_by(|r| (r.x, -r.id)).map(|r| r.id), rows.sort_by(|r| [r.x, 1.0]).map(|r| r.id), rows.max_by(|r| (r.x, r.id)).map(|r| r.id)));
+  print(([a, b, a].unique(), [(a, 1), (a, 1)].unique(), rows.group_by(|r| r.x == r.x).keys(), rows.group_by(|r| str(r.x)).keys()));
+  print((a < 1.0, a > 1.0, a == b, [a] < [1.0], [a] > [1.0], (1.0, 2) < (a, 1)));
+}
+--- 0
+[[1.0,"inf","NaN","NaN"],1.0,"NaN",1.0,1.0,"NaN","NaN"]
+[[4,2,1,3],4,1]
+[[4,2,3,1],[4,2,1,3],3]
+[["NaN","NaN","NaN"],[["NaN",1],["NaN",1]],[false,true],["NaN","0.0","-0.0"]]
+[false,false,false,false,false,false]
+[[1.0,"inf","NaN","NaN"],1.0,"NaN",1.0,1.0,"NaN","NaN"]
+[[4,2,1,3],4,1]
+[[4,2,3,1],[4,2,1,3],3]
+[["NaN","NaN","NaN"],[["NaN",1],["NaN",1]],[false,true],["NaN","0.0","-0.0"]]
+[false,false,false,false,false,false]
+
+=== a constant compares NaN and zero as the program does
+const N = 0.0 / 0.0;
+const BELOW = ([1.0] < [N], [1.0] < [-N], [N] < [1.0], [-N] < [1.0], (N, 1) <= (N, 1), (-0.0, 1) < (0.0, 0), (-0.0, 1) <= (0.0, 1));
+let n = 0.0 / 0.0;
+let zero = 0.0;
+print(BELOW);
+([1.0] < [n], [1.0] < [-n], [n] < [1.0], [-n] < [1.0], (n, 1) <= (n, 1), (-zero, 1) < (zero, 0), (-zero, 1) <= (zero, 1))
+--- 0
+[false,false,false,false,false,false,true]
+[false,false,false,false,false,false,true]

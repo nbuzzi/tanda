@@ -37,11 +37,13 @@ needs env("CI")
 | `exec` | programas | nombres, como `"git"` | `--allow-exec=git` |
 | `net` | HTTP | hosts, como `"api.github.com"` | `--allow-net=api.github.com` |
 | `env` | variables del entorno | nombres | `--allow-env=CI` |
+| `lib` | bibliotecas del sistema | nombres, como `"user32"`, o rutas | `--allow-lib=user32` |
 
 - `needs` va en el nivel superior y puede aparecer varias veces. Se suman todos.
 - Una palabra sin paréntesis abarca todo lo de su clase que el usuario permite. El mensaje de C060 propone esa forma cuando una ruta o un nombre recién se conoce al ejecutar.
 - Leer dentro del proyecto no necesita `needs`.
 - Lo que va entre paréntesis se escribe como texto entre comillas, porque se verifica antes de ejecutar el programa.
+- El `needs` de un archivo que se toma con `use` no da nada por sí mismo: tu programa tiene que declarar lo mismo o más. C060 trae la línea.
 - Si `needs` pide más de lo que el usuario permite, el programa se detiene antes de su primera sentencia.
 
 En [Funciones incluidas](/es/builtins/) cada función dice qué efecto tiene. `read`, `files` y `search` leen, `write` y `edit` escriben, `exec` inicia programas, y `get`, `post` y `request` usan la red.
@@ -62,6 +64,7 @@ En [Funciones incluidas](/es/builtins/) cada función dice qué efecto tiene. `r
 
 - Un nombre como `"git"` se busca en `PATH`. Un programa con ruta, como `"./tool"`, se declara tal como se lo llama.
 - Lo que hace un programa ya iniciado no está limitado por `needs`. Permitir `exec` para un programa permite todo lo que ese programa puede hacer.
+- Permitir una biblioteca es permitir todo: ver [Bibliotecas del sistema](/es/programs-and-network/#bibliotecas-del-sistema).
 
 ## Los archivos cambian juntos
 
@@ -136,7 +139,7 @@ stage.tanda
 
 ## Ver una ejecución antes de que pase
 
-`tanda plan FILE` ejecuta el programa y muestra sus cambios como diffs, sin escribir nada. En un plan, `exec`, `post` y todo `request` que no sea GET, HEAD u OPTIONS se rechazan con R011, porque no se puede saber qué hacen sin hacerlo. `get` funciona.
+`tanda plan FILE` ejecuta el programa y muestra sus cambios como diffs, sin escribir nada. En un plan, `exec`, `post`, las funciones de bibliotecas y todo `request` que no sea GET, HEAD u OPTIONS se rechazan con R011, porque no se puede saber qué hacen sin hacerlo. `get` funciona.
 
 ```sh
 tanda plan -e 'needs write("a.txt")

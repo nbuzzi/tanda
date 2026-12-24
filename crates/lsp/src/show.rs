@@ -62,6 +62,12 @@ pub fn func_parts(f: &FnDecl) -> (Vec<String>, String) {
     (params, f.result.as_ref().map_or("()".into(), type_text))
 }
 
+/// With the types of C, as it was declared
+pub fn extern_parts(f: &ExternDecl) -> (Vec<String>, String) {
+    let params = f.params.iter().map(|(n, t)| format!("{}: {}", n.text, t.word())).collect();
+    (params, f.result.map_or("()", |t| t.word()).into())
+}
+
 pub fn func_text(f: &FnDecl) -> String {
     let (params, result) = func_parts(f);
     call_text(&f.name.text, &params, &result).0
@@ -137,6 +143,7 @@ pub fn builtin_help(b: &Builtin) -> String {
         Effect::Exec => say("Takes `needs exec(...)`"),
         Effect::Net => say("Takes `needs net(...)`"),
         Effect::Env => say("Takes `needs env(...)`"),
+        Effect::Lib => say("Takes `needs lib(...)`"),
     }
     out
 }
@@ -152,6 +159,10 @@ pub fn def_text(p: &Program, def: &Def, ty: Option<&Type>) -> String {
             format!("{}: {}", def.name, written.map_or("_".into(), |(_, t)| type_text(t)))
         }
         Kind::Func(i) => format!("fn {}", p.funcs.get(i).map_or(String::new(), func_text)),
+        Kind::Extern(i) => p.externs.get(i).map_or(def.name.clone(), |f| {
+            let (params, result) = extern_parts(f);
+            format!("extern {:?} fn {}", f.lib.0, call_text(&f.name.text, &params, &result).0)
+        }),
         Kind::Const(i) => {
             let c = p.consts.get(i);
             let written = c.and_then(|c| c.ty.as_ref()).map(|t| format!(": {}", type_text(t))).unwrap_or_default();
@@ -213,6 +224,9 @@ pub fn word_help(word: &str) -> Option<&'static str> {
         "struct" => "A record with a name.",
         "enum" => "A value that is one of several cases.",
         "fn" => "A function. Its types are written. It sees constants and other functions, and no variable of the top level.",
+        "extern" => {
+            "Functions of a library of the system, with the types of C: `extern \"user32\" { fn GetSystemMetrics(index: i32) -> i32; }`."
+        }
         "test" => "Runs with `tanda test`. What it changes in files is taken back.",
         "let" => "A name for a value. With `mut` it can change.",
         "mut" => "This variable can change.",
@@ -240,6 +254,7 @@ pub fn effect_help(word: &str) -> Option<&'static str> {
         "exec" => "Programs that it starts, by name, such as \"git\".",
         "net" => "Hosts that it talks to over HTTP, such as \"api.github.com\".",
         "env" => "Variables of the environment, by name.",
+        "lib" => "Libraries of the system whose functions it calls, such as \"user32\". A library can do everything that the user can.",
         _ => return None,
     })
 }
@@ -248,6 +263,7 @@ pub fn type_help(name: &str) -> Option<String> {
     let help = match name {
         "Int" => "A whole number of 64 bits, with sign.",
         "Float" => "A number with a fraction, of 64 bits.",
+        "Ptr" => "An address that a library gave, or `Ptr::NULL`. It can be kept, compared with `==` and given back.",
         "Str" => "Text. Positions count characters.",
         "Bool" => "`true` or `false`.",
         "Bytes" => "Raw bytes, as from `read_bytes`.",
@@ -283,5 +299,22 @@ mod tests {
             let (label, places) = builtin_text(b, None, false);
             assert!(places.iter().all(|(a, b)| label.get(*a..*b).is_some()));
         }
+    }
+
+    #[test]
+    fn functions_of_libraries() {
+        let source =
+            "needs lib(\"a\")\nextern \"a\" { fn size(of: cstr, to: out bytes) -> i32; }\nlet mut b = \"\".bytes();\nsize(\"x\", b)";
+        let doc = crate::doc::Doc::new(source.into(), 1.into());
+        assert!(doc.errors().is_empty(), "{:?}", doc.errors());
+        let at = source.rfind("size").unwrap();
+        let shown = crate::help::hover(&doc, at).unwrap().to_string();
+        assert!(shown.contains("fn size(of: cstr, to: out bytes) -> i32"), "{shown}");
+        let help = crate::help::signature(&doc, at + 5).unwrap().to_string();
+        assert!(help.contains("to: out bytes"), "{help}");
+        assert_eq!(doc.uses_at(at).len(), 1);
+        assert_eq!(doc.rename(at, "len").unwrap().len(), 2);
+        assert!(crate::complete::complete(&doc, at + 2, None, false).to_string().contains("\"size\""));
+        assert!(doc.symbols().to_string().contains("\"size\""));
     }
 }

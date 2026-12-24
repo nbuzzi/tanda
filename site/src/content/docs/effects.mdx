@@ -37,11 +37,13 @@ needs env("CI")
 | `exec` | programs | names, such as `"git"` | `--allow-exec=git` |
 | `net` | HTTP | hosts, such as `"api.github.com"` | `--allow-net=api.github.com` |
 | `env` | variables of the environment | names | `--allow-env=CI` |
+| `lib` | libraries of the system | names, such as `"user32"`, or paths | `--allow-lib=user32` |
 
 - `needs` stands at the top level, and may stand several times. All of them add up.
 - A word without parentheses covers everything of its kind that the user allows. The message of C060 proposes that form when a path or name is only known while the program runs.
 - Reading inside of the project needs no `needs`.
 - What stands in parentheses is written as text in quotes, because it is checked before the program runs.
+- The `needs` of a file that is taken in with `use` gives nothing by itself: your program has to declare the same or more. C060 brings the line.
 - When `needs` asks for more than the user allows, the program stops before its first statement.
 
 Which builtin has which effect is said for each one in [Builtins](/builtins/). `read`, `files` and `search` read, `write` and `edit` write, `exec` starts programs, and `get`, `post` and `request` use the network.
@@ -62,6 +64,7 @@ Which builtin has which effect is said for each one in [Builtins](/builtins/). `
 
 - A name such as `"git"` is looked up in `PATH`. A program with a path, such as `"./tool"`, is declared as it is called.
 - What a started program does is not limited by `needs`. Allowing `exec` for a program allows everything that this program can do.
+- Allowing a library is allowing everything: see [Libraries of the system](/programs-and-network/#libraries-of-the-system).
 
 ## Files change together
 
@@ -136,7 +139,7 @@ stage.tanda
 
 ## Seeing a run before it happens
 
-`tanda plan FILE` runs the program and shows its changes as diffs, and writes nothing. In a plan, `exec`, `post` and every `request` but GET, HEAD and OPTIONS are refused with R011, because what they do cannot be known without doing it. `get` works.
+`tanda plan FILE` runs the program and shows its changes as diffs, and writes nothing. In a plan, `exec`, `post`, functions of libraries and every `request` but GET, HEAD and OPTIONS are refused with R011, because what they do cannot be known without doing it. `get` works.
 
 ```sh
 tanda plan -e 'needs write("a.txt")
