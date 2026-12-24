@@ -153,7 +153,11 @@ impl Hash for Look<'_> {
             match value {
                 Value::Bool(b) => (0u8, b).hash(state),
                 Value::Int(i) => (1u8, i).hash(state),
-                Value::Str(s) => (2u8, s).hash(state),
+                // The number after the text also marks its end, as the one that `str` writes itself would.
+                Value::Str(s) => {
+                    state.write(s.as_bytes());
+                    state.write_u8(2);
+                }
                 Value::Tuple(items) => {
                     (3u8, items.len()).hash(state);
                     items.iter().for_each(|item| feed(item, state));
