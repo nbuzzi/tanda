@@ -520,6 +520,11 @@ pub mod trouble {
     pub fn other_disk() -> bool {
         OTHER_DISK.get()
     }
+    thread_local!(pub static LIMIT: Cell<Option<u64>> = const { Cell::new(None) });
+    /// How many bytes the old contents of all runs may have
+    pub fn limit(bytes: u64) -> u64 {
+        LIMIT.get().unwrap_or(bytes)
+    }
     thread_local!(pub static WAITS: Cell<bool> = const { Cell::new(false) });
     /// Tests cut between steps and not the power, so they do not wait for the disk. One of them does.
     pub fn waits() -> bool {
@@ -590,6 +595,10 @@ pub mod trouble {
     #[inline]
     pub fn clock(_: std::time::Duration) -> Option<std::time::Duration> {
         None
+    }
+    #[inline]
+    pub fn limit(bytes: u64) -> u64 {
+        bytes
     }
     #[inline]
     pub fn waits() -> bool {

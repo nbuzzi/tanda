@@ -3699,3 +3699,110 @@ fn a_refusal_that_nobody_read_is_said_again() {
     crate::undo(&p.root, &going).0.unwrap();
     assert_eq!(p.disk("old"), "0");
 }
+
+/// What a run that is passed over does not have to take back any more says nothing about older runs.
+#[test]
+fn a_file_that_is_back_is_not_in_the_way_of_older_runs() {
+    for killed in [false, true] {
+        let mut p = Project::new(&[("p", "0"), ("q", "0")]);
+        p.ok("write", &["q", "1"]);
+        p.commit();
+        p.again(|_| {});
+        p.ok("write", &["q", "2"]);
+        p.ok("write", &["p", "2"]);
+        program(&p, || {
+            fs::remove_file(p.root.join("p")).unwrap();
+            put(&p.root.join("p/x"), b"in a folder");
+        });
+        if killed {
+            // As if it had not come to q
+            p.host.change().cut();
+            put(&p.root.join("q"), b"1");
+        } else {
+            p.commit();
+        }
+        let first = taken_back(&p).unwrap_err();
+        assert_eq!(p.disk("q"), "1", "{killed}: {first}");
+        // A run in between looks at it too.
+        p.again(|_| {});
+        p.ok("write", &["other", "1"]);
+        p.commit();
+        taken_back(&p).unwrap();
+        let note = taken_back(&p).unwrap().unwrap();
+        assert_eq!((p.disk("q"), p.disk("p/x")), ("0".into(), "in a folder".into()), "{killed}: {note}");
+        assert_eq!(fs::read(place(&p, &note, "p")).unwrap(), b"0", "{killed}: {note}");
+        assert!(taken_back(&p).unwrap_err().contains("p: the folder has files"), "{killed}");
+    }
+}
+
+/// The copies of the run go when it is too large for undo, but what somebody else wrote is nowhere else.
+#[test]
+fn a_run_that_is_too_large_keeps_the_edits_that_it_wrote_over() {
+    let limited = |limit: u64, edits: &[(&str, &str)], more: &str| {
+        let mut p = Project::new(&[("old", "0"), ("large", more)]);
+        p.ok("write", &["old", "1"]);
+        p.commit();
+        p.again(|_| {});
+        for (path, _) in edits {
+            p.ok("write", &[path, "A"]);
+        }
+        program(&p, || ());
+        for (path, text) in edits {
+            put(&p.root.join(path), text.as_bytes());
+        }
+        program(&p, || ());
+        for (path, _) in edits {
+            p.ok("write", &[path, "C"]);
+        }
+        p.ok("remove", &["large"]);
+        crate::disk::trouble::LIMIT.set(Some(limit));
+        p.commit();
+        crate::disk::trouble::LIMIT.set(None);
+        let note = p.host.printed().join("\n");
+        let e = taken_back(&p).unwrap_err();
+        assert!(note.contains("undo cannot take them back") && e.contains("200 MB"), "{note}\n{e}");
+        assert_eq!((p.disk("old"), copies(&p, more)), ("1".into(), 0));
+        (p, note, e)
+    };
+    let large = "x".repeat(100);
+    let (mut p, note, e) = limited(20, &[("p", "by hand")], &large);
+    for text in [&note, &e] {
+        assert_eq!(kept(&p, text).as_deref(), Some("by hand"), "{text}");
+    }
+    assert!(!note.contains("no copy"), "{note}");
+    saves(&mut p, 19);
+    assert_eq!(copies(&p, "by hand"), 1);
+    saves(&mut p, 1);
+    assert_eq!(copies(&p, "by hand"), 0);
+
+    // One fits and the other does not, at the limit and one over it.
+    let (p, note, _) = limited(20, &[("a", &"y".repeat(20)), ("b", "z")], &large);
+    assert_eq!((copies(&p, &"y".repeat(20)), copies(&p, "z")), (1, 0));
+    assert!(note.contains("there is no copy of what somebody else wrote into b"), "{note}");
+    let (p, note, e) = limited(20, &[("\u{e4}", &"y".repeat(21))], &large);
+    assert_eq!((copies(&p, &"y".repeat(21)), kept(&p, &e)), (0, None), "{e}");
+    assert!(note.contains("there is no copy of what somebody else wrote into \u{e4}"), "{note}");
+    let (_, note, _) = limited(20, &[], &large);
+    assert!(!note.contains("somebody else"), "{note}");
+}
+
+/// A run that is there only for the copy of an edit takes no place from those that can be taken back, and goes when it was said.
+#[test]
+fn copies_of_edits_push_out_no_good_run() {
+    let mut p = Project::new(&[("p", "0")]);
+    saves(&mut p, 20);
+    p.again(|_| {});
+    writes_over(&p, "C");
+    program(&p, || ());
+    p.host.change().cut();
+    put(&p.root.join("p"), b"0");
+    p.again(|_| {});
+    let count = |p: &Project| fs::read_dir(p.root.join(".tanda/undo")).unwrap().filter(|run| run.as_ref().unwrap().path().is_dir()).count();
+    saves(&mut p, 1);
+    assert_eq!((count(&p), copies(&p, "by hand")), (21, 1));
+    // The first of them writes what is there already, which is no run.
+    saves(&mut p, 19);
+    assert_eq!((count(&p), copies(&p, "by hand")), (21, 1));
+    saves(&mut p, 1);
+    assert_eq!((count(&p), copies(&p, "by hand")), (20, 0));
+}

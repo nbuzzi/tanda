@@ -114,6 +114,13 @@ impl Was {
     fn is_kept(&self) -> bool {
         matches!(self, Was::Kept { .. })
     }
+    fn number(&self) -> Option<u32> {
+        if let Was::Kept { number, .. } = self {
+            Some(*number)
+        } else {
+            None
+        }
+    }
     fn agrees(&self, seal: &Seal) -> bool {
         match self {
             Was::Missing => matches!(seal, Seal::Missing),
@@ -174,6 +181,9 @@ struct Journal {
     /// The run wrote over a change by hand, and `undo` has said where the copy of that is. From then on it goes past this run.
     #[serde(default)]
     passed: bool,
+    /// It is only here for its copies of what somebody else wrote and the run wrote over.
+    #[serde(default)]
+    copies: bool,
     /// The number of its last change, as in the entries, which are gone when it was too large
     #[serde(default)]
     last: u64,
@@ -850,15 +860,27 @@ impl Run {
         let good = !self.waits();
         self.journal.bytes = good.then_some(bytes);
         self.journal.cut = !good;
-        let fits = bytes <= BYTES || !good;
+        let fits = bytes <= trouble::limit(BYTES) || !good;
+        // What somebody else wrote and the run wrote over is nowhere else, so that stays as far as it fits.
+        let (mut edits, mut gone) = (Journal::default(), BTreeSet::new());
         if !fits {
-            self.journal = Journal { dropped: true, bytes: Some(0), last: self.journal.last, ..Default::default() };
+            for entry in self.journal.entries.iter().filter(|e| e.foreign && e.before.is_kept()) {
+                edits.entries.push(entry.clone());
+                if edits.size() > trouble::limit(BYTES) {
+                    edits.entries.pop();
+                    gone.insert(paths::shown(&self.root, &self.root.join(&entry.path)));
+                }
+            }
+            let (bytes, copies) = (Some(edits.size()), !edits.entries.is_empty());
+            self.journal = Journal { entries: edits.entries, copies, dropped: true, bytes, last: self.journal.last, ..Default::default() };
         }
+        let kept: BTreeSet<u32> = self.journal.entries.iter().filter_map(|e| e.before.number()).collect();
+        let written_over = written_over(&self.root, &folder, &self.journal, self.journal.entries.iter().filter(|_| !fits));
         trouble::point();
         let saved = self.save();
         trouble::point();
         if !fits && saved.is_ok() {
-            for number in 1..=self.numbers {
+            for number in (1..=self.numbers).filter(|number| !kept.contains(number)) {
                 let _ = disk::remove(&folder.join(number.to_string())); // what stays goes with the old runs
             }
         }
@@ -881,7 +903,18 @@ impl Run {
             Ok(note) => {
                 let unread = (!unread.is_empty())
                     .then(|| format!("note: undo cannot take back {}, which a started program may have changed", unread.join(", ")));
-                let large = (!fits).then(|| "note: these changes measure more than 200 MB, and undo cannot take them back".to_string());
+                let large = (!fits).then(|| {
+                    let mut text = format!("note: these changes measure more than 200 MB, and undo cannot take them back{written_over}");
+                    if !gone.is_empty() {
+                        let more = if gone.len() > 10 { format!(" and {} more", gone.len() - 10) } else { String::new() };
+                        let gone: Vec<String> = gone.into_iter().take(10).collect();
+                        text.push_str(&format!(
+                            "; there is no copy of what somebody else wrote into {}{more} before the run wrote it again",
+                            gone.join(", ")
+                        ));
+                    }
+                    text
+                });
                 let edited = (!edited.is_empty() && fits).then(|| {
                     let more = if edited.len() > 10 { format!(" and {} more", edited.len() - 10) } else { String::new() };
                     format!(
@@ -1122,28 +1155,56 @@ fn look_at_cut(root: &Path, run: &Path, again: bool) -> io::Result<()> {
         if edits.is_empty() {
             return forget(run);
         }
-        let mut rest = Journal { entries: edits.clone(), killed: true, told: journal.told, last: journal.last, ..Journal::default() };
+        let mut rest =
+            Journal { entries: edits.clone(), copies: true, killed: true, told: journal.told, last: journal.last, ..Journal::default() };
         rest.bytes = Some(rest.size());
         rest.write(run, true)
     };
+    // When a later run changed a file, only taking that run back shows what is there then.
+    let all = kept(root)?;
+    let this = all.iter().find(|kept| kept.folder == run);
+    let first = |path: &Path| this.and_then(|this| this.changes(path)).map_or(0, |(first, _)| first);
+    let over = |path: &Path| all.iter().any(|other| other.folder != run && other.changes(path).is_some_and(|(_, last)| last > first(path)));
+    // Of a file that is as it was before the run nothing is left to do, and it has no part any more in what older runs did.
+    let mut back: BTreeSet<PathBuf> = paths
+        .iter()
+        .filter(|(path, (before, _))| before.holds(&root.join(path)).unwrap_or(false) && !over(path))
+        .map(|(p, _)| p.into())
+        .collect();
+    back.retain(|path| !edits.iter().any(|e| e.path == *path));
+    // But others may need it: a folder what is in it, and contents that went away the name that they have now.
+    loop {
+        let rest = || journal.entries.iter().filter(|e| !back.contains(&e.path));
+        let mut needed: BTreeSet<PathBuf> = rest().flat_map(|e| e.path.ancestors().skip(1)).map(PathBuf::from).collect();
+        for entry in rest().filter(|e| !copied(&e.before).unwrap_or(false)) {
+            match moved_to(root, &journal, &entry.before) {
+                Ok(new) => needed.extend(new.map(PathBuf::from)),
+                Err(_) => needed.extend(back.iter().cloned()), // nobody can say which
+            }
+        }
+        let count = back.len();
+        back.retain(|path| !needed.contains(path));
+        if back.len() == count {
+            break;
+        }
+    }
+    let without = |journal: &mut Journal| {
+        journal.entries.retain(|e| !back.contains(&e.path));
+        journal.later.retain(|(path, _)| !back.contains(path));
+    };
     if journal.undoing {
         // It is done when all is back. Until then it stays, whatever the files are like, because somebody was told that `undo` can go on.
-        // When a later run changed a file, only taking that run back shows what is there then.
-        let all = kept(root)?;
-        let this = all.iter().find(|kept| kept.folder == run);
-        let first = |path: &Path| this.and_then(|this| this.changes(path)).map_or(0, |(first, _)| first);
-        let over =
-            |path: &Path| all.iter().any(|other| other.folder != run && other.changes(path).is_some_and(|(_, last)| last > first(path)));
-        let back = |path: &Path, before: &Was| {
+        let done = |path: &Path, before: &Was| {
             Ok::<_, io::Error>((before.holds(&root.join(path))? && !over(path)) || (before.is_kept() && !copied(before)?))
         };
-        if paths.iter().all(|(path, (before, _))| back(path, before).unwrap_or(false)) {
+        if paths.iter().all(|(path, (before, _))| done(path, before).unwrap_or(false)) {
             return nothing_left();
         }
-        if journal.cut {
+        if journal.cut && back.is_empty() {
             return Ok(());
         }
         journal.cut = true;
+        without(&mut journal);
         return journal.write(run, true);
     }
     // What cannot be read now is no answer, and then nothing is decided.
@@ -1159,6 +1220,7 @@ fn look_at_cut(root: &Path, run: &Path, again: bool) -> io::Result<()> {
     if untouched {
         return nothing_left();
     }
+    without(&mut journal);
     if complete || there {
         (journal.bytes, journal.killed) = (Some(journal.size()), true);
     } else {
@@ -1182,6 +1244,7 @@ fn moved_to<'a>(root: &Path, journal: &'a Journal, before: &Was) -> io::Result<O
 
 fn prune(root: &Path, just: &Path) -> io::Result<Option<String>> {
     let (mut count, mut bytes) = (0, 0);
+    let (mut edits, mut edit_bytes) = (0, 0);
     let (mut cut, mut cut_bytes, mut waits, mut wait_bytes, mut new) = (0, 0, 0, 0, vec![]);
     let runs = kept(root)?;
     for run in std::iter::once(just).chain(runs.iter().rev().map(|run| run.folder.as_path()).filter(|run| *run != just)) {
@@ -1202,6 +1265,15 @@ fn prune(root: &Path, just: &Path) -> io::Result<Option<String>> {
                 }
                 continue;
             }
+            // It takes no place from the runs that can be taken back, and goes after as many of them as it would among them.
+            Ok(Journal { copies: true, bytes: Some(size), .. }) => {
+                (edits, edit_bytes) = (edits + 1, edit_bytes + size);
+                let limit = trouble::limit(BYTES);
+                if edits > RUNS || edit_bytes > limit || count >= RUNS || bytes > limit {
+                    forget(run)?;
+                }
+                continue;
+            }
             Ok(Journal { bytes: Some(bytes), .. }) => bytes,
             _ => match fs::read_dir(run) {
                 Ok(files) => files.filter_map(|f| f.ok()?.metadata().ok()).map(|m| m.len()).sum(),
@@ -1210,9 +1282,9 @@ fn prune(root: &Path, just: &Path) -> io::Result<Option<String>> {
             },
         };
         (count, bytes) = (count + 1, bytes + size);
-        if count > RUNS || bytes > BYTES {
+        if count > RUNS || bytes > trouble::limit(BYTES) {
             forget(run)?;
-            bytes = BYTES + 1; // and everything older
+            bytes = u64::MAX >> 1; // and everything older
         }
     }
     if new.is_empty() {
@@ -1468,9 +1540,6 @@ fn undo_one<T>(
                 Ok(journal) => journal,
                 Err(e) => return fail(failure("read", FOLDER, e).msg),
             };
-            if journal.dropped {
-                return fail("the last run changed more than 200 MB, and that is not kept".into());
-            }
             // The journal is a file like any other, and could have come with a project from somewhere: it must not lead out of it.
             let plain = |p: &Path| p.components().all(|c| matches!(c, Component::Normal(_)));
             if let Some(entry) = journal.entries.iter().find(|e| !plain(&e.path) || paths::is_journal(root, &root.join(&e.path))) {
@@ -1478,6 +1547,10 @@ fn undo_one<T>(
                     "the last run also changed {}, outside of the project, and undo does not go there",
                     entry.path.display()
                 ));
+            }
+            if journal.dropped {
+                let copies = written_over(root, &run.folder, journal, &journal.entries);
+                return fail(format!("the last run changed more than 200 MB, and that is not kept{copies}"));
             }
             let later = journal.later.iter().map(|(p, s)| (p.as_path(), s)).collect();
             let (mut states, changed, closed) = compare(root, &journal.entries, &later);
@@ -1532,14 +1605,8 @@ fn undo_one<T>(
                 strange.extend(names);
             }
             if !why.is_empty() && !journal.half() {
-                let mut msg = format!("{NOTHING}{}", why.join(", and "));
-                let copies: Vec<String> = foreign.iter().filter_map(|e| copy_of(root, &run.folder, journal, e)).collect();
-                if !copies.is_empty() {
-                    msg.push_str(&format!(
-                        "; what they wrote is here: {}, until 20 more runs have written or the runs measure more than 200 MB together",
-                        copies.join(", ")
-                    ));
-                }
+                let copies = written_over(root, &run.folder, journal, foreign.iter().copied());
+                let mut msg = format!("{NOTHING}{}{copies}", why.join(", and "));
                 // This never gets better, so it is not in the way of older runs after it was said once.
                 if journal.passed || !blocked.is_empty() {
                     aside.insert(at, msg.trim_start_matches(NOTHING).into());
@@ -1715,6 +1782,18 @@ fn copy_of(root: &Path, run: &Path, journal: &Journal, entry: &Entry) -> Option<
     let copy = run.join(number.to_string());
     let place = if copy.exists() { copy } else { root.join(moved_to(root, journal, &entry.before).ok()??) };
     Some(format!("{} ({})", paths::shown(root, &place), entry.path.display()))
+}
+
+/// The part of a message that says where the copies of these edits are
+fn written_over<'a>(root: &Path, run: &Path, journal: &Journal, edits: impl IntoIterator<Item = &'a Entry>) -> String {
+    let copies: Vec<String> = edits.into_iter().filter_map(|e| copy_of(root, run, journal, e)).collect();
+    if copies.is_empty() {
+        return String::new();
+    }
+    format!(
+        "; what they wrote is here: {}, until 20 more runs have written or the runs measure more than 200 MB together",
+        copies.join(", ")
+    )
 }
 
 /// Where the old contents of a run are that was cut
