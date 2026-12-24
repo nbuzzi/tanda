@@ -52,6 +52,7 @@ impl Cx<'_> {
         matches!(self.shallow(ty), Type::Var(_))
     }
 
+    /// Asks only about types that `Waiting::add` watches.
     fn ready(&self, job: &Job) -> bool {
         match job {
             Job::Binary(_, l, r) => !self.open(&l.ty) && !self.open(&r.ty),
@@ -84,6 +85,7 @@ impl Cx<'_> {
 
     /// What a job gives can be known before its operands, from a pattern such as `match i % 3 { 0 => ... }`. An Int only comes from Ints, and a
     /// text only from texts. Without this, `i` could still become a Float, which then does not fit.
+    /// Asks only about types that `Waiting::add` watches.
     fn look_back(&mut self) {
         self.tell();
         let mut next = 0;
@@ -149,6 +151,12 @@ impl Cx<'_> {
             if self.guess() {
                 continue;
             }
+            if cfg!(debug_assertions) {
+                let left = self.f.pending.len();
+                self.f.pending.all_again();
+                self.solve();
+                assert!(self.f.pending.len() == left && !self.guess(), "a job was not looked at again: see Waiting::add");
+            }
             for p in self.f.pending.take() {
                 if self.errors.len() == before {
                     let what = match &p.job {
@@ -165,6 +173,7 @@ impl Cx<'_> {
     }
 
     /// When nothing else is known: what a type is by default, what the other side of an operator is, or the only type that has a method.
+    /// Asks only about types that `Waiting::add` watches.
     fn guess(&mut self) -> bool {
         self.tell();
         while let Some(id) = self.f.pending.guess.first().copied() {

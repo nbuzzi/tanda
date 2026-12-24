@@ -464,6 +464,8 @@ fn long_programs_are_quick() {
 #[test]
 fn what_waits_hears_of_a_type_by_default() {
     assert_eq!(gives("let f = |s| { let mut r = []; for x in r { let b = x.a; } r.push(s.json()); r };\nf"), "fn(Str) -> [Json]");
+    // Only the right side is found out late, after `y + 1` looked at what waits.
+    assert_eq!(gives("let f = |x, y| { let a = 1 + x; let b = y + 1; (a, b) }; f(2.5, 1)"), "(Float, Int)");
 }
 
 /// Types that are found out late, or never: what waits for one type has nothing to do with the others.

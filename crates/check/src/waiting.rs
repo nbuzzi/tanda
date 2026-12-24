@@ -49,6 +49,9 @@ impl Waiting {
         std::mem::take(&mut self.jobs).into_values()
     }
 
+    /// Watches the types that `ready`, `look_back` and `guess` may ask about: the result of the job, its blocker, and the right side of an
+    /// operator. When one of them asks about another type, such as an argument of a method, it has to be watched here too. Otherwise nobody
+    /// looks at the job again when that type becomes known.
     pub fn add(&mut self, p: Pending) {
         let id = self.made;
         self.made += 1;
@@ -63,6 +66,16 @@ impl Waiting {
         }
         self.jobs.insert(id, p);
         self.again(id);
+    }
+
+    pub fn len(&self) -> usize {
+        self.jobs.len()
+    }
+
+    /// Everything is looked at again, whether something changed or not.
+    pub fn all_again(&mut self) {
+        let all: Vec<u32> = self.jobs.keys().copied().collect();
+        all.into_iter().for_each(|id| self.again(id));
     }
 
     fn again(&mut self, id: u32) {
