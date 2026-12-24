@@ -431,6 +431,11 @@ impl Tree {
         self.write_all(true)
     }
 
+    /// A program or library is started next, and `started_ended` follows whatever happens.
+    pub fn starts(&mut self) {
+        self.run.look_before();
+    }
+
     /// A started program has ended. What it changed is not a conflict with what was read before.
     pub fn started_ended(&mut self) {
         let nodes = &self.nodes;

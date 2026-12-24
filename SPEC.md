@@ -160,7 +160,8 @@ allowed. After 303 the method becomes GET, or stays HEAD, and after 301 and 302 
 **Files change together.** Changes are kept in memory, the program sees them as done, and they are written when it ends well, each file through a temporary one that takes its place. After an
 error nothing has changed. Before `exec` runs, or a function of a library, pending changes are written so that the program sees them, with a journal that takes them back if the program fails later. What the
 started program did itself stays done, and the output says so. A file that another program changed in the meantime is not overwritten: R010. `tanda undo` takes back the last run that
-wrote, when the files are still as it left them.
+wrote, when the files are still as it left them. What a started program changes in files of the run belongs to the run. While the program runs, an edit by somebody else cannot be told apart from that; between
+two programs it can, and `tanda undo` refuses such a file. That also holds for a program that goes on in the background after it has ended for Tanda, when it writes between two others.
 
 Text files keep their BOM (UTF-8 or UTF-16) and their line ends. A file that is not valid text is refused by `read`, with the name of `read_bytes`, and never rewritten through a guess.
 
