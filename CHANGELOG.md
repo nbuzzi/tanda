@@ -32,3 +32,4 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - `x.y += z` and `m[k] = v` keep to the limits for one text and one list, like `x += z` and `m.insert(k, v)`. Before, `loop { r.a += r.a }` took all memory.
 - A constant keeps to limits too: 256 levels, and a million values. Before, a chain of constants could hold Json data that ended the process, or keep the checker busy without end.
 - `--seconds` also ends one operation that takes long, such as `==` of large lists inside of lists, a sort of long texts, or work on Json data whose parts are shared, and loops in which everything fails.
+- A host of `tanda-embed` can have libraries: `Host::foreign` gets the calls of `extern` functions, and what it answers is checked. A `Ptr` that a function gave back can go in again.

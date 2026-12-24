@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use tanda_core::builtins::{Run, ALL};
 use tanda_core::types::{signature, EnumType, Shape};
 use tanda_core::value::{Key, Seen, MAX_LEVELS};
-use tanda_core::{clock, Change, Error, Host, Need, Type, Value};
+use tanda_core::{clock, CType, Change, Error, Extern, Host, Need, Type, Value};
 use tanda_vm::Limits;
 
 /// The structs and enums in the signatures of a program
@@ -150,6 +150,7 @@ impl Checker<'_> {
             | (Value::Str(_), Type::Str)
             | (Value::Bytes(_), Type::Bytes)
             | (Value::Range(..), Type::Range)
+            | (Value::Ptr(_), Type::Ptr)
             | (Value::None, Type::Option(_)) => Ok(()),
             (Value::List(items), Type::List(ty)) => {
                 clock::values(items.len());
@@ -353,6 +354,26 @@ impl Host for Checked<'_> {
             check(&value, ty, self.names, self.limits).map_err(|wrong| wrong.error(&format!("the answer of the host to {name}")))?;
         }
         Ok(value)
+    }
+    fn foreign(&self, function: &Extern, args: &mut [Value]) -> Result<Value, Error> {
+        let fits = |value: &Value, ty: &Type| {
+            let what = || format!("the answer of the host to {}", function.name);
+            check(value, ty, self.names, self.limits).map_err(|wrong| wrong.error(&what()))
+        };
+        let mut end = self.host.foreign(function, args);
+        if let Ok(value) = &end {
+            if let Err(error) = fits(value, &function.result.map_or(Type::Unit, CType::result)) {
+                end = Err(error);
+            }
+        }
+        // What it left in the place of the bytes goes back into a variable of the program, also after an error.
+        for (arg, _) in args.iter_mut().zip(&function.params).filter(|(_, ty)| **ty == CType::Out) {
+            if let Err(error) = fits(arg, &Type::Bytes) {
+                *arg = Value::Bytes(Arc::default());
+                end = end.and(Err(error));
+            }
+        }
+        end
     }
     fn declare(&self, needs: &[Need]) -> Result<(), Error> {
         self.host.declare(needs)

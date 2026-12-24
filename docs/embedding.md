@@ -83,6 +83,9 @@ without `..`, and has to decide itself what it opens. Whoever needs more, such a
 Nothing, unless the host gives it. `Nothing` refuses files, programs, the network and variables with R011, and drops what is printed. `Prints(|line| ...)` gets each line. For more, write your own `Host`, the trait that the command uses too:
 `program.needs()` is what the program declared, `declare` and `commit` are yours to call, and after an error the call has taken back what the host still kept to itself, with `rollback`.
 
+Functions of libraries (`extern`) come to `Host::foreign`, which refuses them with R011 when a host does not have it. It gets the function as it was declared and the arguments, and writes into the Bytes of `out bytes` in their
+place. Its answers are checked as those of `call`. The crate loads no library itself.
+
 ## Limits
 
 `Limits` holds for each call. A program that passes one ends with R009, which it cannot catch.

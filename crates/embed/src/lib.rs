@@ -14,7 +14,7 @@ use tanda_core::value::{EnumValue, Record};
 use tanda_vm::{Compiled, Machine};
 use values::{check, Checked, Names, Struct};
 
-pub use tanda_core::{Change, Diag, Error, Files, Found, Host, Lost, Need, Sources, Span, Type, Value};
+pub use tanda_core::{CType, Change, Diag, Error, Extern, Files, Found, Host, Lost, Need, Sources, Span, Type, Value};
 pub use tanda_vm::Limits;
 
 /// The stack that a thread has to have left when it calls something here, in bytes. The deepest data that the limits allow needs a part of
