@@ -174,3 +174,170 @@ fn numbers_of_json_stay_what_they_are() {
         }
     }
 }
+
+/// An object of JSON as text, and what it is. `None` when a key is there twice.
+fn object(random: &mut Random, keys: &[&str], depth: u32) -> (String, Option<Value>) {
+    let space = |random: &mut Random| ["", "", "", " ", "\n", "\t ", "\r\n  "][random.next(7) as usize];
+    let (mut out, mut pairs, mut twice) = (String::from("{"), vec![], false);
+    for (n, key) in keys.iter().enumerate() {
+        let (written, value) = match random.next(if depth == 0 { 5 } else { 7 }) {
+            0 => ("null".to_string(), Value::Null),
+            1 => (format!("{n}"), i(n as i64)),
+            2 => ("0.5".to_string(), f(0.5)),
+            3 => (serde_json::to_string(key).unwrap(), s(key)),
+            4 => ("[1,[],{}]".to_string(), l([i(1), l([]), m([])])),
+            5 => {
+                // A list of objects that are alike, inside of this one
+                let (texts, values) = objects(random, depth - 1);
+                (format!("[{}]", texts.join(",")), values.map_or(Value::Null, l))
+            }
+            _ => {
+                let (written, value) = object(random, &keys[..n], depth - 1);
+                (written, value.unwrap_or(Value::Null))
+            }
+        };
+        twice |= pairs.iter().any(|(k, _)| k == &s(key)) || (matches!(value, Value::Null) && written.len() > 4);
+        out.push_str(&format!(
+            "{}{}{}{}:{}{written}",
+            if n > 0 { "," } else { "" },
+            space(random),
+            serde_json::to_string(key).unwrap(),
+            space(random),
+            space(random)
+        ));
+        pairs.push((s(key), value));
+    }
+    out.push_str(space(random));
+    out.push('}');
+    (out, (!twice).then(|| m(pairs)))
+}
+
+/// Objects with nearly the same keys, as most lists of data have them: the same ones, one less, one more, two that changed places, one
+/// twice, and now and then other ones.
+fn objects(random: &mut Random, depth: u32) -> (Vec<String>, Option<Vec<Value>>) {
+    const KEYS: &[&str] = &[
+        "id",
+        "name",
+        "a",
+        "b",
+        "",
+        "ñandú",
+        "with \"quotes\"",
+        "back\\slash",
+        "line\nbreak",
+        "a key that is longer than thirty-two bytes",
+        "thirteen_long",
+        "fourteen_longs",
+    ];
+    let pick = |random: &mut Random| KEYS[random.next(KEYS.len() as u64) as usize];
+    let mut keys: Vec<&str> = vec![];
+    for _ in 0..random.next(8) {
+        let key = pick(random);
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    let (mut texts, mut values) = (vec![], Some(vec![]));
+    for _ in 0..random.next(9) {
+        let mut these = keys.clone();
+        let place = |random: &mut Random, len: usize| random.next(len as u64 + 1) as usize;
+        match random.next(16) {
+            0 if !these.is_empty() => drop(these.remove(place(random, these.len() - 1))),
+            1 => these.insert(place(random, these.len()), pick(random)),
+            2 if these.len() > 1 => {
+                let other = place(random, these.len() - 1);
+                these.swap(0, other);
+            }
+            3 if !these.is_empty() => these.push(these[place(random, these.len() - 1)]),
+            4 => these.truncate(place(random, these.len())),
+            5 => keys = these.clone(),
+            6 => these = vec![pick(random), pick(random)],
+            _ => {}
+        }
+        let (written, value) = object(random, &these, depth);
+        texts.push(written);
+        match (&mut values, value) {
+            (Some(values), Some(value)) => values.push(value),
+            _ => values = None,
+        }
+    }
+    (texts, values)
+}
+
+/// The order of the keys too, which `==` does not look at.
+fn same_data(found: &Value, expected: &Value, context: &str) {
+    assert_eq!(found, expected, "{context}");
+    assert_eq!(expected, found, "{context}");
+    assert_eq!(call("to_json", &[found.clone()]), call("to_json", &[expected.clone()]), "{context}");
+}
+
+#[test]
+fn objects_that_are_alike_and_that_are_not() {
+    let mut random = Random(15);
+    let (mut good, mut refused) = (0, 0);
+    for _ in 0..4000 {
+        let (texts, values) = objects(&mut random, 2);
+        let whole = format!("[{}]", texts.join(","));
+        let lines = texts.iter().map(|t| t.replace(['\n', '\r'], " ")).collect::<Vec<_>>().join("\n");
+        let untyped = [("str.json", &whole), ("str.jsonl", &lines)].map(|(name, text)| (text, call_as(name, &[s(text)], &[])));
+        let typed = read("json", &whole, &ty("[{Str: Json}]"));
+        for (text, found) in untyped.into_iter().chain([(&whole, typed)]) {
+            match (&values, found) {
+                (Some(values), Ok(found)) => same_data(&found, &l(values.clone()), text),
+                (None, Err(e)) => assert!(e.msg.contains("is there twice"), "{e}\n{text}"),
+                (expected, found) => panic!("{expected:?}\n{found:?}\n{text}"),
+            }
+        }
+        good += usize::from(values.is_some());
+        refused += usize::from(values.is_none());
+    }
+    assert!(good > 1300 && refused > 400, "{good} {refused}");
+}
+
+#[test]
+fn objects_keep_what_one_key_at_a_time_gives() {
+    // Every key is found, also one that the object before had at another place or not at all.
+    let text = r#"[{"a":1,"b":2,"c":3},{"a":4,"b":5,"c":6},{"a":7,"b":8,"c":9},{"c":1,"a":2},{"a":1,"b":2,"c":3,"d":4},{"b":1}]"#;
+    let Value::List(items) = call("str.json", &[s(text)]) else { panic!() };
+    let keys = |v: &Value| -> String {
+        let Value::Map(map) = v else { panic!() };
+        map.keys().map(|k| crate::text(&k.0)).collect()
+    };
+    assert_eq!(items.iter().map(keys).collect::<Vec<_>>(), ["abc", "abc", "abc", "ca", "abcd", "b"]);
+    for item in items.iter() {
+        let Value::Map(map) = item else { panic!() };
+        for (place, key) in keys(item).chars().enumerate() {
+            assert_eq!(map.get_index_of(&Key(s(&key.to_string()))), Some(place));
+        }
+        assert_eq!(map.get(&Key(s("x"))), None);
+    }
+    // The keys of all objects are one text, and the room for more keys is what a map has that grew by itself.
+    let (Value::Map(first), Value::Map(third)) = (&items[0], &items[2]) else { panic!() };
+    let (Value::Str(a), Value::Str(b)) = (&first.get_index(0).unwrap().0 .0, &third.get_index(0).unwrap().0 .0) else { panic!() };
+    assert!(Arc::ptr_eq(a, b));
+    let grown: tanda_core::value::Map = (0..3).map(|n| (Key(i(n)), Value::Null)).collect();
+    assert_eq!((first.capacity(), third.capacity()), (grown.capacity(), grown.capacity()));
+    // What is wrong is said for the first thing that is wrong, as before.
+    for (text, expected) in [
+        (r#"[{"a":1,"b":2},{"a":1,"b":2},{"a":1,"a":2}]"#, r#"[2]: the key "a" is there twice"#),
+        (r#"[{"a":1,"b":2},{"a":1,"b":2},{"a":1,"b":2,"a":3}]"#, r#"[2]: the key "a" is there twice"#),
+        (r#"[{"a":1,"b":2},{"b":1,"b":2}]"#, r#"[1]: the key "b" is there twice"#),
+        (r#"[{"a":1,"b":2},{"a":1,"a":2,"b":]"#, r#"[1]: the key "a" is there twice"#),
+        (r#"[{"a":1,"b":2},{"a":1,"b":2},{"a":1,"b" 2}]"#, "JSON 1:41: expected :, found \"2\""),
+        (r#"[{"a":1,"b":2},{"a":1,"b":2},{"a":1,"b":}]"#, "JSON 1:41: expected a value, found \"}\""),
+        (r#"[{"a":1,"b":2},{"a":1,"b":2},{"a":1,"b":2,}]"#, "JSON 1:43: a comma before the end"),
+        (r#"[{"a":1,"b":2},{"a":1,"b":2},{"a":1 "b":2}]"#, "JSON 1:37: expected , or }, found \"\\\"\""),
+        (r#"[{"a":1,"b":2},{"a":1,"b":2},{"a":1,b:2}]"#, "JSON 1:37: expected a name in double quotes, found \"b\""),
+        (r#"[{"a":1,"b":2},{"a":1,"b":2},{"a":1,"b"#, "JSON 1:37: this text has no end"),
+        (r#"[{"a":1,"b":2},{"a":1,"b":2},{"a":1,"bc":2,"b":[}]"#, "JSON 1:49: expected a value, found \"}\""),
+        (r#"[{"a":{"x":1}},{"a":{"x":1}},{"a":{"x":1,"x":2}}]"#, r#"[2].a: the key "x" is there twice"#),
+        (r#"[{"a":{"x":1}},{"a":{"x":1}},{"a":{"x":true}}]"#, "[2].a.x: expected Int, found true"),
+    ] {
+        let ty = if expected.contains("Int") { ty("[{Str: {Str: Int}}]") } else { Type::Json };
+        assert_eq!(read("json", text, &ty).unwrap_err().msg, expected, "{text}");
+    }
+    // Nested as deep as it may be, with the same keys at every depth
+    let deep = |levels: usize| format!("{}1{}", "{\"a\":[".repeat(levels), "]}".repeat(levels));
+    assert!(call_as("str.json", &[s(&deep(MAX_DEPTH / 2))], &[]).is_ok());
+    assert_eq!(call_as("str.json", &[s(&deep(MAX_DEPTH / 2 + 1))], &[]).unwrap_err().code, "R009");
+}

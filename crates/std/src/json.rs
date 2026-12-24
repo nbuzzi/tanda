@@ -2,12 +2,12 @@
 //!
 //! Strict: no comments, no trailing commas, no text after the value, no key twice in one object. A whole number that does not fit in 64
 //! bits is an error and never becomes a Float, unless Float was asked for.
-use crate::read::{self, expected, key, names, too_many, twice, At, Bad, Fields, Kind, Plan, Reading, Step};
+use crate::read::{self, expected, insert, key, names, too_many, twice, At, Bad, Fields, Kind, Plan, Reading, State, Step};
 use crate::{bad, count, quote, scan, MAX_DEPTH, MAX_ITEMS};
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::Arc;
-use tanda_core::value::{Key, Map};
+use tanda_core::value::Map;
 use tanda_core::{Error, Type, Value};
 
 pub fn read(text: &str, plan: &Plan) -> Result<Value, Error> {
@@ -48,21 +48,67 @@ pub fn read_lines(text: &str, plan: &Plan) -> Result<Value, Error> {
 const JSON: &Plan = &Plan { ty: &Type::Json, kind: Kind::Json };
 const SLOTS: usize = 256;
 
+/// A key of an object.
+#[derive(Clone)]
+struct Known {
+    text: Arc<str>,
+    /// Its hash in the maps of this parser
+    hash: u64,
+    /// It stands in JSON as it is, with nothing written with `\`.
+    plain: bool,
+    /// A plain and short key with its quotes and its colon, as 16 bytes of JSON read as one number, with the bytes that count and how
+    /// many they are. Most keys of most data are found again by this one comparison.
+    quick: Option<(u128, u128, usize)>,
+}
+
+/// The keys of the object that was read last at one depth. In most data the next object there has the same keys in the same order, and
+/// then no key is read as text, hashed or looked up again.
+#[derive(Default)]
+struct Shape {
+    keys: Vec<Known>,
+    /// These are all the keys of one object, so no two of them are the same. While an object is read, some are still of the one before.
+    whole: bool,
+    /// A map with these keys and no values yet, after two objects in a row had them. The next one begins as a copy of it.
+    like: Option<Map>,
+}
+
+/// The room that a map of this many keys has when it grew key by key. A map that gets it at once is the same map with less work. A map
+/// of many keys is left to grow.
+fn room(keys: usize) -> usize {
+    [3, 7, 14, 28, 56].into_iter().find(|room| keys > 0 && keys <= *room).unwrap_or(0)
+}
+
 struct Parser<'a> {
     text: &'a str,
     pos: usize,
     first_line: usize,
     depth: usize,
     /// Keys that were read, so that the objects of a list share them
-    keys: Vec<Option<Arc<str>>>,
+    keys: Vec<Option<Known>>,
+    /// At each depth, the object before
+    shapes: Vec<Shape>,
+    /// All maps of one text hash in the same way, which is what lets a key keep its hash.
+    state: State,
+    /// The values of the objects that are open now, as long as their keys are those of the objects before them
+    values: Vec<Value>,
 }
 
 impl<'a> Parser<'a> {
     fn new(text: &'a str) -> Self {
-        Parser { text: text.strip_prefix('\u{feff}').unwrap_or(text), pos: 0, first_line: 1, depth: 0, keys: vec![] }
+        Parser {
+            text: text.strip_prefix('\u{feff}').unwrap_or(text),
+            pos: 0,
+            first_line: 1,
+            depth: 0,
+            keys: vec![],
+            shapes: vec![],
+            state: State::default(),
+            values: vec![],
+        }
     }
 
     fn whole(&mut self, plan: &Plan) -> Reading<Value> {
+        self.values.clear();
         let value = self.value(plan)?;
         if self.peek().is_some() {
             return Err(self.syntax("text after the end of the value"));
@@ -401,16 +447,17 @@ impl<'a> Parser<'a> {
 
     fn object(&mut self, plan: &Plan) -> Reading<Value> {
         match &plan.kind {
-            Kind::Json => self.map(None, JSON),
-            Kind::Map(k, v) => self.map(Some(k), v),
+            Kind::Json => self.map(JSON),
+            Kind::Map(k, v) if matches!(k.kind, Kind::Str) => self.map(v),
+            Kind::Map(k, v) => self.keyed(k, v),
             Kind::Record(fields) => self.record(fields),
             Kind::Enum(..) | Kind::Result(..) => self.tagged(plan),
             _ => Err(expected(plan.ty, "a map")),
         }
     }
 
-    fn map(&mut self, keys: Option<&Plan>, values: &Plan) -> Reading<Value> {
-        let keys = keys.filter(|k| !matches!(k.kind, Kind::Str));
+    /// A map with keys that are not text.
+    fn keyed(&mut self, keys: &Plan, values: &Plan) -> Reading<Value> {
         self.enter()?;
         let mut map = Map::default();
         if self.peek() == Some(b'}') {
@@ -419,10 +466,7 @@ impl<'a> Parser<'a> {
         }
         loop {
             let name = self.name()?;
-            let key = match keys {
-                Some(plan) => key(&name, plan)?,
-                None => Key(Value::Str(self.shared(&name))),
-            };
+            let key = key(&name, keys)?;
             if map.len() == MAX_ITEMS {
                 return Err(too_many());
             }
@@ -436,10 +480,146 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn map(&mut self, values: &Plan) -> Reading<Value> {
+        self.enter()?;
+        if self.peek() == Some(b'}') {
+            self.leave(b'}')?;
+            return Ok(Value::Map(Arc::new(Map::default())));
+        }
+        let depth = self.depth;
+        if self.shapes.len() <= depth {
+            self.shapes.resize_with(depth + 1, Shape::default);
+        }
+        // As long as the keys are those of the object before, in its order, only the values are kept. They cannot be twice there.
+        let first = self.values.len();
+        let mut n = 0;
+        if self.shapes[depth].whole {
+            while self.again(depth, n)? {
+                let value = self.value(values).at(|| Step::Name(self.shapes[depth].keys[n].text.to_string()))?;
+                self.values.push(value);
+                n += 1;
+                if !self.more(b'}')? {
+                    return Ok(Value::Map(Arc::new(self.alike(depth, first, n))));
+                }
+            }
+        }
+        let shape = &mut self.shapes[depth];
+        (shape.whole, shape.like) = (false, None);
+        let mut map = Map::with_capacity_and_hasher(room(shape.keys.len()), self.state.clone());
+        for (known, value) in shape.keys.iter().zip(self.values.drain(first..)) {
+            let _ = insert(&mut map, known.hash, known.text.clone(), value);
+        }
+        loop {
+            let known = if self.again(depth, n)? {
+                self.shapes[depth].keys[n].clone()
+            } else {
+                let name = self.name()?;
+                self.known(depth, n, &name)
+            };
+            if map.len() == MAX_ITEMS {
+                return Err(too_many());
+            }
+            let value = self.value(values).at(|| Step::Name(known.text.to_string()))?;
+            if let Err(name) = insert(&mut map, known.hash, known.text, value) {
+                return Err(twice(&name));
+            }
+            n += 1;
+            if !self.more(b'}')? {
+                let shape = &mut self.shapes[depth];
+                shape.keys.truncate(n);
+                shape.whole = true;
+                if map.capacity() > 2 * n + 4 {
+                    map.shrink_to_fit();
+                }
+                return Ok(Value::Map(Arc::new(map)));
+            }
+        }
+    }
+
+    /// The map of an object whose keys were the first `n` of the object before, with the values that were kept from `first` on.
+    fn alike(&mut self, depth: usize, first: usize, n: usize) -> Map {
+        let shape = &mut self.shapes[depth];
+        let values = self.values.drain(first..);
+        if let Some(like) = shape.like.as_ref().filter(|like| like.len() == n) {
+            let mut map = like.clone();
+            map.values_mut().zip(values).for_each(|(place, value)| *place = value);
+            return map;
+        }
+        // All keys of the object before for the first time: the next one is likely to have them too.
+        let all = n == shape.keys.len();
+        shape.keys.truncate(n);
+        let mut map = Map::with_capacity_and_hasher(room(n), self.state.clone());
+        for (known, value) in shape.keys.iter().zip(values) {
+            let _ = insert(&mut map, known.hash, known.text.clone(), value);
+        }
+        shape.like = all.then(|| {
+            let mut like = Map::with_capacity_and_hasher(room(n), self.state.clone());
+            for known in &shape.keys {
+                let _ = insert(&mut like, known.hash, known.text.clone(), Value::Null);
+            }
+            like
+        });
+        map
+    }
+
+    /// Goes past the key that the object before had at this place, and the colon after it, when exactly that key comes next.
+    fn again(&mut self, depth: usize, place: usize) -> Reading<bool> {
+        if self.peek() != Some(b'"') {
+            return Ok(false);
+        }
+        let Some(known) = self.shapes[depth].keys.get(place).filter(|known| known.plain) else { return Ok(false) };
+        let bytes = self.text.as_bytes();
+        if let (Some((quick, counted, len)), Some(next)) = (known.quick, bytes[self.pos..].first_chunk::<16>()) {
+            if u128::from_le_bytes(*next) & counted == quick {
+                self.pos += len;
+                return Ok(true);
+            }
+        }
+        let from = self.pos + 1;
+        let to = from + known.text.len();
+        // Nothing in a plain key ends a text or begins a `\`, so these bytes between quotes are this key and no other.
+        if bytes.get(from..to) != Some(known.text.as_bytes()) || bytes.get(to) != Some(&b'"') {
+            return Ok(false);
+        }
+        self.pos = to + 1;
+        if !self.take(b':') {
+            return Err(self.instead(":"));
+        }
+        Ok(true)
+    }
+
+    /// The key at this place of an object, which is kept for the next object.
+    fn known(&mut self, depth: usize, place: usize, name: &str) -> Known {
+        if let Some(known) = self.shapes[depth].keys.get(place).filter(|known| *known.text == *name) {
+            return known.clone();
+        }
+        let known = self.shared(name);
+        let keys = &mut self.shapes[depth].keys;
+        match keys.get_mut(place) {
+            Some(before) => *before = known.clone(),
+            None => keys.push(known.clone()),
+        }
+        known
+    }
+
     /// The same text for the same key, while it is short.
-    fn shared(&mut self, name: &str) -> Arc<str> {
+    fn shared(&mut self, name: &str) -> Known {
+        let known = |state: &State| {
+            let text: Arc<str> = Arc::from(name);
+            let hash = read::hash(state, &text);
+            let plain = scan::in_json(name.as_bytes(), 0) == name.len();
+            let len = name.len() + 3;
+            let quick = (plain && len <= 16).then(|| {
+                let mut bytes = [0; 16];
+                bytes[0] = b'"';
+                bytes[1..len - 2].copy_from_slice(name.as_bytes());
+                bytes[len - 2..len].copy_from_slice(b"\":");
+                (u128::from_le_bytes(bytes), u128::MAX >> (8 * (16 - len)), len)
+            });
+            Known { text, hash, plain, quick }
+        };
         if name.len() > 32 {
-            return Arc::from(name);
+            return known(&self.state);
         }
         if self.keys.is_empty() {
             self.keys.resize(SLOTS, None);
@@ -447,8 +627,8 @@ impl<'a> Parser<'a> {
         let hash = name.bytes().fold(name.len(), |h, b| h.wrapping_mul(31).wrapping_add(usize::from(b)));
         let slot = &mut self.keys[hash % SLOTS];
         match slot {
-            Some(kept) if **kept == *name => kept.clone(),
-            _ => slot.insert(Arc::from(name)).clone(),
+            Some(kept) if *kept.text == *name => kept.clone(),
+            _ => slot.insert(known(&self.state)).clone(),
         }
     }
 
