@@ -236,6 +236,42 @@ fn a_proxy_that_is_allowed_is_used() {
 }
 
 #[test]
+fn a_proxy_that_does_not_answer_is_named() {
+    let get = |port: u16, seconds: u64, url: &str| {
+        let own = format!("127.0.0.1:{port}");
+        let mut p = behind(&[], &[]);
+        p.again(|o| (o.seconds, o.net) = (seconds, Allow::These(vec!["allowed.invalid".into(), own.clone()])));
+        let address = format!("http://ana:secret@{own}");
+        assert!(p.host.ways.set(crate::proxy::Ways::new(|name| (name == "HTTP_PROXY").then(|| address.clone()))).is_ok());
+        let e = p.call("get", &[url]).unwrap_err();
+        assert!(e.code == "R013" && !e.msg.contains("secret") && !e.msg.contains("ana"), "{e}");
+        let start = format!("GET {url}: ");
+        e.msg.strip_prefix(&start).unwrap_or_else(|| panic!("{e}")).replace(&own, "HERE")
+    };
+    let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    let refuses = raw(|_, s| s.write_all(b"HTTP/1.1 407 X\r\n\r\n"));
+    let hangs_up = raw(|_, _| Ok(()));
+    for url in ["http://allowed.invalid/", "https://allowed.invalid/"] {
+        assert_eq!(get(closed, 60, url), "the proxy HERE of HTTP_PROXY: the connection was refused, nothing answers there");
+        let said = get(silent.local_addr().unwrap().port(), 1, url);
+        assert!(said.starts_with("the proxy HERE of HTTP_PROXY: timeout"), "{said}");
+        let said = get(refuses, 60, url);
+        assert!(said.starts_with("the proxy HERE of HTTP_PROXY: ") && said.contains("407"), "{said}");
+        let said = get(hangs_up, 60, url);
+        assert!(said.contains("the proxy HERE of HTTP_PROXY: "), "{said}");
+    }
+    // Here the proxy did its part, and what is behind it is silent.
+    let behind_it = raw(|_, s| {
+        s.write_all(b"HTTP/1.1 200 OK\r\n\r\n")?;
+        std::thread::sleep(Duration::from_secs(5));
+        Ok(())
+    });
+    let said = get(behind_it, 1, "http://allowed.invalid/");
+    assert!(said.starts_with("through the proxy HERE of HTTP_PROXY: timeout"), "{said}");
+}
+
+#[test]
 fn a_silent_server_does_not_hold_the_program() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();

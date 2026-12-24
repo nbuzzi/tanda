@@ -14,6 +14,12 @@ pub struct Ways {
     proxy: Option<Through>,
 }
 
+/// What sends a request, and the words for the proxy that is on it
+pub struct Way<'a> {
+    pub agent: &'a Agent,
+    pub proxy: Option<String>,
+}
+
 struct Through {
     /// The variable
     name: &'static str,
@@ -58,15 +64,18 @@ impl Ways {
 
     /// The agent for this address, which `allows` answers for host and port of a proxy. The text of the variable is in no message: it may
     /// have a password.
-    pub fn to(&self, url: &Url, allows: impl Fn(&str, u16) -> bool) -> Result<&Agent, Error> {
-        let Some(proxy) = &self.proxy else { return Ok(&self.direct) };
+    pub fn to(&self, url: &Url, allows: impl Fn(&str, u16) -> bool) -> Result<Way<'_>, Error> {
+        let direct = Way { agent: &self.direct, proxy: None };
+        let Some(proxy) = &self.proxy else { return Ok(direct) };
         let except = |all: &Proxy| url.as_str().parse::<Uri>().is_ok_and(|uri| all.is_no_proxy(&uri));
         if proxy.except.as_ref().is_some_and(except) {
-            return Ok(&self.direct);
+            return Ok(direct);
         }
         let (target, name) = (url.host_str().unwrap_or_default(), proxy.name);
         match &proxy.to {
-            Ok(Found { agent, host, port }) if allows(host, *port) => Ok(agent),
+            Ok(Found { agent, host, port }) if allows(host, *port) => {
+                Ok(Way { agent, proxy: Some(format!("the proxy {host}:{port} of {name}")) })
+            }
             Ok(Found { host, port, .. }) => {
                 let msg = format!("cannot reach {target} through the proxy {host}:{port} of {name}: the user has not allowed it");
                 Err(not_allowed(msg, Effect::Net, &format!("{host}:{port}")))
@@ -80,15 +89,28 @@ fn find(text: &str) -> Result<Found, &'static str> {
     let unread = "is not an address of a proxy that can be read, such as http://localhost:3128";
     // A password with one of these in it ends the host too early. What is taken for the host would be a part of the name or password.
     let rest = text.split_once("://").map_or(text, |(_, rest)| rest);
-    if rest.split_once(['/', '?', '#', '\\']).is_some_and(|(_, after)| after.contains('@')) {
+    let (place, after) = rest.split_at(rest.find(['/', '?', '#', '\\']).unwrap_or(rest.len()));
+    if after.contains('@') {
         return Err("has a name or password with a character that has to be written with %, such as %2F for /");
     }
     let proxy = Proxy::new(text).map_err(|_| unread)?;
-    if !matches!(proxy.protocol(), ProxyProtocol::Http | ProxyProtocol::Https) {
-        return Err("is a SOCKS proxy, and only http and https ones can be used");
+    let scheme = match proxy.protocol() {
+        ProxyProtocol::Http => "http",
+        ProxyProtocol::Https => "https",
+        _ => return Err("is a SOCKS proxy, and only http and https ones can be used"),
+    };
+    let (secret, place) = place.rsplit_once('@').map_or(("", place), |(secret, place)| (secret, place));
+    // For `ureq` a port that is no port is the usual one, which nobody wrote.
+    let digits = place.strip_prefix(proxy.host()).ok_or(unread)?;
+    let is_port = |text: &str| text.bytes().all(|b| b.is_ascii_digit()) && text.parse::<u16>().is_ok_and(|port| port > 0);
+    if !digits.is_empty() && !digits.strip_prefix(':').is_some_and(is_port) {
+        return Err(unread);
     }
     let host = Host::parse(proxy.host()).map_err(|_| unread)?.to_string();
     let port = proxy.port();
+    // Exactly the host that the user is asked for: `127.0.0.1.` would be looked up as a name.
+    let at = if secret.is_empty() { "" } else { "@" };
+    let proxy = Proxy::new(&format!("{scheme}://{secret}{at}{host}:{port}")).map_err(|_| unread)?;
     Ok(Found { agent: agent(Some(proxy)), host, port })
 }
 
@@ -110,11 +132,10 @@ mod tests {
             true
         });
         match way {
-            Ok(agent) => {
+            Ok(way) => {
                 // What was asked for is what the agent uses.
-                let used = agent.config().proxy().map(|p| (p.host().to_lowercase(), p.port()));
-                assert_eq!(used.is_some(), !asked.borrow().is_empty());
-                assert!(used.is_none_or(|(_, port)| asked.borrow().ends_with(&format!(":{port}"))));
+                let used = way.agent.config().proxy().map(|p| format!("{}:{}", p.host(), p.port())).unwrap_or_default();
+                assert_eq!((used.is_empty(), &used), (way.proxy.is_none(), &*asked.borrow()));
                 if asked.borrow().is_empty() {
                     "direct".into()
                 } else {
@@ -143,6 +164,10 @@ mod tests {
             ("p:8080", "p:8080"),
             ("http://[::1]:81/", "[::1]:81"),
             ("http://0x7f.1:81", "127.0.0.1:81"),
+            ("http://127.0.0.1.:81", "127.0.0.1:81"),
+            ("http://p.:81", "p.:81"),
+            ("http://p:65535/x", "p:65535"),
+            ("http://p:1", "p:1"),
             ("http://ana:pa%2Fss@p:81", "p:81"),
             ("http://allowed.com@p:81", "p:81"),
         ] {
@@ -150,6 +175,25 @@ mod tests {
         }
         // One that can be used comes before one that cannot.
         assert_eq!(way(&[("ALL_PROXY", "socks5://s:1080"), ("http_proxy", "http://p:81")], "http://a.com/"), "p:81");
+    }
+
+    #[test]
+    fn a_port_that_is_none_is_not_the_usual_one() {
+        for port in ["99999", "65536", "0", "", "x", "+80", "-1", "80x", "80:81"] {
+            for text in [format!("http://127.0.0.1:{port}"), format!("https://ana:secret@p:{port}/"), format!("[::1]:{port}")] {
+                let error = way(&[("http_proxy", &text)], "http://a.com/");
+                assert!(error.contains("R013") && error.contains("can be read") && !error.contains("secret"), "{text}: {error}");
+            }
+        }
+        assert_eq!(way(&[("ALL_PROXY", "http://p:99999"), ("http_proxy", "http://q:81")], "http://a.com/"), "q:81");
+    }
+
+    #[test]
+    fn a_name_and_password_stay_with_the_proxy() {
+        let find = |text: &str| find(text).ok().unwrap().agent.config().proxy().cloned().unwrap();
+        let proxy = find("http://ana:pa%2Fss%40@P.com.:81/x");
+        assert_eq!((proxy.username(), proxy.password(), proxy.host()), (Some("ana"), Some("pa/ss@"), "p.com."));
+        assert_eq!(find("https://p").protocol(), ProxyProtocol::Https);
     }
 
     #[test]
@@ -162,10 +206,19 @@ mod tests {
             ("*.a.com", "http://x.a.com/"),
             ("10.0.*", "http://10.0.1.2/"),
             ("*", "http://a.com/"),
+            ("[::1]", "http://[::1]/"),
         ] {
             assert_eq!(with(names, url), "direct", "{names}");
         }
-        for (names, url) in [("", "http://a.com/"), (",", "http://a.com/"), ("a.com", "http://xa.com/"), (".a.com", "http://a.com/")] {
+        for (names, url) in [
+            ("", "http://a.com/"),
+            (",", "http://a.com/"),
+            ("a.com", "http://xa.com/"),
+            (".a.com", "http://a.com/"),
+            ("a.com:80", "http://a.com/"),
+            ("10.0.0.0/8", "http://10.0.0.1/"),
+            ("::1", "http://[::1]/"),
+        ] {
             assert_eq!(with(names, url), "p:81", "{names}");
         }
         let both = [("http_proxy", "http://p:81"), ("NO_PROXY", ""), ("no_proxy", "a.com")];
@@ -189,7 +242,7 @@ mod tests {
             "secret",
         ] {
             let ways = Ways::new(|name| (name == "HTTPS_PROXY").then(|| text.to_string()));
-            let error = ways.to(&Url::parse("http://a.com/").unwrap(), |_, _| false).unwrap_err().to_string();
+            let error = ways.to(&Url::parse("http://a.com/").unwrap(), |_, _| false).err().unwrap().to_string();
             let named = text == "secret";
             assert!(error.contains("HTTPS_PROXY") && !error.contains("ana") && !error.contains("1234"), "{text}: {error}");
             assert_eq!(error.contains("secret"), named, "{text}: {error}");
