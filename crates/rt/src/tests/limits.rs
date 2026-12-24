@@ -179,7 +179,8 @@ fn functions_without_a_status_leave() {
     let (module, host) = (plan.module(), Outside::default());
     let checks = Checks { keep: true, fail_at: Some(3) };
     let mut run = Run::new(&module, &plan.tables, &host, &Limits::default(), &checks);
-    let status = run.interpret(|context| {
+    let context = run.context();
+    let left = std::panic::catch_unwind(|| {
         let i = find("list_new").unwrap() as usize;
         let make = crate::FUNCTIONS[i];
         for _ in 0..5 {
@@ -187,8 +188,8 @@ fn functions_without_a_status_leave() {
         }
         unreachable!("it went on without memory")
     });
-    assert_eq!(status, 1);
-    assert_eq!(run.end(status, text).0.unwrap_err().to_string(), "R009 there is no more memory");
+    assert!(left.unwrap_err().is::<crate::run::Left>());
+    assert_eq!(run.end(1, text).0.unwrap_err().to_string(), "R009 there is no more memory");
 }
 
 #[test]

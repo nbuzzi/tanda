@@ -4,7 +4,7 @@ use crate::memory::Checks;
 use crate::table::FUNCTIONS;
 use crate::value::{deeper, error, too_long, Fault};
 use std::cell::{Cell, OnceCell, RefCell};
-use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+use std::panic::resume_unwind;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tanda_core::types::Shape;
@@ -247,9 +247,9 @@ impl<'r> Rt<'r> {
 }
 
 /// What unwinds through an interpreter of the IR when a function without a status cannot go on
-struct Left;
+pub struct Left;
 
-/// Everything that one run needs. `enter` or `interpret` runs the program once, and `end` gives what came out of it.
+/// Everything that one run needs. `enter`, or an interpreter of the IR, runs the program once, and `end` gives what came out of it.
 pub struct Run<'a> {
     /// The context, and the area after it
     words: Vec<u64>,
@@ -313,15 +313,9 @@ impl<'a> Run<'a> {
         status
     }
 
-    /// Runs the program in another way, which gets the context and calls the functions of the table from Rust. Gives its status, which is
-    /// also 1 when one of them could not go on.
-    pub fn interpret(&mut self, run: impl FnOnce(*mut u8) -> u64) -> u64 {
-        let context = self.context();
-        match catch_unwind(AssertUnwindSafe(|| run(context))) {
-            Ok(status) => status,
-            Err(panic) if panic.is::<Left>() => 1,
-            Err(panic) => resume_unwind(panic),
-        }
+    /// The components of the result, for an interpreter of the IR, which does not leave them in the area
+    pub fn set_results(&mut self, words: &[u64]) {
+        self.words[HEADER..HEADER + words.len()].copy_from_slice(words);
     }
 
     /// The result, whose components stand in the area and have this type, or the error, and the steps that were taken. Whatever the test
