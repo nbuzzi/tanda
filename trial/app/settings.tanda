@@ -21,6 +21,10 @@ fn first_settings() -> Settings {
 fn check(s: Settings) -> Settings {
   if s.kbit < 100 || s.kbit > 50000 { fail(f"kbit is {s.kbit}, and has to be 100 to 50000"); }
   if s.fps < 1 || s.fps > 240 { fail(f"fps is {s.fps}, and has to be 1 to 240"); }
+  for x in s.sources {
+    // Not only `x.gain > 10.0`: infinity and NaN have no place in JSON, and would only be noticed when the file is written.
+    if !(x.gain >= 0.0 && x.gain <= 10.0) { fail(f"the gain of {x.name} is {x.gain}, and has to be 0 to 10"); }
+  }
   for scene in s.scenes {
     for id in scene.sources {
       if !s.sources.any(|x| x.id == id) { fail(f"the scene {scene.name} has the source {id}, which is not there"); }
@@ -50,4 +54,8 @@ test "settings go through JSON and come back" {
 test "settings that cannot be" {
   assert try { check(Settings { kbit: 5, ..first_settings() }) }.is_err();
   assert try { check(Settings { scene: "none", ..first_settings() }) }.is_err();
+  for gain in [-1.0, 10.5, 1.0 / 0.0] {
+    let loud = first_settings().sources.map(|x| Source { gain: gain, ..x });
+    assert try { check(Settings { sources: loud, ..first_settings() }) }.is_err();
+  }
 }

@@ -30,7 +30,7 @@ fn show_scene(app: App, engine: Ptr) -> App {
 fn mix(app: App, engine: Ptr, id: Int, change: fn(Source) -> Source) -> App {
   let sources = app.set.sources.map(|x| if x.id == id { change(x) } else { x });
   let x = sources.find(|x| x.id == id).expect(f"there is no source {id}");
-  tell(App { set: Settings { sources: sources, ..app.set }, ..app }, engine, |n| set_level(n, id, x.gain, x.mute))
+  tell(App { set: check(Settings { sources: sources, ..app.set }), ..app }, engine, |n| set_level(n, id, x.gain, x.mute))
 }
 
 fn act(app: App, engine: Ptr, c: Command) -> App {
@@ -75,7 +75,11 @@ fn turn(app: App, engine: Ptr) -> App {
   if !a.input.open && a.input.lines.is_empty() && clock() >= a.quiet_until { a = App { done: true, ..a }; }
   a = news(engine).fold(a, hear);
   if a.set != a.saved {
-    store_settings(FILE, a.set);
+    // A disk that is full must not end the stream. The next change tries again.
+    match try { store_settings(FILE, a.set) } {
+      Ok(_) => {}
+      Err(why) => print(f"the settings are not saved: {why}"),
+    }
     a = App { saved: a.set, ..a };
   }
   a
