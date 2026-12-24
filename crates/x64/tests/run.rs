@@ -22,3 +22,38 @@ fn programs_give_what_they_say() {
         }
     }
 }
+
+fn random(seeds: impl Iterator<Item = u64>) {
+    let (mut runs, mut long) = (0, 0);
+    for seed in seeds {
+        let module = random::module(seed);
+        if let Err(e) = verify(&module) {
+            panic!("seed {seed}: the module is wrong: {e}\n{}", print(&module));
+        }
+        let loaded = Loaded::new(tanda_x64::compile(&module));
+        let mut r = random::Random(!seed);
+        for func in 0..module.funcs.len() {
+            for _ in 0..3 {
+                let args = random::arguments(&mut r, &module.funcs[func].params);
+                match compare(&module, &loaded, func, &args) {
+                    Ok(true) => runs += 1,
+                    Ok(false) => long += 1,
+                    Err(e) => panic!("seed {seed}: {e}\n{}", print(&module)),
+                }
+            }
+        }
+    }
+    println!("{runs} runs are the same, {long} were too long");
+    assert!(long * 20 <= runs);
+}
+
+/// `TANDA_MODULES=200000` tries more, `TANDA_SEED=5` only this one.
+#[test]
+fn random_modules_do_what_the_interpreter_does() {
+    let number = |name: &str| std::env::var(name).ok().map(|n| n.parse::<u64>().expect("a number"));
+    if let Some(seed) = number("TANDA_SEED") {
+        return random(seed..seed + 1);
+    }
+    let modules = number("TANDA_MODULES").unwrap_or(2000);
+    std::thread::scope(|s| (0..4).for_each(|t| drop(s.spawn(move || random((t..modules).step_by(4))))));
+}
