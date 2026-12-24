@@ -157,3 +157,19 @@ fn compiled_program_with_a_function() -> tanda_core::hir::Program {
     program.main.body = common::block(vec![program.main.body.clone(), last]);
     program
 }
+
+/// `x.y += z` and `m[k] = v` make a value larger, like `x += z` and `m.insert(k, v)`.
+#[test]
+fn a_place_inside_of_a_variable_has_the_same_limits() {
+    let limits = Limits { items: 100, bytes: 1000, ..Limits::default() };
+    for (source, want) in [
+        ("let mut r = {a: \"ab\"}; for i in 0..12 { r.a += r.a; }", "R009 a text of more than 1000 bytes"),
+        ("let mut r = [\"ab\"]; for i in 0..12 { r[0] += r[0]; }", "R009 a text of more than 1000 bytes"),
+        ("let mut r = {a: [1]}; for i in 0..12 { r.a += r.a; }", "R009 a list of more than 100 values"),
+        ("let mut m: {Int: Int} = {:}; for i in 0..200 { m[i] = i; }", "R009 a list of more than 100 values"),
+        ("let mut r = {a: \"ab\"}; for i in 0..8 { r.a += r.a; } r.a.len()", "512"),
+    ] {
+        let end = run(&compiled(source), &Memory::default(), &limits);
+        assert_eq!(end.map_or_else(|error| error.to_string(), |value| format!("{value:?}")), want, "{source}");
+    }
+}

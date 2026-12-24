@@ -659,7 +659,7 @@ impl<'a> Vm<'a> {
                 let mut root = take_value(&mut r!(slot));
                 let mut cost = 0;
                 let deep = json.map_or(Ok(()), |above| nested(&value, above, &mut cost));
-                let result = set(&mut root, path, *op, value, regs, &mut cost);
+                let result = set(&mut root, path, *op, value, regs, self.limits, &mut cost);
                 self.hurry(cost);
                 r!(slot) = root;
                 result.and(deep)?;

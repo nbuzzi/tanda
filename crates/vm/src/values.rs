@@ -1,5 +1,6 @@
 //! What instructions do with values, apart from numbers.
 use crate::code::{How, StepCode};
+use crate::Limits;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::fmt::{self, Write};
@@ -219,20 +220,34 @@ pub fn walk<'v>(root: &'v mut Value, path: &[StepCode], regs: &[Value], cost: &m
 }
 
 /// `root.path = value`, or `op=`.
-pub fn set(root: &mut Value, path: &[StepCode], op: Option<BinOp>, value: Value, regs: &[Value], cost: &mut usize) -> Result<(), Fault> {
+pub fn set(
+    root: &mut Value,
+    path: &[StepCode],
+    op: Option<BinOp>,
+    value: Value,
+    regs: &[Value],
+    limits: &Limits,
+    cost: &mut usize,
+) -> Result<(), Fault> {
     if let (None, Some((StepCode::Index(r), first))) = (op, path.split_last()) {
         if let Value::Map(map) = walk(root, first, regs, cost)? {
             entries(map, cost).insert(Key(regs[*r as usize].clone()), value);
-            return Ok(());
+            return if map.len() > limits.items { Err(too_large(limits.items)) } else { Ok(()) };
         }
     }
     let place = walk(root, path, regs, cost)?;
     match (op, &mut *place, value) {
         (None, place, value) => *place = value,
         (Some(BinOp::Add), Value::List(list), Value::List(more)) => {
+            if list.len() + more.len() > limits.items {
+                return Err(too_large(limits.items));
+            }
             items(list, more.len(), cost).extend(more.iter().cloned());
         }
         (Some(BinOp::Add), Value::Str(a), Value::Str(b)) => {
+            if a.len() + b.len() > limits.bytes {
+                return Err(too_long(limits.bytes));
+            }
             *cost += a.len() / 1024;
             *a = joined(a, &b);
         }
