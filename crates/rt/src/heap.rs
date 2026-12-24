@@ -32,6 +32,8 @@ pub struct Heap {
     freeing: Cell<bool>,
     /// The empty text, and the texts of one character below 128. They are there once for the whole run.
     small: Vec<[u64; SMALL]>,
+    /// The most items that a list may have. It never gets more room, because compiled code adds items for as long as there is some.
+    most: usize,
 }
 
 const SMALL: usize = ITEMS as usize / 8 + 1;
@@ -120,7 +122,7 @@ pub unsafe fn retain(p: *mut u8) {
 }
 
 impl Heap {
-    pub fn new(module: &Module, checks: &Checks) -> Heap {
+    pub fn new(module: &Module, checks: &Checks, most: usize) -> Heap {
         let shapes = module.layouts.iter().map(|l| Shape {
             size: l.size as usize,
             parts: l.parts.clone(),
@@ -140,6 +142,7 @@ impl Heap {
             waiting: Cell::new(null_mut()),
             freeing: Cell::new(false),
             small: vec![],
+            most,
         };
         // The bytes of a text are read in the order of memory, on every processor.
         let head = u64::from_ne_bytes([(text as u32).to_ne_bytes(), ASCII.to_ne_bytes()].concat().try_into().unwrap_or_default());
@@ -363,7 +366,7 @@ impl Heap {
         }
         // As Vec does
         let sizes = need.and_then(|need| {
-            let items = need.max(room(p).saturating_mul(2)).max(4);
+            let items = need.max(room(p).saturating_mul(2).max(4).min(self.most));
             Ok((items, self.list_size(items, self.shape(p))?))
         });
         self.grown(p, sizes).map(|p| (p, 0))
