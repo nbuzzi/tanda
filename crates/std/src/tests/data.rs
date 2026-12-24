@@ -547,3 +547,35 @@ fn csv_is_written_as_before() {
         assert_eq!(*written, format!("a,b\n{expected},x\n"));
     }
 }
+
+#[test]
+fn objects_whose_keys_keep_changing() {
+    // 300 objects with keys of their own, which are soon read without a look at the one before, and then 400 that are alike.
+    let keys =
+        |n: usize| if n < 300 { [format!("k{n}"), "id".to_string(), format!("u{n}")] } else { ["same", "id", "z"].map(String::from) };
+    let object = |n: usize| {
+        let [a, b, c] = keys(n);
+        (
+            format!("{{\"{a}\":{n},\"{b}\":\"{n}\",\"{c}\":null}}"),
+            m([(s(&a), i(n as i64)), (s(&b), s(&n.to_string())), (s(&c), Value::Null)]),
+        )
+    };
+    let (texts, values): (Vec<String>, Vec<Value>) = (0..700).map(object).unzip();
+    for (name, text) in [("str.json", format!("[{}]", texts.join(","))), ("str.jsonl", texts.join("\n"))] {
+        let found = call(name, &[s(&text)]);
+        same_data(&found, &l(values.clone()), name);
+        let Value::List(found) = found else { panic!() };
+        for (n, item) in found.iter().enumerate() {
+            let Value::Map(map) = item else { panic!() };
+            assert_eq!(keys(n).map(|key| map.get_index_of(&Key(s(&key)))), [Some(0), Some(1), Some(2)], "{n}");
+        }
+    }
+    // A key twice is found at every place of such a text.
+    for twice in [0, 5, 100, 290, 299, 300, 301, 310, 600, 699] {
+        let mut texts = texts.clone();
+        let key = keys(twice)[twice % 3].clone();
+        texts[twice] = format!("{},\"{key}\":1}}", texts[twice].trim_end_matches('}'));
+        let e = call_as("str.json", &[s(&format!("[{}]", texts.join(",")))], &[]).unwrap_err();
+        assert_eq!(e.msg, format!("[{twice}]: the key \"{key}\" is there twice"));
+    }
+}
