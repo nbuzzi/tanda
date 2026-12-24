@@ -276,7 +276,7 @@ impl Search<'_> {
     /// A binary file is recognized by its beginning, and the rest is not read. A file that is deleted in this moment is empty.
     fn read(&self, path: &Path, shown: &str) -> Result<Vec<u8>, Error> {
         let io = |e| failure("read", shown, &e);
-        let mut file = match fs::File::open(path) {
+        let mut file = match crate::disk::open(path) {
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(vec![]),
             file => file.map_err(io)?,
         };
