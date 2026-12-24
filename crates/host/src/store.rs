@@ -858,7 +858,7 @@ pub struct Undone {
 /// runs that stay.
 ///
 /// Runs may overlap. When another run that is still here changed a file of the last one after it, that one has to go first, and so on. This
-/// never leads to a run that is not in the way, because nobody asked for that. A file that anybody else changed is a reason to do nothing.
+/// never leads to a run that is not in the way, because nobody asked for that, and to none at all when a circle keeps the last one there. A file that anybody else changed is a reason to do nothing.
 pub fn undo<T>(root: &Path, going: Going, look: impl FnOnce(&[Undone]) -> T) -> Result<(T, Option<String>), Error> {
     let fail = |msg: String| Err(Error::new("R010", msg));
     let broken = |e: io::Error| failure("read", FOLDER, &e);
@@ -871,18 +871,22 @@ pub fn undo<T>(root: &Path, going: Going, look: impl FnOnce(&[Undone]) -> T) -> 
     for run in runs(root).map_err(broken)? {
         if !in_use(&run) {
             if !run.join("journal.json").exists() {
+                // It was cut before it changed anything.
                 fs::remove_dir_all(&run).map_err(|e| failure("change", FOLDER, &e))?;
-            // it was cut before it changed anything
             } else {
                 let _ = look_at_cut(root, &run); // without an answer it stays
             }
         }
     }
     let mut all = kept(root).map_err(broken)?;
-    // The files of the newer runs that stay, and those that keep them there
-    let (mut stay, mut shared, mut passed) = (BTreeSet::new(), BTreeSet::new(), vec![]);
-    let Some(mut at) = all.len().checked_sub(1) else { return none() };
-    let (run, states) = loop {
+    let Some(newest) = all.len().checked_sub(1) else { return none() };
+    // Every run on some way from the newest one: what it left, and the runs that changed its files after it and have to go first.
+    let mut seen: BTreeMap<usize, (Vec<State>, BTreeSet<usize>)> = BTreeMap::new();
+    let mut open = vec![newest];
+    while let Some(at) = open.pop() {
+        if seen.contains_key(&at) {
+            continue;
+        }
         let run = &all[at];
         if in_use(&run.folder) {
             return fail("a program is still running in this project".into());
@@ -910,40 +914,56 @@ pub fn undo<T>(root: &Path, going: Going, look: impl FnOnce(&[Undone]) -> T) -> 
         }
         let after = |path: &Path| {
             let first = run.changes(path).map_or(0, |(first, _)| first);
-            let is_after = |other: &&Kept| other.folder != run.folder && other.changes(path).is_some_and(|(_, last)| last > first);
-            all.iter().filter(is_after).collect::<Vec<_>>()
+            let is_after = |i: &usize| *i != at && all[*i].changes(path).is_some_and(|(_, last)| last > first);
+            (0..all.len()).filter(is_after).collect::<Vec<_>>()
         };
         let changed = changed.iter().map(|path| path.strip_prefix(root).unwrap_or(path));
-        let mut open: Vec<&Path> = changed.filter(|path| !after(path).iter().any(|other| other.left(root, path))).collect();
-        open.extend(journal.entries.iter().filter(|e| e.foreign).map(|e| e.path.as_path()).filter(|path| after(path).is_empty()));
-        if !open.is_empty() {
-            open.sort();
-            open.dedup();
-            let mut msg = format!("nothing was taken back, because this changed after the run: {}", list(&open));
+        let mut strange: Vec<&Path> = changed.filter(|path| !after(path).iter().any(|i| all[*i].left(root, path))).collect();
+        strange.extend(journal.entries.iter().filter(|e| e.foreign).map(|e| e.path.as_path()).filter(|path| after(path).is_empty()));
+        if !strange.is_empty() {
+            strange.sort();
+            strange.dedup();
+            let mut msg = format!("nothing was taken back, because this changed after the run: {}", list(&strange));
             if journal.bytes.is_none() || journal.cut {
                 msg.push_str(&where_kept(root, &run.folder, journal));
             }
             return fail(msg);
         }
-        let files: BTreeSet<&Path> = journal.entries.iter().map(|e| e.path.as_path()).collect();
-        let others: Vec<&Path> = files.iter().copied().filter(|path| !after(path).is_empty()).collect();
-        let Some(first) = others.iter().flat_map(|path| after(path)).max_by_key(|other| other.last) else {
-            break (all.swap_remove(at), states);
-        };
-        shared.extend(others.iter().map(PathBuf::from));
-        passed.push(at);
-        at = all.iter().position(|run| run.folder == first.folder).unwrap_or(at);
-        if passed.contains(&at) {
-            let shared: Vec<&Path> = shared.iter().map(PathBuf::as_path).collect();
-            let runs = if passed.len() == 2 { "two".into() } else { passed.len().to_string() };
-            return fail(format!("nothing was taken back, because {runs} runs changed this at the same time: {}", list(&shared)));
+        let first: BTreeSet<usize> = journal.entries.iter().flat_map(|e| after(&e.path)).collect();
+        open.extend(&first);
+        seen.insert(at, (states, first));
+    }
+    // Taking away what has nothing in its way, again and again, leaves the circles and what waits for them.
+    let mut left: BTreeSet<usize> = seen.keys().copied().collect();
+    while let Some(free) = left.iter().copied().find(|at| seen[at].1.is_disjoint(&left)) {
+        left.remove(&free);
+    }
+    let files = |at: usize| all[at].journal.iter().flat_map(|j| &j.entries).map(|e| e.path.clone()).collect::<BTreeSet<PathBuf>>();
+    if !left.is_empty() {
+        // Without those that only wait for a circle
+        while let Some(end) = left.iter().copied().find(|at| !left.iter().any(|other| seen[other].1.contains(at))) {
+            left.remove(&end);
         }
-        stay.extend(files.into_iter().map(PathBuf::from));
-    };
+        let shared = |path: &PathBuf| left.iter().filter(|at| all[**at].changes(path).is_some()).count() > 1;
+        let shared: BTreeSet<PathBuf> = left.iter().flat_map(|at| files(*at)).filter(shared).collect();
+        let runs = if left.len() == 2 { "two".into() } else { left.len().to_string() };
+        let shared: Vec<&Path> = shared.iter().map(PathBuf::as_path).collect();
+        return fail(format!("nothing was taken back, because {runs} runs changed this at the same time: {}", list(&shared)));
+    }
+    let at = seen.iter().rev().find(|(_, (_, first))| first.is_empty()).map_or(newest, |(at, _)| *at);
+    // Those that wait for it, directly or behind others
+    let mut passed: BTreeSet<usize> = BTreeSet::new();
+    while let Some(next) = seen.keys().find(|i| !passed.contains(i) && seen[i].1.iter().any(|first| *first == at || passed.contains(first)))
+    {
+        passed.insert(*next);
+    }
+    let stay: BTreeSet<PathBuf> = passed.iter().flat_map(|at| files(*at)).collect();
+    let states = seen.remove(&at).map(|(states, _)| states).unwrap_or_default();
+    let run = all.swap_remove(at);
     let Kept { folder: run, journal, .. } = run;
     let mut journal = journal.map_err(broken)?;
     let note = (!passed.is_empty()).then(|| {
-        let runs = if passed.len() == 1 { "1 newer run was".into() } else { format!("{} newer runs were", passed.len()) };
+        let runs = if passed.len() == 1 { "1 newer run was".into() } else { format!("{} runs were", passed.len()) };
         let stay: Vec<&Path> = stay.iter().map(PathBuf::as_path).collect();
         let more = if stay.len() > 10 { format!(" and {} more", stay.len() - 10) } else { String::new() };
         format!("note: {runs} passed over, because another one had changed the same files after that; what stays: {}{more}", list(&stay))

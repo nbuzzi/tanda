@@ -1834,7 +1834,7 @@ fn a_run_that_was_too_large_is_the_last_one_by_its_last_change() {
 
 /// Writes these files, one after the other. Each run stays open, as with programs that are started in between.
 fn in_turns(p: &Project, turns: &[(usize, &str)]) {
-    let hosts: Vec<LocalHost> = (0..3).map(|_| open(&p.root, |_| {})).collect();
+    let hosts: Vec<LocalHost> = (0..5).map(|_| open(&p.root, |_| {})).collect();
     for (i, (host, path)) in turns.iter().enumerate() {
         write(&hosts[*host], path, &format!("{host} {i}"));
         starts_one(&hosts[*host]);
@@ -1870,7 +1870,7 @@ fn undo_goes_only_to_runs_that_are_in_the_way() {
                 assert_eq!(whole(&p), before);
             } else if turns == chain {
                 let note = end.unwrap().unwrap();
-                assert!(note.contains("2 newer runs were passed over") && note.ends_with(": w, x, y"), "{note}");
+                assert!(note.contains("2 runs were passed over") && note.ends_with(": w, x, y"), "{note}");
                 assert_eq!((p.disk("y"), p.disk("x")), ("1 1".into(), "1 2".into()));
                 assert_eq!(taken_back(&p).map(|note| note.is_some()), Ok(true));
                 assert_eq!((p.disk("y"), p.disk("x"), p.disk("w")), ("0".into(), "0 0".into(), "0 4".into()));
@@ -2066,4 +2066,32 @@ fn upper_and_lower_case_change_in_two_steps() {
     (0..4).for_each(|_| drop(p.undo()));
     assert_eq!(names(&p), ["a0", "d"]);
     assert_eq!((p.disk("a0"), p.disk("d/x")), ("1".into(), "2".into()));
+}
+
+/// The newest run can never be reached, so nothing is taken back for it, though 1 has nothing in its way.
+#[test]
+fn undo_does_nothing_when_the_way_to_the_newest_run_has_a_circle() {
+    let one: &[(usize, &str)] = &[(0, "x"), (0, "y"), (2, "z"), (3, "z"), (2, "z"), (2, "y"), (1, "x"), (0, "w")];
+    let two: &[(usize, &str)] = &[(0, "x"), (0, "y"), (4, "u"), (4, "y"), (2, "z"), (3, "z"), (2, "z"), (2, "u"), (1, "x"), (0, "w")];
+    for turns in [one, two] {
+        let p = Project::new(&[]);
+        in_turns(&p, turns);
+        let before = whole(&p);
+        let e = taken_back(&p).unwrap_err();
+        assert!(e.contains("two runs changed this at the same time") && e.ends_with(": z"), "{e}");
+        assert_eq!(whole(&p), before);
+    }
+}
+
+#[test]
+fn undo_begins_with_the_newest_of_those_in_the_way() {
+    let p = Project::new(&[]);
+    in_turns(&p, &[(0, "x"), (0, "y"), (1, "x"), (2, "y"), (0, "w")]);
+    for (x, y) in [("1 2", "0 1"), ("0 0", "0 1")] {
+        let note = taken_back(&p).unwrap().unwrap();
+        assert!(note.contains("1 newer run was passed over") && note.ends_with(": w, x, y"), "{note}");
+        assert_eq!((p.disk("x"), p.disk("y")), (x.into(), y.into()));
+    }
+    assert_eq!(taken_back(&p), Ok(None));
+    assert_eq!(whole(&p).len(), 0);
 }
