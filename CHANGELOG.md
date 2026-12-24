@@ -32,6 +32,7 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - Things that stay open are values: `Tcp`, `Listener` and `Udp`. A copy refers to the same thing, `close()` closes it, and the end of the run closes the rest. **Breaking:** these names are types now, so a `struct` or `enum` needs another name.
 - TCP and UDP: `connect("example.com:80")`, `listen("8080")` with `accept`, `read`, `read_line`, `write` and `wait`, and `udp()` and `listen_udp("8080")` with `send_to`, `receive` and `reply`. Reaching others takes `needs net`, as HTTP does. Waiting for
   others takes the new `needs listen("8080")` and the option `--allow-listen=8080`: only this computer can connect, and `0.0.0.0:8080` is for all. Section 5 of `SPEC.md` has the rest.
+- `par_map` inside of another `par_map` always takes one item after the other. Before, it could use several threads when the outer one did not, and its effects came in any order.
 - `par_map` gives each item a thread, 16 at most, when its function uses files, programs or the network, also on a computer with fewer processors.
 - `save()` writes all changes so far, together, for a program that goes on. A later error takes back only what came after it, and the output says what stays. `tanda undo` takes back one `save()` at a time.
 - `--seconds 0` is no limit of time. Lines of `print` then come out at once. A program that is started still ends after 600 s, with R012, and a request after 30 s.

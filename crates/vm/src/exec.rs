@@ -74,8 +74,10 @@ impl<'a> Vm<'a> {
         self.maps = maps;
     }
 
+    /// Whether a `par_map` that begins now takes one item after the other: inside of another one it always does, also when that one has no
+    /// threads itself.
     pub fn is_alone(&self) -> bool {
-        self.worker
+        self.worker || self.inside
     }
 
     /// The steps that were counted so far. When the limit was passed, this is the limit.
