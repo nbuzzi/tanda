@@ -1,5 +1,5 @@
 //! What is accepted by habit is the same tree as the plain form.
-use super::{program, show, shown};
+use super::{errors, program, show, shown};
 use tanda_core::ast::*;
 
 fn same(cases: &[(&str, &str)]) {
@@ -127,11 +127,19 @@ fn other_macros() {
         ("assert(a)", "assert a"),
         ("assert !a.b()", "assert (!(a.b()))"),
         ("assert !(a) || b", "assert ((!a) || b)"),
+        ("assert\n!(a), \"no\"", "assert (!a), \"no\""),
+        ("a\n!(b)", "a\n!b"),
+        ("print\n!(b)", "print\n!b"),
         ("assert(a, \"no\")", "assert a, \"no\""),
         ("panic!(\"no {}\", x)", "fail(f\"no {x}\")"),
         ("panic!(\"no\");", "fail(\"no\");"),
         ("matches!(x, Some(1) | None)", "match x { Some(1) | None => true, _ => false }"),
     ]);
+    // Apart, the `!` is no part of the name, and nothing may lose it.
+    for source in ["print !(a)", "f(format !(a))", "ready !(a)", "vec !{ a }"] {
+        let errors = errors(source);
+        assert!(!errors.contains("macro") && !errors.contains("without `!`"), "{source}: {errors}");
+    }
     assert_eq!(shown("vec![0; n]"), "(0..n).map(|_| 0)");
     assert_eq!(shown("[f(x); 2]"), "{let 0' = f(x); (0..2).map(|_| 0')}");
 }
