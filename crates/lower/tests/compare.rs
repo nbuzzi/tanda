@@ -419,3 +419,26 @@ fn large_values() {
         everywhere(&format!("{data}{source}"));
     }
 }
+
+#[test]
+fn a_message_that_changes_what_was_compared() {
+    let start = "fn f(s: Str) -> Str { \"msg\" }\nfn g(xs: [Int]) -> Str { \"msg\" }\nlet mut m = [1, 2].map(|x| x + 1); let s = \"abc\" + str(1); let xs = [1, 2].map(|x| x + 1); let r = {t: \"a\" + str(2), n: 1};\n";
+    for (source, sides) in [
+        ("assert m == [1], { m = []; \"msg\" };", "left is [2, 3], right is [1]"),
+        ("assert [1] == m, { m = []; \"msg\" };", "left is [1], right is [2, 3]"),
+        ("assert m != m, { m = []; \"msg\" };", "left is [2, 3], right is [2, 3]"),
+        ("assert m == [1], { m.push(9); m[0] = 7; \"msg\" };", "left is [2, 3], right is [1]"),
+        ("assert m[0] == 5, { m = [8]; \"msg\" };", "left is 2, right is 5"),
+        ("assert s == \"b\", f(s);", "left is \"abc1\", right is \"b\""),
+        ("assert \"b\" == s, f(s);", "left is \"b\", right is \"abc1\""),
+        ("assert xs == [1], g(xs);", "left is [2, 3], right is [1]"),
+        ("assert r.t == \"b\", f(r.t);", "left is \"a2\", right is \"b\""),
+        ("let mut n = 4; assert n == 5, { n = 6; \"msg\" };", "left is 4, right is 5"),
+    ] {
+        everywhere(&format!("{start}{source}"));
+        let error = same(&format!("{start}{source}")).end.unwrap_err();
+        assert!(error.code == "R005" && error.msg.contains(sides), "{source}\n{error:?}");
+    }
+    // When it holds, the message does not run, and what was kept for it is given back.
+    everywhere(&format!("{start}for _ in 0..3 {{ assert m == [2, 3], {{ m = []; \"msg\" }}; }} assert s == \"abc1\", f(s); m"));
+}

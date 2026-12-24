@@ -714,7 +714,9 @@ impl<'e> Lower<'e> {
         let mut sides = None;
         match &e.kind {
             ExprKind::Binary(op, a, b) if !matches!(op, BinOp::And | BinOp::Or) => {
-                let both = self.look(a, &[b], None).and_then(|x| Some((x, self.look(b, &[], None)?)));
+                // The message runs before the sides are shown, and may change or take what they read.
+                let later: Vec<&'e Expr> = [&**b].into_iter().chain(msg).collect();
+                let both = self.look(a, &later, None).and_then(|x| Some((x, self.look(b, &later[1..], None)?)));
                 if let Some((x, y)) = both {
                     let id = self.id(&a.ty);
                     let holds = self.compare(*op, id, &x, &y, false);
