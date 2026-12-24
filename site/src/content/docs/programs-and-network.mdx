@@ -178,6 +178,9 @@ let server = listen("8080");
 });
 ```
 
+The parts of a conversation can be items too, one that reads and one that writes. But an item must not wait for a later one that may not have begun, or it waits until the time is over. That happens with more than 16 items, and where `par_map`
+takes one item after the other: inside of another `par_map`, with `--steps`, and when its function has a `try` and also changes files or starts programs.
+
 UDP sends single packets, which can be lost:
 
 ```tanda check
@@ -191,7 +194,7 @@ if u.wait(2) {
 } else { "no answer in 2 seconds" }
 ```
 
-`udp()` receives only from those that it sent to. `listen_udp("9999")` receives from everybody, and `u.reply(from, data)` answers them.
+`udp()` receives only from those that it sent to. One whose first packet goes to this computer only reaches this computer: take another for others. `listen_udp("9999")` receives from everybody, and `u.reply(from, data)` answers them.
 
 ## Several at once
 

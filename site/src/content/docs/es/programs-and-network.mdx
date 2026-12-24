@@ -178,6 +178,9 @@ let server = listen("8080");
 });
 ```
 
+Las partes de una conversación también pueden ser elementos, uno que lee y otro que escribe. Pero un elemento no debe esperar a uno posterior que quizás no empezó, o espera hasta que se acaba el tiempo. Eso pasa con más de 16 elementos, y donde
+`par_map` los toma de a uno: dentro de otro `par_map`, con `--steps`, y cuando su función tiene un `try` y además cambia archivos o inicia programas.
+
 UDP envía paquetes sueltos, que se pueden perder:
 
 ```tanda check
@@ -191,7 +194,7 @@ if u.wait(2) {
 } else { "no answer in 2 seconds" }
 ```
 
-`udp()` solo recibe de aquellos a quienes les envió. `listen_udp("9999")` recibe de cualquiera, y `u.reply(from, data)` les responde.
+`udp()` solo recibe de aquellos a quienes les envió. Si su primer paquete va a esta computadora, solo llega a esta computadora: usá otro para las demás. `listen_udp("9999")` recibe de cualquiera, y `u.reply(from, data)` les responde.
 
 ## Varios a la vez
 

@@ -188,16 +188,19 @@ name are tried, for 30 seconds together.
 `"0.0.0.0:8080"`, or `"[::]:8080"`, and that has to be written out in the program, in `needs` and in `--allow-listen`. Such a place covers the narrower ones of its port, and never the other way round. Port 0 is any that is free, which `port()`
 tells, and covers only itself. Listening does not allow reaching, nor the other way round.
 
-- `s.read(max)` waits for something and gives at most `max` bytes, and never more than 64 KB at once; empty is the end. `max` is at least 1. `s.read_line()` gives a line without `\n` or `\r\n`, also a last one without an end, and None when there is no more.
+- `s.read(max)` waits for something and gives at most `max` bytes, and never more than 64 KB at once; empty is the end. `max` below 1 is R001. `s.read_line()` gives a line without `\n` or `\r\n`, also a last one without an end, and None when there is no more.
   A line of more than 1 MB is R013, and one that is not UTF-8 is R004.
 - `s.write(x)` sends all of a Str or Bytes, and two threads that write at once do not mix. That it was sent does not say that the other side has read it. What was sent stays sent when the program fails, and `try` does not close anything.
 - **Every wait ends with the time of the run**, R009, and with Ctrl+C. `x.wait(seconds)` is for a time of one's own: true when `read`, `accept` or `receive` has something to do, which can also be the end of a connection, and false when
-  the time is over. A whole line may still take longer. `close()` in another thread ends a wait with R010.
-- `udp()` sends to whom it wants, with `net`, and receives only from the addresses that it sent to; it has a port after the first packet. `listen_udp(place)` receives from everybody, and `u.reply(from, x)` answers only an address that `receive`
+  the time is over. Less than 0 seconds, or NaN, is R001. A whole line may still take longer. `close()` in another thread ends a wait with R010.
+- `udp()` sends to whom it wants, with `net`, and receives only from the addresses that it sent to; it has a port after the first packet. When that one goes to this computer, the port is open to nobody else, and
+  a later packet to another computer is R013: take another `udp()` for that. The same holds for `listen_udp("8080")`. `listen_udp(place)` receives from everybody, and `u.reply(from, x)` answers only an address that `receive`
   gave: any other is R011. A packet has at most 65507 bytes. Packets can be lost or come in another order, as always with UDP.
 - With `--plan`, `connect`, `listen`, `udp` and `listen_udp` are R011: nobody can know what the others would say.
-- In `par_map`, a function that uses files, programs or the network gets a thread for each item, 16 at most, also on a computer with fewer processors, so two ends of a connection can be in two items. With more items than that, or with `--steps`,
-  which takes one item after the other, an item must not wait for a later one. When an item fails, the later ones stop waiting.
+- In `par_map`, a function that uses files, programs or the network gets a thread for each item, 16 at most, also on a computer with fewer processors, so two ends of a connection can be in two items. When an item fails, the later ones stop waiting.
+  **An item must not wait for a later one where that may not have begun**, or it waits until the time of the run is over:
+  - with more than 16 items, or when the system has no more threads to give;
+  - inside of another `par_map`, with `--steps`, and when the function, with all that it calls, has a `try` and also changes files or starts programs. These take one item after the other.
 
 ### Libraries of the system
 

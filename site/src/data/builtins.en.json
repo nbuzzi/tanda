@@ -27,7 +27,7 @@
   "clock": "Seconds on a clock that never goes back, to measure: `let start = clock();`, and later `clock() - start`. One value alone says nothing, because where the clock begins is not fixed. For the date there is `now()`.",
   "connect": "Connects to a host and port: `connect(\"example.com:80\")`, `connect(\"[::1]:80\")`. It tries for 30 seconds at most. Error R013 when nobody answers. There is no encryption.",
   "listen": "Waits for connections at a port. `listen(\"8080\")` is only for programs of this computer, and `listen(\"0.0.0.0:8080\")` for all who reach it. With `\"0\"` the system chooses a free port, and `l.port()` tells it.",
-  "udp": "Something that sends packets with `send_to`. It receives only from those that it sent to.",
+  "udp": "Something that sends packets with `send_to`. It receives only from those that it sent to. When the first packet goes to this computer, it only reaches this computer.",
   "listen_udp": "Receives packets from everybody, at a place written as in `listen`.",
   "tcp.read": "Waits until something has come and gives at most this many bytes. Empty means that the other side has ended. The parts have nothing to do with how it was sent: read until you have what you need.",
   "tcp.read_line": "The next line without its end, or None when no more come. Error R013 for a line of more than 1 MB.",
