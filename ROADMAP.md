@@ -24,6 +24,10 @@ A line leaves this page when it is in [CHANGELOG.md](CHANGELOG.md). "Done when" 
 - **A run that was cut off** is noticed by the next one, which offers to take it back.
 - **Colors and messages in editors:** the grammar for colors is in `site/grammar`; a package for editors and a language server are not there.
 
+## Libraries and the system
+
+Decided by the owner: games, web APIs, services and programs for Windows and Linux are goals, without another language underneath. The rules and the order are in [decision 010](docs/decisions/010-libraries-and-the-system.md).
+
 ## Later
 
 - **1.0:** the syntax and the builtins stay as they are for years. Not before other projects have used it for real work, for a long time.
@@ -40,13 +44,12 @@ A line leaves this page when it is in [CHANGELOG.md](CHANGELOG.md). "Done when" 
 
 | What | Why, and what to do instead |
 |---|---|
-| Modules, imports, packages | A program is one text that is thrown away. What many programs need becomes a builtin |
+| Packages from the network | Other files of the project are planned, see [decision 010](docs/decisions/010-libraries-and-the-system.md). What many programs need becomes a builtin |
 | Generics, traits and `impl` of your own | More to know, more to write, and short programs do not need them. Functions of the program can be called as methods |
 | `null`, and conversions that nobody wrote | The most expensive mistake is the one that nobody sees |
 | A shell in `exec` | Quotes inside of quotes, and commands inside of data. Arguments are a list |
 | `async`, threads and locks | `par_map` does several at once |
 | Proofs | `requires` and `ensures` are checks while it runs |
-| Executables, and programs that live for years | Use Rust, or another language with packages |
 | More tools in the MCP server | One program does it, and each tool is paid for in every conversation |
 
 A good reason changes this list. Open an issue with a program that you had to write in another language.
