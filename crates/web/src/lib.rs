@@ -52,7 +52,7 @@ const SECONDS: u64 = 10;
 /// `args` is a list of texts and `stdin` a text: what the program gets from `args()` and `stdin()`.
 ///
 /// Every answer has `ok`, `out` and `error`, the two texts that the command writes, and `problems` with their places in units of UTF-16,
-/// as JavaScript counts. Then `steps`, `changes` with their diffs, `files` with all files after a run that changed some, `tests`,
+/// as JavaScript counts. Then `steps`, `said`, which is `out` without the changes, `changes` with their diffs, `files` with all files after a run that changed some, `tests`,
 /// `source` after `fix`, `refused` with the kinds of things that a browser does not allow, and `dropped`, the lines that were too many.
 pub fn answer(request: &str) -> String {
     let request: Json = match serde_json::from_str(request) {
@@ -125,6 +125,10 @@ fn run(source: &str, files: Files, given: Given, limits: &Limits, plan: bool, cu
         if !plan && !changes.is_empty() {
             answer["files"] = write_files(&host.files());
         }
+        let (all, _) = output::text(&report, false, Cut::No);
+        let list: Vec<String> = changes.iter().map(output::change).collect();
+        let said = all.strip_suffix(&list.join("\n")).unwrap_or(&all);
+        answer["said"] = said.strip_suffix('\n').filter(|_| !list.is_empty()).unwrap_or(said).into();
     }
     notes(&mut answer, &host);
     answer

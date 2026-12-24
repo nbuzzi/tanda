@@ -14,6 +14,7 @@ fn a_run_gives_output_changes_and_all_files() {
     let answer = run("needs write\nprint(\"hi\")\nwrite(\"new.txt\", read(\"data/a.txt\"))\nremove(\"b.png\")\nfor i in 0..3 { }\nread(\"new.txt\").len()");
     assert_eq!(answer["ok"], true, "{answer}");
     assert!(answer["out"].as_str().unwrap().starts_with("hi\n4"), "{answer}");
+    assert!(answer["out"].as_str().unwrap().contains("+ new.txt") && !answer["said"].as_str().unwrap().contains("new.txt"), "{answer}");
     assert!(answer["steps"].as_u64().unwrap() > 0);
     let changes: Vec<_> =
         answer["changes"].as_array().unwrap().iter().map(|c| (c["path"].as_str().unwrap(), c["kind"].as_str().unwrap())).collect();
