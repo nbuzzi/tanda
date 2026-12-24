@@ -1,15 +1,25 @@
 //! Values while a program runs. A copy is cheap, and a change never shows in another copy.
+use crate::clock;
 use crate::open::Kind;
 use crate::types::EnumType;
 use indexmap::IndexMap;
 use std::any::Any;
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 /// A map keeps the order in which its keys came. Its hash is faster than the one of std and starts at random too.
 pub type Map<V = Value> = IndexMap<Key, V, foldhash::fast::RandomState>;
+
+/// Json data has at most this many lists and maps inside of each other, an empty one too. Whoever makes data keeps to it: what goes through
+/// data calls itself for each level, so deeper data could not even be freed on the stack that is promised.
+pub const MAX_LEVELS: usize = 256;
+
+/// What is known already about the parts of a value that are there more than once. `[x, x]` inside of itself again and again is small in memory
+/// and endless for whoever looks at each part of it.
+pub type Seen<T> = HashMap<*const (), T, foldhash::fast::RandomState>;
 
 #[derive(Clone)]
 pub enum Value {
@@ -73,14 +83,35 @@ impl Value {
     pub fn option(value: Option<Value>) -> Value {
         value.map_or(Value::None, Value::some)
     }
-    /// The order that `sort` uses. The checker makes sure that both have the same type; floats use the total order.
+    /// The address of what this value shares with others. None when nobody else has it, and for what holds no other values.
+    pub fn shared(&self) -> Option<*const ()> {
+        fn address<T>(part: &Arc<T>) -> Option<*const ()> {
+            (Arc::strong_count(part) > 1).then(|| Arc::as_ptr(part).cast())
+        }
+        match self {
+            Value::List(x) | Value::Tuple(x) => address(x),
+            Value::Map(x) => address(x),
+            Value::Record(x) => address(x),
+            Value::Enum(x) => address(x),
+            Value::Some(x) | Value::Ok(x) | Value::Err(x) => address(x),
+            _ => None,
+        }
+    }
+    /// The order that `sort`, `min`, `max` and their relatives use, in which any two values have a place. The checker makes sure that both
+    /// have the same type.
     pub fn order(&self, other: &Value) -> Ordering {
         match (self, other) {
             (Value::Bool(a), Value::Bool(b)) => a.cmp(b),
             (Value::Int(a), Value::Int(b)) => a.cmp(b),
-            (Value::Float(a), Value::Float(b)) => a.total_cmp(b),
-            (Value::Str(a), Value::Str(b)) => a.cmp(b),
-            (Value::Bytes(a), Value::Bytes(b)) => a.cmp(b),
+            (Value::Float(a), Value::Float(b)) => order_floats(*a, *b),
+            (Value::Str(a), Value::Str(b)) => {
+                clock::bytes(a.len().min(b.len()));
+                a.cmp(b)
+            }
+            (Value::Bytes(a), Value::Bytes(b)) => {
+                clock::bytes(a.len().min(b.len()));
+                a.cmp(b)
+            }
             (Value::List(a), Value::List(b)) | (Value::Tuple(a), Value::Tuple(b)) => orders(a, b),
             (Value::Record(a), Value::Record(b)) => orders(&a.fields, &b.fields),
             (Value::Enum(a), Value::Enum(b)) => a.variant.cmp(&b.variant).then_with(|| orders(&a.args, &b.args)),
@@ -90,10 +121,91 @@ impl Value {
             _ => Ordering::Equal,
         }
     }
+
+    /// What `<` and its relatives use, while a program runs and in constants. It follows IEEE inside of lists and tuples too: a Float that is
+    /// not a number has no order, so every comparison with it is false, and -0.0 equals 0.0.
+    pub fn compare(&self, other: &Value) -> Option<Ordering> {
+        match (self, other) {
+            (Value::Float(a), Value::Float(b)) => a.partial_cmp(b),
+            (Value::List(a), Value::List(b)) | (Value::Tuple(a), Value::Tuple(b)) => {
+                clock::values(a.len().min(b.len()));
+                for (a, b) in a.iter().zip(b.iter()) {
+                    match a.compare(b) {
+                        Some(Ordering::Equal) => {}
+                        other => return other,
+                    }
+                }
+                Some(a.len().cmp(&b.len()))
+            }
+            _ => Some(self.order(other)),
+        }
+    }
+}
+
+/// NaN comes after every other Float, and all NaN are equal here. Their sign counts for nothing, because processors choose it: `0.0 / 0.0`
+/// has another one on x86-64 than on arm64. -0.0 comes before 0.0.
+fn order_floats(a: f64, b: f64) -> Ordering {
+    match (a.is_nan(), b.is_nan()) {
+        (false, false) => a.total_cmp(&b),
+        (a, b) => a.cmp(&b),
+    }
 }
 
 fn orders(a: &[Value], b: &[Value]) -> Ordering {
+    clock::values(a.len().min(b.len()));
     a.iter().zip(b).map(|(x, y)| x.order(y)).find(|o| o.is_ne()).unwrap_or_else(|| a.len().cmp(&b.len()))
+}
+
+/// Measures values, and looks at each part once.
+#[derive(Default)]
+pub struct Measure {
+    known: Seen<Size>,
+    /// The values that were looked at
+    pub looked: usize,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub struct Size {
+    /// How many values that hold others are inside of each other, an empty one too. A text has none.
+    pub levels: usize,
+    /// All values in it, counted as often as they are there
+    pub values: usize,
+}
+
+impl Measure {
+    /// None when it has more levels than `most`. Goes no deeper than that.
+    pub fn of(&mut self, value: &Value, most: usize) -> Option<Size> {
+        let (items, one): (&[Value], Option<&Value>) = match value {
+            Value::List(items) | Value::Tuple(items) => (items, None),
+            Value::Map(_) => (&[], None),
+            Value::Record(r) => (&r.fields, None),
+            Value::Enum(e) => (&e.args, None),
+            Value::Some(v) | Value::Ok(v) | Value::Err(v) => (&[], Some(v)),
+            _ => return Some(Size { levels: 0, values: 1 }),
+        };
+        let left = most.checked_sub(1)?;
+        let shared = value.shared();
+        if let Some(size) = shared.and_then(|at| self.known.get(&at)) {
+            return Some(*size).filter(|size| size.levels <= most);
+        }
+        let mut whole = Size { levels: 0, values: 1 };
+        let mut add = |me: &mut Self, part: &Value| -> Option<()> {
+            let size = me.of(part, left)?;
+            whole = Size { levels: whole.levels.max(size.levels), values: whole.values.saturating_add(size.values) };
+            Some(())
+        };
+        self.looked += items.len();
+        items.iter().chain(one).try_for_each(|part| add(self, part))?;
+        if let Value::Map(map) = value {
+            self.looked += map.len();
+            map.values().try_for_each(|part| add(self, part))?;
+        }
+        whole.levels += 1;
+        if let Some(at) = shared {
+            self.known.insert(at, whole);
+        }
+        Some(whole)
+    }
 }
 
 /// Different kinds are never equal: `1` is not `"1"`, and null is not `"null"`. Functions are never equal. Only `1` and `1.0` are, which
@@ -101,21 +213,36 @@ fn orders(a: &[Value], b: &[Value]) -> Ordering {
 impl PartialEq for Value {
     fn eq(&self, other: &Value) -> bool {
         use Value::*;
+        // Those of another length are different at once.
+        let bytes = |a: usize, b: usize| {
+            a == b && {
+                clock::bytes(a);
+                true
+            }
+        };
+        let values = |a: usize, b: usize| {
+            a == b && {
+                clock::values(a);
+                true
+            }
+        };
         match (self, other) {
             (Unit, Unit) | (None, None) | (Null, Null) => true,
             (Bool(a), Bool(b)) => a == b,
             (Int(a), Int(b)) => a == b,
             (Float(a), Float(b)) => a == b,
             (Int(a), Float(b)) | (Float(b), Int(a)) => whole(*b) == Option::Some(*a),
-            (Str(a), Str(b)) => a == b,
-            (Bytes(a), Bytes(b)) => a == b,
+            (Str(a), Str(b)) => bytes(a.len(), b.len()) && a == b,
+            (Bytes(a), Bytes(b)) => bytes(a.len(), b.len()) && a == b,
             (Ptr(a), Ptr(b)) => a == b,
             (Open(_, a), Open(_, b)) => a == b,
             (Range(a, b), Range(c, d)) => (a, b) == (c, d),
-            (List(a), List(b)) | (Tuple(a), Tuple(b)) => a == b,
-            (Map(a), Map(b)) => a == b,
-            (Record(a), Record(b)) => a.names == b.names && a.fields == b.fields,
-            (Enum(a), Enum(b)) => a.of.name == b.of.name && a.variant == b.variant && a.args == b.args,
+            (List(a), List(b)) | (Tuple(a), Tuple(b)) => values(a.len(), b.len()) && a == b,
+            (Map(a), Map(b)) => values(a.len(), b.len()) && a == b,
+            (Record(a), Record(b)) => values(a.fields.len(), b.fields.len()) && a.names == b.names && a.fields == b.fields,
+            (Enum(a), Enum(b)) => {
+                values(a.args.len(), b.args.len()) && a.of.name == b.of.name && a.variant == b.variant && a.args == b.args
+            }
             (Some(a), Some(b)) | (Ok(a), Ok(b)) | (Err(a), Err(b)) => a == b,
             _ => false,
         }
@@ -141,7 +268,10 @@ impl Hash for Key {
             match value {
                 Value::Bool(b) => (0u8, b).hash(state),
                 Value::Int(i) => (1u8, i).hash(state),
-                Value::Str(s) => (2u8, s).hash(state),
+                Value::Str(s) => {
+                    clock::bytes(s.len());
+                    (2u8, s).hash(state)
+                }
                 Value::Tuple(items) => {
                     (3u8, items.len()).hash(state);
                     items.iter().for_each(|item| feed(item, state));
@@ -218,7 +348,47 @@ mod tests {
     }
 
     #[test]
+    fn parts_that_are_shared_are_measured_once() {
+        let of = |value: &Value| Measure::default().of(value, 100);
+        assert_eq!(of(&Value::Int(1)), Some(Size { levels: 0, values: 1 }));
+        assert_eq!(of(&Value::list(vec![])), Some(Size { levels: 1, values: 1 }));
+        let twice = (0..100).fold(Value::Int(1), |v, _| Value::list(vec![v.clone(), v]));
+        assert_eq!(of(&twice), Some(Size { levels: 100, values: usize::MAX }));
+        assert_eq!(of(&Value::some(twice)), None);
+        // The deep place comes first, and then the same part where it is not deep.
+        let part = Value::list(vec![Value::Int(1)]);
+        let both = Value::list(vec![Value::list(vec![part.clone()]), part]);
+        assert_eq!((of(&both), Measure::default().of(&both, 2)), (Some(Size { levels: 3, values: 6 }), None));
+    }
+
+    #[test]
     fn big_numbers_keep_their_value() {
         assert_eq!(Value::Int(9007199254740993).order(&Value::Int(9007199254740992)), Ordering::Greater);
+    }
+
+    #[test]
+    fn nan_is_the_last_float_in_the_order() {
+        let nans = [0x7FF8000000000000, 0xFFF8000000000000, 0x7FF0000000000001, 0xFFFFFFFFFFFFFFFF].map(f64::from_bits);
+        let list = |x: f64| Value::list(vec![Value::Float(x), Value::Int(1)]);
+        let record = |x: f64| {
+            let names = [Arc::from("a"), Arc::from("b")].into();
+            Value::Record(Arc::new(Record { name: None, names, fields: vec![Value::some(Value::Float(x)), Value::Int(1)] }))
+        };
+        for nan in nans {
+            for other in [f64::NEG_INFINITY, -1.0, -0.0, 0.0, 1.0, f64::INFINITY] {
+                assert_eq!(Value::Float(nan).order(&Value::Float(other)), Ordering::Greater);
+                assert_eq!(Value::Float(other).order(&Value::Float(nan)), Ordering::Less);
+                assert_eq!(list(nan).order(&list(other)), Ordering::Greater);
+                assert_eq!(record(other).order(&record(nan)), Ordering::Less);
+            }
+            for same in nans {
+                assert_eq!(Value::Float(nan).order(&Value::Float(same)), Ordering::Equal);
+                assert_eq!(record(nan).order(&record(same)), Ordering::Equal);
+                // Then the next item decides.
+                let pair = |x: f64, n: i64| Value::Tuple(Arc::new(vec![Value::Float(x), Value::Int(n)]));
+                assert_eq!(pair(nan, 1).order(&pair(same, 2)), Ordering::Less);
+            }
+        }
+        assert_eq!(Value::Float(-0.0).order(&Value::Float(0.0)), Ordering::Less);
     }
 }

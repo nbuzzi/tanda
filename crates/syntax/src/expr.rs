@@ -369,7 +369,7 @@ impl<'a> Parser<'a> {
                 self.bump();
                 return self.lambda();
             }
-            (_, Tok::Word("!")) if matches!(self.peek(2), Tok::Word("(" | "[" | "{")) => return self.macro_(name),
+            (_, Tok::Word("!")) if self.is_macro() && matches!(self.peek(2), Tok::Word("(" | "[" | "{")) => return self.macro_(name),
             (_, Tok::Word("::")) => return self.path(),
             (_, Tok::Word("{")) if !self.place.head => {
                 let ty = self.name("a name")?;
@@ -656,10 +656,15 @@ impl<'a> Parser<'a> {
         Ok(expr(ExprKind::Match { value, arms }, self.since(span)))
     }
 
+    /// Is this name written together with the `!` behind it? `assert !(x)` asserts that `x` is false, `print !(x)` is no `print!(x)`, and in
+    /// the next line a `!` begins another statement.
+    fn is_macro(&self) -> bool {
+        self.is_ahead(1, "!") && self.ahead(1).span.start == self.span().end
+    }
+
     /// `assert x > 0, "message"`, with or without parentheses
     fn assert(&mut self) -> P<Expr> {
-        // `assert !x` asserts that `x` is false. Only written together it is the macro.
-        if self.is_ahead(1, "!") && self.ahead(1).span.start == self.span().end {
+        if self.is_macro() {
             return self.macro_("assert");
         }
         let span = self.bump().span;

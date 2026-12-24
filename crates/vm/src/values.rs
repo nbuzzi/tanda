@@ -2,16 +2,12 @@
 use crate::code::{How, StepCode};
 use crate::Limits;
 use std::cmp::Ordering;
-use std::collections::HashMap;
 use std::fmt::{self, Write};
 use std::mem::take;
 use std::sync::{Arc, OnceLock};
 use tanda_core::ast::BinOp;
-use tanda_core::value::{Key, Map, Record};
-use tanda_core::{Error, Value};
-
-/// Json data nested deeper than this is refused, like when it is read.
-const MAX_NESTED: usize = 256;
+use tanda_core::value::{Key, Map, Measure, Record, MAX_LEVELS};
+use tanda_core::{clock, Error, Value};
 
 /// An error in a box, so that the result of what cannot fail most of the time stays small.
 pub type Fault = Box<Error>;
@@ -138,6 +134,10 @@ pub fn slice(from: &Value, range: &Value) -> Result<Value, Fault> {
         };
         error("R002", format!("{a}..{b} is outside of {what} of {len}{hint}"))
     };
+    if let Value::Str(text) = from {
+        // Where a character is depends on all of them before it.
+        clock::bytes(text.len());
+    }
     let bounds = |len: usize| (0 <= a && a <= b && b <= len as i64).then_some(a as usize..b as usize);
     match from {
         Value::List(items) => Ok(Value::list(items[bounds(items.len()).ok_or_else(|| outside(items.len(), "a list"))?].to_vec())),
@@ -155,23 +155,6 @@ pub fn slice(from: &Value, range: &Value) -> Result<Value, Fault> {
             Ok(Value::str(&text[start..end]))
         }
         other => Err(error("R002", format!("{} has no parts", kind(other)))),
-    }
-}
-
-/// `<` and the like inside of lists and tuples. A Float that is not a number has no order, so every comparison with it is false.
-pub fn compare(a: &Value, b: &Value) -> Option<Ordering> {
-    match (a, b) {
-        (Value::Float(a), Value::Float(b)) => a.partial_cmp(b),
-        (Value::List(a), Value::List(b)) | (Value::Tuple(a), Value::Tuple(b)) => {
-            for (a, b) in a.iter().zip(b.iter()) {
-                match compare(a, b) {
-                    Some(Ordering::Equal) => {}
-                    other => return other,
-                }
-            }
-            Some(a.len().cmp(&b.len()))
-        }
-        _ => Some(a.order(b)),
     }
 }
 
@@ -243,7 +226,7 @@ pub fn set(
     if let (None, Some((StepCode::Index(r), first))) = (op, path.split_last()) {
         if let Value::Map(map) = walk(root, first, regs, cost)? {
             entries(map, cost).insert(Key(regs[*r as usize].clone()), value);
-            return Ok(());
+            return if map.len() > limits.items { Err(too_large(limits.items)) } else { Ok(()) };
         }
     }
     let place = walk(root, path, regs, cost)?;
@@ -373,76 +356,15 @@ pub fn set_field(value: &mut Value, i: usize, new: Value) -> Result<(), Fault> {
     Ok(())
 }
 
-/// Refuses Json data of more than `MAX_NESTED` levels, when `above` levels are around it. Everything that goes through data calls itself
-/// for each level, so nothing deeper may ever exist: a stack of the documented size would not be enough to free it. Adds to `cost`
-/// the work of looking.
+/// Refuses Json data of more than `MAX_LEVELS` levels, when `above` levels are around it. Adds to `cost` the work of looking.
 pub fn nested(value: &Value, above: usize, cost: &mut usize) -> Result<(), Fault> {
     if !matches!(value, Value::List(_) | Value::Map(_)) {
         return Ok(());
     }
-    let mut levels = Levels { known: HashMap::new(), seen: 0 };
-    let found = levels.of(value, MAX_NESTED.saturating_sub(above));
-    *cost += levels.seen / 32;
-    found.map(drop).ok_or_else(|| error("R009", format!("data nested more than {MAX_NESTED} levels")))
-}
-
-struct Levels {
-    /// Of lists and maps that are there more than once. Without this `j = [j, j]` would take twice as long each time.
-    known: HashMap<*const (), usize>,
-    seen: usize,
-}
-
-impl Levels {
-    /// None when there are more than `left`.
-    fn of(&mut self, value: &Value, left: usize) -> Option<usize> {
-        let (at, shared) = match value {
-            Value::List(items) => (Arc::as_ptr(items).cast::<()>(), Arc::strong_count(items) > 1),
-            Value::Map(map) => (Arc::as_ptr(map).cast(), Arc::strong_count(map) > 1),
-            _ => return Some(0),
-        };
-        if left == 0 {
-            return None;
-        }
-        if let Some(levels) = self.known.get(&at).filter(|_| shared) {
-            return Some(*levels).filter(|levels| *levels <= left);
-        }
-        let mut most = 0;
-        match value {
-            Value::List(items) => {
-                self.seen += items.len();
-                for item in items.iter() {
-                    most = most.max(self.of(item, left - 1)?);
-                }
-            }
-            Value::Map(map) => {
-                self.seen += map.len();
-                for item in map.values() {
-                    most = most.max(self.of(item, left - 1)?);
-                }
-            }
-            _ => {}
-        }
-        if shared {
-            self.known.insert(at, most + 1);
-        }
-        Some(most + 1)
-    }
-}
-
-/// Whether some part is deeper than `left` levels.
-pub fn deeper(value: &Value, left: usize) -> bool {
-    if left == 0 {
-        return true;
-    }
-    let all = |items: &[Value]| items.iter().any(|v| deeper(v, left - 1));
-    match value {
-        Value::List(items) | Value::Tuple(items) => all(items),
-        Value::Map(map) => map.values().any(|v| deeper(v, left - 1)),
-        Value::Record(r) => all(&r.fields),
-        Value::Enum(e) => all(&e.args),
-        Value::Some(v) | Value::Ok(v) | Value::Err(v) => deeper(v, left - 1),
-        _ => false,
-    }
+    let mut measure = Measure::default();
+    let found = measure.of(value, MAX_LEVELS.saturating_sub(above));
+    *cost += measure.looked / 32;
+    found.map(drop).ok_or_else(|| error("R009", format!("data nested more than {MAX_LEVELS} levels")))
 }
 
 /// The end of `sort_by` and its relatives, when the key of every item is known.
@@ -459,7 +381,11 @@ pub fn combine(how: How, list: Arc<Vec<Value>>, keys: Arc<Vec<Value>>) -> Result
                     pairs.sort_unstable();
                     order.iter_mut().zip(pairs).for_each(|(o, (_, i))| *o = i);
                 }
-                None => order.sort_by(|a, b| tanda_std::compare(&keys[*a as usize], &keys[*b as usize])),
+                None => order.sort_by(|a, b| {
+                    // Many short comparisons take long too.
+                    clock::work(1);
+                    tanda_std::compare(&keys[*a as usize], &keys[*b as usize])
+                }),
             }
             let mut items = taken(list);
             Value::list(order.into_iter().map(|i| take_value(&mut items[i as usize])).collect())

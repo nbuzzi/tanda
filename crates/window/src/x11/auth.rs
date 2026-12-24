@@ -5,6 +5,8 @@ use std::io::{ErrorKind, Read};
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// `host:number.screen`. Without a host it is this computer.
@@ -39,7 +41,10 @@ pub(super) fn connect(end: Instant) -> Result<(Box<dyn Stream>, usize, Login), E
         None => {
             // A server that hangs accepts nobody, and when enough others wait for it, this would wait for ever.
             let path = format!("/tmp/.X11-unix/X{}", found.number);
-            (Box::new(in_time(left(end, "it does not answer")?, || UnixStream::connect(path)).map_err(fail)?), None)
+            static TRIES: Tries<UnixStream> = Tries::new();
+            let socket = path.clone();
+            let time = left(end, "it does not answer")?;
+            (Box::new(TRIES.in_time(&path, time, || UnixStream::connect(socket)).map_err(fail)?), None)
         }
         Some(host) => {
             let port = found
@@ -76,11 +81,41 @@ pub(crate) fn first<A, T>(addresses: &[A], end: Instant, connect: impl Fn(&A, Du
     Err(last)
 }
 
-/// Does something that has no limit of its own on another thread, and waits only so long. What comes later is dropped there.
-pub(crate) fn in_time<T: Send + 'static>(time: Duration, work: impl FnOnce() -> std::io::Result<T> + Send + 'static) -> std::io::Result<T> {
-    let (done, wait) = std::sync::mpsc::channel();
-    std::thread::Builder::new().spawn(move || done.send(work()))?;
-    wait.recv_timeout(time).unwrap_or_else(|_| Err(ErrorKind::TimedOut.into()))
+/// Does something that has no limit of its own on another thread, and waits only so long. The next one who wants the same goes on waiting
+/// for that thread, so that a program that tries again and again does not fill the memory with them.
+pub(crate) struct Tries<T>(Mutex<Vec<(String, Receiver<std::io::Result<T>>)>>);
+
+impl<T: Send + 'static> Tries<T> {
+    pub const fn new() -> Tries<T> {
+        Tries(Mutex::new(vec![]))
+    }
+
+    pub fn in_time(&self, name: &str, time: Duration, work: impl FnOnce() -> std::io::Result<T> + Send + 'static) -> std::io::Result<T> {
+        let tries = || self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let old = {
+            let mut tries = tries();
+            // What came when nobody waited is too old to be used.
+            tries.retain(|(_, wait)| matches!(wait.try_recv(), Err(TryRecvError::Empty)));
+            tries.iter().position(|(what, _)| what == name).map(|i| tries.swap_remove(i).1)
+        };
+        let wait = match old {
+            Some(wait) => wait,
+            None => {
+                let (done, wait) = std::sync::mpsc::channel();
+                std::thread::Builder::new().spawn(move || done.send(work()))?;
+                wait
+            }
+        };
+        match wait.recv_timeout(time) {
+            Ok(done) => done,
+            Err(e) => {
+                if e == RecvTimeoutError::Timeout {
+                    tries().push((name.into(), wait));
+                }
+                Err(ErrorKind::TimedOut.into())
+            }
+        }
+    }
 }
 
 /// The file of the keys, or nothing. It is small, and something else than a file could go on for ever.

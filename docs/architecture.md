@@ -110,8 +110,9 @@ A host that a program in Rust gives to `tanda-embed` may have a `Table` of its o
 
 ## Steps
 
-[SPEC.md](../SPEC.md) says in section 7 what a step is, and native code will have to count the same. So the count in `vm/src/exec.rs` depends on the program and its data, and on nothing that the machine decides. `pay` counts. `hurry` is for work
-that only comes from how the machine does something, such as copying a shared list: it brings the next look at the clock closer. An instruction that is a shortcut for several operations has to count what they would have counted, and
+[SPEC.md](../SPEC.md) says in section 7 what a step is, [steps.md](steps.md) says it for each node of the checked tree, and native code will have to count the same. So the count in `vm/src/exec.rs` depends on the program and its data, and on nothing that the machine decides. `pay` counts. `hurry` is for work
+that only comes from how the machine does something, such as copying a shared list: it brings the next look at the clock closer. One instruction can take long by itself, such as comparing two lists of lists. So `==`, orders, hashes and
+the loops of `std` over nested data say to `core/src/clock.rs` how much they do, and it looks at the clock from inside. An instruction that is a shortcut for several operations has to count what they would have counted, and
 `vm/tests/compare.rs` finds out when it does not.
 
 ## Files
@@ -158,6 +159,10 @@ care, and measure with `bench/agents`.
 
 - One value has a limit, and all memory together has none.
 - The limit of work is in seconds unless `--steps` is given, so the same program can end on one computer and not on another.
+- Some operations do not look at the clock before they end. The longest that are known: one regular expression over one text, where a match with groups in 200 MB takes some
+  seconds and more with a larger expression; reading JSON or YAML of hundreds of MB; and what frees the memory at the end. In a program built with `panic = "abort"`, comparing and sorting do not look at it either.
+- What a host says with `going`, such as that a call of the MCP server was cancelled, is asked between two operations. Inside of a long one only the time is looked at, so with `--seconds 0` it goes on until it is done.
+- The checker has no limit of time. Types inside of each other are the slowest that is known: `let a = [1]; let b = [a]; ...` with 1000 levels takes many seconds.
 - A file is read whole. A file larger than 100 MB is refused, and no option changes that.
 - The machine is an interpreter.
 - No crate is published for others to use, and their functions change without notice. `embed` is the one that is made for others.

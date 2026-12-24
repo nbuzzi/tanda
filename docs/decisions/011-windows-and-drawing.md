@@ -152,7 +152,7 @@ f"{time:.1} s"
   shall not open one without being asked. With `--plan` no window opens: it is R011, as for other things that cannot be planned.
 - **Time:** the limit of 60 s holds for a game too, and what `show` waits counts. A game is started with `tanda --seconds 0 --allow-window game.tanda`, and the error at the end of the time says so. `show` never waits longer than one frame, so the limit and Ctrl+C are seen at once. Without a
   window that is open, nothing about time is new.
-- **Steps:** drawing costs one step and the weight of its arguments, as any builtin of the host. The pixels are not counted, but they are bounded by the canvas. A polygon has at most 4096 corners.
+- **Steps:** drawing costs the weight of its arguments, as any builtin of the host: nothing for a rectangle, and 1 for each 1024 bytes of a text or 32 corners of a polygon. The pixels are not counted, but they are bounded by the canvas. A polygon has at most 4096 corners.
 - **The user closes it:** a good end. `is_open` is false from the next `show` on, and what the program still draws is no error, so its files are written. But a program that never asks would go on for ever without a limit of time. So `show` is R010 after 600 more
   calls, 10 seconds, and says what the loop has to look like.
 - **At the end of a run,** also after an error, the host closes the window. Files are written then, or by `save()`. The order is fixed, because a library may draw into the window: the last code of the program, the libraries (decision 015),

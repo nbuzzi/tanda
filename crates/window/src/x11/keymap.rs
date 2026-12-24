@@ -31,6 +31,10 @@ impl Keymap {
             let version = server.ask(Request::new(code, 0).u16(1).u16(0))?;
             if version.u8(1)? != 0 {
                 server.ask(Request::new(code, 21).u16(0x100).u16(0).u32(1).u32(1).u32(0).u32(0).u32(0))?;
+                // From here on the server tells of another keyboard or layout only in the way of the extension: a new keyboard (1), and a
+                // change of any part of the one that is there (2).
+                server.keyboard = Some(extension.u8(10)?);
+                server.send(Request::new(code, 1).u16(0x100).u16(1 | 2).u16(0).u16(1 | 2).u16(0xFF).u16(0xFF))?;
             }
         }
         let (first, last) = server.screen.keys;

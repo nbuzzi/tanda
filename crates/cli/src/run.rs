@@ -5,7 +5,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard};
-use tanda_core::{hir, Change, Diag, Error, Extern, Host, Need, Sources, Span, Type, Value};
+use std::time::{Duration, Instant};
+use tanda_core::{clock, hir, Change, Diag, Error, Extern, Host, Need, Sources, Span, Type, Value};
 use tanda_host::{Allow, LocalHost, Options, Project};
 use tanda_vm::Limits;
 
@@ -313,11 +314,14 @@ pub fn run<T: Send>(script: &Script, set: &Settings, mode: Mode, job: &Job, view
             Err(error) => return Report::refused(Problem::error(error, &sources).into()),
         };
         let door = Door(&host, job);
+        // Data whose parts are shared is small in memory and can be very long as a text.
+        let until = set.seconds.and_then(|seconds| Instant::now().checked_add(Duration::from_secs(seconds)));
+        let late = || Error::new("R009", format!("it took more than {} s to write the value of the program", set.seconds.unwrap_or(0)));
         let end = door
             .declare(&program.needs)
             .and_then(|()| job.begin(&host))
             .and_then(|()| tanda_vm::run(&program, &door, &limits(set)))
-            .and_then(|value| view(&value))
+            .and_then(|value| clock::within(until, || view(&value)).unwrap_or_else(|clock::Over| Err(late())))
             .and_then(|shown| job.last(|| host.commit()).map(|changes| (shown, changes)));
         let end = end.map_err(|error| failed(error, job, &sources));
         Report { printed: host.printed(), live: host.is_live(), stays: Stays::of(&host), end }
