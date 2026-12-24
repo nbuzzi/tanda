@@ -35,7 +35,7 @@ What you allow when you build it is all that it can ever do. Its user cannot add
 
 ```tanda check title="report.tanda"
 needs net("api.example.com"), write("report.json")
-write("report.json", get("https://api.example.com/today"));
+write("report.json", get("https://api.example.com/today").body);
 ```
 
 ```sh
