@@ -1,0 +1,212 @@
+//! A window of X11, spoken directly over its socket: no library is needed, and none is loaded. Desktops with Wayland answer it with
+//! Xwayland. `wire.rs` writes and reads the messages, `auth.rs` finds the server and the key to it, `keymap.rs` knows what keys type.
+//!
+//! The numbers are those of the documents "X Window System Protocol" and "The X Keyboard Extension: Protocol Specification".
+use crate::input::{push, Button, Event};
+use crate::window::{at_scale, Options, System};
+use crate::{Error, Key};
+use keymap::Keymap;
+use std::time::Duration;
+use wire::{Connection, Fields, Request};
+
+pub(crate) mod auth;
+pub(crate) mod keymap;
+pub(crate) mod wire;
+
+/// Longer than this no server needs for an answer.
+const PATIENCE: Duration = Duration::from_secs(10);
+
+// Atoms that every server has
+const ATOM: u32 = 4;
+const RESOURCE_MANAGER: u32 = 23;
+const STRING: u32 = 31;
+const WM_HINTS: u32 = 35;
+const WM_NAME: u32 = 39;
+const WM_NORMAL_HINTS: u32 = 40;
+const WM_SIZE_HINTS: u32 = 41;
+const WM_CLASS: u32 = 67;
+
+/// Key and button down and up, movement, changes of the window, focus
+const WANTED: u32 = 0x1 | 0x2 | 0x4 | 0x8 | 0x40 | 0x2_0000 | 0x20_0000;
+
+pub(crate) struct Client {
+    server: Connection,
+    window: u32,
+    brush: u32,
+    protocols: u32,
+    delete: u32,
+    net_name: u32,
+    utf8: u32,
+    keymap: Keymap,
+    out: Vec<u8>,
+}
+
+impl Client {
+    pub fn open(options: &Options) -> Result<Client, Error> {
+        let (stream, screen, key) = auth::connect(PATIENCE)?;
+        Client::start(Connection::start(stream, screen, key)?, options)
+    }
+
+    pub(crate) fn start(mut server: Connection, options: &Options) -> Result<Client, Error> {
+        let mut atom = |name: &str| -> Result<u32, Error> {
+            let answer = server.ask(Request::new(16, 0).u16(name.len() as u16).u16(0).bytes(name.as_bytes()))?;
+            answer.u32(8)
+        };
+        let (protocols, delete) = (atom("WM_PROTOCOLS")?, atom("WM_DELETE_WINDOW")?);
+        let (net_name, utf8) = (atom("_NET_WM_NAME")?, atom("UTF8_STRING")?);
+        let scale = density(&mut server)?;
+        let (width, height) = at_scale(options, scale, server.screen.size);
+        let keymap = Keymap::ask(&mut server)?;
+
+        let screen = server.screen.clone();
+        let (window, brush) = (server.id(1), server.id(2));
+        // Black behind everything, and the events that are wanted
+        let create = Request::new(1, 0).u32(window).u32(screen.root).u16(0).u16(0).u16(width as u16).u16(height as u16);
+        server.send(create.u16(0).u16(1).u32(0).u32(0x2 | 0x800).u32(screen.black).u32(WANTED))?;
+        server.send(Request::new(55, 0).u32(brush).u32(window).u32(0))?;
+        let mut client = Client { server, window, brush, protocols, delete, net_name, utf8, keymap, out: vec![] };
+        client.property(protocols, ATOM, 32, &delete.to_le_bytes())?;
+        client.property(WM_CLASS, STRING, 8, b"tanda\0tanda\0")?;
+        // It wants the keyboard.
+        client.words(WM_HINTS, WM_HINTS, &[1, 1, 0, 0, 0, 0, 0, 0, 0])?;
+        if !options.resizable {
+            let mut hints = [0; 18];
+            hints[0] = 0x10 | 0x20;
+            (hints[5], hints[6], hints[7], hints[8]) = (width, height, width, height);
+            client.words(WM_NORMAL_HINTS, WM_SIZE_HINTS, &hints)?;
+        }
+        client.title(&options.title)?;
+        client.server.send(Request::new(8, 0).u32(window))?;
+        // The answer to a question comes after the errors of everything before it.
+        client.server.ask(Request::new(43, 0))?;
+        client.server.events.push_front(Event::Scaled(scale).into());
+        client.server.events.push_front(Event::Resized { width, height }.into());
+        Ok(client)
+    }
+
+    fn property(&mut self, name: u32, kind: u32, bits: u8, data: &[u8]) -> Result<(), Error> {
+        let units = data.len() / (bits as usize / 8);
+        self.server.send(Request::new(18, 0).u32(self.window).u32(name).u32(kind).bytes(&[bits, 0, 0, 0]).u32(units as u32).bytes(data))
+    }
+
+    fn words(&mut self, name: u32, kind: u32, words: &[u32]) -> Result<(), Error> {
+        let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        self.property(name, kind, 32, &bytes)
+    }
+
+    fn event(&mut self, packet: &[u8], events: &mut Vec<Event>) -> Result<(), Error> {
+        let detail = packet.u8(1)?;
+        match packet.u8(0)? & 0x7F {
+            2 => {
+                if let Some(key) = Key::from_linux(u32::from(detail).wrapping_sub(8)) {
+                    push(events, Event::KeyDown(key));
+                }
+                for c in self.keymap.typed(detail, packet.u16(28)?).into_iter().flatten() {
+                    push(events, Event::Typed(c));
+                }
+            }
+            3 => {
+                if let Some(key) = Key::from_linux(u32::from(detail).wrapping_sub(8)) {
+                    push(events, Event::KeyUp(key));
+                }
+            }
+            kind @ (4 | 5) => {
+                let down = kind == 4;
+                let button = match detail {
+                    1 => Button::Left,
+                    2 => Button::Middle,
+                    3 => Button::Right,
+                    // The wheel is four buttons, each step a click.
+                    4..=7 if down => {
+                        let (x, y) = [(0.0, 1.0), (0.0, -1.0), (-1.0, 0.0), (1.0, 0.0)][usize::from(detail - 4)];
+                        push(events, Event::Wheel { x, y });
+                        return Ok(());
+                    }
+                    _ => return Ok(()),
+                };
+                push(events, moved(packet)?);
+                push(events, if down { Event::ButtonDown(button) } else { Event::ButtonUp(button) });
+            }
+            6 => push(events, moved(packet)?),
+            // Not when the focus went to a part of the window, or only follows the mouse
+            9 if !matches!(detail, 2 | 5..) => push(events, Event::Focused(true)),
+            10 if !matches!(detail, 2 | 5..) => {
+                self.keymap.forget();
+                push(events, Event::Focused(false));
+            }
+            17 if packet.u32(8)? == self.window => push(events, Event::Closed),
+            22 if packet.u32(8)? == self.window => {
+                push(events, Event::Resized { width: packet.u16(20)?.into(), height: packet.u16(22)?.into() });
+            }
+            33 if packet.u32(8)? == self.protocols && packet.u32(12)? == self.delete => push(events, Event::Closed),
+            // Another keyboard, or another layout
+            34 if packet.u8(4)? != 2 => self.keymap = Keymap::ask(&mut self.server)?,
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+fn moved(packet: &[u8]) -> Result<Event, Error> {
+    let at = |offset: usize| packet.u16(offset).map(|v| f64::from(v as i16) + 0.5);
+    Ok(Event::MouseMoved { x: at(24)?, y: at(26)? })
+}
+
+/// Desktops write the density into the resources of the server, as `Xft.dpi`.
+fn density(server: &mut Connection) -> Result<f64, Error> {
+    let root = server.screen.root;
+    let answer = server.ask(Request::new(20, 0).u32(root).u32(RESOURCE_MANAGER).u32(STRING).u32(0).u32(1 << 16))?;
+    Ok(scale_from(&String::from_utf8_lossy(answer.get(32..).unwrap_or_default())))
+}
+
+pub(crate) fn scale_from(resources: &str) -> f64 {
+    let dpi = resources.lines().find_map(|line| line.strip_prefix("Xft.dpi:")?.trim_matches(['\0', ' ', '\t']).parse::<f64>().ok());
+    // Something else is a mistake and not a screen.
+    dpi.filter(|d| (48.0..=960.0).contains(d)).map_or(1.0, |d| d / 96.0)
+}
+
+impl System for Client {
+    fn events(&mut self, events: &mut Vec<Event>) -> Result<(), Error> {
+        self.server.read()?;
+        while let Some(next) = self.server.events.pop_front() {
+            match next {
+                wire::Incoming::Event(event) => push(events, event),
+                wire::Incoming::Packet(packet) => self.event(&packet, events)?,
+            }
+        }
+        Ok(())
+    }
+
+    fn show(&mut self, pixels: &[u32], width: u32, height: u32) -> Result<(), Error> {
+        // As many rows at once as fit into one message
+        let room = self.server.longest - 24;
+        let rows = (room / (width as usize * 4)).max(1);
+        self.out.clear();
+        for (part, some) in pixels.chunks(rows * width as usize).enumerate() {
+            let (top, high) = ((part * rows) as u16, (some.len() / width as usize) as u16);
+            let words = 6 + some.len() as u32;
+            let Ok(words) = u16::try_from(words) else { return Err(Error::Limit(format!("{width} by {height} is too big to be shown"))) };
+            self.out.extend([72, 2]);
+            self.out.extend(words.to_le_bytes());
+            self.out.extend([self.window, self.brush].iter().flat_map(|v| v.to_le_bytes()));
+            self.out.extend([width as u16, high, 0, top].iter().flat_map(|v| v.to_le_bytes()));
+            self.out.extend([0, self.server.screen.depth, 0, 0]);
+            let start = self.out.len();
+            self.out.resize(start + some.len() * 4, 0);
+            let big = self.server.screen.big_endian;
+            for (to, pixel) in self.out[start..].as_chunks_mut::<4>().0.iter_mut().zip(some) {
+                *to = if big { pixel.to_be_bytes() } else { pixel.to_le_bytes() };
+            }
+            self.server.count();
+        }
+        self.server.write(&self.out)
+    }
+
+    fn title(&mut self, title: &str) -> Result<(), Error> {
+        let title: String = title.chars().filter(|c| !c.is_control()).take(1000).collect();
+        // The old property knows only Latin-1.
+        let old: Vec<u8> = title.chars().map(|c| u8::try_from(c).unwrap_or(b'?')).collect();
+        self.property(WM_NAME, STRING, 8, &old)?;
+        self.property(self.net_name, self.utf8, 8, title.as_bytes())
+    }
+}
