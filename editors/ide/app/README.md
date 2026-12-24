@@ -25,6 +25,7 @@ It is a workspace of its own, so that nobody needs the libraries of a window to 
 - Settings, trust and unsaved text are where `docs/ide-host.md` says. Size of the window and the data of the browser inside are in `%LOCALAPPDATA%\Tanda\window`, or in `~/.local/share/tanda/window`. **Portable:** when there
   is a folder `data` beside the program, all of it is there.
 - The command `tanda` is beside the program. It is the language server, and what agents start. An AppImage is at another place each time, so it copies `tanda` to `~/.local/share/tanda/window/bin`.
+- An AppImage has variables for its own libraries. The terminal, and programs that a Tanda program starts, get theirs without them (`crates/host/src/appimage.rs`).
 - The page has a strict content policy, with Trusted Types. It cannot go to another address, open windows or download.
 
 ## Tests

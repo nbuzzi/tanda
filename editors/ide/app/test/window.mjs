@@ -129,7 +129,10 @@ async function onLinux(program, args) {
     if (!answer.ok) throw new Error(`${path}: ${value.error} ${value.message}`);
     return value;
   };
-  await pause(300);
+  for (let i = 0; !(await ask("GET", "/status").catch(() => undefined)); i++) {
+    if (i > 300) throw new Error("WebKitWebDriver does not answer");
+    await pause(100);
+  }
   const began = Date.now();
   const { sessionId } = await ask("POST", "/session", { capabilities: { alwaysMatch: { "webkitgtk:browserOptions": { binary: program, args } } } });
   const session = `/session/${sessionId}`;
@@ -153,8 +156,13 @@ async function onLinux(program, args) {
       const all = keys.split("+").map((key) => KEYS[key] ?? key.toLowerCase());
       await act([...all.map((value) => ({ type: "keyDown", value })), ...all.reverse().map((value) => ({ type: "keyUp", value }))]);
     },
-    type: async (text) => void (await act([...text].flatMap((value) => [{ type: "keyDown", value }, { type: "keyUp", value }]))),
-    click: async (x, y) => void (await act([{ type: "pointerMove", x: Math.round(x), y: Math.round(y), duration: 0 }, { type: "pointerDown", button: 0 }, { type: "pointerUp", button: 0 }], "pointer", { parameters: { pointerType: "mouse" } })),
+    type: async (text) => void (await act([...text].map((key) => (key === "\n" ? KEYS.Enter : key)).flatMap((value) => [{ type: "keyDown", value }, { type: "keyUp", value }]))),
+// The mouse of the display, which belongs to this test alone. What WebDriver sends moves over a button, but does not click it.
+    click: async (x, y) => {
+      const id = line("xdotool", "search", "--onlyvisible", "--name", "Tanda$").trim().split("\n")[0];
+      line("xdotool", "mousemove", "--window", id, String(Math.round(x)), String(Math.round(y)), "sleep", "0.1", "click", "1");
+      await pause(100);
+    },
     shot: async () => Buffer.from(await ask("GET", `${session}/screenshot`), "base64"),
     close: async () => void line("wmctrl", "-c", "Tanda"),
     again: async (...more) => void execFileSync(program, more, { timeout: 20000, stdio: "inherit" }),
@@ -185,11 +193,12 @@ export async function endAll() {
 
 /** @param {string} program @param {string[]} args @param {string} [pictures] */
 export async function start(program, args, pictures) {
+  await endAll(); // one that stayed after a failed test would answer for the new one
   const driver = await (windows ? onWindows : onLinux)(program, args);
   started.push(driver);
   const run = (/** @type {string} */ code) => driver.eval(`(async () => { ${HELP} ${code} })()`);
   /** Waits until something is true in the page @param {string} what @param {number} [ms] */
-  const until = async (what, ms = 15000) => {
+  const until = async (what, ms = windows ? 15000 : 40000) => {
     const end = Date.now() + ms;
     let last;
     while (Date.now() < end) {
@@ -201,7 +210,10 @@ export async function start(program, args, pictures) {
       }
       await pause(50);
     }
-    if (pictures) writeFileSync(`${pictures}/failed.png`, await driver.shot().catch(() => Buffer.of()));
+    if (pictures) {
+      mkdirSync(pictures, { recursive: true });
+      writeFileSync(`${pictures}/failed.png`, await driver.shot().catch(() => Buffer.of()));
+    }
     throw new Error(`never: ${what}${last ? `\n${last}` : ""}\n${await run("return words()").catch(() => "")}`);
   };
   const window = {

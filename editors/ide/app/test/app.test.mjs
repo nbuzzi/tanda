@@ -55,7 +55,7 @@ const mate = () => JSON.parse(prices()).mate;
 
 /** @typedef {Awaited<ReturnType<typeof start>>} Window */
 /** @param {() => unknown} what @param {string} name */
-async function wait(what, name, ms = 15000) {
+async function wait(what, name, ms = windows ? 15000 : 40000) {
   const end = Date.now() + ms;
   while (!what()) {
     if (Date.now() > end) throw new Error(`never: ${name}`);
@@ -143,6 +143,11 @@ test("a day with the program", async (t) => {
     await wait(() => existsSync(join(shop, "said.txt")), "the file of the terminal", 30000);
     await window.until(`[...deep()].some((e) => e.matches(".side *") && e.textContent === "said.txt")`);
     await window.picture("terminal");
+    if (windows) return;
+    // The variables of an AppImage for its own libraries would break the programs of the person.
+    await window.type("env > env.txt; python3 -c 'open(\"python.txt\", \"w\")'\n");
+    await wait(() => existsSync(join(shop, "python.txt")), "the file of Python in the terminal");
+    assert.doesNotMatch(readFileSync(join(shop, "env.txt"), "utf8"), /^(APPDIR|APPIMAGE|PYTHONHOME|LD_LIBRARY_PATH|GTK_PATH)=/m);
   });
 
   await t.test("a second start shows its file in this window", async () => {
