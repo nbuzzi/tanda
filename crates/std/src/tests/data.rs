@@ -482,3 +482,29 @@ fn plain_rows_of_csv_are_read_as_rows_in_quotes() {
     }
     assert!(good > 5000 && refused > 5000, "{good} {refused}");
 }
+
+#[test]
+fn csv_shares_the_texts_of_a_column() {
+    let sale = shape(Some("Sale"), &[("region", Type::Str), ("id", Type::Str), ("units", Type::Int)]);
+    let rows: Vec<String> = (0..2000).map(|n| format!("id-{n},{},{}", ["north", "south", "", "ñ"][n % 4], n % 7)).collect();
+    let text = format!("id,region,units\n{}\n", rows.join("\n"));
+    let expected = (0..2000).map(|n| record(&sale, vec![s(["north", "south", "", "ñ"][n % 4]), s(&format!("id-{n}")), i(n as i64 % 7)]));
+    let found = read("csv", &text, &sale).unwrap();
+    assert_eq!(found, l(expected));
+    let Value::List(found) = found else { panic!() };
+    let region = |n: usize| -> Arc<str> {
+        let Value::Record(r) = &found[n] else { panic!() };
+        let Value::Str(text) = &r.fields[0] else { panic!() };
+        text.clone()
+    };
+    assert!(Arc::ptr_eq(&region(0), &region(1996)) && Arc::ptr_eq(&region(3), &region(7)) && !Arc::ptr_eq(&region(0), &region(1)));
+    // Without a type the rows are maps with the columns in the order of the header, and long texts are read as any other.
+    let long = "x".repeat(40);
+    let text = format!("b,a\n1,{long}\n\"2\",{long}\n3,\n");
+    let pair = |b: &str, a: &str| m([(s("b"), s(b)), (s("a"), s(a))]);
+    same_data(&call("str.csv", &[s(&text)]), &l([pair("1", &long), pair("2", &long), pair("3", "")]), &text);
+    let Value::List(rows) = call("str.csv", &[s(&text)]) else { panic!() };
+    let Value::Map(map) = &rows[1] else { panic!() };
+    assert_eq!((map.get_index_of(&Key(s("b"))), map.get_index_of(&Key(s("a"))), map.get(&Key(s("c")))), (Some(0), Some(1), None));
+    assert_eq!(map.capacity(), 2, "a row has room for its columns and no more");
+}

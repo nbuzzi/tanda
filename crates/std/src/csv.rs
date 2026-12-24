@@ -42,7 +42,7 @@ impl<'a> Reader<'a> {
     /// The next row as the record that it is, when nothing about it is unusual: no field in quotes, as many fields as the header has,
     /// and every value of the kind that its field wants. Any other row is left where it is, for `row` and what comes after it to read
     /// or to refuse. A field that has no column is an Option, which was looked at with the header, and stays None.
-    fn record(&mut self, fields: &Fields, places: &[Option<usize>]) -> Option<Value> {
+    fn record(&mut self, fields: &Fields, places: &[Option<usize>], columns: &mut [Column]) -> Option<Value> {
         let (text, bytes) = (self.text, self.text.as_bytes());
         while let Some(b'\n' | b'\r') = bytes.get(self.pos) {
             self.end_of_line();
@@ -52,13 +52,13 @@ impl<'a> Reader<'a> {
         }
         let mut values = vec![Value::None; fields.plans.len()];
         let mut start = self.pos;
-        for (n, place) in places.iter().enumerate() {
+        for (n, (place, column)) in places.iter().zip(columns).enumerate() {
             if bytes.get(start) == Some(&b'"') {
                 return None;
             }
             let end = scan::in_csv(bytes, start);
             if let Some(i) = place {
-                values[*i] = field(&text[start..end], &fields.plans[*i]).ok()?;
+                values[*i] = field(&text[start..end], &fields.plans[*i], column).ok()?;
             }
             let last = n + 1 == places.len();
             match bytes.get(end) {
@@ -128,6 +128,46 @@ enum Row<'a> {
     Map(&'a Plan<'a>),
 }
 
+/// How many texts a column keeps.
+const KEPT: usize = 256;
+/// After this many fields a column that found few of them again keeps nothing more.
+const TRIAL: u32 = 256;
+
+/// The texts that a column had lately. A column of few different texts, such as a country, has one text for all rows that share it.
+#[derive(Default)]
+struct Column {
+    kept: Vec<Option<Arc<str>>>,
+    tries: u32,
+    hits: u32,
+    off: bool,
+}
+
+impl Column {
+    fn text(&mut self, text: &str) -> Arc<str> {
+        if self.off || text.len() > 32 {
+            return Arc::from(text);
+        }
+        if self.kept.is_empty() {
+            self.kept.resize(KEPT, None);
+        }
+        let hash = text.bytes().fold(text.len(), |h, b| h.wrapping_mul(31).wrapping_add(usize::from(b)));
+        let slot = &mut self.kept[hash % KEPT];
+        let hit = matches!(slot, Some(kept) if **kept == *text);
+        if self.tries < TRIAL {
+            self.tries += 1;
+            self.hits += u32::from(hit);
+            if self.tries == TRIAL && self.hits < TRIAL / 4 {
+                (self.off, self.kept) = (true, vec![]);
+                return Arc::from(text);
+            }
+        }
+        match slot {
+            Some(kept) if hit => kept.clone(),
+            _ => slot.insert(Arc::from(text)).clone(),
+        }
+    }
+}
+
 /// `ty` is the type of one row, `{Str: Str}` when there is none.
 pub fn read(text: &str, ty: Option<&Type>) -> Result<Value, Error> {
     let text_map = Type::Map(Box::new(Type::Str), Box::new(Type::Str));
@@ -162,10 +202,11 @@ pub fn read(text: &str, ty: Option<&Type>) -> Result<Value, Error> {
         }
         _ => return Err(bad(format!("a row of CSV is a record or {{Str: Str}}, not {ty}"))),
     };
+    let mut columns: Vec<Column> = header.iter().map(|_| Column::default()).collect();
     let mut rows = vec![];
     loop {
         if let Row::Record(fields, places) = &kind {
-            if let Some(record) = reader.record(fields, places) {
+            if let Some(record) = reader.record(fields, places, &mut columns) {
                 count(rows.len() + 1)?;
                 rows.push(record);
                 continue;
@@ -179,7 +220,7 @@ pub fn read(text: &str, ty: Option<&Type>) -> Result<Value, Error> {
             return Err(bad(format!("CSV line {line}: {} fields, and the header has {}", row.len(), header.len())));
         }
         count(rows.len() + 1)?;
-        let value = value(&header, &row, &kind).at(|| Step::Index(rows.len()));
+        let value = value(&header, &row, &kind, &mut columns).at(|| Step::Index(rows.len()));
         rows.push(value.map_err(|e| {
             let error = e.error();
             Error { msg: format!("{} (line {line})", error.msg), ..error }
@@ -197,30 +238,30 @@ fn simple(plan: &Plan) -> Reading<()> {
     }
 }
 
-fn value(header: &[Arc<str>], row: &[Cow<str>], kind: &Row) -> Reading<Value> {
+fn value(header: &[Arc<str>], row: &[Cow<str>], kind: &Row, columns: &mut [Column]) -> Reading<Value> {
     match kind {
         Row::Record(fields, places) => {
             let mut found = vec![None; fields.plans.len()];
-            for ((place, text), name) in places.iter().zip(row).zip(header) {
+            for (((place, text), name), column) in places.iter().zip(row).zip(header).zip(columns) {
                 if let Some(i) = place {
-                    found[*i] = Some(field(text, &fields.plans[*i]).at(|| Step::Name(name.to_string()))?);
+                    found[*i] = Some(field(text, &fields.plans[*i], column).at(|| Step::Name(name.to_string()))?);
                 }
             }
             fields.build(found, &mut std::iter::empty())
         }
         Row::Map(plan) => {
             let mut map = Map::with_capacity_and_hasher(row.len(), Default::default());
-            for (name, text) in header.iter().zip(row) {
-                map.insert(Key(Value::Str(name.clone())), field(text, plan).at(|| Step::Name(name.to_string()))?);
+            for ((name, text), column) in header.iter().zip(row).zip(columns) {
+                map.insert(Key(Value::Str(name.clone())), field(text, plan, column).at(|| Step::Name(name.to_string()))?);
             }
             Ok(Value::Map(Arc::new(map)))
         }
     }
 }
 
-fn field(text: &str, plan: &Plan) -> Reading<Value> {
+fn field(text: &str, plan: &Plan, column: &mut Column) -> Reading<Value> {
     let value = match &plan.kind {
-        Kind::Str | Kind::Json => Some(Value::str(text)),
+        Kind::Str | Kind::Json => Some(Value::Str(column.text(text))),
         Kind::Int => scan::int(text).map(Value::Int),
         Kind::Float => scan::float(text).map(Value::Float),
         Kind::Bool => match text.trim() {
@@ -229,7 +270,7 @@ fn field(text: &str, plan: &Plan) -> Reading<Value> {
             _ => None,
         },
         Kind::Option(_) if text.is_empty() => Some(Value::None),
-        Kind::Option(inner) => return field(text, inner).map(Value::some),
+        Kind::Option(inner) => return field(text, inner, column).map(Value::some),
         Kind::Enum(of, _) => return enum_value(of, variant(of, text)?, vec![]),
         _ => None,
     };
