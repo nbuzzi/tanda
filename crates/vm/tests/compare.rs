@@ -727,6 +727,8 @@ struct Maker {
     contract: bool,
     /// Without effects, for what `par_map` runs: several at once would print in any order
     quiet: bool,
+    /// Inside of a `try` that is followed by a look at the variables from before it
+    trying: bool,
     result: Type,
 }
 
@@ -796,8 +798,13 @@ impl Maker {
             return set(self.new_var(ty, true), value);
         }
         let depth = depth - 1;
-        match self.random.below(23) {
-            20..=22 => self.within(depth).unwrap_or_else(unit),
+        match self.random.below(26) {
+            23 => self.caught(depth),
+            24 | 25 if self.trying => check(self.expr(&Bool, depth), None),
+            20..=22 => {
+                let ty = self.lendable();
+                self.within(&ty, depth).unwrap_or_else(unit)
+            }
             18 | 19 if !self.quiet => self.lend(depth).unwrap_or_else(unit),
             16 | 17 if !self.quiet => self.mix(depth).unwrap_or_else(unit),
             0..=3 => {
@@ -936,10 +943,55 @@ impl Maker {
         Some(set(self.new_var(result, true), call))
     }
 
+    /// A `try` around something that changes variables from before it and may fail in the middle, and then what they have.
+    fn caught(&mut self, depth: usize) -> Expr {
+        let known = self.vars.len();
+        // One that can be lent for certain
+        let ty = self.lendable();
+        let value = self.literal(&ty);
+        let made = set(self.new_var(ty.clone(), true), value);
+        let before = self.vars.len();
+        let outer = std::mem::replace(&mut self.trying, true);
+        let mut items = vec![self.within(&ty, depth).unwrap_or_else(unit)];
+        if self.random.one_in(3) {
+            items.push(self.stmt(depth));
+        }
+        items.push(unit());
+        self.trying = outer;
+        self.vars.truncate(before);
+        let shown: Vec<_> = self.vars.iter().rev().filter(|v| v.2).take(6).cloned().collect();
+        let mut parts = vec![];
+        for (slot, ty, _) in shown {
+            parts.extend([Part::Value(v(slot, ty), None), Part::Text(" ".into())]);
+        }
+        let seen = self.new_var(result_of(Unit), false);
+        let good = lib("result.is_ok", vec![v(seen, result_of(Unit))], Bool);
+        parts.push(Part::Value(good, None));
+        let done = set(seen, attempt(block(items)));
+        // `par_map` cannot print, but what it gives may have the text.
+        let show = if self.quiet { set(self.new_var(Str, false), interp(parts)) } else { lib("print", vec![interp(parts)], Unit) };
+        self.vars.truncate(known);
+        block(vec![made, done, show, unit()])
+    }
+
+    fn lendable(&mut self) -> Type {
+        [ints_(), ints_(), table(), option_of(ints_()), option_of(Int), point(), Str][self.random.below(7)].clone()
+    }
+
+    /// The body of something that is lent to `x`. When a `try` is around it, `x` often changes first, and then something may fail.
+    fn shaken(&mut self, x: u32, ty: &Type, body: Expr) -> Expr {
+        if !self.trying || self.random.one_in(4) {
+            return body;
+        }
+        let first = assign(x, vec![], None, self.expr(ty, 1));
+        let then = if self.random.one_in(2) { check(self.expr(&Bool, 1), None) } else { unit() };
+        let of = body.ty.clone();
+        e(ExprKind::Block { items: vec![first, then, body], value: true }, of)
+    }
+
     /// A loop or a match whose names stand for parts of a variable, which nothing touches meanwhile.
-    fn within(&mut self, depth: usize) -> Option<Expr> {
-        let ty = [ints_(), ints_(), table(), option_of(ints_()), option_of(Int), point(), Str][self.random.below(7)].clone();
-        let (root, path) = self.step(&ty, depth)?;
+    fn within(&mut self, ty: &Type, depth: usize) -> Option<Expr> {
+        let (root, path) = self.step(ty, depth)?;
         let outer = self.vars.clone();
         self.vars.retain(|(slot, ..)| *slot != root);
         // The steps are found before.
@@ -967,16 +1019,18 @@ impl Maker {
             let ty = body.ty.clone();
             e(ExprKind::Within { parts, body: Box::new(body) }, ty)
         };
-        let done = match &ty {
+        let done = match ty {
             Type::List(t) => {
                 let i = self.new_var(Int, false);
                 let x = self.new_var((**t).clone(), true);
-                let body = within(vec![part(x, (**t).clone(), Some(Step::Index(v(i, Int))))], self.body(depth));
+                let body = self.body(depth);
+                let body = within(vec![part(x, (**t).clone(), Some(Step::Index(v(i, Int))))], self.shaken(x, t, body));
                 each(Pat::Bind(i), range(int(0), lib("list.len", vec![read], Int)), vec![body])
             }
             Type::Map(k, t) => {
                 let (i, x) = (self.new_var((**k).clone(), false), self.new_var((**t).clone(), true));
-                let body = within(vec![part(x, (**t).clone(), Some(Step::Index(v(i, (**k).clone()))))], self.body(depth));
+                let body = self.body(depth);
+                let body = within(vec![part(x, (**t).clone(), Some(Step::Index(v(i, (**k).clone()))))], self.shaken(x, t, body));
                 each(Pat::Bind(i), lib("map.keys", vec![read], list_of((**k).clone())), vec![body])
             }
             Type::Option(t) => {
@@ -984,7 +1038,8 @@ impl Maker {
                 let known = self.vars.len();
                 let x = self.new_var((**t).clone(), true);
                 let guard = self.random.one_in(3).then(|| self.expr(&Bool, depth));
-                let body = within(vec![part(x, (**t).clone(), Some(Step::Case(0)))], self.block(&result, depth));
+                let body = self.block(&result, depth);
+                let body = within(vec![part(x, (**t).clone(), Some(Step::Case(0)))], self.shaken(x, t, body));
                 self.vars.truncate(known);
                 let value =
                     matching(read, vec![(Pat::Variant(1, vec![Pat::Bind(x)]), guard, body), (Pat::Any, None, self.block(&result, depth))]);
@@ -996,7 +1051,8 @@ impl Maker {
                 let mut parts = vec![part(x, Int, Some(Step::Field(1))), part(y, Int, Some(Step::Field(0)))];
                 parts.truncate(1 + self.random.below(2));
                 let start = set(y, int(3));
-                let value = within(parts, self.block(&result, depth));
+                let body = self.block(&result, depth);
+                let value = within(parts, self.shaken(x, &Int, body));
                 first.push(start);
                 self.keep(&outer, &path, root, result, value)
             }
@@ -1005,7 +1061,8 @@ impl Maker {
                 let result = self.ty();
                 let check = bind(Pat::Any, read);
                 first.push(check);
-                let value = within(vec![part(x, ty.clone(), None)], self.block(&result, depth));
+                let body = self.block(&result, depth);
+                let value = within(vec![part(x, ty.clone(), None)], self.shaken(x, ty, body));
                 self.keep(&outer, &path, root, result, value)
             }
         };
@@ -1355,7 +1412,8 @@ impl Maker {
 
 fn make(seed: u64) -> Program {
     let random = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
-    let mut maker = Maker { random, funcs: vec![], vars: vec![], slots: 0, looping: false, contract: false, quiet: true, result: Int };
+    let mut maker =
+        Maker { random, funcs: vec![], vars: vec![], slots: 0, looping: false, contract: false, quiet: true, trying: false, result: Int };
     for ty in [Int, Bool, ints_()] {
         let f = maker.func(vec![Int], ty);
         maker.funcs.push(f);
