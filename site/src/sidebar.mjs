@@ -25,7 +25,8 @@ export function sidebar() {
   return groups.map(({ label, es, pages }) => ({
     label,
     translations: { es },
-    items: pages.flatMap((page) => {
+    // The playground is not in the lists above: it is a tool, and has nothing to read for llms.txt.
+    items: [...pages, ...(label === "Start" ? ["playground"] : [])].flatMap((page) => {
       if (page === "index") return [];
       if (!file(page)) {
         console.warn(`[sidebar] ${page} is not written yet`);

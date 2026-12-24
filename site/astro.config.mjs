@@ -3,6 +3,7 @@ import sitemap from "@astrojs/sitemap";
 import starlight from "@astrojs/starlight";
 import { basePath } from "./src/lib/base-path.mjs";
 import * as brand from "./src/brand.mjs";
+import { contentPolicy } from "./src/lib/csp.mjs";
 import { sidebar } from "./src/sidebar.mjs";
 
 const { SITE_URL = brand.url, BASE_PATH = "/" } = process.env;
@@ -40,9 +41,10 @@ export default defineConfig({
       credits: false,
     }),
     sitemap({
-      filter: (page) => !/\/(playground|404)\/$/.test(page),
+      filter: (page) => !/\/404\/$/.test(page),
       i18n: { defaultLocale: "en", locales: { en: "en", es: "es" } },
     }),
     basePath(BASE_PATH),
+    contentPolicy(),
   ],
 });

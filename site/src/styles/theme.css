@@ -16,6 +16,7 @@
   --green: #83cfa7;
   --red: #ff9a90;
   --mark: #4d2320;
+  --plus: #173f2c;
   --field: #0b4d32;
   --on-field: #eef7f1;
   --on-field-soft: #bfdccb;
@@ -31,6 +32,7 @@
   --green: #07603c;
   --red: #b0182c;
   --mark: #fbd9d5;
+  --plus: #bfe5cd;
   --field: #07603c;
   --on-field: #f4fbf6;
   --on-field-soft: #cde6d7;
@@ -214,6 +216,19 @@ h3 {
   }
   & .ec-line:nth-child(odd) {
     background: var(--band);
+  }
+  & .tanda-try {
+    display: block;
+    width: max-content;
+    margin-inline-start: auto;
+    padding: 0.3rem 1rem;
+    color: var(--green);
+    font-family: var(--__sl-font);
+    font-size: 0.875rem;
+    text-underline-offset: 0.2em;
+    &:hover {
+      color: var(--ink-strong);
+    }
   }
   & .tanda-output pre {
     tab-size: 16;
