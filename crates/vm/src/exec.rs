@@ -402,6 +402,10 @@ impl<'a> Vm<'a> {
                             Op::DivFloat(d, a, b) => floats!(Div, d, a, b),
                             Op::NegFloat(d, a) => put!(d, Float, -float!(a)),
                             Op::ToFloat(d, a) => put!(d, Float, int!(a) as f64),
+                            Op::Sqrt(d, a) => put!(d, Float, float!(a).sqrt()),
+                            Op::AddFloatK(d, a, k) => put!(d, Float, float!(a) + code.floats[k as usize]),
+                            Op::MulFloatK(d, a, k) => put!(d, Float, float!(a) * code.floats[k as usize]),
+                            Op::DivFloatK(d, a, k) => put!(d, Float, float!(a) / code.floats[k as usize]),
                             Op::Jump { to } => go!(to),
                             Op::Loop { to } => {
                                 step!();
@@ -428,6 +432,9 @@ impl<'a> Vm<'a> {
                             Op::JumpEqK { a, k, to } => jump!(to, matches!(*at!(a), Value::Int(x) if x == k as i64)),
                             Op::JumpNeK { a, k, to } => jump!(to, !matches!(*at!(a), Value::Int(x) if x == k as i64)),
                             Op::JumpFloat { test, a, b, to } => jump!(to, test.holds(float!(a).partial_cmp(&float!(b)))),
+                            Op::JumpFloatK { test, a, k, to } => {
+                                jump!(to, test.holds(float!(a).partial_cmp(&code.floats[k as usize])))
+                            }
                             Op::JumpOutside { a, k, to } => match (at!(a), &code.consts[k as usize]) {
                                 (Value::Int(x), Value::Range(from, last)) if from <= x && x <= last => {}
                                 _ => go!(to),
@@ -585,7 +592,11 @@ impl<'a> Vm<'a> {
                         | Op::MulFloat(d, ..)
                         | Op::DivFloat(d, ..)
                         | Op::NegFloat(d, _)
-                        | Op::ToFloat(d, _) => {
+                        | Op::ToFloat(d, _)
+                        | Op::Sqrt(d, _)
+                        | Op::AddFloatK(d, ..)
+                        | Op::MulFloatK(d, ..)
+                        | Op::DivFloatK(d, ..) => {
                             r!(d) = Value::Unit;
                             go!(pc!() - 1);
                         }

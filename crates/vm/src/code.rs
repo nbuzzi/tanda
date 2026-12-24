@@ -43,6 +43,11 @@ pub enum Op {
     RemFloat(R, R, R),
     NegFloat(R, R),
     ToFloat(R, R),
+    Sqrt(R, R),
+    /// With a number of `Code::floats`. Also subtracts.
+    AddFloatK(R, R, u32),
+    MulFloatK(R, R, u32),
+    DivFloatK(R, R, u32),
 
     Jump {
         to: u32,
@@ -114,6 +119,13 @@ pub enum Op {
         test: Test,
         a: R,
         b: R,
+        to: u32,
+    },
+    /// With a number of `Code::floats`
+    JumpFloatK {
+        test: Test,
+        a: R,
+        k: u32,
         to: u32,
     },
     /// Any two values. Bit 0 of `free` clears `a` and bit 1 clears `b`.
@@ -390,6 +402,7 @@ impl Op {
             | JumpEqK { to, .. }
             | JumpNeK { to, .. }
             | JumpFloat { to, .. }
+            | JumpFloatK { to, .. }
             | JumpCmp { to, .. }
             | JumpEqConst { to, .. }
             | JumpNeConst { to, .. }
@@ -557,6 +570,7 @@ pub struct Code {
     pub spans: Vec<Span>,
     pub protos: Vec<Proto>,
     pub consts: Vec<Value>,
+    pub floats: Vec<f64>,
     pub keys: Vec<Key>,
     pub calls: Vec<CallCode>,
     pub shapes: Vec<Shape>,
@@ -597,6 +611,9 @@ impl Code {
                 AddInt(a, b, c) | SubInt(a, b, c) | MulInt(a, b, c) | DivInt(a, b, c) | RemInt(a, b, c) => a.max(b).max(c),
                 AddFloat(a, b, c) | SubFloat(a, b, c) | MulFloat(a, b, c) | DivFloat(a, b, c) => a.max(b).max(c),
                 AddIntK(a, b, _) | MulIntK(a, b, _) | DivIntK(a, b, _) | RemIntK(a, b, _) => a.max(b),
+                AddFloatK(a, b, _) | MulFloatK(a, b, _) | DivFloatK(a, b, _) => a.max(b),
+                NegInt(a, b) | NegFloat(a, b) | ToFloat(a, b) | Sqrt(a, b) | Len(a, b) => a.max(b),
+                JumpFloatK { a, .. } => a,
                 JumpTrue { a, .. } | JumpFalse { a, .. } | JumpLtK { a, .. } | JumpLeK { a, .. } | JumpGtK { a, .. } => a,
                 JumpGeK { a, .. } | JumpEqK { a, .. } | JumpNeK { a, .. } | JumpEqConst { a, .. } | JumpNeConst { a, .. } => a,
                 JumpOutside { a, .. } | JumpNot { a, .. } => a,

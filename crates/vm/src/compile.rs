@@ -367,6 +367,11 @@ impl<'e> Compiler<'e> {
         self.out.consts.len() as u32 - 1
     }
 
+    fn float(&mut self, x: f64) -> u32 {
+        self.out.floats.push(x);
+        self.out.floats.len() as u32 - 1
+    }
+
     /// Clears the variables from this one on. They stay in scope: the block that has them ends elsewhere.
     fn clear(&mut self, from: usize) {
         for i in from..self.bound.len() {
@@ -960,7 +965,8 @@ impl<'e> Compiler<'e> {
             }
             (BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem, _) => {
                 // `2 * n` is `n * 2`, which has an instruction of its own.
-                if matches!((&a.kind, op), (ExprKind::Const(Value::Int(k)), BinOp::Add | BinOp::Mul) if i32::try_from(*k).is_ok()) {
+                let small = matches!(a.kind, ExprKind::Const(Value::Int(k)) if i32::try_from(k).is_ok()) && *ty == Type::Int;
+                if matches!(op, BinOp::Add | BinOp::Mul) && (small || float_of(a).is_some()) {
                     let o = self.operand(b, &[]);
                     return self.arithmetic(op, ty, d, o.reg, a);
                 }
@@ -1030,6 +1036,20 @@ impl<'e> Compiler<'e> {
                     });
                     return;
                 }
+            }
+        }
+        if let (Type::Float, Some(k)) = (ty, float_of(b)) {
+            // To take a number away is to add the same number with the other sign, bit for bit.
+            let op = match op {
+                BinOp::Add => Some(Op::AddFloatK(d, a, self.float(k))),
+                BinOp::Sub => Some(Op::AddFloatK(d, a, self.float(-k))),
+                BinOp::Mul => Some(Op::MulFloatK(d, a, self.float(k))),
+                BinOp::Div => Some(Op::DivFloatK(d, a, self.float(k))),
+                _ => None,
+            };
+            if let Some(op) = op {
+                self.emit(op);
+                return;
             }
         }
         let b = self.operand(b, &[]).reg;
@@ -1188,6 +1208,18 @@ impl<'e> Compiler<'e> {
                     Test::Eq => Op::JumpEqConst { free, a, k, to: 0 },
                     _ => Op::JumpNeConst { free, a, k, to: 0 },
                 }));
+                return;
+            }
+        }
+        if a.ty == Type::Float && b.ty == Type::Float {
+            if let Some(k) = float_of(b) {
+                let (a, k) = (self.operand(a, &[]).reg, self.float(k));
+                jumps.push(self.emit(Op::JumpFloatK { test, a, k, to: 0 }));
+                return;
+            }
+            if let Some(k) = float_of(a) {
+                let (a, k) = (self.operand(b, &[]).reg, self.float(k));
+                jumps.push(self.emit(Op::JumpFloatK { test: swap(test), a, k, to: 0 }));
                 return;
             }
         }
@@ -1571,6 +1603,12 @@ impl<'e> Compiler<'e> {
             return self.machine(b.name, args, d);
         }
         match (b.name, args) {
+            // These two are one instruction of the processor: the same as the functions of the library do.
+            ("int.float" | "float.sqrt", [a]) => {
+                let o = self.operand(a, &[]);
+                self.emit(if b.name == "int.float" { Op::ToFloat(d, o.reg) } else { Op::Sqrt(d, o.reg) });
+                return;
+            }
             ("list.len" | "map.len", [a]) => {
                 let o = self.operand(a, &[]);
                 self.emit(Op::Len(d, o.reg));
@@ -1775,6 +1813,19 @@ fn around_next(loops: &[Around]) -> Option<u32> {
         Next::Back(top) => Some(top),
         Next::Jumps(_) => None,
     }
+}
+
+/// A Float that is written in the program, and is a number: with one that is not, the order of the two sides could show.
+fn float_of(e: &Expr) -> Option<f64> {
+    let x = match &e.kind {
+        ExprKind::Const(Value::Float(x)) => *x,
+        ExprKind::IntToFloat(a) => match a.kind {
+            ExprKind::Const(Value::Int(i)) => i as f64,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    (!x.is_nan()).then_some(x)
 }
 
 /// `a + b + c` of texts or lists as its parts, in order.

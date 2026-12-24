@@ -124,6 +124,46 @@ fn fields_of_records_in_a_list() {
     }
 }
 
+/// A Float that is written in the program is part of its instruction. Zero keeps its sign, and what is not a number compares as
+/// before, from both sides.
+#[test]
+fn floats_next_to_a_written_number() {
+    for (source, want) in [
+        (
+            "let z = 0.0; let m = -z; (z - 0.0, m - 0.0, z + 0.0, m + 0.0, 0.0 + m, 1.0 / (m - 0.0), 1.0 / (z - 0.0), 2.0 * m, m * -2.0, \
+             m / 3.0, 3.0 / m, z * 1e308 * 10.0)",
+            r#"[0.0,-0.0,0.0,0.0,0.0,"-inf","inf",-0.0,0.0,-0.0,"-inf",0.0]"#,
+        ),
+        (
+            "let z = 0.0; let n = z / z; let one = 1.0; (n < 1.0, n > 1.0, 1.0 < n, 1.0 > n, n == 1.0, n != 1.0, 1.0 != n, !(n < 1.0), \
+             !(1.0 <= n), n >= 1.0, one < 1.5, 1.5 < one, one <= 1.0, 1.0 >= one, one == 1.0, 2.0 != one)",
+            "[false,false,false,false,false,true,true,true,true,false,true,false,true,true,true,true]",
+        ),
+        (
+            "let z = 0.0; let n = z / z; let mut hits = 0; for x in [0.5, 1.0, 1.5, n] { if x < 1.0 { hits += 1; } \
+             if 1.0 < x { hits += 10; } if !(x <= 1.0) { hits += 100; } if x >= 1.0 { hits += 1000; } while x > 9.0 { hits += 1; } } hits",
+            "2211",
+        ),
+        (
+            "let xs = [4.0, 2.0, 0.0, -0.0, -1.0, 1e308]; (xs.map(|x| x.sqrt()), xs.map(|x| x - 1.5), xs.map(|x| 1.5 - x), \
+             xs.map(|x| x / 0.1), xs.map(|x| 0.1 / x), xs.map(|x| x * 3), xs.map(|x| x + 1 - 2))",
+            r#"[[2.0,1.4142135623730951,0.0,-0.0,"NaN",1e+154],[2.5,0.5,-1.5,-1.5,-2.5,1e+308],[-2.5,-0.5,1.5,1.5,2.5,-1e+308],[40.0,20.0,0.0,-0.0,-10.0,"inf"],[0.025,0.05,"inf","-inf",-0.1,1e-309],[12.0,6.0,0.0,-0.0,-3.0,"inf"],[3.0,1.0,-1.0,-1.0,-2.0,1e+308]]"#,
+        ),
+        (
+            "let ns = [0, 1, -1, 9007199254740993, -9223372036854775807]; (ns.map(|n| n.float()), ns.map(|n| n.float().sqrt()), ns.map(|n| n + 0.5))",
+            r#"[[0.0,1.0,-1.0,9007199254740992.0,-9.223372036854776e+18],[0.0,1.0,"NaN",94906265.62425156,"NaN"],[0.5,1.5,-0.5,9007199254740992.0,-9.223372036854776e+18]]"#,
+        ),
+        // The register of the result had a text or a list before.
+        ("let x = 2.0; let y = 16; let mut s = [\"a\"]; let mut l = [[1]]; s[0] = f\"{x.sqrt()}\"; l[0] = [y.float().sqrt().floor()]; (s, l)", r#"[["1.4142135623730951"],[[4]]]"#),
+        (
+            "fn f(x: Float) -> Float { if x > 100.0 { return x; } f(x * 2.0 + 1.0) } (f(0.5), f(-0.0 * 1.0), (0..20).fold(1.0, |a, i| a * 1.5 - i.float() / 4.0))",
+            "[191.0,127.0,11.0]",
+        ),
+    ] {
+        assert_eq!(show(source), want, "{source}");
+    }
+}
+
 #[test]
 fn an_expression_as_deep_as_the_parser_allows() {
     let source = format!("let one = 1; {}", vec!["one"; 190].join(" + "));
