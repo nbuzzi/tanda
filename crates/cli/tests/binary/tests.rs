@@ -168,6 +168,17 @@ fn a_folder_and_several_files() {
 }
 
 #[test]
+fn a_mistake_in_a_file_that_many_use_is_said_once() {
+    let dir = app();
+    put(dir.path(), "lib/price.tanda", "fn total(n: Int) -> Int { \"\" }\n");
+    let out = tanda(dir.path(), &["test", "."]);
+    assert_eq!((out.code, out.out.as_str()), (2, "0 passed, 0 failed, 3 files refused\n"));
+    assert!(out.err.starts_with("lib/price.tanda: C") && out.err.matches("lib/price.tanda: ").count() == 1, "{}", out.err);
+    let data: Json = serde_json::from_str(&tanda(dir.path(), &["test", "--json", "."]).out).unwrap();
+    assert_eq!(data["errors"].as_array().map(Vec::len), Some(1), "{data}");
+}
+
+#[test]
 fn a_wrong_file_is_said_before_anything_runs() {
     let dir = app();
     put(dir.path(), "empty/x.txt", "");

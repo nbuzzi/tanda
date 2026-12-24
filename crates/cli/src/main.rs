@@ -245,12 +245,17 @@ fn to_test(from: &[Source]) -> Result<Vec<(Option<String>, Script)>, Stop> {
 fn test(from: &[Source], set: &Settings) -> Result<i32, Stop> {
     let scripts = to_test(from)?;
     let job = job();
-    let (mut list, mut refused) = (vec![], vec![]);
+    let (mut list, mut refused, mut said) = (vec![], vec![], vec![]);
     for (name, script) in &scripts {
         match (run::tests(script, set, &job), name) {
             (Err(failure), None) => return Ok(refuse(&failure, set)),
             (Err(mut failure), Some(name)) => {
                 failure.of(name);
+                // What is wrong in a file that many use is said once.
+                if let Failure::Refused(problems) = &mut failure {
+                    problems.retain(|problem| !said.contains(problem));
+                    said.extend(problems.iter().cloned());
+                }
                 refused.push(failure);
             }
             (Ok(mut tests), name) => {
