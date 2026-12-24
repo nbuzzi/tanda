@@ -209,6 +209,20 @@ fn a_key_that_was_just_asked_for() {
              m[\"p\"] = {\"q\": got}; (m, try { m[\"none\"][\"i\"] += 1 })",
             r#"[{"o":{"i":6,"j":2},"p":{"q":6}},{"Err":"no key \"none\" in {o, p}"}]"#,
         ),
+        // The value reads the key last, and the place still has it after that.
+        (
+            "fn tag(s: Str) -> Str { s + \"!\" } let mut m: {Str: Str} = {:}; for w in \"a b a\".words() { m[w] = tag(w); } \
+             let k = \"zz\" + \"y\"; m[k] = tag(k); let mut ls: {Str: [Str]} = {:}; \
+             for w in \"x y x\".words() { if !ls.has(w) { ls[w] = [w]; } else { ls[w].push(w + w); } } \
+             let mut xs = [[1], [2]]; let i = 1; xs[i] = xs[i] + [i]; xs[i].push(i * 10); (m, ls, xs)",
+            r#"[{"a":"a!","b":"b!","zzy":"zzy!"},{"x":["x","xx"],"y":["y"]},[[1],[2,1,10]]]"#,
+        ),
+        (
+            "let mut m: {Str: Int} = {:}; for w in \"q w q\".words() { let key = w + \"_\"; m[key] = m.get(key).or(0) + key.len(); \
+             m.insert(key + \"2\", key.len()); } let mut grid = [[0, 0], [0, 0]]; \
+             for i in 0..2 { for j in 0..2 { grid[i][j] = i * 10 + j; grid[j][i] += i; } } (m, grid)",
+            r#"[{"q_":4,"q_2":2,"w_":2,"w_2":2},[[0,2],[10,12]]]"#,
+        ),
         ("let m: {(Int, Str): Bool} = {(1, \"a\"): true}; (m[(1, \"a\")], m.get((2, \"a\")), try { m[(1, \"b\")] })", r#"[true,null,{"Err":"no key (1, \"b\") in {(1, \"a\")}"}]"#),
         ("let mut m: {Str: Int} = {\"a\": 1}; m[\"b\"] += 1; m", "R002 no key \"b\" in {a} | m[\"b\"]"),
         ("let m: {Str: Int} = {\"a\": 1, \"bb\": 2}; let k = \"c\"; m[k] + 1", "R002 no key \"c\" in {a, bb} | m[k]"),

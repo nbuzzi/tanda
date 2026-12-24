@@ -127,6 +127,7 @@ impl<'e> Info<'e> {
             ExprKind::Assign { place, op, value } => {
                 self.steps(place);
                 self.walk(value);
+                self.keep(place);
                 let slot = place.slot as usize;
                 if place.path.is_empty() {
                     match op {
@@ -141,6 +142,7 @@ impl<'e> Info<'e> {
             ExprKind::Builtin { change: Some(place), args, .. } => {
                 self.steps(place);
                 args.iter().for_each(|a| self.walk(a));
+                self.keep(place);
                 self.change(place.slot as usize);
             }
             ExprKind::Lambda(lambda) => lambda.captures.iter().for_each(|slot| {
@@ -190,6 +192,19 @@ impl<'e> Info<'e> {
 
     fn steps(&mut self, place: &'e Place) {
         indexes(place).for_each(|e| self.walk(e));
+    }
+
+    /// In `m[k] = m.get(k).or(0) + 1` the last read of `k` is in the value, and the place needs `k` after the value has run. So the
+    /// value does not take `k` away: otherwise the place would need a copy of it, made before.
+    fn keep(&mut self, place: &'e Place) {
+        for key in indexes(place) {
+            if let ExprKind::Local(slot) = key.kind {
+                let last = &mut self.last[slot as usize];
+                if !std::ptr::eq(*last, key) {
+                    *last = null();
+                }
+            }
+        }
     }
 
     fn inside(&mut self, run: impl FnOnce(&mut Self)) {
