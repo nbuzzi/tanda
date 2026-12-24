@@ -127,6 +127,8 @@ pub(crate) struct Connection {
     pub end: Option<Instant>,
     /// How long the server may take for an answer, or take in nothing. Tests have less of it.
     pub patience: Duration,
+    /// The first byte of the events of the keyboard extension, when it is on
+    pub keyboard: Option<u8>,
     /// Somebody destroyed the window. What the program still sent to it gives errors.
     gone: bool,
     pub screen: Screen,
@@ -157,13 +159,17 @@ fn read_all(stream: &mut dyn Stream, mut to: &mut [u8], end: Instant) -> Result<
     Ok(())
 }
 
+/// So much goes out at once. A local socket takes it piece by piece and begins to count its time anew with each, so of a big picture nobody
+/// would see that the end has come.
+pub(crate) const PIECE: usize = 1 << 16;
+
 /// Writes all of it before the end. It gives up earlier when for as long as `patience` not a single byte is taken in.
 fn write_all(stream: &mut dyn Stream, mut bytes: &[u8], end: Instant, patience: Duration) -> Result<(), Error> {
     const FULL: &str = "it does not take in anything";
     let mut last = Instant::now();
     while !bytes.is_empty() {
         stream.wait(Some(left(end, FULL)?.min(patience))).map_err(lost)?;
-        match stream.write(bytes) {
+        match stream.write(&bytes[..bytes.len().min(PIECE)]) {
             Ok(0) => return Err(lost("it ended")),
             Ok(count) => (bytes, last) = (&bytes[count..], Instant::now()),
             Err(e) if again(&e) && last.elapsed() >= patience => return Err(lost(FULL)),
@@ -202,6 +208,7 @@ impl Connection {
             events: VecDeque::new(),
             end: Some(end),
             patience: super::PATIENCE,
+            keyboard: None,
             gone: false,
             sent: 0,
             ids: (body.u32(4)?, body.u32(8)?.trailing_zeros() % 32),
@@ -274,7 +281,12 @@ impl Connection {
     }
 
     /// Keeps a packet that nobody waits for, when it says something about the window.
-    pub(super) fn keep(&mut self, packet: Vec<u8>) -> Result<(), Error> {
+    pub(super) fn keep(&mut self, mut packet: Vec<u8>) -> Result<(), Error> {
+        // Another keyboard (0) or another layout (1). Without the extension it is packet 34 that says so, and it is treated as that one.
+        if self.keyboard == Some(packet[0] & 0x7F) && packet.u8(1)? < 2 {
+            packet = vec![0; 32];
+            (packet[0], packet[4]) = (34, 1);
+        }
         let kind = packet[0] & 0x7F;
         match packet[0] {
             // The window or what is drawn into is not there any more.

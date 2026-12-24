@@ -62,6 +62,9 @@ fn signs(code: u8) -> [u32; 6] {
     }
 }
 
+/// In place of the density: a server without the extension for keyboards
+const OLD: &str = "old";
+
 /// Answers until the client is gone, and gives back everything that it asked for. So many times as `restless` says, somebody changes the
 /// keyboard while the client asks for it.
 fn serve(mut stream: UnixStream, greeting: Vec<u8>, dpi: &'static str, mut restless: usize) -> JoinHandle<Vec<Vec<u8>>> {
@@ -95,7 +98,9 @@ fn serve(mut stream: UnixStream, greeting: Vec<u8>, dpi: &'static str, mut restl
                 }
                 20 => more = dpi.as_bytes().to_vec(),
                 43 => {}
-                98 => answer[8..10].copy_from_slice(&[1, 135]),
+                98 => answer[8..11].copy_from_slice(&[(dpi != OLD) as u8, 135, 85]),
+                // Which events are wanted: no answer
+                135 if request[1] == 1 => continue,
                 135 => answer[1] = 1,
                 101 => {
                     if restless > 0 {
@@ -154,10 +159,9 @@ fn packet(kind: u8, detail: u8, x: i16, y: i16, state: u16) -> [u8; 32] {
     p
 }
 
+/// Another layout, as a server with the extension says it. It does not send packet 34 to a client that has switched it on.
 fn mapping() -> [u8; 32] {
-    let mut mapping = packet(34, 0, 0, 0, 0);
-    mapping[4] = 1;
-    mapping
+    packet(85, 1, 0, 0, 0)
 }
 
 /// A packet with the number of the window at this place
@@ -203,6 +207,8 @@ fn a_window_is_made_and_named() {
     assert_eq!(words(of(8)[0]), [8 | 2 << 16, 0x40_0001]);
     // The keyboard does not send a release for each repetition.
     assert_eq!(words(of(135)[1])[1..4], [0x100, 1, 1]);
+    // It wants to know of a new keyboard and of another layout, and of each part of them.
+    assert_eq!(of(135)[2], &[135, 1, 4, 0, 0, 1, 3, 0, 0, 0, 3, 0, 0xFF, 0, 0xFF, 0]);
 }
 
 #[test]
@@ -637,6 +643,32 @@ fn another_layout_while_the_window_is_open() {
 }
 
 #[test]
+fn every_way_to_say_that_the_keyboard_is_another_one() {
+    let key = packet(2, 26, 0, 0, 0);
+    let old = |request: u8| {
+        let mut p = packet(34, 0, 0, 0, 0);
+        p[4] = request;
+        p
+    };
+    // A new keyboard, a new layout, and the lights, which change nothing
+    for (dpi, change, text) in [
+        ("", packet(85, 0, 0, 0, 0), "b"),
+        ("", mapping(), "b"),
+        ("", packet(85, 4, 0, 0, 0), "a"),
+        ("", packet(86, 1, 0, 0, 0), "a"),
+        (OLD, old(1), "b"),
+        (OLD, old(2), "a"),
+        (OLD, mapping(), "a"),
+    ] {
+        let (mut window, mut stream, _server) =
+            connect(Options { rate: 1000, ..Options::new("", 20, 10) }, greeting(24, false), dpi).unwrap();
+        send(&mut stream, &[change, key]);
+        window.pump().unwrap();
+        assert_eq!(window.input().text(), text, "{:?}", &change[..5]);
+    }
+}
+
+#[test]
 fn a_keyboard_that_changes_all_the_time() {
     let options = Options { rate: 1000, ..Options::new("", 20, 10) };
     let (mut window, mut stream, server) = connect_restless(options, greeting(24, false), "", 500).unwrap();
@@ -847,12 +879,59 @@ fn each_address_gets_its_time() {
 
 #[test]
 fn a_socket_that_nobody_accepts_has_an_end() {
-    use crate::x11::auth::in_time;
-    let (hold, held) = std::sync::mpsc::channel::<()>();
-    let stuck = in_time(SHORT, move || held.recv().map_err(std::io::Error::other));
+    use crate::x11::auth::Tries;
+    let long = Duration::from_secs(600);
+    let tries = Tries::new();
+    let (hold, held) = std::sync::mpsc::channel::<i32>();
+    let stuck = tries.in_time("a", SHORT, move || held.recv().map_err(std::io::Error::other));
     assert_eq!(stuck.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
-    drop(hold);
-    assert_eq!(in_time(Duration::from_secs(600), || Ok(5)).unwrap(), 5);
+    // The next one waits for the same thread, and one for another server does not.
+    let again = tries.in_time("a", SHORT, || panic!("one thread is enough"));
+    assert_eq!(again.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
+    assert_eq!(tries.in_time("b", long, || Ok(5)).unwrap(), 5);
+    hold.send(6).unwrap();
+    assert_eq!(tries.in_time("a", long, || Ok(6)).unwrap(), 6);
+    assert_eq!(tries.in_time("a", long, || Ok(7)).unwrap(), 7);
+}
+
+/// Takes everything, and says how much came at once.
+struct Taker {
+    hello: Vec<u8>,
+    most: Arc<AtomicUsize>,
+}
+
+impl Read for Taker {
+    fn read(&mut self, to: &mut [u8]) -> std::io::Result<usize> {
+        let count = to.len().min(self.hello.len());
+        to[..count].copy_from_slice(&self.hello[..count]);
+        self.hello.drain(..count);
+        Ok(count)
+    }
+}
+
+impl Write for Taker {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.most.fetch_max(bytes.len(), SeqCst);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Stream for Taker {
+    fn wait(&self, _: Option<Duration>) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_big_picture_goes_out_in_pieces() {
+    let most = Arc::new(AtomicUsize::new(0));
+    let taker = Taker { hello: greeting(24, false), most: most.clone() };
+    let mut server = Connection::start(Box::new(taker), 0, (vec![], vec![]), late()).unwrap();
+    server.write(&vec![0; 1 << 20]).unwrap();
+    assert_eq!(most.load(SeqCst), crate::x11::wire::PIECE);
 }
 
 #[test]
