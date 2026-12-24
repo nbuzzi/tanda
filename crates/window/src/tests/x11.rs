@@ -828,6 +828,34 @@ fn a_picture_that_is_sent_again_has_the_time_of_a_picture() {
 }
 
 #[test]
+fn each_address_gets_its_time() {
+    use crate::x11::auth::first;
+    let ten = Duration::from_secs(10);
+    let times = std::cell::RefCell::new(vec![]);
+    let dead = |_: &i32, time: Duration| -> std::io::Result<()> {
+        times.borrow_mut().push(time);
+        Err(std::io::ErrorKind::TimedOut.into())
+    };
+    assert!(first(&[1, 2, 3], Instant::now() + ten, dead).is_err());
+    let times = times.take();
+    // None of them waited here, so the last one has all that is left.
+    assert!(times[0] <= ten / 3 && times[1] <= ten / 2 && times[2] <= ten && times.len() == 3, "{times:?}");
+    let second = first(&[1, 2, 3], Instant::now() + ten, |n, _| if *n == 2 { Ok(*n) } else { Err(std::io::ErrorKind::TimedOut.into()) });
+    assert_eq!(second.unwrap(), 2);
+    assert!(first(&[], Instant::now() + ten, |_: &i32, _| Ok(())).is_err());
+}
+
+#[test]
+fn a_socket_that_nobody_accepts_has_an_end() {
+    use crate::x11::auth::in_time;
+    let (hold, held) = std::sync::mpsc::channel::<()>();
+    let stuck = in_time(SHORT, move || held.recv().map_err(std::io::Error::other));
+    assert_eq!(stuck.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
+    drop(hold);
+    assert_eq!(in_time(Duration::from_secs(600), || Ok(5)).unwrap(), 5);
+}
+
+#[test]
 fn a_file_of_keys_is_a_small_file() {
     use crate::x11::auth::read_keys;
     assert_eq!(read_keys("/dev/zero".as_ref()), b"");
