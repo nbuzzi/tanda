@@ -661,10 +661,15 @@ fn ints_() -> Type {
 fn table() -> Type {
     map_of(Int, ints_())
 }
+/// A list of records: what the machine reads field by field where it can, without sharing the record.
+fn points() -> Type {
+    list_of(point())
+}
 
 impl Maker {
     fn ty(&mut self) -> Type {
-        [Int, Int, Bool, Str, ints_(), ints_(), table(), option_of(ints_()), option_of(Int), point()][self.random.below(10)].clone()
+        let all = [Int, Int, Bool, Str, ints_(), ints_(), table(), option_of(ints_()), option_of(Int), point(), points(), points()];
+        all[self.random.below(all.len())].clone()
     }
 
     fn var(&mut self, ty: &Type, change: bool) -> Option<u32> {
@@ -700,9 +705,15 @@ impl Maker {
         // A place of this type inside of a variable, or the variable
         let small = self.random.below(3) as i64;
         let at = if self.random.one_in(3) { self.expr(&Int, depth) } else { int(small) };
+        // A number in a record of a list, which the machine changes where it is when nobody else has the list or the record
+        let rows = if *ty == Int && self.random.one_in(2) { self.var(&points(), true) } else { None };
+        if let Some(rows) = rows {
+            return Some((rows, vec![Step::Index(at), Step::Field(small as u32 % 2)]));
+        }
         match (ty, self.random.below(3)) {
             (Int, 0) => Some((self.var(&ints_(), true)?, vec![Step::Index(at)])),
             (Int, 1) => Some((self.var(&point(), true)?, vec![Step::Field(small as u32 % 2)])),
+            (t, 0) if *t == point() => Some((self.var(&points(), true)?, vec![Step::Index(at)])),
             (Int, _) if self.random.one_in(2) => Some((self.var(&table(), true)?, vec![Step::Index(int(small)), Step::Index(at)])),
             (t, 0 | 1) if *t == ints_() => Some((self.var(&table(), true)?, vec![Step::Index(at)])),
             _ => Some((self.var(ty, true)?, vec![])),
@@ -768,7 +779,7 @@ impl Maker {
             }
             11 => {
                 let known = self.vars.len();
-                let (pat, iter) = match self.random.below(5) {
+                let (pat, iter) = match self.random.below(7) {
                     0 => {
                         let to = int(self.random.below(4) as i64);
                         (Pat::Bind(self.new_var(Int, false)), range(int(0), to))
@@ -782,6 +793,22 @@ impl Maker {
                         (Pat::Bind(self.new_var(Str, false)), iter)
                     }
                     3 => (Pat::Any, self.expr(&table(), depth)),
+                    4 => {
+                        let iter = self.expr(&points(), depth);
+                        (Pat::Bind(self.new_var(point(), false)), iter)
+                    }
+                    5 => {
+                        // A loop that reads only fields of its record, and leaves in every way.
+                        let (iter, sum) = (self.expr(&points(), depth), self.var(&Int, true));
+                        let item = self.new_var(point(), false);
+                        self.vars.truncate(known);
+                        let part = |me: &mut Self| field(v(item, point()), me.random.below(2) as u32, Int);
+                        let kind = if self.random.one_in(2) { ExprKind::Break } else { ExprKind::Continue };
+                        let mut body = vec![when(bin(Gt, part(self), self.literal(&Int)), leave(kind))];
+                        body.extend(sum.map(|sum| add_to(sum, part(self))));
+                        body.push(self.body(depth));
+                        return each(Pat::Bind(item), iter, body);
+                    }
                     _ => {
                         let iter = self.expr(&table(), depth);
                         (Pat::Tuple(vec![Pat::Bind(self.new_var(Int, false)), Pat::Bind(self.new_var(ints_(), false))]), iter)
@@ -790,6 +817,21 @@ impl Maker {
                 let body = self.body(depth);
                 self.vars.truncate(known);
                 e(ExprKind::For { pat, iter: Box::new(iter), body: Box::new(body) }, Unit)
+            }
+            12 if self.random.one_in(3) => {
+                // A record of a list that is read field by field while the list changes: what was read is what was there before.
+                let Some(rows) = self.var(&points(), false) else { return unit() };
+                let at = int(self.random.below(3) as i64);
+                let item = self.new_var(point(), false);
+                self.vars.pop();
+                let part = |me: &mut Self| field(v(item, point()), me.random.below(2) as u32, Int);
+                let mut items = vec![set(item, index(v(rows, points()), at.clone(), point()))];
+                if let Some(rows) = self.var(&points(), true) {
+                    let op = [Add, Sub, Mul, Div, Rem][self.random.below(5)];
+                    items.push(assign(rows, vec![Step::Index(at), Step::Field(self.random.below(2) as u32)], Some(op), part(self)));
+                }
+                items.extend(self.var(&Int, true).map(|sum| add_to(sum, part(self))));
+                run(items)
             }
             12 => when(self.expr(&Bool, depth), self.block(&Unit, depth)),
             13 if self.looping => {
@@ -848,6 +890,29 @@ impl Maker {
         };
         self.quiet = quiet;
         out
+    }
+
+    /// `list.NAME(f)` over records, for a lambda that is written there. Half of those that give a number or a truth read only fields
+    /// of their record, and then the machine goes over the positions of the list. The others read what their body happens to read:
+    /// the record as a whole, some fields, or nothing.
+    fn over_points(&mut self, name: &str, gives: &Type, ty: Type, depth: usize) -> Expr {
+        let list = self.expr(&points(), depth);
+        let f = match gives {
+            Int | Bool if self.random.one_in(2) => self.reader(gives),
+            _ => self.lambda(vec![point()], gives, depth),
+        };
+        lib(name, vec![list, f], ty)
+    }
+
+    /// `|p| p.x + 2` or `|p| p.y < p.x`: a lambda that reads only fields of its record. The number is sometimes one that fails.
+    fn reader(&mut self, gives: &Type) -> Expr {
+        let first = field(v(0, point()), self.random.below(2) as u32, Int);
+        let other = if self.random.one_in(2) { field(v(0, point()), self.random.below(2) as u32, Int) } else { self.literal(&Int) };
+        let op = match gives {
+            Bool => [Lt, Le, Gt, Ge, Eq, Ne][self.random.below(6)],
+            _ => [Add, Sub, Mul, Div, Rem][self.random.below(5)],
+        };
+        lambda(1, vec![], 1, bin(op, first, other))
     }
 
     /// Lists that are long enough to weigh something
@@ -976,8 +1041,13 @@ impl Maker {
                 }
                 4 => index(self.expr(&ints_(), depth), self.expr(&Int, depth), Int),
                 5 => lib("list.len", vec![self.expr(&ints_(), depth)], Int),
+                6 if self.random.one_in(3) => {
+                    let item = index(self.expr(&points(), depth), self.expr(&Int, depth), point());
+                    field(item, self.random.below(2) as u32, Int)
+                }
                 6 => field(self.expr(&point(), depth), self.random.below(2) as u32, Int),
                 7 => neg(self.expr(&Int, depth)),
+                8 if self.random.one_in(3) => self.over_points("list.count", &Bool, Int, depth),
                 8 => self.over("list.count", &Bool, Int, depth),
                 9 => lib("str.len", vec![self.expr(&Str, depth)], Int),
                 _ => {
@@ -990,7 +1060,11 @@ impl Maker {
                 1 => not(self.expr(&Bool, depth)),
                 2 => {
                     let name = ["list.any", "list.all"][self.random.below(2)];
-                    self.over(name, &Bool, Bool, depth)
+                    if self.random.one_in(3) {
+                        self.over_points(name, &Bool, Bool, depth)
+                    } else {
+                        self.over(name, &Bool, Bool, depth)
+                    }
                 }
                 3 => lib("list.contains", vec![self.expr(&ints_(), depth), self.expr(&Int, depth)], Bool),
                 4 => {
@@ -1028,6 +1102,18 @@ impl Maker {
                 }
                 _ => bin(Add, self.expr(&Str, depth), self.expr(&Str, depth)),
             },
+            t if *t == points() => match self.random.below(8) {
+                0 => bin(Add, self.expr(&points(), depth), self.expr(&points(), depth)),
+                1 => self.over_points("list.filter", &Bool, points(), depth),
+                2 => self.over_points("list.sort_by", &Int, points(), depth),
+                3 => self.over_points("list.map", &point(), points(), depth),
+                4 => self.over("list.map", &point(), points(), depth),
+                5 => {
+                    let both = Type::Tuple(vec![points(), points()]);
+                    field(self.over_points("list.partition", &Bool, both, depth), self.random.below(2) as u32, points())
+                }
+                _ => e(ExprKind::List((0..self.random.below(4)).map(|_| self.expr(&point(), depth)).collect()), points()),
+            },
             Type::List(_) => match self.random.below(16) {
                 0 | 1 => bin(Add, self.expr(&ints_(), depth), self.expr(&ints_(), depth)),
                 2 => self.over("list.map", &Int, ints_(), depth),
@@ -1062,6 +1148,7 @@ impl Maker {
                 let pairs = (0..self.random.below(3)).map(|_| (self.expr(&Int, depth), self.expr(&ints_(), depth))).collect();
                 map(Int, ints_(), pairs)
             }
+            Type::Option(inner) if **inner == Int && self.random.one_in(8) => self.over_points("list.position", &Bool, ty.clone(), depth),
             Type::Option(inner) if **inner == Int && self.random.one_in(4) => {
                 let (name, gives) = [("list.find", Bool), ("list.position", Bool), ("list.min_by", Int), ("list.max_by", Str)]
                     [self.random.below(4)]
@@ -1079,6 +1166,13 @@ impl Maker {
                 }
                 _ => some(self.expr(inner, depth)),
             },
+            _ if self.random.one_in(4) => index(self.expr(&points(), depth), self.expr(&Int, depth), point()),
+            _ if self.random.one_in(6) => {
+                let name = ["list.find", "list.min_by", "list.max_by"][self.random.below(3)];
+                let gives = if name == "list.find" { Bool } else { Int };
+                let found = self.over_points(name, &gives, option_of(point()), depth);
+                lib("option.or", vec![found, self.expr(&point(), depth)], point())
+            }
             _ if self.random.one_in(2) => {
                 let fields = vec![(self.random.below(2) as u32, self.expr(&Int, depth))];
                 e(ExprKind::Update { base: Box::new(self.expr(&point(), depth)), fields }, point())
@@ -1090,9 +1184,14 @@ impl Maker {
     fn literal(&mut self, ty: &Type) -> Expr {
         let n = self.random.below(5) as i64 - 1;
         match ty {
+            // Mostly small. The larger ones are also numbers to divide by, which the machine does with a multiplication.
+            Int if self.random.one_in(12) => int([7, 10, 2_147_483_647][self.random.below(3)]),
             Int => int(if self.random.one_in(30) { i64::MAX - n.max(0) } else { n }),
             Bool => boolean(n > 1),
             Str => text(["", "a", "bc", "ñ", "a text that is longer than the others"][self.random.below(5)]),
+            Type::List(item) if **item == point() => {
+                e(ExprKind::List((0..n.max(0)).map(|k| e(ExprKind::Record(vec![int(k), int(1)]), point())).collect()), ty.clone())
+            }
             Type::List(_) => e(ExprKind::List((0..n.max(0)).map(int).collect()), ty.clone()),
             Type::Map(..) => map(Int, ints_(), vec![(int(n), e(ExprKind::List(vec![int(n)]), ints_()))]),
             Type::Option(_) if n < 1 => e(ExprKind::Variant(0, vec![]), ty.clone()),
