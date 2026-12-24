@@ -65,8 +65,11 @@ fn parse(src: &str, from: usize, lexed: Lexed, others: &HashSet<String>) -> Resu
     Err(sorted(errors))
 }
 
+/// The path in a `use`, and where it stands
+type Use = (String, Span);
+
 /// The paths after `use` outside of all brackets. Inside of them the parser refuses it.
-fn uses(lexed: &Lexed) -> Vec<(String, Span)> {
+fn uses(lexed: &Lexed) -> Vec<Use> {
     let mut out = vec![];
     let mut depth = 0usize;
     for (i, token) in lexed.tokens.iter().enumerate() {
@@ -116,11 +119,11 @@ struct Loader<'l, 's, 'f> {
 }
 
 /// A file whose `use` are being followed, and the ones that are left
-type Open = (usize, std::vec::IntoIter<(String, Span)>);
+type Open = (usize, std::vec::IntoIter<Use>);
 
 impl Loader<'_, '_, '_> {
     /// Without calling itself, because a chain of files can be as long as somebody likes.
-    fn all(&mut self, uses: Vec<(String, Span)>) {
+    fn all(&mut self, uses: Vec<Use>) {
         let mut open: Vec<Open> = vec![(0, uses.into_iter())];
         let mut asked: HashMap<String, usize> = HashMap::new();
         let mut inside = HashSet::from([0]);
@@ -183,7 +186,7 @@ impl Loader<'_, '_, '_> {
     }
 
     /// The file at `full`, and what it uses when it is new
-    fn open(&mut self, folder: &str, path: &str, full: &str, span: Span) -> Option<(usize, Option<Vec<(String, Span)>>)> {
+    fn open(&mut self, folder: &str, path: &str, full: &str, span: Span) -> Option<(usize, Option<Vec<Use>>)> {
         let found = match self.files.find(full) {
             Ok(found) => found,
             Err(Lost::Because(why)) => {
