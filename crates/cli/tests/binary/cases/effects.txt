@@ -206,6 +206,21 @@ let b = l.accept();
 ping pong
 written
 
+=== an error in par_map ends the waits of the others, and is the one that is shown | --allow-listen=0 --seconds=60
+needs listen("0")
+let l = listen("0");
+let u = listen_udp("0");
+[0, 1, 2, 3].par_map(|i| {
+  if i == 0 { l.accept(); }
+  if i == 1 { wait(50); }
+  if i == 2 { match try { u.receive() } { Ok(_) => 1, Err(_) => 2 }; }
+  wait(0.3);
+  fail(f"the real one, {i}")
+})
+--- 1
+R008 9:3 the real one, 3
+fail(f"the real one, {i}")
+
 === packets | --allow-net=127.0.0.1 --allow-listen
 needs listen, net("127.0.0.1")
 let server = listen_udp("0");

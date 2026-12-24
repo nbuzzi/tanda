@@ -118,21 +118,29 @@ pub trait Host: Send + Sync {
 }
 
 thread_local! {
-    /// For a thread of `par_map`: the first item that is known to have failed, and the one that this thread works on
+    /// For a thread of `par_map`: the first item that is known to have failed, or usize::MAX
     static FAILED: RefCell<Option<Arc<AtomicUsize>>> = const { RefCell::new(None) };
-    static ITEM: Cell<usize> = const { Cell::new(0) };
+    /// It was told so by `given_up`.
+    static GAVE_UP: Cell<bool> = const { Cell::new(false) };
 }
 
 /// For `par_map`: this thread works for a list whose first failed item is in `failed`, or no longer.
 pub fn works_for(failed: Option<Arc<AtomicUsize>>) {
     FAILED.set(failed);
+    GAVE_UP.set(false);
 }
-/// For `par_map`: the item that comes now
-pub fn works_on(item: usize) {
-    ITEM.set(item);
+/// Does this thread work for a `par_map`? Then others may fail while it waits.
+pub fn works_with_others() -> bool {
+    FAILED.with_borrow(Option::is_some)
 }
-/// An item before this one has failed, so nobody wants the result of this thread any more. A builtin that waits for others has to ask,
-/// because what it waits for may never come. It ends with any error then, and nobody sees it.
+/// Another item has failed, so nobody wants the result of this thread any more. A builtin that waits has to ask, because what it waits for
+/// may never come. It ends with R009 then, which a program cannot catch, and nobody sees it.
 pub fn given_up() -> bool {
-    FAILED.with_borrow(|failed| failed.as_ref().is_some_and(|failed| failed.load(Ordering::Relaxed) < ITEM.get()))
+    let failed = FAILED.with_borrow(|failed| failed.as_ref().is_some_and(|failed| failed.load(Ordering::Relaxed) != usize::MAX));
+    GAVE_UP.set(GAVE_UP.get() || failed);
+    failed
+}
+/// For `par_map`: is the error of this thread only that it gave up?
+pub fn gave_up() -> bool {
+    GAVE_UP.get()
 }

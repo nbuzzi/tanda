@@ -5,8 +5,9 @@
 use crate::{Error, Value};
 use std::any::Any;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 pub struct About {
     /// The name of its type
@@ -52,6 +53,9 @@ pub fn is_word(word: &str) -> bool {
     KINDS.iter().any(|k| k.word == word)
 }
 
+/// `close` waits this long at most for the threads that still use what it closes.
+const LAST: Duration = Duration::from_secs(1);
+
 /// What the host keeps for a value.
 pub trait Thing: Any + Send + Sync {
     /// Called once, from any thread. Whoever waits for this thing in another one has to stop soon, with the error `Kind::closed`. The
@@ -65,8 +69,24 @@ struct Entry {
 }
 
 impl Entry {
+    /// The name of the kind comes from the code of a host, so a wrong one panics.
+    fn new<T: Thing>(kind: &str, thing: T) -> (Kind, Entry) {
+        let kind = Kind::of(kind).unwrap_or_else(|| panic!("{kind} is not in KINDS"));
+        let close = |thing: &(dyn Any + Send + Sync)| {
+            if let Some(thing) = thing.downcast_ref::<T>() {
+                thing.close()
+            }
+        };
+        (kind, Entry { thing: Arc::new(thing), close })
+    }
     fn close(&self) {
         (self.close)(&*self.thing)
+    }
+    /// Lets go of it when nobody else has it any more, so that what belongs to it, such as a port, is free then.
+    fn gone(self, end: Instant) {
+        while Arc::strong_count(&self.thing) > 1 && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 }
 
@@ -74,6 +94,24 @@ impl Entry {
 pub struct Table {
     max: usize,
     things: Mutex<HashMap<u64, Entry>>,
+    /// How many `Room` there are
+    held: AtomicUsize,
+}
+
+/// A place in the table for something that is not there yet.
+pub struct Room<'a>(&'a Table);
+
+impl Room<'_> {
+    pub fn fill<T: Thing>(self, kind: &str, thing: T) -> Value {
+        let (kind, entry) = Entry::new(kind, thing);
+        self.0.put(&mut self.0.things(), kind, entry)
+    }
+}
+
+impl Drop for Room<'_> {
+    fn drop(&mut self) {
+        self.0.held.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 /// A number is never used again in this process, so a value from another run is a closed one.
@@ -81,33 +119,40 @@ static NEXT: AtomicU64 = AtomicU64::new(1);
 
 impl Table {
     pub fn new(max: usize) -> Table {
-        Table { max, things: Mutex::default() }
+        Table { max, things: Mutex::default(), held: AtomicUsize::new(0) }
     }
 
     fn things(&self) -> MutexGuard<'_, HashMap<u64, Entry>> {
         self.things.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Keeps this and gives the value that refers to it. The name of the kind comes from the code of a host, so a wrong one panics.
+    /// Keeps this and gives the value that refers to it.
     pub fn add<T: Thing>(&self, kind: &str, thing: T) -> Result<Value, Error> {
-        let kind = Kind::of(kind).unwrap_or_else(|| panic!("{kind} is not in KINDS"));
-        let entry = Entry {
-            thing: Arc::new(thing),
-            close: |thing| {
-                if let Some(thing) = thing.downcast_ref::<T>() {
-                    thing.close()
-                }
-            },
-        };
+        let (kind, entry) = Entry::new(kind, thing);
         let mut things = self.things();
         if things.len() >= self.max {
             drop(things);
             entry.close();
             return Err(Error::new("R009", format!("more than {} things are open at once: close() ends one", self.max)));
         }
+        Ok(self.put(&mut things, kind, entry))
+    }
+
+    fn put(&self, things: &mut HashMap<u64, Entry>, kind: Kind, entry: Entry) -> Value {
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         things.insert(id, entry);
-        Ok(Value::Open(kind, id))
+        Value::Open(kind, id)
+    }
+
+    /// Room for one more, for who has to know before it takes something from others. `add` does not count these places: they are often only
+    /// held for a moment, and nothing comes of them.
+    pub fn room(&self) -> Option<Room<'_>> {
+        let things = self.things();
+        if things.len() + self.held.load(Ordering::SeqCst) >= self.max {
+            return None;
+        }
+        self.held.fetch_add(1, Ordering::SeqCst);
+        Some(Room(self))
     }
 
     /// What a value refers to. None when it is no value of this kind of thing, which the checker does not let through.
@@ -120,13 +165,14 @@ impl Table {
         thing.downcast().ok().map(Ok)
     }
 
-    /// Closes it. One that is closed already stays as it is.
+    /// Closes it, and comes back when no other thread uses it any more. One that is closed already stays as it is.
     pub fn close(&self, value: &Value) -> Option<()> {
         let Value::Open(_, id) = value else { return None };
         // Not in the same expression: closing may take a while, and others go on meanwhile.
         let entry = self.things().remove(id);
         if let Some(entry) = entry {
             entry.close();
+            entry.gone(Instant::now() + LAST);
         }
         Some(())
     }
@@ -135,6 +181,8 @@ impl Table {
     pub fn close_all(&self) {
         let all = std::mem::take(&mut *self.things());
         all.values().for_each(Entry::close);
+        let end = Instant::now() + LAST;
+        all.into_values().for_each(|entry| entry.gone(end));
     }
 
     /// How many are open, of all kinds
@@ -201,6 +249,49 @@ mod tests {
         table.close_all();
         assert!(table.is_empty() && closed.load(Ordering::SeqCst) == 4);
         assert!(add().is_ok());
+    }
+
+    /// The memory of a thing goes with the last who uses it, and with it a port or a file.
+    struct Port(Arc<AtomicUsize>);
+    impl Thing for Port {}
+    impl Drop for Port {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn closing_is_over_when_it_comes_back() {
+        for all in [false, true] {
+            let (table, gone) = (Table::new(1), Arc::new(AtomicUsize::new(0)));
+            let value = table.add("Listener", Port(gone.clone())).unwrap();
+            let used = table.get::<Port>(&value).unwrap().unwrap();
+            let user = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(100));
+                drop(used);
+            });
+            match all {
+                true => table.close_all(),
+                false => table.close(&value).unwrap(),
+            }
+            assert_eq!(gone.load(Ordering::SeqCst), 1);
+            user.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn room_is_taken_before_something_comes() {
+        let table = Table::new(2);
+        let (a, b) = (table.room().unwrap(), table.room().unwrap());
+        assert!(table.room().is_none());
+        drop(a);
+        let value = b.fill("Udp", Other);
+        assert!(table.get::<Other>(&value).unwrap().is_ok());
+        let last = table.room().unwrap();
+        assert!(table.room().is_none());
+        table.add("Udp", Other).unwrap();
+        drop(last);
+        assert!(table.room().is_none() && table.len() == 2);
     }
 
     #[test]

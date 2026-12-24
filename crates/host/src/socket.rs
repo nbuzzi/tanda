@@ -18,7 +18,7 @@ use tanda_core::{Effect, Error, Value};
 use url::Host;
 
 /// A longer wait is made of pieces of this length, so everything that ends one is noticed after this time at the latest.
-const PIECE: Duration = Duration::from_millis(50);
+pub const PIECE: Duration = Duration::from_millis(50);
 /// To find a name and reach it
 const REACH: Duration = Duration::from_secs(30);
 /// Most that one `read` gives

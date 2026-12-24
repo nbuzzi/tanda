@@ -313,12 +313,16 @@ impl LocalHost {
         let end = until(args, 0)?;
         loop {
             let left = self.left()?;
+            if tanda_core::host::given_up() {
+                return Err(stopped());
+            }
             let mine = end.map(|end| end.saturating_duration_since(Instant::now()));
             if mine.is_some_and(|mine| mine.is_zero()) {
                 return Ok(Value::Unit);
             }
             // A stop wakes it up at once.
-            let pause = [left, mine].into_iter().flatten().min().unwrap_or(LAST);
+            let most = if tanda_core::host::works_with_others() { socket::PIECE } else { LAST };
+            let pause = [left, mine].into_iter().flatten().fold(most, Duration::min);
             let state = lock(&self.halt.state);
             drop(self.halt.news.wait_timeout_while(state, pause, |state| !state.stopped));
         }
