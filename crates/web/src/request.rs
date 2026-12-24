@@ -266,6 +266,12 @@ impl Parser {
         self.state == State::Head && self.start.is_none() && self.line.is_empty()
     }
 
+    /// How many bytes of the connection are kept at this moment, for the test that memory stays under the limits.
+    #[cfg(test)]
+    pub(crate) fn held(&self) -> usize {
+        self.line.len() + self.body.len() + self.headers.iter().map(|(name, value)| name.len() + value.len()).sum::<usize>()
+    }
+
     /// Takes the next bytes of the connection.
     pub fn feed(&mut self, bytes: &[u8]) -> Result<Step, Refusal> {
         let step = self.run(bytes);
