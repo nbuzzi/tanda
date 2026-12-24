@@ -25,6 +25,10 @@ Rules that keep both windows possible:
 - It takes colors, fonts and text size from CSS variables of the window around it, and brings its own light and dark values for the program.
 - It touches nothing outside of its element: no global keys, no global styles, more than one at a time.
 - labctl uses a fixed version of the library, never a path on somebody's disk.
+- **The page in labctl belongs into the new window of labctl.** The frame is on the branch `feat/v0.13-window` of its repository since 2026-12-23. The branch `feat/tanda-page` starts there, not at an older branch and not at `main`. `git fetch` first and take in what is new.
+  Inside of `register(app)`: `app.panels.push({ id: "tanda", title: t("Tanda"), label: t("Tanda"), icon: ICON, wide: true, render })`. The page opens in the center and appears in the list "More" by itself. A card at the right is possible: `app.contextCards.push({ id, title, order, draw(project) { return { print, nodes } } })`, or null for none.
+  `desktop/SUITE.md`, "Regions of the window", explains both. The page has files of its own only, `features/tanda*` and `src-tauri/src/tanda.rs`, and the lines in `main.js` and `main.rs` that load them. `layout.js`, `sidebar.js` and `features/editor*` belong to another session.
+- labctl gets a new name. The page shows no fixed name of the product. The folder `desktop/`, the CSS variables and `questions::ask` stay. The editor of labctl is not part of this: it uses `tanda lsp` on its own.
 
 ## What the first version does
 
