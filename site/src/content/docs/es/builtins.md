@@ -1,12 +1,12 @@
 ---
 title: Funciones incluidas
-description: Las 160 funciones y métodos incluidos, con sus tipos y lo que tocan.
+description: Las 162 funciones y métodos incluidos, con sus tipos y lo que tocan.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 160. `tanda builtins PALABRA` busca lo mismo en la terminal.
+Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 162. `tanda builtins PALABRA` busca lo mismo en la terminal.
 
 `[T].map(fn(T) -> U) -> [U]` es un método: se llama `xs.map(f)`. `T`, `U`, `K`, `V` y `E` son cualquier tipo. Una función sin punto adelante también se puede llamar como método de su primer argumento: `read(p)` y `p.read()` son lo mismo. Un rango sirve donde sirve una lista de Int.
 
@@ -43,6 +43,8 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-get"><b>get</b>(Str) <i>-&#62;</i> Resp</code> | `net` | Pide una dirección con HTTP GET. Error R013 si no hay conexión en 30 segundos, si el estado es 400 o más y después de 10 redirecciones; error R004 si la respuesta no es texto. Los nombres de `headers` van en minúsculas: `get(url).headers["content-type"]`. |
 | <code id="fn-post"><b>post</b>(Str, Str, &#123;Str: Str&#125;) <i>-&#62;</i> Resp</code> | `net` | Envía un texto con HTTP POST y estos encabezados. Sin `content-type` va como texto común, así que JSON lo necesita: `post(url, data.to_json(), {"content-type": "application/json"})`. Los errores son los de `get`. En un plan se rechaza, y nada lo puede deshacer. |
 | <code id="fn-env"><b>env</b>(Str) <i>-&#62;</i> Option&#60;Str&#62;</code> | `env` | El valor de una variable del entorno, o None si no está definida. Una variable definida y vacía es `Some("")`. |
+| <code id="fn-args"><b>args</b>() <i>-&#62;</i> [Str]</code> | `read` | Los textos que van después de `--` en la línea de comandos: con `tanda p.tanda -- a.csv 10`, `args()` da `["a.csv", "10"]`. Sin ellos es una lista vacía, y siempre lo es en la herramienta del servidor MCP. Un número se lee con `args()[1].int()`. |
+| <code id="fn-stdin"><b>stdin</b>() <i>-&#62;</i> Str</code> | `read` | El texto de la entrada estándar, completo: `git log \| tanda p.tanda`. Si lo pedís otra vez, es el mismo texto. Error R010 si no llega nada por un pipe, si el programa mismo vino por la entrada estándar (`tanda -`), en los tests, y en la herramienta del servidor MCP. |
 
 ## En todas partes
 

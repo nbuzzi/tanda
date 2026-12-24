@@ -39,6 +39,8 @@ pub struct Settings {
     pub all: bool,
     pub fix: bool,
     pub seconds: u64,
+    /// What stands after `--`, for the program
+    pub args: Vec<String>,
 }
 
 impl Default for Settings {
@@ -56,6 +58,7 @@ impl Default for Settings {
             all: false,
             fix: false,
             seconds: 60,
+            args: vec![],
         }
     }
 }
@@ -81,6 +84,7 @@ const OPTIONS: &[&str] = &[
 pub const USAGE: &str = "\
 tanda FILE             run a program (- reads it from stdin)
 tanda -e 'CODE'        run this text
+tanda FILE -- a b      run it with arguments: args() gives them, and stdin() what is piped in
 tanda plan FILE        show what it would change, as diffs, and write nothing (also --plan)
 tanda check FILE       only check it; --fix applies the repairs that the messages propose
 tanda test FILE        run its tests; what they change in files is taken back
@@ -111,7 +115,8 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
 
     while let Some(arg) = args.next() {
         if arg == "--" {
-            return Err("arguments for the program after -- are not supported; write the values into the program with -e".into());
+            set.args.extend(args.by_ref());
+            break;
         }
         if arg == "-e" {
             let text = args.next().ok_or("-e needs the text of a program")?;
@@ -190,7 +195,10 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
         let extra = words.last().map_or("", String::as_str);
         return Err(match open_grant {
             Some(grant) => format!("too many arguments: {extra}. To allow only some, write {grant}=NAME"),
-            None => format!("too many arguments: {extra}. Programs take no arguments"),
+            None if words.len() > takes && matches!(command.as_str(), "run" | "plan" | "test") => {
+                format!("too many arguments: {extra}. What is for the program stands after --, and args() gives it")
+            }
+            None => format!("too many arguments: {extra}"),
         });
     }
     let word = words.pop();
@@ -223,6 +231,9 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
     }
     if set.plan && !matches!(command, Command::Run(_) | Command::Mcp) {
         return Err("--plan goes with running a program".into());
+    }
+    if !set.args.is_empty() && !matches!(command, Command::Run(_) | Command::Test(_)) {
+        return Err("arguments after -- go with running or testing a program".into());
     }
     if command == Command::Mcp && (set.json || set.all) {
         return Err("--json and --all do not go with tanda mcp".into());
@@ -264,6 +275,17 @@ mod tests {
     }
 
     #[test]
+    fn arguments_of_the_program() {
+        let (command, set) = read(&["a.tanda", "--json", "--", "x y", "--plan", "", "--", "-e"]).unwrap();
+        assert_eq!(command, Command::Run(file("a.tanda")));
+        assert!(set.json && !set.plan);
+        assert_eq!(set.args, ["x y", "--plan", "", "--", "-e"]);
+        assert_eq!(read(&["-e", "1", "--", "a"]).unwrap().1.args, ["a"]);
+        assert_eq!(read(&["test", "a", "--", "a"]).unwrap().1.args, ["a"]);
+        assert!(read(&["a", "--"]).unwrap().1.args.is_empty());
+    }
+
+    #[test]
     fn grants() {
         let set = |line: &[&str]| read(line).unwrap().1;
         assert_eq!(set(&["a"]).exec, None);
@@ -280,8 +302,10 @@ mod tests {
     fn explains_mistakes() {
         for (line, part) in [
             (&[][..], "give a FILE"),
-            (&["a", "--", "x"], "after -- are not supported"),
-            (&["a", "b"], "Programs take no arguments"),
+            (&["a", "b"], "stands after --"),
+            (&["check", "a", "--", "x"], "go with running"),
+            (&["undo", "--", "x"], "go with running"),
+            (&["--", "a"], "give a FILE"),
             (&["--allow-exec", "git", "a"], "--allow-exec=NAME"),
             (&["--allow-exec=", "a"], "needs names"),
             (&["--jsno", "a"], "did you mean --json?"),

@@ -147,7 +147,10 @@ fn snapshot(root: &Path) -> BTreeMap<String, String> {
 #[test]
 fn every_builtin_of_the_host_is_here() {
     let p = Project::new(&[]);
-    for b in tanda_core::builtins::ALL.iter().filter(|b| b.run == tanda_core::builtins::Run::Host) {
+    assert_eq!(p.ok("args", &[]), Value::list(vec![]));
+    p.fails("R010", "no standard input", "stdin", &[]);
+    let takes = |b: &&tanda_core::builtins::Builtin| b.run == tanda_core::builtins::Run::Host && !b.sig.starts_with("()");
+    for b in tanda_core::builtins::ALL.iter().filter(takes) {
         let e = p.host.call(b.name, &[], &[]).unwrap_err();
         assert_eq!(e, wrong(), "{}", b.name);
     }

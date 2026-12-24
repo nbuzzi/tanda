@@ -64,7 +64,7 @@ impl Tools for Tanda {
             Some(_) => return bad("plan has to be true or false".into()),
         };
         let plan = plan || self.settings.plan;
-        let report = run::run(code, &self.settings, plan, job, |value| Ok(output::Shown::new(value)));
+        let report = run::run(code, &self.settings, run::Mode { plan, stdin: false }, job, |value| Ok(output::Shown::new(value)));
         let (mut text, error) = output::text(&report, plan, Cut::Tool);
         text.push_str(&error);
         Some(Reply { text, failed: report.end.is_err() })

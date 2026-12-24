@@ -17,7 +17,6 @@ A line leaves this page when it is in [CHANGELOG.md](CHANGELOG.md). "Done when" 
 ## Next
 
 - **HTTP that is enough for daily work:** headers for `get`, and `PUT`, `PATCH` and `DELETE`.
-- **Values from outside for a program that is kept:** arguments after `--`, and standard input as data. Today they are written into the program.
 - **Dates:** reading a date from text. There is only `now` and `date`, from seconds to text.
 - **CSV with another separator** than the comma.
 - **Bytes:** taking a part, and reading numbers out of them. Today there is only their length, their text, a hash and base64.
