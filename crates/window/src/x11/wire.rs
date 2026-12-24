@@ -60,6 +60,10 @@ impl Request {
 /// A socket. What comes next, reading or writing, waits so long, or not at all.
 pub(crate) trait Stream: Read + Write + Send {
     fn wait(&self, longest: Option<Duration>) -> std::io::Result<()>;
+    /// All limits of time ask here. Tests have a clock of their own, which does not depend on how busy the computer is.
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
 }
 
 macro_rules! stream {
@@ -80,8 +84,8 @@ stream!(std::os::unix::net::UnixStream);
 stream!(std::net::TcpStream);
 
 /// The time that is left, or the error
-pub(crate) fn left(end: Instant, error: &str) -> Result<Duration, Error> {
-    end.checked_duration_since(Instant::now()).filter(|left| !left.is_zero()).ok_or_else(|| lost(error))
+pub(crate) fn left(now: Instant, end: Instant, error: &str) -> Result<Duration, Error> {
+    end.checked_duration_since(now).filter(|left| !left.is_zero()).ok_or_else(|| lost(error))
 }
 
 #[derive(Debug, Clone, Default)]
@@ -148,7 +152,7 @@ const SLOW: &str = "it does not answer";
 /// Reads exactly this much before the end.
 fn read_all(stream: &mut dyn Stream, mut to: &mut [u8], end: Instant) -> Result<(), Error> {
     while !to.is_empty() {
-        stream.wait(Some(left(end, SLOW)?)).map_err(lost)?;
+        stream.wait(Some(left(stream.now(), end, SLOW)?)).map_err(lost)?;
         match stream.read(to) {
             Ok(0) => return Err(lost("it ended")),
             Ok(count) => to = &mut to[count..],
@@ -166,13 +170,13 @@ pub(crate) const PIECE: usize = 1 << 16;
 /// Writes all of it before the end. It gives up earlier when for as long as `patience` not a single byte is taken in.
 fn write_all(stream: &mut dyn Stream, mut bytes: &[u8], end: Instant, patience: Duration) -> Result<(), Error> {
     const FULL: &str = "it does not take in anything";
-    let mut last = Instant::now();
+    let mut last = stream.now();
     while !bytes.is_empty() {
-        stream.wait(Some(left(end, FULL)?.min(patience))).map_err(lost)?;
+        stream.wait(Some(left(stream.now(), end, FULL)?.min(patience))).map_err(lost)?;
         match stream.write(&bytes[..bytes.len().min(PIECE)]) {
             Ok(0) => return Err(lost("it ended")),
-            Ok(count) => (bytes, last) = (&bytes[count..], Instant::now()),
-            Err(e) if again(&e) && last.elapsed() >= patience => return Err(lost(FULL)),
+            Ok(count) => (bytes, last) = (&bytes[count..], stream.now()),
+            Err(e) if again(&e) && stream.now().saturating_duration_since(last) >= patience => return Err(lost(FULL)),
             Err(e) if again(&e) => {}
             Err(e) => return Err(lost(e)),
         }
@@ -232,10 +236,15 @@ impl Connection {
         self.sent = self.sent.wrapping_add(1);
     }
 
+    pub fn now(&self) -> Instant {
+        self.stream.now()
+    }
+
     pub fn write(&mut self, bytes: &[u8]) -> Result<(), Error> {
         // A big picture may take longer: a second for each 256 KB.
         let time = self.patience + Duration::from_secs((bytes.len() >> 18) as u64);
-        write_all(&mut *self.stream, bytes, self.end.unwrap_or_else(|| Instant::now() + time), self.patience)
+        let end = self.end.unwrap_or_else(|| self.now() + time);
+        write_all(&mut *self.stream, bytes, end, self.patience)
     }
 
     pub fn send(&mut self, request: Request) -> Result<(), Error> {
@@ -250,7 +259,7 @@ impl Connection {
     /// Sends a request and waits for its answer. Events that come before it are kept.
     pub fn ask(&mut self, request: Request) -> Result<Vec<u8>, Error> {
         self.send(request)?;
-        let end = self.end.unwrap_or_else(|| Instant::now() + self.patience);
+        let end = self.end.unwrap_or_else(|| self.now() + self.patience);
         loop {
             while let Some(packet) = self.packet()? {
                 if packet[0] == 1 && packet.u16(2)? == self.sent {
@@ -258,7 +267,7 @@ impl Connection {
                 }
                 self.keep(packet)?;
             }
-            self.stream.wait(Some(left(end, SLOW)?)).map_err(lost)?;
+            self.stream.wait(Some(left(self.now(), end, SLOW)?)).map_err(lost)?;
             self.fill()?;
         }
     }
@@ -266,8 +275,8 @@ impl Connection {
     /// Takes in what is there, without waiting. What does not fit into one look is there at the next one.
     pub fn read(&mut self) -> Result<(), Error> {
         self.stream.wait(None).map_err(lost)?;
-        let (start, mut bytes) = (Instant::now(), 0);
-        while bytes < LOOK.0 && (bytes < LOOK.1 || start.elapsed() < LOOK_TIME) {
+        let (start, mut bytes) = (self.now(), 0);
+        while bytes < LOOK.0 && (bytes < LOOK.1 || self.now().saturating_duration_since(start) < LOOK_TIME) {
             let count = self.fill()?;
             while let Some(packet) = self.packet()? {
                 self.keep(packet)?;

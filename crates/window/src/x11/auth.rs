@@ -43,7 +43,7 @@ pub(super) fn connect(end: Instant) -> Result<(Box<dyn Stream>, usize, Login), E
             let path = format!("/tmp/.X11-unix/X{}", found.number);
             static TRIES: Tries<UnixStream> = Tries::new();
             let socket = path.clone();
-            let time = left(end, "it does not answer")?;
+            let time = left(Instant::now(), end, "it does not answer")?;
             (Box::new(TRIES.in_time(&path, time, || UnixStream::connect(socket)).map_err(fail)?), None)
         }
         Some(host) => {
