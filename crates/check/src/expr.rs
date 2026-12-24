@@ -71,7 +71,7 @@ impl Walk {
     }
 }
 
-fn arithmetic(op: BinOp) -> bool {
+pub fn arithmetic(op: BinOp) -> bool {
     matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem)
 }
 
@@ -444,6 +444,9 @@ impl Cx<'_> {
     }
 
     fn joined(&mut self, join: Join, items: Vec<Expr>) -> (Vec<Expr>, Type) {
+        if items.iter().any(|e| matches!(self.shallow(&e.ty), Type::Var(_))) {
+            self.solve();
+        }
         let types: Vec<Type> = items.iter().map(|e| self.shallow(&e.ty)).filter(|t| *t != Type::Never).collect();
         if join.discard {
             let ty = if types.is_empty() && !items.is_empty() { Type::Never } else { Type::Unit };
