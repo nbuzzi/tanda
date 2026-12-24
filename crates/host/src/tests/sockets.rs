@@ -2,6 +2,7 @@
 use super::*;
 use std::io::{Read as _, Write as _};
 use std::net::{TcpListener, TcpStream, UdpSocket};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
 fn call(p: &Project, name: &str, args: &[Value]) -> Result<Value, Error> {
     p.host.call(name, args, &[])
@@ -317,7 +318,7 @@ fn stopping_the_run_ends_every_wait_also_without_a_limit_of_time() {
             let end = wait.join().unwrap();
             assert!(!early, "{name} did not wait: {end:?}");
             let e = end.unwrap_err();
-            assert!(e.to_string() == "R009 stopped" || e.to_string().ends_with(" is closed"), "{name}: {e}");
+            assert_eq!(e.to_string(), "R009 stopped", "{name}");
         }
         // To reach an address may take 30 seconds, and nobody waits for that.
         assert!(start.elapsed() < Duration::from_secs(20), "{:?}", start.elapsed());
@@ -479,4 +480,266 @@ fn the_end_of_the_run_closes_connections() {
     let (_a, mut out) = outside(&p);
     p.commit();
     assert_eq!(out.read(&mut [0]).unwrap(), 0);
+}
+
+/// What the program fills its table with
+struct Other;
+impl Thing for Other {}
+
+#[test]
+fn accept_waits_for_room_and_then_fails_so_that_a_program_can_go_on() {
+    let p = Project::with(&[], |o| o.seconds = None);
+    let l = ok(&p, "listen", &[s("0")]);
+    let to = format!("127.0.0.1:{}", port_of(&p, &l));
+    let mut all: Vec<Value> = (1..MAX_OPEN).map(|_| p.host.keep("Udp", Other).unwrap()).collect();
+    let mut out = TcpStream::connect(&to).unwrap();
+    out.write_all(b"still here\n").unwrap();
+    let start = Instant::now();
+    fails(&p, "R013 cannot accept a connection: 1000 things are open at once, and close() ends one", "listener.accept", one(&l));
+    assert!(start.elapsed() >= Duration::from_millis(900), "a loop that tries again must not spin");
+    // The same after `wait`, which takes it from the queue
+    assert_eq!(ok(&p, "listener.wait", &[l.clone(), secs(50.0)]), Value::Bool(true));
+    fails(&p, "R013 cannot accept a connection: 1000 things", "listener.accept", one(&l));
+    // What the program does itself stays an error that ends it.
+    for (name, args) in [("connect", vec![s(&to)]), ("listen", vec![s("0")]), ("listen_udp", vec![s("0")]), ("udp", vec![])] {
+        fails(&p, "R009", name, &args);
+    }
+    let came = std::thread::scope(|scope| {
+        let wait = scope.spawn(|| (0..50).find_map(|_| call(&p, "listener.accept", one(&l)).ok()));
+        soon();
+        ok(&p, "open.close", &[all.pop().unwrap()]);
+        wait.join().unwrap().expect("there was room")
+    });
+    assert_eq!(ok(&p, "tcp.read_line", &[came]), Value::some(s("still here")));
+}
+
+#[test]
+fn what_was_written_arrives_although_not_all_was_read() {
+    let p = Project::new(&[]);
+    for round in 0..20 {
+        let (a, mut out) = outside(&p);
+        out.write_all(&vec![b'x'; 200 << 10]).unwrap();
+        ok(&p, "tcp.write", &[a.clone(), s("answer")]);
+        ok(&p, "open.close", &[a]);
+        if round % 2 == 0 {
+            // It does not know yet that nobody listens any more.
+            out.write_all(&vec![b'y'; 200 << 10]).unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(5));
+        let mut all = String::new();
+        out.read_to_string(&mut all).unwrap();
+        assert_eq!(all, "answer");
+    }
+    // The same at the end of the run
+    let (a, mut out) = outside(&p);
+    out.write_all(&vec![b'x'; 200 << 10]).unwrap();
+    ok(&p, "tcp.write", &[a, s("answer")]);
+    p.commit();
+    let mut all = String::new();
+    out.read_to_string(&mut all).unwrap();
+    assert_eq!(all, "answer");
+}
+
+/// Sends until nobody takes it any more.
+fn sends_forever(mut out: TcpStream) {
+    while out.write(&[b'x'; 1000]).is_ok() {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn nobody_outside_holds_up_the_end() {
+    // Many that say nothing and do not close: they are waited for at the same time.
+    let p = Project::new(&[]);
+    let all: Vec<_> = (0..100).map(|_| outside(&p)).collect();
+    let start = Instant::now();
+    p.commit();
+    assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
+    drop(all);
+
+    // One that never stops
+    for stops in [false, true] {
+        let p = Project::new(&[]);
+        let (a, out) = outside(&p);
+        let sends = std::thread::spawn(move || sends_forever(out));
+        soon();
+        ok(&p, "open.close", &[a]);
+        let start = Instant::now();
+        match stops {
+            true => p.host.stop().unwrap(),
+            false => p.host.take_back().unwrap(),
+        }
+        let most = if stops { 1500 } else { 20_000 };
+        assert!(start.elapsed() < Duration::from_millis(most), "{:?}", start.elapsed());
+        sends.join().unwrap();
+    }
+}
+
+#[test]
+fn a_small_piece_takes_little_memory() {
+    let p = Project::new(&[]);
+    let (a, mut out) = outside(&p);
+    out.write_all(b"x").unwrap();
+    let Value::Bytes(bytes) = ok(&p, "tcp.read", &[a, n(1 << 16)]) else { panic!() };
+    assert!(bytes.len() == 1 && bytes.capacity() < 100, "{}", bytes.capacity());
+}
+
+#[test]
+fn a_port_is_free_when_close_comes_back() {
+    let p = Project::new(&[]);
+    for name in ["listen", "listen_udp"] {
+        let mut free = 0;
+        for _ in 0..10 {
+            let l = ok(&p, name, &[s("0")]);
+            let (waits, port) = if name == "listen" { ("listener.accept", "listener.port") } else { ("udp.receive", "udp.port") };
+            let place = s(&int(ok(&p, port, one(&l))).to_string());
+            std::thread::scope(|scope| {
+                scope.spawn(|| call(&p, waits, one(&l)).unwrap_err());
+                std::thread::sleep(Duration::from_millis(20));
+                ok(&p, "open.close", one(&l));
+                free += call(&p, name, &[place]).is_ok() as usize;
+            });
+        }
+        // Another test may start a program at that moment, and until it runs it has all that is open here.
+        assert!(free > 5, "{name}: {free} of 10");
+    }
+}
+
+#[test]
+fn a_good_packet_behind_those_of_strangers() {
+    let p = Project::new(&[]);
+    let (server, client) = (ok(&p, "listen_udp", &[s("0")]), ok(&p, "udp", &[]));
+    ok(&p, "udp.send_to", &[client.clone(), s(&format!("127.0.0.1:{}", int(ok(&p, "udp.port", one(&server))))), s("x")]);
+    let from = at(&ok(&p, "udp.receive", one(&server)), 0);
+    let stranger = UdpSocket::bind("127.0.0.1:0").unwrap();
+    for _ in 0..20 {
+        stranger.send_to(b"evil", string(&from)).unwrap();
+    }
+    ok(&p, "udp.reply", &[server, from, s("good")]);
+    soon();
+    assert_eq!(ok(&p, "udp.wait", &[client.clone(), secs(0.0)]), Value::Bool(true));
+    assert_eq!(data(at(&ok(&p, "udp.receive", one(&client)), 1)), b"good");
+}
+
+#[test]
+fn a_line_has_one_exact_limit() {
+    const LINE: usize = 1 << 20;
+    let p = Project::new(&[]);
+    for (more, end) in [(0, "\n"), (0, "\r\n"), (0, ""), (1, "\n"), (1, "\r\n"), (1, "")] {
+        let (a, mut out) = outside(&p);
+        std::thread::scope(|scope| {
+            scope.spawn(move || drop(out.write_all(format!("{}{end}", "x".repeat(LINE + more)).as_bytes())));
+            match more {
+                0 => assert_eq!(ok(&p, "tcp.read_line", one(&a)), Value::some(s(&"x".repeat(LINE))), "{end:?}"),
+                _ => fails(&p, "R013 the other side sent more than 1 MB", "tcp.read_line", one(&a)),
+            }
+            // The same error again, or the end
+            if more == 0 {
+                assert_eq!(ok(&p, "tcp.read_line", one(&a)), Value::None);
+            } else {
+                fails(&p, "R013 the other side sent more than 1 MB", "tcp.read_line", one(&a));
+            }
+        });
+    }
+}
+
+#[test]
+fn a_stop_is_never_an_error_that_a_program_can_catch() {
+    for _ in 0..20 {
+        let p = Project::with(&[], |o| o.seconds = None);
+        let (a, _out) = outside(&p);
+        let l = ok(&p, "listen", &[s("0")]);
+        std::thread::scope(|scope| {
+            let waits = [("tcp.read_line", a), ("listener.accept", l)].map(|(name, of)| {
+                let p = &p;
+                scope.spawn(move || call(p, name, &[of]).unwrap_err().to_string())
+            });
+            std::thread::sleep(Duration::from_millis(10));
+            p.host.stop().unwrap();
+            for wait in waits {
+                assert_eq!(wait.join().unwrap(), "R009 stopped");
+            }
+        });
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_address_that_is_silent_does_not_hold_up_the_next() {
+    let p = Project::new(&[]);
+    let (nobody, _full) = silent();
+    let good = TcpListener::bind("127.0.0.1:0").unwrap();
+    let start = Instant::now();
+    let stream = p.host.dial(vec![nobody.local_addr().unwrap(), good.local_addr().unwrap()]).unwrap().unwrap();
+    assert_eq!(stream.peer_addr().unwrap(), good.local_addr().unwrap());
+    assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
+}
+
+/// Lets all in who wait there, for some seconds, and says how many came.
+#[cfg(target_os = "linux")]
+fn lets_in(nobody: &TcpListener) -> usize {
+    nobody.set_nonblocking(true).unwrap();
+    let (start, mut came) = (Instant::now(), vec![]);
+    while start.elapsed() < Duration::from_secs(5) {
+        came.extend(nobody.accept());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    came.len()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_first_address_is_not_given_up() {
+    let p = Project::new(&[]);
+    let (nobody, full) = silent();
+    // The port of one end of a connection: nobody listens there.
+    let refuses = full[0].local_addr().unwrap();
+    std::thread::scope(|scope| {
+        let all = vec![nobody.local_addr().unwrap(), refuses];
+        let dials = scope.spawn(|| p.host.dial(all).unwrap());
+        std::thread::sleep(Duration::from_millis(600));
+        assert_eq!(lets_in(&nobody), full.len() + 1);
+        assert_eq!(dials.join().unwrap().unwrap().peer_addr().unwrap(), nobody.local_addr().unwrap());
+    });
+}
+
+/// The system asks again after a second and after three, as long as somebody still wants the connection.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_connection_that_was_only_begun_ends_with_the_run() {
+    let p = Project::with(&[], |o| o.seconds = None);
+    let (nobody, full) = silent();
+    let to = s(&nobody.local_addr().unwrap().to_string());
+    std::thread::scope(|scope| {
+        let wait = scope.spawn(|| call(&p, "connect", &[to]).unwrap_err().to_string());
+        soon();
+        p.host.stop().unwrap();
+        assert_eq!(wait.join().unwrap(), "R009 stopped");
+    });
+    assert_eq!(lets_in(&nobody), full.len());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn who_waits_to_write_does_not_keep_a_processor_busy() {
+    let p = Project::with(&[], |o| o.seconds = None);
+    let (a, _nobody_reads) = outside(&p);
+    std::thread::scope(|scope| {
+        let write = || {
+            call(&p, "tcp.write", &[a.clone(), Value::str("x".repeat(100 << 20))]).unwrap_err();
+            // SAFETY: a `rusage` may be all zeros, and the call only writes into this one.
+            unsafe {
+                let mut used: libc::rusage = std::mem::zeroed();
+                assert_eq!(libc::getrusage(libc::RUSAGE_THREAD, &mut used), 0);
+                used.ru_nvcsw
+            }
+        };
+        let waits = [scope.spawn(write), scope.spawn(write)];
+        std::thread::sleep(Duration::from_secs(3));
+        p.host.stop().unwrap();
+        for wait in waits {
+            let slept = wait.join().unwrap();
+            assert!(slept < 300, "it woke up {slept} times in 3 s");
+        }
+    });
 }

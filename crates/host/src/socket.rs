@@ -5,17 +5,16 @@
 //! waiting, except the one that keeps two threads from mixing what they write.
 use crate::grants::{not_allowed, refused, undeclared};
 use crate::{lock, wrong, LocalHost};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap};
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex, OnceLock, TryLockError};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use tanda_core::net::{self, Local};
+use tanda_core::net::{self, Host, Local};
 use tanda_core::open::{Kind, Thing};
 use tanda_core::{Effect, Error, Value};
-use url::Host;
 
 /// A longer wait is made of pieces of this length, so everything that ends one is noticed after this time at the latest.
 pub const PIECE: Duration = Duration::from_millis(50);
@@ -25,12 +24,22 @@ const REACH: Duration = Duration::from_secs(30);
 const CHUNK: usize = 64 << 10;
 /// Most that is given to the system at once. Windows takes any size when there is any room, and keeps it all in memory.
 const SEND: usize = 64 << 10;
-/// The longest line of `read_line`. The other side decides how much it sends, so this is no limit of the program (R009).
+/// The longest line of `read_line`, without its end. The other side decides how much it sends, so this is no limit of the program (R009).
 const LINE: usize = 1 << 20;
 /// The most that fits into one packet of UDP over IPv4
 const PACKET: usize = 65_507;
 /// So many addresses are remembered for `receive` and `reply`.
 const PEERS: usize = 10_000;
+/// An address that does not answer gets this long before the next one of the same name is tried too.
+const NEXT: Duration = Duration::from_millis(250);
+/// So long `accept` waits when too much is open, and with an error, so that a loop that tries again does not keep a processor busy.
+const FULL: Duration = Duration::from_secs(1);
+/// So many packets or connections that are not for the program are dropped before the clock is looked at again.
+const SKIP: usize = 1000;
+/// The addresses of a name are used for this long. Whoever moves a server keeps the old address for longer than that.
+const FRESH: Duration = Duration::from_secs(10);
+/// So many names are remembered.
+const NAMES: usize = 100;
 
 fn network(msg: String) -> Error {
     Error::new("R013", msg)
@@ -39,28 +48,162 @@ fn network(msg: String) -> Error {
 // ---- what is kept ----
 
 pub struct Tcp {
-    stream: TcpStream,
+    stream: Arc<TcpStream>,
+    leaving: Arc<Leaving>,
     closed: AtomicBool,
     /// What came and was not asked for yet
     input: Mutex<Input>,
-    /// Whoever has it is the one that writes.
-    output: Mutex<()>,
+    /// Does somebody write? The others wait for `turn`.
+    writes: Mutex<bool>,
+    turn: Condvar,
 }
 
 impl Tcp {
-    fn new(stream: TcpStream) -> io::Result<Tcp> {
+    fn new(stream: TcpStream, leaving: &Arc<Leaving>) -> io::Result<Tcp> {
         stream.set_nonblocking(true)?;
         // A program writes whole messages, and waiting for more only makes them late. Not every system can: then it is slower.
         let _ = stream.set_nodelay(true);
-        Ok(Tcp { stream, closed: AtomicBool::new(false), input: Mutex::default(), output: Mutex::default() })
+        Ok(Tcp {
+            stream: Arc::new(stream),
+            leaving: leaving.clone(),
+            closed: AtomicBool::new(false),
+            input: Mutex::default(),
+            writes: Mutex::default(),
+            turn: Condvar::new(),
+        })
     }
 }
 
 impl Thing for Tcp {
     fn close(&self) {
         self.closed.store(true, SeqCst);
-        // Wakes who waits. An error means that there is no connection any more.
-        let _ = self.stream.shutdown(Shutdown::Both);
+        self.turn.notify_all();
+        self.leaving.add(&self.stream);
+    }
+}
+
+/// One thread writes as long as this is there.
+struct Turn<'a>(&'a Tcp);
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        *lock(&self.0.writes) = false;
+        self.0.turn.notify_one();
+    }
+}
+
+/// When a connection is closed while the other side still sends, or before everything was read, the system tells the other side to forget
+/// all of it, also what it has not read yet. So only sending ends at first, and what comes is dropped until the other side closes too, or
+/// is quiet for `QUIET`. An outside that never stops gets `LONG` and `MOST`. All connections of a run do this at the same time.
+#[derive(Default)]
+pub struct Leaving {
+    state: Mutex<State>,
+    news: Condvar,
+}
+
+const QUIET: Duration = Duration::from_millis(200);
+const LONG: Duration = Duration::from_secs(2);
+const MOST: usize = 16 << 20;
+/// So many wait while the program goes on. The oldest ones are closed first.
+const WAITING: usize = 64;
+
+#[derive(Default)]
+struct State {
+    list: Vec<Last>,
+    /// Is there a thread that looks after them?
+    works: bool,
+    /// The run is ending, and nobody opens anything more.
+    all: bool,
+    stopped: bool,
+}
+
+struct Last {
+    stream: Arc<TcpStream>,
+    since: Instant,
+    heard: Instant,
+    bytes: usize,
+}
+
+impl Last {
+    /// Drops what came, and says if this is over.
+    fn done(&mut self) -> bool {
+        let now = Instant::now();
+        let mut buffer = [0; 16 << 10];
+        for _ in 0..16 {
+            match (&*self.stream).read(&mut buffer) {
+                Ok(0) => return true,
+                Ok(n) => (self.bytes, self.heard) = (self.bytes + n, now),
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(e) if e.kind() == ErrorKind::WouldBlock => return now - self.heard >= QUIET || now - self.since >= LONG,
+                Err(_) => return true,
+            }
+            if self.bytes > MOST {
+                return true;
+            }
+        }
+        now - self.since >= LONG
+    }
+}
+
+impl Leaving {
+    fn add(self: &Arc<Self>, stream: &Arc<TcpStream>) {
+        // An error means that there is no connection any more.
+        if lock(&self.state).stopped || stream.shutdown(Shutdown::Write).is_err() {
+            let _ = stream.shutdown(Shutdown::Both);
+            return;
+        }
+        let now = Instant::now();
+        let mut last = Last { stream: stream.clone(), since: now, heard: now, bytes: 0 };
+        // Often the other side was first.
+        if last.done() {
+            return;
+        }
+        let mut state = lock(&self.state);
+        state.list.push(last);
+        if !state.works {
+            let me = self.clone();
+            state.works = std::thread::Builder::new().spawn(move || me.work()).is_ok();
+            if !state.works {
+                state.list.clear();
+            }
+        }
+    }
+
+    fn work(&self) {
+        let mut mine: Vec<Last> = vec![];
+        loop {
+            // Not while the lock is held: closing another one must not wait for this.
+            mine.retain_mut(|last| !last.done());
+            let mut state = lock(&self.state);
+            mine.append(&mut state.list);
+            if state.stopped {
+                mine.clear();
+            }
+            if mine.is_empty() {
+                state.works = false;
+                self.news.notify_all();
+                return;
+            }
+            if !state.all && mine.len() > WAITING {
+                mine.drain(..mine.len() - WAITING);
+            }
+            drop(self.news.wait_timeout(state, Duration::from_millis(10)));
+        }
+    }
+
+    /// From here on all of them may wait at the same time.
+    pub fn all(&self) {
+        lock(&self.state).all = true;
+    }
+    /// Until none is left. Each of them has its limits, and they do not add up.
+    pub fn wait(&self) {
+        let state = lock(&self.state);
+        drop(self.news.wait_timeout_while(state, LONG * 2, |state| state.works && !state.stopped));
+    }
+    /// Closes all of them at once, and those that come later too.
+    pub fn stop(&self) {
+        lock(&self.state).stopped = true;
+        self.news.notify_all();
     }
 }
 
@@ -99,17 +242,33 @@ impl Input {
         if self.start * 2 >= self.bytes.len() {
             self.bytes.drain(..self.start);
             (self.start, self.seen) = (0, 0);
+            // After a long line many connections would keep much for nothing.
+            if self.bytes.capacity() > CHUNK && self.bytes.len() < CHUNK / 2 {
+                self.bytes.shrink_to(CHUNK / 2);
+            }
         }
         out
     }
-    /// A line with its end
-    fn line(&mut self) -> Option<Vec<u8>> {
-        let end = self.bytes[self.seen..].iter().position(|b| *b == b'\n');
-        match end {
-            Some(i) => Some(self.take(self.seen + i + 1 - self.start)),
-            None => {
-                self.seen = self.bytes.len();
-                None
+    /// Reads on until the first line is whole, or the other side has ended, and says how long it is with its end. None is one that is too
+    /// long. It stays there, so the next call says the same.
+    fn line(&mut self, stream: &TcpStream) -> io::Result<Option<usize>> {
+        loop {
+            let end = self.bytes[self.seen..].iter().position(|b| *b == b'\n');
+            // The end stays unseen, so that it is found again when the line is not taken.
+            self.seen = end.map_or(self.bytes.len(), |i| self.seen + i);
+            let whole = end.map(|_| self.seen + 1 - self.start);
+            // A \r at the end of what is there may belong to the end of the line.
+            if bare(&self.left()[..whole.unwrap_or(self.left().len())]).len() > LINE {
+                return Ok(None);
+            }
+            if whole.is_some() {
+                return Ok(whole);
+            }
+            let mut buffer = [0; 8 << 10];
+            match self.more(stream, &mut buffer)? {
+                // Here a \r is no end.
+                0 => return Ok(Some(self.left().len()).filter(|n| *n <= LINE)),
+                n => self.bytes.extend_from_slice(&buffer[..n]),
             }
         }
     }
@@ -146,11 +305,13 @@ struct Inbox {
     buffer: Vec<u8>,
 }
 
-/// Who may answer and be answered. The oldest ones are forgotten.
+/// Who may answer and be answered. Who was silent longest is forgotten first.
 #[derive(Default)]
 struct Peers {
-    known: HashMap<(IpAddr, u16), SocketAddr>,
-    order: VecDeque<(IpAddr, u16)>,
+    /// With the turn in which it was heard last
+    known: HashMap<(IpAddr, u16), (SocketAddr, u64)>,
+    order: BTreeMap<u64, (IpAddr, u16)>,
+    turn: u64,
 }
 
 impl Peers {
@@ -159,11 +320,13 @@ impl Peers {
     }
     fn add(&mut self, address: SocketAddr) {
         let key = Peers::key(&address);
-        if self.known.insert(key, address).is_none() {
-            self.order.push_back(key);
-            if self.order.len() > PEERS {
-                self.order.pop_front().map(|old| self.known.remove(&old));
-            }
+        self.turn += 1;
+        if let Some((_, before)) = self.known.insert(key, (address, self.turn)) {
+            self.order.remove(&before);
+        }
+        self.order.insert(self.turn, key);
+        if self.order.len() > PEERS {
+            self.order.pop_first().map(|(_, old)| self.known.remove(&old));
         }
     }
 }
@@ -188,6 +351,27 @@ impl Thing for Udp {
     }
 }
 
+/// The addresses of names, for a while. The permission does not come from here: each call asks for it.
+#[derive(Default)]
+pub struct Names(HashMap<String, (Instant, Vec<SocketAddr>)>);
+
+impl Names {
+    fn get(&self, name: &str, port: u16, now: Instant) -> Option<Vec<SocketAddr>> {
+        let (since, all) = self.0.get(name)?;
+        let fresh = now.saturating_duration_since(*since) < FRESH;
+        fresh.then(|| all.iter().map(|a| SocketAddr::new(a.ip(), port)).collect())
+    }
+    fn put(&mut self, name: &str, all: &[SocketAddr], now: Instant) {
+        if self.0.len() >= NAMES {
+            self.0.retain(|_, (since, _)| now.saturating_duration_since(*since) < FRESH);
+        }
+        if self.0.len() >= NAMES {
+            self.0.clear();
+        }
+        self.0.insert(name.into(), (now, all.to_vec()));
+    }
+}
+
 fn show(address: SocketAddr) -> String {
     SocketAddr::new(address.ip().to_canonical(), address.port()).to_string()
 }
@@ -200,27 +384,31 @@ enum For {
     Output,
 }
 
-/// Waits until there is something to do, or this long. Too early is no harm: the caller tries again.
+/// Waits until there is something to do, or this long, and says if there is. Too early is no harm: the caller tries again.
 #[cfg(unix)]
-fn pause(socket: &impl std::os::fd::AsRawFd, what: For, time: Duration) {
+fn pause(socket: &impl std::os::fd::AsRawFd, what: For, time: Duration) -> bool {
     let events = if what == For::Input { libc::POLLIN } else { libc::POLLOUT };
     let mut look = libc::pollfd { fd: socket.as_raw_fd(), events, revents: 0 };
     let millis = time.as_micros().div_ceil(1000) as libc::c_int;
     // SAFETY: the socket is borrowed and so open, and only this one struct is written. An error only makes the pause shorter.
-    if unsafe { libc::poll(&mut look, 1, millis) } < 0 {
+    let found = unsafe { libc::poll(&mut look, 1, millis) };
+    if found < 0 {
         std::thread::sleep(Duration::from_millis(1));
     }
+    found > 0
 }
 #[cfg(windows)]
-fn pause(socket: &impl std::os::windows::io::AsRawSocket, what: For, time: Duration) {
+fn pause(socket: &impl std::os::windows::io::AsRawSocket, what: For, time: Duration) -> bool {
     use windows_sys::Win32::Networking::WinSock::{WSAPoll, POLLRDNORM, POLLWRNORM, WSAPOLLFD};
     let events = if what == For::Input { POLLRDNORM } else { POLLWRNORM };
     let mut look = WSAPOLLFD { fd: socket.as_raw_socket() as _, events, revents: 0 };
     let millis = time.as_micros().div_ceil(1000) as i32;
     // SAFETY: the socket is borrowed and so open, and only this one struct is written. An error only makes the pause shorter.
-    if unsafe { WSAPoll(&mut look, 1, millis) } < 0 {
+    let found = unsafe { WSAPoll(&mut look, 1, millis) };
+    if found < 0 {
         std::thread::sleep(Duration::from_millis(1));
     }
+    found > 0
 }
 #[cfg(unix)]
 use std::os::fd::AsRawFd as Raw;
@@ -245,8 +433,8 @@ impl<S: Raw> Wait<'_, S> {
 }
 
 impl LocalHost {
-    /// How long the next piece of a wait may be, or the error that ends it: the time is over, the run was stopped, or another thread of
-    /// `par_map` failed before. Everything that waits asks here.
+    /// How long the next piece of a wait may be, or the error that ends it: the time is over, the run was stopped, or another item of
+    /// `par_map` failed. Everything that waits asks here.
     fn piece(&self) -> Result<Duration, Error> {
         if tanda_core::host::given_up() {
             return Err(crate::stopped());
@@ -292,12 +480,25 @@ impl LocalHost {
         self.until(wait, None, step)?.ok_or_else(wrong)
     }
 
-    /// What may take long and cannot be interrupted, in a thread that is left alone when the run ends before it. It ends by itself.
-    fn aside<T: Send + 'static>(&self, work: impl FnOnce() -> T + Send + 'static) -> Result<T, Error> {
+    /// A short sleep in a wait for something that is no socket
+    fn nap<S: Raw>(&self, wait: &Wait<S>) -> Result<(), Error> {
+        wait.check()?;
+        std::thread::sleep(self.piece()?.min(Duration::from_millis(25)));
+        Ok(())
+    }
+
+    /// The search for a name may take long and cannot be interrupted, so it has a thread that is left alone when the run ends before it, or
+    /// when `check` fails. It ends by itself, and reaches nobody but those who know names.
+    fn aside<T: Send + 'static>(
+        &self,
+        check: impl Fn() -> Result<(), Error>,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<T, Error> {
         let (send, wait) = mpsc::channel();
         let thread = std::thread::Builder::new().spawn(move || send.send(work()));
         thread.map_err(|e| network(format!("cannot start a thread to reach the network: {e}")))?;
         loop {
+            check()?;
             match wait.recv_timeout(self.piece()?) {
                 Ok(out) => return Ok(out),
                 Err(RecvTimeoutError::Timeout) => {}
@@ -360,12 +561,76 @@ impl LocalHost {
     pub fn connect(&self, text: &str) -> Result<Value, Error> {
         let target = self.target(text, "connect to")?;
         let shown = target.to_string();
-        let stream = self.aside(move || target.dial())?.map_err(|why| network(format!("cannot connect to {shown}: {why}")))?;
-        self.keep_tcp(stream)
+        let cannot = |why| network(format!("cannot connect to {shown}: {why}"));
+        let all = match target.known() {
+            Some(address) => vec![address],
+            None => self.aside(|| Ok(()), move || target.addresses())?.map_err(cannot)?,
+        };
+        let stream = self.dial(all)?.map_err(cannot)?;
+        self.keep("Tcp", self.tcp_of(stream)?)
     }
 
-    fn keep_tcp(&self, stream: TcpStream) -> Result<Value, Error> {
-        self.keep("Tcp", Tcp::new(stream).map_err(|e| network(format!("the connection cannot be used: {e}")))?)
+    /// The first of these addresses that answers. One that does not is not given up, but after `NEXT` the next one is tried as well. No
+    /// thread waits here, so all that is left ends with this call: who was slower, and everything when the run is stopped.
+    pub(crate) fn dial(&self, all: Vec<SocketAddr>) -> Result<Result<TcpStream, String>, Error> {
+        let mut next = Instant::now();
+        let end = next + REACH;
+        let (mut rest, mut open, mut why) = (all.into_iter(), Vec::<TcpStream>::new(), None);
+        let mut failed = |e: io::Error| match e.kind() {
+            ErrorKind::ConnectionRefused => why = Some("the connection was refused, nothing answers there".to_string()),
+            ErrorKind::TimedOut => {}
+            _ => why = Some(e.to_string()),
+        };
+        loop {
+            let now = Instant::now();
+            if now >= end {
+                break;
+            }
+            if now >= next {
+                if let Some(address) = rest.next() {
+                    match begin(address) {
+                        Ok(stream) => {
+                            open.push(stream);
+                            next = now + NEXT;
+                        }
+                        Err(e) => {
+                            failed(e);
+                            continue;
+                        }
+                    }
+                }
+            }
+            if open.is_empty() {
+                break;
+            }
+            let mut time = self.piece()?.min(end - now);
+            let mut i = 0;
+            while i < open.len() {
+                match answered(&open[i]) {
+                    Ok(true) => return Ok(Ok(open.swap_remove(i))),
+                    Ok(false) => i += 1,
+                    Err(e) => {
+                        failed(e);
+                        open.remove(i);
+                        next = now;
+                    }
+                }
+            }
+            if rest.len() > 0 {
+                time = time.min(next.saturating_duration_since(Instant::now()));
+            }
+            if open.len() > 1 {
+                time = time.min(Duration::from_millis(5));
+            }
+            if let Some(first) = open.first() {
+                pause(first, For::Output, time);
+            }
+        }
+        Ok(Err(why.unwrap_or_else(|| format!("nobody answered within {} seconds", REACH.as_secs()))))
+    }
+
+    fn tcp_of(&self, stream: TcpStream) -> Result<Tcp, Error> {
+        Tcp::new(stream, &self.leaving).map_err(|e| network(format!("the connection cannot be used: {e}")))
     }
 
     pub fn listen(&self, text: &str) -> Result<Value, Error> {
@@ -377,7 +642,7 @@ impl LocalHost {
 
     pub fn tcp(&self, name: &str, args: &[Value]) -> Result<Value, Error> {
         let tcp = self.thing::<Tcp>(args)?;
-        let wait = Wait { kind: "Tcp", socket: &tcp.stream, closed: &tcp.closed, what: For::Input };
+        let wait = Wait { kind: "Tcp", socket: &*tcp.stream, closed: &tcp.closed, what: For::Input };
         match name {
             "tcp.read" => {
                 let Some(Value::Int(max)) = args.get(1) else { return Err(wrong()) };
@@ -394,6 +659,10 @@ impl LocalHost {
                     buffer.resize(max, 0);
                     let n = input.more(&tcp.stream, &mut buffer)?;
                     buffer.truncate(n);
+                    // The program may keep it, and mostly less came than it asked for.
+                    if n < max / 2 {
+                        buffer.shrink_to_fit();
+                    }
                     Ok(std::mem::take(&mut buffer))
                 })?;
                 Ok(Value::Bytes(Arc::new(read.map_err(broken)?)))
@@ -401,32 +670,17 @@ impl LocalHost {
             "tcp.read_line" => {
                 let line = self.always(&wait, || {
                     let mut input = lock(&tcp.input);
-                    loop {
-                        if let Some(line) = input.line() {
-                            return Ok(Ok(line));
-                        }
-                        if input.left().len() > LINE {
-                            return Ok(Err(network(format!("the other side sent more than {} MB without the end of a line", LINE >> 20))));
-                        }
-                        let mut buffer = [0; 8 << 10];
-                        match input.more(&tcp.stream, &mut buffer)? {
-                            0 => {
-                                let rest = input.left().len();
-                                return Ok(Ok(input.take(rest)));
-                            }
-                            n => input.bytes.extend_from_slice(&buffer[..n]),
-                        }
-                    }
+                    let end = input.line(&tcp.stream)?;
+                    Ok(end.map(|end| input.take(end)))
                 })?;
-                let mut line = line.map_err(broken)??;
+                let line = line.map_err(broken)?;
+                let long = || network(format!("the other side sent more than {} MB without the end of a line", LINE >> 20));
+                let mut line = line.ok_or_else(long)?;
                 if line.is_empty() {
                     return Ok(Value::None);
                 }
                 if line.last() == Some(&b'\n') {
-                    line.pop();
-                    if line.last() == Some(&b'\r') {
-                        line.pop();
-                    }
+                    line.truncate(bare(&line).len());
                 }
                 let line = String::from_utf8(line).map_err(|_| Error::new("R004", "the line is not text in UTF-8: read gives bytes"))?;
                 Ok(Value::some(Value::str(line)))
@@ -447,18 +701,18 @@ impl LocalHost {
             _ => {
                 let mut data = bytes(args, 1)?;
                 let wait = Wait { what: For::Output, ..wait };
-                let _mine = loop {
+                let mut writes = lock(&tcp.writes);
+                while *writes {
                     wait.check()?;
-                    match tcp.output.try_lock() {
-                        Ok(mine) => break mine,
-                        Err(TryLockError::Poisoned(e)) => break e.into_inner(),
-                        Err(TryLockError::WouldBlock) => std::thread::sleep(self.piece()?.min(Duration::from_millis(2))),
-                    }
-                };
+                    writes = tcp.turn.wait_timeout(writes, self.piece()?).map_or_else(|e| e.into_inner().0, |(writes, _)| writes);
+                }
+                *writes = true;
+                drop(writes);
+                let _mine = Turn(&tcp);
                 wait.check()?;
                 while !data.is_empty() {
                     self.piece()?;
-                    match self.always(&wait, || (&tcp.stream).write(&data[..data.len().min(SEND)]))? {
+                    match self.always(&wait, || (&*tcp.stream).write(&data[..data.len().min(SEND)]))? {
                         Ok(0) => return Err(broken(ErrorKind::WriteZero.into())),
                         Ok(n) => data = &data[n..],
                         Err(e) => return Err(broken(e)),
@@ -479,18 +733,45 @@ impl LocalHost {
     pub fn listener(&self, name: &str, args: &[Value]) -> Result<Value, Error> {
         let listener = self.thing::<Listener>(args)?;
         let wait = Wait { kind: "Listener", socket: &listener.socket, closed: &listener.closed, what: For::Input };
-        let accept = || match listener.socket.accept() {
-            // Who came is gone already.
-            Err(e) if matches!(e.kind(), ErrorKind::ConnectionAborted | ErrorKind::ConnectionReset) => Err(ErrorKind::Interrupted.into()),
-            other => other.map(|(stream, _)| stream),
+        let accept = || {
+            let mut last = None;
+            for _ in 0..SKIP {
+                match listener.socket.accept() {
+                    // Another one may be behind it.
+                    Err(e) if is_of_one(&e) => last = Some(e),
+                    other => return other.map(|(stream, _)| stream),
+                }
+            }
+            Err(last.unwrap_or_else(|| ErrorKind::Interrupted.into()))
         };
         match name {
             "listener.accept" => {
-                let stream = self.always(&wait, || match lock(&listener.next).take() {
-                    Some(next) => next,
-                    None => accept(),
-                })?;
-                self.keep_tcp(stream.map_err(|e| network(format!("cannot accept a connection: {e}")))?)
+                let mut end = None;
+                loop {
+                    // Without room nobody is taken from the queue of the system, where the others wait.
+                    let came = self.always(&wait, || match self.open.room() {
+                        Some(room) => {
+                            let next = lock(&listener.next).take();
+                            next.unwrap_or_else(accept).map(|stream| Some((room, stream)))
+                        }
+                        None if lock(&listener.next).is_some() || pause(wait.socket, wait.what, Duration::ZERO) => Ok(None),
+                        None => Err(ErrorKind::WouldBlock.into()),
+                    })?;
+                    let end = *end.get_or_insert_with(|| Instant::now() + FULL);
+                    let why = match came {
+                        Ok(Some((room, stream))) => return self.kept(room.fill("Tcp", self.tcp_of(stream)?)),
+                        Ok(None) if Instant::now() < end => {
+                            self.nap(&wait)?;
+                            continue;
+                        }
+                        Ok(None) => format!("{} things are open at once, and close() ends one", crate::MAX_OPEN),
+                        Err(e) => e.to_string(),
+                    };
+                    while Instant::now() < end {
+                        self.nap(&wait)?;
+                    }
+                    return Err(network(format!("cannot accept a connection: {why}")));
+                }
             }
             "listener.wait" => self.ready(&wait, args, || {
                 let mut next = lock(&listener.next);
@@ -527,7 +808,7 @@ impl LocalHost {
             let data = bytes(args, 2)?;
             let target = self.target(crate::text(args, 1)?, "send to")?;
             let shown = target.to_string();
-            let all = self.aside(move || target.addresses())?.map_err(|why| network(format!("cannot send to {shown}: {why}")))?;
+            let all = self.places(target, &udp)?.map_err(|why| network(format!("cannot send to {shown}: {why}")))?;
             if udp.socket.get().is_none() {
                 let socket = UdpSocket::bind((own_address(&all), 0)).and_then(|s| s.set_nonblocking(true).map(|()| s));
                 // Another thread may have been first, and its socket is used then.
@@ -540,7 +821,7 @@ impl LocalHost {
         }
         if name == "udp.reply" {
             let (to, data) = (crate::text(args, 1)?, bytes(args, 2)?);
-            let known = to.parse().ok().and_then(|a| lock(&udp.peers).known.get(&Peers::key(&a)).copied());
+            let known = to.parse().ok().and_then(|a| lock(&udp.peers).known.get(&Peers::key(&a)).map(|(to, _)| *to));
             let to = known.ok_or_else(|| {
                 refused(format!("cannot reply to {to:?}: this Udp has received nothing from there; send_to sends to others"))
             })?;
@@ -553,18 +834,20 @@ impl LocalHost {
                 return next;
             }
             inbox.buffer.resize(CHUNK, 0);
-            let (n, from) = match socket.recv_from(&mut inbox.buffer) {
-                // Windows says here that nobody took a packet that was sent before.
-                Err(e) if e.kind() == ErrorKind::ConnectionReset => return Err(ErrorKind::Interrupted.into()),
-                other => other?,
-            };
-            let mut peers = lock(&udp.peers);
-            if udp.listens {
-                peers.add(from);
-            } else if !peers.known.contains_key(&Peers::key(&from)) {
-                return Err(ErrorKind::Interrupted.into());
+            for _ in 0..SKIP {
+                let (n, from) = match socket.recv_from(&mut inbox.buffer) {
+                    // Windows says here that nobody took a packet that was sent before.
+                    Err(e) if e.kind() == ErrorKind::ConnectionReset => continue,
+                    other => other?,
+                };
+                let mut peers = lock(&udp.peers);
+                // One of a stranger is dropped, and a good one may be behind it.
+                if udp.listens || peers.known.contains_key(&Peers::key(&from)) {
+                    peers.add(from);
+                    return Ok((from, inbox.buffer[..n].to_vec()));
+                }
             }
-            Ok((from, inbox.buffer[..n].to_vec()))
+            Err(ErrorKind::Interrupted.into())
         };
         match name {
             "udp.receive" => {
@@ -582,6 +865,26 @@ impl LocalHost {
             }),
             _ => port(socket.local_addr()),
         }
+    }
+
+    /// Where a packet to this target may go. Many packets go to the same one, so its name is not looked up for each.
+    fn places(&self, target: Target, udp: &Udp) -> Result<Result<Vec<SocketAddr>, String>, Error> {
+        if let Some(address) = target.known() {
+            return Ok(Ok(vec![address]));
+        }
+        let name = target.host.to_string();
+        if let Some(all) = lock(&self.names).get(&name, target.port, Instant::now()) {
+            return Ok(Ok(all));
+        }
+        let closed = || match udp.closed.load(SeqCst) {
+            true => Err(Kind::of("Udp").map_or_else(wrong, Kind::closed)),
+            false => Ok(()),
+        };
+        let all = self.aside(closed, move || target.addresses())?;
+        if let Ok(all) = &all {
+            lock(&self.names).put(&name, all, Instant::now());
+        }
+        Ok(all)
     }
 
     fn send(&self, udp: &Udp, to: SocketAddr, data: &[u8]) -> Result<Value, Error> {
@@ -619,6 +922,56 @@ fn pick(own: IpAddr, all: &[SocketAddr]) -> Result<SocketAddr, String> {
     }
     let to = same.find(|a| !own.is_loopback() || a.ip().is_loopback());
     to.ok_or_else(|| "only reaches this computer, because it began here: use another one for others".into())
+}
+
+/// A line without its end
+fn bare(line: &[u8]) -> &[u8] {
+    let line = line.strip_suffix(b"\n").unwrap_or(line);
+    line.strip_suffix(b"\r").unwrap_or(line)
+}
+
+/// Does this error of `accept` belong to the one connection that came? It is gone then, and the next one may be fine. Linux gives errors of
+/// the network here too.
+fn is_of_one(e: &io::Error) -> bool {
+    let kinds = [ErrorKind::ConnectionAborted, ErrorKind::ConnectionReset];
+    #[cfg(target_os = "linux")]
+    let network = {
+        use libc::*;
+        let codes = [ENETDOWN, EPROTO, ENOPROTOOPT, EHOSTDOWN, ENONET, EHOSTUNREACH, EOPNOTSUPP, ENETUNREACH, EPERM];
+        e.raw_os_error().is_some_and(|code| codes.contains(&code))
+    };
+    #[cfg(not(target_os = "linux"))]
+    let network = false;
+    kinds.contains(&e.kind()) || network
+}
+
+/// Begins to connect and does not wait for the answer.
+fn begin(address: SocketAddr) -> io::Result<TcpStream> {
+    let socket = socket2::Socket::new(socket2::Domain::for_address(address), socket2::Type::STREAM, None)?;
+    socket.set_nonblocking(true)?;
+    match socket.connect(&address.into()) {
+        Err(e) if e.kind() == ErrorKind::WouldBlock || begins(&e) => Ok(socket.into()),
+        other => other.map(|()| socket.into()),
+    }
+}
+#[cfg(unix)]
+fn begins(e: &io::Error) -> bool {
+    e.raw_os_error() == Some(libc::EINPROGRESS)
+}
+#[cfg(windows)]
+fn begins(_: &io::Error) -> bool {
+    false
+}
+
+/// Is the connection there?
+fn answered(stream: &TcpStream) -> io::Result<bool> {
+    let error = || stream.take_error()?.map_or(Ok(()), Err);
+    error()?;
+    if !pause(stream, For::Output, Duration::ZERO) {
+        return Ok(false);
+    }
+    error()?;
+    stream.peer_addr().map(|_| true)
 }
 
 fn port(address: io::Result<SocketAddr>) -> Result<Value, Error> {
@@ -669,53 +1022,37 @@ impl std::fmt::Display for Target {
 
 impl Target {
     fn parse(text: &str) -> Result<Target, Error> {
-        let bad = |why: &str| network(format!("{text:?} {why}: write a host and a port, as in \"example.com:80\""));
-        if text.contains("://") {
-            return Err(bad("is the address of a page"));
+        let bad = |why| network(format!("{text:?} {why}: write a host and a port, as in \"example.com:80\""));
+        net::remote(text).map(|(host, port)| Target { host, port }).map_err(bad)
+    }
+
+    /// Without looking for a name
+    fn known(&self) -> Option<SocketAddr> {
+        match self.host {
+            Host::Ipv4(ip) => Some((ip, self.port).into()),
+            Host::Ipv6(ip) => Some((ip, self.port).into()),
+            Host::Domain(_) => None,
         }
-        let (name, port) =
-            text.rsplit_once(':').filter(|(name, _)| !name.starts_with('[') || name.ends_with(']')).ok_or_else(|| bad("has no port"))?;
-        if name.contains(':') && !name.starts_with('[') {
-            return Err(bad("needs brackets around its IPv6 address"));
-        }
-        let port = port.parse().ok().filter(|p: &u16| *p > 0 && port.bytes().all(|b| b.is_ascii_digit()));
-        let port = port.ok_or_else(|| bad("has no port from 1 to 65535"))?;
-        let host = net::host(name).ok_or_else(|| bad("is not an address"))?;
-        Ok(Target { host, port })
     }
 
     fn addresses(&self) -> Result<Vec<SocketAddr>, String> {
-        let all: Vec<SocketAddr> = match &self.host {
-            Host::Ipv4(ip) => vec![(*ip, self.port).into()],
-            Host::Ipv6(ip) => vec![(*ip, self.port).into()],
-            Host::Domain(name) => (name.as_str(), self.port)
-                .to_socket_addrs()
-                .map_err(|_| "there is no computer with this name, or it cannot be found")?
-                .collect(),
-        };
+        if let Some(address) = self.known() {
+            return Ok(vec![address]);
+        }
+        let found = (&*self.host.to_string(), self.port).to_socket_addrs();
+        let all: Vec<SocketAddr> = found.map_err(|_| "there is no computer with this name, or it cannot be found")?.collect();
         if all.is_empty() {
             return Err("this name has no address".into());
         }
-        Ok(all)
+        Ok(self.sorted(all))
     }
 
-    /// Tries the addresses of the name one after the other.
-    fn dial(&self) -> Result<TcpStream, String> {
-        let end = Instant::now() + REACH;
-        let mut why = String::new();
-        for address in self.addresses()? {
-            let left = end.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                break;
-            }
-            match TcpStream::connect_timeout(&address, left) {
-                Ok(stream) => return Ok(stream),
-                Err(e) if e.kind() == ErrorKind::ConnectionRefused => why = "the connection was refused, nothing answers there".into(),
-                Err(e) if e.kind() == ErrorKind::TimedOut => {}
-                Err(e) => why = e.to_string(),
-            }
+    /// The system often names `::1` first for this computer, where `listen("8080")` does not listen.
+    fn sorted(&self, mut all: Vec<SocketAddr>) -> Vec<SocketAddr> {
+        if matches!(&self.host, Host::Domain(name) if name == "localhost") {
+            all.sort_by_key(|a| !a.is_ipv4());
         }
-        Err(if why.is_empty() { format!("nobody answered within {} seconds", REACH.as_secs()) } else { why })
+        all
     }
 }
 
@@ -723,6 +1060,69 @@ impl Target {
 mod tests {
     use super::*;
     use tanda_core::Host as _;
+
+    fn at(n: u16) -> SocketAddr {
+        (Ipv4Addr::LOCALHOST, n).into()
+    }
+
+    #[test]
+    fn this_computer_is_tried_where_programs_listen_first() {
+        let all = || vec![(Ipv6Addr::LOCALHOST, 80).into(), at(80)];
+        assert_eq!(Target::parse("LocalHost:80").unwrap().sorted(all())[0], at(80));
+        assert_eq!(Target::parse("example.com:80").unwrap().sorted(all()), all(), "the system knows best");
+    }
+
+    #[test]
+    fn a_name_is_looked_up_once_in_a_while() {
+        let dir = tempfile::tempdir().unwrap();
+        let options = crate::Options { root: dir.path().into(), net: crate::Allow::All, ..Default::default() };
+        let host = LocalHost::new(options).unwrap();
+        let may = |scope: &[&str]| tanda_core::Need { effect: Effect::Net, scope: scope.iter().map(|s| s.to_string()).collect() };
+        host.declare(&[may(&[])]).unwrap();
+        let to = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let port = to.local_addr().unwrap().port();
+        let u = host.udp().unwrap();
+        let send = || host.packets("udp.send_to", &[u.clone(), Value::str(format!("game.invalid:{port}")), Value::str("x")]);
+        // Nobody can find this name, so what is remembered was used.
+        lock(&host.names).put("game.invalid", &[at(1)], Instant::now());
+        send().unwrap();
+        assert_eq!(to.recv(&mut [0; 9]).unwrap(), 1);
+        // The permission is no part of it.
+        host.declare(&[may(&["example.com"])]).unwrap();
+        assert_eq!(send().unwrap_err().code, "R011");
+
+        let (mut names, now) = (Names::default(), Instant::now());
+        names.put("a", &[at(1)], now);
+        assert_eq!(names.get("a", 7, now), Some(vec![at(7)]));
+        assert_eq!((names.get("a", 7, now + FRESH), names.get("b", 7, now)), (None, None));
+        for i in 0..NAMES * 3 {
+            names.put(&i.to_string(), &[at(1)], now);
+            assert!(names.0.len() <= NAMES && names.get(&i.to_string(), 7, now).is_some());
+        }
+    }
+
+    #[test]
+    fn who_was_silent_longest_is_forgotten() {
+        let mut peers = Peers::default();
+        for i in 0..PEERS as u32 * 2 {
+            peers.add((Ipv4Addr::from(i + 1), 9).into());
+            peers.add(at(1));
+        }
+        let knows = |a: SocketAddr| peers.known.contains_key(&Peers::key(&a));
+        assert!(knows(at(1)) && knows((Ipv4Addr::from(PEERS as u32 * 2), 9).into()) && !knows((Ipv4Addr::from(1), 9).into()));
+        assert_eq!((peers.known.len(), peers.order.len()), (PEERS, PEERS));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_error_of_one_connection_is_not_one_of_the_listener() {
+        for code in [libc::EPROTO, libc::ENETDOWN, libc::EHOSTUNREACH, libc::ECONNABORTED] {
+            assert!(is_of_one(&io::Error::from_raw_os_error(code)));
+        }
+        for code in [libc::EMFILE, libc::EAGAIN, libc::EINVAL, libc::EINTR] {
+            assert!(!is_of_one(&io::Error::from_raw_os_error(code)));
+        }
+    }
 
     #[test]
     fn an_error_that_a_wait_finds_is_for_the_next_accept() {
@@ -789,12 +1189,19 @@ mod tests {
 
     #[test]
     fn lines_come_out_whole() {
+        // Nothing comes from the other side here.
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let stream = TcpStream::connect(l.local_addr().unwrap()).unwrap();
+        stream.set_nonblocking(true).unwrap();
+        let line = |input: &mut Input| {
+            let end = input.line(&stream).ok().flatten()?;
+            Some(String::from_utf8(input.take(end)).unwrap())
+        };
         let mut input = Input::default();
-        assert_eq!(input.line(), None);
+        assert_eq!(line(&mut input), None);
         for piece in ["on", "e\nt", "wo\n\nx"] {
             input.bytes.extend_from_slice(piece.as_bytes());
         }
-        let line = |input: &mut Input| input.line().map(|l| String::from_utf8(l).unwrap());
         assert_eq!(line(&mut input).unwrap(), "one\n");
         assert_eq!(input.take(1), b"t");
         assert_eq!(line(&mut input).unwrap(), "wo\n");

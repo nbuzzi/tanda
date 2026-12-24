@@ -181,6 +181,10 @@ pub struct LocalHost {
     input: OnceLock<Result<Value, Error>>,
     /// Connections and everything else that stays open
     open: Table,
+    /// Connections that are closed for the program and not yet for the other side
+    leaving: Arc<socket::Leaving>,
+    /// The addresses of names that packets were sent to
+    names: Mutex<socket::Names>,
 }
 
 impl LocalHost {
@@ -204,6 +208,8 @@ impl LocalHost {
             agent: OnceLock::new(),
             input: OnceLock::new(),
             open: Table::new(MAX_OPEN),
+            leaving: Arc::default(),
+            names: Mutex::default(),
         })
     }
 
@@ -225,7 +231,9 @@ impl LocalHost {
 
     /// Keeps something open, as a value of this kind of `core::open::KINDS`.
     fn keep(&self, kind: &str, thing: impl Thing) -> Result<Value, Error> {
-        let value = self.open.add(kind, thing)?;
+        self.kept(self.open.add(kind, thing)?)
+    }
+    fn kept(&self, value: Value) -> Result<Value, Error> {
         // `stop` closes either everything that is there or, when it came first, nothing of this.
         self.going().inspect_err(|_| {
             self.open.close(&value);
@@ -265,8 +273,15 @@ impl LocalHost {
     pub fn take_back(&self) -> Result<(), Error> {
         let done = self.change().take_back();
         // Whoever is at the other end finds the files as they stay.
-        self.open.close_all();
+        self.close_all();
         done
+    }
+
+    /// At the end of a run, when what was sent last still has to arrive
+    fn close_all(&self) {
+        self.leaving.all();
+        self.open.close_all();
+        self.leaving.wait();
     }
 
     /// Stops the run from outside. What is open is closed, the programs that it started are stopped, with everything that they started,
@@ -276,6 +291,7 @@ impl LocalHost {
         state.stopped = true;
         self.halt.news.notify_all();
         drop(state);
+        self.leaving.stop();
         self.open.close_all();
         let state = lock(&self.halt.state);
         // A program that does not even go when it is killed must not hold up the end.
@@ -634,8 +650,8 @@ impl LocalHost {
     }
 }
 
-impl Host for LocalHost {
-    fn call(&self, name: &str, args: &[Value], _types: &[Type]) -> Result<Value, Error> {
+impl LocalHost {
+    fn answer(&self, name: &str, args: &[Value], _types: &[Type]) -> Result<Value, Error> {
         let unit = |()| Value::Unit;
         let count = |n: usize| Value::Int(n as i64);
         match name {
@@ -716,6 +732,13 @@ impl Host for LocalHost {
             _ => Err(Error::new("R010", format!("the host has no function {name}"))),
         }
     }
+}
+
+impl Host for LocalHost {
+    fn call(&self, name: &str, args: &[Value], types: &[Type]) -> Result<Value, Error> {
+        // A stop closes what is open, and that is no error of the program, which could catch it and go on.
+        self.answer(name, args, types).map_err(|e| self.going().err().unwrap_or(e))
+    }
 
     fn foreign(&self, function: &Extern, args: &mut [Value]) -> Result<Value, Error> {
         self.library(function, args)
@@ -745,7 +768,7 @@ impl Host for LocalHost {
             changes
         };
         // Whoever is at the other end finds the files written.
-        self.open.close_all();
+        self.close_all();
         Ok(changes)
     }
 
