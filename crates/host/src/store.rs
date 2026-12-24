@@ -899,6 +899,7 @@ impl Run {
 impl Drop for Run {
     fn drop(&mut self) {
         self.remember();
+        let _ = self.folder.as_ref().map(|(_, lock)| lock.unlock()); // as in discard
     }
 }
 
