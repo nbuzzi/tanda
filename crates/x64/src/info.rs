@@ -1,7 +1,7 @@
 //! What is known about a function before registers are given out: the order of its blocks, how often each runs, which instructions
 //! nobody needs, and which values never need a place of their own because the instruction that uses them makes them on the way.
 use crate::enc::{Reg, R15, RAX, RCX, RDX};
-use tanda_ir::{Block, End, FloatOp, Func, IntOp, One, Op, Val};
+use tanda_ir::{Block, Cmp, End, FloatOp, Func, IntOp, One, Op, Val};
 
 /// Where a value is while the code runs
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,7 +32,7 @@ pub enum How {
     Place,
     /// Made again at each use
     Const(Src),
-    /// A comparison that is made right before the only branch or `select` that asks for it
+    /// Made where the only one asks who uses it: a comparison for a branch or `select`, or a rest that is compared with 0
     Cond,
     /// An address that is a part of each `load` and `store` that uses it
     Addr,
@@ -310,6 +310,8 @@ fn decide(func: &Func, info: &mut Info) {
         }
         // Backwards, so that what becomes of `not x` is known before `x`. `asked`: conditions of a branch or `select` of this block.
         let mut asked: Vec<Val> = Vec::new();
+        // What is only compared with 0
+        let mut zeros: Vec<Val> = Vec::new();
         let mut last = true;
         if let End::Branch(c, ..) = code.end {
             asked.push(c);
@@ -333,6 +335,7 @@ fn decide(func: &Func, info: &mut Info) {
                             asked.push(*a);
                             How::Cond
                         }
+                        Op::Bin(IntOp::Rem, _, by) if used == 1 && zeros.contains(&v) && bits(func, info, *by).is_some() => How::Cond,
                         Op::Item { .. } | Op::Offset(..) if address[v as usize] == used => How::Addr,
                         Op::Over(..) | Op::Step(_) | Op::StepBy(_) | Op::Enter
                             if used == 1 && branch == Some(v) && last && inst.out.last() == Some(&v) =>
@@ -343,8 +346,10 @@ fn decide(func: &Func, info: &mut Info) {
                     }
                 };
             }
-            if let Op::Select(c, ..) = inst.op {
-                asked.push(c);
+            match inst.op {
+                Op::Select(c, ..) => asked.push(c),
+                Op::Cmp(Cmp::Eq | Cmp::Ne, a, b) if whole(func, info, b) == Some(0) => zeros.push(a),
+                _ => {}
             }
             // Instructions that write nothing here leave the flags alone.
             let silent = |v: &Val| matches!(info.how[*v as usize], How::Const(_) | How::Cond | How::Addr);
@@ -392,6 +397,12 @@ pub fn whole(func: &Func, info: &Info, v: Val) -> Option<i64> {
         Op::Int(n) => Some(n),
         _ => None,
     }
+}
+
+/// Which bits of a number are its rest, for a constant that is a power of 2: the rest is 0 when all of them are, below 0 too.
+pub fn bits(func: &Func, info: &Info, by: Val) -> Option<u32> {
+    let by = whole(func, info, by)?.unsigned_abs();
+    (by.is_power_of_two() && by <= 1 << 31).then(|| (by - 1) as u32)
 }
 
 impl Info {
