@@ -1,0 +1,241 @@
+//! Tanda in a browser: a request in JSON goes in, an answer in JSON comes out, and the files of the project are part of both.
+//!
+//! `answer` is all of it. `outside` is the door for WebAssembly: plain functions that take and give addresses, called by
+//! `site/src/playground/engine.mjs`. There are no threads, no disk and no network, and `files.rs` says so to the program.
+//!
+//! What a reader sees is written by the same code as in the command, and texts are changed by the same code as on the disk: those
+//! modules are files of `crates/cli` and `crates/host` that depend on nothing else there.
+mod files;
+#[allow(dead_code)]
+#[path = "../../cli/src/fix.rs"]
+mod fix;
+#[allow(dead_code)]
+#[path = "../../cli/src/output.rs"]
+mod output;
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+mod outside;
+#[path = "../../host/src/patch.rs"]
+mod patch;
+#[allow(dead_code)]
+#[path = "../../cli/src/report.rs"]
+mod report;
+#[allow(dead_code)]
+#[path = "../../host/src/text.rs"]
+mod text;
+
+/// The name that `output.rs` knows.
+mod run {
+    pub use crate::report::*;
+}
+
+use base64::prelude::{Engine, BASE64_STANDARD};
+use files::{Files, Memory};
+use output::{Cut, Shown};
+use report::{Failure, Problem, Report, Tested};
+use serde_json::{json, Value as Json};
+use std::sync::Arc;
+use tanda_core::{hir, Diag, Error, Host, Span};
+use tanda_vm::Limits;
+
+/// Enough for a page, and little enough that a phone has it.
+const ITEMS: usize = 5_000_000;
+const BYTES: usize = 64 << 20;
+const SECONDS: u64 = 10;
+
+/// Answers one request. It never fails: what is wrong with the request is in the answer.
+///
+/// ```json
+/// {"do": "run", "source": "...", "files": [{"path": "a.csv", "text": "..."}, {"path": "b.png", "base64": "..."}]}
+/// ```
+///
+/// `do` is `check`, `fix`, `run`, `plan` or `test`. `seconds` and `steps` are limits. With `cut`, long output is shortened as in the command.
+///
+/// Every answer has `ok`, `out` and `error`, the two texts that the command writes, and `problems` with their places in units of UTF-16,
+/// as JavaScript counts. Then `steps`, `changes` with their diffs, `files` with all files after a run that changed some, `tests`,
+/// `source` after `fix`, `refused` with the kinds of things that a browser does not allow, and `dropped`, the lines that were too many.
+pub fn answer(request: &str) -> String {
+    let request: Json = match serde_json::from_str(request) {
+        Ok(request) => request,
+        Err(e) => return wrong(&format!("the request is not JSON: {e}")),
+    };
+    let Some(source) = request["source"].as_str() else { return wrong("the request has no source") };
+    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
+    let files = match read_files(&request["files"]) {
+        Ok(files) => files,
+        Err(msg) => return wrong(&msg),
+    };
+    let limits = Limits {
+        seconds: request["seconds"].as_u64().unwrap_or(SECONDS),
+        steps: request["steps"].as_u64().unwrap_or(u64::MAX),
+        items: ITEMS,
+        bytes: BYTES,
+        ..Limits::default()
+    };
+    let cut = if request["cut"] == true { Cut::Command } else { Cut::No };
+    let out = match request["do"].as_str() {
+        Some("check") => match check(source) {
+            Ok(_) => json!({"ok": true, "out": "ok", "error": "", "problems": []}),
+            Err(diags) => refused(diags, source),
+        },
+        Some("fix") => {
+            let fixed = fix::repair(source, |text| check(text).err().unwrap_or_default());
+            json!({"ok": true, "out": "", "error": "", "problems": [], "source": fixed})
+        }
+        Some("run") => run(source, files, &limits, false, cut),
+        Some("plan") => run(source, files, &limits, true, cut),
+        Some("test") => test(source, files, &limits),
+        other => return wrong(&format!("there is nothing to do with the name {}", other.unwrap_or("(none)"))),
+    };
+    out.to_string()
+}
+
+fn wrong(msg: &str) -> String {
+    json!({"ok": false, "out": "", "error": msg, "problems": []}).to_string()
+}
+
+fn check(source: &str) -> Result<hir::Program, Vec<Diag>> {
+    let tree = tanda_syntax::parse(source)?;
+    tanda_check::check(&tree, source)
+}
+
+fn run(source: &str, files: Files, limits: &Limits, plan: bool, cut: Cut) -> Json {
+    let program = match check(source) {
+        Ok(program) => program,
+        Err(diags) => return refused(diags, source),
+    };
+    let host = Memory::new(files);
+    let mut steps = 0;
+    let end = host.declare(&program.needs).and_then(|()| {
+        let (value, used) = tanda_vm::run_counted(&program, &host, limits);
+        steps = used;
+        Ok((Shown::new(&value?), host.commit()?))
+    });
+    let problems: Vec<Json> = end.as_ref().err().map(|e| mark_error(e, source)).into_iter().collect();
+    let end = end.map_err(|e| Failure::from(Problem::error(e, source)));
+    let report = Report { printed: host.printed(), ran: vec![], end };
+    let (out, error) = output::text(&report, plan, cut);
+    let mut answer = json!({"ok": report.end.is_ok(), "out": out, "error": error, "problems": problems, "steps": steps});
+    if let Ok((_, changes)) = &report.end {
+        answer["changes"] = changes.iter().map(|c| output::change_json(c, true)).collect();
+        if !plan && !changes.is_empty() {
+            answer["files"] = write_files(&host.files());
+        }
+    }
+    notes(&mut answer, &host);
+    answer
+}
+
+/// Each test starts with the files as they are, and what it changes is thrown away.
+fn test(source: &str, files: Files, limits: &Limits) -> Json {
+    let program = match check(source) {
+        Ok(program) => program,
+        Err(diags) => return refused(diags, source),
+    };
+    let (mut all, mut problems, mut steps) = (vec![], vec![], 0);
+    let mut answer = json!({});
+    for (index, (name, _)) in program.tests.iter().enumerate() {
+        let host = Memory::new(files.clone());
+        let end = host.declare(&program.needs).and_then(|()| {
+            let (end, used) = tanda_vm::run_test_counted(&program, index, &host, limits);
+            steps += used;
+            end
+        });
+        problems.extend(end.as_ref().err().map(|e| mark_error(e, source)));
+        notes(&mut answer, &host);
+        all.push(Tested { name: name.clone(), printed: host.printed(), problem: end.err().map(|e| Problem::error(e, source)) });
+    }
+    answer["ok"] = all.iter().all(|t| t.problem.is_none()).into();
+    answer["out"] = output::tested(&all).into();
+    answer["error"] = "".into();
+    answer["problems"] = problems.into();
+    answer["steps"] = steps.into();
+    answer["tests"] = output::tested_json(&all)["tests"].take();
+    answer
+}
+
+/// What the page explains in the language of its reader.
+fn notes(answer: &mut Json, host: &Memory) {
+    let (refused, dropped) = host.notes();
+    if !refused.is_empty() {
+        answer["refused"] = refused.into();
+    }
+    if dropped > 0 {
+        answer["dropped"] = dropped.into();
+    }
+}
+
+fn refused(diags: Vec<Diag>, source: &str) -> Json {
+    let place = Places(source);
+    let problems: Vec<Json> = diags
+        .iter()
+        .map(|d| {
+            let mut out = mark(d.code, &d.msg, Some(d.span), source);
+            if let Some(fix) = &d.fix {
+                let (from, to) = place.of(fix.span);
+                out["fix"] = json!({"from": from, "to": to, "text": fix.text});
+            }
+            out
+        })
+        .collect();
+    let failure = Failure::Refused(diags.into_iter().map(|d| Problem::diag(d, source)).collect());
+    json!({"ok": false, "out": "", "error": output::failed(&failure), "problems": problems})
+}
+
+fn mark_error(error: &Error, source: &str) -> Json {
+    mark(error.code, &error.msg, error.span, source)
+}
+
+fn mark(code: &str, msg: &str, span: Option<Span>, source: &str) -> Json {
+    let mut out = json!({"code": code, "msg": msg});
+    if let Some(span) = span {
+        let (line, column) = span.place(source);
+        let (from, to) = Places(source).of(span);
+        out["line"] = line.into();
+        out["column"] = column.into();
+        out["from"] = from.into();
+        out["to"] = to.into();
+    }
+    out
+}
+
+struct Places<'a>(&'a str);
+
+impl Places<'_> {
+    fn at(&self, byte: u32) -> usize {
+        let mut at = (byte as usize).min(self.0.len());
+        while !self.0.is_char_boundary(at) {
+            at -= 1;
+        }
+        self.0[..at].encode_utf16().count()
+    }
+    fn of(&self, span: Span) -> (usize, usize) {
+        let from = self.at(span.start);
+        (from, self.at(span.end).max(from))
+    }
+}
+
+fn read_files(list: &Json) -> Result<Files, String> {
+    let mut out = Files::new();
+    for file in list.as_array().into_iter().flatten() {
+        let path = file["path"].as_str().unwrap_or("");
+        let name = files::plain(path).ok_or_else(|| format!("{path:?} is not a path inside of the project"))?;
+        let bytes = match (file["text"].as_str(), file["base64"].as_str()) {
+            (Some(text), _) => text.as_bytes().to_vec(),
+            (_, Some(data)) => BASE64_STANDARD.decode(data).map_err(|e| format!("{path}: {e}"))?,
+            _ => return Err(format!("the file {path} has no text")),
+        };
+        out.insert(name, Arc::new(bytes));
+    }
+    match files::clash(&out) {
+        Some(path) => Err(format!("{path} is a file and a folder")),
+        None => Ok(out),
+    }
+}
+
+fn write_files(files: &Files) -> Json {
+    let file = |(path, bytes): (&String, &Arc<Vec<u8>>)| match std::str::from_utf8(bytes) {
+        Ok(text) => json!({"path": path, "text": text}),
+        Err(_) => json!({"path": path, "base64": BASE64_STANDARD.encode(&**bytes)}),
+    };
+    files.iter().map(file).collect()
+}

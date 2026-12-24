@@ -8,7 +8,8 @@ mod parallel;
 mod values;
 
 use std::mem::take;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use tanda_core::clock::Instant;
 use tanda_core::{hir, Error, Host, Value};
 
 /// When one of these is passed the program stops with R009, which `try` does not catch.
@@ -36,6 +37,9 @@ const STACK: usize = 256 << 20;
 /// A result with more levels than this could not be shown or freed by the caller.
 const MAX_RESULT: usize = 300;
 
+/// WebAssembly in a browser has only the thread that calls it, and the stack of that one.
+const ONE_THREAD: bool = cfg!(all(target_family = "wasm", target_os = "unknown"));
+
 /// Runs the statements of a program and gives its value. The caller calls `declare` before and `commit` after.
 pub fn run(program: &hir::Program, host: &dyn Host, limits: &Limits) -> Result<Value, Error> {
     run_counted(program, host, limits).0
@@ -48,8 +52,14 @@ pub fn run_counted(program: &hir::Program, host: &dyn Host, limits: &Limits) -> 
 
 /// Runs one `test`. It is an error when it fails.
 pub fn run_test(program: &hir::Program, index: usize, host: &dyn Host, limits: &Limits) -> Result<(), Error> {
-    let (_, test) = program.tests.get(index).ok_or_else(|| Error::new("R002", format!("there is no test {index}")))?;
-    start(program, test, host, limits).0.map(|_| ())
+    run_test_counted(program, index, host, limits).0
+}
+
+/// The same, and the steps that it took.
+pub fn run_test_counted(program: &hir::Program, index: usize, host: &dyn Host, limits: &Limits) -> (Result<(), Error>, u64) {
+    let Some((_, test)) = program.tests.get(index) else { return (Err(Error::new("R002", format!("there is no test {index}"))), 0) };
+    let (end, steps) = start(program, test, host, limits);
+    (end.map(|_| ()), steps)
 }
 
 /// Compiles what this function needs and runs it once.
@@ -60,7 +70,10 @@ fn start(program: &hir::Program, main: &hir::Func, host: &dyn Host, limits: &Lim
     };
     let run = || {
         let mut machine = Machine::default();
-        let vm = exec::Vm::new(&code, host, limits, until(limits));
+        let mut vm = exec::Vm::new(&code, host, limits, until(limits));
+        if ONE_THREAD {
+            vm.alone(MAX_MAPS);
+        }
         (machine.enter(vm, 0, []), machine.steps)
     };
     if !code.deep {
@@ -73,6 +86,9 @@ fn start(program: &hir::Program, main: &hir::Func, host: &dyn Host, limits: &Lim
         }
         end => end,
     };
+    if ONE_THREAD {
+        return run();
+    }
     std::thread::scope(|scope| {
         let thread = std::thread::Builder::new().stack_size(STACK).spawn_scoped(scope, run);
         match thread {

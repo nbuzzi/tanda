@@ -3,6 +3,7 @@ mod args;
 mod fix;
 mod mcp;
 mod output;
+mod report;
 mod run;
 mod tools;
 

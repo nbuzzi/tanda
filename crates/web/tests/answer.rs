@@ -1,0 +1,75 @@
+//! What a page gets for a request. That programs end as with the command is tested by `site/tools/tests/wasm.test.mjs`.
+use serde_json::{json, Value as Json};
+
+fn ask(request: Json) -> Json {
+    serde_json::from_str(&tanda_web::answer(&request.to_string())).unwrap()
+}
+
+fn run(source: &str) -> Json {
+    ask(json!({"do": "run", "source": source, "files": [{"path": "data/a.txt", "text": "one\n"}, {"path": "b.png", "base64": "AP8="}]}))
+}
+
+#[test]
+fn a_run_gives_output_changes_and_all_files() {
+    let answer = run("needs write\nprint(\"hi\")\nwrite(\"new.txt\", read(\"data/a.txt\"))\nremove(\"b.png\")\nfor i in 0..3 { }\nread(\"new.txt\").len()");
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert!(answer["out"].as_str().unwrap().starts_with("hi\n4"), "{answer}");
+    assert!(answer["steps"].as_u64().unwrap() > 0);
+    let changes: Vec<_> =
+        answer["changes"].as_array().unwrap().iter().map(|c| (c["path"].as_str().unwrap(), c["kind"].as_str().unwrap())).collect();
+    assert_eq!(changes, [("b.png", "delete"), ("new.txt", "create")]);
+    assert_eq!(answer["files"], json!([{"path": "data/a.txt", "text": "one\n"}, {"path": "new.txt", "text": "one\n"}]));
+}
+
+#[test]
+fn a_plan_and_a_failed_run_give_no_files() {
+    let source = "needs write\nwrite(\"new.txt\", \"1\")";
+    let plan = ask(json!({"do": "plan", "source": source, "files": []}));
+    assert_eq!((&plan["ok"], &plan["files"]), (&json!(true), &Json::Null));
+    assert!(plan["changes"][0]["diff"].as_str().unwrap().contains("+1"), "{plan}");
+    let failed = run(&format!("{source}\nfail(\"no\")"));
+    assert_eq!((&failed["ok"], &failed["files"], &failed["changes"]), (&json!(false), &Json::Null, &Json::Null));
+}
+
+#[test]
+fn places_count_as_in_javascript() {
+    let answer = ask(json!({"do": "check", "source": "let a = \"😀é\"; pront(a)"}));
+    let problem = &answer["problems"][0];
+    // The first one is two units, and é is one.
+    assert_eq!((problem["from"].as_u64(), problem["fix"]["text"].as_str()), (Some(15), Some("print")), "{answer}");
+    let fixed = ask(json!({"do": "fix", "source": "let a = \"😀é\"; pront(a)"}));
+    assert_eq!(fixed["source"], "let a = \"😀é\"; print(a)");
+}
+
+#[test]
+fn what_a_browser_does_not_have_is_named() {
+    for (source, kind) in
+        [("needs exec\nexec(\"ls\", [])", "exec"), ("needs net\nget(\"https://example.com\").status", "net"), ("needs read\nread(\"../x\")", "path")]
+    {
+        let answer = run(source);
+        assert_eq!((answer["problems"][0]["code"].as_str(), &answer["refused"]), (Some("R011"), &json!([kind])), "{answer}");
+    }
+    let answer = run("needs env\nenv(\"HOME\")");
+    assert_eq!((&answer["ok"], &answer["refused"]), (&json!(true), &json!(["env"])), "{answer}");
+}
+
+#[test]
+fn tests_do_not_change_the_files_of_each_other() {
+    let source = "needs write\ntest \"a\" { append(\"data/a.txt\", \"x\"); assert read(\"data/a.txt\") == \"one\\nx\" }\ntest \"b\" { assert read(\"data/a.txt\") == \"x\" }";
+    let answer = ask(json!({"do": "test", "source": source, "files": [{"path": "data/a.txt", "text": "one\n"}]}));
+    assert_eq!(answer["ok"], false);
+    let passed: Vec<_> = answer["tests"].as_array().unwrap().iter().map(|t| t["error"].is_null()).collect();
+    assert_eq!(passed, [true, false], "{answer}");
+}
+
+#[test]
+fn a_wrong_request_is_answered() {
+    for request in ["", "{}", "[]", r#"{"source": "1"}"#, r#"{"source": "1", "do": "x"}"#] {
+        assert_eq!(serde_json::from_str::<Json>(&tanda_web::answer(request)).unwrap()["ok"], false);
+    }
+    for files in
+        [json!([{"path": "../a", "text": ""}]), json!([{"path": "a", "text": ""}, {"path": "a/b", "text": ""}]), json!([{"path": "a"}])]
+    {
+        assert_eq!(ask(json!({"do": "run", "source": "1", "files": files}))["ok"], false);
+    }
+}
