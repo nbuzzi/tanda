@@ -308,6 +308,12 @@ impl Cx<'_> {
 
     /// `len(xs)` is a method here, and other names may be typing mistakes.
     fn no_function(&mut self, name: &str, at: Span, args: &[ast::Expr], span: Span) {
+        // In Python `bytes(4)` is a buffer, and here `4.bytes()` is nothing.
+        if let ("bytes", [ast::Expr { kind: A::Int(size), .. }]) = (name, args) {
+            let text = format!("\"\\0\".repeat({size}).bytes()");
+            self.errors.push(Diag::new("C010", at, format!("no function \"bytes\": Bytes with {size} zeros are {text}")).fix(span, text));
+            return;
+        }
         let is_method = builtins::ALL.iter().any(|b| {
             b.name.split_once('.').is_some_and(|(_, n)| n == name || builtins::SAME.iter().any(|(o, same)| *o == name && *same == n))
         });

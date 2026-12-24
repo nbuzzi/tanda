@@ -21,6 +21,8 @@ fn unknown_names() {
     has("enum Shape { Circle, Box }\nShape::Circel", &["C010", "fix: Circle"]);
     has("enum Shape { Circle, Box }\nCircle", &["C010", "Shape::Circle", "fix: Shape::Circle"]);
     has("needs wirte(\"a\")\n1", &["C010", "fix: write"]);
+    assert_eq!(fixed("let mut b = bytes(16); b += b"), "let mut b = \"\\0\".repeat(16).bytes(); b += b");
+    has("bytes(\"a\")", &["C010", "fix: \"a\".bytes()"]);
     has("let xs = [1, 2]; len(xs)", &["C010", "is a method", "fix: xs.len()"]);
     has("let x = null; x", &["C010", "None"]);
     has("let total = 1;\nfn f() -> Int { total }\nf()", &["C010", "functions do not see"]);
