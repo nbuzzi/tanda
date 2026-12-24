@@ -1,7 +1,7 @@
 //! What is on the disk: a short description of it to notice changes, and the few ways in which this crate changes it.
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, Metadata};
-use std::io::{self, ErrorKind::*, Read, Write};
+use std::io::{self, ErrorKind::*, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -95,13 +95,23 @@ pub fn look(path: &Path) -> io::Result<Option<Metadata>> {
 
 /// Does this file begin as what a system loads as a library? One that cannot be read may be anything.
 pub fn is_library(path: &Path) -> bool {
-    let mut head = vec![];
-    if File::open(path).and_then(|file| file.take(4).read_to_end(&mut head)).is_err() {
-        return true;
-    }
-    // Windows, Linux, and the kinds of macOS
-    const MAC: [[u8; 4]; 4] = [[0xCF, 0xFA, 0xED, 0xFE], [0xCE, 0xFA, 0xED, 0xFE], [0xCA, 0xFE, 0xBA, 0xBE], [0xCA, 0xFE, 0xBA, 0xBF]];
-    head.starts_with(b"MZ") || head == *b"\x7fELF" || MAC.iter().any(|mac| head == *mac)
+    let look = || -> io::Result<bool> {
+        let mut file = File::open(path)?;
+        let mut head = vec![];
+        (&file).take(0x40).read_to_end(&mut head)?;
+        // Windows has the place of its header there, and a text can begin with the same two letters.
+        if let (true, Some(at)) = (head.starts_with(b"MZ"), head.get(0x3C..0x40)) {
+            let mut mark = vec![];
+            file.seek(io::SeekFrom::Start(at.iter().rev().fold(0, |n, b| n << 8 | u64::from(*b))))?;
+            file.take(4).read_to_end(&mut mark)?;
+            return Ok(mark == b"PE\0\0");
+        }
+        // Linux, and the kinds of macOS
+        const OTHERS: [&[u8]; 5] =
+            [b"\x7fELF", &[0xCF, 0xFA, 0xED, 0xFE], &[0xCE, 0xFA, 0xED, 0xFE], &[0xCA, 0xFE, 0xBA, 0xBE], &[0xCA, 0xFE, 0xBA, 0xBF]];
+        Ok(OTHERS.iter().any(|mark| head.starts_with(mark)))
+    };
+    look().unwrap_or(true)
 }
 
 /// Nanoseconds since 1970.

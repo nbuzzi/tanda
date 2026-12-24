@@ -311,19 +311,19 @@ fn a_library_that_the_run_has_written_is_not_called() {
 
     // With text, in steps: in the end the file begins as a library does.
     let p = Project::new(&[("b.x", "Z")]);
-    p.ok("write", &["a.x", "M"]);
-    p.ok("append", &["a.x", "Z"]);
+    p.ok("write", &["a.x", "\x7fEL"]);
+    p.ok("append", &["a.x", "F"]);
     refused(&p, "./a.x");
-    p.ok("edit", &["b.x", "Z", "MZ"]);
+    p.ok("edit", &["b.x", "Z", "\x7fELF"]);
     refused(&p, "./b.x");
-    p.ok("patch", &["--- /dev/null\n+++ b/c.x\n@@ -0,0 +1 @@\n+MZ\n"]);
+    p.ok("patch", &["--- /dev/null\n+++ b/c.x\n@@ -0,0 +1 @@\n+\x7fELF\n"]);
     refused(&p, "./c.x");
 
     // The library may load what stands beside it.
     let p = project();
-    write(&p, &here("helper"));
+    write(&p, &here("Helper"));
     let e = same(&p, "./shapes").unwrap_err();
-    assert!(e.code == "R011" && e.msg.contains(&here("helper")) && e.msg.contains("beside"), "{e}");
+    assert!(e.code == "R011" && e.msg.contains(&format!("written {} beside", here("Helper"))) && e.msg.contains("beside"), "{e}");
     // Other files do no harm, and neither does a library in another folder.
     let p = project();
     p.ok("write", &["notes", "2"]);
@@ -491,4 +491,32 @@ fn a_library_that_the_run_has_written_has_no_other_name() {
         let e = same(&only, &name).unwrap_err();
         assert!(e.code == "R011" && e.msg.contains("another run that has not ended"), "{name}: {e}");
     }
+}
+
+#[test]
+fn what_a_system_could_load() {
+    let dir = tempfile::tempdir().unwrap();
+    let is = |name: &str, bytes: &[u8]| {
+        put(&dir.path().join(name), bytes);
+        crate::disk::is_library(&dir.path().join(name))
+    };
+    let windows = |at: u32, mark: &[u8]| {
+        let mut file = vec![0; 0x3C];
+        file[..2].copy_from_slice(b"MZ");
+        file.extend(at.to_le_bytes());
+        file.resize(0x80, 0);
+        [file, mark.to_vec()].concat()
+    };
+    assert!(is("a", &windows(0x80, b"PE\0\0")) && is("b", b"\x7fELF") && is("c", &[0xCF, 0xFA, 0xED, 0xFE, 1]));
+    assert!(is("own", &bytes()));
+    // A text about MZ, a place that is not there, and what else begins like that
+    let text = "MZ is how a program of Windows begins. ".repeat(9);
+    for (i, no) in [&b""[..], b"M", b"MZ", text.as_bytes(), &windows(0x80, b"PE"), &windows(0x80, b"NE\0\0"), &windows(u32::MAX, b"PE\0\0")]
+        .iter()
+        .enumerate()
+    {
+        assert!(!is(&format!("no{i}"), no), "{i}");
+    }
+    // What cannot be read may be anything.
+    assert!(crate::disk::is_library(&dir.path().join("not there")) && crate::disk::is_library(dir.path()));
 }
