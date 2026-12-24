@@ -142,7 +142,7 @@ Git shows you the same, and `tanda undo` in a terminal takes back the last run t
 | What you see | What to do |
 |---|---|
 | The server does not connect | Run `tanda --version` in the terminal that starts the client. If it is not found, write the full path as the command. |
-| `R011 ... the user has not allowed it` | Add the option from the table above, and restart the server. |
+| `R011 ... the user has not allowed it` | Add the option that the message names, such as `--allow-net=api.github.com`, to the arguments of the server, and restart it. |
 | `R010 there is no "..."` for a file that is there | The server started in another folder. Add `--root`. |
 | `R009 it took more than 60 s` | Raise `--seconds`, and the time limit of the client as well. |
 | The agent never uses it | Add the section to `AGENTS.md`. |
