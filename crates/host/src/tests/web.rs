@@ -149,6 +149,128 @@ fn redirections_stay_where_they_may_go() {
     p.fails("R013", "redirections", "get", &[&url("/round")]);
 }
 
+/// A proxy that plays all servers itself, and the heads that it read: those of CONNECT, and what came through.
+fn proxy() -> (u16, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let heads = Arc::new(Mutex::new(vec![]));
+    let seen = heads.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            for reply in ["HTTP/1.1 200 OK\r\n\r\n".to_string(), reply("200 OK", "", "through")] {
+                let (mut head, mut one) = (vec![], [0]);
+                while !head.ends_with(b"\r\n\r\n") && head.len() < 2000 && stream.read(&mut one).is_ok_and(|n| n == 1) {
+                    head.push(one[0]);
+                    // This is TLS, which it does not speak.
+                    if head[0] == 0x16 {
+                        break;
+                    }
+                }
+                seen.lock().unwrap().push(String::from_utf8_lossy(&head).into_owned());
+                if head.first().is_none_or(|b| *b == 0x16) || stream.write_all(reply.as_bytes()).is_err() {
+                    break;
+                }
+            }
+        }
+    });
+    (port, heads)
+}
+
+/// The project gets these variables, and the ones of the process stay as they are.
+fn behind(net: &[&str], set: &[(&str, &str)]) -> Project {
+    let p = Project::with(&[], |o| o.net = Allow::These(net.iter().map(|n| n.to_string()).collect()));
+    let ways = crate::proxy::Ways::new(|name| set.iter().find(|(n, _)| *n == name).map(|(_, v)| v.to_string()));
+    assert!(p.host.ways.set(ways).is_ok());
+    p
+}
+
+#[test]
+fn a_proxy_that_is_not_allowed_gets_nothing() {
+    let (port, heads) = proxy();
+    let address = format!("http://ana:secret@127.0.0.1:{port}");
+    let direct = serve(|_, _, _| reply("302 Found", "Location: http://allowed.invalid/x\r\n", ""));
+    for name in ["ALL_PROXY", "all_proxy", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"] {
+        for net in [&["allowed.invalid"][..], &["allowed.invalid", "127.0.0.1:1"]] {
+            let p = behind(net, &[(name, &address)]);
+            for url in ["http://allowed.invalid/", "https://allowed.invalid/"] {
+                let want = format!(
+                    "cannot reach allowed.invalid through the proxy 127.0.0.1:{port} of {name}: the user has not allowed it; \
+                     the option --allow-net=127.0.0.1:{port} allows it"
+                );
+                for e in [
+                    p.call("get", &[url]).unwrap_err(),
+                    post(&p, url, "x", &[]).unwrap_err(),
+                    request(&p, "PUT", url, "x", &[]).unwrap_err(),
+                ] {
+                    assert_eq!((e.code, &e.msg), ("R011", &want));
+                }
+            }
+        }
+    }
+    // The first address is reached without it, and the second one, where that leads, is not.
+    let own = format!("127.0.0.1:{direct}");
+    let p = behind(&["allowed.invalid", &own], &[("http_proxy", &address), ("no_proxy", "x.com, 127.0.0.1")]);
+    let e = p.call("get", &[&format!("http://{own}/")]).unwrap_err();
+    assert!(e.code == "R011" && e.msg.contains("leads elsewhere: cannot reach allowed.invalid through the proxy"), "{e}");
+    assert!(!e.msg.contains("secret") && !e.msg.contains("ana"), "{e}");
+    assert_eq!(*heads.lock().unwrap(), Vec::<String>::new());
+}
+
+#[test]
+fn a_proxy_that_is_allowed_is_used() {
+    let (port, heads) = proxy();
+    let (address, own) = (format!("http://ana:secret@127.0.0.1:{port}"), format!("127.0.0.1:{port}"));
+    let p = behind(&["allowed.invalid", &own], &[("http_proxy", &address)]);
+    assert_eq!(body(&p.ok("get", &["http://allowed.invalid/x"])), "through");
+    let seen = std::mem::take(&mut *heads.lock().unwrap());
+    assert!(seen.len() == 2 && seen[0].starts_with("CONNECT allowed.invalid:80 ") && seen[1].starts_with("GET /x "), "{seen:?}");
+    assert!(seen[0].to_lowercase().contains("proxy-authorization: basic ") && !seen[1].to_lowercase().contains("proxy-auth"), "{seen:?}");
+    let e = p.call("get", &["https://allowed.invalid/x"]).unwrap_err();
+    assert!(e.code == "R013" && !e.msg.contains("secret"), "{e}");
+    let seen = std::mem::take(&mut *heads.lock().unwrap());
+    assert!(seen[0].starts_with("CONNECT allowed.invalid:443 "), "{seen:?}");
+    // It widens nothing: the address itself has to be allowed too.
+    p.fails("R011", "cannot reach other.invalid: the user", "get", &["http://other.invalid/"]);
+    assert_eq!(heads.lock().unwrap().len(), 0);
+}
+
+#[test]
+fn a_proxy_that_does_not_answer_is_named() {
+    let get = |port: u16, seconds: u64, url: &str| {
+        let own = format!("127.0.0.1:{port}");
+        let mut p = behind(&[], &[]);
+        p.again(|o| (o.seconds, o.net) = (seconds, Allow::These(vec!["allowed.invalid".into(), own.clone()])));
+        let address = format!("http://ana:secret@{own}");
+        assert!(p.host.ways.set(crate::proxy::Ways::new(|name| (name == "HTTP_PROXY").then(|| address.clone()))).is_ok());
+        let e = p.call("get", &[url]).unwrap_err();
+        assert!(e.code == "R013" && !e.msg.contains("secret") && !e.msg.contains("ana"), "{e}");
+        let start = format!("GET {url}: ");
+        e.msg.strip_prefix(&start).unwrap_or_else(|| panic!("{e}")).replace(&own, "HERE")
+    };
+    let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    let refuses = raw(|_, s| s.write_all(b"HTTP/1.1 407 X\r\n\r\n"));
+    let hangs_up = raw(|_, _| Ok(()));
+    for url in ["http://allowed.invalid/", "https://allowed.invalid/"] {
+        assert_eq!(get(closed, 60, url), "the proxy HERE of HTTP_PROXY: the connection was refused, nothing answers there");
+        let said = get(silent.local_addr().unwrap().port(), 1, url);
+        assert!(said.starts_with("the proxy HERE of HTTP_PROXY: timeout"), "{said}");
+        let said = get(refuses, 60, url);
+        assert!(said.starts_with("the proxy HERE of HTTP_PROXY: ") && said.contains("407"), "{said}");
+        let said = get(hangs_up, 60, url);
+        assert!(said.contains("the proxy HERE of HTTP_PROXY: "), "{said}");
+    }
+    // Here the proxy did its part, and what is behind it is silent.
+    let behind_it = raw(|_, s| {
+        s.write_all(b"HTTP/1.1 200 OK\r\n\r\n")?;
+        std::thread::sleep(Duration::from_secs(5));
+        Ok(())
+    });
+    let said = get(behind_it, 1, "http://allowed.invalid/");
+    assert!(said.starts_with("through the proxy HERE of HTTP_PROXY: timeout"), "{said}");
+}
+
 #[test]
 fn a_silent_server_does_not_hold_the_program() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

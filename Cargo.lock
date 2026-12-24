@@ -961,6 +961,7 @@ dependencies = [
  "sha2",
  "tanda-core",
  "toml",
+ "toml_parser",
  "yaml-rust2",
 ]
 
@@ -979,6 +980,13 @@ dependencies = [
  "tanda-core",
  "tanda-std",
  "tanda-syntax",
+]
+
+[[package]]
+name = "tanda-window"
+version = "0.2.0"
+dependencies = [
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
