@@ -1,0 +1,96 @@
+; for i in 0..n { s += (i * i % 7) * k } with everything that is looked at
+;= f0(0, 3) -> (0, 0) steps 0
+;= f0(10, 3) -> (0, 57) steps 10
+;= f0(1000, -2) -> (0, -4002) steps 1000
+;= f0(10, 4611686018427387904) -> (1, 0) steps 3
+;= f0(-4, 1) -> (0, 0) steps 0
+;= f1(100, 7) -> (0, 14, 2) steps 0
+;= f1(-100, 7) -> (0, -14, -2) steps 0
+;= f1(100, 0) -> (1, 0, 0) steps 0
+;= f1(-9223372036854775808, -1) -> (1, 0, 0) steps 0
+;= f1(-9223372036854775808, 1) -> (0, -9223372036854775808, 0) steps 0
+;= f2(6, 7) -> (0, 720, 5040, 1) steps 17
+site 0 0 9 f0
+export f0, f1, f2
+
+func f0 "sum" (int, int) -> (int, int) {
+b0(v0: int, v1: int):
+  v2 = int 0
+  v3 = int 1
+  v4 = int 7
+  jump b1(v2, v2)
+b1(v5: int, v6: int):
+  v7 = lt v5, v0
+  br v7, b2, b7
+b2:
+  v8 = step 1
+  br v8, b3, b4
+b3 cold:
+  v9 = rt look(v3, v2)
+  v10 = ne v9, v2
+  br v10, b9, b4
+b4:
+  v11, v12 = mul.over v5, v5
+  br v12, b8(v5, v5), b5
+b5:
+  v13 = rem v11, v4
+  v14, v15 = mul.over v13, v1
+  br v15, b8(v13, v1), b6
+b6:
+  v16 = add v5, v3
+  v17, v18 = add.over v6, v14
+  br v18, b8(v6, v14), b1(v16, v17)
+b7:
+  ret v2, v6
+b8(v19: int, v20: int) cold:
+  v21 = int 2
+  v22 = rt fail_int(v21, v19, v20, v2)
+  jump b9
+b9 cold:
+  ret v3, v2
+}
+
+func f1 "divide" (int, int) -> (int, int, int) {
+b0(v0: int, v1: int):
+  v2 = int 0
+  v3 = eq v1, v2
+  br v3, b1, b2
+b1 cold:
+  v4 = int 3
+  v5 = rt fail_int(v4, v0, v1, v2)
+  ret v5, v2, v2
+b2:
+  v6 = int -1
+  v7 = eq v1, v6
+  v8 = int -9223372036854775808
+  v9 = eq v0, v8
+  v10 = bool 0
+  v11 = select v7, v9, v10
+  br v11, b1, b3
+b3:
+  v12 = div v0, v1
+  v13 = rem v0, v1
+  ret v2, v12, v13
+}
+
+; Values that trade places on the way back
+func f2 "factorials" (int, int) -> (int, int, int, int) {
+b0(v0: int, v1: int):
+  v2 = int 1
+  v3 = int 0
+  jump b1(v2, v2, v2, v3)
+b1(v4: int, v5: int, v6: int, v7: int):
+  v8 = le v6, v1
+  br v8, b2, b3
+b2:
+  v9 = mul v5, v6
+  v10 = add v6, v2
+  v11 = add v7, v2
+  v12 = step 1
+  v13 = stepby v11
+  v14 = int 2
+  v15 = rem v11, v14
+  jump b1(v5, v9, v10, v15)
+b3:
+  ret v3, v4, v5, v2
+}

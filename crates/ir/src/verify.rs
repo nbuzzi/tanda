@@ -261,6 +261,19 @@ impl Check<'_> {
         };
         fixed("arguments", args, rt.args, rt.more_args)?;
         fixed("results", out, rt.results, rt.more_results)?;
+        if rt.name == "change" {
+            let count =
+                self.constant(args[2]).and_then(|n| usize::try_from(n).ok()).ok_or("how many components the place has is a constant")?;
+            let kinds = |values: &[Val]| values.iter().map(|v| self.kind(*v)).collect::<Vec<_>>();
+            match (args[3..].get(..count), out[1..].get(..count)) {
+                (Some(place), Some(after)) if kinds(place) == kinds(after) => {}
+                _ => {
+                    return Err(format!(
+                        "the place has {count} components, and they are not both the first arguments and the first results"
+                    ))
+                }
+            }
+        }
         // Positions in the module, where they are constants, as they always are after `lower`
         let block = args.first().and_then(|v| self.constant(*v));
         let fits: fn(&BlockKind) -> bool = match rt.name {
