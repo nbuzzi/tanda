@@ -35,6 +35,7 @@ b.log	250
 | Choice between cases | `enum Name { Case, Other(Type, Type) }` |
 | Function | `fn name(a: Type) -> Type { body }` |
 | Test | `test "name" { body }` |
+| Functions of a library | `extern "user32" { fn Name(a: i32) -> i32; }` ([Libraries](/programs-and-network/#libraries-of-the-system)) |
 
 - Declarations may stand anywhere and in any order. A function can be called above the place where it is written.
 - A function does not see the variables of the top level. It sees constants and its own parameters.

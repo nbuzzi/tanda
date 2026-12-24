@@ -37,6 +37,7 @@ needs env("CI")
 | `exec` | programas | nombres, como `"git"` | `--allow-exec=git` |
 | `net` | HTTP | hosts, como `"api.github.com"` | `--allow-net=api.github.com` |
 | `env` | variables del entorno | nombres | `--allow-env=CI` |
+| `lib` | bibliotecas del sistema | nombres, como `"user32"`, o rutas | `--allow-lib=user32` |
 
 - `needs` va en el nivel superior y puede aparecer varias veces. Se suman todos.
 - Una palabra sin paréntesis abarca todo lo de su clase que el usuario permite. El mensaje de C060 propone esa forma cuando una ruta o un nombre recién se conoce al ejecutar.
@@ -62,6 +63,7 @@ En [Funciones incluidas](/es/builtins/) cada función dice qué efecto tiene. `r
 
 - Un nombre como `"git"` se busca en `PATH`. Un programa con ruta, como `"./tool"`, se declara tal como se lo llama.
 - Lo que hace un programa ya iniciado no está limitado por `needs`. Permitir `exec` para un programa permite todo lo que ese programa puede hacer.
+- Permitir una biblioteca es permitir todo: ver [Bibliotecas del sistema](/es/programs-and-network/#bibliotecas-del-sistema).
 
 ## Los archivos cambian juntos
 
@@ -136,7 +138,7 @@ stage.tanda
 
 ## Ver una ejecución antes de que pase
 
-`tanda plan FILE` ejecuta el programa y muestra sus cambios como diffs, sin escribir nada. En un plan, `exec` y `post` se rechazan con R011, porque no se puede saber qué hacen sin hacerlo. `get` funciona.
+`tanda plan FILE` ejecuta el programa y muestra sus cambios como diffs, sin escribir nada. En un plan, `exec`, `post` y las funciones de bibliotecas se rechazan con R011, porque no se puede saber qué hacen sin hacerlo. `get` funciona.
 
 ```sh
 tanda plan -e 'needs write("a.txt")

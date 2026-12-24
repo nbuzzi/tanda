@@ -13,6 +13,7 @@ flowchart TD
   vm["vm<br>hir to value"]
   std["std<br>builtins without effects"]
   host["host<br>files, programs, HTTP"]
+  ffi["ffi<br>functions of libraries"]
   core["core<br>ast, hir, types, values, builtins, codes, trait Host"]
 
   cli --> syntax & check & vm & std & host
@@ -22,11 +23,12 @@ flowchart TD
   syntax --> core
   check --> core
   std --> core
-  host --> core
+  host --> ffi
+  ffi --> core
 ```
 
 An arrow means "uses". `vm` does not know `host`: it gets something that has the trait `Host` of `core`. The tests of the machine give it one in memory, and a program that embeds Tanda can give it its own.
-Everything in `crates/` uses `core`; the drawing leaves three of these arrows out.
+Everything in `crates/` uses `core`; the drawing leaves some of these arrows out.
 
 ## From text to output
 

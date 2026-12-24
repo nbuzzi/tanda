@@ -440,6 +440,23 @@ requires exists(path)
 
 Un contrato mira sus argumentos y `result`. Verificá lo demás en el cuerpo, con `assert`.
 
+### C062
+
+Se llama a una función de una biblioteca dentro de `par_map`.
+
+```tanda error=C062
+needs lib("a")
+extern "a" { fn f(x: i32) -> i32; }
+[1, 2].par_map(|x| f(x))
+```
+
+```text output
+C062 3:20 this calls a library inside of par_map, and many libraries belong to one thread: use .map(...) instead of .par_map(...)
+[1, 2].par_map(|x| f(x))
+```
+
+Muchas bibliotecas solo funcionan en el hilo que las inició. Usá `map`.
+
 ## Al ejecutar
 
 ### R001
@@ -623,7 +640,7 @@ El mensaje dice cuál de los límites fue. El programa amplía el suyo con `need
 
 ### R012
 
-Un programa no se pudo iniciar, o terminó con un código distinto de 0.
+Un programa no se pudo iniciar, o terminó con un código distinto de 0. O no está una biblioteca, o una de sus funciones.
 
 ```tanda check title="look.tanda"
 needs exec("git")

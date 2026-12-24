@@ -14,6 +14,7 @@ A program *declares* what it touches with `needs`. The user *allows* it when sta
 | `needs exec("git")` | `--allow-exec=git` |
 | `needs net("api.github.com")` | `--allow-net=api.github.com` |
 | `needs env("CI")` | `--allow-env=CI` |
+| `needs lib("user32")` | `--allow-lib=user32` |
 
 When the declaration is missing, the program is refused before it runs, and the message has the line to add. When the user did not allow it, the program stops with `R011`, and nothing
 in the program can change that.
@@ -155,9 +156,65 @@ the variable is not set
 
 A result that your agent sees goes into its context, and maybe into a log. Do not return or print a secret.
 
+## Libraries of the system
+
+A program can call the functions of a library of Windows or Linux. It declares them with the types of C:
+
+```tanda check
+needs lib("user32"), lib("kernel32")
+
+extern "user32" {
+  fn GetSystemMetrics(index: i32) -> i32;
+}
+extern "kernel32" {
+  fn GetSystemDirectoryW(path: out bytes, size: u32) -> u32;
+}
+
+let mut path = "\0".repeat(520).bytes();
+let size = GetSystemDirectoryW(path, 260);
+{width: GetSystemMetrics(0), height: GetSystemMetrics(1), size: size}
+```
+
+```sh
+tanda --allow-lib=user32,kernel32 screen.tanda
+```
+
+:::danger[Allowing a library is allowing everything]
+Its functions can do all that your user can, with any arguments, and no limit of Tanda holds for them. Nobody can check that a declaration is right: a wrong one can crash `tanda` or give nonsense, as in C. No library
+is loaded without `--allow-lib`, also not by the MCP server, which ends when a library crashes.
+:::
+
+On Linux the name is that of the file:
+
+```tanda check
+needs lib("libm.so.6"), lib("libc.so.6")
+
+extern "libm.so.6" { fn hypot(x: f64, y: f64) -> f64; }
+extern "libc.so.6" { fn strerror(code: i32) -> cstr; }
+
+(hypot(3.0, 4.0), strerror(2).or("?"))
+```
+
+| In `extern` | In the program |
+|---|---|
+| `i8` to `i64`, `u8` to `u64` | Int. A number that does not fit is `R001`, and is never cut |
+| `f32`, `f64` | Float |
+| `bool` | Bool, one byte. `BOOL` of Windows is `i32` |
+| `ptr` | Ptr: an address to keep, compare with `==` and give back. `Ptr::NULL` is null |
+| `cstr`, `wstr` | Str, in UTF-8 or UTF-16. As a result it is an `Option<Str>`, with None for null |
+| `in bytes` | Bytes that the function reads |
+| `out bytes` | A `let mut` variable with Bytes that the function writes into |
+
+- The library does not know how long your bytes are. Give the length in another parameter, and make the buffer large enough: `"\0".repeat(256).bytes()`.
+- To read what is behind a Ptr, declare a function that copies it, such as `fn memcpy(to: out bytes, from: ptr, len: u64) -> ptr;`.
+- A name is only looked for in the folders of the system. A path such as `"./tool.so"` starts at the project folder, and the user allows it as it is written.
+- Pending changes to files are written before a call. After a crash no file is half written, and `tanda undo` takes back what was written.
+- Functions of libraries cannot run inside of `par_map`, and a library cannot call back a function of the program.
+- It needs a processor with x86-64. Elsewhere a call ends with `R012`.
+
 ## With a plan
 
-`tanda plan` shows changes without writing them. It does not start programs and does not send a `post`, because nobody can know beforehand what they would do. A program that gets
+`tanda plan` shows changes without writing them. It does not start programs, call libraries or send a `post`, because nobody can know beforehand what they would do. A program that gets
 to such a call stops there with `R011`. A `get` works.
 
 To plan a program that ends with its tests, plan the part that changes files, and run the whole afterwards.
@@ -166,5 +223,5 @@ To plan a program that ends with its tests, plan the part that changes files, an
 
 One run has 60 seconds, `--seconds` changes it. When the time is over, the programs that were started are stopped, with everything that they started. An HTTP request has at most 30 seconds.
 
-The limits do not hold inside of the program that you start. `--allow-exec=bash` allows everything.
+The limits do not hold inside of the program that you start. `--allow-exec=bash` allows everything. A function of a library that does not come back cannot be stopped either.
 [Which limits to give](/agents/#which-limits-to-give) says more.

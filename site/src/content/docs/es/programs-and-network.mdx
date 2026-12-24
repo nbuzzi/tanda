@@ -14,6 +14,7 @@ Un programa *declara* lo que toca con `needs`. El usuario lo *permite* al inicia
 | `needs exec("git")` | `--allow-exec=git` |
 | `needs net("api.github.com")` | `--allow-net=api.github.com` |
 | `needs env("CI")` | `--allow-env=CI` |
+| `needs lib("user32")` | `--allow-lib=user32` |
 
 Cuando falta la declaración, el programa se rechaza antes de ejecutarse, y el mensaje trae la línea que hay que agregar. Cuando el usuario no lo permitió, el programa se detiene con `R011`, y nada
 en el programa puede cambiar eso.
@@ -155,9 +156,65 @@ the variable is not set
 
 Un resultado que ve tu agente entra en su contexto, y quizás en un log. No devuelvas ni muestres un secreto.
 
+## Bibliotecas del sistema
+
+Un programa puede llamar a las funciones de una biblioteca de Windows o de Linux. Las declara con los tipos de C:
+
+```tanda check
+needs lib("user32"), lib("kernel32")
+
+extern "user32" {
+  fn GetSystemMetrics(index: i32) -> i32;
+}
+extern "kernel32" {
+  fn GetSystemDirectoryW(path: out bytes, size: u32) -> u32;
+}
+
+let mut path = "\0".repeat(520).bytes();
+let size = GetSystemDirectoryW(path, 260);
+{width: GetSystemMetrics(0), height: GetSystemMetrics(1), size: size}
+```
+
+```sh
+tanda --allow-lib=user32,kernel32 screen.tanda
+```
+
+:::danger[Permitir una biblioteca es permitir todo]
+Sus funciones pueden hacer todo lo que puede tu usuario, con cualquier argumento, y ningún límite de Tanda vale para ellas. Nadie puede verificar que una declaración sea correcta: una equivocada puede tirar abajo `tanda` o dar
+cualquier cosa, como en C. Sin `--allow-lib` no se carga ninguna biblioteca, tampoco en el servidor MCP, que se cae si se cae una biblioteca.
+:::
+
+En Linux el nombre es el del archivo:
+
+```tanda check
+needs lib("libm.so.6"), lib("libc.so.6")
+
+extern "libm.so.6" { fn hypot(x: f64, y: f64) -> f64; }
+extern "libc.so.6" { fn strerror(code: i32) -> cstr; }
+
+(hypot(3.0, 4.0), strerror(2).or("?"))
+```
+
+| En `extern` | En el programa |
+|---|---|
+| `i8` a `i64`, `u8` a `u64` | Int. Un número que no entra es `R001`, y nunca se recorta |
+| `f32`, `f64` | Float |
+| `bool` | Bool, de un byte. `BOOL` de Windows es `i32` |
+| `ptr` | Ptr: una dirección para guardar, comparar con `==` y devolver. `Ptr::NULL` es null |
+| `cstr`, `wstr` | Str, en UTF-8 o UTF-16. Como resultado es un `Option<Str>`, con None para null |
+| `in bytes` | Bytes que la función lee |
+| `out bytes` | Una variable `let mut` con Bytes donde la función escribe |
+
+- La biblioteca no sabe cuánto miden tus bytes. Dale el largo en otro parámetro y hacé el buffer bastante grande: `"\0".repeat(256).bytes()`.
+- Para leer lo que hay detrás de un Ptr, declará una función que lo copie, como `fn memcpy(to: out bytes, from: ptr, len: u64) -> ptr;`.
+- Un nombre se busca solo en las carpetas del sistema. Una ruta como `"./tool.so"` empieza en la carpeta del proyecto, y el usuario la permite tal como está escrita.
+- Los cambios pendientes en archivos se escriben antes de una llamada. Después de una caída ningún archivo queda a medio escribir, y `tanda undo` deshace lo escrito.
+- Las funciones de bibliotecas no se pueden ejecutar dentro de `par_map`, y una biblioteca no puede llamar a una función del programa.
+- Hace falta un procesador x86-64. En los demás, una llamada termina con `R012`.
+
 ## Con un plan
 
-`tanda plan` muestra los cambios sin escribirlos. No inicia programas ni manda un `post`, porque nadie puede saber de antemano qué harían. Un programa que llega
+`tanda plan` muestra los cambios sin escribirlos. No inicia programas, no llama a bibliotecas ni manda un `post`, porque nadie puede saber de antemano qué harían. Un programa que llega
 a una llamada así se detiene ahí con `R011`. Un `get` funciona.
 
 Para planear un programa que termina con sus tests, planeá la parte que cambia archivos y después ejecutalo entero.
@@ -166,5 +223,5 @@ Para planear un programa que termina con sus tests, planeá la parte que cambia 
 
 Una ejecución tiene 60 segundos; `--seconds` lo cambia. Cuando se acaba el tiempo, se detienen los programas iniciados, con todo lo que ellos iniciaron. Un pedido HTTP tiene 30 segundos como máximo.
 
-Los límites no valen dentro del programa que iniciás. `--allow-exec=bash` permite todo.
+Los límites no valen dentro del programa que iniciás. `--allow-exec=bash` permite todo. Tampoco se puede detener una función de una biblioteca que no termina.
 [Elegir lo que se permite](/es/agents/#elegir-lo-que-se-permite) dice más.

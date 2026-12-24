@@ -35,6 +35,7 @@ b.log	250
 | Elección entre casos | `enum Name { Case, Other(Type, Type) }` |
 | Función | `fn name(a: Type) -> Type { body }` |
 | Test | `test "name" { body }` |
+| Funciones de una biblioteca | `extern "user32" { fn Name(a: i32) -> i32; }` ([Bibliotecas](/es/programs-and-network/#bibliotecas-del-sistema)) |
 
 - Las declaraciones pueden ir en cualquier lugar y en cualquier orden. Una función se puede llamar antes del lugar donde está escrita.
 - Una función no ve las variables del nivel superior. Ve las constantes y sus propios parámetros.
