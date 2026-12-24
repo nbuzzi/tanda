@@ -435,7 +435,11 @@ impl<'a> Parser<'a> {
                 self.at = i + 1;
                 return;
             }
-            if i >= failed && i > start && token.nl && matches!(token.tok, Tok::Word(w) if starts_stmt(w)) {
+            if i >= failed
+                && i > start
+                && token.nl
+                && (matches!(token.tok, Tok::Word(w) if starts_stmt(w)) || matches!(token.tok, Tok::Label(_)))
+            {
                 self.at = i;
                 return;
             }
@@ -968,6 +972,7 @@ impl<'a> Parser<'a> {
             return Err(self.unexpected("`(`"));
         }
         let mut first = true;
+        let mut defaults = vec![];
         let (params, _) = self.list(")", |p| {
             if let Some(receiver) = p.receiver(of.as_ref(), std::mem::take(&mut first))? {
                 return Ok(receiver);
@@ -982,6 +987,16 @@ impl<'a> Parser<'a> {
             }
             p.bump();
             let (ty, mark) = p.param_type(mark)?;
+            if mark == Mark::Lent && (p.is("=") || !defaults.is_empty()) {
+                let msg = "`{}` is changed, so each call gives it a place: it has no value, and stands before the parameters that have one";
+                let diag = Diag::new("P007", name.span, msg.replace("{}", &name.text));
+                return Err(p.error(diag));
+            }
+            if p.eat("=") {
+                defaults.push(p.expr()?);
+            } else if !defaults.is_empty() {
+                return Err(p.unexpected(&format!("`=` and a value for `{}`, like the parameter before it", name.text)));
+            }
             Ok((name, ty, mark))
         })?;
         let (params, marks) = params.into_iter().map(|(name, ty, mark)| ((name, ty), mark)).unzip();
@@ -1006,7 +1021,7 @@ impl<'a> Parser<'a> {
         let body = self.block()?;
         let span = self.since(start);
         let letters = std::mem::replace(&mut self.letters, outer);
-        self.program.funcs.push(FnDecl { of, name, letters, params, marks, result, requires, ensures, body, span });
+        self.program.funcs.push(FnDecl { of, name, letters, params, marks, defaults, result, requires, ensures, body, span });
         Ok(())
     }
 }

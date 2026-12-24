@@ -16,6 +16,7 @@ mod tests;
 
 use tanda_core::{ast::Program, Diag, NoFiles, Sources};
 
+pub use lexer::{blank, Labels};
 pub use load::load;
 
 /// Reads a program of one file; `load` reads one that uses others. The errors come in the order of the text, at most 10, and none of

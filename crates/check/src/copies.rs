@@ -335,7 +335,7 @@ impl Copies<'_> {
         }
         self.put(&mut e.ty, env);
         match &mut e.kind {
-            ExprKind::Const(_) | ExprKind::Local(_) | ExprKind::Break | ExprKind::Continue => {}
+            ExprKind::Const(_) | ExprKind::Local(_) | ExprKind::Break(_) | ExprKind::Continue(_) => {}
             ExprKind::FuncRef(id) => *id = self.number(*id, env),
             ExprKind::Call(id, args) => {
                 *id = self.number(*id, env);

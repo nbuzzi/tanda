@@ -24,6 +24,10 @@ const PARTS: &[&str] = &[
     "[[1], [2, 3]].flatten().enumerate().map(|(i, x)| { let y = i * x; y - 1 }).unique().rev()",
     "let mut r = {a: [1], b: {c: \"x\"}}; r.a.push(2); r.b.c += \"y\"; r.a[-1] = 5; let z = {b: r.b, a: r.a}; r == z",
     "needs lib(\"a\")\nextern \"a\" { fn sum(x: i32, y: f64) -> f64; fn text(s: cstr) -> cstr; fn fill(out: out bytes, from: in bytes); fn at() -> ptr; }\nlet mut r = {b: \"ab\".bytes(), n: 1}; let old = r.b; fill(r.b, old); let p = at(); (sum(r.n, 2), text(\"a\").or(\"\"), r.b == old, p == Ptr::NULL, r.b.len())",
+    "let mut xs = [Some(1), None, Some(3)]; let mut s = 0; while let Some(x) = xs.pop() { if let Some(n) = x { s += n; } if s > 3 { break; } } (s, xs.len())",
+    "fn pad(t: Str, n: Int = 2, with: [Str] = [\"-\"]) -> Str { t + with[0].repeat(n) }\n[pad(\"a\"), \"b\".pad(1), pad(\"c\", 3, [\"+\"])].join(\"\")",
+    "let mut n = 0; let r = 'a: loop { let s = loop { n += 1; if n > 5 { break 'a (n, [\"x\"]); } if n % 2 == 0 { break f\"{n}\"; } }; if s == \"9\" { break (0, []); } }; r.1.len() + r.0",
+    "let mut out = [\"\"]; 'a: for w in [\"ab\", \"c\"] { for c in w { for i in 0..3 { if i == 1 { continue 'a; } if c == \"c\" { break 'a; } out.push(c + w); } } } out",
     "let u = [3, 1, 2].sort_by(|x| (x % 2, x)).group_by(|x| x > 1); u[true].zip(0..2)",
     "struct P { x: Int, tags: [Str] }\nimpl P { fn new(x: Int) -> Self { Self { x, tags: [] } } fn big(self, n: Int) -> Bool { self.x > n } fn add(self, t: Str) -> P { P { x: self.x + 1, tags: self.tags + [t] } } }\nlet p = P::new(2).add(\"a\"); let f = P::big; [p, P::new(0)].filter(|q| q.big(1)).map(|q| q.tags.len()).sum() + if f(p, 1) { 1 } else { p.x }",
     "struct Q { x: Int, y: Int, m: {Str: [Int]} }\nimpl Q { fn up(&mut self, n: Int) -> Int { self.x += n; add(&mut self.m[\"a\"], self.x); self.x } fn with(mut self, n: Int) -> Self { self.up(n); self } }\nfn add(xs: &mut [Int], n: Int) requires n > 0 ensures xs.len() > 0 { xs.push(n); }\nfn swap(a: &mut Int, b: &mut Int) { let t = a; a = b; b = t; }\nlet mut qs = [Q { x: 1, y: 2, m: {\"a\": []} }]; qs[0].up(qs[0].y); swap(&mut qs[0].x, &mut qs[0].y); (try { qs[0].up(1) }, Q::up(&mut qs[-1], 1), qs[0].with(3).x)",
@@ -33,6 +37,7 @@ const PARTS: &[&str] = &[
     "fn sum<T>(xs: [T], zero: T) -> T { let mut n = zero; for x in xs { n += x * x - -x; } n }\nfn show<T>(x: T) -> Str { f\"{x} \" + str(x) + x.to_json() }\nstruct R { a: Int }\nimpl R { fn with<T>(self, f: fn(Int) -> T, n: T) -> [T] { [f(self.a), n] } }\n(sum([1, 2], 0), sum([0.5], 1), show([Some(1)]), show(\"a\"), R { a: 1 }.with(|x| x == 1, false))",
     "struct V { x: Float, n: [Int] }\nimpl V { fn add(self, o: V) -> V { V { x: self.x + o.x, n: self.n + o.n } } fn mul(self, k: Float) -> V { V { x: self.x * k, n: self.n } } fn neg(self) -> V { self * -1 } }\nenum E { A(V), B }\nimpl E { fn sub(self, n: Int) -> E { match self { E::A(v) => E::A(v * n), E::B => E::B } } }\nlet v = V { x: 1, n: [1] };\nlet mut all = [v, v * 2, -v];\nfor a in &mut all { a += v * 3; a *= 2; }\nlet mut i = 0; all[i] += { i = 1; all[0] + v };\nlet mut e = E::A(all[1]); e -= 2; (all, e, E::B - 1, all.fold(v, |a, b| a + b))",
     "struct W { n: Int, xs: [Int] }\nimpl W { fn hit(&mut self, n: Int) -> Int { self.n -= n; assert self.n > 0; self.n } }\nfn all(ws: &mut [W]) -> Option<Int> { for w in ws { let r = try { for x in &mut w.xs { x += 1; w.n += 10 / x; if x > 5 { return Some(x); } } w.hit(2); [Some(1)].get(w.n)? }; if r.is_err() { w.n = 9; } } None }\nlet mut ws = [W { n: 1, xs: [1, -1] }]; let mut o = Some([1]); let r = try { if let Some(v) = &mut o { v.push(all(&mut ws).or(3)); fail(\"x\") } }; let s = [1, 2].par_map(|n| { let mut t = (n, [n]); try { match &mut t { (a, b) => { a += 1; b.push(a); b[a]; } } }; t }); (ws, o, r, s)",
+    "struct N { at: Int, next: Option<Int>, log: [Str] }\nimpl N { fn go(&mut self, by: Int = 1, t: Str = \"a\") -> Int { while let Some(n) = &mut self.next { n -= by; self.log.push(t); if n < 1 { return n; } } self.at } }\nfn more(xs: &mut [Int], n: Int = 2, ys: [Int] = [1]) { xs.push(n); xs.extend(ys); }\nlet mut ns = [N { at: 1, next: Some(3), log: [] }]; let mut g = [[1, 2], [3]]; let r = 'a: loop { for n in &mut ns { n.go(); n.go(2, \"b\"); for row in &mut g { more(&mut row); for x in &mut row { x += 1; if x == 3 { break 'a (x, row.len()); } if x > 3 { continue 'a; } } } } break (0, 0); }; (r, g, ns[0].log)",
 ];
 
 struct Random(u64);
@@ -106,10 +111,7 @@ fn attempt(source: &str) -> (usize, usize, usize) {
         }
     };
     sound(&p, source);
-    // Loops may have no end any more.
-    if source.contains("while") {
-        return (1, 1, 0);
-    }
+    // Loops may have no end any more, so it gets a number of steps that is enough for the good ones.
     let Ok(value) = run(&p) else { return (1, 1, 0) };
     assert!(holds(&value, &p.main.result), "{value:?} is not {}", p.main.result);
     (1, 1, 1)

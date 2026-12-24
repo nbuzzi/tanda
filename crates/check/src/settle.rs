@@ -302,13 +302,13 @@ impl Cx<'_> {
         }
         // A type can grow after its place, when an open one in it is found out.
         if self.is_huge(&e.ty) {
-            let huge = Expr { kind: ExprKind::Break, ty: e.ty.clone(), span: e.span };
+            let huge = Expr { kind: ExprKind::Break(0), ty: e.ty.clone(), span: e.span };
             *e = self.bounded(huge);
             return;
         }
         e.ty = self.closed(&e.ty);
         match &mut e.kind {
-            ExprKind::Const(_) | ExprKind::Break | ExprKind::Continue => {}
+            ExprKind::Const(_) | ExprKind::Break(_) | ExprKind::Continue(_) => {}
             ExprKind::FuncRef(id) => *id = self.site(*id),
             ExprKind::Local(slot) => *slot = self.place(*slot, at),
             ExprKind::Block { items, .. }

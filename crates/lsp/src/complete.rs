@@ -136,6 +136,7 @@ fn look(p: &mut Program) -> Option<Place> {
         for (name, ty) in &mut f.params {
             found = found.or_else(|| new(name)).or_else(|| node(Node::Type(ty)));
         }
+        found = found.or_else(|| f.defaults.iter_mut().find_map(|e| node(Node::Expr(e))));
         found = found.or_else(|| f.result.iter_mut().find_map(|t| node(Node::Type(t))));
         found = found.or_else(|| f.requires.iter_mut().chain(&mut f.ensures).find_map(|e| node(Node::Expr(e))));
         found = found.or_else(|| node(Node::Block(&mut f.body)));
@@ -204,7 +205,7 @@ fn expr(e: &mut Expr) -> Option<Place> {
             }
             return expr(body);
         }
-        ExprKind::IfLet { pat, value, .. } => {
+        ExprKind::IfLet { pat, value, .. } | ExprKind::WhileLet { pat, value, .. } => {
             if let Some(found) = pattern(pat, Some(value.span)) {
                 return Some(found);
             }
@@ -354,7 +355,7 @@ impl List<'_> {
             if f.params.first().is_some_and(|(_, t)| show::type_text(t) == shown) && !marks(&f.name.text) {
                 let (params, result) = show::func_parts(f);
                 let (text, _) = show::call_text(&f.name.text, &params[1..], &result);
-                let new = self.call(&f.name.text, &vec![Type::Unit; params.len() - 1]);
+                let new = self.call(&f.name.text, &vec![Type::Unit; (params.len() - f.defaults.len()).max(1) - 1]);
                 self.add(&f.name.text, 3, &text, "", "2", new);
             }
         }
@@ -445,7 +446,7 @@ impl List<'_> {
         let doc = self.doc;
         let p = &doc.read().program;
         for f in p.funcs.iter().filter(|f| f.of.is_none() && !marks(&f.name.text)) {
-            let new = self.call(&f.name.text, &vec![Type::Unit; f.params.len()]);
+            let new = self.call(&f.name.text, &vec![Type::Unit; f.params.len() - f.defaults.len()]);
             self.add(&f.name.text, 3, &show::func_text(f), "", "2", new);
         }
         for def in doc.names().defs.iter().filter(|d| matches!(d.kind, Kind::Const(_)) && !marks(&d.name)) {

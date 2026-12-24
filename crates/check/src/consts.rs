@@ -23,11 +23,16 @@ pub fn fits(value: &Value, span: Span) -> Result<(), Option<Diag>> {
 }
 
 /// Literals, and operators, lists, maps, records and cases of enums built from them.
-/// The error is None when a constant in it is wrong, which was reported already.
-pub fn eval(e: &Expr) -> Result<Value, Option<Diag>> {
+/// `what` begins the message when it is anything else. The error is None when a constant in it is wrong, which was reported already.
+pub fn eval(e: &Expr, what: &str) -> Result<Value, Option<Diag>> {
+    let eval = |e: &Expr| eval(e, what);
     let all = |items: &[Expr]| items.iter().map(eval).collect::<Result<Vec<_>, _>>();
     let no = || {
-        Some(Diag::new("C023", e.span, "a const is a literal, or built from literals and other constants with operators: use let, or a fn"))
+        Some(Diag::new(
+            "C023",
+            e.span,
+            format!("{what} is a literal, or built from literals and other constants with operators: use let, or a fn"),
+        ))
     };
     let big = || Some(Diag::new("C023", e.span, "this number does not fit in Int"));
     Ok(match &e.kind {

@@ -36,7 +36,7 @@ impl Files for Project {
     fn find(&mut self, path: &str) -> Result<Found, Lost> {
         let because = |why: &str| Lost::Because(why.into());
         let root = self.root().map_err(Lost::Because)?;
-        let real = paths::resolve(&root, path, true, &|_| None).map_err(|e| Lost::Because(e.msg))?;
+        let real = paths::resolve(&root, path, true, &[], &|_| None).map_err(|e| Lost::Because(e.msg))?;
         if !paths::inside(&real, &root) {
             return Err(because("a link leads out of the project"));
         }

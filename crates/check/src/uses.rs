@@ -135,9 +135,11 @@ fn given(p: &Program, all: &[Given], param: Span) -> (bool, bool) {
     let name = func.name.text.as_str();
     let twins = p.funcs.iter().filter(|f| f.name.text == name).count() > 1
         || builtins::ALL.iter().any(|b| b.name.split_once('.').is_some_and(|(_, n)| n == name));
-    let (mut place, mut value) = (false, false);
+    // A parameter with a value of its own is no place of the caller: a call may leave it out.
+    let left_out = index >= func.params.len() - func.defaults.len();
+    let (mut place, mut value) = (false, left_out);
     for one in all.iter().filter(|g| g.name == name && (g.dotted || g.bare == func.of.is_none())) {
-        let is = one.places.as_ref().is_some_and(|places| places.get(index).copied().unwrap_or(true));
+        let is = one.places.as_ref().is_some_and(|places| places.get(index).copied().unwrap_or(!left_out));
         // It may be the function of another type.
         place |= is || one.dotted && twins;
         value |= !is;
@@ -291,7 +293,9 @@ impl<'p> Uses<'p> {
     /// `what` happens to the place that this is. `dropped`: nobody uses the value.
     fn expr(&mut self, e: &'p Expr, what: What, dropped: bool) {
         match &e.kind {
-            A::Unit | A::Bool(_) | A::Int(_) | A::Float(_) | A::Str(_) | A::Break | A::Continue => {}
+            A::Unit | A::Bool(_) | A::Int(_) | A::Float(_) | A::Str(_) | A::Continue(_) => {}
+            A::Break(_, value) => self.all(value.as_deref()),
+            A::Label(_, inner) => self.expr(inner, what, dropped),
             A::Path(_, name) => self.give(&name.text, false, false, None),
             A::Name(name) => {
                 self.give(name, false, true, None);
@@ -374,6 +378,11 @@ impl<'p> Uses<'p> {
             }
             A::While { cond, body } => self.turn(|me| {
                 me.expr(cond, What::Read, false);
+                me.block(body, true);
+            }),
+            A::WhileLet { pat, value, body } => self.turn(|me| {
+                me.expr(value, What::Read, false);
+                me.parts(pat, value);
                 me.block(body, true);
             }),
             A::For { pat, iter, body } => {

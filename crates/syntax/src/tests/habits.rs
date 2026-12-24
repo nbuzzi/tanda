@@ -136,7 +136,7 @@ fn other_macros() {
         ("matches!(x, Some(1) | None)", "match x { Some(1) | None => true, _ => false }"),
     ]);
     // Apart, the `!` is no part of the name, and nothing may lose it.
-    for source in ["print !(a)", "f(format !(a))", "ready !(a)", "vec !{ a }"] {
+    for source in ["print !(a)", "f(format !(a))", "ready !(a)", "vec !{ a }", "'a: loop { print !('a') }", "while let x = vec ![a] { }"] {
         let errors = errors(source);
         assert!(!errors.contains("macro") && !errors.contains("without `!`"), "{source}: {errors}");
     }

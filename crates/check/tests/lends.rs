@@ -119,6 +119,62 @@ fn ways_out() {
     is("let mut o = Some([1]); let r = try { if let Some(v) = &mut o { v.push(2); fail(\"x\"); } }; o", "Some([1, 2])");
 }
 
+#[test]
+fn ways_out_of_several_loops() {
+    is("let mut g = [[1, 2], [3]]; let v = 'a: loop { for row in &mut g { row.push(0); for x in &mut row { x += 1; if x == 3 { break 'a x * 10; } } } break 0; }; (v, g)", "(30, [[2, 3, 0], [3]])");
+    // The value is what the name has then.
+    is("let mut o = Some([1]); let v = loop { if let Some(xs) = &mut o { xs.push(2); break xs; } }; (v, o)", "([1, 2], Some([1, 2]))");
+    is(
+        "let mut o = Some([1]); let mut v = loop { if let Some(xs) = &mut o { xs.push(2); break xs; } }; v.push(3); (v, o)",
+        "([1, 2, 3], Some([1, 2]))",
+    );
+    is("let mut p = ([1], \"a\"); let v = 'a: loop { match &mut p { (xs, s) => { s += \"ñ\"; for x in &mut xs { x += 1; break 'a (x, s); } } } }; (v, p)", "((2, \"añ\"), ([2], \"añ\"))");
+    is(
+        "let mut g = [[1, 2], [3]]; 'a: for row in &mut g { for x in &mut row { x *= 2; if x % 4 == 0 { continue 'a; } } row.push(9); } g",
+        "[[2, 4], [6, 9]]",
+    );
+    is("let mut xs = [1, 2]; 'a: loop { for x in &mut xs { let r = try { x += 5; if x == 7 { break 'a; } }; } } xs", "[6, 7]");
+    is("let mut xs = [1]; 'a: for i in 0..2 { for x in &mut xs { x += 1; continue 'a; } } xs.push(5); xs", "[3, 5]");
+    is("let mut m = {\"a\": [1], \"b\": [2]}; let k = 'a: loop { for (k, v) in &mut m { v.push(0); let r = try { for x in &mut v { x += 1; if x == 3 { break 'a k + \"!\"; } } }; } break \"\"; }; (k, m)", "(\"b!\", {\"a\": [2, 1], \"b\": [3, 0]})");
+    // What a loop further out lends stays lent.
+    is(
+        "let mut g = [[1], [2]]; for row in &mut g { 'a: loop { for x in &mut row { x += 1; break 'a; } } row.push(7); } g",
+        "[[2, 7], [3, 7]]",
+    );
+    is("fn f(g: &mut [[Int]]) -> Int { 'a: for row in g { for x in &mut row { loop { x += 1; if x < 4 { continue 'a; } return x; } } } 0 }\nlet mut g = [[1], [5], [5]]; (f(&mut g), g)", "(6, [[2], [6], [5]])");
+    // An error after the jump finds nothing that is still lent.
+    is("let mut xs = [1]; let r = try { 'a: loop { for x in &mut xs { x = 2; break 'a; } } xs = [5]; fail(\"x\"); }; xs", "[5]");
+}
+
+#[test]
+fn while_let_lends() {
+    is("let mut o = Some(3); while let Some(n) = &mut o { n -= 1; if n == 0 { break; } } o", "Some(0)");
+    is("impl Thing { fn run(&mut self) -> Int { let mut c = 0; while let Thing::Wait(n) = self { n -= 1; c += 1; if n < 0 { return c; } } c } }\nlet mut t = Thing::Wait(2); (t.run(), t == Thing::Wait(-1))", "(3, true)");
+    // The steps to the place are taken again before every turn.
+    is(
+        "let mut xs = [Some(1), Some(2), None]; let mut i = 0; while let Some(n) = &mut xs[i] { n += 10; i += 1; } (xs, i)",
+        "([Some(11), Some(12), None], 2)",
+    );
+    is(
+        "let mut xs = [Some(1)]; let mut i = 0; let r = try { while let Some(n) = &mut xs[i] { n += 10; i += 1; } }; (r.is_ok(), xs)",
+        "(false, [Some(11)])",
+    );
+    is("let mut o = Some(0); 'a: while let Some(n) = &mut o { n += 1; loop { if n < 3 { continue 'a; } break 'a; } } o", "Some(3)");
+    is("let mut o = Some(2); let r = try { while let Some(n) = &mut o { n -= 1; 1 / n; } }; o", "Some(0)");
+    is("let mut p = (0, [1]); while let (0..=2, xs) = &mut p { xs.push(xs.len()); if xs.len() > 3 { break; } } p", "(0, [1, 1, 2, 3])");
+    // Nothing is lent, so the place is free.
+    is(
+        "let mut o = Some(2); let mut c = 0; while let Some(n) = o { c += 1; o = if n > 0 { Some(n - 1) } else { None }; } (o, c)",
+        "(None, 3)",
+    );
+    has("let mut o = Some(3); while let Some(n) = &mut o { n -= 1; if n == 0 { o = None; } }", &["C030", "n is a part of o"]);
+    has("let mut xs = [1]; while let Some(x) = xs.pop() { x += 1; }", &["C030", "x"]);
+    repair(
+        "let mut o = Some(1); while let Some(n) = o { n += 1; break; } o",
+        "let mut o = Some(1); while let Some(n) = &mut o { n += 1; break; } o",
+    );
+}
+
 /// A change through a name and the same change written out leave the same, when a `try` catches what comes after it.
 #[test]
 fn an_error_while_something_is_lent() {

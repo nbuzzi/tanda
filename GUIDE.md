@@ -3,7 +3,7 @@
 A small typed language close to Rust, for programs that you write, run once and throw away. One program does what would take many tool calls. It is checked before
 it runs, and the files it changes are written all together when it ends well. After any error, no file has changed.
 
-`tanda FILE`, `tanda -e 'CODE'`, `tanda -` (stdin). `tanda plan FILE` shows the diffs and writes nothing, `tanda check` only checks, `tanda test` runs the tests, `tanda undo` takes
+`tanda FILE`, `tanda -e 'CODE'`, `tanda -` (stdin). `tanda plan FILE` shows the diffs and writes nothing, `tanda check` only checks, `tanda test` runs the tests (of a file or folder), `tanda undo` takes
 back the last run that wrote files, `tanda builtins WORD` finds functions (`tanda builtins regex`).
 
 ## A program
@@ -23,6 +23,7 @@ big(rows, 1000)
 ```
 
 - Declarations (`needs const struct enum fn extern test`) in any order, then statements. The last expression without `;` is the result. No `main`.
+- `fn f(a: Str, n: Int = 2)`: the last parameters may have a constant as their value. Arguments have no names.
 - `use "lib/a.tanda";` brings the `fn struct enum const extern` of another file of the project. The path begins at the file that has the `use`. Such a file has declarations only.
 - `needs` says what a program touches: `write("folder or file")`, `exec("git")`, `net("api.github.com")`, `env("HOME")`, `lib("user32")`. Without arguments it covers everything the user allows.
   Reading inside the project needs nothing. When it is missing, the error shows the line to add.
@@ -155,8 +156,8 @@ let r = {name: longest, area: area(Shape::Circle(1.5))};
 ## Not as in Rust
 
 Values are copied when needed, so there is no `&`, `clone()`, `iter()`, `collect()` or lifetime (they are accepted and do nothing). Methods stand in `impl Row { fn big(self) -> Bool { self.size > 9 } }`. Only `&mut` means something:
-`fn grow(&mut self, n: Int) { self.size += n; }` changes the row in `rows[0].grow(5)`, and `fn add(r: &mut Row)` needs `add(&mut row)`. `for r in &mut rows { r.size += 1; }` changes the items, and `match self` in a `&mut self` method what is in the case. `fn first<T>(xs: [T]) -> Option<T>` takes any type; a T has no methods, so pass a function `f: fn(T) -> Str`. `fn add(self, o: Vec2) -> Vec2` in an `impl` makes `a + b` and `a += b` work, as do `sub mul div neg`. There are no other traits, structs with a T, macros,
-modules or `while let`. Nothing is converted silently: `str(n)`, `s.int()`, `n.float()`. `1 == "1"` is an error. Types are `Int Float Str Bool Bytes Json`.
+`fn grow(&mut self, n: Int) { self.size += n; }` changes the row in `rows[0].grow(5)`, and `fn add(r: &mut Row)` needs `add(&mut row)`. `for r in &mut rows { r.size += 1; }` changes the items, and `match self` in a `&mut self` method what is in the case. `fn first<T>(xs: [T]) -> Option<T>` takes any type; a T has no methods, so pass a function `f: fn(T) -> Str`. `fn add(self, o: Vec2) -> Vec2` in an `impl` makes `a + b` and `a += b` work, as do `sub mul div neg`. There are no other traits, structs with a T, macros
+or modules. Nothing is converted silently: `str(n)`, `s.int()`, `n.float()`. `1 == "1"` is an error. Types are `Int Float Str Bool Bytes Json`.
 
 ## What comes back
 

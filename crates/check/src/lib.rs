@@ -53,11 +53,20 @@ pub(crate) struct Sig {
     /// Its type parameters, with the type of a function for those that stand for one
     pub letters: Vec<(Arc<str>, Option<Type>)>,
     pub params: Vec<(String, Type)>,
+    /// The values of the last parameters, for calls that leave them out, and how they are written
+    pub defaults: Vec<(Value, String)>,
     pub result: Type,
     /// `x.f()` calls it, and the first parameter is `self`.
     pub method: bool,
     /// One for each parameter: the caller names a place, which has its value afterwards.
     pub changes: Vec<bool>,
+}
+
+impl Sig {
+    /// Can a call have this many arguments?
+    pub fn takes(&self, given: usize) -> bool {
+        (self.params.len() - self.defaults.len()..=self.params.len()).contains(&given)
+    }
 }
 
 impl Sig {
@@ -125,6 +134,8 @@ pub(crate) struct Cx<'a> {
     doubts: Vec<uses::Doubt>,
     /// The names in the text that are the place of a change
     changed: HashSet<Span>,
+    /// The label of the loop that is checked next
+    pub label: Option<String>,
 }
 
 impl<'a> Cx<'a> {
@@ -150,6 +161,7 @@ impl<'a> Cx<'a> {
             discard: false,
             doubts: vec![],
             changed: HashSet::new(),
+            label: None,
         }
     }
 
@@ -175,6 +187,8 @@ impl<'a> Cx<'a> {
                 params.push((name.text.clone(), self.type_of(ty, false)));
             }
             let result = f.result.as_ref().map_or(Type::Unit, |t| self.type_of(t, false));
+            // How many there are has to be known before the first call is looked at.
+            let defaults = vec![(Value::Unit, "...".into()); f.defaults.len()];
             if let (Some(of), Some((_, ty)), true) = (&f.of, params.first(), f.takes_self()) {
                 if matches!(self.types.get(of.text.as_str()), Some(Named::Done(own)) if own != ty && *ty != Type::Never) {
                     let msg = format!("self is always the type of its impl, here {}: give another parameter another name", of.text);
@@ -183,12 +197,23 @@ impl<'a> Cx<'a> {
             }
             let name = f.of.as_ref().map_or(String::new(), |of| format!("{}::", of.text)) + &f.name.text;
             let changes = f.marks.iter().map(|m| *m == Mark::Lent).collect();
-            self.sigs.push(Sig { name, letters, params, result, method: f.takes_self(), changes });
+            self.sigs.push(Sig { name, letters, params, defaults, result, method: f.takes_self(), changes });
             self.check_wants();
         }
         (self.owner, self.letters) = (None, vec![]);
         for c in &p.consts {
             self.constant(&c.name.text, c.name.span);
+        }
+        for (i, f) in p.funcs.iter().enumerate() {
+            let needed = f.params.len() - f.defaults.len();
+            for (k, e) in f.defaults.iter().enumerate() {
+                let ty = self.sigs[i].params[needed + k].1.clone();
+                let what = "the value of a parameter";
+                let (value, _) = self.fixed(e, what, |_| Some(ty)).unwrap_or((Value::Unit, Type::Never));
+                let text = self.text(e.span);
+                let text = if text.contains('\n') || text.chars().count() > 40 { "..." } else { text }.to_string();
+                self.sigs[i].defaults[k] = (value, text);
+            }
         }
 
         let mut uses = effects::Uses::default();
@@ -486,31 +511,37 @@ impl<'a> Cx<'a> {
             Constant::Todo(decl) => *decl,
         };
         self.consts.insert(key, Constant::Open);
+        let ty = |cx: &mut Self| decl.ty.as_ref().map(|ty| cx.type_of(ty, true));
+        let done = self.fixed(&decl.value, "a const", ty).unwrap_or((Value::Unit, Type::Never));
+        self.consts.insert(key, Constant::Done(done.0.clone(), done.1.clone()));
+        Some(done)
+    }
+
+    /// The value of a constant expression, which nobody has to run. `what` it is for the message.
+    fn fixed(&mut self, e: &ast::Expr, what: &str, ty: impl FnOnce(&mut Self) -> Option<Type>) -> Option<(Value, Type)> {
         let outer = std::mem::take(&mut self.f);
         let before = self.errors.len();
         let ret = self.fresh();
         self.enter(typing::Kind::Const, ret);
-        let mut value = match &decl.ty {
+        let mut value = match ty(self) {
             Some(ty) => {
-                let ty = self.type_of(ty, true);
-                let value = self.check(&decl.value, &ty);
+                let value = self.check(e, &ty);
                 hir::Expr { ty, ..value }
             }
-            None => self.expr(&decl.value, None),
+            None => self.expr(e, None),
         };
         self.leave();
         self.close(before);
         self.settle(&mut value, 0);
-        let mut done = (Value::Unit, Type::Never);
+        let mut done = None;
         if self.errors.len() == before {
-            match consts::eval(&value).and_then(|v| consts::fits(&v, value.span).map(|()| v)) {
-                Ok(v) => done = (v, value.ty),
+            match consts::eval(&value, what).and_then(|v| consts::fits(&v, value.span).map(|()| v)) {
+                Ok(v) => done = Some((v, value.ty)),
                 Err(diag) => self.errors.extend(diag),
             }
         }
         self.f = outer;
-        self.consts.insert(key, Constant::Done(done.0.clone(), done.1.clone()));
-        Some(done)
+        done
     }
 
     pub fn is_constant(&self, name: &str) -> bool {

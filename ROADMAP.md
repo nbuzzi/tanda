@@ -19,7 +19,6 @@ A line leaves this page when it is in [CHANGELOG.md](CHANGELOG.md). "Done when" 
 - **CSV with another separator** than the comma.
 - **Bytes:** taking a part, and reading numbers out of them. Today there is only their length, their text, a hash and base64.
 - **Trees:** an enum that contains itself.
-- **`while let`,** if reports show that agents go on trying it.
 - **A limit on all memory** of a run. Today it is for each value.
 - **A run that was cut off** is noticed by the next one, which offers to take it back.
 - **Colors and messages in editors:** the grammar for colors is in `site/grammar`; a package for editors and a language server are not there.

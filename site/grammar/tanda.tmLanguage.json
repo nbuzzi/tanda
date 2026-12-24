@@ -11,6 +11,7 @@
         { "include": "#comments" },
         { "include": "#needs" },
         { "include": "#declarations" },
+        { "include": "#labels" },
         { "include": "#strings" },
         { "include": "#numbers" },
         { "include": "#keywords" },
@@ -56,6 +57,18 @@
         { "match": "\\b(test)(?=\\s+\")", "name": "storage.type.test.tanda" },
         { "match": "\\b(extern)(?=\\s+\")", "name": "storage.type.extern.tanda" },
         { "match": "^\\s*(requires|ensures)\\b", "captures": { "1": { "name": "keyword.control.contract.tanda" } } }
+      ]
+    },
+    "labels": {
+      "patterns": [
+        {
+          "match": "\\b(break|continue)\\s+('[A-Za-z_]\\w*)\\b(?!')",
+          "captures": { "1": { "name": "keyword.control.tanda" }, "2": { "name": "entity.name.label.tanda" } }
+        },
+        {
+          "name": "entity.name.label.tanda",
+          "match": "'[A-Za-z_]\\w*(?=\\s*:\\s*(for|while|loop)\\b[^']*('[^']*'[^']*)*$)"
+        }
       ]
     },
     "strings": {

@@ -1,7 +1,7 @@
 //! Programs of several files
 mod common;
 
-use tanda_core::{hir, Sources};
+use tanda_core::{hir, Sources, Value};
 
 /// The first text is the program. The errors come as they are shown.
 fn check(texts: &[(&str, &str)]) -> Result<hir::Program, String> {
@@ -42,6 +42,17 @@ fn a_name_of_two_files_says_both_places() {
     assert_eq!(wrong("1", "fn f() { }\nfn f() { }"), "lib/a.tanda: C011 2:4 f is defined twice, first in line 1");
     let texts = [("", "use \"a\"; use \"b\";"), ("a", "\nfn f() { }"), ("b", "struct f { }")];
     assert_eq!(check(&texts).unwrap_err(), "b: C011 1:8 f is defined twice, first in line 2 of a");
+}
+
+#[test]
+fn a_parameter_of_another_file_has_its_value() {
+    let lib = "const WIDE = 6;\nstruct Pad { with: Str }\nfn line(t: Str, n: Int = WIDE * 2, p: Pad = Pad { with: \"ñ\" }) -> Str { t + p.with.repeat(n) }";
+    let p = fine("fn twice(t: Str = \"b\") -> Str { line(t) + t.line(1) }\ntwice().len()", lib);
+    assert_eq!(common::run(&p).unwrap(), Value::Int(15));
+    assert_eq!(common::run(&fine("fn f(n: Int = WIDE) -> Int { n }\nf()", lib)).unwrap(), Value::Int(6));
+    let message = wrong("line()", lib);
+    assert!(message.starts_with("C022 2:1 line takes 1 to 3 arguments (t: Str, n: Int = WIDE * 2, p: Pad = Pad"), "{message}");
+    assert_eq!(wrong("f()", "\nfn f(n: Int = \"a\") { }").lines().next(), Some("lib/a.tanda: C023 2:15 expected Int, found Str"));
 }
 
 #[test]

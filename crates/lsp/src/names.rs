@@ -207,6 +207,7 @@ impl<'a> Resolver<'a> {
             self.piece = Piece::Func(i);
             self.scopes = vec![vec![]];
             f.letters.iter().flat_map(|l| &l.is).for_each(|t| self.ty(t));
+            f.defaults.iter().for_each(|e| self.expr(e));
             for (name, ty) in &f.params {
                 self.ty(ty);
                 let pat = Pat { kind: PatKind::Bind(name.text.clone()), span: name.span };
@@ -249,7 +250,7 @@ impl<'a> Resolver<'a> {
         self.pat(pat, kind, seen, false);
     }
 
-    /// The pattern of a `match` or an `if let`, which may fit only some values
+    /// The pattern of a `match`, an `if let` or a `while let`, which may fit only some values
     fn choose(&mut self, pat: &Pat, seen: Span, value: Span) {
         self.out.bound.push(Bound { pat: pat.clone(), from: From::Value(value) });
         self.pat(pat, Kind::Local { mutable: false }, seen, true);
@@ -383,8 +384,8 @@ impl<'a> Resolver<'a> {
             | ExprKind::Int(_)
             | ExprKind::Float(_)
             | ExprKind::Str(_)
-            | ExprKind::Break
-            | ExprKind::Continue
+            | ExprKind::Break(_, None)
+            | ExprKind::Continue(_)
             | ExprKind::Return(None) => {}
             ExprKind::Name(text) => {
                 if let Some(def) = self.local(text).or_else(|| self.top.get(text.as_str()).copied()) {
@@ -464,6 +465,7 @@ impl<'a> Resolver<'a> {
                 self.ask(name, Of::Value(of.span), Short::No);
             }
             ExprKind::Block(b) | ExprKind::Loop(b) | ExprKind::Try(b) => self.block(b),
+            ExprKind::Label(_, e) | ExprKind::Break(_, Some(e)) => self.expr(e),
             ExprKind::If { cond, then, other } => {
                 self.expr(cond);
                 self.block(then);
@@ -491,6 +493,13 @@ impl<'a> Resolver<'a> {
             ExprKind::While { cond, body } => {
                 self.expr(cond);
                 self.block(body);
+            }
+            ExprKind::WhileLet { pat, value, body } => {
+                self.expr(value);
+                self.scopes.push(vec![]);
+                self.choose(pat, body.span, value.span);
+                self.block(body);
+                self.scopes.pop();
             }
             ExprKind::For { pat, iter, body } => {
                 self.expr(iter);

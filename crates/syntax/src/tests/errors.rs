@@ -21,6 +21,57 @@ fn says_what_was_expected() {
     one("match x { 1 2 }", "P001 1:13 expected `=>`, found `2`");
     one("Row { a = 1 }", "P001 1:9 expected `:` after the name of a field fix: :");
     one("fn f() : Int { 1 }", "P001 1:8 expected `->`");
+    one("fn f(a: Int = 1, b: Int) { }\nf();", "P001 1:24 expected `=` and a value for `b`, like the parameter before it, found `)`");
+    one("fn f(a: Int = ) { }\nf();", "P001 1:15 expected a value, found `)`");
+    one("fn f(a = 1) { }", "P001 1:8 expected `:` and the type of `a`, found `=`");
+}
+
+#[test]
+fn a_label_that_was_read_as_a_text() {
+    let own = "If 'a is a label: its line may have no other `'`, so put the body of the loop on lines of its own";
+    for source in ["'a: for c in b { f(c); } // the dogs'\n}", "let b = 1;\n'a: for x in xs { // of the dogs'\n  f(x);\n}"] {
+        let found = errors(source);
+        assert!(found.contains(own) && found.matches("is a label").count() == 1 && !found.contains(" fix: "), "{source}\n{found}");
+    }
+    let found = errors("f\"{'a: loop { break 'a 1 }}\"");
+    assert!(found.contains("If 'a is a label: a loop with a label cannot stand inside of a text"), "{found}");
+    // Where no loop is meant, nothing is said about labels.
+    for source in [
+        "['a: for b', 'c' 'd']",
+        "let x = 'a: for b c';\nlet y = ;",
+        "let x = 'a: for b c'; let y = ;",
+        "let m = {'a: loop {': 1, 2};",
+        "let x = 'it: is {'; let y = ;",
+        "f('a: loop {';",
+        "let x = 'abc;\nlet y = 1;",
+        "f\"{'a: b' c}\"",
+        "loop { break 'x, y' + ; }",
+    ] {
+        let found = errors(source);
+        assert!(!found.contains("label"), "{source}\n{found}");
+    }
+}
+
+#[test]
+fn a_pattern_without_let() {
+    one("while Some(x) = xs.pop() { }", "P001 1:15 expected `let` before a pattern, or `==` to compare fix: let ");
+    one("if a { } else if Shape::Circle(r, _) = s { }", "P001 1:38 expected `let` before a pattern");
+    one("if Some((a, Ok(1))) = f() { }", "P001 1:21 expected `let`");
+    assert_eq!(repaired("while Some(x) = xs.pop() { }"), "while let Some(x) = xs.pop() { }");
+    assert_eq!(repaired("if Ok(x) = f(y) { }"), "if let Ok(x) = f(y) { }");
+    // Only what can be a pattern, and stands right after the word
+    for source in [
+        "if Some(x + 1) = y { }",
+        "if a && Some(x) = y { }",
+        "while f(x) = y { }",
+        "if x = Some(1) { }",
+        "match f() { a if Some(b) = a => 1 }",
+    ] {
+        assert!(!errors(source).contains("let"), "{source}\n{}", errors(source));
+    }
+    // `if let` takes one value, so nothing is repaired by itself.
+    let two = errors("if Some(x) = a && b { }");
+    assert!(two.contains("expected `let`") && !two.contains("fix"), "{two}");
 }
 
 #[test]
@@ -58,7 +109,11 @@ fn texts_and_comments_that_do_not_end() {
 
 #[test]
 fn explains_what_does_not_exist_here() {
-    one("while let Some(x) = f() { }", "P007 1:1 there is no `while let`");
+    one("while let Some(x) = a && b { }", "P007 1:21 `while let` takes one value, put the other condition in an `if` inside of it");
+    one("while let Some(x) { }", "P001 1:19 expected `=` and a value, found `{`");
+    one("while let = f() { }", "P001 1:11 expected a pattern, found `=`");
+    one("while let Some(x) == f() { }", "P001 1:19 expected `=` and a value, found `==`");
+    one("while let Some(x) = f();", "P001 1:24 expected `{`, found `;`");
     one("let x = y as f64;", "P007 1:11 there is no `as`: use `n.float()`");
     one("i++;", "P007 1:2 there is no `++`");
     one("i--;", "P007 1:2 there is no `--`");
@@ -107,14 +162,21 @@ fn explains_what_does_not_exist_here() {
     one("enum A<T> { X(T) }", "P007 1:7 only functions have type parameters");
     one("fn f<T: Draw>(x: T) { }", "P007 1:9 there are no traits, so Draw says nothing about a type: take the function as a parameter");
     one("fn f<const N: usize>(x: Int) { }", "P007 1:6 a type parameter is a type");
+    one(
+        "fn f(a: &mut Int = 1) { }",
+        "P007 1:6 `a` is changed, so each call gives it a place: it has no value, and stands before the parameters that have one",
+    );
+    one("fn f(a: Int = 1, xs: &mut [Int]) { }", "P007 1:18 `xs` is changed");
     one("fn f(x: &dyn Draw) { }", "P007 1:10 there are no traits, so Draw");
     one("fn f(x: Rc<RefCell<Int>>) { }", "P007 1:9 there is no Rc, as values are copied");
     one("fn f<T(x: T) { }", "P002 1:7 expected `,` or `>`, found `(`. The `<` is from line 1 fix: >");
-    one("break 5", "P007 1:7 `break` gives no value");
     one("f() = 1", "P008 1:1 this cannot be assigned");
     one("(a, 1) = b", "P008 1:5 this cannot be assigned");
     one("if let Some(x) = a && b { }", "P007 1:18 `if let` takes one value");
-    one("'outer: for x in xs { }\nf();", "P007 1:1 loops have no labels");
+    one("'a: { }\nf();", "P007 1:1 only `for`, `while` and `loop` have a label");
+    one("'names: 1\nf();", "P003 1:1 this text is not closed, expected `'`");
+    one("loop { continue 'a 5 }", "P001 1:20 expected `;`, found `5` fix: ;");
+    one("loop { continue 'a' }", "P001 1:17 expected `;`, found a text fix: ;");
     one("a ^ b", "P007 1:3 there is no `^`: bits are joined with `x.bit_xor(y)`, and a power is `x.pow(n)`");
     one("~a", "P007 1:1 there is no `~`, use `x.bit_not()`");
     one("1 << 4", "P007 1:3 there is no `<<`, use `x.shl(n)`");
@@ -147,6 +209,7 @@ fn reports_several_and_no_cascade() {
 fn an_error_in_a_block_leaves_the_rest_alone() {
     one("fn f() {\n  let x = (1 + ;\n  g();\n}\nfn h() { }\nlet y = 1;", "P001 2:16 expected a value");
     one("xs.map(|x| { let y = ; y }).len();\nlet z = 1;", "P001 1:22 expected a value");
+    one("while let Some(x) = {\n  g();\n}\nfn h() { }\nlet y = 1;", "P001");
     one("struct A { x: }\nfn f() { }", "P001 1:15 expected a type");
 }
 

@@ -2,7 +2,7 @@
 use crate::effects;
 use crate::expr::{count, is_place, root, Spot};
 use crate::settle::Job;
-use crate::typing::{bad, ex, is_postfix, list, option};
+use crate::typing::{bad, cst, ex, is_postfix, list, option};
 use crate::wants::Want;
 use crate::{builtin, signature, Cx};
 use tanda_core::ast::{self, ExprKind as A, Name, TypeExpr, UnOp};
@@ -252,19 +252,41 @@ impl Cx<'_> {
     pub fn call_func(&mut self, index: u32, types: &[Type], args: Vec<Arg>, dotted: bool, hint: Option<&Type>, span: Span) -> Expr {
         let sig = &self.sigs[index as usize];
         let params = &sig.params;
-        if params.len() != args.len() {
+        let needed = params.len() - sig.defaults.len();
+        // `f(size = 2)` would be an assignment, whose value is nothing.
+        let named = args.iter().find_map(|arg| match arg {
+            Arg::Ast(ast::Expr { kind: A::Assign { op: None, place, .. }, span }) => match &place.kind {
+                A::Name(name) if params.iter().any(|(n, _)| n == name) => Some((name.clone(), *span)),
+                _ => None,
+            },
+            _ => None,
+        });
+        if let Some((name, at)) = named {
+            self.error("C022", at, format!("arguments have no names: leave out {name} = and write them in the order of the parameters"));
+            return bad(span);
+        }
+        if args.len() < needed || args.len() > params.len() {
             let skip = usize::from(dotted && sig.method && !args.is_empty());
             let name = if skip == 1 { sig.name.rsplit("::").next().unwrap_or_default() } else { &sig.name };
-            let list: Vec<String> = params.iter().skip(skip).map(|(n, t)| format!("{n}: {t}")).collect();
-            let list = if list.is_empty() { String::new() } else { format!(" ({})", list.join(", ")) };
-            let msg = format!("{name} takes {}{list}, found {}", count(params.len() - skip, "argument"), args.len() - skip);
+            let value = |i: usize| i.checked_sub(needed).map_or(String::new(), |i| format!(" = {}", sig.defaults[i].1));
+            let list = params.iter().enumerate().skip(skip).map(|(i, (n, t))| format!("{n}: {t}{}", value(i)));
+            let list = list.collect::<Vec<_>>().join(", ");
+            let list = if list.is_empty() { list } else { format!(" ({list})") };
+            let least = if needed < params.len() { format!("{} to ", needed - skip) } else { String::new() };
+            let msg = format!("{name} takes {least}{}{list}, found {}", count(params.len() - skip, "argument"), args.len() - skip);
             self.error("C022", span, msg);
             return self.visit(args, span);
         }
         let changes = sig.changes.clone();
+        // What is left out is a constant, at a place without text.
+        let nowhere = Span { start: span.end, end: span.end };
+        let given = args.len();
+        let left: Vec<Value> = sig.defaults.iter().skip(given - needed).map(|(value, _)| value.clone()).collect();
         self.f.touch.call(index, span);
         let (params, result, id) = self.used(index, types, span);
         let args = if id == index { args } else { self.first_values(index, args, &params, dotted, &result, hint) };
+        let left = left.into_iter().zip(params.iter().skip(given)).map(|(value, (_, ty))| Arg::Done(cst(value, ty.clone(), nowhere)));
+        let args: Vec<Arg> = args.into_iter().chain(left).collect();
         if !changes.contains(&true) {
             let args = args.into_iter().zip(&params).map(|(a, (_, t))| self.arg(a, t)).collect();
             return ex(ExprKind::Call(id, args), result, span);
@@ -569,7 +591,7 @@ impl Cx<'_> {
         let rest = self.text(Span { start: at.end, end: span.end }).to_string();
         // Inside of a method of the same type, `odd()` is `self.odd()`.
         let of_self = self.peek("self").and_then(|l| self.method_for(&l.ty, name));
-        if of_self.is_some_and(|i| self.sigs[i as usize].params.len() == args.len() + 1) {
+        if of_self.is_some_and(|i| self.sigs[i as usize].takes(args.len() + 1)) {
             let text = format!("self.{name}");
             self.errors.push(Diag::new("C010", at, format!("{name} is a method: write {text}{rest}")).fix(at, text));
             return;
@@ -579,7 +601,7 @@ impl Cx<'_> {
             self.errors.push(Diag::new("C010", at, format!("no function \"{name}\": write {text}{rest}")).fix(at, text));
             return;
         }
-        let own = own.iter().any(|i| self.sigs[*i as usize].method && self.sigs[*i as usize].params.len() == args.len());
+        let own = own.iter().any(|i| self.sigs[*i as usize].method && self.sigs[*i as usize].takes(args.len()));
         let is_method = own
             || builtins::ALL.iter().any(|b| {
                 b.name.split_once('.').is_some_and(|(_, n)| n == name || builtins::SAME.iter().any(|(o, same)| *o == name && *same == n))

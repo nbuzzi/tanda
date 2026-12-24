@@ -76,6 +76,10 @@ map, `{:}` is the empty map. `{}` is one too after `=`, `==`, `!=`, `(`, `[`, `,
 not. Records written in a list have the same fields.
 
 - The types of parameters and results of `fn` are written. They may have type parameters: `fn first<T>(xs: [T]) -> Option<T>` (section 4). Everything else is found out, also for lambdas. `_` asks for it.
+- The last parameters of a `fn` may have a value, for calls that leave them out from the end: `fn hi(name: Str, times: Int = 2)` is called as `hi("a")`, `hi("a", 3)` and `"a".hi()`. The value is only what a `const` may be: a literal, or built from
+  literals and constants. The checker works it out once and puts it into the call. So it costs no steps, cannot fail while the program runs, does not see the other parameters, and there is no order to think about. As a value, a function has all
+  of its parameters: `hi` is a `fn(Str, Int) -> Str`. A program in Rust that calls it gives all of them too. Arguments have no names. Lambdas and functions of `extern` have no such values.
+  A parameter with `&mut` has none either, and stands before those that have one. In a function with type parameters the value fits every type: `[]` for a `[T]`, `None` for an `Option<T>`.
 - **Nothing is converted silently**, except Int to Float where a Float is expected or the other side of an operator is Float, Range to `[Int]`, and any value
   that JSON can hold to Json where Json is expected. `1 == "1"` is an error of the checker.
 - **There is no null.** What may be missing is an `Option`. Json data has null; `j.get("a")` gives None for it.
@@ -100,7 +104,11 @@ functions are refused.
 
 ## 4. Expressions
 
-- `if`, `match`, blocks and `try` have a value. `if` without `else` is `()`. `if let` and `while let`-free: there is no `while let`.
+- `if`, `match`, blocks and `try` have a value. `if` without `else` is `()`. `if let P = e { }` runs its block when the pattern fits.
+- `while let P = e { }` works e out before every turn and ends when the pattern does not fit. It is `loop { match e { P => { }, _ => break } }`, also in steps. As in `if let`, e is one value and no condition with `&&` or `||`.
+- `loop` has a value: that of the `break e` that ends it, also with a label, `break 'out e`. The values of all its `break` become one type by the rules for `if` and `match`, and a `break` without a value gives `()`. A `loop` that no `break` leaves has the type of `return`. `break` with a value out of `for`, `while` or `while let` is C050, because they may also end without it. The value begins on the line of the `break`. It costs no steps of its own.
+- `for`, `while`, `while let` and `loop` may have a label, `'out: for x in xs { }`, which `break 'out` and `continue 'out` inside of it name. Without a label they mean the nearest loop, and of two loops with the same label the nearest is meant. A label that is not around is C010. A lambda is a function of its own, so nothing in it leaves a loop around the lambda (C050). The condition of a `while`, the value of a `while let` and what a `for` goes over are outside of their loop. Only the turn of a loop that goes on is counted, as if each loop inside of it were left with `break`.
+- A label is not a text: `'name:` before `for`, `while` or `loop`, and `'name` after `break` or `continue`, are labels only where the rest of the line cannot be read with a text in single quotes that begins there. So every text in single quotes stays one.
 - `match` must cover every case: C040 lists what is missing. Patterns: `_`, names, literals, `1..=9`, `(a, b)`, `Some(x)`, `None`, `Ok(x)`, `Err(e)`, `Shape::Circle(r)`,
   `Row { name, size: 0, .. }`, `a | b`, and `if` guards.
 - `for x in e` over a list, range, map (`for (k, v) in m`), Json list or Str (its characters). `for x in &mut xs` can change the items, see below.
@@ -151,7 +159,7 @@ at += speed * dt;
 
 - It is a call like any other: the left side, the right side, then one step, at the place of the operator. The type on the left decides, so `2.0 * v` is C023 and the repair is `v * 2.0`. Only a product with a number is turned around like that: `"root/" + path` is not `path + "root/"`. The right side fits as an argument does.
 - `a += b` is `a = a + b`, and the same for `-= *= /=`. The indexes of `a` are evaluated once and first, then `b`, and then `a` is read, as for numbers. The result has to have the type of `a`. After an error `a` has its old value.
-- A function that changes a place, such as `fn add(&mut self, item: Item)`, or that takes another number of parameters is no operator.
+- A function that changes a place, such as `fn add(&mut self, item: Item)`, or that has another number of parameters, also when they have a value to leave out, is no operator.
 - An operator may give any type, also an Int or a Str: `v * w` can be a dot product. So where no type is written, as in `|a, b| a * b`, the result alone does not say what the two sides are when a type of the program has that operator.
 - `==` and `<` cannot be defined: `==` compares contents, also for keys, `unique` and `contains`, and a struct or enum has no order. `%`, indexes and `+=` of their own cannot be defined either. On a T, the operators are for Int and Float only.
 - `impl Add for Vec2 { type Output = Vec2; ... }` is accepted as `impl Vec2 { ... }`, also for `Sub Mul Div Neg` and as `impl Mul<Float> for Vec2`. `Self::Output` is the type written there. As a type has one `mul`, a second one is C011.
@@ -196,7 +204,7 @@ heal(&mut team[0], 1);
 - A function that changes places is no value, `xs.map(Player::hit)` is C030, and `fn(&mut T)` is no type: P007.
 - `mut n: T` and `mut self` are a copy that the function can change. The contract goes on seeing what came.
 
-**Names for the parts of a place.** `&mut` before a place in the head of `for`, `match` or `if let`: what the body changes in the names of the pattern goes back to the place at the end of the turn or arm.
+**Names for the parts of a place.** `&mut` before a place in the head of `for`, `match`, `if let` or `while let`: what the body changes in the names of the pattern goes back to the place at the end of the turn or arm. `while let` looks for the place again before every turn.
 
 ```rust
 for e in &mut enemies { e.hit(3); }
@@ -209,7 +217,7 @@ match &mut shape { Shape::Circle(r) => { r += 1; } _ => {} }
   not: with `self.foes` lent, `self.log` is free, and with `xs[0]` lent, `xs[1]` is not. In an arm or loop where nothing is lent, the place can be read and changed, and a loop goes over the items that were there when it began.
 - What can be lent: the items of a list, the values of a map, and in them the fields, the parts of tuples and the values of a case. A position, a key and a character are copies, and changing them is C030. Json, Str and ranges have no parts that a `for` lends.
 - The steps to the place are evaluated once, before the first turn or test. An item or key that is not there is R002. Patterns are tested and guards run before anything is lent, and a guard cannot change a name of its pattern: C030.
-- `break`, `continue`, `return` and a `?` that leaves give back what is lent, the innermost first, and then leave. **After an error** that a `try` in the same function catches, they are given back as well, as they are then: `for x in &mut xs { x += 1; f(); }` leaves what `xs[i] += 1; f();` leaves. A function that got the name with `&mut` and failed has taken back its own changes before.
+- `break`, `continue`, `return` and a `?` that leaves give back what is lent, the innermost first, and then leave. With a label that is everything lent inside of the loop that it names, and the value of a `break` or `return` is read before. **After an error** that a `try` in the same function catches, they are given back as well, as they are then: `for x in &mut xs { x += 1; f(); }` leaves what `xs[i] += 1; f();` leaves. A function that got the name with `&mut` and failed has taken back its own changes before.
 - Lending costs no steps. A loop that lends the values of a map costs its turns and those of `m.keys()`. With `.enumerate()` a loop that lends costs nothing more for the positions.
 
 **Errors.** A builtin that fails stops the program, with its message and place, and no file changes. There is nothing to write for that. A `?` after such a call is accepted and
@@ -220,6 +228,8 @@ the value, or returns the empty one when the function gives back the same kind, 
 proofs. They may only call functions without effects: C061.
 
 **Tests.** `test "name" { assert big([], 0).is_empty() }` runs with `tanda test`. A failed `assert a == b` shows both sides.
+`tanda test` takes several files, and folders: of a folder, every `.tanda` file in it and below it, without links and names that begin with a dot. All files are read before the first test runs. With several files a test
+and its errors have the name of the file, and a file that is refused does not keep the others from being tested. The same error in a file that several of them use is shown once.
 
 ## 5. Effects
 
@@ -237,6 +247,12 @@ What a program touches is seen before it runs.
 A program that writes and has no `needs write` is refused with C060, and the message carries the line that repairs it, with the scope taken from literal arguments when every one is
 literal. Without arguments a word covers everything of that kind that the host allows. What the user allowed is a second, outer limit that a program cannot
 widen: `tanda` starts with the project folder for files, and no network, programs or libraries unless its options say so.
+
+A program whose `needs` names something that the user has not allowed is R011 before it runs, also with `--plan` and in the MCP server. **`tanda test` is different in one thing:** the program may declare more than is allowed, and each
+use is refused with R011 when a test comes to it, with the option that allows it. So functions that touch nothing are tested without any option. Nothing more is allowed by it. When what was refused is something that `needs` names, the
+test fails also where a `try` catches the error: a run would not have started, so what the test finds out after that means nothing. Where `needs` names nothing, as in `needs exec`, a run starts too, and `try` works as there.
+
+On Windows a path can lead to another computer: `//server/share/file`. Outside of the shares where the project and the allowed folders are, it is refused with R011 before anything is asked over the network.
 
 `clock()` is the time in seconds on a clock that never goes back. Where it begins is not said: only the difference between two times means something. It comes from the host, which may give a time of its own, and needs no `needs`.
 
@@ -353,7 +369,7 @@ There is no limit on steps unless one is given (`--steps N`). Where one operatio
 
 Nothing else costs anything: literals, fields, `x[i]`, `x[i] = v`, patterns, arithmetic.
 
-**A constant** is a literal, a number with `-` in front, the name of a `const`, and a list, tuple, record, struct or variant with only constants in it. A map and what an operator gives are none. **A value becomes Json** once, as a whole, where Json
+**A constant** is a literal, a number with `-` in front, the name of a `const`, the value of a parameter that a call left out, and a list, tuple, record, struct or variant with only constants in it. A map and what an operator gives are none. **A value becomes Json** once, as a whole, where Json
 is expected. Only in a list or map that is written there with items of different types, each item becomes Json on its own, and the list or map does not.
 
 **What is short for something else costs what the longer form costs:** `t[a..]` is `t[a..t.len()]`, and `t[..b]` is `t[0..b]`. `str` and `Some` as functions are `|x| str(x)` and `|x| Some(x)`. `x.to_string()` is `f"{x}"`, and an f-string without

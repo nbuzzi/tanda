@@ -18,8 +18,9 @@ use tanda_vm::{run_counted, Limits};
 // The interpreter
 
 enum Stop {
-    Break,
-    Continue,
+    /// Out of this many loops, and out of the one around them
+    Break(u32),
+    Continue(u32),
     Return(Value),
     Error(Error),
     /// A limit was passed here, which `try` does not catch
@@ -371,8 +372,10 @@ impl Simple<'_> {
             ExprKind::While(cond, body) => {
                 while self.eval(cond, env)? == Value::Bool(true) {
                     match self.eval(body, env) {
-                        Err(Stop::Break) => break,
-                        Err(Stop::Continue) => {}
+                        Err(Stop::Break(0)) => break,
+                        Err(Stop::Break(n)) => return Err(Stop::Break(n - 1)),
+                        Err(Stop::Continue(n)) if n > 0 => return Err(Stop::Continue(n - 1)),
+                        Err(Stop::Continue(_)) => {}
                         other => drop(other?),
                     }
                     // This turn is over, and it goes back to the condition.
@@ -385,15 +388,17 @@ impl Simple<'_> {
                     self.count(1, e.span)?;
                     assert!(fits(pat, &item, env));
                     match self.eval(body, env) {
-                        Err(Stop::Break) => break,
-                        Err(Stop::Continue) => {}
+                        Err(Stop::Break(0)) => break,
+                        Err(Stop::Break(n)) => return Err(Stop::Break(n - 1)),
+                        Err(Stop::Continue(n)) if n > 0 => return Err(Stop::Continue(n - 1)),
+                        Err(Stop::Continue(_)) => {}
                         other => drop(other?),
                     }
                 }
                 Value::Unit
             }
-            ExprKind::Break => return Err(Stop::Break),
-            ExprKind::Continue => return Err(Stop::Continue),
+            ExprKind::Break(n) => return Err(Stop::Break(*n)),
+            ExprKind::Continue(n) => return Err(Stop::Continue(*n)),
             ExprKind::Return(value) => {
                 let value = value.as_ref().map_or(Ok(Value::Unit), |v| self.eval(v, env))?;
                 return Err(Stop::Return(value));
@@ -730,13 +735,15 @@ struct Maker {
     /// Slot, type and whether it can change
     vars: Vec<(u32, Type, bool)>,
     slots: u32,
-    looping: bool,
+    looping: usize,
     /// Conditions of a function cannot leave it
     contract: bool,
     /// Without effects, for what `par_map` runs: several at once would print in any order
     quiet: bool,
     /// Inside of a `try` that is followed by a look at the variables from before it
     trying: bool,
+    /// What is lent next is the head of a `while let`: when the pattern does not fit, the loop ends.
+    ends: bool,
     result: Type,
 }
 
@@ -809,9 +816,9 @@ impl Maker {
     }
 
     fn body(&mut self, depth: usize) -> Expr {
-        let outer = std::mem::replace(&mut self.looping, true);
+        self.looping += 1;
         let body = self.block(&Unit, depth);
-        self.looping = outer;
+        self.looping -= 1;
         body
     }
 
@@ -851,7 +858,8 @@ impl Maker {
             return set(self.new_var(ty, true), value);
         }
         let depth = depth - 1;
-        match self.random.below(26) {
+        match self.random.below(27) {
+            26 => self.while_let(depth),
             23 => self.caught(depth),
             24 | 25 if self.trying => check(self.expr(&Bool, depth), None),
             20..=22 => {
@@ -917,7 +925,7 @@ impl Maker {
                 let endless = self.random.one_in(3);
                 let cond = if endless { boolean(true) } else { bin(Lt, i(counter), most.clone()) };
                 let cond = if self.random.one_in(4) { bin(And, cond, self.expr(&Bool, depth)) } else { cond };
-                let leaves = when(bin(Gt, i(counter), most), leave(ExprKind::Break));
+                let leaves = when(bin(Gt, i(counter), most), leave(ExprKind::Break(0)));
                 let body = self.body(depth);
                 self.vars.truncate(known);
                 let start = set(counter, int(0));
@@ -958,9 +966,10 @@ impl Maker {
                 e(ExprKind::For { pat, iter: Box::new(iter), body: Box::new(body) }, Unit)
             }
             12 => when(self.expr(&Bool, depth), self.block(&Unit, depth)),
-            13 if self.looping => {
-                let kind = if self.random.one_in(2) { ExprKind::Break } else { ExprKind::Continue };
-                when(self.expr(&Bool, depth), leave(kind))
+            13 if self.looping > 0 => {
+                let cond = self.expr(&Bool, depth);
+                let out = self.random.below(self.looping) as u32;
+                when(cond, self.jump(out, depth))
             }
             13 if self.contract => unit(),
             13 => {
@@ -1019,6 +1028,23 @@ impl Maker {
         Some(set(self.new_var(result, true), call))
     }
 
+    /// `while let P = &mut place { }`
+    fn while_let(&mut self, depth: usize) -> Expr {
+        let known = self.vars.len();
+        let counter = self.new_var(Int, false);
+        let most = int(self.random.below(4) as i64);
+        let ty = [option_of(ints_()), option_of(Int), cases()][self.random.below(3)].clone();
+        self.looping += 1;
+        self.ends = true;
+        let turn = self.within(&ty, depth);
+        self.ends = false;
+        self.looping -= 1;
+        self.vars.truncate(known);
+        let Some(turn) = turn else { return unit() };
+        let leaves = when(bin(Gt, i(counter), most), leave(ExprKind::Break(0)));
+        block(vec![set(counter, int(0)), whilst(boolean(true), vec![add_to(counter, int(1)), leaves, turn]), unit()])
+    }
+
     /// A `try` around something that changes variables from before it and may fail in the middle, and then what they have.
     fn caught(&mut self, depth: usize) -> Expr {
         let known = self.vars.len();
@@ -1071,17 +1097,46 @@ impl Maker {
 
     /// The body of something that is lent to `x`. When a `try` is around it, `x` often changes first, and then something may fail.
     fn shaken(&mut self, x: u32, ty: &Type, body: Expr) -> Expr {
+        let out = self.way_out(x, ty);
+        let of = body.ty.clone();
         if !self.trying || self.random.one_in(4) {
-            return body;
+            return match out {
+                Some(out) => e(ExprKind::Block { items: vec![out, body], value: true }, of),
+                None => body,
+            };
         }
         let first = assign(x, vec![], None, self.expr(ty, 1));
         let then = if self.random.one_in(2) { check(self.expr(&Bool, 1), None) } else { unit() };
-        let of = body.ty.clone();
-        e(ExprKind::Block { items: vec![first, then, body], value: true }, of)
+        let items = [first, then].into_iter().chain(out).chain([body]).collect();
+        e(ExprKind::Block { items, value: true }, of)
+    }
+
+    /// A loop inside of what is lent that changes it and leaves the loops around both
+    fn way_out(&mut self, x: u32, ty: &Type) -> Option<Expr> {
+        if self.looping == 0 || self.random.one_in(2) {
+            return None;
+        }
+        let change = assign(x, vec![], None, self.expr(ty, 1));
+        let cond = self.expr(&Bool, 1);
+        let out = 1 + self.random.below(self.looping) as u32;
+        let leaves = when(cond, self.jump(out, 1));
+        Some(each(Pat::Any, range(int(0), int(2)), vec![change, leaves]))
+    }
+
+    /// Out of this many loops and the one around them. `break value` puts the value into a variable outside first, and it can be a name
+    /// that is lent.
+    fn jump(&mut self, out: u32, depth: usize) -> Expr {
+        let leaves = leave(if self.random.one_in(2) { ExprKind::Break(out) } else { ExprKind::Continue(out) });
+        let ty = [Int, Str, ints_(), option_of(ints_())][self.random.below(4)].clone();
+        match self.var(&ty, true).filter(|_| self.random.one_in(2)) {
+            Some(slot) => block(vec![assign(slot, vec![], None, self.expr(&ty, depth)), leaves]),
+            None => leaves,
+        }
     }
 
     /// A loop or a match whose names stand for parts of a variable, which nothing touches meanwhile.
     fn within(&mut self, ty: &Type, depth: usize) -> Option<Expr> {
+        let ends = std::mem::take(&mut self.ends);
         let (root, path) = self.step(ty, depth)?;
         let outer = self.vars.clone();
         self.vars.retain(|(slot, ..)| *slot != root);
@@ -1133,8 +1188,8 @@ impl Maker {
                 let body = self.block(&result, depth);
                 let body = within(vec![part(x, (**t).clone(), Some(Step::Case(0)))], self.shaken(x, t, body));
                 self.vars.truncate(known);
-                let value =
-                    matching(read, vec![(Pat::Variant(1, vec![Pat::Bind(x)]), guard, body), (Pat::Any, None, self.block(&result, depth))]);
+                let other = if ends { leave(ExprKind::Break(0)) } else { self.block(&result, depth) };
+                let value = matching(read, vec![(Pat::Variant(1, vec![Pat::Bind(x)]), guard, body), (Pat::Any, None, other)]);
                 self.keep(&outer, &path, root, result, value)
             }
             Type::Tuple(_) => {
@@ -1162,10 +1217,11 @@ impl Maker {
                 let path = path.iter().cloned().chain([Step::Case(0), Step::Field(1)]).collect();
                 let inside = within(vec![Lent { slot: z, ty: ints_(), place: place(root, path) }], self.shaken(z, &ints_(), body));
                 self.vars.truncate(known);
+                let other = if ends { leave(ExprKind::Break(0)) } else { self.block(&result, depth) };
                 let arms = vec![
                     (Pat::Variant(2, vec![Pat::Bind(x), Pat::Bind(y)]), guard, two),
                     (Pat::Variant(3, vec![Pat::Tuple(vec![Pat::Any, Pat::Bind(z)])]), None, inside),
-                    (Pat::Any, None, self.block(&result, depth)),
+                    (Pat::Any, None, other),
                 ];
                 let value = matching(read, arms);
                 self.keep(&outer, &path_of, root, result, value)
@@ -1279,7 +1335,7 @@ impl Maker {
         let outer = std::mem::take(&mut self.vars);
         let captured: Vec<_> = outer.iter().filter(|_| self.random.one_in(2)).cloned().collect();
         let slots = std::mem::replace(&mut self.slots, 0);
-        let looping = std::mem::replace(&mut self.looping, false);
+        let looping = std::mem::replace(&mut self.looping, 0);
         let contract = std::mem::replace(&mut self.contract, false);
         let returns = std::mem::replace(&mut self.result, result.clone());
         let n = params.len() as u32;
@@ -1577,8 +1633,18 @@ impl Maker {
 
 fn make(seed: u64) -> Program {
     let random = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
-    let mut maker =
-        Maker { random, funcs: vec![], vars: vec![], slots: 0, looping: false, contract: false, quiet: true, trying: false, result: Int };
+    let mut maker = Maker {
+        random,
+        funcs: vec![],
+        vars: vec![],
+        slots: 0,
+        looping: 0,
+        contract: false,
+        quiet: true,
+        trying: false,
+        ends: false,
+        result: Int,
+    };
     for ty in [Int, Bool, ints_()] {
         let f = maker.func(vec![Int], ty);
         maker.funcs.push(f);
