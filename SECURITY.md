@@ -20,6 +20,8 @@ These are security problems:
 - **Allowing a library is allowing everything.** With `--allow-lib=user32` the program calls code that can do all that your user can, and a wrong declaration can crash `tanda`. No library is loaded without that option.
 - **Who may listen can be reached.** With `--allow-listen=8080` only programs of this computer can connect, of any user of it, and with `--allow-listen=0.0.0.0:8080` all who reach the computer. What they send is not encrypted, and Tanda does not ask who they are.
 - **Everything in the project folder can be read**, also files with keys, and what a program shows goes to the agent and to the provider of its model.
+- **A proxy of the environment sees every host that a program asks for**, and can read what is sent over http. It is used only when `--allow-net` allows its host and port too, and
+  otherwise nothing is sent.
 - **The time limit is checked while a program runs.** Limits on size are for one value each, and there is no limit on all memory together.
 - **`undo` is no backup.** It keeps the last 20 runs, 200 MB at most, and only files that are still as the run left them. Use Git as well.
 

@@ -42,15 +42,13 @@ fn main() {
     std::process::exit(code)
 }
 
-/// Writes and ends the line. Nobody reading any more is not an error.
-fn write(mut to: impl Write, text: &str) {
-    if !text.is_empty() {
-        let end = if text.ends_with('\n') { "" } else { "\n" };
-        let _ = to.write_all(text.as_bytes()).and_then(|()| to.write_all(end.as_bytes())).and_then(|()| to.flush());
-    }
+/// Writes and ends the line. Nobody reading any more is not an error, and gives false.
+fn write(mut to: impl Write, text: &str) -> bool {
+    let end = if text.is_empty() || text.ends_with('\n') { "" } else { "\n" };
+    to.write_all(text.as_bytes()).and_then(|()| to.write_all(end.as_bytes())).and_then(|()| to.flush()).is_ok()
 }
 
-fn show(text: &str) {
+fn show(text: &str) -> bool {
     write(std::io::stdout().lock(), text)
 }
 
@@ -66,10 +64,10 @@ fn start(command: Command, mut set: Settings) -> Result<i32, Stop> {
         *folder = full;
     }
     match command {
-        Command::Help => show(args::USAGE),
-        Command::Version => show(concat!("tanda ", env!("CARGO_PKG_VERSION"))),
-        Command::Guide => show(GUIDE),
-        Command::Builtins(word) => show(&tools::builtins(word.as_deref()).map_err(|msg| Stop(1, msg))?),
+        Command::Help => drop(show(args::USAGE)),
+        Command::Version => drop(show(concat!("tanda ", env!("CARGO_PKG_VERSION")))),
+        Command::Guide => drop(show(GUIDE)),
+        Command::Builtins(word) => drop(show(&tools::builtins(word.as_deref()).map_err(|msg| Stop(1, msg))?)),
         Command::Run(from) => return run(&source(&from)?, &set, from != Source::Stdin),
         Command::Check(from) => return check(&from, &set),
         Command::Test(from) => return test(&source(&from)?, &set),
@@ -188,12 +186,16 @@ fn exit_code(failure: &Failure) -> i32 {
 }
 
 fn refuse(failure: &Failure, set: &Settings) -> i32 {
-    if set.json {
-        show(&output::failed_json(failure).to_string());
-    } else {
-        write(std::io::stderr(), &output::failed(failure));
-    }
+    say(failure, set);
     exit_code(failure)
+}
+
+/// Gives false when it could not be written.
+fn say(failure: &Failure, set: &Settings) -> bool {
+    match set.json {
+        true => show(&output::failed_json(failure).to_string()),
+        false => write(std::io::stderr(), &output::failed(failure)),
+    }
 }
 
 /// `stdin` is false when the program itself came from there.
@@ -271,7 +273,13 @@ fn undo(set: &Settings) -> Result<i32, Stop> {
         run::guarded(|| run::undo(set, &job)).unwrap_or_else(|panic| Err(Error::new("R010", format!("error inside of tanda: {panic}"))));
     unless_stopped(&job);
     match done {
-        Err(error) => Ok(refuse(&Problem::alone(error).into(), set)),
+        Err(error) => {
+            let failure = Problem::alone(error).into();
+            if say(&failure, set) {
+                job.shown();
+            }
+            Ok(exit_code(&failure))
+        }
         Ok(back) => {
             if set.json {
                 let list: Vec<_> = back.changes.iter().map(|c| output::change_json(c, false)).collect();

@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tanda_core::{clock, hir, Change, Diag, Error, Extern, Host, Need, Sources, Span, Type, Value};
-use tanda_host::{Allow, LocalHost, Options, Project, TakenBack};
+use tanda_host::{Allow, LocalHost, Options, Project, TakenBack, Unsaid};
 use tanda_vm::Limits;
 
 /// For the machine and for the parser, which call themselves for what is nested. It is only reserved, and used as far as it is needed.
@@ -39,6 +39,7 @@ pub struct Job {
     seen: Mutex<Option<Arc<LocalHost>>>,
     /// What the run could not take back by itself. A stop that comes at that moment has to say it, because the run says nothing any more.
     left: Mutex<Option<Error>>,
+    unsaid: Mutex<Unsaid>,
 }
 
 /// What stays after a run that failed or was stopped.
@@ -108,6 +109,12 @@ impl Job {
         match lock(&self.active).take() {
             Some(host) => host.stop(),
             None => lock(&self.left).take().map_or(Ok(()), Err),
+        }
+    }
+    /// Its result was shown, all of it. One that was stopped shows nothing.
+    pub fn shown(&self) {
+        if !self.stopped() {
+            std::mem::take(&mut *lock(&self.unsaid)).said();
         }
     }
     /// What it leaves behind, after `stop`
@@ -381,9 +388,13 @@ pub fn tests(script: &Script, set: &Settings, job: &Job) -> Result<Vec<Tested>, 
     })
 }
 
-/// Takes back the last run that wrote files.
+/// Takes back the last run that wrote files. `job.shown` has to follow when the result was shown.
 pub fn undo(set: &Settings, job: &Job) -> Result<TakenBack, Error> {
-    job.last(|| tanda_host::undo(&set.root, &|| job.check()))
+    job.last(|| {
+        let (done, unsaid) = tanda_host::undo(&set.root, &|| job.check());
+        *lock(&job.unsaid) = unsaid;
+        done
+    })
 }
 
 #[cfg(all(test, unix))]

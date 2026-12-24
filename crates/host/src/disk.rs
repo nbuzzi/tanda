@@ -260,8 +260,16 @@ pub fn create(path: &Path, bytes: &[u8], private: bool) -> io::Result<()> {
 const PATIENCE: Duration = Duration::from_millis(500);
 /// Nobody waits again for so long after a file did not become free: a run with many files would stand still at each of them.
 const LATER: Duration = Duration::from_secs(if cfg!(test) { 3600 } else { 5 });
+/// Between two tries, in milliseconds, and then from the start. A program that opens the file again and again has a rhythm, and with waits of
+/// one length each try could meet it at the same point of that.
+const WAITS: [u64; 11] = [5, 12, 4, 8, 3, 5, 6, 5, 8, 19, 12];
 thread_local!(static GAVE_UP: Cell<Option<Instant>> = const { Cell::new(None) });
 thread_local!(static GOING: RefCell<Option<Rc<dyn Fn() -> bool>>> = const { RefCell::new(None) });
+
+/// Windows says "access denied" too when another program has the file, and that one may have let go of it before anybody could ask who it
+/// was. So this is tried again, but only a few times, and not at each file when it is really not allowed.
+const DENIED: usize = 3;
+thread_local!(static WAS_DENIED: Cell<Option<Instant>> = const { Cell::new(None) });
 
 /// For as long as this is there, `patient` ends early when the function says no.
 pub struct While(Option<Rc<dyn Fn() -> bool>>);
@@ -283,28 +291,42 @@ pub fn in_use(e: &io::Error) -> bool {
 
 /// Tries again for a while when a file is in use. Whatever has to be true right before a change belongs into `f`.
 pub fn patient<T>(mut f: impl FnMut() -> io::Result<T>) -> io::Result<T> {
-    let (start, mut tries) = (Instant::now(), 0);
+    let (start, mut tries, mut denied) = (Instant::now(), 0, 0);
+    let recent = |at: Option<Instant>| at.is_some_and(|at| at.elapsed() < LATER);
     loop {
         let e = match f() {
             Err(e) if in_use(&e) => e,
+            Err(e) if cfg!(any(windows, test)) && e.kind() == PermissionDenied && !recent(WAS_DENIED.get()) => {
+                denied += 1;
+                if denied > DENIED {
+                    WAS_DENIED.set(Some(Instant::now()));
+                    return Err(e);
+                }
+                e
+            }
             done => return done,
         };
-        if GAVE_UP.get().is_some_and(|at| at.elapsed() < LATER) || GOING.with_borrow(|going| going.as_ref().is_some_and(|going| !going())) {
+        if (in_use(&e) && recent(GAVE_UP.get())) || GOING.with_borrow(|going| going.as_ref().is_some_and(|going| !going())) {
             return Err(e);
         }
+        let wait = Duration::from_millis(WAITS[tries % WAITS.len()]);
         tries += 1;
-        // Tests count, because a busy computer is slow.
-        let enough = if cfg!(test) { tries > 20 } else { start.elapsed() >= PATIENCE };
-        if enough {
+        // Tests count, because a busy computer is slow, or have a clock of their own.
+        let clock = trouble::clock(Duration::ZERO);
+        let enough = if cfg!(test) && clock.is_none() { tries > 20 } else { clock.unwrap_or_else(|| start.elapsed()) >= PATIENCE };
+        if enough && in_use(&e) {
             GAVE_UP.set(Some(Instant::now()));
             return Err(e);
         }
-        std::thread::sleep(Duration::from_millis(20));
+        if trouble::clock(wait).is_none() {
+            std::thread::sleep(wait);
+        }
     }
 }
 
 pub fn open_once(path: &Path, options: &fs::OpenOptions) -> io::Result<File> {
     trouble::held()?;
+    trouble::held_at(path)?;
     options.open(path)
 }
 
@@ -499,6 +521,11 @@ pub mod trouble {
     pub fn other_disk() -> bool {
         OTHER_DISK.get()
     }
+    thread_local!(pub static LIMIT: Cell<Option<u64>> = const { Cell::new(None) });
+    /// How many bytes the old contents of all runs may have
+    pub fn limit(bytes: u64) -> u64 {
+        LIMIT.get().unwrap_or(bytes)
+    }
     thread_local!(pub static WAITS: Cell<bool> = const { Cell::new(false) });
     /// Tests cut between steps and not the power, so they do not wait for the disk. One of them does.
     pub fn waits() -> bool {
@@ -517,12 +544,31 @@ pub mod trouble {
     }
     thread_local!(pub static HELD: Cell<usize> = const { Cell::new(0) });
     thread_local!(pub static WRITES: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) });
-    /// Another program holds the file for so many tries, and may write something meanwhile.
+    thread_local!(pub static DENIED: Cell<usize> = const { Cell::new(0) });
+    /// Another program holds the file for so many tries, and may write something meanwhile. Or the system only says that it is not allowed.
     pub fn held() -> std::io::Result<()> {
+        if let Some(left) = DENIED.get().checked_sub(1) {
+            DENIED.set(left);
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
         let Some(left) = HELD.get().checked_sub(1) else { return Ok(()) };
         HELD.set(left);
         WRITES.take().into_iter().for_each(|write| write());
         Err(std::io::Error::from_raw_os_error(32))
+    }
+    thread_local!(pub static HELD_AT: std::cell::RefCell<Option<std::path::PathBuf>> = const { std::cell::RefCell::new(None) });
+    /// Another program holds this file, and no other one.
+    pub fn held_at(path: &std::path::Path) -> std::io::Result<()> {
+        match HELD_AT.with_borrow(|held| held.as_deref() == Some(path)) {
+            true => Err(std::io::Error::from_raw_os_error(32)),
+            false => Ok(()),
+        }
+    }
+    thread_local!(pub static CLOCK: Cell<Option<std::time::Duration>> = const { Cell::new(None) });
+    /// The time by the clock of a test, which goes on by `more` and by nothing else.
+    pub fn clock(more: std::time::Duration) -> Option<std::time::Duration> {
+        CLOCK.set(CLOCK.get().map(|now| now + more));
+        CLOCK.get()
     }
     /// Files have no numbers, as on FAT.
     pub fn no_ids() -> bool {
@@ -556,11 +602,23 @@ pub mod trouble {
         false
     }
     #[inline]
+    pub fn clock(_: std::time::Duration) -> Option<std::time::Duration> {
+        None
+    }
+    #[inline]
+    pub fn limit(bytes: u64) -> u64 {
+        bytes
+    }
+    #[inline]
     pub fn waits() -> bool {
         true
     }
     #[inline]
     pub fn held() -> std::io::Result<()> {
+        Ok(())
+    }
+    #[inline]
+    pub fn held_at(_: &std::path::Path) -> std::io::Result<()> {
         Ok(())
     }
     #[inline]

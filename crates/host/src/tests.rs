@@ -93,6 +93,13 @@ impl Project {
     }
 }
 
+/// As one who shows every error
+fn undo(root: &Path, going: tree::Going) -> Result<TakenBack, Error> {
+    let (done, unsaid) = super::undo(root, going);
+    unsaid.said();
+    done
+}
+
 fn open(root: &Path, change: impl FnOnce(&mut Options)) -> LocalHost {
     let mut options = Options {
         root: root.into(),

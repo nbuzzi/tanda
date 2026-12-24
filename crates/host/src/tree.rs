@@ -118,6 +118,8 @@ pub struct Tree {
     /// Files on the disk that wait to be copied somewhere else
     used: HashSet<PathBuf>,
     history: Vec<Event>,
+    /// What the program saw of files that somebody else changed since. A program that was started has nothing to do with it.
+    stale: HashMap<PathBuf, Seal>,
     /// Savepoints below this one lie before the last `save`, which no rollback passes.
     floor: usize,
     /// What a `save` did not make final, because it is a test: see `save`
@@ -258,6 +260,7 @@ impl Tree {
             base: HashMap::new(),
             used: HashSet::new(),
             history: vec![],
+            stale: HashMap::new(),
             floor: 0,
             held: vec![],
             saved: Saved::default(),
@@ -323,8 +326,9 @@ impl Tree {
     pub fn saw(&mut self, source: PathBuf, seal: Seal) -> Result<(), Error> {
         let at = key(&source);
         if (self.used.contains(&at) || self.nodes.contains_key(&at)) && !self.base.get(&at).is_none_or(|old| old.agrees(&seal)) {
-            return Err(changed(&self.shown(&source)));
+            return Err(self.run.refused(&source));
         }
+        self.stale.remove(&at);
         self.base.insert(at, seal);
         if self.base.len() > SEEN {
             self.forget();
@@ -349,7 +353,8 @@ impl Tree {
                 if !self.base.get(&key(path)).is_none_or(|old| old.agrees(&seal)) {
                     // The program knows it now. Its next change begins with what is there.
                     self.base.remove(&key(path));
-                    return Err(changed(&self.shown(path)));
+                    self.stale.remove(&key(path));
+                    return Err(self.run.refused(path));
                 }
                 self.base.insert(key(path), seal);
             } else {
@@ -619,7 +624,9 @@ impl Tree {
     /// The same, and from here on nothing is written.
     pub fn close(&mut self) -> Result<(), Error> {
         self.closed = true;
-        self.take_back()
+        let done = self.take_back();
+        self.run.remember();
+        done
     }
 
     /// Makes final what the program changed so far: no later error takes it back, and for `undo` it is a run of its own. After an
@@ -669,6 +676,7 @@ impl Tree {
         }
         self.nodes.clear();
         self.used.clear();
+        self.stale.clear();
         self.base.retain(|_, seal| seal.is_file());
         if self.base.len() > SEEN {
             self.forget();
@@ -742,6 +750,7 @@ impl Tree {
         let border = self.savepoint();
         let back = self.rollback(self.floor);
         self.floor = border;
+        self.stale.clear();
         self.base.retain(|_, seal| seal.is_file());
         for path in others {
             self.base.remove(&key(path));
@@ -795,7 +804,7 @@ impl Tree {
                 _ => None,
             })
             .collect();
-        self.base.retain(|path, _| nodes.contains_key(path) || sources.contains(path));
+        self.base.retain(|path, _| nodes.contains_key(path) || sources.contains(path) || self.stale.contains_key(path));
     }
 
     /// Writes what is pending, so that a program that is started sees it.
@@ -806,6 +815,22 @@ impl Tree {
             Err(e) if self.run.lasting => Err(self.maybe_drop(e)),
             done => done.map(drop),
         }
+    }
+
+    /// Writes what is pending, so that the program or library that is started next sees it. `started_ended` follows whatever happens.
+    pub fn starts(&mut self, going: Going) -> Result<(), Error> {
+        let events = self.history.len();
+        self.flush(going)?;
+        if let Some(edited) = self.run.look_before() {
+            let flushed = self.history[events..].iter().find_map(|e| if let Event::Flush { base, .. } = e { Some(base) } else { None });
+            let seen = |at: &PathBuf| self.base.get(at).or_else(|| flushed.and_then(|base| base.get(at))).cloned();
+            self.stale = edited
+                .iter()
+                .filter_map(|path| seen(&key(path)).filter(|seal| !seal.holds(path).unwrap_or(false)).map(|seal| (key(path), seal)))
+                .collect();
+        }
+        self.base.extend(self.stale.clone());
+        Ok(())
     }
 
     /// A started program has ended. What it changed is not a conflict with what was read before.
@@ -892,7 +917,7 @@ impl Tree {
                 let io = |e| failure("read", &self.shown(path), &e);
                 let now = Seal::of(path, true).map_err(io)?;
                 if !old.agrees(&now) {
-                    return Err(changed(&self.shown(path)));
+                    return Err(self.run.refused(path));
                 }
                 // One that nobody may read can still be deleted.
                 if !now.has_hash() && !goes {
@@ -1006,7 +1031,7 @@ impl Tree {
         let io = |e| failure("read", &self.shown(path), &e);
         match seal.holds(path).map_err(io)? && disk::in_place(path).map_err(io)? {
             true => Ok(()),
-            false => Err(changed(&self.shown(path))),
+            false => Err(self.run.refused(path)),
         }
     }
 
@@ -1123,10 +1148,6 @@ fn not_taken_back(run: &Run, left: Vec<String>, alone: bool) -> Result<(), Error
         msg if msg.is_empty() => Ok(()),
         msg => Err(Error::new("R010", msg)),
     }
-}
-
-pub fn changed(path: &str) -> Error {
-    Error::new("R010", format!("{path} was changed by someone else while the program ran, and is not overwritten"))
 }
 
 fn on_disk(path: &Path, meta: &fs::Metadata) -> Found {

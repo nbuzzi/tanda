@@ -11,6 +11,7 @@ mod net;
 mod patch;
 mod paths;
 mod project;
+mod proxy;
 mod socket;
 mod store;
 #[cfg(test)]
@@ -177,7 +178,7 @@ pub struct LocalHost {
     tree: RwLock<Tree>,
     printed: Mutex<Lines>,
     started: Mutex<Vec<String>>,
-    agent: OnceLock<ureq::Agent>,
+    ways: OnceLock<proxy::Ways>,
     /// Read once, and the same for every call
     input: OnceLock<Result<Value, Error>>,
     /// Connections and everything else that stays open
@@ -206,7 +207,7 @@ impl LocalHost {
             options,
             printed: Mutex::default(),
             started: Mutex::default(),
-            agent: OnceLock::new(),
+            ways: OnceLock::new(),
             input: OnceLock::new(),
             open: Table::new(MAX_OPEN),
             leaving: Arc::default(),
@@ -555,7 +556,7 @@ impl LocalHost {
         // Until the end of this function, so that whoever stops the run finds everything in its place.
         let _running = self.running()?;
         let time = self.left()?;
-        self.change().flush(&|| self.left().map(drop))?;
+        self.change().starts(&|| self.left().map(drop))?;
         let limits = exec::Limits { time, stopped: &|| lock(&self.halt.state).stopped };
         let out = exec::run(&self.root, name, &list, input, limits, || self.starts(name));
         self.change().started_ended();
@@ -577,7 +578,7 @@ impl LocalHost {
             )));
         }
         self.left()?;
-        self.change().flush(&|| self.left().map(drop))?;
+        self.change().starts(&|| self.left().map(drop))?;
         let path = self.root.join(lib);
         let library = if tanda_ffi::is_path(lib) { Library::File(&path) } else { Library::Name(lib) };
         let result = tanda_ffi::call(library, function, args, || self.starts(lib));
@@ -591,7 +592,8 @@ impl LocalHost {
             return Err(refused(format!("cannot send a {method}: this is only a plan, and it would change something somewhere else")));
         }
         let declared = self.declared().net.clone();
-        let allowed = |url: &url::Url| {
+        let ways = self.ways.get_or_init(proxy::Ways::of_environment);
+        let way = |url: &url::Url| {
             let (host, port) = net::place(url)?;
             if !self.allowed.net.has(|r| r.allows(&host, port)) {
                 let name = if url.port().is_some() { format!("{host}:{port}") } else { host.clone() };
@@ -599,12 +601,13 @@ impl LocalHost {
                 let option = format!("{host}:{port}");
                 return Err(not_allowed(format!("cannot reach {name}: the user has not allowed it"), Effect::Net, &option));
             }
-            match declared.has(|r| r.allows(&host, port)) {
-                true => Ok(()),
-                false => Err(undeclared(Effect::Net, &host, &declared)),
+            if !declared.has(|r| r.allows(&host, port)) {
+                return Err(undeclared(Effect::Net, &host, &declared));
             }
+            // The program does not know the proxy, so only the user is asked for it.
+            ways.to(url, |host, port| self.allowed.net.has(|r| r.allows(host, port)))
         };
-        let resp = net::fetch(self.agent.get_or_init(net::agent), address, ask, &allowed, self.options.file_bytes, self.left()?)?;
+        let resp = net::fetch(address, ask, &way, self.options.file_bytes, self.left()?)?;
         let headers = resp.headers.into_iter().map(|(k, v)| (tanda_core::value::Key(Value::str(k)), Value::str(v))).collect();
         Ok(record("Resp", vec![Value::Int(resp.status), Value::str(resp.body), Value::Map(Arc::new(headers))]))
     }
@@ -825,14 +828,34 @@ pub struct TakenBack {
 }
 
 /// Takes back the last run that wrote in this project, when its files are still as it left them, and says what changed. It waits
-/// for a run that is writing as long as `going` lets it.
-pub fn undo(root: &Path, going: tree::Going) -> Result<TakenBack, Error> {
-    let root = dunce::canonicalize(root).map_err(|e| store::failure("open", &root.display().to_string(), &e))?;
+/// for a run that is writing as long as `going` lets it. An error can be one that is said only once: whoever shows it calls `said` after
+/// that, and when it could not be shown, `undo` says it again.
+pub fn undo(root: &Path, going: tree::Going) -> (Result<TakenBack, Error>, Unsaid) {
+    let root = match dunce::canonicalize(root) {
+        Ok(root) => root,
+        Err(e) => return (Err(store::failure("open", &root.display().to_string(), &e)), Unsaid::default()),
+    };
     let part = |path: &Option<PathBuf>| -> Option<Part> { path.as_ref().map(|p| tree::part_of(p, u64::MAX)) };
-    store::undo(&root, going, |files| {
+    let look = |files: &[store::Undone]| {
         files.iter().map(|f| tree::change(&root, &f.path, None, part(&f.now).as_ref(), part(&f.back).as_ref())).collect()
-    })
-    .map(|(changes, note)| TakenBack { changes, note })
+    };
+    let mut unsaid = None;
+    let done = store::undo(&root, going, look, &mut unsaid).map(|(changes, note)| TakenBack { changes, note });
+    (done, Unsaid(unsaid.map(|run| (root, run))))
+}
+
+/// That an error of `undo` has to be shown, before the next one goes past that run
+#[derive(Debug, Default)]
+#[must_use]
+pub struct Unsaid(Option<(PathBuf, PathBuf)>);
+
+impl Unsaid {
+    /// The error was shown.
+    pub fn said(self) {
+        if let Some((root, run)) = self.0 {
+            store::said(&root, &run);
+        }
+    }
 }
 
 /// Ends the programs that all runs of this process have started and wait for. For the end of the process, when nothing else is waited for.

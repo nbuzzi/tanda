@@ -245,6 +245,10 @@ fn what_a_program_changed_after_us() {
     let e = p.host.rollback(0).unwrap_err();
     assert!(e.code == "R010" && e.msg.contains("not taken back: a (changed since)"), "{e}");
     assert_eq!((p.disk("a"), p.disk("b")), ("formatted\n".into(), "0".into()));
+    assert!(e.msg.contains("`tanda undo` can try again"), "{e}");
+    p.host.change().cut();
+    p.undo();
+    assert_eq!((p.disk("a"), p.disk("b")), ("0".into(), "0".into()));
 
     // After a good run it belongs to the run, for undo too.
     let p = Project::new(&[("a", "0"), ("c", "c")]);
@@ -440,4 +444,113 @@ fn what_is_printed_does_not_grow_without_a_limit_of_time() {
     let kept = print(None);
     assert_eq!(kept[0], "... 21 earlier lines are gone");
     assert!(kept.len() == 10 && kept[9].starts_with("29 "), "{}", kept.len());
+}
+
+/// Changes `p` by hand: other contents, others of the same length, or none.
+fn by_hand(p: &Project, text: Option<&str>) {
+    match text {
+        Some(text) => fs::write(p.root.join("p"), text).unwrap(),
+        None => fs::remove_file(p.root.join("p")).unwrap(),
+    }
+}
+
+/// An edit is not forgotten when the run itself writes the file again and takes that back.
+#[test]
+fn an_edit_by_hand_stays_one_after_a_change_that_is_taken_back() {
+    for by_program in [true, false] {
+        let p = Project::new(&[("p", "0")]);
+        p.ok("write", &["p", "A"]);
+        sh(&p, if by_program { "printf changed > p" } else { "true" }).unwrap();
+        if !by_program {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            by_hand(&p, Some("changed"));
+        }
+        for program in ["true", "printf more >> p"] {
+            let start = p.host.savepoint();
+            p.ok("write", &["p", "2"]);
+            sh(&p, "true").unwrap();
+            p.host.rollback(start).unwrap();
+            assert_eq!(p.disk("p"), "changed");
+            if by_program {
+                sh(&p, program).unwrap();
+                sh(&p, "printf changed > p").unwrap();
+            }
+        }
+        sh(&p, "true").unwrap();
+        p.commit();
+        match by_program {
+            true => p.undo(),
+            false => vec![undo(&p.root, &|| Ok(())).err().unwrap().msg],
+        };
+        assert_eq!(p.disk("p"), if by_program { "0" } else { "changed" });
+    }
+}
+
+/// What a program did to a file that was then taken back only in part is still of the run.
+#[test]
+fn what_a_program_did_in_a_try_that_failed_can_be_undone() {
+    let p = Project::new(&[("p", "0")]);
+    p.ok("write", &["p", "A"]);
+    sh(&p, "true").unwrap();
+    let start = p.host.savepoint();
+    p.ok("write", &["p", "2"]);
+    sh(&p, "echo formatted > p").unwrap();
+    assert!(p.host.rollback(start).unwrap_err().msg.contains("p (changed since)"));
+    sh(&p, "true").unwrap();
+    p.commit();
+    // What could not be taken back is a run of its own.
+    for text in ["A", "0"] {
+        p.undo();
+        assert_eq!(p.disk("p"), text);
+    }
+}
+
+/// While one program runs or has just ended, another one that starts does not take its work for that of somebody else.
+#[test]
+fn programs_that_run_at_once_do_not_take_each_other_for_a_stranger() {
+    for _ in 0..10 {
+        let files: Vec<String> = (0..8).map(|i| format!("f{i}")).collect();
+        let p = Project::new(&files.iter().map(|f| (f.as_str(), "0")).collect::<Vec<_>>());
+        files.iter().for_each(|f| drop(p.ok("write", &[f, "A"])));
+        sh(&p, "true").unwrap();
+        std::thread::scope(|all| {
+            for f in &files {
+                let p = &p;
+                all.spawn(move || {
+                    (0..5).for_each(|i| {
+                        sh(p, &format!("echo {i} >> {f}")).unwrap();
+                        p.ok("append", &[f, "ours"]);
+                    })
+                });
+            }
+        });
+        p.commit();
+        p.undo();
+        files.iter().for_each(|f| assert_eq!(p.disk(f), "0"));
+    }
+}
+
+/// As a program that synchronizes folders does it: other contents with the same length and time. Undo reads them.
+#[test]
+fn undo_never_overwrites_an_edit_that_kept_the_length_and_the_time() {
+    for first in ["true", "printf C > p"] {
+        for second in ["true", "false"] {
+            let p = Project::new(&[("p", "0")]);
+            p.ok("write", &["p", "A"]);
+            sh(&p, first).unwrap();
+            let time = fs::metadata(p.root.join("p")).unwrap().modified().unwrap();
+            by_hand(&p, Some("B"));
+            fs::File::options().write(true).open(p.root.join("p")).unwrap().set_modified(time).unwrap();
+            let start = p.host.savepoint();
+            p.ok("write", &["x", "A"]);
+            let _ = p.run("exec", second, &[]);
+            if second == "false" {
+                p.host.rollback(start).unwrap();
+            }
+            sh(&p, "true").unwrap();
+            p.commit();
+            assert!(undo(&p.root, &|| Ok(())).err().unwrap().msg.contains("this changed after the run: p"), "{first} {second}");
+            assert_eq!(p.disk("p"), "B");
+        }
+    }
 }

@@ -333,6 +333,68 @@ fn the_guide_is_short() {
     assert!(out.len() < 9000, "{} characters", out.len());
 }
 
+/// A run that wrote over an edit of somebody else, after one with another file
+fn run_over_an_edit(root: &Path) {
+    use tanda_core::{Effect, Host, Need, Value};
+    put(root, "old", "0");
+    assert_eq!(tanda(root, &["-e", "needs write(\"old\")\nwrite(\"old\", \"1\");"]).code, 0);
+    let options = tanda_host::Options { root: root.into(), exec: tanda_host::Allow::All, ..Default::default() };
+    let host = tanda_host::LocalHost::new(options).unwrap();
+    host.declare(&[Effect::Write, Effect::Exec].map(|effect| Need { effect, scope: vec![] })).unwrap();
+    let write = |text: &str| host.call("write", &[Value::str("p"), Value::str(text)], &[]).unwrap();
+    let program =
+        || host.call("exec", &[Value::str(env!("CARGO_BIN_EXE_tanda")), Value::list(vec![Value::str("--version")])], &[]).unwrap();
+    write("A");
+    program();
+    put(root, "p", "by hand");
+    program();
+    write("C");
+    host.commit().unwrap();
+}
+
+/// Undo goes past a run only after somebody could read why. A pipe that nobody reads would not do here: a program that another test is
+/// starting in this moment still has its other end.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_refusal_that_could_not_be_written_is_said_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    run_over_an_edit(root);
+    let full = || std::fs::File::options().write(true).open("/dev/full").unwrap();
+    for json in [false, true] {
+        let args: &[&str] = if json { &["undo", "--json"] } else { &["undo"] };
+        let mut undo = command(root, args);
+        let undo = if json { undo.stdout(full()) } else { undo.stderr(full()) };
+        assert_eq!((undo.status().unwrap().code(), get(root, "old").as_str()), (Some(1), "1"));
+    }
+    let mut server = command(root, &["mcp"]).stdin(Stdio::piped()).stdout(full()).spawn().unwrap();
+    let call = json!({"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "tanda_undo", "arguments": {}}});
+    writeln!(server.stdin.take().unwrap(), "{call}").unwrap();
+    server.wait().unwrap();
+
+    let said = tanda(root, &["undo"]);
+    assert!(said.code == 1 && said.err.contains("the next undo goes past that run"), "{}", said.err);
+    assert_eq!(get(root, "old"), "1");
+    let done = tanda(root, &["undo"]);
+    assert_eq!((done.code, get(root, "old").as_str(), get(root, "p").as_str()), (0, "0", "C"), "{}", done.err);
+}
+
+#[test]
+fn a_refusal_is_said_once_by_the_server() {
+    let dir = tempfile::tempdir().unwrap();
+    run_over_an_edit(dir.path());
+    let mut session = Session::start(dir.path(), &[]);
+    let (text, failed) = session.call("tanda_undo", json!({}));
+    assert!(failed && text.contains("the next undo goes past that run"), "{text}");
+    // That is noted after the answer went out, so a call right behind it may come too early.
+    let end = Instant::now() + Duration::from_secs(60);
+    while session.call("tanda_undo", json!({})).1 {
+        assert!(Instant::now() < end);
+    }
+    assert_eq!(get(dir.path(), "old"), "0");
+    assert_eq!(session.end(), 0);
+}
+
 // ---- MCP
 
 struct Session {
@@ -880,5 +942,27 @@ loop { match try { l.accept() } { Ok(s) => s.close(), Err(e) => print(e) } }";
             let text = |name: &str| std::fs::read_to_string(dir.path().join(name)).unwrap_or_default();
             assert_eq!(text("one"), text("two"), "after undo");
         }
+    }
+}
+
+/// The variables of the real environment. A connection to the proxy would wait in its listener.
+#[test]
+fn a_proxy_of_the_environment_has_to_be_allowed() {
+    let dir = project();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let names = ["ALL_PROXY", "all_proxy", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy"];
+    for name in &names[..6] {
+        let mut command =
+            command(dir.path(), &["--allow-net=allowed.invalid", "-e", "needs net(\"allowed.invalid\")\nget(\"http://allowed.invalid/\")"]);
+        for other in names {
+            command.env_remove(other);
+        }
+        let out = command.env(name, format!("http://ana:secret@127.0.0.1:{port}")).output().unwrap();
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(err.starts_with("R011 2:1 cannot reach allowed.invalid through the proxy") && !err.contains("secret"), "{name}: {err}");
+        assert!(err.contains(&format!("the option --allow-net=127.0.0.1:{port} allows it")), "{name}: {err}");
+        assert!(listener.accept().is_err(), "{name}: nothing was sent");
     }
 }
