@@ -91,6 +91,9 @@ fn explains_what_does_not_exist_here() {
     one("if let Some(x) = a && b { }", "P007 1:18 `if let` takes one value");
     one("'outer: for x in xs { }\nf();", "P007 1:1 loops have no labels");
     one("a ^ b", "P007 1:3 there are no bit operators");
+    one("1 << 4", "P007 1:3 there are no bit operators such as `<<`: `x << n` is `x * 2.pow(n)`");
+    one("a.b >> 4", "P007 1:5 there are no bit operators such as `>>`");
+    one("a < < b", "P001 1:5 expected a value");
     one("a – b;", "P004 1:3 unexpected character `–` fix: -");
 }
 
