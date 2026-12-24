@@ -1,12 +1,12 @@
 ---
 title: Funciones incluidas
-description: Las 212 funciones y métodos incluidos, con sus tipos y lo que tocan.
+description: Las 213 funciones y métodos incluidos, con sus tipos y lo que tocan.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 212. `tanda builtins PALABRA` busca lo mismo en la terminal.
+Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 213. `tanda builtins PALABRA` busca lo mismo en la terminal.
 
 `[T].map(fn(T) -> U) -> [U]` es un método: se llama `xs.map(f)`. `T`, `U`, `K`, `V` y `E` son cualquier tipo. Una función sin punto adelante también se puede llamar como método de su primer argumento: `read(p)` y `p.read()` son lo mismo. Un rango sirve donde sirve una lista de Int.
 
@@ -46,7 +46,7 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-post"><b>post</b>(Str, Str, &#123;Str: Str&#125;) <i>-&#62;</i> Resp</code> | `net` | Envía un texto con HTTP POST y estos encabezados. Sin `content-type` va como texto común, así que JSON lo necesita: `post(url, data.to_json(), {"content-type": "application/json"})`. Los errores son los de `get`. En un plan se rechaza, y nada lo puede deshacer. |
 | <code id="fn-request"><b>request</b>(Str, Str, Str, &#123;Str: Str&#125;) <i>-&#62;</i> Resp</code> | `net` | Envía un pedido con uno de los métodos GET, HEAD, POST, PUT, PATCH, DELETE y OPTIONS, escritos así; otro es error R013. `""` es sin cuerpo y `{:}` sin encabezados. Cualquier estado es una respuesta, también 404 y 500: `request("HEAD", url, "", {:}).status == 404`. Solo son error R013 que no haya conexión, que no haya respuesta en 30 segundos, más de 10 redirecciones, y una respuesta rota o que no es texto; una demasiado grande es R009. Un cuerpo sin `content-type` va como texto común. En un plan solo funcionan GET, HEAD y OPTIONS. |
 | <code id="fn-connect"><b>connect</b>(Str) <i>-&#62;</i> Tcp</code> | `net` | Se conecta a un host y puerto: `connect("example.com:80")`, `connect("[::1]:80")`. Lo intenta 30 segundos como máximo. Error R013 si nadie responde. No hay cifrado. |
-| <code id="fn-listen"><b>listen</b>(Str) <i>-&#62;</i> Listener</code> | `listen` | Espera conexiones en un puerto. `listen("8080")` es solo para programas de esta computadora, y `listen("0.0.0.0:8080")` para todos los que llegan a ella. Con `"0"` el sistema elige un puerto libre, y `l.port()` lo dice. |
+| <code id="fn-listen"><b>listen</b>(Str) <i>-&#62;</i> Listener</code> | `listen` | Espera conexiones en un puerto. `listen("8080")` es solo para programas de esta computadora, y `listen("0.0.0.0:8080")` para todos los que llegan a ella (`[::]:8080` para IPv6). Con `"0"` el sistema elige un puerto libre, y `l.port()` lo dice. |
 | <code id="fn-udp"><b>udp</b>() <i>-&#62;</i> Udp</code> | `read` | Algo que envía paquetes con `send_to`. Solo recibe de aquellos a quienes les envió. Si el primer paquete va a esta computadora, solo llega a esta computadora. |
 | <code id="fn-listen_udp"><b>listen_udp</b>(Str) <i>-&#62;</i> Udp</code> | `listen` | Recibe paquetes de cualquiera, en un lugar escrito como en `listen`. |
 | <code id="fn-env"><b>env</b>(Str) <i>-&#62;</i> Option&#60;Str&#62;</code> | `env` | El valor de una variable del entorno, o None si no está definida. Una variable definida y vacía es `Some("")`. |
@@ -276,15 +276,16 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | Forma | Toca | Qué hace |
 |---|---|---|
 | <code id="fn-tcp-read">Tcp.<b>read</b>(Int) <i>-&#62;</i> Bytes</code> | `read` | Espera hasta que llegue algo y da como máximo esta cantidad de bytes. Vacío significa que el otro lado terminó. Las partes no tienen que ver con cómo se envió: leé hasta tener lo que necesitás. |
-| <code id="fn-tcp-read_line">Tcp.<b>read_line</b>() <i>-&#62;</i> Option&#60;Str&#62;</code> | `read` | La próxima línea sin su final, o None cuando no vienen más. Error R013 si una línea tiene más de 1 MB. |
+| <code id="fn-tcp-read_line">Tcp.<b>read_line</b>() <i>-&#62;</i> Option&#60;Str&#62;</code> | `read` | La próxima línea sin su final, o None cuando no vienen más. Error R013 si una línea tiene más de 1 MB. Para un tiempo propio, preguntá antes con `wait_line`. |
 | <code id="fn-tcp-write">Tcp.<b>write</b>(T)</code> | `read` | Envía todo un texto o Bytes, y espera si el otro lado es lento. No agrega un fin de línea. |
 | <code id="fn-tcp-wait">Tcp.<b>wait</b>(Float) <i>-&#62;</i> Bool</code> | `read` | Espera como máximo estos segundos, y dice si `read` tiene algo que hacer: llegó algo, o el otro lado terminó. No es un error que se acabe el tiempo. |
+| <code id="fn-tcp-wait_line">Tcp.<b>wait_line</b>(Float) <i>-&#62;</i> Bool</code> | `read` | Espera como máximo estos segundos una línea entera, y dice si `read_line` puede seguir sin esperar. El otro lado puede enviar una línea en muchas partes chicas, y este es el tiempo para todas. |
 
 ## Esperar conexiones: Listener
 
 | Forma | Toca | Qué hace |
 |---|---|---|
-| <code id="fn-listener-accept">Listener.<b>accept</b>() <i>-&#62;</i> Tcp</code> | `read` | Espera la próxima conexión. Para un tiempo propio, preguntá antes con `wait`. |
+| <code id="fn-listener-accept">Listener.<b>accept</b>() <i>-&#62;</i> Tcp</code> | `read` | Espera la próxima conexión. Para un tiempo propio, preguntá antes con `wait`. Con 1000 cosas abiertas espera un segundo a que haya lugar, y después es el error R013, que `try` atrapa. |
 | <code id="fn-listener-wait">Listener.<b>wait</b>(Float) <i>-&#62;</i> Bool</code> | `read` | Espera como máximo estos segundos, y dice si hay una conexión para aceptar. |
 | <code id="fn-listener-port">Listener.<b>port</b>() <i>-&#62;</i> Int</code> | `read` | Su puerto, también cuando lo eligió el sistema. |
 

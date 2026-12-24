@@ -81,6 +81,7 @@ pub const ALL: &[Builtin] = &[
     host("tcp.read_line", "(Tcp) -> Option<Str>", Read, "a line without its end; None when no more come"),
     host("tcp.write", "(Tcp, T)", Read, "sends all of a Str or Bytes"),
     host("tcp.wait", "(Tcp, Float) -> Bool", Read, "is there something to read, or the end, within this many seconds?"),
+    host("tcp.wait_line", "(Tcp, Float) -> Bool", Read, "is there a whole line, or the end, within this many seconds?"),
     host("listener.accept", "(Listener) -> Tcp", Read, "waits for the next connection"),
     host("listener.wait", "(Listener, Float) -> Bool", Read, "is there a connection within this many seconds?"),
     host("listener.port", "(Listener) -> Int", Read, "its port, also when the system chose it"),

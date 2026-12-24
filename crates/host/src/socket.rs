@@ -698,6 +698,17 @@ impl LocalHost {
                     Ok(())
                 })
             }
+            "tcp.wait_line" => self.ready(&wait, args, || {
+                let mut input = lock(&tcp.input);
+                // An error is for the next read, as in `wait`.
+                if input.error.is_none() {
+                    match input.line(&tcp.stream) {
+                        Err(e) if nothing(&e) => return Err(e),
+                        other => input.error = other.err(),
+                    }
+                }
+                Ok(())
+            }),
             _ => {
                 let mut data = bytes(args, 1)?;
                 let wait = Wait { what: For::Output, ..wait };

@@ -1,4 +1,4 @@
-Runs a program in tanda, a typed language like Rust. One program replaces many tool calls: search and edit files, JSON/CSV/YAML/TOML, start programs. All files change when it ends well, or none. Returns the last expression (records as a table) and changed files. Paths are relative to the project.
+Runs a program in tanda, a typed language like Rust. One program replaces many tool calls: search/edit files, JSON/CSV/YAML/TOML, run programs. All files change when it ends well, or none. Returns the last expression (records as a table) and changed files. Paths: relative to the project.
 
 needs write("src"), exec("cargo")
 struct Dep { size: Int, tag: Option<Str> }

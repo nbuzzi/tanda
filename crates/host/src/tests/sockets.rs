@@ -644,6 +644,48 @@ fn a_line_has_one_exact_limit() {
 }
 
 #[test]
+fn a_whole_line_has_a_time() {
+    let p = Project::new(&[]);
+    let (a, mut out) = outside(&p);
+    let wait = |time: f64| ok(&p, "tcp.wait_line", &[a.clone(), secs(time)]);
+    assert_eq!(wait(0.0), Value::Bool(false));
+    // Each byte would be enough for `wait`.
+    let more = AtomicBool::new(true);
+    std::thread::scope(|scope| {
+        let (more, mut out) = (&more, &out);
+        scope.spawn(move || {
+            while more.load(SeqCst) {
+                out.write_all(b"x").unwrap();
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+        assert_eq!(wait(0.5), Value::Bool(false));
+        more.store(false, SeqCst);
+    });
+    assert_eq!(ok(&p, "tcp.wait", &[a.clone(), secs(0.0)]), Value::Bool(true), "what came is still there");
+    out.write_all(b"\nlast").unwrap();
+    assert_eq!((wait(50.0), wait(0.0)), (Value::Bool(true), Value::Bool(true)));
+    let line = ok(&p, "tcp.read_line", one(&a));
+    assert!(matches!(&line, Value::Some(line) if string(line).starts_with("xx")), "{line:?}");
+    assert_eq!(wait(0.1), Value::Bool(false), "the last line may still get an end");
+    drop(out);
+    assert_eq!(wait(50.0), Value::Bool(true));
+    assert_eq!(ok(&p, "tcp.read_line", one(&a)), Value::some(s("last")));
+    assert_eq!((wait(50.0), ok(&p, "tcp.read_line", one(&a))), (Value::Bool(true), Value::None));
+
+    // An error is for the read.
+    let (a, out) = outside(&p);
+    ok(&p, "tcp.write", &[a.clone(), s("nobody reads this")]);
+    out.peek(&mut [0]).unwrap();
+    drop(out);
+    assert_eq!(ok(&p, "tcp.wait_line", &[a.clone(), secs(50.0)]), Value::Bool(true));
+    fails(&p, "R013 the other side has closed the connection", "tcp.read_line", one(&a));
+    fails(&p, "R001 wait takes seconds", "tcp.wait_line", &[a.clone(), secs(-1.0)]);
+    ok(&p, "open.close", one(&a));
+    fails(&p, "R010 this Tcp is closed", "tcp.wait_line", &[a, secs(0.0)]);
+}
+
+#[test]
 fn a_stop_is_never_an_error_that_a_program_can_catch() {
     for _ in 0..20 {
         let p = Project::with(&[], |o| o.seconds = None);

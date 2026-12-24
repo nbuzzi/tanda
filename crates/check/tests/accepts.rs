@@ -504,6 +504,7 @@ s.read_line()";
     ] {
         assert_eq!(gives(&format!("needs net({needs:?})\nconnect({uses:?}).close(); 1")), "Int", "{needs} {uses}");
     }
+    assert_eq!(gives("needs net(\"localhost\")\nlet s = connect(\"localhost:1\"); if s.wait_line(1) { 1 } else { 2 }"), "Int");
     // A connection may be handed on, and who uses it declares nothing.
     assert_eq!(gives("fn f(s: Tcp) -> Bytes { s.write(\"x\"); s.read(1) }\n1"), "Int");
     assert_eq!(gives("needs net(\"[::1]:80\")\nlet s = connect(\"[::1]:80\"); get(\"http://[::1]/\").status"), "Int");

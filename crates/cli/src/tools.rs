@@ -211,7 +211,7 @@ mod tests {
         assert!(text.ends_with("Allowed: files of the project; exec git; any net; no env."), "{text}");
         assert!(text.len() < 2900, "{} characters: every conversation pays for this", text.len());
 
-        assert!(text.contains(" bit_and/_or/_xor/_not ") && text.contains("Tcp: read read_line write wait\n"), "{text}");
+        assert!(text.contains(" bit_and/_or/_xor/_not ") && text.contains("Tcp: read read_line write wait wait_line\n"), "{text}");
         let listens = about(&Settings { listen: Some(vec!["80".into()]), ..Settings::default() });
         assert!(listens.ends_with("no env; listen 80."), "{listens}");
 
