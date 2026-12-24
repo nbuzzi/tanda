@@ -1,12 +1,8 @@
 ---
 // The gallery of examples: all of them are there without JavaScript. With it, one can search and pick a topic.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { Code } from "astro:components";
 import { gallery } from "../lib/gallery.mjs";
-import { dark, light } from "../styles/code-themes.mjs";
+import Listing from "./Listing.astro";
 import State from "./State.astro";
-const grammar = JSON.parse(readFileSync(join(process.cwd(), "grammar/tanda.tmLanguage.json"), "utf8"));
 const { lang } = Astro.props as { lang: "en" | "es" };
 const { topics, items, words } = gallery(lang);
 const w = {
@@ -17,7 +13,7 @@ const nameOf = (id: string) => topics.find((topic) => topic.id === id)!.name;
 ---
 
 <example-gallery class="not-content" data-count={w.count}>
-  <form hidden role="search">
+  <form role="search">
     <label class="search"><span>{w.search}</span><input type="search" autocomplete="off" /></label>
     <fieldset>
       <legend>{w.topic}</legend>
@@ -31,7 +27,7 @@ const nameOf = (id: string) => topics.find((topic) => topic.id === id)!.name;
     {
       items.map((one) => (
         <li data-topics={one.topics.join(" ")}>
-          <h3>{one.title}</h3>
+          <h2>{one.title}</h2>
           <p>{one.text}</p>
           <p class="facts">
             {one.href && <a href={one.href} aria-label={`${words.run}: ${one.title}`}>{words.run}</a>}
@@ -41,7 +37,7 @@ const nameOf = (id: string) => topics.find((topic) => topic.id === id)!.name;
           </p>
           <details>
             <summary aria-label={`${w.code}: ${one.title}`}>{w.code}</summary>
-            <Code code={one.code} lang={grammar} themes={{ light, dark }} defaultColor={false} />
+            <Listing code={one.code} />
           </details>
           <span class="search-text" hidden>{one.topics.map(nameOf).join(" ")}</span>
         </li>
@@ -74,7 +70,6 @@ const nameOf = (id: string) => topics.find((topic) => topic.id === id)!.name;
         };
         form.addEventListener("input", show);
         form.addEventListener("submit", (event) => event.preventDefault());
-        form.hidden = false;
         // The browser may have kept what was typed before.
         show();
       }
@@ -87,7 +82,13 @@ const nameOf = (id: string) => topics.find((topic) => topic.id === id)!.name;
     display: block;
     margin-top: 1.5rem;
   }
-  form:not([hidden]) {
+  /* Without scripts it could do nothing. It is there from the start for all others, so the list does not jump. */
+  @media (scripting: none) {
+    form {
+      display: none !important;
+    }
+  }
+  form {
     display: grid;
     gap: 1rem;
     margin-bottom: 1.5rem;
@@ -163,7 +164,7 @@ const nameOf = (id: string) => topics.find((topic) => topic.id === id)!.name;
   .none[hidden] {
     display: none;
   }
-  h3 {
+  h2 {
     margin: 0;
     color: var(--ink-strong);
     font-size: 1.125rem;
@@ -197,21 +198,18 @@ const nameOf = (id: string) => topics.find((topic) => topic.id === id)!.name;
     font-size: 0.9375rem;
     cursor: pointer;
   }
-  details :global(pre) {
-    margin: 0.6rem 0 0;
-    padding: 0.75rem 1rem;
-    overflow-x: auto;
-    background: var(--band);
-    font-size: var(--code-size);
-    line-height: var(--row);
+  details[open] summary {
+    margin-bottom: 0.6rem;
   }
-  details :global(code) {
-    font-family: var(--__sl-font-mono);
-  }
-  details :global(pre span) {
-    color: var(--shiki-light);
-  }
-  :global(:root:not([data-theme="light"])) details :global(pre span) {
-    color: var(--shiki-dark);
+  /* Beside each other when there is room, and an open program has the whole width. */
+  @media (min-width: 48rem) {
+    example-gallery > ul {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(21rem, 1fr));
+      gap: 0 2rem;
+    }
+    li:has(details[open]) {
+      grid-column: 1 / -1;
+    }
   }
 </style>
