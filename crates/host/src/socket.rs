@@ -4,7 +4,7 @@
 //! between which it looks at the clock, at whether the run was stopped and at whether the socket was closed. No lock is held while
 //! waiting, except the one that keeps two threads from mixing what they write.
 use crate::grants::{not_allowed, refused, undeclared};
-use crate::{lock, wrong, LocalHost};
+use crate::{lock, store, wrong, LocalHost};
 use std::collections::{BTreeMap, HashMap};
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
@@ -496,7 +496,7 @@ impl LocalHost {
     ) -> Result<T, Error> {
         let (send, wait) = mpsc::channel();
         let thread = std::thread::Builder::new().spawn(move || send.send(work()));
-        thread.map_err(|e| network(format!("cannot start a thread to reach the network: {e}")))?;
+        thread.map_err(|e| network(format!("cannot start a thread to reach the network: {}", reason(&e))))?;
         loop {
             check()?;
             match wait.recv_timeout(self.piece()?) {
@@ -579,7 +579,7 @@ impl LocalHost {
         let mut failed = |e: io::Error| match e.kind() {
             ErrorKind::ConnectionRefused => why = Some("the connection was refused, nothing answers there".to_string()),
             ErrorKind::TimedOut => {}
-            _ => why = Some(e.to_string()),
+            _ => why = Some(reason(&e)),
         };
         loop {
             let now = Instant::now();
@@ -630,7 +630,7 @@ impl LocalHost {
     }
 
     fn tcp_of(&self, stream: TcpStream) -> Result<Tcp, Error> {
-        Tcp::new(stream, &self.leaving).map_err(|e| network(format!("the connection cannot be used: {e}")))
+        Tcp::new(stream, &self.leaving).map_err(|e| network(format!("the connection cannot be used: {}", reason(&e))))
     }
 
     pub fn listen(&self, text: &str) -> Result<Value, Error> {
@@ -776,7 +776,7 @@ impl LocalHost {
                             continue;
                         }
                         Ok(None) => format!("{} things are open at once, and close() ends one", crate::MAX_OPEN),
-                        Err(e) => e.to_string(),
+                        Err(e) => reason(&e),
                     };
                     while Instant::now() < end {
                         self.nap(&wait)?;
@@ -823,9 +823,9 @@ impl LocalHost {
             if udp.socket.get().is_none() {
                 let socket = UdpSocket::bind((own_address(&all), 0)).and_then(|s| s.set_nonblocking(true).map(|()| s));
                 // Another thread may have been first, and its socket is used then.
-                let _ = udp.socket.set(socket.map_err(|e| network(format!("cannot use UDP: {e}")))?);
+                let _ = udp.socket.set(socket.map_err(|e| network(format!("cannot use UDP: {}", reason(&e))))?);
             }
-            let own = udp.socket()?.local_addr().map_err(|e| network(format!("cannot use UDP: {e}")))?.ip();
+            let own = udp.socket()?.local_addr().map_err(|e| network(format!("cannot use UDP: {}", reason(&e))))?.ip();
             let to = pick(own, &all).map_err(|why| network(format!("cannot send to {shown}: this Udp {why}")))?;
             lock(&udp.peers).add(to);
             return self.send(&udp, to, data);
@@ -863,7 +863,7 @@ impl LocalHost {
         match name {
             "udp.receive" => {
                 let packet = self.always(&wait, || take(&mut lock(&udp.inbox)))?;
-                let (from, data) = packet.map_err(|e| network(format!("cannot receive: {e}")))?;
+                let (from, data) = packet.map_err(|e| network(format!("cannot receive: {}", reason(&e))))?;
                 Ok(Value::Tuple(Arc::new(vec![Value::str(show(from)), Value::Bytes(Arc::new(data))])))
             }
             "udp.wait" => self.ready(&wait, args, || {
@@ -909,7 +909,7 @@ impl LocalHost {
             Err(e) if e.kind() == ErrorKind::ConnectionReset => Err(ErrorKind::Interrupted.into()),
             other => other,
         })?;
-        sent.map(|_| Value::Unit).map_err(|e| network(format!("cannot send to {}: {e}", show(to))))
+        sent.map(|_| Value::Unit).map_err(|e| network(format!("cannot send to {}: {}", show(to), reason(&e))))
     }
 }
 
@@ -1024,7 +1024,7 @@ fn answered(stream: &TcpStream) -> io::Result<bool> {
 }
 
 fn port(address: io::Result<SocketAddr>) -> Result<Value, Error> {
-    address.map(|a| Value::Int(a.port().into())).map_err(|e| network(format!("the port cannot be found out: {e}")))
+    address.map(|a| Value::Int(a.port().into())).map_err(|e| network(format!("the port cannot be found out: {}", reason(&e))))
 }
 
 fn bytes(args: &[Value], at: usize) -> Result<&[u8], Error> {
@@ -1035,12 +1035,39 @@ fn bytes(args: &[Value], at: usize) -> Result<&[u8], Error> {
     }
 }
 
+/// Always the same words, as `store::reason` has them for files: those of the system come in the language of the computer.
+fn reason(e: &io::Error) -> String {
+    #[cfg(windows)]
+    const FULL: [i32; 2] = [10024, 10055];
+    #[cfg(unix)]
+    const FULL: [i32; 3] = [libc::EMFILE, libc::ENFILE, libc::ENOBUFS];
+    match e.kind() {
+        ErrorKind::HostUnreachable => "there is no way to that computer".into(),
+        ErrorKind::NetworkUnreachable => "there is no way to that network".into(),
+        ErrorKind::NetworkDown => "the network is down".into(),
+        ErrorKind::AddrInUse => "the system has no free port for it".into(),
+        ErrorKind::AddrNotAvailable => "this computer has no address for it".into(),
+        ErrorKind::ConnectionRefused => "nothing answers there".into(),
+        ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted | ErrorKind::BrokenPipe => {
+            "the other side has closed the connection".into()
+        }
+        ErrorKind::NotConnected => "there is no connection any more".into(),
+        ErrorKind::TimedOut => "the other side did not answer in time".into(),
+        ErrorKind::PermissionDenied => store::reason(e),
+        _ => match e.raw_os_error() {
+            Some(code) if FULL.contains(&code) => "the system has too many files and connections open".into(),
+            Some(code) => format!("the system says error {code}"),
+            None => e.to_string(),
+        },
+    }
+}
+
 fn broken(e: io::Error) -> Error {
     network(match e.kind() {
         ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted | ErrorKind::BrokenPipe | ErrorKind::WriteZero => {
             "the other side has closed the connection".into()
         }
-        _ => format!("the connection broke: {e}"),
+        _ => format!("the connection broke: {}", reason(&e)),
     })
 }
 
@@ -1049,7 +1076,7 @@ fn cannot_listen(place: Local, e: io::Error) -> Error {
         ErrorKind::AddrInUse => "another program has this port, or this one has it already".into(),
         ErrorKind::AddrNotAvailable => "this computer does not have this address".into(),
         ErrorKind::PermissionDenied => "the system does not let you use this port".into(),
-        _ => e.to_string(),
+        _ => reason(&e),
     };
     network(format!("cannot listen on {place}: {why}"))
 }
@@ -1148,6 +1175,24 @@ mod tests {
             names.put(&i.to_string(), &[at(1)], now);
             assert!(names.0.len() <= NAMES && names.get(&i.to_string(), 7, now).is_some());
         }
+    }
+
+    #[test]
+    fn errors_of_the_system_have_words_of_our_own() {
+        for code in (1..200).chain(10_000..10_110) {
+            let e = io::Error::from_raw_os_error(code);
+            let said = reason(&e);
+            // The number is only there when nobody has words for it.
+            assert!(!said.contains("os error") && !said.is_empty() && said.is_ascii(), "{code}: {said}");
+            assert!(!e.to_string().starts_with(&said), "{code}: {said}");
+        }
+        #[cfg(unix)]
+        for (code, says) in
+            [(libc::EHOSTUNREACH, "no way to that computer"), (libc::EMFILE, "too many files"), (libc::EACCES, "permission denied")]
+        {
+            assert!(reason(&io::Error::from_raw_os_error(code)).contains(says));
+        }
+        assert_eq!(broken(io::Error::from_raw_os_error(9_999)).to_string(), "R013 the connection broke: the system says error 9999");
     }
 
     #[test]
