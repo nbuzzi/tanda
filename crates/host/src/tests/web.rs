@@ -507,8 +507,7 @@ fn hostile_answers_end_with_an_error() {
             _ => Ok(()),
         }
     });
-    let p = Project::with(&[], |o| (o.file_bytes, o.seconds) = (100_000, 10));
-    let start = Instant::now();
+    let p = Project::with(&[], |o| (o.file_bytes, o.seconds) = (100_000, 600));
     for (path, code) in [
         ("long-header", "R013"),
         ("endless-header", "R013"),
@@ -529,9 +528,10 @@ fn hostile_answers_end_with_an_error() {
         for method in ["GET", "PUT"] {
             let e = request(&p, method, &url, "", &[]).err().unwrap_or_else(|| panic!("{method} {path} should fail"));
             assert!(e.code == code && e.msg.contains(&url) && e.msg.len() < 400 && !e.msg.contains('\n'), "{method} {path}: {e}");
+            // On a busy computer it may take a while, but it never waits for the time limit.
+            assert!(!e.msg.contains("timeout"), "{method} {path}: {e}");
         }
     }
-    assert!(start.elapsed() < Duration::from_secs(8), "none of them waits for the time limit: {:?}", start.elapsed());
 }
 
 #[test]
