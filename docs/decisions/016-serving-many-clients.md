@@ -1,6 +1,6 @@
 # 016: Serving many clients
 
-Status: the form is accepted, and was changed after seven programs were written against it. Nothing of it is built.
+Status: the form is accepted, and was changed after seven programs were written against it and after an attack by clients on paper. Nothing of it is built.
 
 **Question.** Web pages, APIs, services and online games have many clients at once. A server written with `listen` and `par_map` has room for 16, one silent client holds a thread, one error ends all of them, and they cannot share anything. How does a
 program in Tanda serve many, with nothing to install, on Windows and Linux?
@@ -22,6 +22,8 @@ This is what section 4 of [010](010-libraries-and-the-system.md) asks for: a fun
 
 ## 1. The form
 
+Who writes programs needs this section and the programs in it. The rest is what the host does by itself, and why.
+
 ### The table
 
 The table is a `const`, or is written in the call. It is a map with texts as keys, and its values are names of functions of the program. So the checker knows all of it before anything runs.
@@ -34,9 +36,10 @@ The table is a `const`, or is written in the call. It is a map with texts as key
 | `"MESSAGE /rooms/{room}"` | for a whole message | `fn(who: Client, room: Str, text: Str)`, or `data: Bytes` |
 | `"CLOSE /rooms/{room}"` | once, when one that had opened is gone | `fn(who: Client, room: Str)` |
 | `"EVERY 1 min"`, `"EVERY 1/60 s"`, `"EVERY 6 h"` | at the start, and then again and again | `fn(dt: Float)`, the seconds since it last began, 0.0 at first |
-| `"FROM https://app.example.com"` with `"GET POST"` as its value | never: pages of this place may send these, section 7 | |
+| `"AT"` with `"https://app.example.com"` as its value | never: this is a name of this server. More of them stand in the same text, with spaces. It is needed behind a proxy, and for every name when the place is for others | |
+| `"FROM https://other.example"` with `"GET POST"` as its value | never: pages of this other site may send these, without cookies. `"FROM *": "GET"` is for data that everybody may read | |
 
-**The names in a path are parameters,** with the same name and in the same order, as Int or Str. What is no Int is a 400. None can be left out, so a name that is written wrong is an error of the checker, and a test can call the function with its values. `r: Req` and `dt: Float` can be left out when they are not used. There is no `r.int("id")` beside this.
+**The names in a path are parameters,** with the same name and in the same order, as Int or Str. What is no Int is a 400. None can be left out, so a name that is written wrong is an error of the checker, and a test can call the function with its values. `r: Req` and `dt: Float` can be left out when they are not used.
 
 The patterns are those of `tanda-web`: a word wins over `{id}`, and `{id}` over `{path...}`, whatever the order is. 404, 405 with `Allow`, and HEAD come by themselves.
 
@@ -44,7 +47,7 @@ The patterns are those of `tanda-web`: a word wins over `{id}`, and `{id}` over 
 
 | The function | What it gets | When it runs |
 |---|---|---|
-| begins with `s: &mut State`, or changes files | the state, to change it | **in turn**: one at a time, in the order in which things came |
+| begins with `s: &mut State`, or changes files | the state, to change it | **in turn**: one at a time, in the order in which things came, and by turns between addresses |
 | begins with `s: State` | a copy, with nothing in it that could still be taken back (section 4) | **beside** the others, up to 16 at once |
 | has no state | | beside the others |
 
@@ -53,6 +56,12 @@ every function in turn can be taken back without a rest, which section 4 needs.
 
 **A pair** `(work, store)` is that way out: slow work whose result changes the state. `work` always runs beside, also with `exec` or a library, and changes no files. Its result is the last argument of `store`, which runs in turn: `"POST /login": (check, enter)`, `"EVERY 1 min": (fetch, store)`. When `work` fails or refuses, `store` does not run.
 Between the two the state may have changed, so `store` looks again at what matters.
+**When the last parameter of `store` is a `Result<T, Str>`, `store` always runs,** also after an error of `work` or the end of its time. Only a `refuse` still ends both. This is for counting tries, and for a list on which one bad entry must not hold up the others.
+
+**The `work` of a request may ask, and never pay.** Two buyers can both be at work when one thing is left, and a client whose connection breaks sends its request again. So what changes something somewhere else is an order in the state, and an `EVERY` carries it out: section 3 has the program. The checker does not say this for `post`, because many servers are asked with POST too, and it would be wrong often.
+
+**Files with a name from outside.** `read(f"notes/{name}.json")` could read everything in the project. So in a function of the table, and in what it calls, a path has to stand in the program as a literal, or lie in a place of `needs`: `read("notes")`, or `write("notes")`, which covers reading there. This holds inside of the project too. Without any such `needs` it is an error of the checker,
+and with one the host looks at each path.
 
 **Libraries** often want the same thread each time, and one call after the other. All functions that call a library run on one more thread, one after the other, and hold up only each other. A library that was opened before `serve`, on the thread of the program, and insists on that thread does not work inside of `serve`.
 
@@ -60,21 +69,21 @@ Between the two the state may have changed, so `store` looks again at what matte
 
 | | |
 |---|---|
-| `Req` | A record: `method path params query headers body from`. `body` is Bytes. Names of headers are in small letters. `from` is the address of the other side |
+| `Req` | A record: `method path params query headers body from`. `body` is Bytes. Names of headers are in small letters. `from` is the address of the other side, without its port |
 | `r.json::<T>()` | The body as T |
-| `r.fields::<T>()` | The same for a form in the body, and otherwise for the query. T is a struct of Str, Int, Float, Bool, lists of these, and Options. An empty text is None for an Option |
+| `r.fields::<T>()` | The same for a form: for POST, PUT and PATCH the body, and for the others the query. T is a struct of Str, Int, Float, Bool, lists of these, and Options. An empty text is None for an Option |
 | `r.cookie("sid")` | `Option<Str>` |
 | `reply(200, x)` | A `Reply`. A Str is plain text, Bytes are bytes, everything else that fits in JSON is JSON. `page(200, html)` is HTML. `.with("Location", "/")` gives it one more header, and does that for a `req` too |
-| `refuse(401, x)` | Ends the function here, takes everything back, and answers this |
+| `refuse(401, x)` | Ends the function here, takes everything back, and answers this. The number is from 400 to 599, and that of `reply` from 200 to 599 |
 | `text.escape_html()` | For everything from outside that goes into a page |
-| `Client` | A thing that stays open (010, section 3): `send(x)`, with any x as in `reply`, `send_latest(x)`, `close()`, and `id()`, an Int that begins at 1. Sending to one that is gone does nothing: a program cannot know that moment. It is no JSON, so what is saved is a struct without it |
+| `Client` | A thing that stays open (010, section 3): `send(x)`, with any x as in `reply`, `send_latest(x)`, `close()`, `is_open()`, and `id()`, an Int that begins at 1. Sending to one that is gone does nothing: a program cannot know that moment. It is no JSON, so what is saved is a struct without it |
 | `random_bytes` `password_hash` `password_fits` `hmac` `hmac_fits` | Section 9 |
 | `req("POST /tasks", body)` `answer(ROUTES, r, &mut s)` `client()` `c.sent()` | For tests, section 10 |
 
 **When `json` or `fields` do not fit,** the client gets a 400 with all fields that are wrong, and not only the first: `{"error": "page: not a whole number", "fields": {"page": "not a whole number", "text": "is missing"}}`. A name in the path that does not fit gives the same.
 
 **`refuse` or `reply(400, ..)`?** `refuse` takes back what the function changed, and any function can call it, so a helper `me(db, r)` can answer 401 for all that need a login. Its type is `!`, as that of `fail`, but no line goes to the output, and a `try` does not catch it. **A Reply that is returned is an answer like every other, whatever its number is: the changes stay.**
-That is needed too: a 401 that counts how often somebody has tried.
+That is needed too: a 401 that counts how often somebody has tried, as in the sixth program.
 
 ### The checker
 
@@ -90,6 +99,10 @@ That is needed too: a 401 that counts how often somebody has tried.
 | `r.headers.get("x")?` in a function of the table | C023: `there is nothing to return here: match r.headers.get("x") { Some(x) => x, None => refuse(400, "..") }`. In a helper that gives an Option, `?` stays right |
 | `OPEN` that takes `&mut Chat`, and no `CLOSE` | `who is added in join is never taken away: "CLOSE /chat" needs fn leave(s: &mut Chat, who: Client)` |
 | `get(..)` in a function in turn | `everybody waits for this: make a pair, "POST /order": (ask, order), and call get in fn ask(s: Shop, r: Req)` |
+| `read(f"notes/{name}.json")` | `name can lead anywhere in the project: needs read("notes")` |
+| `"AT": "app.example.com"` | `"AT" needs the whole beginning of the address: "https://app.example.com"` |
+| `"FROM null"` | `every page can call itself null, so it cannot be let in` |
+| `"GET /{path...}": "."` | `this would give everybody main.tanda and db.json: put the files for the browser into a folder of their own` |
 | `reply(200, x.to_json())` | `this would be text: reply(200, x)` |
 
 ### Six programs
@@ -248,7 +261,7 @@ test "what one says all in the room hear" {
 }
 ```
 
-**A game server** that decides everything itself, 60 times a second. Clients send only which way they want to go, and get what the server says 20 times a second. **There is one `try` for each room:** without it, a mistake in one room takes back the tick of all of them, 60 times a second. A `try` that fails puts the room back, and also drops the messages that were sent in it.
+**A game server** that decides everything itself, 60 times a second. Its rooms have 20 players. All 200 in one list would be some 290 Mbit/s: 200 clients, 20 times a second, 200 players of 45 bytes. Clients send only which way they want to go, and get what the server says 20 times a second. **There is one `try` for each room:** without it, a mistake in one room takes back the tick of all of them, 60 times a second. A `try` that fails puts the room back, and also drops the messages that were sent in it.
 
 ```rust
 needs listen("8080")
@@ -363,13 +376,13 @@ needs listen("8080"), write("db.json")
 struct Account { id: Int, mail: Str, hash: Str }
 struct Token { account: Int, until: Int }
 struct Item { id: Int, owner: Int, text: Str }
-struct Db { next: Int, accounts: [Account], tokens: {Str: Token}, items: [Item] }
+struct Db { next: Int, accounts: [Account], tokens: {Str: Token}, tries: {Str: Int}, items: [Item] }
 struct Login { mail: Str, password: Str }
 struct New { text: Str }
 struct Page { page: Option<Int>, text: Option<Str> }
 
 const ROUTES = {
-  "FROM https://app.example.com": "GET POST DELETE",
+  "AT": "https://app.example.com",
   "POST /accounts": (hashed, register),
   "POST /login": (check, enter),
   "GET /items": list,
@@ -405,19 +418,31 @@ fn register(db: &mut Db, r: Req, hash: Str) -> Reply {
   reply(201, {id: a.id, mail: a.mail})
 }
 
-fn check(db: Db, r: Req) -> Int {
+fn who(r: Req) -> Str { f"{r.from} {r.json::<Login>().mail}" }
+
+fn check(db: Db, r: Req) -> Option<Int> {
+  if db.tries.get(who(r)).or(0) >= 10 { refuse(429, {error: "too many tries: wait 10 minutes"}); }
   let l = r.json::<Login>();
   let a = db.accounts.find(|a| a.mail == l.mail);
   // Without an account it takes as long, so the time does not tell who has one.
-  if !password_fits(l.password, a.map(|a| a.hash).or("")) { refuse(401, {error: "wrong address or password"}); }
-  a.expect("its password fits").id
+  if password_fits(l.password, a.map(|a| a.hash).or("")) { a.map(|a| a.id) } else { None }
 }
 
-fn enter(db: &mut Db, account: Int) -> Reply {
-  let token = random_bytes(32).hex();
-  db.tokens[token.sha256()] = Token { account: account, until: now() + 86400 };
-  keep(db);
-  reply(200, {token: token})
+fn enter(db: &mut Db, r: Req, account: Option<Int>) -> Reply {
+  match account {
+    Some(id) => {
+      let token = random_bytes(32).hex();
+      db.tokens[token.sha256()] = Token { account: id, until: now() + 86400 };
+      db.tries.remove(who(r));
+      keep(db);
+      reply(200, {token: token})
+    }
+    None => {
+      // reply and not refuse: the count has to stay
+      db.tries[who(r)] = db.tries.get(who(r)).or(0) + 1;
+      reply(401, {error: "wrong address or password"})
+    }
+  }
 }
 
 fn list(db: Db, r: Req) -> Reply {
@@ -446,14 +471,15 @@ fn drop_item(db: &mut Db, id: Int, r: Req) -> Reply {
 
 fn sweep(db: &mut Db) {
   db.tokens = db.tokens.pairs().filter(|p| p.1.until > now()).to_map();
+  db.tries = {:};
 }
 
-let mut db = Db { next: 1, accounts: [], tokens: {:}, items: [] };
+let mut db = Db { next: 1, accounts: [], tokens: {:}, tries: {:}, items: [] };
 if exists("db.json") { db = read("db.json").json::<Db>(); }
 serve("8080", ROUTES, &mut db);
 
 test "only who is logged in sees items" {
-  let mut db = Db { next: 1, accounts: [], tokens: {:}, items: [] };
+  let mut db = Db { next: 1, accounts: [], tokens: {:}, tries: {:}, items: [] };
   let ana = {mail: "ana@example.com", password: "a long password"}.to_json();
   assert answer(ROUTES, req("GET /items", ""), &mut db).status == 401;
   assert answer(ROUTES, req("POST /accounts", ana), &mut db).status == 201;
@@ -485,13 +511,14 @@ test "only who is logged in sees items" {
 - **A change copies each large list that it touches,** once for each function that runs, because the old state is kept until the files are on the disk. 014 measured it, on a busy machine: 85 to 312 microseconds for a list with 10,000 numbers, and 1.2 to 1.7 ms with 100,000. A server that changes such a list with
   each request is held to some hundreds of requests a second by that alone. Undoing by steps, which 014 describes, would end this, and no program would notice.
 - **What calculates in turn holds up everybody.** A function that needs 20 ms allows 50 changes a second. The ways out, in this order: take `s: State` when nothing changes; make a pair; `par_map` inside of a function that runs in turn.
-- **At most 16 run beside,** also on a computer with more processors, as for `par_map`. Those that reach out (HTTP, `connect`, `exec`, `wait`) take at most 12 of these places, so slow other servers never hold up the rest. The 17th waits in the queue. What has waited 10 s there, or for its turn, is answered with 503 and does not run.
+- **At most 16 run beside,** also on a computer with more processors, as for `par_map`. Those that reach out (HTTP, `connect`, `exec`, `wait`) take at most 12 of these places, so slow other servers never hold up the rest. The 17th waits in the queue. What has waited 10 s there, or for its turn, is answered with 503 and does not run. `password_hash` and `password_fits` have places of their own: section 9.
 - **Reading files** beside gives what was saved, never what another function is in the middle of changing. A read waits for a save that is running. Between two reads of one function there can be a save, so what belongs together goes into one file, or into the state.
+- **Writing the whole state as JSON with each change** will be the first limit of most programs that keep it in a file, and not the disk: perhaps some tens of changes a second with 100,000 records. That is a guess, and is going to be measured. Step 8 is about it.
 - A program whose work is nearly all changes of one large state gets one processor. For that, today, Tanda is the wrong language.
 
 Events of one connection are never at work at the same time, so its messages stay in order.
 
-**`EVERY`:** the same key never overlaps itself, also as a pair: its next turn begins only when `store` is done. Turns that were missed do not come later. One runs, as soon as it can, with a larger `dt`. A tick that is due goes before everything that waits.
+**`EVERY`:** the same key never overlaps itself, also as a pair: its next turn begins only when `store` is done. Turns that were missed do not come later. One runs, as soon as it can, with a larger `dt`. A tick that is due goes before everything that waits. **A tick that is always late does not stop the others:** what waited when it began runs before the next one, for as long as the time of one tick at most.
 
 ## 3. An error, and one run of a function
 
@@ -500,7 +527,7 @@ Events of one connection are never at work at the same time, so its messages sta
 | It ends well | gets the answer, after the files are on the disk | state, files and messages count |
 | `refuse(409, x)` | gets it | everything is taken back, no line |
 | `json`, `fields` or a name in the path do not fit | 400 and all wrong fields | the same, and the 400s are counted, see below |
-| Any other error, `fail`, `requires`, `ensures`, a header with a line end | 500 and nothing else | everything is taken back, and a line: `R002 31:9 there is no item 7 in a list of 3 (PUT /tasks/7/done)` |
+| Any other error, `fail`, `requires`, `ensures`, a header with a line end | 500 and nothing else | everything is taken back, and a line: `R002 31:9 there is no item 7 in a list of 3 (PUT /tasks/{id}/done)` |
 | It takes more than 30 s, calls too deep, makes a value that is too large | 500 | the same |
 | The whole run is over: Ctrl+C, its limit of time or of steps | section 6 | |
 
@@ -512,14 +539,14 @@ And without a request:
 | `MESSAGE` | x is sent, and the connection stays | closed with 1011, and then `CLOSE` runs |
 | `CLOSE`, `EVERY` | an error of the checker | a line, and the next `EVERY` comes at its time |
 
-**After an `OPEN` that was refused or failed, `CLOSE` does not run,** because nobody has come. What it sent before does not arrive either: it was taken back like the rest. So the client gets x and nothing else. After an `OPEN` that ended well there is exactly one `CLOSE`, also when it called `who.close()`.
+**After an `OPEN` that was refused or failed, `CLOSE` does not run,** because nobody has come. What it sent before does not arrive either: it was taken back like the rest. So the client gets x and nothing else. After an `OPEN` that ended well there is exactly one `CLOSE`, also when it called `who.close()`. When that `CLOSE` fails, who has gone stays in the state. An `EVERY` that sweeps finds them with `is_open()`: `here.people.filter(|p| p.client.is_open())`.
 
 - **`try`** is for errors that the program wants to do something about. It takes back files and drops messages that were sent inside of it.
 - **Messages and printed lines wait** until the function has ended well. What an `exec`, a library or an HTTP request did stays done, as always.
 - **Files.** A 201 means that it is on the disk. Several functions share one save, which section 4 describes, and what comes out is as if each had its own. `save()` itself is R011 inside of a function of the table: what it saved would stay after an error.
 - **400s are counted for each key,** and told at the first one and then once a minute at most: `POST /hook: 12 answers with 400 in the last minute, the last one: cents is missing`. A struct that is wrong for a webhook would otherwise lose payments without a word. There is never a value of the client in it.
-- **Errors:** at most 10 lines a second go out, and then one with how many are missing.
-- **Time.** A function has 30 s. The `work` of an `EVERY` pair has none but that of the run, because no client waits for it. `get`, `post`, `request` and `connect` have 10 s inside of `serve`, and not the 30 s of today, so that a `try` with something else to do instead is reached. `request` takes a shorter time as its last argument: `request("GET", url, "", {:}, 3.0)`.
+- **Errors:** a line has the key of the table and never the path of the client. At most 10 lines a second go out, and then one with how many are missing.
+- **Time.** A function has 30 s. The `work` of an `EVERY` pair has none but that of the run, because no client waits for it. After 10 minutes there is a line that says that it is still at work. `get`, `post`, `request` and `connect` have 10 s inside of `serve`, and not the 30 s of today, so that a `try` with something else to do instead is reached. `request` takes a shorter time as its last argument: `request("GET", url, "", {:}, 3.0)`.
 - **`--steps N`** counts everything together, runs all functions in turn, gives each its own save, and ends the server where it passes N.
 - **`--seconds`** is for the whole run. A server needs `--seconds 0`, which only the user gives. Without it, it ends after 60 s with R009, and the message names the option.
 - **Memory.** Each value has its limit, as today. There is no limit for the whole process, today or with this: a state that grows with every request is a mistake that nothing stops.
@@ -528,8 +555,47 @@ And without a request:
 
 Both are a list in the state and an `EVERY` pair, and there is no other form for them.
 
-- **A mail after an order:** the function in turn puts the mail on a list in the state and saves it with the order. `"EVERY 1 s": (mail, mailed)` sends the first of the list, and `mailed` takes it off. A pair the other way round, `(store, after)`, would be shorter, and lost: a crash between the two loses the mail, and nobody knows. With the list it is sent, in the
-  worst case twice.
+- **A payment or a mail after an order.** The function in turn saves the order, and the pair pays for one after the other. The id comes from the client, who makes it once and sends it again when it had no answer, so a request that is repeated gives the same order. It also goes to the other server, which then knows a payment that is tried again:
+
+```rust
+struct New { id: Str, item: Int }
+struct Order { id: Str, item: Int, state: Str, tries: Int }
+
+const ROUTES = { "POST /orders": order, "EVERY 1 s": (pay, paid) }
+
+fn order(s: &mut Shop, r: Req) -> Reply {
+  let new = r.json::<New>();
+  if let Some(o) = s.orders.find(|o| o.id == new.id) { return reply(200, o); }
+  if s.left.get(new.item).or(0) == 0 { refuse(409, {error: "it is sold out"}); }
+  s.left[new.item] -= 1;
+  let o = Order { id: new.id, item: new.item, state: "new", tries: 0 };
+  s.orders.push(o);
+  keep(s);
+  reply(202, o)
+}
+
+fn pay(s: Shop) -> Option<Str> {
+  let o = s.orders.find(|o| o.state == "new")?;
+  post("https://pay.example.com/charges", {order: o.id, item: o.item}.to_json(), {"idempotency-key": o.id});
+  Some(o.id)
+}
+
+fn paid(s: &mut Shop, done: Result<Option<Str>, Str>) {
+  let i = match done {
+    Ok(id) => s.orders.position(|o| Some(o.id) == id),
+    Err(_) => s.orders.position(|o| o.state == "new"),
+  };
+  if let Some(i) = i {
+    let mut o = s.orders.remove(i);
+    o.tries += 1;
+    o.state = if done.is_ok() { "paid" } else if o.tries == 5 { "failed" } else { "new" };
+    s.orders.push(o);   // at the end, so that one bad order does not hold up the others
+    keep(s);
+  }
+}
+```
+
+  A pair the other way round, `(store, after)`, would be shorter, and lost: a crash between the two loses the payment, and nobody knows.
 - **Ten minutes of work with progress:** the job is in the state, and `"EVERY 1 s": (slice, store)` does one piece of it and stores how far it is. `GET /jobs/{id}` shows that. After a new start it goes on where it was. One long `exec` can be the `work`, without progress. It begins again after a stop.
 
 ## 4. Saving together
@@ -580,8 +646,9 @@ So the state in memory never has something in it that the disk refused, and no c
 ### Kill, power cut, undo, stop
 
 - **Killed before the end of step 4:** no answer of this group went out, and every file is whole, as after a `save()` that was cut. But some files may be new and others old, and now they can be those of several functions. A server is started again by a script, and nobody is there who types `tanda undo`. So one thing is added (decided): **before a program
-  with `serve` begins, a group of the same program that was cut is taken back,** with a line that says so. This happens before its first statement, because it reads its state there. The same program is the same file, or the same text when it has no file. A group of another program is not touched, and there is the note of today.
-  **When somebody has changed one of its files since, the server does not begin,** because its state would come from half a group. It says which file and what to do: `R010 tasks.json was changed after this server was killed in the middle of writing it. Its old contents are in .tanda/undo/<run>. Make the files right, and delete that folder to begin with them as they are`.
+  with `serve` begins, a group of the same program that was cut is taken back,** with a line that says so. This happens before its first statement, because it reads its state there. The same program is the same file, or the same text when it has no file. A group of another program that is still there is not touched, and there is the note of today.
+  **In two cases the server does not begin,** because its state could come from half a group: somebody has changed one of the files since, or the program of the group is not there any more, because it was renamed or moved by an update. The message has the reason, the files, and what to do:
+  `R010 tasks.json was changed after this server was killed in the middle of writing it. Its old contents are in .tanda/undo/<run>. Make the file right, move that folder out of .tanda/undo, and keep it until you are sure`. In the other case it begins with `server.tanda, which is not there any more, was killed in the middle of writing tasks.json`.
   So a server that begins after a kill has all functions of a group in its files, or none, or what a person has decided.
 - **Killed after step 4 and before step 6:** the changes are on the disk, and the clients do not know it. That is so with one save for each too, and in every server.
 - **`tanda undo`** takes back a whole group, and not one function out of it: it goes in larger steps, and with the 20 that are kept also further. What it goes back to was on the disk once, with all its answers sent, and it refuses files that somebody changed since, as today. What a program did that `exec` started beside is not in it.
@@ -643,9 +710,9 @@ Nothing becomes wider.
 Ctrl+C, SIGTERM and a cancelled call all do this, for at most 5 seconds together:
 
 1. No new connection and no new request.
-2. Functions that run come to their end, and their answers go out. The `work` of an `EVERY` pair is not waited for.
+2. Functions that run come to their end, for 3 s at most, and their answers go out. 2 of the 5 seconds are kept for step 4. The `work` of an `EVERY` pair is not waited for.
 3. Every WebSocket gets a close with 1001. `CLOSE` does not run: who would hear it is going too.
-4. `serve` returns, and **the program goes on after it**, for what is left of the 5 seconds. There it can write its state, without the `Client`s in it: `serve("8080", ROUTES, &mut game); write("best.json", game.best.to_json());`.
+4. `serve` returns, and **the program goes on after it**, for what is left, and at least 2 s. There it can write its state, without the `Client`s in it: `serve("8080", ROUTES, &mut game); write("best.json", game.best.to_json());`.
 
 A program that comes to its end like this ended well, and **the exit code is 0** (decided). When the 5 seconds are over it is stopped as today, with 130, and what was saved stays. A second Ctrl+C ends it at once, as today. Windows may give less time when its console is closed. After a power cut there is what the functions wrote. A state that is only in memory is gone.
 
@@ -653,39 +720,57 @@ This needs a second kind of stop in `Job` (`crates/cli/src/run.rs`), where today
 
 ## 7. What comes from outside
 
-The limits of the protocol are those of `tanda-web`. The others are chosen and **not measured**. Programs cannot change them in the first steps.
+The limits of the protocol are those of `tanda-web`. The other numbers are chosen and **not measured**. Programs cannot change them in the first steps. **All of this the host does by itself:**
 
 | | Limit | Then |
 |---|---|---|
 | Line, headers | 8 KB, 32 KB and 100 | 414, 431 |
 | Body, and one message | 1 MB | 413, or close with 1009 |
-| All bodies and messages that wait, together | 64 MB | 503 |
-| Until the headers are there | 10 s | closed |
-| Until the body is there | 30 s | 408 |
-| Nothing new on an open connection | 60 s | closed |
-| Connections | 1000 | the one that is idle longest closes, else 503 |
-| From one other address | none up to 500 open connections in all, and from there on 100 | 503 |
-| A client that does not read its answer | 30 s | closed |
+| Bodies and messages that wait | 8 MB for one address, 64 MB together | 503 |
+| Answers and messages that go out | 64 MB together. A text that goes to many counts once | the connection with the most that waits closes |
+| Until the headers are there, the body | 10 s, 30 s | closed, 408 |
+| A client that reads its answer | something within 30 s, and 10 KB a second over the whole answer after that | closed |
 | What waits for one WebSocket | 1 MB | closed: it is too slow |
-| Ping | every 30 s | closed after 60 s without a sign |
+| Nothing new on an open connection | 60 s | closed |
+| Ping | every 30 s | closed after 60 s without a pong or a message. An empty fragment is no sign of life |
+| Connections | 1000 | first closes one that never completed a request, then an idle one of the address with the most, and never an open WebSocket. Else 503 |
+| From one other address | none up to 500 connections in all, and from there on 100 | 503 |
+| Unfinished handshakes of TLS (step 5) | 100, and 10 s for each | closed |
+| Wrong fields in one 400 | 20 | the others are not named |
+
+| | What the host does |
+|---|---|
+| An address | One of IPv4, or the /64 of IPv6. A school or a proxy is one address, so its limit is there only when places become few |
+| The queue | One event of each address after the other |
+| After a 413 | It ends its own side and reads on, 1 MB or 2 s at most, so that the client gets the answer |
+| A refused `OPEN` | It has 5 s for its close |
+| `fields` with another kind of body | 415. It never reads the query because the client says so |
+| A name twice, for a field that is no list | 400 |
+| An Int in a path | `7`, `-7` and `0`. `07` and `+7` are a 400, so one thing has one address |
+| Files of a folder | They go out in pieces, and never one outside of it. The name is judged after opening, by what the system says that it has opened: so a link, a `\`, a drive or `:`, a device such as `NUL`, `ENV~1`, and a dot or space at the end lead nowhere. Nothing that begins with a dot, and no list of a folder. `index.html` answers for the folder itself |
+| A folder in the table | Refused when the source of the program, `.tanda`, or a file or folder that the program writes lies in it. A folder that is itself written, or lies in a written one, is right, for pictures that were sent in. Its files get `Content-Security-Policy: sandbox`, so that a page among them can do nothing in the name of this server |
+| Always written | `X-Content-Type-Options: nosniff`, and `Vary: Origin` where the answer depends on it |
+| Never written | The text of an error and its place, the path of a file, the version of Tanda. A CR, LF or NUL in a header is an error. The program cannot write `Content-Length`, `Transfer-Encoding`, `Connection` and `Date` |
 
 - **A slow client costs memory and never a thread.** The function runs when the request is whole, and is done before its answer goes out.
-- **One address can be a whole school** or a proxy, so its limit is there only when places become few.
-- **`send_latest(x)`** is for the state of a game: of these at most one waits for each client, and a new one takes its place. So a slow client sees fewer pictures and never old ones. `send(x)` is for what nobody may miss.
-- **Files of a folder** are sent in pieces, whatever they measure. Never one outside of it, also not through a link, a `\`, a drive, or a name that Windows treats in its own way. Nothing that begins with a dot. No list of a folder. `index.html` answers for the folder itself.
-- **Never written:** the text of an error and its place, the path of a file, the version of Tanda. A CR, LF or NUL in a header is an error, which `tanda-web` checks. The program cannot write `Content-Length`, `Transfer-Encoding`, `Connection` and `Date`.
-  Always written: `X-Content-Type-Options: nosniff`.
+- **`send_latest(x)`** is for the state of a game: of these at most one waits for each client, and a new one takes its place. `send(x)` is for what nobody may miss.
 
-### Pages of other sites
+### Names, and pages of other sites
 
-A browser sends requests to `localhost` for any page that is open in it. So two things are refused before the program sees them: a `Host` that is not this computer, when the place is for this computer only; and `OPEN` and every method but GET, HEAD and OPTIONS, when the browser names another `Origin` than `Host`. Programs that are no browser name none, and are not touched.
+A browser sends requests to `localhost`, or to a computer in the same network, for any page that is open in it. And a page can point its own name at 192.168.1.5, and is then no other site for the browser. So the host looks at two headers before the program sees anything:
 
-**`"FROM https://app.example.com": "GET POST"` lets one in.** It is needed behind a proxy, where the browser knows the server by another name, and for a page of another site that uses an API. This name is then right as `Host` and as `Origin`, for the methods in the value, and `OPEN` is one of them. The host writes the CORS headers and answers the OPTIONS that a browser sends
-before, for the paths of the table. It allows the headers that the browser asks for, and no cookies: from another site a token goes into a header. `"FROM *": "GET"` is for data that everybody may read, and allows nothing but GET. Names for tests at home and for the real place stand beside each other.
+| | Right is |
+|---|---|
+| `Host`, always | `localhost` and the addresses of this computer; with a place for others every IP address; the names in `AT`. `*` never |
+| `Origin`, for `OPEN` and every method but GET, HEAD and OPTIONS | the same as `Host`; the names in `AT`; those of a `FROM`, for the methods in its value, of which `OPEN` is one. `null` never. A program that is no browser sends none, and that is right |
 
-**The refusal says why and what to write,** as the text of the 403 and as a line in the output, because a browser hides the text from the page that asked:
+For a `FROM` the host writes the CORS headers, also for GET, answers the OPTIONS that a browser sends before, and **takes the cookies out of `r`**, for `OPEN` too: another site shows who it is with a token in a header.
 
-`403 a page of http://localhost:3000 may not send POST to this server, which is localhost:8080. To allow it: "FROM http://localhost:3000": "POST"`
+**The refusal says why,** as the text of the 403 and as a line in the output, because a browser hides the text from the page that asked. Only for a page on this computer it has the line to write, because somebody would copy it for a stranger too:
+
+- `403 a page of http://localhost:3000 may not send POST to localhost:8080. To allow it: "FROM http://localhost:3000": "POST"`
+- `403 a page of https://other.example was refused. That is right unless it is yours`
+- `403 a request for the name other.example was refused. That is right unless it is a name of this server: then it belongs into "AT"`
 
 What the client sent is shown only with the characters that an address can have, and at most 200 of them.
 
@@ -696,7 +781,7 @@ What the client sent is shown only with the characters that an address can have,
 - It is there already. `Cargo.lock` has `rustls` 0.23.49 because `ureq` brings it, with `aws-lc-rs` for the ciphers, and `rustls-pki-types` 1.16.0, which reads PEM. A server needs only a line for `rustls` in `crates/host/Cargo.toml`. Its `ServerConnection` takes bytes and gives bytes, as `tanda-web` does.
   How much larger `tanda` gets was not measured.
 - **The system's own** lost: Windows has one, Linux has none that is always there.
-- **A proxy in front** works from the first step on, with a `FROM`, and stays right where several programs share a computer. As the only way it would break "nothing to install". Behind one, `from` is the address of the proxy.
+- **A proxy in front** works from the first step on, with an `AT`, and stays right where several programs share a computer. As the only way it would break "nothing to install". Behind one, `from` is the address of the proxy.
 - **The certificate** comes from a program outside in the first version, such as `certbot`, and the host reads the files again when they change. Getting one from here (ACME) is a decision of its own, later (decided).
 - A place for others without `--tls` works, and the first line of the output says that everybody on the way can read it.
 
@@ -713,7 +798,7 @@ What the client sent is shown only with the characters that an address can have,
 - **Nothing is written by us.** Random bytes: `getrandom` 0.4.4, which asks the kernel on Linux and `ProcessPrng` on Windows. Password: PBKDF2 with HMAC-SHA-256 from `aws-lc-rs` 1.20.0, which `rustls` brings. Both are in `Cargo.lock`, and each is one line in `crates/host/Cargo.toml`. `argon2`, which uses memory too and is harder to attack, is not there. The text begins with
   the name and the number of rounds, so a better one can come later and old ones still fit. HMAC: from `aws-lc-rs` too. `tanda-embed` asks its host for all of them.
 - **PBKDF2 for now** (decided). Kind and rounds are read from the stored text, never assumed.
-- **600,000 rounds,** which OWASP recommends for this kind. With Python this took 385 to 599 ms on one busy Windows computer. This is why `password_hash` and `password_fits` are an error in turn, and count among those that reach out: 12 at once, and not 16.
+- **600,000 rounds,** which OWASP recommends for this kind. With Python this took 385 to 599 ms on one busy Windows computer. This is why `password_hash` and `password_fits` are an error in turn, and **have places of their own:** a quarter of the processors, at least 1, and one address after the other. So somebody who sends many wrong passwords holds up other logins, and nothing else. The program counts tries, as the sixth one does.
 - **Tests stay the same:** in a `test`, `random_bytes` gives a fixed row that begins again with each test, the SHA-256 of 0, 1, 2 and so on. So two tokens of a test differ, and are the same on every computer. A password has 1 round there. Inside of `par_map` in a test it is R011, because the order is not fixed. When the system gives nothing, it is R010 and never a weaker number.
 - It is not for dice in a game: those want a row that can be repeated, from a number that the program chooses.
 
@@ -747,7 +832,10 @@ A wait of 17 ms in the same function took 16.9 to 17.5 ms on that Windows, so 60
 | `Tree` in `host/src/tree.rs` | Reading beside has to pass over pending changes. A mark for the thread, as `works_for` in `core/src/host.rs` is one. `exec` and libraries beside have nothing of their own to `flush`: they wait for a save that is running, and begin |
 | `&mut` in `own-types` | `Op::Take`, `Op::Give` with `keep`, and `RetGive` are what `serve` does for each function. It does not make function values of them, so 014 stays as it is |
 | `vm/src/exec.rs` | `refuse` ends `run` as R009 does, past every `try`, with a code of its own. A misfit of `json` and `fields` has another one, and `try` catches it |
-| `check/src/calls.rs`, `consts.rs` | `serve` and `answer` are checked by a rule of their own, as `list.par_map` has one. `Code::parallel` finds today what a function touches. A `const` can be a table of names of functions, and is good for nothing else |
+| `check/src/calls.rs`, `consts.rs` | `serve` and `answer` are checked by a rule of their own, as `list.par_map` has one. A `const` can be a table of names of functions, and is good for nothing else |
+| What waits, in turn | `Code::parallel` says whether a function has both a `try` and writes, and whether it reaches the host at all. It does not know `get`, `exec` or `wait` one by one. So the error of section 1 needs an analysis of its own in the checker, over all that a function calls. A function value can hide one: for that there is R011 while it runs, from the host, which knows that this thread is in turn |
+| Paths | The checker hands over the literals of the program, and the host lets through a path of a function of the table when it is one of them or lies in `needs` |
+| `serve.open` | **The only place that can refuse** `--plan`, a `test`, a `par_map` and a missing permission: for each of them there is a test, `serve_in_a_plan`, `serve_in_a_test`, `serve_in_par_map`, `serve_without_needs` and `serve_without_the_option`, and each also looks that no port is open |
 | `core/src/open.rs` | One line for `Client` in `KINDS` |
 | Native code | `serve` runs in the interpreter only, until somebody writes that loop for it |
 
@@ -784,7 +872,7 @@ Each is a pull request that is useful by itself.
 
 | | What the user has then | Files | Needs |
 |---|---|---|---|
-| **1** | `serve` without a state: pages, forms, files of a folder, APIs whose data are files. 1000 clients, `refuse`, `fields`, names of the path, `FROM`, all limits, `req` and `answer`, and section 9. Each function that changes files has its own save | `host/src/serve.rs`, `vm/src/serve.rs`, `check/src/calls.rs`, `core` builtins and records, `cli/src/run.rs`, SPEC, GUIDE, site | `sockets` (PR 22), `save-and-stay` (PR 17), `tanda-web` (PR 20) |
+| **1** | `serve` without a state: pages, forms, files of a folder, APIs whose data are files. 1000 clients, `refuse`, `fields`, names of the path, `AT` and `FROM`, all limits, `req` and `answer`, and section 9. Each function that changes files has its own save | `host/src/serve.rs`, `vm/src/serve.rs`, `check/src/calls.rs`, `core` builtins and records, `cli/src/run.rs`, SPEC, GUIDE, site | `sockets` (PR 22), `save-and-stay` (PR 17), `tanda-web` (PR 20) |
 | **1b** | Saving together: the same results, faster. It changes no program, so it can be measured against step 1 | `host/src/tree.rs`, `store.rs`, `vm/src/serve.rs` | step 1 |
 | **2** | The state, copies of it, pairs, the thread for libraries, and an end that leaves time: APIs with accounts | `check`, `vm/src/serve.rs`, `cli/src/run.rs`, `host/src/lib.rs` | `own-types`; `recursive-types` for `Cut` |
 | **3** | WebSocket: chats, and pages that change by themselves | `host/src/serve.rs`, `core/src/open.rs`, `check` | step 2 |
@@ -792,6 +880,7 @@ Each is a pull request that is useful by itself.
 | **5** | `--tls` | `host/src/serve.rs`, `cli/src/args.rs` | step 1 |
 | **6** | Large files. A size in the key, `"PUT /files/{name} 2 GB"`, puts the body into a temporary file, and the function gets `file: Upload` with `path` and `size` where `r` would be. `rename` keeps it, else it goes. Files of a folder with ranges, and a file as the body of a reply | `host/src/serve.rs`, `check` | step 1 |
 | **7** | UDP for games: `"PACKET 8081"` with the same `Client`. Until then no UDP inside of `serve` | `host/src/serve.rs`, `check` | step 4, and an answer to the question below |
+| **8** | **A state that is saved by its changes** and not whole. It has to keep three things: after a kill each change is there whole or not at all; `tanda undo` goes back as with every file; and a person can read the file and change it by hand. A decision of its own, after the measurement | `host/src/store.rs`, `core` | step 2, and `append` |
 
 `append` that writes only what is new is a pull request beside these.
 
@@ -825,7 +914,8 @@ Step 1 runs functions that change files in turn and the others beside from the s
 
 - **UDP can be used against others.** Anybody can send a packet with the address of somebody else, and a game that answers with 60 packets a second then floods that one. Before step 7 it has to be clear that a client is where it says, by a number that it sends back, without a protocol that only we speak.
 - **Names that programs have already,** such as a struct `Client` or a function `page`. From reading `check/src/lib.rs` and `calls.rs`, those of the program win over the builtin ones. It was not tried, and has to be a test of step 1.
-- **Clients that hold up or fill the server:** the limits of section 7 are still to be attacked.
+- **Behind a proxy all clients are one address.** Then the limits and turns by address say nothing. The proxy knows better, in a header that everybody can write too, so it can be believed only from a proxy that the program names. Not decided.
+- **A GET that changes the state** can be sent by a page of another site, because a browser names no `Origin` for it. The checker could ask for POST. But then a page could not count its visitors. Not decided.
 
 ## What would change this
 
