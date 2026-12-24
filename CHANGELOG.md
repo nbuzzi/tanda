@@ -37,3 +37,5 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
   NaN. `==`, `<` and `unique` are the same as before.
 - `<` and its relatives on tuples and lists in a `const` give what they give in the rest of the program when there is a NaN or -0.0 inside.
 - `assert !(x)` checks that `x` is false. Before, it was read as `assert!(x)` and checked the opposite. The same holds for `print !(x)` and all other names: only written together with its `!` a name is a macro.
+- TOML keeps to 256 levels, as JSON and YAML do. Before, a short text with long keys inside of tables in one line made thousands of levels, which could end a program that uses `tanda-embed`.
+  YAML and TOML that are nested too deep are R009, and no longer R004.

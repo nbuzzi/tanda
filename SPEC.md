@@ -224,6 +224,7 @@ Written for a reader that pays for every word.
 
 Defaults, which options change: 60 s, 10 million values in one list, 1000 calls deep, 256 MB of text or data in one value, 100 MB per file read. All files of a program together are smaller than 2 GB. Going over is R009, which `try` does not catch.
 Json data has at most 256 lists and maps inside of each other, an empty one too: R009 where deeper data would be made. A constant has at most 256 levels of any kind and a million values: C023.
+YAML has at most 255 levels in brackets, and TOML 80 brackets in one value and 80 names in one key: more is R009 too.
 There is no limit on steps unless one is given (`--steps N`). Where one operation passes two limits at once, either may be told.
 
 **Steps.** The same program with the same data takes the same number of steps on every computer and in every implementation, however it works inside. A program that would take more than N ends with R009
