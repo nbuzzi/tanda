@@ -1,4 +1,4 @@
-//! `call`, `change` and `next_pair`: builtins and everything on maps and Json. What costs steps is counted here, in the same order as in
+//! `call` and `change`: builtins and everything on Json. map.rs has maps. What costs steps is counted here, in the same order as in
 //! `crates/vm/src/exec.rs`: after the work, and nothing when it fails.
 use crate::convert::{retain_words, store_at, words_at};
 use crate::heap::{self, ascii, bytes, len, load, store, text, value_at, value_of, write};
@@ -8,7 +8,6 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 use tanda_core::ast::BinOp;
 use tanda_core::builtins::{self, Cost, Run};
-use tanda_core::value::{Key, Map};
 use tanda_core::{Type, Value};
 use tanda_ir::{Mem, HEAD, LEN};
 use tanda_layout::{Call, Form, How, Step, What};
@@ -19,7 +18,7 @@ const MAX_ITEMS: usize = 10_000_000;
 
 /// What is looked up once for a call: the code of its builtin
 pub struct Ready {
-    name: &'static str,
+    pub name: &'static str,
     lib: Option<Lib>,
     host: bool,
     cost: Cost,
@@ -67,7 +66,6 @@ impl Rt<'_> {
             let args = || self.values(&call.args, words);
             match &call.what {
                 What::Builtin(_, types) => self.builtin(&run.calls[id as usize], call, types, words),
-                What::NewMap => run.words_of(call.result, &Value::Map(Arc::default())),
                 What::Index => {
                     let args = args();
                     run.words_of(call.result, &value::index(&args[0], &args[1])?)
@@ -95,7 +93,7 @@ impl Rt<'_> {
                     other => Err(error("R004", format!("expected a list, found {}", value::show(other)))),
                 },
                 What::Combine(how) => self.combine(*how, call, words),
-                What::Change(..) | What::Set(..) | What::Entry | What::NextPair => Err(fault("a call that changes nothing")),
+                What::Change(..) | What::Set(..) => Err(fault("a call that changes nothing")),
             }
         }
     }
@@ -129,7 +127,7 @@ impl Rt<'_> {
     }
 
     unsafe fn builtin(&self, ready: &Ready, call: &Call, types: &[Type], words: &[u64]) -> Result<Words, Fault> {
-        if let Some(result) = self.direct(ready.name, call, words) {
+        if let Some(result) = self.whole_map(ready, call, words).or_else(|| self.direct(ready.name, call, words)) {
             return result;
         }
         let args = self.values(&call.args, words);
@@ -320,31 +318,11 @@ impl Rt<'_> {
                     None => run.close(call.result, 0, vec![])?,
                 }
             }
-            How::Group => {
-                let values = self.values(&call.args, words);
-                let [Value::List(list), Value::List(keys)] = &values[..] else { return Err(fault("a list")) };
-                let mut groups: Map<Vec<Value>> = Map::default();
-                for (key, item) in keys.iter().zip(list.iter()) {
-                    groups.entry(Key(key.clone())).or_default().push(item.clone());
-                }
-                let map = groups.into_iter().map(|(k, v)| (k, Value::list(v))).collect();
-                run.words_of(call.result, &Value::Map(Arc::new(map)))?
-            }
+            How::Group => self.group(call, list, keys)?,
         };
         self.hurry(n / 8);
         self.pay(n / 32).inspect_err(|_| run.release_words(run.parts(call.result), &result))?;
         Ok(result)
-    }
-
-    /// The next entry of a map as key and value, or None at the end
-    pub fn next_pair(&self, id: u64, map: *mut u8, at: u64) -> Result<Option<Words>, Fault> {
-        let call = self.call_of(id);
-        // SAFETY: see above.
-        let Value::Map(map) = (unsafe { value_of(map) }) else { return Err(fault("a map")) };
-        let Some((key, value)) = map.get_index(at as usize) else { return Ok(None) };
-        let words = self.run.words_of(call.result, &Value::Tuple(Arc::new(vec![key.0.clone(), value.clone()])))?;
-        self.hurry(0);
-        Ok(Some(words))
     }
 
     // Changing a place
@@ -364,7 +342,6 @@ impl Rt<'_> {
         let run = self.run;
         let steps: &[Step] = match &call.what {
             What::Change(_, _, path) | What::Set(path, _) => path,
-            What::Entry => &[],
             _ => return Err(fault("a call that changes something")),
         };
         // The indexes of the path come first.
@@ -387,20 +364,14 @@ impl Rt<'_> {
         let rest = &path[self.go(&mut spot, &path)?..];
         let above = above(&run.entry(spot.ty).ty, rest);
         match &call.what {
-            What::Entry => {
-                let args = self.values(types, words);
-                let mut cost = 0;
-                let Value::Map(map) = self.own_value(&spot)? else { return Err(fault("a map")) };
-                let map = value::entries(map, &mut cost);
-                map.insert(Key(args[0].clone()), args[1].clone());
-                self.hurry(cost);
-                self.few_enough(map.len()).map(|()| vec![])
-            }
             What::Set(_, op) => self.set(&spot, rest, *op, types[0], words, above).map(|()| vec![]),
             _ => {
                 let ready = &run.calls[id as usize];
                 if let (Type::List(_), true) = (&run.entry(spot.ty).ty, rest.is_empty()) {
                     return self.change_list(ready, call, &spot, types, words);
+                }
+                if let (Type::Map(..), true) = (&run.entry(spot.ty).ty, rest.is_empty()) {
+                    return self.change_map(ready, call, self.own_map(&spot.at[0])?, words);
                 }
                 let args = self.values(types, words);
                 self.change_value(ready, call, &spot, rest, &args, above)
@@ -408,8 +379,8 @@ impl Rt<'_> {
         }
     }
 
-    /// Goes along the path as long as it leads through values in the form of compiled code. Lists and boxes on the way belong to nobody
-    /// else after this. Gives how many steps it went.
+    /// Goes along the path as long as it leads through records and lists. `lower` goes into maps itself, and gives the place that is inside of
+    /// one. Lists and boxes on the way belong to nobody else after this. Gives how many steps it went.
     unsafe fn go(&self, spot: &mut Spot, path: &[Way]) -> Result<usize, Fault> {
         let (run, heap) = (self.run, &self.run.heap);
         for (done, step) in path.iter().enumerate() {
@@ -448,10 +419,19 @@ impl Rt<'_> {
         Ok(p)
     }
 
-    /// The map or Json in this place, to change it
+    /// The same for a map
+    unsafe fn own_map(&self, place: &Component) -> Result<*mut u8, Fault> {
+        let p = place.take() as *mut u8;
+        self.copies_map(p);
+        let p = self.run.heap.own_box(p)?;
+        place.put(p as u64);
+        Ok(p)
+    }
+
+    /// The Json in this place, to change it
     unsafe fn own_value<'v>(&self, spot: &Spot) -> Result<&'v mut Value, Fault> {
-        if !matches!(self.run.entry(spot.ty).ty, Type::Json | Type::Map(..)) {
-            return Err(fault("a map"));
+        if self.run.entry(spot.ty).ty != Type::Json {
+            return Err(fault("data"));
         }
         let p = self.run.heap.own_box(spot.at[0].take() as *mut u8)?;
         spot.at[0].put(p as u64);

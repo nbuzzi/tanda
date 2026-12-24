@@ -73,10 +73,18 @@ fn kind(value: &Value) -> String {
     }
 }
 
+/// So many keys of a map are in a message.
+pub const NAMES: usize = 20;
+
 fn names(map: &Map) -> String {
-    let mut out: Vec<String> = map.keys().take(20).map(|k| if let Value::Str(s) = &k.0 { s.to_string() } else { show(&k.0) }).collect();
-    if map.len() > 20 {
-        out.push(format!("... {} more", map.len() - 20));
+    listed(map.keys().map(|k| &k.0), map.len())
+}
+
+/// The first keys of a map with `n` entries
+pub fn listed<'k>(keys: impl Iterator<Item = &'k Value>, n: usize) -> String {
+    let mut out: Vec<String> = keys.take(NAMES).map(|k| if let Value::Str(s) = k { s.to_string() } else { show(k) }).collect();
+    if n > NAMES {
+        out.push(format!("... {} more", n - NAMES));
     }
     format!("{{{}}}", out.join(", "))
 }

@@ -37,7 +37,7 @@ impl<'e> Lower<'e> {
     pub fn block_layout(&self, block: u32) -> u32 {
         match self.tables.types.blocks[block as usize] {
             BlockKind::List(l) | BlockKind::Box(l) | BlockKind::Func(l) => l,
-            BlockKind::Text | BlockKind::Value => 0,
+            BlockKind::Text | BlockKind::Value | BlockKind::Map(..) => 0,
         }
     }
 

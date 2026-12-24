@@ -147,7 +147,22 @@ pub const TABLE: &[Rt] = &[
         "(call, site, how many components the place has, the place, which it takes, then arguments) gives the place, also with status 1, \
          then the result, which is 0 then",
     )))),
-    gives_more(rt("next_pair", &[Int, Ptr, Int], &[Bool], "(call, map, position) whether there is one, then key and value, owned")),
+    // Maps. The address is that of the value, inside of the map: it is good until the map changes or goes away. A key is borrowed, and kept
+    // when it is new. The first two of each kind are for keys with one component, and the third for any other key.
+    rt("map_new", &[Int, Int], &[Ptr], "(block, how many entries will come) without entries"),
+    plain(rt("map_int", &[Ptr, Int], &[Bool, Addr], "(map, key) whether it is there, and its value")),
+    plain(rt("map_text", &[Ptr, Ptr], &[Bool, Addr], "(map, key) the same")),
+    plain(more(rt("map_find", &[Ptr], &[Bool, Addr], "(map, key) the same"))),
+    fails(rt(
+        "map_put_int",
+        &[Ptr, Int, Int, Int],
+        &[Int, Addr],
+        "(map that nobody else has, key, most, site) the place for its value, which is all 0 when the key is new. R009 for more entries than \
+         `most` or the limit",
+    )),
+    fails(rt("map_put_text", &[Ptr, Ptr, Int, Int], &[Int, Addr], "(map, key, most, site) the same")),
+    more(fails(rt("map_put", &[Ptr, Int, Int], &[Int, Addr], "(map, most, site, key) the same"))),
+    more(fails(rt("fail_key", &[Int, Ptr, Int], &[Int], "(type, map, site, key) R002, the key is not there"))),
 ];
 
 /// The position of a function in the table
@@ -172,7 +187,7 @@ impl crate::Module {
     }
 }
 
-/// Room for the results of any function of the runtime: a place and a result, or a key and a value
+/// Room for the results of any function of the runtime: a place and a result
 pub const LEAST_AREA: usize = 4 * MOST_PARTS;
 
 #[cfg(test)]

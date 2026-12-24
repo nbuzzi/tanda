@@ -109,7 +109,7 @@ fn check(body: &str) -> String {
     let body = body.split('|').map(|l| format!("  {}\n", l.trim())).collect::<String>();
     let text = format!(
         "layout l0 8 {{ ptr @0 }}\nlayout l1 16 {{ ptr? @0 int @8 }}
-block k0 text\nblock k1 list l0\nblock k2 box l1\nblock k3 func l0\nstatic s0 text k0 \"a\"\nexport f0, f1, f3
+block k0 text\nblock k1 list l0\nblock k2 box l1\nblock k3 func l0\nblock k4 map l0 l0\nstatic s0 text k0 \"a\"\nexport f0, f1, f3
 func f0 \"f\" (ptr, ptr, ptr, bool) -> (int, ptr) {{\nb0(v0: ptr, v1: ptr, v2: ptr, v3: bool):
   v4 = int 0\n  v5 = int 1\n  v6 = null\n{body}}}
 func f1 \"same\" (ptr) -> (int, ptr) {{\nb0(v0: ptr):\n  v1 = int 0\n  ret v1, v0\n}}
@@ -147,7 +147,8 @@ fn sensible_code_passes() {
         ("a variable that is replaced in a loop", "jump b1(v0, v4) |b1(v7: ptr, v8: int): | v9 = lt v8, v5 | br v9, b2, b3 |b2: | v10 = static s0 | v11, v12 = rt text_add(v7, v10, v4) | v13 = add v8, v5 | jump b1(v12, v13) |b3: | release v1 | release v2 | ret v4, v7"),
         ("a list and what is borrowed from it go around a loop", "v7 = load.ptr v1 + 32 | jump b1(v1, v7) |b1(v8: ptr, v9: ptr): | v10 = load.int v9 + 16 | br v3, b2, b3 |b2: | v11 = load.ptr v8 + 40 | jump b1(v8, v11) |b3: | release v8 | release v0 | release v2 | ret v4, v6"),
         ("a change that keeps the place on both ways", "v7, v8, v9 = rt change(v4, v4, v5, v1, v0) -> (int, ptr, ptr) | v10 = ne v7, v4 | br v10, b1, b2 |b1: | release v0 | release v2 | release v8 | ret v5, v6 |b2: | release v0 | release v2 | release v8 | ret v4, v9"),
-        ("pairs of a map", "release v0 | release v1 | v7, v8, v9 = rt next_pair(v4, v2, v4) -> (bool, ptr, ptr) | br v7, b1, b2 |b1: | release v8 | release v2 | ret v4, v9 |b2: | release v2 | ret v4, v6"),
+        ("a key goes into a map, and a value is read there", "v7 = int 4 | v8 = rt map_new(v7, v4) | v9, v10 = rt map_put_text(v8, v0, v5, v4) | v11 = ne v9, v4 | br v11, b1, b2 |b1: | release v8 | release v0 | release v1 | release v2 | ret v5, v6 |b2: | release v0 | v12, v13 = rt map_text(v8, v1) | br v12, b3, b4 |b3: | v14 = load.ptr v13 + 0 | retain v14 | release v8 | release v1 | release v2 | ret v4, v14 |b4: | release v8 | release v1 | release v2 | ret v4, v6"),
+        ("the entries of a map", "v7 = load.addr v2 + 32 | v8 = item v7, v4, 16 + 8 | v9 = load.ptr v8 + 0 | retain v9 | release v2 | release v0 | release v1 | ret v4, v9"),
         ("a function value lends its block", "v7 = int 3 | v8 = rt block_new(v7) | v9 = func f2 | store.addr v8 + 16, v9 | store.ptr v8 + 24, v0 | v10, v11 = callptr v9(v8, v1) -> (int, ptr) | release v8 | release v2 | ret v10, v11"),
         ("the code is called by its name", "v7 = int 3 | v8 = rt block_new(v7) | v9 = func f2 | store.addr v8 + 16, v9 | store.ptr v8 + 24, v0 | v10, v11 = call f2(v8, v1) | release v8 | release v2 | ret v10, v11"),
         ("one of two is borrowed", "v7 = select v3, v0, v6 | v8 = load.int v0 + 16 | retain v7 | release v0 | release v7 | release v1 | release v2 | ret v4, v6"),
@@ -166,6 +167,7 @@ fn sensible_code_passes() {
 #[test]
 fn mistakes_are_said_where_they_are() {
     for (what, body, want) in [
+        ("a value of a map is read after the map", "v7, v8 = rt map_text(v2, v0) | v9 = load.ptr v8 + 0 | release v2 | retain v9 | release v0 | release v1 | ret v4, v9", "`retain v9`: v9 may be freed already"),
         ("never released", "release v0 | release v1 | ret v4, v6", "f0 \"f\" b0, `ret v4, v6`: v2 still has 1 reference, and nobody releases it (a parameter of b0; nothing takes its reference)"),
         ("released twice", "release v0 | release v0 | release v1 | release v2 | ret v4, v6", "b0, `release v0`: v0 has no reference to give away (a parameter of b0; taken by `release v0` in b0"),
         ("released and given back", "release v0 | release v1 | release v2 | ret v4, v0", "`ret v4, v0`: v0 has no reference to give away"),

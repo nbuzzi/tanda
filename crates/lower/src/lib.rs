@@ -23,6 +23,7 @@ mod builtin;
 mod expr;
 mod info;
 mod loops;
+mod maps;
 mod numbers;
 mod own;
 mod pattern;

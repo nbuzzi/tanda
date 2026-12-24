@@ -37,6 +37,8 @@
 - Counts are plain numbers. What `par_map` needs gets a record of its own before threads come to native code. Until then native code runs `par_map` on one thread, with the same result.
 - Sorting moves positions when an item has more than 16 bytes.
 
-Until Phase 4, maps and Json are a block that holds a value of the interpreter, which the functions of the runtime work on. That is slow, and goes away.
+A map has its keys and values in this layout too: the entries stand one after another in the order in which the keys came, and a table beside them finds their positions. The hash begins with a number that is another one in each run.
+
+Until Phase 4, Json is a block that holds a value of the interpreter, which the functions of the runtime work on. That is slow, and goes away.
 
 **What would change this.** A real program where records with many fields are mostly copied: then the limit of 16 comes down. A measurement in Phase 2 of maps and of text that shares the bytes of a larger text.

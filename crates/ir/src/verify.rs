@@ -12,10 +12,13 @@ pub fn verify(module: &Module) -> Res {
         check_layout(layout).map_err(|e| format!("layout l{i}: {e}"))?;
     }
     for (i, block) in module.blocks.iter().enumerate() {
-        if let BlockKind::List(l) | BlockKind::Box(l) | BlockKind::Func(l) = block {
-            if *l as usize >= module.layouts.len() {
-                return Err(format!("block k{i}: there is no layout l{l}"));
-            }
+        let layouts = match block {
+            BlockKind::List(l) | BlockKind::Box(l) | BlockKind::Func(l) => vec![l],
+            BlockKind::Map(k, v) => vec![k, v],
+            BlockKind::Text | BlockKind::Value => vec![],
+        };
+        if let Some(l) = layouts.into_iter().find(|l| **l as usize >= module.layouts.len()) {
+            return Err(format!("block k{i}: there is no layout l{l}"));
         }
     }
     for (i, Static::Text(block, bytes)) in module.statics.iter().enumerate() {
@@ -279,6 +282,7 @@ impl Check<'_> {
         let fits: fn(&BlockKind) -> bool = match rt.name {
             "block_new" => |b| matches!(b, BlockKind::Box(_) | BlockKind::Func(_)),
             "list_new" | "list_range" => |b| matches!(b, BlockKind::List(_)),
+            "map_new" => |b| matches!(b, BlockKind::Map(..)),
             _ => return Ok(()),
         };
         match block {
