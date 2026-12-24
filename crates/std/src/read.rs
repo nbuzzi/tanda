@@ -1,4 +1,5 @@
 //! Reading data into a type, for every format, and the errors that say where in the data the wrong value is.
+use crate::show::go_on;
 use crate::{arg, bad, maps::describe, string, Lib, Table, MAX_ITEMS};
 use std::sync::Arc;
 use tanda_core::types::{Def, EnumType, Own, Shape, Types};
@@ -311,12 +312,14 @@ fn bare(data: &Value, plan: &Plan, own: &Wanted) -> Reading<Value> {
         }
         (Kind::Float, Value::Int(x)) => Ok(Value::Float(*x as f64)),
         (Kind::List(p), Value::List(list)) => {
+            go_on(1 + list.len()).map_err(Bad::syntax)?;
             let all = list.iter().enumerate().map(|(i, v)| into(v, p, own).at(|| Step::Index(i)));
             all.collect::<Reading<_>>().map(Value::list)
         }
         (Kind::Tuple(plans), Value::List(list)) if list.len() == plans.len() => Ok(Value::Tuple(Arc::new(items(list, plans)?))),
         (Kind::Tuple(_), Value::List(list)) => Err(expected(plan.ty, &format!("a list of {}", list.len()))),
         (Kind::Map(k, v), Value::Map(map)) => {
+            go_on(1 + map.len()).map_err(Bad::syntax)?;
             let mut out = Map::with_capacity_and_hasher(map.len(), Default::default());
             for (name, value) in map.iter() {
                 let name = crate::text(&name.0);
@@ -327,6 +330,7 @@ fn bare(data: &Value, plan: &Plan, own: &Wanted) -> Reading<Value> {
             Ok(Value::Map(Arc::new(out)))
         }
         (Kind::Record(fields), Value::Map(map)) => {
+            go_on(1 + fields.plans.len()).map_err(Bad::syntax)?;
             let mut found = Vec::with_capacity(fields.plans.len());
             for (name, plan) in fields.names.iter().zip(&fields.plans) {
                 let value = map.get(&Key(Value::Str(name.clone())));

@@ -269,7 +269,7 @@ fn in_time<T>(until: Option<Instant>, seconds: u64, f: impl FnOnce() -> Result<T
     let _watch = work::watch(until, &cut);
     let out = f();
     if work::over() {
-        return Err(Error::new("R009", format!("it took more than {seconds} s")));
+        return Err(Error::new("R009", format!("it took more than {seconds} s to write the value of the program")));
     }
     out
 }
@@ -287,6 +287,7 @@ pub fn run<T: Send>(script: &Script, set: &Settings, mode: Mode, job: &Job, view
             Err(error) => return Report::refused(Problem::error(error, &sources).into()),
         };
         let door = Door(&host, job);
+        // Data whose parts are shared is small in memory and can be very long as a text.
         let until = Instant::now().checked_add(Duration::from_secs(set.seconds));
         let end = door
             .declare(&program.needs)

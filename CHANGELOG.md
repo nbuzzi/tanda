@@ -29,7 +29,15 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - Programs call functions of the libraries of the system: `extern "user32" { fn GetSystemMetrics(index: i32) -> i32; }` with `needs lib("user32")` and the option `--allow-lib=user32`, on Windows and Linux with x86-64. An
   allowed library can do everything that you can, and a wrong declaration can crash the program. Section 5 of `SPEC.md` has the types. **Breaking:** `Ptr` is a type now, so a `struct` or `enum` needs another name.
 - `exec` always gives all that a program wrote before it ended. On a busy computer the output could be empty or cut, without an error. Of very long output the middle is still left out, and a line says so. A program that stays in the background still holds a run up for a second at most.
+- `x.y += z` and `m[k] = v` keep to the limits for one text and one list, like `x += z` and `m.insert(k, v)`. Before, `loop { r.a += r.a }` took all memory.
+- A constant keeps to limits too: 256 levels, and a million values. Before, a chain of constants could hold Json data that ended the process, or keep the checker busy without end.
+- `--seconds` also ends one operation that takes long, such as `==` of large lists inside of lists, a sort, `unique`, a look at a map with long keys, text or JSON, and loops in which everything fails. It holds for writing the value of the program too.
+  Two large trees that are built differently and are equal are compared in a time that grows with their size.
+- A host of `tanda-embed` can have libraries: `Host::foreign` gets the calls of `extern` functions, and what it answers is checked. A `Ptr` that a function gave back can go in again.
+- `sort`, `min`, `max`, `sort_by`, `min_by` and `max_by` put NaN after every other Float, whatever its sign. Before, `0.0 / 0.0` came first on some processors and last on others, and `max(1.0, 0.0 / 0.0)` was `1.0` or
+  NaN. `==`, `<` and `unique` are the same as before.
+- `<` and its relatives on tuples and lists in a `const` give what they give in the rest of the program when there is a NaN or -0.0 inside.
+- `assert !(x)` checks that `x` is false. Before, it was read as `assert!(x)` and checked the opposite. The same holds for `print !(x)` and all other names: only written together with its `!` a name is a macro.
 - Structs and enums may contain themselves, through a list, a map, an `Option` or another type: `enum Tree { Leaf(Int), Node([Tree]) }`, `struct Menu { title: Str, items: [Menu] }`. They are read from JSON and YAML and written to them.
   `Box<T>` is accepted and is `T`. Only a type of which no value can be made is still C023. A result nested more than 300 levels is no error any more: it is shown with `...` for what is deeper. For programs in Rust: a struct or enum in
   `Function::params()` is `Type::Own` with its name, and `Program::types()` has what is in it.
-- `--seconds` also stops a program in the middle of one long `==`, `<`, sort, `unique`, `contains`, look at a map, text or JSON, and in a loop that does little else. Two large trees that are built differently and are equal are compared in a time that grows with their size.

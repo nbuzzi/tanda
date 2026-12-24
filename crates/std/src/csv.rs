@@ -1,5 +1,6 @@
 //! CSV with a header. The separator is always a comma, and nothing is guessed about the fields: their type comes from the program.
 use crate::read::{enum_value, expected, names, variant, At, Bad, Fields, Kind, Plan, Reading, Step, Wanted};
+use crate::show::go_on;
 use crate::{bad, count, kind, maps::describe, quote, room, show, strings};
 use indexmap::IndexSet;
 use std::borrow::Cow;
@@ -137,6 +138,7 @@ pub fn read(text: &str, ty: Option<&Type>, types: &Types) -> Result<Value, Error
             return Err(bad(format!("CSV line {line}: {} fields, and the header has {}", row.len(), header.len())));
         }
         count(rows.len() + 1)?;
+        go_on(1 + row.len())?;
         let value = value(&header, &row, &kind, &own).at(|| Step::Index(rows.len()));
         rows.push(value.map_err(|e| {
             let error = e.error();

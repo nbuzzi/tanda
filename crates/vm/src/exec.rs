@@ -48,6 +48,8 @@ pub struct Vm<'a> {
     left: u64,
     /// Steps that the limit allows after those
     rest: u64,
+    /// A part of a chain of `+` was too much, and the parts of the chain from this one on are not counted yet.
+    owes: bool,
     pub text: String,
 }
 
@@ -81,6 +83,7 @@ impl<'a> Vm<'a> {
             inside: false,
             left,
             rest: limits.steps - left,
+            owes: false,
             text: String::new(),
         }
     }
@@ -105,12 +108,13 @@ impl<'a> Vm<'a> {
     }
 
     /// The only way to the world outside. No call may be made with what comes from work that was cut short.
-    fn host(&self) -> Result<&'a dyn Host, Fault> {
+    /// What the host does for itself, such as comparing two values, is no work of the program: it is never cut short.
+    fn host<T>(&self, call: impl FnOnce(&'a dyn Host) -> T) -> Result<T, Fault> {
         debug_assert!(!work::over(), "an instruction went on after something was cut short");
         if self.cut_short() {
             return Err(self.late());
         }
-        Ok(self.outside)
+        Ok(work::paused(|| call(self.outside)))
     }
 
     /// From here on it starts no threads, and lets this many `par_map` run inside of each other.
@@ -198,6 +202,21 @@ impl<'a> Vm<'a> {
             Value::Bytes(bytes) if bytes.len() > self.limits.bytes => Err(too_long(self.limits.bytes)),
             _ => Ok(()),
         }
+    }
+
+    /// The error of this instruction, or of the limit of steps: a chain of `+` counts all of its parts before they are joined, so when one is
+    /// too much, those that were not counted yet are counted here. Only the instructions that need it call this. In the way that all errors
+    /// go, the registers would have to stay at hand for it, and that made every loop slower.
+    #[cold]
+    #[inline(never)]
+    fn settled(&mut self, error: Fault, at: usize, regs: &[Value]) -> Fault {
+        if take(&mut self.owes) {
+            if let Err(mut passed) = self.pay(owed(self.code, at, regs)) {
+                passed.span = error.span;
+                return passed;
+            }
+        }
+        error
     }
 
     /// Calls a closure with one item of `par_map`: a turn and a call. Its registers are the ones of the stack from `base` on.
@@ -479,7 +498,9 @@ impl<'a> Vm<'a> {
                         }
                         Op::Push(d, a) => {
                             let value = take_value(&mut r!(a));
-                            ok!(self.push(&mut r!(d), value));
+                            if let Err(error) = self.push(&mut r!(d), value) {
+                                break 'fail self.settled(error, pc - 1, regs);
+                            }
                         }
                         Op::Field { d, a, i } => {
                             r!(d) = match at!(a) {
@@ -501,12 +522,13 @@ impl<'a> Vm<'a> {
                             }
                         }
                         Op::Try { d, to } => {
-                            trys.push(Handler { frames: frames.len(), d, to: to as usize, save: ok!(self.host()).savepoint() })
+                            let save = ok!(self.host(|host| host.savepoint()));
+                            trys.push(Handler { frames: frames.len(), d, to: to as usize, save })
                         }
                         Op::EndTry => drop(trys.pop()),
                         _ => {
                             if let Err(error) = self.other(op, regs) {
-                                break 'fail error;
+                                break 'fail self.settled(error, pc - 1, regs);
                             }
                             // What it went through may have been cut short.
                             if work::over() {
@@ -533,10 +555,13 @@ impl<'a> Vm<'a> {
                     Frame { proto, base, .. } = frame;
                 }
             }
-            if let Err(mut worse) = self.host()?.rollback(handler.save) {
+            if let Err(mut worse) = self.host(|host| host.rollback(handler.save))? {
                 worse.span = worse.span.or(error.span);
                 return Err(worse.into());
             }
+            // What failed may have taken long, also when its arguments weigh nothing: the host looked for something, or the message names
+            // long keys. The next step looks at the clock.
+            self.hurry(usize::MAX);
             clear(&mut stack[base + proto.regs..]);
             regs = &mut stack[base..base + proto.regs];
             regs[handler.d as usize] = Value::Err(Arc::new(Value::str(error.msg)));
@@ -583,6 +608,9 @@ impl<'a> Vm<'a> {
             Op::Pure { d, start, call } => {
                 let call = &code.calls[call as usize];
                 let args = &regs[start as usize..start as usize + call.args];
+                let price = args.iter().map(weight).sum::<usize>();
+                // It costs nothing when it fails, and has gone through its arguments anyway.
+                self.hurry(price);
                 let value = match call.lib {
                     Some(Lib::Pure(run)) => run(args, &call.types)?,
                     Some(Lib::Typed(run)) => run(args, &call.types, &code.types)?,
@@ -590,14 +618,14 @@ impl<'a> Vm<'a> {
                 };
                 self.fits(&value)?;
                 if call.cost != Cost::Free {
-                    self.pay(args.iter().map(weight).sum::<usize>() + weight(&value))?;
+                    self.pay(price + weight(&value))?;
                 }
                 r!(d) = value;
             }
             Op::Host { d, start, call } => {
                 let call = &code.calls[call as usize];
                 let args = &regs[start as usize..start as usize + call.args];
-                let value = self.host()?.call(call.builtin.name, args, &call.types)?;
+                let value = self.host(|host| host.call(call.builtin.name, args, &call.types))??;
                 self.fits(&value)?;
                 self.pay(args.iter().map(weight).sum::<usize>() + weight(&value))?;
                 r!(d) = value;
@@ -630,7 +658,7 @@ impl<'a> Vm<'a> {
                 let args = from..from + call.function.params.len();
                 let result = result
                     .and_then(|_| self.pay(1 + regs[args.clone()].iter().map(weight).sum::<usize>()))
-                    .and_then(|()| Ok(self.host()?.foreign(&call.function, &mut regs[args])?));
+                    .and_then(|()| Ok(self.host(|host| host.foreign(&call.function, &mut regs[args]))??));
                 for (i, slot, path) in &call.outs[..taken] {
                     let bytes = take_value(&mut regs[from + i]);
                     let mut root = take_value(&mut r!(*slot));
@@ -671,26 +699,27 @@ impl<'a> Vm<'a> {
                 });
                 r!(slot) = root;
                 if let (Ok(_), "json.set") = (&result, call.builtin.name) {
-                    nested(&regs[start as usize + 1], inside(&call.path) + 1, &mut cost)?;
+                    nested(&regs[start as usize + 1], call.above, &mut cost)?;
                 }
-                self.hurry(cost);
+                price += regs[start as usize..start as usize + call.args].iter().map(weight).sum::<usize>();
+                self.hurry(cost + price);
                 let value = result?;
                 if call.cost != Cost::Free {
-                    let args = &regs[start as usize..start as usize + call.args];
-                    self.pay(price + args.iter().map(weight).sum::<usize>() + weight(&value))?;
+                    self.pay(price + weight(&value))?;
                 }
                 r!(d) = value;
             }
             Op::Cost(a) => self.pay(weight(&r!(a)))?,
             Op::Print(a) => {
                 match &r!(a) {
-                    Value::Str(text) => self.host()?.print(text),
+                    Value::Str(text) => self.host(|host| host.print(text))?,
                     other => {
+                        // Making the text is work of the program.
                         let text = tanda_std::text(other);
                         if work::over() {
                             return Err(self.late());
                         }
-                        self.host()?.print(&text);
+                        self.host(|host| host.print(&text))?;
                     }
                 }
                 self.pay(weight(&r!(a)))?;
@@ -728,6 +757,7 @@ impl<'a> Vm<'a> {
                 let Value::Bytes(more) = r!(a).clone() else { return Err(fault("Bytes")) };
                 let Value::Bytes(data) = &mut r!(d) else { return Err(fault("Bytes")) };
                 if data.len() + more.len() > self.limits.bytes {
+                    self.owes = true;
                     return Err(too_long(self.limits.bytes));
                 }
                 let mut cost = 0;
@@ -740,6 +770,7 @@ impl<'a> Vm<'a> {
                 let more = more.clone();
                 let Value::List(list) = &mut r!(d) else { return Err(fault("a list")) };
                 if list.len() + more.len() > self.limits.items {
+                    self.owes = true;
                     return Err(too_large(self.limits.items));
                 }
                 let mut cost = 0;
@@ -875,7 +906,7 @@ impl<'a> Vm<'a> {
         let yes = match test {
             Test::Eq => x == y,
             Test::Ne => x != y,
-            _ => test.holds(compare(x, y)),
+            _ => test.holds(x.compare(y)),
         };
         if free & 1 != 0 {
             regs[a as usize] = Value::Unit;
@@ -896,7 +927,10 @@ impl<'a> Vm<'a> {
             // It becomes a buffer, or a new text while it is short: a copy of what is there.
             self.hurry(old.len() / 1024);
         }
-        append(text, more, self.limits.bytes)?;
+        if let Err(error) = append(text, more, self.limits.bytes) {
+            self.owes = true;
+            return Err(error);
+        }
         self.pay(more.len() / 1024)
     }
 
@@ -904,6 +938,7 @@ impl<'a> Vm<'a> {
     fn push(&mut self, list: &mut Value, value: Value) -> Result<(), Fault> {
         let Value::List(list) = list else { return Err(fault("a list")) };
         if list.len() >= self.limits.items {
+            self.owes = true;
             return Err(too_large(self.limits.items));
         }
         let mut cost = 0;
@@ -927,6 +962,30 @@ impl<'a> Vm<'a> {
     fn join(&mut self, parts: &[PartCode], price: Price, regs: &[Value]) -> Result<Value, Fault> {
         let mut out = take(&mut self.text);
         out.clear();
+        let written = self.write(&mut out, parts, regs);
+        if written.is_err() || out.len() >= 1024 {
+            let part = |part: &PartCode| match part {
+                PartCode::Text(text) => text.len() / 1024,
+                PartCode::Reg(reg, ..) => weight(&regs[*reg as usize]),
+            };
+            match price {
+                // The parts of a chain count before they are joined, also when that fails.
+                Price::Parts { from } => self.pay(parts[from..].iter().map(part).sum())?,
+                Price::Whole if written.is_ok() => self.pay(out.len() / 1024)?,
+                Price::Whole => {}
+            }
+        }
+        written?;
+        let text = Value::str(&out);
+        // The space is used again for the next text, unless it is a lot.
+        if out.capacity() < 1 << 20 {
+            self.text = out;
+        }
+        Ok(text)
+    }
+
+    #[inline(always)]
+    fn write(&self, out: &mut String, parts: &[PartCode], regs: &[Value]) -> Result<(), Fault> {
         for part in parts {
             match part {
                 PartCode::Text(text) => out.push_str(text),
@@ -937,7 +996,7 @@ impl<'a> Vm<'a> {
                         }
                         out.push_str(text);
                     }
-                    (Value::Int(x), None) => decimal(&mut out, *x),
+                    (Value::Int(x), None) => decimal(out, *x),
                     (value, None) => out.push_str(&tanda_std::text(value)),
                     (value, Some(format)) => out.push_str(&tanda_std::format(value, format)?),
                 },
@@ -946,23 +1005,23 @@ impl<'a> Vm<'a> {
                 return Err(too_long(self.limits.bytes));
             }
         }
-        if out.len() >= 1024 {
-            let part = |part: &PartCode| match part {
-                PartCode::Text(text) => text.len() / 1024,
-                PartCode::Reg(reg, ..) => weight(&regs[*reg as usize]),
-            };
-            self.pay(match price {
-                Price::Whole => out.len() / 1024,
-                Price::Parts { from } => parts[from..].iter().map(part).sum(),
-            })?;
-        }
-        let text = Value::str(&out);
-        // The space is used again for the next text, unless it is a lot.
-        if out.capacity() < 1 << 20 {
-            self.text = out;
-        }
-        Ok(text)
+        Ok(())
     }
+}
+
+/// What the parts of a chain of `+` weigh, from the one of the instruction at `at` on. All instructions of a chain have one place.
+#[cold]
+fn owed(code: &Code, at: usize, regs: &[Value]) -> usize {
+    let (Op::Append(d, _) | Op::AppendConst(d, _) | Op::Extend(d, _) | Op::Push(d, _)) = code.ops[at] else { return 0 };
+    let ops = code.ops[at..].iter().zip(&code.spans[at..]).take_while(|(_, span)| **span == code.spans[at]);
+    let part = |op: &Op| match *op {
+        Op::Append(to, a) | Op::Extend(to, a) if to == d => Some(weight(&regs[a as usize])),
+        Op::AppendConst(to, k) if to == d => Some(weight(&code.consts[k as usize])),
+        Op::Push(to, _) if to == d => Some(0),
+        Op::Clear(_) => Some(0),
+        _ => None,
+    };
+    ops.map_while(|(op, _)| part(op)).sum()
 }
 
 /// The next pair of a map or character of a text. False at the end.

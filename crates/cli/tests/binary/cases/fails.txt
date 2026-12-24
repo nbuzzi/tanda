@@ -393,4 +393,4 @@ f(1)
 let a = (0..1000).map(|i| i); let b = (0..1000).map(|i| a);
 (0..1000).map(|i| {x: b})
 --- 1
-R009 it took more than 1 s
+R009 it took more than 1 s to write the value of the program

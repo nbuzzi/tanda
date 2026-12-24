@@ -136,6 +136,11 @@ const CUT: &[(&str, &str)] = &[
     ("let xs = [1, 2]; xs.to_json()", "xs.to_json()"),
     ("let xs = [1, 2]; xs.to_yaml()", "xs.to_yaml()"),
     ("let xs = [1, 2]; print(xs); 1", "print(xs)"),
+    ("let j: Json = [1, 2]; j.to::<[Int]>()", "j.to::<[Int]>()"),
+    ("\"a b\".find_all(\"[a-z]\")", "\"a b\".find_all(\"[a-z]\")"),
+    ("\"a b\".replace_re(\"[a-z]\", \"c\")", "\"a b\".replace_re(\"[a-z]\", \"c\")"),
+    ("let t = \"ab\".repeat(2000); t[1..3]", "t[1..3]"),
+    ("needs lib(\"a\")\nextern \"a\" { fn seen(text: cstr) -> cstr; }\nlet xs = [1, 2]; seen(xs.to_json()); 1", "xs.to_json()"),
     // `try` is no way around it, and threads tell it to the one that waits.
     ("let xs = [1, 2]; let ys = [1, 3]; let r = try { xs == ys }; print(\"after\"); 1", "xs == ys"),
     ("let m = [((1, 1), 5), ((3, 4), 6)].to_map(); (0..5000).par_map(|i| m[(3, 4)]).len()", "m[(3, 4)]"),

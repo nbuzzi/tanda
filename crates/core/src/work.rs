@@ -90,6 +90,22 @@ impl Drop for Watch<'_> {
     }
 }
 
+/// Runs work that is not of this thread's run, such as what a host does for itself: nothing cuts it short, and it does not count.
+pub fn paused<T>(work: impl FnOnce() -> T) -> T {
+    /// Also when it panics
+    struct Back(usize, Option<Instant>, bool, bool);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            LEFT.set(self.0);
+            UNTIL.set(self.1);
+            OVER.set(self.2);
+            FORCED.set(self.3);
+        }
+    }
+    let _back = Back(LEFT.replace(EACH), UNTIL.replace(None), OVER.replace(false), FORCED.replace(false));
+    work()
+}
+
 /// Counts that this many values were gone through. False when there is no time for more.
 #[inline]
 pub fn went(values: usize) -> bool {
@@ -168,6 +184,21 @@ mod tests {
         freed(1);
         assert!(!went(0));
         drop(watch);
+    }
+
+    #[test]
+    fn what_a_host_does_is_not_cut_short() {
+        let run = Cut::default();
+        let watch = watch(Some(Instant::now()), &run);
+        assert!(went(EACH - 1));
+        assert!(paused(|| went(EACH * 3) && went(EACH * 3) && !over()));
+        // The work of the run goes on where it was.
+        assert!(!over() && !went(1) && over());
+        assert!(paused(|| went(EACH * 3) && !over()) && over() && !went(0));
+        drop(watch);
+        assert!(run.happened());
+        let panic = std::panic::catch_unwind(|| paused(|| std::panic::resume_unwind(Box::new(1))));
+        assert!(panic.is_err() && LEFT.get() == EACH);
     }
 
     #[test]

@@ -4,7 +4,7 @@ use crate::{arg, bad, count, int, kind, list, room, size, string, wrong, Lib, Re
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, Hash, Hasher, RandomState};
 use std::sync::Arc;
-use tanda_core::value::{whole, Key, Map};
+use tanda_core::value::{order_floats, whole, Key, Map};
 use tanda_core::work::{over, read, went};
 use tanda_core::{Error, Type, Value};
 
@@ -160,7 +160,7 @@ fn sort(items: &[Value]) -> Value {
     }
     let floats: Option<Vec<f64>> = items.iter().map(|v| if let Value::Float(x) = v { Some(*x) } else { None }).collect();
     if let Some(mut floats) = floats {
-        floats.sort_unstable_by(f64::total_cmp);
+        floats.sort_unstable_by(|a, b| order_floats(*a, *b));
         return Value::list(floats.into_iter().map(Value::Float).collect());
     }
     Value::list(sorted(items.to_vec(), items.iter().all(simple), order, |v| std::mem::replace(v, Value::Unit)))
@@ -217,7 +217,7 @@ fn hash(value: &Value, state: &RandomState) -> u64 {
     let mut seen: HashMap<*const (), u64> = HashMap::new();
     while let Some(step) = left.pop() {
         match step {
-            Step::Into(value) => match plain(value, state).or_else(|| seen.get(&shared(value)?).copied()) {
+            Step::Into(value) => match plain(value, state).or_else(|| seen.get(&value.shared()?).copied()) {
                 Some(found) => done.push(found),
                 None => {
                     if !went(1 + if let Value::Map(map) = value { map.len() } else { parts(value).len() }) {
@@ -261,7 +261,7 @@ fn hash(value: &Value, state: &RandomState) -> u64 {
                     }
                 }
                 let found = h.finish();
-                if let Some(at) = shared(value) {
+                if let Some(at) = value.shared() {
                     seen.insert(at, found);
                 }
                 done.push(found);
@@ -300,21 +300,6 @@ fn parts(value: &Value) -> &[Value] {
         Value::Enum(e) => &e.args,
         Value::Some(v) | Value::Ok(v) | Value::Err(v) => std::slice::from_ref(&**v),
         _ => &[],
-    }
-}
-
-/// Where a value lies that somebody else has too
-fn shared(value: &Value) -> Option<*const ()> {
-    fn at<T>(arc: &Arc<T>) -> Option<*const ()> {
-        (Arc::strong_count(arc) > 1).then(|| Arc::as_ptr(arc).cast())
-    }
-    match value {
-        Value::List(x) | Value::Tuple(x) => at(x),
-        Value::Map(x) => at(x),
-        Value::Record(x) => at(x),
-        Value::Enum(x) => at(x),
-        Value::Some(x) | Value::Ok(x) | Value::Err(x) => at(x),
-        _ => None,
     }
 }
 
