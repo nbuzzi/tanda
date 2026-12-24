@@ -290,29 +290,44 @@ pub fn json(report: &Report<Json>, plan: bool) -> Json {
 
 // ---- Tests of a program
 
-pub fn tested(list: &[Tested]) -> String {
+/// `refused` is how many files did not get as far as their tests.
+pub fn tested(list: &[Tested], refused: usize) -> String {
     let mut out = String::new();
     let mut bad = 0;
     for test in list {
         if let Some(p) = &test.problem {
             bad += 1;
-            under(&mut out, &format!("FAILED {}\n{}", row(&test.name), body(&test.printed, &problem(p), Cut::Command)));
+            let file = test.file.as_ref().map(|file| format!("{}: ", row(file))).unwrap_or_default();
+            under(&mut out, &format!("FAILED {file}{}\n{}", row(&test.name), body(&test.printed, &problem(p), Cut::Command)));
         }
     }
-    under(&mut out, &format!("{} passed, {bad} failed", list.len() - bad));
+    let refused = if refused == 0 { String::new() } else { format!(", {refused} file{} refused", if refused == 1 { "" } else { "s" }) };
+    under(&mut out, &format!("{} passed, {bad} failed{refused}", list.len() - bad));
     out
 }
 
-pub fn tested_json(list: &[Tested]) -> Json {
+pub fn tested_json(list: &[Tested], refused: &[Failure]) -> Json {
     let tests = list.iter().map(|t| {
         let mut out = json!({"name": t.name, "ok": t.problem.is_none()});
+        if let Some(file) = &t.file {
+            out["file"] = file.as_str().into();
+        }
         if let Some(p) = &t.problem {
             out["error"] = problem_json(p);
             out["printed"] = t.printed.clone().into();
         }
         out
     });
-    json!({"ok": list.iter().all(|t| t.problem.is_none()), "tests": tests.collect::<Vec<_>>()})
+    let ok = refused.is_empty() && list.iter().all(|t| t.problem.is_none());
+    let mut out = json!({"ok": ok, "tests": tests.collect::<Vec<_>>()});
+    if !refused.is_empty() {
+        let errors = refused.iter().flat_map(|failure| match failed_json(failure)["errors"].take() {
+            Json::Array(errors) => errors,
+            _ => vec![],
+        });
+        out["errors"] = errors.collect::<Vec<_>>().into();
+    }
+    out
 }
 
 #[cfg(test)]
@@ -510,10 +525,10 @@ mod tests {
 
     #[test]
     fn results_of_tests() {
-        let test = |name: &str, problem| Tested { name: name.into(), printed: vec!["seen".into()], problem };
+        let test = |name: &str, problem| Tested { file: None, name: name.into(), printed: vec!["seen".into()], problem };
         let list = [test("good", None), test("bad", Some(a_problem()))];
-        assert_eq!(tested(&list), "FAILED bad\nseen\nR003 7:12 no field \"sise\" in {name, size}\nlet x = j.sise;\n1 passed, 1 failed");
-        assert_eq!(tested(&[]), "0 passed, 0 failed");
-        assert_eq!(tested_json(&list)["ok"], false);
+        assert_eq!(tested(&list, 0), "FAILED bad\nseen\nR003 7:12 no field \"sise\" in {name, size}\nlet x = j.sise;\n1 passed, 1 failed");
+        assert_eq!(tested(&[], 0), "0 passed, 0 failed");
+        assert_eq!(tested_json(&list, &[])["ok"], false);
     }
 }

@@ -29,3 +29,6 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - Programs call functions of the libraries of the system: `extern "user32" { fn GetSystemMetrics(index: i32) -> i32; }` with `needs lib("user32")` and the option `--allow-lib=user32`, on Windows and Linux with x86-64. An
   allowed library can do everything that you can, and a wrong declaration can crash the program. Section 5 of `SPEC.md` has the types. **Breaking:** `Ptr` is a type now, so a `struct` or `enum` needs another name.
 - `exec` always gives all that a program wrote before it ended. On a busy computer the output could be empty or cut, without an error. Of very long output the middle is still left out, and a line says so. A program that stays in the background still holds a run up for a second at most.
+- `tanda test` runs the tests of a program that declares more than you allowed, such as `needs net("api.x.com")`. A use that is not allowed is still refused, when a test comes to it, and the message names the option. Such a test fails
+  also when a `try` catches the error. Running a program, `--plan` and the MCP server refuse it before it begins, as before.
+- `tanda test` takes several files and folders: `tanda test .` runs the tests of every `.tanda` file of the project.
