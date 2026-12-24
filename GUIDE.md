@@ -23,6 +23,7 @@ big(rows, 1000)
 ```
 
 - Declarations (`needs const struct enum fn extern test`) in any order, then statements. The last expression without `;` is the result. No `main`.
+- `fn f(a: Str, n: Int = 2)`: the last parameters may have a constant as their value. Arguments have no names.
 - `use "lib/a.tanda";` brings the `fn struct enum const extern` of another file of the project. The path begins at the file that has the `use`. Such a file has declarations only.
 - `needs` says what a program touches: `write("folder or file")`, `exec("git")`, `net("api.github.com")`, `env("HOME")`, `lib("user32")`. Without arguments it covers everything the user allows.
   Reading inside the project needs nothing. When it is missing, the error shows the line to add.

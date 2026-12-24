@@ -21,6 +21,9 @@ fn says_what_was_expected() {
     one("match x { 1 2 }", "P001 1:13 expected `=>`, found `2`");
     one("Row { a = 1 }", "P001 1:9 expected `:` after the name of a field fix: :");
     one("fn f() : Int { 1 }", "P001 1:8 expected `->`");
+    one("fn f(a: Int = 1, b: Int) { }\nf();", "P001 1:24 expected `=` and a value for `b`, like the parameter before it, found `)`");
+    one("fn f(a: Int = ) { }\nf();", "P001 1:15 expected a value, found `)`");
+    one("fn f(a = 1) { }", "P001 1:8 expected `:` and the type of `a`, found `=`");
 }
 
 #[test]

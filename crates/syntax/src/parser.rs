@@ -803,6 +803,7 @@ impl<'a> Parser<'a> {
         if !self.is("(") {
             return Err(self.unexpected("`(`"));
         }
+        let mut defaults = vec![];
         let (params, _) = self.list(")", |p| {
             while p.is("&") || p.is("mut") {
                 p.bump();
@@ -816,7 +817,13 @@ impl<'a> Parser<'a> {
                 return Err(p.unexpected(&format!("`:` and the type of `{}`", name.text)));
             }
             p.bump();
-            Ok((name, p.type_()?))
+            let ty = p.type_()?;
+            if p.eat("=") {
+                defaults.push(p.expr()?);
+            } else if !defaults.is_empty() {
+                return Err(p.unexpected(&format!("`=` and a value for `{}`, like the parameter before it", name.text)));
+            }
+            Ok((name, ty))
         })?;
         if self.is(":") {
             let diag = Diag::new("P001", self.span(), "expected `->` before the type of the result").fix(self.span(), " ->");
@@ -836,7 +843,7 @@ impl<'a> Parser<'a> {
         }
         let body = self.block()?;
         let span = self.since(start);
-        self.program.funcs.push(FnDecl { name, params, result, requires, ensures, body, span });
+        self.program.funcs.push(FnDecl { name, params, defaults, result, requires, ensures, body, span });
         Ok(())
     }
 }

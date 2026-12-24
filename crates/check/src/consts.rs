@@ -8,10 +8,17 @@ use tanda_core::value::{Key, Map};
 use tanda_core::{Diag, Value};
 
 /// Literals, and operators, lists, maps, records and cases of enums built from them.
-pub fn eval(e: &Expr) -> Result<Value, Diag> {
+/// `what` begins the message when it is anything else.
+pub fn eval(e: &Expr, what: &str) -> Result<Value, Diag> {
+    let eval = |e: &Expr| eval(e, what);
     let all = |items: &[Expr]| items.iter().map(eval).collect::<Result<Vec<_>, _>>();
-    let no =
-        || Diag::new("C023", e.span, "a const is a literal, or built from literals and other constants with operators: use let, or a fn");
+    let no = || {
+        Diag::new(
+            "C023",
+            e.span,
+            format!("{what} is a literal, or built from literals and other constants with operators: use let, or a fn"),
+        )
+    };
     let big = || Diag::new("C023", e.span, "this number does not fit in Int");
     Ok(match &e.kind {
         ExprKind::Const(v) => v.clone(),

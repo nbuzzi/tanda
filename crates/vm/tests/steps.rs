@@ -40,6 +40,8 @@ fn every_rule() {
         // Calls
         ("same(1);", 1),
         ("same(same(1));", 2),
+        // What a call leaves out costs nothing.
+        ("fn some(n: Int, xs: [Int] = [1, 2, 3], t: Str = \"abc\") -> Int { n } some(1);", 1),
         ("let f = |x: Int| x; f(1) + f(2);", 2),
         ("let f = same; f(1);", 1),
         // Of a library: one for the call, and the weight of what is lent, before it runs

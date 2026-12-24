@@ -64,6 +64,8 @@ pub struct ExternDecl {
 pub struct FnDecl {
     pub name: Name,
     pub params: Vec<(Name, TypeExpr)>,
+    /// The values of the last parameters, for calls that leave them out: `fn f(a: Int, b: Int = 2)`
+    pub defaults: Vec<Expr>,
     /// None is the unit type.
     pub result: Option<TypeExpr>,
     pub requires: Vec<Expr>,

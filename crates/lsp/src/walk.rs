@@ -144,6 +144,7 @@ pub fn move_spans(p: &mut Program, to: &dyn Fn(Span) -> Span) {
             name.span = to(name.span);
             move_node(Node::Type(ty), to);
         }
+        f.defaults.iter_mut().for_each(|e| move_node(Node::Expr(e), to));
         f.result.iter_mut().for_each(|t| move_node(Node::Type(t), to));
         f.requires.iter_mut().chain(&mut f.ensures).for_each(|e| move_node(Node::Expr(e), to));
         move_node(Node::Block(&mut f.body), to);

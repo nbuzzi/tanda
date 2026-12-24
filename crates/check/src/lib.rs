@@ -39,6 +39,8 @@ pub fn check_all(program: &ast::Program, sources: &Sources) -> Result<hir::Progr
 pub(crate) struct Sig {
     pub name: String,
     pub params: Vec<(String, Type)>,
+    /// The values of the last parameters, for calls that leave them out, and how they are written
+    pub defaults: Vec<(Value, String)>,
     pub result: Type,
 }
 
@@ -119,11 +121,24 @@ impl<'a> Cx<'a> {
                 params.push((name.text.clone(), self.type_of(ty, false)));
             }
             let result = f.result.as_ref().map_or(Type::Unit, |t| self.type_of(t, false));
-            self.sigs.push(Sig { name: f.name.text.clone(), params, result });
+            // How many there are has to be known before the first call is looked at.
+            let defaults = vec![(Value::Unit, "...".into()); f.defaults.len()];
+            self.sigs.push(Sig { name: f.name.text.clone(), params, defaults, result });
         }
         self.check_wants();
         for c in &p.consts {
             self.constant(&c.name.text, c.name.span);
+        }
+        for (i, f) in p.funcs.iter().enumerate() {
+            let needed = f.params.len() - f.defaults.len();
+            for (k, e) in f.defaults.iter().enumerate() {
+                let ty = self.sigs[i].params[needed + k].1.clone();
+                let what = "the value of a parameter";
+                let (value, _) = self.fixed(e, what, |_| Some(ty)).unwrap_or((Value::Unit, Type::Never));
+                let text = self.text(e.span);
+                let text = if text.contains('\n') || text.chars().count() > 40 { "..." } else { text }.to_string();
+                self.sigs[i].defaults[k] = (value, text);
+            }
         }
 
         let mut uses = effects::Uses::default();
@@ -349,31 +364,37 @@ impl<'a> Cx<'a> {
             Constant::Todo(decl) => *decl,
         };
         self.consts.insert(key, Constant::Open);
+        let ty = |cx: &mut Self| decl.ty.as_ref().map(|ty| cx.type_of(ty, true));
+        let done = self.fixed(&decl.value, "a const", ty).unwrap_or((Value::Unit, Type::Never));
+        self.consts.insert(key, Constant::Done(done.0.clone(), done.1.clone()));
+        Some(done)
+    }
+
+    /// The value of a constant expression, which nobody has to run. `what` it is for the message.
+    fn fixed(&mut self, e: &ast::Expr, what: &str, ty: impl FnOnce(&mut Self) -> Option<Type>) -> Option<(Value, Type)> {
         let outer = std::mem::take(&mut self.f);
         let before = self.errors.len();
         let ret = self.fresh();
         self.enter(typing::Kind::Const, ret);
-        let mut value = match &decl.ty {
+        let mut value = match ty(self) {
             Some(ty) => {
-                let ty = self.type_of(ty, true);
-                let value = self.check(&decl.value, &ty);
+                let value = self.check(e, &ty);
                 hir::Expr { ty, ..value }
             }
-            None => self.expr(&decl.value, None),
+            None => self.expr(e, None),
         };
         self.leave();
         self.close(before);
         self.settle(&mut value, 0);
-        let mut done = (Value::Unit, Type::Never);
+        let mut done = None;
         if self.errors.len() == before {
-            match consts::eval(&value) {
-                Ok(v) => done = (v, value.ty),
+            match consts::eval(&value, what) {
+                Ok(v) => done = Some((v, value.ty)),
                 Err(diag) => self.errors.push(diag),
             }
         }
         self.f = outer;
-        self.consts.insert(key, Constant::Done(done.0.clone(), done.1.clone()));
-        Some(done)
+        done
     }
 
     pub fn is_constant(&self, name: &str) -> bool {

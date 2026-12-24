@@ -24,6 +24,26 @@ nada.
 
 Las funciones pueden estar en cualquier lugar del archivo, antes o después de usarlas, y pueden llamarse a sí mismas y entre ellas. Dos con el mismo nombre son un error.
 
+## Parámetros que se pueden omitir
+
+Los últimos parámetros pueden tener un valor. Una llamada que los omite, desde el final, lo recibe.
+
+```tanda
+fn line(name: Str, width: Int = 8, fill: Str = ".") -> Str {
+  name + fill.repeat(width - name.len())
+}
+
+[line("disk"), line("net", 5), line("cpu", 6, "-")]
+```
+
+```text output
+disk....
+net..
+cpu---
+```
+
+El valor es lo que puede ser un `const`: un literal, o algo armado con literales y constantes. Cuando pasás la función como un valor, tiene todos sus parámetros.
+
 ## El punto
 
 `x.f(y)` es `f(x, y)` para todas tus funciones. Así una cadena se lee de izquierda a derecha:
@@ -217,7 +237,7 @@ xs[0]
 ## Lo que no hay
 
 - No hay funciones genéricas propias: escribí el tipo que necesitás. Las funciones incluidas sirven para todos los tipos.
-- No hay parámetros opcionales ni con nombre. Pasá un registro cuando son muchos.
+- No hay argumentos con nombre. Pasá un registro cuando son muchos.
 - No hay `impl` ni traits. El punto ya te deja escribir `shape.area()` para una función `area(s: Shape)`.
 - No hay paquetes ni rutas de búsqueda: `use` toma un archivo del proyecto, y nada viene de la red. `use std::fs;` sin comillas se acepta y no hace nada.
 

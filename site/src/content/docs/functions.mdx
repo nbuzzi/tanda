@@ -24,6 +24,26 @@ nothing back.
 
 Functions may stand anywhere in the file, before or after they are used, and may call themselves and each other. Two with one name are an error.
 
+## Parameters that may be left out
+
+The last parameters can have a value. A call that leaves them out, from the end, gets it.
+
+```tanda
+fn line(name: Str, width: Int = 8, fill: Str = ".") -> Str {
+  name + fill.repeat(width - name.len())
+}
+
+[line("disk"), line("net", 5), line("cpu", 6, "-")]
+```
+
+```text output
+disk....
+net..
+cpu---
+```
+
+The value is what a `const` may be: a literal, or built from literals and constants. When you pass the function as a value, it has all of its parameters.
+
 ## The dot
 
 `x.f(y)` is `f(x, y)` for every function of yours. So a chain reads from left to right:
@@ -217,7 +237,7 @@ xs[0]
 ## What there is not
 
 - No generic functions of your own: write the type that you need. The builtin functions work on every type.
-- No optional or named parameters. Pass a record when there are many.
+- No named arguments. Pass a record when there are many.
 - No `impl` and no traits. The dot already lets you write `shape.area()` for a function `area(s: Shape)`.
 - No packages and no search paths: `use` takes a file of the project, and nothing comes from the network. `use std::fs;` without quotes is accepted and does nothing.
 

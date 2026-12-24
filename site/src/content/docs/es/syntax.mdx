@@ -433,7 +433,8 @@ clamp(12, 0, 10)
 ```
 
 - `x.f(y)` es `f(x, y)` si ningún método se llama `f`. Por eso acá también funciona `12.clamp(0, 10)`.
-- No hay valores por defecto, ni argumentos con nombre, ni funciones con el mismo nombre y otros parámetros.
+- Los últimos parámetros pueden tener un valor, para las llamadas que los omiten: `fn hi(name: Str, times: Int = 2)`. Es un literal, o se arma con literales y constantes, como en `const`.
+- No hay argumentos con nombre, ni funciones con el mismo nombre y otros parámetros.
 - Los parámetros no cambian. Escribí primero `let mut n = n;`.
 - Las funciones se pueden llamar a sí mismas y entre ellas.
 

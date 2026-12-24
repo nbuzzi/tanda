@@ -461,6 +461,20 @@ f().len()
 C021 3:5 Ptr has no method "len": it is one of Str
 f().len()
 
+=== C022 an argument that has no value of its own
+fn hi(name: Str, times: Int = 2) -> Str { name.repeat(times) }
+hi()
+--- 2
+C022 2:1 hi takes 1 to 2 arguments (name: Str, times: Int = 2), found 0
+hi()
+
+=== C022 arguments have no names
+fn hi(name: Str, times: Int = 2) -> Str { name.repeat(times) }
+hi("a", times = 3)
+--- 2
+C022 2:9 arguments have no names: leave out times = and write them in the order of the parameters
+hi("a", times = 3)
+
 === C050 a value out of a for
 let found = for x in [1, 2] { if x > 1 { break x; } };
 --- 2
