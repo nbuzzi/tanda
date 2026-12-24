@@ -4,6 +4,8 @@ use crate::memory::system::{ALL, OUT};
 use crate::memory::{Memory, FIRST, LAST, SIZES, STEP};
 use std::collections::BTreeMap;
 
+/// Which bytes are looked at. Miri is slow, so it gets only some, and fewer steps everywhere.
+const STRIDE: usize = if cfg!(miri) { 29 } else { 1 };
 /// The largest small block
 const SMALL: usize = SIZES * STEP;
 
@@ -61,12 +63,14 @@ impl Model {
             Model::check(p, mark, n.min(size));
         }
         self.marks += 1;
-        (0..size).for_each(|i| unsafe { p.add(i).write(byte(self.marks, i)) });
+        // All of it, so that Miri knows when it is too much
+        unsafe { std::ptr::write_bytes(p, 0, size) };
+        (0..size).step_by(STRIDE).for_each(|i| unsafe { p.add(i).write(byte(self.marks, i)) });
         self.used.push(Block { p, size, mark: self.marks });
         self.counts();
     }
     fn check(p: *mut u8, mark: usize, n: usize) {
-        let wrong = (0..n).find(|i| unsafe { p.add(*i).read() } != byte(mark, *i));
+        let wrong = (0..n).step_by(STRIDE).find(|i| unsafe { p.add(*i).read() } != byte(mark, *i));
         assert_eq!(wrong, None, "a byte of {n} at {p:?} changed");
     }
     fn counts(&self) {
@@ -135,10 +139,10 @@ fn times(all: usize, miri: usize) -> usize {
 
 #[test]
 fn random_sequences() {
-    for seed in 0..times(12, 6) as u64 {
+    for seed in 0..times(12, 4) as u64 {
         let (mut random, mut model) = (Random(seed), Model::new(seed % 4 == 3));
         let most = [5, 100, 1000][seed as usize % 3];
-        for _ in 0..times(3000, 300) {
+        for _ in 0..times(3000, 80) {
             assert!(model.step(&mut random, most));
         }
         model.end();
@@ -148,17 +152,18 @@ fn random_sequences() {
 /// The system has less and less, and then enough again.
 #[test]
 fn random_sequences_without_memory() {
-    for seed in 0..times(12, 6) as u64 {
-        let (mut random, mut model, mut refused) = (Random(seed), Model::new(seed % 4 == 3), 0);
-        for _ in 0..times(100, 10) {
-            ALL.set(random.below(400_000));
+    let mut refused = 0;
+    for seed in 0..times(12, 4) as u64 {
+        let (mut random, mut model) = (Random(seed), Model::new(seed % 4 == 3));
+        for _ in 0..times(100, 5) {
+            ALL.set(random.below(times(400_000, 40_000)));
             refused += (0..30).filter(|_| !model.step(&mut random, 500)).count();
         }
-        assert!(refused > 0);
         ALL.set(usize::MAX);
         assert!((0..100).all(|_| model.step(&mut random, 500)));
         model.end();
     }
+    assert!(refused > 100, "{refused}");
 }
 
 #[test]
@@ -256,7 +261,7 @@ fn the_same_memory_again() {
         assert_eq!(memory.resize(p, 33, 48), p);
         assert_eq!((memory.blocks(), memory.bytes()), (1, 48));
         memory.free(p, 48);
-        for i in 0..times(100_000, 1000) {
+        for i in 0..times(100_000, 100) {
             let again = memory.alloc(33 + i % 16);
             assert_eq!(again, p);
             memory.free(again, 33 + i % 16);
@@ -283,7 +288,7 @@ fn everything_goes_back_at_the_end() {
     for keep in [false, true] {
         let mut model = Model::new(keep);
         let mut random = Random(7);
-        for _ in 0..times(3000, 300) {
+        for _ in 0..times(3000, 80) {
             assert!(model.step(&mut random, 300));
         }
         let said = format!("{} blocks with {} bytes were not freed", model.memory.blocks(), model.memory.bytes());
