@@ -652,6 +652,25 @@ mod signals {
         }
     }
 
+    /// B writes while the program that A started still runs.
+    #[test]
+    fn undo_of_two_runs_that_overlap() {
+        let dir = project();
+        put(dir.path(), "x", "0\n");
+        let code = "needs write, exec\nwrite(\"x\", \"a\\n\"); exec(\"sh\", [\"-c\", \"touch started; until [ -e go ]; do sleep 0.02; done\"]); write(\"z\", \"a\");";
+        let mut a = stays(dir.path(), code);
+        wait_for(&dir.path().join("started"));
+        assert_eq!(tanda(dir.path(), &["-e", "needs write\nwrite(\"x\", \"b\\n\"); write(\"y\", \"b\");"]).code, 0);
+        put(dir.path(), "go", "");
+        assert!(a.wait().unwrap().success());
+        let first = tanda(dir.path(), &["undo", "--json"]);
+        assert!(first.code == 0 && first.out.contains("\"note\":\"note: 1 newer run was passed over"), "{} {}", first.out, first.err);
+        assert_eq!((get(dir.path(), "x"), dir.path().join("y").exists()), ("a\n".into(), false));
+        let second = tanda(dir.path(), &["undo"]);
+        assert_eq!(second.code, 0, "{}", second.err);
+        assert_eq!((get(dir.path(), "x"), dir.path().join("z").exists()), ("0\n".into(), false));
+    }
+
     /// Two files that only change together, and the run is killed at any moment.
     #[test]
     fn a_killed_run_leaves_whole_files_and_undo_works() {

@@ -110,6 +110,13 @@ pub enum Was {
 }
 
 impl Was {
+    fn agrees(&self, seal: &Seal) -> bool {
+        match self {
+            Was::Missing => *seal == Seal::Missing,
+            Was::Dir => *seal == Seal::Dir,
+            Was::Kept { seal: old, .. } => old.agrees(seal),
+        }
+    }
     fn holds(&self, path: &Path) -> bool {
         match self {
             Was::Missing => Seal::Missing.holds(path),
@@ -129,6 +136,12 @@ pub struct Entry {
     /// The rights of a folder that goes away, on Unix
     #[serde(default)]
     mode: Option<u32>,
+    /// The number of the change among all changes of all runs. Runs of before have 0, and then the number of the run counts.
+    #[serde(default)]
+    at: u64,
+    /// Someone else changed the path after the change of this run before
+    #[serde(default)]
+    foreign: bool,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -146,6 +159,9 @@ struct Journal {
     /// Somebody was told so.
     #[serde(default)]
     told: bool,
+    /// The number of its last change, as in the entries, which are gone when it was too large
+    #[serde(default)]
+    last: u64,
 }
 
 impl Journal {
@@ -226,11 +242,7 @@ impl Run {
                 let _ = look_at_cut(&self.root, &run); // without an answer it stays
             }
         }
-        // Later ones have a larger number, also when the clock stands still or goes back. It begins with the time only so that numbers
-        // of runs that were removed do not come again.
-        let last = runs(&self.root)?.last().and_then(|run| number_of(run.file_name()?.to_str()?)).unwrap_or(0);
-        let next = last.checked_add(1).ok_or_else(|| io::Error::other("the numbers for its runs are used up, so delete this folder"))?;
-        let number = disk::now().max(next);
+        let number = next_number(&self.root)?;
         let folder = all.join(format!("{number:020}-{}", std::process::id()));
         fs::create_dir(&folder)?;
         trouble::point();
@@ -292,9 +304,18 @@ impl Run {
         };
         let same = |yes: bool, path: &Path| if yes { Ok(()) } else { Err((path.to_path_buf(), None)) };
         let journal = self.root.join(FOLDER);
+        let again = if self.is_open() { Some(next_number(&self.root).map_err(at(&journal))?) } else { None };
         let folder = self.open().map_err(at(&journal))?;
+        let now = again.or_else(|| number_of(folder.file_name()?.to_str()?)).unwrap_or(0);
         let (root, mut number) = (self.root.clone(), self.numbers);
-        let entry = |path: &Path, before, after| Entry { path: path.strip_prefix(&root).unwrap_or(path).into(), before, after, mode: None };
+        let entry = |path: &Path, before, after| Entry {
+            path: path.strip_prefix(&root).unwrap_or(path).into(),
+            before,
+            after,
+            mode: None,
+            at: now,
+            foreign: false,
+        };
         let mut keep = |seal: &Seal| {
             number += 1;
             (Was::Kept { number, seal: seal.clone() }, folder.join(number.to_string()))
@@ -345,6 +366,16 @@ impl Run {
             }
         }
         *entries = steps.iter().map(|(_, entry)| entry.clone()).collect();
+        for i in 0..entries.len() {
+            let path = &entries[i].path;
+            if entries[..i].iter().any(|e| e.path == *path) {
+                continue; // a folder and then a file, in one step
+            }
+            let left = self.journal.later.iter().find(|(p, _)| p == path).map(|(_, seal)| seal);
+            let last = left.or_else(|| self.journal.entries.iter().rev().find(|e| e.path == *path).map(|e| &e.after));
+            entries[i].foreign = last.is_some_and(|last| !entries[i].before.agrees(last));
+        }
+        self.journal.last = now;
         self.journal.later.retain(|(path, _)| !entries.iter().any(|e| e.path == *path));
         self.journal.entries.extend(entries.iter().cloned());
         trouble::step().and_then(|_| self.save()).map_err(at(&journal))?;
@@ -446,7 +477,7 @@ impl Run {
         self.journal.bytes = Some(bytes);
         let fits = bytes <= BYTES;
         if !fits {
-            self.journal = Journal { dropped: true, bytes: Some(0), ..Default::default() };
+            self.journal = Journal { dropped: true, bytes: Some(0), last: self.journal.last, ..Default::default() };
         }
         if self.lasting {
             self.settle();
@@ -499,6 +530,54 @@ fn runs(root: &Path) -> io::Result<Vec<PathBuf>> {
     }
     out.sort();
     Ok(out)
+}
+
+/// A run with its journal, when that can be read
+struct Kept {
+    folder: PathBuf,
+    /// The number of the run, and of its last change
+    first: u64,
+    last: u64,
+    journal: io::Result<Journal>,
+}
+
+impl Kept {
+    /// The numbers of the first and the last change of this path, when the run changed it
+    fn changes(&self, path: &Path) -> Option<(u64, u64)> {
+        let at = paths::key(path);
+        let entries = self.journal.as_ref().ok()?.entries.iter().filter(|e| paths::key(&e.path) == at);
+        let numbers: Vec<u64> = entries.map(|e| if e.at == 0 { self.first } else { e.at }).collect();
+        Some((*numbers.iter().min()?, *numbers.iter().max()?))
+    }
+    /// Is this path on the disk now as this run left it?
+    fn left(&self, root: &Path, path: &Path) -> bool {
+        let at = paths::key(path);
+        let Ok(journal) = &self.journal else { return false };
+        let later = journal.later.iter().find(|(p, _)| paths::key(p) == at).map(|(_, seal)| seal);
+        let last = journal.entries.iter().rev().find(|e| paths::key(&e.path) == at).map(|e| &e.after);
+        later.into_iter().chain(last).any(|seal| seal.holds(&root.join(path)).unwrap_or(false))
+    }
+}
+
+/// The runs in the order of their last change, oldest first.
+fn kept(root: &Path) -> io::Result<Vec<Kept>> {
+    let read = |folder: PathBuf| {
+        let first = folder.file_name().and_then(|name| number_of(name.to_str()?)).unwrap_or(0);
+        let journal = load(&folder);
+        let last = journal.as_ref().map_or(0, |j| j.last).max(first);
+        Kept { folder, first, last, journal }
+    };
+    let mut all: Vec<Kept> = runs(root)?.into_iter().map(read).collect();
+    all.sort_by_key(|run| run.last);
+    Ok(all)
+}
+
+/// Later changes have a larger number, also when the clock stands still or goes back. It begins with the time only so that numbers of runs
+/// that were removed do not come again. Only under the lock of the project.
+fn next_number(root: &Path) -> io::Result<u64> {
+    let last = kept(root)?.last().map_or(0, |run| run.last);
+    let next = last.checked_add(1).ok_or_else(|| io::Error::other("the numbers for its runs are used up, so delete this folder"))?;
+    Ok(disk::now().max(next))
 }
 
 /// The number of a run, by the name of its folder: 20 digits, `-`, and the number of the process.
@@ -565,8 +644,8 @@ fn look_at_cut(root: &Path, run: &Path) -> io::Result<()> {
 fn prune(root: &Path, just: &Path) -> io::Result<Option<String>> {
     let (mut count, mut bytes) = (0, 0);
     let (mut cut, mut cut_bytes, mut new) = (0, 0, vec![]);
-    let runs = runs(root)?;
-    for run in std::iter::once(just).chain(runs.iter().rev().map(PathBuf::as_path).filter(|run| *run != just)) {
+    let runs = kept(root)?;
+    for run in std::iter::once(just).chain(runs.iter().rev().map(|run| run.folder.as_path()).filter(|run| *run != just)) {
         if in_use(run) {
             continue;
         }
@@ -626,7 +705,8 @@ fn compare(root: &Path, entries: &[Entry], later: &HashMap<&Path, &Seal>) -> (Ve
         let full = root.join(path);
         let is = |seal: &Seal| seal.holds(&full).unwrap_or(false);
         let was = |entry: &Entry| entry.before.holds(&full);
-        let last = later.get(path).copied().or(entries.last().map(|e| &e.after)).is_some_and(is);
+        // What came later may be of another run, which was taken back since.
+        let last = later.get(path).copied().is_some_and(is) || entries.last().is_some_and(|e| is(&e.after));
         // Asked in this order, because two files can have the same length and time.
         if was(entries[0]) && !(last && matches!(entries[0].before, Was::Kept { .. })) {
             continue;
@@ -708,58 +788,91 @@ pub struct Undone {
     pub back: Option<PathBuf>,
 }
 
-/// Takes back the last run that wrote, or nothing. `look` sees the files before anything happens.
-pub fn undo<T>(root: &Path, going: Going, look: impl FnOnce(&[Undone]) -> T) -> Result<T, Error> {
+/// Takes back the last run that wrote, or nothing. `look` sees the files before anything happens. The second result is a note about newer
+/// runs that stay.
+///
+/// Runs may overlap. A run is passed over only when another one that is still here changed one of its files after it, so that this one
+/// has to be taken back first. A file that anybody else changed is a reason to do nothing: an older run is not what was asked for.
+pub fn undo<T>(root: &Path, going: Going, look: impl FnOnce(&[Undone]) -> T) -> Result<(T, Option<String>), Error> {
     let fail = |msg: String| Err(Error::new("R010", msg));
     let broken = |e: io::Error| failure("read", FOLDER, &e);
     let none = || fail("there is no run to take back".into());
+    let list = |paths: &[&Path]| paths.iter().take(10).map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ");
     if runs(root).map_err(broken)?.is_empty() {
         return none();
     }
     let _lock = Lock::take(root, going)?;
-    let mut found = runs(root).map_err(broken)?;
-    let (run, mut journal) = loop {
-        let Some(run) = found.pop() else { return none() };
-        if in_use(&run) {
+    let mut all = kept(root).map_err(broken)?;
+    // The files of the newer runs that stay, and those that keep them there
+    let (mut stay, mut shared, mut passed) = (BTreeSet::new(), BTreeSet::new(), 0);
+    let mut at = all.len();
+    let (run, states) = loop {
+        if at == 0 {
+            let shared: Vec<&Path> = shared.iter().map(PathBuf::as_path).collect();
+            return match passed {
+                0 => none(),
+                _ => fail(format!("nothing was taken back, because two runs changed this at the same time: {}", list(&shared))),
+            };
+        }
+        at -= 1;
+        let run = &all[at];
+        if in_use(&run.folder) {
             return fail("a program is still running in this project".into());
         }
-        match load(&run) {
-            Ok(journal) => break (run, journal),
+        let journal = match &run.journal {
+            Ok(journal) => journal,
             // It was cut before it changed anything.
-            Err(e) if e.kind() == io::ErrorKind::NotFound => fs::remove_dir_all(&run).map_err(broken)?,
-            Err(e) => return Err(broken(e)),
-        }
-    };
-    if journal.dropped {
-        return fail("the last run changed more than 200 MB, and that is not kept".into());
-    }
-    // The journal is a file like any other, and could have come with a project from somewhere: it must not lead out of it.
-    let plain = |p: &Path| p.components().all(|c| matches!(c, Component::Normal(_)));
-    if let Some(entry) = journal.entries.iter().find(|e| !plain(&e.path) || paths::is_journal(root, &root.join(&e.path))) {
-        return fail(format!("the last run also changed {}, outside of the project, and undo does not go there", entry.path.display()));
-    }
-    let later = journal.later.iter().map(|(p, s)| (p.as_path(), s)).collect();
-    let (states, changed) = compare(root, &journal.entries, &later);
-    if !changed.is_empty() {
-        let names: Vec<String> = changed.iter().take(10).map(|p| paths::shown(root, p)).collect();
-        let mut msg = format!("nothing was taken back, because this changed after the run: {}", names.join(", "));
-        if journal.bytes.is_none() {
-            let mut kept = vec![];
-            for entry in &journal.entries {
-                let Was::Kept { number, .. } = &entry.before else { continue };
-                let copy = run.join(number.to_string());
-                if kept.len() < 10 && copy.exists() {
-                    kept.push(format!("{} ({})", paths::shown(root, &copy), entry.path.display()));
-                }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                fs::remove_dir_all(&run.folder).map_err(broken)?;
+                all.remove(at);
+                continue;
             }
-            msg.push_str(&format!(
-                ". That run was cut in the middle, and its old contents are here: {}; copy what you need, and then delete {}",
-                kept.join(", "),
-                paths::shown(root, &run)
-            ));
+            Err(e) => return fail(failure("read", FOLDER, &io::Error::new(e.kind(), e.to_string())).msg),
+        };
+        if journal.dropped {
+            return fail("the last run changed more than 200 MB, and that is not kept".into());
         }
-        return fail(msg);
-    }
+        // The journal is a file like any other, and could have come with a project from somewhere: it must not lead out of it.
+        let plain = |p: &Path| p.components().all(|c| matches!(c, Component::Normal(_)));
+        if let Some(entry) = journal.entries.iter().find(|e| !plain(&e.path) || paths::is_journal(root, &root.join(&e.path))) {
+            return fail(format!("the last run also changed {}, outside of the project, and undo does not go there", entry.path.display()));
+        }
+        let later = journal.later.iter().map(|(p, s)| (p.as_path(), s)).collect();
+        let (states, changed) = compare(root, &journal.entries, &later);
+        let after = |path: &Path| {
+            let first = run.changes(path).map_or(0, |(first, _)| first);
+            let is_after = |other: &&Kept| other.folder != run.folder && other.changes(path).is_some_and(|(_, last)| last > first);
+            all.iter().filter(is_after).collect::<Vec<_>>()
+        };
+        let changed = changed.iter().map(|path| path.strip_prefix(root).unwrap_or(path));
+        let mut open: Vec<&Path> = changed.filter(|path| !after(path).iter().any(|other| other.left(root, path))).collect();
+        open.extend(journal.entries.iter().filter(|e| e.foreign).map(|e| e.path.as_path()).filter(|path| after(path).is_empty()));
+        if !open.is_empty() {
+            open.sort();
+            open.dedup();
+            let mut msg = format!("nothing was taken back, because this changed after the run: {}", list(&open));
+            if journal.bytes.is_none() {
+                msg.push_str(&where_kept(root, &run.folder, journal));
+            }
+            return fail(msg);
+        }
+        let files: BTreeSet<&Path> = journal.entries.iter().map(|e| e.path.as_path()).collect();
+        let others: Vec<&Path> = files.iter().copied().filter(|path| !after(path).is_empty()).collect();
+        if others.is_empty() {
+            break (all.swap_remove(at), states);
+        }
+        passed += 1;
+        stay.extend(files.into_iter().map(PathBuf::from));
+        shared.extend(others.into_iter().map(PathBuf::from));
+    };
+    let Kept { folder: run, journal, .. } = run;
+    let mut journal = journal.map_err(broken)?;
+    let note = (passed > 0).then(|| {
+        let runs = if passed == 1 { "1 newer run was" } else { "some newer runs were" };
+        let stay: Vec<&Path> = stay.iter().map(PathBuf::as_path).collect();
+        let more = if stay.len() > 10 { format!(" and {} more", stay.len() - 10) } else { String::new() };
+        format!("note: {runs} passed over, because this one had changed the same files after that; what stays: {}{more}", list(&stay))
+    });
     let damaged =
         |s: &&State| matches!(&s.before, Was::Kept { number, seal } if !seal.is_copied(&run.join(number.to_string())).unwrap_or(false));
     if let Some(s) = states.iter().find(damaged) {
@@ -785,5 +898,19 @@ pub fn undo<T>(root: &Path, going: Going, look: impl FnOnce(&[Undone]) -> T) -> 
         return fail(format!("some files were not taken back, and undo can be run again: {}", list.join("; ")));
     }
     forget(&run).map_err(broken)?;
-    Ok(seen)
+    Ok((seen, note))
+}
+
+/// Where the old contents of a run are that was cut
+fn where_kept(root: &Path, run: &Path, journal: &Journal) -> String {
+    let mut kept = vec![];
+    for entry in &journal.entries {
+        let Was::Kept { number, .. } = &entry.before else { continue };
+        let copy = run.join(number.to_string());
+        if kept.len() < 10 && copy.exists() {
+            kept.push(format!("{} ({})", paths::shown(root, &copy), entry.path.display()));
+        }
+    }
+    let (kept, run) = (kept.join(", "), paths::shown(root, run));
+    format!(". That run was cut in the middle, and its old contents are here: {kept}; copy what you need, and then delete {run}")
 }

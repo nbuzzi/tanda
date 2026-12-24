@@ -1564,3 +1564,142 @@ fn a_program_that_saves_is_not_stuck_before_exec_either() {
     }
     assert_eq!(p.host.commit().unwrap_err().code, "R010");
 }
+
+/// A program is started and ends, so what is pending is on the disk.
+fn starts_one(host: &LocalHost) {
+    host.change().flush(&|| Ok(())).unwrap();
+    host.change().started_ended();
+}
+fn write(host: &LocalHost, path: &str, text: &str) {
+    host.call("write", &[Value::str(path), Value::str(text)], &[]).unwrap();
+}
+fn taken_back(p: &Project) -> Result<Option<String>, String> {
+    undo(&p.root, &|| Ok(())).map(|back| back.note).map_err(|e| e.msg)
+}
+
+#[test]
+fn undo_goes_by_the_last_change_of_runs_that_overlap() {
+    let p = Project::new(&[("x", "0"), ("y", "0"), ("old", "0")]);
+    write(&p.host, "old", "1");
+    p.commit();
+    let (a, b) = (open(&p.root, |_| {}), open(&p.root, |_| {}));
+    write(&a, "x", "a");
+    starts_one(&a);
+    write(&b, "y", "b");
+    b.commit().unwrap();
+    write(&a, "y", "a after b");
+    a.commit().unwrap();
+    for (x, y, old) in [("0", "b", "1"), ("0", "0", "1"), ("0", "0", "0")] {
+        assert_eq!(taken_back(&p), Ok(None));
+        assert_eq!((p.disk("x"), p.disk("y"), p.disk("old")), (x.into(), y.into(), old.into()));
+    }
+}
+
+#[test]
+fn undo_passes_over_a_run_only_for_another_run() {
+    let p = Project::new(&[("x", "0"), ("y", "0"), ("z", "0")]);
+    let (a, b) = (open(&p.root, |_| {}), open(&p.root, |_| {}));
+    write(&a, "x", "a");
+    starts_one(&a);
+    write(&b, "x", "b");
+    write(&b, "y", "b");
+    b.commit().unwrap();
+    write(&a, "z", "a");
+    a.commit().unwrap();
+    // A ended last, and B wrote `x` after it. So B goes first.
+    let note = taken_back(&p).unwrap().unwrap();
+    assert!(note.contains("passed over") && note.ends_with(": x, z"), "{note}");
+    assert_eq!((p.disk("x"), p.disk("y"), p.disk("z")), ("a".into(), "0".into(), "a".into()));
+    assert_eq!(taken_back(&p), Ok(None));
+    assert_eq!((p.disk("x"), p.disk("z")), ("0".into(), "0".into()));
+}
+
+#[test]
+fn undo_takes_back_no_older_run_after_a_change_by_hand() {
+    let p = Project::new(&[("a", "0"), ("b", "0")]);
+    write(&p.host, "a", "1");
+    p.ok("save", &[]);
+    write(&p.host, "b", "1");
+    p.ok("save", &[]);
+    put(&p.root.join("b"), b"by hand");
+    let e = taken_back(&p).unwrap_err();
+    assert!(e.contains("this changed after the run: b"), "{e}");
+    assert_eq!((p.disk("a"), p.disk("b")), ("1".into(), "by hand".into()));
+}
+
+#[test]
+fn undo_refuses_runs_that_are_in_each_others_way() {
+    let p = Project::new(&[("x", "0"), ("old", "0")]);
+    let (a, b) = (open(&p.root, |_| {}), open(&p.root, |_| {}));
+    write(&a, "x", "a");
+    starts_one(&a);
+    write(&b, "x", "b");
+    b.commit().unwrap();
+    write(&a, "x", "a again");
+    a.commit().unwrap();
+    let e = taken_back(&p).unwrap_err();
+    assert!(e.contains("two runs changed this at the same time") && e.contains(": x"), "{e}");
+    assert_eq!(p.disk("x"), "a again");
+}
+
+/// The run that would explain it is gone, or never did it.
+#[test]
+fn undo_refuses_what_nothing_explains() {
+    for again in [false, true] {
+        let mut p = Project::new(&[("x", "0"), ("z", "0")]);
+        let (a, b) = (open(&p.root, |_| {}), open(&p.root, |_| {}));
+        write(&a, "x", "a");
+        starts_one(&a);
+        write(&b, "x", "b");
+        b.commit().unwrap();
+        saves(&mut p, 25);
+        write(&a, if again { "x" } else { "z" }, "a");
+        a.commit().unwrap();
+        let e = taken_back(&p).unwrap_err();
+        assert!(e.ends_with(": x"), "{again} {e}");
+        assert_eq!(p.disk("x"), if again { "a" } else { "b" });
+    }
+}
+
+#[test]
+fn a_cut_run_explains_only_what_it_did() {
+    for by_hand in [false, true] {
+        let p = Project::new(&[("a", "0"), ("c", "0"), ("z", "0")]);
+        let (long, cut) = (open(&p.root, |_| {}), open(&p.root, |_| {}));
+        write(&long, if by_hand { "c" } else { "a" }, "long");
+        starts_one(&long);
+        let cut = Project { host: cut, root: p.root.clone(), dir: tempfile::tempdir().unwrap() };
+        cut_between(&cut, "cut");
+        if by_hand {
+            put(&p.root.join("c"), b"by hand"); // the cut run has it in its list, and did not come so far
+        }
+        write(&long, "z", "long");
+        long.commit().unwrap();
+        if by_hand {
+            let e = taken_back(&p).unwrap_err();
+            assert!(e.contains("this changed after the run: c"), "{e}");
+            continue;
+        }
+        let note = taken_back(&p).unwrap().unwrap();
+        assert!(note.ends_with(": a, z"), "{note}");
+        assert_eq!((p.disk("a"), p.disk("c")), ("long".into(), "0".into()));
+        assert_eq!(taken_back(&p), Ok(None));
+        assert_eq!((p.disk("a"), p.disk("z")), ("0".into(), "0".into()));
+    }
+}
+
+#[test]
+fn a_run_that_was_too_large_is_the_last_one_by_its_last_change() {
+    let p = Project::new(&[("x", "0"), ("y", "0")]);
+    // Sparse where the disk can do that.
+    fs::File::create(p.root.join("large")).unwrap().set_len(201 << 20).unwrap();
+    let (a, b) = (open(&p.root, |_| {}), open(&p.root, |_| {}));
+    write(&a, "x", "a");
+    starts_one(&a);
+    write(&b, "y", "b");
+    b.commit().unwrap();
+    a.call("remove", &[Value::str("large")], &[]).unwrap();
+    a.commit().unwrap();
+    assert!(taken_back(&p).unwrap_err().contains("200 MB"));
+    assert_eq!(p.disk("y"), "b");
+}
