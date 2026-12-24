@@ -3,6 +3,8 @@
 //!
 //! Plain data with positions instead of references, because this will be written in Tanda one day.
 pub mod abi;
+mod text;
+pub use text::{parse, print, print_func};
 
 /// A position in `Func::kinds`
 pub type Val = u32;
