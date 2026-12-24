@@ -1155,6 +1155,7 @@ mod tests {
         let mut peers = Peers::default();
         for i in 0..PEERS as u32 * 2 {
             peers.add((Ipv4Addr::from(i + 1), 9).into());
+            assert!(i == 0 || peers.known.contains_key(&Peers::key(&at(1))), "forgotten after {i} others, although it still sends");
             peers.add(at(1));
         }
         let knows = |a: SocketAddr| peers.known.contains_key(&Peers::key(&a));
