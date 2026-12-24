@@ -497,17 +497,31 @@ pub fn settle(value: &mut Value) -> Value {
 
 /// Faster than the way of the standard library, which has to know about widths and signs.
 pub fn decimal(out: &mut String, x: i64) {
+    /// The two digits of each number below 100
+    const PAIRS: &[u8; 200] = b"00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899";
     let (mut digits, mut at, mut left) = ([0u8; 20], 20, x.unsigned_abs());
-    loop {
+    while left >= 100 {
+        let pair = (left % 100) as usize * 2;
+        left /= 100;
+        at -= 2;
+        digits[at] = PAIRS[pair];
+        digits[at + 1] = PAIRS[pair + 1];
+    }
+    if left >= 10 {
+        at -= 2;
+        digits[at] = PAIRS[left as usize * 2];
+        digits[at + 1] = PAIRS[left as usize * 2 + 1];
+    } else {
         at -= 1;
-        digits[at] = b'0' + (left % 10) as u8;
-        left /= 10;
-        if left == 0 {
-            break;
-        }
+        digits[at] = b'0' + left as u8;
     }
     if x < 0 {
         out.push('-');
     }
-    out.push_str(std::str::from_utf8(&digits[at..]).unwrap_or_default());
+    out.reserve(digits.len() - at);
+    for digit in &digits[at..] {
+        // One by one, and so that the compiler sees a digit: then each is one byte of the text, and nothing has to make sure that
+        // together they are a text.
+        out.push(char::from(b'0' + (digit & 15).min(9)));
+    }
 }

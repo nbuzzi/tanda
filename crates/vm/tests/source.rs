@@ -217,6 +217,19 @@ fn a_key_that_was_just_asked_for() {
     }
 }
 
+/// A whole number in a text has the digits that Rust gives it, for every count of digits and both signs.
+#[test]
+fn whole_numbers_in_a_text() {
+    let mut numbers = vec![0i64, 7, 9, 10, 11, 99, 100, 101, 999, 1000, 4096, 65535, 1234567, 99999999, 100000000];
+    numbers.extend((0..=18).flat_map(|n| [10i64.pow(n) - 1, 10i64.pow(n), 10i64.pow(n) + 1, 7 * 10i64.pow(n) + 5]));
+    numbers.extend([i64::MAX, i64::MAX - 1, i64::MAX / 10]);
+    for x in numbers {
+        let source = format!("let a = {x}; let b = -a; let c = -1 - a; f\"{{a}} {{b}}|{{c}}{{a}}\"");
+        assert_eq!(show(&source), format!("{x} {}|{}{x}", -x, -1 - x), "{source}");
+    }
+    assert_eq!(show("let a = -9223372036854775807 - 1; f\"<{a}>\" + f\"{a}\""), "<-9223372036854775808>-9223372036854775808");
+}
+
 #[test]
 fn an_expression_as_deep_as_the_parser_allows() {
     let source = format!("let one = 1; {}", vec!["one"; 190].join(" + "));
