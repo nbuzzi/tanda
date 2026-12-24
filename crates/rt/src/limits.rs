@@ -37,6 +37,9 @@ pub fn pay(c: &mut Context, steps: u64) -> Result<(), Error> {
 
 /// Looks at the clock. A function of the host does it when it comes back.
 pub fn look(c: &mut Context) -> Result<(), Error> {
+    if let Some(error) = c.pending.take() {
+        return Err(error);
+    }
     if c.until.is_some_and(|until| Instant::now() >= until) {
         return Err(Error::new("R009", format!("it took more than {} s", c.limits.seconds)));
     }
