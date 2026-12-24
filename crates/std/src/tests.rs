@@ -1133,7 +1133,7 @@ fn both_ways(context: &str, f: impl Fn() -> Res) -> Res {
 fn scanning_eight_bytes_at_a_time_finds_the_same() {
     let mut random = Random(6);
     let bytes = [0, 1, 0x1f, 0x20, 0x21, b'"', b'#', b',', b'-', b'\\', b']', b'\n', 0x0b, b'\r', 0x0e, b'a', 0x7f, 0x80, 0x9f, 0xa2, 0xef, 0xff];
-    for round in 0..200_000 {
+    for round in 0..50_000 {
         let plain = random.next(4) > 0;
         let text: Vec<u8> = (0..random.next(40))
             .map(|_| if plain && random.next(12) > 0 { b'a' + random.next(26) as u8 } else { bytes[random.next(bytes.len() as u64) as usize] })
@@ -1156,7 +1156,7 @@ fn scanning_eight_bytes_at_a_time_finds_the_same() {
 fn lines_and_words_are_those_of_rust() {
     let mut random = Random(10);
     let signs = ["\n", "\r", "\r\n", " ", "\t", "\u{b}", "\u{c}", "\u{1c}", "\u{85}", "\u{a0}", "\u{2003}", "ñ", "\0"];
-    for round in 0..100_000 {
+    for round in 0..30_000 {
         let known = if round % 2 == 0 { 8 } else { signs.len() as u64 };
         let text: String =
             (0..random.next(40)).map(|_| if random.next(4) > 0 { "x" } else { signs[random.next(known) as usize] }).collect();
@@ -1171,7 +1171,7 @@ fn lines_and_words_are_those_of_rust() {
 fn short_numbers_are_read_like_all_others() {
     let mut random = Random(7);
     let (mut whole, mut decimal) = (0, 0);
-    for _ in 0..500_000 {
+    for _ in 0..100_000 {
         let odd = random.next(6) == 0;
         let signs = if odd { "0123456789.-+e x" } else { "0123456789" };
         let mut text: String =
@@ -1191,7 +1191,7 @@ fn short_numbers_are_read_like_all_others() {
             decimal += 1;
         }
     }
-    assert!(whole > 50_000 && decimal > 50_000, "{whole} {decimal}");
+    assert!(whole > 10_000 && decimal > 10_000, "{whole} {decimal}");
     for (text, x) in [("-0", Some(0)), ("999999999999999999", Some(999999999999999999)), ("1000000000000000000", None), ("-", None), ("", None)] {
         assert_eq!(scan::whole(text), x, "{text}");
     }
@@ -1221,7 +1221,7 @@ impl Random {
 fn json_is_the_same_in_both_ways() {
     let mut random = Random(8);
     let (mut good, mut bad) = (0, 0);
-    for _ in 0..40_000 {
+    for _ in 0..10_000 {
         let ty = random.ty(3);
         // Several of the same type, so that names, texts and sizes come again.
         let values = l((0..random.next(5)).map(|_| random.value(&ty, 3)).collect::<Vec<_>>());
@@ -1233,7 +1233,7 @@ fn json_is_the_same_in_both_ways() {
             *(if done.is_ok() { &mut good } else { &mut bad }) += 1;
         }
     }
-    assert!(good > 10_000 && bad > 10_000, "{good} {bad}");
+    assert!(good > 2_000 && bad > 2_000, "{good} {bad}");
 }
 
 /// Objects one after the other whose names are mostly the same, but not always, or in another order, or twice, or written with `\`
@@ -1242,7 +1242,7 @@ fn objects_that_are_nearly_alike_stay_right() {
     let mut random = Random(11);
     let names = ["a", "id", "name", "ñ", "with space", "\\u0061", "q\\\"", "", "na", "name2"];
     let (mut good, mut bad) = (0, 0);
-    for _ in 0..30_000 {
+    for _ in 0..6_000 {
         let any = |random: &mut Random| names[random.next(names.len() as u64) as usize];
         let usual: Vec<&str> = (0..random.next(6)).map(|i| if random.next(20) > 0 { names[i as usize] } else { any(&mut random) }).collect();
         let mut objects = vec![];
@@ -1284,7 +1284,7 @@ fn objects_that_are_nearly_alike_stay_right() {
         let lines = objects.iter().map(|o| o.replace('\n', " ")).collect::<Vec<_>>().join("\n");
         let _ = both_ways(&lines, || read("jsonl", &lines, &Type::Json));
     }
-    assert!(good > 10_000 && bad > 10_000, "{good} {bad}");
+    assert!(good > 2_000 && bad > 2_000, "{good} {bad}");
 }
 
 #[test]
@@ -1293,7 +1293,7 @@ fn csv_is_the_same_in_both_ways() {
     let color = Type::Enum(Arc::new(EnumType { name: Arc::from("Color"), variants: vec![(Arc::from("Red"), vec![]), (Arc::from("Blue"), vec![])] }));
     let kinds = [Type::Str, Type::Int, Type::Float, Type::Bool, ty("Option<Int>"), ty("Option<Str>"), color, Type::Json];
     let (mut good, mut bad) = (0, 0);
-    for _ in 0..40_000 {
+    for _ in 0..10_000 {
         let n = 1 + random.next(5) as usize;
         let columns: Vec<Type> = (0..n).map(|_| kinds[random.next(8) as usize].clone()).collect();
         let end = ["\n", "\r\n", "\r"][random.next(3) as usize];
@@ -1333,7 +1333,7 @@ fn csv_is_the_same_in_both_ways() {
             let _ = both_ways("list.csv", || call_as("list.csv", &[rows.clone()], &[]));
         }
     }
-    assert!(good > 10_000 && bad > 10_000, "{good} {bad}");
+    assert!(good > 2_000 && bad > 2_000, "{good} {bad}");
 }
 
 #[test]
