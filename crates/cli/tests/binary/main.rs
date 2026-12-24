@@ -333,6 +333,70 @@ fn the_guide_is_short() {
     assert!(out.len() < 9000, "{} characters", out.len());
 }
 
+/// A run that wrote over an edit of somebody else, after one with another file
+fn run_over_an_edit(root: &Path) {
+    use tanda_core::{Effect, Host, Need, Value};
+    put(root, "old", "0");
+    assert_eq!(tanda(root, &["-e", "needs write(\"old\")\nwrite(\"old\", \"1\");"]).code, 0);
+    let options = tanda_host::Options { root: root.into(), exec: tanda_host::Allow::All, ..Default::default() };
+    let host = tanda_host::LocalHost::new(options).unwrap();
+    host.declare(&[Effect::Write, Effect::Exec].map(|effect| Need { effect, scope: vec![] })).unwrap();
+    let write = |text: &str| host.call("write", &[Value::str("p"), Value::str(text)], &[]).unwrap();
+    let program =
+        || host.call("exec", &[Value::str(env!("CARGO_BIN_EXE_tanda")), Value::list(vec![Value::str("--version")])], &[]).unwrap();
+    write("A");
+    program();
+    put(root, "p", "by hand");
+    program();
+    write("C");
+    host.commit().unwrap();
+}
+
+/// Undo goes past a run only after somebody could read why.
+#[test]
+fn a_refusal_that_could_not_be_written_is_said_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    run_over_an_edit(root);
+    #[cfg(target_os = "linux")]
+    for json in [false, true] {
+        let full = || std::fs::File::options().write(true).open("/dev/full").unwrap();
+        let args: &[&str] = if json { &["undo", "--json"] } else { &["undo"] };
+        let mut undo = command(root, args);
+        let undo = if json { undo.stdout(full()) } else { undo.stderr(full()) };
+        assert_eq!((undo.status().unwrap().code(), get(root, "old").as_str()), (Some(1), "1"));
+    }
+    let mut session = Session::start(root, &[]);
+    let nobody = std::process::Command::new(env!("CARGO_BIN_EXE_tanda")).arg("--version").stdout(Stdio::piped()).spawn();
+    let mut nobody = nobody.unwrap();
+    session.out = BufReader::new(nobody.stdout.take().unwrap());
+    session.send(9, "tools/call", json!({"name": "tanda_undo", "arguments": {}}));
+    session.end();
+    nobody.wait().unwrap();
+
+    let said = tanda(root, &["undo"]);
+    assert!(said.code == 1 && said.err.contains("the next undo goes past that run"), "{}", said.err);
+    assert_eq!(get(root, "old"), "1");
+    let done = tanda(root, &["undo"]);
+    assert_eq!((done.code, get(root, "old").as_str(), get(root, "p").as_str()), (0, "0", "C"), "{}", done.err);
+}
+
+#[test]
+fn a_refusal_is_said_once_by_the_server() {
+    let dir = tempfile::tempdir().unwrap();
+    run_over_an_edit(dir.path());
+    let mut session = Session::start(dir.path(), &[]);
+    let (text, failed) = session.call("tanda_undo", json!({}));
+    assert!(failed && text.contains("the next undo goes past that run"), "{text}");
+    // That is noted after the answer went out, so a call right behind it may come too early.
+    let end = Instant::now() + Duration::from_secs(60);
+    while session.call("tanda_undo", json!({})).1 {
+        assert!(Instant::now() < end);
+    }
+    assert_eq!(get(dir.path(), "old"), "0");
+    assert_eq!(session.end(), 0);
+}
+
 // ---- MCP
 
 struct Session {
