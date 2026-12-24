@@ -2,9 +2,10 @@
 //! folder, this test writes files there, and `python3 tests/vectors.py check FOLDER` reads them with the real zlib and compares.
 //! Without the variable the test does nothing, so that check is not a part of `cargo test`: somebody has to run it.
 mod common;
-use common::{hex, like_a_picture, lines, Random};
+use common::{bytes, hex, like_a_picture, lines, pictures, Random};
 use std::path::Path;
 use tanda_image::flate::{deflate, zlib};
+use tanda_image::{png, Picture};
 
 /// The same bytes as zlib data, as deflate data and plain.
 fn packed(folder: &Path, name: &str, plain: &[u8]) {
@@ -12,6 +13,13 @@ fn packed(folder: &Path, name: &str, plain: &[u8]) {
     std::fs::write(folder.join(format!("{name}.zlib")), zlib::encode(plain)).unwrap();
     std::fs::write(folder.join(format!("{name}-raw.plain")), plain).unwrap();
     std::fs::write(folder.join(format!("{name}-raw.deflate")), deflate(plain)).unwrap();
+}
+
+/// The pixels as this crate has them: the width and the height as four bytes each, the lowest first, and then the RGBA.
+fn pixels(folder: &Path, name: &str, picture: &Picture) {
+    let mut plain = [picture.width().to_le_bytes(), picture.height().to_le_bytes()].concat();
+    plain.extend_from_slice(picture.rgba());
+    std::fs::write(folder.join(format!("{name}.rgba")), plain).unwrap();
 }
 
 #[test]
@@ -46,4 +54,17 @@ fn writes_files_for_the_reference() {
     }
     packed(folder, "fibonacci", &plain[..30_000.min(plain.len())]);
     packed(folder, "fibonacci-all", &plain);
+    // Pictures: those of the other tests, and every picture that the reader has read from the files of the reference
+    let mut all = pictures();
+    for line in lines("png/manifest.txt") {
+        if let Some((file, _)) = line.strip_prefix("ok ").and_then(|rest| rest.split_once(' ')) {
+            all.push((file.to_string(), png::decode(&bytes(&format!("png/{file}"))).unwrap()));
+        }
+    }
+    for (number, (name, picture)) in all.iter().enumerate() {
+        let name: String = name.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+        let name = format!("picture-{number:03}-{name}");
+        pixels(folder, &name, picture);
+        std::fs::write(folder.join(format!("{name}.png")), png::encode(picture)).unwrap();
+    }
 }

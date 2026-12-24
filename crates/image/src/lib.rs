@@ -1,6 +1,14 @@
 //! Pictures from the bytes of a file, and back. A picture is a width, a height and RGBA: four bytes for each pixel (red, green, blue,
 //! alpha), 8 bits each, not premultiplied, rows from the top. That is what `tanda-window` takes for an image.
 //!
+//! ```
+//! use tanda_image::{png, Picture};
+//! let red = Picture::new(2, 1, vec![255, 0, 0, 255, 255, 0, 0, 255])?;
+//! let file = png::encode(&red);
+//! assert_eq!(png::decode(&file)?, red);
+//! # Ok::<(), tanda_image::Error>(())
+//! ```
+//!
 //! `flate.rs` is inflate and deflate with the wrapper of zlib, and knows nothing of pictures. `png.rs` and `bmp.rs` read and write
 //! files. `picture.rs` cuts, flips and scales. Nothing here knows the language, a window or the disk: bytes come in and bytes go out.
 //! Whatever comes in may be refused, with one line that says why, but never makes a panic or asks for more memory than the limits
