@@ -415,19 +415,31 @@ fn deep_programs_do_not_break_it() {
 
 /// Not a measurement, only a guard against something that grows much faster than the program.
 #[test]
-fn long_programs_are_quick() {
-    let mut source = String::from("struct Row { name: Str, size: Int }\nlet rows = [Row { name: \"a\", size: 1 }];\n");
-    for i in 0..3000 {
-        source.push_str(&format!(
-            "fn f{i}(rows: [Row], min: Int) -> [Str] {{ rows.filter(|r| r.size > min).map(|r| f\"{{r.name}}{{min}}\").sort() }}\nlet a{i} = f{i}(rows, {i}).len() + 1;\n"
-        ));
+fn time_grows_with_the_length() {
+    let time = |n: usize| {
+        let mut source = String::from("struct Row { name: Str, size: Int }\nlet rows = [Row { name: \"a\", size: 1 }];\n");
+        for i in 0..n {
+            source.push_str(&format!(
+                "fn f{i}(rows: [Row], min: Int) -> [Str] {{ rows.filter(|r| r.size > min).map(|r| f\"{{r.name}}{{min}}\").sort() }}\nlet a{i} = f{i}(rows, {i}).len() + 1;\n"
+            ));
+        }
+        let program = common::parse(&source);
+        let start = std::time::Instant::now();
+        assert!(tanda_check::check(&program, &source).is_ok());
+        start.elapsed().as_secs_f64() / n as f64
+    };
+    // Other programs only add time, so the best of all rounds is the nearest to the truth, for both lengths. A long program does not fit in
+    // the cache of the processor, which alone makes each part take two to three times as long.
+    let (mut small, mut large) = (f64::INFINITY, f64::INFINITY);
+    for _ in 0..10 {
+        small = (0..5).map(|_| time(150)).fold(small, f64::min);
+        large = large.min(time(4800));
+        println!("{:.0} us and {:.0} us for each function", small * 1e6, large * 1e6);
+        if large < small * 5.0 {
+            return;
+        }
     }
-    let program = common::parse(&source);
-    let start = std::time::Instant::now();
-    assert!(tanda_check::check(&program, &source).is_ok());
-    let time = start.elapsed();
-    println!("{} lines in {time:?}", source.lines().count());
-    assert!(time.as_secs() < 20, "{time:?}");
+    panic!("32 times the length took {:.1} times as long for each part", large / small);
 }
 
 #[test]
