@@ -1,4 +1,5 @@
 //! Values while a program runs. A copy is cheap, and a change never shows in another copy.
+use crate::open::Kind;
 use crate::types::EnumType;
 use indexmap::IndexMap;
 use std::any::Any;
@@ -20,6 +21,8 @@ pub enum Value {
     Bytes(Arc<Vec<u8>>),
     /// An address of a library. 0 is null.
     Ptr(u64),
+    /// Refers to something that the host keeps, by its number in `open::Table`
+    Open(Kind, u64),
     /// From, and up to but not including
     Range(i64, i64),
     List(Arc<Vec<Value>>),
@@ -107,6 +110,7 @@ impl PartialEq for Value {
             (Str(a), Str(b)) => a == b,
             (Bytes(a), Bytes(b)) => a == b,
             (Ptr(a), Ptr(b)) => a == b,
+            (Open(_, a), Open(_, b)) => a == b,
             (Range(a, b), Range(c, d)) => (a, b) == (c, d),
             (List(a), List(b)) | (Tuple(a), Tuple(b)) => a == b,
             (Map(a), Map(b)) => a == b,
@@ -161,6 +165,7 @@ impl fmt::Debug for Value {
             Value::Bytes(b) => write!(f, "<{} bytes>", b.len()),
             Value::Ptr(0) => write!(f, "<null ptr>"),
             Value::Ptr(_) => write!(f, "<ptr>"),
+            Value::Open(kind, _) => write!(f, "<{}>", kind.name()),
             Value::Range(a, b) => write!(f, "{a}..{b}"),
             Value::List(items) => f.debug_list().entries(items.iter()).finish(),
             Value::Map(map) => f.debug_map().entries(map.iter().map(|(k, v)| (&k.0, v))).finish(),

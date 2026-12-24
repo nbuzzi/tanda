@@ -213,6 +213,7 @@ fn feed(value: &Value, h: &mut impl Hasher, state: &RandomState) {
         Value::Bytes(x) => (5u8, x).hash(h),
         Value::Range(a, b) => (6u8, a, b).hash(h),
         Value::Ptr(x) => (14u8, x).hash(h),
+        Value::Open(_, x) => (15u8, x).hash(h),
         Value::List(items) | Value::Tuple(items) => {
             (7u8, items.len()).hash(h);
             items.iter().for_each(|v| feed(v, h, state));

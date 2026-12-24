@@ -1,12 +1,12 @@
 ---
 title: Funciones incluidas
-description: Las 193 funciones y métodos incluidos, con sus tipos y lo que tocan.
+description: Las 194 funciones y métodos incluidos, con sus tipos y lo que tocan.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 193. `tanda builtins PALABRA` busca lo mismo en la terminal.
+Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 194. `tanda builtins PALABRA` busca lo mismo en la terminal.
 
 `[T].map(fn(T) -> U) -> [U]` es un método: se llama `xs.map(f)`. `T`, `U`, `K`, `V` y `E` son cualquier tipo. Una función sin punto adelante también se puede llamar como método de su primer argumento: `read(p)` y `p.read()` son lo mismo. Un rango sirve donde sirve una lista de Int.
 
@@ -264,6 +264,12 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-result-ok">Result&#60;T, E&#62;.<b>ok</b>() <i>-&#62;</i> Option&#60;T&#62;</code> | El valor de `Ok` como Option, y None si es `Err`. Para quedarte con lo que funcionó: `xs.filter_map(\|t\| (try { t.int() }).ok())`. |
 | <code id="fn-result-err">Result&#60;T, E&#62;.<b>err</b>() <i>-&#62;</i> Option&#60;E&#62;</code> | El motivo de `Err` como Option, y None si es `Ok`. Después de `try` es el mensaje: `(try { fail("no") }).err()` da `Some("no")`. |
 | <code id="fn-result-map">Result&#60;T, E&#62;.<b>map</b>(fn(T) <i>-&#62;</i> U) <i>-&#62;</i> Result&#60;U, E&#62;</code> | Cambia el valor de `Ok`, y deja `Err` como está. `(try { "4".int() }).map(\|n\| n * 2)` da `Ok(8)`. |
+
+## Todo lo que queda abierto: Tcp, Listener, Udp
+
+| Forma | Toca | Qué hace |
+|---|---|---|
+| <code id="fn-open-close">T.<b>close</b>()</code> | `read` | Lo cierra, para todas las copias del valor. Cerrarlo otra vez no hace nada, y usarlo después es error R010, también para quien lo esté esperando en otro hilo. Lo que sigue abierto se cierra cuando termina el programa, también si termina con un error. |
 
 ## Registros que devuelven
 

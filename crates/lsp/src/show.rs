@@ -138,6 +138,8 @@ pub fn builtin_help(b: &Builtin) -> String {
     }
     match b.effect {
         Effect::None => {}
+        // Who has something open was allowed to open it.
+        Effect::Read if b.name.contains('.') => {}
         Effect::Read => say("Touches files: outside of the project it takes `needs read(...)`"),
         Effect::Write => say("Takes `needs write(...)`"),
         Effect::Exec => say("Takes `needs exec(...)`"),
@@ -260,6 +262,9 @@ pub fn effect_help(word: &str) -> Option<&'static str> {
 }
 
 pub fn type_help(name: &str) -> Option<String> {
+    if let Some(kind) = tanda_core::open::KINDS.iter().find(|k| k.name == name) {
+        return Some(format!("{} It stays open until `close()` or the end of the program.", kind.about));
+    }
     let help = match name {
         "Int" => "A whole number of 64 bits, with sign.",
         "Float" => "A number with a fraction, of 64 bits.",
@@ -316,5 +321,18 @@ mod tests {
         assert_eq!(doc.rename(at, "len").unwrap().len(), 2);
         assert!(crate::complete::complete(&doc, at + 2, None, false).to_string().contains("\"size\""));
         assert!(doc.symbols().to_string().contains("\"size\""));
+    }
+
+    #[test]
+    fn what_stays_open() {
+        let source = "fn f(s: Tcp) { s.close() }\n1";
+        let doc = crate::doc::Doc::new(source.into(), 1.into());
+        assert!(doc.errors().is_empty(), "{:?}", doc.errors());
+        let hover = |word: &str| crate::help::hover(&doc, source.find(word).unwrap()).unwrap().to_string();
+        assert!(hover("Tcp").contains("stays open"));
+        assert!(hover("close").contains("closes it") && !hover("close").contains("needs"), "{}", hover("close"));
+        let at = source.find("close").unwrap() + 2;
+        assert!(crate::complete::complete(&doc, at, None, false).to_string().contains("\"close\""));
+        assert!(crate::complete::complete(&doc, source.find("Tcp").unwrap() + 1, None, false).to_string().contains("\"Listener\""));
     }
 }

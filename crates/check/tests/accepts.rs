@@ -446,3 +446,19 @@ fn functions_of_libraries() {
     assert_eq!((p.needs[0].effect, &*p.needs[0].scope[0], &*p.externs[0].lib, p.externs.len()), (Effect::Lib, "a", "a", 5));
     assert!(format!("{:?}", p.main.body.kind).contains("Extern(0, [Value("));
 }
+
+#[test]
+fn what_stays_open() {
+    let source = "struct Peer { of: Tcp, name: Str }
+fn f(s: Tcp, u: Udp) -> [Peer] {
+  let copy = s;
+  print(f\"{copy == s} {s}\");
+  let all = [Peer { of: s, name: \"a\" }];
+  all.each(|p| p.of.close());
+  [s].unique().each(|s| s.close());
+  u.close();
+  all
+}
+1";
+    assert_eq!(gives(source), "Int");
+}

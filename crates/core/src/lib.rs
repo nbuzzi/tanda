@@ -5,6 +5,7 @@ pub mod diag;
 pub mod foreign;
 pub mod hir;
 pub mod host;
+pub mod open;
 pub mod sources;
 pub mod types;
 pub mod value;

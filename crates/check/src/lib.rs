@@ -319,7 +319,8 @@ impl<'a> Cx<'a> {
                             "Int", "Float", "Str", "Bool", "Bytes", "Json", "Range", "Ptr", "Option", "Result", "File", "Hit", "Out",
                             "Resp",
                         ];
-                        let names: Vec<&str> = own.into_iter().chain(known).collect();
+                        let open = tanda_core::open::KINDS.iter().map(|k| k.name);
+                        let names: Vec<&str> = own.into_iter().chain(known).chain(open).collect();
                         let hint = if name.contains("Set") { "there are no sets, a list with .unique() does that" } else { "" };
                         self.unknown("C010", &format!("no type \"{name}\""), name, t.span, &names, hint);
                         Type::Never

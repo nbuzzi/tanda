@@ -67,10 +67,13 @@ impl Job {
         }
         out
     }
-    /// Takes back what the run changed in files so far.
+    /// Closes what is open, and takes back what the run changed in files so far.
     fn undo(&self) -> Result<(), Error> {
         match lock(&self.active).take() {
-            Some(host) => host.rollback(0),
+            Some(host) => {
+                host.stop();
+                host.rollback(0)
+            }
             None => Ok(()),
         }
     }

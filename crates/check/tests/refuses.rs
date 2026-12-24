@@ -379,3 +379,21 @@ fn one_mistake_is_one_message() {
     let many: String = (0..50).map(|i| format!("let a{i}: Int = \"x\";\n")).collect();
     assert_eq!(errors(&many).len(), 10);
 }
+
+#[test]
+fn what_stays_open_is_only_kept_and_used() {
+    let with = |body: &str, wants: &[&str]| has(&format!("fn f(s: Tcp, u: Udp) {{ {body} }}\n1"), wants);
+    with("print(s < s)", &["C023", "Tcp has no order"]);
+    with("print([s].sort())", &["C023", "Tcp has no order"]);
+    with("print({(s): 1})", &["C023", "cannot be a key"]);
+    with("print(s == u)", &["C023"]);
+    with("print(s.to_json())", &["C023", "Tcp does not fit in JSON"]);
+    with("let j: Json = {a: s}; print(j)", &["C023", "does not fit in JSON"]);
+    with("print(\"1\".json::<Tcp>())", &["C023", "cannot be read from text", "only a builtin opens"]);
+    with("s.close(1)", &["C022"]);
+    with("s.clos()", &["C021", "fix: close"]);
+    has("1.close()", &["C021"]);
+    has("fn f(s: Tpc) { }\n1", &["C010", "fix: Tcp"]);
+    has("struct Tcp { x: Int }\n1", &["C011", "is a type of the language"]);
+    has("fn f(s: Tcp) requires { s.close(); true } { }\n1", &["C061"]);
+}

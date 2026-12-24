@@ -57,6 +57,9 @@ impl Cx<'_> {
                     let hint = if has(&ty, &|t| *t == Type::Bytes) { ": turn the bytes into text with .text() or .base64()" } else { "" };
                     ("C023", format!("{ty} does not fit in JSON{hint}"))
                 }
+                Want::Read if has(&ty, &|t| matches!(t, Type::Open(_))) => {
+                    ("C023", format!("{ty} cannot be read from text: only a builtin opens something"))
+                }
                 Want::Read => {
                     ("C023", format!("{ty} cannot be read from text: use Str for bytes, [Int] for a range, and no Ptr or functions"))
                 }
@@ -105,8 +108,8 @@ fn holds(want: Want, ty: &Type) -> bool {
             _ => matches!(ty, Type::Int | Type::Str | Type::Bool),
         },
         Want::Same | Want::Show => no_function(ty),
-        Want::Data => !has(ty, &|t| matches!(t, Type::Fn(..) | Type::Bytes | Type::Ptr)),
-        Want::Read => !has(ty, &|t| matches!(t, Type::Fn(..) | Type::Bytes | Type::Range | Type::Ptr)),
+        Want::Data => !has(ty, &|t| matches!(t, Type::Fn(..) | Type::Bytes | Type::Ptr | Type::Open(_))),
+        Want::Read => !has(ty, &|t| matches!(t, Type::Fn(..) | Type::Bytes | Type::Range | Type::Ptr | Type::Open(_))),
         Want::Row => match ty {
             Type::Record(s) => s.fields.iter().all(|(_, t)| cell(t)),
             Type::Map(k, v) => **k == Type::Str && cell(v),

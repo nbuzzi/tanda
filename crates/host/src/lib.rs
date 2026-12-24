@@ -22,11 +22,16 @@ pub use project::Project;
 use grants::{not_allowed, refused, undeclared, Grants};
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
+use tanda_core::open::{Table, Thing};
 use tanda_core::{Change, Effect, Error, Extern, Host, Need, Type, Value};
 use tanda_ffi::Library;
 use tree::{Bytes, Found, Part, Tree};
+
+/// So many things may be open at once in one run.
+pub const MAX_OPEN: usize = 1000;
 
 /// What the user allows of one kind.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -98,6 +103,9 @@ pub struct LocalHost {
     agent: OnceLock<ureq::Agent>,
     /// Read once, and the same for every call
     input: OnceLock<Result<Value, Error>>,
+    /// Connections and everything else that stays open
+    open: Table,
+    stopped: AtomicBool,
 }
 
 impl LocalHost {
@@ -119,6 +127,8 @@ impl LocalHost {
             started: Mutex::default(),
             agent: OnceLock::new(),
             input: OnceLock::new(),
+            open: Table::new(MAX_OPEN),
+            stopped: AtomicBool::new(false),
         })
     }
 
@@ -130,6 +140,25 @@ impl LocalHost {
     /// The programs that ran and the libraries that were called. What they did themselves stays done after an error.
     pub fn started(&self) -> Vec<String> {
         lock(&self.started).clone()
+    }
+
+    /// The run is over, or has to stop now: closes what is open, and nothing can be opened any more. Whoever waits for something in
+    /// another thread stops waiting.
+    pub fn stop(&self) {
+        self.stopped.store(true, SeqCst);
+        self.open.close_all();
+    }
+
+    /// Keeps something open, as a value of this kind of `core::open::KINDS`.
+    #[allow(dead_code)] // until there is a first builtin that opens something
+    fn keep(&self, kind: &str, thing: impl Thing) -> Result<Value, Error> {
+        let value = self.open.add(kind, thing)?;
+        // `stop` closes either everything that is there or, when it came first, nothing of this.
+        if self.stopped.load(SeqCst) {
+            self.open.close(&value);
+            return Err(stopped());
+        }
+        Ok(value)
     }
 
     fn tree(&self) -> RwLockReadGuard<'_, Tree> {
@@ -520,6 +549,7 @@ impl Host for LocalHost {
             "env" => self.env(text(args, 0)?),
             "args" => Ok(Value::list(self.options.args.iter().map(Value::str).collect())),
             "clock" => Ok(Value::Float(self.start.elapsed().as_secs_f64())),
+            "open.close" => args.first().and_then(|v| self.open.close(v)).map(unit).ok_or_else(wrong),
             "stdin" => self.input.get_or_init(|| self.stdin()).clone(),
             _ => Err(Error::new("R010", format!("the host has no function {name}"))),
         }
@@ -545,11 +575,15 @@ impl Host for LocalHost {
     }
 
     fn commit(&self) -> Result<Vec<Change>, Error> {
-        if self.options.plan {
-            return self.tree().preview();
-        }
-        let (changes, note) = self.change().commit()?;
-        lock(&self.printed).extend(note);
+        let changes = if self.options.plan {
+            self.tree().preview()?
+        } else {
+            let (changes, note) = self.change().commit()?;
+            lock(&self.printed).extend(note);
+            changes
+        };
+        // Whoever is at the other end finds the files written.
+        self.open.close_all();
         Ok(changes)
     }
 
@@ -584,6 +618,11 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 fn not_text(path: &str, instead: &str) -> Error {
     Error::new("R004", format!("{path} is not text in UTF-8 or UTF-16: {instead}"))
+}
+
+#[allow(dead_code)] // until there is a first builtin that opens something
+fn stopped() -> Error {
+    Error::new("R009", "stopped")
 }
 
 /// The checker makes sure that this does not happen.

@@ -1280,3 +1280,15 @@ fn speed() {
     time("unique of 1 M texts", 9.0, &|| call("list.unique", &[texts.clone()]));
     time("sort of 1 M texts", 9.0, &|| call("list.sort", &[texts.clone()]));
 }
+
+#[test]
+fn what_stays_open_is_shown_without_its_number() {
+    struct Nobody;
+    impl tanda_core::open::Thing for Nobody {}
+    let table = tanda_core::open::Table::new(3);
+    let (a, b) = (table.add("Tcp", Nobody).unwrap(), table.add("Tcp", Nobody).unwrap());
+    assert_eq!(call("str", &[a.clone()]), s("<Tcp>"));
+    assert_eq!(call("str", &[l([a.clone(), b.clone()])]), s("[\"<Tcp>\",\"<Tcp>\"]"));
+    assert_eq!(call("list.unique", &[l([a.clone(), b.clone(), a.clone()])]), l([a.clone(), b]));
+    assert!(error("to_json", &[a]).starts_with("R004 "));
+}

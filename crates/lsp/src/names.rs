@@ -514,6 +514,7 @@ pub fn prefix(ty: &Type) -> &'static str {
         Type::Map(..) => "map",
         Type::Option(_) => "option",
         Type::Result(..) => "result",
+        Type::Open(kind) => kind.word(),
         _ => "",
     }
 }
@@ -531,7 +532,11 @@ pub fn method_of(ty: &Type, name: &str, args: Option<usize>) -> Option<&'static 
         find(prefix, name).or_else(|| others.find_map(|(_, same)| find(prefix, same)))
     };
     let own = same(prefix(ty)).filter(|_| !prefix(ty).is_empty());
-    own.or_else(|| if *ty == Type::Int { same("float") } else { None })
+    own.or_else(|| match ty {
+        Type::Int => same("float"),
+        Type::Open(_) => same(tanda_core::open::SHARED),
+        _ => None,
+    })
 }
 
 impl Names {

@@ -60,7 +60,7 @@ function call({ name, sig }) {
 // They count as reading, and are no files.
 const given = ["args", "stdin"];
 const groups = [
-  { id: "files", en: "Files", es: "Archivos", has: (b) => ["read", "write"].includes(b.effect) && !given.includes(b.name) },
+  { id: "files", en: "Files", es: "Archivos", has: (b) => ["read", "write"].includes(b.effect) && !b.name.includes(".") && !given.includes(b.name) },
   { id: "programs", en: "Programs, network and environment", es: "Programas, red y entorno", has: (b) => ["exec", "net", "env"].includes(b.effect) || given.includes(b.name) },
   { id: "anywhere", en: "Everywhere", es: "En todas partes", has: (b) => !b.effect && !b.name.includes(".") },
   ...[
@@ -73,6 +73,7 @@ const groups = [
     ["map", "Maps: {K: V}", "Mapas: {K: V}"],
     ["option", "Option", "Option"],
     ["result", "Result", "Result"],
+    ["open", "Everything that stays open: Tcp, Listener, Udp", "Todo lo que queda abierto: Tcp, Listener, Udp"],
   ].map(([id, en, es]) => ({ id, en, es, has: (b) => b.name.startsWith(`${id}.`) })),
 ];
 const lost = builtins.filter((b) => groups.filter((group) => group.has(b)).length !== 1);

@@ -109,6 +109,8 @@ pub fn check(value: &Value, ty: &Type, limits: &Limits) -> Result<(), Wrong> {
         | (Value::Bytes(_), Type::Bytes)
         | (Value::Range(..), Type::Range)
         | (Value::None, Type::Option(_)) => Ok(()),
+        // The host looks up what it refers to, and knows its own only.
+        (Value::Open(kind, _), Type::Open(of)) if kind == of => Ok(()),
         (_, Type::Json) => json(value, limits, &mut Data::new()).map(drop),
         (Value::List(items), Type::List(ty)) => all(items, ty),
         (Value::Map(map), Type::Map(k, v)) => {
@@ -234,6 +236,7 @@ fn kind(value: &Value) -> &'static str {
         Value::Str(_) => "Str",
         Value::Bytes(_) => "Bytes",
         Value::Ptr(_) => "a Ptr",
+        Value::Open(kind, _) => kind.name(),
         Value::Range(..) => "a range",
         Value::List(_) => "a list",
         Value::Map(_) => "a map",

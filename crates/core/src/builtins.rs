@@ -64,6 +64,8 @@ pub const ALL: &[Builtin] = &[
     host("args", "() -> [Str]", Read, "what stands after -- in: tanda FILE -- a b"),
     host("stdin", "() -> Str", Read, "the text that was piped in"),
     host("clock", "() -> Float", Read, "seconds on a clock that never goes back: take two and subtract, to measure"),
+    // Things that stay open, of every kind in `open.rs`. Who has one was allowed to open it, so using it needs no declaration.
+    host("open.close", "(T)", Read, "closes it, for every copy; the end of the program closes all"),
     // Program
     machine("print", "(T)", "shows a line before the result"),
     machine("fail", "(Str) -> !", "stops with this message"),

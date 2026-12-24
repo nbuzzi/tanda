@@ -1,12 +1,12 @@
 ---
 title: Builtin functions
-description: All 193 builtin functions and methods, with their types and what they touch.
+description: All 194 builtin functions and methods, with their types and what they touch.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 193. `tanda builtins WORD` finds the same in the terminal.
+This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 194. `tanda builtins WORD` finds the same in the terminal.
 
 `[T].map(fn(T) -> U) -> [U]` is a method: it is called as `xs.map(f)`. `T`, `U`, `K`, `V` and `E` stand for any type. A function without a dot in front can also be called as a method of its first argument: `read(p)` and `p.read()` are the same. A range works wherever a list of Int does.
 
@@ -264,6 +264,12 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-result-ok">Result&#60;T, E&#62;.<b>ok</b>() <i>-&#62;</i> Option&#60;T&#62;</code> | The value of `Ok` as an Option, and None for `Err`. To keep what worked: `xs.filter_map(\|t\| (try { t.int() }).ok())`. |
 | <code id="fn-result-err">Result&#60;T, E&#62;.<b>err</b>() <i>-&#62;</i> Option&#60;E&#62;</code> | The reason in `Err` as an Option, and None for `Ok`. After `try` it is the message: `(try { fail("no") }).err()` is `Some("no")`. |
 | <code id="fn-result-map">Result&#60;T, E&#62;.<b>map</b>(fn(T) <i>-&#62;</i> U) <i>-&#62;</i> Result&#60;U, E&#62;</code> | Changes the value of `Ok`, and leaves `Err` as it is. `(try { "4".int() }).map(\|n\| n * 2)` is `Ok(8)`. |
+
+## Everything that stays open: Tcp, Listener, Udp
+
+| Form | Touches | What it does |
+|---|---|---|
+| <code id="fn-open-close">T.<b>close</b>()</code> | `read` | Closes it, for every copy of the value. Closing it again does nothing, and using it afterwards is error R010, also for whoever waits for it in another thread. What is still open is closed when the program ends, also with an error. |
 
 ## Records that builtins give back
 
