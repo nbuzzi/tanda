@@ -11,7 +11,7 @@ Tanda tomó el aspecto de Rust porque los modelos y las personas lo conocen. No 
 
 Podés escribir esto por costumbre. No da ningún mensaje y no tiene efecto:
 
-- `&x`, `&mut x`, `*x`, `.clone()`, `.iter()`, `.into_iter()`, `.collect()`, `.to_vec()`, `.as_str()`, `.to_owned()`
+- `&x`, `*x`, `.clone()`, `.iter()`, `.into_iter()`, `.collect()`, `.to_vec()`, `.as_str()`, `.to_owned()`
 - `pub`, `use std::fs;`, `#[derive(...)]`
 - `?` después de una función incluida que de todos modos detiene el programa
 
@@ -84,6 +84,9 @@ b: 1
 | `let v = loop { break 5; };` | `break` no da un valor: guardalo antes en una variable |
 | `enum E { A { x: i32 } }` | `enum E { A(Int) }`: los valores de un caso no llevan nombre |
 | `impl Row { fn big(&self) -> bool { ... } }` | igual; `self` es un valor ([Funciones](/es/functions/#funciones-de-un-tipo)) |
+| `fn hit(&mut self)`, `p.hit()`, `heal(&mut p)` | lo mismo; el lugar recibe el valor nuevo cuando la función termina ([Funciones](/es/functions/#cambiar-un-valor-de-quien-llama)) |
+| `let e = &mut xs[0]; e.life -= 3;` | `xs[0].life -= 3;`: `e` sería una copia, y cambiarla es un error |
+| `for e in &mut xs { e.hit(3); }` | `for i in 0..xs.len() { xs[i].hit(3); }` |
 | `trait Draw`, `impl Draw for Row` | un `enum` de los tipos, y un método con `match self` |
 
 ## Trampas

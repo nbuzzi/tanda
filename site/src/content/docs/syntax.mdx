@@ -401,7 +401,7 @@ clamp(12, 0, 10)
 
 - `x.f(y)` is `f(x, y)` when no method is called `f`. So `12.clamp(0, 10)` works here too.
 - There are no default values, no named arguments, and no functions with the same name and other parameters.
-- Parameters cannot change. Write `let mut n = n;` first.
+- Parameters cannot change. `mut n: Int` is a copy that can, and `n: &mut Int` changes [a place of the caller](/functions/#change-a-value-of-the-caller).
 - Functions may call themselves and each other.
 
 A lambda is a function without a name: `|a, b| a + b`, `|r: Item| r.size`, `|(name, size)| size`, `|| 5`, `|x| -> Int { x + 1 }`. Its types are found out when they can be. It takes a copy of the variables around it when it is made, and cannot change them ([C031](/error-codes/#c031)).
@@ -496,7 +496,7 @@ Some forms that people and agents write by habit have only one possible meaning 
 | Written | Read as |
 |---|---|
 | `i64` `usize` `f64` `String` `&str` `Vec<T>` `HashMap<K, V>` | `Int` `Int` `Float` `Str` `Str` `[T]` `{K: V}` |
-| `pub` `use std::fs;` `move` `ref` `#[derive(...)]` `&x` `&mut x` `*x` | nothing, or the value |
+| `pub` `use std::fs;` `move` `ref` `#[derive(...)]` `&x` `*x` | nothing, or the value |
 | `.iter()` `.into_iter()` `.collect()` `.clone()` `.cloned()` `.to_vec()` `.to_owned()` `.as_str()` | the value itself |
 | `.unwrap()` `.to_string()` `String::from(x)` | the value, or a stop when it is empty; the value as text |
 | `println!` `format!` `vec!` `assert!` `assert_eq!` `panic!` `matches!` | `print`, `f"..."`, a list, `assert`, `assert a == b`, `fail`, a `match` |

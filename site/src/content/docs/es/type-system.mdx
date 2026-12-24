@@ -38,7 +38,7 @@ Ya existen cuatro registros, porque los devuelven funciones incluidas:
 | `Out` | `code: Int`, `out: Str`, `err: Str` |
 | `Resp` | `status: Int`, `body: Str`, `headers: {Str: Str}` |
 
-Tus propias funciones, structs y enums no tienen parámetros de tipo, y no hay traits, clases ni métodos con receptor. Los métodos del lenguaje sirven para cualquier lista, mapa, Option y Result.
+Tus propias funciones, structs y enums no tienen parámetros de tipo, y no hay traits ni clases. Los métodos del lenguaje sirven para cualquier lista, mapa, Option y Result.
 
 ## Dónde se escriben los tipos
 
@@ -271,7 +271,7 @@ text.json::<[Server]>()
 
 ## Los valores se copian
 
-Dos variables nunca comparten una lista, un mapa o un registro. Cambiar uno no cambia el otro, y una función que recibe un valor no puede cambiar el de quien la llamó. No hay referencias. `&` y `*` se aceptan y no significan nada.
+Dos variables nunca comparten una lista, un mapa o un registro. Cambiar uno no cambia el otro, y una función que recibe un valor no puede cambiar el de quien la llamó. No hay referencias. `&` y `*` se aceptan y no significan nada. Solo `&mut` significa algo: con él, una llamada nombra [el lugar que la función cambia](/es/functions/#cambiar-un-valor-de-quien-llama).
 
 ```tanda
 let first = [1, 2];
@@ -286,7 +286,7 @@ second.len()
 3
 ```
 
-Solo cambian las variables de `let mut`, con una asignación o con uno de estos métodos: `push`, `pop`, `insert`, `remove` y `extend` de las listas, `insert` y `remove` de los mapas, `set` y `remove` de Json. Para entregar un valor cambiado, devolvelo:
+Solo cambian las variables de `let mut`, con una asignación o con uno de estos métodos: `push`, `pop`, `insert`, `remove` y `extend` de las listas, `insert` y `remove` de los mapas, `set` y `remove` de Json. También las cambia una función tuya con `&mut`. O devuelve el valor cambiado:
 
 ```tanda
 fn with_total(sizes: [Int]) -> [Int] {

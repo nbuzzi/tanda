@@ -350,7 +350,17 @@ C030 2:1 count cannot change: write let mut count fix: mut
 count = 2;
 ```
 
-Write `let mut`. A parameter cannot change either: begin the function with `let mut rows = rows;`.
+Write `let mut`. A parameter cannot change either: `mut rows: [Int]` is a copy that can, and `rows: &mut [Int]` changes the variable of the caller.
+
+The same code says that a function needs a place to change, and got only a value, or a copy:
+
+| Message | What to do |
+|---|---|
+| `heal changes its p: write &mut p` | add the `&mut` |
+| `hit changes its self, and this is only a value` | put the value in a `let mut` first |
+| `e is a copy of xs[0]` | change `xs[0]` itself |
+| `swap would change xs twice in one call` | take one of the values out, and put it back after |
+| `hit changes its self, and a function that is a value gets copies` | call it in a `for`, not with `map` |
 
 ### C031
 

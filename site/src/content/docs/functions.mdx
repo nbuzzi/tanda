@@ -118,15 +118,45 @@ true
 
 A `const` is a literal, or is made from literals and other constants.
 
-## Parameters do not change
+## Change a value of the caller
 
-A parameter is a copy and cannot be changed. Make a variable from it when you need one, and give the result back:
+A parameter is a copy and cannot be changed. With `&mut` before its type, or before `self`, the function changes a *place* of its caller: a variable, a field or an item.
 
 ```tanda
-fn with_newline(text: Str) -> Str {
-  let mut out = text;
-  if !out.ends_with("\n") { out += "\n"; }
-  out
+struct Player { name: Str, life: Int }
+
+impl Player {
+  fn hit(&mut self, n: Int) -> Bool {
+    self.life -= n;
+    self.life <= 0
+  }
+}
+
+fn heal(p: &mut Player, n: Int) { p.life += n; }
+
+let mut team = [Player { name: "ana", life: 10 }, Player { name: "leo", life: 4 }];
+let down = team[1].hit(5);
+heal(&mut team[0], 1);
+(down, team)
+```
+
+```text output
+[true,[{"name":"ana","life":11},{"name":"leo","life":-1}]]
+```
+
+- The call says `&mut`, except before a dot. The place has to be able to change, so it begins with a `let mut` variable or with a parameter that has `&mut` itself.
+- There are no references: the function has a value of its own, and the place gets it when the function returns. Two variables still never change together.
+- When the function fails inside of a `try`, the place has the value from before the call. For that the old value is kept, so the first change of a large list copies it once in each call. For many small changes
+  put the loop in a function too, and the `try` around that one call: `try { play_all(&mut world) }`.
+- One call cannot change `xs[0]` and `xs[1]`: they could be the same item. Two fields of a record are fine.
+- Such a function cannot be passed to `map` or another function. Call it in a `for`.
+
+`mut` before the name is something else: a copy that only the function changes.
+
+```tanda
+fn with_newline(mut text: Str) -> Str {
+  if !text.ends_with("\n") { text += "\n"; }
+  text
 }
 
 with_newline("x").len()

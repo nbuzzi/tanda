@@ -45,7 +45,7 @@ enemies[i].hit(3);
 - **An error** in the function leaves the old value in the place. This can only be seen after a `try` around the call in the same function: everywhere else the variable is gone with the error. `return` and a `?` that leaves the function give the value back as it is then.
 - **A lambda** that captured the variable has its copy from before, and cannot call such a method on it: C031. So inside of `par_map` a function can change its own variables and nothing outside.
 - **Contracts.** `requires` sees the old value and `ensures` the new one. Neither may call something that changes: C030.
-- **As a value,** `xs.map(Player::hit)` or `fn(&mut World)`: C030. A function value gets copies, and the change would be lost.
+- **As a value,** `xs.map(Player::hit)` is C030, and the type `fn(&mut World)` is P007. A function value gets copies, and the change would be lost.
 
 **What it costs.** One step, as any call. The value is moved out and back, so a list in it is not copied when nobody else has it. Inside of a `try` that began after the variable, the old value has to be kept, and the first change copies as after any other sharing. A copy counts no steps and has no place of its own in an error: the two engines share values differently. Only R009 for memory can come from it.
 
@@ -58,6 +58,22 @@ processor, the lowest and highest of three runs on a busy machine, so only the s
 |---|---|---|---|
 | As it is written today | 0.020 to 0.034 | 0.20 to 0.40 | 2.0 to 2.9 |
 | Taken out and given back | 0.005 to 0.018 | 0.006 to 0.015 | 0.005 to 0.007 |
+
+**What a `try` costs today.** `fn handle(w: &mut World, i: Int) { w.items[i] += 1; w.total += 1; }`, 300 calls with a list of Int in `w.items`. Microseconds for one call, the lowest and highest of three runs on a busy machine:
+
+| Items in the list | 1,000 | 10,000 | 100,000 |
+|---|---|---|---|
+| `handle(&mut w, i)` | 0.12 to 0.15 | 0.12 to 0.16 | 0.13 to 0.14 |
+| `try { handle(&mut w, i) }` | 7 to 9 | 85 to 312 | 1,150 to 1,700 |
+| The loop inside of the `try` | 8 to 32 | 132 to 164 | 1,200 to 3,000 |
+| `try { all(&mut w) }`, with the loop in the function `all` | | | 2 to 9 |
+
+So a server with `loop { try { handle(&mut world, request) } }` pays about one copy of each large list that a request changes. A loop in the same function as the `try` pays that for every call, because any of them may be the one that fails. In a function
+of its own there is one old value for the whole loop. The page about functions says so.
+
+**Undoing by steps** would make the cost that of the changes. Not built; in this machine it takes: a list of (place, old part) for each open `try` that has something lent; an entry from every instruction that changes a value, which are assignments, `push`, `insert`, `extend`,
+the changing builtins, texts that grow, and the values given back; the list run backwards when the `try` catches something; and a copy of the whole after all when the list gets larger than the value, so that a long loop does not fill the memory. A program without a `try` would
+pay nothing, as those instructions would have a second form.
 
 **Ordinary functions get the same,** because agents write `&mut` there as well. The call has to say `&mut` too, unless the argument is itself a `&mut` parameter: without it C030 with this repair. Before a dot it is not needed, for `&mut self` and for a first parameter with `&mut`. `mut self` and `mut n: Int` are a copy that the function can change, for `fn named(mut self, name: Str) -> Self`.
 

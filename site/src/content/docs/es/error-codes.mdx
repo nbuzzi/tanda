@@ -350,7 +350,17 @@ C030 2:1 count cannot change: write let mut count fix: mut
 count = 2;
 ```
 
-Escribí `let mut`. Un parámetro tampoco puede cambiar: empezá la función con `let mut rows = rows;`.
+Escribí `let mut`. Un parámetro tampoco puede cambiar: `mut rows: [Int]` es una copia que sí, y `rows: &mut [Int]` cambia la variable de quien llama.
+
+El mismo código dice que una función necesita un lugar para cambiar, y recibió solo un valor, o una copia:
+
+| Mensaje | Qué hacer |
+|---|---|
+| `heal changes its p: write &mut p` | agregá el `&mut` |
+| `hit changes its self, and this is only a value` | poné el valor primero en un `let mut` |
+| `e is a copy of xs[0]` | cambiá `xs[0]` mismo |
+| `swap would change xs twice in one call` | sacá uno de los valores, y devolvelo después |
+| `hit changes its self, and a function that is a value gets copies` | llamala en un `for`, no con `map` |
 
 ### C031
 

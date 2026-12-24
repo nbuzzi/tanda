@@ -112,7 +112,7 @@ or already when the program is loaded. A thread of Rust has 2 MB when nothing el
 - **It is not a sandbox against the author of the program.** It has the limits above and no access of its own, and that stops mistakes. Nobody has yet tried hard to break it. For programs of strangers put a process with limits of the system around it.
 - **All memory together has no limit yet.** A program can make many lists that are each below the limit.
 - `now()` gives the time to every program, without asking the host. `clock()` does ask it: `Nothing` refuses it, and a game can give the time of the game.
-- A function value (`fn(Int) -> Int`) cannot go in or out, and a function that has one in its signature cannot be called from outside.
+- A function value (`fn(Int) -> Int`) cannot go in or out, and a function that has one in its signature cannot be called from outside. Neither can one that changes a place, with `&mut`: call one that gives the new value back, such as `fn next(mut w: World) -> World`.
 - The functions of these crates change without notice until they are published.
 
 To see what a call costs on your computer: `cargo run --release -p tanda-embed --example calls`.

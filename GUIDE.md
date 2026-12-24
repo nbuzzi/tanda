@@ -154,7 +154,8 @@ let r = {name: longest, area: area(Shape::Circle(1.5))};
 
 ## Not as in Rust
 
-Values are copied when needed, so there is no `&`, `clone()`, `iter()`, `collect()` or lifetime (they are accepted and do nothing). Methods stand in `impl Row { fn big(self) -> Bool { self.size > 9 } }`. There are no traits, generics of your own, macros,
+Values are copied when needed, so there is no `&`, `clone()`, `iter()`, `collect()` or lifetime (they are accepted and do nothing). Methods stand in `impl Row { fn big(self) -> Bool { self.size > 9 } }`. Only `&mut` in a parameter means something:
+`fn grow(&mut self, n: Int) { self.size += n; }` changes the row in `rows[0].grow(5)`, and `fn add(r: &mut Row)` needs `add(&mut row)`. There are no traits, generics of your own, macros,
 modules or `while let`. Nothing is converted silently: `str(n)`, `s.int()`, `n.float()`. `1 == "1"` is an error. Types are `Int Float Str Bool Bytes Json`.
 
 ## What comes back

@@ -401,7 +401,7 @@ clamp(12, 0, 10)
 
 - `x.f(y)` es `f(x, y)` si ningún método se llama `f`. Por eso acá también funciona `12.clamp(0, 10)`.
 - No hay valores por defecto, ni argumentos con nombre, ni funciones con el mismo nombre y otros parámetros.
-- Los parámetros no cambian. Escribí primero `let mut n = n;`.
+- Los parámetros no cambian. `mut n: Int` es una copia que sí, y `n: &mut Int` cambia [un lugar de quien llama](/es/functions/#cambiar-un-valor-de-quien-llama).
 - Las funciones se pueden llamar a sí mismas y entre ellas.
 
 Una lambda es una función sin nombre: `|a, b| a + b`, `|r: Item| r.size`, `|(name, size)| size`, `|| 5`, `|x| -> Int { x + 1 }`. Sus tipos se deducen cuando se puede. Toma una copia de las variables que la rodean en el momento en que se crea, y no las puede cambiar ([C031](/es/error-codes/#c031)).
@@ -496,7 +496,7 @@ Algunas formas que las personas y los agentes escriben por costumbre solo pueden
 | Escrito | Se lee como |
 |---|---|
 | `i64` `usize` `f64` `String` `&str` `Vec<T>` `HashMap<K, V>` | `Int` `Int` `Float` `Str` `Str` `[T]` `{K: V}` |
-| `pub` `use std::fs;` `move` `ref` `#[derive(...)]` `&x` `&mut x` `*x` | nada, o el valor |
+| `pub` `use std::fs;` `move` `ref` `#[derive(...)]` `&x` `*x` | nada, o el valor |
 | `.iter()` `.into_iter()` `.collect()` `.clone()` `.cloned()` `.to_vec()` `.to_owned()` `.as_str()` | el valor mismo |
 | `.unwrap()` `.to_string()` `String::from(x)` | el valor, o una detención si está vacío; el valor como texto |
 | `println!` `format!` `vec!` `assert!` `assert_eq!` `panic!` `matches!` | `print`, `f"..."`, una lista, `assert`, `assert a == b`, `fail`, un `match` |

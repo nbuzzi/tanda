@@ -38,7 +38,7 @@ Four records exist already, because builtins give them back:
 | `Out` | `code: Int`, `out: Str`, `err: Str` |
 | `Resp` | `status: Int`, `body: Str`, `headers: {Str: Str}` |
 
-There are no type parameters in your own functions, structs and enums, and no traits, classes or methods with a receiver. Methods of the language work on every list, map, Option and Result.
+There are no type parameters in your own functions, structs and enums, and no traits or classes. Methods of the language work on every list, map, Option and Result.
 
 ## Where types are written
 
@@ -271,7 +271,7 @@ text.json::<[Server]>()
 
 ## Values are copied
 
-Two variables never share a list, map or record. Changing one does not change the other, and a function that receives a value cannot change that of its caller. There are no references. `&` and `*` are accepted and mean nothing.
+Two variables never share a list, map or record. Changing one does not change the other, and a function that receives a value cannot change that of its caller. There are no references. `&` and `*` are accepted and mean nothing. Only `&mut` does: with it a call names [the place that the function changes](/functions/#change-a-value-of-the-caller).
 
 ```tanda
 let first = [1, 2];
@@ -286,7 +286,7 @@ second.len()
 3
 ```
 
-Only variables of `let mut` change, with an assignment or with one of these methods: `push`, `pop`, `insert`, `remove` and `extend` of lists, `insert` and `remove` of maps, `set` and `remove` of Json. To give a changed value back, return it:
+Only variables of `let mut` change, with an assignment or with one of these methods: `push`, `pop`, `insert`, `remove` and `extend` of lists, `insert` and `remove` of maps, `set` and `remove` of Json. A function of yours with `&mut` changes them too. Or it gives a changed value back:
 
 ```tanda
 fn with_total(sizes: [Int]) -> [Int] {

@@ -118,15 +118,45 @@ true
 
 Un `const` es un literal, o se arma con literales y otras constantes.
 
-## Los parámetros no cambian
+## Cambiar un valor de quien llama
 
-Un parámetro es una copia y no se puede cambiar. Creá una variable a partir de él cuando la necesites, y devolvé el resultado:
+Un parámetro es una copia y no se puede cambiar. Con `&mut` antes de su tipo, o antes de `self`, la función cambia un *lugar* de quien la llama: una variable, un campo o un elemento.
 
 ```tanda
-fn with_newline(text: Str) -> Str {
-  let mut out = text;
-  if !out.ends_with("\n") { out += "\n"; }
-  out
+struct Player { name: Str, life: Int }
+
+impl Player {
+  fn hit(&mut self, n: Int) -> Bool {
+    self.life -= n;
+    self.life <= 0
+  }
+}
+
+fn heal(p: &mut Player, n: Int) { p.life += n; }
+
+let mut team = [Player { name: "ana", life: 10 }, Player { name: "leo", life: 4 }];
+let down = team[1].hit(5);
+heal(&mut team[0], 1);
+(down, team)
+```
+
+```text output
+[true,[{"name":"ana","life":11},{"name":"leo","life":-1}]]
+```
+
+- La llamada dice `&mut`, salvo antes de un punto. El lugar tiene que poder cambiar, así que empieza con una variable de `let mut` o con un parámetro que ya tiene `&mut`.
+- No hay referencias: la función tiene un valor propio, y el lugar lo recibe cuando la función termina. Dos variables siguen sin cambiar nunca juntas.
+- Cuando la función falla dentro de un `try`, el lugar tiene el valor de antes de la llamada. Para eso se guarda el valor anterior, así que el primer cambio de una lista grande la copia una vez en cada llamada. Para muchos
+  cambios chicos, poné también el bucle en una función, y el `try` alrededor de esa única llamada: `try { play_all(&mut world) }`.
+- Una llamada no puede cambiar `xs[0]` y `xs[1]`: podrían ser el mismo elemento. Dos campos de un registro sí.
+- Una función así no se puede pasar a `map` ni a otra función. Llamala en un `for`.
+
+`mut` antes del nombre es otra cosa: una copia que solo cambia la función.
+
+```tanda
+fn with_newline(mut text: Str) -> Str {
+  if !text.ends_with("\n") { text += "\n"; }
+  text
 }
 
 with_newline("x").len()
