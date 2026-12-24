@@ -103,6 +103,11 @@ const CALLS: u32 = 32;
 /// the checker keeps apart except in Json data, where both are the same number.
 impl PartialEq for Value {
     fn eq(&self, other: &Value) -> bool {
+        match (self, other) {
+            (Value::Int(a), Value::Int(b)) => return a == b,
+            (Value::Str(a), Value::Str(b)) => return a == b,
+            _ => {}
+        }
         let mut left = Left { pairs: vec![], count: 0, seen: HashSet::new() };
         if !same(self, other, CALLS, &mut left) {
             return false;
