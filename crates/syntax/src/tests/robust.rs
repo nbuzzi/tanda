@@ -270,24 +270,24 @@ fn one_mistake_gives_few_messages() {
 fn time_grows_with_the_length() {
     // Without the last line, which is the value of the program
     let part = SAMPLE.trim_end().rsplit_once('\n').unwrap().0.to_string() + "\n";
-    let time = |n: usize| {
+    let time = |n: usize, times: usize| {
         let text = part.repeat(n);
         let once = |_| {
             let start = Instant::now();
             assert!(parse(&text).is_ok());
             start.elapsed()
         };
-        (0..5).map(once).min().unwrap().as_secs_f64() / n as f64
+        (0..times).map(once).min().unwrap().as_secs_f64() / n as f64
     };
-    // Another program can slow down one half of a round, and not every round. Time that grew with the length would be there in all.
-    let mut rounds = vec![];
+    // Other programs only add time, so the best of all rounds is the nearest to the truth, for both lengths.
+    let (mut small, mut large) = (f64::INFINITY, f64::INFINITY);
     for _ in 0..10 {
-        let (small, large) = (time(20), time(320));
+        small = small.min(time(20, 25));
+        large = large.min(time(320, 3));
         println!("{:.1} MB/s", part.len() as f64 / large / 1e6);
         if large < small * 3.0 {
             return;
         }
-        rounds.push(large / small);
     }
-    panic!("16 times the length took so many times as long for each part: {rounds:.1?}");
+    panic!("16 times the length took {:.1} times as long for each part", large / small);
 }
