@@ -1,0 +1,129 @@
+# 011: Windows and drawing in 2D
+
+**Question.** Decision 010 says that windows, input and drawing in 2D are builtins of the host. How does Tanda open a window on Windows and Linux with nothing to install, and what does a program write to use one?
+
+## The way: our own calls, in the crate `tanda-window`
+
+- **Windows:** `user32` and `gdi32`, looked for when the first window opens. `windows-sys`, which this repository uses already, gives the types.
+- **Linux:** the protocol of X11, written directly to its socket. No library is loaded, there is no `unsafe` code, and nothing is needed but the standard library. A desktop with Wayland answers through Xwayland.
+- The crate knows nothing of the language. All drawing is software: a canvas in memory, which is shown as a whole.
+
+The other ways were built as a small program that opens a window and shows pixels, in release, `lto = "thin"`, stripped, x86-64 Linux, on a busy machine with 3 jobs. So the seconds of the processor count more than those of the clock.
+"Empty" prints a line. Ours also has all of the drawing in it, and the others have none.
+
+| | Empty | Ours | `x11rb` 0.13 | `winit` 0.30 and `softbuffer` 0.4 |
+|---|---|---|---|---|
+| Size | 320 KB | 518 KB | 473 KB | 3067 KB |
+| Built from nothing, processor | 13 s | 19 s | 48 s | 390 s |
+| The same, clock | 14 s | 19 s | 56 s | 383 s |
+| Crates, with those that only build | 1 | 2 | 8 | 104 |
+| Covers | | Windows, X11 | X11 | Windows, X11, Wayland, macOS, web |
+| Loads on Linux | | nothing | nothing | libraries of X11 or Wayland, and `libxkbcommon` |
+| Thread | | any | any | one event loop in a process, on the main thread unless told otherwise |
+
+- **Licences:** `x11rb`, `winit`, `softbuffer` and `windows-sys` are MIT or Apache. None of them needed a development package here. `winit` builds the crates `cc` and `pkg-config` with it.
+- **A server without a screen:** `tanda` does not get a single library more to load, and `Window::open` is an error that says what is missing: `there is no screen for a window: DISPLAY is not set`. On Windows it also sees that it runs as a service.
+- **Static builds:** the releases of this repository are for glibc, MSVC and macOS, and none is musl. But [native code](../native.md) is planned as a static file without a C library. Such a file cannot load libraries, so `winit` cannot work in it, and a
+  socket can. The crate type-checks for `aarch64-unknown-linux-musl`.
+- **Threads:** Windows ties a window to the thread that made it, and keeps that thread while the user moves the window. So the window has a thread of its own, and the program goes on. X11 has no rule. macOS allows windows only on the main thread, and
+  the program does not run there: that has to be solved first when macOS comes.
+
+`winit` knows many more systems and special cases than we ever will. It lost because of its size, its time to build, and because the loop would belong to it and not to the program.
+
+## What it does not do
+
+- No Wayland without Xwayland. The error says so. On a screen with a density between two whole numbers, Xwayland may show the window a little blurred.
+- No macOS: an error when a window is opened.
+- On Linux no input methods, so Chinese and Japanese cannot be typed, and only the first two layouts of a keyboard. Dead keys work.
+- Pictures go to the X server through its socket, without shared memory. How fast that is with a real server has not been measured.
+- The font has Latin letters, numbers, signs and a few arrows. Anything else is a box.
+- Edges are not smoothed, and images are not turned.
+
+## What was tried, and what not
+
+- Drawing, input and the fitting of a picture are tested pixel by pixel and event by event without a screen. The part for X11 is tested against a small server in the test, and what it sends was read once by `x11rb-protocol`, which understood all of it.
+- **No real window has been opened yet, on no system.** The part for Windows only passes the type checker and clippy. `cargo run -p tanda-window --example moving -- --frames 120` opens one, ends by itself and checks what it can. That has to pass on Windows
+  and on a Linux with a screen before a builtin uses the crate.
+
+## The builtins
+
+`Window` and `Image` are things that stay open (decision 010, section 3). A color is a text: `"#ff8800"`, `"#ff880080"` with alpha, or a name such as `"red"`. Numbers for places are Float.
+
+| | |
+|---|---|
+| `window(title, width, height) -> Window` | The canvas always has this size. The window shows it as big as possible, so a program needs to know nothing about screens |
+| `w.show() -> Float` | Shows the canvas, waits for the next of 60 frames a second, takes in what the user did, and gives the seconds since the last time |
+| `w.is_open() -> Bool` | Until the user closes it or the program calls `w.close()`. The only one that is no error R010 after that |
+| `w.held(key)`, `w.pressed(key)` | `"left"`, `"a"`, `"space"`, `"shift"`: the place on an English keyboard. A name that does not exist is an error, for a constant already in the checker |
+| `w.typed() -> Str` | The text that was typed since the last frame |
+| `w.mouse() -> (Float, Float)`, `w.wheel() -> Float` | In pixels of the canvas |
+| `w.clicked(button)`, `w.dragging(button)` | `"left"`, `"right"`, `"middle"`: since the last frame, and now |
+| `w.clear(color)`, `w.rect(x, y, width, height, color)`, `w.circle(x, y, radius, color)`, `w.line(x1, y1, x2, y2, width, color)`, `w.polygon([(x, y)], color)`, `w.text(x, y, size, text, color)` | |
+| `w.handle() -> Ptr` | For a library (`needs lib`) that puts a child window into this one and draws there, for example with Direct3D: the HWND, or the id on X11. `Ptr::NULL` for a window without a screen |
+| `image(width, height, rgba) -> Image`, `w.image(img, x, y)` | From Bytes. PNG may come later |
+
+`w.show()` does not paint over a child. The window lives in a thread of its own, and the child in the thread that made it. So the program takes in the messages of the child in each frame, gives it a new size when the window has one, and
+destroys it before `w.close()`. The mouse over a child belongs to the child. The documentation of `Window::handle` has the details.
+
+The loop is written by the program. There are no callbacks, so there is nothing new to learn about lambdas, and an error has the place where it happened.
+
+```tanda
+needs window
+
+struct Stone { x: Float, y: Float, speed: Float }
+
+// Always different enough, and the same in each game
+fn stone(n: Int) -> Stone {
+  Stone { x: ((n * 7919) % 300).float(), y: -20.0, speed: 60.0 + ((n * 31) % 90).float() }
+}
+
+fn hits(s: Stone, x: Float) -> Bool {
+  s.y > 200.0 && s.y < 230.0 && s.x + 20.0 > x && s.x < x + 40.0
+}
+
+let w = window("Stones", 320, 240);
+let mut x = 140.0;
+let mut stones: [Stone] = [];
+let mut count = 0;
+let mut time = 0.0;
+let mut over = false;
+let mut dt = 0.0;
+while w.is_open() {
+  if !over {
+    if w.held("left") { x = max(x - 200.0 * dt, 0.0); }
+    if w.held("right") { x = min(x + 200.0 * dt, 280.0); }
+    time += dt;
+    if time > count.float() * 0.7 {
+      stones.push(stone(count));
+      count += 1;
+    }
+    stones = stones.map(|s| Stone { y: s.y + s.speed * dt, ..s }).filter(|s| s.y < 240.0);
+    over = stones.any(|s| hits(s, x));
+  } else if w.pressed("space") {
+    stones = [];
+    count = 0;
+    time = 0.0;
+    over = false;
+  }
+  w.clear("#141828");
+  for s in stones { w.rect(s.x, s.y, 20.0, 20.0, "#c0a080"); }
+  w.rect(x, 220.0, 40.0, 10.0, if over { "red" } else { "white" });
+  w.text(8.0, 8.0, 24.0, f"{time:.1} s", "white");
+  if over { w.text(80.0, 100.0, 24.0, "Space: again", "white"); }
+  dt = w.show();
+}
+f"{time:.1} s"
+```
+
+- **Permission:** `needs window`, and the option `--allow-window`, also in the MCP server. A window changes no file, but it takes the keyboard from what the user does, gets what is typed into it, and can look like the window of another program. An agent
+  shall not open one without being asked. With `--plan` no window opens: it is R011, as for other things that cannot be planned.
+- **Time:** the limit of 60 s holds for a game too, and what `show` waits counts. A game is started with `tanda --seconds 0 --allow-window game.tanda`. `show` never waits longer than one frame, so the limit and Ctrl+C are seen at once. Without a
+  window that is open, nothing about time is new.
+- **Steps:** drawing costs one step and the weight of its arguments, as any builtin of the host. The pixels are not counted, but they are bounded by the canvas. A polygon has at most 4096 corners.
+- **At the end of a run,** also after an error, the host closes the window. Files are written then, or by `save()`.
+- **Tests:** a window of the crate can be without a screen. It gets events and gives back its pixels, so the host tests the builtins with it, and in `tanda test` a program gets such a window.
+- Not in `par_map`: R011.
+
+## What would change this
+
+A desktop that many use without Xwayland, macOS as a goal for programs with windows, or a game whose time goes into showing pixels and not into its own work: then the card has to draw, and this has to be looked at again.
