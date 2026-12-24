@@ -36,3 +36,4 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - For programs in Rust: `Limits::seconds` is an `Option`, where `None` is no limit, and `Host` has `going`, which a host can use to end a program. **Breaking:** write `seconds: Some(5)`.
 - Of several runs in one project folder, only one writes at a time. Before, two that changed the same file at once could overwrite each other, and both said that it worked.
 - `tanda undo` takes back the right run also after the clock was set back.
+- A `save()` that finds a file changed by another program drops all changes since the last one, and says so. Before, every later `save()` could fail too.

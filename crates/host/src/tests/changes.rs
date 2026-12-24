@@ -635,8 +635,8 @@ fn a_save_does_not_overwrite_what_someone_else_wrote() {
     p.ok("write", &["a", "mine"]);
     put(&p.root.join("a"), b"again");
     p.fails("R010", "a was changed", "save", &[]);
-    p.fails("R010", "a was changed", "save", &[]);
-    assert_eq!(p.disk("a"), "again");
+    assert_eq!((p.disk("a"), p.text("a")), ("again".into(), "again".into()));
+    p.ok("save", &[]);
     p.host.rollback(start).unwrap();
     p.ok("write", &["a", "mine"]);
     p.ok("save", &[]);
@@ -838,4 +838,147 @@ fn a_run_that_began_long_ago_can_be_taken_back() {
     let first = numbers(&p.root)[0];
     p.commit();
     assert!(numbers(&p.root).contains(&first), "a run does not remove itself");
+}
+
+/// What someone else does to `a` between a change and the `save()`
+type Other = fn(&Path);
+
+#[test]
+fn a_program_goes_on_after_a_save_that_failed() {
+    let others: [(&str, Other); 4] = [
+        ("changed", |a| put(a, b"other")),
+        ("removed", |a| fs::remove_file(a).unwrap()),
+        ("replaced by a new file", |a| {
+            put(&a.with_file_name("new"), b"newer");
+            fs::rename(a.with_file_name("new"), a).unwrap();
+        }),
+        ("replaced by a folder", |a| {
+            fs::remove_file(a).unwrap();
+            fs::create_dir(a).unwrap();
+        }),
+    ];
+    let changes: [&[&str]; 6] = [
+        &["write", "a", "mine"],
+        &["append", "a", "mine"],
+        &["remove", "a"],
+        &["rename", "a", "b"],
+        &["copy", "a", "b"],
+        &["edit", "a", "0", "1"],
+    ];
+    for saved_before in [false, true] {
+        for (what, other) in others {
+            for change in changes {
+                let p = Project::new(&[("a", "0"), ("c", "0")]);
+                if saved_before {
+                    p.ok("write", &["first", ""]);
+                    p.ok("save", &[]);
+                }
+                p.ok("write", &["c", "1"]);
+                let outer = p.host.savepoint();
+                p.ok(change[0], &change[1..]);
+                other(&p.root.join("a"));
+                let there = p.tree();
+                // As `try { save() }` does it, with the changes from before the `try`
+                let start = p.host.savepoint();
+                p.fails("R010", "a was changed by another program", "save", &[]);
+                p.host.rollback(start).unwrap();
+                assert_eq!(p.tree(), there, "{what} {change:?}");
+                assert_eq!(p.text("c"), "0", "{what} {change:?}: everything that was not saved is dropped");
+                p.ok("save", &[]);
+                assert_eq!(p.tree(), there);
+                p.ok("write", &["later", "x"]);
+                p.host.rollback(outer).unwrap();
+                assert_eq!(p.ok("exists", &["later"]), Value::Bool(false), "an outer `try` takes back what came after the save");
+                if what == "replaced by a folder" {
+                    p.ok("remove", &["a"]);
+                }
+                p.ok("write", &["a", "next"]);
+                p.ok("save", &[]);
+                assert_eq!(p.disk("a"), "next", "{what} {change:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn files_that_belong_together_are_dropped_together() {
+    for ends in [false, true] {
+        let p = Project::new(&[("from", "100"), ("to", "100"), ("old", "x")]);
+        p.ok("write", &["from", "90"]);
+        p.ok("write", &["to", "110"]);
+        p.ok("remove", &["old"]);
+        put(&p.root.join("from"), b"50");
+        let e = p.call("save", &[]).unwrap_err();
+        assert_eq!(e.msg, "from was changed by another program; the changes of 3 files since the last save() are dropped");
+        match ends {
+            true => assert_eq!(p.commit(), [""; 0]),
+            false => drop(p.ok("save", &[])),
+        }
+        assert_eq!((p.disk("from"), p.disk("to"), p.disk("old")), ("50".into(), "100".into(), "x".into()));
+    }
+}
+
+/// Not only the files themselves can be in the way.
+#[test]
+fn a_changed_folder_is_no_trap() {
+    let cases: [(&[&str], Other); 4] = [
+        (&["write", "d/new", "1"], |root| fs::remove_dir_all(root.join("d")).unwrap()),
+        (&["remove_all", "d"], |root| put(&root.join("d/more"), b"1")),
+        (&["rename", "d", "e"], |root| put(&root.join("d/more"), b"1")),
+        (&["write", "n/new", "1"], |root| put(&root.join("n"), b"a file")),
+    ];
+    for (change, other) in cases {
+        let p = Project::new(&[("d/x", "0")]);
+        p.ok(change[0], &change[1..]);
+        other(&p.root);
+        let there = p.tree();
+        p.fails("R010", "changed by another program; the changes of", "save", &[]);
+        assert_eq!(p.tree(), there, "{change:?}");
+        p.ok("write", &["other", "1"]);
+        p.ok("save", &[]);
+        assert_eq!(p.disk("other"), "1");
+    }
+}
+
+/// What was written for a started program belongs to the same turn.
+#[test]
+fn a_failed_save_also_takes_back_what_a_started_program_saw() {
+    let p = Project::new(&[("a", "0"), ("b", "0")]);
+    p.ok("write", &["a", "1"]);
+    p.host.change().flush(&|| Ok(())).unwrap();
+    p.host.change().started_ended();
+    assert_eq!(p.disk("a"), "1");
+    p.ok("write", &["b", "1"]);
+    put(&p.root.join("b"), b"other");
+    p.fails("R010", "the changes of 2 files", "save", &[]);
+    assert_eq!((p.disk("a"), p.disk("b")), ("0".into(), "other".into()));
+    p.ok("save", &[]);
+}
+
+#[test]
+fn a_change_is_refused_once_and_not_for_ever() {
+    // Without any `save()` yet, and with a second `try` around the first
+    for around in [false, true] {
+        let p = Project::new(&[("a", "0")]);
+        p.text("a");
+        put(&p.root.join("a"), b"0 and more");
+        let outer = p.host.savepoint();
+        p.ok("write", &["b", "1"]);
+        let inner = p.host.savepoint();
+        p.fails("R010", "a was changed", "edit", &["a", "0", "1"]);
+        p.host.rollback(inner).unwrap();
+        if around {
+            p.host.rollback(outer).unwrap();
+        }
+        p.ok("edit", &["a", "0", "1"]);
+        p.ok("save", &[]);
+        assert_eq!(p.disk("a"), "1 and more");
+    }
+    // The source of a copy that was taken back is a file like any other.
+    let p = Project::new(&[("a", "0")]);
+    let start = p.host.savepoint();
+    p.ok("copy", &["a", "c"]);
+    p.host.rollback(start).unwrap();
+    put(&p.root.join("a"), b"changed");
+    assert_eq!(p.text("a"), "changed");
 }

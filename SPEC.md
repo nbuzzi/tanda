@@ -158,15 +158,16 @@ allowed. After 303 the method becomes GET, or stays HEAD, and after 301 and 302 
 
 **Files change together.** Changes are kept in memory, the program sees them as done, and they are written when it ends well, each file through a temporary one that takes its place. After an
 error nothing has changed. Before `exec` runs, or a function of a library, pending changes are written so that the program sees them, with a journal that takes them back if the program fails later. What the
-started program did itself stays done, and the output says so. A file that another program changed in the meantime is not overwritten: R010. `tanda undo` takes back the last run that
-wrote, when the files are still as it left them.
+started program did itself stays done, and the output says so. A file that another program changed in the meantime is not overwritten: R010. The next change of that file
+begins with what is there then. `tanda undo` takes back the last run that wrote, when the files are still as it left them.
 
 Of all runs with the same project folder, one writes at a time, also in `save()` and `tanda undo`: the others wait, as long as their own time lasts and at most 60 s. For that, the system locks `.tanda/undo/lock`, and frees it when
 the process ends. On a network folder this is as good as the locks of that folder, and where it has none, writing is R010. Programs that do not know this lock are noticed too, up to the moment right before a file is replaced; a
 change in the instant between the two is lost. Runs are ordered by their first change, and not by the clock.
 
-**`save()`** writes all changes so far, together and with the same safety, for a program that goes on. When it fails, with R010 when another program changed a file, nothing was written, and the changes are still pending. When `try`
-catches that R010, they are taken back, and the next change of the file is made to what is there now.
+**`save()`** writes all changes so far, together and with the same safety, for a program that goes on. When it fails, nothing was written, and a later `save()` can try again. Only when another program changed
+one of the files, or their folders, all changes since the last `save()` are dropped: `state was changed by another program; the changes of 3 files since the last save() are dropped`. `save()` is a border, so that holds
+also for changes from before a `try` around it. The program sees the disk as it is now, and can do the turn again.
 
 - What is saved stays. A later error, the end of the time and a stop take back only what came after the last `save()`, and the output lists what was saved. That holds for `try { }` too: when a `save()` ran inside of it, an error takes back what came
   after the `save()`, and also what the program had changed before the `try` stays saved.
