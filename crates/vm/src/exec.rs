@@ -524,10 +524,13 @@ impl<'a> Vm<'a> {
                 let call = &code.calls[call as usize];
                 let Some(Lib::Pure(run)) = call.lib else { return Err(fault("a builtin")) };
                 let args = &regs[start as usize..start as usize + call.args];
+                let price = args.iter().map(weight).sum::<usize>();
+                // It costs nothing when it fails, and has gone through its arguments anyway.
+                self.hurry(price);
                 let value = run(args, &call.types)?;
                 self.fits(&value)?;
                 if call.cost != Cost::Free {
-                    self.pay(args.iter().map(weight).sum::<usize>() + weight(&value))?;
+                    self.pay(price + weight(&value))?;
                 }
                 r!(d) = value;
             }
@@ -569,11 +572,11 @@ impl<'a> Vm<'a> {
                 if let (Ok(_), "json.set") = (&result, call.builtin.name) {
                     nested(&regs[start as usize + 1], inside(&call.path) + 1, &mut cost)?;
                 }
-                self.hurry(cost);
+                price += regs[start as usize..start as usize + call.args].iter().map(weight).sum::<usize>();
+                self.hurry(cost + price);
                 let value = result?;
                 if call.cost != Cost::Free {
-                    let args = &regs[start as usize..start as usize + call.args];
-                    self.pay(price + args.iter().map(weight).sum::<usize>() + weight(&value))?;
+                    self.pay(price + weight(&value))?;
                 }
                 r!(d) = value;
             }

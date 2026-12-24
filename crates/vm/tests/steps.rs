@@ -270,3 +270,18 @@ fn a_chain_that_gets_too_long_has_counted_all_of_its_parts() {
         assert_eq!(run(&source, used - 1), (format!("R009 more than {} steps", used - 1), used - 1), "{chain}");
     }
 }
+
+/// What fails costs nothing, and going through a long text to find out takes its time.
+#[test]
+fn the_clock_is_seen_when_everything_fails() {
+    for source in [
+        "let t = \"1\".repeat(10000000); loop { try { t.int() } }",
+        "let xs = (0..300000).map(|x| x) + [9223372036854775807]; loop { try { xs.sum() } }",
+    ] {
+        let start = std::time::Instant::now();
+        let limits = Limits { seconds: 1, ..Limits::default() };
+        let (result, used) = run_counted(&compiled(source), &Memory::default(), &limits);
+        assert_eq!(result.unwrap_err().to_string(), "R009 it took more than 1 s", "{source}");
+        assert!(start.elapsed().as_secs() < 20 && used < 2_000_000, "{:?}, {used} steps", start.elapsed());
+    }
+}
