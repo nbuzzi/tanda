@@ -445,17 +445,36 @@ fn an_own_type_with_the_name_of_a_builtin_one() {
         has(&format!("struct {name} {{ x: Bool }}\n1"), &["C011", "is a type of the language"]);
         has(&format!("enum {name} {{ A }}\n1"), &["C011", "is a type of the language"]);
     }
-    let from = "expected Input, found Input: this Input comes from a builtin, and the program has its own type Input";
-    let to = "found Input: a builtin takes this Input, and the program has its own type Input";
-    has("struct Input { x: Int }\nlet i: Input = input(); 1", &["C023", from]);
-    has("struct Input { x: Int }\nfn f(i: Input) { }\nf(input())", &["C023", from]);
+    let own = |text: &str, wants: &[&str]| has(&format!("struct Input {{ x: Int }}\nfn f(i: Input) {{ }}\n{text}\n1"), wants);
+    let from = "this Input comes from a builtin, and the program has its own type Input in line 1";
+    let to = "this Input is the program's own type in line 1, and not the one of the builtins";
+    own("let i: Input = input();", &["C023", &format!("expected Input, found Input: {from}")]);
+    own("f(input());", &["C023", &format!("expected Input, found Input: {from}")]);
+    own("let mut i = input(); i = Input { x: 1 };", &["C023", &format!("expected Input, found Input: {to}")]);
     has("enum Input { A }\nlet mut i = input(); i = Input::A; 1", &["C023", to]);
-    has("struct Input { x: Int }\nlet i: [Input] = [input()]; 1", &["C023", "expected Input, found Input: this Input comes from"]);
-    has("struct Input { x: Int }\nlet i: Option<Input> = Some(input()); 1", &["C023", "comes from a builtin"]);
+    // At any depth, and before the advice to wrap or to unwrap, which does not help here
+    own("let i: [Input] = [input()];", &["C023", from]);
+    own("let i: Input = [input()];", &["C023", &format!("expected Input, found [Input]: {from}")]);
+    own("f(Some(input()));", &["C023", &format!("expected Input, found Option<Input>: {from}")]);
+    own("let i: Option<Input> = input();", &["C023", &format!("expected Option<Input>, found Input: {from}")]);
+    own("let i: {Str: (Int, Input)} = {\"a\": (1, input())};", &["C023", from]);
+    own("let i: {a: Int, b: [Input]} = {a: 1, b: [input()]};", &["C023", from]);
+    own("let g: fn(Input) -> Int = |i| 1; g(input());", &["C023", from]);
+    // Without the other type on the other side nothing is said of it.
+    assert_eq!(error("struct Input { x: Int }\nlet i: Int = input(); 1"), "C023 expected Int, found Input");
+    assert!(!error("struct Input { x: Int }\nlet i: Input = [Input { x: 1 }]; 1").contains("builtin"));
     has("struct Hit { x: Int }\nlet all: [Hit] = search(\"*\", \"a\"); 1", &["C023", "this Hit comes from a builtin"]);
-    // Each has its own methods, and none of the other one.
-    has("struct Input { x: Int }\nInput { x: 1 }.read_line()", &["C021"]);
-    has("struct Input { x: Int }\ninput().x", &["C020"]);
+    // Each has its own fields and methods, and none of the other one.
+    own("Input { x: 1 }.read_line();", &["C021", &format!("Input has no method \"read_line\": {to}")]);
+    own("Input { x: 1 }.read_line;", &["C020", &format!("Input has no field \"read_line\": {to}")]);
+    own("input().x;", &["C020", &format!("Input has no field \"x\": {from}")]);
+    own("input().f();", &["C023", &format!("expected Input, found Input: {from}")]);
+    has("struct Hit { x: Int }\nsearch(\"*\", \"a\")[0].x", &["C020", "this Hit comes from a builtin"]);
+    has("struct Hit { x: Int }\nHit { x: 1 }.path", &["C020", "this Hit is the program's own type in line 1"]);
+    has("struct Hit { x: Int }\nlet {path, ..} = Hit { x: 1 }; path", &["C020", "this Hit is the program's own type in line 1"]);
+    // A name that neither has is an error as always.
+    has("struct Input { left: Int }\nInput { left: 1 }.lefd", &["C020", "fix: left"]);
+    assert!(!error("struct Input { x: Int }\ninput().red_line()").contains("own type"));
     has("struct Input { x: Int }\nInput::read_line(input())", &["C010", "Input has no \"read_line\""]);
     has("enum Input { A }\nInput::B", &["C010"]);
     has("struct Input { x: Int }\nstruct Input { y: Int }\n1", &["C011", "is defined twice"]);

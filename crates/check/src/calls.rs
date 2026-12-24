@@ -43,7 +43,7 @@ impl Recv {
 }
 
 /// The word before the dot in the names of `builtins`.
-fn prefix(ty: &Type) -> &'static str {
+pub fn prefix(ty: &Type) -> &'static str {
     match ty {
         Type::Int => "int",
         Type::Float => "float",
@@ -60,7 +60,7 @@ fn prefix(ty: &Type) -> &'static str {
 }
 
 /// The builtin `prefix.name`, or the one that everything that stays open has.
-fn dotted(prefix: &str, name: &str) -> Option<u16> {
+pub fn dotted(prefix: &str, name: &str) -> Option<u16> {
     let shared = || open::is_word(prefix).then(|| builtin(&format!("{}.{name}", open::SHARED))).flatten();
     builtin(&format!("{prefix}.{name}")).or_else(shared)
 }
@@ -549,7 +549,9 @@ impl Cx<'_> {
             Type::Record(shape) => shape.index(word).map(|i| self.shallow(&shape.fields[i].1)),
             _ => None,
         };
-        if let Some(field) = field {
+        if let Some(hint) = self.twin_has(ty, word, name.span) {
+            diag.msg.push_str(&format!(": {hint}"));
+        } else if let Some(field) = field {
             if let Type::Fn(..) = field {
                 diag.msg = format!("{word} is a field with a function: write (x.{word})(...)");
             } else {

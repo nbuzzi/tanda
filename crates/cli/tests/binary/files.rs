@@ -53,8 +53,16 @@ fn a_type_that_has_the_name_of_a_builtin_one() {
     assert_eq!(tanda_in(root, &["-e", code], "l\nñ").out, "[\"left\",{\"left\":true},\"<Input>\",\"ñ\"]\n");
     let out = tanda(root, &["check", "-e", "use \"lib/game.tanda\";\nturn(input())"]);
     let wants =
-        "C023 2:6 expected Input, found Input: this Input comes from a builtin, and the program has its own type Input\nturn(input())\n";
+        "C023 2:6 expected Input, found Input: this Input comes from a builtin, and the program has its own type Input in line 1 of lib/game.tanda\nturn(input())\n";
     assert_eq!((out.code, out.err.as_str()), (2, wants));
+    // The type of the program is also what a file means that it uses.
+    put(root, "lib/lines.tanda", "fn first(i: Input) -> Option<Str> {\n  i.read_line()\n}\nfn mine() -> Option<Str> { first(input()) }\n");
+    assert_eq!(tanda_in(root, &["-e", "use \"lib/lines.tanda\";\nmine()"], "a\n").out, "a\n");
+    let out = tanda(root, &["check", "-e", "use \"lib/lines.tanda\";\nstruct Input { x: Int }\n1"]);
+    let own = "this Input is the program's own type in line 2 of the main file, and not the one of the builtins";
+    let from = "this Input comes from a builtin, and the program has its own type Input in line 2 of the main file";
+    assert!(out.err.starts_with(&format!("lib/lines.tanda: C021 2:5 Input has no method \"read_line\": {own}\n")), "{}", out.err);
+    assert!(out.err.contains(from), "{}", out.err);
 }
 
 #[test]

@@ -303,9 +303,10 @@ impl Cx<'_> {
             let found = shape.as_ref().and_then(|s| s.index(&name.text).map(|i| (i, s.fields[i].1.clone())));
             if let (None, Some(shape)) = (&found, &shape) {
                 unknown = true;
-                let names: Vec<&str> = shape.fields.iter().map(|(n, _)| &**n).collect();
-                let hint = format!("it has {}", names.join(", "));
                 let shown = self.full(&Type::Record(shape.clone()));
+                let twin = self.twin_has(&shown, &name.text, name.span);
+                let names: Vec<&str> = shape.fields.iter().map(|(n, _)| &**n).filter(|_| twin.is_none()).collect();
+                let hint = twin.unwrap_or_else(|| format!("it has {}", names.join(", ")));
                 self.unknown("C020", &format!("{shown} has no field \"{}\"", name.text), &name.text, name.span, &names, &hint);
             }
             let (index, ty) = found.unwrap_or((0, Type::Never));

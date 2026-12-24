@@ -5,6 +5,7 @@ mod effects;
 mod expr;
 mod pattern;
 mod settle;
+mod twins;
 mod typing;
 mod wants;
 
@@ -63,6 +64,8 @@ enum Constant<'a> {
 }
 
 pub(crate) struct Cx<'a> {
+    /// Only for messages
+    program: Option<&'a ast::Program>,
     /// The texts of all files. A `Span` is a place in it.
     pub source: &'a str,
     pub files: &'a Sources<'a>,
@@ -84,6 +87,7 @@ pub(crate) struct Cx<'a> {
 impl<'a> Cx<'a> {
     fn new(files: &'a Sources<'a>) -> Self {
         Cx {
+            program: None,
             source: files.text(),
             files,
             types: HashMap::new(),
@@ -100,6 +104,7 @@ impl<'a> Cx<'a> {
     }
 
     fn program(mut self, p: &'a ast::Program) -> Result<hir::Program, Vec<Diag>> {
+        self.program = Some(p);
         self.declare(p);
         for s in &p.structs {
             self.named(&s.name.text, s.name.span);

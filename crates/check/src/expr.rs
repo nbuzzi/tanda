@@ -686,6 +686,10 @@ impl Cx<'_> {
                 if let Some(i) = shape.index(&name.text) {
                     return Some((Walk::Field(i as u32), shape.fields[i].1.clone()));
                 }
+                if let Some(hint) = self.twin_has(ty, &name.text, name.span) {
+                    self.error("C020", name.span, format!("{ty} has no field \"{}\": {hint}", name.text));
+                    return None;
+                }
                 let names: Vec<&str> = shape.fields.iter().map(|(n, _)| &**n).collect();
                 let hint = format!("it has {}", names.join(", "));
                 self.unknown("C020", &format!("{ty} has no field \"{}\"", name.text), &name.text, name.span, &names, &hint);
@@ -700,6 +704,9 @@ impl Cx<'_> {
                 format!("its items may have it, as in .map(|x| x.{})", name.text)
             }
             Type::Tuple(_) => "the parts of a tuple are .0, .1 and so on".to_string(),
+            Type::Open(_) if self.twin_has(ty, &name.text, name.span).is_some() => {
+                self.twin_has(ty, &name.text, name.span).unwrap_or_default()
+            }
             _ if self.has_method(ty, &name.text) => format!("it is a method: write {}()", name.text),
             _ => String::new(),
         };

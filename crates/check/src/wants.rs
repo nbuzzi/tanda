@@ -83,7 +83,7 @@ impl Cx<'_> {
     }
 }
 
-pub fn has(ty: &Type, test: &dyn Fn(&Type) -> bool) -> bool {
+fn has(ty: &Type, test: &dyn Fn(&Type) -> bool) -> bool {
     test(ty)
         || match ty {
             Type::List(t) | Type::Option(t) => has(t, test),

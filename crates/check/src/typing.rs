@@ -366,7 +366,10 @@ impl Cx<'_> {
         let span = value_span(e);
         let (have, want) = (self.full(&e.ty), self.full(want));
         let mut diag = Diag::new("C023", span, format!("expected {want}, found {have}"));
+        let twins = self.twins_meet(&have, &want, span);
         let (hint, fix) = match (&e.kind, &want) {
+            // To convert or to wrap it does not help.
+            _ if twins.is_some() => (twins.unwrap_or_default(), None),
             // A literal is written in another way, and not converted.
             (ExprKind::Const(Value::Str(s)), Type::Int) => {
                 (String::new(), s.parse::<i64>().is_ok().then(|| Repair::Instead(s.to_string())))
@@ -400,9 +403,6 @@ impl Cx<'_> {
 
     /// What to write instead, in a few words.
     fn advice(&mut self, have: &Type, want: &Type) -> (String, Option<Repair>) {
-        if let Some(hint) = self.two_of_one_name(have, want) {
-            return (hint, None);
-        }
         let after = |s: &str| (format!("write {s} after it"), Some(Repair::After(s.to_string())));
         let say = |s: &str| (s.to_string(), None);
         match (have, want) {
@@ -453,24 +453,6 @@ impl Cx<'_> {
             (Type::Record(_), Type::Map(k, _)) if **k == Type::Str => say("write the names in quotes: {\"name\": value}"),
             _ => say(""),
         }
-    }
-
-    /// A type of the program and one of the builtins with the same name look the same in a message.
-    fn two_of_one_name(&self, have: &Type, want: &Type) -> Option<String> {
-        if have.to_string() != want.to_string() {
-            return None;
-        }
-        let mut names: Vec<&str> = self.types.keys().copied().collect();
-        names.sort_unstable();
-        names.into_iter().find_map(|name| {
-            let of_builtins = plain_type(name).or_else(|| tanda_core::types::record(name))?;
-            let is_there = |ty| crate::wants::has(ty, &|t| *t == of_builtins);
-            match (is_there(have), is_there(want)) {
-                (true, false) => Some(format!("this {name} comes from a builtin, and the program has its own type {name}")),
-                (false, true) => Some(format!("a builtin takes this {name}, and the program has its own type {name}")),
-                _ => None,
-            }
-        })
     }
 
     /// Would `have` be accepted where `want` is expected? Changes nothing.
