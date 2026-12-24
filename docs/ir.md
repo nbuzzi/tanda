@@ -91,13 +91,14 @@ b3 cold:
 | `not` a | bool | |
 | `word` a | int | of a bool |
 | `select` c, a, b | kind of a | a when c. Both are ready before |
-| `load.K` p + n | K | K is `int float ptr` (8 bytes), `tag` (4, gives int), `bool` (1). p is ptr or addr |
+| `load.K` p + n | K | K is `int float ptr` (8 bytes), `tag` (4, gives int), `bool` (1), `addr` (8, only the code in the block of a function). p is ptr or addr |
 | `store.K` p + n, a | none | |
 | `offset` p, a | addr | p + a, in bytes |
 | `item` p, a, size + n | addr | p + a * size + n |
 | `retain` p | none | one reference more. Nothing for null and constants |
 | `release` p | none | one less, and frees at 0. Nothing for null and constants |
 | `step n` | bool | takes n steps, 1 to 2^31 - 1. 1 when `rt look` has to be called |
+| `stepby` a | bool | the same with a number that is only known now, and is not negative |
 | `enter` | bool | before each call that counts for depth. 1 when it is too deep. Always takes one |
 | `leave` | none | gives it back: right after the call, before the status is looked at, and on the way out when `enter` gave 1 |
 | `call fN(...)` | its results | |
@@ -133,17 +134,23 @@ rsp is a multiple of 16 at each call. A frame over one page touches each page in
 One table of functions, `crates/ir/src/abi.rs` for names and signatures and `crates/rt` for the code. Compiled code finds them through the context, so it has nothing that must be repaired when it is loaded.
 
 ```rust
-extern "sysv64" fn(context: *mut Context, a: u64, b: u64, c: u64, d: u64, e: u64) -> Pair   // two words, rax and rdx
+extern "sysv64-unwind" fn(context: *mut Context, a: u64, b: u64, c: u64, d: u64, e: u64) -> Pair   // two words, rax and rdx
 ```
 
 - All are of this one form, on Windows too. Floats go as their bits, `bool` as 0 or 1. Arguments after the fifth and results after the second are in `area`.
-- **Arguments are borrowed**, unless the table says `takes`. Results are owned.
+- **Arguments are borrowed**, unless the table says `takes`: those are gone after the call, with status 1 too. Results are owned, and 0 with status 1.
 - A function that can fail has the status as its first result, and has filled in the error. It knows the place from the argument `site`.
 - Some take or give a number of values that differs from call to call, such as the components of any type. These are written after the fixed ones and all go through `area`, from its beginning. In the text form the kinds
   of the results are written: `v3, v4 = rt call(v1, v2, v9) -> (int, ptr)`.
-- What costs steps (`SPEC.md`, section 7) counts them itself, after its work, unless the table says that `lower` does it.
+- `change` takes the first values after its fixed arguments and borrows the others. How many it takes is its third argument, a constant, so that the IR alone says who owns what.
+- What costs steps (`SPEC.md`, section 7) counts them itself, after its work. What `lower` counts instead, with `step`: calls, turns, and the value of `x.path += value`, before
+  the place is looked for, so `change` with `Set` costs nothing. A text or list of several parts there is made with `text_join(2)` or `list_extend`, which count each part. A constant that
+  becomes Json costs nothing, so it is a `constant` and not a call of `ToJson`.
 - A function that may run code of the program, move a block or free one is marked in the table. The optimizer reads these marks.
 - A panic never leaves such a function: it becomes R009.
+- **When it cannot go on.** A function without a status that gets no memory, or finds a mistake of ours, does not come back. It puts R009 into the context and leaves all compiled code at once,
+  to whoever called the stub, as if that had given status 1. `try` does not catch R009, so nobody waits for this error on the way. What the code on the way had is not released; the memory of the run
+  goes away as a whole. When it is called by Rust code, such as an interpreter of the IR, it unwinds instead.
 
 ## The context
 

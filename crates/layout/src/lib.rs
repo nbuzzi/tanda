@@ -246,7 +246,7 @@ pub enum What {
     /// The same for one that changes a place. The path goes from the variable to it, and its indexes are the first arguments.
     Change(u16, Vec<Type>, Vec<Step>),
     /// `x.path = value`, or `op=`. The indexes of the path are the first arguments, the value is the last one. For paths through maps
-    /// and Json: all others are done by compiled code.
+    /// and Json: all others are done by compiled code. It costs nothing: `lower` counts the value of `+=` before.
     Set(Vec<Step>, Option<BinOp>),
     /// `{}`, and one more entry of `{k: v}`: the place is the map, the arguments are the key and the value. Neither costs steps.
     NewMap,
@@ -257,6 +257,7 @@ pub enum What {
     JsonField(Arc<str>),
     /// `x[a..b]`: a value and a range
     Slice,
+    /// Of something that is no constant, because it costs the result
     ToJson,
     /// `for` over Json: its items as a list of Json, or R004
     JsonItems,

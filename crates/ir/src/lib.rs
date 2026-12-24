@@ -31,12 +31,14 @@ pub enum Mem {
     Bool,
     Float,
     Ptr,
+    /// 8 bytes. Only the address of the code in the block of a function: it is in no `Layout`.
+    Addr,
 }
 
 impl Mem {
     pub fn size(self) -> u32 {
         match self {
-            Mem::Int | Mem::Float | Mem::Ptr => 8,
+            Mem::Int | Mem::Float | Mem::Ptr | Mem::Addr => 8,
             Mem::Tag => 4,
             Mem::Bool => 1,
         }
@@ -48,6 +50,7 @@ impl Mem {
             Mem::Bool => Kind::Bool,
             Mem::Float => Kind::Float,
             Mem::Ptr => Kind::Ptr,
+            Mem::Addr => Kind::Addr,
         }
     }
 }
