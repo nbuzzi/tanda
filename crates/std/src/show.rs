@@ -56,6 +56,12 @@ fn written(value: &Value, pretty: bool) -> Result<String, Error> {
 
 /// Text in double quotes, as JSON writes it.
 pub fn quoted(out: &mut String, text: &str) {
+    if !scan::simply() && scan::plain(text.as_bytes()) {
+        out.reserve(text.len() + 2);
+        out.push('"');
+        out.push_str(text);
+        return out.push('"');
+    }
     out.push('"');
     let mut plain = 0;
     loop {

@@ -1143,6 +1143,7 @@ fn scanning_eight_bytes_at_a_time_finds_the_same() {
             assert_eq!(scan::field_end(&text, at), end(|b| b",\n\r".contains(&b)), "{round}: {text:?}");
             assert_eq!(scan::special(&text, at), end(|b| b < 0x20 || b == b'"' || b == b'\\'), "{round}: {text:?}");
         }
+        assert_eq!(scan::plain(&text), scan::special(&text, 0) == text.len(), "{round}: {text:?}");
     }
     for _ in 0..100_000 {
         let signs = [',', '"', '\n', '\r', '\u{feff}', '\u{fefe}', '\u{f000}', 'ñ', '😀', ' '];

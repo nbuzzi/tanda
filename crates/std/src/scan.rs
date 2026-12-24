@@ -81,6 +81,17 @@ pub fn special(bytes: &[u8], at: usize) -> usize {
     find(bytes, at, |w| equal(w, b'"') | equal(w, b'\\') | control(w), |b| b < 0x20 || matches!(b, b'"' | b'\\'))
 }
 
+/// Whether JSON has all of a text as it is. For short texts, as most are, the parts that are read at once overlap.
+#[inline]
+pub fn plain(bytes: &[u8]) -> bool {
+    let good = |w: u64| (equal(w, b'"') | equal(w, b'\\') | w.wrapping_sub(ONES * 0x20) & !w & TOPS) == 0;
+    match (bytes.first_chunk::<8>(), bytes.last_chunk::<8>(), bytes.first_chunk::<4>(), bytes.last_chunk::<4>()) {
+        (Some(a), Some(b), ..) if bytes.len() <= 16 => good(u64::from_le_bytes(*a)) && good(u64::from_le_bytes(*b)),
+        (None, _, Some(a), Some(b)) => good(u64::from(u32::from_le_bytes(*a)) << 32 | u64::from(u32::from_le_bytes(*b))),
+        _ => special(bytes, 0) == bytes.len(),
+    }
+}
+
 /// Whether a field of CSV with this text has to stand in quotes
 pub fn needs_quotes(text: &str) -> bool {
     let (bytes, mut at) = (text.as_bytes(), 0);
