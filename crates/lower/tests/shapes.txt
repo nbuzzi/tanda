@@ -258,43 +258,40 @@ b7:
 func f1 "read" (ptr) -> (int, int, ptr) {
 b0(v0: ptr):
   v1 = rt savepoint()
-  v2 = null
-  v3 = static s1
-  v4 = int 1
-  v5, v6 = rt text_add(v0, v3, v4)
-  v7 = int 0
-  v8 = ne v5, v7
-  br v8, b4, b1
+  v2 = static s1
+  v3 = int 1
+  v4, v5 = rt text_add(v0, v2, v3)
+  v6 = int 0
+  v7 = ne v4, v6
+  br v7, b4, b1
 b1:
-  v9 = static s2
-  v10 = rt text_equal(v6, v9)
-  br v10, b2, b3
+  v8 = static s2
+  v9 = rt text_equal(v5, v8)
+  br v9, b2, b3
 b2:
-  v11 = int 2
-  v12 = rt fail_text(v6, v11)
-  release v6
+  v10 = int 2
+  v11 = rt fail_text(v5, v10)
+  release v5
   jump b4
 b3:
-  v13 = int 0
-  jump b7(v13, v6)
+  v12 = int 0
+  jump b7(v12, v5)
 b4 cold:
-  v14, v15 = rt catch(v1)
-  v16 = int 0
-  v17 = ne v14, v16
-  br v17, b5, b6
+  v13, v14 = rt catch(v1)
+  v15 = int 0
+  v16 = ne v13, v15
+  br v16, b5, b6
 b5 cold:
-  release v2
-  v18 = int 1
-  v19 = int 0
-  v20 = null
-  ret v18, v19, v20
+  v17 = int 1
+  v18 = int 0
+  v19 = null
+  ret v17, v18, v19
 b6 cold:
-  v21 = int 1
-  jump b7(v21, v15)
-b7(v22: int, v23: ptr):
-  release v2
-  v24 = int 0
-  ret v24, v22, v23
+  v20 = int 1
+  jump b7(v20, v14)
+b7(v21: int, v22: ptr):
+  v23 = int 0
+  ret v23, v21, v22
 }
 === a lambda with a captured value, and one that becomes the body of a loop
 let by = 3;

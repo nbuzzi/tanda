@@ -14,7 +14,7 @@ tanda-layout.workspace = true
 [dev-dependencies]
 tanda-check.workspace = true
 tanda-host.workspace = true
-tanda-rt.workspace = true
+tanda-rt = { workspace = true, features = ["checks"] }
 tanda-std.workspace = true
 tanda-syntax.workspace = true
 tanda-vm.workspace = true
