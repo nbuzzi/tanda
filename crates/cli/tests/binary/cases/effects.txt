@@ -158,3 +158,10 @@ write(p, "");
 --- 1
 R011 3:1 src/x is not in what the program declares: add write("src/x") to its needs
 write(p, "");
+
+=== a plan sends nothing that may change something | --plan --allow-net=127.0.0.1
+needs net("127.0.0.1")
+request("PUT", "http://127.0.0.1:9/", "x", {:}).status
+--- 1
+R011 2:1 cannot send a PUT: this is only a plan, and it would change something somewhere else
+request("PUT", "http://127.0.0.1:9/", "x", {:}).status

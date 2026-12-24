@@ -75,20 +75,20 @@ impl Grants {
         let mut all = Grants::none();
         for need in needs {
             let word = need.effect.word();
-            let more = |what: &str| refused(format!("needs {word}({what:?}) is more than what the user allowed"));
+            let more = |what: &str| format!("needs {word}({what:?}) is more than what the user allowed");
             let folders = |allowed: &Scope<PathBuf>| -> Result<Vec<PathBuf>, Error> {
                 let place = |text: &String| {
                     let path = declared_path(root, text)?;
                     if allowed.has(|folder| paths::inside(&path, folder)) {
                         Ok(path)
                     } else {
-                        Err(more(text))
+                        Err(refused(more(text)))
                     }
                 };
                 need.scope.iter().map(place).collect()
             };
             let names = |allowed: &Scope<String>| match need.scope.iter().find(|n| !allowed.has(|a| same_name(a, n))) {
-                Some(name) => Err(more(name)),
+                Some(name) => Err(not_allowed(more(name), need.effect, name)),
                 None => Ok(need.scope.clone()),
             };
             match need.effect {
@@ -99,7 +99,7 @@ impl Grants {
                 Effect::Net => {
                     let hosts = need.scope.iter().map(|host| Rule::parse(host)).collect::<Result<Vec<_>, _>>()?;
                     if let Some(i) = hosts.iter().position(|h| !self.net.has(|a| a.covers(h))) {
-                        return Err(more(&need.scope[i]));
+                        return Err(not_allowed(more(&need.scope[i]), Effect::Net, &hosts[i].to_string()));
                     }
                     all.net.add(hosts);
                 }
@@ -142,11 +142,12 @@ pub fn check_path(effect: Effect, path: &Path, shown: &str, allowed: &Scope<Path
 pub fn check_name(effect: Effect, name: &str, allowed: &Scope<String>, declared: &Scope<String>) -> Result<(), Error> {
     let same = |other: &String| same_name(other, name);
     if !allowed.has(same) {
-        return Err(refused(match effect {
+        let msg = match effect {
             Effect::Exec if exec::is_path(name) => format!("cannot run {name}: a path has to be allowed by the user as it is written"),
             Effect::Exec => format!("cannot run {name}: the user has not allowed it"),
             _ => format!("cannot read the variable {name}: the user has not allowed it"),
-        }));
+        };
+        return Err(not_allowed(msg, effect, name));
     }
     if !declared.has(same) {
         return Err(undeclared(effect, name, declared));
@@ -156,6 +157,19 @@ pub fn check_name(effect: Effect, name: &str, allowed: &Scope<String>, declared:
 
 pub fn refused(msg: String) -> Error {
     Error::new("R011", msg)
+}
+
+/// With the option that allows it, as the command and the configuration of the MCP server take it.
+pub fn not_allowed(msg: String, effect: Effect, name: &str) -> Error {
+    let word = effect.word();
+    let plain = |c: char| c.is_alphanumeric() || "-_./:*[]\\".contains(c);
+    let option = match name {
+        // The option has several names with commas between them, so this one cannot be named.
+        _ if name.trim() != name || name.is_empty() || name.contains(|c: char| c == ',' || c.is_control()) => format!("--allow-{word}"),
+        _ if name.chars().all(plain) => format!("--allow-{word}={name}"),
+        _ => format!("\"--allow-{word}={name}\""),
+    };
+    refused(format!("{msg}; the option {option} allows it"))
 }
 
 pub fn undeclared<T>(effect: Effect, what: &str, declared: &Scope<T>) -> Error {
