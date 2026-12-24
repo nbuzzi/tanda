@@ -91,6 +91,8 @@ pub struct Tree {
     root: PathBuf,
     max: u64,
     nodes: BTreeMap<PathBuf, Node>,
+    /// A bit for the length of each path of `nodes`, and perhaps more: most paths that are not there are known by it.
+    lengths: u128,
     /// What the program has seen of the disk, to notice when someone else changes it
     base: HashMap<PathBuf, Seal>,
     /// Files on the disk that wait to be copied somewhere else
@@ -99,12 +101,17 @@ pub struct Tree {
     run: Run,
 }
 
+fn length(path: &Path) -> u128 {
+    1 << (path.as_os_str().len() % 128)
+}
+
 impl Tree {
     pub fn new(root: &Path, max: u64) -> Tree {
         Tree {
             root: root.into(),
             max,
             nodes: BTreeMap::new(),
+            lengths: 0,
             base: HashMap::new(),
             used: HashSet::new(),
             history: vec![],
@@ -116,23 +123,29 @@ impl Tree {
         paths::shown(&self.root, path)
     }
 
-    /// The path of what the program itself has put or removed there.
-    pub fn held(&self, path: &Path) -> Option<PathBuf> {
-        if self.nodes.is_empty() {
+    /// What the program itself has put or removed there
+    fn node(&self, path: &Path) -> Option<&Node> {
+        // In lower case a path can have another length.
+        if !cfg!(windows) && self.lengths & length(path) == 0 {
             return None;
         }
-        self.nodes.get(&key(path)).map(|n| n.path.clone())
+        self.nodes.get(&key(path))
+    }
+
+    /// The path of what the program itself has put or removed there.
+    pub fn held(&self, path: &Path) -> Option<PathBuf> {
+        self.node(path).map(|n| n.path.clone())
     }
 
     pub fn find(&self, path: &Path) -> Result<Found, Error> {
         if !self.nodes.is_empty() {
-            match self.nodes.get(&key(path)).map(|n| &n.what) {
+            match self.node(path).map(|n| &n.what) {
                 Some(What::Gone) => return Ok(Found::Missing),
                 Some(What::Dir) => return Ok(Found::Dir),
                 Some(What::File(file)) => return Ok(Found::File(file.clone())),
                 None => {}
             }
-            let above = path.ancestors().skip(1).find(|p| self.nodes.contains_key(&key(p)));
+            let above = path.ancestors().skip(1).find(|p| self.node(p).is_some());
             if above.is_some_and(|p| !self.still_there(p)) {
                 return Ok(Found::Missing);
             }
@@ -144,14 +157,13 @@ impl Tree {
     /// For a path with a change: is it a folder, and the one that the disk has? What the disk has in a new one is something else,
     /// for example behind a link that was deleted.
     fn still_there(&self, path: &Path) -> bool {
-        let at = key(path);
-        matches!(self.nodes.get(&at), Some(Node { what: What::Dir, .. })) && self.base.get(&at) == Some(&Seal::Dir)
+        matches!(self.node(path), Some(Node { what: What::Dir, .. })) && self.base.get(&key(path)) == Some(&Seal::Dir)
     }
 
     /// The disk has no folder where this path has one, so there is nothing of someone else to look for.
     fn under_no_folder(&self, path: &Path) -> bool {
-        let above = path.ancestors().skip(1).map(key).find(|p| self.nodes.contains_key(p));
-        above.and_then(|p| self.base.get(&p)).is_some_and(|seal| *seal != Seal::Dir)
+        let above = path.ancestors().skip(1).find(|p| self.node(p).is_some());
+        above.and_then(|p| self.base.get(&key(p))).is_some_and(|seal| *seal != Seal::Dir)
     }
 
     /// The contents, and what they were read from when that was the disk.
@@ -212,6 +224,7 @@ impl Tree {
     fn set(&mut self, path: &Path, what: What) -> Result<(), Error> {
         self.mark(path)?;
         let at = key(path);
+        self.lengths |= length(&at);
         let old = self.nodes.insert(at.clone(), Node { path: path.into(), what });
         self.history.push(Event::Set(at, old));
         Ok(())
@@ -376,7 +389,7 @@ impl Tree {
                 }
             }
         }
-        let new = folder.ancestors().find(|p| self.nodes.contains_key(&key(p))).is_some_and(|p| !self.still_there(p));
+        let new = folder.ancestors().find(|p| self.node(p).is_some()).is_some_and(|p| !self.still_there(p));
         if new {
             return Ok(out);
         }
@@ -420,6 +433,7 @@ impl Tree {
                 Some(Event::Set(at, None)) => drop(self.nodes.remove(&at)),
                 Some(Event::Flush { nodes, base, entries, .. }) => {
                     (self.nodes, self.base) = (nodes, base);
+                    self.lengths = u128::MAX;
                     left.extend(self.run.revert(&entries));
                 }
                 None => break,
