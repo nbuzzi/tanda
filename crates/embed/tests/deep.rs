@@ -14,6 +14,8 @@ fn program() -> String {
     let whole = (1..=structs).fold("S0 { j: deep(255) }".to_string(), |inside, i| format!("S{i} {{ s: {inside} }}"));
     source += &format!("fn make() -> S{structs} {{ {whole} }}\n");
     source += &r#"
+struct Next { next: Option<Next> }
+fn chain(n: Int) -> Next { let mut a = Next { next: None }; for i in 0..n { a = Next { next: Some(a) }; } a }
 fn deep(n: Int) -> Json {
   let mut j: Json = n;
   for i in 0..n { j = if i % 2 == 0 { [j] } else { {a: j} }; }
@@ -38,6 +40,11 @@ fn work(kind: Int) -> Int {
     13 => match try { "a.".repeat(50).toml::<Json>() } { Ok(_) => 0, Err(e) => e.len() },
     14 => { let k: Json = [deep(256)]; 1 },
     15 => [(a, 2), (make(), 1)].sort_by(|x| x.1).len(),
+    16 => if chain(200000) == chain(200000) { 1 } else { 0 },
+    17 => f"{chain(200000)}".len(),
+    18 => { let text = "{\"next\":".repeat(255) + "null" + "}".repeat(255); let n: Next = text.json(); n.to_json_pretty().json::<Next>().to_yaml().yaml::<Next>().to_json().len() },
+    19 => { let j: Json = chain(1000); 1 },
+    20 => match try { assert chain(200000) == Next { next: None } } { Ok(_) => 0, Err(e) => e.len() },
     _ => 0,
   }
 }
@@ -61,7 +68,7 @@ fn on_the_promised_stack(work: impl FnOnce() + Send) {
     });
 }
 
-const KINDS: i64 = 16;
+const KINDS: i64 = 21;
 /// `par_map` inside of `par_map`
 const MAPS: i64 = 8;
 

@@ -28,9 +28,8 @@ pub const TABLE: Table = &[
 /// without values as its name, and what has parts as compact JSON. What JSON cannot hold is shown as well: `NaN`, `<12 bytes>`, `<fn>`.
 /// A text larger than 256 MB or data nested deeper than 256 levels is cut and ends in `...`; the builtin `str` refuses it.
 pub fn text(value: &Value) -> String {
-    match value {
+    match inside(value) {
         Value::Str(s) => s.to_string(),
-        Value::Some(v) => text(v),
         _ => {
             let mut writer = Writer { out: String::new(), pretty: false, strict: false };
             if writer.top(value).is_err() {
@@ -39,6 +38,14 @@ pub fn text(value: &Value) -> String {
             writer.out
         }
     }
+}
+
+/// Without the Somes around it. They are no level of the data, so nothing else limits them.
+fn inside(mut value: &Value) -> &Value {
+    while let Value::Some(v) = value {
+        value = v;
+    }
+    value
 }
 
 fn shown(value: &Value) -> Result<String, Error> {
@@ -115,9 +122,9 @@ struct Writer {
 impl Writer {
     /// A whole value of `text`: names and the like without quotes.
     fn top(&mut self, value: &Value) -> Result<(), Error> {
+        let value = inside(value);
         match value {
             Value::Str(s) => self.out.push_str(s),
-            Value::Some(v) => return self.top(v),
             Value::Unit => self.out.push_str("()"),
             Value::None => self.out.push_str("None"),
             Value::Enum(e) if e.args.is_empty() => self.out.push_str(&e.of.variants[e.variant as usize].0),
@@ -144,8 +151,9 @@ impl Writer {
         if self.out.len() > MAX_BYTES {
             return room(self.out.len());
         }
+        let value = inside(value);
         match value {
-            Value::Unit | Value::None | Value::Null => self.out.push_str("null"),
+            Value::Unit | Value::None | Value::Null | Value::Some(_) => self.out.push_str("null"),
             Value::Bool(x) => self.out.push_str(if *x { "true" } else { "false" }),
             Value::Int(x) => int(&mut self.out, *x),
             Value::Str(s) => quoted(&mut self.out, s),
@@ -179,7 +187,6 @@ impl Writer {
                 w.colon();
                 w.value(v, depth + 1)
             })?,
-            Value::Some(v) => self.value(v, depth)?,
             Value::Ok(v) => self.tagged("Ok", v, depth)?,
             Value::Err(v) => self.tagged("Err", v, depth)?,
             Value::Enum(e) => {
@@ -317,12 +324,13 @@ fn is_data(value: &Value, depth: usize, nodes: &mut usize) -> Result<bool, Error
 
 fn data(value: &Value, depth: usize, nodes: &mut usize) -> Result<Value, Error> {
     visit(depth, nodes)?;
+    let value = inside(value);
     let list = |items: &[Value], depth, nodes: &mut usize| {
         Ok(Value::list(items.iter().map(|v| data(v, depth, nodes)).collect::<Result<_, Error>>()?))
     };
     let tagged = |name: &str, inner| Ok(Value::Map(Arc::new(Map::from_iter([(Key(Value::str(name)), inner)]))));
     match value {
-        Value::Unit | Value::None | Value::Null => Ok(Value::Null),
+        Value::Unit | Value::None | Value::Null | Value::Some(_) => Ok(Value::Null),
         Value::Bool(_) | Value::Int(_) | Value::Str(_) => Ok(value.clone()),
         Value::Float(x) if x.is_finite() => Ok(value.clone()),
         Value::Float(_) | Value::Bytes(_) | Value::Ptr(_) | Value::Func(_) => Err(not_json(value)),
@@ -339,7 +347,6 @@ fn data(value: &Value, depth: usize, nodes: &mut usize) -> Result<Value, Error> 
             let entry = |(k, v): (&Arc<str>, &Value)| Ok((Key(Value::Str(k.clone())), data(v, depth + 1, nodes)?));
             Ok(Value::Map(Arc::new(r.names.iter().zip(&r.fields).map(entry).collect::<Result<_, Error>>()?)))
         }
-        Value::Some(v) => data(v, depth, nodes),
         Value::Ok(v) => tagged("Ok", data(v, depth + 1, nodes)?),
         Value::Err(v) => tagged("Err", data(v, depth + 1, nodes)?),
         Value::Enum(e) => {

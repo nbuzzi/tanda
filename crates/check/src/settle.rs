@@ -5,7 +5,7 @@ use crate::{pattern, Cx};
 use std::sync::Arc;
 use tanda_core::ast::{BinOp, Name};
 use tanda_core::hir::{self, Expr, ExprKind, Lambda, Part, Pat, Place, Step};
-use tanda_core::types::EnumType;
+use tanda_core::types::{EnumType, Types};
 use tanda_core::value::{EnumValue, Record};
 use tanda_core::{builtins, Span, Type, Value};
 
@@ -201,7 +201,10 @@ impl Cx<'_> {
         }
         let clean = self.errors.len() == before;
         for (spec, ty, span) in std::mem::take(&mut self.f.formats) {
-            let known = self.closed(&ty);
+            let mut known = self.shallow(&self.closed(&ty));
+            while let Type::Option(inner) = known {
+                known = self.shallow(&inner);
+            }
             // A type that nobody knows was reported already.
             if clean {
                 if let Err(error) = tanda_std::check_format(&spec, &known) {
@@ -211,7 +214,7 @@ impl Cx<'_> {
         }
         for (ty, pats, span, refutable) in std::mem::take(&mut self.f.matches) {
             let ty = self.closed(&ty);
-            let missing = pattern::missing(&pats, &ty);
+            let missing = pattern::missing(&pats, &ty, &self.defs);
             if missing.is_empty() {
                 continue;
             }
@@ -357,7 +360,7 @@ impl Cx<'_> {
                 }
             }),
         }
-        fold(e);
+        fold(e, &self.defs);
     }
 
     fn settle_place(&mut self, place: &mut Place, at: usize) {
@@ -380,7 +383,7 @@ impl Cx<'_> {
 }
 
 /// A list, tuple, record or variant of constants is a constant, so the machine builds it once.
-fn fold(e: &mut Expr) {
+fn fold(e: &mut Expr, defs: &Types) {
     let (ExprKind::List(items) | ExprKind::Tuple(items) | ExprKind::Record(items) | ExprKind::Variant(_, items)) = &mut e.kind else {
         return;
     };
@@ -393,8 +396,8 @@ fn fold(e: &mut Expr) {
     });
     let values = values.collect();
     let value = match &e.kind {
-        ExprKind::Variant(n, _) => variant(*n, values, &e.ty),
-        ExprKind::Record(_) => record(values, &e.ty),
+        ExprKind::Variant(n, _) => variant(*n, values, &defs.open(&e.ty)),
+        ExprKind::Record(_) => record(values, &defs.open(&e.ty)),
         ExprKind::Tuple(_) => Some(Value::Tuple(Arc::new(values))),
         _ => Some(Value::list(values)),
     };
@@ -402,6 +405,7 @@ fn fold(e: &mut Expr) {
     e.kind = ExprKind::Const(value.unwrap_or(Value::Unit));
 }
 
+/// The type of a struct or an enum has to come with what is in it, here and in `variant`.
 pub fn record(fields: Vec<Value>, ty: &Type) -> Option<Value> {
     let Type::Record(shape) = ty else { return None };
     let names = shape.fields.iter().map(|(n, _)| n.clone()).collect();

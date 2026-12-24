@@ -2,7 +2,7 @@
 //!
 //! Strict: no comments, no trailing commas, no text after the value, no key twice in one object. A whole number that does not fit in 64
 //! bits is an error and never becomes a Float, unless Float was asked for.
-use crate::read::{self, expected, key, names, too_many, twice, At, Bad, Fields, Kind, Plan, Reading, Step};
+use crate::read::{self, expected, key, names, somes, too_many, twice, At, Bad, Fields, Kind, Plan, Reading, Step, Wanted};
 use crate::{bad, count, quote, MAX_DEPTH, MAX_ITEMS};
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -10,19 +10,19 @@ use std::sync::Arc;
 use tanda_core::value::{Key, Map};
 use tanda_core::{Error, Type, Value};
 
-pub fn read(text: &str, plan: &Plan) -> Result<Value, Error> {
-    let mut parser = Parser::new(text);
-    parser.whole(plan).map_err(|e| e.error())
+pub fn read(text: &str, wanted: &Wanted) -> Result<Value, Error> {
+    let mut parser = Parser::new(text, wanted);
+    parser.whole(&wanted.plan).map_err(|e| e.error())
 }
 
 /// JSON inside of a text, which is how a tuple is a key.
-pub fn read_inner(text: &str, plan: &Plan) -> Reading<Value> {
-    Parser::new(text).whole(plan)
+pub fn read_inner(text: &str, plan: &Plan, own: &Wanted) -> Reading<Value> {
+    Parser::new(text, own).whole(plan)
 }
 
 /// One value per line. Empty lines are skipped.
-pub fn read_lines(text: &str, plan: &Plan) -> Result<Value, Error> {
-    let mut parser = Parser::new(text);
+pub fn read_lines(text: &str, wanted: &Wanted) -> Result<Value, Error> {
+    let mut parser = Parser::new(text, wanted);
     let mut out = vec![];
     for (i, line) in text.trim_start_matches('\u{feff}').lines().enumerate() {
         if line.trim().is_empty() {
@@ -30,7 +30,7 @@ pub fn read_lines(text: &str, plan: &Plan) -> Result<Value, Error> {
         }
         count(out.len() + 1)?;
         (parser.text, parser.pos, parser.first_line) = (line, 0, i + 1);
-        let value = parser.whole(plan).at(|| Step::Index(out.len()));
+        let value = parser.whole(&wanted.plan).at(|| Step::Index(out.len()));
         out.push(value.map_err(|e| {
             let syntax = e.syntax;
             let error = e.error();
@@ -49,6 +49,8 @@ const JSON: &Plan = &Plan { ty: &Type::Json, kind: Kind::Json };
 const SLOTS: usize = 256;
 
 struct Parser<'a> {
+    /// The structs and enums that the type leads to
+    own: &'a Wanted<'a>,
     text: &'a str,
     pos: usize,
     first_line: usize,
@@ -58,8 +60,8 @@ struct Parser<'a> {
 }
 
 impl<'a> Parser<'a> {
-    fn new(text: &'a str) -> Self {
-        Parser { text: text.strip_prefix('\u{feff}').unwrap_or(text), pos: 0, first_line: 1, depth: 0, keys: vec![] }
+    fn new(text: &'a str, own: &'a Wanted<'a>) -> Self {
+        Parser { own, text: text.strip_prefix('\u{feff}').unwrap_or(text), pos: 0, first_line: 1, depth: 0, keys: vec![] }
     }
 
     fn whole(&mut self, plan: &Plan) -> Reading<Value> {
@@ -104,9 +106,15 @@ impl<'a> Parser<'a> {
 
     fn value(&mut self, plan: &Plan) -> Reading<Value> {
         let Some(first) = self.peek() else { return Err(self.instead("a value")) };
-        if let Kind::Option(inner) = &plan.kind {
-            return if first == b'n' { self.word("null", Value::None) } else { self.value(inner).map(Value::some) };
+        let (plan, options) = self.own.inner(plan);
+        if options > 0 {
+            return if first == b'n' { self.word("null", Value::None) } else { self.bare(first, plan).map(|v| somes(v, options)) };
         }
+        self.bare(first, plan)
+    }
+
+    /// `plan` is open and no Option.
+    fn bare(&mut self, first: u8, plan: &Plan) -> Reading<Value> {
         match first {
             b'"' => match &plan.kind {
                 Kind::Str | Kind::Json => self.string().map(Value::str),
@@ -395,7 +403,7 @@ impl<'a> Parser<'a> {
         loop {
             let name = self.name()?;
             let key = match keys {
-                Some(plan) => key(&name, plan)?,
+                Some(plan) => key(&name, plan, self.own)?,
                 None => Key(Value::Str(self.shared(&name))),
             };
             if map.len() == MAX_ITEMS {

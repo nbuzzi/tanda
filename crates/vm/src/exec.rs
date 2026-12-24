@@ -508,9 +508,12 @@ impl<'a> Vm<'a> {
             }
             Op::Pure { d, start, call } => {
                 let call = &code.calls[call as usize];
-                let Some(Lib::Pure(run)) = call.lib else { return Err(fault("a builtin")) };
                 let args = &regs[start as usize..start as usize + call.args];
-                let value = run(args, &call.types)?;
+                let value = match call.lib {
+                    Some(Lib::Pure(run)) => run(args, &call.types)?,
+                    Some(Lib::Typed(run)) => run(args, &call.types, &code.types)?,
+                    _ => return Err(fault("a builtin")),
+                };
                 self.fits(&value)?;
                 if call.cost != Cost::Free {
                     self.pay(args.iter().map(weight).sum::<usize>() + weight(&value))?;

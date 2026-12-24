@@ -1,8 +1,8 @@
 //! Does a value from outside fit a type? The checker answers this for everything inside of a program.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use tanda_core::types::{EnumType, Shape};
-use tanda_core::value::Key;
+use tanda_core::types::{Def, EnumType, Own, Shape, Types};
+use tanda_core::value::{EnumValue, Key, Record};
 use tanda_core::{Error, Type, Value};
 use tanda_vm::Limits;
 
@@ -22,41 +22,37 @@ pub struct Struct {
 }
 
 impl Names {
-    /// Takes in what this type is made of. True when a function is part of it. `seen` has the answer for each struct and enum, because one
-    /// that is there many times inside of others would take very long.
-    pub fn learn(&mut self, ty: &Type, seen: &mut HashMap<*const (), bool>) -> bool {
-        let (place, name) = match ty {
-            Type::List(a) | Type::Option(a) => return self.all([&**a], seen),
-            Type::Map(a, b) | Type::Result(a, b) => return self.all([&**a, &**b], seen),
-            Type::Tuple(items) => return self.all(items, seen),
-            Type::Fn(..) => return true,
-            Type::Record(shape) => (Arc::as_ptr(shape).cast(), shape.name.as_ref()),
-            Type::Enum(of) => (Arc::as_ptr(of).cast(), Some(&of.name)),
-            _ => return false,
-        };
-        if let Some(found) = seen.get(&place) {
-            return *found;
-        }
-        let found = match ty {
-            Type::Record(shape) => self.all(shape.fields.iter().map(|(_, ty)| ty), seen),
-            Type::Enum(of) => self.all(of.variants.iter().flat_map(|(_, types)| types), seen),
-            _ => false,
-        };
-        seen.insert(place, found);
-        match (ty, name) {
-            (Type::Record(shape), Some(name)) => {
-                let names = shape.fields.iter().map(|(name, _)| name.clone()).collect();
-                self.records.insert(name.to_string(), Struct { shape: shape.clone(), names });
+    /// Takes in what these types are made of. True when a function is part of one of them.
+    pub fn learn<'t>(&mut self, from: impl IntoIterator<Item = &'t Type>, types: &'t Types) -> bool {
+        let (mut todo, mut seen, mut found): (Vec<&Type>, _, _) = (from.into_iter().collect(), HashSet::new(), false);
+        while let Some(ty) = todo.pop() {
+            match ty {
+                Type::List(a) | Type::Option(a) => todo.push(a),
+                Type::Map(a, b) | Type::Result(a, b) => todo.extend([&**a, &**b]),
+                Type::Tuple(items) => todo.extend(items),
+                Type::Fn(..) => found = true,
+                Type::Record(shape) => {
+                    self.shape(shape);
+                    todo.extend(shape.fields.iter().map(|(_, ty)| ty));
+                }
+                Type::Own(own) if seen.insert(own.id) => {
+                    match types.get(own) {
+                        Def::Struct(shape) => self.shape(shape),
+                        Def::Enum(of) => drop(self.enums.insert(of.name.to_string(), of.clone())),
+                    }
+                    todo.extend(types.get(own).parts());
+                }
+                _ => {}
             }
-            (Type::Enum(of), Some(name)) => drop(self.enums.insert(name.to_string(), of.clone())),
-            _ => {}
         }
         found
     }
 
-    /// All of them have to be learned, so this does not stop at the first function.
-    fn all<'t>(&mut self, types: impl IntoIterator<Item = &'t Type>, seen: &mut HashMap<*const (), bool>) -> bool {
-        types.into_iter().fold(false, |found, ty| self.learn(ty, seen) | found)
+    fn shape(&mut self, shape: &Arc<Shape>) {
+        if let Some(name) = &shape.name {
+            let names = shape.fields.iter().map(|(name, _)| name.clone()).collect();
+            self.records.insert(name.to_string(), Struct { shape: shape.clone(), names });
+        }
     }
 }
 
@@ -85,68 +81,153 @@ impl Wrong {
     }
 }
 
-/// Goes as deep as the type, and through Json data as deep as it may be.
-pub fn check(value: &Value, ty: &Type, limits: &Limits) -> Result<(), Wrong> {
-    size(value, limits)?;
-    let all = |values: &[Value], ty: &Type| {
-        for (i, value) in values.iter().enumerate() {
-            check(value, ty, limits).map_err(|wrong| wrong.inside(format!("[{i}]")))?;
+/// What a check knows, and what it has still to do. A struct or enum that can contain itself may be as deep as the memory allows, so
+/// only some levels of it are done with calls.
+struct Check<'a> {
+    types: &'a Types,
+    limits: &'a Limits,
+    left: Vec<(&'a Value, &'a Own)>,
+    /// Values that are there more than once, and are looked at once
+    seen: HashSet<(*const (), u32)>,
+    /// The parts that contain themselves are only looked at from outside.
+    outside: bool,
+}
+
+const CALLS: usize = 8;
+
+/// Does the whole value fit?
+pub fn check(value: &Value, ty: &Type, types: &Types, limits: &Limits) -> Result<(), Wrong> {
+    let mut check = Check { types, limits, left: vec![], seen: HashSet::new(), outside: false };
+    check.fits(value, ty, CALLS)?;
+    while let Some((value, own)) = check.left.pop() {
+        // What is around it is not known any more.
+        check.own(value, own, CALLS).map_err(|wrong| wrong.inside("...".into()))?;
+    }
+    Ok(())
+}
+
+/// The same for a value that is being built from parts that fit: when it goes into a program all of it is checked. So a tree that grows
+/// by one value at a time does not take longer with each of them.
+pub fn check_new(value: &Value, def: &Def, types: &Types, limits: &Limits) -> Result<(), Wrong> {
+    let ty = def.open();
+    let mut check = Check { types, limits, left: vec![], seen: HashSet::new(), outside: true };
+    check.fits(value, &ty, CALLS)
+}
+
+impl<'a> Check<'a> {
+    fn fits(&mut self, value: &'a Value, ty: &'a Type, calls: usize) -> Result<(), Wrong> {
+        size(value, self.limits)?;
+        match (value, ty) {
+            (Value::Unit, Type::Unit)
+            | (Value::Bool(_), Type::Bool)
+            | (Value::Int(_), Type::Int)
+            | (Value::Float(_), Type::Float)
+            | (Value::Str(_), Type::Str)
+            | (Value::Bytes(_), Type::Bytes)
+            | (Value::Range(..), Type::Range)
+            | (Value::None, Type::Option(_)) => Ok(()),
+            (_, Type::Json) => json(value, self.limits, &mut Data::new()).map(drop),
+            (Value::List(items), Type::List(ty)) => {
+                for (i, value) in items.iter().enumerate() {
+                    self.fits(value, ty, calls).map_err(|wrong| wrong.inside(format!("[{i}]")))?;
+                }
+                Ok(())
+            }
+            (Value::Map(map), Type::Map(k, v)) => {
+                for (key, value) in map.iter() {
+                    self.fits(&key.0, k, calls).map_err(|wrong| wrong.inside(".key".into()))?;
+                    self.fits(value, v, calls).map_err(|wrong| wrong.inside(at(key)))?;
+                }
+                Ok(())
+            }
+            (Value::Tuple(items), Type::Tuple(types)) if items.len() == types.len() => self.each(items, types, calls),
+            (Value::Record(r), Type::Record(shape)) => self.record(r, shape, calls),
+            (Value::Enum(e), Type::Enum(of)) => self.variant(value, e, of, calls),
+            (Value::Some(v), Type::Option(ty)) | (Value::Ok(v), Type::Result(ty, _)) | (Value::Err(v), Type::Result(_, ty)) => {
+                self.fits(v, ty, calls)
+            }
+            (_, Type::Own(own)) if self.types.on_circle(own) => {
+                if self.outside {
+                    return self.kind(value, own);
+                }
+                let shared = match value {
+                    Value::Record(r) if Arc::strong_count(r) > 1 => Arc::as_ptr(r).cast::<()>(),
+                    Value::Enum(e) if Arc::strong_count(e) > 1 => Arc::as_ptr(e).cast::<()>(),
+                    _ => std::ptr::null(),
+                };
+                if !shared.is_null() && !self.seen.insert((shared, own.id)) {
+                    return Ok(());
+                }
+                match calls {
+                    0 => self.left.push((value, own)),
+                    _ => return self.own(value, own, calls - 1),
+                }
+                Ok(())
+            }
+            (_, Type::Own(own)) => self.own(value, own, calls),
+            _ => Err(Wrong::new(ty, value)),
         }
-        Ok(())
-    };
-    let each = |values: &[Value], types: &[Type]| {
+    }
+
+    fn own(&mut self, value: &'a Value, own: &'a Own, calls: usize) -> Result<(), Wrong> {
+        match (value, self.types.get(own)) {
+            (Value::Record(r), Def::Struct(shape)) => self.record(r, shape, calls),
+            (Value::Enum(e), Def::Enum(of)) => self.variant(value, e, of, calls),
+            _ => Err(Wrong::new(&own.name, value)),
+        }
+    }
+
+    /// Only whether it is a value of this struct or enum.
+    fn kind(&self, value: &Value, own: &Own) -> Result<(), Wrong> {
+        match (value, self.types.get(own)) {
+            (Value::Record(r), Def::Struct(shape)) => named(r, shape),
+            (Value::Enum(e), Def::Enum(of)) if Arc::ptr_eq(&e.of, of) || e.of == *of => Ok(()),
+            _ => Err(Wrong::new(&own.name, value)),
+        }
+    }
+
+    fn each(&mut self, values: &'a [Value], types: &'a [Type], calls: usize) -> Result<(), Wrong> {
         for (i, (value, ty)) in values.iter().zip(types).enumerate() {
-            check(value, ty, limits).map_err(|wrong| wrong.inside(format!(".{i}")))?;
+            self.fits(value, ty, calls).map_err(|wrong| wrong.inside(format!(".{i}")))?;
         }
         Ok(())
-    };
-    match (value, ty) {
-        (Value::Unit, Type::Unit)
-        | (Value::Bool(_), Type::Bool)
-        | (Value::Int(_), Type::Int)
-        | (Value::Float(_), Type::Float)
-        | (Value::Str(_), Type::Str)
-        | (Value::Bytes(_), Type::Bytes)
-        | (Value::Range(..), Type::Range)
-        | (Value::None, Type::Option(_)) => Ok(()),
-        (_, Type::Json) => json(value, limits, &mut Data::new()).map(drop),
-        (Value::List(items), Type::List(ty)) => all(items, ty),
-        (Value::Map(map), Type::Map(k, v)) => {
-            for (key, value) in map.iter() {
-                check(&key.0, k, limits).map_err(|wrong| wrong.inside(".key".into()))?;
-                check(value, v, limits).map_err(|wrong| wrong.inside(at(key)))?;
-            }
-            Ok(())
+    }
+
+    fn record(&mut self, r: &'a Record, shape: &'a Shape, calls: usize) -> Result<(), Wrong> {
+        named(r, shape)?;
+        for (value, (name, ty)) in r.fields.iter().zip(&shape.fields) {
+            self.fits(value, ty, calls).map_err(|wrong| wrong.inside(format!(".{name}")))?;
         }
-        (Value::Tuple(items), Type::Tuple(types)) if items.len() == types.len() => each(items, types),
-        (Value::Record(r), Type::Record(shape)) => {
-            let named = r.name.is_none() || shape.name.is_none() || r.name == shape.name;
-            let same =
-                r.names.len() == shape.fields.len() && r.names.iter().zip(&shape.fields).all(|(a, (b, _))| Arc::ptr_eq(a, b) || a == b);
-            if !named || !same || r.fields.len() != r.names.len() {
-                let fields: Vec<&str> = shape.fields.iter().map(|(name, _)| &**name).collect();
-                let has: Vec<&str> = r.names.iter().map(|name| &**name).collect();
-                let msg = format!("expected {ty} with the fields {}, in this order, found {}", fields.join(", "), has.join(", "));
-                return Err(Wrong { code: "R004", path: String::new(), msg });
-            }
-            for (value, (name, ty)) in r.fields.iter().zip(&shape.fields) {
-                check(value, ty, limits).map_err(|wrong| wrong.inside(format!(".{name}")))?;
-            }
-            Ok(())
+        Ok(())
+    }
+
+    fn variant(&mut self, value: &Value, e: &'a EnumValue, of: &'a Arc<EnumType>, calls: usize) -> Result<(), Wrong> {
+        if !Arc::ptr_eq(&e.of, of) && e.of != *of {
+            return Err(Wrong::new(&of.name, value));
         }
-        (Value::Enum(e), Type::Enum(of)) if Arc::ptr_eq(&e.of, of) || e.of == *of => match of.variants.get(e.variant as usize) {
-            Some((_, types)) if types.len() == e.args.len() => each(&e.args, types),
+        match of.variants.get(e.variant as usize) {
+            Some((_, types)) if types.len() == e.args.len() => self.each(&e.args, types, calls),
             Some((name, types)) => {
                 let msg = format!("{}::{name} holds {} values, found {}", of.name, types.len(), e.args.len());
                 Err(Wrong { code: "R004", path: String::new(), msg })
             }
-            None => Err(Wrong::new(ty, value)),
-        },
-        (Value::Some(v), Type::Option(ty)) | (Value::Ok(v), Type::Result(ty, _)) | (Value::Err(v), Type::Result(_, ty)) => {
-            check(v, ty, limits)
+            None => Err(Wrong::new(&of.name, value)),
         }
-        _ => Err(Wrong::new(ty, value)),
     }
+}
+
+/// Has the record the fields of the struct, in the same order?
+fn named(r: &Record, shape: &Shape) -> Result<(), Wrong> {
+    let named = r.name.is_none() || shape.name.is_none() || r.name == shape.name;
+    let same = r.names.len() == shape.fields.len() && r.names.iter().zip(&shape.fields).all(|(a, (b, _))| Arc::ptr_eq(a, b) || a == b);
+    if named && same && r.fields.len() == r.names.len() {
+        return Ok(());
+    }
+    let ty = Type::Record(Arc::new(shape.clone()));
+    let fields: Vec<&str> = shape.fields.iter().map(|(name, _)| &**name).collect();
+    let has: Vec<&str> = r.names.iter().map(|name| &**name).collect();
+    let msg = format!("expected {ty} with the fields {}, in this order, found {}", fields.join(", "), has.join(", "));
+    Err(Wrong { code: "R004", path: String::new(), msg })
 }
 
 fn at(key: &Key) -> String {

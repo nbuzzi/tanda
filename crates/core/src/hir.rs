@@ -1,10 +1,13 @@
 //! What the checker produces and the machine runs: names are slots, every expression has its final type, and nothing can be missing.
 use crate::ast::{BinOp, UnOp};
+use crate::types::Types;
 use crate::{Extern, Need, Span, Type, Value};
 use std::sync::Arc;
 
 #[derive(Debug, Clone)]
 pub struct Program {
+    /// What is in the structs and enums of the program: every `Type::Own` in it names one of these.
+    pub types: Arc<Types>,
     pub needs: Vec<Need>,
     pub funcs: Vec<Func>,
     /// Functions of libraries of the system

@@ -419,6 +419,7 @@ impl Simple<'_> {
                         f(root, &values).map_err(|error| stop(error.code, e.span))?
                     }
                     (_, Some(Lib::Pure(f))) => f(&values, &[]).map_err(|error| stop(error.code, e.span))?,
+                    (_, Some(Lib::Typed(f))) => f(&values, &[], &Default::default()).map_err(|error| stop(error.code, e.span))?,
                     _ => {
                         let called = name == "list.par_map" || args.last().is_some_and(|f| !matches!(f.kind, ExprKind::Lambda(_)));
                         self.machine(name, &values, called, e.span)?
@@ -1208,7 +1209,7 @@ fn make(seed: u64) -> Program {
         result: Some(CType::I64),
         span: Default::default(),
     };
-    Program { needs: vec![], externs: vec![Arc::new(mix)], funcs: maker.funcs, main, tests: vec![] }
+    Program { types: Default::default(), needs: vec![], externs: vec![Arc::new(mix)], funcs: maker.funcs, main, tests: vec![] }
 }
 
 /// A program as text, for the message when something differs.

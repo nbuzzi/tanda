@@ -157,11 +157,11 @@ xs.sort();
 C023 2:1 .sort() gives back a new value and changes nothing, and this value is not used: write xs = xs.sort() fix: xs = xs.sort()
 xs.sort();
 
-=== C023 enums and structs do not contain themselves
-struct Node { next: Option<Node> }
+=== C023 a type of which no value can be made
+struct Node { next: Node }
 --- 2
-C023 1:28 Node contains itself, and its size would have no end: keep positions in a list instead
-struct Node { next: Option<Node> }
+C023 1:21 Node contains itself, so no value of it can be made: write Option<Node> or [Node]
+struct Node { next: Node }
 
 === C023 records in a list have the same fields
 [{a: 1}, {b: 1}]
@@ -460,3 +460,16 @@ f().len()
 --- 2
 C021 3:5 Ptr has no method "len": it is one of Str
 f().len()
+
+=== C023 an enum whose every case needs the enum
+enum E { A(E), B(Int, E) }
+--- 2
+C023 1:12 every case of E contains E again, so no value of it can be made: add a case without it
+enum E { A(E), B(Int, E) }
+
+=== C040 a case of an enum that contains itself is missing
+enum Tree { Leaf(Int), Node([Tree]) }
+fn sum(t: Tree) -> Int { match t { Tree::Leaf(n) => n } }
+--- 2
+C040 2:26 match does not cover Tree::Node(_): add these cases or _ => ...
+fn sum(t: Tree) -> Int { match t { Tree::Leaf(n) => n } }

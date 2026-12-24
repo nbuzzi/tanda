@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use tanda_core::ast::{BinOp, UnOp};
 use tanda_core::hir::*;
-use tanda_core::types::signature;
+use tanda_core::types::{signature, Def, Types, RECORDS};
 use tanda_core::{builtins, CType, Change, Diag, Error, Extern, Host, Need, Type, Value};
 
 pub fn parse(source: &str) -> tanda_core::ast::Program {
@@ -20,7 +20,7 @@ pub fn ok(source: &str) -> Program {
         Ok(p) => {
             sound(&p, source);
             if let Ok(value) = run(&p) {
-                assert!(holds(&value, &p.main.result), "{value:?} is not {}\n{source}", p.main.result);
+                assert!(holds(&value, &p.main.result, &p.types), "{value:?} is not {}\n{source}", p.main.result);
             }
             p
         }
@@ -43,7 +43,7 @@ impl Host for Outside {
     /// Gives something of the right type, and writes into what it may write.
     fn foreign(&self, f: &Extern, args: &mut [Value]) -> Result<Value, Error> {
         for (arg, ty) in args.iter_mut().zip(&f.params) {
-            assert!(holds(arg, &ty.argument()), "{arg:?} for {ty:?}");
+            assert!(holds(arg, &ty.argument(), &Types::default()), "{arg:?} for {ty:?}");
             if let (Value::Bytes(bytes), CType::Out) = (arg, ty) {
                 std::sync::Arc::make_mut(bytes).iter_mut().for_each(|b| *b = b.wrapping_add(1));
             }
@@ -123,6 +123,7 @@ pub fn fixed(source: &str) -> String {
 }
 
 pub fn sound(p: &Program, source: &str) {
+    p.types.all().iter().flat_map(Def::parts).for_each(closed);
     for f in p.funcs.iter().chain([&p.main]).chain(p.tests.iter().map(|t| &t.1)) {
         assert_eq!(f.types.len(), f.params as usize, "the types of the parameters of {}", f.name);
         f.types.iter().chain([&f.result]).for_each(closed);
@@ -152,50 +153,59 @@ fn closed(ty: &Type) {
             p.iter().for_each(closed);
             closed(r)
         }
-        Type::Record(s) => s.fields.iter().for_each(|(_, t)| closed(t)),
-        Type::Enum(e) => e.variants.iter().for_each(|(_, a)| a.iter().for_each(closed)),
+        Type::Record(s) => {
+            // Those of the program are only named.
+            assert!(s.name.as_ref().is_none_or(|n| RECORDS.iter().any(|(r, _)| **n == **r)), "opened type {ty}");
+            s.fields.iter().for_each(|(_, t)| closed(t))
+        }
+        Type::Enum(_) => panic!("opened type {ty}"),
         _ => {}
     }
 }
 
 /// The same data in the same places: names of records may be missing, and nothing else may differ.
-pub fn fits(a: &Type, b: &Type) -> bool {
+pub fn fits(a: &Type, b: &Type, defs: &Types) -> bool {
+    // Two names are compared as names, so this has an end.
+    if matches!(a, Type::Own(_)) != matches!(b, Type::Own(_)) {
+        return fits(&defs.open(a), &defs.open(b), defs);
+    }
     match (a, b) {
         (Type::Never, _) | (_, Type::Never) => true,
-        (Type::List(a), Type::List(b)) | (Type::Option(a), Type::Option(b)) => fits(a, b),
-        (Type::Map(a, b), Type::Map(c, d)) | (Type::Result(a, b), Type::Result(c, d)) => fits(a, c) && fits(b, d),
-        (Type::Tuple(a), Type::Tuple(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| fits(a, b)),
-        (Type::Fn(a, r), Type::Fn(b, s)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| fits(a, b)) && fits(r, s),
+        (Type::List(a), Type::List(b)) | (Type::Option(a), Type::Option(b)) => fits(a, b, defs),
+        (Type::Map(a, b), Type::Map(c, d)) | (Type::Result(a, b), Type::Result(c, d)) => fits(a, c, defs) && fits(b, d, defs),
+        (Type::Tuple(a), Type::Tuple(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| fits(a, b, defs)),
+        (Type::Fn(a, r), Type::Fn(b, s)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| fits(a, b, defs)) && fits(r, s, defs),
         (Type::Record(a), Type::Record(b)) => {
             (a.name.is_none() || b.name.is_none() || a.name == b.name)
                 && a.fields.len() == b.fields.len()
-                && a.fields.iter().zip(&b.fields).all(|(x, y)| x.0 == y.0 && fits(&x.1, &y.1))
+                && a.fields.iter().zip(&b.fields).all(|(x, y)| x.0 == y.0 && fits(&x.1, &y.1, defs))
         }
         _ => a == b,
     }
 }
 
 /// Is this value one of the type?
-pub fn holds(v: &Value, ty: &Type) -> bool {
+pub fn holds(v: &Value, ty: &Type, defs: &Types) -> bool {
+    let ty = &defs.open(ty);
     match (v, ty) {
         (Value::Unit, Type::Unit) | (Value::Bool(_), Type::Bool) | (Value::Int(_), Type::Int) | (Value::Float(_), Type::Float) => true,
         (Value::Ptr(_), Type::Ptr) | (Value::Bytes(_), Type::Bytes) | (Value::Func(_), Type::Fn(..)) => true,
         (_, Type::Never) | (Value::Str(_), Type::Str) | (Value::Range(..), Type::Range) | (Value::None, Type::Option(_)) => true,
         (Value::Null | Value::Bool(_) | Value::Int(_) | Value::Float(_) | Value::Str(_), Type::Json) => true,
-        (Value::List(items), Type::Json) => items.iter().all(|i| holds(i, ty)),
-        (Value::Map(m), Type::Json) => m.iter().all(|(k, v)| holds(&k.0, &Type::Str) && holds(v, ty)),
-        (Value::List(items), Type::List(t)) => items.iter().all(|i| holds(i, t)),
-        (Value::Map(m), Type::Map(k, v)) => m.iter().all(|(a, b)| holds(&a.0, k) && holds(b, v)),
-        (Value::Tuple(items), Type::Tuple(types)) => items.len() == types.len() && items.iter().zip(types).all(|(i, t)| holds(i, t)),
+        (Value::List(items), Type::Json) => items.iter().all(|i| holds(i, ty, defs)),
+        (Value::Map(m), Type::Json) => m.iter().all(|(k, v)| holds(&k.0, &Type::Str, defs) && holds(v, ty, defs)),
+        (Value::List(items), Type::List(t)) => items.iter().all(|i| holds(i, t, defs)),
+        (Value::Map(m), Type::Map(k, v)) => m.iter().all(|(a, b)| holds(&a.0, k, defs) && holds(b, v, defs)),
+        (Value::Tuple(items), Type::Tuple(types)) => items.len() == types.len() && items.iter().zip(types).all(|(i, t)| holds(i, t, defs)),
         (Value::Record(r), Type::Record(s)) => {
             r.names.len() == s.fields.len()
                 && r.names.iter().zip(&s.fields).all(|(n, (m, _))| n == m)
-                && r.fields.iter().zip(&s.fields).all(|(v, (_, t))| holds(v, t))
+                && r.fields.iter().zip(&s.fields).all(|(v, (_, t))| holds(v, t, defs))
         }
-        (Value::Some(v), Type::Option(t)) | (Value::Ok(v), Type::Result(t, _)) | (Value::Err(v), Type::Result(_, t)) => holds(v, t),
+        (Value::Some(v), Type::Option(t)) | (Value::Ok(v), Type::Result(t, _)) | (Value::Err(v), Type::Result(_, t)) => holds(v, t, defs),
         (Value::Enum(e), Type::Enum(t)) => {
             let types = &t.variants[e.variant as usize].1;
-            e.of.name == t.name && e.args.len() == types.len() && e.args.iter().zip(types).all(|(v, t)| holds(v, t))
+            e.of.name == t.name && e.args.len() == types.len() && e.args.iter().zip(types).all(|(v, t)| holds(v, t, defs))
         }
         _ => false,
     }
@@ -215,7 +225,7 @@ impl Body<'_> {
     }
 
     fn same(&self, a: &Type, b: &Type, e: &Expr) {
-        if !fits(a, b) {
+        if !fits(a, b, &self.p.types) {
             self.fail(e, format!("{a} is not {b}"));
         }
     }
@@ -231,6 +241,9 @@ impl Body<'_> {
     }
 
     fn pat(&mut self, p: &Pat, ty: &Type, e: &Expr) {
+        if let (Type::Own(_), Pat::Variant(..) | Pat::Record(_)) = (ty, p) {
+            return self.pat(p, &self.p.types.open(ty), e);
+        }
         match (p, ty) {
             // Never reached, and its names may still be used after it.
             (Pat::Bind(slot), Type::Never) => drop(self.slots.insert(*slot, Type::Never)),
@@ -239,7 +252,7 @@ impl Body<'_> {
             (_, Type::Never) => {}
             (Pat::Any, _) => {}
             (Pat::Bind(slot), _) => self.put(*slot, ty, e),
-            (Pat::Literal(v), _) if holds(v, ty) => {}
+            (Pat::Literal(v), _) if holds(v, ty, &self.p.types) => {}
             (Pat::Range(..), Type::Int | Type::Json) => {}
             (Pat::Tuple(items), Type::Tuple(types)) if items.len() == types.len() => {
                 items.iter().zip(types).for_each(|(p, t)| self.pat(p, t, e));
@@ -259,7 +272,7 @@ impl Body<'_> {
     fn place(&mut self, place: &Place, e: &Expr) -> Type {
         let Some(mut ty) = self.slots.get(&place.slot).cloned() else { self.fail(e, format!("slot {} is empty", place.slot)) };
         for step in &place.path {
-            ty = match (step, ty) {
+            ty = match (step, self.p.types.open(&ty)) {
                 (Step::Field(i), Type::Record(s)) => s.fields[*i as usize].1.clone(),
                 (Step::Field(i), Type::Tuple(t)) => t[*i as usize].clone(),
                 (Step::Index(i), Type::List(t)) => {
@@ -287,7 +300,7 @@ impl Body<'_> {
     }
 
     fn field(&self, of: &Type, i: u32, e: &Expr) -> Type {
-        match of {
+        match &self.p.types.open(of) {
             Type::Record(s) => s.fields[i as usize].1.clone(),
             Type::Tuple(t) => t[i as usize].clone(),
             _ => self.fail(e, format!("field {i} of {of}")),
@@ -299,7 +312,7 @@ impl Body<'_> {
         let ty = &e.ty;
         match &e.kind {
             ExprKind::Const(v) => {
-                if !holds(v, ty) || *ty == Type::Never {
+                if !holds(v, ty, &self.p.types) || *ty == Type::Never {
                     self.fail(e, format!("{v:?} is not {ty}"));
                 }
             }
@@ -355,7 +368,9 @@ impl Body<'_> {
                     return;
                 }
                 let fine = match op {
-                    Add => matches!(a.ty, Type::Int | Type::Float | Type::Str | Type::Bytes | Type::List(_)) && fits(&a.ty, ty),
+                    Add => {
+                        matches!(a.ty, Type::Int | Type::Float | Type::Str | Type::Bytes | Type::List(_)) && fits(&a.ty, ty, &self.p.types)
+                    }
                     Sub | Mul | Div | Rem => matches!(a.ty, Type::Int | Type::Float) && a.ty == *ty,
                     And | Or => a.ty == Type::Bool && *ty == Type::Bool,
                     Eq | Ne => *ty == Type::Bool,
@@ -405,11 +420,11 @@ impl Body<'_> {
                 }
                 let mut letters = HashMap::new();
                 for (have, want) in found.iter().zip(&sig.params) {
-                    if !matches(have, want, &mut letters) {
+                    if !matches(have, want, &mut letters, &self.p.types) {
                         self.fail(e, format!("{}: {have} for {want} with {letters:?}", b.name));
                     }
                 }
-                if !matches(ty, &sig.result, &mut letters) {
+                if !matches(ty, &sig.result, &mut letters, &self.p.types) {
                     self.fail(e, format!("{} gives {ty} for {}", b.name, sig.result));
                 }
                 let mut order = vec![];
@@ -417,7 +432,7 @@ impl Body<'_> {
                 assert_eq!(order.len(), types.len(), "types of {}", b.name);
                 for (c, t) in order.iter().zip(types) {
                     closed(t);
-                    if !letters.get(c).is_none_or(|l| fits(l, t)) {
+                    if !letters.get(c).is_none_or(|l| fits(l, t, &self.p.types)) {
                         self.fail(e, format!("{} got {t} for {c}", b.name));
                     }
                 }
@@ -471,7 +486,7 @@ impl Body<'_> {
                 items.iter().zip(types).for_each(|(i, t)| self.is(i, t));
             }
             ExprKind::Record(items) => {
-                let Type::Record(s) = ty else { self.fail(e, format!("a record of type {ty}")) };
+                let Type::Record(s) = &self.p.types.open(ty) else { self.fail(e, format!("a record of type {ty}")) };
                 assert_eq!(items.len(), s.fields.len());
                 items.iter().zip(&s.fields).for_each(|(i, (_, t))| self.is(i, t));
             }
@@ -483,7 +498,7 @@ impl Body<'_> {
                 }
             }
             ExprKind::Variant(i, args) => {
-                let types = match ty {
+                let types = match &self.p.types.open(ty) {
                     Type::Option(_) if *i == 0 => vec![],
                     Type::Option(t) => vec![(**t).clone()],
                     Type::Result(t, u) => vec![(**if *i == 0 { t } else { u }).clone()],
@@ -538,7 +553,7 @@ impl Body<'_> {
                     (Type::Result(t, a), r) => {
                         self.same(t, ty, e);
                         let left = match r {
-                            Type::Result(_, b) => fits(a, b),
+                            Type::Result(_, b) => fits(a, b, &self.p.types),
                             _ => false,
                         };
                         assert!(!leaves || left, "{a} leaves into {r}");
@@ -632,22 +647,24 @@ fn first_letters(ty: &Type, out: &mut Vec<char>) {
     }
 }
 
-fn matches(have: &Type, want: &Type, letters: &mut HashMap<char, Type>) -> bool {
+fn matches(have: &Type, want: &Type, letters: &mut HashMap<char, Type>, defs: &Types) -> bool {
     match (have, want) {
         (Type::Never, _) => true,
         (_, Type::Param(c)) => match letters.get(c).cloned() {
-            Some(t) => fits(have, &t),
+            Some(t) => fits(have, &t, defs),
             None => {
                 letters.insert(*c, have.clone());
                 true
             }
         },
-        (Type::List(a), Type::List(b)) | (Type::Option(a), Type::Option(b)) => matches(a, b, letters),
-        (Type::Map(a, b), Type::Map(c, d)) | (Type::Result(a, b), Type::Result(c, d)) => matches(a, c, letters) && matches(b, d, letters),
-        (Type::Tuple(a), Type::Tuple(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| matches(a, b, letters)),
-        (Type::Fn(a, r), Type::Fn(b, s)) => {
-            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| matches(a, b, letters)) && matches(r, s, letters)
+        (Type::List(a), Type::List(b)) | (Type::Option(a), Type::Option(b)) => matches(a, b, letters, defs),
+        (Type::Map(a, b), Type::Map(c, d)) | (Type::Result(a, b), Type::Result(c, d)) => {
+            matches(a, c, letters, defs) && matches(b, d, letters, defs)
         }
-        _ => fits(have, want),
+        (Type::Tuple(a), Type::Tuple(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| matches(a, b, letters, defs)),
+        (Type::Fn(a, r), Type::Fn(b, s)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| matches(a, b, letters, defs)) && matches(r, s, letters, defs)
+        }
+        _ => fits(have, want, defs),
     }
 }

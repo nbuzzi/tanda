@@ -2,7 +2,7 @@
 use std::cmp::Ordering;
 use std::sync::Arc;
 use tanda_core::builtins::{Builtin, Cost};
-use tanda_core::types::EnumType;
+use tanda_core::types::{EnumType, Types};
 use tanda_core::value::Key;
 use tanda_core::{Span, Type, Value};
 
@@ -566,7 +566,9 @@ pub struct Code {
     pub sets: Vec<SetCode>,
     pub parts: Vec<(Vec<PartCode>, Price)>,
     pub fails: Vec<FailCode>,
-    /// It can nest values or calls of the machine itself deeply, and needs a big stack
+    /// For builtins that read data into a type
+    pub types: Arc<Types>,
+    /// It can nest data or calls of the machine itself deeply, and needs a big stack
     pub deep: bool,
 }
 
@@ -645,33 +647,9 @@ pub struct Closure {
     pub captures: Vec<Value>,
 }
 
-/// A closure can hold a closure that holds a closure, and so on. They are freed one after the other and not one inside the other.
+/// A closure can hold a closure that holds a closure, and so on.
 impl Drop for Closure {
     fn drop(&mut self) {
-        use std::cell::RefCell;
-        thread_local!(static WAITING: RefCell<Option<Vec<Vec<Value>>>> = const { RefCell::new(None) });
-        if self.captures.is_empty() {
-            return;
-        }
-        let captures = std::mem::take(&mut self.captures);
-        let first = WAITING.try_with(|w| {
-            let mut w = w.borrow_mut();
-            match &mut *w {
-                Some(waiting) => {
-                    waiting.push(captures);
-                    false
-                }
-                None => {
-                    *w = Some(vec![captures]);
-                    true
-                }
-            }
-        });
-        if first == Ok(true) {
-            while let Some(next) = WAITING.with(|w| w.borrow_mut().as_mut().and_then(Vec::pop)) {
-                drop(next);
-            }
-            WAITING.with(|w| *w.borrow_mut() = None);
-        }
+        tanda_core::value::release(&mut self.captures);
     }
 }

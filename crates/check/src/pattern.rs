@@ -4,7 +4,7 @@ use crate::Cx;
 use std::sync::Arc;
 use tanda_core::ast::{self, ExprKind as A, Name, PatKind};
 use tanda_core::hir::Pat;
-use tanda_core::types::Shape;
+use tanda_core::types::{Shape, Types};
 use tanda_core::{closest, Diag, Span, Type, Value};
 
 impl Cx<'_> {
@@ -204,7 +204,7 @@ impl Cx<'_> {
             return inside(self, index, &types);
         }
         let found = match of {
-            Some(of) => match self.named(&of.text, of.span) {
+            Some(of) => match self.named(&of.text) {
                 Some(t) => t,
                 None => {
                     self.unknown("C010", &format!("no enum \"{}\"", of.text), &of.text, of.span, &[], "");
@@ -256,7 +256,7 @@ impl Cx<'_> {
     ) -> Pat {
         let mut own = None;
         if let Some(name) = of {
-            match self.named(&name.text, name.span) {
+            match self.named(&name.text) {
                 Some(t @ (Type::Record(_) | Type::Never)) => own = Some(t),
                 Some(t) => {
                     self.error("C041", name.span, format!("{t} is not a struct"));
@@ -337,11 +337,12 @@ fn always(pat: &Pat) -> bool {
 
 // ---- which cases are missing ----
 
-/// Examples of values that no pattern fits, at most a few. Empty when every case is covered.
-pub fn missing(pats: &[Pat], ty: &Type) -> Vec<String> {
+/// Examples of values that no pattern fits, at most a few. Empty when every case is covered. A type may contain itself: it is opened one
+/// level for each level of the patterns, and those have an end.
+pub fn missing(pats: &[Pat], ty: &Type, defs: &Types) -> Vec<String> {
     let rows: Vec<Vec<&Pat>> = pats.iter().map(|p| vec![p]).collect();
     let mut work = 200_000;
-    let mut found = search(rows, &[ty], &mut work);
+    let mut found = search(rows, &[&defs.open(ty)], defs, &mut work);
     if work == 0 && found.is_empty() {
         // Too many combinations to look at. The answer that is always safe is that something is missing.
         return vec!["every case (too many combinations to tell)".into()];
@@ -364,10 +365,12 @@ fn wild(p: &Pat) -> bool {
 }
 
 /// Rows of patterns, one column for each type. Gives back rows of examples that no row fits.
-fn search(mut rows: Vec<Vec<&Pat>>, types: &[&Type], work: &mut usize) -> Vec<Vec<String>> {
+fn search(mut rows: Vec<Vec<&Pat>>, types: &[&Type], defs: &Types, work: &mut usize) -> Vec<Vec<String>> {
     let Some((ty, others)) = types.split_first() else {
         return if rows.is_empty() { vec![vec![]] } else { vec![] };
     };
+    let again = matches!(ty, Type::Own(own) if defs.on_circle(own));
+    let ty = &defs.open(ty);
     *work = work.saturating_sub(rows.len() + 1);
     if *work == 0 {
         return vec![];
@@ -391,17 +394,17 @@ fn search(mut rows: Vec<Vec<&Pat>>, types: &[&Type], work: &mut usize) -> Vec<Ve
     // Every pattern in this column fits everything.
     if rows.iter().all(|r| wild(r[0])) {
         let rest = rows.iter().map(|r| r[1..].to_vec()).collect();
-        let found = search(rest, others, work);
-        // Naming the cases helps when none of them is there: `match x { }`
+        let found = search(rest, others, defs, work);
+        // Naming the cases helps when none of them is there: `match x { }`. Not further inside of a type that contains itself.
         let names: Vec<String> = match cases(ty) {
-            Some(cases) if rows.is_empty() && cases.len() > 1 => {
+            Some(cases) if rows.is_empty() && cases.len() > 1 && !again => {
                 cases.iter().map(|(name, types)| shown(name, types, &vec!["_".into(); types.len()], ty)).collect()
             }
             _ => vec!["_".into()],
         };
         return names.into_iter().flat_map(|n| front(n, found.clone()).collect::<Vec<_>>()).take(MOST).collect();
     }
-    let Some(cases) = cases(ty) else { return numbers(rows, ty, others, work) };
+    let Some(cases) = cases(ty) else { return numbers(rows, ty, others, defs, work) };
     let mut out = vec![];
     for (index, (name, inner)) in cases.iter().enumerate() {
         let rows = rows.iter().filter_map(|row| {
@@ -426,7 +429,7 @@ fn search(mut rows: Vec<Vec<&Pat>>, types: &[&Type], work: &mut usize) -> Vec<Ve
         });
         let rows = rows.collect();
         let types: Vec<&Type> = inner.iter().chain(others.iter().copied()).collect();
-        for mut row in search(rows, &types, work) {
+        for mut row in search(rows, &types, defs, work) {
             let rest = row.split_off(inner.len());
             row = vec![shown(name, inner, &row, ty)];
             row.extend(rest);
@@ -440,7 +443,7 @@ fn search(mut rows: Vec<Vec<&Pat>>, types: &[&Type], work: &mut usize) -> Vec<Ve
 }
 
 /// Numbers and text, which have no list of cases. Whole numbers may still be covered by ranges.
-fn numbers(rows: Vec<Vec<&Pat>>, ty: &Type, others: &[&Type], work: &mut usize) -> Vec<Vec<String>> {
+fn numbers(rows: Vec<Vec<&Pat>>, ty: &Type, others: &[&Type], defs: &Types, work: &mut usize) -> Vec<Vec<String>> {
     let part = |keep: &dyn Fn(&Pat) -> bool| rows.iter().filter(|r| wild(r[0]) || keep(r[0])).map(|r| r[1..].to_vec()).collect::<Vec<_>>();
     let ends = |p: &Pat| match p {
         Pat::Literal(Value::Int(i)) => Some((*i, *i)),
@@ -468,7 +471,7 @@ fn numbers(rows: Vec<Vec<&Pat>>, ty: &Type, others: &[&Type], work: &mut usize) 
             Some(n) if *ty == Type::Int && spans.iter().any(|(a, b)| a != b) => n.to_string(),
             _ => "_".to_string(),
         };
-        let found = search(part(&|_| false), others, work);
+        let found = search(part(&|_| false), others, defs, work);
         return found.into_iter().map(|row| [vec![text.clone()], row].concat()).collect();
     }
     // Every number is somewhere: each part between two ends is a case of its own.
@@ -478,7 +481,7 @@ fn numbers(rows: Vec<Vec<&Pat>>, ty: &Type, others: &[&Type], work: &mut usize) 
     let mut out = vec![];
     for n in starts {
         let rest = part(&|p| ends(p).is_some_and(|(a, b)| a <= n && n <= b));
-        out.extend(search(rest, others, work).into_iter().map(|row| [vec![n.to_string()], row].concat()));
+        out.extend(search(rest, others, defs, work).into_iter().map(|row| [vec![n.to_string()], row].concat()));
         if out.len() >= MOST {
             break;
         }

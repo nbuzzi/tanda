@@ -33,8 +33,6 @@ impl Default for Limits {
 
 /// Room for `par_map` inside of `par_map`, as deep as calls may go. The system only gives what is used.
 const STACK: usize = 256 << 20;
-/// A result with more levels than this could not be shown or freed by the caller.
-const MAX_RESULT: usize = 300;
 
 /// Runs the statements of a program and gives its value. The caller calls `declare` before and `commit` after.
 pub fn run(program: &hir::Program, host: &dyn Host, limits: &Limits) -> Result<Value, Error> {
@@ -67,12 +65,6 @@ fn start(program: &hir::Program, main: &hir::Func, host: &dyn Host, limits: &Lim
         return run();
     }
     // Most programs do without a thread of their own, which costs more than running a small one.
-    let run = || match run() {
-        (Ok(value), steps) if values::deeper(&value, MAX_RESULT) => {
-            (Err(Error::new("R009", format!("the result is nested more than {MAX_RESULT} levels"))), steps)
-        }
-        end => end,
-    };
     std::thread::scope(|scope| {
         let thread = std::thread::Builder::new().stack_size(STACK).spawn_scoped(scope, run);
         match thread {

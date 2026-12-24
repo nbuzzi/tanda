@@ -29,3 +29,6 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - Programs call functions of the libraries of the system: `extern "user32" { fn GetSystemMetrics(index: i32) -> i32; }` with `needs lib("user32")` and the option `--allow-lib=user32`, on Windows and Linux with x86-64. An
   allowed library can do everything that you can, and a wrong declaration can crash the program. Section 5 of `SPEC.md` has the types. **Breaking:** `Ptr` is a type now, so a `struct` or `enum` needs another name.
 - `exec` always gives all that a program wrote before it ended. On a busy computer the output could be empty or cut, without an error. Of very long output the middle is still left out, and a line says so. A program that stays in the background still holds a run up for a second at most.
+- Structs and enums may contain themselves, through a list, a map, an `Option` or another type: `enum Tree { Leaf(Int), Node([Tree]) }`, `struct Menu { title: Str, items: [Menu] }`. They are read from JSON and YAML and written to them.
+  `Box<T>` is accepted and is `T`. Only a type of which no value can be made is still C023. A result nested more than 300 levels is no error any more: it is shown with `...` for what is deeper. For programs in Rust: a struct or enum in
+  `Function::params()` is `Type::Own` with its name, and `Program::types()` has what is in it.

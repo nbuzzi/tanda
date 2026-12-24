@@ -4,6 +4,7 @@
 //! kind is reported as an error of the language itself and never as a panic.
 use std::collections::HashMap;
 use std::sync::OnceLock;
+use tanda_core::types::Types;
 use tanda_core::{Error, Type, Value};
 
 mod basic;
@@ -30,12 +31,15 @@ pub use format::{check_format, format};
 pub use show::{text, to_data, to_json};
 
 pub type PureFn = fn(&[Value], &[Type]) -> Result<Value, Error>;
+/// The same with what is in the structs and enums of the program, for reading data into a type
+pub type TypedFn = fn(&[Value], &[Type], &Types) -> Result<Value, Error>;
 /// Gets the present value of the changed place, and the other arguments.
 pub type ChangeFn = fn(&mut Value, &[Value]) -> Result<Value, Error>;
 
 #[derive(Clone, Copy)]
 pub enum Lib {
     Pure(PureFn),
+    Typed(TypedFn),
     Change(ChangeFn),
 }
 

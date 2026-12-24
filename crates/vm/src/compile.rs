@@ -12,7 +12,7 @@ use std::sync::Arc;
 use tanda_core::ast::{BinOp, UnOp};
 use tanda_core::builtins::{self, Run};
 use tanda_core::hir::{self, Expr, ExprKind, Func, Lambda, Part, Pat, Place, Step};
-use tanda_core::types::Shape as Fields;
+use tanda_core::types::{Shape as Fields, Types};
 use tanda_core::value::{EnumValue, Key};
 use tanda_core::{Effect, Error, Span, Type, Value};
 use tanda_std::Lib;
@@ -129,7 +129,7 @@ struct Compiler<'e> {
     out: Code,
     funcs: Vec<Option<u32>>,
     /// The most levels that a type may have, when there is a limit, and those of the records and enums that were seen
-    levels: Option<(usize, HashMap<*const (), usize>)>,
+    levels: Option<(usize, HashMap<u32, usize>)>,
     queue: Vec<(u32, Job<'e>)>,
     shapes: Vec<*const Fields>,
     scope: Scope,
@@ -151,7 +151,7 @@ impl<'e> Compiler<'e> {
         let scope = Scope { map: vec![], info: Info::default(), exit: Exit::Ret, trys: 0, loops: vec![] };
         Compiler {
             hir,
-            out: Code::default(),
+            out: Code { types: hir.types.clone(), ..Code::default() },
             funcs: vec![None; hir.funcs.len()],
             levels: None,
             queue: vec![],
@@ -177,6 +177,8 @@ impl<'e> Compiler<'e> {
         }
         // The statements of the program run once. In a function `par_map` can run inside of `par_map`.
         self.out.deep |= self.out.protos.iter().skip(1).any(|p| p.does.maps);
+        // Data read into a type that contains itself is as deep as Json, without having that type.
+        self.out.deep |= self.hir.types.circles();
         if !self.out.verify() {
             self.broken("instructions that do not hold together");
         }
@@ -376,7 +378,7 @@ impl<'e> Compiler<'e> {
     /// Keeps to the limit for types inside of each other.
     fn shallow(&mut self, ty: &Type) {
         if let Some((most, known)) = &mut self.levels {
-            if levels(ty, known) > *most {
+            if levels(ty, *most, &self.hir.types, known).is_none() {
                 let why = format!("a type with more than {most} levels inside of each other");
                 self.error = Some(Error { span: Some(self.span), ..Error::new("R009", why) });
             }
@@ -742,7 +744,7 @@ impl<'e> Compiler<'e> {
                 self.emit(Op::Tuple { d, start, n: items.len() as u16 });
             }
             ExprKind::Record(items) => {
-                let Type::Record(fields) = &e.ty else { return self.broken("a record without its type") };
+                let Type::Record(fields) = &self.hir.types.open(&e.ty) else { return self.broken("a record without its type") };
                 let shape = self.shape(fields);
                 let start = self.window(items);
                 self.emit(Op::Record { d, start, shape });
@@ -851,7 +853,7 @@ impl<'e> Compiler<'e> {
     }
 
     fn variant(&mut self, ty: &Type, variant: u32, args: &'e [Expr], d: R) {
-        let how = match (ty, variant) {
+        let how = match (&self.hir.types.open(ty), variant) {
             (Type::Option(_), 0) => return self.constant(&Value::None, d),
             (Type::Option(_), _) => Wrap::Some,
             (Type::Result(..), 0) => Wrap::Ok,
@@ -1526,7 +1528,7 @@ impl<'e> Compiler<'e> {
         }
         let lib = if b.run == Run::Pure { tanda_std::lookup(b.name) } else { None };
         let fits = match lib {
-            Some(Lib::Pure(_)) => change.is_none(),
+            Some(Lib::Pure(_) | Lib::Typed(_)) => change.is_none(),
             Some(Lib::Change(_)) => change.is_some(),
             None => b.run == Run::Host && change.is_none(),
         };
@@ -1738,26 +1740,38 @@ fn chain<'e>(e: &'e Expr, parts: &mut Vec<&'e Expr>) {
     }
 }
 
-/// How many values of this type can be inside of each other, without what Json data and functions hold.
-fn levels(ty: &Type, known: &mut HashMap<*const (), usize>) -> usize {
-    let mut most = |types: &mut dyn Iterator<Item = &Type>| 1 + types.map(|ty| levels(ty, known)).max().unwrap_or(0);
-    let (at, found) = match ty {
-        Type::List(a) | Type::Option(a) => return most(&mut [&**a].into_iter()),
-        Type::Map(a, b) | Type::Result(a, b) => return most(&mut [&**a, &**b].into_iter()),
-        Type::Tuple(items) => return most(&mut items.iter()),
-        Type::Record(shape) => (Arc::as_ptr(shape).cast(), known.get(&Arc::as_ptr(shape).cast()).copied()),
-        Type::Enum(of) => (Arc::as_ptr(of).cast(), known.get(&Arc::as_ptr(of).cast()).copied()),
-        _ => return 0,
+/// How many values of this type can be inside of each other, without what Json data and functions hold, or None when there are more than
+/// `left`. A struct or enum that can contain itself counts once: its type does not say how deep a value is, and what goes through such
+/// a value has no level of the stack for each of its own.
+fn levels(ty: &Type, left: usize, types: &Types, known: &mut HashMap<u32, usize>) -> Option<usize> {
+    if let Type::Own(own) = ty {
+        if types.on_circle(own) {
+            known.insert(own.id, 1);
+        }
+        if let Some(found) = known.get(&own.id) {
+            return Some(*found).filter(|found| *found <= left);
+        }
+    }
+    let mut most = |inner: &mut dyn Iterator<Item = &Type>| {
+        let mut found = 0;
+        for ty in inner {
+            found = found.max(levels(ty, left.checked_sub(1)?, types, known)?);
+        }
+        Some(found + 1).filter(|found| *found <= left)
     };
-    found.unwrap_or_else(|| {
-        let found = match ty {
-            Type::Record(shape) => shape.fields.iter().map(|(_, ty)| levels(ty, known)).max(),
-            Type::Enum(of) => of.variants.iter().flat_map(|(_, types)| types).map(|ty| levels(ty, known)).max(),
-            _ => None,
-        };
-        known.insert(at, 1 + found.unwrap_or(0));
-        1 + found.unwrap_or(0)
-    })
+    match ty {
+        Type::List(a) | Type::Option(a) => most(&mut [&**a].into_iter()),
+        Type::Map(a, b) | Type::Result(a, b) => most(&mut [&**a, &**b].into_iter()),
+        Type::Tuple(items) => most(&mut items.iter()),
+        Type::Record(shape) => most(&mut shape.fields.iter().map(|(_, ty)| ty)),
+        Type::Enum(of) => most(&mut of.variants.iter().flat_map(|(_, types)| types)),
+        Type::Own(own) => {
+            let found = most(&mut types.get(own).parts())?;
+            known.insert(own.id, found);
+            Some(found)
+        }
+        _ => Some(0),
+    }
 }
 
 /// None when a value of this type does not have the form of Json data yet. Otherwise whether there is Json inside, so that only the

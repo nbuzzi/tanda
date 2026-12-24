@@ -1,10 +1,11 @@
 //! CSV with a header. The separator is always a comma, and nothing is guessed about the fields: their type comes from the program.
-use crate::read::{enum_value, expected, names, plan, variant, At, Bad, Fields, Kind, Plan, Reading, Step};
+use crate::read::{enum_value, expected, names, variant, At, Bad, Fields, Kind, Plan, Reading, Step, Wanted};
 use crate::{bad, count, kind, maps::describe, quote, room, show, strings};
 use indexmap::IndexSet;
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::Arc;
+use tanda_core::types::Types;
 use tanda_core::value::{Key, Map};
 use tanda_core::{Error, Type, Value};
 
@@ -92,10 +93,11 @@ enum Row<'a> {
 }
 
 /// `ty` is the type of one row, `{Str: Str}` when there is none.
-pub fn read(text: &str, ty: Option<&Type>) -> Result<Value, Error> {
+pub fn read(text: &str, ty: Option<&Type>, types: &Types) -> Result<Value, Error> {
     let text_map = Type::Map(Box::new(Type::Str), Box::new(Type::Str));
     let ty = ty.unwrap_or(&text_map);
-    let plan = plan(ty)?;
+    let own = Wanted::new(ty, types)?;
+    let plan = own.open(&own.plan);
     let mut reader = Reader { text: text.strip_prefix('\u{feff}').unwrap_or(text), pos: 0, line: 1 };
     let mut row = vec![];
     if reader.row(&mut row)? == 0 {
@@ -110,7 +112,7 @@ pub fn read(text: &str, ty: Option<&Type>) -> Result<Value, Error> {
     let kind = match &plan.kind {
         Kind::Record(fields) => {
             for (name, plan) in fields.names.iter().zip(&fields.plans) {
-                simple(plan).at(|| Step::Name(name.to_string())).map_err(|e| e.error())?;
+                simple(plan, &own).at(|| Step::Name(name.to_string())).map_err(|e| e.error())?;
                 if !matches!(plan.kind, Kind::Option(_)) && !seen.contains(&**name) {
                     let there = names(header.iter().map(|n| n.to_string()));
                     return Err(bad(format!("CSV has no column {name:?}, only {there}")));
@@ -120,7 +122,7 @@ pub fn read(text: &str, ty: Option<&Type>) -> Result<Value, Error> {
         }
         Kind::Json => Row::Map(&text_plan),
         Kind::Map(k, v) if matches!(k.kind, Kind::Str) => {
-            simple(v).map_err(|e| e.error())?;
+            simple(v, &own).map_err(|e| e.error())?;
             Row::Map(v)
         }
         _ => return Err(bad(format!("a row of CSV is a record or {{Str: Str}}, not {ty}"))),
@@ -135,7 +137,7 @@ pub fn read(text: &str, ty: Option<&Type>) -> Result<Value, Error> {
             return Err(bad(format!("CSV line {line}: {} fields, and the header has {}", row.len(), header.len())));
         }
         count(rows.len() + 1)?;
-        let value = value(&header, &row, &kind).at(|| Step::Index(rows.len()));
+        let value = value(&header, &row, &kind, &own).at(|| Step::Index(rows.len()));
         rows.push(value.map_err(|e| {
             let error = e.error();
             Error { msg: format!("{} (line {line})", error.msg), ..error }
@@ -144,22 +146,23 @@ pub fn read(text: &str, ty: Option<&Type>) -> Result<Value, Error> {
 }
 
 /// Refuses types that one field cannot hold.
-fn simple(plan: &Plan) -> Reading<()> {
+fn simple(plan: &Plan, own: &Wanted) -> Reading<()> {
+    let plan = own.open(plan);
     match &plan.kind {
         Kind::Str | Kind::Int | Kind::Float | Kind::Bool | Kind::Json => Ok(()),
-        Kind::Option(inner) if !matches!(inner.kind, Kind::Option(_)) => simple(inner),
+        Kind::Option(inner) if !matches!(inner.kind, Kind::Option(_)) => simple(inner, own),
         Kind::Enum(of, _) if of.variants.iter().all(|(_, args)| args.is_empty()) => Ok(()),
         _ => Err(Bad::new(format!("a field of CSV cannot be {}", plan.ty))),
     }
 }
 
-fn value(header: &[Arc<str>], row: &[Cow<str>], kind: &Row) -> Reading<Value> {
+fn value(header: &[Arc<str>], row: &[Cow<str>], kind: &Row, own: &Wanted) -> Reading<Value> {
     match kind {
         Row::Record(fields, places) => {
             let mut found = vec![None; fields.plans.len()];
             for ((place, text), name) in places.iter().zip(row).zip(header) {
                 if let Some(i) = place {
-                    found[*i] = Some(field(text, &fields.plans[*i]).at(|| Step::Name(name.to_string()))?);
+                    found[*i] = Some(field(text, &fields.plans[*i], own).at(|| Step::Name(name.to_string()))?);
                 }
             }
             fields.build(found, &mut std::iter::empty())
@@ -167,14 +170,15 @@ fn value(header: &[Arc<str>], row: &[Cow<str>], kind: &Row) -> Reading<Value> {
         Row::Map(plan) => {
             let mut map = Map::with_capacity_and_hasher(row.len(), Default::default());
             for (name, text) in header.iter().zip(row) {
-                map.insert(Key(Value::Str(name.clone())), field(text, plan).at(|| Step::Name(name.to_string()))?);
+                map.insert(Key(Value::Str(name.clone())), field(text, plan, own).at(|| Step::Name(name.to_string()))?);
             }
             Ok(Value::Map(Arc::new(map)))
         }
     }
 }
 
-fn field(text: &str, plan: &Plan) -> Reading<Value> {
+fn field(text: &str, plan: &Plan, own: &Wanted) -> Reading<Value> {
+    let plan = own.open(plan);
     let value = match &plan.kind {
         Kind::Str | Kind::Json => Some(Value::str(text)),
         Kind::Int => strings::parse_int(text).map(Value::Int),
@@ -185,7 +189,7 @@ fn field(text: &str, plan: &Plan) -> Reading<Value> {
             _ => None,
         },
         Kind::Option(_) if text.is_empty() => Some(Value::None),
-        Kind::Option(inner) => return field(text, inner).map(Value::some),
+        Kind::Option(inner) => return field(text, inner, own).map(Value::some),
         Kind::Enum(of, _) => return enum_value(of, variant(of, text)?, vec![]),
         _ => None,
     };

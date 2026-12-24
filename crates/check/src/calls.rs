@@ -242,9 +242,10 @@ impl Cx<'_> {
     pub fn path_arity(&mut self, of: &Name, name: &Name) -> Option<usize> {
         match (of.text.as_str(), name.text.as_str()) {
             ("Option", "Some") | ("Result", "Ok" | "Err") => return Some(1),
+            ("Box", "new") if !self.types.contains_key("Box") => return Some(1),
             _ => {}
         }
-        if let Some(Type::Enum(e)) = self.named(&of.text, of.span) {
+        if let Some(Type::Enum(e)) = self.named(&of.text) {
             return e.variants.iter().find(|(n, _)| **n == *name.text).map(|(_, args)| args.len());
         }
         let prefix = path_prefix(&of.text)?;
@@ -260,9 +261,17 @@ impl Cx<'_> {
         match (of.text.as_str(), name.text.as_str()) {
             ("Option", "None") if args.is_empty() => return ex(ExprKind::Variant(0, vec![]), option(self.fresh()), span),
             ("Option", "Some") | ("Result", "Ok" | "Err") => return self.wrap(&name.text, args, hint, span),
+            // `Box<T>` is `T`.
+            ("Box", "new") if args.len() == 1 && !self.types.contains_key("Box") => {
+                return match args.into_iter().next() {
+                    Some(Arg::Ast(e)) => self.expr(e, hint),
+                    Some(Arg::Done(e)) => e,
+                    None => bad(span),
+                };
+            }
             _ => {}
         }
-        let ty = self.named(&of.text, of.span);
+        let ty = self.named(&of.text);
         if let Some(Type::Enum(e)) = &ty {
             let Some(index) = e.variants.iter().position(|(n, _)| **n == *name.text) else {
                 let names: Vec<&str> = e.variants.iter().map(|(n, _)| &**n).collect();
@@ -303,7 +312,7 @@ impl Cx<'_> {
     }
 
     fn enum_names(&self) -> Vec<String> {
-        self.types.iter().filter(|(_, t)| matches!(t, crate::Named::Done(Type::Enum(_)))).map(|(n, _)| n.to_string()).collect()
+        self.enums().map(|e| e.name.to_string()).collect()
     }
 
     /// `len(xs)` is a method here, and other names may be typing mistakes.
@@ -334,7 +343,7 @@ impl Cx<'_> {
     }
 
     fn any_enum_has(&self, name: &str) -> bool {
-        self.types.values().any(|t| matches!(t, crate::Named::Done(Type::Enum(e)) if e.variants.iter().any(|(n, _)| &**n == name)))
+        self.enums().any(|e| e.variants.iter().any(|(n, _)| &**n == name))
     }
 
     // ---- methods ----

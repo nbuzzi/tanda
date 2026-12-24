@@ -88,8 +88,11 @@ impl<'a> Parser<'a> {
         }
         let mut args = if self.is("<") || (self.is("::") && self.is_ahead(1, "<")) { self.type_args()? } else { vec![] };
         let wanted = match &name.text[..] {
-            "Vec" | "Box" => 1,
+            "Vec" => 1,
+            "Box" if !args.is_empty() => 1,
             "HashMap" | "BTreeMap" => 2,
+            // A program may have a type with this name.
+            "Box" if args.is_empty() => return Ok(TypeKind::Name("Box".into(), args)),
             word => return Ok(TypeKind::Name(type_word(word).into(), args)),
         };
         if args.is_empty() {

@@ -3,6 +3,7 @@ mod calls;
 mod consts;
 mod effects;
 mod expr;
+mod own;
 mod pattern;
 mod settle;
 mod typing;
@@ -11,7 +12,7 @@ mod wants;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tanda_core::ast::{self, TypeExpr, TypeKind};
-use tanda_core::types::{EnumType, Shape};
+use tanda_core::types::{Def, EnumType, Own, Shape, Types};
 use tanda_core::{builtins, closest, hir, Diag, Extern, Sources, Span, Type, Value};
 use typing::Fun;
 
@@ -48,14 +49,6 @@ pub(crate) struct Foreign {
     pub params: Vec<String>,
 }
 
-enum Named<'a> {
-    Struct(&'a ast::StructDecl),
-    Enum(&'a ast::EnumDecl),
-    /// Being resolved: seeing it again means that it contains itself.
-    Open,
-    Done(Type),
-}
-
 enum Constant<'a> {
     Todo(&'a ast::ConstDecl),
     Open,
@@ -66,7 +59,9 @@ pub(crate) struct Cx<'a> {
     /// The texts of all files. A `Span` is a place in it.
     pub source: &'a str,
     pub files: &'a Sources<'a>,
-    types: HashMap<&'a str, Named<'a>>,
+    types: HashMap<&'a str, Own>,
+    /// What is in them
+    pub defs: Types,
     consts: HashMap<&'a str, Constant<'a>>,
     pub funcs: HashMap<&'a str, u32>,
     pub sigs: Vec<Sig>,
@@ -87,6 +82,7 @@ impl<'a> Cx<'a> {
             source: files.text(),
             files,
             types: HashMap::new(),
+            defs: Types::default(),
             consts: HashMap::new(),
             funcs: HashMap::new(),
             sigs: vec![],
@@ -101,12 +97,7 @@ impl<'a> Cx<'a> {
 
     fn program(mut self, p: &'a ast::Program) -> Result<hir::Program, Vec<Diag>> {
         self.declare(p);
-        for s in &p.structs {
-            self.named(&s.name.text, s.name.span);
-        }
-        for e in &p.enums {
-            self.named(&e.name.text, e.name.span);
-        }
+        self.own_types(p);
         for f in &p.funcs {
             let mut params: Vec<(String, Type)> = vec![];
             for (name, ty) in &f.params {
@@ -142,7 +133,7 @@ impl<'a> Cx<'a> {
 
         if self.errors.is_empty() {
             let externs = self.foreign.into_iter().map(|f| f.what).collect();
-            return Ok(hir::Program { needs, funcs, externs, main, tests });
+            return Ok(hir::Program { types: Arc::new(self.defs), needs, funcs, externs, main, tests });
         }
         // The missing `needs` goes first: its place is the top of the file.
         self.errors.sort_by_key(|d| (d.code != "C060", d.span.start));
@@ -181,13 +172,12 @@ impl<'a> Cx<'a> {
             let (lib, name) = (Arc::from(&*f.lib.0), Arc::from(&*f.name.text));
             self.foreign.push(Foreign { what: Arc::new(Extern { lib, name, params: types, result: f.result, span: f.span }), params });
         }
-        let own = p.structs.iter().map(|s| (&s.name, Named::Struct(s))).chain(p.enums.iter().map(|e| (&e.name, Named::Enum(e))));
-        for (name, decl) in own {
+        for name in p.structs.iter().map(|s| &s.name).chain(p.enums.iter().map(|e| &e.name)) {
             if typing::plain_type(&name.text).is_some() || matches!(name.text.as_str(), "Option" | "Result") {
                 self.error("C011", name.span, format!("{} is a type of the language: take another name", name.text));
             }
-            self.types.insert(&name.text, decl);
         }
+        self.own_names(p);
     }
 
     pub fn error(&mut self, code: &'static str, span: Span, msg: impl Into<String>) {
@@ -211,46 +201,17 @@ impl<'a> Cx<'a> {
         self.errors.push(diag);
     }
 
-    /// The type of a struct, an enum or a record of the builtins.
-    pub fn named(&mut self, name: &str, span: Span) -> Option<Type> {
-        let Some((&key, state)) = self.types.get_key_value(name) else { return tanda_core::types::record(name) };
-        let ty = match state {
-            Named::Done(ty) => return Some(ty.clone()),
-            Named::Open => {
-                self.error(
-                    "C023",
-                    span,
-                    format!("{name} contains itself, and its size would have no end: keep positions in a list instead"),
-                );
-                Type::Never
-            }
-            Named::Struct(decl) => {
-                let decl = *decl;
-                self.types.insert(key, Named::Open);
-                let mut fields: Vec<(Arc<str>, Type)> = vec![];
-                for (field, ty) in &decl.fields {
-                    if fields.iter().any(|(n, _)| **n == *field.text) {
-                        self.error("C011", field.span, format!("{} is there twice in {name}", field.text));
-                    }
-                    fields.push((Arc::from(&*field.text), self.type_of(ty, false)));
-                }
-                Type::Record(Arc::new(Shape { name: Some(Arc::from(name)), fields }))
-            }
-            Named::Enum(decl) => {
-                let decl = *decl;
-                self.types.insert(key, Named::Open);
-                let mut variants: Vec<(Arc<str>, Vec<Type>)> = vec![];
-                for (variant, args) in &decl.variants {
-                    if variants.iter().any(|(n, _)| **n == *variant.text) {
-                        self.error("C011", variant.span, format!("{} is there twice in {name}", variant.text));
-                    }
-                    variants.push((Arc::from(&*variant.text), args.iter().map(|t| self.type_of(t, false)).collect()));
-                }
-                Type::Enum(Arc::new(EnumType { name: Arc::from(name), variants }))
-            }
-        };
-        self.types.insert(key, Named::Done(ty.clone()));
-        Some(ty)
+    /// The type of a struct, an enum or a record of the builtins, with what is in it.
+    pub fn named(&self, name: &str) -> Option<Type> {
+        match self.types.get(name) {
+            Some(own) => Some(self.defs.get(own).open()),
+            None => tanda_core::types::record(name),
+        }
+    }
+
+    /// The enums of the program
+    pub fn enums(&self) -> impl Iterator<Item = &Arc<EnumType>> {
+        self.types.values().filter_map(|own| if let Def::Enum(e) = self.defs.get(own) { Some(e) } else { None })
     }
 
     /// `open`: `_` is allowed, and stands for a type to find out.
@@ -292,11 +253,14 @@ impl<'a> Cx<'a> {
                     ("Result", 1) => return Type::Result(next(), Box::new(Type::Str)),
                     ("Result", 2) => return Type::Result(next(), next()),
                     ("Vec" | "List" | "list", 1) => return Type::List(next()),
+                    // `Box<T>` is `T` since the parser. Alone it is like `Vec` alone.
+                    ("Box", 0) if open && !self.types.contains_key("Box") => return self.fresh(),
                     ("HashMap" | "BTreeMap" | "Map" | "dict", 2) => {
                         let (k, v) = (next(), next());
                         return self.map_type(k, v, t.span);
                     }
-                    ("Option" | "Vec", _) => {
+                    ("Box", _) if self.types.contains_key("Box") => {}
+                    ("Option" | "Vec" | "Box", _) => {
                         self.error("C022", t.span, format!("{name} takes 1 type, found {count}"));
                         return Type::Never;
                     }
@@ -306,8 +270,8 @@ impl<'a> Cx<'a> {
                     }
                     _ => {}
                 }
-                let found = if self.types.contains_key(name.as_str()) { self.named(name, t.span) } else { typing::plain_type(name) };
-                match found.or_else(|| self.named(name, t.span)) {
+                let own = self.types.get(name.as_str()).map(|own| Type::Own(own.clone()));
+                match own.or_else(|| typing::plain_type(name)).or_else(|| tanda_core::types::record(name)) {
                     Some(ty) if count == 0 => ty,
                     Some(_) => {
                         self.error("C022", t.span, format!("{name} takes no types, found {count}"));
@@ -363,7 +327,7 @@ impl<'a> Cx<'a> {
         self.settle(&mut value, 0);
         let mut done = (Value::Unit, Type::Never);
         if self.errors.len() == before {
-            match consts::eval(&value) {
+            match consts::eval(&value, &self.defs) {
                 Ok(v) => done = (v, value.ty),
                 Err(diag) => self.errors.push(diag),
             }

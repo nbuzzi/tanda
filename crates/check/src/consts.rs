@@ -4,11 +4,13 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 use tanda_core::ast::{BinOp, UnOp};
 use tanda_core::hir::{Expr, ExprKind};
+use tanda_core::types::Types;
 use tanda_core::value::{Key, Map};
 use tanda_core::{Diag, Value};
 
 /// Literals, and operators, lists, maps, records and cases of enums built from them.
-pub fn eval(e: &Expr) -> Result<Value, Diag> {
+pub fn eval(e: &Expr, defs: &Types) -> Result<Value, Diag> {
+    let eval = |e: &Expr| eval(e, defs);
     let all = |items: &[Expr]| items.iter().map(eval).collect::<Result<Vec<_>, _>>();
     let no =
         || Diag::new("C023", e.span, "a const is a literal, or built from literals and other constants with operators: use let, or a fn");
@@ -38,8 +40,8 @@ pub fn eval(e: &Expr) -> Result<Value, Diag> {
         ExprKind::ToJson(a) => data(eval(a)?).ok_or_else(no)?,
         ExprKind::List(items) => Value::list(all(items)?),
         ExprKind::Tuple(items) => Value::Tuple(Arc::new(all(items)?)),
-        ExprKind::Record(items) => record(all(items)?, &e.ty).ok_or_else(no)?,
-        ExprKind::Variant(index, items) => variant(*index, all(items)?, &e.ty).ok_or_else(no)?,
+        ExprKind::Record(items) => record(all(items)?, &defs.open(&e.ty)).ok_or_else(no)?,
+        ExprKind::Variant(index, items) => variant(*index, all(items)?, &defs.open(&e.ty)).ok_or_else(no)?,
         ExprKind::Map(items) => {
             let pairs = items.iter().map(|(k, v)| Ok((Key(eval(k)?), eval(v)?)));
             Value::Map(Arc::new(pairs.collect::<Result<Map, Diag>>()?))

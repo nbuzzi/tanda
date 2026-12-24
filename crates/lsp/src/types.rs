@@ -3,8 +3,10 @@
 //! `rows.siez.max()` becomes `{ let _ = rows; loop { } }`, and the type of `rows` is still found.
 use crate::walk::{parts, pat_parts, type_parts, Node};
 use std::collections::HashMap;
+use std::sync::Arc;
 use tanda_core::ast::*;
 use tanda_core::hir;
+use tanda_core::types::Types as Defs;
 use tanda_core::{Diag, Span, Type};
 
 /// A piece of a program that the checker can look at alone, because functions say their types.
@@ -21,6 +23,8 @@ pub struct Types {
     own: HashMap<Span, Type>,
     /// By place: the type that the place asked for, after conversions
     wanted: HashMap<Span, Type>,
+    /// What is in the structs and enums. The types above have it on the outside, and only names further inside.
+    defs: Arc<Defs>,
     /// What the checker says about this piece, all of it
     pub errors: Vec<Diag>,
 }
@@ -31,6 +35,10 @@ impl Types {
     }
     pub fn wanted(&self, span: Span) -> Option<&Type> {
         self.wanted.get(&span).filter(|t| **t != Type::Never)
+    }
+    /// The type with what is in it, when it is a struct or an enum
+    pub fn open(&self, ty: &Type) -> Type {
+        self.defs.open(ty)
     }
 }
 
@@ -49,7 +57,7 @@ fn check(program: &Program, source: &str) -> Result<hir::Program, Vec<Diag>> {
 pub fn check_all(program: &Program, source: &str) -> Result<Types, Vec<Diag>> {
     let mut errors = match check(program, source) {
         Ok(hir) => {
-            let mut types = Types::default();
+            let mut types = Types { defs: hir.types.clone(), ..Types::default() };
             let tests = hir.tests.iter().map(|t| &t.1);
             hir.funcs.iter().chain(tests).chain([&hir.main]).for_each(|f| types.func(f));
             return Ok(types);
@@ -409,6 +417,7 @@ fn wrap(e: &mut Expr) {
 
 impl Types {
     fn collect(&mut self, p: &hir::Program, piece: Piece) {
+        self.defs = p.types.clone();
         match piece {
             Piece::Main => self.func(&p.main),
             Piece::Func(i) => p.funcs.get(i).into_iter().for_each(|f| self.func(f)),
@@ -425,11 +434,11 @@ impl Types {
         if !matches!(e.kind, K::Let { .. }) {
             let known = self.wanted.get(&e.span).is_some_and(|t| *t != Type::Never);
             if !known {
-                self.wanted.insert(e.span, e.ty.clone());
+                self.wanted.insert(e.span, self.defs.open(&e.ty));
             }
             // The one inside of a conversion comes later, and is what was written.
             if e.ty != Type::Never || !self.own.contains_key(&e.span) {
-                self.own.insert(e.span, e.ty.clone());
+                self.own.insert(e.span, self.defs.open(&e.ty));
             }
         }
         let place = |cx: &mut Self, p: &hir::Place| {

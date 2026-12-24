@@ -429,22 +429,6 @@ impl Levels {
     }
 }
 
-/// Whether some part is deeper than `left` levels.
-pub fn deeper(value: &Value, left: usize) -> bool {
-    if left == 0 {
-        return true;
-    }
-    let all = |items: &[Value]| items.iter().any(|v| deeper(v, left - 1));
-    match value {
-        Value::List(items) | Value::Tuple(items) => all(items),
-        Value::Map(map) => map.values().any(|v| deeper(v, left - 1)),
-        Value::Record(r) => all(&r.fields),
-        Value::Enum(e) => all(&e.args),
-        Value::Some(v) | Value::Ok(v) | Value::Err(v) => deeper(v, left - 1),
-        _ => false,
-    }
-}
-
 /// The end of `sort_by` and its relatives, when the key of every item is known.
 pub fn combine(how: How, list: Arc<Vec<Value>>, keys: Arc<Vec<Value>>) -> Result<Value, Fault> {
     if list.len() != keys.len() {

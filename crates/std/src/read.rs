@@ -1,17 +1,17 @@
 //! Reading data into a type, for every format, and the errors that say where in the data the wrong value is.
 use crate::{arg, bad, maps::describe, string, Lib, Table, MAX_ITEMS};
 use std::sync::Arc;
-use tanda_core::types::EnumType;
+use tanda_core::types::{Def, EnumType, Own, Shape, Types};
 use tanda_core::value::{EnumValue, Key, Map, Record};
 use tanda_core::{Error, Type, Value};
 
 pub const TABLE: Table = &[
-    ("str.json", Lib::Pure(|a, types| crate::json::read(string(a, 0)?, &wanted(types)?))),
-    ("str.jsonl", Lib::Pure(|a, types| crate::json::read_lines(string(a, 0)?, &wanted(types)?))),
-    ("str.yaml", Lib::Pure(|a, types| fit(&crate::yaml::read(string(a, 0)?)?, &wanted(types)?))),
-    ("str.toml", Lib::Pure(|a, types| fit(&crate::toml::read(string(a, 0)?)?, &wanted(types)?))),
-    ("str.csv", Lib::Pure(|a, types| crate::csv::read(string(a, 0)?, types.first()))),
-    ("json.to", Lib::Pure(|a, types| fit(arg(a, 0)?, &wanted(types)?))),
+    ("str.json", Lib::Typed(|a, types, own| crate::json::read(string(a, 0)?, &wanted(types, own)?))),
+    ("str.jsonl", Lib::Typed(|a, types, own| crate::json::read_lines(string(a, 0)?, &wanted(types, own)?))),
+    ("str.yaml", Lib::Typed(|a, types, own| fit(&crate::yaml::read(string(a, 0)?)?, &wanted(types, own)?))),
+    ("str.toml", Lib::Typed(|a, types, own| fit(&crate::toml::read(string(a, 0)?)?, &wanted(types, own)?))),
+    ("str.csv", Lib::Typed(|a, types, own| crate::csv::read(string(a, 0)?, types.first(), own))),
+    ("json.to", Lib::Typed(|a, types, own| fit(arg(a, 0)?, &wanted(types, own)?))),
     ("list.csv", Lib::Pure(|a, _| crate::csv::write(crate::list(a, 0)?).map(Value::str))),
 ];
 
@@ -35,6 +35,57 @@ pub enum Kind<'a> {
     Tuple(Vec<Plan<'a>>),
     Record(Fields<'a>),
     Enum(&'a Arc<EnumType>, Vec<Vec<Plan<'a>>>),
+    /// A struct or an enum of the program, whose plan is in `Wanted`: it may contain itself.
+    Own(u32),
+}
+
+/// The plan of a type, with those of all structs and enums that it leads to.
+pub struct Wanted<'a> {
+    pub plan: Plan<'a>,
+    own: Vec<Option<Plan<'a>>>,
+}
+
+impl<'a> Wanted<'a> {
+    pub fn new(ty: &'a Type, types: &'a Types) -> Result<Wanted<'a>, Error> {
+        let mut todo = vec![];
+        let mut wanted = Wanted { plan: plan(ty, &mut todo)?, own: vec![] };
+        while let Some((ty, name)) = todo.pop() {
+            let id = name.id as usize;
+            if wanted.own.len() <= id {
+                wanted.own.resize_with(id + 1, || None);
+            }
+            if wanted.own[id].is_none() {
+                let kind = match types.get(name) {
+                    Def::Struct(shape) => record(shape, &mut todo)?,
+                    Def::Enum(of) => variants(of, &mut todo)?,
+                };
+                wanted.own[id] = Some(Plan { ty, kind });
+            }
+        }
+        Ok(wanted)
+    }
+
+    /// The plan with what is in it
+    pub fn open<'p>(&'p self, plan: &'p Plan<'a>) -> &'p Plan<'a> {
+        match plan.kind {
+            Kind::Own(id) => self.own.get(id as usize).and_then(Option::as_ref).unwrap_or(plan),
+            _ => plan,
+        }
+    }
+
+    /// The type inside of all Options, and how many there are. They are no level of the data, so nothing else limits them.
+    pub fn inner<'p>(&'p self, mut plan: &'p Plan<'a>) -> (&'p Plan<'a>, usize) {
+        let mut options = 0;
+        while let Kind::Option(inner) = &plan.kind {
+            (plan, options) = (inner, options + 1);
+        }
+        (self.open(plan), options)
+    }
+}
+
+/// `Some(Some(value))` for 2
+pub fn somes(value: Value, options: usize) -> Value {
+    (0..options).fold(value, |v, _| Value::some(v))
 }
 
 pub struct Fields<'a> {
@@ -43,12 +94,15 @@ pub struct Fields<'a> {
     pub plans: Vec<Plan<'a>>,
 }
 
-fn wanted(types: &[Type]) -> Result<Plan<'_>, Error> {
-    plan(types.first().unwrap_or(&Type::Json))
+fn wanted<'a>(types: &'a [Type], own: &'a Types) -> Result<Wanted<'a>, Error> {
+    Wanted::new(types.first().unwrap_or(&Type::Json), own)
 }
 
-pub fn plan(ty: &Type) -> Result<Plan<'_>, Error> {
-    let boxed = |t| plan(t).map(Box::new);
+/// The structs and enums that still need a plan
+type Todo<'a> = Vec<(&'a Type, &'a Own)>;
+
+fn plan<'a>(ty: &'a Type, todo: &mut Todo<'a>) -> Result<Plan<'a>, Error> {
+    let mut boxed = |t| plan(t, todo).map(Box::new);
     let kind = match ty {
         Type::Unit => Kind::Unit,
         Type::Bool => Kind::Bool,
@@ -60,18 +114,31 @@ pub fn plan(ty: &Type) -> Result<Plan<'_>, Error> {
         Type::Map(k, v) => Kind::Map(boxed(k)?, boxed(v)?),
         Type::Option(t) => Kind::Option(boxed(t)?),
         Type::Result(t, e) => Kind::Result(boxed(t)?, boxed(e)?),
-        Type::Tuple(items) => Kind::Tuple(items.iter().map(plan).collect::<Result<_, _>>()?),
-        Type::Record(shape) => Kind::Record(Fields {
-            name: shape.name.clone(),
-            names: shape.fields.iter().map(|(name, _)| name.clone()).collect(),
-            plans: shape.fields.iter().map(|(_, t)| plan(t)).collect::<Result<_, _>>()?,
-        }),
-        Type::Enum(of) => Kind::Enum(of, of.variants.iter().map(|(_, args)| args.iter().map(plan).collect()).collect::<Result<_, _>>()?),
+        Type::Tuple(items) => Kind::Tuple(plans(items.iter(), todo)?),
+        Type::Record(shape) => record(shape, todo)?,
+        Type::Enum(of) => variants(of, todo)?,
+        Type::Own(own) => {
+            todo.push((ty, own));
+            Kind::Own(own.id)
+        }
         Type::Bytes => return Err(bad("Bytes cannot be read from data; read Str and use unbase64() or bytes()")),
         Type::Range => return Err(bad("Range cannot be read from data; read [Int]")),
         other => return Err(bad(format!("{other} cannot be read from data"))),
     };
     Ok(Plan { ty, kind })
+}
+
+fn plans<'a>(types: impl Iterator<Item = &'a Type>, todo: &mut Todo<'a>) -> Result<Vec<Plan<'a>>, Error> {
+    types.map(|t| plan(t, todo)).collect()
+}
+
+fn record<'a>(shape: &'a Shape, todo: &mut Todo<'a>) -> Result<Kind<'a>, Error> {
+    let names = shape.fields.iter().map(|(name, _)| name.clone()).collect();
+    Ok(Kind::Record(Fields { name: shape.name.clone(), names, plans: plans(shape.fields.iter().map(|(_, t)| t), todo)? }))
+}
+
+fn variants<'a>(of: &'a Arc<EnumType>, todo: &mut Todo<'a>) -> Result<Kind<'a>, Error> {
+    Ok(Kind::Enum(of, of.variants.iter().map(|(_, args)| plans(args.iter(), todo)).collect::<Result<_, _>>()?))
 }
 
 impl Fields<'_> {
@@ -177,12 +244,12 @@ pub fn too_many() -> Box<Bad> {
 }
 
 /// The key of a map from its text in the data. Keys of Bool, Int and tuples are written as text there.
-pub fn key(text: &str, plan: &Plan) -> Reading<Key> {
+pub fn key(text: &str, plan: &Plan, own: &Wanted) -> Reading<Key> {
     let value = match &plan.kind {
         Kind::Str => Some(Value::str(text)),
         Kind::Bool => text.parse().ok().map(Value::Bool),
         Kind::Int => text.parse().ok().map(Value::Int),
-        Kind::Tuple(_) => return crate::json::read_inner(text, plan).map(Key),
+        Kind::Tuple(_) => return crate::json::read_inner(text, plan, own).map(Key),
         _ => None,
     };
     value.map(Key).ok_or_else(|| Bad::new(format!("expected a key {}, found {}", plan.ty, crate::quote(text))))
@@ -217,14 +284,24 @@ pub fn values(count: usize, found: &str) -> Box<Bad> {
 }
 
 /// Data in the form of Json into a type.
-pub fn fit(data: &Value, plan: &Plan) -> Result<Value, Error> {
-    into(data, plan).map_err(|e| e.error())
+pub fn fit(data: &Value, wanted: &Wanted) -> Result<Value, Error> {
+    into(data, &wanted.plan, wanted).map_err(|e| e.error())
 }
 
-fn into(data: &Value, plan: &Plan) -> Reading<Value> {
+/// Data of type Json has a limit to its depth, so this calls itself.
+fn into(data: &Value, plan: &Plan, own: &Wanted) -> Reading<Value> {
+    let (plan, options) = own.inner(plan);
+    if options > 0 {
+        return if let Value::Null = data { Ok(Value::None) } else { bare(data, plan, own).map(|v| somes(v, options)) };
+    }
+    bare(data, plan, own)
+}
+
+/// `plan` is open and no Option.
+fn bare(data: &Value, plan: &Plan, own: &Wanted) -> Reading<Value> {
     let other = || expected(plan.ty, &describe(data));
     let items = |items: &[Value], plans: &[Plan]| -> Reading<Vec<Value>> {
-        items.iter().zip(plans).enumerate().map(|(i, (v, p))| into(v, p).at(|| Step::Index(i))).collect()
+        items.iter().zip(plans).enumerate().map(|(i, (v, p))| into(v, p, own).at(|| Step::Index(i))).collect()
     };
     match (&plan.kind, data) {
         (Kind::Json, v) => Ok(v.clone()),
@@ -233,10 +310,8 @@ fn into(data: &Value, plan: &Plan) -> Reading<Value> {
             Ok(data.clone())
         }
         (Kind::Float, Value::Int(x)) => Ok(Value::Float(*x as f64)),
-        (Kind::Option(_), Value::Null) => Ok(Value::None),
-        (Kind::Option(p), v) => into(v, p).map(Value::some),
         (Kind::List(p), Value::List(list)) => {
-            let all = list.iter().enumerate().map(|(i, v)| into(v, p).at(|| Step::Index(i)));
+            let all = list.iter().enumerate().map(|(i, v)| into(v, p, own).at(|| Step::Index(i)));
             all.collect::<Reading<_>>().map(Value::list)
         }
         (Kind::Tuple(plans), Value::List(list)) if list.len() == plans.len() => Ok(Value::Tuple(Arc::new(items(list, plans)?))),
@@ -245,7 +320,7 @@ fn into(data: &Value, plan: &Plan) -> Reading<Value> {
             let mut out = Map::with_capacity_and_hasher(map.len(), Default::default());
             for (name, value) in map.iter() {
                 let name = crate::text(&name.0);
-                if out.insert(key(&name, k)?, into(value, v).at(|| Step::Name(name.clone()))?).is_some() {
+                if out.insert(key(&name, k, own)?, into(value, v, own).at(|| Step::Name(name.clone()))?).is_some() {
                     return Err(twice(&name));
                 }
             }
@@ -255,7 +330,7 @@ fn into(data: &Value, plan: &Plan) -> Reading<Value> {
             let mut found = Vec::with_capacity(fields.plans.len());
             for (name, plan) in fields.names.iter().zip(&fields.plans) {
                 let value = map.get(&Key(Value::Str(name.clone())));
-                found.push(value.map(|v| into(v, plan).at(|| Step::Name(name.to_string()))).transpose()?);
+                found.push(value.map(|v| into(v, plan, own).at(|| Step::Name(name.to_string()))).transpose()?);
             }
             let mut others = map.keys().map(|k| crate::text(&k.0)).filter(|k| fields.index(k, 0).is_none());
             fields.build(found, &mut others)
@@ -268,7 +343,7 @@ fn into(data: &Value, plan: &Plan) -> Reading<Value> {
             let step = || Step::Name(name.clone());
             let args = match (plans[i].as_slice(), value) {
                 ([], _) => return Err(no_values(of, &name)),
-                ([one], v) => vec![into(v, one).at(step)?],
+                ([one], v) => vec![into(v, one, own).at(step)?],
                 (many, Value::List(list)) if list.len() == many.len() => items(list, many).at(step)?,
                 (many, Value::List(list)) => return Err(values(many.len(), &format!("a list of {}", list.len()))).at(step),
                 (many, v) => return Err(values(many.len(), &describe(v))).at(step),
@@ -280,8 +355,8 @@ fn into(data: &Value, plan: &Plan) -> Reading<Value> {
             let name = crate::text(&name.0);
             let step = || Step::Name(name.clone());
             match &*name {
-                "Ok" => Ok(Value::Ok(Arc::new(into(value, ok).at(step)?))),
-                "Err" => Ok(Value::Err(Arc::new(into(value, err).at(step)?))),
+                "Ok" => Ok(Value::Ok(Arc::new(into(value, ok, own).at(step)?))),
+                "Err" => Ok(Value::Err(Arc::new(into(value, err, own).at(step)?))),
                 _ => Err(other()),
             }
         }

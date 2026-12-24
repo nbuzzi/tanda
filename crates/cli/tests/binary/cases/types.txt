@@ -227,3 +227,21 @@ print(back == shapes);
 ["Dot",{"Circle":1.5},{"Rect":[2,3]}]
 true
 [{"Ok":1},{"Err":"no"}][1,"a"]
+
+=== a tree that is summed
+enum Tree { Leaf(Int), Node([Tree]) }
+fn sum(t: Tree) -> Int { match t { Tree::Leaf(n) => n, Tree::Node(all) => all.map(sum).sum() } }
+let t: Tree = "{\"Node\":[{\"Leaf\":1},{\"Node\":[{\"Leaf\":2}]}]}".json();
+print(t);
+sum(t)
+--- 0
+{"Node":[{"Leaf":1},{"Node":[{"Leaf":2}]}]}
+3
+
+=== a value deeper than what is shown
+struct Item { next: Option<Item> }
+let mut it = Item { next: None };
+for i in 0..100000 { it = Item { next: Some(it) }; }
+f"{it}".len() < 10000
+--- 0
+true

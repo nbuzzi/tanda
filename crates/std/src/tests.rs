@@ -3,7 +3,7 @@ use super::*;
 use std::sync::Arc;
 use std::time::Instant;
 use tanda_core::builtins::{Run, ALL};
-use tanda_core::types::{parse as ty, signature, EnumType, Shape};
+use tanda_core::types::{parse as ty, signature, Def, EnumType, Own, Shape};
 use tanda_core::value::{EnumValue, Key, Record};
 
 fn s(text: &str) -> Value {
@@ -30,6 +30,7 @@ fn some(v: Value) -> Value {
 fn call_as(name: &str, args: &[Value], types: &[Type]) -> Res {
     match lookup(name) {
         Some(Lib::Pure(f)) => f(args, types),
+        Some(Lib::Typed(f)) => f(args, types, &Types::default()),
         _ => panic!("{name} is not a pure function"),
     }
 }
@@ -117,6 +118,7 @@ fn wrong_arguments_never_panic() {
                 for args in [vec![], vec![a.clone()], vec![a.clone(), b.clone()], vec![a.clone(), b.clone(), i(2)]] {
                     match lib {
                         Lib::Pure(f) => drop(f(&args, &[])),
+                        Lib::Typed(f) => drop(f(&args, &[], &Types::default())),
                         Lib::Change(f) => drop(f(&mut l([i(1)]), &args).and_then(|_| f(&mut m([]), &args))),
                     }
                 }
@@ -235,7 +237,7 @@ fn nothing_grows_without_limit() {
     let deep = (0..300).fold(s("a"), |v, _| l([v]));
     assert_eq!(layered(deep.clone()), "R009");
     assert_eq!(to_data(deep.clone()).unwrap_err().code, "R009");
-    assert!(text(&deep).ends_with("..."));
+    assert!(super::text(&deep).ends_with("..."));
 }
 
 #[test]
@@ -1279,4 +1281,54 @@ fn speed() {
     let texts = l((0..1_000_000).map(|n| s(&format!("name {}", n % 1000))));
     time("unique of 1 M texts", 9.0, &|| call("list.unique", &[texts.clone()]));
     time("sort of 1 M texts", 9.0, &|| call("list.sort", &[texts.clone()]));
+}
+
+/// A type that contains itself through every way there is, read from each format.
+#[test]
+fn a_type_that_contains_itself() {
+    let own = Type::Own(Own { id: 0, name: Arc::from("Tree") });
+    let list = Type::List(Box::new(own.clone()));
+    let variants = vec![
+        (Arc::from("Leaf"), vec![Type::Int]),
+        (Arc::from("Node"), vec![list.clone()]),
+        (Arc::from("Pair"), vec![own.clone(), Type::Option(Box::new(own.clone()))]),
+        (Arc::from("Named"), vec![Type::Map(Box::new(Type::Str), Box::new(own.clone()))]),
+        (Arc::from("End"), vec![]),
+    ];
+    let of = Arc::new(EnumType { name: Arc::from("Tree"), variants });
+    let types = Types::new(vec![Def::Enum(of.clone())]);
+    let read = |format: &str, text: &str| match lookup(format) {
+        Some(Lib::Typed(f)) => f(&[s(text)], std::slice::from_ref(&own), &types),
+        _ => panic!("{format}"),
+    };
+    let leaf = |n| variant(&of, 0, vec![i(n)]);
+    let end = || variant(&of, 4, vec![]);
+    let node = variant(&of, 1, vec![l([leaf(1), end()])]);
+    let named = variant(&of, 3, vec![m([(s("a"), variant(&of, 2, vec![leaf(2), Value::None]))])]);
+    let tree = variant(&of, 2, vec![node, some(named)]);
+    let text = r#"{"Pair":[{"Node":[{"Leaf":1},"End"]},{"Named":{"a":{"Pair":[{"Leaf":2},null]}}}]}"#;
+    assert_eq!(call("to_json", &[tree.clone()]), s(text));
+    assert_eq!(read("str.json", text).unwrap(), tree);
+    assert_eq!(read("str.yaml", text).unwrap(), tree);
+    assert_eq!(read("str.toml", "Named.a.Leaf = 3").unwrap(), variant(&of, 3, vec![m([(s("a"), leaf(3))])]));
+    assert_eq!(read("str.jsonl", "\"End\"\n{\"Leaf\":1}").unwrap(), l([end(), leaf(1)]));
+    let error = |format: &str, text: &str| read(format, text).unwrap_err().to_string();
+    assert_eq!(
+        error("str.json", r#"{"Node":[{"Leaf":1},{"Pair":["End",{"Leaf":"x"}]}]}"#),
+        "R004 Node[1].Pair[1].Leaf: expected Int, found \"x\""
+    );
+    assert_eq!(error("str.yaml", "Node: [Leaf]"), "R004 Node[0]: Tree::Leaf carries values: expected {\"Leaf\": Int}");
+    assert_eq!(error("str.json", "[]"), "R004 expected Tree, found a list");
+    let deep = format!("{}\"End\"{}", "{\"Node\":[".repeat(500), "]}".repeat(500));
+    assert_eq!(error("str.json", &deep), "R009 JSON nested deeper than 256 levels");
+    assert!(error("str.yaml", &deep).ends_with("recursion limit exceeded"));
+    let deep = (0..100_000).fold(end(), |t, _| variant(&of, 1, vec![l([t])]));
+    let other = (0..100_000).fold(leaf(1), |t, _| variant(&of, 1, vec![l([t])]));
+    let twice = (0..100).fold(end(), |t, _| variant(&of, 1, vec![l([t.clone(), t])]));
+    let all = [deep.clone(), other.clone(), twice.clone(), deep.clone(), twice.clone(), variant(&of, 1, vec![l([])])];
+    assert!(call("list.unique", &[l(all.clone())]) == l([deep.clone(), other, twice, all[5].clone()]));
+    for name in ["to_json", "to_json_pretty", "to_yaml", "str"] {
+        assert_eq!(crate::tests::error(name, &[deep.clone()]), "R009 data nested deeper than 256 levels");
+    }
+    assert!(super::text(&deep).ends_with("..."));
 }

@@ -11,7 +11,11 @@ fn compiled(source: &str) -> tanda_core::hir::Program {
 
 /// The result as text, or the error with the part of the program where it happened.
 fn show(source: &str) -> String {
-    match run(&compiled(source), &Memory::default(), &Limits::default()) {
+    show_within(source, Limits::default().seconds)
+}
+
+fn show_within(source: &str, seconds: u64) -> String {
+    match run(&compiled(source), &Memory::default(), &Limits { seconds, ..Limits::default() }) {
         Ok(value) => tanda_std::text(&value),
         Err(Error { code, msg, span }) => {
             let at = span.map_or("nowhere", |s| &source[s.start as usize..s.end as usize]);
@@ -200,4 +204,95 @@ fn functions_of_libraries() {
         let got = with(source);
         assert!(got == want || (want.starts_with('R') && got.starts_with(want)), "{source}\n{got}\n{want}");
     }
+}
+
+const ITEM: &str = "struct Item { value: Int, next: Option<Item> }
+fn chain(n: Int, first: Int) -> Item {
+  let mut it = Item { value: first, next: None };
+  for i in 1..n { it = Item { value: i, next: Some(it) }; }
+  it
+}
+";
+const TREE: &str = "enum Tree { Leaf(Int), Node([Tree]) }
+fn deep(n: Int) -> Tree { let mut t = Tree::Leaf(1); for i in 0..n { t = Tree::Node([t]); } t }
+";
+
+/// Structs and enums may be as deep as the memory allows. This runs on the small stack of a thread of the tests.
+#[test]
+fn a_million_levels() {
+    // On a busy computer without optimizations this can take long.
+    let show = |source: &str| show_within(source, 3600);
+    let n = 1_000_000;
+    let last = "fn count(it: Item) -> Int { let mut n = 1; let mut at = it; loop { match at.next { Some(x) => { at = x; n += 1; } None => break } } n }\n";
+    for (code, wanted) in [
+        (format!("chain({n}, 0) == chain({n}, 0)"), "true"),
+        (format!("chain({n}, 0) == chain({n}, 5)"), "false"),
+        (format!("let a = chain({n}, 0); let mut b = a; b.value = -1; b.next = None; (count(a), count(b))"), "[1000000,1]"),
+        (format!("let a = chain({n}, 0); let b = {{..a, value: 7}}; let c = [a, b, a]; (c.unique().len(), count(c[1]))"), "[2,1000000]"),
+        (format!("[chain({n}, 0), chain(5, 0)].sort_by(|x| count(x)).map(count)"), "[5,1000000]"),
+        (format!("[1, 2, 3, 4].par_map(|i| chain({n}, i)).map(count).sum()"), "4000000"),
+        (format!("let a = chain({n}, 0); [1, 2, 3].par_map(|i| count(a) + i)"), "[1000001,1000002,1000003]"),
+        (format!("let f = f\"{{chain({n}, 0)}}\"; (f.len() < 10000, f.ends_with(\"...\"))"), "[true,true]"),
+        (format!("match try {{ assert chain({n}, 0) == chain({n}, 1) }} {{ Ok(_) => 0, Err(e) => if e.len() < 400 {{ 1 }} else {{ e.len() }} }}"), "1"),
+        (format!("print(chain({n}, 0)); 1"), "1"),
+    ] {
+        assert_eq!(show(&format!("{ITEM}{last}{code}")), wanted, "{code}");
+    }
+    for code in
+        ["deep(1000000) == deep(1000000)", "let t = deep(1000000); match t { Tree::Node(all) => all[0] == deep(999999), _ => false }"]
+    {
+        assert_eq!(show(&format!("{TREE}{}", code)), "true", "{code}");
+    }
+    let deep = "R009 data nested deeper than 256 levels";
+    for code in ["chain(1000000, 0).to_json()", "chain(1000000, 0).to_yaml()", "str(chain(1000000, 0))"] {
+        let text = show(&format!("{ITEM}{code}"));
+        assert!(text.starts_with(deep), "{code}: {text}");
+    }
+    assert!(show(&format!("{ITEM}let j: Json = chain(1000000, 0); 1")).starts_with("R009 data nested "));
+    // The result itself
+    assert!(show(&format!("{ITEM}chain({n}, 0)")).len() > 1000);
+    // Functions hold on to what they captured.
+    assert_eq!(show("let mut f = |x: Int| x; for i in 0..1000000 { let g = f; f = |x| if x < 0 { g(x) } else { x }; } f(3)"), "3");
+}
+
+/// Data has 256 levels, also when a type has no end.
+#[test]
+fn data_of_a_type_that_contains_itself() {
+    let nested = |n: usize| format!("\"{{\\\"next\\\":\".repeat({n}) + \"null\" + \"}}\".repeat({n})");
+    let next = "struct A { next: Option<A> }\n";
+    let levels = "fn levels(a: A) -> Int { let mut n = 0; let mut at = a; loop { match at.next { Some(x) => { at = x; n += 1; } None => break } } n }\n";
+    assert_eq!(show(&format!("{next}{levels}levels(({}).json())", nested(256))), "255");
+    assert_eq!(show(&format!("{next}{levels}let a: A = ({}).json(); a.to_json().len()", nested(256))), format!("{}", 256 * 9 + 4));
+    for n in [257, 100_000] {
+        let source = format!("{next}{levels}levels(({}).json())", nested(n));
+        assert!(show(&source).starts_with("R009 JSON nested deeper than 256 levels"), "{}", show(&source));
+    }
+    let open = "enum Tree { Leaf(Int), Node([Tree]) }\n\"{\\\"Node\\\":[\".repeat(1000000).json::<Tree>()";
+    assert!(show(open).starts_with("R009 JSON nested deeper than 256 levels"), "{}", show(open));
+    let tree = "enum Tree { Leaf(Int), Node([Tree]) }\nlet t = Tree::Node([Tree::Leaf(1), Tree::Node([])]);\n";
+    for way in [
+        "t.to_json().json::<Tree>()",
+        "t.to_yaml().yaml::<Tree>()",
+        "{ let j: Json = t; j.to::<Tree>() }",
+        "[t].map(|t| t.to_json()).join(\"\\n\").jsonl::<Tree>()[0]",
+    ] {
+        assert_eq!(show(&format!("{tree}{way} == t")), "true", "{way}");
+    }
+    let wrong = "enum Tree { Leaf(Int), Node([Tree]) }\n\"{\\\"Node\\\":[{\\\"Leaf\\\":1},{\\\"Node\\\":[{\\\"Leaf\\\":\\\"x\\\"}]}]}\".json::<Tree>()";
+    assert!(show(wrong).starts_with("R004 Node[1].Node[0].Leaf: expected Int, found \"x\""), "{}", show(wrong));
+    // Every Option around a struct is a level of the value, and none of the data.
+    let many = format!("struct A {{ next: {}A{} }}\n", "Option<".repeat(50), ">".repeat(50));
+    assert_eq!(show(&format!("{many}{}.json::<A>().to_json().len()", format!("({})", nested(256)))), format!("{}", 256 * 9 + 4));
+}
+
+/// One part many times inside of itself: small in memory, and without end for whoever goes through all of it.
+#[test]
+fn a_value_that_doubles() {
+    let tree = "enum Tree { Leaf(Int), Node([Tree]) }\nfn twice(n: Int) -> Tree { let mut t = Tree::Leaf(1); for i in 0..n { t = Tree::Node([t, t]); } t }\n";
+    assert_eq!(show(&format!("{tree}twice(100) == twice(100)")), "true");
+    assert_eq!(show(&format!("{tree}let t = twice(100); let u = [t]; u.len()")), "1");
+    assert_eq!(
+        show(&format!("{tree}match try {{ assert twice(100) == Tree::Leaf(1) }} {{ Ok(_) => false, Err(e) => e.len() < 400 }}")),
+        "true"
+    );
 }

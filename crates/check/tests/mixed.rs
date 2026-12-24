@@ -102,7 +102,7 @@ fn attempt(source: &str) -> (usize, usize, usize) {
         return (1, 1, 0);
     }
     let Ok(value) = run(&p) else { return (1, 1, 0) };
-    assert!(holds(&value, &p.main.result), "{value:?} is not {}", p.main.result);
+    assert!(holds(&value, &p.main.result, &p.types), "{value:?} is not {}", p.main.result);
     (1, 1, 1)
 }
 

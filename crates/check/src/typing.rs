@@ -4,7 +4,7 @@ use crate::wants::Want;
 use crate::Cx;
 use std::sync::Arc;
 use tanda_core::hir::{Expr, ExprKind, Pat};
-use tanda_core::types::Shape;
+use tanda_core::types::{Def, Shape};
 use tanda_core::{Diag, Span, Type, Value};
 
 /// A slot with this bit is the position of a captured value. `settle` puts captured values after the arguments.
@@ -151,7 +151,7 @@ impl Cx<'_> {
         Type::Var(self.f.vars.len() as u32 - 1)
     }
 
-    /// The type, followed as far as it is known on the outside.
+    /// The type, followed as far as it is known on the outside. A struct or an enum comes with what is in it.
     pub fn shallow(&self, ty: &Type) -> Type {
         let mut ty = ty;
         while let Type::Var(v) = ty {
@@ -160,10 +160,11 @@ impl Cx<'_> {
                 None => break,
             }
         }
-        ty.clone()
+        self.defs.open(ty)
     }
 
-    /// The type with everything that is known filled in.
+    /// The type with everything that is known filled in. Structs and enums are only named, so it has an end, and two of these are equal
+    /// when they are the same type.
     pub fn full(&self, ty: &Type) -> Type {
         self.map(ty, &mut |v| v)
     }
@@ -177,7 +178,7 @@ impl Cx<'_> {
     }
 
     fn map(&self, ty: &Type, open: &mut dyn FnMut(Type) -> Type) -> Type {
-        if !has_open(ty) {
+        if !has_open(ty) && !has_opened(ty) {
             return ty.clone();
         }
         let mut go = |t: &Type| self.map(t, open);
@@ -195,12 +196,30 @@ impl Cx<'_> {
                 let params = params.iter().map(&mut go).collect();
                 Type::Fn(params, Box::new(go(result)))
             }
+            Type::Record(shape) if shape.name.is_some() => self.close_name(ty),
+            Type::Enum(_) => self.close_name(ty),
             Type::Record(shape) => {
                 let fields = shape.fields.iter().map(|(n, t)| (n.clone(), go(t))).collect();
                 Type::Record(Arc::new(Shape { name: shape.name.clone(), fields }))
             }
             other => other.clone(),
         }
+    }
+
+    /// From a struct or an enum with what is in it back to its name. A record of the builtins stays as it is, also when the program has a
+    /// struct with the same name.
+    fn close_name(&self, ty: &Type) -> Type {
+        let name = match ty {
+            Type::Record(shape) => shape.name.as_deref().unwrap_or(""),
+            Type::Enum(of) => &of.name,
+            _ => "",
+        };
+        let own = self.types.get(name).filter(|own| match (self.defs.get(own), ty) {
+            (Def::Struct(a), Type::Record(b)) => Arc::ptr_eq(a, b),
+            (Def::Enum(a), Type::Enum(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        });
+        own.map_or_else(|| ty.clone(), |own| Type::Own(own.clone()))
     }
 
     /// The type at a place that has to know it: runs what was waiting, and takes the default when there is one.
@@ -400,6 +419,7 @@ impl Cx<'_> {
 
     /// What to write instead, in a few words.
     fn advice(&mut self, have: &Type, want: &Type) -> (String, Option<Repair>) {
+        let (have, want) = (&self.shallow(have), &self.shallow(want));
         let after = |s: &str| (format!("write {s} after it"), Some(Repair::After(s.to_string())));
         let say = |s: &str| (s.to_string(), None);
         match (have, want) {
@@ -438,7 +458,7 @@ impl Cx<'_> {
             (Type::List(t), Type::Bytes) if **t == Type::Int => after(".bytes()"),
             (Type::Unit, _) => say("this has no value"),
             (Type::Record(a), Type::Record(b)) => (difference(a, b), None),
-            (Type::List(a), Type::List(b)) | (Type::Option(a), Type::Option(b)) => match (&**a, &**b) {
+            (Type::List(a), Type::List(b)) | (Type::Option(a), Type::Option(b)) => match (&self.shallow(a), &self.shallow(b)) {
                 (Type::Record(a), Type::Record(b)) if !two_names(a, b) && !same_order(a, b) && same_names(a, b) => {
                     say("the fields are in another order: write them in the same order")
                 }
@@ -608,6 +628,19 @@ fn has_open(ty: &Type) -> bool {
         Type::Tuple(items) => items.iter().any(has_open),
         Type::Fn(params, r) => params.iter().any(has_open) || has_open(r),
         Type::Record(s) => s.name.is_none() && s.fields.iter().any(|(_, t)| has_open(t)),
+        _ => false,
+    }
+}
+
+/// Is a struct or an enum in it with what it contains, instead of only its name?
+fn has_opened(ty: &Type) -> bool {
+    match ty {
+        Type::List(t) | Type::Option(t) => has_opened(t),
+        Type::Map(a, b) | Type::Result(a, b) => has_opened(a) || has_opened(b),
+        Type::Tuple(items) => items.iter().any(has_opened),
+        Type::Fn(params, r) => params.iter().any(has_opened) || has_opened(r),
+        Type::Record(s) => s.name.is_some() || s.fields.iter().any(|(_, t)| has_opened(t)),
+        Type::Enum(_) => true,
         _ => false,
     }
 }

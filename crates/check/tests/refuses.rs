@@ -155,7 +155,7 @@ fn types_that_do_not_fit() {
     has("let x = if 1 > 0 { 5 }; x", &["C023", "else"]);
     has("needs exec\nexec(\"git\", \"status\")", &["expected [Str], found Str", "fix: [\"status\"]"]);
     has("struct R { r: R }\n1", &["C023", "contains itself"]);
-    has("struct A { b: B }\nstruct B { a: Option<A> }\n1", &["C023", "contains itself"]);
+    has("struct A { b: B }\nstruct B { a: A }\n1", &["C023", "contains itself through B"]);
     has("-\"a\"", &["C023"]);
     has("let f = |x| x(x); 1", &["C023"]);
     has("const A = 9223372036854775807 + 1\nA", &["C023", "does not fit in Int"]);
@@ -378,4 +378,63 @@ fn one_mistake_is_one_message() {
     // Not more than ten
     let many: String = (0..50).map(|i| format!("let a{i}: Int = \"x\";\n")).collect();
     assert_eq!(errors(&many).len(), 10);
+}
+
+/// A type whose first value would need another one before it. One circle is one message.
+#[test]
+fn types_without_any_value() {
+    let a = "so no value of it can be made: write";
+    for (source, wanted) in [
+        ("struct A { a: A }", format!("C023 A contains itself, {a} Option<A> or [A]")),
+        ("struct A { b: B } struct B { n: Int, a: A }", format!("C023 A contains itself through B, {a} Option<B> or [B]")),
+        ("struct A { a: (Int, A) }", format!("C023 A contains itself, {a} Option<A> or [A]")),
+        ("struct A { a: {x: Int, y: A} }", format!("C023 A contains itself, {a} Option<A> or [A]")),
+        ("struct A { a: Result<A, A> }", format!("C023 A contains itself, {a} Option<A> or [A]")),
+        ("struct A { a: Box<A> }", format!("C023 A contains itself, {a} Option<A> or [A]")),
+        // What only uses such a type is not another mistake.
+        ("struct U { a: A, u: [U] } struct A { a: A } struct V { u: U }", format!("C023 A contains itself, {a} Option<A> or [A]")),
+        ("enum E { A(E) }", "C023 every case of E contains E again, so no value of it can be made: add a case without it".into()),
+        (
+            "enum E { A(E), B(Int, E) }",
+            "C023 every case of E contains E again, so no value of it can be made: add a case without it".into(),
+        ),
+        (
+            "enum E { A(S) } struct S { e: E }",
+            "C023 S contains itself through E, so no value of it can be made: write Option<E> or [E]".into(),
+        ),
+    ] {
+        assert_eq!(error(&format!("{source}\n1")), wanted, "{source}");
+    }
+    let two = errors("struct A { a: A }\nenum E { X(E) }\n1");
+    assert_eq!(two.iter().map(|d| d.code).collect::<Vec<_>>(), ["C023", "C023"]);
+    let many: String = (0..50).map(|i| format!("struct A{i} {{ a: A{i} }}\n")).collect();
+    assert_eq!(errors(&many).len(), 10);
+}
+
+#[test]
+fn mistakes_with_types_that_contain_themselves() {
+    let tree = "enum Tree { Leaf(Int), Node([Tree]) }\n";
+    let has = |source: &str, wanted: &str| {
+        let text = error(&format!("{tree}{source}"));
+        assert_eq!(text, wanted, "{source}");
+    };
+    has("let t = Tree::Node([1]); t", "C023 expected Tree, found Int");
+    has("let t: Tree = [Tree::Leaf(1)]; t", "C023 expected Tree, found [Tree]");
+    has("[Tree::Leaf(1)].sort()", "C023 Tree has no order: only Int, Float, Str, Bool, and tuples and lists of these have one");
+    has("let m: HashMap<Tree, Int> = {:}; m", "C023 Tree cannot be a key of a map: keys are Bool, Int, Str or tuples of these");
+    has("match Tree::Leaf(1) { Tree::Leaf(n) => n }", "C040 match does not cover Tree::Node(_): add these cases or _ => ...");
+    let expr = "enum Expr { Num(Int), Neg(Expr), Add(Expr, Expr) }\nfn f(e: Expr) -> Int { match e {";
+    let source =
+        format!("{expr} Expr::Num(n) => n, Expr::Neg(Expr::Neg(e)) => f(e), Expr::Neg(Expr::Num(n)) => -n, Expr::Add(a, b) => 1 }} }}\n1");
+    assert_eq!(error(&source), "C040 match does not cover Expr::Neg(Expr::Add(_, _)): add these cases or _ => ...");
+    // A function or Bytes anywhere around the corner
+    let around = "struct A { b: [B] } struct B { a: Option<A>, f: fn(Int) -> Int }\n";
+    assert_eq!(error(&format!("{around}let a = A {{ b: [] }}; a == a")), "C023 A cannot be compared: functions are never equal");
+    let around = "struct A { b: [B] } struct B { a: Option<A>, f: Bytes }\n";
+    let hint = "turn the bytes into text with .text() or .base64()";
+    assert_eq!(error(&format!("{around}A {{ b: [] }}.to_json()")), format!("C023 A does not fit in JSON: {hint}"));
+    assert_eq!(
+        error(&format!("{around}\"{{}}\".json::<A>()")),
+        "C023 A cannot be read from text: use Str for bytes, [Int] for a range, and no Ptr or functions"
+    );
 }

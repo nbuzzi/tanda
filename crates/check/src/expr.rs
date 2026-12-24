@@ -8,7 +8,7 @@ use crate::Cx;
 use std::sync::Arc;
 use tanda_core::ast::{self, BinOp, Block, ExprKind as A, Name, PatKind, Stmt, UnOp};
 use tanda_core::hir::{Arm, Expr, ExprKind, Lambda, Part, Pat, Place, Step};
-use tanda_core::types::Shape;
+use tanda_core::types::{Def, Shape};
 use tanda_core::{Diag, Fix, Span, Type, Value};
 
 /// Values that become one: the items of a list, the arms of a match.
@@ -1062,7 +1062,7 @@ impl Cx<'_> {
     ) -> Expr {
         let named = match of {
             None => None,
-            Some(name) => match self.named(&name.text, name.span) {
+            Some(name) => match self.named(&name.text) {
                 Some(ty @ (Type::Record(_) | Type::Never)) => Some(ty),
                 Some(ty) => {
                     self.error("C023", name.span, format!("{ty} is not a struct"));
@@ -1439,7 +1439,7 @@ impl Cx<'_> {
     }
 
     pub fn struct_names(&self) -> Vec<String> {
-        self.types.iter().filter(|(_, t)| !matches!(t, crate::Named::Done(Type::Enum(_)))).map(|(n, _)| n.to_string()).collect()
+        self.types.iter().filter(|(_, own)| matches!(self.defs.get(own), Def::Struct(_))).map(|(n, _)| n.to_string()).collect()
     }
 
     pub fn names_type(&self, name: &str) -> bool {
@@ -1452,10 +1452,7 @@ impl Cx<'_> {
 
     /// `Shape::Circle` for `Circle`, when one enum of the program has it.
     fn variant_path(&self, name: &str) -> Option<String> {
-        self.types.values().find_map(|t| match t {
-            crate::Named::Done(Type::Enum(e)) if e.variants.iter().any(|(n, _)| &**n == name) => Some(format!("{}::{name}", e.name)),
-            _ => None,
-        })
+        self.enums().find(|e| e.variants.iter().any(|(n, _)| &**n == name)).map(|e| format!("{}::{name}", e.name))
     }
 
     /// The text of an expression that a method can be called on.

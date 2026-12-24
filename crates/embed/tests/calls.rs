@@ -405,3 +405,54 @@ fn a_program_of_several_files() {
     let errors = Program::load("use \"lib/a.tanda\";").map(|_| ()).unwrap_err();
     assert_eq!((errors.len(), errors[0].code), (1, "P010"));
 }
+
+/// A tree goes in and out, and grows by one value at a time without looking at all of it again.
+#[test]
+fn values_that_contain_their_own_kind() {
+    let program = load(
+        "enum Tree { Leaf(Int), Node([Tree]) }
+struct Item { value: Int, next: Option<Item> }
+fn sum(t: Tree) -> Int { match t { Tree::Leaf(n) => n, Tree::Node(all) => all.map(sum).sum() } }
+fn grow(it: Item) -> Item { Item { value: it.value + 1, next: Some(it) } }",
+    );
+    let mut caller = caller(&program);
+    let sum = program.function("sum", "fn(Tree) -> Int").unwrap();
+    assert!(program.types().all().len() == 2 && matches!(&sum.params()[0], Type::Own(own) if program.types().on_circle(own)));
+    let leaf = |n: i64| program.variant("Tree", "Leaf", [int(n)]).unwrap();
+    let node = |all: Vec<Value>| program.variant("Tree", "Node", [Value::list(all)]);
+    let tree = node(vec![leaf(1), node(vec![leaf(2), leaf(3)]).unwrap()]).unwrap();
+    assert_eq!(caller.call(&sum, [tree.clone()], &Nothing), Ok(int(6)));
+
+    let item = |value: Value, next: Value| program.record("Item", [("value", value), ("next", next)]);
+    let first = item(int(0), Value::None).unwrap();
+    assert_eq!(message(node(vec![leaf(1), int(2)])), "R004 Tree: 0[1]: expected Tree, found Int");
+    assert_eq!(message(node(vec![first.clone()])), "R004 Tree: 0[0]: expected Tree, found a record");
+    assert_eq!(message(item(int(1), Value::some(tree.clone()))), "R004 Item: next: expected Item, found an enum");
+
+    // Made without this crate, with something wrong far inside: refused when it goes in, and nothing overflows.
+    let raw = |value: Value, next: Value| {
+        let names = [Arc::from("value"), Arc::from("next")].into();
+        Value::Record(Arc::new(Record { name: None, names, fields: vec![value, next] }))
+    };
+    let chain = |end: Value| (0..1_000_000).fold(raw(end, Value::None), |next, i| raw(int(i), Value::some(next)));
+    let grow = program.function("grow", "fn(Item) -> Item").unwrap();
+    let out = caller.call(&grow, [chain(int(5))], &Nothing).unwrap();
+    assert_eq!(field(&out, "value"), Some(&int(1_000_000)));
+    let error = message(caller.call(&grow, [chain(Value::Unit)], &Nothing));
+    assert!(error.starts_with("R004 argument 1 of grow: ...") && error.ends_with("value: expected Int, found ()"), "{error}");
+    assert_eq!(
+        message(caller.call(&grow, [raw(int(1), Value::some(raw(Value::Unit, Value::None)))], &Nothing)),
+        "R004 argument 1 of grow: next.value: expected Int, found ()"
+    );
+
+    let mut long = first;
+    for i in 1..1_000_000 {
+        long = item(int(i), Value::some(long)).unwrap();
+    }
+    assert!(caller.call(&grow, [long], &Nothing).is_ok());
+    // The same part twice in each level is looked at once.
+    let double = (0..100).fold(leaf(1), |t, _| node(vec![t.clone(), t]).unwrap());
+    let same = load("enum Tree { Leaf(Int), Node([Tree]) } fn same(t: Tree) -> Tree { t }");
+    let f = same.function("same", "fn(Tree) -> Tree").unwrap();
+    assert!(Caller::new(&same, Limits::default()).call(&f, [double.clone()], &Nothing).unwrap() == double);
+}

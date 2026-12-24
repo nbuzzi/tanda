@@ -1,7 +1,7 @@
 //! Lists. What has to compare many values with many others hashes them.
 use crate::basic::compare;
 use crate::{arg, bad, count, int, kind, list, room, size, string, wrong, Lib, Res, Table};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, Hash, Hasher, RandomState};
 use std::sync::Arc;
 use tanda_core::value::{whole, Key, Map};
@@ -183,68 +183,127 @@ impl Hash for Hashed<'_> {
 
 fn unique(items: &[Value]) -> Value {
     let state = RandomState::new();
-    let hash = |v: &Value| {
-        let mut hasher = state.build_hasher();
-        feed(v, &mut hasher, &state);
-        hasher.finish()
-    };
     let mut seen = HashSet::with_capacity(items.len());
     let mut out = vec![];
     for v in items {
         // NaN is not equal to itself, so there is nothing to look up.
-        if matches!(v, Value::Float(x) if x.is_nan()) || seen.insert(Hashed(v, hash(v))) {
+        if matches!(v, Value::Float(x) if x.is_nan()) || seen.insert(Hashed(v, hash(v, &state))) {
             out.push(v.clone());
         }
     }
     Value::list(out)
 }
 
-/// Equal values give the same hash.
-fn feed(value: &Value, h: &mut impl Hasher, state: &RandomState) {
+/// Equal values give the same hash. The parts come first and the whole after them, with a list of what is left instead of a call for each
+/// level, because a struct or an enum that contains itself can be as deep as the memory allows. What is shared is hashed once.
+fn hash(value: &Value, state: &RandomState) -> u64 {
+    enum Step<'a> {
+        Into(&'a Value),
+        /// The parts of this one are done: they are the last of `done`.
+        Out(&'a Value),
+    }
+    if let Some(found) = plain(value, state) {
+        return found;
+    }
+    let (mut left, mut done): (Vec<Step>, Vec<u64>) = (vec![Step::Into(value)], vec![]);
+    let mut seen: HashMap<*const (), u64> = HashMap::new();
+    while let Some(step) = left.pop() {
+        match step {
+            Step::Into(value) => match plain(value, state).or_else(|| seen.get(&shared(value)?).copied()) {
+                Some(found) => done.push(found),
+                None => {
+                    left.push(Step::Out(value));
+                    match value {
+                        Value::Map(map) => left.extend(map.values().map(Step::Into)),
+                        value => left.extend(parts(value).iter().map(Step::Into)),
+                    }
+                }
+            },
+            Step::Out(value) => {
+                let mut h = state.build_hasher();
+                let count = if let Value::Map(map) = value { map.len() } else { parts(value).len() };
+                let inside = done.drain(done.len() - count..);
+                match value {
+                    // Maps are equal in any order.
+                    Value::Map(map) => {
+                        let one = |(key, value): (&Key, u64)| {
+                            let mut entry = state.build_hasher();
+                            key.hash(&mut entry);
+                            entry.write_u64(value);
+                            entry.finish()
+                        };
+                        // The last part that went in came out first.
+                        let sum = map.keys().zip(inside.rev()).map(one).fold(0u64, u64::wrapping_add);
+                        (12u8, sum).hash(&mut h);
+                    }
+                    value => {
+                        let kind = match value {
+                            Value::Record(_) => (8u8, 0),
+                            Value::Enum(e) => (9u8, e.variant),
+                            Value::Some(_) => (10u8, 0),
+                            Value::Ok(_) => (10u8, 1),
+                            Value::Err(_) => (10u8, 2),
+                            _ => (7u8, 0),
+                        };
+                        (kind, count).hash(&mut h);
+                        inside.for_each(|part| h.write_u64(part));
+                    }
+                }
+                let found = h.finish();
+                if let Some(at) = shared(value) {
+                    seen.insert(at, found);
+                }
+                done.push(found);
+            }
+        }
+    }
+    done.pop().unwrap_or(0)
+}
+
+/// The hash of what has no parts
+fn plain(value: &Value, state: &RandomState) -> Option<u64> {
+    let mut h = state.build_hasher();
     match value {
-        Value::Bool(x) => (1u8, x).hash(h),
-        Value::Int(x) => (2u8, x).hash(h),
+        Value::Bool(x) => (1u8, x).hash(&mut h),
+        Value::Int(x) => (2u8, x).hash(&mut h),
         // As the Int that it equals. That covers -0.0 too.
         Value::Float(x) => match whole(*x) {
-            Some(x) => (2u8, x).hash(h),
-            None => (3u8, x.to_bits()).hash(h),
+            Some(x) => (2u8, x).hash(&mut h),
+            None => (3u8, x.to_bits()).hash(&mut h),
         },
-        Value::Str(x) => (4u8, x).hash(h),
-        Value::Bytes(x) => (5u8, x).hash(h),
-        Value::Range(a, b) => (6u8, a, b).hash(h),
-        Value::Ptr(x) => (14u8, x).hash(h),
-        Value::List(items) | Value::Tuple(items) => {
-            (7u8, items.len()).hash(h);
-            items.iter().for_each(|v| feed(v, h, state));
-        }
-        Value::Record(r) => r.fields.iter().for_each(|v| feed(v, h, state)),
-        Value::Enum(e) => {
-            (8u8, e.variant).hash(h);
-            e.args.iter().for_each(|v| feed(v, h, state));
-        }
-        Value::Some(v) => {
-            9u8.hash(h);
-            feed(v, h, state);
-        }
-        Value::Ok(v) => {
-            10u8.hash(h);
-            feed(v, h, state);
-        }
-        Value::Err(v) => {
-            11u8.hash(h);
-            feed(v, h, state);
-        }
-        // Maps are equal in any order.
-        Value::Map(map) => {
-            let sum = map.iter().fold(0u64, |sum, (k, v)| {
-                let mut entry = state.build_hasher();
-                k.hash(&mut entry);
-                feed(v, &mut entry, state);
-                sum.wrapping_add(entry.finish())
-            });
-            (12u8, sum).hash(h);
-        }
-        Value::Unit | Value::None | Value::Null | Value::Func(_) => 13u8.hash(h),
+        Value::Str(x) => (4u8, x).hash(&mut h),
+        Value::Bytes(x) => (5u8, x).hash(&mut h),
+        Value::Range(a, b) => (6u8, a, b).hash(&mut h),
+        Value::Ptr(x) => (14u8, x).hash(&mut h),
+        Value::Unit | Value::None | Value::Null | Value::Func(_) => 13u8.hash(&mut h),
+        _ => return None,
+    }
+    Some(h.finish())
+}
+
+/// What is directly in a value that is no map
+fn parts(value: &Value) -> &[Value] {
+    match value {
+        Value::List(items) | Value::Tuple(items) => items,
+        Value::Record(r) => &r.fields,
+        Value::Enum(e) => &e.args,
+        Value::Some(v) | Value::Ok(v) | Value::Err(v) => std::slice::from_ref(&**v),
+        _ => &[],
+    }
+}
+
+/// Where a value lies that somebody else has too
+fn shared(value: &Value) -> Option<*const ()> {
+    fn at<T>(arc: &Arc<T>) -> Option<*const ()> {
+        (Arc::strong_count(arc) > 1).then(|| Arc::as_ptr(arc).cast())
+    }
+    match value {
+        Value::List(x) | Value::Tuple(x) => at(x),
+        Value::Map(x) => at(x),
+        Value::Record(x) => at(x),
+        Value::Enum(x) => at(x),
+        Value::Some(x) | Value::Ok(x) | Value::Err(x) => at(x),
+        _ => None,
     }
 }
 

@@ -562,7 +562,7 @@ impl Names {
             let Some(bound) = self.bound.get(def.from) else { continue };
             let types = types(def.piece);
             let Some(ty) = bound.ty(&types) else { continue };
-            walk(&bound.pat, &ty, &mut |place| {
+            walk(&bound.pat, &ty, &types, &mut |place| {
                 if let Place::Field(name, shape, pat) = place {
                     let short = if pat.span == name.span { Short::Field } else { Short::No };
                     let def = self.field_of(shape, &name.text);
@@ -587,14 +587,15 @@ impl Names {
         let bound = self.bound.get(def.from)?;
         let ty = bound.ty(types)?;
         let mut found = None;
-        walk(&bound.pat, &ty, &mut |place| {
+        walk(&bound.pat, &ty, types, &mut |place| {
             if let Place::Name(span, ty) = place {
                 if span == def.span {
                     found = Some(ty.clone());
                 }
             }
         });
-        found
+        // The items of a list are shown with what is in them.
+        found.map(|ty| if let Type::List(t) = ty { Type::List(Box::new(types.open(&t))) } else { ty })
     }
 
     /// The variables that can be seen at a place, the closest first. One that hides another one hides it here too.
@@ -638,18 +639,19 @@ enum Place<'a> {
 }
 
 /// Goes through a pattern and the type of its value together.
-fn walk(pat: &Pat, ty: &Type, f: &mut dyn FnMut(Place)) {
+fn walk(pat: &Pat, ty: &Type, types: &Types, f: &mut dyn FnMut(Place)) {
+    let ty = &types.open(ty);
     match (&pat.kind, ty) {
         (PatKind::Bind(_), ty) => f(Place::Name(pat.span, ty)),
-        (PatKind::Tuple(items), Type::Tuple(types)) => items.iter().zip(types).for_each(|(p, t)| walk(p, t, f)),
-        (PatKind::Or(items), ty) => items.iter().for_each(|p| walk(p, ty, f)),
+        (PatKind::Tuple(items), Type::Tuple(parts)) => items.iter().zip(parts).for_each(|(p, t)| walk(p, t, types, f)),
+        (PatKind::Or(items), ty) => items.iter().for_each(|p| walk(p, ty, types, f)),
         (PatKind::Variant { name, args, .. }, ty) => {
-            let types: Vec<Type> = match (ty, name.text.as_str()) {
+            let parts: Vec<Type> = match (ty, name.text.as_str()) {
                 (Type::Option(t), "Some") | (Type::Result(t, _), "Ok") | (Type::Result(_, t), "Err") => vec![(**t).clone()],
                 (Type::Enum(e), name) => e.variants.iter().find(|(n, _)| **n == *name).map_or(vec![], |v| v.1.clone()),
                 _ => vec![],
             };
-            args.iter().zip(&types).for_each(|(p, t)| walk(p, t, f));
+            args.iter().zip(&parts).for_each(|(p, t)| walk(p, t, types, f));
         }
         (PatKind::Record { ty: named, fields, .. }, Type::Record(shape)) => {
             for (name, p) in fields {
@@ -657,11 +659,11 @@ fn walk(pat: &Pat, ty: &Type, f: &mut dyn FnMut(Place)) {
                     f(Place::Field(name, ty, p));
                 }
                 if let Some(i) = shape.index(&name.text) {
-                    walk(p, &shape.fields[i].1, f);
+                    walk(p, &shape.fields[i].1, types, f);
                 }
             }
         }
-        (PatKind::Record { fields, .. }, Type::Json) => fields.iter().for_each(|(_, p)| walk(p, ty, f)),
+        (PatKind::Record { fields, .. }, Type::Json) => fields.iter().for_each(|(_, p)| walk(p, ty, types, f)),
         _ => {}
     }
 }

@@ -2,7 +2,9 @@
 use crate::types::EnumType;
 use indexmap::IndexMap;
 use std::any::Any;
+use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
+use std::collections::HashSet;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -93,29 +95,124 @@ fn orders(a: &[Value], b: &[Value]) -> Ordering {
     a.iter().zip(b).map(|(x, y)| x.order(y)).find(|o| o.is_ne()).unwrap_or_else(|| a.len().cmp(&b.len()))
 }
 
+/// Structs and enums may contain themselves, so a value can be as deep as the memory allows, and nothing that goes through one may call
+/// itself for each level. This many levels are done with calls, which is faster, and the rest with a list of what is left.
+const CALLS: u32 = 32;
+
 /// Different kinds are never equal: `1` is not `"1"`, and null is not `"null"`. Functions are never equal. Only `1` and `1.0` are, which
 /// the checker keeps apart except in Json data, where both are the same number.
 impl PartialEq for Value {
     fn eq(&self, other: &Value) -> bool {
+        let mut left = Left { pairs: vec![], count: 0, seen: HashSet::new() };
+        if !same(self, other, CALLS, &mut left) {
+            return false;
+        }
+        while let Some((a, b)) = left.pairs.pop() {
+            if !same(a, b, CALLS, &mut left) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+/// What a comparison has still to do.
+struct Left<'a> {
+    pairs: Vec<(&'a Value, &'a Value)>,
+    count: u32,
+    /// The pairs that were met already, when there are many: a part that is there twice in each level of a value would be compared twice
+    /// as often with each of them.
+    seen: HashSet<(usize, usize)>,
+}
+
+impl Left<'_> {
+    /// Is this the first time that these two meet? If they differ the comparison is over, so it is enough to look once.
+    fn first<T>(&mut self, a: &Arc<T>, b: &Arc<T>) -> bool {
+        const MANY: u32 = 10_000;
+        if self.count < MANY {
+            self.count += 1;
+            return true;
+        }
+        self.seen.insert((Arc::as_ptr(a) as usize, Arc::as_ptr(b) as usize))
+    }
+}
+
+fn same<'a>(a: &'a Value, b: &'a Value, calls: u32, left: &mut Left<'a>) -> bool {
+    use Value::*;
+    let all = |a: &'a [Value], b: &'a [Value], left: &mut Left<'a>| {
+        a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b, calls - 1, left))
+    };
+    match (a, b) {
+        (Unit, Unit) | (None, None) | (Null, Null) => true,
+        (Bool(a), Bool(b)) => a == b,
+        (Int(a), Int(b)) => a == b,
+        (Float(a), Float(b)) => a == b,
+        (Int(a), Float(b)) | (Float(b), Int(a)) => whole(*b) == Option::Some(*a),
+        (Str(a), Str(b)) => a == b,
+        (Bytes(a), Bytes(b)) => a == b,
+        (Ptr(a), Ptr(b)) => a == b,
+        (Range(a, b), Range(c, d)) => (a, b) == (c, d),
+        (List(_), List(_)) | (Tuple(_), Tuple(_)) | (Map(_), Map(_)) | (Record(_), Record(_)) | (Enum(_), Enum(_)) if calls == 0 => {
+            left.pairs.push((a, b));
+            true
+        }
+        (Some(_), Some(_)) | (Ok(_), Ok(_)) | (Err(_), Err(_)) if calls == 0 => {
+            left.pairs.push((a, b));
+            true
+        }
+        (List(a), List(b)) | (Tuple(a), Tuple(b)) => !left.first(a, b) || all(a, b, left),
+        (Map(a), Map(b)) => {
+            !left.first(a, b) || a.len() == b.len() && a.iter().all(|(k, v)| b.get(k).is_some_and(|other| same(v, other, calls - 1, left)))
+        }
+        (Record(a), Record(b)) => !left.first(a, b) || a.names == b.names && all(&a.fields, &b.fields, left),
+        (Enum(a), Enum(b)) => !left.first(a, b) || a.of.name == b.of.name && a.variant == b.variant && all(&a.args, &b.args, left),
+        (Some(a), Some(b)) | (Ok(a), Ok(b)) | (Err(a), Err(b)) => !left.first(a, b) || same(a, b, calls - 1, left),
+        _ => false,
+    }
+}
+
+impl Drop for Record {
+    fn drop(&mut self) {
+        release(&mut self.fields);
+    }
+}
+
+impl Drop for EnumValue {
+    fn drop(&mut self) {
+        release(&mut self.args);
+    }
+}
+
+/// Lets go of values that may be very deep. Whatever can hold a value that holds one of its own kind has to use this in its `Drop`:
+/// records, enums, and the functions of the machine for what they captured.
+pub fn release(values: &mut Vec<Value>) {
+    thread_local! {
+        static DEPTH: Cell<u32> = const { Cell::new(0) };
+        static LATER: RefCell<Vec<Value>> = const { RefCell::new(vec![]) };
+    }
+    // Between two of these there can be as many levels as a type can be written with, so only a few are open at a time.
+    const OPEN: u32 = 4;
+    let holds = |value: &Value| {
         use Value::*;
-        match (self, other) {
-            (Unit, Unit) | (None, None) | (Null, Null) => true,
-            (Bool(a), Bool(b)) => a == b,
-            (Int(a), Int(b)) => a == b,
-            (Float(a), Float(b)) => a == b,
-            (Int(a), Float(b)) | (Float(b), Int(a)) => whole(*b) == Option::Some(*a),
-            (Str(a), Str(b)) => a == b,
-            (Bytes(a), Bytes(b)) => a == b,
-            (Ptr(a), Ptr(b)) => a == b,
-            (Range(a, b), Range(c, d)) => (a, b) == (c, d),
-            (List(a), List(b)) | (Tuple(a), Tuple(b)) => a == b,
-            (Map(a), Map(b)) => a == b,
-            (Record(a), Record(b)) => a.names == b.names && a.fields == b.fields,
-            (Enum(a), Enum(b)) => a.of.name == b.of.name && a.variant == b.variant && a.args == b.args,
-            (Some(a), Some(b)) | (Ok(a), Ok(b)) | (Err(a), Err(b)) => a == b,
-            _ => false,
+        matches!(value, List(_) | Map(_) | Tuple(_) | Record(_) | Enum(_) | Some(_) | Ok(_) | Err(_) | Func(_))
+    };
+    if !values.iter().any(holds) {
+        return;
+    }
+    let depth = DEPTH.get();
+    if depth >= OPEN {
+        // While a thread ends this may be gone, and then they go the usual way.
+        let _ = LATER.try_with(|later| later.borrow_mut().append(values));
+        return;
+    }
+    DEPTH.set(depth + 1);
+    values.clear();
+    if depth == 0 {
+        while let Ok(Some(value)) = LATER.try_with(|later| later.borrow_mut().pop()) {
+            drop(value);
         }
     }
+    DEPTH.set(depth);
 }
 
 /// The Int that is exactly this number.
@@ -149,10 +246,23 @@ impl Hash for Key {
     }
 }
 
-/// For messages and tests. What a program shows is written by the output part of the command.
+/// For messages and tests. What a program shows is written by the output part of the command. Below a depth that nobody reads, `...`
+/// stands for the rest.
 impl fmt::Debug for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
+        Shown(self, 100).fmt(f)
+    }
+}
+
+/// A value, and how many levels of it are still written.
+struct Shown<'a>(&'a Value, u32);
+
+impl fmt::Debug for Shown<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Shown(value, levels) = *self;
+        let Some(levels) = levels.checked_sub(1) else { return write!(f, "...") };
+        let inner = |value| Shown(value, levels);
+        match value {
             Value::Unit => write!(f, "()"),
             Value::Bool(b) => write!(f, "{b}"),
             Value::Int(i) => write!(f, "{i}"),
@@ -162,33 +272,33 @@ impl fmt::Debug for Value {
             Value::Ptr(0) => write!(f, "<null ptr>"),
             Value::Ptr(_) => write!(f, "<ptr>"),
             Value::Range(a, b) => write!(f, "{a}..{b}"),
-            Value::List(items) => f.debug_list().entries(items.iter()).finish(),
-            Value::Map(map) => f.debug_map().entries(map.iter().map(|(k, v)| (&k.0, v))).finish(),
+            Value::List(items) => f.debug_list().entries(items.iter().map(inner)).finish(),
+            Value::Map(map) => f.debug_map().entries(map.iter().map(|(k, v)| (inner(&k.0), inner(v)))).finish(),
             Value::Tuple(items) => {
                 let mut t = f.debug_tuple("");
                 items.iter().for_each(|item| {
-                    t.field(item);
+                    t.field(&inner(item));
                 });
                 t.finish()
             }
             Value::Record(r) => {
                 let mut s = f.debug_struct(r.name.as_deref().unwrap_or(""));
                 for (name, value) in r.names.iter().zip(&r.fields) {
-                    s.field(name, value);
+                    s.field(name, &inner(value));
                 }
                 s.finish()
             }
             Value::Enum(e) => {
                 let mut t = f.debug_tuple(&format!("{}::{}", e.of.name, e.of.variants[e.variant as usize].0));
                 e.args.iter().for_each(|arg| {
-                    t.field(arg);
+                    t.field(&inner(arg));
                 });
                 t.finish()
             }
             Value::None => write!(f, "None"),
-            Value::Some(v) => write!(f, "Some({v:?})"),
-            Value::Ok(v) => write!(f, "Ok({v:?})"),
-            Value::Err(v) => write!(f, "Err({v:?})"),
+            Value::Some(v) => write!(f, "Some({:?})", inner(v)),
+            Value::Ok(v) => write!(f, "Ok({:?})", inner(v)),
+            Value::Err(v) => write!(f, "Err({:?})", inner(v)),
             Value::Null => write!(f, "null"),
             Value::Func(_) => write!(f, "<fn>"),
         }
@@ -215,5 +325,75 @@ mod tests {
     #[test]
     fn big_numbers_keep_their_value() {
         assert_eq!(Value::Int(9007199254740993).order(&Value::Int(9007199254740992)), Ordering::Greater);
+    }
+
+    fn node(next: Value, value: i64) -> Value {
+        let names = Arc::from([Arc::from("next"), Arc::from("value")]);
+        Value::Record(Arc::new(Record { name: Some("Item".into()), names, fields: vec![next, Value::Int(value)] }))
+    }
+    /// A chain of a million, built from its end. The first one has another number.
+    fn chain(first: i64) -> Value {
+        (0..1_000_000).fold(Value::None, |next, i| Value::some(node(next, if i == 0 { first } else { i })))
+    }
+    /// On less stack than any thread of a program has
+    fn small<T: Send>(run: impl FnOnce() -> T + Send) -> T {
+        std::thread::scope(|scope| {
+            let builder = std::thread::Builder::new().stack_size(512 << 10);
+            builder.spawn_scoped(scope, run).unwrap().join().unwrap()
+        })
+    }
+
+    #[test]
+    fn a_value_as_deep_as_the_memory_allows() {
+        small(|| {
+            let (a, b, other) = (chain(0), chain(0), chain(5));
+            assert!(a == b);
+            assert!(a != other);
+            assert!(format!("{a:?}").contains("..."));
+            let copy = a.clone();
+            drop(a);
+            assert!(copy == b);
+        });
+    }
+
+    #[test]
+    fn a_deep_value_of_each_kind_is_let_go() {
+        let of = Arc::new(EnumType { name: "Tree".into(), variants: vec![("Node".into(), vec![])] });
+        let tree = |args| Value::Enum(Arc::new(EnumValue { of: of.clone(), variant: 0, args }));
+        let wraps: Vec<Box<dyn Fn(Value) -> Value + Send + Sync>> = vec![
+            Box::new(|v| tree(vec![Value::Int(1), v.clone(), v])),
+            Box::new(|v| tree(vec![Value::list(vec![v, Value::Unit])])),
+            Box::new(|v| tree(vec![Value::Map(Arc::new([(Key(Value::Int(1)), v)].into_iter().collect()))])),
+            Box::new(|v| tree(vec![Value::Ok(Arc::new(Value::Tuple(Arc::new(vec![Value::Err(Arc::new(v))]))))])),
+        ];
+        for wrap in &wraps {
+            small(|| {
+                let build = || (0..300_000).fold(Value::None, |v, _| wrap(v));
+                let (a, b) = (build(), build());
+                assert!(a == b);
+            });
+        }
+    }
+
+    #[test]
+    fn a_part_that_is_there_many_times_is_compared_once() {
+        let build = |end: i64| (0..100).fold(Value::Int(end), |v, _| Value::list(vec![v.clone(), v]));
+        assert!(build(1) == build(1));
+        assert!(build(1) != build(2));
+        // What is not equal to itself is not made equal by that.
+        let odd = (0..100).fold(Value::Float(f64::NAN), |v, _| Value::list(vec![v.clone(), v]));
+        assert!(odd != odd.clone());
+    }
+
+    #[test]
+    fn letting_go_works_in_many_threads() {
+        let shared = chain(0);
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                let mine = shared.clone();
+                scope.spawn(move || drop(mine));
+            }
+            drop(shared);
+        });
     }
 }

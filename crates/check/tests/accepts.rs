@@ -1,6 +1,6 @@
 //! Programs that have to be accepted, and the types that come out.
 mod common;
-use common::{errors, gives, ok};
+use common::{error, errors, gives, ok, value};
 use tanda_core::hir::ExprKind;
 use tanda_core::{Effect, Value};
 
@@ -445,4 +445,60 @@ fn functions_of_libraries() {
     let p = ok(&format!("{LIB}f(1)"));
     assert_eq!((p.needs[0].effect, &*p.needs[0].scope[0], &*p.externs[0].lib, p.externs.len()), (Effect::Lib, "a", "a", 5));
     assert!(format!("{:?}", p.main.body.kind).contains("Extern(0, [Value("));
+}
+
+#[test]
+fn types_that_contain_themselves() {
+    let tree = "enum Tree { Leaf(Int), Node([Tree]) }
+fn sum(t: Tree) -> Int { match t { Tree::Leaf(n) => n, Tree::Node(all) => all.map(sum).sum() } }\n";
+    let node = "Tree::Node([Tree::Leaf(1), Tree::Node([]), Tree::Node([Tree::Leaf(2)])])";
+    assert_eq!(value(&format!("{tree}sum({node})")), "3");
+    assert_eq!(gives(&format!("{tree}{node}")), "Tree");
+    assert_eq!(value(&format!("{tree}{node} == {node}")), "true");
+    assert_eq!(value(&format!("{tree}let t: Tree = {node}.to_json().json(); t == {node}")), "true");
+    assert_eq!(value(&format!("{tree}const T = {node}\nsum(T)")), "3");
+    assert_eq!(value(&format!("{tree}let mut t = Tree::Leaf(0); for i in 1..4 {{ t = Tree::Node([t, Tree::Leaf(i)]); }} sum(t)")), "6");
+    // A list, a map and an Option, and around a corner in any order
+    ok("struct Menu { title: Str, items: [Menu] }\nMenu { title: \"a\", items: [{title: \"b\", items: []}] }.items[0].title");
+    ok("struct Item { value: Int, next: Option<Item> }\nlet mut a = Item { value: 1, next: None }; a = Item { value: 2, next: Some(a) }; a.next?.value");
+    ok("struct Dir { files: [Str], dirs: {Str: Dir} }\nlet mut d = Dir { files: [], dirs: {:} }; d.dirs[\"a\"] = d; d.dirs[\"a\"].files.push(\"x\"); d");
+    ok("struct A { b: [B] }\nstruct B { a: Option<A> }\nlet b = B { a: Some(A { b: [B { a: None }] }) }; b.a?.b[0].a.is_none()");
+    ok("struct B { a: Option<A> }\nstruct A { b: B }\nA { b: B { a: None } } == A { b: B { a: None } }");
+    ok("struct A { n: Int, f: fn(A) -> Int }\nA { n: 1, f: |a| a.n }.n");
+    ok("struct A { r: Result<Int, A> }\nA { r: Err(A { r: Ok(1) }) }");
+    ok("struct A { near: [{distance: Int, to: A}], pair: Option<(A, A)> }\nA { near: [{distance: 1, to: A { near: [], pair: None }}], pair: None }");
+    // A record without a name inside of one, with its fields in another order
+    ok("struct Menu { title: Str, items: [Menu] }\nfn f(m: Menu) -> Int { m.items.len() }\nf({items: [{items: [], title: \"b\"}], title: \"a\"})");
+}
+
+/// An enum that can end may contain itself directly. `Box<T>` is `T`.
+#[test]
+fn boxes_are_what_is_in_them() {
+    let expr = "enum Expr { Num(Int), Add(Box<Expr>, Box<Expr>), Neg(Expr) }
+fn eval(e: Expr) -> Int { match e { Expr::Num(n) => n, Expr::Add(a, b) => eval(*a) + eval(*b), Expr::Neg(e) => -eval(e) } }\n";
+    assert_eq!(value(&format!("{expr}eval(Expr::Add(Box::new(Expr::Num(1)), Box::new(Expr::Neg(Expr::Num(3)))))")), "-2");
+    assert_eq!(gives("let b: Box<[Int]> = Box::new([1, 2]); b"), "[Int]");
+    assert_eq!(value("[1, 2].map(Box::new)"), "[1, 2]");
+    assert_eq!(value("struct Box { w: Int }\nlet b: Box = Box { w: 2 }; b.w"), "2");
+    assert_eq!(value("struct Box { w: Int }\nfn wide(b: Box) -> Int { b.w }\nwide(Box { w: 2 })"), "2");
+    assert_eq!(value("let b: Box = 1; b"), "1");
+    assert_eq!(error("fn f(b: Box) { }"), "C022 Box takes 1 type, found 0");
+    let list = "enum List { End, Cons(Int, Box<List>) }\nfn sum(l: List) -> Int { match l { List::End => 0, List::Cons(n, rest) => n + sum(*rest) } }\n";
+    assert_eq!(value(&format!("{list}sum(List::Cons(1, Box::new(List::Cons(2, Box::new(List::End)))))")), "3");
+}
+
+/// Every walk through types ends, and does not call itself for each of them.
+#[test]
+fn many_types_that_lead_to_each_other() {
+    let count = 3000;
+    let mut source = String::new();
+    for i in 0..count {
+        let (next, far) = ((i + 1) % count, (i * 7 + 3) % count);
+        source += &format!("struct S{i} {{ n: Int, a: Option<S{next}>, b: [S{far}] }}\n");
+    }
+    source += "let s = S0 { n: 1, a: Some(S1 { n: 2, a: None, b: [] }), b: [] };\nlet back: S0 = s.to_json().json(); back == s";
+    assert_eq!(value(&source), "true");
+    let mut chain: String = (0..count).map(|i| format!("struct T{i} {{ t: T{} }}\n", i + 1)).collect();
+    chain += &format!("struct T{count} {{ end: Option<T0> }}\nT{count} {{ end: None }}.to_json()");
+    ok(&chain);
 }

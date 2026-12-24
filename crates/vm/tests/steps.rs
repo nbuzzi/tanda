@@ -242,3 +242,19 @@ fn a_place_does_not_grow_beyond_the_limits() {
         }
     }
 }
+
+/// What is inside of a struct or an enum weighs nothing for who has it, however deep it is, and it is shared and not copied. So a tree
+/// that grows by one costs the same each time.
+#[test]
+fn a_tree_that_grows_by_one_at_a_time() {
+    let item = "struct Item { value: Int, next: Option<Item> }\nlet mut it = Item { value: 0, next: None };\n";
+    let grow = |n: u32| steps(&format!("{item}for i in 0..{n} {{ it = Item {{ value: i, next: Some(it) }}; }} it.value"));
+    assert_eq!((grow(1000), grow(100_000)), (1000, 100_000));
+    let same = steps(&format!("{item}for i in 0..1000 {{ it = Item {{ value: i, next: Some(it) }}; }} it == it"));
+    assert_eq!(same, 1000);
+    let tree = "enum Tree { Leaf(Int), Node([Tree]) }\nlet mut t = Tree::Leaf(0);\n";
+    assert_eq!(steps(&format!("{tree}for i in 0..1000 {{ t = Tree::Node([t, Tree::Leaf(i)]); }} 1")), 1000);
+    // Into the list of a tree that nobody else has
+    let menu = "struct Menu { items: [Menu] }\nlet mut m = Menu { items: [] };\n";
+    assert_eq!(steps(&format!("{menu}for i in 0..100000 {{ m.items.push(Menu {{ items: [] }}); }} m.items.len()")), 100_000);
+}

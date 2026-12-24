@@ -7,10 +7,11 @@ mod values;
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use tanda_core::types::{Def, Types};
 use tanda_core::value::{EnumValue, Record};
 use tanda_core::{closest, Change};
 use tanda_vm::{Compiled, Machine};
-use values::{check, Names, Struct};
+use values::{check, check_new, Names, Struct};
 
 pub use tanda_core::{Diag, Error, Files, Found, Host, Lost, Need, Sources, Span, Type, Value};
 pub use tanda_vm::Limits;
@@ -32,6 +33,7 @@ struct Loaded {
     funcs: Vec<Known>,
     needs: Vec<Need>,
     names: Names,
+    types: Arc<Types>,
 }
 
 /// What callers may know about a function
@@ -88,6 +90,11 @@ impl Program {
         Ok(Function { program: self.0.clone(), index })
     }
 
+    /// What is in the structs and enums of the program: `Type::Own` in a signature only has their name.
+    pub fn types(&self) -> &Types {
+        &self.0.types
+    }
+
     /// What the program declares with `needs`, for `Host::declare`.
     pub fn needs(&self) -> &[Need] {
         &self.0.needs
@@ -111,7 +118,7 @@ impl Program {
         }
         let record = Record { name: shape.name.clone(), names: names.clone(), fields: values.into_iter().flatten().collect() };
         let value = Value::Record(Arc::new(record));
-        check(&value, &Type::Record(shape.clone()), &Limits::default()).map_err(|wrong| wrong.error(name))?;
+        check_new(&value, &Def::Struct(shape.clone()), &self.0.types, &Limits::default()).map_err(|wrong| wrong.error(name))?;
         Ok(value)
     }
 
@@ -123,7 +130,7 @@ impl Program {
         let place = of.variants.iter().position(|(n, _)| **n == *variant);
         let place = place.ok_or_else(|| Error::new("C020", format!("{name} has no {variant}")))?;
         let value = Value::Enum(Arc::new(EnumValue { of: of.clone(), variant: place as u32, args: args.into_iter().collect() }));
-        check(&value, &Type::Enum(of.clone()), &Limits::default()).map_err(|wrong| wrong.error(name))?;
+        check_new(&value, &Def::Enum(of.clone()), &self.0.types, &Limits::default()).map_err(|wrong| wrong.error(name))?;
         Ok(value)
     }
 }
@@ -135,14 +142,10 @@ fn load(sources: &mut Sources, files: &mut dyn Files) -> Result<Program, Vec<Dia
     let mut names = Names { records: HashMap::new(), enums: HashMap::new() };
     let mut funcs = vec![];
     for f in program.funcs {
-        let mut closed = false;
-        let mut seen = HashMap::new();
-        for ty in f.types.iter().chain([&f.result]) {
-            closed |= names.learn(ty, &mut seen);
-        }
+        let closed = names.learn(f.types.iter().chain([&f.result]), &program.types);
         funcs.push(Known { name: f.name, params: f.types, result: f.result, closed });
     }
-    Ok(Program(Arc::new(Loaded { code, funcs, needs: program.needs, names })))
+    Ok(Program(Arc::new(Loaded { code, funcs, needs: program.needs, names, types: program.types })))
 }
 
 /// A function of a loaded program, to be called with a `Caller` of the same program.
@@ -201,7 +204,7 @@ impl Caller {
             return Err(Error::new("R004", format!("{} takes {most} arguments, found {found}", known.name)));
         }
         for (i, (arg, ty)) in self.args.iter().zip(&known.params).enumerate() {
-            if let Err(wrong) = check(arg, ty, &self.limits) {
+            if let Err(wrong) = check(arg, ty, &self.program.types, &self.limits) {
                 self.args.clear();
                 return Err(wrong.error(&format!("argument {} of {}", i + 1, known.name)));
             }
