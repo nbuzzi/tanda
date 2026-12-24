@@ -454,6 +454,7 @@ impl Cx<'_> {
             "list.fold" => ": .fold(0, |sum, x| sum + x)",
             "min" | "max" => ": the smallest of a list is xs.min()",
             "exec" | "try_exec" => ": exec(\"git\", [\"status\"])",
+            "request" => ": request(\"PUT\", url, body, {\"content-type\": \"application/json\"})",
             "print" => ": print(f\"{a} {b}\")",
             "str.trim" => ": .strip_prefix(...) and .strip_suffix(...) take a text",
             _ => "",

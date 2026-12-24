@@ -230,7 +230,7 @@ rename("src/a.rs", "src/b.rs");
 needs exec("git")
 exec("git", ["--version"]);
 --- 1
-R011 needs exec("git") is more than what the user allowed
+R011 needs exec("git") is more than what the user allowed; the option --allow-exec=git allows it
 
 === R011 writing in a project that is read only | --read-only
 needs write
@@ -243,7 +243,7 @@ write("a", "b");
 needs net("example.com")
 get("https://example.com/");
 --- 1
-R011 needs net("example.com") is more than what the user allowed
+R011 needs net("example.com") is more than what the user allowed; the option --allow-net=example.com allows it
 
 === R012 a program that fails | --allow-exec=git
 needs exec("git")
@@ -314,3 +314,25 @@ exec("git status", [])
 --- 1
 R002 1:1 4 bytes at 1 are outside of 3 bytes
 "abc".bytes().int_be(1, 4)
+
+=== R013 an address without a host | --allow-net
+needs net
+let host = "";
+get(f"http://{host}/healthz").status
+--- 1
+R013 3:1 "http:///healthz" has no host: it stands after the two slashes, as in http://localhost:8080/path
+get(f"http://{host}/healthz").status
+
+=== R013 a method that is not there | --allow-net=127.0.0.1
+needs net("127.0.0.1")
+request("get", "http://127.0.0.1:9/", "", {:}).status
+--- 1
+R013 2:1 "get" is not a method of request: there are GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS
+request("get", "http://127.0.0.1:9/", "", {:}).status
+
+=== R013 nobody answers a request | --allow-net=127.0.0.1
+needs net("127.0.0.1")
+request("DELETE", "http://127.0.0.1:9/", "", {:}).status
+--- 1
+R013 2:1 DELETE http://127.0.0.1:9/: the connection was refused, nothing answers there
+request("DELETE", "http://127.0.0.1:9/", "", {:}).status

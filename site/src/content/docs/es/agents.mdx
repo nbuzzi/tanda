@@ -142,7 +142,7 @@ Git te muestra lo mismo, y `tanda undo` en una terminal deshace la última ejecu
 | Qué ves | Qué hacer |
 |---|---|
 | El servidor no se conecta | Ejecutá `tanda --version` en la terminal que inicia el cliente. Si no lo encuentra, poné la ruta completa como comando. |
-| `R011 ... the user has not allowed it` | Agregá la opción de la tabla de arriba y reiniciá el servidor. |
+| `R011 ... the user has not allowed it` | Agregá la opción que nombra el mensaje, como `--allow-net=api.github.com`, a los argumentos del servidor, y reinicialo. |
 | `R010 there is no "..."` con un archivo que sí está | El servidor se inició en otra carpeta. Agregá `--root`. |
 | `R009 it took more than 60 s` | Subí `--seconds`, y también el límite de tiempo del cliente. |
 | El agente nunca la usa | Agregá la sección a `AGENTS.md`. |
