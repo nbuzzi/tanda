@@ -292,6 +292,42 @@ fn only_the_host_gives_access() {
     assert_eq!(caller.call(&save, [int(1)], &files), Ok(Value::Unit));
 }
 
+/// The time of a game or a test: each look at it is a quarter of a second later.
+struct Quarters(std::sync::atomic::AtomicU32);
+
+impl Host for Quarters {
+    fn call(&self, name: &str, args: &[Value], types: &[Type]) -> Result<Value, Error> {
+        match name {
+            "clock" => Ok(Value::Float(f64::from(self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst)) / 4.0)),
+            _ => Nothing.call(name, args, types),
+        }
+    }
+    fn declare(&self, needs: &[Need]) -> Result<(), Error> {
+        Nothing.declare(needs)
+    }
+    fn savepoint(&self) -> usize {
+        Nothing.savepoint()
+    }
+    fn rollback(&self, savepoint: usize) -> Result<(), Error> {
+        Nothing.rollback(savepoint)
+    }
+    fn commit(&self) -> Result<Vec<tanda_core::Change>, Error> {
+        Nothing.commit()
+    }
+    fn print(&self, line: &str) {
+        Nothing.print(line)
+    }
+}
+
+#[test]
+fn the_host_gives_the_time() {
+    let program = load("fn took() -> Float { let start = clock(); clock() - start }");
+    let took = program.function("took", "fn() -> Float").unwrap();
+    let mut caller = caller(&program);
+    assert_eq!(caller.call(&took, [], &Quarters(Default::default())), Ok(Value::Float(0.25)));
+    assert_eq!(message(caller.call(&took, [], &Nothing)), "R011 clock is not allowed here");
+}
+
 #[test]
 fn a_call_stays_on_its_thread() {
     let program = load(

@@ -77,7 +77,8 @@ fn explains_what_does_not_exist_here() {
     one("t.json<Row>()", "P001 1:7 expected `::<`");
     one("2 ** 3", "P007 1:3 there is no `**`");
     one("xs |> len", "P007 1:4 there is no `|>`");
-    one("a & b", "P007 1:3 there are no bit operators");
+    one("a & b", "P007 1:3 there is no `&`: conditions are joined with `&&`, and bits with `x.bit_and(y)`");
+    one("a | b", "P007 1:3 there is no `|`: conditions are joined with `||`, and bits with `x.bit_or(y)`");
     one("def f(x): x", "P007 1:1 a function begins with `fn`");
     one("impl Row { fn f(self) { } }", "P007 1:1 there is no such thing here");
     one("dbg!(x)", "P007 1:1 there are no macros and no `dbg!`");
@@ -90,9 +91,15 @@ fn explains_what_does_not_exist_here() {
     one("(a, 1) = b", "P008 1:5 this cannot be assigned");
     one("if let Some(x) = a && b { }", "P007 1:18 `if let` takes one value");
     one("'outer: for x in xs { }\nf();", "P007 1:1 loops have no labels");
-    one("a ^ b", "P007 1:3 there are no bit operators");
-    one("1 << 4", "P007 1:3 there are no bit operators such as `<<`: `x << n` is `x * 2.pow(n)`");
-    one("a.b >> 4", "P007 1:5 there are no bit operators such as `>>`");
+    one("a ^ b", "P007 1:3 there is no `^`: bits are joined with `x.bit_xor(y)`, and a power is `x.pow(n)`");
+    one("~a", "P007 1:1 there is no `~`, use `x.bit_not()`");
+    one("1 << 4", "P007 1:3 there is no `<<`, use `x.shl(n)`");
+    one("a.b >> 4", "P007 1:5 there is no `>>`, use `x.shr(n)`");
+    one("a >>> 4", "P007 1:3 there is no `>>`, use `x.shr(n)`");
+    one("a <<= 4;", "P007 1:3 there is no `<<=`, use `x = x.shl(n)`");
+    one("a >>= 4;", "P007 1:3 there is no `>>=`, use `x = x.shr(n)`");
+    one("a &= 4;", "P007 1:3 there is no `&`");
+    one("a < <= b", "P001 1:5 expected a value");
     one("a < < b", "P001 1:5 expected a value");
     one("a – b;", "P004 1:3 unexpected character `–` fix: -");
 }

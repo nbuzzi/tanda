@@ -955,6 +955,9 @@ impl Cx<'_> {
             }
             (Type::Result(t, _), u) | (u, Type::Result(t, _)) if **t == *u => ": take the value out of the Result with ? or .or(...)",
             (Type::Tuple(_), _) | (_, Type::Tuple(_)) if a != b => ": take the parts of the pair, as in (k, v)",
+            (Type::Bytes, Type::Str | Type::List(_)) | (Type::Str | Type::List(_), Type::Bytes) if op == BinOp::Add => {
+                ": write .bytes() after the other one"
+            }
             (Type::Str, _) | (_, Type::Str) if op == BinOp::Add => ": write f\"{a}{b}\", or str(...) around the other",
             (Type::Str, Type::Int) | (Type::Int, Type::Str) => ": write .int() after the text, or str(...) around the number",
             (Type::List(t), u) if op == BinOp::Add && **t == *u => ": write [...] around the item",
@@ -985,7 +988,7 @@ impl Cx<'_> {
                 return build(l, r, a);
             }
             if op == BinOp::Add {
-                if a == Type::Str && b == Type::Str {
+                if a == b && matches!(a, Type::Str | Type::Bytes) {
                     return build(l, r, a);
                 }
                 let listed = |t: &Type| matches!(t, Type::List(_) | Type::Range);
@@ -1374,7 +1377,7 @@ impl Cx<'_> {
         }
         let works = match ty {
             Type::Int | Type::Float => true,
-            Type::Str | Type::List(_) => op == BinOp::Add,
+            Type::Str | Type::Bytes | Type::List(_) => op == BinOp::Add,
             _ => false,
         };
         if !works {

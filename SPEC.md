@@ -93,9 +93,15 @@ functions are refused.
 - `match` must cover every case: C040 lists what is missing. Patterns: `_`, names, literals, `1..=9`, `(a, b)`, `Some(x)`, `None`, `Ok(x)`, `Err(e)`, `Shape::Circle(r)`,
   `Row { name, size: 0, .. }`, `a | b`, and `if` guards.
 - `for x in e` over a list, range, map (`for (k, v) in m`), Json list or Str (its characters).
-- `/` and `%` on Int cut toward zero. Overflow and division by zero are error R001. Float follows IEEE. `sin`, `cos`, `atan2` and
-  `pow` of Float give the same bits on every system, wrong by less than 1 unit in the last place, and what C99 (annex F) says for NaN, infinity and zero.
-- `+` joins two Str and two lists.
+- `/` and `%` on Int cut toward zero. Overflow and division by zero are error R001. Float follows IEEE. `sin`, `cos`, `tan`, `atan2`, `pow`, `exp`, `ln`, `log2` and
+  `log10` of Float give the same bits on every system, wrong by less than 1 unit in the last place, and what C99 (annex F) says for NaN, infinity and zero.
+  There is no builtin constant: a program that needs pi writes `const PI = 3.141592653589793;`.
+- Bits are methods of Int and not operators, on its 64 bits in two's complement: `bit_and bit_or bit_xor bit_not shl shr`. `x.shl(n)` is `x * 2^n`, and R001 when that does not fit, as for a product.
+  `x.shr(n)` keeps the sign, so it is `x / 2^n` rounded down: `(-1).shr(1)` is `-1`. An n below 0 or above 63 is R001. Only `wrapping_add` and `wrapping_mul` drop what does not fit in 64 bits, so
+  `x.wrapping_mul(1.shl(n))` is a shift that loses the upper bits.
+- `+` joins two Str, two Bytes and two lists.
+- `n.bytes_be(size)` and `bytes_le` write an Int in 1 to 8 bytes. What fits there without a sign, or as two's complement when it is negative, is written, and everything else is R001. `b.int_be(at, size)` and `int_le` read
+  without a sign. A Float has 8 bytes, or 4, which hold the nearest number of 32 bits; one that is too large for them is R001. NaN is always written and read with the same bits.
 - `xs[i]`: error R002 when it is not there; `xs[-1]` is the last. `s[1..3]` and `xs[1..3]` cut out a part; `xs[2..]` and `xs[..2]` too. The ends of a part
   do not count from the end: that is R002.
 - `==` compares contents. `<` works on Int, Float, Str, Bool, and tuples and lists of these.
@@ -126,7 +132,9 @@ A program that writes and has no `needs write` is refused with C060, and the mes
 literal. Without arguments a word covers everything of that kind that the host allows. What the user allowed is a second, outer limit that a program cannot
 widen: `tanda` starts with the project folder for files, and no network or programs unless its options say so.
 
-`args()` and `stdin()` are what the user gives to the program with the command, so they need no `needs`. Like reading, they cannot stand in a contract. The standard input is read once, whole, within the limit
+`clock()` is the time in seconds on a clock that never goes back. Where it begins is not said: only the difference between two times means something. It comes from the host, which may give a time of its own, and needs no `needs`.
+
+`args()` and `stdin()` are what the user gives to the program with the command, so they need no `needs`. Like reading and `clock()`, they cannot stand in a contract. The standard input is read once, whole, within the limit
 of time and of the size of a file. It is error R010 where there is none: for a program that came from there itself, in tests and in the MCP server.
 
 **HTTP.** For `get` and `post` a status of 400 or more is error R013. For `request(method, url, body, headers)` every status is an answer, and only no connection, no encryption, too much time, too large an answer or one that is
@@ -175,13 +183,13 @@ There is no limit on steps unless one is given (`--steps N`). Where one operatio
 
 | Operation | Costs the weight of |
 |---|---|
-| `a + b` of texts or lists | each part but the first. `a + b + c` is one operation with three parts, whatever its brackets are, and `x += a + b` is `x + a + b`. Counted when all parts have their values, before the place `x` is looked for |
+| `a + b` of texts, Bytes or lists | each part but the first. `a + b + c` is one operation with three parts, whatever its brackets are, and `x += a + b` is `x + a + b`. Counted when all parts have their values, before the place `x` is looked for |
 | `f"..."`, `x[a..b]`, a range that becomes a list, a value that becomes Json | the result. A constant that becomes Json costs nothing, and a range that a loop or a builtin with a function goes over does not become a list |
 | `==` `!=` `<` `<=` `>` `>=` | the lighter side |
 | `flat_map` | each list that the function gives, besides the turns |
 | `sort_by` `min_by` `max_by` `group_by` `partition` | the list, besides the turns, when all of them are done |
 | `list.insert` `list.remove` `map.remove` `json.remove` | the place before the change, the other arguments and the result |
-| What looks at or changes one place: `len is_empty first last get push pop` of lists, `len is_empty get has insert` of maps, `get has set list str int float bool is_null` of Json, `str.is_empty`, `len get int_be int_le` of Bytes, and everything of Option and Result | nothing |
+| What looks at or changes one place: `len is_empty first last get push pop` of lists, `len is_empty get has insert` of maps, `get has set list str int float bool is_null` of Json, `str.is_empty`, `len get int_be int_le float_be float_le` of Bytes, and everything of Option and Result | nothing |
 | Every other builtin, also of the host | the arguments and the result, without the place that it changes |
 
 Nothing else costs anything: literals, fields, `x[i]`, `x[i] = v`, patterns, arithmetic.

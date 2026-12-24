@@ -6,13 +6,11 @@ let deps = read("deps.json").json::<[Dep]>();
 for f in files("src/**/*.rs") {
   if read(f.path).contains("old_name") { edit_all(f.path, "old_name", "new_name"); }
 }
-edit("src/lib.rs", "MAX: Int = 5;", "MAX: Int = 9;");
-let test = try_exec("cargo", ["test"]);
-if test.code != 0 { fail(test.out + test.err); }
+exec("cargo", ["test"]);
 deps.filter(|d| d.size > 1000).sort_by(|d| -d.size)
 
 let port = match try { read("a.json").json().server.port.int() } { Ok(p) => p, Err(e) => { print(f"no port: {e}"); 80 } };
-{port: port, next: port + 1}
+{port, next: port + 1}
 
 - needs comes first for write, exec, net, env; reading needs none.
 - A builtin that fails ends the program with its message. try { } gives Result<T, Str>, only to go on.
