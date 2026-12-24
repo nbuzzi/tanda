@@ -12,7 +12,7 @@ A test compares the three.
 
 **State.** Built and tested: the wire, its checks (the first message, folder, trust, limits, cancelling, the end), the tokens, the texts, the check of paths as text, the JavaScript side of the wire, and the fake host. The engine of
 this version answers only `texts.get`; every other call ends with `E_NOT_BUILT`, and `hello` says so in `methods`. Rules below about files, runs, permissions, terminals and settings are what the engine **has to** do.
-The fake host does them for tests, without a computer behind it.
+The fake host does them for tests, without a computer behind it. The screen uses all calls of the screen, and is tested with the fake host and with the real `tanda lsp`, not yet with an engine that answers.
 
 ## The parts
 

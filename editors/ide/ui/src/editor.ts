@@ -247,6 +247,9 @@ const own = (app: App, doc: Doc): Extension => {
             return found && { pos: found.from, end: found.to, above: true, create: () => ({ dom: h("div", { class: "help" }, rich(found.say)) }) };
           }),
           EditorView.domEventHandlers({
+            blur: (_, view) => {
+              if (view.state.field(signature, false)) setTimeout(() => view.hasFocus || view.dispatch({ effects: setSignature.of(null) }));
+            },
             mousedown(event, view) {
               if (event.button !== 0 || !(event.ctrlKey || event.metaKey) || event.altKey) return false;
               const at = view.posAtCoords({ x: event.clientX, y: event.clientY });
@@ -390,10 +393,13 @@ export async function references(app: App, doc: Doc) {
 export async function renameName(app: App, doc: Doc) {
   const { t } = app;
   const position = place(doc.state.doc, cursor(doc));
-  const ready = await app.server.request<any>(doc, "prepareRename", { position }).catch(() => null);
-  if (!ready) return void app.layers.notice(t.cannotRename, { key: "rename" });
-  const range: Range = ready.range ?? ready;
-  const old = ready.placeholder ?? doc.state.doc.sliceString(offset(doc.state.doc, range.start), offset(doc.state.doc, range.end));
+  const cannot = () => app.layers.notice(t.cannotRename, { key: "rename" });
+  const word = doc.state.wordAt(cursor(doc));
+  if (!word) return void cannot();
+  const old = doc.state.sliceDoc(word.from, word.to);
+  // The question comes at once, or the next keys would go into the program. It closes when the server says no.
+  const no = new AbortController();
+  app.server.request<any>(doc, "prepareRename", { position }).then((ready) => ready || no.abort(), () => no.abort());
   const input = h("input", { type: "text", value: old, spellcheck: "false", autocomplete: "off", class: "code" });
   const name = await app.layers.ask<string | null>({
     title: t.renameSymbol,
@@ -404,7 +410,9 @@ export async function renameName(app: App, doc: Doc) {
     ],
     no: null,
     read: () => input.value.trim() || null,
+    signal: no.signal,
   });
+  if (no.signal.aborted) return void cannot();
   if (!name || name === old) return;
   try {
     const answer = await app.server.request<any>(doc, "rename", { position, newName: name });

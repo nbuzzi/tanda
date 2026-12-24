@@ -102,7 +102,9 @@ export class Docs {
       }
     }
     this.app.draw();
-    if (focus) queueMicrotask(() => queueMicrotask(() => this.focus()));
+    if (!focus) return;
+    this.app.commands.leaveSide();
+    queueMicrotask(() => queueMicrotask(() => this.focus()));
   }
   focus() {
     if (this.app.disposed || this.app.layers.busy) return;

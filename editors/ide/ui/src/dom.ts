@@ -84,14 +84,21 @@ export const mark = () =>
 /** The brace of the website, which grows with what it gathers. */
 export function brace() {
   const part = (d: string) => svg("0 0 36 32", [d], "");
+  // As tall as what stands beside it. Drawn like the ends, so that both have the same width to the pixel.
+  const stem = () => {
+    const all = part("M15 0H21V32H15Z");
+    all.setAttribute("preserveAspectRatio", "none");
+    all.setAttribute("class", "stem");
+    return all;
+  };
   return h(
     "div",
     { class: "brace", "aria-hidden": "true" },
     part("M0 0C13 0 21 7 21 21V32H15V21C15 10 10 2.5 0 2.5Z"),
-    h("i"),
+    stem(),
     part("M15 0V9C15 22 22 30.5 36 32V31C28 29 21 21 21 9V0Z"),
     part("M15 32V23C15 10 22 1.5 36 0V1C28 3 21 11 21 23V32Z"),
-    h("i"),
+    stem(),
     part("M0 32C13 32 21 25 21 11V0H15V11C15 22 10 29.5 0 29.5Z"),
   );
 }

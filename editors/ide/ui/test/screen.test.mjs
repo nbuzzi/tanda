@@ -293,7 +293,7 @@ test("text from outside is never HTML", { skip }, async () => {
   await page.keyboard.press("Control+Shift+f");
   await page.keyboard.type("onerror");
   await page.locator(".hit-lines button").first().waitFor();
-  const made = await run(`return document.querySelector(".tanda-ide").shadowRoot.querySelectorAll("img, b:not([class]), i:not(.rule, .brace > i, [hidden])").length`);
+  const made = await run(`return document.querySelector(".tanda-ide").shadowRoot.querySelectorAll("img, b:not([class]), i:not(.rule, [hidden])").length`);
   assert.equal(made, 0);
   assert.equal(await run("return window.broken"), undefined);
   assert.deepEqual(complaints, []);
@@ -346,6 +346,14 @@ test("examples and the tour", { skip }, async () => {
   assert.deepEqual(complaints, []);
 });
 
+test("the window around it gives colors, and gets no style back", { skip }, async () => {
+  const { run, complaints } = await browser.open({ files: { "a.txt": "" } });
+  await run(`document.querySelector("#ide").style.setProperty("--ide-back", "rgb(1, 2, 3)")`);
+  assert.equal(await run(`return getComputedStyle(document.querySelector(".tanda-ide").shadowRoot.querySelector(".frame")).backgroundColor`), "rgb(1, 2, 3)");
+  assert.equal(await run(`return document.adoptedStyleSheets.length + document.querySelectorAll("style").length`), 0);
+  assert.deepEqual(complaints, []);
+});
+
 test("settings work at once", { skip }, async () => {
   const { page, run, complaints } = await browser.open({ files: { "a.txt": "" } });
   await page.keyboard.press("Tab");
@@ -394,6 +402,20 @@ test("the real language server: errors, repair, completion, hover, arguments, re
   await page.locator(".help .argument", { hasText: "n: Int" }).waitFor();
   await page.keyboard.type("1);\ndou");
   await page.getByRole("option", { name: "double" }).first().waitFor();
+  assert.deepEqual(complaints, []);
+});
+
+test("formats when the language server can", { skip: skip || noTanda }, async (own) => {
+  const { page, run, complaints } = await browser.open({ files: { "a.tanda": "let   a=1;\nprint( a );\n" }, trusted: true, server: true });
+  await run(`await screen.open({ path: "a.tanda" }); screen.focus()`);
+  await page.waitForTimeout(500);
+  await page.keyboard.press("Control+Shift+p");
+  await page.keyboard.type("format");
+  await page.waitForTimeout(200);
+  const row = page.getByRole("option", { name: "Format", exact: false }).first();
+  if (!(await row.count())) return own.skip("this tanda does not format");
+  await row.click();
+  await page.locator(".cm-line", { hasText: /^let a = 1;$/ }).waitFor();
   assert.deepEqual(complaints, []);
 });
 

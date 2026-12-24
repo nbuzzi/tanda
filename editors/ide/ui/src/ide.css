@@ -1364,12 +1364,10 @@ b.code {
   height: 2em;
   fill: currentColor;
 }
-.brace i {
+.brace .stem {
   flex: 1;
-  width: 0.375em;
+  height: 0;
   margin-block: -1px;
-  margin-inline-start: 0.9375em;
-  background: currentColor;
 }
 .gather {
   display: grid;
@@ -1465,7 +1463,14 @@ b.code {
   margin-bottom: 3em;
 }
 .file.off .sides {
-  opacity: 0.55;
+  filter: grayscale(1);
+  & .changed {
+    background: none;
+  }
+  & .mark-in {
+    background: none;
+    box-shadow: none;
+  }
 }
 .file > header {
   position: sticky;
