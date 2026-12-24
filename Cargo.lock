@@ -885,6 +885,7 @@ dependencies = [
  "tanda-check",
  "tanda-core",
  "tanda-host",
+ "tanda-native",
  "tanda-std",
  "tanda-syntax",
  "tanda-vm",
@@ -962,6 +963,25 @@ dependencies = [
  "tanda-check",
  "tanda-core",
  "tanda-syntax",
+]
+
+[[package]]
+name = "tanda-native"
+version = "0.2.0"
+dependencies = [
+ "libc",
+ "tanda-check",
+ "tanda-core",
+ "tanda-host",
+ "tanda-ir",
+ "tanda-layout",
+ "tanda-lower",
+ "tanda-rt",
+ "tanda-syntax",
+ "tanda-vm",
+ "tanda-x64",
+ "tempfile",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

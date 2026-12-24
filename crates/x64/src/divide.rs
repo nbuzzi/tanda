@@ -12,8 +12,11 @@ pub enum Divide {
     Multiply { by: i64, add: bool, shift: u8 },
 }
 
-/// `d` is not 0.
+/// `n / 0` stands in a program that writes it, behind a branch that never goes there, so any answer is good.
 pub fn by_constant(d: i64) -> Divide {
+    if d == 0 {
+        return Divide::Shift(0);
+    }
     let d = d.unsigned_abs();
     if d.is_power_of_two() {
         return Divide::Shift(d.trailing_zeros() as u8);

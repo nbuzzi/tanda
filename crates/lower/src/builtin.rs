@@ -7,14 +7,7 @@ use tanda_ir::{Cmp, IntOp, Kind, Mem, One, Op, OverOp, Val, LEN};
 use tanda_layout::What;
 
 impl<'e> Lower<'e> {
-    pub fn builtin(
-        &mut self,
-        id: u16,
-        types: &[Type],
-        change: Option<&'e Place>,
-        args: &'e [Expr],
-        ty: &'e Type,
-    ) -> Option<Vec<Val>> {
+    pub fn builtin(&mut self, id: u16, types: &[Type], change: Option<&'e Place>, args: &'e [Expr], ty: &'e Type) -> Option<Vec<Val>> {
         let Some(b) = builtins::ALL.get(id as usize) else { return self.broken("a builtin that is not there") };
         if let Some(place) = change {
             return self.change_with(id, types, place, args, ty);
