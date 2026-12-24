@@ -41,7 +41,7 @@ The other ways were built as a small program that opens a window and shows pixel
 
 ## What was tried, and what not
 
-- **What an X server may do** is limited, because it can be slow, broken or on another computer: opening has 10 s for everything together, and so has all that one look at the events asks for; a look ends after 8 MB, movements of the mouse replace each other, and input beyond 100,000 events is
+- **What an X server may do** is limited, because it can be slow, broken or on another computer: opening has 10 s for everything together, and so has all that one look at the events asks for; a picture may take a second more for each 256 KB, and no longer than 10 s without a byte that the server takes in; a look ends after 8 MB, movements of the mouse replace each other, and input beyond 100,000 events is
   forgotten with all keys up. The key to a server (`XAUTHORITY`) goes only to the computer that it is for. Finding the address of a server by its name has only the limit of the system.
 - Drawing, input and the fitting of a picture are tested pixel by pixel and event by event without a screen. The part for X11 is tested against a small server in the test, and what it sends was read once by `x11rb-protocol`, which understood all of it.
 - **No real window has been opened yet, on no system.** The part for Windows only passes the type checker and clippy. `cargo run -p tanda-window --example moving -- --frames 120` opens one, ends by itself and checks what it can. That has to pass on Windows

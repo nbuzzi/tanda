@@ -1,11 +1,14 @@
 //! A small server at the other end of the socket. It reads what the crate sends as the document of the protocol says, and answers.
+use crate::window::System;
 use crate::x11::auth::{login, parse, Display};
 use crate::x11::keymap::{character, Keymap};
-use crate::x11::wire::Connection;
+use crate::x11::wire::{Connection, Stream};
 use crate::x11::{scale_from, Client};
 use crate::*;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -647,7 +650,7 @@ fn a_keyboard_that_changes_all_the_time() {
 /// Says hello, and then sends answers without a pause
 struct Talker {
     hello: Vec<u8>,
-    sent: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    sent: Arc<AtomicUsize>,
 }
 
 /// So much it sends at most, so that the test ends also when it fails.
@@ -655,7 +658,6 @@ const ALL: usize = 100 << 20;
 
 impl Read for Talker {
     fn read(&mut self, to: &mut [u8]) -> std::io::Result<usize> {
-        use std::sync::atomic::Ordering::SeqCst;
         if self.hello.is_empty() {
             if self.sent.load(SeqCst) >= ALL {
                 return Err(std::io::ErrorKind::WouldBlock.into());
@@ -682,7 +684,7 @@ impl Write for Talker {
     }
 }
 
-impl crate::x11::wire::Stream for Talker {
+impl Stream for Talker {
     fn wait(&self, _: Option<Duration>) -> std::io::Result<()> {
         Ok(())
     }
@@ -690,11 +692,11 @@ impl crate::x11::wire::Stream for Talker {
 
 #[test]
 fn answers_that_nobody_wants_do_not_stop_the_program() {
-    let sent = std::sync::Arc::<std::sync::atomic::AtomicUsize>::default();
+    let sent = Arc::<AtomicUsize>::default();
     let talker = Talker { hello: greeting(24, false), sent: sent.clone() };
     let mut server = Connection::start(Box::new(talker), 0, Default::default(), late()).unwrap();
     server.read().unwrap();
-    assert!(sent.load(std::sync::atomic::Ordering::SeqCst) < ALL / 2);
+    assert!(sent.load(SeqCst) < ALL / 2);
 }
 
 #[test]
@@ -731,6 +733,98 @@ fn a_server_that_is_too_slow() {
     let mut server = Connection::start(Box::new(mine), 0, Default::default(), Instant::now() + Duration::from_secs(5)).unwrap();
     server.end = Some(soon());
     assert!(server.write(&vec![0; 20 << 20]).unwrap_err().to_string().contains("does not take in"));
+}
+
+/// A line that takes in so many bytes at once and then rests for a moment, or everything when it is 0
+struct Narrow {
+    stream: UnixStream,
+    most: Arc<AtomicUsize>,
+    rest: Duration,
+}
+
+impl Read for Narrow {
+    fn read(&mut self, to: &mut [u8]) -> std::io::Result<usize> {
+        self.stream.read(to)
+    }
+}
+
+impl Write for Narrow {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        match self.most.load(SeqCst) {
+            0 => self.stream.write(bytes),
+            most => {
+                std::thread::sleep(self.rest);
+                self.stream.write(&bytes[..most.min(bytes.len())])
+            }
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Stream for Narrow {
+    fn wait(&self, longest: Option<Duration>) -> std::io::Result<()> {
+        self.stream.wait(longest)
+    }
+}
+
+const SHORT: Duration = Duration::from_millis(100);
+
+#[test]
+fn a_few_bytes_at_a_time_have_an_end_too() {
+    // All of it would take at least 10 s, and no single byte is late.
+    let bytes = vec![0; 10_000];
+    for end in [Some(SHORT), None] {
+        let (mine, mut theirs) = UnixStream::pair().unwrap();
+        theirs.write_all(&greeting(24, false)).unwrap();
+        // Somebody reads all of it, or the socket would be full, which is another reason.
+        let reader = std::thread::spawn(move || std::io::copy(&mut theirs, &mut std::io::sink()));
+        let most = Arc::<AtomicUsize>::default();
+        let narrow = Narrow { stream: mine, most: most.clone(), rest: Duration::from_millis(1) };
+        let mut server = Connection::start(Box::new(narrow), 0, Default::default(), late()).unwrap();
+        most.store(1, SeqCst);
+        server.patience = SHORT;
+        server.end = end.map(|time| Instant::now() + time);
+        assert!(server.write(&bytes).unwrap_err().to_string().contains("does not take in"), "{end:?}");
+        drop(server);
+        assert!(reader.join().unwrap().unwrap() < 10_000);
+    }
+}
+
+#[test]
+fn a_server_that_takes_nothing_is_given_up_at_once_for_big_pictures_too() {
+    let (mine, mut theirs) = UnixStream::pair().unwrap();
+    theirs.write_all(&greeting(24, false)).unwrap();
+    let mut server = Connection::start(Box::new(mine), 0, Default::default(), late()).unwrap();
+    server.patience = SHORT;
+    server.end = None;
+    // On a line that is only slow, this much may take 128 s.
+    let start = Instant::now();
+    assert!(server.write(&vec![0; 32 << 20]).unwrap_err().to_string().contains("does not take in"));
+    assert!(start.elapsed() < Duration::from_secs(60), "{:?}", start.elapsed());
+}
+
+#[test]
+fn a_picture_that_is_sent_again_has_the_time_of_a_picture() {
+    let (mine, theirs) = UnixStream::pair().unwrap();
+    let mut events = theirs.try_clone().unwrap();
+    let server = serve(theirs, greeting(24, false), "", 0);
+    let most = Arc::<AtomicUsize>::default();
+    let narrow = Narrow { stream: mine, most: most.clone(), rest: Duration::from_millis(10) };
+    let connection = Connection::start(Box::new(narrow), 0, (b"name".to_vec(), b"secret".to_vec()), late()).unwrap();
+    let mut client = Client::start(connection, &Options::new("", 500, 500)).unwrap();
+    client.show(&[0; 250_000], 500, 500).unwrap();
+    // 1 MB in 16 parts takes longer than one look may, and much less than a picture may.
+    most.store(64 << 10, SeqCst);
+    client.patience(SHORT);
+    send(&mut events, &[about(12, 4)]);
+    assert_eq!(client.events(&mut vec![]), Ok(()));
+    drop(client);
+    let asked = server.join().unwrap();
+    let sent: usize = asked.iter().filter(|r| r[0] == 72).map(|r| r.len() - 24).sum();
+    assert_eq!(sent, 2 * 1_000_000);
 }
 
 #[test]

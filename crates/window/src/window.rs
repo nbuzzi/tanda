@@ -192,7 +192,8 @@ impl Window {
     }
 
     /// Takes in what the user did, without waiting. A new frame begins: `pressed`, the text and the wheel are about what came since the
-    /// last time. `show` does it too.
+    /// last time. `show` does it too. When the window has another size, the mouse is counted for the new one at once, and the picture
+    /// follows with the next `show`.
     pub fn pump(&mut self) -> Result<(), Error> {
         self.input.next_frame();
         let mut events = std::mem::take(&mut self.events);

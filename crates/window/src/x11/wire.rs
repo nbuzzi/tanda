@@ -125,6 +125,8 @@ pub(crate) struct Connection {
     pub longest: usize,
     /// Until then everything has to be answered, while the window opens. After that each question has its own time.
     pub end: Option<Instant>,
+    /// How long the server may take for an answer, or take in nothing. Tests have less of it.
+    pub patience: Duration,
     /// Somebody destroyed the window. What the program still sent to it gives errors.
     gone: bool,
     pub screen: Screen,
@@ -155,12 +157,16 @@ fn read_all(stream: &mut dyn Stream, mut to: &mut [u8], end: Instant) -> Result<
     Ok(())
 }
 
-fn write_all(stream: &mut dyn Stream, mut bytes: &[u8], end: Instant) -> Result<(), Error> {
+/// Writes all of it before the end. It gives up earlier when for as long as `patience` not a single byte is taken in.
+fn write_all(stream: &mut dyn Stream, mut bytes: &[u8], end: Instant, patience: Duration) -> Result<(), Error> {
+    const FULL: &str = "it does not take in anything";
+    let mut last = Instant::now();
     while !bytes.is_empty() {
-        stream.wait(Some(left(end, "it does not take in anything")?)).map_err(lost)?;
+        stream.wait(Some(left(end, FULL)?.min(patience))).map_err(lost)?;
         match stream.write(bytes) {
             Ok(0) => return Err(lost("it ended")),
-            Ok(count) => bytes = &bytes[count..],
+            Ok(count) => (bytes, last) = (&bytes[count..], Instant::now()),
+            Err(e) if again(&e) && last.elapsed() >= patience => return Err(lost(FULL)),
             Err(e) if again(&e) => {}
             Err(e) => return Err(lost(e)),
         }
@@ -181,7 +187,7 @@ impl Connection {
         hello.extend([11, 0, name.len() as u16, secret.len() as u16, 0].iter().flat_map(|v: &u16| v.to_le_bytes()));
         hello.extend(padded(&name));
         hello.extend(padded(&secret));
-        write_all(&mut *stream, &hello, end)?;
+        write_all(&mut *stream, &hello, end, super::PATIENCE)?;
         let mut head = [0; 8];
         read_all(&mut *stream, &mut head, end)?;
         let mut body = vec![0; usize::from(head.u16(6)?) * 4];
@@ -195,6 +201,7 @@ impl Connection {
             inbox: vec![],
             events: VecDeque::new(),
             end: Some(end),
+            patience: super::PATIENCE,
             gone: false,
             sent: 0,
             ids: (body.u32(4)?, body.u32(8)?.trailing_zeros() % 32),
@@ -220,8 +227,8 @@ impl Connection {
 
     pub fn write(&mut self, bytes: &[u8]) -> Result<(), Error> {
         // A big picture may take longer: a second for each 256 KB.
-        let time = super::PATIENCE + Duration::from_secs((bytes.len() >> 18) as u64);
-        write_all(&mut *self.stream, bytes, self.end.unwrap_or_else(|| Instant::now() + time))
+        let time = self.patience + Duration::from_secs((bytes.len() >> 18) as u64);
+        write_all(&mut *self.stream, bytes, self.end.unwrap_or_else(|| Instant::now() + time), self.patience)
     }
 
     pub fn send(&mut self, request: Request) -> Result<(), Error> {
@@ -236,7 +243,7 @@ impl Connection {
     /// Sends a request and waits for its answer. Events that come before it are kept.
     pub fn ask(&mut self, request: Request) -> Result<Vec<u8>, Error> {
         self.send(request)?;
-        let end = self.end.unwrap_or_else(|| Instant::now() + super::PATIENCE);
+        let end = self.end.unwrap_or_else(|| Instant::now() + self.patience);
         loop {
             while let Some(packet) = self.packet()? {
                 if packet[0] == 1 && packet.u16(2)? == self.sent {
