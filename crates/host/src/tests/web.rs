@@ -112,7 +112,7 @@ fn get_and_post() {
         "{body}"
     );
     p.fails("R013", "status 404: {\"message\":\"no such thing\"}", "get", &[&url("/gone")]);
-    p.fails("R009", "larger than", "get", &[&url("/large")]);
+    p.fails("R013", "larger than", "get", &[&url("/large")]);
     p.fails("R011", "localhost", "get", &[&format!("http://localhost:{port}/ok")]);
     p.fails("R013", "not http or https", "get", &["file:///etc/passwd"]);
     assert_eq!(post(&p, &url("/ok"), "", &[("Host", "evil.com")]).unwrap_err().code, "R013");
@@ -391,8 +391,8 @@ fn hostile_answers_end_with_an_error() {
         ("long-header", "R013"),
         ("endless-header", "R013"),
         ("many-headers", "R013"),
-        ("endless", "R009"),
-        ("endless-chunks", "R009"),
+        ("endless", "R013"),
+        ("endless-chunks", "R013"),
         ("huge-length", "R013"),
         ("bad-chunk", "R013"),
         ("cut-chunk", "R013"),
