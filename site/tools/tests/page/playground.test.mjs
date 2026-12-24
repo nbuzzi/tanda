@@ -412,3 +412,19 @@ test("the search and the pages work under the content policy", async () => {
   await page.locator("dialog input").fill("struct");
   await page.locator("dialog .pagefind-ui__result, dialog [data-pagefind-ui] li").first().waitFor();
 });
+
+test("a program that writes very many files, or one endless line, does not stop the page", async () => {
+  for (const [source, seen] of [['needs write("x")\nfor i in 0..100000 { write(f"x/{i}.txt", "a"); }', "100,000 files changed"], ['print("x".repeat(3000000))', "It ended well"]]) {
+    await begin();
+    await visit();
+    await write(source);
+    await at("run").click();
+    await page.waitForFunction((seen) => document.body.innerText.includes(seen), seen);
+    const start = Date.now();
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    assert.ok(Date.now() - start < 3000);
+    // And the page still opens with what it kept.
+    await page.reload();
+    await page.locator("#playground.ready").waitFor();
+  }
+});

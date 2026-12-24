@@ -1,10 +1,11 @@
 // The programs of the front page come to life: they run in this browser and can be changed. Until somebody asks for that, nothing of it is
 // loaded. What a program gives back is shown as text and never as HTML.
+import { clip } from "./clip.mjs";
 import { runner } from "./runner.mjs";
 
 const words = {
-  en: { output: "output, from your browser just now", loading: "loading the language ...", running: "running ...", refused: "refused before it ran", failed: "stopped with an error, no file was changed", load: "The language could not be loaded. The connection may be gone.", stopped: "It took too long and was ended.", field: "The program", leave: "Escape and then Tab leaves the field.", nothing: "(it printed nothing)" },
-  es: { output: "salida, recién de tu navegador", loading: "cargando el lenguaje ...", running: "ejecutando ...", refused: "rechazado antes de ejecutarse", failed: "se detuvo con un error, no cambió ningún archivo", load: "No se pudo cargar el lenguaje. Puede ser la conexión.", stopped: "Tardó demasiado y se cortó.", field: "El programa", leave: "Escape y después Tab sale del campo.", nothing: "(no mostró nada)" },
+  en: { output: "output, from your browser just now", loading: "loading the language ...", running: "running ...", refused: "refused before it ran", failed: "stopped with an error, no file was changed", load: "The language could not be loaded. The connection may be gone.", stopped: "It took too long and was ended.", field: "The program", leave: "Escape and then Tab leaves the field.", nothing: "(it printed nothing)", more: "(there is more, the playground shows it)" },
+  es: { output: "salida, recién de tu navegador", loading: "cargando el lenguaje ...", running: "ejecutando ...", refused: "rechazado antes de ejecutarse", failed: "se detuvo con un error, no cambió ningún archivo", load: "No se pudo cargar el lenguaje. Puede ser la conexión.", stopped: "Tardó demasiado y se cortó.", field: "El programa", leave: "Escape y después Tab sale del campo.", nothing: "(no mostró nada)", more: "(hay más, el playground lo muestra)" },
 };
 
 let machine;
@@ -68,7 +69,8 @@ class TryIt extends HTMLElement {
     const [head, text] = one.answer.children;
     one.answer.classList.toggle("bad", bad);
     head.textContent = title;
-    text.textContent = body;
+    const { shown, left } = clip(body, 20_000);
+    text.textContent = left ? `${shown}\n${this.text.more}` : shown;
     text.hidden = !body;
   }
 

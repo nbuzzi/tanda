@@ -98,7 +98,7 @@ export function editor(place, page) {
         doc: text,
         extensions: [
           shared,
-          EditorView.contentAttributes.of({ "aria-label": page.name(path), "aria-describedby": "leave", autocapitalize: "off", spellcheck: "false" }),
+          EditorView.contentAttributes.of({ "aria-label": page.name(path), "aria-describedby": "leave", autocapitalize: "off", spellcheck: "false", tabindex: "0" }),
           program ? [tanda, indent, indentOnInput(), lintGutter()] : [],
         ],
       }),

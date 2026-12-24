@@ -1,13 +1,15 @@
 // The page /playground/: what is in Playground.astro comes to life here. Everything that a program or an address brings is shown as text
 // and never as HTML.
 import url from "./tanda.wasm?url";
+import { clip } from "./clip.mjs";
 import { editor } from "./editor.mjs";
 import { PROGRAM, pack, plain, readProject, unpack, wrongName } from "./project.mjs";
 import { runner } from "./runner.mjs";
 import { words } from "./words.mjs";
 
-/** More than this makes a page slow. */
-const SHOWN = 100_000;
+/** More than this makes a page slow: files in the list, and changes under a result. */
+const LISTED = 500;
+const CHANGES = 100;
 const LARGEST_FILE = 5 << 20;
 /** Longer addresses are cut by some programs, and not taken by some browsers. */
 const LONG = 8_000;
@@ -196,7 +198,11 @@ function list() {
     if (mark) element.append(make(`span.mark.${mark}`, text.kinds[mark]));
     return make("li", element);
   };
-  at("files").replaceChildren(...[PROGRAM, ...[...files.keys()].sort()].map(item));
+  const names = [...files.keys()].sort();
+  const some = names.slice(0, LISTED);
+  if (files.has(open) && !some.includes(open)) some.unshift(open);
+  at("files").replaceChildren(...[PROGRAM, ...some].map(item));
+  if (names.length > some.length) at("files").append(make("li.quiet", count(text.moreFiles, names.length - some.length)));
 }
 
 /** After a change by hand the last run cannot be taken back any more. */
@@ -511,7 +517,8 @@ function tell(what, answer) {
         back.dataset.at = "undo";
         head.append(back);
       }
-      parts.push(make("div.changes", head, ...changes.map(oneChange)));
+      parts.push(make("div.changes", head, ...changes.slice(0, CHANGES).map(oneChange)));
+      if (changes.length > CHANGES) parts.push(make("p.quiet", count(text.moreFiles, changes.length - CHANGES)));
     }
   }
   if (dropped) parts.push(make("p.why", count(text.dropped, dropped)));
@@ -535,10 +542,11 @@ function block(name, all, look = "") {
     copy.textContent = (await toClipboard(all)) ? text.copied : text.notCopied;
     setTimeout(() => (copy.textContent = text.copy), 2000);
   });
-  const pre = make("pre", make("code", ...bands(all.slice(0, SHOWN))));
+  const { shown, left } = clip(all);
+  const pre = make("pre", make("code", ...bands(shown)));
   scrolls(pre, name);
   const part = make(`div.block${look && `.${look}`}`, make("div.head", make("h3", name), copy), pre);
-  if (all.length > SHOWN) part.append(make("p.quiet", fill(text.more, { n: number(all.length - SHOWN) })));
+  if (left) part.append(make("p.quiet", fill(text.more, { n: number(left) })));
   return part;
 }
 

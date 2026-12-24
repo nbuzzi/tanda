@@ -29,10 +29,20 @@ export function wrongName(path, others) {
 export function readProject(data) {
   if (typeof data?.source !== "string") return undefined;
   const files = [];
+  // Not wrongName for each: an address with very many files would stop the page.
+  const names = new Set([PROGRAM]);
+  const folders = new Set();
   for (const file of Array.isArray(data.files) ? data.files : []) {
     const text = typeof file?.text === "string" ? { text: file.text } : typeof file?.base64 === "string" ? { base64: file.base64 } : undefined;
-    if (!text || typeof file.path !== "string" || wrongName(file.path, files.map((f) => f.path))) return undefined;
-    files.push({ path: plain(file.path), ...text });
+    const path = typeof file?.path === "string" ? plain(file.path) : undefined;
+    if (!text || !path || names.has(path) || folders.has(path)) return undefined;
+    for (let end = path.indexOf("/"); end > 0; end = path.indexOf("/", end + 1)) {
+      const folder = path.slice(0, end);
+      if (folder !== PROGRAM && names.has(folder)) return undefined;
+      folders.add(folder);
+    }
+    names.add(path);
+    files.push({ path, ...text });
   }
   return {
     source: data.source,

@@ -54,7 +54,7 @@ const start = JSON.stringify({ lang, first: first(lang), programs: `${base}/play
   <div class="work">
     <section class="files" aria-labelledby="pg-files">
       <h2 id="pg-files">{text.files}</h2>
-      <ul data-at="files"></ul>
+      <ul data-at="files" style={`--rows:${first(lang).program.files.length + 1}`}></ul>
       <div class="more">
         <button type="button" class="plain" data-at="add">{text.add}</button>
         <label class="plain">
@@ -305,6 +305,10 @@ const start = JSON.stringify({ lang, first: first(lang), programs: `${base}/play
   }
 
   /* Files */
+  /* The place of the files that the script is about to list, so nothing below them moves. */
+  .files ul:empty {
+    min-height: calc(var(--rows) * 1.9rem);
+  }
   .files ul {
     max-height: 13rem;
     overflow-y: auto;
