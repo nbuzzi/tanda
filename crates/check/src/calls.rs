@@ -83,6 +83,13 @@ pub fn is_mathematics(name: &str) -> bool {
     MATHEMATICS.split_whitespace().any(|known| known == name)
 }
 
+/// Can `name` be a typing mistake for this one? Not when both belong to mathematics: `asin` is not a `sin` that the program has itself or
+/// takes from a library.
+pub fn mistaken(name: &str, for_this: &str) -> bool {
+    let others = ["sin", "cos", "sqrt", "atan2", "pow", "abs", "floor", "ceil", "round"];
+    !is_mathematics(name) || !(is_mathematics(for_this) || others.contains(&for_this))
+}
+
 impl Cx<'_> {
     pub fn arg(&mut self, arg: Arg, want: &Type) -> Expr {
         match arg {
@@ -331,6 +338,7 @@ impl Cx<'_> {
         }
         let mut names: Vec<&str> = self.funcs.keys().chain(self.externs.keys()).copied().collect();
         names.extend(builtins::ALL.iter().map(|b| b.name).filter(|n| !n.contains('.') && !is_mathematics(name)));
+        names.retain(|other| mistaken(name, other));
         names.sort_unstable();
         let names: Vec<String> = names.into_iter().map(String::from).collect();
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -571,9 +579,9 @@ impl Cx<'_> {
             names.extend(
                 self.funcs
                     .iter()
-                    .filter(|(_, i)| {
+                    .filter(|(n, i)| {
                         let params = &self.sigs[**i as usize].params;
-                        params.first().is_some_and(|(_, t)| t == &shown)
+                        params.first().is_some_and(|(_, t)| t == &shown) && mistaken(word, n)
                     })
                     .map(|(n, _)| *n),
             );

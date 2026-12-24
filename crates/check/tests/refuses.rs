@@ -1,6 +1,6 @@
 //! Every code of the checker, with its message and its fix.
 mod common;
-use common::{error, errors, fixed};
+use common::{error, errors, fixed, ok};
 
 /// One message, with all of these parts in it.
 #[track_caller]
@@ -61,8 +61,7 @@ fn unknown_fields() {
 /// A name of mathematics says what is wanted. What looks like it here means something else, so it is no repair.
 #[test]
 fn names_of_mathematics_are_no_typing_mistakes() {
-    let names =
-        "sign sgn signum cot sec csc cis sinc sind cosd tand asind acosd atand atan2d asin acos sinh cosh tanh coth asinh acosh \
+    let names = "sign sgn signum cot sec csc cis sinc sind cosd tand asind acosd atand atan2d asin acos sinh cosh tanh coth asinh acosh \
         atanh sinpi cospi sincos expm1 log lg sqr square cbrt isqrt hypot trunc fract rint rem inv recip rad deg std";
     for name in names.split_whitespace() {
         for source in [format!("0.5.{name}()"), format!("4.{name}()"), format!("let x = 0.5; {name}(x)"), format!("[0.5].map({name})")] {
@@ -72,9 +71,8 @@ fn names_of_mathematics_are_no_typing_mistakes() {
     }
     // These are there, as methods.
     for name in ["tan", "exp", "ln", "log2", "log10"] {
-        for source in [format!("0.5.{name}()"), format!("4.{name}()")] {
-            assert!(errors(&source).is_empty(), "{source}");
-        }
+        ok(&format!("0.5.{name}()"));
+        ok(&format!("4.{name}()"));
         assert_eq!(fixed(&format!("let x = 0.5; {name}(x)")), format!("let x = 0.5; x.{name}()"));
     }
     // These mean the same, or are typing mistakes.
@@ -83,6 +81,20 @@ fn names_of_mathematics_are_no_typing_mistakes() {
     {
         let rest = if same == "pow" || same == "atan2" { "(2.0)" } else { "()" };
         assert_eq!(fixed(&format!("0.5.{name}{rest}")), format!("0.5.{same}{rest}"));
+    }
+    // Nor is a function of the program or of a library that has the name of another function of mathematics.
+    for (name, own) in [("asin", "sin"), ("sign", "sin"), ("atan", "tan"), ("exp2", "exp"), ("cosh", "cos")] {
+        for head in
+            [format!("needs lib(\"m\")\nextern \"m\" {{ fn {own}(x: f64) -> f64; }}"), format!("fn {own}(x: Float) -> Float {{ x }}")]
+        {
+            for source in [format!("{head}\nlet x = 0.5; {name}(x)"), format!("{head}\n[0.5].map({name})"), format!("{head}\n0.5.{name}()")]
+            {
+                let errors = errors(&source);
+                assert!(!errors.is_empty(), "{source}");
+                let good = |e: &tanda_core::Diag| !e.msg.contains("did you mean") && e.fix.as_ref().is_none_or(|f| f.text == "atan2(1.0)");
+                assert!(errors.iter().all(good), "{source}: {errors:?}");
+            }
+        }
     }
     // A function of the program may be meant.
     assert_eq!(fixed("fn signs(x: Float) -> Float { x }\n0.5.sign()"), "fn signs(x: Float) -> Float { x }\n0.5.signs()");
