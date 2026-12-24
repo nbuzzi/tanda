@@ -749,6 +749,11 @@ pub fn undo(root: &Path, going: tree::Going) -> Result<Vec<Change>, Error> {
     })
 }
 
+/// Ends the programs that all runs of this process have started and wait for. For the end of the process, when nothing else is waited for.
+pub fn end_programs() {
+    exec::end_all()
+}
+
 /// A limit so far away that the clock cannot say it is none either.
 fn end_of(seconds: Option<u64>) -> Option<Instant> {
     Instant::now().checked_add(Duration::from_secs(seconds?))

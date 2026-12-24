@@ -429,7 +429,7 @@ mod signals {
 
     #[test]
     fn a_stopped_run_takes_back_its_files() {
-        for name in ["-INT", "-TERM"] {
+        for name in ["-INT", "-TERM", "-HUP"] {
             let dir = project();
             let child = command(dir.path(), &["--allow-exec", "-e", CODE]).stderr(Stdio::piped()).spawn().unwrap();
             wait_for(&dir.path().join("started"));
@@ -499,16 +499,87 @@ mod signals {
         wait_for(&dir.path().join("pid"));
         signal(&child, "-INT");
         assert_eq!(end(child).0, Some(130));
-        let pid = get(dir.path(), "pid");
+        ends(&get(dir.path(), "pid"));
+    }
+
+    /// Waits until the process with this number is gone.
+    fn ends(pid: &str) {
         let alive = || {
             let state = Command::new("ps").args(["-o", "stat=", "-p", pid.trim()]).output().unwrap().stdout;
             !state.is_empty() && !state.starts_with(b"Z")
         };
         let start = Instant::now();
         while alive() {
-            assert!(start.elapsed() < Duration::from_secs(20));
+            assert!(start.elapsed() < Duration::from_secs(20), "{pid} still runs");
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    /// Only the program itself: what it started in turn is beyond what Linux offers for this.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_program_ends_with_a_run_that_is_killed() {
+        let dir = project();
+        let mut child = stays(dir.path(), "needs exec\nexec(\"sh\", [\"-c\", \"echo $$ > new; mv new pid; exec sleep 600\"])");
+        wait_for(&dir.path().join("pid"));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        ends(&get(dir.path(), "pid"));
+    }
+
+    /// `timeout` and a terminal that closes may send the same stop to the process and to its group.
+    #[test]
+    fn two_stops_at_the_same_moment_are_one() {
+        for _ in 0..10 {
+            let dir = project();
+            let child = stays(dir.path(), CODE);
+            wait_for(&dir.path().join("started"));
+            for name in ["-TERM", "-INT", "-HUP", "-TERM"] {
+                // It may have ended already.
+                let _ = Command::new("kill").args([name, &child.id().to_string()]).stderr(Stdio::null()).status();
+            }
+            let (code, err) = end(child);
+            assert!(code == Some(130) && err.starts_with("tanda: stopped, no file was changed"), "{code:?} {err}");
+            assert!(!dir.path().join("x").exists());
+        }
+    }
+
+    /// A shell starts `tanda ... &` of a script so that Ctrl+C does not reach it.
+    #[test]
+    fn signals_that_were_ignored_at_the_start_stay_ignored() {
+        for name in ["INT", "TERM", "HUP"] {
+            let dir = project();
+            let code = "needs write\nwrite(\"up\", \"\"); save(); while !exists(\"go\") { wait(0.01); }\n7";
+            let mut quiet = Command::new("sh");
+            quiet.args(["-c", &format!("trap '' {name}; exec \"$0\" \"$@\""), env!("CARGO_BIN_EXE_tanda"), "--seconds", "0", "-e", code]);
+            let child = quiet.current_dir(dir.path()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+            wait_for(&dir.path().join("up"));
+            signal(&child, &format!("-{name}"));
+            std::thread::sleep(Duration::from_millis(300)); // it would end in this time, and a slow computer only finds less
+            std::fs::write(dir.path().join("go"), "").unwrap();
+            let out = child.wait_with_output().unwrap();
+            assert_eq!(out.status.code(), Some(0), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+            assert!(String::from_utf8_lossy(&out.stdout).starts_with("7\n"));
+        }
+    }
+
+    /// Each file may only have so many bytes, so writing stops in the middle, as on a full disk.
+    #[test]
+    fn a_disk_that_is_full_changes_nothing() {
+        let dir = project();
+        put(dir.path(), "a", "old");
+        let code = "needs write\nwrite(\"b\", \"1\"); write(\"a\", \"x\".repeat(1000000));\nmatch try { save() } { Ok(_) => { print(\"?\"); } Err(e) => { print(e); } }\nwrite(\"a\", \"new\"); save(); 7";
+        let mut small = Command::new("sh");
+        small.args(["-c", "trap '' XFSZ; ulimit -f 200; exec \"$0\" \"$@\"", env!("CARGO_BIN_EXE_tanda"), "-e", code]);
+        let out = small.current_dir(dir.path()).stdin(Stdio::null()).output().unwrap();
+        let (text, err) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success() && text.contains("cannot write a: ") && text.contains("\n7\n"), "{text}{err}");
+        // What was pending beside it was not lost.
+        assert_eq!((get(dir.path(), "a"), get(dir.path(), "b")), ("new".into(), "1".into()));
+        let left = std::fs::read_dir(dir.path()).unwrap().filter(|f| f.as_ref().unwrap().file_name().to_string_lossy().contains("tmp"));
+        assert_eq!(left.count(), 0);
+        assert_eq!(tanda(dir.path(), &["undo"]).code, 0);
+        assert_eq!(get(dir.path(), "a"), "old");
     }
 
     #[test]
@@ -556,23 +627,6 @@ mod signals {
         writeln!(session.child.stdin.as_mut().unwrap(), "{line}").unwrap();
         // The end of the input waits for every call.
         assert_eq!(session.end(), 0);
-    }
-
-    /// `nohup` starts a program so that it does not hear of the end of the terminal.
-    #[test]
-    fn a_run_under_nohup_outlives_its_terminal() {
-        let dir = project();
-        let code = "needs write\nwrite(\"up\", \"\"); save(); while !exists(\"go\") { wait(0.01); }\n7";
-        let mut quiet = Command::new("sh");
-        quiet.args(["-c", "trap '' HUP; exec \"$0\" \"$@\"", env!("CARGO_BIN_EXE_tanda"), "--seconds", "0", "-e", code]);
-        let child = quiet.current_dir(dir.path()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
-        wait_for(&dir.path().join("up"));
-        signal(&child, "-HUP");
-        std::thread::sleep(Duration::from_millis(300)); // it would end in this time, and a slow computer only finds less
-        std::fs::write(dir.path().join("go"), "").unwrap();
-        let out = child.wait_with_output().unwrap();
-        assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
-        assert!(String::from_utf8_lossy(&out.stdout).starts_with("7\n"));
     }
 
     /// Two files that only change together, and the run is killed at any moment.

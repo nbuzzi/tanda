@@ -12,8 +12,8 @@ use args::{Command, Settings, Source};
 use output::Cut;
 use run::{Failure, Job, Jobs, Problem, Script};
 use std::io::{Read, Write};
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tanda_core::{Error, Sources, Span};
 
 const GUIDE: &str = include_str!("../../../GUIDE.md");
@@ -85,46 +85,51 @@ fn start(command: Command, mut set: Settings) -> Result<i32, Stop> {
     Ok(0)
 }
 
-/// What Ctrl+C and the end of the terminal or the session do, instead of ending the process at once. The second time it does end at once.
+/// What Ctrl+C and the end of the terminal or the session do, instead of ending the process at once. The second time it does end at once,
+/// except when that comes together with the first: `timeout` and a terminal that closes send the same stop twice.
 fn on_stop(f: impl Fn() + Send + Sync + 'static) {
+    const TOGETHER: Duration = Duration::from_secs(1);
     let f = Arc::new(f);
-    let called = Arc::new(AtomicBool::new(false));
-    let first = move || {
-        let first = !called.swap(true, SeqCst);
-        if first {
-            let f = f.clone();
-            // Not on the thread of the handler, which has to notice the second time.
-            std::thread::spawn(move || f());
+    let first = Arc::new(Mutex::new(None::<Instant>));
+    let again = move || {
+        let mut first = first.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(first) = *first {
+            return first.elapsed() >= TOGETHER;
         }
-        first
+        *first = Some(Instant::now());
+        let f = f.clone();
+        // Not on the thread of the handler, which has to notice the second time.
+        std::thread::spawn(move || f());
+        false
     };
     #[cfg(windows)]
-    let closed = first.clone();
+    let closed = again.clone();
     #[cfg(unix)]
-    let quiet = ignores_hangup();
+    let quiet: Vec<_> = [libc::SIGHUP, libc::SIGINT, libc::SIGTERM].into_iter().filter(|signal| ignores(*signal)).collect();
     // Without it the process ends at once, which is the usual behavior.
     let _ = ctrlc::set_handler(move || {
-        if !first() {
+        if again() {
+            tanda_host::end_programs();
             std::process::exit(130);
         }
     });
     #[cfg(unix)]
-    if quiet {
+    for signal in quiet {
         // SAFETY: no pointer is given, and no code of this program runs for the signal.
-        unsafe { libc::signal(libc::SIGHUP, libc::SIG_IGN) };
+        unsafe { libc::signal(signal, libc::SIG_IGN) };
     }
     // The system asks the last one first.
     #[cfg(windows)]
     closing::on_close(closed);
 }
 
-/// Was this process started so that the end of the terminal does not end it, as with `nohup`? `ctrlc` would undo that.
+/// Was this process started so that a signal does not end it, as with `nohup` and with `&` in a script? `ctrlc` would undo that.
 #[cfg(unix)]
-fn ignores_hangup() -> bool {
+fn ignores(signal: libc::c_int) -> bool {
     // SAFETY: a `sigaction` may be all zeros. The call changes nothing and only writes into this one.
     unsafe {
         let mut now: libc::sigaction = std::mem::zeroed();
-        libc::sigaction(libc::SIGHUP, std::ptr::null(), &mut now) == 0 && now.sa_sigaction == libc::SIG_IGN
+        libc::sigaction(signal, std::ptr::null(), &mut now) == 0 && now.sa_sigaction == libc::SIG_IGN
     }
 }
 
