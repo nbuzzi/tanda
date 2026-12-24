@@ -352,27 +352,25 @@ fn run_over_an_edit(root: &Path) {
     host.commit().unwrap();
 }
 
-/// Undo goes past a run only after somebody could read why.
+/// Undo goes past a run only after somebody could read why. A pipe that nobody reads would not do here: a program that another test is
+/// starting in this moment still has its other end.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_refusal_that_could_not_be_written_is_said_again() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     run_over_an_edit(root);
-    #[cfg(target_os = "linux")]
+    let full = || std::fs::File::options().write(true).open("/dev/full").unwrap();
     for json in [false, true] {
-        let full = || std::fs::File::options().write(true).open("/dev/full").unwrap();
         let args: &[&str] = if json { &["undo", "--json"] } else { &["undo"] };
         let mut undo = command(root, args);
         let undo = if json { undo.stdout(full()) } else { undo.stderr(full()) };
         assert_eq!((undo.status().unwrap().code(), get(root, "old").as_str()), (Some(1), "1"));
     }
-    let mut session = Session::start(root, &[]);
-    let nobody = std::process::Command::new(env!("CARGO_BIN_EXE_tanda")).arg("--version").stdout(Stdio::piped()).spawn();
-    let mut nobody = nobody.unwrap();
-    session.out = BufReader::new(nobody.stdout.take().unwrap());
-    session.send(9, "tools/call", json!({"name": "tanda_undo", "arguments": {}}));
-    session.end();
-    nobody.wait().unwrap();
+    let mut server = command(root, &["mcp"]).stdin(Stdio::piped()).stdout(full()).spawn().unwrap();
+    let call = json!({"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "tanda_undo", "arguments": {}}});
+    writeln!(server.stdin.take().unwrap(), "{call}").unwrap();
+    server.wait().unwrap();
 
     let said = tanda(root, &["undo"]);
     assert!(said.code == 1 && said.err.contains("the next undo goes past that run"), "{}", said.err);
