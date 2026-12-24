@@ -1,5 +1,6 @@
 //! Open types, how two types become one, what is converted, and the names that can be seen at a place.
 use crate::settle::{Job, Pending};
+use crate::waiting::Waiting;
 use crate::wants::Want;
 use crate::Cx;
 use std::sync::Arc;
@@ -87,7 +88,7 @@ pub struct Fun {
     pub params: Vec<u32>,
     pub captured: Vec<u32>,
     pub kinds: Vec<Kind>,
-    pub pending: Vec<Pending>,
+    pub pending: Waiting,
     pub holes: Vec<Option<Expr>>,
     pub wants: Vec<(Want, Type, Span)>,
     /// What stands after `:` in the holes of f-strings, with the type of its value
@@ -265,6 +266,9 @@ impl Cx<'_> {
     }
 
     fn set(&mut self, var: u32, to: Var) {
+        let has_default = |v: &Type| matches!(v, Type::Var(v) if self.f.vars[*v as usize].default.is_some());
+        let given = to.to.as_ref().is_some_and(has_default);
+        self.f.pending.changed(var, &self.f.vars[var as usize], &to, given);
         let old = std::mem::replace(&mut self.f.vars[var as usize], to);
         self.f.trail.push((var, old));
     }
@@ -272,6 +276,19 @@ impl Cx<'_> {
     pub fn fill(&mut self, var: u32, ty: Type) {
         let default = self.f.vars[var as usize].default.clone();
         self.set(var, Var { to: Some(ty), default });
+    }
+
+    /// Lets every open type that became another point right at the last one, so that long chains are walked once and not from each of their
+    /// links. Nothing that was changed before can be taken back after this.
+    pub fn shorten(&mut self) {
+        for first in 0..self.f.vars.len() as u32 {
+            let end = self.shallow(&Type::Var(first));
+            let mut var = first;
+            while let Some(Type::Var(next)) = self.f.vars[var as usize].to {
+                self.f.vars[var as usize].to = Some(end.clone());
+                var = next;
+            }
+        }
     }
 
     pub fn set_default(&mut self, var: u32, ty: Type) {
@@ -286,6 +303,7 @@ impl Cx<'_> {
     pub fn back(&mut self, mark: usize) {
         while self.f.trail.len() > mark {
             if let Some((var, old)) = self.f.trail.pop() {
+                self.f.pending.undone(&self.f.vars[var as usize]);
                 self.f.vars[var as usize] = old;
             }
         }
@@ -574,7 +592,7 @@ impl Cx<'_> {
     pub fn later(&mut self, job: Job, ty: Type, span: Span) -> Expr {
         let hole = self.f.holes.len();
         self.f.holes.push(None);
-        self.f.pending.push(Pending { hole, ty: ty.clone(), job, span, at: self.f.at });
+        self.f.pending.add(Pending { hole, ty: ty.clone(), job, span, at: self.f.at });
         ex(ExprKind::Local(HOLE | hole as u32), ty, span)
     }
 }

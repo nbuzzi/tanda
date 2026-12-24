@@ -6,6 +6,7 @@ mod expr;
 mod pattern;
 mod settle;
 mod typing;
+mod waiting;
 mod wants;
 
 use std::collections::{HashMap, HashSet};
