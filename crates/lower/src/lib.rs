@@ -53,6 +53,13 @@ pub struct Lowered {
 
 /// The module for this function and all that it needs. `main` is `program.main`, or one of the tests. It becomes the first function.
 pub fn lower(program: &hir::Program, main: &hir::Func) -> Result<Lowered, Error> {
+    let mut lowered = lower_plain(program, main)?;
+    tanda_ir::fewer_checks(&mut lowered.module);
+    Ok(lowered)
+}
+
+/// The same as it is written down first, before any pass has looked at it
+pub fn lower_plain(program: &hir::Program, main: &hir::Func) -> Result<Lowered, Error> {
     let mut l = Lower {
         hir: program,
         module: Module::default(),

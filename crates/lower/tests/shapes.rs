@@ -49,6 +49,21 @@ fn loops_of_numbers_do_not_call_the_runtime() {
     }
 }
 
+/// The pair loop of nbody changes a list of records in place. That it is there, and that nobody else has it, is known before the loop.
+#[test]
+fn a_loop_over_records_asks_nothing_twice() {
+    let path = format!("{}/../../bench/speed/tanda/nbody.tanda", env!("CARGO_MANIFEST_DIR"));
+    let program = compiled(&std::fs::read_to_string(path).unwrap());
+    let loads = |module: &tanda_ir::Module| {
+        let func = module.funcs.iter().find(|f| f.name == "main").unwrap();
+        let inside = loops(func).into_iter().flat_map(|b| &func.blocks[b].insts);
+        inside.filter(|inst| matches!(inst.op, Op::Load(tanda_ir::Mem::Int, ..))).count()
+    };
+    let (before, after) = (loads(&plain(&program, &program.main).module), loads(&lowered(&program, &program.main).module));
+    assert!(before > 20, "{before} loads of lengths and counts");
+    assert_eq!(after, 0, "of {before} loads of lengths and counts");
+}
+
 /// `=== program`, and after `---` the IR of all its functions, in `shapes.txt`. `TANDA_BLESS=1 cargo test -p tanda-lower --test shapes` writes
 /// down what comes out: read the difference before you keep it.
 #[test]
@@ -60,7 +75,7 @@ fn texts() {
         let (name, rest) = case.split_once('\n').unwrap();
         let source = rest.split("\n---").next().unwrap().trim_end();
         let program = compiled(source);
-        let module = lowered(&program, &program.main).module;
+        let module = plain(&program, &program.main).module;
         now += &format!("=== {name}\n{source}\n---\n");
         for (at, func) in module.funcs.iter().enumerate() {
             tanda_ir::print_func(&module, at as u32, func, &mut now);
