@@ -1,0 +1,22 @@
+{
+  "error.E_INPUT": "El IDE mandó algo que el motor no entiende. Es un error del IDE.",
+  "error.E_METHOD": "El IDE pidió algo que el motor no conoce. Es un error del IDE.",
+  "error.E_NOT_BUILT": "Esta versión de Tanda no puede hacer esto.",
+  "error.E_PROTOCOL": "El IDE y esta versión de Tanda no son compatibles. Actualizá los dos.",
+  "error.E_TOO_LARGE": "Es demasiado grande para el IDE.",
+  "error.E_CANCELLED": "Detenido.",
+  "error.E_BUSY": "Todavía hay un programa corriendo en esta carpeta. Detenelo o esperá a que termine.",
+  "error.E_NO_FOLDER": "Primero abrí una carpeta.",
+  "error.E_TRUST": "En esta carpeta no corre nada hasta que digas que confiás en ella.",
+  "error.E_DENIED": "No diste el permiso, así que no corrió nada.",
+  "error.E_TOKEN": "Esta pregunta ya no vale. Probá de nuevo.",
+  "error.E_PATH": "Un archivo no puede tener este nombre.",
+  "error.E_OUTSIDE": "Esto está fuera de la carpeta abierta, y el IDE no entra ahí.",
+  "error.E_NOT_FOUND": "Ya no está.",
+  "error.E_EXISTS": "Ya hay algo con ese nombre.",
+  "error.E_CHANGED": "Alguien cambió este archivo después de que lo abriste. No se escribió nada.",
+  "error.E_NOT_TEXT": "Este archivo no es texto, así que no se puede editar acá.",
+  "error.E_IO": "La computadora no lo permitió.",
+  "error.E_ENDED": "El motor del IDE se cerró. Tus cambios sin guardar siguen guardados aparte.",
+  "error.E_INTERNAL": "Algo falló adentro del IDE."
+}

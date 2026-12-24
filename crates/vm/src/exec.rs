@@ -5,9 +5,9 @@ use crate::Limits;
 use std::fmt::Write;
 use std::mem::take;
 use std::sync::Arc;
-use std::time::Instant;
 use tanda_core::ast::BinOp;
 use tanda_core::builtins::Cost;
+use tanda_core::clock::Instant;
 use tanda_core::{Host, Value};
 use tanda_std::Lib;
 

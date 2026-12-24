@@ -1,0 +1,4 @@
+# LICENSE is copied from the root by build.mjs.
+/LICENSE
+*.vsix
+.vscode-test/

@@ -7,8 +7,11 @@ npm ci
 npm run dev        # http://localhost:4321
 npm run build      # writes dist/ and checks every link
 npm run examples -- PATH_TO_TANDA   # runs every program of the pages
-npm test           # the tools themselves
+npm test           # the tools themselves. Needs tanda.wasm (npm run build) and the command (cargo build -p tanda-cli)
+npm run test:page  # the playground in a browser. Needs dist/ and npx playwright-core install chromium-headless-shell
 ```
+
+`dev` and `build` need Rust too, for the playground: `rustup target add wasm32-unknown-unknown`. Without Rust, see [The playground](#the-playground).
 
 ## Write a page
 
@@ -35,7 +38,41 @@ What the layout says about the project, such as its version and address, is in `
 - Files that a page needs and does not show go to `tools/fixtures/PAGE/`. Each page starts with a clean folder, and each program too.
 - `del="text"` marks the wrong part of a program.
 
+Under each complete program that a browser can run, the build puts the link "Try it", which opens it in the playground with the files of the page.
+
+## The playground
+
+`/playground/` runs the language in the browser. Nothing is loaded from another server, and no program goes to one.
+
+| File | What it does |
+|---|---|
+| `crates/web` | The language as WebAssembly: a request in JSON goes in, an answer comes out. Its files are in memory |
+| `tools/wasm.mjs` | Builds it, and writes its size: raw, with gzip and with brotli |
+| `src/playground/engine.mjs` | The door to it. The page, the tests and `tools/tanda-web.mjs` use the same one |
+| `src/playground/worker.mjs`, `runner.mjs` | A worker runs the programs, and is ended and started again when one takes too long |
+| `src/playground/page.mjs`, `editor.mjs`, `words.mjs`, `project.mjs` | The page, the text field, the texts in both languages, and projects inside of an address |
+| `src/playground/colors.mjs` | Colors from `grammar/tanda.tmLanguage.json`, the same as in the listings |
+| `src/lib/examples.mjs` | The examples: programs of the pages, so that they are tested with them |
+
+`tools/tests/wasm.test.mjs` runs every program of the pages, the cases of the command and random changes of files with WebAssembly and with the command, and compares. Then it tries to break it. To run the examples of the pages
+with WebAssembly alone: `node tools/check-examples.mjs tools/tanda-web.mjs`. `PICTURES=FOLDER npm run test:page` leaves pictures of the page to look at, and `CHROMIUM` is the browser to use when Playwright has none.
+
+**`tanda.wasm` is not in Git.** It would be megabytes of binary with each change of the language, and a conflict for everybody who works at the same time. It is built before the site, so it is always of the same version as the pages.
+A host without Rust has three ways:
+
+1. Build somewhere else and publish `dist/`. `site.yml` does this for GitHub Pages; for Vercel it is `vercel build` and `vercel deploy --prebuilt` in a place with Rust.
+2. Install Rust in the build of the host: `curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --target wasm32-unknown-unknown` before `npm ci`, and `. "$HOME/.cargo/env"` before `npm run build`. Not tried yet on Vercel.
+3. Bring `src/playground/tanda.wasm` and `tanda.wasm.sources` from another computer. The second file says from which sources it was built, and the build stops when they are not the ones that are here.
+
+### Content policy
+
+The build writes a policy into each page (`src/lib/csp.mjs`): scripts only from the site itself or named by their hash. When a page gets an inline script, there is nothing to do. `wasm-unsafe-eval` is there for the search. The
+playground needs it only in its worker, whose policy is the one that the host sends with that file. A host that sends a policy in its headers needs `script-src 'self' 'wasm-unsafe-eval'` and `connect-src 'self'` for `/_astro/worker-*.js`.
+What cannot be written into a page, such as `frame-ancestors`, belongs in the headers of the host.
+
 ## What is made by a program
+
+- `/playground/programs/PAGE.json`: the programs of each page with their files, for "Try it".
 
 - `src/content/docs/builtins.md` and `es/builtins.md`: `tools/builtins.mjs`, from `crates/core/src` and `src/data/builtins.*.json`. Runs before each build.
 - `/llms.txt`, `/llms-full.txt` and `/PAGE.md`: from the pages, during the build.
@@ -48,5 +85,5 @@ What the layout says about the project, such as its version and address, is in `
 
 `SITE_URL` is the address, `https://tandalang.dev` when it is not given, and `BASE_PATH` the folder (`/tanda`), when there is one.
 
-- **Vercel**: root directory `site`, and allow files outside of it, because the builtins come from `crates/`.
+- **Vercel**: root directory `site`, and allow files outside of it, because the builtins and the playground come from `crates/`. Its computers may have no Rust: see [The playground](#the-playground).
 - **GitHub Pages**: `SITE_URL=https://NAME.github.io BASE_PATH=/REPO npm run build`, then publish `dist/`.

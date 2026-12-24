@@ -885,6 +885,8 @@ dependencies = [
  "tanda-check",
  "tanda-core",
  "tanda-host",
+ "tanda-ide",
+ "tanda-lsp",
  "tanda-std",
  "tanda-syntax",
  "tanda-vm",
@@ -941,6 +943,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "tanda-ide"
+version = "0.2.0"
+dependencies = [
+ "getrandom 0.4.4",
+ "serde_json",
+]
+
+[[package]]
 name = "tanda-lsp"
 version = "0.2.0"
 dependencies = [
@@ -979,6 +989,24 @@ dependencies = [
  "tanda-core",
  "tanda-std",
  "tanda-syntax",
+]
+
+[[package]]
+name = "tanda-web"
+version = "0.2.0"
+dependencies = [
+ "base64 0.22.1",
+ "globset",
+ "ignore",
+ "regex",
+ "serde_json",
+ "similar",
+ "tanda-check",
+ "tanda-core",
+ "tanda-std",
+ "tanda-syntax",
+ "tanda-vm",
+ "tempfile",
 ]
 
 [[package]]

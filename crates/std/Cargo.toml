@@ -8,8 +8,12 @@ license.workspace = true
 tanda-core.workspace = true
 indexmap.workspace = true
 serde_json.workspace = true
-regex = "1"
+regex = { version = "1", default-features = false, features = ["std", "unicode", "perf-cache", "perf-dfa", "perf-inline", "perf-literal"] }
 sha2 = "0.10"
 base64 = "0.22"
 toml = { version = "0.9", default-features = false, features = ["std", "parse", "serde", "preserve_order"] }
 yaml-rust2 = { version = "0.10", default-features = false }
+
+# All of it. In a browser the parts that are only there for more speed would be a tenth of what is downloaded.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+regex = "1"

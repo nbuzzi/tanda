@@ -1,0 +1,22 @@
+{
+  "error.E_INPUT": "The IDE sent something that the engine does not understand. This is a mistake in the IDE.",
+  "error.E_METHOD": "The IDE asked for something that the engine does not know. This is a mistake in the IDE.",
+  "error.E_NOT_BUILT": "This version of Tanda cannot do this.",
+  "error.E_PROTOCOL": "The IDE and this version of Tanda do not fit together. Update both.",
+  "error.E_TOO_LARGE": "This is too large for the IDE.",
+  "error.E_CANCELLED": "Stopped.",
+  "error.E_BUSY": "A program is still running in this folder. Stop it or wait until it ends.",
+  "error.E_NO_FOLDER": "Open a folder first.",
+  "error.E_TRUST": "Nothing runs in this folder until you say that you trust it.",
+  "error.E_DENIED": "You did not give the permission, so nothing ran.",
+  "error.E_TOKEN": "This question is not valid any more. Try again.",
+  "error.E_PATH": "A file cannot have this name.",
+  "error.E_OUTSIDE": "This is outside of the open folder, and the IDE does not go there.",
+  "error.E_NOT_FOUND": "It is not there any more.",
+  "error.E_EXISTS": "There is already something with this name.",
+  "error.E_CHANGED": "Somebody else changed this file after you opened it. Nothing was written.",
+  "error.E_NOT_TEXT": "This file is not text, so it cannot be edited here.",
+  "error.E_IO": "The computer did not allow it.",
+  "error.E_ENDED": "The engine of the IDE has ended. Your unsaved changes are kept.",
+  "error.E_INTERNAL": "Something failed inside of the IDE."
+}

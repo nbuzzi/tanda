@@ -1,0 +1,11 @@
+[package]
+name = "tanda-ide"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The engine of the Tanda IDE: files, runs, terminals and permissions, without any window"
+
+[dependencies]
+serde_json.workspace = true
+getrandom = "0.4"

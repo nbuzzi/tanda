@@ -5,7 +5,8 @@ import { markdownPath } from "../lib/markdown.mjs";
 
 const { locale, id, entry } = Astro.locals.starlightRoute;
 const image = new URL(`${import.meta.env.BASE_URL.replace(/\/$/, "")}/social-${langOf(locale)}.png`, Astro.site);
-const hidden = /(^|\/)(404|playground)$/.test(entry.id);
+const hidden = /(^|\/)404$/.test(entry.id);
+const tool = /(^|\/)playground$/.test(entry.id);
 ---
 
 <Default />
@@ -15,4 +16,5 @@ const hidden = /(^|\/)(404|playground)$/.test(entry.id);
 <meta name="twitter:image" content={image} />
 <meta name="theme-color" content="#fbfdfb" media="(prefers-color-scheme: light)" />
 <meta name="theme-color" content="#0f1613" media="(prefers-color-scheme: dark)" />
-{hidden ? <meta name="robots" content="noindex" /> : <link rel="alternate" type="text/markdown" href={markdownPath(id)} />}
+{hidden && <meta name="robots" content="noindex" />}
+{!hidden && !tool && <link rel="alternate" type="text/markdown" href={markdownPath(id)} />}

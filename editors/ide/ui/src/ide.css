@@ -1,0 +1,48 @@
+/* The window gives --ide-back, --ide-text, --ide-soft, --ide-line, --ide-font and --ide-code. What it does not give comes from here. */
+:host {
+  --back: var(--ide-back, light-dark(#ffffff, #16191d));
+  --text: var(--ide-text, light-dark(#1b1f24, #e4e8ec));
+  --soft: var(--ide-soft, light-dark(#565f69, #a3adb8));
+  --line: var(--ide-line, light-dark(#d5dae0, #333a42));
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  background: var(--back);
+  color: var(--text);
+  font: 0.875rem/1.5 var(--ide-font, system-ui, sans-serif);
+}
+header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--line);
+}
+header strong {
+  overflow-wrap: anywhere;
+}
+header span {
+  color: var(--soft);
+}
+.cm-editor {
+  height: 100%;
+}
+.cm-editor[hidden] {
+  display: none;
+}
+.cm-editor .cm-scroller {
+  font-family: var(--ide-code, ui-monospace, "Cascadia Code", Consolas, monospace);
+}
+.cm-editor .cm-content {
+  caret-color: var(--text);
+}
+.cm-editor .cm-gutters {
+  background: var(--back);
+  color: var(--soft);
+  border-right-color: var(--line);
+}
+.cm-editor .cm-activeLine {
+  background: light-dark(#0000000a, #ffffff0d);
+}
+.cm-editor .cm-cursor {
+  border-left-color: var(--text);
+}

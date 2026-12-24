@@ -93,8 +93,11 @@ fn statement(doc: &Doc, at: usize) -> bool {
     let Some(i) = scan::before(doc.bits(), at) else { return true };
     let bit = doc.bits()[i];
     let text = bit.text(&doc.text);
+    if i > 0 && doc.bits()[i - 1].kind == Bits::Text && doc.bits()[i - 1].open {
+        return false; // The `{` begins a hole of a text.
+    }
     let goes_on = bit.kind == Bits::Sign && !matches!(text, ")" | "]" | "}" | "?" | ";" | "{");
-    matches!(text, ";" | "{" | "}") || (doc.text[bit.end..at].contains('\n') && !goes_on)
+    matches!(text, ";" | "{" | "}") || (doc.text.get(bit.end..at).is_some_and(|t| t.contains('\n')) && !goes_on)
 }
 
 // ---- where the cursor is ----

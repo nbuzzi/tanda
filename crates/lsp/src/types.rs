@@ -150,7 +150,8 @@ struct Doctor<'a> {
 
 impl Doctor<'_> {
     fn here(&self, span: Span) -> bool {
-        span.start <= self.e.span.start && self.e.span.end <= span.end && span.start < span.end
+        // What stands for the cursor has no length.
+        span.start <= self.e.span.start && self.e.span.end <= span.end && (span.start < span.end || span == self.e.span)
     }
 
     fn program(&self, p: &mut Program) {

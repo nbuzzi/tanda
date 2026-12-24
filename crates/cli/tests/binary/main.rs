@@ -458,3 +458,21 @@ mod signals {
         session.child.wait().unwrap();
     }
 }
+
+#[test]
+fn ide_server_answers_and_ends_with_its_input() {
+    let dir = project();
+    let mut child = command(dir.path(), &["ide-server"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let (mut input, mut lines) = (child.stdin.take().unwrap(), BufReader::new(child.stdout.take().unwrap()).lines());
+    let mut ask = |message: Json| -> Json {
+        writeln!(input, "{message}").unwrap();
+        serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap()
+    };
+    let hello = ask(json!({"id": 1, "method": "hello", "params": {"protocols": [1]}}));
+    assert_eq!(hello["result"]["tanda"], env!("CARGO_PKG_VERSION"));
+    let texts = ask(json!({"id": 2, "method": "texts.get", "params": {"language": "es"}}));
+    assert_eq!(texts["result"]["texts"]["error.E_CANCELLED"], "Detenido.");
+    drop(input);
+    assert!(lines.next().is_none());
+    assert_eq!(child.wait().unwrap().code(), Some(0));
+}
