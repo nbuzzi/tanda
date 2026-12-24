@@ -267,6 +267,57 @@ fn cutting_text_is_the_same_as_in_rust() {
 }
 
 #[test]
+fn characters_and_letters_are_the_same_as_in_rust() {
+    let all_ascii: String = (0..128u8).map(char::from).collect();
+    let long = mixed_texts(21, 3000).concat();
+    let special = [
+        "",
+        "a",
+        "A",
+        "abc",
+        "ABC",
+        "aBc 1!",
+        "ñ",
+        "Ñandú",
+        "ß",
+        "İ",
+        "ΌΣΟΣ",
+        "ǅ",
+        "ﬁ",
+        &all_ascii,
+        &long,
+        &"aé".repeat(700),
+        &"Z".repeat(1000),
+    ];
+    for text in mixed_texts(13, 2000).iter().map(String::as_str).chain(special) {
+        assert_eq!(call("str.len", &[s(text)]), i(text.chars().count() as i64), "{text:?}");
+        assert_eq!(call("str.chars", &[s(text)]), l(text.chars().map(|c| s(&c.to_string()))), "{text:?}");
+        assert_eq!(call("str.upper", &[s(text)]), s(&text.to_uppercase()), "{text:?}");
+        assert_eq!(call("str.lower", &[s(text)]), s(&text.to_lowercase()), "{text:?}");
+        for part in ["a", "ñ", " ", "\u{3000}", "word", ""] {
+            let place = text.find(part).map(|at| i(text[..at].chars().count() as i64));
+            assert_eq!(call("str.find", &[s(text), s(part)]), Value::option(place), "{part:?} in {text:?}");
+            assert_eq!(call("str.replace", &[s(text), s(part), s("é-")]), s(&text.replace(part, "é-")), "{part:?} in {text:?}");
+        }
+    }
+    // Every length around the 255 bytes that are counted together.
+    for length in (0..40).chain(250..260).chain(505..515) {
+        for text in ["a".repeat(length), "é".repeat(length), format!("{}😀", "a".repeat(length))] {
+            assert_eq!(call("str.len", &[s(&text)]), i(text.chars().count() as i64));
+        }
+    }
+    // A text that stays as it is, is not made again.
+    let same = |name: &str, text: &str, more: &[Value]| {
+        let before = s(text);
+        let (Value::Str(a), Value::Str(b)) = (&before, call(name, &[&[before.clone()], more].concat())) else { panic!() };
+        Arc::ptr_eq(a, &b)
+    };
+    assert!(same("str.lower", "abc 1!", &[]) && same("str.upper", "ABC 1!", &[]) && same("str.lower", "", &[]));
+    assert!(!same("str.lower", "abC", &[]) && !same("str.upper", "aBC", &[]));
+    assert!(same("str.replace", "abc", &[s("x"), s("y")]) && !same("str.replace", "abc", &[s("b"), s("b")]));
+}
+
+#[test]
 fn nothing_grows_without_limit() {
     // Exactly the limit is fine.
     assert_eq!(call("str.len", &[call("str.repeat", &[s("a"), i(MAX_BYTES as i64)])]), i(MAX_BYTES as i64));

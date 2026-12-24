@@ -31,8 +31,8 @@ pub const TABLE: Table = &[
     ("str.trim_end", Lib::Pure(|a, _| same_or(a, str::trim_end))),
     ("str.strip_prefix", Lib::Pure(|a, _| Ok(Value::option(string(a, 0)?.strip_prefix(string(a, 1)?).map(Value::str))))),
     ("str.strip_suffix", Lib::Pure(|a, _| Ok(Value::option(string(a, 0)?.strip_suffix(string(a, 1)?).map(Value::str))))),
-    ("str.upper", Lib::Pure(|a, _| Ok(Value::str(string(a, 0)?.to_uppercase())))),
-    ("str.lower", Lib::Pure(|a, _| Ok(Value::str(string(a, 0)?.to_lowercase())))),
+    ("str.upper", Lib::Pure(|a, _| case(a, true))),
+    ("str.lower", Lib::Pure(|a, _| case(a, false))),
     ("str.contains", Lib::Pure(|a, _| Ok(Value::Bool(string(a, 0)?.contains(string(a, 1)?))))),
     ("str.starts_with", Lib::Pure(|a, _| Ok(Value::Bool(string(a, 0)?.starts_with(string(a, 1)?))))),
     ("str.ends_with", Lib::Pure(|a, _| Ok(Value::Bool(string(a, 0)?.ends_with(string(a, 1)?))))),
@@ -43,7 +43,7 @@ pub const TABLE: Table = &[
             Ok(Value::option(text.find(string(a, 1)?).map(|at| Value::Int(text[..at].chars().count() as i64))))
         }),
     ),
-    ("str.replace", Lib::Pure(|a, _| replace(string(a, 0)?, string(a, 1)?, string(a, 2)?))),
+    ("str.replace", Lib::Pure(|a, _| replace(a))),
     (
         "str.repeat",
         Lib::Pure(|a, _| {
@@ -86,6 +86,27 @@ pub fn char_value(c: char) -> Value {
     static ASCII: OnceLock<Vec<Arc<str>>> = OnceLock::new();
     let ascii = ASCII.get_or_init(|| (0..128u8).map(|b| Arc::from(char::from(b).encode_utf8(&mut [0; 4]) as &str)).collect());
     Value::Str(ascii.get(c as usize).cloned().unwrap_or_else(|| Arc::from(c.encode_utf8(&mut [0; 4]) as &str)))
+}
+
+/// A text in capital or in small letters. One of ASCII keeps its length: it is handed back itself when no letter changes, and is
+/// changed in the place where it will stay when one does. Any other text is made by Rust, and then copied to its place.
+fn case(args: &[Value], capital: bool) -> Res {
+    let text = string(args, 0)?;
+    let other = || Value::str(if capital { text.to_uppercase() } else { text.to_lowercase() });
+    if !text.is_ascii() {
+        return Ok(other());
+    }
+    let changes = |byte: u8| if capital { byte.is_ascii_lowercase() } else { byte.is_ascii_uppercase() };
+    if !text.as_bytes().chunks(255).any(|part| tally(part, changes) > 0) {
+        return Ok(arg(args, 0)?.clone());
+    }
+    let mut out: Arc<str> = Arc::from(text);
+    match Arc::get_mut(&mut out) {
+        Some(letters) if capital => letters.make_ascii_uppercase(),
+        Some(letters) => letters.make_ascii_lowercase(),
+        None => return Ok(other()),
+    }
+    Ok(Value::Str(out))
 }
 
 /// The text itself, without a copy, when the function changes nothing.
@@ -317,9 +338,14 @@ fn tally_pairs(bytes: &[u8], like: impl Fn(u8, u8) -> bool) -> usize {
     pairs.map(|(before, after)| before.iter().zip(after).map(|(a, b)| u8::from(like(*a, *b))).sum::<u8>() as usize).sum()
 }
 
-fn replace(text: &str, old: &str, new: &str) -> Result<Value, Error> {
+fn replace(args: &[Value]) -> Result<Value, Error> {
+    let (text, old, new) = (string(args, 0)?, string(args, 1)?, string(args, 2)?);
     if new.len() > old.len() && text.len().saturating_mul(new.len() + 1) > MAX_BYTES {
         room(text.len().saturating_add(text.matches(old).count().saturating_mul(new.len() - old.len())))?;
+    }
+    // Without one to replace, the text itself is the answer and nothing is copied.
+    if !text.contains(old) {
+        return Ok(arg(args, 0)?.clone());
     }
     Ok(Value::str(text.replace(old, new)))
 }
