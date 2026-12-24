@@ -37,6 +37,7 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - Of several runs in one project folder, only one writes at a time. Before, two that changed the same file at once could overwrite each other, and both said that it worked.
 - `tanda undo` takes back the right run also after the clock was set back.
 - A `save()` that finds a file changed by another program drops all changes since the last one, and says so. Before, every later `save()` could fail too.
+- A file that was moved could be lost when the run was killed in that moment and others followed. Now it has its new name before the old one goes, and a run that was cut in the middle stays in `.tanda/undo` until `tanda undo` takes it back.
 - `tanda undo` also takes back runs that moved or copied a file larger than 1 MB, and, after a crash, what a started program did to files of the run. A folder comes back with its rights.
 - Programs that were started also end when `tanda` is stopped twice or killed, as far as the system can do it. SPEC section 6 says how far.
 - After many `save()`, the output has one line for a file that was moved and changed in between.

@@ -177,7 +177,9 @@ also for changes from before a `try` around it. The program sees the disk as it 
   other items may have done half of their changes.
 - With `--plan` it writes nothing, and the diffs show all changes at the end. In a `test` nothing becomes final, and everything is taken back when the test ends. In both, an error in a `try` still goes back only to the last `save()`.
 - In the MCP server it is the same as in the command. A program inside of another one (`tanda-embed`) asks its host, which may refuse it.
-- After a crash or a power cut, also in the middle of a `save()`, every file is whole: as before that `save()` or as after it. Some files may be the one and some the other, and `tanda undo` takes that `save()` back. A temporary file, `.tanda-tmp-` and numbers, may stay beside them. From the first `save()` on, a
+- After a crash or a power cut, also in the middle of a `save()`, every file is whole: as before that `save()`, as after it, or as it was written for a program that was started in between. Some files may be the one and some the other. A file that moves to a free name is
+  there before the old name goes. Only a path that changes its kind in one `save()`, such as a folder or a link that becomes a file, can be missing for a moment. `tanda undo` takes all of that `save()` back. While `.tanda/undo` has the
+  only copy of something from such a run, the run stays there, beside the last 20 and the 200 MB, and the next run that writes says so in a note. Nothing else limits their number. A temporary file, `.tanda-tmp-` and numbers, may stay beside them. From the first `save()` on, a
   run waits for the disk at each step, so that this holds for a power cut too. A run that never calls it does not wait, and there it holds for a crash of the program.
 - After a `save()` the program keeps nothing of what it wrote, so it can be called without end. Without it, every change stays in memory until the end.
 

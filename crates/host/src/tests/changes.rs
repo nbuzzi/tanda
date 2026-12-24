@@ -1057,7 +1057,7 @@ fn the_lines_of_many_saves_agree_with_the_disk() {
             let (x, y) = (names[pick(4)], names[pick(4)]);
             let _ = match pick(6) {
                 0 => p.call("write", &[x, &format!("{step}\n")]),
-                1 | 2 | 3 => p.call("rename", &[x, y]),
+                1..=3 => p.call("rename", &[x, y]),
                 4 => p.call("remove", &[x]),
                 _ => p.call("save", &[]),
             };
@@ -1219,4 +1219,213 @@ fn copies_on_a_disk_that_rounds_times_are_good_copies() {
     p.undo();
     assert_eq!(p.tree(), first);
     disk::trouble::OTHER_DISK.set(false);
+}
+
+/// Ends the run at this place of what `f` does. Gives false when it came to its end before that.
+fn cut_at(p: &Project, at: usize, f: impl FnOnce()) -> bool {
+    use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+    let mut left = at;
+    disk::trouble::BEFORE.set(Some(Box::new(move || match left {
+        0 => resume_unwind(Box::new("cut")),
+        _ => left -= 1,
+    })));
+    let done = catch_unwind(AssertUnwindSafe(f));
+    disk::trouble::BEFORE.set(None);
+    if let Err(why) = &done {
+        assert_eq!(why.downcast_ref(), Some(&"cut"));
+        p.host.change().cut();
+    }
+    done.is_err()
+}
+
+/// Without the temporary files, which may stay
+fn whole(p: &Project) -> BTreeMap<String, String> {
+    p.tree().into_iter().filter(|(name, _)| !name.contains(disk::TEMP)).collect()
+}
+
+/// Other saves, which push old runs out
+fn saves(p: &mut Project, count: usize) -> Vec<String> {
+    p.again(|_| {});
+    for i in 0..count {
+        p.ok("write", &["other", &format!("other {i}")]);
+        p.ok("save", &[]);
+    }
+    p.host.printed()
+}
+
+type Steps = &'static [&'static [&'static str]];
+const CHANGES: [Steps; 7] = [
+    &[&["rename", "a", "b"]],
+    &[&["rename", "d", "e"]],
+    &[&["write", "a", "new"], &["remove", "d/x"]],
+    &[&["remove", "a"], &["write", "a/in", "new"]],
+    &[&["remove_all", "d"], &["write", "d", "new"]],
+    &[&["rename", "a", "t"], &["rename", "c", "a"], &["rename", "t", "c"]],
+    &[&["rename", "a", "n/b"], &["rename", "d/x", "a"], &["write", "d/x", "new"]],
+];
+const BEFORE: [(&str, &str); 4] = [("a", "text of a"), ("c", "text of c"), ("d/x", "text of x"), ("d/in/y", "text of y")];
+
+#[test]
+fn a_moved_file_is_always_under_one_of_its_names() {
+    for (steps, moved) in [(CHANGES[0], &["a"][..]), (CHANGES[1], &["d/x", "d/in/y"])] {
+        for at in 0.. {
+            let p = Project::new(&BEFORE);
+            steps.iter().for_each(|step| drop(p.ok(step[0], &step[1..])));
+            let cut = cut_at(&p, at, || drop(p.ok("save", &[])));
+            let now = whole(&p);
+            for name in moved {
+                let text = format!("{:?}", BEFORE.iter().find(|(n, _)| n == name).unwrap().1);
+                assert!(now.values().any(|v| v.ends_with(&text)), "{name} is gone, cut at {at}: {now:?}");
+            }
+            if !cut {
+                break;
+            }
+        }
+    }
+}
+
+#[test]
+fn a_run_that_was_cut_stays_until_undo_takes_it_back() {
+    let mut stayed = 0;
+    for steps in CHANGES {
+        let end = {
+            let p = Project::new(&BEFORE);
+            steps.iter().for_each(|step| drop(p.ok(step[0], &step[1..])));
+            p.commit();
+            whole(&p)
+        };
+        for at in 0.. {
+            let mut p = Project::new(&BEFORE);
+            let first = whole(&p);
+            steps.iter().for_each(|step| drop(p.ok(step[0], &step[1..])));
+            if !cut_at(&p, at, || drop(p.ok("save", &[]))) {
+                break;
+            }
+            let after = whole(&p);
+            let said = saves(&mut p, 25);
+            if after == end || after == first {
+                assert_eq!(said, [""; 0], "{steps:?} cut at {at}");
+                continue;
+            }
+            stayed += usize::from(!said.is_empty());
+            let mut undone = 0;
+            while whole(&p) != first {
+                match undo(&p.root, &|| Ok(())) {
+                    Ok(_) => undone += 1,
+                    // Then every old text is still there.
+                    Err(e) => {
+                        assert_eq!(e.msg, "there is no run to take back");
+                        let now = whole(&p);
+                        let there = |text: &str| now.values().any(|v| v.ends_with(&format!("{text:?}")));
+                        assert!(said.is_empty() && BEFORE.iter().all(|(_, text)| there(text)), "{steps:?} cut at {at}: {now:?}");
+                        break;
+                    }
+                }
+                // The first of the 25 is gone, so `other` stays.
+                if undone == 20 {
+                    fs::remove_file(p.root.join("other")).unwrap();
+                }
+            }
+        }
+    }
+    assert!(stayed > 10, "{stayed}");
+}
+
+/// `a` and `c` belong together, and the run ends when only `a` is written.
+fn cut_between(p: &Project, text: &str) {
+    p.ok("write", &["a", text]);
+    p.ok("write", &["c", text]);
+    let (file, want) = (p.root.join("a"), text.to_string());
+    disk::trouble::BEFORE.set(Some(Box::new(move || {
+        if fs::read_to_string(&file).is_ok_and(|now| now == want) {
+            std::panic::resume_unwind(Box::new("cut"));
+        }
+    })));
+    let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| p.call("save", &[])));
+    disk::trouble::BEFORE.set(None);
+    assert!(done.is_err() && p.disk("a") == text && p.disk("c") != text);
+    p.host.change().cut();
+}
+
+#[test]
+fn a_cut_run_survives_the_limit_of_bytes_and_later_changes_of_its_files() {
+    let mut p = Project::new(&BEFORE);
+    cut_between(&p, "new");
+    for i in 0..3 {
+        let run = format!(".tanda/undo/{:020}-1/journal.json", 4_102_444_800_000_000_000u64 + i);
+        put(&p.root.join(run), br#"{"entries":[],"later":[],"bytes":150000000,"dropped":false}"#);
+    }
+    p.again(|_| {});
+    for i in 0..10 {
+        p.ok("write", &["a", &format!("{i}")]);
+        p.ok("save", &[]);
+    }
+    let said = p.host.printed();
+    assert!(said.len() == 1 && said[0].contains("1 run was cut") && said[0].contains("tanda undo"), "{said:?}");
+    assert_eq!(numbers(&p.root).len(), 12, "one of the large ones, the 10 and the cut one");
+    // It is said once, and not by each run.
+    assert_eq!(saves(&mut p, 1), [""; 0]);
+    for _ in 0..12 {
+        undo(&p.root, &|| Ok(())).unwrap();
+    }
+    assert_eq!(p.disk("a"), "new");
+    p.undo();
+    assert_eq!((p.disk("a"), p.disk("c")), ("text of a".into(), "text of c".into()));
+}
+
+#[test]
+fn undo_says_where_the_old_contents_of_a_cut_run_are() {
+    let p = Project::new(&BEFORE);
+    cut_between(&p, "new");
+    put(&p.root.join("a"), b"by hand");
+    let e = undo(&p.root, &|| Ok(())).unwrap_err();
+    let (_, place) = e.msg.split_once("old contents are here: ").unwrap_or_else(|| panic!("{e}"));
+    let (place, rest) = place.split_once(" (a)").unwrap();
+    assert_eq!(p.disk(place), "text of a");
+    assert!(rest.contains("copy") && rest.contains("delete"), "{e}");
+}
+
+#[test]
+fn runs_that_are_cut_again_and_again_all_stay() {
+    let mut p = Project::new(&BEFORE);
+    for i in 0..30 {
+        cut_between(&p, &format!("new {i}"));
+        p.again(|_| {});
+    }
+    let said = saves(&mut p, 1);
+    assert!(said.len() == 1 && said[0].contains("30 runs were cut") && said[0].contains(" KB"), "{said:?}");
+    p.undo();
+    for i in (0..30).rev() {
+        assert_eq!(p.disk("a"), format!("new {i}"));
+        p.undo();
+    }
+    assert_eq!(p.disk("a"), "text of a");
+}
+
+#[test]
+fn an_undo_that_is_cut_loses_nothing() {
+    for steps in CHANGES {
+        for at in 0.. {
+            let mut p = Project::new(&BEFORE);
+            let first = whole(&p);
+            steps.iter().for_each(|step| drop(p.ok(step[0], &step[1..])));
+            p.commit();
+            let written = whole(&p);
+            if !cut_at(&p, at, || drop(p.undo())) {
+                assert_eq!(whole(&p), first);
+                assert!(at > 1, "{at}");
+                break;
+            }
+            let after = whole(&p);
+            if after == first || after == written {
+                continue;
+            }
+            // Later runs do not push it out, and then it goes on.
+            saves(&mut p, 25);
+            (0..20).for_each(|_| drop(p.undo()));
+            fs::remove_file(p.root.join("other")).unwrap();
+            let _ = undo(&p.root, &|| Ok(()));
+            assert_eq!(whole(&p), first, "{steps:?} cut at {at}: {after:?}");
+        }
+    }
 }

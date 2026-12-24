@@ -629,6 +629,29 @@ mod signals {
         assert_eq!(session.end(), 0);
     }
 
+    /// The only copy of a file moves from one name to the other, and the run is killed at any moment.
+    #[test]
+    fn a_killed_run_loses_no_file() {
+        let dir = project();
+        let text = "the only copy\n".repeat(20000);
+        put(dir.path(), "d/a", &text);
+        let code = "needs write\nloop { if exists(\"d\") { rename(\"d\", \"e\"); } else { rename(\"e\", \"d\"); } save(); write(\"up\", \"\"); save(); remove(\"up\"); }";
+        for round in 0..12 {
+            let _ = std::fs::remove_file(dir.path().join("up"));
+            let mut child = stays(dir.path(), code);
+            wait_for(&dir.path().join("up"));
+            std::thread::sleep(Duration::from_millis(round * 5));
+            child.kill().unwrap();
+            child.wait().unwrap();
+            let there = |name: &str| std::fs::read_to_string(dir.path().join(name)).is_ok_and(|now| now == text);
+            assert!(there("d/a") || there("e/a"), "round {round}");
+            let more = "needs write\nfor i in 1..=25 { write(\"other\", f\"{i}\"); save(); }\nif exists(\"d/a\") && exists(\"e/a\") { remove_all(\"e\"); }\nif !exists(\"d/a\") && exists(\"d\") { remove_all(\"d\"); }";
+            let done = tanda(dir.path(), &["-e", more]);
+            assert_eq!(done.code, 0, "{}", done.err);
+            assert!(there("d/a") || there("e/a"), "round {round}, after more saves");
+        }
+    }
+
     /// Two files that only change together, and the run is killed at any moment.
     #[test]
     fn a_killed_run_leaves_whole_files_and_undo_works() {

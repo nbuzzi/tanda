@@ -815,14 +815,13 @@ impl Tree {
         };
         let raws = self.history.drain(..).filter_map(|e| if let Event::Flush { raws, .. } = e { Some(raws) } else { None });
         let raws: Vec<Raw> = raws.flatten().collect();
-        let changes;
-        if self.run.lasting {
+        let changes = if self.run.lasting {
             // One list for the whole run
             self.note_saved(raws);
-            changes = self.saved();
+            self.saved()
         } else {
-            changes = self.changes(raws);
-        }
+            self.changes(raws)
+        };
         self.nodes.clear();
         self.base.clear();
         let mut note = self.run.finish();
