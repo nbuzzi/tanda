@@ -16,7 +16,6 @@ tanda-vm = { path = "crates/vm" }
 tanda-std = { path = "crates/std" }
 tanda-ffi = { path = "crates/ffi" }
 tanda-host = { path = "crates/host" }
-tanda-embed = { path = "crates/embed" }
 indexmap = "2"
 serde_json = { version = "1", features = ["preserve_order"] }
 
