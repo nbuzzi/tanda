@@ -275,3 +275,4 @@ A quote begins a lifetime only in a type, after `&` or between `<` and `>`, beca
 - Programs that need the place while a part of it is lent, such as enemies that look at each other: then reading it could give the old value.
 - A program whose copies pass the limit, or start slowly because of them: then the interpreter shares them.
 - A library that has to call methods of types it does not know: section 5.
+- Programs with thousands of generic functions that call each other in a chain. With 8,000 of them and the need at the end of the chain, checking took 13.6 s, and 0.6 s in the other order, measured once: what was found out goes round once for each step of the chain. Then the functions are looked at in the order of their calls.

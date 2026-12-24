@@ -584,6 +584,10 @@ impl Cx<'_> {
             || builtins::ALL.iter().any(|b| {
                 b.name.split_once('.').is_some_and(|(_, n)| n == name || builtins::SAME.iter().any(|(o, same)| *o == name && *same == n))
             });
+        if let (true, Some(A::Lambda { .. })) = (is_method, args.first().map(|a| &a.kind)) {
+            // What it is for was forgotten.
+            return self.error("C010", at, format!("{name} is a method: write xs.{name}{rest} for what xs is here"));
+        }
         if let (true, Some(first)) = (is_method, args.first()) {
             let recv = self.as_receiver(first.plain().span);
             let rest: Vec<&str> = args[1..].iter().map(|a| self.text(a.span)).collect();

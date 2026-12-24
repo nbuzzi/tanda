@@ -418,7 +418,7 @@ fn one_mistake_is_one_message() {
     // Two that have nothing to do with each other are two.
     assert_eq!(errors("let a: Int = \"x\"; let b: Str = 1; a").len(), 2);
     // A message is one line, also when it quotes several.
-    has("let n = map(|x| {\n  x + 1\n})", &["map is a method: write (|x| { x + 1 }).map()"]);
+    has("let n = map(|x| {\n  x + 1\n})", &["map is a method: write xs.map(|x| { x + 1 }) for what xs is here"]);
     // Not more than ten
     let many: String = (0..50).map(|i| format!("let a{i}: Int = \"x\";\n")).collect();
     assert_eq!(errors(&many).len(), 10);
@@ -512,6 +512,22 @@ fn a_repair_does_not_change_the_result() {
         ("[1, 2].each(|x| { x += 1; }); i", "-"),
         ("[1, 2].map(|x| { x += 1; x })", "[2, 3]"),
         ("let ys = [1]; ys.push(2); ys", "[1, 2]"),
+        // Calls that have no place to give: a copy, when the function looks at it
+        ("fn total(ns: [Int]) -> Int { let mut s = 0; while ns.len() > 0 { s += ns.pop().or(0); } s }\ntotal([1, 2, 3])", "6"),
+        ("fn total(ns: [Int]) -> Int { let mut s = 0; while ns.len() > 0 { s += ns.pop().or(0); } s }\n[[1], [2, 3]].map(total)", "[1, 5]"),
+        ("fn total(ns: [Int]) -> Int { ns.push(4); ns.sum() }\n[[1], [2, 3]].map(|n| total(n))", "[5, 9]"),
+        ("fn total(ns: [Int]) -> Int { ns.push(4); ns.sum() }\nlet ys = [1]; let f = || total(ys); (f(), ys)", "(5, [1])"),
+        ("fn total(ns: [Int]) -> Int { ns.push(4); ns.sum() }\nlet ys = [1, 2]; (total(ys[1..]), ys)", "(6, [1, 2])"),
+        ("impl Foe { fn left(self, n: Int) -> Int { self.life -= n; self.life } }\nFoe { life: 9 }.left(2)", "7"),
+        ("impl Foe { fn left(&self, n: Int) -> Int { self.life -= n; self.life } }\nxs.map(|f| f.left(2))", "[3, 5]"),
+        ("impl Foe { fn left(self) -> Int { self.life -= 1; self.life } }\nxs.map(Foe::left)", "[4, 6]"),
+        // Both ways, or a change that nobody sees
+        ("fn total(ns: [Int]) -> Int { ns.push(4); ns.sum() }\nlet mut ys = [1]; (total(ys), total([1]), ys)", "-"),
+        ("fn put(ns: [Int]) { ns.push(4); }\nput([1]); 1", "-"),
+        ("impl Foe { fn left(self) { self.life -= 1; } }\nFoe { life: 9 }.left(); 1", "-"),
+        // Only places, also through a loop and another function
+        ("fn put(ns: [Int]) { ns.push(4); }\nfn twice(ns: [Int]) { put(ns); put(ns); }\nlet ys = [1]; twice(ys); ys", "[1, 4, 4]"),
+        ("fn put(ns: [Int]) { ns.push(4); }\nlet ys = [[1], [2]]; for y in ys { put(y); } ys", "[[1, 4], [2, 4]]"),
     ] {
         let mut text = format!("{foes}{source}");
         let mut first = true;
@@ -528,7 +544,7 @@ fn a_repair_does_not_change_the_result() {
             text.replace_range(fix.span.start as usize..fix.span.end as usize, &fix.text);
         }
     }
-    assert_eq!(repaired, 12);
+    assert_eq!(repaired, 22);
 }
 
 #[test]
@@ -542,4 +558,23 @@ fn what_a_repair_cannot_know_is_said() {
         "let xs = [1]; let mut out = [0]; for x in xs { x += 1; out.push(x); }",
         &["C030", "write &mut before what for goes over, to change that, or let mut x = x; to change a copy"],
     );
+}
+
+/// The programs of the command, whose answers are written down
+#[test]
+fn the_repairs_of_the_cases() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../cli/tests/binary/cases");
+    let mut seen = 0;
+    for file in std::fs::read_dir(dir).unwrap() {
+        let text = std::fs::read_to_string(file.unwrap().path()).unwrap().replace("\r\n", "\n");
+        for part in text.split("\n=== ") {
+            let code = part.split_once('\n').map_or("", |(_, rest)| rest.split("\n--- ").next().unwrap());
+            // Other files are not here.
+            if !code.contains("use \"") {
+                common::mends(code);
+                seen += 1;
+            }
+        }
+    }
+    assert!(seen > 100, "{seen}");
 }

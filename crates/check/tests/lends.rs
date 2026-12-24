@@ -274,3 +274,19 @@ fn a_name_can_hide_its_own_place() {
     has("let mut p = (1, 2); let p = &mut p.0; p = 5;", &["C030", "p is a copy of p.0", "give it another name"]);
     repair("let mut t = Some(1); if let Some(t) = t { t += 1; } t", "let mut t = Some(1); if let Some(t) = &mut t { t += 1; } t");
 }
+
+/// Parts that nothing can lend get no repair, whether the mark is there or not.
+#[test]
+fn json_has_no_parts_that_are_lent() {
+    let j = "let mut j: Json = {a: [1, 2]};";
+    for source in [
+        format!("{j} for x in &mut j.a {{ x = 3; }} j"),
+        format!("{j} for x in j.a {{ x = 3; }} j"),
+        format!("{j} for x in j.a.iter_mut() {{ x = 3; }} j"),
+        format!("{j} let mut i = 0; for x in j.a {{ x = 3; i += 1; }} j"),
+    ] {
+        let said = error(&source);
+        assert!(said.contains("x is a copy: Json has no parts that for lends, so write j.a[i] = ...") && !said.contains("fix:"), "{said}");
+    }
+    is(&format!("{j} for i in 0..j.a.list().len() {{ j.a[i] = 3; }} j"), "{\"a\": [3, 3]}");
+}

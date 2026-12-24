@@ -225,7 +225,7 @@ e.life -= 3;
 let f = &mut xs[0];
 f.hit();
 --- 2
-C030 2:69 self cannot change: write &mut self fix: &mut
+C030 2:69 self cannot change: write &mut self to change the caller's, or mut self to change a copy fix: &mut
 impl Player { fn hit(&mut self) { self.life -= 1; } fn lose(self) { self.life -= 1; } }
 C030 5:1 e is a copy of xs[0], there are no references: write xs[0] here fix: xs[0]
 e.life -= 3;

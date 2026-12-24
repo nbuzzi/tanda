@@ -417,17 +417,26 @@ impl Cx<'_> {
     }
 
     /// A name that has the value of a place, and cannot change because its head has no mark.
-    pub fn could_be_lent(&mut self, head: &Head, pat: &Pat, from: usize) {
+    /// `over` is the type of what a `for` goes over.
+    pub fn could_be_lent(&mut self, head: &Head, pat: &Pat, from: usize, over: Option<&Type>) {
         let mut slots = vec![];
         let mut rest = pat;
         if let (Pat::Tuple(pats), true) = (pat, head.counts) {
             rest = pats.last().unwrap_or(pat);
         }
         slots_of(rest, &mut slots);
+        let place = self.text(head.place.span).to_string();
+        let json = over == Some(&Type::Json);
         let (at, text) = head.repair;
         let mark = if text.ends_with("mut ") { "&mut" } else { text.trim_start_matches('.').trim_end_matches("()") };
         for local in &mut self.frame().locals[from..] {
-            if slots.contains(&local.slot) {
+            if slots.contains(&local.slot) && json {
+                let why = format!("is a copy: Json has no parts that for lends, so write {place}[i] = ... with the position or key");
+                local.why = Some((format!("{why}, or let mut {0} = {0}; to change a copy", local.name), None));
+            } else if slots.contains(&local.slot) && head.marked {
+                // Its mark is there, and what is wrong with the place was said.
+                local.why = Some((format!("is a copy: {place} has no parts that can be lent"), None));
+            } else if slots.contains(&local.slot) {
                 let what = match local.origin {
                     Origin::Case(_) => "what match looks at",
                     _ => "what for goes over",

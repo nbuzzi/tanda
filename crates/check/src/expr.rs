@@ -358,6 +358,7 @@ impl Cx<'_> {
                     Some(head) if head.marked => self.over_place(head, iter),
                     _ => (self.expr(iter, None), None),
                 };
+                let over = self.shallow(&iter.ty);
                 let (iter, item) = if let Type::Var(_) = self.known(&iter.ty) {
                     let (item, at) = (self.fresh(), iter.span);
                     (self.later(Job::Each(iter), item.clone(), at), item)
@@ -370,7 +371,7 @@ impl Cx<'_> {
                 let turn = match (&head, lending) {
                     (Some(head), Some(id)) => Some(self.turns(id, head, &pat, mark)),
                     (Some(head), None) if matches!(self.shallow(&iter.ty), Type::List(_) | Type::Map(..)) => {
-                        self.could_be_lent(head, &pat, mark);
+                        self.could_be_lent(head, &pat, mark, Some(&over));
                         None
                     }
                     _ => None,
@@ -453,7 +454,7 @@ impl Cx<'_> {
     fn case(&mut self, head: Option<&Head>, lending: Option<usize>, pat: &Pat, from: usize) -> Option<usize> {
         let head = head?;
         if lending.is_none() {
-            self.could_be_lent(head, pat, from);
+            self.could_be_lent(head, pat, from, None);
         }
         lending.map(|id| self.arm(id, head, pat, from))
     }
@@ -1575,8 +1576,12 @@ impl Cx<'_> {
                 let from = if before("&") { at.start - 1 } else { at.start };
                 return diag.fix(Span { start: from, end: at.start }, "mut ");
             }
-            let diag = Diag::new("C030", span, "self cannot change: write &mut self");
-            return diag.fix(insert(at.start), if before("&") { "mut " } else { "&mut " });
+            let from = if before("&") { at.start - 1 } else { at.start };
+            let copy = Fix { span: Span { start: from, end: at.start }, text: "mut ".into() };
+            let lent = if before("&") { "mut " } else { "&mut " };
+            self.doubts.push(Doubt { at: span, name: at, kind: uses::Kind::Lent(copy) });
+            let msg = "self cannot change: write &mut self to change the caller's, or mut self to change a copy";
+            return Diag::new("C030", span, msg).fix(insert(at.start), lent);
         }
         let ty = self.full(&local.ty);
         let after = |rest: &str| format!("{name} is a parameter and cannot change: write {rest}");
@@ -1600,6 +1605,8 @@ impl Cx<'_> {
         let rest = self.text(Span { start: at.end, end: local.param_of.map_or(at.end, |body| body.start) });
         let gap = rest.len() - rest.trim_start_matches([':', ' ']).len();
         let lent = rest[gap..].starts_with('&');
+        let copy = Fix { span: insert(at.start), text: "mut ".into() };
+        self.doubts.push(Doubt { at: span, name: at, kind: uses::Kind::Lent(copy) });
         diag.fix(insert(at.end + gap as u32 + u32::from(lent)), if lent { "mut " } else { "&mut " })
     }
 

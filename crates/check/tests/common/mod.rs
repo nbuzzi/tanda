@@ -92,7 +92,40 @@ pub fn gives(source: &str) -> String {
 pub fn errors(source: &str) -> Vec<Diag> {
     match tanda_check::check(&parse(source), source) {
         Ok(_) => panic!("accepted:\n{source}"),
+        Err(d) => {
+            mends(source);
+            d
+        }
+    }
+}
+
+/// What is wrong with a text, whether the parser or the checker says it
+fn wrong(source: &str) -> Vec<Diag> {
+    match tanda_syntax::parse(source) {
+        Ok(p) => tanda_check::check(&p, source).err().unwrap_or_default(),
         Err(d) => d,
+    }
+}
+
+/// Each repair leads somewhere: the text after it, and after those that it asks for, is accepted or has fewer mistakes.
+pub fn mends(source: &str) {
+    let all = wrong(source);
+    for d in &all {
+        let Some(mut fix) = d.fix.clone() else { continue };
+        assert!(!fix.text.is_empty(), "{}: a repair that only takes away\n{source}", d.msg);
+        // Behind a mistyped name there may be another mistake.
+        if d.msg.contains("did you mean") {
+            continue;
+        }
+        let (mut text, mut left) = (source.to_string(), vec![]);
+        for _ in 0..12 {
+            text.replace_range(fix.span.start as usize..fix.span.end as usize, &fix.text);
+            left = wrong(&text);
+            let Some(next) = left.iter().find_map(|d| d.fix.clone()) else { break };
+            fix = next;
+        }
+        let (before, after) = (render(&all, source), render(&left, &text));
+        assert!(left.len() < all.len(), "the repair of \"{}\" leads nowhere\n{before}\n---\n{after}\n{text}", d.msg);
     }
 }
 

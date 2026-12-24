@@ -1,9 +1,9 @@
 //! Where names are read and changed. It is looked at only when a program is refused: a repair must not give a program that is accepted
 //! and does something else than its author meant.
-use crate::expr::root;
+use crate::expr::{is_place, root};
 use std::collections::{HashMap, HashSet};
 use tanda_core::ast::{Block, Expr, ExprKind as A, FnDecl, Part, Pat, PatKind, Program, Stmt};
-use tanda_core::{Diag, Span};
+use tanda_core::{builtins, Diag, Fix, Span};
 
 /// A repair that is only right when the name is used in a certain way
 pub struct Doubt {
@@ -21,6 +21,20 @@ pub enum Kind {
     Copy(Option<String>),
     /// The repair changes the place that the value is from. Whoever reads the name afterwards may want a copy.
     Part,
+    /// The repair makes the parameter one with `&mut`. Then every call needs a place, and the function is no value any more. This repair
+    /// makes it a copy that can change.
+    Lent(Fix),
+}
+
+/// What a function is given somewhere
+struct Given<'p> {
+    name: &'p str,
+    /// After a dot, where only the type says which function it is
+    dotted: bool,
+    /// `f(x)`, and not `T::f(x)`
+    bare: bool,
+    /// For each argument whether it is a place that can change. None when the function is used as a value.
+    places: Option<Vec<bool>>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -58,6 +72,12 @@ struct Uses<'p> {
     into: Option<Span>,
     /// Names of a `let`, with the uses in its value
     lets: HashMap<Span, std::ops::Range<usize>>,
+    given: Vec<Given<'p>>,
+    /// Names that never lead to a place: parameters of lambdas, and parts of a value
+    values: HashSet<Span>,
+    /// How many lambdas are around the beginning of a name
+    depth: HashMap<Span, usize>,
+    contract: bool,
 }
 
 /// Takes back the repairs that the use of a name speaks against. `changed` are the names that the checker saw as the place of a change.
@@ -80,6 +100,17 @@ pub fn weigh(p: &Program, doubts: &[Doubt], changed: &HashSet<Span>, errors: &mu
                 better.clone()
             }
             Kind::Part if uses.read_later(doubt.name, bind) => None,
+            Kind::Lent(copy) => {
+                let (place, value) = given(p, &uses.given, doubt.name);
+                if !value {
+                    continue;
+                }
+                // The copy is meant when nobody has a place for the change and the function looks at it.
+                let seen = uses.read_later(doubt.name, bind) || uses.of(doubt.name).any(|(_, u)| u.what == What::Change(true));
+                let fix = (!place && seen).then(|| copy.clone());
+                errors.iter_mut().filter(|d| d.code == "C030" && d.span == doubt.at).for_each(|d| d.fix.clone_from(&fix));
+                continue;
+            }
             _ => continue,
         };
         for diag in errors.iter_mut().filter(|d| d.code == "C030" && d.span == doubt.at) {
@@ -95,6 +126,23 @@ pub fn weigh(p: &Program, doubts: &[Doubt], changed: &HashSet<Span>, errors: &mu
             }
         }
     }
+}
+
+/// Whether some call gives this parameter a place, and whether something gives it only a value.
+fn given(p: &Program, all: &[Given], param: Span) -> (bool, bool) {
+    let found = p.funcs.iter().find_map(|f| f.params.iter().position(|(name, _)| name.span == param).map(|i| (f, i)));
+    let Some((func, index)) = found else { return (false, false) };
+    let name = func.name.text.as_str();
+    let twins = p.funcs.iter().filter(|f| f.name.text == name).count() > 1
+        || builtins::ALL.iter().any(|b| b.name.split_once('.').is_some_and(|(_, n)| n == name));
+    let (mut place, mut value) = (false, false);
+    for one in all.iter().filter(|g| g.name == name && (g.dotted || g.bare == func.of.is_none())) {
+        let is = one.places.as_ref().is_some_and(|places| places.get(index).copied().unwrap_or(true));
+        // It may be the function of another type.
+        place |= is || one.dotted && twins;
+        value |= !is;
+    }
+    (place, value)
 }
 
 /// Do both happen in one loop, that began after the name of `bind`? Then each comes after the other.
@@ -148,6 +196,7 @@ impl<'p> Uses<'p> {
 
     fn bind(&mut self, text: &'p str, at: Span) {
         self.known.push((text, at));
+        self.depth.insert(at, self.lambdas);
         self.push(text, at, What::Bind);
     }
 
@@ -162,10 +211,46 @@ impl<'p> Uses<'p> {
 
     fn func(&mut self, f: &'p FnDecl) {
         f.params.iter().for_each(|(name, _)| self.bind(&name.text, name.span));
+        self.contract = true;
         f.requires.iter().for_each(|e| self.expr(e, What::Read, false));
+        self.contract = false;
         self.block(&f.body, f.result.is_none());
+        self.contract = true;
         f.ensures.iter().for_each(|e| self.expr(e, What::Read, false));
+        self.contract = false;
         self.known.clear();
+    }
+
+    /// The names of a pattern, which are parts of this
+    fn parts(&mut self, pat: &'p Pat, of: &Expr) {
+        let mut of = of.plain();
+        while let A::Method { recv, name, .. } = &of.kind {
+            if !matches!(name.text.as_str(), "iter" | "iter_mut" | "values" | "values_mut" | "enumerate") {
+                break;
+            }
+            of = recv.plain();
+        }
+        let (place, from) = (self.leads(of), self.known.len());
+        self.pat(pat);
+        if !place {
+            self.values.extend(self.known[from..].iter().map(|(_, span)| *span));
+        }
+    }
+
+    /// Is it a place that a repair can make one that changes?
+    fn leads(&self, e: &Expr) -> bool {
+        let e = e.plain();
+        let name = root(e);
+        let of = self.known.iter().rev().find(|(n, _)| *n == name).map(|(_, span)| *span);
+        is_place(e) && !self.contract && of.is_some_and(|of| !self.values.contains(&of) && self.depth.get(&of) == Some(&self.lambdas))
+    }
+
+    fn give(&mut self, name: &'p str, dotted: bool, bare: bool, args: Option<Vec<&Expr>>) {
+        if bare && self.known.iter().any(|(n, _)| *n == name) {
+            return;
+        }
+        let places = args.map(|args| args.iter().map(|e| self.leads(e)).collect());
+        self.given.push(Given { name, dotted, bare, places });
     }
 
     /// What happens again, or at another time
@@ -206,8 +291,12 @@ impl<'p> Uses<'p> {
     /// `what` happens to the place that this is. `dropped`: nobody uses the value.
     fn expr(&mut self, e: &'p Expr, what: What, dropped: bool) {
         match &e.kind {
-            A::Unit | A::Bool(_) | A::Int(_) | A::Float(_) | A::Str(_) | A::Path(..) | A::Break | A::Continue => {}
-            A::Name(name) => self.push(name, e.span, what),
+            A::Unit | A::Bool(_) | A::Int(_) | A::Float(_) | A::Str(_) | A::Break | A::Continue => {}
+            A::Path(_, name) => self.give(&name.text, false, false, None),
+            A::Name(name) => {
+                self.give(name, false, true, None);
+                self.push(name, e.span, what);
+            }
             A::Field(of, _) | A::TupleField(of, _) => self.expr(of, what, false),
             A::Index(of, index) => {
                 self.expr(index, What::Read, false);
@@ -222,12 +311,20 @@ impl<'p> Uses<'p> {
                 self.into = outer;
                 self.expr(place, What::Change(false), false);
             }
-            A::Method { recv, args, .. } => {
+            A::Method { recv, name, args, .. } => {
+                self.give(&name.text, true, false, Some([&**recv].into_iter().chain(args).collect()));
                 self.all(args);
                 self.expr(recv, What::Called(!dropped), false);
             }
             A::Call { func, args, .. } => {
-                self.expr(func, What::Read, false);
+                match &func.kind {
+                    A::Name(name) => {
+                        self.give(name, false, true, Some(args.iter().collect()));
+                        self.push(name, func.span, What::Read);
+                    }
+                    A::Path(_, name) => self.give(&name.text, false, false, Some(args.iter().collect())),
+                    _ => self.expr(func, What::Read, false),
+                }
                 for arg in args {
                     match &arg.kind {
                         A::Lent(place) => self.expr(place, What::Change(!dropped), false),
@@ -260,7 +357,7 @@ impl<'p> Uses<'p> {
             A::IfLet { pat, value, then, other } => {
                 self.expr(value, What::Read, false);
                 let mark = self.known.len();
-                self.pat(pat);
+                self.parts(pat, value);
                 self.block(then, dropped);
                 self.known.truncate(mark);
                 other.iter().for_each(|e| self.expr(e, What::Read, dropped));
@@ -269,7 +366,7 @@ impl<'p> Uses<'p> {
                 self.expr(value, What::Read, false);
                 for arm in arms {
                     let mark = self.known.len();
-                    self.pat(&arm.pat);
+                    self.parts(&arm.pat, value);
                     self.all(&arm.guard);
                     self.expr(&arm.body, What::Read, dropped);
                     self.known.truncate(mark);
@@ -282,7 +379,7 @@ impl<'p> Uses<'p> {
             A::For { pat, iter, body } => {
                 self.expr(iter, What::Read, false);
                 self.turn(|me| {
-                    me.pat(pat);
+                    me.parts(pat, iter);
                     me.block(body, true);
                 });
             }
@@ -290,7 +387,9 @@ impl<'p> Uses<'p> {
             A::Return(value) => self.all(value.as_deref()),
             A::Lambda { params, body } => self.turn(|me| {
                 me.lambdas += 1;
+                let from = me.known.len();
                 params.iter().for_each(|(pat, _)| me.pat(pat));
+                me.values.extend(me.known[from..].iter().map(|(_, span)| *span));
                 me.expr(body, What::Read, false);
                 me.lambdas -= 1;
             }),
