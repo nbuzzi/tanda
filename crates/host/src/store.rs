@@ -1472,7 +1472,10 @@ pub fn undo<T>(root: &Path, going: Going, look: impl FnOnce(&[Undone]) -> T) -> 
                 let mut msg = format!("{NOTHING}{}", why.join(", and "));
                 let copies: Vec<String> = foreign.iter().filter_map(|e| copy_of(root, &run.folder, journal, e)).collect();
                 if !copies.is_empty() {
-                    msg.push_str(&format!("; what they wrote is here: {}", copies.join(", ")));
+                    msg.push_str(&format!(
+                        "; what they wrote is here: {}, until 20 more runs have written or the runs measure more than 200 MB together",
+                        copies.join(", ")
+                    ));
                 }
                 // This never gets better, so it is not in the way of older runs after it was said once.
                 if !foreign.is_empty() {

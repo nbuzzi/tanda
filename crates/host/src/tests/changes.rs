@@ -3300,13 +3300,17 @@ fn undo_does_not_go_behind_an_edit_that_the_run_wrote_over() {
         .flat_map(|old| [false, true].map(|again| (*old, again)))
         .flat_map(|(old, again)| ["never", "before", "after", "both"].map(|reads| (old, again, reads)))
     {
-        for change in ["write", "append", "edit", "remove", "rename", "folder"] {
-            for edited in [Some("A by hand"), None] {
-                if edited.is_none() && (matches!(change, "edit" | "remove" | "rename") || ["after", "both"].contains(&reads)) {
+        for change in ["write", "append", "edit", "remove", "rename", "folder", "copy", "onto"] {
+            // Without and with something to write before the second program
+            for (edited, pending) in [(Some("A by hand"), false), (Some("A by hand"), true), (None, false), (None, true)] {
+                if edited.is_none() && (matches!(change, "edit" | "remove" | "rename" | "copy") || ["after", "both"].contains(&reads)) {
                     continue;
                 }
-                let at = format!("{old:?} {again} {reads} {change} {edited:?}");
-                let p = Project::new(&old.map(|old| ("p", old)).into_iter().chain([("other", "0")]).collect::<Vec<_>>());
+                if change == "copy" && reads != "before" {
+                    continue; // it leaves the edit as it is
+                }
+                let at = format!("{old:?} {again} {reads} {change} {edited:?} {pending}");
+                let p = Project::new(&old.map(|old| ("p", old)).into_iter().chain([("other", "0"), ("more", "0")]).collect::<Vec<_>>());
                 p.ok("write", &["p", "A"]);
                 program(&p, || ());
                 if ["before", "both"].contains(&reads) {
@@ -3316,7 +3320,9 @@ fn undo_does_not_go_behind_an_edit_that_the_run_wrote_over() {
                     Some(text) => put(&p.root.join("p"), text.as_bytes()),
                     None => fs::remove_file(p.root.join("p")).unwrap(),
                 }
-                p.ok("write", &["other", "1"]);
+                if pending {
+                    p.ok("write", &["other", "1"]);
+                }
                 if again {
                     program(&p, || ());
                 }
@@ -3327,7 +3333,10 @@ fn undo_does_not_go_behind_an_edit_that_the_run_wrote_over() {
                     "write" | "append" => p.call(change, &["p", "C"]),
                     "edit" => p.call("edit", &["p", "A", "C"]),
                     "remove" => p.call("remove", &["p"]),
-                    "rename" => p.call("rename", &["p", "q"]),
+                    "rename" | "copy" => p.call(change, &["p", "q"]),
+                    "onto" => p
+                        .call("rename", &["more", "p"])
+                        .or_else(|_| p.call("remove", &["p"]).and_then(|_| p.call("rename", &["more", "p"]))),
                     _ if edited.is_some() => p.call("remove", &["p"]).and_then(|_| p.call("write", &["p/x", "C"])),
                     _ => p.call("write", &["p/x", "C"]),
                 };
@@ -3489,4 +3498,61 @@ fn a_run_that_wrote_over_an_edit_is_not_in_the_way_of_older_ones() {
     p.commit();
     taken_back(&p).unwrap();
     assert_eq!(p.disk("p"), "C");
+}
+
+/// A run fails after its own program changed a file, as a formatter does. Nobody else was there, so undo gives the text from before.
+#[test]
+fn what_a_program_made_of_a_file_can_be_undone_after_an_error() {
+    for old in [Some("0"), None] {
+        for saved in [false, true] {
+            for by_hand in [false, true] {
+                let at = format!("{old:?} {saved} {by_hand}");
+                let mut p = Project::new(&old.map(|old| ("p", old)).into_iter().chain([("other", "0")]).collect::<Vec<_>>());
+                if saved {
+                    p.ok("write", &["other", "1"]);
+                    p.ok("save", &[]);
+                }
+                p.ok("write", &["p", "A"]);
+                program(&p, || put(&p.root.join("p"), b"formatted"));
+                if by_hand {
+                    put(&p.root.join("p"), b"by hand");
+                }
+                assert!(p.host.take_back().unwrap_err().msg.contains("p (changed since)"), "{at}");
+                p.again(|_| {});
+                let done = taken_back(&p);
+                if by_hand {
+                    // Of a new file there is no old text, so nothing waits.
+                    let e = done.map(Option::unwrap_or_default).unwrap_or_else(|e| e);
+                    let named = e.contains("this changed after the run: p") && e.contains("old contents are here: .tanda/undo/");
+                    assert_eq!((named, p.disk("p")), (old.is_some(), "by hand".into()), "{at}: {e}");
+                    continue;
+                }
+                assert_eq!((done, p.there("p").then(|| p.disk("p")).as_deref()), (Ok(None), old), "{at}");
+                assert_eq!(p.disk("other"), if saved { "1" } else { "0" }, "{at}");
+                assert_eq!((undo_all(&p), p.disk("other")), (usize::from(saved), "0".into()), "{at}");
+            }
+        }
+    }
+}
+
+/// What the program read before the edit stays known through more than one program, and when a `try` catches the error.
+#[test]
+fn an_edit_is_not_overwritten_after_two_programs_or_in_a_try() {
+    for programs in [1, 2, 3] {
+        let p = Project::new(&[("p", "0")]);
+        p.ok("write", &["p", "A"]);
+        program(&p, || ());
+        p.ok("read", &["p"]);
+        put(&p.root.join("p"), b"by hand");
+        (0..programs).for_each(|_| program(&p, || ()));
+        let start = p.host.savepoint();
+        p.fails("R010", "p was changed by someone else", "write", &["p", "C"]);
+        p.host.rollback(start).unwrap();
+        // Now the program knows it.
+        assert_eq!(p.text("p"), "by hand");
+        p.ok("append", &["p", " and more"]);
+        p.commit();
+        let e = taken_back(&p).unwrap_err();
+        assert_eq!((kept(&p, &e).as_deref(), p.disk("p")), (Some("by hand"), "by hand and more".into()), "{e}");
+    }
 }
