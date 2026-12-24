@@ -436,7 +436,7 @@ impl Tree {
         self.write_all(true)?;
         if let Some(edited) = self.run.look_before() {
             let flushed = self.history[events..].iter().find_map(|e| if let Event::Flush { base, .. } = e { Some(base) } else { None });
-            let seen = |at: &PathBuf| self.base.get(at).or(flushed?.get(at)).cloned();
+            let seen = |at: &PathBuf| self.base.get(at).or_else(|| flushed.and_then(|base| base.get(at))).cloned();
             self.stale = edited
                 .iter()
                 .filter_map(|path| seen(&key(path)).filter(|seal| !seal.holds(path).unwrap_or(false)).map(|seal| (key(path), seal)))

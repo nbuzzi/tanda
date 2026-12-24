@@ -589,7 +589,14 @@ pub fn undo<T>(root: &Path, look: impl FnOnce(&[Undone]) -> T) -> Result<T, Erro
             _ => None,
         };
         let copies: Vec<String> = foreign.iter().filter_map(copy).collect();
-        let kept = if copies.is_empty() { String::new() } else { format!("; what they wrote is here: {}", copies.join(", ")) };
+        let kept = if copies.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "; what they wrote is here: {}, until 20 more runs have written or the runs measure more than 200 MB together",
+                copies.join(", ")
+            )
+        };
         return fail(format!("nothing was taken back, because {}{kept}", why.join(", and ")));
     }
     let damaged =

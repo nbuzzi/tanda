@@ -517,13 +517,17 @@ fn undo_does_not_go_behind_an_edit_that_the_run_wrote_over() {
         .flat_map(|old| [false, true].map(|again| (*old, again)))
         .flat_map(|(old, again)| ["never", "before", "after", "both"].map(|reads| (old, again, reads)))
     {
-        for change in ["write", "append", "edit", "remove", "rename", "folder"] {
-            for edited in [Some("A by hand"), None] {
-                if edited.is_none() && (matches!(change, "edit" | "remove" | "rename") || ["after", "both"].contains(&reads)) {
+        for change in ["write", "append", "edit", "remove", "rename", "folder", "copy", "onto"] {
+            // Without and with something to write before the second program
+            for (edited, pending) in [(Some("A by hand"), false), (Some("A by hand"), true), (None, false), (None, true)] {
+                if edited.is_none() && (matches!(change, "edit" | "remove" | "rename" | "copy") || ["after", "both"].contains(&reads)) {
                     continue;
                 }
-                let at = format!("{old:?} {again} {reads} {change} {edited:?}");
-                let p = Project::new(&old.map(|old| ("p", old)).into_iter().chain([("other", "0")]).collect::<Vec<_>>());
+                if change == "copy" && reads != "before" {
+                    continue; // it leaves the edit as it is
+                }
+                let at = format!("{old:?} {again} {reads} {change} {edited:?} {pending}");
+                let p = Project::new(&old.map(|old| ("p", old)).into_iter().chain([("other", "0"), ("more", "0")]).collect::<Vec<_>>());
                 p.ok("write", &["p", "A"]);
                 program(&p, || ());
                 if ["before", "both"].contains(&reads) {
@@ -533,7 +537,9 @@ fn undo_does_not_go_behind_an_edit_that_the_run_wrote_over() {
                     Some(text) => put(&p.root.join("p"), text.as_bytes()),
                     None => fs::remove_file(p.root.join("p")).unwrap(),
                 }
-                p.ok("write", &["other", "1"]);
+                if pending {
+                    p.ok("write", &["other", "1"]);
+                }
                 if again {
                     program(&p, || ());
                 }
@@ -544,7 +550,10 @@ fn undo_does_not_go_behind_an_edit_that_the_run_wrote_over() {
                     "write" | "append" => p.call(change, &["p", "C"]),
                     "edit" => p.call("edit", &["p", "A", "C"]),
                     "remove" => p.call("remove", &["p"]),
-                    "rename" => p.call("rename", &["p", "q"]),
+                    "rename" | "copy" => p.call(change, &["p", "q"]),
+                    "onto" => p
+                        .call("rename", &["more", "p"])
+                        .or_else(|_| p.call("remove", &["p"]).and_then(|_| p.call("rename", &["more", "p"]))),
                     _ if edited.is_some() => p.call("remove", &["p"]).and_then(|_| p.call("write", &["p/x", "C"])),
                     _ => p.call("write", &["p/x", "C"]),
                 };
