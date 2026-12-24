@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { after, afterEach, before, test } from "node:test";
 import { chromium } from "playwright-core";
-import { serve } from "./server.mjs";
+import { headersFor, serve } from "./server.mjs";
 
 const axe = readFileSync(createRequire(import.meta.url).resolve("axe-core/axe.min.js"), "utf8");
 const pictures = process.env.PICTURES;
@@ -40,7 +40,9 @@ async function begin({ theme, ...options } = {}) {
 }
 
 const NEW = ["/tools/", "/apis/", "/desktop-apps/", "/games/", "/examples/", "/ide/", "/vscode/", "/roadmap/"];
-const PAGES = ["/", "/compare/", "/benchmarks/", "/status/", "/install/", "/first-program/", ...NEW];
+// And one or two of each kind: long text, tables, many listings, the playground.
+const KINDS = ["/why/", "/tour/", "/data/", "/effects/", "/type-system/", "/from-python/", "/builtins/", "/error-codes/", "/playground/"];
+const PAGES = ["/", "/compare/", "/benchmarks/", "/status/", "/install/", "/first-program/", ...NEW, ...KINDS];
 for (const theme of ["light", "dark"]) {
   for (const width of [390, 768, 1440]) {
     test(`pages fit and can be read by all: ${theme}, ${width}`, async () => {
@@ -99,6 +101,7 @@ test("the theme that was chosen is there from the first moment and stays, on a p
 const answer = (text) => page.waitForFunction((text) => [...document.querySelectorAll(".try .answer")].some((e) => e.checkVisibility() && e.textContent.includes(text)), text);
 
 test("the programs of the front page run, and give what the page shows", async () => {
+  site.asked.length = 0;
   for (const path of ["/", "/es/"]) {
     await begin();
     await page.goto(site.url + path);
@@ -156,7 +159,7 @@ test("the examples can be searched and picked by topic, open in the playground, 
   for (const [base, word, only] of [["", "snake", "The rules of a snake"], ["/es", "PAGINA web", "Una página web desde una tabla"]]) {
     await begin();
     await page.goto(`${site.url}${base}/examples/`);
-    const items = page.locator("example-gallery li:visible h3");
+    const items = page.locator("example-gallery li:visible h2");
     const all = await items.count();
     assert.ok(all > 25, `${all} examples`);
     await page.locator('example-gallery [type="search"]').fill(word);
@@ -184,4 +187,45 @@ test("the examples can be searched and picked by topic, open in the playground, 
   await page.goto(`${site.url}/examples/`);
   assert.ok((await page.locator("example-gallery li:visible").count()) > 25);
   assert.ok(!(await page.locator("example-gallery form").isVisible()));
+});
+
+test("a phone has a menu on the pages without a sidebar, also without JavaScript", async () => {
+  for (const javaScriptEnabled of [true, false]) {
+    for (const path of ["/", "/es/", "/compare/", "/es/examples/", "/playground/"]) {
+      await begin({ viewport: { width: 390, height: 844 }, javaScriptEnabled });
+      await page.goto(site.url + path);
+      const menu = page.locator("header details.menu");
+      const links = menu.locator("a");
+      assert.ok(!(await links.first().isVisible()));
+      await menu.locator("summary").click();
+      assert.ok((await links.count()) >= 7);
+      for (const link of await links.all()) {
+        const box = await link.boundingBox();
+        assert.ok(box.x >= 0 && box.x + box.width <= 390 && box.height >= 40, await link.innerText());
+      }
+      assert.equal(await links.last().getAttribute("href"), path.startsWith("/es/") ? path.slice(3) : `/es${path}`);
+      assert.equal(await links.last().getAttribute("lang"), path.startsWith("/es/") ? "en" : "es");
+      if (javaScriptEnabled) {
+        if (pictures && path === "/es/") await page.screenshot({ path: join(pictures, "site-menu.png") });
+        await page.keyboard.press("Escape");
+        assert.ok(!(await links.first().isVisible()));
+        assert.ok(await menu.locator("summary").evaluate((e) => e === document.activeElement));
+        await page.keyboard.press("Enter");
+        assert.ok(await links.first().isVisible());
+      }
+      await links.nth(2).click();
+      await page.waitForURL(`${site.url}${path.startsWith("/es/") ? "/es" : ""}/tools/`);
+    }
+  }
+});
+
+test("the host sends what the playground needs and nothing that opens more", () => {
+  const page = headersFor("/es/playground/");
+  assert.equal(page["X-Content-Type-Options"], "nosniff");
+  assert.equal(page["Content-Security-Policy"], "frame-ancestors 'none'");
+  assert.equal(page["Cache-Control"], undefined);
+  const worker = headersFor("/_astro/worker-abc.js");
+  assert.equal(worker["Content-Security-Policy"], "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'");
+  assert.match(worker["Cache-Control"], /immutable/);
+  for (const headers of [page, worker]) assert.ok(!Object.keys(headers).some((name) => /^Access-Control/i.test(name)));
 });

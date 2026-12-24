@@ -90,7 +90,7 @@ A host without Rust has three ways:
 
 The build writes a policy into each page (`src/lib/csp.mjs`): scripts only from the site itself or named by their hash. When a page gets an inline script, there is nothing to do. `wasm-unsafe-eval` is there for the search. The
 playground needs it only in its worker, whose policy is the one that the host sends with that file. A host that sends a policy in its headers needs `script-src 'self' 'wasm-unsafe-eval'` and `connect-src 'self'` for `/_astro/worker-*.js`.
-What cannot be written into a page, such as `frame-ancestors`, belongs in the headers of the host.
+What cannot be written into a page, such as `frame-ancestors`, is in the headers of `vercel.json`, with the policy of the worker and how long files with a hash are kept. The tests of the pages send the same headers.
 
 ## What is made by a program
 
