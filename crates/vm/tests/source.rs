@@ -173,3 +173,31 @@ fn a_place_inside_of_a_variable_has_the_same_limits() {
         assert_eq!(end.map_or_else(|error| error.to_string(), |value| format!("{value:?}")), want, "{source}");
     }
 }
+
+/// Every way to make data has the same limit: 256 lists and maps inside of each other, an empty one too.
+#[test]
+fn every_way_to_data_counts_the_levels_in_the_same_way() {
+    let data = "fn deep(n: Int) -> Json { let e: [Int] = []; let mut j: Json = e; for i in 1..n { j = [j]; } j }
+enum E { A(Json), B(Json, Int) }
+fn text(n: Int) -> Str { \"[\".repeat(n) + \"]\".repeat(n) }
+fn half(n: Int) -> Str { \"x: &a \" + text(100) + \"\\ny: \" + \"[\".repeat(n - 101) + \"*a\" + \"]\".repeat(n - 101) }\n";
+    for (way, name) in [
+        ("deep(@)", "deep"),
+        ("text(@).json()", "json"),
+        ("half(@).yaml()", "an anchor of yaml"),
+        ("{ let r = {j: Some(deep(@ - 1))}; r }", "a record"),
+        ("{ let r = {j: Some(1), k: deep(@ - 1)}; r }", "a field that is data already"),
+        ("{ let t = (1, deep(@ - 1), None); t }", "a tuple"),
+        ("{ let r = E::A(deep(@ - 1)); r }", "a variant"),
+        ("{ let r = E::B(deep(@ - 2), 1); r }", "a variant with two values"),
+        ("{ let r: Result<Json, Int> = Ok(deep(@ - 1)); r }", "Ok"),
+        ("{ let r = {(1): deep(@ - 1)}; r }", "a map"),
+    ] {
+        let run = |n: usize| show(&format!("{data}let j: Json = {}; str(j).len() > 500", way.replace('@', &n.to_string())));
+        assert_eq!(run(256), "true", "{name}");
+        assert!(run(257).starts_with("R009 "), "{name}: {}", run(257));
+    }
+    // Text is written up to the same level.
+    let write = |n: usize| show(&format!("{data}let r = {{j: deep({n})}}; r.to_json().len() > 500"));
+    assert_eq!((write(255).as_str(), &write(256)[..5]), ("true", "R009 "));
+}

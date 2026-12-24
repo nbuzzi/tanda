@@ -2,12 +2,12 @@
 //!
 //! `no`, `on`, dates and `1_000` are text, and so is `007`, whose zeros would be lost as a number. Keys are always text, as they are
 //! written. Anchors and `<<` work. A key twice, a second document and tags for own types are errors.
-use crate::{bad, quote, show, MAX_DEPTH, MAX_ITEMS};
+use crate::{bad, quote, show, MAX_ITEMS};
 use indexmap::map::Entry;
 use std::collections::HashMap;
 use std::str::Chars;
 use std::sync::Arc;
-use tanda_core::value::{Key, Map};
+use tanda_core::value::{Key, Map, MAX_LEVELS};
 use tanda_core::{Error, Value};
 use yaml_rust2::parser::{Event, Parser, Tag};
 use yaml_rust2::scanner::{Marker, ScanError, TScalarStyle};
@@ -57,8 +57,8 @@ impl Reader<'_> {
         self.parser.next_token().map_err(|e: ScanError| at(e.marker(), e.info()))
     }
 
+    /// `depth` is how many lists and maps are around it.
     fn node(&mut self, (event, mark): (Event, Marker), depth: usize) -> Result<Value, Error> {
-        self.reach(depth)?;
         let (before, outer) = (self.nodes, std::mem::replace(&mut self.deepest, depth));
         self.grow(1)?;
         let (value, anchor) = match event {
@@ -73,6 +73,7 @@ impl Reader<'_> {
             Event::Scalar(text, style, anchor, tag) => (scalar(text, style, tag).map_err(|e| at(&mark, &e))?, anchor),
             Event::SequenceStart(anchor, tag) => {
                 plain_tag(tag, "seq").map_err(|e| at(&mark, &e))?;
+                self.reach(depth + 1)?;
                 let mut items = vec![];
                 loop {
                     let next = self.next()?;
@@ -84,6 +85,7 @@ impl Reader<'_> {
             }
             Event::MappingStart(anchor, tag) => {
                 plain_tag(tag, "map").map_err(|e| at(&mark, &e))?;
+                self.reach(depth + 1)?;
                 (self.map(depth)?, anchor)
             }
             _ => return Err(at(&mark, "expected a value")),
@@ -96,9 +98,10 @@ impl Reader<'_> {
         Ok(value)
     }
 
+    /// So many lists and maps are inside of each other here.
     fn reach(&mut self, depth: usize) -> Result<(), Error> {
-        if depth > MAX_DEPTH {
-            return Err(Error::new("R009", format!("YAML nested deeper than {MAX_DEPTH} levels")));
+        if depth > MAX_LEVELS {
+            return Err(Error::new("R009", format!("YAML nested deeper than {MAX_LEVELS} levels")));
         }
         self.deepest = self.deepest.max(depth);
         Ok(())

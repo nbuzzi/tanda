@@ -2,12 +2,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use tanda_core::types::{EnumType, Shape};
-use tanda_core::value::Key;
+use tanda_core::value::{Key, MAX_LEVELS};
 use tanda_core::{Error, Type, Value};
 use tanda_vm::Limits;
-
-/// Levels of Json data, as for data that a program makes
-const MAX_NESTED: usize = 256;
 
 /// The structs and enums in the signatures of a program
 pub struct Names {
@@ -182,14 +179,14 @@ struct Data {
 
 impl Data {
     fn new() -> Data {
-        Data { left: MAX_NESTED, known: HashMap::new() }
+        Data { left: MAX_LEVELS, known: HashMap::new() }
     }
 }
 
 /// Is it Json data that a program could have? Gives its levels.
 fn json(value: &Value, limits: &Limits, data: &mut Data) -> Result<usize, Wrong> {
     size(value, limits)?;
-    let deep = || Wrong::limit(format!("data nested more than {MAX_NESTED} levels"));
+    let deep = || Wrong::limit(format!("data nested more than {MAX_LEVELS} levels"));
     let (place, shared) = match value {
         Value::Null | Value::Bool(_) | Value::Int(_) | Value::Str(_) => return Ok(0),
         Value::Float(x) if x.is_finite() => return Ok(0),

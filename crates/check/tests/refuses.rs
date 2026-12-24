@@ -324,3 +324,27 @@ fn one_mistake_is_one_message() {
     let many: String = (0..50).map(|i| format!("let a{i}: Int = \"x\";\n")).collect();
     assert_eq!(errors(&many).len(), 10);
 }
+
+/// A constant can be made from others, again and again. It never gets deeper or larger than what may be written.
+#[test]
+fn constants_have_an_end() {
+    let chain = |n: usize, ty: &str, each: &str| {
+        let more: String = (1..=n).map(|i| format!("const A{i}{ty} = {};\n", each.replace('X', &format!("A{}", i - 1)))).collect();
+        format!("const A0{ty} = {};\n{more}A{n}", if ty == ": Str" { "\"0123456789abcdef\"" } else { "1" })
+    };
+    let deep = "a constant with more than 256 values inside of each other";
+    has(&chain(257, ": Json", "[X]"), &["C023", "data nested deeper than 256 levels"]);
+    has(&chain(257, ": Json", "{a: X}"), &["C023", "data nested deeper than 256 levels"]);
+    has(&chain(130, ": Json", "[[X]]"), &["C023", "data nested deeper than 256 levels"]);
+    has(&chain(257, "", "[X]"), &["C023", deep]);
+    has(&chain(257, "", "(X, 1)"), &["C023", deep]);
+    for (ty, each) in [(": Json", "[X, X]"), (": Json", "{a: X, b: X}"), ("", "[X, X]"), ("", "(X, X)")] {
+        has(&chain(30, ty, each), &["C023", "a constant with more than 1000000 values"]);
+        common::ok(&chain(15, ty, each));
+    }
+    has(&chain(30, ": Str", "X + X"), &["C023", "a constant with more than 1000000 bytes"]);
+    has(&chain(30, ": [Int]", "X + X").replace("= 1;", "= [1];"), &["C023", "a constant with more than 1000000 values"]);
+    common::ok(&chain(256, ": Json", "[X]"));
+    // What is made from a wrong constant is not wrong as well.
+    has("const A = 1 / 0\nconst B = A + 1\nconst C: Json = [B, -A]\nC", &["C023", "division by zero"]);
+}
