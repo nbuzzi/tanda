@@ -900,6 +900,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "tanda-embed"
+version = "0.2.0"
+dependencies = [
+ "tanda-check",
+ "tanda-core",
+ "tanda-syntax",
+ "tanda-vm",
+]
+
+[[package]]
 name = "tanda-host"
 version = "0.2.0"
 dependencies = [

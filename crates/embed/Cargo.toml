@@ -1,0 +1,11 @@
+[package]
+name = "tanda-embed"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tanda-core.workspace = true
+tanda-syntax.workspace = true
+tanda-check.workspace = true
+tanda-vm.workspace = true

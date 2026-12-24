@@ -145,6 +145,12 @@ fn numbers() {
     for x in [f64::NAN, f64::INFINITY, 9.223372036854776e18] {
         assert!(error("float.floor", &[f(x)]).starts_with("R001"));
     }
+    // The exact bits are in `tests/floats.rs`. Here only that each name has its function, with the arguments in their order.
+    assert_eq!(call("float.pow", &[f(2.0), f(-3.0)]), f(0.125));
+    assert_eq!(call("float.sin", &[f(1.0)]), f(0.8414709848078965));
+    assert_eq!(call("float.cos", &[f(1.0)]), f(0.5403023058681398));
+    assert_eq!(call("float.atan2", &[f(1.0), f(-2.0)]), f(2.677945044588987));
+    assert!(error("float.atan2", &[f(1.0), i(2)]).starts_with("R004 expected Float, found Int"));
     assert_eq!(call("float.fixed", &[f(1.005), i(1)]), s("1.0"));
     assert_eq!(call("float.fixed", &[f(2.0), i(0)]), s("2"));
     assert!(error("float.fixed", &[f(1.0), i(-1)]).starts_with("R001"));
@@ -787,6 +793,13 @@ fn yaml_without_surprises() {
     assert!(yaml("a: [1").unwrap_err().msg.starts_with("YAML "));
     assert!(yaml("[a]: 1").unwrap_err().msg.contains("a key has to be text"));
     assert!(yaml("a: &a [*a]").unwrap_err().msg.contains("anchor"));
+    // Each anchor alone is not deep. A program would crash with what they make together.
+    let deep = |levels: usize| {
+        let (open, close) = ("[".repeat(levels), "]".repeat(levels));
+        yaml(&format!("- &a [1]\n- &b {open}*a{close}\n- &c [[2], {open}*b{close}, 3]"))
+    };
+    assert!(deep(125).is_ok());
+    assert_eq!(deep(128).unwrap_err().code, "R009");
     let bomb: String = (1..12).map(|n| format!("a{n}: &a{n} [{}]\n", vec![format!("*a{}", n - 1); 10].join(","))).collect();
     assert_eq!(yaml(&format!("a0: &a0 [{}]\n{bomb}", ["x"; 10].join(","))).unwrap_err().code, "R009");
     assert_eq!(yaml(&"[".repeat(5000)).unwrap_err().to_string(), "R004 YAML 1:256: recursion limit exceeded");

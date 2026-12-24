@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/syntax", "crates/check", "crates/vm", "crates/std", "crates/host", "crates/cli", "crates/lsp", "crates/ir", "crates/rt", "crates/lower", "crates/opt", "crates/x64", "crates/native"]
+members = ["crates/core", "crates/syntax", "crates/check", "crates/vm", "crates/std", "crates/host", "crates/embed", "crates/cli", "crates/lsp", "crates/ir", "crates/rt", "crates/lower", "crates/opt", "crates/x64", "crates/native"]
 
 [workspace.package]
 version = "0.2.0"
@@ -21,6 +21,7 @@ tanda-lower = { path = "crates/lower" }
 tanda-opt = { path = "crates/opt" }
 tanda-x64 = { path = "crates/x64" }
 tanda-native = { path = "crates/native" }
+tanda-embed = { path = "crates/embed" }
 indexmap = "2"
 serde_json = { version = "1", features = ["preserve_order"] }
 

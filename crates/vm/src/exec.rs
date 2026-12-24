@@ -22,13 +22,15 @@ pub struct Vm<'a> {
     pub until: Option<Instant>,
     /// Calls that are open around this run, with its own when it is one of `par_map`
     pub depth: usize,
-    /// It already is one of several threads
-    pub worker: bool,
+    /// It has only this thread: it already is one of several, or the caller wants no others
+    worker: bool,
+    /// How many `par_map` may still run inside of each other. Each of them takes room on the stack of the thread.
+    pub maps: usize,
     /// Steps until the next look at the clock
     left: u64,
     /// Steps that the limit allows after those
     rest: u64,
-    text: String,
+    pub text: String,
 }
 
 struct Frame<'a> {
@@ -49,7 +51,17 @@ struct Handler {
 impl<'a> Vm<'a> {
     pub fn new(code: &'a Code, host: &'a dyn Host, limits: &'a Limits, until: Option<Instant>) -> Self {
         let left = limits.steps.min(LOOK);
-        Vm { code, host, limits, until, depth: 0, worker: false, left, rest: limits.steps - left, text: String::new() }
+        Vm { code, host, limits, until, depth: 0, worker: false, maps: usize::MAX, left, rest: limits.steps - left, text: String::new() }
+    }
+
+    /// From here on it starts no threads, and lets this many `par_map` run inside of each other.
+    pub fn alone(&mut self, maps: usize) {
+        self.worker = true;
+        self.maps = maps;
+    }
+
+    pub fn is_alone(&self) -> bool {
+        self.worker
     }
 
     /// The steps that were counted so far. When the limit was passed, this is the limit.
@@ -525,12 +537,11 @@ impl<'a> Vm<'a> {
                         _ => Ok(value),
                     }
                 });
-                self.hurry(cost);
-                let result = match (result, call.builtin.name) {
-                    (Ok(value), "json.set") => nested(&root).map(|()| value),
-                    (result, _) => result,
-                };
                 r!(slot) = root;
+                if let (Ok(_), "json.set") = (&result, call.builtin.name) {
+                    nested(&regs[start as usize + 1], inside(&call.path) + 1, &mut cost)?;
+                }
+                self.hurry(cost);
                 let value = result?;
                 if call.cost != Cost::Free {
                     let args = &regs[start as usize..start as usize + call.args];
@@ -647,13 +658,11 @@ impl<'a> Vm<'a> {
                 let value = take_value(&mut r!(v));
                 let mut root = take_value(&mut r!(slot));
                 let mut cost = 0;
-                let mut result = set(&mut root, path, *op, value, regs, &mut cost);
-                if *json && result.is_ok() {
-                    result = nested(&root);
-                }
+                let deep = json.map_or(Ok(()), |above| nested(&value, above, &mut cost));
+                let result = set(&mut root, path, *op, value, regs, &mut cost);
                 self.hurry(cost);
                 r!(slot) = root;
-                result?;
+                result.and(deep)?;
             }
             Op::Range { d, a, b, inclusive } => {
                 let (from, to) = (int_of(&r!(a))?, int_of(&r!(b))?);
@@ -666,9 +675,13 @@ impl<'a> Vm<'a> {
             Op::ToJson { d, a, convert } => {
                 let mut value = take_value(&mut r!(a));
                 if convert {
+                    // It refuses what is too deep.
                     value = tanda_std::to_data(value)?;
+                } else {
+                    let mut cost = 0;
+                    nested(&value, 0, &mut cost)?;
+                    self.hurry(cost);
                 }
-                nested(&value)?;
                 r!(d) = value;
             }
             Op::Join { d, parts } => {

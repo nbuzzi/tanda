@@ -8,6 +8,7 @@ use tanda_core::{Error, Type, Value};
 
 mod basic;
 mod csv;
+pub mod floats;
 mod format;
 mod json;
 mod lists;
