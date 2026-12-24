@@ -50,6 +50,10 @@ for (const theme of ["light", "dark"]) {
       for (const path of PAGES.flatMap((path) => [path, `/es${path}`])) {
         await page.goto(site.url + path);
         await page.evaluate(() => document.fonts.ready);
+        // What is far below is not laid out yet. While axe goes through the page, places would move under it.
+        await page.evaluate(() => {
+          for (const element of document.querySelectorAll("main *")) if (getComputedStyle(element).contentVisibility === "auto") element.style.contentVisibility = "visible";
+        });
         // Listings that scroll get their place in the order of the keyboard from a script, when the page has nothing else to do.
         await page.waitForTimeout(400);
         const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
