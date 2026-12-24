@@ -12,7 +12,7 @@ use tanda_core::open::{number, Kind};
 use tanda_core::value::Blob;
 use tanda_core::window::Word;
 use tanda_core::{Effect, Error, Value};
-use tanda_sound::{Play, Player, Remote, Sound, Tone, Voice, Wave, MAX_SAMPLES, RATE};
+use tanda_sound::{Play, Player, Remote, Size, Sound, Tone, Voice, Wav, Wave, MAX_SAMPLES, RATE};
 
 /// So many sounds may be in memory at once in one run,
 pub const MAX_SOUNDS: usize = 1000;
@@ -25,27 +25,38 @@ const PIECE: usize = RATE as usize / 10;
 const LOOK: Duration = Duration::from_millis(5);
 
 /// What the sounds of a run take
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Used {
     sounds: usize,
     pub bytes: usize,
     milliseconds: u64,
 }
 
-/// One sound, as a part of what a run may have. That is given back with it.
-struct Clip {
-    sound: Sound,
-    milliseconds: u64,
+/// A part of what a run may have. It is given back when this goes.
+struct Share {
+    size: Size,
     used: Arc<Mutex<Used>>,
 }
 
-impl Drop for Clip {
+impl Share {
+    fn milliseconds(size: &Size) -> u64 {
+        (size.seconds * 1000.0).ceil() as u64
+    }
+}
+
+impl Drop for Share {
     fn drop(&mut self) {
         let mut used = lock(&self.used);
         used.sounds -= 1;
-        used.bytes -= self.sound.bytes();
-        used.milliseconds -= self.milliseconds;
+        used.bytes -= self.size.bytes;
+        used.milliseconds -= Share::milliseconds(&self.size);
     }
+}
+
+/// One sound. Its memory goes first, and then its part is given back.
+struct Clip {
+    sound: Sound,
+    _share: Share,
 }
 
 #[derive(Default)]
@@ -109,12 +120,13 @@ fn volume(args: &[Value]) -> Result<f64, Error> {
 impl LocalHost {
     pub(crate) fn sound(&self, args: &[Value]) -> Result<Value, Error> {
         let Some(Value::Bytes(bytes)) = args.first() else { return Err(wrong()) };
-        let sound = Sound::from_wav(bytes).map_err(|e| {
+        let no_sound = |e: tanda_sound::Error| {
             // A sample has at least one byte, so only then it can be the number of samples.
             let limit = matches!(e, tanda_sound::Error::Limit(_)) && bytes.len() > MAX_SAMPLES;
             Error::new(if limit { "R009" } else { "R004" }, e.to_string())
-        })?;
-        self.clip(sound)
+        };
+        let wav = Wav::read(bytes).map_err(no_sound)?;
+        self.clip(wav.size(), || wav.sound().map_err(no_sound))
     }
 
     pub(crate) fn tone(&self, args: &[Value]) -> Result<Value, Error> {
@@ -124,35 +136,35 @@ impl LocalHost {
             "noise" => Wave::Noise,
             other => return Err(Word::Wave.error(other)),
         };
-        self.clip(Sound::tone(Tone::new(wave, float(args, 1)?, float(args, 2)?)).map_err(number_wrong)?)
+        let tone = Tone::new(wave, float(args, 1)?, float(args, 2)?);
+        self.clip(tone.size().map_err(number_wrong)?, || Sound::tone(tone).map_err(number_wrong))
     }
 
-    fn clip(&self, sound: Sound) -> Result<Value, Error> {
+    /// Takes a part of what the run may have, before anything is made: many may do that at once.
+    fn share(&self, size: Size) -> Result<Share, Error> {
         // Those that have ended have their memory only until somebody looks.
         lock(&self.sounds.speaker).look();
-        let (bytes, milliseconds) = (sound.bytes(), (sound.seconds() * 1000.0).ceil() as u64);
         let mut used = lock(&self.sounds.used);
-        used.sounds += 1;
-        used.bytes += bytes;
-        used.milliseconds += milliseconds;
-        let over = if used.sounds > MAX_SOUNDS {
-            Some(format!("{MAX_SOUNDS} sounds"))
-        } else if used.bytes > MAX_BYTES {
-            Some(format!("{MAX_BYTES} bytes of sound"))
-        } else if used.milliseconds > MAX_SECONDS * 1000 {
-            Some(format!("{MAX_SECONDS} s of sound"))
+        let (bytes, milliseconds) = (used.bytes + size.bytes, used.milliseconds + Share::milliseconds(&size));
+        let over = if used.sounds >= MAX_SOUNDS {
+            format!("{MAX_SOUNDS} sounds")
+        } else if bytes > MAX_BYTES {
+            format!("{MAX_BYTES} bytes of sound")
+        } else if milliseconds > MAX_SECONDS * 1000 {
+            format!("{MAX_SECONDS} s of sound")
         } else {
-            None
+            *used = Used { sounds: used.sounds + 1, bytes, milliseconds };
+            return Ok(Share { size, used: self.sounds.used.clone() });
         };
-        drop(used);
-        // It gives back what it took, also when it is one too many.
-        let clip = Clip { sound, milliseconds, used: self.sounds.used.clone() };
-        if let Some(over) = over {
-            let msg = format!("more than {over} are in memory at once: one that no variable has and that does not play is gone");
-            return Err(Error::new("R009", msg));
-        }
+        let msg = format!("more than {over} are in memory at once: one that no variable has and that does not play is gone");
+        Err(Error::new("R009", msg))
+    }
+
+    fn clip(&self, size: Size, make: impl FnOnce() -> Result<Sound, Error>) -> Result<Value, Error> {
+        let share = self.share(size)?;
+        let clip = Clip { sound: make()?, _share: share };
         let kind = Kind::of("Sound").ok_or_else(wrong)?;
-        Ok(Value::Data(kind, Arc::new(Blob { inside: Box::new(clip), bytes })))
+        Ok(Value::Data(kind, Arc::new(Blob { inside: Box::new(clip), bytes: size.bytes })))
     }
 
     pub(crate) fn play(&self, args: &[Value], repeat: bool) -> Result<Value, Error> {

@@ -272,3 +272,21 @@ fn a_stop_and_the_time_end_a_wait() {
     ok(&p, "playing.finish", one(&playing));
     assert!(!plays(&p, &playing));
 }
+
+#[test]
+fn many_that_are_made_at_once_keep_the_limit() {
+    let p = held(|_| {});
+    // Ten minutes each, so there is room for six.
+    let long = [wav(100, &[128; 60_000])];
+    let made = std::thread::scope(|scope| {
+        let runs: Vec<_> = (0..16).map(|_| scope.spawn(|| call(&p, "sound", &long))).collect();
+        runs.into_iter().map(|run| run.join().unwrap()).collect::<Vec<_>>()
+    });
+    assert_eq!(made.iter().filter(|made| made.is_ok()).count(), 6);
+    assert!(made.iter().filter_map(|made| made.as_ref().err()).all(|e| e.to_string().starts_with("R009 more than 3600 s")));
+    drop(made);
+    // What was refused, or was no sound, has taken nothing.
+    fails(&p, "R004", "sound", &[Value::Bytes(Arc::new(vec![1]))]);
+    fails(&p, "R001", "tone", &tone_args("sine", 440.0, 61.0));
+    assert_eq!(format!("{:?}", lock(&p.host.sounds.used)), "Used { sounds: 0, bytes: 0, milliseconds: 0 }");
+}
