@@ -6,7 +6,7 @@ use tanda_core::Type;
 pub enum Want {
     /// Int or Float
     Number,
-    /// What `+=` works on: Int, Float, Str or a list
+    /// What `+=` works on: Int, Float, Str, Bytes or a list
     Adds,
     Ordered,
     Key,
@@ -92,7 +92,7 @@ fn holds(want: Want, ty: &Type) -> bool {
     let no_function = |ty| !has(ty, &|t| matches!(t, Type::Fn(..)));
     match want {
         Want::Number => matches!(ty, Type::Int | Type::Float),
-        Want::Adds => matches!(ty, Type::Int | Type::Float | Type::Str | Type::List(_)),
+        Want::Adds => matches!(ty, Type::Int | Type::Float | Type::Str | Type::Bytes | Type::List(_)),
         Want::Ordered => match ty {
             Type::List(t) => holds(want, t),
             Type::Tuple(items) => items.iter().all(|t| holds(want, t)),

@@ -192,6 +192,8 @@ mod tests {
         assert!(builtins(Some("exec")).unwrap().contains("needs exec"));
         assert!(builtins(Some("Option")).unwrap().contains("option.expect"));
         assert!(builtins(Some("REGEX")).unwrap().contains("str.captures"));
+        assert!(builtins(Some("xor")).unwrap().starts_with("int.bit_xor(Int, Int) -> Int"));
+        assert!(builtins(Some("shift")).unwrap().contains("int.shl"));
         assert!(builtins(Some("hit")).unwrap().contains("struct Hit { path: Str"));
         assert_eq!(builtins(Some("fliter")).unwrap_err(), "no builtin fits \"fliter\", did you mean filter?");
     }

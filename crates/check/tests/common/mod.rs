@@ -162,7 +162,11 @@ pub fn fits(a: &Type, b: &Type) -> bool {
 pub fn holds(v: &Value, ty: &Type) -> bool {
     match (v, ty) {
         (Value::Unit, Type::Unit) | (Value::Bool(_), Type::Bool) | (Value::Int(_), Type::Int) | (Value::Float(_), Type::Float) => true,
-        (_, Type::Never) | (Value::Str(_), Type::Str) | (Value::Range(..), Type::Range) | (Value::None, Type::Option(_)) => true,
+        (_, Type::Never)
+        | (Value::Str(_), Type::Str)
+        | (Value::Bytes(_), Type::Bytes)
+        | (Value::Range(..), Type::Range)
+        | (Value::None, Type::Option(_)) => true,
         (Value::Null | Value::Bool(_) | Value::Int(_) | Value::Float(_) | Value::Str(_), Type::Json) => true,
         (Value::List(items), Type::Json) => items.iter().all(|i| holds(i, ty)),
         (Value::Map(m), Type::Json) => m.iter().all(|(k, v)| holds(&k.0, &Type::Str) && holds(v, ty)),
@@ -313,10 +317,10 @@ impl Body<'_> {
                 self.expr(value);
                 let to = self.place(place, e);
                 self.same(&value.ty, &to, e);
-                if op.is_some() && !matches!(to, Type::Int | Type::Float | Type::Str | Type::List(_)) {
+                if op.is_some() && !matches!(to, Type::Int | Type::Float | Type::Str | Type::Bytes | Type::List(_)) {
                     self.fail(e, format!("{op:?} on {to}"));
                 }
-                if matches!(to, Type::Str | Type::List(_)) && !matches!(op, None | Some(BinOp::Add)) {
+                if matches!(to, Type::Str | Type::Bytes | Type::List(_)) && !matches!(op, None | Some(BinOp::Add)) {
                     self.fail(e, format!("{op:?} on {to}"));
                 }
             }
@@ -337,7 +341,7 @@ impl Body<'_> {
                     return;
                 }
                 let fine = match op {
-                    Add => matches!(a.ty, Type::Int | Type::Float | Type::Str | Type::List(_)) && fits(&a.ty, ty),
+                    Add => matches!(a.ty, Type::Int | Type::Float | Type::Str | Type::Bytes | Type::List(_)) && fits(&a.ty, ty),
                     Sub | Mul | Div | Rem => matches!(a.ty, Type::Int | Type::Float) && a.ty == *ty,
                     And | Or => a.ty == Type::Bool && *ty == Type::Bool,
                     Eq | Ne => *ty == Type::Bool,

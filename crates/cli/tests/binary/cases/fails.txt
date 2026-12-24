@@ -314,3 +314,40 @@ exec("git status", [])
 --- 1
 R002 1:1 4 bytes at 1 are outside of 3 bytes
 "abc".bytes().int_be(1, 4)
+
+=== R001 a shift that loses bits
+let hash = 0x7fffffffffffffff;
+hash.shl(5)
+--- 1
+R001 2:1 9223372036854775807.shl(5) does not fit in Int; x.wrapping_mul(1.shl(n)) drops the upper bits
+hash.shl(5)
+
+=== R001 a shift that is too far
+1.shl(64)
+--- 1
+R001 1:1 a shift goes 0 to 63 bits, not 64
+1.shl(64)
+
+=== R001 a number that does not fit in its bytes
+70000.bytes_be(2)
+--- 1
+R001 1:1 70000 does not fit in 2 bytes
+70000.bytes_be(2)
+
+=== R004 a Float of 3 bytes
+0.5.bytes_le(3)
+--- 1
+R004 1:1 a Float has 4 or 8 bytes, not 3
+0.5.bytes_le(3)
+
+=== R001 an item that is no byte
+[1, 256].bytes()
+--- 1
+R001 1:1 [1] is 256, and a byte is 0 to 255
+[1, 256].bytes()
+
+=== R004 half a byte
+"abc".unhex()
+--- 1
+R004 1:1 not hex: the last byte has only one digit
+"abc".unhex()

@@ -82,6 +82,8 @@ pub struct LocalHost {
     root: PathBuf,
     allowed: Grants,
     declared: RwLock<Grants>,
+    /// Where `clock()` counts from
+    start: Instant,
     end: RwLock<Instant>,
     tree: RwLock<Tree>,
     printed: Mutex<Vec<String>>,
@@ -102,6 +104,7 @@ impl LocalHost {
             allowed: Grants::allowed(&root, &options)?,
             declared: RwLock::new(Grants::none()),
             tree: RwLock::new(Tree::new(&root, options.file_bytes)),
+            start: Instant::now(),
             end: RwLock::new(Instant::now() + Duration::from_secs(options.seconds)),
             root,
             options,
@@ -481,6 +484,7 @@ impl Host for LocalHost {
             "post" => self.post(args),
             "env" => self.env(text(args, 0)?),
             "args" => Ok(Value::list(self.options.args.iter().map(Value::str).collect())),
+            "clock" => Ok(Value::Float(self.start.elapsed().as_secs_f64())),
             "stdin" => self.input.get_or_init(|| self.stdin()).clone(),
             _ => Err(Error::new("R010", format!("the host has no function {name}"))),
         }
