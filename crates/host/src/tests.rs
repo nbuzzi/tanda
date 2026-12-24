@@ -78,7 +78,10 @@ impl Project {
     #[cfg(windows)]
     #[track_caller]
     fn junction(&self, name: &str, to: &Path) {
-        let done = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(self.root.join(name)).arg(to).output().unwrap();
+        // It takes what comes after a `/` for an option.
+        let own = |path: &Path| path.to_str().unwrap().replace('/', "\\");
+        let done =
+            std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(own(&self.root.join(name))).arg(own(to)).output().unwrap();
         assert!(done.status.success(), "{done:?}");
     }
     fn there(&self, path: &str) -> bool {
@@ -170,4 +173,20 @@ fn every_builtin_of_the_host_is_here() {
         assert_eq!(e, wrong(), "{}", b.name);
     }
     assert!(p.call("map", &[]).is_err());
+}
+
+/// What the disk has behind a link that the run has removed is not in the folder that takes its place.
+#[cfg(unix)]
+#[test]
+fn a_removed_link_leads_nowhere() {
+    let p = Project::new(&[("notes", "n")]);
+    let outside = p.dir.path().join("out");
+    put(&outside.join("deep/theirs"), b"theirs");
+    std::os::unix::fs::symlink("deep", outside.join("inner")).unwrap();
+    std::os::unix::fs::symlink(&outside, p.root.join("way")).unwrap();
+    p.ok("remove", &["way"]);
+    p.ok("write", &["way/inner/theirs", "ours"]);
+    assert_eq!(p.text("way/inner/theirs"), "ours");
+    p.commit();
+    assert_eq!((p.disk("way/inner/theirs"), fs::read(outside.join("deep/theirs")).unwrap()), ("ours".into(), b"theirs".to_vec()));
 }

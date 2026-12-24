@@ -58,7 +58,13 @@ pub fn windows_trouble(name: &str) -> Option<&'static str> {
     }
 }
 
-/// `held` says what the program itself has put at a path, if anything: links on the disk do not count there.
+/// The closest folder above that the program has made or removed, as it is written there. What the disk has below it is somewhere else,
+/// when it was a link.
+fn above(path: &Path, held: &dyn Fn(&Path) -> Option<PathBuf>) -> Option<PathBuf> {
+    path.ancestors().skip(1).find_map(|folder| Some(held(folder)?.join(path.strip_prefix(folder).ok()?)))
+}
+
+/// `held` says what the program itself has put at a path, if anything: links on the disk do not count there, nor below it.
 /// Links are followed, except the last part when `follow` is false. What does not exist yet is fine.
 pub fn resolve(root: &Path, text: &str, follow: bool, held: &dyn Fn(&Path) -> Option<PathBuf>) -> Result<PathBuf, Error> {
     let refuse = |why: &str| Err(Error::new("R010", format!("the path {text:?} {why}")));
@@ -90,7 +96,7 @@ pub fn resolve(root: &Path, text: &str, follow: bool, held: &dyn Fn(&Path) -> Op
                     out = path;
                 } else if follow || i + 1 < parts.len() {
                     let link = matches!(std::fs::symlink_metadata(&out), Ok(meta) if meta.is_symlink());
-                    if link || (cfg!(windows) && name.contains('~')) {
+                    if (link || (cfg!(windows) && name.contains('~'))) && above(&out, held).is_none() {
                         out = match dunce::canonicalize(&out) {
                             Ok(path) => path,
                             Err(_) if !link => out,
@@ -108,6 +114,9 @@ pub fn resolve(root: &Path, text: &str, follow: bool, held: &dyn Fn(&Path) -> Op
 fn real_case(path: PathBuf, follow: bool, held: &dyn Fn(&Path) -> Option<PathBuf>) -> PathBuf {
     if !cfg!(any(windows, target_os = "macos")) || held(&path).is_some() {
         return path;
+    }
+    if let Some(own) = above(&path, held) {
+        return own;
     }
     for known in path.ancestors().skip(usize::from(!follow)) {
         if let (Ok(real), Ok(rest)) = (dunce::canonicalize(known), path.strip_prefix(known)) {
