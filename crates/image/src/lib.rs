@@ -1,4 +1,4 @@
-//! Pictures from the bytes of a file, and back. A picture is a width, a height and RGBA: four bytes for each pixel (red, green, blue,
+//! Pictures from the bytes of a PNG file, and back. A picture is a width, a height and RGBA: four bytes for each pixel (red, green, blue,
 //! alpha), 8 bits each, not premultiplied, rows from the top. That is what `tanda-window` takes for an image.
 //!
 //! ```
@@ -9,7 +9,7 @@
 //! # Ok::<(), tanda_image::Error>(())
 //! ```
 //!
-//! `flate.rs` is inflate and deflate with the wrapper of zlib, and knows nothing of pictures. `png.rs` and `bmp.rs` read and write
+//! `flate.rs` is inflate and deflate with the wrapper of zlib, and knows nothing of pictures. `png.rs` reads and writes
 //! files. `picture.rs` cuts, flips and scales. Nothing here knows the language, a window or the disk: bytes come in and bytes go out.
 //! Whatever comes in may be refused, with one line that says why, but never makes a panic or asks for more memory than the limits
 //! allow. docs/decisions/021-pictures.md has the reasons.
@@ -61,7 +61,7 @@ impl Limits {
         Ok(())
     }
 
-    /// Refuses a file that is longer than allowed. `kind` is "PNG" or "BMP".
+    /// Refuses a file that is longer than allowed. `kind` is the kind of file, for the message.
     pub(crate) fn file(&self, kind: &str, bytes: usize) -> Result<(), Error> {
         let most = self.file_bytes.min(MAX_FILE_BYTES);
         if bytes > most {

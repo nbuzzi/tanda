@@ -1,4 +1,4 @@
-# Made by tests/vectors.py with zlib of Python: `KIND NAME INPUT HEX`, and INPUT is a name of inputs.txt
+# Made by tests/vectors.py with the zlib of Python: `KIND NAME INPUT HEX`, and INPUT is a name of inputs.txt
 zlib empty-level0-default empty 7801010000ffff00000001
 zlib empty-level0-filtered empty 7801010000ffff00000001
 zlib empty-level0-huffman empty 7801010000ffff00000001

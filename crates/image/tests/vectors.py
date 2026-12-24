@@ -4,9 +4,9 @@
     vectors.py make         writes the files of tests/data/ beside this script
     vectors.py check DIR    reads what the Rust test `writes_files_for_the_reference` put into DIR, and compares
 
-`zlib` of Python is the real zlib. `make` compresses with it and packs PNG and BMP files by hand, with code that shares nothing with
-the crate. `check` inflates with it what the crate compressed, and reads the PNG and BMP files that the crate wrote with a small
-reader of its own.
+`zlib` of Python is the real zlib. `make` compresses with it and packs PNG files by hand, with code that shares nothing with the
+crate. `check` inflates with it what the crate compressed, and reads the PNG files that the crate wrote with a small reader of its
+own.
 
 The files of `make` are committed, so `cargo test` needs no Python. Another version of zlib may compress to other bytes: then `make`
 changes files, and they are as good as the old ones. A file that is not `.png` is written as text in hex, because the rules of this
@@ -475,14 +475,14 @@ def make_flate():
         stream = b"".join(c.compress(data[i:i + 97]) + c.flush(zlib.Z_SYNC_FLUSH) for i in range(0, len(data), 97)) + c.flush()
         out.lines.append(f"zlib {name}-flushed {name} {stream.hex()}")
     out.lines.append(f"dictionary text-dictionary text {packed(text, 9, 15, zlib.Z_DEFAULT_STRATEGY, sentence.encode('utf8')).hex()}")
-    out.close("# Made by tests/vectors.py with zlib %s: `KIND NAME INPUT HEX`, and INPUT is a name of inputs.txt\n" % "of Python")
+    out.close("# Made by tests/vectors.py with the zlib of Python: `KIND NAME INPUT HEX`, and INPUT is a name of inputs.txt\n")
     return len(out.lines)
 
 
 # ---------------------------------------------------------------- the other direction
 
 def read_png(data):
-    """A reader for what the crate writes: 8 bits, RGB or RGBA, not interlaced. Returns width, height and RGBA."""
+    """A reader for what the crate writes: 8 bits, RGB or RGBA, not interlaced. Returns width, height, RGBA and what it saw."""
     assert data[:8] == SIGNATURE, "signature"
     at, chunks = 8, []
     while at < len(data):
@@ -510,53 +510,26 @@ def read_png(data):
     return width, height, bytes(rgba), color, used
 
 
-def read_bmp(data):
-    """A reader for what the crate writes: 24 bits, or 32 bits with masks. Returns width, height and RGBA."""
-    magic, size, _, offset = struct.unpack("<2sIII", data[:14])
-    assert magic == b"BM" and size == len(data)
-    head, width, height, planes, bits, compression = struct.unpack("<IiiHHI", data[14:34])
-    assert planes == 1 and width > 0 and height != 0
-    rows = range(abs(height) - 1, -1, -1) if height > 0 else range(abs(height))
-    stride = (width * bits // 8 + 3) & ~3
-    assert len(data) >= offset + stride * abs(height)
-    if bits == 32:
-        assert compression == 3 and head >= 56
-        assert struct.unpack("<IIII", data[54:70]) == (0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000)
-    else:
-        assert bits == 24 and compression == 0
-    rgba = bytearray()
-    for y in rows:
-        line = data[offset + y * stride:offset + (y + 1) * stride]
-        for x in range(width):
-            p = line[x * bits // 8:(x + 1) * bits // 8]
-            rgba += bytes((p[2], p[1], p[0], p[3] if bits == 32 else 255))
-    return width, abs(height), bytes(rgba), bits
-
-
 def check(folder):
     names = sorted(os.listdir(folder))
-    done = {"png": 0, "bmp": 0, "zlib": 0, "deflate": 0}
+    done = {"png": 0, "zlib": 0, "deflate": 0}
     bytes_in = bytes_out = 0
-    filters, kinds = set(), set()
+    filters, kinds, sizes = set(), set(), []
     for name in names:
         stem, _, kind = name.rpartition(".")
         if kind not in done:
             continue
         with open(os.path.join(folder, name), "rb") as f:
             data = f.read()
-        if kind in ("png", "bmp"):
+        if kind == "png":
             with open(os.path.join(folder, stem + ".rgba"), "rb") as f:
                 want = f.read()
             want_width, want_height = struct.unpack("<II", want[:8])
-            if kind == "png":
-                width, height, rgba, color, used = read_png(data)
-                filters |= used
-                kinds.add("RGB" if color == RGB else "RGBA")
-                bytes_in += len(rgba) if color == RGBA else len(rgba) // 4 * 3
-                bytes_out += len(data)
-            else:
-                width, height, rgba, bits = read_bmp(data)
-                kinds.add("BMP of %d bits" % bits)
+            width, height, rgba, color, used = read_png(data)
+            filters |= used
+            kinds.add("RGB" if color == RGB else "RGBA")
+            bytes_in += len(rgba) if color == RGBA else len(rgba) // 4 * 3
+            bytes_out += len(data)
             assert (width, height) == (want_width, want_height), name
             assert rgba == want[8:], name + ": other pixels"
         else:
@@ -564,20 +537,23 @@ def check(folder):
                 want = f.read()
             got = zlib.decompress(data) if kind == "zlib" else zlib.decompress(data, -15)
             assert got == want, name + ": other bytes"
+            if kind == "zlib" and len(want) >= 5000:
+                sizes.append((stem, len(want), len(data), len(zlib.compress(want, 6)), len(zlib.compress(want, 9))))
         done[kind] += 1
     assert done["png"] and done["zlib"] and done["deflate"], "the folder has no files of the Rust test: %r" % done
     print("zlib %s read everything that tanda-image wrote:" % zlib.ZLIB_RUNTIME_VERSION)
-    print("  %(png)d PNG files, %(bmp)d BMP files, %(zlib)d zlib streams, %(deflate)d deflate streams" % done)
+    print("  %(png)d PNG files, %(zlib)d zlib streams, %(deflate)d deflate streams" % done)
     print("  kinds: %s; filters used in PNG rows: %s" % (", ".join(sorted(kinds)), sorted(filters)))
     print("  the PNG files have %d bytes for %d bytes of pixels" % (bytes_out, bytes_in))
+    print("  zlib data of the crate beside zlib here, in bytes: plain, the crate, level 6, level 9")
+    for row in sizes:
+        print("    %-16s %7d %7d %7d %7d" % row)
 
 
 def main():
     if sys.argv[1:] == ["make"]:
         print("png: %d files" % make_png())
         print("flate: %d streams" % make_flate())
-        if "make_bmp" in globals():
-            print("bmp: %d files" % make_bmp())
     elif len(sys.argv) == 3 and sys.argv[1] == "check":
         check(sys.argv[2])
     else:
