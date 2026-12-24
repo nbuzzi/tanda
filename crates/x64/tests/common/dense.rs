@@ -685,12 +685,14 @@ impl<'a> Writer<'a> {
         let values: Vec<Val> = kinds.iter().map(|k| self.get(*k)).collect();
         let n = if self.r.once_in(6) { self.get(Kind::Int) } else { values[0] };
         let by = self.r.int();
-        let k = if self.r.once_in(4) { self.get(Kind::Int) } else { self.int(by) };
+        // The number is made before the jump, or in the block with the addition.
+        let mut k = (!self.r.once_in(3)).then(|| if self.r.once_in(4) { self.get(Kind::Int) } else { self.int(by) });
         let from = self.now;
         let more = self.next();
         self.block(Vec::new());
         self.func.blocks[more as usize].cold = false;
         let op = [OverOp::Add, OverOp::Sub, OverOp::Mul][self.r.below(3)];
+        let k = *k.get_or_insert_with(|| self.int(by));
         let out = self.write(Op::Over(op, n, k), &[Kind::Int, Kind::Bool]);
         let seen = self.seen.len();
         self.maybe_fail(out[1]);

@@ -2,8 +2,8 @@
 //! it guesses wrong half of the time, which costs more than everything else in a short loop.
 //!
 //! ```text
-//! b1: br c, b2, b4(n)                       b1: k' = select c, k, 0
-//! b2: m, o = add.over n, k                      jump b2
+//! b1: br c, b2, b4(n)                       b1: k' = select c, 5, 0
+//! b2: m, o = add.over n, 5                      jump b2
 //!     br o, FAIL(...), b3          ──>      b2: m, o = add.over n, k'
 //! b3: jump b4(m)                                br o, FAIL(...), b3
 //! ```
@@ -27,15 +27,17 @@ pub fn without_jumps(func: &Func) -> Option<Func> {
     for b in 0..func.blocks.len() {
         let End::Branch(c, first, second) = &func.blocks[b].end else { continue };
         for (more, none, when) in [(first, second, true), (second, first, false)] {
-            let Some(k) = addition(func, &comes_from, &numbers, more, none) else { continue };
+            let Some((at, n)) = addition(func, &comes_from, &numbers, more, none) else { continue };
             let f = new.get_or_insert_with(|| func.clone());
-            let (zero, by) = (f.kinds.len() as Val, f.kinds.len() as Val + 1);
-            f.kinds.extend([Kind::Int, Kind::Int]);
+            let zero = f.kinds.len() as Val;
+            let (k, by) = (zero + 1, zero + 2);
+            f.kinds.extend([Kind::Int; 3]);
             let (yes, no) = if when { (k, zero) } else { (zero, k) };
             f.blocks[b].insts.push(Inst { op: Op::Int(0), out: vec![zero] });
+            f.blocks[b].insts.push(Inst { op: Op::Int(n), out: vec![k] });
             f.blocks[b].insts.push(Inst { op: Op::Select(*c, yes, no), out: vec![by] });
             f.blocks[b].end = End::Jump(more.clone());
-            if let Op::Over(_, _, k) = &mut f.blocks[more.block as usize].insts[0].op {
+            if let Op::Over(_, _, k) = &mut f.blocks[more.block as usize].insts[at].op {
                 *k = by;
             }
             break;
@@ -56,17 +58,20 @@ fn through<'f>(func: &'f Func, comes_from: &[u32], mut to: &'f To) -> &'f To {
     to
 }
 
-/// When `more` leads to nothing but an addition of a small number, and both ways then come together with the same values but for the sum: the
-/// number.
-fn addition(func: &Func, comes_from: &[u32], numbers: &[Option<i64>], more: &To, none: &To) -> Option<Val> {
+/// When `more` leads to nothing but an addition of a small number, and both ways then come together with the same values but for the sum:
+/// where the addition stands, and the number. Constants may stand before it.
+fn addition(func: &Func, comes_from: &[u32], numbers: &[Option<i64>], more: &To, none: &To) -> Option<(usize, i64)> {
     let code = &func.blocks[more.block as usize];
     if code.cold || !code.params.is_empty() || comes_from[more.block as usize] != 1 {
         return None;
     }
-    let [Inst { op: Op::Over(OverOp::Add | OverOp::Sub, n, k), out }] = &code.insts[..] else { return None };
+    let (Inst { op: Op::Over(OverOp::Add | OverOp::Sub, n, k), out }, before) = code.insts.split_last()? else { return None };
     let (sum, over) = (out[0], out[1]);
     let known = numbers[*k as usize]?;
     let End::Branch(o, fail, on) = &code.end else { return None };
+    if !before.iter().all(|i| matches!(i.op, Op::Int(_))) {
+        return None;
+    }
     if *o != over || !func.blocks[fail.block as usize].cold || i32::try_from(known).is_err() {
         return None;
     }
@@ -77,5 +82,38 @@ fn addition(func: &Func, comes_from: &[u32], numbers: &[Option<i64>], more: &To,
     let same = on.block == none.block
         && on.args.contains(&sum)
         && on.args.iter().zip(&none.args).all(|(a, b)| a == b && *a != sum || *a == sum && b == n);
-    same.then_some(*k)
+    same.then_some((before.len(), known))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `lower` makes the constant where the addition is, a pass may have moved it.
+    #[test]
+    fn it_finds_what_it_is_for_and_nothing_else() {
+        let changes = |before: &str, body: &str, none: &str| {
+            let text = format!(
+                "func f0 \"f\" (bool, int, int) -> (int, int) {{\nb0(v0: bool, v1: int, v2: int):\n  v9 = int 0\n{before}  br v0, b1, b4\nb1:\n{body}\n  br v5, b2, b3
+b2 cold:\n  ret v9, v9\nb3:\n  jump b5(v4)\nb4:\n  jump b5({none})\nb5(v6: int):\n  ret v9, v6\n}}\n"
+            );
+            let missing: Vec<String> =
+                [3, 7, 8].iter().filter(|n| !text.contains(&format!("v{n}"))).map(|n| format!("v{n}: int")).collect();
+            let text = if missing.is_empty() { text } else { text.replacen("{\n", &format!("{{\n  gone {}\n", missing.join(", ")), 1) };
+            let mut module = tanda_ir::parse(&text).unwrap();
+            tanda_ir::verify(&module).unwrap();
+            let new = without_jumps(&module.funcs[0]);
+            if let Some(func) = &new {
+                module.funcs[0] = func.clone();
+                tanda_ir::verify(&module).unwrap();
+            }
+            new.is_some()
+        };
+        assert!(changes("  v3 = int 1\n", "  v4, v5 = add.over v1, v3", "v1"));
+        assert!(changes("", "  v3 = int -7\n  v4, v5 = sub.over v1, v3", "v1"));
+        assert!(!changes("", "  v3 = int 1\n  v4, v5 = add.over v1, v3", "v2"));
+        assert!(!changes("", "  v3 = int 1\n  v4, v5 = mul.over v1, v3", "v1"));
+        assert!(!changes("", "  v4, v5 = add.over v1, v2", "v1"));
+        assert!(!changes("", "  v3 = int 1\n  v7 = step 1\n  v4, v5 = add.over v1, v3", "v1"));
+    }
 }
