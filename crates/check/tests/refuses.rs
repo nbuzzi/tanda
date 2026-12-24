@@ -445,3 +445,21 @@ fn constants_have_an_end() {
     // What is made from a wrong constant is not wrong as well.
     has("const A = 1 / 0\nconst B = A + 1\nconst C: Json = [B, -A]\nC", &["C023", "division by zero"]);
 }
+
+/// A repair must not turn a change of the caller's value into one of a copy that nobody sees.
+#[test]
+fn a_changed_parameter_is_repaired_by_its_result() {
+    let p = "struct P { life: Int }\n";
+    let lent = |from: &str, to: &str| assert_eq!(fixed(&format!("{p}{from}\n1")), format!("{p}{to}\n1"));
+    lent("fn hit(p: P, n: Int) -> Bool { p.life -= n; p.life > 0 }", "fn hit(p: &mut P, n: Int) -> Bool { p.life -= n; p.life > 0 }");
+    lent("fn hit(p: &P) -> Int { p.life -= 1; p.life }", "fn hit(p: &mut P) -> Int { p.life -= 1; p.life }");
+    lent("fn hit(p: P) { p.life -= 1; }", "fn hit(p: &mut P) { p.life -= 1; }");
+    lent("fn next(xs: [Int]) -> Option<Int> { xs.push(1); xs.last() }", "fn next(xs: &mut [Int]) -> Option<Int> { xs.push(1); xs.last() }");
+    lent("fn put<T>(xs: [T], x: T) -> Int { xs.push(x); xs.len() }", "fn put<T>(xs: &mut [T], x: T) -> Int { xs.push(x); xs.len() }");
+    // The result has the type of the parameter, so the copy can be meant.
+    lent("fn hit(p: P) -> P { p.life -= 1; p }", "fn hit(mut p: P) -> P { p.life -= 1; p }");
+    lent("fn add<T>(xs: [T], x: T) -> [T] { xs.push(x); xs }", "fn add<T>(mut xs: [T], x: T) -> [T] { xs.push(x); xs }");
+    // A second repair is for the call.
+    let first = fixed("fn hit(n: Int) -> Bool { n -= 1; n > 0 }\nlet mut a = 5; hit(a); a");
+    assert_eq!(fixed(&first), "fn hit(n: &mut Int) -> Bool { n -= 1; n > 0 }\nlet mut a = 5; hit(&mut a); a");
+}

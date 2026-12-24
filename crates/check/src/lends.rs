@@ -205,7 +205,7 @@ impl Cx<'_> {
                 local.why = Some((why.to_string(), None));
             }
         }
-        let owner = self.whose(root(head.place)).unwrap_or_default();
+        let owner = self.whose(root(head.place), from).unwrap_or_default();
         let (way, text) = (way(head.place), self.text(head.place.span).to_string());
         self.f.turns.push(Turn { owner, way, text, looped, parent, problem, names, changed: vec![], uses: vec![], guard: false });
         id
@@ -215,8 +215,14 @@ impl Cx<'_> {
         self.f.turns[turn].guard = guard;
     }
 
-    fn whose(&self, name: &str) -> Option<(usize, u32)> {
-        self.f.frames.iter().rev().find_map(|f| f.locals.iter().rev().find(|l| l.name == name).map(|l| (f.id, l.slot)))
+    /// The variable of this name, without those of the innermost frame from `from` on: in `if let Some(t) = &mut t` the place is the
+    /// `t` outside, when the one of the pattern is there already.
+    fn whose(&self, name: &str, from: usize) -> Option<(usize, u32)> {
+        let mut limit = from;
+        self.f.frames.iter().rev().find_map(|f| {
+            let seen = &f.locals[..std::mem::replace(&mut limit, usize::MAX).min(f.locals.len())];
+            seen.iter().rev().find(|l| l.name == name).map(|l| (f.id, l.slot))
+        })
     }
 
     /// Why a name that stands for a part cannot change
@@ -247,7 +253,7 @@ impl Cx<'_> {
         if self.f.open.is_empty() {
             return;
         }
-        let Some(owner) = self.whose(root(e)) else { return };
+        let Some(owner) = self.whose(root(e), usize::MAX) else { return };
         let steps = way(e);
         for i in 0..self.f.open.len() {
             let turn = &mut self.f.turns[self.f.open[i]];

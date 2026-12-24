@@ -156,7 +156,7 @@ fn both<A, B, F: Fn(A) -> B>(a: A, f: F) -> (A, B) { (a, f(a)) }
 - What a body does with a T may need more of it: a number for `+ - * / %`, the minus sign and `.sum()`, an order, a key of a map, `==`, text, JSON. That is found out, also through the functions that it calls, and every call has to fulfil it: otherwise C023 says at the call what is needed,
   which place in the body needs it, and which type does not have it. `+` on a T is for Int and Float only.
 - Bounds after `:` and in `where` do nothing, as `T: Clone + PartialOrd`, except `F: Fn(A) -> B`, which makes F that type. A name that is not one of Rust's usual ones is P007. Lifetimes do nothing.
-- The program that runs has a copy of the function for each set of types in use, so a T costs nothing. C025: the types of the copies grow without end, up to 256 parts for one type, or the copies together have more than 200,000 expressions.
+- The program that runs has a copy of the function for each set of types in use, so a T costs nothing. C025: the types of the copies grow without end, up to 256 parts for one type, or the copies together have more than 200,000 expressions, or more than 1,000,000 parts in the types of these.
 
 **Functions that change a place.** `&mut` before the type of a parameter, or before `self`: the caller names a place, and when the function returns, the place has the value that the parameter has then.
 

@@ -350,7 +350,7 @@ C025 1:55 f calls itself with a larger type each time, and never ends: Int, then
 fn f<T>(x: T, n: Int) -> Int { if n == 0 { 0 } else { f([x], n - 1) } }
 ```
 
-Give the same type on, and put what grows into a list. The other reason is that the copies together are too large: a function with several type parameters that calls itself with many combinations of them.
+Give the same type on, and put what grows into a list. The other reason is that the copies together are too large: a function with several type parameters that calls itself with many combinations of them, or tuples of tuples whose type doubles in each line.
 
 ### C030
 

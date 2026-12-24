@@ -172,3 +172,29 @@ fn without_the_mark() {
     has("let mut s = \"abc\"; for c in &mut s { c = \"x\"; }", &["C030", "c is a copy"]);
     has("let mut o = Some(1); if let Some(n) = &mut o { n = \"a\"; }", &["C023"]);
 }
+
+#[test]
+fn a_name_can_hide_its_own_place() {
+    is("let mut t = Some(1); if let Some(t) = &mut t { t += 1; } t", "Some(2)");
+    is("let mut t = Some([1]); if let Some(t) = &mut t { for t in &mut t { t += 1; } t.push(5); } t", "Some([2, 5])");
+    is(
+        "let mut t = Some(Some(1)); match &mut t { Some(t) => match &mut t { Some(t) => t += 1, None => {} }, None => {} } t",
+        "Some(Some(2))",
+    );
+    is("let mut xs = [[1], [2]]; for xs in &mut xs { for xs in &mut xs { xs *= 5; } } xs", "[[5], [10]]");
+    is("let mut m = {\"é\": 1}; for (m, n) in &mut m { n += m.len(); } m", "{\"é\": 2}");
+    is("struct F { life: Int, friends: [Int] }\nfn up(f: &mut F) { for f in &mut f.friends { f += 1; } f.life += 1; }\nlet mut f = F { life: 1, friends: [1, 2] }; up(&mut f); (f.life, f.friends)", "(2, [2, 3])");
+    is(
+        "fn up(t: &mut Option<Int>) -> Bool { if let Some(t) = t { t += 1; return true; } false }\nlet mut t = Some(1); (up(&mut t), t)",
+        "(true, Some(2))",
+    );
+    is("let mut n = [1]; for (i, n) in n.iter_mut().enumerate() { n += i + 1; } n", "[2]");
+    is("let mut t = Some(1); let f = |k| { let mut t = Some(k); if let Some(t) = &mut t { t += 1; } t }; (f(5), t)", "(Some(6), Some(1))");
+    // The place outside is still guarded, when another name reaches it.
+    has(
+        "let mut t = Some([1]); if let Some(u) = &mut t { for t in &mut u { t += 1; } t = None; u.push(1); }",
+        &["C030", "u is a part of t"],
+    );
+    has("let mut p = (1, 2); let p = &mut p.0; p = 5;", &["C030", "p is a copy of p.0", "give it another name"]);
+    repair("let mut t = Some(1); if let Some(t) = t { t += 1; } t", "let mut t = Some(1); if let Some(t) = &mut t { t += 1; } t");
+}

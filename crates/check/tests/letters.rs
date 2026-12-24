@@ -133,8 +133,12 @@ fn copies_have_an_end() {
     has("fn f<T>(x: T, n: Int) -> Int { if n == 0 { 0 } else { f((x, x), n - 1) } }\nf(1, 3)", &["C025"]);
     has(
         "fn f<A, B>(a: A, b: B, n: Int) -> Int { if n == 0 { 0 } else { f([a], b, n - 1) + f(a, [b], n - 1) } }\nf(1, 1, 3)",
-        &["C025", "the copies of functions with type parameters are too many: f is there"],
+        &["C025", "the copies of functions with type parameters are too many, or their types too large: f is there"],
     );
+    // Few expressions, with types that double in each line
+    let lines: String = (0..13).map(|i| format!("let b{} = (b{i}, b{i}); ", i + 1)).collect();
+    let wide = vec!["1"; 250].join(", ");
+    has(&format!("fn a<T>(x: T) {{ let b0 = x; {lines} }}\na(({wide}))"), &["C025 2:1", "a is there 1 time"]);
 }
 
 #[test]

@@ -1423,9 +1423,17 @@ impl Cx<'_> {
                     ))
                 } else if let Some(of) = local.copy_of {
                     let place = self.text(of).to_string();
-                    let diag = Diag::new("C030", span, format!("{name} is a copy of {place}, there are no references: write {place} here"));
-                    let same = self.peek(place.split(['.', '[']).next().unwrap_or_default()).is_some_and(|l| l.mutable);
-                    Some(if same { diag.fix(span, place) } else { diag })
+                    let first = place.split(['.', '[']).next().unwrap_or_default();
+                    let copy = format!("{name} is a copy of {place}, there are no references");
+                    if first == name {
+                        // `let t = &mut t.at`: here the name of the place means the copy.
+                        let msg = format!("{copy}: give it another name, and write {place} here");
+                        Some(Diag::new("C030", span, msg))
+                    } else {
+                        let same = self.peek(first).is_some_and(|l| l.mutable);
+                        let diag = Diag::new("C030", span, format!("{copy}: write {place} here"));
+                        Some(if same { diag.fix(span, place) } else { diag })
+                    }
                 } else if let Some(turn) = local.part {
                     self.part_problem(&local, turn, span)
                 } else if local.mutable {
@@ -1533,10 +1541,12 @@ impl Cx<'_> {
             return diag.fix(insert(at.start), if before("&") { "mut " } else { "&mut " });
         }
         let ty = self.full(&local.ty);
-        let msg =
-            format!("{name} is a parameter and cannot change: write {name}: &mut {ty} to change the caller's, or mut {name} for a copy");
+        let msg = format!(
+            "{name} is a parameter and cannot change: write {name}: &mut {ty}, and &mut in front of it in each call, to change the caller's, or mut {name} for a copy"
+        );
         let diag = Diag::new("C030", span, msg);
-        if result != Some(Type::Unit) {
+        // Only a function that gives the same type back can mean the copy. In any other one the change would be lost without a word.
+        if result.map(|t| self.full(&t)) == Some(ty) {
             return diag.fix(insert(at.start), "mut ");
         }
         let rest = self.text(Span { start: at.end, end: local.param_of.map_or(at.end, |body| body.start) });

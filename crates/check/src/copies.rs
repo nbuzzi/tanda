@@ -13,6 +13,8 @@ use tanda_core::{Diag, Span, Type};
 const MOST_PARTS: usize = 256;
 /// The most expressions in all copies together.
 const MOST_COPIED: usize = 200_000;
+/// The most parts that the types of these expressions have together. A short program can have few expressions with huge types.
+const MOST_TYPED: usize = 1_000_000;
 
 /// A call of a function with type parameters, or such a function as a value.
 #[derive(Clone)]
@@ -183,7 +185,17 @@ impl Cx<'_> {
             numbers.push(plain);
             plain += u32::from(letters.is_empty());
         }
-        let mut copies = Copies { sites: &self.sites, numbers, plain, made: HashMap::new(), todo: vec![], size: 0, error: None };
+        let mut copies = Copies {
+            sites: &self.sites,
+            numbers,
+            plain,
+            made: HashMap::new(),
+            todo: vec![],
+            size: 0,
+            typed: 0,
+            now: (0, Span::default()),
+            error: None,
+        };
         let mut funcs = vec![];
         for (func, _) in written.iter().zip(&letters).filter(|(_, l)| l.is_empty()) {
             let mut func = func.clone();
@@ -194,7 +206,8 @@ impl Cx<'_> {
         tests.iter_mut().for_each(|t| copies.func(&mut t.1, &[]));
         copies.size = 0;
         let mut next = 0;
-        while let (Some((index, types)), None) = (copies.todo.get(next).cloned(), &copies.error) {
+        while let (Some((index, types, span)), None) = (copies.todo.get(next).cloned(), &copies.error) {
+            copies.now = (index, span);
             let mut func = written[index as usize].clone();
             let env: Vec<_> = letters[index as usize].iter().cloned().zip(types).collect();
             copies.func(&mut func, &env);
@@ -210,7 +223,10 @@ impl Cx<'_> {
                     let some: Vec<String> = same.iter().take(3).map(show).collect();
                     format!("{name} calls itself with a larger type each time, and never ends: {} ...", some.join(", then "))
                 }
-                Why::Many => format!("the copies of functions with type parameters are too many: {name} is there {} times", same.len()),
+                Why::Many => {
+                    let times = crate::expr::count(same.len(), "time");
+                    format!("the copies of functions with type parameters are too many, or their types too large: {name} is there {times}")
+                }
             };
             self.errors.push(Diag::new("C025", span, msg));
         }
@@ -245,8 +261,14 @@ struct Copies<'c> {
     /// How many of them there are. The copies come after them.
     plain: u32,
     made: HashMap<(u32, Vec<Type>), u32>,
-    todo: Vec<(u32, Vec<Type>)>,
+    /// What has to be made, with the call that was the first to need it
+    todo: Vec<(u32, Vec<Type>, Span)>,
+    /// Expressions in the copies
     size: usize,
+    /// Parts of the types in the copies
+    typed: usize,
+    /// The copy that is being made
+    now: (u32, Span),
     error: Option<(Why, u32, Span)>,
 }
 
@@ -256,25 +278,37 @@ impl Copies<'_> {
             return self.numbers[id as usize];
         }
         let site = &self.sites[(id & !HOLE) as usize];
-        let types: Vec<Type> = site.types.iter().map(|t| put(t, env)).collect();
-        let mut count = 0;
-        types.iter().for_each(|t| parts(t, &mut |_| count += 1));
-        if count > MOST_PARTS {
+        // They are counted before they are made.
+        if weight(&site.types, env, MOST_PARTS) > MOST_PARTS {
             self.error.get_or_insert((Why::Large, site.func, site.span));
             return 0;
         }
+        let types: Vec<Type> = site.types.iter().map(|t| put(t, env)).collect();
         if self.size > MOST_COPIED {
             self.error.get_or_insert((Why::Many, site.func, site.span));
             return 0;
         }
         *self.made.entry((site.func, types)).or_insert_with_key(|key| {
-            self.todo.push(key.clone());
+            self.todo.push((key.0, key.1.clone(), site.span));
             self.plain + self.todo.len() as u32 - 1
         })
     }
 
+    /// Puts the types of the copy into this one, or notes that they are too many.
+    fn put(&mut self, ty: &mut Type, env: &Env) {
+        if env.is_empty() || self.error.is_some() {
+            return;
+        }
+        self.typed += weight([&*ty], env, MOST_TYPED);
+        if self.typed > MOST_TYPED {
+            self.error = Some((Why::Many, self.now.0, self.now.1));
+            return;
+        }
+        *ty = put(ty, env);
+    }
+
     fn func(&mut self, f: &mut Func, env: &Env) {
-        f.types.iter_mut().chain([&mut f.result]).for_each(|t| *t = put(t, env));
+        f.types.iter_mut().chain([&mut f.result]).for_each(|t| self.put(t, env));
         f.requires.iter_mut().chain(&mut f.ensures).for_each(|e| self.expr(e, env));
         self.expr(&mut f.body, env);
     }
@@ -296,9 +330,7 @@ impl Copies<'_> {
         if self.error.is_some() {
             return;
         }
-        if !env.is_empty() {
-            e.ty = put(&e.ty, env);
-        }
+        self.put(&mut e.ty, env);
         match &mut e.kind {
             ExprKind::Const(_) | ExprKind::Local(_) | ExprKind::Break | ExprKind::Continue => {}
             ExprKind::FuncRef(id) => *id = self.number(*id, env),
@@ -351,13 +383,13 @@ impl Copies<'_> {
             }
             ExprKind::Within { parts, body } => {
                 for one in parts {
-                    one.ty = put(&one.ty, env);
+                    self.put(&mut one.ty, env);
                     self.place(&mut one.place, env);
                 }
                 self.expr(body, env);
             }
             ExprKind::Builtin { types, change, args, .. } => {
-                types.iter_mut().for_each(|t| *t = put(t, env));
+                types.iter_mut().for_each(|t| self.put(t, env));
                 change.iter_mut().for_each(|p| self.place(p, env));
                 self.all(args, env);
             }
@@ -426,6 +458,31 @@ pub fn put(ty: &Type, env: &Env) -> Type {
         }
         other => other.clone(),
     }
+}
+
+/// How many parts these types have with the types of the copy in them. It stops counting after `most`.
+fn weight<'t>(types: impl IntoIterator<Item = &'t Type>, env: &Env, most: usize) -> usize {
+    let letters: Vec<usize> = env.iter().map(|(_, ty)| count(ty, &[], &[], most)).collect();
+    types.into_iter().fold(0, |sum, ty| if sum > most { sum } else { sum + count(ty, env, &letters, most - sum) })
+}
+
+fn count(ty: &Type, env: &Env, letters: &[usize], most: usize) -> usize {
+    let mut sum = 1;
+    let mut add = |ty: &Type| {
+        if sum <= most {
+            sum += count(ty, env, letters, most - sum);
+        }
+    };
+    match ty {
+        Type::Letter(name) => return env.iter().position(|(l, _)| l == name).map_or(1, |i| letters[i]),
+        Type::List(t) | Type::Option(t) => add(t),
+        Type::Map(a, b) | Type::Result(a, b) => [a, b].into_iter().for_each(|t| add(t)),
+        Type::Tuple(items) => items.iter().for_each(add),
+        Type::Fn(params, r) => params.iter().chain([&**r]).for_each(add),
+        Type::Record(s) if s.name.is_none() => s.fields.iter().for_each(|(_, t)| add(t)),
+        _ => {}
+    }
+    sum
 }
 
 /// Every part of a type that was written there. What is inside of a struct or enum with a name does not count.

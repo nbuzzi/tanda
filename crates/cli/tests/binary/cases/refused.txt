@@ -199,7 +199,7 @@ x = 2;
 fn f(n: Int) -> Int { n += 1; n }
 f(1)
 --- 2
-C030 1:23 n is a parameter and cannot change: write n: &mut Int to change the caller's, or mut n for a copy fix: mut
+C030 1:23 n is a parameter and cannot change: write n: &mut Int, and &mut in front of it in each call, to change the caller's, or mut n for a copy fix: mut
 fn f(n: Int) -> Int { n += 1; n }
 
 === C031 a captured variable cannot change

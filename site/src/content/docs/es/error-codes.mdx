@@ -350,7 +350,7 @@ C025 1:55 f calls itself with a larger type each time, and never ends: Int, then
 fn f<T>(x: T, n: Int) -> Int { if n == 0 { 0 } else { f([x], n - 1) } }
 ```
 
-Pasá el mismo tipo, y poné lo que crece en una lista. El otro motivo es que las copias juntas son demasiado grandes: una función con varios parámetros de tipo que se llama a sí misma con muchas combinaciones.
+Pasá el mismo tipo, y poné lo que crece en una lista. El otro motivo es que las copias juntas son demasiado grandes: una función con varios parámetros de tipo que se llama a sí misma con muchas combinaciones, o tuplas de tuplas cuyo tipo se duplica en cada línea.
 
 ### C030
 
