@@ -301,6 +301,24 @@ fn loops_over_records_that_read_fields() {
     assert_eq!(counted, [37, 7, 12, 39, 6, 12, 33]);
 }
 
+/// A value is added at the end of a list where the list is, unless somebody else has it too. The limit is the same on both ways.
+#[test]
+fn lists_that_grow() {
+    for (source, want) in [
+        ("let a = [1, 2]; let mut b = a; for i in 0..40 { b.push(i); } let c = b; b.push(7); (a, b.len(), c.len(), b[-1], c[-1])", "[[1,2],43,42,7,39]"),
+        ("let mut rows: [[Str]] = []; for i in 0..5 { let mut row = [f\"r{i}\"]; row.push(\"x\"); rows.push(row); } (rows[4], rows.len())", r#"[["r4","x"],5]"#),
+        ("let words = (0..40).map(|i| f\"w{i}\"); let longer = words.map(|w| w + w); (words[39], longer[39], longer.len())", r#"["w39","w39w39",40]"#),
+    ] {
+        assert_eq!(show(source), want, "{source}");
+    }
+    let limits = Limits { items: 100, ..Limits::default() };
+    let with = |source: &str| run(&compiled(source), &Memory::default(), &limits).map(|value| tanda_std::text(&value)).map_err(|e| e.msg);
+    assert_eq!(with("let mut xs: [Int] = []; for i in 0..100 { xs.push(i); } xs.len()"), Ok("100".into()));
+    assert_eq!(with("let mut xs: [Int] = []; for i in 0..101 { xs.push(i); } xs.len()"), Err("a list of more than 100 values".into()));
+    assert_eq!(with("(0..100).map(|i| i * 2).len()"), Ok("100".into()));
+    assert_eq!(with("(0..100).map(|i| i * 2).map(|i| [i]).flat_map(|l| l + l).len()"), Err("a list of more than 100 values".into()));
+}
+
 #[test]
 fn an_expression_as_deep_as_the_parser_allows() {
     let source = format!("let one = 1; {}", vec!["one"; 190].join(" + "));

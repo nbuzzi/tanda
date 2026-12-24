@@ -499,6 +499,24 @@ impl<'a> Vm<'a> {
                                 regs = &mut stack[base..base + proto.regs];
                                 forget(replace(&mut r!(frame.d), value));
                             }
+                            Op::Push(d, a) => {
+                                // Only where nobody else has the list and it has room. The value is out of its register to see.
+                                let value = take_value(&mut r!(a));
+                                let back = match &mut r!(d) {
+                                    Value::List(list) => match Arc::get_mut(list) {
+                                        Some(items) if items.len() < items.capacity() && items.len() < self.limits.items => {
+                                            items.push(value);
+                                            None
+                                        }
+                                        _ => Some(value),
+                                    },
+                                    _ => Some(value),
+                                };
+                                if let Some(value) = back {
+                                    forget(replace(&mut r!(a), value));
+                                    break 'rest op;
+                                }
+                            }
                             Op::Field { d, a, i } => match at!(a) {
                                 Value::Record(record) => match record.fields.get(i as usize) {
                                     Some(&Value::Float(x)) => put!(d, Float, x),
