@@ -1,0 +1,47 @@
+---
+title: IDE
+description: "El IDE de Tanda para Windows y Linux: errores mientras escribís, un plan antes de ejecutar, permisos en palabras, tests y undo. Está en prueba."
+---
+import Shots from "../../../components/Shots.astro";
+import State from "../../../components/State.astro";
+
+Después de esta página sabés qué hace el IDE, cómo pregunta antes de que un programa salga de tu proyecto, y qué no tiene todavía.
+
+<p><State state="testing" lang="es" />&ensp;Todavía no se puede descargar.</p>
+
+<Shots lang="es" />
+
+## Mirar, ejecutar, volver atrás
+
+El IDE está hecho alrededor de una idea: ves qué les hace un programa a tus archivos antes de que lo haga.
+
+1. **Plan** (`Ctrl+Enter`) ejecuta el programa sin escribir. Aparece cada archivo que cambiaría, con las líneas lado a lado. Podés dejar archivos afuera.
+2. **Ejecutar** (`Ctrl+Shift+Enter`) lo hace, y dice qué archivos cambiaron.
+3. **Deshacer** (`Ctrl+Alt+Z`) vuelve atrás la última ejecución, y se niega si alguien cambió esos archivos después.
+
+## Pregunta con palabras
+
+- Una carpeta que abrís por primera vez no es de confianza. Hasta que vos lo digas, nada de lo que tiene se ejecuta.
+- Si un programa declara que inicia otro programa, llega a un servidor o lee una variable, el IDE dice exactamente eso y pregunta. Tu respuesta vale solo para esa carpeta.
+- Sin telemetría, y sin ningún pedido a la red que no hayas iniciado vos.
+
+## Mientras escribís
+
+- Los errores se subrayan mientras escribís, con el arreglo a un clic. Es la misma verificación que hace `tanda check`.
+- Autocompletado con tipos, ayuda debajo del mouse, definición, referencias, renombrar, formatear.
+- Tests con un botón para cada uno (`Ctrl+Alt+Enter` para el archivo), y los valores que vio un `assert` que falló.
+- Un árbol de archivos, pestañas, búsqueda en todos los archivos, una terminal y una lista de todos los comandos (`Ctrl+Shift+P`).
+- Inglés y español, claro y oscuro, y todo con el teclado solo.
+
+## Con un agente de IA
+
+No tiene modelo, cuenta ni clave propios. Trabaja con el agente que ya usás: con un clic les ofrece el [servidor MCP](/es/mcp/) de Tanda a Claude Code, Codex, Cursor o VS Code, y antes muestra qué va a escribir en su configuración.
+
+## Lo que todavía no tiene
+
+- **Un debugger.** Está planeado para después de la primera versión.
+- **macOS.** Está hecho para Windows y Linux.
+- **Otros lenguajes.** Los otros archivos se abren con colores, y nada más. Para un proyecto en TypeScript con algo de Tanda, quedate en [VS Code](/es/vscode/).
+- **Algo para descargar.** Cuando lo haya, va a estar en [Instalar](/es/install/).
+
+Hasta entonces, el [playground](/es/playground/) tiene un editor con la misma verificación, en tu navegador.

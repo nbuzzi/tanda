@@ -1,0 +1,199 @@
+---
+// The gallery of examples: all of them are there without JavaScript. With it, one can search and pick a topic.
+import { Code } from "@astrojs/starlight/components";
+import { gallery } from "../lib/gallery.mjs";
+import State from "./State.astro";
+const { lang } = Astro.props as { lang: "en" | "es" };
+const { topics, items, words } = gallery(lang);
+const w = {
+  en: { search: "Search", topic: "Topic", all: "All", code: "The program", none: "No example fits. Take another word or another topic.", count: "{n} examples" },
+  es: { search: "Buscar", topic: "Tema", all: "Todos", code: "El programa", none: "Ningún ejemplo coincide. Probá otra palabra u otro tema.", count: "{n} ejemplos" },
+}[lang];
+const nameOf = (id: string) => topics.find((topic) => topic.id === id)!.name;
+---
+
+<example-gallery class="not-content" data-count={w.count}>
+  <form hidden role="search">
+    <label class="search"><span>{w.search}</span><input type="search" autocomplete="off" /></label>
+    <fieldset>
+      <legend>{w.topic}</legend>
+      {[{ id: "", name: w.all }, ...topics].map(({ id, name }) => (
+        <label><input type="radio" name="topic" value={id} checked={!id} /><span>{name}</span></label>
+      ))}
+    </fieldset>
+    <p role="status"></p>
+  </form>
+  <ul role="list">
+    {
+      items.map((one) => (
+        <li data-topics={one.topics.join(" ")}>
+          <h3>{one.title}</h3>
+          <p>{one.text}</p>
+          <p class="facts">
+            {one.href && <a href={one.href} aria-label={`${words.run}: ${one.title}`}>{words.run}</a>}
+            <a href={one.page} aria-label={`${words.page}: ${one.title}`}>{words.page}</a>
+            {one.note && <span>{one.note}</span>}
+            {one.state === "testing" && <State state="testing" lang={lang} />}
+          </p>
+          <details>
+            <summary aria-label={`${w.code}: ${one.title}`}>{w.code}</summary>
+            <Code code={one.code} lang="tanda" />
+          </details>
+          <span class="search-text" hidden>{one.topics.map(nameOf).join(" ")}</span>
+        </li>
+      ))
+    }
+  </ul>
+  <p class="none" hidden>{w.none}</p>
+</example-gallery>
+
+<script>
+  /** Without accents and in small letters, so that "pagina" finds "Página". */
+  const plain = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  customElements.define(
+    "example-gallery",
+    class extends HTMLElement {
+      connectedCallback() {
+        const form = this.querySelector("form")!;
+        const search = form.querySelector<HTMLInputElement>('[type="search"]')!;
+        const items = [...this.querySelectorAll<HTMLElement>("li[data-topics]")].map((item) => ({ item, topics: item.dataset.topics!.split(" "), text: plain(item.textContent ?? "") }));
+        const show = () => {
+          const words = plain(search.value).split(/\s+/).filter(Boolean);
+          const topic = form.querySelector<HTMLInputElement>('[name="topic"]:checked')?.value ?? "";
+          let n = 0;
+          for (const { item, topics, text } of items) {
+            item.hidden = (topic !== "" && !topics.includes(topic)) || !words.every((word) => text.includes(word));
+            if (!item.hidden) n++;
+          }
+          this.querySelector<HTMLElement>(".none")!.hidden = n > 0;
+          form.querySelector('[role="status"]')!.textContent = this.dataset.count!.replace("{n}", String(n));
+        };
+        form.addEventListener("input", show);
+        form.addEventListener("submit", (event) => event.preventDefault());
+        form.hidden = false;
+        // The browser may have kept what was typed before.
+        show();
+      }
+    },
+  );
+</script>
+
+<style>
+  example-gallery {
+    display: block;
+    margin-top: 1.5rem;
+  }
+  form:not([hidden]) {
+    display: grid;
+    gap: 1rem;
+    margin-bottom: 1.5rem;
+  }
+  .search span,
+  legend {
+    display: block;
+    margin-bottom: 0.35rem;
+    padding: 0;
+    color: var(--ink-strong);
+    font-size: 0.9375rem;
+    font-weight: 650;
+  }
+  .search input {
+    width: min(100%, 30rem);
+    padding: 0.55rem 0.75rem;
+    border: 1px solid var(--ink-soft);
+    background: var(--paper);
+    color: var(--ink-strong);
+    font: inherit;
+  }
+  fieldset {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  fieldset label {
+    position: relative;
+    cursor: pointer;
+  }
+  fieldset input {
+    position: absolute;
+    inset: 0;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+  fieldset label span {
+    display: block;
+    padding: 0.35rem 0.75rem;
+    border: 1px solid var(--rule);
+    color: var(--ink);
+    font-size: 0.9375rem;
+  }
+  fieldset input:checked + span {
+    border-color: var(--ink-strong);
+    background: var(--ink-strong);
+    color: var(--paper);
+  }
+  fieldset input:focus-visible + span {
+    outline: 2px solid var(--green);
+    outline-offset: 2px;
+  }
+  [role="status"] {
+    margin: 0;
+    color: var(--ink-soft);
+    font-size: 0.9375rem;
+  }
+  ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  li {
+    margin: 0;
+    padding: 1rem 0 1.1rem;
+    border-top: 1px solid var(--rule);
+  }
+  li[hidden],
+  .none[hidden] {
+    display: none;
+  }
+  h3 {
+    margin: 0;
+    color: var(--ink-strong);
+    font-size: 1.125rem;
+    font-weight: 650;
+  }
+  li p {
+    margin: 0.15rem 0 0;
+    line-height: 1.45;
+  }
+  .facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.15rem 1.25rem;
+    margin-top: 0.4rem;
+    color: var(--ink-soft);
+    font-size: 0.9375rem;
+  }
+  .facts a {
+    color: var(--green);
+    text-underline-offset: 0.2em;
+  }
+  .facts a:first-child {
+    font-weight: 650;
+  }
+  details {
+    margin-top: 0.5rem;
+  }
+  summary {
+    width: fit-content;
+    color: var(--ink);
+    font-size: 0.9375rem;
+    cursor: pointer;
+  }
+  details[open] summary {
+    margin-bottom: 0.6rem;
+  }
+</style>

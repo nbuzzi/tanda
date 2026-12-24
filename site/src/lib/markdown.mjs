@@ -2,7 +2,9 @@
 import { groups } from "../sidebar.mjs";
 import { state } from "./measured.mjs";
 import { compareText } from "./compare.mjs";
-import { buildsText, featuresText, stateWords } from "./features.mjs";
+import { buildsText, featuresText, roadmapText, stateWords } from "./features.mjs";
+import { galleryText } from "./gallery.mjs";
+import { shotsText } from "./shots.mjs";
 import { speedText, tallyText } from "./speed.mjs";
 import { settle } from "./switch.mjs";
 
@@ -52,13 +54,19 @@ function component(tag) {
     return ["", `**${first}** ${rest}`, ""];
   }
   const lang = attribute(tag, "lang") ?? "en";
-  if (tag.startsWith("<Speed")) return ["", speedText(attribute(tag, "of"), lang), ""];
+  const list = tag.match(/only=\{(\[.*?\])\}/);
+  const only = list ? JSON.parse(list[1]) : undefined;
+  if (tag.startsWith("<Speed")) return ["", speedText(attribute(tag, "of"), lang, only), ""];
+  if (tag.startsWith("<Roadmap")) return ["", roadmapText(lang, attribute(tag, "state")), ""];
+  if (tag.startsWith("<Gallery")) return ["", galleryText(lang), ""];
+  if (tag.startsWith("<Shots")) return ["", shotsText(lang, only), ""];
+  if (/^<Image\b/.test(tag)) return [""];
   if (tag.startsWith("<Versus")) return ["", tallyText(attribute(tag, "of"), lang, attribute(tag, "own")), ""];
-  if (tag.startsWith("<Features")) return ["", featuresText(lang, tag.match(/only=\{(\[.*?\])\}/) && JSON.parse(tag.match(/only=\{(\[.*?\])\}/)[1])), ""];
+  if (tag.startsWith("<Features")) return ["", featuresText(lang, only), ""];
   if (tag.startsWith("<Builds")) return ["", buildsText(lang), ""];
   if (tag.startsWith("<State")) return [`**${stateWords[lang][attribute(tag, "state")]}**`];
   if (tag.startsWith("<Steps")) return ["", ...[...tag.matchAll(/title: "([^"]*)", href: "([^"]*)", text: "([^"]*)"/g)].map(([, title, href, text]) => `- [${title}](${href}): ${text}`), ""];
-  if (/^<(Try|Shots)\b/.test(tag)) return [""];
+  if (/^<Try\b/.test(tag)) return [""];
   if (tag.startsWith("<Compare")) return ["", compareText(lang, /\bshort\b/.test(tag)), ""];
   if (tag.startsWith("<Needs")) {
     return ["", ...[...tag.matchAll(/word: "([^"]*)", scope: "([^"]*)", means: "([^"]*)"/g)].map(([, word, scope, means]) => `- \`${word}("${scope}")\`: ${means}`), ""];

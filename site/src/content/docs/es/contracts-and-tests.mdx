@@ -9,7 +9,7 @@ Después de esta página podés hacer que un programa se detenga solo cuando su 
 
 `requires` dice qué necesita una función. `ensures` dice qué devuelve; `result` es el valor devuelto.
 
-```tanda
+```tanda gallery="share"
 fn share(total: Int, people: Int) -> [Int]
   requires people > 0, total >= 0
   ensures result.sum() == total, result.len() == people

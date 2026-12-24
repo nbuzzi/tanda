@@ -1,0 +1,66 @@
+---
+title: VS Code
+description: "La extensión de Tanda para VS Code: errores con su arreglo, autocompletado, plan, ejecutar, deshacer y tests. Está en prueba y todavía no está en el marketplace."
+---
+import State from "../../../components/State.astro";
+
+Después de esta página sabés qué hace la extensión, qué puede hacer un programa cuando lo iniciás desde el editor, y cómo se configura.
+
+<p><State state="testing" lang="es" />&ensp;Todavía no está en el marketplace.</p>
+
+Trabaja con el mismo language server que el [IDE](/es/ide/), así que los dos encuentran los mismos errores. Lo que necesita al lado es el comando `tanda`.
+
+## Qué hace
+
+| | |
+|---|---|
+| **Errores** | mientras escribís, con el arreglo detrás de la lamparita |
+| **Escribir** | autocompletado, firmas, ayuda debajo del mouse, formato, y en gris los tipos que no escribiste |
+| **Orientarse** | definición, referencias, renombrar, esquema, plegado, colores por significado |
+| **Ejecutar** | **Ejecutar** y **Ver el plan** arriba de un programa, y el comando **Deshacer la última ejecución** |
+| **Tests** | un botón arriba de cada uno, y todos juntos en la vista de tests, con la línea que falló marcada |
+| **Tareas** | del tipo `tanda`, con sus errores en la lista de problemas |
+| **Agentes** | un agente en VS Code puede usar el [servidor MCP](/es/mcp/) de Tanda, uno para cada carpeta abierta |
+
+Con el editor en español, sus comandos, botones y opciones están en español. Los mensajes sobre un programa están en inglés.
+
+## Qué puede hacer un programa
+
+Una ejecución recibe la carpeta del proyecto y nada más, como en una terminal. La terminal muestra el comando entero. Lo que va más allá está en la configuración:
+
+| Opción | Permite |
+|---|---|
+| `tanda.permissions.exec` | iniciar programas, como `git` |
+| `tanda.permissions.net` | consultar servidores, como `api.github.com` |
+| `tanda.permissions.env` | leer variables de entorno |
+| `tanda.permissions.read`, `tanda.permissions.write` | más carpetas |
+| `tanda.permissions.readOnly` | no escribir nada |
+
+Para un proyecto que consulta una API e inicia Git, `.vscode/settings.json` tiene:
+
+```json
+{
+  "tanda.permissions.net": ["api.github.com"],
+  "tanda.permissions.exec": ["git"]
+}
+```
+
+Estas opciones de una carpeta solo valen cuando confiás en ella. En una en la que no confiás no se inicia nada: hay colores y snippets.
+
+## Una tarea
+
+`command` es `run`, `plan`, `check` o `test`. En `.vscode/tasks.json`:
+
+```json
+{
+  "version": "2.0.0",
+  "tasks": [{ "label": "report", "type": "tanda", "command": "run", "file": "tools/report.tanda" }]
+}
+```
+
+## Lo que todavía no tiene
+
+- **Un debugger.**
+- **Un lugar en el marketplace.** La extensión está escrita, y sus tests inician un VS Code real. Necesita el comando, que tampoco se puede descargar todavía.
+
+Otros editores también pueden usar el language server: `tanda lsp` habla el protocolo de siempre por la entrada y la salida estándar. Esa parte también está en prueba.

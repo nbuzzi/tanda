@@ -9,9 +9,10 @@ export const stateWords = {
   es: { works: "ya funciona", testing: "en prueba", planned: "planeado" },
 };
 
-for (const { id, state, group } of features) {
+for (const { id, state, group, after = [] } of features) {
   if (!states.includes(state)) throw new Error(`features.json: ${id} has the state ${state}`);
   if (!groups.some((g) => g.id === group)) throw new Error(`features.json: ${id} is in no group`);
+  for (const other of after) if (!features.some((one) => one.id === other)) throw new Error(`features.json: ${id} comes after ${other}, which is not there`);
 }
 
 /** One feature in the words of a language: {id, state, name, text}. */
@@ -27,6 +28,19 @@ export const featureGroups = (lang, only) =>
     ? [{ id: "", name: "", items: only.map((id) => feature(id, lang)) }]
     : groups.map((group) => ({ id: group.id, name: group[lang], items: features.filter((one) => one.group === group.id).map(({ id }) => feature(id, lang)) }));
 
+const afterWords = { en: "After: ", es: "Después de: " };
+/** By state and not by group, the closest first: [{state, items}]. `after` names what an item waits for and is not there yet. */
+export const roadmap = (lang) =>
+  ["testing", "planned", "works"].map((state) => ({
+    state,
+    items: features
+      .filter((one) => one.state === state)
+      .map(({ id, after = [] }) => {
+        const missing = after.map((other) => feature(other, lang)).filter((one) => one.state !== "works");
+        return { ...feature(id, lang), after: missing.length ? `${afterWords[lang]}${missing.map(({ name }) => name).join(", ")}.` : "" };
+      }),
+  }));
+
 /** What one can make: tools, APIs, apps, games. `page` may not be written yet. */
 export const buildList = (lang) => builds.map(({ page, parts, ...build }) => ({ page, ...build[lang], parts: parts.map((id) => feature(id, lang)) }));
 
@@ -35,6 +49,11 @@ export const featuresText = (lang, only) =>
   featureGroups(lang, only)
     .map(({ name, items }) => [...(name ? [`**${name}**`, ""] : []), ...items.map((one) => `- ${one.name} (${stateWords[lang][one.state]}): ${one.text}`)].join("\n"))
     .join("\n\n");
+export const roadmapText = (lang, state) =>
+  roadmap(lang)
+    .find((part) => part.state === state)
+    .items.map(({ name, text, after }) => `- ${name}: ${text}${after && ` ${after}`}`)
+    .join("\n");
 export const buildsText = (lang) =>
   buildList(lang)
     .map(({ name, text, parts }) => [`**${name}.** ${text}`, "", ...parts.map((one) => `- ${one.name}: ${stateWords[lang][one.state]}`)].join("\n"))

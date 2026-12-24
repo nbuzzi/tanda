@@ -96,15 +96,16 @@ function compare(a, b) {
 }
 const ran = (cell) => cell && !("error" in cell);
 
-/** Everything that the charts show of a measurement. `own` is the Tanda that the others are compared with. */
-export function report(id, lang, own = "tanda") {
+/** Everything that the charts show of a measurement. `own` is the Tanda that the others are compared with, and `only` names some programs. */
+export function report(id, lang, own = "tanda", only) {
   const all = files[id];
   if (!all) throw new Error(`there is no measurement src/data/speed/${id}.json`);
+  for (const name of only ?? []) if (!all.programs.some((program) => program.name === name)) throw new Error(`${id}.json has no program ${name}`);
   const w = words[lang];
   const used = Object.keys(known).filter((language) => all.programs.some((program) => language in program.languages));
   // Native code is compared with the interpreter as well. The interpreter is only compared with other languages.
   const others = used.filter((language) => language !== own && (own !== "tanda" || !language.startsWith("tanda")));
-  const programs = all.programs.map(({ name, group, languages }) => {
+  const programs = all.programs.filter(({ name }) => !only || only.includes(name)).map(({ name, group, languages }) => {
     const mine = languages[own];
     const against = Object.fromEntries(others.filter((other) => ran(mine) && ran(languages[other])).map((other) => [other, compare(mine, languages[other])]));
     const [plain, native] = [languages.tanda, languages["tanda-native"]];
@@ -164,9 +165,9 @@ export function tallyText(id, lang, own = "tanda") {
 }
 
 /** The same as Markdown, for llms.txt and "copy page". */
-export function speedText(id, lang) {
+export function speedText(id, lang, only) {
   const w = words[lang];
-  const all = report(id, lang);
+  const all = report(id, lang, "tanda", only);
   const row = (cells) => `| ${cells.join(" | ")} |`;
   const table = (head, rows) => [row(head), row(head.map(() => "---")), ...rows.map(row)].join("\n");
   const head = [w.program, ...all.used.map((language) => nameOf(language, lang))];
@@ -174,7 +175,7 @@ export function speedText(id, lang) {
   return [
     all.conditions.join(" "),
     all.starts,
-    tallyText(id, lang),
+    ...(only ? [] : [tallyText(id, lang)]),
     `${w.time}, ms`,
     table(head, cells((cell) => number(lang, cell.wall_ms.median))),
     ...(all.memory ? [w.peaks, table(head, cells((cell) => number(lang, cell.peak_mb)))] : []),

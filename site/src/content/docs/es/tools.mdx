@@ -1,0 +1,252 @@
+---
+title: Herramientas y automatización
+description: Lo que mejor hace Tanda hoy. Cambiar un proyecto entero, revisar una carpeta, convertir datos en una página y escribir comandos chicos para vos y tu equipo.
+---
+import Features from "../../../components/Features.astro";
+
+Después de esta página tenés cinco programas del tipo para el que está hecho Tanda, y sabés por qué ejecutarlos es más seguro que ejecutar un script.
+
+<Features lang="es" only={["files", "modules", "tests", "http", "extern", "build"]} />
+
+Una herramienta así es corta, toca muchos archivos y se ejecuta antes de que alguien la mire con cuidado. Por eso tres cosas importan más que todo lo demás:
+
+- **Un error aparece antes de que cambie el primer archivo.** Primero se verifica el programa entero, hasta los nombres de los campos.
+- **Cambian todos los archivos, o ninguno.** Si un programa se detiene por la mitad, la carpeta queda como estaba.
+- **Podés mirar antes y volver después**, con `tanda plan` y `tanda undo`.
+
+## Cambiar un proyecto entero
+
+Un campo de una API cambia de nombre. Está en los tipos, en el código, en los datos de prueba y en la documentación, y cada lugar necesita otra regla:
+
+```ts title="src/user.ts"
+export interface User {
+  id: number;
+  mail: string;
+}
+
+export const label = (user: User) => `${user.id} <${user.mail}>`;
+```
+
+```ts title="src/send.ts"
+import { label, type User } from "./user";
+
+// Sends mail. The word mail in this line has to stay.
+export function send(user: User, text: string) {
+  if (!user.mail.includes("@")) throw new Error("no address");
+  return { to: label(user), text };
+}
+```
+
+```json title="test/users.json"
+[
+  {"id": 7, "mail": "ana@example.com"},
+  {"id": 8, "mail": "leo@example.com"}
+]
+```
+
+```md title="docs/api.md"
+# Users
+
+| Field | Meaning |
+|---|---|
+| `id` | the number |
+| `mail` | the address |
+```
+
+```tanda title="rename-field.tanda" gallery="rename-field"
+needs write("src", "test", "docs")
+
+struct Rule { files: Str, find: Str, put: Str }
+
+let rules: [Rule] = [
+  {files: "src/**/*.ts", find: r"\buser\.mail\b", put: "user.email"},
+  {files: "src/**/*.ts", find: r"(?m)^(\s+)mail: string;", put: "${1}email: string;"},
+  {files: "test/**/*.json", find: "\"mail\":", put: "\"email\":"},
+  {files: "docs/**/*.md", find: "`mail`", put: "`email`"},
+];
+
+for rule in rules {
+  let mut places = 0;
+  for file in files(rule.files) {
+    let old = read(file.path);
+    places += old.find_all(rule.find).len();
+    let new = old.replace_re(rule.find, rule.put);
+    if new != old { write(file.path, new); }
+  }
+  if places == 0 { fail(f"nothing fits {rule.find} in {rule.files}"); }
+  print(f"{rule.files}: {places}");
+}
+```
+
+```text output
+src/**/*.ts: 2
+src/**/*.ts: 1
+test/**/*.json: 2
+docs/**/*.md: 1
+~ docs/api.md +1 -1
+~ src/send.ts +1 -1
+~ src/user.ts +2 -2
+~ test/users.json +2 -2
+```
+
+Una regla que no coincide con nada es un error en la regla, así que el programa se detiene ahí, y los archivos que ya había cambiado quedan como estaban.
+
+## Revisar una carpeta
+
+El código lee variables de entorno, y alguien se olvida de anotarlas. Este programa compara el código con la lista. Nombra todos los problemas de una vez y termina con código de salida 1, así que puede ir en un hook o en CI:
+
+```ts title="server/main.ts"
+const port = Number(process.env.PORT ?? 3000);
+const database = process.env.DATABASE_URL;
+if (!database) throw new Error("DATABASE_URL is missing");
+```
+
+```ts title="server/mail.ts"
+export const key = process.env.MAIL_KEY;
+export const from = process.env.MAIL_FROM ?? "shop@example.com";
+```
+
+```ini title=".env.example"
+PORT=3000
+DATABASE_URL=postgres://localhost/shop
+MAIL_KEY=
+OLD_CACHE=1
+```
+
+```tanda title="variables.tanda" error=R008 gallery="env-check"
+let used = search("server/**/*.ts", r"process\.env\.\w+").flat_map(|hit|
+  hit.text.find_all(r"process\.env\.\w+").map(|name| (name.replace("process.env.", ""), f"{hit.path}:{hit.line}"))
+);
+let listed = read(".env.example").lines().filter_map(|l| l.split_once("=")).map(|(name, _)| name);
+
+let problems = used.filter(|(name, _)| !listed.contains(name)).map(|(name, place)| f"{name}: used in {place}, and not in the list")
+  + listed.filter(|name| !used.any(|u| u.0 == name)).map(|name| f"{name}: in the list, and nobody uses it");
+if !problems.is_empty() { fail(problems.join("\n")); }
+f"{listed.len()} variables, all in order"
+```
+
+```text output
+R008 8:27 MAIL_FROM: used in server/mail.ts:2, and not in the list
+OLD_CACHE: in the list, and nobody uses it
+if !problems.is_empty() { fail(problems.join("\n")); }
+```
+
+## Convertir datos en una página
+
+De un archivo CSV a una página para el navegador, con los números sumados y los nombres seguros para HTML:
+
+```csv title="hours.csv"
+person,project,minutes
+Ana,Shop,150
+Leo,Shop,90
+Ana,Site & blog,45
+Mia,Shop,200
+Leo,Site & blog,135
+```
+
+```tanda title="hours.tanda" gallery="csv-to-html"
+needs write("hours.html")
+
+struct Entry { person: Str, project: Str, minutes: Int }
+
+fn safe(text: Str) -> Str { text.replace("&", "&amp;").replace("<", "&lt;") }
+fn hours(minutes: Int) -> Str { f"{minutes / 60} h {minutes % 60} min" }
+fn row(cells: [Str]) -> Str { f"<tr>{cells.map(|c| f"<td>{safe(c)}</td>").join("")}</tr>\n" }
+
+let entries = read("hours.csv").csv::<Entry>();
+let projects = entries.group_by(|e| e.project).pairs().map(|(name, list)| {
+  name,
+  people: list.map(|e| e.person).unique().join(", "),
+  minutes: list.map(|e| e.minutes).sum(),
+}).sort_by(|p| -p.minutes);
+assert projects.map(|p| p.minutes).sum() == entries.map(|e| e.minutes).sum();
+
+let rows = projects.map(|p| row([p.name, p.people, hours(p.minutes)])).join("");
+write("hours.html", f"<!doctype html>\n<title>Hours</title>\n<table>\n{rows}</table>\n");
+read("hours.html")
+```
+
+```text output
+<!doctype html>
+<title>Hours</title>
+<table>
+<tr><td>Shop</td><td>Ana, Leo, Mia</td><td>7 h 20 min</td></tr>
+<tr><td>Site &amp; blog</td><td>Ana, Leo</td><td>3 h 0 min</td></tr>
+</table>
++ hours.html +6
+```
+
+## Un comando propio
+
+`args()` tiene lo que va después de `--`, y `stdin()` lo que llega por un pipe. El trabajo está en un archivo aparte, con sus tests al lado:
+
+```tanda title="lib/size.tanda" test gallery="size-tests"
+/// "1.5 MB" as bytes. Without a unit, the number is in bytes.
+fn bytes_of(text: Str) -> Result<Int, Str> {
+  let parts = text.trim().captures(r"^(\d+(?:\.\d+)?) *([kMG]?)B?$").ok_or(f"not a size: {text}")?;
+  let factor = match parts[2] { "k" => 1_000, "M" => 1_000_000, "G" => 1_000_000_000, _ => 1 };
+  Ok((parts[1].float() * factor.float()).round())
+}
+
+test "sizes with a unit" {
+  assert bytes_of("1.5 MB") == Ok(1_500_000);
+  assert bytes_of("20k") == Ok(20_000);
+  assert bytes_of("7") == Ok(7);
+}
+
+test "a wrong size is an error, and not zero" {
+  assert bytes_of("big").is_err();
+}
+```
+
+```text output
+2 passed, 0 failed
+```
+
+```tanda title="big.tanda" gallery="big-files"
+use "lib/size.tanda";
+
+let limit = match args().first() {
+  Some(text) => match bytes_of(text) { Ok(n) => n, Err(e) => fail(e) },
+  None => 100,
+};
+files("**").filter(|f| f.size > limit).sort_by(|f| -f.size).map(|f| {path: f.path, size: f.size})
+```
+
+```text output
+path	size
+lib/size.tanda	591
+src/send.ts	249
+server/main.ts	149
+src/user.ts	123
+server/mail.ts	106
+```
+
+```sh
+tanda big.tanda -- 1.5MB
+```
+
+## Preguntarle a Git
+
+Los programas de otros se inician con `exec`, sin un shell en el medio. Este escribe la lista de cambios desde la última versión, ordenados por tipo:
+
+```tanda title="changes.tanda" check gallery="git-changes"
+needs exec("git"), write("CHANGES.md")
+
+let last = exec("git", ["describe", "--tags", "--abbrev=0"]).out.trim();
+let commits = exec("git", ["log", f"{last}..HEAD", "--format=%s"]).out.lines();
+let parts = commits
+  .map(|c| c.split_once(": ").or(("other", c)))
+  .group_by(|c| c.0)
+  .pairs()
+  .map(|(kind, list)| f"## {kind}\n\n{list.map(|c| f"- {c.1}").join("\n")}\n");
+write("CHANGES.md", f"# Since {last}\n\n{parts.join("\n")}");
+```
+
+## Cuándo usar otra cosa
+
+- **Una línea en la terminal**: un pipe de `grep`, `sed` y `sort` es más corto, y ves el resultado enseguida.
+- **Decide una biblioteca**: para planillas, PDF, imágenes o estadística, Python las tiene y Tanda no.
+- **Una máquina donde no se puede instalar nada**: quizás ya haya un shell o Python.
+
+Hay más programas de este tipo en el [recetario](/es/cookbook/), y todos juntos, con un buscador, en los [ejemplos](/es/examples/). Para entender qué hay detrás, leé [Archivos](/es/files/) y [Datos](/es/data/).

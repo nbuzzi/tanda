@@ -1,0 +1,185 @@
+---
+title: Games
+description: What Tanda has for games today, what was measured, what is missing, and the way to a 2D game with a window, input and sound.
+---
+import { Image } from "astro:assets";
+import Features from "../../components/Features.astro";
+import Speed from "../../components/Speed.astro";
+import State from "../../components/State.astro";
+import scene from "../../assets/apps/scene.png";
+
+After this page you know which parts of a game you can write in Tanda today, and which ones have to come first.
+
+<Features lang="en" only={["windows", "stay", "sound", "native", "build", "three"]} />
+
+In short: **you cannot make a game that people play in Tanda yet.** There is no window that a program can open. What works is everything behind it: rules, levels, opponents, tests, and tools for the files of a game.
+
+## Rules with tests
+
+The rules of a game need no screen. Keep them in functions that take a state and give the next one, and each rule gets its test. This is the heart of a snake:
+
+```tanda title="snake.tanda" test gallery="snake"
+struct Game { snake: [(Int, Int)], food: (Int, Int), over: Bool }
+
+const WIDE: Int = 10;
+const HIGH: Int = 6;
+
+/// One step in a direction. The head is the first part of the snake.
+fn step(game: Game, move: (Int, Int)) -> Game {
+  if game.over { return game; }
+  let head = (game.snake[0].0 + move.0, game.snake[0].1 + move.1);
+  let eats = head == game.food;
+  let body = if eats { game.snake } else { game.snake.take(game.snake.len() - 1) };
+  let out = head.0 < 0 || head.1 < 0 || head.0 >= WIDE || head.1 >= HIGH;
+  if out || body.contains(head) { return {over: true, ..game}; }
+  {snake: [head] + body, ..game}
+}
+
+const RIGHT: (Int, Int) = (1, 0);
+const UP: (Int, Int) = (0, -1);
+const LEFT: (Int, Int) = (-1, 0);
+
+fn start() -> Game { {snake: [(4, 3), (3, 3), (2, 3)], food: (6, 3), over: false} }
+
+test "it moves and keeps its length" {
+  assert step(start(), RIGHT).snake == [(5, 3), (4, 3), (3, 3)];
+}
+
+test "it grows when it eats" {
+  let after = [RIGHT, RIGHT].fold(start(), step);
+  assert after.snake.len() == 4;
+}
+
+test "the wall and its own body end the game" {
+  assert (0..6).map(|_| RIGHT).fold(start(), step).over;
+  assert step(start(), LEFT).over;
+  assert step(start(), UP).over == false;
+}
+```
+
+```text output
+3 passed, 0 failed
+```
+
+## Levels and opponents
+
+A level is a text file that anybody can draw. This program finds the shortest way from `S` to `E`, as an opponent does that follows the player:
+
+```txt title="levels/one.txt"
+####################
+#S....#......#.....#
+#.###.#.####.#.###.#
+#...#...#....#...#.#
+###.#####.######.#.#
+#.................E#
+####################
+```
+
+```tanda title="path.tanda" gallery="path"
+let level = read("levels/one.txt").lines().map(|l| l.chars());
+
+fn place(level: [[Str]], what: Str) -> (Int, Int) {
+  for (y, row) in level.enumerate() {
+    if let Some(x) = row.index_of(what) { return (x, y); }
+  }
+  fail(f"the level has no {what}")
+}
+
+let start = place(level, "S");
+let end = place(level, "E");
+// Every place that was reached, and the one before it
+let mut from = [(start, start)].to_map();
+let mut edge = [start];
+while !edge.is_empty() && !from.has(end) {
+  let mut next: [(Int, Int)] = [];
+  for (x, y) in edge {
+    for to in [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)] {
+      if level[to.1][to.0] == "#" || from.has(to) { continue; }
+      from.insert(to, (x, y));
+      next.push(to);
+    }
+  }
+  edge = next;
+}
+
+let mut way = [end];
+while way[way.len() - 1] != start { way.push(from[way[way.len() - 1]]); }
+for (y, row) in level.enumerate() {
+  print(row.enumerate().map(|(x, c)| if c == "." && way.contains((x, y)) { "o" } else { c }).join(""));
+}
+f"{way.len() - 1} steps"
+```
+
+```text output
+####################
+#S....#......#.....#
+#o###.#.####.#.###.#
+#ooo#...#....#...#.#
+###o#####.######.#.#
+#..oooooooooooooooE#
+####################
+21 steps
+```
+
+## Draw without a window
+
+A picture is a list of bytes, and Tanda can write those. This program draws a scene, with a sky that gets lighter, a sun and hills, into a file that every viewer opens:
+
+```tanda title="scene.tanda" gallery="draw-image"
+needs write("scene.bmp")
+
+const WIDE: Int = 320;
+const HIGH: Int = 180;
+
+fn color(x: Int, y: Int) -> [Int] {
+  let hill = |size: Float, speed: Float, base: Int| base - ((x.float() * speed).sin() * size).round();
+  if y > hill(12.0, 0.03, 150) { return [58, 92, 44]; }
+  if y > hill(18.0, 0.017, 122) { return [96, 134, 82]; }
+  if (x - 236).pow(2) + (y - 52).pow(2) < 24 * 24 { return [120, 214, 255]; }
+  [214 - y / 4, 150 + y / 2, 70 + y]
+}
+
+// A BMP starts with 54 bytes: its size, where the pixels begin, how wide and high it is. Colors are blue, green, red.
+let pixels = (0..HIGH).flat_map(|y| (0..WIDE).flat_map(|x| color(x, y))).bytes();
+let head = "BM".bytes() + (54 + pixels.len()).bytes_le(4) + 0.bytes_le(4) + 54.bytes_le(4)
+  + 40.bytes_le(4) + WIDE.bytes_le(4) + (-HIGH).bytes_le(4) + 1.bytes_le(2) + 24.bytes_le(2)
+  + 0.bytes_le(4) + pixels.len().bytes_le(4) + 0.bytes_le(8) + 0.bytes_le(8);
+write_bytes("scene.bmp", head + pixels);
+f"{WIDE} x {HIGH}, {head.len() + pixels.len()} bytes"
+```
+
+```text output
+320 x 180, 172854 bytes
++ scene.bmp
+```
+
+<figure class="shot">
+  <Image src={scene} alt="The picture that the program wrote: a yellow sun in a sky that goes from blue to a light yellow, over two rows of green hills." densities={[1]} />
+  <figcaption>The file that this program wrote, changed to PNG for this page.</figcaption>
+</figure>
+
+It is a way to make sprites, maps and icons with a program. For a game that moves it is far too slow: one such picture takes the interpreter longer than a frame may take.
+
+## Is it fast enough?
+
+A game at 60 frames per second has 16.7 ms for each frame, for everything. Today's Tanda runs programs in an interpreter. With it, the rules of a board game or a snake are no problem, and thousands of objects that push each other are.
+
+That is why there is an experiment with **native code** (<State state="testing" lang="en" />). These are the programs that are closest to the work of a game: `nbody` is physics, `mandelbrot` calculates every pixel, and the others sort, count and put texts together. Look at the last three as well: there native code is slower than the interpreter.
+
+<Speed lang="en" of="windows" only={["nbody", "mandelbrot", "sort_ints", "map_keys", "join_text"]} />
+
+All programs and both systems are under [Benchmarks](/benchmarks/#speed).
+
+## The way there
+
+1. **Programs that stay open**, with `wait` and a clock: written, and being tested. A game is a loop that does not end by itself.
+2. **A window with keyboard, mouse and 2D drawing**, on Windows and Linux: the part below is written and being tested. Then the language needs functions for it.
+3. **Sound**: just begun.
+4. **One file to give away**: `tanda build`, being tested.
+5. **3D**: planned, after 2D has proved itself.
+
+The [roadmap](/roadmap/) always has the current state. There will be a small game to play on this page as soon as one runs.
+
+## What to use until then
+
+[Godot](https://godotengine.org/) for a game that you want to finish, or LÖVE and Pygame to learn with little code. Tanda can help beside them today: check levels, convert tables of items, cut texts out for translators, build a list of all pictures. Those are [tools](/tools/), and they work.

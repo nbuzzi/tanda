@@ -166,7 +166,16 @@ function show(path) {
   const binary = path !== PROGRAM && file?.text === undefined;
   at("editor").hidden = binary;
   at("binary").hidden = !binary;
-  if (binary) at("binary").textContent = fill(text.binary, { size: number(atob(file?.base64 ?? "").length) });
+  if (binary) {
+    at("binary").textContent = fill(text.binary, { size: number(atob(file?.base64 ?? "").length) });
+    const kind = path.match(/\.(bmp|gif|jpe?g|png|webp)$/i)?.[1].toLowerCase();
+    if (kind && file) {
+      const image = new Image();
+      image.alt = path;
+      image.src = `data:image/${kind === "jpg" ? "jpeg" : kind};base64,${file.base64}`;
+      at("binary").append(image);
+    }
+  }
   else {
     if (!states.has(path)) states.set(path, field.state(path === PROGRAM ? source : file.text, path, path === PROGRAM));
     field.show(states.get(path));

@@ -389,6 +389,11 @@ const start = JSON.stringify({ lang, first: first(lang), programs: `${base}/play
   .field:focus-within {
     outline: 3px solid var(--green);
   }
+  p.field :global(img) {
+    display: block;
+    max-width: 100%;
+    margin-top: 0.75rem;
+  }
   p.field {
     padding: 1rem;
   }

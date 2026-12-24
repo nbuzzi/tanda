@@ -1,0 +1,185 @@
+---
+title: Juegos
+description: Lo que Tanda tiene hoy para juegos, lo que se midió, lo que falta y el camino hacia un juego en 2D con ventana, entrada y sonido.
+---
+import { Image } from "astro:assets";
+import Features from "../../../components/Features.astro";
+import Speed from "../../../components/Speed.astro";
+import State from "../../../components/State.astro";
+import scene from "../../../assets/apps/scene.png";
+
+Después de esta página sabés qué partes de un juego podés escribir hoy en Tanda, y cuáles tienen que llegar primero.
+
+<Features lang="es" only={["windows", "stay", "sound", "native", "build", "three"]} />
+
+En pocas palabras: **todavía no podés hacer en Tanda un juego que la gente juegue.** No hay una ventana que un programa pueda abrir. Lo que funciona es todo lo que va detrás: reglas, niveles, rivales, tests y herramientas para los archivos de un juego.
+
+## Reglas con tests
+
+Las reglas de un juego no necesitan una pantalla. Ponelas en funciones que reciben un estado y dan el siguiente, y cada regla tiene su test. Este es el corazón de un snake:
+
+```tanda title="snake.tanda" test gallery="snake"
+struct Game { snake: [(Int, Int)], food: (Int, Int), over: Bool }
+
+const WIDE: Int = 10;
+const HIGH: Int = 6;
+
+/// One step in a direction. The head is the first part of the snake.
+fn step(game: Game, move: (Int, Int)) -> Game {
+  if game.over { return game; }
+  let head = (game.snake[0].0 + move.0, game.snake[0].1 + move.1);
+  let eats = head == game.food;
+  let body = if eats { game.snake } else { game.snake.take(game.snake.len() - 1) };
+  let out = head.0 < 0 || head.1 < 0 || head.0 >= WIDE || head.1 >= HIGH;
+  if out || body.contains(head) { return {over: true, ..game}; }
+  {snake: [head] + body, ..game}
+}
+
+const RIGHT: (Int, Int) = (1, 0);
+const UP: (Int, Int) = (0, -1);
+const LEFT: (Int, Int) = (-1, 0);
+
+fn start() -> Game { {snake: [(4, 3), (3, 3), (2, 3)], food: (6, 3), over: false} }
+
+test "it moves and keeps its length" {
+  assert step(start(), RIGHT).snake == [(5, 3), (4, 3), (3, 3)];
+}
+
+test "it grows when it eats" {
+  let after = [RIGHT, RIGHT].fold(start(), step);
+  assert after.snake.len() == 4;
+}
+
+test "the wall and its own body end the game" {
+  assert (0..6).map(|_| RIGHT).fold(start(), step).over;
+  assert step(start(), LEFT).over;
+  assert step(start(), UP).over == false;
+}
+```
+
+```text output
+3 passed, 0 failed
+```
+
+## Niveles y rivales
+
+Un nivel es un archivo de texto que cualquiera puede dibujar. Este programa encuentra el camino más corto de `S` a `E`, como hace un rival que sigue al jugador:
+
+```txt title="levels/one.txt"
+####################
+#S....#......#.....#
+#.###.#.####.#.###.#
+#...#...#....#...#.#
+###.#####.######.#.#
+#.................E#
+####################
+```
+
+```tanda title="path.tanda" gallery="path"
+let level = read("levels/one.txt").lines().map(|l| l.chars());
+
+fn place(level: [[Str]], what: Str) -> (Int, Int) {
+  for (y, row) in level.enumerate() {
+    if let Some(x) = row.index_of(what) { return (x, y); }
+  }
+  fail(f"the level has no {what}")
+}
+
+let start = place(level, "S");
+let end = place(level, "E");
+// Every place that was reached, and the one before it
+let mut from = [(start, start)].to_map();
+let mut edge = [start];
+while !edge.is_empty() && !from.has(end) {
+  let mut next: [(Int, Int)] = [];
+  for (x, y) in edge {
+    for to in [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)] {
+      if level[to.1][to.0] == "#" || from.has(to) { continue; }
+      from.insert(to, (x, y));
+      next.push(to);
+    }
+  }
+  edge = next;
+}
+
+let mut way = [end];
+while way[way.len() - 1] != start { way.push(from[way[way.len() - 1]]); }
+for (y, row) in level.enumerate() {
+  print(row.enumerate().map(|(x, c)| if c == "." && way.contains((x, y)) { "o" } else { c }).join(""));
+}
+f"{way.len() - 1} steps"
+```
+
+```text output
+####################
+#S....#......#.....#
+#o###.#.####.#.###.#
+#ooo#...#....#...#.#
+###o#####.######.#.#
+#..oooooooooooooooE#
+####################
+21 steps
+```
+
+## Dibujar sin una ventana
+
+Una imagen es una lista de bytes, y Tanda los puede escribir. Este programa dibuja una escena, con un cielo que se aclara, un sol y colinas, en un archivo que abre cualquier visor:
+
+```tanda title="scene.tanda" gallery="draw-image"
+needs write("scene.bmp")
+
+const WIDE: Int = 320;
+const HIGH: Int = 180;
+
+fn color(x: Int, y: Int) -> [Int] {
+  let hill = |size: Float, speed: Float, base: Int| base - ((x.float() * speed).sin() * size).round();
+  if y > hill(12.0, 0.03, 150) { return [58, 92, 44]; }
+  if y > hill(18.0, 0.017, 122) { return [96, 134, 82]; }
+  if (x - 236).pow(2) + (y - 52).pow(2) < 24 * 24 { return [120, 214, 255]; }
+  [214 - y / 4, 150 + y / 2, 70 + y]
+}
+
+// A BMP starts with 54 bytes: its size, where the pixels begin, how wide and high it is. Colors are blue, green, red.
+let pixels = (0..HIGH).flat_map(|y| (0..WIDE).flat_map(|x| color(x, y))).bytes();
+let head = "BM".bytes() + (54 + pixels.len()).bytes_le(4) + 0.bytes_le(4) + 54.bytes_le(4)
+  + 40.bytes_le(4) + WIDE.bytes_le(4) + (-HIGH).bytes_le(4) + 1.bytes_le(2) + 24.bytes_le(2)
+  + 0.bytes_le(4) + pixels.len().bytes_le(4) + 0.bytes_le(8) + 0.bytes_le(8);
+write_bytes("scene.bmp", head + pixels);
+f"{WIDE} x {HIGH}, {head.len() + pixels.len()} bytes"
+```
+
+```text output
+320 x 180, 172854 bytes
++ scene.bmp
+```
+
+<figure class="shot">
+  <Image src={scene} alt="La imagen que escribió el programa: un sol amarillo en un cielo que va del azul a un amarillo claro, sobre dos filas de colinas verdes." densities={[1]} />
+  <figcaption>El archivo que escribió este programa, convertido a PNG para esta página.</figcaption>
+</figure>
+
+Es una forma de hacer sprites, mapas e íconos con un programa. Para un juego que se mueve es demasiado lento: una imagen así le lleva al intérprete más de lo que puede durar un cuadro.
+
+## ¿Alcanza la velocidad?
+
+Un juego a 60 cuadros por segundo tiene 16,7 ms para cada cuadro, para todo. El Tanda de hoy ejecuta los programas en un intérprete. Con él, las reglas de un juego de mesa o de un snake no son un problema, y miles de objetos que se empujan entre sí, sí.
+
+Por eso hay un experimento con **código nativo** (<State state="testing" lang="es" />). Estos son los programas más parecidos al trabajo de un juego: `nbody` es física, `mandelbrot` calcula cada píxel, y los otros ordenan, cuentan y arman textos. Mirá también los tres últimos: ahí el código nativo es más lento que el intérprete.
+
+<Speed lang="es" of="windows" only={["nbody", "mandelbrot", "sort_ints", "map_keys", "join_text"]} />
+
+Todos los programas y los dos sistemas están en [Mediciones](/es/benchmarks/#velocidad).
+
+## El camino
+
+1. **Programas que quedan abiertos**, con `wait` y un reloj: escritos, y en prueba. Un juego es un bucle que no termina solo.
+2. **Una ventana con teclado, mouse y dibujo en 2D**, en Windows y Linux: la parte de abajo está escrita y en prueba. Después, el lenguaje necesita funciones para usarla.
+3. **Sonido**: recién empezado.
+4. **Un solo archivo para repartir**: `tanda build`, en prueba.
+5. **3D**: planeado, cuando 2D haya demostrado que funciona.
+
+La [hoja de ruta](/es/roadmap/) siempre tiene el estado actual. En esta página va a haber un juego chico para jugar en cuanto uno funcione.
+
+## Qué usar hasta entonces
+
+[Godot](https://godotengine.org/) para un juego que querés terminar, o LÖVE y Pygame para aprender con poco código. Tanda puede ayudar al lado de ellos hoy: revisar niveles, convertir tablas de objetos, sacar los textos para traducir, armar una lista de todas las imágenes. Esas son [herramientas](/es/tools/), y ya funcionan.

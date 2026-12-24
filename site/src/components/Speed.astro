@@ -1,11 +1,11 @@
 ---
-// Time and memory of every program in every language that was measured. The bars are for the eyes, and the tables say the same.
+// Time and memory of every program in every language that was measured, or of `only` some. The bars are for the eyes, and the tables say the same.
 import { nameOf, number, report, verdict, words } from "../lib/speed.mjs";
 import Conditions from "./Conditions.astro";
 
-const { lang, of } = Astro.props as { lang: "en" | "es"; of: string };
+const { lang, of, only } = Astro.props as { lang: "en" | "es"; of: string; only?: string[] };
 const w = words[lang];
-const all = report(of, lang);
+const all = report(of, lang, "tanda", only);
 const show = (value: number) => number(lang, value);
 const code = (text: string) => text.replace(/</g, "&lt;").replace(/`([^`]+)`/g, "<code>$1</code>");
 const order: Record<string, number> = { slower: 0, same: 1, faster: 2 };

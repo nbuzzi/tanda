@@ -423,3 +423,15 @@ nav.sidebar button {
     display: block;
   }
 }
+
+/* A real picture of what a program made, with what it is under it. */
+figure.shot {
+  margin-inline: 0;
+}
+figure.shot img {
+  border: 1px solid var(--rule);
+}
+figure.shot figcaption {
+  color: var(--ink-soft);
+  font-size: 0.875rem;
+}

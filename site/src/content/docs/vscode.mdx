@@ -1,0 +1,66 @@
+---
+title: VS Code
+description: "The extension of Tanda for VS Code: mistakes with their repair, completion, plan, run, undo and tests. It is being tested and is not in the marketplace yet."
+---
+import State from "../../components/State.astro";
+
+After this page you know what the extension does, what a program may do when you start it from the editor, and how to set that up.
+
+<p><State state="testing" lang="en" />&ensp;It is not in the marketplace yet.</p>
+
+It works with the same language server as the [IDE](/ide/), so both find the same mistakes. What it needs beside it is the command `tanda`.
+
+## What it does
+
+| | |
+|---|---|
+| **Mistakes** | while you type, with the repair behind the light bulb |
+| **Writing** | completion, signatures, help under the mouse, formatting, and the types that you did not write, in gray |
+| **Finding your way** | definition, references, renaming, outline, folding, colors by meaning |
+| **Running** | **Run** and **Show plan** above a program, and the command **Tanda: Undo the Last Run** |
+| **Tests** | **Run test** above each one, and all of them in the test view, with the failed line marked |
+| **Tasks** | of the type `tanda`, with their errors in the list of problems |
+| **Agents** | an agent in VS Code can use the [MCP server](/mcp/) of Tanda, one for each open folder |
+
+With the editor in Spanish, its commands, buttons and settings are in Spanish. Messages about a program are in English.
+
+## What a program may do
+
+A run gets the folder of the project and nothing else, as in a terminal. The terminal shows the whole command. What goes further is in the settings:
+
+| Setting | Allows |
+|---|---|
+| `tanda.permissions.exec` | starting programs, such as `git` |
+| `tanda.permissions.net` | asking hosts, such as `api.github.com` |
+| `tanda.permissions.env` | reading variables of the environment |
+| `tanda.permissions.read`, `tanda.permissions.write` | more folders |
+| `tanda.permissions.readOnly` | writing nothing |
+
+For a project that asks an API and starts Git, `.vscode/settings.json` has:
+
+```json
+{
+  "tanda.permissions.net": ["api.github.com"],
+  "tanda.permissions.exec": ["git"]
+}
+```
+
+These settings of a folder only count once you trust the folder. In one that you do not trust nothing is started: there are colors and snippets.
+
+## A task
+
+`command` is `run`, `plan`, `check` or `test`. In `.vscode/tasks.json`:
+
+```json
+{
+  "version": "2.0.0",
+  "tasks": [{ "label": "report", "type": "tanda", "command": "run", "file": "tools/report.tanda" }]
+}
+```
+
+## What it does not have yet
+
+- **A debugger.**
+- **A place in the marketplace.** The extension is written, and its tests start a real VS Code. It needs the command, which cannot be downloaded yet either.
+
+Other editors can use the language server too: `tanda lsp` speaks the usual protocol over standard input and output. That part is being tested as well.

@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 
 export const groups = [
   { label: "Start", es: "Empezar", pages: ["index", "why", "compare", "install", "first-program", "agents"] },
-  { label: "Build", es: "Qué hacer", pages: ["tools", "apis", "desktop-apps", "games"] },
+  { label: "Build", es: "Qué hacer", pages: ["tools", "apis", "desktop-apps", "games", "examples"] },
   { label: "Tools", es: "Herramientas", pages: ["playground", "ide", "vscode", "command", "mcp"] },
   {
     label: "Guide",
@@ -11,7 +11,7 @@ export const groups = [
     pages: ["tour", "types", "functions", "errors", "files", "programs-and-network", "data", "contracts-and-tests", "cookbook", "from-python", "from-rust"],
   },
   { label: "Reference", es: "Referencia", pages: ["syntax", "type-system", "effects", "builtins", "output", "error-codes", "limits", "grammar"] },
-  { label: "Project", es: "Proyecto", pages: ["benchmarks", "design", "status", "faq"] },
+  { label: "Project", es: "Proyecto", pages: ["benchmarks", "design", "status", "roadmap", "faq"] },
 ];
 
 const docs = new URL("./content/docs/", import.meta.url);
