@@ -336,3 +336,17 @@ fn renumbered(text: &str) -> String {
     }
     text.replacen("{\n", &format!("{{\n  gone {}\n", missing.join(", ")), 1)
 }
+
+/// `lower` makes the branch that looks for 0 also where the number is known, so there is a division by 0 that nobody gets to.
+#[test]
+fn a_division_by_0_that_is_never_reached() {
+    for op in ["div", "rem"] {
+        let text = format!(
+            "export f0\nfunc f0 \"by zero\" (int) -> (int, int) {{\nb0(v0: int):\n  v1 = int 0\n  v2 = eq v1, v1\n  br v2, b1, b2\nb1 cold:\n  v3 = int 1\n  ret v3, v1
+b2:\n  v4 = {op} v0, v1\n  v5 = add v4, v0\n  ret v1, v5\n}}\n"
+        );
+        let module = parse(&text).unwrap();
+        let loaded = Loaded::new(tanda_x64::compile(&module));
+        assert_eq!(compare(&module, &loaded, 0, &[100]), Ok(true));
+    }
+}

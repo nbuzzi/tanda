@@ -840,6 +840,10 @@ impl Emit<'_> {
             self.asm.idiv(by);
             return self.done(out, if rest { RDX } else { RAX });
         };
+        if by == 0 {
+            // A branch before this one goes somewhere else, or the module broke its promise.
+            return self.asm.trap();
+        }
         // The number itself stays in r11, the quotient is made in r10.
         let first = self.src(a);
         let from = match first {
