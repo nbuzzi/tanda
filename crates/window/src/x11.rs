@@ -136,6 +136,26 @@ impl Client {
         Ok(())
     }
 
+    fn look(&mut self, events: &mut Vec<Event>) -> Result<(), Error> {
+        self.server.read()?;
+        self.keyboards = 0;
+        // What comes while the keyboard is asked for is for the next time, so this ends.
+        for next in std::mem::take(&mut self.server.events) {
+            match next {
+                wire::Incoming::Event(event) => push(events, event),
+                wire::Incoming::Packet(packet) => self.event(&packet, events)?,
+                wire::Incoming::Gap => self.gap(events),
+            }
+        }
+        self.new_keymap()?;
+        // A window that was not on the screen yet, or was covered, has lost what it showed. A new picture comes only from the program.
+        if std::mem::take(&mut self.show_again) && !self.out.is_empty() {
+            (0..self.parts).for_each(|_| self.server.count());
+            self.server.write(&self.out)?;
+        }
+        Ok(())
+    }
+
     fn focus(&mut self, focused: bool, events: &mut Vec<Event>) {
         self.focused = focused;
         if !focused {
@@ -255,23 +275,11 @@ impl Client {
 
 impl System for Client {
     fn events(&mut self, events: &mut Vec<Event>) -> Result<(), Error> {
-        self.server.read()?;
-        self.keyboards = 0;
-        // What comes while the keyboard is asked for is for the next time, so this ends.
-        for next in std::mem::take(&mut self.server.events) {
-            match next {
-                wire::Incoming::Event(event) => push(events, event),
-                wire::Incoming::Packet(packet) => self.event(&packet, events)?,
-                wire::Incoming::Gap => self.gap(events),
-            }
-        }
-        self.new_keymap()?;
-        // A window that was not on the screen yet, or was covered, has lost what it showed. A new picture comes only from the program.
-        if std::mem::take(&mut self.show_again) && !self.out.is_empty() {
-            (0..self.parts).for_each(|_| self.server.count());
-            self.server.write(&self.out)?;
-        }
-        Ok(())
+        // All questions of one look together have this time.
+        self.server.end = Some(Instant::now() + PATIENCE);
+        let result = self.look(events);
+        self.server.end = None;
+        result
     }
 
     fn show(&mut self, pixels: &[u32], width: u32, height: u32) -> Result<(), Error> {

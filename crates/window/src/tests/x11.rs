@@ -103,6 +103,9 @@ fn serve(mut stream: UnixStream, greeting: Vec<u8>, dpi: &'static str, mut restl
                     let (first, count) = (request[4], request[5]);
                     assert_eq!((first, count), (8, 248));
                     more = (first..=255).flat_map(signs).flat_map(u32::to_le_bytes).collect();
+                    // This key types a at first, and the next letter with each new keyboard.
+                    let keyboards = asked.iter().filter(|r| r[0] == 101).count() as u8;
+                    more[(26 - 8) * 6 * 4] = b'a' + keyboards - 1;
                 }
                 119 => {
                     answer[1] = 2;
@@ -540,6 +543,27 @@ fn a_window_that_comes_to_light_shows_its_picture() {
 }
 
 #[test]
+fn a_window_that_was_covered_shows_the_last_picture() {
+    let (mut window, mut stream, server) = open();
+    for red in [1, 2] {
+        window.canvas().clear(Color::rgb(red, 0, 0));
+        window.show().unwrap();
+    }
+    // Drawn and not shown yet: it is not for the screen.
+    window.canvas().clear(Color::rgb(3, 0, 0));
+    for _ in 0..2 {
+        // Uncovered, with a part in another message each time
+        send(&mut stream, &[about(12, 4)]);
+        window.pump().unwrap();
+    }
+    window.show().unwrap();
+    drop(window);
+    let asked = server.join().unwrap();
+    let seen: Vec<_> = asked.iter().filter(|r| r[0] == 72).map(|r| r[24 + 2]).collect();
+    assert_eq!(seen, [1, 2, 2, 2, 3]);
+}
+
+#[test]
 fn a_picture_wider_than_a_message() {
     let (mut window, mut stream, server) = connect(Options { rate: 1000, ..Options::new("", 5000, 2) }, greeting(24, false), "").unwrap();
     let mut size = about(22, 8);
@@ -590,6 +614,23 @@ fn another_program_takes_the_keyboard_for_a_moment() {
     send(&mut stream, &[focus(10, 1), focus(10, 3)]);
     window.pump().unwrap();
     assert!(!window.is_focused() && window.input().released(Key::Q));
+}
+
+#[test]
+fn another_layout_while_the_window_is_open() {
+    let (mut window, mut stream, _server) = open();
+    let key = packet(2, 26, 0, 0, 0);
+    let up = packet(3, 26, 0, 0, 0);
+    // Also when the key comes right behind the change, as programs that type do it
+    send(&mut stream, &[packet(2, 24, 0, 0, 0), key, up, mapping(), key, up]);
+    window.pump().unwrap();
+    assert_eq!(window.input().text(), "qab");
+    send(&mut stream, &[mapping()]);
+    window.pump().unwrap();
+    send(&mut stream, &[key]);
+    window.pump().unwrap();
+    assert_eq!(window.input().text(), "c");
+    assert!(window.input().held(Key::Q) && window.input().held(Key::E), "a new layout lets no key go");
 }
 
 #[test]
