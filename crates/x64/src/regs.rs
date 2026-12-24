@@ -66,6 +66,20 @@ pub fn runtime(fixed: usize, all: usize, regs: &[Reg]) -> Vec<Loc> {
     (0..all).map(|i| if i < fixed { Loc::Reg(regs[i]) } else { area(i - fixed) }).collect()
 }
 
+fn meet(a: &[Range], b: &[Range]) -> bool {
+    let (mut i, mut j) = (0, 0);
+    while i < a.len() && j < b.len() {
+        if a[i].1 <= b[j].0 {
+            i += 1;
+        } else if b[j].1 <= a[i].0 {
+            j += 1;
+        } else {
+            return true;
+        }
+    }
+    false
+}
+
 /// When a register is taken, in order
 #[derive(Default)]
 struct Taken(Vec<Range>);
@@ -90,20 +104,20 @@ impl Taken {
     }
 }
 
-/// Two values that would like the same place, and how much, or one value and a register
+/// Two values that would like the same place, and how much, or one value and a register. Below 0: better not the same.
 struct Wishes {
-    values: Vec<Vec<(Val, u64)>>,
-    regs: Vec<Vec<(Loc, u64)>>,
+    values: Vec<Vec<(Val, i64)>>,
+    regs: Vec<Vec<(Loc, i64)>>,
 }
 
 impl Wishes {
-    fn same(&mut self, info: &Info, a: Val, b: Val, weight: u64) {
-        if info.how[a as usize] == How::Place && info.how[b as usize] == How::Place {
+    fn same(&mut self, info: &Info, a: Val, b: Val, weight: i64) {
+        if a != b && info.how[a as usize] == How::Place && info.how[b as usize] == How::Place {
             self.values[a as usize].push((b, weight));
             self.values[b as usize].push((a, weight));
         }
     }
-    fn at(&mut self, v: Val, loc: Loc, weight: u64) {
+    fn at(&mut self, v: Val, loc: Loc, weight: i64) {
         if !matches!(loc, Loc::At(..)) {
             self.regs[v as usize].push((loc, weight));
         }
@@ -114,11 +128,11 @@ fn wishes(func: &Func, info: &Info) -> Wishes {
     let values = func.kinds.len();
     let mut w = Wishes { values: vec![Vec::new(); values], regs: vec![Vec::new(); values] };
     for (p, loc) in func.blocks[0].params.iter().zip(between(func.params.iter().copied(), &ARGS)) {
-        w.at(*p, loc, ONCE);
+        w.at(*p, loc, ONCE as i64);
     }
     let kinds = |v: &[Val]| v.iter().map(|v| func.kinds[*v as usize]).collect::<Vec<_>>().into_iter();
     each(func, info, &mut |b, op, out| {
-        let weight = info.weight[b as usize];
+        let weight = info.weight[b as usize] as i64;
         let all = |w: &mut Wishes, values: &[Val], places: Vec<Loc>| {
             for (v, loc) in values.iter().zip(places) {
                 w.at(*v, loc, weight);
@@ -135,17 +149,21 @@ fn wishes(func: &Func, info: &Info) -> Wishes {
             }
             Op::Bin(op, a, b) => {
                 w.same(info, out[0], *a, weight);
-                if *op != IntOp::Sub {
-                    w.same(info, out[0], *b, weight);
-                }
+                w.same(info, out[0], *b, if *op == IntOp::Sub { -weight } else { weight });
             }
             Op::Over(op, a, b) => {
                 w.same(info, out[0], *a, weight);
-                if *op != OverOp::Sub {
-                    w.same(info, out[0], *b, weight);
+                w.same(info, out[0], *b, if *op == OverOp::Sub { -weight } else { weight });
+            }
+            // The second one is in the way of the result.
+            Op::Float2(op, a, b) => {
+                let (a, b) = info.sides(*op, *a, *b);
+                w.same(info, out[0], a, weight);
+                if a != b {
+                    w.same(info, out[0], b, -weight);
                 }
             }
-            Op::Float2(_, a, _) | Op::One(_, a) | Op::Select(_, a, _) => w.same(info, out[0], *a, weight),
+            Op::One(_, a) | Op::Select(_, a, _) => w.same(info, out[0], *a, weight),
             Op::Call(_, args) => {
                 all(&mut w, args, between(kinds(args), &ARGS));
                 all(&mut w, out, between(func_results(func, out), &RESULTS));
@@ -166,14 +184,14 @@ fn wishes(func: &Func, info: &Info) -> Wishes {
         let code = &func.blocks[b as usize];
         code.end.ways(&mut |to| {
             // A way to a rare block is as rare as that one.
-            let weight = info.weight[b as usize].min(info.weight[to.block as usize]);
+            let weight = info.weight[b as usize].min(info.weight[to.block as usize]) as i64;
             for (p, a) in func.blocks[to.block as usize].params.iter().zip(&to.args) {
                 w.same(info, *p, *a, weight);
             }
         });
         if let tanda_ir::End::Ret(values) = &code.end {
             for (v, loc) in values.iter().zip(between(func.results.iter().copied(), &RESULTS)) {
-                w.at(*v, loc, info.weight[b as usize]);
+                w.at(*v, loc, info.weight[b as usize] as i64);
             }
         }
     }
@@ -186,7 +204,11 @@ fn func_results<'a>(func: &'a Func, out: &'a [Val]) -> impl Iterator<Item = Kind
 
 pub fn give(func: &Func, info: &Info, live: &Live) -> Regs {
     let values = func.kinds.len();
-    let wishes = wishes(func, info);
+    let mut wishes = wishes(func, info);
+    for v in 0..values {
+        // Two that are alive at the same time never have the same place.
+        wishes.values[v].retain(|(o, _)| !meet(&live.ranges[v], &live.ranges[*o as usize]));
+    }
     let mut taken: Vec<Taken> = (0..32).map(|_| Taken::default()).collect();
     for (r, at) in &live.spoiled {
         taken[*r as usize].take(&[(*at, *at + 1)]);
@@ -218,19 +240,28 @@ pub fn give(func: &Func, info: &Info, live: &Live) -> Regs {
     let mut at: Vec<Option<Loc>> = vec![None; values];
     let mut kept: Vec<Reg> = Vec::new();
     let mut in_frame: Vec<Val> = Vec::new();
-    for (_, v) in &order {
-        let ranges = &live.ranges[*v as usize];
-        let uses = live.uses[*v as usize];
+    let mut next = order.iter().map(|(_, v)| *v);
+    // Friends of the one that was just served, as long as the register that it got is free for them
+    let mut soon: Vec<Val> = Vec::new();
+    let mut is_served = vec![false; values];
+    while let Some(v) = soon.pop().or_else(|| next.next()) {
+        if std::mem::replace(&mut is_served[v as usize], true) {
+            continue;
+        }
+        let ranges = &live.ranges[v as usize];
+        let uses = live.uses[v as usize];
         let calls = lost(ranges);
-        let mut wished = [0u64; 32];
-        for (other, weight) in &wishes.values[*v as usize] {
-            if let Some(loc) = at[*other as usize] {
-                if let Some(n) = number(loc) {
-                    wished[n] += weight;
-                }
+        let mut wished = [0i64; 32];
+        // Values that would like the same register and have none yet: it should be free for them too.
+        let mut friends: Vec<(Val, i64)> = Vec::new();
+        for (other, weight) in &wishes.values[v as usize] {
+            match at[*other as usize].map(number) {
+                Some(Some(n)) => wished[n] += weight,
+                None if *weight > 0 && friends.len() < 8 => friends.push((*other, *weight)),
+                _ => {}
             }
         }
-        for (loc, weight) in &wishes.regs[*v as usize] {
+        for (loc, weight) in &wishes.regs[v as usize] {
             if let Some(n) = number(*loc) {
                 wished[n] += weight;
             }
@@ -238,12 +269,19 @@ pub fn give(func: &Func, info: &Info, live: &Live) -> Regs {
         // The least cost, and among those the first one
         let mut best: Option<(i64, usize)> = None;
         let mut consider = |n: usize, cost: u64| {
-            let cost = cost as i64 - wished[n] as i64;
-            if best.is_none_or(|b| cost < b.0) && cost < uses as i64 && taken[n].is_free(ranges) {
-                best = Some((cost, n));
+            let mut cost = cost as i64 - wished[n];
+            if cost < uses as i64 && best.is_none_or(|b| cost < b.0) && taken[n].is_free(ranges) {
+                for (friend, weight) in &friends {
+                    if !taken[n].is_free(&live.ranges[*friend as usize]) {
+                        cost += weight;
+                    }
+                }
+                if best.is_none_or(|b| cost < b.0) {
+                    best = Some((cost, n));
+                }
             }
         };
-        if func.kinds[*v as usize] == Kind::Float {
+        if func.kinds[v as usize] == Kind::Float {
             for r in 0..FLOATS {
                 consider(16 + r as usize, calls);
             }
@@ -264,12 +302,14 @@ pub fn give(func: &Func, info: &Info, live: &Live) -> Regs {
             Some((_, n)) => {
                 taken[n].take(ranges);
                 let r = n as Reg;
-                at[*v as usize] = Some(if n >= 16 { Loc::Xmm(r - 16) } else { Loc::Reg(r) });
+                at[v as usize] = Some(if n >= 16 { Loc::Xmm(r - 16) } else { Loc::Reg(r) });
                 if n < 16 && KEPT.contains(&r) && !kept.contains(&r) {
                     kept.push(r);
                 }
+                let close = friends.iter().filter(|(f, weight)| 4 * weight >= live.uses[*f as usize] as i64);
+                soon.extend(close.map(|(f, _)| f).filter(|f| taken[n].is_free(&live.ranges[**f as usize])));
             }
-            None => in_frame.push(*v),
+            None => in_frame.push(v),
         }
     }
 

@@ -76,8 +76,8 @@ pub fn function(module: &Module, func: &Func, info: &Info, regs: &Regs, asm: &mu
     for (i, b) in written.iter().enumerate() {
         e.next = written.get(i + 1).copied();
         let is_loop = info.weight[*b as usize] > ONCE && {
-            let ways = |p: &Block| position[*p as usize] != u32::MAX && position[*p as usize] >= i as u32;
-            info.preds[*b as usize].iter().any(ways)
+            let is_behind = |p: &Block| info.hot[*p as usize] && position[*p as usize] != u32::MAX && position[*p as usize] >= i as u32;
+            info.preds[*b as usize].iter().any(is_behind)
         };
         if is_loop {
             e.asm.align(16);
@@ -612,18 +612,18 @@ impl Emit<'_> {
                 self.set(out[0], test);
             }
             Op::Float2(op, a, b) => {
+                let (a, b) = self.info.sides(*op, *a, *b);
                 let op = match op {
                     FloatOp::Add => Sse::Add,
                     FloatOp::Sub => Sse::Sub,
                     FloatOp::Mul => Sse::Mul,
                     FloatOp::Div => Sse::Div,
                 };
-                // The sides never change places: with two NaN the result is the first one.
                 let to = self.target(out[0], X15);
-                let via = if self.is_at(*b, Loc::Xmm(to)) && !self.is_at(*a, Loc::Xmm(to)) { X14 } else { to };
-                let first = self.src(*a);
+                let via = if self.is_at(b, Loc::Xmm(to)) && !self.is_at(a, Loc::Xmm(to)) { X14 } else { to };
+                let first = self.src(a);
                 self.copy(Loc::Xmm(via), first);
-                let second = self.float_rm(*b);
+                let second = self.float_rm(b);
                 self.asm.sse(op, via, second);
                 self.done(out[0], via);
             }
@@ -840,14 +840,31 @@ impl Emit<'_> {
                 R11
             }
         };
-        match by_constant(by) {
+        // A negative number needs 2^k - 1 more, to be cut toward zero.
+        let cut = |e: &mut Self, k: u8| {
+            e.asm.mov(R10, Rm::Reg(from));
+            if k > 1 {
+                e.asm.shift(Shift::Sar, Rm::Reg(R10), 63);
+            }
+            e.asm.shift(Shift::Shr, Rm::Reg(R10), 64 - k);
+            e.asm.alu(Alu::Add, R10, Rm::Reg(from));
+        };
+        let way = by_constant(by);
+        match way {
+            Divide::Shift(0) if rest => self.asm.imm(R10, 0),
             Divide::Shift(0) => self.asm.mov(R10, Rm::Reg(from)),
+            Divide::Shift(k) if rest => {
+                // The upper bits of that are what can be divided.
+                cut(self, k);
+                if k < 32 {
+                    self.asm.alu_imm(Alu::And, Rm::Reg(R10), (-1i64 << k) as i32);
+                } else {
+                    self.asm.shift(Shift::Shr, Rm::Reg(R10), k);
+                    self.asm.shift(Shift::Shl, Rm::Reg(R10), k);
+                }
+            }
             Divide::Shift(k) => {
-                // A negative number needs 2^k - 1 more, to be cut toward zero.
-                self.asm.mov(R10, Rm::Reg(from));
-                self.asm.shift(Shift::Sar, Rm::Reg(R10), 63);
-                self.asm.shift(Shift::Shr, Rm::Reg(R10), 64 - k);
-                self.asm.alu(Alu::Add, R10, Rm::Reg(from));
+                cut(self, k);
                 self.asm.shift(Shift::Sar, Rm::Reg(R10), k);
             }
             Divide::Multiply { by: m, add, shift } => {
@@ -871,22 +888,22 @@ impl Emit<'_> {
             }
             return self.done(out, R10);
         }
-        let by = by.unsigned_abs();
-        if by.is_power_of_two() {
-            if by > 1 {
-                self.asm.shift(Shift::Shl, Rm::Reg(R10), by.trailing_zeros() as u8);
+        if by == 1 || by == -1 {
+            return self.done(out, R10);
+        }
+        if let Divide::Multiply { .. } = way {
+            let by = by.unsigned_abs() as i64;
+            if let Ok(by) = i32::try_from(by) {
+                self.asm.imul_imm(R10, Rm::Reg(R10), by);
+            } else {
+                self.asm.imm(RAX, by);
+                self.asm.imul(R10, Rm::Reg(RAX));
             }
-        } else if let Ok(by) = i32::try_from(by) {
-            self.asm.imul_imm(R10, Rm::Reg(R10), by);
-        } else {
-            self.asm.imm(RAX, by as i64);
-            self.asm.imul(R10, Rm::Reg(RAX));
         }
-        if from != R11 {
-            self.asm.mov(R11, Rm::Reg(from));
-        }
-        self.asm.alu(Alu::Sub, R11, Rm::Reg(R10));
-        self.done(out, R11);
+        let to = self.target(out, R11);
+        self.copy(Loc::Reg(to), Src::Loc(Loc::Reg(from)));
+        self.asm.alu(Alu::Sub, to, Rm::Reg(R10));
+        self.done(out, to);
     }
 
     fn one(&mut self, op: One, out: Val, a: Val) {

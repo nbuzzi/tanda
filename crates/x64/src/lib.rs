@@ -132,3 +132,46 @@ pub fn compile(module: &Module) -> Image {
     }
     Image { code: asm.code, constants: bytes, constants_at, funcs, exports, statics: texts, blocks }
 }
+
+impl Image {
+    /// The names of what begins at a place of the code, one on each line
+    pub fn marks_at(&self, module: &Module, at: u32) -> String {
+        let mut text = String::new();
+        for (i, (from, func)) in self.funcs.iter().zip(&module.funcs).enumerate() {
+            if *from == at {
+                text += &format!("\nf{i} \"{}\":\n", func.name.escape_debug());
+            }
+            // Blocks that are written as nothing begin where the next one does.
+            for (_, b) in self.blocks[i].iter().filter(|(from, _)| *from == at) {
+                text += &format!("b{b}:\n");
+            }
+        }
+        for (from, f) in self.exports.iter().zip(&module.exports) {
+            if *from == at {
+                text += &format!("\nexport f{f}:\n");
+            }
+        }
+        text
+    }
+
+    /// The bytes of the code, 16 on a line, with the names of functions and blocks between them
+    pub fn listing(&self, module: &Module) -> String {
+        let mut text = String::new();
+        let mut on_line = 0;
+        for (at, byte) in self.code.iter().enumerate() {
+            let marks = self.marks_at(module, at as u32);
+            if on_line == 16 || (on_line > 0 && !marks.is_empty()) {
+                text.push('\n');
+                on_line = 0;
+            }
+            text += &marks;
+            if on_line == 0 {
+                text += &format!("  {at:6x} ");
+            }
+            text += &format!(" {byte:02x}");
+            on_line += 1;
+        }
+        text.push('\n');
+        text
+    }
+}

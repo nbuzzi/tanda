@@ -1,7 +1,7 @@
 //! What is known about a function before registers are given out: the order of its blocks, how often each runs, which instructions
 //! nobody needs, and which values never need a place of their own because the instruction that uses them makes them on the way.
 use crate::enc::{Reg, R15, RAX, RCX, RDX};
-use tanda_ir::{Block, End, Func, IntOp, One, Op, Val};
+use tanda_ir::{Block, End, FloatOp, Func, IntOp, One, Op, Val};
 
 /// Where a value is while the code runs
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -168,29 +168,41 @@ fn loops(func: &Func, hot: &[bool], preds: &[Vec<Block>]) -> Vec<(Block, Vec<Blo
     loops
 }
 
-/// Puts the first block of a loop, which asks whether to go on, behind its last one, which only jumps back to it. This saves a jump in
-/// each turn.
+/// Puts the blocks of each loop together, and its first block, which asks whether to go on, behind its last one, which only jumps back to
+/// it. This saves a jump in each turn.
 fn turn(func: &Func, loops: &[(Block, Vec<Block>)], order: &mut [Block]) {
-    let mut at = vec![u32::MAX; func.blocks.len()];
-    for (i, b) in order.iter().enumerate() {
-        at[*b as usize] = i as u32;
-    }
+    let mut at = vec![0; func.blocks.len()];
+    let place = |order: &[Block], from: usize, at: &mut [usize]| {
+        for (i, b) in order.iter().enumerate() {
+            at[*b as usize] = from + i;
+        }
+    };
+    place(order, 0, &mut at);
+    let mut inside = vec![false; func.blocks.len()];
     for (head, body) in loops {
-        let first = at[*head as usize] as usize;
-        let last = first + body.len() - 1;
-        if *head == 0 || body.len() < 2 || body.iter().any(|b| (at[*b as usize] as usize) < first || at[*b as usize] as usize > last) {
+        let first = at[*head as usize];
+        let last = body.iter().map(|b| at[*b as usize]).max().unwrap();
+        if *head == 0 || body.iter().any(|b| at[*b as usize] < first) {
             continue;
         }
-        let back = matches!(&func.blocks[order[last] as usize].end, End::Jump(to) if to.block == *head);
-        let End::Branch(_, a, b) = &func.blocks[*head as usize].end else { continue };
-        let leaves = body.contains(&a.block) != body.contains(&b.block);
-        // When somebody falls into the loop, that costs one jump for all turns together.
-        if back && leaves {
-            order[first..=last].rotate_left(1);
-            for i in first..=last {
-                at[order[i] as usize] = i as u32;
+        for b in body {
+            inside[*b as usize] = true;
+        }
+        // Those that leave the loop stand after it.
+        let part = &mut order[first..=last];
+        part.sort_by_key(|b| !inside[*b as usize]);
+        for b in body {
+            inside[*b as usize] = false;
+        }
+        let turns = &mut part[..body.len()];
+        let back = matches!(&func.blocks[turns[turns.len() - 1] as usize].end, End::Jump(to) if to.block == *head);
+        if let End::Branch(_, a, b) = &func.blocks[*head as usize].end {
+            // When somebody falls into the loop, that costs one jump for all turns together.
+            if back && turns.len() > 1 && body.contains(&a.block) != body.contains(&b.block) {
+                turns.rotate_left(1);
             }
         }
+        place(part, first, &mut at);
     }
 }
 
@@ -393,6 +405,17 @@ impl Info {
                 let op = &func.blocks[b as usize].insts[i as usize].op;
                 op.uses(&mut |v| self.needs(func, v, f));
             }
+        }
+    }
+
+    /// The sides of a float operation, a constant at the right, where it can be read from memory. With two NaN the result is the first
+    /// one, so all others stay in their order.
+    pub fn sides(&self, op: FloatOp, a: Val, b: Val) -> (Val, Val) {
+        let is_number = matches!(self.how[a as usize], How::Const(Src::Float(bits)) if !f64::from_bits(bits).is_nan());
+        if is_number && matches!(op, FloatOp::Add | FloatOp::Mul) {
+            (b, a)
+        } else {
+            (a, b)
         }
     }
 
