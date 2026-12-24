@@ -568,7 +568,7 @@ impl Cx<'_> {
                 _ => ": it is not an Option or a Result. What fails stops the program; try { ... } gives a Result",
             });
         } else {
-            let is_own = |p: &str| p == prefix(ty) || (p == open::SHARED && matches!(ty, Type::Open(_)));
+            let is_own = |p: &str| p == prefix(ty) || (p == open::SHARED && matches!(ty, Type::Open(kind) if !kind.is_data()));
             let own = builtins::ALL.iter().filter_map(|b| b.name.split_once('.')).filter(|(p, _)| is_own(p)).map(|(_, n)| n);
             let mut names: Vec<&str> = own.collect();
             names.extend(

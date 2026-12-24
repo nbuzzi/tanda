@@ -52,6 +52,7 @@ pub struct Grants {
     pub lib: Scope<String>,
     /// It has no names: all windows, or none
     pub window: bool,
+    pub sound: bool,
 }
 
 impl Grants {
@@ -65,6 +66,7 @@ impl Grants {
             env: Scope::Nothing,
             lib: Scope::Nothing,
             window: false,
+            sound: false,
         }
     }
 
@@ -86,6 +88,7 @@ impl Grants {
             env: Scope::of(&options.env, |s| Ok(s.to_string()))?,
             lib: Scope::of(&options.lib, |s| Ok(library(s)))?,
             window: options.window,
+            sound: options.sound,
         })
     }
 
@@ -136,6 +139,7 @@ impl Grants {
                     all.listen.add(places);
                 }
                 Effect::Window => all.window = true,
+                Effect::Sound => all.sound = true,
                 Effect::None => {}
             }
         }

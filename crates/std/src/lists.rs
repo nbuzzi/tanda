@@ -214,6 +214,7 @@ fn feed(value: &Value, h: &mut impl Hasher, state: &RandomState) {
         Value::Range(a, b) => (6u8, a, b).hash(h),
         Value::Ptr(x) => (14u8, x).hash(h),
         Value::Open(_, x) => (15u8, x).hash(h),
+        Value::Data(_, x) => (16u8, Arc::as_ptr(x).cast::<()>()).hash(h),
         Value::List(items) | Value::Tuple(items) => {
             (7u8, items.len()).hash(h);
             items.iter().for_each(|v| feed(v, h, state));

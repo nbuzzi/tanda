@@ -85,7 +85,7 @@ pub fn undone(list: &[tanda_core::Change]) -> String {
 fn about(set: &Settings) -> String {
     include_str!("tool.txt")
         .replace("{records}", &records())
-        .replace("{names}", &names(set.window))
+        .replace("{names}", &names(set))
         .replace("{allowed}", &allowed(set))
         .trim_end()
         .to_string()
@@ -112,8 +112,9 @@ fn allowed(set: &Settings) -> String {
     };
     let listen = if set.listen.is_some() { format!("; {}", grant("listen", &set.listen)) } else { String::new() };
     let window = if set.window { "; window: while w.is_open() { w.clear(\"#123456\"); w.show(); }" } else { "" };
+    let sound = if set.sound { "; sound: tone(\"sine\", 440, 0.2).play(1).finish();" } else { "" };
     let (exec, net, env) = (grant("exec", &set.exec), grant("net", &set.net), grant("env", &set.env));
-    format!("Allowed: files of the project{write}; {exec}; {net}; {env}{listen}{lib}{window}.")
+    format!("Allowed: files of the project{write}; {exec}; {net}; {env}{listen}{lib}{window}{sound}.")
 }
 
 /// The type of the value before the dot, as programs write it. "" for functions.
@@ -135,11 +136,11 @@ fn receiver(builtin: &Builtin) -> (&'static str, &'static str) {
     (of.into_iter().find(|(k, _)| *k == kind).map_or(kind, |(_, shown)| shown), name)
 }
 
-/// All names on one line per receiver. Neighbors that differ only after their last `_` are together: `int_be/_le`. Those of windows are
-/// only for who can open one: everybody else would pay for them in every conversation.
-fn names(window: bool) -> String {
+/// All names on one line per receiver. Neighbors that differ only after their last `_` are together: `int_be/_le`. Those of windows
+/// and sound are only for who can use them: everybody else would pay for them in every conversation.
+fn names(set: &Settings) -> String {
     let mut groups: Vec<(&str, Vec<&str>)> = vec![("", vec![])];
-    for builtin in ALL.iter().filter(|b| window || !is_of_windows(b)) {
+    for builtin in ALL.iter().filter(|b| (set.window || !is_of_windows(b)) && (set.sound || !is_of_sound(b))) {
         let (of, name) = receiver(builtin);
         match groups.iter_mut().find(|(g, _)| *g == of) {
             Some((_, list)) => list.push(name),
@@ -164,6 +165,11 @@ fn names(window: bool) -> String {
 
 fn is_of_windows(builtin: &Builtin) -> bool {
     matches!(builtin.name, "window" | "image") || builtin.name.starts_with("window.")
+}
+
+fn is_of_sound(builtin: &Builtin) -> bool {
+    let kind = builtin.name.split('.').next().unwrap_or_default();
+    matches!(kind, "sound" | "tone" | "playing")
 }
 
 /// `tanda builtins [word]`: one line each, with the signature. `Err` when nothing fits.
@@ -212,12 +218,19 @@ mod tests {
             let both = name.rsplit_once('_').is_some_and(|(start, end)| {
                 text.split_whitespace().any(|word| word.starts_with(&format!("{start}_")) && word.contains(&format!("/_{end}")))
             });
-            assert!(is_of_windows(builtin) || text.contains(name) || both, "{}", builtin.name);
+            assert!(is_of_windows(builtin) || is_of_sound(builtin) || text.contains(name) || both, "{}", builtin.name);
         }
         // Who cannot open a window does not pay for it.
         assert!(!text.contains("Window") && !text.contains("window") && !text.contains(" image"), "{text}");
         assert!(with_windows.contains("Window: show is_open held") && with_windows.contains(" window image "), "{with_windows}");
         assert!(with_windows.contains("no env; window: while w.is_open()"), "{with_windows}");
+        // The same for sound, each without the other.
+        let with_sound = about(&Settings { sound: true, ..Settings::default() });
+        assert!(!text.contains("Sound") && !text.contains("sound") && !text.contains("Playing") && !text.contains(" tone"), "{text}");
+        assert!(!with_windows.contains("Sound") && !with_sound.contains("Window"), "{with_sound}");
+        assert!(with_sound.contains(" sound tone ") && with_sound.contains("\nSound: play play_loop\n"), "{with_sound}");
+        assert!(with_sound.contains("\nPlaying: volume side stop is_playing finish\n"), "{with_sound}");
+        assert!(with_sound.ends_with("no env; sound: tone(\"sine\", 440, 0.2).play(1).finish();."), "{with_sound}");
         assert!(text.contains("Hit {path line text}, Out {code out err}, Resp {status body headers}"));
         assert!(text.ends_with("Allowed: files of the project; exec git; any net; no env."), "{text}");
         assert!(text.len() < 2900, "{} characters: every conversation pays for this", text.len());

@@ -395,6 +395,33 @@ fn windows() {
 }
 
 #[test]
+fn sounds() {
+    let good =
+        "needs sound\nlet p = tone(\"sine\", 440, 1).play(1);\np.volume(0.5); p.side(-1); p.stop(); p.close(); p.finish();\np.is_playing()";
+    common::ok(good);
+    has("tone(\"sine\", 440, 1).play(1).finish()", &["C060", "uses sound", "needs sound"]);
+    assert_eq!(fixed("tone(\"sine\", 440, 1).play_loop(1).stop()"), "needs sound\ntone(\"sine\", 440, 1).play_loop(1).stop()");
+    has("needs sound(\"a\")\ntone(\"sine\", 440, 1).play(1).stop()", &["C022", "takes nothing more", "fix: sound"]);
+    has("tone(\"sin\", 440, 1)", &["C010", "no wave \"sin\"", "fix: \"sine\""]);
+    has("tone(\"\", 440, 1)", &["C010", "\"noise\""]);
+    has("tone(\"sine\", 440)", &["C022"]);
+    has("sound(\"shot.wav\")", &["C023"]);
+    // A sound is data and never closed, and what plays is no sound.
+    has("tone(\"sine\", 440, 1).close()", &["C021"]);
+    has("needs sound\nfn f(p: Playing) { p.play(1); }\n1", &["C021"]);
+    has("tone(\"sine\", 440, 1).to_json()", &["C023", "Sound does not fit in JSON"]);
+    has("{tone(\"sine\", 440, 1): 1}", &["C023"]);
+    has("\"1\".json::<Sound>()", &["C023", "cannot be read from text"]);
+    let contract = errors("fn f(s: Sound) requires { s.play(1).is_playing() } { }\n1");
+    assert!(contract[0].code == "C061" && contract[0].msg.contains("may not play a sound"), "{contract:?}");
+    has("struct Sound { x: Int }\n1", &["C011", "is a type of the language"]);
+    has("enum Playing { A }\n1", &["C011", "is a type of the language"]);
+    // Making one touches nothing, also when the text is only known later.
+    common::ok("fn f(wave: Str) -> Sound { tone(f\"../{wave}\", 440, 1) }\n1");
+    common::ok("[1, 2].par_map(|n| tone(\"sine\", 440 * n, 1)); [82, 73].bytes().sound() == tone(\"noise\", 9, 1)");
+}
+
+#[test]
 fn one_mistake_is_one_message() {
     has("let x = nothing(1); let y = x.a.b(2) + 1; for z in y { print(z.q); } match y { 1 => 2 }", &["C010"]);
     has("let xs = [1].fliter(|x| x.a); xs.map(|x| x.b).sum()", &["C021"]);

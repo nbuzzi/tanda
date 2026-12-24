@@ -64,8 +64,9 @@ pub fn complete(doc: &Doc, at: usize, trigger: Option<&str>, snippets: bool) -> 
         Place::Case(of) => list.cases(&of),
         Place::Type => list.types(),
         Place::Effect => {
-            for word in tanda_core::Effect::ALL.map(tanda_core::Effect::word) {
-                let text = if list.snippets && word != "window" { format!("{word}(\"$1\")$0") } else { word.into() };
+            for effect in tanda_core::Effect::ALL {
+                let word = effect.word();
+                let text = if list.snippets && !effect.is_whole() { format!("{word}(\"$1\")$0") } else { word.into() };
                 list.add(word, 14, "effect", show::effect_help(word).unwrap_or(""), "1", text);
             }
         }
@@ -341,7 +342,7 @@ impl List<'_> {
                 }
             }
         }
-        if let Type::Open(_) = ty {
+        if matches!(ty, Type::Open(kind) if !kind.is_data()) {
             for b in builtins::ALL.iter().filter(|b| of(b, tanda_core::open::SHARED)) {
                 self.method(b, Some(ty), "2");
             }

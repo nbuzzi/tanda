@@ -81,6 +81,33 @@ fn a_window_needs_a_screen() {
     assert!(text.starts_with("R012 2:1 there is no screen for a window: "), "{text}");
 }
 
+/// Never on Windows, where it would be heard by whoever runs the tests.
+#[cfg(all(unix, not(target_vendor = "apple")))]
+#[test]
+fn a_program_goes_on_without_sound() {
+    let dir = project();
+    let empty = tempfile::tempdir().unwrap();
+    let run = |code: &str, options: &[&str]| {
+        let mut command = command(dir.path(), &[options, &["--allow-sound", "-e", code]].concat());
+        for name in ["PULSE_SERVER", "PULSE_RUNTIME_PATH", "PULSE_COOKIE"] {
+            command.env_remove(name);
+        }
+        // Where a server would be found
+        let out = command.env("XDG_RUNTIME_DIR", empty.path()).env("HOME", empty.path()).output().unwrap();
+        (out.status.code(), String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap())
+    };
+    let begin = "needs sound\nlet p = tone(\"sine\", 440, 0.05).play(1);\n";
+    let note = "note: nothing was heard: ";
+    let (code, out, err) = run(&format!("{begin}p.finish(); \"done\""), &[]);
+    assert!(code == Some(0) && err.is_empty() && out.starts_with(note) && out.ends_with("\ndone\n"), "{out}{err}");
+    assert_eq!(out.lines().count(), 2, "only once: {out}");
+    // After an error too, and it is not the error.
+    let (code, out, err) = run(&format!("{begin}fail(\"no\")"), &[]);
+    assert!(code == Some(1) && out.starts_with(note) && err.starts_with("R008 3:1 no"), "{out}{err}");
+    let (code, _, err) = run(&format!("{begin}tone(\"sine\", 440, 9).play(1).finish()"), &["--seconds", "1"]);
+    assert!(code == Some(1) && err.starts_with("R009") && err.contains("more than 1 s"), "{err}");
+}
+
 #[test]
 fn shows_results() {
     let dir = project();

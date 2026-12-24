@@ -59,6 +59,9 @@ pub fn scopes(name: &str, args: &[Expr]) -> Vec<(Effect, Option<String>)> {
         // Its title says nothing about what it touches, and a handle is for any library.
         "window" => vec![(Effect::Window, None)],
         "window.handle" => vec![(Effect::Lib, None)],
+        "sound.play" | "sound.play_loop" => vec![(Effect::Sound, None)],
+        // They only make data, and the first text is no path.
+        "sound" | "tone" => vec![],
         // Its argument is the diff, and the paths are inside of it.
         "patch" => vec![(Effect::Write, None)],
         _ => {
@@ -231,10 +234,11 @@ impl Cx<'_> {
                 continue;
             };
             let mut scope: Vec<String> = decl.args.iter().map(|(s, _)| s.clone()).collect();
-            if effect == Effect::Window && !scope.is_empty() {
+            if effect.is_whole() && !scope.is_empty() {
                 let whole = Span { start: decl.kind.span.start, end: decl.span.end };
-                let msg = "needs window takes nothing more: it stands for all windows of the program";
-                self.errors.push(Diag::new("C022", decl.span, msg).fix(whole, "window"));
+                let word = effect.word();
+                let msg = format!("needs {word} takes nothing more: it stands for every {word} of the program");
+                self.errors.push(Diag::new("C022", decl.span, msg).fix(whole, word));
                 scope.clear();
             }
             if self.files.other(decl.span).is_some() {
@@ -374,6 +378,7 @@ impl Cx<'_> {
                 let what = match u.effect {
                     Effect::Lib => "call a library",
                     Effect::Window => "open a window",
+                    Effect::Sound => "play a sound",
                     effect => effect.word(),
                 };
                 self.error("C061", u.span, format!("a contract may not {what}: it only looks at its arguments and at result"));

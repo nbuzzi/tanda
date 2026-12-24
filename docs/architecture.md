@@ -106,6 +106,10 @@ A new kind takes this:
    A window is closed after all others, because a library may draw into it: `LocalHost::windows` is a table of its own for that.
 4. The name of the type in `site/grammar/tanda.tmLanguage.json`, `types.mdx` in both languages, and SPEC.md, section 3.
 
+A kind with `data: true` in `KINDS`, such as `Sound`, is not open but data that only the host can look into: `Value::Data(kind, blob)`. It has no `close()`, no `Table` keeps it, and its memory goes with the last copy. What it takes is given back in the `Drop` of what is inside.
+
+What plays is a kind that stays open, but its host keeps no `Table` of it: a sound ends by itself, and then everything with it does nothing instead of being R010. So `host/src/sound.rs` keeps those that play, with numbers from `open::number()`.
+
 A host that a program in Rust gives to `tanda-embed` may have a `Table` of its own, and decides when a run ends. Without one, the builtin that makes the thing is R011.
 
 ## Steps

@@ -534,7 +534,7 @@ pub fn method_of(ty: &Type, name: &str, args: Option<usize>) -> Option<&'static 
     let own = same(prefix(ty)).filter(|_| !prefix(ty).is_empty());
     own.or_else(|| match ty {
         Type::Int => same("float"),
-        Type::Open(_) => same(tanda_core::open::SHARED),
+        Type::Open(kind) if !kind.is_data() => same(tanda_core::open::SHARED),
         _ => None,
     })
 }

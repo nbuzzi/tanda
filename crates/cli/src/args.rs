@@ -37,6 +37,7 @@ pub struct Settings {
     pub env: Grant,
     pub lib: Grant,
     pub window: bool,
+    pub sound: bool,
     pub plan: bool,
     pub json: bool,
     pub all: bool,
@@ -62,6 +63,7 @@ impl Default for Settings {
             env: None,
             lib: None,
             window: false,
+            sound: false,
             plan: false,
             json: false,
             all: false,
@@ -85,6 +87,7 @@ const OPTIONS: &[&str] = &[
     "--allow-env",
     "--allow-lib",
     "--allow-window",
+    "--allow-sound",
     "--plan",
     "--json",
     "--all",
@@ -116,6 +119,7 @@ A program reads and writes inside the project folder and nothing else, unless yo
                                              allowing a library is allowing everything
   --allow-listen[=80]  wait for connections: 80 is only for this computer, 0.0.0.0:80 for all who reach it
   --allow-window       open windows; a game also takes --seconds 0
+  --allow-sound        play sound
 Other options:
   --json               the result as one JSON object
   --all                do not cut long results
@@ -197,6 +201,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
             _ if value.is_some() && OPTIONS.contains(&name.as_str()) => return Err(format!("{name} takes no value")),
             "--read-only" => set.read_only = true,
             "--allow-window" => set.window = true,
+            "--allow-sound" => set.sound = true,
             "--plan" => set.plan = true,
             "--json" => set.json = true,
             "--all" => set.all = true,
@@ -319,6 +324,7 @@ mod tests {
         assert_eq!(set(&["--allow-exec", "a"]).exec, Some(vec![]));
         assert_eq!(set(&["--allow-exec=git, cargo", "--allow-exec=npm", "a"]).exec, Some(vec!["git".into(), "cargo".into(), "npm".into()]));
         assert!(set(&["--allow-window", "a"]).window && !set(&["a"]).window);
+        assert!(set(&["--allow-sound", "a"]).sound && !set(&["--allow-window", "a"]).sound);
         // Everything stays everything, in both orders
         assert_eq!(set(&["--allow-net", "--allow-net=x.org", "a"]).net, Some(vec![]));
         assert_eq!(set(&["--allow-net=x.org", "--allow-net", "a"]).net, Some(vec![]));
@@ -349,6 +355,7 @@ mod tests {
             (&["--jsno", "a"], "did you mean --json?"),
             (&["--json=1", "a"], "takes no value"),
             (&["--allow-window=a", "a"], "takes no value"),
+            (&["--allow-sound=a", "a"], "takes no value"),
             (&["--seconds", "-1", "a"], "from 0"),
             (&["--seconds", "18446744073709551616", "a"], "from 0"),
             (&["--seconds"], "needs a number"),

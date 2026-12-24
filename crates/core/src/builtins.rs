@@ -77,6 +77,8 @@ pub const ALL: &[Builtin] = &[
         "opens a window: window(title, width, height). while w.is_open() { draw; w.show(); }",
     ),
     host("image", "(Int, Int, Bytes) -> Image", Read, "image(width, height, rgba): 4 bytes for each pixel, from the top"),
+    host("sound", "(Bytes) -> Sound", Read, "a sound from a WAV file: sound(read_bytes(\"shot.wav\"))"),
+    host("tone", "(Str, Float, Float) -> Sound", Read, "tone(wave, hz, seconds) without a file: \"sine\", \"square\", \"noise\""),
     // Given by who runs it. They count as reading inside the project, which needs no declaration.
     host("args", "() -> [Str]", Read, "what stands after -- in: tanda FILE -- a b"),
     host("stdin", "() -> Str", Read, "the text that was piped in"),
@@ -127,6 +129,14 @@ pub const ALL: &[Builtin] = &[
     host("window.image", "(Window, Image, Float, Float)", Read, "w.image(image, x, y)"),
     host("window.view", "(Window) -> (Float, Float, Float)", Read, "left, top and scale of the canvas in the window"),
     host("window.handle", "(Window) -> Ptr", Lib, "its number in the system, for a library that draws into it"),
+    // Sound. Only starting one takes a declaration. After its end everything with a `Playing` does nothing.
+    host("sound.play", "(Sound, Float) -> Playing", Sound, "starts it with this volume, 1.0 as it was recorded, and does not wait"),
+    host("sound.play_loop", "(Sound, Float) -> Playing", Sound, "the same, again and again until stop()"),
+    host("playing.volume", "(Playing, Float)", Read, "from 0.0 to 10.0, while it plays"),
+    host("playing.side", "(Playing, Float)", Read, "from -1.0, left, to 1.0, right"),
+    host("playing.stop", "(Playing)", Read, "ends it"),
+    host("playing.is_playing", "(Playing) -> Bool", Read, "until its end or stop()"),
+    host("playing.finish", "(Playing)", Read, "waits until its end"),
     // Program
     machine("print", "(T)", "shows a line before the result"),
     machine("fail", "(Str) -> !", "stops with this message"),
