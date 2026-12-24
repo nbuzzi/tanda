@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::hash::{BuildHasher, Hash, Hasher, RandomState};
 use std::sync::Arc;
 use tanda_core::value::{whole, Key, Map};
-use tanda_core::{Error, Type, Value};
+use tanda_core::{clock, Error, Type, Value};
 
 pub const TABLE: Table = &[
     ("list.len", Lib::Pure(|a, _| Ok(Value::Int(list(a, 0)?.len() as i64)))),
@@ -138,7 +138,7 @@ fn change(place: &mut Value) -> Result<&mut Vec<Value>, Error> {
 fn index_of(items: &[Value], wanted: &Value) -> Option<usize> {
     match wanted {
         Value::Int(w) => items.iter().position(|v| matches!(v, Value::Int(x) if x == w)),
-        Value::Str(w) => items.iter().position(|v| matches!(v, Value::Str(x) if x == w)),
+        Value::Str(w) if w.len() < 1024 => items.iter().position(|v| matches!(v, Value::Str(x) if x == w)),
         _ => items.iter().position(|v| v == wanted),
     }
 }
@@ -158,7 +158,11 @@ fn sort(items: &[Value]) -> Value {
         return Value::list(ints.into_iter().map(Value::Int).collect());
     }
     let mut out = items.to_vec();
-    out.sort_by(compare);
+    out.sort_by(|a, b| {
+        // Many short comparisons take long too.
+        clock::work(1);
+        compare(a, b)
+    });
     Value::list(out)
 }
 
@@ -209,16 +213,27 @@ fn feed(value: &Value, h: &mut impl Hasher, state: &RandomState) {
             Some(x) => (2u8, x).hash(h),
             None => (3u8, x.to_bits()).hash(h),
         },
-        Value::Str(x) => (4u8, x).hash(h),
-        Value::Bytes(x) => (5u8, x).hash(h),
+        Value::Str(x) => {
+            clock::bytes(x.len());
+            (4u8, x).hash(h)
+        }
+        Value::Bytes(x) => {
+            clock::bytes(x.len());
+            (5u8, x).hash(h)
+        }
         Value::Range(a, b) => (6u8, a, b).hash(h),
         Value::Ptr(x) => (14u8, x).hash(h),
         Value::List(items) | Value::Tuple(items) => {
+            clock::values(items.len());
             (7u8, items.len()).hash(h);
             items.iter().for_each(|v| feed(v, h, state));
         }
-        Value::Record(r) => r.fields.iter().for_each(|v| feed(v, h, state)),
+        Value::Record(r) => {
+            clock::values(r.fields.len());
+            r.fields.iter().for_each(|v| feed(v, h, state))
+        }
         Value::Enum(e) => {
+            clock::values(e.args.len());
             (8u8, e.variant).hash(h);
             e.args.iter().for_each(|v| feed(v, h, state));
         }
@@ -236,6 +251,7 @@ fn feed(value: &Value, h: &mut impl Hasher, state: &RandomState) {
         }
         // Maps are equal in any order.
         Value::Map(map) => {
+            clock::values(map.len());
             let sum = map.iter().fold(0u64, |sum, (k, v)| {
                 let mut entry = state.build_hasher();
                 k.hash(&mut entry);
