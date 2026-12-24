@@ -3,6 +3,8 @@
 
 pub mod cookie;
 pub mod form;
+pub mod handshake;
+pub mod hash;
 pub mod request;
 pub mod response;
 pub mod route;
