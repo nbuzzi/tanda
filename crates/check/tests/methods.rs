@@ -120,6 +120,8 @@ fn an_impl_that_cannot_be() {
     has("struct A { x: Int }\nimpl A { fn f(self) { self.x = 1; } }\nA { x: 1 }.f()", &["C030", "self"]);
     has("struct A { x: Int }\nimpl A { fn f() -> Int { self.x } }\nA::f()", &["C010", "no name \"self\"", "fn f(self)"]);
     has("fn f() -> Self { 1 }", &["C010", "Self"]);
+    // Nothing waits for ever for the type of q.
+    has("struct P { }\nimpl Q { fn big(self) -> Bool { true } }\nlet f = |q| q.big(); 1", &["C010", "no type \"Q\""]);
     // A method is not seen as a function, and a mistake in it is said once.
     assert_eq!(errors("struct A { }\nimpl A { fn f(self) -> Int { \"x\" } fn g(self) -> Int { f() } }").len(), 2);
 }

@@ -154,6 +154,11 @@ impl Cx<'_> {
             };
             if let Some((name, args)) = method {
                 if let Some(ty) = self.only_type(&name, args) {
+                    // In an `impl` of a type that does not exist, `self` is Never. That fits everything and would answer nothing.
+                    if let (Type::Never, Type::Var(v)) = (&ty, self.shallow(&blocker)) {
+                        self.fill(v, ty);
+                        return true;
+                    }
                     if self.unify(&blocker, &ty) {
                         return true;
                     }
