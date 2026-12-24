@@ -147,8 +147,11 @@ impl Client {
                 wire::Incoming::Gap => self.gap(events),
             }
         }
-        self.new_keymap()?;
-        // A window that was not on the screen yet, or was covered, has lost what it showed. A new picture comes only from the program.
+        self.new_keymap()
+    }
+
+    /// A window that was not on the screen yet, or was covered, has lost what it showed. A new picture comes only from the program.
+    fn again(&mut self) -> Result<(), Error> {
         if std::mem::take(&mut self.show_again) && !self.out.is_empty() {
             (0..self.parts).for_each(|_| self.server.count());
             self.server.write(&self.out)?;
@@ -268,6 +271,10 @@ impl Client {
         packets.for_each(|p| self.server.keep(p).unwrap());
     }
 
+    pub(crate) fn patience(&mut self, patience: Duration) {
+        self.server.patience = patience;
+    }
+
     pub(crate) fn waiting(&self) -> usize {
         self.server.events.len()
     }
@@ -276,10 +283,11 @@ impl Client {
 impl System for Client {
     fn events(&mut self, events: &mut Vec<Event>) -> Result<(), Error> {
         // All questions of one look together have this time.
-        self.server.end = Some(Instant::now() + PATIENCE);
+        self.server.end = Some(Instant::now() + self.server.patience);
         let result = self.look(events);
         self.server.end = None;
-        result
+        // A picture has a time of its own, as in `show`.
+        result.and_then(|()| self.again())
     }
 
     fn show(&mut self, pixels: &[u32], width: u32, height: u32) -> Result<(), Error> {
@@ -288,27 +296,34 @@ impl System for Client {
         let (width, height) = (width as usize, height as usize);
         let (across, down) = (width.min(room), (room / width).max(1));
         let (depth, big) = (self.server.screen.depth, self.server.screen.big_endian);
-        self.out.clear();
-        self.parts = 0;
+        // Each byte is written below. So the memory of the last picture stays as it is, and only a bigger one is filled with zeros first.
+        let parts = height.div_ceil(down) * width.div_ceil(across);
+        self.out.resize(parts * 24 + width * height * 4, 0);
+        self.parts = parts as u32;
+        let mut rest = &mut self.out[..];
         for top in (0..height).step_by(down) {
             let high = down.min(height - top);
             for left in (0..width).step_by(across) {
                 let wide = across.min(width - left);
-                self.out.extend([72, 2]);
-                self.out.extend(((6 + wide * high) as u16).to_le_bytes());
-                self.out.extend([self.window, self.brush].iter().flat_map(|v| v.to_le_bytes()));
-                self.out.extend([wide, high, left, top].iter().flat_map(|v| (*v as u16).to_le_bytes()));
-                self.out.extend([0, depth, 0, 0]);
+                let (head, after) = rest.split_at_mut(24);
+                head[..2].copy_from_slice(&[72, 2]);
+                head[2..4].copy_from_slice(&((6 + wide * high) as u16).to_le_bytes());
+                head[4..8].copy_from_slice(&self.window.to_le_bytes());
+                head[8..12].copy_from_slice(&self.brush.to_le_bytes());
+                for (to, v) in head[12..20].as_chunks_mut::<2>().0.iter_mut().zip([wide, high, left, top]) {
+                    *to = (v as u16).to_le_bytes();
+                }
+                head[20..].copy_from_slice(&[0, depth, 0, 0]);
+                rest = after;
                 for y in top..top + high {
                     let row = &pixels[y * width + left..][..wide];
-                    let start = self.out.len();
-                    self.out.resize(start + wide * 4, 0);
-                    for (to, pixel) in self.out[start..].as_chunks_mut::<4>().0.iter_mut().zip(row) {
+                    let (line, after) = rest.split_at_mut(wide * 4);
+                    for (to, pixel) in line.as_chunks_mut::<4>().0.iter_mut().zip(row) {
                         *to = if big { pixel.to_be_bytes() } else { pixel.to_le_bytes() };
                     }
+                    rest = after;
                 }
                 self.server.count();
-                self.parts += 1;
             }
         }
         self.show_again = false;

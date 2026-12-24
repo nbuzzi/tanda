@@ -1,11 +1,11 @@
 //! Where the X server is, from DISPLAY, and the key to it, from the file of XAUTHORITY.
 use super::wire::{left, Login, Stream};
 use crate::Error;
-use std::io::Read;
-use std::net::{IpAddr, TcpStream, ToSocketAddrs};
+use std::io::{ErrorKind, Read};
+use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// `host:number.screen`. Without a host it is this computer.
 #[derive(Debug, PartialEq)]
@@ -36,25 +36,19 @@ pub(super) fn connect(end: Instant) -> Result<(Box<dyn Stream>, usize, Login), E
     let found = parse(&display).ok_or_else(|| Error::NoScreen(format!("DISPLAY is {display:?}, which names no X server")))?;
     let fail = |e: std::io::Error| Error::NoScreen(format!("there is no X server at {display}: {e}"));
     let (stream, peer): (Box<dyn Stream>, _) = match &found.host {
-        None => (Box::new(UnixStream::connect(format!("/tmp/.X11-unix/X{}", found.number)).map_err(fail)?), None),
+        None => {
+            // A server that hangs accepts nobody, and when enough others wait for it, this would wait for ever.
+            let path = format!("/tmp/.X11-unix/X{}", found.number);
+            (Box::new(in_time(left(end, "it does not answer")?, || UnixStream::connect(path)).map_err(fail)?), None)
+        }
         Some(host) => {
             let port = found
                 .number
                 .checked_add(6000)
                 .ok_or_else(|| Error::NoScreen(format!("DISPLAY is {display:?}, and the number is too big")))?;
-            let mut last = std::io::Error::from(std::io::ErrorKind::NotFound);
-            let addresses = (host.as_str(), port).to_socket_addrs().map_err(fail)?;
-            let mut found = None;
-            for address in addresses {
-                match TcpStream::connect_timeout(&address, left(end, "it does not answer")?) {
-                    Ok(stream) => {
-                        found = Some((stream, address.ip()));
-                        break;
-                    }
-                    Err(e) => last = e,
-                }
-            }
-            let (stream, address) = found.ok_or(last).map_err(fail)?;
+            let addresses: Vec<_> = (host.as_str(), port).to_socket_addrs().map_err(fail)?.collect();
+            let connect = |address: &SocketAddr, time| Ok((TcpStream::connect_timeout(address, time)?, address.ip()));
+            let (stream, address) = first(&addresses, end, connect).map_err(fail)?;
             stream.set_nodelay(true).map_err(fail)?;
             (Box::new(stream), Some(address))
         }
@@ -64,6 +58,29 @@ pub(super) fn connect(end: Instant) -> Result<(Box<dyn Stream>, usize, Login), E
     let keys = file.map(|f| read_keys(&f)).unwrap_or_default();
     let name = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
     Ok((stream, found.screen, login(&keys, name.trim(), found.number, peer)))
+}
+
+/// The first address that answers. Each one has its part of the time that is left, so that one that is dead leaves some for the others.
+pub(crate) fn first<A, T>(addresses: &[A], end: Instant, connect: impl Fn(&A, Duration) -> std::io::Result<T>) -> std::io::Result<T> {
+    let mut last = std::io::Error::from(ErrorKind::NotFound);
+    for (i, address) in addresses.iter().enumerate() {
+        let time = end.saturating_duration_since(Instant::now()) / (addresses.len() - i) as u32;
+        if time.is_zero() {
+            return Err(ErrorKind::TimedOut.into());
+        }
+        match connect(address, time) {
+            Ok(done) => return Ok(done),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
+}
+
+/// Does something that has no limit of its own on another thread, and waits only so long. What comes later is dropped there.
+pub(crate) fn in_time<T: Send + 'static>(time: Duration, work: impl FnOnce() -> std::io::Result<T> + Send + 'static) -> std::io::Result<T> {
+    let (done, wait) = std::sync::mpsc::channel();
+    std::thread::Builder::new().spawn(move || done.send(work()))?;
+    wait.recv_timeout(time).unwrap_or_else(|_| Err(ErrorKind::TimedOut.into()))
 }
 
 /// The file of the keys, or nothing. It is small, and something else than a file could go on for ever.
