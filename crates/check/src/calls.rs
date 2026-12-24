@@ -667,7 +667,7 @@ impl Cx<'_> {
         self.constraints(b.name, &letter, span);
         if b.effect != Effect::None {
             for scope in effects::scopes(b.name, &args) {
-                self.use_effect(effects::Use { effect: scope.0, scope: scope.1, span });
+                self.use_effect(effects::Use { effect: scope.0, scope: scope.1, span, lent: false });
             }
         }
         let types = asked.iter().map(|c| letter(*c)).collect();
