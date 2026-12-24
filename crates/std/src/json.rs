@@ -3,7 +3,7 @@
 //! Strict: no comments, no trailing commas, no text after the value, no key twice in one object. A whole number that does not fit in 64
 //! bits is an error and never becomes a Float, unless Float was asked for.
 use crate::read::{self, expected, key, names, too_many, twice, At, Bad, Fields, Kind, Plan, Reading, Step};
-use crate::{bad, count, quote, MAX_DEPTH, MAX_ITEMS};
+use crate::{bad, count, quote, scan, MAX_DEPTH, MAX_ITEMS};
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -225,6 +225,7 @@ impl<'a> Parser<'a> {
         let mut plain = start + 1;
         let mut at = plain;
         loop {
+            at = scan::in_json(bytes, at);
             match bytes.get(at) {
                 Some(b'"') => {
                     self.pos = at + 1;
@@ -252,11 +253,10 @@ impl<'a> Parser<'a> {
                     at += 2;
                     plain = at;
                 }
-                Some(0..=0x1f) => {
+                Some(_) => {
                     self.pos = at;
                     return Err(self.syntax("a line break or other control character inside a text has to be written with \\"));
                 }
-                Some(_) => at += 1,
                 None => {
                     self.pos = start;
                     return Err(self.syntax("this text has no end"));

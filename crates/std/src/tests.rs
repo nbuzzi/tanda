@@ -6,6 +6,8 @@ use tanda_core::builtins::{Run, ALL};
 use tanda_core::types::{parse as ty, signature, EnumType, Shape};
 use tanda_core::value::{EnumValue, Key, Record};
 
+mod data;
+
 fn s(text: &str) -> Value {
     Value::str(text)
 }
