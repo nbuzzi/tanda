@@ -98,6 +98,10 @@ impl Job {
     /// and did not save is taken back. Waits for a run that is already writing its files.
     pub fn stop(&self) -> Result<(), Error> {
         self.stopped.store(true, SeqCst);
+        // The last step may be waiting for another run, and nobody else can tell it.
+        if let Some(host) = lock(&self.seen).as_deref() {
+            host.interrupt();
+        }
         match lock(&self.active).take() {
             Some(host) => host.stop(),
             None => Ok(()),
@@ -370,5 +374,5 @@ pub fn tests(script: &Script, set: &Settings, job: &Job) -> Result<Vec<Tested>, 
 
 /// Takes back the last run that wrote files.
 pub fn undo(set: &Settings, job: &Job) -> Result<Vec<Change>, Error> {
-    job.last(|| tanda_host::undo(&set.root))
+    job.last(|| tanda_host::undo(&set.root, &|| job.check()))
 }

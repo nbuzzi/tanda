@@ -246,7 +246,7 @@ fn a_commit_that_fails_in_the_middle_changes_nothing() {
         let e = done.unwrap_err();
         assert!(e.msg.contains("made to fail") && !e.msg.contains("not possible"), "{failed}: {e}");
         assert_eq!(p.tree(), before, "after {failed} steps");
-        assert_eq!(undo(&p.root).unwrap_err().msg, "there is no run to take back");
+        assert_eq!(undo(&p.root, &|| Ok(())).unwrap_err().msg, "there is no run to take back");
         failed += 1;
     }
     assert!(failed > 20, "{failed}");
@@ -293,7 +293,7 @@ fn undo_goes_back_run_by_run() {
     assert_eq!(p.tree(), second);
     assert_eq!(p.undo(), ["edit a +1 -1", "create d/x +1 -0", "delete e/x +0 -1"]);
     assert_eq!(p.tree(), first);
-    assert_eq!(undo(&p.root).unwrap_err().msg, "there is no run to take back");
+    assert_eq!(undo(&p.root, &|| Ok(())).unwrap_err().msg, "there is no run to take back");
 }
 
 #[test]
@@ -308,7 +308,7 @@ fn undo_refuses_what_changed_since() {
     for (path, text) in [("a", "edited"), ("n", "x"), ("c", "again")] {
         let old = fs::read(p.root.join(path)).ok();
         put(&p.root.join(path), text.as_bytes());
-        let e = undo(&p.root).unwrap_err();
+        let e = undo(&p.root, &|| Ok(())).unwrap_err();
         assert!(e.code == "R010" && e.msg.contains("changed after the run") && e.msg.ends_with(path), "{e}");
         assert_eq!(p.disk("b"), "1");
         match old {
@@ -354,17 +354,17 @@ fn a_journal_from_somewhere_else_cannot_lead_out() {
     let outside = p.root.parent().unwrap().join("evil");
     for path in ["../evil", "x/../../evil", outside.to_str().unwrap(), ".tanda/undo/x"] {
         put(&run.join("journal.json"), entry(path).as_bytes());
-        assert!(undo(&p.root).unwrap_err().msg.contains("outside of the project"), "{path}");
+        assert!(undo(&p.root, &|| Ok(())).unwrap_err().msg.contains("outside of the project"), "{path}");
     }
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(p.dir.path(), p.root.join("way")).unwrap();
         put(&run.join("journal.json"), entry("way/evil").as_bytes());
-        assert!(undo(&p.root).is_err());
+        assert!(undo(&p.root, &|| Ok(())).is_err());
     }
     assert!(!outside.exists());
     put(&run.join("journal.json"), entry("fine").as_bytes());
-    undo(&p.root).unwrap();
+    undo(&p.root, &|| Ok(())).unwrap();
     assert_eq!(p.disk("fine"), "evil");
 }
 
@@ -382,7 +382,7 @@ fn only_the_last_runs_are_kept() {
         p.undo();
         assert_eq!(p.disk("a"), i.to_string());
     }
-    assert!(undo(&p.root).is_err());
+    assert!(undo(&p.root, &|| Ok(())).is_err());
 }
 
 #[test]
@@ -396,7 +396,7 @@ fn a_run_that_is_too_large_says_so() {
     p.ok("remove", &["large"]);
     assert_eq!(p.commit(), ["delete large +0 -0"]);
     assert!(p.host.printed()[0].contains("undo cannot"));
-    assert!(undo(&p.root).unwrap_err().msg.contains("200 MB"));
+    assert!(undo(&p.root, &|| Ok(())).unwrap_err().msg.contains("200 MB"));
     assert_eq!(p.disk("small"), "t");
 }
 
@@ -471,7 +471,7 @@ fn random_changes_agree_with_a_model() {
                 }
                 // As before a program is started
                 _ => {
-                    p.host.change().flush().unwrap();
+                    p.host.change().flush(&|| Ok(())).unwrap();
                     p.host.change().started_ended();
                     assert_eq!(files(&p.tree()), model, "round {round}");
                 }
@@ -488,7 +488,7 @@ fn random_changes_agree_with_a_model() {
         assert_eq!(files(&p.tree()), model, "round {round}");
         writes += usize::from(!changes.is_empty());
         p.again(|_| {});
-        if let Err(e) = undo(&p.root) {
+        if let Err(e) = undo(&p.root, &|| Ok(())) {
             assert_eq!(e.msg, "there is no run to take back");
         }
         assert_eq!(p.tree(), first, "round {round}");
@@ -498,7 +498,7 @@ fn random_changes_agree_with_a_model() {
 
 /// What happens to files when a program is started
 fn starts(p: &Project) {
-    p.host.change().flush().unwrap();
+    p.host.change().flush(&|| Ok(())).unwrap();
     p.host.change().started_ended();
 }
 
@@ -557,7 +557,7 @@ fn undo_goes_back_save_by_save() {
         assert_eq!(p.undo(), ["edit a +1 -1"]);
         assert_eq!(p.disk("a"), text);
     }
-    assert_eq!(undo(&p.root).unwrap_err().msg, "there is no run to take back");
+    assert_eq!(undo(&p.root, &|| Ok(())).unwrap_err().msg, "there is no run to take back");
 }
 
 #[test]
@@ -573,7 +573,7 @@ fn many_saves_do_not_grow() {
     }
     let (events, nodes, used, seen) = p.host.tree().sizes();
     assert!(events == 0 && nodes == 0 && used <= 1 && seen <= 1, "{events} {nodes} {used} {seen}");
-    assert!(fs::read_dir(p.root.join(".tanda/undo")).unwrap().count() <= 21);
+    assert!(fs::read_dir(p.root.join(".tanda/undo")).unwrap().count() <= 22);
     assert_eq!(show(&p.host.saved()), ["create a +200 -199"]);
     assert_eq!(p.tree().len(), 1, "no temporary file stays");
 }
@@ -683,4 +683,97 @@ fn save_in_a_plan_a_test_and_when_nothing_may_be_written() {
     p.again(|o| o.read_only = true);
     p.ok("save", &[]);
     assert_eq!(p.commit(), [""; 0]);
+}
+
+#[test]
+fn two_that_save_at_once_lose_nothing() {
+    let p = Project::new(&[("n", "0")]);
+    let count = || {
+        let host = open(&p.root, |_| {});
+        let mut added = 0;
+        for _ in 0..60 {
+            let start = host.savepoint();
+            let turn = || -> Result<(), Error> {
+                let n: u32 = string(&host.call("read", &[Value::str("n")], &[])?).parse().unwrap();
+                host.call("write", &[Value::str("n"), Value::str((n + 1).to_string())], &[])?;
+                host.call("save", &[], &[]).map(drop)
+            };
+            match turn() {
+                Ok(()) => added += 1,
+                Err(e) => {
+                    assert!(e.code == "R010" && e.msg.contains("n was changed"), "{e}");
+                    host.rollback(start).unwrap();
+                }
+            }
+        }
+        assert_eq!(host.printed(), [""; 0]);
+        added
+    };
+    let added: u32 = std::thread::scope(|s| [s.spawn(count), s.spawn(count)].map(|t| t.join().unwrap()).iter().sum());
+    assert_eq!(p.disk("n"), added.to_string());
+    for left in (added.saturating_sub(20)..added).rev() {
+        p.undo();
+        assert_eq!(p.disk("n"), left.to_string());
+    }
+}
+
+/// Someone who knows nothing of our lock, at every moment of a save
+#[test]
+fn what_someone_else_writes_during_a_save_is_never_lost() {
+    use std::{cell::Cell, rc::Rc};
+    for change in [&["write", "a", "mine"][..], &["remove", "a"], &["rename", "a", "b"]] {
+        for replace in [false, true] {
+            for at in 0.. {
+                let p = Project::new(&[("a", "0")]);
+                p.ok(change[0], &change[1..]);
+                let (left, file) = (Rc::new(Cell::new(Some(at))), p.root.join("a"));
+                let count = left.clone();
+                disk::trouble::BEFORE.set(Some(Box::new(move || match count.get() {
+                    Some(0) => {
+                        if replace {
+                            let _ = fs::remove_file(&file);
+                        }
+                        fs::write(&file, "other").unwrap();
+                        count.set(None);
+                    }
+                    n => count.set(n.map(|n| n - 1)),
+                })));
+                let done = p.call("save", &[]);
+                disk::trouble::BEFORE.set(None);
+                if left.get().is_some() {
+                    done.unwrap();
+                    assert!(at > 1, "{at}");
+                    break;
+                }
+                assert_eq!(p.disk("a"), "other", "{change:?} {at} {replace} {done:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn nobody_waits_for_ever_to_write() {
+    let p = Project::with(&[("a", "0")], |o| o.seconds = Some(1));
+    p.ok("write", &["a", "1"]);
+    p.commit();
+    let other = fs::File::options().write(true).open(p.root.join(".tanda/undo/lock")).unwrap();
+    other.lock().unwrap();
+    p.ok("write", &["a", "2"]);
+    p.fails("R009", "more than 1 s", "save", &[]);
+    assert_eq!(p.host.commit().unwrap_err().code, "R009");
+    assert_eq!(p.disk("a"), "1");
+    // A stop does not wait either.
+    let host = open(&p.root, |o| o.seconds = None);
+    std::thread::scope(|s| {
+        let saves = s.spawn(|| host.call("write", &[Value::str("a"), Value::str("3")], &[]).and_then(|_| host.call("save", &[], &[])));
+        std::thread::sleep(Duration::from_millis(50)); // when it comes before the save, the save is refused as well
+        host.stop().unwrap();
+        assert_eq!(saves.join().unwrap().unwrap_err().msg, "stopped");
+    });
+    let end = Instant::now() + Duration::from_millis(50);
+    let going = || if Instant::now() < end { Ok(()) } else { Err(stopped()) };
+    assert_eq!(crate::undo(&p.root, &going).unwrap_err().msg, "stopped");
+    other.unlock().unwrap();
+    p.undo();
+    assert_eq!(p.disk("a"), "0");
 }

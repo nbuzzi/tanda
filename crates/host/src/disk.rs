@@ -205,12 +205,18 @@ pub fn in_place(path: &Path) -> io::Result<bool> {
     Ok(crate::paths::key(&dunce::canonicalize(folder)?) == crate::paths::key(folder))
 }
 
-/// Tests make the n-th change of the disk fail.
+/// Tests make the n-th change of the disk fail, or do something else right before it.
 #[cfg(test)]
 pub mod trouble {
     use std::cell::Cell;
     thread_local!(pub static LEFT: Cell<Option<usize>> = const { Cell::new(None) });
+    thread_local!(pub static BEFORE: std::cell::RefCell<Option<Box<dyn FnMut()>>> = const { std::cell::RefCell::new(None) });
+    /// A place where the process may end or somebody else may do something, but nothing fails.
+    pub fn point() {
+        BEFORE.with_borrow_mut(|before| before.iter_mut().for_each(|f| f()));
+    }
     pub fn step() -> std::io::Result<()> {
+        point();
         match LEFT.get() {
             Some(0) => {
                 LEFT.set(None);

@@ -1,7 +1,7 @@
 //! The files as the program sees them: what is on the disk, and on top of it what the program changed and is not written yet.
 use crate::disk::{self, Seal};
 use crate::paths::{self, key};
-use crate::store::{failure, Entry, Put, Run, Work};
+use crate::store::{failure, Entry, Lock, Put, Run, Work};
 use crate::text;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsString;
@@ -12,6 +12,8 @@ use std::sync::Arc;
 use tanda_core::{Change, Error};
 
 pub type Bytes = Arc<Vec<u8>>;
+/// Says if the run may go on. Whoever has to wait asks this again and again.
+pub type Going<'a> = &'a dyn Fn() -> Result<(), Error>;
 
 /// Files larger than this are not read only to count their lines.
 const COUNTED: u64 = 1 << 20;
@@ -464,13 +466,14 @@ impl Tree {
 
     /// Goes back to a savepoint, or only to the last `save` when that came after it.
     pub fn rollback(&mut self, savepoint: usize) -> Result<(), Error> {
-        let mut left = vec![];
+        let (mut left, mut lock) = (vec![], None);
         while self.savepoint() > savepoint {
             match self.history.pop() {
                 Some(Event::Set(at, Some(node))) => drop(self.nodes.insert(at, node)),
                 Some(Event::Set(at, None)) => drop(self.nodes.remove(&at)),
                 Some(Event::Flush { nodes, base, entries, .. }) => {
                     (self.nodes, self.base) = (nodes, base);
+                    lock = lock.or_else(|| Lock::soon(&self.root));
                     left.extend(self.run.revert(&entries));
                 }
                 None => break,
@@ -491,6 +494,7 @@ impl Tree {
         if held.is_empty() {
             return done;
         }
+        let _lock = Lock::soon(&self.root);
         done.and(not_taken_back(self.run.revert(&held)))
     }
 
@@ -503,7 +507,7 @@ impl Tree {
     /// Makes final what the program changed so far: no later error takes it back, and for `undo` it is a run of its own. After an
     /// error nothing was written, and the changes are still pending. With `hold`, for a plan and for a test, nothing is written: only an
     /// error does not go back further than this. Gives a note, as `commit`.
-    pub fn save(&mut self, hold: bool) -> Result<Option<String>, Error> {
+    pub fn save(&mut self, hold: bool, going: Going) -> Result<Option<String>, Error> {
         if hold {
             self.floor = self.savepoint();
             for event in self.history.drain(..) {
@@ -515,10 +519,13 @@ impl Tree {
         }
         self.run.lasting = true;
         let before = self.history.len();
-        if let Err(e) = self.write_all(true) {
-            self.told.extend(self.changed_by_others());
-            return Err(e);
-        }
+        let _lock = match self.write_all(true, going) {
+            Ok(lock) => lock,
+            Err(e) => {
+                self.told.extend(self.changed_by_others());
+                return Err(e);
+            }
+        };
         self.floor = self.savepoint();
         let written = self.history.len() > before;
         let mut raws = vec![];
@@ -586,8 +593,8 @@ impl Tree {
     }
 
     /// Writes what is pending, so that a program that is started sees it.
-    pub fn flush(&mut self) -> Result<(), Error> {
-        self.write_all(true)
+    pub fn flush(&mut self, going: Going) -> Result<(), Error> {
+        self.write_all(true, going).map(drop)
     }
 
     /// A started program has ended. What it changed is not a conflict with what was read before.
@@ -596,30 +603,38 @@ impl Tree {
         self.run.look_again();
     }
 
-    fn write_all(&mut self, more_follows: bool) -> Result<(), Error> {
+    /// Gives the lock of the project, when there was something to write or to close.
+    fn write_all(&mut self, more_follows: bool, going: Going) -> Result<Option<Lock>, Error> {
         if self.closed {
             return Err(crate::stopped());
         }
+        if !self.run.is_open() && self.nodes.iter().all(|(at, node)| self.is_same(at, node)) {
+            return Ok(None);
+        }
+        let lock = Lock::take(&self.root, going)?;
         let (work, raws) = self.plan(!more_follows)?;
         if work.take.is_empty() && work.make.is_empty() && work.drop.is_empty() && work.put.is_empty() {
-            return Ok(());
+            return Ok(Some(lock));
         }
-        let entries = self.run.apply(&work)?;
+        let entries = self.run.apply(&work, &lock)?;
         let (nodes, base) = (std::mem::take(&mut self.nodes), std::mem::take(&mut self.base));
         self.used.clear();
         self.history.push(Event::Flush { nodes, base, entries, raws });
-        Ok(())
+        Ok(Some(lock))
     }
 
     /// Writes everything. After an error every file is as before the run or as the last `save` left it, also those written for a started
     /// program.
-    pub fn commit(&mut self) -> Result<(Vec<Change>, Option<String>), Error> {
-        if let Err(mut e) = self.write_all(false) {
-            if let Err(more) = self.rollback(0) {
-                e.msg.push_str(&format!("; {}", more.msg));
+    pub fn commit(&mut self, going: Going) -> Result<(Vec<Change>, Option<String>), Error> {
+        let _lock = match self.write_all(false, going) {
+            Ok(lock) => lock,
+            Err(mut e) => {
+                if let Err(more) = self.rollback(0) {
+                    e.msg.push_str(&format!("; {}", more.msg));
+                }
+                return Err(e);
             }
-            return Err(e);
-        }
+        };
         let raws = self.history.drain(..).filter_map(|e| if let Event::Flush { raws, .. } = e { Some(raws) } else { None });
         let raws: Vec<Raw> = raws.flatten().collect();
         let mut changes = self.changes(raws);
@@ -645,6 +660,18 @@ impl Tree {
         !self.held.is_empty() || self.history.iter().any(|e| matches!(e, Event::Flush { .. }))
     }
 
+    /// Would writing this change nothing?
+    fn is_same(&self, at: &Path, node: &Node) -> bool {
+        match (&node.what, self.base.get(at).unwrap_or(&Seal::Missing)) {
+            (What::Gone, Seal::Missing) | (What::Dir, Seal::Dir) => true,
+            (What::File(Contents { data: Data::Disk(source), .. }), _) => key(source) == *at,
+            (What::File(Contents { data: Data::Memory(bytes), len, .. }), Seal::File { len: old, hash: Some(hash), .. }) => {
+                len == old && disk::hash(bytes) == *hash
+            }
+            _ => false,
+        }
+    }
+
     /// Compares the wish with the disk, and refuses when someone else has changed one of the files.
     fn differences(&self) -> Result<Wish<'_>, Error> {
         let (mut work, mut files, mut raws) = (Work::default(), vec![], vec![]);
@@ -659,18 +686,10 @@ impl Tree {
             .filter_map(|n| if let What::File(file) = &n.what { moved(file, &n.path).map(|p| key(&p)) } else { None })
             .collect();
         for (at, node) in &self.nodes {
-            let old = base(&node.path);
-            let same = match (&node.what, old) {
-                (What::Gone, Seal::Missing) | (What::Dir, Seal::Dir) => true,
-                (What::File(Contents { data: Data::Disk(source), .. }), _) => key(source) == *at,
-                (What::File(Contents { data: Data::Memory(bytes), len, .. }), Seal::File { len: old, hash: Some(hash), .. }) => {
-                    len == old && disk::hash(bytes) == *hash
-                }
-                _ => false,
-            };
-            if same {
+            if self.is_same(at, node) {
                 continue;
             }
+            let old = base(&node.path);
             self.unchanged(&node.path, old)?;
             let before = if old.is_file() && !gone.contains(at) { Some(part_of(&node.path, self.max)) } else { None };
             let mut raw = Raw { path: node.path.clone(), from: None, before, after: None };

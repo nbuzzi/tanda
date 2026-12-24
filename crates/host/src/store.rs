@@ -1,17 +1,93 @@
 //! Changes files so that every step can be taken back, and keeps what is needed for that in `.tanda/undo` of the project.
 use crate::disk::{self, trouble, Seal};
 use crate::paths;
+use crate::tree::{changed, Going};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::fs::{self, File};
+use std::fs::{self, File, TryLockError};
 use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use tanda_core::Error;
 
 pub const FOLDER: &str = ".tanda/undo";
 const RUNS: usize = 20;
 const BYTES: u64 = 200 << 20;
+
+/// Held from the look at the files until the last one is written, and by `undo`: of all runs in a project only one writes at a time.
+/// The system frees it when the process ends, however that happens.
+pub struct Lock(File);
+
+impl Lock {
+    /// Nobody writes for longer than this. Whoever does was halted in the middle, and may never go on.
+    const LONGEST: Duration = Duration::from_secs(60);
+
+    pub fn take(root: &Path, going: Going) -> Result<Lock, Error> {
+        Lock::within(root, Lock::LONGEST, going)
+    }
+
+    /// For taking back, which has to happen also when somebody else does not come to an end: nothing that they changed is overwritten.
+    pub fn soon(root: &Path) -> Option<Lock> {
+        Lock::within(root, Duration::from_secs(10), &|| Ok(())).ok()
+    }
+
+    fn within(root: &Path, time: Duration, going: Going) -> Result<Lock, Error> {
+        let io = |e| failure("lock", FOLDER, &e);
+        let end = Instant::now() + time;
+        loop {
+            let path = make_folder(root).map_err(io)?.join("lock");
+            if disk::look(&path).map_err(io)?.is_some_and(|meta| !meta.is_file()) {
+                return Err(io(io::Error::other("its file \"lock\" is something else")));
+            }
+            let file = File::options().write(true).create(true).truncate(false).open(&path).map_err(io)?;
+            match file.try_lock() {
+                // Somebody may have deleted the folder meanwhile, and then the next one takes another file.
+                Ok(()) if is_at(&file, &path) => return Ok(Lock(file)),
+                Ok(()) => {}
+                Err(TryLockError::Error(e)) => return Err(io(e)),
+                Err(TryLockError::WouldBlock) => {
+                    going()?;
+                    if Instant::now() >= end {
+                        let msg = format!("another run has been writing in this project for {} s", time.as_secs());
+                        return Err(Error::new("R010", msg));
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+        }
+    }
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock(); // closing it does the same, unless a program is being started in this moment
+    }
+}
+
+#[cfg(unix)]
+fn is_at(file: &File, path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let same = |a: &fs::Metadata, b: &fs::Metadata| (a.dev(), a.ino()) == (b.dev(), b.ino());
+    matches!((file.metadata(), disk::look(path)), (Ok(a), Ok(Some(b))) if same(&a, &b))
+}
+#[cfg(not(unix))]
+fn is_at(_: &File, path: &Path) -> bool {
+    matches!(disk::look(path), Ok(Some(_)))
+}
+
+/// The folder for the runs, which is made when it is not there.
+fn make_folder(root: &Path) -> io::Result<PathBuf> {
+    let all = root.join(FOLDER);
+    fs::create_dir_all(&all)?;
+    if !journal_in_place(root) {
+        return Err(io::Error::other("it is a link"));
+    }
+    let ignore = all.join(".gitignore");
+    if disk::look(&ignore)?.is_none() {
+        fs::write(&ignore, "*\n")?;
+    }
+    Ok(all)
+}
 
 /// What a path had before a change.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -80,19 +156,17 @@ impl Run {
         Run { root: root.into(), folder: None, numbers: 0, journal: Journal::default(), lasting: false }
     }
 
+    /// Has it written something that `finish` did not close yet?
+    pub fn is_open(&self) -> bool {
+        self.folder.is_some()
+    }
+
+    /// Only under the lock of the project.
     fn open(&mut self) -> io::Result<PathBuf> {
         if let Some((folder, _)) = &self.folder {
             return Ok(folder.clone());
         }
-        let all = self.root.join(FOLDER);
-        fs::create_dir_all(&all)?;
-        if !journal_in_place(&self.root) {
-            return Err(io::Error::other("it is a link"));
-        }
-        let ignore = all.join(".gitignore");
-        if disk::look(&ignore)?.is_none() {
-            fs::write(&ignore, "*\n")?;
-        }
+        let all = make_folder(&self.root)?;
         // Later ones have a larger number, also when the clock stands still or goes back.
         static LAST: Mutex<u64> = Mutex::new(0);
         let number = {
@@ -137,26 +211,32 @@ impl Run {
     }
 
     /// Does all of it. After an error everything is as before, and the message says so when that was not possible.
-    pub fn apply(&mut self, work: &Work) -> Result<Vec<Entry>, Error> {
-        let mut entries = vec![];
-        let Err((path, e)) = self.try_apply(work, &mut entries) else { return Ok(entries) };
+    /// The lock of the project shows that nobody else is writing.
+    pub fn apply(&mut self, work: &Work, _: &Lock) -> Result<Vec<Entry>, Error> {
+        let (mut entries, mut done) = (vec![], 0);
+        let Err((path, e)) = self.try_apply(work, &mut entries, &mut done) else { return Ok(entries) };
         for put in &work.put {
             let _ = fs::remove_file(&put.temp); // most of them are gone, and the rest is only garbage
         }
-        let mut msg = failure("change", &paths::shown(&self.root, &path), &e).msg;
-        let left = self.revert(&entries);
+        let shown = paths::shown(&self.root, &path);
+        let mut msg = e.map_or_else(|| changed(&shown), |e| failure("change", &shown, &e)).msg;
+        // What was not reached is as someone else may have changed it in this moment, and there is nothing to take back.
+        self.journal.entries.truncate(self.journal.entries.len() - (entries.len() - done));
+        let left = self.revert(&entries[..done]);
         if !left.is_empty() {
             msg.push_str(&format!("; and it was not possible to take back {}", left.join(", ")));
         }
         Err(Error::new("R010", msg))
     }
 
-    /// `entries` gets what may have to be reverted, before anything visible happens.
-    fn try_apply(&mut self, work: &Work, entries: &mut Vec<Entry>) -> Result<(), (PathBuf, io::Error)> {
+    /// `entries` gets all that it will do, before anything visible happens, and `done` how many of them it did. An error without a cause
+    /// says that someone else changed the file, who does not know the lock.
+    fn try_apply(&mut self, work: &Work, entries: &mut Vec<Entry>, done: &mut usize) -> Result<(), (PathBuf, Option<io::Error>)> {
         let at = |path: &Path| {
             let path = path.to_path_buf();
-            move |e: io::Error| (path, e)
+            move |e: io::Error| (path, Some(e))
         };
+        let same = |yes: bool, path: &Path| if yes { Ok(()) } else { Err((path.to_path_buf(), None)) };
         let journal = self.root.join(FOLDER);
         let folder = self.open().map_err(at(&journal))?;
         let (root, mut number) = (self.root.clone(), self.numbers);
@@ -169,14 +249,14 @@ impl Run {
         for (path, seal) in &work.take {
             let (before, kept) = keep(seal);
             plan.push(entry(path, before, Seal::Missing));
-            takes.push((path, kept));
+            takes.push((path, seal, kept));
         }
         plan.extend(work.make.iter().map(|path| entry(path, Was::Missing, Seal::Dir)));
         plan.extend(work.drop.iter().map(|path| entry(path, Was::Dir, Seal::Missing)));
         for put in &work.put {
             let before = if put.old.is_file() {
                 let (before, kept) = keep(&put.old);
-                puts.push((&put.path, kept));
+                puts.push((put, kept));
                 before
             } else {
                 Was::Missing
@@ -185,8 +265,12 @@ impl Run {
         }
         self.numbers = number;
         // The backups of files that are replaced come first: they change nothing that anyone sees.
-        for (path, kept) in puts {
+        let mut seen = HashMap::new();
+        for (put, kept) in puts {
+            let path = &put.path;
             trouble::step().and_then(|_| disk::link_or_copy(path, &kept)).map_err(at(path))?;
+            same(put.old.holds(&kept).map_err(at(path))?, path)?;
+            seen.insert(path, Seal::of(&kept, false).map_err(at(path))?);
             if self.lasting {
                 let _ = disk::settle(&kept); // undo notices a damaged copy
             }
@@ -196,21 +280,28 @@ impl Run {
         *entries = plan;
         trouble::step().and_then(|_| self.save()).map_err(at(&journal))?;
 
-        for (path, kept) in takes {
-            trouble::step().and_then(|_| disk::move_to(path, &kept)).map_err(at(path))?;
+        // Right before each step comes another look. Between the two a small gap stays for programs that do not know the lock.
+        for (path, seal, kept) in takes {
+            trouble::step().map_err(at(path))?;
+            same(seal.holds(path).map_err(at(path))?, path)?;
+            disk::move_to(path, &kept).map_err(at(path))?;
+            *done += 1;
         }
         for path in &work.make {
             trouble::step().and_then(|_| fs::create_dir(path)).map_err(at(path))?;
+            *done += 1;
         }
         for path in &work.drop {
             trouble::step().and_then(|_| fs::remove_dir(path)).map_err(at(path))?;
+            *done += 1;
         }
         for put in &work.put {
-            let free = || match put.old.is_file() || disk::look(&put.path)?.is_none() {
-                true => Ok(()),
-                false => Err(io::ErrorKind::AlreadyExists.into()),
-            };
-            trouble::step().and_then(|_| free()).and_then(|_| fs::rename(&put.temp, &put.path)).map_err(at(&put.path))?;
+            let path = &put.path;
+            trouble::step().map_err(at(path))?;
+            let now = Seal::of(path, false).map_err(at(path))?;
+            same(now == *seen.get(path).unwrap_or(&Seal::Missing), path)?;
+            fs::rename(&put.temp, path).map_err(at(path))?;
+            *done += 1;
         }
         Ok(())
     }
@@ -462,12 +553,17 @@ pub struct Undone {
 }
 
 /// Takes back the last run that wrote, or nothing. `look` sees the files before anything happens.
-pub fn undo<T>(root: &Path, look: impl FnOnce(&[Undone]) -> T) -> Result<T, Error> {
+pub fn undo<T>(root: &Path, going: Going, look: impl FnOnce(&[Undone]) -> T) -> Result<T, Error> {
     let fail = |msg: String| Err(Error::new("R010", msg));
     let broken = |e: io::Error| failure("read", FOLDER, &e);
+    let none = || fail("there is no run to take back".into());
+    if runs(root).map_err(broken)?.is_empty() {
+        return none();
+    }
+    let _lock = Lock::take(root, going)?;
     let mut found = runs(root).map_err(broken)?;
     let (run, journal) = loop {
-        let Some(run) = found.pop() else { return fail("there is no run to take back".into()) };
+        let Some(run) = found.pop() else { return none() };
         if in_use(&run) {
             return fail("a program is still running in this project".into());
         }

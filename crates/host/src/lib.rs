@@ -256,6 +256,12 @@ impl LocalHost {
         self.change().close()
     }
 
+    /// The first half of `stop`: what waits in the run gives up, and what is already writing goes on.
+    pub fn interrupt(&self) {
+        lock(&self.halt.state).stopped = true;
+        self.halt.news.notify_all();
+    }
+
     fn running(&self) -> Result<Running<'_>, Error> {
         let mut state = lock(&self.halt.state);
         if state.stopped {
@@ -498,7 +504,7 @@ impl LocalHost {
         // Until the end of this function, so that whoever stops the run finds everything in its place.
         let _running = self.running()?;
         let time = self.left()?;
-        self.change().flush()?;
+        self.change().flush(&|| self.left().map(drop))?;
         let limits = exec::Limits { time, stopped: &|| lock(&self.halt.state).stopped };
         let out = exec::run(&self.root, name, &list, input, limits, || self.starts(name));
         self.change().started_ended();
@@ -520,7 +526,7 @@ impl LocalHost {
             )));
         }
         self.left()?;
-        self.change().flush()?;
+        self.change().flush(&|| self.left().map(drop))?;
         let path = self.root.join(lib);
         let library = if tanda_ffi::is_path(lib) { Library::File(&path) } else { Library::Name(lib) };
         let result = tanda_ffi::call(library, function, args, || self.starts(lib));
@@ -663,7 +669,7 @@ impl Host for LocalHost {
                 tree.copy(&from, &to).map(unit)
             }
             "save" => {
-                let note = self.change().save(self.options.plan || self.options.hold)?;
+                let note = self.change().save(self.options.plan || self.options.hold, &|| self.left().map(drop))?;
                 self.note(note);
                 Ok(Value::Unit)
             }
@@ -705,7 +711,7 @@ impl Host for LocalHost {
         if self.options.plan {
             return self.tree().preview();
         }
-        let (changes, note) = self.change().commit()?;
+        let (changes, note) = self.change().commit(&|| self.left().map(drop))?;
         self.note(note);
         Ok(changes)
     }
@@ -733,11 +739,12 @@ impl Drop for LocalHost {
     }
 }
 
-/// Takes back the last run that wrote in this project, when its files are still as it left them, and says what changed.
-pub fn undo(root: &Path) -> Result<Vec<Change>, Error> {
+/// Takes back the last run that wrote in this project, when its files are still as it left them, and says what changed. It waits
+/// for a run that is writing as long as `going` lets it.
+pub fn undo(root: &Path, going: tree::Going) -> Result<Vec<Change>, Error> {
     let root = dunce::canonicalize(root).map_err(|e| store::failure("open", &root.display().to_string(), &e))?;
     let part = |path: &Option<PathBuf>| -> Option<Part> { path.as_ref().map(|p| tree::part_of(p, u64::MAX)) };
-    store::undo(&root, |files| {
+    store::undo(&root, going, |files| {
         files.iter().map(|f| tree::change(&root, &f.path, None, part(&f.now).as_ref(), part(&f.back).as_ref())).collect()
     })
 }

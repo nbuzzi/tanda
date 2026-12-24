@@ -398,6 +398,18 @@ fn a_long_run_does_not_block_and_the_end_of_the_input_waits_for_it() {
     assert!(!dir.path().join("x").exists());
 }
 
+/// Two processes that know nothing of each other
+#[test]
+fn two_runs_at_once_lose_nothing() {
+    let dir = project();
+    put(dir.path(), "n", "0\n");
+    let code = "needs write\nlet mut done = 0;\nfor _ in 1..=60 { match try { write(\"n\", f\"{read(\"n\").trim().int() + 1}\\n\"); save() } { Ok(_) => { done += 1; } Err(_) => {} } }\ndone";
+    let start = || command(dir.path(), &["-e", code]).stdin(Stdio::null()).stdout(Stdio::piped()).spawn().unwrap();
+    let both = [start(), start()].map(|child| String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap());
+    let sum: u32 = both.iter().map(|out| out.lines().next().unwrap().parse::<u32>().unwrap_or_else(|_| panic!("{out}"))).sum();
+    assert_eq!(get(dir.path(), "n"), format!("{sum}\n"), "{both:?}");
+}
+
 #[cfg(unix)]
 mod signals {
     use super::*;
