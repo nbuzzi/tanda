@@ -58,6 +58,29 @@ fn unknown_fields() {
     has("let r = {a: 1}; match r { {b} => b }", &["C020"]);
 }
 
+/// A name of mathematics says what is wanted. What looks like it here means something else, so it is no repair.
+#[test]
+fn names_of_mathematics_are_no_typing_mistakes() {
+    let names =
+        "sign sgn signum cot sec csc cis sinc sind cosd tand asind acosd atand atan2d asin acos tan sinh cosh tanh coth asinh acosh \
+        atanh sinpi cospi sincos exp expm1 ln log log2 log10 lg sqr square cbrt isqrt hypot trunc fract rint rem inv recip rad deg std";
+    for name in names.split_whitespace() {
+        for source in [format!("0.5.{name}()"), format!("4.{name}()"), format!("let x = 0.5; {name}(x)"), format!("[0.5].map({name})")] {
+            let errors = errors(&source);
+            assert!(errors.len() == 1 && errors[0].fix.is_none() && !errors[0].msg.contains("did you mean"), "{source}: {errors:?}");
+        }
+    }
+    // These mean the same, or are typing mistakes.
+    for (name, same) in
+        [("powf", "pow"), ("powi", "pow"), ("fabs", "abs"), ("arctan2", "atan2"), ("coss", "cos"), ("sni", "sin"), ("sqrtt", "sqrt")]
+    {
+        let rest = if same == "pow" || same == "atan2" { "(2.0)" } else { "()" };
+        assert_eq!(fixed(&format!("0.5.{name}{rest}")), format!("0.5.{same}{rest}"));
+    }
+    // A function of the program may be meant.
+    assert_eq!(fixed("fn signs(x: Float) -> Float { x }\n0.5.sign()"), "fn signs(x: Float) -> Float { x }\n0.5.signs()");
+}
+
 #[test]
 fn unknown_methods() {
     has("[1].fliter(|x| x > 0)", &["C021", "[Int] has no method \"fliter\"", "fix: filter"]);

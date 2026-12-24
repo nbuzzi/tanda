@@ -72,6 +72,17 @@ fn is_changing(name: &str) -> bool {
     changes(name) || builtins::SAME.iter().any(|(other, same)| *other == name && changes(same))
 }
 
+/// Names of functions that are not here, and that look like one with another meaning: `sign` like `sin`, `atanh` like `atan2`, `rint` like
+/// `print`. Whoever writes one knows what it means, so the closest builtin is no repair. Those that mean the same, such as `powf` and `fabs`,
+/// are not in this list.
+const MATHEMATICS: &str = " sign sgn signum tan cot sec csc asin acos atan acot sinh cosh tanh coth sech csch asinh acosh atanh acoth sind cosd tand \
+    cotd asind acosd atand atan2d sinpi cospi tanpi sinc cis sincos csin ccos exp exp2 exp10 expm1 ln log log2 log10 log1p lg sqr square cube \
+    cbrt isqrt rsqrt hypot rint trunc fract mod fmod rem inv recip rad deg std var mean ";
+
+pub fn is_mathematics(name: &str) -> bool {
+    MATHEMATICS.split_whitespace().any(|known| known == name)
+}
+
 impl Cx<'_> {
     pub fn arg(&mut self, arg: Arg, want: &Type) -> Expr {
         match arg {
@@ -284,7 +295,7 @@ impl Cx<'_> {
             return;
         }
         let mut names: Vec<&str> = self.funcs.keys().copied().collect();
-        names.extend(builtins::ALL.iter().map(|b| b.name).filter(|n| !n.contains('.')));
+        names.extend(builtins::ALL.iter().map(|b| b.name).filter(|n| !n.contains('.') && !is_mathematics(name)));
         names.sort_unstable();
         let names: Vec<String> = names.into_iter().map(String::from).collect();
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -499,8 +510,6 @@ impl Cx<'_> {
         } else if matches!(ty, Type::Int | Type::Float) && word == "atan" && args.is_empty() {
             diag.msg.push_str(": write x.atan2(1.0)");
             diag.fix = Some(Fix { span: Span { start: name.span.start, end: span.end }, text: "atan2(1.0)".into() });
-        } else if matches!(ty, Type::Int | Type::Float) && matches!(word, "asin" | "acos" | "sinh" | "cosh") {
-            // These are not there, and the names that look like them are no repair.
         } else if on("result") || on("option") || matches!(word, "map_err" | "unwrap_or_else" | "unwrap_or_default" | "is_ok" | "is_err") {
             diag.msg.push_str(match ty {
                 Type::Option(_) | Type::Result(..) => ": use .or(value) or match",
@@ -508,7 +517,8 @@ impl Cx<'_> {
             });
         } else {
             let own = builtins::ALL.iter().filter_map(|b| b.name.split_once('.')).filter(|(p, _)| *p == prefix(ty)).map(|(_, n)| n);
-            let mut names: Vec<&str> = own.collect();
+            let known = matches!(ty, Type::Int | Type::Float) && is_mathematics(word);
+            let mut names: Vec<&str> = own.filter(|_| !known).collect();
             names.extend(
                 self.funcs
                     .iter()
