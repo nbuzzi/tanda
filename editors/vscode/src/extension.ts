@@ -20,9 +20,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<Tests 
     ...(["run", "plan", "test"] as const).map((name) => vscode.commands.registerCommand(`tanda.${name}`, (uri?: unknown, only?: unknown) => file(name, uri, only))),
     vscode.commands.registerCommand("tanda.undo", undo),
     vscode.commands.registerCommand("tanda.example", example),
-    vscode.commands.registerCommand("tanda.walkthrough", () =>
-      vscode.commands.executeCommand("workbench.action.openWalkthrough", `${context.extension.id}#start`, false),
-    ),
+    vscode.commands.registerCommand("tanda.walkthrough", async () => {
+      await vscode.commands.executeCommand("workbench.action.openWalkthrough", `${context.extension.id}#start`, false);
+      own.tell();
+    }),
     vscode.commands.registerCommand("tanda.restart", async () => {
       await own.stop();
       await own.start(true);

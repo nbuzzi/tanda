@@ -18,6 +18,8 @@ export class Server implements vscode.Disposable {
   private told = false;
   /** A person stopped it, for example to replace the program. Then only a person starts it again. */
   private paused = false;
+  /** The first steps were opened. */
+  private steps = false;
   private readonly status = vscode.languages.createLanguageStatusItem("tanda.status", { language: "tanda" });
   private readonly changed = new vscode.EventEmitter<void>();
   /** It began or ended to answer. */
@@ -80,8 +82,7 @@ export class Server implements vscode.Disposable {
           this.changed.fire();
         });
         this.show(`Tanda ${found.version}`, found.file);
-        // For the first steps
-        void vscode.commands.executeCommand("setContext", "tanda.ready", true);
+        if (asked || this.steps) this.tell();
       } catch (e) {
         this.client = undefined;
         const problem = t("{0} is not a working tanda: {1}", found.file, e instanceof Error ? e.message : String(e));
@@ -104,6 +105,12 @@ export class Server implements vscode.Disposable {
       this.show(t("The language server is stopped"), "");
       this.changed.fire();
     });
+  }
+
+  /** Marks the step "Install" of the first steps. The editor forgets it when this comes before it has read the steps, so not at every start. */
+  tell() {
+    this.steps = true;
+    if (this.client) void vscode.commands.executeCommand("setContext", "tanda.ready", true);
   }
 
   /** The settings for hints and buttons changed: the editor asks again. */
