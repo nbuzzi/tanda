@@ -31,12 +31,12 @@ text ──syntax──> ast ──check──> hir ──vm──> value ──
 | `tools/` | `check.py` runs all tests, `lab.sh` runs a command on another machine, `feedback.py` runs the program of a report |
 | `docs/` | [architecture.md](docs/architecture.md) goes deeper than this page, [embedding.md](docs/embedding.md), [feedback.md](docs/feedback.md), [releasing.md](docs/releasing.md) |
 
-`syntax`, `check`, `vm`, `std` and `host` never call each other except through `core`, with two exceptions: `check` and `vm` use `std`. Only `cli` knows all of them; `embed` puts together the same without `host`.
+`syntax`, `check`, `vm`, `std` and `host` never call each other except through `core`, with two exceptions: `check` and `vm` use `std`. Only `cli` knows all of them; `embed` and `web` put together the same without `host`. `web` takes some files of `host` and `cli` by their path, so those files use nothing else of their crate.
 The first lines of each source file say what it is for; read them before you search.
 
 ## Build and test
 
-You need stable Rust, Python 3.11 or newer for the benchmarks, and Node (version in `site/.nvmrc`) for the website.
+You need stable Rust, Python 3.11 or newer for the benchmarks, and Node (version in `site/.nvmrc`) for the website. The playground needs `rustup target add wasm32-unknown-unknown` too.
 
 ```sh
 cargo test -p tanda-syntax                          # one part: also -check, -vm, -std, -host, -embed, -core, -cli

@@ -5,6 +5,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { blocks, flag, outside as effectsOf, value } from "../src/lib/programs.mjs";
 
 const args = process.argv.slice(2);
 const option = (name) => args.includes(name) && args.splice(args.indexOf(name), 1).length > 0;
@@ -22,27 +23,6 @@ const site = fileURLToPath(new URL("../", import.meta.url));
 const docs = process.env.DOCS ? resolve(process.env.DOCS) : join(site, "src/content/docs");
 const fixtures = process.env.FIXTURES ? resolve(process.env.FIXTURES) : join(site, "tools/fixtures");
 
-/** The code blocks of a page: [{lang, meta, text, line}]. Knows longer fences, ~~~ and indented blocks. */
-export function blocks(source) {
-  const found = [];
-  let open;
-  source.split(/\r?\n/).forEach((text, i) => {
-    const fence = text.match(/^(\s*)(`{3,}|~{3,})(.*)$/);
-    if (open) {
-      if (fence && fence[2][0] === open.fence[0] && fence[2].length >= open.fence.length && !fence[3].trim()) {
-        found.push({ lang: open.lang, meta: open.meta, line: open.line, text: open.lines.map((line) => line.replace(open.indent, "")).join("\n") });
-        open = undefined;
-      } else open.lines.push(text);
-    } else if (fence && !fence[3].includes("`")) {
-      const [, lang = "", meta = ""] = fence[3].trim().match(/^(\S*)\s*(.*)$/);
-      open = { indent: new RegExp(`^\\s{0,${fence[1].length}}`), fence: fence[2], lang, meta, line: i + 1, lines: [] };
-    }
-  });
-  return found;
-}
-
-const flag = (meta, name) => new RegExp(`(^|\\s)${name}(?=\\s|$)`).test(meta.replace(/"[^"]*"/g, '""'));
-const value = (meta, name) => meta.match(new RegExp(`(?:^|\\s)${name}=(?:"([^"]*)"|(\\S+))`))?.slice(1).find((v) => v !== undefined);
 const clean = (text) => text.replace(/\r\n/g, "\n").split("\n").map((line) => line.trimEnd()).join("\n").trim();
 
 const count = { run: 0, refused: 0, tested: 0, checked: 0, fragment: 0, output: 0, unseen: 0 };
@@ -99,7 +79,7 @@ function page(file) {
         count.fragment++;
         continue;
       }
-      const effects = [...text.matchAll(/^\s*needs\b(.*)$/gm)].flatMap(([, rest]) => [...rest.replace(/"[^"]*"/g, "").matchAll(/\b(exec|net|env)\b/g)].map(([word]) => word));
+      const effects = effectsOf(text);
       if (error) {
         const codes = error.split(",");
         const running = codes.every((code) => code.startsWith("R"));

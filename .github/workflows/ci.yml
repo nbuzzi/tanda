@@ -53,7 +53,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown && rustup default stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -70,6 +70,8 @@ jobs:
           DOCS="$RUNNER_TEMP/readme" node site/tools/check-examples.mjs target/debug/tanda
       - name: The pages about the builtins are up to date
         run: node site/tools/builtins.mjs --check
+      - name: The WebAssembly of the playground says the same as the command
+        run: node site/tools/wasm.mjs && node --test site/tools/tests/wasm.test.mjs
       - run: npm ci
         working-directory: site
       - run: npm run build
