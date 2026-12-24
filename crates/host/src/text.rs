@@ -44,7 +44,7 @@ pub enum Ends {
 }
 
 pub fn ends(text: &str) -> Ends {
-    let (all, crlf) = line_feeds(text.as_bytes());
+    let (all, _, crlf) = line_ends(text.as_bytes());
     match (all, crlf) {
         (0, _) => Ends::None,
         (_, 0) => Ends::Lf,
@@ -53,14 +53,14 @@ pub fn ends(text: &str) -> Ends {
     }
 }
 
-/// How many `\n` a text has, and how many of them come after a `\r`.
-fn line_feeds(text: &[u8]) -> (usize, usize) {
+/// How many `\n` and how many `\r` a text has, and how many of them stand together as `\r\n`.
+fn line_ends(text: &[u8]) -> (usize, usize, usize) {
     // In pieces whose count fits into a byte, which the processor does many at a time.
     let count = |byte: u8| text.chunks(255).map(|part| part.iter().fold(0u8, |n, c| n + u8::from(*c == byte)) as usize).sum::<usize>();
-    let all = count(b'\n');
-    // Most texts have no `\r` at all, and that is found out much faster than pairs are counted.
-    let crlf = if all > 0 && text.contains(&b'\r') { text.windows(2).filter(|pair| pair == b"\r\n").count() } else { 0 };
-    (all, crlf)
+    let (feeds, returns) = (count(b'\n'), count(b'\r'));
+    // Most texts have no `\r` at all, and then there are no pairs to look for.
+    let both = if feeds > 0 && returns > 0 { text.windows(2).filter(|pair| pair == b"\r\n").count() } else { 0 };
+    (feeds, returns, both)
 }
 
 fn to_lf(text: &str) -> Cow<'_, str> {
@@ -316,9 +316,8 @@ fn line_end(text: &[u8]) -> Option<usize> {
 
 fn count_lines(text: &str) -> usize {
     let text = text.as_bytes();
-    let (all, crlf) = line_feeds(text);
-    let alone = if text.contains(&b'\r') { text.iter().filter(|c| **c == b'\r').count() - crlf } else { 0 };
-    all + alone + usize::from(text.last().is_some_and(|c| !matches!(c, b'\n' | b'\r')))
+    let (feeds, returns, both) = line_ends(text);
+    feeds + returns - both + usize::from(text.last().is_some_and(|c| !matches!(c, b'\n' | b'\r')))
 }
 
 /// How many lines have to go and to come to make `b` out of `a`, by Myers: for every number of steps, how far each diagonal gets.
@@ -483,7 +482,8 @@ mod tests {
             // Long enough for every way of counting, and with letters of more than one byte.
             let long = ["ñ".repeat(700), text.repeat(300)].concat();
             assert_eq!(ends(&long), kind, "{text:?}");
-            assert_eq!(line_feeds(long.as_bytes()), (300 * text.matches('\n').count(), 300 * text.matches("\r\n").count()));
+            let count = |end: &str| 300 * text.matches(end).count();
+            assert_eq!(line_ends(long.as_bytes()), (count("\n"), count("\r"), count("\r\n")));
         }
     }
 
