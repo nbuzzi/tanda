@@ -37,6 +37,8 @@ pub struct Job {
     active: Mutex<Option<Arc<LocalHost>>>,
     /// The same, also after the run
     seen: Mutex<Option<Arc<LocalHost>>>,
+    /// What the run could not take back by itself. A stop that comes at that moment has to say it, because the run says nothing any more.
+    left: Mutex<Option<Error>>,
 }
 
 /// What stays after a run that failed or was stopped.
@@ -91,7 +93,7 @@ impl Job {
     /// Closes what is open, and takes back what the run changed in files and did not save.
     fn undo(&self) -> Result<(), Error> {
         match lock(&self.active).take() {
-            Some(host) => host.take_back(),
+            Some(host) => host.take_back().inspect_err(|e| *lock(&self.left) = Some(e.clone())),
             None => Ok(()),
         }
     }
@@ -105,7 +107,7 @@ impl Job {
         }
         match lock(&self.active).take() {
             Some(host) => host.stop(),
-            None => Ok(()),
+            None => lock(&self.left).take().map_or(Ok(()), Err),
         }
     }
     /// What it leaves behind, after `stop`

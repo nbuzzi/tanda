@@ -581,6 +581,24 @@ print(\"all\"); l.accept()";
         all.into_iter().for_each(|sends| sends.join().unwrap());
     }
 
+    /// The run takes back its files by itself when its wait ends, or the stop does it. Whoever does, what stays is told.
+    #[test]
+    fn a_stop_says_what_could_not_be_taken_back() {
+        let code = "needs write, exec, listen\nwrite(\"x\", \"1\"); exec(\"touch\", [\"started\"]); listen(\"0\").accept()";
+        for _ in 0..8 {
+            let dir = project();
+            let args = ["--allow-exec", "--allow-listen", "--seconds", "0", "-e", code];
+            let child = command(dir.path(), &args).stderr(Stdio::piped()).spawn().unwrap();
+            wait_for(&dir.path().join("started"));
+            std::thread::sleep(Duration::from_millis(50));
+            std::fs::write(dir.path().join("x"), "another").unwrap();
+            signal(&child, "-INT");
+            let (code, text) = end(child);
+            assert!(code == Some(130) && text.starts_with("tanda: stopped; ") && text.contains('x'), "{code:?} {text}");
+            assert_eq!(get(dir.path(), "x"), "another");
+        }
+    }
+
     /// The program could catch an error that only came from the stop, and say so after it was stopped.
     #[test]
     fn a_program_says_nothing_after_it_was_stopped() {
