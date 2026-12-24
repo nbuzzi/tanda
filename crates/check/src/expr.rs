@@ -305,6 +305,21 @@ impl Cx<'_> {
                 let (body, _) = self.pass(body);
                 ex(ExprKind::While(Box::new(cond), Box::new(body)), Type::Unit, span)
             }
+            // `loop { match value { pat => body, _ => break } }`
+            A::WhileLet { pat, value, body } => {
+                // The value is outside of this loop, like the condition of a `while`.
+                let value = Box::new(self.expr(value, None));
+                let ty = self.known(&value.ty);
+                let mark = self.frame().locals.len();
+                let pat = self.pattern(pat, &ty, false, true);
+                let (body, _) = self.pass(body);
+                self.frame().locals.truncate(mark);
+                let ends = ex(ExprKind::Break, Type::Never, span);
+                let arms = [(pat, body), (Pat::Any, ends)].map(|(pat, body)| Arm { pat, guard: None, body });
+                let turn = ex(ExprKind::Match { value, arms: arms.into() }, Type::Unit, span);
+                let forever = cst(Value::Bool(true), Type::Bool, span);
+                ex(ExprKind::While(Box::new(forever), Box::new(turn)), Type::Unit, span)
+            }
             A::Loop(body) => {
                 let (body, stops) = self.pass(body);
                 let forever = cst(Value::Bool(true), Type::Bool, span);

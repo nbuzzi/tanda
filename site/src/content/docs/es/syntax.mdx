@@ -359,9 +359,10 @@ negative
 |---|---|
 | `for x in e { ... }` | una vez por cada elemento |
 | `while condition { ... }` | mientras la condición sea true |
+| `while let pattern = e { ... }` | mientras el patrón coincida con el valor, que se calcula de nuevo cada vez |
 | `loop { ... }` | hasta un `break` o un `return` |
 
-`for` recorre una lista, un rango, los caracteres de un texto, la lista que hay en un Json, y un mapa, que da pares en el orden en que entraron. `break` sale del bucle más interno y `continue` empieza su próxima vuelta. Los bucles no tienen valor ni etiquetas, y no hay `while let`.
+`for` recorre una lista, un rango, los caracteres de un texto, la lista que hay en un Json, y un mapa, que da pares en el orden en que entraron. `break` sale del bucle más interno y `continue` empieza su próxima vuelta. Los bucles no tienen valor ni etiquetas.
 
 ```tanda
 let mut found = [];
@@ -519,4 +520,4 @@ fn main() {
 2 words
 ```
 
-Otras formas se rechazan con un mensaje que trae la correcta, por ejemplo [P007](/es/error-codes/#p007) para `[f(x) for x in xs]`, `x ? a : b`, `i++`, `a ** b`, `3 as Float` y `while let`.
+Otras formas se rechazan con un mensaje que trae la correcta, por ejemplo [P007](/es/error-codes/#p007) para `[f(x) for x in xs]`, `x ? a : b`, `i++`, `a ** b` y `3 as Float`.

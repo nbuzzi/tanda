@@ -336,13 +336,31 @@ impl<'a> Parser<'a> {
 
     fn while_(&mut self) -> P<Expr> {
         let span = self.bump().span;
-        if self.is("let") {
-            let msg = "there is no `while let`, use `loop { match ... { ..., _ => break } }`";
-            return Err(self.error(Diag::new("P007", span.to(self.span()), msg)));
-        }
-        let cond = Box::new(self.head()?);
+        let (pat, value) = self.choice("while let")?;
         let body = self.block()?;
-        Ok(expr(ExprKind::While { cond, body }, self.since(span)))
+        let kind = match pat {
+            Some(pat) => ExprKind::WhileLet { pat, value, body },
+            None => ExprKind::While { cond: value, body },
+        };
+        Ok(expr(kind, self.since(span)))
+    }
+
+    /// What stands after `if` or `while`: a condition, or `let`, a pattern and a value
+    fn choice(&mut self, words: &str) -> P<(Option<Pat>, Box<Expr>)> {
+        if !self.eat("let") {
+            return Ok((None, Box::new(self.head()?)));
+        }
+        let pat = self.at_place(Place::default(), |p| p.pattern())?;
+        if !self.is("=") {
+            return Err(self.unexpected("`=` and a value"));
+        }
+        self.bump();
+        let value = Box::new(self.head()?);
+        if let ExprKind::Binary(BinOp::And | BinOp::Or, ..) = &value.kind {
+            let msg = format!("`{words}` takes one value, put the other condition in an `if` inside of it");
+            return Err(self.error(Diag::new("P007", value.span, msg)));
+        }
+        Ok((Some(pat), value))
     }
 
     fn loop_or_try(&mut self) -> P<Expr> {
@@ -575,21 +593,7 @@ impl<'a> Parser<'a> {
 
     fn if_(&mut self) -> P<Expr> {
         let span = self.bump().span;
-        let bound = if self.eat("let") {
-            let pat = self.at_place(Place::default(), |p| p.pattern())?;
-            if !self.is("=") {
-                return Err(self.unexpected("`=` and a value"));
-            }
-            self.bump();
-            Some(pat)
-        } else {
-            None
-        };
-        let value = Box::new(self.head()?);
-        if let (Some(_), ExprKind::Binary(BinOp::And | BinOp::Or, ..)) = (&bound, &value.kind) {
-            let msg = "`if let` takes one value, put the other condition in an `if` inside of it";
-            return Err(self.error(Diag::new("P007", value.span, msg)));
-        }
+        let (bound, value) = self.choice("if let")?;
         let then = self.block()?;
         if self.is(";") && self.is_ahead(1, "else") {
             self.bump();

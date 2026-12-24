@@ -154,8 +154,8 @@ let r = {name: longest, area: area(Shape::Circle(1.5))};
 
 ## Not as in Rust
 
-Values are copied when needed, so there is no `&`, `clone()`, `iter()`, `collect()` or lifetime (they are accepted and do nothing). There are no traits, `impl`, generics of your own, macros,
-modules or `while let`. Nothing is converted silently: `str(n)`, `s.int()`, `n.float()`. `1 == "1"` is an error. Types are `Int Float Str Bool Bytes Json`.
+Values are copied when needed, so there is no `&`, `clone()`, `iter()`, `collect()` or lifetime (they are accepted and do nothing). There are no traits, `impl`, generics of your own, macros
+or modules. Nothing is converted silently: `str(n)`, `s.int()`, `n.float()`. `1 == "1"` is an error. Types are `Int Float Str Bool Bytes Json`.
 
 ## What comes back
 

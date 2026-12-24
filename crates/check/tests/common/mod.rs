@@ -73,7 +73,7 @@ impl Host for Outside {
 }
 
 pub fn run(p: &Program) -> Result<Value, Error> {
-    tanda_vm::run(p, &Outside, &tanda_vm::Limits { seconds: 10, ..Default::default() })
+    tanda_vm::run(p, &Outside, &tanda_vm::Limits { seconds: 10, steps: 1_000_000, ..Default::default() })
 }
 
 /// Runs a program that is accepted: its value, or its error.

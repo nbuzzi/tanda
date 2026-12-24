@@ -58,7 +58,11 @@ fn texts_and_comments_that_do_not_end() {
 
 #[test]
 fn explains_what_does_not_exist_here() {
-    one("while let Some(x) = f() { }", "P007 1:1 there is no `while let`");
+    one("while let Some(x) = a && b { }", "P007 1:21 `while let` takes one value, put the other condition in an `if` inside of it");
+    one("while let Some(x) { }", "P001 1:19 expected `=` and a value, found `{`");
+    one("while let = f() { }", "P001 1:11 expected a pattern, found `=`");
+    one("while let Some(x) == f() { }", "P001 1:19 expected `=` and a value, found `==`");
+    one("while let Some(x) = f();", "P001 1:24 expected `{`, found `;`");
     one("let x = y as f64;", "P007 1:11 there is no `as`: use `n.float()`");
     one("i++;", "P007 1:2 there is no `++`");
     one("i--;", "P007 1:2 there is no `--`");
@@ -123,6 +127,7 @@ fn reports_several_and_no_cascade() {
 fn an_error_in_a_block_leaves_the_rest_alone() {
     one("fn f() {\n  let x = (1 + ;\n  g();\n}\nfn h() { }\nlet y = 1;", "P001 2:16 expected a value");
     one("xs.map(|x| { let y = ; y }).len();\nlet z = 1;", "P001 1:22 expected a value");
+    one("while let Some(x) = {\n  g();\n}\nfn h() { }\nlet y = 1;", "P001");
     one("struct A { x: }\nfn f() { }", "P001 1:15 expected a type");
 }
 

@@ -157,7 +157,7 @@ if          = "if" condition block [ "else" ( block | if ) ] ;
 condition   = head | "let" pattern "=" head ;
 match       = "match" head "{" { arm } "}" ;
 arm         = pattern [ "if" expression ] "=>" expression [ "," ] ;
-while       = "while" head block ;
+while       = "while" condition block ;
 for         = "for" pattern "in" head block ;
 loop        = "loop" block ;
 try         = "try" block ;

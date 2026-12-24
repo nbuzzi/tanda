@@ -198,7 +198,7 @@ fn expr(e: &mut Expr) -> Option<Place> {
             }
             return expr(body);
         }
-        ExprKind::IfLet { pat, value, .. } => {
+        ExprKind::IfLet { pat, value, .. } | ExprKind::WhileLet { pat, value, .. } => {
             if let Some(found) = pattern(pat, Some(value.span)) {
                 return Some(found);
             }

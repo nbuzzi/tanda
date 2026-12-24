@@ -64,6 +64,7 @@ fn nesting_has_a_limit() {
             ("0..(", "1", ")"),
             ("if let Some(x) = y { ", "1", " }"),
             ("{1; let a = ", "1", " }"),
+            ("while let Some(x) = y { ", "1", " }"),
         ];
         for (open, core, close) in shapes {
             assert!(parse(&deep(open, core, close, 10)).is_ok(), "{open}\n{}", errors(&deep(open, core, close, 10)));

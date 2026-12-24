@@ -194,6 +194,12 @@ pub enum ExprKind {
         cond: Box<Expr>,
         body: Block,
     },
+    /// `while let Some(x) = e { }`: e is worked out again before every turn
+    WhileLet {
+        pat: Pat,
+        value: Box<Expr>,
+        body: Block,
+    },
     For {
         pat: Pat,
         iter: Box<Expr>,

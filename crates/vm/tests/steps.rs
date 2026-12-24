@@ -61,6 +61,12 @@ fn every_rule() {
         ("let mut n = 0; loop { n += 1; if n == 10 { break; } }", 9),
         ("let mut n = 0; while n < 10 { n += 1; if n > 3 { continue; } }", 10),
         ("while false { }", 0),
+        // The same as `loop { match xs.pop() { Some(x) => { ... }, _ => break } }`
+        ("let mut ys = [1, 2, 3]; while let Some(y) = ys.pop() { }", 3),
+        ("let mut ys = [1, 2, 3]; loop { match ys.pop() { Some(y) => { }, _ => break } }", 3),
+        ("let mut ys = [1, 2, 3]; while let Some(y) = ys.pop() { if y == 2 { continue; } if y == 1 { break; } }", 2),
+        ("while let Some(y) = xs.get(100) { }", 0),
+        ("let mut n = 0; while let true = even(n) { n += 1; }", 1 + 2),
         ("let mut n = 0; while even(n) { n += 1; }", 1 + 2),
         // Looking at one place of Bytes costs nothing: only making them does
         ("let b = t.bytes(); b.get(1); b.int_be(0, 2); b.int_le(0, 2);", 8),

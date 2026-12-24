@@ -375,7 +375,12 @@ impl Doctor<'_> {
         if self.tried < 3 && !lambda {
             let compound = matches!(
                 e.kind,
-                ExprKind::If { .. } | ExprKind::IfLet { .. } | ExprKind::Match { .. } | ExprKind::While { .. } | ExprKind::For { .. }
+                ExprKind::If { .. }
+                    | ExprKind::IfLet { .. }
+                    | ExprKind::Match { .. }
+                    | ExprKind::While { .. }
+                    | ExprKind::WhileLet { .. }
+                    | ExprKind::For { .. }
             );
             for part in parts(&mut e.kind) {
                 if let Node::Expr(e) = part {

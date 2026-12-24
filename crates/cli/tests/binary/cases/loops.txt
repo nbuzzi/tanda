@@ -1,0 +1,29 @@
+=== while let, with a text and a list alive when it is left
+struct Task { name: Str, needs: [Str] }
+let mut todo = [{name: "a", needs: ["b", "c"]}, {name: "ñ", needs: []}, {name: "d", needs: ["a"]}];
+let mut seen: [Str] = [];
+while let Some(task) = todo.pop() {
+  let line = f"{task.name}: {task.needs.join("+")}";
+  let parts = task.needs + [line];
+  if task.name == "ñ" { continue; }
+  seen.extend(parts);
+  if seen.len() > 3 { break; }
+}
+(seen, todo.len())
+--- 0
+[["a","d: a","b","c","a: b+c"],0]
+
+=== while let in a function with return, ? and try inside
+fn first_long(texts: [Str], most: Int) -> Option<Str> {
+  let mut rest = texts;
+  while let Some(text) = rest.pop() {
+    let words = text.words();
+    let size = match try { words[1].len() } { Ok(n) => n, Err(_) => continue };
+    if size > most { return Some(text + "!"); }
+    words.get(2)?;
+  }
+  None
+}
+(first_long(["a bbbb", "one"], 3), first_long(["x yyyyy", "a b c", "a b"], 3), first_long([], 3))
+--- 0
+["a bbbb!",null,null]

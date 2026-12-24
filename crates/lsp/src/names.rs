@@ -239,7 +239,7 @@ impl<'a> Resolver<'a> {
         self.pat(pat, kind, seen, false);
     }
 
-    /// The pattern of a `match` or an `if let`, which may fit only some values
+    /// The pattern of a `match`, an `if let` or a `while let`, which may fit only some values
     fn choose(&mut self, pat: &Pat, seen: Span, value: Span) {
         self.out.bound.push(Bound { pat: pat.clone(), from: From::Value(value) });
         self.pat(pat, Kind::Local { mutable: false }, seen, true);
@@ -476,6 +476,13 @@ impl<'a> Resolver<'a> {
             ExprKind::While { cond, body } => {
                 self.expr(cond);
                 self.block(body);
+            }
+            ExprKind::WhileLet { pat, value, body } => {
+                self.expr(value);
+                self.scopes.push(vec![]);
+                self.choose(pat, body.span, value.span);
+                self.block(body);
+                self.scopes.pop();
             }
             ExprKind::For { pat, iter, body } => {
                 self.expr(iter);

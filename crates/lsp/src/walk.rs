@@ -68,6 +68,7 @@ pub fn parts(e: &mut ExprKind) -> Vec<Node<'_>> {
             out
         }
         ExprKind::While { cond, body } => vec![N::Expr(cond), N::Block(body)],
+        ExprKind::WhileLet { pat, value, body } => vec![N::Pat(pat), N::Expr(value), N::Block(body)],
         ExprKind::For { pat, iter, body } => vec![N::Pat(pat), N::Expr(iter), N::Block(body)],
         ExprKind::Lambda { params, body } => {
             let mut out = vec![];

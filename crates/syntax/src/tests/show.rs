@@ -98,6 +98,7 @@ pub fn expr(e: &Expr) -> String {
             })
         ),
         ExprKind::While { cond, body } => format!("while {} {}", expr(cond), block(body)),
+        ExprKind::WhileLet { pat: p, value, body } => format!("while let {} = {} {}", pat(p), expr(value), block(body)),
         ExprKind::For { pat: p, iter, body } => format!("for {} in {} {}", pat(p), expr(iter), block(body)),
         ExprKind::Loop(b) => format!("loop {}", block(b)),
         ExprKind::Break => "break".into(),

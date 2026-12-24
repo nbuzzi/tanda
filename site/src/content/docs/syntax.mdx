@@ -359,9 +359,10 @@ negative
 |---|---|
 | `for x in e { ... }` | once for each item |
 | `while condition { ... }` | as long as the condition is true |
+| `while let pattern = e { ... }` | as long as the pattern fits the value, which is worked out again each time |
 | `loop { ... }` | until `break` or `return` |
 
-`for` goes over a list, a range, the characters of a text, the list in a Json, and a map, which gives pairs in the order of insertion. `break` leaves the innermost loop and `continue` starts its next round. Loops have no value and no labels, and there is no `while let`.
+`for` goes over a list, a range, the characters of a text, the list in a Json, and a map, which gives pairs in the order of insertion. `break` leaves the innermost loop and `continue` starts its next round. Loops have no value and no labels.
 
 ```tanda
 let mut found = [];
@@ -519,4 +520,4 @@ fn main() {
 2 words
 ```
 
-Other forms are refused with a message that has the right one, for example [P007](/error-codes/#p007) for `[f(x) for x in xs]`, `x ? a : b`, `i++`, `a ** b`, `3 as Float` and `while let`.
+Other forms are refused with a message that has the right one, for example [P007](/error-codes/#p007) for `[f(x) for x in xs]`, `x ? a : b`, `i++`, `a ** b` and `3 as Float`.

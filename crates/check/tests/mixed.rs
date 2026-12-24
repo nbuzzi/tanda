@@ -23,6 +23,7 @@ const PARTS: &[&str] = &[
     "[[1], [2, 3]].flatten().enumerate().map(|(i, x)| { let y = i * x; y - 1 }).unique().rev()",
     "let mut r = {a: [1], b: {c: \"x\"}}; r.a.push(2); r.b.c += \"y\"; r.a[-1] = 5; let z = {b: r.b, a: r.a}; r == z",
     "needs lib(\"a\")\nextern \"a\" { fn sum(x: i32, y: f64) -> f64; fn text(s: cstr) -> cstr; fn fill(out: out bytes, from: in bytes); fn at() -> ptr; }\nlet mut r = {b: \"ab\".bytes(), n: 1}; let old = r.b; fill(r.b, old); let p = at(); (sum(r.n, 2), text(\"a\").or(\"\"), r.b == old, p == Ptr::NULL, r.b.len())",
+    "let mut xs = [Some(1), None, Some(3)]; let mut s = 0; while let Some(x) = xs.pop() { if let Some(n) = x { s += n; } if s > 3 { break; } } (s, xs.len())",
     "let u = [3, 1, 2].sort_by(|x| (x % 2, x)).group_by(|x| x > 1); u[true].zip(0..2)",
 ];
 
@@ -97,10 +98,7 @@ fn attempt(source: &str) -> (usize, usize, usize) {
         }
     };
     sound(&p, source);
-    // Loops may have no end any more.
-    if source.contains("while") {
-        return (1, 1, 0);
-    }
+    // Loops may have no end any more, so it gets a number of steps that is enough for the good ones.
     let Ok(value) = run(&p) else { return (1, 1, 0) };
     assert!(holds(&value, &p.main.result), "{value:?} is not {}", p.main.result);
     (1, 1, 1)
