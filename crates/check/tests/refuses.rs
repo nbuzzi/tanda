@@ -409,6 +409,11 @@ fn connections() {
     starts("udp().send_to(\"[::1]:53\", \"\")", "needs net(\"[::1]:53\")\n");
     has("needs net(\"localhost:80\")\nconnect(\"localhost:81\").close()", &["C060", "localhost:81 is not in needs"]);
     has("needs listen(\"80\")\nlisten(\"0.0.0.0:80\").close()", &["C060", "0.0.0.0:80 is not in needs listen(\"80\")"]);
+    // One form for the same host, and a whole address stands for its port.
+    has("needs net(\"127.0.0.1:9\")\nconnect(\"127.1:10\").close()", &["C060", "127.0.0.1:10 is not in needs"]);
+    has("needs net(\"http://localhost:9\")\nconnect(\"localhost:10\").close()", &["C060", "localhost:10 is not in needs"]);
+    has("needs net(\"https://localhost\")\nconnect(\"localhost:80\").close()", &["C060", "localhost:80 is not in needs"]);
+    has("needs net(\"ñ.com\")\nconnect(\"n.com:80\").close()", &["C060", "n.com:80 is not in needs"]);
     has("needs net\nlisten(\"80\").close()", &["C060", "listen"]);
     has("needs lisen(\"80\")\n1", &["C010", "fix: listen"]);
     let with = |body: &str, wants: &[&str]| has(&format!("fn f(s: Tcp, u: Udp, l: Listener) {{ {body}; }}\n1"), wants);

@@ -1,69 +1,23 @@
 //! HTTP to the hosts that are allowed, also when a server sends the request somewhere else.
 use std::io::Read;
 use std::time::Duration;
+use tanda_core::net::Rule;
 use tanda_core::Error;
 pub use ureq::http::Method;
 use ureq::http::{HeaderName, HeaderValue, Request};
-use url::{Host, Url};
+use url::Url;
 
 const HOPS: usize = 10;
 /// For one request, also when the run has no limit of time
 const SECONDS: Duration = Duration::from_secs(30);
 
-/// The name or address of a computer, in the one form in which all are compared.
-pub fn host(name: &str) -> Option<Host> {
-    Host::parse(name).ok().filter(|_| !name.contains('*'))
-}
-
-/// `api.github.com`, `*.example.com` for everything below it, `localhost:8080`. Without a port every port is fine.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Rule {
-    host: String,
-    below: bool,
-    port: Option<u16>,
-}
-
-/// As the option and `needs` take it
-impl std::fmt::Display for Rule {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        write!(f, "{}{}", if self.below { "*." } else { "" }, self.host)?;
-        self.port.map_or(Ok(()), |port| write!(f, ":{port}"))
+/// A host or a whole address, as the option and `needs` take it
+pub fn rule(text: &str) -> Result<Rule, Error> {
+    if text.contains("://") {
+        parse(text)?;
     }
-}
-
-impl Rule {
-    /// A whole address stands for its host.
-    pub fn parse(text: &str) -> Result<Rule, Error> {
-        let bad = || Error::new("R011", format!("{text:?} is not a host: write it like \"api.github.com\" or \"*.example.com\""));
-        if text.contains("://") {
-            let (host, port) = place(&parse(text)?)?;
-            return Ok(Rule { host, below: false, port: Some(port) });
-        }
-        let (below, name) = text.strip_prefix("*.").map_or((false, text), |rest| (true, rest));
-        let (name, port) = match name.rsplit_once(':') {
-            Some((name, port)) if !port.contains(']') && !name.contains(':') | name.ends_with(']') => {
-                (name, Some(port.parse().map_err(|_| bad())?))
-            }
-            _ => (name, None),
-        };
-        let host = Host::parse(name).map_err(|_| bad())?.to_string();
-        if host.contains('*') || (below && !matches!(Host::parse(name), Ok(Host::Domain(_)))) {
-            return Err(bad());
-        }
-        Ok(Rule { host, below, port })
-    }
-
-    /// Does this allow everything that the other one does?
-    pub fn covers(&self, other: &Rule) -> bool {
-        let host = self.host == other.host && self.below == other.below || self.below && other.host.ends_with(&format!(".{}", self.host));
-        host && self.port.is_none_or(|p| other.port == Some(p))
-    }
-
-    pub fn allows(&self, host: &str, port: u16) -> bool {
-        let name =
-            if self.below { host.strip_suffix(&*self.host).is_some_and(|h| h.len() > 1 && h.ends_with('.')) } else { host == self.host };
-        name && self.port.is_none_or(|p| p == port)
-    }
+    let bad = || Error::new("R011", format!("{text:?} is not a host: write it like \"api.github.com\" or \"*.example.com\""));
+    Rule::parse(text).ok_or_else(bad)
 }
 
 pub fn parse(text: &str) -> Result<Url, Error> {
@@ -284,7 +238,7 @@ mod tests {
 
     fn allows(rule: &str, address: &str) -> bool {
         let (host, port) = place(&parse(address).unwrap()).unwrap();
-        Rule::parse(rule).unwrap().allows(&host, port)
+        super::rule(rule).unwrap().allows(&host, port)
     }
 
     #[test]
@@ -301,7 +255,7 @@ mod tests {
         assert!(allows("https://api.x.com/v1", "https://api.x.com/v2") && !allows("https://api.x.com/v1", "http://api.x.com/"));
         assert!(allows("127.0.0.1", "http://0x7f.1/") && allows("[::1]:80", "http://[::1]/"));
         for bad in ["", "*", "*.*.com", "a/b", "a b", "*.1.2.3.4", "x:y"] {
-            assert_eq!(Rule::parse(bad).unwrap_err().code, "R011", "{bad}");
+            assert_eq!(super::rule(bad).unwrap_err().code, "R011", "{bad}");
         }
     }
 
@@ -326,9 +280,9 @@ mod tests {
     #[test]
     fn rules_are_shown_as_they_are_written() {
         for rule in ["api.x.com", "*.x.com", "localhost:81", "[::1]:80", "127.0.0.1"] {
-            assert_eq!(Rule::parse(rule).unwrap().to_string(), rule);
+            assert_eq!(super::rule(rule).unwrap().to_string(), rule);
         }
-        assert_eq!(Rule::parse("https://API.x.com/v1").unwrap().to_string(), "api.x.com:443");
+        assert_eq!(super::rule("https://API.x.com/v1").unwrap().to_string(), "api.x.com:443");
     }
 
     #[test]

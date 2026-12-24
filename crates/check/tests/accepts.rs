@@ -491,6 +491,19 @@ if u.wait(0) { let (from, data) = u.receive(); u.reply(from, data); }
 s.close(); u.close(); l.close();
 s.read_line()";
     assert_eq!(gives(source), "Option<Str>");
+    for (needs, uses) in [
+        ("127.0.0.1", "127.1:9"),
+        ("127.1", "127.0.0.1:9"),
+        ("[::1]", "[0:0::1]:9"),
+        ("ñandú.example", "xn--and-6ma2c.example:9"),
+        ("xn--and-6ma2c.example", "Ñandú.example:9"),
+        ("localhost:9", "localhost:09"),
+        ("localhost:09", "localhost:9"),
+        ("http://localhost:9", "localhost:9"),
+        ("http://localhost", "localhost:80"),
+    ] {
+        assert_eq!(gives(&format!("needs net({needs:?})\nconnect({uses:?}).close(); 1")), "Int", "{needs} {uses}");
+    }
     // A connection may be handed on, and who uses it declares nothing.
     assert_eq!(gives("fn f(s: Tcp) -> Bytes { s.write(\"x\"); s.read(1) }\n1"), "Int");
     assert_eq!(gives("needs net(\"[::1]:80\")\nlet s = connect(\"[::1]:80\"); get(\"http://[::1]/\").status"), "Int");

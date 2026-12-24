@@ -4,7 +4,7 @@
 //! between which it looks at the clock, at whether the run was stopped and at whether the socket was closed. No lock is held while
 //! waiting, except the one that keeps two threads from mixing what they write.
 use crate::grants::{not_allowed, refused, undeclared};
-use crate::{lock, net, wrong, LocalHost};
+use crate::{lock, wrong, LocalHost};
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, OnceLock, TryLockError};
 use std::time::{Duration, Instant};
-use tanda_core::net::Local;
+use tanda_core::net::{self, Local};
 use tanda_core::open::{Kind, Thing};
 use tanda_core::{Effect, Error, Value};
 use url::Host;

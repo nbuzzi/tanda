@@ -3,7 +3,7 @@ use crate::Cx;
 use std::collections::HashSet;
 use tanda_core::ast::{self, NeedDecl};
 use tanda_core::hir::{Expr, ExprKind, Part};
-use tanda_core::net::Local;
+use tanda_core::net::{self, Local, Rule};
 use tanda_core::{Diag, Effect, Need, Span, Value};
 
 /// One use of a builtin that touches something. `scope` is there when its argument is a literal.
@@ -96,27 +96,23 @@ fn host(e: &Expr) -> Option<String> {
     let place = &rest[..end.unwrap_or(rest.len())];
     let place = place.rsplit('@').next().unwrap_or(place);
     let name = if place.starts_with('[') { place.split_inclusive(']').next()? } else { place.split(':').next()? };
-    (!name.is_empty()).then(|| name.to_lowercase())
+    net::host(name).map(|host| host.to_string())
 }
 
 /// `example.com:80` of `connect`. `f"localhost:{port}"` is somewhere on localhost.
 fn reached(e: &Expr) -> Option<String> {
-    let text = match &e.kind {
-        ExprKind::Const(Value::Str(s)) => s.to_lowercase(),
+    match &e.kind {
+        ExprKind::Const(Value::Str(s)) => net::remote(s).ok().map(|(host, port)| format!("{host}:{port}")),
         ExprKind::Interp(parts) => match parts.first() {
-            Some(Part::Text(t)) if split_port(t).1.is_some() => split_port(t).0.to_lowercase(),
-            _ => return None,
+            Some(Part::Text(t)) => {
+                let (name, port) = t.rsplit_once(':')?;
+                let whole = port.bytes().all(|b| b.is_ascii_digit());
+                net::host(name).filter(|_| whole).map(|host| host.to_string())
+            }
+            _ => None,
         },
-        _ => return None,
-    };
-    (!split_port(&text).0.is_empty() && !text.contains("://")).then_some(text)
-}
-
-/// Host and port of `host:port`, `[::1]:port` or `host:port/path`
-fn split_port(text: &str) -> (&str, Option<&str>) {
-    let text = text.split('/').next().unwrap_or(text);
-    let end = if text.starts_with('[') { text.find(']').map_or(text.len(), |i| i + 1) } else { text.find(':').unwrap_or(text.len()) };
-    (&text[..end], text[end..].strip_prefix(':'))
+        _ => None,
+    }
 }
 
 /// Without `./`, empty parts and backslashes.
@@ -139,17 +135,10 @@ fn outside(effect: Effect, scope: &str, declared: &[String]) -> bool {
             let (d, s) = (d.to_lowercase(), scope.to_lowercase());
             !(s == d || s.strip_prefix(&d).is_some_and(|rest| rest.starts_with('/')))
         }
-        Effect::Net => {
-            let d = d.to_lowercase();
-            // The port of a whole address is not always written: the host finds it out.
-            let (d, port) = d.split_once("://").map_or_else(|| split_port(&d), |(_, r)| (split_port(r).0, None));
-            let (host, wanted) = split_port(scope);
-            let same_port = match (port, wanted) {
-                (Some(a), Some(b)) => a == b,
-                _ => true,
-            };
-            !(d.contains('*') || d == host && same_port)
-        }
+        Effect::Net => match (Rule::parse(d), Rule::parse(scope)) {
+            (Some(d), Some(scope)) => !d.may_cover(&scope),
+            _ => false,
+        },
         Effect::Listen => match (Local::parse(d), Local::parse(scope)) {
             (Some(d), Some(scope)) => !d.covers(&scope),
             _ => false,
@@ -174,11 +163,6 @@ fn is_lacking(u: &Use, declared: &[String]) -> bool {
         _ if !u.lent => outside(u.effect, scope, declared),
         // Written as in a `needs`, and compared like a place that is used
         Effect::Read | Effect::Write => outside(u.effect, &plain(scope.strip_suffix("/**").unwrap_or(scope)), declared),
-        Effect::Net => {
-            let scope = scope.to_lowercase();
-            let scope = scope.split_once("://").map_or(&*scope, |(_, rest)| rest);
-            !declared.iter().any(|d| d.eq_ignore_ascii_case(scope)) && outside(Effect::Net, split_port(scope).0, declared)
-        }
         _ => outside(u.effect, scope, declared),
     }
 }

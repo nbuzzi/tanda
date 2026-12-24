@@ -1,9 +1,8 @@
 //! The two limits of a program: what it declares with `needs`, and what the user allows.
-use crate::net::Rule;
-use crate::{exec, paths, Allow, Options};
+use crate::{exec, net, paths, Allow, Options};
 use std::path::{Path, PathBuf};
 use tanda_core::foreign::plain;
-use tanda_core::net::Local;
+use tanda_core::net::{Local, Rule};
 use tanda_core::{Effect, Error, Need};
 
 /// What is granted of one kind.
@@ -78,7 +77,7 @@ impl Grants {
             read: folders(&options.read, true)?,
             write: folders(&options.write, !options.read_only)?,
             exec: Scope::of(&options.exec, |s| Ok(s.to_string()))?,
-            net: Scope::of(&options.net, Rule::parse)?,
+            net: Scope::of(&options.net, net::rule)?,
             listen: Scope::of(&options.listen, local)?,
             env: Scope::of(&options.env, |s| Ok(s.to_string()))?,
             lib: Scope::of(&options.lib, |s| Ok(library(s)))?,
@@ -118,7 +117,7 @@ impl Grants {
                     all.lib.add(need.scope.iter().map(|n| library(n)).collect());
                 }
                 Effect::Net => {
-                    let hosts = need.scope.iter().map(|host| Rule::parse(host)).collect::<Result<Vec<_>, _>>()?;
+                    let hosts = need.scope.iter().map(|host| net::rule(host)).collect::<Result<Vec<_>, _>>()?;
                     if let Some(i) = hosts.iter().position(|h| !self.net.has(|a| a.covers(h))) {
                         return Err(not_allowed(more(&need.scope[i]), Effect::Net, &hosts[i].to_string()));
                     }
