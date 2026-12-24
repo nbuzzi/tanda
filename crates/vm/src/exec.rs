@@ -395,14 +395,26 @@ impl<'a> Vm<'a> {
                             Op::MulIntK(d, a, k) => ints!(Mul, d, a, k as i64),
                             Op::DivIntK(d, a, k) => ints!(Div, d, a, k as i64),
                             Op::RemIntK(d, a, k) => ints!(Rem, d, a, k as i64),
-                            Op::DivIntBy(d, a, k) => match code.divisors[k as usize].divide(int!(a)) {
+                            // SAFETY: `Code::verify` made sure that these two have a divisor.
+                            Op::DivIntBy(d, a, k) => match unsafe { code.divisors.get_unchecked(k as usize) }.divide(int!(a)) {
                                 Some((whole, _)) => put!(d, Int, whole),
                                 None => break 'rest op,
                             },
-                            Op::RemIntBy(d, a, k) => match code.divisors[k as usize].divide(int!(a)) {
+                            Op::RemIntBy(d, a, k) => match unsafe { code.divisors.get_unchecked(k as usize) }.divide(int!(a)) {
                                 Some((_, rest)) => put!(d, Int, rest),
                                 None => break 'rest op,
                             },
+                            // A shift goes down, and a division goes to zero: a negative number is first moved up by the most that can
+                            // be left.
+                            Op::DivIntPow(d, a, bits) => {
+                                let (n, most) = (int!(a), (1i64 << (bits & 63)) - 1);
+                                put!(d, Int, (n + ((n >> 63) & most)) >> (bits & 63))
+                            }
+                            Op::RemIntPow(d, a, bits) => {
+                                let (n, most) = (int!(a), (1i64 << (bits & 63)) - 1);
+                                let up = (n >> 63) & most;
+                                put!(d, Int, ((n + up) & most) - up)
+                            }
                             Op::NegInt(d, a) => {
                                 let a = int!(a);
                                 match int(BinOp::Sub, 0, a) {
@@ -618,6 +630,8 @@ impl<'a> Vm<'a> {
                         | Op::MulIntK(d, ..)
                         | Op::DivIntK(d, ..)
                         | Op::RemIntK(d, ..)
+                        | Op::DivIntPow(d, ..)
+                        | Op::RemIntPow(d, ..)
                         | Op::NegInt(d, _)
                         | Op::AddFloat(d, ..)
                         | Op::SubFloat(d, ..)
@@ -633,8 +647,8 @@ impl<'a> Vm<'a> {
                             go!(pc!() - 1);
                         }
                         // A negative number, which the processor divides itself.
-                        Op::DivIntBy(d, a, k) => r!(d) = Value::Int(ok!(whole(BinOp::Div, int!(a), code.divisors[k as usize].by))),
-                        Op::RemIntBy(d, a, k) => r!(d) = Value::Int(ok!(whole(BinOp::Rem, int!(a), code.divisors[k as usize].by))),
+                        Op::DivIntBy(d, a, k) => r!(d) = Value::Int(ok!(whole(BinOp::Div, int!(a), code.divisors[k as usize].by as i64))),
+                        Op::RemIntBy(d, a, k) => r!(d) = Value::Int(ok!(whole(BinOp::Rem, int!(a), code.divisors[k as usize].by as i64))),
                         Op::Copy(d, a) => r!(d) = at!(a).clone(),
                         Op::Move(d, a) => r!(d) = take_value(&mut r!(a)),
                         Op::Clear(a) => r!(a) = Value::Unit,
