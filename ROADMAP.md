@@ -45,7 +45,7 @@ Decided by the owner: games, web APIs, services and programs for Windows and Lin
 | What | Why, and what to do instead |
 |---|---|
 | Packages from the network | Other files of the project are planned, see [decision 010](docs/decisions/010-libraries-and-the-system.md). What many programs need becomes a builtin |
-| Generics, traits and `impl` of your own | More to know, more to write, and short programs do not need them. Functions of the program can be called as methods |
+| Traits, and classes that inherit | An `enum` holds the types that have something in common, and its `impl` the methods. Functions and types with type parameters are planned, see [decision 014](docs/decisions/014-types-of-ones-own.md) |
 | `null`, and conversions that nobody wrote | The most expensive mistake is the one that nobody sees |
 | A shell in `exec` | Quotes inside of quotes, and commands inside of data. Arguments are a list |
 | `async`, threads and locks | `par_map` does several at once |

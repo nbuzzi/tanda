@@ -93,6 +93,38 @@ impl Cx<'_> {
         bad(span)
     }
 
+    // ---- the functions of an `impl` ----
+
+    /// `Player::new`
+    pub fn own(&self, of: &str, name: &str) -> Option<u32> {
+        self.methods.get(of)?.get(name).copied()
+    }
+
+    /// The function `name` in an `impl` of this type, also one without `self`
+    fn own_of(&self, ty: &Type, name: &str) -> Option<u32> {
+        let of = match ty {
+            Type::Record(shape) => shape.name.as_deref()?,
+            Type::Enum(e) => &e.name,
+            _ => return None,
+        };
+        let index = self.own(of, name)?;
+        // A struct may have the name of a record of the language.
+        let same = tanda_core::types::record(of).is_none_or(|ours| ours != *ty);
+        same.then_some(index)
+    }
+
+    pub fn method_for(&self, ty: &Type, name: &str) -> Option<u32> {
+        self.own_of(ty, name).filter(|index| self.sigs[*index as usize].method)
+    }
+
+    /// The methods with this name, of all types, in the order of the program
+    pub fn with_method(&self, name: &str) -> Vec<u32> {
+        let mut all: Vec<u32> = self.methods.values().filter_map(|m| m.get(name).copied()).collect();
+        all.retain(|index| self.sigs[*index as usize].method);
+        all.sort_unstable();
+        all
+    }
+
     // ---- calls ----
 
     pub fn call(&mut self, func: &ast::Expr, types: &[TypeExpr], args: &[ast::Expr], hint: Option<&Type>, span: Span) -> Expr {
@@ -111,7 +143,7 @@ impl Cx<'_> {
                     if !types.is_empty() {
                         self.error("C022", span, format!("{name} takes no types"));
                     }
-                    return self.call_func(index, given, span);
+                    return self.call_func(index, given, false, span);
                 }
                 if let Some(&index) = self.externs.get(name.as_str()) {
                     if !types.is_empty() {
@@ -165,12 +197,16 @@ impl Cx<'_> {
         }
     }
 
-    fn call_func(&mut self, index: u32, args: Vec<Arg>, span: Span) -> Expr {
+    /// `dotted`: the first argument was written before the dot.
+    fn call_func(&mut self, index: u32, args: Vec<Arg>, dotted: bool, span: Span) -> Expr {
         let sig = &self.sigs[index as usize];
         let (params, result) = (sig.params.clone(), sig.result.clone());
         if params.len() != args.len() {
-            let list: Vec<String> = params.iter().map(|(n, t)| format!("{n}: {t}")).collect();
-            let msg = format!("{} takes {} ({}), found {}", sig.name, count(params.len(), "argument"), list.join(", "), args.len());
+            let skip = usize::from(dotted && sig.method && !args.is_empty());
+            let name = if skip == 1 { sig.name.rsplit("::").next().unwrap_or_default() } else { &sig.name };
+            let list: Vec<String> = params.iter().skip(skip).map(|(n, t)| format!("{n}: {t}")).collect();
+            let list = if list.is_empty() { String::new() } else { format!(" ({})", list.join(", ")) };
+            let msg = format!("{name} takes {}{list}, found {}", count(params.len() - skip, "argument"), args.len() - skip);
             self.error("C022", span, msg);
             return self.visit(args, span);
         }
@@ -262,12 +298,19 @@ impl Cx<'_> {
             ("Option", "Some") | ("Result", "Ok" | "Err") => return self.wrap(&name.text, args, hint, span),
             _ => {}
         }
+        if let Some(index) = self.own(&of.text, &name.text) {
+            return self.call_func(index, args, false, span);
+        }
         let ty = self.named(&of.text, of.span);
+        let mut own: Vec<&str> = self.methods.get(of.text.as_str()).into_iter().flat_map(|m| m.keys().copied()).collect();
+        own.sort_unstable();
+        let what = if name.text.starts_with(|c: char| c.is_ascii_lowercase()) { "function" } else { "case" };
         if let Some(Type::Enum(e)) = &ty {
             let Some(index) = e.variants.iter().position(|(n, _)| **n == *name.text) else {
-                let names: Vec<&str> = e.variants.iter().map(|(n, _)| &**n).collect();
+                let mut names: Vec<&str> = e.variants.iter().map(|(n, _)| &**n).collect();
+                names.append(&mut own);
                 let hint = format!("it has {}", names.join(", "));
-                self.unknown("C010", &format!("{} has no case \"{}\"", e.name, name.text), &name.text, name.span, &names, &hint);
+                self.unknown("C010", &format!("{} has no {what} \"{}\"", e.name, name.text), &name.text, name.span, &names, &hint);
                 return self.visit(args, span);
             };
             let params = e.variants[index].1.clone();
@@ -288,7 +331,14 @@ impl Cx<'_> {
         if ty == Some(Type::Never) {
             return self.visit(args, span);
         }
-        if self.names_type(&of.text) {
+        if let (Some(crate::Named::Done(Type::Record(shape))), Some(_)) = (self.types.get(of.text.as_str()), &ty) {
+            let hint = match shape.fields.first() {
+                _ if !own.is_empty() => format!("it has {}", own.join(", ")),
+                Some((field, _)) => format!("write {} {{ {field}: value }}, or the function in an impl {}", of.text, of.text),
+                None => format!("write {} {{ }}, or the function in an impl {}", of.text, of.text),
+            };
+            self.unknown("C010", &format!("{} has no function \"{}\"", of.text, name.text), &name.text, name.span, &own, &hint);
+        } else if self.names_type(&of.text) {
             self.error("C010", span, format!("{} has no \"{}\"", of.text, name.text));
         } else {
             let names = self.enum_names();
@@ -308,9 +358,25 @@ impl Cx<'_> {
 
     /// `len(xs)` is a method here, and other names may be typing mistakes.
     fn no_function(&mut self, name: &str, at: Span, args: &[ast::Expr], span: Span) {
-        let is_method = builtins::ALL.iter().any(|b| {
-            b.name.split_once('.').is_some_and(|(_, n)| n == name || builtins::SAME.iter().any(|(o, same)| *o == name && *same == n))
-        });
+        let own: Vec<u32> = self.methods.values().filter_map(|m| m.get(name).copied()).collect();
+        let rest = self.text(Span { start: at.end, end: span.end }).to_string();
+        // Inside of a method of the same type, `odd()` is `self.odd()`.
+        let of_self = self.peek("self").and_then(|l| self.method_for(&l.ty, name));
+        if of_self.is_some_and(|i| self.sigs[i as usize].params.len() == args.len() + 1) {
+            let text = format!("self.{name}");
+            self.errors.push(Diag::new("C010", at, format!("{name} is a method: write {text}{rest}")).fix(at, text));
+            return;
+        }
+        if let ([index], false) = (&own[..], own.iter().any(|i| self.sigs[*i as usize].method)) {
+            let text = self.sigs[*index as usize].name.clone();
+            self.errors.push(Diag::new("C010", at, format!("no function \"{name}\": write {text}{rest}")).fix(at, text));
+            return;
+        }
+        let own = own.iter().any(|i| self.sigs[*i as usize].method && self.sigs[*i as usize].params.len() == args.len());
+        let is_method = own
+            || builtins::ALL.iter().any(|b| {
+                b.name.split_once('.').is_some_and(|(_, n)| n == name || builtins::SAME.iter().any(|(o, same)| *o == name && *same == n))
+            });
         if let (true, Some(first)) = (is_method, args.first()) {
             let recv = self.as_receiver(first.span);
             let rest: Vec<&str> = args[1..].iter().map(|a| self.text(a.span)).collect();
@@ -378,11 +444,30 @@ impl Cx<'_> {
             return recv.read();
         }
         let own = self.funcs.get(word).copied();
+        if let Some(index) = self.own_of(&ty, word) {
+            if !types.is_empty() {
+                self.error("C022", span, format!("{word} takes no types"));
+            }
+            if self.sigs[index as usize].method {
+                let mut all = vec![Arg::Done(recv.read())];
+                all.extend(args);
+                return self.call_func(index, all, true, span);
+            }
+            let full = self.sigs[index as usize].name.clone();
+            let call = format!("{full}{}", self.text(Span { start: name.span.end, end: span.end }));
+            let mut diag = Diag::new("C021", name.span, format!("{word} has no self, so nothing stands before it: write {call}"));
+            if self.text(recv.span()).bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+                diag = diag.fix(span, call);
+            }
+            self.errors.push(diag);
+            return self.visit(args, span);
+        }
         if let Type::Var(_) = ty {
             let dotted = builtins::ALL.iter().any(|b| b.name.split_once('.').is_some_and(|(_, n)| n == word));
             let known = dotted
                 || builtins::SAME.iter().any(|(o, _)| *o == word)
                 || matches!(word, "unwrap" | "expect")
+                || !self.with_method(word).is_empty()
                 || builtins::NOTHING.contains(&word);
             if known || own.is_none() && builtin(word).is_none() {
                 let args = args.into_iter().map(|a| self.value(a)).collect();
@@ -392,6 +477,16 @@ impl Cx<'_> {
         }
         if let Some(id) = method_of(prefix(&ty), word, args.len()) {
             return self.call_builtin(id, Some(recv), args, types, hint, span);
+        }
+        // The parser leaves these alone when any function of the program has the name.
+        match word {
+            "into" if own.is_none() && args.is_empty() => return recv.read(),
+            "to_string" if own.is_none() && args.is_empty() => {
+                let e = recv.read();
+                self.want(Want::Show, &e.ty, e.span);
+                return ex(ExprKind::Interp(vec![hir::Part::Value(e, None)]), Type::Str, span);
+            }
+            _ => {}
         }
         if own.is_none() && args.is_empty() && builtins::NOTHING.contains(&word) {
             return self.nothing(recv.read(), &ty, word, types, hint, span);
@@ -420,7 +515,7 @@ impl Cx<'_> {
         if let Some(index) = own {
             all.push(Arg::Done(recv.read()));
             all.extend(args);
-            return self.call_func(index, all, span);
+            return self.call_func(index, all, true, span);
         }
         if let Some(&index) = self.externs.get(word) {
             all.push(Arg::Done(recv.read()));
@@ -498,6 +593,10 @@ impl Cx<'_> {
     fn no_method(&mut self, recv: &Recv, ty: &Type, name: &Name, args: &[Arg], span: Span) {
         let word = name.text.as_str();
         let shown = self.full(ty);
+        // It stands in an `impl` that cannot be, and that was said.
+        if self.own(&shown.to_string(), word).is_some() {
+            return;
+        }
         let mut diag = Diag::new("C021", name.span, format!("{shown} has no method \"{word}\""));
         let at = recv.span().end;
         let insert = |text: &str| Fix { span: Span { start: at, end: at }, text: text.to_string() };
@@ -518,7 +617,9 @@ impl Cx<'_> {
                 diag.msg = format!("{word} is a field of {shown}: write it without ()");
                 diag.fix = Some(Fix { span: Span { start: name.span.start, end: span.end }, text: word.to_string() });
             }
-        } else if let Some(inner) = inner.filter(|t| method_of(prefix(t), word, args.len()).is_some() || matches!(t, Type::Json)) {
+        } else if let Some(inner) = inner
+            .filter(|t| method_of(prefix(t), word, args.len()).is_some() || matches!(t, Type::Json) || self.method_for(t, word).is_some())
+        {
             let inner = self.full(&inner);
             diag.msg.push_str(&format!(": take the {inner} out first with ?"));
             diag.fix = Some(insert("?"));
@@ -556,6 +657,21 @@ impl Cx<'_> {
                 Type::Option(_) | Type::Result(..) => ": use .or(value) or match",
                 _ => ": it is not an Option or a Result. What fails stops the program; try { ... } gives a Result",
             });
+        } else if let Some(others) = Some(self.with_method(word)).filter(|o| !o.is_empty()) {
+            // Another type has it. A record without a name may be meant as one of that type.
+            let names: Vec<&str> = others.iter().filter_map(|i| self.sigs[*i as usize].name.split("::").next()).collect();
+            diag.msg.push_str(&format!(": it is one of {}", names.join(" and ")));
+            let fits = |i: &&u32| match (&self.sigs[**i as usize].params[0].1, ty) {
+                (Type::Record(want), Type::Record(have)) => {
+                    have.name.is_none()
+                        && want.fields.len() == have.fields.len()
+                        && want.fields.iter().all(|(n, _)| have.index(n).is_some())
+                }
+                _ => false,
+            };
+            if let Some(i) = others.iter().find(fits) {
+                diag.msg.push_str(&format!(", so give it that type first, as in let x: {} = ...", self.sigs[*i as usize].params[0].1));
+            }
         } else {
             let own = builtins::ALL.iter().filter_map(|b| b.name.split_once('.')).filter(|(p, _)| *p == prefix(ty)).map(|(_, n)| n);
             let mut names: Vec<&str> = own.collect();
@@ -568,6 +684,13 @@ impl Cx<'_> {
                     })
                     .map(|(n, _)| *n),
             );
+            let of = match ty {
+                Type::Record(shape) => shape.name.as_deref(),
+                Type::Enum(e) => Some(&*e.name),
+                _ => None,
+            };
+            names.extend(of.and_then(|of| self.methods.get(of)).into_iter().flat_map(|m| m.keys().copied()));
+            names.sort_unstable();
             if let Some(near) = closest(word, names.iter().copied()) {
                 diag.msg.push_str(&format!(", did you mean \"{near}\"?"));
                 diag.fix = Some(Fix { span: name.span, text: near.to_string() });

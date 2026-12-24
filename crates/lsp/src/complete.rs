@@ -125,6 +125,9 @@ fn look(p: &mut Program) -> Option<Place> {
         found = found.or_else(|| new(&c.name)).or_else(|| c.ty.iter_mut().find_map(|t| node(Node::Type(t))));
         found = found.or_else(|| node(Node::Expr(&mut c.value)));
     }
+    if p.impls.iter().any(|i| marks(&i.of.text)) {
+        found = found.or(Some(Place::Type));
+    }
     for f in &mut p.funcs {
         found = found.or_else(|| new(&f.name));
         for (name, ty) in &mut f.params {
@@ -344,7 +347,7 @@ impl List<'_> {
         // Functions of the program whose first parameter takes it
         let shown = ty.to_string();
         let doc = self.doc;
-        for f in &doc.read().program.funcs {
+        for f in doc.read().program.funcs.iter().filter(|f| f.of.is_none() || f.takes_self()) {
             if f.params.first().is_some_and(|(_, t)| show::type_text(t) == shown) && !marks(&f.name.text) {
                 let (params, result) = show::func_parts(f);
                 let (text, _) = show::call_text(&f.name.text, &params[1..], &result);
@@ -380,6 +383,10 @@ impl List<'_> {
 
     fn cases(&mut self, of: &str) {
         let doc = self.doc;
+        for f in doc.read().program.funcs.iter().filter(|f| f.of.as_ref().is_some_and(|n| n.text == of) && !marks(&f.name.text)) {
+            let new = self.call(&f.name.text, &vec![Type::Unit; f.params.len()]);
+            self.add(&f.name.text, 3, &show::func_text(f), "", "2", new);
+        }
         if let Some(e) = doc.read().program.enums.iter().find(|e| e.name.text == of) {
             for (name, types) in &e.variants {
                 self.case(&name.text, &name.text, types, "1");
@@ -434,7 +441,7 @@ impl List<'_> {
     fn names(&mut self) {
         let doc = self.doc;
         let p = &doc.read().program;
-        for f in p.funcs.iter().filter(|f| !marks(&f.name.text)) {
+        for f in p.funcs.iter().filter(|f| f.of.is_none() && !marks(&f.name.text)) {
             let new = self.call(&f.name.text, &vec![Type::Unit; f.params.len()]);
             self.add(&f.name.text, 3, &show::func_text(f), "", "2", new);
         }
@@ -471,7 +478,7 @@ impl List<'_> {
 
     fn words(&mut self, statement: bool) {
         let values = ["if", "match", "try", "true", "false", "return", "break", "continue", "loop"];
-        let more = ["let", "for", "while", "assert", "fn", "struct", "enum", "const", "test", "needs", "extern"];
+        let more = ["let", "for", "while", "assert", "fn", "struct", "enum", "impl", "const", "test", "needs", "extern"];
         for word in values.iter().chain(if statement { &more[..] } else { &[] }) {
             self.add(word, 14, "", show::word_help(word).unwrap_or(""), "5", word.to_string());
         }

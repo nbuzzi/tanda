@@ -50,7 +50,7 @@
           "captures": { "1": { "name": "storage.type.function.tanda" }, "2": { "name": "entity.name.function.tanda" } }
         },
         {
-          "match": "\\b(struct|enum)\\s+([A-Za-z_]\\w*)",
+          "match": "\\b(struct|enum|impl)\\s+([A-Za-z_]\\w*)",
           "captures": { "1": { "name": "storage.type.tanda" }, "2": { "name": "entity.name.type.tanda" } }
         },
         { "match": "\\b(test)(?=\\s+\")", "name": "storage.type.test.tanda" },

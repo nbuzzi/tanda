@@ -40,6 +40,8 @@ pub(crate) struct Sig {
     pub name: String,
     pub params: Vec<(String, Type)>,
     pub result: Type,
+    /// `x.f()` calls it, and the first parameter is `self`.
+    pub method: bool,
 }
 
 /// A function of a library, with the names of its parameters for messages.
@@ -69,6 +71,8 @@ pub(crate) struct Cx<'a> {
     types: HashMap<&'a str, Named<'a>>,
     consts: HashMap<&'a str, Constant<'a>>,
     pub funcs: HashMap<&'a str, u32>,
+    /// The functions of every `impl`, by the name of its type
+    pub methods: HashMap<&'a str, HashMap<&'a str, u32>>,
     pub sigs: Vec<Sig>,
     pub externs: HashMap<&'a str, u32>,
     pub foreign: Vec<Foreign>,
@@ -89,6 +93,7 @@ impl<'a> Cx<'a> {
             types: HashMap::new(),
             consts: HashMap::new(),
             funcs: HashMap::new(),
+            methods: HashMap::new(),
             sigs: vec![],
             externs: HashMap::new(),
             foreign: vec![],
@@ -107,6 +112,9 @@ impl<'a> Cx<'a> {
         for e in &p.enums {
             self.named(&e.name.text, e.name.span);
         }
+        for i in &p.impls {
+            self.implements(&i.of);
+        }
         for f in &p.funcs {
             let mut params: Vec<(String, Type)> = vec![];
             for (name, ty) in &f.params {
@@ -116,7 +124,14 @@ impl<'a> Cx<'a> {
                 params.push((name.text.clone(), self.type_of(ty, false)));
             }
             let result = f.result.as_ref().map_or(Type::Unit, |t| self.type_of(t, false));
-            self.sigs.push(Sig { name: f.name.text.clone(), params, result });
+            if let (Some(of), Some((_, ty)), true) = (&f.of, params.first(), f.takes_self()) {
+                if matches!(self.types.get(of.text.as_str()), Some(Named::Done(own)) if own != ty && *ty != Type::Never) {
+                    let msg = format!("self is always the type of its impl, here {}: give another parameter another name", of.text);
+                    self.error("C023", f.params[0].1.span, msg);
+                }
+            }
+            let name = f.of.as_ref().map_or(String::new(), |of| format!("{}::", of.text)) + &f.name.text;
+            self.sigs.push(Sig { name, params, result, method: f.takes_self() });
         }
         self.check_wants();
         for c in &p.consts {
@@ -152,12 +167,16 @@ impl<'a> Cx<'a> {
     }
 
     fn declare(&mut self, p: &'a ast::Program) {
-        let mut seen: HashMap<&str, Span> = HashMap::new();
+        // A name of a type is `Shape::area`, and the cases of an enum are such names too.
+        let mut seen: HashMap<(&str, &str), Span> = HashMap::new();
+        for e in &p.enums {
+            seen.extend(e.variants.iter().rev().map(|(name, _)| ((&*e.name.text, &*name.text), name.span)));
+        }
         let names = (p.consts.iter().map(|c| &c.name)).chain(p.structs.iter().map(|s| &s.name));
-        let names = names.chain(p.enums.iter().map(|e| &e.name)).chain(p.funcs.iter().map(|f| &f.name));
-        let names = names.chain(p.externs.iter().map(|f| &f.name));
-        for name in names {
-            if let Some(other) = seen.insert(&name.text, name.span) {
+        let names = names.chain(p.enums.iter().map(|e| &e.name)).chain(p.externs.iter().map(|f| &f.name)).map(|name| ("", name));
+        let names = names.chain(p.funcs.iter().map(|f| (f.of.as_ref().map_or("", |of| &of.text), &f.name)));
+        for (of, name) in names {
+            if let Some(other) = seen.insert((of, &name.text), name.span) {
                 let (first, later) = if other.start < name.span.start { (other, name.span) } else { (name.span, other) };
                 let (line, _) = self.files.place(first);
                 let (at, msg) = match (self.files.other(first), self.files.other(later)) {
@@ -166,14 +185,18 @@ impl<'a> Cx<'a> {
                     (Some(file), _) if !self.files.same_file(first, later) => (later, format!("first in line {line} of {file}")),
                     _ => (later, format!("first in line {line}")),
                 };
-                self.error("C011", at, format!("{} is defined twice, {msg}", name.text));
+                let of = if of.is_empty() { String::new() } else { format!("{of}::") };
+                self.error("C011", at, format!("{of}{} is defined twice, {msg}", name.text));
             }
         }
         for c in &p.consts {
             self.consts.insert(&c.name.text, Constant::Todo(c));
         }
         for (i, f) in p.funcs.iter().enumerate() {
-            self.funcs.insert(&f.name.text, i as u32);
+            match &f.of {
+                Some(of) => self.methods.entry(&of.text).or_default().insert(&f.name.text, i as u32),
+                None => self.funcs.insert(&f.name.text, i as u32),
+            };
         }
         for (i, f) in p.externs.iter().enumerate() {
             self.externs.insert(&f.name.text, i as u32);
@@ -188,6 +211,24 @@ impl<'a> Cx<'a> {
             }
             self.types.insert(&name.text, decl);
         }
+    }
+
+    /// The type of an `impl` has to be one of the program.
+    fn implements(&mut self, of: &ast::Name) {
+        let name = of.text.as_str();
+        if self.types.contains_key(name) {
+            return;
+        }
+        let ours = ["Option", "Result", "Vec", "HashMap", "BTreeMap"];
+        if typing::plain_type(name).is_some() || tanda_core::types::record(name).is_some() || ours.contains(&name) {
+            let msg = format!(
+                "{name} is a type of the language, and only a struct or an enum has an impl: write fn f(x: {name}), called as x.f()"
+            );
+            self.error("C023", of.span, msg);
+            return;
+        }
+        let own: Vec<&str> = self.types.keys().copied().collect();
+        self.unknown("C010", &format!("no type \"{name}\""), name, of.span, &own, "");
     }
 
     pub fn error(&mut self, code: &'static str, span: Span, msg: impl Into<String>) {
@@ -379,6 +420,7 @@ impl<'a> Cx<'a> {
 
     fn func(&mut self, f: &'a ast::FnDecl, index: usize) -> hir::Func {
         self.f = Fun::default();
+        self.f.no_self = f.of.is_some() && !f.takes_self();
         let before = self.errors.len();
         let result = self.sigs[index].result.clone();
         let params = self.sigs[index].params.clone();
@@ -422,7 +464,7 @@ impl<'a> Cx<'a> {
         self.leave();
         self.close(before);
         let mut func = hir::Func {
-            name: f.name.text.clone(),
+            name: self.sigs[index].name.clone(),
             params: params.len() as u32,
             types: params.into_iter().map(|(_, ty)| ty).collect(),
             slots: 0,

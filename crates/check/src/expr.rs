@@ -586,14 +586,7 @@ impl Cx<'_> {
             return cst(value, ty, span);
         }
         if let Some(&index) = self.funcs.get(name) {
-            let sig = &self.sigs[index as usize];
-            let ty = Type::Fn(sig.params.iter().map(|p| p.1.clone()).collect(), Box::new(sig.result.clone()));
-            let count = sig.params.len();
-            if hint.is_none_or(|h| self.try_unify(&ty, h)) {
-                self.f.touch.call(index, span);
-                return ex(ExprKind::FuncRef(index), ty, span);
-            }
-            return self.wrapped(A::Name(name.into()), count, hint, span);
+            return self.func_ref(index, A::Name(name.into()), hint, span);
         }
         if let Some(&index) = self.externs.get(name) {
             let what = self.foreign[index as usize].what.clone();
@@ -616,6 +609,18 @@ impl Cx<'_> {
         bad(span)
     }
 
+    /// A function of the program as a value. `func` is how it was written.
+    fn func_ref(&mut self, index: u32, func: A, hint: Option<&Type>, span: Span) -> Expr {
+        let sig = &self.sigs[index as usize];
+        let ty = Type::Fn(sig.params.iter().map(|p| p.1.clone()).collect(), Box::new(sig.result.clone()));
+        let count = sig.params.len();
+        if hint.is_none_or(|h| self.try_unify(&ty, h)) {
+            self.f.touch.call(index, span);
+            return ex(ExprKind::FuncRef(index), ty, span);
+        }
+        self.wrapped(func, count, hint, span)
+    }
+
     fn no_name(&mut self, name: &str, span: Span) {
         let mut names: Vec<String> = self.f.frames.iter().flat_map(|f| f.locals.iter().map(|l| l.name.clone())).collect();
         names.extend(self.const_names());
@@ -633,7 +638,8 @@ impl Cx<'_> {
         let hint = match name {
             "null" | "nullptr" | "NULL" if !self.externs.is_empty() => "the null of a library is Ptr::NULL",
             "null" | "nil" | "undefined" | "NULL" => "there is no null, what may be missing is an Option: None",
-            "self" | "this" => "there are no methods in structs: write a function, x.f(y) calls f(x, y)",
+            "self" | "this" if self.f.no_self => "this function has no self: write it as its first parameter, as in fn f(self)",
+            "self" | "this" => "self is what a method of an impl was called on, and is only there",
             _ if self.names_type(name) => "this is a type and not a value",
             _ if !self.f.frames.first().is_some_and(|f| f.kind == Kind::Main) => {
                 "functions do not see the variables of the top level: pass it as an argument, or make it a const"
@@ -668,6 +674,9 @@ impl Cx<'_> {
         if let Some((value, ty)) = constant {
             return cst(value, ty, span);
         }
+        if let Some(index) = self.own(&of.text, &name.text) {
+            return self.func_ref(index, A::Path(of.clone(), name.clone()), hint, span);
+        }
         if let Some(count) = self.path_arity(of, name) {
             if count > 0 {
                 return self.wrapped(A::Path(of.clone(), name.clone()), count, hint, span);
@@ -685,6 +694,16 @@ impl Cx<'_> {
                 if let Some(i) = shape.index(&name.text) {
                     return Some((Walk::Field(i as u32), shape.fields[i].1.clone()));
                 }
+                if let Some(index) = self.method_for(ty, &name.text) {
+                    let call = format!("{}({})", name.text, if self.sigs[index as usize].params.len() > 1 { "..." } else { "" });
+                    let mut diag =
+                        Diag::new("C020", name.span, format!("{ty} has no field \"{}\": it is a method: write {call}", name.text));
+                    if !call.contains('.') {
+                        diag = diag.fix(name.span, call);
+                    }
+                    self.errors.push(diag);
+                    return None;
+                }
                 let names: Vec<&str> = shape.fields.iter().map(|(n, _)| &**n).collect();
                 let hint = format!("it has {}", names.join(", "));
                 self.unknown("C020", &format!("{ty} has no field \"{}\"", name.text), &name.text, name.span, &names, &hint);
@@ -699,7 +718,9 @@ impl Cx<'_> {
                 format!("its items may have it, as in .map(|x| x.{})", name.text)
             }
             Type::Tuple(_) => "the parts of a tuple are .0, .1 and so on".to_string(),
-            _ if self.has_method(ty, &name.text) => format!("it is a method: write {}()", name.text),
+            _ if self.has_method(ty, &name.text) || self.method_for(ty, &name.text).is_some() => {
+                format!("it is a method: write {}()", name.text)
+            }
             _ => String::new(),
         };
         let ty = self.full(ty);

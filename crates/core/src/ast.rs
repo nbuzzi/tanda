@@ -14,6 +14,8 @@ pub struct Program {
     pub consts: Vec<ConstDecl>,
     pub structs: Vec<StructDecl>,
     pub enums: Vec<EnumDecl>,
+    pub impls: Vec<ImplDecl>,
+    /// Those of every `impl` too, each with the name of its type
     pub funcs: Vec<FnDecl>,
     /// The functions of every `extern` block, in the order of the text
     pub externs: Vec<ExternDecl>,
@@ -60,8 +62,17 @@ pub struct ExternDecl {
     pub span: Span,
 }
 
+/// `impl Player { }`. Its functions are in `Program::funcs`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImplDecl {
+    pub of: Name,
+    pub span: Span,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct FnDecl {
+    /// The type of the `impl` that it stands in
+    pub of: Option<Name>,
     pub name: Name,
     pub params: Vec<(Name, TypeExpr)>,
     /// None is the unit type.
@@ -71,6 +82,13 @@ pub struct FnDecl {
     pub ensures: Vec<Expr>,
     pub body: Block,
     pub span: Span,
+}
+
+impl FnDecl {
+    /// `x.f()` calls it. Its first parameter has the name `self`, which no other can have.
+    pub fn takes_self(&self) -> bool {
+        self.of.is_some() && self.params.first().is_some_and(|(name, _)| name.text == "self")
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

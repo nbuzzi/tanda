@@ -36,11 +36,12 @@ pub fn load(sources: &mut Sources, files: &mut dyn Files) -> Result<Program, Vec
             Ok(program) => {
                 errors.extend(statement(&program));
                 // Every part by its name, so that a new kind of declaration cannot be forgotten here.
-                let Program { needs, consts, structs, enums, funcs, externs, tests: _, main: _ } = program;
+                let Program { needs, consts, structs, enums, impls, funcs, externs, tests: _, main: _ } = program;
                 whole.needs.extend(needs);
                 whole.consts.extend(consts);
                 whole.structs.extend(structs);
                 whole.enums.extend(enums);
+                whole.impls.extend(impls);
                 whole.funcs.extend(funcs);
                 whole.externs.extend(externs);
             }
@@ -103,7 +104,7 @@ fn statement(program: &Program) -> Option<Diag> {
     // The parser made this call.
     let made = main.stmts.is_empty()
         && matches!(tail.map(|t| &t.kind), Some(ExprKind::Call { func, .. }) if func.span == span)
-        && program.funcs.iter().any(|f| f.name.text == "main" && f.name.span == span);
+        && program.funcs.iter().any(|f| f.of.is_none() && f.name.text == "main" && f.name.span == span);
     let msg = if made {
         "a file that is used has declarations only, and `fn main()` is what a program does: give it another name"
     } else {

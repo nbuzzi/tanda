@@ -68,9 +68,14 @@ pub fn extern_parts(f: &ExternDecl) -> (Vec<String>, String) {
     (params, f.result.map_or("()", |t| t.word()).into())
 }
 
+/// `Player::new` for a function of an `impl`
+pub fn full_name(f: &FnDecl) -> String {
+    f.of.as_ref().map_or(String::new(), |of| format!("{}::", of.text)) + &f.name.text
+}
+
 pub fn func_text(f: &FnDecl) -> String {
     let (params, result) = func_parts(f);
-    call_text(&f.name.text, &params, &result).0
+    call_text(&full_name(f), &params, &result).0
 }
 
 /// The signature of a builtin with the letters filled in that the type of its first argument decides: `[Row]` makes `T` a `Row`.
@@ -223,6 +228,7 @@ pub fn word_help(word: &str) -> Option<&'static str> {
         "const" => "A value that never changes. Functions see it too.",
         "struct" => "A record with a name.",
         "enum" => "A value that is one of several cases.",
+        "impl" => "The functions of a struct or an enum: `impl Row { fn big(self) -> Bool { self.size > 9 } }`, called as `row.big()`.",
         "fn" => "A function. Its types are written. It sees constants and other functions, and no variable of the top level.",
         "extern" => {
             "Functions of a library of the system, with the types of C: `extern \"user32\" { fn GetSystemMetrics(index: i32) -> i32; }`."

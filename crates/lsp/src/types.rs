@@ -126,8 +126,8 @@ fn alone(program: &Program, piece: Piece) -> Program {
         if piece == Piece::Func(i) {
             return f.clone();
         }
-        let (name, params, result) = (f.name.clone(), f.params.clone(), f.result.clone());
-        FnDecl { name, params, result, requires: vec![], ensures: vec![], body: empty(f.body.span), span: f.span }
+        let (of, name, params, result) = (f.of.clone(), f.name.clone(), f.params.clone(), f.result.clone());
+        FnDecl { of, name, params, result, requires: vec![], ensures: vec![], body: empty(f.body.span), span: f.span }
     });
     let tests = program.tests.iter().enumerate().filter(|(i, _)| piece == Piece::Test(*i));
     Program {
@@ -135,6 +135,7 @@ fn alone(program: &Program, piece: Piece) -> Program {
         consts: program.consts.clone(),
         structs: program.structs.clone(),
         enums: program.enums.clone(),
+        impls: program.impls.clone(),
         funcs: funcs.collect(),
         externs: program.externs.clone(),
         tests: tests.map(|(_, t)| t.clone()).collect(),
@@ -220,6 +221,12 @@ impl Doctor<'_> {
                 c.ty = None;
                 return;
             }
+        }
+        // An `impl` of a type that is not there
+        if let Some(i) = p.impls.iter().position(|i| i.of.span == at) {
+            let of = p.impls.remove(i).of;
+            p.funcs.retain(|f| f.of.as_ref().is_none_or(|n| n.span != of.span));
+            return;
         }
         for f in &mut p.funcs {
             if f.name.span == at {

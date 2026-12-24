@@ -154,9 +154,36 @@ f"{name} in {folder}"
 users.ts in src/api
 ```
 
+## Funciones de un tipo
+
+Un `struct` o un `enum` puede tener funciones propias. Van en un `impl`:
+
+```tanda
+struct Item { name: Str, size: Int }
+
+impl Item {
+  fn new(name: Str) -> Self { Self { name, size: 0 } }
+  fn with(self, more: Int) -> Self { Self { size: self.size + more, ..self } }
+  fn large(self) -> Bool { self.size > 1000 }
+}
+
+let items = [Item::new("a.log").with(40), Item::new("b.log").with(2500)];
+items.filter(Item::large)
+```
+
+```text output
+name	size
+b.log	2500
+```
+
+- Una función con `self` es un método: `item.large()`, o `Item::large(item)`. Una sin `self` se llama con el nombre del tipo: `Item::new("a")`.
+- `Self` es el tipo del `impl`. `&self` se acepta y significa `self`.
+- Dos tipos pueden tener cada uno su `large`, y al lado puede haber una función `large(items)`. Un método va antes que una función incluida con el mismo nombre, pero solo donde lo llama tu programa: `f"{item}"` y el `to_json` de una lista no lo usan.
+- Un tipo puede tener varios `impl`, también en otros archivos. Los tipos del lenguaje no tienen: escribí `fn shout(s: Str)`, que se llama con `s.shout()`.
+
 ## Funciones de otro archivo
 
-`use` trae las funciones, structs, enums, constantes y `extern` de otro archivo del proyecto. Un archivo que se usa así solo tiene declaraciones, y sus propios tests:
+`use` trae las funciones, structs, enums, `impl`, constantes y `extern` de otro archivo del proyecto. Un archivo que se usa así solo tiene declaraciones, y sus propios tests:
 
 ```tanda test title="lib/sizes.tanda"
 struct Item { name: Str, size: Int }
@@ -218,7 +245,7 @@ xs[0]
 
 - No hay funciones genéricas propias: escribí el tipo que necesitás. Las funciones incluidas sirven para todos los tipos.
 - No hay parámetros opcionales ni con nombre. Pasá un registro cuando son muchos.
-- No hay `impl` ni traits. El punto ya te deja escribir `shape.area()` para una función `area(s: Shape)`.
+- No hay traits. Poné los tipos que tienen algo en común en un `enum`, con un `match self` en su método.
 - No hay paquetes ni rutas de búsqueda: `use` toma un archivo del proyecto, y nada viene de la red. `use std::fs;` sin comillas se acepta y no hace nada.
 
 Para `requires`, `ensures` y `test`, mirá [Contratos y tests](/es/contracts-and-tests/).

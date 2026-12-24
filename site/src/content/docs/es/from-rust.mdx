@@ -83,7 +83,8 @@ b: 1
 | `while let Some(x) = it.next() { }` | `for x in xs { }`, o `loop` con `match` |
 | `let v = loop { break 5; };` | `break` no da un valor: guardalo antes en una variable |
 | `enum E { A { x: i32 } }` | `enum E { A(Int) }`: los valores de un caso no llevan nombre |
-| `impl Row { fn big(&self) -> bool }` | `fn big(r: Row) -> Bool`, que se llama `r.big()` |
+| `impl Row { fn big(&self) -> bool { ... } }` | igual; `self` es un valor ([Funciones](/es/functions/#funciones-de-un-tipo)) |
+| `trait Draw`, `impl Draw for Row` | un `enum` de los tipos, y un método con `match self` |
 
 ## Trampas
 
@@ -122,5 +123,5 @@ Y `xs[-1]` es el último elemento, así que una cuenta equivocada que da `-1` en
 
 ## Lo que no hay
 
-Traits, `impl`, genéricos propios, lifetimes, macros propias, `mod`, crates, `async`, threads, `unsafe`, `while let`, patrones para listas y enums que se contienen a sí mismos. Para
+Traits, genéricos propios, lifetimes, macros propias, `mod`, crates, `async`, threads, `unsafe`, `while let`, patrones para listas y enums que se contienen a sí mismos. Para
 hacer varias llamadas a la vez está `par_map`, y [`use "lib/a.tanda";`](/es/functions/#funciones-de-otro-archivo) toma otro archivo.

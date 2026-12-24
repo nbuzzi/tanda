@@ -30,6 +30,8 @@ pub struct Def {
     /// Where a variable can be seen. Everything else can be seen everywhere.
     pub seen: Span,
     pub piece: Piece,
+    /// The type of the `impl` that a function stands in
+    pub of: Option<String>,
     /// Position in `Names::bound`
     from: usize,
 }
@@ -138,6 +140,7 @@ impl<'a> Resolver<'a> {
             span: name.span,
             seen: Span::default(),
             piece: self.piece,
+            of: None,
             from: usize::MAX,
         });
         let def = self.out.defs.len() - 1;
@@ -170,7 +173,10 @@ impl<'a> Resolver<'a> {
         }
         for (i, f) in p.funcs.iter().enumerate() {
             let def = self.def(Kind::Func(i), &f.name);
-            self.top.entry(&f.name.text).or_insert(def);
+            match &f.of {
+                Some(of) => self.out.defs[def].of = Some(of.text.clone()),
+                None => drop(self.top.entry(&f.name.text).or_insert(def)),
+            }
         }
         for (i, f) in p.externs.iter().enumerate() {
             let def = self.def(Kind::Extern(i), &f.name);
@@ -193,6 +199,9 @@ impl<'a> Resolver<'a> {
         for c in &p.consts {
             c.ty.iter().for_each(|t| self.ty(t));
             self.expr(&c.value);
+        }
+        for i in &p.impls {
+            self.type_name(&i.of);
         }
         for (i, f) in p.funcs.iter().enumerate() {
             self.piece = Piece::Func(i);
@@ -268,7 +277,7 @@ impl<'a> Resolver<'a> {
                     }
                     None => {
                         let from = self.out.bound.len() - 1;
-                        self.out.defs.push(Def { kind, name: text.clone(), span: pat.span, seen, piece: self.piece, from });
+                        self.out.defs.push(Def { kind, name: text.clone(), span: pat.span, seen, piece: self.piece, of: None, from });
                         let def = self.out.defs.len() - 1;
                         self.used(&name, def, Short::No);
                         def
@@ -321,10 +330,13 @@ impl<'a> Resolver<'a> {
     /// `Shape::Circle`, and in a pattern also just `Circle`
     fn path(&mut self, of: Option<&Name>, name: &Name) {
         let found = match of {
-            Some(of) => match self.type_name(of).map(|d| self.out.defs[d].kind) {
-                Some(Kind::Enum(i)) => self.variant(Some(i), &name.text),
-                _ => None,
-            },
+            Some(of) => {
+                let case = match self.type_name(of).map(|d| self.out.defs[d].kind) {
+                    Some(Kind::Enum(i)) => self.variant(Some(i), &name.text),
+                    _ => None,
+                };
+                case.or_else(|| self.out.own(&of.text, &name.text))
+            }
             None if matches!(name.text.as_str(), "Some" | "None" | "Ok" | "Err") => None,
             None => self.variant(None, &name.text),
         };
@@ -436,7 +448,7 @@ impl<'a> Resolver<'a> {
             ExprKind::Method { recv, name, types, args } => {
                 self.expr(recv);
                 self.out.members.push(Member { name: name.clone(), of: recv.span, whole: e.span, call: true, piece: self.piece });
-                if self.top.contains_key(name.text.as_str()) {
+                if self.top.contains_key(name.text.as_str()) || self.p.funcs.iter().any(|f| f.of.is_some() && f.name.text == name.text) {
                     self.ask(name, Of::Method(recv.span, args.len()), Short::No);
                 }
                 types.iter().for_each(|t| self.ty(t));
@@ -535,18 +547,35 @@ pub fn method_of(ty: &Type, name: &str, args: Option<usize>) -> Option<&'static 
 }
 
 impl Names {
+    /// The function `name` in an `impl` of this type
+    fn own(&self, of: &str, name: &str) -> Option<usize> {
+        self.defs.iter().position(|d| d.of.as_deref() == Some(of) && d.name == name)
+    }
+
+    /// What `.name()` calls on a value of this type, when its `impl` has it
+    pub fn method(&self, ty: &Type, name: &str) -> Option<usize> {
+        match ty {
+            Type::Record(shape) => self.own(shape.name.as_deref()?, name),
+            Type::Enum(e) => self.own(&e.name, name),
+            _ => None,
+        }
+    }
+
     /// The uses of fields and functions that need a type to be sure. `types` gives the types of one piece.
     pub fn with_types(&self, only: Option<Piece>, types: &mut dyn FnMut(Piece) -> std::rc::Rc<Types>) -> Vec<Use> {
         let mut out = vec![];
         for ask in self.asks.iter().filter(|a| only.is_none_or(|p| p == a.piece)) {
             let types = types(ask.piece);
             let function = || {
-                self.defs.iter().position(|d| matches!(d.kind, Kind::Func(_) | Kind::Extern(_) | Kind::Const(_)) && d.name == ask.name.text)
+                self.defs.iter().position(|d| {
+                    matches!(d.kind, Kind::Func(_) | Kind::Extern(_) | Kind::Const(_)) && d.of.is_none() && d.name == ask.name.text
+                })
             };
             let def = match ask.of {
                 Of::Value(span) => types.of(span).and_then(|t| self.field_of(t, &ask.name.text)),
                 Of::Record(span) => types.of(span).and_then(|t| self.field_of(t, &ask.name.text)),
                 Of::Method(span, args) => match types.of(span) {
+                    Some(t) if self.method(t, &ask.name.text).is_some() => self.method(t, &ask.name.text),
                     Some(t) if method_of(t, &ask.name.text, Some(args)).is_some() => None,
                     _ => function(),
                 },

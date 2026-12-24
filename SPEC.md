@@ -26,12 +26,12 @@ write("reports/big.json", big(rows, 1000).to_json());
 f"{rows.len()} rows"
 ```
 
-`needs`, `extern`, `const`, `struct`, `enum`, `fn` and `test` may stand anywhere at the top level, in any order. The rest are statements, which run
+`needs`, `extern`, `const`, `struct`, `enum`, `impl`, `fn` and `test` may stand anywhere at the top level, in any order. The rest are statements, which run
 from top to bottom. The value of the last expression without `;` is the result of the program. Functions do not see the variables of
 the top level, only constants. Functions may call themselves and each other. A `const` is a literal, or built from literals and other
 constants. Two declarations with one name are an error; a later `let` with the same name hides the earlier one, as in Rust.
 
-**Files that belong together.** `use "lib/vec.tanda";` at the top level brings the `fn`, `struct`, `enum`, `const` and `extern` of another file, under their names.
+**Files that belong together.** `use "lib/vec.tanda";` at the top level brings the `fn`, `struct`, `enum`, `impl`, `const` and `extern` of another file, under their names.
 
 - The path is a literal in quotes on the same line. It begins at the folder of the file that has the `use`, or at the project folder for a program without a file (`-e`, `-`, MCP). It is written with `/` and in the case of the
   letters on the disk, on every system. `..` is fine as long as it stays inside of the project; absolute paths, `:` and links that lead out are not. `--allow-read` does not widen this.
@@ -54,8 +54,8 @@ needed. Nothing accepted this way gives a message.
 
 - Comments: `// to the end of the line`, `/* nested /* ok */ */`.
 - Names: `[A-Za-z_][A-Za-z0-9_]*`. Words of the language: `needs const struct enum fn test let mut if else match while for in loop break
-  continue return try assert requires ensures true false`. `needs`, `extern`, `test`, `requires`, `ensures` and `result` are only special where they are
-  expected, and are names elsewhere.
+  continue return try assert requires ensures true false`. `needs`, `extern`, `impl`, `test`, `requires`, `ensures` and `result` are only special where they are
+  expected, and are names elsewhere. So are `self` and `Self`: they mean something in an `impl`.
 - Int: `10`, `1_000`, `0xff`, `0b101`, 64 bits with sign. Float: `1.5`, `1e9`. `1.` is not a number, and `1.max(2)` is a method.
 - Str: `"..."` with `\n \r \t \0 \\ \" \' \u{1F600}`; may span lines. `r"..."` and `r#"..."#` are raw. `"""..."""` is raw as well: a line break right after
   the opening is dropped, and so is the common indentation when the closing `"""` stands alone on its line, up to its column.
@@ -117,7 +117,26 @@ functions are refused.
 - `xs[i]`: error R002 when it is not there; `xs[-1]` is the last. `s[1..3]` and `xs[1..3]` cut out a part; `xs[2..]` and `xs[..2]` too. The ends of a part
   do not count from the end: that is R002.
 - `==` compares contents. `<` works on Int, Float, Str, Bool, and tuples and lists of these.
-- A method that is not builtin is a function of the program: `x.f(y)` is `f(x, y)`. Fields that hold functions are called `(r.f)(x)`.
+- `x.f(y)` calls the first of these that is there: `f` of an `impl` of the type of `x`, a builtin of that type, the function `f(x, y)` of the program. Fields that hold functions are called `(r.f)(x)`.
+
+**Functions of a type.**
+
+```rust
+struct Player { x: Float, life: Int }
+
+impl Player {
+  fn new() -> Self { Self { x: 0.0, life: 10 } }
+  fn alive(self) -> Bool { self.life > 0 }
+}
+Player::new().alive()
+```
+
+- An `impl` is for a `struct` or `enum` of the program, by its name: for a type of the language it is C023. A type can have several, in any file of the program. Inside of it, `Self` is the type.
+- The first parameter may be `self`, written without a type; `&self` and `self: &Self` are the same. Then `p.alive()` calls it, and `Player::alive(p)` too. A function without `self` is only called as `Player::new()`. Both are values: `players.filter(Player::alive)`.
+- These functions have names of their own. Two types may have a `draw`, and next to them there may be a function `draw(p)`. The same name twice for one type, also as a case of the enum, is C011. A field and a function may share a name: `p.life` and `p.life()`.
+- `f"{p}"`, `==`, `sort`, JSON and the other builtins never call them.
+- A record without a name has none, also where it would fit the struct: C021 says which type has it.
+- An `impl` has functions only. `impl Trait for Type` is P007, as there are no traits, and a `test` in it is P009.
 
 **Errors.** A builtin that fails stops the program, with its message and place, and no file changes. There is nothing to write for that. A `?` after such a call is accepted and
 does nothing. To go on after an error: `try { read("a.txt") }` gives `Result<Str, Str>`, and takes back what the block changed in files. On an Option or Result, `x?` gives

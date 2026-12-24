@@ -168,11 +168,16 @@ impl Cx<'_> {
         let mut found = builtins::ALL.iter().enumerate().filter(|(id, b)| {
             b.name.split_once('.').is_some_and(|(_, n)| n == name) && crate::signature(*id as u16).params.len() == args + 1
         });
-        let (id, _) = found.next()?;
-        if found.next().is_some() || self.funcs.contains_key(name) {
+        let (id, more) = (found.next().map(|(id, _)| id), found.next().is_some());
+        if more || self.funcs.contains_key(name) {
             return None;
         }
-        Some(self.instance(id as u16).0.remove(0))
+        let mut own = self.with_method(name).into_iter();
+        match (id, own.next(), own.next()) {
+            (Some(id), None, _) => Some(self.instance(id as u16).0.remove(0)),
+            (None, Some(index), None) => self.sigs[index as usize].params.first().map(|(_, ty)| ty.clone()),
+            _ => None,
+        }
     }
 
     /// The end of a body: every question is answered or reported.

@@ -80,7 +80,21 @@ fn explains_what_does_not_exist_here() {
     one("a & b", "P007 1:3 there is no `&`: conditions are joined with `&&`, and bits with `x.bit_and(y)`");
     one("a | b", "P007 1:3 there is no `|`: conditions are joined with `||`, and bits with `x.bit_or(y)`");
     one("def f(x): x", "P007 1:1 a function begins with `fn`");
-    one("impl Row { fn f(self) { } }", "P007 1:1 there is no such thing here");
+    one("trait Draw { fn draw(self); }", "P007 1:1 there are no traits");
+    one("class Row { }", "P007 1:1 there are no classes");
+    one("mod a { }", "P007 1:1 there are no modules");
+    one("impl Draw for Row { fn draw(self) { } }", "P007 1:6 there are no traits: write `impl Row { ... }` fix: Row");
+    one("impl std::fmt::Display for Row { fn fmt(&self) { } }", "P007 1:6 there are no traits, and f\"{x}\" shows every value");
+    one("impl PartialOrd for Row { }", "P007 1:6 `==` compares contents, and other orders are");
+    one("impl<T> Row<T> { }", "P007 1:5 declarations have no type parameters");
+    one("impl Row<Int> { }", "P007 1:9 declarations have no type parameters");
+    one("impl Row { const A: Int = 1; }", "P007 1:12 a `const` stands outside of the `impl`");
+    one("impl Row { type A = Int; }", "P007 1:12 types have no second name");
+    one("impl Row { test \"a\" { } }", "P009 1:12 `test` stands outside");
+    one("impl Row { let x = 1; }", "P001 1:12 expected `fn`");
+    one("impl Row { fn f(x: Int, self) { } }", "P001 1:25 `self` is the first parameter");
+    one("impl Row { fn f(&mut self) { } }", "P007 1:17 a method cannot change its `self` yet");
+    one("fn f(self) { }", "P007 1:6 `self` is a parameter in an `impl`");
     one("dbg!(x)", "P007 1:1 there are no macros and no `dbg!`");
     one("println!(\"{}\")", "P001 1:11 there is no value for this hole");
     one("println!(\"a\", b)", "P001 1:15 the text has no `{}` for this value");
@@ -184,4 +198,11 @@ fn declarations_of_libraries() {
         }
         assert_eq!(text, want);
     }
+}
+
+#[test]
+fn a_mistake_in_a_method_hides_no_other() {
+    let found = errors("impl A {\n  fn f(self) { let = 1; }\n  fn (self) { }\n  fn g(self, x) { }\n}\nlet a = ;");
+    let lines: Vec<&str> = found.lines().map(|l| l.split(' ').nth(1).unwrap_or("")).collect();
+    assert_eq!(lines, ["2:20", "3:6", "4:15", "6:9"], "{found}");
 }

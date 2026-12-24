@@ -10,7 +10,7 @@ Numbers 001 to 009 are for the compiler to native code.
 - A short program stays as short as it is, and pays nothing for what it does not use.
 - What a program touches is seen before it runs, and the user allows it. Everything new has its word in `needs` and its option.
 - Meaning comes from `SPEC.md`, and is the same in the interpreter and in native code.
-- Still not planned: classes, traits, generics of one's own, macros, `async`, code from the network while a program runs.
+- Still not planned: classes, traits, macros, `async`, code from the network while a program runs.
 - **Encryption is not written here.** TLS and ciphers come from the system or from a library that experts maintain.
 
 ## 1. Files that belong together

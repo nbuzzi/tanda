@@ -154,9 +154,36 @@ f"{name} in {folder}"
 users.ts in src/api
 ```
 
+## Functions of a type
+
+A `struct` or an `enum` can have functions of its own. They stand in an `impl`:
+
+```tanda
+struct Item { name: Str, size: Int }
+
+impl Item {
+  fn new(name: Str) -> Self { Self { name, size: 0 } }
+  fn with(self, more: Int) -> Self { Self { size: self.size + more, ..self } }
+  fn large(self) -> Bool { self.size > 1000 }
+}
+
+let items = [Item::new("a.log").with(40), Item::new("b.log").with(2500)];
+items.filter(Item::large)
+```
+
+```text output
+name	size
+b.log	2500
+```
+
+- A function with `self` is a method: `item.large()`, or `Item::large(item)`. One without it is called with the name of the type: `Item::new("a")`.
+- `Self` is the type of the `impl`. `&self` is accepted and means `self`.
+- Two types can each have a `large`, and a function `large(items)` can stand beside them. A method goes before a builtin with the same name, but only where your program calls it: `f"{item}"` and `to_json` of a list do not use it.
+- A type can have several `impl`, also in other files. Types of the language have none: write `fn shout(s: Str)`, which `s.shout()` calls.
+
 ## Functions of another file
 
-`use` brings the functions, structs, enums, constants and `extern` of another file of the project. A file that is used has declarations only, and its own tests:
+`use` brings the functions, structs, enums, `impl`, constants and `extern` of another file of the project. A file that is used has declarations only, and its own tests:
 
 ```tanda test title="lib/sizes.tanda"
 struct Item { name: Str, size: Int }
@@ -218,7 +245,7 @@ xs[0]
 
 - No generic functions of your own: write the type that you need. The builtin functions work on every type.
 - No optional or named parameters. Pass a record when there are many.
-- No `impl` and no traits. The dot already lets you write `shape.area()` for a function `area(s: Shape)`.
+- No traits. Put types that have something in common in an `enum`, with a `match self` in its method.
 - No packages and no search paths: `use` takes a file of the project, and nothing comes from the network. `use std::fs;` without quotes is accepted and does nothing.
 
 For `requires`, `ensures` and `test`, see [Contracts and tests](/contracts-and-tests/).

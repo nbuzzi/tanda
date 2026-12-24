@@ -227,3 +227,57 @@ print(back == shapes);
 ["Dot",{"Circle":1.5},{"Rect":[2,3]}]
 true
 [{"Ok":1},{"Err":"no"}][1,"a"]
+
+=== functions of a type
+struct Player { name: Str, life: Int }
+struct Enemy { life: Int }
+enum Shape { Dot, Box(Int, Int) }
+impl Player {
+  pub fn new(name: &str) -> Self { Self { name: name.to_string(), life: 10 } }
+  fn alive(&self) -> bool { self.life > 0 }
+  fn life(self) -> Int { self.life * 100 }
+}
+impl Enemy { fn alive(self) -> Bool { self.life > 5 } }
+impl Shape { fn area(self) -> Int { match self { Self::Dot => 0, Box(w, h) => w * h } } }
+fn alive(p: Player) -> Str { "a function" }
+let p = Player::new("ñandú");
+print((p.alive(), Enemy { life: 3 }.alive(), alive(p), p.life, p.life()));
+print([Shape::Box(2, 3), Shape::Dot].map(Shape::area));
+[p, Player { life: 0, ..p }].filter(Player::alive)
+--- 0
+[true,false,"a function",10,1000]
+[6,0]
+name	life
+ñandú	10
+
+=== an impl of a type that cannot have one
+impl Str { fn shout(self) -> Str { self.upper() } }
+"a".shout()
+--- 2
+C023 1:6 Str is a type of the language, and only a struct or an enum has an impl: write fn f(x: Str), called as x.f()
+impl Str { fn shout(self) -> Str { self.upper() } }
+
+=== an impl for a trait
+struct Row { a: Int }
+impl std::fmt::Display for Row { fn fmt(&self) -> Str { "x" } }
+impl Draw for Row { fn draw(&self) { } }
+--- 2
+P007 2:6 there are no traits, and f"{x}" shows every value: for a text of your own write `impl Row { fn text(self) -> Str { ... } }`
+impl std::fmt::Display for Row { fn fmt(&self) -> Str { "x" } }
+P007 3:6 there are no traits: write `impl Row { ... }` fix: Row
+impl Draw for Row { fn draw(&self) { } }
+
+=== a method that only one type has
+struct Player { life: Int }
+impl Player { fn alive(self) -> Bool { self.life > 0 } fn new() -> Player { {life: 1} } }
+let r = {life: 3};
+print(r.alive());
+print(Player::new().alvie());
+alive(Player::new())
+--- 2
+C021 4:9 {life: Int} has no method "alive": it is one of Player, so give it that type first, as in let x: Player = ...
+print(r.alive());
+C021 5:21 Player has no method "alvie", did you mean "alive"? fix: alive
+print(Player::new().alvie());
+C010 6:1 alive is a method: write Player::new().alive() fix: Player::new().alive()
+alive(Player::new())

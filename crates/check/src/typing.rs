@@ -98,6 +98,8 @@ pub struct Fun {
     /// Types that somebody has to know: parameters of lambdas
     pub must: Vec<(String, Type, Span)>,
     pub touch: Touch,
+    /// A function of an `impl` that has no `self`
+    pub no_self: bool,
 }
 
 pub fn ex(kind: ExprKind, ty: Type, span: Span) -> Expr {

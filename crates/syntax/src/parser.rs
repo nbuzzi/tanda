@@ -44,9 +44,11 @@ pub(crate) struct Parser<'a> {
     /// There were too many errors, or one after which nothing makes sense.
     pub stopped: bool,
     program: Program,
-    /// Names of all functions and enums of the program, in all of its files. A habit such as `x.into()` gives way to them.
+    /// Names of all functions, structs and enums of the program, in all of its files. A habit such as `x.into()` gives way to them.
     pub declared: HashSet<&'a str>,
     misplaced: Option<Diag>,
+    /// The type of the `impl` that is read, which `Self` stands for
+    own: Option<String>,
 }
 
 impl<'a> Parser<'a> {
@@ -68,6 +70,7 @@ impl<'a> Parser<'a> {
             stopped: false,
             program: Program::default(),
             misplaced: None,
+            own: None,
         }
     }
 
@@ -85,7 +88,7 @@ impl<'a> Parser<'a> {
         let main = &mut self.program.main;
         main.span = whole;
         if main.stmts.is_empty() && main.tail.is_none() {
-            if let Some(f) = self.program.funcs.iter().find(|f| f.name.text == "main" && f.params.is_empty()) {
+            if let Some(f) = self.program.funcs.iter().find(|f| f.of.is_none() && f.name.text == "main" && f.params.is_empty()) {
                 let func = Box::new(Expr { kind: ExprKind::Name("main".into()), span: f.name.span });
                 let kind = ExprKind::Call { func, types: vec![], args: vec![] };
                 main.tail = Some(Box::new(Expr { kind, span: f.name.span }));
@@ -166,7 +169,8 @@ impl<'a> Parser<'a> {
 
     pub fn name(&mut self, what: &str) -> P<Name> {
         if let Tok::Name(text) = self.tok() {
-            return Ok(Name { text: text.into(), span: self.bump().span });
+            let text = self.own.as_deref().filter(|_| text == "Self").unwrap_or(text).to_string();
+            return Ok(Name { text, span: self.bump().span });
         }
         Err(self.unexpected(what))
     }
@@ -531,7 +535,8 @@ impl<'a> Parser<'a> {
         }
         let start = self.span();
         match (self.tok(), self.peek(1)) {
-            (Tok::Word("fn"), Tok::Name(_)) => self.nest(Self::function)?,
+            (Tok::Word("fn"), Tok::Name(_)) => self.nest(|p| p.function(None))?,
+            (Tok::Name("impl"), Tok::Name(_) | Tok::Word("<")) => self.nest(Self::implementation)?,
             (Tok::Word("struct"), _) => self.structure()?,
             (Tok::Word("enum"), _) => self.enumeration()?,
             (Tok::Word("const"), _) => self.constant()?,
@@ -792,20 +797,108 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    fn function(&mut self) -> P<()> {
+    /// `impl Row { fn big(self) -> Bool { ... } }`
+    fn implementation(&mut self) -> P<()> {
+        let start = self.bump().span;
+        self.no_type_params()?;
+        let from = self.span();
+        let named = |p: &mut Self| {
+            let mut name = p.name("the name of a type")?;
+            while p.eat("::") {
+                name = p.name("the name of a type")?;
+            }
+            Ok(name)
+        };
+        let mut of = named(self)?;
+        if self.is("for") {
+            self.bump();
+            let word = std::mem::replace(&mut of, named(self)?).text;
+            let diag = crate::habits::no_trait(&word, &of, self.since(from));
+            return Err(self.error(diag));
+        }
+        self.no_type_params()?;
+        let open = self.at;
+        if !self.eat("{") {
+            return Err(self.unexpected("`{`"));
+        }
+        let end = self.close.get(open).map_or(NONE, |i| *i).min(self.tokens.len() - 1);
+        let outer = self.own.replace(of.text.clone());
+        self.at_place(Place::default(), |p| {
+            while !p.is("}") && p.tok() != Tok::End {
+                let at = p.at;
+                if !p.eat(";") && p.member(&of).is_err() {
+                    p.recover(at, end);
+                }
+            }
+            Ok(())
+        })?;
+        self.own = outer;
+        self.closed(self.tokens[open].span)?;
+        let span = self.since(start);
+        self.program.impls.push(ImplDecl { of, span });
+        Ok(())
+    }
+
+    /// One function of an `impl`
+    fn member(&mut self, of: &Name) -> P<()> {
+        if self.is_name("pub") {
+            self.at += if self.is_ahead(1, "(") { 4 } else { 1 };
+        }
+        let span = self.span();
+        let diag = match (self.tok(), self.peek(1)) {
+            (Tok::Word("fn"), _) => return self.nest(|p| p.function(Some(of.clone()))),
+            (Tok::Word("const"), _) => Diag::new("P007", span, "a `const` stands outside of the `impl`, and is used by its name alone"),
+            (Tok::Name("test"), Tok::Str(_)) => Diag::new("P009", span, "`test` stands outside of functions, blocks and `impl`"),
+            (Tok::Name(word), Tok::Name(_)) if crate::habits::foreign_word(word).is_some() => {
+                Diag::new("P007", span, crate::habits::foreign_word(word).unwrap_or_default())
+            }
+            _ => return Err(self.unexpected("`fn`")),
+        };
+        Err(self.error(diag))
+    }
+
+    /// `self`, `&self` or `self: &Self`, when it stands here
+    fn receiver(&mut self, of: Option<&Name>, first: bool) -> P<Option<(Name, TypeExpr)>> {
+        let start = self.span();
+        let lent = self.is("&");
+        let marks = (0..).take_while(|n| self.is_ahead(*n, "&") || self.is_ahead(*n, "mut")).count();
+        if !matches!(self.peek(marks), Tok::Name("self")) {
+            return Ok(None);
+        }
+        let changes = lent && self.is_ahead(marks - 1, "mut");
+        self.at += marks;
+        let span = self.span();
+        let Some(of) = of else {
+            let diag = Diag::new("P007", span, "`self` is a parameter in an `impl`: here write one with its type, as in `row: Row`");
+            return Err(self.error(diag));
+        };
+        if !first {
+            return Err(self.error(Diag::new("P001", span, "`self` is the first parameter")));
+        }
+        if changes {
+            let msg = "a method cannot change its `self` yet: take `self`, and give back the new value";
+            let diag = Diag::new("P007", start.to(span), msg);
+            return Err(self.error(diag));
+        }
+        self.bump();
+        let ty = if self.eat(":") { self.type_()? } else { TypeExpr { kind: TypeKind::Name(of.text.clone(), vec![]), span } };
+        Ok(Some((Name { text: "self".into(), span }, ty)))
+    }
+
+    fn function(&mut self, of: Option<Name>) -> P<()> {
         let start = self.bump().span;
         let name = self.name("the name of the function")?;
         self.no_type_params()?;
         if !self.is("(") {
             return Err(self.unexpected("`(`"));
         }
+        let mut first = true;
         let (params, _) = self.list(")", |p| {
+            if let Some(receiver) = p.receiver(of.as_ref(), std::mem::take(&mut first))? {
+                return Ok(receiver);
+            }
             while p.is("&") || p.is("mut") {
                 p.bump();
-            }
-            if p.is_name("self") {
-                let diag = Diag::new("P007", p.span(), "there is no `self`, write a parameter with its type: `row: Row`");
-                return Err(p.error(diag));
             }
             let name = p.name("the name of a parameter")?;
             if !p.is(":") {
@@ -832,7 +925,7 @@ impl<'a> Parser<'a> {
         }
         let body = self.block()?;
         let span = self.since(start);
-        self.program.funcs.push(FnDecl { name, params, result, requires, ensures, body, span });
+        self.program.funcs.push(FnDecl { of, name, params, result, requires, ensures, body, span });
         Ok(())
     }
 }
@@ -840,7 +933,7 @@ impl<'a> Parser<'a> {
 /// The names of functions and enums, also of those inside of blocks
 pub(crate) fn declared<'t, 'a: 't>(tokens: &'t [Token<'a>]) -> impl Iterator<Item = &'a str> + 't {
     tokens.windows(2).filter_map(|w| match (w[0].tok, w[1].tok) {
-        (Tok::Word("fn" | "enum"), Tok::Name(name)) => Some(name),
+        (Tok::Word("fn" | "enum" | "struct"), Tok::Name(name)) => Some(name),
         _ => None,
     })
 }

@@ -201,13 +201,24 @@ pub fn signature(doc: &Doc, at: usize) -> Option<Value> {
     let (word, span) = (name.text(src), Span::new(name.start, name.end));
     let sign = |back: usize| i.checked_sub(back).map_or("", |i| bits[i].text(src));
     let p = &doc.read().program;
-    let func = || p.funcs.iter().find(|f| f.name.text == word);
+    let func = || p.funcs.iter().find(|f| f.of.is_none() && f.name.text == word);
+    let own = |of: Option<&str>| p.funcs.iter().find(|f| of.is_some() && f.of.as_ref().map(|n| &*n.text) == of && f.name.text == word);
     let mut help = String::new();
     let (label, places) = if sign(1) == "fn" {
         return None;
     } else if sign(1) == "." {
         let m = member(doc, span);
+        let types = m.map(|m| (doc.types(m.piece), m.of));
+        let of = types.as_ref().and_then(|(types, of)| types.of(*of)).and_then(|ty| match ty {
+            Type::Record(shape) => shape.name.as_deref(),
+            Type::Enum(e) => Some(&*e.name),
+            _ => None,
+        });
         match (m.and_then(|m| builtin_of(doc, m)), func()) {
+            _ if own(of).is_some_and(|f| f.takes_self()) => {
+                let (params, result) = own(of).map(show::func_parts)?;
+                show::call_text(word, params.get(1..).unwrap_or(&[]), &result)
+            }
             (Some((b, of)), None) => {
                 help = show::builtin_help(b);
                 show::builtin_text(b, of.as_ref(), true)
@@ -222,6 +233,9 @@ pub fn signature(doc: &Doc, at: usize) -> Option<Value> {
             }
             _ => return None,
         }
+    } else if let Some(f) = own(Some(sign(2))).filter(|_| sign(1) == "::") {
+        let (params, result) = show::func_parts(f);
+        show::call_text(&show::full_name(f), &params, &result)
     } else if sign(1) == "::" {
         let e = p.enums.iter().find(|e| e.name.text == sign(2))?;
         let (_, types) = e.variants.iter().find(|(n, _)| n.text == word)?;

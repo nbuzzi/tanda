@@ -34,6 +34,7 @@ b.log	250
 | Registro con nombre | `struct Name { field: Type, other: Type }` |
 | Elección entre casos | `enum Name { Case, Other(Type, Type) }` |
 | Función | `fn name(a: Type) -> Type { body }` |
+| Funciones de un tipo | `impl Name { fn name(self) -> Type { body } }` ([Funciones](/es/functions/#funciones-de-un-tipo)) |
 | Test | `test "name" { body }` |
 | Declaraciones de otro archivo | `use "lib/sizes.tanda";` ([Funciones](/es/functions/#funciones-de-otro-archivo)) |
 | Funciones de una biblioteca | `extern "user32" { fn Name(a: i32) -> i32; }` ([Bibliotecas](/es/programs-and-network/#bibliotecas-del-sistema)) |

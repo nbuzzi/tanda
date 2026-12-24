@@ -113,3 +113,21 @@ fn a_contract_knows_what_another_file_touches() {
     let e = wrong("fn g(x: Int)\n  requires seen()\n{ }", "fn seen() -> Bool { exists(\"a\") }");
     assert!(e.starts_with("C061 3:12 a contract may not call seen"), "{e}");
 }
+
+#[test]
+fn methods_of_another_file() {
+    assert_eq!(
+        fine(
+            "impl A { fn two(self) -> Int { self.one() + 1 } }\nA { x: 1 }.two()",
+            "struct A { x: Int }\nimpl A { fn one(self) -> Int { self.x } }"
+        )
+        .main
+        .result
+        .to_string(),
+        "Int"
+    );
+    assert_eq!(
+        wrong("impl A { fn one(self) -> Int { 1 } }", "struct A { x: Int }\nimpl A { fn one(self) -> Int { self.x } }"),
+        "C011 2:13 A::one is defined twice, also in line 2 of lib/a.tanda"
+    );
+}

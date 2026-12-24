@@ -325,3 +325,16 @@ fn functions_of_libraries() {
         assert_eq!(program(&format!("extern \"a\" {{ fn f(x: {}); }}", t.word())).externs[0].params[0].1, t);
     }
 }
+
+#[test]
+fn methods_belong_to_a_type() {
+    let p = program("struct A { x: Int }\n#[allow(dead_code)]\nimpl A {\n  /// new\n  #[inline]\n  pub fn new() -> Self { Self { x: 1 } }\n  pub(crate) fn f(&self, y: &Self) -> Int { Self::new().x }\n  fn g(self: &Self) { }\n  fn h(mut self) { }\n}\nfn f() { }\nimpl shapes::A { }\nlet impl = 1; impl");
+    let of = |f: &FnDecl| format!("{}::{}", f.of.as_ref().map_or("", |n| &n.text), f.name.text);
+    assert_eq!(p.funcs.iter().map(of).collect::<Vec<_>>(), ["A::new", "A::f", "A::g", "A::h", "::f"]);
+    assert_eq!(p.funcs.iter().map(|f| f.takes_self()).collect::<Vec<_>>(), [false, true, true, true, false]);
+    assert_eq!(p.impls.len(), 2);
+    assert_eq!((show::ty(p.funcs[0].result.as_ref().unwrap()), show::body(&p.funcs[0].body)), ("A".into(), "A{x: 1}".into()));
+    assert_eq!((show::ty(&p.funcs[1].params[1].1), show::body(&p.funcs[1].body)), ("A".into(), "A::new().x".into()));
+    // `main` of a type is no program.
+    assert!(program("struct A { }\nimpl A { fn main() { } }").main.tail.is_none());
+}

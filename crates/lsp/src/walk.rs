@@ -135,7 +135,12 @@ pub fn move_spans(p: &mut Program, to: &dyn Fn(Span) -> Span) {
             types.iter_mut().for_each(|t| move_node(Node::Type(t), to));
         }
     }
+    for i in &mut p.impls {
+        i.of.span = to(i.of.span);
+        i.span = to(i.span);
+    }
     for f in &mut p.funcs {
+        f.of.iter_mut().for_each(|of| of.span = to(of.span));
         f.name.span = to(f.name.span);
         f.span = to(f.span);
         for (name, ty) in &mut f.params {

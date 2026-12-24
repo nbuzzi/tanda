@@ -343,8 +343,9 @@ impl Doc {
             out.push(symbol(&c.name.text, 14, String::new(), whole(c.name.span, c.value.span), c.name.span, vec![]));
         }
         for f in &p.funcs {
-            let detail = show::func_text(f).split_off(f.name.text.len());
-            out.push(symbol(&f.name.text, 12, detail, f.span, f.name.span, vec![]));
+            let name = show::full_name(f);
+            let detail = show::func_text(f).split_off(name.len());
+            out.push(symbol(&name, if f.of.is_some() { 6 } else { 12 }, detail, f.span, f.name.span, vec![]));
         }
         for f in &p.externs {
             let detail = show::extern_parts(f);
@@ -374,7 +375,7 @@ impl Doc {
             Stmt::Expr(e) => e.span.start,
         });
         let first = first.or(p.main.tail.as_ref().map(|e| e.span.start));
-        let main = p.funcs.iter().find(|f| f.name.text == "main" && f.params.is_empty()).map(|f| f.span.start);
+        let main = p.funcs.iter().find(|f| f.of.is_none() && f.name.text == "main" && f.params.is_empty()).map(|f| f.span.start);
         let called = p.main.stmts.is_empty();
         let mut out = vec![];
         // `fn main()` runs when there are no statements; its call then has the place of its name.
@@ -386,5 +387,65 @@ impl Doc {
             out.push(lens(t.span.start, if p.tests.len() == 1 { "Run test" } else { "Run all tests" }, "tanda.test"));
         }
         out.into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TEXT: &str = "struct A { n: Int }
+struct B { n: Int }
+impl A {
+  fn new() -> Self { Self { n: 1 } }
+  fn go(self) -> Int { self.n }
+}
+impl B { fn go(self) -> Int { self.n } }
+fn go(x: Int) -> Int { x }
+let a = A::new();
+(a.go(), B { n: 1 }.go(), go(1), A::go(a))
+";
+
+    fn doc() -> Doc {
+        let doc = Doc::new(TEXT.into(), Value::Null);
+        assert_eq!(doc.errors().len(), 0);
+        doc
+    }
+
+    /// After renaming what stands at the last `find`
+    fn renamed(find: &str, new: &str) -> String {
+        let mut text = TEXT.to_string();
+        let mut edits = doc().rename(TEXT.rfind(find).unwrap(), new).unwrap();
+        edits.sort_by_key(|(span, _)| std::cmp::Reverse(span.start));
+        for (span, new) in edits {
+            text.replace_range(span.start as usize..span.end as usize, &new);
+        }
+        text
+    }
+
+    #[test]
+    fn a_method_is_renamed_for_its_type_only() {
+        let want = TEXT.replacen("fn go(self)", "fn run(self)", 1).replace("(a.go()", "(a.run()").replace("A::go(a)", "A::run(a)");
+        assert_eq!(renamed("go(), B", "run"), want);
+        assert_eq!(renamed("go(a)", "run"), want);
+        // `Self` stays.
+        let want = TEXT.replace("struct A", "struct C").replace("impl A", "impl C").replace("A::", "C::");
+        assert_eq!(renamed("A::go", "C"), want);
+    }
+
+    #[test]
+    fn methods_are_proposed_and_shown() {
+        let doc = doc();
+        let labels = |find: &str| {
+            let list = crate::complete::complete(&doc, TEXT.rfind(find).unwrap(), None, false);
+            list.as_array().unwrap().iter().map(|i| i["label"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+        };
+        let of_a = labels("go(), B");
+        assert!(of_a.contains(&"go".into()) && of_a.contains(&"n".into()) && !of_a.contains(&"new".into()), "{of_a:?}");
+        assert_eq!(of_a.iter().filter(|l| *l == "go").count(), 1);
+        let of_type = labels("go(a)");
+        assert_eq!(of_type, ["new", "go"]);
+        let shown = crate::help::hover(&doc, TEXT.rfind("go(), B").unwrap()).unwrap();
+        assert!(shown["contents"]["value"].as_str().unwrap().contains("fn A::go(self: A) -> Int"), "{shown}");
     }
 }

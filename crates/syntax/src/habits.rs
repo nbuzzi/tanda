@@ -75,9 +75,11 @@ pub(crate) fn foreign_word(word: &str) -> Option<&'static str> {
     Some(match word {
         "def" | "function" | "func" | "fun" | "async" => "a function begins with `fn`: `fn f(x: Int) -> Int { ... }`",
         "var" => "a variable that can change is written `let mut`",
-        "impl" | "class" | "trait" | "mod" => {
-            "there is no such thing here, write functions: `fn area(s: Shape) -> Float`, called as `s.area()`"
+        "class" => "there are no classes: write `struct Row { size: Int }`, and its methods in `impl Row { fn big(self) -> Bool { ... } }`",
+        "trait" => {
+            "there are no traits: put the types that have it in common in an `enum`, and write the method in its `impl` with a `match self`"
         }
+        "mod" => "there are no modules: put the declarations in a file of their own, and write `use \"name.tanda\";`",
         "type" => "types have no second name, use a `struct`",
         "import" | "from" => "there is nothing to import, everything is built in",
         _ => return None,
@@ -89,6 +91,23 @@ pub(crate) struct Given<'a> {
     name: Option<&'a str>,
     value: Expr,
     parts: Vec<usize>,
+}
+
+/// What to do instead of `impl TRAIT for TYPE`. The repair leaves out the trait, where the rest may stay as it is.
+pub(crate) fn no_trait(name: &str, of: &Name, span: Span) -> Diag {
+    let ty = &of.text;
+    match name {
+        "Display" | "Debug" | "ToString" => {
+            let msg = format!(
+                "there are no traits, and f\"{{x}}\" shows every value: for a text of your own write `impl {ty} {{ fn text(self) -> Str {{ ... }} }}`"
+            );
+            Diag::new("P007", span, msg)
+        }
+        "PartialEq" | "Eq" | "PartialOrd" | "Ord" | "Hash" => {
+            Diag::new("P007", span, "`==` compares contents, and other orders are `xs.sort_by(|x| key)`: leave this `impl` out")
+        }
+        _ => Diag::new("P007", span, format!("there are no traits: write `impl {ty} {{ ... }}`")).fix(span, ty.clone()),
+    }
 }
 
 impl<'a> Parser<'a> {
