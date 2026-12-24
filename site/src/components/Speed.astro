@@ -6,6 +6,8 @@ import Conditions from "./Conditions.astro";
 const { lang, of, only } = Astro.props as { lang: "en" | "es"; of: string; only?: string[] };
 const w = words[lang];
 const all = report(of, lang, "tanda", only);
+/** Under a heading of its own page, or right below the one of a section. */
+const Title = only ? "h3" : "h4";
 const show = (value: number) => number(lang, value);
 const code = (text: string) => text.replace(/</g, "&lt;").replace(/`([^`]+)`/g, "<code>$1</code>");
 const order: Record<string, number> = { slower: 0, same: 1, faster: 2 };
@@ -34,7 +36,7 @@ const tables = [
 {
   all.groups.map(({ title, programs }) => (
     <div class="programs not-content">
-      <h4>{title}</h4>
+      <Title class="group">{title}</Title>
       {programs.map(({ name, about, cells, against, why }) => (
         <div class="program">
           <p class="what"><b>{name}</b> {about}</p>
@@ -96,7 +98,7 @@ const tables = [
   .programs p {
     margin: 0;
   }
-  h4 {
+  .group {
     margin: 0;
     color: var(--ink-strong);
     font-size: 1.25rem;
