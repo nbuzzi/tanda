@@ -131,6 +131,8 @@ struct Writer<'a> {
     boxes: Vec<Val>,
     lists: Vec<Val>,
     rows: Vec<Val>,
+    /// Numbers that are a position in a list, for each place of `seen` where they stand
+    indexes: Vec<Val>,
     loops: u32,
 }
 
@@ -149,6 +151,7 @@ impl<'a> Writer<'a> {
             boxes: Vec::new(),
             lists: Vec::new(),
             rows: Vec::new(),
+            indexes: Vec::new(),
             loops: 0,
         };
         let params = w.params(params);
@@ -461,8 +464,7 @@ impl<'a> Writer<'a> {
         }
         let p = from[self.r.below(from.len())];
         let (base, more) = if row {
-            let (index, mask) = (self.get(Kind::Int), self.int(ITEMS_THERE - 1));
-            let index = self.write(Op::Bin(IntOp::And, index, mask), &[Kind::Int])[0];
+            let index = self.index();
             let before = [0, 8, -16][self.r.below(3)];
             let at = self.write(Op::Item { base: p, index, size: 40, more: before }, &[Kind::Addr])[0];
             (at, ITEMS as i32 - before)
@@ -487,14 +489,25 @@ impl<'a> Writer<'a> {
         }
     }
 
+    /// One that was used before, when it is still there, or a new one
+    fn index(&mut self) -> Val {
+        self.indexes.retain(|v| self.seen.contains(v));
+        if !self.indexes.is_empty() && self.r.once_in(2) {
+            return self.indexes[self.r.below(self.indexes.len())];
+        }
+        let (any, mask) = (self.get(Kind::Int), self.int(ITEMS_THERE - 1));
+        let index = self.one(Op::Bin(IntOp::And, any, mask), Kind::Int);
+        self.indexes.push(index);
+        index
+    }
+
     /// Items of a list of Int, whose address is a part of the instruction
     fn numbers(&mut self) {
         if self.lists.is_empty() {
             return;
         }
         let p = self.lists[self.r.below(self.lists.len())];
-        let (index, mask) = (self.get(Kind::Int), self.int(ITEMS_THERE - 1));
-        let index = self.write(Op::Bin(IntOp::And, index, mask), &[Kind::Int])[0];
+        let index = self.index();
         let at = if self.r.once_in(3) {
             let three = self.int(3);
             let by = self.write(Op::Bin(IntOp::Shl, index, three), &[Kind::Int])[0];

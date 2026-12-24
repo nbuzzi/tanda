@@ -5,26 +5,50 @@ use std::ptr;
 use tanda_ir::fake::{self, Fake};
 use tanda_ir::interp::Run;
 use tanda_ir::*;
+use tanda_x64::enc::*;
 use tanda_x64::{Image, PAGE};
 
-pub struct Loaded {
-    pub at: *mut u8,
+/// Pages with code, and after them pages that can only be read
+struct Pages {
+    at: *mut u8,
     size: usize,
+}
+
+// Nobody writes there any more.
+unsafe impl Send for Pages {}
+unsafe impl Sync for Pages {}
+
+impl Pages {
+    fn new(code: &[u8], begin: usize, constants: &[u8]) -> Pages {
+        let size = (begin + constants.len()).next_multiple_of(PAGE as usize);
+        unsafe {
+            let at = system::get(size);
+            ptr::copy_nonoverlapping(code.as_ptr(), at, code.len());
+            ptr::copy_nonoverlapping(constants.as_ptr(), at.add(begin), constants.len());
+            system::protect(at, begin, true);
+            if size > begin {
+                system::protect(at.add(begin), size - begin, false);
+            }
+            Pages { at, size }
+        }
+    }
+}
+
+impl Drop for Pages {
+    fn drop(&mut self) {
+        unsafe { system::give_back(self.at, self.size) };
+    }
+}
+
+pub struct Loaded {
+    pages: Pages,
     pub image: Image,
 }
 
 impl Loaded {
     pub fn new(image: Image) -> Loaded {
-        let begin = image.constants_at as usize;
-        let size = (begin + image.constants.len()).next_multiple_of(PAGE as usize);
-        unsafe {
-            let at = system::get(size);
-            ptr::copy_nonoverlapping(image.code.as_ptr(), at, image.code.len());
-            ptr::copy_nonoverlapping(image.constants.as_ptr(), at.add(begin), image.constants.len());
-            system::protect(at, begin, true);
-            system::protect(at.add(begin), size - begin, false);
-            Loaded { at, size, image }
-        }
+        let pages = Pages::new(&image.code, image.constants_at as usize, &image.constants);
+        Loaded { pages, image }
     }
 
     /// Calls what stands at `exports[export]` and gives its results, the status first.
@@ -36,17 +60,59 @@ impl Loaded {
         for (i, a) in args.iter().enumerate() {
             area.add(i).write(*a);
         }
-        let code: unsafe extern "sysv64" fn(*mut u8) -> u64 = std::mem::transmute(self.at.add(self.image.exports[export] as usize));
+        let code: unsafe extern "sysv64" fn(*mut u8) -> u64 = std::mem::transmute(self.pages.at.add(self.image.exports[export] as usize));
         let status = code(context);
         let results = module.funcs[module.exports[export] as usize].results.len();
         [status].into_iter().chain((0..results - 1).map(|i| area.add(i).read())).collect()
     }
 }
 
-impl Drop for Loaded {
-    fn drop(&mut self) {
-        unsafe { system::give_back(self.at, self.size) };
-    }
+/// The functions of `ir::fake` for compiled code, each behind a few instructions that take everything that a caller may not count on:
+/// a stack that does not lie right stops the process, and every register that a call may lose is lost, and so is `area`.
+pub struct Strict {
+    pages: Pages,
+    pub table: Vec<u64>,
+}
+
+const LOST: u64 = 0xdead_dead_dead_dead;
+
+pub fn strict() -> &'static Strict {
+    static ALL: std::sync::OnceLock<Strict> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| {
+        let mut a = Asm::default();
+        let mut places = Vec::new();
+        for (function, about) in fake::table().iter().zip(abi::TABLE) {
+            a.align(16);
+            places.push(a.at());
+            let right = a.label();
+            a.lea(RAX, Rm::At(RSP, 8));
+            a.test4_imm(Rm::Reg(RAX), 15);
+            a.jcc(E, right);
+            a.trap();
+            a.here(right);
+            a.push(RDI);
+            a.imm(RAX, *function as usize as i64);
+            a.call_to(Rm::Reg(RAX));
+            a.pop(RDI);
+            a.imm(R10, LOST as i64);
+            if !about.more_results {
+                for i in 0..abi::LEAST_AREA as i32 {
+                    a.store(Rm::At(RDI, abi::AREA + 8 * i), R10);
+                }
+            }
+            for r in [RAX, RDX].into_iter().skip(about.results.len()).chain([RCX, RSI, RDI, R8, R9, R11]) {
+                a.mov(r, Rm::Reg(R10));
+            }
+            for x in 0..16 {
+                a.bits_in(x, R10);
+            }
+            a.ret();
+        }
+        a.fill(&[], 0);
+        let pages = Pages::new(&a.code, a.code.len().next_multiple_of(PAGE as usize), &[]);
+        let table = places.iter().map(|p| pages.at as u64 + u64::from(*p)).collect();
+        Strict { pages, table }
+    })
 }
 
 #[cfg(unix)]
@@ -114,6 +180,7 @@ pub fn compare(module: &Module, loaded: &Loaded, func: usize, args: &[u64]) -> R
     };
     let want = seen(&mut fake, kinds, &results);
     let mut fake = Fake::new(module, STEPS);
+    *fake.word(abi::FUNCTIONS) = strict().table.as_ptr() as u64;
     let results = unsafe { loaded.call(module, fake.context(), func, args) };
     let got = seen(&mut fake, kinds, &results);
     if want == got {
