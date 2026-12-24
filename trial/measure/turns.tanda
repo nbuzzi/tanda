@@ -1,0 +1,25 @@
+// A loop that asks an engine 60 times a second. Says how late its turns are, in milliseconds. The number after -- is the seconds.
+use "messages.tanda";
+use "engine.tanda";
+
+needs lib("./libengine.so")
+
+let seconds = args()[0].int();
+let engine = open_engine();
+send(engine, add_source(1, 1, 1, "Camera"));
+send(engine, show_source(2, 1, true));
+send(engine, start_stream(3, 6000, 60, "somewhere"));
+let mut late: [Float] = [];
+let mut heard = 0;
+let from = clock();
+for i in 1..=seconds * 60 {
+  heard += news(engine).len();
+  let next = from + i.float() / 60.0;
+  wait(max(0.0, next - clock()));
+  late.push((clock() - next) * 1000.0);
+}
+let took = clock() - from;
+engine_close(engine);
+let sorted = late.sort();
+let at = |part: Float| sorted[(part * (sorted.len() - 1).float()).round()].fixed(3);
+{turns: late.len(), seconds: took.fixed(3), events: heard, median: at(0.5), p99: at(0.99), worst: at(1.0)}

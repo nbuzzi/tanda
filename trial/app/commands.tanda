@@ -1,0 +1,40 @@
+// What the user can type.
+enum Command {
+  Go,
+  End,
+  Show(Str),
+  Gain(Int, Float),
+  Mute(Int, Bool),
+  Address(Str),
+  Status,
+  Wait(Float),
+  Quit,
+  Wrong(Str),
+}
+
+fn command(line: Str) -> Command {
+  let words = line.words();
+  let made = try {
+    match words.first().or("") {
+      "start" => Command::Go,
+      "stop" => Command::End,
+      "scene" => Command::Show(words[1]),
+      "gain" => Command::Gain(words[1].int(), words[2].float()),
+      "mute" => Command::Mute(words[1].int(), true),
+      "unmute" => Command::Mute(words[1].int(), false),
+      "address" => Command::Address(words[1]),
+      "status" => Command::Status,
+      "wait" => Command::Wait(words[1].float()),
+      "quit" => Command::Quit,
+      other => Command::Wrong(f"unknown command {other}"),
+    }
+  };
+  match made { Ok(c) => c, Err(e) => Command::Wrong(f"{line}: {e}") }
+}
+
+test "commands" {
+  assert command("gain 2 0.5") == Command::Gain(2, 0.5);
+  assert command("  start ") == Command::Go;
+  assert command("dance") == Command::Wrong("unknown command dance");
+  match command("gain two") { Command::Wrong(e) => { assert e.starts_with("gain two: "); }, _ => { assert false; } }
+}

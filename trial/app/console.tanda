@@ -1,0 +1,38 @@
+// Lines that the user types while the program goes on. `stdin()` gives everything at the end of the input, which is too late here, so
+// this asks the C library of Linux whether something is there, and reads only then.
+extern "libc.so.6" {
+  fn poll(what: out bytes, count: u64, milliseconds: i32) -> i32;
+  // `read` is a builtin of Tanda, so the function of C with this name cannot be declared. This one is the same: 0 is its number.
+  fn syscall(number: i64, file: i32, to: out bytes, room: u64) -> i64;
+}
+
+struct Input { rest: Bytes, open: Bool, lines: [Str] }
+
+fn first_input() -> Input { Input { rest: "".bytes(), open: true, lines: [] } }
+
+// Whole lines out of what has come. The rest waits, also when it ends in the middle of a letter.
+fn with_bytes(input: Input, more: Bytes) -> Input {
+  let all = input.rest + more;
+  let end = all.list().enumerate().filter(|p| p.1 == 10).last().map(|p| p.0 + 1).or(0);
+  Input { rest: all[end..], lines: input.lines + all[..end].text().lines(), open: input.open }
+}
+
+// What was typed since the last time. It never waits.
+fn look(input: Input) -> Input {
+  if !input.open { return input; }
+  // struct pollfd: i32 file 0, i16 POLLIN 1, i16 answer
+  let mut what = 0.bytes_le(4) + 1.bytes_le(2) + 0.bytes_le(2);
+  if poll(what, 1, 0) < 1 { return input; }
+  let mut to = "\0".repeat(4096).bytes();
+  let size = syscall(0, 0, to, 4096);
+  if size < 1 { return Input { open: false, ..input }; }
+  with_bytes(input, to[..size])
+}
+
+test "lines that come in pieces" {
+  let a = with_bytes(first_input(), "start\nsce".bytes());
+  assert a.lines == ["start"] && a.rest == "sce".bytes();
+  let b = with_bytes(Input { lines: [], ..a }, "ne ñ".bytes()[..4]);
+  assert b.lines == [];
+  assert with_bytes(b, "ñ\n".bytes()[1..]).lines == ["scene ñ"];
+}

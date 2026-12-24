@@ -1,0 +1,28 @@
+// 100,000 turns of the app without waiting, and a line at each 10,000, where measure.py looks at the memory.
+use "messages.tanda";
+use "engine.tanda";
+use "settings.tanda";
+use "state.tanda";
+
+needs lib("./libengine.so"), write("settings.json")
+
+let engine = open_engine();
+let set = first_settings();
+let mut state = first_state();
+send(engine, add_source(1, 1, 1, "Camera"));
+send(engine, show_source(2, 1, true));
+send(engine, start_stream(3, 6000, 60, "somewhere"));
+let mut n = 3;
+for i in 1..=100000 {
+  let failed = try {
+    n += 1;
+    send(engine, set_level(n, 1, (i % 100).float() / 100.0, false));
+    state = news(engine).fold(state, |s, m| after(s, m.event));
+    status(state, set);
+    if i % 1000 == 0 { send(engine, show_source(n, 77, true)); }
+  };
+  if i % 1000 == 0 { store_settings("settings.json", Settings { kbit: 1000 + i / 1000, ..set }); }
+  if i % 10000 == 0 { print(f"{i}"); }
+}
+engine_close(engine);
+state.frames
