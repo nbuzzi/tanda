@@ -81,3 +81,17 @@ struct Row { a: Int }
 ("".split(",").len(), "".words().len())
 --- 0
 [1,0]
+
+=== a sum with a side that never gives a value
+fn a() -> Str { "a" + { return "b"; } }
+fn b() -> Str { { return "é"; } + "a" + "c" }
+fn c() -> [Int] { [1] + { return [2]; } + [3] }
+fn d() -> Str { let mut s = "a"; s += "b" + { return s; }; s }
+fn e() -> Int { { return 1; } + { return 2; } }
+fn f() -> Str { "a" + (("b" + { return "c"; }) + "d") }
+fn g() -> Int { "é".bytes() + { return 7; }; 8 }
+let mut out = [];
+for w in ["x", "y", "z"] { out.push("<" + (if w == "y" { continue } else { w }) + ">" + if w == "z" { break } else { "" }); }
+(a(), b(), c(), d(), e(), f(), g(), out)
+--- 0
+["b","é",[2],"a",1,"c",7,["<x>"]]

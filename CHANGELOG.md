@@ -47,3 +47,4 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - Functions can have type parameters: `fn largest<T>(xs: [T]) -> Option<T> { ... }`. The checker finds out what the body needs of a `T`, such as an order, and says it at a call that does not have it. Bounds such as `T: PartialOrd`, `where` and lifetimes are accepted and do nothing,
   and `F: Fn(T) -> U` is the type of a function. New code C025, for copies without end.
 - Structs and enums can have operators: with `fn add(self, o: Vec2) -> Vec2` in its `impl`, `a + b` and `a += b` work, and `sub`, `mul`, `div` and `neg` stand for `-`, `*`, `/` and the minus sign. `impl Add for Vec2 { type Output = Vec2; ... }` is accepted.
+- `"a" + { return x; }`, a sum of texts, lists or Bytes with a side that never gives a value, no longer ends `tanda` with a stack overflow.
