@@ -39,11 +39,14 @@ pub fn is_runtime(mark: &[u8]) -> Result<(), String> {
     if mark == MARK_TEXT.as_bytes() {
         return Ok(());
     }
-    let version = |mark: &[u8]| String::from_utf8_lossy(mark).split_whitespace().last().unwrap_or("").to_string();
-    if mark.get(KIND) == Some(&PROGRAM) {
+    let text = std::str::from_utf8(mark).ok().and_then(|text| text.strip_suffix('\n'));
+    // It is shown, so it has to look like one.
+    let shown = |text: &&str| text.starts_with("tanda ") && text.len() < 64 && text.bytes().all(|b| b == b' ' || b.is_ascii_graphic());
+    let text = text.filter(shown).ok_or("it is not tanda")?;
+    if text.as_bytes().get(KIND) == Some(&PROGRAM) {
         return Err("it is already a built program".into());
     }
-    Err(format!("it is tanda {}, and this is {}", version(mark), env!("CARGO_PKG_VERSION")))
+    Err(format!("it is tanda {}, and this is {}", text.rsplit(' ').next().unwrap_or(""), env!("CARGO_PKG_VERSION")))
 }
 
 /// None when this is `tanda` itself. Otherwise the program has run, and this is its exit code.
@@ -102,7 +105,7 @@ fn start(pack: Arc<Pack>) -> i32 {
         };
     }
     let set = Settings { args, root, ..pack.set.clone() };
-    let job = crate::job(&pack.name);
+    let job = crate::job(&pack.name, Cut::No);
     let mode = run::Mode { stdin: true, live: Some(crate::live), built: true, ..Default::default() };
     let report = run::run(&script, &set, mode, &job, |value| Ok(output::Shown::new(value)));
     crate::unless_stopped(&job);
@@ -120,6 +123,9 @@ fn root(own: bool) -> std::io::Result<PathBuf> {
         return std::path::absolute(".");
     }
     let file = std::env::current_exe()?;
+    // Linux gives the file itself, and Windows the link by which it was started.
+    #[cfg(windows)]
+    let file = file.canonicalize().unwrap_or(file);
     Ok(file.parent().unwrap_or(Path::new(".")).to_path_buf())
 }
 
@@ -287,6 +293,10 @@ mod tests {
         assert!(is_runtime(b"tanda runtime 1 9.9.9\n").unwrap_err().contains("it is tanda 9.9.9"));
         assert!(is_runtime(b"tanda Puntime 1 0.2.0\n").unwrap_err().contains("already"));
         assert!(is_runtime(b"").is_err());
+        // Nothing of a strange file reaches the terminal.
+        for odd in [&b"tanda runtime 1 \x1b[2J\n"[..], &[b"tanda runtime 1 ".as_slice(), &[b'9'; 200]].concat(), b"something 1.0"] {
+            assert_eq!(is_runtime(odd), Err("it is not tanda".into()));
+        }
     }
 
     /// The words come from the host. When they change there, this has to change too.

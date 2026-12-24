@@ -99,7 +99,9 @@ You need the file of `tanda` for that system, with the same version as yours. Th
 tanda build total.tanda -o total --target windows-x64 --runtime ./tanda.exe
 ```
 
-The systems are `windows-x64`, `linux-x64` and `linux-arm64`. `tanda` looks at the format, the processor and the version of that file, and never downloads one. It cannot know who made the file, so take only one that you trust.
+The systems are `windows-x64`, `linux-x64` and `linux-arm64`. `tanda` looks at the format, the processor and the version of that file, and never downloads one. It refuses a copy that is cut, but it cannot know who made the file, so take only one that you trust.
+
+Write the folders of `--allow-read` and `--allow-write` as the other system reads them. Relative ones such as `../data` are right for both.
 
 A file for Linux that was made on Windows has to be allowed to run first: `chmod +x total`. It needs a system with a glibc at least as new as that of the `tanda` it was made with. There is no file for macOS yet.
 

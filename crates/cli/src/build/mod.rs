@@ -10,6 +10,7 @@ use crate::pack::{Noted, Pack, SECTION};
 use crate::run::{self, Failure, Problem, Script};
 use image::Target;
 use resources::{About, Icon};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use tanda_core::{Diag, Effect, Error, Need, Sources, Span};
 use tanda_host::Project;
@@ -67,12 +68,14 @@ pub fn build(script: &Script, set: &Settings) -> Result<Made, Wrong> {
     let used = files.found.iter().map(|f| set.root.join(&f.name));
     not_over(&out, keep.chain(used).chain(std::env::current_exe()))?;
 
+    let folders = |list: &[PathBuf]| list.iter().map(|folder| folder_there(folder, target)).collect::<Result<Vec<_>, _>>();
+    let may = Settings { read: folders(&set.read)?, write: folders(&set.write)?, ..set.clone() };
     let pack = Pack {
         name: name.into(),
         version: set.build.version.clone().unwrap_or_default(),
         console: !set.build.no_console,
         own_folder: set.build.own_folder,
-        set: set.clone(),
+        set: may,
         text: script.text.clone(),
         main: sources.name(0).into(),
         files: files.found,
@@ -80,7 +83,7 @@ pub fn build(script: &Script, set: &Settings) -> Result<Made, Wrong> {
     let version = Some(pack.version.as_str()).filter(|v| !v.is_empty()).unwrap_or("0.0.0");
     let about = About { icon, name, version, numbers: numbers.unwrap_or_default(), file };
     let image = join(runtime, target, pack.bytes()?, &about, pack.console).map_err(|why| format!("this runtime cannot be used: {why}"))?;
-    write(&out, &image).map_err(|e| format!("{}: {e}", out.display()))?;
+    write(&out, &image).map_err(|why| format!("{}{why}", out.display()))?;
 
     let mut notes = without_permission(&needs, set);
     if cfg!(windows) && !target.is_windows() {
@@ -150,9 +153,21 @@ fn not_over(out: &Path, all: impl Iterator<Item = PathBuf>) -> Result<(), String
     }
 }
 
+/// A folder that was allowed, as the system of the built program reads it. On Linux `\` is a letter like others.
+fn folder_there(folder: &Path, target: Target) -> Result<PathBuf, String> {
+    if !cfg!(windows) || target.is_windows() {
+        return Ok(folder.into());
+    }
+    if let Some(std::path::Component::Prefix(_)) = folder.components().next() {
+        return Err(format!("{} names a drive, and Linux has no drives: write a path of that system", folder.display()));
+    }
+    Ok(folder.to_str().ok_or(format!("the path {} is not valid text", folder.display()))?.replace('\\', "/").into())
+}
+
 /// One to four numbers, as Windows keeps them
 fn version(text: &str) -> Result<[u16; 4], String> {
-    let numbers: Option<Vec<u16>> = text.split('.').map(|n| n.parse().ok().filter(|_| n.bytes().all(|c| c.is_ascii_digit()))).collect();
+    let numbers: Option<Vec<u16>> =
+        text.split('.').map(|n| n.parse().ok().filter(|_| n.len() <= 5 && n.bytes().all(|c| c.is_ascii_digit()))).collect();
     let numbers = numbers
         .filter(|list| list.len() <= 4)
         .ok_or(format!("--app-version needs up to four numbers to 65535, such as 1.2.3, and not {text}"))?;
@@ -179,16 +194,34 @@ fn join(mut runtime: Vec<u8>, target: Target, pack: Vec<u8>, about: &About, cons
     Ok(exe.finish())
 }
 
-/// Through another file beside it, so that there is never half a program.
-fn write(out: &Path, image: &[u8]) -> std::io::Result<()> {
+/// Through another file beside it, so that there is never half a program. The error comes behind the name of the file.
+fn write(out: &Path, image: &[u8]) -> Result<(), String> {
     let mut name = out.file_name().unwrap_or_default().to_os_string();
     name.push(format!(".{}.tmp", std::process::id()));
     let new = out.with_file_name(name);
-    let done = std::fs::write(&new, image).and_then(|()| may_run(&new)).and_then(|()| std::fs::rename(&new, out));
+    let made = std::fs::write(&new, image).and_then(|()| may_run(&new)).map_err(|e| format!(": {e}"));
+    let done = made.and_then(|()| replace(&new, out));
     if done.is_err() {
         let _ = std::fs::remove_file(&new);
     }
     done
+}
+
+fn replace(new: &Path, out: &Path) -> Result<(), String> {
+    // Windows keeps the file of a program while it runs. A virus scanner and a program that has just ended hold it for a moment too.
+    let mut again = if cfg!(windows) { 20 } else { 0 };
+    loop {
+        match std::fs::rename(new, out) {
+            Err(e) if e.kind() == ErrorKind::PermissionDenied && out.is_file() => {
+                if again == 0 {
+                    return Err(format!(" cannot be replaced: it is running, or it may only be read ({e})"));
+                }
+                again -= 1;
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            done => return done.map_err(|e| format!(": {e}")),
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -233,9 +266,29 @@ mod tests {
     fn versions() {
         assert_eq!(version("1.2.3"), Ok([1, 2, 3, 0]));
         assert_eq!(version("65535"), Ok([65535, 0, 0, 0]));
-        for bad in ["", "1.", "1.2.3.4.5", "65536", "+1", "1.2-beta", "v1"] {
+        for bad in ["", "1.", "1.2.3.4.5", "65536", "+1", "1.2-beta", "v1", "000001"] {
             assert!(version(bad).is_err(), "{bad}");
         }
+    }
+
+    /// What Windows writes with `\` is a folder on Linux too, and a drive is none.
+    #[cfg(windows)]
+    #[test]
+    fn folders_for_linux() {
+        let set = |folder: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            let runtime = dir.path().join("tanda");
+            std::fs::write(&runtime, elf::tests::small(built::MARK_TEXT.as_bytes(), 62)).unwrap();
+            let order = crate::args::Order { out: Some(dir.path().join("a")), runtime: Some(runtime), ..Default::default() };
+            let set = Settings { read: vec![folder.into()], build: order, ..Settings::default() };
+            let script = Script { text: "1".into(), file: None, pack: None };
+            build(&script, &set).map(|made| {
+                let bytes = image::section(&mut image::of_bytes(&std::fs::read(made.file).unwrap()), SECTION).unwrap();
+                Pack::read(&bytes).unwrap().set.read
+            })
+        };
+        assert!(matches!(set("..\\a\\b"), Ok(read) if read == [PathBuf::from("../a/b")] && read[0].to_str() == Some("../a/b")));
+        assert!(matches!(set("C:\\a"), Err(Wrong::Other(why)) if why.contains("Linux has no")));
     }
 
     /// The runtimes of both systems, from the same parts. The real ones are in tests/binary/build.rs.

@@ -245,6 +245,58 @@ fn a_clean_stop_has_its_own_name() {
     assert!(dir.path().join("a").exists() && !dir.path().join("b").exists());
 }
 
+/// Its user has no `--all`, so the list is whole.
+#[cfg(unix)]
+#[test]
+fn a_stop_names_all_that_was_saved() {
+    let dir = project();
+    let code = "needs write\nfor i in 0..260 { write(f\"n{i}\", \"1\\n\") } save(); print(\"up\"); loop { wait(100) }";
+    let app = built(dir.path(), &["-e", code, "-o", "app", "--seconds", "0"]);
+    let mut child = Command::new(&app).current_dir(dir.path()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    assert!(Command::new("kill").args(["-TERM", &child.id().to_string()]).status().unwrap().success());
+    let text = String::from_utf8(child.wait_with_output().unwrap().stderr).unwrap();
+    assert!(!text.contains("--all") && text.lines().filter(|l| l.starts_with("+ n")).count() == 260, "{text}");
+}
+
+/// A link to the file counts as the file, on both systems.
+#[test]
+fn its_own_folder_through_a_link() {
+    let dir = project();
+    put(dir.path(), "name.txt", "beside");
+    let app = built(dir.path(), &["-e", "read(\"name.txt\")", "-o", "app", "--own-folder"]);
+    let other = tempfile::tempdir().unwrap();
+    let link = other.path().join("link").with_extension(std::env::consts::EXE_EXTENSION);
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&app, &link).unwrap();
+    // Windows allows links only to some users.
+    #[cfg(windows)]
+    if std::os::windows::fs::symlink_file(&app, &link).is_err() {
+        return;
+    }
+    let out = start(&link, other.path(), &[], "");
+    assert_eq!((out.code, out.out.as_str()), (0, "beside\n"), "{}", out.err);
+}
+
+/// Windows keeps the file of a running program, and who builds learns that.
+#[cfg(windows)]
+#[test]
+fn building_over_a_running_program_says_why_not() {
+    let dir = project();
+    let args = ["-e", "print(\"up\"); loop { wait(100) }", "-o", "app", "--seconds", "0"];
+    let app = built(dir.path(), &args);
+    let before = names(dir.path());
+    let mut child = Command::new(&app).current_dir(dir.path()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    let out = tanda(dir.path(), &[&["build"], &args[..]].concat());
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(out.code == 1 && out.err.contains("cannot be replaced: it is running"), "{}", out.err);
+    assert_eq!(names(dir.path()), before);
+}
+
 /// With a place for its errors it writes there, and no window waits for a click.
 #[cfg(windows)]
 #[test]

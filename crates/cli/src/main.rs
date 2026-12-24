@@ -127,8 +127,8 @@ fn unless_stopped(job: &Job) {
     }
 }
 
-/// `name` is what the user knows as the program that was stopped.
-fn job(name: &str) -> Arc<Job> {
+/// `name` is what the user knows as the program that was stopped, and `how` cuts the list of what it saved.
+fn job(name: &str, how: Cut) -> Arc<Job> {
     let name = name.to_string();
     let job = Arc::new(Job::default());
     let ours = job.clone();
@@ -142,7 +142,7 @@ fn job(name: &str) -> Arc<Job> {
                 Ok(()) if stays.saved.is_empty() => format!("{name}: stopped, no file was changed"),
                 Ok(()) => format!("{name}: stopped"),
             };
-            let more = output::stays(&stays, Cut::Command);
+            let more = output::stays(&stays, how);
             if !more.is_empty() {
                 text.push('\n');
                 text.push_str(&more);
@@ -192,7 +192,8 @@ fn live(line: &str) {
 
 /// `stdin` is false when the program itself came from there.
 fn run(script: &Script, set: &Settings, stdin: bool) -> Result<i32, Stop> {
-    let job = job("tanda");
+    let how = if set.all { Cut::No } else { Cut::Command };
+    let job = job("tanda", how);
     let end = if set.json {
         let report = run::run(script, set, run::Mode { plan: set.plan, stdin, ..Default::default() }, &job, output::data);
         unless_stopped(&job);
@@ -202,7 +203,7 @@ fn run(script: &Script, set: &Settings, stdin: bool) -> Result<i32, Stop> {
         let mode = run::Mode { plan: set.plan, stdin, live: Some(live), built: false };
         let report = run::run(script, set, mode, &job, |value| Ok(output::Shown::new(value)));
         unless_stopped(&job);
-        let (text, error) = output::text(&report, set.plan, if set.all { Cut::No } else { Cut::Command });
+        let (text, error) = output::text(&report, set.plan, how);
         show(&text);
         write(std::io::stderr(), &error);
         report.end.map(|_| ())
@@ -263,7 +264,7 @@ fn check(from: &Source, set: &Settings) -> Result<i32, Stop> {
 }
 
 fn test(script: &Script, set: &Settings) -> Result<i32, Stop> {
-    let job = job("tanda");
+    let job = job("tanda", Cut::Command);
     let done = run::tests(script, set, &job);
     unless_stopped(&job);
     match done {
@@ -276,7 +277,7 @@ fn test(script: &Script, set: &Settings) -> Result<i32, Stop> {
 }
 
 fn undo(set: &Settings) -> Result<i32, Stop> {
-    let job = job("tanda");
+    let job = job("tanda", Cut::Command);
     let done =
         run::guarded(|| run::undo(set, &job)).unwrap_or_else(|panic| Err(Error::new("R010", format!("error inside of tanda: {panic}"))));
     unless_stopped(&job);

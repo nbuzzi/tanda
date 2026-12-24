@@ -295,4 +295,5 @@ same. How it runs the program is not said and may change. [Decision 012](docs/de
 - Its output is not cut. Its messages name no options and do not speak of `undo`, and a stop is `NAME: stopped`. What `tanda undo` needs is written as always, into `.tanda/undo` of the project folder.
 - `--name` is what messages, windows and Windows call it, and without it the name of the file. `--app-version` is one to four numbers.
 - For Windows: `--icon FILE.ico`, and `--no-console` for a program without a console window. Such a program writes to its standard output and error when it was started with them. Otherwise its output is lost, and an error is shown in a window.
-- `--target windows-x64`, `linux-x64` or `linux-arm64` builds for another system, with `--runtime FILE`, the `tanda` of that system. It has to have the same version. Nothing is downloaded.
+- `--target windows-x64`, `linux-x64` or `linux-arm64` builds for another system, with `--runtime FILE`, the `tanda` of that system. It has to have the same version and to be whole. Nothing is downloaded. The folders that are
+  allowed are written as that system reads them. From Windows to Linux, `\` in them becomes `/`, and one with a drive is an error.
