@@ -320,9 +320,9 @@ fn what_is_not_allowed_names_its_option() {
     let ends = |e: Error, option: &str| {
         assert!(e.code == "R011" && e.msg.ends_with(&format!("; the option {option} allows it")) && !e.msg.contains('\n'), "{option}: {e}")
     };
-    ends(p.call("get", &["https://api.github.com/x"]).unwrap_err(), "--allow-net=api.github.com");
+    ends(p.call("get", &["https://api.github.com/x"]).unwrap_err(), "--allow-net=api.github.com:443");
     ends(p.call("get", &["http://localhost:8080/x"]).unwrap_err(), "--allow-net=localhost:8080");
-    ends(p.call("get", &["http://[::1]/x"]).unwrap_err(), "--allow-net=[::1]");
+    ends(p.call("get", &["http://[::1]/x"]).unwrap_err(), "--allow-net=[::1]:80");
     ends(p.call("env", &["HOME"]).unwrap_err(), "--allow-env=HOME");
     ends(p.run("exec", "git", &[]).unwrap_err(), "--allow-exec=git");
     ends(p.run("exec", "./my tool", &[]).unwrap_err(), "\"--allow-exec=./my tool\"");

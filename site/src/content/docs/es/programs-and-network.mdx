@@ -157,11 +157,11 @@ client.read_line()
 
 - `s.read(1000)` da lo que llegó, 1000 bytes como máximo, y nada al final. `s.read_line()` da una línea, y None al final. `s.write(x)` toma un texto o Bytes.
 - **`listen("8080")` es solo para programas de esta computadora.** Para todos los que llegan a ella, escribí `listen("0.0.0.0:8080")`, con lo mismo en `needs` y en `--allow-listen`. Con el puerto 0 lo elige el sistema.
-- Toda espera termina con el tiempo de la ejecución. `s.wait(5)` espera 5 segundos como máximo y dice si hay algo, sin error.
-- Lo que queda abierto se cierra al final, también después de un error. Una copia de `s` es la misma conexión. Una ejecución tiene como máximo 1000 cosas abiertas, así que cerrá lo que ya no necesitás.
+- Toda espera termina con el tiempo de la ejecución. `s.wait(5)` espera 5 segundos como máximo y dice si hay algo, sin error. `s.wait_line(5)` hace lo mismo para una línea entera.
+- Lo que queda abierto se cierra al final, también después de un error. Una copia de `s` es la misma conexión. Una ejecución tiene como máximo 1000 cosas abiertas, así que cerrá lo que ya no necesitás. Cuando está llena, `accept` espera un segundo y después es un error que `try` atrapa, y el visitante espera en la cola.
 - Lo que se envió queda enviado aunque el programa falle. Nada va cifrado.
 
-Varias conexiones a la vez son `par_map`, donde cada elemento puede tomar una detrás de otra:
+Varias conexiones a la vez son `par_map`, donde cada elemento puede tomar una detrás de otra. `s.wait_line(5)` cierra a quien no manda una línea entera en 5 segundos, y `try` evita que un visitante termine a los demás:
 
 ```tanda check
 needs listen("8080")
@@ -169,11 +169,14 @@ needs listen("8080")
 let server = listen("8080");
 (0..16).par_map(|_| {
   while server.wait(10) {
-    let s = server.accept();
-    while s.wait(5) {
-      match s.read_line() { Some(line) => s.write(f"{line.upper()}\n"), None => break }
+    if let Ok(s) = try { server.accept() } {
+      let talk = try {
+        while s.wait_line(5) {
+          match s.read_line() { Some(line) => s.write(f"{line.upper()}\n"), None => break }
+        }
+      };
+      s.close();
     }
-    s.close();
   }
 });
 ```
@@ -193,7 +196,7 @@ let mut visits = 0;
 loop {
   let s = server.accept();
   let visit = try {
-    if s.wait(5) {
+    if s.wait_line(5) {
       if let Some(name) = s.read_line() {
         append("visits.txt", f"{name}\n");
         save();
@@ -214,7 +217,7 @@ tanda --allow-listen=8080 --seconds 0 visits.tanda
 - `save()` no cierra nada: `server` y `s` siguen como antes.
 - El `try` evita que un mal visitante termine el servidor. `s.close()` importa: lo que no se cierra queda abierto, hasta 1000.
 - Ctrl+C cierra las conexiones y deshace lo que no se guardó.
-- Un visitante que manda media línea y después nada demora acá a todos los demás. `par_map`, como arriba, atiende a varios a la vez, pero `save()` no puede ir adentro.
+- Un visitante detrás de otro: uno lento demora acá a los demás, 5 segundos como máximo. `par_map`, como arriba, atiende a varios a la vez, pero `save()` no puede ir adentro.
 
 ### UDP
 

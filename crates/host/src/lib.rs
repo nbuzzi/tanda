@@ -585,8 +585,10 @@ impl LocalHost {
         let allowed = |url: &url::Url| {
             let (host, port) = net::place(url)?;
             if !self.allowed.net.has(|r| r.allows(&host, port)) {
-                let name = if url.port().is_some() { format!("{host}:{port}") } else { host };
-                return Err(not_allowed(format!("cannot reach {name}: the user has not allowed it"), Effect::Net, &name));
+                let name = if url.port().is_some() { format!("{host}:{port}") } else { host.clone() };
+                // Without a port the option would allow all of them, also to a database.
+                let option = format!("{host}:{port}");
+                return Err(not_allowed(format!("cannot reach {name}: the user has not allowed it"), Effect::Net, &option));
             }
             match declared.has(|r| r.allows(&host, port)) {
                 true => Ok(()),
