@@ -441,7 +441,7 @@ print(a == tone("noise", 440, 1));
 --- 0
 true
 false
-<Sound>
+["<Sound>"]
 
 === a test plays without a device | test
 needs sound
