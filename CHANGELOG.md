@@ -44,3 +44,4 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - `for i in [] { match i % 3 { 0 => { }, _ => { } } let v = if true { i } else { 3.5 }; }` is accepted, as with `[1]`: what a pattern or a type says about the result of `+ - * / %` is known for its operands too.
   **Breaking**, in rare programs: where nothing says yet whether a name is an Int or a Float, such a pattern can now make it an Int earlier, and with it what stands beside it in a list, `if` or `match`.
   A value that became a Float by a later `let x: Float = v;` can then stay an Int, whose `/` drops the rest, or the program is refused with C023 or C041. Write the type, as in `|a: Float, b: Float|`.
+- `"a" + { return x; }`, a sum of texts, lists or Bytes with a side that never gives a value, no longer ends `tanda` with a stack overflow.
