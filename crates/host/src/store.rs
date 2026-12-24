@@ -40,8 +40,8 @@ pub struct Entry {
     pub path: PathBuf,
     pub before: Was,
     pub after: Seal,
-    /// Someone else changed the path after the change of this run before
-    #[serde(skip)]
+    /// Someone else changed the path after the change of this run before, and `before` has what they wrote
+    #[serde(default)]
     foreign: bool,
 }
 
@@ -184,12 +184,19 @@ impl Run {
         for (path, kept) in puts {
             trouble::step().and_then(|_| disk::link_or_copy(path, &kept)).map_err(at(path))?;
         }
-        let known = self.known();
-        for entry in &mut plan {
+        let (known, mut seen) = (self.known(), HashSet::new());
+        // A path can come twice, a file that goes and then a folder, and only the first one begins with what was there.
+        for entry in plan.iter_mut().filter(|e| seen.insert(e.path.clone())) {
+            let before = entry.before.seal();
+            let ours = |seal: &Seal| {
+                let read = !matches!(before, Seal::File { hash: None, .. });
+                (read && seal.agrees(&before))
+                    || seal.holds(&root.join(&entry.path)).unwrap_or(false)
+                    || self.unread.get(&entry.path).is_some_and(|then| same(then, &before))
+            };
             // While a program runs it may have been that one, which is looked at when it has ended.
-            let other = self.running == 0 && known.get(&entry.path).is_some_and(|seal| !entry.before.seal().agrees(seal));
-            entry.foreign = other || self.edited.contains(&entry.path);
-            self.edited.remove(&entry.path);
+            let other = self.running == 0 && known.get(&entry.path).is_some_and(|seal| !ours(seal));
+            entry.foreign = self.edited.remove(&entry.path) || other;
             self.unread.remove(&entry.path);
         }
         self.journal.later.retain(|(path, _)| !plan.iter().any(|e| e.path == *path));
@@ -285,11 +292,11 @@ impl Run {
     }
 
     /// Right before a program or a library is started. What is not as the run knows it now was not done by that one, so it is not taken for
-    /// its work later. While another one runs, nobody can tell.
-    pub fn look_before(&mut self) {
+    /// its work later. Gives all paths that somebody else changed. While another one runs, nobody can tell, and it gives nothing.
+    pub fn look_before(&mut self) -> Option<Vec<PathBuf>> {
         self.running += 1;
         if self.running > 1 {
-            return;
+            return None;
         }
         for (path, seal) in self.known() {
             let full = self.root.join(&path);
@@ -311,6 +318,7 @@ impl Run {
                 _ => drop(self.edited.insert(path)),
             }
         }
+        Some(self.edited.iter().map(|path| self.root.join(path)).collect())
     }
 
     /// A program or library has ended: what it did to files of ours belongs to this run too.
@@ -560,9 +568,29 @@ pub fn undo<T>(root: &Path, look: impl FnOnce(&[Undone]) -> T) -> Result<T, Erro
     }
     let later = journal.later.iter().map(|(p, s)| (p.as_path(), s)).collect();
     let (states, changed) = compare(root, &journal.entries, &later);
+    let list = |paths: Vec<&Path>| paths.iter().take(10).map(|p| paths::shown(root, &root.join(p))).collect::<Vec<_>>().join(", ");
+    let mut why = vec![];
     if !changed.is_empty() {
-        let names: Vec<String> = changed.iter().take(10).map(|p| paths::shown(root, p)).collect();
-        return fail(format!("nothing was taken back, because this changed after the run: {}", names.join(", ")));
+        why.push(format!("this changed after the run: {}", list(changed.iter().map(PathBuf::as_path).collect())));
+    }
+    // Going back behind a change by hand would lose it, and only this run has what it was.
+    let foreign: Vec<&Entry> = journal.entries.iter().filter(|e| e.foreign).collect();
+    if !foreign.is_empty() {
+        let mut names: Vec<&Path> = foreign.iter().map(|e| e.path.as_path()).collect();
+        names.sort();
+        names.dedup();
+        why.push(format!("somebody else changed this during the run, and then the run changed it again: {}", list(names)));
+    }
+    if !why.is_empty() {
+        let copy = |e: &&Entry| match e.before {
+            Was::Kept { number, .. } => {
+                Some(format!("{} ({})", paths::shown(root, &run.join(number.to_string())), paths::shown(root, &root.join(&e.path))))
+            }
+            _ => None,
+        };
+        let copies: Vec<String> = foreign.iter().filter_map(copy).collect();
+        let kept = if copies.is_empty() { String::new() } else { format!("; what they wrote is here: {}", copies.join(", ")) };
+        return fail(format!("nothing was taken back, because {}{kept}", why.join(", and ")));
     }
     let damaged =
         |s: &&State| matches!(&s.before, Was::Kept { number, seal } if !seal.holds(&run.join(number.to_string())).unwrap_or(false));

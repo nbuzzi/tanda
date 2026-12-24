@@ -162,6 +162,8 @@ error nothing has changed. Before `exec` runs, or a function of a library, pendi
 started program did itself stays done, and the output says so. A file that another program changed in the meantime is not overwritten: R010. `tanda undo` takes back the last run that
 wrote, when the files are still as it left them. What a started program changes in files of the run belongs to the run. While the program runs, an edit by somebody else cannot be told apart from that; between
 two programs it can, and `tanda undo` refuses such a file. That also holds for a program that goes on in the background after it has ended for Tanda, when it writes between two others.
+When the run itself changes such a file again, after it has read it, `tanda undo` refuses too, and says where the text of the other one is. A run that has read only what was there before that change does not
+overwrite it: R010.
 
 Text files keep their BOM (UTF-8 or UTF-16) and their line ends. A file that is not valid text is refused by `read`, with the name of `read_bytes`, and never rewritten through a guess.
 
