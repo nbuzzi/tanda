@@ -23,6 +23,21 @@ pub const MOST_PARTS: usize = 16;
 /// What `enter` leaves free on the stack for the frame of a function and for the runtime
 pub const STACK_ROOM: usize = 1 << 20;
 
+/// The two results of a function of the runtime, in rax and rdx
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Pair {
+    pub a: u64,
+    pub b: u64,
+}
+
+/// What stands in the table: the context, then the arguments. It unwinds only into who called it from Rust, such as an interpreter of the IR,
+/// and leaves compiled code in its own way (docs/ir.md, "When it cannot go on").
+#[cfg(target_arch = "x86_64")]
+pub type Function = unsafe extern "sysv64-unwind" fn(*mut u8, u64, u64, u64, u64, u64) -> Pair;
+#[cfg(not(target_arch = "x86_64"))]
+pub type Function = unsafe extern "C-unwind" fn(*mut u8, u64, u64, u64, u64, u64) -> Pair;
+
 pub struct Rt {
     pub name: &'static str,
     /// The fixed ones
@@ -34,7 +49,7 @@ pub struct Rt {
     pub more_results: bool,
     /// The first result is a status, and with 1 the error is in the context.
     pub fails: bool,
-    /// Positions of arguments that it takes. All others are borrowed.
+    /// Positions of arguments that it takes, with status 1 too. All others are borrowed.
     pub takes: &'static [u8],
     /// It depends on nothing but its arguments and what they point to, and changes nothing that can be seen.
     pub plain: bool,
@@ -94,10 +109,20 @@ pub const TABLE: &[Rt] = &[
         &[0],
     ),
     takes(fails(rt("list_extend", &[Ptr, Ptr, Int], &[Int, Ptr], "(list, other, site) adds the items. Costs the other one")), &[0]),
-    fails(rt("list_range", &[Int, Int, Int, Int], &[Int, Ptr], "(block, from, to, site) of Int. Costs the result")),
+    fails(rt(
+        "list_range",
+        &[Int, Int, Int, Int, Int],
+        &[Int, Ptr],
+        "(block, from, to, site, costs) of Int. Costs the result, or 0: nothing",
+    )),
     // Texts. Bytes are texts too, whose marks say nothing.
     takes(fails(rt("text_add", &[Ptr, Ptr, Int], &[Int, Ptr], "(text, other, site) in place when it can. Costs the other one")), &[0]),
-    more(fails(rt("text_join", &[Int, Int], &[Int, Ptr], "(costs, site, texts) 0: costs all but the first, 1: costs the result"))),
+    more(fails(rt(
+        "text_join",
+        &[Int, Int, Int],
+        &[Int, Ptr],
+        "(how many, costs, site, texts) 0: costs all but the first, 1: costs the result, 2: costs all",
+    ))),
     plain(rt("text_equal", &[Ptr, Ptr], &[Bool], "without cost, for patterns")),
     rt("next_char", &[Ptr, Int], &[Ptr, Int], "(text, position in bytes) a text of one character and the next position, or null"),
     // Any type. Its components follow.
@@ -111,7 +136,7 @@ pub const TABLE: &[Rt] = &[
     more(rt("same", &[Int], &[Bool], "(type, a, b) `==` without cost, for patterns")),
     more(rt("show", &[Int], &[Ptr], "(type, value) the text in an f-string, without cost")),
     more(fails(rt("format", &[Int, Ptr, Int], &[Int, Ptr], "(type, format, site, value) with what stands after `:`"))),
-    rt("print", &[Ptr], &[], "one line"),
+    more(fails(rt("print", &[Int, Int], &[Int], "(type, site, value) one line. Costs the value"))),
     plain(rt("float_rem", &[Int, Int], &[Int], "(bits, bits) `%` of Float")),
     // Everything that works on values of the interpreter until it has code of its own
     gives_more(more(fails(rt("call", &[Int, Int], &[Int], "(call, site, arguments) gives the result. Costs what SPEC.md says")))),
