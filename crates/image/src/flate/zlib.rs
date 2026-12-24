@@ -1,5 +1,5 @@
 //! The wrapper of zlib (RFC 1950): two bytes in front of deflate data, and the Adler-32 of the plain data behind it.
-use super::{adler32, inflate_part};
+use super::{adler32, deflate, inflate_part};
 use crate::{broken, count, Error};
 
 /// Unpacks zlib data. The header and the checksum are checked, nothing may follow, and more than `limit` bytes is `Error::Limit`.
@@ -26,4 +26,12 @@ pub fn decode(data: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
         return broken(format!("the zlib data has {} after its end", count(rest.len() - used - 4, "byte")));
     }
     Ok(out)
+}
+
+/// Packs `data` as zlib data: the header for a window of 32768 bytes, deflate, and the Adler-32 of `data`.
+pub fn encode(data: &[u8]) -> Vec<u8> {
+    let mut out = vec![0x78, 0x9C];
+    out.extend_from_slice(&deflate(data));
+    out.extend_from_slice(&adler32(data).to_be_bytes());
+    out
 }

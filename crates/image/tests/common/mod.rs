@@ -86,3 +86,9 @@ impl BitWriter {
         self
     }
 }
+
+/// Bytes like the rows of a picture: slopes, flat parts and a little noise.
+pub fn like_a_picture(n: usize, seed: u64) -> Vec<u8> {
+    let mut random = Random(seed);
+    (0..n).map(|i| if random.below(9) == 0 { random.below(256) as u8 } else { ((i / 4) % 64 + (i % 4) * 40) as u8 }).collect()
+}
