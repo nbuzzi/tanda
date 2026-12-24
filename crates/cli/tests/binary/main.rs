@@ -546,6 +546,23 @@ mod signals {
         assert_eq!(session.end(), 0);
     }
 
+    /// `nohup` starts a program so that it does not hear of the end of the terminal.
+    #[test]
+    fn a_run_under_nohup_outlives_its_terminal() {
+        let dir = project();
+        let code = "needs write\nwrite(\"up\", \"\"); save(); while !exists(\"go\") { wait(0.01); }\n7";
+        let mut quiet = Command::new("sh");
+        quiet.args(["-c", "trap '' HUP; exec \"$0\" \"$@\"", env!("CARGO_BIN_EXE_tanda"), "--seconds", "0", "-e", code]);
+        let child = quiet.current_dir(dir.path()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        wait_for(&dir.path().join("up"));
+        signal(&child, "-HUP");
+        std::thread::sleep(Duration::from_millis(300)); // it would end in this time, and a slow computer only finds less
+        std::fs::write(dir.path().join("go"), "").unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+        assert!(String::from_utf8_lossy(&out.stdout).starts_with("7\n"));
+    }
+
     /// Two files that only change together, and the run is killed at any moment.
     #[test]
     fn a_killed_run_leaves_whole_files_and_undo_works() {

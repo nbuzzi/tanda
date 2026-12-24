@@ -100,15 +100,32 @@ fn on_stop(f: impl Fn() + Send + Sync + 'static) {
     };
     #[cfg(windows)]
     let closed = first.clone();
+    #[cfg(unix)]
+    let quiet = ignores_hangup();
     // Without it the process ends at once, which is the usual behavior.
     let _ = ctrlc::set_handler(move || {
         if !first() {
             std::process::exit(130);
         }
     });
+    #[cfg(unix)]
+    if quiet {
+        // SAFETY: no pointer is given, and no code of this program runs for the signal.
+        unsafe { libc::signal(libc::SIGHUP, libc::SIG_IGN) };
+    }
     // The system asks the last one first.
     #[cfg(windows)]
     closing::on_close(closed);
+}
+
+/// Was this process started so that the end of the terminal does not end it, as with `nohup`? `ctrlc` would undo that.
+#[cfg(unix)]
+fn ignores_hangup() -> bool {
+    // SAFETY: a `sigaction` may be all zeros. The call changes nothing and only writes into this one.
+    unsafe {
+        let mut now: libc::sigaction = std::mem::zeroed();
+        libc::sigaction(libc::SIGHUP, std::ptr::null(), &mut now) == 0 && now.sa_sigaction == libc::SIG_IGN
+    }
 }
 
 /// After a stop, the thread that waits for the run may be faster than the one that stopped it. That one has the last word.

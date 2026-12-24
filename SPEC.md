@@ -236,7 +236,7 @@ Written for a reader that pays for every word.
 - `--json` gives `{"ok":true,"value":...,"printed":[...],"changes":[...]}` or `{"ok":false,"errors":[{"code","line","column","msg","fix"}]}`. An error in a file that the program uses has its name in `file`, and others have no such field.
   After an error, `ran` and `saved` are there when they have something: names, and changes as in `changes`.
 - Exit code: 0 well, 1 error while running, 2 refused by the parser or checker, 130 stopped.
-- **A stop** is Ctrl+C or a signal to end (SIGTERM, SIGHUP), and on Windows also Ctrl+Break, closing the console, logging off and shutting down. Programs that were started are stopped, with those that they started. What was not saved is
+- **A stop** is Ctrl+C or a signal to end (SIGTERM, and SIGHUP unless it was ignored from the start, as with `nohup`), and on Windows also Ctrl+Break, closing the console, logging off and shutting down. Programs that were started are stopped, with those that they started. What was not saved is
   taken back, no temporary file stays, and a line on stderr says `tanda: stopped, no file was changed`, or `tanda: stopped` and what stays, as after an error. A second one ends the process at once: then `tanda undo` takes back what was not finished.
 
 ## 7. Limits
