@@ -526,3 +526,29 @@ fn printed_lines_are_handed_over_once() {
     p.host.print("three");
     assert_eq!(p.host.printed(), ["three"]);
 }
+
+/// What the program has put at a path is not on the disk yet, so the disk may have lost the folder since: each further write looks.
+#[test]
+fn a_file_that_is_written_again_gets_the_folder_that_someone_else_removed() {
+    type Do = (&'static str, &'static [&'static str]);
+    let again: [Do; 4] = [
+        ("write", &["d/new", "second"]),
+        ("append", &["d/new", " and second"]),
+        ("edit", &["d/new", "first", "second"]),
+        ("edit_all", &["d/new", "first", "second"]),
+    ];
+    for (name, args) in again {
+        let p = Project::new(&[("d/x", "x")]);
+        p.ok("write", &["d/new", "first"]);
+        fs::remove_dir_all(p.root.join("d")).unwrap();
+        p.ok(name, args);
+        assert_eq!(p.commit(), ["create d/new +1 -0"], "{name}");
+        assert!(p.disk("d/new").contains("second"), "{name}");
+    }
+    let p = Project::new(&[("d/x", "x")]);
+    p.ok("write", &["d/new", "first"]);
+    fs::remove_dir_all(p.root.join("d")).unwrap();
+    p.host.call("write_bytes", &[Value::str("d/new"), Value::Bytes(Arc::new(b"second".to_vec()))], &[]).unwrap();
+    assert_eq!(p.commit(), ["create d/new +1 -0"]);
+    assert_eq!(p.disk("d/new"), "second");
+}

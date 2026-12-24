@@ -306,13 +306,13 @@ impl Tree {
 
     /// As `write`, for who has asked `find` already.
     pub fn write_over(&mut self, path: &Path, bytes: Bytes, found: Found) -> Result<(), Error> {
+        // Where the disk has a file, it has its folders. A file that only the program has put there says nothing about the disk now.
+        if !matches!(found, Found::File(_)) || self.nodes.at(path).is_some() {
+            self.make_parents(path)?;
+        }
         let (from, moved) = match found {
-            // Where a file is, its folders are.
             Found::File(file) => (file.from, file.moved),
-            _ => {
-                self.make_parents(path)?;
-                (None, false)
-            }
+            _ => (None, false),
         };
         let len = bytes.len() as u64;
         self.set(path, What::File(Contents { data: Data::Memory(bytes), from, moved, time: disk::now(), len }))
