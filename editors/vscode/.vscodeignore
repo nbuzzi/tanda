@@ -1,10 +1,16 @@
 **
 !package.json
+!package.nls.json
+!package.nls.es.json
 !README.md
 !LICENSE
 !icon.png
 !language-configuration.json
 !snippets.json
+!snippets.es.json
+!l10n/*.json
+!walkthrough/*.md
 !dist/extension.js
+!dist/THIRD_PARTY.txt
 !dist/tanda.tmLanguage.json
 !dist/file-*.svg

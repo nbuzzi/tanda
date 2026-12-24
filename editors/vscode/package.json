@@ -1,63 +1,188 @@
 {
   "name": "tanda",
   "displayName": "Tanda",
-  "description": "Mistakes as you type, completion, and commands to run, plan, test and undo Tanda programs.",
+  "description": "%description%",
   "version": "0.2.0",
   "publisher": "tandalang",
   "license": "SEE LICENSE IN LICENSE",
   "homepage": "https://tandalang.dev",
-  "repository": { "type": "git", "url": "https://github.com/nbuzzi/tanda.git", "directory": "editors/vscode" },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nbuzzi/tanda.git",
+    "directory": "editors/vscode"
+  },
   "icon": "icon.png",
-  "engines": { "vscode": "^1.101.0" },
-  "categories": ["Programming Languages", "Snippets"],
+  "engines": {
+    "vscode": "^1.101.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Snippets",
+    "Formatters",
+    "Testing"
+  ],
   "main": "./dist/extension.js",
-  "activationEvents": [],
+  "activationEvents": [
+    "workspaceContains:**/*.tanda"
+  ],
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "Until you trust the folder there are only colors and snippets: the program tanda is not started.",
+      "description": "%untrusted%",
       "restrictedConfigurations": [
         "tanda.path",
         "tanda.permissions.exec",
         "tanda.permissions.net",
         "tanda.permissions.env",
         "tanda.permissions.read",
-        "tanda.permissions.write"
+        "tanda.permissions.write",
+        "tanda.permissions.readOnly"
       ]
     },
-    "virtualWorkspaces": { "supported": "limited", "description": "Only colors and snippets: tanda needs files on a disk." }
+    "virtualWorkspaces": {
+      "supported": "limited",
+      "description": "%virtual%"
+    }
   },
   "contributes": {
     "languages": [
       {
         "id": "tanda",
-        "aliases": ["Tanda"],
-        "extensions": [".tanda"],
+        "aliases": [
+          "Tanda"
+        ],
+        "extensions": [
+          ".tanda"
+        ],
         "configuration": "./language-configuration.json",
-        "icon": { "light": "./dist/file-light.svg", "dark": "./dist/file-dark.svg" }
+        "icon": {
+          "light": "./dist/file-light.svg",
+          "dark": "./dist/file-dark.svg"
+        }
       }
     ],
-    "grammars": [{ "language": "tanda", "scopeName": "source.tanda", "path": "./dist/tanda.tmLanguage.json" }],
-    "snippets": [{ "language": "tanda", "path": "./snippets.json" }],
+    "grammars": [
+      {
+        "language": "tanda",
+        "scopeName": "source.tanda",
+        "path": "./dist/tanda.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "tanda",
+        "path": "%snippets%"
+      }
+    ],
     "commands": [
-      { "command": "tanda.run", "title": "Run This File", "category": "Tanda", "icon": "$(play)", "enablement": "isWorkspaceTrusted" },
-      { "command": "tanda.plan", "title": "Show the Plan (Write Nothing)", "category": "Tanda", "icon": "$(diff)", "enablement": "isWorkspaceTrusted" },
-      { "command": "tanda.test", "title": "Run the Tests of This File", "category": "Tanda", "icon": "$(beaker)", "enablement": "isWorkspaceTrusted" },
-      { "command": "tanda.undo", "title": "Undo the Last Run", "category": "Tanda", "icon": "$(discard)", "enablement": "isWorkspaceTrusted" }
+      {
+        "command": "tanda.run",
+        "title": "%command.run%",
+        "category": "Tanda",
+        "icon": "$(play)",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "tanda.plan",
+        "title": "%command.plan%",
+        "category": "Tanda",
+        "icon": "$(diff)",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "tanda.test",
+        "title": "%command.test%",
+        "category": "Tanda",
+        "icon": "$(beaker)",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "tanda.undo",
+        "title": "%command.undo%",
+        "category": "Tanda",
+        "icon": "$(discard)",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "tanda.example",
+        "title": "%command.example%",
+        "category": "Tanda",
+        "icon": "$(new-file)"
+      },
+      {
+        "command": "tanda.walkthrough",
+        "title": "%command.walkthrough%",
+        "category": "Tanda"
+      },
+      {
+        "command": "tanda.restart",
+        "title": "%command.restart%",
+        "category": "Tanda",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "tanda.stop",
+        "title": "%command.stop%",
+        "category": "Tanda",
+        "enablement": "isWorkspaceTrusted"
+      }
     ],
     "menus": {
       "editor/title/run": [
-        { "command": "tanda.run", "when": "resourceLangId == tanda", "group": "navigation@1" },
-        { "command": "tanda.plan", "when": "resourceLangId == tanda", "group": "navigation@2" },
-        { "command": "tanda.test", "when": "resourceLangId == tanda", "group": "navigation@3" }
+        {
+          "command": "tanda.run",
+          "when": "resourceLangId == tanda && resourceScheme == file",
+          "group": "navigation@1"
+        },
+        {
+          "command": "tanda.plan",
+          "when": "resourceLangId == tanda && resourceScheme == file",
+          "group": "navigation@2"
+        },
+        {
+          "command": "tanda.test",
+          "when": "resourceLangId == tanda && resourceScheme == file",
+          "group": "navigation@3"
+        }
       ],
       "commandPalette": [
-        { "command": "tanda.run", "when": "editorLangId == tanda" },
-        { "command": "tanda.plan", "when": "editorLangId == tanda" },
-        { "command": "tanda.test", "when": "editorLangId == tanda" }
+        {
+          "command": "tanda.run",
+          "when": "editorLangId == tanda"
+        },
+        {
+          "command": "tanda.plan",
+          "when": "editorLangId == tanda"
+        },
+        {
+          "command": "tanda.test",
+          "when": "editorLangId == tanda"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "tanda.run",
+          "when": "resourceExtname == .tanda && resourceScheme == file",
+          "group": "5_tanda@1"
+        },
+        {
+          "command": "tanda.plan",
+          "when": "resourceExtname == .tanda && resourceScheme == file",
+          "group": "5_tanda@2"
+        },
+        {
+          "command": "tanda.test",
+          "when": "resourceExtname == .tanda && resourceScheme == file",
+          "group": "5_tanda@3"
+        }
       ]
     },
-    "mcpServerDefinitionProviders": [{ "id": "tanda.mcp", "label": "Tanda" }],
+    "mcpServerDefinitionProviders": [
+      {
+        "id": "tanda.mcp",
+        "label": "Tanda"
+      }
+    ],
     "configuration": {
       "title": "Tanda",
       "properties": {
@@ -65,58 +190,245 @@
           "type": "string",
           "default": "",
           "scope": "machine",
-          "markdownDescription": "The full path of the program `tanda`. Empty: it is looked for in `PATH`. A folder cannot set this, only you."
+          "markdownDescription": "%setting.path%"
         },
         "tanda.permissions.exec": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "default": [],
           "scope": "resource",
-          "markdownDescription": "Programs that a Tanda program may start, such as `git`. `*` allows all of them. Empty: none."
+          "markdownDescription": "%setting.permissions.exec%"
         },
         "tanda.permissions.net": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "default": [],
           "scope": "resource",
-          "markdownDescription": "Hosts that a Tanda program may ask over HTTP. `*` allows all of them. Empty: none."
+          "markdownDescription": "%setting.permissions.net%"
         },
         "tanda.permissions.env": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "default": [],
           "scope": "resource",
-          "markdownDescription": "Environment variables that a Tanda program may read. `*` allows all of them. Empty: none."
+          "markdownDescription": "%setting.permissions.env%"
         },
         "tanda.permissions.read": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "default": [],
           "scope": "resource",
-          "markdownDescription": "More folders that a Tanda program may read. The folder of the project is always allowed."
+          "markdownDescription": "%setting.permissions.read%"
         },
         "tanda.permissions.write": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "default": [],
           "scope": "resource",
-          "markdownDescription": "More folders that a Tanda program may write to. The folder of the project is allowed unless `#tanda.permissions.readOnly#` is on."
+          "markdownDescription": "%setting.permissions.write%"
         },
         "tanda.permissions.readOnly": {
           "type": "boolean",
           "default": false,
           "scope": "resource",
-          "markdownDescription": "A Tanda program writes nothing."
+          "markdownDescription": "%setting.permissions.readOnly%"
+        },
+        "tanda.codeLens": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "markdownDescription": "%setting.codeLens%"
+        },
+        "tanda.inlayHints.types": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "markdownDescription": "%setting.inlayHints.types%"
         }
       }
-    }
+    },
+    "configurationDefaults": {
+      "[tanda]": {
+        "editor.defaultFormatter": "tandalang.tanda",
+        "editor.insertSpaces": true,
+        "editor.tabSize": 2,
+        "editor.detectIndentation": false
+      }
+    },
+    "taskDefinitions": [
+      {
+        "type": "tanda",
+        "required": [
+          "command",
+          "file"
+        ],
+        "properties": {
+          "command": {
+            "type": "string",
+            "enum": [
+              "run",
+              "plan",
+              "check",
+              "test"
+            ],
+            "enumDescriptions": [
+              "%task.run%",
+              "%task.plan%",
+              "%task.check%",
+              "%task.test%"
+            ],
+            "description": "%task.command%"
+          },
+          "file": {
+            "type": "string",
+            "description": "%task.file%"
+          },
+          "only": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "%task.only%"
+          }
+        }
+      }
+    ],
+    "problemMatchers": [
+      {
+        "name": "tanda",
+        "label": "%matcher.check%",
+        "owner": "tanda",
+        "source": "tanda",
+        "severity": "error",
+        "applyTo": "closedDocuments",
+        "fileLocation": [
+          "autoDetect",
+          "${workspaceFolder}"
+        ],
+        "pattern": {
+          "regexp": "^(.+?):(\\d+):(\\d+): ([PC]\\d{3}) (.*)$",
+          "file": 1,
+          "line": 2,
+          "column": 3,
+          "code": 4,
+          "message": 5
+        }
+      },
+      {
+        "name": "tanda-run",
+        "label": "%matcher.run%",
+        "owner": "tanda-run",
+        "source": "tanda",
+        "severity": "error",
+        "applyTo": "allDocuments",
+        "fileLocation": [
+          "autoDetect",
+          "${workspaceFolder}"
+        ],
+        "pattern": {
+          "regexp": "^(.+?):(\\d+):(\\d+): (R\\d{3}) (.*)$",
+          "file": 1,
+          "line": 2,
+          "column": 3,
+          "code": 4,
+          "message": 5
+        }
+      }
+    ],
+    "walkthroughs": [
+      {
+        "id": "start",
+        "title": "%walk.title%",
+        "description": "%walk.text%",
+        "steps": [
+          {
+            "id": "install",
+            "title": "%walk.install.title%",
+            "description": "%walk.install.text%",
+            "media": {
+              "markdown": "walkthrough/install.md"
+            },
+            "completionEvents": [
+              "onContext:tanda.ready"
+            ]
+          },
+          {
+            "id": "write",
+            "title": "%walk.write.title%",
+            "description": "%walk.write.text%",
+            "media": {
+              "markdown": "walkthrough/write.md"
+            },
+            "completionEvents": [
+              "onCommand:tanda.example"
+            ]
+          },
+          {
+            "id": "plan",
+            "title": "%walk.plan.title%",
+            "description": "%walk.plan.text%",
+            "media": {
+              "markdown": "walkthrough/plan.md"
+            },
+            "completionEvents": [
+              "onCommand:tanda.plan"
+            ]
+          },
+          {
+            "id": "run",
+            "title": "%walk.run.title%",
+            "description": "%walk.run.text%",
+            "media": {
+              "markdown": "walkthrough/run.md"
+            },
+            "completionEvents": [
+              "onCommand:tanda.run"
+            ]
+          },
+          {
+            "id": "test",
+            "title": "%walk.test.title%",
+            "description": "%walk.test.text%",
+            "media": {
+              "markdown": "walkthrough/test.md"
+            },
+            "completionEvents": [
+              "onCommand:tanda.test",
+              "onView:workbench.view.testing"
+            ]
+          },
+          {
+            "id": "permissions",
+            "title": "%walk.permissions.title%",
+            "description": "%walk.permissions.text%",
+            "media": {
+              "markdown": "walkthrough/permissions.md"
+            },
+            "completionEvents": [
+              "onSettingChanged:tanda.permissions.exec",
+              "onCommand:workbench.action.openSettings"
+            ]
+          }
+        ]
+      }
+    ]
   },
   "scripts": {
     "build": "node build.mjs",
     "check": "tsc --noEmit",
     "test": "npm run check && npm run build && node test/units.mjs",
     "test:editor": "npm run build && node test/editor.mjs",
-    "package": "npm run check && npm run build && vsce package --no-dependencies"
+    "package": "npm test && vsce package --no-dependencies --out dist/tanda.vsix"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
@@ -126,5 +438,20 @@
     "esbuild": "^0.28.2",
     "typescript": "^7.1.2",
     "vscode-languageclient": "^12.0.0"
-  }
+  },
+  "keywords": [
+    "tanda",
+    "language server",
+    "formatter",
+    "test",
+    "mcp"
+  ],
+  "galleryBanner": {
+    "color": "#ecf5f0",
+    "theme": "light"
+  },
+  "bugs": {
+    "url": "https://github.com/nbuzzi/tanda/issues"
+  },
+  "l10n": "./l10n"
 }

@@ -1,0 +1,122 @@
+{
+  "Función": {
+    "prefix": "fn",
+    "body": [
+      "fn ${1:name}(${2:x: Int}) -> ${3:Int} {",
+      "\t${0:x}",
+      "}"
+    ],
+    "description": "Una función"
+  },
+  "Función con contrato": {
+    "prefix": "fnc",
+    "body": [
+      "fn ${1:name}(${2:x: Int}) -> ${3:Int}",
+      "\trequires ${4:x > 0}",
+      "\tensures ${5:result > 0}",
+      "{",
+      "\t${0:x}",
+      "}"
+    ],
+    "description": "Una función que dice qué necesita y qué da"
+  },
+  "Registro": {
+    "prefix": "struct",
+    "body": "struct ${1:Name} { ${2:field: Str} }$0",
+    "description": "Un tipo con campos"
+  },
+  "Opciones": {
+    "prefix": "enum",
+    "body": "enum ${1:Name} { ${2:One, Two} }$0",
+    "description": "Un tipo con casos"
+  },
+  "Match sobre un Option": {
+    "prefix": "match",
+    "body": [
+      "match ${1:[1].first()} {",
+      "\tSome(${2:x}) => ${3:x},",
+      "\tNone => ${4:0},",
+      "}$0"
+    ],
+    "description": "Cada caso de un valor"
+  },
+  "If let": {
+    "prefix": "iflet",
+    "body": [
+      "if let Some(${1:x}) = ${2:[1].first()} {",
+      "\t${0:print(x)}",
+      "}"
+    ],
+    "description": "Solo cuando hay un valor"
+  },
+  "Let else": {
+    "prefix": "letelse",
+    "body": "let Some(${1:x}) = ${2:[1].first()} else { ${3:return} };$0",
+    "description": "Un valor, o salir"
+  },
+  "For": {
+    "prefix": "for",
+    "body": [
+      "for ${1:x} in ${2:1..=10} {",
+      "\t${0:print(x)}",
+      "}"
+    ],
+    "description": "Recorre una lista o un rango"
+  },
+  "Test": {
+    "prefix": "test",
+    "body": [
+      "test \"${1:name}\" {",
+      "\tassert ${0:1 + 1 == 2};",
+      "}"
+    ],
+    "description": "Se ejecuta con `tanda test`"
+  },
+  "Permiso para escribir": {
+    "prefix": "needs",
+    "body": "needs write(\"${1:reports}\")$0",
+    "description": "Dice qué toca el programa"
+  },
+  "Filas de un archivo CSV": {
+    "prefix": "csv",
+    "body": [
+      "struct ${1:Row} { ${2:name: Str, size: Int} }",
+      "",
+      "let ${3:rows} = read(\"${4:data.csv}\").csv::<$1>();$0"
+    ],
+    "description": "Lee una tabla con columnas verificadas"
+  },
+  "Archivo JSON": {
+    "prefix": "json",
+    "body": "let ${1:data} = read(\"${2:config.json}\").json();$0",
+    "description": "Lee un valor campo por campo"
+  },
+  "Archivos": {
+    "prefix": "files",
+    "body": [
+      "for ${1:f} in files(\"${2:src/**/*.ts}\") {",
+      "\t${0:print(f.path)}",
+      "}"
+    ],
+    "description": "Recorre los archivos que coinciden con un patrón"
+  },
+  "Programa": {
+    "prefix": "exec",
+    "body": [
+      "needs exec(\"${1:git}\")",
+      "",
+      "let ${2:out} = exec(\"$1\", [${3:\"status\", \"--short\"}]).out;$0"
+    ],
+    "description": "Inicia otro programa; tenés que permitirlo en la configuración"
+  },
+  "Try": {
+    "prefix": "try",
+    "body": [
+      "match try { ${1:read(\"a.json\").json()} } {",
+      "\tOk(${2:x}) => ${3:x.to_json()},",
+      "\tErr(${4:e}) => ${5:e},",
+      "}$0"
+    ],
+    "description": "Sigue después de una falla"
+  }
+}
