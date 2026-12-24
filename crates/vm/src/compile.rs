@@ -347,7 +347,11 @@ impl<'e> Compiler<'e> {
         self.error = Some(Error { span: Some(self.span), ..Error::new("R009", format!("a mistake of tanda itself: {what}")) });
     }
 
+    /// Not for a variable that is held field by field, whose register nothing writes, and not for one of a loop over positions, whose register
+    /// has the position. `info.rs` finds both, so a new kind of node that reads a slot has to be known in `Info::walk`.
     fn reg(&self, slot: u32) -> R {
+        debug_assert!(self.scope.split.get(slot as usize).is_none_or(Vec::is_empty), "variable {slot} is held field by field");
+        debug_assert!(self.scope.place.is_none_or(|(place, ..)| place != slot), "variable {slot} is a position");
         self.scope.map[slot as usize]
     }
 
