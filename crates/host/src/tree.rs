@@ -125,7 +125,7 @@ pub struct Tree {
     saved: Saved,
     /// The run was stopped, and nothing is written any more.
     closed: bool,
-    run: Run,
+    pub run: Run,
 }
 
 /// What the parts of a run did that ended with a `save`: one line per file, and no contents, so it stays small.
@@ -623,8 +623,9 @@ impl Tree {
 
     /// Makes final what the program changed so far: no later error takes it back, and for `undo` it is a run of its own. After an
     /// error nothing was written, and the changes are still pending, except when another program changed something: then all of them are
-    /// dropped, because what the program knew when it made them is no longer true. So are those that were written and that the disk could not keep. With `hold`, for a plan and for a test, nothing is written: only an
-    /// error does not go back further than this. Gives a note, as `commit`.
+    /// dropped, because what the program knew when it made them is no longer true. So are those that were written and that the disk could
+    /// not keep, or that could not be taken back. With `hold`, for a plan and for a test, nothing is written: only an error does not go
+    /// back further than this. Gives a note, as `commit`.
     pub fn save(&mut self, hold: bool, going: Going) -> Result<Option<String>, Error> {
         if hold {
             self.floor = self.savepoint();
@@ -710,6 +711,8 @@ impl Tree {
         let others = if e.code == "R010" { self.changed_by_others() } else { vec![] };
         match others.is_empty() {
             true => e,
+            // Then it is our own change that is still there, and the error says so.
+            false if self.run.waits() => self.drop_changes(&others, &e.msg),
             false => {
                 let mut names = others.iter().take(10).map(|path| self.shown(path)).collect::<Vec<_>>().join(", ");
                 if others.len() > 10 {

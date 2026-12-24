@@ -110,6 +110,9 @@ pub enum Was {
 }
 
 impl Was {
+    fn is_kept(&self) -> bool {
+        matches!(self, Was::Kept { .. })
+    }
     fn agrees(&self, seal: &Seal) -> bool {
         match self {
             Was::Missing => matches!(seal, Seal::Missing),
@@ -141,6 +144,9 @@ pub struct Entry {
     /// Someone else changed the path after the change of this run before
     #[serde(default)]
     foreign: bool,
+    /// It could not be taken back after an error, so it is no part of what the run did well.
+    #[serde(default)]
+    waits: bool,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -155,7 +161,7 @@ struct Journal {
     /// It was cut in the middle, and only its folder has the old contents of some file. It stays until `undo` takes it back.
     #[serde(default)]
     cut: bool,
-    /// `undo` has begun with it, and has to be able to go on.
+    /// Taking it back has begun, by `undo` or after an error, and has to be able to go on. Only an `undo` that finishes ends this.
     #[serde(default)]
     undoing: bool,
     /// Somebody was told so.
@@ -219,6 +225,8 @@ pub struct Run {
     journal: Journal,
     /// Which files it left at its paths, to see later without reading whether someone changed them
     left: HashMap<PathBuf, disk::Id>,
+    /// Those that could not be read after a started program, and why
+    unread: Vec<String>,
     /// The program calls `save`, so it stays: each step waits for the disk, and a power cut does no more than a crash. Runs that write once
     /// and end do not pay for that.
     pub lasting: bool,
@@ -226,7 +234,15 @@ pub struct Run {
 
 impl Run {
     pub fn new(root: &Path) -> Run {
-        Run { root: root.into(), folder: None, numbers: 0, journal: Journal::default(), left: HashMap::new(), lasting: false }
+        Run {
+            root: root.into(),
+            folder: None,
+            numbers: 0,
+            journal: Journal::default(),
+            left: HashMap::new(),
+            unread: vec![],
+            lasting: false,
+        }
     }
 
     /// Has it written something that `finish` did not close yet?
@@ -320,6 +336,7 @@ impl Run {
             mode: None,
             at: now,
             foreign: false,
+            waits: false,
         };
         let mut keep = |seal: &Seal| {
             number += 1;
@@ -439,7 +456,9 @@ impl Run {
         let gone: BTreeSet<(u64, &Path)> =
             entries.iter().map(|e| (e.at, e.path.as_path())).filter(|(_, path)| !again.contains(path)).collect();
         self.journal.entries.retain(|e| !gone.contains(&(e.at, &e.path)));
-        self.journal.undoing |= self.journal.entries.iter().any(|e| again.contains(e.path.as_path()));
+        let these: BTreeSet<u64> = entries.iter().map(|e| e.at).collect();
+        self.journal.entries.iter_mut().filter(|e| these.contains(&e.at)).for_each(|e| e.waits = true);
+        self.journal.undoing = self.waits();
         if self.journal.entries.is_empty() && left.is_empty() {
             self.discard();
         } else {
@@ -449,6 +468,66 @@ impl Run {
             }
         }
         left
+    }
+
+    /// Is something here that could not be taken back?
+    pub fn waits(&self) -> bool {
+        self.journal.entries.iter().any(|e| e.waits)
+    }
+
+    /// Gives what waits for `undo` a folder of its own, so that the good part can be closed. Until the journal without it is written, both
+    /// folders have it, which does no harm. Gives false when it all has to stay together.
+    fn split(&mut self, folder: &Path) -> io::Result<bool> {
+        let (waits, good): (Vec<Entry>, Vec<Entry>) = self.journal.entries.iter().cloned().partition(|e| e.waits);
+        if waits.is_empty() || good.is_empty() {
+            return Ok(waits.is_empty());
+        }
+        // Each of two parts can only go first when it has no file that the other one changed both before and after it.
+        let sides = |e: &Entry| {
+            let at = paths::key(&e.path);
+            let others = || waits.iter().filter(|w| paths::key(&w.path) == at);
+            (others().any(|w| w.at < e.at), others().any(|w| w.at > e.at))
+        };
+        let (after, before) = good.iter().map(sides).fold((false, false), |a, b| (a.0 | b.0, a.1 | b.1));
+        if after && before {
+            return Ok(false);
+        }
+        let (all, first) = (self.root.join(FOLDER), waits.iter().map(|e| e.at).min().unwrap_or(0));
+        let mut number = std::process::id();
+        let new = loop {
+            let new = all.join(format!("{first:020}-{number}"));
+            match fs::create_dir(&new) {
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => number = number.wrapping_add(1),
+                done => break done.map(|_| new)?,
+            }
+        };
+        trouble::point();
+        let mut copies = vec![];
+        for entry in &waits {
+            let Was::Kept { number, seal } = &entry.before else { continue };
+            let (from, to) = (folder.join(number.to_string()), new.join(number.to_string()));
+            if disk::look(&from)?.is_some() {
+                trouble::step().and_then(|_| disk::link_or_copy(&from, &to))?;
+                settled(&to, seal)?;
+                copies.push(from);
+            }
+        }
+        // What a program did to a file afterwards belongs to the part that changed it last.
+        let last = |path: &Path| self.journal.entries.iter().rev().find(|e| e.path == path).is_some_and(|e| e.waits);
+        let (later, rest) = self.journal.later.iter().cloned().partition(|(path, _)| last(path));
+        let number = |entries: &[Entry]| entries.iter().map(|e| e.at).max().unwrap_or(0);
+        let part = Journal { last: number(&waits), entries: waits, later, cut: true, undoing: true, ..Default::default() };
+        trouble::step().and_then(|_| part.write(&new, self.lasting))?;
+        if self.lasting {
+            disk::settle_folder(&new);
+            disk::settle_folder(&all);
+        }
+        trouble::point();
+        self.journal = Journal { last: number(&good), entries: good, later: rest, ..Default::default() };
+        self.save()?;
+        trouble::point();
+        copies.iter().for_each(|copy| drop(disk::remove(copy))); // what stays goes with this run
+        Ok(true)
     }
 
     /// The end of a message about what `revert` gave.
@@ -466,10 +545,21 @@ impl Run {
         self.journal = Journal::default();
     }
 
+    /// As if a file had been written again in the same moment, in which its `Id` stays the same.
+    #[cfg(test)]
+    pub fn same_moment(&mut self, path: &str) {
+        if let Some(mut id) = disk::id(&self.root.join(path)) {
+            id.sure = false;
+            self.left.insert(path.into(), id);
+        }
+    }
+
     /// What the end of the process does, and nothing else.
     #[cfg(test)]
     pub fn cut(&mut self) {
-        self.folder = None;
+        if let Some((_, lock)) = self.folder.take() {
+            let _ = lock.unlock(); // as in discard
+        }
     }
 
     /// A started program has ended: what it did to files of ours belongs to this run too. The journal says
@@ -479,7 +569,7 @@ impl Run {
         self.look_again();
         let later = &self.journal.later;
         if later.len() != before.len() || !later.iter().all(|(path, now)| before.iter().any(|(p, seal)| p == path && seal.agrees(now))) {
-            let _ = self.save(); // without it, undo refuses these files after a crash
+            let _ = self.save(); // `finish` writes it again, and without it undo refuses these files after a crash
         }
     }
 
@@ -488,32 +578,45 @@ impl Run {
         for entry in &self.journal.entries {
             last.insert(&entry.path, &entry.after);
         }
-        let mut later = vec![];
+        let (mut later, mut unread) = (vec![], vec![]);
         for (path, seal) in last {
             let full = self.root.join(path);
             let id = disk::id(&full);
-            if seal.is_file() && id.zip(self.left.get(path).copied()).is_some_and(|(now, left)| left.is(&now)) {
+            if seal.is_file() && id.zip(self.left.get(path).copied()).is_some_and(|(now, left)| left.sure && left.is(&now)) {
                 continue;
             }
-            // A file that cannot be read keeps its old seal, and then undo refuses it.
-            let Ok(now) = Seal::of(&full, true) else { continue };
+            // One that cannot be read keeps its old seal, and `finish` looks again. If that fails too, undo refuses the file.
+            let now = match Seal::of(&full, true) {
+                Ok(now) if now.has_hash() => now,
+                now => {
+                    let e = now.err().unwrap_or_else(|| io::ErrorKind::PermissionDenied.into());
+                    unread.push(format!("{} ({})", paths::shown(&self.root, &full), reason(&e)));
+                    continue;
+                }
+            };
             if !seal.agrees(&now) {
                 later.push((path.to_path_buf(), now));
             } else if let Some(id) = id {
                 self.left.insert(path.into(), id);
             }
         }
-        self.journal.later = later;
+        (self.journal.later, self.unread) = (later, unread);
     }
 
     /// The run ended well. Gives a note when `undo` will not be able to take it back.
     pub fn finish(&mut self) -> Option<String> {
-        let (folder, lock) = self.folder.as_ref()?;
-        let folder = folder.clone();
+        let folder = self.folder.as_ref()?.0.clone();
+        if !self.unread.is_empty() {
+            self.look_again();
+        }
+        let unread = std::mem::take(&mut self.unread);
+        let whole = self.split(&folder);
         let bytes = self.journal.size();
-        self.journal.bytes = Some(bytes);
-        self.journal.undoing = false;
-        let fits = bytes <= BYTES;
+        // With something in it that waits, it stays as a run that was cut.
+        let good = !self.waits();
+        self.journal.bytes = good.then_some(bytes);
+        self.journal.cut = !good;
+        let fits = bytes <= BYTES || !good;
         if !fits {
             self.journal = Journal { dropped: true, bytes: Some(0), last: self.journal.last, ..Default::default() };
         }
@@ -525,14 +628,16 @@ impl Run {
                 let _ = disk::remove(&folder.join(number.to_string())); // what stays goes with the old runs
             }
         }
-        let _ = lock.unlock(); // as in discard
+        let _ = self.folder.as_ref().map(|(_, lock)| lock.unlock()); // as in discard
         trouble::point();
         *self = Run { lasting: self.lasting, ..Run::new(&self.root) };
-        match saved.and_then(|_| prune(&self.root, &folder)) {
+        match whole.and(saved).and_then(|_| prune(&self.root, &folder)) {
             Err(e) => Some(format!("note: {FOLDER} could not be completed: {e}")),
             Ok(note) => {
+                let unread = (!unread.is_empty())
+                    .then(|| format!("note: undo cannot take back {}, which a started program may have changed", unread.join(", ")));
                 let large = (!fits).then(|| "note: these changes measure more than 200 MB, and undo cannot take them back".to_string());
-                let notes: Vec<String> = large.into_iter().chain(note).collect();
+                let notes: Vec<String> = large.into_iter().chain(unread).chain(note).collect();
                 (!notes.is_empty()).then(|| notes.join("\n"))
             }
         }
@@ -680,18 +785,29 @@ fn look_at_cut(root: &Path, run: &Path) -> io::Result<()> {
     for (path, seal) in &journal.later {
         paths.entry(path).and_modify(|(_, after)| *after = seal);
     }
+    let copied = |before: &Was| match before {
+        Was::Kept { number, .. } => Ok(disk::look(&run.join(number.to_string()))?.is_some()),
+        _ => Ok::<_, io::Error>(false),
+    };
+    if journal.undoing {
+        // It is done when all is back. Until then it stays, whatever the files are like, because somebody was told that `undo` can go on.
+        let back =
+            |path: &Path, before: &Was| Ok::<_, io::Error>(before.holds(&root.join(path))? || (before.is_kept() && !copied(before)?));
+        if paths.iter().all(|(path, (before, _))| back(path, before).unwrap_or(false)) {
+            return forget(run);
+        }
+        journal.cut = true;
+        return journal.write(run, true);
+    }
     // What cannot be read now is no answer, and then nothing is decided.
     let (mut complete, mut there, mut untouched) = (true, true, true);
     for (path, (before, after)) in &paths {
         let was = before.holds(&root.join(path))?;
-        let copied = match before {
-            Was::Kept { number, .. } => disk::look(&run.join(number.to_string()))?.is_some(),
-            _ => false,
-        };
+        let copied = copied(before)?;
         complete &= after.holds(&root.join(path))?;
-        there &= !copied || was || (!journal.undoing && moved_to(root, &journal, before)?.is_some());
+        there &= !copied || was || moved_to(root, &journal, before)?.is_some();
         // Without a copy the run had not come to this file, and whoever changed it was somebody else.
-        untouched &= was || (matches!(before, Was::Kept { .. }) && !copied);
+        untouched &= was || (before.is_kept() && !copied);
     }
     if untouched {
         return forget(run);
@@ -719,7 +835,7 @@ fn moved_to<'a>(root: &Path, journal: &'a Journal, before: &Was) -> io::Result<O
 
 fn prune(root: &Path, just: &Path) -> io::Result<Option<String>> {
     let (mut count, mut bytes) = (0, 0);
-    let (mut cut, mut cut_bytes, mut new) = (0, 0, vec![]);
+    let (mut cut, mut cut_bytes, mut waits, mut new) = (0, 0, 0, vec![]);
     let runs = kept(root)?;
     for run in std::iter::once(just).chain(runs.iter().rev().map(|run| run.folder.as_path()).filter(|run| *run != just)) {
         if in_use(run) {
@@ -730,7 +846,10 @@ fn prune(root: &Path, just: &Path) -> io::Result<Option<String>> {
         }
         let size: u64 = match load(run) {
             Ok(journal) if journal.cut => {
-                (cut, cut_bytes) = (cut + 1, cut_bytes + journal.size());
+                match journal.undoing {
+                    true => waits += 1,
+                    false => (cut, cut_bytes) = (cut + 1, cut_bytes + journal.size()),
+                }
                 if !journal.told {
                     new.push((run, journal));
                 }
@@ -752,16 +871,27 @@ fn prune(root: &Path, just: &Path) -> io::Result<Option<String>> {
     if new.is_empty() {
         return Ok(None);
     }
+    let (tell_cut, tell_waits) = (new.iter().any(|(_, j)| !j.undoing), new.iter().any(|(_, j)| j.undoing));
     for (run, mut journal) in new {
         journal.told = true;
         journal.write(run, false)?;
     }
-    let runs = if cut == 1 { "1 run was".into() } else { format!("{cut} runs were") };
-    let size = if cut_bytes < 1 << 20 { format!("{} KB", cut_bytes.div_ceil(1024)) } else { format!("{} MB", cut_bytes >> 20) };
-    let which = if cut == 1 { "it" } else { "them" };
-    Ok(Some(format!(
-        "note: {runs} cut in the middle, and only {FOLDER} has some old contents ({size}): tanda undo takes {which} back, after the later runs"
-    )))
+    let runs = |n: i32| if n == 1 { "1 run was".to_string() } else { format!("{n} runs were") };
+    let which = |n: i32| if n == 1 { "it" } else { "them" };
+    let mut notes = vec![];
+    if tell_cut {
+        let size = if cut_bytes < 1 << 20 { format!("{} KB", cut_bytes.div_ceil(1024)) } else { format!("{} MB", cut_bytes >> 20) };
+        notes.push(format!(
+            "note: {} cut in the middle, and only {FOLDER} has some old contents ({size}): tanda undo takes {} back, after the later runs",
+            runs(cut),
+            which(cut)
+        ));
+    }
+    if tell_waits {
+        let runs = if waits == 1 { "1 run".to_string() } else { format!("{waits} runs") };
+        notes.push(format!("note: {runs} could not be taken back completely: tanda undo tries it again, after the later runs"));
+    }
+    Ok(Some(notes.join("\n")))
 }
 
 /// One path over all entries: what it was, and what is there now.
@@ -1077,10 +1207,9 @@ fn where_kept(root: &Path, run: &Path, journal: &Journal) -> String {
         }
     }
     let (kept, run) = (kept.join(", "), paths::shown(root, run));
+    let what = if journal.undoing { "was taken back only in part" } else { "was cut in the middle" };
     if kept.is_empty() {
-        return format!(
-            ". That run was cut in the middle, and it has no old contents: delete {run}, and the runs before it can be taken back"
-        );
+        return format!(". That run {what}, and it has no old contents: delete {run}, and the runs before it can be taken back");
     }
-    format!(". That run was cut in the middle, and its old contents are here: {kept}; copy what you need, and then delete {run}")
+    format!(". That run {what}, and its old contents are here: {kept}; copy what you need, and then delete {run}")
 }
