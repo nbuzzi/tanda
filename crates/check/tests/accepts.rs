@@ -458,6 +458,18 @@ fn an_extern_of_the_program_is_its_needs() {
     assert_eq!(needs(&format!("{two}fn i() {{ h() }}\nfn never() {{ f() }}\ni()")), [["b"]]);
     assert_eq!(needs(&format!("needs lib(\"c\"), lib(\"b\")\n{two}f(); h()")), [["c", "b", "./a"]]);
     assert_eq!(needs(&format!("needs lib\n{two}f()")), [[""; 0]]);
+    // Each one that is used, when they are different files on this system
+    let both = "extern \"./a/one\" { fn f(); }\nextern \"./a/One\" { fn g(); }\nf(); g()";
+    assert_eq!(needs(both), [["./a/one", "./a/One"]]);
+    let both = "extern \"./a.dll\" { fn f(); }\nextern \"./a.so\" { fn g(); }\nfn never() { f() }\nf(); g()";
+    assert_eq!(needs(both), [["./a.dll", "./a.so"]]);
+    let both = "extern \"./a.so\" { fn f(); }\nextern \"./a.dll\" { fn g(); }\n";
+    assert_eq!(needs(&format!("{both}f(); g()")), [["./a.so", "./a.dll"]]);
+    // Only the one that is called
+    assert_eq!(needs(&format!("{both}g()")), [["./a.dll"]]);
+    // And once when they are one
+    let one = format!("extern \"./a\" {{ fn f(); }}\nextern \"./a{}\" {{ fn g(); }}\nf(); g()", std::env::consts::DLL_SUFFIX);
+    assert_eq!(needs(&one), [["./a"]]);
 }
 
 #[test]
@@ -469,6 +481,14 @@ fn a_library_that_says_how_it_is_closed() {
     assert_eq!((&*library.lib, &*library.name), ("./a", "bye"));
     // One mark for all of its functions
     assert!(p.externs.iter().flat_map(|f| &f.closing).all(|c| std::sync::Arc::ptr_eq(c, library)));
+    // One for each system, each with its own
+    let two = ok("extern \"./a.dll\" { fn f(); closing fn f_ends(); }\nextern \"./a.so\" { fn g(); closing fn g_ends(); }\n1");
+    let closed: Vec<&str> = two.externs.iter().map(|f| &*f.closing.as_ref().unwrap().name).collect();
+    assert_eq!(closed, ["f_ends", "f_ends", "g_ends", "g_ends"]);
+    // A `..` at the beginning leads out of the project, and dots in a name are no `..`.
+    for lib in ["../lib/a", "../../a", "./../a", "a..b/c", "./a...so", "..a/b"] {
+        ok(&format!("needs lib(\"{lib}\")\nextern \"{lib}\" {{ fn f(); }}\nf()"));
+    }
     // Declaring it touches nothing.
     assert!(ok("extern \"./a\" { closing fn bye(); }\n1").needs.is_empty());
 }

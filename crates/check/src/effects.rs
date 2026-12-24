@@ -2,6 +2,7 @@
 use crate::Cx;
 use std::collections::HashSet;
 use tanda_core::ast::{self, NeedDecl};
+use tanda_core::foreign::key as library;
 use tanda_core::hir::{Expr, ExprKind, Part};
 use tanda_core::{Diag, Effect, Need, Span, Value};
 
@@ -128,7 +129,8 @@ fn outside(effect: Effect, scope: &str, declared: &[String]) -> bool {
             };
             name(d) != name(scope)
         }
-        Effect::Lib => tanda_core::foreign::plain(d) != tanda_core::foreign::plain(scope),
+        // As the host does it: one file on this system
+        Effect::Lib => library(d) != library(scope),
         _ => !d.eq_ignore_ascii_case(scope),
     })
 }
@@ -238,11 +240,10 @@ impl Cx<'_> {
         // An `extern` of the program itself says as much as a `needs lib`, so it counts as one when it is used.
         let mut own: Vec<String> = vec![];
         for f in p.externs.iter().filter(|f| self.files.other(f.span).is_none()) {
-            let lib = std::slice::from_ref(&f.lib.0);
-            let before = all.len();
-            all.retain(|u| u.effect != Effect::Lib || u.scope.as_ref().is_none_or(|s| outside(Effect::Lib, s, lib)));
-            if all.len() < before {
+            let is = |u: &&Use| u.effect == Effect::Lib && u.scope.as_ref().is_some_and(|s| library(s) == library(&f.lib.0));
+            if all.iter().any(is) {
                 own.push(f.lib.0.clone());
+                all.retain(|u| !is(u));
             }
         }
         self.missing(p, &needs, &all);
@@ -250,7 +251,7 @@ impl Cx<'_> {
             _ if own.is_empty() => {}
             Some(need) if need.scope.is_empty() => {}
             Some(need) => {
-                own.retain(|lib| !need.scope.contains(lib));
+                own.retain(|lib| outside(Effect::Lib, lib, &need.scope));
                 need.scope.extend(own);
             }
             None => needs.push(Need { effect: Effect::Lib, scope: own }),

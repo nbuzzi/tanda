@@ -126,8 +126,14 @@ fn the_library_of_a_used_file_is_declared_by_the_program() {
     let wide = format!("needs lib\n{lib}");
     assert!(wrong("extern \"./engine\" { fn stop(); }\ngo()", &wide).contains("add needs lib fix"));
     assert!(wrong("extern \"./other\" { fn stop(); }\ngo(); stop()", lib).contains("lib(\"./engine\")"));
-    for main in ["needs lib(\"./engine\")\ngo()", "needs lib\ngo()", "needs lib(\"./engine.so\")\ngo()"] {
+    let whole = format!("needs lib(\"./engine{}\")\ngo()", std::env::consts::DLL_SUFFIX);
+    for main in ["needs lib(\"./engine\")\ngo()", "needs lib\ngo()", &whole] {
         fine(main, lib);
+    }
+    // The host would refuse these, so it is said before anything runs.
+    let other = if cfg!(windows) { "./engine.so" } else { "./engine.dll" };
+    for name in [other, "./Engine", "engine"] {
+        assert!(wrong(&format!("needs lib(\"{name}\")\ngo()"), lib).contains("C060"), "{name}");
     }
     // The program names the same library itself.
     let two = wrong("extern \"./engine\" { closing fn stop(); }\n1", "extern \"./engine\" { closing fn end(); }");
