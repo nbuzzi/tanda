@@ -625,6 +625,34 @@ fn a_save_does_not_overwrite_what_someone_else_wrote() {
     p.ok("append", &["a", "+"]);
     p.ok("save", &[]);
     assert_eq!(p.disk("a"), "other+");
+
+    // The same for one that writes and never reads, when it writes
+    put(&p.root.join("a"), b"once more");
+    p.fails("R010", "a was changed", "write", &["a", "mine"]);
+    p.host.rollback(p.host.savepoint()).unwrap();
+    // and when it saves.
+    let start = p.host.savepoint();
+    p.ok("write", &["a", "mine"]);
+    put(&p.root.join("a"), b"again");
+    p.fails("R010", "a was changed", "save", &[]);
+    p.fails("R010", "a was changed", "save", &[]);
+    assert_eq!(p.disk("a"), "again");
+    p.host.rollback(start).unwrap();
+    p.ok("write", &["a", "mine"]);
+    p.ok("save", &[]);
+    assert_eq!(p.disk("a"), "mine");
+}
+
+#[test]
+fn a_savepoint_before_a_save_takes_back_little_changes_after_it() {
+    let p = Project::new(&[("a", "0")]);
+    (0..5).for_each(|i| drop(p.ok("write", &[&format!("{i}"), "x"])));
+    let before = p.host.savepoint();
+    p.ok("save", &[]);
+    // Fewer changes than there were before the savepoint
+    p.ok("write", &["a", "1"]);
+    p.host.rollback(before).unwrap();
+    assert_eq!((p.text("a"), p.disk("4")), ("0".into(), "x".into()));
 }
 
 #[test]
