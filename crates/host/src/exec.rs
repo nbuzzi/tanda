@@ -1,10 +1,12 @@
 //! Starts programs, without a shell in between.
 use std::ffi::OsStr;
-use std::io::{ErrorKind, Read, Write};
+use std::io::{self, ErrorKind, Read, Write};
+#[cfg(unix)]
+use std::os::fd::AsRawFd as Raw;
+#[cfg(windows)]
+use std::os::windows::io::AsRawHandle as Raw;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::mpsc::{channel, Receiver};
-use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tanda_core::Error;
 
@@ -40,20 +42,30 @@ pub fn run(root: &Path, name: &str, args: &[&str], input: Option<&str>, time: Du
         // A program does not have to read its input, so an error here means nothing.
         std::thread::spawn(move || drop(pipe.write_all(text.as_bytes())));
     }
-    let (out, err) = (collect(child.stdout.take()), collect(child.stderr.take()));
-    let end = Instant::now() + time;
-    let status = wait(&mut child, end).map_err(|e| fail(format!("cannot wait for {name}: {e}")))?;
-    let Some(status) = status else {
+    let mut output = Output::of(&mut child);
+    let status = output.start().and_then(|()| watch(&mut child, &mut output, Instant::now() + time));
+    // Once its end was seen its number may belong to another program, so then nothing is stopped.
+    let runs = match &status {
+        Ok(status) => status.is_none(),
+        Err(_) => !matches!(child.try_wait(), Ok(Some(_))),
+    };
+    if runs {
         group.kill(&mut child);
         let _ = child.wait(); // it was killed, and how does not matter
-        let (out, err) = (out.text(), err.text());
+    }
+    let status = status.map_err(|e| fail(format!("{name} cannot be followed: its output or its end cannot be read: {e}")))?;
+    if status.is_none() {
+        let _ = output.take(); // its last words, for the message
+    }
+    let [out, err] = output.leave();
+    let Some(status) = status else {
         let last = tail(if err.trim().is_empty() { &out } else { &err });
         return Err(Error::new(
             "R009",
             format!("{name} was stopped after {} s, with everything it started{last}", time.as_secs_f64().ceil()),
         ));
     };
-    Ok(Out { code: code(&status), out: out.text(), err: err.text() })
+    Ok(Out { code: code(&status), out, err })
 }
 
 /// `git exited with 128: fatal: not a git repository`
@@ -156,20 +168,42 @@ fn code(status: &ExitStatus) -> i64 {
     status.code().map_or(-1, i64::from)
 }
 
-fn wait(child: &mut Child, end: Instant) -> std::io::Result<Option<ExitStatus>> {
-    let start = Instant::now();
+/// Reads what a program writes until it ends, or gives nothing when the time is over before that.
+///
+/// Whoever waits for the end also reads, one after the other, so nothing depends on how fast another thread is: when the end is seen,
+/// all that the program wrote is stored here or waits in the pipes, and one more `take` has the whole of it.
+fn watch(child: &mut Child, output: &mut Output, end: Instant) -> io::Result<Option<ExitStatus>> {
+    #[cfg(test)]
+    std::thread::sleep(LATE.get());
+    let mut ended = None;
+    let mut last = Instant::now();
     loop {
-        if let Some(status) = child.try_wait()? {
-            return Ok(Some(status));
+        if ended.is_none() {
+            // A program may leave another one running that keeps the pipes open. It gets a second to say something, and no more.
+            ended = child.try_wait()?.map(|status| (status, end.min(Instant::now() + Duration::from_secs(1))));
         }
         let now = Instant::now();
-        if now >= end {
-            return Ok(None);
+        let news = output.take()?; // always after `try_wait`, and before every way out
+        let until = match ended {
+            Some((status, until)) if now >= until || output.is_closed() => return Ok(Some(status)),
+            Some((_, until)) => until,
+            None if now >= end => return Ok(None),
+            None => end,
+        };
+        if news {
+            last = now;
+        } else {
+            // Short programs are noticed at once, and long ones cost nothing.
+            let pause = ((now - last) / 20).clamp(Duration::from_micros(200), Duration::from_millis(20));
+            output.pause(pause.min(until - now));
         }
-        // Short programs are noticed at once, and long ones cost nothing.
-        let pause = ((now - start) / 20).clamp(Duration::from_micros(200), Duration::from_millis(20));
-        std::thread::sleep(pause.min(end - now));
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests only: the output of a program that this thread starts is read this much later, as on a computer that is busy.
+    pub static LATE: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) };
 }
 
 #[derive(Default)]
@@ -200,39 +234,134 @@ impl Kept {
     }
 }
 
-struct Stream {
-    kept: Arc<Mutex<Kept>>,
-    ended: Receiver<()>,
+trait Pipe: Read + Raw + Send {}
+impl<T: Read + Raw + Send> Pipe for T {}
+
+/// What a program writes, as output and as errors. A pipe is there until nobody can write to it any more.
+struct Output {
+    streams: [(Option<Box<dyn Pipe>>, Kept); 2],
+    buf: Vec<u8>,
 }
 
-impl Stream {
-    /// A program may leave another one running that keeps the stream open. Its output is not waited for.
-    fn text(&self) -> String {
-        let _ = self.ended.recv_timeout(Duration::from_secs(1));
-        lock(&self.kept).text()
+impl Output {
+    fn of(child: &mut Child) -> Output {
+        let out = child.stdout.take().map(|p| Box::new(p) as Box<dyn Pipe>);
+        let err = child.stderr.take().map(|p| Box::new(p) as Box<dyn Pipe>);
+        Output { streams: [(out, Kept::default()), (err, Kept::default())], buf: vec![0; 1 << 16] }
+    }
+
+    fn start(&self) -> io::Result<()> {
+        self.pipes().try_for_each(|p| blocking(p, false))
+    }
+
+    fn pipes(&self) -> impl Iterator<Item = &dyn Pipe> {
+        self.streams.iter().filter_map(|(pipe, _)| pipe.as_deref())
+    }
+
+    fn is_closed(&self) -> bool {
+        self.pipes().next().is_none()
+    }
+
+    /// Stores all that is waiting now, and says if there was something new. It never waits, and it ends also when somebody writes
+    /// without end: more than what a pipe holds is never waiting.
+    fn take(&mut self) -> io::Result<bool> {
+        let mut news = false;
+        for (slot, kept) in &mut self.streams {
+            let Some(pipe) = slot else { continue };
+            let Some(mut left) = waiting(&**pipe)? else {
+                (*slot, news) = (None, true);
+                continue;
+            };
+            while left > 0 {
+                let most = left.min(self.buf.len());
+                match pipe.read(&mut self.buf[..most]) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        kept.add(&self.buf[..n]);
+                        (left, news) = (left - n, true);
+                    }
+                    Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                    Err(e) if e.kind() == ErrorKind::WouldBlock => break, // the program took it back: it can open its own output
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+        Ok(news)
+    }
+
+    /// The texts. What still runs and writes would be stopped by a closed pipe, so somebody goes on reading.
+    fn leave(self) -> [String; 2] {
+        self.streams.map(|(pipe, kept)| {
+            if let Some(mut pipe) = pipe {
+                std::thread::spawn(move || blocking(&*pipe, true).and_then(|()| io::copy(&mut pipe, &mut io::sink())));
+            }
+            kept.text()
+        })
+    }
+
+    /// Waits this long, or on Unix only until there is something to read.
+    #[cfg(unix)]
+    fn pause(&self, time: Duration) {
+        let mut look: Vec<_> = self.pipes().map(|p| libc::pollfd { fd: p.as_raw_fd(), events: libc::POLLIN, revents: 0 }).collect();
+        if look.is_empty() {
+            return std::thread::sleep(time);
+        }
+        let millis = time.as_micros().div_ceil(1000) as libc::c_int; // at most 20
+                                                                     // SAFETY: the list has this length and its pipes are open. An error only makes the pause shorter.
+        unsafe { libc::poll(look.as_mut_ptr(), look.len() as _, millis) };
+    }
+    #[cfg(windows)]
+    fn pause(&self, time: Duration) {
+        std::thread::sleep(time);
     }
 }
 
-fn lock(kept: &Mutex<Kept>) -> MutexGuard<'_, Kept> {
-    kept.lock().unwrap_or_else(|e| e.into_inner())
+/// How many bytes can be read now, or nothing when there are none and nobody can write any more.
+#[cfg(unix)]
+fn waiting(pipe: &dyn Pipe) -> io::Result<Option<usize>> {
+    let mut look = libc::pollfd { fd: pipe.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+    let mut bytes: libc::c_int = 0;
+    // SAFETY: the pipe is open, and both calls write only into these two. First comes the end: nothing can be added after it. Without
+    // an answer about it the pipe counts as open.
+    let result = unsafe {
+        libc::poll(&mut look, 1, 0);
+        libc::ioctl(look.fd, libc::FIONREAD as _, &mut bytes)
+    };
+    match bytes {
+        _ if result < 0 => Err(io::Error::last_os_error()),
+        0 if look.revents & libc::POLLHUP != 0 => Ok(None),
+        n => Ok(Some(n as usize)),
+    }
+}
+#[cfg(windows)]
+fn waiting(pipe: &dyn Pipe) -> io::Result<Option<usize>> {
+    use std::ptr::null_mut;
+    use windows_sys::Win32::{Foundation::ERROR_BROKEN_PIPE, System::Pipes::PeekNamedPipe};
+    let mut bytes = 0;
+    // SAFETY: the pipe is open, and only the number is written. It breaks when nobody can write any more and all was read.
+    if unsafe { PeekNamedPipe(pipe.as_raw_handle() as _, null_mut(), 0, null_mut(), &mut bytes, null_mut()) } != 0 {
+        return Ok(Some(bytes as usize));
+    }
+    match io::Error::last_os_error() {
+        e if e.raw_os_error() == Some(ERROR_BROKEN_PIPE as i32) => Ok(None),
+        e => Err(e),
+    }
 }
 
-fn collect(pipe: Option<impl Read + Send + 'static>) -> Stream {
-    let (kept, (done, ended)) = (Arc::new(Mutex::new(Kept::default())), channel());
-    let into = kept.clone();
-    std::thread::spawn(move || {
-        let (Some(mut pipe), mut buf) = (pipe, vec![0; 1 << 16]) else { return };
-        loop {
-            match pipe.read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) => lock(&into).add(&buf[..n]),
-                Err(e) if e.kind() == ErrorKind::Interrupted => {}
-                Err(_) => break, // as if it had ended
-            }
-        }
-        let _ = done.send(()); // nobody waits any more after a second
-    });
-    Stream { kept, ended }
+/// If reading waits until there is something. On Windows it always does, but there only we can read from the pipe, so what is waiting
+/// stays there.
+#[cfg(unix)]
+fn blocking(pipe: &dyn Pipe, yes: bool) -> io::Result<()> {
+    let mut never = libc::c_int::from(!yes);
+    // SAFETY: the pipe is open, and the number is only read.
+    match unsafe { libc::ioctl(pipe.as_raw_fd(), libc::FIONBIO as _, &mut never) } {
+        0 => Ok(()),
+        _ => Err(io::Error::last_os_error()),
+    }
+}
+#[cfg(windows)]
+fn blocking(_: &dyn Pipe, _: bool) -> io::Result<()> {
+    Ok(())
 }
 
 /// A session of its own: it can be stopped as a whole, and a program that wants to ask for a password on the terminal finds none and
@@ -321,6 +450,54 @@ mod tests {
         assert!(text.starts_with("00000000\n00000001") && text.ends_with("02999999\n"));
         assert!(text.contains(&format!("... {} bytes left out ...", 27_000_000 - 2 * KEPT)), "{}", kept.cut);
         assert!(text.len() < 2 * KEPT + 100);
+    }
+
+    /// The tests of programs are for Unix. These are the same promises on Windows.
+    #[test]
+    #[cfg(windows)]
+    fn output_is_whole_on_windows() {
+        let cmd = |script: &str| run(&std::env::temp_dir(), "cmd", &["/d", "/c", script], None, Duration::from_secs(60), || {}).unwrap();
+        LATE.set(Duration::from_secs(2));
+        let done = cmd("echo a& echo b>&2& exit 3");
+        assert_eq!((done.code, done.out.trim(), done.err.trim()), (3, "a", "b"));
+        LATE.set(Duration::ZERO);
+        let lines = cmd("for /l %i in (1,1,20000) do @echo line %i").out;
+        assert!(lines.lines().count() == 20_000 && lines.ends_with("line 20000\r\n"));
+        let start = Instant::now();
+        assert!(cmd("echo mine& start /b ping -n 30 127.0.0.1").out.starts_with("mine"));
+        assert!(start.elapsed() < Duration::from_secs(15), "{:?}", start.elapsed());
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn time_is_over_for_the_whole_family_on_windows() {
+        let dir = tempfile::tempdir().unwrap();
+        // With `.\` it is found also where the current folder is not looked at.
+        std::fs::write(dir.path().join("later.bat"), "@ping -n 6 127.0.0.1 >nul\r\n@echo x> lives\r\n").unwrap();
+        std::fs::write(dir.path().join("main.bat"), "@start /b cmd /c .\\later.bat\r\n@echo last words\r\n@ping -n 60 127.0.0.1 >nul\r\n")
+            .unwrap();
+        let start = Instant::now();
+        let e = run(dir.path(), "cmd", &["/d", "/c", ".\\main.bat"], None, Duration::from_secs(3), || {}).err().unwrap();
+        assert!(e.code == "R009" && e.msg.ends_with(": last words"), "{e}");
+        assert!(start.elapsed() < Duration::from_secs(30), "{:?}", start.elapsed());
+        // What it started would write this file after 5 seconds.
+        std::thread::sleep(Duration::from_secs(8));
+        assert!(!dir.path().join("lives").exists());
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn several_at_once_on_windows() {
+        std::thread::scope(|s| {
+            for name in ["one", "two", "three", "four", "five", "six"] {
+                s.spawn(move || {
+                    let script = format!("for /l %i in (1,1,3000) do @echo {name} %i");
+                    let done = run(&std::env::temp_dir(), "cmd", &["/d", "/c", &script], None, Duration::from_secs(100), || {}).unwrap();
+                    let right: String = (1..=3000).map(|i| format!("{name} {i}\r\n")).collect();
+                    assert!(done.out == right && done.err.is_empty() && done.code == 0, "{name}: {}", done.out.len());
+                });
+            }
+        });
     }
 
     #[test]
