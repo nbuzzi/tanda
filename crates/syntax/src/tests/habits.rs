@@ -125,6 +125,8 @@ fn other_macros() {
         ("assert_eq!(a + 1, b || c)", "assert ((a + 1) == (b || c))"),
         ("assert_ne!(a, b,)", "assert a != b"),
         ("assert(a)", "assert a"),
+        ("assert !a.b()", "assert (!(a.b()))"),
+        ("assert !(a) || b", "assert ((!a) || b)"),
         ("assert(a, \"no\")", "assert a, \"no\""),
         ("panic!(\"no {}\", x)", "fail(f\"no {x}\")"),
         ("panic!(\"no\");", "fail(\"no\");"),

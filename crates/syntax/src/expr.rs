@@ -658,7 +658,8 @@ impl<'a> Parser<'a> {
 
     /// `assert x > 0, "message"`, with or without parentheses
     fn assert(&mut self) -> P<Expr> {
-        if self.is_ahead(1, "!") {
+        // `assert !x` asserts that `x` is false. Only written together it is the macro.
+        if self.is_ahead(1, "!") && self.ahead(1).span.start == self.span().end {
             return self.macro_("assert");
         }
         let span = self.bump().span;
