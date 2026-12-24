@@ -475,6 +475,24 @@ fn f(s: Tcp, u: Udp) -> [Peer] {
     assert_eq!(gives(source), "Int");
 }
 
+/// The type of the program goes first, and the builtins go on giving theirs.
+#[test]
+fn an_own_type_with_the_name_of_a_builtin_one() {
+    for name in ["Tcp", "Listener", "Udp", "Input", "File", "Hit", "Out", "Resp"] {
+        let own = format!("fn f(x: {name}) -> [{name}] {{ [x] }}\nstruct {name} {{ y: Int }}\nf({name} {{ y: 1 }})");
+        assert_eq!(gives(&own), format!("[{name}]"));
+        assert_eq!(gives(&format!("enum {name} {{ A(Int), B }}\nmatch {name}::A(1) {{ {name}::A(n) => n, {name}::B => 2 }}")), "Int");
+    }
+    let program = "struct Input { left: Bool, line: Option<Str> }
+fn turn(i: Input) -> Bool { i.left }
+let i = input();
+let mut now = Input { left: false, line: None };
+if i.wait_line(0) { now.line = i.read_line(); }
+i.close();
+\"{}\".json::<Input>().left || turn(now) || i == input()";
+    assert_eq!(gives(program), "Bool");
+}
+
 #[test]
 fn connections() {
     let source = "needs net(\"localhost\", \"*.example.com\"), listen(\"0.0.0.0:0\", \"8080\")

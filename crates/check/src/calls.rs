@@ -272,7 +272,7 @@ impl Cx<'_> {
         if let Some(Type::Enum(e)) = self.named(&of.text, of.span) {
             return e.variants.iter().find(|(n, _)| **n == *name.text).map(|(_, args)| args.len());
         }
-        let prefix = path_prefix(&of.text)?;
+        let prefix = self.path_prefix(&of.text)?;
         let id = dotted(prefix, &name.text).or_else(|| {
             let (_, same) = builtins::SAME.iter().find(|(other, _)| *other == name.text)?;
             dotted(prefix, same)
@@ -305,7 +305,7 @@ impl Cx<'_> {
             let args = args.into_iter().zip(&params).map(|(a, t)| self.arg(a, t)).collect();
             return ex(ExprKind::Variant(index as u32, args), Type::Enum(e.clone()), span);
         }
-        if let (Some(_), true) = (path_prefix(&of.text), !args.is_empty()) {
+        if let (Some(_), true) = (self.path_prefix(&of.text), !args.is_empty()) {
             let mut args = args;
             let recv = self.value(args.remove(0));
             return self.method_on(Recv::Value(recv), name, vec![], args, hint, span);
@@ -325,6 +325,15 @@ impl Cx<'_> {
             self.unknown("C010", &format!("no enum \"{}\"", of.text), &of.text, of.span, &names, &hint);
         }
         self.visit(args, span)
+    }
+
+    /// The word of a builtin type, unless the program has a type with this name.
+    fn path_prefix(&self, name: &str) -> Option<&'static str> {
+        if self.types.contains_key(name) {
+            None
+        } else {
+            path_prefix(name)
+        }
     }
 
     fn enum_names(&self) -> Vec<String> {

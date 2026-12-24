@@ -337,4 +337,19 @@ mod tests {
         assert!(crate::complete::complete(&doc, at, None, false).to_string().contains("\"close\""));
         assert!(crate::complete::complete(&doc, source.find("Tcp").unwrap() + 1, None, false).to_string().contains("\"Listener\""));
     }
+
+    #[test]
+    fn an_own_type_with_the_name_of_a_builtin_one() {
+        let source = "struct Input { left: Bool }\nfn turn(i: Input) -> Bool { i.left }\nlet lines = input();\nlines.close();\nturn(Input { left: true })";
+        let doc = crate::doc::Doc::new(source.into(), 1.into());
+        assert!(doc.errors().is_empty(), "{:?}", doc.errors());
+        let at = source.find("i: Input").unwrap() + 4;
+        let shown = crate::help::hover(&doc, at).unwrap().to_string();
+        assert!(shown.contains("struct Input") && !shown.contains("stays open"), "{shown}");
+        assert_eq!(doc.rename(at, "Keys").unwrap().len(), 3);
+        let offered = |at: usize| crate::complete::complete(&doc, at, None, false).to_string();
+        assert_eq!(offered(at + 1).matches("\"label\":\"Input\"").count(), 1);
+        let methods = offered(source.find("close").unwrap() + 1);
+        assert!(methods.contains("\"wait_line\"") && !methods.contains("\"turn\""), "{methods}");
+    }
 }

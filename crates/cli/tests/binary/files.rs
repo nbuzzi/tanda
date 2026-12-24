@@ -43,6 +43,20 @@ fn from_a_file_a_text_and_the_standard_input() {
     assert!(outside.code == 2 && outside.err.contains("outside of the project"), "{}", outside.err);
 }
 
+/// A type with the name of a builtin one goes first in all files of the program.
+#[test]
+fn a_type_that_has_the_name_of_a_builtin_one() {
+    let dir = project();
+    let root = dir.path();
+    put(root, "lib/game.tanda", "struct Input { left: Bool }\nfn turn(i: Input) -> Str { if i.left { \"left\" } else { \"right\" } }");
+    let code = "use \"lib/game.tanda\";\nlet lines = input();\nlet now = Input { left: lines.read_line() == Some(\"l\") };\n(turn(now), now, lines, lines.read_line())";
+    assert_eq!(tanda_in(root, &["-e", code], "l\nñ").out, "[\"left\",{\"left\":true},\"<Input>\",\"ñ\"]\n");
+    let out = tanda(root, &["check", "-e", "use \"lib/game.tanda\";\nturn(input())"]);
+    let wants =
+        "C023 2:6 expected Input, found Input: this Input comes from a builtin, and the program has its own type Input\nturn(input())\n";
+    assert_eq!((out.code, out.err.as_str()), (2, wants));
+}
+
 #[test]
 fn errors_of_the_other_file() {
     let dir = with_library();

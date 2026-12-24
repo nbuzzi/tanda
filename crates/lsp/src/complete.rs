@@ -349,7 +349,10 @@ impl List<'_> {
         // Functions of the program whose first parameter takes it
         let shown = ty.to_string();
         let doc = self.doc;
-        for f in &doc.read().program.funcs {
+        // One of the program may have the name of a builtin type, and then a function can only mean that one.
+        let p = &doc.read().program;
+        let own = p.structs.iter().map(|s| &s.name).chain(p.enums.iter().map(|e| &e.name)).any(|n| n.text == shown);
+        for f in p.funcs.iter().filter(|_| !(own && matches!(ty, Type::Open(_)))) {
             if f.params.first().is_some_and(|(_, t)| show::type_text(t) == shown) && !marks(&f.name.text) {
                 let (params, result) = show::func_parts(f);
                 let (text, _) = show::call_text(&f.name.text, &params[1..], &result);
@@ -490,7 +493,8 @@ impl List<'_> {
             self.add(&def.name, kind, &show::def_text(p, def, None), "", "1", def.name.clone());
         }
         let names = ["Int", "Float", "Str", "Bool", "Bytes", "Json", "Range", "Ptr", "Option", "Result", "File", "Hit", "Out", "Resp"];
-        for name in names.into_iter().chain(tanda_core::open::KINDS.iter().map(|k| k.name)) {
+        let own = |name: &str| p.structs.iter().map(|s| &s.name).chain(p.enums.iter().map(|e| &e.name)).any(|n| n.text == name);
+        for name in names.into_iter().chain(tanda_core::open::KINDS.iter().map(|k| k.name)).filter(|name| !own(name)) {
             let new = match name {
                 "Option" if self.snippets => "Option<$1>$0".into(),
                 "Result" if self.snippets => "Result<$1, ${2:Str}>$0".into(),

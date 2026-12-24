@@ -98,7 +98,7 @@ so a value from another run is a closed one and never somebody else's connection
 A new kind, such as a window, takes this:
 
 1. One line in `KINDS` in `core/src/open.rs`: the name of the type, the word before the dot in its builtins, and a sentence for people. That gives the type, `close()`, `==`, how it is shown, what is refused, and what an
-   editor says. No new `Value` or `Type`, and no `match` changes. The name can no longer be that of a struct: a **Breaking** line in `CHANGELOG.md`.
+   editor says. No new `Value` or `Type`, and no `match` changes. A `struct` or `enum` of a program with this name goes first, so no program stops working.
 2. Its builtins, as in AGENTS.md: one that makes it, `host("window", "(Str) -> Window", ...)`, and its methods, `host("window.size", "(Window) -> (Int, Int)", Read, ...)`. The one that makes it has the effect that the user has to
    allow. The methods have `Read`, which needs no declaration: who has the value was allowed to make it.
 3. In the host, a type with the trait `Thing`. `self.keep("Window", thing)` gives the value, `self.open.get::<MyThing>(value)` finds it again, or is R010 when it is closed. `Thing::close` is called once, from any thread, also while another

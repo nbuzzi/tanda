@@ -183,7 +183,9 @@ impl<'a> Cx<'a> {
         }
         let own = p.structs.iter().map(|s| (&s.name, Named::Struct(s))).chain(p.enums.iter().map(|e| (&e.name, Named::Enum(e))));
         for (name, decl) in own {
-            if typing::plain_type(&name.text).is_some() || matches!(name.text.as_str(), "Option" | "Result") {
+            // The names of what only builtins give, such as `Input` and `Hit`, can be taken: the type of the program goes first.
+            let of_builtins = matches!(typing::plain_type(&name.text), None | Some(Type::Open(_)));
+            if !of_builtins || matches!(name.text.as_str(), "Option" | "Result") {
                 self.error("C011", name.span, format!("{} is a type of the language: take another name", name.text));
             }
             self.types.insert(&name.text, decl);

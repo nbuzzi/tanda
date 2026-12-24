@@ -39,6 +39,7 @@ A `Tcp`, `Listener`, `Udp` or `Input` is not copied like other values: it refers
 - `x.close()` closes it for all copies. Using it afterwards is error `R010`. What you leave open is closed at the end of the run, also after an error.
 - `==` says whether two of them are the same thing. They have no order, do not fit in JSON and are no keys of a map. Shown, one is `<Tcp>`.
 - At most 1000 can be open at once.
+- A `struct` or `enum` of yours may have one of these names, such as `Input`. In your program the name is then yours.
 
 ## Structs
 

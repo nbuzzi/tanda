@@ -436,8 +436,29 @@ fn what_stays_open_is_only_kept_and_used() {
     with("s.clos()", &["C021", "fix: close"]);
     has("1.close()", &["C021"]);
     has("fn f(s: Tpc) { }\n1", &["C010", "fix: Tcp"]);
-    has("struct Tcp { x: Int }\n1", &["C011", "is a type of the language"]);
     has("fn f(s: Tcp) requires { s.close(); true } { }\n1", &["C061"]);
+}
+
+#[test]
+fn an_own_type_with_the_name_of_a_builtin_one() {
+    for name in ["Int", "Str", "Json", "Bytes", "Range", "Ptr", "Option", "Result", "String"] {
+        has(&format!("struct {name} {{ x: Bool }}\n1"), &["C011", "is a type of the language"]);
+        has(&format!("enum {name} {{ A }}\n1"), &["C011", "is a type of the language"]);
+    }
+    let from = "expected Input, found Input: this Input comes from a builtin, and the program has its own type Input";
+    let to = "found Input: a builtin takes this Input, and the program has its own type Input";
+    has("struct Input { x: Int }\nlet i: Input = input(); 1", &["C023", from]);
+    has("struct Input { x: Int }\nfn f(i: Input) { }\nf(input())", &["C023", from]);
+    has("enum Input { A }\nlet mut i = input(); i = Input::A; 1", &["C023", to]);
+    has("struct Input { x: Int }\nlet i: [Input] = [input()]; 1", &["C023", "expected Input, found Input: this Input comes from"]);
+    has("struct Input { x: Int }\nlet i: Option<Input> = Some(input()); 1", &["C023", "comes from a builtin"]);
+    has("struct Hit { x: Int }\nlet all: [Hit] = search(\"*\", \"a\"); 1", &["C023", "this Hit comes from a builtin"]);
+    // Each has its own methods, and none of the other one.
+    has("struct Input { x: Int }\nInput { x: 1 }.read_line()", &["C021"]);
+    has("struct Input { x: Int }\ninput().x", &["C020"]);
+    has("struct Input { x: Int }\nInput::read_line(input())", &["C010", "Input has no \"read_line\""]);
+    has("enum Input { A }\nInput::B", &["C010"]);
+    has("struct Input { x: Int }\nstruct Input { y: Int }\n1", &["C011", "is defined twice"]);
 }
 
 #[test]
