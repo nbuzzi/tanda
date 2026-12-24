@@ -1,38 +1,86 @@
-// There are no made-up measurements here: only what has to be refused, or shown without numbers.
+// The numbers here are made up on purpose and go nowhere: only what has to be taken, refused or said is tested.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const tool = fileURLToPath(new URL("../speed.mjs", import.meta.url));
-function convert(results) {
+function convert(results, name = "results.json") {
   const folder = mkdtempSync(join(tmpdir(), "tanda-speed-"));
   try {
-    writeFileSync(join(folder, "results.json"), JSON.stringify(results));
-    const data = join(folder, "speed.json");
-    const { status, stderr } = spawnSync(process.execPath, [tool, join(folder, "results.json")], { encoding: "utf8", env: { ...process.env, SPEED_DATA: data } });
-    return { status, stderr, data: existsSync(data) ? JSON.parse(readFileSync(data, "utf8")) : undefined };
+    const data = join(folder, "data");
+    writeFileSync(join(folder, name), typeof results === "string" ? results : JSON.stringify(results));
+    const { status, stderr } = spawnSync(process.execPath, [tool, join(folder, name), "here"], { encoding: "utf8", env: { ...process.env, SPEED_DATA: data } });
+    return { status, stderr, data: status === 0 ? JSON.parse(readFileSync(join(data, "here.json"), "utf8")) : undefined };
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
 }
-
-test("a preliminary measurement gives no numbers to the site", () => {
-  const { status, data } = convert({ format: 1, preliminary: true, date: "2026-01-01", programs: [{ name: "start" }] });
-  assert.equal(status, 0);
-  assert.deepEqual(data, { state: "preliminary", date: "2026-01-01" });
+const cell = (median) => ({ runs: 5, wall_ms: { median, min: median, q1: median, q3: median, max: median }, peak_mb: 3 });
+const good = () => ({
+  format: 1,
+  preliminary: true,
+  quiet: true,
+  date: "2026-01-01",
+  system: { processor: "One", cores: 1, memory_gb: 1, os: "Linux" },
+  load: { others_before: 0, others_during: 0 },
+  versions: { tanda: "tanda 1", go: "go 1" },
+  settings: { runs: 5 },
+  programs: [{ name: "start", group: "work", about: "start and print one word", languages: { tanda: cell(2), go: cell(1) } }],
 });
 
-test("what does not say that it is final is preliminary", () => {
-  assert.equal(convert({ format: 1, date: "2026-01-01", programs: [] }).data.state, "preliminary");
+test("a measurement is taken as it is, also with a language that is new and when Tanda is slower", () => {
+  const { status, stderr, data } = convert(good());
+  assert.equal(status, 0, stderr);
+  assert.deepEqual(data, good());
 });
 
-test("another format is refused, and nothing is written", () => {
-  const { status, stderr, data } = convert({ format: 2, preliminary: false });
-  assert.equal(status, 1);
-  assert.match(stderr, /reads format 1, not 2/);
-  assert.equal(data, undefined);
+test("what cannot be shown with its conditions is refused, and nothing is written", () => {
+  for (const [change, why] of [
+    [(all) => (all.format = 2), /reads format 1, not 2/],
+    [(all) => delete all.date, /no date/],
+    [(all) => delete all.system.processor, /no processor/],
+    [(all) => delete all.quiet, /was quiet/],
+    [(all) => delete all.versions.go, /go has no version/],
+    [(all) => (all.programs[0].languages.cobol = cell(1)), /does not know the language cobol/],
+    [(all) => (all.programs[0].about = "something else"), /change both texts/],
+    [(all) => (all.programs[0].name = "new"), /no Spanish text for new/],
+    [(all) => (all.programs[0].languages.go.wall_ms.median = "fast"), /not a number/],
+    [(all) => delete all.programs[0].languages.go, /does not compare/],
+  ]) {
+    const all = good();
+    change(all);
+    const { status, stderr } = convert(all);
+    assert.equal(status, 1);
+    assert.match(stderr, why);
+  }
+});
+
+test("a table that was made by hand says so, and has only what it has", () => {
+  const text = `Windows 10, Some processor, 2 cores, 4 GB. Python 3.1.2, Node.js 22.1.0, rustc 1.2.3. Commit abc1234. 2026-01-01. Median / smallest of 7 runs. Other programs used 1.0 % of the processor before and 12.5 % after.
+| | tanda | tanda --native | python |
+|---|---|---|---|
+| start | 2.0 / 1.0 | 3.0 / 2.0 | 9.0 / 8.0 |
+`;
+  const { status, stderr, data } = convert(text, "results.md");
+  assert.equal(status, 0, stderr);
+  assert.equal(data.by_hand, true);
+  assert.equal(data.quiet, false);
+  assert.deepEqual(data.programs[0].languages["tanda-native"], { runs: 7, wall_ms: { median: 3, min: 2 } });
+});
+
+test("what is on the site can be shown in both languages, with its date and machine", async () => {
+  process.chdir(fileURLToPath(new URL("../../", import.meta.url)));
+  const { speedText } = await import("../../src/lib/speed.mjs");
+  for (const file of readdirSync("src/data/speed")) {
+    const { date, system } = JSON.parse(readFileSync(`src/data/speed/${file}`, "utf8"));
+    for (const lang of ["en", "es"]) {
+      const text = speedText(file.replace(".json", ""), lang);
+      assert.ok(text.includes(date) && text.includes(system.processor), `${file} ${lang}`);
+      assert.doesNotMatch(text, /undefined|NaN/);
+    }
+  }
 });

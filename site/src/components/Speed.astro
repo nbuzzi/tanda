@@ -1,130 +1,120 @@
 ---
-// How fast programs run, next to other languages. Without a result, or with a preliminary one, it says so and draws nothing.
-import { measured, names, number, reason, report, verdict, words } from "../lib/speed.mjs";
-import None from "./None.astro";
+// Time and memory of every program in every language that was measured. The bars are for the eyes, and the tables say the same.
+import { nameOf, number, report, verdict, words } from "../lib/speed.mjs";
+import Conditions from "./Conditions.astro";
 
-const { lang } = Astro.props as { lang: "en" | "es" };
+const { lang, of } = Astro.props as { lang: "en" | "es"; of: string };
 const w = words[lang];
-const all = measured ? report(lang) : undefined;
+const all = report(of, lang);
 const show = (value: number) => number(lang, value);
-const order = { slower: 0, unclear: 1, faster: 2 } as Record<string, number>;
-const [none, more] = measured ? [] : reason(lang);
+const code = (text: string) => text.replace(/</g, "&lt;").replace(/`([^`]+)`/g, "<code>$1</code>");
+const order: Record<string, number> = { slower: 0, same: 1, faster: 2 };
 
-/** The two charts of a program. Each has one unit and one scale, from zero to its longest bar. */
-const charts = (program: any) =>
+/** The charts of a program. Each has one unit and one scale, from zero to its longest bar. */
+const charts = (cells: Record<string, any>) =>
   [
-    { title: w.time, unit: "ms", value: (cell: any) => cell.time.median },
-    { title: w.memory, unit: "MB", value: (cell: any) => cell.memory },
+    { title: w.time, unit: "ms", value: (cell: any) => cell.wall_ms?.median },
+    ...(all.memory ? [{ title: w.memory, unit: "MB", value: (cell: any) => cell.peak_mb }] : []),
   ].map(({ title, unit, value }) => {
-    const bars = Object.entries(program.languages).map(([language, cell]: [string, any]) => ({ language, value: cell.error ? undefined : (value(cell) as number) }));
+    const bars = all.used.filter((language) => cells[language]).map((language) => ({ language, value: value(cells[language]) as number | undefined }));
     const most = Math.max(...bars.map((bar) => bar.value ?? 0)) || 1;
     return { title, unit, bars: bars.map((bar) => ({ ...bar, share: (bar.value ?? 0) / most })) };
   });
+const tables = [
+  {
+    caption: w.times,
+    cell: ({ wall_ms: { median, q1, q3, min } }: any) => ({ main: show(median), more: q1 === undefined ? `${w.least} ${show(min)}` : `${show(q1)} – ${show(q3)}` }),
+  },
+  ...(all.memory ? [{ caption: w.peaks, cell: ({ peak_mb }: any) => ({ main: show(peak_mb), more: "" }) }] : []),
+];
 ---
 
-{!all && <None title={none}>{more}</None>}
+<Conditions all={all} short />
+<p>{w.scale}</p>
 {
-  all && (
-    <>
-      {all.busy && <p class="busy"><strong>{all.busy}</strong></p>}
-      <p>{all.machine}</p>
-      {all.failures.map(({ name, error }) => <p class="busy"><strong>{w.failures} <code>{name}</code>:</strong> {error}</p>)}
-      <p>{w.count}</p>
-      <table>
-        <thead><tr><th>{w.against}</th><th>{w.slower}</th><th>{w.unclear}</th><th>{w.faster}</th></tr></thead>
-        <tbody>
-          {all.summary.map((line: any) => (
-            <tr>
-              <td>{names[line.other as keyof typeof names]}</td>
-              {["slower", "unclear", "faster"].map((word) => (
-                <td>{line[word].length}</td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <p>{w.scale}</p>
-      {all.groups.map(({ title, programs }) => (
-        <div class="programs not-content" aria-hidden="true">
-          <p class="group">{title}</p>
-          {programs.map((program: any) => (
-            <div class="program">
-              <p class="what"><b>{program.name}</b> {program.about}</p>
-              <p class="verdict">
-                {[...program.verdicts].sort((a, b) => order[a.word] - order[b.word]).map((v: any) => (
-                  <span class={v.word}>{verdict(lang, v)}</span>
+  all.groups.map(({ title, programs }) => (
+    <div class="programs not-content">
+      <h4>{title}</h4>
+      {programs.map(({ name, about, cells, against, why }) => (
+        <div class="program">
+          <p class="what"><b>{name}</b> {about}</p>
+          <p class="verdict">
+            {Object.entries(against).sort(([, a], [, b]) => order[a.word] - order[b.word] || b.times - a.times).map(([other, one]) => (
+              <span>{nameOf(other, lang)}: <b>{verdict(lang, one)}</b></span>
+            ))}
+          </p>
+          <div class="charts" aria-hidden="true">
+            {charts(cells).map(({ title, unit, bars }) => (
+              <div class="chart">
+                <p>{title}, {unit}</p>
+                {bars.map(({ language, value, share }) => (
+                  <div class:list={["bar", { own: language.startsWith("tanda"), native: language === "tanda-native" }]}>
+                    <span>{nameOf(language, lang)}</span>
+                    <div>{value === undefined ? <em>{w.failed}</em> : <><i style={`--share:${share.toFixed(4)}`} /><b>{show(value)}</b></>}</div>
+                  </div>
                 ))}
-              </p>
-              {charts(program).map(({ title, unit, bars }) => (
-                <div class="chart">
-                  <p>{title}, {unit}</p>
-                  {bars.map(({ language, value, share }) => (
-                    <div class:list={["bar", { own: language === "tanda" }]}>
-                      <span>{names[language as keyof typeof names]}</span>
-                      <div>
-                        {value === undefined ? <em>{w.failed}</em> : <><i style={`--share:${share.toFixed(4)}`} /><b>{show(value)}</b></>}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ))}
-            </div>
-          ))}
+              </div>
+            ))}
+          </div>
+          {why.map(({ title, text }) => <p class="why"><b>{title}</b> <Fragment set:html={code(text)} /></p>)}
         </div>
       ))}
-      {[
-        { caption: w.times, cell: ({ time }: any) => <>{show(time.median)}<br /><small>{show(time.q1)} – {show(time.q3)}</small></> },
-        { caption: w.peaks, cell: ({ memory }: any) => show(memory) },
-      ].map(({ caption, cell }) => (
-        <table class="numbers">
+    </div>
+  ))
+}
+<details class="not-content">
+  <summary>{w.numbers}</summary>
+  {
+    tables.map(({ caption, cell }) => (
+      <div class="roll" tabindex="0" role="region" aria-label={caption}>
+        <table>
           <caption>{caption}</caption>
-          <thead><tr><th scope="col">{w.program}</th>{all.languages.map((language) => <th scope="col">{names[language as keyof typeof names]}</th>)}</tr></thead>
+          <thead><tr><th scope="col">{w.program}</th>{all.used.map((language) => <th scope="col">{nameOf(language, lang)}</th>)}</tr></thead>
           <tbody>
-            {all.groups.flatMap(({ programs }) => programs).map((program: any) => (
+            {all.programs.map(({ name, cells }) => (
               <tr>
-                <th scope="row"><code>{program.name}</code></th>
-                {all.languages.map((language) => <td>{!program.languages[language] ? "–" : program.languages[language].error ? w.failed : cell(program.languages[language])}</td>)}
+                <th scope="row"><code>{name}</code></th>
+                {all.used.map((language) => {
+                  const one = cells[language];
+                  if (!one || "error" in one) return <td>{one ? w.failed : "–"}</td>;
+                  const { main, more } = cell(one);
+                  return <td>{main}{more && <><br /><small>{more}</small></>}</td>;
+                })}
               </tr>
             ))}
           </tbody>
         </table>
-      ))}
-    </>
-  )
-}
+      </div>
+    ))
+  }
+</details>
 
 <style>
-  .busy {
-    padding: 0.8rem 1rem;
-    border-block: 2px solid var(--red);
-  }
   .programs {
-    margin-top: 2.5rem;
+    margin-top: 2.25rem !important;
   }
   .programs p {
     margin: 0;
   }
-  .group {
+  h4 {
+    margin: 0;
     color: var(--ink-strong);
     font-size: 1.25rem;
     font-weight: 650;
     font-stretch: 114%;
   }
   .program {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    gap: 0.35rem 2rem;
     margin-top: 0.75rem;
     padding-block: 1rem 1.25rem;
     border-top: 1px solid var(--rule);
   }
   .what,
-  .verdict {
-    grid-column: 1 / -1;
-    line-height: 1.4;
+  .verdict,
+  .why {
+    line-height: 1.45;
   }
   .what b {
-    margin-inline-end: 0.5rem;
+    margin-inline-end: 0.4rem;
     color: var(--ink-strong);
     font-family: var(--__sl-font-mono);
   }
@@ -132,16 +122,26 @@ const charts = (program: any) =>
     display: flex;
     flex-wrap: wrap;
     gap: 0 1.25rem;
-    color: var(--ink);
     font-size: 0.9375rem;
   }
-  .slower,
-  .faster {
+  .verdict b,
+  .why b {
     color: var(--ink-strong);
     font-weight: 650;
   }
-  .chart {
-    margin-top: 0.5rem;
+  .programs .why {
+    max-width: 44rem;
+    margin-top: 0.75rem;
+    font-size: 0.9375rem;
+  }
+  .why :global(code) {
+    font-size: 0.9em;
+  }
+  .charts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr));
+    gap: 0.75rem 2rem;
+    margin-top: 0.75rem;
   }
   .chart p {
     color: var(--ink-soft);
@@ -149,11 +149,10 @@ const charts = (program: any) =>
   }
   .bar {
     display: grid;
-    grid-template-columns: 4rem minmax(0, 1fr);
+    grid-template-columns: 6.25rem minmax(0, 1fr);
     align-items: center;
     gap: 0.5rem;
     height: 1.5rem;
-    color: var(--ink);
     font-size: 0.875rem;
   }
   .bar > div {
@@ -168,7 +167,8 @@ const charts = (program: any) =>
     flex: none;
     width: max(1px, calc((100% - 4.5rem) * var(--share)));
     height: 0.75rem;
-    background: color-mix(in srgb, var(--ink-soft) 70%, var(--paper));
+    border-radius: 0 4px 4px 0;
+    background: var(--other);
   }
   .bar b {
     color: var(--ink-strong);
@@ -181,41 +181,63 @@ const charts = (program: any) =>
     font-style: normal;
     font-weight: 650;
   }
-  .own {
+  .own,
+  .own b {
     color: var(--ink-strong);
     font-weight: 700;
   }
   .own i {
-    background: var(--green);
+    background: var(--ahead);
   }
-  .own b {
-    font-weight: 700;
+  .native i {
+    background: repeating-linear-gradient(135deg, var(--ahead) 0 4px, transparent 4px 7px);
+    box-shadow: inset 0 0 0 1.5px var(--ahead);
   }
-  .numbers {
-    margin-top: 2.5rem !important;
+  details {
+    margin-top: 2rem !important;
+    border-block: 1px solid var(--rule);
   }
-  .numbers caption {
-    padding-block: 0.5rem;
+  summary {
+    padding: 0.7rem 0.75rem;
+    color: var(--green);
+    font-weight: 650;
+    cursor: pointer;
+  }
+  .roll {
+    margin-bottom: 1.5rem;
+    overflow-x: auto;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.875rem;
+    line-height: 1.35;
+  }
+  caption {
+    padding: 0.5rem 0.75rem;
     color: var(--ink-soft);
-    font-size: 0.9375rem;
     text-align: start;
   }
-  .numbers :is(td, th:not(:first-child)) {
+  th,
+  td {
+    padding: 0.4rem 0.75rem;
     text-align: end;
+    vertical-align: top;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
-  .numbers tbody th {
-    border: 0 !important;
-    font-weight: 400 !important;
+  thead th {
+    border-bottom: 2px solid var(--ink-strong);
+    color: var(--ink-strong);
+  }
+  th:first-child {
     text-align: start;
+    font-weight: 400;
   }
-  .numbers small {
+  tbody tr:nth-child(odd) {
+    background: var(--band);
+  }
+  small {
     color: var(--ink-soft);
-  }
-  @media (max-width: 40rem) {
-    .program {
-      grid-template-columns: minmax(0, 1fr);
-    }
   }
 </style>
