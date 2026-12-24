@@ -1,7 +1,9 @@
-"""Does what the guide "An app with a native engine" says, with its own text, in both languages. Only for Linux.
-usage: python3 trial/guide.py PATH_TO_TANDA"""
+"""Does what the guide "An app with a native engine" says, with its own text, in both languages.
+usage: python3 trial/guide.py PATH_TO_TANDA
+On Windows, from "x64 Native Tools Command Prompt", which has the compiler."""
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -9,15 +11,18 @@ from pathlib import Path
 
 DOCS = Path(__file__).resolve().parent.parent / "site/src/content/docs"
 TANDA = Path(sys.argv[1]).resolve()
+WINDOWS = os.name == "nt"
 
 for page in [DOCS / "native-engine.mdx", DOCS / "es/native-engine.mdx"]:
     text = page.read_text(encoding="utf-8")
-    with tempfile.TemporaryDirectory() as folder:
-        os.symlink(TANDA, Path(folder) / "tanda")
-        environment = {**os.environ, "PATH": f"{folder}:{os.environ['PATH']}"}
+    with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as programs:
+        shutil.copy(TANDA, Path(programs) / ("tanda.exe" if WINDOWS else "tanda"))
+        environment = {**os.environ, "PATH": f"{programs}{os.pathsep}{os.environ['PATH']}"}
 
         def run(command: str) -> str:
-            done = subprocess.run(["sh", "-c", command], cwd=folder, env=environment, capture_output=True, text=True, timeout=60)
+            # In a list Windows would quote the whole command.
+            shell = f"cmd /c {command.strip()}" if WINDOWS else ["sh", "-c", command]
+            done = subprocess.run(shell, cwd=folder, env=environment, capture_output=True, encoding="utf-8", timeout=60)
             assert done.returncode == 0, (command, done.stdout, done.stderr)
             return done.stdout
 
@@ -27,7 +32,9 @@ for page in [DOCS / "native-engine.mdx", DOCS / "es/native-engine.mdx"]:
                 path = Path(folder) / title[1]
                 path.parent.mkdir(exist_ok=True)
                 path.write_text(block, encoding="utf-8")
-            elif kind == "sh":
+            elif kind == ("sh" if WINDOWS else "bat") and block.startswith(("cc ", "cl ")):
+                continue  # the compiler of the other system
+            elif kind in ("sh", "bat"):
                 out = run(block)
             elif kind == "text":
                 assert out == block, (out, block)

@@ -18,82 +18,95 @@ Una biblioteca no puede llamar a una función de un programa en Tanda. Entonces 
 | `poll` | Escribe en tus bytes los eventos desde la última vez, nunca espera, y devuelve cuántos bytes son |
 | `close` | Termina los hilos |
 
-Este, muy chico, cuenta cuadros en su propio hilo y da un evento por cada consulta: `u32` cuadros, `i16` nivel en décimas de decibel. Es para Linux. En Windows el hilo se hace con `CreateThread`, las
-funciones necesitan `__declspec(dllexport)` y el archivo es `engine.dll`.
+Este, muy chico, cuenta cuadros en su propio hilo y da un evento por cada consulta: `u32` cuadros, `i16` nivel en décimas de decibel. Usa los hilos de C11, así que el mismo archivo sirve para Linux y para Windows.
 
 ```c title="engine.c"
 #include <math.h>
-#include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
+#include <threads.h>
+#ifdef _WIN32
+#define API __declspec(dllexport)
+#else
+#define API
+#endif
 
 typedef struct {
-    pthread_t thread;
-    pthread_mutex_t lock;
+    thrd_t thread;
+    mtx_t lock;
     int closing;
     uint32_t frames;
     float gain;
 } Engine;
 
-static void *work(void *with) {
+static int work(void *with) {
     Engine *e = with;
     struct timespec pause = {0, 10000000};
     for (int go = 1; go;) {
-        nanosleep(&pause, NULL);
-        pthread_mutex_lock(&e->lock);
+        thrd_sleep(&pause, NULL);
+        mtx_lock(&e->lock);
         e->frames++;
         go = !e->closing;
-        pthread_mutex_unlock(&e->lock);
+        mtx_unlock(&e->lock);
     }
-    return NULL;
+    return 0;
 }
 
-void *engine_open(void) {
+API void *engine_open(void) {
     Engine *e = calloc(1, sizeof *e);
     if (!e) return NULL;
     e->gain = 1;
-    pthread_mutex_init(&e->lock, NULL);
-    if (pthread_create(&e->thread, NULL, work, e)) { free(e); return NULL; }
+    mtx_init(&e->lock, mtx_plain);
+    if (thrd_create(&e->thread, work, e) != thrd_success) { free(e); return NULL; }
     return e;
 }
 
 /* u8 kind 1, then f32 gain */
-int32_t engine_command(Engine *e, const uint8_t *message, uint32_t size) {
+API int32_t engine_command(Engine *e, const uint8_t *message, uint32_t size) {
     float gain;
     if (size != 5 || message[0] != 1) return -1;
     memcpy(&gain, message + 1, 4);
     if (!(gain > 0 && gain <= 4)) return -2;
-    pthread_mutex_lock(&e->lock);
+    mtx_lock(&e->lock);
     e->gain = gain;
-    pthread_mutex_unlock(&e->lock);
+    mtx_unlock(&e->lock);
     return 0;
 }
 
-int32_t engine_poll(Engine *e, uint8_t *to, uint32_t room) {
+API int32_t engine_poll(Engine *e, uint8_t *to, uint32_t room) {
     if (room < 6) return -1;
-    pthread_mutex_lock(&e->lock);
+    mtx_lock(&e->lock);
     int16_t level = (int16_t)lround(200 * log10(e->gain));
     memcpy(to, &e->frames, 4);
     memcpy(to + 4, &level, 2);
-    pthread_mutex_unlock(&e->lock);
+    mtx_unlock(&e->lock);
     return 6;
 }
 
-void engine_close(Engine *e) {
-    pthread_mutex_lock(&e->lock);
+API void engine_close(Engine *e) {
+    mtx_lock(&e->lock);
     e->closing = 1;
-    pthread_mutex_unlock(&e->lock);
-    pthread_join(e->thread, NULL);
-    pthread_mutex_destroy(&e->lock);
+    mtx_unlock(&e->lock);
+    thrd_join(e->thread, NULL);
+    mtx_destroy(&e->lock);
     free(e);
 }
 ```
 
+En Linux:
+
 ```sh
 cc -O2 -shared -fPIC -o libengine.so engine.c -lpthread -lm
 ```
+
+En Windows, con Visual Studio 2022, en su "x64 Native Tools Command Prompt":
+
+```bat
+cl /std:c11 /O2 /MT /LD /Fe:libengine.so engine.c
+```
+
+Un programa nombra su biblioteca una sola vez, para todos los sistemas. A Windows no le importa cómo termina el nombre de una biblioteca, así que con este nombre el programa de abajo funciona en los dos sin cambios.
 
 ## Un solo archivo conoce el motor
 
