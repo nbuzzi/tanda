@@ -285,3 +285,47 @@ fn the_clock_is_seen_when_everything_fails() {
         assert!(start.elapsed().as_secs() < 20 && used < 2_000_000, "{:?}, {used} steps", start.elapsed());
     }
 }
+
+/// One operation can be very long. The time is over all the same, and at the right place.
+#[test]
+fn the_clock_is_seen_inside_of_one_operation() {
+    let twice = "let mut a: Json = [1]; let mut b: Json = [1]; for i in 0..60 { a = [a, a]; b = [b, b]; }\n";
+    let lists = "let a = (0..100000).sort(); let xs = (0..30).map(|i| a + [i]); let other = (0..100000).sort() + [-1];\n";
+    let texts = "let t = \"e\".repeat(3000000); let xs = (0..30).map(|i| t + str(i)); let same = t + \"x\"; let m = {(t): 1};\n";
+    let programs = [
+        // Parts that are there again and again
+        (twice, "a == b", "a == b"),
+        (twice, "[a].contains(b)", "[a].contains(b)"),
+        (twice, "[a, b].unique().len()", "[a, b].unique()"),
+        (twice, "(0..1).map(|x| [a == b])", "a == b"),
+        (twice, "(0..9).par_map(|x| a == b)", "a == b"),
+        // Large values inside of others
+        (lists, "loop { xs.contains(other); }", "xs.contains(other)"),
+        (lists, "loop { let y = xs.sort(); }", "xs.sort()"),
+        (lists, "loop { let y = xs.sort_by(|x| (x, 1)); }", "xs.sort_by(|x| (x, 1))"),
+        (lists, "loop { let y = [xs].unique(); }", "[xs].unique()"),
+        (lists, "loop { if [xs] == [xs] { } }", "[xs] == [xs]"),
+        (texts, "loop { let y = xs.sort(); }", "xs.sort()"),
+        (texts, "loop { if {a: xs} == {a: xs} { } }", "{a: xs} == {a: xs}"),
+        (texts, "loop { xs.contains(same); }", "xs.contains(same)"),
+        (texts, "loop { m[t]; }", "m[t]"),
+        (texts, "loop { t[0..1]; }", "t[0..1]"),
+    ];
+    let run = |(data, work, place): (&str, &str, &str)| {
+        let source = format!("{data}{work}");
+        let program = compiled(&source);
+        let start = std::time::Instant::now();
+        let limits = Limits { seconds: 1, ..Limits::default() };
+        let error = run_counted(&program, &Memory::default(), &limits).0.unwrap_err();
+        let span = error.span.unwrap();
+        assert_eq!(error.to_string(), "R009 it took more than 1 s", "{work}");
+        // Between two of them, the place is the loop. On a busy machine the time may be over before the work begins.
+        let at = &source[span.start as usize..span.end as usize];
+        assert!(at == place || at == work || span.start < data.len() as u32, "{at} and not {place}");
+        assert!(start.elapsed().as_secs() < 20, "{work}: {:?}", start.elapsed());
+    };
+    // Each of them takes its second.
+    // The result is not followed without end either.
+    assert!(with(&format!("{twice}{{x: a}}"), u64::MAX).0.is_ok());
+    std::thread::scope(|scope| programs.map(|program| scope.spawn(move || run(program))).map(|thread| thread.join().unwrap()));
+}

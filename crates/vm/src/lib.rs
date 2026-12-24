@@ -171,7 +171,7 @@ impl Machine {
                 None => stack.push(arg),
             }
         }
-        let result = vm.run(&mut stack, func, 0);
+        let result = vm.in_time(|vm| vm.run(&mut stack, func, 0));
         self.steps = vm.used();
         self.text = take(&mut vm.text);
         debug_assert!(result.is_err() || !stack.iter().any(values::owns), "a register still owns memory");

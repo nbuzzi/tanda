@@ -9,7 +9,7 @@ use serde_json::Value as Json;
 use std::fmt::Write;
 use std::sync::Arc;
 use tanda_core::value::{Key, Map, Seen, MAX_LEVELS};
-use tanda_core::{Error, Value};
+use tanda_core::{clock, Error, Value};
 
 pub const TABLE: Table = &[
     (
@@ -217,6 +217,7 @@ impl Writer {
         mut each: impl FnMut(&mut Self, T) -> Result<(), Error>,
     ) -> Result<(), Error> {
         deep(depth + 1)?;
+        clock::values(items.len());
         let empty = items.len() == 0;
         self.out.push(open);
         for (i, item) in items.enumerate() {
@@ -338,6 +339,7 @@ impl Converter {
 
     fn list(&mut self, items: &[Value], around: usize) -> Result<Option<Value>, Error> {
         self.enter(around)?;
+        clock::values(items.len());
         for (i, item) in items.iter().enumerate() {
             let Some(new) = self.data(item, around + 1)? else { continue };
             // Everything before it was data already.
@@ -354,6 +356,7 @@ impl Converter {
 
     fn map(&mut self, map: &Map, around: usize) -> Result<Option<Value>, Error> {
         self.enter(around)?;
+        clock::values(map.len());
         for (i, (key, item)) in map.iter().enumerate() {
             let new = self.data(item, around + 1)?;
             if new.is_none() && matches!(key.0, Value::Str(_)) {

@@ -1,4 +1,5 @@
 //! Values while a program runs. A copy is cheap, and a change never shows in another copy.
+use crate::clock;
 use crate::types::EnumType;
 use indexmap::IndexMap;
 use std::any::Any;
@@ -97,8 +98,14 @@ impl Value {
             (Value::Bool(a), Value::Bool(b)) => a.cmp(b),
             (Value::Int(a), Value::Int(b)) => a.cmp(b),
             (Value::Float(a), Value::Float(b)) => a.total_cmp(b),
-            (Value::Str(a), Value::Str(b)) => a.cmp(b),
-            (Value::Bytes(a), Value::Bytes(b)) => a.cmp(b),
+            (Value::Str(a), Value::Str(b)) => {
+                clock::bytes(a.len().min(b.len()));
+                a.cmp(b)
+            }
+            (Value::Bytes(a), Value::Bytes(b)) => {
+                clock::bytes(a.len().min(b.len()));
+                a.cmp(b)
+            }
             (Value::List(a), Value::List(b)) | (Value::Tuple(a), Value::Tuple(b)) => orders(a, b),
             (Value::Record(a), Value::Record(b)) => orders(&a.fields, &b.fields),
             (Value::Enum(a), Value::Enum(b)) => a.variant.cmp(&b.variant).then_with(|| orders(&a.args, &b.args)),
@@ -111,6 +118,7 @@ impl Value {
 }
 
 fn orders(a: &[Value], b: &[Value]) -> Ordering {
+    clock::values(a.len().min(b.len()));
     a.iter().zip(b).map(|(x, y)| x.order(y)).find(|o| o.is_ne()).unwrap_or_else(|| a.len().cmp(&b.len()))
 }
 
@@ -171,19 +179,34 @@ impl Measure {
 impl PartialEq for Value {
     fn eq(&self, other: &Value) -> bool {
         use Value::*;
+        // Those of another length are different at once.
+        let bytes = |a: usize, b: usize| {
+            a == b && {
+                clock::bytes(a);
+                true
+            }
+        };
+        let values = |a: usize, b: usize| {
+            a == b && {
+                clock::values(a);
+                true
+            }
+        };
         match (self, other) {
             (Unit, Unit) | (None, None) | (Null, Null) => true,
             (Bool(a), Bool(b)) => a == b,
             (Int(a), Int(b)) => a == b,
             (Float(a), Float(b)) => a == b,
             (Int(a), Float(b)) | (Float(b), Int(a)) => whole(*b) == Option::Some(*a),
-            (Str(a), Str(b)) => a == b,
-            (Bytes(a), Bytes(b)) => a == b,
+            (Str(a), Str(b)) => bytes(a.len(), b.len()) && a == b,
+            (Bytes(a), Bytes(b)) => bytes(a.len(), b.len()) && a == b,
             (Range(a, b), Range(c, d)) => (a, b) == (c, d),
-            (List(a), List(b)) | (Tuple(a), Tuple(b)) => a == b,
-            (Map(a), Map(b)) => a == b,
-            (Record(a), Record(b)) => a.names == b.names && a.fields == b.fields,
-            (Enum(a), Enum(b)) => a.of.name == b.of.name && a.variant == b.variant && a.args == b.args,
+            (List(a), List(b)) | (Tuple(a), Tuple(b)) => values(a.len(), b.len()) && a == b,
+            (Map(a), Map(b)) => values(a.len(), b.len()) && a == b,
+            (Record(a), Record(b)) => values(a.fields.len(), b.fields.len()) && a.names == b.names && a.fields == b.fields,
+            (Enum(a), Enum(b)) => {
+                values(a.args.len(), b.args.len()) && a.of.name == b.of.name && a.variant == b.variant && a.args == b.args
+            }
             (Some(a), Some(b)) | (Ok(a), Ok(b)) | (Err(a), Err(b)) => a == b,
             _ => false,
         }
@@ -209,7 +232,10 @@ impl Hash for Key {
             match value {
                 Value::Bool(b) => (0u8, b).hash(state),
                 Value::Int(i) => (1u8, i).hash(state),
-                Value::Str(s) => (2u8, s).hash(state),
+                Value::Str(s) => {
+                    clock::bytes(s.len());
+                    (2u8, s).hash(state)
+                }
                 Value::Tuple(items) => {
                     (3u8, items.len()).hash(state);
                     items.iter().for_each(|item| feed(item, state));
