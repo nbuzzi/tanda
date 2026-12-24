@@ -372,3 +372,40 @@ slope.atan()
 --- 2
 C023 1:11 expected Float, found Str fix: 2
 1.0.atan2("2")
+
+=== C062 a library in several threads
+needs lib("a")
+extern "a" { fn f(x: i32) -> i32; }
+[1, 2].par_map(|x| f(x))
+--- 2
+C062 3:20 this calls a library inside of par_map, and many libraries belong to one thread: use .map(...) instead of .par_map(...)
+[1, 2].par_map(|x| f(x))
+
+=== C060 a library that is not declared
+extern "user32" { fn GetSystemMetrics(index: i32) -> i32; }
+GetSystemMetrics(0)
+--- 2
+C060 2:1 the program uses lib and does not say so: add needs lib("user32") fix: needs lib("user32")
+GetSystemMetrics(0)
+
+=== C030 what a library writes into is a variable
+needs lib("a")
+extern "a" { fn f(to: out bytes); }
+f("abc".bytes());
+--- 2
+C030 3:3 f writes into this, and it is only a value: put it in a let mut first
+f("abc".bytes());
+
+=== P001 a type of the language in extern
+extern "a" { fn f(x: Int); }
+--- 2
+P001 1:22 Int is not a type of C here, there are i8, i16, i32, i64, u8, u16, u32, u64, f32, f64, bool, ptr, cstr, wstr, in bytes, out bytes fix: i64
+extern "a" { fn f(x: Int); }
+
+=== C021 a Ptr cannot be read
+needs lib("a")
+extern "a" { fn f() -> ptr; }
+f().len()
+--- 2
+C021 3:5 Ptr has no method "len": it is one of Str
+f().len()

@@ -22,7 +22,7 @@ pub enum Command {
     Version,
 }
 
-/// What the user allows for programs, the network or variables. None is nothing, and an empty list is everything.
+/// What the user allows for programs, the network, variables or libraries. None is nothing, and an empty list is everything.
 pub type Grant = Option<Vec<String>>;
 
 #[derive(Debug, PartialEq)]
@@ -34,6 +34,7 @@ pub struct Settings {
     pub exec: Grant,
     pub net: Grant,
     pub env: Grant,
+    pub lib: Grant,
     pub plan: bool,
     pub json: bool,
     pub all: bool,
@@ -55,6 +56,7 @@ impl Default for Settings {
             exec: None,
             net: None,
             env: None,
+            lib: None,
             plan: false,
             json: false,
             all: false,
@@ -75,6 +77,7 @@ const OPTIONS: &[&str] = &[
     "--allow-exec",
     "--allow-net",
     "--allow-env",
+    "--allow-lib",
     "--plan",
     "--json",
     "--all",
@@ -102,7 +105,8 @@ A program reads and writes inside the project folder and nothing else, unless yo
   --allow-read DIR     read there too        --allow-write DIR   write there too
   --read-only          write nothing
   --allow-exec[=a,b]   start programs        --allow-net[=hosts] use HTTP
-  --allow-env[=names]  read environment variables
+  --allow-env[=names]  environment variables --allow-lib[=names] call libraries of the system:
+                                             allowing a library is allowing everything
 Other options:
   --json               the result as one JSON object
   --all                do not cut long results
@@ -154,11 +158,12 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
                 let steps = text.parse().ok().filter(|n| *n > 0).ok_or(format!("--steps needs a whole number from 1, not {text}"))?;
                 set.steps = Some(steps);
             }
-            "--allow-exec" | "--allow-net" | "--allow-env" => {
+            "--allow-exec" | "--allow-net" | "--allow-env" | "--allow-lib" => {
                 let grant = match name.as_str() {
                     "--allow-exec" => &mut set.exec,
                     "--allow-net" => &mut set.net,
-                    _ => &mut set.env,
+                    "--allow-env" => &mut set.env,
+                    _ => &mut set.lib,
                 };
                 match value {
                     None => {
@@ -305,6 +310,7 @@ mod tests {
         assert_eq!(set(&["--allow-net", "--allow-net=x.org", "a"]).net, Some(vec![]));
         assert_eq!(set(&["--allow-net=x.org", "--allow-net", "a"]).net, Some(vec![]));
         assert_eq!(set(&["--allow-read", "x", "--allow-read=y", "a"]).read, [PathBuf::from("x"), "y".into()]);
+        assert_eq!((set(&["a"]).lib, set(&["--allow-lib=user32,./x.so", "a"]).lib), (None, Some(vec!["user32".into(), "./x.so".into()])));
         assert_eq!(set(&["--allow-env=HOME", "--seconds", "5", "a"]).seconds, 5);
         assert_eq!((set(&["--steps", "5000", "a"]).steps, set(&["a"]).steps), (Some(5000), None));
     }
@@ -319,6 +325,7 @@ mod tests {
             (&["--", "a"], "give a FILE"),
             (&["--allow-exec", "git", "a"], "--allow-exec=NAME"),
             (&["--allow-exec=", "a"], "needs names"),
+            (&["--allow-lib=", "a"], "needs names"),
             (&["--jsno", "a"], "did you mean --json?"),
             (&["--json=1", "a"], "takes no value"),
             (&["--seconds", "0", "a"], "from 1"),

@@ -314,3 +314,18 @@ exec("git status", [])
 --- 1
 R002 1:1 4 bytes at 1 are outside of 3 bytes
 "abc".bytes().int_be(1, 4)
+
+=== R011 a library that the user did not allow
+needs lib("user32")
+extern "user32" { fn GetSystemMetrics(index: i32) -> i32; }
+GetSystemMetrics(0)
+--- 1
+R011 needs lib("user32") is more than what the user allowed
+
+=== R011 a library in a plan | --plan --allow-lib
+needs lib("a")
+extern "a" { fn f(x: i32) -> i32; }
+f(1)
+--- 1
+R011 3:1 cannot call f: this is only a plan, and what a library does cannot be known without calling it
+f(1)
