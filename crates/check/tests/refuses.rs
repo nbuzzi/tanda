@@ -435,10 +435,13 @@ fn constants_have_an_end() {
     has(&chain(130, ": Json", "[[X]]"), &["C023", "data nested deeper than 256 levels"]);
     has(&chain(257, "", "[X]"), &["C023", deep]);
     has(&chain(257, "", "(X, 1)"), &["C023", deep]);
-    for (ty, each) in [(": Json", "[X, X]"), (": Json", "{a: X, b: X}"), ("", "[X, X]"), ("", "(X, X)")] {
+    for (ty, each) in [(": Json", "[X, X]"), (": Json", "{a: X, b: X}"), ("", "[X, X]")] {
         has(&chain(30, ty, each), &["C023", "a constant with more than 1000000 values"]);
         common::ok(&chain(15, ty, each));
     }
+    // Here the type doubles as well, and that has a smaller limit.
+    has(&chain(30, "", "(X, X)"), &["C023", "this type has more than 2,000 parts"]);
+    common::ok(&chain(9, "", "(X, X)"));
     has(&chain(30, ": Str", "X + X"), &["C023", "a constant with more than 1000000 bytes"]);
     has(&chain(30, ": [Int]", "X + X").replace("= 1;", "= [1];"), &["C023", "a constant with more than 1000000 values"]);
     common::ok(&chain(256, ": Json", "[X]"));

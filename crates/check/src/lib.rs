@@ -115,6 +115,8 @@ pub(crate) struct Cx<'a> {
     sites: Vec<copies::Site>,
     /// What these functions need of their type parameters
     conds: HashMap<u32, Vec<copies::Cond>>,
+    /// The parts of the types of all expressions until now
+    typed: usize,
     /// The value of the next expression is not used, so its branches may differ.
     pub discard: bool,
 }
@@ -138,6 +140,7 @@ impl<'a> Cx<'a> {
             letters: vec![],
             sites: vec![],
             conds: HashMap::new(),
+            typed: 0,
             discard: false,
         }
     }

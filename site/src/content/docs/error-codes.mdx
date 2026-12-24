@@ -306,6 +306,7 @@ Convert the value as the message says: nothing converts by itself, apart from th
 | `f gives back Int and does not say so` | write `-> Int` after its parameters |
 | `f has to give back Str, and ends without a value` | drop the last `;`, or add `return` |
 | `Row needs name: Str` | give every field |
+| `this type has more than 2,000 parts` | declare a struct for what repeats, as in `let b = (a, a); let c = (b, b);` |
 | `Float cannot be a key of a map` | use an Int or a Str as key |
 | `Row has no order` | `.sort_by(\|r\| r.name)` |
 | `Node contains itself` | keep positions in a list, as in [Type system](/type-system/#records-structs-and-enums) |

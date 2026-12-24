@@ -136,9 +136,12 @@ fn copies_have_an_end() {
         &["C025", "the copies of functions with type parameters are too many, or their types too large: f is there"],
     );
     // Few expressions, with types that double in each line
-    let lines: String = (0..13).map(|i| format!("let b{} = (b{i}, b{i}); ", i + 1)).collect();
+    let lines: String = (0..9).map(|i| format!("let b{} = (b{i}, b{i}); ", i + 1)).collect();
     let wide = vec!["1"; 250].join(", ");
-    has(&format!("fn a<T>(x: T) {{ let b0 = x; {lines} }}\na(({wide}))"), &["C025 2:1", "a is there 1 time"]);
+    has(
+        &format!("fn a<T>(x: T) {{ let b0 = x; {lines} }}\na(({wide})); a([({wide})]); a(Some(({wide})));"),
+        &["C025 2:", "a is there 3 times"],
+    );
 }
 
 #[test]
@@ -227,4 +230,38 @@ fn a_wrong_type_is_told_once() {
     let Err(d) = tanda_check::check(&parse(source), source) else { panic!("accepted") };
     assert_eq!(d.len(), 1, "{d:?}");
     has(source, &["C023 2:7", "top needs an order for T"]);
+}
+
+#[test]
+fn a_type_has_a_largest_size() {
+    let lines = |n: usize, line: &dyn Fn(usize) -> String| (0..n).map(line).collect::<Vec<_>>().join("\n");
+    // Each line has a type with twice the parts of the one before: 2,047 in line 11.
+    is(&format!("let b0 = 1;\n{}\nb9.0.0.0.0.0.0.0.0.0", lines(9, &|i| format!("let b{} = (b{i}, b{i});", i + 1))), "1");
+    let told = "this type has more than 2,000 parts: declare a struct";
+    has(&format!("let b0 = 1;\n{}", lines(40, &|i| format!("let b{} = (b{i}, b{i});", i + 1))), &["C023 11:11", told]);
+    has(&format!("let b0 = 1;\n{}", lines(40, &|i| format!("let b{} = {{a: b{i}, é: b{i}}};", i + 1)).replace('é', "b")), &["C023", told]);
+    has(&format!("let b0 = 1;\n{}", lines(40, &|i| format!("let b{} = [b{i}].zip([b{i}]);", i + 1))), &["C023", told]);
+    has(
+        &format!(
+            "let b0 = || 1;\n{}",
+            lines(40, &|i| format!("let b{} = |x| {{ if x {{ (b{i}, b{i}) }} else {{ (b{i}, b{i}) }} }};", i + 1))
+        ),
+        &["C023", told],
+    );
+    has(
+        &format!("let b0 = 1;\n{}", lines(40, &|i| format!("let b{} = match (b{i}, b{i}) {{ (x, y) => (y, x) }};", i + 1))),
+        &["C023", told],
+    );
+    // Types that are open at first, and grow behind the place where they stand
+    has(&format!("let b0 = |x| 1;\n{}", lines(40, &|i| format!("let b{} = |x| b{i}((x, x));", i + 1))), &["C023", told]);
+    // A struct counts as one, and a wide record of a person is far from the end.
+    is(&format!("struct B0 {{ v: Int }}\n{}\n1", lines(12, &|i| format!("struct B{} {{ a: B{i}, b: B{i} }}", i + 1))), "1");
+    let wide = lines(600, &|i| format!("k{i}: {{en: \"a\", es: \"é\"}},"));
+    is(&format!("let t = {{{wide}}};\nt.k599.es"), "\"é\"");
+    has(
+        &format!("fn f<T>(x: T) -> T {{ x }}\nf({{{}}})", lines(300, &|i| format!("k{i}: 1,"))),
+        &["C025", "a T of f has more than 256 parts here"],
+    );
+    // Many expressions with a large type
+    has(&format!("let t = {{{wide}}};\n{}", "t;".repeat(4000)), &["C023", "more than 5,000,000 parts together"]);
 }

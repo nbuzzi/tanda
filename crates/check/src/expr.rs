@@ -107,6 +107,11 @@ impl Cx<'_> {
 
     /// `hint` is the type that the place will ask for. It helps with literals and lambdas, and the caller still has to `coerce`.
     pub fn expr(&mut self, e: &ast::Expr, hint: Option<&Type>) -> Expr {
+        let e = self.any(e, hint);
+        self.bounded(e)
+    }
+
+    fn any(&mut self, e: &ast::Expr, hint: Option<&Type>) -> Expr {
         let span = e.span;
         let hint = hint.map(|t| self.shallow(t)).filter(|t| !matches!(t, Type::Var(_) | Type::Never));
         let hint = hint.as_ref();

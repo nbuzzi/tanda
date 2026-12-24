@@ -306,6 +306,7 @@ Convertí el valor como dice el mensaje: nada se convierte solo, aparte de los c
 | `f gives back Int and does not say so` | escribí `-> Int` después de sus parámetros |
 | `f has to give back Str, and ends without a value` | quitá el último `;`, o agregá un `return` |
 | `Row needs name: Str` | dá todos los campos |
+| `this type has more than 2,000 parts` | declarar un struct para lo que se repite, como en `let b = (a, a); let c = (b, b);` |
 | `Float cannot be a key of a map` | usá un Int o un Str como clave |
 | `Row has no order` | `.sort_by(\|r\| r.name)` |
 | `Node contains itself` | guardá posiciones en una lista, como en [Sistema de tipos](/es/type-system/#registros-structs-y-enums) |

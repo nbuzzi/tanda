@@ -1,4 +1,5 @@
 //! Open types, how two types become one, what is converted, and the names that can be seen at a place.
+use crate::copies;
 use crate::lends::{Lending, Turn};
 use crate::settle::{Job, Pending};
 use crate::wants::Want;
@@ -29,6 +30,11 @@ pub struct Var {
     /// What it is when nothing says otherwise, such as Json for `text.json()`
     pub default: Option<Type>,
 }
+
+/// The most parts of one type, with every name of a field, item and result in it. A struct or enum counts as one.
+const MOST_PARTS: usize = 2_000;
+/// The most parts of the types of all expressions as they are written
+const MOST_TYPED: usize = 5_000_000;
 
 /// Where a name is from. It says how it can be changed.
 #[derive(Clone, Copy, PartialEq)]
@@ -196,13 +202,48 @@ impl Cx<'_> {
         ty.clone()
     }
 
+    /// The parts of a type with everything that is known. In `let b = (a, a); let c = (b, b);` they double with each line.
+    fn size(&self, ty: &Type) -> usize {
+        copies::count(ty, &|t| if let Type::Var(v) = t { self.f.vars[*v as usize].to.as_ref() } else { None }, MOST_PARTS)
+    }
+
+    pub fn is_huge(&self, ty: &Type) -> bool {
+        self.size(ty) > MOST_PARTS
+    }
+
+    /// Refuses an expression whose type is too large, and one after which all of them together are.
+    pub fn bounded(&mut self, e: Expr) -> Expr {
+        let size = self.size(&e.ty);
+        let before = self.typed;
+        self.typed = before.saturating_add(size);
+        if size > MOST_PARTS {
+            let msg = "this type has more than 2,000 parts: declare a struct for what is there several times, which counts as one";
+            self.error("C023", e.span, msg);
+            return bad(e.span);
+        }
+        if self.typed > MOST_TYPED {
+            if before <= MOST_TYPED {
+                let msg = "the types in this program have more than 5,000,000 parts together: declare structs, which count as one";
+                self.error("C023", e.span, msg);
+            }
+            return bad(e.span);
+        }
+        e
+    }
+
     /// The type with everything that is known filled in.
     pub fn full(&self, ty: &Type) -> Type {
+        if self.is_huge(ty) {
+            return Type::Never;
+        }
         self.map(ty, &mut |v| v)
     }
 
     /// The final type. What nobody asked for, such as the items of a list that is always empty, is `()`.
     pub fn closed(&self, ty: &Type) -> Type {
+        if self.is_huge(ty) {
+            return Type::Never;
+        }
         self.map(ty, &mut |v| match v {
             Type::Var(n) => self.f.vars[n as usize].default.clone().unwrap_or(Type::Unit),
             v => v,

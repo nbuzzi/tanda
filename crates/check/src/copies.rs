@@ -219,6 +219,9 @@ impl Cx<'_> {
             let same: Vec<&Vec<Type>> = copies.todo.iter().filter(|t| t.0 == func).map(|t| &t.1).collect();
             let show = |types: &&Vec<Type>| types.iter().map(Type::to_string).collect::<Vec<_>>().join(", ");
             let msg = match why {
+                Why::Large if same.is_empty() => {
+                    format!("a T of {name} has more than {MOST_PARTS} parts here: declare a struct, which counts as one")
+                }
                 Why::Large => {
                     let some: Vec<String> = same.iter().take(3).map(show).collect();
                     format!("{name} calls itself with a larger type each time, and never ends: {} ...", some.join(", then "))
@@ -461,20 +464,26 @@ pub fn put(ty: &Type, env: &Env) -> Type {
 }
 
 /// How many parts these types have with the types of the copy in them. It stops counting after `most`.
-fn weight<'t>(types: impl IntoIterator<Item = &'t Type>, env: &Env, most: usize) -> usize {
-    let letters: Vec<usize> = env.iter().map(|(_, ty)| count(ty, &[], &[], most)).collect();
-    types.into_iter().fold(0, |sum, ty| if sum > most { sum } else { sum + count(ty, env, &letters, most - sum) })
+fn weight<'t>(types: impl IntoIterator<Item = &'t Type>, env: &'t Env, most: usize) -> usize {
+    let put = |t: &Type| if let Type::Letter(name) = t { env.iter().find(|(l, _)| l == name).map(|(_, t)| t) } else { None };
+    types.into_iter().fold(0, |sum, ty| if sum > most { sum } else { sum + count(ty, &put, most - sum) })
 }
 
-fn count(ty: &Type, env: &Env, letters: &[usize], most: usize) -> usize {
+/// The parts of a type, where what stands for another type is counted as that one. It stops counting after `most`.
+pub fn count<'t>(ty: &'t Type, stands: &dyn Fn(&Type) -> Option<&'t Type>, most: usize) -> usize {
+    let ty = match stands(ty) {
+        // What is put in for a letter has letters of the caller, which are not looked at again.
+        Some(ty) if matches!(ty, Type::Var(_)) => return count(ty, stands, most),
+        Some(ty) => ty,
+        None => ty,
+    };
     let mut sum = 1;
-    let mut add = |ty: &Type| {
+    let mut add = |ty: &'t Type| {
         if sum <= most {
-            sum += count(ty, env, letters, most - sum);
+            sum += count(ty, stands, most - sum);
         }
     };
     match ty {
-        Type::Letter(name) => return env.iter().position(|(l, _)| l == name).map_or(1, |i| letters[i]),
         Type::List(t) | Type::Option(t) => add(t),
         Type::Map(a, b) | Type::Result(a, b) => [a, b].into_iter().for_each(|t| add(t)),
         Type::Tuple(items) => items.iter().for_each(add),
