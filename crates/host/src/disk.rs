@@ -94,7 +94,12 @@ fn hash_file(path: &Path) -> io::Result<u64> {
 
 /// Without following a link. None when nothing is there.
 pub fn look(path: &Path) -> io::Result<Option<Metadata>> {
-    match fs::symlink_metadata(path) {
+    looked(fs::symlink_metadata(path))
+}
+
+/// What a look without following a link says.
+pub fn looked(seen: io::Result<Metadata>) -> io::Result<Option<Metadata>> {
+    match seen {
         Ok(meta) => Ok(Some(meta)),
         Err(e) if matches!(e.kind(), NotFound | NotADirectory) => Ok(None),
         Err(e) => Err(e),

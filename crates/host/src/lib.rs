@@ -192,6 +192,17 @@ impl LocalHost {
         self.check_write(&path)?;
         Ok(path)
     }
+    /// A place with what is there. Finding the place has looked at it, and that look is not made a second time.
+    fn found(&self, tree: &Tree, text: &str, write: bool) -> Result<(PathBuf, Found), Error> {
+        let (path, seen) = paths::resolve_seen(&self.root, text, true, &|path| tree.held(path))?;
+        if write {
+            self.check_write(&path)?;
+        } else {
+            self.check_read(&path)?;
+        }
+        let found = tree.find_seen(&path, seen)?;
+        Ok((path, found))
+    }
     /// For what goes away as a whole. The folders that the user named have to stay.
     fn removable(&self, tree: &Tree, text: &str) -> Result<PathBuf, Error> {
         let path = self.place(tree, text, false)?;
@@ -205,8 +216,8 @@ impl LocalHost {
     fn read(&self, name: &str) -> Result<Bytes, Error> {
         let (bytes, seen) = {
             let tree = self.tree();
-            let path = self.readable(&tree, name)?;
-            let file = match tree.find(&path)? {
+            let (path, found) = self.found(&tree, name, false)?;
+            let file = match found {
                 Found::File(file) => file,
                 Found::Dir => {
                     return Err(Error::new("R010", format!("{} is a folder: files({name:?}) lists what is in it", self.shown(&path))))
@@ -228,28 +239,34 @@ impl LocalHost {
         Ok(Value::str(text))
     }
 
-    /// Changes the text of a file, with its coding. `make` gets None when the file is not there.
-    fn rewrite(&self, tree: &mut Tree, path: &Path, make: impl FnOnce(&str, Option<&str>) -> Result<String, Error>) -> Result<(), Error> {
+    /// Changes the text of a file, with its coding. `found` is what the tree has there, and `make` gets None when the file is not there.
+    fn rewrite(
+        &self,
+        tree: &mut Tree,
+        path: &Path,
+        found: Found,
+        make: impl FnOnce(&str, Option<&str>) -> Result<String, Error>,
+    ) -> Result<(), Error> {
         let shown = self.shown(path);
-        let bytes = match tree.old(path)? {
+        let bytes = match tree.old_of(path, found.clone())? {
             None => make(&shown, None)?.into_bytes(),
             Some(old) => {
                 let (old, coding) = text::decode(&old).ok_or_else(|| not_text(&shown, "write_bytes replaces it"))?;
                 text::encode(&make(&shown, Some(&old))?, coding)
             }
         };
-        tree.write(path, Arc::new(bytes))
+        tree.write_over(path, Arc::new(bytes), found)
     }
 
     fn edit(&self, args: &[Value], all: bool) -> Result<usize, Error> {
         let (name, old, new) = (text(args, 0)?, text(args, 1)?, text(args, 2)?);
         let tree = &mut *self.change();
-        let path = self.writable(tree, name)?;
-        if matches!(tree.find(&path)?, Found::Missing) {
+        let (path, found) = self.found(tree, name, true)?;
+        if matches!(found, Found::Missing) {
             return Err(tree.missing(&path));
         }
         let mut count = 0;
-        self.rewrite(tree, &path, |shown, raw| {
+        self.rewrite(tree, &path, found, |shown, raw| {
             let (text, found) = text::replace(shown, raw.unwrap_or(""), old, new, all)?;
             count = found;
             Ok(text)
@@ -292,7 +309,8 @@ impl LocalHost {
         };
         let path = self.writable(tree, name)?;
         if !file.hunks.is_empty() || file.from.is_none() {
-            self.rewrite(tree, &path, |shown, raw| patch::apply(shown, raw.unwrap_or(""), &file.hunks))?;
+            let found = tree.find(&path)?;
+            self.rewrite(tree, &path, found, |shown, raw| patch::apply(shown, raw.unwrap_or(""), &file.hunks))?;
         }
         if file.to.is_none() {
             // What is left is empty apart from a BOM.
@@ -319,8 +337,8 @@ impl LocalHost {
 
     fn stat(&self, name: &str) -> Result<Value, Error> {
         let tree = self.tree();
-        let path = self.readable(&tree, name)?;
-        let (size, time, folder) = match tree.find(&path)? {
+        let (path, found) = self.found(&tree, name, false)?;
+        let (size, time, folder) = match found {
             Found::File(file) => (file.len, file.time, false),
             Found::Dir => (0, disk::look(&path).ok().flatten().map_or_else(disk::now, |m| disk::time(&m)), true),
             Found::Missing => return Err(tree.missing(&path)),
@@ -482,9 +500,9 @@ impl Host for LocalHost {
             "write" | "append" => {
                 let new = text(args, 1)?;
                 let mut tree = self.change();
-                let path = self.writable(&tree, text(args, 0)?)?;
+                let (path, found) = self.found(&tree, text(args, 0)?, true)?;
                 let make = |old: &str| if name == "write" { text::like(old, new) } else { [old, &text::like(old, new)].concat() };
-                self.rewrite(&mut tree, &path, |_, old| Ok(make(old.unwrap_or("")))).map(unit)
+                self.rewrite(&mut tree, &path, found, |_, old| Ok(make(old.unwrap_or("")))).map(unit)
             }
             "write_bytes" => {
                 let Some(Value::Bytes(bytes)) = args.get(1) else { return Err(wrong()) };

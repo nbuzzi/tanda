@@ -1,6 +1,6 @@
 //! The files as the program sees them: what is on the disk, and on top of it what the program changed and is not written yet.
 use crate::disk::{self, Seal};
-use crate::paths::{self, key};
+use crate::paths::{self, key, Seen};
 use crate::store::{failure, Entry, Put, Run, Work};
 use crate::text;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -180,6 +180,11 @@ impl Tree {
     }
 
     pub fn find(&self, path: &Path) -> Result<Found, Error> {
+        self.find_seen(path, None)
+    }
+
+    /// As `find`, for a path that was just looked at: what was seen there is believed.
+    pub fn find_seen(&self, path: &Path, seen: Seen) -> Result<Found, Error> {
         if !self.nodes.is_empty() {
             match self.nodes.at(path).map(|n| &n.what) {
                 Some(What::Gone) => return Ok(Found::Missing),
@@ -191,7 +196,7 @@ impl Tree {
                 return Ok(Found::Missing);
             }
         }
-        let meta = disk::look(path).map_err(|e| failure("read", &self.shown(path), &e))?;
+        let meta = seen.map_or_else(|| disk::look(path), disk::looked).map_err(|e| failure("read", &self.shown(path), &e))?;
         Ok(meta.map_or(Found::Missing, |meta| on_disk(path, &meta)))
     }
 
@@ -209,10 +214,15 @@ impl Tree {
 
     /// The contents, and what they were read from when that was the disk.
     pub fn load(&self, path: &Path, file: &Contents) -> Result<(Bytes, Option<(PathBuf, Seal)>), Error> {
+        self.load_for(path, file, false)
+    }
+
+    /// With `change`, a file that is read from its own place also has to be one that may be written.
+    fn load_for(&self, path: &Path, file: &Contents, change: bool) -> Result<(Bytes, Option<(PathBuf, Seal)>), Error> {
         match &file.data {
             Data::Memory(bytes) => Ok((bytes.clone(), None)),
             Data::Disk(source) => {
-                let (bytes, seal) = read_file(source, &self.shown(path), self.max)?;
+                let (bytes, seal) = read(source, &self.shown(path), self.max, change && key(source) == key(path))?;
                 Ok((Arc::new(bytes), Some((source.clone(), seal))))
             }
         }
@@ -230,17 +240,22 @@ impl Tree {
 
     /// The bytes of a file that is about to change, or None when there is none.
     pub fn old(&mut self, path: &Path) -> Result<Option<Bytes>, Error> {
-        let file = match self.find(path)? {
+        let found = self.find(path)?;
+        self.old_of(path, found)
+    }
+
+    /// As `old`, for who has asked `find` already.
+    pub fn old_of(&mut self, path: &Path, found: Found) -> Result<Option<Bytes>, Error> {
+        let file = match found {
             Found::Missing => return Ok(None),
             Found::File(file) => file,
             Found::Dir => return Err(Error::new("R010", format!("{} is a folder", self.shown(path)))),
             Found::Link | Found::Other => return Err(Error::new("R010", format!("{} is not a file", self.shown(path)))),
         };
-        let (bytes, from_disk) = self.load(path, &file)?;
+        // A file that may not be written is refused now and not at the end, so that a program does not work for nothing.
+        let (bytes, from_disk) = self.load_for(path, &file, true)?;
         if let Some((source, seal)) = from_disk {
             if key(&source) == key(path) {
-                // It is refused now and not at the end, so that a program does not work for nothing.
-                fs::File::options().write(true).open(path).map_err(|e| failure("change", &self.shown(path), &e))?;
                 if !self.base.get(&*key(path)).is_none_or(|old| old.agrees(&seal)) {
                     return Err(changed(&self.shown(path)));
                 }
@@ -285,11 +300,20 @@ impl Tree {
 
     /// Creates a file or replaces what it has. The caller has made sure with `old` that it may.
     pub fn write(&mut self, path: &Path, bytes: Bytes) -> Result<(), Error> {
-        let (from, moved) = match self.find(path)? {
+        let found = self.find(path)?;
+        self.write_over(path, bytes, found)
+    }
+
+    /// As `write`, for who has asked `find` already.
+    pub fn write_over(&mut self, path: &Path, bytes: Bytes, found: Found) -> Result<(), Error> {
+        let (from, moved) = match found {
+            // Where a file is, its folders are.
             Found::File(file) => (file.from, file.moved),
-            _ => (None, false),
+            _ => {
+                self.make_parents(path)?;
+                (None, false)
+            }
         };
-        self.make_parents(path)?;
         let len = bytes.len() as u64;
         self.set(path, What::File(Contents { data: Data::Memory(bytes), from, moved, time: disk::now(), len }))
     }
@@ -766,9 +790,17 @@ fn on_disk(path: &Path, meta: &fs::Metadata) -> Found {
 
 /// Reads a whole file, up to the limit.
 pub fn read_file(path: &Path, shown: &str, max: u64) -> Result<(Vec<u8>, Seal), Error> {
+    read(path, shown, max, false)
+}
+
+/// With `change` the file also has to be one that may be written, which is asked after it was read.
+fn read(path: &Path, shown: &str, max: u64, change: bool) -> Result<(Vec<u8>, Seal), Error> {
     let io = |e| failure("read", shown, &e);
     let large = || Error::new("R009", format!("{shown} is larger than {} MB, the limit for one file", max >> 20));
-    let file = fs::File::open(path).map_err(io)?;
+    // Opened for both, one file answers both questions. When that does not work, each is asked alone, to say which one failed.
+    let both = if change { fs::File::options().read(true).write(true).open(path).ok() } else { None };
+    let may_change = !change || both.is_some();
+    let file = both.map_or_else(|| fs::File::open(path), Ok).map_err(io)?;
     let meta = file.metadata().map_err(io)?;
     if meta.len() > max {
         // Not read up to the limit only to find this out.
@@ -778,6 +810,9 @@ pub fn read_file(path: &Path, shown: &str, max: u64) -> Result<(Vec<u8>, Seal), 
     file.take(max.saturating_add(1)).read_to_end(&mut bytes).map_err(io)?;
     if bytes.len() as u64 > max {
         return Err(large());
+    }
+    if !may_change {
+        fs::File::options().write(true).open(path).map_err(|e| failure("change", shown, &e))?;
     }
     let seal = Seal::text(&bytes, disk::time(&meta));
     Ok((bytes, seal))

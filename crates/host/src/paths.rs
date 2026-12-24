@@ -59,9 +59,17 @@ pub fn windows_trouble(name: &str) -> Option<&'static str> {
     }
 }
 
+/// What the disk has at a path, as someone saw it who looked a moment ago, so that the next one does not look again.
+pub type Seen = Option<std::io::Result<std::fs::Metadata>>;
+
 /// `held` says what the program itself has put at a path, if anything: links on the disk do not count there.
 /// Links are followed, except the last part when `follow` is false. What does not exist yet is fine.
 pub fn resolve(root: &Path, text: &str, follow: bool, held: &dyn Fn(&Path) -> Option<PathBuf>) -> Result<PathBuf, Error> {
+    resolve_seen(root, text, follow, held).map(|(path, _)| path)
+}
+
+/// As `resolve`, with what it saw at the place itself when its last look was there.
+pub fn resolve_seen(root: &Path, text: &str, follow: bool, held: &dyn Fn(&Path) -> Option<PathBuf>) -> Result<(PathBuf, Seen), Error> {
     let refuse = |why: &str| Err(Error::new("R010", format!("the path {text:?} {why}")));
     if text.is_empty() || text.contains('\0') {
         return refuse(if text.is_empty() { "is empty" } else { "has a zero character" });
@@ -73,7 +81,10 @@ pub fn resolve(root: &Path, text: &str, follow: bool, held: &dyn Fn(&Path) -> Op
         }
     }
     let mut out = root.to_path_buf();
+    let mut seen = None;
     for (i, part) in parts.iter().enumerate() {
+        // Whatever was seen, it was at a path that is now left.
+        seen = None;
         match part {
             Component::Prefix(prefix) => out = PathBuf::from(prefix.as_os_str()),
             Component::RootDir => out.push(part),
@@ -90,19 +101,27 @@ pub fn resolve(root: &Path, text: &str, follow: bool, held: &dyn Fn(&Path) -> Op
                 if let Some(path) = held(&out) {
                     out = path;
                 } else if follow || i + 1 < parts.len() {
-                    let link = matches!(std::fs::symlink_metadata(&out), Ok(meta) if meta.is_symlink());
+                    let look = std::fs::symlink_metadata(&out);
+                    let link = matches!(&look, Ok(meta) if meta.is_symlink());
                     if link || (cfg!(windows) && name.contains('~')) {
                         out = match dunce::canonicalize(&out) {
                             Ok(path) => path,
                             Err(_) if !link => out,
                             Err(_) => return refuse(DANGLING),
                         };
+                    } else {
+                        seen = Some(look);
                     }
                 }
             }
         }
     }
-    Ok(real_case(out, follow, held))
+    if !cfg!(any(windows, target_os = "macos")) {
+        return Ok((out, seen));
+    }
+    let real = real_case(out.clone(), follow, held);
+    // Another spelling is another path to ask about.
+    Ok(if real == out { (real, seen) } else { (real, None) })
 }
 
 /// Where the case of letters does not matter, the names as they are on the disk.

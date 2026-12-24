@@ -44,13 +44,23 @@ pub enum Ends {
 }
 
 pub fn ends(text: &str) -> Ends {
-    let all = text.bytes().filter(|b| *b == b'\n').count();
-    match (all, text.matches("\r\n").count()) {
+    let (all, crlf) = line_feeds(text.as_bytes());
+    match (all, crlf) {
         (0, _) => Ends::None,
         (_, 0) => Ends::Lf,
         (all, crlf) if all == crlf => Ends::Crlf,
         _ => Ends::Mixed,
     }
+}
+
+/// How many `\n` a text has, and how many of them come after a `\r`.
+fn line_feeds(text: &[u8]) -> (usize, usize) {
+    // In pieces whose count fits into a byte, which the processor does many at a time.
+    let count = |byte: u8| text.chunks(255).map(|part| part.iter().fold(0u8, |n, c| n + u8::from(*c == byte)) as usize).sum::<usize>();
+    let all = count(b'\n');
+    // Most texts have no `\r` at all, and that is found out much faster than pairs are counted.
+    let crlf = if all > 0 && text.contains(&b'\r') { text.windows(2).filter(|pair| pair == b"\r\n").count() } else { 0 };
+    (all, crlf)
 }
 
 fn to_lf(text: &str) -> Cow<'_, str> {
@@ -306,11 +316,9 @@ fn line_end(text: &[u8]) -> Option<usize> {
 
 fn count_lines(text: &str) -> usize {
     let text = text.as_bytes();
-    // In pieces whose count fits into a byte, which the processor does many at a time.
-    let count = |end: u8| text.chunks(255).map(|part| part.iter().fold(0u8, |n, c| n + u8::from(*c == end)) as usize).sum::<usize>();
-    let alone = count(b'\r');
-    let both = if alone > 0 { text.windows(2).filter(|pair| pair == b"\r\n").count() } else { 0 };
-    count(b'\n') + alone - both + usize::from(text.last().is_some_and(|c| !matches!(c, b'\n' | b'\r')))
+    let (all, crlf) = line_feeds(text);
+    let alone = if text.contains(&b'\r') { text.iter().filter(|c| **c == b'\r').count() - crlf } else { 0 };
+    all + alone + usize::from(text.last().is_some_and(|c| !matches!(c, b'\n' | b'\r')))
 }
 
 /// How many lines have to go and to come to make `b` out of `a`, by Myers: for every number of steps, how far each diagonal gets.
@@ -457,6 +465,25 @@ mod tests {
             // Now a text of its own, now the first one with a few lines changed, as an edit leaves it.
             let b = if round % 3 == 0 { text(round % 23) } else { a.replacen(['a', '\r'], "b\nc", round % 4) + &text(round % 2) };
             both(&a, &b);
+        }
+    }
+
+    #[test]
+    fn line_ends_are_told_apart() {
+        let cases = [
+            ("", Ends::None),
+            ("a\rb", Ends::None),
+            ("\n", Ends::Lf),
+            ("a\n\rb\n", Ends::Lf),
+            ("\r\n", Ends::Crlf),
+            ("a\r\nb\n", Ends::Mixed),
+        ];
+        for (text, kind) in cases {
+            assert_eq!(ends(text), kind, "{text:?}");
+            // Long enough for every way of counting, and with letters of more than one byte.
+            let long = ["ñ".repeat(700), text.repeat(300)].concat();
+            assert_eq!(ends(&long), kind, "{text:?}");
+            assert_eq!(line_feeds(long.as_bytes()), (300 * text.matches('\n').count(), 300 * text.matches("\r\n").count()));
         }
     }
 
