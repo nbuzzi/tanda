@@ -3,7 +3,7 @@ use crate::code::*;
 use crate::values::*;
 use crate::Limits;
 use std::fmt::Write;
-use std::mem::take;
+use std::mem::{forget, replace, take};
 use std::sync::Arc;
 use std::time::Instant;
 use tanda_core::ast::BinOp;
@@ -39,9 +39,12 @@ pub struct Vm<'a> {
 
 struct Frame<'a> {
     proto: &'a Proto,
-    pc: usize,
+    /// The instruction after the call
+    next: *const Op,
     base: usize,
     d: R,
+    /// The register that gets the result owns no memory, and the function that was called cannot reach it
+    plain: bool,
 }
 
 /// An open `try`
@@ -203,18 +206,19 @@ impl<'a> Vm<'a> {
         let code = self.code;
         let ops = &code.ops[..];
         let mut proto = &code.protos[func as usize];
-        let mut pc = proto.start;
+        // The next instruction. Its position in the code is only asked for when something goes wrong.
+        let mut next: *const Op = &ops[proto.start];
         let mut frames: Vec<Frame> = vec![];
         let room = self.limits.depth.saturating_sub(self.depth);
         let mut trys: Vec<Handler> = vec![];
         if stack.len() < base + proto.regs {
             stack.resize(base + proto.regs, Value::Unit);
         }
+        // How many registers there are, which the fast loop cannot ask while it holds on to its own.
+        let mut size = stack.len();
         let mut regs = &mut stack[base..base + proto.regs];
 
         loop {
-            // The inner loop only ends with an error, or by returning from the whole run. Everything in it is small, so that what it
-            // needs all the time stays in the registers of the processor. The rest is in `other`.
             let mut error: Fault = 'fail: {
                 macro_rules! ok {
                     ($e:expr) => {
@@ -254,31 +258,26 @@ impl<'a> Vm<'a> {
                         }
                     };
                 }
-                macro_rules! put {
-                    ($d:expr, $kind:ident, $x:expr) => {{
-                        let x = $x;
-                        // Most of the time the register had a value of this kind, and there is nothing to free.
-                        match &mut r!($d) {
-                            Value::$kind(old) => *old = x,
-                            other => *other = Value::$kind(x),
-                        }
-                    }};
-                }
-                macro_rules! ints {
-                    ($op:ident, $d:expr, $a:expr, $b:expr) => {{
-                        let (a, b) = (int!($a), $b);
-                        match int(BinOp::$op, a, b) {
-                            Some(x) => put!($d, Int, x),
-                            None => break 'fail no_int(BinOp::$op, a, b),
-                        }
-                    }};
-                }
-                macro_rules! floats {
-                    ($op:ident, $d:expr, $a:expr, $b:expr) => {
-                        put!($d, Float, float(BinOp::$op, float!($a), float!($b)))
+                macro_rules! go {
+                    ($to:expr) => {
+                        // SAFETY: `Code::verify` made sure that every jump stays inside of the code.
+                        next = unsafe { ops.as_ptr().add($to as usize) }
                     };
                 }
-                macro_rules! step {
+                macro_rules! jump {
+                    ($to:expr, $yes:expr) => {
+                        if $yes {
+                            go!($to);
+                        }
+                    };
+                }
+                /// The position behind the instruction that runs
+                macro_rules! pc {
+                    () => {
+                        (next as usize - ops.as_ptr() as usize) / size_of::<Op>()
+                    };
+                }
+                macro_rules! count {
                     () => {
                         if self.left == 0 {
                             ok!(self.more());
@@ -286,90 +285,276 @@ impl<'a> Vm<'a> {
                         self.left -= 1;
                     };
                 }
-                macro_rules! jump {
-                    ($to:expr, $yes:expr) => {
-                        if $yes {
-                            pc = $to as usize;
-                        }
-                    };
-                }
                 macro_rules! call {
                     ($callee:expr, $start:expr, $d:expr) => {
-                        step!();
+                        count!();
                         if frames.len() >= room {
                             break 'fail too_deep(self.limits.depth);
                         }
-                        frames.push(Frame { proto, pc, base, d: $d });
+                        frames.push(Frame { proto, next, base, d: $d, plain: false });
                         base += $start as usize;
                         proto = $callee;
-                        pc = proto.start;
+                        next = &ops[proto.start];
                         if stack.len() < base + proto.regs {
                             grow(stack, base + proto.regs);
+                            size = stack.len();
                         }
                         regs = &mut stack[base..base + proto.regs];
                     };
                 }
 
                 loop {
-                    // SAFETY: `Code::verify` made sure that every jump stays inside, and that the last instruction does not go on.
-                    let op = unsafe { ops.get_unchecked(pc) };
-                    pc += 1;
+                    // The fast loop: what runs all the time in a loop over numbers, and nothing that calls a function, so that what
+                    // it needs stays in the registers of the processor. As soon as an instruction would have to free, copy or make a
+                    // value that owns memory, or meets anything rare, it leaves the loop before it has changed anything, and the
+                    // instruction runs again below.
+                    let op = 'rest: loop {
+                        // SAFETY: `Code::verify` made sure that every jump stays inside, and that the last instruction does not go on.
+                        let op = unsafe { &*next };
+                        next = unsafe { next.add(1) };
+                        macro_rules! put {
+                            ($d:expr, $kind:ident, $x:expr) => {{
+                                let x = $x;
+                                match &mut r!($d) {
+                                    Value::$kind(old) => *old = x,
+                                    other => {
+                                        rare();
+                                        if owns(other) {
+                                            break 'rest op;
+                                        }
+                                        // It owns nothing, so there is nothing to free.
+                                        forget(replace(other, Value::$kind(x)));
+                                    }
+                                }
+                            }};
+                        }
+                        macro_rules! ints {
+                            ($op:ident, $d:expr, $a:expr, $b:expr) => {{
+                                let (a, b) = (int!($a), $b);
+                                match int(BinOp::$op, a, b) {
+                                    Some(x) => put!($d, Int, x),
+                                    None => break 'fail no_int(BinOp::$op, a, b),
+                                }
+                            }};
+                        }
+                        macro_rules! floats {
+                            ($op:ident, $d:expr, $a:expr, $b:expr) => {
+                                put!($d, Float, float(BinOp::$op, float!($a), float!($b)))
+                            };
+                        }
+                        macro_rules! step {
+                            () => {
+                                if self.left == 0 {
+                                    break 'rest op;
+                                }
+                                self.left -= 1;
+                            };
+                        }
+                        match *op {
+                            Op::Copy(d, a) => match *at!(a) {
+                                Value::Int(x) => put!(d, Int, x),
+                                Value::Float(x) => put!(d, Float, x),
+                                Value::Bool(x) => put!(d, Bool, x),
+                                _ => break 'rest op,
+                            },
+                            Op::Move(d, a) => {
+                                if owns(at!(d)) {
+                                    break 'rest op;
+                                }
+                                let value = take_value(&mut r!(a));
+                                forget(replace(&mut r!(d), value));
+                            }
+                            Op::Clear(a) => {
+                                if owns(at!(a)) {
+                                    break 'rest op;
+                                }
+                            }
+                            Op::Const(d, k) => match code.consts[k as usize] {
+                                Value::Int(x) => put!(d, Int, x),
+                                Value::Float(x) => put!(d, Float, x),
+                                _ => break 'rest op,
+                            },
+                            Op::Int(d, k) => put!(d, Int, k as i64),
+                            Op::Bool(d, b) => put!(d, Bool, b),
+                            Op::AddInt(d, a, b) => ints!(Add, d, a, int!(b)),
+                            Op::SubInt(d, a, b) => ints!(Sub, d, a, int!(b)),
+                            Op::MulInt(d, a, b) => ints!(Mul, d, a, int!(b)),
+                            Op::DivInt(d, a, b) => ints!(Div, d, a, int!(b)),
+                            Op::RemInt(d, a, b) => ints!(Rem, d, a, int!(b)),
+                            Op::AddIntK(d, a, k) => match int!(a).checked_add(k as i64) {
+                                Some(x) => put!(d, Int, x),
+                                None if k < 0 => break 'fail no_int(BinOp::Sub, int!(a), -(k as i64)),
+                                None => break 'fail no_int(BinOp::Add, int!(a), k as i64),
+                            },
+                            Op::MulIntK(d, a, k) => ints!(Mul, d, a, k as i64),
+                            Op::DivIntK(d, a, k) => ints!(Div, d, a, k as i64),
+                            Op::RemIntK(d, a, k) => ints!(Rem, d, a, k as i64),
+                            Op::NegInt(d, a) => {
+                                let a = int!(a);
+                                match int(BinOp::Sub, 0, a) {
+                                    Some(x) => put!(d, Int, x),
+                                    None => break 'fail no_int(BinOp::Sub, 0, a),
+                                }
+                            }
+                            Op::AddFloat(d, a, b) => floats!(Add, d, a, b),
+                            Op::SubFloat(d, a, b) => floats!(Sub, d, a, b),
+                            Op::MulFloat(d, a, b) => floats!(Mul, d, a, b),
+                            Op::DivFloat(d, a, b) => floats!(Div, d, a, b),
+                            Op::NegFloat(d, a) => put!(d, Float, -float!(a)),
+                            Op::ToFloat(d, a) => put!(d, Float, int!(a) as f64),
+                            Op::Jump { to } => go!(to),
+                            Op::Loop { to } => {
+                                step!();
+                                go!(to);
+                            }
+                            Op::JumpTrue { a, to } => match *at!(a) {
+                                Value::Bool(true) => go!(to),
+                                Value::Bool(false) => {}
+                                _ => break 'fail fault("Bool"),
+                            },
+                            Op::JumpFalse { a, to } => match *at!(a) {
+                                Value::Bool(false) => go!(to),
+                                Value::Bool(true) => {}
+                                _ => break 'fail fault("Bool"),
+                            },
+                            Op::JumpLt { a, b, to } => jump!(to, int!(a) < int!(b)),
+                            Op::JumpLe { a, b, to } => jump!(to, int!(a) <= int!(b)),
+                            Op::JumpEq { a, b, to } => jump!(to, int!(a) == int!(b)),
+                            Op::JumpNe { a, b, to } => jump!(to, int!(a) != int!(b)),
+                            Op::JumpLtK { a, k, to } => jump!(to, int!(a) < k as i64),
+                            Op::JumpLeK { a, k, to } => jump!(to, int!(a) <= k as i64),
+                            Op::JumpGtK { a, k, to } => jump!(to, int!(a) > k as i64),
+                            Op::JumpGeK { a, k, to } => jump!(to, int!(a) >= k as i64),
+                            Op::JumpEqK { a, k, to } => jump!(to, matches!(*at!(a), Value::Int(x) if x == k as i64)),
+                            Op::JumpNeK { a, k, to } => jump!(to, !matches!(*at!(a), Value::Int(x) if x == k as i64)),
+                            Op::JumpFloat { test, a, b, to } => jump!(to, test.holds(float!(a).partial_cmp(&float!(b)))),
+                            Op::JumpOutside { a, k, to } => match (at!(a), &code.consts[k as usize]) {
+                                (Value::Int(x), Value::Range(from, last)) if from <= x && x <= last => {}
+                                _ => go!(to),
+                            },
+                            Op::JumpNot { a, variant: v, to } => jump!(to, variant(at!(a)) != Some(v as u32)),
+
+                            Op::NextInt { s, d, to } => {
+                                let (from, end) = (int!(s), int!(s + 1));
+                                if from < end {
+                                    // The first turn finds something else there.
+                                    let Value::Int(_) = at!(d) else { break 'rest op };
+                                    step!();
+                                    put!(s, Int, from + 1);
+                                    put!(d, Int, from);
+                                    go!(to);
+                                }
+                            }
+                            Op::NextItem { s, d, to } => {
+                                let at = int!(s + 1);
+                                let Value::List(list) = at!(s) else { break 'fail fault("a list") };
+                                // A number: every other item is shared, which is for the loop below.
+                                let item = match list.get(at as usize) {
+                                    Some(Value::Int(x)) => Value::Int(*x),
+                                    Some(Value::Float(x)) => Value::Float(*x),
+                                    Some(_) => break 'rest op,
+                                    None => continue,
+                                };
+                                if owns(at!(d)) {
+                                    break 'rest op;
+                                }
+                                step!();
+                                forget(replace(&mut r!(d), item));
+                                put!(s + 1, Int, at + 1);
+                                go!(to);
+                            }
+
+                            Op::Call { d, start, func } => {
+                                let callee = &code.protos[func as usize];
+                                let above = base + start as usize;
+                                let plain = d < start && !owns(at!(d));
+                                if frames.len() >= room.min(frames.capacity()) || size < above + callee.regs {
+                                    break 'rest op;
+                                }
+                                step!();
+                                frames.push(Frame { proto, next, base, d, plain });
+                                base = above;
+                                proto = callee;
+                                next = &ops[proto.start];
+                                regs = &mut stack[base..base + proto.regs];
+                            }
+                            Op::Ret(a) => {
+                                // Nothing to free: not in the registers of this function, and not where the value goes.
+                                if proto.owns || !frames.last().is_some_and(|frame| frame.plain) {
+                                    break 'rest op;
+                                }
+                                let value = take_value(&mut r!(a));
+                                let Some(frame) = frames.pop() else { break 'fail fault("a caller") };
+                                Frame { proto, next, base, .. } = frame;
+                                regs = &mut stack[base..base + proto.regs];
+                                forget(replace(&mut r!(frame.d), value));
+                            }
+                            Op::Field { d, a, i } => match at!(a) {
+                                Value::Record(record) => match record.fields.get(i as usize) {
+                                    Some(&Value::Float(x)) => put!(d, Float, x),
+                                    Some(&Value::Int(x)) => put!(d, Int, x),
+                                    _ => break 'rest op,
+                                },
+                                _ => break 'rest op,
+                            },
+                            Op::Index { d, a, i } => match (at!(a), at!(i)) {
+                                (Value::List(items), &Value::Int(at)) => {
+                                    let at = if at < 0 { at.wrapping_add(items.len() as i64) } else { at };
+                                    match items.get(at as usize) {
+                                        Some(&Value::Int(x)) => put!(d, Int, x),
+                                        Some(&Value::Float(x)) => put!(d, Float, x),
+                                        _ => break 'rest op,
+                                    }
+                                }
+                                _ => break 'rest op,
+                            },
+                            Op::Len(d, a) => {
+                                let n = match at!(a) {
+                                    Value::List(items) => items.len(),
+                                    Value::Map(map) => map.len(),
+                                    _ => break 'rest op,
+                                };
+                                put!(d, Int, n as i64);
+                            }
+                            _ => break 'rest op,
+                        }
+                    };
+
+                    // The instruction that the fast loop left, from its start.
                     match *op {
+                        // Only what was in the register of the result stood in the way. The values that these read are numbers, so
+                        // the register is none of them.
+                        Op::Int(d, _)
+                        | Op::Bool(d, _)
+                        | Op::AddInt(d, ..)
+                        | Op::SubInt(d, ..)
+                        | Op::MulInt(d, ..)
+                        | Op::DivInt(d, ..)
+                        | Op::RemInt(d, ..)
+                        | Op::AddIntK(d, ..)
+                        | Op::MulIntK(d, ..)
+                        | Op::DivIntK(d, ..)
+                        | Op::RemIntK(d, ..)
+                        | Op::NegInt(d, _)
+                        | Op::AddFloat(d, ..)
+                        | Op::SubFloat(d, ..)
+                        | Op::MulFloat(d, ..)
+                        | Op::DivFloat(d, ..)
+                        | Op::NegFloat(d, _)
+                        | Op::ToFloat(d, _) => {
+                            r!(d) = Value::Unit;
+                            go!(pc!() - 1);
+                        }
                         Op::Copy(d, a) => r!(d) = at!(a).clone(),
                         Op::Move(d, a) => r!(d) = take_value(&mut r!(a)),
-                        Op::Clear(a) => {
-                            if owns(at!(a)) {
-                                r!(a) = Value::Unit;
-                            }
-                        }
+                        Op::Clear(a) => r!(a) = Value::Unit,
                         Op::Const(d, k) => r!(d) = code.consts[k as usize].clone(),
-                        Op::Int(d, k) => put!(d, Int, k as i64),
-                        Op::Bool(d, b) => put!(d, Bool, b),
-                        Op::AddInt(d, a, b) => ints!(Add, d, a, int!(b)),
-                        Op::SubInt(d, a, b) => ints!(Sub, d, a, int!(b)),
-                        Op::MulInt(d, a, b) => ints!(Mul, d, a, int!(b)),
-                        Op::DivInt(d, a, b) => ints!(Div, d, a, int!(b)),
-                        Op::RemInt(d, a, b) => ints!(Rem, d, a, int!(b)),
-                        Op::AddIntK(d, a, k) => match int!(a).checked_add(k as i64) {
-                            Some(x) => put!(d, Int, x),
-                            None if k < 0 => break 'fail no_int(BinOp::Sub, int!(a), -(k as i64)),
-                            None => break 'fail no_int(BinOp::Add, int!(a), k as i64),
-                        },
-                        Op::MulIntK(d, a, k) => ints!(Mul, d, a, k as i64),
-                        Op::DivIntK(d, a, k) => ints!(Div, d, a, k as i64),
-                        Op::RemIntK(d, a, k) => ints!(Rem, d, a, k as i64),
-                        Op::AddFloat(d, a, b) => floats!(Add, d, a, b),
-                        Op::SubFloat(d, a, b) => floats!(Sub, d, a, b),
-                        Op::MulFloat(d, a, b) => floats!(Mul, d, a, b),
-                        Op::DivFloat(d, a, b) => floats!(Div, d, a, b),
-                        Op::Jump { to } => pc = to as usize,
                         Op::Loop { to } => {
-                            step!();
-                            pc = to as usize;
+                            count!();
+                            go!(to);
                         }
-                        Op::JumpTrue { a, to } => match *at!(a) {
-                            Value::Bool(true) => pc = to as usize,
-                            Value::Bool(false) => {}
-                            _ => break 'fail fault("Bool"),
-                        },
-                        Op::JumpFalse { a, to } => match *at!(a) {
-                            Value::Bool(false) => pc = to as usize,
-                            Value::Bool(true) => {}
-                            _ => break 'fail fault("Bool"),
-                        },
-                        Op::JumpLt { a, b, to } => jump!(to, int!(a) < int!(b)),
-                        Op::JumpLe { a, b, to } => jump!(to, int!(a) <= int!(b)),
-                        Op::JumpEq { a, b, to } => jump!(to, int!(a) == int!(b)),
-                        Op::JumpNe { a, b, to } => jump!(to, int!(a) != int!(b)),
-                        Op::JumpLtK { a, k, to } => jump!(to, int!(a) < k as i64),
-                        Op::JumpLeK { a, k, to } => jump!(to, int!(a) <= k as i64),
-                        Op::JumpGtK { a, k, to } => jump!(to, int!(a) > k as i64),
-                        Op::JumpGeK { a, k, to } => jump!(to, int!(a) >= k as i64),
-                        Op::JumpEqK { a, k, to } => jump!(to, matches!(*at!(a), Value::Int(x) if x == k as i64)),
-                        Op::JumpNeK { a, k, to } => jump!(to, !matches!(*at!(a), Value::Int(x) if x == k as i64)),
-                        Op::JumpFloat { test, a, b, to } => jump!(to, test.holds(float!(a).partial_cmp(&float!(b)))),
                         Op::JumpEqConst { free, a, k, to } => {
-                            self.at = pc;
+                            self.at = pc!();
                             let yes = *at!(a) == code.consts[k as usize];
                             if free {
                                 r!(a) = Value::Unit;
@@ -377,26 +562,20 @@ impl<'a> Vm<'a> {
                             jump!(to, yes);
                         }
                         Op::JumpNeConst { free, a, k, to } => {
-                            self.at = pc;
+                            self.at = pc!();
                             let yes = *at!(a) != code.consts[k as usize];
                             if free {
                                 r!(a) = Value::Unit;
                             }
                             jump!(to, yes);
                         }
-                        Op::JumpOutside { a, k, to } => match (at!(a), &code.consts[k as usize]) {
-                            (Value::Int(x), Value::Range(from, last)) if from <= x && x <= last => {}
-                            _ => pc = to as usize,
-                        },
-                        Op::JumpNot { a, variant: v, to } => jump!(to, variant(at!(a)) != Some(v as u32)),
-
                         Op::NextInt { s, d, to } => {
                             let (from, end) = (int!(s), int!(s + 1));
                             if from < end {
-                                step!();
-                                put!(s, Int, from + 1);
-                                put!(d, Int, from);
-                                pc = to as usize;
+                                count!();
+                                r!(s) = Value::Int(from + 1);
+                                r!(d) = Value::Int(from);
+                                go!(to);
                             }
                         }
                         Op::NextItem { s, d, to } => {
@@ -404,20 +583,19 @@ impl<'a> Vm<'a> {
                             let Value::List(list) = at!(s) else { break 'fail fault("a list") };
                             if let Some(item) = list.get(at).cloned() {
                                 r!(d) = item;
-                                put!(s + 1, Int, at as i64 + 1);
-                                step!();
-                                pc = to as usize;
+                                r!(s + 1) = Value::Int(at as i64 + 1);
+                                count!();
+                                go!(to);
                             }
                         }
-
                         Op::NextPair { to, .. } | Op::NextChar { to, .. } => {
-                            if ok!(next(op, regs)) {
-                                step!();
-                                pc = to as usize;
+                            if ok!(next_part(op, regs)) {
+                                count!();
+                                go!(to);
                             }
                         }
                         Op::JumpCmp { to, .. } => {
-                            self.at = pc;
+                            self.at = pc!();
                             let yes = ok!(self.test(op, regs));
                             jump!(to, yes);
                         }
@@ -441,7 +619,7 @@ impl<'a> Vm<'a> {
                                 clear(regs);
                             }
                             let Some(frame) = frames.pop() else { return Ok(value) };
-                            Frame { proto, pc, base, .. } = frame;
+                            Frame { proto, next, base, .. } = frame;
                             regs = &mut stack[base..base + proto.regs];
                             r!(frame.d) = value;
                         }
@@ -451,13 +629,14 @@ impl<'a> Vm<'a> {
                             self.depth += frames.len() + 1;
                             let result = self.par_map(stack, base + proto.regs, list, f);
                             self.depth = outer;
+                            size = stack.len();
                             regs = &mut stack[base..base + proto.regs];
                             r!(d) = ok!(result);
                         }
                         Op::Push(d, a) => {
                             let value = take_value(&mut r!(a));
                             if let Err(error) = self.push(&mut r!(d), value) {
-                                break 'fail self.settled(error, pc - 1, regs);
+                                break 'fail self.settled(error, pc!() - 1, regs);
                             }
                         }
                         Op::Field { d, a, i } => {
@@ -470,7 +649,7 @@ impl<'a> Vm<'a> {
                             r!(d) = match (at!(a), at!(i)) {
                                 (Value::List(items), Value::Int(at)) => items[ok!(position(*at, items.len()))].clone(),
                                 (from, at) => {
-                                    self.at = pc;
+                                    self.at = pc!();
                                     ok!(index(from, at))
                                 }
                             }
@@ -480,9 +659,9 @@ impl<'a> Vm<'a> {
                         }
                         Op::EndTry => drop(trys.pop()),
                         _ => {
-                            self.at = pc;
+                            self.at = pc!();
                             if let Err(error) = self.other(op, regs) {
-                                break 'fail self.settled(error, pc - 1, regs);
+                                break 'fail self.settled(error, pc!() - 1, regs);
                             }
                         }
                     }
@@ -490,7 +669,7 @@ impl<'a> Vm<'a> {
             };
 
             if error.span.is_none() {
-                error.span = Some(code.spans[pc - 1]);
+                error.span = Some(code.spans[(next as usize - ops.as_ptr() as usize) / size_of::<Op>() - 1]);
             }
             if error.code == "R009" {
                 return Err(error);
@@ -508,7 +687,7 @@ impl<'a> Vm<'a> {
             clear(&mut stack[base + proto.regs..]);
             regs = &mut stack[base..base + proto.regs];
             regs[handler.d as usize] = Value::Err(Arc::new(Value::str(error.msg)));
-            pc = handler.to;
+            next = &ops[handler.to];
         }
     }
 
@@ -528,10 +707,7 @@ impl<'a> Vm<'a> {
                 r!(d) = value;
             }
 
-            Op::NegInt(d, a) => r!(d) = Value::Int(whole(BinOp::Sub, 0, int_of(&r!(a))?)?),
             Op::RemFloat(d, a, b) => r!(d) = Value::Float(float_of(&r!(a))? % float_of(&r!(b))?),
-            Op::NegFloat(d, a) => r!(d) = Value::Float(-float_of(&r!(a))?),
-            Op::ToFloat(d, a) => r!(d) = Value::Float(int_of(&r!(a))? as f64),
 
             Op::SplitRange(a) => {
                 let Value::Range(from, to) = r!(a) else { return Err(fault("a range")) };
@@ -902,7 +1078,7 @@ fn owed(code: &Code, at: usize, regs: &[Value]) -> usize {
 }
 
 /// The next pair of a map or character of a text. False at the end.
-fn next(op: &Op, regs: &mut [Value]) -> Result<bool, Fault> {
+fn next_part(op: &Op, regs: &mut [Value]) -> Result<bool, Fault> {
     let (s, d, item, after) = match *op {
         Op::NextPair { s, k, v, .. } => {
             let (Value::Map(map), Value::Int(at)) = (&regs[s as usize], &regs[s as usize + 1]) else { return Err(fault("a map")) };
@@ -922,6 +1098,11 @@ fn next(op: &Op, regs: &mut [Value]) -> Result<bool, Fault> {
     regs[s as usize + 1] = Value::Int(after);
     Ok(true)
 }
+
+/// Says to the compiler that the path with this call is taken seldom, so that it makes the other one short.
+#[cold]
+#[inline]
+fn rare() {}
 
 fn int_of(value: &Value) -> Result<i64, Fault> {
     if let Value::Int(x) = value {
