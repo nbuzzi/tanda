@@ -31,8 +31,18 @@ from top to bottom. The value of the last expression without `;` is the result o
 the top level, only constants. Functions may call themselves and each other. A `const` is a literal, or built from literals and other
 constants. Two declarations with one name are an error; a later `let` with the same name hides the earlier one, as in Rust.
 
+**Files that belong together.** `use "lib/vec.tanda";` at the top level brings the `fn`, `struct`, `enum` and `const` of another file, under their names.
+
+- The path is a literal in quotes on the same line. It begins at the folder of the file that has the `use`, or at the project folder for a program without a file (`-e`, `-`, MCP). It is written with `/` and in the case of the
+  letters on the disk, on every system. `..` is fine as long as it stays inside of the project; absolute paths, `:` and links that lead out are not. `--allow-read` does not widen this.
+- All files of a program share one space of names: what one of them brings, all of them see. The same name from two files is C011 and says both places. A file is there once, whatever number of paths and links lead to it. Files that use
+  each other in a circle are P010.
+- A file that is used has declarations only: a statement or `fn main()` in it is P009. Its tests are left out. They run with `tanda test` of that file.
+- Its `needs` gives nothing by itself. The program that is run has to declare the same or more, also when it calls nothing of it: C060 stands at its `use` and brings the line. Reading inside of the project is free here too.
+- Everything is read and checked before anything runs. A message about another file begins with its name, and line and column are those in that file.
+
 **What agents write by habit is accepted when it can only mean one thing:** `fn main() { }` (called when there are no other
-statements), `pub`, `use ...;` (ignored), `let x: i64`, `i32 u32 u64 usize isize` as Int, `f32 f64` as Float, `String &str str string` as
+statements), `pub`, `use std::fs;` and every other `use` without quotes (ignored), `let x: i64`, `i32 u32 u64 usize isize` as Int, `f32 f64` as Float, `String &str str string` as
 Str, `bool int float`, `Vec<T>`, `HashMap<K, V>` and `BTreeMap<K, V>`, `&x`, `&mut x`, `*x` (the marks are dropped), `println!(...)`,
 `print!`, `format!`, `vec![]`, `assert!`, `assert_eq!(a, b)`, `panic!(...)` (is `fail`), `"x".to_string()`, `.into()`, `String::from("x")`, `mut` on a
 parameter that is not changed, a comma or `;` too many, `and`, `or`, `not`, `True`, `False`, `null`-free code in single quotes
@@ -147,13 +157,13 @@ Written for a reader that pays for every word.
   record. A list of simple values is one per line. A map of simple values is `key<TAB>value`. Everything else is compact JSON. Tabs and line breaks inside a cell are written `\t` and `\n`.
 - Then the changes, one line per file: `~ src/a.rs +3 -1`, `+ new.txt +10`, `- old.txt -4`, `> from.txt -> to.txt`. With `--plan`, the diffs, and nothing is written.
 - More than 200 lines or 16 KB is cut, and the last line says how much is left and how to see it: `... 812 more lines (--all, or take/skip)`.
-- An error is one line, `R003 7:12 no field "sise" in {name, size}`, then the line of the source, and nothing else. Errors of the checker come all together, at most 10.
-- `--json` gives `{"ok":true,"value":...,"printed":[...],"changes":[...]}` or `{"ok":false,"errors":[{"code","line","column","msg","fix"}]}`.
+- An error is one line, `R003 7:12 no field "sise" in {name, size}`, then the line of the source, and nothing else. In a file that the program uses it begins with the name: `lib/vec.tanda: R003 7:12 ...`. Errors of the checker come all together, at most 10.
+- `--json` gives `{"ok":true,"value":...,"printed":[...],"changes":[...]}` or `{"ok":false,"errors":[{"code","line","column","msg","fix"}]}`. An error in a file that the program uses has its name in `file`, and others have no such field.
 - Exit code: 0 well, 1 error while running, 2 refused by the parser or checker.
 
 ## 7. Limits
 
-Defaults, which options change: 60 s, 10 million values in one list, 1000 calls deep, 256 MB of text or data in one value, 100 MB per file read. Going over is R009, which `try` does not catch.
+Defaults, which options change: 60 s, 10 million values in one list, 1000 calls deep, 256 MB of text or data in one value, 100 MB per file read. All files of a program together are smaller than 2 GB. Going over is R009, which `try` does not catch.
 There is no limit on steps unless one is given (`--steps N`). Where one operation passes two limits at once, either may be told.
 
 **Steps.** The same program with the same data takes the same number of steps on every computer and in every implementation, however it works inside. A program that would take more than N ends with R009
@@ -186,6 +196,6 @@ The limit of **calls inside of each other** counts what is a call here, and noth
 ## 8. Codes
 
 `P0xx` parser: P001 something else was expected, P002 bracket not closed, P003 text or comment not closed, P004 unknown character or escape, P005 number too large, P006 nested too deep,
-P007 something of another language, P008 cannot be assigned, P009 declaration out of place. `C0xx` checker: C010 unknown name, C011 defined twice, C020 unknown field, C021 unknown method, C022 wrong number of arguments, C023 type does not fit, C024 type cannot be found out,
+P007 something of another language, P008 cannot be assigned, P009 declaration or statement out of place, P010 a file of `use` that is not there or cannot be used. `C0xx` checker: C010 unknown name, C011 defined twice, C020 unknown field, C021 unknown method, C022 wrong number of arguments, C023 type does not fit, C024 type cannot be found out,
 C030 cannot change, C031 change of a captured variable, C040 match not complete, C041 pattern does not fit, C050 `break` or `return` out of place, C060 missing `needs`, C061 effect in a contract. `R0xx` are in `core/src/host.rs`.
 Unknown names, fields and methods say which one was probably meant.

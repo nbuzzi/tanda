@@ -4,10 +4,12 @@ pub mod builtins;
 pub mod diag;
 pub mod hir;
 pub mod host;
+pub mod sources;
 pub mod types;
 pub mod value;
 
 pub use diag::{closest, Diag, Fix, Span};
 pub use host::{Change, Effect, Error, Host, Need};
+pub use sources::{Files, Found, Lost, NoFiles, Sources};
 pub use types::Type;
 pub use value::Value;
