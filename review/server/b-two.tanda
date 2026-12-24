@@ -1,0 +1,20 @@
+needs listen("8080"), net("prices.example.com", "slow.example.com")
+
+struct Price { usd: Float }
+struct Stock { left: Int }
+
+const ROUTES = { "GET /products/{id}": product }
+
+fn product(r: Req) -> Reply {
+  let id = r.int("id");
+  let urls = [f"https://prices.example.com/{id}", f"https://slow.example.com/{id}"];
+  let got = urls.par_map(|u| try { get(u).body });
+  let price = match got[0] {
+    Ok(b) => b.json::<Price>().usd,
+    Err(e) => { print(f"prices: {e}"); return reply(502, {error: "no price now"}); }
+  };
+  let left = match got[1] { Ok(b) => Some(b.json::<Stock>().left), Err(_) => None };
+  reply(200, {id: id, usd: price, left: left})
+}
+
+serve("8080", ROUTES);

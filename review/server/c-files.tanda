@@ -1,0 +1,32 @@
+needs listen("8080"), write("up")
+
+// The body has at most 1 MB, so the client has to cut its file: PUT /up/{name}/0, 1, 2 ..., then POST /up/{name}
+const ROUTES = {
+  "PUT /up/{name}/{n}": part,
+  "POST /up/{name}": whole,
+  "GET /files/{path...}": "up/done",
+}
+
+fn good(name: Str) -> Bool { name.matches(r"^[a-z0-9-]{1,40}$") }
+
+fn part(r: Req) -> Reply {
+  let name = r.str("name");
+  if !good(name) { return reply(400, {error: "a name has a-z, 0-9 and -"}); }
+  write_bytes(f"up/parts/{name}/{r.int("n"):05}", r.body);
+  reply(204, "")
+}
+
+fn whole(r: Req) -> Reply {
+  let name = r.str("name");
+  let parts = files(f"up/parts/{name}/*").sort_by(|f| f.path);
+  let want = r.int("parts");
+  if !good(name) || parts.len() != want { return reply(409, {error: "parts are missing", have: parts.len()}); }
+  // All of it in memory, in turn: everybody waits
+  let mut all = "".bytes();
+  for p in parts { all += read_bytes(p.path); }
+  write_bytes(f"up/done/{name}", all);
+  remove_all(f"up/parts/{name}");
+  reply(201, {size: all.len()})
+}
+
+serve("8080", ROUTES);

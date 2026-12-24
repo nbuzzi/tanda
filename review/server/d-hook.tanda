@@ -1,0 +1,46 @@
+needs listen("8080"), write("shop.json"), env("HOOK_SECRET"), net("mail.example.com")
+
+struct Event { id: Str, order: Int, cents: Int }
+struct Mail { order: Int, tries: Int }
+struct Shop { seen: {Str: Int}, paid: {Int: Int}, mails: [Mail] }
+
+const ROUTES = { "POST /hook": paid, "EVERY 5 s": (mail, mailed) }
+
+fn hmac(key: Bytes, data: Bytes) -> Str {
+  let k = if key.len() > 64 { key.sha256().unhex() } else { key };
+  let k = k.list() + (k.len()..64).map(|_| 0);
+  let inner = (k.map(|b| b.bit_xor(0x36)).bytes() + data).sha256().unhex();
+  (k.map(|b| b.bit_xor(0x5c)).bytes() + inner).sha256()
+}
+
+fn paid(s: &mut Shop, r: Req) -> Reply {
+  let key = env("HOOK_SECRET").expect("HOOK_SECRET is set");
+  if r.headers.get("x-signature") != Some(hmac(key.bytes(), r.body)) { return reply(401, "wrong signature"); }
+  let e = r.json::<Event>();
+  if s.seen.has(e.id) { return reply(200, "seen"); }
+  let old = now() - 30 * 86400;
+  s.seen = s.seen.pairs().filter(|p| p.1 > old).to_map();
+  s.seen[e.id] = now();
+  s.paid[e.order] = s.paid.get(e.order).or(0) + e.cents;
+  s.mails.push(Mail { order: e.order, tries: 0 });
+  write("shop.json", s.to_json());
+  reply(200, "ok")
+}
+
+// Work after the change: there is no pair (store, after), so a list of what is still to do
+fn mail(s: Shop, dt: Float) -> Option<Int> {
+  let m = s.mails.first()?;
+  post("https://mail.example.com/send", {order: m.order}.to_json(), {"content-type": "application/json"});
+  Some(m.order)
+}
+
+fn mailed(s: &mut Shop, dt: Float, order: Option<Int>) {
+  if let Some(o) = order {
+    s.mails = s.mails.filter(|m| m.order != o);
+    write("shop.json", s.to_json());
+  }
+}
+
+let mut shop = Shop { seen: {:}, paid: {:}, mails: [] };
+if exists("shop.json") { shop = read("shop.json").json::<Shop>(); }
+serve("8080", ROUTES, &mut shop);

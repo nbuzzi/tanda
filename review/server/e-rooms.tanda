@@ -1,0 +1,71 @@
+needs listen("8080"), write("history")
+
+struct Person { client: Client, name: Str, room: Str }
+struct Line { at: Int, name: Str, text: Str }
+struct Chat { people: {Int: Person}, last: {Str: [Line]} }
+
+const ROUTES = {
+  "GET /{path...}": "chat",
+  "GET /rooms/{room}/history": history,
+  "OPEN /rooms/{room}": join,
+  "MESSAGE /rooms/{room}": say,
+  "CLOSE /rooms/{room}": leave,
+}
+
+fn good(room: Str) -> Bool { room.matches(r"^[a-z0-9-]{1,30}$") }
+
+fn tell(c: Chat, room: Str, x: Json) {
+  let line = x.to_json();
+  for p in c.people.values() { if p.room == room { p.client.send(line); } }
+}
+
+fn history(r: Req) -> Reply {
+  let room = r.str("room");
+  if !good(room) || !exists(f"history/{room}.jsonl") { return reply(404, {error: "no such room"}); }
+  let all = read(f"history/{room}.jsonl").jsonl::<Line>();
+  let before = match try { r.query.get("before").map(|n| n.int()).or(all.len()) } {
+    Ok(n) => n.max(0).min(all.len()),
+    Err(_) => return reply(400, {error: "before is a whole number"}),
+  };
+  let from = (before - 50).max(0);
+  reply(200, {from: from, lines: all[from..before]})
+}
+
+fn join(c: &mut Chat, who: Client, r: Req) {
+  let room = r.str("room");
+  let name = r.str("name").trim();
+  let bad = if !good(room) { "no such room" }
+    else if name.is_empty() || name.len() > 20 { "a name has 1 to 20 characters" }
+    else if c.people.values().any(|p| p.room == room && p.name == name) { "this name is taken" }
+    else { "" };
+  if !bad.is_empty() {
+    who.send({error: bad}.to_json());   // does it arrive? The document does not say
+    return who.close();
+  }
+  for l in c.last.get(room).or([]) { who.send(l.to_json()); }
+  c.people[who.id()] = Person { client: who, name: name, room: room };
+  tell(c, room, {joined: name});
+}
+
+fn say(c: &mut Chat, who: Client, text: Str) {
+  if text.is_empty() || text.len() > 500 { return; }
+  // The {room} of the key is not given here, so it was kept in join
+  let p = c.people.get(who.id()).expect("who speaks has joined");
+  let line = Line { at: now(), name: p.name, text: text };
+  let mut last = c.last.get(p.room).or([]);
+  last.push(line);
+  if last.len() > 50 { last.remove(0); }
+  c.last[p.room] = last;
+  append(f"history/{p.room}.jsonl", line.to_json() + "\n");
+  tell(c, p.room, line);
+}
+
+fn leave(c: &mut Chat, who: Client) {
+  if let Some(p) = c.people.remove(who.id()) {
+    tell(c, p.room, {left: p.name});
+    if !c.people.values().any(|q| q.room == p.room) { c.last.remove(p.room); }
+  }
+}
+
+let mut chat = Chat { people: {:}, last: {:} };
+serve("8080", ROUTES, &mut chat);
