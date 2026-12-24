@@ -26,15 +26,15 @@ Con el editor en español, sus comandos, botones y opciones están en español. 
 
 ## Qué puede hacer un programa
 
-Una ejecución recibe la carpeta del proyecto y nada más, como en una terminal. La terminal muestra el comando entero. Lo que va más allá está en la configuración:
+Una ejecución recibe la carpeta del proyecto y nada más, como en una terminal. La terminal muestra el comando entero. Lo que va más allá está en las opciones, y todos sus nombres empiezan con `tanda.permissions.`:
 
 | Opción | Permite |
 |---|---|
-| `tanda.permissions.exec` | iniciar programas, como `git` |
-| `tanda.permissions.net` | consultar servidores, como `api.github.com` |
-| `tanda.permissions.env` | leer variables de entorno |
-| `tanda.permissions.read`, `tanda.permissions.write` | más carpetas |
-| `tanda.permissions.readOnly` | no escribir nada |
+| `exec` | iniciar programas, como `git` |
+| `net` | consultar servidores, como `api.github.com` |
+| `env` | leer variables de entorno |
+| `read`, `write` | más carpetas |
+| `readOnly` | no escribir nada |
 
 Para un proyecto que consulta una API e inicia Git, `.vscode/settings.json` tiene:
 

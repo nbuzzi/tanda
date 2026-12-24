@@ -26,15 +26,15 @@ With the editor in Spanish, its commands, buttons and settings are in Spanish. M
 
 ## What a program may do
 
-A run gets the folder of the project and nothing else, as in a terminal. The terminal shows the whole command. What goes further is in the settings:
+A run gets the folder of the project and nothing else, as in a terminal. The terminal shows the whole command. What goes further is in the settings, whose names all begin with `tanda.permissions.`:
 
 | Setting | Allows |
 |---|---|
-| `tanda.permissions.exec` | starting programs, such as `git` |
-| `tanda.permissions.net` | asking hosts, such as `api.github.com` |
-| `tanda.permissions.env` | reading variables of the environment |
-| `tanda.permissions.read`, `tanda.permissions.write` | more folders |
-| `tanda.permissions.readOnly` | writing nothing |
+| `exec` | starting programs, such as `git` |
+| `net` | asking hosts, such as `api.github.com` |
+| `env` | reading variables of the environment |
+| `read`, `write` | more folders |
+| `readOnly` | writing nothing |
 
 For a project that asks an API and starts Git, `.vscode/settings.json` has:
 

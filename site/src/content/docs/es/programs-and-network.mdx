@@ -104,7 +104,7 @@ La última línea es un recordatorio: tus cambios se deshicieron, pero los archi
 
 ## HTTP
 
-`get(url)` y `post(url, body, headers)` dan un registro con `status`, `body` y `headers`. Un estado de 400 o más es un error.
+`get(url)` y `post(url, body, headers)` dan un registro con `status`, `body` y `headers`. Un estado de 400 o más es un error. Hay programas enteros, con un servidor para probarlos, en [APIs y red](/es/apis/).
 
 ```tanda check
 needs net("api.github.com")
@@ -170,7 +170,7 @@ Un resultado que ve tu agente entra en su contexto, y quizás en un log. No devu
 
 ## Bibliotecas del sistema
 
-Un programa puede llamar a las funciones de una biblioteca de Windows o de Linux. Las declara con los tipos de C:
+Un programa puede llamar a las funciones de una biblioteca de Windows o de Linux; [Aplicaciones para Windows y Linux](/es/desktop-apps/) muestra para qué. Las declara con los tipos de C:
 
 ```tanda check
 needs lib("user32"), lib("kernel32")

@@ -20,7 +20,7 @@ results, whatever they are.
 
 ## Is it fast?
 
-Programs run on an interpreter, so for heavy computing use another language. There is a comparison with Python, Node.js and Rust; the [benchmarks](/benchmarks/#speed) page has its results.
+It depends on the work. Today an interpreter runs the programs: in some jobs it is faster than Python and Node.js, in others slower, and next to Rust it is slower nearly everywhere, often many times. The [benchmarks](/benchmarks/#speed) show each program. Native code is being tested.
 
 ## Why not just Python?
 
@@ -38,6 +38,14 @@ It gets a short guide with the tool, the syntax is close to that of languages it
 ## Which agents work with it?
 
 Any client for the Model Context Protocol that can start a server over stdio. [Connect your agent](/agents/) has the lines for Claude Code and Codex.
+
+## Can I make an app, a server or a game with it?
+
+Not a whole one yet. Calling the system and asking APIs works today. Windows and sockets are being tested, and an HTTP server and 3D are planned. See [APIs](/apis/), [Apps for Windows and Linux](/desktop-apps/) and [Games](/games/).
+
+## Which editor can I use?
+
+Today the [playground](/playground/). An [IDE](/ide/) and an extension for [VS Code](/vscode/) are being tested, and cannot be downloaded yet.
 
 ## Is it safe to let an agent run it?
 
@@ -72,7 +80,7 @@ Not from outside: there are no packages. Within a program you write functions. A
 
 ## Does it work on Windows?
 
-The source has the parts for Windows, macOS and Linux. The examples of this documentation were run on Linux. <When open>If something does not work on your system, [open an issue](https://github.com/nbuzzi/tanda/issues).</When>
+Yes, and on Linux. The programs of these pages are run on both. On macOS nobody has tried it yet. <When open>If something does not work on your system, [open an issue](https://github.com/nbuzzi/tanda/issues).</When>
 
 <When open>
 ## How do I report a problem?
@@ -82,7 +90,7 @@ Open an issue in the [repository](https://github.com/nbuzzi/tanda/issues), with 
 <When closed>
 ## Where can I download it?
 
-Nowhere yet. The [playground](/playground/) runs the language in your browser, and the [status page](/status/) says when that changes.
+Nowhere yet. The [playground](/playground/) runs the language in your browser, and [Install](/install/) says when that changes.
 </When>
 
 ## What does it cost?
