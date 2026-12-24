@@ -348,7 +348,7 @@ impl LocalHost {
             )));
         }
         let time = self.left()?;
-        self.change().flush()?;
+        self.change().starts()?;
         let out = exec::run(&self.root, name, &list, input, time, || lock(&self.started).push(name.to_string()));
         self.change().started_ended();
         let out = out?;
@@ -369,7 +369,7 @@ impl LocalHost {
             )));
         }
         self.left()?;
-        self.change().flush()?;
+        self.change().starts()?;
         let path = self.root.join(lib);
         let library = if tanda_ffi::is_path(lib) { Library::File(&path) } else { Library::Name(lib) };
         let result = tanda_ffi::call(library, function, args, || {
