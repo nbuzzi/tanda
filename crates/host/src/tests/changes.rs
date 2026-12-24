@@ -2291,7 +2291,7 @@ fn stays_half(p: &Project, write: impl FnOnce() -> Result<(), Error>) {
     disk::trouble::BEFORE.set(Some(Box::new(move || {
         if !seen.get() && fs::read(left.join("a")).is_ok_and(|a| a == b"1") {
             seen.set(true);
-            disk::trouble::AGAIN.set(Some(2)); // after the two temporary files, the first thing that is taken back
+            disk::trouble::AGAIN.set(Some(3)); // after the two temporary files and the mark, the first thing that is taken back
             disk::trouble::LEFT.set(Some(0));
         }
     })));
@@ -2663,4 +2663,358 @@ fn temporary_files_that_stay_are_named_when_somebody_else_changed_a_file_too() {
     disk::trouble::LEFT.set(None);
     let stays = temp(&p.root).unwrap();
     assert!(e.contains("b was changed by another program") && e.contains(&stays) && e.contains("are dropped"), "{e}");
+}
+
+/// Changes `p` for a program that it starts. Then `other` does something to `p`, and the run fails, at its end or in a `save` after which
+/// it goes on well. Gives what it said.
+fn fails_after(p: &Project, goes_on: bool, other: &dyn Fn()) -> String {
+    let run = open(&p.root, |_| {});
+    write(&run, "p", "A");
+    starts_one(&run);
+    other();
+    if !goes_on {
+        return run.take_back().unwrap_err().msg;
+    }
+    write(&run, "q", "A");
+    put(&p.root.join("q"), b"theirs");
+    let e = run.call("save", &[], &[]).unwrap_err().msg;
+    write(&run, "more", "A");
+    run.commit().unwrap();
+    e
+}
+
+fn another_writes(p: &Project, text: Option<&str>) {
+    let run = open(&p.root, |_| {});
+    match text {
+        Some(text) => write(&run, "p", text),
+        None => drop(run.call("remove", &[Value::str("p")], &[]).unwrap()),
+    }
+    run.commit().unwrap();
+}
+
+#[test]
+fn what_a_run_had_before_another_one_changed_it_is_not_lost() {
+    // The last one writes by chance what was there at first.
+    for (first, other) in [(Some("0"), Some("B")), (Some("0"), None), (None, Some("B")), (None, None), (Some("0"), Some("0"))] {
+        for goes_on in [false, true] {
+            let at = format!("{first:?} {other:?} {goes_on}");
+            let p = Project::new(&[]);
+            first.iter().for_each(|text| put(&p.root.join("p"), text.as_bytes()));
+            let now = || p.there("p").then(|| p.disk("p"));
+            let e = match (goes_on, first == other) {
+                // Then `p` is as before, and there is nothing to say.
+                (false, true) => {
+                    let run = open(&p.root, |_| {});
+                    write(&run, "p", "A");
+                    starts_one(&run);
+                    another_writes(&p, other);
+                    run.take_back().map_or_else(|e| e.msg, |_| String::new())
+                }
+                _ => fails_after(&p, goes_on, &|| another_writes(&p, other)),
+            };
+            if first != other {
+                assert!(e.contains("p (changed since)") && e.contains("`tanda undo` can try again"), "{at}: {e}");
+            }
+            assert_eq!(now().as_deref(), other, "{at}");
+            if goes_on {
+                p.undo();
+                assert_eq!((now().as_deref(), p.there("more")), (other, false), "{at}");
+            }
+            for then in [Some("A"), first] {
+                p.undo();
+                assert_eq!(now().as_deref(), then, "{at}");
+            }
+            assert_eq!(undo_all(&p), 0, "{at}");
+        }
+    }
+}
+
+/// The place of the old contents of `path`, from a message or a note
+fn place(p: &Project, said: &str, path: &str) -> PathBuf {
+    let (_, all) = said.split_once("old contents are here: ").unwrap_or_else(|| panic!("{said}"));
+    let (before, _) = all.split_once(&format!(" ({path})")).unwrap_or_else(|| panic!("{said}"));
+    p.root.join(before.rsplit(", ").next().unwrap())
+}
+
+#[test]
+fn a_run_that_waits_for_a_file_that_somebody_changed_is_not_in_the_way() {
+    for goes_on in [false, true] {
+        let p = Project::new(&[("p", "0"), ("old", "0")]);
+        write(&p.host, "old", "1");
+        p.commit();
+        let e = fails_after(&p, goes_on, &|| put(&p.root.join("p"), b"by hand"));
+        assert!(e.contains("p (changed since)") && !e.contains("try again") && e.contains("`tanda undo` says where"), "{e}");
+        if goes_on {
+            assert_eq!((taken_back(&p), p.there("more")), (Ok(None), false));
+        }
+        let note = taken_back(&p).unwrap().unwrap();
+        assert!(note.contains("this changed after the run: p"), "{note}");
+        assert_eq!((p.disk("p"), p.disk("old")), ("by hand".into(), "0".into()));
+        assert_eq!(fs::read(place(&p, &note, "p")).unwrap(), b"0");
+        // With nothing else to take back it is an error, again and again.
+        for _ in 0..2 {
+            let e = taken_back(&p).unwrap_err();
+            assert_eq!(fs::read(place(&p, &e, "p")).unwrap(), b"0", "{e}");
+        }
+        put(&p.root.join("p"), b"A");
+        p.undo();
+        assert_eq!((p.disk("p"), undo_all(&p)), ("0".into(), 0));
+    }
+    // A file that was not there before leaves nothing to keep.
+    let p = Project::new(&[]);
+    let e = fails_after(&p, false, &|| put(&p.root.join("p"), b"by hand"));
+    assert!(e.contains("p (changed since)") && !e.contains("tanda undo"), "{e}");
+    assert_eq!((undo_all(&p), p.disk("p")), (0, "by hand".into()));
+}
+
+/// The runs after it, which would lead back to what it left, were too many to be kept.
+#[test]
+fn a_run_that_waits_is_not_in_the_way_when_the_runs_after_it_are_gone() {
+    let p = Project::new(&[("a", "0"), ("b", "0"), ("p", "0")]);
+    fails_after(&p, false, &|| another_writes(&p, Some("B")));
+    p.undo();
+    assert_eq!(p.disk("p"), "A");
+    save_that_stays_half(&p);
+    let _ = p.call("save", &[]);
+    for i in 0..25 {
+        p.ok("write", &["a", &format!("text {i}")]);
+        p.ok("save", &[]);
+    }
+    p.host.change().cut();
+    (0..20).for_each(|_| drop(p.undo()));
+    assert_eq!(p.disk("a"), "text 4");
+    let note = taken_back(&p).unwrap().unwrap();
+    assert_eq!((p.disk("p"), p.disk("a")), ("0".into(), "text 4".into()), "{note}");
+    assert_eq!(fs::read(place(&p, &note, "a")).unwrap(), b"0");
+    let e = taken_back(&p).unwrap_err();
+    assert_eq!(fs::read(place(&p, &e, "a")).unwrap(), b"0");
+}
+
+#[test]
+fn a_run_that_waits_with_a_damaged_copy_is_not_in_the_way() {
+    let p = Project::new(&[("a", "0"), ("b", "0"), ("old", "0")]);
+    p.ok("write", &["old", "1"]);
+    p.ok("save", &[]);
+    save_that_stays_half(&p);
+    p.host.change().cut();
+    let last = fs::read_dir(p.root.join(".tanda/undo")).unwrap().flatten().map(|f| f.path()).filter(|f| f.is_dir()).max().unwrap();
+    let copies = fs::read_dir(last).unwrap().flatten().map(|f| f.path());
+    copies.filter(|f| fs::read(f).is_ok_and(|text| text == b"0")).for_each(|copy| put(&copy, b"damaged"));
+    let note = taken_back(&p).unwrap().unwrap();
+    assert!(note.contains("the copy of a is damaged"), "{note}");
+    assert_eq!((p.disk("old"), p.disk("a")), ("0".into(), "1".into()));
+}
+
+#[test]
+fn undo_takes_back_what_it_can_of_a_run_that_waits() {
+    let p = Project::new(&[("p", "0"), ("r", "0"), ("old", "0")]);
+    write(&p.host, "old", "1");
+    p.commit();
+    let run = open(&p.root, |_| {});
+    write(&run, "p", "A");
+    write(&run, "r", "A");
+    starts_one(&run);
+    let other = open(&p.root, |_| {});
+    write(&other, "r", "B");
+    other.commit().unwrap();
+    put(&p.root.join("p"), b"by hand");
+    let e = run.take_back().unwrap_err().msg;
+    assert!(
+        e.contains("p (changed since)") && e.contains("r (changed since)") && e.contains("can try again") && e.contains("says where"),
+        "{e}"
+    );
+    drop(run);
+    taken_back(&p).unwrap();
+    assert_eq!((p.disk("p"), p.disk("r"), p.disk("old")), ("by hand".into(), "A".into(), "1".into()));
+    let note = taken_back(&p).unwrap().unwrap();
+    assert_eq!((p.disk("p"), p.disk("r"), p.disk("old")), ("by hand".into(), "0".into(), "1".into()));
+    assert_eq!(fs::read(place(&p, &note, "p")).unwrap(), b"0");
+    taken_back(&p).unwrap();
+    assert_eq!((p.disk("p"), p.disk("old")), ("by hand".into(), "0".into()));
+    put(&p.root.join("p"), b"A");
+    p.undo();
+    assert_eq!((p.disk("p"), undo_all(&p)), ("0".into(), 0));
+}
+
+/// The program changes the file again, after somebody else did.
+#[test]
+fn a_good_change_after_one_that_waits_can_be_taken_back() {
+    let p = Project::new(&[("p", "0"), ("q", "0")]);
+    let run = open(&p.root, |_| {});
+    write(&run, "p", "A");
+    starts_one(&run);
+    another_writes(&p, Some("B"));
+    write(&run, "q", "A");
+    put(&p.root.join("q"), b"theirs");
+    run.call("save", &[], &[]).unwrap_err();
+    assert_eq!(string(&run.call("read", &[Value::str("p")], &[]).unwrap()), "B");
+    write(&run, "p", "2");
+    run.commit().unwrap();
+    for text in ["B", "A", "0"] {
+        p.undo();
+        assert_eq!(p.disk("p"), text);
+    }
+    assert_eq!(undo_all(&p), 0);
+}
+
+#[test]
+fn what_could_not_be_taken_back_is_not_called_the_change_of_somebody_else() {
+    let p = Project::new(&[("a", "0")]);
+    let start = p.host.savepoint();
+    p.ok("write", &["a", "1"]);
+    p.host.change().flush(&|| Ok(())).unwrap();
+    disk::trouble::BROKEN.set(true);
+    disk::trouble::LEFT.set(Some(0));
+    p.host.rollback(start).unwrap_err();
+    disk::trouble::BROKEN.set(false);
+    disk::trouble::LEFT.set(None);
+    let mut said = vec![];
+    for _ in 0..3 {
+        said.extend(p.call("write", &["a", "2"]).and_then(|_| p.call("save", &[])).err().map(|e| e.msg));
+    }
+    let own = |e: &String| e.contains("a still has what could not be taken back") && !e.contains("else") && !e.contains("another");
+    assert!(said.len() == 1 && said.iter().all(own), "{said:?}");
+    assert_eq!(p.disk("a"), "2");
+}
+
+/// The disk fails for some time while a change is taken back, also for the journal. Nothing is lost by the runs that come later.
+#[test]
+fn a_disk_that_fails_for_a_while_loses_nothing() {
+    let mut said_first = 0;
+    for steps in 1..25 {
+        for ends in [false, true] {
+            let mut p = Project::new(&[("a", "0"), ("b", "0")]);
+            p.ok("write", &["a", "1"]);
+            p.ok("write", &["b", "1"]);
+            let (root, mut left, mut on) = (p.root.clone(), steps, false);
+            disk::trouble::BEFORE.set(Some(Box::new(move || {
+                on |= fs::read(root.join("a")).is_ok_and(|a| a == b"1");
+                if on {
+                    disk::trouble::BROKEN.set(left > 0);
+                    disk::trouble::LEFT.set((left > 0).then_some(0));
+                    left = usize::saturating_sub(left, 1);
+                }
+            })));
+            let e = p.call("save", &[]).unwrap_err().msg;
+            disk::trouble::BEFORE.set(None);
+            disk::trouble::BROKEN.set(false);
+            disk::trouble::LEFT.set(None);
+            if e.contains("before anything else runs here") {
+                said_first += 1;
+                assert!(e.contains("old contents are in .tanda/undo/0") && !e.contains("try again"), "{e}");
+            }
+            if !e.contains("not taken back: ") {
+                assert_eq!((p.disk("a"), p.disk("b")), ("0".into(), "0".into()), "{steps}: {e}");
+                continue; // both are still pending
+            }
+            if ends {
+                saves(&mut p, 25);
+            } else {
+                let _ = p.call("save", &[]);
+                for i in 0..25 {
+                    p.ok("write", &["other", &format!("other {i}")]);
+                    p.ok("save", &[]);
+                }
+            }
+            undo_all(&p);
+            assert_eq!((p.disk("a"), p.disk("b")), ("0".into(), "0".into()), "{steps} {ends}: {e}");
+        }
+    }
+    assert!(said_first > 0);
+}
+
+/// Whatever the rhythm of the other program is, some try comes in a moment in which the file is free.
+#[test]
+fn a_program_that_opens_a_file_again_and_again_does_not_keep_it() {
+    use std::time::Duration;
+    for (held, free) in [(30, 10), (30, 11), (10, 10), (20, 20), (15, 5), (50, 10)] {
+        for begins in 0..held + free {
+            disk::trouble::CLOCK.set(Some(Duration::ZERO));
+            let done = disk::patient(|| {
+                let now = disk::trouble::clock(Duration::ZERO).unwrap().as_millis() as u64 + begins;
+                if now % (held + free) < held {
+                    Err(std::io::Error::from_raw_os_error(32))
+                } else {
+                    Ok(())
+                }
+            });
+            assert!(done.is_ok(), "{held} {free} {begins}");
+        }
+    }
+    // One that never lets go is not waited for much longer than half a second.
+    disk::trouble::CLOCK.set(Some(Duration::ZERO));
+    disk::patient(|| Err::<(), _>(std::io::Error::from_raw_os_error(32))).unwrap_err();
+    let end = disk::trouble::CLOCK.take().unwrap();
+    assert!(end >= Duration::from_millis(500) && end < Duration::from_millis(520), "{end:?}");
+}
+
+/// The process ends at any moment while a change is taken back, and many runs come before anybody looks.
+#[test]
+fn a_run_that_is_cut_while_it_is_taken_back_loses_nothing() {
+    for at in 0.. {
+        let mut p = Project::new(&[("a", "0"), ("b", "0")]);
+        p.ok("write", &["a", "1"]);
+        p.ok("write", &["b", "1"]);
+        p.host.change().flush(&|| Ok(())).unwrap();
+        let mut left = at;
+        disk::trouble::BEFORE.set(Some(Box::new(move || match left {
+            0 => resume_unwind(Box::new("cut")),
+            _ => left -= 1,
+        })));
+        let done = catch_unwind(AssertUnwindSafe(|| p.host.rollback(0))).is_ok();
+        disk::trouble::BEFORE.set(None);
+        p.host.change().cut();
+        let begun = p.disk("a") != p.disk("b");
+        saves(&mut p, 25);
+        let runs = undo_all(&p);
+        if begun {
+            assert_eq!((runs, p.disk("a"), p.disk("b")), (21, "0".into(), "0".into()), "{at}");
+        }
+        if done {
+            assert!(at > 3 && runs == 20 && p.disk("a") == "0", "{at} {runs}");
+            break;
+        }
+    }
+}
+
+/// Two runs that changed a file in turns are in each other's way. When one of them waits, what is older can still go.
+#[test]
+fn a_run_that_waits_in_a_circle_says_where_the_old_contents_are() {
+    let p = Project::new(&[("p", "0"), ("q", "0")]);
+    let run = open(&p.root, |_| {});
+    write(&run, "p", "A");
+    starts_one(&run);
+    another_writes(&p, Some("B"));
+    write(&run, "p", "C");
+    starts_one(&run);
+    disk::trouble::BROKEN.set(true);
+    disk::trouble::LEFT.set(Some(0));
+    run.take_back().unwrap_err();
+    disk::trouble::BROKEN.set(false);
+    disk::trouble::LEFT.set(None);
+    drop(run);
+    let e = taken_back(&p).unwrap_err();
+    assert_eq!(fs::read(place(&p, &e, "p")).unwrap(), b"0", "{e}");
+    assert_eq!(p.disk("p"), "C");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_run_that_waits_for_a_file_that_nobody_may_read_is_not_in_the_way() {
+    let rights = |p: &Project, mode| fs::set_permissions(p.root.join("a"), std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+    let p = Project::new(&[("a", "0"), ("b", "0"), ("old", "0")]);
+    p.ok("write", &["old", "1"]);
+    p.ok("save", &[]);
+    save_that_stays_half(&p);
+    p.host.change().cut();
+    rights(&p, 0o000);
+    if fs::read(p.root.join("a")).is_ok() {
+        return;
+    }
+    let note = taken_back(&p).unwrap().unwrap();
+    assert!(note.contains("a cannot be read: permission denied"), "{note}");
+    assert_eq!((p.disk("old"), fs::read(place(&p, &note, "a")).unwrap()), ("0".into(), b"0".to_vec()));
+    rights(&p, 0o644);
+    p.undo();
+    assert_eq!((p.disk("a"), undo_all(&p)), ("0".into(), 0));
 }

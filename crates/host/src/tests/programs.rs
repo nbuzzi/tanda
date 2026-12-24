@@ -245,6 +245,10 @@ fn what_a_program_changed_after_us() {
     let e = p.host.rollback(0).unwrap_err();
     assert!(e.code == "R010" && e.msg.contains("not taken back: a (changed since)"), "{e}");
     assert_eq!((p.disk("a"), p.disk("b")), ("formatted\n".into(), "0".into()));
+    assert!(e.msg.contains("`tanda undo` can try again"), "{e}");
+    p.host.change().cut();
+    p.undo();
+    assert_eq!((p.disk("a"), p.disk("b")), ("0".into(), "0".into()));
 
     // After a good run it belongs to the run, for undo too.
     let p = Project::new(&[("a", "0"), ("c", "c")]);

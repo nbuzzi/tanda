@@ -260,6 +260,9 @@ pub fn create(path: &Path, bytes: &[u8], private: bool) -> io::Result<()> {
 const PATIENCE: Duration = Duration::from_millis(500);
 /// Nobody waits again for so long after a file did not become free: a run with many files would stand still at each of them.
 const LATER: Duration = Duration::from_secs(if cfg!(test) { 3600 } else { 5 });
+/// Between two tries, in milliseconds, and then from the start. A program that opens the file again and again has a rhythm, and with waits of
+/// one length each try could meet it at the same point of that.
+const WAITS: [u64; 11] = [5, 12, 4, 8, 3, 5, 6, 5, 8, 19, 12];
 thread_local!(static GAVE_UP: Cell<Option<Instant>> = const { Cell::new(None) });
 thread_local!(static GOING: RefCell<Option<Rc<dyn Fn() -> bool>>> = const { RefCell::new(None) });
 
@@ -292,14 +295,18 @@ pub fn patient<T>(mut f: impl FnMut() -> io::Result<T>) -> io::Result<T> {
         if GAVE_UP.get().is_some_and(|at| at.elapsed() < LATER) || GOING.with_borrow(|going| going.as_ref().is_some_and(|going| !going())) {
             return Err(e);
         }
+        let wait = Duration::from_millis(WAITS[tries % WAITS.len()]);
         tries += 1;
-        // Tests count, because a busy computer is slow.
-        let enough = if cfg!(test) { tries > 20 } else { start.elapsed() >= PATIENCE };
+        // Tests count, because a busy computer is slow, or have a clock of their own.
+        let clock = trouble::clock(Duration::ZERO);
+        let enough = if cfg!(test) && clock.is_none() { tries > 20 } else { clock.unwrap_or_else(|| start.elapsed()) >= PATIENCE };
         if enough {
             GAVE_UP.set(Some(Instant::now()));
             return Err(e);
         }
-        std::thread::sleep(Duration::from_millis(20));
+        if trouble::clock(wait).is_none() {
+            std::thread::sleep(wait);
+        }
     }
 }
 
@@ -524,6 +531,12 @@ pub mod trouble {
         WRITES.take().into_iter().for_each(|write| write());
         Err(std::io::Error::from_raw_os_error(32))
     }
+    thread_local!(pub static CLOCK: Cell<Option<std::time::Duration>> = const { Cell::new(None) });
+    /// The time by the clock of a test, which goes on by `more` and by nothing else.
+    pub fn clock(more: std::time::Duration) -> Option<std::time::Duration> {
+        CLOCK.set(CLOCK.get().map(|now| now + more));
+        CLOCK.get()
+    }
     /// Files have no numbers, as on FAT.
     pub fn no_ids() -> bool {
         static NO: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -554,6 +567,10 @@ pub mod trouble {
     #[inline]
     pub fn other_disk() -> bool {
         false
+    }
+    #[inline]
+    pub fn clock(_: std::time::Duration) -> Option<std::time::Duration> {
+        None
     }
     #[inline]
     pub fn waits() -> bool {

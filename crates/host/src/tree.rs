@@ -323,7 +323,7 @@ impl Tree {
     pub fn saw(&mut self, source: PathBuf, seal: Seal) -> Result<(), Error> {
         let at = key(&source);
         if (self.used.contains(&at) || self.nodes.contains_key(&at)) && !self.base.get(&at).is_none_or(|old| old.agrees(&seal)) {
-            return Err(changed(&self.shown(&source)));
+            return Err(self.run.refused(&source));
         }
         self.base.insert(at, seal);
         if self.base.len() > SEEN {
@@ -349,7 +349,7 @@ impl Tree {
                 if !self.base.get(&key(path)).is_none_or(|old| old.agrees(&seal)) {
                     // The program knows it now. Its next change begins with what is there.
                     self.base.remove(&key(path));
-                    return Err(changed(&self.shown(path)));
+                    return Err(self.run.refused(path));
                 }
                 self.base.insert(key(path), seal);
             } else {
@@ -619,7 +619,9 @@ impl Tree {
     /// The same, and from here on nothing is written.
     pub fn close(&mut self) -> Result<(), Error> {
         self.closed = true;
-        self.take_back()
+        let done = self.take_back();
+        self.run.remember();
+        done
     }
 
     /// Makes final what the program changed so far: no later error takes it back, and for `undo` it is a run of its own. After an
@@ -892,7 +894,7 @@ impl Tree {
                 let io = |e| failure("read", &self.shown(path), &e);
                 let now = Seal::of(path, true).map_err(io)?;
                 if !old.agrees(&now) {
-                    return Err(changed(&self.shown(path)));
+                    return Err(self.run.refused(path));
                 }
                 // One that nobody may read can still be deleted.
                 if !now.has_hash() && !goes {
@@ -1006,7 +1008,7 @@ impl Tree {
         let io = |e| failure("read", &self.shown(path), &e);
         match seal.holds(path).map_err(io)? && disk::in_place(path).map_err(io)? {
             true => Ok(()),
-            false => Err(changed(&self.shown(path))),
+            false => Err(self.run.refused(path)),
         }
     }
 
@@ -1123,10 +1125,6 @@ fn not_taken_back(run: &Run, left: Vec<String>, alone: bool) -> Result<(), Error
         msg if msg.is_empty() => Ok(()),
         msg => Err(Error::new("R010", msg)),
     }
-}
-
-pub fn changed(path: &str) -> Error {
-    Error::new("R010", format!("{path} was changed by someone else while the program ran, and is not overwritten"))
 }
 
 fn on_disk(path: &Path, meta: &fs::Metadata) -> Found {
