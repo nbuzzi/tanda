@@ -395,7 +395,7 @@ impl<'m> Owner<'m> {
                 same.iter().chain([v]).for_each(|v| not_alone(here, *v));
             }
             Op::Release(v) => self.take(here, b, i, *v, Some(owed)),
-            op @ (Op::Call(..) | Op::CallPtr(..) | Op::Rt(..)) => self.call(here, b, i, op, &inst.out),
+            op @ (Op::Call(..) | Op::CallPtr(..) | Op::Rt(..)) => self.call(here, b, i, op, &inst.out, owed),
             _ => {}
         }
     }
@@ -489,10 +489,12 @@ impl<'m> Owner<'m> {
         }
     }
 
-    fn call(&mut self, here: &mut Here, b: Block, i: usize, op: &Op, out: &[Val]) {
+    fn call(&mut self, here: &mut Here, b: Block, i: usize, op: &Op, out: &[Val], owed: &mut Vec<(Val, usize)>) {
         let (takes, borrows) = self.arguments(op);
         borrows.iter().for_each(|v| self.alive(here, b, i, *v));
-        takes.iter().for_each(|v| self.take(here, b, i, *v, None));
+        // These two always come back, and what they give is stored in the same place right after.
+        let own = matches!(op, Op::Rt(at, _) if ["block_own", "list_own"].contains(&TABLE[*at as usize].name));
+        takes.iter().for_each(|v| self.take(here, b, i, *v, own.then_some(&mut *owed)));
         // Also after the others are gone: `text_add(v1, v1)` needs two references.
         borrows.iter().for_each(|v| self.alive(here, b, i, *v));
         let mut alone = false;
@@ -550,6 +552,18 @@ impl<'m> Owner<'m> {
         let mut facts = Facts::default();
         match self.op(c) {
             Some(Op::One(One::Not, x)) => return self.facts(*x, !holds),
+            // `a && b` and `a || b` without a branch: one side is a constant, and when that is not what came out, it was the other one.
+            Some(Op::Select(first, a, b)) => {
+                let constant = |v: Val| matches!(self.op(v), Some(Op::Bool(x)) if *x != holds);
+                let (side, other) = match (constant(*a), constant(*b)) {
+                    (false, true) => (true, *a),
+                    (true, false) => (false, *b),
+                    _ => return facts,
+                };
+                let (one, two) = (self.facts(*first, side), self.facts(other, holds));
+                facts.null = [one.null, two.null].concat();
+                facts.alone = [one.alone, two.alone].concat();
+            }
             Some(Op::Cmp(o @ (Cmp::Eq | Cmp::Ne), a, b)) => {
                 let same = (*o == Cmp::Eq) == holds;
                 for (x, y) in [(*a, *b), (*b, *a)] {
@@ -612,9 +626,11 @@ impl<'m> Owner<'m> {
                     c.kept.push(param);
                     State::Counted(Counted { count: 1, alone: c.alone, by: vec![], gone: true, kept: vec![] })
                 }
-                Some(State::Counted(_)) => {
+                // It lives for the same reason. The value itself may be gone on another way to the same block.
+                Some(State::Counted(c)) => {
+                    let state = c.clone();
                     self.alive(&mut here, b, last, *v);
-                    lent(vec![*v])
+                    State::Counted(state)
                 }
                 Some(State::Free) | None => State::Free,
             };
@@ -662,6 +678,12 @@ impl<'m> Owner<'m> {
             }
             kept.sort_unstable();
             c.kept = kept;
+            // Where it was stored may be what keeps it alive on this way, and where it was loaded from on another one. Said in the same
+            // words, `join` sees that they are the same.
+            if c.gone && !c.kept.is_empty() {
+                c.by = vec![c.kept.remove(0)];
+                c.gone = false;
+            }
         }
         let name = |v: Val| match moved.iter().find(|(from, _)| *from == v && !seen(v)) {
             Some((_, param)) => Some(*param),
