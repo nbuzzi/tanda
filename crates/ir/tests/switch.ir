@@ -1,0 +1,84 @@
+; Cases that are close together, far away, negative, and none
+;= f0(0) -> (0, 100) steps 0
+;= f0(1) -> (0, 111) steps 0
+;= f0(2) -> (0, 122) steps 0
+;= f0(3) -> (0, 133) steps 0
+;= f0(4) -> (0, 144) steps 0
+;= f0(5) -> (0, -1) steps 0
+;= f0(-1) -> (0, -1) steps 0
+;= f0(9223372036854775807) -> (0, -1) steps 0
+;= f1(-9223372036854775808) -> (0, 1) steps 0
+;= f1(-7) -> (0, 2) steps 0
+;= f1(4294967296) -> (0, 3) steps 0
+;= f1(9223372036854775807) -> (0, 4) steps 0
+;= f1(0) -> (0, 5) steps 0
+;= f2(8) -> (0) steps 0
+;= f3(20) -> (0, 1, 2) steps 20
+export f0, f1, f2, f3
+
+func f0 "near" (int) -> (int, int) {
+b0(v0: int):
+  v1 = int 0
+  v2 = int 11
+  v3 = int 100
+  v4 = mul v0, v2
+  switch v0 { 0: b1(v3), 1: b2, 2: b2, 3: b2, 4: b2, else: b3 }
+b1(v5: int):
+  ret v1, v5
+b2:
+  v6 = add v3, v4
+  jump b1(v6)
+b3 cold:
+  v7 = int -1
+  jump b1(v7)
+}
+
+func f1 "far" (int) -> (int, int) {
+b0(v0: int):
+  v1 = int 1
+  v2 = int 2
+  v3 = int 3
+  v4 = int 4
+  v5 = int 5
+  v6 = int 0
+  switch v0 { -9223372036854775808: b1(v1), -7: b1(v2), 4294967296: b1(v3), 9223372036854775807: b1(v4), else: b1(v5) }
+b1(v7: int):
+  ret v6, v7
+}
+
+; Without cases it is a jump.
+func f2 "none" (int) -> (int) {
+b0(v0: int):
+  v1 = int 0
+  switch v0 { else: b1(v1) }
+b1(v2: int):
+  ret v2
+}
+
+; A small machine with states: 0 to 1 to 2 to 0
+func f3 "states" (int) -> (int, int, int) {
+b0(v0: int):
+  v1 = int 0
+  v2 = int 1
+  v3 = int 2
+  jump b1(v0, v1, v1)
+b1(v4: int, v5: int, v6: int):
+  v7 = eq v4, v1
+  br v7, b6, b2
+b2:
+  v8 = sub v4, v2
+  v9 = step 1
+  switch v5 { 0: b3, 1: b4, 2: b5, else: b7 }
+b3:
+  jump b1(v8, v2, v6)
+b4:
+  jump b1(v8, v3, v2)
+b5:
+  jump b1(v8, v1, v3)
+b6:
+  v10 = rem v5, v3
+  v11 = sub v5, v10
+  ret v1, v2, v11
+b7:
+  trap
+}

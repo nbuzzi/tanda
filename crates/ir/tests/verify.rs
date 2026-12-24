@@ -72,6 +72,10 @@ fn each_rule_of_functions() {
         ("  v4 = context\n  v5, v6 = rt equal(v0, v0, v4)\n  ret v0", "v4 is an addr, which is no part of a value"),
         ("  v4 = rt call(v0, v0) -> (ptr)\n  ret v0", "results: v4 is ptr and has to be int"),
         ("  v4, v5 = rt call(v0, v0) -> (int, addr)\n  ret v0", "v5 is an addr"),
+        ("  v4, v5 = rt change(v0, v0, v0, v3) -> (int, ptr)\n  ret v0", "how many components the place has is a constant"),
+        ("  v4 = int 2\n  v5, v6 = rt change(v0, v0, v4, v3) -> (int, ptr)\n  ret v0", "the place has 2 components, and they are not both"),
+        ("  v4 = int 1\n  v5, v6 = rt change(v0, v0, v4, v3) -> (int, int)\n  ret v0", "the place has 1 components, and they are not both"),
+        ("  v4 = int 1\n  v5, v6, v7 = rt change(v0, v0, v4, v3, v0) -> (int, ptr, float)\n  ret v0", "ok"),
         // Ends
         ("  ret", "`ret`: results: 0 values, and 1 are wanted"),
         ("  ret v2", "`ret v2`: results: v2 is float and has to be int"),
