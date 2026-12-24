@@ -7,6 +7,7 @@ pub mod abi;
 pub mod fake;
 pub mod flow;
 pub mod interp;
+pub mod random;
 mod text;
 mod verify;
 pub use text::{parse, print, print_func};
