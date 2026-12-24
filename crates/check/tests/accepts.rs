@@ -458,6 +458,10 @@ fn sum(t: Tree) -> Int { match t { Tree::Leaf(n) => n, Tree::Node(all) => all.ma
     assert_eq!(value(&format!("{tree}let t: Tree = {node}.to_json().json(); t == {node}")), "true");
     assert_eq!(value(&format!("{tree}const T = {node}\nsum(T)")), "3");
     assert_eq!(value(&format!("{tree}let mut t = Tree::Leaf(0); for i in 1..4 {{ t = Tree::Node([t, Tree::Leaf(i)]); }} sum(t)")), "6");
+    let contract = "fn first(t: Tree) -> Tree requires t != Tree::Node([]) ensures result != t { match t { Tree::Node(all) => all[0], t => Tree::Node([t]) } }\n";
+    assert_eq!(value(&format!("{tree}{contract}sum(first({node}))")), "1");
+    let broken = value(&format!("{tree}{contract}first(Tree::Node([]))"));
+    assert!(broken.starts_with("R006 requires of first does not hold"), "{broken}");
     // A list, a map and an Option, and around a corner in any order
     ok("struct Menu { title: Str, items: [Menu] }\nMenu { title: \"a\", items: [{title: \"b\", items: []}] }.items[0].title");
     ok("struct Item { value: Int, next: Option<Item> }\nlet mut a = Item { value: 1, next: None }; a = Item { value: 2, next: Some(a) }; a.next?.value");

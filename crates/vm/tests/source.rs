@@ -282,7 +282,7 @@ fn data_of_a_type_that_contains_itself() {
     assert!(show(wrong).starts_with("R004 Node[1].Node[0].Leaf: expected Int, found \"x\""), "{}", show(wrong));
     // Every Option around a struct is a level of the value, and none of the data.
     let many = format!("struct A {{ next: {}A{} }}\n", "Option<".repeat(50), ">".repeat(50));
-    assert_eq!(show(&format!("{many}{}.json::<A>().to_json().len()", format!("({})", nested(256)))), format!("{}", 256 * 9 + 4));
+    assert_eq!(show(&format!("{many}({}).json::<A>().to_json().len()", nested(256))), format!("{}", 256 * 9 + 4));
 }
 
 /// One part many times inside of itself: small in memory, and without end for whoever goes through all of it.
