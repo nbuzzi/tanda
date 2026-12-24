@@ -125,6 +125,9 @@ pub fn read(text: &str, ty: Option<&Type>) -> Result<Value, Error> {
         }
         _ => return Err(bad(format!("a row of CSV is a record or {{Str: Str}}, not {ty}"))),
     };
+    if matches!(kind, Row::Map(_)) && header.len() > MAX_ITEMS {
+        return Err(bad(format!("CSV line 1: a map of more than {MAX_ITEMS} values")));
+    }
     let mut rows = vec![];
     loop {
         let line = reader.row(&mut row)?;

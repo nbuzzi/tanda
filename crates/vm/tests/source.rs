@@ -234,7 +234,7 @@ fn data_is_never_deeper_than_its_limit() {
         ("let mut j: Json = {:}; for i in 0..300 { let old = j; j.set(\"b\", 1); j.set(\"a\", [old]); } 1", "j.set(\"a\", [old])"),
         ("let one: Json = 1; let mut rows: [Json] = [one]; for i in 0..300 { let j: Json = rows; rows = [j]; } 1", "rows"),
     ] {
-        assert_eq!(show(source), format!("R004 data nested more than 256 levels | {at}"), "{source}");
+        assert_eq!(show(source), format!("R004 data nested deeper than 256 levels | {at}"), "{source}");
     }
     // 256 levels are fine, and the same part many times is not counted again and again.
     assert_eq!(show("let mut j: Json = 1; for i in 0..255 { j = [[0], j]; } 1"), "1");
@@ -257,7 +257,7 @@ fn data_is_never_deeper_than_its_limit() {
         };
         assert_eq!(put(256 - inside), "1", "{place}");
         if inside > 0 {
-            assert!(put(257 - inside).starts_with("R004 data nested more than 256 levels"), "{place}");
+            assert!(put(257 - inside).starts_with("R004 data nested deeper than 256 levels"), "{place}");
         }
     }
     let set = |levels: usize| {

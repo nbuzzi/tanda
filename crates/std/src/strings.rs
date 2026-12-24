@@ -9,10 +9,10 @@ use tanda_core::{Error, Value};
 pub const TABLE: Table = &[
     ("str.len", Lib::Pure(|a, _| Ok(Value::Int(string(a, 0)?.chars().count() as i64)))),
     ("str.is_empty", Lib::Pure(|a, _| Ok(Value::Bool(string(a, 0)?.is_empty())))),
-    ("str.lines", Lib::Pure(|a, _| collect(string(a, 0)?.lines().map(Value::str)))),
-    ("str.words", Lib::Pure(|a, _| collect(string(a, 0)?.split_whitespace().map(Value::str)))),
-    ("str.chars", Lib::Pure(|a, _| collect(string(a, 0)?.chars().map(char_value)))),
-    ("str.split", Lib::Pure(|a, _| collect(string(a, 0)?.split(separator(a)?).map(Value::str)))),
+    ("str.lines", Lib::Pure(|a, _| collect("str.lines", string(a, 0)?.lines().map(Value::str)))),
+    ("str.words", Lib::Pure(|a, _| collect("str.words", string(a, 0)?.split_whitespace().map(Value::str)))),
+    ("str.chars", Lib::Pure(|a, _| collect("str.chars", string(a, 0)?.chars().map(char_value)))),
+    ("str.split", Lib::Pure(|a, _| collect("str.split", string(a, 0)?.split(separator(a)?).map(Value::str)))),
     (
         "str.split_once",
         Lib::Pure(|a, _| {

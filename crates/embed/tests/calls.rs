@@ -158,7 +158,7 @@ fn f(p: P) -> Int { p.at.0 }\nfn g(e: E) -> E { e }\nfn two(a: Int, b: Int) -> I
     let j = program.function("j", "fn(Json) -> Json").unwrap();
     let nest = |levels: usize| (0..levels).fold(Value::Null, |inside, _| Value::list(vec![Value::list(vec![]), inside]));
     assert!(caller.call(&j, [nest(255)], &Nothing).is_ok());
-    assert_eq!(message(caller.call(&j, [nest(256)], &Nothing)).split(": ").last(), Some("data nested more than 256 levels"));
+    assert_eq!(message(caller.call(&j, [nest(256)], &Nothing)).split(": ").last(), Some("data nested deeper than 256 levels"));
     assert_eq!(caller.call(&j, [nest(257)], &Nothing).unwrap_err().code, "R004");
     for bad in [Value::None, Value::Unit, Value::Float(f64::NAN), Value::Range(0, 1), Value::Func(Arc::new(1))] {
         let error = message(caller.call(&j, [Value::list(vec![Value::Null, bad])], &Nothing));
@@ -192,24 +192,96 @@ fn answer(kind: Str, text: Str) -> Str {
     };
     let lists = |n: usize| "[".repeat(n) + &"]".repeat(n);
     let built = "400 data nested deeper than 256 levels";
-    let read = |format: &str, place: &str, levels: &str| format!("400 {format} {place}: nested deeper than {levels}");
+    let read = |format: &str, place: &str, levels: &str| format!("400 {format} {place}: {levels}");
     for (kind, text, want) in [
         ("json", lists(255), "200 519".into()),
         ("json", lists(256), built.into()),
-        ("json", lists(257), read("JSON", "1:257", "256 levels")),
-        ("json", "[".repeat(100_000), read("JSON", "1:257", "256 levels")),
+        ("json", lists(257), read("JSON", "1:257", "data nested deeper than 256 levels")),
+        ("json", "[".repeat(100_000), read("JSON", "1:257", "data nested deeper than 256 levels")),
         ("ask", format!("{{\"id\":1,\"body\":{}}}", lists(255)), "200 519".into()),
-        ("ask", format!("{{\"id\":1,\"body\":{}}}", lists(256)), read("JSON", "1:271", "256 levels")),
+        ("ask", format!("{{\"id\":1,\"body\":{}}}", lists(256)), read("JSON", "1:271", "data nested deeper than 256 levels")),
         ("yaml", "- ".repeat(255) + "1", "200 520".into()),
         ("yaml", "- ".repeat(256) + "1", built.into()),
-        ("yaml", "- ".repeat(257) + "1", read("YAML", "1:513", "256 levels")),
-        ("yaml", lists(256), read("YAML", "1:256", "255 levels in brackets")),
+        ("yaml", "- ".repeat(257) + "1", read("YAML", "1:513", "data nested deeper than 256 levels")),
+        ("yaml", lists(256), read("YAML", "1:256", "nested deeper than 255 levels in brackets")),
         ("toml", format!("a = {}", lists(80)), "200 175".into()),
-        ("toml", format!("a = {}", lists(81)), read("TOML", "1:85", "80 levels in one value or one key")),
+        ("toml", format!("a = {}", lists(81)), read("TOML", "1:85", "nested deeper than 80 levels in one value or one key")),
     ] {
         assert_eq!(ask(kind, text), want, "{kind}");
         assert_eq!(ask("json", "[1]".into()), "200 12", "after {kind}");
     }
+}
+
+/// A host may allow fewer values than the default. What was cut or read out of one text is then as much a mistake of the text, also where
+/// the long list is inside of it: `try` catches it, and does not meet it later. What the program makes itself is a limit of the call.
+#[test]
+fn a_text_with_more_values_than_the_host_allows_ends_no_service() {
+    let source = "struct Row { xs: [Int], m: {Str: Int} }
+enum E { Many([Int]) }
+fn count(kind: Str, t: Str) -> Int {
+    let r = try {
+        match kind {
+            \"lines\" => t.lines().len(),
+            \"words\" => t.words().len(),
+            \"chars\" => t.chars().len(),
+            \"split\" => t.split(\",\").len(),
+            \"find_all\" => t.find_all(\"x\").len(),
+            \"bytes\" => t.bytes().list().len(),
+            \"jsonl\" => t.jsonl::<Int>().len(),
+            \"jsonl of lists\" => t.jsonl::<[Int]>()[1].len(),
+            \"csv\" => t.csv().len(),
+            \"csv of columns\" => t.csv()[0].len(),
+            \"json\" => t.json().list().len(),
+            \"json of a map\" => t.json().keys().len(),
+            \"json inside\" => t.json()[0].a.list().len(),
+            \"a record\" => t.json::<Row>().xs.len(),
+            \"a map in a record\" => t.json::<Row>().m.len(),
+            \"an option\" => t.json::<[Option<[Int]>]>()[0].or([]).len(),
+            \"a tuple\" => t.json::<(Int, [Int])>().1.len(),
+            \"an enum\" => match t.json::<E>() { Many(xs) => xs.len() },
+            \"yaml\" => t.yaml().a.list().len(),
+            \"toml\" => t.toml().a.list().len(),
+            _ => { let mut xs = [0]; for i in 1..t.len() { xs.push(i); } xs.len() }
+        }
+    };
+    match r { Ok(n) => n, Err(why) => if why == \"a list of more than 1000 values\" { -1 } else { fail(why) } }
+}";
+    let program = load(source);
+    let count = program.function("count", "fn(Str, Str) -> Int").unwrap();
+    let mut caller = Caller::new(&program, Limits { items: 1000, ..Limits::default() });
+    let list = |n: usize| format!("[{}0]", "0,".repeat(n - 1));
+    let map = |n: usize| format!("{{{}}}", (0..n).map(|i| format!("\"{i}\":0")).collect::<Vec<_>>().join(","));
+    let names = |n: usize| (0..n).map(|i| i.to_string()).collect::<Vec<_>>().join(",");
+    type Text = dyn Fn(usize) -> String;
+    let cases: [(&str, &Text); 20] = [
+        ("lines", &|n| "\n".repeat(n)),
+        ("words", &|n| "x ".repeat(n)),
+        ("chars", &|n| "ñ".repeat(n)),
+        ("split", &|n| ",".repeat(n - 1)),
+        ("find_all", &|n| "x".repeat(n)),
+        ("bytes", &|n| "x".repeat(n)),
+        ("jsonl", &|n| "0\n".repeat(n)),
+        ("jsonl of lists", &|n| format!("[]\n{}", list(n))),
+        ("csv", &|n| format!("a\n{}", "0\n".repeat(n))),
+        ("csv of columns", &|n| format!("{}\n{}0", names(n), "0,".repeat(n - 1))),
+        ("json", &list),
+        ("json of a map", &map),
+        ("json inside", &|n| format!("[{{\"b\":1,\"a\":{}}}]", list(n))),
+        ("a record", &|n| format!("{{\"xs\":{},\"m\":{{}}}}", list(n))),
+        ("a map in a record", &|n| format!("{{\"xs\":[],\"m\":{}}}", map(n))),
+        ("an option", &|n| format!("[{}]", list(n))),
+        ("a tuple", &|n| format!("[0,{}]", list(n))),
+        ("an enum", &|n| format!("{{\"Many\":{}}}", list(n))),
+        ("yaml", &|n| format!("a:\n{}", "- 0\n".repeat(n))),
+        ("toml", &|n| format!("a = {}", list(n))),
+    ];
+    for (kind, text) in cases {
+        let mut ask =
+            |n: usize| caller.call(&count, [Value::str(kind), Value::str(text(n))], &Nothing).unwrap_or_else(|e| panic!("{kind} {n}: {e}"));
+        assert_eq!([999, 1000, 1001, 5000, 1].map(&mut ask), [999, 1000, -1, -1, 1].map(int), "{kind}");
+    }
+    let own = caller.call(&count, [Value::str("own"), Value::str("x".repeat(1001))], &Nothing);
+    assert_eq!(message(own), "R009 a list of more than 1000 values");
 }
 
 /// Every kind of value into every type: it fits, or it is an error, and the function sees nothing else.

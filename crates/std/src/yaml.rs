@@ -7,7 +7,7 @@ use indexmap::map::Entry;
 use std::collections::HashMap;
 use std::str::Chars;
 use std::sync::Arc;
-use tanda_core::value::{Key, Map, MAX_LEVELS};
+use tanda_core::value::{too_deep, Key, Map, MAX_LEVELS};
 use tanda_core::{clock, Error, Value};
 use yaml_rust2::parser::{Event, Parser, Tag};
 use yaml_rust2::scanner::{Marker, ScanError, TScalarStyle};
@@ -105,7 +105,7 @@ impl Reader<'_> {
     /// So many lists and maps are inside of each other here.
     fn reach(&mut self, depth: usize, mark: &Marker) -> Result<(), Error> {
         if depth > MAX_LEVELS {
-            return Err(at(mark, &format!("nested deeper than {MAX_LEVELS} levels")));
+            return Err(at(mark, &too_deep()));
         }
         self.deepest = self.deepest.max(depth);
         Ok(())

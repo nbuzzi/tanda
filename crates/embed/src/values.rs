@@ -4,7 +4,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use tanda_core::builtins::{Run, ALL};
 use tanda_core::types::{signature, EnumType, Shape};
-use tanda_core::value::{Key, Seen, MAX_LEVELS};
+use tanda_core::value::{too_deep, Key, Seen, MAX_LEVELS};
 use tanda_core::{clock, CType, Change, Error, Extern, Host, Need, Type, Value};
 use tanda_vm::Limits;
 
@@ -206,7 +206,7 @@ impl Checker<'_> {
     /// Is it Json data that a program could have? Gives its levels.
     fn data(&mut self, value: &Value) -> Result<usize, Wrong> {
         size(value, self.limits)?;
-        let deep = || Wrong { code: "R004", path: String::new(), msg: format!("data nested more than {MAX_LEVELS} levels") };
+        let deep = || Wrong { code: "R004", path: String::new(), msg: too_deep() };
         match value {
             Value::Null | Value::Bool(_) | Value::Int(_) | Value::Str(_) => return Ok(0),
             Value::Float(x) if x.is_finite() => return Ok(0),

@@ -50,7 +50,7 @@ For more depth, use `loop`, `while` or a list as a stack. For a large tree of fi
 | What | Limit | Going over it |
 |---|---|---|
 | A file that is read, or the standard input | 100 MB | [R010](/error-codes/#r010) |
-| Items in one list or map of a text in JSON, JSONL, CSV or TOML | 10 000 000 | [R004](/error-codes/#r004) |
+| Items in one list or map that is read from a text, or cut out of it as with `lines()` and `split()` | 10 000 000 | [R004](/error-codes/#r004) |
 | Lists and maps inside of each other, in JSON, YAML and TOML | 256 levels | R004 |
 | Brackets inside of each other in YAML | 255 | R004 |
 | Brackets inside of each other in TOML, or names in one key | 80 | R004 |

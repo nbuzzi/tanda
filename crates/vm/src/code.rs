@@ -519,6 +519,8 @@ pub struct CallCode {
     pub builtin: &'static Builtin,
     pub lib: Option<tanda_std::Lib>,
     pub cost: Cost,
+    /// Too many values in its result are a mistake of its text and not a limit of the run.
+    pub cuts: bool,
     pub types: Vec<Type>,
     pub args: usize,
     pub path: Vec<StepCode>,

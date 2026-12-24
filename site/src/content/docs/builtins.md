@@ -154,7 +154,7 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-bytes-sha256">Bytes.<b>sha256</b>() <i>-&#62;</i> Str</code> | The SHA-256 as 64 small letters and digits in hexadecimal. Of a file: `read_bytes(path).sha256()`. |
 | <code id="fn-bytes-base64">Bytes.<b>base64</b>() <i>-&#62;</i> Str</code> | The bytes as Base64 in the usual alphabet, with `=` at the end. `"hi".bytes().base64()` is `"aGk="`. |
 | <code id="fn-bytes-get">Bytes.<b>get</b>(Int) <i>-&#62;</i> Option&#60;Int&#62;</code> | The byte at this position as an Int from 0 to 255, or None when it is not there. Positions begin at 0. `"hi".bytes().get(0)` is `Some(104)`. |
-| <code id="fn-bytes-list">Bytes.<b>list</b>() <i>-&#62;</i> [Int]</code> | Every byte as an Int from 0 to 255. `"hi".bytes().list()` is `[104, 105]`. Error R009 for more than 10 million bytes. |
+| <code id="fn-bytes-list">Bytes.<b>list</b>() <i>-&#62;</i> [Int]</code> | Every byte as an Int from 0 to 255. `"hi".bytes().list()` is `[104, 105]`. Error R004 for more than 10 million bytes. |
 | <code id="fn-bytes-hex">Bytes.<b>hex</b>() <i>-&#62;</i> Str</code> | The bytes in hexadecimal, 2 small letters or digits for each. `"hi".bytes().hex()` is `"6869"`. |
 | <code id="fn-bytes-int_be">Bytes.<b>int_be</b>(Int, Int) <i>-&#62;</i> Int</code> | `b.int_be(at, size)` reads the number without a sign in `size` bytes, 1 to 8, beginning at the position `at`, with the largest part first. `"AQI=".unbase64().int_be(0, 2)` is `258`. Error R002 when it goes over the end, R001 when 8 bytes are more than an Int holds. |
 | <code id="fn-bytes-int_le">Bytes.<b>int_le</b>(Int, Int) <i>-&#62;</i> Int</code> | As `int_be`, with the smallest part first. `"AQI=".unbase64().int_le(0, 2)` is `513`. |

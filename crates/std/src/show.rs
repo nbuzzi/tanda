@@ -8,7 +8,7 @@ use crate::{arg, bad, count, kind, room, Lib, Table, MAX_BYTES, MAX_ITEMS};
 use serde_json::Value as Json;
 use std::fmt::Write;
 use std::sync::Arc;
-use tanda_core::value::{Key, Map, Seen, MAX_LEVELS};
+use tanda_core::value::{too_deep, Key, Map, Seen, MAX_LEVELS};
 use tanda_core::{clock, Error, Value};
 
 pub const TABLE: Table = &[
@@ -247,7 +247,7 @@ impl Writer {
 /// Refuses this many lists and maps inside of each other.
 fn deep(levels: usize) -> Result<(), Error> {
     if levels > MAX_LEVELS {
-        return Err(bad(format!("data nested deeper than {MAX_LEVELS} levels")));
+        return Err(bad(too_deep()));
     }
     Ok(())
 }

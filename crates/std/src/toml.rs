@@ -1,7 +1,7 @@
 //! Reading TOML into data. Dates and times become text.
 use crate::{bad, MAX_ITEMS};
 use std::sync::Arc;
-use tanda_core::value::{Key, MAX_LEVELS};
+use tanda_core::value::{too_deep, Key, MAX_LEVELS};
 use tanda_core::{Error, Value};
 use toml::de::{DeTable, DeValue};
 use toml_parser::decoder::Encoding;
@@ -69,7 +69,7 @@ impl Refused {
     fn error(self, text: &str) -> Error {
         match self {
             Refused::Nested(at) => too_nested(text, Some(at)),
-            Refused::Deep(at) => wrong(text, at, &format!("nested deeper than {MAX_LEVELS} levels")),
+            Refused::Deep(at) => wrong(text, at, &too_deep()),
             Refused::Many(what) => wrong(text, None, &format!("a {what} of more than {MAX_ITEMS} values")),
         }
     }

@@ -7,7 +7,7 @@ use crate::{bad, quote, MAX_ITEMS};
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::Arc;
-use tanda_core::value::{Key, Map, MAX_LEVELS};
+use tanda_core::value::{too_deep, Key, Map, MAX_LEVELS};
 use tanda_core::{Error, Type, Value};
 
 pub fn read(text: &str, plan: &Plan) -> Result<Value, Error> {
@@ -289,7 +289,7 @@ impl<'a> Parser<'a> {
     /// Enters a list or object.
     fn enter(&mut self) -> Reading<()> {
         if self.depth == MAX_LEVELS {
-            return Err(self.syntax(&format!("nested deeper than {MAX_LEVELS} levels")));
+            return Err(self.syntax(&too_deep()));
         }
         self.pos += 1;
         self.depth += 1;

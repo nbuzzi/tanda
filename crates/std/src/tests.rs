@@ -829,9 +829,9 @@ fn json_is_read_strictly() {
     }
     assert!(json("\"a\nb\"").unwrap_err().msg.contains("line break"));
     // Too deep is a mistake of the text like any other, so it has its place.
-    assert_eq!(json(&"[".repeat(100_000)).unwrap_err().to_string(), "R004 JSON 1:257: nested deeper than 256 levels");
-    assert_eq!(json(&"{\"a\":\n".repeat(300)).unwrap_err().to_string(), "R004 JSON 257:1: nested deeper than 256 levels");
-    assert_eq!(error("str.jsonl", &[s(&format!("1\n{}", "[".repeat(257)))]), "R004 JSON 2:257: nested deeper than 256 levels");
+    assert_eq!(json(&"[".repeat(100_000)).unwrap_err().to_string(), "R004 JSON 1:257: data nested deeper than 256 levels");
+    assert_eq!(json(&"{\"a\":\n".repeat(300)).unwrap_err().to_string(), "R004 JSON 257:1: data nested deeper than 256 levels");
+    assert_eq!(error("str.jsonl", &[s(&format!("1\n{}", "[".repeat(257)))]), "R004 JSON 2:257: data nested deeper than 256 levels");
     assert!(json(&format!("{}{}", "[".repeat(256), "]".repeat(256))).is_ok());
     // What is around a field counts too, and what the type leaves out as well.
     let typed = shape(None, &[("data", Type::Json)]);
@@ -840,7 +840,7 @@ fn json_is_read_strictly() {
         let text = if name == "data" { text.replace(", \"data\": 1", "") } else { text };
         let end = read("json", &text, &typed).map(drop).map_err(|e| e.to_string());
         assert_eq!(end.is_ok(), ok, "{name} {levels}: {end:?}");
-        assert!(ok || end == Err(format!("R004 JSON 1:{}: nested deeper than 256 levels", name.len() + 5 + 256)), "{end:?}");
+        assert!(ok || end == Err(format!("R004 JSON 1:{}: data nested deeper than 256 levels", name.len() + 5 + 256)), "{end:?}");
     }
 }
 
@@ -1001,7 +1001,7 @@ fn yaml_without_surprises() {
         yaml(&format!("- &a [1]\n- &b {open}*a{close}\n- &c [[2], {open}*b{close}, 3]"))
     };
     assert!(deep(125).is_ok());
-    assert!(deep(128).unwrap_err().to_string().ends_with(": nested deeper than 256 levels"));
+    assert!(deep(128).unwrap_err().to_string().ends_with(": data nested deeper than 256 levels"));
     let bomb: String = (1..12).map(|n| format!("a{n}: &a{n} [{}]\n", vec![format!("*a{}", n - 1); 10].join(","))).collect();
     assert_eq!(
         yaml(&format!("a0: &a0 [{}]\n{bomb}", ["x"; 10].join(","))).unwrap_err().to_string(),
@@ -1014,7 +1014,7 @@ fn yaml_without_surprises() {
     assert_eq!(yaml(&format!("{}{}", "[".repeat(256), "]".repeat(256))).unwrap_err().to_string(), brackets);
     assert!(yaml(&"{a: ".repeat(5000)).unwrap_err().to_string().ends_with(": nested deeper than 255 levels in brackets"));
     assert!(yaml(&format!("{}1", "- ".repeat(256))).is_ok());
-    assert_eq!(yaml(&format!("{}1", "- ".repeat(257))).unwrap_err().to_string(), "R004 YAML 1:513: nested deeper than 256 levels");
+    assert_eq!(yaml(&format!("{}1", "- ".repeat(257))).unwrap_err().to_string(), "R004 YAML 1:513: data nested deeper than 256 levels");
     assert_eq!(
         read("yaml", "- name: a\n  size: 12kb\n", &Type::List(Box::new(row()))).unwrap_err().msg,
         "[0].size: expected Int, found \"12kb\""
@@ -1034,7 +1034,7 @@ fn toml_with_dates_as_text() {
     assert_eq!(read("toml", "name = 'a'\nsize = true", &row()).unwrap_err().msg, "size: expected Int, found true");
     // The parser stops at 80 brackets and at 80 names in a key, which together make 6400 levels.
     let own = |line, column| format!("R004 TOML {line}:{column}: nested deeper than 80 levels in one value or one key");
-    let all = |line, column| format!("R004 TOML {line}:{column}: nested deeper than 256 levels");
+    let all = |line, column| format!("R004 TOML {line}:{column}: data nested deeper than 256 levels");
     let lists = |n: usize| format!("a = {}{}", "[".repeat(n), "]".repeat(n));
     let names = |n: usize| vec!["a"; n].join(".");
     let key = |n: usize| format!("{} = 1", names(n));
@@ -1069,6 +1069,30 @@ fn toml_with_dates_as_text() {
     assert!(toml(&(0..300).map(line).collect::<String>()).is_ok());
 }
 
+/// The parts of one text or one Bytes are as many as whoever made it wants, so `try` catches it. What a program makes itself is a limit of
+/// the run.
+#[test]
+fn too_many_parts_are_a_mistake_of_the_text() {
+    type Args = dyn Fn(usize) -> Vec<Value>;
+    let cases: [(&str, &Args); 7] = [
+        ("str.lines", &|n| vec![s(&"\n".repeat(n))]),
+        ("str.words", &|n| vec![s(&"ñ ".repeat(n))]),
+        ("str.chars", &|n| vec![s(&"ñ".repeat(n))]),
+        ("str.split", &|n| vec![s(&",".repeat(n - 1)), s(",")]),
+        ("str.find_all", &|n| vec![s(&"a".repeat(n)), s("a")]),
+        ("str.find_all", &|n| vec![s(&"a".repeat(n - 1)), s("")]),
+        ("bytes.list", &|n| vec![Value::Bytes(Arc::new(vec![7; n]))]),
+    ];
+    for (name, args) in cases {
+        for n in [MAX_ITEMS - 1, MAX_ITEMS] {
+            assert!(matches!(call(name, &args(n)), Value::List(all) if all.len() == n), "{name}");
+        }
+        assert_eq!(error(name, &args(MAX_ITEMS + 1)), "R004 a list of more than 1000000 values", "{name}");
+    }
+    let full = l(vec![i(0); MAX_ITEMS]);
+    assert_eq!(error("list.flatten", &[l(vec![full, l(vec![i(0)])])]), "R009 a list of more than 1000000 values");
+}
+
 /// Whoever wrote the text decides how many there are, so `try` catches it.
 #[test]
 fn too_many_values_in_a_text_are_a_mistake_of_the_text() {
@@ -1076,6 +1100,7 @@ fn too_many_values_in_a_text_are_a_mistake_of_the_text() {
     let names = |n: usize| format!("{{{}}}", (0..n).map(|i| format!("\"{i}\":0")).collect::<Vec<_>>().join(",\n"));
     let lines = |n: usize| "0\n\n".repeat(n);
     let rows = |n: usize| format!("a\n{}", "0\n".repeat(n));
+    let columns = |n: usize| (0..n).map(|i| i.to_string()).collect::<Vec<_>>().join(",") + "\n" + &"0,".repeat(n - 1) + "0";
     let list = "a list of more than 1000000 values";
     for (format, ty, text, want) in [
         ("json", Type::Json, &numbers as &dyn Fn(usize) -> String, format!("R004 JSON 2:2000001: {list}")),
@@ -1085,8 +1110,9 @@ fn too_many_values_in_a_text_are_a_mistake_of_the_text() {
         ("jsonl", Type::Int, &lines, format!("R004 JSON 2000001:1: {list}")),
         ("csv", shape(None, &[("a", Type::Int)]), &rows, format!("R004 CSV line 1000002: {list}")),
         ("toml", Type::Json, &|n| format!("a = {}", numbers(n)), format!("R004 TOML: {list}")),
+        ("csv", ty("{Str: Int}"), &|n| columns(n), "R004 CSV line 1: a map of more than 1000000 values".into()),
     ] {
-        assert!(read(format, &text(MAX_ITEMS), &ty).is_ok(), "{format} {ty}");
+        assert!(read(format, &text(MAX_ITEMS - 1), &ty).is_ok() && read(format, &text(MAX_ITEMS), &ty).is_ok(), "{format} {ty}");
         assert_eq!(read(format, &text(MAX_ITEMS + 1), &ty).unwrap_err().to_string(), want, "{format} {ty}");
     }
 }

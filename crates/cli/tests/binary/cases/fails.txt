@@ -214,7 +214,7 @@ match try { ("[" + text + "]").json::<Json>() } { Ok(_) => print("read"), Err(wh
 text.json::<Json>().to_json().len()
 --- 0
 data nested deeper than 256 levels
-JSON 1:257: nested deeper than 256 levels
+JSON 1:257: data nested deeper than 256 levels
 512
 
 === R009 is not caught

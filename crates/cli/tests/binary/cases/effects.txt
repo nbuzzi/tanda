@@ -67,7 +67,7 @@ for text in ["[".repeat(257), "[".repeat(256) + "]".repeat(256), "[1]"] {
 }
 said
 --- 0
-JSON 1:257: nested deeper than 256 levels; data nested deeper than 256 levels; ok
+JSON 1:257: data nested deeper than 256 levels; data nested deeper than 256 levels; ok
 + answer +1
 - b.json -1
 + body +1

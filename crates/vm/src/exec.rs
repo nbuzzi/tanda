@@ -7,7 +7,7 @@ use std::mem::take;
 use std::sync::Arc;
 use std::time::Instant;
 use tanda_core::ast::BinOp;
-use tanda_core::builtins::Cost;
+use tanda_core::builtins::{self, Cost};
 use tanda_core::{clock, Host, Value};
 use tanda_std::Lib;
 
@@ -562,6 +562,15 @@ impl<'a> Vm<'a> {
                 // It costs nothing when it fails, and has gone through its arguments anyway.
                 self.hurry(price);
                 let value = run(args, &call.types)?;
+                // The library keeps to its own limit, at any depth. A host may allow less.
+                if call.cuts && self.limits.items < tanda_std::MAX_ITEMS {
+                    let mut cost = 0;
+                    let keeps = keeps_to(self.limits.items, &value, &mut cost);
+                    self.hurry(cost);
+                    if !keeps {
+                        return Err(builtins::too_many(call.builtin.name, self.limits.items).into());
+                    }
+                }
                 self.fits(&value)?;
                 if call.cost != Cost::Free {
                     self.pay(price + weight(&value))?;

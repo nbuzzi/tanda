@@ -532,7 +532,7 @@ Take one of the names in the message, or `j.get("size")` for a field that may be
 
 ### R004
 
-A text or data cannot be read as what was asked: a number, JSON, CSV, a regex, a glob, a format. Data with more than 256 lists and maps inside of each other is R004 too.
+A text or data cannot be read as what was asked: a number, JSON, CSV, a regex, a glob, a format. Data nested deeper than 256 levels is R004 too, and so is a text that gives more than 10 million values.
 
 ```tanda error=R004
 struct Row { name: Str, size: Int }
