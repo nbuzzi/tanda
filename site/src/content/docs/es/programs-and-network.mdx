@@ -220,7 +220,9 @@ extern "libc.so.6" { fn strerror(code: i32) -> cstr; }
 - La biblioteca no sabe cuánto miden tus bytes. Dale el largo en otro parámetro y hacé el buffer bastante grande: `"\0".repeat(256).bytes()`.
 - Para leer lo que hay detrás de un Ptr, declará una función que lo copie, como `fn memcpy(to: out bytes, from: ptr, len: u64) -> ptr;`.
 - Un nombre se busca solo en las carpetas del sistema. Una ruta como `"./tool.so"` empieza en la carpeta del proyecto, y el usuario la permite tal como está escrita.
-- Los cambios pendientes en archivos se escriben antes de una llamada. Después de una caída ningún archivo queda a medio escribir, y `tanda undo` deshace lo escrito.
+- [Una app con un motor nativo](/es/native-engine/) muestra un programa entero: un motor con hilos, mensajes empaquetados y un bucle.
+- Los cambios pendientes en archivos se escriben antes de una llamada, y hasta el próximo `save()` se miran después de cada una, lo que la hace muchas veces más lenta. Después de una caída ningún archivo queda a medio escribir, y `tanda undo` deshace lo escrito.
+- Una función con el nombre de un builtin, como `read` de C, ocupa su lugar en todo el programa.
 - Las funciones de bibliotecas no se pueden ejecutar dentro de `par_map`, y una biblioteca no puede llamar a una función del programa.
 - Hace falta un procesador x86-64. En los demás, una llamada termina con `R012`.
 

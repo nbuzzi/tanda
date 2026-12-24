@@ -215,7 +215,8 @@ check that a declaration is right either. A wrong one can crash `tanda`, change 
 - A name is only looked for in the folders of the system: System32 on Windows, where `user32` and `USER32.dll` are the same, and the usual ones of Linux, where the name is that of the file, such as `"libm.so.6"`. It is never
   looked for in the project, the current folder or `PATH`. A name with a `/` is a path from the project folder, also in a file that is used, has to be allowed as it is written, and is never searched for.
 - Pending changes go to the disk before a call, as with `exec`. What a library did stays done after an error, and the output says which ones were called. After a crash every file
-  is whole, and `tanda undo` takes back what was written.
+  is whole, and `tanda undo` takes back what was written. What was written and not saved is looked at again after each call, because the function may have changed it. A program that calls often does `save()` before.
+- A function with the name of a builtin, such as `read` of C, takes the place of the builtin in the whole program, as a function of the program does.
 - The limit of time is looked at before a call. It cannot stop a function that does not come back.
 - Many libraries belong to one thread, so they are refused inside of `par_map`: C062, or R011 where the checker cannot see it. With `--plan` a call is R011. There are no functions that a library calls back, and at most 1000 arguments.
 - `GetLastError` of kernel32, right after another call, gives the error of that call.

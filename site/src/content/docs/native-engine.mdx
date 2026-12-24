@@ -1,0 +1,212 @@
+---
+title: An app with a native engine
+description: A Tanda program controls a library in C that has threads of its own, with packed messages, a loop at 60 turns a second and a clean end.
+---
+
+After this page you can write the control program of an engine for sound, video or a device: the engine is a library in C, C++ or any language that makes one, and everything around it is Tanda.
+
+Read [libraries of the system](/programs-and-network/#libraries-of-the-system) first. It says what allowing a library means: **its code can do everything that you can.**
+
+## The engine never calls back
+
+A library cannot call a function of a Tanda program. So the engine keeps what it has to say until the program asks. Four functions are enough:
+
+| Function | Does |
+|---|---|
+| `open` | Starts the threads and gives back a pointer, or null |
+| `command` | Takes one packed message and gives back a number: 0, or what is wrong |
+| `poll` | Writes the events since the last time into your bytes, never waits, and gives back how many bytes |
+| `close` | Ends the threads |
+
+This small one counts frames in its own thread and gives one event for each poll: `u32` frames, `i16` level in tenths of a decibel. It is for Linux. On Windows the thread is made with `CreateThread`, the
+functions need `__declspec(dllexport)`, and the file is `engine.dll`.
+
+```c title="engine.c"
+#include <math.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+typedef struct {
+    pthread_t thread;
+    pthread_mutex_t lock;
+    int closing;
+    uint32_t frames;
+    float gain;
+} Engine;
+
+static void *work(void *with) {
+    Engine *e = with;
+    struct timespec pause = {0, 10000000};
+    for (int go = 1; go;) {
+        nanosleep(&pause, NULL);
+        pthread_mutex_lock(&e->lock);
+        e->frames++;
+        go = !e->closing;
+        pthread_mutex_unlock(&e->lock);
+    }
+    return NULL;
+}
+
+void *engine_open(void) {
+    Engine *e = calloc(1, sizeof *e);
+    if (!e) return NULL;
+    e->gain = 1;
+    pthread_mutex_init(&e->lock, NULL);
+    if (pthread_create(&e->thread, NULL, work, e)) { free(e); return NULL; }
+    return e;
+}
+
+/* u8 kind 1, then f32 gain */
+int32_t engine_command(Engine *e, const uint8_t *message, uint32_t size) {
+    float gain;
+    if (size != 5 || message[0] != 1) return -1;
+    memcpy(&gain, message + 1, 4);
+    if (!(gain > 0 && gain <= 4)) return -2;
+    pthread_mutex_lock(&e->lock);
+    e->gain = gain;
+    pthread_mutex_unlock(&e->lock);
+    return 0;
+}
+
+int32_t engine_poll(Engine *e, uint8_t *to, uint32_t room) {
+    if (room < 6) return -1;
+    pthread_mutex_lock(&e->lock);
+    int16_t level = (int16_t)lround(200 * log10(e->gain));
+    memcpy(to, &e->frames, 4);
+    memcpy(to + 4, &level, 2);
+    pthread_mutex_unlock(&e->lock);
+    return 6;
+}
+
+void engine_close(Engine *e) {
+    pthread_mutex_lock(&e->lock);
+    e->closing = 1;
+    pthread_mutex_unlock(&e->lock);
+    pthread_join(e->thread, NULL);
+    pthread_mutex_destroy(&e->lock);
+    free(e);
+}
+```
+
+```sh
+cc -O2 -shared -fPIC -o libengine.so engine.c -lpthread -lm
+```
+
+## One file knows the engine
+
+Put the declarations and the messages into a file of their own. The rest of the program then works with your types and not with bytes.
+
+```tanda check title="lib/engine.tanda"
+needs lib("./libengine.so")
+
+extern "./libengine.so" {
+  fn engine_open() -> ptr;
+  fn engine_command(engine: ptr, message: in bytes, size: u32) -> i32;
+  fn engine_poll(engine: ptr, to: out bytes, room: u32) -> i32;
+  fn engine_close(engine: ptr);
+}
+
+struct News { frames: Int, level: Float }
+
+fn open_engine() -> Ptr {
+  let engine = engine_open();
+  if engine == Ptr::NULL { fail("the engine does not start"); }
+  engine
+}
+
+fn gain_message(gain: Float) -> Bytes { 1.bytes_le(1) + gain.bytes_le(4) }
+
+fn set_gain(engine: Ptr, gain: Float) {
+  let message = gain_message(gain);
+  match engine_command(engine, message, message.len()) {
+    0 => {}
+    -2 => fail(f"the engine refuses the gain {gain}"),
+    code => fail(f"the engine answers {code}"),
+  }
+}
+
+fn read_news(data: Bytes) -> News {
+  News { frames: data.int_le(0, 4), level: data.signed_le(4, 2).float() / 10.0 }
+}
+
+fn news(engine: Ptr) -> News {
+  let mut to = "\0".repeat(64).bytes();
+  let size = engine_poll(engine, to, to.len());
+  if size < 0 { fail(f"the engine answers {size}"); }
+  read_news(to[..size])
+}
+
+test "messages" {
+  assert gain_message(0.5).hex() == "010000003f";
+  assert read_news(7.bytes_le(4) + (-60).bytes_le(2)) == News { frames: 7, level: -6.0 };
+}
+```
+
+- **Numbers.** `n.bytes_le(size)` writes one, `+` joins them. `b.int_le(at, size)` reads a number without a sign (`u8` to `u64`), `b.signed_le(at, size)` one that can be negative (`i8` to `i64`), and `b.float_le(at, size)` an `f32` or
+  `f64`. C leaves gaps in a `struct` so that numbers stand at even places: write them too, or pack the message as here.
+- **Buffers.** The engine cannot see how large your bytes are, so give the size. A buffer is a `let mut` variable, and a function may make a new one each time.
+- **Text** goes as `text.bytes()` with its length before it, and comes back with `b[from..to].text()`.
+- **Tests** of messages need no engine: `tanda test --allow-lib=./libengine.so lib/engine.tanda`.
+
+## The loop
+
+```tanda check title="app.tanda"
+use "lib/engine.tanda";
+needs lib("./libengine.so"), write("settings.json")
+
+struct Settings { gain: Float }
+
+let settings = if exists("settings.json") {
+  read("settings.json").json::<Settings>()
+} else {
+  Settings { gain: 0.5 }
+};
+write("settings.json", settings.to_json() + "\n");
+save();
+
+let turns = args().first().map(|n| n.int());
+let engine = open_engine();
+let ended = try {
+  set_gain(engine, settings.gain);
+  match try { set_gain(engine, 9.0) } {
+    Ok(_) => {}
+    Err(why) => print(why),
+  }
+  let start = clock();
+  let mut turn = 0;
+  let mut last = news(engine);
+  while turns != Some(turn) {
+    last = news(engine);
+    turn += 1;
+    wait(max(0.0, start + turn.float() / 60.0 - clock()));
+  }
+  print(f"{turn} turns, level {last.level} dB, frames came: {last.frames > 0}");
+};
+engine_close(engine);
+match ended { Ok(_) => "closed", Err(why) => fail(why) }
+```
+
+```sh
+tanda --seconds 0 --allow-lib=./libengine.so app.tanda -- 60
+```
+
+```text
+the engine refuses the gain 9.0
+60 turns, level -6.0 dB, frames came: true
+closed
++ settings.json +1
+```
+
+- **`--seconds 0`** takes the limit of 60 seconds away. Without `-- 60` the program goes on until you stop it.
+- **`wait` until a time and not for a time.** Each turn is counted from `start`, so the time that a turn needs does not add up.
+- **`try` around the loop** gives an error back as a value, so the program closes the engine and then fails with it. An inner `try` is for a command that may be refused while the program goes on.
+- **`save()` before the loop.** Files that are written and not saved are looked at after every call of a library, because it may have changed them. That makes each call many times slower. After `save()` it does not happen.
+
+## What it cannot do yet
+
+- **Ctrl+C ends the program before `engine_close`.** The system ends the threads of the engine with it. An engine that has to finish a file should be able to repair it at the next start, or get a command of your program to end.
+- **`stdin()` gives the whole input when it ends.** It cannot be read line by line while the loop goes on. A command can come through a file that the loop looks at.
+- A wrong declaration, or a buffer that is smaller than the size you say, crashes the program, as in C. A crash keeps what `save()` wrote.
