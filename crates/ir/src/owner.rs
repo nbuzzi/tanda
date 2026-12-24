@@ -381,6 +381,9 @@ impl<'m> Owner<'m> {
             Op::Store(mem, p, n, x) => {
                 let place = self.touch(here, b, i, *p, *n);
                 self.change(here, b, i, place.root);
+                if *mem == Mem::Int && place.terms.is_empty() && place.at == LEN as i64 {
+                    self.shorten(here, place.root, *x);
+                }
                 if *mem == Mem::Ptr {
                     self.store(here, b, i, place, *x, owed);
                 }
@@ -445,14 +448,9 @@ impl<'m> Owner<'m> {
 
     fn store(&mut self, here: &mut Here, b: Block, i: usize, place: Place, x: Val, owed: &mut Vec<(Val, usize)>) {
         self.take(here, b, i, x, Some(owed));
-        // What stood there goes to whoever loaded it, or is lost.
-        let before = here.places.iter().position(|(p, _)| *p == place).map(|at| here.places.remove(at).1).unwrap_or_default();
-        let counted: Vec<Val> = before.into_iter().filter(|v| matches!(here.values.get(v), Some(State::Counted(_)))).collect();
-        // When several did, it is the one that somebody uses up and nobody retains.
-        let heir = counted.iter().rev().find(|v| self.retains[**v as usize] == 0 && !self.uses[**v as usize].is_empty()).or(counted.last());
-        if let Some(State::Counted(c)) = heir.and_then(|v| here.values.get_mut(v)) {
-            c.count += 1;
-            c.gone = true;
+        if let Some(at) = here.places.iter().position(|(p, _)| *p == place) {
+            let (_, before) = here.places.remove(at);
+            self.inherit(here, before);
         }
         if let Some(State::Counted(c)) = here.values.get_mut(&x) {
             if self.func.kinds[place.root as usize] != Kind::Ptr {
@@ -463,6 +461,26 @@ impl<'m> Owner<'m> {
             }
         }
         here.places.push((place, vec![x]));
+    }
+
+    /// The reference that stood in a place goes to whoever loaded it, or is lost.
+    fn inherit(&self, here: &mut Here, before: Vec<Val>) {
+        let counted: Vec<Val> = before.into_iter().filter(|v| matches!(here.values.get(v), Some(State::Counted(_)))).collect();
+        // When several did, it is the one that somebody uses up and nobody retains.
+        let heir = counted.iter().rev().find(|v| self.retains[**v as usize] == 0 && !self.uses[**v as usize].is_empty()).or(counted.last());
+        if let Some(State::Counted(c)) = heir.and_then(|v| here.values.get_mut(v)) {
+            c.count += 1;
+            c.gone = true;
+        }
+    }
+
+    /// With `n` items, item `n` is no part of the list any more: this is how the last one is taken away.
+    fn shorten(&self, here: &mut Here, list: Val, n: Val) {
+        let out = |p: &Place| p.root == list && matches!(p.terms[..], [(index, _)] if index == n);
+        while let Some(at) = here.places.iter().position(|(p, _)| out(p)) {
+            let (_, before) = here.places.remove(at);
+            self.inherit(here, before);
+        }
     }
 
     /// Uses up one reference.

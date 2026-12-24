@@ -177,6 +177,7 @@ At each place a `ptr` has a number of references **of its own**, or it is only *
   `x.name += s` the old one is taken out for good: `load`, `store` a null, then `text_add` takes it. A function never takes a reference that its place still has. The
   exception is `block_own` and `list_own`, when what they give is stored in the same place before anything else is called: this is how a list inside of a list is changed where it stands. When nobody loaded the old one, nobody can release it either; this
   is only seen when the same function stored it.
+- **An item behind the end belongs to whoever loaded it.** The last one is taken away with `load` of item `n` and then `store.int list + 16, n`, with the same value for both.
 - **A change needs a block that nobody else has:** one from `block_new`, `block_own`, `list_new`, `list_own` or `list_room`, which was not retained since and not lent to a function of the runtime that may have kept it. Code that looks at the
   count itself, `load.int p + 0` and `eq` with 1, is understood, also when it is one side of an "and" made with `select`.
 - **Null is known where the code asked.** Behind `br` on `eq p, null`, and behind a status that is not 0, for the other results of that operation: `br` on `eq` or `ne` with a constant, also with `not`, or `switch`. `change` gives its
