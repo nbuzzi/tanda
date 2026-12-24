@@ -595,7 +595,7 @@ impl<'a> Vm<'a> {
                 });
                 r!(slot) = root;
                 if let (Ok(_), "json.set") = (&result, call.builtin.name) {
-                    nested(&regs[start as usize + 1], inside(&call.path) + 1, &mut cost)?;
+                    nested(&regs[start as usize + 1], call.above, &mut cost)?;
                 }
                 price += regs[start as usize..start as usize + call.args].iter().map(weight).sum::<usize>();
                 self.hurry(cost + price);
