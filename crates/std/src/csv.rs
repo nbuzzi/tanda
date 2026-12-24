@@ -1,5 +1,5 @@
 //! CSV with a header. The separator is always a comma, and nothing is guessed about the fields: their type comes from the program.
-use crate::read::{enum_value, expected, names, plan, variant, At, Bad, Fields, Kind, Plan, Reading, Step};
+use crate::read::{self, enum_value, expected, plan, variant, At, Bad, Fields, Kind, Plan, Reading, State, Step};
 use crate::{bad, count, kind, maps::describe, quote, room, scan, show};
 use indexmap::IndexSet;
 use std::borrow::Cow;
@@ -125,7 +125,8 @@ impl<'a> Reader<'a> {
 enum Row<'a> {
     /// The field that stands in each column, if the type has it
     Record(&'a Fields<'a>, Vec<Option<usize>>),
-    Map(&'a Plan<'a>),
+    /// The hash of the name of each column, in maps of this state: the names are hashed once and not in every row.
+    Map(&'a Plan<'a>, State, Vec<u64>),
 }
 
 /// How many texts a column keeps.
@@ -189,16 +190,16 @@ pub fn read(text: &str, ty: Option<&Type>) -> Result<Value, Error> {
             for (name, plan) in fields.names.iter().zip(&fields.plans) {
                 simple(plan).at(|| Step::Name(name.to_string())).map_err(|e| e.error())?;
                 if !matches!(plan.kind, Kind::Option(_)) && !seen.contains(&**name) {
-                    let there = names(header.iter().map(|n| n.to_string()));
+                    let there = read::names(header.iter().map(|n| n.to_string()));
                     return Err(bad(format!("CSV has no column {name:?}, only {there}")));
                 }
             }
             Row::Record(fields, header.iter().enumerate().map(|(i, name)| fields.index(name, i)).collect())
         }
-        Kind::Json => Row::Map(&text_plan),
+        Kind::Json => maps(&text_plan, &header),
         Kind::Map(k, v) if matches!(k.kind, Kind::Str) => {
             simple(v).map_err(|e| e.error())?;
-            Row::Map(v)
+            maps(v, &header)
         }
         _ => return Err(bad(format!("a row of CSV is a record or {{Str: Str}}, not {ty}"))),
     };
@@ -238,6 +239,12 @@ fn simple(plan: &Plan) -> Reading<()> {
     }
 }
 
+fn maps<'a>(plan: &'a Plan<'a>, header: &[Arc<str>]) -> Row<'a> {
+    let state = State::default();
+    let hashes = header.iter().map(|name| read::hash(&state, name)).collect();
+    Row::Map(plan, state, hashes)
+}
+
 fn value(header: &[Arc<str>], row: &[Cow<str>], kind: &Row, columns: &mut [Column]) -> Reading<Value> {
     match kind {
         Row::Record(fields, places) => {
@@ -249,10 +256,12 @@ fn value(header: &[Arc<str>], row: &[Cow<str>], kind: &Row, columns: &mut [Colum
             }
             fields.build(found, &mut std::iter::empty())
         }
-        Row::Map(plan) => {
-            let mut map = Map::with_capacity_and_hasher(row.len(), Default::default());
-            for ((name, text), column) in header.iter().zip(row).zip(columns) {
-                map.insert(Key(Value::Str(name.clone())), field(text, plan, column).at(|| Step::Name(name.to_string()))?);
+        Row::Map(plan, state, hashes) => {
+            let mut map = Map::with_capacity_and_hasher(row.len(), state.clone());
+            for (((hash, text), name), column) in hashes.iter().zip(row).zip(header).zip(columns) {
+                let value = field(text, plan, column).at(|| Step::Name(name.to_string()))?;
+                // No column is there twice, so the key is never found.
+                let _ = read::insert(&mut map, *hash, name.clone(), value);
             }
             Ok(Value::Map(Arc::new(map)))
         }
