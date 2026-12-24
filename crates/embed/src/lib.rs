@@ -18,9 +18,10 @@ pub use tanda_core::{Change, Diag, Error, Host, Need, Span, Type, Value};
 pub use tanda_vm::Limits;
 
 /// The stack that a thread has to have left when it calls something here, in bytes. The deepest data that the limits allow needs a part of
-/// it, and an ordinary call very little. A thread with less can crash, which no error can catch. Code without optimizations needs more.
+/// it, and an ordinary call very little. A thread with less can crash, which no error can catch. Code without optimizations (`opt-level = 0`
+/// for this crate) needs more. A profile that optimizes this crate and not the other crates of Tanda needs 4 MB, and gets 1 MB here.
 /// `Program::load` brings its own stack, and what a host does with it comes on top.
-pub const STACK: usize = if cfg!(debug_assertions) { 4 << 20 } else { 1 << 20 };
+pub const STACK: usize = if cfg!(not_optimized) { 4 << 20 } else { 1 << 20 };
 
 /// For the parser and the checker, which call themselves for what is nested. The system only gives what is used.
 const LOAD_STACK: usize = 256 << 20;
