@@ -333,7 +333,37 @@ fn lists_that_grow() {
     assert_eq!(with("(0..100).map(|i| i * 2).map(|i| [i]).flat_map(|l| l + l).len()"), Err("a list of more than 100 values".into()));
 }
 
-/// A division by a written number is a multiplication in the machine. It gives what the division of Rust gives, for numbers of
+/// A division by a power of two is a shift in the machine. It gives what the division of Rust gives, at the edges and for 3,000
+/// numbers for each power.
+#[test]
+fn divisions_by_a_power_of_two() {
+    let mut state = 0x9E37_79B9_7F4A_7C15u64;
+    let mut random = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state as i64
+    };
+    for bits in 1..31 {
+        let by = 1i64 << bits;
+        let mut numbers = vec![0, 1, by - 1, by, by + 1, 2 * by - 1, 2 * by, 2 * by + 1, i64::MAX - by, i64::MAX - 1, i64::MAX];
+        numbers.extend(numbers.clone().iter().map(|n| -n));
+        numbers.extend([i64::MIN, i64::MIN + 1, i64::MIN + by - 1, i64::MIN + by, i64::MIN + by + 1]);
+        numbers.extend((0..3000).map(|i| random() >> (i % 60)));
+        // The smallest Int cannot be written.
+        let write = |n: &i64| if *n == i64::MIN { "-9223372036854775807 - 1".into() } else { n.to_string() };
+        let list = numbers.iter().map(write).collect::<Vec<_>>().join(", ");
+        let whole = numbers.iter().map(|n| (n / by).to_string()).collect::<Vec<_>>().join(",");
+        let rest = numbers.iter().map(|n| (n % by).to_string()).collect::<Vec<_>>().join(",");
+        let source = format!("let ns = [{list}]; (ns.map(|n| n / {by}), ns.map(|n| n % {by}))");
+        assert_eq!(show(&source), format!("[[{whole}],[{rest}]]"), "by {by}");
+    }
+    // The result goes to a register that had a text.
+    let source = r#"let n = -17; let mut texts = ["a"]; texts[0] = f"{n / 4}{n % 4}"; let mut x = -100; x /= 8; x %= 8; (texts, x)"#;
+    assert_eq!(show(source), r#"[["-4-1"],-4]"#);
+}
+
+/// A division by a written number has its own instruction. It gives what the division of Rust gives, for numbers of
 /// every size and both signs, at the edges of each divisor and of Int.
 #[test]
 fn divisions_by_a_written_number() {

@@ -1057,18 +1057,16 @@ impl<'e> Compiler<'e> {
             if let ExprKind::Const(Value::Int(k)) = b.kind {
                 let k = if op == BinOp::Sub { k.checked_neg() } else { Some(k) };
                 if let Some(k) = k.and_then(|k| i32::try_from(k).ok()) {
-                    let by = if matches!(op, BinOp::Div | BinOp::Rem) { Divisor::new(k as i64) } else { None };
-                    let by = by.map(|by| {
-                        self.out.divisors.push(by);
-                        self.out.divisors.len() as u32 - 1
-                    });
-                    self.emit(match (op, by) {
-                        (BinOp::Add | BinOp::Sub, _) => Op::AddIntK(d, a, k),
-                        (BinOp::Mul, _) => Op::MulIntK(d, a, k),
-                        (BinOp::Div, Some(by)) => Op::DivIntBy(d, a, by),
-                        (BinOp::Div, None) => Op::DivIntK(d, a, k),
-                        (_, Some(by)) => Op::RemIntBy(d, a, by),
-                        (_, None) => Op::RemIntK(d, a, k),
+                    if matches!(op, BinOp::Div | BinOp::Rem) && k > 1 && k.count_ones() == 1 {
+                        let bits = k.trailing_zeros();
+                        self.emit(if op == BinOp::Div { Op::DivIntPow(d, a, bits) } else { Op::RemIntPow(d, a, bits) });
+                        return;
+                    }
+                    self.emit(match op {
+                        BinOp::Add | BinOp::Sub => Op::AddIntK(d, a, k),
+                        BinOp::Mul => Op::MulIntK(d, a, k),
+                        BinOp::Div => Op::DivIntK(d, a, k),
+                        _ => Op::RemIntK(d, a, k),
                     });
                     return;
                 }
