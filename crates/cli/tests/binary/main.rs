@@ -99,6 +99,32 @@ fn reads_programs_from_everywhere() {
 }
 
 #[test]
+fn arguments_and_standard_input() {
+    let dir = project();
+    let root = dir.path();
+    assert_eq!(good(root, "args()"), "[]\n");
+    let out = tanda(root, &["-e", "args()", "--json", "--", "a b", "--plan", "", "ñ"]);
+    assert_eq!(out.out, "{\"ok\":true,\"value\":[\"a b\",\"--plan\",\"\",\"ñ\"],\"printed\":[],\"changes\":[]}\n");
+    put(root, "sum.tanda", "stdin().lines().map(|l| l.int() * args()[0].int()).sum()");
+    assert_eq!(tanda_in(root, &["sum.tanda", "--", "10"], "1\n2\n").out, "30\n");
+    // Asked for twice it is the same text, and an empty one is not an error.
+    assert_eq!(tanda_in(root, &["-e", "stdin() + stdin()"], "x").out, "xx\n");
+    assert_eq!(tanda_in(root, &["-e", "stdin().len()"], "").out, "0\n");
+    // Here the input was the program.
+    let taken = tanda_in(root, &["-"], "stdin()");
+    assert!(taken.code == 1 && taken.err.starts_with("R010 1:1 this program has no standard input"), "{}", taken.err);
+    // A program that uses the names for itself is not disturbed.
+    assert_eq!(good(root, "fn args() -> Int { 3 }\nlet stdin = 4; args() + stdin"), "7\n");
+    put(root, "t.tanda", "test \"a\" { assert args() == [\"q\"] }");
+    assert_eq!(tanda(root, &["test", "t.tanda", "--", "q"]).code, 0);
+    let extra = tanda(root, &["p.tanda", "x.csv"]);
+    assert_eq!(
+        (extra.code, extra.err.as_str()),
+        (2, "tanda: too many arguments: x.csv. What is for the program stands after --, and args() gives it\n")
+    );
+}
+
+#[test]
 fn errors_have_codes_places_and_lines() {
     let dir = project();
     let root = dir.path();

@@ -7,6 +7,7 @@ use std::sync::OnceLock;
 use tanda_core::{Error, Type, Value};
 
 mod basic;
+mod bytes;
 mod csv;
 pub mod floats;
 mod format;
@@ -45,7 +46,7 @@ pub fn lookup(name: &str) -> Option<Lib> {
 type Table = &'static [(&'static str, Lib)];
 
 fn tables() -> impl Iterator<Item = &'static (&'static str, Lib)> {
-    [basic::TABLE, strings::TABLE, regexes::TABLE, read::TABLE, show::TABLE, lists::TABLE, maps::TABLE].into_iter().flatten()
+    [basic::TABLE, strings::TABLE, bytes::TABLE, regexes::TABLE, read::TABLE, show::TABLE, lists::TABLE, maps::TABLE].into_iter().flatten()
 }
 
 /// The largest text or data that a builtin makes.

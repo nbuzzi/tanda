@@ -429,6 +429,13 @@ impl<'a> Parser<'a> {
                 let span = first.map_or(before.span, |t| t.span.to(before.span));
                 Some(Diag::new("P007", span, "there is no `--`, use `-= 1`").fix(span, " -= 1"))
             }
+            (Tok::Word("<"), Tok::Word("<")) if value && touches => {
+                let msg = "there are no bit operators such as `<<`: `x << n` is `x * 2.pow(n)`";
+                Some(Diag::new("P007", before.span.to(now.span), msg))
+            }
+            (Tok::Word(">"), Tok::Word(">")) if value && touches => {
+                Some(Diag::new("P007", before.span.to(now.span), "there are no bit operators such as `>>`"))
+            }
             (Tok::Name("lambda"), _) => own("a function without name is written `|x| x + 1`"),
             (Tok::Name("new" | "await"), Tok::Name(_)) => {
                 let msg = "there is no `new` and no `await`, call the function directly";
