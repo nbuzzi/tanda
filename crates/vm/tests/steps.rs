@@ -242,3 +242,121 @@ fn a_place_does_not_grow_beyond_the_limits() {
         }
     }
 }
+
+/// The examples of docs/steps.md, each with the number that stands behind it.
+#[test]
+fn the_examples_of_the_page_are_right() {
+    let page = include_str!("../../../docs/steps.md");
+    let code = |name: &str| {
+        let from = page.split_once(&format!("```rust {name}\n")).unwrap_or_else(|| panic!("no code {name}")).1;
+        from.split_once("\n```").unwrap().0
+    };
+    let before = steps(code("data"));
+    let mut wrong = vec![];
+    let lines: Vec<_> = code("counted").lines().filter(|line| !line.is_empty() && !line.starts_with("//")).collect();
+    for line in &lines {
+        let (program, note) = line.rsplit_once("// ").unwrap();
+        let want: u64 = note.split([':', ' ']).next().unwrap().parse().unwrap_or_else(|_| panic!("no number: {line}"));
+        let got = steps(&format!("{}\n{program}", code("data"))) - before;
+        if got != want {
+            wrong.push(format!("{got} and not {want}: {program}"));
+        }
+    }
+    assert!(wrong.is_empty() && lines.len() > 50, "{wrong:#?}");
+}
+
+/// The parts of a chain are counted together before they are joined, so what stops it in the middle changes nothing.
+#[test]
+fn a_chain_that_gets_too_long_has_counted_all_of_its_parts() {
+    let data =
+        "let t = \"x\".repeat(5000); let xs = (0..100).sort(); let mut r = {a: \"a\", b: [1]}; let mut u = \"a\"; let mut ys = [1];\n";
+    let run = |source: &str, steps: u64| {
+        let limits = Limits { steps, bytes: 9000, items: 150, ..Limits::default() };
+        let (result, used) = run_counted(&compiled(source), &Memory::default(), &limits);
+        (result.unwrap_err().to_string(), used)
+    };
+    let before = steps(data);
+    for (chain, want) in [
+        ("let v = u + t + t + t;", 12),
+        ("u = u + t + t + t;", 12),
+        ("u += t + t + t;", 12),
+        ("u += \"b\" + t + t;", 8),
+        ("r.a += t + t + t;", 12),
+        ("r.a = t; r.a += t;", 4),
+        ("let zs = ys + xs + xs + xs;", 9),
+        ("ys = ys + xs + xs + xs;", 9),
+        ("ys += xs + [1] + xs;", 6),
+        ("ys = xs + (0..50).map(|x| x); ys += [1] + xs;", 50 + 1 + 3),
+        ("r.b += xs + xs;", 6),
+        ("r.b = xs; r.b += xs;", 3),
+    ] {
+        let source = format!("{data}{chain}");
+        let (error, used) = run(&source, u64::MAX);
+        assert!(
+            error.starts_with("R009 a text of more than 9000") || error.starts_with("R009 a list of more than 150"),
+            "{error}: {chain}"
+        );
+        assert_eq!(used - before, want, "{chain}");
+        // One less, and that is what is told.
+        assert_eq!(run(&source, used - 1), (format!("R009 more than {} steps", used - 1), used - 1), "{chain}");
+    }
+}
+
+/// What fails costs nothing, and going through a long text to find out takes its time.
+#[test]
+fn the_clock_is_seen_when_everything_fails() {
+    for source in [
+        "let t = \"1\".repeat(10000000); loop { try { t.int() } }",
+        "let xs = (0..300000).map(|x| x) + [9223372036854775807]; loop { try { xs.sum() } }",
+    ] {
+        let start = std::time::Instant::now();
+        let limits = Limits { seconds: 1, ..Limits::default() };
+        let (result, used) = run_counted(&compiled(source), &Memory::default(), &limits);
+        assert_eq!(result.unwrap_err().to_string(), "R009 it took more than 1 s", "{source}");
+        assert!(start.elapsed().as_secs() < 20 && used < 2_000_000, "{:?}, {used} steps", start.elapsed());
+    }
+}
+
+/// One operation can be very long. The time is over all the same, and at the right place.
+#[test]
+fn the_clock_is_seen_inside_of_one_operation() {
+    let twice = "let mut a: Json = [1]; let mut b: Json = [1]; for i in 0..60 { a = [a, a]; b = [b, b]; }\n";
+    let lists = "let a = (0..100000).sort(); let xs = (0..30).map(|i| a + [i]); let other = (0..100000).sort() + [-1];\n";
+    let texts = "let t = \"e\".repeat(3000000); let xs = (0..30).map(|i| t + str(i)); let same = t + \"x\"; let m = {(t): 1};\n";
+    let programs = [
+        // Parts that are there again and again
+        (twice, "a == b", "a == b"),
+        (twice, "[a].contains(b)", "[a].contains(b)"),
+        (twice, "[a, b].unique().len()", "[a, b].unique()"),
+        (twice, "(0..1).map(|x| [a == b])", "a == b"),
+        (twice, "(0..9).par_map(|x| a == b)", "a == b"),
+        // Large values inside of others
+        (lists, "loop { xs.contains(other); }", "xs.contains(other)"),
+        (lists, "loop { let y = xs.sort(); }", "xs.sort()"),
+        (lists, "loop { let y = xs.sort_by(|x| (x, 1)); }", "xs.sort_by(|x| (x, 1))"),
+        (lists, "loop { let y = [xs].unique(); }", "[xs].unique()"),
+        (lists, "loop { if [xs] == [xs] { } }", "[xs] == [xs]"),
+        (texts, "loop { let y = xs.sort(); }", "xs.sort()"),
+        (texts, "loop { if {a: xs} == {a: xs} { } }", "{a: xs} == {a: xs}"),
+        (texts, "loop { xs.contains(same); }", "xs.contains(same)"),
+        (texts, "loop { m[t]; }", "m[t]"),
+        (texts, "loop { t[0..1]; }", "t[0..1]"),
+    ];
+    let run = |(data, work, place): (&str, &str, &str)| {
+        let source = format!("{data}{work}");
+        let program = compiled(&source);
+        let start = std::time::Instant::now();
+        let limits = Limits { seconds: 1, ..Limits::default() };
+        let error = run_counted(&program, &Memory::default(), &limits).0.unwrap_err();
+        let span = error.span.unwrap();
+        assert_eq!(error.to_string(), "R009 it took more than 1 s", "{work}");
+        // Between two of them, the place is the loop. On a busy machine the time may be over before the work begins.
+        let at = &source[span.start as usize..span.end as usize];
+        assert!(at == place || at == work || span.start < data.len() as u32, "{at} and not {place}");
+        assert!(start.elapsed().as_secs() < 20, "{work}: {:?}", start.elapsed());
+    };
+    // Each of them takes its second.
+    // The result is not followed without end either.
+    assert!(with(&format!("{twice}{{x: a}}"), u64::MAX).0.is_ok());
+    std::thread::scope(|scope| programs.map(|program| scope.spawn(move || run(program))).map(|thread| thread.join().unwrap()));
+}
