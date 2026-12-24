@@ -10,12 +10,17 @@ const SHORT: usize = 32;
 
 #[inline]
 fn slot(text: &str, slots: usize) -> usize {
-    let mut hash = text.len() as u64;
-    let (words, rest) = text.as_bytes().as_chunks::<8>();
+    let bytes = text.as_bytes();
+    let mut hash = bytes.len() as u64;
     let mut mix = |word: u64| hash = (hash.rotate_left(23) ^ word).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-    words.iter().for_each(|word| mix(u64::from_le_bytes(*word)));
-    if !rest.is_empty() {
-        mix(rest.iter().fold(0, |word, b| word << 8 | u64::from(*b)));
+    // The last part is read together with bytes before it that were read already, which takes less than reading it alone.
+    match (bytes.last_chunk::<8>(), bytes.first_chunk::<4>(), bytes.last_chunk::<4>()) {
+        (Some(last), ..) => {
+            bytes.as_chunks::<8>().0.iter().for_each(|word| mix(u64::from_le_bytes(*word)));
+            mix(u64::from_le_bytes(*last));
+        }
+        (None, Some(first), Some(last)) => mix(u64::from(u32::from_le_bytes(*first)) << 32 | u64::from(u32::from_le_bytes(*last))),
+        _ => mix(bytes.iter().fold(0, |word, b| word << 8 | u64::from(*b))),
     }
     (hash >> 40) as usize % slots
 }

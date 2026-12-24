@@ -9,12 +9,17 @@ use tanda_core::{Error, Value};
 pub const TABLE: Table = &[
     ("str.len", Lib::Pure(|a, _| Ok(Value::Int(string(a, 0)?.chars().count() as i64)))),
     ("str.is_empty", Lib::Pure(|a, _| Ok(Value::Bool(string(a, 0)?.is_empty())))),
-    ("str.lines", Lib::Pure(|a, _| collect(string(a, 0)?.lines().map(Value::str)))),
+    ("str.lines", Lib::Pure(|a, _| collect(scan::lines(string(a, 0)?).map(Value::str)))),
     (
         "str.words",
         Lib::Pure(|a, _| {
             let mut texts = Pool::new(WORDS);
-            collect(string(a, 0)?.split_whitespace().map(|word| Value::Str(texts.text(word))))
+            let text = string(a, 0)?;
+            let mut shared = |word: &str| Value::Str(texts.text(word));
+            match text.is_ascii() && !scan::simply() {
+                true => collect(scan::words(text).map(&mut shared)),
+                false => collect(text.split_whitespace().map(&mut shared)),
+            }
         }),
     ),
     ("str.chars", Lib::Pure(|a, _| collect(string(a, 0)?.chars().map(char_value)))),

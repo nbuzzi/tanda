@@ -1153,6 +1153,21 @@ fn scanning_eight_bytes_at_a_time_finds_the_same() {
 }
 
 #[test]
+fn lines_and_words_are_those_of_rust() {
+    let mut random = Random(10);
+    let signs = ["\n", "\r", "\r\n", " ", "\t", "\u{b}", "\u{c}", "\u{1c}", "\u{85}", "\u{a0}", "\u{2003}", "ñ", "\0"];
+    for round in 0..100_000 {
+        let known = if round % 2 == 0 { 8 } else { signs.len() as u64 };
+        let text: String =
+            (0..random.next(40)).map(|_| if random.next(4) > 0 { "x" } else { signs[random.next(known) as usize] }).collect();
+        assert!(scan::lines(&text).eq(text.lines()), "{text:?}");
+        assert!(!text.is_ascii() || scan::words(&text).eq(text.split_whitespace()), "{text:?}");
+        both_ways(&text, || call_as("str.words", &[s(&text)], &[])).unwrap();
+        both_ways(&text, || call_as("str.lines", &[s(&text)], &[])).unwrap();
+    }
+}
+
+#[test]
 fn short_numbers_are_read_like_all_others() {
     let mut random = Random(7);
     let (mut whole, mut decimal) = (0, 0);

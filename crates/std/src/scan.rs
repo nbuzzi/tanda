@@ -39,6 +39,41 @@ pub fn field_end(bytes: &[u8], at: usize) -> usize {
     find(bytes, at, |w| equal(w, b',') | equal(w, b'\n') | equal(w, b'\r'), |b| matches!(b, b',' | b'\n' | b'\r'))
 }
 
+/// The lines of a text, as `str::lines` gives them
+pub fn lines(text: &str) -> impl Iterator<Item = &str> {
+    let mut at = 0;
+    std::iter::from_fn(move || {
+        let start = at;
+        if start == text.len() {
+            return None;
+        }
+        let end = find(text.as_bytes(), start, |w| equal(w, b'\n'), |b| b == b'\n');
+        let line = &text[start..end];
+        if end == text.len() {
+            at = end;
+            return Some(line);
+        }
+        at = end + 1;
+        Some(line.strip_suffix('\r').unwrap_or(line))
+    })
+}
+
+/// The words of a text of ASCII, as `str::split_whitespace` gives them
+pub fn words(text: &str) -> impl Iterator<Item = &str> {
+    let (bytes, mut at) = (text.as_bytes(), 0);
+    let space = |b: &u8| matches!(b, b' ' | b'\t'..=b'\r');
+    std::iter::from_fn(move || {
+        while bytes.get(at).is_some_and(space) {
+            at += 1;
+        }
+        let start = at;
+        while bytes.get(at).is_some_and(|b| !space(b)) {
+            at += 1;
+        }
+        (at > start).then(|| &text[start..at])
+    })
+}
+
 /// The next byte that JSON does not have as it is inside of a text: `"`, `\` or a control character
 #[inline]
 pub fn special(bytes: &[u8], at: usize) -> usize {
