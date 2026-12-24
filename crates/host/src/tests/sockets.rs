@@ -157,6 +157,24 @@ fn an_outside_that_does_what_it_wants() {
     assert!(e.code == "R013" && e.msg.contains("closed the connection"), "{e}");
 }
 
+/// The system tells about it only once, and `wait` must not be the only one who hears it: the connection did not end well.
+#[test]
+fn what_broke_during_a_wait_is_an_error_of_the_next_read() {
+    for name in ["tcp.read", "tcp.read_line"] {
+        let p = Project::new(&[]);
+        let (a, out) = outside(&p);
+        ok(&p, "tcp.write", &[a.clone(), s("nobody reads this")]);
+        out.peek(&mut [0]).unwrap();
+        // Something was left unread, so this is no good end.
+        drop(out);
+        for _ in 0..2 {
+            assert_eq!(ok(&p, "tcp.wait", &[a.clone(), secs(50.0)]), Value::Bool(true));
+        }
+        let args = if name == "tcp.read" { vec![a, n(1)] } else { vec![a] };
+        fails(&p, "R013 the other side has closed the connection", name, &args);
+    }
+}
+
 #[test]
 fn a_large_write_waits_for_the_reader() {
     let p = Project::new(&[]);
@@ -400,8 +418,9 @@ fn reaching_takes_net_with_host_and_port() {
     fails(&p, &format!("R011 127.0.0.1:{port} is not declared"), "connect", &to("127.0.0.1"));
 
     let p = Project::new(&[]);
-    drop(l);
-    fails(&p, "nothing answers there", "connect", &to("127.0.0.1"));
+    // The port of one end of a connection: nobody listens there, and no other test can get it meanwhile.
+    let busy = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    fails(&p, "nothing answers there", "connect", &[s(&busy.local_addr().unwrap().to_string())]);
     fails(&p, "R013", "connect", &[s("no-such-name.invalid:80")]);
     fails(&p, "has no port", "connect", &[s("localhost")]);
 }
@@ -429,7 +448,8 @@ fn listening_takes_a_word_of_its_own() {
 
     let p = Project::with(&[], |o| o.listen = these(&["0.0.0.0:0"]));
     ok(&p, "listen", &[s("0")]);
-    ok(&p, "listen", &[s("0.0.0.0:0")]);
+    // No test listens to others: that would open a port of this computer, and its firewall may ask.
+    assert_eq!(p.host.spot("0.0.0.0:0").unwrap().to_string(), "0.0.0.0:0");
     for bad in ["", "localhost", "*:80", "example.com:80", "-1", "65536"] {
         fails(&p, "R013 cannot listen on", "listen", &[s(bad)]);
     }

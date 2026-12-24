@@ -23,6 +23,8 @@ const PIECE: Duration = Duration::from_millis(50);
 const REACH: Duration = Duration::from_secs(30);
 /// Most that one `read` gives
 const CHUNK: usize = 64 << 10;
+/// Most that is given to the system at once. Windows takes any size when there is any room, and keeps it all in memory.
+const SEND: usize = 64 << 10;
 /// The longest line of `read_line`. The other side decides how much it sends, so this is no limit of the program (R009).
 const LINE: usize = 1 << 20;
 /// The most that fits into one packet of UDP over IPv4
@@ -69,9 +71,23 @@ struct Input {
     start: usize,
     /// Up to here there is no end of a line.
     seen: usize,
+    /// An error that `wait` found, for the next one who reads
+    error: Option<io::Error>,
+}
+
+/// Is there nothing yet? Everything else is an answer, also an error.
+fn nothing(e: &io::Error) -> bool {
+    matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted)
 }
 
 impl Input {
+    /// More from the other side, after what is there already
+    fn more(&mut self, mut stream: &TcpStream, buffer: &mut [u8]) -> io::Result<usize> {
+        match self.error.take() {
+            Some(e) => Err(e),
+            None => stream.read(buffer),
+        }
+    }
     fn left(&self) -> &[u8] {
         &self.bytes[self.start..]
     }
@@ -102,8 +118,8 @@ impl Input {
 pub struct Listener {
     socket: TcpListener,
     closed: AtomicBool,
-    /// A connection that `wait` found
-    next: Mutex<Option<TcpStream>>,
+    /// What `wait` found: a connection, or an error for the next `accept`
+    next: Mutex<Option<io::Result<TcpStream>>>,
 }
 
 impl Thing for Listener {
@@ -125,8 +141,8 @@ pub struct Udp {
 
 #[derive(Default)]
 struct Inbox {
-    /// A packet that `wait` found
-    next: Option<(SocketAddr, Vec<u8>)>,
+    /// What `wait` found: a packet, or an error for the next `receive`
+    next: Option<io::Result<(SocketAddr, Vec<u8>)>>,
     buffer: Vec<u8>,
 }
 
@@ -319,7 +335,8 @@ impl LocalHost {
         Ok(target)
     }
 
-    fn spot(&self, text: &str) -> Result<Local, Error> {
+    /// Where a program may listen: the place that it names, when that is allowed and declared.
+    pub(crate) fn spot(&self, text: &str) -> Result<Local, Error> {
         let place = Local::parse(text).ok_or_else(|| {
             network(format!("cannot listen on {text:?}: write a port, as in \"8080\", or an address and a port, as in \"0.0.0.0:8080\" for all who reach this computer"))
         })?;
@@ -375,7 +392,7 @@ impl LocalHost {
                         return Ok(input.take(there));
                     }
                     buffer.resize(max, 0);
-                    let n = (&tcp.stream).read(&mut buffer)?;
+                    let n = input.more(&tcp.stream, &mut buffer)?;
                     buffer.truncate(n);
                     Ok(std::mem::take(&mut buffer))
                 })?;
@@ -392,7 +409,7 @@ impl LocalHost {
                             return Ok(Err(network(format!("the other side sent more than {} MB without the end of a line", LINE >> 20))));
                         }
                         let mut buffer = [0; 8 << 10];
-                        match (&tcp.stream).read(&mut buffer)? {
+                        match input.more(&tcp.stream, &mut buffer)? {
                             0 => {
                                 let rest = input.left().len();
                                 return Ok(Ok(input.take(rest)));
@@ -416,9 +433,15 @@ impl LocalHost {
             }
             "tcp.wait" => {
                 let mut one = [0];
-                self.ready(&wait, args, || match lock(&tcp.input).left() {
-                    [] => tcp.stream.peek(&mut one).map(|_| ()),
-                    _ => Ok(()),
+                self.ready(&wait, args, || {
+                    let mut input = lock(&tcp.input);
+                    if input.left().is_empty() && input.error.is_none() {
+                        match tcp.stream.peek(&mut one) {
+                            Err(e) if nothing(&e) => return Err(e),
+                            other => input.error = other.err(),
+                        }
+                    }
+                    Ok(())
                 })
             }
             _ => {
@@ -435,7 +458,7 @@ impl LocalHost {
                 wait.check()?;
                 while !data.is_empty() {
                     self.piece()?;
-                    match self.always(&wait, || (&tcp.stream).write(data))? {
+                    match self.always(&wait, || (&tcp.stream).write(&data[..data.len().min(SEND)]))? {
                         Ok(0) => return Err(broken(ErrorKind::WriteZero.into())),
                         Ok(n) => data = &data[n..],
                         Err(e) => return Err(broken(e)),
@@ -446,10 +469,10 @@ impl LocalHost {
         }
     }
 
-    /// `x.wait(seconds)`: is there something, before this time is over?
+    /// `x.wait(seconds)`: is there something, before this time is over? An error is something too, and `step` keeps it for whoever asks next:
+    /// after true, the next `read`, `accept` or `receive` does not wait.
     fn ready<S: Raw>(&self, wait: &Wait<S>, args: &[Value], step: impl FnMut() -> io::Result<()>) -> Result<Value, Error> {
         let end = crate::until(args, 1)?;
-        // An error is something too: whoever reads next gets it.
         Ok(Value::Bool(self.until(wait, end, step)?.is_some()))
     }
 
@@ -464,7 +487,7 @@ impl LocalHost {
         match name {
             "listener.accept" => {
                 let stream = self.always(&wait, || match lock(&listener.next).take() {
-                    Some(stream) => Ok(stream),
+                    Some(next) => next,
                     None => accept(),
                 })?;
                 self.keep_tcp(stream.map_err(|e| network(format!("cannot accept a connection: {e}")))?)
@@ -472,7 +495,10 @@ impl LocalHost {
             "listener.wait" => self.ready(&wait, args, || {
                 let mut next = lock(&listener.next);
                 if next.is_none() {
-                    *next = Some(accept()?);
+                    match accept() {
+                        Err(e) if nothing(&e) => return Err(e),
+                        other => *next = Some(other),
+                    }
                 }
                 Ok(())
             }),
@@ -524,7 +550,7 @@ impl LocalHost {
         let wait = Wait { kind: "Udp", socket, closed: &udp.closed, what: For::Input };
         let take = |inbox: &mut Inbox| -> io::Result<(SocketAddr, Vec<u8>)> {
             if let Some(next) = inbox.next.take() {
-                return Ok(next);
+                return next;
             }
             inbox.buffer.resize(CHUNK, 0);
             let (n, from) = match socket.recv_from(&mut inbox.buffer) {
@@ -548,8 +574,10 @@ impl LocalHost {
             }
             "udp.wait" => self.ready(&wait, args, || {
                 let mut inbox = lock(&udp.inbox);
-                let next = take(&mut inbox)?;
-                inbox.next = Some(next);
+                match take(&mut inbox) {
+                    Err(e) if nothing(&e) => return Err(e),
+                    other => inbox.next = Some(other),
+                }
                 Ok(())
             }),
             _ => port(socket.local_addr()),
@@ -695,6 +723,20 @@ impl Target {
 mod tests {
     use super::*;
     use tanda_core::Host as _;
+
+    #[test]
+    fn an_error_that_a_wait_finds_is_for_the_next_accept() {
+        let dir = tempfile::tempdir().unwrap();
+        let options = crate::Options { root: dir.path().into(), listen: crate::Allow::All, ..Default::default() };
+        let host = LocalHost::new(options).unwrap();
+        host.declare(&[tanda_core::Need { effect: Effect::Listen, scope: vec![] }]).unwrap();
+        let l = host.listen("0").unwrap();
+        *lock(&host.open.get::<Listener>(&l).unwrap().unwrap().next) = Some(Err(ErrorKind::OutOfMemory.into()));
+        let wait = || host.listener("listener.wait", &[l.clone(), Value::Float(0.0)]).unwrap();
+        assert_eq!((wait(), wait()), (Value::Bool(true), Value::Bool(true)));
+        assert_eq!(host.listener("listener.accept", std::slice::from_ref(&l)).unwrap_err().code, "R013");
+        assert_eq!(wait(), Value::Bool(false));
+    }
 
     #[test]
     fn a_first_packet_to_this_computer_opens_nothing_to_others() {
