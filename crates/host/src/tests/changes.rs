@@ -2480,6 +2480,56 @@ fn closing_a_run_with_a_part_that_waits_can_fail_anywhere() {
     }
 }
 
+/// For a moment two folders have the part that waits, with the same changes. A run that was open already ends then, and somebody has put back the rest by hand.
+#[test]
+fn a_run_that_was_cut_while_it_was_divided_is_one_run() {
+    for at in 0.. {
+        let p = Project::new(&[("a", "0"), ("c", "0"), ("old", "0"), ("x", "0")]);
+        let other = open(&p.root, |_| {});
+        write(&other, "old", "1");
+        starts_one(&other);
+        p.ok("write", &["c", "1"]);
+        p.host.change().flush(&|| Ok(())).unwrap();
+        let before = p.host.savepoint();
+        // Twice, so that each folder has a change of it after one of the other.
+        for text in ["1", "2"] {
+            p.ok("write", &["a", text]);
+            p.host.change().flush(&|| Ok(())).unwrap();
+        }
+        disk::trouble::LEFT.set(Some(1)); // after the mark
+        let e = p.host.change().rollback(before).unwrap_err();
+        assert!(e.msg.contains("not taken back: a (made to fail)") && disk::trouble::LEFT.get().is_none(), "{e}");
+        p.ok("write", &["n", "1"]);
+        let mut left = at;
+        disk::trouble::BEFORE.set(Some(Box::new(move || match left {
+            0 => resume_unwind(Box::new("cut")),
+            _ => left -= 1,
+        })));
+        let done = catch_unwind(AssertUnwindSafe(|| p.call("save", &[]))).is_ok();
+        disk::trouble::BEFORE.set(None);
+        p.host.change().cut();
+        put(&p.root.join("c"), b"0");
+        let _ = fs::remove_file(p.root.join("n"));
+        write(&other, "x", "1");
+        other.commit().unwrap();
+        let end = loop {
+            match taken_back(&p) {
+                Ok(note) => assert!(!note.iter().any(|note| note.contains("passed over")), "{at}: {note:?}"),
+                Err(e) => break e,
+            }
+        };
+        assert_eq!(
+            (["a", "c", "old", "x"].map(|path| p.disk(path)), &*end),
+            (["0"; 4].map(String::from), "there is no run to take back"),
+            "{at}"
+        );
+        if done {
+            assert!(at >= 5, "{at}");
+            break;
+        }
+    }
+}
+
 /// Runs `f` while another program holds each file for so many tries. Gives how many were made.
 fn while_held<T>(tries: usize, f: impl FnOnce() -> T) -> (T, usize) {
     disk::trouble::HELD.set(tries);

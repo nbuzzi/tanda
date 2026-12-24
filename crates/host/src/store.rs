@@ -1247,6 +1247,7 @@ fn prune(root: &Path, just: &Path) -> io::Result<Option<String>> {
     let (mut count, mut bytes) = (0, 0);
     let (mut edits, mut edit_bytes) = (0, 0);
     let (mut cut, mut cut_bytes, mut waits, mut wait_bytes, mut new) = (0, 0, 0, 0, vec![]);
+    drop_doubles(root)?; // first, because a look at one of the two can leave them different
     let runs = kept(root)?;
     for run in std::iter::once(just).chain(runs.iter().rev().map(|run| run.folder.as_path()).filter(|run| *run != just)) {
         if in_use(run) {
