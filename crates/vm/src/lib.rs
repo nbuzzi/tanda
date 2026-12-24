@@ -8,6 +8,8 @@ mod parallel;
 mod values;
 
 use std::mem::take;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tanda_core::{hir, Error, Host, Value};
 
@@ -23,11 +25,13 @@ pub struct Limits {
     pub bytes: usize,
     /// SPEC.md, section 7, says what counts. `u64::MAX` is no limit. With one, `par_map` runs its items one after the other.
     pub steps: u64,
+    /// Another thread sets it to true to end the program. It is looked at as often as the clock.
+    pub stop: Option<Arc<AtomicBool>>,
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { seconds: 60, items: 10_000_000, depth: 1000, bytes: 256 << 20, steps: u64::MAX }
+        Limits { seconds: 60, items: 10_000_000, depth: 1000, bytes: 256 << 20, steps: u64::MAX, stop: None }
     }
 }
 

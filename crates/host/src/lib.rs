@@ -10,11 +10,15 @@ mod grants;
 mod net;
 mod patch;
 mod paths;
+mod programs;
 mod store;
 #[cfg(test)]
 mod tests;
 mod text;
 mod tree;
+
+pub use programs::{end_tree, watch_tree, Programs};
+pub use store::{CHANGED, NO_RUN, STILL_RUNNING};
 
 use grants::{refused, undeclared, Grants};
 use std::path::{Path, PathBuf};
@@ -51,6 +55,9 @@ pub struct Options {
     pub seconds: u64,
     /// The largest file or answer that is read
     pub file_bytes: u64,
+    /// With it, all programs that are started end when it says so, and with this process, however that one ends. Without it, what a program
+    /// leaves running goes on.
+    pub programs: Option<Arc<Programs>>,
 }
 
 impl Default for Options {
@@ -66,6 +73,7 @@ impl Default for Options {
             plan: false,
             seconds: 60,
             file_bytes: 100 << 20,
+            programs: None,
         }
     }
 }
@@ -328,7 +336,8 @@ impl LocalHost {
         }
         let time = self.left()?;
         self.change().flush()?;
-        let out = exec::run(&self.root, name, &list, input, time, || lock(&self.started).push(name.to_string()));
+        let hold = self.options.programs.as_deref();
+        let out = exec::run(&self.root, name, &list, input, time, hold, || lock(&self.started).push(name.to_string()));
         self.change().started_ended();
         let out = out?;
         if check {
@@ -483,6 +492,14 @@ impl Drop for LocalHost {
             }
         }
     }
+}
+
+/// Where a path of `needs` leads, and whether that is inside of the project. For who asks the user before a run.
+pub fn declared_place(root: &Path, text: &str) -> Result<(PathBuf, bool), Error> {
+    let root = dunce::canonicalize(root).map_err(|e| store::failure("open", &root.display().to_string(), &e))?;
+    let path = grants::declared_path(&root, text)?;
+    let inside = paths::inside(&path, &root);
+    Ok((path, inside))
 }
 
 /// Takes back the last run that wrote in this project, when its files are still as it left them, and says what changed.
