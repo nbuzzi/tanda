@@ -20,7 +20,16 @@ npm run test:page  # the playground in a browser. Needs dist/ and npx playwright
 - **`src/data/languages.json` has the comparison** with other languages, with the pages it was checked against and the day. Look at them again when a row changes.
 
 The charts are `<Versus of="linux" />` (Tanda beside one language) and `<Speed of="linux" />` (each program). They are drawn by the build, without a library, and have a table for whoever cannot see them.
-Pages that are still to be written have their place already: `tools`, `apis`, `desktop-apps`, `games`, `ide` and `vscode`. Write `src/content/docs/NAME.mdx` and `es/NAME.mdx`, and the menu and the links of the front page appear.
+
+- **The roadmap** (`<Roadmap state="testing" />`) comes from the same `features.json`. There, `after` names the parts that have to be there first.
+- **The gallery** (`/examples/`) has its texts and topics in `src/data/gallery.json`. The programs are those of the pages: ` ```tanda gallery="NAME" ` marks one, in both languages. The build stops when a mark has no text, or a text no mark.
+- **The pictures of the IDE** are taken with one command, from the real screen, engine and language server, with an example project. It uses a browser without a window and refuses a picture with a path of your computer in it. What they show is in `src/data/shots.json`:
+
+  ```sh
+  IDE=../editors/ide/ui TANDA=PATH_TO_TANDA CHROMIUM=PATH_TO_CHROME npm run pictures
+  ```
+
+- **`src/assets/apps`** has pictures of what programs of the pages made. `tools/dialog-picture.py` starts a program on a desktop of Windows that nobody sees, takes the picture of its dialog and presses a button.
 
 ## Write a page
 
@@ -37,12 +46,16 @@ What the layout says about the project, such as its version and address, is in `
 | ` ```tanda error=C020 ` | a program that is refused, or stops with `R...` | has to end with this code. Several: `error=C020,C023` |
 | ` ```tanda check ` | needs something that is not here, such as a host | only checks it |
 | ` ```tanda test ` | has `test` declarations | runs `tanda test`; with `error=R005` too |
+| ` ```tanda serve="server.mjs" ` | asks a server that the page shows, at `localhost:8787` | starts that file with Node.js at a free port in `PORT`, and runs the program with it |
+| ` ```tanda on="windows" ` | calls a library of `windows` or `linux` | runs it with `--allow-lib` on that system, and only checks it on others |
+| ` ```tanda branch="sockets" ` | needs a part that is not in the main version | leaves it out. `--branch sockets PATH` runs only these, with a `tanda` built from that branch |
+| ` ```tanda gallery="NAME" ` | is in the gallery too | does what the rest says |
 | ` ```tanda plan ` | is shown with its diffs | runs `tanda plan` |
 | ` ```text output ` right after a program | what it prints | has to be equal |
 | ` ```tanda test title="lib/a.tanda" ` | a file with a folder in its title | does what the rest says, and is written before the programs that follow, for `use` |
 | ` ```csv title="sales.csv" ` | a file that the programs of the page read | is written before the programs that follow |
 
-- Programs with `exec`, `net` or `env` are only checked, unless `--run-exec` allows programs. The summary says how many.
+- Other programs with `exec`, `net` or `env` are only checked, unless `--run-exec` allows programs. The summary says how many.
 - A file block and an `output` block after a program run that program again with the new file.
 - Files that a page needs and does not show go to `tools/fixtures/PAGE/`. Each page starts with a clean folder, and each program too.
 - `del="text"` marks the wrong part of a program.

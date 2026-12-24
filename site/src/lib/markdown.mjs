@@ -40,10 +40,17 @@ export function plain(body) {
       tag = "";
       continue;
     }
-    out.push(line.replace(/\{\/\*.*?\*\/\}/g, ""));
+    out.push(inline(line.replace(/\{\/\*.*?\*\/\}/g, "")));
   }
   return `${out.join("\n").replace(/\n{3,}/g, "\n\n").trim()}\n`;
 }
+
+/** Signs of a state inside of a line, and the few tags that pages have around text. */
+const inline = (line) =>
+  line
+    .replace(/<State state="(\w+)" lang="(\w+)" \/>/g, (_, state, lang) => `**${stateWords[lang][state]}**`)
+    .replace(/^\s*<\/?(p|figure|figcaption)\b[^>]*>|<\/(p|figcaption)>$/g, "")
+    .replaceAll("&ensp;", " ");
 
 const count = (text, letter) => text.split(letter).length - 1;
 

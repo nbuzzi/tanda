@@ -29,7 +29,7 @@ const tables = [
 ];
 ---
 
-<Conditions all={all} short />
+<Conditions all={all} short={!only} />
 <p>{w.scale}</p>
 {
   all.groups.map(({ title, programs }) => (
