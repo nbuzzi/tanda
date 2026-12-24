@@ -17,6 +17,7 @@ fn the_next_byte_is_found_as_one_by_one() {
             let plain = |ends: &dyn Fn(u8) -> bool| (at..bytes.len()).find(|i| ends(bytes[*i])).unwrap_or(bytes.len().max(at));
             let in_json = plain(&|b| b == b'"' || b == b'\\' || b < 0x20);
             assert_eq!(scan::in_json(&bytes, at), in_json, "{bytes:?} from {at}");
+            assert_eq!(scan::in_csv(&bytes, at), plain(&|b| b == b',' || b == b'\n' || b == b'\r'), "{bytes:?} from {at}");
         }
     }
 }

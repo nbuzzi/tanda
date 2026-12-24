@@ -1,6 +1,6 @@
 //! CSV with a header. The separator is always a comma, and nothing is guessed about the fields: their type comes from the program.
 use crate::read::{enum_value, expected, names, plan, variant, At, Bad, Fields, Kind, Plan, Reading, Step};
-use crate::{bad, count, kind, maps::describe, quote, room, show, strings};
+use crate::{bad, count, kind, maps::describe, quote, room, scan, show};
 use indexmap::IndexSet;
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -50,7 +50,7 @@ impl<'a> Reader<'a> {
         let (text, bytes) = (self.text, self.text.as_bytes());
         if bytes.get(self.pos) != Some(&b'"') {
             let start = self.pos;
-            let end = bytes[start..].iter().position(|b| matches!(b, b',' | b'\n' | b'\r')).map_or(bytes.len(), |n| start + n);
+            let end = scan::in_csv(bytes, start);
             self.pos = end;
             return Ok(Cow::Borrowed(&text[start..end]));
         }
@@ -177,8 +177,8 @@ fn value(header: &[Arc<str>], row: &[Cow<str>], kind: &Row) -> Reading<Value> {
 fn field(text: &str, plan: &Plan) -> Reading<Value> {
     let value = match &plan.kind {
         Kind::Str | Kind::Json => Some(Value::str(text)),
-        Kind::Int => strings::parse_int(text).map(Value::Int),
-        Kind::Float => strings::parse_float(text).map(Value::Float),
+        Kind::Int => scan::int(text).map(Value::Int),
+        Kind::Float => scan::float(text).map(Value::Float),
         Kind::Bool => match text.trim() {
             "true" | "True" | "TRUE" => Some(Value::Bool(true)),
             "false" | "False" | "FALSE" => Some(Value::Bool(false)),

@@ -57,6 +57,11 @@ first! {
     in_json, |word| equal(word, b'"') | equal(word, b'\\') | below(word, 0x20), b'"' | b'\\' | 0..=0x1f
 }
 
+first! {
+    /// Where the first comma or end of a line is, from `at` on, or the length: what ends a field of CSV without quotes.
+    in_csv, |word| equal(word, b',') | equal(word, b'\n') | equal(word, b'\r'), b',' | b'\n' | b'\r'
+}
+
 /// What `strings::parse_int` gives. Up to 18 digits, with a minus sign or none, need no look at spaces, signs and overflow.
 #[inline]
 pub fn int(text: &str) -> Option<i64> {
