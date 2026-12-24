@@ -156,7 +156,11 @@ fn sort(items: &Arc<Vec<Value>>) -> Value {
         return sorted;
     }
     // A list that is in order already is the answer, and nothing is copied.
-    if items.is_sorted_by(|a, b| compare(a, b).is_le()) {
+    let in_order = items.is_sorted_by(|a, b| {
+        clock::work(1);
+        compare(a, b).is_le()
+    });
+    if in_order {
         return Value::List(items.clone());
     }
     let mut out = items.to_vec();
