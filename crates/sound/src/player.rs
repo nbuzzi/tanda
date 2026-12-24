@@ -15,8 +15,8 @@ pub const MAX_VOLUME: f64 = 10.0;
 /// So many samples are mixed at once: 10 ms. A change is heard at the next piece.
 const PIECE: usize = crate::RATE as usize / 100;
 
-/// The end of a player waits so long at most for a system that does not answer. With what a busy computer adds it stays under a second.
-const END: Duration = Duration::from_millis(800);
+/// The end of a player waits so long at most for a system that does not answer. A busy computer adds to it, and a second is promised.
+const END: Duration = Duration::from_millis(500);
 
 /// How a sound is played
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -109,6 +109,8 @@ pub(crate) struct Shared {
     pub working: AtomicBool,
     /// Whether the system has not said yet if there is a device, for a player that does not wait for it
     pub asked: AtomicBool,
+    /// There is a device, or somebody looks for it, and nothing has come of it for a while. The sounds go on by the clock.
+    pub hangs: AtomicBool,
     /// Why there was no device from the start, for a player that did not wait for one
     pub trouble: OnceLock<Error>,
 }
@@ -273,6 +275,7 @@ impl Player {
             lost: AtomicU64::new(0),
             working: AtomicBool::new(false),
             asked: AtomicBool::new(false),
+            hangs: AtomicBool::new(false),
             trouble: OnceLock::new(),
         });
         // Twice as many, for those that fade out while others begin
@@ -366,7 +369,8 @@ impl Drop for Player {
         // A system that does not answer shall not hold up the end of the program.
         let end = Instant::now() + END;
         for thread in self.threads.drain(..) {
-            if until(end, || thread.is_finished()) {
+            // Nothing fades out where nobody hears it, so a device that hangs is not waited for.
+            if until(end, || thread.is_finished() || self.shared.hangs.load(Relaxed)) && thread.is_finished() {
                 let _ = thread.join();
             }
         }

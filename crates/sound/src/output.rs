@@ -148,8 +148,10 @@ fn by_the_clock(line: &Line) {
         let moved = line.begin + Duration::from_nanos(line.moved.load(Acquire));
         if !absent && moved.elapsed() < line.patience {
             heard = None;
+            line.shared.hangs.store(false, Relaxed);
             continue;
         }
+        line.shared.hangs.store(!absent, Relaxed);
         // The first device did not come: what waits for it begins now.
         let heard = heard.get_or_insert_with(|| if opening { Instant::now() } else { moved });
         let mut left = owed(heard, Instant::now());
