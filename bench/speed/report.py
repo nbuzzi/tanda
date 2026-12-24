@@ -73,6 +73,52 @@ def report(data: dict) -> str:
             if lines:
                 out.append(table([title, *(NAMES[k] for k in languages), *(f"Tanda against {NAMES[k]}" for k in against)], lines))
 
+    def from_source():
+        """Only when run.py was asked for it: for the languages that build first, the build of the one program and its run."""
+        built = [k for k in languages if any("build_ms" in p["languages"].get(k, {}) for p in programs)]
+        if not built:
+            return
+        names = " and ".join(NAMES[k] for k in built)
+        settings = data["settings"].get("build_settings", {})
+        how = "; ".join(f"{NAMES[k]}: `{settings[k]}`" for k in built if k in settings)
+        out.append(
+            "## From source to result\n\n"
+            f"What one waits for a program that was just written: for {names} the build of that one program and then its run, as `build + run = both`; "
+            "for the others the run, which reads and checks the source each time. Medians of the time from start to end, in milliseconds.\n\n"
+            f"The build is that of one program after its source changed, with the settings of the binary whose run is measured{how and f' ({how})'}, "
+            "and with everything else built before: the crates of Rust, the standard library of Go. It is not the first build on a machine, which "
+            "builds those too and takes much longer. With other settings a build is shorter and the program slower"
+            + (": `lto` alone makes the build of Rust several times longer than Cargo's plain `--release`. " if "lto" in settings.get("rust", "") else ". ")
+            + "The README says more. And a program that runs many times is built once; for it, the tables above count. "
+            f"Each build was timed {data['settings'].get('build_runs', '?')} times, so only large differences mean something.")
+        for group, title in GROUPS.items():
+            lines = []
+            for p in (p for p in programs if p["group"] == group):
+                cells, both = [f"`{p['name']}`"], {}
+                for k in languages:
+                    cell = p["languages"].get(k)
+                    if not ran(cell):
+                        cells.append("failed")
+                    elif k not in built:
+                        cells.append(number(cell["wall_ms"]["median"]))
+                    elif "build_ms" not in cell:
+                        cells.append("build failed")
+                    else:
+                        build, run = cell["build_ms"]["median"], cell["wall_ms"]["median"]
+                        both[k] = build + run
+                        cells.append(f"{number(build)} + {number(run)} = {number(build + run)}")
+                tanda = p["languages"].get("tanda")
+                for k in built if "tanda" in languages else []:
+                    if ran(tanda) and k in both:
+                        a, b = tanda["wall_ms"]["median"], both[k]
+                        cells.append(f"{b / a:.1f}x faster" if a < b else f"{a / b:.1f}x slower")
+                    else:
+                        cells.append("")
+                lines.append(cells)
+            if lines:
+                head = [title, *(NAMES[k] for k in languages), *(f"Tanda against {NAMES[k]}, from source" for k in built if "tanda" in languages)]
+                out.append(table(head, lines))
+
     def simple(title, note, show):
         out.append(f"## {title}\n\n{note}")
         out.append(table(["", *(NAMES[k] for k in languages)], [cells for group in GROUPS for _, cells in rows(group, show)]))
@@ -98,6 +144,7 @@ def report(data: dict) -> str:
 
     times("Time", "From start to end, with the start of the program itself. Median in milliseconds, less is better.", "wall_ms")
     times("Processor time", "Of all threads together, median in milliseconds. Other programs on the machine disturb it less, and waiting for files is not in it.", "cpu_ms")
+    from_source()
     simple("Memory", "Most memory in use at one moment, median in MB.", lambda c: number(c["peak_mb"]))
     simple("Size of the program", "Bytes of source, without empty lines and comments.",
            lambda c: f"{c['source_bytes']:,}")
