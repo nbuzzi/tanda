@@ -68,12 +68,13 @@ impl Value {
     pub fn option(value: Option<Value>) -> Value {
         value.map_or(Value::None, Value::some)
     }
-    /// The order that `sort` uses. The checker makes sure that both have the same type; floats use the total order.
+    /// The order that `sort`, `min`, `max` and their relatives use, in which any two values have a place. The checker makes sure that both
+    /// have the same type.
     pub fn order(&self, other: &Value) -> Ordering {
         match (self, other) {
             (Value::Bool(a), Value::Bool(b)) => a.cmp(b),
             (Value::Int(a), Value::Int(b)) => a.cmp(b),
-            (Value::Float(a), Value::Float(b)) => a.total_cmp(b),
+            (Value::Float(a), Value::Float(b)) => order_floats(*a, *b),
             (Value::Str(a), Value::Str(b)) => a.cmp(b),
             (Value::Bytes(a), Value::Bytes(b)) => a.cmp(b),
             (Value::List(a), Value::List(b)) | (Value::Tuple(a), Value::Tuple(b)) => orders(a, b),
@@ -84,6 +85,33 @@ impl Value {
             (Value::Some(a), Value::Some(b)) => a.order(b),
             _ => Ordering::Equal,
         }
+    }
+
+    /// What `<` and its relatives use, while a program runs and in constants. It follows IEEE inside of lists and tuples too: a Float that is
+    /// not a number has no order, so every comparison with it is false, and -0.0 equals 0.0.
+    pub fn compare(&self, other: &Value) -> Option<Ordering> {
+        match (self, other) {
+            (Value::Float(a), Value::Float(b)) => a.partial_cmp(b),
+            (Value::List(a), Value::List(b)) | (Value::Tuple(a), Value::Tuple(b)) => {
+                for (a, b) in a.iter().zip(b.iter()) {
+                    match a.compare(b) {
+                        Some(Ordering::Equal) => {}
+                        other => return other,
+                    }
+                }
+                Some(a.len().cmp(&b.len()))
+            }
+            _ => Some(self.order(other)),
+        }
+    }
+}
+
+/// NaN comes after every other Float, and all NaN are equal here. Their sign counts for nothing, because processors choose it: `0.0 / 0.0`
+/// has another one on x86-64 than on arm64. -0.0 comes before 0.0.
+fn order_floats(a: f64, b: f64) -> Ordering {
+    match (a.is_nan(), b.is_nan()) {
+        (false, false) => a.total_cmp(&b),
+        (a, b) => a.cmp(&b),
     }
 }
 
@@ -210,5 +238,31 @@ mod tests {
     #[test]
     fn big_numbers_keep_their_value() {
         assert_eq!(Value::Int(9007199254740993).order(&Value::Int(9007199254740992)), Ordering::Greater);
+    }
+
+    #[test]
+    fn nan_is_the_last_float_in_the_order() {
+        let nans = [0x7FF8000000000000, 0xFFF8000000000000, 0x7FF0000000000001, 0xFFFFFFFFFFFFFFFF].map(f64::from_bits);
+        let list = |x: f64| Value::list(vec![Value::Float(x), Value::Int(1)]);
+        let record = |x: f64| {
+            let names = [Arc::from("a"), Arc::from("b")].into();
+            Value::Record(Arc::new(Record { name: None, names, fields: vec![Value::some(Value::Float(x)), Value::Int(1)] }))
+        };
+        for nan in nans {
+            for other in [f64::NEG_INFINITY, -1.0, -0.0, 0.0, 1.0, f64::INFINITY] {
+                assert_eq!(Value::Float(nan).order(&Value::Float(other)), Ordering::Greater);
+                assert_eq!(Value::Float(other).order(&Value::Float(nan)), Ordering::Less);
+                assert_eq!(list(nan).order(&list(other)), Ordering::Greater);
+                assert_eq!(record(other).order(&record(nan)), Ordering::Less);
+            }
+            for same in nans {
+                assert_eq!(Value::Float(nan).order(&Value::Float(same)), Ordering::Equal);
+                assert_eq!(record(nan).order(&record(same)), Ordering::Equal);
+                // Then the next item decides.
+                let pair = |x: f64, n: i64| Value::Tuple(Arc::new(vec![Value::Float(x), Value::Int(n)]));
+                assert_eq!(pair(nan, 1).order(&pair(same, 2)), Ordering::Less);
+            }
+        }
+        assert_eq!(Value::Float(-0.0).order(&Value::Float(0.0)), Ordering::Less);
     }
 }

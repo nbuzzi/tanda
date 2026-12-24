@@ -631,7 +631,7 @@ impl<'a> Vm<'a> {
         let yes = match test {
             Test::Eq => x == y,
             Test::Ne => x != y,
-            _ => test.holds(compare(x, y)),
+            _ => test.holds(x.compare(y)),
         };
         if free & 1 != 0 {
             regs[a as usize] = Value::Unit;
