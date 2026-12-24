@@ -1109,7 +1109,8 @@ impl<'e> Compiler<'e> {
                 self.emit(Op::SetItemField { op, slot, at, field: field as u16, v });
             }
             _ => {
-                self.out.sets.push(SetCode { path, op, json });
+                let takes = matches!((used.last(), place.path.last()), (Some((o, e)), Some(Step::Index(_))) if o.temp && heap(&e.ty));
+                self.out.sets.push(SetCode { path, op, json, takes });
                 self.emit(Op::Set { slot, v, path: self.out.sets.len() as u32 - 1 });
             }
         }

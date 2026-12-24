@@ -164,6 +164,59 @@ fn floats_next_to_a_written_number() {
     }
 }
 
+/// A map is asked for a key and gets a new value for it right after, without looking for the key twice. Whatever happened in
+/// between, the value goes to that key, in the map that is named.
+#[test]
+fn a_key_that_was_just_asked_for() {
+    for (source, want) in [
+        (
+            "let mut m: {Str: Int} = {:}; for w in \"b a b c a b\".words() { m[w] = m.get(w).or(0) + 1; } \
+             let mut n: {Str: Int} = {\"b\": 7, \"a\": 8}; let got = m.get(\"b\").or(0); n[\"b\"] = got * 10; let seen = m.get(\"a\"); \
+             n[\"zz\"] = 1; n[\"a\"] += 100; (m, n, seen, m[\"c\"], n[\"b\"])",
+            r#"[{"b":3,"a":2,"c":1},{"b":30,"a":108,"zz":1},2,1,30]"#,
+        ),
+        // The key moved, or is gone, since it was found.
+        (
+            "let mut m: {Str: Int} = {\"a\": 1, \"b\": 2, \"c\": 3}; let x = m.get(\"c\").or(0); m.remove(\"a\"); m[\"c\"] = x + 10; \
+             m[\"a\"] = 0; let y = m.get(\"zz\").or(-1); m[\"zz\"] = y; (m, m.keys())",
+            r#"[{"b":2,"c":13,"a":0,"zz":-1},["b","c","a","zz"]]"#,
+        ),
+        // The key and what stands for a missing value are the same variable.
+        (
+            "let mut m: {Int: Int} = {:}; let x = 5; m[x] = m.get(x).or(x) + 1; m[x] = m.get(x).or(x) + 1; let k = 7; \
+             m.insert(k, m.get(k).or(k)); m.insert(5, 0); (m, m.get(7), m.get(8))",
+            r#"[{"5":0,"7":7},7,null]"#,
+        ),
+        // Two maps that share their entries until one changes.
+        (
+            "let mut a: {Str: Int} = {\"k\": 1, \"q\": 2}; let mut b = a; let v = a.get(\"q\").or(0); b[\"q\"] = v + 5; \
+             a[\"k\"] = b.get(\"k\").or(0) + 1; (a, b)",
+            r#"[{"k":2,"q":2},{"k":1,"q":7}]"#,
+        ),
+        // Keys that are made for the occasion, and places inside of a value of the map.
+        (
+            "let mut m: {Str: Int} = {:}; for i in 0..5 { m[f\"key{i}\"] = i; m[\"x\" + f\"{i % 2}\"] = i; } let mut total = 0; \
+             for i in 0..5 { total += m[f\"key{i}\"]; } (total, m.len(), m.keys()[..4], m[\"x1\"])",
+            r#"[10,7,["key0","x0","key1","x1"],3]"#,
+        ),
+        (
+            "let mut m: {Str: [Int]} = {:}; for i in 0..6 { let k = f\"k{i % 2}\"; if !m.has(k) { m[k] = []; } m[k].push(i); \
+             m[k + \"\"] += [i * 10]; } m",
+            r#"{"k0":[0,0,2,20,4,40],"k1":[1,10,3,30,5,50]}"#,
+        ),
+        (
+            "let mut m: {Str: {Str: Int}} = {\"o\": {\"i\": 1}}; m[\"o\"][\"i\"] += 5; m[\"o\"][\"j\"] = 2; let got = m[\"o\"].get(\"i\").or(0); \
+             m[\"p\"] = {\"q\": got}; (m, try { m[\"none\"][\"i\"] += 1 })",
+            r#"[{"o":{"i":6,"j":2},"p":{"q":6}},{"Err":"no key \"none\" in {o, p}"}]"#,
+        ),
+        ("let m: {(Int, Str): Bool} = {(1, \"a\"): true}; (m[(1, \"a\")], m.get((2, \"a\")), try { m[(1, \"b\")] })", r#"[true,null,{"Err":"no key (1, \"b\") in {(1, \"a\")}"}]"#),
+        ("let mut m: {Str: Int} = {\"a\": 1}; m[\"b\"] += 1; m", "R002 no key \"b\" in {a} | m[\"b\"]"),
+        ("let m: {Str: Int} = {\"a\": 1, \"bb\": 2}; let k = \"c\"; m[k] + 1", "R002 no key \"c\" in {a, bb} | m[k]"),
+    ] {
+        assert_eq!(show(source), want, "{source}");
+    }
+}
+
 #[test]
 fn an_expression_as_deep_as_the_parser_allows() {
     let source = format!("let one = 1; {}", vec!["one"; 190].join(" + "));

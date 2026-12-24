@@ -195,8 +195,30 @@ pub fn entries<'v>(map: &'v mut Arc<Map>, cost: &mut usize) -> &'v mut Map {
     Arc::make_mut(map)
 }
 
+/// The value of a key, and where it is in the map. The key is out of its register meanwhile, so that it is not copied to ask.
+pub fn find(regs: &mut [Value], map: usize, k: usize) -> Result<Option<(usize, Value)>, Fault> {
+    let key = Key(take_value(&mut regs[k]));
+    let found = match &regs[map] {
+        Value::Map(map) => Ok(map.get_full(&key).map(|(at, _, value)| (at, value.clone()))),
+        _ => Err(fault("a map")),
+    };
+    regs[k] = key.0;
+    found
+}
+
+/// `map[k] = value`. `hint` is where the key was when it was last looked for: when it still is there, it is not looked for again.
+pub fn put(map: &mut Map, hint: usize, regs: &mut [Value], k: usize, takes: bool, value: Value) {
+    match map.get_index_mut(hint) {
+        Some((key, place)) if key.0 == regs[k] => *place = value,
+        _ => {
+            let key = if takes { take_value(&mut regs[k]) } else { regs[k].clone() };
+            map.insert(Key(key), value);
+        }
+    }
+}
+
 /// The place that a path leads to.
-pub fn walk<'v>(root: &'v mut Value, path: &[StepCode], regs: &[Value], cost: &mut usize) -> Result<&'v mut Value, Fault> {
+pub fn walk<'v>(root: &'v mut Value, path: &[StepCode], regs: &mut [Value], cost: &mut usize) -> Result<&'v mut Value, Fault> {
     let mut at = root;
     for step in path {
         at = match (at, step) {
@@ -208,11 +230,11 @@ pub fn walk<'v>(root: &'v mut Value, path: &[StepCode], regs: &[Value], cost: &m
                 &mut items(list, 0, cost)[i]
             }
             (Value::Map(map), StepCode::Index(r)) => {
-                let key = Key(regs[*r as usize].clone());
-                if !map.contains_key(&key) {
-                    return Err(no_key(&key.0, map));
-                }
-                entries(map, cost).get_mut(&key).ok_or_else(|| fault("a key"))?
+                // The key is looked for once, and out of its register meanwhile, so that it is not copied to ask.
+                let key = Key(take_value(&mut regs[*r as usize]));
+                let found = map.get_index_of(&key).ok_or_else(|| no_key(&key.0, map));
+                regs[*r as usize] = key.0;
+                entries(map, cost).get_index_mut(found?).map(|(_, value)| value).ok_or_else(|| fault("a key"))?
             }
             (other, _) => return Err(error("R002", format!("{} has no parts that can change", kind(other)))),
         };
@@ -226,7 +248,7 @@ pub fn set(
     path: &[StepCode],
     op: Option<BinOp>,
     value: Value,
-    regs: &[Value],
+    regs: &mut [Value],
     limits: &Limits,
     cost: &mut usize,
 ) -> Result<(), Fault> {

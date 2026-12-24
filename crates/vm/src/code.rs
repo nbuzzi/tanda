@@ -536,6 +536,8 @@ pub struct SetCode {
     pub op: Option<BinOp>,
     /// It puts Json data into Json data, at most this many levels inside
     pub json: Option<usize>,
+    /// The last step is a key in a register that nothing reads afterwards, so a new entry of a map can have it
+    pub takes: bool,
 }
 
 pub struct CallCode {

@@ -32,6 +32,8 @@ pub struct Vm<'a> {
     rest: u64,
     /// A part of a chain of `+` was too much, and the parts of the chain from this one on are not counted yet.
     owes: bool,
+    /// Where the key was that a map was last asked for, for the instruction that puts a new value there right after
+    hint: usize,
     /// Behind the last instruction that may take long. When its time is over, this is all that is left to know where that was.
     at: usize,
     pub text: String,
@@ -69,6 +71,7 @@ impl<'a> Vm<'a> {
             left,
             rest: limits.steps - left,
             owes: false,
+            hint: usize::MAX,
             at: 1,
             text: String::new(),
         }
@@ -703,10 +706,15 @@ impl<'a> Vm<'a> {
                         Op::Index { d, a, i } => {
                             r!(d) = match (at!(a), at!(i)) {
                                 (Value::List(items), Value::Int(at)) => items[ok!(position(*at, items.len()))].clone(),
-                                (from, at) => {
+                                (Value::Map(_), _) => {
                                     self.at = pc!();
-                                    ok!(index(from, at))
+                                    match ok!(find(regs, a as usize, i as usize)) {
+                                        Some((_, value)) => value,
+                                        // To say which keys there are.
+                                        None => ok!(index(at!(a), at!(i))),
+                                    }
                                 }
+                                (from, at) => ok!(index(from, at)),
                             }
                         }
                         Op::ItemField { d, a, i, field: f } => {
@@ -895,12 +903,14 @@ impl<'a> Vm<'a> {
             }
             Op::Insert { map, k, v } => {
                 let value = take_value(&mut r!(v));
-                let key = tanda_core::value::Key(r!(k).clone());
-                let Value::Map(map) = &mut r!(map) else { return Err(fault("a map")) };
+                // Out of its register, so that the key can be read there.
+                let Value::Map(mut all) = take_value(&mut r!(map)) else { return Err(fault("a map")) };
                 let mut cost = 0;
-                let map = entries(map, &mut cost);
-                map.insert(key, value);
-                if map.len() > self.limits.items {
+                let entries = entries(&mut all, &mut cost);
+                put(entries, replace(&mut self.hint, usize::MAX), regs, k as usize, false, value);
+                let length = entries.len();
+                r!(map) = Value::Map(all);
+                if length > self.limits.items {
                     return Err(too_large(self.limits.items));
                 }
                 self.hurry(cost);
@@ -914,12 +924,14 @@ impl<'a> Vm<'a> {
                 r!(d) = Value::Int(n as i64);
             }
             Op::MapGet { d, map, k } => {
-                let Value::Map(map) = &r!(map) else { return Err(fault("a map")) };
-                r!(d) = Value::option(map.get(&tanda_core::value::Key(r!(k).clone())).cloned());
+                let found = find(regs, map as usize, k as usize)?;
+                self.hint = found.as_ref().map_or(usize::MAX, |(at, _)| *at);
+                r!(d) = Value::option(found.map(|(_, value)| value));
             }
             Op::MapGetOr { d, map, k, other } => {
-                let Value::Map(map) = &r!(map) else { return Err(fault("a map")) };
-                r!(d) = map.get(&tanda_core::value::Key(r!(k).clone())).unwrap_or(&r!(other)).clone();
+                let found = find(regs, map as usize, k as usize)?;
+                self.hint = found.as_ref().map_or(usize::MAX, |(at, _)| *at);
+                r!(d) = found.map_or_else(|| r!(other).clone(), |(_, value)| value);
             }
             Op::Combine { how, d, list, keys } => {
                 let (list, keys) = (take_value(&mut r!(list)), take_value(&mut r!(keys)));
@@ -949,12 +961,25 @@ impl<'a> Vm<'a> {
                 r!(d) = value;
             }
             Op::Set { slot, v, path } => {
-                let SetCode { path, op, json } = &code.sets[path as usize];
+                let SetCode { path, op, json, takes } = &code.sets[path as usize];
                 let value = take_value(&mut r!(v));
                 let mut root = take_value(&mut r!(slot));
                 let mut cost = 0;
                 let deep = json.map_or(Ok(()), |above| nested(&value, above, &mut cost));
-                let result = set(&mut root, path, *op, value, regs, self.limits, &mut cost);
+                let hint = replace(&mut self.hint, usize::MAX);
+                let result = match (op, &path[..], &mut root) {
+                    // `map[key] = value`, which most of the time comes right after the map was asked for this key
+                    (None, [StepCode::Index(k)], Value::Map(map)) => {
+                        let map = entries(map, &mut cost);
+                        put(map, hint, regs, *k as usize, *takes, value);
+                        if map.len() > self.limits.items {
+                            Err(too_large(self.limits.items))
+                        } else {
+                            Ok(())
+                        }
+                    }
+                    _ => set(&mut root, path, *op, value, regs, self.limits, &mut cost),
+                };
                 self.hurry(cost);
                 r!(slot) = root;
                 result.and(deep)?;
