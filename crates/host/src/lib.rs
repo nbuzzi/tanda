@@ -21,7 +21,8 @@ use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
-use tanda_core::{Change, Effect, Error, Host, Need, Type, Value};
+use tanda_core::{Change, Effect, Error, Extern, Host, Need, Type, Value};
+use tanda_ffi::Library;
 use tree::{Bytes, Found, Part, Tree};
 
 /// What the user allows of one kind.
@@ -46,6 +47,8 @@ pub struct Options {
     /// Hosts such as `api.github.com` or `*.example.com`
     pub net: Allow,
     pub env: Allow,
+    /// Libraries such as `user32`. A path has to be allowed as it is written. Allowing a library is allowing everything.
+    pub lib: Allow,
     /// Nothing is written, and `commit` says what would be
     pub plan: bool,
     /// For the whole run, from `declare` on
@@ -68,6 +71,7 @@ impl Default for Options {
             exec: Allow::Nothing,
             net: Allow::Nothing,
             env: Allow::Nothing,
+            lib: Allow::Nothing,
             plan: false,
             seconds: 60,
             file_bytes: 100 << 20,
@@ -117,7 +121,7 @@ impl LocalHost {
         lock(&self.printed).clone()
     }
 
-    /// The programs that ran. What they did themselves stays done after an error.
+    /// The programs that ran and the libraries that were called. What they did themselves stays done after an error.
     pub fn started(&self) -> Vec<String> {
         lock(&self.started).clone()
     }
@@ -347,6 +351,30 @@ impl LocalHost {
         Ok(record("Out", vec![Value::Int(out.code), Value::str(out.out), Value::str(out.err)]))
     }
 
+    /// The clock cannot stop a function of a library, so it is only looked at before.
+    fn library(&self, function: &Extern, args: &mut [Value]) -> Result<Value, Error> {
+        let lib = &*function.lib;
+        grants::check_library(lib, &self.allowed.lib, &self.declared().lib)?;
+        if self.options.plan {
+            return Err(refused(format!(
+                "cannot call {}: this is only a plan, and what a library does cannot be known without calling it",
+                function.name
+            )));
+        }
+        self.left()?;
+        self.change().flush()?;
+        let path = self.root.join(lib);
+        let library = if tanda_ffi::is_path(lib) { Library::File(&path) } else { Library::Name(lib) };
+        let result = tanda_ffi::call(library, function, args, || {
+            let mut started = lock(&self.started);
+            if !started.iter().any(|s| s == lib) {
+                started.push(lib.to_string());
+            }
+        });
+        self.change().started_ended();
+        result
+    }
+
     fn http(&self, address: &str, post: Option<net::Post>) -> Result<Value, Error> {
         if self.options.plan && post.is_some() {
             return Err(refused("cannot send a POST: this is only a plan, and it would change something somewhere else".into()));
@@ -484,6 +512,10 @@ impl Host for LocalHost {
             "stdin" => self.input.get_or_init(|| self.stdin()).clone(),
             _ => Err(Error::new("R010", format!("the host has no function {name}"))),
         }
+    }
+
+    fn foreign(&self, function: &Extern, args: &mut [Value]) -> Result<Value, Error> {
+        self.library(function, args)
     }
 
     fn declare(&self, needs: &[Need]) -> Result<(), Error> {
