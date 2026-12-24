@@ -176,7 +176,7 @@ There is no limit on steps unless one is given (`--steps N`). Where one operatio
 | `flat_map` | each list that the function gives, besides the turns |
 | `sort_by` `min_by` `max_by` `group_by` `partition` | the list, besides the turns, when all of them are done |
 | `list.insert` `list.remove` `map.remove` `json.remove` | the place before the change, the other arguments and the result |
-| What looks at or changes one place: `len is_empty first last get push pop` of lists, `len is_empty get has insert` of maps, `get has set list str int float bool is_null` of Json, `str.is_empty`, `bytes.len`, and everything of Option and Result | nothing |
+| What looks at or changes one place: `len is_empty first last get push pop` of lists, `len is_empty get has insert` of maps, `get has set list str int float bool is_null` of Json, `str.is_empty`, `len get int_be int_le` of Bytes, and everything of Option and Result | nothing |
 | Every other builtin, also of the host | the arguments and the result, without the place that it changes |
 
 Nothing else costs anything: literals, fields, `x[i]`, `x[i] = v`, patterns, arithmetic.

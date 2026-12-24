@@ -232,6 +232,9 @@ pub enum Cost {
 const FREE: &[&str] = &[
     "str.is_empty",
     "bytes.len",
+    "bytes.get",
+    "bytes.int_be",
+    "bytes.int_le",
     "json.get",
     "json.has",
     "json.list",
