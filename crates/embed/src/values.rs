@@ -1,10 +1,11 @@
 //! Does a value from outside fit a type? The checker answers this for everything inside of a program.
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
-use tanda_core::types::{EnumType, Shape};
+use tanda_core::builtins::{Run, ALL};
+use tanda_core::types::{signature, EnumType, Shape};
 use tanda_core::value::{Key, Seen, MAX_LEVELS};
-use tanda_core::{clock, Error, Type, Value};
+use tanda_core::{clock, Change, Error, Host, Need, Type, Value};
 use tanda_vm::Limits;
 
 /// The structs and enums in the signatures of a program
@@ -329,5 +330,42 @@ fn kind(value: &Value) -> &'static str {
         Value::Err(_) => "Err",
         Value::Null => "null",
         Value::Func(_) => "a function",
+    }
+}
+
+/// A host whose answers are checked, because the machine believes that they have the types of the builtins.
+pub struct Checked<'a> {
+    pub host: &'a dyn Host,
+    pub names: &'a Names,
+    pub limits: &'a Limits,
+}
+
+impl Host for Checked<'_> {
+    fn call(&self, name: &str, args: &[Value], types: &[Type]) -> Result<Value, Error> {
+        static RESULTS: OnceLock<HashMap<&str, Type>> = OnceLock::new();
+        let results = RESULTS.get_or_init(|| {
+            let host = ALL.iter().filter(|b| b.run == Run::Host);
+            host.map(|b| (b.name, signature(b.sig).result)).collect()
+        });
+        let value = self.host.call(name, args, types)?;
+        if let Some(ty) = results.get(name) {
+            check(&value, ty, self.names, self.limits).map_err(|wrong| wrong.error(&format!("the answer of the host to {name}")))?;
+        }
+        Ok(value)
+    }
+    fn declare(&self, needs: &[Need]) -> Result<(), Error> {
+        self.host.declare(needs)
+    }
+    fn savepoint(&self) -> usize {
+        self.host.savepoint()
+    }
+    fn rollback(&self, savepoint: usize) -> Result<(), Error> {
+        self.host.rollback(savepoint)
+    }
+    fn commit(&self) -> Result<Vec<Change>, Error> {
+        self.host.commit()
+    }
+    fn print(&self, line: &str) {
+        self.host.print(line)
     }
 }

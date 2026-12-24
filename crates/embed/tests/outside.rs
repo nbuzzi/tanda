@@ -97,3 +97,36 @@ impl<F: Fn(&str) -> Result<Value, Error> + Send + Sync> Host for Answers<F> {
         drop((self.0)(line));
     }
 }
+
+#[test]
+fn a_wrong_answer_of_the_host_is_an_error() {
+    let program = load(
+        "needs read, env, net, write\nfn a() -> Int { read(\"x\").len() }\nfn b() -> [Str] { read(\"x\").lines() }
+fn c() -> Int { files(\"*\").map(|f| f.size).sum() }\nfn d() -> Str { env(\"x\").or(\"\") }\nfn e() -> Int { get(\"x\").status }
+fn f() -> Str { read(\"x\") }\nfn g() -> Str { let mut s = \"\"; for i in 0..3 { s += read(\"x\"); } s }\nfn h() -> Int { write(\"a\", \"b\"); 1 }",
+    );
+    let values = [
+        Value::Null,
+        Value::Int(i64::MIN),
+        Value::Float(f64::NAN),
+        Value::Range(5, -5),
+        Value::list(vec![Value::Unit]),
+        Value::Map(Arc::default()),
+        Value::Tuple(Arc::new(vec![])),
+        Value::some(Value::Int(1)),
+        Value::Func(Arc::new(1u8)),
+        Value::list(vec![Value::Tuple(Arc::new(vec![Value::str("p"), Value::Int(1)]))]),
+    ];
+    let mut caller = Caller::new(&program, Limits { bytes: 1000, ..Limits::default() });
+    for (name, ty) in [("a", "Int"), ("b", "[Str]"), ("c", "Int"), ("d", "Str"), ("e", "Int"), ("f", "Str"), ("g", "Str"), ("h", "Int")] {
+        let f = program.function(name, &format!("fn() -> {ty}")).unwrap();
+        for value in &values {
+            let error = caller.call(&f, [], &Answers(|_| Ok(value.clone()))).unwrap_err().to_string();
+            assert!(error.starts_with("R004 the answer of the host to "), "{name} {value:?}: {error}");
+        }
+    }
+    let f = program.function("f", "fn() -> Str").unwrap();
+    assert_eq!(caller.call(&f, [], &Answers(|_| Ok(Value::str("good")))), Ok(Value::str("good")));
+    let long = caller.call(&f, [], &Answers(|_| Ok(Value::str("x".repeat(1001))))).unwrap_err();
+    assert_eq!(long.to_string(), "R009 the answer of the host to read: a text of more than 1000 bytes");
+}

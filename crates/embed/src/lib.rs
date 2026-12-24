@@ -11,7 +11,7 @@ use tanda_core::closest;
 use tanda_core::types::RECORDS;
 use tanda_core::value::{EnumValue, Record};
 use tanda_vm::{Compiled, Machine};
-use values::{check, Names, Struct};
+use values::{check, Checked, Names, Struct};
 
 pub use tanda_core::{Change, Diag, Error, Host, Need, Span, Type, Value};
 pub use tanda_vm::Limits;
@@ -200,7 +200,8 @@ impl Caller {
             }
         }
         let save = host.savepoint();
-        let result = self.machine.call(&self.program.code, function.index, self.args.drain(..), host, &self.limits);
+        let checked = Checked { host, names: &self.program.names, limits: &self.limits };
+        let result = self.machine.call(&self.program.code, function.index, self.args.drain(..), &checked, &self.limits);
         self.steps = self.machine.steps();
         clean(result, host, save)
     }
@@ -208,7 +209,8 @@ impl Caller {
     /// Runs the statements outside of functions, or `fn main()` when there are none, and gives their value.
     pub fn run(&mut self, host: &dyn Host) -> Result<Value, Error> {
         let save = host.savepoint();
-        let result = self.machine.run(&self.program.code, host, &self.limits);
+        let result =
+            self.machine.run(&self.program.code, &Checked { host, names: &self.program.names, limits: &self.limits }, &self.limits);
         self.steps = self.machine.steps();
         clean(result, host, save)
     }
