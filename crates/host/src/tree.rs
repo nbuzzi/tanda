@@ -576,14 +576,17 @@ impl Tree {
 
     /// Goes back to a savepoint, or only to the last `save` when that came after it.
     pub fn rollback(&mut self, savepoint: usize) -> Result<(), Error> {
-        let (mut left, mut lock) = (vec![], None);
+        let (mut left, mut lock, mut alone) = (vec![], None, true);
         while self.savepoint() > savepoint {
             match self.history.pop() {
                 Some(Event::Set(at, Some(node))) => drop(self.nodes.insert(at, node)),
                 Some(Event::Set(at, None)) => drop(self.nodes.remove(&at)),
                 Some(Event::Flush { nodes, base, entries, .. }) => {
                     (self.nodes, self.base) = (nodes, base);
-                    lock = lock.or_else(|| Lock::soon(&self.root));
+                    if lock.is_none() && alone {
+                        lock = Lock::soon(&self.root);
+                        alone = lock.is_some();
+                    }
                     left.extend(self.run.revert(&entries));
                 }
                 None => break,
@@ -592,7 +595,7 @@ impl Tree {
         if !self.used.is_empty() {
             self.used = self.nodes.values().filter_map(Node::source).map(|p| key(p)).collect();
         }
-        not_taken_back(left)
+        not_taken_back(left, alone)
     }
 
     /// Takes back everything, also what a `save` in a test only marked.
@@ -602,8 +605,8 @@ impl Tree {
         if held.is_empty() {
             return done;
         }
-        let _lock = Lock::soon(&self.root);
-        done.and(not_taken_back(self.run.revert(&held)))
+        let lock = Lock::soon(&self.root);
+        done.and(not_taken_back(self.run.revert(&held), lock.is_some()))
     }
 
     /// The same, and from here on nothing is written.
@@ -1040,10 +1043,13 @@ impl Tree {
     }
 }
 
-fn not_taken_back(left: Vec<String>) -> Result<(), Error> {
-    match left.is_empty() {
-        true => Ok(()),
-        false => Err(Error::new("R010", format!("not taken back: {}", left.join(", ")))),
+/// `alone` says that nobody else could write meanwhile.
+fn not_taken_back(left: Vec<String>, alone: bool) -> Result<(), Error> {
+    let left = (!left.is_empty()).then(|| format!("not taken back: {}", left.join(", ")));
+    let risk = (!alone).then(|| "taken back without the lock of the project after 10 s: another run may still write".to_string());
+    match left.into_iter().chain(risk).collect::<Vec<_>>().join("; ") {
+        msg if msg.is_empty() => Ok(()),
+        msg => Err(Error::new("R010", msg)),
     }
 }
 

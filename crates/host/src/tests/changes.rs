@@ -1510,3 +1510,15 @@ fn whoever_gives_up_waiting_blocks_nobody() {
     other.rollback(0).unwrap();
     assert_eq!(p.disk("a"), "1");
 }
+
+#[test]
+fn taking_back_without_the_lock_says_so() {
+    let p = Project::new(&[("a", "0")]);
+    p.ok("write", &["a", "1"]);
+    p.host.change().flush(&|| Ok(())).unwrap();
+    let other = fs::File::options().write(true).open(p.root.join(".tanda/undo/lock")).unwrap();
+    other.lock().unwrap();
+    let e = p.host.rollback(0).err().expect("it says nothing");
+    assert!(e.code == "R010" && e.msg.contains("taken back") && e.msg.contains("another run may still write"), "{e}");
+    assert_eq!(p.disk("a"), "0");
+}

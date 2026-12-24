@@ -162,7 +162,8 @@ started program did itself stays done, and the output says so. A file that anoth
 begins with what is there then. `tanda undo` takes back the last run that wrote, when the files are still as it left them.
 
 Of all runs with the same project folder, one writes at a time, also in `save()` and `tanda undo`: the others wait, as long as their own time lasts and at most 60 s. Whoever has just written stands behind those who wait. For that, the system locks `.tanda/undo/lock`, and frees it when
-the process ends. On a network folder this is as good as the locks of that folder, and where it has none, writing is R010. Programs that do not know this lock are noticed too, up to the moment right before a file is replaced; a
+the process ends. On a network folder this is as good as the locks of that folder, and where it has none, writing is R010. Taking back after an error or a stop waits 10 s and then
+goes on without the lock: the message says so, and that another run may still write. Programs that do not know this lock are noticed too, up to the moment right before a file is replaced; a
 change in the instant between the two is lost. Runs are ordered by their first change, and not by the clock.
 
 **`save()`** writes all changes so far, together and with the same safety, for a program that goes on. When it fails, nothing was written, and a later `save()` can try again. Only when another program changed
