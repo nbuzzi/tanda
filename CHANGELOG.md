@@ -13,7 +13,8 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - `--steps N` limits the steps of a program: calls, turns of loops, and work on big data. Unlike `--seconds`, it ends a program at the same place on every computer. `Limits::steps` and `run_counted` are the same for programs that
   use the crates. Section 7 of `SPEC.md` says exactly what a step is.
 - Json data nested more than 256 levels is always refused, at the place where it would be made. Before, a program could hide deeper data behind other parts, and it was found only at the end, or the program crashed. In YAML, anchors inside of anchors count too.
-- The engine of the coming IDE: `tanda ide-server`, for programs that put a window around it. With `tanda mcp --ide`, an agent can read what is open in such a window, when its user turned that on. [docs/ide-host.md](docs/ide-host.md)
+- The Tanda IDE, a program for Windows and Linux: files, an editor with the language server, plan with the differences side by side, run, undo, tests and terminal, in English and Spanish. [editors/ide/app](editors/ide/app/README.md)
+- The engine of the IDE alone: `tanda ide-server`, for programs that put another window around it. With `tanda mcp --ide`, an agent can read what is open in such a window, when its user turned that on. [docs/ide-host.md](docs/ide-host.md)
 - The crate `tanda-embed`, for programs in Rust that load a Tanda program once and call its functions many times, with values, limits for each call, and no access to anything that they do not give. [docs/embedding.md](docs/embedding.md)
 - `Bytes` can be looked into: `b.get(i)`, `b.list()`, `b.hex()`, and `b.int_be(at, size)` and `b.int_le(at, size)` for numbers of 1 to 8 bytes without a sign.
 - Programs take arguments: `tanda FILE -- a b`, and `args()` is `["a", "b"]`. `stdin()` is the text that was piped in. Neither needs a `needs`.

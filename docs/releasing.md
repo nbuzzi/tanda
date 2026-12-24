@@ -33,6 +33,22 @@ in it gets the next number.
 
 The packages are not signed. macOS and Windows warn about that when somebody downloads them with a browser. The crates are not on crates.io.
 
+## The IDE
+
+Two scripts, one for each system. Each builds the screen, the command `tanda`, the window and its packages from the source, and writes them with their sums into `editors/ide/app/out/`. They publish nothing, and `release.yml` does not call them yet: whoever makes the release adds the files to the draft by hand.
+
+| On | Run | Gives |
+|---|---|---|
+| Windows, with Rust (msvc) and Node 22.14 or newer | `editors/ide/app/windows.ps1` | `tanda-ide-VERSION-windows-x64-setup.exe`, for the current user, and `tanda-ide-VERSION-windows-x64-portable.zip` |
+| Linux, with Docker | `editors/ide/app/linux.sh` | `tanda-ide-VERSION-linux-x64.AppImage` and `tanda-ide-VERSION-linux-x64.deb` |
+
+- The version is in three files, and the build ends when they differ: `Cargo.toml`, `editors/ide/app/Cargo.toml` and `editors/ide/app/package.json`. Then `cargo check` in `editors/ide/app` for its `Cargo.lock`.
+- Linux is built in Ubuntu 22.04 (`linux.Dockerfile`), so the packages need glibc 2.35 or newer. The `.deb` also needs WebKitGTK 4.1 of the system; the AppImage brings its own.
+- The first build loads the tools for the packages: NSIS and the bootstrapper of WebView2 on Windows, linuxdeploy on Linux. They stay in `target/`.
+- The installer needs no administrator. It gets WebView2 from Microsoft only when the computer has none, and it asks whether `.tanda` files open with the program. With `/S` it asks nothing and leaves them alone.
+- **Try what was built** before it goes into a draft. The commands are in [editors/ide/app/README.md](../editors/ide/app/README.md#tests).
+- The packages are not signed. Windows shows a warning (SmartScreen) at the first start.
+
 ## The website
 
 `npm run build` in `site/` writes `site/dist`, static files for any host. [site/README.md](../site/README.md) has the variables.

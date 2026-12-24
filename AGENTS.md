@@ -25,7 +25,7 @@ text ──syntax──> ast ──check──> hir ──vm──> value ──
 | `crates/embed` | Tanda inside of a program in Rust: load once, call many times with values, and what may come in from outside. [docs/embedding.md](docs/embedding.md) |
 | `crates/lsp` | The language server, `tanda lsp`. It reads only what the editor sends |
 | `crates/ide` | The engine of the IDE, and `tanda ide-server`: files, runs, permissions, terminals, the language server. `lib.rs` says which module does what. [docs/ide-host.md](docs/ide-host.md) is its contract with the screen |
-| `editors/` | The extension for VS Code, and in `ide/ui` the screen of the IDE with a fake host for its tests |
+| `editors/` | The extension for VS Code, in `ide/ui` the screen of the IDE with a fake host for its tests, and in `ide/app` its window for Windows and Linux |
 | `crates/cli` | The options, one run from start to end (`run.rs`), what is shown (`output.rs`), MCP (`mcp.rs`, `tools.rs`, `tool.txt`) |
 | `GUIDE.md` | What an agent needs to write programs. `tanda guide` prints it. Every word is paid for in each conversation: at most 9,000 characters |
 | `bench/agents` | Does an agent need fewer tokens with it? Tasks, runner and report |

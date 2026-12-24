@@ -1,0 +1,30 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Tanda IDE",
+  "mainBinaryName": "tanda-ide",
+  "identifier": "dev.tandalang.ide",
+  "build": { "frontendDist": "dist" },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [],
+    "security": {
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; font-src data:; connect-src ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'; require-trusted-types-for 'script'",
+      "capabilities": ["main"]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "publisher": "Tanda",
+    "homepage": "https://tandalang.dev",
+    "category": "DeveloperTool",
+    "copyright": "MIT license",
+    "shortDescription": "The IDE of the Tanda language",
+    "longDescription": "Write, plan, run and undo Tanda programs. It shows what a program would change before it changes anything.",
+    "license": "MIT",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"],
+    "resources": { "bin/LICENSES.txt": "LICENSES.txt" },
+    "externalBin": ["bin/tanda"],
+    "useLocalToolsDir": true,
+    "fileAssociations": [{ "ext": ["tanda"], "name": "Tanda program", "description": "Tanda program", "mimeType": "text/x-tanda", "role": "Editor" }]
+  }
+}
