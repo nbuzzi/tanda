@@ -4,6 +4,7 @@
 pub mod form;
 pub mod request;
 pub mod response;
+pub mod route;
 
 #[cfg(test)]
 mod tests;
