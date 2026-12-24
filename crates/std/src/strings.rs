@@ -1,5 +1,5 @@
 //! Text and bytes. Positions and lengths count characters.
-use crate::{arg, bad, bytes, collect, count, quote, room, size, string, Lib, Res, Table, MAX_BYTES};
+use crate::{arg, bad, bytes, collect, count, quote, room, size, string, Lib, Res, Table, MAX_BYTES, MAX_ITEMS};
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
 use base64::Engine;
 use sha2::{Digest, Sha256};
@@ -145,11 +145,13 @@ enum Cut {
     At(u8),
 }
 
-/// The parts of a text as a list. How many there are is found first, so that the list is made in one piece, with nothing freed between
-/// the texts, and so that a list over the limit is refused before any of it is made.
+/// The parts of a text as a list. How many there are is found first, so that a list over the limit is refused before any of it is
+/// made, and so that a list of words or fields is made in one piece.
 fn parts(text: &str, how: Cut) -> Res {
     let bytes = text.as_bytes();
     let found = match how {
+        // Only a text that could have too many lines is counted. See below.
+        Cut::Lines if text.len() <= MAX_ITEMS => 0,
         Cut::Lines => tally(bytes, |byte| byte == b'\n') + usize::from(!text.is_empty() && !text.ends_with('\n')),
         Cut::Words if text.is_ascii() => {
             // The bytes that begin a word: they are no space, and the one before is, or there is none before.
@@ -164,16 +166,18 @@ fn parts(text: &str, how: Cut) -> Res {
         Cut::At(wanted) => tally(bytes, |byte| byte == wanted) + 1,
     };
     count(found)?;
-    let mut out = Vec::with_capacity(found);
+    let mut out = vec![];
     match how {
-        // A whole line is seldom there twice.
+        // A whole line is seldom there twice, so each one is a text of its own. Their list grows with them: the memory of its
+        // shorter copies goes to the next lines, which a list of the final size would take in addition.
         Cut::Lines => cut(text, how, |part| out.push(Value::str(part))),
         Cut::Words | Cut::At(_) => {
+            out.reserve_exact(found);
             let mut texts = Texts::new(found);
             cut(text, how, |part| out.push(texts.text(part)));
+            debug_assert_eq!(out.len(), found);
         }
     }
-    debug_assert_eq!(out.len(), found);
     Ok(Value::list(out))
 }
 
@@ -251,15 +255,11 @@ fn cut<'a>(text: &'a str, how: Cut, mut found: impl FnMut(&'a str)) {
     let mut start = 0;
     match how {
         Cut::Lines => {
-            marked(
-                text.as_bytes(),
-                |bytes| equal(bytes, b'\n'),
-                |end| {
-                    let line = &text[start..end];
-                    found(line.strip_suffix('\r').unwrap_or(line));
-                    start = end + 1;
-                },
-            );
+            line_feeds(text.as_bytes(), |end| {
+                let line = &text[start..end];
+                found(line.strip_suffix('\r').unwrap_or(line));
+                start = end + 1;
+            });
             if start < text.len() {
                 found(&text[start..]);
             }
@@ -327,6 +327,18 @@ fn marked(bytes: &[u8], marks: impl Fn(u64) -> u64, mut found: impl FnMut(usize)
     let mut last = [0xff; 8];
     last[..rest.len()].copy_from_slice(rest);
     each_mark(marks(u64::from_le_bytes(last)), eights.len() * 8, &mut found);
+}
+
+/// Calls `found` with the place of each line feed, in order. Lines are long, so 32 bytes are asked together whether one of them is a
+/// line feed, in a loop that the compiler turns into vector code, before the one is looked for.
+fn line_feeds(bytes: &[u8], mut found: impl FnMut(usize)) {
+    let (blocks, rest) = bytes.as_chunks::<32>();
+    for (i, block) in blocks.iter().enumerate() {
+        if block.iter().fold(false, |any, byte| any | (*byte == b'\n')) {
+            marked(block, |bytes| equal(bytes, b'\n'), |at| found(i * 32 + at));
+        }
+    }
+    marked(rest, |bytes| equal(bytes, b'\n'), |at| found(blocks.len() * 32 + at));
 }
 
 #[inline(always)]
