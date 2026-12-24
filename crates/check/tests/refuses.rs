@@ -459,7 +459,12 @@ fn a_changed_parameter_is_repaired_by_its_result() {
     // The result has the type of the parameter, so the copy can be meant.
     lent("fn hit(p: P) -> P { p.life -= 1; p }", "fn hit(mut p: P) -> P { p.life -= 1; p }");
     lent("fn add<T>(xs: [T], x: T) -> [T] { xs.push(x); xs }", "fn add<T>(mut xs: [T], x: T) -> [T] { xs.push(x); xs }");
+    lent("fn hit(p: (Int, Int)) -> Int { p.0 -= 1; p.0 }", "fn hit(p: &mut (Int, Int)) -> Int { p.0 -= 1; p.0 }");
+    // A number or a text is a copy for everybody.
+    lent("fn half(n: Int) -> Float { n -= 1; n / 2.0 }", "fn half(mut n: Int) -> Float { n -= 1; n / 2.0 }");
+    lent("fn wait(n: Int) { while n > 0 { n -= 1; } }", "fn wait(mut n: Int) { while n > 0 { n -= 1; } }");
+    lent("fn size(s: &str) -> Int { s += \"é\"; s.len() }", "fn size(mut s: &str) -> Int { s += \"é\"; s.len() }");
     // A second repair is for the call.
-    let first = fixed("fn hit(n: Int) -> Bool { n -= 1; n > 0 }\nlet mut a = 5; hit(a); a");
-    assert_eq!(fixed(&first), "fn hit(n: &mut Int) -> Bool { n -= 1; n > 0 }\nlet mut a = 5; hit(&mut a); a");
+    let first = fixed("fn hit(n: [Int]) -> Bool { n.push(1); n.len() > 3 }\nlet mut a = [5]; hit(a); a");
+    assert_eq!(fixed(&first), "fn hit(n: &mut [Int]) -> Bool { n.push(1); n.len() > 3 }\nlet mut a = [5]; hit(&mut a); a");
 }

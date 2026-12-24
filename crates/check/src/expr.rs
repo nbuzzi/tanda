@@ -1541,9 +1541,14 @@ impl Cx<'_> {
             return diag.fix(insert(at.start), if before("&") { "mut " } else { "&mut " });
         }
         let ty = self.full(&local.ty);
-        let msg = format!(
-            "{name} is a parameter and cannot change: write {name}: &mut {ty}, and &mut in front of it in each call, to change the caller's, or mut {name} for a copy"
-        );
+        let after = |rest: &str| format!("{name} is a parameter and cannot change: write {rest}");
+        // Everybody takes a number or a text for a copy: `while n > 0 { n -= 1; }`.
+        if matches!(ty, Type::Int | Type::Float | Type::Bool | Type::Str) {
+            let msg = after(&format!("mut {name} to change a copy, or {name}: &mut {ty} to change the caller's"));
+            return Diag::new("C030", span, msg).fix(insert(at.start), "mut ");
+        }
+        let msg =
+            after(&format!("{name}: &mut {ty}, and &mut in front of it in each call, to change the caller's, or mut {name} for a copy"));
         let diag = Diag::new("C030", span, msg);
         // Only a function that gives the same type back can mean the copy. In any other one the change would be lost without a word.
         if result.map(|t| self.full(&t)) == Some(ty) {
