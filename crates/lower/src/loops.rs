@@ -350,7 +350,9 @@ impl<'e> Lower<'e> {
                 }
                 "list.flat_map" => {
                     self.hold(&vals);
-                    self.add_all(out, vals[0], false);
+                    let n = self.weight(result, vals[0]);
+                    self.steps_by(n);
+                    self.extend(&mut spot, vals[0]);
                     self.give_back(turn.base);
                 }
                 _ => self.push(&mut spot, &vals),
