@@ -17,6 +17,7 @@ mod text;
 mod tree;
 
 use grants::{refused, undeclared, Grants};
+use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
@@ -51,6 +52,10 @@ pub struct Options {
     pub seconds: u64,
     /// The largest file or answer that is read
     pub file_bytes: u64,
+    /// What `args()` gives
+    pub args: Vec<String>,
+    /// `stdin()` reads the standard input of this process
+    pub stdin: bool,
 }
 
 impl Default for Options {
@@ -66,6 +71,8 @@ impl Default for Options {
             plan: false,
             seconds: 60,
             file_bytes: 100 << 20,
+            args: vec![],
+            stdin: false,
         }
     }
 }
@@ -80,6 +87,8 @@ pub struct LocalHost {
     printed: Mutex<Vec<String>>,
     started: Mutex<Vec<String>>,
     agent: OnceLock<ureq::Agent>,
+    /// Read once, and the same for every call
+    input: OnceLock<Result<Value, Error>>,
 }
 
 impl LocalHost {
@@ -99,6 +108,7 @@ impl LocalHost {
             printed: Mutex::default(),
             started: Mutex::default(),
             agent: OnceLock::new(),
+            input: OnceLock::new(),
         })
     }
 
@@ -367,6 +377,35 @@ impl LocalHost {
         self.http(text(args, 0)?, Some(net::Post { body: text(args, 1)?, headers: &headers }))
     }
 
+    fn stdin(&self) -> Result<Value, Error> {
+        if !self.options.stdin {
+            return Err(Error::new("R010", "this program has no standard input: only one that is run with tanda FILE or tanda -e has"));
+        }
+        if std::io::stdin().is_terminal() {
+            return Err(Error::new("R010", "nothing is given to the standard input: use a pipe, or < FILE"));
+        }
+        self.input_text(std::io::stdin())
+    }
+
+    /// Whoever writes the input may never end it, so it is read apart and waited for until the time is over.
+    fn input_text(&self, from: impl Read + Send + 'static) -> Result<Value, Error> {
+        let max = self.options.file_bytes;
+        let (send, wait) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut bytes = vec![];
+            let _ = send.send(from.take(max.saturating_add(1)).read_to_end(&mut bytes).map(|_| bytes));
+        });
+        let bytes = match wait.recv_timeout(self.left()?) {
+            Ok(read) => read.map_err(|e| Error::new("R010", format!("cannot read the standard input: {e}")))?,
+            Err(_) => return Err(self.left().err().unwrap_or_else(|| Error::new("R010", "cannot read the standard input"))),
+        };
+        if bytes.len() as u64 > max {
+            return Err(Error::new("R009", format!("the standard input has more than {} MB", max >> 20)));
+        }
+        let (text, _) = text::decode(&bytes).ok_or_else(|| Error::new("R004", "the standard input is not text in UTF-8 or UTF-16"))?;
+        Ok(Value::str(text))
+    }
+
     fn env(&self, name: &str) -> Result<Value, Error> {
         grants::check_name(Effect::Env, name, &self.allowed.env, &self.declared().env)?;
         if name.is_empty() || name.contains(['=', '\0']) {
@@ -441,6 +480,8 @@ impl Host for LocalHost {
             "get" => self.http(text(args, 0)?, None),
             "post" => self.post(args),
             "env" => self.env(text(args, 0)?),
+            "args" => Ok(Value::list(self.options.args.iter().map(Value::str).collect())),
+            "stdin" => self.input.get_or_init(|| self.stdin()).clone(),
             _ => Err(Error::new("R010", format!("the host has no function {name}"))),
         }
     }
