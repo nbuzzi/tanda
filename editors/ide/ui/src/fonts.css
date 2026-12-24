@@ -1,0 +1,21 @@
+/* The fonts of the brand, for the page around the screen: a shadow root cannot bring its own. Without this file the screen uses those of the system.
+   They are inside of the file, so a content policy needs `font-src data:` and no network. Both are under the SIL Open Font License 1.1. */
+@font-face {
+  font-family: "Tanda Archivo";
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  font-display: swap;
+  src: url("../node_modules/@fontsource-variable/archivo/files/archivo-latin-wdth-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Tanda Commit Mono";
+  font-weight: 400;
+  font-display: swap;
+  src: url("../node_modules/@fontsource/commit-mono/files/commit-mono-latin-400-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Tanda Commit Mono";
+  font-weight: 700;
+  font-display: swap;
+  src: url("../node_modules/@fontsource/commit-mono/files/commit-mono-latin-700-normal.woff2") format("woff2");
+}

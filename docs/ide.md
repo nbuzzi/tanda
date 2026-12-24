@@ -1,6 +1,6 @@
 # The Tanda IDE: plan
 
-The language server, the VS Code extension and the engine with its contract ([ide-host.md](ide-host.md)) exist. The rest does not. This page says what is built, in which order, and when a part counts as done, so that anybody can take the next part.
+The language server, the VS Code extension, the engine with its contract ([ide-host.md](ide-host.md)) and the screen exist. The rest does not. This page says what is built, in which order, and when a part counts as done, so that anybody can take the next part.
 
 Decision of the owner (2026-12-23): the IDE is a program of its own. The same IDE is also a page inside of labctl, his desktop program for working with agents.
 

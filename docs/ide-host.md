@@ -10,8 +10,8 @@
 
 A test compares the three.
 
-**State.** Built and tested on Windows and Linux: all that this page says about the engine (`crates/ide`, `tanda ide-server`), the JavaScript side of the wire, and the fake host, which keeps the same rules for tests, without a computer
-behind it. The code for macOS exists and was never run. An engine that lacks a call says so in `methods` of `hello`, and the call ends with `E_NOT_BUILT`.
+**State.** Built and tested on Windows and Linux: all that this page says about the engine (`crates/ide`, `tanda ide-server`), the JavaScript side of the wire, the fake host, which keeps the same rules for tests without a computer
+behind it, and the screen, which uses all calls of the screen except `agents.*`. The code for macOS exists and was never run. An engine that lacks a call says so in `methods` of `hello`, and the call ends with `E_NOT_BUILT`.
 
 ## The parts
 
