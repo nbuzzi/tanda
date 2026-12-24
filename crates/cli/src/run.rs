@@ -185,12 +185,12 @@ impl Problem {
 pub enum Failure {
     /// The parser or the checker refused it, and nothing ran.
     Refused(Vec<Problem>),
-    Failed(Problem),
+    Failed(Box<Problem>),
 }
 
 impl From<Problem> for Failure {
     fn from(problem: Problem) -> Failure {
-        Failure::Failed(problem)
+        Failure::Failed(Box::new(problem))
     }
 }
 

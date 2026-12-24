@@ -491,7 +491,7 @@ mod tests {
 
     #[test]
     fn a_failed_run_says_what_it_printed_and_started() {
-        let report = Report::<Shown> { printed: vec!["one".into()], ran: vec!["git".into()], end: Err(Failure::Failed(a_problem())) };
+        let report = Report::<Shown> { printed: vec!["one".into()], ran: vec!["git".into()], end: Err(a_problem().into()) };
         let (out, error) = text(&report, false, Cut::Command);
         assert_eq!(out, "one\n");
         assert!(error.ends_with("let x = j.sise;\nalready ran: git; what it did is not taken back"));
@@ -502,7 +502,7 @@ mod tests {
         let report = Report { printed: vec!["p".into()], ran: vec![], end: Ok((json!([1]), vec![edit("a", "edit", 1, 2)])) };
         let expected = r#"{"ok":true,"value":[1],"printed":["p"],"changes":[{"path":"a","kind":"edit","added":1,"removed":2}]}"#;
         assert_eq!(json(&report, false).to_string(), expected);
-        let report = Report { printed: vec![], ran: vec![], end: Err(Failure::Failed(a_problem())) };
+        let report = Report { printed: vec![], ran: vec![], end: Err(a_problem().into()) };
         let expected =
             r#"{"ok":false,"errors":[{"code":"R003","line":7,"column":12,"msg":"no field \"sise\" in {name, size}","fix":null}]}"#;
         assert_eq!(json(&report, false).to_string(), expected);
