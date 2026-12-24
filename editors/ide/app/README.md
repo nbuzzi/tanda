@@ -33,8 +33,12 @@ It is a workspace of its own, so that nobody needs the libraries of a window to 
 ```sh
 cargo test                                               # after a build: Tauri wants dist/ and bin/ to be there
 PROGRAM=path/of/tanda-ide PICTURES=folder node --test test/app.test.mjs   # Windows, needs Python: on a desktop that nobody sees
-./linux.sh bash test/linux.sh                            # Linux: in the container of the build, with Xvfb
+./linux.sh bash test/linux.sh                            # Linux: the AppImage, in the container of the build, with Xvfb
+./linux.sh bash test/linux.sh deb                        # the program of the .deb
 ```
 
 The second one starts the built program with a place of its own for settings, and does what a person does: open, edit, plan, run, undo, tests, terminal, a second start, the dialog for folders, closing, and being killed. It also measures the start and the
 memory.
+
+**What was tried (2026-12-24).** Windows: all of it, with the portable package. The installer was built and never run, so its question about `.tanda` files is not tried. Linux: the packages were built, and the AppImage opened a folder,
+took and saved text, and showed another folder after a second start. Plan, run, undo, tests, terminal, the dialog and closing are not tried there yet, nor is the `.deb`. The two `linux.sh` lines above do that.
