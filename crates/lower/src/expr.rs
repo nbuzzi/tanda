@@ -4,7 +4,7 @@ use crate::{Around, Job, Lower};
 use std::mem::replace;
 use std::sync::Arc;
 use tanda_core::ast::{BinOp, UnOp};
-use tanda_core::hir::{Expr, ExprKind, Part, Pat};
+use tanda_core::hir::{Expr, ExprKind, Pat};
 use tanda_core::{Type, Value};
 use tanda_ir::{abi, Block, Cmp, End, Kind, Mem, One, Op, To, Val, CAPTURED, CODE, LEN};
 use tanda_layout::{Check, What};
@@ -425,59 +425,6 @@ impl<'e> Lower<'e> {
             self.meet(&mut end, out);
         }
         self.met(end)
-    }
-
-    fn interp(&mut self, parts: &'e [Part]) -> Option<Vec<Val>> {
-        let mark = self.held.len();
-        let values: Vec<&Expr> = parts.iter().filter_map(|p| if let Part::Value(e, _) = p { Some(e) } else { None }).collect();
-        let mut vals = vec![];
-        for (i, e) in values.iter().enumerate() {
-            vals.push(self.look(e, &values[i + 1..], None)?);
-        }
-        let mut vals = vals.into_iter();
-        let mut texts = vec![];
-        for part in parts {
-            let text = match part {
-                Part::Text(text) => self.text(text),
-                Part::Value(e, format) => {
-                    let vals = vals.next().unwrap_or_default();
-                    match format {
-                        None if e.ty == Type::Str => vals[0],
-                        None => {
-                            let mut args = vec![self.b.int(0)];
-                            let id = self.id(&e.ty);
-                            args[0] = self.b.int(id as i64);
-                            args.extend(self.words(&vals));
-                            let text = self.rt("show", args, &[])[0];
-                            self.hold(&[text]);
-                            text
-                        }
-                        Some(format) => {
-                            let id = self.id(&e.ty);
-                            let mut args = vec![self.b.int(id as i64), self.text(format), self.site()];
-                            args.extend(self.words(&vals));
-                            let out = self.rt("format", args, &[]);
-                            self.ok(out[0]);
-                            self.hold(&out[1..]);
-                            out[1]
-                        }
-                    }
-                }
-            };
-            texts.push(text);
-        }
-        let text = self.join(&texts, 1);
-        self.give_back(mark);
-        Some(vec![text])
-    }
-
-    /// One text of several. `costs` as `text_join` has it.
-    pub fn join(&mut self, texts: &[Val], costs: i64) -> Val {
-        let mut args = vec![self.b.int(texts.len() as i64), self.b.int(costs), self.site()];
-        args.extend(texts);
-        let out = self.rt("text_join", args, &[]);
-        self.ok(out[0]);
-        out[1]
     }
 
     fn json(&mut self, e: &'e Expr, a: &'e Expr) -> Option<Vec<Val>> {

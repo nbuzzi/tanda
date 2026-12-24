@@ -419,3 +419,143 @@ fn large_values() {
         everywhere(&format!("{data}{source}"));
     }
 }
+
+#[test]
+fn numbers_in_texts() {
+    let data = "struct R { text: Str, n: Int, list: [Str] }
+let big = \"x\".repeat(1500); let i = -12; let x = 1.5; let yes = true; let word = \"é\"; let nan = 0.0 / 0.0;
+let mut r = R { text: \"a\", n: 7, list: [\"b\", \"\"] }; let mut t = \"t\"; let mut m = {\"k\": \"v\"};
+fn loud(n: Int) -> Int { print(n); n }\n";
+    let many: String = (0..40).map(|n| format!("{{i}}{{word}}{{x}}{n}")).collect();
+    for source in [
+        "(str(i), str(x), str(yes), str(word), str(nan), str(5), str(()), str(Some(5)), str([1.0]))",
+        "(f\"{i}\", f\"{x}\", f\"{yes}\", f\"{word}\", f\"{5}\", f\"\", f\"{\"\"}{\"\"}\", f\"{\"\"}{word}\")",
+        "f\"{big}{i}{big}\"",
+        "f\"{i:>5}{i}{x:.3}{x}{Some(i)}{yes}{[i]}\"",
+        "f\"{loud(1)}{loud(2)}{r.n}\" + str(loud(3)) + \"b\" + str(loud(4) == 4)",
+        "str(1) + str(2)",
+        "\"\" + str(i) + \"\"",
+        "big + str(i) + big + str(x) + big",
+        "for k in 0..12 { t += str(k); } t",
+        "for k in 0..12 { t += f\"{k}, {t.len()} \"; } t",
+        "for k in 0..5 { t += \"a\" + str(k) + \"b\" + word; } t",
+        "t += t + str(i) + t; t += f\"{t}{t}\"; t",
+        "t += f\"{t}\"; t += f\"\"; t += \"\" + \"\"; t",
+        "t = \"\"; t += f\"{word}\"; t += f\"{i}\"; t",
+        "t = \"\"; t += \"\" + word; let u = t; t += str(i); (t, u)",
+        "t += f\"{big}{i}\"; t += big + str(1) + big; t.len()",
+        "t = t + str(i) + big; t = t + f\"{big}\"; t.len()",
+        "let u = t; t += f\"{i}{u}\"; (t, u)",
+        "t += str(loud(1)) + { t = \"new\"; t } + str(loud(2)); t",
+        "let u = str(i) + { t = \"new\"; t } + str(t.len()) + t; (t, u)",
+        "let q = try { t += f\"{i}{1 / (i + 12)}\"; }; (q, t)",
+        "let q = try { t += str(i) + str(1 / (i + 12)); }; (q, t)",
+        "for k in 0..12 { r.text += \"ab\"; r.list[k % 2] += str(k); r.list[0] += f\"{k}{r.text}\"; } r",
+        "let s = r; r.text += str(i) + \"a\"; r.list[1] += r.text + r.list[0]; (r, s)",
+        "r.text += r.text; r.list[0] += r.list[0]; r",
+        "r.text += big + big; r.text.len()",
+        "r.list[5] += big;",
+        "let q = try { r.list[5] += str(i); }; (q, r)",
+        "m[\"k\"] += str(i); m[\"k\"] += \"a\" + str(x); m",
+        "let mut w = \"\"; for k in 0..200 { w += str(k * k * 7919) + \",\"; } w.len()",
+        "(t.len(), word.len(), big.len(), (word + big).len(), \"\".len())",
+        "[1, 2, 3].map(|k| f\"item {k}: {k * 3}\").join(\"\\n\")",
+        "[\"\"].join(\"a\") + [\"a\"].join(\"b\") + [\"\", \"\"].join(\"c\")",
+        "(\" a b \".trim(), big[5..9], word[0..1], (word + \"a\")[1..2], big.replace(\"x\", \"\"), \"aXb\".replace(\"X\", word), \"Ab\".upper(), \"aé\".find(\"é\"))",
+        "word[1..5]",
+        "\"abc\"[-1..2]",
+        "(big == big + \"\", big < word, t == word, \"a\".strip_prefix(\"a\"), \"a\".strip_suffix(\"b\"), \" 5 \".int(), \"1.5\".float())",
+        "\"a b\\nc\".words() + \"a,b\".split(\",\") + \"a\\r\\nb\".lines() + \"aé\".chars()",
+        "\"a\".split(\"\")",
+        "\"x5\".int()",
+        &format!("f\"{many}\""),
+        &format!("t += f\"{many}\"; t"),
+    ] {
+        everywhere(&format!("{data}{source}"));
+    }
+}
+
+/// How often a program calls each function of the runtime, and how many of the texts that it adds to are copied for it, because somebody
+/// else has them too
+mod counted {
+    use super::common::*;
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    use tanda_ir::abi::{find, Function, Pair, TABLE};
+    use tanda_ir::interp;
+
+    static CALLS: [AtomicUsize; TABLE.len()] = [const { AtomicUsize::new(0) }; TABLE.len()];
+    static SHARED: AtomicUsize = AtomicUsize::new(0);
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[cfg(target_arch = "x86_64")]
+    unsafe extern "sysv64-unwind" fn at<const I: usize>(context: *mut u8, a: u64, b: u64, c: u64, d: u64, e: u64) -> Pair {
+        look(I, a);
+        tanda_rt::FUNCTIONS[I](context, a, b, c, d, e)
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    unsafe extern "C-unwind" fn at<const I: usize>(context: *mut u8, a: u64, b: u64, c: u64, d: u64, e: u64) -> Pair {
+        look(I, a);
+        tanda_rt::FUNCTIONS[I](context, a, b, c, d, e)
+    }
+
+    fn look(i: usize, a: u64) {
+        CALLS[i].fetch_add(1, Relaxed);
+        if ["text_add", "text_grow"].contains(&TABLE[i].name) {
+            // SAFETY: the first argument of both is a text, whose count comes first. A count below 0 is a constant.
+            let (count, len) = unsafe { ((a as *const i64).read(), (a as *const i64).add(2).read()) };
+            SHARED.fetch_add(usize::from(count != 1 && len > 0), Relaxed);
+        }
+    }
+
+    macro_rules! table {
+        ($($i:literal)*) => { [$(at::<$i>),*] };
+    }
+
+    /// The names with how often they were called, and `shared`
+    pub fn calls(source: &str, names: &[&str]) -> Vec<usize> {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let program = compiled(source);
+        let code = lowered(&program, &program.main);
+        let table: [Function; TABLE.len()] =
+            table!(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34);
+        CALLS.iter().chain([&SHARED]).for_each(|n| n.store(0, Relaxed));
+        let host = Memory::default();
+        let checks = tanda_rt::Checks { keep: true, fail_at: None };
+        let mut run = tanda_rt::Run::new(&code.module, &code.tables, &host, &tanda_rt::Limits::default(), &checks);
+        let ir = interp::Run::new(&code.module, &table).unwrap();
+        // SAFETY: as in `common::run`.
+        let words = unsafe { ir.call(run.context(), 0, &[]) }.unwrap();
+        run.set_results(&words[1..]);
+        run.end(words[0], code.tables.types.find(&program.main.result).unwrap()).0.unwrap();
+        names.iter().map(|name| if *name == "shared" { &SHARED } else { &CALLS[find(name).unwrap() as usize] }.load(Relaxed)).collect()
+    }
+}
+
+#[test]
+fn a_number_in_a_text_is_no_text_of_its_own() {
+    let names = ["show", "text_join", "text_build", "text_add", "text_grow", "call"];
+    let calls = |body: &str| counted::calls(&format!("let mut t = \"\"; let mut n = 0; for i in 0..100 {{ {body} }} n + t.len()"), &names);
+    assert_eq!(calls("n += f\"key{i}\".len();"), [0, 0, 100, 0, 0, 0]);
+    assert_eq!(calls("n += (\"key\" + str(i) + \"b\").len();"), [0, 0, 100, 0, 0, 0]);
+    assert_eq!(calls("n += str(i).len();"), [100, 0, 0, 0, 0, 0]);
+    assert_eq!(calls("t += f\"{i},\";"), [0, 0, 0, 0, 100, 0]);
+    assert_eq!(calls("t += str(i);"), [0, 0, 0, 0, 100, 0]);
+    assert_eq!(calls("t += str(i) + \",\";"), [0, 0, 0, 0, 100, 0]);
+}
+
+/// Adding to a text that stands in a field or a list does not copy it: nobody else has it when the runtime gets it. Only the first text
+/// that comes to an empty one is the constant itself, and is copied once.
+#[test]
+fn a_text_grows_where_it_stands() {
+    let names = ["text_join", "text_add", "shared"];
+    for (data, place) in [
+        ("{text: \"\", n: 1}", "r.text"),
+        ("[\"\", \"\"]", "r[0]"),
+        ("[{a: [\"\"]}]", "r[0].a[0]"),
+        ("(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, \"\")", "r.16"),
+    ] {
+        let source = format!("let mut r = {data}; for i in 0..200 {{ {place} += \"ab\"; }} {place}.len()");
+        assert_eq!(same(&source).end, Ok("400".into()));
+        assert_eq!(counted::calls(&source, &names), [0, 200, 1], "{source}");
+    }
+}
