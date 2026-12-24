@@ -18,7 +18,7 @@ mod regs;
 
 use enc::{Asm, Label};
 use std::collections::HashMap;
-use tanda_ir::{Block, Module, Static, ASCII, ITEMS};
+use tanda_ir::{Block, Module, Op, Static, ASCII, ITEMS};
 
 /// Finished code. It works at any place in memory, as long as the constants are where `constants_at` says.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -106,20 +106,38 @@ pub fn compile(module: &Module) -> Image {
     let mut constants = Constants::new(module);
     let mut funcs = Vec::new();
     let mut blocks = Vec::new();
-    for func in &module.funcs {
+    // Functions whose address is taken get an entry as well, and the way to it stands before them (docs/ir.md, "Calling back").
+    let mut taken = vec![false; module.funcs.len()];
+    for inst in module.funcs.iter().flat_map(|f| &f.blocks).flat_map(|b| &b.insts) {
+        if let Op::Func(f) = inst.op {
+            taken[f as usize] = true;
+        }
+    }
+    for (i, func) in module.funcs.iter().enumerate() {
         asm.align(16);
+        if taken[i] {
+            asm.code.extend_from_slice(&[0xcc; 16]);
+        }
         funcs.push(asm.at());
         let info = info::look(func);
         let live = live::look(func, &info);
         let regs = regs::give(func, &info, &live);
         blocks.push(emit::function(module, func, &info, &regs, &mut asm, &mut constants));
     }
-    let mut exports = Vec::new();
-    for f in &module.exports {
-        asm.align(16);
-        exports.push(asm.at());
-        emit::stub(&module.funcs[*f as usize], *f, &mut asm);
+    let mut entries = vec![0; module.funcs.len()];
+    for f in module.exports.iter().copied().chain((0..module.funcs.len() as u32).filter(|f| taken[*f as usize])) {
+        if entries[f as usize] == 0 {
+            asm.align(16);
+            entries[f as usize] = asm.at();
+            emit::stub(&module.funcs[f as usize], f, &mut asm);
+        }
     }
+    for f in (0..module.funcs.len()).filter(|f| taken[*f]) {
+        let far = i64::from(entries[f]) - i64::from(funcs[f]);
+        let end = funcs[f] as usize;
+        asm.code[end - 8..end].copy_from_slice(&far.to_le_bytes());
+    }
+    let exports = module.exports.iter().map(|f| entries[*f as usize]).collect();
     let constants_at = asm.at().next_multiple_of(PAGE);
     asm.fill(&funcs, constants_at);
     let Constants { mut bytes, texts, tables, .. } = constants;
