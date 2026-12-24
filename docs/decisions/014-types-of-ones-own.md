@@ -59,13 +59,39 @@ processor, the lowest and highest of three runs on a busy machine, so only the s
 
 **Ordinary functions get the same,** because agents write `&mut` there as well. The call has to say `&mut` too, unless the argument is itself a `&mut` parameter: without it C030 with this repair. Before a dot it is not needed, for `&mut self` and for a first parameter with `&mut`. `mut self` and `mut n: Int` are a copy that the function can change, for `fn named(mut self, name: Str) -> Self`.
 
-**Breaking:** `fn size(xs: &mut Vec<Int>)` that changes nothing is called today with any value, and then needs a place.
+**Breaking,** and approved by the owner: `fn size(xs: &mut Vec<Int>)` that changes nothing is called today with any value, and then needs a place. The message has the repair.
 
 **A trap that is there today** becomes an error in the same step. `let mut e = &mut xs[0]; e.life -= 3;` runs and leaves `xs` as it was, because the `&mut` is dropped, and for `let e = &mut xs[0]` the repair of C030 leads there. It will say: `e` is a copy, write `xs[0].life -= 3`.
 
 **Rejected.** References: two names for one value, and with them either the rules of the borrow checker or changes at a distance, and cycles that counting never frees. Only methods that give back the new value, `p = p.hit(3)`: it is what works today, and whoever forgets the `p =` is not told. Dropping `&mut self` in silence: the change would be lost.
 
-**Not solved here.** `for e in &mut enemies { e.hit(3) }` and `match self { Thing::Enemy(e) => e.hit(3) }` are habits as strong as `&mut self`. Both stay C030, and the message says `for i in 0..enemies.len()`, or to build the case again. A name that stands for a part of a place needs a decision of its own.
+### Places in `for` and `match`
+
+```rust
+for e in &mut enemies { e.hit(3) }
+
+impl Thing {
+  fn hit(&mut self, n: Int) {
+    match self { Thing::Hero(p) => p.hit(n), Thing::Foe(e) => e.hit(n), Thing::Wall => {} }
+  }
+}
+```
+
+The same rule for a part of a place: it is lent to the name for one turn or one arm, and goes back at the end. As with a call, nothing refers to anything.
+
+- **Where.** `&mut` before a place in the head of `for`, `match`, `if let` and `while let`, where `while let` is as `loops` makes it. A place that is a `&mut` parameter as a whole, such as `self`, needs no mark. `xs.iter_mut()`, `m.values_mut()` and
+  `xs.iter_mut().enumerate()` in a `for` mean this too, and nothing longer does: `.iter_mut().filter(...)` says to put an `if` in the loop. Without the mark, a change stays C030, and the repair puts it in.
+- **Only what the body changes is lent.** When it changes no name of the pattern, all of them are copies as today, and the place can be read and assigned: `match self { State::Wait(n) => { if n == 0 { self = State::Done } } ... }`.
+- **The place is not to be touched meanwhile.** In a turn or arm that has something lent, reading or changing the place, a part of it or something around it is C030, also through a lambda that captures it. Another field of the same variable is fine. The message says: take what you need before it, or
+  `for i in 0..enemies.len()` and `enemies[i]`. So the list keeps its length, and nobody sees a hole in it. An arm that changes a name of its pattern and also wants another case gives it back: `self = match self { ... }`.
+- **`break`, `continue`, `return` and a `?` that leaves** give back what is lent, the innermost first, and then leave. **An error** gives nothing back: a `try` around it sees the turns that had ended, and this part as it was before its turn.
+- **Maps:** `for (k, v) in &mut m` lends `v`. `k` is a copy, and changing it is C030: a new key could be one that is there. A Str, a range and Json have no parts that can be lent.
+- **Patterns** are tested, and guards run, before anything is taken. A guard cannot change anything. Several names of one pattern are different parts, so all of them can be lent.
+- **Nesting** needs nothing more: `row` in `for row in &mut grid` is a variable that can change, so `for cell in &mut row` works inside.
+
+**What it costs.** For each turn or arm one move out and one back, no step of its own, and no copy of the list when nobody else has it. A `try` inside of which the place is lent keeps the old value, as for a call: the first change copies that part.
+
+**What does not hold.** A name in an `if let` that lends cannot leave its block, and there is no function that gives back a place: `enemies.get_mut(0)` and `.iter_mut().find(...)` say to find the position and write `enemies[i]`.
 
 ## 3. Type parameters
 
@@ -96,7 +122,7 @@ C023 9:1 largest needs an order for T, because of `a > b` in line 3, and Enemy h
 | The checker | A list of bounds, their names, and a repair for each one missing | Smallest: puts types in and checks again | The conditions exist. New: collect them for each function, and go round until nothing is added, because functions call each other. The list is finite, so this ends |
 | The signature says everything | Yes | No | No. The editor and `tanda check --json` can show what was found |
 
-The third row is judgment and not measured: step 7 measures it.
+The third row is judgment and not measured. The run of `bench/agents` that step 8 prepares can tell.
 
 - **Bounds are accepted and do nothing**, after `:` and in `where`: `Clone Copy Debug Default Display Eq Hash Ord PartialEq PartialOrd Send Serialize Sync` and their like. Two mean something: `F: Fn(T) -> U` makes `F` that function type. Any other name is an error that says to take a function as a parameter.
 - **Methods and fields of a T are not allowed**, not even when every use has them. C021 says: take a function, `draw: fn(T)`, and call `show(p, Player::draw)`. `T::new()` and `T::default()` get the same answer.
@@ -133,7 +159,7 @@ for t in things { t.draw(); }
 
 One line for each type and method, and C040 lists every `match` that a new type has to be added to. For one function at a time there is the parameter `draw: fn(T)`. A record of functions, `struct Drawn { draw: fn() }`, works for things that do not change: a lambda has a copy from when it was made, so it draws the old place of a player who moved.
 
-The weak side is changing a value inside of the enum: take it out of the case, change it, build the case again. That is section 2, "Not solved here", and an interface would not repair it.
+Changing a value inside of the enum is a `match self` in a method with `&mut self`, as in section 2.
 
 **Decision: later.** An interface needs a word, a table of functions in each value, rules for which file may add it, and a second answer to "what may I do with a T". It is worth it when types are open, so that a library calls code for types it does not know. No program has asked for it. `trait` and `impl Draw for Player` get a message that shows the enum. Nothing above has to change when it comes.
 
@@ -156,11 +182,12 @@ Each step has its part of `SPEC.md`, the second checker and the second interpret
 |---|---|---|
 | 1 | `impl` with `self` and without, `Self`, the habits below. `&mut self` is a clear error until step 2 | nothing |
 | 2 | `&mut self`, `&mut` and `mut` for parameters, the end of the trap | 1 |
-| 3 | Operators | 1, and 2 for `+=` |
+| 3 | Places in `for`, `match` and `if let`, and in `while let` when `loops` is there | 2 |
 | 4 | Functions with type parameters: conditions, copies, limits | nothing |
 | 5 | `struct`, `enum` and `impl` with type parameters | 1, 4, `recursive-types` |
-| 6 | The editor beyond not being wrong: completion, what was found out, rename | 1, 5 |
-| 7 | `GUIDE.md`, the description of the MCP tool, and `bench/agents` with and without them | 1 to 5 |
+| 6 | Operators | 1, and 2 for `+=` |
+| 7 | The editor beyond not being wrong: completion, what was found out, rename | 1, 5 |
+| 8 | `GUIDE.md` and the description of the MCP tool. `bench/agents` with and without them is prepared, and the owner decides when it runs | 1 to 6 |
 
 **A short program pays nothing.** Without `impl` and `<T>` it gives the same instructions and steps as before, which a test compares, and no pass runs for it. The description of the tool may not grow: "No traits, impl" makes room.
 
@@ -174,6 +201,6 @@ A quote begins a lifetime only in a type, after `&` or between `<` and `>`, beca
 
 ## What would change this
 
-- Agents who write `for e in &mut xs` or change inside of a `match` more often than `&mut self`: then places in patterns come before step 3.
+- Programs that need the place while a part of it is lent, such as enemies that look at each other: then reading it could give the old value.
 - A program whose copies pass the limit, or start slowly because of them: then the interpreter shares them.
 - A library that has to call methods of types it does not know: section 5.
