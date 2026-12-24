@@ -3,7 +3,7 @@ mod common;
 use common::*;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
-use tanda_core::hir::{Expr, ExprKind, Func, Part, Pat, Step};
+use tanda_core::hir::{Expr, ExprKind, Func, Lent, Part, Pat, Step};
 use tanda_core::{Error, Type, Value};
 use tanda_vm::{run, run_test, Limits};
 
@@ -775,4 +775,20 @@ fn big_literals_and_wrong_programs() {
     assert_eq!(code(eval(1, vec![set(0, text("x")), bin(Add, i(0), i(0))])), "R009");
     assert_eq!(code(eval(100_000, vec![int(1)])), "R009");
     assert_eq!(code(eval(0, vec![call(5, vec![], Int)])), "R009");
+}
+
+/// The end of a `Within` finds its place again, so the body may read the key but not take it.
+#[test]
+fn the_steps_of_a_lent_place_stay() {
+    let ty = map_of(Str, li());
+    let body = block(vec![assign(2, vec![], None, nums(&[7])), set(3, v(1, Str)), unit()]);
+    let one = Lent { slot: 2, ty: li(), place: place(0, vec![Step::Index(v(1, Str))]) };
+    let items = vec![
+        set(0, map(Str, li(), vec![(text("a"), nums(&[1]))])),
+        set(1, lib("str.upper", vec![text("a")], Str)),
+        change("map.insert", 0, vec![], vec![v(1, Str), nums(&[2])], Unit),
+        e(ExprKind::Within { parts: vec![one], body: Box::new(body) }, Unit),
+        v(0, ty),
+    ];
+    assert_eq!(shown(4, items), "{\"a\": [1], \"A\": [7]}");
 }

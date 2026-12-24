@@ -135,7 +135,11 @@ impl<'e> Info<'e> {
                     self.types[one.slot as usize] = Some(&one.ty);
                 }
                 self.walk(body);
-                parts.iter().for_each(|one| self.change(one.place.slot as usize));
+                for one in parts {
+                    // Its end finds the place again, so a read of a step in the body is not the last one.
+                    self.steps(&one.place);
+                    self.change(one.place.slot as usize);
+                }
             }
             ExprKind::Lambda(lambda) => lambda.captures.iter().for_each(|slot| self.last[*slot as usize] = null()),
             ExprKind::While(cond, body) => self.inside(|me| {
