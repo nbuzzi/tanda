@@ -87,7 +87,8 @@ or already when the program is loaded. A thread of Rust has 2 MB when nothing el
 
 ## What it guarantees
 
-- A value reaches a function only when it fits the type of the parameter. A wrong one is error R004, with the place in it, and nothing runs.
+- A value reaches a function only when it fits the type of the parameter. A wrong one is error R004, with the place in it, and nothing runs. Every value that a function gave back fits again. Looking at the arguments takes no steps; it goes through each part once,
+  and stops after `limits.seconds`.
 - After any error the same `Caller` can be called again, and nothing of the failed call remains: no memory, no change in the host, no count.
 - Many calls do not need more memory than a few. The tests call a function 200,000 times and look, and ten million times when somebody asks for it.
 - The result, the errors with their places, and the steps are those of the command `tanda` for the same program. The only differences are the two limits that belong to the stack: on `par_map` inside of `par_map`, and on types inside of each other.

@@ -1,0 +1,99 @@
+//! What comes in from outside: values that the program made itself, values with shared parts, the answers of a host, and its panics.
+use std::sync::Arc;
+use std::time::Instant;
+use tanda_embed::{Caller, Change, Error, Host, Limits, Need, Nothing, Program, Type, Value};
+
+fn load(source: &str) -> Program {
+    Program::load(source).unwrap_or_else(|errors| panic!("{}", errors[0].render(source)))
+}
+
+/// What `make` gives back has to be good for a function that takes the same type.
+#[test]
+fn a_value_of_the_program_comes_in_again() {
+    for (ty, source) in [
+        ("Q", "struct P { a: Int }\nstruct Q { a: Int }\nfn plain(r: {a: Int}) -> {a: Int} { r }\nfn make() -> Q { plain(P { a: 1 }) }"),
+        (
+            "Q",
+            "struct Q { status: Int, body: Str, headers: {Str: Str} }
+fn plain(r: {status: Int, body: Str, headers: {Str: Str}}) -> {status: Int, body: Str, headers: {Str: Str}} { r }
+fn make() -> Q { plain(get(\"http://x\")) }\nneeds net",
+        ),
+        ("Json", "fn make() -> Json { let o = \"[\".repeat(128); let c = \"]\".repeat(128); f\"x: &a {o}{c}\\ny: {o}*a{c}\".yaml() }"),
+        (
+            "Json",
+            "fn deep(n: Int) -> Json { let e: [Int] = []; let mut j: Json = e; for i in 1..n { j = [j]; } j }
+fn make() -> Json { let a: {j: Option<Json>} = {j: Some(deep(255))}; a }",
+        ),
+    ] {
+        let program = load(&format!("{source}\nfn take(x: {ty}) -> Int {{ 1 }}"));
+        let mut caller = Caller::new(&program, Limits::default());
+        let names = ["status", "body", "headers"].map(Arc::from).into();
+        let fields = vec![Value::Int(200), Value::str(""), Value::Map(Arc::default())];
+        let answer = Value::Record(Arc::new(tanda_core::value::Record { name: Some("Resp".into()), names, fields }));
+        let made = caller.call(&program.function("make", &format!("fn() -> {ty}")).unwrap(), [], &Answers(|_| Ok(answer.clone())));
+        // Where it is too deep it is refused where it is made, and not later.
+        let Ok(value) = made else {
+            assert_eq!(made.unwrap_err().code, "R009", "{source}");
+            continue;
+        };
+        let end = caller.call(&program.function("take", &format!("fn({ty}) -> Int")).unwrap(), [value], &Nothing);
+        assert_eq!(end, Ok(Value::Int(1)), "{source}");
+    }
+}
+
+/// Looking at them again for each place where they are would take 2^60 times as long.
+#[test]
+fn parts_that_are_there_many_times_are_looked_at_once() {
+    let n = 60;
+    let last = n - 1;
+    let structs: String = (1..n)
+        .map(|i| format!("struct S{i} {{ a: S{0}, b: S{0} }}\nfn s{i}() -> S{i} {{ let s = s{0}(); S{i} {{ a: s, b: s }} }}\n", i - 1))
+        .collect();
+    let enums: String = (1..n).map(|i| format!("enum E{i} {{ A, B(E{0}, E{0}) }}\n", i - 1)).collect();
+    let source = format!(
+        "struct S0 {{ n: Int }}\nfn s0() -> S0 {{ S0 {{ n: 1 }} }}\n{structs}enum E0 {{ A, B(Int) }}\n{enums}
+fn data() -> Json {{ let mut a: Json = [1]; for i in 0..200 {{ a = [a, a]; }} a }}
+fn s(x: S{last}) -> Int {{ 1 }}\nfn e(x: E{last}) -> Int {{ 1 }}\nfn j(x: Json) -> Int {{ 1 }}\nfn list(x: [Json]) -> Int {{ 1 }}"
+    );
+    let (program, other) = (load(&source), load(&source));
+    let mut caller = Caller::new(&program, Limits::default());
+    let mut made = |name: &str, ty: &str| caller.call(&program.function(name, &format!("fn() -> {ty}")).unwrap(), [], &Nothing).unwrap();
+    let (s, data) = (made(&format!("s{last}"), &format!("S{last}")), made("data", "Json"));
+    // An enum of another load of the same program has the same form, and that is found out once for each enum.
+    let e = other.variant(&format!("E{last}"), "A", []).unwrap();
+    let start = Instant::now();
+    for (name, ty, value) in [
+        ("s", &*format!("S{last}"), s),
+        ("e", &*format!("E{last}"), e),
+        ("j", "Json", data.clone()),
+        ("list", "[Json]", Value::list(vec![data; 1000])),
+    ] {
+        let end = caller.call(&program.function(name, &format!("fn({ty}) -> Int")).unwrap(), [value], &Nothing);
+        assert_eq!(end, Ok(Value::Int(1)), "{name}");
+    }
+    assert!(start.elapsed().as_secs() < 20);
+}
+
+/// Gives the answer that somebody wants.
+struct Answers<F: Fn(&str) -> Result<Value, Error> + Send + Sync>(F);
+
+impl<F: Fn(&str) -> Result<Value, Error> + Send + Sync> Host for Answers<F> {
+    fn call(&self, name: &str, _: &[Value], _: &[Type]) -> Result<Value, Error> {
+        (self.0)(name)
+    }
+    fn declare(&self, _: &[Need]) -> Result<(), Error> {
+        Ok(())
+    }
+    fn savepoint(&self) -> usize {
+        (self.0)("savepoint").map_or(1, |_| 0)
+    }
+    fn rollback(&self, _: usize) -> Result<(), Error> {
+        (self.0)("rollback").map(drop)
+    }
+    fn commit(&self) -> Result<Vec<Change>, Error> {
+        Ok(vec![])
+    }
+    fn print(&self, line: &str) {
+        drop((self.0)(line));
+    }
+}

@@ -7,12 +7,13 @@ mod values;
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use tanda_core::closest;
+use tanda_core::types::RECORDS;
 use tanda_core::value::{EnumValue, Record};
-use tanda_core::{closest, Change};
 use tanda_vm::{Compiled, Machine};
 use values::{check, Names, Struct};
 
-pub use tanda_core::{Diag, Error, Host, Need, Span, Type, Value};
+pub use tanda_core::{Change, Diag, Error, Host, Need, Span, Type, Value};
 pub use tanda_vm::Limits;
 
 /// The stack that a thread has to have left when it calls something here, in bytes. The deepest data that the limits allow needs a part of
@@ -102,7 +103,7 @@ impl Program {
         }
         let record = Record { name: shape.name.clone(), names: names.clone(), fields: values.into_iter().flatten().collect() };
         let value = Value::Record(Arc::new(record));
-        check(&value, &Type::Record(shape.clone()), &Limits::default()).map_err(|wrong| wrong.error(name))?;
+        check(&value, &Type::Record(shape.clone()), &self.0.names, &Limits::default()).map_err(|wrong| wrong.error(name))?;
         Ok(value)
     }
 
@@ -114,7 +115,7 @@ impl Program {
         let place = of.variants.iter().position(|(n, _)| **n == *variant);
         let place = place.ok_or_else(|| Error::new("C020", format!("{name} has no {variant}")))?;
         let value = Value::Enum(Arc::new(EnumValue { of: of.clone(), variant: place as u32, args: args.into_iter().collect() }));
-        check(&value, &Type::Enum(of.clone()), &Limits::default()).map_err(|wrong| wrong.error(name))?;
+        check(&value, &Type::Enum(of.clone()), &self.0.names, &Limits::default()).map_err(|wrong| wrong.error(name))?;
         Ok(value)
     }
 }
@@ -123,7 +124,8 @@ fn load(source: &str) -> Result<Program, Vec<Diag>> {
     let tree = tanda_syntax::parse(source)?;
     let program = tanda_check::check(&tree, source)?;
     let code = Compiled::new(&program).map_err(|e| vec![Diag::new(e.code, e.span.unwrap_or_default(), e.msg)])?;
-    let mut names = Names { records: HashMap::new(), enums: HashMap::new() };
+    let structs = tree.structs.iter().map(|s| s.name.text.clone()).chain(RECORDS.iter().map(|(name, _)| name.to_string()));
+    let mut names = Names { structs: structs.collect(), records: HashMap::new(), enums: HashMap::new() };
     let mut funcs = vec![];
     for f in program.funcs {
         let mut closed = false;
@@ -192,7 +194,7 @@ impl Caller {
             return Err(Error::new("R004", format!("{} takes {most} arguments, found {found}", known.name)));
         }
         for (i, (arg, ty)) in self.args.iter().zip(&known.params).enumerate() {
-            if let Err(wrong) = check(arg, ty, &self.limits) {
+            if let Err(wrong) = check(arg, ty, &self.program.names, &self.limits) {
                 self.args.clear();
                 return Err(wrong.error(&format!("argument {} of {}", i + 1, known.name)));
             }
