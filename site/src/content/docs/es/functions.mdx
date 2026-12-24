@@ -340,6 +340,7 @@ at
 
 - Decide el tipo de la izquierda: escribí `v * 2.0` y no `2.0 * v`. Un tipo tiene un solo `mul`.
 - La función recibe `self` y devuelve el valor nuevo. Una con `&mut self`, como el `add` de una bolsa, no es un operador.
+- `w.pos += v`, en un campo o un elemento con una lista larga, copia la lista cada vez, y también una variable de antes de un `try` dentro de él. Fuera de un `try`, un método con `&mut self` no copia nada.
 - `==` siempre compara contenidos, y los registros no tienen orden: ordenalos con `sort_by`.
 - `impl Add for Vec2 { type Output = Vec2; ... }`, como en Rust, significa lo mismo que `impl Vec2 { ... }`.
 

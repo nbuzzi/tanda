@@ -340,6 +340,7 @@ at
 
 - The type on the left decides: write `v * 2.0` and not `2.0 * v`. A type has one `mul`.
 - The function takes `self` and gives back the new value. One with `&mut self`, such as `add` of a bag, is no operator.
+- `w.pos += v`, on a field or an item with a long list in it, copies the list each time, and so does a variable from before a `try` inside of it. Outside of a `try`, a method with `&mut self` copies nothing.
 - `==` always compares contents, and records have no order: sort them with `sort_by`.
 - `impl Add for Vec2 { type Output = Vec2; ... }`, as in Rust, means the same as `impl Vec2 { ... }`.
 
