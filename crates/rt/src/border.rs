@@ -198,6 +198,8 @@ pub unsafe fn write(c: &mut Context, ty: Ty, value: &Value, to: *mut u8) -> Resu
         };
         if done.is_err() {
             memory::release_value(&mut c.heap, types, ty, to);
+            // What this value is a part of is released next, and must not find it again.
+            to.write_bytes(0, types.get(ty).size as usize);
         }
         done
     }
