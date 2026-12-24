@@ -40,14 +40,16 @@ enemies[i].hit(3);
 **The rule:** the place lends its value for the call. The function works on it as on a variable of its own, and when it returns, the place has the new value. There is no reference, so changing one variable still never changes another. Only the place that the call names changes.
 
 - The place is a `let mut` variable, or `self` or a parameter with `&mut`, with fields and indexes behind it. Anything else is C030 or C031 as for `push`, with the same repairs. A type that would need a conversion, such as Int for a `&mut Float`, is C023.
-- **Order.** The indexes of the place and the arguments are evaluated from left to right, then the value is taken. So `p.hit(p.life)` works, and an index that is not there is R002 before the function begins.
+- **Order.** The indexes of the place and the arguments are evaluated from left to right. Then the place is looked for, right before its value is taken, because an argument can change the list: after `xs[2].hit(xs.pop().or(0))` there may be no `xs[2]`, and that is R002 before the function begins. The same for the key of a map.
 - **Twice in one call:** `xs[0].swap(&mut xs[1])` is C030, because two indexes can be the same. `self.at.move_by(&mut self.speed)` is fine: the two paths part at a field.
 - **An error** in the function leaves the old value in the place. This can only be seen after a `try` around the call in the same function: everywhere else the variable is gone with the error. `return` and a `?` that leaves the function give the value back as it is then.
 - **A lambda** that captured the variable has its copy from before, and cannot call such a method on it: C031. So inside of `par_map` a function can change its own variables and nothing outside.
 - **Contracts.** `requires` sees the old value and `ensures` the new one. Neither may call something that changes: C030.
 - **As a value,** `xs.map(Player::hit)` or `fn(&mut World)`: C030. A function value gets copies, and the change would be lost.
 
-**What it costs.** One step, as any call. The value is moved out and back, so a list in it is not copied when nobody else has it. Inside of a `try` that began after the variable, the old value has to be kept, and the first change copies as after any other sharing.
+**What it costs.** One step, as any call. The value is moved out and back, so a list in it is not copied when nobody else has it. Inside of a `try` that began after the variable, the old value has to be kept, and the first change copies as after any other sharing. A copy counts no steps and has no place of its own in an error: the two engines share values differently. Only R009 for memory can come from it.
+
+**What is promised** is the meaning: when the function fails, the place has the value from before. How that is done is not promised. Keeping the old value is the simplest way, and a list of what to undo can take its place later without any program noticing.
 
 Tried with today's machine and `enemies[i] = hit(enemies[i], 3)`, 20,000 calls on 10 enemies that each have a list and change one item of it. The second row takes the value out by hand, with an empty enemy in its place meanwhile. Seconds of the
 processor, the lowest and highest of three runs on a busy machine, so only the shape counts:
@@ -88,6 +90,8 @@ The same rule for a part of a place: it is lent to the name for one turn or one 
 - **Maps:** `for (k, v) in &mut m` lends `v`. `k` is a copy, and changing it is C030: a new key could be one that is there. A Str, a range and Json have no parts that can be lent.
 - **Patterns** are tested, and guards run, before anything is taken. A guard cannot change anything. Several names of one pattern are different parts, so all of them can be lent.
 - **Nesting** needs nothing more: `row` in `for row in &mut grid` is a variable that can change, so `for cell in &mut row` works inside.
+
+**Lent for a turn, or for the whole loop?** Lending the whole list once would mean one move instead of one for each item, and an error would undo the turns that had ended too. It was not taken: a loop with `enemies[i]` keeps the ended turns, and the two should do the same. Inside of a `try` it would also have to keep the whole list, where now only the item of this turn is kept. What the body may touch is the same in both.
 
 **What it costs.** For each turn or arm one move out and one back, no step of its own, and no copy of the list when nobody else has it. A `try` inside of which the place is lent keeps the old value, as for a call: the first change copies that part.
 
