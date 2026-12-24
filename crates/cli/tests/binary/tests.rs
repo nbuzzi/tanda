@@ -127,6 +127,7 @@ fn a_folder_and_several_files() {
     for args in [
         &["test", "."][..],
         &["test", "lib"],
+        &["test", ".", "lib", "./main.tanda"],
         &["test", "lib/price.tanda", "lib/shop.tanda"],
         &["test", "main.tanda", "lib", "lib/price.tanda"],
     ] {
@@ -148,6 +149,8 @@ fn a_folder_and_several_files() {
         all.out
     );
     assert!(all.out.ends_with("\n0 passed, 3 failed\n"), "{}", all.out);
+
+    assert_eq!(tanda(root, &["test", "."]).out, all.out);
 
     // A file that is refused does not hide the others.
     put(root, "lib/a.tanda", "let x: Int = \"\";\n");

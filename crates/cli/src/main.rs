@@ -225,6 +225,12 @@ fn to_test(from: &[Source]) -> Result<Vec<(Option<String>, Script)>, Stop> {
             Source::File(path) => these.push(path.clone()),
             other => out.push((Some("-".into()), source(other)?)),
         }
+        // `./lib/a.tanda` is `lib/a.tanda`.
+        for path in &mut these {
+            if let Ok(short) = path.strip_prefix(".") {
+                *path = short.to_path_buf();
+            }
+        }
         these.retain(|path| !files.contains(path));
         files.append(&mut these);
     }
