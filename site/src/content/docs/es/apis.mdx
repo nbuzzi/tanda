@@ -11,7 +11,10 @@ Después de esta página podés escribir un programa que consulta una API web, c
 
 ## Un servidor para probar
 
-Los programas de esta página le piden pedidos de una tienda a este servidor chico. Necesita Node.js y nada más:
+Los programas de esta página consultan los pedidos de una tienda en este servidor chico. Necesita Node.js y nada más:
+
+<details>
+<summary>El servidor entero, server.mjs</summary>
 
 ```js title="server.mjs"
 import { createServer } from "node:http";
@@ -46,13 +49,15 @@ createServer(async (request, response) => {
 }).listen(process.env.PORT ?? 8787);
 ```
 
+</details>
+
 Inicialo con `node server.mjs`. Un programa solo llega a un servidor que declara y que vos permitís:
 
 ```sh
 tanda --allow-net=localhost:8787 orders.tanda
 ```
 
-Todos los programas que siguen se ejecutaron contra este servidor, y lo que ves debajo de cada uno es lo que mostró. <When closed>El [playground](/es/playground/) no tiene red, así que estos son los que no podés probar ahí.</When>
+Los programas que lo consultan se ejecutaron contra este servidor, y lo que ves debajo de cada uno es lo que mostró. <When closed>El [playground](/es/playground/) no tiene red, así que estos son los que no podés probar ahí.</When>
 
 ## Preguntar y recibir registros
 

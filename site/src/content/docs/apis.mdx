@@ -13,6 +13,9 @@ After this page you can write a program that asks a web API, trusts what it answ
 
 The programs of this page ask this small server for orders. It needs Node.js and nothing else:
 
+<details>
+<summary>The whole server, server.mjs</summary>
+
 ```js title="server.mjs"
 import { createServer } from "node:http";
 
@@ -46,13 +49,15 @@ createServer(async (request, response) => {
 }).listen(process.env.PORT ?? 8787);
 ```
 
+</details>
+
 Start it with `node server.mjs`. A program may only reach a host that it declares and that you allow:
 
 ```sh
 tanda --allow-net=localhost:8787 orders.tanda
 ```
 
-Every program below was run against this server, and what you see under it is what it printed. <When closed>The [playground](/playground/) has no network, so these are the ones that you cannot try there.</When>
+The programs that ask it were run against this server, and what you see under each one is what it printed. <When closed>The [playground](/playground/) has no network, so these are the ones that you cannot try there.</When>
 
 ## Ask, and get records
 
