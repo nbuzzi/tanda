@@ -59,6 +59,7 @@ fn work(kind: Int) -> Int {
       let tables = (1..81).map(|n| "[[" + "a.".repeat(n - 1) + "a]]\n").join("");
       match try { (tables + ("b.".repeat(49) + "b = {").repeat(5) + "b.b.b.b.b = 1" + "}".repeat(5)).toml::<Json>() } { Ok(_) => 0, Err(e) => e.len() }
     },
+    31 => broken_toml("a = " + "[".repeat(81) + "{x = 1 ]" + "]".repeat(80) + "\n= {", " = {"),
     _ => 0,
   }
 }
@@ -90,7 +91,7 @@ fn on_the_promised_stack(work: impl FnOnce() + Send) {
     });
 }
 
-const KINDS: i64 = 31;
+const KINDS: i64 = 32;
 /// `par_map` inside of `par_map`
 const MAPS: i64 = 8;
 

@@ -1033,10 +1033,11 @@ fn toml_with_dates_as_text() {
     for text in [lists(80), key(80), format!("[{}]", names(80))] {
         assert!(toml(&text).is_ok(), "{text}");
     }
-    for text in [lists(81), key(81), key(82), format!("[{}]", names(90))] {
+    for text in [lists(81), key(81), key(82), format!("[{}]", names(90)), "a = [".repeat(5000)] {
         assert_eq!(error("str.toml", &[s(&text)]), own, "{text}");
     }
-    assert_eq!(error("str.toml", &[s(&"a = [".repeat(5000))]), all);
+    // Ordinary text is no long key.
+    assert!(error("str.toml", &[s(&"word\n".repeat(300))]).starts_with("R004 TOML 1:"));
     // Each `{` with its key of 50 names makes 50 levels, and a header comes on top.
     let tables = |n: usize, last: usize| format!("{}{}{}", format!("{} = {{", names(50)).repeat(n), key(last), "}".repeat(n));
     let below = |header: usize| format!("[{}]\n{}", names(header), tables(4, 1));

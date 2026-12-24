@@ -4,16 +4,25 @@ use std::sync::Arc;
 use tanda_core::value::{Key, MAX_LEVELS};
 use tanda_core::{Error, Value};
 use toml_parser::decoder::Encoding;
-use toml_parser::parser::{parse_document, EventReceiver, RecursionGuard};
+use toml_parser::parser::{parse_document, EventReceiver};
 use toml_parser::{ErrorSink, Source, Span};
+
+/// How many brackets `toml` takes inside of each other, and how many names in one key
+const MAX_NESTED: usize = 80;
 
 pub fn read(text: &str) -> Result<Value, Error> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    if levels(text) > MAX_LEVELS {
-        return Err(too_deep());
+    match levels(text) {
+        None => return Err(too_nested()),
+        Some(levels) if levels > MAX_LEVELS => return Err(too_deep()),
+        Some(_) => {}
     }
     let table: toml::Table = toml::from_str(text).map_err(|e| problem(text, &e))?;
     data(toml::Value::Table(table), 1)
+}
+
+fn too_nested() -> Error {
+    Error::new("R009", format!("TOML nested deeper than {MAX_NESTED} levels in one value or one key"))
 }
 
 fn too_deep() -> Error {
@@ -24,15 +33,17 @@ fn too_deep() -> Error {
 /// the names in a key, so with both a short text makes thousands of levels, and it calls itself for each of them when it lets go of them,
 /// also when it refuses the text. So this has to be known before. It counts what that parser builds from, the events, and not what is
 /// written: after a mistake they are not what one would expect. For a text without mistakes it is exact, and never less than what is built.
-fn levels(text: &str) -> usize {
+///
+/// None for a text that goes past `MAX_NESTED`, which `toml` refuses too. It skips what is inside of the bracket that is one too many, so
+/// from there on the events here would not be the same. This limit holds also where a program turns the ones of `toml` off, with a feature
+/// of that crate.
+fn levels(text: &str) -> Option<usize> {
     let mut levels = Levels::default();
-    // Not the limit of `toml`, which a program can turn off with a feature of that crate.
-    let mut guard = RecursionGuard::new(&mut levels, MAX_LEVELS as u32);
-    parse_document(&Source::new(text).lex().into_vec(), &mut guard, &mut ());
+    parse_document(&Source::new(text).lex().into_vec(), &mut levels, &mut ());
     while !levels.around.is_empty() {
         levels.close();
     }
-    levels.here.levels()
+    (!levels.refused).then(|| levels.here.levels())
 }
 
 #[derive(Default)]
@@ -41,6 +52,8 @@ struct Levels {
     here: Open,
     /// The next name belongs to the key before it.
     dotted: bool,
+    /// There were too many brackets or names.
+    refused: bool,
 }
 
 /// A table or an array that is not closed yet
@@ -66,9 +79,11 @@ impl Open {
 }
 
 impl Levels {
+    /// Whether the parser goes into it: it calls itself for each.
     fn open(&mut self) -> bool {
         self.around.push(std::mem::take(&mut self.here));
-        true
+        self.refused |= self.around.len() > MAX_NESTED;
+        !self.refused
     }
 
     fn close(&mut self) {
@@ -100,6 +115,7 @@ impl EventReceiver for Levels {
         if std::mem::take(&mut self.dotted) {
             self.here.names += 1;
             self.here.path = self.here.path.max(self.here.names);
+            self.refused |= self.here.names >= MAX_NESTED;
             return;
         }
         // Between lines there is no separator.
@@ -128,9 +144,9 @@ impl EventReceiver for Levels {
 }
 
 fn problem(text: &str, error: &toml::de::Error) -> Error {
-    // Its own limits, for brackets and for the names in a key
-    if ["cannot recurse further; max recursion depth met", "recursion limit"].contains(&error.message()) {
-        return Error::new("R009", "TOML nested deeper than 80 levels in one value or one key");
+    // It adds the names of all keys up to the next `=`, which only a text with mistakes has.
+    if error.message() == "cannot recurse further; max recursion depth met" {
+        return too_nested();
     }
     let place = error.span().map_or(String::new(), |span| {
         let (line, column) = tanda_core::Span::new(span.start, span.end).place(text);
@@ -164,8 +180,8 @@ mod tests {
     use toml::de::{DeTable, DeValue};
     use toml_parser::parser::{Event, EventKind};
 
-    /// How deep is what `toml` builds from a text, also from one that it refuses, and whether it takes it.
-    fn built(text: &str) -> (usize, bool) {
+    /// How deep is what `toml` builds from a text, also from one that it refuses, and why.
+    fn built(text: &str) -> (usize, Vec<toml::de::Error>) {
         let (table, errors) = DeTable::parse_recoverable(text);
         let mut deepest = 1;
         let mut left: Vec<(&DeValue, usize)> = table.get_ref().values().map(|v| (v.get_ref(), 2)).collect();
@@ -177,7 +193,23 @@ mod tests {
             }
             deepest = deepest.max(depth);
         }
-        (deepest, errors.is_empty())
+        (deepest, errors)
+    }
+
+    /// Compares the count with what `toml` builds with its own limits. `above` is for a header, which is not counted. Returns how deep it is,
+    /// or None if it is refused before.
+    fn check(text: &str, above: usize) -> Option<usize> {
+        let (found, errors) = built(text);
+        let fine = errors.is_empty();
+        let Some(levels) = levels(text) else {
+            assert!(!fine, "refused, but `toml` takes it: {text:?}");
+            return None;
+        };
+        assert!(levels + above >= found, "{levels} < {found}: {text:?}");
+        assert!(!fine || above > 0 || levels == found, "{levels} and {found}: {text:?}");
+        // No key is left that `toml` finds too long.
+        assert!(errors.iter().all(|error| error.message() != "recursion limit"), "{text:?}");
+        Some(found)
     }
 
     fn random() -> impl FnMut(usize) -> usize {
@@ -217,8 +249,38 @@ mod tests {
             ];
             for between in between {
                 let text = format!("a = {{{}a = 1{}", format!("{key}{between}").repeat(78), "}".repeat(79));
-                let (levels, (found, _)) = (levels(&text), built(&text));
-                assert!(levels >= found, "{between:?}: {levels} < {found}");
+                // With two brackets each, 78 of them are too many.
+                assert_eq!(check(&text, 0).is_none(), between.ends_with("[{"), "{between:?}");
+            }
+        });
+    }
+
+    /// `toml` skips what is inside of the bracket that it refuses, so a mistake in there closes other brackets for it.
+    #[test]
+    fn past_the_limits_it_is_refused() {
+        with_much_stack(|| {
+            let key = vec!["k"; 79].join(".");
+            // How many brackets each has inside
+            for (inside, more) in [("{x = 1 ]", 1), ("{x = 1 }]", 1), ("[1 }", 1), ("{x = [ }", 2), ("1 }", 0), ("]", 0)] {
+                for brackets in [1, 78, 79, 80, 81, 82, 256, 257] {
+                    let (open, close) = ("[".repeat(brackets), "]".repeat(brackets - 1));
+                    let text = format!("a = {open}{inside}{close}\n= {{{}a = 1{}", format!("{key} = {{").repeat(78), "}".repeat(79));
+                    let found = check(&text, 0);
+                    assert!(brackets + more <= 80 || found.is_none(), "{brackets} {inside}: {found:?}");
+                }
+            }
+            for names in [79, 80, 81, 82, 83, 257] {
+                let key = vec!["k"; names].join(".");
+                for text in
+                    [format!("{key} = 1"), format!("a = {{{key} = 1}}"), format!("a = [{{{key} {{"), format!("[{key}]"), format!("[[{key}")]
+                {
+                    assert_eq!(check(&text, 162).is_some(), names <= 80, "{names}: {text}");
+                }
+            }
+            // Many keys without a value are not one long key.
+            for text in ["word\n", "word ", "word.\n", "a.b.c {", "[a.b.c\n"] {
+                assert!(text.contains('{') || check(&text.repeat(300), 162).is_some(), "{text:?}");
+                assert!(check(&text.repeat(80), 162).is_some(), "{text:?}");
             }
         });
     }
@@ -284,10 +346,22 @@ mod tests {
         }
         with_much_stack(|| {
             let mut random = random();
-            let (mut deep, mut names) = (0, 0);
+            let (mut deep, mut refused, mut names) = (0, 0, 0);
             for round in 0..40_000 {
                 let [start, piece, end] = [8, 10, 12].map(|most| some(&mut random, &mut names, most));
-                let text = if round % 4 == 0 {
+                let text = if round % 40 == 1 {
+                    // About as many brackets or names as `toml` takes, mistakes inside of them, and then what would be thousands of levels
+                    let near = 70 + random(20);
+                    let first = match random(3) {
+                        0 => ["[", "{a = ", "[{a = ", "{a.b = ["][random(4)].repeat(near / [1, 1, 2, 2][random(4)]),
+                        1 => vec!["a"; near].join("."),
+                        _ => format!("{}{{{} = ", "[".repeat(near), vec!["a"; 70 + random(20)].join(".")),
+                    };
+                    let close = ["]", "}", "}]", "]}", ""][random(5)].repeat(near - random(4));
+                    let (key, open) = (vec!["a"; 1 + random(85)].join("."), [" = {", " {", "\n= {", " = [{"][random(4)]);
+                    let again = format!("{key}{open}").repeat(random(85));
+                    format!("a = {first}{piece}{close}{}{again}{end}", ["\n= {", "\nb = {", ", = {", "{"][random(4)])
+                } else if round % 4 == 0 {
                     // A key, anything, and what opens the next level
                     let (key, open) = (vec!["a"; 1 + random(12)].join("."), ["{", "= {", "= [", "= [{", "\n= {"][random(5)]);
                     let noise = some(&mut random, &mut names, 4);
@@ -301,14 +375,13 @@ mod tests {
                     &mut |event: Event| header |= matches!(event.kind(), EventKind::StdTableOpen | EventKind::ArrayTableOpen),
                     &mut (),
                 );
-                let (levels, (found, fine)) = (levels(&text), built(&text));
                 // Each name in a header can be a table in a list.
-                let above = if header { 162 } else { 0 };
-                assert!(levels + above >= found, "{levels} < {found}: {text:?}");
-                assert!(!fine || header || levels == found, "{levels} and {found}: {text:?}");
-                deep += usize::from(found > 80);
+                match check(&text, if header { 162 } else { 0 }) {
+                    Some(found) => deep += usize::from(found > 80),
+                    None => refused += 1,
+                }
             }
-            assert!(deep > 500, "{deep}");
+            assert!(deep > 500 && refused > 300, "{deep} {refused}");
         });
     }
 
@@ -334,9 +407,8 @@ mod tests {
             for _ in 0..5000 {
                 let values: Vec<String> = (0..random(4)).map(|_| value(&mut random, 9)).collect();
                 let text = keys(&mut random, &values).join("\n");
-                let (found, fine) = built(&text);
-                assert!(fine && levels(&text) == found, "{} and {found}, {fine}: {text}", levels(&text));
-                deepest = deepest.max(found);
+                assert!(built(&text).1.is_empty(), "{text}");
+                deepest = deepest.max(check(&text, 0).unwrap());
             }
             assert!(deepest > 30, "{deepest}");
         });
