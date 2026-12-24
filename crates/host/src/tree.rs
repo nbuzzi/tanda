@@ -79,17 +79,73 @@ enum Event {
     Set(PathBuf, Option<Node>),
     /// The changes were written for a program to see them.
     Flush {
-        nodes: BTreeMap<PathBuf, Node>,
+        nodes: Nodes,
         base: HashMap<PathBuf, Seal>,
         entries: Vec<Entry>,
         raws: Vec<Raw>,
     },
 }
 
+/// What the program has put or removed, by the key of its path.
+///
+/// Nearly every question is about a path that has nothing of the program at it or above it. Comparing paths to find that out in a
+/// sorted map costs much more than the answer is worth, so two cheaper things are asked first: how many names the paths have that
+/// came in, because a path with another number is not here, and their keys alone.
+#[derive(Default)]
+struct Nodes {
+    all: BTreeMap<PathBuf, Node>,
+    keys: HashSet<PathBuf>,
+    /// Bit n for a path of n names, and the last bit for all longer ones. A path that went away leaves its bit.
+    depths: u128,
+}
+
+impl std::ops::Deref for Nodes {
+    type Target = BTreeMap<PathBuf, Node>;
+    fn deref(&self) -> &Self::Target {
+        &self.all
+    }
+}
+
+impl Nodes {
+    fn may_have(&self, depth: usize) -> bool {
+        self.depths & (1 << depth.min(127)) != 0
+    }
+    fn has(&self, path: &Path, depth: usize) -> bool {
+        self.may_have(depth) && self.keys.contains(&*key(path))
+    }
+    /// What is at this path.
+    fn at(&self, path: &Path) -> Option<&Node> {
+        match !self.all.is_empty() && self.has(path, path.components().count()) {
+            true => self.all.get(&*key(path)),
+            false => None,
+        }
+    }
+    /// The closest folder above this path that has something, or with `itself` also the path.
+    fn above<'a>(&self, path: &'a Path, itself: bool) -> Option<&'a Path> {
+        if self.all.is_empty() {
+            return None;
+        }
+        // Each step up has one name less.
+        let depths = (0..=path.components().count()).rev();
+        let mut steps = path.ancestors().zip(depths).skip(usize::from(!itself));
+        steps.find(|(path, depth)| self.has(path, *depth)).map(|(path, _)| path)
+    }
+    fn insert(&mut self, at: PathBuf, node: Node) -> Option<Node> {
+        if self.keys.insert(at.clone()) {
+            self.depths |= 1 << at.components().count().min(127);
+        }
+        self.all.insert(at, node)
+    }
+    fn remove(&mut self, at: &Path) {
+        self.all.remove(at);
+        self.keys.remove(at);
+    }
+}
+
 pub struct Tree {
     root: PathBuf,
     max: u64,
-    nodes: BTreeMap<PathBuf, Node>,
+    nodes: Nodes,
     /// What the program has seen of the disk, to notice when someone else changes it
     base: HashMap<PathBuf, Seal>,
     /// Files on the disk that wait to be copied somewhere else
@@ -103,7 +159,7 @@ impl Tree {
         Tree {
             root: root.into(),
             max,
-            nodes: BTreeMap::new(),
+            nodes: Nodes::default(),
             base: HashMap::new(),
             used: HashSet::new(),
             history: vec![],
@@ -120,19 +176,18 @@ impl Tree {
         if self.nodes.is_empty() {
             return None;
         }
-        self.nodes.get(&key(path)).map(|n| n.path.clone())
+        self.nodes.at(path).map(|n| n.path.clone())
     }
 
     pub fn find(&self, path: &Path) -> Result<Found, Error> {
         if !self.nodes.is_empty() {
-            match self.nodes.get(&key(path)).map(|n| &n.what) {
+            match self.nodes.at(path).map(|n| &n.what) {
                 Some(What::Gone) => return Ok(Found::Missing),
                 Some(What::Dir) => return Ok(Found::Dir),
                 Some(What::File(file)) => return Ok(Found::File(file.clone())),
                 None => {}
             }
-            let above = path.ancestors().skip(1).find(|p| self.nodes.contains_key(&key(p)));
-            if above.is_some_and(|p| !self.still_there(p)) {
+            if self.nodes.above(path, false).is_some_and(|p| !self.still_there(p)) {
                 return Ok(Found::Missing);
             }
         }
@@ -143,14 +198,13 @@ impl Tree {
     /// For a path with a change: is it a folder, and the one that the disk has? What the disk has in a new one is something else,
     /// for example behind a link that was deleted.
     fn still_there(&self, path: &Path) -> bool {
-        let at = key(path);
-        matches!(self.nodes.get(&at), Some(Node { what: What::Dir, .. })) && self.base.get(&at) == Some(&Seal::Dir)
+        matches!(self.nodes.at(path), Some(Node { what: What::Dir, .. })) && self.base.get(&*key(path)) == Some(&Seal::Dir)
     }
 
     /// The disk has no folder where this path has one, so there is nothing of someone else to look for.
     fn under_no_folder(&self, path: &Path) -> bool {
-        let above = path.ancestors().skip(1).map(key).find(|p| self.nodes.contains_key(p));
-        above.and_then(|p| self.base.get(&p)).is_some_and(|seal| *seal != Seal::Dir)
+        let above = self.nodes.above(path, false);
+        above.and_then(|p| self.base.get(&*key(p))).is_some_and(|seal| *seal != Seal::Dir)
     }
 
     /// The contents, and what they were read from when that was the disk.
@@ -167,10 +221,10 @@ impl Tree {
     /// Remembers what a program has seen. Contents that wait to be written somewhere else have to stay as they were.
     pub fn saw(&mut self, source: PathBuf, seal: Seal) -> Result<(), Error> {
         let at = key(&source);
-        if (self.used.contains(&at) || self.nodes.contains_key(&at)) && !self.base.get(&at).is_none_or(|old| old.agrees(&seal)) {
+        if (self.used.contains(&*at) || self.nodes.at(&source).is_some()) && !self.base.get(&*at).is_none_or(|old| old.agrees(&seal)) {
             return Err(changed(&self.shown(&source)));
         }
-        self.base.insert(at, seal);
+        self.base.insert(at.into_owned(), seal);
         Ok(())
     }
 
@@ -187,10 +241,10 @@ impl Tree {
             if key(&source) == key(path) {
                 // It is refused now and not at the end, so that a program does not work for nothing.
                 fs::File::options().write(true).open(path).map_err(|e| failure("change", &self.shown(path), &e))?;
-                if !self.base.get(&key(path)).is_none_or(|old| old.agrees(&seal)) {
+                if !self.base.get(&*key(path)).is_none_or(|old| old.agrees(&seal)) {
                     return Err(changed(&self.shown(path)));
                 }
-                self.base.insert(key(path), seal);
+                self.base.insert(key(path).into_owned(), seal);
             } else {
                 self.saw(source, seal)?;
             }
@@ -201,16 +255,16 @@ impl Tree {
     /// Notes what the disk has there before the first change.
     fn mark(&mut self, path: &Path) -> Result<(), Error> {
         let at = key(path);
-        if !self.base.contains_key(&at) {
+        if !self.base.contains_key(&*at) {
             let seal = if self.under_no_folder(path) { Ok(Seal::Missing) } else { Seal::of(path, false) };
-            self.base.insert(at, seal.map_err(|e| failure("read", &self.shown(path), &e))?);
+            self.base.insert(at.into_owned(), seal.map_err(|e| failure("read", &self.shown(path), &e))?);
         }
         Ok(())
     }
 
     fn set(&mut self, path: &Path, what: What) -> Result<(), Error> {
         self.mark(path)?;
-        let at = key(path);
+        let at = key(path).into_owned();
         let old = self.nodes.insert(at.clone(), Node { path: path.into(), what });
         self.history.push(Event::Set(at, old));
         Ok(())
@@ -257,7 +311,7 @@ impl Tree {
         if let Data::Disk(source) = &file.data {
             let source = source.clone();
             self.mark(&source)?;
-            self.used.insert(key(&source));
+            self.used.insert(key(&source).into_owned());
             file.from = file.from.or(Some(source));
         }
         self.make_parents(to)?;
@@ -323,7 +377,7 @@ impl Tree {
             let what = match found {
                 Found::File(mut file) => {
                     self.mark(&path)?;
-                    if file.from.is_none() && self.base.get(&key(&path)).is_some_and(Seal::is_file) {
+                    if file.from.is_none() && self.base.get(&*key(&path)).is_some_and(Seal::is_file) {
                         (file.from, file.moved) = (Some(path.clone()), true);
                     }
                     What::File(file)
@@ -359,7 +413,7 @@ impl Tree {
     pub fn list(&self, folder: &Path) -> Result<Vec<(OsString, Found)>, Error> {
         let mut out = vec![];
         let mut seen = HashSet::new();
-        let at = key(folder);
+        let at = key(folder).into_owned();
         for (path, node) in self.nodes.range(at.clone()..).take_while(|(p, _)| p.starts_with(&at)) {
             if path.parent() == Some(&at) {
                 seen.insert(path.clone());
@@ -371,7 +425,7 @@ impl Tree {
                 }
             }
         }
-        let new = folder.ancestors().find(|p| self.nodes.contains_key(&key(p))).is_some_and(|p| !self.still_there(p));
+        let new = self.nodes.above(folder, true).is_some_and(|p| !self.still_there(p));
         if new {
             return Ok(out);
         }
@@ -379,7 +433,7 @@ impl Tree {
         for item in fs::read_dir(folder).map_err(io)? {
             let item = item.map_err(io)?;
             let path = item.path();
-            if !seen.is_empty() && seen.contains(&key(&path)) {
+            if !seen.is_empty() && seen.contains(&*key(&path)) {
                 continue;
             }
             match item.metadata() {
@@ -412,7 +466,7 @@ impl Tree {
         while self.history.len() > savepoint {
             match self.history.pop() {
                 Some(Event::Set(at, Some(node))) => drop(self.nodes.insert(at, node)),
-                Some(Event::Set(at, None)) => drop(self.nodes.remove(&at)),
+                Some(Event::Set(at, None)) => self.nodes.remove(&at),
                 Some(Event::Flush { nodes, base, entries, .. }) => {
                     (self.nodes, self.base) = (nodes, base);
                     left.extend(self.run.revert(&entries));
@@ -437,7 +491,7 @@ impl Tree {
         let sources: HashSet<PathBuf> = nodes
             .values()
             .filter_map(|n| match &n.what {
-                What::File(Contents { data: Data::Disk(p), .. }) => Some(key(p)),
+                What::File(Contents { data: Data::Disk(p), .. }) => Some(key(p).into_owned()),
                 _ => None,
             })
             .collect();
@@ -468,7 +522,7 @@ impl Tree {
         let raws = self.history.drain(..).filter_map(|e| if let Event::Flush { raws, .. } = e { Some(raws) } else { None });
         let raws: Vec<Raw> = raws.flatten().collect();
         let changes = self.changes(raws, diffs);
-        self.nodes.clear();
+        self.nodes = Nodes::default();
         self.base.clear();
         Ok((changes, self.run.finish()))
     }
@@ -486,21 +540,21 @@ impl Tree {
     /// Compares the wish with the disk, and refuses when someone else has changed one of the files.
     fn differences(&self) -> Result<Wish<'_>, Error> {
         let (mut work, mut files, mut raws) = (Work::default(), vec![], vec![]);
-        let base = |path: &Path| self.base.get(&key(path)).unwrap_or(&Seal::Missing);
+        let base = |path: &Path| self.base.get(&*key(path)).unwrap_or(&Seal::Missing);
         let moved = |file: &Contents, to: &Path| -> Option<PathBuf> {
             let from = file.from.as_ref().filter(|_| file.moved && *base(to) == Seal::Missing)?;
-            matches!(self.nodes.get(&key(from))?.what, What::Gone).then(|| from.clone())
+            matches!(self.nodes.at(from)?.what, What::Gone).then(|| from.clone())
         };
         let gone: HashSet<PathBuf> = self
             .nodes
             .values()
-            .filter_map(|n| if let What::File(file) = &n.what { moved(file, &n.path).map(|p| key(&p)) } else { None })
+            .filter_map(|n| if let What::File(file) = &n.what { moved(file, &n.path).map(|p| key(&p).into_owned()) } else { None })
             .collect();
-        for (at, node) in &self.nodes {
+        for (at, node) in self.nodes.iter() {
             let old = base(&node.path);
             let same = match (&node.what, old) {
                 (What::Gone, Seal::Missing) | (What::Dir, Seal::Dir) => true,
-                (What::File(Contents { data: Data::Disk(source), .. }), _) => key(source) == *at,
+                (What::File(Contents { data: Data::Disk(source), .. }), _) => *key(source) == **at,
                 (What::File(Contents { data: Data::Memory(bytes), len, .. }), Seal::File { len: old, hash: Some(hash), .. }) => {
                     len == old && disk::hash(bytes) == *hash
                 }
@@ -579,7 +633,7 @@ impl Tree {
     fn plan(&self, last: bool) -> Result<(Work, Vec<Raw>), Error> {
         let (mut work, files, raws) = self.differences()?;
         for (node, file) in files {
-            let old = self.base.get(&key(&node.path)).cloned().unwrap_or(Seal::Missing);
+            let old = self.base.get(&*key(&node.path)).cloned().unwrap_or(Seal::Missing);
             let made = disk::temp_for(&node.path).and_then(|temp| {
                 work.put.push(Put { path: node.path.clone(), temp: temp.clone(), after: Seal::Missing, old: old.clone() });
                 disk::trouble::step()?;
@@ -593,10 +647,7 @@ impl Tree {
                     }
                     // A program that is started later could change the file through its second name, so then it is a real copy.
                     Data::Disk(source)
-                        if last
-                            && file.moved
-                            && !old.is_file()
-                            && self.nodes.get(&key(source)).is_some_and(|n| matches!(n.what, What::Gone)) =>
+                        if last && file.moved && !old.is_file() && self.nodes.at(source).is_some_and(|n| matches!(n.what, What::Gone)) =>
                     {
                         disk::link_or_copy(source, &temp)?;
                     }

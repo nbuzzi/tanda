@@ -1,15 +1,16 @@
 //! From what a program writes to one real place, and whether it may go there.
+use std::borrow::Cow;
 use std::path::{Component, Path, PathBuf, Prefix};
 use tanda_core::Error;
 
 pub const DANGLING: &str = "goes through a link that leads nowhere";
 
 /// Two paths with the same key are the same file.
-pub fn key(path: &Path) -> PathBuf {
+pub fn key(path: &Path) -> Cow<'_, Path> {
     if cfg!(windows) {
-        PathBuf::from(path.to_string_lossy().to_lowercase())
+        Cow::Owned(PathBuf::from(path.to_string_lossy().to_lowercase()))
     } else {
-        path.to_path_buf()
+        Cow::Borrowed(path)
     }
 }
 
