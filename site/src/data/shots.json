@@ -1,0 +1,74 @@
+{
+  "about": "The pictures of the IDE, in src/assets/ide. `npm run pictures` takes them again: the screen of the version in development, with the real engine, the real language server and an example project.",
+  "note": {
+    "en": "The screen of the version in development, with its real engine and an example project. Some details will change before there is something to download.",
+    "es": "La pantalla de la versión en desarrollo, con su motor real y un proyecto de ejemplo. Algunos detalles van a cambiar antes de que haya algo para descargar."
+  },
+  "shots": [
+    {
+      "name": "plan",
+      "en": {
+        "label": "The plan",
+        "alt": "The IDE of Tanda: a program that changes several files on the left, and on the right the list of the files that it will change, with the lines that go and come.",
+        "text": "What a program will do to your files, before it does it."
+      },
+      "es": {
+        "label": "El plan",
+        "alt": "El IDE de Tanda: a la izquierda, un programa que cambia varios archivos; a la derecha, la lista de los archivos que va a cambiar, con las líneas que salen y las que entran.",
+        "text": "Qué les va a hacer un programa a tus archivos, antes de que lo haga."
+      }
+    },
+    {
+      "name": "mistake",
+      "en": {
+        "label": "A mistake",
+        "alt": "The IDE of Tanda: a mistake is underlined in the program, and the list below names it with its line and offers the repair.",
+        "text": "Every mistake while you type, with its repair one click away."
+      },
+      "es": {
+        "label": "Un error",
+        "alt": "El IDE de Tanda: un error subrayado en el programa y, abajo, la lista que lo nombra con su línea y ofrece el arreglo.",
+        "text": "Cada error mientras escribís, con el arreglo a un clic."
+      }
+    },
+    {
+      "name": "question",
+      "en": {
+        "label": "A question",
+        "alt": "The IDE of Tanda asks whether a program may start another program or reach a host, in words, before it runs.",
+        "text": "Before a program leaves the project, the IDE says what it wants and asks."
+      },
+      "es": {
+        "label": "Una pregunta",
+        "alt": "El IDE de Tanda pregunta, con palabras, si un programa puede iniciar otro programa o llegar a un servidor, antes de ejecutarlo.",
+        "text": "Antes de que un programa salga del proyecto, el IDE dice qué quiere y pregunta."
+      }
+    },
+    {
+      "name": "tests",
+      "en": {
+        "label": "Tests",
+        "alt": "The IDE of Tanda with the tests of a file and their results.",
+        "text": "Each test has its own button, and a failure says which values it saw."
+      },
+      "es": {
+        "label": "Tests",
+        "alt": "El IDE de Tanda con los tests de un archivo y sus resultados.",
+        "text": "Cada test tiene su propio botón, y una falla dice qué valores vio."
+      }
+    },
+    {
+      "name": "complete",
+      "en": {
+        "label": "Completion",
+        "alt": "The IDE of Tanda: a list of what can stand at this place of the program, with types and a short explanation.",
+        "text": "What fits here, with its type, from the language server."
+      },
+      "es": {
+        "label": "Completar",
+        "alt": "El IDE de Tanda: una lista de lo que puede ir en ese lugar del programa, con tipos y una explicación corta.",
+        "text": "Lo que va en ese lugar, con su tipo, desde el language server."
+      }
+    }
+  ]
+}

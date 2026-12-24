@@ -45,7 +45,7 @@ import Versus from "../../../components/Versus.astro";
 >
 <Case>
 
-```tanda title="report.tanda"
+```tanda title="report.tanda" gallery="report"
 needs write("reports")
 
 struct Sale { country: Str, amount: Float, refund: Option<Float> }
@@ -75,7 +75,7 @@ UY	1	48.0
 </Case>
 <Case>
 
-```tanda title="issues.tanda"
+```tanda title="issues.tanda" gallery="issues"
 struct Issue { id: Int, title: Str, votes: Int, assignee: Option<Str> }
 struct Page { total: Int, items: [Issue] }
 
@@ -116,7 +116,7 @@ every service waits longer now
 </Case>
 <Case>
 
-```tanda title="life.tanda"
+```tanda title="life.tanda" gallery="life"
 const SIZE: Int = 12;
 
 fn alive(cells: [(Int, Int)], x: Int, y: Int) -> Bool {
@@ -370,7 +370,7 @@ El IDE para Windows y Linux subraya los errores mientras escribís, ofrece el ar
 
 <p><State state="testing" lang="es" />&ensp;Todavía no se puede descargar.</p>
 
-<Shots lang="es" />
+<Shots lang="es" only={["plan", "mistake"]} />
 
 ### Y VS Code
 

@@ -1,27 +1,11 @@
 ---
-// Pictures of the IDE. They are of the program itself, with the theme and the language of the page.
+// Pictures of the IDE, in the theme and the language of the page. Their texts are in src/data/shots.json, and `npm run pictures` takes them again.
 import { Image } from "astro:assets";
-const { lang } = Astro.props as { lang: "en" | "es" };
+import { shots } from "../lib/shots.mjs";
+const { lang, only } = Astro.props as { lang: "en" | "es"; only?: string[] };
 const files = import.meta.glob<{ default: ImageMetadata }>("../assets/ide/*.webp", { eager: true });
 const at = (name: string) => files[`../assets/ide/${name}.webp`].default;
-const words = {
-  en: {
-    pick: "Look at",
-    shots: [
-      { name: "plan", label: "The plan", alt: "The IDE of Tanda: a program that changes several files on the left, and on the right the list of the files that it will change, with the lines that go and come.", text: "What a program will do to your files, before it does it." },
-      { name: "mistake", label: "A mistake", alt: "The IDE of Tanda: a mistake is underlined in the program, and the list below names it with its line and offers the repair.", text: "Every mistake while you type, with its repair one click away." },
-    ],
-    note: "The IDE itself, with an example project. The mistakes are from the real language server. The pictures were taken in the test setup of the IDE, where a stand-in answers for Run and Plan.",
-  },
-  es: {
-    pick: "Mirar",
-    shots: [
-      { name: "plan", label: "El plan", alt: "El IDE de Tanda: a la izquierda, un programa que cambia varios archivos; a la derecha, la lista de los archivos que va a cambiar, con las líneas que salen y las que entran.", text: "Qué les va a hacer un programa a tus archivos, antes de que lo haga." },
-      { name: "mistake", label: "Un error", alt: "El IDE de Tanda: un error subrayado en el programa y, abajo, la lista que lo nombra con su línea y ofrece el arreglo.", text: "Cada error mientras escribís, con el arreglo a un clic." },
-    ],
-    note: "Es el IDE mismo, con un proyecto de ejemplo. Los errores vienen del language server real. Las imágenes se tomaron en el entorno de pruebas del IDE, donde un sustituto responde por Ejecutar y Plan.",
-  },
-}[lang];
+const words = shots(lang, only);
 ---
 
 <fieldset class="shots picks not-content">

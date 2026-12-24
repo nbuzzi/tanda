@@ -10,6 +10,7 @@
     "dev": "node tools/builtins.mjs && node tools/wasm.mjs && astro dev",
     "build": "node tools/builtins.mjs && node tools/wasm.mjs && astro build && node tools/check-links.mjs",
     "preview": "astro preview",
+    "pictures": "node tools/ide-pictures.mjs",
     "examples": "node tools/check-examples.mjs",
     "test": "node --test tools/tests/*.test.mjs",
     "test:page": "node --test tools/tests/page/*.test.mjs"
@@ -29,6 +30,7 @@
   },
   "devDependencies": {
     "axe-core": "4.14.1",
-    "playwright-core": "1.66.1"
+    "playwright-core": "1.66.1",
+    "sharp": "0.35.6"
   }
 }
