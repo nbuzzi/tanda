@@ -359,3 +359,29 @@ fn lists_of_json_of_every_length() {
         }
     }
 }
+
+#[test]
+fn records_of_json_with_other_names() {
+    let rows = Type::List(Box::new(row()));
+    // Names that the type does not have, in each record and in records inside of records
+    let inner = shape(None, &[("in", row()), ("n", Type::Int)]);
+    let text =
+        r#"[{"x":1,"in":{"y":[1],"name":"a","z":{},"size":1},"w":null,"n":2},{"in":{"name":"b","size":2,"note":"n","q":0},"n":3,"x":0}]"#;
+    let found = read("json", text, &Type::List(Box::new(inner.clone()))).unwrap();
+    let expected = l([
+        record(&inner, vec![record(&row(), vec![s("a"), i(1), Value::None]), i(2)]),
+        record(&inner, vec![record(&row(), vec![s("b"), i(2), some(s("n"))]), i(3)]),
+    ]);
+    assert_eq!(found, expected);
+    for (text, expected) in [
+        (r#"[{"name":"a","size":1,"x":1},{"name":"a","x":1,"y":2,"x":3,"size":1}]"#, r#"[1]: the key "x" is there twice"#),
+        (r#"[{"name":"a","x":1,"y":1},{"name":"a","y":1}]"#, r#"[0]: no field "size" in {name, x, y}"#),
+        (r#"[{"name":"a","size":1,"x":1},{"name":"a","y":1}]"#, r#"[1]: no field "size" in {name, y}"#),
+    ] {
+        assert_eq!(read("json", text, &rows).unwrap_err().msg, expected, "{text}");
+    }
+    let nested = r#"{"in":{"name":"a","p":1,"q":2},"r":3}"#;
+    assert_eq!(read("json", nested, &inner).unwrap_err().msg, r#"in: no field "size" in {name, p, q}"#);
+    let outer = r#"{"in":{"name":"a","size":1,"p":1},"r":3}"#;
+    assert_eq!(read("json", outer, &inner).unwrap_err().msg, r#"no field "n" in {in, r}"#);
+}

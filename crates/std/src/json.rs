@@ -102,6 +102,8 @@ struct Parser<'a> {
     state: State,
     /// The values of the objects that are open now, as long as their keys are those of the objects before them
     values: Vec<Value>,
+    /// The names that the records which are open now have found and their types do not have
+    others: Vec<Cow<'a, str>>,
 }
 
 impl<'a> Parser<'a> {
@@ -116,11 +118,13 @@ impl<'a> Parser<'a> {
             lengths: vec![],
             state: State::default(),
             values: vec![],
+            others: vec![],
         }
     }
 
     fn whole(&mut self, plan: &Plan) -> Reading<Value> {
         self.values.clear();
+        self.others.clear();
         let value = self.value(plan)?;
         if self.peek().is_some() {
             return Err(self.syntax("text after the end of the value"));
@@ -655,14 +659,14 @@ impl<'a> Parser<'a> {
     fn record(&mut self, fields: &Fields) -> Reading<Value> {
         self.enter()?;
         let mut found: Vec<Option<Value>> = vec![None; fields.plans.len()];
-        // Names that the type does not have, in order, and quick to look up when there are many
-        let mut others: Vec<Cow<str>> = vec![];
-        let mut seen: HashSet<Cow<str>> = HashSet::new();
-        let mut next = 0;
         if self.peek() == Some(b'}') {
             self.leave(b'}')?;
             return fields.build(found, &mut std::iter::empty());
         }
+        // Names that the type does not have are kept in order from here on, and are quick to look up when there are many.
+        let first = self.others.len();
+        let mut seen: Option<HashSet<Cow<str>>> = None;
+        let mut next = 0;
         loop {
             let name = self.name()?;
             if let Some(i) = fields.index(&name, next) {
@@ -673,21 +677,21 @@ impl<'a> Parser<'a> {
                 }
             } else {
                 self.skip()?;
+                let others = &self.others[first..];
                 let known = if others.len() < 16 {
                     others.contains(&name)
                 } else {
-                    if seen.is_empty() {
-                        seen.extend(others.iter().cloned());
-                    }
-                    !seen.insert(name.clone())
+                    !seen.get_or_insert_with(|| others.iter().cloned().collect()).insert(name.clone())
                 };
                 if known {
                     return Err(twice(&name));
                 }
-                others.push(name);
+                self.others.push(name);
             }
             if !self.more(b'}')? {
-                return fields.build(found, &mut others.iter().map(|n| n.to_string()));
+                let record = fields.build(found, &mut self.others[first..].iter().map(|n| n.to_string()));
+                self.others.truncate(first);
+                return record;
             }
         }
     }
