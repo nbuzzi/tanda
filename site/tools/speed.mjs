@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url";
 const site = new URL("../", import.meta.url);
 const source = process.argv[2] ?? fileURLToPath(new URL("../bench/speed/results.json", site));
 const target = process.env.SPEED_DATA ?? fileURLToPath(new URL("src/data/speed.json", site));
-const known = ["tanda", "python", "node", "rust"];
+const known = ["tanda", "tanda_native", "python", "node", "rust", "c", "go", "csharp", "java", "lua", "luajit"];
+const groups = ["work", "core", "long"];
 
 // What each program does, in Spanish. The key is the English text of run.py: when it changes there, the old translation is not used for the new text.
 const spanish = {
@@ -17,13 +18,17 @@ const spanish = {
   "replace a name in the 200 of 300 files that have it": "reemplazar un nombre en los 200 de 300 archivos que lo tienen",
   "the 20 most frequent of 800,000 words": "las 20 más frecuentes de 800 000 palabras",
   "read a JSON file of 20 MB, change every record, write it": "leer un archivo JSON de 20 MB, cambiar cada registro y escribirlo",
-  "fib(30) by recursion: 1.3 million calls": "fib(30) con recursión: 1,3 millones de llamadas",
+  "fib(30) by recursion: 2.7 million calls": "fib(30) con recursión: 2,7 millones de llamadas",
   "5 million steps with whole numbers": "5 millones de pasos con números enteros",
   "300 x 300 points with floats": "300 x 300 puntos con floats",
   "20,000 steps of 5 bodies: fields of records in a list": "20 000 pasos de 5 cuerpos: campos de registros en una lista",
   "make and sort 1 million whole numbers": "generar y ordenar 1 millón de enteros",
   "put 1 million text keys in a map and find each one": "poner 1 millón de claves de texto en un mapa y buscar cada una",
   "make 1 million short texts and join them": "generar 1 millón de textos cortos y unirlos",
+  "fib(38) by recursion: 126 million calls": "fib(38) con recursión: 126 millones de llamadas",
+  "100 million steps with whole numbers": "100 millones de pasos con números enteros",
+  "1,500 x 1,500 points with floats": "1500 x 1500 puntos con floats",
+  "1 million steps of 5 bodies: fields of records in a list": "1 millón de pasos de 5 cuerpos: campos de registros en una lista",
 };
 
 function stop(why) {
@@ -57,13 +62,19 @@ function measured() {
     system: { processor, cores, memory, os, virtual },
     versions: Object.fromEntries(languages.map((language) => [language, versions[language].split(" ").at(-1)])),
     runs: { most: settings.runs, least: settings.least_runs },
+    // How each language was built and started, and what could not be measured, with the reason. A program that is left out has no cell.
+    options: results.options ?? {},
+    leftOut: [
+      ...Object.entries(results.left_out ?? {}).map(([language, reason]) => ({ language, reason })),
+      ...results.programs.flatMap(({ name, languages: cells }) => Object.entries(cells).filter(([, cell]) => "left_out" in cell).map(([language, cell]) => ({ language, program: name, reason: cell.left_out }))),
+    ],
     programs: results.programs.map(({ name, group, about, languages: cells }) => {
-      if (!["work", "core"].includes(group)) stop(`the site does not know the group ${group} of ${name}`);
+      if (!groups.includes(group)) stop(`the site does not know the group ${group} of ${name}`);
       return {
         name,
         group,
         about: { en: about, es: spanish[about] ?? stop(`there is no Spanish text for "${about}" (${name}): add it to tools/speed.mjs`) },
-        languages: Object.fromEntries(languages.filter((language) => language in cells).map((language) => [language, cell(cells[language], `${name} ${language}`)])),
+        languages: Object.fromEntries(languages.filter((language) => cells[language] && !("left_out" in cells[language])).map((language) => [language, cell(cells[language], `${name} ${language}`)])),
       };
     }),
   };

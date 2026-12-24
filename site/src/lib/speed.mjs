@@ -4,9 +4,12 @@ import { join } from "node:path";
 
 export const speed = JSON.parse(readFileSync(join(process.cwd(), "src/data/speed.json"), "utf8"));
 export const measured = speed.state === "measured";
-export const names = { tanda: "Tanda", python: "Python", node: "Node.js", rust: "Rust" };
+export const names = {
+  tanda: "Tanda", tanda_native: "Tanda --native", python: "Python", node: "Node.js", rust: "Rust",
+  c: "C", go: "Go", csharp: "C#", java: "Java", lua: "Lua", luajit: "LuaJIT",
+};
 const languages = measured ? Object.keys(speed.versions) : [];
-const others = languages.filter((language) => language !== "tanda");
+const others = languages.filter((language) => !language.startsWith("tanda"));
 
 export const words = {
   en: {
@@ -27,7 +30,7 @@ export const words = {
     faster: "faster",
     than: { slower: "slower than", faster: "faster than" },
     no: "none",
-    groups: { work: "Work: what agents do", core: "Core: the language itself" },
+    groups: { work: "Work: what agents do", core: "Core: the language itself", long: "Core with more work: starting the process counts less" },
     times: "Time in ms: the median, and below it the middle half of the runs",
     peaks: "Memory in MB: the most in use at one moment, median",
     scale: "Less is better. Every group of bars starts at zero and has a scale of its own, in which the longest bar fills the width: compare bars inside of a group, and not between groups. The line under the name of a program compares the time.",
@@ -50,7 +53,7 @@ export const words = {
     faster: "más rápido",
     than: { slower: "más lento que", faster: "más rápido que" },
     no: "ninguno",
-    groups: { work: "Trabajo: lo que hacen los agentes", core: "Núcleo: el lenguaje solo" },
+    groups: { work: "Trabajo: lo que hacen los agentes", core: "Núcleo: el lenguaje solo", long: "Núcleo con más trabajo: el inicio del proceso pesa menos" },
     times: "Tiempo en ms: la mediana y, debajo, la mitad central de las corridas",
     peaks: "Memoria en MB: la máxima en uso en un momento, mediana",
     scale: "Menos es mejor. Cada grupo de barras empieza en cero y tiene su propia escala, en la que la barra más larga ocupa todo el ancho: compará barras dentro de un grupo, y no entre grupos. La línea debajo del nombre de un programa compara el tiempo.",
@@ -98,7 +101,7 @@ export function report(lang) {
         ]),
       ),
     })),
-    groups: ["work", "core"]
+    groups: ["work", "core", "long"]
       .map((group) => ({ group, title: w.groups[group], programs: speed.programs.filter((program) => program.group === group).map((program) => ({ ...program, about: program.about[lang], verdicts: verdicts(program) })) }))
       .filter(({ programs }) => programs.length),
   };
