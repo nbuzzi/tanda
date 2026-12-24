@@ -142,9 +142,10 @@ pub const TABLE: &[Rt] = &[
     gives_more(more(fails(rt("call", &[Int, Int], &[Int], "(call, site, arguments) gives the result. Costs what SPEC.md says")))),
     gives_more(more(fails(rt(
         "change",
-        &[Int, Int],
+        &[Int, Int, Int],
         &[Int],
-        "(call, site, the place, which it takes, then arguments) gives the place, also with status 1, then the result, which is 0 then",
+        "(call, site, how many components the place has, the place, which it takes, then arguments) gives the place, also with status 1, \
+         then the result, which is 0 then",
     )))),
     gives_more(rt("next_pair", &[Int, Ptr, Int], &[Bool], "(call, map, position) whether there is one, then key and value, owned")),
 ];
