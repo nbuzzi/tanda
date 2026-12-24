@@ -582,7 +582,9 @@ impl<'a> Vm<'a> {
                         let msg = "save cannot run inside of par_map: it would write what the other items have only half done";
                         return Err(error("R011", msg.to_string()));
                     }
-                    if name == "window" || name.starts_with("window.") {
+                    // `close` has one name for all that stays open.
+                    let closes = name == "open.close" && matches!(args.first(), Some(Value::Open(kind, _)) if kind.word() == "window");
+                    if name == "window" || name.starts_with("window.") || closes {
                         let msg = "a window cannot be used inside of par_map: what is drawn first would be different each time";
                         return Err(error("R011", msg.to_string()));
                     }
