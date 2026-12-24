@@ -7,51 +7,87 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// What was at a path at some moment.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+///
+/// The length and time of a file never decide alone, because other contents can have the same. In the journal all files have a hash. Only
+/// one that could not be read has none, and then nobody can say later whether something is the same.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Seal {
     Missing,
     Dir,
-    /// A link, or something that is neither file nor folder
+    /// A link, by the hash of where it leads
+    Link(u64),
+    /// Neither file, folder nor link
     Other,
-    /// Without a hash the time decides. Contents that a program has seen always have one.
     File {
         len: u64,
-        time: u64,
         hash: Option<u64>,
+        /// Only for this process, and for as long as nobody changes the file, not even its name
+        #[serde(skip)]
+        id: Option<Id>,
     },
 }
 
 impl Seal {
+    /// Without `hash` a file is only read when its `Id` cannot be trusted.
     pub fn of(path: &Path, hash: bool) -> io::Result<Seal> {
         Ok(match look(path)? {
             None => Seal::Missing,
             Some(meta) if meta.is_dir() => Seal::Dir,
+            Some(meta) if meta.is_symlink() => Seal::Link(hash_link(path)?),
             Some(meta) if !meta.is_file() => Seal::Other,
-            Some(meta) => Seal::File { len: meta.len(), time: time(&meta), hash: if hash { Some(hash_file(path)?) } else { None } },
+            Some(meta) => {
+                // Before the contents are read, so that a change meanwhile makes it another one.
+                let id = Id::at(path, &meta);
+                let hash = match hash || !id.is_some_and(|id| id.sure) {
+                    false => None,
+                    true => match hash_file(path) {
+                        Err(e) if e.kind() == PermissionDenied => None,
+                        hash => Some(hash?),
+                    },
+                };
+                Seal::File { len: meta.len(), hash, id }
+            }
         })
     }
-    pub fn text(bytes: &[u8], time: u64) -> Seal {
-        Seal::File { len: bytes.len() as u64, time, hash: Some(hash(bytes)) }
+    pub fn text(bytes: &[u8], id: Option<Id>) -> Seal {
+        Seal::File { len: bytes.len() as u64, hash: Some(hash(bytes)), id }
     }
     /// Is this still there?
     pub fn holds(&self, path: &Path) -> io::Result<bool> {
-        let Seal::File { len, hash: Some(hash), .. } = self else { return Ok(Seal::of(path, false)? == *self) };
-        Ok(matches!(look(path)?, Some(meta) if meta.is_file() && meta.len() == *len) && hash_file(path)? == *hash)
-    }
-    /// Is this a copy of it? Without a hash its time may be up to 2 seconds away, because some disks round it.
-    pub fn is_copied(&self, path: &Path) -> io::Result<bool> {
-        match (self, Seal::of(path, false)?) {
-            (Seal::File { len, time, hash: None }, Seal::File { len: now, time: other, .. }) => {
-                Ok(*len == now && time.abs_diff(other) <= 2_000_000_000)
-            }
-            _ => self.holds(path),
+        let Some(meta) = look(path)? else { return Ok(matches!(self, Seal::Missing)) };
+        let Seal::File { len, hash, id } = self else {
+            return Ok(match self {
+                Seal::Dir => meta.is_dir(),
+                Seal::Link(to) => meta.is_symlink() && hash_link(path)? == *to,
+                Seal::Other => !meta.is_dir() && !meta.is_symlink() && !meta.is_file(),
+                _ => false,
+            });
+        };
+        if !meta.is_file() || meta.len() != *len {
+            return Ok(false);
         }
+        let now = Id::at(path, &meta);
+        if id.is_some_and(|id| (id.sure || hash.is_none()) && now.is_some_and(|now| id.is(&now))) {
+            return Ok(true);
+        }
+        let Some(hash) = hash else { return Ok(false) };
+        // Reading takes time, and somebody may write meanwhile.
+        Ok(hash_file(path)? == *hash && look(path)?.is_some_and(|meta| Id::at(path, &meta).zip(now).is_none_or(|(a, b)| a.is(&b))))
+    }
+    /// The seal of the same file after we have moved it away and back, for one that cannot be read.
+    pub fn renewed(&self, path: &Path) -> Option<Seal> {
+        let Seal::File { len, hash: None, id: Some(old) } = self else { return None };
+        id(path).filter(|now| now.is_file(old)).map(|now| Seal::File { len: *len, hash: None, id: Some(now) })
     }
     pub fn has_hash(&self) -> bool {
-        matches!(self, Seal::File { hash: Some(_), .. })
+        !matches!(self, Seal::File { hash: None, .. })
     }
     pub fn is_file(&self) -> bool {
         matches!(self, Seal::File { .. })
+    }
+    /// A link, or something else that has no contents
+    pub fn is_other(&self) -> bool {
+        matches!(self, Seal::Link(_) | Seal::Other)
     }
     pub fn len(&self) -> u64 {
         if let Seal::File { len, .. } = self {
@@ -60,14 +96,91 @@ impl Seal {
             0
         }
     }
-    /// Can both describe the same contents?
+    /// Do both describe the same contents? False too when nobody can say.
     pub fn agrees(&self, other: &Seal) -> bool {
         match (self, other) {
-            (Seal::File { len: a, hash: Some(x), .. }, Seal::File { len: b, hash: Some(y), .. }) => (a, x) == (b, y),
-            (Seal::File { len: a, time: x, .. }, Seal::File { len: b, time: y, .. }) => (a, x) == (b, y),
-            _ => self == other,
+            (Seal::File { len: a, hash: x, id: i }, Seal::File { len: b, hash: y, id: j }) => {
+                a == b
+                    && match (x, y) {
+                        (Some(x), Some(y)) => x == y,
+                        _ => i.zip(*j).is_some_and(|(i, j)| i.is(&j)),
+                    }
+            }
+            (Seal::Link(a), Seal::Link(b)) => a == b,
+            (Seal::Missing, Seal::Missing) | (Seal::Dir, Seal::Dir) | (Seal::Other, Seal::Other) => true,
+            _ => false,
         }
     }
+}
+
+/// Which file it is, and when anything of it changed last. Programs can set the time of its contents, but not this one. Our own renames and
+/// links change it too, so after them the contents decide.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Id {
+    disk: u64,
+    file: u128,
+    changed: i64,
+    /// It was looked at some time after that change. Right after it another one could get the same time.
+    pub sure: bool,
+}
+
+impl Id {
+    pub fn is(&self, other: &Id) -> bool {
+        self.is_file(other) && self.changed == other.changed
+    }
+    fn is_file(&self, other: &Id) -> bool {
+        (self.disk, self.file) == (other.disk, other.file)
+    }
+    fn new(disk: u64, file: u128, changed: i64) -> Option<Id> {
+        let sure = (now() as i64).saturating_sub(changed) > 2_000_000_000;
+        (changed > 0).then_some(Id { disk, file, changed, sure })
+    }
+    #[cfg(unix)]
+    fn at(_: &Path, meta: &Metadata) -> Option<Id> {
+        use std::os::unix::fs::MetadataExt;
+        Id::new(meta.dev(), meta.ino().into(), meta.ctime().saturating_mul(1_000_000_000).saturating_add(meta.ctime_nsec()))
+    }
+    #[cfg(unix)]
+    pub fn of(file: &File) -> Option<Id> {
+        Id::at(Path::new(""), &file.metadata().ok()?)
+    }
+    #[cfg(windows)]
+    fn at(path: &Path, _: &Metadata) -> Option<Id> {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES};
+        let flags = FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT;
+        Id::of(&File::options().access_mode(FILE_READ_ATTRIBUTES).custom_flags(flags).open(path).ok()?)
+    }
+    /// None on disks without such numbers, such as FAT.
+    #[cfg(windows)]
+    pub fn of(file: &File) -> Option<Id> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::*;
+        fn ask<T: Copy>(file: &File, class: FILE_INFO_BY_HANDLE_CLASS, mut info: T) -> Option<T> {
+            // SAFETY: the handle is open for as long as `file` is borrowed, and the system writes at most `size_of::<T>()` bytes to `info`,
+            // which is a plain struct of numbers that belongs to this class.
+            let done = unsafe { GetFileInformationByHandleEx(file.as_raw_handle(), class, (&raw mut info).cast(), size_of::<T>() as u32) };
+            (done != 0).then_some(info)
+        }
+        let id = ask(file, FileIdInfo, FILE_ID_INFO { VolumeSerialNumber: 0, FileId: FILE_ID_128 { Identifier: [0; 16] } })?;
+        let none = FILE_BASIC_INFO { CreationTime: 0, LastAccessTime: 0, LastWriteTime: 0, ChangeTime: 0, FileAttributes: 0 };
+        // In steps of 100 ns since 1601
+        let changed = ask(file, FileBasicInfo, none)?.ChangeTime.saturating_sub(116_444_736_000_000_000).saturating_mul(100);
+        Id::new(id.VolumeSerialNumber, u128::from_le_bytes(id.FileId.Identifier), changed)
+    }
+}
+
+pub fn id(path: &Path) -> Option<Id> {
+    look(path).ok()?.filter(|meta| meta.is_file()).and_then(|meta| Id::at(path, &meta))
+}
+
+/// Two names of one file, so that both always have the same contents
+pub fn one_file(a: &Path, b: &Path) -> bool {
+    id(a).zip(id(b)).is_some_and(|(a, b)| a.is_file(&b))
+}
+
+fn hash_link(path: &Path) -> io::Result<u64> {
+    Ok(hash(fs::read_link(path)?.as_os_str().as_encoded_bytes()))
 }
 
 pub fn hash(bytes: &[u8]) -> u64 {
@@ -182,8 +295,8 @@ pub fn copy(from: &Path, to: &Path) -> io::Result<()> {
     )
 }
 
-/// Moves a file or link, also to another disk.
-pub fn move_to(from: &Path, to: &Path) -> io::Result<()> {
+/// Moves a file or link, also to another disk. `seal` is what is there.
+pub fn move_to(from: &Path, to: &Path, seal: &Seal) -> io::Result<()> {
     let moved = if trouble::other_disk() { Err(CrossesDevices.into()) } else { fs::rename(from, to) };
     match moved {
         Err(e) if e.kind() == CrossesDevices && look(from)?.is_some_and(|m| m.is_file()) => {
@@ -191,6 +304,10 @@ pub fn move_to(from: &Path, to: &Path) -> io::Result<()> {
             settle(to)?;
             if let Some(folder) = to.parent() {
                 settle_folder(folder);
+            }
+            // What is deleted now has no other copy.
+            if !seal.holds(from)? || (seal.has_hash() && !seal.holds(to)?) {
+                return Err(io::Error::other("it was changed meanwhile"));
             }
             fs::remove_file(from)
         }

@@ -346,7 +346,7 @@ fn a_journal_from_somewhere_else_cannot_lead_out() {
     let run = p.root.join(".tanda/undo/00000000000000000001-1");
     put(&run.join("1"), b"evil");
     let entry = |path: &str| {
-        let seal = serde_json::to_string(&disk::Seal::text(b"evil", 0)).unwrap();
+        let seal = serde_json::to_string(&disk::Seal::text(b"evil", None)).unwrap();
         format!(
             r#"{{"entries":[{{"path":{path:?},"before":{{"Kept":{{"number":1,"seal":{seal}}}}},"after":"Missing"}}],"later":[],"bytes":4,"dropped":false}}"#
         )
@@ -1254,16 +1254,20 @@ fn saves(p: &mut Project, count: usize) -> Vec<String> {
 }
 
 type Steps = &'static [&'static [&'static str]];
-const CHANGES: [Steps; 7] = [
+const CHANGES: [Steps; 9] = [
     &[&["rename", "a", "b"]],
     &[&["rename", "d", "e"]],
     &[&["write", "a", "new"], &["remove", "d/x"]],
     &[&["remove", "a"], &["write", "a/in", "new"]],
     &[&["remove_all", "d"], &["write", "d", "new"]],
     &[&["rename", "a", "t"], &["rename", "c", "a"], &["rename", "t", "c"]],
+    &[&["rename", "a", "t"], &["rename", "c", "a"], &["rename", "d/x", "c"], &["rename", "t", "d/x"]],
+    &[&["rename", "d", "t"], &["rename", "g", "d"], &["rename", "t", "g"]],
     &[&["rename", "a", "n/b"], &["rename", "d/x", "a"], &["write", "d/x", "new"]],
 ];
-const BEFORE: [(&str, &str); 4] = [("a", "text of a"), ("c", "text of c"), ("d/x", "text of x"), ("d/in/y", "text of y")];
+/// All of one length, and `put` gives them one time.
+const BEFORE: [(&str, &str); 5] =
+    [("a", "text of a"), ("c", "text of c"), ("d/x", "text of x"), ("d/in/y", "text of y"), ("g/x", "text of g")];
 
 #[test]
 fn a_moved_file_is_always_under_one_of_its_names() {
@@ -1430,6 +1434,130 @@ fn an_undo_that_is_cut_loses_nothing() {
     }
 }
 
+/// Another file with the same length and time, in the same place on the disk when the system uses that again.
+#[cfg(unix)]
+fn replaced(path: &Path, text: &str) {
+    use std::os::unix::fs::MetadataExt;
+    let old = fs::metadata(path).unwrap();
+    for _ in 0..200 {
+        fs::remove_file(path).unwrap();
+        put(path, text.as_bytes());
+        fs::File::open(path).unwrap().set_modified(old.modified().unwrap()).unwrap();
+        let new = fs::metadata(path).unwrap();
+        assert_eq!((new.len(), new.mtime(), new.mtime_nsec()), (old.len(), old.mtime(), old.mtime_nsec()));
+        if new.ino() == old.ino() {
+            return;
+        }
+    }
+}
+
+/// A program has looked at these files, and not into them.
+#[cfg(unix)]
+#[test]
+fn a_file_with_the_same_length_and_time_is_not_the_same_file() {
+    for wait in [0, 2100] {
+        for step in [&["remove", "a"][..], &["write", "a", "new"], &["rename", "a", "b"], &["copy", "a", "b"]] {
+            for in_place in [false, true] {
+                let p = Project::new(&BEFORE);
+                std::thread::sleep(Duration::from_millis(wait)); // after 2 s the time of the last change is good enough
+                p.ok(step[0], &step[1..]);
+                match in_place {
+                    false => replaced(&p.root.join("a"), "other one"),
+                    true => put(&p.root.join("a"), b"other one"),
+                }
+                let e = p.host.commit().map(|_| panic!("{step:?} {wait} {in_place}")).unwrap_err();
+                assert!(e.msg.contains("a was changed by someone else"), "{e}");
+                assert_eq!(p.disk("a"), "other one");
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn undo_does_not_take_another_file_for_its_own() {
+    for steps in [CHANGES[0], CHANGES[2], CHANGES[5]] {
+        let p = Project::new(&BEFORE);
+        steps.iter().for_each(|step| drop(p.ok(step[0], &step[1..])));
+        p.commit();
+        let path = if p.root.join("a").exists() { "a" } else { "b" };
+        let other = "x".repeat(p.disk(path).len());
+        replaced(&p.root.join(path), &other);
+        let before = whole(&p);
+        let e = undo(&p.root, &|| Ok(())).unwrap_err();
+        assert!(e.msg.contains(&format!("this changed after the run: {path}")), "{e}");
+        assert_eq!(whole(&p), before);
+    }
+    // A cut run, where the file that it had not reached is another one now
+    let mut p = Project::new(&BEFORE);
+    cut_between(&p, "new");
+    replaced(&p.root.join("c"), "other one");
+    let said = saves(&mut p, 25);
+    assert!(said.iter().any(|note| note.contains("1 run was cut")), "{said:?}");
+    (0..20).for_each(|_| drop(p.undo()));
+    let e = undo(&p.root, &|| Ok(())).unwrap_err();
+    assert!(e.msg.contains(": c. That run was cut") && e.msg.contains("(a)"), "{e}");
+    assert_eq!((p.disk("a"), p.disk("c")), ("new".into(), "other one".into()));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_somewhere_else_is_another_link() {
+    use std::os::unix::fs::symlink;
+    let mut p = Project::new(&[("a", "1"), ("c", "2")]);
+    let link = p.root.join("l");
+    symlink("a", &link).unwrap();
+    p.ok("remove", &["l"]);
+    fs::remove_file(&link).unwrap();
+    symlink("c", &link).unwrap();
+    assert_eq!(p.host.commit().unwrap_err().code, "R010");
+    p.again(|_| {});
+    p.ok("remove", &["l"]);
+    p.commit();
+    symlink("a", &link).unwrap();
+    assert!(undo(&p.root, &|| Ok(())).unwrap_err().msg.contains("this changed after the run: l"));
+    fs::remove_file(&link).unwrap();
+    p.undo();
+    assert_eq!(fs::read_link(&link).unwrap(), Path::new("c"));
+}
+
+/// Nobody may read it, so nothing says what is in it.
+#[cfg(unix)]
+#[test]
+fn a_file_that_cannot_be_read_can_be_removed_and_is_kept() {
+    use std::os::unix::fs::PermissionsExt;
+    let p = Project::new(&[("a", "1"), ("c", "2")]);
+    let rights = |path: &Path, mode| fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    rights(&p.root.join("a"), 0o000);
+    if fs::read(p.root.join("a")).is_ok() {
+        return; // root reads everything
+    }
+    p.ok("remove", &["a"]);
+    let start = p.host.savepoint();
+    p.host.change().flush(&|| Ok(())).unwrap();
+    p.host.rollback(start).unwrap();
+    assert!(p.root.join("a").exists());
+    p.commit();
+    let e = undo(&p.root, &|| Ok(())).unwrap_err();
+    let place = e.msg.split_once("its copy is ").unwrap_or_else(|| panic!("{e}")).1;
+    assert!(p.root.join(place).exists() && !p.root.join("a").exists(), "{e}");
+}
+
+/// A run of before, whose journal has only length and time of a file
+#[test]
+fn an_old_journal_without_hashes_is_refused() {
+    let p = Project::new(&[("b", "text of a")]);
+    let run = p.root.join(".tanda/undo/00000000000000000001-1");
+    put(&run.join("1"), b"text of a");
+    let time = 1_600_000_000_000_000_000u64;
+    let file = format!(r#"{{"File":{{"len":9,"time":{time},"hash":null}}}}"#);
+    let entry = format!(r#"{{"path":"a","before":{{"Kept":{{"number":1,"seal":{file}}}}},"after":"Missing"}}"#);
+    put(&run.join("journal.json"), format!(r#"{{"entries":[{entry}],"later":[],"bytes":9,"dropped":false}}"#).as_bytes());
+    let e = undo(&p.root, &|| Ok(())).unwrap_err();
+    assert!(e.msg.contains("nothing was taken back") && e.msg.contains(".tanda/undo/00000000000000000001-1/1"), "{e}");
+    assert!(run.join("1").exists() && !p.root.join("a").exists());
+}
+
 /// Of files that were only moved we know length and time, and the time has to be exactly the same.
 #[test]
 fn a_change_of_the_same_length_in_the_same_second_is_noticed() {
@@ -1518,7 +1646,7 @@ fn taking_back_without_the_lock_says_so() {
     p.host.change().flush(&|| Ok(())).unwrap();
     let other = fs::File::options().write(true).open(p.root.join(".tanda/undo/lock")).unwrap();
     other.lock().unwrap();
-    let e = p.host.rollback(0).err().expect("it says nothing");
+    let e = p.host.rollback(0).expect_err("it says nothing");
     assert!(e.code == "R010" && e.msg.contains("taken back") && e.msg.contains("another run may still write"), "{e}");
     assert_eq!(p.disk("a"), "0");
 }

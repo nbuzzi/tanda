@@ -103,6 +103,9 @@ fn open(root: &Path, change: impl FnOnce(&mut Options)) -> LocalHost {
 fn put(path: &Path, bytes: &[u8]) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, bytes).unwrap();
+    // All have the same time, as after unpacking an archive: length and time say nothing about the contents.
+    let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+    fs::File::options().write(true).open(path).unwrap().set_modified(time).unwrap();
 }
 
 fn show(changes: &[Change]) -> Vec<String> {

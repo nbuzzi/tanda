@@ -40,6 +40,7 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - A program that has called `save()` is not stuck either when `exec` finds a file changed by another program: the changes since the last `save()` are dropped, and the error says so.
 - A `save()` that finds a file changed by another program drops all changes since the last one, and says so. Before, every later `save()` could fail too.
 - A file that was moved could be lost when the run was killed in that moment and others followed. Now it has its new name before the old one goes, and a run that was cut in the middle stays in `.tanda/undo` until `tanda undo` takes it back.
+- Two files with the same length and the same time, as after unpacking an archive, are never taken for each other. After a killed run or an undo that was cut, one of them could be lost.
 - `tanda undo` also takes back runs that moved or copied a file larger than 1 MB, and, after a crash, what a started program did to files of the run. A folder comes back with its rights.
 - Programs that were started also end when `tanda` is stopped twice or killed, as far as the system can do it. SPEC section 6 says how far.
 - After many `save()`, the output has one line for a file that was moved and changed in between.

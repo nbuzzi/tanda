@@ -112,8 +112,8 @@ pub enum Was {
 impl Was {
     fn agrees(&self, seal: &Seal) -> bool {
         match self {
-            Was::Missing => *seal == Seal::Missing,
-            Was::Dir => *seal == Seal::Dir,
+            Was::Missing => matches!(seal, Seal::Missing),
+            Was::Dir => matches!(seal, Seal::Dir),
             Was::Kept { seal: old, .. } => old.agrees(seal),
         }
     }
@@ -215,6 +215,8 @@ pub struct Run {
     folder: Option<(PathBuf, File)>,
     numbers: u32,
     journal: Journal,
+    /// Which files it left at its paths, to see later without reading whether someone changed them
+    left: HashMap<PathBuf, disk::Id>,
     /// The program calls `save`, so it stays: each step waits for the disk, and a power cut does no more than a crash. Runs that write once
     /// and end do not pay for that.
     pub lasting: bool,
@@ -222,7 +224,7 @@ pub struct Run {
 
 impl Run {
     pub fn new(root: &Path) -> Run {
-        Run { root: root.into(), folder: None, numbers: 0, journal: Journal::default(), lasting: false }
+        Run { root: root.into(), folder: None, numbers: 0, journal: Journal::default(), left: HashMap::new(), lasting: false }
     }
 
     /// Has it written something that `finish` did not close yet?
@@ -353,14 +355,13 @@ impl Run {
         let mut seen = HashMap::new();
         for (put, kept) in puts {
             let path = &put.path;
-            // Of the file itself, because a copy may have another time.
-            seen.insert(path, Seal::of(path, false).map_err(at(path))?);
-            if !put.old.has_hash() {
-                // The copy may have a time that was rounded, so the exact one is compared here.
-                same(put.old.holds(path).map_err(at(path))?, path)?;
-            }
             trouble::step().and_then(|_| disk::link_or_copy(path, &kept)).map_err(at(path))?;
-            same(put.old.is_copied(&kept).map_err(at(path))?, path)?;
+            let now = Seal::of(path, true).map_err(at(path))?;
+            same(put.old.agrees(&now), path)?;
+            if !disk::one_file(path, &kept) {
+                same(put.old.holds(&kept).map_err(at(path))?, path)?;
+            }
+            seen.insert(path, now);
             if self.lasting {
                 let _ = disk::settle(&kept); // undo notices a damaged copy
             }
@@ -381,27 +382,34 @@ impl Run {
         trouble::step().and_then(|_| self.save()).map_err(at(&journal))?;
 
         // Right before each step comes another look. Between the two a small gap stays for programs that do not know the lock.
-        for (step, _) in steps {
-            let path = match &step {
+        for (i, (step, _)) in steps.iter().enumerate() {
+            let path = match step {
                 Step::Make(path) | Step::Drop(path) | Step::Take(path, ..) => path,
                 Step::Put(put) => &put.path,
             };
             trouble::step().map_err(at(path))?;
-            match &step {
+            match step {
                 Step::Make(path) => fs::create_dir(path),
                 Step::Drop(path) => fs::remove_dir(path),
                 Step::Take(path, seal, kept) => {
                     same(seal.holds(path).map_err(at(path))?, path)?;
-                    disk::move_to(path, kept)
+                    disk::move_to(path, kept, seal).inspect(|_| {
+                        if let (false, Was::Kept { seal, .. }, Ok(now)) = (seal.has_hash(), &mut entries[i].before, Seal::of(kept, false)) {
+                            *seal = now; // it could not be read, and now it has another name
+                        }
+                    })
                 }
                 Step::Put(put) => {
-                    let now = Seal::of(path, false).map_err(at(path))?;
-                    same(now == *seen.get(path).unwrap_or(&Seal::Missing), path)?;
+                    same(seen.get(path).unwrap_or(&Seal::Missing).holds(path).map_err(at(path))?, path)?;
                     fs::rename(&put.temp, path)
                 }
             }
             .map_err(at(path))?;
             *done += 1;
+        }
+        for put in &work.put {
+            let path = put.path.strip_prefix(&self.root).unwrap_or(&put.path);
+            self.left.extend(disk::id(&put.path).map(|id| (path.to_path_buf(), id)));
         }
         Ok(())
     }
@@ -444,7 +452,8 @@ impl Run {
     pub fn started_ended(&mut self) {
         let before = std::mem::take(&mut self.journal.later);
         self.look_again();
-        if self.journal.later != before {
+        let later = &self.journal.later;
+        if later.len() != before.len() || !later.iter().all(|(path, now)| before.iter().any(|(p, seal)| p == path && seal.agrees(now))) {
             let _ = self.save(); // without it, undo refuses these files after a crash
         }
     }
@@ -457,13 +466,16 @@ impl Run {
         let mut later = vec![];
         for (path, seal) in last {
             let full = self.root.join(path);
-            let same = |now: &Seal| match (now, seal) {
-                (Seal::File { len: a, time: x, .. }, Seal::File { len: b, time: y, .. }) => (a, x) == (b, y),
-                _ => now == seal,
-            };
+            let id = disk::id(&full);
+            if seal.is_file() && id.zip(self.left.get(path).copied()).is_some_and(|(now, left)| left.is(&now)) {
+                continue;
+            }
             // A file that cannot be read keeps its old seal, and then undo refuses it.
-            if Seal::of(&full, false).is_ok_and(|now| !same(&now)) {
-                later.extend(Seal::of(&full, true).map(|now| (path.to_path_buf(), now)));
+            let Ok(now) = Seal::of(&full, true) else { continue };
+            if !seal.agrees(&now) {
+                later.push((path.to_path_buf(), now));
+            } else if let Some(id) = id {
+                self.left.insert(path.into(), id);
             }
         }
         self.journal.later = later;
@@ -703,22 +715,23 @@ fn compare(root: &Path, entries: &[Entry], later: &HashMap<&Path, &Seal>) -> (Ve
     let (mut states, mut changed) = (vec![], vec![]);
     for (path, entries) in paths {
         let full = root.join(path);
-        let is = |seal: &Seal| seal.holds(&full).unwrap_or(false);
-        let was = |entry: &Entry| entry.before.holds(&full);
+        let Ok(now) = Seal::of(&full, true) else {
+            changed.push(full);
+            continue;
+        };
+        let is = |seal: &Seal| seal.agrees(&now);
+        let was = |entry: &Entry| entry.before.agrees(&now);
         // What came later may be of another run, which was taken back since.
         let last = later.get(path).copied().is_some_and(is) || entries.last().is_some_and(|e| is(&e.after));
-        // Asked in this order, because two files can have the same length and time.
+        // Asked in this order, because it can have been changed to what it was, and then its time is newer.
         if was(entries[0]) && !(last && matches!(entries[0].before, Was::Kept { .. })) {
             continue;
         }
         // States in between are there when the run was cut.
         let between = || !later.contains_key(path) && (entries.iter().any(|e| is(&e.after)) || entries.iter().skip(1).any(|e| was(e)));
-        let ours = last || between();
-        match Seal::of(&full, false) {
-            Ok(now) if ours && disk::in_place(&full).unwrap_or(false) => {
-                states.push(State { path: full, before: entries[0].before.clone(), mode: entries[0].mode, now })
-            }
-            _ => changed.push(full),
+        match (last || between()) && disk::in_place(&full).unwrap_or(false) {
+            true => states.push(State { path: full, before: entries[0].before.clone(), mode: entries[0].mode, now }),
+            false => changed.push(full),
         }
     }
     (states, changed)
@@ -734,11 +747,16 @@ fn restore(folder: &Path, states: &[State]) -> Vec<(PathBuf, String)> {
         }
     };
     let kept = |s: &State| matches!(s.before, Was::Kept { .. });
-    for s in states.iter().filter(|s| (s.now.is_file() || s.now == Seal::Other) && !kept(s)) {
-        attempt(&s.path, disk::remove(&s.path));
+    // Right before something goes away, it has to be what was looked at.
+    let still = |s: &State| match s.now.holds(&s.path)? {
+        true => Ok(()),
+        false => Err(io::Error::other("it was changed meanwhile")),
+    };
+    for s in states.iter().filter(|s| (s.now.is_file() || s.now.is_other()) && !kept(s)) {
+        attempt(&s.path, still(s).and_then(|_| disk::remove(&s.path)));
     }
     // States are sorted by path: outer folders come first.
-    for s in states.iter().rev().filter(|s| s.now == Seal::Dir) {
+    for s in states.iter().rev().filter(|s| matches!(s.now, Seal::Dir)) {
         match fs::remove_dir(&s.path) {
             // A program that was started has put something there, which stays.
             Err(e) if e.kind() == io::ErrorKind::DirectoryNotEmpty && !kept(s) => {}
@@ -750,7 +768,11 @@ fn restore(folder: &Path, states: &[State]) -> Vec<(PathBuf, String)> {
     }
     for s in states {
         if let Was::Kept { number, seal } = &s.before {
-            attempt(&s.path, put_back(&folder.join(number.to_string()), seal, &s.path));
+            let free = match s.now {
+                Seal::Dir if disk::look(&s.path).is_ok_and(|now| now.is_none()) => Ok(()), // removed right now
+                _ => still(s),
+            };
+            attempt(&s.path, free.and_then(|_| put_back(&folder.join(number.to_string()), seal, &s.path, s.now.is_file())));
         }
     }
     // Last, because they may forbid to put something in, and inner ones first.
@@ -762,8 +784,9 @@ fn restore(folder: &Path, states: &[State]) -> Vec<(PathBuf, String)> {
     failed
 }
 
-fn put_back(kept: &Path, seal: &Seal, path: &Path) -> io::Result<()> {
-    if !seal.is_copied(kept)? {
+/// `newer` gives it the time of now, because other contents were there since.
+fn put_back(kept: &Path, seal: &Seal, path: &Path, newer: bool) -> io::Result<()> {
+    if !seal.holds(kept)? {
         return Err(io::Error::other("the copy to restore it is damaged"));
     }
     match fs::rename(kept, path) {
@@ -771,11 +794,14 @@ fn put_back(kept: &Path, seal: &Seal, path: &Path) -> io::Result<()> {
             let temp = disk::temp_for(path)?;
             disk::copy(kept, &temp)?;
             disk::settle(&temp)?; // the copy is removed after this
+            if seal.has_hash() && !seal.holds(&temp)? {
+                return Err(io::Error::other("the copy to restore it is damaged"));
+            }
             fs::rename(temp, path)?;
         }
         done => done?,
     }
-    if matches!(seal, Seal::File { hash: Some(_), .. }) {
+    if newer && seal.is_file() {
         let _ = disk::touch(path); // a file of another user stays with its old time
     }
     Ok(())
@@ -874,9 +900,12 @@ pub fn undo<T>(root: &Path, going: Going, look: impl FnOnce(&[Undone]) -> T) -> 
         format!("note: {runs} passed over, because this one had changed the same files after that; what stays: {}{more}", list(&stay))
     });
     let damaged =
-        |s: &&State| matches!(&s.before, Was::Kept { number, seal } if !seal.is_copied(&run.join(number.to_string())).unwrap_or(false));
+        |s: &&State| matches!(&s.before, Was::Kept { number, seal } if !seal.holds(&run.join(number.to_string())).unwrap_or(false));
     if let Some(s) = states.iter().find(damaged) {
-        return fail(format!("nothing was taken back, because the copy of {} is damaged", paths::shown(root, &s.path)));
+        let Was::Kept { number, seal } = &s.before else { return none() };
+        let why = if seal.has_hash() { "is damaged" } else { "has no hash, so nobody can say whether it is whole" };
+        let (path, copy) = (paths::shown(root, &s.path), paths::shown(root, &run.join(number.to_string())));
+        return fail(format!("nothing was taken back, because the copy of {path} {why}; its copy is {copy}"));
     }
     let files: Vec<Undone> = states
         .iter()
