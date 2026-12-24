@@ -10,6 +10,7 @@ mod values;
 use std::mem::take;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::time::{Duration, Instant};
+use tanda_core::value::Measure;
 use tanda_core::{hir, End, Error, Host, Value};
 
 /// When one of these is passed the program stops with R009, which `try` does not catch.
@@ -65,7 +66,7 @@ fn start(program: &hir::Program, main: &hir::Func, host: &dyn Host, limits: &Lim
         let mut machine = Machine::default();
         let vm = exec::Vm::new(&code, host, limits, until(limits));
         let mut result = catch_unwind(AssertUnwindSafe(|| machine.enter(vm, 0, [])));
-        if matches!(&result, Ok(Ok(value)) if code.deep && values::deeper(value, MAX_RESULT)) {
+        if matches!(&result, Ok(Ok(value)) if code.deep && Measure::default().of(value, MAX_RESULT).is_none()) {
             result = Ok(Err(Error::new("R009", format!("the result is nested more than {MAX_RESULT} levels"))));
         }
         host.end(&program.closing, if matches!(result, Ok(Ok(_))) { End::Good } else { End::Failed });
@@ -173,7 +174,7 @@ impl Machine {
                 None => stack.push(arg),
             }
         }
-        let result = vm.run(&mut stack, func, 0);
+        let result = vm.in_time(|vm| vm.run(&mut stack, func, 0));
         self.steps = vm.used();
         self.text = take(&mut vm.text);
         debug_assert!(result.is_err() || !stack.iter().any(values::owns), "a register still owns memory");

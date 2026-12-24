@@ -1,6 +1,6 @@
 //! Every code of the checker, with its message and its fix.
 mod common;
-use common::{error, errors, fixed};
+use common::{error, errors, fixed, ok};
 
 /// One message, with all of these parts in it.
 #[track_caller]
@@ -56,6 +56,48 @@ fn unknown_fields() {
     has("[1].len", &["C020", "fix: len()"]);
     has("let mut r = {a: 1}; r.b = 2;", &["C020"]);
     has("let r = {a: 1}; match r { {b} => b }", &["C020"]);
+}
+
+/// A name of mathematics says what is wanted. What looks like it here means something else, so it is no repair.
+#[test]
+fn names_of_mathematics_are_no_typing_mistakes() {
+    let names = "sign sgn signum cot sec csc cis sinc sind cosd tand asind acosd atand atan2d asin acos sinh cosh tanh coth asinh acosh \
+        atanh sinpi cospi sincos expm1 log lg sqr square cbrt isqrt hypot trunc fract rint rem inv recip rad deg std";
+    for name in names.split_whitespace() {
+        for source in [format!("0.5.{name}()"), format!("4.{name}()"), format!("let x = 0.5; {name}(x)"), format!("[0.5].map({name})")] {
+            let errors = errors(&source);
+            assert!(errors.len() == 1 && errors[0].fix.is_none() && !errors[0].msg.contains("did you mean"), "{source}: {errors:?}");
+        }
+    }
+    // These are there, as methods.
+    for name in ["tan", "exp", "ln", "log2", "log10"] {
+        ok(&format!("0.5.{name}()"));
+        ok(&format!("4.{name}()"));
+        assert_eq!(fixed(&format!("let x = 0.5; {name}(x)")), format!("let x = 0.5; x.{name}()"));
+    }
+    // These mean the same, or are typing mistakes.
+    for (name, same) in
+        [("powf", "pow"), ("powi", "pow"), ("fabs", "abs"), ("arctan2", "atan2"), ("coss", "cos"), ("sni", "sin"), ("sqrtt", "sqrt")]
+    {
+        let rest = if same == "pow" || same == "atan2" { "(2.0)" } else { "()" };
+        assert_eq!(fixed(&format!("0.5.{name}{rest}")), format!("0.5.{same}{rest}"));
+    }
+    // Nor is a function of the program or of a library that has the name of another function of mathematics.
+    for (name, own) in [("asin", "sin"), ("sign", "sin"), ("atan", "tan"), ("exp2", "exp"), ("cosh", "cos")] {
+        for head in
+            [format!("needs lib(\"m\")\nextern \"m\" {{ fn {own}(x: f64) -> f64; }}"), format!("fn {own}(x: Float) -> Float {{ x }}")]
+        {
+            for source in [format!("{head}\nlet x = 0.5; {name}(x)"), format!("{head}\n[0.5].map({name})"), format!("{head}\n0.5.{name}()")]
+            {
+                let errors = errors(&source);
+                assert!(!errors.is_empty(), "{source}");
+                let good = |e: &tanda_core::Diag| !e.msg.contains("did you mean") && e.fix.as_ref().is_none_or(|f| f.text == "atan2(1.0)");
+                assert!(errors.iter().all(good), "{source}: {errors:?}");
+            }
+        }
+    }
+    // A function of the program may be meant.
+    assert_eq!(fixed("fn signs(x: Float) -> Float { x }\n0.5.sign()"), "fn signs(x: Float) -> Float { x }\n0.5.signs()");
 }
 
 #[test]
@@ -391,4 +433,28 @@ fn a_library_is_closed_by_one_function() {
         let source = two(a, b);
         assert!(tanda_check::check(&common::parse(&source), &source).is_ok(), "{a} {b}");
     }
+}
+
+/// A constant can be made from others, again and again. It never gets deeper or larger than what may be written.
+#[test]
+fn constants_have_an_end() {
+    let chain = |n: usize, ty: &str, each: &str| {
+        let more: String = (1..=n).map(|i| format!("const A{i}{ty} = {};\n", each.replace('X', &format!("A{}", i - 1)))).collect();
+        format!("const A0{ty} = {};\n{more}A{n}", if ty == ": Str" { "\"0123456789abcdef\"" } else { "1" })
+    };
+    let deep = "a constant with more than 256 values inside of each other";
+    has(&chain(257, ": Json", "[X]"), &["C023", "data nested deeper than 256 levels"]);
+    has(&chain(257, ": Json", "{a: X}"), &["C023", "data nested deeper than 256 levels"]);
+    has(&chain(130, ": Json", "[[X]]"), &["C023", "data nested deeper than 256 levels"]);
+    has(&chain(257, "", "[X]"), &["C023", deep]);
+    has(&chain(257, "", "(X, 1)"), &["C023", deep]);
+    for (ty, each) in [(": Json", "[X, X]"), (": Json", "{a: X, b: X}"), ("", "[X, X]"), ("", "(X, X)")] {
+        has(&chain(30, ty, each), &["C023", "a constant with more than 1000000 values"]);
+        common::ok(&chain(15, ty, each));
+    }
+    has(&chain(30, ": Str", "X + X"), &["C023", "a constant with more than 1000000 bytes"]);
+    has(&chain(30, ": [Int]", "X + X").replace("= 1;", "= [1];"), &["C023", "a constant with more than 1000000 values"]);
+    common::ok(&chain(256, ": Json", "[X]"));
+    // What is made from a wrong constant is not wrong as well.
+    has("const A = 1 / 0\nconst B = A + 1\nconst C: Json = [B, -A]\nC", &["C023", "division by zero"]);
 }

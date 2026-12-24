@@ -83,7 +83,9 @@ without `..`, and has to decide itself what it opens. Whoever needs more, such a
 Nothing, unless the host gives it. `Nothing` refuses files, programs, the network and variables with R011, and drops what is printed. `Prints(|line| ...)` gets each line. For more, write your own `Host`, the trait that the command uses too:
 `program.needs()` is what the program declared, `declare` and `commit` are yours to call, and after an error the call has taken back what the host still kept to itself, with `rollback`.
 A `Host` also has to say what it does at the end of a run (`end`). A `Caller` never calls it, so one line is enough: `fn end(&self, _: &[Arc<Closing>], _: End) {}`. A host around another one passes it on, also after a stop.
-A function of a library (`extern`) is asked from the host too, with `foreign`, and without that method it is R011. All callers share a library, because it is there once for the whole process. So `Program::load` refuses a program that has a `closing fn`,
+Functions of libraries (`extern`) come to `Host::foreign`, which refuses them with R011 when a host does not have it. It gets the function as it was declared and the arguments, and writes into the Bytes of `out bytes` in their
+place. Its answers are checked as those of `call`. The crate loads no library itself.
+All callers share a library, because it is there once for the whole process. So `Program::load` refuses a program that has a `closing fn`,
 also in a file that it uses, with R011: the first caller that ends would close the library for the others. Write that function without `closing`, and call it from your program when nobody uses the library any more.
 
 A program that calls `save()` or `wait(1)` asks the host as well. A host that knows `save()` makes the changes final there, and a later `rollback` does not go behind it.
@@ -94,21 +96,24 @@ A program that calls `save()` or `wait(1)` asks the host as well. A host that kn
 
 - `steps` counts calls, turns of loops and work on big data, as [SPEC.md](../SPEC.md) says in section 7. The same call takes the same number on every computer, so take what a normal call needs (`caller.steps()`) and allow a few times as much. The
   default is no limit.
-- `seconds` is looked at now and then, not at every step. It is the net below the other one, for a host that is slow and for data that is large. `None` is no limit. At the same moments the host is asked with `going`, and its R009 ends the call.
+- `seconds` is looked at now and then, not at every step. It is the net below the other one, for a host that is slow and for data that is large. `None` is no limit. At the same moments the host is asked with `going`, and its R009 ends the call. One operation on a lot of data, such as a sort,
+  can end in the middle. For that the crate unwinds the stack inside of the call, without a message. A program with `panic = "abort"` in its profile cannot do that: there an operation ends before the time is looked at.
 - `items`, `bytes` and `depth` are for one list, one text, and calls inside of each other. Arguments have to keep to them too.
 
 ## The stack
 
-A call runs on the thread that makes it, and no call starts another one: `par_map` does its items one after the other. The thread needs `tanda_embed::STACK` bytes of stack that are free: 1 MB, or 4 MB in a build without
-optimizations. An ordinary call takes a small part of that. All of it is for data as deep as the limits allow: 256 levels of Json, inside of 64 levels of other types, inside of 8 `par_map` within each other. More than that is R009, in the call
+A call runs on the thread that makes it, and no call starts another one: `par_map` does its items one after the other. The thread needs `tanda_embed::STACK` bytes of stack that are free: 1 MB, or 4 MB in a build with
+`opt-level = 0`, whatever else its profile says. An ordinary call takes a small part of that. All of it is for data as deep as the limits allow: 256 levels of Json, inside of 64 levels of other types, inside of 8 `par_map` within each other. More than that is R009, in the call
 or already when the program is loaded. A thread of Rust has 2 MB when nothing else is said, so in a build without optimizations give yours more with `std::thread::Builder::stack_size`.
 
 `Program::load` starts a thread with a large stack for itself.
 
 ## What it guarantees
 
-- A value reaches a function only when it fits the type of the parameter. A wrong one is error R004, with the place in it, and nothing runs.
-- After any error the same `Caller` can be called again, and nothing of the failed call remains: no memory, no change in the host, no count.
+- A value reaches a function only when it fits the type of the parameter. A wrong one is error R004, with the place in it, and nothing runs. Every value that a function gave back fits again. Looking at the arguments takes no steps; it goes through each part once,
+  and stops after `limits.seconds`.
+- The same holds for what your `Host` answers: a value of another type than the builtin gives is R004, and the program does not see it.
+- After any error the same `Caller` can be called again, and nothing of the failed call remains: no memory, no change in the host, no count. After a panic of the host too, except that the host itself has to know what it had begun.
 - Many calls do not need more memory than a few. The tests call a function 200,000 times and look, and ten million times when somebody asks for it.
 - The result, the errors with their places, and the steps are those of the command `tanda` for the same program. The only differences are the two limits that belong to the stack: on `par_map` inside of `par_map`, and on types inside of each other.
 
