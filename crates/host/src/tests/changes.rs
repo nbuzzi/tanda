@@ -552,3 +552,34 @@ fn a_file_that_is_written_again_gets_the_folder_that_someone_else_removed() {
     assert_eq!(p.commit(), ["create d/new +1 -0"]);
     assert_eq!(p.disk("d/new"), "second");
 }
+
+/// The tree notes how many names the paths of its changes have, one by one up to a number and together above it. Paths on both
+/// sides of that number are found, also after a savepoint took them away again.
+#[test]
+fn changes_with_very_many_folders_above_them_are_found() {
+    let p = Project::new(&[]);
+    let own = p.root.components().count();
+    let path = |names: usize| format!("{}/f", vec!["d"; names - 1].join("/"));
+    // With the names of the project in front, these lie around 127 names.
+    let all: Vec<String> = (110usize..140).step_by(3).map(|names| path(names.saturating_sub(own).max(2))).collect();
+    for (i, file) in all.iter().enumerate() {
+        assert_eq!(p.ok("exists", &[file]), Value::Bool(false), "{i}");
+        p.ok("write", &[file, &i.to_string()]);
+        assert_eq!(p.text(file), i.to_string());
+    }
+    let here = p.host.savepoint();
+    for file in &all {
+        p.ok("remove", &[file]);
+        assert_eq!(p.ok("exists", &[file]), Value::Bool(false));
+    }
+    p.host.rollback(here).unwrap();
+    for (i, file) in all.iter().enumerate() {
+        assert_eq!(p.text(file), i.to_string());
+        p.ok("append", &[file, "+"]);
+    }
+    assert_eq!(p.paths("d/**").len(), all.len());
+    assert_eq!(p.commit().len(), all.len());
+    for (i, file) in all.iter().enumerate() {
+        assert_eq!(p.disk(file), format!("{i}+"));
+    }
+}
