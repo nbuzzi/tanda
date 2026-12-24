@@ -274,3 +274,15 @@ Nothing in the runtime does this yet: builtins that get a function are loops tha
 
 For each function in `exports` the code generator makes a small one that the runtime can call, with the form `extern "sysv64" fn(context: *mut Context) -> u64`. It keeps the registers that its caller wants back, puts the
 context into r15 and `depth` into r14, takes the arguments out of `area`, calls the function, writes the results after the status to `area`, `depth` back, and gives the status. `main` is always exported.
+
+## Finished code
+
+What a code generator gives, such as `tanda_x64::compile(&module) -> Image`:
+
+- `code` and `constants` are two pieces of bytes. The constants lie `constants_at` bytes after the beginning of the code, which is the next multiple of 4096. So the one can be in pages that are run, and the other
+  in pages that are only read. Whoever loads them keeps this distance and changes no byte: every address in the code is a distance from the place where it is used.
+- Constants begin at a multiple of 16. They have the block of each static, also at a multiple of 16, with its head as on the heap, room for exactly its bytes, and a count that is far below 0. `statics` has their places.
+  After them come floats, and tables for `switch`.
+- `funcs` has the place of each function in the code, and `exports` that of what the runtime calls. The code of a function whose address is taken has 8 bytes before it: the distance to its own entry from outside
+  (see "Calling back"), as a number with sign.
+- With `add` and `mul`, a constant that is no NaN may change places with the other operand. That gives the same bits.

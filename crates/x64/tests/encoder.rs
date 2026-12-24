@@ -115,6 +115,7 @@ fn all_lines() -> Vec<Line> {
         }
         for n in [0, 1, 0x7fff_ffff, 0x8000_0000, 0xffff_ffff] {
             one(l, format!("mov {d}, {n}"), |a| a.imm(r, n));
+            one(l, format!("test {d}, {n}"), |a| a.test4_imm(Rm::Reg(r), n as u32));
         }
         for n in [-1, i64::from(i32::MIN)] {
             one(l, format!("mov {q}, strict dword {n}"), |a| a.imm(r, n));
@@ -151,6 +152,7 @@ fn all_lines() -> Vec<Line> {
         for n in [0, -1, i32::MAX, i32::MIN] {
             one(l, format!("mov qword {text}, {n}"), |a| a.store_imm(*rm, n));
             one(l, format!("mov dword {text}, {n}"), |a| a.store4_imm(*rm, n as u32));
+            one(l, format!("test dword {text}, {n}"), |a| a.test4_imm(*rm, n as u32));
         }
         one(l, format!("mov byte {text}, 255"), |a| a.store1_imm(*rm, 255));
     }

@@ -5,9 +5,10 @@
 //! info ──> live ──> regs ──> emit ──> bytes
 //! ```
 //!
-//! `info` puts the blocks in order and finds what needs no register, `live` finds from where to where the others are needed, `regs`
+//! Before that, `branches` turns some short jumps into numbers. `info` puts the blocks in order and finds what needs no register, `live` finds from where to where the others are needed, `regs`
 //! gives them registers or places in the frame, `emit` chooses the instructions, and `enc` knows their bytes. The same module always
 //! gives the same bytes.
+mod branches;
 mod divide;
 mod emit;
 pub mod enc;
@@ -119,6 +120,8 @@ pub fn compile(module: &Module) -> Image {
             asm.code.extend_from_slice(&[0xcc; 16]);
         }
         funcs.push(asm.at());
+        let changed = branches::without_jumps(func);
+        let func = changed.as_ref().unwrap_or(func);
         let info = info::look(func);
         let live = live::look(func, &info);
         let regs = regs::give(func, &info, &live);
