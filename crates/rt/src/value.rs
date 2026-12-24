@@ -1,5 +1,6 @@
 //! What is done with maps, Json, and values of any type, in the form that they have in the interpreter. The words of every message are the
 //! same as there: `crates/vm/src/values.rs` is the original, and tests compare both.
+use crate::run::Limits;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::fmt::{self, Write};
@@ -201,20 +202,26 @@ pub fn walk<'v>(root: &'v mut Value, path: &[Way], cost: &mut usize) -> Result<&
 }
 
 /// `root.path = value`, or `op=`.
-pub fn set(root: &mut Value, path: &[Way], op: Option<BinOp>, value: Value, cost: &mut usize) -> Result<(), Fault> {
+pub fn set(root: &mut Value, path: &[Way], op: Option<BinOp>, value: Value, limits: &Limits, cost: &mut usize) -> Result<(), Fault> {
     if let (None, Some((Way::At(key), first))) = (op, path.split_last()) {
         if let Value::Map(map) = walk(root, first, cost)? {
             entries(map, cost).insert(Key(key.clone()), value);
-            return Ok(());
+            return if map.len() > limits.items { Err(too_large(limits.items)) } else { Ok(()) };
         }
     }
     let place = walk(root, path, cost)?;
     match (op, &mut *place, value) {
         (None, place, value) => *place = value,
         (Some(BinOp::Add), Value::List(list), Value::List(more)) => {
+            if list.len() + more.len() > limits.items {
+                return Err(too_large(limits.items));
+            }
             items(list, more.len(), cost).extend(more.iter().cloned());
         }
         (Some(BinOp::Add), Value::Str(a), Value::Str(b)) => {
+            if a.len() + b.len() > limits.bytes {
+                return Err(too_long(limits.bytes));
+            }
             *cost += a.len() / 1024;
             *a = [&**a, &*b].concat().into();
         }

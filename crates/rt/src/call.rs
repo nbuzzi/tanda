@@ -465,7 +465,7 @@ impl Rt<'_> {
         // The error comes after the errors of the place.
         let deep = if run.entry(ty).ty == Type::Json { value::nested(value_of(words[0] as *mut u8), above, &mut cost) } else { Ok(()) };
         if !rest.is_empty() {
-            let result = value::set(self.own_value(spot)?, rest, op, run.to_value(ty, words), &mut cost);
+            let result = value::set(self.own_value(spot)?, rest, op, run.to_value(ty, words), &run.limits, &mut cost);
             self.hurry(cost);
             return result.and(deep);
         }
