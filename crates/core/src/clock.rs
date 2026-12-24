@@ -101,6 +101,7 @@ mod tests {
         // Two to the power of 60 values
         assert_eq!(within(until, || a == b), Err(Over));
         assert_eq!(within(until, || a.order(&b)), Err(Over));
+        assert_eq!(within(until, || a.compare(&b)), Err(Over));
         assert!(start.elapsed() >= Duration::from_millis(50));
         // Nothing of it is left, and a host has all the time.
         assert_eq!(within(None, || work(LOOK * 2)), Ok(()));

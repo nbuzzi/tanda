@@ -82,12 +82,7 @@ pub fn eval(e: &Expr) -> Result<Value, Option<Diag>> {
 /// None when a whole number does not fit. The checker made sure of the types.
 fn binary(op: BinOp, a: &Value, b: &Value) -> Option<Value> {
     use BinOp::*;
-    let order = || match (a, b) {
-        // Comparing floats follows IEEE, and the order for sorting does not.
-        (Value::Float(x), Value::Float(y)) => x.partial_cmp(y),
-        _ => Some(a.order(b)),
-    };
-    let is = |test: fn(Ordering) -> bool| Some(Value::Bool(order().is_some_and(test)));
+    let is = |test: fn(Ordering) -> bool| Some(Value::Bool(a.compare(b).is_some_and(test)));
     match (op, a, b) {
         (Eq, ..) => Some(Value::Bool(a == b)),
         (Ne, ..) => Some(Value::Bool(a != b)),

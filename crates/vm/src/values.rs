@@ -158,24 +158,6 @@ pub fn slice(from: &Value, range: &Value) -> Result<Value, Fault> {
     }
 }
 
-/// `<` and the like inside of lists and tuples. A Float that is not a number has no order, so every comparison with it is false.
-pub fn compare(a: &Value, b: &Value) -> Option<Ordering> {
-    match (a, b) {
-        (Value::Float(a), Value::Float(b)) => a.partial_cmp(b),
-        (Value::List(a), Value::List(b)) | (Value::Tuple(a), Value::Tuple(b)) => {
-            clock::values(a.len().min(b.len()));
-            for (a, b) in a.iter().zip(b.iter()) {
-                match compare(a, b) {
-                    Some(Ordering::Equal) => {}
-                    other => return other,
-                }
-            }
-            Some(a.len().cmp(&b.len()))
-        }
-        _ => Some(a.order(b)),
-    }
-}
-
 /// The items of a list, to change them. When the list is shared this makes a copy, with room for more, and adds its size to `cost`.
 #[inline]
 pub fn items<'v>(list: &'v mut Arc<Vec<Value>>, more: usize, cost: &mut usize) -> &'v mut Vec<Value> {

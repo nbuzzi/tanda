@@ -103,12 +103,9 @@ pub fn compare(a: &Value, b: &Value) -> Ordering {
     }
 }
 
-/// Compares without losing digits of the Int. An Int comes before the equal Float, and NaN is at its end of the numbers.
+/// Compares without losing digits of the Int. An Int comes before the equal Float, and NaN is after all numbers.
 fn mixed(a: i64, b: f64) -> Ordering {
-    if b.is_nan() {
-        return if b.is_sign_negative() { Ordering::Greater } else { Ordering::Less };
-    }
-    if b >= TWO_63 {
+    if b.is_nan() || b >= TWO_63 {
         return Ordering::Less;
     }
     if b < -TWO_63 {
