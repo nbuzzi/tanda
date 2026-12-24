@@ -86,8 +86,9 @@ not. Records written in a list have the same fields.
 - Keys of maps are Bool, Int, Str or tuples of them. Maps keep the order of insertion.
 - **Enums and structs may contain themselves**, also through others: `enum Tree { Leaf(Int), Node([Tree]) }`, `struct Item { value: Int, next: Option<Item> }`. A value is built from values that are there already, so there are
   trees and no circles. A type of which no value can be made is C023: `struct A { a: A }` needs an `Option`, a list, a map or a Result around it, and an enum needs a case without itself. `Box<T>` is `T`, and `Box::new(x)` is `x`.
-- A value may be as deep as the memory allows: making, copying, changing, dropping and comparing it with `==` never runs out of stack. As data and as text it has at most 256 levels, as Json has. More is R009 in JSON and YAML, both ways,
+- A value may be as deep as the memory allows: making, copying, changing, dropping and comparing it with `==` never runs out of stack. As data and as text it has at most 256 levels, as Json has. More is R009 in JSON and YAML, both ways, in TOML,
   in a conversion to Json, and in `str()`. An f-string, `print` and the result show `...` for what is deeper.
+  YAML has at most 255 levels in brackets, and TOML 80 brackets in one value and 80 names in one key: more is R009 too.
 - `Ptr` is an address that a library gave, or `Ptr::NULL` (section 5). It can be kept, compared with `==`, and given back to a library. There is no arithmetic with it, no order, no JSON, and no way
   to read what is behind it. It is shown as `<ptr>` or `<null ptr>`, without the address.
 

@@ -46,8 +46,15 @@ fn work(kind: Int) -> Int {
     18 => { let text = "{\"next\":".repeat(255) + "null" + "}".repeat(255); let n: Next = text.json(); n.to_json_pretty().json::<Next>().to_yaml().yaml::<Next>().to_json().len() },
     19 => { let j: Json = chain(1000); 1 },
     20 => match try { assert chain(200000) == Next { next: None } } { Ok(_) => 0, Err(e) => e.len() },
+    21 => { let text = nested_toml(); match try { text.toml::<Json>() } { Ok(_) => 0, Err(e) => e.len() } },
+    22 => { let text = nested_toml(); match try { (text + "\n" + text).toml::<Json>() } { Ok(_) => 0, Err(e) => e.len() } },
+    23 => { let top = "a.".repeat(54) + "a"; ("[" + top + "]\n" + ("a.".repeat(49) + "a = {").repeat(4) + "a = 1" + "}".repeat(4)).toml::<Json>(); 1 },
     _ => 0,
   }
+}
+fn nested_toml() -> Str {
+  let key = "a.".repeat(79) + "a = ";
+  (key + "{").repeat(79) + key + "1" + "}".repeat(79)
 }
 fn nest(at: (Int, Int)) -> Int {
   if at.0 == 0 { work(at.1) } else { [(at.0 - 1, at.1)].par_map(nest)[0] }
@@ -69,7 +76,7 @@ fn on_the_promised_stack(work: impl FnOnce() + Send) {
     });
 }
 
-const KINDS: i64 = 21;
+const KINDS: i64 = 24;
 /// `par_map` inside of `par_map`
 const MAPS: i64 = 8;
 
