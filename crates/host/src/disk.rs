@@ -38,6 +38,21 @@ impl Seal {
         let Seal::File { len, hash: Some(hash), .. } = self else { return Ok(Seal::of(path, false)? == *self) };
         Ok(matches!(look(path)?, Some(meta) if meta.is_file() && meta.len() == *len) && hash_file(path)? == *hash)
     }
+    /// Is this still there? Contents that the program has seen can only be checked by reading them, so those of a file of at most
+    /// `limit` bytes come back with a yes, for whoever wants to show them.
+    pub fn check(&self, path: &Path, limit: u64) -> io::Result<(bool, Option<Vec<u8>>)> {
+        let Seal::File { len, hash: Some(hash), .. } = self else { return Ok((self.holds(path)?, None)) };
+        if *len > limit {
+            return Ok((self.holds(path)?, None));
+        }
+        if !matches!(look(path)?, Some(meta) if meta.is_file() && meta.len() == *len) {
+            return Ok((false, None));
+        }
+        let mut bytes = Vec::with_capacity(*len as usize + 1);
+        File::open(path)?.take(limit + 1).read_to_end(&mut bytes)?;
+        let same = bytes.len() as u64 == *len && self::hash(&bytes) == *hash;
+        Ok((same, same.then_some(bytes)))
+    }
     pub fn is_file(&self) -> bool {
         matches!(self, Seal::File { .. })
     }
@@ -63,14 +78,16 @@ pub fn hash(bytes: &[u8]) -> u64 {
 }
 
 fn hash_file(path: &Path) -> io::Result<u64> {
-    let (mut file, mut buf) = (File::open(path)?, vec![0; 1 << 16]);
+    const PART: usize = 1 << 16;
+    // Room for one part, which is not filled with zeros first: most files are much smaller than it.
+    let (file, mut part) = (File::open(path)?, Vec::with_capacity(PART));
     let mut state = xxhash_rust::xxh3::Xxh3::new();
     loop {
-        match file.read(&mut buf) {
-            Ok(0) => return Ok(state.digest()),
-            Ok(n) => state.update(&buf[..n]),
-            Err(e) if e.kind() == Interrupted => {}
-            Err(e) => return Err(e),
+        part.clear();
+        (&file).take(PART as u64).read_to_end(&mut part)?;
+        state.update(&part);
+        if part.len() < PART {
+            return Ok(state.digest());
         }
     }
 }
@@ -98,11 +115,23 @@ pub const TEMP: &str = ".tanda-tmp-";
 /// A new name in the closest folder that is there, so that a rename to `path` stays on one disk. Links are not entered: one that is
 /// about to be deleted may still be in the way.
 pub fn temp_for(path: &Path) -> io::Result<PathBuf> {
-    static COUNT: AtomicU64 = AtomicU64::new(0);
+    Ok(temp_in(temp_folder(path)?))
+}
+
+/// The folder of `temp_for`. It is the same one for all paths with the same folder.
+pub fn temp_folder(path: &Path) -> io::Result<&Path> {
     let mut above: Vec<&Path> = path.ancestors().skip(1).collect();
     above.reverse();
-    let folder = above.into_iter().take_while(|p| look(p).is_ok_and(|m| m.is_some_and(|m| m.is_dir()))).last().ok_or(NotFound)?;
-    Ok(folder.join(format!("{TEMP}{}-{}", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed))))
+    Ok(above.into_iter().take_while(|p| look(p).is_ok_and(|m| m.is_some_and(|m| m.is_dir()))).last().ok_or(NotFound)?)
+}
+
+/// A new name in this folder.
+pub fn temp_in(folder: &Path) -> PathBuf {
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    // Asking the system for it costs a call each time.
+    static PROCESS: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    let process = PROCESS.get_or_init(std::process::id);
+    folder.join(format!("{TEMP}{process}-{}", COUNT.fetch_add(1, Ordering::Relaxed)))
 }
 
 /// Writes a file that must not be there yet. A private one is for nobody else until it gets the rights of the file it replaces.
@@ -158,9 +187,10 @@ pub fn touch(path: &Path) -> io::Result<()> {
     set_time(path, SystemTime::now())
 }
 
-/// Gives `temp` the rights of the file whose place it takes.
+/// Gives `temp` the rights of the file whose place it takes. Where it had to look at `temp` for that, it says when `temp` was written:
+/// new rights do not change that time.
 #[cfg(unix)]
-pub fn keep_rights(like: &Path, temp: &Path) -> io::Result<()> {
+pub fn keep_rights(like: &Path, temp: &Path) -> io::Result<Option<u64>> {
     use std::os::unix::fs::{chown, MetadataExt};
     let (want, have) = (fs::metadata(like)?, fs::metadata(temp)?);
     if want.gid() != have.gid() {
@@ -170,11 +200,13 @@ pub fn keep_rights(like: &Path, temp: &Path) -> io::Result<()> {
         // Only root can. Without it the file stays with the same group and mode, and belongs to who changed it.
         let _ = chown(temp, Some(want.uid()), None);
     }
-    fs::set_permissions(temp, want.permissions())
+    fs::set_permissions(temp, want.permissions())?;
+    Ok(Some(time(&have)))
 }
 #[cfg(not(unix))]
-pub fn keep_rights(like: &Path, temp: &Path) -> io::Result<()> {
-    fs::set_permissions(temp, fs::metadata(like)?.permissions())
+pub fn keep_rights(like: &Path, temp: &Path) -> io::Result<Option<u64>> {
+    fs::set_permissions(temp, fs::metadata(like)?.permissions())?;
+    Ok(None)
 }
 
 /// Removes a link or file, also one that is a link to a folder on Windows.
@@ -212,5 +244,47 @@ pub mod trouble {
     #[inline]
     pub fn step() -> std::io::Result<()> {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_has_the_hash_of_its_bytes_at_every_length() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("f");
+        for len in [0, 1, (1 << 16) - 1, 1 << 16, (1 << 16) + 1, 3 << 16, (3 << 16) + 7] {
+            let bytes: Vec<u8> = (0..len).map(|i| (i % 251) as u8).collect();
+            fs::write(&path, &bytes).unwrap();
+            assert_eq!(hash_file(&path).unwrap(), hash(&bytes), "{len}");
+            assert_eq!(Seal::of(&path, true).unwrap(), Seal::text(&bytes, time(&fs::metadata(&path).unwrap())), "{len}");
+        }
+    }
+
+    #[test]
+    fn a_check_gives_what_it_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("f");
+        fs::write(&path, "seen").unwrap();
+        let seal = Seal::of(&path, true).unwrap();
+        assert_eq!(seal.check(&path, 4).unwrap(), (true, Some(b"seen".to_vec())));
+        // Too long to be given back, and known only by its time: both are only compared.
+        assert_eq!(seal.check(&path, 3).unwrap(), (true, None));
+        assert_eq!(Seal::of(&path, false).unwrap().check(&path, 4).unwrap(), (true, None));
+        for (seal, there) in [(Seal::Missing, false), (Seal::Dir, false), (Seal::Other, false)] {
+            assert_eq!(seal.check(&path, 4).unwrap(), (there, None));
+        }
+        // The same length, another length, and nothing.
+        for other in ["sEen", "seen and more", ""] {
+            fs::write(&path, other).unwrap();
+            assert_eq!((seal.check(&path, 4).unwrap(), seal.check(&path, 3).unwrap()), ((false, None), (false, None)), "{other}");
+        }
+        fs::remove_file(&path).unwrap();
+        assert_eq!(seal.check(&path, 4).unwrap(), (false, None));
+        assert_eq!(Seal::Missing.check(&path, 4).unwrap(), (true, None));
+        fs::create_dir(&path).unwrap();
+        assert_eq!((seal.check(&path, 4).unwrap(), Seal::Dir.check(&path, 4).unwrap()), ((false, None), (true, None)));
     }
 }

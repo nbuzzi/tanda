@@ -540,6 +540,8 @@ impl Tree {
     /// Compares the wish with the disk, and refuses when someone else has changed one of the files.
     fn differences(&self) -> Result<Wish<'_>, Error> {
         let (mut work, mut files, mut raws) = (Work::default(), vec![], vec![]);
+        let mut places = HashMap::new();
+        let text = |bytes: Vec<u8>| Part::Text(Arc::new(bytes));
         let base = |path: &Path| self.base.get(&*key(path)).unwrap_or(&Seal::Missing);
         let moved = |file: &Contents, to: &Path| -> Option<PathBuf> {
             let from = file.from.as_ref().filter(|_| file.moved && *base(to) == Seal::Missing)?;
@@ -563,8 +565,11 @@ impl Tree {
             if same {
                 continue;
             }
-            self.unchanged(&node.path, old)?;
-            let before = if old.is_file() && !gone.contains(at) { Some(part_of(&node.path, self.max)) } else { None };
+            let read = self.unchanged(&node.path, old, &mut places)?;
+            let before = match old.is_file() && !gone.contains(at) {
+                true => Some(read.map_or_else(|| part_of(&node.path, self.max), text)),
+                false => None,
+            };
             let mut raw = Raw { path: node.path.clone(), from: None, before, after: None };
             match &node.what {
                 What::Gone => match old {
@@ -589,8 +594,8 @@ impl Tree {
                     raw.after = Some(match &file.data {
                         Data::Memory(bytes) => Part::Text(bytes.clone()),
                         Data::Disk(source) => {
-                            self.unchanged(source, base(source))?;
-                            part_of(source, self.max)
+                            let read = self.unchanged(source, base(source), &mut places)?;
+                            read.map_or_else(|| part_of(source, self.max), text)
                         }
                     });
                     if let Some(from) = moved(file, &node.path) {
@@ -618,13 +623,24 @@ impl Tree {
         Ok((work, files, raws))
     }
 
-    fn unchanged(&self, path: &Path, seal: &Seal) -> Result<(), Error> {
+    /// Is the path as the program saw it? Gives the contents of a small file when it read them to find that out. `places` keeps
+    /// what is known about folders while one commit is prepared.
+    fn unchanged(&self, path: &Path, seal: &Seal, places: &mut HashMap<PathBuf, bool>) -> Result<Option<Vec<u8>>, Error> {
         if self.under_no_folder(path) {
-            return Ok(());
+            return Ok(None);
         }
         let io = |e| failure("read", &self.shown(path), &e);
-        match seal.holds(path).map_err(io)? && disk::in_place(path).map_err(io)? {
-            true => Ok(()),
+        let (holds, read) = seal.check(path, self.max.min(COUNTED)).map_err(io)?;
+        // Where the folder is does not depend on the file in it, so it is looked up once for all of them.
+        let in_place = |places: &mut HashMap<PathBuf, bool>| -> std::io::Result<bool> {
+            let Some(folder) = path.parent() else { return disk::in_place(path) };
+            if !places.contains_key(folder) {
+                places.insert(folder.into(), disk::in_place(path)?);
+            }
+            Ok(places[folder])
+        };
+        match holds && in_place(places).map_err(io)? {
+            true => Ok(read),
             false => Err(changed(&self.shown(path))),
         }
     }
@@ -632,9 +648,18 @@ impl Tree {
     /// Everything that can fail without touching a file of the project happens here: new contents are written beside their place.
     fn plan(&self, last: bool) -> Result<(Work, Vec<Raw>), Error> {
         let (mut work, files, raws) = self.differences()?;
+        // The files of one folder get their temporary names in the same place.
+        let mut folders: HashMap<PathBuf, PathBuf> = HashMap::new();
+        let mut temp_for = |path: &Path| -> std::io::Result<PathBuf> {
+            let Some(parent) = path.parent() else { return disk::temp_for(path) };
+            if !folders.contains_key(parent) {
+                folders.insert(parent.into(), disk::temp_folder(path)?.into());
+            }
+            Ok(disk::temp_in(&folders[parent]))
+        };
         for (node, file) in files {
             let old = self.base.get(&*key(&node.path)).cloned().unwrap_or(Seal::Missing);
-            let made = disk::temp_for(&node.path).and_then(|temp| {
+            let made = temp_for(&node.path).and_then(|temp| {
                 work.put.push(Put { path: node.path.clone(), temp: temp.clone(), after: Seal::Missing, old: old.clone() });
                 disk::trouble::step()?;
                 match &file.data {
@@ -658,11 +683,15 @@ impl Tree {
                         }
                     }
                 }
-                if old.is_file() {
-                    disk::keep_rights(&node.path, &temp)?;
-                }
+                let written = if old.is_file() { disk::keep_rights(&node.path, &temp)? } else { None };
                 Ok(match &file.data {
-                    Data::Memory(bytes) => Seal::text(bytes, disk::look(&temp)?.map_or(0, |m| disk::time(&m))),
+                    Data::Memory(bytes) => Seal::text(
+                        bytes,
+                        match written {
+                            Some(time) => time,
+                            None => disk::look(&temp)?.map_or(0, |m| disk::time(&m)),
+                        },
+                    ),
                     Data::Disk(_) => Seal::of(&temp, file.len <= COUNTED)?,
                 })
             });
@@ -738,12 +767,17 @@ fn on_disk(path: &Path, meta: &fs::Metadata) -> Found {
 /// Reads a whole file, up to the limit.
 pub fn read_file(path: &Path, shown: &str, max: u64) -> Result<(Vec<u8>, Seal), Error> {
     let io = |e| failure("read", shown, &e);
+    let large = || Error::new("R009", format!("{shown} is larger than {} MB, the limit for one file", max >> 20));
     let file = fs::File::open(path).map_err(io)?;
     let meta = file.metadata().map_err(io)?;
-    let mut bytes = Vec::with_capacity(meta.len().min(max) as usize + 1);
-    file.take(max + 1).read_to_end(&mut bytes).map_err(io)?;
+    if meta.len() > max {
+        // Not read up to the limit only to find this out.
+        return Err(large());
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize + 1);
+    file.take(max.saturating_add(1)).read_to_end(&mut bytes).map_err(io)?;
     if bytes.len() as u64 > max {
-        return Err(Error::new("R009", format!("{shown} is larger than {} MB, the limit for one file", max >> 20)));
+        return Err(large());
     }
     let seal = Seal::text(&bytes, disk::time(&meta));
     Ok((bytes, seal))
