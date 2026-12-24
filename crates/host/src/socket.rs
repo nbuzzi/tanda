@@ -606,14 +606,10 @@ impl LocalHost {
     /// The first of these addresses that answers. One that does not is not given up, but after `NEXT` the next one is tried as well. No
     /// thread waits here, so all that is left ends with this call: who was slower, and everything when the run is stopped.
     pub(crate) fn dial(&self, all: Vec<SocketAddr>) -> Result<Result<TcpStream, String>, Error> {
-        let mut next = Instant::now();
-        let end = next + REACH;
-        let (mut rest, mut open, mut why) = (all.into_iter(), Vec::<TcpStream>::new(), None);
-        let mut failed = |e: io::Error| match e.kind() {
-            ErrorKind::ConnectionRefused => why = Some("the connection was refused, nothing answers there".to_string()),
-            ErrorKind::TimedOut => {}
-            _ => why = Some(reason(&e)),
-        };
+        let begun = Instant::now();
+        let (mut next, end) = (begun, begun + REACH);
+        let (mut rest, mut open, mut why) = (all.into_iter(), Vec::<TcpStream>::new(), Why::default());
+        let mut failed = |e: io::Error| why.add(&e, begun.elapsed());
         loop {
             let now = Instant::now();
             if now >= end {
@@ -659,7 +655,7 @@ impl LocalHost {
                 pause(first, For::Output, time);
             }
         }
-        Ok(Err(why.unwrap_or_else(|| format!("nobody answered within {} seconds", REACH.as_secs()))))
+        Ok(Err(why.text(begun.elapsed())))
     }
 
     fn tcp_of(&self, stream: TcpStream) -> Result<Tcp, Error> {
@@ -1038,6 +1034,35 @@ fn alone(address: SocketAddr, kind: socket2::Type) -> io::Result<socket2::Socket
     bound(true).or_else(|_| bound(false))
 }
 
+/// Why none of the addresses of a name could be reached
+#[derive(Default)]
+struct Why {
+    said: Option<String>,
+    /// The system gave up before we did, after this time.
+    silent: Option<Duration>,
+}
+
+impl Why {
+    fn add(&mut self, e: &io::Error, after: Duration) {
+        match e.kind() {
+            ErrorKind::ConnectionRefused => self.said = Some("the connection was refused, nothing answers there".into()),
+            ErrorKind::TimedOut => self.silent = Some(after),
+            _ => self.said = Some(reason(e)),
+        }
+    }
+    /// An address that said something tells more than one that is silent.
+    fn text(self, tried: Duration) -> String {
+        match (self.said, self.silent.filter(|_| tried < REACH)) {
+            (Some(said), _) => said,
+            (None, Some(after)) => {
+                let seconds = after.as_secs_f64().round();
+                format!("nobody answered, and the system gave up after {seconds} second{}", if seconds == 1.0 { "" } else { "s" })
+            }
+            (None, None) => format!("nobody answered within {} seconds", REACH.as_secs()),
+        }
+    }
+}
+
 /// Begins to connect and does not wait for the answer.
 fn begin(address: SocketAddr) -> io::Result<TcpStream> {
     let socket = socket2::Socket::new(socket2::Domain::for_address(address), socket2::Type::STREAM, None)?;
@@ -1239,6 +1264,25 @@ mod tests {
             assert!(reason(&io::Error::from_raw_os_error(code)).contains(says));
         }
         assert_eq!(broken(io::Error::from_raw_os_error(9_999)).to_string(), "R013 the connection broke: the system says error 9999");
+    }
+
+    #[test]
+    fn a_system_that_gives_up_first_is_told() {
+        let after = |tried: u64, all: &[(ErrorKind, u64)]| {
+            let mut why = Why::default();
+            all.iter().for_each(|(kind, millis)| why.add(&(*kind).into(), Duration::from_millis(*millis)));
+            why.text(Duration::from_secs(tried))
+        };
+        let text = |all: &[(ErrorKind, u64)]| after(29, all);
+        use ErrorKind::*;
+        assert_eq!(text(&[]), "nobody answered within 30 seconds");
+        assert_eq!(text(&[(TimedOut, 21_080)]), "nobody answered, and the system gave up after 21 seconds");
+        assert_eq!(text(&[(TimedOut, 700), (TimedOut, 1_200)]), "nobody answered, and the system gave up after 1 second");
+        // Another address was still tried when our own time was over.
+        assert_eq!(after(30, &[(TimedOut, 21_080)]), "nobody answered within 30 seconds");
+        for all in [[(ConnectionRefused, 1), (TimedOut, 21_000)], [(TimedOut, 21_000), (ConnectionRefused, 22_000)]] {
+            assert_eq!(text(&all), "the connection was refused, nothing answers there");
+        }
     }
 
     #[test]
