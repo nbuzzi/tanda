@@ -216,6 +216,10 @@ struct Input {
     seen: usize,
     /// An error that `wait` found, for the next one who reads
     error: Option<io::Error>,
+    /// The connection broke, and somebody reads that or will. Not every system says it only once, so nothing is read after it.
+    over: bool,
+    /// The rest of a line that was too long still comes, and nobody gets it.
+    skips: bool,
 }
 
 /// Is there nothing yet? Everything else is an answer, also an error.
@@ -226,16 +230,23 @@ fn nothing(e: &io::Error) -> bool {
 impl Input {
     /// More from the other side, after what is there already
     fn more(&mut self, mut stream: &TcpStream, buffer: &mut [u8]) -> io::Result<usize> {
-        match self.error.take() {
+        let read = match self.error.take() {
             Some(e) => Err(e),
+            None if self.over => Ok(0),
             None => stream.read(buffer),
-        }
+        };
+        self.over |= read.as_ref().is_err_and(|e| !nothing(e));
+        read
     }
     fn left(&self) -> &[u8] {
         &self.bytes[self.start..]
     }
     fn take(&mut self, n: usize) -> Vec<u8> {
         let out = self.left()[..n].to_vec();
+        self.pass(n);
+        out
+    }
+    fn pass(&mut self, n: usize) {
         self.start += n;
         self.seen = self.start;
         // Moving the rest is only worth it when it is the smaller part.
@@ -247,11 +258,31 @@ impl Input {
                 self.bytes.shrink_to(CHUNK / 2);
             }
         }
-        out
+    }
+    /// Drops the line that begins here, also what of it has not come yet. After this the next one begins.
+    fn skip(&mut self) {
+        let end = self.left().iter().position(|b| *b == b'\n');
+        self.skips = end.is_none();
+        self.pass(end.map_or(self.left().len(), |i| i + 1));
     }
     /// Reads on until the first line is whole, or the other side has ended, and says how long it is with its end. None is one that is too
-    /// long. It stays there, so the next call says the same.
+    /// long. It stays there until `skip`, so the next call says the same.
     fn line(&mut self, stream: &TcpStream) -> io::Result<Option<usize>> {
+        let mut skipped = 0;
+        while self.skips {
+            let mut buffer = [0; 8 << 10];
+            let n = self.more(stream, &mut buffer)?;
+            if n == 0 {
+                return Ok(Some(0));
+            }
+            self.bytes.extend_from_slice(&buffer[..n]);
+            self.skip();
+            // Who sends without end must not keep the clock from being looked at.
+            skipped += n;
+            if skipped > LINE {
+                return Err(ErrorKind::Interrupted.into());
+            }
+        }
         loop {
             let end = self.bytes[self.seen..].iter().position(|b| *b == b'\n');
             // The end stays unseen, so that it is found again when the line is not taken.
@@ -654,6 +685,8 @@ impl LocalHost {
                 let mut buffer = vec![];
                 let read = self.always(&wait, || {
                     let mut input = lock(&tcp.input);
+                    // What comes now goes to the program, also when it is the rest of a line that was too long.
+                    input.skips = false;
                     let there = input.left().len().min(max);
                     if there > 0 {
                         return Ok(input.take(there));
@@ -672,7 +705,16 @@ impl LocalHost {
             "tcp.read_line" => {
                 let line = self.always(&wait, || {
                     let mut input = lock(&tcp.input);
-                    let end = input.line(&tcp.stream)?;
+                    let end = input.line(&tcp.stream).inspect_err(|e| {
+                        // Half a line is no line.
+                        if !nothing(e) {
+                            let half = input.left().len();
+                            input.pass(half);
+                        }
+                    })?;
+                    if end.is_none() {
+                        input.skip();
+                    }
                     Ok(end.map(|end| input.take(end)))
                 })?;
                 let line = line.map_err(broken)?;
@@ -691,7 +733,7 @@ impl LocalHost {
                 let mut one = [0];
                 self.ready(&wait, args, || {
                     let mut input = lock(&tcp.input);
-                    if input.left().is_empty() && input.error.is_none() {
+                    if input.left().is_empty() && input.error.is_none() && !input.over {
                         match tcp.stream.peek(&mut one) {
                             Err(e) if nothing(&e) => return Err(e),
                             other => input.error = other.err(),

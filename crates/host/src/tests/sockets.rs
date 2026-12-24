@@ -131,7 +131,7 @@ fn an_outside_that_does_what_it_wants() {
     let line = |a: &Value| call(&p, "tcp.read_line", one(a));
     assert_eq!((line(&a).unwrap(), line(&a).unwrap(), line(&a).unwrap()), (Value::some(s("a")), Value::some(s("b")), Value::None));
 
-    // A line that never ends is an error that the program can catch, and stays one.
+    // A line that is too long is an error that the program can catch.
     let (a, mut out) = outside(&p);
     std::thread::scope(|scope| {
         scope.spawn(move || {
@@ -139,10 +139,8 @@ fn an_outside_that_does_what_it_wants() {
             let _ = out.write_all(&vec![b'x'; (1 << 20) + (64 << 10)]);
             let _ = out.read(&mut [0]);
         });
-        for _ in 0..2 {
-            let e = line(&a).unwrap_err();
-            assert_eq!(e.to_string(), "R013 the other side sent more than 1 MB without the end of a line");
-        }
+        let e = line(&a).unwrap_err();
+        assert_eq!(e.to_string(), "R013 the other side sent more than 1 MB without the end of a line");
         ok(&p, "open.close", one(&a));
     });
 
@@ -173,7 +171,89 @@ fn what_broke_during_a_wait_is_an_error_of_the_next_read() {
         }
         let args = if name == "tcp.read" { vec![a, n(1)] } else { vec![a] };
         fails(&p, "R013 the other side has closed the connection", name, &args);
+        // Once, and then it is the end, so a loop over all lines ends.
+        for _ in 0..2 {
+            assert_eq!(ok(&p, "tcp.wait", &[args[0].clone(), secs(0.0)]), Value::Bool(true));
+            assert_eq!(ok(&p, "tcp.wait_line", &[args[0].clone(), secs(0.0)]), Value::Bool(true));
+            let end = ok(&p, name, &args);
+            assert!(end == Value::None || end == Value::Bytes(Arc::default()), "{end:?}");
+        }
     }
+}
+
+#[test]
+fn half_a_line_before_a_break_is_no_line() {
+    for waits in [false, true] {
+        let p = Project::new(&[]);
+        let (a, mut out) = outside(&p);
+        out.write_all(b"one\nhal").unwrap();
+        assert_eq!(ok(&p, "tcp.read_line", one(&a)), Value::some(s("one")));
+        ok(&p, "tcp.write", &[a.clone(), s("nobody reads this")]);
+        out.peek(&mut [0]).unwrap();
+        drop(out);
+        if waits {
+            assert_eq!(ok(&p, "tcp.wait_line", &[a.clone(), secs(50.0)]), Value::Bool(true));
+        }
+        fails(&p, "R013 the other side has closed the connection", "tcp.read_line", one(&a));
+        assert_eq!(ok(&p, "tcp.read_line", one(&a)), Value::None);
+        assert_eq!(ok(&p, "tcp.read", &[a, n(9)]), Value::Bytes(Arc::default()));
+    }
+}
+
+#[test]
+fn after_a_line_that_is_too_long_the_next_one_comes() {
+    const LONG: &str = "R013 the other side sent more than 1 MB";
+    let p = Project::new(&[]);
+    let (a, out) = outside(&p);
+    let wait = |time: f64| ok(&p, "tcp.wait_line", &[a.clone(), secs(time)]);
+    let line = || ok(&p, "tcp.read_line", one(&a));
+    std::thread::scope(|scope| {
+        let send = |bytes: Vec<u8>| {
+            let mut out = &out;
+            scope.spawn(move || out.write_all(&bytes).unwrap());
+        };
+        // Much longer, two of them, and lines before, between and after
+        let long = |n: usize| "x".repeat(n);
+        send(format!("a\n{}\nb\r\n{}\r\n\nc\n", long(5 << 20), long((1 << 20) + 1)).into());
+        assert_eq!(line(), Value::some(s("a")));
+        // To wait takes nothing away.
+        assert_eq!((wait(50.0), wait(0.0)), (Value::Bool(true), Value::Bool(true)));
+        fails(&p, LONG, "tcp.read_line", one(&a));
+        assert_eq!((wait(50.0), line()), (Value::Bool(true), Value::some(s("b"))));
+        fails(&p, LONG, "tcp.read_line", one(&a));
+        assert_eq!((line(), line()), (Value::some(s("")), Value::some(s("c"))));
+        assert_eq!(wait(0.0), Value::Bool(false));
+
+        // The rest is for `read`, when the program asks for it.
+        send(format!("{}yz\n", long((1 << 20) + (64 << 10))).into());
+        fails(&p, LONG, "tcp.read_line", one(&a));
+        let rest = data(ok(&p, "tcp.read", &[a.clone(), n(1 << 16)]));
+        assert!(!rest.is_empty() && rest.iter().all(|b| b"xyz\n".contains(b)));
+        while !rest.ends_with(b"\n") && !data(ok(&p, "tcp.read", &[a.clone(), n(1 << 16)])).ends_with(b"\n") {}
+    });
+    // The end while the rest is dropped is an end like any other.
+    std::thread::scope(|scope| {
+        let mut out = &out;
+        scope.spawn(move || {
+            out.write_all(&vec![b'x'; 3 << 20]).unwrap();
+            out.shutdown(std::net::Shutdown::Write).unwrap();
+        });
+        fails(&p, LONG, "tcp.read_line", one(&a));
+        assert_eq!((wait(50.0), line(), line()), (Value::Bool(true), Value::None, Value::None));
+    });
+}
+
+/// What is dropped takes the time of whoever sends it, and no memory.
+#[test]
+fn a_line_without_end_has_a_time_and_a_size() {
+    let p = Project::new(&[]);
+    let (a, mut out) = outside(&p);
+    std::thread::scope(|scope| {
+        scope.spawn(move || while out.write(&[b'x'; 64 << 10]).is_ok() {});
+        fails(&p, "R013 the other side sent more than 1 MB", "tcp.read_line", one(&a));
+        assert_eq!(ok(&p, "tcp.wait_line", &[a.clone(), secs(0.5)]), Value::Bool(false));
+        ok(&p, "open.close", one(&a));
+    });
 }
 
 #[test]
@@ -589,7 +669,7 @@ fn a_port_is_free_when_close_comes_back() {
     let p = Project::new(&[]);
     for name in ["listen", "listen_udp"] {
         let mut free = 0;
-        for _ in 0..10 {
+        for _ in 0..40 {
             let l = ok(&p, name, &[s("0")]);
             let (waits, port) = if name == "listen" { ("listener.accept", "listener.port") } else { ("udp.receive", "udp.port") };
             let place = s(&int(ok(&p, port, one(&l))).to_string());
@@ -600,8 +680,9 @@ fn a_port_is_free_when_close_comes_back() {
                 free += call(&p, name, &[place]).is_ok() as usize;
             });
         }
-        // Another test may start a program at that moment, and until it runs it has all that is open here.
-        assert!(free > 5, "{name}: {free} of 10");
+        // Another test may start a program at that moment, and until it runs it has all that is open here. When `close` does not wait, it
+        // is never free: whoever waits looks up only 20 times a second.
+        assert!(free > 5, "{name}: {free} of 40");
     }
 }
 
@@ -633,12 +714,7 @@ fn a_line_has_one_exact_limit() {
                 0 => assert_eq!(ok(&p, "tcp.read_line", one(&a)), Value::some(s(&"x".repeat(LINE))), "{end:?}"),
                 _ => fails(&p, "R013 the other side sent more than 1 MB", "tcp.read_line", one(&a)),
             }
-            // The same error again, or the end
-            if more == 0 {
-                assert_eq!(ok(&p, "tcp.read_line", one(&a)), Value::None);
-            } else {
-                fails(&p, "R013 the other side sent more than 1 MB", "tcp.read_line", one(&a));
-            }
+            assert_eq!(ok(&p, "tcp.read_line", one(&a)), Value::None, "{more} {end:?}");
         });
     }
 }

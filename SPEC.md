@@ -239,7 +239,9 @@ answers is taken and the others are closed. Two ways to write the same host are 
 tells, and covers only itself. Listening does not allow reaching, nor the other way round.
 
 - `s.read(max)` waits for something and gives at most `max` bytes, and never more than 64 KB at once; empty is the end. `max` below 1 is R001. `s.read_line()` gives a line without `\n` or `\r\n`, also a last one without an end, and None when there is no more.
-  A line of more than 1 MB (1 048 576 bytes without its end) is R013, and one that is not UTF-8 is R004. When the other side breaks the connection, what came before may be lost: Linux still gives it, and on Windows R013 comes at once.
+  A line of more than 1 MB (1 048 576 bytes without its end) is R013, once. The rest of it is dropped as it comes, and then the next line follows; `read` gives that rest instead. What is dropped takes from the time of `wait_line` like any other bytes. A program that speaks a protocol
+  closes the connection after such an error: what follows may be meant as something else than a line, such as the body of a request. A line that is not UTF-8 is R004, and the next one is fine.
+  When the other side breaks the connection, that is R013 once, and then the end. Half a line before it is dropped. What came before may be lost: Linux still gives it, and on Windows R013 comes at once.
 - `l.accept()` needs room for one more open thing (section 7). When there is none and somebody comes, it waits a second for room and is then R013, which `try` catches; who came stays in the queue of the system. In `connect`, `listen` and the others a full table
   is R009, because there the program itself opened too much. So a server closes who is silent, and goes on when `accept` fails:
 
