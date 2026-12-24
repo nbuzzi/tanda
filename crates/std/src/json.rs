@@ -176,16 +176,41 @@ impl<'a> Parser<'a> {
         Ok((&self.text[start..at], whole))
     }
 
+    /// Goes past a whole number of up to 18 digits, which is most of them, and gives it. Any other number is left for `digits`.
+    fn short(&mut self) -> Option<i64> {
+        let bytes = self.text.as_bytes();
+        let negative = bytes[self.pos] == b'-';
+        let first = self.pos + usize::from(negative);
+        let (mut at, mut n) = (first, 0i64);
+        while let Some(digit) = bytes.get(at).map(|b| b.wrapping_sub(b'0')).filter(|digit| *digit <= 9) {
+            if at - first == 18 {
+                return None;
+            }
+            (at, n) = (at + 1, n * 10 + i64::from(digit));
+        }
+        let zeros = at - first > 1 && bytes[first] == b'0';
+        if at == first || zeros || matches!(bytes.get(at), Some(b'.' | b'e' | b'E')) {
+            return None;
+        }
+        self.pos = at;
+        Some(if negative { -n } else { n })
+    }
+
     fn number(&mut self, plan: &Plan) -> Reading<Value> {
+        if matches!(plan.kind, Kind::Int | Kind::Json) {
+            if let Some(x) = self.short() {
+                return Ok(Value::Int(x));
+            }
+        }
         let (text, whole) = self.digits()?;
         let shown = if text.len() > 40 { "a long number" } else { text };
         match &plan.kind {
-            Kind::Int | Kind::Json if whole => match text.parse() {
-                Ok(x) => Ok(Value::Int(x)),
-                Err(_) => Err(Bad::new(format!("{shown} does not fit in Int; only Float can hold it, with fewer digits"))),
+            Kind::Int | Kind::Json if whole => match scan::int(text) {
+                Some(x) => Ok(Value::Int(x)),
+                None => Err(Bad::new(format!("{shown} does not fit in Int; only Float can hold it, with fewer digits"))),
             },
-            Kind::Float | Kind::Json => match text.parse::<f64>() {
-                Ok(x) if x.is_finite() => Ok(Value::Float(x)),
+            Kind::Float | Kind::Json => match scan::float(text) {
+                Some(x) if x.is_finite() => Ok(Value::Float(x)),
                 _ => Err(Bad::new(format!("{shown} does not fit in Float"))),
             },
             _ => Err(expected(plan.ty, shown)),
