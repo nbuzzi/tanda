@@ -178,7 +178,8 @@ struct Journal {
     /// Somebody was told so.
     #[serde(default)]
     told: bool,
-    /// The run wrote over a change by hand, and `undo` has said where the copy of that is. From then on it goes past this run.
+    /// The run wrote over a change by hand, or a file of it could not be read, and `undo` has said that and where the copies are. While that
+    /// is so, it goes past this run.
     #[serde(default)]
     passed: bool,
     /// It is only here for its copies of what somebody else wrote and the run wrote over.
@@ -1465,6 +1466,7 @@ pub fn said(root: &Path, run: &Path) {
     let _ = load(run).and_then(|journal| Journal { passed: true, ..journal }.write(run, true));
 }
 
+const LIMITS: &str = "until 20 more runs have written or the runs measure more than 200 MB together";
 const NOTHING: &str = "nothing was taken back, because ";
 
 /// Takes back the last run that wrote, or nothing. `look` sees the files before anything happens. The second result is a note about newer
@@ -1553,19 +1555,37 @@ fn undo_one<T>(
                 return fail(format!("the last run changed more than 200 MB, and that is not kept{copies}"));
             }
             let later = journal.later.iter().map(|(p, s)| (p.as_path(), s)).collect();
+            // A run that was passed over changed these after it, and what is there now says nothing about that.
+            let over = |path: &Path| {
+                let last = run.changes(path).map_or(0, |(_, last)| last);
+                aside.keys().copied().find(|i| all[*i].changes(path).is_some_and(|(_, other)| other > last))
+            };
             let (mut states, changed, closed) = compare(root, &journal.entries, &later);
-            if let Some((path, e)) = closed.first() {
-                let path = paths::shown(root, path);
-                if journal.half() && !disk::in_use(e) {
-                    let why = format!("{path} cannot be read: {}{}", reason(e), where_kept(root, &run.folder, journal));
-                    aside.insert(at, why);
+            let closed: Vec<(&Path, &io::Error)> = closed
+                .iter()
+                .map(|(path, e)| (path.strip_prefix(root).unwrap_or(path), e))
+                .filter(|(path, _)| over(path).is_none())
+                .collect();
+            // One that is in use comes first, because that ends.
+            if let Some((path, e)) = closed.iter().find(|(_, e)| disk::in_use(e)).or(closed.first()) {
+                let why = format!("{} cannot be read: {}", paths::shown(root, &root.join(path)), reason(e));
+                let edits = || written_over(root, &run.folder, journal, journal.entries.iter().filter(|e| e.foreign));
+                let old = old_text(root, &run.folder, journal, |old| closed.iter().any(|(path, _)| *path == old));
+                if disk::in_use(e) {
+                    return fail(format!("{NOTHING}{why}: run it again when it is free{old}{}", also()));
+                }
+                if journal.half() {
+                    aside.insert(at, why + &where_kept(root, &run.folder, journal));
                     continue 'again;
                 }
-                let more = if disk::in_use(e) { "" } else { ". Another program may be using it" };
-                return fail(format!(
-                    "nothing was taken back, because {path} cannot be read: {}{more}: run it again when it is free",
-                    reason(e)
-                ));
+                // It can be another program that lets go, so the first time it is only said.
+                if journal.passed {
+                    aside.insert(at, why + &edits() + &old_text(root, &run.folder, journal, |_| true));
+                    continue 'again;
+                }
+                *unsaid = Some(run.folder.clone());
+                let edits = edits();
+                return fail(format!("{NOTHING}{why}{edits}{old}; if that stays so, the next undo goes past that run{}", also()));
             }
             let after = |path: &Path| {
                 let first = run.changes(path).map_or(0, |(first, _)| first);
@@ -1576,11 +1596,6 @@ fn undo_one<T>(
             let changed = changed.iter().map(|path| path.strip_prefix(root).unwrap_or(path));
             let mut strange: Vec<&Path> = changed.filter(|path| !after(path).iter().any(|i| all[*i].left(root, path))).collect();
             let mut why = vec![];
-            // A run that was passed over changed these after it, and what is there now says nothing about that.
-            let over = |path: &Path| {
-                let last = run.changes(path).map_or(0, |(_, last)| last);
-                aside.keys().copied().find(|i| all[*i].changes(path).is_some_and(|(_, other)| other > last))
-            };
             let files = run.files();
             let blocked: Vec<(&Path, usize)> = files.iter().filter_map(|path| Some((path.as_path(), over(path)?))).collect();
             strange.extend(blocked.iter().map(|(path, _)| path));
@@ -1608,9 +1623,13 @@ fn undo_one<T>(
                 let copies = written_over(root, &run.folder, journal, foreign.iter().copied());
                 let mut msg = format!("{NOTHING}{}{copies}", why.join(", and "));
                 // This never gets better, so it is not in the way of older runs after it was said once.
-                if journal.passed || !blocked.is_empty() {
+                if (journal.passed && !foreign.is_empty()) || !blocked.is_empty() {
+                    msg.push_str(&old_text(root, &run.folder, journal, |_| true));
                     aside.insert(at, msg.trim_start_matches(NOTHING).into());
                     continue 'again;
+                }
+                if journal.bytes.is_some() {
+                    msg.push_str(&old_text(root, &run.folder, journal, |old| strange.contains(&old)));
                 }
                 if !foreign.is_empty() {
                     *unsaid = Some(run.folder.clone());
@@ -1790,10 +1809,18 @@ fn written_over<'a>(root: &Path, run: &Path, journal: &Journal, edits: impl Into
     if copies.is_empty() {
         return String::new();
     }
-    format!(
-        "; what they wrote is here: {}, until 20 more runs have written or the runs measure more than 200 MB together",
-        copies.join(", ")
-    )
+    format!("; what they wrote is here: {}, {LIMITS}", copies.join(", "))
+}
+
+/// The part of a message that says where the text is that these files had before a run that ended well
+fn old_text(root: &Path, run: &Path, journal: &Journal, which: impl Fn(&Path) -> bool) -> String {
+    let mut seen = BTreeSet::new();
+    let first = journal.entries.iter().filter(|e| seen.insert(&e.path) && which(&e.path));
+    let copies: Vec<String> = first.filter_map(|e| copy_of(root, run, journal, e)).take(10).collect();
+    if copies.is_empty() {
+        return String::new();
+    }
+    format!("; the old contents are here: {}, {LIMITS}", copies.join(", "))
 }
 
 /// Where the old contents of a run are that was cut

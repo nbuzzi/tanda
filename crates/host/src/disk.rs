@@ -326,6 +326,7 @@ pub fn patient<T>(mut f: impl FnMut() -> io::Result<T>) -> io::Result<T> {
 
 pub fn open_once(path: &Path, options: &fs::OpenOptions) -> io::Result<File> {
     trouble::held()?;
+    trouble::held_at(path)?;
     options.open(path)
 }
 
@@ -555,6 +556,14 @@ pub mod trouble {
         WRITES.take().into_iter().for_each(|write| write());
         Err(std::io::Error::from_raw_os_error(32))
     }
+    thread_local!(pub static HELD_AT: std::cell::RefCell<Option<std::path::PathBuf>> = const { std::cell::RefCell::new(None) });
+    /// Another program holds this file, and no other one.
+    pub fn held_at(path: &std::path::Path) -> std::io::Result<()> {
+        match HELD_AT.with_borrow(|held| held.as_deref() == Some(path)) {
+            true => Err(std::io::Error::from_raw_os_error(32)),
+            false => Ok(()),
+        }
+    }
     thread_local!(pub static CLOCK: Cell<Option<std::time::Duration>> = const { Cell::new(None) });
     /// The time by the clock of a test, which goes on by `more` and by nothing else.
     pub fn clock(more: std::time::Duration) -> Option<std::time::Duration> {
@@ -606,6 +615,10 @@ pub mod trouble {
     }
     #[inline]
     pub fn held() -> std::io::Result<()> {
+        Ok(())
+    }
+    #[inline]
+    pub fn held_at(_: &std::path::Path) -> std::io::Result<()> {
         Ok(())
     }
     #[inline]

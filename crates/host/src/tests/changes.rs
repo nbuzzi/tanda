@@ -310,7 +310,13 @@ fn undo_refuses_what_changed_since() {
         let old = fs::read(p.root.join(path)).ok();
         put(&p.root.join(path), text.as_bytes());
         let e = undo(&p.root, &|| Ok(())).unwrap_err();
-        assert!(e.code == "R010" && e.msg.contains("changed after the run") && e.msg.ends_with(path), "{e}");
+        let named = e.msg.split_once("changed after the run: ").map(|(_, rest)| rest.split(';').next().unwrap());
+        assert_eq!((e.code, named), ("R010", Some(path)), "{e}");
+        // One that is new had no old contents.
+        match path {
+            "n" => assert!(!e.msg.contains("contents"), "{e}"),
+            _ => assert_eq!(fs::read(place(&p, &e.msg, path)).unwrap(), path.as_bytes(), "{e}"),
+        }
         assert_eq!(p.disk("b"), "1");
         match old {
             Some(old) => put(&p.root.join(path), &old),
@@ -1983,6 +1989,7 @@ fn a_save_that_waits_for_the_disk_works() {
 }
 
 /// Nobody changed it, so nothing says that.
+#[cfg(windows)]
 fn undo_waits_for(p: &Project, name: &str) {
     let e = taken_back(p).unwrap_err();
     assert!(e.contains(&format!("{name} cannot be read: ")) && e.contains("run it again") && !e.contains("changed"), "{e}");
@@ -2001,8 +2008,10 @@ fn undo_says_when_a_file_cannot_be_read() {
     if fs::read(p.root.join("two")).is_ok() {
         return; // root reads everything
     }
-    undo_waits_for(&p, "two");
-    assert_eq!(p.disk("one"), "new");
+    let e = taken_back(&p).unwrap_err();
+    assert!(e.contains("two cannot be read: permission denied; the old contents are here: "), "{e}");
+    assert!(!e.contains("changed") && !e.contains("Another program") && !e.contains("when it is free"), "{e}");
+    assert_eq!((p.disk("one"), fs::read(place(&p, &e, "two")).unwrap()), ("new".into(), b"2".to_vec()));
     rights(0o644);
     p.undo();
     assert_eq!((p.disk("one"), p.disk("two")), ("1".into(), "2".into()));
@@ -3805,4 +3814,118 @@ fn copies_of_edits_push_out_no_good_run() {
     assert_eq!((count(&p), copies(&p, "by hand")), (21, 1));
     saves(&mut p, 1);
     assert_eq!((count(&p), copies(&p, "by hand")), (20, 0));
+}
+
+/// The user may not read this file. Gives false when that has no effect, as for root.
+#[cfg(unix)]
+fn forbid(p: &Project, path: &str, yes: bool) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(p.root.join(path), fs::Permissions::from_mode(if yes { 0o000 } else { 0o644 })).unwrap();
+    fs::read(p.root.join(path)).is_err()
+}
+
+/// A whole run waits once, because it can be another program that lets go. Then it is in the way of older runs only where they have the
+/// same file, and it can still be taken back when the file can be read.
+#[cfg(unix)]
+#[test]
+fn a_run_with_a_file_that_nobody_may_read_is_in_the_way_once() {
+    let project = || {
+        let mut p = Project::new(&[("old", "0"), ("p", "0"), ("q", "0")]);
+        for files in [&["old"][..], &["p"], &["p", "q"]] {
+            for file in files {
+                let text = if files.len() == 2 { "2" } else { "1" };
+                p.ok("write", &[file, text]);
+            }
+            p.commit();
+            p.again(|_| {});
+        }
+        p
+    };
+    let p = project();
+    if !forbid(&p, "p", true) {
+        return;
+    }
+    let going = || Ok(());
+    for _ in 0..2 {
+        // Nobody could read it.
+        let e = crate::undo(&p.root, &going).0.unwrap_err().msg;
+        assert!(e.contains("p cannot be read: permission denied; the old contents are here: "), "{e}");
+        assert!(e.contains("; if that stays so, the next undo goes past that run") && !e.contains("free"), "{e}");
+        assert_eq!((fs::read(place(&p, &e, "p")).unwrap(), p.disk("old"), p.disk("q")), (b"1".to_vec(), "1".into(), "2".into()));
+    }
+    taken_back(&p).unwrap_err();
+    let note = taken_back(&p).unwrap().unwrap();
+    assert_eq!((p.disk("old"), p.disk("q")), ("0".into(), "2".into()), "{note}");
+    assert_eq!(note.matches("a run was passed over").count(), 2, "{note}");
+    assert!(note.contains("p cannot be read: permission denied") && note.contains("this changed after the run: p; that was in"), "{note}");
+    let all: Vec<&str> = note.split("old contents are here: ").skip(1).collect();
+    let texts: Vec<String> = all.iter().map(|text| p.disk(text.split(" (").next().unwrap())).collect();
+    assert_eq!(texts, ["0", "1"], "{note}");
+    forbid(&p, "p", false);
+    p.undo();
+    assert_eq!((p.disk("p"), p.disk("q")), ("1".into(), "0".into()));
+    p.undo();
+    assert_eq!((p.disk("p"), undo_all(&p)), ("0".into(), 0));
+
+    // The mark is about that file only: an edit after the run is refused each time.
+    let p = project();
+    forbid(&p, "p", true);
+    taken_back(&p).unwrap_err();
+    forbid(&p, "p", false);
+    put(&p.root.join("p"), b"by hand");
+    for _ in 0..3 {
+        let e = taken_back(&p).unwrap_err();
+        assert!(e.contains("this changed after the run: p; the old contents are here: ") && !e.contains("the next undo"), "{e}");
+        assert_eq!((fs::read(place(&p, &e, "p")).unwrap(), p.disk("old")), (b"1".to_vec(), "1".into()), "{e}");
+    }
+}
+
+/// The run that went aside changed p after the older one, whatever is in it now.
+#[cfg(unix)]
+#[test]
+fn a_half_run_and_an_older_one_with_a_file_that_nobody_may_read_are_not_in_the_way() {
+    let mut p = Project::new(&[("old", "0"), ("p", "0"), ("z", "0")]);
+    p.ok("write", &["old", "1"]);
+    p.commit();
+    p.again(|_| {});
+    for text in ["1", "2"] {
+        p.ok("write", &["p", text]);
+        p.ok("write", &["z", text]);
+        p.ok("save", &[]);
+    }
+    // Half taken back, as when another program held p
+    let runs = fs::read_dir(p.root.join(".tanda/undo")).unwrap().map(|run| run.unwrap().path());
+    let run = runs.filter(|run| run.is_dir()).max().unwrap();
+    let journal = fs::read_to_string(run.join("journal.json")).unwrap();
+    put(&run.join("journal.json"), journal.replace("\"undoing\":false", "\"undoing\":true").as_bytes());
+    if !forbid(&p, "p", true) {
+        return;
+    }
+    let note = taken_back(&p).unwrap().unwrap();
+    assert_eq!((p.disk("old"), note.matches("a run was passed over").count()), ("0".into(), 2), "{note}");
+    forbid(&p, "p", false);
+    p.undo();
+    p.undo();
+    assert_eq!((p.disk("p"), p.disk("z"), undo_all(&p)), ("0".into(), "0".into(), 0));
+}
+
+/// Another program lets go of it, so it is waited for as often as it takes.
+#[test]
+fn a_file_that_is_in_use_stays_in_the_way() {
+    let mut p = Project::new(&[("old", "0"), ("p", "0")]);
+    for file in ["old", "p"] {
+        p.ok("write", &[file, "1"]);
+        p.commit();
+        p.again(|_| {});
+    }
+    // The lock and the journal are free, and only the file is not.
+    for _ in 0..3 {
+        disk::trouble::HELD_AT.set(Some(p.root.join("p")));
+        let e = taken_back(&p).unwrap_err();
+        disk::trouble::HELD_AT.set(None);
+        assert!(e.contains("p cannot be read: another program is using it: run it again when it is free"), "{e}");
+        assert_eq!((fs::read(place(&p, &e, "p")).unwrap(), p.disk("old")), (b"0".to_vec(), "1".into()), "{e}");
+    }
+    p.undo();
+    assert_eq!((p.disk("p"), p.disk("old")), ("0".into(), "1".into()));
 }
