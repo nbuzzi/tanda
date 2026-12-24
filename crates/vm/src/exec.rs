@@ -508,6 +508,9 @@ impl<'a> Vm<'a> {
                 worse.span = worse.span.or(error.span);
                 return Err(worse.into());
             }
+            // What failed may have taken long, also when its arguments weigh nothing: the host looked for something, or the message names
+            // long keys. The next step looks at the clock.
+            self.hurry(usize::MAX);
             clear(&mut stack[base + proto.regs..]);
             regs = &mut stack[base..base + proto.regs];
             regs[handler.d as usize] = Value::Err(Arc::new(Value::str(error.msg)));
@@ -601,7 +604,7 @@ impl<'a> Vm<'a> {
                 let args = from..from + call.function.params.len();
                 let result = result
                     .and_then(|_| self.pay(1 + regs[args.clone()].iter().map(weight).sum::<usize>()))
-                    .and_then(|()| Ok(self.host.foreign(&call.function, &mut regs[args])?));
+                    .and_then(|()| Ok(clock::paused(|| self.host.foreign(&call.function, &mut regs[args]))?));
                 for (i, slot, path) in &call.outs[..taken] {
                     let bytes = take_value(&mut regs[from + i]);
                     let mut root = take_value(&mut r!(*slot));
@@ -656,7 +659,11 @@ impl<'a> Vm<'a> {
             Op::Print(a) => {
                 match &r!(a) {
                     Value::Str(text) => clock::paused(|| self.host.print(text)),
-                    other => clock::paused(|| self.host.print(&tanda_std::text(other))),
+                    other => {
+                        // Making the text is work of the program.
+                        let text = tanda_std::text(other);
+                        clock::paused(|| self.host.print(&text))
+                    }
                 }
                 self.pay(weight(&r!(a)))?;
             }
