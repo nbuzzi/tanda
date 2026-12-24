@@ -1,6 +1,6 @@
 ---
 title: Apps for Windows and Linux
-description: What a desktop program in Tanda can do today by calling the system, and what is being tested, from windows of its own to one .exe to give away.
+description: What a desktop program in Tanda can do today by calling the system, and what is still missing, from windows of its own to one .exe to give away.
 ---
 import { Image } from "astro:assets";
 import Features from "../../components/Features.astro";
@@ -37,7 +37,8 @@ struct Product { name: Str, price: Int }
 let old = read("prices.csv").csv::<Product>();
 let new = old.map(|p| {price: p.price * 110 / 100, ..p});
 let lines = new.map(|p| f"{p.name}: {p.price}").join("\n");
-if MessageBoxW(Ptr::NULL, f"Save these prices?\n\n{lines}", "New prices", YES_NO_QUESTION) == YES {
+let question = f"Save these prices?\n\n{lines}";
+if MessageBoxW(Ptr::NULL, question, "New prices", YES_NO_QUESTION) == YES {
   write("prices.csv", new.csv());
   "saved"
 } else {
@@ -69,13 +70,17 @@ The same way leads to everything that Windows can tell. This program looks wheth
 needs lib("kernel32")
 
 extern "kernel32" {
-  fn GetDiskFreeSpaceExW(folder: wstr, mine: out bytes, all: out bytes, free: out bytes) -> i32;
+  fn GetDiskFreeSpaceExW(
+    folder: wstr, mine: out bytes, all: out bytes, free: out bytes
+  ) -> i32;
 }
 
 let mut mine = "\0".repeat(8).bytes();
 let mut all = "\0".repeat(8).bytes();
 let mut free = "\0".repeat(8).bytes();
-if GetDiskFreeSpaceExW("C:\\", mine, all, free) == 0 { fail("Windows does not say it"); }
+if GetDiskFreeSpaceExW("C:\\", mine, all, free) == 0 {
+  fail("Windows does not say it");
+}
 
 let gigabytes = mine.int_le(0, 8) / 1_000_000_000;
 if gigabytes < 1 { "C: is nearly full" } else { "there is room on C:" }
@@ -113,7 +118,9 @@ A library cannot call a function of your program back. That is why a whole windo
 
 ## A program that stays open
 
-<p><State state="testing" lang="en" />&ensp;Not in the main version. This program was run with the branch that has it.</p>
+<When before="stay">
+<p><State of="stay" lang="en" />&ensp;Not in the main version. This program was run with the branch that has it.</p>
+</When>
 
 Until now a program has 60 seconds, and writes its files at the end. For an app that is wrong. So `save()` writes at once what has changed so far, `wait` does nothing for a while, and with `--seconds 0` there is no limit of time:
 
@@ -137,12 +144,15 @@ When somebody stops it with Ctrl+C, what was saved stays, and what was not is ta
 
 ## One file to give away
 
-<p><State state="testing" lang="en" />&ensp;Not in the main version. These lines were run with the branch that has it.</p>
+<When before="build">
+<p><State of="build" lang="en" />&ensp;Not in the main version. These lines were run with the branch that has it.</p>
+</When>
 
 `tanda build` makes a program that starts where nobody has installed Tanda:
 
 ```sh
-tanda build ask.tanda -o Prices --allow-lib=user32 --no-console --name "New prices" --app-version 1.0.0
+tanda build ask.tanda -o Prices --allow-lib=user32 \
+  --no-console --name "New prices" --app-version 1.0.0
 ```
 
 ```text
@@ -176,7 +186,9 @@ A library can do everything that you can.
 
 ## A window of its own
 
-<p><State state="testing" lang="en" />&ensp;No program can use it yet.</p>
+<When before="windows">
+<p><State of="windows" lang="en" />&ensp;No program can use it yet.</p>
+</When>
 
 The part that opens windows on Windows and on Linux is written, with keyboard, mouse, text, shapes and images in 2D. It uses the system directly, so nothing has to be installed and an app does not carry a browser with it. What is missing before you can write such a program:
 

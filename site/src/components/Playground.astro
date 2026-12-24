@@ -265,9 +265,10 @@ const start = JSON.stringify({ lang, first: first(lang), programs: `${base}/play
   }
   .acts {
     display: flex;
-    flex: 1;
+    flex: 1 0 auto;
     flex-wrap: wrap;
     gap: 0.5rem;
+    max-width: 100%;
   }
   .share {
     margin-inline-start: auto;

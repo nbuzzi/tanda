@@ -2,13 +2,14 @@
 title: Benchmarks
 description: How fast programs in Tanda run and how much memory they take, beside other languages. Where it wins, where it loses and why. And what is not measured yet.
 ---
+import State from "../../components/State.astro";
 import Benchmarks from "../../components/Benchmarks.astro";
 import Speed from "../../components/Speed.astro";
 import Versus from "../../components/Versus.astro";
 
 After this page you know how fast programs in Tanda run, where they are slower than others and why, and how to repeat the measurement.
 
-- [Speed](#speed): **measured**, on one Linux machine and one with Windows. Tanda has an interpreter today, and an experiment with [native code](#native-on-windows).
+- [Speed](#speed): **measured**, on one Linux machine and one with Windows. Tanda has an interpreter today, and an experiment with [native code](#native-code-on-windows).
 - [Tokens](#tokens): **not measured yet.** Whether an agent needs fewer of them is a claim, and the test for it is written.
 
 ## Speed
@@ -23,17 +24,20 @@ This is the Tanda that works today. Each line is a whole program, and the langua
 
 <Speed lang="en" of="linux" />
 
-## Native, on Windows
+### Native code, on Windows
 
-`tanda --native` turns a program into machine code before it runs. It is **being tested** and not in the main branch, so nobody can use it yet. Beside the interpreter and the other languages:
+`tanda --native` turns a program into machine code before it runs. <State of="native" lang="en" /><When before="native">: it is not in the main version, so nobody can use it yet</When>. Beside the interpreter and the other languages:
 
 <Versus lang="en" of="windows" own="tanda-native" />
 
-Programs that calculate become much faster. Programs that make many small texts or lists become slower, and the times below say how much.
+Programs that calculate become much faster. Programs that make many small texts or lists become slower, and the list below says how much, and why.
 
-### Every program on Windows
+<details>
+<summary>Every program on Windows</summary>
 
 <Speed lang="en" of="windows" />
+
+</details>
 
 ### How speed is measured
 
@@ -44,7 +48,7 @@ does not try to reach it.
 - Every program runs up to 10 times, in random order, after one run that does not count. When the time for all of it is not enough, the slowest ones run less often, at least 3 times. The number that counts is the median.
 - Every output, and every file that is written, has to be the same as that of Python. A program that fails or gives something else has no time, and the page says that it failed.
 - Memory is the most that a program had in use at one moment. Below about 2 MB it cannot be seen.
-- When the middle halves of the runs of two languages overlap, the page says “about the same” and names no winner. The Windows table has no such halves: there it is a difference below 5%.
+- When the middle halves of the runs of two languages overlap, or the difference is below 5%, the page says “about the same” and names no winner. The Windows table has no such halves: there only the 5% count.
 - The table for Windows was made by hand, with the same programs: 10 runs of each in alternating order. It has no memory, and 8 of the 14 programs.
 - When other programs use more than 10% of the processors, the result is marked, and this page shows the mark.
 

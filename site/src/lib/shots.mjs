@@ -6,7 +6,7 @@ const all = JSON.parse(readFileSync(join(process.cwd(), "src/data/shots.json"), 
 
 /** All pictures, or those that `only` names: {pick, note, shots: [{name, label, alt, text}]}. */
 export const shots = (lang, only) => ({
-  pick: { en: "Look at", es: "Mirar" }[lang],
+  pick: { en: "Pick a picture", es: "Elegí una imagen" }[lang],
   note: all.note[lang],
   shots: all.shots.filter(({ name }) => !only || only.includes(name)).map((shot) => ({ name: shot.name, ...shot[lang] })),
 });

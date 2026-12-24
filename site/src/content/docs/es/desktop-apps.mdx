@@ -1,6 +1,6 @@
 ---
 title: Aplicaciones para Windows y Linux
-description: Lo que un programa de escritorio en Tanda puede hacer hoy llamando al sistema, y lo que está en prueba, desde ventanas propias hasta un solo .exe para repartir.
+description: Lo que un programa de escritorio en Tanda puede hacer hoy llamando al sistema, y lo que todavía falta, desde ventanas propias hasta un solo .exe para repartir.
 ---
 import { Image } from "astro:assets";
 import Features from "../../../components/Features.astro";
@@ -37,7 +37,8 @@ struct Product { name: Str, price: Int }
 let old = read("prices.csv").csv::<Product>();
 let new = old.map(|p| {price: p.price * 110 / 100, ..p});
 let lines = new.map(|p| f"{p.name}: {p.price}").join("\n");
-if MessageBoxW(Ptr::NULL, f"Save these prices?\n\n{lines}", "New prices", YES_NO_QUESTION) == YES {
+let question = f"Save these prices?\n\n{lines}";
+if MessageBoxW(Ptr::NULL, question, "New prices", YES_NO_QUESTION) == YES {
   write("prices.csv", new.csv());
   "saved"
 } else {
@@ -69,13 +70,17 @@ De la misma forma se llega a todo lo que Windows puede decir. Este programa mira
 needs lib("kernel32")
 
 extern "kernel32" {
-  fn GetDiskFreeSpaceExW(folder: wstr, mine: out bytes, all: out bytes, free: out bytes) -> i32;
+  fn GetDiskFreeSpaceExW(
+    folder: wstr, mine: out bytes, all: out bytes, free: out bytes
+  ) -> i32;
 }
 
 let mut mine = "\0".repeat(8).bytes();
 let mut all = "\0".repeat(8).bytes();
 let mut free = "\0".repeat(8).bytes();
-if GetDiskFreeSpaceExW("C:\\", mine, all, free) == 0 { fail("Windows does not say it"); }
+if GetDiskFreeSpaceExW("C:\\", mine, all, free) == 0 {
+  fail("Windows does not say it");
+}
 
 let gigabytes = mine.int_le(0, 8) / 1_000_000_000;
 if gigabytes < 1 { "C: is nearly full" } else { "there is room on C:" }
@@ -113,7 +118,9 @@ Una biblioteca no puede llamar de vuelta a una función de tu programa. Por eso 
 
 ## Un programa que queda abierto
 
-<p><State state="testing" lang="es" />&ensp;No está en la versión principal. Este programa se ejecutó con la rama que lo tiene.</p>
+<When before="stay">
+<p><State of="stay" lang="es" />&ensp;No está en la versión principal. Este programa se ejecutó con la rama que lo tiene.</p>
+</When>
 
 Hasta ahora un programa tiene 60 segundos, y escribe sus archivos al final. Para una aplicación eso no sirve. Por eso `save()` escribe en el momento lo que cambió hasta ahí, `wait` no hace nada por un rato, y con `--seconds 0` no hay límite de tiempo:
 
@@ -137,12 +144,15 @@ Si alguien lo detiene con Ctrl+C, lo que se guardó queda, y lo que no, se vuelv
 
 ## Un solo archivo para repartir
 
-<p><State state="testing" lang="es" />&ensp;No está en la versión principal. Estas líneas se ejecutaron con la rama que lo tiene.</p>
+<When before="build">
+<p><State of="build" lang="es" />&ensp;No está en la versión principal. Estas líneas se ejecutaron con la rama que lo tiene.</p>
+</When>
 
 `tanda build` arma un programa que arranca donde nadie instaló Tanda:
 
 ```sh
-tanda build ask.tanda -o Prices --allow-lib=user32 --no-console --name "New prices" --app-version 1.0.0
+tanda build ask.tanda -o Prices --allow-lib=user32 \
+  --no-console --name "New prices" --app-version 1.0.0
 ```
 
 ```text
@@ -176,7 +186,9 @@ A library can do everything that you can.
 
 ## Una ventana propia
 
-<p><State state="testing" lang="es" />&ensp;Todavía ningún programa la puede usar.</p>
+<When before="windows">
+<p><State of="windows" lang="es" />&ensp;Todavía ningún programa la puede usar.</p>
+</When>
 
 La parte que abre ventanas en Windows y en Linux está escrita, con teclado, mouse, texto, formas e imágenes en 2D. Usa el sistema directamente, así que no hay que instalar nada y una aplicación no lleva un navegador adentro. Lo que falta antes de que puedas escribir un programa así:
 

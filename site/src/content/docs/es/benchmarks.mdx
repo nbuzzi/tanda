@@ -2,13 +2,14 @@
 title: Mediciones
 description: Qué tan rápido corren los programas en Tanda y cuánta memoria usan, al lado de otros lenguajes. Dónde gana, dónde pierde y por qué. Y qué falta medir.
 ---
+import State from "../../../components/State.astro";
 import Benchmarks from "../../../components/Benchmarks.astro";
 import Speed from "../../../components/Speed.astro";
 import Versus from "../../../components/Versus.astro";
 
 Después de esta página sabés qué tan rápido corren los programas en Tanda, dónde son más lentos que otros y por qué, y cómo repetir la medición.
 
-- [Velocidad](#velocidad): **medida**, en una máquina con Linux y una con Windows. Tanda tiene hoy un intérprete, y un experimento con [código nativo](#nativo-en-windows).
+- [Velocidad](#velocidad): **medida**, en una máquina con Linux y una con Windows. Tanda tiene hoy un intérprete, y un experimento con [código nativo](#código-nativo-en-windows).
 - [Tokens](#tokens): **todavía sin medir.** Que un agente necesite menos es una afirmación, y la prueba está escrita.
 
 ## Velocidad
@@ -23,17 +24,20 @@ Este es el Tanda que funciona hoy. Cada línea es un programa entero, y los leng
 
 <Speed lang="es" of="linux" />
 
-## Nativo, en Windows
+### Código nativo, en Windows
 
-`tanda --native` convierte un programa en código de máquina antes de ejecutarlo. Está **en prueba** y no en la rama principal, así que todavía nadie lo puede usar. Al lado del intérprete y de los otros lenguajes:
+`tanda --native` convierte un programa en código de máquina antes de ejecutarlo. <State of="native" lang="es" /><When before="native">: no está en la versión principal, así que todavía nadie lo puede usar</When>. Al lado del intérprete y de los otros lenguajes:
 
 <Versus lang="es" of="windows" own="tanda-native" />
 
-Los programas que calculan se vuelven mucho más rápidos. Los que arman muchos textos chicos o listas se vuelven más lentos, y los tiempos de abajo dicen cuánto.
+Los programas que calculan se vuelven mucho más rápidos. Los que arman muchos textos chicos o listas se vuelven más lentos, y la lista de abajo dice cuánto, y por qué.
 
-### Cada programa en Windows
+<details>
+<summary>Cada programa en Windows</summary>
 
 <Speed lang="es" of="windows" />
+
+</details>
 
 ### Cómo se mide la velocidad
 
@@ -44,7 +48,7 @@ no intenta alcanzarlo.
 - Cada programa corre hasta 10 veces, en orden al azar, después de una corrida que no cuenta. Cuando el tiempo para todo no alcanza, los más lentos corren menos veces, por lo menos 3. El número que cuenta es la mediana.
 - Cada salida, y cada archivo escrito, tiene que ser igual a lo de Python. Un programa que falla o da otra cosa no tiene tiempo, y la página dice que falló.
 - La memoria es la máxima que un programa tuvo en uso en un momento. Por debajo de unos 2 MB no se puede ver.
-- Cuando las mitades centrales de las corridas de dos lenguajes se superponen, la página dice «casi igual» y no nombra un ganador. La tabla de Windows no tiene esas mitades: ahí es una diferencia menor al 5 %.
+- Cuando las mitades centrales de las corridas de dos lenguajes se superponen, o la diferencia es menor al 5 %, la página dice «casi igual» y no nombra un ganador. La tabla de Windows no tiene esas mitades: ahí cuenta solo el 5 %.
 - La tabla de Windows se hizo a mano, con los mismos programas: 10 corridas de cada uno, alternadas. No tiene memoria, y tiene 8 de los 14 programas.
 - Cuando otros programas usan más del 10 % de los procesadores, el resultado queda marcado, y esta página muestra la marca.
 

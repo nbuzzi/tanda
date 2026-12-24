@@ -1,13 +1,15 @@
 ---
 title: IDE
-description: "The IDE of Tanda for Windows and Linux: mistakes while you type, a plan before a program runs, permissions in words, tests and undo. It is being tested."
+description: "The IDE of Tanda for Windows and Linux: mistakes while you type, a plan before a program runs, permissions in words, tests and undo."
 ---
 import Shots from "../../components/Shots.astro";
 import State from "../../components/State.astro";
 
 After this page you know what the IDE does, how it asks before a program leaves your project, and what it does not have yet.
 
-<p><State state="testing" lang="en" />&ensp;It cannot be downloaded yet.</p>
+<When before="ide">
+<p><State of="ide" lang="en" />&ensp;It cannot be downloaded yet.</p>
+</When>
 
 <Shots lang="en" />
 

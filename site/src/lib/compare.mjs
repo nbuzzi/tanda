@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { version } from "../brand.mjs";
+import { feature } from "./features.mjs";
 import { number, report } from "./speed.mjs";
 
 const data = JSON.parse(readFileSync(join(process.cwd(), "src/data/languages.json"), "utf8"));
@@ -9,6 +10,12 @@ export const marks = { en: { yes: "yes", part: "in part", no: "no" }, es: { yes:
 export const { checked, sources } = data;
 /** The rows of the front page: where Tanda is ahead, and where it is behind. */
 const SHORT = ["types", "undo", "permissions", "data", "windows", "libraries", "own"];
+
+// `until` names a part of Tanda of which a cell says that it does not work yet.
+for (const { id, cells } of data.rows) {
+  const until = cells?.tanda.until;
+  if (until && feature(until, "en").state === "works") throw new Error(`features.json says that ${until} works, and the row ${id} of languages.json says that it does not: write that row again`);
+}
 
 /** {languages: [{id, name}], rows: [{id, name, cells: [{mark, text}]}]}. A cell without a mark is a number or its absence. */
 export function table(lang, short = false) {

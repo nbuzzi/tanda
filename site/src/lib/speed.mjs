@@ -84,13 +84,13 @@ export const nameOf = (language, lang) => known[language][lang] ?? known[languag
 const percent = (lang, share) => new Intl.NumberFormat(lang, { style: "percent", maximumFractionDigits: 1 }).format(share);
 
 /**
- * How much faster or slower `a` is than `b`. When the middle halves of the runs overlap it is "same", as in bench/speed/report.py.
- * A measurement without them says "same" below a difference of 5%.
+ * How much faster or slower `a` is than `b`. It is "same" when the middle halves of the runs overlap, as in bench/speed/report.py, and also
+ * below a difference of 5%: nobody feels that, and another day it can be the other way round.
  */
-function compare(a, b) {
+export function compare(a, b) {
   const [one, two] = [a.wall_ms, b.wall_ms];
   const times = Math.max(one.median, two.median) / Math.min(one.median, two.median);
-  const near = "q1" in one && "q1" in two ? one.q1 <= two.q3 && two.q1 <= one.q3 : times < 1.05;
+  const near = times < 1.05 || ("q1" in one && "q1" in two && one.q1 <= two.q3 && two.q1 <= one.q3);
   const side = one.median < two.median ? "faster" : "slower";
   return { side, word: near ? "same" : side, times };
 }

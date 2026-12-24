@@ -1,13 +1,15 @@
 ---
 title: IDE
-description: "El IDE de Tanda para Windows y Linux: errores mientras escribís, un plan antes de ejecutar, permisos en palabras, tests y undo. Está en prueba."
+description: "El IDE de Tanda para Windows y Linux: errores mientras escribís, un plan antes de ejecutar, permisos en palabras, tests y undo."
 ---
 import Shots from "../../../components/Shots.astro";
 import State from "../../../components/State.astro";
 
 Después de esta página sabés qué hace el IDE, cómo pregunta antes de que un programa salga de tu proyecto, y qué no tiene todavía.
 
-<p><State state="testing" lang="es" />&ensp;Todavía no se puede descargar.</p>
+<When before="ide">
+<p><State of="ide" lang="es" />&ensp;Todavía no se puede descargar.</p>
+</When>
 
 <Shots lang="es" />
 

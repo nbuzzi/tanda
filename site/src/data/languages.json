@@ -299,7 +299,7 @@
    "cells": {
     "tanda": {
      "mark": "part",
-     "en": "An interpreter. Native code is being tested.",
+     "until": "native", "en": "An interpreter. Native code is being tested.",
      "es": "Un intérprete. El código nativo está en prueba."
     },
     "python": {
@@ -341,7 +341,7 @@
    "cells": {
     "tanda": {
      "mark": "part",
-     "en": "The command is one file. A program as an `.exe` is being tested.",
+     "until": "build", "en": "The command is one file. A program as an `.exe` is being tested.",
      "es": "El comando es un solo archivo. Un programa como `.exe` está en prueba."
     },
     "python": {
@@ -383,7 +383,7 @@
    "cells": {
     "tanda": {
      "mark": "no",
-     "en": "Being tested, and no program can use it yet.",
+     "until": "windows", "en": "Being tested, and no program can use it yet.",
      "es": "En prueba, y todavía ningún programa lo puede usar."
     },
     "python": {
@@ -467,7 +467,7 @@
    "cells": {
     "tanda": {
      "mark": "no",
-     "en": "Records and enums only. The rest is just begun.",
+     "until": "types", "en": "Records and enums only. The rest is just begun.",
      "es": "Solo registros y enums. El resto recién empieza."
     },
     "python": {

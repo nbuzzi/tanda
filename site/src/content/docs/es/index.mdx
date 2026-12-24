@@ -120,17 +120,21 @@ every service waits longer now
 const SIZE: Int = 12;
 
 fn alive(cells: [(Int, Int)], x: Int, y: Int) -> Bool {
-  let near = cells.filter(|c| c != (x, y) && (c.0 - x).abs() <= 1 && (c.1 - y).abs() <= 1).len();
+  let near = cells.filter(|c|
+    c != (x, y) && (c.0 - x).abs() <= 1 && (c.1 - y).abs() <= 1
+  ).len();
   near == 3 || near == 2 && cells.contains((x, y))
 }
 
 let mut cells = [(1, 0), (2, 1), (0, 2), (1, 2), (2, 2)];
 for turn in 1..=3 {
   let old = cells;
-  cells = (0..SIZE).flat_map(|y| (0..SIZE).map(|x| (x, y))).filter(|c| alive(old, c.0, c.1));
+  cells = (0..SIZE).flat_map(|y| (0..SIZE).map(|x| (x, y)))
+    .filter(|c| alive(old, c.0, c.1));
 }
 for y in 0..5 {
-  print((0..SIZE).map(|x| if cells.contains((x, y)) { "#" } else { "." }).join(" "));
+  let row = (0..SIZE).map(|x| if cells.contains((x, y)) { "#" } else { "." });
+  print(row.join(" "));
 }
 ```
 
@@ -185,7 +189,7 @@ Estos son los 14 programas que medimos, y Tanda al lado de un lenguaje por vez. 
 
 <Versus lang="es" of="linux" />
 
-Hoy los programas los ejecuta un intérprete. El código nativo está escrito y en prueba: en Windows [ejecuta algunos de estos programas muchas veces más rápido](/es/benchmarks/#nativo-en-windows), y otros más lento.
+Hoy los programas los ejecuta un intérprete. El código nativo (<State of="native" lang="es" />) es un experimento: en Windows [ejecuta algunos de estos programas muchas veces más rápido](/es/benchmarks/#código-nativo-en-windows), y otros más lento.
 
 </Part>
 
@@ -354,7 +358,7 @@ timeout = 30
 
 El IDE para Windows y Linux subraya los errores mientras escribís, ofrece el arreglo y muestra qué va a cambiar un programa antes de que lo ejecutes.
 
-<p><State state="testing" lang="es" />&ensp;Todavía no se puede descargar. [Qué hace](/es/ide/)</p>
+<p><State of="ide" lang="es" />&ensp;<When before="ide">Todavía no se puede descargar.</When> [Qué hace](/es/ide/)</p>
 
 <Shots lang="es" only={["plan", "mistake"]} />
 
@@ -362,7 +366,7 @@ El IDE para Windows y Linux subraya los errores mientras escribís, ofrece el ar
 
 Si trabajás en VS Code, te podés quedar ahí: una extensión trae los mismos colores, errores, arreglos y autocompletado, del mismo language server.
 
-<p><State state="testing" lang="es" />&ensp;Tampoco se puede descargar todavía. [Qué hace la extensión](/es/vscode/)</p>
+<p><State of="vscode" lang="es" />&ensp;<When before="vscode">Tampoco se puede descargar todavía.</When> [Qué hace la extensión](/es/vscode/)</p>
 
 </Part>
 

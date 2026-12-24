@@ -84,3 +84,13 @@ test("what is on the site can be shown in both languages, with its date and mach
     }
   }
 });
+
+test("a small difference names no winner", async () => {
+  process.chdir(fileURLToPath(new URL("../../", import.meta.url)));
+  const { compare } = await import("../../src/lib/speed.mjs");
+  const time = (median, near = 0) => ({ wall_ms: { median, q1: median - near, q3: median + near } });
+  assert.equal(compare(time(100), time(104)).word, "same");
+  assert.equal(compare(time(100), time(106)).word, "faster");
+  assert.equal(compare(time(120, 11), time(100, 10)).word, "same");
+  assert.equal(compare({ wall_ms: { median: 110 } }, { wall_ms: { median: 100 } }).word, "slower");
+});

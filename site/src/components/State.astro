@@ -1,11 +1,15 @@
 ---
 // The state of a part of Tanda, in the words and signs that every page uses.
-import { stateWords } from "../lib/features.mjs";
+import { feature, stateWords } from "../lib/features.mjs";
 interface Props {
-  state: "works" | "testing" | "planned";
+  /** A part of src/data/features.json, whose state is shown. Pages say it this way, so that it changes in one place. */
+  of?: string;
+  /** Or the state itself */
+  state?: "works" | "testing" | "planned";
   lang: "en" | "es";
 }
-const { state, lang } = Astro.props;
+const { of, lang } = Astro.props;
+const state: "works" | "testing" | "planned" = of ? feature(of, lang).state : Astro.props.state;
 ---
 
 <span class:list={["state", state]}><svg viewBox="0 0 16 16" aria-hidden="true">

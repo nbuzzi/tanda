@@ -27,16 +27,23 @@ const orders = [
 ];
 
 createServer(async (request, response) => {
-  const send = (status, body) => response.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(body));
+  const send = (status, body) => {
+    response.writeHead(status, { "Content-Type": "application/json" });
+    response.end(JSON.stringify(body));
+  };
   const { pathname, searchParams } = new URL(request.url, "http://localhost");
   const order = orders.find(({ id }) => pathname === `/orders/${id}`);
   let text = "";
   for await (const part of request) text += part;
 
-  if (request.method !== "GET" && request.headers.authorization !== "Bearer demo") return send(401, { error: "sign in first" });
+  const signedIn = request.headers.authorization === "Bearer demo";
+  if (request.method !== "GET" && !signedIn) {
+    return send(401, { error: "sign in first" });
+  }
   if (request.method === "GET" && pathname === "/orders") {
     const page = Number(searchParams.get("page") ?? 1);
-    return send(200, { items: orders.slice(page * 2 - 2, page * 2), next: page * 2 < orders.length ? page + 1 : null });
+    const items = orders.slice(page * 2 - 2, page * 2);
+    return send(200, { items, next: page * 2 < orders.length ? page + 1 : null });
   }
   if (request.method === "POST" && pathname === "/orders") {
     orders.push({ id: orders.length + 1, ...JSON.parse(text) });
@@ -112,7 +119,8 @@ fn all_orders() -> [Order] {
     match page {
       None => return all,
       Some(n) => {
-        let answer = get(f"http://localhost:8787/orders?page={n}").body.json::<Page>();
+        let url = f"http://localhost:8787/orders?page={n}";
+        let answer = get(url).body.json::<Page>();
         all.extend(answer.items);
         page = answer.next;
       }
@@ -144,8 +152,13 @@ needs net("localhost:8787")
 const API: Str = "http://localhost:8787/orders";
 
 fn send(method: Str, url: Str, body: Str) -> Json {
-  let answer = request(method, url, body, {"Authorization": "Bearer demo", "Content-Type": "application/json"});
-  if answer.status >= 400 { fail(f"{method} {url}: {answer.status} {answer.body}"); }
+  let answer = request(method, url, body, {
+    "Authorization": "Bearer demo",
+    "Content-Type": "application/json",
+  });
+  if answer.status >= 400 {
+    fail(f"{method} {url}: {answer.status} {answer.body}");
+  }
   answer.body.json()
 }
 
@@ -186,8 +199,12 @@ needs net("localhost:8787")
 
 struct Order { id: Int, customer: Str, cents: Int }
 
-[3, 99, 1, 2].par_map(|id| match try { get(f"http://localhost:8787/orders/{id}").body.json::<Order>() } {
-  Ok(order) => f"{id}: {order.customer}, {order.cents}",
+fn order(id: Int) -> Order {
+  get(f"http://localhost:8787/orders/{id}").body.json()
+}
+
+[3, 99, 1, 2].par_map(|id| match try { order(id) } {
+  Ok(found) => f"{id}: {found.customer}, {found.cents}",
   Err(_) => f"{id}: not found",
 })
 ```
@@ -214,7 +231,8 @@ fn total(answer: Str) -> Int {
 }
 
 test "adds up a page" {
-  let answer = {items: [{customer: "Ana", cents: 1250}, {customer: "Leo", cents: 900}], next: 2};
+  let items = [{customer: "Ana", cents: 1250}, {customer: "Leo", cents: 900}];
+  let answer = {items, next: 2};
   assert total(answer.to_json()) == 2150;
 }
 
@@ -223,7 +241,8 @@ test "an empty page is zero" {
 }
 
 test "an answer without cents is refused" {
-  let wrong = try { total("{\"items\": [{\"customer\": \"Ana\"}], \"next\": null}") };
+  let answer = "{\"items\": [{\"customer\": \"Ana\"}], \"next\": null}";
+  let wrong = try { total(answer) };
   assert wrong.is_err();
 }
 ```
@@ -254,7 +273,9 @@ for page in 1..=2 {
 
 ## Un servidor propio
 
-<p><State state="testing" lang="es" />&ensp;No está en la versión principal. Estos dos programas se ejecutaron con la rama que tiene los sockets.</p>
+<When before="sockets">
+<p><State of="sockets" lang="es" />&ensp;No está en la versión principal. Estos dos programas se ejecutaron con la rama que tiene los sockets.</p>
+</When>
 
 Con sockets, un programa espera a otros o abre una conexión con ellos. Este hace las dos cosas y habla consigo mismo:
 
@@ -300,7 +321,7 @@ loop {
 
 ## Lo que todavía falta
 
-- **Un servidor HTTP** como parte del lenguaje, con pedidos, respuestas y rutas. Está planeado, y viene después de los sockets.
+- **Un servidor HTTP** como parte del lenguaje, con pedidos, respuestas y rutas. <State of="server" lang="es" />, después de los sockets.
 - **WebSocket**, después de eso.
 - **Muchos visitantes a la vez.** Con sockets, `par_map` atiende hasta 16 en paralelo. Un servicio para miles no es algo para lo que Tanda sirva hoy: usá Go o Node.js.
 

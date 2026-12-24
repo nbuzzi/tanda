@@ -2,6 +2,7 @@
 title: Diseño
 description: Las decisiones detrás del lenguaje, la razón de cada una y a qué se renunció.
 ---
+import State from "../../../components/State.astro";
 
 Después de esta página sabés por qué el lenguaje es como es, y podés juzgar si habrías decidido lo mismo.
 
@@ -57,7 +58,7 @@ pasa adelante.
 **Por qué.** Después de un script que se detiene en el medio, alguien tiene que averiguar qué hizo. Eso cuesta turnos, y un error ahí hace más daño. Con todo o nada, el estado después de un error se conoce: es el de
 antes.
 
-**A qué se renunció.** Una aplicación o un servidor no termina, así que necesita guardar en el medio; `save()` está [en prueba](/es/desktop-apps/#un-programa-que-queda-abierto). Los cambios se guardan en memoria, así que un programa no puede escribir más de lo que entra ahí. Lo que hizo un programa iniciado no se puede deshacer; el mensaje lo dice, y es todo lo que puede hacer. Si falla la computadora misma mientras se escriben
+**A qué se renunció.** Una aplicación o un servidor no termina, así que necesita guardar en el medio; para eso es [`save()`](/es/desktop-apps/#un-programa-que-queda-abierto) (<State of="stay" lang="es" />). Los cambios se guardan en memoria, así que un programa no puede escribir más de lo que entra ahí. Lo que hizo un programa iniciado no se puede deshacer; el mensaje lo dice, y es todo lo que puede hacer. Si falla la computadora misma mientras se escriben
 los archivos, un registro ayuda a deshacer el cambio, pero esto no es una base de datos.
 
 ## Un error detiene el programa

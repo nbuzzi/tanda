@@ -17,7 +17,7 @@ const words = shots(lang, only);
         <label for={`shot-${name}`}>{label}</label>
         <figure class="pane">
           {["light", "dark"].map((theme) => (
-            <div class={`frame ${theme}`} tabindex="0" role="region" aria-label={label}><Image src={at(`${name}-${lang}-${theme}`)} alt={alt} widths={[640, 960, 1280]} sizes="(min-width: 82rem) 78rem, (min-width: 48rem) 94vw, 44rem" quality={90} loading="lazy" /></div>
+            <a class={`frame ${theme}`} href={at(`${name}-${lang}-${theme}`).src}><Image src={at(`${name}-${lang}-${theme}`)} alt={alt} widths={[640, 960, 1280]} sizes="(min-width: 82rem) 78rem, (min-width: 48rem) 94vw, 44rem" quality={90} loading="lazy" /></a>
           ))}
           <figcaption>{text}</figcaption>
         </figure>
@@ -31,8 +31,10 @@ const words = shots(lang, only);
   .shots {
     margin-top: 2rem;
   }
-  /* On a phone the picture keeps a size at which it can be read, and scrolls. */
+  /* On a phone the picture keeps a size at which it can be read, and scrolls. A click opens all of it. */
   .frame {
+    display: block;
+    cursor: zoom-in;
     overflow-x: auto;
     border: 1px solid var(--rule);
     border-top: 0;

@@ -2,6 +2,8 @@
 title: Questions
 description: Short answers to what people ask first.
 ---
+import Features from "../../components/Features.astro";
+import State from "../../components/State.astro";
 
 After this page you know the state of the project, and where to read more.
 
@@ -20,7 +22,7 @@ results, whatever they are.
 
 ## Is it fast?
 
-It depends on the work. Today an interpreter runs the programs: in some jobs it is faster than Python and Node.js, in others slower, and next to Rust it is slower nearly everywhere, often many times. The [benchmarks](/benchmarks/#speed) show each program. Native code is being tested.
+It depends on the work. Today an interpreter runs the programs: in some jobs it is faster than Python and Node.js, in others slower, and next to Rust it is slower nearly everywhere, often many times. The [benchmarks](/benchmarks/#speed) show each program. Native code: <State of="native" lang="en" />.
 
 ## Why not just Python?
 
@@ -41,11 +43,15 @@ Any client for the Model Context Protocol that can start a server over stdio. [C
 
 ## Can I make an app, a server or a game with it?
 
-Not a whole one yet. Calling the system and asking APIs works today. Windows and sockets are being tested, and an HTTP server and 3D are planned. See [APIs](/apis/), [Apps for Windows and Linux](/desktop-apps/) and [Games](/games/).
+Not a whole one yet. Calling the system and asking APIs works today. What is missing:
+
+<Features lang="en" only={["windows", "sockets", "server", "three"]} />
+
+See [APIs](/apis/), [Apps for Windows and Linux](/desktop-apps/) and [Games](/games/).
 
 ## Which editor can I use?
 
-Today the [playground](/playground/). An [IDE](/ide/) and an extension for [VS Code](/vscode/) are being tested, and cannot be downloaded yet.
+Today the [playground](/playground/). There is also an [IDE](/ide/) (<State of="ide" lang="en" />) and an extension for [VS Code](/vscode/) (<State of="vscode" lang="en" />).<When closed> They cannot be downloaded yet.</When>
 
 ## Is it safe to let an agent run it?
 
@@ -80,7 +86,7 @@ Not from outside: there are no packages. Within a program you write functions. A
 
 ## Does it work on Windows?
 
-Yes, and on Linux. The programs of these pages are run on both. On macOS nobody has tried it yet. <When open>If something does not work on your system, [open an issue](https://github.com/nbuzzi/tanda/issues).</When>
+Yes, and on Linux. The programs of these pages are run on both. On macOS nobody has used it yet. <When open>If something does not work on your system, [open an issue](https://github.com/nbuzzi/tanda/issues).</When>
 
 <When open>
 ## How do I report a problem?

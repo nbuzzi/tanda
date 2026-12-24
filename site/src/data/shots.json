@@ -65,7 +65,7 @@
         "text": "What fits here, with its type, from the language server."
       },
       "es": {
-        "label": "Completar",
+        "label": "Autocompletado",
         "alt": "El IDE de Tanda: una lista de lo que puede ir en ese lugar del programa, con tipos y una explicación corta.",
         "text": "Lo que va en ese lugar, con su tipo, desde el language server."
       }

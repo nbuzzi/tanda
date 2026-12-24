@@ -13,9 +13,22 @@ test("parts of a page are there or not", () => {
   assert.throws(() => settle("<When open>\nx", true), /has no end/);
 });
 
+test("parts of a page depend on what works", () => {
+  const page = '<p>x</p>\n<When before="a">\nsoon\n</When>\n<When after="a">\nnow\n</When>\nb<When before="b">, not yet</When><When after="b">, today</When>';
+  assert.equal(settle(page, false, (id) => (id === "a" ? "works" : "testing")), "<p>x</p>\nnow\nb, not yet");
+  assert.equal(settle(page, false, (id) => (id === "a" ? "planned" : "works")), "<p>x</p>\nsoon\nb, today");
+  assert.throws(() => settle('<When before="nothing">x</When>'), /nothing/);
+});
+
 const docs = fileURLToPath(new URL("../../src/content/docs", import.meta.url));
 test("before that day no page sends a visitor to the repository", () => {
   for (const file of readdirSync(docs, { recursive: true }).filter((name) => /\.mdx?$/.test(name))) {
     assert.doesNotMatch(settle(readFileSync(join(docs, file), "utf8"), false), /github\.com\/nbuzzi|git clone|cargo (install|build)/, file);
+  }
+});
+
+test("a page takes the state of a part from src/data/features.json, and does not say it itself", () => {
+  for (const file of readdirSync(docs, { recursive: true }).filter((name) => /\.mdx?$/.test(name) && !/(status|roadmap|index)\.mdx$/.test(name))) {
+    assert.doesNotMatch(readFileSync(join(docs, file), "utf8"), /<State state=|being tested|en prueba/, file);
   }
 });

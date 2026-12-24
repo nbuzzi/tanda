@@ -2,6 +2,8 @@
 title: Preguntas
 description: Respuestas cortas a lo que se pregunta primero.
 ---
+import Features from "../../../components/Features.astro";
+import State from "../../../components/State.astro";
 
 Después de esta página conocés el estado del proyecto y sabés dónde leer más.
 
@@ -20,7 +22,7 @@ resultados, sean los que sean.
 
 ## ¿Es rápido?
 
-Depende del trabajo. Hoy un intérprete ejecuta los programas: en algunas tareas es más rápido que Python y Node.js, en otras más lento, y al lado de Rust es más lento en casi todas, muchas veces por bastante. Las [mediciones](/es/benchmarks/#velocidad) muestran cada programa. El código nativo está en prueba.
+Depende del trabajo. Hoy un intérprete ejecuta los programas: en algunas tareas es más rápido que Python y Node.js, en otras más lento, y al lado de Rust es más lento en casi todas, muchas veces por bastante. Las [mediciones](/es/benchmarks/#velocidad) muestran cada programa. Código nativo: <State of="native" lang="es" />.
 
 ## ¿Por qué no Python?
 
@@ -41,11 +43,15 @@ Con cualquier cliente del Model Context Protocol que pueda iniciar un servidor p
 
 ## ¿Puedo hacer una aplicación, un servidor o un juego?
 
-Uno entero, todavía no. Llamar al sistema y consultar APIs ya funciona. Las ventanas y los sockets están en prueba, y un servidor HTTP y 3D están planeados. Mirá [APIs](/es/apis/), [Aplicaciones para Windows y Linux](/es/desktop-apps/) y [Juegos](/es/games/).
+Uno entero, todavía no. Llamar al sistema y consultar APIs ya funciona. Lo que falta:
+
+<Features lang="es" only={["windows", "sockets", "server", "three"]} />
+
+Mirá [APIs](/es/apis/), [Aplicaciones para Windows y Linux](/es/desktop-apps/) y [Juegos](/es/games/).
 
 ## ¿Qué editor puedo usar?
 
-Hoy, el [playground](/es/playground/). Un [IDE](/es/ide/) y una extensión para [VS Code](/es/vscode/) están en prueba, y todavía no se pueden descargar.
+Hoy, el [playground](/es/playground/). También hay un [IDE](/es/ide/) (<State of="ide" lang="es" />) y una extensión para [VS Code](/es/vscode/) (<State of="vscode" lang="es" />).<When closed> Todavía no se pueden descargar.</When>
 
 ## ¿Es seguro dejar que un agente lo ejecute?
 
@@ -80,7 +86,7 @@ Desde afuera no: no hay paquetes. Dentro de un programa escribís funciones. Un 
 
 ## ¿Funciona en Windows?
 
-Sí, y en Linux. Los programas de estas páginas se ejecutan en los dos. En macOS todavía no lo probó nadie. <When open>Si algo no funciona en tu sistema, [abrí un issue](https://github.com/nbuzzi/tanda/issues).</When>
+Sí, y en Linux. Los programas de estas páginas se ejecutan en los dos. En macOS todavía no lo usó nadie. <When open>Si algo no funciona en tu sistema, [abrí un issue](https://github.com/nbuzzi/tanda/issues).</When>
 
 <When open>
 ## ¿Cómo informo un problema?

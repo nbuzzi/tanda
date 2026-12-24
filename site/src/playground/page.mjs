@@ -58,6 +58,10 @@ let before;
 /** Is there something that the person wrote? */
 let own = false;
 let running = false;
+/** The page opened with its own example, and its plan was not shown yet. */
+let greets = false;
+/** What was asked for while that plan was made. */
+let next;
 let problems = [];
 /** Counts the versions of the program, so that an answer about an old one is not used. */
 let version = 0;
@@ -137,7 +141,7 @@ function use(next, { say, example = "", isOwn = false }) {
   files = new Map(next.files.map(({ path, ...file }) => [path, file]));
   at("args").value = next.args ?? "";
   at("stdin").value = next.stdin ?? "";
-  [states, marks, before, own] = [new Map(), new Map(), undefined, isOwn];
+  [states, marks, before, own, greets] = [new Map(), new Map(), undefined, isOwn, false];
   at("own").hidden = !isOwn;
   at("example").value = example;
   show(PROGRAM);
@@ -330,7 +334,19 @@ async function check() {
   if (answer.ended === "load") return notLoaded();
   if (answer.ended || answer.broke) return asked === version && !running && answer.ended === "stop" ? changedProgram() : undefined;
   loaded = true;
-  if (asked === version) found(answer.problems);
+  if (asked !== version) return;
+  found(answer.problems);
+  if (greets && !own && !answer.problems.length) greet();
+}
+
+/** The example shows at once what a program does here. A plan changes nothing. */
+async function greet() {
+  greets = false;
+  next = "";
+  await start("plan", true);
+  const asked = next;
+  next = undefined;
+  if (asked) start(asked);
 }
 
 function notLoaded() {
@@ -399,11 +415,14 @@ at("repair-all").addEventListener("click", async () => {
 
 // ---- Running
 
-async function start(what) {
-  if (running) return;
+async function start(what, quiet = false) {
+  if (running) {
+    if (next === "") next = what;
+    return;
+  }
   const asked = version;
   setRunning(true);
-  message();
+  if (!quiet) message();
   const ask = { do: what, ...project(), args: at("args-box").hidden ? [] : lines(at("args").value) };
   if (at("stdin-box").hidden) delete ask.stdin;
   else ask.stdin ??= "";
@@ -422,7 +441,7 @@ async function start(what) {
   loaded = true;
   if (asked === version && (what !== "test" || answer.problems.length)) found(answer.problems, !/^[PC]/.test(answer.problems[0]?.code ?? "P"));
   if (what === "run" && answer.ok) take(answer);
-  tell(what, answer);
+  tell(what, answer, quiet);
 }
 
 const lines = (all) => all.replace(/\n$/, "").split("\n").filter((line, _, list) => line || list.length > 1);
@@ -485,7 +504,7 @@ function result(say, look, parts, facts = "") {
 }
 const clearResult = () => result("", "", [make("p.quiet", text.empty)]);
 
-function tell(what, answer) {
+function tell(what, answer, quiet) {
   const { ok, said, out, error, changes = [], tests, steps, ms, refused = [], dropped } = answer;
   const parts = [];
   for (const kind of refused) {
@@ -523,6 +542,7 @@ function tell(what, answer) {
   }
   if (dropped) parts.push(make("p.why", count(text.dropped, dropped)));
   result(say, ok ? "good" : "bad", parts, facts.join(", "));
+  if (quiet) return;
   // On a small screen the result is under the program.
   const box = at("said").getBoundingClientRect();
   if (box.top > innerHeight - 80 || box.bottom < 0) {
@@ -681,6 +701,7 @@ if (mineBefore) use(mineBefore, { isOwn: true });
 if (!(await fromAddress()) && !mineBefore) {
   const said = [...at("message").childNodes];
   use(first.program, { example: first.name });
+  greets = true;
   at("message").replaceChildren(...said);
 }
 root.classList.add("ready");

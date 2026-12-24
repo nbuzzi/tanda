@@ -2,6 +2,7 @@
 title: Por qué Tanda
 description: Para qué sirve Tanda hoy, qué le cuesta tokens y turnos a un agente, qué hace el lenguaje con cada costo y cuándo conviene usar otra cosa.
 ---
+import State from "../../../components/State.astro";
 
 Después de esta página podés decidir si Tanda sirve para tu trabajo, y sabés qué falta demostrar.
 
@@ -48,7 +49,7 @@ Hay dos costos en contra del lenguaje, y cualquier medición justa los incluye:
 - **Código que tiene que durar años.** Tanda no tiene paquetes ni debugger, y su sintaxis todavía puede cambiar.
 - **Trabajo con bibliotecas.** Para números, usá Python con NumPy o pandas. Para una base de datos, un navegador, imágenes o la API de una nube, usá el lenguaje que tenga la
   biblioteca. Tanda puede llamar a [bibliotecas de C del sistema](/es/desktop-apps/), y no tiene paquetes.
-- **Cálculo pesado.** Hoy los programas se ejecutan en un intérprete, en memoria y con límites. El código nativo está en prueba.
+- **Cálculo pesado.** Hoy los programas se ejecutan en un intérprete, en memoria y con límites. Código nativo: <State of="native" lang="es" />.
 - **Una línea de shell que ya funciona.** `git log --oneline | head` no necesita reemplazo.
 - **Aislar código hostil.** Los límites protegen de los errores. No son un contenedor: un programa al que le permitís arrancar puede hacer todo lo que podés hacer
   vos. Mirá [Conectar tu agente](/es/agents/#elegir-lo-que-se-permite).

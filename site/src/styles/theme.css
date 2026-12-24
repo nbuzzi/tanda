@@ -303,6 +303,13 @@ h3 {
   }
 }
 
+/* Beside a sidebar there is room for 80 letters in this size. */
+@media (min-width: 40.01rem) {
+  [data-has-sidebar] {
+    --code-size: 0.875rem;
+  }
+}
+
 /* Sidebar and contents */
 .sidebar-content {
   & .group-label > :is(span, .large) {
@@ -373,6 +380,7 @@ nav.sidebar button {
 .picks {
   display: flex;
   flex-wrap: wrap;
+  row-gap: 0.25rem;
   min-width: 0;
   margin: 0;
   padding: 0;
@@ -397,6 +405,11 @@ nav.sidebar button {
     color: var(--ink);
     line-height: 1.35;
     cursor: pointer;
+    /* Two rows of them end at the same place. */
+    @media (max-width: 48rem) {
+      flex: 1 0 auto;
+      text-align: center;
+    }
     &:hover {
       color: var(--ink-strong);
       background: var(--band);

@@ -1,12 +1,14 @@
 ---
 title: VS Code
-description: "La extensión de Tanda para VS Code: errores con su arreglo, autocompletado, plan, ejecutar, deshacer y tests. Está en prueba y todavía no está en el marketplace."
+description: "La extensión de Tanda para VS Code: errores con su arreglo, autocompletado, plan, ejecutar, deshacer y tests."
 ---
 import State from "../../../components/State.astro";
 
 Después de esta página sabés qué hace la extensión, qué puede hacer un programa cuando lo iniciás desde el editor, y cómo se configura.
 
-<p><State state="testing" lang="es" />&ensp;Todavía no está en el marketplace.</p>
+<When before="vscode">
+<p><State of="vscode" lang="es" />&ensp;Todavía no está en el marketplace.</p>
+</When>
 
 Trabaja con el mismo language server que el [IDE](/es/ide/), así que los dos encuentran los mismos errores. Lo que necesita al lado es el comando `tanda`.
 
@@ -63,4 +65,4 @@ Estas opciones de una carpeta solo valen cuando confiás en ella. En una en la q
 - **Un debugger.**
 - **Un lugar en el marketplace.** La extensión está escrita, y sus tests inician un VS Code real. Necesita el comando, que tampoco se puede descargar todavía.
 
-Otros editores también pueden usar el language server: `tanda lsp` habla el protocolo de siempre por la entrada y la salida estándar. Esa parte también está en prueba.
+Otros editores también pueden usar el language server: `tanda lsp` habla el protocolo de siempre por la entrada y la salida estándar. Viene con la extensión.

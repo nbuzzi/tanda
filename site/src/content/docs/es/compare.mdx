@@ -3,6 +3,7 @@ title: Tanda al lado de otros lenguajes
 description: Qué tiene y qué le falta a Tanda al lado de Python, TypeScript, Go, Rust, C# y Lua, fila por fila, también donde es peor.
 template: splash
 ---
+import State from "../../../components/State.astro";
 import Compare from "../../../components/Compare.astro";
 
 Después de esta página sabés cuándo conviene otro lenguaje. Tanda es joven y chico, y casi siempre la razón para elegir otro no es el lenguaje, sino todo lo que la gente construyó alrededor.
@@ -24,7 +25,7 @@ El tiempo de arranque es el de un proceso entero que muestra una palabra, en la 
 - **Bibliotecas.** No hay paquetes. Lo que no está en el lenguaje o en un archivo de tu proyecto no está, salvo las bibliotecas de C del sistema.
 - **Programas grandes.** No hay métodos, interfaces ni tipos genéricos propios. Con registros, enums y funciones se llega lejos, pero no tanto.
 - **Hacer varias cosas a la vez.** Solo `par_map`, sobre una lista. No hay hilos ni nada como `async`.
-- **Ventanas.** La parte que las abre está en prueba, y todavía ningún programa la puede usar.
+- **Ventanas.** <State of="windows" lang="es" />. Todavía ningún programa las puede abrir.
 - **Velocidad frente a lenguajes compilados.** Rust es más rápido en casi todos los programas que medimos, muchas veces por mucho. Las [mediciones](/es/benchmarks/) muestran cada uno.
 - **Tiempo.** Los otros llevan diez años o más de uso. Tanda todavía puede cambiar con cada versión, y [no se puede descargar](/es/status/).
 

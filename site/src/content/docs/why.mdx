@@ -2,6 +2,7 @@
 title: Why Tanda
 description: What Tanda is good for today, what costs an agent tokens and turns, what the language does about it, and when to use something else.
 ---
+import State from "../../components/State.astro";
 
 After this page you can decide if Tanda fits your work, and you know what has not been proved yet.
 
@@ -48,7 +49,7 @@ Two costs work against the language, and any fair measurement includes them:
 - **Code that has to last for years.** Tanda has no packages and no debugger, and its syntax can still change.
 - **Work with libraries.** For numbers use Python with NumPy or pandas. For a database, a browser, images or a cloud API, use the language that has the
   library. Tanda can call [C libraries of the system](/desktop-apps/), and has no packages.
-- **Heavy computing.** Today an interpreter runs the programs, in memory and with limits. Native code is being tested.
+- **Heavy computing.** Today an interpreter runs the programs, in memory and with limits. Native code: <State of="native" lang="en" />.
 - **A shell pipeline that works.** `git log --oneline | head` needs no replacement.
 - **Isolation from hostile code.** The limits protect against mistakes. They are not a container: a program that you allow to be started can do anything that you
   can do. See [Connect your agent](/agents/#which-limits-to-give).

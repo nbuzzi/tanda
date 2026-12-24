@@ -29,7 +29,8 @@ fn step(game: Game, move: (Int, Int)) -> Game {
   if game.over { return game; }
   let head = (game.snake[0].0 + move.0, game.snake[0].1 + move.1);
   let eats = head == game.food;
-  let body = if eats { game.snake } else { game.snake.take(game.snake.len() - 1) };
+  let length = game.snake.len() - if eats { 0 } else { 1 };
+  let body = game.snake.take(length);
   let out = head.0 < 0 || head.1 < 0 || head.0 >= WIDE || head.1 >= HIGH;
   if out || body.contains(head) { return {over: true, ..game}; }
   {snake: [head] + body, ..game}
@@ -39,7 +40,9 @@ const RIGHT: (Int, Int) = (1, 0);
 const UP: (Int, Int) = (0, -1);
 const LEFT: (Int, Int) = (-1, 0);
 
-fn start() -> Game { {snake: [(4, 3), (3, 3), (2, 3)], food: (6, 3), over: false} }
+fn start() -> Game {
+  {snake: [(4, 3), (3, 3), (2, 3)], food: (6, 3), over: false}
+}
 
 test "it moves and keeps its length" {
   assert step(start(), RIGHT).snake == [(5, 3), (4, 3), (3, 3)];
@@ -105,7 +108,10 @@ while !edge.is_empty() && !from.has(end) {
 let mut way = [end];
 while way[way.len() - 1] != start { way.push(from[way[way.len() - 1]]); }
 for (y, row) in level.enumerate() {
-  print(row.enumerate().map(|(x, c)| if c == "." && way.contains((x, y)) { "o" } else { c }).join(""));
+  let shown = row.enumerate().map(|(x, c)|
+    if c == "." && way.contains((x, y)) { "o" } else { c }
+  );
+  print(shown.join(""));
 }
 f"{way.len() - 1} steps"
 ```
@@ -132,17 +138,22 @@ const WIDE: Int = 320;
 const HIGH: Int = 180;
 
 fn color(x: Int, y: Int) -> [Int] {
-  let hill = |size: Float, speed: Float, base: Int| base - ((x.float() * speed).sin() * size).round();
+  let hill = |size: Float, speed: Float, base: Int|
+    base - ((x.float() * speed).sin() * size).round();
   if y > hill(12.0, 0.03, 150) { return [58, 92, 44]; }
   if y > hill(18.0, 0.017, 122) { return [96, 134, 82]; }
   if (x - 236).pow(2) + (y - 52).pow(2) < 24 * 24 { return [120, 214, 255]; }
   [214 - y / 4, 150 + y / 2, 70 + y]
 }
 
-// A BMP starts with 54 bytes: its size, where the pixels begin, how wide and high it is. Colors are blue, green, red.
-let pixels = (0..HIGH).flat_map(|y| (0..WIDE).flat_map(|x| color(x, y))).bytes();
-let head = "BM".bytes() + (54 + pixels.len()).bytes_le(4) + 0.bytes_le(4) + 54.bytes_le(4)
-  + 40.bytes_le(4) + WIDE.bytes_le(4) + (-HIGH).bytes_le(4) + 1.bytes_le(2) + 24.bytes_le(2)
+// A BMP starts with 54 bytes: its size, where the pixels begin, how wide
+// and high it is. Colors are blue, green, red.
+let pixels = (0..HIGH)
+  .flat_map(|y| (0..WIDE).flat_map(|x| color(x, y)))
+  .bytes();
+let head = "BM".bytes() + (54 + pixels.len()).bytes_le(4)
+  + 0.bytes_le(4) + 54.bytes_le(4) + 40.bytes_le(4)
+  + WIDE.bytes_le(4) + (-HIGH).bytes_le(4) + 1.bytes_le(2) + 24.bytes_le(2)
   + 0.bytes_le(4) + pixels.len().bytes_le(4) + 0.bytes_le(8) + 0.bytes_le(8);
 write_bytes("scene.bmp", head + pixels);
 f"{WIDE} x {HIGH}, {head.len() + pixels.len()} bytes"
@@ -164,7 +175,7 @@ Es una forma de hacer sprites, mapas e íconos con un programa. Para un juego qu
 
 Un juego a 60 cuadros por segundo tiene 16,7 ms para cada cuadro, para todo. El Tanda de hoy ejecuta los programas en un intérprete. Con él, las reglas de un juego de mesa o de un snake no son un problema, y miles de objetos que se empujan entre sí, sí.
 
-Por eso hay un experimento con **código nativo** (<State state="testing" lang="es" />). Estos son los programas más parecidos al trabajo de un juego: `nbody` es física, `mandelbrot` calcula cada píxel, y los otros ordenan, cuentan y arman textos. Mirá también los casos en que el código nativo es más lento que el intérprete: cada uno dice por qué.
+Por eso hay un experimento con **código nativo** (<State of="native" lang="es" />). Estos son los programas más parecidos al trabajo de un juego: `nbody` es física, `mandelbrot` calcula cada píxel, y los otros ordenan, cuentan y arman textos. Mirá también los casos en que el código nativo es más lento que el intérprete: cada uno dice por qué.
 
 <Speed lang="es" of="windows" only={["nbody", "mandelbrot", "sort_ints", "map_keys", "join_text"]} />
 
@@ -172,11 +183,11 @@ Todos los programas y los dos sistemas están en [Mediciones](/es/benchmarks/#ve
 
 ## El camino
 
-1. **Programas que quedan abiertos**, con `wait` y un reloj: escritos, y en prueba. Un juego es un bucle que no termina solo.
-2. **Una ventana con teclado, mouse y dibujo en 2D**, en Windows y Linux: la parte de abajo está escrita y en prueba. Después, el lenguaje necesita funciones para usarla.
-3. **Sonido**: recién empezado.
-4. **Un solo archivo para repartir**: `tanda build`, en prueba.
-5. **3D**: planeado, cuando 2D haya demostrado que funciona.
+1. **Programas que quedan abiertos**, con `wait` y un reloj (<State of="stay" lang="es" />). Un juego es un bucle que no termina solo.
+2. **Una ventana con teclado, mouse y dibujo en 2D**, en Windows y Linux (<State of="windows" lang="es" />). Cuando la parte de abajo esté lista, el lenguaje necesita funciones para usarla.
+3. **Sonido** (<State of="sound" lang="es" />).
+4. **Un solo archivo para repartir**, con `tanda build` (<State of="build" lang="es" />).
+5. **3D** (<State of="three" lang="es" />), cuando 2D haya demostrado que funciona.
 
 La [hoja de ruta](/es/roadmap/) siempre tiene el estado actual. En esta página va a haber un juego chico para jugar en cuanto uno funcione.
 

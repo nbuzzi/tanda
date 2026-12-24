@@ -46,7 +46,12 @@ const picture = (name, fullPage = true) => pictures && page.screenshot({ path: j
 const visit = async (path = "/playground/") => {
   await page.goto(site.url + path);
   await page.locator("#playground.ready").waitFor();
-  await page.waitForFunction(() => /mistake|error/i.test(document.querySelector('[data-at="count"]').textContent));
+  await page.waitForFunction(() => {
+    const at = (name) => document.querySelector(`[data-at="${name}"]`);
+    // The example of the page shows its plan by itself.
+    const greets = at("own").hidden && !location.hash;
+    return /mistake|error/i.test(at("count").textContent) && (!greets || (at("said").textContent && at("stop").hidden));
+  });
 };
 const field = () => page.locator(".cm-content");
 const write = async (text) => {
@@ -62,7 +67,6 @@ const program = () => page.evaluate(() => document.querySelector('[data-at="edit
 test("an example runs, changes files, and can be taken back", async () => {
   await visit();
   await picture("wide-light");
-  await at("plan").click();
   await said("Plan: nothing was written");
   assert.match(await at("result").innerText(), /2 files would change[\s\S]*\+import \{ loadUser \}/);
   assert.equal(await at("undo").count(), 0);

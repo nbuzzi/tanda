@@ -115,18 +115,25 @@ OLD_CACHE=1
 
 ```tanda title="variables.tanda" error=R008 gallery="env-check"
 let used = search("server/**/*.ts", r"process\.env\.\w+").flat_map(|hit|
-  hit.text.find_all(r"process\.env\.\w+").map(|name| (name.replace("process.env.", ""), f"{hit.path}:{hit.line}"))
+  hit.text.find_all(r"process\.env\.\w+").map(|name|
+    (name.replace("process.env.", ""), f"{hit.path}:{hit.line}")
+  )
 );
-let listed = read(".env.example").lines().filter_map(|l| l.split_once("=")).map(|(name, _)| name);
+let listed = read(".env.example").lines()
+  .filter_map(|l| l.split_once("="))
+  .map(|(name, _)| name);
 
-let problems = used.filter(|(name, _)| !listed.contains(name)).map(|(name, place)| f"{name}: used in {place}, and not in the list")
-  + listed.filter(|name| !used.any(|u| u.0 == name)).map(|name| f"{name}: in the list, and nobody uses it");
+let missing = used.filter(|(name, _)| !listed.contains(name))
+  .map(|(name, place)| f"{name}: used in {place}, and not in the list");
+let idle = listed.filter(|name| !used.any(|u| u.0 == name))
+  .map(|name| f"{name}: in the list, and nobody uses it");
+let problems = missing + idle;
 if !problems.is_empty() { fail(problems.join("\n")); }
 f"{listed.len()} variables, all in order"
 ```
 
 ```text output
-R008 8:27 MAIL_FROM: used in server/mail.ts:2, and not in the list
+R008 15:27 MAIL_FROM: used in server/mail.ts:2, and not in the list
 OLD_CACHE: in the list, and nobody uses it
 if !problems.is_empty() { fail(problems.join("\n")); }
 ```
@@ -151,7 +158,9 @@ struct Entry { person: Str, project: Str, minutes: Int }
 
 fn safe(text: Str) -> Str { text.replace("&", "&amp;").replace("<", "&lt;") }
 fn hours(minutes: Int) -> Str { f"{minutes / 60} h {minutes % 60} min" }
-fn row(cells: [Str]) -> Str { f"<tr>{cells.map(|c| f"<td>{safe(c)}</td>").join("")}</tr>\n" }
+fn row(cells: [Str]) -> Str {
+  f"<tr>{cells.map(|c| f"<td>{safe(c)}</td>").join("")}</tr>\n"
+}
 
 let entries = read("hours.csv").csv::<Entry>();
 let projects = entries.group_by(|e| e.project).pairs().map(|(name, list)| {
@@ -183,8 +192,14 @@ read("hours.html")
 ```tanda title="lib/size.tanda" test gallery="size-tests"
 /// "1.5 MB" as bytes. Without a unit, the number is in bytes.
 fn bytes_of(text: Str) -> Result<Int, Str> {
-  let parts = text.trim().captures(r"^(\d+(?:\.\d+)?) *([kMG]?)B?$").ok_or(f"not a size: {text}")?;
-  let factor = match parts[2] { "k" => 1_000, "M" => 1_000_000, "G" => 1_000_000_000, _ => 1 };
+  let parts = text.trim().captures(r"^(\d+(?:\.\d+)?) *([kMG]?)B?$")
+    .ok_or(f"not a size: {text}")?;
+  let factor = match parts[2] {
+    "k" => 1_000,
+    "M" => 1_000_000,
+    "G" => 1_000_000_000,
+    _ => 1,
+  };
   Ok((parts[1].float() * factor.float()).round())
 }
 
@@ -210,12 +225,15 @@ let limit = match args().first() {
   Some(text) => match bytes_of(text) { Ok(n) => n, Err(e) => fail(e) },
   None => 100,
 };
-files("**").filter(|f| f.size > limit).sort_by(|f| -f.size).map(|f| {path: f.path, size: f.size})
+files("**")
+  .filter(|f| f.size > limit)
+  .sort_by(|f| -f.size)
+  .map(|f| {path: f.path, size: f.size})
 ```
 
 ```text output
 path	size
-lib/size.tanda	591
+lib/size.tanda	615
 src/send.ts	249
 server/main.ts	149
 src/user.ts	123

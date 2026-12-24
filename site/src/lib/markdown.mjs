@@ -2,7 +2,7 @@
 import { groups } from "../sidebar.mjs";
 import { state } from "./measured.mjs";
 import { compareText } from "./compare.mjs";
-import { buildsText, featuresText, roadmapText, stateWords } from "./features.mjs";
+import { buildsText, feature, featuresText, roadmapText, stateWords } from "./features.mjs";
 import { galleryText } from "./gallery.mjs";
 import { shotsText } from "./shots.mjs";
 import { speedText, tallyText } from "./speed.mjs";
@@ -48,7 +48,7 @@ export function plain(body) {
 /** Signs of a state inside of a line, and the few tags that pages have around text. */
 const inline = (line) =>
   line
-    .replace(/<State state="(\w+)" lang="(\w+)" \/>/g, (_, state, lang) => `**${stateWords[lang][state]}**`)
+    .replace(/<State (state|of)="([\w-]+)" lang="(\w+)" \/>/g, (_, how, name, lang) => `**${stateWords[lang][how === "of" ? feature(name, lang).state : name]}**`)
     .replace(/^\s*<\/?(p|figure|figcaption)\b[^>]*>|<\/(p|figcaption)>$/g, "")
     .replaceAll("&ensp;", " ");
 
@@ -71,7 +71,7 @@ function component(tag) {
   if (tag.startsWith("<Versus")) return ["", tallyText(attribute(tag, "of"), lang, attribute(tag, "own")), ""];
   if (tag.startsWith("<Features")) return ["", featuresText(lang, only), ""];
   if (tag.startsWith("<Builds")) return ["", buildsText(lang), ""];
-  if (tag.startsWith("<State")) return [`**${stateWords[lang][attribute(tag, "state")]}**`];
+  if (tag.startsWith("<State")) return [inline(tag)];
   if (tag.startsWith("<Steps")) return ["", ...[...tag.matchAll(/title: "([^"]*)", href: "([^"]*)", text: "([^"]*)"/g)].map(([, title, href, text]) => `- [${title}](${href}): ${text}`), ""];
   if (/^<Try\b/.test(tag)) return [""];
   if (tag.startsWith("<Compare")) return ["", compareText(lang, /\bshort\b/.test(tag)), ""];

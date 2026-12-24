@@ -311,7 +311,8 @@ ci/test.yaml	node:22	2
 ```tanda gallery="translations"
 let en = read("i18n/en.json").json::<{Str: Str}>();
 let es = read("i18n/es.json").json::<{Str: Str}>();
-print(f"missing: {en.keys().filter(|k| es.get(k).or("").trim().is_empty()).join(", ")}");
+let missing = en.keys().filter(|k| es.get(k).or("").trim().is_empty());
+print(f"missing: {missing.join(", ")}");
 print(f"not in English: {es.keys().filter(|k| !en.has(k)).join(", ")}");
 ```
 
