@@ -186,6 +186,24 @@ impl Local {
         lock(&self.open).clone()
     }
 
+    /// For a window that is asked to show a file: the folder that has it, as far as this user has opened one. The open folder comes first, then
+    /// the closest one of the recent ones.
+    pub fn folder_of(&self, file: &Path) -> Option<PathBuf> {
+        let has = |place: &String| file.starts_with(place);
+        let open = self.now().map(|open| open.place.clone()).filter(has);
+        let recent = || {
+            let state = self.store.state();
+            let all = state.recent().map(|f| f.place.clone()).filter(has);
+            all.max_by_key(|place| place.len()).filter(|place| Path::new(place).is_dir())
+        };
+        open.or_else(recent).map(PathBuf::from)
+    }
+
+    /// The open folder, as [`Local::open`] names its `place`
+    pub fn current(&self) -> Option<PathBuf> {
+        self.now().map(|open| PathBuf::from(&open.place))
+    }
+
     fn need(&self) -> Result<Arc<Open>, Fault> {
         self.now().ok_or_else(|| Fault::new("E_NO_FOLDER", "no folder is open"))
     }

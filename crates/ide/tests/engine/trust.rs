@@ -172,3 +172,25 @@ fn nobody_else_can_read_what_is_kept() {
     }
     assert!(files >= 3);
 }
+
+#[test]
+fn a_file_is_shown_in_the_folder_that_has_it() {
+    let place = Place::with(&[("inner/deep/a.tanda", "1"), ("b.tanda", "2")]);
+    let mut engine = None;
+    let options = tanda_ide::Options { home: Some(place.home.path().into()), tanda: None };
+    let make = |events| engine.insert(tanda_ide::Local::new(events, options)).clone();
+    let _session = tanda_ide::Session::new(make, |_| {});
+    let engine = engine.unwrap();
+    // As the engine names it, which is not always the name of a temporary folder.
+    let open = |path: &std::path::Path| std::path::PathBuf::from(engine.open(path).unwrap()["folder"]["place"].as_str().unwrap());
+    assert_eq!(engine.current(), None);
+    let outer = open(place.folder.path());
+    assert_eq!(engine.current().as_ref(), Some(&outer));
+    let file = outer.join("inner/deep/a.tanda");
+    assert_eq!(engine.folder_of(&file).as_ref(), Some(&outer));
+    let inner = open(&outer.join("inner"));
+    // The open one, then the closest that was open before.
+    assert_eq!(engine.folder_of(&file).as_ref(), Some(&inner));
+    assert_eq!(engine.folder_of(&outer.join("b.tanda")).as_ref(), Some(&outer));
+    assert_eq!(engine.folder_of(&outer.with_file_name("other").join("c.tanda")), None);
+}
