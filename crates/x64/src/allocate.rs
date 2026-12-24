@@ -321,7 +321,9 @@ impl Scan<'_> {
             }
         }
         for life in &mut self.lives {
-            life.uses.sort_unstable();
+            // What an instruction needs most comes first and stays alone.
+            life.uses.sort_unstable_by_key(|u| (u.0, Reverse(u.1)));
+            life.uses.dedup_by_key(|u| u.0);
             // From the end to the beginning, and neighbors become one.
             let mut ranges: Vec<(u32, u32)> = vec![];
             for (from, to) in life.ranges.drain(..).rev() {

@@ -287,6 +287,10 @@ pub fn changes_flags(ins: &Ins) -> bool {
             | Ins::Arg(..)
             | Ins::Sign
             | Ins::One(One::Not, _)
+            | Ins::Float(..)
+            | Ins::FloatBits(..)
+            | Ins::IntToFloat(..)
+            | Ins::FloatToInt(..)
     )
 }
 
