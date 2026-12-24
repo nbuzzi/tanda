@@ -145,14 +145,23 @@ impl Labels {
             }
             (!ends(i)).then_some(i + 1)
         };
+        let goes_on = |word: &str| ["if", "and", "or", "in", "else", "as", "is", "requires", "ensures"].contains(&word);
         let mut i = 0;
         while !ends(i) {
-            let before = i > 0 && word_byte(line[i - 1]);
             match line[i] {
                 // A comment, or a text of another kind, which has other rules
                 b'#' => break,
                 b'/' if matches!(line.get(i + 1), Some(b'/' | b'*')) => break,
-                b'\'' | b'"' if before || line[i..].starts_with(&[line[i]; 3]) => break,
+                b'\'' | b'"' if line[i..].starts_with(&[line[i]; 3]) => break,
+                b'\'' | b'"' if i > 0 && word_byte(line[i - 1]) && !goes_on(word_before(line, i)) => match word_before(line, i) {
+                    "f" | "r" | "fr" | "rf" => break,
+                    // Values can begin right after these. After another word there is none.
+                    "not" | "match" | "return" | "while" => match after(i) {
+                        Some(end) => i = end,
+                        None => return false,
+                    },
+                    _ => return false,
+                },
                 b'\\' => return false,
                 b'"' => match after(i) {
                     Some(end) => i = end,
@@ -164,8 +173,7 @@ impl Labels {
                     let rest = skip_blank(&src[at + end..]);
                     i = line.len() - rest.len();
                     let word = &rest[..rest.find(|c: char| !c.is_alphanumeric() && c != '_').unwrap_or(rest.len())];
-                    let goes_on = ["if", "and", "or", "in", "else", "as", "is", "requires", "ensures"].contains(&word);
-                    if matches!(line.get(i), Some(b'\'' | b'"')) || !word.is_empty() && !goes_on {
+                    if matches!(line.get(i), Some(b'\'' | b'"')) || !word.is_empty() && !goes_on(word) {
                         return false;
                     }
                     i += word.len();
@@ -176,6 +184,12 @@ impl Labels {
         self.texts_to = at + line.iter().position(|b| *b == b'\n').unwrap_or(line.len());
         true
     }
+}
+
+/// The word that ends at `end`
+fn word_before(line: &[u8], end: usize) -> &str {
+    let len = line[..end].iter().rev().take_while(|b| word_byte(**b)).count();
+    std::str::from_utf8(&line[end - len..end]).unwrap_or("")
 }
 
 /// `: for` after the name of a label, and with `block` also `: {`

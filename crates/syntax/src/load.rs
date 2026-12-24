@@ -92,8 +92,8 @@ fn labels_meant(src: &str, maybe: &[Maybe], errors: &mut [Diag]) {
                 ". If {name} is a label: its line may have no other `'`, so put the body of the loop on lines of its own, and write texts with `\"`"
             ),
         });
-        // What repairs a text would not repair a loop.
-        e.fix = None;
+        // What repairs a text would not repair a loop, and what comes after it was read wrong too.
+        errors.iter_mut().filter(|e| e.span.start as usize >= m.start).for_each(|e| e.fix = None);
         return;
     }
 }

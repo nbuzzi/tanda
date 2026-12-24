@@ -80,6 +80,27 @@ fn texts() {
     ]);
 }
 
+/// The texts in the line of a label mean the same in both kinds of quotes.
+#[test]
+fn texts_beside_a_label() {
+    let words = ["if", "and", "or", "in", "else", "as", "is", "requires", "x", ",", " ", "f", " if ", "{", "}", "if x", "a: b"];
+    let ways = [
+        "'a: for c in [A, B] { break 'a; }",
+        "'a: for c in t.split(A) { if c == B { continue 'a } }",
+        "'a: while f(A) { g(B) }",
+        "loop { if c == A { break 'a } f(B) }",
+    ];
+    for way in ways {
+        for a in words {
+            for b in words {
+                let with = |quote: &str| way.replace('A', &format!("{quote}{a}{quote}")).replace('B', &format!("{quote}{b}{quote}"));
+                let (single, double) = (with("'"), with("\""));
+                assert_eq!(shown(&single), shown(&double), "{single}");
+            }
+        }
+    }
+}
+
 /// A label begins like a text in single quotes. Whatever was a text stays one.
 #[test]
 fn labels_and_texts_in_single_quotes() {
@@ -90,6 +111,10 @@ fn labels_and_texts_in_single_quotes() {
         ("'a: for c in t.split(',') { break 'a }", "'a: for c in t.split(\",\") {break 'a}"),
         ("'a: for c in t.split(',').zip(u.split(' ')) { }", "'a: for c in t.split(\",\").zip(u.split(\" \")) {}"),
         ("'a: for c in f(\"it's\") { }", "'a: for c in f(\"it's\") {}"),
+        // `if` inside of a text is not the word between two texts.
+        ("'a: for c in ['if'] { break 'a; }", "'a: for c in [\"if\"] {break 'a;}"),
+        ("'a: for c in ['if', ','] { if s == 'if' { break 'a } }", "'a: for c in [\"if\", \",\"] {if (s == \"if\") {break 'a}}"),
+        ("'a: for c in ['in', 'or', 'else'] { f(c) }", "'a: for c in [\"in\", \"or\", \"else\"] {f(c)}"),
         ("'a: loop { } // don't", "'a: loop {}"),
         ("'a: loop { 'b: loop { continue 'a } }", "'a: loop {'b: loop {continue 'a}}"),
         ("'a: loop { if b { break 'a } f('x') }", "'a: loop {if b {break 'a}; f(\"x\")}"),
@@ -101,6 +126,8 @@ fn labels_and_texts_in_single_quotes() {
         ("['a: for x', 'b: while y', \"c\"]", "[\"a: for x\", \"b: while y\", \"c\"]"),
         ("{'a: loop {': 1}", "map{\"a: loop {\": 1}"),
         ("'a: loop' == b", "(\"a: loop\" == b)"),
+        ("'a: loop' and'b'", "(\"a: loop\" && \"b\")"),
+        ("['a: loop', not'b']", "[\"a: loop\", (!\"b\")]"),
         ("'a: loop' and b", "(\"a: loop\" && b)"),
         ("if x == 'a: loop' { 1 } else { 2 }", "if (x == \"a: loop\") {1} else {2}"),
         ("['a: loop', r'\\d', f'{b}', '''c''']", "[\"a: loop\", \"\\\\d\", f(b), \"c\"]"),

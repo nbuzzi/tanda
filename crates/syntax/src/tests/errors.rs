@@ -29,7 +29,7 @@ fn says_what_was_expected() {
 #[test]
 fn a_label_that_was_read_as_a_text() {
     let own = "If 'a is a label: its line may have no other `'`, so put the body of the loop on lines of its own";
-    for source in ["'a: for c in ['if', ','] { if s == 'if' { break 'a } }", "let b = 1;\n'a: for x in xs { // of the dogs'\n  f(x);\n}"] {
+    for source in ["'a: for c in b { f(c); } // the dogs'\n}", "let b = 1;\n'a: for x in xs { // of the dogs'\n  f(x);\n}"] {
         let found = errors(source);
         assert!(found.contains(own) && found.matches("is a label").count() == 1 && !found.contains(" fix: "), "{source}\n{found}");
     }
