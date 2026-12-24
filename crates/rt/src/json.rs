@@ -246,6 +246,28 @@ unsafe fn release(c: &mut Context, json: At) {
 
 /// # Safety
 /// It is called as `abi` says.
+pub unsafe extern "C" fn json_items(c: *mut Context, json: u64, ty: u64) -> u64 {
+    unsafe {
+        guard(c, |c| {
+            let Value::List(items) = &*value(json as At) else {
+                return Err(error("R004", format!("expected a list, found {}", show(&*value(json as At)))));
+            };
+            let mut out = 0u64;
+            border::write(c, ty as Ty, &Value::List(items.clone()), std::ptr::from_mut(&mut out).cast())?;
+            Ok(out)
+        })
+    }
+}
+
+/// # Safety
+/// It is called as `abi` says.
+pub unsafe extern "C" fn json_between(_: *mut Context, json: u64, from: u64, to: u64) -> u64 {
+    let there = |x: i64| from as i64 <= x && x <= to as i64;
+    unsafe { matches!(&*value(json as At), Value::Int(x) if there(*x)) as u64 }
+}
+
+/// # Safety
+/// It is called as `abi` says.
 pub unsafe extern "C" fn json_weight(_: *mut Context, json: u64) -> u64 {
     weight(unsafe { &*value(json as At) }) as u64
 }

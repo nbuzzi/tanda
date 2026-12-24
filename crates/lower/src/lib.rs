@@ -1,6 +1,7 @@
 //! From the checked tree to the IR: layouts, owners, matches, contracts, errors, steps and `try`.
 //!
-//! **Owner: the lowering agent.** State: a stub. `lower` refuses every program, so whoever asks falls back to the interpreter.
+//! **Owner: the lowering agent.** `program` has the whole, `func` what a function under construction knows, `ssa` turns variables into
+//! values, `live` finds the last use of each variable, and `expr`, `place`, `pattern`, `builtins` and `consts` have the language.
 //!
 //! It depends on `tanda_rt` for two files that are only tables, `layout` and `abi`, and on nothing from outside of this repository.
 //!
@@ -14,6 +15,16 @@
 //!   function value is the exception. This is a matter of this crate alone and can change.
 //! - `fail` leaves nothing behind: what the function owns is released on the way out.
 //! - What cannot be lowered is `Unsupported`, with the name of the construct. Never something that is almost right.
+mod builtins;
+mod consts;
+mod expr;
+mod func;
+mod live;
+mod pattern;
+mod place;
+mod program;
+mod ssa;
+
 use tanda_core::{hir, Span};
 use tanda_ir::Module;
 use tanda_rt::layout::Ty;
@@ -69,6 +80,6 @@ pub struct Lowered {
     pub entries: Vec<Entry>,
 }
 
-pub fn lower(program: &hir::Program, _options: &Options) -> Result<Lowered, Unsupported> {
-    Err(Unsupported::new("any program: the lowering is not written yet", Some(program.main.span)))
+pub fn lower(program: &hir::Program, options: &Options) -> Result<Lowered, Unsupported> {
+    program::lower(program, options)
 }

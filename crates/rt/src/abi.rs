@@ -132,6 +132,8 @@ pub const ALL: &[Entry] = &[
     e("json_index", "(json: lend ptr, key: at ptr, type: i64) -> own ptr fails", W3(json::json_index), "`j[key]`, by Int or Str. R002"),
     e("json_walk", "(json: lend ptr, keys: at ptr, count: i64) -> own ptr fails", W3(json::json_walk), "what so many keys, Json side by side, lead to when the place is going to change: the words of R002 are others than in json_index"),
     e("json_set", "(place: change ptr, keys: at ptr, count: i64, value: give ptr) fails limits", W4(json::json_set), "`j[a][b] = value`. R002, R009"),
+    e("json_items", "(json: lend ptr, type: i64) -> own ptr fails", W2(json::json_items), "the list in it, for a loop. `type` is `[Json]`. R004 `expected a list, found ...` in the words of `crates/vm`, which are others than those of `json.list`"),
+    e("json_between", "(json: lend ptr, from: i64, to: i64) -> bool pure", W3(json::json_between), "whether it is a whole number from here to there, both included, for the pattern `1..=9`. `1.0` is none"),
     e("json_weight", "(json: lend ptr) -> i64 pure", W1(json::json_weight), "the weight of the text, list or map in it, as SPEC.md counts steps"),
     // Everything else in `builtins::ALL`
     e("builtin", "(call: i64, args: at ptr, result: to ptr) fails limits", W3(builtins::builtin), "any builtin with `Run::Pure` or `Run::Host` that changes no argument, with values converted on the way in and out. `call` is a position in `Tables::calls`. Counts its steps"),

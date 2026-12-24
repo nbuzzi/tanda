@@ -12,3 +12,7 @@ tanda-rt.workspace = true
 [dev-dependencies]
 tanda-check.workspace = true
 tanda-syntax.workspace = true
+tanda-vm.workspace = true
+tanda-std.workspace = true
+tanda-host.workspace = true
+tempfile = "3"

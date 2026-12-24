@@ -3,7 +3,7 @@
 //! what keeps the shortcuts of the compiler honest.
 //!
 //! `PROGRAMS=1000000 SEED=1 cargo test --release -p tanda-vm --test compare` runs more of them.
-mod common;
+pub mod common;
 use common::*;
 use std::cmp::Ordering;
 use std::sync::Arc;
@@ -890,13 +890,15 @@ impl Maker {
         let contract = std::mem::replace(&mut self.contract, false);
         let returns = std::mem::replace(&mut self.result, result.clone());
         let n = params.len() as u32;
-        for ty in params.into_iter().chain(captured.iter().map(|c| c.1.clone())) {
+        for ty in params.iter().cloned().chain(captured.iter().map(|c| c.1.clone())) {
             self.new_var(ty, false);
         }
         let body = self.block(result, depth);
         let all = std::mem::replace(&mut self.slots, slots);
         (self.vars, self.looping, self.contract, self.result) = (outer, looping, contract, returns);
-        lambda(n, captured.iter().map(|(slot, ..)| *slot).collect(), all, body)
+        let mut lambda = lambda(n, captured.iter().map(|(slot, ..)| *slot).collect(), all, body);
+        lambda.ty = Type::Fn(params, Box::new(result.clone()));
+        lambda
     }
 
     fn expr(&mut self, ty: &Type, depth: usize) -> Expr {
@@ -1126,7 +1128,7 @@ impl Maker {
     }
 }
 
-fn make(seed: u64) -> Program {
+pub fn make(seed: u64) -> Program {
     let random = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let mut maker = Maker { random, funcs: vec![], vars: vec![], slots: 0, looping: false, contract: false, quiet: true, result: Int };
     for ty in [Int, Bool, ints_()] {
@@ -1149,7 +1151,7 @@ fn make(seed: u64) -> Program {
 }
 
 /// A program as text, for the message when something differs.
-fn text_of(program: &Program) -> String {
+pub fn text_of(program: &Program) -> String {
     let func = |(i, f): (usize, &Func)| {
         let all = |word: &str, list: &[Expr]| list.iter().map(|e| format!(" {word} {}", src(e))).collect::<String>();
         format!("fn f{i}{}{} [result v{}] {}\n", all("requires", &f.requires), all("ensures", &f.ensures), f.result_slot, src(&f.body))
