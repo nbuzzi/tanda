@@ -537,9 +537,13 @@ fn write_library(host: &LocalHost, path: &str) -> Result<Value, Error> {
 #[test]
 fn a_library_that_takes_long_to_load_holds_up_nobody() {
     use std::sync::mpsc::{channel, TryRecvError};
+    type Work = fn(&Project, &str) -> Result<Value, Error>;
+    let write: Work = |p, path| write_library(&p.host, path);
     let p = Project::with(&[], |o| o.seconds = None);
     let gate = tempfile::tempdir().unwrap();
     put(&p.root.join("slow/slow.x"), &fs::read(library::slow(gate.path())).unwrap());
+    put(&p.root.join("second/shapes.x"), &bytes());
+    put(&p.root.join("n"), b"0");
     let early = beside(&p);
     write_library(&early.host, "early/a.x").unwrap();
     // One that wrote a library before, one that writes nothing of the kind, and some that write one now and end in every way
@@ -562,7 +566,7 @@ fn a_library_that_takes_long_to_load_holds_up_nobody() {
     };
     let (ready, is_ready) = channel();
     let (says, said) = channel();
-    let (asks, asked) = channel::<(Arc<Project>, &str)>();
+    let (asks, asked) = channel::<(Arc<Project>, Work, &str)>();
     let (answers, answered) = channel();
     let (p, gate) = (&p, gate.path());
     std::thread::scope(|scope| {
@@ -572,11 +576,11 @@ fn a_library_that_takes_long_to_load_holds_up_nobody() {
             writer_ready.send(()).unwrap();
             // Not `recv`: the first wait of a thread is something that needs the system too.
             until("no more is asked", || {
-                let (late, path) = match asked.try_recv() {
+                let (late, work, path) = match asked.try_recv() {
                     Ok(next) => next,
                     Err(e) => return e == TryRecvError::Disconnected,
                 };
-                answers.send(write_library(&late.host, path)).unwrap();
+                answers.send(work(&late, path)).unwrap();
                 false
             });
         });
@@ -589,12 +593,27 @@ fn a_library_that_takes_long_to_load_holds_up_nobody() {
             // Over it, and beside it: they wait, until they are stopped.
             for path in ["slow/slow.x", "slow/helper.x"] {
                 let late = Arc::new(beside(p));
-                asks.send((late.clone(), path)).unwrap();
+                asks.send((late.clone(), write, path)).unwrap();
+                if cfg!(windows) && path == "slow/slow.x" {
+                    // The system holds the file, now and as long as the process lives, so there is nothing to wait for.
+                    until("it is refused", || {
+                        answered.try_recv().is_ok_and(|end| {
+                            let e = end.unwrap_err();
+                            assert!(e.code == "R010" && e.msg.contains("is being loaded as a library in this process"), "{e}");
+                            true
+                        })
+                    });
+                    continue;
+                }
                 until("it waits", || {
                     let early = answered.try_recv();
                     assert!(early.is_err(), "{path}: {early:?}");
                     crate::written::waiting(&p.root)
                 });
+                // Whoever comes while it waits does not wait behind it.
+                let text = beside(p);
+                text.ok("write", &["text", path]);
+                text.host.commit().unwrap();
                 late.host.stop().unwrap();
                 until("it was stopped", || match answered.try_recv() {
                     Ok(end) => end.unwrap_err().code == "R009",
@@ -603,16 +622,48 @@ fn a_library_that_takes_long_to_load_holds_up_nobody() {
             }
             assert!(!p.root.join("slow/helper.x").exists());
             says.send("late").unwrap();
+            // A second library waits for the first one, as long as the run may take, or until it is stopped.
+            let short = open(&p.root, |o| o.seconds = Some(1));
+            let short = Project { host: short, root: p.root.clone(), dir: tempfile::tempdir().unwrap() };
+            assert_eq!(same(&short, "second/shapes.x").unwrap_err().code, "R009");
+            let second = Arc::new(beside(p));
+            asks.send((second.clone(), same, "second/shapes.x")).unwrap();
+            second.host.stop().unwrap();
+            until("it was stopped", || answered.try_recv().is_ok_and(|end| end.unwrap_err().code == "R009"));
+            says.send("second").unwrap();
+            // What it knew when it began to wait may not be true any more when it goes on.
+            let old = Arc::new(beside(p));
+            old.ok("edit", &["n", "0", "1"]);
+            asks.send((old.clone(), write, "slow/last.x")).unwrap();
+            until("it waits", || crate::written::waiting(&p.root));
+            let other = beside(p);
+            other.ok("write", &["n", "2"]);
+            other.host.commit().unwrap();
+            // Its code runs already, and none of its functions is called after a stop.
+            assert_eq!((p.host.started(), second.host.started()), (vec!["slow/slow.x".to_string()], vec![]));
+            p.host.stop().unwrap();
+            says.send("old").unwrap();
+            until("it goes on", || {
+                answered.try_recv().is_ok_and(|end| {
+                    let e = end.unwrap_err();
+                    assert!(e.code == "R010" && e.msg.starts_with("n was changed by someone else"), "{e}");
+                    true
+                })
+            });
+            assert!(p.disk("n") == "2" && !p.root.join("slow/last.x").exists());
         });
         is_ready.recv().and(is_ready.recv()).unwrap();
         let loading = scope.spawn(|| same(p, "slow/slow.x"));
         // A failure of this test is a wait, so the library goes on whatever happens.
         let long = std::time::Duration::from_secs(40);
-        let said = [said.recv_timeout(long), said.recv_timeout(long)];
+        let said = [(); 4].map(|()| said.recv_timeout(long));
         put(&gate.join("out"), b"");
-        assert_eq!(said, [Ok("others"), Ok("late")]);
-        assert_eq!(loading.join().unwrap().unwrap(), Value::Int(7));
+        assert_eq!(said, [Ok("others"), Ok("late"), Ok("second"), Ok("old")]);
+        assert_eq!(loading.join().unwrap().unwrap_err().code, "R009");
     });
+    // It is loaded, and a run that did not do that itself still says that it called it.
+    let next = beside(p);
+    assert_eq!((same(&next, "slow/slow.x").unwrap(), next.host.started().len()), (Value::Int(7), 1));
     // Now nobody loads it any more.
     write_library(&beside(p).host, "slow/helper.x").unwrap();
 }

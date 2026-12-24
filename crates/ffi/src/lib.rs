@@ -46,20 +46,28 @@ pub struct Found {
     pub closing: Option<Address>,
 }
 
-/// Loads the library when it is not there yet, and finds the function. `start` is told when the library is there. The function that closes
+/// Asked again and again while something else has to end first. An error ends the waiting, and is what the caller gets.
+pub type Going<'a> = &'a dyn Fn() -> Result<(), Error>;
+
+/// Told `true` right before a library is loaded, because its own code runs already then, and `false` when it could not be loaded and none ran.
+pub type Runs<'a> = &'a mut dyn FnMut(bool);
+
+/// Loads the library when it is not there yet, and finds the function. The function that closes
 /// the library is looked for too, so that it is not missing at the end: whoever calls it then takes the address that it got before the first
-/// call. A file that is gone, or another one than when it was loaded, is an error, because the system would give the old one.
+/// call. A file that is gone, or another one than when it was loaded, is an error, because the system would give the old one. Only one is loaded
+/// at a time, and `going` is asked while this waits for its turn.
 #[cfg(all(target_arch = "x86_64", target_pointer_width = "64", any(windows, target_os = "linux")))]
-pub fn find(library: Library, function: &Extern, start: impl FnOnce()) -> Result<Found, Error> {
-    let mut start = Some(start);
+pub fn find(library: Library, function: &Extern, runs: Runs, going: Going) -> Result<Found, Error> {
     let closing = match function.closing.as_ref().filter(|c| c.name != function.name) {
-        Some(closing) => Some(here::load::find(library, &function.lib, &closing.name, &mut start).map_err(|mut error| {
-            error.msg.push_str(", and that call closes it");
+        Some(closing) => Some(here::load::find(library, &function.lib, &closing.name, runs, going).map_err(|mut error| {
+            if error.code == "R012" {
+                error.msg.push_str(", and that call closes it");
+            }
             error
         })?),
         None => None,
     };
-    let function = here::load::find(library, &function.lib, &function.name, &mut start)?;
+    let function = here::load::find(library, &function.lib, &function.name, runs, going)?;
     Ok(Found { function: Address(function), closing: closing.map(Address) })
 }
 
@@ -82,8 +90,8 @@ pub fn enter(address: Address, function: &Extern, args: &mut [Value]) -> Result<
 }
 
 /// Both together
-pub fn call(library: Library, function: &Extern, args: &mut [Value], start: impl FnOnce()) -> Result<Value, Error> {
-    enter(find(library, function, start)?.function, function, args)
+pub fn call(library: Library, function: &Extern, args: &mut [Value], runs: Runs) -> Result<Value, Error> {
+    enter(find(library, function, runs, &|| Ok(()))?.function, function, args)
 }
 
 #[cfg(not(all(target_arch = "x86_64", target_pointer_width = "64", any(windows, target_os = "linux"))))]
@@ -92,7 +100,7 @@ pub fn enter(_: Address, function: &Extern, _: &mut [Value]) -> Result<Value, Er
 }
 
 #[cfg(not(all(target_arch = "x86_64", target_pointer_width = "64", any(windows, target_os = "linux"))))]
-pub fn find(_: Library, function: &Extern, _: impl FnOnce()) -> Result<Found, Error> {
+pub fn find(_: Library, function: &Extern, _: Runs, _: Going) -> Result<Found, Error> {
     let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
     let here = if os.is_empty() { arch.to_string() } else { format!("{os} on {arch}") };
     Err(fail(format!("{} cannot be called: libraries work on x86-64 with Windows or Linux, and this is {here}", function.name)))

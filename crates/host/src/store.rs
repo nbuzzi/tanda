@@ -460,8 +460,13 @@ impl Run {
 
 /// A file could not be changed. Windows says of a loaded library only that somebody uses it.
 pub fn unchanged(path: &Path, shown: &str, e: &io::Error, instead: &str) -> Error {
-    if cfg!(windows) && tanda_ffi::is_loaded(path) {
-        let msg = format!("{shown} is loaded as a library in this process, so it cannot be changed: start the server again{instead}");
+    let is = match cfg!(windows) {
+        true if tanda_ffi::is_loaded(path) => Some("is"),
+        true if crate::written::is_loading(path) => Some("is being"),
+        _ => None,
+    };
+    if let Some(is) = is {
+        let msg = format!("{shown} {is} loaded as a library in this process, so it cannot be changed: start the server again{instead}");
         return Error::new("R010", msg);
     }
     failure("change", shown, e)

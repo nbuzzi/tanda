@@ -132,12 +132,11 @@ impl Number {
         changed();
     }
 
-    /// After `publish` and before the files are there: from then on nobody begins to load one of `new`, and this waits for those who have
-    /// begun, as long as `going` lets it.
+    /// After `publish` nobody begins to load one of `new`. This waits for those who had begun, as long as `going` lets it.
     pub fn wait(&self, new: &[Arc<Made>], going: crate::tree::Going) -> Result<(), Error> {
         loop {
             let table = table();
-            if !is_loaded(&table, new) {
+            if !table.loads(new) {
                 return Ok(());
             }
             drop(LOADED.wait_timeout(table, Duration::from_millis(50)));
@@ -146,9 +145,22 @@ impl Number {
     }
 }
 
-fn is_loaded(table: &Table, new: &[Arc<Made>]) -> bool {
-    let mut places = table.loading.values().flatten();
-    places.any(|place| new.iter().any(|made| made.meets(place, false) || made.meets(place, true)))
+impl Table {
+    fn loads(&self, new: &[Arc<Made>]) -> bool {
+        let mut places = self.loading.values().flatten();
+        places.any(|place| new.iter().any(|made| made.meets(place, false) || made.meets(place, true)))
+    }
+}
+
+/// Is this file being loaded in this moment?
+pub fn is_loading(path: &Path) -> bool {
+    let made = Made::at(path);
+    table().loading.values().flatten().any(|place| made.meets(place, false))
+}
+
+/// Is one of these being loaded, or one in the same folder?
+pub fn blocks(new: &[Arc<Made>]) -> bool {
+    table().loads(new)
 }
 
 impl Drop for Number {
@@ -164,5 +176,5 @@ impl Drop for Number {
 pub fn waiting(root: &Path) -> bool {
     let table = table();
     let ours: Vec<Arc<Made>> = table.made.values().flatten().filter(|made| made.path.starts_with(root)).cloned().collect();
-    is_loaded(&table, &ours)
+    table.loads(&ours)
 }

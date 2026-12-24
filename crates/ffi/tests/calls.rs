@@ -12,12 +12,12 @@ fn declared(lib: &str, name: &str, params: &[CType], result: Option<CType>) -> E
 }
 
 fn system(lib: &str, name: &str, params: &[CType], result: Option<CType>, args: &mut [Value]) -> Result<Value, Error> {
-    tanda_ffi::call(Library::Name(lib), &declared(lib, name, params, result), args, || {})
+    tanda_ffi::call(Library::Name(lib), &declared(lib, name, params, result), args, &mut |_| {})
 }
 
 fn own(name: &str, params: &[CType], result: Option<CType>, args: &mut [Value]) -> Result<Value, Error> {
     let path = library();
-    tanda_ffi::call(Library::File(path), &declared(path.to_str().unwrap(), name, params, result), args, || {})
+    tanda_ffi::call(Library::File(path), &declared(path.to_str().unwrap(), name, params, result), args, &mut |_| {})
 }
 
 fn bytes(bytes: &[u8]) -> Value {
@@ -244,7 +244,7 @@ fn what_is_not_there() {
         assert_eq!(e.code, "R012", "{e}");
     }
     let missing = library().with_file_name("other.so");
-    let e = tanda_ffi::call(Library::File(&missing), &declared("./other.so", "f", &[], None), &mut [], || panic!()).unwrap_err();
+    let e = tanda_ffi::call(Library::File(&missing), &declared("./other.so", "f", &[], None), &mut [], &mut |_| panic!()).unwrap_err();
     assert_eq!((e.code, e.msg.contains("./other.so")), ("R012", true), "{e}");
     let e = own("nothing", &[I32; 1001], None, &mut vec![Value::Int(0); 1001]).unwrap_err();
     assert_eq!(e.code, "R012", "{e}");
@@ -254,8 +254,10 @@ fn what_is_not_there() {
     // It is there, and is no library.
     let text = library().with_file_name("text.so");
     std::fs::write(&text, "hello").unwrap();
-    let e = tanda_ffi::call(Library::File(&text), &declared("./text.so", "f", &[], None), &mut [], || panic!()).unwrap_err();
-    assert_eq!(e.code, "R012", "{e}");
+    let mut told = vec![];
+    let e =
+        tanda_ffi::call(Library::File(&text), &declared("./text.so", "f", &[], None), &mut [], &mut |runs| told.push(runs)).unwrap_err();
+    assert_eq!((e.code, told), ("R012", vec![true, false]), "{e}");
 }
 
 #[test]
@@ -332,7 +334,7 @@ fn a_library_is_owed_when_it_was_entered() {
     let lib = library().to_str().unwrap();
     let closing = Arc::new(Closing::new(lib, "nothing", Default::default()));
     let with = |f: Extern, closing: &Arc<Closing>| Extern { closing: Some(closing.clone()), ..f };
-    let call = |f: &Extern, args: &mut [Value]| tanda_ffi::call(Library::File(library()), f, args, || {});
+    let call = |f: &Extern, args: &mut [Value]| tanda_ffi::call(Library::File(library()), f, args, &mut |_| {});
     let same = with(declared(lib, "same", &[I8], Some(I8)), &closing);
     assert_eq!(call(&same, &mut [Value::Int(300)]).unwrap_err().code, "R001");
     assert_eq!(call(&with(declared(lib, "not_there", &[], None), &closing), &mut []).unwrap_err().code, "R012");

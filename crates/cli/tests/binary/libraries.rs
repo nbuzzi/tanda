@@ -183,6 +183,8 @@ fn a_stop_does_not_wait_for_a_library_that_is_loaded() {
     let ended = wait(&mut || child.try_wait().unwrap().is_some());
     std::fs::write(gate.path().join("out"), "").unwrap();
     assert!(ended);
-    assert_eq!(child.wait().unwrap().code(), Some(130));
+    let out = child.wait_with_output().unwrap();
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert!(out.status.code() == Some(130) && err.contains("already ran: ./slow; what it did is not taken back"), "{err}");
     assert!(!dir.path().join("x").exists());
 }

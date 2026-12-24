@@ -586,14 +586,22 @@ impl LocalHost {
         if let Some(address) = lock(&self.closers).get(lib).filter(|_| closes) {
             return Ok(*address);
         }
+        // Noted before it is loaded, so that a run that is stopped meanwhile names it too.
+        let noted = lock(&self.started).iter().any(|s| **s == **lib);
+        let mut runs = |runs| match runs {
+            true => self.starts(lib),
+            false if noted => {}
+            false => lock(&self.started).retain(|s| **s != **lib),
+        };
+        let (going, began) = (|| self.left().map(drop), Instant::now());
         let found = if tanda_ffi::is_path(lib) {
             let file = tanda_core::foreign::whole(lib);
             // What is looked at is what is loaded. Windows itself reads `link/../x` as `x`, wherever the link leads.
             let path = self.library_file(&file, false)?;
             let _loading = self.loading(&file, path.clone())?;
-            tanda_ffi::find(Library::File(&path), function, || self.starts(lib))?
+            tanda_ffi::find(Library::File(&path), function, &mut runs, &going)?
         } else {
-            tanda_ffi::find(Library::Name(lib), function, || self.starts(lib))?
+            tanda_ffi::find(Library::Name(lib), function, &mut runs, &going)?
         };
         if let Some(closing) = found.closing {
             lock(&self.closers).entry(lib.clone()).or_insert(closing);
@@ -603,6 +611,16 @@ impl LocalHost {
             *known = (now, Functions::default());
         }
         known.1.entry(lib.clone()).or_default().insert(function.name.clone(), found.function);
+        drop(known);
+        // Windows lets no thread begin while it loads a library, so a Ctrl+C from then only arrives now. A new thread gets its turn after
+        // the one of that key, which then has a moment to say it.
+        if cfg!(windows) && began.elapsed() >= Duration::from_millis(100) {
+            let _ = std::thread::Builder::new().spawn(|| {}).map(|thread| thread.join());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        // Loading may take long. After a stop, or when the time is over, nothing of it is called.
+        self.left()?;
+        self.starts(lib);
         Ok(found.function)
     }
 

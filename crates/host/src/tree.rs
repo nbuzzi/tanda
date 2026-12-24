@@ -112,6 +112,14 @@ enum Event {
     },
 }
 
+/// What became of the changes that wait
+enum Wrote {
+    /// They are written, or there were none. With the lock when it was taken.
+    Done(Option<Lock>),
+    /// These libraries go where another run loads one in this moment. Nothing is written, and nobody else is held up.
+    Later(Vec<Arc<Made>>),
+}
+
 pub struct Tree {
     root: PathBuf,
     max: u64,
@@ -834,26 +842,46 @@ impl Tree {
 
     /// Gives the lock of the project, when there was something to write or to close.
     fn write_all(&mut self, more_follows: bool, going: Going) -> Result<Option<Lock>, Error> {
+        let mut waited = false;
+        let end = loop {
+            match self.write_once(more_follows, going) {
+                Ok(Wrote::Done(lock)) => break Ok(lock),
+                // The others may write meanwhile, so afterwards everything is looked at again.
+                Ok(Wrote::Later(libraries)) => {
+                    waited = true;
+                    if let Err(e) = self.number.wait(&libraries, going) {
+                        break Err(e);
+                    }
+                }
+                Err(e) => break Err(e),
+            }
+        };
+        if waited {
+            self.number.publish(self.libraries());
+        }
+        end
+    }
+
+    fn write_once(&mut self, more_follows: bool, going: Going) -> Result<Wrote, Error> {
         if self.closed {
             return Err(crate::stopped());
         }
         if !self.run.is_open() && self.nodes.iter().all(|(at, node)| self.is_same(at, node)) {
-            return Ok(None);
+            return Ok(Wrote::Done(None));
         }
         let lock = Lock::take(&self.root, going)?;
         let (work, raws) = self.plan(!more_follows)?;
         if work.take.is_empty() && work.make.is_empty() && work.drop.is_empty() && work.put.is_empty() {
-            return Ok(Some(lock));
+            return Ok(Wrote::Done(Some(lock)));
         }
         let new = work.put.iter().filter(|put| self.watch && disk::is_library(&put.temp));
         let mut libraries: Vec<Arc<Made>> = new.map(|put| Arc::new(Made::from(&put.path, &put.temp))).collect();
         let any = !libraries.is_empty();
         if any {
             self.number.publish([self.libraries(), libraries.clone()].concat());
-            if let Err(e) = self.number.wait(&libraries, going) {
+            if written::blocks(&libraries) {
                 work.put.iter().for_each(|put| drop(fs::remove_file(&put.temp)));
-                self.number.publish(self.libraries());
-                return Err(e);
+                return Ok(Wrote::Later(libraries));
             }
         }
         let entries = match self.run.apply(&work, &lock) {
@@ -874,7 +902,7 @@ impl Tree {
         let (nodes, base) = (std::mem::take(&mut self.nodes), std::mem::take(&mut self.base));
         self.used.clear();
         self.history.push(Event::Flush { nodes, base, entries, raws, libraries });
-        Ok(Some(lock))
+        Ok(Wrote::Done(Some(lock)))
     }
 
     /// Writes everything. After an error every file is as before the run or as the last `save` left it, also those written for a started

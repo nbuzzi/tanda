@@ -61,3 +61,5 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
   before anything runs.
 - `closing fn engine_close();` in an `extern` names the function that closes the library. `closing` is a word only there. `tanda-embed` refuses such a program with R011, because its callers share the library.
 - For programs in Rust: `Host` has `end`, which `run` and `run_test` call on the thread of the program when it is over, with an `End` that says how it ended. A host that calls functions of libraries itself tells `Extern::enter` before each one. **Breaking:** each `Host` needs `end`, and `Extern` has the field `closing`.
+- A library that takes long to load only holds up runs that write in its folder or load another library. Their limit of time counts while they wait, and they can be stopped. A limit that is over when the library is loaded is R009 before the first call.
+- `already ran:` also names a library that was being loaded when the run was stopped, and one that an earlier run of the MCP server had loaded.

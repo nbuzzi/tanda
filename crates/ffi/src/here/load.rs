@@ -1,11 +1,12 @@
 //! Finds functions in libraries. What was loaded stays loaded: a library may have started threads, or given out addresses.
-use crate::{fail, identity, Identity, Library};
+use crate::{fail, identity, Going, Identity, Library, Runs};
 use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasher, Hasher};
 use std::io::{ErrorKind, Read};
 use std::path::Path;
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError, TryLockError};
+use std::time::Duration;
 use tanda_core::foreign::{whole, ENDINGS};
 use tanda_core::Error;
 
@@ -105,8 +106,20 @@ fn unread(lib: &str, e: std::io::Error) -> Error {
     fail(format!("cannot read {lib}: {e}"))
 }
 
+/// Nobody knows how long another library takes, so whoever waits for it asks `going` whether to go on.
+fn turn(going: Going) -> Result<MutexGuard<'static, ()>, Error> {
+    loop {
+        match LOADING.try_lock() {
+            Ok(one) => return Ok(one),
+            Err(TryLockError::Poisoned(one)) => return Ok(one.into_inner()),
+            Err(TryLockError::WouldBlock) => going()?,
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// The address of a function. The library is loaded the first time, which runs its own code for that.
-pub fn find(library: Library, lib: &str, name: &str, start: &mut Option<impl FnOnce()>) -> Result<usize, Error> {
+pub fn find(library: Library, lib: &str, name: &str, runs: Runs, going: Going) -> Result<usize, Error> {
     let lib = &*whole(lib);
     // A path has a sign that no name has, so the two cannot be mixed up.
     let key = match library {
@@ -121,7 +134,7 @@ pub fn find(library: Library, lib: &str, name: &str, start: &mut Option<impl FnO
     if let Some(address) = known(key, library, lib, name)? {
         return Ok(address);
     }
-    let _one = LOADING.lock().unwrap_or_else(PoisonError::into_inner);
+    let _one = turn(going)?;
     // Another thread may have loaded it meanwhile.
     if let Some(address) = known(key, library, lib, name)? {
         return Ok(address);
@@ -131,14 +144,11 @@ pub fn find(library: Library, lib: &str, name: &str, start: &mut Option<impl FnO
     let handle = match loaded {
         Some(handle) => handle,
         None => {
-            let (handle, stamp) = load(library, lib)?;
+            let (handle, stamp) = load(library, lib, runs)?;
             all().insert(key.to_string(), Known { handle, stamp, functions: HashMap::new() });
             handle
         }
     };
-    if let Some(start) = start.take() {
-        start();
-    }
     let address = system::function(handle, name).ok_or_else(|| fail(format!("{lib} has no function {name:?}")))?;
     if let Some(known) = all().get_mut(key) {
         known.functions.insert(name.to_string(), address);
@@ -146,8 +156,8 @@ pub fn find(library: Library, lib: &str, name: &str, start: &mut Option<impl FnO
     Ok(address)
 }
 
-fn load(library: Library, lib: &str) -> Result<(usize, Option<Stamp>), Error> {
-    let Library::File(path) = library else { return Ok((system::load(library, lib)?, None)) };
+fn load(library: Library, lib: &str, runs: Runs) -> Result<(usize, Option<Stamp>), Error> {
+    let Library::File(path) = library else { return Ok((system::load(library, lib, runs)?, None)) };
     if !path.exists() {
         return Err(absent(path, lib));
     }
@@ -161,7 +171,7 @@ fn load(library: Library, lib: &str) -> Result<(usize, Option<Stamp>), Error> {
     if KNOWN.lock().unwrap_or_else(PoisonError::into_inner).values().any(|k| k.stamp.as_ref().is_some_and(other)) {
         return Err(replaced(lib));
     }
-    let handle = system::load(library, lib)?;
+    let handle = system::load(library, lib, runs)?;
     match stamp.holds(path).map_err(|e| unread(lib, e))? {
         true => Ok((handle, Some(stamp))),
         false => Err(replaced(lib)),
@@ -191,13 +201,13 @@ fn tail(shown: &str) -> usize {
 
 #[cfg(windows)]
 mod system {
-    use crate::{fail, Library};
+    use crate::{fail, Library, Runs};
     use std::ffi::{CString, OsString};
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
     use std::path::PathBuf;
     use std::ptr::null_mut;
     use tanda_core::Error;
-    use windows_sys::Win32::Foundation::{GetLastError, ERROR_BAD_EXE_FORMAT, ERROR_MOD_NOT_FOUND};
+    use windows_sys::Win32::Foundation::{GetLastError, ERROR_BAD_EXE_FORMAT, ERROR_DLL_INIT_FAILED, ERROR_MOD_NOT_FOUND};
     use windows_sys::Win32::System::LibraryLoader::{
         GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32,
     };
@@ -220,7 +230,7 @@ mod system {
     }
 
     /// A name only in System32, and never in the folder of the program, the current one or those of PATH.
-    pub fn load(library: Library, shown: &str) -> Result<usize, Error> {
+    pub fn load(library: Library, shown: &str, runs: Runs) -> Result<usize, Error> {
         let (name, flags) = match library {
             Library::Name(name) => {
                 let path = locate(name).ok_or_else(|| fail(format!("there is no library {name:?} in the folder of the system")))?;
@@ -233,6 +243,7 @@ mod system {
             }
         };
         let wide: Vec<u16> = name.encode_wide().chain([0]).collect();
+        runs(true);
         // SAFETY: `wide` ends in a zero and lives until the end of the call, and the second argument has to be null. The code that the
         // library runs when it is loaded is what the user allowed.
         let (handle, error) = unsafe {
@@ -241,6 +252,10 @@ mod system {
         };
         if handle != 0 {
             return Ok(handle);
+        }
+        // With this one its code ran, and said that it does not want to be loaded.
+        if error != ERROR_DLL_INIT_FAILED {
+            runs(false);
         }
         Err(fail(match error {
             ERROR_MOD_NOT_FOUND => format!("{shown} is not there, or it needs another library that is missing"),
@@ -258,7 +273,7 @@ mod system {
 
 #[cfg(not(windows))]
 mod system {
-    use crate::{fail, Library};
+    use crate::{fail, Library, Runs};
     use std::ffi::{CStr, CString};
     use std::path::{Path, PathBuf};
     use tanda_core::Error;
@@ -295,12 +310,13 @@ mod system {
         Err(fail(format!("there is no library {name:?} in the folders of the system{hint}")))
     }
 
-    pub fn load(library: Library, shown: &str) -> Result<usize, Error> {
+    pub fn load(library: Library, shown: &str, runs: Runs) -> Result<usize, Error> {
         let path = match library {
             Library::Name(name) => locate(name)?,
             Library::File(path) => std::path::absolute(path).map_err(|e| fail(format!("cannot load {shown}: {e}")))?,
         };
         let path = path.to_str().and_then(|p| CString::new(p).ok()).ok_or_else(|| fail(format!("cannot load {shown}")))?;
+        runs(true);
         // SAFETY: the path ends in a zero. The code that the library runs when it is loaded is what the user allowed. The text of
         // `dlerror` belongs to this thread and is copied before anything else can change it.
         unsafe {
@@ -310,6 +326,8 @@ mod system {
             }
             let why = libc::dlerror();
             let why = if why.is_null() { "no reason".into() } else { CStr::from_ptr(why).to_string_lossy().replace('\n', " ") };
+            // Whatever is missing is noticed before any code runs.
+            runs(false);
             Err(fail(format!("cannot load {shown}: {why}")))
         }
     }
