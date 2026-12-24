@@ -1303,8 +1303,10 @@ b.code {
 .status {
   display: flex;
   flex: none;
+  /* With large text in a narrow window a second row, so that nothing is cut */
+  flex-wrap: wrap;
   align-items: center;
-  gap: 1.2em;
+  gap: 0 1.2em;
   min-height: 2.1em;
   padding-inline: 0.8em;
   overflow: hidden;
