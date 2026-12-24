@@ -438,8 +438,9 @@ impl Cx<'_> {
         // Also a name of another language, such as reduce for fold
         let same = builtins::SAME.iter().find(|(other, _)| *other == word).map_or(word, |(_, same)| same);
         let method = [word, same].iter().find_map(|name| dotted(prefix(&ty), name));
-        // `s.read()` of a connection has forgotten its number, and does not read a file.
-        let plain = plain.filter(|_| method.is_none() || !matches!(ty, Type::Open(_)));
+        // `s.read()` of a connection has forgotten its number, and `listener.read(1)` does not exist: neither reads a file.
+        let takes = |id: u16| method.is_none() && signature(id).params.first() != Some(&Type::Str);
+        let plain = plain.filter(|&id| !matches!(ty, Type::Open(_)) || takes(id));
         if let (Some(id), true) = (plain, method.is_none() || plain.is_some_and(|id| signature(id).params.len() == args.len() + 1)) {
             all.push(Arg::Done(recv.read()));
             all.extend(args);
