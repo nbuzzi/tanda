@@ -1,6 +1,7 @@
 //! The quick ways of reading and writing data give what the plain ways give.
 use super::*;
 use crate::scan;
+use tanda_core::value::MAX_LEVELS;
 
 /// Bytes with many of those that end a text of JSON or a field of CSV, and some that are part of longer characters.
 fn bytes(random: &mut Random) -> Vec<u8> {
@@ -339,8 +340,8 @@ fn objects_keep_what_one_key_at_a_time_gives() {
     }
     // Nested as deep as it may be, with the same keys at every depth
     let deep = |levels: usize| format!("{}1{}", "{\"a\":[".repeat(levels), "]}".repeat(levels));
-    assert!(call_as("str.json", &[s(&deep(MAX_DEPTH / 2))], &[]).is_ok());
-    assert_eq!(call_as("str.json", &[s(&deep(MAX_DEPTH / 2 + 1))], &[]).unwrap_err().code, "R009");
+    assert!(call_as("str.json", &[s(&deep(MAX_LEVELS / 2))], &[]).is_ok());
+    assert_eq!(call_as("str.json", &[s(&deep(MAX_LEVELS / 2 + 1))], &[]).unwrap_err().code, "R009");
 }
 
 #[test]

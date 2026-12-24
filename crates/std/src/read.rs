@@ -6,7 +6,7 @@ use std::hash::BuildHasher;
 use std::sync::Arc;
 use tanda_core::types::EnumType;
 use tanda_core::value::{EnumValue, Key, Map, Record};
-use tanda_core::{Error, Type, Value};
+use tanda_core::{clock, Error, Type, Value};
 
 pub const TABLE: Table = &[
     ("str.json", Lib::Pure(|a, types| crate::json::read(string(a, 0)?, &wanted(types)?))),
@@ -269,12 +269,14 @@ fn into(data: &Value, plan: &Plan) -> Reading<Value> {
         (Kind::Option(_), Value::Null) => Ok(Value::None),
         (Kind::Option(p), v) => into(v, p).map(Value::some),
         (Kind::List(p), Value::List(list)) => {
+            clock::values(list.len());
             let all = list.iter().enumerate().map(|(i, v)| into(v, p).at(|| Step::Index(i)));
             all.collect::<Reading<_>>().map(Value::list)
         }
         (Kind::Tuple(plans), Value::List(list)) if list.len() == plans.len() => Ok(Value::Tuple(Arc::new(items(list, plans)?))),
         (Kind::Tuple(_), Value::List(list)) => Err(expected(plan.ty, &format!("a list of {}", list.len()))),
         (Kind::Map(k, v), Value::Map(map)) => {
+            clock::values(map.len());
             let mut out = Map::with_capacity_and_hasher(map.len(), Default::default());
             for (name, value) in map.iter() {
                 let name = crate::text(&name.0);
@@ -285,6 +287,7 @@ fn into(data: &Value, plan: &Plan) -> Reading<Value> {
             Ok(Value::Map(Arc::new(out)))
         }
         (Kind::Record(fields), Value::Map(map)) => {
+            clock::values(fields.plans.len());
             let mut found = Vec::with_capacity(fields.plans.len());
             for (name, plan) in fields.names.iter().zip(&fields.plans) {
                 let value = map.get(&Key(Value::Str(name.clone())));

@@ -3,11 +3,11 @@
 //! Strict: no comments, no trailing commas, no text after the value, no key twice in one object. A whole number that does not fit in 64
 //! bits is an error and never becomes a Float, unless Float was asked for.
 use crate::read::{self, expected, insert, key, names, too_many, twice, At, Bad, Fields, Kind, Plan, Reading, State, Step};
-use crate::{bad, count, quote, scan, MAX_DEPTH, MAX_ITEMS};
+use crate::{bad, count, quote, scan, MAX_ITEMS};
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::Arc;
-use tanda_core::value::Map;
+use tanda_core::value::{Map, MAX_LEVELS};
 use tanda_core::{Error, Type, Value};
 
 pub fn read(text: &str, plan: &Plan) -> Result<Value, Error> {
@@ -389,8 +389,8 @@ impl<'a> Parser<'a> {
     fn enter(&mut self) -> Reading<()> {
         self.pos += 1;
         self.depth += 1;
-        if self.depth > MAX_DEPTH {
-            return Err(Bad::syntax(Error::new("R009", format!("JSON nested deeper than {MAX_DEPTH} levels"))));
+        if self.depth > MAX_LEVELS {
+            return Err(Bad::syntax(Error::new("R009", format!("JSON nested deeper than {MAX_LEVELS} levels"))));
         }
         Ok(())
     }

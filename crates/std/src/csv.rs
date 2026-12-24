@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use std::fmt::Write;
 use std::sync::Arc;
 use tanda_core::value::{Key, Map};
-use tanda_core::{Error, Type, Value};
+use tanda_core::{clock, Error, Type, Value};
 
 struct Reader<'a> {
     text: &'a str,
@@ -210,6 +210,7 @@ pub fn read(text: &str, ty: Option<&Type>) -> Result<Value, Error> {
         if let Row::Record(fields, places) = &kind {
             if let Some(record) = reader.record(fields, places, &mut columns) {
                 count(rows.len() + 1)?;
+                clock::work(1);
                 rows.push(record);
                 continue;
             }
@@ -222,6 +223,7 @@ pub fn read(text: &str, ty: Option<&Type>) -> Result<Value, Error> {
             return Err(bad(format!("CSV line {line}: {} fields, and the header has {}", row.len(), header.len())));
         }
         count(rows.len() + 1)?;
+        clock::work(1);
         let value = value(&header, &row, &kind, &mut columns).at(|| Step::Index(rows.len()));
         rows.push(value.map_err(|e| {
             let error = e.error();
