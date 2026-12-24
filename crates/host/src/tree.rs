@@ -627,6 +627,14 @@ impl Tree {
         Error::new("R010", format!("{names} {verb} changed by another program; {which} since the last save() are dropped{more}"))
     }
 
+    /// The process ends here, without a chance to put anything right.
+    #[cfg(test)]
+    pub fn cut(&mut self) {
+        self.run.cut();
+        self.history.clear();
+        self.held.clear();
+    }
+
     #[cfg(test)]
     pub fn sizes(&self) -> (usize, usize, usize, usize) {
         (self.history.len(), self.nodes.len(), self.used.len(), self.base.len())
@@ -658,7 +666,7 @@ impl Tree {
     /// A started program has ended. What it changed is not a conflict with what was read before.
     pub fn started_ended(&mut self) {
         self.forget();
-        self.run.look_again();
+        self.run.started_ended();
     }
 
     /// Gives the lock of the project, when there was something to write or to close.

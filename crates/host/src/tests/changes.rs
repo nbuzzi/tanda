@@ -1001,3 +1001,17 @@ fn undo_knows_large_files_that_were_moved_and_copied() {
     p.undo();
     assert!(p.tree() == first);
 }
+
+#[test]
+fn undo_after_a_crash_knows_what_a_started_program_changed() {
+    let p = Project::new(&[("a", "0")]);
+    p.ok("write", &["a", "1"]);
+    p.ok("save", &[]);
+    p.ok("write", &["a", "2"]);
+    p.host.change().flush(&|| Ok(())).unwrap();
+    put(&p.root.join("a"), b"2 and what the program did");
+    p.host.change().started_ended();
+    p.host.change().cut();
+    p.undo();
+    assert_eq!(p.disk("a"), "1");
+}

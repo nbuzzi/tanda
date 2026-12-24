@@ -331,8 +331,23 @@ impl Run {
         self.journal = Journal::default();
     }
 
-    /// A started program has ended: what it did to files of ours belongs to this run too.
-    pub fn look_again(&mut self) {
+    /// What the end of the process does, and nothing else.
+    #[cfg(test)]
+    pub fn cut(&mut self) {
+        self.folder = None;
+    }
+
+    /// A started program has ended: what it did to files of ours belongs to this run too. The journal says
+    /// so at once, for an `undo` after a crash.
+    pub fn started_ended(&mut self) {
+        let before = std::mem::take(&mut self.journal.later);
+        self.look_again();
+        if self.journal.later != before {
+            let _ = self.save(); // without it, undo refuses these files after a crash
+        }
+    }
+
+    fn look_again(&mut self) {
         let mut last: HashMap<&Path, &Seal> = HashMap::new();
         for entry in &self.journal.entries {
             last.insert(&entry.path, &entry.after);
