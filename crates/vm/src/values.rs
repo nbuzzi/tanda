@@ -364,7 +364,7 @@ pub fn nested(value: &Value, above: usize, cost: &mut usize) -> Result<(), Fault
     let mut measure = Measure::default();
     let found = measure.of(value, MAX_LEVELS.saturating_sub(above));
     *cost += measure.looked / 32;
-    found.map(drop).ok_or_else(|| error("R009", format!("data nested more than {MAX_LEVELS} levels")))
+    found.map(drop).ok_or_else(|| error("R004", format!("data nested more than {MAX_LEVELS} levels")))
 }
 
 /// The end of `sort_by` and its relatives, when the key of every item is known.

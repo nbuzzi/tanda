@@ -282,11 +282,11 @@ impl<'a> Parser<'a> {
 
     /// Enters a list or object.
     fn enter(&mut self) -> Reading<()> {
+        if self.depth == MAX_LEVELS {
+            return Err(self.syntax(&format!("nested deeper than {MAX_LEVELS} levels")));
+        }
         self.pos += 1;
         self.depth += 1;
-        if self.depth > MAX_LEVELS {
-            return Err(Bad::syntax(Error::new("R009", format!("JSON nested deeper than {MAX_LEVELS} levels"))));
-        }
         Ok(())
     }
 

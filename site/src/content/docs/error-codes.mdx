@@ -532,7 +532,7 @@ Take one of the names in the message, or `j.get("size")` for a field that may be
 
 ### R004
 
-A text or data cannot be read as what was asked: a number, JSON, CSV, a regex, a glob, a format.
+A text or data cannot be read as what was asked: a number, JSON, CSV, a regex, a glob, a format. Data with more than 256 lists and maps inside of each other is R004 too.
 
 ```tanda error=R004
 struct Row { name: Str, size: Int }
@@ -616,7 +616,7 @@ Use `.or(...)` or `match` when the empty case is normal.
 
 ### R009
 
-Too much time, memory, depth or data. [Limits](/limits/) has the numbers. `try` does not catch it.
+Too much time, memory or data, or too many calls inside of each other. [Limits](/limits/) has the numbers. `try` does not catch it.
 
 ```sh
 tanda --seconds 1 -e 'loop { }'
@@ -684,7 +684,7 @@ Use `try_exec` when other codes are normal: it gives the code, the output and th
 
 ### R013
 
-A request failed: no connection, no answer in time, a status of 400 or more, too many redirects, or an address that has no host or is not HTTP.
+A request failed: no connection, no answer in time, a status of 400 or more, too many redirects, an answer that is too large, or an address that has no host or is not HTTP.
 
 ```sh
 tanda --allow-net=localhost -e 'needs net("localhost")

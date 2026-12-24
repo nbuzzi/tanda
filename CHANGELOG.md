@@ -38,4 +38,7 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - `<` and its relatives on tuples and lists in a `const` give what they give in the rest of the program when there is a NaN or -0.0 inside.
 - `assert !(x)` checks that `x` is false. Before, it was read as `assert!(x)` and checked the opposite. The same holds for `print !(x)` and all other names: only written together with its `!` a name is a macro.
 - TOML keeps to 256 levels, as JSON and YAML do. Before, a short text with long keys inside of tables in one line made thousands of levels, which could end a program that uses `tanda-embed`.
-  YAML and TOML that are nested too deep are R009, and no longer R004.
+  **Breaking:** valid TOML with more than 256 levels was read before, and is error R004 now. Write it with fewer tables inside of each other.
+- **Breaking:** data nested more than 256 levels is error R004 and no longer R009, so `try` catches it: in a text that is read as JSON, YAML or TOML, with its line and column, and where a program makes data or text from a value. The same
+  holds for YAML with more than 10 million values. Before, one text from somebody else could end a program that answers many. A program in Rust that looks at the code of an error of `tanda-embed` finds R004 there.
+- **Breaking:** an answer of `get`, `post` and `request` that is larger than 100 MB is error R013 and no longer R009, so `try` catches it.

@@ -206,6 +206,17 @@ half(half(half(8)))
 --- 0
 1
 
+=== R004 data that is too deep is caught
+let text = "[".repeat(256) + "]".repeat(256);
+let body: Json = text.json();
+match try { let answer: Json = {data: body}; answer.to_json().len() } { Ok(n) => print(n), Err(why) => print(why) }
+match try { ("[" + text + "]").json::<Json>() } { Ok(_) => print("read"), Err(why) => print(why) }
+text.json::<Json>().to_json().len()
+--- 0
+data nested deeper than 256 levels
+JSON 1:257: nested deeper than 256 levels
+512
+
 === R009 is not caught
 let r = try { "abc".repeat(1000000000) };
 "after"

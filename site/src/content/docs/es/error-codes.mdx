@@ -532,7 +532,7 @@ Usá uno de los nombres del mensaje, o `j.get("size")` si el campo puede faltar.
 
 ### R004
 
-Un texto o unos datos no se pueden leer como lo que se pidió: un número, JSON, CSV, una regex, un glob, un formato.
+Un texto o unos datos no se pueden leer como lo que se pidió: un número, JSON, CSV, una regex, un glob, un formato. Los datos con más de 256 listas y mapas unos dentro de otros también son R004.
 
 ```tanda error=R004
 struct Row { name: Str, size: Int }
@@ -616,7 +616,7 @@ Usá `.or(...)` o `match` si el caso vacío es normal.
 
 ### R009
 
-Demasiado tiempo, memoria, profundidad o datos. [Límites](/es/limits/) tiene los números. `try` no lo atrapa.
+Demasiado tiempo, memoria o datos, o demasiadas llamadas anidadas. [Límites](/es/limits/) tiene los números. `try` no lo atrapa.
 
 ```sh
 tanda --seconds 1 -e 'loop { }'
@@ -684,7 +684,7 @@ Usá `try_exec` si otros códigos son normales: da el código, la salida y los e
 
 ### R013
 
-Un pedido falló: no hay conexión, la respuesta no llega a tiempo, el estado es 400 o más, hay demasiadas redirecciones, o la dirección no tiene host o no es HTTP.
+Un pedido falló: no hay conexión, la respuesta no llega a tiempo, el estado es 400 o más, hay demasiadas redirecciones, la respuesta es demasiado grande, o la dirección no tiene host o no es HTTP.
 
 ```sh
 tanda --allow-net=localhost -e 'needs net("localhost")

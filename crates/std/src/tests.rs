@@ -233,8 +233,9 @@ fn nothing_grows_without_limit() {
     assert_eq!(to_data(shared.clone()).unwrap_err().code, "R009");
     assert_eq!(to_data(l([shared, Value::None])).unwrap_err().code, "R009");
     let deep = (0..300).fold(s("a"), |v, _| l([v]));
-    assert_eq!(layered(deep.clone()), "R009");
-    assert_eq!(to_data(deep.clone()).unwrap_err().code, "R009");
+    // How deep it is may come from somebody else, so `try` catches it.
+    assert_eq!(layered(deep.clone()), "R004");
+    assert_eq!(to_data(deep.clone()).unwrap_err().to_string(), "R004 data nested deeper than 256 levels");
     assert!(text(&deep).ends_with("..."));
 }
 
@@ -827,8 +828,20 @@ fn json_is_read_strictly() {
         assert_eq!(json(text).unwrap_err().msg, expected, "{text}");
     }
     assert!(json("\"a\nb\"").unwrap_err().msg.contains("line break"));
-    assert_eq!(json(&"[".repeat(100_000)).unwrap_err().code, "R009");
+    // Too deep is a mistake of the text like any other, so it has its place.
+    assert_eq!(json(&"[".repeat(100_000)).unwrap_err().to_string(), "R004 JSON 1:257: nested deeper than 256 levels");
+    assert_eq!(json(&"{\"a\":\n".repeat(300)).unwrap_err().to_string(), "R004 JSON 257:1: nested deeper than 256 levels");
+    assert_eq!(error("str.jsonl", &[s(&format!("1\n{}", "[".repeat(257)))]), "R004 JSON 2:257: nested deeper than 256 levels");
     assert!(json(&format!("{}{}", "[".repeat(256), "]".repeat(256))).is_ok());
+    // What is around a field counts too, and what the type leaves out as well.
+    let typed = shape(None, &[("data", Type::Json)]);
+    for (name, levels, ok) in [("data", 255, true), ("data", 256, false), ("other", 256, false)] {
+        let text = format!("{{\"{name}\": {}{}, \"data\": 1}}", "[".repeat(levels), "]".repeat(levels));
+        let text = if name == "data" { text.replace(", \"data\": 1", "") } else { text };
+        let end = read("json", &text, &typed).map(drop).map_err(|e| e.to_string());
+        assert_eq!(end.is_ok(), ok, "{name} {levels}: {end:?}");
+        assert!(ok || end == Err(format!("R004 JSON 1:{}: nested deeper than 256 levels", name.len() + 5 + 256)), "{end:?}");
+    }
 }
 
 #[test]
@@ -988,17 +1001,20 @@ fn yaml_without_surprises() {
         yaml(&format!("- &a [1]\n- &b {open}*a{close}\n- &c [[2], {open}*b{close}, 3]"))
     };
     assert!(deep(125).is_ok());
-    assert_eq!(deep(128).unwrap_err().code, "R009");
+    assert!(deep(128).unwrap_err().to_string().ends_with(": nested deeper than 256 levels"));
     let bomb: String = (1..12).map(|n| format!("a{n}: &a{n} [{}]\n", vec![format!("*a{}", n - 1); 10].join(","))).collect();
-    assert_eq!(yaml(&format!("a0: &a0 [{}]\n{bomb}", ["x"; 10].join(","))).unwrap_err().code, "R009");
+    assert_eq!(
+        yaml(&format!("a0: &a0 [{}]\n{bomb}", ["x"; 10].join(","))).unwrap_err().to_string(),
+        "R004 YAML 7:38: more than 10000000 values"
+    );
     // The scanner has its own limit for brackets, one less than there is for data.
-    let brackets = "R009 YAML nested deeper than 255 levels in brackets";
+    let brackets = "R004 YAML 1:256: nested deeper than 255 levels in brackets";
     assert!(yaml(&format!("{}{}", "[".repeat(255), "]".repeat(255))).is_ok());
     assert!(yaml(&format!("- {}{}", "[".repeat(255), "]".repeat(255))).is_ok());
     assert_eq!(yaml(&format!("{}{}", "[".repeat(256), "]".repeat(256))).unwrap_err().to_string(), brackets);
-    assert_eq!(yaml(&"{a: ".repeat(5000)).unwrap_err().to_string(), brackets);
+    assert!(yaml(&"{a: ".repeat(5000)).unwrap_err().to_string().ends_with(": nested deeper than 255 levels in brackets"));
     assert!(yaml(&format!("{}1", "- ".repeat(256))).is_ok());
-    assert_eq!(yaml(&format!("{}1", "- ".repeat(257))).unwrap_err().to_string(), "R009 YAML nested deeper than 256 levels");
+    assert_eq!(yaml(&format!("{}1", "- ".repeat(257))).unwrap_err().to_string(), "R004 YAML 1:513: nested deeper than 256 levels");
     assert_eq!(
         read("yaml", "- name: a\n  size: 12kb\n", &Type::List(Box::new(row()))).unwrap_err().msg,
         "[0].size: expected Int, found \"12kb\""
@@ -1017,16 +1033,25 @@ fn toml_with_dates_as_text() {
     assert!(error("str.toml", &[s("a = ")]).starts_with("R004 TOML 1:"));
     assert_eq!(read("toml", "name = 'a'\nsize = true", &row()).unwrap_err().msg, "size: expected Int, found true");
     // The parser stops at 80 brackets and at 80 names in a key, which together make 6400 levels.
-    let own = "R009 TOML nested deeper than 80 levels in one value or one key";
-    let all = "R009 TOML nested deeper than 256 levels";
+    let own = |line, column| format!("R004 TOML {line}:{column}: nested deeper than 80 levels in one value or one key");
+    let all = |line, column| format!("R004 TOML {line}:{column}: nested deeper than 256 levels");
     let lists = |n: usize| format!("a = {}{}", "[".repeat(n), "]".repeat(n));
     let names = |n: usize| vec!["a"; n].join(".");
     let key = |n: usize| format!("{} = 1", names(n));
     for text in [lists(80), key(80), format!("[{}]", names(80))] {
         assert!(toml(&text).is_ok(), "{text}");
     }
-    for text in [lists(81), key(81), key(82), format!("[{}]", names(90)), "a = [".repeat(5000)] {
-        assert_eq!(error("str.toml", &[s(&text)]), own, "{text}");
+    // The place is the bracket or the name that is too much.
+    for (text, line, column) in [
+        (lists(81), 1, 85),
+        (key(81), 1, 161),
+        (key(82), 1, 161),
+        (format!("[{}]", names(90)), 1, 162),
+        ("a = [".repeat(5000), 1, 405),
+        ("x = [\n".repeat(300), 81, 5),
+        (format!("\u{feff}ñ = 1\n{}", lists(81)), 2, 85),
+    ] {
+        assert_eq!(error("str.toml", &[s(&text)]), own(line, column), "{text}");
     }
     // Ordinary text is no long key.
     assert!(error("str.toml", &[s(&"word\n".repeat(300))]).starts_with("R004 TOML 1:"));
@@ -1034,8 +1059,10 @@ fn toml_with_dates_as_text() {
     let tables = |n: usize, last: usize| format!("{}{}{}", format!("{} = {{", names(50)).repeat(n), key(last), "}".repeat(n));
     let below = |header: usize| format!("[{}]\n{}", names(header), tables(4, 1));
     assert!(toml(&tables(5, 6)).is_ok() && toml(&below(55)).is_ok());
-    for text in [tables(5, 7), below(56), tables(79, 50), format!("{0}\n{0}", tables(79, 50))] {
-        assert_eq!(error("str.toml", &[s(&text)]), all);
+    for (text, line, column) in
+        [(tables(5, 7), 1, 528), (tables(79, 50), 1, 528), (format!("b = 1\n{0}\n{0}", tables(79, 50)), 2, 528), (below(56), 2, 412)]
+    {
+        assert_eq!(error("str.toml", &[s(&text)]), all(line, column));
     }
     // Dots in numbers, brackets in texts and comments, and what stands next to each other are no levels.
     let line = |i: i64| format!("k{i}.b = [1.5, 2.5, {{c.d = 1, c.e = 2.5}}, \"[[[\\\"\", '{{{{{{'] # [[[ a.b.c =\n");

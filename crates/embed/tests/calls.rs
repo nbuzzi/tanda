@@ -158,7 +158,8 @@ fn f(p: P) -> Int { p.at.0 }\nfn g(e: E) -> E { e }\nfn two(a: Int, b: Int) -> I
     let j = program.function("j", "fn(Json) -> Json").unwrap();
     let nest = |levels: usize| (0..levels).fold(Value::Null, |inside, _| Value::list(vec![Value::list(vec![]), inside]));
     assert!(caller.call(&j, [nest(255)], &Nothing).is_ok());
-    assert_eq!(caller.call(&j, [nest(257)], &Nothing).unwrap_err().code, "R009");
+    assert_eq!(message(caller.call(&j, [nest(256)], &Nothing)).split(": ").last(), Some("data nested more than 256 levels"));
+    assert_eq!(caller.call(&j, [nest(257)], &Nothing).unwrap_err().code, "R004");
     for bad in [Value::None, Value::Unit, Value::Float(f64::NAN), Value::Range(0, 1), Value::Func(Arc::new(1))] {
         let error = message(caller.call(&j, [Value::list(vec![Value::Null, bad])], &Nothing));
         assert!(error.starts_with("R004 argument 1 of j: [1]: "), "{error}");
@@ -168,6 +169,47 @@ fn f(p: P) -> Int { p.at.0 }\nfn g(e: E) -> E { e }\nfn two(a: Int, b: Int) -> I
     let list = program.function("list", "fn([Int]) -> Int").unwrap();
     assert_eq!(message(caller.call(&list, [ints(&[0; 101])], &Nothing)), "R009 argument 1 of list: a list of more than 100 values");
     assert_eq!(caller.call(&list, [ints(&[0; 100])], &Nothing), Ok(int(100)));
+}
+
+/// A service answers what others send. Nothing in a text ends the call, and the next one gets its answer.
+#[test]
+fn a_text_that_is_too_deep_ends_no_service() {
+    let source = "struct Ask { id: Int, body: Json }
+fn answer(kind: Str, text: Str) -> Str {
+    let r = try {
+        let body: Json = match kind { \"yaml\" => text.yaml(), \"toml\" => text.toml(), \"ask\" => text.json::<Ask>().body, _ => text.json() };
+        let answer: Json = {data: body};
+        answer.to_json()
+    };
+    match r { Ok(text) => f\"200 {text.len()}\", Err(why) => f\"400 {why}\" }
+}";
+    let program = load(source);
+    let answer = program.function("answer", "fn(Str, Str) -> Str").unwrap();
+    let mut caller = caller(&program);
+    let mut ask = |kind: &str, text: String| {
+        let Value::Str(said) = caller.call(&answer, [Value::str(kind), Value::str(text)], &Nothing).unwrap() else { panic!() };
+        said.to_string()
+    };
+    let lists = |n: usize| "[".repeat(n) + &"]".repeat(n);
+    let built = "400 data nested deeper than 256 levels";
+    let read = |format: &str, place: &str, levels: &str| format!("400 {format} {place}: nested deeper than {levels}");
+    for (kind, text, want) in [
+        ("json", lists(255), "200 519".into()),
+        ("json", lists(256), built.into()),
+        ("json", lists(257), read("JSON", "1:257", "256 levels")),
+        ("json", "[".repeat(100_000), read("JSON", "1:257", "256 levels")),
+        ("ask", format!("{{\"id\":1,\"body\":{}}}", lists(255)), "200 519".into()),
+        ("ask", format!("{{\"id\":1,\"body\":{}}}", lists(256)), read("JSON", "1:271", "256 levels")),
+        ("yaml", "- ".repeat(255) + "1", "200 520".into()),
+        ("yaml", "- ".repeat(256) + "1", built.into()),
+        ("yaml", "- ".repeat(257) + "1", read("YAML", "1:513", "256 levels")),
+        ("yaml", lists(256), read("YAML", "1:256", "255 levels in brackets")),
+        ("toml", format!("a = {}", lists(80)), "200 175".into()),
+        ("toml", format!("a = {}", lists(81)), read("TOML", "1:85", "80 levels in one value or one key")),
+    ] {
+        assert_eq!(ask(kind, text), want, "{kind}");
+        assert_eq!(ask("json", "[1]".into()), "200 12", "after {kind}");
+    }
 }
 
 /// Every kind of value into every type: it fits, or it is an error, and the function sees nothing else.

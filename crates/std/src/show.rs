@@ -247,7 +247,7 @@ impl Writer {
 /// Refuses this many lists and maps inside of each other.
 fn deep(levels: usize) -> Result<(), Error> {
     if levels > MAX_LEVELS {
-        return Err(Error::new("R009", format!("data nested deeper than {MAX_LEVELS} levels")));
+        return Err(bad(format!("data nested deeper than {MAX_LEVELS} levels")));
     }
     Ok(())
 }

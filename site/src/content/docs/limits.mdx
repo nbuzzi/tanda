@@ -17,7 +17,6 @@ Going over one of these stops the program with R009, and no file changes. `try` 
 | Text or data in one value | 256 MB |
 | Calls inside of each other | 1000 |
 | A file that is read | 100 MB |
-| Data inside of data, in JSON, YAML and TOML | 256 levels |
 | Lines that `search` finds | 10 000 |
 
 Only the time and the steps have an option.
@@ -45,6 +44,17 @@ fn down(n: Int) -> Int { down(n + 1) }
 
 For more depth, use `loop`, `while` or a list as a stack. For a large tree of files, narrow the glob or the regex of `search`, or go through `files(...)` one by one.
 
+## Data
+
+Going over one of these is error [R004](/error-codes/#r004). `try` catches it, so a text from somebody else does not stop your program.
+
+| What | Limit |
+|---|---|
+| Lists and maps inside of each other, in JSON, YAML and TOML | 256 levels |
+| Brackets inside of each other in YAML | 255 |
+| Brackets inside of each other in TOML, or names in one key | 80 |
+| Values in one YAML text, with those that its aliases stand for | 10 000 000 |
+
 ## Before it runs
 
 | What | Limit | Error |
@@ -68,7 +78,7 @@ For more depth, use `loop`, `while` or a list as a stack. For a large tree of fi
 | Output kept of a started program | the first 5 MB and the last 5 MB of each stream | the middle is left out |
 | One HTTP request, with its redirects | 30 seconds | [R013](/error-codes/#r013) |
 | Redirects of a request | 10 | R013 |
-| Body of an answer | 100 MB | R009 |
+| Body of an answer | 100 MB | R013 |
 
 ## Undo
 

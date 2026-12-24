@@ -338,18 +338,18 @@ fn json_data() {
 #[test]
 fn data_nested_without_end_is_refused() {
     let grow = |next: Expr| vec![set(0, to_json(int(1))), whilst(boolean(true), vec![assign(0, vec![], None, next)]), v(0, Json)];
-    assert_eq!(code(eval(1, grow(to_json(list(vec![v(0, Json)]))))), "R009");
+    assert_eq!(code(eval(1, grow(to_json(list(vec![v(0, Json)]))))), "R004");
     let body = vec![
         set(1, to_json(map(Str, Json, vec![]))),
         change("json.set", 1, vec![], vec![text("a"), v(0, Json)], Unit),
         assign(0, vec![], None, v(1, Json)),
     ];
-    assert_eq!(code(eval(2, vec![set(0, to_json(int(1))), whilst(boolean(true), body)])), "R009");
+    assert_eq!(code(eval(2, vec![set(0, to_json(int(1))), whilst(boolean(true), body)])), "R004");
     // When the deep part is hidden behind others it is found at the end, and nothing overflows until then.
     let few = || to_json(nums(&[1]));
     let wide = to_json(list(vec![few(), v(0, Json), few(), few()]));
     let many = each(Pat::Any, range(int(0), int(200_000)), vec![assign(0, vec![], None, wide)]);
-    assert_eq!(code(eval(1, vec![set(0, to_json(int(1))), many, v(0, Json)])), "R009");
+    assert_eq!(code(eval(1, vec![set(0, to_json(int(1))), many, v(0, Json)])), "R004");
 }
 
 #[test]

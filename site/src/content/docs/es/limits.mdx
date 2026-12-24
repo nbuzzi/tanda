@@ -17,7 +17,6 @@ Pasarse de uno de estos detiene el programa con R009, y no cambia ningún archiv
 | Texto o datos en un valor | 256 MB |
 | Llamadas unas dentro de otras | 1000 |
 | Un archivo que se lee | 100 MB |
-| Datos dentro de datos, en JSON, YAML y TOML | 256 niveles |
 | Líneas que encuentra `search` | 10 000 |
 
 Solo el tiempo y los pasos tienen una opción.
@@ -45,6 +44,17 @@ fn down(n: Int) -> Int { down(n + 1) }
 
 Para más profundidad, usá `loop`, `while` o una lista como pila. Para un árbol grande de archivos, hacé más estrecho el glob o la regex de `search`, o recorré `files(...)` de a uno.
 
+## Datos
+
+Pasarse de uno de estos es error [R004](/es/error-codes/#r004). `try` lo atrapa, así que un texto ajeno no detiene tu programa.
+
+| Qué | Límite |
+|---|---|
+| Listas y mapas unos dentro de otros, en JSON, YAML y TOML | 256 niveles |
+| Corchetes y llaves unos dentro de otros en YAML | 255 |
+| Corchetes y llaves unos dentro de otros en TOML, o nombres en una clave | 80 |
+| Valores en un texto YAML, con los que representan sus alias | 10 000 000 |
+
 ## Antes de ejecutarse
 
 | Qué | Límite | Error |
@@ -68,7 +78,7 @@ Para más profundidad, usá `loop`, `while` o una lista como pila. Para un árbo
 | Salida que se guarda de un programa iniciado | los primeros 5 MB y los últimos 5 MB de cada canal | se deja afuera lo del medio |
 | Un pedido HTTP, con sus redirecciones | 30 segundos | [R013](/es/error-codes/#r013) |
 | Redirecciones de un pedido | 10 | R013 |
-| Cuerpo de una respuesta | 100 MB | R009 |
+| Cuerpo de una respuesta | 100 MB | R013 |
 
 ## Deshacer
 

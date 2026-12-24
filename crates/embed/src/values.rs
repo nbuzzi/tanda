@@ -206,7 +206,7 @@ impl Checker<'_> {
     /// Is it Json data that a program could have? Gives its levels.
     fn data(&mut self, value: &Value) -> Result<usize, Wrong> {
         size(value, self.limits)?;
-        let deep = || Wrong::limit(format!("data nested more than {MAX_LEVELS} levels"));
+        let deep = || Wrong { code: "R004", path: String::new(), msg: format!("data nested more than {MAX_LEVELS} levels") };
         match value {
             Value::Null | Value::Bool(_) | Value::Int(_) | Value::Str(_) => return Ok(0),
             Value::Float(x) if x.is_finite() => return Ok(0),

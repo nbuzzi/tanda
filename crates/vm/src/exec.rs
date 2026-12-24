@@ -621,9 +621,15 @@ impl<'a> Vm<'a> {
             Op::Change { d, slot, start, call } => {
                 let call = &code.calls[call as usize];
                 let Some(Lib::Change(run)) = call.lib else { return Err(fault("a builtin")) };
+                let (mut cost, mut price) = (0, 0);
+                if call.builtin.name == "json.set" {
+                    // Before anything changes, because `try` catches it.
+                    let fits = nested(&regs[start as usize + 1], call.above, &mut cost);
+                    self.hurry(std::mem::take(&mut cost));
+                    fits?;
+                }
                 // Out of its register while it changes, so that it has only one owner.
                 let mut root = take_value(&mut r!(slot));
-                let (mut cost, mut price) = (0, 0);
                 let result = walk(&mut root, &call.path, regs, &mut cost).and_then(|place| {
                     let shared = match &*place {
                         Value::List(items) => Arc::strong_count(items) > 1,
@@ -644,9 +650,6 @@ impl<'a> Vm<'a> {
                     }
                 });
                 r!(slot) = root;
-                if let (Ok(_), "json.set") = (&result, call.builtin.name) {
-                    nested(&regs[start as usize + 1], call.above, &mut cost)?;
-                }
                 price += regs[start as usize..start as usize + call.args].iter().map(weight).sum::<usize>();
                 self.hurry(cost + price);
                 let value = result?;
@@ -781,11 +784,12 @@ impl<'a> Vm<'a> {
                 let value = take_value(&mut r!(v));
                 let mut root = take_value(&mut r!(slot));
                 let mut cost = 0;
-                let deep = json.map_or(Ok(()), |above| nested(&value, above, &mut cost));
-                let result = set(&mut root, path, *op, value, regs, self.limits, &mut cost);
+                // Data that is too deep changes nothing, because `try` catches it.
+                let fits = json.map_or(Ok(()), |above| nested(&value, above, &mut cost));
+                let result = fits.and_then(|()| set(&mut root, path, *op, value, regs, self.limits, &mut cost));
                 self.hurry(cost);
                 r!(slot) = root;
-                result.and(deep)?;
+                result?;
             }
             Op::Range { d, a, b, inclusive } => {
                 let (from, to) = (int_of(&r!(a))?, int_of(&r!(b))?);

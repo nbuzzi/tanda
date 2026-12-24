@@ -55,6 +55,24 @@ path	line	text
 src/a.rs	2	fn one() { old_name() }
 src/b.rs	1	fn two() { old_name() }
 
+=== try takes back what its block changed when data is too deep, and goes on
+needs write
+write("kept", "1\n");
+let mut said = "";
+for text in ["[".repeat(257), "[".repeat(256) + "]".repeat(256), "[1]"] {
+    match try { write("body", text); remove("b.json"); let answer: Json = {data: text.json()}; write("answer", answer.to_json()); } {
+        Ok(_) => said += "ok",
+        Err(why) => said += why + "; ",
+    }
+}
+said
+--- 0
+JSON 1:257: nested deeper than 256 levels; data nested deeper than 256 levels; ok
++ answer +1
+- b.json -1
++ body +1
++ kept +1
+
 === try takes back what its block changed
 needs write
 write("kept", "1\n");
