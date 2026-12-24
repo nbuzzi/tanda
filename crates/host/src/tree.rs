@@ -1251,7 +1251,7 @@ pub fn read_file(path: &Path, shown: &str, max: u64) -> Result<(Vec<u8>, Seal), 
     let io = |e| failure("read", shown, &e);
     let file = fs::File::open(path).map_err(io)?;
     let meta = file.metadata().map_err(io)?;
-    let id = disk::Id::of(&file);
+    let id = disk::id_of(&file);
     let mut bytes = Vec::with_capacity(meta.len().min(max) as usize + 1);
     file.take(max + 1).read_to_end(&mut bytes).map_err(io)?;
     if bytes.len() as u64 > max {

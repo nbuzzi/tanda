@@ -37,8 +37,8 @@ impl Seal {
             Some(meta) if !meta.is_file() => Seal::Other,
             Some(meta) => {
                 // Before the contents are read, so that a change meanwhile makes it another one.
-                let id = Id::at(path, &meta);
-                let hash = match hash || !id.is_some_and(|id| id.sure) {
+                let id = id_at(path, &meta);
+                let hash = match hash || !id.is_some_and(|id| id.is_sure()) {
                     false => None,
                     true => match hash_file(path) {
                         Err(e) if e.kind() == PermissionDenied => None,
@@ -66,13 +66,13 @@ impl Seal {
         if !meta.is_file() || meta.len() != *len {
             return Ok(false);
         }
-        let now = Id::at(path, &meta);
-        if id.is_some_and(|id| (id.sure || hash.is_none()) && now.is_some_and(|now| id.is(&now))) {
+        let now = id_at(path, &meta);
+        if id.is_some_and(|id| (id.is_sure() || hash.is_none()) && now.is_some_and(|now| id.is(&now))) {
             return Ok(true);
         }
         let Some(hash) = hash else { return Ok(false) };
         // Reading takes time, and somebody may write meanwhile.
-        Ok(hash_file(path)? == *hash && look(path)?.is_some_and(|meta| Id::at(path, &meta).zip(now).is_none_or(|(a, b)| a.is(&b))))
+        Ok(hash_file(path)? == *hash && look(path)?.is_some_and(|meta| id_at(path, &meta).zip(now).is_none_or(|(a, b)| a.is(&b))))
     }
     /// The seal of the same file after we have moved it away and back, for one that cannot be read.
     pub fn renewed(&self, path: &Path) -> Option<Seal> {
@@ -113,66 +113,22 @@ impl Seal {
     }
 }
 
-/// Which file it is, and when anything of it changed last. Programs can set the time of its contents, but not this one. Our own renames and
-/// links change it too, so after them the contents decide. While somebody holds a file open and writes to it, as mapped memory above all,
-/// the system may set this time late. Then a change can be missed here, but the backup has its own hash, and undo notices it.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Id {
-    disk: u64,
-    file: u128,
-    changed: i64,
-    /// It was looked at some time after that change. Right after it another one could get the same time.
-    pub sure: bool,
-}
+/// Our own renames and links change its time too, so after them the contents decide. A change that the system notes late can be missed here,
+/// but the backup has its own hash, and undo notices it.
+pub use tanda_ffi::Identity as Id;
 
-impl Id {
-    pub fn is(&self, other: &Id) -> bool {
-        self.is_file(other) && self.changed == other.changed
-    }
-    fn is_file(&self, other: &Id) -> bool {
-        (self.disk, self.file) == (other.disk, other.file)
-    }
-    fn new(disk: u64, file: u128, changed: i64) -> Option<Id> {
-        let sure = (now() as i64).saturating_sub(changed) > 2_000_000_000;
-        (changed > 0 && !trouble::no_ids()).then_some(Id { disk, file, changed, sure })
-    }
-    #[cfg(unix)]
-    fn at(_: &Path, meta: &Metadata) -> Option<Id> {
-        use std::os::unix::fs::MetadataExt;
-        Id::new(meta.dev(), meta.ino().into(), meta.ctime().saturating_mul(1_000_000_000).saturating_add(meta.ctime_nsec()))
-    }
-    #[cfg(unix)]
-    pub fn of(file: &File) -> Option<Id> {
-        Id::at(Path::new(""), &file.metadata().ok()?)
-    }
-    #[cfg(windows)]
-    fn at(path: &Path, _: &Metadata) -> Option<Id> {
-        use std::os::windows::fs::OpenOptionsExt;
-        use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES};
-        let flags = FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT;
-        Id::of(&File::options().access_mode(FILE_READ_ATTRIBUTES).custom_flags(flags).open(path).ok()?)
-    }
-    /// None on disks without such numbers, such as FAT.
-    #[cfg(windows)]
-    pub fn of(file: &File) -> Option<Id> {
-        use std::os::windows::io::AsRawHandle;
-        use windows_sys::Win32::Storage::FileSystem::*;
-        fn ask<T: Copy>(file: &File, class: FILE_INFO_BY_HANDLE_CLASS, mut info: T) -> Option<T> {
-            // SAFETY: the handle is open for as long as `file` is borrowed, and the system writes at most `size_of::<T>()` bytes to `info`,
-            // which is a plain struct of numbers that belongs to this class.
-            let done = unsafe { GetFileInformationByHandleEx(file.as_raw_handle(), class, (&raw mut info).cast(), size_of::<T>() as u32) };
-            (done != 0).then_some(info)
-        }
-        let id = ask(file, FileIdInfo, FILE_ID_INFO { VolumeSerialNumber: 0, FileId: FILE_ID_128 { Identifier: [0; 16] } })?;
-        let none = FILE_BASIC_INFO { CreationTime: 0, LastAccessTime: 0, LastWriteTime: 0, ChangeTime: 0, FileAttributes: 0 };
-        // In steps of 100 ns since 1601
-        let changed = ask(file, FileBasicInfo, none)?.ChangeTime.saturating_sub(116_444_736_000_000_000).saturating_mul(100);
-        Id::new(id.VolumeSerialNumber, u128::from_le_bytes(id.FileId.Identifier), changed)
-    }
+/// None as well on a disk that does not say when a file changed, and then the contents always decide.
+fn usable(id: Option<Id>) -> Option<Id> {
+    id.filter(|id| id.has_time() && !trouble::no_ids())
 }
-
+fn id_at(path: &Path, meta: &Metadata) -> Option<Id> {
+    usable(Id::at(path, meta))
+}
+pub fn id_of(file: &File) -> Option<Id> {
+    usable(Id::of(file))
+}
 pub fn id(path: &Path) -> Option<Id> {
-    look(path).ok()?.filter(|meta| meta.is_file()).and_then(|meta| Id::at(path, &meta))
+    look(path).ok()?.filter(|meta| meta.is_file()).and_then(|meta| id_at(path, &meta))
 }
 
 /// Two names of one file, so that both always have the same contents
