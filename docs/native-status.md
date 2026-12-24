@@ -17,7 +17,7 @@ Before you take a part: `git fetch`, look at the branches and `gh pr list`, writ
 | Part | State | Branch |
 |---|---|---|
 | IR: data, text form, verifier, interpreter of the IR | taken | `native-ir` |
-| `lower`: hir to IR | taken | `native-lower` |
+| `lower`: hir to IR | done, to be reviewed. What the checker accepts of the cases, the documentation and the solutions of the benchmark gives the value, error, output and steps of the interpreter, through `ir::interp` and the real runtime, also when a limit ends it early. `par_map` runs on one thread | `native-lower` |
 | `x64`: selection, registers, encoder | taken | `native-x64` |
 | Runtime `rt`, memory, start of a program on Linux and Windows (`native`) | done, to be reviewed. `tanda --native FILE` answers every case of the command like the interpreter on Linux x86-64; on Windows it was only compiled and never run | `native-rt` |
 | Comparing: random programs, making them smaller, all cases three ways | taken after these four | `native-compare` |

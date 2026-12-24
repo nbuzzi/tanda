@@ -24,6 +24,7 @@ text ──syntax──> ast ──check──> hir ──vm──> value ──
 | `crates/host` | Files, programs, HTTP, variables: what is allowed, changes that wait until the end, the journal, `undo` |
 | `crates/embed` | Tanda inside of a program in Rust: load once, call many times with values, and what may come in from outside. [docs/embedding.md](docs/embedding.md) |
 | `crates/ir` | What a program is between the checker and the code of the processor. [docs/ir.md](docs/ir.md) is the contract of native code |
+| `crates/lower` | From the tree of the checker to the IR: order, references, steps, places of errors. Its tests compare each program with the interpreter |
 | `crates/layout` | How a value of each type lies in memory, for the compiler to native code and its runtime |
 | `crates/rt` | The runtime of native code: every function in the table of `crates/ir/src/abi.rs`, blocks of memory, limits, errors |
 | `crates/native` | Runs a program as code of the processor: `lower`, `x64` and `rt` together, memory for code, enough stack. `tanda --native FILE`, not in the help yet |
