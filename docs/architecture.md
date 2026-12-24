@@ -136,8 +136,8 @@ care, and measure with `bench/agents`.
 
 - One value has a limit, and all memory together has none.
 - The limit of work is in seconds unless `--steps` is given, so the same program can end on one computer and not on another.
-- Some operations do not look at the clock before they end. The longest that are known: one regular expression over one text, which took 3.4 s for a group around 200 MB on the computer where this was found, and which takes longer with a
-  larger expression; reading 256 MB of JSON; and what frees the memory at the end. In a program built with `panic = "abort"`, comparing and sorting do not look at it either.
+- Some operations do not look at the clock before they end. The longest that are known: one regular expression over one text, where a match with groups in 200 MB takes some
+  seconds and more with a larger expression; reading JSON or YAML of hundreds of MB; and what frees the memory at the end. In a program built with `panic = "abort"`, comparing and sorting do not look at it either.
 - The checker has no limit of time. Types inside of each other are the slowest that is known: `let a = [1]; let b = [a]; ...` with 1000 levels takes many seconds.
 - A file is read whole. A file larger than 100 MB is refused, and no option changes that.
 - The machine is an interpreter.
