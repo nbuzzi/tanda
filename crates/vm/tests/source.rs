@@ -230,6 +230,77 @@ fn whole_numbers_in_a_text() {
     assert_eq!(show("let a = -9223372036854775807 - 1; f\"<{a}>\" + f\"{a}\""), "<-9223372036854775808>-9223372036854775808");
 }
 
+/// A loop over a list of records that only reads fields of each record does not share the records. It sees the list as it was
+/// when it began, stops and goes on like any loop, and counts the same steps.
+#[test]
+fn loops_over_records_that_read_fields() {
+    let s = "struct S { region: Str, units: Int, price: Float, tags: [Str] } let ss = [S { region: \"n\", units: 3, price: 1.5, tags: [\"a\"] }, \
+             S { region: \"s\", units: 5, price: 2.0, tags: [] }, S { region: \"n\", units: 7, price: 0.5, tags: [\"b\", \"c\"] }];";
+    let p = "struct P { x: Int, name: Str } let mut ps = [P { x: 1, name: \"a\" }, P { x: 2, name: \"b\" }, P { x: 3, name: \"c\" }];";
+    let mut counted = vec![];
+    for (source, want) in [
+        (
+            format!(
+                "{s} (ss.map(|s| s.units).sum(), ss.map(|s| s.units.float() * s.price + s.price), ss.group_by(|s| s.region).keys(), \
+                 ss.sort_by(|s| -s.price).map(|s| s.units), ss.count(|s| s.units > 3), ss.any(|s| s.region == \"s\"), \
+                 ss.all(|s| s.tags.len() > 0), ss.flat_map(|s| s.tags), \
+                 ss.filter_map(|s| if s.units > 3 {{ Some(s.region + s.region) }} else {{ None }}), ss.min_by(|s| s.price).map(|s| s.units), \
+                 ss.max_by(|s| s.units).map(|s| s.price), ss.partition(|s| s.price > 1.0).0.len())"
+            ),
+            r#"[15,[6.0,12.0,4.0],["n","s"],[5,3,7],2,true,false,["a","b","c"],["ss","nn"],7,0.5,2]"#,
+        ),
+        // The list changes inside of the loop, which goes on over what it was, and leaves in every way.
+        (
+            format!(
+                "{p} let mut out = \"\"; let mut sum = 0; for p in ps {{ if p.x == 2 {{ ps[0].x = 100; ps.push(P {{ x: 9, name: \"z\" }}); continue; }} \
+                 sum += p.x; out += p.name + p.name; }} let mut seen: [Str] = []; \
+                 for p in ps {{ if p.x > 5 {{ seen.push(p.name); if seen.len() == 2 {{ break; }} }} }} (sum, out, seen, ps.len())"
+            ),
+            r#"[4,"aacc",["a","z"],4]"#,
+        ),
+        (
+            format!(
+                "{p} fn first(ps: [P], min: Int) -> Str {{ for p in ps {{ if p.x >= min {{ return p.name; }} }} \"none\" }} let none: [P] = []; \
+                 (first(ps, 3), first(ps, 9), first(none, 0), ps.map(|p| {{ if p.x > 2 {{ return p.name; }} f\"{{p.x}}\" }}), none.map(|p| p.x), \
+                 none.any(|p| p.x > 0), none.all(|p| p.x > 0))"
+            ),
+            r#"["c","none","none",["1","2","c"],[],false,true]"#,
+        ),
+        // The item as a whole, inside of another lambda, more than once, and in two loops at a time.
+        (
+            format!(
+                "{p} (ps.map(|p| (p, p.x))[0], ps.map(|p| [1, 2].map(|n| n + p.x)), ps.map(|p| p.x * p.x + p.x), \
+                 ps.map(|p| ps.count(|q| q.x <= p.x)), ps.fold(0, |a, p| a + p.x), ps.find(|p| p.x > 1).map(|p| p.name), \
+                 ps.position(|p| p.x > 1), ps.filter(|p| p.x % 2 == 1).map(|p| p.name))"
+            ),
+            r#"[[{"x":1,"name":"a"},1],[[2,3],[3,4],[4,5]],[2,6,12],[1,2,3],6,"b",1,["a","c"]]"#,
+        ),
+        (
+            format!("{p} ps[1].x = 0; (try {{ ps.map(|p| 10 / p.x) }}, try {{ ps.all(|p| 4 / p.x > 1) }}, try {{ for p in ps {{ let q = 6 / p.x; }} }})"),
+            r#"[{"Err":"10 / 0: division by zero"},{"Err":"4 / 0: division by zero"},{"Err":"6 / 0: division by zero"}]"#,
+        ),
+        (
+            "struct In { v: [Int] } struct Out { a: In, k: Int } let os = [Out { a: In { v: [1, 2] }, k: 3 }, Out { a: In { v: [] }, k: 4 }]; \
+             let mut total = 0; for o in os { for n in o.a.v { total += n * o.k; } total += o.k; } \
+             (total, os.map(|o| o.a.v.len() + o.k), os.sort_by(|o| o.a.v.len()).map(|o| o.k), os.group_by(|o| o.k % 2).len())"
+                .to_string(),
+            "[16,[5,4],[4,3],2]",
+        ),
+        (
+            "struct P { x: Int, y: Int } let ps = (0..5).map(|i| P { x: i, y: i * i }); let mut acc = 0; \
+             for p in ps { for q in ps { if q.x > p.x { break; } acc += p.y - q.y; } } let ts = [(1, \"a\"), (2, \"b\")]; \
+             (acc, ts.map(|t| t.0), ts.any(|t| t.1 == \"b\"))"
+                .to_string(),
+            r#"[80,[1,2],true]"#,
+        ),
+    ] {
+        assert_eq!(show(&source), want, "{source}");
+        counted.push(tanda_vm::run_counted(&compiled(&source), &Memory::default(), &Limits::default()).1);
+    }
+    // What each of them costs is the same on every computer, and whatever the machine does to be fast.
+    assert_eq!(counted, [37, 7, 12, 39, 6, 12, 33]);
+}
+
 #[test]
 fn an_expression_as_deep_as_the_parser_allows() {
     let source = format!("let one = 1; {}", vec!["one"; 190].join(" + "));

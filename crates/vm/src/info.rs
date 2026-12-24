@@ -20,7 +20,8 @@ pub struct Info<'e> {
     /// Texts that grow with `+=`, which are held as a buffer
     pub grows: Vec<bool>,
     /// A record that is only read field by field has no register of its own: `let a = xs[i]` reads these fields, and nothing shares
-    /// the record. So a later `xs[i].x = 1` changes it where it is, instead of copying it first because `a` still has it.
+    /// the record. So a later `xs[i].x = 1` changes it where it is, instead of copying it first because `a` still has it. The same
+    /// for the variable of a `for` over a list of records, and for the parameters of a lambda, of which the compiler uses what it can.
     pub fields: Vec<Option<Vec<u32>>>,
     /// How often the slot is read, as a variable or by a lambda that captures it
     reads: Vec<u32>,
@@ -69,16 +70,17 @@ impl<'e> Info<'e> {
         let mut info = Info::new(lambda.slots);
         let captured = lambda.params as usize..lambda.params as usize + lambda.captures.len();
         info.home[captured].fill(NEVER);
+        info.fields[..lambda.params as usize].fill(Some(vec![]));
         info.walk(&lambda.body);
         info.split();
         info
     }
 
-    /// Keeps the fields only for the variables that one `let` gives a record, and that are never changed or read as a whole.
+    /// Keeps the fields only for the variables that get a record once, and that are never changed or read as a whole.
     fn split(&mut self) {
         for slot in 0..self.fields.len() {
             let fields = self.fields[slot].take().filter(|fields| {
-                self.binds[slot] == 1 && !self.changed[slot] && self.reads[slot] as usize == fields.len() && !fields.is_empty()
+                self.binds[slot] <= 1 && !self.changed[slot] && self.reads[slot] as usize == fields.len() && !fields.is_empty()
             });
             self.fields[slot] = fields.map(|mut fields| {
                 fields.sort_unstable();
@@ -151,6 +153,9 @@ impl<'e> Info<'e> {
             }),
             ExprKind::For { pat, iter, body } => {
                 self.walk(iter);
+                if let (Pat::Bind(slot), true) = (pat, records(&iter.ty)) {
+                    self.fields[*slot as usize] = Some(vec![]);
+                }
                 self.inside(|me| {
                     me.bind(pat);
                     me.walk(body);
@@ -235,6 +240,11 @@ impl<'e> Info<'e> {
             Pat::Any | Pat::Literal(_) | Pat::Range(..) => {}
         }
     }
+}
+
+/// A list of records.
+pub fn records(ty: &Type) -> bool {
+    matches!(ty, Type::List(item) if matches!(**item, Type::Record(_)))
 }
 
 /// The variable at the start of `s + a + b` for texts.

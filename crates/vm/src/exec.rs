@@ -641,7 +641,10 @@ impl<'a> Vm<'a> {
                             let Value::List(list) = at!(s) else { break 'fail fault("a list") };
                             if let Some(item) = list.get(at).cloned() {
                                 r!(d) = item;
-                                r!(s + 1) = Value::Int(at as i64 + 1);
+                                // It is a whole number, so there is nothing to free.
+                                if let Value::Int(next) = &mut r!(s + 1) {
+                                    *next += 1;
+                                }
                                 count!();
                                 go!(to);
                             }
