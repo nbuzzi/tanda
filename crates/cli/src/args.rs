@@ -13,7 +13,8 @@ pub enum Source {
 pub enum Command {
     Run(Source),
     Check(Source),
-    Test(Source),
+    /// Files or folders, or one text
+    Test(Vec<Source>),
     Undo,
     Guide,
     Builtins(Option<String>),
@@ -98,7 +99,7 @@ tanda -e 'CODE'        run this text
 tanda FILE -- a b      run it with arguments: args() gives them, and stdin() what is piped in
 tanda plan FILE        show what it would change, as diffs, and write nothing (also --plan)
 tanda check FILE       only check it; --fix applies the repairs that the messages propose
-tanda test FILE        run its tests; what they change in files is taken back
+tanda test FILE...     run its tests, or those of all programs in a folder; what they change in files is taken back
 tanda undo             take back the last run that wrote files
 tanda guide            the language, for agents
 tanda builtins [WORD]  the functions and methods
@@ -210,19 +211,23 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
         _ => "run".into(),
     };
     let takes = match command.as_str() {
-        "run" | "check" | "test" | "plan" | "builtins" => 1,
+        "run" | "check" | "plan" | "builtins" => 1,
+        // After an option without names it is probably one of them: `--allow-exec git a.tanda` must not allow everything.
+        "test" if open_grant.is_none() || words.iter().all(|word| word.ends_with(".tanda")) => usize::MAX,
+        "test" => 1,
         _ => 0,
     };
     if words.len() > takes || (code.is_some() && !words.is_empty()) {
         let extra = words.last().map_or("", String::as_str);
         return Err(match open_grant {
             Some(grant) => format!("too many arguments: {extra}. To allow only some, write {grant}=NAME"),
-            None if words.len() > takes && matches!(command.as_str(), "run" | "plan" | "test") => {
+            None if words.len() > takes && matches!(command.as_str(), "run" | "plan") => {
                 format!("too many arguments: {extra}. What is for the program stands after --, and args() gives it")
             }
             None => format!("too many arguments: {extra}"),
         });
     }
+    let more = if command == "test" && words.len() > 1 { words.split_off(1) } else { vec![] };
     let word = words.pop();
     let mut source = || match (code.take(), word.as_deref()) {
         (Some(code), _) => Ok(Source::Text(code)),
@@ -238,7 +243,10 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
             Command::Run(source()?)
         }
         "check" => Command::Check(source()?),
-        "test" => Command::Test(source()?),
+        "test" => {
+            let of = |word: String| if word == "-" { Source::Stdin } else { Source::File(word.into()) };
+            Command::Test(std::iter::once(source()?).chain(more.into_iter().map(of)).collect())
+        }
         "builtins" => Command::Builtins(word),
         "undo" => Command::Undo,
         "guide" => Command::Guide,
@@ -280,7 +288,9 @@ mod tests {
         assert_eq!(read(&["-"]).unwrap().0, Command::Run(Source::Stdin));
         assert_eq!(read(&["-e", "--1"]).unwrap().0, Command::Run(Source::Text("--1".into())));
         assert_eq!(read(&["--json", "check", "a.tanda"]).unwrap().0, Command::Check(file("a.tanda")));
-        assert_eq!(read(&["test", "-e", "1"]).unwrap().0, Command::Test(Source::Text("1".into())));
+        assert_eq!(read(&["test", "-e", "1"]).unwrap().0, Command::Test(vec![Source::Text("1".into())]));
+        assert_eq!(read(&["test", "a.tanda", "lib"]).unwrap().0, Command::Test(vec![file("a.tanda"), file("lib")]));
+        assert_eq!(read(&["test", "--allow-exec", "a.tanda", "b.tanda"]).unwrap().1.exec, Some(vec![]));
         assert_eq!(read(&["builtins"]).unwrap().0, Command::Builtins(None));
         assert_eq!(read(&["builtins", "map"]).unwrap().0, Command::Builtins(Some("map".into())));
         assert_eq!(read(&["./check"]).unwrap().0, Command::Run(file("./check")));
@@ -338,6 +348,8 @@ mod tests {
             (&["undo", "--", "x"], "go with running"),
             (&["--", "a"], "give a FILE"),
             (&["--allow-exec", "git", "a"], "--allow-exec=NAME"),
+            (&["test", "--allow-exec", "git", "a.tanda"], "--allow-exec=NAME"),
+            (&["test", "-e", "1", "a"], "too many"),
             (&["--allow-exec=", "a"], "needs names"),
             (&["--allow-lib=", "a"], "needs names"),
             (&["--jsno", "a"], "did you mean --json?"),

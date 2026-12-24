@@ -11,7 +11,7 @@ After this page you can run, check, test, plan and take back programs from a ter
 | [`tanda -e 'CODE'`](#tanda-file) | runs this text |
 | [`tanda plan FILE`](#tanda-plan) | shows what it would change, and writes nothing |
 | [`tanda check FILE`](#tanda-check) | only checks it |
-| [`tanda test FILE`](#tanda-test) | runs its tests |
+| [`tanda test FILE`](#tanda-test) | runs its tests, or those of a folder |
 | [`tanda undo`](#tanda-undo) | takes back the last run that wrote files |
 | [`tanda guide`](#tanda-guide-and-tanda-builtins) | prints the language in short, for agents |
 | [`tanda builtins [WORD]`](#tanda-guide-and-tanda-builtins) | prints the functions and methods |
@@ -138,6 +138,27 @@ R005 6:10 assert double(0) == 1: left is 0, right is 1
 assert double(0) == 1
 1 passed, 1 failed
 exit 1
+```
+
+For an app of several files, give a folder, or several files. `tanda test .` runs the tests of every `.tanda` file in the project, except for links and names that begin with a dot. Then each test that fails is shown with its file, and a file with errors does not hide the tests of the others.
+
+The program may declare more in its `needs` than you allowed, so functions that touch nothing are tested without any option. A test that does use something that is not allowed fails with [R011](/error-codes/#r011), and the message names the option. It fails also when a `try` catches the error, if `needs` names what was used: without the option the program would not start at all.
+
+```tanda test error=R011
+needs net("shop.example.com")
+
+fn total(prices: [Int]) -> Int { prices.sum() }
+fn prices() -> Str { get("https://shop.example.com/prices").body }
+
+test "adds" { assert total([1, 2]) == 3 }
+test "asks the shop" { assert prices() != "" }
+```
+
+```text output
+FAILED asks the shop
+R011 4:22 cannot reach shop.example.com: the user has not allowed it; the option --allow-net=shop.example.com allows it
+fn prices() -> Str { get("https://shop.example.com/prices").body }
+1 passed, 1 failed
 ```
 
 ## tanda undo
