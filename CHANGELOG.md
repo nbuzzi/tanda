@@ -33,3 +33,4 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - Loops can have a label: `'out: for x in xs { }`, with `break 'out` and `continue 'out`. Texts in single quotes stay what they were.
 - `loop` has a value: `let port = loop { ... break 8080; };`.
 - The last parameters of a function can have a value for calls that leave them out: `fn hi(name: Str, times: Int = 2)`. It is what a `const` may be.
+- A change of a list or map stays fast after `continue`, `break`, `?` or an error in a `try` left the arguments of a call. Before, each later change copied the whole list.
