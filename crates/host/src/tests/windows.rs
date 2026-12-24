@@ -7,7 +7,7 @@ use tanda_window::{Button, Color, Event, Key, Remote};
 /// As in `tanda test`
 fn held(change: impl FnOnce(&mut Options)) -> Project {
     Project::with(&[], |o| {
-        o.hold = true;
+        (o.hold, o.window) = (true, true);
         change(o);
     })
 }
@@ -225,16 +225,27 @@ fn there_are_not_many_windows() {
 #[test]
 fn only_for_who_is_allowed() {
     let allowed = "R011 cannot open a window: the user has not allowed it; the option --allow-window allows it";
-    fails(&Project::new(&[]), allowed, "window", &size(1, 1));
+    let p = Project::new(&[]);
+    fails(&p, allowed, "window", &size(1, 1));
+    let e = p.host.declare(&[need(Effect::Window, &[])]).unwrap_err();
+    assert_eq!(e.to_string(), "R011 needs window is more than what the user allowed; the option --allow-window allows it");
     let p = Project::with(&[], |o| (o.window, o.plan) = (true, true));
     fails(&p, "R011 cannot open a window: this is only a plan", "window", &size(1, 1));
     p.host.declare(&[need(Effect::Exec, &[])]).unwrap();
     fails(&p, "R011 a window is not declared: the program has to begin with needs window", "window", &size(1, 1));
-    // A test has no screen, so nobody has to allow it. It says what it needs all the same.
     let p = held(|_| {});
     window(&p, 1, 1);
     p.host.declare(&[]).unwrap();
     fails(&p, "R011 a window is not declared", "window", &size(1, 1));
+    // A test has no screen, and is refused all the same, at the use. The host remembers it, whatever a `try` does.
+    let p = held(|o| (o.window, o.late) = (false, true));
+    p.host.declare(&[]).unwrap();
+    fails(&p, allowed, "window", &size(1, 1));
+    assert_eq!(p.host.refused(), None, "it was not declared");
+    p.host.declare(&[need(Effect::Window, &[])]).unwrap();
+    assert_eq!(p.host.refused(), None, "to declare is not to use");
+    fails(&p, allowed, "window", &size(1, 1));
+    assert!(p.host.refused().is_some_and(|e| e.to_string() == allowed));
 }
 
 #[test]
@@ -247,6 +258,14 @@ fn the_handle_is_for_libraries() {
     let p = held(|o| o.lib = Allow::Nothing);
     let (w, _) = window(&p, 1, 1);
     fails(&p, "R011 cannot give the handle of a window", "window.handle", one(&w));
+    let p = held(|o| (o.lib, o.late) = (Allow::Nothing, true));
+    p.host.declare(&[need(Effect::Window, &[]), need(Effect::Lib, &[])]).unwrap();
+    let (w, _) = window(&p, 1, 1);
+    fails(&p, "R011 cannot give the handle of a window", "window.handle", one(&w));
+    assert_eq!(p.host.refused(), None, "a program with needs lib starts without the option too");
+    p.host.declare(&[need(Effect::Window, &[]), need(Effect::Lib, &["m"])]).unwrap();
+    fails(&p, "R011 cannot give the handle of a window", "window.handle", one(&w));
+    assert!(p.host.refused().is_some_and(|e| e.msg.contains("the handle of a window")));
 }
 
 #[test]

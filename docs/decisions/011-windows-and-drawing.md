@@ -161,7 +161,7 @@ f"{time:.1} s"
   answer. `WM_QUERYENDSESSION` is answered with yes and does nothing, since another program can still say no. After `w.close()` nobody is told any more, and Windows ends a program that goes on as if it were killed: files are whole, and `tanda undo` helps.
 - **A child that does not answer:** Windows waits for the thread of a child when the window is destroyed. After 3 s the host gives up, and the window goes with the process.
 - **Limits:** 16 windows, and 128 million pixels in all canvases and images that are open, which is 512 MB.
-- **Tests:** a window of the crate can be without a screen. It gets events and gives back its pixels, so the host tests the builtins with it, and in `tanda test` a program gets such a window. Nobody has to allow that one, because nothing comes to the screen. `show` does not wait
+- **Tests:** a window of the crate can be without a screen. It gets events and gives back its pixels, so the host tests the builtins with it, and in `tanda test` a program gets such a window. It needs the option too, although nothing comes to the screen: without it the program would not start, so its test would say nothing about it. `show` does not wait
   there, and gives always the same time. A test cannot press a key: what a program does with one belongs into a function that is given the key.
 - Not in `par_map`: R011. The window would allow it, because it has a thread of its own, but what is drawn would come in another order each time. `image` works there.
 

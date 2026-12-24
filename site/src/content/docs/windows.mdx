@@ -199,7 +199,7 @@ A button is a rectangle that you draw and a question about the mouse.
 
 ## Tests without a screen
 
-`tanda test stones.tanda` opens no window. In a `test`, `window` gives one without a screen, and nobody has to allow it. `w.show()` does not wait there and always gives the same time, so a test ends the same way on every computer. No key is ever pressed in it.
+`tanda test --allow-window stones.tanda` runs the tests and opens nothing on your screen: in a `test`, `window` gives a window without one. The option is needed all the same, because without it the program would not start. `w.show()` does not wait there and always gives the same time, so a test ends the same way on every computer. No key is ever pressed in it.
 
 ## Text and colors
 

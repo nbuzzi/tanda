@@ -147,12 +147,13 @@ impl LocalHost {
 
     pub(crate) fn window(&self, args: &[Value]) -> Result<Value, Error> {
         let (title, size) = (text(args, 0)?, sides(args, 1)?);
-        // In a test nothing comes to the screen of the user, so nobody has to allow it.
-        let test = self.options.hold;
-        if !test && !self.options.window {
-            return Err(not_allowed_at_all("cannot open a window: the user has not allowed it", Effect::Window));
+        let declared = self.declared().window;
+        if !self.allowed.window {
+            // Also in a test, where it has no screen: what is tested there would not have started.
+            let error = not_allowed_at_all("cannot open a window: the user has not allowed it", Effect::Window);
+            return Err(self.note(declared, error));
         }
-        if !self.declared().window {
+        if !declared {
             return Err(refused("a window is not declared: the program has to begin with needs window".into()));
         }
         if self.options.plan {
@@ -160,6 +161,7 @@ impl LocalHost {
         }
         self.left()?;
         let room = self.room(size)?;
+        let test = self.options.hold;
         let options = Options::new(title, size.0, size.1);
         let (window, _remote) = match test {
             true => Window::without_screen(options).map(|(window, remote)| (window, Some(remote))),
@@ -279,7 +281,8 @@ impl LocalHost {
     /// Only a library can do something with it.
     fn handle(&self, window: &Window) -> Result<Value, Error> {
         if self.allowed.lib == Scope::Nothing {
-            return Err(refused("cannot give the handle of a window: only a library can use it, and the user has allowed none".into()));
+            let error = refused("cannot give the handle of a window: only a library can use it, and the user has allowed none".into());
+            return Err(self.note(self.declared().lib.names(|_| true), error));
         }
         if self.declared().lib == Scope::Nothing {
             return Err(refused("the handle of a window is for a library: the program has to declare one with needs lib".into()));

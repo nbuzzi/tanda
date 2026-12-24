@@ -363,8 +363,7 @@ a
 needs window
 window("a", 10, 10).show()
 --- 1
-R011 2:1 cannot open a window: the user has not allowed it; the option --allow-window allows it
-window("a", 10, 10).show()
+R011 needs window is more than what the user allowed; the option --allow-window allows it
 
 === a plan opens no window | --allow-window --plan
 needs window
@@ -380,7 +379,7 @@ needs window
 R011 2:19 a window cannot be used inside of par_map: what is drawn first would be different each time
 [1].par_map(|n| { window("a", 10, 10); n })
 
-=== a test has a window without a screen | test
+=== a test has a window without a screen | test --allow-window
 needs window
 fn step(w: Window, x: Float) -> Float {
   w.clear("#141828");

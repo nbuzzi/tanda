@@ -61,6 +61,7 @@ Which builtin has which effect is said for each one in [Builtins](/builtins/). `
 
 - `"example.com"` covers this host on every port, `"example.com:8080"` only this port, and `"*.example.com"` every host below it, but not `example.com` itself.
 - Every redirect is checked in the same way, and one from `https` to `http` is refused.
+- A proxy of the environment has to be allowed too, with its host and port: `--allow-net=api.github.com,proxy.example.com:3128`. Otherwise nothing is sent, and the message names the option. The first one that is set and can be used counts for `http` and `https` alike, in this order: `ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY`, each before its name in small letters. Hosts in `NO_PROXY` are reached without it.
 
 ### Listening
 

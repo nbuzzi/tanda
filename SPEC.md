@@ -132,6 +132,8 @@ the value, or returns the empty one when the function gives back the same kind, 
 proofs. They may only call functions without effects: C061.
 
 **Tests.** `test "name" { assert big([], 0).is_empty() }` runs with `tanda test`. A failed `assert a == b` shows both sides.
+`tanda test` takes several files, and folders: of a folder, every `.tanda` file in it and below it, without links and names that begin with a dot. All files are read before the first test runs. With several files a test
+and its errors have the name of the file, and a file that is refused does not keep the others from being tested. The same error in a file that several of them use is shown once.
 
 ## 5. Effects
 
@@ -152,6 +154,13 @@ A program that writes and has no `needs write` is refused with C060, and the mes
 literal. Without arguments a word covers everything of that kind that the host allows. What the user allowed is a second, outer limit that a program cannot
 widen: `tanda` starts with the project folder for files, and no network, programs, libraries or windows unless its options say so.
 
+A program whose `needs` names something that the user has not allowed is R011 before it runs, also with `--plan` and in the MCP server. **`tanda test` is different in one thing:** the program may declare more than is allowed, and each
+use is refused with R011 when a test comes to it, with the option that allows it. So functions that touch nothing are tested without any option. Nothing more is allowed by it. When what was refused is something that `needs` names, the
+test fails also where a `try` catches the error: a run would not have started, so what the test finds out after that means nothing. Where `needs` names nothing, as in `needs exec`, a run starts too, and `try` works as there. `needs window` has no
+names and is always as something that is named.
+
+On Windows a path can lead to another computer: `//server/share/file`. Outside of the shares where the project and the allowed folders are, it is refused with R011 before anything is asked over the network.
+
 `clock()` is the time in seconds on a clock that never goes back. Where it begins is not said: only the difference between two times means something. It comes from the host, which may give a time of its own, and needs no `needs`. `wait(seconds)` does nothing for so long, and is in everything else like `clock()`. A time below 0, one of more than 1e19 seconds, infinity and NaN are R001, here and in `x.wait(seconds)` of section 5.
 
 `args()` and `stdin()` are what the user gives to the program with the command, so they need no `needs`. Like reading and `clock()`, they cannot stand in a contract. The standard input is read once, whole, within the limit
@@ -159,13 +168,16 @@ of time and of the size of a file. It is error R010 where there is none: for a p
 
 **HTTP.** For `get` and `post` a status of 400 or more is error R013. For `request(method, url, body, headers)` every status is an answer, and only no connection, no encryption, too much time, too large an answer or one that is
 broken or not text are errors. The methods are GET, HEAD, POST, PUT, PATCH, DELETE and OPTIONS, in capitals. An empty body is no body, and HEAD takes none. At most 10 redirections are followed, and each host has to be declared and
-allowed. After 303 the method becomes GET, or stays HEAD, and after 301 and 302 a POST becomes GET, all without the body and its headers; everything else is sent again as it was. Another host or port gets no headers but the
+allowed. A proxy of the environment (`http_proxy` and its relatives) has to be allowed too, with its host and port: otherwise nothing is sent, neither through it nor without it, and R011 names it. The first one that is set and can be used counts for http and https alike, in this order: `ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY`, each before its name in small letters. Hosts in `no_proxy` are reached without it: names, `.example.com`, `*.example.com`, `10.0.*` and `*`. A name there with a port, a range such as `10.0.0.0/8`, and `::1` without brackets fit no host, so such a request still needs the proxy. After 303 the method becomes GET, or stays HEAD, and after 301 and 302 a POST becomes GET, all without the body and its headers; everything else is sent again as it was. Another host or port gets no headers but the
 `content-type` of a body, and https never goes on as http. With `--plan`, all but GET, HEAD and OPTIONS is R011. An address has a host after its two slashes: `http:///x` is R013.
 
 **Files change together.** Changes are kept in memory, the program sees them as done, and they are written when it ends well, each file through a temporary one that takes its place. After an
 error nothing has changed. Before `exec` runs, or a function of a library, pending changes are written so that the program sees them, with a journal that takes them back if the program fails later. What the
 started program did itself stays done, and the output says so. A file that another program changed in the meantime is not overwritten: R010. `tanda undo` takes back the last run that
-wrote, when the files are still as it left them.
+wrote, when the files are still as it left them. What a started program changes in files of the run belongs to the run. While the program runs, an edit by somebody else cannot be told apart from that; between
+two programs it can, and `tanda undo` refuses such a file. That also holds for a program that goes on in the background after it has ended for Tanda, when it writes between two others.
+When the run itself changes such a file again, after it has read it, `tanda undo` refuses too, and says where the text of the other one is. A run that has read only what was there before that change does not
+overwrite it: R010.
 
 **`save()`** writes all changes so far, together and with the same safety, for a program that goes on. When it fails, with R010 when another program changed a file, nothing was written, and the changes are still pending. When `try`
 catches that R010, they are taken back, and the next change of the file is made to what is there now.
@@ -292,7 +304,7 @@ canvas from its left upper corner, also those of the mouse. What lies outside is
 - **The end of a window.** When its user closes it, `w.is_open()` is false from the next `show()` on. That is no error, and neither is what the program still draws, so it comes to a good end and its files are written. After 600 more calls of `show()` it is
   R010, because a program that does not look would never end. After `w.close()` everything but `is_open()` is R010. The host closes windows at the end of the run, after everything else that is open.
 - **Permission.** `needs window` and the option `--allow-window`, also in the MCP server: a window takes the keyboard from what the user does, and gets what is typed into it. With `--plan` it is R011. Without a screen, `window` is R012.
-- **In a `test`** a window has no screen and nobody has to allow it. `show()` does not wait there and gives 0 and then always 1/60, so a test is the same on every computer. Nobody presses a key.
+- **In a `test`** a window has no screen, and needs `--allow-window` all the same. `show()` does not wait there and gives 0 and then always 1/60, so a test is the same on every computer. Nobody presses a key.
 - **Time.** A window counts for the limit of 60 s as anything else, so a game is started with `--seconds 0`. The message of R009 says so.
 - Inside of `par_map` windows are R011: what is drawn would come in any order. `image` works there.
 - `w.view()` is `(left, top, scale)` of the canvas in the window, in pixels of the window. All are 0 when nothing of it is seen. It changes when the user changes the size of the window.
@@ -320,6 +332,7 @@ Written for a reader that pays for every word.
 
 Defaults, which options change: 60 s, 10 million values in one list, 1000 calls deep, 256 MB of text or data in one value, 100 MB per file read, 1000 things and 16 windows open at once. All files of a program together are smaller than 2 GB. Going over is R009, which `try` does not catch.
 Json data has at most 256 lists and maps inside of each other, an empty one too: R009 where deeper data would be made. A constant has at most 256 levels of any kind and a million values: C023.
+YAML has at most 255 levels in brackets, and TOML 80 brackets in one value and 80 names in one key: more is R009 too.
 There is no limit on steps unless one is given (`--steps N`). Where one operation passes two limits at once, either may be told.
 
 `--seconds 0` is no limit of time, for a program that stays. Only the user can give it, also for the MCP server. What the program waits for keeps a limit of its own: 30 s for a request, as always, and 600 s for a program that it starts. That

@@ -33,6 +33,36 @@ f"{rows.len()} rows"
     assert_eq!((p.needs[0].effect, &p.needs[0].scope[..]), (Effect::Write, &["reports".to_string()][..]));
 }
 
+/// The items of an empty list have no type yet. What is accepted with `[1]` is accepted with `[]`.
+#[test]
+fn a_result_tells_what_its_operands_are() {
+    for items in ["[]", "[1]"] {
+        for first in [
+            "match i % 3 { 0 => { }, _ => { } }",
+            "match i % 3 { 0..2 => { }, _ => { } }",
+            "match 7 - i * 2 { 0 | 1 => { }, _ => { } }",
+            "match -i { 1 => { }, _ => { } }",
+            "if let 0 = i % 3 { }",
+            "match (i % 3, i % 5) { (0, 0) => { }, _ => { } }",
+            "let n: Int = i % 3;",
+        ] {
+            for then in
+                ["let v = if true { i } else { 3.5 };", "let v = [i, 3.5];", "let v: Float = i;", "let v: Json = i;", "let v = i * 0.5;"]
+            {
+                ok(&format!("for i in {items} {{ {first} {then} }}"));
+            }
+        }
+    }
+    for items in ["[]", "[(\"a\", \"b\")]"] {
+        ok(&format!(
+            "for (a, b) in {items} {{ match a + b {{ \"x\" => {{ }}, _ => {{ }} }} let v: Json = if true {{ a }} else {{ 3 }}; }}"
+        ));
+    }
+    // A Float says nothing: one of the two may be an Int.
+    ok("for i in [] { match i % 3 { 1.5 => { }, _ => { } } let v = if true { 3 } else { i }; }");
+    ok("for (a, b) in [] { match a % b { 1.5 => { }, _ => { } } let v: Float = a; let w: [Int] = [b]; }");
+}
+
 #[test]
 fn literals_and_conversions() {
     for (source, ty) in [

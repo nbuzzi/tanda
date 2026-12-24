@@ -312,10 +312,11 @@ impl LocalHost {
 
     /// Is this host and port allowed and declared? `shown` is how a message names it.
     pub fn may_reach(&self, host: &str, port: u16, shown: &str) -> Result<(), Error> {
-        if !self.allowed.net.has(|r| r.allows(host, port)) {
-            return Err(not_allowed(format!("cannot reach {shown}: the user has not allowed it"), Effect::Net, shown));
-        }
         let declared = self.declared();
+        if !self.allowed.net.has(|r| r.allows(host, port)) {
+            let error = not_allowed(format!("cannot reach {shown}: the user has not allowed it"), Effect::Net, shown);
+            return Err(self.note(declared.net.names(|r| r.allows(host, port)), error));
+        }
         match declared.net.has(|r| r.allows(host, port)) {
             true => Ok(()),
             false => Err(undeclared(Effect::Net, shown, &declared.net)),
@@ -340,10 +341,11 @@ impl LocalHost {
         let place = Local::parse(text).ok_or_else(|| {
             network(format!("cannot listen on {text:?}: write a port, as in \"8080\", or an address and a port, as in \"0.0.0.0:8080\" for all who reach this computer"))
         })?;
-        if !self.allowed.listen.has(|l| l.covers(&place)) {
-            return Err(not_allowed(format!("cannot listen on {place}: the user has not allowed it"), Effect::Listen, &place.to_string()));
-        }
         let declared = self.declared();
+        if !self.allowed.listen.has(|l| l.covers(&place)) {
+            let error = not_allowed(format!("cannot listen on {place}: the user has not allowed it"), Effect::Listen, &place.to_string());
+            return Err(self.note(declared.listen.names(|l| l.covers(&place)), error));
+        }
         if !declared.listen.has(|l| l.covers(&place)) {
             return Err(undeclared(Effect::Listen, &place.to_string(), &declared.listen));
         }

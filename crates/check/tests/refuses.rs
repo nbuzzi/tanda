@@ -437,6 +437,18 @@ fn windows() {
 }
 
 #[test]
+fn a_result_that_does_not_fit_its_operands() {
+    for rest in ["match i % 3 { 0 => { }, _ => { } } let v: Str = i;", "let v: Str = i; match i % 3 { 0 => { }, _ => { } }"] {
+        has(&format!("for i in [] {{ {rest} }}"), &["C023", "Str"]);
+        has(&format!("for i in [1] {{ {rest} }}"), &["C023", "Str"]);
+    }
+    has("for i in [] { let v: Float = i; match i % 3 { 0..2 => { }, _ => { } } }", &["C041", "Float"]);
+    has("for i in [] { match i % 1.5 { 0..2 => { }, _ => { } } }", &["C023", "expected Int, found Float"]);
+    has("for i in [1.5] { match i % 3 { 0..2 => { }, _ => { } } }", &["C041", "Float"]);
+    has("for (a, b) in [] { match a + b { \"x\" => { }, _ => { } } let v: Int = a; }", &["C023", "Str"]);
+}
+
+#[test]
 fn one_mistake_is_one_message() {
     has("let x = nothing(1); let y = x.a.b(2) + 1; for z in y { print(z.q); } match y { 1 => 2 }", &["C010"]);
     has("let xs = [1].fliter(|x| x.a); xs.map(|x| x.b).sum()", &["C021"]);

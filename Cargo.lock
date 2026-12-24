@@ -964,6 +964,7 @@ dependencies = [
  "sha2",
  "tanda-core",
  "toml",
+ "toml_parser",
  "yaml-rust2",
 ]
 

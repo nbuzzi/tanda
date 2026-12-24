@@ -199,7 +199,7 @@ Un botón es un rectángulo que dibujás y una pregunta sobre el mouse.
 
 ## Tests sin pantalla
 
-`tanda test stones.tanda` no abre ninguna ventana. En un `test`, `window` da una sin pantalla, y nadie tiene que permitirla. Ahí `w.show()` no espera y siempre da el mismo tiempo, así que un test termina igual en todas las computadoras. Nunca se aprieta una tecla.
+`tanda test --allow-window stones.tanda` corre los tests y no abre nada en tu pantalla: en un `test`, `window` da una ventana sin pantalla. La opción hace falta igual, porque sin ella el programa no empezaría. Ahí `w.show()` no espera y siempre da el mismo tiempo, así que un test termina igual en todas las computadoras. Nunca se aprieta una tecla.
 
 ## Texto y colores
 

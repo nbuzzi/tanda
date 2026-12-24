@@ -2,7 +2,7 @@
 use crate::disk::{self, trouble, Seal};
 use crate::paths;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -25,12 +25,25 @@ pub enum Was {
     },
 }
 
+impl Was {
+    fn seal(&self) -> Seal {
+        match self {
+            Was::Missing => Seal::Missing,
+            Was::Dir => Seal::Dir,
+            Was::Kept { seal, .. } => seal.clone(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Entry {
     /// Relative to the project when it is inside
     pub path: PathBuf,
     pub before: Was,
     pub after: Seal,
+    /// Someone else changed the path after the change of this run before, and `before` has what they wrote
+    #[serde(default)]
+    foreign: bool,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -73,11 +86,26 @@ pub struct Run {
     /// The program calls `save`, so it stays: each step waits for the disk, and a power cut does no more than a crash. Runs that write once
     /// and end do not pay for that.
     pub lasting: bool,
+    /// Paths that somebody else changed after us, so that `undo` refuses them
+    edited: HashSet<PathBuf>,
+    /// What a program left and nobody could read when it had ended, by length and time
+    unread: HashMap<PathBuf, Seal>,
+    /// How many programs and libraries run now
+    running: usize,
 }
 
 impl Run {
     pub fn new(root: &Path) -> Run {
-        Run { root: root.into(), folder: None, numbers: 0, journal: Journal::default(), lasting: false }
+        Run {
+            root: root.into(),
+            folder: None,
+            numbers: 0,
+            journal: Journal::default(),
+            edited: HashSet::new(),
+            unread: HashMap::new(),
+            running: 0,
+            lasting: false,
+        }
     }
 
     fn open(&mut self) -> io::Result<PathBuf> {
@@ -160,7 +188,8 @@ impl Run {
         let journal = self.root.join(FOLDER);
         let folder = self.open().map_err(at(&journal))?;
         let (root, mut number) = (self.root.clone(), self.numbers);
-        let entry = |path: &Path, before, after| Entry { path: path.strip_prefix(&root).unwrap_or(path).into(), before, after };
+        let entry =
+            |path: &Path, before, after| Entry { path: path.strip_prefix(&root).unwrap_or(path).into(), before, after, foreign: false };
         let mut keep = |seal: &Seal| {
             number += 1;
             (Was::Kept { number, seal: seal.clone() }, folder.join(number.to_string()))
@@ -191,6 +220,21 @@ impl Run {
                 let _ = disk::settle(&kept); // undo notices a damaged copy
             }
         }
+        let (known, mut seen) = (self.known(), HashSet::new());
+        // A path can come twice, a file that goes and then a folder, and only the first one begins with what was there.
+        for entry in plan.iter_mut().filter(|e| seen.insert(e.path.clone())) {
+            let before = entry.before.seal();
+            let ours = |seal: &Seal| {
+                let read = !matches!(before, Seal::File { hash: None, .. });
+                (read && seal.agrees(&before))
+                    || seal.holds(&root.join(&entry.path)).unwrap_or(false)
+                    || self.unread.get(&entry.path).is_some_and(|then| same(then, &before))
+            };
+            // While a program runs it may have been that one, which is looked at when it has ended.
+            let other = self.running == 0 && known.get(&entry.path).is_some_and(|seal| !ours(seal));
+            entry.foreign = self.edited.remove(&entry.path) || other;
+            self.unread.remove(&entry.path);
+        }
         self.journal.later.retain(|(path, _)| !plan.iter().any(|e| e.path == *path));
         self.journal.entries.extend(plan.iter().cloned());
         *entries = plan;
@@ -218,14 +262,17 @@ impl Run {
     /// Takes back these entries, which are the last ones, where the files are still as we left them. Gives the others.
     pub fn revert(&mut self, entries: &[Entry]) -> Vec<String> {
         let Some((folder, _)) = &self.folder else { return vec![] };
+        let known = self.known();
         let (states, changed) = compare(&self.root, entries, &HashMap::new());
         let mut left: Vec<String> = changed.iter().map(|path| format!("{} (changed since)", paths::shown(&self.root, path))).collect();
-        left.extend(restore(folder, &states).into_iter().map(|(path, why)| format!("{} ({why})", paths::shown(&self.root, &path))));
+        let failed = restore(folder, &states);
+        left.extend(failed.iter().map(|(path, why)| format!("{} ({why})", paths::shown(&self.root, path))));
         self.journal.entries.truncate(self.journal.entries.len() - entries.len());
         if self.journal.entries.is_empty() && left.is_empty() {
             self.discard();
         } else {
-            self.look_again();
+            let stays: HashSet<&PathBuf> = changed.iter().chain(failed.iter().map(|(path, _)| path)).collect();
+            self.went_back(entries, &known, |path| stays.contains(path));
             if let Err(e) = self.save() {
                 left.push(format!("{FOLDER} ({e})"));
             }
@@ -240,26 +287,98 @@ impl Run {
             let _ = forget(&folder); // only our own copies: what stays is removed with the old runs
         }
         self.journal = Journal::default();
+        (self.edited, self.unread) = (HashSet::new(), HashMap::new());
     }
 
-    /// A started program has ended: what it did to files of ours belongs to this run too.
-    pub fn look_again(&mut self) {
-        let mut last: HashMap<&Path, &Seal> = HashMap::new();
-        for entry in &self.journal.entries {
-            last.insert(&entry.path, &entry.after);
-        }
-        let mut later = vec![];
-        for (path, seal) in last {
-            let full = self.root.join(path);
-            let same = |now: &Seal| match (now, seal) {
-                (Seal::File { len: a, time: x, .. }, Seal::File { len: b, time: y, .. }) => (a, x) == (b, y),
-                _ => now == seal,
+    /// What is at each path as far as the run knows: what it left, or a program of its own after it.
+    fn known(&self) -> HashMap<PathBuf, Seal> {
+        let last = self.journal.entries.iter().map(|e| (e.path.clone(), e.after.clone()));
+        last.chain(self.journal.later.iter().cloned()).collect()
+    }
+
+    /// After these last entries were taken back, for the paths that an earlier one changed too. What is there now was not looked at again:
+    /// somebody else may have changed it.
+    fn went_back(&mut self, entries: &[Entry], known: &HashMap<PathBuf, Seal>, stays: impl Fn(&PathBuf) -> bool) {
+        let earlier: HashMap<PathBuf, Seal> = self.journal.entries.iter().map(|e| (e.path.clone(), e.after.clone())).collect();
+        let mut seen = HashSet::new();
+        for entry in entries.iter().filter(|e| seen.insert(&e.path)) {
+            let path = &entry.path;
+            self.journal.later.retain(|(p, _)| p != path);
+            let Some(after) = earlier.get(path) else {
+                self.edited.remove(path);
+                self.unread.remove(path);
+                continue;
             };
-            // A file that cannot be read keeps its old seal, and then undo refuses it.
-            if Seal::of(&full, false).is_ok_and(|now| !same(&now)) {
-                later.extend(Seal::of(&full, true).map(|now| (path.to_path_buf(), now)));
+            let full = self.root.join(path);
+            let stays = stays(&full);
+            let want = if stays { known.get(path).cloned() } else { Some(entry.before.seal()) };
+            // Read again, because a file that went back has another time.
+            let now = Seal::of(&full, true).ok().filter(|now| want.is_some_and(|want| want.agrees(now)) && (stays || !entry.foreign));
+            let Some(now) = now else {
+                if self.running == 0 || (!stays && entry.foreign) {
+                    self.edited.insert(path.clone());
+                }
+                continue;
+            };
+            self.edited.remove(path);
+            if !same(after, &now) {
+                self.journal.later.push((path.clone(), now));
             }
         }
+    }
+
+    /// Right before a program or a library is started. What is not as the run knows it now was not done by that one, so it is not taken for
+    /// its work later. Gives all paths that somebody else changed. While another one runs, nobody can tell, and it gives nothing.
+    pub fn look_before(&mut self) -> Option<Vec<PathBuf>> {
+        self.running += 1;
+        if self.running > 1 {
+            return None;
+        }
+        for (path, seal) in self.known() {
+            let full = self.root.join(&path);
+            let now = Seal::of(&full, false);
+            if now.as_ref().is_ok_and(|now| same(now, &seal)) {
+                self.edited.remove(&path);
+                continue;
+            }
+            let hashed = Seal::of(&full, true);
+            let left = self.unread.get(&path).zip(now.ok()).is_some_and(|(then, now)| same(then, &now));
+            match hashed {
+                Ok(now) if left || now.agrees(&seal) => {
+                    self.edited.remove(&path);
+                    self.unread.remove(&path);
+                    self.journal.later.retain(|(p, _)| *p != path);
+                    self.journal.later.push((path, now)); // with the time that it has now
+                }
+                Err(_) if left => {}
+                _ => drop(self.edited.insert(path)),
+            }
+        }
+        Some(self.edited.iter().map(|path| self.root.join(path)).collect())
+    }
+
+    /// A program or library has ended: what it did to files of ours belongs to this run too.
+    pub fn look_again(&mut self) {
+        self.running = self.running.saturating_sub(1);
+        let mut later = vec![];
+        self.unread.clear();
+        let known = self.known();
+        for (path, seal) in known.into_iter().filter(|(path, _)| !self.edited.contains(path)) {
+            let full = self.root.join(&path);
+            // A file that cannot be read keeps its old seal, and then undo refuses it.
+            let Ok(now) = Seal::of(&full, false) else { continue };
+            // One that looks as before keeps it too: should its contents be others, they are not of a program, and undo sees that.
+            if same(&now, &seal) {
+                later.push((path, seal));
+                continue;
+            }
+            match Seal::of(&full, true) {
+                Ok(now) => later.push((path, now)),
+                Err(_) => drop(self.unread.insert(path, now)),
+            }
+        }
+        let left: HashMap<&PathBuf, &Seal> = self.journal.entries.iter().map(|e| (&e.path, &e.after)).collect();
+        later.retain(|(path, now)| left.get(path) != Some(&now));
         self.journal.later = later;
     }
 
@@ -283,11 +402,19 @@ impl Run {
             }
         }
         let _ = lock.unlock(); // as in discard
-        *self = Run { lasting: self.lasting, ..Run::new(&self.root) };
+        *self = Run { lasting: self.lasting, running: self.running, ..Run::new(&self.root) };
         match saved.and_then(|_| prune(&self.root)) {
             Err(e) => Some(format!("note: {FOLDER} could not be completed: {e}")),
             Ok(()) => (!fits).then(|| "note: these changes measure more than 200 MB, and undo cannot take them back".into()),
         }
+    }
+}
+
+/// By length and time, without reading
+fn same(a: &Seal, b: &Seal) -> bool {
+    match (a, b) {
+        (Seal::File { len: a, time: x, .. }, Seal::File { len: b, time: y, .. }) => (a, x) == (b, y),
+        _ => a == b,
     }
 }
 
@@ -488,9 +615,36 @@ pub fn undo<T>(root: &Path, look: impl FnOnce(&[Undone]) -> T) -> Result<T, Erro
     }
     let later = journal.later.iter().map(|(p, s)| (p.as_path(), s)).collect();
     let (states, changed) = compare(root, &journal.entries, &later);
+    let list = |paths: Vec<&Path>| paths.iter().take(10).map(|p| paths::shown(root, &root.join(p))).collect::<Vec<_>>().join(", ");
+    let mut why = vec![];
     if !changed.is_empty() {
-        let names: Vec<String> = changed.iter().take(10).map(|p| paths::shown(root, p)).collect();
-        return fail(format!("nothing was taken back, because this changed after the run: {}", names.join(", ")));
+        why.push(format!("this changed after the run: {}", list(changed.iter().map(PathBuf::as_path).collect())));
+    }
+    // Going back behind a change by hand would lose it, and only this run has what it was.
+    let foreign: Vec<&Entry> = journal.entries.iter().filter(|e| e.foreign).collect();
+    if !foreign.is_empty() {
+        let mut names: Vec<&Path> = foreign.iter().map(|e| e.path.as_path()).collect();
+        names.sort();
+        names.dedup();
+        why.push(format!("somebody else changed this during the run, and then the run changed it again: {}", list(names)));
+    }
+    if !why.is_empty() {
+        let copy = |e: &&Entry| match e.before {
+            Was::Kept { number, .. } => {
+                Some(format!("{} ({})", paths::shown(root, &run.join(number.to_string())), paths::shown(root, &root.join(&e.path))))
+            }
+            _ => None,
+        };
+        let copies: Vec<String> = foreign.iter().filter_map(copy).collect();
+        let kept = if copies.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "; what they wrote is here: {}, until 20 more runs have written or the runs measure more than 200 MB together",
+                copies.join(", ")
+            )
+        };
+        return fail(format!("nothing was taken back, because {}{kept}", why.join(", and ")));
     }
     let damaged =
         |s: &&State| matches!(&s.before, Was::Kept { number, seal } if !seal.holds(&run.join(number.to_string())).unwrap_or(false));

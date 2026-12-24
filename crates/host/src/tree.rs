@@ -108,6 +108,8 @@ pub struct Tree {
     saved: Saved,
     /// The run was stopped, and nothing is written any more.
     closed: bool,
+    /// What the program saw of files that somebody else changed since. A program that was started has nothing to do with it.
+    stale: HashMap<PathBuf, Seal>,
     run: Run,
 }
 
@@ -158,6 +160,7 @@ impl Tree {
             held: vec![],
             saved: Saved::default(),
             closed: false,
+            stale: HashMap::new(),
             run: Run::new(root),
         }
     }
@@ -221,6 +224,7 @@ impl Tree {
         if (self.used.contains(&at) || self.nodes.contains_key(&at)) && !self.base.get(&at).is_none_or(|old| old.agrees(&seal)) {
             return Err(changed(&self.shown(&source)));
         }
+        self.stale.remove(&at);
         self.base.insert(at, seal);
         if self.base.len() > SEEN {
             self.forget();
@@ -479,6 +483,7 @@ impl Tree {
         for path in std::mem::take(&mut self.told) {
             if self.run.lasting && !self.nodes.contains_key(&path) {
                 self.base.remove(&path);
+                self.stale.remove(&path);
             }
         }
         not_taken_back(left)
@@ -492,6 +497,22 @@ impl Tree {
             return done;
         }
         done.and(not_taken_back(self.run.revert(&held)))
+    }
+
+    /// Writes what is pending, so that the program or library that is started next sees it. `started_ended` follows whatever happens.
+    pub fn starts(&mut self) -> Result<(), Error> {
+        let events = self.history.len();
+        self.write_all(true)?;
+        if let Some(edited) = self.run.look_before() {
+            let flushed = self.history[events..].iter().find_map(|e| if let Event::Flush { base, .. } = e { Some(base) } else { None });
+            let seen = |at: &PathBuf| self.base.get(at).or_else(|| flushed.and_then(|base| base.get(at))).cloned();
+            self.stale = edited
+                .iter()
+                .filter_map(|path| seen(&key(path)).filter(|seal| !seal.holds(path).unwrap_or(false)).map(|seal| (key(path), seal)))
+                .collect();
+        }
+        self.base.extend(self.stale.clone());
+        Ok(())
     }
 
     /// The same, and from here on nothing is written.
@@ -582,12 +603,7 @@ impl Tree {
                 _ => None,
             })
             .collect();
-        self.base.retain(|path, _| nodes.contains_key(path) || sources.contains(path));
-    }
-
-    /// Writes what is pending, so that a program that is started sees it.
-    pub fn flush(&mut self) -> Result<(), Error> {
-        self.write_all(true)
+        self.base.retain(|path, _| nodes.contains_key(path) || sources.contains(path) || self.stale.contains_key(path));
     }
 
     /// A started program has ended. What it changed is not a conflict with what was read before.

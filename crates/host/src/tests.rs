@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fs;
 
 mod changes;
+mod late;
 #[cfg(all(target_arch = "x86_64", target_pointer_width = "64", any(windows, target_os = "linux")))]
 mod libraries;
 mod open;
@@ -105,8 +106,11 @@ fn open(root: &Path, change: impl FnOnce(&mut Options)) -> LocalHost {
         ..Default::default()
     };
     change(&mut options);
+    let mut needs = all_needs();
+    // The only one that a run cannot declare without the permission, because it has no names.
+    needs.retain(|need| need.effect != Effect::Window || options.window || options.late);
     let host = LocalHost::new(options).unwrap();
-    host.declare(&all_needs()).unwrap();
+    host.declare(&needs).unwrap();
     host
 }
 
