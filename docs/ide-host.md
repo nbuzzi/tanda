@@ -262,7 +262,7 @@ The screen does its part: the button that has the focus is always "no", a yes ne
 | To write a program into the folder that you run later | It needs the permission to write | The next run asks for whatever else that one declares, unless it is remembered |
 | To flood the window | Limits on what is printed and on unread output of a terminal | |
 | To send signs to a terminal that change its title or the clipboard | The screen turns those off | |
-| To stay alive after the end | Everything it started ends with it | A program that makes itself a service of the system |
+| To stay alive after the end | Everything it started ends with it | A program that makes itself a service of the system. On Linux also one that leaves its session **and** clears its variables, because the engine finds them by a mark there |
 
 **A page: code that got into the window, for example in labctl**
 

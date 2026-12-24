@@ -1,5 +1,5 @@
 //! Starts programs, without a shell in between.
-use crate::programs::{self, Group, Programs};
+use crate::programs::{self, mark_tree, Group, Programs};
 use std::ffi::OsStr;
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
@@ -41,14 +41,15 @@ pub fn run(
     command.args(args).current_dir(root).stdout(Stdio::piped()).stderr(Stdio::piped());
     command.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() });
     prepare(&mut command);
+    let mark = if hold.is_some() { mark_tree(&mut command) } else { 0 };
     let mut child = command.spawn().map_err(|e| fail(format!("cannot start {name}: {e}")))?;
     began();
     let group = match hold {
         Some(programs) => {
-            programs.add(&child);
+            programs.add(&child, mark);
             None
         }
-        None => Some(Group::of(&child, false)),
+        None => Some(Group::of(&child, mark, false)),
     };
     if let (Some(mut pipe), Some(text)) = (child.stdin.take(), input) {
         let text = text.to_string();

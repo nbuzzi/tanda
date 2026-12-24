@@ -79,7 +79,7 @@ fn closing_ends_all_that_runs_in_it() {
         let line = if cfg!(windows) {
             "powershell -NoProfile -Command \"$p = Start-Process ping -ArgumentList '-n 90 127.0.0.1' -WindowStyle Hidden -PassThru; Set-Content pid.txt $p.Id\"\r"
         } else {
-            "nohup setsid sleep 90 >/dev/null 2>&1 & echo $! > pid.txt\r"
+            "(setsid sleep 90 >/dev/null 2>&1 & echo $! > pid.txt)\r"
         };
         write(&window, terminal, line);
         soon("it runs", || number(&place.path("pid.txt")).is_some());

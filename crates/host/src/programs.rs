@@ -3,7 +3,9 @@
 //! On Windows a job object holds them, and the system ends what is in it when the last handle of the job goes away, so also when this process
 //! is killed. Linux has nothing like that. There, a small process is made by `fork` before the first program: it waits for the end of a pipe,
 //! which comes when this process is gone, however it went, and then ends the programs that were noted. It has no part in anything else.
-use std::process::Child;
+//! What belongs to a program is found by its parents, its session, and a mark in its variables: the mark is still there when a program went
+//! into a session of its own and its parent has ended. Only one that also clears its variables gets away.
+use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Mutex, MutexGuard};
 
@@ -12,6 +14,28 @@ use std::sync::{Mutex, MutexGuard};
 pub struct Programs {
     stopped: AtomicBool,
     groups: Mutex<Vec<Group>>,
+}
+
+/// The variable with the mark that all have that belong together
+#[cfg(target_os = "linux")]
+const MARK: &str = "TANDA_TREE";
+
+/// Marks a program that will be started, and all that it starts. The number is for `watch_tree` and `end_tree`. Does nothing where the system
+/// knows by itself what belongs together, or cannot tell.
+pub fn mark_tree(command: &mut Command) -> u64 {
+    #[cfg(target_os = "linux")]
+    {
+        use std::hash::{BuildHasher, Hasher};
+        // Not a secret: it only has to be another one each time.
+        let mark = std::hash::RandomState::new().build_hasher().finish().max(1);
+        command.env(MARK, format!("{mark:016x}"));
+        mark
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = command;
+        0
+    }
 }
 
 /// With more than this, those that ended and left nothing running are forgotten.
@@ -34,8 +58,9 @@ impl Programs {
         self.stopped.load(SeqCst)
     }
 
-    pub(crate) fn add(&self, child: &Child) {
-        let group = Group::of(child, true);
+    /// `mark` is that of `mark_tree`.
+    pub(crate) fn add(&self, child: &Child, mark: u64) {
+        let group = Group::of(child, mark, true);
         let mut groups = self.groups();
         if self.stopped() {
             group.kill();
@@ -92,17 +117,18 @@ pub(crate) fn ended(child: &mut Child) -> std::io::Result<Option<i64>> {
 #[derive(Debug)]
 pub(crate) struct Group {
     id: u32,
+    mark: u64,
     /// It is noted by the watcher, and nobody has waited for it yet.
     held: bool,
 }
 
 #[cfg(unix)]
 impl Group {
-    pub fn of(child: &Child, held: bool) -> Group {
+    pub fn of(child: &Child, mark: u64, held: bool) -> Group {
         if held {
-            watch_tree(child.id(), true);
+            watch_tree(child.id(), mark, true);
         }
-        Group { id: child.id(), held }
+        Group { id: child.id(), mark, held }
     }
 
     pub fn kill(&self) {
@@ -111,7 +137,7 @@ impl Group {
             unsafe { libc::kill(-(self.id as i32), libc::SIGKILL) };
             return;
         }
-        end_tree(self.id);
+        end_tree(self.id, self.mark);
         // SAFETY: waits for a child of ours that was killed. Only a moment: one that hangs in the system stays with the system.
         for _ in 0..200 {
             if unsafe { libc::waitpid(self.id as i32, std::ptr::null_mut(), libc::WNOHANG) } != 0 {
@@ -119,21 +145,22 @@ impl Group {
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        watch_tree(self.id, false);
+        watch_tree(self.id, self.mark, false);
     }
 }
 
 /// Ended leaders are kept until here, because their number names what they left running.
 #[cfg(target_os = "linux")]
 fn forget_ended(groups: &mut Vec<Group>) {
-    let mut busy = std::collections::HashSet::new();
+    let (mut busy, mut marks) = (std::collections::HashSet::new(), std::collections::HashSet::new());
     linux::each(|p| {
         if !p.dead {
             busy.extend([p.id, p.parent, p.group, p.session]);
+            linux::marks(p.id, |mark| marks.insert(mark));
         }
     });
     groups.retain(|group| {
-        let keep = busy.contains(&(group.id as i32));
+        let keep = busy.contains(&(group.id as i32)) || marks.contains(&group.mark);
         if !keep {
             group.kill();
         }
@@ -147,14 +174,14 @@ fn forget_ended(groups: &mut Vec<Group>) {
     groups.retain(Group::busy);
 }
 
-/// Ends the program with this number, all that belong to its session or its group, and all that they started. The caller makes sure that the
+/// Ends the program with this number, all that belong to its session or its group or have its mark, and all that they started. The caller makes sure that the
 /// number is still that of the program: it has not waited for it.
 #[cfg(target_os = "linux")]
-pub fn end_tree(leader: u32) {
-    linux::end(&[leader as i32]);
+pub fn end_tree(leader: u32, mark: u64) {
+    linux::end(&[(leader as i32, mark)]);
 }
 #[cfg(all(unix, not(target_os = "linux")))]
-pub fn end_tree(leader: u32) {
+pub fn end_tree(leader: u32, _: u64) {
     // SAFETY: only sends signals.
     unsafe {
         libc::kill(-(leader as i32), libc::SIGKILL);
@@ -162,15 +189,15 @@ pub fn end_tree(leader: u32) {
     }
 }
 #[cfg(not(unix))]
-pub fn end_tree(_: u32) {}
+pub fn end_tree(_: u32, _: u64) {}
 
 /// Notes a leader of a session, or forgets it: when this process ends without ending it, somebody else does. Only on Linux.
 #[cfg(target_os = "linux")]
-pub fn watch_tree(leader: u32, on: bool) {
-    linux::note(if on { leader as i32 } else { -(leader as i32) });
+pub fn watch_tree(leader: u32, mark: u64, on: bool) {
+    linux::note(if on { leader as i32 } else { -(leader as i32) }, mark);
 }
 #[cfg(not(target_os = "linux"))]
-pub fn watch_tree(_: u32, _: bool) {}
+pub fn watch_tree(_: u32, _: u64, _: bool) {}
 
 /// A part of this runs after `fork` in a process that had several threads. Only system calls are allowed there: nothing here takes memory or
 /// a lock.
@@ -206,18 +233,23 @@ mod linux {
         pub dead: bool,
     }
 
-    pub fn end(leaders: &[i32]) {
+    /// Each leader with its mark
+    pub fn end(leaders: &[(i32, u64)]) {
         let mut set = Set { items: [0; 4096], len: 0 };
-        for leader in leaders.iter().filter(|id| **id > 1) {
+        for (leader, _) in leaders.iter().filter(|(id, _)| *id > 1) {
             set.add(*leader);
         }
         let own = std::process::id() as i32;
-        let ours = |set: &Set, p: &Process| p.id != own && p.id > 1 && [p.id, p.parent, p.group, p.session].iter().any(|n| set.has(*n));
+        let ours = |set: &Set, p: &Process| {
+            let known = |n: &i32| set.has(*n);
+            let marked = || marks(p.id, |mark| leaders.iter().any(|(_, m)| *m == mark));
+            p.id != own && p.id > 1 && ([p.id, p.parent, p.group, p.session].iter().any(known) || !p.dead && marked())
+        };
         // First all of them are found, because who loses its parent cannot be recognized any more.
         let mut more = true;
         while more {
             more = false;
-            each(|p| more |= ours(&set, p) && set.add(p.id));
+            each(|p| more |= !set.has(p.id) && ours(&set, p) && set.add(p.id));
         }
         // Then they are ended, again and again while one of them was faster.
         for _ in 0..50 {
@@ -236,6 +268,56 @@ mod linux {
             // SAFETY: only waits.
             unsafe { libc::usleep(2000) };
         }
+    }
+
+    /// Whether `fits` says yes to the mark in the variables that this process was started with. Those of other users cannot be read.
+    pub fn marks(id: i32, mut fits: impl FnMut(u64) -> bool) -> bool {
+        const NAME: &[u8] = b"TANDA_TREE=";
+        // SAFETY: the buffer is as long as the call is told.
+        unsafe {
+            let Some(file) = open(id, b"/environ") else { return false };
+            let mut buffer = [0u8; 4096];
+            // How much of a variable was seen, and whether it can still be ours
+            let (mut at, mut good, mut mark, mut found) = (0, true, 0u64, false);
+            while !found {
+                let got = libc::read(file, buffer.as_mut_ptr().cast(), buffer.len());
+                let Some(part) = usize::try_from(got).ok().filter(|n| *n > 0).and_then(|n| buffer.get(..n)) else { break };
+                for byte in part {
+                    if *byte == 0 {
+                        found |= good && at == NAME.len() + 16 && fits(mark);
+                        (at, good, mark) = (0, true, 0);
+                        continue;
+                    }
+                    if good {
+                        match (NAME.get(at), (*byte as char).to_digit(16)) {
+                            (Some(letter), _) => good = letter == byte,
+                            (None, Some(digit)) => mark = mark << 4 | u64::from(digit),
+                            _ => good = false,
+                        }
+                    }
+                    at += 1;
+                }
+            }
+            libc::close(file);
+            found
+        }
+    }
+
+    /// Opens a file of a process.
+    unsafe fn open(id: i32, name: &[u8]) -> Option<i32> {
+        let mut path = [0u8; 32];
+        path[..6].copy_from_slice(b"/proc/");
+        let (mut digits, mut n, mut rest) = ([0u8; 10], 0, id);
+        while rest > 0 {
+            digits[n] = b'0' + (rest % 10) as u8;
+            (n, rest) = (n + 1, rest / 10);
+        }
+        for i in 0..n {
+            path[6 + i] = digits[n - 1 - i];
+        }
+        path[6 + n..6 + n + name.len()].copy_from_slice(name);
+        let file = libc::open(path.as_ptr().cast(), libc::O_RDONLY | libc::O_CLOEXEC);
+        (file >= 0).then_some(file)
     }
 
     /// All processes of the system.
@@ -277,21 +359,7 @@ mod linux {
 
     /// `/proc/42/stat`: `42 (name) S parent group session ...`, where the name may have anything in it.
     unsafe fn read(id: i32) -> Option<Process> {
-        let mut path = [0u8; 32];
-        path[..6].copy_from_slice(b"/proc/");
-        let (mut digits, mut n, mut rest) = ([0u8; 10], 0, id);
-        while rest > 0 {
-            digits[n] = b'0' + (rest % 10) as u8;
-            (n, rest) = (n + 1, rest / 10);
-        }
-        for i in 0..n {
-            path[6 + i] = digits[n - 1 - i];
-        }
-        path[6 + n..11 + n].copy_from_slice(b"/stat");
-        let file = libc::open(path.as_ptr().cast(), libc::O_RDONLY | libc::O_CLOEXEC);
-        if file < 0 {
-            return None;
-        }
+        let file = open(id, b"/stat")?;
         let mut text = [0u8; 512];
         let got = libc::read(file, text.as_mut_ptr().cast(), text.len());
         libc::close(file);
@@ -304,13 +372,19 @@ mod linux {
         Some(Process { id, parent: number()?, group: number()?, session: number()?, dead })
     }
 
+    /// The number of a leader, and its mark
+    const NOTE: usize = 12;
+
     /// The end of the pipe that the watcher reads. -1 when there is none: then only the usual end is covered.
-    pub fn note(number: i32) {
+    pub fn note(number: i32, mark: u64) {
         static PIPE: OnceLock<i32> = OnceLock::new();
         let pipe = *PIPE.get_or_init(|| start().unwrap_or(-1));
         if pipe >= 0 {
-            // SAFETY: four bytes are written whole or not at all. When the watcher is gone, SIGPIPE is ignored as in every program in Rust.
-            unsafe { libc::write(pipe, number.to_ne_bytes().as_ptr().cast(), 4) };
+            let mut note = [0u8; NOTE];
+            note[..4].copy_from_slice(&number.to_ne_bytes());
+            note[4..].copy_from_slice(&mark.to_ne_bytes());
+            // SAFETY: so few bytes are written whole or not at all. When the watcher is gone, SIGPIPE is ignored as in every program in Rust.
+            unsafe { libc::write(pipe, note.as_ptr().cast(), NOTE) };
         }
     }
 
@@ -346,29 +420,31 @@ mod linux {
             let low = libc::dup2(pipe, 0);
             let closed = libc::syscall(libc::SYS_close_range, 1u32, u32::MAX, 0u32) == 0;
             if !closed {
-                (1..65536).for_each(|n| drop(libc::close(n)));
+                (1..65536).for_each(|n| _ = libc::close(n));
             }
             low
         };
-        let mut set = Set { items: [0; 4096], len: 0 };
-        let mut number = [0u8; 4];
+        let (mut leaders, mut len) = ([(0i32, 0u64); 4096], 0);
+        let mut note = [0u8; NOTE];
         loop {
-            match libc::read(pipe, number.as_mut_ptr().cast(), 4) {
-                4 => {
-                    let id = i32::from_ne_bytes(number);
-                    if id > 0 {
-                        set.add(id);
-                    } else if let Some(at) = set.items[..set.len].iter().position(|n| *n == -id) {
-                        set.len -= 1;
-                        set.items[at] = set.items[set.len];
+            match libc::read(pipe, note.as_mut_ptr().cast(), NOTE) {
+                12 => {
+                    let id = i32::from_ne_bytes([note[0], note[1], note[2], note[3]]);
+                    let mark = u64::from_ne_bytes([note[4], note[5], note[6], note[7], note[8], note[9], note[10], note[11]]);
+                    if id > 0 && len < leaders.len() {
+                        leaders[len] = (id, mark);
+                        len += 1;
+                    } else if let Some(at) = leaders[..len].iter().position(|l| *l == (-id, mark)) {
+                        len -= 1;
+                        leaders[at] = leaders[len];
                     }
                 }
                 -1 if *libc::__errno_location() == libc::EINTR => {}
                 _ => break,
             }
         }
-        if set.len > 0 {
-            end(&set.items[..set.len]);
+        if len > 0 {
+            end(&leaders[..len]);
         }
         libc::_exit(0)
     }
@@ -388,7 +464,7 @@ unsafe impl Send for Group {}
 #[cfg(windows)]
 impl Group {
     /// `held`: the programs end when the handle is closed, also by the end of this process. Otherwise they go on.
-    pub fn of(child: &Child, held: bool) -> Group {
+    pub fn of(child: &Child, _: u64, held: bool) -> Group {
         use std::os::windows::io::AsRawHandle;
         use windows_sys::Win32::System::JobObjects::*;
         // SAFETY: both handles are open, and `limits` is what this kind of information is. When it fails, because the program has ended
@@ -439,11 +515,11 @@ impl Drop for Group {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
     use std::time::{Duration, Instant};
 
     /// A shell that starts another program, says the number of that one, and waits for it.
-    fn family() -> Child {
+    fn family() -> (Child, u64) {
         let mut command = if cfg!(windows) {
             let mut c = Command::new("powershell");
             let second = "Start-Process ping -ArgumentList '-n 60 127.0.0.1' -WindowStyle Hidden -PassThru";
@@ -463,7 +539,8 @@ mod tests {
                 Ok(())
             });
         }
-        command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap()
+        let mark = mark_tree(&mut command);
+        (command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap(), mark)
     }
 
     fn first_line(child: &mut Child) -> String {
@@ -504,8 +581,8 @@ mod tests {
     #[test]
     fn stopping_ends_what_a_program_started() {
         let programs = Programs::default();
-        let mut child = family();
-        programs.add(&child);
+        let (mut child, mark) = family();
+        programs.add(&child, mark);
         let second = first_line(&mut child).parse().unwrap();
         assert!(alive(second) && alive(child.id()));
         programs.stop();
@@ -518,12 +595,33 @@ mod tests {
         let programs = Programs::default();
         for _ in 0..MANY + 20 {
             let mut child = Command::new(if cfg!(windows) { "whoami" } else { "true" }).stdout(Stdio::null()).spawn().unwrap();
-            programs.add(&child);
+            programs.add(&child, 1);
             while ended(&mut child).unwrap().is_none() {
                 std::thread::sleep(Duration::from_millis(1));
             }
         }
         let left = programs.groups().len();
         assert!(cfg!(all(unix, not(target_os = "linux"))) || left <= 40, "{left}");
+    }
+
+    /// It is in a session of its own, and nobody of its family is left.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn who_lost_its_family_is_found() {
+        let programs = Programs::default();
+        let mut command = Command::new("sh");
+        command.args(["-c", "(setsid sleep 60 >/dev/null 2>&1 & echo $!)"]).stdout(Stdio::piped());
+        let mark = mark_tree(&mut command);
+        let mut child = command.spawn().unwrap();
+        programs.add(&child, mark);
+        let left = first_line(&mut child).parse().unwrap();
+        while ended(&mut child).unwrap().is_none() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(alive(left));
+        forget_ended(&mut programs.groups());
+        assert_eq!(programs.groups().len(), 1);
+        programs.stop();
+        assert!(gone(left));
     }
 }

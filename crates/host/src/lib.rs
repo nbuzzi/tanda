@@ -17,7 +17,7 @@ mod tests;
 mod text;
 mod tree;
 
-pub use programs::{end_tree, watch_tree, Programs};
+pub use programs::{end_tree, mark_tree, watch_tree, Programs};
 pub use store::{CHANGED, NO_RUN, STILL_RUNNING};
 
 use grants::{refused, undeclared, Grants};

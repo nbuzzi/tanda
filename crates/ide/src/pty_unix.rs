@@ -11,6 +11,8 @@ use std::sync::Mutex;
 pub struct Pty {
     ours: OwnedFd,
     shell: u32,
+    /// What the system knows all of its programs by
+    mark: u64,
     /// Still not waited for, so its number is its own.
     alive: Mutex<bool>,
 }
@@ -28,10 +30,10 @@ fn window(columns: u16, rows: u16) -> libc::winsize {
 }
 
 pub fn start(shell: &Shell, place: &Path, columns: u16, rows: u16) -> io::Result<(Pty, File, File)> {
-    let (mut ours, mut theirs) = (-1, -1);
+    let (mut ours, mut theirs, mut size) = (-1, -1, window(columns, rows));
     // SAFETY: the system writes two numbers of open files, which belong to nobody else.
     let (ours, theirs) = unsafe {
-        check(libc::openpty(&mut ours, &mut theirs, std::ptr::null_mut(), std::ptr::null_mut(), &mut window(columns, rows)))?;
+        check(libc::openpty(&mut ours, &mut theirs, std::ptr::null_mut(), std::ptr::null_mut(), &raw mut size))?;
         (OwnedFd::from_raw_fd(ours), OwnedFd::from_raw_fd(theirs))
     };
     for end in [&ours, &theirs] {
@@ -52,10 +54,11 @@ pub fn start(shell: &Shell, place: &Path, columns: u16, rows: u16) -> io::Result
             Ok(())
         });
     }
+    let mark = tanda_host::mark_tree(&mut command);
     let shell = command.spawn()?.id();
-    tanda_host::watch_tree(shell, true);
+    tanda_host::watch_tree(shell, mark, true);
     let (output, input) = (File::from(ours.try_clone()?), File::from(ours.try_clone()?));
-    Ok((Pty { ours, shell, alive: Mutex::new(true) }, output, input))
+    Ok((Pty { ours, shell, mark, alive: Mutex::new(true) }, output, input))
 }
 
 impl Pty {
@@ -75,17 +78,17 @@ impl Pty {
         let status = i64::from(unsafe { info.si_status() });
         let code = if info.si_code == libc::CLD_EXITED { status } else { 128 + status };
         let mut alive = super::lock(&self.alive);
-        tanda_host::end_tree(self.shell);
+        tanda_host::end_tree(self.shell, self.mark);
         // SAFETY: waits for our own child, which has ended.
         unsafe { libc::waitpid(self.shell as i32, std::ptr::null_mut(), 0) };
         *alive = false;
-        tanda_host::watch_tree(self.shell, false);
+        tanda_host::watch_tree(self.shell, self.mark, false);
         Some(code)
     }
 
     pub fn stop(&self) {
         if *super::lock(&self.alive) {
-            tanda_host::end_tree(self.shell);
+            tanda_host::end_tree(self.shell, self.mark);
         }
     }
 
