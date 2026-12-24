@@ -27,6 +27,28 @@ fn says_what_was_expected() {
 }
 
 #[test]
+fn a_pattern_without_let() {
+    one("while Some(x) = xs.pop() { }", "P001 1:15 expected `let` before a pattern, or `==` to compare fix: let ");
+    one("if a { } else if Shape::Circle(r, _) = s { }", "P001 1:38 expected `let` before a pattern");
+    one("if Some((a, Ok(1))) = f() { }", "P001 1:21 expected `let`");
+    assert_eq!(repaired("while Some(x) = xs.pop() { }"), "while let Some(x) = xs.pop() { }");
+    assert_eq!(repaired("if Ok(x) = f(y) { }"), "if let Ok(x) = f(y) { }");
+    // Only what can be a pattern, and stands right after the word
+    for source in [
+        "if Some(x + 1) = y { }",
+        "if a && Some(x) = y { }",
+        "while f(x) = y { }",
+        "if x = Some(1) { }",
+        "match f() { a if Some(b) = a => 1 }",
+    ] {
+        assert!(!errors(source).contains("let"), "{source}\n{}", errors(source));
+    }
+    // `if let` takes one value, so nothing is repaired by itself.
+    let two = errors("if Some(x) = a && b { }");
+    assert!(two.contains("expected `let`") && !two.contains("fix"), "{two}");
+}
+
+#[test]
 fn a_missing_bracket_names_its_line() {
     one("let a = f(1,\n  2;\nlet b = 3;", "P002 2:4 expected `,` or `)`, found `;`. The `(` is from line 1 fix: )");
     one("let a = [1, 2;\nlet b = 3;", "P002 1:14 expected `,` or `]`, found `;`");

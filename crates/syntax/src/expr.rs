@@ -70,6 +70,18 @@ impl<'a> Parser<'a> {
             _ => return Ok(left),
         };
         if self.place.head && op.is_none() {
+            // `if Some(x) = y`: the `let` was forgotten.
+            let i = self.tokens.partition_point(|t| t.span.start < left.span.start);
+            let first = i > 0 && matches!(self.tokens[i - 1].tok, Tok::Word("if" | "while"));
+            if first && takes_apart(&left) {
+                let span = self.span();
+                self.bump();
+                let value = self.expr()?;
+                let diag = Diag::new("P001", span, "expected `let` before a pattern, or `==` to compare");
+                let one = !matches!(value.kind, ExprKind::Binary(BinOp::And | BinOp::Or, ..));
+                let start = Span { start: left.span.start, end: left.span.start };
+                return Err(self.error(if one { diag.fix(start, "let ") } else { diag }));
+            }
             let diag = Diag::new("P001", self.span(), "expected `==` to compare, found `=`").fix(self.span(), "==");
             return Err(self.error(diag));
         }
@@ -713,6 +725,24 @@ impl<'a> Parser<'a> {
         }
         Ok(expr(ExprKind::Assert { cond: Box::new(cond), msg }, self.since(span)))
     }
+}
+
+/// `Some(x)` or `Shape::Circle(r)` where every part can be a pattern too
+fn takes_apart(e: &Expr) -> bool {
+    fn part(e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Name(_) | ExprKind::Int(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Path(..) => true,
+            ExprKind::Tuple(items) => items.iter().all(part),
+            _ => takes_apart(e),
+        }
+    }
+    let ExprKind::Call { func, types, args } = &e.kind else { return false };
+    let case = match &func.kind {
+        ExprKind::Name(name) => matches!(&name[..], "Some" | "Ok" | "Err"),
+        ExprKind::Path(_, case) => case.text.starts_with(|c: char| c.is_ascii_uppercase()),
+        _ => false,
+    };
+    case && types.is_empty() && args.iter().all(part)
 }
 
 fn starts_expr(tok: Tok) -> bool {
