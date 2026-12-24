@@ -44,7 +44,7 @@ needs env("CI")
 - What stands in parentheses is written as text in quotes, because it is checked before the program runs.
 - When `needs` asks for more than the user allows, the program stops before its first statement.
 
-Which builtin has which effect is said for each one in [Builtins](/builtins/). `read`, `files` and `search` read, `write` and `edit` write, `exec` starts programs, and `get` and `post` use the network.
+Which builtin has which effect is said for each one in [Builtins](/builtins/). `read`, `files` and `search` read, `write` and `edit` write, `exec` starts programs, and `get`, `post` and `request` use the network.
 
 ### Paths
 
@@ -136,7 +136,7 @@ stage.tanda
 
 ## Seeing a run before it happens
 
-`tanda plan FILE` runs the program and shows its changes as diffs, and writes nothing. In a plan, `exec` and `post` are refused with R011, because what they do cannot be known without doing it. `get` works.
+`tanda plan FILE` runs the program and shows its changes as diffs, and writes nothing. In a plan, `exec`, `post` and every `request` but GET, HEAD and OPTIONS are refused with R011, because what they do cannot be known without doing it. `get` works.
 
 ```sh
 tanda plan -e 'needs write("a.txt")
@@ -155,7 +155,7 @@ write("a.txt", "one\n")'
 `tanda undo` takes back the last run that wrote files. Called again, it takes back the one before.
 
 - It refuses when a file is no longer as the run left it, and says which one. Then nothing is taken back.
-- It takes back files, and not what started programs did or what `post` sent.
+- It takes back files, and not what started programs did or what `post` and `request` sent.
 - It does not go outside of the project folder.
 - It keeps the last 20 runs, at most 200 MB together, in the folder `.tanda/undo` of the project. A run that is larger than this cannot be taken back, and its output says so.
 

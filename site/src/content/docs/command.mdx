@@ -61,7 +61,7 @@ FROM STDIN
 
 ## tanda plan
 
-Runs the program, shows the value and the changes as unified diffs, and writes nothing. `exec` and `post` are refused, see [Effects](/effects/#seeing-a-run-before-it-happens).
+Runs the program, shows the value and the changes as unified diffs, and writes nothing. `exec`, `post` and a `request` that may change something are refused, see [Effects](/effects/#seeing-a-run-before-it-happens).
 
 ```text title="config.toml"
 port = 80

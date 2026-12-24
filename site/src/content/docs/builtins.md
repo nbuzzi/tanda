@@ -1,12 +1,12 @@
 ---
 title: Builtin functions
-description: All 170 builtin functions and methods, with their types and what they touch.
+description: All 171 builtin functions and methods, with their types and what they touch.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 170. `tanda builtins WORD` finds the same in the terminal.
+This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 171. `tanda builtins WORD` finds the same in the terminal.
 
 `[T].map(fn(T) -> U) -> [U]` is a method: it is called as `xs.map(f)`. `T`, `U`, `K`, `V` and `E` stand for any type. A function without a dot in front can also be called as a method of its first argument: `read(p)` and `p.read()` are the same. A range works wherever a list of Int does.
 
@@ -40,8 +40,9 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-exec"><b>exec</b>(Str, [Str]) <i>-&#62;</i> Out</code> | `exec` | Runs a program and gives its exit code, output and errors. Error R012 when the code is not 0, with what the program said, or when there is no such program. There is no shell, so each argument arrives as it is: `exec("git", ["log", "-1", "--format=%s"]).out.trim()`. |
 | <code id="fn-try_exec"><b>try_exec</b>(Str, [Str]) <i>-&#62;</i> Out</code> | `exec` | Like `exec`, but a code other than 0 is no error: look at `.code`. It is still error R012 when the program is not there. |
 | <code id="fn-exec_in"><b>exec_in</b>(Str, [Str], Str) <i>-&#62;</i> Out</code> | `exec` | Like `exec`, and gives the program a text as its input: `exec_in("sort", ["-u"], "b\na\n").out`. |
-| <code id="fn-get"><b>get</b>(Str) <i>-&#62;</i> Resp</code> | `net` | Asks for an address with HTTP GET. Error R013 when there is no connection within 30 seconds, when the status is 400 or more, and after 10 redirects; error R004 when the answer is not text. The names in `headers` are in small letters: `get(url).headers["content-type"]`. |
+| <code id="fn-get"><b>get</b>(Str) <i>-&#62;</i> Resp</code> | `net` | Asks for an address with HTTP GET. Error R013 when there is no connection within 30 seconds, when the status is 400 or more, after 10 redirects, and when the answer is not text. The names in `headers` are in small letters: `get(url).headers["content-type"]`. |
 | <code id="fn-post"><b>post</b>(Str, Str, &#123;Str: Str&#125;) <i>-&#62;</i> Resp</code> | `net` | Sends a text with HTTP POST and these headers. Without a `content-type` it is sent as plain text, so JSON needs one: `post(url, data.to_json(), {"content-type": "application/json"})`. Errors as in `get`. It is refused in a plan, and nothing can take it back. |
+| <code id="fn-request"><b>request</b>(Str, Str, Str, &#123;Str: Str&#125;) <i>-&#62;</i> Resp</code> | `net` | Sends a request with any of the methods GET, HEAD, POST, PUT, PATCH, DELETE and OPTIONS, written like this; another one is error R013. `""` is no body and `{:}` is no headers. Any status is an answer, also 404 and 500: `request("HEAD", url, "", {:}).status == 404`. Only no connection, no answer within 30 seconds, more than 10 redirects and an answer that is broken or not text are error R013, and one that is too large is R009. A body without a `content-type` is sent as plain text. In a plan only GET, HEAD and OPTIONS work. |
 | <code id="fn-env"><b>env</b>(Str) <i>-&#62;</i> Option&#60;Str&#62;</code> | `env` | The value of a variable of the environment, or None when it is not set. A variable that is set and empty is `Some("")`. |
 | <code id="fn-args"><b>args</b>() <i>-&#62;</i> [Str]</code> | `read` | The texts that stand after `--` on the command line: with `tanda p.tanda -- a.csv 10`, `args()` is `["a.csv", "10"]`. An empty list without them, and always for the tool of the MCP server. A number is read with `args()[1].int()`. |
 | <code id="fn-stdin"><b>stdin</b>() <i>-&#62;</i> Str</code> | `read` | The text of the standard input, all of it: `git log \| tanda p.tanda`. Asked for again it is the same text. Error R010 when nothing is piped in, for a program that came from the standard input itself (`tanda -`), in tests, and for the tool of the MCP server. |

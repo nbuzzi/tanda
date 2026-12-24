@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::str::Chars;
 use std::sync::Arc;
 use tanda_core::value::{Key, Map, MAX_LEVELS};
-use tanda_core::{Error, Value};
+use tanda_core::{clock, Error, Value};
 use yaml_rust2::parser::{Event, Parser, Tag};
 use yaml_rust2::scanner::{Marker, ScanError, TScalarStyle};
 
@@ -156,6 +156,7 @@ impl Reader<'_> {
         }
         for from in &merged {
             if let Value::Map(from) = from {
+                clock::values(from.len());
                 for (key, value) in from.iter() {
                     map.entry(key.clone()).or_insert_with(|| value.clone());
                 }

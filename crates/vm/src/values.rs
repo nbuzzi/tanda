@@ -7,7 +7,7 @@ use std::mem::take;
 use std::sync::{Arc, OnceLock};
 use tanda_core::ast::BinOp;
 use tanda_core::value::{Key, Map, Measure, Record, MAX_LEVELS};
-use tanda_core::{Error, Value};
+use tanda_core::{clock, Error, Value};
 
 /// An error in a box, so that the result of what cannot fail most of the time stays small.
 pub type Fault = Box<Error>;
@@ -134,6 +134,10 @@ pub fn slice(from: &Value, range: &Value) -> Result<Value, Fault> {
         };
         error("R002", format!("{a}..{b} is outside of {what} of {len}{hint}"))
     };
+    if let Value::Str(text) = from {
+        // Where a character is depends on all of them before it.
+        clock::bytes(text.len());
+    }
     let bounds = |len: usize| (0 <= a && a <= b && b <= len as i64).then_some(a as usize..b as usize);
     match from {
         Value::List(items) => Ok(Value::list(items[bounds(items.len()).ok_or_else(|| outside(items.len(), "a list"))?].to_vec())),
@@ -159,6 +163,7 @@ pub fn compare(a: &Value, b: &Value) -> Option<Ordering> {
     match (a, b) {
         (Value::Float(a), Value::Float(b)) => a.partial_cmp(b),
         (Value::List(a), Value::List(b)) | (Value::Tuple(a), Value::Tuple(b)) => {
+            clock::values(a.len().min(b.len()));
             for (a, b) in a.iter().zip(b.iter()) {
                 match compare(a, b) {
                     Some(Ordering::Equal) => {}
@@ -381,7 +386,11 @@ pub fn combine(how: How, list: Arc<Vec<Value>>, keys: Arc<Vec<Value>>) -> Result
                     pairs.sort_unstable();
                     order.iter_mut().zip(pairs).for_each(|(o, (_, i))| *o = i);
                 }
-                None => order.sort_by(|a, b| tanda_std::compare(&keys[*a as usize], &keys[*b as usize])),
+                None => order.sort_by(|a, b| {
+                    // Many short comparisons take long too.
+                    clock::work(1);
+                    tanda_std::compare(&keys[*a as usize], &keys[*b as usize])
+                }),
             }
             let mut items = taken(list);
             Value::list(order.into_iter().map(|i| take_value(&mut items[i as usize])).collect())

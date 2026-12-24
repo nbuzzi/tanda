@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Instant;
 use tanda_core::ast::BinOp;
 use tanda_core::builtins::Cost;
-use tanda_core::{Host, Value};
+use tanda_core::{clock, Host, Value};
 use tanda_std::Lib;
 
 /// Steps between two looks at the clock. SPEC.md, section 7, says what a step is. The count depends only on the program and its data,
@@ -32,6 +32,8 @@ pub struct Vm<'a> {
     rest: u64,
     /// A part of a chain of `+` was too much, and the parts of the chain from this one on are not counted yet.
     owes: bool,
+    /// Behind the last instruction that may take long. When its time is over, this is all that is left to know where that was.
+    at: usize,
     pub text: String,
 }
 
@@ -64,6 +66,7 @@ impl<'a> Vm<'a> {
             left,
             rest: limits.steps - left,
             owes: false,
+            at: 1,
             text: String::new(),
         }
     }
@@ -88,9 +91,22 @@ impl<'a> Vm<'a> {
         self.left = all.min(LOOK);
         self.rest = all - self.left;
         if self.until.is_some_and(|until| Instant::now() >= until) {
-            return Err(error("R009", format!("it took more than {} s", self.limits.seconds)));
+            return Err(self.too_late());
         }
         Ok(())
+    }
+
+    fn too_late(&self) -> Fault {
+        error("R009", format!("it took more than {} s", self.limits.seconds))
+    }
+
+    /// Runs something with this machine, and ends it also when the time is over inside of one instruction.
+    pub fn in_time<T>(&mut self, run: impl FnOnce(&mut Self) -> Result<T, Fault>) -> Result<T, Fault> {
+        clock::within(self.until, || run(self)).unwrap_or_else(|clock::Over| {
+            let mut error = self.too_late();
+            error.span = self.code.spans.get(self.at - 1).copied();
+            Err(error)
+        })
     }
 
     /// When `left` is 0 and one more step is needed.
@@ -352,6 +368,7 @@ impl<'a> Vm<'a> {
                         Op::JumpNeK { a, k, to } => jump!(to, !matches!(*at!(a), Value::Int(x) if x == k as i64)),
                         Op::JumpFloat { test, a, b, to } => jump!(to, test.holds(float!(a).partial_cmp(&float!(b)))),
                         Op::JumpEqConst { free, a, k, to } => {
+                            self.at = pc;
                             let yes = *at!(a) == code.consts[k as usize];
                             if free {
                                 r!(a) = Value::Unit;
@@ -359,6 +376,7 @@ impl<'a> Vm<'a> {
                             jump!(to, yes);
                         }
                         Op::JumpNeConst { free, a, k, to } => {
+                            self.at = pc;
                             let yes = *at!(a) != code.consts[k as usize];
                             if free {
                                 r!(a) = Value::Unit;
@@ -398,6 +416,7 @@ impl<'a> Vm<'a> {
                             }
                         }
                         Op::JumpCmp { to, .. } => {
+                            self.at = pc;
                             let yes = ok!(self.test(op, regs));
                             jump!(to, yes);
                         }
@@ -447,12 +466,18 @@ impl<'a> Vm<'a> {
                         Op::Index { d, a, i } => {
                             r!(d) = match (at!(a), at!(i)) {
                                 (Value::List(items), Value::Int(at)) => items[ok!(position(*at, items.len()))].clone(),
-                                (from, at) => ok!(index(from, at)),
+                                (from, at) => {
+                                    self.at = pc;
+                                    ok!(index(from, at))
+                                }
                             }
                         }
-                        Op::Try { d, to } => trys.push(Handler { frames: frames.len(), d, to: to as usize, save: self.host.savepoint() }),
+                        Op::Try { d, to } => {
+                            trys.push(Handler { frames: frames.len(), d, to: to as usize, save: clock::paused(|| self.host.savepoint()) })
+                        }
                         Op::EndTry => drop(trys.pop()),
                         _ => {
+                            self.at = pc;
                             if let Err(error) = self.other(op, regs) {
                                 break 'fail error;
                             }
@@ -473,7 +498,7 @@ impl<'a> Vm<'a> {
                     Frame { proto, base, .. } = frame;
                 }
             }
-            if let Err(mut worse) = self.host.rollback(handler.save) {
+            if let Err(mut worse) = clock::paused(|| self.host.rollback(handler.save)) {
                 worse.span = worse.span.or(error.span);
                 return Err(worse.into());
             }
@@ -524,17 +549,20 @@ impl<'a> Vm<'a> {
                 let call = &code.calls[call as usize];
                 let Some(Lib::Pure(run)) = call.lib else { return Err(fault("a builtin")) };
                 let args = &regs[start as usize..start as usize + call.args];
+                let price = args.iter().map(weight).sum::<usize>();
+                // It costs nothing when it fails, and has gone through its arguments anyway.
+                self.hurry(price);
                 let value = run(args, &call.types)?;
                 self.fits(&value)?;
                 if call.cost != Cost::Free {
-                    self.pay(args.iter().map(weight).sum::<usize>() + weight(&value))?;
+                    self.pay(price + weight(&value))?;
                 }
                 r!(d) = value;
             }
             Op::Host { d, start, call } => {
                 let call = &code.calls[call as usize];
                 let args = &regs[start as usize..start as usize + call.args];
-                let value = self.host.call(call.builtin.name, args, &call.types)?;
+                let value = clock::paused(|| self.host.call(call.builtin.name, args, &call.types))?;
                 self.fits(&value)?;
                 self.pay(args.iter().map(weight).sum::<usize>() + weight(&value))?;
                 r!(d) = value;
@@ -567,21 +595,21 @@ impl<'a> Vm<'a> {
                 });
                 r!(slot) = root;
                 if let (Ok(_), "json.set") = (&result, call.builtin.name) {
-                    nested(&regs[start as usize + 1], inside(&call.path) + 1, &mut cost)?;
+                    nested(&regs[start as usize + 1], call.above, &mut cost)?;
                 }
-                self.hurry(cost);
+                price += regs[start as usize..start as usize + call.args].iter().map(weight).sum::<usize>();
+                self.hurry(cost + price);
                 let value = result?;
                 if call.cost != Cost::Free {
-                    let args = &regs[start as usize..start as usize + call.args];
-                    self.pay(price + args.iter().map(weight).sum::<usize>() + weight(&value))?;
+                    self.pay(price + weight(&value))?;
                 }
                 r!(d) = value;
             }
             Op::Cost(a) => self.pay(weight(&r!(a)))?,
             Op::Print(a) => {
                 match &r!(a) {
-                    Value::Str(text) => self.host.print(text),
-                    other => self.host.print(&tanda_std::text(other)),
+                    Value::Str(text) => clock::paused(|| self.host.print(text)),
+                    other => clock::paused(|| self.host.print(&tanda_std::text(other))),
                 }
                 self.pay(weight(&r!(a)))?;
             }

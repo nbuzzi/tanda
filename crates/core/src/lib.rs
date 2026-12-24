@@ -1,6 +1,7 @@
 //! What every part of the language shares. It has no logic of its own beyond small helpers.
 pub mod ast;
 pub mod builtins;
+pub mod clock;
 pub mod diag;
 pub mod hir;
 pub mod host;

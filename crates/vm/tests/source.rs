@@ -89,6 +89,32 @@ fn data_is_never_deeper_than_its_limit() {
     assert_eq!(show("let mut j: Json = 1; for i in 0..255 { j = [[0], j]; } 1"), "1");
     assert_eq!(show("let mut j: Json = 1; for i in 0..200 { j = [j, j]; } 1"), "1");
     assert_eq!(show("let mut j: Json = 1; for i in 0..255 { j = [j]; } let mut k: Json = {a: 1}; k[\"a\"] = j; 1"), "1");
+    // What is around data without being data does not count: data of all levels goes into every place of this type.
+    for (start, place) in [
+        ("let mut xs: [Json] = [one];", "xs[0]"),
+        ("let mut m: {Str: Json} = {:};", "m[\"a\"]"),
+        ("let mut m: {Str: [Json]} = {\"a\": [one]};", "m[\"a\"][0]"),
+        ("struct S { xs: [Json] } let mut s = S { xs: [one] };", "s.xs[0]"),
+        ("let mut t: ([Json], Int) = ([one], 1);", "t.0[0]"),
+        ("let mut (xs, n) = ([one], 1);", "xs[0]"),
+        ("let o: Json = {a: 1}; let mut xs = [o];", "xs[0][\"a\"]"),
+        ("let o: Json = [[1]]; let mut xs = [o];", "xs[0][0][0]"),
+    ] {
+        let inside = place.matches("[\"a\"]").count() * usize::from(start.contains("{a: 1}")) + 2 * usize::from(start.contains("[[1"));
+        let put = |levels: usize| {
+            show(&format!("let one: Json = 1; let mut d: Json = 1; for i in 0..{levels} {{ d = [d]; }} {start} {place} = d; 1"))
+        };
+        assert_eq!(put(256 - inside), "1", "{place}");
+        if inside > 0 {
+            assert!(put(257 - inside).starts_with("R009 data nested more than 256 levels"), "{place}");
+        }
+    }
+    let set = |levels: usize| {
+        show(&format!(
+            "let mut d: Json = 1; for i in 0..{levels} {{ d = [d]; }} let o: Json = {{a: 1}}; let mut xs = [o]; xs[0].set(\"b\", d); 1"
+        ))
+    };
+    assert_eq!((set(255).as_str(), &set(256)[..5]), ("1", "R009 "));
 }
 
 /// `Machine` does not check its arguments, and its fast part reads registers without looking. A wrong value may end in an error or a panic,
