@@ -979,8 +979,10 @@ impl<'e> Compiler<'e> {
         let ty = if a.ty == Type::Never { &b.ty } else { &a.ty };
         match (op, ty) {
             (BinOp::Add, Type::Str | Type::Bytes | Type::List(_)) => {
+                // Not `chain(e)`: with a side that never gives a value, `e` has no type of text or list, and would be its own part.
                 let mut parts = vec![];
-                chain(e, &mut parts);
+                chain(a, &mut parts);
+                chain(b, &mut parts);
                 if self.in_place(parts[0], d, &parts[1..]) {
                     return self.append(d, &parts[1..]);
                 }
