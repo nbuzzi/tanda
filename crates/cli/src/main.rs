@@ -12,7 +12,7 @@ use args::{Command, Settings, Source};
 use output::Cut;
 use run::{Failure, Job, Jobs, Problem, Script};
 use std::io::{Read, Write};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tanda_core::{Error, Sources, Span};
 
@@ -96,35 +96,45 @@ fn start(command: Command, mut set: Settings) -> Result<i32, Stop> {
     Ok(0)
 }
 
+/// What `stop` does. There is one for the whole process.
+static STOP: OnceLock<Box<dyn Fn() -> bool + Send + Sync>> = OnceLock::new();
+
+/// Begins the clean end of the process, and does not wait for it. Whoever learns that it has to end calls this and nothing else: Ctrl+C and the
+/// signals, the console, and a window when the session ends. True says that this came before, and that it ends at once now.
+fn stop() -> bool {
+    STOP.get().is_some_and(|stop| stop())
+}
+
 /// What Ctrl+C and the end of the terminal or the session do, instead of ending the process at once. The second time it does end at once,
 /// except when that comes together with the first: `timeout` and a terminal that closes send the same stop twice.
 fn on_stop(f: impl FnOnce() + Send + 'static) {
     const TOGETHER: Duration = Duration::from_secs(1);
     // Not on the thread of the handler, which has to notice the second time. It is there from the beginning, because no system lets a new
     // thread begin while it loads a library.
-    let (stop, stops) = std::sync::mpsc::channel();
+    let (tell, told) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        if stops.recv().is_ok() {
+        if told.recv().is_ok() {
             f();
         }
     });
-    let first = Arc::new(Mutex::new(None::<Instant>));
-    let again = move || {
+    let first = Mutex::new(None::<Instant>);
+    let begin = move || {
         let mut first = first.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(first) = *first {
             return first.elapsed() >= TOGETHER;
         }
         *first = Some(Instant::now());
-        let _ = stop.send(());
+        let _ = tell.send(());
         false
     };
-    #[cfg(windows)]
-    let closed = again.clone();
+    if STOP.set(Box::new(begin)).is_err() {
+        return;
+    }
     #[cfg(unix)]
     let quiet: Vec<_> = [libc::SIGHUP, libc::SIGINT, libc::SIGTERM].into_iter().filter(|signal| ignores(*signal)).collect();
     // Without it the process ends at once, which is the usual behavior.
     let _ = ctrlc::set_handler(move || {
-        if again() {
+        if stop() {
             tanda_host::end_programs();
             leave();
         }
@@ -136,7 +146,7 @@ fn on_stop(f: impl FnOnce() + Send + 'static) {
     }
     // The system asks the last one first.
     #[cfg(windows)]
-    closing::on_close(closed);
+    closing::on_close();
 }
 
 /// Was this process started so that a signal does not end it, as with `nohup` and with `&` in a script? `ctrlc` would undo that.

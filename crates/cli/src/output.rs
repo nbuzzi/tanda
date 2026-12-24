@@ -200,11 +200,20 @@ pub fn stays(stays: &Stays, how: Cut) -> String {
     if !stays.ran.is_empty() {
         out = format!("already ran: {}; what it did is not taken back", stays.ran.join(", "));
     }
+    under(&mut out, &not_closed(stays));
     if !stays.saved.is_empty() {
         under(&mut out, "already saved, and not taken back:");
         under(&mut out, &changes(&stays.saved, false, how));
     }
     out
+}
+
+/// Which libraries a stop could not close, and "" when that is none.
+pub fn not_closed(stays: &Stays) -> String {
+    match stays.not_closed.is_empty() {
+        true => String::new(),
+        false => format!("not closed: {}", stays.not_closed.join(", ")),
+    }
 }
 
 pub fn failed(failure: &Failure) -> String {
@@ -500,7 +509,7 @@ mod tests {
     }
 
     fn some_stays() -> Stays {
-        Stays { ran: vec!["git".into()], saved: vec![edit("a", "edit", 1, 2)] }
+        Stays { ran: vec!["git".into()], saved: vec![edit("a", "edit", 1, 2)], ..Stays::default() }
     }
 
     #[test]
@@ -519,7 +528,9 @@ mod tests {
         assert_eq!(out, "one\n");
         let ran = "already ran: git; what it did is not taken back";
         assert!(error.ends_with(&format!("let x = j.sise;\n{ran}\nalready saved, and not taken back:\n~ a +1 -2")), "{error}");
-        let only = Stays { ran: vec!["git".into()], saved: vec![] };
+        let open = Stays { not_closed: vec!["./a".into(), "./b".into()], ..some_stays() };
+        assert_eq!(stays(&open, Cut::No), format!("{ran}\nnot closed: ./a, ./b\nalready saved, and not taken back:\n~ a +1 -2"));
+        let only = Stays { ran: vec!["git".into()], ..Stays::default() };
         assert_eq!((stays(&only, Cut::No), stays(&Stays::default(), Cut::No)), (ran.into(), String::new()));
     }
 

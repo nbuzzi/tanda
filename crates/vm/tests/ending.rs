@@ -157,6 +157,6 @@ fn a_machine_that_is_kept_closes_nothing() {
         machine.run(&code, &host, &Limits::default()).unwrap();
     }
     assert_eq!((host.said(), host.ends.lock().unwrap().len()), ("a a".into(), 0));
-    host.end(&p.closing, End::Good);
+    host.end(code.closing(), End::Good);
     assert_eq!(host.said(), "a a a_ends");
 }

@@ -122,7 +122,7 @@ Look at it again when real programs write the three lines above often, or forget
 2. `syntax` and `check`: `closing fn`, C011, P001, and an `extern` of the own file that counts as `needs`. The words also in the editor and the colors of the website.
 3. `vm`: `run` and `run_test` call `Host::end()` on the thread of the program, also after a panic. `Machine` and `Caller` do not.
 4. `host`: the mark of each library, where native code can reach it too, the run that a library belongs to, the 3 s in `stop`, and point 5 above. `ffi` has to say when a function is entered, not only when its library is loaded.
-5. `cli`: the line `not closed:`, also in `--json`. `Jobs::exit` stops the runs one after the other today: it has to tell all of them first and then wait once. One function that starts the clean stop, for the window to call later.
+5. `cli`: the line `not closed:`, also with `--json`, where a stop writes to stderr as well. `Jobs::exit` stops the runs one after the other today: it has to tell all of them first and then wait once. One function that starts the clean stop, for the window to call later.
 6. Tests with a library made for them, which notes each call, its thread and what was in a file: every end of the table, two libraries, two runs at once (of two programs, and of the same checked one, where neither closes the library of the other), a function that does not come back, a crash. Closing a console has to be tried on Windows by hand.
 
 Sections 1 and 2 do not need each other. Section 2 is the smaller one, and should be there before `tanda build` fixes the names.

@@ -1,6 +1,6 @@
 //! Libraries of the system, through the real command.
 #[path = "../../../ffi/tests/library/mod.rs"]
-mod library;
+pub mod library;
 
 use super::*;
 

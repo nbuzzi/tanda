@@ -151,7 +151,7 @@ impl<'e> Compiler<'e> {
         let scope = Scope { map: vec![], info: Info::default(), exit: Exit::Ret, trys: 0, loops: vec![] };
         Compiler {
             hir,
-            out: Code::default(),
+            out: Code { closing: hir.closing.iter().map(|c| Arc::new(c.fresh())).collect(), ..Code::default() },
             funcs: vec![None; hir.funcs.len()],
             levels: None,
             queue: vec![],
@@ -1564,7 +1564,11 @@ impl<'e> Compiler<'e> {
     }
 
     fn foreign(&mut self, index: u32, args: &'e [hir::Arg], d: R) {
-        let Some(function) = self.hir.externs.get(index as usize).cloned() else { return self.broken("a function that is not there") };
+        let Some(mut function) = self.hir.externs.get(index as usize).cloned() else { return self.broken("a function that is not there") };
+        if let Some(closing) = &function.closing {
+            let ours = self.out.closing.iter().find(|ours| *ours == closing).cloned();
+            function = Arc::new(tanda_core::Extern { closing: ours, ..(*function).clone() });
+        }
         let start = self.next as R;
         for _ in args {
             self.temp();

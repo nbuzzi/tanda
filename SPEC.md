@@ -251,7 +251,12 @@ when it is called, for the user and the host as well as for the files that it us
   as `./engine.so`, on every system, and the last two are two libraries. `closing` is a word only there. When the library does not have the function, the first
   call of another one is R012.
 - From the moment that another function of the library is entered, the closing call is owed, until the closing one is entered. The machine tells the host when the program is over, on the thread of the program and however it ended, and whether that was a good end (`Host::end`).
-  This costs no steps.
+  This costs no steps. Each run has marks of its own.
+- At the end of a run each library whose closing call is owed gets it, the one that was called first as the last one. This also happens after an error, when the time or the steps are used up, after a stop and after each test, and it has no limit of time.
+  After a good end the pending changes are written first, and they are final after it. After an error or a stop nothing more is written, and files are taken back after the closing.
+- After a stop, all libraries of the run together have 3 s from then on, with the function that is still running. A library that has not come back is not closed: no other thread calls into it. The files are taken back, and the output says `not closed: ./engine`.
+- From its first call until it is closed, a library with a `closing fn` belongs to one run. A call of another run in the same process is R012, `another program is using ./engine`. When the client of the MCP server cancels a run,
+  the library stays with it until it has come back and is closed.
 - A program inside of another one (`tanda-embed`) cannot have a `closing fn`: loading it is R011. Its callers share the library, and only the program around them knows when nobody uses it any more.
 - `GetLastError` of kernel32, right after another call, gives the error of that call.
 - It works on x86-64, on Windows and Linux. Everywhere else a program with `extern` is checked, and a call is R012. So is a library or a function that is not there.
@@ -272,7 +277,7 @@ Written for a reader that pays for every word.
   After an error, `ran` and `saved` are there when they have something: names, and changes as in `changes`.
 - Exit code: 0 well, 1 error while running, 2 refused by the parser or checker, 130 stopped.
 - **A stop** is Ctrl+C or a signal to end (SIGINT, SIGTERM and SIGHUP, unless it was ignored from the start, as with `nohup` and with `&` in a script), and on Windows also Ctrl+Break, closing the console, logging off and shutting down. Programs that were started are stopped, with those that they started, except one that left for a session of its own (`setsid`) on Linux and macOS. What was not saved is
-  taken back, no temporary file stays, and a line on stderr says `tanda: stopped, no file was changed`, or `tanda: stopped` and what stays, as after an error. A second one, from 1 s later on, ends those programs and the process at once: then `tanda undo` takes back what was not finished.
+  taken back, no temporary file stays, and a line on stderr says `tanda: stopped, no file was changed`, or `tanda: stopped` and what stays, as after an error, also with `--json`. After `already ran:` there may be `not closed:` with the libraries of section 5 that did not come back. A second one, from 1 s later on, ends those programs and the process at once: then `tanda undo` takes back what was not finished.
   When `tanda` itself is killed, the programs that it waits for end too: on Windows with all that they started, on Linux only the program itself, and on macOS none.
 
 ## 7. Limits

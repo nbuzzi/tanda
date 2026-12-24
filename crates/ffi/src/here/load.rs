@@ -1,5 +1,5 @@
 //! Finds functions in libraries. What was loaded stays loaded: a library may have started threads, or given out addresses.
-use crate::{fail, identity, Going, Identity, Library, Runs};
+use crate::{fail, identity, Address, Going, Identity, Library, Runs};
 use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasher, Hasher};
@@ -79,7 +79,7 @@ static KNOWN: Mutex<BTreeMap<String, Known>> = Mutex::new(BTreeMap::new());
 static LOADING: Mutex<()> = Mutex::new(());
 
 /// The address of a function when its library is there already, and has not changed since
-fn known(key: &str, library: Library, lib: &str, name: &str) -> Result<Option<usize>, Error> {
+fn known(key: &str, library: Library, lib: &str, name: &str) -> Result<Option<Address>, Error> {
     let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
     let Some(it) = known.get_mut(key) else { return Ok(None) };
     if let (Library::File(path), Some(stamp)) = (library, it.stamp.as_mut()) {
@@ -92,7 +92,7 @@ fn known(key: &str, library: Library, lib: &str, name: &str) -> Result<Option<us
             Err(e) => return Err(unread(lib, e)),
         }
     }
-    Ok(it.functions.get(name).copied())
+    Ok(it.functions.get(name).map(|&function| Address { function, library: it.handle }))
 }
 
 pub fn is_loaded(path: &Path) -> bool {
@@ -119,7 +119,7 @@ fn turn(going: Going) -> Result<MutexGuard<'static, ()>, Error> {
 }
 
 /// The address of a function. The library is loaded the first time, which runs its own code for that.
-pub fn find(library: Library, lib: &str, name: &str, runs: Runs, going: Going) -> Result<usize, Error> {
+pub fn find(library: Library, lib: &str, name: &str, runs: Runs, going: Going) -> Result<Address, Error> {
     let lib = &*whole(lib);
     // A path has a sign that no name has, so the two cannot be mixed up.
     let key = match library {
@@ -149,11 +149,11 @@ pub fn find(library: Library, lib: &str, name: &str, runs: Runs, going: Going) -
             handle
         }
     };
-    let address = system::function(handle, name).ok_or_else(|| fail(format!("{lib} has no function {name:?}")))?;
+    let function = system::function(handle, name).ok_or_else(|| fail(format!("{lib} has no function {name:?}")))?;
     if let Some(known) = all().get_mut(key) {
-        known.functions.insert(name.to_string(), address);
+        known.functions.insert(name.to_string(), function);
     }
-    Ok(address)
+    Ok(Address { function, library: handle })
 }
 
 fn load(library: Library, lib: &str, runs: Runs) -> Result<(usize, Option<Stamp>), Error> {

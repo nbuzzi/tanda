@@ -45,6 +45,8 @@ pub struct Job {
 pub struct Stays {
     /// Programs that were started and libraries that were called
     pub ran: Vec<String>,
+    /// Libraries that did not come back in time after a stop, so that nobody could close them
+    pub not_closed: Vec<String>,
     /// What the program wrote with `save()`
     pub saved: Vec<Change>,
 }
@@ -53,7 +55,7 @@ impl Stays {
     fn of(host: &LocalHost) -> Stays {
         let mut ran = host.started();
         ran.sort();
-        Stays { ran, saved: host.saved() }
+        Stays { ran, not_closed: host.not_closed(), saved: host.saved() }
     }
 }
 
@@ -99,14 +101,18 @@ impl Job {
     /// From here on the program can do nothing outside of itself. The programs that it started are stopped, and what it changed in files
     /// and did not save is taken back. Waits for a run that is already writing its files.
     pub fn stop(&self) -> Result<(), Error> {
+        self.tell();
+        match lock(&self.active).take() {
+            Some(host) => host.stop(),
+            None => Ok(()),
+        }
+    }
+    /// Only the beginning of `stop`: from here on the run comes to its end by itself.
+    fn tell(&self) {
         self.stopped.store(true, SeqCst);
         // The last step may be waiting for another run, and nobody else can tell it.
         if let Some(host) = lock(&self.seen).as_deref() {
             host.interrupt();
-        }
-        match lock(&self.active).take() {
-            Some(host) => host.stop(),
-            None => Ok(()),
         }
     }
     /// What it leaves behind, after `stop`
@@ -139,9 +145,15 @@ impl Jobs {
     /// Stops all of them and ends the process. No other run can begin meanwhile.
     pub fn exit(&self) -> ! {
         let jobs = lock(&self.0);
+        // All together, so that they need the time of the slowest one and not of all.
+        jobs.values().for_each(|job| job.tell());
         for job in jobs.values() {
             if let Err(error) = job.stop() {
                 eprintln!("{error}");
+            }
+            let line = crate::output::not_closed(&job.stays());
+            if !line.is_empty() {
+                eprintln!("{line}");
             }
         }
         crate::leave()

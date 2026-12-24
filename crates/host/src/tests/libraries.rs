@@ -808,6 +808,59 @@ fn a_library_whose_file_is_gone() {
     assert_eq!(call(&p, "nothing").unwrap_err().code, "R012");
 }
 
+/// The files are written before the libraries are closed. When that does not work they are closed all the same, and the run fails.
+#[test]
+fn an_error_at_the_end_of_a_program_is_not_lost() {
+    use tanda_core::{foreign::Closing, End};
+    let begin = |saves: bool| {
+        let p = with_library(|_| {});
+        let closing = Arc::new(Closing::new("./shapes", "nothing", Default::default()));
+        let f = Extern { name: "stack".into(), closing: Some(closing.clone()), ..closing.function() };
+        if saves {
+            p.ok("save", &[]);
+        }
+        // Refused before it enters the library, which stays free
+        p.host.foreign(&f, &mut [Value::Int(1)]).unwrap_err();
+        assert!(p.host.not_closed().is_empty());
+        p.host.foreign(&f, &mut []).unwrap();
+        assert_eq!(p.host.not_closed(), ["./shapes"]);
+        p.ok("edit", &["a", "0", "1"]);
+        p.ok("write", &["b", "1"]);
+        (p, closing)
+    };
+    let is_closed = |p: &Project, closing: &Closing| p.host.not_closed().is_empty() && !closing.is_owed();
+    for saves in [false, true] {
+        let (p, closing) = begin(saves);
+        p.host.end(&[], End::Good);
+        assert!(is_closed(&p, &closing) && p.disk("a") == "1");
+        p.host.commit().unwrap();
+
+        // As `tanda test` ends, and as a program does
+        for test in [false, true] {
+            let (p, closing) = begin(saves);
+            put(&p.root.join("a"), b"2");
+            p.host.end(&[], End::Good);
+            assert!(is_closed(&p, &closing));
+            let e = if test { p.host.take_back().unwrap_err() } else { p.host.commit().unwrap_err() };
+            assert!(e.code == "R010" && e.msg.contains("a was changed by"), "{e}");
+            p.host.take_back().unwrap();
+            assert!(p.disk("a") == "2" && !p.root.join("b").exists());
+        }
+
+        let (p, closing) = begin(saves);
+        p.host.end(&[], End::Failed);
+        assert!(is_closed(&p, &closing) && p.disk("a") == "0");
+        p.host.take_back().unwrap();
+
+        // Nothing is written after a stop, and the library is closed.
+        let (p, closing) = begin(saves);
+        p.host.interrupt();
+        p.host.end(&[], End::Good);
+        assert!(is_closed(&p, &closing) && p.disk("a") == "0");
+        p.host.stop().unwrap();
+    }
+}
+
 /// Its length and its time are what they were.
 #[cfg(unix)]
 #[test]

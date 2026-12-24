@@ -37,7 +37,18 @@ mod here {
 
 /// Where a function begins. It stays there, because no library is ever unloaded.
 #[derive(Debug, Clone, Copy)]
-pub struct Address(#[allow(dead_code)] usize);
+pub struct Address {
+    #[allow(dead_code)]
+    function: usize,
+    library: usize,
+}
+
+impl Address {
+    /// A number for its library, the same one under all of its names
+    pub fn library(&self) -> usize {
+        self.library
+    }
+}
 
 /// A function, and the one that closes its library when that is another one
 #[derive(Debug, Clone, Copy)]
@@ -68,7 +79,7 @@ pub fn find(library: Library, function: &Extern, runs: Runs, going: Going) -> Re
         None => None,
     };
     let function = here::load::find(library, &function.lib, &function.name, runs, going)?;
-    Ok(Found { function: Address(function), closing: closing.map(Address) })
+    Ok(Found { function, closing })
 }
 
 /// Is this file, under any of its names, in the memory of this process as a library?
@@ -86,7 +97,7 @@ pub fn is_loaded(_: &Path) -> bool {
 /// as the only copy of their bytes, also when the call then ends with an error. `Extern::enter` is told right before the function begins.
 #[cfg(all(target_arch = "x86_64", target_pointer_width = "64", any(windows, target_os = "linux")))]
 pub fn enter(address: Address, function: &Extern, args: &mut [Value]) -> Result<Value, Error> {
-    here::words::call(address.0, function, args)
+    here::words::call(address.function, function, args)
 }
 
 /// Both together

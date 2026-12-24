@@ -69,7 +69,7 @@ fn start(program: &hir::Program, main: &hir::Func, host: &dyn Host, limits: &Lim
         if matches!(&result, Ok(Ok(value)) if code.deep && Measure::default().of(value, MAX_RESULT).is_none()) {
             result = Ok(Err(Error::new("R009", format!("the result is nested more than {MAX_RESULT} levels"))));
         }
-        host.end(&program.closing, if matches!(result, Ok(Ok(_))) { End::Good } else { End::Failed });
+        host.end(&code.closing, if matches!(result, Ok(Ok(_))) { End::Good } else { End::Failed });
         (result.unwrap_or_else(|panic| resume_unwind(panic)), machine.steps)
     };
     // Most programs do without a thread of their own, which costs more than running a small one.
@@ -104,6 +104,11 @@ impl Compiled {
     pub fn new(program: &hir::Program) -> Result<Compiled, Error> {
         let code = compile::compile_all(program, MAX_TYPES)?;
         Ok(Compiled { code, params: program.funcs.iter().map(|f| f.types.len()).collect() })
+    }
+
+    /// The libraries that have a `closing fn`, with the marks of all calls of this one. For `Host::end`, after the last call.
+    pub fn closing(&self) -> &[std::sync::Arc<tanda_core::foreign::Closing>] {
+        &self.code.closing
     }
 }
 

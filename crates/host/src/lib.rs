@@ -21,12 +21,13 @@ mod written;
 pub use project::Project;
 
 use grants::{not_allowed, refused, undeclared, Grants, Scope};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
+use tanda_core::foreign::Closing;
 use tanda_core::{Change, Effect, End, Error, Extern, Host, Need, Type, Value};
 use tanda_ffi::{Address, Library};
 use tree::{Bytes, Found, Part, Tree};
@@ -126,6 +127,16 @@ impl Lines {
     }
 }
 
+/// A library with a `closing fn` that was called and is not closed
+#[derive(Clone)]
+struct Open {
+    closing: Arc<Closing>,
+    close: Address,
+}
+
+/// Which run a library belongs to. The number of the library is the one of `Address::library`.
+static OWNERS: Mutex<BTreeMap<usize, u64>> = Mutex::new(BTreeMap::new());
+
 /// How a run is stopped from outside, by Ctrl+C or a client that cancels it.
 #[derive(Default)]
 struct Halt {
@@ -135,7 +146,10 @@ struct Halt {
 
 #[derive(Default)]
 struct HaltState {
-    stopped: bool,
+    /// When it was
+    stopped: Option<Instant>,
+    /// The libraries that belong to this run
+    open: Vec<Open>,
     /// Calls that run a program at this moment
     running: usize,
 }
@@ -152,6 +166,9 @@ impl Drop for Running<'_> {
 
 /// When a run is stopped, the programs that it started get this long to be gone. They are killed, so they need much less.
 const LAST: Duration = Duration::from_secs(10);
+/// And this long is for closing its libraries, all of them together, with the function that still runs. Windows ends a process about 5 s
+/// after its console was closed.
+const CLOSING: Duration = Duration::from_secs(3);
 
 fn stopped() -> Error {
     Error::new("R009", "stopped")
@@ -177,6 +194,10 @@ pub struct LocalHost {
     found: Mutex<(u64, Functions)>,
     /// The function that closes each library that was called
     closers: Mutex<HashMap<Arc<str>, Address>>,
+    /// Which run it is among those of this process
+    number: u64,
+    /// An error of writing at the end of the program, before its libraries were closed
+    unwritten: Mutex<Option<Error>>,
     /// Read once, and the same for every call
     input: OnceLock<Result<Value, Error>>,
 }
@@ -193,6 +214,8 @@ impl LocalHost {
         tree.watch(allowed.lib != Scope::Nothing);
         Ok(LocalHost {
             allowed,
+            number: tree.number(),
+            unwritten: Mutex::default(),
             declared: RwLock::new(Grants::none()),
             tree: RwLock::new(tree),
             start: Instant::now(),
@@ -237,7 +260,7 @@ impl LocalHost {
     /// The time that is left for the run, or None when it has no limit. It is an error when the time is over and when the run was
     /// stopped. Whoever waits for something asks here before, and again every now and then, at least 20 times a second.
     fn left(&self) -> Result<Option<Duration>, Error> {
-        if lock(&self.halt.state).stopped {
+        if lock(&self.halt.state).stopped.is_some() {
             return Err(stopped());
         }
         let Some(end) = *self.end.read().unwrap_or_else(|e| e.into_inner()) else { return Ok(None) };
@@ -255,29 +278,46 @@ impl LocalHost {
 
     /// Takes back what the run changed since the last `save()`, or everything in a test. For the end of a run.
     pub fn take_back(&self) -> Result<(), Error> {
-        self.change().take_back()
+        let done = self.change().take_back();
+        match (lock(&self.unwritten).take(), done) {
+            (Some(e), Err(more)) => Err(Error::new(e.code, format!("{}; {}", e.msg, more.msg))),
+            (Some(e), Ok(())) => Err(e),
+            (None, done) => done,
+        }
     }
 
     /// Stops the run from outside. The programs that it started are stopped, with everything that they started, and then its changes
     /// are taken back as with `take_back`. From here on it starts nothing and writes nothing.
     pub fn stop(&self) -> Result<(), Error> {
-        let mut state = lock(&self.halt.state);
-        state.stopped = true;
-        self.halt.news.notify_all();
+        self.interrupt();
         // A program that does not even go when it is killed must not hold up the end.
-        drop(self.halt.news.wait_timeout_while(state, LAST, |state| state.running > 0));
+        self.wait_after_stop(LAST, |state| state.running > 0);
+        // The thread of the run closes its libraries, and nobody else may do that for it. They may still have files open that are taken back.
+        self.wait_after_stop(CLOSING, |state| !state.open.is_empty());
         self.change().close()
     }
 
     /// The first half of `stop`: what waits in the run gives up, and what is already writing goes on.
     pub fn interrupt(&self) {
-        lock(&self.halt.state).stopped = true;
+        lock(&self.halt.state).stopped.get_or_insert_with(Instant::now);
         self.halt.news.notify_all();
+    }
+
+    /// Waits while `busy`, at most until so long after the stop. Several runs that are stopped together have the same time.
+    fn wait_after_stop(&self, time: Duration, busy: impl FnMut(&mut HaltState) -> bool) {
+        let state = lock(&self.halt.state);
+        let left = time.saturating_sub(state.stopped.map_or(Duration::ZERO, |at| at.elapsed()));
+        drop(self.halt.news.wait_timeout_while(state, left, busy));
+    }
+
+    /// The libraries that have a `closing fn` and are not closed: after `stop`, those that did not come back in time.
+    pub fn not_closed(&self) -> Vec<String> {
+        lock(&self.halt.state).open.iter().map(|open| open.closing.lib.to_string()).collect()
     }
 
     fn running(&self) -> Result<Running<'_>, Error> {
         let mut state = lock(&self.halt.state);
-        if state.stopped {
+        if state.stopped.is_some() {
             return Err(stopped());
         }
         state.running += 1;
@@ -316,7 +356,7 @@ impl LocalHost {
             // A stop wakes it up at once.
             let pause = [left, mine].into_iter().flatten().min().unwrap_or(LAST);
             let state = lock(&self.halt.state);
-            drop(self.halt.news.wait_timeout_while(state, pause, |state| !state.stopped));
+            drop(self.halt.news.wait_timeout_while(state, pause, |state| state.stopped.is_none()));
         }
     }
 
@@ -518,7 +558,7 @@ impl LocalHost {
         let _running = self.running()?;
         let time = self.left()?;
         self.change().flush(&|| self.left().map(drop))?;
-        let limits = exec::Limits { time, stopped: &|| lock(&self.halt.state).stopped };
+        let limits = exec::Limits { time, stopped: &|| lock(&self.halt.state).stopped.is_some() };
         let out = exec::run(&self.root, name, &list, input, limits, || self.starts(name));
         self.change().started_ended();
         written::changed();
@@ -568,9 +608,73 @@ impl LocalHost {
         }
         self.left()?;
         self.change().flush(&|| self.left().map(drop))?;
-        let result = self.function(function).and_then(|address| tanda_ffi::enter(address, function, args));
+        let result = self.function(function).and_then(|address| {
+            self.takes(function, address)?;
+            self.starts(lib);
+            let result = tanda_ffi::enter(address, function, args);
+            // It was the closing one, or the first call was refused before it entered the library.
+            if let Some(closing) = function.closing.as_ref().filter(|closing| !closing.is_owed()) {
+                self.gives_back(closing);
+            }
+            result
+        });
         self.change().started_ended();
         result
+    }
+
+    /// From the first call to its closing, a library with a `closing fn` belongs to one run of this process. Otherwise one run would close it for
+    /// another. This happens under the lock of a stop: whoever stops the run finds here all that has to be closed, and nothing comes after it.
+    fn takes(&self, function: &Extern, address: Address) -> Result<(), Error> {
+        let library = address.library();
+        let mut state = lock(&self.halt.state);
+        if state.stopped.is_some() {
+            return Err(stopped());
+        }
+        let mut owners = lock(&OWNERS);
+        if owners.get(&library).is_some_and(|run| *run != self.number) {
+            return Err(Error::new("R012", format!("another program is using {}", function.lib)));
+        }
+        let Some(closing) = &function.closing else { return Ok(()) };
+        if !state.open.iter().any(|open| Arc::ptr_eq(&open.closing, closing)) {
+            let close = if closes(function) { Some(address) } else { lock(&self.closers).get(&function.lib).copied() };
+            state.open.push(Open { closing: closing.clone(), close: close.ok_or_else(wrong)? });
+            owners.insert(library, self.number);
+        }
+        Ok(())
+    }
+
+    /// The library was closed, or nothing of it was ever entered.
+    fn gives_back(&self, closing: &Arc<Closing>) {
+        let mut state = lock(&self.halt.state);
+        state.open.retain(|open| !Arc::ptr_eq(&open.closing, closing));
+        // A program may have two names for one library, each with a function that closes it.
+        let ours = |library: &usize| state.open.iter().any(|open| open.close.library() == *library);
+        lock(&OWNERS).retain(|library, run| *run != self.number || ours(library));
+        self.halt.news.notify_all();
+    }
+
+    /// On the thread that made the calls, and also after a stop. The one that was called first comes last.
+    fn close_libraries(&self, how: End) {
+        let open = lock(&self.halt.state).open.clone();
+        if open.is_empty() {
+            return;
+        }
+        let going = || self.left().map(drop);
+        // As before each call of a library. After an error or a stop nothing more is written.
+        if how == End::Good && going().is_ok() {
+            if let Err(e) = self.change().flush(&going) {
+                *lock(&self.unwritten) = Some(e);
+            }
+        }
+        let marks: Vec<_> = open.iter().map(|open| open.closing.clone()).collect();
+        for closing in tanda_core::foreign::owed(&marks) {
+            let Some(open) = open.iter().find(|open| Arc::ptr_eq(&open.closing, &closing)) else { continue };
+            // Nobody looks at its result, and it has no arguments that could be wrong.
+            let _ = tanda_ffi::enter(open.close, &closing.function(), &mut []);
+            self.gives_back(&closing);
+        }
+        marks.iter().for_each(|closing| self.gives_back(closing));
+        self.change().started_ended();
     }
 
     /// Finds the function, and looks at its library again only when files have changed.
@@ -578,12 +682,10 @@ impl LocalHost {
         let (lib, now) = (&function.lib, written::changes());
         let known = |(before, found): &(u64, Functions)| found.get(lib)?.get(&function.name).filter(|_| *before == now).copied();
         if let Some(address) = known(&lock(&self.found)) {
-            self.starts(lib);
             return Ok(address);
         }
         // The one that closes a library was found before the first call. What has happened to the file since then changes nothing.
-        let closes = function.closing.as_ref().is_some_and(|c| c.name == function.name);
-        if let Some(address) = lock(&self.closers).get(lib).filter(|_| closes) {
+        if let Some(address) = lock(&self.closers).get(lib).filter(|_| closes(function)) {
             return Ok(*address);
         }
         // Noted before it is loaded, so that a run that is stopped meanwhile names it too.
@@ -620,7 +722,6 @@ impl LocalHost {
         }
         // Loading may take long. After a stop, or when the time is over, nothing of it is called.
         self.left()?;
-        self.starts(lib);
         Ok(found.function)
     }
 
@@ -801,6 +902,10 @@ impl Host for LocalHost {
         if self.options.plan {
             return self.tree().preview();
         }
+        // What could not be written before the libraries were closed. A program that saves would not see it again.
+        if let Some(e) = lock(&self.unwritten).take() {
+            return Err(e);
+        }
         let (changes, note) = self.change().commit(&|| self.left().map(drop))?;
         self.note(note);
         Ok(changes)
@@ -809,10 +914,14 @@ impl Host for LocalHost {
     fn print(&self, line: &str) {
         lock(&self.printed).add(line, &self.options);
     }
-    fn end(&self, _: &[Arc<tanda_core::foreign::Closing>], _: End) {}
+
+    /// The marks are those that came with the calls.
+    fn end(&self, _: &[Arc<Closing>], how: End) {
+        self.close_libraries(how)
+    }
 
     fn going(&self) -> Result<(), Error> {
-        match lock(&self.halt.state).stopped {
+        match lock(&self.halt.state).stopped.is_some() {
             true => Err(stopped()),
             false => Ok(()),
         }
@@ -821,6 +930,8 @@ impl Host for LocalHost {
 
 impl Drop for LocalHost {
     fn drop(&mut self) {
+        // Of a run that nobody told that it was over
+        lock(&OWNERS).retain(|_, run| *run != self.number);
         let tree = self.tree.get_mut().unwrap_or_else(|e| e.into_inner());
         if tree.has_written() {
             if let Err(e) = tree.take_back() {
@@ -865,6 +976,11 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 fn not_text(path: &str, instead: &str) -> Error {
     Error::new("R004", format!("{path} is not text in UTF-8 or UTF-16: {instead}"))
+}
+
+/// Is it the function that closes its library?
+fn closes(function: &Extern) -> bool {
+    function.closing.as_ref().is_some_and(|closing| closing.name == function.name)
 }
 
 /// The checker makes sure that this does not happen.

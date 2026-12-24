@@ -109,7 +109,7 @@ impl Extern {
 }
 
 /// A library that has a `closing fn`, and the mark that says whether that call is owed. Whoever calls its functions sets the mark, a host or
-/// native code, and `Host::end` looks at it.
+/// native code, and `Host::end` looks at it. The one of a checked program is never marked: each run has marks of its own.
 #[derive(Debug)]
 pub struct Closing {
     /// As it was written first
@@ -123,6 +123,10 @@ pub struct Closing {
 impl Closing {
     pub fn new(lib: impl Into<Arc<str>>, name: impl Into<Arc<str>>, span: Span) -> Closing {
         Closing { lib: lib.into(), name: name.into(), span, owed: AtomicU64::new(0) }
+    }
+    /// The same library for another run, where nothing is owed yet
+    pub fn fresh(&self) -> Closing {
+        Closing::new(self.lib.clone(), self.name.clone(), self.span)
     }
     /// A function of the library is about to be entered.
     pub fn owe(&self) {

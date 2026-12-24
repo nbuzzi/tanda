@@ -1,18 +1,29 @@
-//! Builds `shapes.rs`, a library with functions of shapes that no library of the system has, and `slow.rs`. Tests of other crates use them
-//! as well.
+//! Builds `shapes.rs`, a library with functions of shapes that no library of the system has, `slow.rs` and `engine.rs`. Tests of other
+//! crates use them as well.
 #![allow(dead_code)]
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 /// The file of the library, built once in each process.
 pub fn library() -> &'static PathBuf {
-    static LIBRARY: OnceLock<(tempfile::TempDir, PathBuf)> = OnceLock::new();
+    static LIBRARY: Once = OnceLock::new();
+    once(&LIBRARY, "shapes")
+}
+
+/// One with a function that closes it
+pub fn engine() -> &'static PathBuf {
+    static LIBRARY: Once = OnceLock::new();
+    once(&LIBRARY, "engine")
+}
+
+type Once = OnceLock<(tempfile::TempDir, PathBuf)>;
+fn once(library: &'static Once, name: &str) -> &'static PathBuf {
     let make = || {
         let dir = tempfile::tempdir().unwrap();
-        let file = build("shapes", dir.path(), dir.path());
+        let file = build(name, dir.path(), dir.path());
         (dir, file)
     };
-    &LIBRARY.get_or_init(make).1
+    &library.get_or_init(make).1
 }
 
 /// Loading it waits until there is a file `out` in the folder `gate`. It says with a file `in` that it has begun.

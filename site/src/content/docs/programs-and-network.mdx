@@ -219,6 +219,16 @@ extern "libc.so.6" { fn strerror(code: i32) -> cstr; }
 - A path such as `"./engine"` starts at the project folder. Without a dot in the last part it gets the ending of the system, so the same program calls `engine.dll` on Windows and `engine.so` on Linux. The user allows it as `--allow-lib=./engine`, which is that one file. A `..` is only for the beginning, as in `"../lib/engine"`.
 - A program cannot call a library that it has written, copied or moved itself in the same run, nor one beside which it has put another library: that is `R011`. Put it there in a run of its own. Until that run has ended, other runs of the MCP server cannot call it either.
 - A library stays loaded until the process ends. If its file has changed since, a call of a later run in the MCP server is `R012`: start the server again.
+- To say how a library is closed, put `closing` before that function. It has no parameters, and a library has at most one:
+
+  ```tanda
+  extern "./engine" {
+    fn engine_start(size: i32) -> i32;
+    closing fn engine_close();
+  }
+  ```
+
+  When another function of the library was called, Tanda calls it at the end of the program, also after an error, a limit or Ctrl+C, unless the program has done it itself. After a stop the library has 3 seconds to come back. Otherwise it is not closed, and the output says `not closed: ./engine`. Until it is closed, other runs of the MCP server that call it get `R012`.
 - An `extern` of your program counts as its `needs lib(...)`. For the `extern` of a file that comes with `use`, your program has to write it.
 - Pending changes to files are written before a call. After a crash no file is half written, and `tanda undo` takes back what was written.
 - Functions of libraries cannot run inside of `par_map`, and a library cannot call back a function of the program.

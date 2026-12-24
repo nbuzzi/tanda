@@ -556,6 +556,8 @@ pub struct Code {
     pub keys: Vec<Key>,
     pub calls: Vec<CallCode>,
     pub foreign: Vec<ForeignCode>,
+    /// The libraries that have a `closing fn`, with the marks of this run. `foreign` uses the same ones.
+    pub closing: Vec<Arc<tanda_core::foreign::Closing>>,
     pub shapes: Vec<Shape>,
     pub enums: Vec<(Arc<EnumType>, u32, usize)>,
     /// Function, and how many values it captures
