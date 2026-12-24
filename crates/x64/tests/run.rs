@@ -57,39 +57,56 @@ fn programs_of_the_measurement_do_what_the_interpreter_does() {
     }
 }
 
-fn random(seeds: impl Iterator<Item = u64>) {
-    let (mut runs, mut long) = (0, 0);
-    for seed in seeds {
-        let module = random::module(seed);
+/// Runs modules side by side: `make` gives one for a number, and arguments for functions that are exported.
+fn compare_many(make: fn(u64) -> (Module, Vec<(usize, Vec<u64>)>)) {
+    let number = |name: &str| std::env::var(name).ok().map(|n| n.parse::<u64>().expect("a number"));
+    let (first, count) = number("TANDA_SEED").map_or((0, number("TANDA_MODULES").unwrap_or(1500)), |seed| (seed, 1));
+    let one = |seed: u64| {
+        let (module, calls) = make(seed);
         if let Err(e) = verify(&module) {
             panic!("seed {seed}: the module is wrong: {e}\n{}", print(&module));
         }
         let loaded = Loaded::new(tanda_x64::compile(&module));
-        let mut r = random::Random(!seed);
-        for func in 0..module.funcs.len() {
-            for _ in 0..3 {
-                let args = random::arguments(&mut r, &module.funcs[func].params);
-                match compare(&module, &loaded, func, &args) {
-                    Ok(true) => runs += 1,
-                    Ok(false) => long += 1,
-                    Err(e) => panic!("seed {seed}: {e}\n{}", print(&module)),
-                }
-            }
-        }
-    }
-    println!("{runs} runs are the same, {long} were too long");
-    assert!(long * 20 <= runs);
+        let is_done = |(func, args): &(usize, Vec<u64>)| match compare(&module, &loaded, *func, args) {
+            Ok(done) => usize::from(done),
+            Err(e) => panic!("seed {seed}: {e}\n{}", print(&module)),
+        };
+        (calls.iter().map(is_done).sum::<usize>(), calls.len())
+    };
+    let part = |t: u64| (first..first + count).skip(t as usize).step_by(4).map(one).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+    let all: Vec<(usize, usize)> = std::thread::scope(|s| {
+        let parts: Vec<_> = (0..4).map(|t| s.spawn(move || part(t))).collect();
+        parts.into_iter().map(|p| p.join().unwrap()).collect()
+    });
+    let (runs, calls) = all.iter().fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+    println!("{runs} runs are the same, {} were too long", calls - runs);
+    assert!(runs * 20 >= calls * 19);
 }
 
-/// `TANDA_MODULES=200000` tries more, `TANDA_SEED=5` only this one.
+// `TANDA_MODULES=200000` tries more in both of these, `TANDA_SEED=5` only this one.
+
+#[test]
+fn dense_modules_do_what_the_interpreter_does() {
+    compare_many(|seed| {
+        let module = dense::module(seed);
+        let mut r = dense::Random(!seed);
+        let mut calls = Vec::new();
+        for (i, func) in module.funcs.iter().enumerate() {
+            for _ in 0..3 {
+                calls.push((i, dense::arguments(&mut r, &func.params)));
+            }
+        }
+        (module, calls)
+    });
+}
+
+/// Those that the interpreter of the IR is tested with, with other shapes
 #[test]
 fn random_modules_do_what_the_interpreter_does() {
-    let number = |name: &str| std::env::var(name).ok().map(|n| n.parse::<u64>().expect("a number"));
-    if let Some(seed) = number("TANDA_SEED") {
-        return random(seed..seed + 1);
-    }
-    let modules = number("TANDA_MODULES").unwrap_or(2000);
-    std::thread::scope(|s| (0..4).for_each(|t| drop(s.spawn(move || random((t..modules).step_by(4))))));
+    compare_many(|seed| {
+        let made = tanda_ir::random::module(seed, 3 + seed as usize % 25);
+        (made.module, made.args.into_iter().take(3).map(|args| (0, args)).collect())
+    });
 }
 
 /// A frame of many pages, on a stack that the system only makes larger page by page
@@ -194,7 +211,7 @@ fn a_function_value_can_be_called_from_outside() {
 #[test]
 fn the_same_module_gives_the_same_bytes() {
     for seed in 0..50 {
-        let module = random::module(seed);
+        let module = dense::module(seed);
         assert_eq!(tanda_x64::compile(&module), tanda_x64::compile(&module.clone()));
     }
 }

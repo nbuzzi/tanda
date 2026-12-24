@@ -1,6 +1,6 @@
 //! Finished code in memory that can be run: first it is written, and then it can be run and not written any more.
 #![allow(dead_code)]
-pub mod random;
+pub mod dense;
 use std::ptr;
 use tanda_ir::fake::{self, Fake};
 use tanda_ir::interp::Run;
