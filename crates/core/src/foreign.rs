@@ -1,5 +1,6 @@
 //! Functions of the libraries of the system: the types of C that a declaration may use, and what each of them is in the language.
 use crate::{Span, Type};
+use std::borrow::Cow;
 use std::sync::Arc;
 
 /// A type inside of `extern`. Everywhere else its value has one of the types of the language.
@@ -92,11 +93,34 @@ pub struct Extern {
     pub span: Span,
 }
 
-/// The name of a library so that two ways to write one look the same: Windows reads neither the case nor a `.dll` at its end. The host
-/// is stricter where the system is.
+/// What a library ends in: on Windows, Linux and macOS.
+pub const ENDINGS: [&str; 3] = [".dll", ".so", ".dylib"];
+
+/// Is it a path, and not the name of a library of the system?
+pub fn is_path(lib: &str) -> bool {
+    lib.contains('/') || (cfg!(windows) && lib.contains(['\\', ':']))
+}
+
+/// The last part of a path
+fn last(path: &str) -> &str {
+    path.rsplit(|c| c == '/' || (cfg!(windows) && (c == '\\' || c == ':'))).next().unwrap_or("")
+}
+
+/// The one file that a path means: without a dot in its last part it gets the ending of this system. Everything else, also the name of a
+/// library of the system, stays as it is.
+pub fn whole(lib: &str) -> Cow<'_, str> {
+    match is_path(lib) && !last(lib).is_empty() && !last(lib).contains('.') {
+        true => Cow::Owned(format!("{lib}{}", std::env::consts::DLL_SUFFIX)),
+        false => Cow::Borrowed(lib),
+    }
+}
+
+/// The name of a library so that two ways to write one look the same: Windows reads neither the case nor a `.dll` at its end, and which
+/// ending a path gets depends on the system. The host is stricter.
 pub fn plain(lib: &str) -> String {
     let name = lib.replace('\\', "/").to_lowercase();
-    name.strip_suffix(".dll").map(String::from).unwrap_or(name)
+    let known = if name.contains('/') { &ENDINGS[..] } else { &ENDINGS[..1] };
+    known.iter().find_map(|end| name.strip_suffix(end)).map(String::from).unwrap_or(name)
 }
 
 #[cfg(test)]
@@ -111,5 +135,19 @@ mod tests {
         assert_eq!(CType::from_word("usize"), None);
         assert_eq!(CType::Cstr.result().to_string(), "Option<Str>");
         assert_eq!(CType::Cstr.argument(), Type::Str);
+    }
+
+    #[test]
+    fn a_path_gets_the_ending_of_the_system() {
+        let end = std::env::consts::DLL_SUFFIX;
+        for path in ["./engine", "a.b/engine", "../x/libé", "/opt/engine", "./-"] {
+            assert_eq!(whole(path), format!("{path}{end}"));
+        }
+        for as_it_is in ["user32", "libc.so.6", "./engine.dll", "./engine.so", "./engine.", "./engine-1.2", "./.engine", "./", "a/..", ""] {
+            assert_eq!(whole(as_it_is), as_it_is);
+        }
+        assert_eq!(whole(".\\engine").ends_with(end), cfg!(windows));
+        assert_eq!(plain("./Engine.dylib"), plain("./engine"));
+        assert_ne!(plain("libm.so"), plain("libm"));
     }
 }

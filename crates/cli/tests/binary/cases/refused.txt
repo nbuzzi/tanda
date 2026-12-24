@@ -432,13 +432,6 @@ extern "a" { fn f(x: i32) -> i32; }
 C062 3:20 this calls a library inside of par_map, and many libraries belong to one thread: use .map(...) instead of .par_map(...)
 [1, 2].par_map(|x| f(x))
 
-=== C060 a library that is not declared
-extern "user32" { fn GetSystemMetrics(index: i32) -> i32; }
-GetSystemMetrics(0)
---- 2
-C060 2:1 the program uses lib and does not say so: add needs lib("user32") fix: needs lib("user32")
-GetSystemMetrics(0)
-
 === C030 what a library writes into is a variable
 needs lib("a")
 extern "a" { fn f(to: out bytes); }

@@ -87,6 +87,8 @@ enum Event {
         base: HashMap<PathBuf, Seal>,
         entries: Vec<Entry>,
         raws: Vec<Raw>,
+        /// The new files that a system could load as a library
+        libraries: Vec<PathBuf>,
     },
 }
 
@@ -105,6 +107,10 @@ pub struct Tree {
     told: Vec<PathBuf>,
     /// What a `save` did not make final, because it is a test: see `save`
     held: Vec<Entry>,
+    /// The program may call libraries, so the ones that it writes are noted.
+    watch: bool,
+    /// Those of the parts before the last `save`, and those that could not be taken back. Only libraries, so it stays small.
+    libraries: HashSet<PathBuf>,
     saved: Saved,
     /// The run was stopped, and nothing is written any more.
     closed: bool,
@@ -156,6 +162,8 @@ impl Tree {
             floor: 0,
             told: vec![],
             held: vec![],
+            watch: false,
+            libraries: HashSet::new(),
             saved: Saved::default(),
             closed: false,
             run: Run::new(root),
@@ -164,6 +172,16 @@ impl Tree {
 
     pub fn shown(&self, path: &Path) -> String {
         paths::shown(&self.root, path)
+    }
+
+    pub fn watch(&mut self, on: bool) {
+        self.watch = on;
+    }
+
+    /// The keys of all files that this run has put on the disk, that are not taken back, and that a system could load as a library.
+    pub fn libraries(&self) -> Vec<PathBuf> {
+        let last = self.history.iter().filter_map(|e| if let Event::Flush { libraries, .. } = e { Some(libraries) } else { None });
+        self.libraries.iter().chain(last.flatten()).cloned().collect()
     }
 
     /// The path of what the program itself has put or removed there.
@@ -469,9 +487,13 @@ impl Tree {
             match self.history.pop() {
                 Some(Event::Set(at, Some(node))) => drop(self.nodes.insert(at, node)),
                 Some(Event::Set(at, None)) => drop(self.nodes.remove(&at)),
-                Some(Event::Flush { nodes, base, entries, .. }) => {
+                Some(Event::Flush { nodes, base, entries, libraries, .. }) => {
                     (self.nodes, self.base) = (nodes, base);
-                    left.extend(self.run.revert(&entries));
+                    let stays = self.run.revert(&entries);
+                    if !stays.is_empty() {
+                        self.libraries.extend(libraries);
+                    }
+                    left.extend(stays);
                 }
                 None => break,
             }
@@ -507,8 +529,9 @@ impl Tree {
         if hold {
             self.floor = self.savepoint();
             for event in self.history.drain(..) {
-                if let Event::Flush { entries, .. } = event {
+                if let Event::Flush { entries, libraries, .. } = event {
                     self.held.extend(entries);
+                    self.libraries.extend(libraries);
                 }
             }
             return Ok(None);
@@ -523,8 +546,9 @@ impl Tree {
         let written = self.history.len() > before;
         let mut raws = vec![];
         for (i, event) in self.history.drain(..).enumerate() {
-            let Event::Flush { base, entries, raws: more, .. } = event else { continue };
+            let Event::Flush { base, entries, raws: more, libraries, .. } = event else { continue };
             raws.extend(more);
+            self.libraries.extend(libraries);
             if written && i >= before {
                 // Files that the program knows are still protected from being overwritten after someone else changed them.
                 self.base = base;
@@ -607,7 +631,9 @@ impl Tree {
         let entries = self.run.apply(&work)?;
         let (nodes, base) = (std::mem::take(&mut self.nodes), std::mem::take(&mut self.base));
         self.used.clear();
-        self.history.push(Event::Flush { nodes, base, entries, raws });
+        let new = work.put.iter().map(|put| &put.path).filter(|path| self.watch && disk::is_library(path));
+        let libraries = new.map(|path| key(path)).collect();
+        self.history.push(Event::Flush { nodes, base, entries, raws, libraries });
         Ok(())
     }
 

@@ -225,7 +225,7 @@ pub fn word_help(word: &str) -> Option<&'static str> {
         "enum" => "A value that is one of several cases.",
         "fn" => "A function. Its types are written. It sees constants and other functions, and no variable of the top level.",
         "extern" => {
-            "Functions of a library of the system, with the types of C: `extern \"user32\" { fn GetSystemMetrics(index: i32) -> i32; }`."
+            "Functions of a library of the system, with the types of C: `extern \"user32\" { fn GetSystemMetrics(index: i32) -> i32; }`. `\"./engine\"` is `engine.dll` or `engine.so` of the project."
         }
         "test" => "Runs with `tanda test`. What it changes in files is taken back.",
         "let" => "A name for a value. With `mut` it can change.",

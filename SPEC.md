@@ -184,8 +184,6 @@ times, the numbers of each.
 ### Libraries of the system
 
 ```rust
-needs lib("user32")
-
 extern "user32" {
   fn GetSystemMetrics(index: i32) -> i32;
 }
@@ -196,7 +194,8 @@ GetSystemMetrics(0)
 **Allowing a library is allowing everything.** `--allow-lib=user32` lets the program call every function of it, with any arguments, and such code can do all that the user can: no limit of this section holds for it. Nothing can
 check that a declaration is right either. A wrong one can crash `tanda`, change memory of it or give nonsense, as in C. No library is loaded without the option, also not in the MCP server, whose process ends when a library crashes.
 
-`extern "LIBRARY" { fn NAME(name: type, ...) -> type; }` declares functions of a library. They are called by their name like functions of the program, share their names with them, and need `lib("LIBRARY")`. One that has no
+`extern "LIBRARY" { fn NAME(name: type, ...) -> type; }` declares functions of a library. They are called by their name like functions of the program, share their names with them. An `extern` of the program itself counts as its `needs lib("LIBRARY")`
+when it is called, for the user and the host as well as for the files that it uses. For the `extern` of a file that comes with `use`, the program has to write that `needs`: C060. One that has no
 `out bytes` can also be a value: `xs.map(abs)`. The types are those of C, and exist only here:
 
 | Type | In the program | |
@@ -214,7 +213,12 @@ check that a declaration is right either. A wrong one can crash `tanda`, change 
   later through an address that it kept, breaks the program.
 - To read what is behind a Ptr, declare a function that copies it: `fn memcpy(to: out bytes, from: ptr, len: u64) -> ptr;`. To give null where a function takes text, declare that parameter as `ptr`.
 - A name is only looked for in the folders of the system: System32 on Windows, where `user32` and `USER32.dll` are the same, and the usual ones of Linux, where the name is that of the file, such as `"libm.so.6"`. It is never
-  looked for in the project, the current folder or `PATH`. A name with a `/` is a path from the project folder, also in a file that is used, has to be allowed as it is written, and is never searched for.
+  looked for in the project, the current folder or `PATH`.
+- A name with a `/` is a path from the project folder, also in a file that is used, and is never searched for. Without a dot in its last part it gets the ending of the system: `./engine` is `engine.dll` on Windows, `engine.so` on Linux and
+  `engine.dylib` on macOS, and nothing else. With a dot it is the file as it is written.
+- `--allow-lib` takes a path in the same way, and then both are compared letter by letter. So `./engine` allows one file, and `sub/../engine` is not allowed by it. A path never allows a library of the system, nor a name a file.
+- The user allows the library that is there. One that this run has written, copied or moved to its place is R011, also after `save()`, through a link, and when it was loaded before. So is one beside which the run has put another library,
+  because it may load that. What `try` took back does not count, and neither does what a started program or an earlier run did.
 - Pending changes go to the disk before a call, as with `exec`. What a library did stays done after an error, and the output says which ones were called. After a crash every file
   is whole, and `tanda undo` takes back what was written.
 - The limit of time is looked at before a call. It cannot stop a function that does not come back.

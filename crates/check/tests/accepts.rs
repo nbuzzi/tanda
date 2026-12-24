@@ -446,3 +446,16 @@ fn functions_of_libraries() {
     assert_eq!((p.needs[0].effect, &*p.needs[0].scope[0], &*p.externs[0].lib, p.externs.len()), (Effect::Lib, "a", "a", 5));
     assert!(format!("{:?}", p.main.body.kind).contains("Extern(0, [Value("));
 }
+
+/// An `extern` of the program itself says which library it is, so it counts as its `needs`, which the host and the user see.
+#[test]
+fn an_extern_of_the_program_is_its_needs() {
+    let needs = |source: &str| -> Vec<Vec<String>> { ok(source).needs.into_iter().map(|n| n.scope).collect() };
+    let two = "extern \"./a\" { fn f(); fn g(); }\nextern \"b\" { fn h(); }\n";
+    assert_eq!(needs(&format!("{two}f(); g(); h()")), [["./a", "b"]]);
+    assert_eq!(ok(&format!("{two}f()")).needs[0].effect, Effect::Lib);
+    // Only what is called, also through a function
+    assert_eq!(needs(&format!("{two}fn i() {{ h() }}\nfn never() {{ f() }}\ni()")), [["b"]]);
+    assert_eq!(needs(&format!("needs lib(\"c\"), lib(\"b\")\n{two}f(); h()")), [["c", "b", "./a"]]);
+    assert_eq!(needs(&format!("needs lib\n{two}f()")), [[""; 0]]);
+}

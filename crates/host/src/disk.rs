@@ -84,6 +84,17 @@ pub fn look(path: &Path) -> io::Result<Option<Metadata>> {
     }
 }
 
+/// Does this file begin as what a system loads as a library? One that cannot be read may be anything.
+pub fn is_library(path: &Path) -> bool {
+    let mut head = vec![];
+    if File::open(path).and_then(|file| file.take(4).read_to_end(&mut head)).is_err() {
+        return true;
+    }
+    // Windows, Linux, and the kinds of macOS
+    const MAC: [[u8; 4]; 4] = [[0xCF, 0xFA, 0xED, 0xFE], [0xCE, 0xFA, 0xED, 0xFE], [0xCA, 0xFE, 0xBA, 0xBE], [0xCA, 0xFE, 0xBA, 0xBF]];
+    head.starts_with(b"MZ") || head == *b"\x7fELF" || MAC.iter().any(|mac| head == *mac)
+}
+
 /// Nanoseconds since 1970.
 pub fn time(meta: &Metadata) -> u64 {
     meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as u64)

@@ -19,10 +19,7 @@ pub enum Library<'a> {
     File(&'a Path),
 }
 
-/// Is it a path, and not the name of a library of the system?
-pub fn is_path(lib: &str) -> bool {
-    lib.contains('/') || (cfg!(windows) && lib.contains(['\\', ':']))
-}
+pub use tanda_core::foreign::is_path;
 
 fn fail(msg: impl Into<String>) -> Error {
     Error::new("R012", msg)

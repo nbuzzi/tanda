@@ -102,3 +102,46 @@ fn after_a_crash_no_file_is_half_written() {
     assert_eq!(files(), names);
     assert_eq!((get(root, "src/a.rs"), get(root, "b.json")), (get(same.path(), "src/a.rs"), "not json".into()));
 }
+
+/// One name for all systems, written once in the program and once by the user.
+#[test]
+fn a_short_name_fits_every_system() {
+    let dir = project();
+    let file = format!("shapes{}", std::env::consts::DLL_SUFFIX);
+    std::fs::copy(library::library(), dir.path().join(&file)).unwrap();
+    let code = "extern \"./shapes\" { fn same(x: i64) -> i64; }\nsame(5)";
+    for option in ["--allow-lib=./shapes", &format!("--allow-lib=./{file}")] {
+        let done = tanda(dir.path(), &[option, "-e", code]);
+        assert_eq!((done.code, done.out.as_str()), (0, "5\n"), "{}", done.err);
+    }
+    // Whatever shows what the program needs names the library, the file and the option.
+    let want = format!("R011 needs lib(\"./shapes\"), here ./{file}, is more than what the user allowed, and allowing a library is allowing everything; the option --allow-lib=./shapes allows it");
+    for option in ["--root=.", "--plan", "--allow-lib=shapes", "--allow-lib=./other"] {
+        let refused = tanda(dir.path(), &[option, "-e", code]);
+        assert_eq!((refused.code, refused.err.trim_end()), (1, &*want), "{option}");
+    }
+    let json: Json = serde_json::from_str(&tanda(dir.path(), &["--json", "-e", code]).out).unwrap();
+    assert_eq!(format!("R011 {}", json["errors"][0]["msg"].as_str().unwrap()), want);
+    let mut session = Session::start(dir.path(), &[]);
+    let (text, failed) = session.call("tanda", json!({"code": code}));
+    assert_eq!((text.trim_end(), failed), (&*want, true));
+    assert_eq!(session.end(), 0);
+    put(dir.path(), "lib/a.tanda", "extern \"./shapes\" { fn same(x: i64) -> i64; }");
+    let silent = tanda(dir.path(), &["--allow-lib", "-e", "use \"lib/a.tanda\"; same(4)"]);
+    assert!(silent.code == 2 && silent.err.contains("add needs lib(\"./shapes\")"), "{}", silent.err);
+}
+
+/// A program may not make the library that the user allowed. What another run has put there is there.
+#[test]
+fn a_program_does_not_write_its_own_library() {
+    let dir = project();
+    std::fs::copy(library::library(), dir.path().join("evil.bin")).unwrap();
+    let copy = format!("needs write\ncopy(\"evil.bin\", \"shapes{}\");\n", std::env::consts::DLL_SUFFIX);
+    let call = "extern \"./shapes\" { fn same(x: i64) -> i64; }\nsame(5)";
+    let refused = tanda(dir.path(), &["--allow-lib=./shapes", "-e", &format!("{copy}{call}")]);
+    assert!(refused.code == 1 && refused.err.contains("R011") && refused.err.contains("this run has written"), "{}", refused.err);
+    assert!(!refused.err.contains("already ran"), "{}", refused.err);
+    assert_eq!(tanda(dir.path(), &["-e", &copy]).code, 0);
+    let done = tanda(dir.path(), &["--allow-lib=./shapes", "-e", call]);
+    assert_eq!((done.code, done.out.as_str()), (0, "5\n"), "{}", done.err);
+}

@@ -235,7 +235,26 @@ impl Cx<'_> {
         all.extend(&lent);
         all.retain(|u| !is_free(u));
         all.sort_by_key(|u| u.span.start);
+        // An `extern` of the program itself says as much as a `needs lib`, so it counts as one when it is used.
+        let mut own: Vec<String> = vec![];
+        for f in p.externs.iter().filter(|f| self.files.other(f.span).is_none()) {
+            let lib = std::slice::from_ref(&f.lib.0);
+            let before = all.len();
+            all.retain(|u| u.effect != Effect::Lib || u.scope.as_ref().is_none_or(|s| outside(Effect::Lib, s, lib)));
+            if all.len() < before {
+                own.push(f.lib.0.clone());
+            }
+        }
         self.missing(p, &needs, &all);
+        match needs.iter_mut().find(|n| n.effect == Effect::Lib) {
+            _ if own.is_empty() => {}
+            Some(need) if need.scope.is_empty() => {}
+            Some(need) => {
+                own.retain(|lib| !need.scope.contains(lib));
+                need.scope.extend(own);
+            }
+            None => needs.push(Need { effect: Effect::Lib, scope: own }),
+        }
         needs
     }
 

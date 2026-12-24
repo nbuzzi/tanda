@@ -111,3 +111,196 @@ fn not_after_the_time_is_over() {
     let p = with_library(|o| o.seconds = Some(0));
     assert_eq!(same(&p, "./shapes.so").unwrap_err().code, "R009");
 }
+
+/// `shapes` with the ending of this system
+fn here(name: &str) -> String {
+    format!("{name}{}", std::env::consts::DLL_SUFFIX)
+}
+
+fn bytes() -> Vec<u8> {
+    fs::read(library::library()).unwrap()
+}
+
+#[test]
+fn a_path_without_an_ending_is_one_file() {
+    let these = |names: &[&str]| Allow::These(names.iter().map(|n| n.to_string()).collect());
+    let file = here("shapes");
+    let with = |allowed: &[&str]| {
+        let p = Project::with(&[], |o| o.lib = these(allowed));
+        for path in [&*file, "sub/shapes.x", "sub.x/plain"] {
+            put(&p.root.join(path), &bytes());
+        }
+        put(&p.root.join("sub.x").join(&file), &bytes());
+        p
+    };
+    let long = format!("./{file}");
+    for allowed in ["./shapes", &long] {
+        let p = with(&[allowed]);
+        for name in ["./shapes", &long] {
+            assert_eq!(same(&p, name).unwrap(), Value::Int(7), "{allowed} {name}");
+        }
+        let other = if cfg!(windows) { "./shapes.so" } else { "./shapes.dll" };
+        for name in [&*file, "shapes", "./Shapes", "././shapes", "sub/../shapes", other, "./shapes.", "./"] {
+            assert_eq!(same(&p, name).unwrap_err().code, "R011", "{allowed} {name}");
+        }
+    }
+    // A name of the system is no file of the project, whichever side says it.
+    let p = with(&["shapes"]);
+    assert_eq!(same(&p, "./shapes").unwrap_err().code, "R011");
+    assert_eq!(same(&p, "shapes").unwrap_err().code, "R012");
+    // With a dot it is the file as it is written. A dot in a folder is none in the name.
+    let p = with(&["sub/shapes.x", "sub.x/shapes", "sub.x/plain"]);
+    assert_eq!(same(&p, "sub/shapes.x").unwrap(), Value::Int(7));
+    assert_eq!(same(&p, "sub.x/shapes").unwrap(), Value::Int(7));
+    let e = same(&p, "sub.x/plain").unwrap_err();
+    assert!(e.code == "R012" && e.msg.contains(&here("sub.x/plain")), "{e}");
+    // The message says which file it would be.
+    let p = with(&["./other"]);
+    let e = same(&p, "./shapes").unwrap_err();
+    let want = format!("cannot load the library {long}: the user has not allowed it, and allowing a library is allowing everything; the option --allow-lib=./shapes allows it");
+    assert_eq!((e.code, e.msg), ("R011", want));
+}
+
+#[test]
+fn a_library_that_is_not_there_says_what_is() {
+    let p = Project::new(&[]);
+    let msg = |lib: &str| {
+        let e = same(&p, lib).unwrap_err();
+        assert_eq!(e.code, "R012", "{e}");
+        e.msg
+    };
+    let file = here("shapes");
+    assert_eq!(msg("./shapes"), format!("there is no ./{file}"));
+    put(&p.root.join(format!("lib{file}")), &bytes());
+    assert_eq!(
+        msg("./shapes"),
+        format!("there is no ./{file}, but there is ./lib{file}: rename it, because a library is never searched for")
+    );
+    put(&p.root.join(here("engine")), &bytes());
+    let other = if cfg!(windows) { "./engine.so" } else { "./engine.dll" };
+    assert_eq!(
+        msg(other),
+        format!("there is no {other}, but there is ./{}: write ./engine, which is the right file on every system", here("engine"))
+    );
+}
+
+/// Every way of a run to put a file where the user has allowed one
+#[test]
+fn a_library_that_the_run_has_written_is_not_called() {
+    let file = here("shapes");
+    let evil = {
+        let mut evil = bytes();
+        evil.push(0);
+        evil
+    };
+    let project = || {
+        let p = Project::new(&[("notes", "n")]);
+        put(&p.root.join(&file), &bytes());
+        put(&p.root.join("store/evil.bin"), &evil);
+        put(&p.root.join("bad").join(&file), &evil);
+        p
+    };
+    #[track_caller]
+    fn refused(p: &Project, lib: &str) {
+        let e = same(p, lib).unwrap_err();
+        assert!(e.code == "R011" && e.msg.contains("this run has written"), "{lib}: {e}");
+    }
+    let write = |p: &Project, to: &str| p.host.call("write_bytes", &[Value::str(to), Value::Bytes(Arc::new(evil.clone()))], &[]).unwrap();
+
+    let p = project();
+    assert_eq!(same(&p, "./shapes").unwrap(), Value::Int(7));
+    // It is loaded already, and still the file is another one now.
+    write(&p, &file);
+    refused(&p, "./shapes");
+    refused(&p, &format!("./{file}"));
+    refused(&p, p.root.join("shapes").to_str().unwrap());
+    refused(&p, "store/../shapes");
+    if cfg!(windows) {
+        refused(&p, "./SHAPES");
+        refused(&p, ".\\shapes");
+    }
+    // Once it is taken back, it is the one that was there.
+    p.host.rollback(0).unwrap();
+    assert_eq!(same(&p, "./shapes").unwrap(), Value::Int(7));
+
+    let p = project();
+    p.ok("copy", &["store/evil.bin", &file]);
+    refused(&p, "./shapes");
+
+    let p = project();
+    p.ok("remove", &[&file]);
+    p.ok("rename", &["store/evil.bin", &file]);
+    refused(&p, "./shapes");
+
+    // The folder comes with everything in it.
+    let p = project();
+    p.ok("rename", &["bad", "new"]);
+    refused(&p, "new/shapes");
+    let p = project();
+    p.ok("rename", &["bad", "a/b/new"]);
+    same(&p, "./shapes").unwrap();
+    refused(&p, "a/b/new/shapes");
+
+    // `save` ends nothing here, nor does what comes after it.
+    let p = project();
+    p.ok("copy", &["store/evil.bin", "new/shapes.x"]);
+    p.ok("save", &[]);
+    p.ok("write", &["notes", "2"]);
+    p.ok("save", &[]);
+    p.host.rollback(0).unwrap();
+    refused(&p, "new/shapes.x");
+    // In a test nothing is final, and it is there all the same.
+    let p = Project::with(&[], |o| o.hold = true);
+    write(&p, "new/shapes.x");
+    p.ok("save", &[]);
+    refused(&p, "new/shapes.x");
+
+    // With text, in steps: in the end the file begins as a library does.
+    let p = Project::new(&[("b.x", "Z")]);
+    p.ok("write", &["a.x", "M"]);
+    p.ok("append", &["a.x", "Z"]);
+    refused(&p, "./a.x");
+    p.ok("edit", &["b.x", "Z", "MZ"]);
+    refused(&p, "./b.x");
+    p.ok("patch", &["--- /dev/null\n+++ b/c.x\n@@ -0,0 +1 @@\n+MZ\n"]);
+    refused(&p, "./c.x");
+
+    // The library may load what stands beside it.
+    let p = project();
+    write(&p, &here("helper"));
+    let e = same(&p, "./shapes").unwrap_err();
+    assert!(e.code == "R011" && e.msg.contains(&here("helper")) && e.msg.contains("beside"), "{e}");
+    // Other files do no harm, and neither does a library in another folder.
+    let p = project();
+    p.ok("write", &["notes", "2"]);
+    write(&p, "else/helper.x");
+    assert_eq!(same(&p, "./shapes").unwrap(), Value::Int(7));
+    // What a run before this one has written is there, as the user sees it.
+    let mut p = project();
+    write(&p, &file);
+    p.commit();
+    p.again(|_| {});
+    assert_eq!(same(&p, "./shapes").unwrap(), Value::Int(7));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_hides_no_library_that_the_run_has_written() {
+    let p = Project::new(&[]);
+    let evil = Value::Bytes(Arc::new(bytes()));
+    std::os::unix::fs::symlink("data/real.x", p.root.join("shapes.so")).unwrap();
+    std::os::unix::fs::symlink("data", p.root.join("folder")).unwrap();
+    put(&p.root.join("data/real.x"), &bytes());
+    assert_eq!(same(&p, "./shapes").unwrap(), Value::Int(7));
+    p.host.call("write_bytes", &[Value::str("data/other.x"), evil.clone()], &[]).unwrap();
+    // Beside the file that the link leads to, where it is looked for as well
+    for lib in ["./shapes", "folder/other.x", "folder/real.x"] {
+        assert_eq!(same(&p, lib).unwrap_err().code, "R011", "{lib}");
+    }
+    p.host.rollback(0).unwrap();
+    // The link goes away, and a folder of the program takes its place.
+    p.ok("remove", &["folder"]);
+    p.host.call("write_bytes", &[Value::str("folder/real.x"), evil], &[]).unwrap();
+    assert_eq!(same(&p, "folder/real.x").unwrap_err().code, "R011");
+    assert_eq!(same(&p, "data/real.x").unwrap(), Value::Int(7));
+}

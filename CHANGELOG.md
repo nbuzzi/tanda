@@ -34,3 +34,6 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - `wait(seconds)` does nothing for so long, also under the name `sleep`.
 - Ctrl+C and the other ways to stop a run also stop the programs that it started, and say what stays. A second Ctrl+C ends at once. On Windows this holds for closing the console too. A call of the MCP server that is cancelled ends, also when it is in a loop.
 - For programs in Rust: `Limits::seconds` is an `Option`, where `None` is no limit, and `Host` has `going`, which a host can use to end a program. **Breaking:** write `seconds: Some(5)`.
+- A library of the project has one name on every system: `extern "./engine"` is `engine.dll` on Windows and `engine.so` on Linux, also in `--allow-lib=./engine`. **Breaking:** a library whose file has no ending cannot be called any more. Rename it.
+- `needs lib(...)` is not needed for an `extern` of the program itself. For one of a file that comes with `use` it still is.
+- **Breaking:** a library that the same run has written, copied or moved to its place is R011, and so is one beside which the run has put another library. Put it there in a run of its own.

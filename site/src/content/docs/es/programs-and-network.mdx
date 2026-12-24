@@ -14,7 +14,7 @@ Un programa *declara* lo que toca con `needs`. El usuario lo *permite* al inicia
 | `needs exec("git")` | `--allow-exec=git` |
 | `needs net("api.github.com")` | `--allow-net=api.github.com` |
 | `needs env("CI")` | `--allow-env=CI` |
-| `needs lib("user32")` | `--allow-lib=user32` |
+| `extern "user32" { ... }` | `--allow-lib=user32` |
 
 Cuando falta la declaración, el programa se rechaza antes de ejecutarse, y el mensaje trae la línea que hay que agregar. Cuando el usuario no lo permitió, el programa se detiene con `R011`, y nada
 en el programa puede cambiar eso.
@@ -173,8 +173,6 @@ Un resultado que ve tu agente entra en su contexto, y quizás en un log. No devu
 Un programa puede llamar a las funciones de una biblioteca de Windows o de Linux. Las declara con los tipos de C:
 
 ```tanda check
-needs lib("user32"), lib("kernel32")
-
 extern "user32" {
   fn GetSystemMetrics(index: i32) -> i32;
 }
@@ -199,8 +197,6 @@ cualquier cosa, como en C. Sin `--allow-lib` no se carga ninguna biblioteca, tam
 En Linux el nombre es el del archivo:
 
 ```tanda check
-needs lib("libm.so.6"), lib("libc.so.6")
-
 extern "libm.so.6" { fn hypot(x: f64, y: f64) -> f64; }
 extern "libc.so.6" { fn strerror(code: i32) -> cstr; }
 
@@ -219,7 +215,10 @@ extern "libc.so.6" { fn strerror(code: i32) -> cstr; }
 
 - La biblioteca no sabe cuánto miden tus bytes. Dale el largo en otro parámetro y hacé el buffer bastante grande: `"\0".repeat(256).bytes()`.
 - Para leer lo que hay detrás de un Ptr, declará una función que lo copie, como `fn memcpy(to: out bytes, from: ptr, len: u64) -> ptr;`.
-- Un nombre se busca solo en las carpetas del sistema. Una ruta como `"./tool.so"` empieza en la carpeta del proyecto, y el usuario la permite tal como está escrita.
+- Un nombre se busca solo en las carpetas del sistema.
+- Una ruta como `"./engine"` empieza en la carpeta del proyecto. Si la última parte no tiene punto, recibe la terminación del sistema, así que el mismo programa llama a `engine.dll` en Windows y a `engine.so` en Linux. El usuario la permite con `--allow-lib=./engine`, que es ese único archivo.
+- Un programa no puede llamar a una biblioteca que él mismo escribió, copió o movió en la misma ejecución, ni a una junto a la que puso otra biblioteca: eso es `R011`. Ponela ahí en una ejecución aparte.
+- Un `extern` de tu programa cuenta como su `needs lib(...)`. Para el `extern` de un archivo que viene con `use`, tu programa tiene que escribirlo.
 - Los cambios pendientes en archivos se escriben antes de una llamada. Después de una caída ningún archivo queda a medio escribir, y `tanda undo` deshace lo escrito.
 - Las funciones de bibliotecas no se pueden ejecutar dentro de `par_map`, y una biblioteca no puede llamar a una función del programa.
 - Hace falta un procesador x86-64. En los demás, una llamada termina con `R012`.

@@ -121,7 +121,7 @@ f"{changed.len()} files, {repo.stargazers_count.int()} stars"
 No shell: the arguments are a list. `exec` fails when the exit code is not 0, `try_exec` gives it in `code`. Both have `out` and `err`. Changes made before are on disk when the program starts, and are
 taken back if yours fails later; what the started program did is not. The user has to allow programs, hosts and variables (`--allow-exec=git`).
 
-Functions of system libraries, with `--allow-lib`: `needs lib("user32")` and `extern "user32" { fn GetSystemMetrics(index: i32) -> i32; }`. Types: `i8`-`i64 u8`-`u64 f32 f64 bool ptr cstr wstr`, `in bytes`, and
+Functions of libraries, with `--allow-lib=user32`: `extern "user32" { fn GetSystemMetrics(index: i32) -> i32; }`. `extern "./engine"` is `engine.dll` or `engine.so` of the project. Types: `i8`-`i64 u8`-`u64 f32 f64 bool ptr cstr wstr`, `in bytes`, and
 `out bytes` for a `let mut` buffer. A result `cstr` or `wstr` is an Option. On Linux the name is that of the file, `"libm.so.6"`. A wrong declaration crashes the program.
 
 ## Loops, maps, enums, tests

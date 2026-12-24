@@ -1,7 +1,9 @@
 //! Finds functions in libraries. What was loaded stays loaded: a library may have started threads, or given out addresses.
 use crate::{fail, Library};
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::{Mutex, PoisonError};
+use tanda_core::foreign::{whole, ENDINGS};
 use tanda_core::{Error, Extern};
 
 #[derive(Default)]
@@ -14,7 +16,7 @@ struct Known {
 /// The address of a function. The library is loaded the first time, which runs its own code for that.
 pub fn find(library: Library, function: &Extern, start: impl FnOnce()) -> Result<usize, Error> {
     static KNOWN: Mutex<Option<HashMap<String, Known>>> = Mutex::new(None);
-    let (lib, name) = (&*function.lib, &*function.name);
+    let (lib, name) = (&*whole(&function.lib), &*function.name);
     // A path has a sign that no name has, so the two cannot be mixed up.
     let key = match library {
         Library::Name(name) => name,
@@ -32,7 +34,14 @@ pub fn find(library: Library, function: &Extern, start: impl FnOnce()) -> Result
     }
     let handle = match known.get(key) {
         Some(k) => k.handle,
-        None => system::load(library, lib)?,
+        None => match library {
+            Library::File(path) if !path.exists() => return Err(absent(path, lib)),
+            // Windows would open a file without the dot, and perhaps give it another ending.
+            Library::File(_) if cfg!(windows) && lib.ends_with(['.', ' ']) => {
+                return Err(fail(format!("{lib} ends in a dot or space, which Windows drops")))
+            }
+            _ => system::load(library, lib)?,
+        },
     };
     start();
     let entry = known.entry(key.to_string()).or_default();
@@ -40,6 +49,27 @@ pub fn find(library: Library, function: &Extern, start: impl FnOnce()) -> Result
     let address = system::function(handle, name).ok_or_else(|| fail(format!("{lib} has no function {name:?}")))?;
     entry.functions.insert(name.to_string(), address);
     Ok(address)
+}
+
+/// Nothing is there, and nothing else is taken instead. But it can be said.
+fn absent(path: &Path, shown: &str) -> Error {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let near = |name: &str| (path.with_file_name(name).is_file(), format!("{}{name}", &shown[..shown.len() - tail(shown)]));
+    if let (true, other) = near(&format!("lib{name}")) {
+        return fail(format!("there is no {shown}, but there is {other}: rename it, because a library is never searched for"));
+    }
+    if let Some(stem) = ENDINGS.iter().find_map(|end| name.strip_suffix(end)).filter(|s| !s.is_empty() && !s.contains('.')) {
+        if let (true, other) = near(&format!("{stem}{}", std::env::consts::DLL_SUFFIX)) {
+            let short = near(stem).1;
+            return fail(format!("there is no {shown}, but there is {other}: write {short}, which is the right file on every system"));
+        }
+    }
+    fail(format!("there is no {shown}"))
+}
+
+/// The length of the last part of a path as it was written
+fn tail(shown: &str) -> usize {
+    shown.len() - shown.rfind(|c| c == '/' || (cfg!(windows) && c == '\\')).map_or(0, |at| at + 1)
 }
 
 #[cfg(windows)]

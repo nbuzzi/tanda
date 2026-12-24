@@ -113,3 +113,23 @@ fn a_contract_knows_what_another_file_touches() {
     let e = wrong("fn g(x: Int)\n  requires seen()\n{ }", "fn seen() -> Bool { exists(\"a\") }");
     assert!(e.starts_with("C061 3:12 a contract may not call seen"), "{e}");
 }
+
+#[test]
+fn the_library_of_a_used_file_is_declared_by_the_program() {
+    let lib = "extern \"./engine\" { fn start(); }\nfn go() { start() }";
+    let want = "C060 1:5 lib/a.tanda uses lib, and the program does not say so: add needs lib(\"./engine\") fix: needs lib(\"./engine\")\n";
+    assert_eq!(wrong("go()", lib), want);
+    // The place that counts is the `extern`, and not the call.
+    assert!(wrong("start()", lib).contains("C060") && wrong("start()", lib).contains("lib(\"./engine\")"));
+    let said = format!("needs lib(\"./engine\")\n{lib}");
+    assert_eq!(wrong("go()", &said), want);
+    let wide = format!("needs lib\n{lib}");
+    assert!(wrong("extern \"./engine\" { fn stop(); }\ngo()", &wide).contains("add needs lib fix"));
+    assert!(wrong("extern \"./other\" { fn stop(); }\ngo(); stop()", lib).contains("lib(\"./engine\")"));
+    for main in ["needs lib(\"./engine\")\ngo()", "needs lib\ngo()", "needs lib(\"./engine.so\")\ngo()"] {
+        fine(main, lib);
+    }
+    // The program names the same library itself.
+    let both = fine("extern \"./engine\" { fn stop(); }\ngo()", &said);
+    assert_eq!(both.needs[0].scope, ["./engine"]);
+}

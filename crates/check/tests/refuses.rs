@@ -312,11 +312,6 @@ const LIB: &str =
 #[test]
 fn libraries() {
     let with = |rest: &str, parts: &[&str]| has(&format!("{LIB}{rest}"), parts);
-    // Its permission
-    let source = "extern \"user32\" { fn f(); }\nf()";
-    has(source, &["C060", "needs lib(\"user32\")", "fix: needs lib(\"user32\")\n"]);
-    assert!(fixed(source).starts_with("needs lib(\"user32\")\n"));
-    has("needs lib(\"b\")\nextern \"a\" { fn f(); }\nf()", &["C060", "a is not in needs lib(\"b\")", "fix: lib(\"b\", \"a\")"]);
     has("needs libs(\"b\")\n1", &["C010", "fix: lib"]);
     // Names
     has("extern \"a\" { fn f(); fn f(); }\n1", &["C011", "f is defined twice"]);

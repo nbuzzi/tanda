@@ -37,13 +37,14 @@ needs env("CI")
 | `exec` | programs | names, such as `"git"` | `--allow-exec=git` |
 | `net` | HTTP | hosts, such as `"api.github.com"` | `--allow-net=api.github.com` |
 | `env` | variables of the environment | names | `--allow-env=CI` |
-| `lib` | libraries of the system | names, such as `"user32"`, or paths | `--allow-lib=user32` |
+| `lib` | libraries of the system | names, such as `"user32"`, or paths, such as `"./engine"` | `--allow-lib=user32` |
 
 - `needs` stands at the top level, and may stand several times. All of them add up.
 - A word without parentheses covers everything of its kind that the user allows. The message of C060 proposes that form when a path or name is only known while the program runs.
 - Reading inside of the project needs no `needs`.
 - What stands in parentheses is written as text in quotes, because it is checked before the program runs.
 - The `needs` of a file that is taken in with `use` gives nothing by itself: your program has to declare the same or more. C060 brings the line.
+- An `extern` of your program counts as its `needs lib(...)`. Only the one of a file that is taken in with `use` has to be declared.
 - When `needs` asks for more than the user allows, the program stops before its first statement.
 
 Which builtin has which effect is said for each one in [Builtins](/builtins/). `read`, `files` and `search` read, `write` and `edit` write, `exec` starts programs, and `get`, `post` and `request` use the network.

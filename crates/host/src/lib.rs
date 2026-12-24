@@ -19,7 +19,7 @@ mod tree;
 
 pub use project::Project;
 
-use grants::{not_allowed, refused, undeclared, Grants};
+use grants::{not_allowed, refused, undeclared, Grants, Scope};
 use std::collections::VecDeque;
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
@@ -509,6 +509,29 @@ impl LocalHost {
         Ok(record("Out", vec![Value::Int(out.code), Value::str(out.out), Value::str(out.err)]))
     }
 
+    /// The user allowed the library that was there, and not one that the program makes itself. The library may load others from its own
+    /// folder, so those count as well.
+    fn not_ours(&self, file: &str) -> Result<(), Error> {
+        let made = self.tree().libraries();
+        if made.is_empty() {
+            return Ok(());
+        }
+        let place = |follow| paths::resolve(&self.root, file, follow, &|_| None).map_err(|e| Error::new("R012", e.msg));
+        // The file itself, and the link that may lead to it
+        let places = [place(true)?, place(false)?].map(|path| paths::key(&path));
+        let why = "and the user allowed what was there before. Another run may call it";
+        if made.iter().any(|path| places.contains(path)) {
+            return Err(refused(format!("cannot load the library {file}: this run has written it, {why}")));
+        }
+        match made.iter().find(|path| places.iter().any(|place| place.parent() == path.parent())) {
+            Some(other) => {
+                let other = self.shown(other);
+                Err(refused(format!("cannot load the library {file}: this run has written {other} beside it, which it may load, {why}")))
+            }
+            None => Ok(()),
+        }
+    }
+
     /// The clock cannot stop a function of a library, so it is only looked at before.
     fn library(&self, function: &Extern, args: &mut [Value]) -> Result<Value, Error> {
         let lib = &*function.lib;
@@ -521,9 +544,13 @@ impl LocalHost {
         }
         self.left()?;
         self.change().flush()?;
-        let path = self.root.join(lib);
-        let library = if tanda_ffi::is_path(lib) { Library::File(&path) } else { Library::Name(lib) };
-        let result = tanda_ffi::call(library, function, args, || self.starts(lib));
+        let result = if tanda_ffi::is_path(lib) {
+            let file = tanda_core::foreign::whole(lib);
+            let path = self.root.join(&*file);
+            self.not_ours(&file).and_then(|()| tanda_ffi::call(Library::File(&path), function, args, || self.starts(lib)))
+        } else {
+            tanda_ffi::call(Library::Name(lib), function, args, || self.starts(lib))
+        };
         self.change().started_ended();
         result
     }
@@ -688,6 +715,7 @@ impl Host for LocalHost {
 
     fn declare(&self, needs: &[Need]) -> Result<(), Error> {
         let declared = self.allowed.declared(&self.root, needs)?;
+        self.change().watch(declared.lib != Scope::Nothing);
         *self.declared.write().unwrap_or_else(|e| e.into_inner()) = declared;
         *self.end.write().unwrap_or_else(|e| e.into_inner()) = end_of(self.options.seconds);
         Ok(())

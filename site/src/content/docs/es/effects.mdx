@@ -37,13 +37,14 @@ needs env("CI")
 | `exec` | programas | nombres, como `"git"` | `--allow-exec=git` |
 | `net` | HTTP | hosts, como `"api.github.com"` | `--allow-net=api.github.com` |
 | `env` | variables del entorno | nombres | `--allow-env=CI` |
-| `lib` | bibliotecas del sistema | nombres, como `"user32"`, o rutas | `--allow-lib=user32` |
+| `lib` | bibliotecas del sistema | nombres, como `"user32"`, o rutas, como `"./engine"` | `--allow-lib=user32` |
 
 - `needs` va en el nivel superior y puede aparecer varias veces. Se suman todos.
 - Una palabra sin paréntesis abarca todo lo de su clase que el usuario permite. El mensaje de C060 propone esa forma cuando una ruta o un nombre recién se conoce al ejecutar.
 - Leer dentro del proyecto no necesita `needs`.
 - Lo que va entre paréntesis se escribe como texto entre comillas, porque se verifica antes de ejecutar el programa.
 - El `needs` de un archivo que se toma con `use` no da nada por sí mismo: tu programa tiene que declarar lo mismo o más. C060 trae la línea.
+- Un `extern` de tu programa cuenta como su `needs lib(...)`. Solo hay que declarar el de un archivo que se toma con `use`.
 - Si `needs` pide más de lo que el usuario permite, el programa se detiene antes de su primera sentencia.
 
 En [Funciones incluidas](/es/builtins/) cada función dice qué efecto tiene. `read`, `files` y `search` leen, `write` y `edit` escriben, `exec` inicia programas, y `get`, `post` y `request` usan la red.

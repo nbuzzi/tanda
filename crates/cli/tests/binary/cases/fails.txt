@@ -381,6 +381,12 @@ GetSystemMetrics(0)
 --- 1
 R011 needs lib("user32") is more than what the user allowed, and allowing a library is allowing everything; the option --allow-lib=user32 allows it
 
+=== R011 a library that only extern names
+extern "user32" { fn GetSystemMetrics(index: i32) -> i32; }
+GetSystemMetrics(0)
+--- 1
+R011 needs lib("user32") is more than what the user allowed, and allowing a library is allowing everything; the option --allow-lib=user32 allows it
+
 === R011 a library in a plan | --plan --allow-lib
 needs lib("a")
 extern "a" { fn f(x: i32) -> i32; }

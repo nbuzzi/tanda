@@ -14,7 +14,7 @@ A program *declares* what it touches with `needs`. The user *allows* it when sta
 | `needs exec("git")` | `--allow-exec=git` |
 | `needs net("api.github.com")` | `--allow-net=api.github.com` |
 | `needs env("CI")` | `--allow-env=CI` |
-| `needs lib("user32")` | `--allow-lib=user32` |
+| `extern "user32" { ... }` | `--allow-lib=user32` |
 
 When the declaration is missing, the program is refused before it runs, and the message has the line to add. When the user did not allow it, the program stops with `R011`, and nothing
 in the program can change that.
@@ -173,8 +173,6 @@ A result that your agent sees goes into its context, and maybe into a log. Do no
 A program can call the functions of a library of Windows or Linux. It declares them with the types of C:
 
 ```tanda check
-needs lib("user32"), lib("kernel32")
-
 extern "user32" {
   fn GetSystemMetrics(index: i32) -> i32;
 }
@@ -199,8 +197,6 @@ is loaded without `--allow-lib`, also not by the MCP server, which ends when a l
 On Linux the name is that of the file:
 
 ```tanda check
-needs lib("libm.so.6"), lib("libc.so.6")
-
 extern "libm.so.6" { fn hypot(x: f64, y: f64) -> f64; }
 extern "libc.so.6" { fn strerror(code: i32) -> cstr; }
 
@@ -219,7 +215,10 @@ extern "libc.so.6" { fn strerror(code: i32) -> cstr; }
 
 - The library does not know how long your bytes are. Give the length in another parameter, and make the buffer large enough: `"\0".repeat(256).bytes()`.
 - To read what is behind a Ptr, declare a function that copies it, such as `fn memcpy(to: out bytes, from: ptr, len: u64) -> ptr;`.
-- A name is only looked for in the folders of the system. A path such as `"./tool.so"` starts at the project folder, and the user allows it as it is written.
+- A name is only looked for in the folders of the system.
+- A path such as `"./engine"` starts at the project folder. Without a dot in the last part it gets the ending of the system, so the same program calls `engine.dll` on Windows and `engine.so` on Linux. The user allows it as `--allow-lib=./engine`, which is that one file.
+- A program cannot call a library that it has written, copied or moved itself in the same run, nor one beside which it has put another library: that is `R011`. Put it there in a run of its own.
+- An `extern` of your program counts as its `needs lib(...)`. For the `extern` of a file that comes with `use`, your program has to write it.
 - Pending changes to files are written before a call. After a crash no file is half written, and `tanda undo` takes back what was written.
 - Functions of libraries cannot run inside of `par_map`, and a library cannot call back a function of the program.
 - It needs a processor with x86-64. Elsewhere a call ends with `R012`.
