@@ -110,7 +110,7 @@ The rule for all doubts: the interpreter is right. When the interpreter is wrong
 ## 6. Limits, and programs inside of other programs
 
 - **Steps.** `SPEC.md` gets an exact definition of a step: one for each call and for each turn of a loop, and for builtins a cost that depends only on the size of the data. Interpreter and native code count the same, so a program ends at the same place on every computer. Passing it is `R009`. An optimization may not change the count that is seen; it can add up several at once.
-- The clock is looked at when the count reaches a mark, never at each turn.
+- The clock is looked at when the count reaches a mark, never at each turn. What goes through values, such as `==` of two trees, counts them apart from the steps and looks every 65,536 (SPEC, section 7).
 - **Embedding.** Load a program once, take a function by name, check its signature, call it many times with values, with a limit on steps and memory for each call, without access to anything unless the host gives it. After an error the program can be called again. As a Rust function at first, and as a C interface (`tanda.h` and a library), so that it goes on working when Rust is gone. The case to measure: 40 Floats in, 8 out, a small state, a goal of 20 microseconds or less for each call, 2,400 calls each second beside other work.
 - **A built executable** carries its `needs`. At the start it can do what was allowed when it was built (`--allow-exec`, `--allow-net` and so on), and `app --tanda-needs` shows it. The documentation says plainly that who has the file can change it: this limits mistakes of the program, and is no protection against its author.
 

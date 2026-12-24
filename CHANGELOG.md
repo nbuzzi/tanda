@@ -32,3 +32,4 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - Structs and enums may contain themselves, through a list, a map, an `Option` or another type: `enum Tree { Leaf(Int), Node([Tree]) }`, `struct Menu { title: Str, items: [Menu] }`. They are read from JSON and YAML and written to them.
   `Box<T>` is accepted and is `T`. Only a type of which no value can be made is still C023. A result nested more than 300 levels is no error any more: it is shown with `...` for what is deeper. For programs in Rust: a struct or enum in
   `Function::params()` is `Type::Own` with its name, and `Program::types()` has what is in it.
+- `--seconds` also stops a program in the middle of one long `==`, `<`, sort, `unique`, `contains`, look at a map, text or JSON, and in a loop that does little else. Two large trees that are built differently and are equal are compared in a time that grows with their size.

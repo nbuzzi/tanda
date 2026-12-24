@@ -147,7 +147,7 @@ fn equal<'a>(a: &'a Value, b: &'a Value, left: &mut Left<'a>) -> bool {
 struct Left<'a> {
     pairs: Vec<(&'a Value, &'a Value)>,
     count: u32,
-    /// When there are many: where each part lies, and the one that stands for its group. Two parts that met are in one group, because if
+    /// When there are many that are shared: where each part lies, and the one that stands for its group. Two parts that met are in one group, because if
     /// they differ the comparison is over. So two of one group are equal, or they are being compared. Without this a part that is there
     /// twice in each level of a value would be compared twice as often with each of them. Remembering the pairs is not enough: a few
     /// thousand parts on each side can meet in all combinations. This never has more entries than there are parts in memory.
@@ -160,6 +160,10 @@ impl Left<'_> {
         const MANY: u32 = 10_000;
         if !went(1 + parts) {
             return false;
+        }
+        // Parts that only one other holds meet again only when those do, so remembering the ones that hold them is enough.
+        if Arc::strong_count(a) == 1 && Arc::strong_count(b) == 1 {
+            return true;
         }
         if self.count < MANY {
             self.count += 1;

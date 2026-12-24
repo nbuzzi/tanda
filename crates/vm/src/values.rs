@@ -448,7 +448,7 @@ pub fn combine(how: How, list: Arc<Vec<Value>>, keys: Arc<Vec<Value>>) -> Result
                     order.iter_mut().zip(pairs).for_each(|(o, (_, i))| *o = i);
                 }
                 None => {
-                    let by_key = |a: &u32, b: &u32| tanda_std::compare(&keys[*a as usize], &keys[*b as usize]);
+                    let by_key = |a: &u32, b: &u32, counts| tanda_std::order(&keys[*a as usize], &keys[*b as usize], counts);
                     order = tanda_std::sorted(order, keys.iter().all(tanda_std::simple), by_key, |i| *i);
                 }
             }

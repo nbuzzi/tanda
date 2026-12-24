@@ -388,3 +388,18 @@ f(1)
 --- 1
 R011 3:1 cannot call f: this is only a plan, and what a library does cannot be known without calling it
 f(1)
+
+=== R009 too much time in a comparison that costs no steps | --seconds 1
+enum Tree { Leaf(Int), Node([Tree]) }
+fn mk(d: Int) -> Tree { if d == 0 { Tree::Leaf(d) } else { Tree::Node([mk(d - 1), mk(d - 1)]) } }
+let t = mk(14); let u = mk(14); let mut n = 0;
+loop { if t == u { n += 1; } }
+--- 1
+R009 4:11 it took more than 1 s
+loop { if t == u { n += 1; } }
+
+=== R009 a result that takes too long to show | --seconds 1
+let a = (0..1000).map(|i| i); let b = (0..1000).map(|i| a);
+(0..1000000).map(|i| {x: b})
+--- 1
+R009 it took more than 1 s

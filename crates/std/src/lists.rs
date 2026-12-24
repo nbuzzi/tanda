@@ -1,5 +1,5 @@
 //! Lists. What has to compare many values with many others hashes them.
-use crate::basic::{compare, simple, sorted};
+use crate::basic::{compare, order, simple, sorted};
 use crate::{arg, bad, count, int, kind, list, room, size, string, wrong, Lib, Res, Table};
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, Hash, Hasher, RandomState};
@@ -158,7 +158,12 @@ fn sort(items: &[Value]) -> Value {
         ints.sort_unstable();
         return Value::list(ints.into_iter().map(Value::Int).collect());
     }
-    Value::list(sorted(items.to_vec(), items.iter().all(simple), compare, |v| std::mem::replace(v, Value::Unit)))
+    let floats: Option<Vec<f64>> = items.iter().map(|v| if let Value::Float(x) = v { Some(*x) } else { None }).collect();
+    if let Some(mut floats) = floats {
+        floats.sort_unstable_by(f64::total_cmp);
+        return Value::list(floats.into_iter().map(Value::Float).collect());
+    }
+    Value::list(sorted(items.to_vec(), items.iter().all(simple), order, |v| std::mem::replace(v, Value::Unit)))
 }
 
 /// The first of the smallest or largest ones.

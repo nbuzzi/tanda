@@ -239,6 +239,9 @@ There is no limit on steps unless one is given (`--steps N`). Where one operatio
 - **Data** costs its weight. The weight of a value is 1 for each full 1024 bytes of a Str or Bytes, 32 items of a list or 16 entries of a map, and 0 for everything else. Json data weighs what the text, list or map in it weighs.
   What is inside of the items is not weighed. So a struct or an enum weighs 0, also one that contains itself, however deep it is: `==` of two trees costs nothing here, and a tree that grows by one value costs the same each time.
 
+**Time.** The clock is looked at every few thousand steps, and also while an operation goes through values, which may take long and cost nothing: `==`, `<`, sorting, `unique`, `contains`, keys of maps, text and JSON.
+After each 65,536 values that they go through, where 1024 bytes of a long text count as one, they look, and they stop inside when the time is over. This counts for no step. What cannot be stopped is a call of a library, and letting go of a value.
+
 | Operation | Costs the weight of |
 |---|---|
 | `a + b` of texts, Bytes or lists | each part but the first. `a + b + c` is one operation with three parts, whatever its brackets are, and `x += a + b` is `x + a + b`. Counted when all parts have their values, before the place `x` is looked for |
