@@ -279,7 +279,15 @@ fn time_grows_with_the_length() {
         };
         (0..5).map(once).min().unwrap().as_secs_f64() / n as f64
     };
-    let (small, large) = (time(20), time(320));
-    println!("{:.1} MB/s", part.len() as f64 / large / 1e6);
-    assert!(large < small * 3.0, "{small} {large}");
+    // Another program can slow down one half of a round, and not every round. Time that grew with the length would be there in all.
+    let mut rounds = vec![];
+    for _ in 0..10 {
+        let (small, large) = (time(20), time(320));
+        println!("{:.1} MB/s", part.len() as f64 / large / 1e6);
+        if large < small * 3.0 {
+            return;
+        }
+        rounds.push(large / small);
+    }
+    panic!("16 times the length took so many times as long for each part: {rounds:.1?}");
 }

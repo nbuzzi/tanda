@@ -472,11 +472,12 @@ mod tests {
     #[cfg(windows)]
     fn time_is_over_for_the_whole_family_on_windows() {
         let dir = tempfile::tempdir().unwrap();
+        // With `.\` it is found also where the current folder is not looked at.
         std::fs::write(dir.path().join("later.bat"), "@ping -n 6 127.0.0.1 >nul\r\n@echo x> lives\r\n").unwrap();
-        std::fs::write(dir.path().join("main.bat"), "@start /b cmd /c later.bat\r\n@echo last words\r\n@ping -n 60 127.0.0.1 >nul\r\n")
+        std::fs::write(dir.path().join("main.bat"), "@start /b cmd /c .\\later.bat\r\n@echo last words\r\n@ping -n 60 127.0.0.1 >nul\r\n")
             .unwrap();
         let start = Instant::now();
-        let e = run(dir.path(), "cmd", &["/d", "/c", "main.bat"], None, Duration::from_secs(3), || {}).err().unwrap();
+        let e = run(dir.path(), "cmd", &["/d", "/c", ".\\main.bat"], None, Duration::from_secs(3), || {}).err().unwrap();
         assert!(e.code == "R009" && e.msg.ends_with(": last words"), "{e}");
         assert!(start.elapsed() < Duration::from_secs(30), "{:?}", start.elapsed());
         // What it started would write this file after 5 seconds.
