@@ -211,3 +211,62 @@ fn the_clock_is_still_seen_when_little_counts() {
     assert_eq!(result.unwrap_err().to_string(), "R009 it took more than 1 s");
     assert!(start.elapsed().as_secs() < 20 && used < 200_000, "{:?}, {used} steps", start.elapsed());
 }
+
+/// The examples of docs/steps.md, each with the number that stands behind it.
+#[test]
+fn the_examples_of_the_page_are_right() {
+    let page = include_str!("../../../docs/steps.md");
+    let code = |name: &str| {
+        let from = page.split_once(&format!("```rust {name}\n")).unwrap_or_else(|| panic!("no code {name}")).1;
+        from.split_once("\n```").unwrap().0
+    };
+    let before = steps(code("data"));
+    let mut wrong = vec![];
+    let lines: Vec<_> = code("counted").lines().filter(|line| !line.is_empty() && !line.starts_with("//")).collect();
+    for line in &lines {
+        let (program, note) = line.rsplit_once("// ").unwrap();
+        let want: u64 = note.split([':', ' ']).next().unwrap().parse().unwrap_or_else(|_| panic!("no number: {line}"));
+        let got = steps(&format!("{}\n{program}", code("data"))) - before;
+        if got != want {
+            wrong.push(format!("{got} and not {want}: {program}"));
+        }
+    }
+    assert!(wrong.is_empty() && lines.len() > 50, "{wrong:#?}");
+}
+
+/// The parts of a chain are counted together before they are joined, so what stops it in the middle changes nothing.
+#[test]
+fn a_chain_that_gets_too_long_has_counted_all_of_its_parts() {
+    let data =
+        "let t = \"x\".repeat(5000); let xs = (0..100).sort(); let mut r = {a: \"a\", b: [1]}; let mut u = \"a\"; let mut ys = [1];\n";
+    let run = |source: &str, steps: u64| {
+        let limits = Limits { steps, bytes: 9000, items: 150, ..Limits::default() };
+        let (result, used) = run_counted(&compiled(source), &Memory::default(), &limits);
+        (result.unwrap_err().to_string(), used)
+    };
+    let before = steps(data);
+    for (chain, want) in [
+        ("let v = u + t + t + t;", 12),
+        ("u = u + t + t + t;", 12),
+        ("u += t + t + t;", 12),
+        ("u += \"b\" + t + t;", 8),
+        ("r.a += t + t + t;", 12),
+        ("r.a = t; r.a += t;", 4),
+        ("let zs = ys + xs + xs + xs;", 9),
+        ("ys = ys + xs + xs + xs;", 9),
+        ("ys += xs + [1] + xs;", 6),
+        ("ys = xs + (0..50).map(|x| x); ys += [1] + xs;", 50 + 1 + 3),
+        ("r.b += xs + xs;", 6),
+        ("r.b = xs; r.b += xs;", 3),
+    ] {
+        let source = format!("{data}{chain}");
+        let (error, used) = run(&source, u64::MAX);
+        assert!(
+            error.starts_with("R009 a text of more than 9000") || error.starts_with("R009 a list of more than 150"),
+            "{error}: {chain}"
+        );
+        assert_eq!(used - before, want, "{chain}");
+        // One less, and that is what is told.
+        assert_eq!(run(&source, used - 1), (format!("R009 more than {} steps", used - 1), used - 1), "{chain}");
+    }
+}

@@ -29,7 +29,7 @@ text ──syntax──> ast ──check──> hir ──vm──> value ──
 | `bench/speed` | How fast programs run, next to other languages |
 | `site/` | The website, in English and Spanish. [site/README.md](site/README.md) |
 | `tools/` | `check.py` runs all tests, `lab.sh` runs a command on another machine, `feedback.py` runs the program of a report |
-| `docs/` | [architecture.md](docs/architecture.md) goes deeper than this page, [embedding.md](docs/embedding.md), [feedback.md](docs/feedback.md), [releasing.md](docs/releasing.md) |
+| `docs/` | [architecture.md](docs/architecture.md) goes deeper than this page, [embedding.md](docs/embedding.md), [steps.md](docs/steps.md) says what each part of a program costs, [feedback.md](docs/feedback.md), [releasing.md](docs/releasing.md) |
 
 `syntax`, `check`, `vm`, `std` and `host` never call each other except through `core`, with two exceptions: `check` and `vm` use `std`. Only `cli` knows all of them; `embed` puts together the same without `host`.
 The first lines of each source file say what it is for; read them before you search.

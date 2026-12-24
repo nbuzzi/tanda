@@ -30,6 +30,8 @@ pub struct Vm<'a> {
     left: u64,
     /// Steps that the limit allows after those
     rest: u64,
+    /// A part of a chain of `+` was too much, and the parts of the chain from this one on are not counted yet.
+    owes: bool,
     pub text: String,
 }
 
@@ -51,7 +53,19 @@ struct Handler {
 impl<'a> Vm<'a> {
     pub fn new(code: &'a Code, host: &'a dyn Host, limits: &'a Limits, until: Option<Instant>) -> Self {
         let left = limits.steps.min(LOOK);
-        Vm { code, host, limits, until, depth: 0, worker: false, maps: usize::MAX, left, rest: limits.steps - left, text: String::new() }
+        Vm {
+            code,
+            host,
+            limits,
+            until,
+            depth: 0,
+            worker: false,
+            maps: usize::MAX,
+            left,
+            rest: limits.steps - left,
+            owes: false,
+            text: String::new(),
+        }
     }
 
     /// From here on it starts no threads, and lets this many `par_map` run inside of each other.
@@ -134,6 +148,20 @@ impl<'a> Vm<'a> {
             Value::Bytes(bytes) if bytes.len() > self.limits.bytes => Err(too_long(self.limits.bytes)),
             _ => Ok(()),
         }
+    }
+
+    /// The error of a limit that was passed at this instruction. A chain of `+` counts all of its parts before they are joined, so what
+    /// was not counted yet is, and may pass the limit of steps first.
+    #[cold]
+    #[inline(never)]
+    fn limit(&mut self, error: Fault, at: usize, regs: &[Value]) -> Fault {
+        if take(&mut self.owes) {
+            if let Err(mut passed) = self.pay(owed(self.code, at, regs)) {
+                passed.span = error.span;
+                return passed;
+            }
+        }
+        error
     }
 
     /// Calls a closure with one item of `par_map`: a turn and a call. Its registers are the ones of the stack from `base` on.
@@ -437,7 +465,7 @@ impl<'a> Vm<'a> {
                 error.span = Some(code.spans[pc - 1]);
             }
             if error.code == "R009" {
-                return Err(error);
+                return Err(self.limit(error, pc - 1, regs));
             }
             let Some(handler) = trys.pop() else { return Err(error) };
             while frames.len() > handler.frames {
@@ -591,6 +619,7 @@ impl<'a> Vm<'a> {
                 let more = more.clone();
                 let Value::List(list) = &mut r!(d) else { return Err(fault("a list")) };
                 if list.len() + more.len() > self.limits.items {
+                    self.owes = true;
                     return Err(too_large(self.limits.items));
                 }
                 let mut cost = 0;
@@ -744,7 +773,10 @@ impl<'a> Vm<'a> {
             // It becomes a buffer, or a new text while it is short: a copy of what is there.
             self.hurry(old.len() / 1024);
         }
-        append(text, more, self.limits.bytes)?;
+        if let Err(error) = append(text, more, self.limits.bytes) {
+            self.owes = true;
+            return Err(error);
+        }
         self.pay(more.len() / 1024)
     }
 
@@ -752,6 +784,7 @@ impl<'a> Vm<'a> {
     fn push(&mut self, list: &mut Value, value: Value) -> Result<(), Fault> {
         let Value::List(list) = list else { return Err(fault("a list")) };
         if list.len() >= self.limits.items {
+            self.owes = true;
             return Err(too_large(self.limits.items));
         }
         let mut cost = 0;
@@ -775,6 +808,30 @@ impl<'a> Vm<'a> {
     fn join(&mut self, parts: &[PartCode], price: Price, regs: &[Value]) -> Result<Value, Fault> {
         let mut out = take(&mut self.text);
         out.clear();
+        let written = self.write(&mut out, parts, regs);
+        if written.is_err() || out.len() >= 1024 {
+            let part = |part: &PartCode| match part {
+                PartCode::Text(text) => text.len() / 1024,
+                PartCode::Reg(reg, ..) => weight(&regs[*reg as usize]),
+            };
+            match price {
+                // The parts of a chain count before they are joined, also when that fails.
+                Price::Parts { from } => self.pay(parts[from..].iter().map(part).sum())?,
+                Price::Whole if written.is_ok() => self.pay(out.len() / 1024)?,
+                Price::Whole => {}
+            }
+        }
+        written?;
+        let text = Value::str(&out);
+        // The space is used again for the next text, unless it is a lot.
+        if out.capacity() < 1 << 20 {
+            self.text = out;
+        }
+        Ok(text)
+    }
+
+    #[inline(always)]
+    fn write(&self, out: &mut String, parts: &[PartCode], regs: &[Value]) -> Result<(), Fault> {
         for part in parts {
             match part {
                 PartCode::Text(text) => out.push_str(text),
@@ -785,7 +842,7 @@ impl<'a> Vm<'a> {
                         }
                         out.push_str(text);
                     }
-                    (Value::Int(x), None) => decimal(&mut out, *x),
+                    (Value::Int(x), None) => decimal(out, *x),
                     (value, None) => out.push_str(&tanda_std::text(value)),
                     (value, Some(format)) => out.push_str(&tanda_std::format(value, format)?),
                 },
@@ -794,23 +851,23 @@ impl<'a> Vm<'a> {
                 return Err(too_long(self.limits.bytes));
             }
         }
-        if out.len() >= 1024 {
-            let part = |part: &PartCode| match part {
-                PartCode::Text(text) => text.len() / 1024,
-                PartCode::Reg(reg, ..) => weight(&regs[*reg as usize]),
-            };
-            self.pay(match price {
-                Price::Whole => out.len() / 1024,
-                Price::Parts { from } => parts[from..].iter().map(part).sum(),
-            })?;
-        }
-        let text = Value::str(&out);
-        // The space is used again for the next text, unless it is a lot.
-        if out.capacity() < 1 << 20 {
-            self.text = out;
-        }
-        Ok(text)
+        Ok(())
     }
+}
+
+/// What the parts of a chain of `+` weigh, from the one of the instruction at `at` on. All instructions of a chain have one place.
+#[cold]
+fn owed(code: &Code, at: usize, regs: &[Value]) -> usize {
+    let (Op::Append(d, _) | Op::AppendConst(d, _) | Op::Extend(d, _) | Op::Push(d, _)) = code.ops[at] else { return 0 };
+    let ops = code.ops[at..].iter().zip(&code.spans[at..]).take_while(|(_, span)| **span == code.spans[at]);
+    let part = |op: &Op| match *op {
+        Op::Append(to, a) | Op::Extend(to, a) if to == d => Some(weight(&regs[a as usize])),
+        Op::AppendConst(to, k) if to == d => Some(weight(&code.consts[k as usize])),
+        Op::Push(to, _) if to == d => Some(0),
+        Op::Clear(_) => Some(0),
+        _ => None,
+    };
+    ops.map_while(|(op, _)| part(op)).sum()
 }
 
 /// The next pair of a map or character of a text. False at the end.
