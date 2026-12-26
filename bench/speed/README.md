@@ -25,6 +25,7 @@ python3 bench/speed/report.py > table.md
 | `--runs 10` | counted runs of each program in each language |
 | `--minutes 8` | for all counted runs together. When it is not enough, the slowest ones run less often, down to 3 times. Each result says how many runs it had |
 | `--allow-busy` | measures on a busy machine too, and marks the results |
+| `--from-source` | also measures how long each program in Rust and Go takes to build: see [From source to result](#from-source-to-result) |
 | `--preliminary` | marks the results as not those of a release |
 | `--work DIR` | where the inputs go. Without it, a temporary folder, which many systems keep in memory; give a folder on a disk to measure the disk too |
 | `--out FILE` | instead of `results.json` |
@@ -78,7 +79,7 @@ language writes without tuning it, with the standard library. If one is not, a b
   Tanda also lists the files that it changed; these lines are taken off before comparing.
 - Then 10 rounds, each in another random order, so that a slow minute of the machine hits all languages.
 - The programs in Rust are built with `cargo build --release` and the settings in `rust/Cargo.toml`, those in Go with `go build` and no option. Building
-  them is not part of any time.
+  them is not part of any time, except with `--from-source`.
 - One run is a whole process, from its start to its end: the start of the interpreter and the check of the program are part of it. `rust/src/bin/measure.rs`
   starts it and reads from the system what it used. Peak memory below about 2 MB cannot be seen, because that is what `measure` itself needs.
 - `run.py` looks for 3 seconds how much the other programs use the processors. Above 10% it does not measure, unless `--allow-busy` is given. It looks again
@@ -86,6 +87,24 @@ language writes without tuning it, with the standard library. If one is not, a b
 - The report compares twice: by the time from start to end, which is what one waits, and by processor time, which other programs disturb less and which leaves out
   waiting for files. The two can disagree, above all on a busy machine and where files are written, so it shows both.
 - A comparison is *unclear* when the middle halves of the runs overlap. The ratio of the medians is shown all the same.
+
+## From source to result
+
+Tanda is for programs that are written, run once and thrown away. With Rust and Go, one then waits for the compiler too, and the times above leave that
+out. `--from-source` measures it, and the report gets one more section: build and run for Rust and Go, next to the run of Tanda, Python and Node.js, which
+read and check the source in every run.
+
+- **What is built:** one program, after its source changed. For Rust, `run.py` gives the file a new date and measures
+  `cargo build --release --offline --locked --bin NAME`. Go does not go by dates but by contents, so `run.py` copies the program with one new comment at
+  its end and measures `go build` there. 3 builds of each, after all the runs and not part of `--minutes`. The median counts.
+- **Everything else is built before:** the crates for Rust, the standard library for Go. The first build on a machine builds those too and takes much
+  longer. It is not measured.
+- **The settings are those of the measured binary,** so that the build and the run belong to the same program. For Rust these are `lto` and one unit, in
+  `rust/Cargo.toml`: they are there for the fastest program, and they make the slowest build. Cargo's plain `--release` builds several times faster,
+  and so does a debug build, whose program is much slower. So these numbers say what one waits with these settings, and not the least that one can wait
+  with Rust.
+- **A program that runs many times is built once.** For it, the other tables count.
+- **3 builds say little.** Only large differences mean something.
 
 ## `results.json`
 
@@ -97,7 +116,7 @@ language writes without tuning it, with the standard library. If one is not, a b
 | `system` | processor, cores, memory, system. Never the name of the machine |
 | `load` | `others_before`, `others_during`: share of all processors that other programs used, from 0 to 1. `load_average_before`, `load_average_after` |
 | `versions`, `tanda_binary_mb` | of what was measured |
-| `settings` | runs asked for, least runs, time, seed |
+| `settings` | runs asked for, least runs, time, seed. With `--from-source` also `build_runs` and `build_settings` |
 | `inputs` | `bytes` and `sha256` of each |
 | `programs` | a list, in the order above: `name`, `group` (`work` or `core`), `about`, and `languages` with `tanda`, `python`, `node`, `rust`, `go` |
 
@@ -109,6 +128,7 @@ Each language has `source_lines` and `source_bytes`, without empty lines and com
 | `wall_ms` | time from start to end: `median`, `min`, `q1`, `q3`, `max` |
 | `cpu_ms` | processor time of all threads, with the same five |
 | `peak_mb` | median of the most memory in use at one moment, in units of 2^20 bytes |
+| `build_ms` | only with `--from-source`, for Rust and Go: time to build this one program again, with the same five. Or `build_error` |
 
 ## What the numbers do not show
 

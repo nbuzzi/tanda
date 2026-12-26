@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -28,6 +29,8 @@ FORMAT = 1
 SEED = 20260101
 LEAST_RUNS = 3
 SECONDS = 120  # for one run
+BUILDS = 3  # timed builds of each program, with --from-source
+BUILD_SECONDS = 600  # for one build
 QUIET = 0.10  # other work may use this share of the processors
 SOURCES = {"tanda": "tanda/{}.tanda", "python": "python/{}.py", "node": "node/{}.mjs", "rust": "rust/src/bin/{}.rs", "go": "go/{}/main.go"}
 # Go builds what is here with the Go that is here: it downloads no other version of itself, and the programs need no module.
@@ -207,6 +210,55 @@ def tanda_output(text: str, writes: bool) -> str:
     return "\n".join(lines)
 
 
+def measured(measure: str, command: list[str], out: Path, folder: Path, env: dict, seconds: int) -> list[int]:
+    """Runs a command under `measure`. Wall, user and system time in microseconds, and peak memory in KiB. What it printed is in `out`."""
+    process = subprocess.Popen(
+        [measure, str(out), *command], cwd=folder, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+    try:
+        line, errors = process.communicate(timeout=seconds)
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        process.communicate()
+        raise Failed(f"took more than {seconds} s") from None
+    if process.returncode:
+        raise Failed(f"could not be measured: {errors.strip()[:300]}")
+    wall, user, kernel, peak, code = map(int, line.split())
+    if code:
+        raise Failed(f"exit code {code}: {errors.strip()[:300]}")
+    return [wall, user, kernel, peak]
+
+
+def build_time(name: str, language: str, work: Path, measure: str) -> float:
+    """Milliseconds to build one program again after its source changed, with the settings of the binary that is measured. What it
+    needs besides is already built: the crates for Rust, the standard library for Go."""
+    if language == "rust":
+        # Cargo builds a program again when its file is newer than the last build, and of all the programs only that one.
+        folder, binary = HERE / "rust", HERE / "rust/target/release" / name
+        os.utime(HERE / SOURCES["rust"].format(name))
+        command = ["cargo", "build", "--release", "--quiet", "--offline", "--locked", "--bin", name]
+    else:
+        # Go keeps what it compiled under the content of the source. The date of a file makes no difference to it, and a copy with
+        # the same content is not compiled again. So the program is copied with one more line, a comment that no build before had:
+        # Go compiles this one package, takes the standard library from its cache, and links.
+        folder, binary = work / "go", work / "go/bin" / name
+        (folder / name).mkdir(parents=True, exist_ok=True)
+        shutil.copy(HERE / "go/go.mod", folder)
+        source = (HERE / SOURCES["go"].format(name)).read_text(encoding="utf-8")
+        (folder / name / "main.go").write_text(f"{source}\n// {os.urandom(8).hex()}\n", encoding="utf-8")
+        command = ["go", "build", "-o", str(binary), f"./{name}"]
+    before = binary.stat().st_mtime_ns if binary.exists() else None
+    wall, *_ = measured(measure, command, work / "output", folder, {**os.environ, **GO}, BUILD_SECONDS)
+    if not binary.exists() or binary.stat().st_mtime_ns == before:
+        raise Failed("the build made no new binary")
+    return wall / 1000
+
+
+def build_settings() -> dict:
+    """What decides how long a build takes, for the report: the profile of Cargo. `go build` has no such choice."""
+    profile = tomllib.loads((HERE / "rust/Cargo.toml").read_text(encoding="utf-8")).get("profile", {}).get("release", {})
+    return {"rust": "cargo build --release" + "".join(f", {key} = {json.dumps(value)}" for key, value in profile.items()), "go": "go build"}
+
+
 class Bench:
     def __init__(self, work: Path, commands: dict, tree: dict[str, str]):
         self.work, self.data, self.commands, self.tree = work, work / "data", commands, tree
@@ -226,21 +278,7 @@ class Bench:
         self.reset(name)
         out = self.work / "output"
         env = {"PATH": os.environ["PATH"], "HOME": str(self.work), "LANG": "C.UTF-8"}
-        measure = self.commands["measure"]
-        process = subprocess.Popen(
-            [measure, str(out), *self.commands[language](name)], cwd=self.data, env=env, text=True,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
-        try:
-            line, errors = process.communicate(timeout=SECONDS)
-        except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGKILL)
-            process.communicate()
-            raise Failed(f"took more than {SECONDS} s") from None
-        if process.returncode:
-            raise Failed(f"could not be measured: {errors.strip()[:300]}")
-        wall, user, kernel, peak, code = map(int, line.split())
-        if code:
-            raise Failed(f"exit code {code}: {errors.strip()[:300]}")
+        wall, user, kernel, peak = measured(self.commands["measure"], self.commands[language](name), out, self.data, env, SECONDS)
         text = out.read_text(encoding="utf-8")
         if language == "tanda":
             text = tanda_output(text, name in WRITES)
@@ -304,6 +342,7 @@ def arguments():
     p.add_argument("--work", type=Path, help="folder for inputs, on the disk to measure (default: a temporary one, removed at the end)")
     p.add_argument("--preliminary", action="store_true", help="mark the results as not those of a release")
     p.add_argument("--allow-busy", action="store_true", help="measure on a busy machine too; the results say so")
+    p.add_argument("--from-source", action="store_true", help=f"also measure, for Rust and Go, how long one program takes to build, {BUILDS} times each")
     p.add_argument("--check", action="store_true", help="run everything once and only compare the outputs")
     args = p.parse_args()
     if args.runs < LEAST_RUNS:
@@ -410,6 +449,20 @@ def measure_all(args, work: Path, native: Path, load: dict):
         except Failed as error:
             broken[name, language] = str(error)
             print(f"  {name} {language} FAILED: {error}", flush=True)
+
+    # The builds come after all runs and in rounds too. They are no part of --minutes.
+    builds, unbuilt = {}, {}
+    if args.from_source:
+        waits = [(name, language) for name, language in plan if language in ("rust", "go") and (name, language) not in broken]
+        print(f"{len(waits) * BUILDS} builds", flush=True)
+        for name, language in order(dict.fromkeys(waits, BUILDS), SEED):
+            if (name, language) in unbuilt:
+                continue
+            try:
+                builds.setdefault((name, language), []).append(build_time(name, language, work, commands["measure"]))
+            except Failed as error:
+                unbuilt[name, language] = str(error)
+                print(f"  {name} {language} build FAILED: {error}", flush=True)
     load |= {"others_during": others(before, own), "load_average_after": round(os.getloadavg()[0], 1)}
 
     def result(name, language):
@@ -418,6 +471,10 @@ def measure_all(args, work: Path, native: Path, load: dict):
             return {"error": broken[name, language], **size}
         runs = counted[name, language]
         times = {what: spread([r[what] for r in runs]) for what in ("wall_ms", "cpu_ms")}
+        if (name, language) in unbuilt:
+            times["build_error"] = unbuilt[name, language]
+        elif (name, language) in builds:
+            times["build_ms"] = spread(builds[name, language])
         return {"runs": len(runs), **times, "peak_mb": round(statistics.median(r["peak_mb"] for r in runs), 1), **size}
 
     return {
@@ -429,7 +486,10 @@ def measure_all(args, work: Path, native: Path, load: dict):
         "load": load,
         "versions": versions,
         "tanda_binary_mb": round(args.tanda.stat().st_size / 2**20, 1),
-        "settings": {"runs": args.runs, "least_runs": LEAST_RUNS, "warm_up_runs": 1, "minutes": args.minutes, "seed": SEED},
+        "settings": {
+            "runs": args.runs, "least_runs": LEAST_RUNS, "warm_up_runs": 1, "minutes": args.minutes, "seed": SEED,
+            **({"build_runs": BUILDS, "build_settings": build_settings()} if args.from_source else {}),
+        },
         "inputs": inputs,
         "programs": [
             {"name": name, "group": group, "about": about, "languages": {k: result(name, k) for k in languages}}
