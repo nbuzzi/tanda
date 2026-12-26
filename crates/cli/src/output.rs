@@ -96,7 +96,9 @@ fn plural(count: usize, what: &str) -> String {
 /// Cuts at 200 lines or 16 KB, whichever comes first, and says how much is left.
 fn cut(text: String, hint: &str) -> String {
     let body = text.strip_suffix('\n').unwrap_or(&text);
-    let total = body.split('\n').count();
+    // One more than it has line ends, counted in pieces whose count fits into a byte: the processor does many bytes of those at a time.
+    let ends = |part: &[u8]| part.iter().fold(0u8, |n, c| n + u8::from(*c == b'\n')) as usize;
+    let total = body.as_bytes().chunks(255).map(ends).sum::<usize>() + 1;
     if total <= LINES && body.len() <= BYTES {
         return text;
     }

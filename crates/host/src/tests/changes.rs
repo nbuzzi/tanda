@@ -496,6 +496,94 @@ fn random_changes_agree_with_a_model() {
     assert!(writes > 150, "{writes}");
 }
 
+#[test]
+fn without_diffs_the_lines_are_counted_all_the_same() {
+    let files = [("a", "1\n2\n3\n"), ("gone", "x\ny"), ("wide", "\u{feff}a\r\nb\r\n"), ("bin", "\0")];
+    let run = |diffs: bool, plan: bool| {
+        let p = Project::with(&files, |o| (o.diffs, o.plan) = (diffs, plan));
+        p.ok("edit", &["a", "2\n", "two\n2b\n"]);
+        p.ok("remove", &["gone"]);
+        p.ok("write", &["new", "n\nn"]);
+        p.ok("append", &["wide", "c\n"]);
+        p.host.call("write_bytes", &[Value::str("bin"), Value::Bytes(Arc::new(vec![0xff, b'\n']))], &[]).unwrap();
+        let changes = p.host.commit().unwrap();
+        (show(&changes), changes.iter().filter(|c| !c.diff.is_empty()).count())
+    };
+    let lines = ["edit a +2 -1", "edit bin +0 -0", "delete gone +0 -2", "create new +2 -0", "edit wide +1 -0"];
+    for plan in [false, true] {
+        assert_eq!(run(true, plan), (lines.map(String::from).to_vec(), 4));
+        assert_eq!(run(false, plan), (lines.map(String::from).to_vec(), 0));
+    }
+}
+
+#[test]
+fn printed_lines_are_handed_over_once() {
+    let p = Project::new(&[]);
+    p.host.print("one");
+    p.host.print("two");
+    assert_eq!(p.host.printed(), ["one", "two"]);
+    assert!(p.host.printed().is_empty());
+    p.host.print("three");
+    assert_eq!(p.host.printed(), ["three"]);
+}
+
+/// What the program has put at a path is not on the disk yet, so the disk may have lost the folder since: each further write looks.
+#[test]
+fn a_file_that_is_written_again_gets_the_folder_that_someone_else_removed() {
+    type Do = (&'static str, &'static [&'static str]);
+    let again: [Do; 4] = [
+        ("write", &["d/new", "second"]),
+        ("append", &["d/new", " and second"]),
+        ("edit", &["d/new", "first", "second"]),
+        ("edit_all", &["d/new", "first", "second"]),
+    ];
+    for (name, args) in again {
+        let p = Project::new(&[("d/x", "x")]);
+        p.ok("write", &["d/new", "first"]);
+        fs::remove_dir_all(p.root.join("d")).unwrap();
+        p.ok(name, args);
+        assert_eq!(p.commit(), ["create d/new +1 -0"], "{name}");
+        assert!(p.disk("d/new").contains("second"), "{name}");
+    }
+    let p = Project::new(&[("d/x", "x")]);
+    p.ok("write", &["d/new", "first"]);
+    fs::remove_dir_all(p.root.join("d")).unwrap();
+    p.host.call("write_bytes", &[Value::str("d/new"), Value::Bytes(Arc::new(b"second".to_vec()))], &[]).unwrap();
+    assert_eq!(p.commit(), ["create d/new +1 -0"]);
+    assert_eq!(p.disk("d/new"), "second");
+}
+
+/// The tree notes how many names the paths of its changes have, one by one up to a number and together above it. Paths on both
+/// sides of that number are found, also after a savepoint took them away again.
+#[test]
+fn changes_with_very_many_folders_above_them_are_found() {
+    let p = Project::new(&[]);
+    let own = p.root.components().count();
+    let path = |names: usize| format!("{}/f", vec!["d"; names - 1].join("/"));
+    // With the names of the project in front, these lie around 127 names.
+    let all: Vec<String> = (110usize..140).step_by(3).map(|names| path(names.saturating_sub(own).max(2))).collect();
+    for (i, file) in all.iter().enumerate() {
+        assert_eq!(p.ok("exists", &[file]), Value::Bool(false), "{i}");
+        p.ok("write", &[file, &i.to_string()]);
+        assert_eq!(p.text(file), i.to_string());
+    }
+    let here = p.host.savepoint();
+    for file in &all {
+        p.ok("remove", &[file]);
+        assert_eq!(p.ok("exists", &[file]), Value::Bool(false));
+    }
+    p.host.rollback(here).unwrap();
+    for (i, file) in all.iter().enumerate() {
+        assert_eq!(p.text(file), i.to_string());
+        p.ok("append", &[file, "+"]);
+    }
+    assert_eq!(p.paths("d/**").len(), all.len());
+    assert_eq!(p.commit().len(), all.len());
+    for (i, file) in all.iter().enumerate() {
+        assert_eq!(p.disk(file), format!("{i}+"));
+    }
+}
+
 /// What the host does around a program that is started, on every system. `work` is what the program does.
 fn program(p: &Project, work: impl FnOnce()) {
     p.host.change().starts().unwrap();
