@@ -11,6 +11,7 @@ const USES: &[(&str, &str, &str)] = &[
     ("read(\"../beside\")", "read(\"../beside/a\")", "/beside allows it"),
     ("read(\"../beside\")", "files(\"../beside/*\")", "--allow-read="),
     ("write(\"../beside\")", "write(\"../beside/b\", \"x\")", "/beside allows it"),
+    ("write(\"../beside\")", "write(\"../beside/b\", \"x\"); save()", "/beside allows it"),
 ];
 
 /// The project folder has a folder beside it.
@@ -79,6 +80,51 @@ fn an_option_allows_only_what_it_names() {
     assert!(out.out.ends_with("\n3 passed, 2 failed\n"), "{}", out.out);
     let out = tanda(&root, &["test", "--read-only", "-e", "needs write(\"x\")\ntest \"a\" { let r = try { write(\"x\", \"\") }; }"]);
     assert!(out.code == 1 && out.out.contains("the project is read only"), "{}", out.out);
+}
+
+/// `save()` is a border for changes, and not for what was refused before it.
+#[test]
+fn a_save_in_a_test_hides_no_refusal_and_writes_nothing() {
+    let (dir, root) = beside();
+    let save = "write(\"x\", \"1\"); save(); assert read(\"x\") == \"1\"";
+    let code = format!(
+        "needs write(\"x\", \"../beside\")\ntest \"good\" {{ {save} }}
+        test \"before\" {{ let r = try {{ write(\"../beside/b\", \"\") }}; {save} }}
+        test \"after\" {{ {save}; let r = try {{ write(\"../beside/b\", \"\"); save() }}; }}"
+    );
+    let out = tanda(&root, &["test", "-e", &code]).out;
+    assert!(out.starts_with("FAILED before\nR011 ") && out.contains("\nFAILED after\nR011 "), "{out}");
+    assert!(out.matches("/beside allows it").count() == 2 && out.ends_with("\n1 passed, 2 failed\n"), "{out}");
+    assert!(!root.join("x").exists() && !dir.path().join("beside/b").exists());
+}
+
+/// No `needs` names a proxy, so a run starts without its permission, and a test is as that run.
+#[test]
+fn a_proxy_that_is_not_allowed_is_refused_in_a_test_as_in_a_run() {
+    let dir = project();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let out = |args: &[&str]| {
+        let mut command = command(dir.path(), args);
+        for name in ["ALL_PROXY", "all_proxy", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy"] {
+            command.env_remove(name);
+        }
+        let done = command.env("HTTP_PROXY", format!("http://127.0.0.1:{port}")).output().unwrap();
+        (done.status.code().unwrap(), String::from_utf8(done.stdout).unwrap() + &String::from_utf8(done.stderr).unwrap())
+    };
+    let program =
+        |body: &str| format!("needs net(\"allowed.invalid\")\nfn page() -> Str {{ get(\"http://allowed.invalid/\").body }}\n{body}");
+    let (allow, option) = ("--allow-net=allowed.invalid", format!("--allow-net=127.0.0.1:{port} allows it"));
+    for args in [&["test", allow, "-e", &program("test \"a\" { page(); }")][..], &[allow, "-e", &program("page()")]] {
+        let (code, text) = out(args);
+        assert!(code == 1 && text.contains("R011 2:") && text.contains(&option), "{args:?} {text}");
+    }
+    let caught = "match try { page() } { Ok(_) => \"\", Err(_) => \"none\" }";
+    assert_eq!(out(&[allow, "-e", &program(caught)]), (0, "none\n".into()));
+    let test = program(&format!("test \"a\" {{ assert {caught} == \"none\" }}"));
+    assert_eq!(out(&["test", allow, "-e", &test]), (0, "1 passed, 0 failed\n".into()));
+    listener.set_nonblocking(true).unwrap();
+    assert!(listener.accept().is_err(), "nothing was sent to the proxy");
 }
 
 /// `needs exec` without names starts a run too, and there `try` catches the error.

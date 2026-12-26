@@ -1,5 +1,7 @@
 //! The command `tanda`.
 mod args;
+#[cfg(windows)]
+mod closing;
 mod fix;
 mod mcp;
 mod output;
@@ -11,7 +13,8 @@ use output::Cut;
 use run::{Failure, Job, Jobs, Problem, Script};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tanda_core::{Error, Sources, Span};
 
 const GUIDE: &str = include_str!("../../../GUIDE.md");
@@ -40,15 +43,13 @@ fn main() {
     std::process::exit(code)
 }
 
-/// Writes and ends the line. Nobody reading any more is not an error.
-fn write(mut to: impl Write, text: &str) {
-    if !text.is_empty() {
-        let end = if text.ends_with('\n') { "" } else { "\n" };
-        let _ = to.write_all(text.as_bytes()).and_then(|()| to.write_all(end.as_bytes())).and_then(|()| to.flush());
-    }
+/// Writes and ends the line. Nobody reading any more is not an error, and gives false.
+fn write(mut to: impl Write, text: &str) -> bool {
+    let end = if text.is_empty() || text.ends_with('\n') { "" } else { "\n" };
+    to.write_all(text.as_bytes()).and_then(|()| to.write_all(end.as_bytes())).and_then(|()| to.flush()).is_ok()
 }
 
-fn show(text: &str) {
+fn show(text: &str) -> bool {
     write(std::io::stdout().lock(), text)
 }
 
@@ -64,10 +65,10 @@ fn start(command: Command, mut set: Settings) -> Result<i32, Stop> {
         *folder = full;
     }
     match command {
-        Command::Help => show(args::USAGE),
-        Command::Version => show(concat!("tanda ", env!("CARGO_PKG_VERSION"))),
-        Command::Guide => show(GUIDE),
-        Command::Builtins(word) => show(&tools::builtins(word.as_deref()).map_err(|msg| Stop(1, msg))?),
+        Command::Help => drop(show(args::USAGE)),
+        Command::Version => drop(show(concat!("tanda ", env!("CARGO_PKG_VERSION")))),
+        Command::Guide => drop(show(GUIDE)),
+        Command::Builtins(word) => drop(show(&tools::builtins(word.as_deref()).map_err(|msg| Stop(1, msg))?)),
         Command::Run(from) => return run(&source(&from)?, &set, from != Source::Stdin),
         Command::Check(from) => return check(&from, &set),
         Command::Test(from) => return test(&from, &set),
@@ -83,10 +84,59 @@ fn start(command: Command, mut set: Settings) -> Result<i32, Stop> {
     Ok(0)
 }
 
-/// What Ctrl+C and the end of the terminal or the session do, instead of ending the process at once.
-fn on_stop(f: impl FnMut() + Send + 'static) {
+/// What Ctrl+C and the end of the terminal or the session do, instead of ending the process at once. The second time it does end at once,
+/// except when that comes together with the first: `timeout` and a terminal that closes send the same stop twice.
+fn on_stop(f: impl Fn() + Send + Sync + 'static) {
+    const TOGETHER: Duration = Duration::from_secs(1);
+    let f = Arc::new(f);
+    let first = Arc::new(Mutex::new(None::<Instant>));
+    let again = move || {
+        let mut first = first.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(first) = *first {
+            return first.elapsed() >= TOGETHER;
+        }
+        *first = Some(Instant::now());
+        let f = f.clone();
+        // Not on the thread of the handler, which has to notice the second time.
+        std::thread::spawn(move || f());
+        false
+    };
+    #[cfg(windows)]
+    let closed = again.clone();
+    #[cfg(unix)]
+    let quiet: Vec<_> = [libc::SIGHUP, libc::SIGINT, libc::SIGTERM].into_iter().filter(|signal| ignores(*signal)).collect();
     // Without it the process ends at once, which is the usual behavior.
-    let _ = ctrlc::set_handler(f);
+    let _ = ctrlc::set_handler(move || {
+        if again() {
+            tanda_host::end_programs();
+            std::process::exit(130);
+        }
+    });
+    #[cfg(unix)]
+    for signal in quiet {
+        // SAFETY: no pointer is given, and no code of this program runs for the signal.
+        unsafe { libc::signal(signal, libc::SIG_IGN) };
+    }
+    // The system asks the last one first.
+    #[cfg(windows)]
+    closing::on_close(closed);
+}
+
+/// Was this process started so that a signal does not end it, as with `nohup` and with `&` in a script? `ctrlc` would undo that.
+#[cfg(unix)]
+fn ignores(signal: libc::c_int) -> bool {
+    // SAFETY: a `sigaction` may be all zeros. The call changes nothing and only writes into this one.
+    unsafe {
+        let mut now: libc::sigaction = std::mem::zeroed();
+        libc::sigaction(signal, std::ptr::null(), &mut now) == 0 && now.sa_sigaction == libc::SIG_IGN
+    }
+}
+
+/// After a stop, the thread that waits for the run may be faster than the one that stopped it. That one has the last word.
+fn unless_stopped(job: &Job) {
+    while job.stopped() && !job.finished() {
+        std::thread::park();
+    }
 }
 
 fn job() -> Arc<Job> {
@@ -96,7 +146,18 @@ fn job() -> Arc<Job> {
         let back = ours.stop();
         // After the last step only the output is missing.
         if !ours.finished() {
-            write(std::io::stderr(), &back.map_or_else(|error| error.to_string(), |()| "tanda: stopped, no file was changed".into()));
+            let stays = ours.stays();
+            let mut text = match back {
+                Err(error) => format!("tanda: stopped; {error}"),
+                Ok(()) if stays.saved.is_empty() => "tanda: stopped, no file was changed".to_string(),
+                Ok(()) => "tanda: stopped".to_string(),
+            };
+            let more = output::stays(&stays, Cut::Command);
+            if !more.is_empty() {
+                text.push('\n');
+                text.push_str(&more);
+            }
+            write(std::io::stderr(), &text);
             std::process::exit(130);
         }
     });
@@ -126,23 +187,32 @@ fn exit_code(failure: &Failure) -> i32 {
 }
 
 fn refuse(failure: &Failure, set: &Settings) -> i32 {
-    if set.json {
-        show(&output::failed_json(failure).to_string());
-    } else {
-        write(std::io::stderr(), &output::failed(failure));
-    }
+    say(failure, set);
     exit_code(failure)
+}
+
+/// Gives false when it could not be written.
+fn say(failure: &Failure, set: &Settings) -> bool {
+    match set.json {
+        true => show(&output::failed_json(failure).to_string()),
+        false => write(std::io::stderr(), &output::failed(failure)),
+    }
 }
 
 /// `stdin` is false when the program itself came from there.
 fn run(script: &Script, set: &Settings, stdin: bool) -> Result<i32, Stop> {
     let job = job();
     let end = if set.json {
-        let report = run::run(script, set, run::Mode { plan: set.plan, stdin, late: false }, &job, output::data);
+        let report = run::run(script, set, run::Mode { plan: set.plan, stdin, live: None, late: false }, &job, output::data);
+        unless_stopped(&job);
         show(&output::json(&report, set.plan).to_string());
         report.end.map(|_| ())
     } else {
-        let report = run::run(script, set, run::Mode { plan: set.plan, stdin, late: false }, &job, |value| Ok(output::Shown::new(value)));
+        // A line at a time, also when nobody reads any more: that is no reason to end a service.
+        let live = |line: &str| drop(std::io::stdout().lock().write_all(format!("{line}\n").as_bytes()));
+        let mode = run::Mode { plan: set.plan, stdin, live: Some(live), late: false };
+        let report = run::run(script, set, mode, &job, |value| Ok(output::Shown::new(value)));
+        unless_stopped(&job);
         let (text, error) = output::text(&report, set.plan, if set.all { Cut::No } else { Cut::Command });
         show(&text);
         write(std::io::stderr(), &error);
@@ -247,7 +317,9 @@ fn test(from: &[Source], set: &Settings) -> Result<i32, Stop> {
     let job = job();
     let (mut list, mut refused, mut said) = (vec![], vec![], vec![]);
     for (name, script) in &scripts {
-        match (run::tests(script, set, &job), name) {
+        let done = run::tests(script, set, &job);
+        unless_stopped(&job);
+        match (done, name) {
             (Err(failure), None) => return Ok(refuse(&failure, set)),
             (Err(mut failure), Some(name)) => {
                 failure.of(name);
@@ -269,7 +341,9 @@ fn test(from: &[Source], set: &Settings) -> Result<i32, Stop> {
     if set.json {
         show(&output::tested_json(&list, &refused).to_string());
     } else {
-        refused.iter().for_each(|failure| write(std::io::stderr(), &output::failed(failure)));
+        for failure in &refused {
+            write(std::io::stderr(), &output::failed(failure));
+        }
         show(&output::tested(&list, refused.len()));
     }
     let failed = list.iter().any(|t| t.problem.is_some()) as i32;
@@ -277,16 +351,28 @@ fn test(from: &[Source], set: &Settings) -> Result<i32, Stop> {
 }
 
 fn undo(set: &Settings) -> Result<i32, Stop> {
+    let job = job();
     let done =
-        run::guarded(|| run::undo(set, &job())).unwrap_or_else(|panic| Err(Error::new("R010", format!("error inside of tanda: {panic}"))));
+        run::guarded(|| run::undo(set, &job)).unwrap_or_else(|panic| Err(Error::new("R010", format!("error inside of tanda: {panic}"))));
+    unless_stopped(&job);
     match done {
-        Err(error) => Ok(refuse(&Problem::alone(error).into(), set)),
-        Ok(list) => {
+        Err(error) => {
+            let failure = Problem::alone(error).into();
+            if say(&failure, set) {
+                job.shown();
+            }
+            Ok(exit_code(&failure))
+        }
+        Ok(back) => {
             if set.json {
-                let list: Vec<_> = list.iter().map(|c| output::change_json(c, false)).collect();
-                show(&serde_json::json!({"ok": true, "changes": list}).to_string());
+                let list: Vec<_> = back.changes.iter().map(|c| output::change_json(c, false)).collect();
+                let mut all = serde_json::json!({"ok": true, "changes": list});
+                if let Some(note) = back.note {
+                    all["note"] = note.into();
+                }
+                show(&all.to_string());
             } else {
-                show(&tools::undone(&list));
+                show(&tools::undone(&back));
             }
             Ok(0)
         }

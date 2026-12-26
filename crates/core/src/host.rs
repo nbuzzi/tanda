@@ -95,10 +95,15 @@ pub trait Host: Send + Sync {
     /// Called once, before the program runs.
     fn declare(&self, needs: &[Need]) -> Result<(), Error>;
     fn savepoint(&self) -> usize;
-    /// Takes back the changes to files since this savepoint. What a started program did stays done.
+    /// Takes back the changes to files since this savepoint, or since the last `save()` when that came later: what was saved stays. What a
+    /// started program did stays done.
     fn rollback(&self, savepoint: usize) -> Result<(), Error>;
     /// Writes every change or none, and says what changed. With a plan nothing is written.
     fn commit(&self) -> Result<Vec<Change>, Error>;
     /// One line of `print`.
     fn print(&self, line: &str);
+    /// Asked every now and then while a program runs. An R009 ends it: somebody outside wants it to stop. Most hosts have nobody like that.
+    fn going(&self) -> Result<(), Error> {
+        Ok(())
+    }
 }

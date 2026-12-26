@@ -1,12 +1,12 @@
 ---
 title: Funciones incluidas
-description: Las 193 funciones y métodos incluidos, con sus tipos y lo que tocan.
+description: Las 195 funciones y métodos incluidos, con sus tipos y lo que tocan.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 193. `tanda builtins PALABRA` busca lo mismo en la terminal.
+Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 195. `tanda builtins PALABRA` busca lo mismo en la terminal.
 
 `[T].map(fn(T) -> U) -> [U]` es un método: se llama `xs.map(f)`. `T`, `U`, `K`, `V` y `E` son cualquier tipo. Una función sin punto adelante también se puede llamar como método de su primer argumento: `read(p)` y `p.read()` son lo mismo. Un rango sirve donde sirve una lista de Int.
 
@@ -32,6 +32,7 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-remove_all"><b>remove_all</b>(Str) <i>-&#62;</i> Int</code> | `write` | Borra una carpeta con todo lo que tiene, también lo que git ignora, y dice cuántos archivos eran. Error R010 si no está. |
 | <code id="fn-rename"><b>rename</b>(Str, Str)</code> | `write` | Mueve un archivo o una carpeta a otra ruta, y crea las carpetas que falten ahí. Error R010 si en la ruta nueva ya hay algo. |
 | <code id="fn-copy"><b>copy</b>(Str, Str)</code> | `write` | Copia un archivo. Si en la ruta nueva ya hay uno, lo reemplaza, y crea las carpetas que falten. No copia carpetas enteras: recorré `files(...)`. |
+| <code id="fn-save"><b>save</b>()</code> | `read` | Escribe todos los cambios de archivos hechos hasta ahí, juntos, para un programa que sigue mucho tiempo. Si falla, no se escribió nada. Un error posterior deshace solo lo que vino después, también dentro de `try`, y `tanda undo` deshace un `save()` por vez. En un plan y en un test no escribe nada. Dentro de `par_map` es error R011. |
 | <code id="fn-clock"><b>clock</b>() <i>-&#62;</i> Float</code> | `read` | Segundos en un reloj que nunca retrocede, para medir: `let start = clock();`, y después `clock() - start`. Un solo valor no dice nada, porque no está fijado desde dónde cuenta el reloj. Para la fecha está `now()`. |
 
 ## Programas, red y entorno
@@ -47,6 +48,7 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-env"><b>env</b>(Str) <i>-&#62;</i> Option&#60;Str&#62;</code> | `env` | El valor de una variable del entorno, o None si no está definida. Una variable definida y vacía es `Some("")`. |
 | <code id="fn-args"><b>args</b>() <i>-&#62;</i> [Str]</code> | `read` | Los textos que van después de `--` en la línea de comandos: con `tanda p.tanda -- a.csv 10`, `args()` da `["a.csv", "10"]`. Sin ellos es una lista vacía, y siempre lo es en la herramienta del servidor MCP. Un número se lee con `args()[1].int()`. |
 | <code id="fn-stdin"><b>stdin</b>() <i>-&#62;</i> Str</code> | `read` | El texto de la entrada estándar, completo: `git log \| tanda p.tanda`. Si lo pedís otra vez, es el mismo texto. Error R010 si no llega nada por un pipe, si el programa mismo vino por la entrada estándar (`tanda -`), en los tests, en la herramienta del servidor MCP, y si tiene más de 100 MB. |
+| <code id="fn-wait"><b>wait</b>(Float)</code> | `read` | No hace nada durante esa cantidad de segundos: `wait(0.5)`. Entre dos miradas a algo que cambia, le deja la computadora a los demás. Cuenta para el límite de tiempo, así que un programa que se queda necesita la opción `--seconds 0`. Un tiempo negativo es error R001. |
 
 ## En todas partes
 
@@ -311,6 +313,7 @@ Estos nombres se aceptan y significan la función que está al lado.
 | `items` | `pairs` |
 | `split_whitespace` | `words` |
 | `sort_by_key` | `sort_by` |
+| `sleep` | `wait` |
 | `bitand` | `bit_and` |
 | `bitor` | `bit_or` |
 | `bitxor` | `bit_xor` |

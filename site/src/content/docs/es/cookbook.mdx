@@ -673,3 +673,55 @@ urls.par_map(|url| {
   answer: match try { get(url).body.json().status.str() } { Ok(s) => s, Err(e) => e },
 })
 ```
+
+### Un programa que se queda
+
+Este mira una carpeta cada segundo y mantiene un resumen. `--seconds 0` quita el límite de tiempo, y solo lo puede dar el usuario. `save()` escribe el archivo ahora y no al final, así que nada se acumula en memoria. Una vuelta que falla
+es una línea en la salida, y la siguiente vuelve a probar. El número después de `--` lo termina tras esa cantidad de vueltas; sin él, sigue hasta Ctrl+C.
+
+```txt title="notes/one.txt"
+first
+```
+
+```txt title="notes/two.txt"
+second
+```
+
+```tanda check title="watch.tanda"
+needs write("summary.tsv")
+
+let turns = args().first().map(|n| n.int());
+let mut turn = 0;
+let mut last = "";
+loop {
+  let done = try {
+    let notes = files("notes/**");
+    let text = notes.map(|f| f"{f.path}\t{f.size}\n").join("");
+    if text != last {
+      write("summary.tsv", text);
+      save();
+      print(f"{notes.len()} files");
+    }
+    text
+  };
+  match done { Ok(text) => { last = text; }, Err(e) => print(f"not now: {e}") }
+  turn += 1;
+  if turns == Some(turn) { break; }
+  wait(1);
+}
+```
+
+```sh
+tanda --seconds 0 watch.tanda -- 2; cat summary.tsv
+```
+
+```text
+2 files
++ summary.tsv +2
+notes/one.txt	6
+notes/two.txt	7
+```
+
+- Con `--seconds 0` cada línea sale cuando se imprime.
+- Ctrl+C lo termina limpio: se deshace lo que no se guardó, y se detienen los programas que inició.
+- `tanda undo` deshace el último `save()`.

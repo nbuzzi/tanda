@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tanda_core::{clock, hir, Change, Diag, Error, Extern, Host, Need, Sources, Span, Type, Value};
-use tanda_host::{Allow, LocalHost, Options, Project};
+use tanda_host::{Allow, LocalHost, Options, Project, TakenBack, Unsaid};
 use tanda_vm::Limits;
 
 /// For the machine and for the parser, which call themselves for what is nested. It is only reserved, and used as far as it is needed.
@@ -35,6 +35,28 @@ pub struct Job {
     finished: AtomicBool,
     /// The host while the program runs. Locked during the last step.
     active: Mutex<Option<Arc<LocalHost>>>,
+    /// The same, also after the run
+    seen: Mutex<Option<Arc<LocalHost>>>,
+    /// What the run could not take back by itself. A stop that comes at that moment has to say it, because the run says nothing any more.
+    left: Mutex<Option<Error>>,
+    unsaid: Mutex<Unsaid>,
+}
+
+/// What stays after a run that failed or was stopped.
+#[derive(Debug, Default, PartialEq)]
+pub struct Stays {
+    /// Programs that were started and libraries that were called
+    pub ran: Vec<String>,
+    /// What the program wrote with `save()`
+    pub saved: Vec<Change>,
+}
+
+impl Stays {
+    fn of(host: &LocalHost) -> Stays {
+        let mut ran = host.started();
+        ran.sort();
+        Stays { ran, saved: host.saved() }
+    }
 }
 
 impl Job {
@@ -55,6 +77,7 @@ impl Job {
         let mut active = lock(&self.active);
         self.check()?;
         *active = Some(host.clone());
+        *lock(&self.seen) = Some(host.clone());
         Ok(())
     }
     /// What must not be interrupted: `stop` waits for it, and after `stop` it is not done.
@@ -68,18 +91,35 @@ impl Job {
         }
         out
     }
-    /// Takes back what the run changed in files so far.
+    /// Takes back what the run changed in files and did not save.
     fn undo(&self) -> Result<(), Error> {
         match lock(&self.active).take() {
-            Some(host) => host.rollback(0),
+            Some(host) => host.take_back().inspect_err(|e| *lock(&self.left) = Some(e.clone())),
             None => Ok(()),
         }
     }
-    /// From here on the program can do nothing outside of itself, and what it changed in files is taken back. Waits for a run that is
-    /// already writing its files.
+    /// From here on the program can do nothing outside of itself. The programs that it started are stopped, and what it changed in files
+    /// and did not save is taken back. Waits for a run that is already writing its files.
     pub fn stop(&self) -> Result<(), Error> {
         self.stopped.store(true, SeqCst);
-        self.undo()
+        // The last step may be waiting for another run, and nobody else can tell it.
+        if let Some(host) = lock(&self.seen).as_deref() {
+            host.interrupt();
+        }
+        match lock(&self.active).take() {
+            Some(host) => host.stop(),
+            None => lock(&self.left).take().map_or(Ok(()), Err),
+        }
+    }
+    /// Its result was shown, all of it. One that was stopped shows nothing.
+    pub fn shown(&self) {
+        if !self.stopped() {
+            std::mem::take(&mut *lock(&self.unsaid)).said();
+        }
+    }
+    /// What it leaves behind, after `stop`
+    pub fn stays(&self) -> Stays {
+        lock(&self.seen).as_deref().map(Stays::of).unwrap_or_default()
     }
 }
 
@@ -143,6 +183,9 @@ impl Host for Door<'_> {
     }
     fn print(&self, line: &str) {
         self.0.print(line)
+    }
+    fn going(&self) -> Result<(), Error> {
+        self.1.check()
     }
 }
 
@@ -226,14 +269,16 @@ impl From<Problem> for Failure {
 #[derive(Debug)]
 pub struct Report<T> {
     pub printed: Vec<String>,
-    /// Programs that were started and libraries that were called, for an error: what they did is not taken back.
-    pub ran: Vec<String>,
+    /// There were lines, and they went out as they were printed.
+    pub live: bool,
+    /// For an error: what is not taken back.
+    pub stays: Stays,
     pub end: Result<(T, Vec<Change>), Failure>,
 }
 
 impl<T> Report<T> {
     fn refused(failure: Failure) -> Self {
-        Report { printed: vec![], ran: vec![], end: Err(failure) }
+        Report { printed: vec![], live: false, stays: Stays::default(), end: Err(failure) }
     }
     /// For an error in this program itself, a panic.
     pub fn broken(msg: String) -> Self {
@@ -257,6 +302,8 @@ pub struct Mode {
     pub plan: bool,
     /// The program may read the standard input of this process. A server has its requests there.
     pub stdin: bool,
+    /// Takes the lines of `print` as they come, when the run has no limit of time.
+    pub live: Option<fn(&str)>,
     /// What the user has not allowed is refused when it is used, and not because the program declares it
     pub late: bool,
 }
@@ -282,6 +329,7 @@ fn options(set: &Settings, mode: Mode) -> Options {
         seconds: set.seconds,
         args: set.args.clone(),
         stdin: mode.stdin,
+        live: mode.live.filter(|_| set.seconds.is_none()),
         late: mode.late,
         ..Options::default()
     }
@@ -305,8 +353,8 @@ pub fn run<T: Send>(script: &Script, set: &Settings, mode: Mode, job: &Job, view
         };
         let door = Door(&host, job);
         // Data whose parts are shared is small in memory and can be very long as a text.
-        let until = Instant::now().checked_add(Duration::from_secs(set.seconds));
-        let late = || Error::new("R009", format!("it took more than {} s to write the value of the program", set.seconds));
+        let until = set.seconds.and_then(|seconds| Instant::now().checked_add(Duration::from_secs(seconds)));
+        let late = || Error::new("R009", format!("it took more than {} s to write the value of the program", set.seconds.unwrap_or(0)));
         let end = door
             .declare(&program.needs)
             .and_then(|()| job.begin(&host))
@@ -314,10 +362,7 @@ pub fn run<T: Send>(script: &Script, set: &Settings, mode: Mode, job: &Job, view
             .and_then(|value| clock::within(until, || view(&value)).unwrap_or_else(|clock::Over| Err(late())))
             .and_then(|shown| job.last(|| host.commit()).map(|changes| (shown, changes)));
         let end = end.map_err(|error| failed(error, job, &sources));
-        let mut ran = host.started();
-        ran.sort();
-        ran.dedup();
-        Report { printed: host.printed(), ran, end }
+        Report { printed: host.printed(), live: host.is_live(), stays: Stays::of(&host), end }
     };
     guarded(work).unwrap_or_else(|panic| {
         let back = job.undo().err().map(|e| format!("; {e}")).unwrap_or_default();
@@ -351,8 +396,8 @@ pub fn tests(script: &Script, set: &Settings, job: &Job) -> Result<Vec<Tested>, 
         let program = check(&mut sources, script, set).map_err(|diags| problems(diags, &sources))?;
         let mut out = vec![];
         for (index, (name, _)) in program.tests.iter().enumerate() {
-            let host =
-                Arc::new(LocalHost::new(options(set, Mode { late: true, ..Mode::default() })).map_err(|e| Problem::error(e, &sources))?);
+            let set_up = Options { hold: true, ..options(set, Mode { late: true, ..Mode::default() }) };
+            let host = Arc::new(LocalHost::new(set_up).map_err(|e| Problem::error(e, &sources))?);
             let door = Door(&host, job);
             let end = door
                 .declare(&program.needs)
@@ -378,7 +423,36 @@ pub fn tests(script: &Script, set: &Settings, job: &Job) -> Result<Vec<Tested>, 
     })
 }
 
-/// Takes back the last run that wrote files.
-pub fn undo(set: &Settings, job: &Job) -> Result<Vec<Change>, Error> {
-    job.last(|| tanda_host::undo(&set.root))
+/// Takes back the last run that wrote files. `job.shown` has to follow when the result was shown.
+pub fn undo(set: &Settings, job: &Job) -> Result<TakenBack, Error> {
+    job.last(|| {
+        let (done, unsaid) = tanda_host::undo(&set.root, &|| job.check());
+        *lock(&job.unsaid) = unsaid;
+        done
+    })
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use tanda_core::Effect;
+
+    /// The run ends its wait and takes back its files before the stop comes to it.
+    #[test]
+    fn a_stop_says_what_the_run_could_not_take_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let options = Options { root: dir.path().into(), exec: Allow::All, ..Options::default() };
+        let host = Arc::new(LocalHost::new(options).unwrap());
+        host.declare(&[Effect::Write, Effect::Exec].map(|effect| Need { effect, scope: vec![] })).unwrap();
+        let job = Job::default();
+        job.begin(&host).unwrap();
+        host.call("write", &[Value::str("x"), Value::str("1")], &[]).unwrap();
+        // It finds the change on the disk.
+        host.call("exec", &[Value::str("true"), Value::list(vec![])], &[]).unwrap();
+        std::fs::write(dir.path().join("x"), "another").unwrap();
+        let told = job.undo().unwrap_err();
+        assert!(told.msg.contains('x'), "{told}");
+        assert_eq!(job.stop(), Err(told));
+        assert_eq!(job.stop(), Ok(()));
+    }
 }

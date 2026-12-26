@@ -82,6 +82,7 @@ without `..`, and has to decide itself what it opens. Whoever needs more, such a
 
 Nothing, unless the host gives it. `Nothing` refuses files, programs, the network and variables with R011, and drops what is printed. `Prints(|line| ...)` gets each line. For more, write your own `Host`, the trait that the command uses too:
 `program.needs()` is what the program declared, `declare` and `commit` are yours to call, and after an error the call has taken back what the host still kept to itself, with `rollback`.
+A program that calls `save()` or `wait(1)` asks the host as well. A host that knows `save()` makes the changes final there, and a later `rollback` does not go behind it.
 
 Functions of libraries (`extern`) come to `Host::foreign`, which refuses them with R011 when a host does not have it. It gets the function as it was declared and the arguments, and writes into the Bytes of `out bytes` in their
 place. Its answers are checked as those of `call`. The crate loads no library itself.
@@ -94,6 +95,7 @@ place. Its answers are checked as those of `call`. The crate loads no library it
   default is no limit.
 - `seconds` is looked at now and then, not at every step. It is the net below the other one, for a host that is slow and for data that is large. One operation on a lot of data, such as a sort,
   can end in the middle. For that the crate unwinds the stack inside of the call, without a message. A program with `panic = "abort"` in its profile cannot do that: there an operation ends before the time is looked at.
+  `None` is no limit. At the same moments, but not inside of one operation, the host is asked with `going`, and its R009 ends the call.
 - `items`, `bytes` and `depth` are for one list, one text, and calls inside of each other. Arguments have to keep to them too. When `lines`, `split`, `json`, `csv` or another builtin that cuts or reads one text or one Bytes gives a list or map of more than
   `items`, at any depth, that is a mistake of the text: R004, which the program can catch.
 

@@ -58,7 +58,7 @@ function call({ name, sig }) {
 }
 
 // They count as reading, and are no files.
-const given = ["args", "stdin"];
+const given = ["args", "stdin", "wait"];
 const groups = [
   { id: "files", en: "Files", es: "Archivos", has: (b) => ["read", "write"].includes(b.effect) && !given.includes(b.name) },
   { id: "programs", en: "Programs, network and environment", es: "Programas, red y entorno", has: (b) => ["exec", "net", "env"].includes(b.effect) || given.includes(b.name) },

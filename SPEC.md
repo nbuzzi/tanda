@@ -162,7 +162,8 @@ test fails also where a `try` catches the error: a run would not have started, s
 
 On Windows a path can lead to another computer: `//server/share/file`. Outside of the shares where the project and the allowed folders are, it is refused with R011 before anything is asked over the network.
 
-`clock()` is the time in seconds on a clock that never goes back. Where it begins is not said: only the difference between two times means something. It comes from the host, which may give a time of its own, and needs no `needs`.
+`clock()` is the time in seconds on a clock that never goes back. Where it begins is not said: only the difference between two times means something. It comes from the host, which may give a time of its own, and needs no `needs`. `wait(seconds)` does nothing for so long, and is in everything else like `clock()`. A
+negative time is R001.
 
 `args()` and `stdin()` are what the user gives to the program with the command, so they need no `needs`. Like reading and `clock()`, they cannot stand in a contract. The standard input is read once, whole, within the limit
 of time and of the size of a file. It is error R010 where there is none: for a program that came from there itself, in tests and in the MCP server.
@@ -174,11 +175,45 @@ allowed. A proxy of the environment (`http_proxy` and its relatives) has to be a
 
 **Files change together.** Changes are kept in memory, the program sees them as done, and they are written when it ends well, each file through a temporary one that takes its place. After an
 error nothing has changed. Before `exec` runs, or a function of a library, pending changes are written so that the program sees them, with a journal that takes them back if the program fails later. What the
-started program did itself stays done, and the output says so. A file that another program changed in the meantime is not overwritten: R010. `tanda undo` takes back the last run that
-wrote, when the files are still as it left them. What a started program changes in files of the run belongs to the run. While the program runs, an edit by somebody else cannot be told apart from that; between
-two programs it can, and `tanda undo` refuses such a file. That also holds for a program that goes on in the background after it has ended for Tanda, when it writes between two others.
-When the run itself changes such a file again, after it has read it, `tanda undo` refuses too, and says where the text of the other one is. A run that has read only what was there before that change does not
+started program did itself stays done, and the output says so. A file that another program changed in the meantime is not overwritten: R010. The next change of that file
+begins with what is there then. `tanda undo` takes back the last run that wrote, when the files are still as it left them.
+What a started program changes in files of the run belongs to the run. While the program runs, an edit by somebody else cannot be told apart from that; between two programs it can, and `tanda undo` refuses such a
+file. That also holds for a program that goes on in the background after it has ended for Tanda, when it writes between two others.
+When the run itself changes such a file again, after it has read it, `tanda undo` refuses too, and says where the text of the other one is. When that message could be written, the next `tanda undo` goes past this run to older ones, and of those only runs that did not change the same file can be taken back, whatever is in it now. The copy stays until 20 more runs have written or the runs measure more than 200 MB together, also when the run was killed and nothing else of it is left to take back. A run that is too large for undo keeps such copies as long as they alone fit into the 200 MB, and says where they are, or which file has none. A run that is kept only for them does not count among the 20. A run that has read only what was there before that change does not
 overwrite it: R010.
+The last run is the one with the last change. When another run changed one of its files after it, that run goes first, and the output says how many were passed over and what stays. So it works towards the last run. When it can never reach it, because runs on the way changed files after each other in a circle, or anybody else changed
+one, nothing is taken back, and the message names the files. One case cannot be told: a run B changes a file while a program that run A has started is still running. When B is one of the runs that are not kept any more, `tanda undo` takes
+that change for one of the program, and takes it back with A. Where a file of the last run was changed by you after it, `tanda undo` says so and takes back no older run instead.
+Whether a file is still the same is decided by its contents, never by length and time alone. So files that a run replaces, moves or deletes are read once when it writes. Only on FAT under Linux, a change that keeps length and time, in a file that the program never read, is not noticed before that. Its contents are in the backup. A file that nobody may read can be deleted, but `tanda undo` then
+says where its copy is and takes nothing back.
+
+Of all runs with the same project folder, one writes at a time, also in `save()` and `tanda undo`: the others wait, as long as their own time lasts and at most 60 s. Whoever has just written stands behind those who wait. For that, the system locks `.tanda/undo/lock`, and frees it when
+the process ends. On a network folder this is as good as the locks of that folder, and where it has none, writing is R010. Taking back after an error or a stop waits 10 s and then
+goes on without the lock: the message says so, and that another run may still write. Programs that do not know this lock are noticed too, up to the moment right before a file is replaced; a
+change in the instant between the two is lost. Runs are ordered by their first change, and not by the clock.
+
+**`save()`** writes all changes so far, together and with the same safety, for a program that goes on. When it fails, nothing was written, and a later `save()` can try again. Only when another program changed
+one of the files, or their folders, all changes since the last `save()` are dropped: `state was changed by another program; the changes of 3 files since the last save() are dropped`. `save()` is a border, so that holds
+also for changes from before a `try` around it. The program sees the disk as it is now, and can do the turn again. For a program that has called `save()` before, `exec` and functions of a
+library do the same when they find such a change. For one that never did, nothing is dropped, and the end of the program is R010 too.
+
+- What is saved stays. A later error, the end of the time and a stop take back only what came after the last `save()`, and the output lists what was saved. That holds for `try { }` too: when a `save()` ran inside of it, an error takes back what came
+  after the `save()`, and also what the program had changed before the `try` stays saved.
+- On Windows, `a0` and `A0` are one file, and `rename("a0", "A0")` is R010. To change only the case, rename it to another name, call `save()`, and rename that.
+- `save()` waits until the disk has everything, so a game saves at a quiet moment and not in each frame. When the disk says that it could not
+  write a file, `save()` is R010, `cannot write state to the disk: ...`, and all changes since the last `save()` are taken back. The end of a program that called `save()` does the same.
+- `tanda undo` takes back one `save()` at a time, the last one first, and what was written after it at the end of the run counts as one more. As with runs, the last 20 are kept, 200 MB together, and always the one that ended last.
+- When the program ends, the output has one line for each file, for the whole run. More than 10 000 files are not all listed, and a note says so.
+- It needs no `needs` of its own: what it writes was declared already. Where nothing may be written there is nothing to save, and it does nothing. It cannot stand in a contract (C061). Inside of `par_map` it is R011, because
+  other items may have done half of their changes.
+- With `--plan` it writes nothing, and the diffs show all changes at the end. In a `test` nothing becomes final, and everything is taken back when the test ends. In both, an error in a `try` still goes back only to the last `save()`.
+- In the MCP server it is the same as in the command. A program inside of another one (`tanda-embed`) asks its host, which may refuse it.
+- After a crash or a power cut, also in the middle of a `save()`, every file is whole: as before that `save()`, as after it, or as it was written for a program that was started in between. Some files may be the one and some the other. A file that moves to a free name is
+  there before the old name goes. Only a path that changes its kind in one `save()`, such as a folder or a link that becomes a file, can be missing for a moment. `tanda undo` takes all of that `save()` back. While `.tanda/undo` has the
+  only copy of something from such a run, the run stays there, beside the last 20 and the 200 MB, and the next run that writes says so in a note. So does a run that could not be taken back after an error, and there a good `save()` of the same
+  program is a run of its own. Nothing else limits their number. A temporary file, `.tanda-tmp-` and numbers, may stay beside them. From the first `save()` on, a
+  run waits for the disk at each step, so that this holds for a power cut too. A run that never calls it does not wait, and there it holds for a crash of the program.
+- After a `save()` the program keeps nothing of what it wrote, so it can be called without end. Without it, every change stays in memory until the end.
 
 Text files keep their BOM (UTF-8 or UTF-16) and their line ends. A file that is not valid text is refused by `read`, with the name of `read_bytes`, and never rewritten through a guess.
 
@@ -235,8 +270,18 @@ Written for a reader that pays for every word.
 - Then the changes, one line per file: `~ src/a.rs +3 -1`, `+ new.txt +10`, `- old.txt -4`, `> from.txt -> to.txt`. With `--plan`, the diffs, and nothing is written.
 - More than 200 lines or 16 KB is cut, and the last line says how much is left and how to see it: `... 812 more lines (--all, or take/skip)`.
 - An error is one line, `R003 7:12 no field "sise" in {name, size}`, then the line of the source, and nothing else. In a file that the program uses it begins with the name: `lib/vec.tanda: R003 7:12 ...`. Errors of the checker come all together, at most 10.
+- On Windows a file can be in use by another program that does not share it, such as a virus scanner. Reading, changing and taking back wait up to half a second for it, and then it is R010, `another program is using it`. After that nothing waits again for 5 seconds.
+- After an error, files are as before the run or as the last `save()` left them. When that was not possible, the message says `not taken back:` with their names, and whether `tanda undo` can try again.
+  That run waits for `undo` then, also with the old contents of files that another run or program changed since. Such a run, and one that was killed, is never in the way for ever: when a file is not as the run left it and no later run
+  explains that, when it or its copy cannot be read, when putting it back fails again for a reason other than that a program is using it, or when two runs changed it in turns, `undo` takes back the rest, goes on to older runs, and a note says where the old contents are. A file that is back does not count as changed by that run any more. When a run that ended well has a file that is forbidden to read, it takes two undos: the first refuses, and the next goes past the run while that is so. A file that another program is using is waited for each time. With nothing else to take back it is R010 with the same words.
+- After an error, two more things when there are any: `already ran: git; what it did is not taken back`, and `already saved, and not taken back:` with a line for each file that `save()` wrote.
+- Without a limit of time (`--seconds 0`) each line of `print` comes out at once, before the rest and never cut. With `--json`, in tests and in the MCP server lines wait for the end, and then the last 10 MB of them are kept, after a line that says how many are gone.
 - `--json` gives `{"ok":true,"value":...,"printed":[...],"changes":[...]}` or `{"ok":false,"errors":[{"code","line","column","msg","fix"}]}`. An error in a file that the program uses has its name in `file`, and others have no such field.
-- Exit code: 0 well, 1 error while running, 2 refused by the parser or checker.
+  After an error, `ran` and `saved` are there when they have something: names, and changes as in `changes`.
+- Exit code: 0 well, 1 error while running, 2 refused by the parser or checker, 130 stopped.
+- **A stop** is Ctrl+C or a signal to end (SIGINT, SIGTERM and SIGHUP, unless it was ignored from the start, as with `nohup` and with `&` in a script), and on Windows also Ctrl+Break, closing the console, logging off and shutting down. Programs that were started are stopped, with those that they started, except one that left for a session of its own (`setsid`) on Linux and macOS. What was not saved is
+  taken back, no temporary file stays, and a line on stderr says `tanda: stopped, no file was changed`, or `tanda: stopped` and what stays, as after an error. A second one, from 1 s later on, ends those programs and the process at once: then `tanda undo` takes back what was not finished.
+  When `tanda` itself is killed, the programs that it waits for end too: on Windows with all that they started, on Linux only the program itself, and on macOS none.
 
 ## 7. Limits
 
@@ -244,6 +289,9 @@ Defaults, which options change: 60 s, 10 million values in one list, 1000 calls 
 Json data has at most 256 levels: lists and maps inside of each other, an empty one too. Data nested deeper than 256 levels is not made: it is error R004 like any other mistake in data, where a text is read, where a value becomes data, and in `str`, `to_json`, `to_json_pretty` and `to_yaml`. `try` catches it. `print` and `f"{x}"` cut it and write `...`. A constant has at most 256 levels of any kind and a million values: C023.
 YAML has at most 255 levels in brackets, and TOML 80 brackets in one value and 80 names in one key: more is R004 too, and so are more than 10 million values in one YAML text, with those that its aliases stand for.
 There is no limit on steps unless one is given (`--steps N`). Where one operation passes two limits at once, either may be told.
+
+`--seconds 0` is no limit of time, for a program that stays. Only the user can give it, also for the MCP server. What the program waits for keeps a limit of its own: 30 s for a request, as always, and 600 s for a program that it starts. That
+one is then stopped with everything that it started, and it is R012, which `try` catches, because the time of the run is not over.
 
 **Steps.** The same program with the same data takes the same number of steps on every computer and in every implementation, however it works inside. A program that would take more than N ends with R009
 `more than N steps`, at the place of what passed N. What an operation costs is counted when it has ended, so when it fails its own error comes first, and it costs nothing. The exceptions are said here.

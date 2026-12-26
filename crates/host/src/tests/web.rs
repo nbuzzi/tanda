@@ -83,6 +83,14 @@ fn raw(talk: impl Fn(&str, &mut TcpStream) -> std::io::Result<()> + Send + Sync 
 
 const METHODS: [&str; 7] = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 
+/// A port where nobody answers. As long as the first value lives, it is the end of a connection, so that no other test gets it.
+fn closed_port() -> ((TcpListener, TcpStream), u16) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let port = stream.local_addr().unwrap().port();
+    ((listener, stream), port)
+}
+
 #[test]
 fn get_and_post() {
     let port = serve(|line, head, body| match line.split(' ').nth(1).unwrap_or("") {
@@ -117,7 +125,7 @@ fn get_and_post() {
     p.fails("R013", "not http or https", "get", &["file:///etc/passwd"]);
     assert_eq!(post(&p, &url("/ok"), "", &[("Host", "evil.com")]).unwrap_err().code, "R013");
     assert_eq!(post(&p, &url("/ok"), "", &[("X", "a\r\nY: b")]).unwrap_err().code, "R013");
-    let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let (_taken, closed) = closed_port();
     p.fails("R013", "GET http://127.0.0.1", "get", &[&format!("http://127.0.0.1:{closed}/")]);
 }
 
@@ -240,7 +248,7 @@ fn a_proxy_that_does_not_answer_is_named() {
     let get = |port: u16, seconds: u64, url: &str| {
         let own = format!("127.0.0.1:{port}");
         let mut p = behind(&[], &[]);
-        p.again(|o| (o.seconds, o.net) = (seconds, Allow::These(vec!["allowed.invalid".into(), own.clone()])));
+        p.again(|o| (o.seconds, o.net) = (Some(seconds), Allow::These(vec!["allowed.invalid".into(), own.clone()])));
         let address = format!("http://ana:secret@{own}");
         assert!(p.host.ways.set(crate::proxy::Ways::new(|name| (name == "HTTP_PROXY").then(|| address.clone()))).is_ok());
         let e = p.call("get", &[url]).unwrap_err();
@@ -285,7 +293,7 @@ fn a_proxy_that_does_not_answer_is_named() {
 fn a_silent_server_does_not_hold_the_program() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let p = Project::with(&[], |o| o.seconds = 1);
+    let p = Project::with(&[], |o| o.seconds = Some(1));
     let start = Instant::now();
     p.fails("R013", "time", "get", &[&format!("http://127.0.0.1:{port}/")]);
     // Without the limit of the program a request has 30 s.
@@ -366,7 +374,7 @@ fn any_status_is_an_answer_of_request() {
     }
     p.fails("R013", "status 404: said", "get", &[&format!("http://127.0.0.1:{port}/404")]);
     assert!(post(&p, &format!("http://127.0.0.1:{port}/500"), "", &[]).unwrap_err().msg.contains("status 500: said"));
-    let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let (_taken, closed) = closed_port();
     let e = request(&p, "DELETE", &format!("http://127.0.0.1:{closed}/"), "", &[]).unwrap_err();
     assert!(e.code == "R013" && e.msg.starts_with("DELETE http://127.0.0.1") && e.msg.contains("refused"), "{e}");
 }
@@ -518,7 +526,7 @@ fn hostile_answers_end_with_an_error() {
             _ => Ok(()),
         }
     });
-    let p = Project::with(&[], |o| (o.file_bytes, o.seconds) = (100_000, 600));
+    let p = Project::with(&[], |o| (o.file_bytes, o.seconds) = (100_000, Some(600)));
     for (path, code) in [
         ("long-header", "R013"),
         ("endless-header", "R013"),
@@ -586,7 +594,7 @@ fn a_slow_server_does_not_get_more_time() {
         }
     });
     for path in ["head", "body", "again"] {
-        let p = Project::with(&[], |o| o.seconds = 1);
+        let p = Project::with(&[], |o| o.seconds = Some(1));
         let start = Instant::now();
         let e = request(&p, "GET", &format!("http://127.0.0.1:{port}/{path}"), "", &[]).unwrap_err();
         assert!(e.code == "R013" && e.msg.contains("time"), "{path}: {e}");

@@ -88,10 +88,10 @@ impl Wrong {
 
 /// Does this value fit this type? Goes as deep as the type, and through Json data as deep as it may be. It ends with `limits.seconds` too.
 pub fn check(value: &Value, ty: &Type, names: &Names, limits: &Limits) -> Result<(), Wrong> {
-    let until = Instant::now().checked_add(Duration::from_secs(limits.seconds));
+    let until = limits.seconds.and_then(|seconds| Instant::now().checked_add(Duration::from_secs(seconds)));
     let mut checker = Checker { names, limits, left: MAX_LEVELS, fits: Seen::default(), json: Seen::default(), same: HashMap::new() };
     let end = clock::within(until, || checker.check(value, ty));
-    end.unwrap_or_else(|clock::Over| Err(Wrong::limit(format!("it took more than {} s to look at it", limits.seconds))))
+    end.unwrap_or_else(|clock::Over| Err(Wrong::limit(format!("it took more than {} s to look at it", limits.seconds.unwrap_or(0)))))
 }
 
 struct Checker<'l> {

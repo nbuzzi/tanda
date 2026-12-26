@@ -15,7 +15,8 @@ use tanda_core::{hir, Error, Host, Value};
 /// When one of these is passed the program stops with R009, which `try` does not catch.
 #[derive(Debug, Clone)]
 pub struct Limits {
-    pub seconds: u64,
+    /// None is no limit.
+    pub seconds: Option<u64>,
     /// Values in one list or map
     pub items: usize,
     /// Calls inside of each other
@@ -28,7 +29,7 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { seconds: 60, items: 10_000_000, depth: 1000, bytes: 256 << 20, steps: u64::MAX }
+        Limits { seconds: Some(60), items: 10_000_000, depth: 1000, bytes: 256 << 20, steps: u64::MAX }
     }
 }
 
@@ -84,7 +85,7 @@ fn start(program: &hir::Program, main: &hir::Func, host: &dyn Host, limits: &Lim
 }
 
 fn until(limits: &Limits) -> Option<Instant> {
-    Instant::now().checked_add(Duration::from_secs(limits.seconds))
+    Instant::now().checked_add(Duration::from_secs(limits.seconds?))
 }
 
 /// Levels of types inside of each other in a `Compiled`, and of `par_map` that a `Machine` lets run inside of `par_map`. Together with the

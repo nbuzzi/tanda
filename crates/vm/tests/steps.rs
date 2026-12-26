@@ -238,7 +238,7 @@ fn how_the_machine_works_does_not_count() {
 fn the_clock_is_still_seen_when_little_counts() {
     let source = "let mut xs = (0..2000000).sort(); loop { let ys = xs; xs.push(1); }";
     let start = std::time::Instant::now();
-    let limits = Limits { seconds: 1, ..Limits::default() };
+    let limits = Limits { seconds: Some(1), ..Limits::default() };
     let (result, used) = run_counted(&compiled(source), &Memory::default(), &limits);
     assert_eq!(result.unwrap_err().to_string(), "R009 it took more than 1 s");
     assert!(start.elapsed().as_secs() < 20 && used < 200_000, "{:?}, {used} steps", start.elapsed());
@@ -335,7 +335,7 @@ fn the_clock_is_seen_when_everything_fails() {
         "let xs = (0..300000).map(|x| x) + [9223372036854775807]; loop { try { xs.sum() } }",
     ] {
         let start = std::time::Instant::now();
-        let limits = Limits { seconds: 1, ..Limits::default() };
+        let limits = Limits { seconds: Some(1), ..Limits::default() };
         let (result, used) = run_counted(&compiled(source), &Memory::default(), &limits);
         assert_eq!(result.unwrap_err().to_string(), "R009 it took more than 1 s", "{source}");
         assert!(start.elapsed().as_secs() < 20 && used < 2_000_000, "{:?}, {used} steps", start.elapsed());
@@ -371,7 +371,7 @@ fn the_clock_is_seen_inside_of_one_operation() {
         let source = format!("{data}{work}");
         let program = compiled(&source);
         let start = std::time::Instant::now();
-        let limits = Limits { seconds: 1, ..Limits::default() };
+        let limits = Limits { seconds: Some(1), ..Limits::default() };
         let error = run_counted(&program, &Memory::default(), &limits).0.unwrap_err();
         let span = error.span.unwrap();
         assert_eq!(error.to_string(), "R009 it took more than 1 s", "{work}");
@@ -438,7 +438,7 @@ fn the_clock_is_seen_after_each_answer_of_the_host() {
     let run = |source: &str| {
         let source = format!("{head}{source}");
         let start = std::time::Instant::now();
-        let limits = Limits { seconds: 1, ..Limits::default() };
+        let limits = Limits { seconds: Some(1), ..Limits::default() };
         let host = Slow::default();
         let error = run_counted(&compiled(&source), &host, &limits).0.unwrap_err();
         assert_eq!(host.begun.into_inner(), host.ended.into_inner(), "{source}");
@@ -459,7 +459,7 @@ fn the_clock_is_seen_after_each_answer_of_the_host() {
 #[test]
 fn the_clock_is_seen_while_the_text_for_print_is_made() {
     let source = "let mut a: Json = [1]; for i in 0..60 { a = [a, a]; } loop { print(a); }";
-    let limits = Limits { seconds: 1, ..Limits::default() };
+    let limits = Limits { seconds: Some(1), ..Limits::default() };
     let start = std::time::Instant::now();
     let error = run_counted(&compiled(source), &Slow::default(), &limits).0.unwrap_err();
     let span = error.span.unwrap();
@@ -542,7 +542,7 @@ fn the_clock_is_seen_in_a_loop_without_end() {
         "loop { let a = xs[0]; if a.f == 1 { continue; } n += 1; }",
         "'a: loop { for p in xs { if p.f == 1 { continue 'a; } } }",
     ] {
-        let limits = Limits { seconds: 1, steps: u64::MAX, ..Limits::default() };
+        let limits = Limits { seconds: Some(1), steps: u64::MAX, ..Limits::default() };
         let (result, _) = run_counted(&compiled(&format!("{head}{body}")), &Memory::default(), &limits);
         assert_eq!(result.unwrap_err().to_string(), "R009 it took more than 1 s", "{body}");
     }

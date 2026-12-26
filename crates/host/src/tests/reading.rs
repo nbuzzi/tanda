@@ -48,7 +48,8 @@ fn large_files_are_refused() {
 
 #[test]
 fn stat_gives_a_file() {
-    let p = Project::new(&[("src/a.b.rs", "12345")]);
+    let p = Project::new(&[("src/a.b.rs", "")]);
+    fs::write(p.root.join("src/a.b.rs"), "12345").unwrap(); // with the time of now
     let f = p.ok("stat", &["src/a.b.rs"]);
     let shown: Vec<String> = ["path", "name", "ext", "size", "dir"].iter().map(|n| format!("{:?}", field(&f, n))).collect();
     assert_eq!(shown, ["\"src/a.b.rs\"", "\"a.b.rs\"", "\"rs\"", "5", "false"]);
@@ -234,7 +235,7 @@ fn folders_outside_that_the_user_allows() {
     p.fails("R011", "has to stay", "remove_all", &["../lib"]);
     assert_eq!(p.commit().len(), 2);
     assert_eq!(fs::read(p.dir.path().join("lib/a.txt")).unwrap(), b"b");
-    let e = undo(&p.root).unwrap_err();
+    let e = undo(&p.root, &|| Ok(())).unwrap_err();
     assert!(e.msg.contains("outside of the project"), "{e}");
     assert!(p.there("in.txt"), "undo is all or nothing");
 }
@@ -434,7 +435,7 @@ fn the_standard_input() {
             Ok(0)
         }
     }
-    let p = Project::with(&[], |o| o.seconds = 1);
+    let p = Project::with(&[], |o| o.seconds = Some(1));
     let begin = Instant::now();
     let error = p.host.input_text(Silent).unwrap_err();
     assert!(error.code == "R009" && begin.elapsed() < Duration::from_secs(30), "{error}");

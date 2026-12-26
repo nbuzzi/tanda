@@ -16,7 +16,7 @@ fn an_error_that_is_caught_keeps_no_memory() {
 }";
     let program = Program::load(source).unwrap_or_else(|errors| panic!("{}", errors[0].render(source)));
     let count = program.function("count", "fn(Str) -> Str").unwrap();
-    let mut caller = Caller::new(&program, Limits { seconds: 3600, ..Limits::default() });
+    let mut caller = Caller::new(&program, Limits { seconds: Some(3600), ..Limits::default() });
     let text = Value::str("\n".repeat(10_000_001));
     let mut peaks = vec![];
     for _ in 0..5 {

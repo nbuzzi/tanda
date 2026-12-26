@@ -1,10 +1,10 @@
 //! What a program means, tested with programs made by hand.
 mod common;
 use common::*;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 use tanda_core::hir::{Expr, ExprKind, Func, Part, Pat, Step};
-use tanda_core::{Error, Type, Value};
+use tanda_core::{Change, Error, Extern, Host, Need, Type, Value};
 use tanda_vm::{run, run_test, Limits};
 
 fn eval(slots: u32, main: Vec<Expr>) -> Result<Value, Error> {
@@ -671,7 +671,7 @@ fn limits_stop_the_program() {
     // try does not catch it.
     let forever = attempt(seq(vec![whilst(boolean(true), vec![])]));
     let start = Instant::now();
-    let error = with(Limits { seconds: 1, ..Limits::default() }, vec![], 0, vec![forever]).unwrap_err();
+    let error = with(Limits { seconds: Some(1), ..Limits::default() }, vec![], 0, vec![forever]).unwrap_err();
     assert_eq!(error.to_string(), "R009 it took more than 1 s");
     assert!(start.elapsed().as_secs() < 20);
 
@@ -736,7 +736,7 @@ fn par_map_uses_threads_and_nests() {
 
     // The time limit counts inside too.
     let forever = one(1, block(vec![whilst(boolean(true), vec![]), i(0)]));
-    let limits = Limits { seconds: 1, ..Limits::default() };
+    let limits = Limits { seconds: Some(1), ..Limits::default() };
     let main = vec![lib("list.par_map", vec![ints(int(0), int(50)), forever], li())];
     let start = Instant::now();
     assert_eq!(code(run(&program(vec![], 0, main), &host, &limits)), "R009");
@@ -781,4 +781,59 @@ fn big_literals_and_wrong_programs() {
     assert_eq!(code(eval(1, vec![set(0, text("x")), bin(Add, i(0), i(0))])), "R009");
     assert_eq!(code(eval(100_000, vec![int(1)])), "R009");
     assert_eq!(code(eval(0, vec![call(5, vec![], Int)])), "R009");
+}
+
+/// A host that wants a program to stop after it was asked a few times.
+struct Impatient(Memory, AtomicUsize);
+
+impl Host for Impatient {
+    fn call(&self, name: &str, args: &[Value], types: &[Type]) -> Result<Value, Error> {
+        self.0.call(name, args, types)
+    }
+    fn foreign(&self, function: &Extern, args: &mut [Value]) -> Result<Value, Error> {
+        self.0.foreign(function, args)
+    }
+    fn declare(&self, needs: &[Need]) -> Result<(), Error> {
+        self.0.declare(needs)
+    }
+    fn savepoint(&self) -> usize {
+        self.0.savepoint()
+    }
+    fn rollback(&self, savepoint: usize) -> Result<(), Error> {
+        self.0.rollback(savepoint)
+    }
+    fn commit(&self) -> Result<Vec<Change>, Error> {
+        self.0.commit()
+    }
+    fn print(&self, line: &str) {
+        self.0.print(line)
+    }
+    fn going(&self) -> Result<(), Error> {
+        match self.1.fetch_add(1, Ordering::SeqCst) < 3 {
+            true => Ok(()),
+            false => Err(Error::new("R009", "stopped")),
+        }
+    }
+}
+
+#[test]
+fn without_a_limit_of_time_the_host_can_still_end_it() {
+    let limits = Limits { seconds: None, ..Limits::default() };
+    let forever = || whilst(boolean(true), vec![]);
+    let inside = lib("list.par_map", vec![ints(int(0), int(50)), one(1, block(vec![forever(), i(0)]))], li());
+    for main in [attempt(seq(vec![forever()])), inside] {
+        let host = Impatient(Memory::default(), AtomicUsize::new(0));
+        assert_eq!(run(&program(vec![], 0, vec![main]), &host, &limits).unwrap_err().to_string(), "R009 stopped");
+    }
+    // Far away is no overflow.
+    let limits = Limits { seconds: Some(u64::MAX), ..Limits::default() };
+    assert_eq!(run(&program(vec![], 0, vec![int(1)]), &Memory::default(), &limits).unwrap(), Value::Int(1));
+}
+
+#[test]
+fn par_map_cannot_save() {
+    let save = || lib("save", vec![], Unit);
+    let body = one(1, block(vec![save(), i(0)]));
+    let main = vec![lib("list.par_map", vec![nums(&[1, 2]), body], li())];
+    assert_eq!(code(run(&program(vec![], 0, main), &Memory::default(), &Limits::default())), "R011");
 }
