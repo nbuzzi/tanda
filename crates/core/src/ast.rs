@@ -64,6 +64,8 @@ pub struct ExternDecl {
 pub struct FnDecl {
     pub name: Name,
     pub params: Vec<(Name, TypeExpr)>,
+    /// The values of the last parameters, for calls that leave them out: `fn f(a: Int, b: Int = 2)`
+    pub defaults: Vec<Expr>,
     /// None is the unit type.
     pub result: Option<TypeExpr>,
     pub requires: Vec<Expr>,
@@ -194,14 +196,23 @@ pub enum ExprKind {
         cond: Box<Expr>,
         body: Block,
     },
+    /// `while let Some(x) = e { }`: e is worked out again before every turn
+    WhileLet {
+        pat: Pat,
+        value: Box<Expr>,
+        body: Block,
+    },
     For {
         pat: Pat,
         iter: Box<Expr>,
         body: Block,
     },
     Loop(Block),
-    Break,
-    Continue,
+    /// `'out: for ...`. What is inside is a loop. The name stands without its quote.
+    Label(Name, Box<Expr>),
+    /// Only a `loop` takes a value.
+    Break(Option<Name>, Option<Box<Expr>>),
+    Continue(Option<Name>),
     Return(Option<Box<Expr>>),
     Lambda {
         params: Vec<(Pat, Option<TypeExpr>)>,

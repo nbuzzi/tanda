@@ -6,6 +6,8 @@ use tanda_core::builtins::{Run, ALL};
 use tanda_core::types::{parse as ty, signature, EnumType, Shape};
 use tanda_core::value::{EnumValue, Key, Record};
 
+mod data;
+
 fn s(text: &str) -> Value {
     Value::str(text)
 }
@@ -209,6 +211,114 @@ fn text_counts_characters() {
     assert_eq!(call("path_join", &[s("/"), s("b")]), s("/b"));
 }
 
+/// Texts out of pieces that matter for cutting: every kind of white space, line ends, and characters of two, three and four bytes whose
+/// bytes are close to the ones of white space.
+fn mixed_texts(seed: u64, count: usize) -> Vec<String> {
+    const PIECES: &[&str] = &[
+        "a", "b", "word", " ", "  ", "\n", "\r", "\r\n", "\t", "\u{b}", "\u{c}", ",", "\u{85}", "\u{a0}", "\u{1680}", "\u{2003}",
+        "\u{2028}", "\u{202f}", "\u{205f}", "\u{3000}", "ñ", "Â", "\u{2010}", "\u{200b}", "\u{feff}", "あ", "😀", "\u{1c}", "\u{1f}",
+        "\u{0}", "!", "\u{7f}",
+    ];
+    let mut random = Random(seed);
+    (0..count).map(|n| (0..random.next(n as u64 % 24 + 1)).map(|_| PIECES[random.next(PIECES.len() as u64) as usize]).collect()).collect()
+}
+
+#[test]
+fn cutting_text_is_the_same_as_in_rust() {
+    let texts = |parts: Vec<&str>| l(parts.into_iter().map(s));
+    for text in mixed_texts(11, 4000).iter().map(String::as_str).chain(["", " ", "\n", "\r", "a", "ñ", "\u{a0}", "a\r", "\r\n", "\n\r"]) {
+        assert_eq!(call("str.lines", &[s(text)]), texts(text.lines().collect()), "{text:?}");
+        assert_eq!(call("str.words", &[s(text)]), texts(text.split_whitespace().collect()), "{text:?}");
+        for between in [",", " ", "\n", "a", "\u{0}", "\u{7f}", "ñ", "\r\n", "  ", "あ"] {
+            assert_eq!(call("str.split", &[s(text), s(between)]), texts(text.split(between).collect()), "{text:?} at {between:?}");
+        }
+    }
+    // Long lists share the texts that repeat, and that changes nothing in them.
+    for (seed, pieces) in [(5, 300), (6, 5000), (7, 40_000)] {
+        let text = mixed_texts(seed, pieces).join(if seed == 6 { "," } else { " " });
+        assert_eq!(call("str.lines", &[s(&text)]), texts(text.lines().collect()));
+        assert_eq!(call("str.words", &[s(&text)]), texts(text.split_whitespace().collect()));
+        assert_eq!(call("str.split", &[s(&text), s(",")]), texts(text.split(',').collect()));
+        assert_eq!(call("str.split", &[s(&text), s(" ")]), texts(text.split(' ').collect()));
+    }
+    let numbers: Vec<String> = (0..30_000).map(|n| (n * 7919 % 100_003).to_string()).collect();
+    assert_eq!(call("str.words", &[s(&numbers.join(" "))]), texts(numbers.iter().map(String::as_str).collect()));
+    let Value::List(words) = call("str.words", &[s(&"one two three ".repeat(200))]) else { panic!() };
+    let (Value::Str(first), Value::Str(again)) = (&words[0], &words[3]) else { panic!() };
+    assert!(Arc::ptr_eq(first, again) && words.len() == 600);
+    // Every length around the eight bytes that are looked at together, with the mark in every place.
+    for length in 0..40 {
+        for at in 0..length {
+            for mark in ["\n", " ", "\t", "\r", "\u{b}", "\u{c}", ",", "\u{a0}", "\u{3000}"] {
+                let text: String = (0..length).map(|i| if i == at || i == at + 9 { mark } else { "x" }).collect();
+                assert_eq!(call("str.lines", &[s(&text)]), texts(text.lines().collect()), "{text:?}");
+                assert_eq!(call("str.words", &[s(&text)]), texts(text.split_whitespace().collect()), "{text:?}");
+                assert_eq!(call("str.split", &[s(&text), s(",")]), texts(text.split(',').collect()), "{text:?}");
+            }
+        }
+    }
+    // Every byte of ASCII is white space for `words` exactly when Rust says so, wherever it stands among eight.
+    for byte in 0..128u8 {
+        for at in 0..9 {
+            let text: String = (0..9).map(|i| if i == at { char::from(byte) } else { 'x' }).collect();
+            assert_eq!(call("str.words", &[s(&text)]), texts(text.split_whitespace().collect()), "{text:?}");
+            let between = char::from(byte).to_string();
+            assert_eq!(call("str.split", &[s(&text), s(&between)]), texts(text.split(&between).collect()), "{text:?}");
+        }
+    }
+}
+
+#[test]
+fn characters_and_letters_are_the_same_as_in_rust() {
+    let all_ascii: String = (0..128u8).map(char::from).collect();
+    let long = mixed_texts(21, 3000).concat();
+    let special = [
+        "",
+        "a",
+        "A",
+        "abc",
+        "ABC",
+        "aBc 1!",
+        "ñ",
+        "Ñandú",
+        "ß",
+        "İ",
+        "ΌΣΟΣ",
+        "ǅ",
+        "ﬁ",
+        &all_ascii,
+        &long,
+        &"aé".repeat(700),
+        &"Z".repeat(1000),
+    ];
+    for text in mixed_texts(13, 2000).iter().map(String::as_str).chain(special) {
+        assert_eq!(call("str.len", &[s(text)]), i(text.chars().count() as i64), "{text:?}");
+        assert_eq!(call("str.chars", &[s(text)]), l(text.chars().map(|c| s(&c.to_string()))), "{text:?}");
+        assert_eq!(call("str.upper", &[s(text)]), s(&text.to_uppercase()), "{text:?}");
+        assert_eq!(call("str.lower", &[s(text)]), s(&text.to_lowercase()), "{text:?}");
+        for part in ["a", "ñ", " ", "\u{3000}", "word", ""] {
+            let place = text.find(part).map(|at| i(text[..at].chars().count() as i64));
+            assert_eq!(call("str.find", &[s(text), s(part)]), Value::option(place), "{part:?} in {text:?}");
+            assert_eq!(call("str.replace", &[s(text), s(part), s("é-")]), s(&text.replace(part, "é-")), "{part:?} in {text:?}");
+        }
+    }
+    // Every length around the 255 bytes that are counted together.
+    for length in (0..40).chain(250..260).chain(505..515) {
+        for text in ["a".repeat(length), "é".repeat(length), format!("{}😀", "a".repeat(length))] {
+            assert_eq!(call("str.len", &[s(&text)]), i(text.chars().count() as i64));
+        }
+    }
+    // A text that stays as it is, is not made again.
+    let same = |name: &str, text: &str, more: &[Value]| {
+        let before = s(text);
+        let (Value::Str(a), Value::Str(b)) = (&before, call(name, &[&[before.clone()], more].concat())) else { panic!() };
+        Arc::ptr_eq(a, &b)
+    };
+    assert!(same("str.lower", "abc 1!", &[]) && same("str.upper", "ABC 1!", &[]) && same("str.lower", "", &[]));
+    assert!(!same("str.lower", "abC", &[]) && !same("str.upper", "aBC", &[]));
+    assert!(same("str.replace", "abc", &[s("x"), s("y")]) && !same("str.replace", "abc", &[s("b"), s("b")]));
+}
+
 #[test]
 fn nothing_grows_without_limit() {
     // Exactly the limit is fine.
@@ -226,6 +336,12 @@ fn nothing_grows_without_limit() {
     assert!(error("str", &[l(vec![big.clone(); 5])]).starts_with("R009"));
     assert!(text(&l(vec![big; 5])).ends_with("..."));
     assert!(format(&i(1), "99999999999999999999").unwrap_err().to_string().starts_with("R009"));
+    // One part more than a list may have is refused before any part is made. The text decides how many there are, so `try` catches it.
+    let many = s(&"a\n".repeat(MAX_ITEMS + 1));
+    for name in ["str.lines", "str.words"] {
+        assert_eq!(error(name, &[many.clone()]), format!("R004 a list of more than {MAX_ITEMS} values"));
+    }
+    assert_eq!(error("str.split", &[many, s("\n")]), format!("R004 a list of more than {MAX_ITEMS} values"));
     // Data whose parts are shared is small in memory and large as text.
     let shared = (0..60).fold(s("a"), |v, _| l([v.clone(), v]));
     let layered = |v| call_as("to_json", &[v], &[]).unwrap_err().code;
@@ -233,8 +349,9 @@ fn nothing_grows_without_limit() {
     assert_eq!(to_data(shared.clone()).unwrap_err().code, "R009");
     assert_eq!(to_data(l([shared, Value::None])).unwrap_err().code, "R009");
     let deep = (0..300).fold(s("a"), |v, _| l([v]));
-    assert_eq!(layered(deep.clone()), "R009");
-    assert_eq!(to_data(deep.clone()).unwrap_err().code, "R009");
+    // How deep it is may come from somebody else, so `try` catches it.
+    assert_eq!(layered(deep.clone()), "R004");
+    assert_eq!(to_data(deep.clone()).unwrap_err().to_string(), "R004 data nested deeper than 256 levels");
     assert!(text(&deep).ends_with("..."));
 }
 
@@ -497,6 +614,10 @@ fn lists() {
     assert_eq!(call("list.rev", &[abc.clone()]), l([s("c"), s("b"), s("a")]));
     assert_eq!(call("list.join", &[abc.clone(), s(", ")]), s("a, b, c"));
     assert_eq!(call("list.join", &[l([]), s(", ")]), s(""));
+    assert_eq!(call("list.join", &[l([s("a")]), s(", ")]), s("a"));
+    assert_eq!(call("list.join", &[l([s("")]), s(", ")]), s(""));
+    assert!(error("list.join", &[l([i(1)]), s(", ")]).starts_with("R004 expected Str, found Int"));
+    assert!(error("list.join", &[l([s("a"), i(1)]), s(", ")]).starts_with("R004 expected Str, found Int"));
     assert_eq!(call("list.flatten", &[l([l([i(1)]), l([]), l([i(2)])])]), l([i(1), i(2)]));
     assert_eq!(call("list.zip", &[abc.clone(), l([i(1)])]), l([t([s("a"), i(1)])]));
     assert_eq!(call("list.enumerate", &[l([s("a")])]), l([t([i(0), s("a")])]));
@@ -546,6 +667,35 @@ fn sorting_is_stable_and_total() {
     for (n, a) in items.iter().enumerate().step_by(7) {
         assert!(items[n..].iter().all(|b| compare(a, b).is_le() && compare(b, a).is_ge()));
     }
+    // Whole numbers go another way when the list is long and they are close together. Every way gives the order of Rust.
+    let mut random = Random(11);
+    for (length, bits) in [(0, 1), (1, 1), (2, 64), (300, 20), (20_000, 1), (20_000, 2), (20_000, 11), (20_000, 12), (40_000, 22)]
+        .into_iter()
+        .chain([(40_000, 23), (40_000, 32), (20_000, 33), (20_000, 63), (20_000, 64), (16_383, 8), (16_384, 8), (16_385, 8)])
+    {
+        let top = u64::MAX >> (64 - bits);
+        for least in [0, -5, i64::MIN, i64::MAX.wrapping_sub(top as i64)] {
+            let mut ints: Vec<i64> = (0..length).map(|_| least.wrapping_add((random.next(u64::MAX) & top) as i64)).collect();
+            ints.extend((length > 2).then_some(least.wrapping_add(top as i64)));
+            for turn in 0..3 {
+                let sorted = call("list.sort", &[l(ints.iter().copied().map(i))]);
+                ints.sort();
+                assert_eq!(sorted, l(ints.iter().copied().map(i)), "{length} numbers of {bits} bits from {least}");
+                // Once more in order, and then from the largest.
+                ints.iter_mut().filter(|_| turn == 1).for_each(|x| *x = !*x);
+            }
+        }
+    }
+    // A list in order is handed back as it is, whatever is in it.
+    for same in [l((0..20_000).map(|n| i(n / 7))), l([]), l([s("a"), s("a"), s("b")]), l([f(-0.0), f(0.0), f(f64::INFINITY)])] {
+        let (Value::List(before), Value::List(after)) = (&same, call("list.sort", &[same.clone()])) else { panic!() };
+        assert!(Arc::ptr_eq(before, &after), "{same:?}");
+    }
+    assert_eq!(call("list.sort", &[l((0..20_000).map(|n| if n == 19_999 { s("a") } else { i(-n) }))]).to_owned(), {
+        let mut mixed: Vec<Value> = (0..19_999).rev().map(|n| i(-n)).collect();
+        mixed.push(s("a"));
+        l(mixed)
+    });
     assert_eq!(compare(&i(9007199254740993), &f(9007199254740992.0)), std::cmp::Ordering::Greater);
     assert_eq!(compare(&f(0.5), &i(0)), std::cmp::Ordering::Greater);
     assert_eq!(compare(&f(-0.5), &i(0)), std::cmp::Ordering::Less);
@@ -827,8 +977,20 @@ fn json_is_read_strictly() {
         assert_eq!(json(text).unwrap_err().msg, expected, "{text}");
     }
     assert!(json("\"a\nb\"").unwrap_err().msg.contains("line break"));
-    assert_eq!(json(&"[".repeat(100_000)).unwrap_err().code, "R009");
+    // Too deep is a mistake of the text like any other, so it has its place.
+    assert_eq!(json(&"[".repeat(100_000)).unwrap_err().to_string(), "R004 JSON 1:257: data nested deeper than 256 levels");
+    assert_eq!(json(&"{\"a\":\n".repeat(300)).unwrap_err().to_string(), "R004 JSON 257:1: data nested deeper than 256 levels");
+    assert_eq!(error("str.jsonl", &[s(&format!("1\n{}", "[".repeat(257)))]), "R004 JSON 2:257: data nested deeper than 256 levels");
     assert!(json(&format!("{}{}", "[".repeat(256), "]".repeat(256))).is_ok());
+    // What is around a field counts too, and what the type leaves out as well.
+    let typed = shape(None, &[("data", Type::Json)]);
+    for (name, levels, ok) in [("data", 255, true), ("data", 256, false), ("other", 256, false)] {
+        let text = format!("{{\"{name}\": {}{}, \"data\": 1}}", "[".repeat(levels), "]".repeat(levels));
+        let text = if name == "data" { text.replace(", \"data\": 1", "") } else { text };
+        let end = read("json", &text, &typed).map(drop).map_err(|e| e.to_string());
+        assert_eq!(end.is_ok(), ok, "{name} {levels}: {end:?}");
+        assert!(ok || end == Err(format!("R004 JSON 1:{}: data nested deeper than 256 levels", name.len() + 5 + 256)), "{end:?}");
+    }
 }
 
 #[test]
@@ -988,17 +1150,20 @@ fn yaml_without_surprises() {
         yaml(&format!("- &a [1]\n- &b {open}*a{close}\n- &c [[2], {open}*b{close}, 3]"))
     };
     assert!(deep(125).is_ok());
-    assert_eq!(deep(128).unwrap_err().code, "R009");
+    assert!(deep(128).unwrap_err().to_string().ends_with(": data nested deeper than 256 levels"));
     let bomb: String = (1..12).map(|n| format!("a{n}: &a{n} [{}]\n", vec![format!("*a{}", n - 1); 10].join(","))).collect();
-    assert_eq!(yaml(&format!("a0: &a0 [{}]\n{bomb}", ["x"; 10].join(","))).unwrap_err().code, "R009");
+    assert_eq!(
+        yaml(&format!("a0: &a0 [{}]\n{bomb}", ["x"; 10].join(","))).unwrap_err().to_string(),
+        "R004 YAML 6:38: more than 1000000 values"
+    );
     // The scanner has its own limit for brackets, one less than there is for data.
-    let brackets = "R009 YAML nested deeper than 255 levels in brackets";
+    let brackets = "R004 YAML 1:256: nested deeper than 255 levels in brackets";
     assert!(yaml(&format!("{}{}", "[".repeat(255), "]".repeat(255))).is_ok());
     assert!(yaml(&format!("- {}{}", "[".repeat(255), "]".repeat(255))).is_ok());
     assert_eq!(yaml(&format!("{}{}", "[".repeat(256), "]".repeat(256))).unwrap_err().to_string(), brackets);
-    assert_eq!(yaml(&"{a: ".repeat(5000)).unwrap_err().to_string(), brackets);
+    assert!(yaml(&"{a: ".repeat(5000)).unwrap_err().to_string().ends_with(": nested deeper than 255 levels in brackets"));
     assert!(yaml(&format!("{}1", "- ".repeat(256))).is_ok());
-    assert_eq!(yaml(&format!("{}1", "- ".repeat(257))).unwrap_err().to_string(), "R009 YAML nested deeper than 256 levels");
+    assert_eq!(yaml(&format!("{}1", "- ".repeat(257))).unwrap_err().to_string(), "R004 YAML 1:513: data nested deeper than 256 levels");
     assert_eq!(
         read("yaml", "- name: a\n  size: 12kb\n", &Type::List(Box::new(row()))).unwrap_err().msg,
         "[0].size: expected Int, found \"12kb\""
@@ -1017,16 +1182,25 @@ fn toml_with_dates_as_text() {
     assert!(error("str.toml", &[s("a = ")]).starts_with("R004 TOML 1:"));
     assert_eq!(read("toml", "name = 'a'\nsize = true", &row()).unwrap_err().msg, "size: expected Int, found true");
     // The parser stops at 80 brackets and at 80 names in a key, which together make 6400 levels.
-    let own = "R009 TOML nested deeper than 80 levels in one value or one key";
-    let all = "R009 TOML nested deeper than 256 levels";
+    let own = |line, column| format!("R004 TOML {line}:{column}: nested deeper than 80 levels in one value or one key");
+    let all = |line, column| format!("R004 TOML {line}:{column}: data nested deeper than 256 levels");
     let lists = |n: usize| format!("a = {}{}", "[".repeat(n), "]".repeat(n));
     let names = |n: usize| vec!["a"; n].join(".");
     let key = |n: usize| format!("{} = 1", names(n));
     for text in [lists(80), key(80), format!("[{}]", names(80))] {
         assert!(toml(&text).is_ok(), "{text}");
     }
-    for text in [lists(81), key(81), key(82), format!("[{}]", names(90)), "a = [".repeat(5000)] {
-        assert_eq!(error("str.toml", &[s(&text)]), own, "{text}");
+    // The place is the bracket or the name that is too much.
+    for (text, line, column) in [
+        (lists(81), 1, 85),
+        (key(81), 1, 161),
+        (key(82), 1, 161),
+        (format!("[{}]", names(90)), 1, 162),
+        ("a = [".repeat(5000), 1, 405),
+        ("x = [\n".repeat(300), 81, 5),
+        (format!("\u{feff}ñ = 1\n{}", lists(81)), 2, 85),
+    ] {
+        assert_eq!(error("str.toml", &[s(&text)]), own(line, column), "{text}");
     }
     // Ordinary text is no long key.
     assert!(error("str.toml", &[s(&"word\n".repeat(300))]).starts_with("R004 TOML 1:"));
@@ -1034,12 +1208,62 @@ fn toml_with_dates_as_text() {
     let tables = |n: usize, last: usize| format!("{}{}{}", format!("{} = {{", names(50)).repeat(n), key(last), "}".repeat(n));
     let below = |header: usize| format!("[{}]\n{}", names(header), tables(4, 1));
     assert!(toml(&tables(5, 6)).is_ok() && toml(&below(55)).is_ok());
-    for text in [tables(5, 7), below(56), tables(79, 50), format!("{0}\n{0}", tables(79, 50))] {
-        assert_eq!(error("str.toml", &[s(&text)]), all);
+    for (text, line, column) in
+        [(tables(5, 7), 1, 528), (tables(79, 50), 1, 528), (format!("b = 1\n{0}\n{0}", tables(79, 50)), 2, 528), (below(56), 2, 412)]
+    {
+        assert_eq!(error("str.toml", &[s(&text)]), all(line, column));
     }
     // Dots in numbers, brackets in texts and comments, and what stands next to each other are no levels.
     let line = |i: i64| format!("k{i}.b = [1.5, 2.5, {{c.d = 1, c.e = 2.5}}, \"[[[\\\"\", '{{{{{{'] # [[[ a.b.c =\n");
     assert!(toml(&(0..300).map(line).collect::<String>()).is_ok());
+}
+
+/// The parts of one text or one Bytes are as many as whoever made it wants, so `try` catches it. What a program makes itself is a limit of
+/// the run.
+#[test]
+fn too_many_parts_are_a_mistake_of_the_text() {
+    type Args = dyn Fn(usize) -> Vec<Value>;
+    let cases: [(&str, &Args); 7] = [
+        ("str.lines", &|n| vec![s(&"\n".repeat(n))]),
+        ("str.words", &|n| vec![s(&"ñ ".repeat(n))]),
+        ("str.chars", &|n| vec![s(&"ñ".repeat(n))]),
+        ("str.split", &|n| vec![s(&",".repeat(n - 1)), s(",")]),
+        ("str.find_all", &|n| vec![s(&"a".repeat(n)), s("a")]),
+        ("str.find_all", &|n| vec![s(&"a".repeat(n - 1)), s("")]),
+        ("bytes.list", &|n| vec![Value::Bytes(Arc::new(vec![7; n]))]),
+    ];
+    for (name, args) in cases {
+        for n in [MAX_ITEMS - 1, MAX_ITEMS] {
+            assert!(matches!(call(name, &args(n)), Value::List(all) if all.len() == n), "{name}");
+        }
+        assert_eq!(error(name, &args(MAX_ITEMS + 1)), "R004 a list of more than 1000000 values", "{name}");
+    }
+    let full = l(vec![i(0); MAX_ITEMS]);
+    assert_eq!(error("list.flatten", &[l(vec![full, l(vec![i(0)])])]), "R009 a list of more than 1000000 values");
+}
+
+/// Whoever wrote the text decides how many there are, so `try` catches it.
+#[test]
+fn too_many_values_in_a_text_are_a_mistake_of_the_text() {
+    let numbers = |n: usize| format!("[\n0{}]", ",0".repeat(n - 1));
+    let names = |n: usize| format!("{{{}}}", (0..n).map(|i| format!("\"{i}\":0")).collect::<Vec<_>>().join(",\n"));
+    let lines = |n: usize| "0\n\n".repeat(n);
+    let rows = |n: usize| format!("a\n{}", "0\n".repeat(n));
+    let columns = |n: usize| (0..n).map(|i| i.to_string()).collect::<Vec<_>>().join(",") + "\n" + &"0,".repeat(n - 1) + "0";
+    let list = "a list of more than 1000000 values";
+    for (format, ty, text, want) in [
+        ("json", Type::Json, &numbers as &dyn Fn(usize) -> String, format!("R004 JSON 2:2000001: {list}")),
+        ("json", ty("[Int]"), &numbers, format!("R004 JSON 2:2000001: {list}")),
+        ("json", Type::Json, &names, "R004 JSON 1000001:1: a map of more than 1000000 values".into()),
+        ("json", ty("{Str: Int}"), &names, "R004 JSON 1000001:1: a map of more than 1000000 values".into()),
+        ("jsonl", Type::Int, &lines, format!("R004 JSON 2000001:1: {list}")),
+        ("csv", shape(None, &[("a", Type::Int)]), &rows, format!("R004 CSV line 1000002: {list}")),
+        ("toml", Type::Json, &|n| format!("a = {}", numbers(n)), format!("R004 TOML: {list}")),
+        ("csv", ty("{Str: Int}"), &|n| columns(n), "R004 CSV line 1: a map of more than 1000000 values".into()),
+    ] {
+        assert!(read(format, &text(MAX_ITEMS - 1), &ty).is_ok() && read(format, &text(MAX_ITEMS), &ty).is_ok(), "{format} {ty}");
+        assert_eq!(read(format, &text(MAX_ITEMS + 1), &ty).unwrap_err().to_string(), want, "{format} {ty}");
+    }
 }
 
 /// Small, and the same on every run

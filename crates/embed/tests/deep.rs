@@ -100,9 +100,10 @@ fn everything_that_is_deep_fits_into_the_promised_stack() {
             caller.call(f, [Value::Tuple(vec![Value::Int(at), Value::Int(kind)].into())], &Nothing)
         };
         for kind in (0..KINDS).filter(|kind| only.is_none_or(|only| only == *kind)) {
-            // Some of it is refused because it is too deep, after going as far as it may.
+            // These are refused because they are too deep, after going as far as they may.
+            let refused = matches!(kind, 2 | 4 | 5 | 6 | 10 | 11 | 14);
             let end = call(&mut caller, &nest, MAPS, kind).map_err(|error| error.code);
-            assert!(matches!(end, Ok(Value::Int(1..)) | Err("R009")), "{kind}: {end:?}");
+            assert!(if refused { end == Err("R004") } else { matches!(end, Ok(Value::Int(1..))) }, "{kind}: {end:?}");
         }
         let error = call(&mut caller, &nest, MAPS + 1, 0).unwrap_err();
         assert_eq!(error.to_string(), "R009 more than 8 par_map inside of each other");

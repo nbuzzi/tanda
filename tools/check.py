@@ -19,6 +19,8 @@ LOGS = TARGET / "check"
 TANDA = TARGET / "debug" / ("tanda.exe" if os.name == "nt" else "tanda")
 PYTHON = sys.executable
 SHOWN = 60  # lines of a log that failed
+MESSAGE = 6  # lines that a panic says, each cut to WIDTH
+WIDTH = 300
 
 # `readme` is `examples` with DOCS set to a folder that has only the README.
 PARTS = {
@@ -61,8 +63,16 @@ def run(name: str, commands: list[list[str]], environment: dict[str, str]) -> bo
 
 def tail(name: str) -> str:
     lines = (LOGS / f"{name}.log").read_text(encoding="utf-8", errors="replace").splitlines()
-    wrong = [line for line in lines if "FAILED" in line or "panicked at" in line or line.startswith(("error", "not ok"))]
-    head = [f"  {line}" for line in wrong[:20]] + (["  ..."] if wrong else [])
+    wrong = []
+    for i, line in enumerate(lines):
+        if "panicked at" in line:
+            # The reason stands in the lines after it, up to an empty one or the note about backtraces.
+            message = lines[i + 1 : i + 1 + MESSAGE]
+            end = next((n for n, text in enumerate(message) if not text.strip() or text.startswith(("note: ", "stack backtrace:"))), MESSAGE)
+            wrong.append("\n  ".join(text[:WIDTH] for text in [line, *message[:end]]))
+        elif "FAILED" in line or line.startswith(("error", "not ok")):
+            wrong.append(line)
+    head = [f"  {text}" for text in wrong[:20]] + (["  ..."] if wrong else [])
     return "\n".join(head + [f"  {line}" for line in lines[-SHOWN:]])
 
 

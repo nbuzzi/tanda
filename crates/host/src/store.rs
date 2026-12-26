@@ -387,8 +387,9 @@ impl Run {
         };
         // Nothing is taken away before its contents are at their new place. Only what needs the place of something that goes in the same
         // step, such as a folder instead of a file, has to come after that.
-        let going: HashSet<PathBuf> = work.take.iter().map(|(path, _)| path).chain(&work.drop).map(|path| paths::key(path)).collect();
-        let waits = |path: &Path| !going.is_empty() && path.ancestors().any(|p| going.contains(&paths::key(p)));
+        let going: HashSet<PathBuf> =
+            work.take.iter().map(|(path, _)| path).chain(&work.drop).map(|path| paths::key(path).into_owned()).collect();
+        let waits = |path: &Path| !going.is_empty() && path.ancestors().any(|p| going.contains(&*paths::key(p)));
         let (mut steps, mut last, mut puts) = (vec![], vec![], vec![]);
         for path in &work.make {
             let to = if waits(path) { &mut last } else { &mut steps };

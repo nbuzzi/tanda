@@ -130,7 +130,6 @@ let doubled = [x * 2 for x in xs];
 | `a & b` `a \| b` `a ^ b` `~a` | `a.bit_and(b)` `a.bit_or(b)` `a.bit_xor(b)` `a.bit_not()` |
 | `a << 3` `a >> 3` | `a.shl(3)` `a.shr(3)` |
 | `3 as Float` | `3.float()` |
-| `while let Some(x) = f()` | `loop { match f() { Some(x) => ..., _ => break } }` |
 | `def f():` | `fn f() { ... }` |
 | `x \|> f` | `f(x)` o `x.f()` |
 
@@ -281,7 +280,7 @@ C022 2:1 join takes 2 arguments (a: Str, b: Str), found 1
 join("x")
 ```
 
-Dá todos los argumentos. No hay valores por defecto.
+Dá todos los argumentos. Solo se puede omitir un parámetro que tiene un valor, como `b: Str = ""`. Los argumentos no llevan nombre.
 
 ### C023
 
@@ -413,7 +412,7 @@ Escribí un patrón del tipo del valor. En el patrón de un registro, nombrá to
 
 ### C050
 
-Un `break` o `continue` fuera de un bucle, o un `return` en un contrato.
+Un `break` o `continue` fuera de un bucle, un `break` con un valor que sale de un `for` o un `while`, o un `return` en un contrato.
 
 ```tanda error=C050
 break;
@@ -532,7 +531,7 @@ Usá uno de los nombres del mensaje, o `j.get("size")` si el campo puede faltar.
 
 ### R004
 
-Un texto o unos datos no se pueden leer como lo que se pidió: un número, JSON, CSV, una regex, un glob, un formato.
+Un texto o unos datos no se pueden leer como lo que se pidió: un número, JSON, CSV, una regex, un glob, un formato. Los datos anidados a más de 256 niveles también son R004, y también un texto del que salen más de 10 millones de valores.
 
 ```tanda error=R004
 struct Row { name: Str, size: Int }
@@ -616,7 +615,7 @@ Usá `.or(...)` o `match` si el caso vacío es normal.
 
 ### R009
 
-Demasiado tiempo, memoria, profundidad o datos. [Límites](/es/limits/) tiene los números. `try` no lo atrapa.
+Demasiado tiempo, memoria o datos, o demasiadas llamadas anidadas. [Límites](/es/limits/) tiene los números. `try` no lo atrapa.
 
 ```sh
 tanda --seconds 1 -e 'loop { }'
@@ -629,7 +628,7 @@ loop { }
 
 ### R010
 
-Un archivo o una carpeta: no está, es de otra clase, ya existe en el lugar adonde se mueve otro, o alguien más lo cambió durante la ejecución.
+Un archivo o una carpeta: no está, es de otra clase, tiene más de 100 MB, ya existe en el lugar adonde se mueve otro, o alguien más lo cambió durante la ejecución.
 
 ```toml title="config.toml"
 port = 80
@@ -663,7 +662,7 @@ El mensaje dice cuál de los límites fue. El programa amplía el suyo con `need
 
 ### R012
 
-Un programa no se pudo iniciar, o terminó con un código distinto de 0. O no está una biblioteca, o una de sus funciones.
+Un programa no se pudo iniciar, o terminó con un código distinto de 0. O no está una biblioteca o una de sus funciones, o esta devolvió un texto de más de 64 MB.
 
 ```tanda check title="look.tanda"
 needs exec("git")
@@ -684,7 +683,7 @@ Usá `try_exec` si otros códigos son normales: da el código, la salida y los e
 
 ### R013
 
-Un pedido falló: no hay conexión, la respuesta no llega a tiempo, el estado es 400 o más, hay demasiadas redirecciones, o la dirección no tiene host o no es HTTP.
+Un pedido falló: no hay conexión, la respuesta no llega a tiempo, el estado es 400 o más, hay demasiadas redirecciones, la respuesta es demasiado grande, o la dirección no tiene host o no es HTTP.
 
 ```sh
 tanda --allow-net=localhost -e 'needs net("localhost")

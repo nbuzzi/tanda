@@ -223,16 +223,22 @@ fn loops_over_everything() {
 fn leaving_from_anywhere() {
     // for x in 0..10 { let t = [x]; if x == 2 { continue }; if x == 5 { break }; xs.push(x) }
     let stop = |x: i64, kind| when(bin(Eq, i(1), int(x)), leave(kind));
-    let body = || vec![set(2, list(vec![i(1)])), stop(2, ExprKind::Continue), stop(5, ExprKind::Break), push(0, i(1))];
+    let body = || vec![set(2, list(vec![i(1)])), stop(2, ExprKind::Continue(0)), stop(5, ExprKind::Break(0)), push(0, i(1))];
     let main = vec![set(0, empty(Int)), each(Pat::Bind(1), range(int(0), int(10)), body()), v(0, li())];
     assert_eq!(shown(3, main), "[0, 1, 3, 4]");
     let slow = [vec![add_to(1, int(1))], body()].concat();
     let main = vec![set(0, empty(Int)), set(1, int(-1)), whilst(boolean(true), slow), v(0, li())];
     assert_eq!(shown(3, main), "[0, 1, 3, 4]");
     // From inside of a try: its handler is gone, so an error after the loop is not caught.
-    let inside = attempt(seq(vec![leave(ExprKind::Break)]));
+    let inside = attempt(seq(vec![leave(ExprKind::Break(0))]));
     let main = vec![whilst(boolean(true), vec![inside]), bin(Div, int(1), int(0))];
     assert_eq!(code(eval(1, main)), "R001");
+    // Two loops at once, over a list of lists and a text, from inside of a try
+    let (add, again) = (push(0, v(2, Str)), attempt(seq(vec![leave(ExprKind::Continue(1))])));
+    let inner =
+        each(Pat::Bind(2), text("ñb"), vec![add, when(bin(Eq, index(v(1, li()), int(0), Int), int(1)), again), leave(ExprKind::Break(1))]);
+    let outer = each(Pat::Bind(1), list(vec![nums(&[1]), nums(&[1, 1]), nums(&[2]), nums(&[1])]), vec![inner]);
+    assert_eq!(shown(3, vec![set(0, empty(Str)), outer, v(0, list_of(Str))]), r#"["ñ", "ñ", "ñ"]"#);
     // return inside of an operand, and inside of a try and two loops
     let deep = whilst(boolean(true), vec![each(Pat::Bind(1), nums(&[4]), vec![attempt(seq(vec![give(i(1))]))])]);
     let early = bin(Add, int(1), iff(bin(Gt, i(0), int(0)), give(int(7)), int(1)));
@@ -338,18 +344,18 @@ fn json_data() {
 #[test]
 fn data_nested_without_end_is_refused() {
     let grow = |next: Expr| vec![set(0, to_json(int(1))), whilst(boolean(true), vec![assign(0, vec![], None, next)]), v(0, Json)];
-    assert_eq!(code(eval(1, grow(to_json(list(vec![v(0, Json)]))))), "R009");
+    assert_eq!(code(eval(1, grow(to_json(list(vec![v(0, Json)]))))), "R004");
     let body = vec![
         set(1, to_json(map(Str, Json, vec![]))),
         change("json.set", 1, vec![], vec![text("a"), v(0, Json)], Unit),
         assign(0, vec![], None, v(1, Json)),
     ];
-    assert_eq!(code(eval(2, vec![set(0, to_json(int(1))), whilst(boolean(true), body)])), "R009");
+    assert_eq!(code(eval(2, vec![set(0, to_json(int(1))), whilst(boolean(true), body)])), "R004");
     // When the deep part is hidden behind others it is found at the end, and nothing overflows until then.
     let few = || to_json(nums(&[1]));
     let wide = to_json(list(vec![few(), v(0, Json), few(), few()]));
     let many = each(Pat::Any, range(int(0), int(200_000)), vec![assign(0, vec![], None, wide)]);
-    assert_eq!(code(eval(1, vec![set(0, to_json(int(1))), many, v(0, Json)])), "R009");
+    assert_eq!(code(eval(1, vec![set(0, to_json(int(1))), many, v(0, Json)])), "R004");
 }
 
 #[test]

@@ -234,6 +234,27 @@ fn a_result_may_lie_inside_of_an_argument() {
     }
 }
 
+/// The library decides how long it is, and `try` catches it.
+#[test]
+fn a_text_that_is_too_long() {
+    let limit = 64 << 20;
+    for (ty, size) in [(Cstr, 1), (Wstr, 2)] {
+        // Its last unit is the zero.
+        let of = |units: usize| {
+            let mut memory = vec![b'a'; units * size];
+            memory.extend(vec![0; size]);
+            if size == 2 {
+                memory.iter_mut().skip(1).step_by(2).for_each(|b| *b = 0);
+            }
+            bytes(&memory)
+        };
+        let Value::Some(text) = own("same", &[In], Some(ty), &mut [of(limit / size)]).unwrap() else { panic!() };
+        assert!(matches!(&*text, Value::Str(text) if text.len() == limit / size));
+        let e = own("same", &[In], Some(ty), &mut [of(limit / size + 1)]).unwrap_err();
+        assert_eq!(e.to_string(), "R012 the text that same gave back has more than 67108864 bytes");
+    }
+}
+
 #[test]
 fn what_is_not_there() {
     let lib = if cfg!(windows) { "kernel32" } else { "libc.so.6" };

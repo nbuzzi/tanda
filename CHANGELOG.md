@@ -12,7 +12,7 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - `pow` of Float has the same bits on every system too. The last digit of some results may change.
 - `--steps N` limits the steps of a program: calls, turns of loops, and work on big data. Unlike `--seconds`, it ends a program at the same place on every computer. `Limits::steps` and `run_counted` are the same for programs that
   use the crates. Section 7 of `SPEC.md` says exactly what a step is.
-- Json data nested more than 256 levels is always refused, at the place where it would be made. Before, a program could hide deeper data behind other parts, and it was found only at the end, or the program crashed. In YAML, anchors inside of anchors count too.
+- Json data nested deeper than 256 levels is always refused, at the place where it would be made. Before, a program could hide deeper data behind other parts, and it was found only at the end, or the program crashed. In YAML, anchors inside of anchors count too.
 - The crate `tanda-embed`, for programs in Rust that load a Tanda program once and call its functions many times, with values, limits for each call, and no access to anything that they do not give. [docs/embedding.md](docs/embedding.md)
 - `Bytes` can be looked into: `b.get(i)`, `b.list()`, `b.hex()`, and `b.int_be(at, size)` and `b.int_le(at, size)` for numbers of 1 to 8 bytes without a sign.
 - Programs take arguments: `tanda FILE -- a b`, and `args()` is `["a", "b"]`. `stdin()` is the text that was piped in. Neither needs a `needs`.
@@ -55,7 +55,12 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - `assert !(x)` checks that `x` is false. Before, it was read as `assert!(x)` and checked the opposite. The same holds for `print !(x)` and all other names: only written together with its `!` a name is a macro.
 - `tanda undo` never takes an edit by hand for the work of the run. When somebody changed a file of the run between two programs that it started, or before a `try` that failed, undo overwrote the edit, or removed a new file with it. Now it refuses and names the file. What a program that goes on in the background writes between two others is refused too. When the run changed such a file again, undo says where its copy of the edit is. After it could say so, the next undo goes past that run to older ones that did not change the same file, and the copy stays as long as a run that ended well, also when the run is too large to be taken back. The journal of a run of an older version does not say it, so there such an edit is still taken for the work of the run.
 - TOML keeps to 256 levels, as JSON and YAML do. Before, a short text with long keys inside of tables in one line made thousands of levels, which could end a program that uses `tanda-embed`.
-  YAML and TOML that are nested too deep are R009, and no longer R004.
+  **Breaking:** valid TOML with more than 256 levels was read before, and is error R004 now. Write it with fewer tables inside of each other.
+- **Breaking:** data nested deeper than 256 levels is error R004 and no longer R009, so `try` catches it: in a text that is read as JSON, YAML or TOML, with its line and column, and where a program makes data or text from a value. The same
+  holds for YAML with more than 10 million values. Before, one text from somebody else could end a program that answers many. A program in Rust that looks at the code of an error of `tanda-embed` finds R004 there.
+- **Breaking:** an answer of `get`, `post` and `request` that is larger than 100 MB is error R013 and no longer R009, so `try` catches it.
+- **Breaking:** more limits that somebody else can pass are no longer R009, so `try` catches them: a file or a standard input larger than 100 MB is error R010, a list or map of more than 10 million values that is read from a text of JSON, JSONL, CSV or TOML, or cut out of one text or Bytes by `lines`, `words`, `chars`, `split`, `find_all` and `list`, is
+  R004, with its place in JSON, JSONL and CSV, and a text of more than 64 MB from a library is R012. For a host of `tanda-embed` that sets a smaller `items`, the same holds for that number, at any depth of what was read.
 - **Breaking:** a proxy of the environment (`ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY`, and these in small letters) is used only when `--allow-net` allows its host and port too. Otherwise nothing is sent, and R011 names the proxy and the option. Before, it got the names of the hosts, and what was sent over http, without having been allowed. `no_proxy` may have spaces after its commas. A SOCKS proxy or an address that cannot be read, also because of its port, is an error when there is no other proxy. Before, the request went out without a proxy. When a proxy does not answer, the message names it and not the site.
 - `for i in [] { match i % 3 { 0 => { }, _ => { } } let v = if true { i } else { 3.5 }; }` is accepted, as with `[1]`: what a pattern or a type says about the result of `+ - * / %` is known for its operands too.
   **Breaking**, in rare programs: where nothing says yet whether a name is an Int or a Float, such a pattern can now make it an Int earlier, and with it what stands beside it in a list, `if` or `match`.
@@ -65,3 +70,11 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
   also when a `try` catches the error. Running a program, `--plan` and the MCP server refuse it before it begins, as before.
 - On Windows, a path such as `//server/share/x` that the user has not allowed is refused before the other computer is asked. Before, the error was the same, but the question had already gone over the network.
 - `tanda test` takes several files and folders: `tanda test .` runs the tests of every `.tanda` file of the project.
+- `while let Some(x) = xs.pop() { }`, as in Rust.
+- Loops can have a label: `'out: for x in xs { }`, with `break 'out` and `continue 'out`. Texts in single quotes stay what they were.
+- `loop` has a value: `let port = loop { ... break 8080; };`.
+- The last parameters of a function can have a value for calls that leave them out: `fn hi(name: Str, times: Int = 2)`. It is what a `const` may be.
+- A message only offers a repair for a wrong name when one name is the closest. With two that are as near, or a name of one letter, `tanda fix` leaves the program as it is.
+- `if Some(x) = f() { }` is repaired to `if let`. Before, the repair was `==`, which did not run.
+- A change of a list or map stays fast after `continue`, `break`, `?` or an error in a `try` left the arguments of a call. Before, each later change copied the whole list.
+- A long program whose types are found out late, such as thousands of lines `let f = |x| x + 1;` or a long body of a `for` over `[]`, is checked much faster. Before, twice as many lines took four times as long, and 8,000 of them took seconds.

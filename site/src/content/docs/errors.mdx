@@ -81,7 +81,7 @@ not a number: http
 8080
 ```
 
-`try` does not catch `R009`, the limits of time, memory and depth.
+`try` does not catch `R009`, the limits of time, memory and calls inside of each other. Data that is nested too deep is `R004`, and `try` catches it.
 
 ## Take a value out
 
@@ -150,7 +150,7 @@ Both are good at the end of a program that changes files: check the result, and 
 | `R005` | `assert` |
 | `R006`, `R007` | `requires`, `ensures` |
 | `R008` | `fail`, or an empty `Option` or `Result` |
-| `R009` | Too much time, memory or depth |
+| `R009` | Too much time or memory, or too many calls inside of each other |
 | `R010` | A file |
 | `R011` | Not allowed by the user |
 | `R012` | A program that was started, or a library |

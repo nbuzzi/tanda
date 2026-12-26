@@ -460,6 +460,38 @@ fn long_programs_are_quick() {
     assert!(time.as_secs() < 20, "{time:?}");
 }
 
+/// `x.a` waits, and has nothing to go by until `s.json()`, which stands after it, says that its result is Json when nothing else is known.
+#[test]
+fn what_waits_hears_of_a_type_by_default() {
+    assert_eq!(gives("let f = |s| { let mut r = []; for x in r { let b = x.a; } r.push(s.json()); r };\nf"), "fn(Str) -> [Json]");
+    // Only the right side is found out late, after `y + 1` looked at what waits.
+    assert_eq!(gives("let f = |x, y| { let a = 1 + x; let b = y + 1; (a, b) }; f(2.5, 1)"), "(Float, Int)");
+}
+
+/// Types that are found out late, or never: what waits for one type has nothing to do with the others.
+#[test]
+fn many_open_types_take_no_long_time() {
+    let n = 20_000;
+    let lines = |line: &dyn Fn(usize) -> String| (0..n).map(line).collect::<String>();
+    let programs = [
+        format!("for i in [] {{\n{}}}", lines(&|k| format!("let a{k} = i % 3;\n"))),
+        format!("let f = |x| {{\nlet a0 = x;\n{}a0 }};\nf(1.5)", lines(&|k| format!("let a{} = a{k} + 1;\n", k + 1))),
+        lines(&|k| format!("let f{k} = |x| x + 1;\n")),
+        format!("let f0 = |x| x + 1;\n{}", lines(&|k| format!("let f{} = |x| f{k}(x) + 1;\n", k + 1))),
+        lines(&|k| format!("let f{k} = |x| x.lines();\n")),
+        lines(&|k| format!("let l{k} = []; for x in l{k} {{ let y = x + 1; }}\n")),
+        format!("for i in [] {{ let a: [Float] = [{}]; }}", "i % 3, ".repeat(n)),
+    ];
+    for source in programs {
+        let program = common::parse(&source);
+        let start = std::time::Instant::now();
+        assert!(tanda_check::check(&program, &source).is_ok());
+        let time = start.elapsed();
+        println!("{} in {time:?}", source.lines().nth(1).unwrap_or(&source).chars().take(40).collect::<String>());
+        assert!(time.as_secs() < 60, "{time:?}");
+    }
+}
+
 #[test]
 fn functions_of_libraries() {
     const LIB: &str = "needs lib(\"a\")\nextern \"a\" { fn f(x: i32) -> i32; fn g(b: out bytes, c: in bytes) -> bool; fn h(s: cstr) -> wstr; fn k(p: ptr) -> ptr; fn n(x: f32, u: u64); }\n";
