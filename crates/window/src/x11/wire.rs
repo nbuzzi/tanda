@@ -60,6 +60,10 @@ impl Request {
 /// A socket. What comes next, reading or writing, waits so long, or not at all.
 pub(crate) trait Stream: Read + Write + Send {
     fn wait(&self, longest: Option<Duration>) -> std::io::Result<()>;
+    /// All limits of time ask here. Tests have a clock of their own, which does not depend on how busy the computer is.
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
 }
 
 macro_rules! stream {
@@ -80,8 +84,8 @@ stream!(std::os::unix::net::UnixStream);
 stream!(std::net::TcpStream);
 
 /// The time that is left, or the error
-pub(crate) fn left(end: Instant, error: &str) -> Result<Duration, Error> {
-    end.checked_duration_since(Instant::now()).filter(|left| !left.is_zero()).ok_or_else(|| lost(error))
+pub(crate) fn left(now: Instant, end: Instant, error: &str) -> Result<Duration, Error> {
+    end.checked_duration_since(now).filter(|left| !left.is_zero()).ok_or_else(|| lost(error))
 }
 
 #[derive(Debug, Clone, Default)]
@@ -145,11 +149,24 @@ const LOOK_TIME: Duration = Duration::from_millis(20);
 
 const SLOW: &str = "it does not answer";
 
+/// Nobody waits longer than this at once.
+const TURN: Duration = Duration::from_secs(1);
+
+/// What a turn took beyond the time that it was given. The server is not to blame for it: this program was stopped, as with Ctrl+Z, or it
+/// got no processor. So all limits move by that much.
+fn beyond(stream: &dyn Stream, start: Instant, given: Duration) -> Duration {
+    stream.now().saturating_duration_since(start).saturating_sub(given)
+}
+
 /// Reads exactly this much before the end.
-fn read_all(stream: &mut dyn Stream, mut to: &mut [u8], end: Instant) -> Result<(), Error> {
+fn read_all(stream: &mut dyn Stream, mut to: &mut [u8], end: &mut Instant) -> Result<(), Error> {
     while !to.is_empty() {
-        stream.wait(Some(left(end, SLOW)?)).map_err(lost)?;
-        match stream.read(to) {
+        let start = stream.now();
+        let given = left(start, *end, SLOW)?.min(TURN);
+        stream.wait(Some(given)).map_err(lost)?;
+        let result = stream.read(to);
+        *end += beyond(stream, start, given);
+        match result {
             Ok(0) => return Err(lost("it ended")),
             Ok(count) => to = &mut to[count..],
             Err(e) if again(&e) => {}
@@ -164,15 +181,21 @@ fn read_all(stream: &mut dyn Stream, mut to: &mut [u8], end: Instant) -> Result<
 pub(crate) const PIECE: usize = 1 << 16;
 
 /// Writes all of it before the end. It gives up earlier when for as long as `patience` not a single byte is taken in.
-fn write_all(stream: &mut dyn Stream, mut bytes: &[u8], end: Instant, patience: Duration) -> Result<(), Error> {
+fn write_all(stream: &mut dyn Stream, mut bytes: &[u8], end: &mut Instant, patience: Duration) -> Result<(), Error> {
     const FULL: &str = "it does not take in anything";
-    let mut last = Instant::now();
+    let mut last = stream.now();
     while !bytes.is_empty() {
-        stream.wait(Some(left(end, FULL)?.min(patience))).map_err(lost)?;
-        match stream.write(&bytes[..bytes.len().min(PIECE)]) {
+        let start = stream.now();
+        let given = left(start, *end, FULL)?.min(patience).min(TURN);
+        stream.wait(Some(given)).map_err(lost)?;
+        let result = stream.write(&bytes[..bytes.len().min(PIECE)]);
+        let more = beyond(stream, start, given);
+        *end += more;
+        last += more;
+        match result {
             Ok(0) => return Err(lost("it ended")),
-            Ok(count) => (bytes, last) = (&bytes[count..], Instant::now()),
-            Err(e) if again(&e) && last.elapsed() >= patience => return Err(lost(FULL)),
+            Ok(count) => (bytes, last) = (&bytes[count..], stream.now()),
+            Err(e) if again(&e) && stream.now().saturating_duration_since(last) >= patience => return Err(lost(FULL)),
             Err(e) if again(&e) => {}
             Err(e) => return Err(lost(e)),
         }
@@ -187,17 +210,17 @@ fn again(error: &std::io::Error) -> bool {
 
 impl Connection {
     /// Says hello, and reads what the server is. All that opens a window has to be done at the end.
-    pub fn start(mut stream: Box<dyn Stream>, screen: usize, (name, secret): Login, end: Instant) -> Result<Connection, Error> {
+    pub fn start(mut stream: Box<dyn Stream>, screen: usize, (name, secret): Login, mut end: Instant) -> Result<Connection, Error> {
         let padded = |bytes: &[u8]| [bytes, &[0; 3][..(4 - bytes.len() % 4) % 4]].concat();
         let mut hello = vec![b'l', 0];
         hello.extend([11, 0, name.len() as u16, secret.len() as u16, 0].iter().flat_map(|v: &u16| v.to_le_bytes()));
         hello.extend(padded(&name));
         hello.extend(padded(&secret));
-        write_all(&mut *stream, &hello, end, super::PATIENCE)?;
+        write_all(&mut *stream, &hello, &mut end, super::PATIENCE)?;
         let mut head = [0; 8];
-        read_all(&mut *stream, &mut head, end)?;
+        read_all(&mut *stream, &mut head, &mut end)?;
         let mut body = vec![0; usize::from(head.u16(6)?) * 4];
-        read_all(&mut *stream, &mut body, end)?;
+        read_all(&mut *stream, &mut body, &mut end)?;
         if head[0] != 1 {
             let reason = String::from_utf8_lossy(body.get(..usize::from(head[1])).unwrap_or(&body)).replace(char::is_control, " ");
             return Err(Error::NoScreen(format!("the X server does not let this program in: {}", reason.trim())));
@@ -232,10 +255,15 @@ impl Connection {
         self.sent = self.sent.wrapping_add(1);
     }
 
+    pub fn now(&self) -> Instant {
+        self.stream.now()
+    }
+
     pub fn write(&mut self, bytes: &[u8]) -> Result<(), Error> {
         // A big picture may take longer: a second for each 256 KB.
         let time = self.patience + Duration::from_secs((bytes.len() >> 18) as u64);
-        write_all(&mut *self.stream, bytes, self.end.unwrap_or_else(|| Instant::now() + time), self.patience)
+        let mut own = self.now() + time;
+        write_all(&mut *self.stream, bytes, self.end.as_mut().unwrap_or(&mut own), self.patience)
     }
 
     pub fn send(&mut self, request: Request) -> Result<(), Error> {
@@ -250,7 +278,7 @@ impl Connection {
     /// Sends a request and waits for its answer. Events that come before it are kept.
     pub fn ask(&mut self, request: Request) -> Result<Vec<u8>, Error> {
         self.send(request)?;
-        let end = self.end.unwrap_or_else(|| Instant::now() + self.patience);
+        let mut own = self.now() + self.patience;
         loop {
             while let Some(packet) = self.packet()? {
                 if packet[0] == 1 && packet.u16(2)? == self.sent {
@@ -258,16 +286,19 @@ impl Connection {
                 }
                 self.keep(packet)?;
             }
-            self.stream.wait(Some(left(end, SLOW)?)).map_err(lost)?;
+            let start = self.now();
+            let given = left(start, self.end.unwrap_or(own), SLOW)?.min(TURN);
+            self.stream.wait(Some(given)).map_err(lost)?;
             self.fill()?;
+            *self.end.as_mut().unwrap_or(&mut own) += beyond(&*self.stream, start, given);
         }
     }
 
     /// Takes in what is there, without waiting. What does not fit into one look is there at the next one.
     pub fn read(&mut self) -> Result<(), Error> {
         self.stream.wait(None).map_err(lost)?;
-        let (start, mut bytes) = (Instant::now(), 0);
-        while bytes < LOOK.0 && (bytes < LOOK.1 || start.elapsed() < LOOK_TIME) {
+        let (start, mut bytes) = (self.now(), 0);
+        while bytes < LOOK.0 && (bytes < LOOK.1 || self.now().saturating_duration_since(start) < LOOK_TIME) {
             let count = self.fill()?;
             while let Some(packet) = self.packet()? {
                 self.keep(packet)?;
