@@ -20,7 +20,7 @@ mod tree;
 
 pub use project::Project;
 
-use grants::{not_allowed, refused, undeclared, Grants};
+use grants::{not_allowed, refused, undeclared, Grants, Scope};
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
@@ -55,6 +55,10 @@ pub struct Options {
     pub lib: Allow,
     /// Nothing is written, and `commit` says what would be
     pub plan: bool,
+    /// Every change that `commit` gives has its diff. Without it only the lines are counted, which is all that a run shows.
+    pub diffs: bool,
+    /// For tests: a program that declares more than the user allowed starts, and each use that is not allowed is refused at its time
+    pub late: bool,
     /// For the whole run, from `declare` on
     pub seconds: u64,
     /// The largest file or answer that is read
@@ -77,6 +81,8 @@ impl Default for Options {
             env: Allow::Nothing,
             lib: Allow::Nothing,
             plan: false,
+            diffs: true,
+            late: false,
             seconds: 60,
             file_bytes: 100 << 20,
             args: vec![],
@@ -96,6 +102,8 @@ pub struct LocalHost {
     tree: RwLock<Tree>,
     printed: Mutex<Vec<String>>,
     started: Mutex<Vec<String>>,
+    /// See `refused`
+    refused: Mutex<Option<Error>>,
     ways: OnceLock<proxy::Ways>,
     /// Read once, and the same for every call
     input: OnceLock<Result<Value, Error>>,
@@ -118,19 +126,51 @@ impl LocalHost {
             options,
             printed: Mutex::default(),
             started: Mutex::default(),
+            refused: Mutex::default(),
             ways: OnceLock::new(),
             input: OnceLock::new(),
         })
     }
 
-    /// The lines of `print`, and notes about the run.
+    /// The lines of `print`, and notes about the run. They are handed over and not copied, so a second call gives what came since.
     pub fn printed(&self) -> Vec<String> {
-        lock(&self.printed).clone()
+        std::mem::take(&mut *lock(&self.printed))
     }
 
     /// The programs that ran and the libraries that were called. What they did themselves stays done after an error.
     pub fn started(&self) -> Vec<String> {
         lock(&self.started).clone()
+    }
+
+    /// The first use that the program declares by its name and the user has not allowed, also when a `try` caught the error. Without
+    /// `Options::late` such a program does not start, so nothing that it does afterwards means anything.
+    pub fn refused(&self) -> Option<Error> {
+        lock(&self.refused).clone()
+    }
+
+    /// `named`: the program declares this use by its name, so an error of the grants can only be about what the user allowed.
+    fn note(&self, named: bool, error: Error) -> Error {
+        if self.options.late && named {
+            lock(&self.refused).get_or_insert_with(|| error.clone());
+        }
+        error
+    }
+
+    fn check_path(&self, effect: Effect, path: &Path, allowed: &Scope<PathBuf>, declared: &Scope<PathBuf>) -> Result<(), Error> {
+        let shown = self.shown(path);
+        let under = |folder: &PathBuf| paths::inside(path, folder);
+        grants::check_path(effect, path, &shown, allowed, declared).map_err(|error| {
+            let error = match self.options.late && !allowed.has(under) {
+                true => grants::path_not_allowed(error, effect, &self.root, path, declared),
+                false => error,
+            };
+            self.note(declared.names(under), error)
+        })
+    }
+
+    fn check_name(&self, effect: Effect, name: &str, allowed: &Scope<String>, declared: &Scope<String>) -> Result<(), Error> {
+        let named = || declared.names(|other| grants::same_name(other, name));
+        grants::check_name(effect, name, allowed, declared).map_err(|error| self.note(named(), error))
     }
 
     fn tree(&self) -> RwLockReadGuard<'_, Tree> {
@@ -157,15 +197,16 @@ impl LocalHost {
         if paths::inside(path, &self.root) {
             return Ok(());
         }
-        grants::check_path(Effect::Read, path, &self.shown(path), &self.allowed.read, &self.declared().read)
+        self.check_path(Effect::Read, path, &self.allowed.read, &self.declared().read)
     }
 
     fn check_write(&self, path: &Path) -> Result<(), Error> {
         let shown = self.shown(path);
         if self.options.read_only && paths::inside(path, &self.root) {
-            return Err(refused(format!("cannot write {shown}: the project is read only")));
+            let named = self.declared().write.names(|folder| paths::inside(path, folder));
+            return Err(self.note(named, refused(format!("cannot write {shown}: the project is read only"))));
         }
-        grants::check_path(Effect::Write, path, &shown, &self.allowed.write, &self.declared().write)?;
+        self.check_path(Effect::Write, path, &self.allowed.write, &self.declared().write)?;
         match paths::is_journal(&self.root, path) {
             true => Err(refused(format!("{shown} belongs to tanda undo"))),
             false => Ok(()),
@@ -178,7 +219,7 @@ impl LocalHost {
 
     /// The place that a program means. Without `follow` a link at the end stands for itself.
     fn place(&self, tree: &Tree, text: &str, follow: bool) -> Result<PathBuf, Error> {
-        paths::resolve(&self.root, text, follow, &|path| tree.held(path))
+        paths::resolve(&self.root, text, follow, &self.allowed.shares, &|path| tree.held(path))
     }
     fn readable(&self, tree: &Tree, text: &str) -> Result<PathBuf, Error> {
         let path = self.place(tree, text, true)?;
@@ -189,6 +230,17 @@ impl LocalHost {
         let path = self.place(tree, text, true)?;
         self.check_write(&path)?;
         Ok(path)
+    }
+    /// A place with what is there. Finding the place has looked at it, and that look is not made a second time.
+    fn found(&self, tree: &Tree, text: &str, write: bool) -> Result<(PathBuf, Found), Error> {
+        let (path, seen) = paths::resolve_seen(&self.root, text, true, &self.allowed.shares, &|path| tree.held(path))?;
+        if write {
+            self.check_write(&path)?;
+        } else {
+            self.check_read(&path)?;
+        }
+        let found = tree.find_seen(&path, seen)?;
+        Ok((path, found))
     }
     /// For what goes away as a whole. The folders that the user named have to stay.
     fn removable(&self, tree: &Tree, text: &str) -> Result<PathBuf, Error> {
@@ -203,8 +255,8 @@ impl LocalHost {
     fn read(&self, name: &str) -> Result<Bytes, Error> {
         let (bytes, seen) = {
             let tree = self.tree();
-            let path = self.readable(&tree, name)?;
-            let file = match tree.find(&path)? {
+            let (path, found) = self.found(&tree, name, false)?;
+            let file = match found {
                 Found::File(file) => file,
                 Found::Dir => {
                     return Err(Error::new("R010", format!("{} is a folder: files({name:?}) lists what is in it", self.shown(&path))))
@@ -226,28 +278,34 @@ impl LocalHost {
         Ok(Value::str(text))
     }
 
-    /// Changes the text of a file, with its coding. `make` gets None when the file is not there.
-    fn rewrite(&self, tree: &mut Tree, path: &Path, make: impl FnOnce(&str, Option<&str>) -> Result<String, Error>) -> Result<(), Error> {
+    /// Changes the text of a file, with its coding. `found` is what the tree has there, and `make` gets None when the file is not there.
+    fn rewrite(
+        &self,
+        tree: &mut Tree,
+        path: &Path,
+        found: Found,
+        make: impl FnOnce(&str, Option<&str>) -> Result<String, Error>,
+    ) -> Result<(), Error> {
         let shown = self.shown(path);
-        let bytes = match tree.old(path)? {
+        let bytes = match tree.old_of(path, found.clone())? {
             None => make(&shown, None)?.into_bytes(),
             Some(old) => {
                 let (old, coding) = text::decode(&old).ok_or_else(|| not_text(&shown, "write_bytes replaces it"))?;
                 text::encode(&make(&shown, Some(&old))?, coding)
             }
         };
-        tree.write(path, Arc::new(bytes))
+        tree.write_over(path, Arc::new(bytes), found)
     }
 
     fn edit(&self, args: &[Value], all: bool) -> Result<usize, Error> {
         let (name, old, new) = (text(args, 0)?, text(args, 1)?, text(args, 2)?);
         let tree = &mut *self.change();
-        let path = self.writable(tree, name)?;
-        if matches!(tree.find(&path)?, Found::Missing) {
+        let (path, found) = self.found(tree, name, true)?;
+        if matches!(found, Found::Missing) {
             return Err(tree.missing(&path));
         }
         let mut count = 0;
-        self.rewrite(tree, &path, |shown, raw| {
+        self.rewrite(tree, &path, found, |shown, raw| {
             let (text, found) = text::replace(shown, raw.unwrap_or(""), old, new, all)?;
             count = found;
             Ok(text)
@@ -290,7 +348,8 @@ impl LocalHost {
         };
         let path = self.writable(tree, name)?;
         if !file.hunks.is_empty() || file.from.is_none() {
-            self.rewrite(tree, &path, |shown, raw| patch::apply(shown, raw.unwrap_or(""), &file.hunks))?;
+            let found = tree.find(&path)?;
+            self.rewrite(tree, &path, found, |shown, raw| patch::apply(shown, raw.unwrap_or(""), &file.hunks))?;
         }
         if file.to.is_none() {
             // What is left is empty apart from a BOM.
@@ -317,8 +376,8 @@ impl LocalHost {
 
     fn stat(&self, name: &str) -> Result<Value, Error> {
         let tree = self.tree();
-        let path = self.readable(&tree, name)?;
-        let (size, time, folder) = match tree.find(&path)? {
+        let (path, found) = self.found(&tree, name, false)?;
+        let (size, time, folder) = match found {
             Found::File(file) => (file.len, file.time, false),
             Found::Dir => (0, disk::look(&path).ok().flatten().map_or_else(disk::now, |m| disk::time(&m)), true),
             Found::Missing => return Err(tree.missing(&path)),
@@ -341,7 +400,7 @@ impl LocalHost {
         let name = text(args, 0)?;
         let Some(Value::List(items)) = args.get(1) else { return Err(wrong()) };
         let list = items.iter().map(|v| if let Value::Str(s) = v { Ok(&**s) } else { Err(wrong()) }).collect::<Result<Vec<_>, _>>()?;
-        grants::check_name(Effect::Exec, name, &self.allowed.exec, &self.declared().exec)?;
+        self.check_name(Effect::Exec, name, &self.allowed.exec, &self.declared().exec)?;
         if self.options.plan {
             return Err(refused(format!(
                 "cannot run {name}: this is only a plan, and what a program does cannot be known without running it"
@@ -361,7 +420,9 @@ impl LocalHost {
     /// The clock cannot stop a function of a library, so it is only looked at before.
     fn library(&self, function: &Extern, args: &mut [Value]) -> Result<Value, Error> {
         let lib = &*function.lib;
-        grants::check_library(lib, &self.allowed.lib, &self.declared().lib)?;
+        let declared = self.declared().lib.clone();
+        let named = || declared.names(|d| *d == grants::library(lib));
+        grants::check_library(lib, &self.allowed.lib, &declared).map_err(|e| self.note(named(), e))?;
         if self.options.plan {
             return Err(refused(format!(
                 "cannot call {}: this is only a plan, and what a library does cannot be known without calling it",
@@ -392,13 +453,15 @@ impl LocalHost {
         let way = |url: &url::Url| {
             let (host, port) = net::place(url)?;
             if !self.allowed.net.has(|r| r.allows(&host, port)) {
-                let name = if url.port().is_some() { format!("{host}:{port}") } else { host };
-                return Err(not_allowed(format!("cannot reach {name}: the user has not allowed it"), Effect::Net, &name));
+                let name = if url.port().is_some() { format!("{host}:{port}") } else { host.clone() };
+                let error = not_allowed(format!("cannot reach {name}: the user has not allowed it"), Effect::Net, &name);
+                return Err(self.note(declared.names(|r| r.allows(&host, port)), error));
             }
             if !declared.has(|r| r.allows(&host, port)) {
                 return Err(undeclared(Effect::Net, &host, &declared));
             }
-            // The program does not know the proxy, so only the user is asked for it.
+            // The program does not know the proxy, so only the user is asked for it. A run starts without that, and there `try` catches the
+            // error, so it is no use to note.
             ways.to(url, |host, port| self.allowed.net.has(|r| r.allows(host, port)))
         };
         let resp = net::fetch(address, ask, &way, self.options.file_bytes, self.left()?)?;
@@ -447,7 +510,7 @@ impl LocalHost {
     }
 
     fn env(&self, name: &str) -> Result<Value, Error> {
-        grants::check_name(Effect::Env, name, &self.allowed.env, &self.declared().env)?;
+        self.check_name(Effect::Env, name, &self.allowed.env, &self.declared().env)?;
         if name.is_empty() || name.contains(['=', '\0']) {
             return Ok(Value::None);
         }
@@ -482,9 +545,9 @@ impl Host for LocalHost {
             "write" | "append" => {
                 let new = text(args, 1)?;
                 let mut tree = self.change();
-                let path = self.writable(&tree, text(args, 0)?)?;
+                let (path, found) = self.found(&tree, text(args, 0)?, true)?;
                 let make = |old: &str| if name == "write" { text::like(old, new) } else { [old, &text::like(old, new)].concat() };
-                self.rewrite(&mut tree, &path, |_, old| Ok(make(old.unwrap_or("")))).map(unit)
+                self.rewrite(&mut tree, &path, found, |_, old| Ok(make(old.unwrap_or("")))).map(unit)
             }
             "write_bytes" => {
                 let Some(Value::Bytes(bytes)) = args.get(1) else { return Err(wrong()) };
@@ -533,7 +596,7 @@ impl Host for LocalHost {
     }
 
     fn declare(&self, needs: &[Need]) -> Result<(), Error> {
-        let declared = self.allowed.declared(&self.root, needs)?;
+        let declared = self.allowed.declared(&self.root, needs, self.options.late)?;
         *self.declared.write().unwrap_or_else(|e| e.into_inner()) = declared;
         *self.end.write().unwrap_or_else(|e| e.into_inner()) = Instant::now() + Duration::from_secs(self.options.seconds);
         Ok(())
@@ -549,9 +612,9 @@ impl Host for LocalHost {
 
     fn commit(&self) -> Result<Vec<Change>, Error> {
         if self.options.plan {
-            return self.tree().preview();
+            return self.tree().preview(self.options.diffs);
         }
-        let (changes, note) = self.change().commit()?;
+        let (changes, note) = self.change().commit(self.options.diffs)?;
         lock(&self.printed).extend(note);
         Ok(changes)
     }
@@ -577,7 +640,7 @@ pub fn undo(root: &Path) -> Result<Vec<Change>, Error> {
     let root = dunce::canonicalize(root).map_err(|e| store::failure("open", &root.display().to_string(), &e))?;
     let part = |path: &Option<PathBuf>| -> Option<Part> { path.as_ref().map(|p| tree::part_of(p, u64::MAX)) };
     store::undo(&root, |files| {
-        files.iter().map(|f| tree::change(&root, &f.path, None, part(&f.now).as_ref(), part(&f.back).as_ref())).collect()
+        files.iter().map(|f| tree::change(&root, &f.path, None, part(&f.now).as_ref(), part(&f.back).as_ref(), true)).collect()
     })
 }
 

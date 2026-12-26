@@ -41,6 +41,8 @@ fn every_rule() {
         // Calls
         ("same(1);", 1),
         ("same(same(1));", 2),
+        // What a call leaves out costs nothing.
+        ("fn some(n: Int, xs: [Int] = [1, 2, 3], t: Str = \"abc\") -> Int { n } some(1);", 1),
         ("let f = |x: Int| x; f(1) + f(2);", 2),
         ("let f = same; f(1);", 1),
         // Of a library: one for the call, and the weight of what is lent, before it runs
@@ -62,7 +64,21 @@ fn every_rule() {
         ("let mut n = 0; loop { n += 1; if n == 10 { break; } }", 9),
         ("let mut n = 0; while n < 10 { n += 1; if n > 3 { continue; } }", 10),
         ("while false { }", 0),
+        // The same as `loop { match xs.pop() { Some(x) => { ... }, _ => break } }`
+        ("let mut ys = [1, 2, 3]; while let Some(y) = ys.pop() { }", 3),
+        ("let mut ys = [1, 2, 3]; loop { match ys.pop() { Some(y) => { }, _ => break } }", 3),
+        ("let mut ys = [1, 2, 3]; while let Some(y) = ys.pop() { if y == 2 { continue; } if y == 1 { break; } }", 2),
+        ("while let Some(y) = xs.get(100) { }", 0),
+        ("let mut n = 0; while let true = even(n) { n += 1; }", 1 + 2),
         ("let mut n = 0; while even(n) { n += 1; }", 1 + 2),
+        // The turn of each loop that goes on is counted, and not the one that is left
+        ("'a: for i in 0..3 { for j in 0..5 { if j == 1 { continue 'a; } } }", 3 + 3 * 2),
+        ("'a: for i in 0..3 { for j in 0..5 { if j == 1 { break 'a; } } }", 1 + 2),
+        // A value given by `break` costs nothing.
+        ("let v = loop { break 5; };", 0),
+        ("let mut n = 0; let v = 'a: loop { loop { n += 1; if n == 4 { break 'a [n]; } } };", 3),
+        ("let mut n = 0; 'a: while n < 3 { n += 1; loop { continue 'a; } }", 3),
+        ("let mut n = 0; 'a: loop { loop { n += 1; if n == 4 { break 'a; } } }", 3),
         // Looking at one place of Bytes costs nothing: only making them does
         ("let b = t.bytes(); b.get(1); b.int_be(0, 2); b.int_le(0, 2);", 8),
         ("let b = t.bytes(); b.float_be(0, 4); b.float_le(1, 8);", 8),
@@ -172,6 +188,8 @@ fn passing_it_is_told_where_it_happens() {
         ("let xs = (0..5).map(|x| x);", 3, "(0..5).map(|x| x)"),
         ("for x in 0..5 { let y = x; }", 3, "for x in 0..5 { let y = x; }"),
         ("let mut n = 0; while n < 5 { n += 1; if n > 2 { continue; } }", 3, "while n < 5 { n += 1; if n > 2 { continue; } }"),
+        ("'a: loop { while true { continue 'a; } }", 3, "'a: loop { while true { continue 'a; } }"),
+        ("let mut n = [1, 2]; while let Some(x) = n.pop() { }", 1, "while let Some(x) = n.pop() { }"),
         ("let t = \"x\".repeat(5000); let u = \"a\" + t; let v = \"b\" + t;", 9, "\"b\" + t"),
         ("let t = try { \"x\".repeat(5000) };", 3, "\"x\".repeat(5000)"),
         ("let xs = try { (0..50).par_map(|x| x) };", 49, "(0..50).par_map(|x| x)"),
@@ -488,5 +506,44 @@ fn a_request_counts_what_is_sent() {
         ("let r = try { request(\"NO\", \"http://a\", t, h) };", 0),
     ] {
         assert_eq!(steps(&source(rest)) - before, want, "{rest}");
+    }
+}
+
+/// The machine looks at the clock every 4096 steps. A jump out of a loop may be the last thing before that, and the limit may end there.
+#[test]
+fn leaving_where_a_portion_of_steps_ends() {
+    let head = "struct P { f: Int, g: Str }\nlet xs = (0..9).map(|f| P { f, g: \"a\" });\nlet mut n = 0;\n";
+    let start = steps(head);
+    for around in [4096, 8192] {
+        for turns in around - 12..around + 4 {
+            for (body, more) in [
+                // Each turn is a step, and `break` ends the first turn that does not count.
+                (format!("loop {{ n += 1; if n > {turns} {{ break; }} }}"), 0),
+                (format!("'a: loop {{ loop {{ n += 1; if n > {turns} {{ break 'a; }} }} }}"), 0),
+                (format!("let v = loop {{ n += 1; if n > {turns} {{ break xs[2].f; }} }};"), 0),
+                (format!("let v = loop {{ n += 1; let a = xs[2]; if n > {turns} {{ break a.g; }} }};"), 0),
+                (format!("'a: loop {{ if n == {turns} {{ break; }} loop {{ n += 1; continue 'a; }} }}"), 0),
+                // The loop over records has turns of its own, and the one that is left counts.
+                (format!("'a: loop {{ for p in xs {{ n += 1; if n >= {turns} {{ break 'a; }} }} }}"), (turns - 1) / 9),
+            ] {
+                assert_eq!(steps(&format!("{head}{body}")), start + turns + more, "{body}");
+            }
+        }
+    }
+}
+
+/// Nothing calls a function here, and nothing ever leaves the loop.
+#[test]
+fn the_clock_is_seen_in_a_loop_without_end() {
+    let head = "struct P { f: Int, g: Str }\nlet xs = [P { f: 1, g: \"a\" }];\nlet mut n = 0;\n";
+    for body in [
+        "loop { }",
+        "'a: loop { loop { continue 'a; } }",
+        "loop { let a = xs[0]; if a.f == 1 { continue; } n += 1; }",
+        "'a: loop { for p in xs { if p.f == 1 { continue 'a; } } }",
+    ] {
+        let limits = Limits { seconds: 1, steps: u64::MAX, ..Limits::default() };
+        let (result, _) = run_counted(&compiled(&format!("{head}{body}")), &Memory::default(), &limits);
+        assert_eq!(result.unwrap_err().to_string(), "R009 it took more than 1 s", "{body}");
     }
 }

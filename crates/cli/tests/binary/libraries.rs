@@ -102,3 +102,22 @@ fn after_a_crash_no_file_is_half_written() {
     assert_eq!(files(), names);
     assert_eq!((get(root, "src/a.rs"), get(root, "b.json")), (get(same.path(), "src/a.rs"), "not json".into()));
 }
+
+/// The case that began it: functions that touch nothing, beside others that need a library.
+#[test]
+fn tests_beside_a_library() {
+    let (dir, code) = with_library("fn twice(x: Int) -> Int { x * 2 }\nfn called() -> Int { same(5) }\n");
+    put(dir.path(), "lib/shapes.tanda", &format!("{code}test \"plain\" {{ assert twice(2) == 4 }}\n"));
+    assert_eq!(tanda(dir.path(), &["test", "lib/shapes.tanda"]).out, "1 passed, 0 failed\n");
+    let main = "use \"lib/shapes.tanda\"; needs lib(\"./shapes.so\"), write
+        test \"plain\" { assert twice(3) == 6 }
+        test \"calls\" { assert called() == 5 }
+        test \"tries\" { assert (try { called() }) == Ok(5) }
+        test \"hides\" { let r = try { called() }; write(\"x\", \"\"); }";
+    let refused = tanda(dir.path(), &["test", "-e", main]);
+    let msg = "cannot load the library ./shapes.so: the user has not allowed it, and allowing a library is allowing everything; the option --allow-lib=./shapes.so allows it\n";
+    assert_eq!((refused.code, refused.out.matches(msg).count()), (1, 3), "{}{}", refused.out, refused.err);
+    assert!(refused.out.ends_with("1 passed, 3 failed\n"), "{}", refused.out);
+    let allowed = tanda(dir.path(), &["test", "--allow-lib=./shapes.so", "-e", main]);
+    assert_eq!((allowed.code, allowed.out.as_str()), (0, "4 passed, 0 failed\n"), "{}", allowed.err);
+}

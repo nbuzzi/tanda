@@ -301,7 +301,7 @@ impl Cx<'_> {
         }
         e.ty = self.closed(&e.ty);
         match &mut e.kind {
-            ExprKind::Const(_) | ExprKind::FuncRef(_) | ExprKind::Break | ExprKind::Continue => {}
+            ExprKind::Const(_) | ExprKind::FuncRef(_) | ExprKind::Break(_) | ExprKind::Continue(_) => {}
             ExprKind::Local(slot) => *slot = self.place(*slot, at),
             ExprKind::Block { items, .. }
             | ExprKind::List(items)

@@ -1,5 +1,8 @@
 //! Reading data into a type, for every format, and the errors that say where in the data the wrong value is.
 use crate::{arg, bad, maps::describe, string, Lib, Table, MAX_ITEMS};
+use indexmap::map::raw_entry_v1::RawEntryMut;
+use indexmap::map::RawEntryApiV1;
+use std::hash::BuildHasher;
 use std::sync::Arc;
 use tanda_core::types::EnumType;
 use tanda_core::value::{EnumValue, Key, Map, Record};
@@ -35,6 +38,32 @@ pub enum Kind<'a> {
     Tuple(Vec<Plan<'a>>),
     Record(Fields<'a>),
     Enum(&'a Arc<EnumType>, Vec<Vec<Plan<'a>>>),
+}
+
+/// How a `Map` makes its hashes, which has no name of its own here.
+pub trait Hashes {
+    type State;
+}
+impl<K, V, S> Hashes for indexmap::IndexMap<K, V, S> {
+    type State = S;
+}
+/// Maps with the same state give the same key the same hash, so a reader that makes many maps with the same keys works it out once.
+pub type State = <Map as Hashes>::State;
+
+/// The hash of a key of this text, in the maps of this state.
+pub fn hash(state: &State, text: &Arc<str>) -> u64 {
+    state.hash_one(Key(Value::Str(text.clone())))
+}
+
+/// Puts a key of text into a map of the state that gave this hash: `insert` without the hashing. Gives the key back when it was there.
+pub fn insert(map: &mut Map, hash: u64, text: Arc<str>, value: Value) -> Result<(), Arc<str>> {
+    match map.raw_entry_mut_v1().from_hash(hash, |other| matches!(&other.0, Value::Str(other) if **other == *text)) {
+        RawEntryMut::Occupied(_) => Err(text),
+        RawEntryMut::Vacant(place) => {
+            place.insert_hashed_nocheck(hash, Key(Value::Str(text)), value);
+            Ok(())
+        }
+    }
 }
 
 pub struct Fields<'a> {
@@ -90,8 +119,12 @@ impl Fields<'_> {
             let there = (0..found.len()).filter(|i| found[*i].is_some()).map(|i| self.names[i].to_string());
             return Err(Bad::new(format!("no field {:?} in {}", self.names[i], names(there.chain(others)))));
         }
-        let fields = found.into_iter().map(|v| v.unwrap_or(Value::None)).collect();
-        Ok(Value::Record(Arc::new(Record { name: self.name.clone(), names: self.names.clone(), fields })))
+        Ok(self.record(found.into_iter().map(|v| v.unwrap_or(Value::None)).collect()))
+    }
+
+    /// The record with these values, one for each field.
+    pub fn record(&self, fields: Vec<Value>) -> Value {
+        Value::Record(Arc::new(Record { name: self.name.clone(), names: self.names.clone(), fields }))
     }
 }
 

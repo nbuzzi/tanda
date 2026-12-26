@@ -65,7 +65,8 @@ impl Tools for Tanda {
         };
         let plan = plan || self.settings.plan;
         let script = Script { text: code.into(), file: None };
-        let report = run::run(&script, &self.settings, run::Mode { plan, stdin: false }, job, |value| Ok(output::Shown::new(value)));
+        let report =
+            run::run(&script, &self.settings, run::Mode { plan, ..Default::default() }, job, |value| Ok(output::Shown::new(value)));
         let (mut text, error) = output::text(&report, plan, Cut::Tool);
         text.push_str(&error);
         Some(Reply { text, failed: report.end.is_err() })

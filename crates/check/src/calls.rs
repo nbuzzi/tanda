@@ -2,7 +2,7 @@
 use crate::effects;
 use crate::expr::{count, is_place, Spot};
 use crate::settle::Job;
-use crate::typing::{bad, ex, is_postfix, list, option};
+use crate::typing::{bad, cst, ex, is_postfix, list, option};
 use crate::wants::Want;
 use crate::{builtin, signature, Cx};
 use tanda_core::ast::{self, ExprKind as A, Name, TypeExpr};
@@ -186,14 +186,34 @@ impl Cx<'_> {
     fn call_func(&mut self, index: u32, args: Vec<Arg>, span: Span) -> Expr {
         let sig = &self.sigs[index as usize];
         let (params, result) = (sig.params.clone(), sig.result.clone());
-        if params.len() != args.len() {
-            let list: Vec<String> = params.iter().map(|(n, t)| format!("{n}: {t}")).collect();
-            let msg = format!("{} takes {} ({}), found {}", sig.name, count(params.len(), "argument"), list.join(", "), args.len());
+        let needed = params.len() - sig.defaults.len();
+        // `f(size = 2)` would be an assignment, whose value is nothing.
+        let named = args.iter().find_map(|arg| match arg {
+            Arg::Ast(ast::Expr { kind: A::Assign { op: None, place, .. }, span }) => match &place.kind {
+                A::Name(name) if params.iter().any(|(n, _)| n == name) => Some((name.clone(), *span)),
+                _ => None,
+            },
+            _ => None,
+        });
+        if let Some((name, at)) = named {
+            self.error("C022", at, format!("arguments have no names: leave out {name} = and write them in the order of the parameters"));
+            return bad(span);
+        }
+        if args.len() < needed || args.len() > params.len() {
+            let value = |i: usize| i.checked_sub(needed).map_or(String::new(), |i| format!(" = {}", sig.defaults[i].1));
+            let list: Vec<String> = params.iter().enumerate().map(|(i, (n, t))| format!("{n}: {t}{}", value(i))).collect();
+            let takes = if needed < params.len() { format!("{needed} to ") } else { String::new() };
+            let takes = takes + &count(params.len(), "argument");
+            let msg = format!("{} takes {takes} ({}), found {}", sig.name, list.join(", "), args.len());
             self.error("C022", span, msg);
             return self.visit(args, span);
         }
+        // What is left out is a constant, at a place without text.
+        let nowhere = Span { start: span.end, end: span.end };
+        let left = params.iter().skip(args.len()).zip(sig.defaults.iter().skip(args.len() - needed));
+        let left: Vec<Expr> = left.map(|((_, ty), (value, _))| cst(value.clone(), ty.clone(), nowhere)).collect();
         self.f.touch.call(index, span);
-        let args = args.into_iter().zip(&params).map(|(a, (_, t))| self.arg(a, t)).collect();
+        let args = args.into_iter().zip(&params).map(|(a, (_, t))| self.arg(a, t)).chain(left).collect();
         ex(ExprKind::Call(index, args), result, span)
     }
 
