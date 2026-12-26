@@ -77,6 +77,9 @@ map, `{:}` is the empty map. `{}` is one too after `=`, `==`, `!=`, `(`, `[`, `,
 not. Records written in a list have the same fields.
 
 - The types of parameters and results of `fn` are written. Everything else is found out, also for lambdas. `_` asks for it.
+- The last parameters of a `fn` may have a value, for calls that leave them out from the end: `fn hi(name: Str, times: Int = 2)` is called as `hi("a")`, `hi("a", 3)` and `"a".hi()`. The value is only what a `const` may be: a literal, or built from
+  literals and constants. The checker works it out once and puts it into the call. So it costs no steps, cannot fail while the program runs, does not see the other parameters, and there is no order to think about. As a value, a function has all
+  of its parameters: `hi` is a `fn(Str, Int) -> Str`. A program in Rust that calls it gives all of them too. Arguments have no names. Lambdas and functions of `extern` have no such values.
 - **Nothing is converted silently**, except Int to Float where a Float is expected or the other side of an operator is Float, Range to `[Int]`, and any value
   that JSON can hold to Json where Json is expected. `1 == "1"` is an error of the checker.
 - **There is no null.** What may be missing is an `Option`. Json data has null; `j.get("a")` gives None for it.
@@ -101,7 +104,11 @@ functions are refused.
 
 ## 4. Expressions
 
-- `if`, `match`, blocks and `try` have a value. `if` without `else` is `()`. `if let` and `while let`-free: there is no `while let`.
+- `if`, `match`, blocks and `try` have a value. `if` without `else` is `()`. `if let P = e { }` runs its block when the pattern fits.
+- `while let P = e { }` works e out before every turn and ends when the pattern does not fit. It is `loop { match e { P => { }, _ => break } }`, also in steps. As in `if let`, e is one value and no condition with `&&` or `||`.
+- `loop` has a value: that of the `break e` that ends it, also with a label, `break 'out e`. The values of all its `break` become one type by the rules for `if` and `match`, and a `break` without a value gives `()`. A `loop` that no `break` leaves has the type of `return`. `break` with a value out of `for`, `while` or `while let` is C050, because they may also end without it. The value begins on the line of the `break`. It costs no steps of its own.
+- `for`, `while`, `while let` and `loop` may have a label, `'out: for x in xs { }`, which `break 'out` and `continue 'out` inside of it name. Without a label they mean the nearest loop, and of two loops with the same label the nearest is meant. A label that is not around is C010. A lambda is a function of its own, so nothing in it leaves a loop around the lambda (C050). The condition of a `while`, the value of a `while let` and what a `for` goes over are outside of their loop. Only the turn of a loop that goes on is counted, as if each loop inside of it were left with `break`.
+- A label is not a text: `'name:` before `for`, `while` or `loop`, and `'name` after `break` or `continue`, are labels only where the rest of the line cannot be read with a text in single quotes that begins there. So every text in single quotes stays one.
 - `match` must cover every case: C040 lists what is missing. Patterns: `_`, names, literals, `1..=9`, `(a, b)`, `Some(x)`, `None`, `Ok(x)`, `Err(e)`, `Shape::Circle(r)`,
   `Row { name, size: 0, .. }`, `a | b`, and `if` guards.
 - `for x in e` over a list, range, map (`for (k, v) in m`), Json list or Str (its characters).
@@ -117,6 +124,8 @@ functions are refused.
 - `xs[i]`: error R002 when it is not there; `xs[-1]` is the last. `s[1..3]` and `xs[1..3]` cut out a part; `xs[2..]` and `xs[..2]` too. The ends of a part
   do not count from the end: that is R002.
 - `==` compares contents. `<` works on Int, Float, Str, Bool, and tuples and lists of these.
+- `sort`, `min`, `max`, `sort_by`, `min_by` and `max_by` have to give every Float a place: NaN comes after all others, whatever its sign, all NaN are equal
+  there, and -0.0 comes before 0.0. So `max` of NaN and a number is NaN, and `min` is the number. `==`, `<` and `unique` follow IEEE: NaN equals nothing, and -0.0 equals 0.0.
 - A method that is not builtin is a function of the program: `x.f(y)` is `f(x, y)`. Fields that hold functions are called `(r.f)(x)`.
 
 **Errors.** A builtin that fails stops the program, with its message and place, and no file changes. There is nothing to write for that. A `?` after such a call is accepted and
@@ -127,6 +136,8 @@ the value, or returns the empty one when the function gives back the same kind, 
 proofs. They may only call functions without effects: C061.
 
 **Tests.** `test "name" { assert big([], 0).is_empty() }` runs with `tanda test`. A failed `assert a == b` shows both sides.
+`tanda test` takes several files, and folders: of a folder, every `.tanda` file in it and below it, without links and names that begin with a dot. All files are read before the first test runs. With several files a test
+and its errors have the name of the file, and a file that is refused does not keep the others from being tested. The same error in a file that several of them use is shown once.
 
 ## 5. Effects
 
@@ -145,6 +156,12 @@ A program that writes and has no `needs write` is refused with C060, and the mes
 literal. Without arguments a word covers everything of that kind that the host allows. What the user allowed is a second, outer limit that a program cannot
 widen: `tanda` starts with the project folder for files, and no network, programs or libraries unless its options say so.
 
+A program whose `needs` names something that the user has not allowed is R011 before it runs, also with `--plan` and in the MCP server. **`tanda test` is different in one thing:** the program may declare more than is allowed, and each
+use is refused with R011 when a test comes to it, with the option that allows it. So functions that touch nothing are tested without any option. Nothing more is allowed by it. When what was refused is something that `needs` names, the
+test fails also where a `try` catches the error: a run would not have started, so what the test finds out after that means nothing. Where `needs` names nothing, as in `needs exec`, a run starts too, and `try` works as there.
+
+On Windows a path can lead to another computer: `//server/share/file`. Outside of the shares where the project and the allowed folders are, it is refused with R011 before anything is asked over the network.
+
 `clock()` is the time in seconds on a clock that never goes back. Where it begins is not said: only the difference between two times means something. It comes from the host, which may give a time of its own, and needs no `needs`.
 
 `args()` and `stdin()` are what the user gives to the program with the command, so they need no `needs`. Like reading and `clock()`, they cannot stand in a contract. The standard input is read once, whole, within the limit
@@ -152,13 +169,16 @@ of time and of the size of a file. It is error R010 where there is none: for a p
 
 **HTTP.** For `get` and `post` a status of 400 or more is error R013. For `request(method, url, body, headers)` every status is an answer, and only no connection, no encryption, too much time, too large an answer or one that is
 broken or not text are errors. The methods are GET, HEAD, POST, PUT, PATCH, DELETE and OPTIONS, in capitals. An empty body is no body, and HEAD takes none. At most 10 redirections are followed, and each host has to be declared and
-allowed. After 303 the method becomes GET, or stays HEAD, and after 301 and 302 a POST becomes GET, all without the body and its headers; everything else is sent again as it was. Another host or port gets no headers but the
+allowed. A proxy of the environment (`http_proxy` and its relatives) has to be allowed too, with its host and port: otherwise nothing is sent, neither through it nor without it, and R011 names it. The first one that is set and can be used counts for http and https alike, in this order: `ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY`, each before its name in small letters. Hosts in `no_proxy` are reached without it: names, `.example.com`, `*.example.com`, `10.0.*` and `*`. A name there with a port, a range such as `10.0.0.0/8`, and `::1` without brackets fit no host, so such a request still needs the proxy. After 303 the method becomes GET, or stays HEAD, and after 301 and 302 a POST becomes GET, all without the body and its headers; everything else is sent again as it was. Another host or port gets no headers but the
 `content-type` of a body, and https never goes on as http. With `--plan`, all but GET, HEAD and OPTIONS is R011. An address has a host after its two slashes: `http:///x` is R013.
 
 **Files change together.** Changes are kept in memory, the program sees them as done, and they are written when it ends well, each file through a temporary one that takes its place. After an
 error nothing has changed. Before `exec` runs, or a function of a library, pending changes are written so that the program sees them, with a journal that takes them back if the program fails later. What the
 started program did itself stays done, and the output says so. A file that another program changed in the meantime is not overwritten: R010. `tanda undo` takes back the last run that
-wrote, when the files are still as it left them.
+wrote, when the files are still as it left them. What a started program changes in files of the run belongs to the run. While the program runs, an edit by somebody else cannot be told apart from that; between
+two programs it can, and `tanda undo` refuses such a file. That also holds for a program that goes on in the background after it has ended for Tanda, when it writes between two others.
+When the run itself changes such a file again, after it has read it, `tanda undo` refuses too, and says where the text of the other one is. A run that has read only what was there before that change does not
+overwrite it: R010.
 
 Text files keep their BOM (UTF-8 or UTF-16) and their line ends. A file that is not valid text is refused by `read`, with the name of `read_bytes`, and never rewritten through a guess.
 
@@ -221,33 +241,46 @@ Written for a reader that pays for every word.
 ## 7. Limits
 
 Defaults, which options change: 60 s, 10 million values in one list, 1000 calls deep, 256 MB of text or data in one value, 100 MB per file read. All files of a program together are smaller than 2 GB. Going over is R009, which `try` does not catch.
+Json data has at most 256 lists and maps inside of each other, an empty one too: R009 where deeper data would be made. A constant has at most 256 levels of any kind and a million values: C023.
+YAML has at most 255 levels in brackets, and TOML 80 brackets in one value and 80 names in one key: more is R009 too.
 There is no limit on steps unless one is given (`--steps N`). Where one operation passes two limits at once, either may be told.
 
 **Steps.** The same program with the same data takes the same number of steps on every computer and in every implementation, however it works inside. A program that would take more than N ends with R009
 `more than N steps`, at the place of what passed N. What an operation costs is counted when it has ended, so when it fails its own error comes first, and it costs nothing. The exceptions are said here.
+[docs/steps.md](docs/steps.md) has the same rules for each node of the checked tree, and examples that a test counts.
 
-- **A call** of a function of the program or of a function value: 1, at the place of the call. It is counted before the function begins, when the arguments have their values.
-- **A call of a function of a library**: 1, and the weight of its arguments, at the place of the call. It is counted before the function begins, so it counts also when the call fails. It is not a call inside of another.
+- **A call** of a function of the program or of a function value: 1, at the place of the call. It is counted before the function begins, when the arguments have their values. So is the call of `fn main()` that nobody wrote, at the place
+  of `main`. What starts the program, a test, or a function from outside is not a call.
+- **A call of a function of a library**: 1, and the weight of its arguments, at the place of the call. It is counted before the function begins, when the arguments have their values and the variables that it writes into were found, so it
+  counts also when the call fails. The result costs nothing. It is not a call inside of another.
 - **A turn of a loop**: 1, at the place of the whole loop. `for` counts it when it has the next item, before the body. `while` and `loop` count it at its end, when they go back to the condition: after the last statement, or by
   `continue`. So a turn of `while` that is left with `break`, `return`, `?` or an error is not counted, and one of `for` is.
 - **A builtin that is given a function** goes over its list like `for`: 1 for each item that it takes, at the place of the builtin. `any`, `all`, `find` and `position` take no more items than they need. A lambda that is written
-  as the argument is the body of this loop and not a call. A name, of a function or of a variable with one, is called for each item: 1 more. `par_map` always calls its function, also a lambda, so an item costs it 2, however many
-  threads there are; when an item fails, the later ones do not count. `map` and `and_then` of Option and Result have no loop: only a call counts.
-- **Data** costs its weight. The weight of a value is 1 for each full 1024 bytes of a Str or Bytes, 32 items of a list or 16 entries of a map, and 0 for everything else. Json data weighs what the text, list or map in it weighs.
+  as the argument is the body of this loop and not a call. Everything else is called for each item, 1 more: a name of a function or of a variable, and an `if`, `match` or block with statements that gives a lambda. `par_map` always calls
+  its function, also a lambda, so an item costs it 2, however many threads there are; when an item fails, the later ones do not count. `map` and `and_then` of Option and Result have no loop: only a call counts.
+- **Data** costs its weight. The weight of a value is 1 for each full 1024 bytes of a Str (its UTF-8) or Bytes, 32 items of a list or 16 entries of a map, and 0 for everything else. Json data weighs what the text, list or map in it weighs.
   What is inside of the items is not weighed.
 
 | Operation | Costs the weight of |
 |---|---|
-| `a + b` of texts, Bytes or lists | each part but the first. `a + b + c` is one operation with three parts, whatever its brackets are, and `x += a + b` is `x + a + b`. Counted when all parts have their values, before the place `x` is looked for |
-| `f"..."`, `x[a..b]`, a range that becomes a list, a value that becomes Json | the result. A constant that becomes Json costs nothing, and a range that a loop or a builtin with a function goes over does not become a list |
+| `a + b` of texts, Bytes or lists | each part but the first. `a + b + c` is one operation with three parts, whatever its brackets are, and `x += a + b` is `x + a + b`. Counted whole when all parts have their values, before they are joined and before the place `x` is looked for, so also when that fails |
+| `f"..."`, `x[a..b]` | the result |
+| A range that becomes a list | the result, where it becomes one: in a `let`, an argument, or one branch of an `if`. Nothing when the range itself is what a `for` or a builtin with a function goes over |
+| A value that becomes Json | the result. Nothing when it is a constant |
 | `==` `!=` `<` `<=` `>` `>=` | the lighter side |
 | `flat_map` | each list that the function gives, besides the turns |
-| `sort_by` `min_by` `max_by` `group_by` `partition` | the list, besides the turns, when all of them are done |
+| `sort_by` `min_by` `max_by` `group_by` `partition` | the list, besides the turns, when all of them are done. Also when it is a range |
 | `list.insert` `list.remove` `map.remove` `json.remove` | the place before the change, the other arguments and the result |
 | What looks at or changes one place: `len is_empty first last get push pop` of lists, `len is_empty get has insert` of maps, `get has set list str int float bool is_null` of Json, `str.is_empty`, `len get int_be int_le float_be float_le` of Bytes, and everything of Option and Result | nothing |
 | Every other builtin, also of the host | the arguments and the result, without the place that it changes |
 
 Nothing else costs anything: literals, fields, `x[i]`, `x[i] = v`, patterns, arithmetic.
+
+**A constant** is a literal, a number with `-` in front, the name of a `const`, the value of a parameter that a call left out, and a list, tuple, record, struct or variant with only constants in it. A map and what an operator gives are none. **A value becomes Json** once, as a whole, where Json
+is expected. Only in a list or map that is written there with items of different types, each item becomes Json on its own, and the list or map does not.
+
+**What is short for something else costs what the longer form costs:** `t[a..]` is `t[a..t.len()]`, and `t[..b]` is `t[0..b]`. `str` and `Some` as functions are `|x| str(x)` and `|x| Some(x)`. `x.to_string()` is `f"{x}"`, and an f-string without
+holes is a literal. `m.iter()` of a map is `m.pairs()`. `[x; n]` is `(0..n).map(|_| x)`, with `x` found out once.
 
 The limit of **calls inside of each other** counts what is a call here, and nothing else. So `xs.map(|x| f(x))` is one call deep, and `xs.map(f)` as well.
 

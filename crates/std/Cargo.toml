@@ -12,4 +12,6 @@ regex = "1"
 sha2 = "0.10"
 base64 = "0.22"
 toml = { version = "0.9", default-features = false, features = ["std", "parse", "serde", "preserve_order"] }
+# The one that `toml` uses. Its events tell how deep a text is before anything is built from it.
+toml_parser = { version = "1", default-features = false, features = ["std"] }
 yaml-rust2 = { version = "0.10", default-features = false }

@@ -1,0 +1,175 @@
+=== while let, with a text and a list alive when it is left
+struct Task { name: Str, needs: [Str] }
+let mut todo = [{name: "a", needs: ["b", "c"]}, {name: "ñ", needs: []}, {name: "d", needs: ["a"]}];
+let mut seen: [Str] = [];
+while let Some(task) = todo.pop() {
+  let line = f"{task.name}: {task.needs.join("+")}";
+  let parts = task.needs + [line];
+  if task.name == "ñ" { continue; }
+  seen.extend(parts);
+  if seen.len() > 3 { break; }
+}
+(seen, todo.len())
+--- 0
+[["a","d: a","b","c","a: b+c"],0]
+
+=== while let in a function with return, ? and try inside
+fn first_long(texts: [Str], most: Int) -> Option<Str> {
+  let mut rest = texts;
+  while let Some(text) = rest.pop() {
+    let words = text.words();
+    let size = match try { words[1].len() } { Ok(n) => n, Err(_) => continue };
+    if size > most { return Some(text + "!"); }
+    words.get(2)?;
+  }
+  None
+}
+(first_long(["a bbbb", "one"], 3), first_long(["x yyyyy", "a b c", "a b"], 3), first_long([], 3))
+--- 0
+["a bbbb!",null,null]
+
+=== continue with a label lets go of a text and a list at every level
+let words = ["ab", "ñ", "c"];
+let mut out: [Str] = [];
+let mut all: [[Str]] = [];
+'word: for w in words {
+  let mut seen = [w + "!"];
+  let mark = f"<{w}>";
+  for c in (w + "x") {
+    let mut here = [c, mark];
+    let twice = c + c;
+    let mut n = 0;
+    while let Some(last) = here.pop() {
+      let line = last + twice;
+      n += 1;
+      if c == "x" { out.push(line); continue 'word; }
+      if n == 2 && w == "c" { continue 'word; }
+      seen.push(line);
+    }
+    all.push(seen);
+  }
+  out.push("never");
+}
+(out, all)
+--- 0
+[["<ab>xx","<ñ>xx"],[["ab!","<ab>aa","aaa"],["ab!","<ab>aa","aaa","<ab>bb","bbb"],["ñ!","<ñ>ññ","ñññ"]]]
+
+=== break with a label out of try blocks, and an error after it is not caught
+let mut log: [Str] = [];
+for round in 1..=3 {
+  let name = f"r{round}";
+  'out: for xs in [[name, "a"], ["b"], [name + name]] {
+    let copy = xs + ["end"];
+    let inside = try {
+      for x in copy {
+        let more = [x, name];
+        let deep = try {
+          if x == "b" && round > 1 { break 'out; }
+          if x == "end" { continue 'out; }
+          assert x != name, more.join("-");
+          more.join("+")
+        };
+        log.push(match deep { Ok(t) => t, Err(e) => e });
+      }
+      log.push("never");
+    };
+    log.push(f"{inside.is_ok()}");
+  }
+}
+print(log.join(" "));
+let r = try { 'a: loop { let t = ["x", "y"]; loop { let u = t + ["z"]; try { let v = u.join(""); if v.len() == 3 { break 'a; } }; } } [1][5] };
+print(f"{r.is_err()}");
+[1][5]
+--- 1
+r1-r1 (assert x != name: left is "r1", right is "r1") a+r1 b+r1 r1r1+r1 r2-r2 (assert x != name: left is "r2", right is "r2") a+r2 r3-r3 (assert x != name: left is "r3", right is "r3") a+r3
+true
+R002 25:1 no item 5 in a list of 1
+[1][5]
+
+=== return through loops with labels, with something alive in each
+fn find(rows: [[Str]], want: Str) -> (Str, [Str]) {
+  let head = "found " + want;
+  'row: for (i, row) in rows.enumerate() {
+    let tag = f"{i}:";
+    let mut left = row;
+    'cell: loop {
+      let Some(cell) = left.pop() else { continue 'row };
+      let pieces = cell.chars();
+      for (j, c) in pieces.enumerate() {
+        let near = [tag, cell, c];
+        if c == "-" { continue 'cell; }
+        if c == "." { break 'row; }
+        let t = try { if c == want { return (head + f" {j}", near + left); } near.len() };
+        t.or(0);
+      }
+    }
+  }
+  (head + "?", [])
+}
+print(f"{find([["a", "bé"], ["-c", "xc"]], "c")}");
+print(f"{find([["-c"], ["c."], ["."]], "z")}");
+print(f"{find([[], ["-c"]], "c")}");
+--- 0
+["found c 1",["1:","xc","c","-c"]]
+["found z?",[]]
+["found c?",[]]
+
+=== a loop with a value, with a text and a list alive at every level
+let texts = ["a b", "ñ c", "stop now"];
+let mut log: [Str] = [];
+let mut round = 0;
+let last = 'all: loop {
+  let start = f"round {round}";
+  let words = loop {
+    let line = texts[round];
+    let parts = line.words();
+    round += 1;
+    for (i, p) in parts.enumerate() {
+      let near = [start, p];
+      while let Some(t) = near.get(i) {
+        let r = try {
+          let both = t + p;
+          if p == "stop" { break 'all (both, parts + near); }
+          if p == "ñ" { continue 'all; }
+          both
+        };
+        log.push(r?);
+        break;
+      }
+    }
+    if round < 5 { break parts + [line]; }
+  };
+  log.push(words.join("|"));
+};
+(last, log)
+--- 0
+[["round 2stop",["stop","now","round 2","stop"]],["round 0a","bb","a|b|a b"]]
+
+=== break with a value in a function that also returns out of the loops
+fn pick(xs: [[Str]], stop: Str) -> [Str] {
+  let mut i = 0;
+  let found = 'out: loop {
+    let row = xs.get(i).or(["none"]);
+    i += 1;
+    for x in row {
+      let kept = [x, stop];
+      if x == stop { break 'out kept + row; }
+      if x == "back" { return [x] + kept; }
+      if x == "none" { break 'out []; }
+      try { if x.len() > 3 { break 'out [x + x]; } };
+    }
+  };
+  found + ["end"]
+}
+[pick([["a", "b"], ["c", "d"]], "c"), pick([["a"], ["back"]], "z"), pick([], "z"), pick([["long text"]], "z")]
+--- 0
+[["c","c","c","d","end"],["back","back","z"],["end"],["long textlong text","end"]]
+
+=== numbers that become one type, and a loop in the condition
+let mut n = 0;
+let half = loop { n += 1; if n == 4 { break n / 2; } if n > 9 { break 0.5; } };
+if loop { break half == 2.0; } { print("two"); }
+half
+--- 0
+two
+2.0

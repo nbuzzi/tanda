@@ -17,6 +17,8 @@ pub(crate) enum Tok<'a> {
     Hole,
     HoleEnd(Option<&'a str>),
     Close,
+    /// `'out` of a loop, without its quote
+    Label(&'a str),
     End,
 }
 
@@ -28,6 +30,18 @@ pub(crate) struct Token<'a> {
     pub nl: bool,
 }
 
+/// A text in single quotes that could be meant as the label of a loop
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Maybe {
+    pub start: usize,
+    /// After the name
+    pub end: usize,
+    /// After the text that it was read as, or the end of the line
+    pub after: usize,
+    /// It stands in a hole of a text.
+    pub hole: bool,
+}
+
 pub(crate) struct Lexed<'a> {
     /// The last one is `End`.
     pub tokens: Vec<Token<'a>>,
@@ -35,6 +49,7 @@ pub(crate) struct Lexed<'a> {
     pub errors: Vec<Diag>,
     /// A text or comment is not closed, so the tokens after it mean nothing.
     pub open_text: bool,
+    pub maybe: Vec<Maybe>,
 }
 
 const WORDS: &[&str] = &[
@@ -75,6 +90,119 @@ pub(crate) fn lex_holes(src: &str, start: usize) -> Lexed<'_> {
     lexer.finish()
 }
 
+/// How long a space at the beginning of `rest` is. A line break is none. Copied text has special ones, such as U+00A0.
+pub fn blank(rest: &str) -> usize {
+    match rest.chars().next() {
+        Some(' ' | '\t' | '\r') => 1,
+        Some(c) if !c.is_ascii() && (c.is_whitespace() || c == '\u{feff}') => c.len_utf8(),
+        _ => 0,
+    }
+}
+
+/// What comes after the spaces
+fn skip_blank(mut rest: &str) -> &str {
+    loop {
+        match blank(rest) {
+            0 => return rest,
+            n => rest = &rest[n..],
+        }
+    }
+}
+
+/// Finds the labels of loops, as in `'out: for`, `break 'out` and `continue 'out`. Whatever can be read as a text in single quotes is one.
+#[derive(Default)]
+pub struct Labels {
+    /// Up to here the quotes of this line make sense as those of texts.
+    texts_to: usize,
+}
+
+impl Labels {
+    /// Where the label ends whose quote is at `at`. `leaves` says that it stands right after `break` or `continue`.
+    pub fn end(&mut self, src: &str, at: usize, leaves: bool) -> Option<usize> {
+        let bytes = src.as_bytes();
+        let len = bytes[at + 1..].iter().take_while(|b| word_byte(**b)).count();
+        let end = at + 1 + len;
+        let rest = &src[end..];
+        if len == 0 || bytes[at + 1].is_ascii_digit() || rest.starts_with('\'') {
+            return None;
+        }
+        ((leaves || names_loop(rest, true)) && !self.text(src, at)).then_some(end)
+    }
+
+    /// Whether the line can go on like this when a text in single quotes begins here. After a text there is no other value.
+    fn text(&mut self, src: &str, at: usize) -> bool {
+        if at < self.texts_to {
+            return true;
+        }
+        let line = &src.as_bytes()[at..];
+        let ends = |i: usize| line.get(i).is_none_or(|b| *b == b'\n');
+        // The place after the text that begins at `i`
+        let after = |mut i: usize| {
+            let quote = line[i];
+            i += 1;
+            while !ends(i) && line[i] != quote {
+                i += if line[i] == b'\\' && !ends(i + 1) { 2 } else { 1 };
+            }
+            (!ends(i)).then_some(i + 1)
+        };
+        let goes_on = |word: &str| ["if", "and", "or", "in", "else", "as", "is", "requires", "ensures"].contains(&word);
+        let mut i = 0;
+        while !ends(i) {
+            match line[i] {
+                // A comment, or a text of another kind, which has other rules
+                b'#' => break,
+                b'/' if matches!(line.get(i + 1), Some(b'/' | b'*')) => break,
+                b'\'' | b'"' if line[i..].starts_with(&[line[i]; 3]) => break,
+                b'\'' | b'"' if i > 0 && word_byte(line[i - 1]) && !goes_on(word_before(line, i)) => match word_before(line, i) {
+                    "f" | "r" | "fr" | "rf" => break,
+                    // Values can begin right after these. After another word there is none.
+                    "not" | "match" | "return" | "while" => match after(i) {
+                        Some(end) => i = end,
+                        None => return false,
+                    },
+                    _ => return false,
+                },
+                b'\\' => return false,
+                b'"' => match after(i) {
+                    Some(end) => i = end,
+                    None => break,
+                },
+                b'\'' => {
+                    let Some(end) = after(i) else { return false };
+                    // After a quote, so it is the beginning of a character.
+                    let rest = skip_blank(&src[at + end..]);
+                    i = line.len() - rest.len();
+                    let word = &rest[..rest.find(|c: char| !c.is_alphanumeric() && c != '_').unwrap_or(rest.len())];
+                    if matches!(line.get(i), Some(b'\'' | b'"')) || !word.is_empty() && !goes_on(word) {
+                        return false;
+                    }
+                    i += word.len();
+                }
+                _ => i += 1,
+            }
+        }
+        self.texts_to = at + line.iter().position(|b| *b == b'\n').unwrap_or(line.len());
+        true
+    }
+}
+
+/// The word that ends at `end`
+fn word_before(line: &[u8], end: usize) -> &str {
+    let len = line[..end].iter().rev().take_while(|b| word_byte(**b)).count();
+    std::str::from_utf8(&line[end - len..end]).unwrap_or("")
+}
+
+/// `: for` after the name of a label, and with `block` also `: {`
+fn names_loop(rest: &str, block: bool) -> bool {
+    let Some(mut rest) = skip_blank(rest).strip_prefix(':') else { return false };
+    rest = skip_blank(rest);
+    while let Some(next) = rest.strip_prefix('\n') {
+        rest = skip_blank(next);
+    }
+    let word = &rest[..rest.bytes().take_while(|b| word_byte(*b)).count()];
+    word == "for" || word == "while" || word == "loop" || block && rest.starts_with('{')
+}
+
 struct Lexer<'a> {
     src: &'a str,
     bytes: &'a [u8],
@@ -84,6 +212,9 @@ struct Lexer<'a> {
     texts: Vec<String>,
     errors: Vec<Diag>,
     holes: usize,
+
+    labels: Labels,
+    maybe: Vec<Maybe>,
     /// Where a text begins whose end is followed by a letter: most likely its real end is missing.
     odd: Option<Span>,
     open_text: bool,
@@ -99,13 +230,28 @@ impl<'a> Lexer<'a> {
     fn new(src: &'a str, at: usize) -> Self {
         let (tokens, texts, errors) = (vec![], vec![], vec![]);
         let bytes = src.as_bytes();
-        Lexer { src, bytes, at, nl: true, tokens, texts, errors, holes: 0, odd: None, open_text: false, stopped: false }
+
+        Lexer {
+            src,
+            bytes,
+            at,
+            nl: true,
+            tokens,
+            texts,
+            errors,
+            holes: 0,
+            labels: Labels::default(),
+            maybe: vec![],
+            odd: None,
+            open_text: false,
+            stopped: false,
+        }
     }
 
     fn finish(mut self) -> Lexed<'a> {
         self.at = self.src.len();
         self.push(Tok::End, self.at);
-        Lexed { tokens: self.tokens, texts: self.texts, errors: self.errors, open_text: self.open_text }
+        Lexed { tokens: self.tokens, texts: self.texts, errors: self.errors, open_text: self.open_text, maybe: self.maybe }
     }
 
     fn byte(&self, ahead: usize) -> u8 {
@@ -147,16 +293,14 @@ impl<'a> Lexer<'a> {
                     self.nl = true;
                     self.at += 1;
                 }
-                b' ' | b'\t' | b'\r' => self.at += 1,
                 b'/' if self.byte(1) == b'/' => self.line(),
                 b'/' if self.byte(1) == b'*' => self.comment(),
                 b'#' if !self.attribute() => self.line(),
                 b'#' => {}
-                128.. => match self.rest().chars().next() {
-                    Some(c) if c.is_whitespace() || c == '\u{feff}' => self.at += c.len_utf8(),
-                    _ => return,
+                _ => match blank(self.rest()) {
+                    0 => return,
+                    n => self.at += n,
                 },
-                _ => return,
             }
         }
     }
@@ -214,7 +358,7 @@ impl<'a> Lexer<'a> {
         match b {
             b'0'..=b'9' => self.number(),
             b'"' => self.text(start, false, false, false),
-            b'\'' if self.lifetime() => {}
+            b'\'' if self.lifetime() || self.label() => {}
             b'\'' => self.text(start, false, false, false),
             b'\\' if self.holes > 0 && matches!(self.byte(1), b'"' | b'\'') => {
                 self.at += 1;
@@ -371,6 +515,37 @@ impl<'a> Lexer<'a> {
         found
     }
 
+    fn label(&mut self) -> bool {
+        let start = self.at;
+        let leaves = !self.nl && matches!(self.tokens.last(), Some(Token { tok: Tok::Word("break" | "continue"), .. }));
+        let found = if leaves || self.holes == 0 { self.labels.end(self.src, start, leaves) } else { None };
+        let Some(end) = found else {
+            self.doubt(start, leaves);
+            return false;
+        };
+        self.at = end;
+        self.push(Tok::Label(&self.src[start + 1..end]), start);
+        true
+    }
+
+    /// Keeps the place of a text that may be meant as a label, for what is said about a mistake after it.
+    fn doubt(&mut self, start: usize, leaves: bool) {
+        let len = self.bytes[start + 1..].iter().take_while(|b| word_byte(**b)).count();
+        let end = start + 1 + len;
+        // Where a loop with a label can begin
+        let begins = self.nl
+            || matches!(self.tokens.last(), Some(t) if matches!(t.tok, Tok::Hole | Tok::Word(";" | "{" | "}" | "=" | "=>" | "break" | "return")));
+        let closed = self.bytes.get(end) == Some(&b'\'');
+        if len > 0 && !closed && !self.bytes[start + 1].is_ascii_digit() && (leaves || begins && names_loop(&self.src[end..], false)) {
+            let line = self.src[end..].split('\n').next().unwrap_or("");
+            let after = end + line.find('\'').map_or(line.len(), |i| i + 1);
+            // `{'a: for b': 1}` is a map.
+            if !skip_blank(&self.src[after..]).starts_with(':') {
+                self.maybe.push(Maybe { start, end, after, hole: self.holes > 0 });
+            }
+        }
+    }
+
     /// A text of any kind. `at` is on its first quote, or on the `#` before it. With `holes` the values in `{}` are read as well.
     /// `escaped` is for `f"{m.get(\"a\")}"`, where the quotes have a backslash.
     fn text(&mut self, start: usize, holes: bool, raw: bool, escaped: bool) {
@@ -436,13 +611,7 @@ impl<'a> Lexer<'a> {
                 b'\\' if !raw => self.escape(&mut buf),
                 b'\n' if quote == b'\'' && !triple && hashes == 0 => {
                     self.open_text = true;
-                    let label = matches!(self.tokens.last(), Some(Token { tok: Tok::Word("break" | "continue"), .. }))
-                        || self.src[opening.end as usize..self.at].trim_start_matches(|c: char| word_byte(c as u8)).starts_with(':');
-                    let span = Span::new(start, self.at);
-                    self.error(match label {
-                        true => Diag::new("P007", span, "loops have no labels, use a variable or a function with `return`"),
-                        false => Diag::new("P003", span, "this text is not closed, expected `'`"),
-                    });
+                    self.error(Diag::new("P003", Span::new(start, self.at), "this text is not closed, expected `'`"));
                     break;
                 }
                 b'\r' => {

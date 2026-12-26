@@ -23,6 +23,8 @@ text ──syntax──> ast ──check──> hir ──vm──> value ──
 | `crates/std` | Builtins that need only their arguments: text, numbers, JSON, CSV, YAML, TOML, lists, maps. How a value becomes text |
 | `crates/host` | Files, programs, HTTP, variables: what is allowed, changes that wait until the end, the journal, `undo` |
 | `crates/ffi` | Calls functions of libraries of the system: finds them, turns values into words of the processor and makes the call. The only place for `unsafe` code of libraries |
+| `crates/window` | A window, keys and mouse, and drawing in 2D, for Windows and X11. It knows nothing of the language, and no builtin uses it yet. `win32.rs` is the only place for `unsafe` code of windows |
+| `crates/ui` | Controls for forms, drawn on a canvas of `window`: button, checkbox, choice, text field, slider, list, progress bar, panel, and rows and columns to place them. The program calls each one in each frame. It knows nothing of the language, and no builtin uses it yet. [docs/decisions/020-controls.md](docs/decisions/020-controls.md) |
 | `crates/embed` | Tanda inside of a program in Rust: load once, call many times with values, and what may come in from outside. [docs/embedding.md](docs/embedding.md) |
 | `crates/image` | Pictures from the bytes of a file and back: PNG as RGBA, with inflate and deflate of its own (`flate.rs`). It knows nothing of the language, of windows or of the disk, and needs no other crate. [docs/decisions/021-pictures.md](docs/decisions/021-pictures.md) |
 | `crates/cli` | The options, one run from start to end (`run.rs`), what is shown (`output.rs`), MCP (`mcp.rs`, `tools.rs`, `tool.txt`) |
@@ -31,7 +33,7 @@ text ──syntax──> ast ──check──> hir ──vm──> value ──
 | `bench/speed` | How fast programs run, next to other languages |
 | `site/` | The website, in English and Spanish. [site/README.md](site/README.md) |
 | `tools/` | `check.py` runs all tests, `lab.sh` runs a command on another machine, `feedback.py` runs the program of a report |
-| `docs/` | [architecture.md](docs/architecture.md) goes deeper than this page, [embedding.md](docs/embedding.md), [feedback.md](docs/feedback.md), [releasing.md](docs/releasing.md) |
+| `docs/` | [architecture.md](docs/architecture.md) goes deeper than this page, [embedding.md](docs/embedding.md), [steps.md](docs/steps.md) says what each part of a program costs, [feedback.md](docs/feedback.md), [releasing.md](docs/releasing.md) |
 
 `syntax`, `check`, `vm`, `std` and `host` never call each other except through `core`, with three exceptions: `check` and `vm` use `std`, and `host` uses `ffi`. Only `cli` knows all of them; `embed` puts together the same without `host`.
 The first lines of each source file say what it is for; read them before you search.
