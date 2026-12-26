@@ -38,7 +38,7 @@ pub struct Pending {
 }
 
 impl Job {
-    fn blocker(&self) -> &Type {
+    pub fn blocker(&self) -> &Type {
         match self {
             Job::Method { recv, .. } => recv.ty(),
             Job::Binary(_, l, _) => &l.ty,
@@ -52,6 +52,7 @@ impl Cx<'_> {
         matches!(self.shallow(ty), Type::Var(_))
     }
 
+    /// Asks only about types that `Waiting::add` watches.
     fn ready(&self, job: &Job) -> bool {
         match job {
             Job::Binary(_, l, r) => !self.open(&l.ty) && !self.open(&r.ty),
@@ -63,23 +64,37 @@ impl Cx<'_> {
     pub fn solve(&mut self) {
         loop {
             self.look_back();
-            let (now, wait): (Vec<_>, Vec<_>) = std::mem::take(&mut self.f.pending).into_iter().partition(|p| self.ready(&p.job));
-            self.f.pending = wait;
+            let seen = std::mem::take(&mut self.f.pending.ready);
+            let now: Vec<u32> = seen.into_iter().filter(|id| self.f.pending.get(*id).is_some_and(|p| self.ready(&p.job))).collect();
             if now.is_empty() {
                 return;
             }
+            let now: Vec<Pending> = now.into_iter().filter_map(|id| self.f.pending.remove(id)).collect();
             for p in now {
                 self.run(p);
             }
         }
     }
 
+    /// Notes which jobs the changes of the types are about.
+    fn tell(&mut self) {
+        let mut pending = std::mem::take(&mut self.f.pending);
+        pending.tell(|var| !self.open(&Type::Var(var)));
+        self.f.pending = pending;
+    }
+
     /// What a job gives can be known before its operands, from a pattern such as `match i % 3 { 0 => ... }`. An Int only comes from Ints, and a
     /// text only from texts. Without this, `i` could still become a Float, which then does not fit.
+    /// Asks only about types that `Waiting::add` watches.
     fn look_back(&mut self) {
-        for i in 0..self.f.pending.len() {
-            let given = self.shallow(&self.f.pending[i].ty);
-            let sides = match &self.f.pending[i].job {
+        self.tell();
+        let mut next = 0;
+        while let Some(id) = self.f.pending.back.range(next..).next().copied() {
+            self.f.pending.back.remove(&id);
+            next = id + 1;
+            let Some(p) = self.f.pending.get(id) else { continue };
+            let given = self.shallow(&p.ty);
+            let sides = match &p.job {
                 Job::Binary(op, l, r) if given == Type::Int && arithmetic(*op) || given == Type::Str && *op == BinOp::Add => {
                     vec![l.ty.clone(), r.ty.clone()]
                 }
@@ -91,6 +106,7 @@ impl Cx<'_> {
                 for side in &sides {
                     self.unify(side, &given);
                 }
+                self.tell();
             }
         }
     }
@@ -135,7 +151,13 @@ impl Cx<'_> {
             if self.guess() {
                 continue;
             }
-            for p in std::mem::take(&mut self.f.pending) {
+            if cfg!(debug_assertions) {
+                let left = self.f.pending.len();
+                self.f.pending.all_again();
+                self.solve();
+                assert!(self.f.pending.len() == left && !self.guess(), "a job was not looked at again: see Waiting::add");
+            }
+            for p in self.f.pending.take() {
                 if self.errors.len() == before {
                     let what = match &p.job {
                         Job::Method { name, .. } => format!("the type of what .{}() is called on cannot be found out", name.text),
@@ -151,13 +173,23 @@ impl Cx<'_> {
     }
 
     /// When nothing else is known: what a type is by default, what the other side of an operator is, or the only type that has a method.
+    /// Asks only about types that `Waiting::add` watches.
     fn guess(&mut self) -> bool {
-        for i in 0..self.f.pending.len() {
-            let pair = match &self.f.pending[i].job {
+        self.tell();
+        while let Some(id) = self.f.pending.guess.first().copied() {
+            let Some(p) = self.f.pending.get(id) else {
+                self.f.pending.guess.remove(&id);
+                continue;
+            };
+            let pair = match &p.job {
                 Job::Binary(_, l, r) => Some((l.ty.clone(), r.ty.clone())),
                 _ => None,
             };
-            let blocker = self.f.pending[i].job.blocker().clone();
+            let method = match &p.job {
+                Job::Method { name, args, .. } => Some((name.text.clone(), args.len())),
+                _ => None,
+            };
+            let blocker = p.job.blocker().clone();
             for ty in [Some(&blocker), pair.as_ref().map(|p| &p.1)].into_iter().flatten() {
                 if let Type::Var(v) = self.shallow(ty) {
                     if let Some(default) = self.f.vars[v as usize].default.clone() {
@@ -171,10 +203,6 @@ impl Cx<'_> {
                     return true;
                 }
             }
-            let method = match &self.f.pending[i].job {
-                Job::Method { name, args, .. } => Some((name.text.clone(), args.len())),
-                _ => None,
-            };
             if let Some((name, args)) = method {
                 if let Some(ty) = self.only_type(&name, args) {
                     if self.unify(&blocker, &ty) {
@@ -182,6 +210,7 @@ impl Cx<'_> {
                     }
                 }
             }
+            self.f.pending.guess.remove(&id);
         }
         false
     }
@@ -201,6 +230,7 @@ impl Cx<'_> {
     /// The end of a body: every question is answered or reported.
     pub fn close(&mut self, before: usize) {
         self.finish_jobs(before);
+        self.shorten();
         for (id, ty, span) in std::mem::take(&mut self.f.leaving) {
             let ret = self.f.rets[id].clone();
             if let (Type::Result(_, have), Type::Result(_, want)) = (self.shallow(&ty), self.shallow(&ret)) {

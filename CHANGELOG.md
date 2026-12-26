@@ -56,3 +56,4 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - A message only offers a repair for a wrong name when one name is the closest. With two that are as near, or a name of one letter, `tanda fix` leaves the program as it is.
 - `if Some(x) = f() { }` is repaired to `if let`. Before, the repair was `==`, which did not run.
 - A change of a list or map stays fast after `continue`, `break`, `?` or an error in a `try` left the arguments of a call. Before, each later change copied the whole list.
+- A long program whose types are found out late, such as thousands of lines `let f = |x| x + 1;` or a long body of a `for` over `[]`, is checked much faster. Before, twice as many lines took four times as long, and 8,000 of them took seconds.
