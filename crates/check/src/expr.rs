@@ -566,6 +566,9 @@ impl Cx<'_> {
         e
     }
 
+    /// Decides the one type of all items at once, so an open type beside an Int is Int from here on, and `|b, a: Int| [b, a]` does not take a
+    /// Float for `b`. To wait until the end instead would change what programs give, without a message:
+    /// `let f = |a| { let v = [a, 1]; let x: Float = a; a / 2 }; f(7)` is 3, and would be 3.5, because `x` would make a Float of the open `a`.
     fn joined(&mut self, join: Join, items: Vec<Expr>) -> (Vec<Expr>, Type) {
         if items.iter().any(|e| matches!(self.shallow(&e.ty), Type::Var(_))) {
             self.solve();
