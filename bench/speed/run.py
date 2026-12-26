@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Measures the running time, the memory and the size of the same programs in Tanda, Python, Node.js and native Rust.
+"""Measures the running time, the memory and the size of the same programs in Tanda, Python, Node.js, native Rust and native Go.
 
     python3 bench/speed/run.py target/release/tanda
 
-Linux, Python 3.11 or newer and Cargo; Node.js when it is there. README.md says how it works and what the numbers do not show.
+Linux, Python 3.11 or newer and Cargo; Node.js and Go when they are there. README.md says how it works and what the numbers do not show.
 """
 import argparse
 import datetime
@@ -29,7 +29,9 @@ SEED = 20260101
 LEAST_RUNS = 3
 SECONDS = 120  # for one run
 QUIET = 0.10  # other work may use this share of the processors
-ENDINGS = {"tanda": ".tanda", "python": ".py", "node": ".mjs", "rust": ".rs"}
+SOURCES = {"tanda": "tanda/{}.tanda", "python": "python/{}.py", "node": "node/{}.mjs", "rust": "rust/src/bin/{}.rs", "go": "go/{}/main.go"}
+# Go builds what is here with the Go that is here: it downloads no other version of itself, and the programs need no module.
+GO = {"GOTOOLCHAIN": "local", "GOPROXY": "off", "GOWORK": "off", "GOFLAGS": ""}
 
 # name, group, what it does, files that it reads
 PROGRAMS = [
@@ -178,9 +180,16 @@ def system() -> dict:
     }
 
 
-def version(*command) -> str:
-    done = subprocess.run([str(c) for c in command], capture_output=True, text=True)
+def version(*command, **more) -> str:
+    done = subprocess.run([str(c) for c in command], capture_output=True, text=True, env={**os.environ, **more})
     return (done.stdout or done.stderr).strip().split("\n")[0]
+
+
+def build_go(go: str):
+    """All programs in Go, each one a binary in go/bin, with the settings that `go build` has by itself."""
+    done = subprocess.run([go, "build", "-o", "bin/", "./..."], cwd=HERE / "go", env={**os.environ, **GO}, capture_output=True, text=True)
+    if done.returncode:
+        sys.exit(f"{done.stderr.strip()}\nThe programs in Go do not build with {go}. --languages without go measures the others.")
 
 
 # ---- Running
@@ -288,7 +297,7 @@ def arguments():
     p.add_argument("tanda", type=Path, help="the binary of the language")
     p.add_argument("--ending", default=".tanda", help="ending that the binary wants for its programs (default .tanda)")
     p.add_argument("--only", help="only these programs: fib,start")
-    p.add_argument("--languages", help="only these: tanda,python,node,rust")
+    p.add_argument("--languages", help="only these: tanda,python,node,rust,go")
     p.add_argument("--runs", type=int, default=10, help="counted runs of each program in each language (default 10)")
     p.add_argument("--minutes", type=float, default=8, help="for all counted runs together; slow programs run less often to fit (default 8)")
     p.add_argument("--out", type=Path, default=HERE / "results.json")
@@ -338,21 +347,26 @@ def measure_all(args, work: Path, native: Path, load: dict):
     (work / "tanda").mkdir()
     for path in (HERE / "tanda").glob("*.tanda"):
         shutil.copy(path, work / "tanda" / (path.stem + args.ending))
-    binary, node = str(args.tanda.resolve()), shutil.which("node")
+    binary, node, go = str(args.tanda.resolve()), shutil.which("node"), shutil.which("go")
     commands = {
         "python": lambda name: [sys.executable, str(HERE / "python" / f"{name}.py")],
         "tanda": lambda name: [binary, str(work / "tanda" / (name + args.ending))],
         "node": lambda name: [node, str(HERE / "node" / f"{name}.mjs")],
         "rust": lambda name: [str(native / name)],
+        "go": lambda name: [str(HERE / "go/bin" / name)],
         "measure": str(native / "measure"),
     }
     versions = {"tanda": version(binary, "--version").split()[-1], "python": platform.python_version(), "rust": version("rustc", "--version").split()[1]}
     if node:
         versions["node"] = version(node, "--version").lstrip("v")
+    if go:
+        versions["go"] = version(go, "env", "GOVERSION", **GO).removeprefix("go")
     # The first one gives the expected output, so Python comes first.
-    languages = [k for k in ("python", "tanda", "node", "rust") if k in versions]
+    languages = [k for k in ("python", "tanda", "node", "rust", "go") if k in versions]
     if args.languages:
         languages = [k for k in languages if k in args.languages.split(",")]
+    if "go" in languages:
+        build_go(go)
     programs = [p for p in PROGRAMS if not args.only or p[0] in args.only.split(",")]
     if not languages or not programs:
         sys.exit("no such language or program, or it is not installed")
@@ -399,7 +413,7 @@ def measure_all(args, work: Path, native: Path, load: dict):
     load |= {"others_during": others(before, own), "load_average_after": round(os.getloadavg()[0], 1)}
 
     def result(name, language):
-        size = source_size(HERE / ("rust/src/bin" if language == "rust" else language) / (name + ENDINGS[language]))
+        size = source_size(HERE / SOURCES[language].format(name))
         if (name, language) in broken:
             return {"error": broken[name, language], **size}
         runs = counted[name, language]

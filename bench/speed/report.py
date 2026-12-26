@@ -4,7 +4,7 @@ import json
 import sys
 from pathlib import Path
 
-NAMES = {"tanda": "Tanda", "python": "Python", "node": "Node.js", "rust": "Rust"}
+NAMES = {"tanda": "Tanda", "python": "Python", "node": "Node.js", "rust": "Rust", "go": "Go"}
 GROUPS = {"work": "Work: what agents do", "core": "Core: the language itself"}
 
 
