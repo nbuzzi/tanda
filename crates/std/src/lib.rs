@@ -18,6 +18,7 @@ mod lists;
 mod maps;
 mod read;
 mod regexes;
+mod scan;
 mod show;
 mod strings;
 #[cfg(test)]

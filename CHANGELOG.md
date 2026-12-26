@@ -54,3 +54,11 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
   also when a `try` catches the error. Running a program, `--plan` and the MCP server refuse it before it begins, as before.
 - On Windows, a path such as `//server/share/x` that the user has not allowed is refused before the other computer is asked. Before, the error was the same, but the question had already gone over the network.
 - `tanda test` takes several files and folders: `tanda test .` runs the tests of every `.tanda` file of the project.
+- `while let Some(x) = xs.pop() { }`, as in Rust.
+- Loops can have a label: `'out: for x in xs { }`, with `break 'out` and `continue 'out`. Texts in single quotes stay what they were.
+- `loop` has a value: `let port = loop { ... break 8080; };`.
+- The last parameters of a function can have a value for calls that leave them out: `fn hi(name: Str, times: Int = 2)`. It is what a `const` may be.
+- A message only offers a repair for a wrong name when one name is the closest. With two that are as near, or a name of one letter, `tanda fix` leaves the program as it is.
+- `if Some(x) = f() { }` is repaired to `if let`. Before, the repair was `==`, which did not run.
+- A change of a list or map stays fast after `continue`, `break`, `?` or an error in a `try` left the arguments of a call. Before, each later change copied the whole list.
+- A long program whose types are found out late, such as thousands of lines `let f = |x| x + 1;` or a long body of a `for` over `[]`, is checked much faster. Before, twice as many lines took four times as long, and 8,000 of them took seconds.

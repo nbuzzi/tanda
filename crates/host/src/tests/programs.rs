@@ -82,13 +82,15 @@ fn time_is_over_for_the_whole_family() {
 
 #[test]
 fn what_stays_in_the_background_is_not_waited_for() {
-    let p = Project::new(&[]);
+    // Who waits for it does so until the time is over.
+    let p = Project::with(&[], |o| o.seconds = 100);
     let start = Instant::now();
-    let done = sh(&p, "sleep 20 & echo $! ").unwrap();
-    assert!(start.elapsed() < Duration::from_secs(5));
+    let done = sh(&p, "sleep 600 & echo $! ").unwrap();
+    let took = start.elapsed();
     let pid = out(&done).1;
     assert!(alive(pid.trim()));
-    std::process::Command::new("kill").arg(pid.trim()).status().unwrap();
+    kill(&pid);
+    assert!(took < Duration::from_secs(50), "{took:?}");
 }
 
 /// Runs `f` while the output of programs is read only after this time, as on a computer that is busy.
@@ -189,7 +191,8 @@ fn a_program_that_reads_its_own_output() {
     let p = Project::with(&[], |o| o.seconds = 3);
     let start = Instant::now();
     let _ = sh(&p, "cat < /proc/self/fd/1 > /dev/null & yes | head -c 9000000");
-    assert!(start.elapsed() < Duration::from_secs(8), "{:?}", start.elapsed());
+    // Held up means without end.
+    assert!(start.elapsed() < Duration::from_secs(50), "{:?}", start.elapsed());
 }
 
 #[test]
@@ -314,18 +317,18 @@ fn a_plan_starts_nothing() {
 
 #[test]
 fn several_at_once() {
-    let p = Project::new(&[]);
-    let start = Instant::now();
+    // Each one ends only when all of them have started, so one after the other they would wait until the time is over.
+    let p = Project::with(&[], |o| o.seconds = 100);
     std::thread::scope(|s| {
         for i in 0..8 {
             let p = &p;
             s.spawn(move || {
                 p.ok("write", &[&format!("f{i}"), "x"]);
-                sh(p, &format!("test -f f{i} && sleep 1")).unwrap();
+                let script = "touch ran$0; for n in 0 1 2 3 4 5 6 7; do until test -e ran$n; do sleep 0.05; done; done";
+                p.run("exec", "sh", &["-c", &format!("test -f f{i} && {{ {script}; }}"), &i.to_string()]).unwrap();
             });
         }
     });
-    assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
     assert_eq!(p.commit().len(), 8);
 }
 

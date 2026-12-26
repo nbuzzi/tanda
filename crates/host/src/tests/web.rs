@@ -252,10 +252,21 @@ fn a_proxy_that_does_not_answer_is_named() {
     let silent = TcpListener::bind("127.0.0.1:0").unwrap();
     let refuses = raw(|_, s| s.write_all(b"HTTP/1.1 407 X\r\n\r\n"));
     let hangs_up = raw(|_, _| Ok(()));
+    // On a busy computer a second can be over before the proxy had its turn, and then another name is right. With more time it has to be
+    // this one.
+    let in_time = |port: u16, url: &str, start: &str| {
+        let mut said = vec![];
+        for seconds in [1, 5, 25] {
+            said.push(get(port, seconds, url));
+            if said.last().is_some_and(|said| said.starts_with(start)) {
+                return;
+            }
+        }
+        panic!("{said:?}");
+    };
     for url in ["http://allowed.invalid/", "https://allowed.invalid/"] {
         assert_eq!(get(closed, 60, url), "the proxy HERE of HTTP_PROXY: the connection was refused, nothing answers there");
-        let said = get(silent.local_addr().unwrap().port(), 1, url);
-        assert!(said.starts_with("the proxy HERE of HTTP_PROXY: timeout"), "{said}");
+        in_time(silent.local_addr().unwrap().port(), url, "the proxy HERE of HTTP_PROXY: timeout");
         let said = get(refuses, 60, url);
         assert!(said.starts_with("the proxy HERE of HTTP_PROXY: ") && said.contains("407"), "{said}");
         let said = get(hangs_up, 60, url);
@@ -264,11 +275,10 @@ fn a_proxy_that_does_not_answer_is_named() {
     // Here the proxy did its part, and what is behind it is silent.
     let behind_it = raw(|_, s| {
         s.write_all(b"HTTP/1.1 200 OK\r\n\r\n")?;
-        std::thread::sleep(Duration::from_secs(5));
+        std::thread::sleep(Duration::from_secs(100));
         Ok(())
     });
-    let said = get(behind_it, 1, "http://allowed.invalid/");
-    assert!(said.starts_with("through the proxy HERE of HTTP_PROXY: timeout"), "{said}");
+    in_time(behind_it, "http://allowed.invalid/", "through the proxy HERE of HTTP_PROXY: timeout");
 }
 
 #[test]
@@ -278,7 +288,8 @@ fn a_silent_server_does_not_hold_the_program() {
     let p = Project::with(&[], |o| o.seconds = 1);
     let start = Instant::now();
     p.fails("R013", "time", "get", &[&format!("http://127.0.0.1:{port}/")]);
-    assert!(start.elapsed() < Duration::from_secs(3));
+    // Without the limit of the program a request has 30 s.
+    assert!(start.elapsed() < Duration::from_secs(20), "{:?}", start.elapsed());
 }
 
 #[test]
@@ -551,9 +562,12 @@ fn a_loop_of_redirections_ends() {
 #[test]
 fn a_slow_server_does_not_get_more_time() {
     let port = raw(|line, s| {
-        let drip = |s: &mut TcpStream| loop {
-            s.write_all(b"a")?;
-            std::thread::sleep(Duration::from_millis(50));
+        // For a minute, which is far more than the second that the program has.
+        let drip = |s: &mut TcpStream| {
+            (0..1200).try_for_each(|_| {
+                std::thread::sleep(Duration::from_millis(50));
+                s.write_all(b"a")
+            })
         };
         match line.split(' ').nth(1).unwrap_or("") {
             "/head" => {
@@ -564,7 +578,7 @@ fn a_slow_server_does_not_get_more_time() {
                 write!(s, "HTTP/1.1 200 OK\r\n\r\n")?;
                 drip(s)
             }
-            // Each answer is in time, and all of them together are not.
+            // Each answer is in time, and all of them together are not: the 11 that are allowed take more than 3 s.
             _ => {
                 std::thread::sleep(Duration::from_millis(300));
                 write!(s, "HTTP/1.1 302 X\r\nlocation: /again\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
@@ -576,7 +590,7 @@ fn a_slow_server_does_not_get_more_time() {
         let start = Instant::now();
         let e = request(&p, "GET", &format!("http://127.0.0.1:{port}/{path}"), "", &[]).unwrap_err();
         assert!(e.code == "R013" && e.msg.contains("time"), "{path}: {e}");
-        assert!(start.elapsed() < Duration::from_millis(2500), "{path}: {:?}", start.elapsed());
+        assert!(start.elapsed() < Duration::from_secs(20), "{path}: {:?}", start.elapsed());
     }
 }
 

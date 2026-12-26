@@ -277,6 +277,8 @@ fn options(set: &Settings, mode: Mode) -> Options {
         env: allow(&set.env),
         lib: allow(&set.lib),
         plan: mode.plan,
+        // Only a plan shows them.
+        diffs: mode.plan,
         seconds: set.seconds,
         args: set.args.clone(),
         stdin: mode.stdin,

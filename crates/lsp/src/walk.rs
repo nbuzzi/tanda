@@ -20,9 +20,10 @@ pub fn parts(e: &mut ExprKind) -> Vec<Node<'_>> {
         | ExprKind::Float(_)
         | ExprKind::Str(_)
         | ExprKind::Name(_)
-        | ExprKind::Break
-        | ExprKind::Continue
         | ExprKind::Return(None) => vec![],
+        ExprKind::Break(label, value) => label.iter_mut().map(N::Name).chain(value.iter_mut().map(|e| N::Expr(e))).collect(),
+        ExprKind::Continue(label) => label.iter_mut().map(N::Name).collect(),
+        ExprKind::Label(name, e) => vec![N::Name(name), N::Expr(e)],
         ExprKind::Interp(parts) => {
             let values = parts.iter_mut().filter_map(|p| if let Part::Value(e, _) = p { Some(N::Expr(e)) } else { None });
             values.collect()
@@ -68,6 +69,7 @@ pub fn parts(e: &mut ExprKind) -> Vec<Node<'_>> {
             out
         }
         ExprKind::While { cond, body } => vec![N::Expr(cond), N::Block(body)],
+        ExprKind::WhileLet { pat, value, body } => vec![N::Pat(pat), N::Expr(value), N::Block(body)],
         ExprKind::For { pat, iter, body } => vec![N::Pat(pat), N::Expr(iter), N::Block(body)],
         ExprKind::Lambda { params, body } => {
             let mut out = vec![];
@@ -142,6 +144,7 @@ pub fn move_spans(p: &mut Program, to: &dyn Fn(Span) -> Span) {
             name.span = to(name.span);
             move_node(Node::Type(ty), to);
         }
+        f.defaults.iter_mut().for_each(|e| move_node(Node::Expr(e), to));
         f.result.iter_mut().for_each(|t| move_node(Node::Type(t), to));
         f.requires.iter_mut().chain(&mut f.ensures).for_each(|e| move_node(Node::Expr(e), to));
         move_node(Node::Block(&mut f.body), to);
