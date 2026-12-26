@@ -27,6 +27,7 @@ text ──syntax──> ast ──check──> hir ──vm──> value ──
 | `crates/ui` | Controls for forms, drawn on a canvas of `window`: button, checkbox, choice, text field, slider, list, progress bar, panel, and rows and columns to place them. The program calls each one in each frame. It knows nothing of the language, and no builtin uses it yet. [docs/decisions/020-controls.md](docs/decisions/020-controls.md) |
 | `crates/embed` | Tanda inside of a program in Rust: load once, call many times with values, and what may come in from outside. [docs/embedding.md](docs/embedding.md) |
 | `crates/web` | What the bytes of the web mean: requests and answers of HTTP/1.1, routes, forms, cookies, and WebSocket. It knows no socket and nothing of the language |
+| `crates/image` | Pictures from the bytes of a file and back: PNG as RGBA, with inflate and deflate of its own (`flate.rs`). It knows nothing of the language, of windows or of the disk, and needs no other crate. [docs/decisions/021-pictures.md](docs/decisions/021-pictures.md) |
 | `crates/cli` | The options, one run from start to end (`run.rs`), what is shown (`output.rs`), MCP (`mcp.rs`, `tools.rs`, `tool.txt`) |
 | `GUIDE.md` | What an agent needs to write programs. `tanda guide` prints it. Every word is paid for in each conversation: at most 9,000 characters |
 | `bench/agents` | Does an agent need fewer tokens with it? Tasks, runner and report |
