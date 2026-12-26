@@ -13,6 +13,7 @@ A program *declares* what it touches with `needs`. The user *allows* it when sta
 |---|---|
 | `needs exec("git")` | `--allow-exec=git` |
 | `needs net("api.github.com")` | `--allow-net=api.github.com` |
+| `needs listen("8080")` | `--allow-listen=8080` |
 | `needs env("CI")` | `--allow-env=CI` |
 | `needs lib("user32")` | `--allow-lib=user32` |
 
@@ -139,6 +140,102 @@ request("GET", url, "", {:}).status == 404
 When a service sends the request to another host, that host has to be allowed too, and it does not receive your headers, only the `content-type` of a body. After a 303, and for a POST also after a 301 or 302, the
 request goes on as GET without its body. In all other cases it keeps its method and body.
 
+## TCP and UDP
+
+`connect` opens a connection, and `listen` waits for those of others. This program does both and talks to itself, with `--allow-net=localhost --allow-listen=0`:
+
+```tanda check
+needs net("localhost"), listen("0")
+
+let server = listen("0");
+let client = connect(f"localhost:{server.port()}");
+let other = server.accept();
+client.write("hello\n");
+other.write(f"{other.read_line().expect(\"a line\")} to you\n");
+client.read_line()
+```
+
+- `s.read(1000)` gives what has come, at most 1000 bytes, and nothing at the end. `s.read_line()` gives a line, and None at the end. `s.write(x)` takes a text or Bytes.
+- **`listen("8080")` is only for programs of this computer.** For all who reach it, write `listen("0.0.0.0:8080")`, with the same in `needs` and in `--allow-listen`. With port 0 the system chooses one.
+- Every wait ends with the time of the run. `s.wait(5)` waits 5 seconds at most and tells whether there is something, without an error. `s.wait_line(5)` does it for a whole line.
+- What stays open is closed at the end, also after an error. A copy of `s` is the same connection. One run has at most 1000 things open, so close what you no longer need. When it is full, `accept` waits a second and is then an error that `try` catches, and the visitor waits in the queue.
+- What was sent stays sent when the program fails. Nothing is encrypted.
+
+Several connections at once are `par_map`, where each item may take one after the other. `s.wait_line(5)` closes who sends no whole line in 5 seconds, and `try` keeps one visitor from ending the others:
+
+```tanda check
+needs listen("8080")
+
+let server = listen("8080");
+(0..16).par_map(|_| {
+  while server.wait(10) {
+    if let Ok(s) = try { server.accept() } {
+      let talk = try {
+        while s.wait_line(5) {
+          match s.read_line() { Some(line) => s.write(f"{line.upper()}\n"), None => break }
+        }
+      };
+      s.close();
+    }
+  }
+});
+```
+
+The parts of a conversation can be items too, one that reads and one that writes. But an item must not wait for a later one that may not have begun, or it waits until the time is over. That happens with more than 16 items, and where `par_map`
+takes one item after the other: inside of another `par_map`, with `--steps`, and when its function has a `try` and also changes files or starts programs.
+
+### A server that stays
+
+This one answers one visitor after the other until Ctrl+C. `--seconds 0` takes the limit of time away, and `save()` writes the file at once:
+
+```tanda check title="visits.tanda"
+needs listen("8080"), write("visits.txt")
+
+let server = listen("8080");
+let mut visits = 0;
+loop {
+  let s = server.accept();
+  let visit = try {
+    if s.wait_line(5) {
+      if let Some(name) = s.read_line() {
+        append("visits.txt", f"{name}\n");
+        save();
+        visits += 1;
+        s.write(f"hello {name}, visit {visits}\n");
+      }
+    }
+  };
+  if let Err(e) = visit { print(f"a visit failed: {e}"); }
+  s.close();
+}
+```
+
+```sh
+tanda --allow-listen=8080 --seconds 0 visits.tanda
+```
+
+- `save()` closes nothing: `server` and `s` go on as before.
+- The `try` keeps one bad visitor from ending the server. `s.close()` matters: what is not closed stays open, up to 1000.
+- Ctrl+C closes the connections and takes back what was not saved.
+- One visitor after the other: a slow one holds up the others here, for 5 seconds at most. `par_map`, as above, serves several at once, but `save()` cannot run inside of it.
+
+### UDP
+
+UDP sends single packets, which can be lost:
+
+```tanda check
+needs net("localhost:9999")
+
+let u = udp();
+u.send_to("localhost:9999", "are you there?");
+if u.wait(2) {
+  let (from, data) = u.receive();
+  f"{from} says {data.text()}"
+} else { "no answer in 2 seconds" }
+```
+
+`udp()` receives only from those that it sent to. One whose first packet goes to this computer only reaches this computer: take another for others. `listen_udp("9999")` receives from everybody, and `u.reply(from, data)` answers them.
+
 ## Several at once
 
 `par_map` is `map` with several calls at the same time. The results come in the order of the list. It helps when each call waits: for the network or for another program.
@@ -226,7 +323,7 @@ extern "libc.so.6" { fn strerror(code: i32) -> cstr; }
 
 ## With a plan
 
-`tanda plan` shows changes without writing them. It does not start programs or call libraries, and does not send a `post` or a `request` that may change something, because nobody can know beforehand what they would do. A program that gets
+`tanda plan` shows changes without writing them. It does not start programs or call libraries, and does not send a `post` or a `request` that may change something, because nobody can know beforehand what they would do. It opens no connection either. A program that gets
 to such a call stops there with `R011`. A `get` works, and so does `request` with GET, HEAD and OPTIONS.
 
 To plan a program that ends with its tests, plan the part that changes files, and run the whole afterwards.

@@ -434,6 +434,53 @@ fn one_mistake_is_one_message() {
     assert_eq!(errors(&many).len(), 10);
 }
 
+#[test]
+fn what_stays_open_is_only_kept_and_used() {
+    let with = |body: &str, wants: &[&str]| has(&format!("fn f(s: Tcp, u: Udp) {{ {body} }}\n1"), wants);
+    with("print(s < s)", &["C023", "Tcp has no order"]);
+    with("print([s].sort())", &["C023", "Tcp has no order"]);
+    with("print({(s): 1})", &["C023", "cannot be a key"]);
+    with("print(s == u)", &["C023"]);
+    with("print(s.to_json())", &["C023", "Tcp does not fit in JSON"]);
+    with("let j: Json = {a: s}; print(j)", &["C023", "does not fit in JSON"]);
+    with("print(\"1\".json::<Tcp>())", &["C023", "cannot be read from text", "only a builtin opens"]);
+    with("s.close(1)", &["C022"]);
+    with("s.clos()", &["C021", "fix: close"]);
+    has("1.close()", &["C021"]);
+    has("fn f(s: Tpc) { }\n1", &["C010", "fix: Tcp"]);
+    has("struct Tcp { x: Int }\n1", &["C011", "is a type of the language"]);
+    has("fn f(s: Tcp) requires { s.close(); true } { }\n1", &["C061"]);
+}
+
+#[test]
+fn connections() {
+    let starts = |source: &str, needs: &str| assert!(fixed(source).starts_with(needs), "{}", fixed(source));
+    has("connect(\"Example.com:80\").close()", &["C060", "needs net(\"example.com:80\")"]);
+    starts("let p = 1; connect(f\"localhost:{p}\").close()", "needs net(\"localhost\")\n");
+    starts("let p = \"a\"; connect(p).close()", "needs net\n");
+    starts("listen(\"127.0.0.1:80\").close()", "needs listen(\"80\")\n");
+    starts("listen_udp(\"0.0.0.0:80\").close()", "needs listen(\"0.0.0.0:80\")\n");
+    starts("udp().send_to(\"[::1]:53\", \"\")", "needs net(\"[::1]:53\")\n");
+    has("needs net(\"localhost:80\")\nconnect(\"localhost:81\").close()", &["C060", "localhost:81 is not in needs"]);
+    has("needs listen(\"80\")\nlisten(\"0.0.0.0:80\").close()", &["C060", "0.0.0.0:80 is not in needs listen(\"80\")"]);
+    // One form for the same host, and a whole address stands for its port.
+    has("needs net(\"127.0.0.1:9\")\nconnect(\"127.1:10\").close()", &["C060", "127.0.0.1:10 is not in needs"]);
+    has("needs net(\"http://localhost:9\")\nconnect(\"localhost:10\").close()", &["C060", "localhost:10 is not in needs"]);
+    has("needs net(\"https://localhost\")\nconnect(\"localhost:80\").close()", &["C060", "localhost:80 is not in needs"]);
+    has("needs net(\"ñ.com\")\nconnect(\"n.com:80\").close()", &["C060", "n.com:80 is not in needs"]);
+    has("needs net\nlisten(\"80\").close()", &["C060", "listen"]);
+    has("needs lisen(\"80\")\n1", &["C010", "fix: listen"]);
+    let with = |body: &str, wants: &[&str]| has(&format!("fn f(s: Tcp, u: Udp, l: Listener) {{ {body}; }}\n1"), wants);
+    with("s.write(1)", &["C023", "Int cannot be sent, only Str and Bytes can", "str(...)"]);
+    with("u.reply(\"a\", {a: 1})", &["C023", ".to_json()"]);
+    with("s.write(s)", &["C023", "Tcp cannot be sent"]);
+    with("s.read()", &["C022", "read"]);
+    with("s.read(\"a\")", &["C023"]);
+    with("l.read(1)", &["C021"]);
+    with("s.wait(\"1\")", &["C023"]);
+    has("fn f(s: Tcp) requires s.wait(1.0) { }\n1", &["C061"]);
+}
+
 /// A constant can be made from others, again and again. It never gets deeper or larger than what may be written.
 #[test]
 fn constants_have_an_end() {

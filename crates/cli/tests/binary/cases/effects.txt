@@ -184,6 +184,165 @@ request("PUT", "http://127.0.0.1:9/", "x", {:}).status
 R011 2:1 cannot send a PUT: this is only a plan, and it would change something somewhere else
 request("PUT", "http://127.0.0.1:9/", "x", {:}).status
 
+=== a server and its clients in one program | --allow-net=127.0.0.1 --allow-listen=0
+needs listen("0"), net("127.0.0.1")
+let l = listen("0");
+let address = f"127.0.0.1:{l.port()}";
+let all = (0..5).par_map(|i| {
+  if i == 0 {
+    for _ in 1..5 {
+      let s = l.accept();
+      while let_line(s) { }
+      s.close();
+    }
+    return "served";
+  }
+  let s = connect(address);
+  s.write(f"{i} ñ\n");
+  s.read_line().expect("an answer")
+});
+fn let_line(s: Tcp) -> Bool {
+  match s.read_line() { Some(line) => { s.write(f"got {line}\n"); false }, None => false }
+}
+(all, l.wait(0), f"{l}")
+--- 0
+[["served","got 1 ñ","got 2 ñ","got 3 ñ","got 4 ñ"],false,"<Listener>"]
+
+=== one thread reads and another writes | --allow-net=127.0.0.1 --allow-listen=0
+needs listen("0"), net("127.0.0.1")
+let l = listen("0");
+let a = connect(f"127.0.0.1:{l.port()}");
+let b = l.accept();
+["read", "write"].par_map(|what| {
+  if what == "read" { return a.read_line().or("the end"); }
+  a.write("ping\n");
+  let said = b.read_line().or("");
+  b.write(f"{said} pong\n");
+  "written"
+})
+--- 0
+ping pong
+written
+
+=== an error in par_map ends the waits of the others, and is the one that is shown | --allow-listen=0 --seconds=60
+needs listen("0")
+let l = listen("0");
+let u = listen_udp("0");
+[0, 1, 2, 3].par_map(|i| {
+  if i == 0 { l.accept(); }
+  if i == 1 { wait(50); }
+  if i == 2 { match try { u.receive() } { Ok(_) => 1, Err(_) => 2 }; }
+  wait(0.3);
+  fail(f"the real one, {i}")
+})
+--- 1
+R008 9:3 the real one, 3
+fail(f"the real one, {i}")
+
+=== packets | --allow-net=127.0.0.1 --allow-listen
+needs listen, net("127.0.0.1")
+let server = listen_udp("0");
+let client = udp();
+client.send_to(f"127.0.0.1:{server.port()}", "hello");
+let (from, data) = server.receive();
+server.reply(from, data + " you".bytes());
+(client.receive().1.text(), client.wait(0))
+--- 0
+["hello you",false]
+
+=== a plan does not listen | --allow-listen=0 --plan
+needs listen("0")
+listen("0").port()
+--- 1
+R011 2:1 cannot listen on 0: this is only a plan, and who comes cannot be known without it
+listen("0").port()
+
+=== listening is not reaching | --allow-net
+needs net, listen("0.0.0.0:8080")
+listen("0.0.0.0:8080").port()
+--- 1
+R011 needs listen("0.0.0.0:8080") is more than what the user allowed; the option --allow-listen=0.0.0.0:8080 allows it
+
+=== par_map inside of another takes one item after the other | --allow-net=127.0.0.1 --allow-listen=0
+needs listen("0"), net("127.0.0.1")
+fn both(l: Listener, i: Int) -> Bool {
+  if i == 0 { return l.wait(0.3); }
+  connect(f"127.0.0.1:{l.port()}").close();
+  true
+}
+let l = listen("0");
+[0, 1].par_map(|n| if n == 0 { [0, 1].par_map(|i| both(l, i)) } else { [] })
+--- 0
+[[false,true],[]]
+
+=== also when the outer one has only one item | --allow-net=127.0.0.1 --allow-listen=0
+needs listen("0"), net("127.0.0.1")
+fn both(l: Listener, i: Int) -> Bool {
+  if i == 0 { return l.wait(0.3); }
+  connect(f"127.0.0.1:{l.port()}").close();
+  true
+}
+let l = listen("0");
+[0].par_map(|_| [0, 1].par_map(|i| both(l, i)))
+--- 0
+[[false,true]]
+
+=== also with a limit of steps | --allow-net=127.0.0.1 --allow-listen=0 --steps=100000
+needs listen("0"), net("127.0.0.1")
+fn both(l: Listener, i: Int) -> Bool {
+  if i == 0 { return l.wait(0.3); }
+  connect(f"127.0.0.1:{l.port()}").close();
+  true
+}
+let l = listen("0");
+[0, 1].par_map(|n| if n == 0 { [0, 1].par_map(|i| both(l, i)) } else { [] })
+--- 0
+[[false,true],[]]
+
+=== also when the outer one is alone because of a try with changes somewhere else | --allow-net=127.0.0.1 --allow-listen=0
+needs listen("0"), net("127.0.0.1"), write("a")
+fn both(l: Listener, i: Int) -> Bool {
+  if i == 0 { return l.wait(0.3); }
+  connect(f"127.0.0.1:{l.port()}").close();
+  true
+}
+fn w() { let _ = try { write("a", "") }; }
+let l = listen("0");
+let r = [0, 1].par_map(|n| if n == 0 { [0, 1].par_map(|i| both(l, i)) } else { [] });
+w();
+r
+--- 0
+[[false,true],[]]
++ a
+
+=== par_map takes one item after the other when its function has a try and changes | --allow-net=127.0.0.1 --allow-listen=0
+needs listen("0"), net("127.0.0.1"), write("a")
+fn both(l: Listener, i: Int) -> Bool {
+  if i == 0 { return l.wait(0.3); }
+  connect(f"127.0.0.1:{l.port()}").close();
+  true
+}
+let l = listen("0");
+[0, 1].par_map(|i| { let _ = try { write("a", "") }; both(l, i) })
+--- 0
+false
+true
++ a
+
+=== par_map after another one that failed runs side by side again | --allow-net=127.0.0.1 --allow-listen=0
+needs listen("0"), net("127.0.0.1")
+fn both(l: Listener, i: Int) -> Bool {
+  if i == 0 { return l.wait(0.3); }
+  connect(f"127.0.0.1:{l.port()}").close();
+  true
+}
+let l = listen("0");
+let _ = try { [0].par_map(|_| fail("no")) };
+[0, 1].par_map(|i| if i == 0 { l.wait(50) } else { both(l, i) })
+--- 0
+true
+true
+
 === what is saved stays, and the end names each file once
 needs write
 let result = try {

@@ -35,7 +35,8 @@ needs env("CI")
 | `read` | archivos fuera del proyecto | archivos o carpetas | `--allow-read DIR` |
 | `write` | archivos | archivos o carpetas | `--allow-write DIR` |
 | `exec` | programas | nombres, como `"git"` | `--allow-exec=git` |
-| `net` | HTTP | hosts, como `"api.github.com"` | `--allow-net=api.github.com` |
+| `net` | HTTP, TCP y UDP hacia otros | hosts, como `"api.github.com"` | `--allow-net=api.github.com` |
+| `listen` | esperar conexiones y paquetes | puertos, como `"8080"`, o `"0.0.0.0:8080"` | `--allow-listen=8080` |
 | `env` | variables del entorno | nombres | `--allow-env=CI` |
 | `lib` | bibliotecas del sistema | nombres, como `"user32"`, o rutas | `--allow-lib=user32` |
 
@@ -46,7 +47,7 @@ needs env("CI")
 - El `needs` de un archivo que se toma con `use` no da nada por sí mismo: tu programa tiene que declarar lo mismo o más. C060 trae la línea.
 - Si `needs` pide más de lo que el usuario permite, el programa se detiene antes de su primera sentencia.
 
-En [Funciones incluidas](/es/builtins/) cada función dice qué efecto tiene. `read`, `files` y `search` leen, `write` y `edit` escriben, `exec` inicia programas, y `get`, `post` y `request` usan la red.
+En [Funciones incluidas](/es/builtins/) cada función dice qué efecto tiene. `read`, `files` y `search` leen, `write` y `edit` escriben, `exec` inicia programas, y `get`, `post`, `request` y `connect` usan la red. Los métodos de una conexión no necesitan nada: a quien la tiene ya se le permitió abrirla.
 
 ### Rutas
 
@@ -59,7 +60,13 @@ En [Funciones incluidas](/es/builtins/) cada función dice qué efecto tiene. `r
 
 - `"example.com"` abarca este host en todos los puertos, `"example.com:8080"` solo este puerto, y `"*.example.com"` todos los hosts que están debajo, pero no `example.com`.
 - Cada redirección se verifica de la misma manera, y una de `https` a `http` se rechaza.
-- Un proxy del entorno también tiene que estar permitido, con su host y su puerto: `--allow-net=api.github.com,proxy.example.com:3128`. Si no, no se envía nada, y el mensaje nombra la opción. El primero que esté definido y se pueda usar vale tanto para `http` como para `https`, en este orden: `ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY`, cada uno antes que su nombre en minúsculas. A los hosts de `NO_PROXY` se llega sin él.
+- Un proxy del entorno también tiene que estar permitido, con su host y su puerto: `--allow-net=api.github.com,proxy.example.com:3128`. Si no, no se envía nada, y el mensaje nombra la opción. El primero que esté definido y se pueda usar vale tanto para `http` como para `https`, en este orden: `ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY`, cada uno antes que su nombre en minúsculas. A los hosts de `NO_PROXY` se llega sin él. Es solo para HTTP: `connect` y `send_to` siempre van directo a su dirección.
+
+### Escuchar
+
+- `"8080"` es un puerto al que solo llegan programas de esta computadora. `"0.0.0.0:8080"` es para todos los que llegan a la computadora, y abarca también `"8080"`. `"8080"` nunca abarca al otro.
+- `"0"` es para un puerto libre que elige el sistema, y para ningún otro.
+- `net` no permite escuchar, y `listen` no permite conectarse a otros.
 
 ### Programas
 

@@ -90,6 +90,9 @@ not. Records written in a list have the same fields.
 - Enums and structs may not contain themselves.
 - `Ptr` is an address that a library gave, or `Ptr::NULL` (section 5). It can be kept, compared with `==`, and given back to a library. There is no arithmetic with it, no order, no JSON, and no way
   to read what is behind it. It is shown as `<ptr>` or `<null ptr>`, without the address.
+- **Things that stay open** have a type for each kind: `Tcp`, `Listener` and `Udp` (section 5). Only builtins make them. Such a value refers to something that the host keeps, so a copy refers to the same thing, also in another
+  thread. `x.close()` closes it for all copies, and closing it again does nothing. What is still open is closed at the end of the run, also after an error or a stop, and the other end sees the connection closed. An error inside of `try` closes nothing. Using a closed one is error
+  R010. `==` says whether two values refer to the same thing, open or closed. They have no order, are no JSON and no key of a map. They are shown as `<Tcp>`, without a number.
 
 `Json`: `j.a.b` and `j["a"]` and `j[0]` give Json, or error R003/R002 with the names that are there. Comparing Json with a Str, Int, Float or Bool converts that side to Json, where
 `5` and `5.0` are the same number. A Json in an f-string or in `str()` shows text without quotes. To calculate, take it out: `j.a.int()`, `j.to::<Row>()`. `for` works over a Json list.
@@ -148,7 +151,8 @@ What a program touches is seen before it runs.
 | `read` | files | paths or folders. Inside the project no `needs` is needed |
 | `write` | files | paths or folders |
 | `exec` | programs | names, such as "git" |
-| `net` | HTTP | hosts, such as "api.github.com" |
+| `net` | HTTP, TCP and UDP to others | hosts, such as "api.github.com", with a port or without |
+| `listen` | waiting for others | ports, such as "8080", with an address or without |
 | `env` | variables | names |
 | `lib` | libraries of the system | names, such as "user32", or paths |
 
@@ -162,8 +166,7 @@ test fails also where a `try` catches the error: a run would not have started, s
 
 On Windows a path can lead to another computer: `//server/share/file`. Outside of the shares where the project and the allowed folders are, it is refused with R011 before anything is asked over the network.
 
-`clock()` is the time in seconds on a clock that never goes back. Where it begins is not said: only the difference between two times means something. It comes from the host, which may give a time of its own, and needs no `needs`. `wait(seconds)` does nothing for so long, and is in everything else like `clock()`. A
-negative time is R001.
+`clock()` is the time in seconds on a clock that never goes back. Where it begins is not said: only the difference between two times means something. It comes from the host, which may give a time of its own, and needs no `needs`. `wait(seconds)` does nothing for so long, and is in everything else like `clock()`. A time below 0, one of more than 1e19 seconds, infinity and NaN are R001, here and in `x.wait(seconds)` of section 5.
 
 `args()` and `stdin()` are what the user gives to the program with the command, so they need no `needs`. Like reading and `clock()`, they cannot stand in a contract. The standard input is read once, whole, within the limit
 of time and of the size of a file. It is error R010 where there is none: for a program that came from there itself, in tests and in the MCP server.
@@ -199,6 +202,8 @@ library do the same when they find such a change. For one that never did, nothin
 
 - What is saved stays. A later error, the end of the time and a stop take back only what came after the last `save()`, and the output lists what was saved. That holds for `try { }` too: when a `save()` ran inside of it, an error takes back what came
   after the `save()`, and also what the program had changed before the `try` stays saved.
+- It does not touch what is open: connections go on as before, also when `save()` fails, and what was sent before or after it is never taken back.
+  When `save()` comes back, the files are there for whoever gets a message that is sent after it. A message that was sent before can arrive before the files are there, and its files may never come, so send "saved" after `save()`.
 - On Windows, `a0` and `A0` are one file, and `rename("a0", "A0")` is R010. To change only the case, rename it to another name, call `save()`, and rename that.
 - `save()` waits until the disk has everything, so a game saves at a quiet moment and not in each frame. When the disk says that it could not
   write a file, `save()` is R010, `cannot write state to the disk: ...`, and all changes since the last `save()` are taken back. The end of a program that called `save()` does the same.
@@ -219,6 +224,57 @@ Text files keep their BOM (UTF-8 or UTF-16) and their line ends. A file that is 
 
 `edit(path, old, new)`: `old` must be there exactly once. Line ends do not matter. When it is not there, R014 shows the most similar lines with their numbers; when it is there several
 times, the numbers of each.
+
+### TCP and UDP
+
+```rust
+needs net("localhost"), listen("0")
+
+let server = listen("0");
+let client = connect(f"localhost:{server.port()}");
+let other = server.accept();
+client.write("hello\n");
+other.read_line()
+```
+
+`connect` takes a host and a port from 1 to 65535; an IPv6 address stands in brackets, `"[::1]:80"`. It is allowed and declared as for HTTP, by the name as it is written, and the messages name the host with its port. The user allows
+the name, and with it every address that the system gives for it at that moment. The next address is tried when one fails, or after 250 ms while the first ones may still answer, for 30 seconds together, and `localhost` begins with `127.0.0.1`. The first that
+answers is taken and the others are closed. `connect` and `send_to` always go there directly: a proxy of the environment is only for HTTP, and is neither used nor asked for here. Two ways to write the same host are the same host, also in `needs`: `127.1` is `127.0.0.1`, and `ñ.com` is `xn--ida.com`. A whole address in `needs` or `--allow-net`, `"http://localhost:9"`, stands for its host and port.
+
+`listen` and `listen_udp` take a place: a port, or an address with a port. **Without an address only programs on this computer can connect**: `"8080"` is `"127.0.0.1:8080"`, and so is `"localhost:8080"`. All who reach the computer can with
+`"0.0.0.0:8080"`, or `"[::]:8080"` for IPv6 (on Windows normally only IPv6, and on Linux mostly both), and that has to be written out in the program, in `needs` and in `--allow-listen`. Such a place covers the narrower ones of its port, and never the other way round. Port 0 is any that is free, which `port()`
+tells, and covers only itself. Listening does not allow reaching, nor the other way round.
+
+- `s.read(max)` waits for something and gives at most `max` bytes, and never more than 64 KB at once; empty is the end. `max` below 1 is R001. `s.read_line()` gives a line without `\n` or `\r\n`, also a last one without an end, and None when there is no more.
+  A line of more than 1 MB (1 048 576 bytes without its end) is R013, once. The rest of it is dropped as it comes, and then the next line follows; `read` gives that rest instead. What is dropped takes from the time of `wait_line` like any other bytes. A program that speaks a protocol
+  closes the connection after such an error: what follows may be meant as something else than a line, such as the body of a request. A line that is not UTF-8 is R004, and the next one is fine.
+  When the other side breaks the connection, that is R013 once, and then the end. Half a line before it is dropped. What came before may be lost: Linux still gives it, and on Windows R013 comes at once.
+- `l.accept()` needs room for one more open thing (section 7). When there is none and somebody comes, it waits a second for room and is then R013, which `try` catches; who came stays in the queue of the system. In `connect`, `listen` and the others a full table
+  is R009, because there the program itself opened too much. So a server closes who is silent, and goes on when `accept` fails:
+
+  ```rust
+  if let Ok(s) = try { l.accept() } {
+    let talk = try { if s.wait_line(5) { s.write(s.read_line().or("") + "\n"); } };
+    s.close();
+  }
+  ```
+- `s.close()` lets the other side have what was written. Only the sending ends at once. What still comes is dropped, until the other side closes too or is quiet for 200 ms, for 2 seconds and 16 MB at most. The program does not wait for that; the end of the run does,
+  for all its connections together, and a stop does not.
+  At the end the files are written, or taken back after an error, before the connections are closed; a stop closes them first. When `close()` comes back, no thread uses the thing any more, so its port is free again. That holds for each of several that close it at once.
+- `s.write(x)` sends all of a Str or Bytes, and two threads that write at once do not mix. That it was sent does not say that the other side has read it. What was sent stays sent when the program fails, and `try` does not close anything.
+- **Every wait ends with the time of the run**, R009, and with a stop: Ctrl+C, a signal or a cancelled call, also without a limit of time. `x.wait(seconds)` is for a time of one's own: true when `read`, `accept` or `receive` has something to do, which can also be the end of a connection, and false when
+  the time is over. It takes the same times as `wait(seconds)`. A whole line may still take longer, one byte after the other: `s.wait_line(seconds)` is
+  true when `read_line` can go on, with a line, the end or an error, and false when the time is over; what came stays for the next read. `close()` in another thread ends a wait with R010.
+- `udp()` sends to whom it wants, with `net`, and receives only from the addresses that it sent to; it has a port after the first packet. When that one goes to this computer, the port is open to nobody else, and
+  a later packet to another computer is R013: take another `udp()` for that. The same holds for `listen_udp("8080")`. `listen_udp(place)` receives from everybody, and `u.reply(from, x)` answers only an address that `receive`
+  gave: any other is R011. A Udp knows the 10 000 addresses that it heard from or sent to last. A packet has at most 65507 bytes. The addresses
+  of a name are looked up again after 10 seconds, and the permission is looked at for each packet. Packets can be lost or come in another order, as always with UDP.
+- With `--plan`, `connect`, `listen`, `udp` and `listen_udp` are R011: nobody can know what the others would say.
+- In `par_map`, a function that uses files, programs or the network gets a thread for each item, 16 at most, also on a computer with fewer processors, so two ends of a connection can be in two items. When an item fails, the
+  waits of the others end, for connections and in `wait(seconds)`, also inside of a `try`, and the error that is shown is the one of the item that failed by itself. A program or an HTTP request of another item is still waited for.
+  **An item must not wait for a later one where that may not have begun**, or it waits until the time of the run is over, and with `--seconds 0` until somebody stops it:
+  - with more than 16 items, or when the system has no more threads to give;
+  - inside of another `par_map`, with `--steps`, and when the function, with all that it calls, has a `try` and also changes files or starts programs. These take one item after the other.
 
 ### Libraries of the system
 
@@ -285,7 +341,7 @@ Written for a reader that pays for every word.
 
 ## 7. Limits
 
-Defaults, which options change: 60 s, 10 million values in one list, 1000 calls deep, 256 MB of text or data in one value. All files of a program together are smaller than 2 GB. Going over is R009, which `try` does not catch. What comes from outside is a mistake like others of its kind, which `try` catches: a file or a standard input larger than 100 MB is R010, an answer of HTTP larger than that is R013, and a list or map of more than 10 million values that a builtin cuts or reads out of one text or one Bytes (`lines`, `split`, `list` of Bytes, `json`, `csv` and the like) is R004; what the program itself puts together stays R009.
+Defaults, which options change: 60 s, 10 million values in one list, 1000 calls deep, 256 MB of text or data in one value, 1000 things open at once. All files of a program together are smaller than 2 GB. Going over is R009, which `try` does not catch; only `accept` without room is R013. What comes from outside is a mistake like others of its kind, which `try` catches: a file or a standard input larger than 100 MB is R010, an answer of HTTP larger than that is R013, and a list or map of more than 10 million values that a builtin cuts or reads out of one text or one Bytes (`lines`, `split`, `list` of Bytes, `json`, `csv` and the like) is R004; what the program itself puts together stays R009.
 Json data has at most 256 levels: lists and maps inside of each other, an empty one too. Data nested deeper than 256 levels is not made: it is error R004 like any other mistake in data, where a text is read, where a value becomes data, and in `str`, `to_json`, `to_json_pretty` and `to_yaml`. `try` catches it. `print` and `f"{x}"` cut it and write `...`. A constant has at most 256 levels of any kind and a million values: C023.
 YAML has at most 255 levels in brackets, and TOML 80 brackets in one value and 80 names in one key: more is R004 too, and so are more than 10 million values in one YAML text, with those that its aliases stand for.
 There is no limit on steps unless one is given (`--steps N`). Where one operation passes two limits at once, either may be told.

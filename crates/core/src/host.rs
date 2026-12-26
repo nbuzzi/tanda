@@ -1,6 +1,9 @@
 //! Errors while running, and the only door to files, programs and the network.
 use crate::{Extern, Span, Type, Value};
+use std::cell::{Cell, RefCell};
 use std::fmt;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
 /// An error while a program runs. `try` turns it into `Err(msg)`.
 #[derive(Debug, Clone, PartialEq)]
@@ -24,10 +27,10 @@ impl fmt::Display for Error {
     }
 }
 
-/// `R001` whole number out of range or divided by zero, `R002` index or key that is not there, `R003` field that is not in the data,
+/// `R001` number out of range or divided by zero, `R002` index or key that is not there, `R003` field that is not in the data,
 /// `R004` text or data that cannot be read as asked, or is too deep, `R005` assert, `R006` requires, `R007` ensures, `R008` fail() or an empty
-/// Option/Result, `R009` too much work, memory or calls, `R010` file, `R011` not allowed, `R012` program or library, `R013` network, `R014` edit
-/// that does not fit in exactly one place.
+/// Option/Result, `R009` too much work, memory or calls, `R010` file, or something that was closed, `R011` not allowed, `R012` program or
+/// library, `R013` network, `R014` edit that does not fit in exactly one place.
 pub const CODES: &[&str] =
     &["R001", "R002", "R003", "R004", "R005", "R006", "R007", "R008", "R009", "R010", "R011", "R012", "R013", "R014"];
 
@@ -41,9 +44,14 @@ pub enum Effect {
     Env,
     /// Functions of libraries of the system
     Lib,
+    /// Waiting for connections and packets from others
+    Listen,
 }
 
 impl Effect {
+    /// All that have a word, in the order in which messages name them
+    pub const ALL: [Effect; 7] = [Effect::Read, Effect::Write, Effect::Exec, Effect::Net, Effect::Listen, Effect::Env, Effect::Lib];
+
     /// The word after `needs`.
     pub fn word(self) -> &'static str {
         match self {
@@ -54,10 +62,11 @@ impl Effect {
             Effect::Net => "net",
             Effect::Env => "env",
             Effect::Lib => "lib",
+            Effect::Listen => "listen",
         }
     }
     pub fn from_word(word: &str) -> Option<Effect> {
-        [Effect::Read, Effect::Write, Effect::Exec, Effect::Net, Effect::Env, Effect::Lib].into_iter().find(|e| e.word() == word)
+        Effect::ALL.into_iter().find(|e| e.word() == word)
     }
 }
 
@@ -106,4 +115,32 @@ pub trait Host: Send + Sync {
     fn going(&self) -> Result<(), Error> {
         Ok(())
     }
+}
+
+thread_local! {
+    /// For a thread of `par_map`: the first item that is known to have failed, or usize::MAX
+    static FAILED: RefCell<Option<Arc<AtomicUsize>>> = const { RefCell::new(None) };
+    /// It was told so by `given_up`.
+    static GAVE_UP: Cell<bool> = const { Cell::new(false) };
+}
+
+/// For `par_map`: this thread works for a list whose first failed item is in `failed`, or no longer.
+pub fn works_for(failed: Option<Arc<AtomicUsize>>) {
+    FAILED.set(failed);
+    GAVE_UP.set(false);
+}
+/// Does this thread work for a `par_map`? Then others may fail while it waits.
+pub fn works_with_others() -> bool {
+    FAILED.with_borrow(Option::is_some)
+}
+/// Another item has failed, so nobody wants the result of this thread any more. A builtin that waits has to ask, because what it waits for
+/// may never come. It ends with R009 then, which a program cannot catch, and nobody sees it.
+pub fn given_up() -> bool {
+    let failed = FAILED.with_borrow(|failed| failed.as_ref().is_some_and(|failed| failed.load(Ordering::Relaxed) != usize::MAX));
+    GAVE_UP.set(GAVE_UP.get() || failed);
+    failed
+}
+/// For `par_map`: is the error of this thread only that it gave up?
+pub fn gave_up() -> bool {
+    GAVE_UP.get()
 }

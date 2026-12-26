@@ -520,6 +520,50 @@ fn a_program_of_several_files() {
     assert_eq!((errors.len(), errors[0].code), (1, "P010"));
 }
 
+/// Has one kind of thing that stays open, as a program that embeds Tanda would add it.
+struct Opens(tanda_core::open::Table);
+struct Nobody;
+impl tanda_core::open::Thing for Nobody {}
+
+impl Host for Opens {
+    fn call(&self, name: &str, args: &[Value], types: &[Type]) -> Result<Value, Error> {
+        match name {
+            "open.close" => Ok(self.0.close(&args[0]).map_or(Value::Unit, |()| Value::Unit)),
+            _ => Nothing.call(name, args, types),
+        }
+    }
+    fn declare(&self, needs: &[Need]) -> Result<(), Error> {
+        Nothing.declare(needs)
+    }
+    fn savepoint(&self) -> usize {
+        0
+    }
+    fn rollback(&self, _: usize) -> Result<(), Error> {
+        Ok(())
+    }
+    fn commit(&self) -> Result<Vec<tanda_core::Change>, Error> {
+        Ok(vec![])
+    }
+    fn print(&self, _: &str) {}
+}
+
+#[test]
+fn what_is_open_goes_in_and_out() {
+    let program = load("fn same(s: Tcp) -> [Tcp] { [s, s].unique() }\nfn done(s: Tcp) { s.close() }");
+    let same = program.function("same", "fn(Tcp) -> [Tcp]").unwrap();
+    let done = program.function("done", "fn(Tcp)").unwrap();
+    let host = Opens(tanda_core::open::Table::new(9));
+    let (value, other) = (host.0.add("Tcp", Nobody).unwrap(), host.0.add("Udp", Nobody).unwrap());
+    let mut caller = caller(&program);
+    assert_eq!(caller.call(&same, [value.clone()], &host), Ok(Value::list(vec![value.clone()])));
+    assert_eq!(host.0.len(), 2, "it stays open from one call to the next");
+    assert_eq!(caller.call(&done, [value.clone()], &host), Ok(Value::Unit));
+    assert_eq!(host.0.len(), 1);
+    assert_eq!(message(caller.call(&done, [other], &host)), "R004 argument 1 of done: expected Tcp, found Udp");
+    // A host that has no such things
+    assert_eq!(message(caller.call(&done, [value], &Nothing)), "R011 open.close is not allowed here");
+}
+
 #[test]
 fn a_caller_gives_every_parameter() {
     let program = load("const N = 2;\nfn f(a: Int, b: Int = N, c: [Int] = [7]) -> Int { a + b + c[0] }\nfn g() -> Int { f(1) }");

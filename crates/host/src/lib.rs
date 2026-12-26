@@ -1,4 +1,4 @@
-//! Files, programs, HTTP and the environment, for the builtins of `Run::Host`.
+//! Files, programs, HTTP, connections and the environment, for the builtins of `Run::Host`.
 //!
 //! Every use has to pass two limits: what the program declared with `needs`, and what the user allowed in `Options`. Changes to files
 //! wait in memory until `commit`, `save()` or the start of a program. The caller ends a run with `commit`, or with `take_back` after an
@@ -12,6 +12,7 @@ mod patch;
 mod paths;
 mod project;
 mod proxy;
+mod socket;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -28,9 +29,13 @@ use std::rc::Rc;
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
+use tanda_core::open::{Table, Thing};
 use tanda_core::{Change, Effect, Error, Extern, Host, Need, Type, Value};
 use tanda_ffi::Library;
 use tree::{Bytes, Found, Part, Tree};
+
+/// So many things may be open at once in one run.
+pub const MAX_OPEN: usize = 1000;
 
 /// What the user allows of one kind.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -53,6 +58,8 @@ pub struct Options {
     pub exec: Allow,
     /// Hosts such as `api.github.com` or `*.example.com`
     pub net: Allow,
+    /// Where programs wait for others: `8080` for this computer only, `0.0.0.0:8080` for all
+    pub listen: Allow,
     pub env: Allow,
     /// Libraries such as `user32`. A path has to be allowed as it is written. Allowing a library is allowing everything.
     pub lib: Allow,
@@ -85,6 +92,7 @@ impl Default for Options {
             read_only: false,
             exec: Allow::Nothing,
             net: Allow::Nothing,
+            listen: Allow::Nothing,
             env: Allow::Nothing,
             lib: Allow::Nothing,
             plan: false,
@@ -181,6 +189,12 @@ pub struct LocalHost {
     ways: OnceLock<proxy::Ways>,
     /// Read once, and the same for every call
     input: OnceLock<Result<Value, Error>>,
+    /// Connections and everything else that stays open
+    open: Table,
+    /// Connections that are closed for the program and not yet for the other side
+    leaving: Arc<socket::Leaving>,
+    /// The addresses of names that packets were sent to
+    names: Mutex<socket::Names>,
 }
 
 impl LocalHost {
@@ -204,6 +218,9 @@ impl LocalHost {
             refused: Mutex::default(),
             ways: OnceLock::new(),
             input: OnceLock::new(),
+            open: Table::new(MAX_OPEN),
+            leaving: Arc::default(),
+            names: Mutex::default(),
         })
     }
 
@@ -224,6 +241,18 @@ impl LocalHost {
     /// The programs that ran and the libraries that were called, each one once. What they did themselves stays done after an error.
     pub fn started(&self) -> Vec<String> {
         lock(&self.started).clone()
+    }
+
+    /// Keeps something open, as a value of this kind of `core::open::KINDS`.
+    fn keep(&self, kind: &str, thing: impl Thing) -> Result<Value, Error> {
+        self.kept(self.open.add(kind, thing)?)
+    }
+    fn kept(&self, value: Value) -> Result<Value, Error> {
+        // `stop` closes either everything that is there or, when it came first, nothing of this.
+        self.going().inspect_err(|_| {
+            self.open.close(&value);
+        })?;
+        Ok(value)
     }
 
     /// The first use that the program declares by its name and the user has not allowed, also when a `try` caught the error. Without
@@ -291,17 +320,31 @@ impl LocalHost {
         self.tree().saved()
     }
 
-    /// Takes back what the run changed since the last `save()`, or everything in a test. For the end of a run.
+    /// Takes back what the run changed since the last `save()`, or everything in a test, and closes what is open. For the end of a run.
     pub fn take_back(&self) -> Result<(), Error> {
-        self.change().take_back()
+        let done = self.change().take_back();
+        // Whoever is at the other end finds the files as they stay.
+        self.close_all();
+        done
     }
 
-    /// Stops the run from outside. The programs that it started are stopped, with everything that they started, and then its changes
-    /// are taken back as with `take_back`. From here on it starts nothing and writes nothing.
+    /// At the end of a run, when what was sent last still has to arrive
+    fn close_all(&self) {
+        self.leaving.all();
+        self.open.close_all();
+        self.leaving.wait();
+    }
+
+    /// Stops the run from outside. What is open is closed, the programs that it started are stopped, with everything that they started,
+    /// and then its changes are taken back as with `take_back`. From here on it opens and starts nothing and writes nothing.
     pub fn stop(&self) -> Result<(), Error> {
         let mut state = lock(&self.halt.state);
         state.stopped = true;
         self.halt.news.notify_all();
+        drop(state);
+        self.leaving.stop();
+        self.open.close_all();
+        let state = lock(&self.halt.state);
         // A program that does not even go when it is killed must not hold up the end.
         drop(self.halt.news.wait_timeout_while(state, LAST, |state| state.running > 0));
         self.change().close()
@@ -311,6 +354,7 @@ impl LocalHost {
     pub fn interrupt(&self) {
         lock(&self.halt.state).stopped = true;
         self.halt.news.notify_all();
+        self.leaving.stop();
     }
 
     fn running(&self) -> Result<Running<'_>, Error> {
@@ -340,19 +384,19 @@ impl LocalHost {
     }
 
     fn wait(&self, args: &[Value]) -> Result<Value, Error> {
-        let Some(Value::Float(seconds)) = args.first() else { return Err(wrong()) };
-        let Ok(time) = Duration::try_from_secs_f64(*seconds) else {
-            return Err(Error::new("R001", format!("wait takes seconds from 0 on, and not {seconds}")));
-        };
-        let end = Instant::now().checked_add(time);
+        let end = until(args, 0)?;
         loop {
             let left = self.left()?;
+            if tanda_core::host::given_up() {
+                return Err(stopped());
+            }
             let mine = end.map(|end| end.saturating_duration_since(Instant::now()));
             if mine.is_some_and(|mine| mine.is_zero()) {
                 return Ok(Value::Unit);
             }
             // A stop wakes it up at once.
-            let pause = [left, mine].into_iter().flatten().min().unwrap_or(LAST);
+            let most = if tanda_core::host::works_with_others() { socket::PIECE } else { LAST };
+            let pause = [left, mine].into_iter().flatten().fold(most, Duration::min);
             let state = lock(&self.halt.state);
             drop(self.halt.news.wait_timeout_while(state, pause, |state| !state.stopped));
         }
@@ -617,7 +661,9 @@ impl LocalHost {
             let (host, port) = net::place(url)?;
             if !self.allowed.net.has(|r| r.allows(&host, port)) {
                 let name = if url.port().is_some() { format!("{host}:{port}") } else { host.clone() };
-                let error = not_allowed(format!("cannot reach {name}: the user has not allowed it"), Effect::Net, &name);
+                // Without a port the option would allow all of them, also to a database.
+                let option = format!("{host}:{port}");
+                let error = not_allowed(format!("cannot reach {name}: the user has not allowed it"), Effect::Net, &option);
                 return Err(self.note(declared.names(|r| r.allows(&host, port)), error));
             }
             if !declared.has(|r| r.allows(&host, port)) {
@@ -689,8 +735,8 @@ impl LocalHost {
     }
 }
 
-impl Host for LocalHost {
-    fn call(&self, name: &str, args: &[Value], _types: &[Type]) -> Result<Value, Error> {
+impl LocalHost {
+    fn answer(&self, name: &str, args: &[Value], _types: &[Type]) -> Result<Value, Error> {
         let unit = |()| Value::Unit;
         let count = |n: usize| Value::Int(n as i64);
         let _patience = self.patience();
@@ -756,13 +802,31 @@ impl Host for LocalHost {
             "get" => self.http(text(args, 0)?, net::Ask { method: net::Method::GET, body: None, headers: &[], any_status: false }),
             "post" => self.post(args),
             "request" => self.request(args),
+            "connect" => self.connect(text(args, 0)?),
+            "listen" => self.listen(text(args, 0)?),
+            "udp" => self.udp(),
+            "listen_udp" => self.listen_udp(text(args, 0)?),
+            _ if name.starts_with("tcp.") => self.tcp(name, args),
+            _ if name.starts_with("listener.") => self.listener(name, args),
+            _ if name.starts_with("udp.") => self.packets(name, args),
             "env" => self.env(text(args, 0)?),
             "args" => Ok(Value::list(self.options.args.iter().map(Value::str).collect())),
             "wait" => self.wait(args),
             "clock" => Ok(Value::Float(self.start.elapsed().as_secs_f64())),
+            "open.close" => args.first().and_then(|v| self.open.close(v)).map(unit).ok_or_else(wrong),
             "stdin" => self.input.get_or_init(|| self.stdin()).clone(),
             _ => Err(Error::new("R010", format!("the host has no function {name}"))),
         }
+    }
+}
+
+impl Host for LocalHost {
+    fn call(&self, name: &str, args: &[Value], types: &[Type]) -> Result<Value, Error> {
+        let done = self.answer(name, args, types);
+        // A stop closes what is open, and that is no error of the program, which could catch it and go on. An error of files stays as it is,
+        // because it may say what could not be taken back.
+        let network = ["connect", "listen", "tcp.", "udp"].iter().any(|start| name.starts_with(start));
+        done.map_err(|e| if network { self.going().err().unwrap_or(e) } else { e })
     }
 
     fn foreign(&self, function: &Extern, args: &mut [Value]) -> Result<Value, Error> {
@@ -785,12 +849,16 @@ impl Host for LocalHost {
     }
 
     fn commit(&self) -> Result<Vec<Change>, Error> {
-        if self.options.plan {
-            return self.tree().preview(self.options.diffs);
-        }
-        let _patience = self.patience();
-        let (changes, note) = self.change().commit(self.options.diffs, &|| self.left().map(drop))?;
-        self.say(note);
+        let changes = if self.options.plan {
+            self.tree().preview(self.options.diffs)?
+        } else {
+            let _patience = self.patience();
+            let (changes, note) = self.change().commit(self.options.diffs, &|| self.left().map(drop))?;
+            self.say(note);
+            changes
+        };
+        // Whoever is at the other end finds the files written.
+        self.close_all();
         Ok(changes)
     }
 
@@ -868,6 +936,18 @@ fn end_of(seconds: Option<u64>) -> Option<Instant> {
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// When the time is over that a program gives to `wait` and `x.wait`. None when the clock cannot say it, so far away is it: then only the end
+/// of the run ends it.
+fn until(args: &[Value], at: usize) -> Result<Option<Instant>, Error> {
+    let Some(Value::Float(seconds)) = args.get(at) else { return Err(wrong()) };
+    let Ok(time) = Duration::try_from_secs_f64(*seconds) else {
+        // 1e300 would have 300 digits.
+        let shown = if seconds.abs() < 1e16 { seconds.to_string() } else { format!("{seconds:?}") };
+        return Err(Error::new("R001", format!("wait takes seconds from 0 to 1e19, and not {shown}")));
+    };
+    Ok(Instant::now().checked_add(time))
 }
 
 fn not_text(path: &str, instead: &str) -> Error {

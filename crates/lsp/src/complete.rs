@@ -64,7 +64,7 @@ pub fn complete(doc: &Doc, at: usize, trigger: Option<&str>, snippets: bool) -> 
         Place::Case(of) => list.cases(&of),
         Place::Type => list.types(),
         Place::Effect => {
-            for word in ["read", "write", "exec", "net", "env", "lib"] {
+            for word in tanda_core::Effect::ALL.map(tanda_core::Effect::word) {
                 let text = if list.snippets { format!("{word}(\"$1\")$0") } else { word.into() };
                 list.add(word, 14, "effect", show::effect_help(word).unwrap_or(""), "1", text);
             }
@@ -342,6 +342,11 @@ impl List<'_> {
                 }
             }
         }
+        if let Type::Open(_) = ty {
+            for b in builtins::ALL.iter().filter(|b| of(b, tanda_core::open::SHARED)) {
+                self.method(b, Some(ty), "2");
+            }
+        }
         // Functions of the program whose first parameter takes it
         let shown = ty.to_string();
         let doc = self.doc;
@@ -485,7 +490,8 @@ impl List<'_> {
             let kind = if let Kind::Struct(_) = def.kind { 22 } else { 13 };
             self.add(&def.name, kind, &show::def_text(p, def, None), "", "1", def.name.clone());
         }
-        for name in ["Int", "Float", "Str", "Bool", "Bytes", "Json", "Range", "Ptr", "Option", "Result", "File", "Hit", "Out", "Resp"] {
+        let names = ["Int", "Float", "Str", "Bool", "Bytes", "Json", "Range", "Ptr", "Option", "Result", "File", "Hit", "Out", "Resp"];
+        for name in names.into_iter().chain(tanda_core::open::KINDS.iter().map(|k| k.name)) {
             let new = match name {
                 "Option" if self.snippets => "Option<$1>$0".into(),
                 "Result" if self.snippets => "Result<$1, ${2:Str}>$0".into(),

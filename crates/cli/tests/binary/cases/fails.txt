@@ -400,6 +400,26 @@ f(1)
 R011 3:1 cannot call f: this is only a plan, and what a library does cannot be known without calling it
 f(1)
 
+=== a closed connection | --allow-listen=0
+needs listen("0")
+let l = listen("0");
+let copy = l;
+let e = try { copy.close(); l.accept() };
+print(e.is_err());
+l.port()
+--- 1
+true
+R010 6:1 this Listener is closed
+l.port()
+
+=== an item that failed ends those that wait after it | --allow-listen=0 --seconds 600
+needs listen("0")
+let l = listen("0");
+[0, 1, 2].par_map(|i| { if i == 0 { fail("first") } l.accept().read(1) })
+--- 1
+R008 3:37 first
+[0, 1, 2].par_map(|i| { if i == 0 { fail("first") } l.accept().read(1) })
+
 === R008 after a save
 needs write
 write("a.txt", "1\n");
@@ -438,7 +458,7 @@ fn f(n: Int) -> Int requires { save(); n > 0 } { n }
 === R001 a wait that cannot be
 wait(-1);
 --- 1
-R001 1:1 wait takes seconds from 0 on, and not -1
+R001 1:1 wait takes seconds from 0 to 1e19, and not -1
 wait(-1);
 
 === R009 a wait that is too long | --seconds 1

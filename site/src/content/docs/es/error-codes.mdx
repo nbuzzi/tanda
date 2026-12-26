@@ -483,7 +483,7 @@ Muchas bibliotecas solo funcionan en el hilo que las inició. Usá `map`.
 
 ### R001
 
-Un número entero no entra en 64 bits, o se divide por cero.
+Un número está fuera de lo posible: un entero de más de 64 bits, una división por cero, o un tiempo de espera menor que 0.
 
 ```tanda error=R001
 let files = 0;
@@ -628,7 +628,7 @@ loop { }
 
 ### R010
 
-Un archivo o una carpeta: no está, es de otra clase, tiene más de 100 MB, ya existe en el lugar adonde se mueve otro, o alguien más lo cambió durante la ejecución.
+Un archivo o una carpeta: no está, es de otra clase, tiene más de 100 MB, ya existe en el lugar adonde se mueve otro, o alguien más lo cambió durante la ejecución. También una conexión que se usa después de `close()`.
 
 ```toml title="config.toml"
 port = 80
@@ -683,7 +683,7 @@ Usá `try_exec` si otros códigos son normales: da el código, la salida y los e
 
 ### R013
 
-Un pedido falló: no hay conexión, la respuesta no llega a tiempo, el estado es 400 o más, hay demasiadas redirecciones, la respuesta es demasiado grande, o la dirección no tiene host o no es HTTP.
+Un pedido falló: no hay conexión, la respuesta no llega a tiempo, el estado es 400 o más, hay demasiadas redirecciones, la respuesta es demasiado grande, o la dirección no tiene host o no es HTTP. En TCP y UDP también un puerto ocupado, una conexión que se cortó, una línea de más de 1 MB o un paquete demasiado grande.
 
 ```sh
 tanda --allow-net=localhost -e 'needs net("localhost")

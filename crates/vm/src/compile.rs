@@ -302,6 +302,7 @@ impl<'e> Compiler<'e> {
             Op::Host { call, .. } => {
                 let effect = self.out.calls[call as usize].builtin.effect;
                 self.does.writes |= matches!(effect, Effect::Write | Effect::Exec);
+                self.does.host = true;
                 self.does.light = false;
             }
             Op::Foreign { .. } => {

@@ -486,3 +486,15 @@ let found = for x in [1, 2] { if x > 1 { break x; } };
 --- 2
 C010 1:31 no loop 'raw around this, did you mean 'row? fix: 'row
 'row: for x in [1, 2] { break 'raw; }
+
+=== a connection without its needs
+let s = connect("localhost:5432");
+s.write([1]);
+s.to_json()
+--- 2
+C060 1:9 the program uses net and does not say so: add needs net("localhost:5432") fix: needs net("localhost:5432")
+let s = connect("localhost:5432");
+C023 2:1 [Int] cannot be sent, only Str and Bytes can: make a text of it, as in .to_json() or str(...)
+s.write([1]);
+C023 3:1 Tcp does not fit in JSON
+s.to_json()

@@ -149,7 +149,7 @@ pub fn plain_type(name: &str) -> Option<Type> {
         "Json" => Type::Json,
         "Ptr" => Type::Ptr,
         "Range" => Type::Range,
-        _ => return None,
+        _ => return tanda_core::open::Kind::of(name).map(Type::Open),
     })
 }
 

@@ -445,19 +445,31 @@ fn deep_programs_do_not_break_it() {
 
 /// Not a measurement, only a guard against something that grows much faster than the program.
 #[test]
-fn long_programs_are_quick() {
-    let mut source = String::from("struct Row { name: Str, size: Int }\nlet rows = [Row { name: \"a\", size: 1 }];\n");
-    for i in 0..3000 {
-        source.push_str(&format!(
-            "fn f{i}(rows: [Row], min: Int) -> [Str] {{ rows.filter(|r| r.size > min).map(|r| f\"{{r.name}}{{min}}\").sort() }}\nlet a{i} = f{i}(rows, {i}).len() + 1;\n"
-        ));
+fn time_grows_with_the_length() {
+    let time = |n: usize| {
+        let mut source = String::from("struct Row { name: Str, size: Int }\nlet rows = [Row { name: \"a\", size: 1 }];\n");
+        for i in 0..n {
+            source.push_str(&format!(
+                "fn f{i}(rows: [Row], min: Int) -> [Str] {{ rows.filter(|r| r.size > min).map(|r| f\"{{r.name}}{{min}}\").sort() }}\nlet a{i} = f{i}(rows, {i}).len() + 1;\n"
+            ));
+        }
+        let program = common::parse(&source);
+        let start = std::time::Instant::now();
+        assert!(tanda_check::check(&program, &source).is_ok());
+        start.elapsed().as_secs_f64() / n as f64
+    };
+    // Other programs only add time, so the best of all rounds is the nearest to the truth. A long program does not fit in the cache of the
+    // processor, and on a busy computer each of its parts takes up to six times as long. Growth with the square of the length makes it 32.
+    let (mut small, mut large) = (f64::INFINITY, f64::INFINITY);
+    for _ in 0..10 {
+        small = (0..30).map(|_| time(150)).fold(small, f64::min);
+        large = large.min(time(4800));
+        println!("{:.0} us and {:.0} us for each function", small * 1e6, large * 1e6);
+        if large < small * 12.0 {
+            return;
+        }
     }
-    let program = common::parse(&source);
-    let start = std::time::Instant::now();
-    assert!(tanda_check::check(&program, &source).is_ok());
-    let time = start.elapsed();
-    println!("{} lines in {time:?}", source.lines().count());
-    assert!(time.as_secs() < 20, "{time:?}");
+    panic!("32 times the length took {:.1} times as long for each part", large / small);
 }
 
 /// `x.a` waits, and has nothing to go by until `s.json()`, which stands after it, says that its result is Json when nothing else is known.
@@ -507,4 +519,55 @@ fn functions_of_libraries() {
     let p = ok(&format!("{LIB}f(1)"));
     assert_eq!((p.needs[0].effect, &*p.needs[0].scope[0], &*p.externs[0].lib, p.externs.len()), (Effect::Lib, "a", "a", 5));
     assert!(format!("{:?}", p.main.body.kind).contains("Extern(0, [Value("));
+}
+
+#[test]
+fn what_stays_open() {
+    let source = "struct Peer { of: Tcp, name: Str }
+fn f(s: Tcp, u: Udp) -> [Peer] {
+  let copy = s;
+  print(f\"{copy == s} {s}\");
+  let all = [Peer { of: s, name: \"a\" }];
+  all.each(|p| p.of.close());
+  [s].unique().each(|s| s.close());
+  u.close();
+  all
+}
+1";
+    assert_eq!(gives(source), "Int");
+}
+
+#[test]
+fn connections() {
+    let source = "needs net(\"localhost\", \"*.example.com\"), listen(\"0.0.0.0:0\", \"8080\")
+let l = listen(\"0\");
+let web = listen(\"localhost:8080\");
+let s = connect(f\"localhost:{l.port()}\");
+let t = connect(\"LocalHost:81\");
+let more = connect(\"a.example.com:1\");
+s.write(\"a\"); s.write(\"a\".bytes());
+if s.wait(1) && l.wait(0.5) { let r: Bytes = l.accept().read(10); }
+let u = udp();
+u.send_to(\"localhost:9\", \"x\");
+if u.wait(0) { let (from, data) = u.receive(); u.reply(from, data); }
+s.close(); u.close(); l.close();
+s.read_line()";
+    assert_eq!(gives(source), "Option<Str>");
+    for (needs, uses) in [
+        ("127.0.0.1", "127.1:9"),
+        ("127.1", "127.0.0.1:9"),
+        ("[::1]", "[0:0::1]:9"),
+        ("ñandú.example", "xn--and-6ma2c.example:9"),
+        ("xn--and-6ma2c.example", "Ñandú.example:9"),
+        ("localhost:9", "localhost:09"),
+        ("localhost:09", "localhost:9"),
+        ("http://localhost:9", "localhost:9"),
+        ("http://localhost", "localhost:80"),
+    ] {
+        assert_eq!(gives(&format!("needs net({needs:?})\nconnect({uses:?}).close(); 1")), "Int", "{needs} {uses}");
+    }
+    assert_eq!(gives("needs net(\"localhost\")\nlet s = connect(\"localhost:1\"); if s.wait_line(1) { 1 } else { 2 }"), "Int");
+    // A connection may be handed on, and who uses it declares nothing.
+    assert_eq!(gives("fn f(s: Tcp) -> Bytes { s.write(\"x\"); s.read(1) }\n1"), "Int");
+    assert_eq!(gives("needs net(\"[::1]:80\")\nlet s = connect(\"[::1]:80\"); get(\"http://[::1]/\").status"), "Int");
 }

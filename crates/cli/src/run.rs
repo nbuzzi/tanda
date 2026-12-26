@@ -91,7 +91,7 @@ impl Job {
         }
         out
     }
-    /// Takes back what the run changed in files and did not save.
+    /// Closes what is open, and takes back what the run changed in files and did not save.
     fn undo(&self) -> Result<(), Error> {
         match lock(&self.active).take() {
             Some(host) => host.take_back().inspect_err(|e| *lock(&self.left) = Some(e.clone())),
@@ -102,7 +102,7 @@ impl Job {
     /// and did not save is taken back. Waits for a run that is already writing its files.
     pub fn stop(&self) -> Result<(), Error> {
         self.stopped.store(true, SeqCst);
-        // The last step may be waiting for another run, and nobody else can tell it.
+        // The last step may be waiting for another run or for the other side of a connection, and nobody else can tell it.
         if let Some(host) = lock(&self.seen).as_deref() {
             host.interrupt();
         }
@@ -182,7 +182,9 @@ impl Host for Door<'_> {
         self.0.commit()
     }
     fn print(&self, line: &str) {
-        self.0.print(line)
+        if !self.1.stopped() {
+            self.0.print(line)
+        }
     }
     fn going(&self) -> Result<(), Error> {
         self.1.check()
@@ -321,6 +323,7 @@ fn options(set: &Settings, mode: Mode) -> Options {
         read_only: set.read_only,
         exec: allow(&set.exec),
         net: allow(&set.net),
+        listen: allow(&set.listen),
         env: allow(&set.env),
         lib: allow(&set.lib),
         plan: mode.plan,

@@ -25,10 +25,19 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - A text or list inside of a record, list or map cannot grow beyond the limits any more. Before, `r.a += r.a` was not looked at.
 - `request(method, url, body, headers)` sends GET, HEAD, POST, PUT, PATCH, DELETE and OPTIONS, and any status is an answer, so a program can check that something is a 404. With `--plan` only GET, HEAD and OPTIONS are sent.
 - **Breaking:** an address without two slashes and a host, such as `http:///healthz` or `http:/api.x.com`, is error R013 and says so. Before, `healthz` was taken as the host. Write `http://api.x.com`.
-- When the user has not allowed a program, a host or a variable, the message names the option that does: `--allow-net=api.github.com`.
+- When the user has not allowed a program, a host or a variable, the message names the option that does: `--allow-net=api.github.com:443`.
 - Programs call functions of the libraries of the system: `extern "user32" { fn GetSystemMetrics(index: i32) -> i32; }` with `needs lib("user32")` and the option `--allow-lib=user32`, on Windows and Linux with x86-64. An
   allowed library can do everything that you can, and a wrong declaration can crash the program. Section 5 of `SPEC.md` has the types. **Breaking:** `Ptr` is a type now, so a `struct` or `enum` needs another name.
 - `exec` always gives all that a program wrote before it ended. On a busy computer the output could be empty or cut, without an error. Of very long output the middle is still left out, and a line says so. A program that stays in the background still holds a run up for a second at most.
+- Things that stay open are values: `Tcp`, `Listener` and `Udp`. A copy refers to the same thing, `close()` closes it, and the end of the run closes the rest. **Breaking:** these names are types now, so a `struct` or `enum` needs another name.
+- TCP and UDP: `connect("example.com:80")`, `listen("8080")` with `accept`, `read`, `read_line`, `write` and `wait`, and `udp()` and `listen_udp("8080")` with `send_to`, `receive` and `reply`. Reaching others takes `needs net`, as HTTP does. Waiting for
+  others takes the new `needs listen("8080")` and the option `--allow-listen=8080`: only this computer can connect, and `0.0.0.0:8080` is for all. Section 5 of `SPEC.md` has the rest.
+- **`--allow-net=localhost` allows more than before:** also raw TCP and UDP, so a program can reach a database or any other service of this computer that asks for no password. Name the port: `--allow-net=localhost:8080`.
+- A failed HTTP request says why in the same words on every computer. Before, some came from the system, in its language.
+- `s.wait_line(seconds)` is the time for one whole line. With `s.wait(seconds)` alone, a visitor who sends one byte at a time could hold up a server.
+- Two ways to write a host are one host, in `needs`, in the options and in the program: `127.1` is `127.0.0.1`. A whole address in `needs` counts with its port, also in the check before the run.
+- `par_map` inside of another `par_map` always takes one item after the other. Before, it could use several threads when the outer one did not, and its effects came in any order.
+- `par_map` gives each item a thread, 16 at most, when its function uses files, programs or the network, also on a computer with fewer processors.
 - `save()` writes all changes so far, together, for a program that goes on. A later error takes back only what came after it, and the output says what stays. `tanda undo` takes back one `save()` at a time.
 - `--seconds 0` is no limit of time. Lines of `print` then come out at once. A program that is started still ends after 600 s, with R012, and a request after 30 s.
 - `wait(seconds)` does nothing for so long, also under the name `sleep`.

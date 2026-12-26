@@ -15,7 +15,10 @@ These are security problems:
 
 - **Nobody from outside has reviewed them.** They keep a program with a mistake inside of its folder. Do not use them as the only wall between hostile code and your computer: take a container or a virtual machine.
 - **A program that you allow is not limited.** With `--allow-exec=git` the program can call Git with any arguments, and `python3`, `node`, `bash` or a build tool can do all that your user can.
+- **Allowing a host is allowing all that listens there.** `--allow-net=localhost` reaches every port of this computer with HTTP, raw TCP and UDP, also databases and other services that ask for no password. Name the port: `--allow-net=localhost:8080`.
+  A name stands for every address that the system gives for it at that moment.
 - **Allowing a library is allowing everything.** With `--allow-lib=user32` the program calls code that can do all that your user can, and a wrong declaration can crash `tanda`. No library is loaded without that option.
+- **Who may listen can be reached.** With `--allow-listen=8080` only programs of this computer can connect, of any user of it, and with `--allow-listen=0.0.0.0:8080` all who reach the computer. What they send is not encrypted, and Tanda does not ask who they are.
 - **Everything in the project folder can be read**, also files with keys, and what a program shows goes to the agent and to the provider of its model.
 - **A proxy of the environment sees every host that a program asks for**, and can read what is sent over http. It is used only when `--allow-net` allows its host and port too, and
   otherwise nothing is sent.

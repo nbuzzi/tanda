@@ -86,7 +86,8 @@ variables de entorno. Vos decidís qué agregar cuando iniciás el servidor, y n
 |---|---|
 | `--read-only` | No escribe nada. Sirve para preguntas sobre un proyecto. |
 | `--allow-exec=git,node` | Inicia estos programas |
-| `--allow-net=api.github.com` | HTTP a estos hosts. `*.example.com` son todos los que están debajo |
+| `--allow-net=api.github.com` | HTTP, TCP y UDP a estos hosts. `*.example.com` son todos los que están debajo |
+| `--allow-listen=8080` | Espera conexiones en este puerto, solo de esta computadora |
 | `--allow-env=CI,HOME` | Lee estas variables |
 | `--allow-lib=user32` | Llama a funciones de estas bibliotecas del sistema. Permitir una biblioteca es permitir todo |
 | `--allow-read DIR`, `--allow-write DIR` | Otra carpeta, además del proyecto |

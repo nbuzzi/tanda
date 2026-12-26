@@ -508,6 +508,8 @@ pub struct Does {
     pub unknown: bool,
     pub tries: bool,
     pub writes: bool,
+    /// Uses a builtin of the host, which may wait for something
+    pub host: bool,
     /// Uses `par_map`
     pub maps: bool,
     /// Only a few simple steps: not worth a thread
@@ -655,9 +657,10 @@ impl Code {
 
     /// Whether several threads may run this function at once. A `try` that takes back changes to files would also take back those of
     /// the others, so a function that may do both runs alone.
-    pub fn parallel(&self, func: u32) -> bool {
+    /// The second part says whether it may wait for something outside, so that more threads than processors make sense.
+    pub fn parallel(&self, func: u32) -> (bool, bool) {
         let (mut seen, mut todo) = (vec![false; self.protos.len()], vec![func]);
-        let (mut tries, mut writes) = (false, false);
+        let (mut tries, mut writes, mut host) = (false, false, false);
         while let Some(func) = todo.pop() {
             if std::mem::replace(&mut seen[func as usize], true) {
                 continue;
@@ -665,12 +668,13 @@ impl Code {
             let does = &self.protos[func as usize].does;
             tries |= does.tries;
             writes |= does.writes;
+            host |= does.host;
             todo.extend(&does.calls);
             if does.unknown {
                 todo.extend(0..self.protos.len() as u32);
             }
         }
-        !(tries && writes)
+        (!(tries && writes), host)
     }
 }
 

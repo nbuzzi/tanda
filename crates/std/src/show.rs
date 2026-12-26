@@ -121,7 +121,7 @@ impl Writer {
             Value::Unit => self.out.push_str("()"),
             Value::None => self.out.push_str("None"),
             Value::Enum(e) if e.args.is_empty() => self.out.push_str(&e.of.variants[e.variant as usize].0),
-            Value::Range(..) | Value::Float(_) | Value::Bytes(_) | Value::Ptr(_) | Value::Func(_) => self.special(value),
+            Value::Range(..) | Value::Float(_) | Value::Bytes(_) | Value::Ptr(_) | Value::Open(..) | Value::Func(_) => self.special(value),
             other => self.value(other, 0)?,
         }
         room(self.out.len())
@@ -135,6 +135,7 @@ impl Writer {
             Value::Bytes(b) => self.out.push_str(&format!("<{} bytes>", b.len())),
             Value::Ptr(0) => self.out.push_str("<null ptr>"),
             Value::Ptr(_) => self.out.push_str("<ptr>"),
+            Value::Open(kind, _) => self.out.push_str(&format!("<{}>", kind.name())),
             _ => self.out.push_str("<fn>"),
         }
     }
@@ -154,7 +155,7 @@ impl Writer {
                 let items = range(*a, *b)?;
                 self.items('[', items.iter(), ']', depth, |w, v| w.value(v, depth + 1))?;
             }
-            Value::Float(_) | Value::Bytes(_) | Value::Ptr(_) | Value::Func(_) | Value::Range(..) => {
+            Value::Float(_) | Value::Bytes(_) | Value::Ptr(_) | Value::Open(..) | Value::Func(_) | Value::Range(..) => {
                 if self.strict {
                     return Err(not_json(value));
                 }
@@ -380,7 +381,7 @@ impl Converter {
             Value::Null | Value::Bool(_) | Value::Int(_) | Value::Str(_) => return Ok(None),
             Value::Float(x) if x.is_finite() => return Ok(None),
             Value::Unit | Value::None => Value::Null,
-            Value::Float(_) | Value::Bytes(_) | Value::Ptr(_) | Value::Func(_) => return Err(not_json(value)),
+            Value::Float(_) | Value::Bytes(_) | Value::Ptr(_) | Value::Open(..) | Value::Func(_) => return Err(not_json(value)),
             Value::Range(a, b) => {
                 self.enter(around)?;
                 Value::list(range(*a, *b)?)

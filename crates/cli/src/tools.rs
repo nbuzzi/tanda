@@ -5,6 +5,7 @@ use crate::output::{self, Cut};
 use crate::run::{self, Job, Problem, Report, Script};
 use serde_json::{json, Map, Value as Json};
 use tanda_core::builtins::{Builtin, ALL, SAME};
+use tanda_core::open::{KINDS, SHARED};
 use tanda_core::types::RECORDS;
 use tanda_core::{closest, Effect};
 
@@ -113,8 +114,9 @@ fn allowed(set: &Settings) -> String {
         None => String::new(),
         lib => format!("; {}: extern \"m\" {{ fn f(n: i32); }}", grant("lib", lib)),
     };
+    let listen = if set.listen.is_some() { format!("; {}", grant("listen", &set.listen)) } else { String::new() };
     let (exec, net, env) = (grant("exec", &set.exec), grant("net", &set.net), grant("env", &set.env));
-    format!("Allowed: files of the project{write}; {exec}; {net}; {env}{lib}.")
+    format!("Allowed: files of the project{write}; {exec}; {net}; {env}{listen}{lib}.")
 }
 
 /// The type of the value before the dot, as programs write it. "" for functions.
@@ -130,11 +132,13 @@ fn receiver(builtin: &Builtin) -> (&'static str, &'static str) {
         ("map", "Map"),
         ("option", "Option"),
         ("result", "Result"),
+        (SHARED, "Open"),
     ];
-    (of.iter().find(|(k, _)| *k == kind).map_or(kind, |(_, shown)| shown), name)
+    let of = of.into_iter().chain(KINDS.iter().map(|k| (k.word, k.name)));
+    (of.into_iter().find(|(k, _)| *k == kind).map_or(kind, |(_, shown)| shown), name)
 }
 
-/// All names on one line per receiver. Two that differ only in the order of the bytes are together: `int_be/_le`.
+/// All names on one line per receiver. Neighbors that differ only after their last `_` are together: `int_be/_le`.
 fn names() -> String {
     let mut groups: Vec<(&str, Vec<&str>)> = vec![("", vec![])];
     for builtin in ALL {
@@ -144,12 +148,20 @@ fn names() -> String {
             None => groups.push((of, vec![name])),
         }
     }
-    let lines = groups.iter().map(|(of, list)| format!("{}: {}", if of.is_empty() { "Functions" } else { of }, list.join(" ")));
-    let mut text = lines.collect::<Vec<_>>().join("\n");
-    for name in ALL.iter().filter_map(|b| receiver(b).1.strip_suffix("_be")) {
-        text = text.replace(&format!(" {name}_be {name}_le"), &format!(" {name}_be/_le"));
-    }
-    text
+    let line = |(of, list): &(&str, Vec<&str>)| {
+        let mut line = format!("{}:", if of.is_empty() { "Functions" } else { of });
+        let mut before = None;
+        for name in list {
+            let parts = name.rsplit_once('_');
+            match parts {
+                Some((start, end)) if before == Some(start) => line.push_str(&format!("/_{end}")),
+                _ => line.push_str(&format!(" {name}")),
+            }
+            before = parts.map(|(start, _)| start);
+        }
+        line
+    };
+    groups.iter().map(line).collect::<Vec<_>>().join("\n")
 }
 
 /// `tanda builtins [word]`: one line each, with the signature. `Err` when nothing fits.
@@ -194,12 +206,18 @@ mod tests {
         assert!(!text.contains("{names}") && !text.contains("{allowed}") && !text.contains("{records}"));
         for builtin in ALL {
             let name = receiver(builtin).1;
-            let both = name.strip_suffix("_le").map(|start| format!(" {start}_be/_le"));
-            assert!(text.contains(name) || both.is_some_and(|both| text.contains(&both)), "{}", builtin.name);
+            let both = name.rsplit_once('_').is_some_and(|(start, end)| {
+                text.split_whitespace().any(|word| word.starts_with(&format!("{start}_")) && word.contains(&format!("/_{end}")))
+            });
+            assert!(text.contains(name) || both, "{}", builtin.name);
         }
         assert!(text.contains("Hit {path line text}, Out {code out err}, Resp {status body headers}"));
         assert!(text.ends_with("Allowed: files of the project; exec git; any net; no env."), "{text}");
         assert!(text.len() < 2900, "{} characters: every conversation pays for this", text.len());
+
+        assert!(text.contains(" bit_and/_or/_xor/_not ") && text.contains("Tcp: read read_line write wait wait_line\n"), "{text}");
+        let listens = about(&Settings { listen: Some(vec!["80".into()]), ..Settings::default() });
+        assert!(listens.ends_with("no env; listen 80."), "{listens}");
 
         // The form of a declaration is only there for who allowed a library, and nobody else pays for it.
         assert!(!text.contains("extern"));

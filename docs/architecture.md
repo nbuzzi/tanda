@@ -90,6 +90,23 @@ description of the MCP tool and the page of the website are made from it. Tests 
 A `Value` is small, and what is large is behind an `Arc`: handing it on copies a pointer. A change copies the contents only when somebody else still has them. So values behave as if they were always copied, and
 a loop with `push` stays cheap. `vm/src/info.rs` finds the last use of a variable, where the value can be handed over instead of shared. When a program is slower than it should be, look there first: one owner too many turns a loop over `n` into `n²`.
 
+## Things that stay open
+
+A connection is not a value that can be copied. `Value::Open(kind, number)` only refers to one, and `open::Table` of `core` keeps it in the host: with a limit, closed once, all of them at the end. A number is never used twice in a process,
+so a value from another run is a closed one and never somebody else's connection.
+
+A new kind, such as a window, takes this:
+
+1. One line in `KINDS` in `core/src/open.rs`: the name of the type, the word before the dot in its builtins, and a sentence for people. That gives the type, `close()`, `==`, how it is shown, what is refused, and what an
+   editor says. No new `Value` or `Type`, and no `match` changes. The name can no longer be that of a struct: a **Breaking** line in `CHANGELOG.md`.
+2. Its builtins, as in AGENTS.md: one that makes it, `host("window", "(Str) -> Window", ...)`, and its methods, `host("window.size", "(Window) -> (Int, Int)", Read, ...)`. The one that makes it has the effect that the user has to
+   allow. The methods have `Read`, which needs no declaration: who has the value was allowed to make it.
+3. In the host, a type with the trait `Thing`. `self.keep("Window", thing)` gives the value, `self.open.get::<MyThing>(value)` finds it again, or is R010 when it is closed. `Thing::close` is called once, from any thread, also while another
+   one waits for the thing, and has to wake it. So nothing waits with a lock that `close` or another use needs. Whoever waits looks at the time that is left and stops when the thing is closed.
+4. The name of the type in `site/grammar/tanda.tmLanguage.json`, `types.mdx` in both languages, and SPEC.md, section 3.
+
+A host that a program in Rust gives to `tanda-embed` may have a `Table` of its own, and decides when a run ends. Without one, the builtin that makes the thing is R011.
+
 ## Steps
 
 [SPEC.md](../SPEC.md) says in section 7 what a step is, [steps.md](steps.md) says it for each node of the checked tree, and native code will have to count the same. So the count in `vm/src/exec.rs` depends on the program and its data, and on nothing that the machine decides. `pay` counts. `hurry` is for work

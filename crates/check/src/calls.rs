@@ -7,7 +7,7 @@ use crate::wants::Want;
 use crate::{builtin, signature, Cx};
 use tanda_core::ast::{self, ExprKind as A, Name, TypeExpr};
 use tanda_core::hir::{self, Expr, ExprKind};
-use tanda_core::{builtins, closest, CType, Diag, Effect, Fix, Span, Type, Value};
+use tanda_core::{builtins, closest, open, CType, Diag, Effect, Fix, Span, Type, Value};
 
 /// An argument: not looked at yet, or already done because the method was not known in time.
 pub enum Arg<'e> {
@@ -54,13 +54,20 @@ fn prefix(ty: &Type) -> &'static str {
         Type::Map(..) => "map",
         Type::Option(_) => "option",
         Type::Result(..) => "result",
+        Type::Open(kind) => kind.word(),
         _ => "",
     }
 }
 
+/// The builtin `prefix.name`, or the one that everything that stays open has.
+fn dotted(prefix: &str, name: &str) -> Option<u16> {
+    let shared = || open::is_word(prefix).then(|| builtin(&format!("{}.{name}", open::SHARED))).flatten();
+    builtin(&format!("{prefix}.{name}")).or_else(shared)
+}
+
 /// The builtin `prefix.name` that takes this many arguments after the receiver, also under a name of another language.
 fn method_of(prefix: &str, name: &str, args: usize) -> Option<u16> {
-    let fits = |name: &str| builtin(&format!("{prefix}.{name}")).filter(|id| signature(*id).params.len() == args + 1);
+    let fits = |name: &str| dotted(prefix, name).filter(|id| signature(*id).params.len() == args + 1);
     fits(name).or_else(|| builtins::SAME.iter().filter(|(other, _)| *other == name).find_map(|(_, same)| fits(same)))
 }
 
@@ -286,9 +293,9 @@ impl Cx<'_> {
             return e.variants.iter().find(|(n, _)| **n == *name.text).map(|(_, args)| args.len());
         }
         let prefix = path_prefix(&of.text)?;
-        let id = builtin(&format!("{prefix}.{}", name.text)).or_else(|| {
+        let id = dotted(prefix, &name.text).or_else(|| {
             let (_, same) = builtins::SAME.iter().find(|(other, _)| *other == name.text)?;
-            builtin(&format!("{prefix}.{same}"))
+            dotted(prefix, same)
         })?;
         Some(signature(id).params.len())
     }
@@ -469,7 +476,10 @@ impl Cx<'_> {
         let plain = builtin(word).filter(|_| !word.contains('.'));
         // Also a name of another language, such as reduce for fold
         let same = builtins::SAME.iter().find(|(other, _)| *other == word).map_or(word, |(_, same)| same);
-        let method = [word, same].iter().find_map(|name| builtin(&format!("{}.{name}", prefix(&ty))));
+        let method = [word, same].iter().find_map(|name| dotted(prefix(&ty), name));
+        // `s.read()` of a connection has forgotten its number, and `listener.read(1)` does not exist: neither reads a file.
+        let takes = |id: u16| method.is_none() && signature(id).params.first() != Some(&Type::Str);
+        let plain = plain.filter(|&id| !matches!(ty, Type::Open(_)) || takes(id));
         if let (Some(id), true) = (plain, method.is_none() || plain.is_some_and(|id| signature(id).params.len() == args.len() + 1)) {
             all.push(Arg::Done(recv.read()));
             all.extend(args);
@@ -591,7 +601,8 @@ impl Cx<'_> {
                 _ => ": it is not an Option or a Result. What fails stops the program; try { ... } gives a Result",
             });
         } else {
-            let own = builtins::ALL.iter().filter_map(|b| b.name.split_once('.')).filter(|(p, _)| *p == prefix(ty)).map(|(_, n)| n);
+            let is_own = |p: &str| p == prefix(ty) || (p == open::SHARED && matches!(ty, Type::Open(_)));
+            let own = builtins::ALL.iter().filter_map(|b| b.name.split_once('.')).filter(|(p, _)| is_own(p)).map(|(_, n)| n);
             // Not there either, and the names that look like them mean something else.
             let bits = word == "bit_count" || word.starts_with("wrapping_");
             let known = matches!(ty, Type::Int | Type::Float) && (bits || is_mathematics(word));
@@ -825,6 +836,7 @@ impl Cx<'_> {
             "list.contains" | "list.index_of" | "list.unique" => (Want::Same, 'T'),
             "print" | "str" => (Want::Show, 'T'),
             "to_json" | "to_json_pretty" | "to_yaml" => (Want::Data, 'T'),
+            "tcp.write" | "udp.send_to" | "udp.reply" => (Want::Sent, 'T'),
             "list.csv" => (Want::Row, 'T'),
             "str.csv" => (Want::ReadRow, 'T'),
             "str.json" | "str.jsonl" | "str.yaml" | "str.toml" | "json.to" => (Want::Read, 'T'),

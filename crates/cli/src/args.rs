@@ -23,7 +23,7 @@ pub enum Command {
     Version,
 }
 
-/// What the user allows for programs, the network, variables or libraries. None is nothing, and an empty list is everything.
+/// What the user allows for programs, the network, listening, variables or libraries. None is nothing, and an empty list is everything.
 pub type Grant = Option<Vec<String>>;
 
 #[derive(Debug, PartialEq)]
@@ -34,6 +34,7 @@ pub struct Settings {
     pub read_only: bool,
     pub exec: Grant,
     pub net: Grant,
+    pub listen: Grant,
     pub env: Grant,
     pub lib: Grant,
     pub plan: bool,
@@ -57,6 +58,7 @@ impl Default for Settings {
             read_only: false,
             exec: None,
             net: None,
+            listen: None,
             env: None,
             lib: None,
             plan: false,
@@ -78,6 +80,7 @@ const OPTIONS: &[&str] = &[
     "--read-only",
     "--allow-exec",
     "--allow-net",
+    "--allow-listen",
     "--allow-env",
     "--allow-lib",
     "--plan",
@@ -106,9 +109,10 @@ A program reads and writes inside the project folder and nothing else, unless yo
   --root DIR           the project folder (default: this one)
   --allow-read DIR     read there too        --allow-write DIR   write there too
   --read-only          write nothing
-  --allow-exec[=a,b]   start programs        --allow-net[=hosts] use HTTP
+  --allow-exec[=a,b]   start programs        --allow-net[=hosts] reach the network
   --allow-env[=names]  environment variables --allow-lib[=names] call libraries of the system:
                                              allowing a library is allowing everything
+  --allow-listen[=80]  wait for connections: 80 is only for this computer, 0.0.0.0:80 for all who reach it
 Other options:
   --json               the result as one JSON object
   --all                do not cut long results
@@ -161,10 +165,11 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
                 let steps = text.parse().ok().filter(|n| *n > 0).ok_or(format!("--steps needs a whole number from 1, not {text}"))?;
                 set.steps = Some(steps);
             }
-            "--allow-exec" | "--allow-net" | "--allow-env" | "--allow-lib" => {
+            "--allow-exec" | "--allow-net" | "--allow-listen" | "--allow-env" | "--allow-lib" => {
                 let grant = match name.as_str() {
                     "--allow-exec" => &mut set.exec,
                     "--allow-net" => &mut set.net,
+                    "--allow-listen" => &mut set.listen,
                     "--allow-env" => &mut set.env,
                     _ => &mut set.lib,
                 };
@@ -323,6 +328,10 @@ mod tests {
         assert_eq!(set(&["--allow-net=x.org", "--allow-net", "a"]).net, Some(vec![]));
         assert_eq!(set(&["--allow-read", "x", "--allow-read=y", "a"]).read, [PathBuf::from("x"), "y".into()]);
         assert_eq!((set(&["a"]).lib, set(&["--allow-lib=user32,./x.so", "a"]).lib), (None, Some(vec!["user32".into(), "./x.so".into()])));
+        assert_eq!(
+            (set(&["a"]).listen, set(&["--allow-listen=80,0.0.0.0:0", "a"]).listen),
+            (None, Some(vec!["80".into(), "0.0.0.0:0".into()]))
+        );
         assert_eq!(set(&["--allow-env=HOME", "--seconds", "5", "a"]).seconds, Some(5));
         assert_eq!(set(&["a"]).seconds, Some(60));
         assert_eq!(set(&["--seconds=0", "a"]).seconds, None);

@@ -7,8 +7,10 @@ mod changes;
 mod late;
 #[cfg(all(target_arch = "x86_64", target_pointer_width = "64", any(windows, target_os = "linux")))]
 mod libraries;
+mod open;
 mod programs;
 mod reading;
+mod sockets;
 mod web;
 
 /// A folder of its own, with a host that may do everything inside and has declared it.
@@ -20,7 +22,7 @@ struct Project {
 }
 
 fn all_needs() -> Vec<Need> {
-    [Effect::Read, Effect::Write, Effect::Exec, Effect::Net, Effect::Env, Effect::Lib].map(|effect| Need { effect, scope: vec![] }).to_vec()
+    Effect::ALL.map(|effect| Need { effect, scope: vec![] }).to_vec()
 }
 
 fn need(effect: Effect, scope: &[&str]) -> Need {
@@ -100,8 +102,15 @@ fn undo(root: &Path, going: tree::Going) -> Result<TakenBack, Error> {
 }
 
 fn open(root: &Path, change: impl FnOnce(&mut Options)) -> LocalHost {
-    let mut options =
-        Options { root: root.into(), exec: Allow::All, net: Allow::All, env: Allow::All, lib: Allow::All, ..Default::default() };
+    let mut options = Options {
+        root: root.into(),
+        exec: Allow::All,
+        net: Allow::All,
+        listen: Allow::All,
+        env: Allow::All,
+        lib: Allow::All,
+        ..Default::default()
+    };
     change(&mut options);
     let host = LocalHost::new(options).unwrap();
     host.declare(&all_needs()).unwrap();

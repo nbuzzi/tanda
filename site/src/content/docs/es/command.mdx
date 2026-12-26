@@ -30,6 +30,7 @@ En lugar de `FILE`, `plan`, `check` y `test` también aceptan `-` para un progra
 | `--read-only` | el programa no puede escribir nada |
 | `--allow-exec` `--allow-exec=git,node` | iniciar cualquier programa, o estos |
 | `--allow-net` `--allow-net=api.github.com` | llegar a cualquier host, o a estos |
+| `--allow-listen` `--allow-listen=8080` | esperar conexiones en todos los puertos y direcciones, o en estos. `8080` es solo para esta computadora, `0.0.0.0:8080` para todos los que llegan a ella |
 | `--allow-env` `--allow-env=CI,HOME` | leer cualquier variable, o estas |
 | `--allow-lib` `--allow-lib=user32` | llamar a funciones de cualquier biblioteca del sistema, o de estas. Permitir una biblioteca es permitir todo |
 | `--json` | el resultado como un objeto JSON, ver [Salida](/es/output/#json) |
@@ -39,7 +40,7 @@ En lugar de `FILE`, `plan`, `check` y `test` también aceptan `-` para un progra
 | `--plan` | lo mismo que `tanda plan` |
 | `--fix` | con `tanda check FILE` |
 
-- Las opciones pueden ir antes o después del archivo. `--root=DIR` y `--root DIR` son lo mismo, pero los nombres de `--allow-exec`, `--allow-net`, `--allow-env` y `--allow-lib` van siempre después de un `=`.
+- Las opciones pueden ir antes o después del archivo. `--root=DIR` y `--root DIR` son lo mismo, pero los nombres de `--allow-exec`, `--allow-net`, `--allow-listen`, `--allow-env` y `--allow-lib` van siempre después de un `=`.
 - `--allow-read`, `--allow-write` y las listas de nombres se pueden dar varias veces y se suman.
 - Una opción permite, y el `needs` del programa declara. Hacen falta las dos cosas: ver [Efectos](/es/effects/).
 - Lo que va después de `--` es para el programa, aunque parezca una opción: `tanda p.tanda -- a.csv 10`. `args()` lo da como una lista de textos, y `stdin()` da lo que llegó por un pipe.
@@ -155,7 +156,7 @@ test "asks the shop" { assert prices() != "" }
 
 ```text output
 FAILED asks the shop
-R011 4:22 cannot reach shop.example.com: the user has not allowed it; the option --allow-net=shop.example.com allows it
+R011 4:22 cannot reach shop.example.com: the user has not allowed it; the option --allow-net=shop.example.com:443 allows it
 fn prices() -> Str { get("https://shop.example.com/prices").body }
 1 passed, 1 failed
 ```

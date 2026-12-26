@@ -21,7 +21,7 @@ text ──syntax──> ast ──check──> hir ──vm──> value ──
 | `crates/check` | Names, types, effects, constants, whether a `match` is complete, and the repairs. Codes `C...`. What it lets through cannot mix up types |
 | `crates/vm` | How a checked program runs: `compile.rs` makes instructions with registers, `exec.rs` runs them. Limits of time, depth and size |
 | `crates/std` | Builtins that need only their arguments: text, numbers, JSON, CSV, YAML, TOML, lists, maps. How a value becomes text |
-| `crates/host` | Files, programs, HTTP, variables: what is allowed, changes that wait until the end, the journal, `undo` |
+| `crates/host` | Files, programs, HTTP, sockets, variables: what is allowed, changes that wait until the end, the journal, `undo` |
 | `crates/ffi` | Calls functions of libraries of the system: finds them, turns values into words of the processor and makes the call. The only place for `unsafe` code of libraries |
 | `crates/window` | A window, keys and mouse, and drawing in 2D, for Windows and X11. It knows nothing of the language, and no builtin uses it yet. `win32.rs` is the only place for `unsafe` code of windows |
 | `crates/ui` | Controls for forms, drawn on a canvas of `window`: button, checkbox, choice, text field, slider, list, progress bar, panel, and rows and columns to place them. The program calls each one in each frame. It knows nothing of the language, and no builtin uses it yet. [docs/decisions/020-controls.md](docs/decisions/020-controls.md) |

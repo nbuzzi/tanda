@@ -17,6 +17,7 @@ Going over one of these stops the program with R009, and no file changes. `try` 
 | Text or data in one value | 256 MB |
 | Calls inside of each other | 1000 |
 | Lines that `search` finds | 10 000 |
+| Connections and other things open at once | 1000 |
 
 Only the time and the steps have an option.
 
@@ -96,4 +97,4 @@ For more depth, use `loop`, `while` or a list as a stack. For a large tree of fi
 
 ## Several at once
 
-`xs.par_map(f)` uses as many threads as the computer has processors, at most 16. Everything else runs one after the other. There is no `async` and there are no locks.
+`xs.par_map(f)` uses as many threads as the computer has processors, at most 16. When `f` uses files, programs or the network, each item gets a thread, also at most 16. Everything else runs one after the other. There is no `async` and there are no locks.
