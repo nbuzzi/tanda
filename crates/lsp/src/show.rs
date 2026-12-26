@@ -58,7 +58,12 @@ pub fn call_text(name: &str, params: &[String], result: &str) -> (String, Vec<(u
 }
 
 pub fn func_parts(f: &FnDecl) -> (Vec<String>, String) {
-    let params = f.params.iter().map(|(n, t)| format!("{}: {}", n.text, type_text(t))).collect();
+    let needed = f.params.len() - f.defaults.len();
+    let param = |(i, (n, t)): (usize, &(Name, TypeExpr))| {
+        let value = i.checked_sub(needed).map(|i| format!(" = {}", default_text(&f.defaults[i])));
+        format!("{}: {}{}", n.text, type_text(t), value.unwrap_or_default())
+    };
+    let params = f.params.iter().enumerate().map(param).collect();
     (params, f.result.as_ref().map_or("()".into(), type_text))
 }
 
@@ -206,6 +211,16 @@ fn braces(word: &str, name: &str, items: Vec<String>) -> String {
     format!("{word} {name} {{\n{}}}", items.iter().map(|i| format!("  {i},\n")).collect::<String>())
 }
 
+/// The value of a parameter that may be left out
+fn default_text(e: &Expr) -> String {
+    literal(e).unwrap_or_else(|| match &e.kind {
+        ExprKind::Name(name) => name.clone(),
+        ExprKind::Path(of, name) => format!("{}::{}", of.text, name.text),
+        ExprKind::List(items) if items.is_empty() => "[]".into(),
+        _ => "...".into(),
+    })
+}
+
 fn literal(e: &Expr) -> Option<String> {
     Some(match &e.kind {
         ExprKind::Int(i) => i.to_string(),
@@ -223,7 +238,7 @@ pub fn word_help(word: &str) -> Option<&'static str> {
         "const" => "A value that never changes. Functions see it too.",
         "struct" => "A record with a name.",
         "enum" => "A value that is one of several cases.",
-        "fn" => "A function. Its types are written. It sees constants and other functions, and no variable of the top level.",
+        "fn" => "A function. Its types are written, and its last parameters may have a value: `n: Int = 2`. It sees constants and other functions, and no variable of the top level.",
         "extern" => {
             "Functions of a library of the system, with the types of C: `extern \"user32\" { fn GetSystemMetrics(index: i32) -> i32; }`."
         }
@@ -235,8 +250,8 @@ pub fn word_help(word: &str) -> Option<&'static str> {
         "while" | "loop" | "for" | "in" => {
             "Repeats. `for x in xs` goes over a list, a range, a map, a Json list or the characters of a Str."
         }
-        "break" => "Leaves the loop.",
-        "continue" => "Goes on with the next pass of the loop.",
+        "break" => "Leaves the loop, or with a label the one that has it: `break 'out`. A `loop` has the value that stands after it.",
+        "continue" => "Goes on with the next pass of the loop, or with a label of the one that has it.",
         "return" => "Leaves the function with this value.",
         "try" => "Gives a `Result`: the value, or the message of the error. What the block changed in files is taken back.",
         "assert" => "Stops the program when this is false. After `==` it shows both sides.",
@@ -316,5 +331,45 @@ mod tests {
         assert_eq!(doc.rename(at, "len").unwrap().len(), 2);
         assert!(crate::complete::complete(&doc, at + 2, None, false).to_string().contains("\"size\""));
         assert!(doc.symbols().to_string().contains("\"size\""));
+    }
+
+    #[test]
+    fn parameters_with_a_value() {
+        let source = "const WIDE = 6;\nfn pad(t: Str, n: Int = WIDE, with: Str = \"-\") -> Str { t + with.repeat(n) }\npad(\"a\")";
+        let doc = crate::doc::Doc::new(source.into(), 1.into());
+        assert!(doc.errors().is_empty(), "{:?}", doc.errors());
+        let at = source.rfind("pad").unwrap();
+        let shown = crate::help::hover(&doc, at).unwrap().to_string();
+        assert!(shown.contains(r#"fn pad(t: Str, n: Int = WIDE, with: Str = \"-\") -> Str"#), "{shown}");
+        assert!(crate::help::signature(&doc, at + 4).unwrap().to_string().contains("n: Int = WIDE"));
+        // The constant is used there, so it can be found and renamed.
+        assert_eq!(doc.rename(source.find("WIDE").unwrap(), "SIZE").unwrap().len(), 2);
+        // Only what has no value gets a place in a new call.
+        let half = crate::doc::Doc::new(source.replace("\npad(\"a\")", "\npa"), 1.into());
+        let items = crate::complete::complete(&half, at + 2, None, true).to_string();
+        assert!(items.contains("pad($1)$0"), "{items}");
+        // A mistake in the value leaves the rest of the program known.
+        let doc = crate::doc::Doc::new(source.replace("= WIDE,", "= NOPE,"), 1.into());
+        assert_eq!(doc.errors().len(), 1, "{:?}", doc.errors());
+        assert!(crate::help::hover(&doc, at).unwrap().to_string().contains("fn pad("));
+    }
+
+    #[test]
+    fn loops_with_labels() {
+        let source = "let mut n = 0;\n'out: loop { for name in [\"a\"] { let size = name.len(); n += size; if n > 2 { break 'out; } } }\nn";
+        let doc = crate::doc::Doc::new(source.into(), 1.into());
+        assert!(doc.errors().is_empty(), "{:?}", doc.errors());
+        let hover = |what: &str| crate::help::hover(&doc, source.find(what).unwrap()).map(|h| h.to_string()).unwrap_or_default();
+        assert!(hover("size").contains("let size: Int") && hover("name").contains("let name: Str"));
+        assert!(hover("break").contains("loop"), "{}", hover("break"));
+        assert_eq!(doc.rename(source.find("size").unwrap(), "len").unwrap().len(), 2);
+        // A name in a value of `break`, and after a label that is still wrong
+        let source = "let v = 'a: loop { let total = 1; break 'a total; };\nv";
+        let doc = crate::doc::Doc::new(source.into(), 1.into());
+        assert!(crate::help::hover(&doc, source.rfind('v').unwrap()).unwrap().to_string().contains("let v: Int"));
+        assert_eq!(doc.rename(source.find("total").unwrap(), "sum").unwrap().len(), 2);
+        let wrong = crate::doc::Doc::new(source.replace("break 'a", "break 'b"), 1.into());
+        assert_eq!(wrong.errors().len(), 1);
+        assert!(crate::help::hover(&wrong, source.find("total").unwrap()).unwrap().to_string().contains("let total: Int"));
     }
 }

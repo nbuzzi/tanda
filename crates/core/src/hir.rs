@@ -134,8 +134,11 @@ pub enum ExprKind {
         iter: Box<Expr>,
         body: Box<Expr>,
     },
-    Break,
-    Continue,
+    /// Leaves this many loops around the one that it is in, and then that one. The condition of a `While` and what a `For` goes over are
+    /// outside of their loop.
+    Break(u32),
+    /// Leaves this many loops, and goes on with the next turn of the one around them.
+    Continue(u32),
     Return(Option<Box<Expr>>),
     /// Type Result<T, Str>. Rolls the host back to a savepoint when it fails. R009 is not caught.
     Try(Box<Expr>),

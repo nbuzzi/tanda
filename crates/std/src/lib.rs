@@ -18,6 +18,7 @@ mod lists;
 mod maps;
 mod read;
 mod regexes;
+mod scan;
 mod show;
 mod strings;
 #[cfg(test)]
@@ -68,8 +69,6 @@ fn tables() -> impl Iterator<Item = &'static (&'static str, Lib)> {
 const MAX_BYTES: usize = if cfg!(test) { 4 << 20 } else { 256 << 20 };
 /// The most values that a builtin puts in one list.
 const MAX_ITEMS: usize = 10_000_000;
-/// How deep data can be nested when it is read or written.
-const MAX_DEPTH: usize = 256;
 
 type Res = Result<Value, Error>;
 

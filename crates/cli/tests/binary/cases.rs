@@ -97,6 +97,10 @@ fn output() {
 fn faults_of_the_old_language() {
     run("old-faults.txt");
 }
+#[test]
+fn loops() {
+    run("loops.txt");
+}
 
 /// An agent relies on the codes, so each one is shown at least once with its whole message.
 #[test]

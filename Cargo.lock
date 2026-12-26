@@ -961,6 +961,7 @@ dependencies = [
  "sha2",
  "tanda-core",
  "toml",
+ "toml_parser",
  "yaml-rust2",
 ]
 
@@ -969,6 +970,13 @@ name = "tanda-syntax"
 version = "0.2.0"
 dependencies = [
  "tanda-core",
+]
+
+[[package]]
+name = "tanda-ui"
+version = "0.2.0"
+dependencies = [
+ "tanda-window",
 ]
 
 [[package]]
@@ -984,6 +992,13 @@ dependencies = [
 [[package]]
 name = "tanda-web"
 version = "0.2.0"
+
+[[package]]
+name = "tanda-window"
+version = "0.2.0"
+dependencies = [
+ "windows-sys 0.59.0",
+]
 
 [[package]]
 name = "tempfile"

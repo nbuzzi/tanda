@@ -24,6 +24,26 @@ nada.
 
 Las funciones pueden estar en cualquier lugar del archivo, antes o después de usarlas, y pueden llamarse a sí mismas y entre ellas. Dos con el mismo nombre son un error.
 
+## Parámetros que se pueden omitir
+
+Los últimos parámetros pueden tener un valor. Una llamada que los omite, desde el final, lo recibe.
+
+```tanda
+fn line(name: Str, width: Int = 8, fill: Str = ".") -> Str {
+  name + fill.repeat(width - name.len())
+}
+
+[line("disk"), line("net", 5), line("cpu", 6, "-")]
+```
+
+```text output
+disk....
+net..
+cpu---
+```
+
+El valor es lo que puede ser un `const`: un literal, o algo armado con literales y constantes. Cuando pasás la función como un valor, tiene todos sus parámetros.
+
 ## El punto
 
 `x.f(y)` es `f(x, y)` para todas tus funciones. Así una cadena se lee de izquierda a derecha:
@@ -194,7 +214,7 @@ b.log	2500
 - Todos los archivos de un programa comparten sus nombres. El mismo nombre en dos de ellos es [C011](/es/error-codes/#c011).
 - Un archivo está una sola vez, aunque lo usen varios. Los archivos no pueden usarse en círculo: [P010](/es/error-codes/#p010).
 - Lo que toca el otro archivo tiene que estar en el `needs` de tu programa. Así el primer archivo muestra todo lo que puede pasar: mirá [Efectos](/es/effects/#needs).
-- `tanda test lib/sizes.tanda` ejecuta los tests de ese archivo. Los tests de tu programa no lo hacen.
+- `tanda test lib/sizes.tanda` ejecuta los tests de ese archivo. Los tests de tu programa no lo hacen. `tanda test .` ejecuta los de todos los archivos.
 
 Un error en otro archivo empieza con su nombre. La línea y la columna son las de ese archivo:
 
@@ -217,7 +237,7 @@ xs[0]
 ## Lo que no hay
 
 - No hay funciones genéricas propias: escribí el tipo que necesitás. Las funciones incluidas sirven para todos los tipos.
-- No hay parámetros opcionales ni con nombre. Pasá un registro cuando son muchos.
+- No hay argumentos con nombre. Pasá un registro cuando son muchos.
 - No hay `impl` ni traits. El punto ya te deja escribir `shape.area()` para una función `area(s: Shape)`.
 - No hay paquetes ni rutas de búsqueda: `use` toma un archivo del proyecto, y nada viene de la red. `use std::fs;` sin comillas se acepta y no hace nada.
 

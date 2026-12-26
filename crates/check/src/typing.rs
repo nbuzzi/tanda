@@ -1,4 +1,5 @@
 //! Open types, how two types become one, what is converted, and the names that can be seen at a place.
+use crate::expr::Join;
 use crate::settle::{Job, Pending};
 use crate::wants::Want;
 use crate::Cx;
@@ -49,9 +50,25 @@ pub struct Frame {
     pub locals: Vec<Local>,
     /// Slots of the frame outside
     pub captures: Vec<u32>,
-    /// One for each loop around: does it have a `break`
-    pub loops: Vec<bool>,
+    /// The loops around, from the outermost one
+    pub loops: Vec<Loop>,
     pub tries: u32,
+}
+
+#[derive(Default)]
+pub struct Loop {
+    /// Without its quote
+    pub label: Option<String>,
+    /// It stands around the value of a `while let`, which a program sees as outside of the loop.
+    pub hidden: bool,
+    /// `for`, `while` or `loop`
+    pub word: &'static str,
+    /// It has a `break`.
+    pub stops: bool,
+    /// Of a `loop`: how the values of each `break` become one
+    pub join: Option<Join>,
+    /// Those values, when somebody uses them: the hole where the `break` goes, the value, and how many loops it leaves before
+    pub values: Vec<(u32, Expr, u32)>,
 }
 
 /// A name that was found.
@@ -310,8 +327,13 @@ impl Cx<'_> {
 
     /// Makes an expression fit where `want` is expected, or reports that it does not.
     pub fn coerce(&mut self, e: Expr, want: &Type) -> Expr {
-        let (have, want) = (self.shallow(&e.ty), self.shallow(want));
+        let (mut have, want) = (self.shallow(&e.ty), self.shallow(want));
         let span = e.span;
+        // What waits may know the type, and then the value can be converted.
+        if matches!((&have, &want), (Type::Var(_), Type::Float | Type::Json)) {
+            self.solve();
+            have = self.shallow(&have);
+        }
         match (&have, &want) {
             (Type::Never, _) | (_, Type::Never) => return e,
             (Type::Var(_), _) | (_, Type::Var(_)) => {}
