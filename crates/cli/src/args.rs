@@ -13,7 +13,8 @@ pub enum Source {
 pub enum Command {
     Run(Source),
     Check(Source),
-    Test(Source),
+    /// Files or folders, or one text
+    Test(Vec<Source>),
     Undo,
     Guide,
     Builtins(Option<String>),
@@ -25,7 +26,7 @@ pub enum Command {
     Version,
 }
 
-/// What the user allows for programs, the network or variables. None is nothing, and an empty list is everything.
+/// What the user allows for programs, the network, listening, variables or libraries. None is nothing, and an empty list is everything.
 pub type Grant = Option<Vec<String>>;
 
 #[derive(Debug, PartialEq)]
@@ -36,12 +37,15 @@ pub struct Settings {
     pub read_only: bool,
     pub exec: Grant,
     pub net: Grant,
+    pub listen: Grant,
     pub env: Grant,
+    pub lib: Grant,
     pub plan: bool,
     pub json: bool,
     pub all: bool,
     pub fix: bool,
-    pub seconds: u64,
+    /// None is no limit.
+    pub seconds: Option<u64>,
     /// None is no limit.
     pub steps: Option<u64>,
     /// What stands after `--`, for the program
@@ -59,12 +63,14 @@ impl Default for Settings {
             read_only: false,
             exec: None,
             net: None,
+            listen: None,
             env: None,
+            lib: None,
             plan: false,
             json: false,
             all: false,
             fix: false,
-            seconds: 60,
+            seconds: Some(60),
             steps: None,
             args: vec![],
             ide: false,
@@ -80,7 +86,9 @@ const OPTIONS: &[&str] = &[
     "--read-only",
     "--allow-exec",
     "--allow-net",
+    "--allow-listen",
     "--allow-env",
+    "--allow-lib",
     "--plan",
     "--json",
     "--all",
@@ -98,7 +106,7 @@ tanda -e 'CODE'        run this text
 tanda FILE -- a b      run it with arguments: args() gives them, and stdin() what is piped in
 tanda plan FILE        show what it would change, as diffs, and write nothing (also --plan)
 tanda check FILE       only check it; --fix applies the repairs that the messages propose
-tanda test FILE        run its tests; what they change in files is taken back
+tanda test FILE...     run its tests, or those of all programs in a folder; what they change in files is taken back
 tanda undo             take back the last run that wrote files
 tanda guide            the language, for agents
 tanda builtins [WORD]  the functions and methods
@@ -109,12 +117,14 @@ A program reads and writes inside the project folder and nothing else, unless yo
   --root DIR           the project folder (default: this one)
   --allow-read DIR     read there too        --allow-write DIR   write there too
   --read-only          write nothing
-  --allow-exec[=a,b]   start programs        --allow-net[=hosts] use HTTP
-  --allow-env[=names]  read environment variables
+  --allow-exec[=a,b]   start programs        --allow-net[=hosts] reach the network
+  --allow-env[=names]  environment variables --allow-lib[=names] call libraries of the system:
+                                             allowing a library is allowing everything
+  --allow-listen[=80]  wait for connections: 80 is only for this computer, 0.0.0.0:80 for all who reach it
 Other options:
   --json               the result as one JSON object
   --all                do not cut long results
-  --seconds N          time limit (default 60)
+  --seconds N          time limit (default 60); 0 is none, and lines come out as they are printed
   --steps N            limit on calls, turns of loops and work on big data, the same on every computer
 ";
 
@@ -155,18 +165,21 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
             "--allow-write" => set.write.push(needs("a folder")?.into()),
             "--seconds" => {
                 let text = needs("a number")?;
-                set.seconds = text.parse().ok().filter(|n| *n > 0).ok_or(format!("--seconds needs a whole number from 1, not {text}"))?;
+                let seconds: u64 = text.parse().map_err(|_| format!("--seconds needs a whole number from 0, not {text}"))?;
+                set.seconds = Some(seconds).filter(|n| *n > 0);
             }
             "--steps" => {
                 let text = needs("a number")?;
                 let steps = text.parse().ok().filter(|n| *n > 0).ok_or(format!("--steps needs a whole number from 1, not {text}"))?;
                 set.steps = Some(steps);
             }
-            "--allow-exec" | "--allow-net" | "--allow-env" => {
+            "--allow-exec" | "--allow-net" | "--allow-listen" | "--allow-env" | "--allow-lib" => {
                 let grant = match name.as_str() {
                     "--allow-exec" => &mut set.exec,
                     "--allow-net" => &mut set.net,
-                    _ => &mut set.env,
+                    "--allow-listen" => &mut set.listen,
+                    "--allow-env" => &mut set.env,
+                    _ => &mut set.lib,
                 };
                 match value {
                     None => {
@@ -207,19 +220,23 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
         _ => "run".into(),
     };
     let takes = match command.as_str() {
-        "run" | "check" | "test" | "plan" | "builtins" => 1,
+        "run" | "check" | "plan" | "builtins" => 1,
+        // After an option without names it is probably one of them: `--allow-exec git a.tanda` must not allow everything.
+        "test" if open_grant.is_none() || words.iter().all(|word| word.ends_with(".tanda")) => usize::MAX,
+        "test" => 1,
         _ => 0,
     };
     if words.len() > takes || (code.is_some() && !words.is_empty()) {
         let extra = words.last().map_or("", String::as_str);
         return Err(match open_grant {
             Some(grant) => format!("too many arguments: {extra}. To allow only some, write {grant}=NAME"),
-            None if words.len() > takes && matches!(command.as_str(), "run" | "plan" | "test") => {
+            None if words.len() > takes && matches!(command.as_str(), "run" | "plan") => {
                 format!("too many arguments: {extra}. What is for the program stands after --, and args() gives it")
             }
             None => format!("too many arguments: {extra}"),
         });
     }
+    let more = if command == "test" && words.len() > 1 { words.split_off(1) } else { vec![] };
     let word = words.pop();
     let mut source = || match (code.take(), word.as_deref()) {
         (Some(code), _) => Ok(Source::Text(code)),
@@ -235,7 +252,10 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
             Command::Run(source()?)
         }
         "check" => Command::Check(source()?),
-        "test" => Command::Test(source()?),
+        "test" => {
+            let of = |word: String| if word == "-" { Source::Stdin } else { Source::File(word.into()) };
+            Command::Test(std::iter::once(source()?).chain(more.into_iter().map(of)).collect())
+        }
         "builtins" => Command::Builtins(word),
         "undo" => Command::Undo,
         "guide" => Command::Guide,
@@ -282,7 +302,9 @@ mod tests {
         assert_eq!(read(&["-"]).unwrap().0, Command::Run(Source::Stdin));
         assert_eq!(read(&["-e", "--1"]).unwrap().0, Command::Run(Source::Text("--1".into())));
         assert_eq!(read(&["--json", "check", "a.tanda"]).unwrap().0, Command::Check(file("a.tanda")));
-        assert_eq!(read(&["test", "-e", "1"]).unwrap().0, Command::Test(Source::Text("1".into())));
+        assert_eq!(read(&["test", "-e", "1"]).unwrap().0, Command::Test(vec![Source::Text("1".into())]));
+        assert_eq!(read(&["test", "a.tanda", "lib"]).unwrap().0, Command::Test(vec![file("a.tanda"), file("lib")]));
+        assert_eq!(read(&["test", "--allow-exec", "a.tanda", "b.tanda"]).unwrap().1.exec, Some(vec![]));
         assert_eq!(read(&["builtins"]).unwrap().0, Command::Builtins(None));
         assert_eq!(read(&["builtins", "map"]).unwrap().0, Command::Builtins(Some("map".into())));
         assert_eq!(read(&["./check"]).unwrap().0, Command::Run(file("./check")));
@@ -321,7 +343,15 @@ mod tests {
         assert_eq!(set(&["--allow-net", "--allow-net=x.org", "a"]).net, Some(vec![]));
         assert_eq!(set(&["--allow-net=x.org", "--allow-net", "a"]).net, Some(vec![]));
         assert_eq!(set(&["--allow-read", "x", "--allow-read=y", "a"]).read, [PathBuf::from("x"), "y".into()]);
-        assert_eq!(set(&["--allow-env=HOME", "--seconds", "5", "a"]).seconds, 5);
+        assert_eq!((set(&["a"]).lib, set(&["--allow-lib=user32,./x.so", "a"]).lib), (None, Some(vec!["user32".into(), "./x.so".into()])));
+        assert_eq!(
+            (set(&["a"]).listen, set(&["--allow-listen=80,0.0.0.0:0", "a"]).listen),
+            (None, Some(vec!["80".into(), "0.0.0.0:0".into()]))
+        );
+        assert_eq!(set(&["--allow-env=HOME", "--seconds", "5", "a"]).seconds, Some(5));
+        assert_eq!(set(&["a"]).seconds, Some(60));
+        assert_eq!(set(&["--seconds=0", "a"]).seconds, None);
+        assert_eq!(set(&["--seconds", "18446744073709551615", "a"]).seconds, Some(u64::MAX));
         assert_eq!((set(&["--steps", "5000", "a"]).steps, set(&["a"]).steps), (Some(5000), None));
     }
 
@@ -334,10 +364,14 @@ mod tests {
             (&["undo", "--", "x"], "go with running"),
             (&["--", "a"], "give a FILE"),
             (&["--allow-exec", "git", "a"], "--allow-exec=NAME"),
+            (&["test", "--allow-exec", "git", "a.tanda"], "--allow-exec=NAME"),
+            (&["test", "-e", "1", "a"], "too many"),
             (&["--allow-exec=", "a"], "needs names"),
+            (&["--allow-lib=", "a"], "needs names"),
             (&["--jsno", "a"], "did you mean --json?"),
             (&["--json=1", "a"], "takes no value"),
-            (&["--seconds", "0", "a"], "from 1"),
+            (&["--seconds", "-1", "a"], "from 0"),
+            (&["--seconds", "18446744073709551616", "a"], "from 0"),
             (&["--seconds"], "needs a number"),
             (&["--steps", "0", "a"], "from 1"),
             (&["--steps=many", "a"], "not many"),

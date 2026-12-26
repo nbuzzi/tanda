@@ -11,12 +11,14 @@ use std::mem::take;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use tanda_core::value::Measure;
 use tanda_core::{hir, Error, Host, Value};
 
 /// When one of these is passed the program stops with R009, which `try` does not catch.
 #[derive(Debug, Clone)]
 pub struct Limits {
-    pub seconds: u64,
+    /// None is no limit.
+    pub seconds: Option<u64>,
     /// Values in one list or map
     pub items: usize,
     /// Calls inside of each other
@@ -31,7 +33,7 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { seconds: 60, items: 10_000_000, depth: 1000, bytes: 256 << 20, steps: u64::MAX, stop: None }
+        Limits { seconds: Some(60), items: 10_000_000, depth: 1000, bytes: 256 << 20, steps: u64::MAX, stop: None }
     }
 }
 
@@ -72,7 +74,7 @@ fn start(program: &hir::Program, main: &hir::Func, host: &dyn Host, limits: &Lim
     }
     // Most programs do without a thread of their own, which costs more than running a small one.
     let run = || match run() {
-        (Ok(value), steps) if values::deeper(&value, MAX_RESULT) => {
+        (Ok(value), steps) if Measure::default().of(&value, MAX_RESULT).is_none() => {
             (Err(Error::new("R009", format!("the result is nested more than {MAX_RESULT} levels"))), steps)
         }
         end => end,
@@ -87,7 +89,7 @@ fn start(program: &hir::Program, main: &hir::Func, host: &dyn Host, limits: &Lim
 }
 
 fn until(limits: &Limits) -> Option<Instant> {
-    Instant::now().checked_add(Duration::from_secs(limits.seconds))
+    Instant::now().checked_add(Duration::from_secs(limits.seconds?))
 }
 
 /// Levels of types inside of each other in a `Compiled`, and of `par_map` that a `Machine` lets run inside of `par_map`. Together with the
@@ -174,7 +176,7 @@ impl Machine {
                 None => stack.push(arg),
             }
         }
-        let result = vm.run(&mut stack, func, 0);
+        let result = vm.in_time(|vm| vm.run(&mut stack, func, 0));
         self.steps = vm.used();
         self.text = take(&mut vm.text);
         debug_assert!(result.is_err() || !stack.iter().any(values::owns), "a register still owns memory");

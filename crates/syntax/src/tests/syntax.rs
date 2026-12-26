@@ -80,6 +80,75 @@ fn texts() {
     ]);
 }
 
+/// The texts in the line of a label mean the same in both kinds of quotes.
+#[test]
+fn texts_beside_a_label() {
+    let words = ["if", "and", "or", "in", "else", "as", "is", "requires", "x", ",", " ", "f", " if ", "{", "}", "if x", "a: b"];
+    let ways = [
+        "'a: for c in [A, B] { break 'a; }",
+        "'a: for c in t.split(A) { if c == B { continue 'a } }",
+        "'a: while f(A) { g(B) }",
+        "loop { if c == A { break 'a } f(B) }",
+    ];
+    for way in ways {
+        for a in words {
+            for b in words {
+                let with = |quote: &str| way.replace('A', &format!("{quote}{a}{quote}")).replace('B', &format!("{quote}{b}{quote}"));
+                let (single, double) = (with("'"), with("\""));
+                assert_eq!(shown(&single), shown(&double), "{single}");
+            }
+        }
+    }
+}
+
+/// A label begins like a text in single quotes. Whatever was a text stays one.
+#[test]
+fn labels_and_texts_in_single_quotes() {
+    check(&[
+        ("'a:\n  while b { }", "'a: while b {}"),
+        ("let x = 'a: loop { }", "let x = 'a: loop {};"),
+        ("'a: for c in ['x', 'y'] { }", "'a: for c in [\"x\", \"y\"] {}"),
+        ("'a: for c in t.split(',') { break 'a }", "'a: for c in t.split(\",\") {break 'a}"),
+        ("'a: for c in t.split(',').zip(u.split(' ')) { }", "'a: for c in t.split(\",\").zip(u.split(\" \")) {}"),
+        ("'a: for c in f(\"it's\") { }", "'a: for c in f(\"it's\") {}"),
+        // `if` inside of a text is not the word between two texts.
+        ("'a: for c in ['if'] { break 'a; }", "'a: for c in [\"if\"] {break 'a;}"),
+        ("'a: for c in ['if', ','] { if s == 'if' { break 'a } }", "'a: for c in [\"if\", \",\"] {if (s == \"if\") {break 'a}}"),
+        ("'a: for c in ['in', 'or', 'else'] { f(c) }", "'a: for c in [\"in\", \"or\", \"else\"] {f(c)}"),
+        ("'a: loop { } // don't", "'a: loop {}"),
+        ("'a: loop { 'b: loop { continue 'a } }", "'a: loop {'b: loop {continue 'a}}"),
+        ("'a: loop { if b { break 'a } f('x') }", "'a: loop {if b {break 'a}; f(\"x\")}"),
+        ("'_a1: loop { break '_a1 // it's over\n}", "'_a1: loop {break '_a1}"),
+        ("loop { break\n'a' }", "loop {break; \"a\"}"),
+        // Texts
+        ("'a: for b'", "\"a: for b\""),
+        ("f('a: loop', 'b')", "f(\"a: loop\", \"b\")"),
+        ("['a: for x', 'b: while y', \"c\"]", "[\"a: for x\", \"b: while y\", \"c\"]"),
+        ("{'a: loop {': 1}", "map{\"a: loop {\": 1}"),
+        ("'a: loop' == b", "(\"a: loop\" == b)"),
+        ("'a: loop' and'b'", "(\"a: loop\" && \"b\")"),
+        ("['a: loop', not'b']", "[\"a: loop\", (!\"b\")]"),
+        ("'a: loop' and b", "(\"a: loop\" && b)"),
+        ("if x == 'a: loop' { 1 } else { 2 }", "if (x == \"a: loop\") {1} else {2}"),
+        ("['a: loop', r'\\d', f'{b}', '''c''']", "[\"a: loop\", \"\\\\d\", f(b), \"c\"]"),
+        // A special space, as copied text has it, is a space.
+        ("['a: for b'\u{a0}, 'c']", "[\"a: for b\", \"c\"]"),
+        ("['a: for b'\u{2028}\u{feff} , 'c']", "[\"a: for b\", \"c\"]"),
+        ("'a: loop'\u{3000}== 'b'", "(\"a: loop\" == \"b\")"),
+        ("'a: loop'\u{a0}and\u{3000}b", "(\"a: loop\" && b)"),
+        ("'a: for x in [1] { print(x) } //'\u{a0}+ \"b\"", "(\"a: for x in [1] { print(x) } //\" + \"b\")"),
+        ("print('a: for x in [1] { } //'\u{a0}\n)", "print(\"a: for x in [1] { } //\")"),
+        ("'a:\u{a0}loop { break\u{a0}'a }", "'a: loop {break 'a}"),
+        // As in Rust
+        ("'a : loop { break 'a }", "'a: loop {break 'a}"),
+        ("['a : loop', 'b']", "[\"a : loop\", \"b\"]"),
+        ("'a: loop' # don't", "\"a: loop\""),
+        ("'a: it\\'s for'", "\"a: it's for\""),
+        ("f\"{m['a: loop']}\"", "f(m[\"a: loop\"])"),
+        ("{'names': 'a'}", "map{\"names\": \"a\"}"),
+    ]);
+}
+
 #[test]
 fn long_texts_lose_their_indentation() {
     check(&[
@@ -178,7 +247,35 @@ fn control_flow() {
         ("if a { 1 } else if b { 2 } else { 3 }", "if a {1} else if b {2} else {3}"),
         ("if let Some(x) = f(y) { x } else { 0 }", "if let Some<x> = f(y) {x} else {0}"),
         ("while a < 3 { a += 1 }", "while (a < 3) {(a += 1)}"),
+        ("while let Some(x) = f(y) { x }", "while let Some<x> = f(y) {x}"),
+        ("while let (1 | 2, a) = xs.pop()? { } b", "while let (1 | 2, a,) = xs.pop()? {}; b"),
+        ("while let Row { size, .. } = (Row { size: 1 }) { }", "while let Row{size: size ..} = Row{size: 1} {}"),
         ("loop { if a { break } continue }", "loop {if a {break}; continue}"),
+        ("'out: for x in xs { break 'out; continue 'out }", "'out: for x in xs {break 'out; continue 'out}"),
+        ("loop { break 5 }", "loop {break 5}"),
+        ("loop { break a + 1; b }", "loop {break (a + 1); b}"),
+        ("loop { break\n5 }", "loop {break; 5}"),
+        ("loop { break -1 }", "loop {break (-1)}"),
+        ("loop { break { a: 1 } }", "loop {break rec{a: 1}}"),
+        ("'a: loop { loop { break 'a f(1) } }", "'a: loop {loop {break 'a f(1)}}"),
+        ("'a: loop { break 'a 'x' }", "'a: loop {break 'a \"x\"}"),
+        ("loop { break 'a: loop { break 'a 1 } }", "loop {break 'a: loop {break 'a 1}}"),
+        ("loop { break 'a' + 'b c' }", "loop {break (\"a\" + \"b c\")}"),
+        ("loop { while break { } }", "loop {while break {}}"),
+        ("loop { match x { 1 => break 5, _ => break 'x, y' } }", "loop {match x {1 => break 5, _ => break \"x, y\"}}"),
+        ("'a: while a { 'b: loop { if b { break 'a } continue 'b } }", "'a: while a {'b: loop {if b {break 'a}; continue 'b}}"),
+        // Only a name written together with its `!` is a macro, also around labels and values of loops.
+        ("'a: while !(x) { break 'a }", "'a: while (!x) {break 'a}"),
+        ("while let true = !(x) { assert !(y) }", "while let true = (!x) {assert (!y)}"),
+        ("while let Some(x) = f() { assert !(x), 'no' }", "while let Some<x> = f() {assert (!x) says \"no\"}"),
+        ("'a: loop { loop { break 'a !(x) } }", "'a: loop {loop {break 'a (!x)}}"),
+        ("loop { break !(x) }", "loop {break (!x)}"),
+        ("assert !('a: loop { break 'a true })", "assert (!'a: loop {break 'a true})"),
+        ("assert !'a: loop { break 'a true }", "assert (!'a: loop {break 'a true})"),
+        ("assert!('a: loop { break 'a true })", "assert 'a: loop {break 'a true}"),
+        ("assert !['a: loop', 'b'].is_empty()", "assert (![\"a: loop\", \"b\"].is_empty())"),
+        ("loop { continue\n!(x) }", "loop {continue; (!x)}"),
+        ("'a: loop { continue 'a\n!(x) }", "'a: loop {continue 'a; (!x)}"),
         ("for (k, v) in m { }", "for (k, v,) in m {}"),
         ("for i in 0..n { }", "for i in (0..n) {}"),
         ("let f = || return", "let f = || return;"),
@@ -300,4 +397,28 @@ fn a_bracket_on_a_new_line_begins_something_new() {
     assert_eq!(shown("a\n(b, c)"), "a; (b, c,)");
     assert_eq!(shown("const M = {\"a\": 1}\n[1]"), "[1]");
     assert_eq!(shown("a(\n1)[\n0]\n.b(2)"), "a(1)[0].b(2)");
+}
+
+#[test]
+fn functions_of_libraries() {
+    let p = program(
+        "extern \"user32\" {\n  fn GetSystemMetrics(index: i32) -> i32; // one\n  pub fn Beep();\n}\n\
+         extern \"/opt/libé.so\" { fn mix(a: u8, in: in bytes, out: out bytes, w: wstr,) -> cstr }\nextern \"empty\" { }\nlet extern = 1; extern",
+    );
+    let shown = p.externs.iter().map(|f| {
+        let params: Vec<String> = f.params.iter().map(|(n, t)| format!("{}: {}", n.text, t.word())).collect();
+        format!("{} {}({}) {}", f.lib.0, f.name.text, params.join(", "), f.result.map_or("-", |t| t.word()))
+    });
+    assert_eq!(
+        shown.collect::<Vec<_>>(),
+        [
+            "user32 GetSystemMetrics(index: i32) i32",
+            "user32 Beep() -",
+            "/opt/libé.so mix(a: u8, in: in bytes, out: out bytes, w: wstr) cstr"
+        ]
+    );
+    assert_eq!(show::body(&p.main), "let extern = 1; extern");
+    for t in tanda_core::CType::ALL {
+        assert_eq!(program(&format!("extern \"a\" {{ fn f(x: {}); }}", t.word())).externs[0].params[0].1, t);
+    }
 }

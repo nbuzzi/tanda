@@ -24,6 +24,26 @@ nothing back.
 
 Functions may stand anywhere in the file, before or after they are used, and may call themselves and each other. Two with one name are an error.
 
+## Parameters that may be left out
+
+The last parameters can have a value. A call that leaves them out, from the end, gets it.
+
+```tanda
+fn line(name: Str, width: Int = 8, fill: Str = ".") -> Str {
+  name + fill.repeat(width - name.len())
+}
+
+[line("disk"), line("net", 5), line("cpu", 6, "-")]
+```
+
+```text output
+disk....
+net..
+cpu---
+```
+
+The value is what a `const` may be: a literal, or built from literals and constants. When you pass the function as a value, it has all of its parameters.
+
 ## The dot
 
 `x.f(y)` is `f(x, y)` for every function of yours. So a chain reads from left to right:
@@ -154,11 +174,71 @@ f"{name} in {folder}"
 users.ts in src/api
 ```
 
+## Functions of another file
+
+`use` brings the functions, structs, enums, constants and `extern` of another file of the project. A file that is used has declarations only, and its own tests:
+
+```tanda test title="lib/sizes.tanda"
+struct Item { name: Str, size: Int }
+
+const LIMIT = 1000;
+
+fn large(items: [Item]) -> [Item] {
+  items.filter(|i| i.size > LIMIT)
+}
+
+test "large" {
+  assert large([{name: "a", size: 1000}, {name: "b", size: 1001}]).len() == 1
+}
+```
+
+```text output
+1 passed, 0 failed
+```
+
+A program takes it in, and uses the names as if they were its own:
+
+```tanda
+use "lib/sizes.tanda";
+
+let items = [Item { name: "a.log", size: 40 }, Item { name: "b.log", size: 2500 }];
+large(items)
+```
+
+```text output
+name	size
+b.log	2500
+```
+
+- The path begins at the file that has the `use`, and is written with `/`. In a text (`-e`) or from an agent it begins at the project folder. It cannot leave the project.
+- All files of a program share their names. The same name in two of them is [C011](/error-codes/#c011).
+- A file is there once, also when several others use it. Files cannot use each other in a circle: [P010](/error-codes/#p010).
+- What the other file touches has to stand in the `needs` of your program. So the first file shows everything that can happen: see [Effects](/effects/#needs).
+- `tanda test lib/sizes.tanda` runs the tests of that file. Testing your program does not. `tanda test .` runs those of all files.
+
+An error in another file begins with its name. Line and column are those in that file:
+
+```tanda check title="lib/first.tanda"
+fn first(xs: [Int]) -> Int {
+  xs[0]
+}
+```
+
+```tanda error=R002
+use "lib/first.tanda";
+first([])
+```
+
+```text output
+lib/first.tanda: R002 2:3 no item 0 in a list of 0
+xs[0]
+```
+
 ## What there is not
 
 - No generic functions of your own: write the type that you need. The builtin functions work on every type.
-- No optional or named parameters. Pass a record when there are many.
+- No named arguments. Pass a record when there are many.
 - No `impl` and no traits. The dot already lets you write `shape.area()` for a function `area(s: Shape)`.
-- No modules and no imports. A program is one file.
+- No packages and no search paths: `use` takes a file of the project, and nothing comes from the network. `use std::fs;` without quotes is accepted and does nothing.
 
 For `requires`, `ensures` and `test`, see [Contracts and tests](/contracts-and-tests/).

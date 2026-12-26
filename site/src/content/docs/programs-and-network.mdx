@@ -13,7 +13,9 @@ A program *declares* what it touches with `needs`. The user *allows* it when sta
 |---|---|
 | `needs exec("git")` | `--allow-exec=git` |
 | `needs net("api.github.com")` | `--allow-net=api.github.com` |
+| `needs listen("8080")` | `--allow-listen=8080` |
 | `needs env("CI")` | `--allow-env=CI` |
+| `needs lib("user32")` | `--allow-lib=user32` |
 
 When the declaration is missing, the program is refused before it runs, and the message has the line to add. When the user did not allow it, the program stops with `R011`, and nothing
 in the program can change that.
@@ -124,7 +126,115 @@ let answer = post("https://api.example.com/reports", body, {
 answer.body.json().id.int()
 ```
 
-`get` takes no headers in this version. When a service sends the request to another host, that host has to be allowed too, and it does not receive your headers.
+`request(method, url, body, headers)` is for everything else: GET with headers, HEAD, PUT, PATCH, DELETE and OPTIONS. Any status is an answer and not an error, so a program can check that something is *not* there:
+
+```tanda check
+needs net("api.example.com")
+
+let url = "https://api.example.com/reports/7";
+let gone = request("DELETE", url, "", {"Authorization": "Bearer abc"});
+assert gone.status == 204;
+request("GET", url, "", {:}).status == 404
+```
+
+When a service sends the request to another host, that host has to be allowed too, and it does not receive your headers, only the `content-type` of a body. After a 303, and for a POST also after a 301 or 302, the
+request goes on as GET without its body. In all other cases it keeps its method and body.
+
+## TCP and UDP
+
+`connect` opens a connection, and `listen` waits for those of others. This program does both and talks to itself, with `--allow-net=localhost --allow-listen=0`:
+
+```tanda check
+needs net("localhost"), listen("0")
+
+let server = listen("0");
+let client = connect(f"localhost:{server.port()}");
+let other = server.accept();
+client.write("hello\n");
+other.write(f"{other.read_line().expect(\"a line\")} to you\n");
+client.read_line()
+```
+
+- `s.read(1000)` gives what has come, at most 1000 bytes, and nothing at the end. `s.read_line()` gives a line, and None at the end. `s.write(x)` takes a text or Bytes.
+- **`listen("8080")` is only for programs of this computer.** For all who reach it, write `listen("0.0.0.0:8080")`, with the same in `needs` and in `--allow-listen`. With port 0 the system chooses one.
+- Every wait ends with the time of the run. `s.wait(5)` waits 5 seconds at most and tells whether there is something, without an error. `s.wait_line(5)` does it for a whole line.
+- What stays open is closed at the end, also after an error. A copy of `s` is the same connection. One run has at most 1000 things open, so close what you no longer need. When it is full, `accept` waits a second and is then an error that `try` catches, and the visitor waits in the queue.
+- What was sent stays sent when the program fails. Nothing is encrypted.
+
+Several connections at once are `par_map`, where each item may take one after the other. `s.wait_line(5)` closes who sends no whole line in 5 seconds, and `try` keeps one visitor from ending the others:
+
+```tanda check
+needs listen("8080")
+
+let server = listen("8080");
+(0..16).par_map(|_| {
+  while server.wait(10) {
+    if let Ok(s) = try { server.accept() } {
+      let talk = try {
+        while s.wait_line(5) {
+          match s.read_line() { Some(line) => s.write(f"{line.upper()}\n"), None => break }
+        }
+      };
+      s.close();
+    }
+  }
+});
+```
+
+The parts of a conversation can be items too, one that reads and one that writes. But an item must not wait for a later one that may not have begun, or it waits until the time is over. That happens with more than 16 items, and where `par_map`
+takes one item after the other: inside of another `par_map`, with `--steps`, and when its function has a `try` and also changes files or starts programs.
+
+### A server that stays
+
+This one answers one visitor after the other until Ctrl+C. `--seconds 0` takes the limit of time away, and `save()` writes the file at once:
+
+```tanda check title="visits.tanda"
+needs listen("8080"), write("visits.txt")
+
+let server = listen("8080");
+let mut visits = 0;
+loop {
+  let s = server.accept();
+  let visit = try {
+    if s.wait_line(5) {
+      if let Some(name) = s.read_line() {
+        append("visits.txt", f"{name}\n");
+        save();
+        visits += 1;
+        s.write(f"hello {name}, visit {visits}\n");
+      }
+    }
+  };
+  if let Err(e) = visit { print(f"a visit failed: {e}"); }
+  s.close();
+}
+```
+
+```sh
+tanda --allow-listen=8080 --seconds 0 visits.tanda
+```
+
+- `save()` closes nothing: `server` and `s` go on as before.
+- The `try` keeps one bad visitor from ending the server. `s.close()` matters: what is not closed stays open, up to 1000.
+- Ctrl+C closes the connections and takes back what was not saved.
+- One visitor after the other: a slow one holds up the others here, for 5 seconds at most. `par_map`, as above, serves several at once, but `save()` cannot run inside of it.
+
+### UDP
+
+UDP sends single packets, which can be lost:
+
+```tanda check
+needs net("localhost:9999")
+
+let u = udp();
+u.send_to("localhost:9999", "are you there?");
+if u.wait(2) {
+  let (from, data) = u.receive();
+  f"{from} says {data.text()}"
+} else { "no answer in 2 seconds" }
+```
+
+`udp()` receives only from those that it sent to. One whose first packet goes to this computer only reaches this computer: take another for others. `listen_udp("9999")` receives from everybody, and `u.reply(from, data)` answers them.
 
 ## Several at once
 
@@ -155,10 +265,66 @@ the variable is not set
 
 A result that your agent sees goes into its context, and maybe into a log. Do not return or print a secret.
 
+## Libraries of the system
+
+A program can call the functions of a library of Windows or Linux. It declares them with the types of C:
+
+```tanda check
+needs lib("user32"), lib("kernel32")
+
+extern "user32" {
+  fn GetSystemMetrics(index: i32) -> i32;
+}
+extern "kernel32" {
+  fn GetSystemDirectoryW(path: out bytes, size: u32) -> u32;
+}
+
+let mut path = "\0".repeat(520).bytes();
+let size = GetSystemDirectoryW(path, 260);
+{width: GetSystemMetrics(0), height: GetSystemMetrics(1), size: size}
+```
+
+```sh
+tanda --allow-lib=user32,kernel32 screen.tanda
+```
+
+:::danger[Allowing a library is allowing everything]
+Its functions can do all that your user can, with any arguments, and no limit of Tanda holds for them. Nobody can check that a declaration is right: a wrong one can crash `tanda` or give nonsense, as in C. No library
+is loaded without `--allow-lib`, also not by the MCP server, which ends when a library crashes.
+:::
+
+On Linux the name is that of the file:
+
+```tanda check
+needs lib("libm.so.6"), lib("libc.so.6")
+
+extern "libm.so.6" { fn hypot(x: f64, y: f64) -> f64; }
+extern "libc.so.6" { fn strerror(code: i32) -> cstr; }
+
+(hypot(3.0, 4.0), strerror(2).or("?"))
+```
+
+| In `extern` | In the program |
+|---|---|
+| `i8` to `i64`, `u8` to `u64` | Int. A number that does not fit is `R001`, and is never cut |
+| `f32`, `f64` | Float |
+| `bool` | Bool, one byte. `BOOL` of Windows is `i32` |
+| `ptr` | Ptr: an address to keep, compare with `==` and give back. `Ptr::NULL` is null |
+| `cstr`, `wstr` | Str, in UTF-8 or UTF-16. As a result it is an `Option<Str>`, with None for null |
+| `in bytes` | Bytes that the function reads |
+| `out bytes` | A `let mut` variable with Bytes that the function writes into |
+
+- The library does not know how long your bytes are. Give the length in another parameter, and make the buffer large enough: `"\0".repeat(256).bytes()`.
+- To read what is behind a Ptr, declare a function that copies it, such as `fn memcpy(to: out bytes, from: ptr, len: u64) -> ptr;`.
+- A name is only looked for in the folders of the system. A path such as `"./tool.so"` starts at the project folder, and the user allows it as it is written.
+- Pending changes to files are written before a call. After a crash no file is half written, and `tanda undo` takes back what was written.
+- Functions of libraries cannot run inside of `par_map`, and a library cannot call back a function of the program.
+- It needs a processor with x86-64. Elsewhere a call ends with `R012`.
+
 ## With a plan
 
-`tanda plan` shows changes without writing them. It does not start programs and does not send a `post`, because nobody can know beforehand what they would do. A program that gets
-to such a call stops there with `R011`. A `get` works.
+`tanda plan` shows changes without writing them. It does not start programs or call libraries, and does not send a `post` or a `request` that may change something, because nobody can know beforehand what they would do. It opens no connection either. A program that gets
+to such a call stops there with `R011`. A `get` works, and so does `request` with GET, HEAD and OPTIONS.
 
 To plan a program that ends with its tests, plan the part that changes files, and run the whole afterwards.
 
@@ -166,5 +332,5 @@ To plan a program that ends with its tests, plan the part that changes files, an
 
 One run has 60 seconds, `--seconds` changes it. When the time is over, the programs that were started are stopped, with everything that they started. An HTTP request has at most 30 seconds.
 
-The limits do not hold inside of the program that you start. `--allow-exec=bash` allows everything.
+The limits do not hold inside of the program that you start. `--allow-exec=bash` allows everything. A function of a library that does not come back cannot be stopped either.
 [Which limits to give](/agents/#which-limits-to-give) says more.

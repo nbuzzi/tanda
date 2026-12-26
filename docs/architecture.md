@@ -13,6 +13,7 @@ flowchart TD
   vm["vm<br>hir to value"]
   std["std<br>builtins without effects"]
   host["host<br>files, programs, HTTP"]
+  ffi["ffi<br>functions of libraries"]
   core["core<br>ast, hir, types, values, builtins, codes, trait Host"]
 
   cli --> syntax & check & vm & std & host
@@ -22,11 +23,12 @@ flowchart TD
   syntax --> core
   check --> core
   std --> core
-  host --> core
+  host --> ffi
+  ffi --> core
 ```
 
 An arrow means "uses". `vm` does not know `host`: it gets something that has the trait `Host` of `core`. The tests of the machine give it one in memory, and a program that embeds Tanda can give it its own.
-Everything in `crates/` uses `core`; the drawing leaves three of these arrows out.
+Everything in `crates/` uses `core`; the drawing leaves some of these arrows out.
 
 ## From text to output
 
@@ -64,6 +66,9 @@ The text of the value is made before `commit`, so that a value that cannot be sh
 | `vm::run` | `hir` | value | Makes a flat list of instructions with registers, and runs it. Short programs pay for this step each time, so it has one pass |
 | `Host::commit` | waiting changes | list of changes | The only moment in which files change, apart from starting a program |
 
+A program with `use "lib/a.tanda"` goes the same way. `syntax::load` asks for each file through the trait `Files` of `core`: `host/src/project.rs` answers for the command, and a program that embeds Tanda answers itself. `Sources` keeps the texts
+behind each other, so a `Span` is still two numbers, and the program itself lies at 0 and has the places it always had. Only `Sources` knows where a file begins, and it is asked when a message is made. Below `check` nothing knows that there were several.
+
 `check` and `vm` get a stack of their own, because programs nest deeper than a normal thread allows.
 
 `embed` stops this chain in the middle: `Program::load` goes as far as the instructions, for all functions, and each call begins there with values of the host, on its own thread. [embedding.md](embedding.md) says what that guarantees.
@@ -85,10 +90,28 @@ description of the MCP tool and the page of the website are made from it. Tests 
 A `Value` is small, and what is large is behind an `Arc`: handing it on copies a pointer. A change copies the contents only when somebody else still has them. So values behave as if they were always copied, and
 a loop with `push` stays cheap. `vm/src/info.rs` finds the last use of a variable, where the value can be handed over instead of shared. When a program is slower than it should be, look there first: one owner too many turns a loop over `n` into `n²`.
 
+## Things that stay open
+
+A connection is not a value that can be copied. `Value::Open(kind, number)` only refers to one, and `open::Table` of `core` keeps it in the host: with a limit, closed once, all of them at the end. A number is never used twice in a process,
+so a value from another run is a closed one and never somebody else's connection.
+
+A new kind, such as a window, takes this:
+
+1. One line in `KINDS` in `core/src/open.rs`: the name of the type, the word before the dot in its builtins, and a sentence for people. That gives the type, `close()`, `==`, how it is shown, what is refused, and what an
+   editor says. No new `Value` or `Type`, and no `match` changes. The name can no longer be that of a struct: a **Breaking** line in `CHANGELOG.md`.
+2. Its builtins, as in AGENTS.md: one that makes it, `host("window", "(Str) -> Window", ...)`, and its methods, `host("window.size", "(Window) -> (Int, Int)", Read, ...)`. The one that makes it has the effect that the user has to
+   allow. The methods have `Read`, which needs no declaration: who has the value was allowed to make it.
+3. In the host, a type with the trait `Thing`. `self.keep("Window", thing)` gives the value, `self.open.get::<MyThing>(value)` finds it again, or is R010 when it is closed. `Thing::close` is called once, from any thread, also while another
+   one waits for the thing, and has to wake it. So nothing waits with a lock that `close` or another use needs. Whoever waits looks at the time that is left and stops when the thing is closed.
+4. The name of the type in `site/grammar/tanda.tmLanguage.json`, `types.mdx` in both languages, and SPEC.md, section 3.
+
+A host that a program in Rust gives to `tanda-embed` may have a `Table` of its own, and decides when a run ends. Without one, the builtin that makes the thing is R011.
+
 ## Steps
 
-[SPEC.md](../SPEC.md) says in section 7 what a step is, and native code will have to count the same. So the count in `vm/src/exec.rs` depends on the program and its data, and on nothing that the machine decides. `pay` counts. `hurry` is for work
-that only comes from how the machine does something, such as copying a shared list: it brings the next look at the clock closer. An instruction that is a shortcut for several operations has to count what they would have counted, and
+[SPEC.md](../SPEC.md) says in section 7 what a step is, [steps.md](steps.md) says it for each node of the checked tree, and native code will have to count the same. So the count in `vm/src/exec.rs` depends on the program and its data, and on nothing that the machine decides. `pay` counts. `hurry` is for work
+that only comes from how the machine does something, such as copying a shared list: it brings the next look at the clock closer. One instruction can take long by itself, such as comparing two lists of lists. So `==`, orders, hashes and
+the loops of `std` over nested data say to `core/src/clock.rs` how much they do, and it looks at the clock from inside. An instruction that is a shortcut for several operations has to count what they would have counted, and
 `vm/tests/compare.rs` finds out when it does not.
 
 ## Files
@@ -98,11 +121,11 @@ stateDiagram-v2
   [*] --> Waiting: write, edit, remove ...
   Waiting --> Waiting: the program reads its own changes
   Waiting --> Nothing: error, time over, Ctrl+C
-  Waiting --> Journal: end of the program, or exec
+  Waiting --> Journal: end of the program, save, or exec
   Journal --> Changed: each file by a rename
   Journal --> Restored: an error on the way
   Changed --> Restored: the program fails after exec
-  Changed --> Kept: the program ended well
+  Changed --> Kept: the program ended well, or save
   Kept --> Restored: tanda undo
   Nothing --> [*]
   Restored --> [*]
@@ -135,6 +158,9 @@ care, and measure with `bench/agents`.
 
 - One value has a limit, and all memory together has none.
 - The limit of work is in seconds unless `--steps` is given, so the same program can end on one computer and not on another.
+- Some operations do not look at the clock before they end. The longest that are known: one regular expression over one text, where a match with groups in 200 MB takes some
+  seconds and more with a larger expression; reading JSON or YAML of hundreds of MB; and what frees the memory at the end. In a program built with `panic = "abort"`, comparing and sorting do not look at it either.
+- The checker has no limit of time. Types inside of each other are the slowest that is known: `let a = [1]; let b = [a]; ...` with 1000 levels takes many seconds.
 - A file is read whole. A file larger than 100 MB is refused, and no option changes that.
 - The machine is an interpreter.
 - No crate is published for others to use, and their functions change without notice. `embed` is the one that is made for others.

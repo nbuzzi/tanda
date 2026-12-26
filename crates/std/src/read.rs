@@ -1,9 +1,12 @@
 //! Reading data into a type, for every format, and the errors that say where in the data the wrong value is.
-use crate::{arg, bad, maps::describe, string, Lib, Table, MAX_ITEMS};
+use crate::{arg, bad, maps::describe, string, Lib, Table};
+use indexmap::map::raw_entry_v1::RawEntryMut;
+use indexmap::map::RawEntryApiV1;
+use std::hash::BuildHasher;
 use std::sync::Arc;
 use tanda_core::types::EnumType;
 use tanda_core::value::{EnumValue, Key, Map, Record};
-use tanda_core::{Error, Type, Value};
+use tanda_core::{clock, Error, Type, Value};
 
 pub const TABLE: Table = &[
     ("str.json", Lib::Pure(|a, types| crate::json::read(string(a, 0)?, &wanted(types)?))),
@@ -35,6 +38,32 @@ pub enum Kind<'a> {
     Tuple(Vec<Plan<'a>>),
     Record(Fields<'a>),
     Enum(&'a Arc<EnumType>, Vec<Vec<Plan<'a>>>),
+}
+
+/// How a `Map` makes its hashes, which has no name of its own here.
+pub trait Hashes {
+    type State;
+}
+impl<K, V, S> Hashes for indexmap::IndexMap<K, V, S> {
+    type State = S;
+}
+/// Maps with the same state give the same key the same hash, so a reader that makes many maps with the same keys works it out once.
+pub type State = <Map as Hashes>::State;
+
+/// The hash of a key of this text, in the maps of this state.
+pub fn hash(state: &State, text: &Arc<str>) -> u64 {
+    state.hash_one(Key(Value::Str(text.clone())))
+}
+
+/// Puts a key of text into a map of the state that gave this hash: `insert` without the hashing. Gives the key back when it was there.
+pub fn insert(map: &mut Map, hash: u64, text: Arc<str>, value: Value) -> Result<(), Arc<str>> {
+    match map.raw_entry_mut_v1().from_hash(hash, |other| matches!(&other.0, Value::Str(other) if **other == *text)) {
+        RawEntryMut::Occupied(_) => Err(text),
+        RawEntryMut::Vacant(place) => {
+            place.insert_hashed_nocheck(hash, Key(Value::Str(text)), value);
+            Ok(())
+        }
+    }
 }
 
 pub struct Fields<'a> {
@@ -90,8 +119,12 @@ impl Fields<'_> {
             let there = (0..found.len()).filter(|i| found[*i].is_some()).map(|i| self.names[i].to_string());
             return Err(Bad::new(format!("no field {:?} in {}", self.names[i], names(there.chain(others)))));
         }
-        let fields = found.into_iter().map(|v| v.unwrap_or(Value::None)).collect();
-        Ok(Value::Record(Arc::new(Record { name: self.name.clone(), names: self.names.clone(), fields })))
+        Ok(self.record(found.into_iter().map(|v| v.unwrap_or(Value::None)).collect()))
+    }
+
+    /// The record with these values, one for each field.
+    pub fn record(&self, fields: Vec<Value>) -> Value {
+        Value::Record(Arc::new(Record { name: self.name.clone(), names: self.names.clone(), fields }))
     }
 }
 
@@ -172,10 +205,6 @@ pub fn twice(name: &str) -> Box<Bad> {
     Bad::new(format!("the key {} is there twice", crate::quote(name)))
 }
 
-pub fn too_many() -> Box<Bad> {
-    Bad::from(crate::count(MAX_ITEMS + 1).err().unwrap_or_else(|| bad("too many values")))
-}
-
 /// The key of a map from its text in the data. Keys of Bool, Int and tuples are written as text there.
 pub fn key(text: &str, plan: &Plan) -> Reading<Key> {
     let value = match &plan.kind {
@@ -236,12 +265,14 @@ fn into(data: &Value, plan: &Plan) -> Reading<Value> {
         (Kind::Option(_), Value::Null) => Ok(Value::None),
         (Kind::Option(p), v) => into(v, p).map(Value::some),
         (Kind::List(p), Value::List(list)) => {
+            clock::values(list.len());
             let all = list.iter().enumerate().map(|(i, v)| into(v, p).at(|| Step::Index(i)));
             all.collect::<Reading<_>>().map(Value::list)
         }
         (Kind::Tuple(plans), Value::List(list)) if list.len() == plans.len() => Ok(Value::Tuple(Arc::new(items(list, plans)?))),
         (Kind::Tuple(_), Value::List(list)) => Err(expected(plan.ty, &format!("a list of {}", list.len()))),
         (Kind::Map(k, v), Value::Map(map)) => {
+            clock::values(map.len());
             let mut out = Map::with_capacity_and_hasher(map.len(), Default::default());
             for (name, value) in map.iter() {
                 let name = crate::text(&name.0);
@@ -252,6 +283,7 @@ fn into(data: &Value, plan: &Plan) -> Reading<Value> {
             Ok(Value::Map(Arc::new(out)))
         }
         (Kind::Record(fields), Value::Map(map)) => {
+            clock::values(fields.plans.len());
             let mut found = Vec::with_capacity(fields.plans.len());
             for (name, plan) in fields.names.iter().zip(&fields.plans) {
                 let value = map.get(&Key(Value::Str(name.clone())));

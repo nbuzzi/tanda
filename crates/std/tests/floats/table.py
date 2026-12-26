@@ -1,4 +1,4 @@
-"""The right results of sin, cos, atan2 and pow, computed with whole numbers of any size, and how near those of crates/std/src/floats.rs are.
+"""The right results of the functions in crates/std/src/floats.rs, computed with whole numbers of any size, and how near its own are.
 
 usage: python3 crates/std/tests/floats/table.py              writes table.txt beside this file
        python3 crates/std/tests/floats/table.py check [N]    compares N random arguments of each function (default 100000)
@@ -89,6 +89,35 @@ def cos(x: float) -> Fraction | float:
     return sine(x, 1)
 
 
+def tan(x: float) -> Fraction | float:
+    if not math.isfinite(x):
+        return nan
+    return x if x == 0 else sine(x, 0) / sine(x, 1)
+
+
+def logarithm(x: float, base: int | None) -> Fraction | float:
+    if x != x or x < 0:
+        return nan
+    if x in (0, 1, inf):
+        return {0: -inf, 1: 0.0, inf: inf}[x]
+    with localcontext() as c:
+        c.prec, c.Emax, c.Emin = 70, 10**6, -(10**6)
+        value = Decimal(x).ln()
+        return Fraction(value / Decimal(base).ln() if base else value)
+
+
+def exp(x: float) -> Fraction | float:
+    if x != x:
+        return nan
+    return 1.0 if x == 0 else e_to(Decimal(x))
+
+
+def e_to(x: Decimal) -> Fraction | float:
+    with localcontext() as c:
+        c.prec, c.Emax, c.Emin = 70, 10**6, -(10**6)
+        return inf if x > 1000 else 0.0 if x < -1000 else Fraction(x.exp())
+
+
 def atan2(y: float, x: float) -> Fraction | float:
     if x != x or y != y:
         return nan
@@ -140,11 +169,13 @@ def power(x: float, y: float) -> Fraction | float:
     with localcontext() as c:
         c.prec, c.Emax, c.Emin = 70, 10**6, -(10**6)
         exponent = Decimal(a).ln() * Decimal(y)
-        size = inf if exponent > 1000 else 0.0 if exponent < -1000 else Fraction(exponent.exp())
+    size = e_to(exponent)
     return -size if negative else size
 
 
-FUNCTIONS = {"sin": sin, "cos": cos, "atan2": atan2, "pow": power}
+LOGARITHMS = {"ln": None, "log2": 2, "log10": 10}
+FUNCTIONS = {"sin": sin, "cos": cos, "atan2": atan2, "pow": power, "tan": tan, "exp": exp}
+FUNCTIONS |= {name: (lambda x, base=base: logarithm(x, base)) for name, base in LOGARITHMS.items()}
 
 
 def nearest(value: Fraction | float) -> float:
@@ -195,6 +226,23 @@ def chosen_angles() -> list[float]:
     return some + [-x for x in (0.0, inf, SMALLEST, 0.5, 1.0, 2.0, 4.0, 5.5, 1e22, LARGEST)]
 
 
+def chosen_sizes() -> list[float]:
+    ends = [0.0, -0.0, inf, -inf, nan, -1.0, -SMALLEST, SMALLEST, 3 * SMALLEST, math.nextafter(NORMAL, 0), NORMAL, LARGEST]
+    # Where the formula changes from one exponent, or from one constant, to the next
+    edges = [f * 2.0**k for f in (math.sqrt(1.5), math.sqrt(3), math.sqrt(2)) for k in (-1, 0, 5)]
+    near = [math.nextafter(1, 0), math.nextafter(1, 2), 1 - 1e-9, 1 + 1e-9, 0.999, 1.001, 0.9, 1.1]
+    plain = [0.1, 0.3, 0.5, 0.7, 1.0, 1.5, 2.0, 3.0, 5.0, 7.0, 10.0, 100.0, 1000.0, 1024.0, 1e15, 1e22, 1e23, 1e100, 1e-5, 1e-300, math.e]
+    return ends + plain + near + edges + [math.nextafter(x, inf) for x in edges]
+
+
+def chosen_exponents() -> list[float]:
+    # The last that is finite, the last that is not subnormal and the last that is not 0, each with the next one
+    ends = [709.782712893384, 709.7827128933841, -708.3964185322641, -708.3964185322642, -745.1332191019411, -745.1332191019412]
+    half = [math.log(2) / 2, math.nextafter(math.log(2) / 2, 1), 1.5 * math.log(2)]
+    some = [0.1, 0.5, 1.0, 2.0, 3.0, 10.0, 22.5, 100.0, 700.0, 999.0, 1000.0, 1001.0, 1e10, LARGEST, SMALLEST, 1e-300, 1e-17, 2.0**-53, 1e-8, 0.01]
+    return [0.0, -0.0, inf, -inf, nan] + ends + [s * x for x in some + half for s in (1, -1)]
+
+
 def chosen_points() -> list[tuple[float, float]]:
     ends = [0.0, -0.0, 1.0, -1.0, inf, -inf, nan]
     out = [(y, x) for y in ends for x in ends]
@@ -221,6 +269,8 @@ def chosen_powers() -> list[tuple[float, float]]:
 def write_table() -> None:
     rows = [(name, x) for name in ("sin", "cos") for x in chosen_angles()]
     rows += [("atan2", *a) for a in chosen_points()] + [("pow", *a) for a in chosen_powers()]
+    rows += [("tan", x) for x in chosen_angles()] + [("exp", x) for x in chosen_exponents()]
+    rows += [(name, x) for name in LOGARITHMS for x in chosen_sizes()]
     rows = list({(name, *map(bits, args)): (name, *args) for name, *args in rows}.values())
     lines = []
     for (name, *args), ours in zip(rows, ask(rows), strict=True):
@@ -258,7 +308,14 @@ def check(count: int) -> None:
         fits = pick.uniform(-1080, 1080) / size if size else 1.0
         return x, pick.choice((sized(-5, 5), fits, float(round(min(1e300, max(-1e300, fits)))), float(pick.randint(-9, 9))))
 
+    def size() -> tuple[float]:
+        return (pick.choice((abs(any_float()), abs(sized(-3, 3)), abs(sized(-1074, 1023)), 1 + sized(-52, -1), float(pick.randint(1, 10**6)))),)
+
+    def exponent() -> tuple[float]:
+        return (pick.choice((pick.uniform(-746, 710), pick.uniform(-2, 2), sized(-60, 10), float(pick.randint(-745, 709)))),)
+
     arguments = {"sin": lambda: (angle(),), "cos": lambda: (angle(),), "atan2": point, "pow": base_and_power}
+    arguments |= {"tan": lambda: (angle(),), "exp": exponent} | dict.fromkeys(LOGARITHMS, size)
     failed = False
     for name, make in arguments.items():
         rows = [(name, *make()) for _ in range(count)]

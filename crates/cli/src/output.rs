@@ -1,5 +1,5 @@
 //! What a reader sees who pays for every word: SPEC, section 6.
-use crate::run::{Failure, Problem, Report, Tested};
+use crate::run::{Failure, Problem, Report, Stays, Tested};
 use serde_json::{json, Value as Json};
 use tanda_core::{Change, Error, Value};
 
@@ -96,7 +96,9 @@ fn plural(count: usize, what: &str) -> String {
 /// Cuts at 200 lines or 16 KB, whichever comes first, and says how much is left.
 fn cut(text: String, hint: &str) -> String {
     let body = text.strip_suffix('\n').unwrap_or(&text);
-    let total = body.split('\n').count();
+    // One more than it has line ends, counted in pieces whose count fits into a byte: the processor does many bytes of those at a time.
+    let ends = |part: &[u8]| part.iter().fold(0u8, |n, c| n + u8::from(*c == b'\n')) as usize;
+    let total = body.as_bytes().chunks(255).map(ends).sum::<usize>() + 1;
     if total <= LINES && body.len() <= BYTES {
         return text;
     }
@@ -184,16 +186,27 @@ pub fn text(report: &Report<Shown>, plan: bool, how: Cut) -> (String, String) {
         Ok((value, list)) => {
             let mut out = body(&report.printed, &value.text, how);
             under(&mut out, &changes(list, plan, how));
-            (if out.is_empty() { value.alone.into() } else { out }, String::new())
+            (if out.is_empty() && !report.live { value.alone.into() } else { out }, String::new())
         }
         Err(failure) => {
             let mut error = failed(failure);
-            if !report.ran.is_empty() {
-                under(&mut error, &format!("already ran: {}; what it did is not taken back", report.ran.join(", ")));
-            }
+            under(&mut error, &stays(&report.stays, how));
             (body(&report.printed, "", how), error)
         }
     }
+}
+
+/// What a run that failed or was stopped leaves behind, and "" when that is nothing.
+pub fn stays(stays: &Stays, how: Cut) -> String {
+    let mut out = String::new();
+    if !stays.ran.is_empty() {
+        out = format!("already ran: {}; what it did is not taken back", stays.ran.join(", "));
+    }
+    if !stays.saved.is_empty() {
+        under(&mut out, "already saved, and not taken back:");
+        under(&mut out, &changes(&stays.saved, false, how));
+    }
+    out
 }
 
 pub fn failed(failure: &Failure) -> String {
@@ -209,9 +222,9 @@ pub fn failed(failure: &Failure) -> String {
     }
 }
 
-/// `C020 3:14 Row has no field "sise" fix: size`, and the line of the program.
+/// `C020 3:14 Row has no field "sise" fix: size`, and the line of the program. The name of another file stands before it.
 pub fn problem(p: &Problem) -> String {
-    let mut out = p.code.to_string();
+    let mut out = p.file.as_ref().map(|file| format!("{}: ", row(file))).unwrap_or_default() + p.code;
     if let Some((line, column)) = p.place {
         out.push_str(&format!(" {line}:{column}"));
     }
@@ -252,7 +265,12 @@ pub fn change_json(change: &Change, diffs: bool) -> Json {
 
 fn problem_json(p: &Problem) -> Json {
     let place = |n: Option<usize>| n.map_or(Json::Null, Json::from);
-    json!({"code": p.code, "line": place(p.place.map(|p| p.0)), "column": place(p.place.map(|p| p.1)), "msg": p.msg, "fix": p.fix})
+    let mut out =
+        json!({"code": p.code, "line": place(p.place.map(|p| p.0)), "column": place(p.place.map(|p| p.1)), "msg": p.msg, "fix": p.fix});
+    if let Some(file) = &p.file {
+        out["file"] = file.as_str().into();
+    }
+    out
 }
 
 pub fn failed_json(failure: &Failure) -> Json {
@@ -275,8 +293,11 @@ pub fn json(report: &Report<Json>, plan: bool) -> Json {
             if !report.printed.is_empty() {
                 out["printed"] = report.printed.clone().into();
             }
-            if !report.ran.is_empty() {
-                out["ran"] = report.ran.clone().into();
+            if !report.stays.ran.is_empty() {
+                out["ran"] = report.stays.ran.clone().into();
+            }
+            if !report.stays.saved.is_empty() {
+                out["saved"] = report.stays.saved.iter().map(|c| change_json(c, false)).collect();
             }
             out
         }
@@ -285,29 +306,44 @@ pub fn json(report: &Report<Json>, plan: bool) -> Json {
 
 // ---- Tests of a program
 
-pub fn tested(list: &[Tested]) -> String {
+/// `refused` is how many files did not get as far as their tests.
+pub fn tested(list: &[Tested], refused: usize) -> String {
     let mut out = String::new();
     let mut bad = 0;
     for test in list {
         if let Some(p) = &test.problem {
             bad += 1;
-            under(&mut out, &format!("FAILED {}\n{}", row(&test.name), body(&test.printed, &problem(p), Cut::Command)));
+            let file = test.file.as_ref().map(|file| format!("{}: ", row(file))).unwrap_or_default();
+            under(&mut out, &format!("FAILED {file}{}\n{}", row(&test.name), body(&test.printed, &problem(p), Cut::Command)));
         }
     }
-    under(&mut out, &format!("{} passed, {bad} failed", list.len() - bad));
+    let refused = if refused == 0 { String::new() } else { format!(", {refused} file{} refused", if refused == 1 { "" } else { "s" }) };
+    under(&mut out, &format!("{} passed, {bad} failed{refused}", list.len() - bad));
     out
 }
 
-pub fn tested_json(list: &[Tested]) -> Json {
+pub fn tested_json(list: &[Tested], refused: &[Failure]) -> Json {
     let tests = list.iter().map(|t| {
         let mut out = json!({"name": t.name, "ok": t.problem.is_none()});
+        if let Some(file) = &t.file {
+            out["file"] = file.as_str().into();
+        }
         if let Some(p) = &t.problem {
             out["error"] = problem_json(p);
             out["printed"] = t.printed.clone().into();
         }
         out
     });
-    json!({"ok": list.iter().all(|t| t.problem.is_none()), "tests": tests.collect::<Vec<_>>()})
+    let ok = refused.is_empty() && list.iter().all(|t| t.problem.is_none());
+    let mut out = json!({"ok": ok, "tests": tests.collect::<Vec<_>>()});
+    if !refused.is_empty() {
+        let errors = refused.iter().flat_map(|failure| match failed_json(failure)["errors"].take() {
+            Json::Array(errors) => errors,
+            _ => vec![],
+        });
+        out["errors"] = errors.collect::<Vec<_>>().into();
+    }
+    out
 }
 
 #[cfg(test)]
@@ -327,7 +363,12 @@ mod tests {
         show(&value)
     }
     fn good(value: Value, printed: &[&str], list: Vec<Change>) -> Report<Shown> {
-        Report { printed: printed.iter().map(|s| s.to_string()).collect(), ran: vec![], end: Ok((Shown::new(&value), list)) }
+        Report {
+            printed: printed.iter().map(|s| s.to_string()).collect(),
+            live: false,
+            stays: Stays::default(),
+            end: Ok((Shown::new(&value), list)),
+        }
     }
     fn whole(report: &Report<Shown>, plan: bool) -> String {
         text(report, plan, Cut::Command).0
@@ -451,6 +492,7 @@ mod tests {
         Problem {
             code: "R003",
             msg: "no field \"sise\" in {name, size}".into(),
+            file: None,
             place: Some((7, 12)),
             line: "    let x = j.sise;".into(),
             fix: None,
@@ -465,10 +507,17 @@ mod tests {
         assert_eq!(problem(&fix), "C060 7:12 no field \"sise\" in {name, size} fix: needs write(\"a\")\nlet x = j.sise;");
         let nowhere = Problem { place: None, line: String::new(), ..one.clone() };
         assert_eq!(problem(&nowhere), "R003 no field \"sise\" in {name, size}");
+        let other = Problem { file: Some("lib/a.tanda".into()), ..one.clone() };
+        assert_eq!(problem(&other), "lib/a.tanda: R003 7:12 no field \"sise\" in {name, size}\nlet x = j.sise;");
+        assert_eq!((problem_json(&other)["file"].as_str(), problem_json(&one).get("file")), (Some("lib/a.tanda"), None));
         let all = Failure::Refused(vec![one; 12]);
         assert_eq!(failed(&all).lines().count(), 21);
         assert!(failed(&all).ends_with("\n... 2 more errors"));
         assert_eq!(failed_json(&all)["errors"].as_array().unwrap().len(), 10);
+    }
+
+    fn some_stays() -> Stays {
+        Stays { ran: vec!["git".into()], saved: vec![edit("a", "edit", 1, 2)] }
     }
 
     #[test]
@@ -482,18 +531,26 @@ mod tests {
 
     #[test]
     fn a_failed_run_says_what_it_printed_and_started() {
-        let report = Report::<Shown> { printed: vec!["one".into()], ran: vec!["git".into()], end: Err(Failure::Failed(a_problem())) };
+        let report = Report::<Shown> { printed: vec!["one".into()], live: false, stays: some_stays(), end: Err(a_problem().into()) };
         let (out, error) = text(&report, false, Cut::Command);
         assert_eq!(out, "one\n");
-        assert!(error.ends_with("let x = j.sise;\nalready ran: git; what it did is not taken back"));
+        let ran = "already ran: git; what it did is not taken back";
+        assert!(error.ends_with(&format!("let x = j.sise;\n{ran}\nalready saved, and not taken back:\n~ a +1 -2")), "{error}");
+        let only = Stays { ran: vec!["git".into()], saved: vec![] };
+        assert_eq!((stays(&only, Cut::No), stays(&Stays::default(), Cut::No)), (ran.into(), String::new()));
     }
 
     #[test]
     fn json_form() {
-        let report = Report { printed: vec!["p".into()], ran: vec![], end: Ok((json!([1]), vec![edit("a", "edit", 1, 2)])) };
+        let report = Report {
+            printed: vec!["p".into()],
+            live: false,
+            stays: Stays::default(),
+            end: Ok((json!([1]), vec![edit("a", "edit", 1, 2)])),
+        };
         let expected = r#"{"ok":true,"value":[1],"printed":["p"],"changes":[{"path":"a","kind":"edit","added":1,"removed":2}]}"#;
         assert_eq!(json(&report, false).to_string(), expected);
-        let report = Report { printed: vec![], ran: vec![], end: Err(Failure::Failed(a_problem())) };
+        let report = Report { printed: vec![], live: false, stays: Stays::default(), end: Err(a_problem().into()) };
         let expected =
             r#"{"ok":false,"errors":[{"code":"R003","line":7,"column":12,"msg":"no field \"sise\" in {name, size}","fix":null}]}"#;
         assert_eq!(json(&report, false).to_string(), expected);
@@ -501,10 +558,10 @@ mod tests {
 
     #[test]
     fn results_of_tests() {
-        let test = |name: &str, problem| Tested { name: name.into(), printed: vec!["seen".into()], problem };
+        let test = |name: &str, problem| Tested { file: None, name: name.into(), printed: vec!["seen".into()], problem };
         let list = [test("good", None), test("bad", Some(a_problem()))];
-        assert_eq!(tested(&list), "FAILED bad\nseen\nR003 7:12 no field \"sise\" in {name, size}\nlet x = j.sise;\n1 passed, 1 failed");
-        assert_eq!(tested(&[]), "0 passed, 0 failed");
-        assert_eq!(tested_json(&list)["ok"], false);
+        assert_eq!(tested(&list, 0), "FAILED bad\nseen\nR003 7:12 no field \"sise\" in {name, size}\nlet x = j.sise;\n1 passed, 1 failed");
+        assert_eq!(tested(&[], 0), "0 passed, 0 failed");
+        assert_eq!(tested_json(&list, &[])["ok"], false);
     }
 }

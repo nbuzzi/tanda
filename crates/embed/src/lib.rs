@@ -6,19 +6,22 @@
 mod values;
 
 use std::collections::HashMap;
+use std::mem::take;
 use std::sync::Arc;
+use tanda_core::closest;
+use tanda_core::types::RECORDS;
 use tanda_core::value::{EnumValue, Record};
-use tanda_core::{closest, Change};
 use tanda_vm::{Compiled, Machine};
-use values::{check, Names, Struct};
+use values::{check, Checked, Names, Struct};
 
-pub use tanda_core::{Diag, Error, Host, Need, Span, Type, Value};
+pub use tanda_core::{CType, Change, Diag, Error, Extern, Files, Found, Host, Lost, Need, Sources, Span, Type, Value};
 pub use tanda_vm::Limits;
 
 /// The stack that a thread has to have left when it calls something here, in bytes. The deepest data that the limits allow needs a part of
-/// it, and an ordinary call very little. A thread with less can crash, which no error can catch. Code without optimizations needs more.
+/// it, and an ordinary call very little. A thread with less can crash, which no error can catch. Code without optimizations (`opt-level = 0`
+/// for this crate) needs more. A profile that optimizes this crate and not the other crates of Tanda needs 4 MB, and gets 1 MB here.
 /// `Program::load` brings its own stack, and what a host does with it comes on top.
-pub const STACK: usize = if cfg!(debug_assertions) { 4 << 20 } else { 1 << 20 };
+pub const STACK: usize = if cfg!(not_optimized) { 4 << 20 } else { 1 << 20 };
 
 /// For the parser and the checker, which call themselves for what is nested. The system only gives what is used.
 const LOAD_STACK: usize = 256 << 20;
@@ -49,8 +52,17 @@ impl Program {
     ///
     /// This starts a thread, and no call does.
     pub fn load(source: &str) -> Result<Program, Vec<Diag>> {
+        Program::load_with(&mut Sources::new(source), &mut tanda_core::NoFiles)
+    }
+
+    /// The same for a program that uses other files. `files` gives them: a function from a path, such as `lib/vec.tanda`, to its text is
+    /// enough. It is asked for no other files than those after `use`, and nothing here looks at a disk.
+    ///
+    /// Afterwards `sources` has all of the texts, and knows to which file a place belongs, for the errors of `load_with` and those of a call:
+    /// `sources.render(&diag)`, `sources.other(span)` and `sources.place(span)`.
+    pub fn load_with(sources: &mut Sources, files: &mut (dyn Files + Send)) -> Result<Program, Vec<Diag>> {
         std::thread::scope(|scope| {
-            let thread = std::thread::Builder::new().stack_size(LOAD_STACK).spawn_scoped(scope, || load(source));
+            let thread = std::thread::Builder::new().stack_size(LOAD_STACK).spawn_scoped(scope, || load(sources, files));
             match thread {
                 Ok(thread) => thread.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
                 Err(e) => Err(vec![Diag::new("R009", Span::default(), format!("the system gives no thread to load in: {e}"))]),
@@ -102,7 +114,7 @@ impl Program {
         }
         let record = Record { name: shape.name.clone(), names: names.clone(), fields: values.into_iter().flatten().collect() };
         let value = Value::Record(Arc::new(record));
-        check(&value, &Type::Record(shape.clone()), &Limits::default()).map_err(|wrong| wrong.error(name))?;
+        check(&value, &Type::Record(shape.clone()), &self.0.names, &Limits::default()).map_err(|wrong| wrong.error(name))?;
         Ok(value)
     }
 
@@ -114,16 +126,17 @@ impl Program {
         let place = of.variants.iter().position(|(n, _)| **n == *variant);
         let place = place.ok_or_else(|| Error::new("C020", format!("{name} has no {variant}")))?;
         let value = Value::Enum(Arc::new(EnumValue { of: of.clone(), variant: place as u32, args: args.into_iter().collect() }));
-        check(&value, &Type::Enum(of.clone()), &Limits::default()).map_err(|wrong| wrong.error(name))?;
+        check(&value, &Type::Enum(of.clone()), &self.0.names, &Limits::default()).map_err(|wrong| wrong.error(name))?;
         Ok(value)
     }
 }
 
-fn load(source: &str) -> Result<Program, Vec<Diag>> {
-    let tree = tanda_syntax::parse(source)?;
-    let program = tanda_check::check(&tree, source)?;
+fn load(sources: &mut Sources, files: &mut dyn Files) -> Result<Program, Vec<Diag>> {
+    let tree = tanda_syntax::load(sources, files)?;
+    let program = tanda_check::check_all(&tree, sources)?;
     let code = Compiled::new(&program).map_err(|e| vec![Diag::new(e.code, e.span.unwrap_or_default(), e.msg)])?;
-    let mut names = Names { records: HashMap::new(), enums: HashMap::new() };
+    let structs = tree.structs.iter().map(|s| s.name.text.clone()).chain(RECORDS.iter().map(|(name, _)| name.to_string()));
+    let mut names = Names { structs: structs.collect(), records: HashMap::new(), enums: HashMap::new() };
     let mut funcs = vec![];
     for f in program.funcs {
         let mut closed = false;
@@ -178,27 +191,33 @@ impl Caller {
     /// `host` still keeps to itself are taken back, nothing of the call remains, and the next call works.
     pub fn call(&mut self, function: &Function, args: impl IntoIterator<Item = Value>, host: &dyn Host) -> Result<Value, Error> {
         self.steps = 0;
-        self.args.clear();
         let known = function.known();
         if !Arc::ptr_eq(&function.program, &self.program) {
             return Err(Error::new("R004", format!("{} belongs to another program than this caller", known.name)));
         }
+        // Out of `self` meanwhile, so that nothing is left behind when the host panics.
+        let mut all = take(&mut self.args);
         // One more than fits is enough to know.
-        self.args.extend(args.into_iter().take(known.params.len() + 1));
-        if self.args.len() != known.params.len() {
-            let (most, n) = (known.params.len(), self.args.len());
-            self.args.clear();
+        all.extend(args.into_iter().take(known.params.len() + 1));
+        if all.len() != known.params.len() {
+            let (most, n) = (known.params.len(), all.len());
+            all.clear();
+            self.args = all;
             let found = if n > most { "more".to_string() } else { n.to_string() };
             return Err(Error::new("R004", format!("{} takes {most} arguments, found {found}", known.name)));
         }
-        for (i, (arg, ty)) in self.args.iter().zip(&known.params).enumerate() {
-            if let Err(wrong) = check(arg, ty, &self.limits) {
-                self.args.clear();
+        for (i, (arg, ty)) in all.iter().zip(&known.params).enumerate() {
+            if let Err(wrong) = check(arg, ty, &self.program.names, &self.limits) {
+                all.clear();
+                self.args = all;
                 return Err(wrong.error(&format!("argument {} of {}", i + 1, known.name)));
             }
         }
         let save = host.savepoint();
-        let result = self.machine.call(&self.program.code, function.index, self.args.drain(..), host, &self.limits);
+        let checked = Checked { host, names: &self.program.names, limits: &self.limits };
+        let result = self.machine.call(&self.program.code, function.index, all.drain(..), &checked, &self.limits);
+        all.clear();
+        self.args = all;
         self.steps = self.machine.steps();
         clean(result, host, save)
     }
@@ -206,7 +225,8 @@ impl Caller {
     /// Runs the statements outside of functions, or `fn main()` when there are none, and gives their value.
     pub fn run(&mut self, host: &dyn Host) -> Result<Value, Error> {
         let save = host.savepoint();
-        let result = self.machine.run(&self.program.code, host, &self.limits);
+        let result =
+            self.machine.run(&self.program.code, &Checked { host, names: &self.program.names, limits: &self.limits }, &self.limits);
         self.steps = self.machine.steps();
         clean(result, host, save)
     }

@@ -97,13 +97,17 @@ fn output() {
 fn faults_of_the_old_language() {
     run("old-faults.txt");
 }
+#[test]
+fn loops() {
+    run("loops.txt");
+}
 
 /// An agent relies on the codes, so each one is shown at least once with its whole message.
 #[test]
 fn every_code_is_there() {
     let all = [include_str!("cases/refused.txt"), include_str!("cases/fails.txt")].concat();
-    let parser = ["P001", "P002", "P003", "P004", "P005", "P007", "P008", "P009"];
-    let checker = "C010 C011 C020 C021 C022 C023 C024 C030 C031 C040 C041 C050 C060 C061";
+    let parser = ["P001", "P002", "P003", "P004", "P005", "P007", "P008", "P009", "P010"];
+    let checker = "C010 C011 C020 C021 C022 C023 C024 C030 C031 C040 C041 C050 C060 C061 C062";
     for code in parser.into_iter().chain(checker.split(' ')).chain(tanda_core::host::CODES.iter().copied()) {
         assert!(all.contains(&format!("\n{code} ")), "{code} has no case");
     }

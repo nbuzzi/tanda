@@ -64,8 +64,12 @@ impl Job {
     /// is already writing its files.
     pub fn stop(&self) -> Result<(), Error> {
         self.stop.store(true, SeqCst);
-        // Before the files, which those could still write.
+        // Before the files, which started programs could still write.
         self.programs.stop();
+        let host = lock(&self.active).clone();
+        if let Some(host) = host {
+            let _ = host.stop();
+        }
         self.undo()
     }
 }
@@ -296,7 +300,7 @@ impl Local {
         self.permit(open, tag, path, &wanted, going)?;
 
         let mut options = needs::options(&open.work, &wanted, &program.needs, how == How::Plan);
-        options.seconds = self.settings().run_seconds;
+        options.seconds = Some(self.settings().run_seconds);
         options.programs = Some(job.programs.clone());
         let limits = Limits { seconds: options.seconds, stop: Some(job.stop.clone()), ..Limits::default() };
         let ready = Ready { program: &program, source, options, limits };
@@ -389,19 +393,29 @@ impl Local {
     pub fn undo(&self, open: &Open, going: &Going) -> Result<Json, Fault> {
         let turn = Turn::take(open)?;
         let paper = Mutex::new(Paper::default());
-        let done = guarded(going, &turn.1, &paper, |_| {}, || turn.1.last(|| tanda_host::undo(&open.work)))?;
-        let list = done.map_err(|e| {
-            let code = match &*e.msg {
-                m if m.starts_with(tanda_host::NO_RUN) => "E_NOT_FOUND",
-                m if m.starts_with(tanda_host::STILL_RUNNING) => "E_BUSY",
-                m if m.starts_with(tanda_host::CHANGED) => "E_CHANGED",
-                _ if turn.1.check().is_err() => "E_CANCELLED",
-                _ => "E_IO",
-            };
-            Fault::new(code, e.msg)
+        let out = guarded(going, &turn.1, &paper, |_| {}, || {
+            turn.1.last(|| Ok(tanda_host::undo(&open.work, &|| turn.1.check())))
         })?;
-        self.changed(open, &list, &going.call.events);
-        Ok(json!({"changes": changes(&list)}))
+        let (done, unsaid) = out.unwrap_or_else(|e| (Err(e), tanda_host::Unsaid::default()));
+        let taken = match done {
+            Ok(taken) => {
+                unsaid.said();
+                taken
+            }
+            Err(e) => {
+                unsaid.said();
+                let code = match &*e.msg {
+                    m if m.starts_with(tanda_host::NO_RUN) => "E_NOT_FOUND",
+                    m if m.starts_with(tanda_host::STILL_RUNNING) => "E_BUSY",
+                    m if m.contains(tanda_host::CHANGED) => "E_CHANGED",
+                    _ if turn.1.check().is_err() => "E_CANCELLED",
+                    _ => "E_IO",
+                };
+                return Err(Fault::new(code, e.msg));
+            }
+        };
+        self.changed(open, &taken.changes, &going.call.events);
+        Ok(json!({"changes": changes(&taken.changes)}))
     }
 }
 

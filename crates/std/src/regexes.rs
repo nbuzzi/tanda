@@ -3,7 +3,7 @@ use crate::{bad, collect, quote, room, string, Lib, Table};
 use regex::{Captures, Regex};
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock, PoisonError, RwLock};
-use tanda_core::{Error, Value};
+use tanda_core::{clock, Error, Value};
 
 pub const TABLE: Table = &[
     ("str.matches", Lib::Pure(|a, _| Ok(Value::Bool(compiled(string(a, 1)?)?.is_match(string(a, 0)?))))),
@@ -14,7 +14,18 @@ pub const TABLE: Table = &[
             Ok(Value::option(found.map(|c| Value::list(c.iter().map(|g| Value::str(g.map_or("", |g| g.as_str()))).collect()))))
         }),
     ),
-    ("str.find_all", Lib::Pure(|a, _| collect(compiled(string(a, 1)?)?.find_iter(string(a, 0)?).map(|m| Value::str(m.as_str()))))),
+    (
+        "str.find_all",
+        Lib::Pure(|a, _| {
+            collect(
+                "str.find_all",
+                compiled(string(a, 1)?)?.find_iter(string(a, 0)?).map(|m| {
+                    clock::work(1);
+                    Value::str(m.as_str())
+                }),
+            )
+        }),
+    ),
     ("str.replace_re", Lib::Pure(|a, _| replace(string(a, 0)?, string(a, 1)?, string(a, 2)?))),
 ];
 
@@ -98,6 +109,7 @@ fn replace(text: &str, pattern: &str, new: &str) -> Result<Value, Error> {
     let pieces = pieces(new, &regex)?;
     let (mut out, mut last) = (String::with_capacity(text.len()), 0);
     for found in regex.captures_iter(text) {
+        clock::work(1);
         let whole = found.get_match();
         out.push_str(&text[last..whole.start()]);
         last = whole.end();

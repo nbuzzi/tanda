@@ -129,7 +129,7 @@ With `--all` nothing is cut. There is no such option in [MCP](/mcp/), where the 
 
 ## Errors
 
-An error is one line with its code, its line and column, the message, and after `fix:` the text that repairs it when there is one. The line of the program follows.
+An error is one line with its code, its line and column, the message, and after `fix:` the text that repairs it when there is one. The line of the program follows. In a file that the program takes in with `use`, the name of the file stands before the code: `lib/sizes.tanda: C010 3:5 ...`.
 
 ```tanda error=C020
 struct Row { name: Str, size: Int }
@@ -144,7 +144,8 @@ rows.map(|r| r.sise)
 
 - Errors that are found before the program runs come all together, at most 10. After the parser finds one, types are not looked at.
 - An error while the program runs is always one. The lines that were printed before it are shown.
-- When the program had started other programs, a last line names them: `already ran: git; what it did is not taken back`.
+- When the program had started other programs, a line names them: `already ran: git; what it did is not taken back`.
+- When it had called `save()`, the files that it wrote follow `already saved, and not taken back:`, one on each line.
 
 [Error codes](/error-codes/) has every code.
 
@@ -171,10 +172,11 @@ tanda --json -e 'print("start"); [1][3]'
 | `value` | it ended well | the value as JSON; null for `()` and None |
 | `printed` | always when it ended well, otherwise only when there are lines | the lines of `print` |
 | `changes` | it ended well | `path`, `kind` (`create`, `edit`, `delete`, `move`), `added`, `removed`, and `diff` in a plan |
-| `errors` | it failed | `code`, `line`, `column`, `msg`, `fix`; `fix` may be null |
+| `errors` | it failed | `code`, `line`, `column`, `msg`, `fix`; `fix` may be null. `file` is there only when the error is in another file that the program uses |
 | `ran` | it failed after starting programs | their names |
+| `saved` | it failed after a `save()` | what stays, as in `changes` |
 
-`tanda check --json` gives `{"ok":true}` or the errors. `tanda test --json` gives `tests` with one object for each test.
+`tanda check --json` gives `{"ok":true}` or the errors. `tanda test --json` gives `tests` with one object for each test. With several files each one also has its `file`, and `errors` has those of the files that were refused.
 
 ## Exit codes
 
@@ -183,4 +185,4 @@ tanda --json -e 'print("start"); [1][3]'
 | 0 | it ended well |
 | 1 | an error while running, or a test that failed |
 | 2 | refused before it ran, or a wrong command line |
-| 130 | stopped by Ctrl+C or a signal; no file changed |
+| 130 | stopped by Ctrl+C or a signal; only what `save()` wrote stays, and stderr says it |

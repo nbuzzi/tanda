@@ -206,6 +206,17 @@ half(half(half(8)))
 --- 0
 1
 
+=== R004 data that is too deep is caught
+let text = "[".repeat(256) + "]".repeat(256);
+let body: Json = text.json();
+match try { let answer: Json = {data: body}; answer.to_json().len() } { Ok(n) => print(n), Err(why) => print(why) }
+match try { ("[" + text + "]").json::<Json>() } { Ok(_) => print("read"), Err(why) => print(why) }
+text.json::<Json>().to_json().len()
+--- 0
+data nested deeper than 256 levels
+JSON 1:257: data nested deeper than 256 levels
+512
+
 === R009 is not caught
 let r = try { "abc".repeat(1000000000) };
 "after"
@@ -230,7 +241,7 @@ rename("src/a.rs", "src/b.rs");
 needs exec("git")
 exec("git", ["--version"]);
 --- 1
-R011 needs exec("git") is more than what the user allowed
+R011 needs exec("git") is more than what the user allowed; the option --allow-exec=git allows it
 
 === R011 writing in a project that is read only | --read-only
 needs write
@@ -243,7 +254,7 @@ write("a", "b");
 needs net("example.com")
 get("https://example.com/");
 --- 1
-R011 needs net("example.com") is more than what the user allowed
+R011 needs net("example.com") is more than what the user allowed; the option --allow-net=example.com allows it
 
 === R012 a program that fails | --allow-exec=git
 needs exec("git")
@@ -314,3 +325,145 @@ exec("git status", [])
 --- 1
 R002 1:1 4 bytes at 1 are outside of 3 bytes
 "abc".bytes().int_be(1, 4)
+
+=== R001 a shift that loses bits
+let hash = 0x7fffffffffffffff;
+hash.shl(5)
+--- 1
+R001 2:1 9223372036854775807.shl(5) does not fit in Int; x.wrapping_mul(1.shl(n)) drops the upper bits
+hash.shl(5)
+
+=== R001 a shift that is too far
+1.shl(64)
+--- 1
+R001 1:1 a shift goes 0 to 63 bits, not 64
+1.shl(64)
+
+=== R001 a number that does not fit in its bytes
+70000.bytes_be(2)
+--- 1
+R001 1:1 70000 does not fit in 2 bytes
+70000.bytes_be(2)
+
+=== R004 a Float of 3 bytes
+0.5.bytes_le(3)
+--- 1
+R004 1:1 a Float has 4 or 8 bytes, not 3
+0.5.bytes_le(3)
+
+=== R001 an item that is no byte
+[1, 256].bytes()
+--- 1
+R001 1:1 [1] is 256, and a byte is 0 to 255
+[1, 256].bytes()
+
+=== R004 half a byte
+"abc".unhex()
+--- 1
+R004 1:1 not hex: the last byte has only one digit
+"abc".unhex()
+
+=== R013 an address without a host | --allow-net
+needs net
+let host = "";
+get(f"http://{host}/healthz").status
+--- 1
+R013 3:1 "http:///healthz" has no host: it stands after the two slashes, as in http://localhost:8080/path
+get(f"http://{host}/healthz").status
+
+=== R013 a method that is not there | --allow-net=127.0.0.1
+needs net("127.0.0.1")
+request("get", "http://127.0.0.1:9/", "", {:}).status
+--- 1
+R013 2:1 "get" is not a method of request: there are GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS
+request("get", "http://127.0.0.1:9/", "", {:}).status
+
+=== R013 nobody answers a request | --allow-net=127.0.0.1
+needs net("127.0.0.1")
+request("DELETE", "http://127.0.0.1:9/", "", {:}).status
+--- 1
+R013 2:1 DELETE http://127.0.0.1:9/: the connection was refused, nothing answers there
+request("DELETE", "http://127.0.0.1:9/", "", {:}).status
+
+=== R011 a library that the user did not allow
+needs lib("user32")
+extern "user32" { fn GetSystemMetrics(index: i32) -> i32; }
+GetSystemMetrics(0)
+--- 1
+R011 needs lib("user32") is more than what the user allowed, and allowing a library is allowing everything; the option --allow-lib=user32 allows it
+
+=== R011 a library in a plan | --plan --allow-lib
+needs lib("a")
+extern "a" { fn f(x: i32) -> i32; }
+f(1)
+--- 1
+R011 3:1 cannot call f: this is only a plan, and what a library does cannot be known without calling it
+f(1)
+
+=== a closed connection | --allow-listen=0
+needs listen("0")
+let l = listen("0");
+let copy = l;
+let e = try { copy.close(); l.accept() };
+print(e.is_err());
+l.port()
+--- 1
+true
+R010 6:1 this Listener is closed
+l.port()
+
+=== an item that failed ends those that wait after it | --allow-listen=0 --seconds 600
+needs listen("0")
+let l = listen("0");
+[0, 1, 2].par_map(|i| { if i == 0 { fail("first") } l.accept().read(1) })
+--- 1
+R008 3:37 first
+[0, 1, 2].par_map(|i| { if i == 0 { fail("first") } l.accept().read(1) })
+
+=== R008 after a save
+needs write
+write("a.txt", "1\n");
+save();
+write("b.txt", "1\n");
+fail("late")
+--- 1
+R008 5:1 late
+fail("late")
+already saved, and not taken back:
++ a.txt +1
+
+=== R008 after a save, in JSON | --json
+needs write
+write("a.txt", "1\n");
+save();
+write("b.txt", "1\n");
+fail("late")
+--- 1
+{"ok":false,"errors":[{"code":"R008","line":5,"column":1,"msg":"late","fix":null}],"saved":[{"path":"a.txt","kind":"create","added":1,"removed":0}]}
+
+=== R011 a save inside of par_map
+needs write
+[1, 2].par_map(|n| { write(f"{n}.txt", ""); save(); n })
+--- 1
+R011 2:45 save cannot run inside of par_map: it would write what the other items have only half done
+[1, 2].par_map(|n| { write(f"{n}.txt", ""); save(); n })
+
+=== C061 a save in a contract
+fn f(n: Int) -> Int requires { save(); n > 0 } { n }
+f(1)
+--- 2
+C061 1:32 a contract may not read: it only looks at its arguments and at result
+fn f(n: Int) -> Int requires { save(); n > 0 } { n }
+
+=== R001 a wait that cannot be
+wait(-1);
+--- 1
+R001 1:1 wait takes seconds from 0 to 1e19, and not -1
+wait(-1);
+
+=== R009 a wait that is too long | --seconds 1
+let result = try { wait(1000) };
+result
+--- 1
+R009 1:20 the program took more than 1 s
+let result = try { wait(1000) };

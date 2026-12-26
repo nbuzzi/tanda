@@ -1,5 +1,9 @@
 //! The real command, as an agent or a client of the MCP server uses it.
 mod cases;
+mod files;
+#[cfg(all(target_arch = "x86_64", target_pointer_width = "64", any(windows, target_os = "linux")))]
+mod libraries;
+mod tests;
 
 use serde_json::{json, Value as Json};
 use std::io::{BufRead, BufReader, Write};
@@ -236,6 +240,33 @@ fn runs_tests() {
     assert!(!root.join("t").exists());
 }
 
+/// The value of the program is written before its files, so when that takes too long nothing has changed.
+#[test]
+fn time_is_limited_for_the_value_too() {
+    let dir = project();
+    let source = "needs write\nwrite(\"a\", \"b\"); let mut a: Json = [1]; for i in 0..60 { a = [a, a]; } a";
+    // As JSON it is refused for its size, which may be sooner.
+    for (more, want) in [(&[][..], "it took more than 1 s to write the value"), (&["--json"], "R009")] {
+        let start = Instant::now();
+        let out = tanda(dir.path(), &[more, &["--seconds", "1", "-e", source]].concat());
+        let text = out.out + &out.err;
+        assert!(out.code == 1 && text.contains(want), "{text:.300}");
+        assert!(start.elapsed() < Duration::from_secs(20) && !dir.path().join("a").exists(), "{:?}", start.elapsed());
+    }
+}
+
+/// What was saved stays, and what came after it is not written.
+#[test]
+fn a_value_that_takes_too_long_comes_after_save() {
+    let dir = project();
+    let source = "needs write\nwrite(\"a\", \"1\"); save(); write(\"b\", \"1\"); let mut a: Json = [1]; for i in 0..60 { a = [a, a]; } a";
+    let out = tanda(dir.path(), &["--seconds", "1", "-e", source]);
+    assert!(out.code == 1 && out.err.contains("to write the value") && out.err.contains("already saved"), "{} {}", out.out, out.err);
+    assert!(dir.path().join("a").exists() && !dir.path().join("b").exists());
+    assert_eq!(tanda(dir.path(), &["undo"]).code, 0);
+    assert!(!dir.path().join("a").exists());
+}
+
 #[test]
 fn time_is_limited() {
     let dir = project();
@@ -301,6 +332,68 @@ fn the_guide_is_short() {
     assert!(out.starts_with("# tanda"));
     // About 3.6 characters are one token.
     assert!(out.len() < 9000, "{} characters", out.len());
+}
+
+/// A run that wrote over an edit of somebody else, after one with another file
+fn run_over_an_edit(root: &Path) {
+    use tanda_core::{Effect, Host, Need, Value};
+    put(root, "old", "0");
+    assert_eq!(tanda(root, &["-e", "needs write(\"old\")\nwrite(\"old\", \"1\");"]).code, 0);
+    let options = tanda_host::Options { root: root.into(), exec: tanda_host::Allow::All, ..Default::default() };
+    let host = tanda_host::LocalHost::new(options).unwrap();
+    host.declare(&[Effect::Write, Effect::Exec].map(|effect| Need { effect, scope: vec![] })).unwrap();
+    let write = |text: &str| host.call("write", &[Value::str("p"), Value::str(text)], &[]).unwrap();
+    let program =
+        || host.call("exec", &[Value::str(env!("CARGO_BIN_EXE_tanda")), Value::list(vec![Value::str("--version")])], &[]).unwrap();
+    write("A");
+    program();
+    put(root, "p", "by hand");
+    program();
+    write("C");
+    host.commit().unwrap();
+}
+
+/// Undo goes past a run only after somebody could read why. A pipe that nobody reads would not do here: a program that another test is
+/// starting in this moment still has its other end.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_refusal_that_could_not_be_written_is_said_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    run_over_an_edit(root);
+    let full = || std::fs::File::options().write(true).open("/dev/full").unwrap();
+    for json in [false, true] {
+        let args: &[&str] = if json { &["undo", "--json"] } else { &["undo"] };
+        let mut undo = command(root, args);
+        let undo = if json { undo.stdout(full()) } else { undo.stderr(full()) };
+        assert_eq!((undo.status().unwrap().code(), get(root, "old").as_str()), (Some(1), "1"));
+    }
+    let mut server = command(root, &["mcp"]).stdin(Stdio::piped()).stdout(full()).spawn().unwrap();
+    let call = json!({"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "tanda_undo", "arguments": {}}});
+    writeln!(server.stdin.take().unwrap(), "{call}").unwrap();
+    server.wait().unwrap();
+
+    let said = tanda(root, &["undo"]);
+    assert!(said.code == 1 && said.err.contains("the next undo goes past that run"), "{}", said.err);
+    assert_eq!(get(root, "old"), "1");
+    let done = tanda(root, &["undo"]);
+    assert_eq!((done.code, get(root, "old").as_str(), get(root, "p").as_str()), (0, "0", "C"), "{}", done.err);
+}
+
+#[test]
+fn a_refusal_is_said_once_by_the_server() {
+    let dir = tempfile::tempdir().unwrap();
+    run_over_an_edit(dir.path());
+    let mut session = Session::start(dir.path(), &[]);
+    let (text, failed) = session.call("tanda_undo", json!({}));
+    assert!(failed && text.contains("the next undo goes past that run"), "{text}");
+    // That is noted after the answer went out, so a call right behind it may come too early.
+    let end = Instant::now() + Duration::from_secs(60);
+    while session.call("tanda_undo", json!({})).1 {
+        assert!(Instant::now() < end);
+    }
+    assert_eq!(get(dir.path(), "old"), "0");
+    assert_eq!(session.end(), 0);
 }
 
 // ---- MCP
@@ -370,6 +463,9 @@ fn a_session() {
     assert!(failed && text.starts_with("1\nR002 2:"), "{text}");
     let (text, failed) = session.call("tanda", json!({"code": "let x: Int = \"\";"}));
     assert!(failed && text.starts_with("C023 1:"), "{text}");
+    let (text, failed) = session.call("tanda", json!({"code": "needs net\nget(\"https://api.github.com/\").status"}));
+    let wanted = "R011 2:1 cannot reach api.github.com: the user has not allowed it; the option --allow-net=api.github.com:443 allows it\n";
+    assert!(failed && text.starts_with(wanted), "{text}");
     assert_eq!(session.call("tanda", json!({"code": "1", "root": "/"})), ("tanda has no argument root; it takes: code, plan".into(), true));
     assert!(session.call("tanda", json!({"plan": true})).1);
     assert!(session.call("tanda", json!({"code": "1", "plan": "yes"})).1);
@@ -392,6 +488,18 @@ fn a_long_run_does_not_block_and_the_end_of_the_input_waits_for_it() {
     assert!(!dir.path().join("x").exists());
 }
 
+/// Two processes that know nothing of each other
+#[test]
+fn two_runs_at_once_lose_nothing() {
+    let dir = project();
+    put(dir.path(), "n", "0\n");
+    let code = "needs write\nlet mut done = 0;\nfor _ in 1..=60 { match try { write(\"n\", f\"{read(\"n\").trim().int() + 1}\\n\"); save() } { Ok(_) => { done += 1; } Err(_) => {} } }\ndone";
+    let start = || command(dir.path(), &["-e", code]).stdin(Stdio::null()).stdout(Stdio::piped()).spawn().unwrap();
+    let both = [start(), start()].map(|child| String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap());
+    let sum: u32 = both.iter().map(|out| out.lines().next().unwrap().parse::<u32>().unwrap_or_else(|_| panic!("{out}"))).sum();
+    assert_eq!(get(dir.path(), "n"), format!("{sum}\n"), "{both:?}");
+}
+
 #[cfg(unix)]
 mod signals {
     use super::*;
@@ -411,7 +519,7 @@ mod signals {
 
     #[test]
     fn a_stopped_run_takes_back_its_files() {
-        for name in ["-INT", "-TERM"] {
+        for name in ["-INT", "-TERM", "-HUP"] {
             let dir = project();
             let child = command(dir.path(), &["--allow-exec", "-e", CODE]).stderr(Stdio::piped()).spawn().unwrap();
             wait_for(&dir.path().join("started"));
@@ -450,6 +558,467 @@ mod signals {
         assert_eq!(session.call("tanda", json!({"code": "1"})), ("1".into(), false));
         signal(&session.child, "-TERM");
         session.child.wait().unwrap();
+    }
+
+    /// Every way to wait for others, without a limit of time and with every way to stop it. `N` is the port of a listener that does nothing.
+    #[test]
+    fn a_run_that_waits_for_others_can_be_stopped() {
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = silent.local_addr().unwrap().port().to_string();
+        let line = json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 5}});
+        for waits in [
+            "listen(\"0\").accept().read(1)",
+            "connect(\"127.0.0.1:N\").read(1)",
+            "let s = connect(\"127.0.0.1:N\"); loop { s.write(\"x\".repeat(1000000)); }",
+            "listen_udp(\"0\").receive().1",
+            "[1, 2].par_map(|i| if i == 1 { listen(\"0\").accept().read(1) } else { listen_udp(\"0\").receive().1 })",
+        ] {
+            let waits = waits.replace('N', &port);
+            let code = format!("needs write, exec, listen, net\nwrite(\"x\", \"1\"); exec(\"touch\", [\"started\"]);\n{waits}");
+            let options = ["--allow-exec", "--allow-listen", "--allow-net", "--seconds", "0"];
+            for name in ["-INT", "-TERM"] {
+                let dir = project();
+                let child = command(dir.path(), &[&options[..], &["-e", &code]].concat()).stderr(Stdio::piped()).spawn().unwrap();
+                wait_for(&dir.path().join("started"));
+                signal(&child, name);
+                let (code, text) = end(child);
+                assert_eq!(code, Some(130), "{waits}: {text}");
+                assert!(!dir.path().join("x").exists(), "{waits}");
+            }
+            let dir = project();
+            let mut session = Session::start(dir.path(), &options);
+            session.send(5, "tools/call", json!({"name": "tanda", "arguments": {"code": code}}));
+            wait_for(&dir.path().join("started"));
+            writeln!(session.child.stdin.as_mut().unwrap(), "{line}").unwrap();
+            assert_eq!(session.call("tanda", json!({"code": "1"})), ("1".into(), false), "{waits}");
+            // The server only ends when no run is left.
+            assert_eq!(session.end(), 0, "{waits}");
+            assert!(!dir.path().join("x").exists(), "{waits}");
+        }
+    }
+
+    /// What was saved stays, and the rest is taken back, whatever the program waits for.
+    #[test]
+    fn a_server_that_saved_is_stopped() {
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = silent.local_addr().unwrap().port();
+        for waits in ["listen(\"0\").accept().read(1)".into(), format!("connect(\"127.0.0.1:{port}\").read(1)")] {
+            let dir = project();
+            let code = format!("needs write, exec, listen, net\nwrite(\"kept\", \"1\"); save(); write(\"x\", \"1\"); exec(\"touch\", [\"started\"]);\n{waits}");
+            let args = ["--allow-exec", "--allow-listen", "--allow-net", "--seconds", "0", "-e", &code];
+            let child = command(dir.path(), &args).stderr(Stdio::piped()).spawn().unwrap();
+            wait_for(&dir.path().join("started"));
+            signal(&child, "-TERM");
+            let (code, text) = end(child);
+            assert!(code == Some(130) && text.contains("already saved, and not taken back:\n+ kept +1"), "{waits}: {code:?} {text}");
+            assert!(dir.path().join("kept").exists() && !dir.path().join("x").exists(), "{waits}");
+        }
+    }
+
+    /// Whoever sends and sends must not hold up the end of the process.
+    #[test]
+    fn many_others_do_not_hold_up_a_stop() {
+        use std::io::{BufRead, BufReader};
+        let dir = project();
+        let code = "needs listen\nlet l = listen(\"0\"); print(l.port()); let mut all: [Tcp] = [];
+for i in 0..30 { let s = l.accept(); if i < 15 { all += [s]; } else { s.close(); } }
+print(\"all\"); l.accept()";
+        let args = ["--allow-listen", "--seconds", "0", "-e", code];
+        let mut child = command(dir.path(), &args).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let port: u16 = lines.next().unwrap().unwrap().parse().unwrap();
+        let send = |_| {
+            let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            std::thread::spawn(move || {
+                while s.write(&[b'x'; 100]).is_ok() {
+                    std::thread::sleep(Duration::from_millis(1))
+                }
+            })
+        };
+        let all: Vec<_> = (0..30).map(send).collect();
+        assert_eq!(lines.next().unwrap().unwrap(), "all");
+        let start = Instant::now();
+        signal(&child, "-TERM");
+        assert_eq!(end(child).0, Some(130));
+        assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
+        all.into_iter().for_each(|sends| sends.join().unwrap());
+    }
+
+    /// The accept loop of a server, and clients that never end their line
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn lines_without_end_leave_no_memory_behind() {
+        use std::io::{BufRead, BufReader, Read};
+        let dir = project();
+        let code = "needs listen\nlet l = listen(\"0\"); print(l.port());
+loop { let s = l.accept(); match try { s.read_line() } { Ok(_) => s.write(\"a line\"), Err(e) => s.write(e) }; s.close(); }";
+        let args = ["--allow-listen", "--seconds", "0", "-e", code];
+        let mut child = command(dir.path(), &args).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let port: u16 = lines.next().unwrap().unwrap().parse().unwrap();
+        let long = vec![b'x'; (1 << 20) + 1];
+        let visit = || {
+            let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            s.write_all(&long).unwrap();
+            let mut said = String::new();
+            s.read_to_string(&mut said).unwrap();
+            assert_eq!(said, "the other side sent more than 1 MB without the end of a line");
+        };
+        let peak = || {
+            let text = std::fs::read_to_string(format!("/proc/{}/status", child.id())).unwrap();
+            let line = text.lines().find_map(|line| line.strip_prefix("VmHWM:")).unwrap();
+            line.trim().trim_end_matches(" kB").parse::<usize>().unwrap()
+        };
+        (0..20).for_each(|_| visit());
+        let first = peak();
+        (0..1000).for_each(|_| visit());
+        let more = peak() - first;
+        println!("{first} kB, and {more} kB more");
+        assert!(more < 8 << 10, "{first} kB, and after a thousand clients {more} kB more");
+        signal(&child, "-TERM");
+        assert_eq!(end(child).0, Some(130));
+    }
+
+    /// The run takes back its files by itself when its wait ends, or the stop does it. Whoever does, what stays is told.
+    #[test]
+    fn a_stop_says_what_could_not_be_taken_back() {
+        let code = "needs write, exec, listen\nwrite(\"x\", \"1\"); exec(\"touch\", [\"started\"]); listen(\"0\").accept()";
+        for _ in 0..8 {
+            let dir = project();
+            let args = ["--allow-exec", "--allow-listen", "--seconds", "0", "-e", code];
+            let child = command(dir.path(), &args).stderr(Stdio::piped()).spawn().unwrap();
+            wait_for(&dir.path().join("started"));
+            std::thread::sleep(Duration::from_millis(50));
+            std::fs::write(dir.path().join("x"), "another").unwrap();
+            signal(&child, "-INT");
+            let (code, text) = end(child);
+            assert!(code == Some(130) && text.starts_with("tanda: stopped; ") && text.contains('x'), "{code:?} {text}");
+            assert_eq!(get(dir.path(), "x"), "another");
+        }
+    }
+
+    /// The program could catch an error that only came from the stop, and say so after it was stopped.
+    #[test]
+    fn a_program_says_nothing_after_it_was_stopped() {
+        let code = "needs write, exec, listen\nlet l = listen(\"0\"); exec(\"touch\", [\"started\"]);
+loop { match try { l.accept() } { Ok(s) => s.close(), Err(e) => print(e) } }";
+        for _ in 0..8 {
+            let dir = project();
+            let args = ["--allow-exec", "--allow-listen", "--seconds", "0", "-e", code];
+            let child = command(dir.path(), &args).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+            wait_for(&dir.path().join("started"));
+            signal(&child, "-INT");
+            let out = child.wait_with_output().unwrap();
+            let text = String::from_utf8_lossy(&out.stderr);
+            assert!(text.starts_with("tanda: stopped") && !text.contains("R0"), "{text}");
+            assert_eq!((out.status.code(), String::from_utf8_lossy(&out.stdout)), (Some(130), "".into()));
+        }
+    }
+
+    /// The server of the page about the network, in both languages
+    #[test]
+    fn the_server_of_the_website_stays() {
+        use std::net::TcpStream;
+        let pages = [
+            include_str!("../../../../site/src/content/docs/programs-and-network.mdx"),
+            include_str!("../../../../site/src/content/docs/es/programs-and-network.mdx"),
+        ];
+        for page in pages {
+            let page = page.replace("\r\n", "\n");
+            let code = page.split_once("title=\"visits.tanda\"\n").unwrap().1.split_once("```").unwrap().0;
+            // Any free port, and it says which
+            let first = "let server = listen(\"8080\");\n";
+            assert!(code.contains(first));
+            let code = code.replace(first, &format!("{first}print(server.port());\n")).replace("\"8080\"", "\"0\"");
+            let dir = project();
+            let args = ["--allow-listen=0", "--seconds", "0", "-e", &code];
+            let mut child = command(dir.path(), &args).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+            let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+            let port: u16 = lines.next().unwrap().unwrap().parse().unwrap();
+            let visit = |name: &[u8]| {
+                let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+                s.write_all(name).unwrap();
+                let mut answer = String::new();
+                BufReader::new(s).read_line(&mut answer).unwrap();
+                answer
+            };
+            assert_eq!(visit(b"Ana\n"), "hello Ana, visit 1\n");
+            assert_eq!(get(dir.path(), "visits.txt"), "Ana\n");
+            // One that sends no text gets no answer, and the server goes on.
+            assert_eq!(visit(b"\xff\n"), "");
+            assert!(lines.next().unwrap().unwrap().contains("not text"));
+            assert_eq!(visit("Ñandú\n".as_bytes()), "hello Ñandú, visit 2\n");
+            signal(&child, "-TERM");
+            assert_eq!(end(child).0, Some(130));
+            assert_eq!(get(dir.path(), "visits.txt"), "Ana\nÑandú\n");
+        }
+    }
+
+    fn end(child: Child) -> (Option<i32>, String) {
+        let out = child.wait_with_output().unwrap();
+        (out.status.code(), String::from_utf8(out.stderr).unwrap())
+    }
+    fn stays(dir: &Path, code: &str) -> Child {
+        let args = ["--allow-exec", "--seconds", "0", "-e", code];
+        command(dir, &args).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap()
+    }
+
+    #[test]
+    fn a_stop_says_what_stays() {
+        let dir = project();
+        let code =
+            "needs write, exec\nwrite(\"a\", \"1\\n\"); save(); write(\"x\", \"1\\n\"); exec(\"touch\", [\"started\"]); loop { wait(100) }";
+        let child = stays(dir.path(), code);
+        wait_for(&dir.path().join("started"));
+        signal(&child, "-TERM");
+        let text = "tanda: stopped\nalready ran: touch; what it did is not taken back\nalready saved, and not taken back:\n+ a +1\n";
+        assert_eq!(end(child), (Some(130), text.into()));
+        assert!(!dir.path().join("x").exists() && get(dir.path(), "a") == "1\n");
+    }
+
+    #[test]
+    fn a_stop_ends_the_programs_that_were_started() {
+        let dir = project();
+        let child = stays(dir.path(), "needs exec\nexec(\"sh\", [\"-c\", \"sleep 600 & echo $! > new; mv new pid; wait\"])");
+        wait_for(&dir.path().join("pid"));
+        signal(&child, "-INT");
+        assert_eq!(end(child).0, Some(130));
+        ends(&get(dir.path(), "pid"));
+    }
+
+    /// Waits until the process with this number is gone.
+    fn ends(pid: &str) {
+        let alive = || {
+            let state = Command::new("ps").args(["-o", "stat=", "-p", pid.trim()]).output().unwrap().stdout;
+            !state.is_empty() && !state.starts_with(b"Z")
+        };
+        let start = Instant::now();
+        while alive() {
+            assert!(start.elapsed() < Duration::from_secs(20), "{pid} still runs");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Only the program itself: what it started in turn is beyond what Linux offers for this.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_program_ends_with_a_run_that_is_killed() {
+        let dir = project();
+        let mut child = stays(dir.path(), "needs exec\nexec(\"sh\", [\"-c\", \"echo $$ > new; mv new pid; exec sleep 600\"])");
+        wait_for(&dir.path().join("pid"));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        ends(&get(dir.path(), "pid"));
+    }
+
+    /// `timeout` and a terminal that closes may send the same stop to the process and to its group.
+    #[test]
+    fn two_stops_at_the_same_moment_are_one() {
+        for _ in 0..10 {
+            let dir = project();
+            let child = stays(dir.path(), CODE);
+            wait_for(&dir.path().join("started"));
+            for name in ["-TERM", "-INT", "-HUP", "-TERM"] {
+                // It may have ended already.
+                let _ = Command::new("kill").args([name, &child.id().to_string()]).stderr(Stdio::null()).status();
+            }
+            let (code, err) = end(child);
+            assert!(code == Some(130) && err.starts_with("tanda: stopped, no file was changed"), "{code:?} {err}");
+            assert!(!dir.path().join("x").exists());
+        }
+    }
+
+    /// A shell starts `tanda ... &` of a script so that Ctrl+C does not reach it.
+    #[test]
+    fn signals_that_were_ignored_at_the_start_stay_ignored() {
+        for name in ["INT", "TERM", "HUP"] {
+            let dir = project();
+            let code = "needs write\nwrite(\"up\", \"\"); save(); while !exists(\"go\") { wait(0.01); }\n7";
+            let mut quiet = Command::new("sh");
+            quiet.args(["-c", &format!("trap '' {name}; exec \"$0\" \"$@\""), env!("CARGO_BIN_EXE_tanda"), "--seconds", "0", "-e", code]);
+            let child = quiet.current_dir(dir.path()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+            wait_for(&dir.path().join("up"));
+            signal(&child, &format!("-{name}"));
+            std::thread::sleep(Duration::from_millis(300)); // it would end in this time, and a slow computer only finds less
+            std::fs::write(dir.path().join("go"), "").unwrap();
+            let out = child.wait_with_output().unwrap();
+            assert_eq!(out.status.code(), Some(0), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+            assert!(String::from_utf8_lossy(&out.stdout).starts_with("7\n"));
+        }
+    }
+
+    /// Each file may only have so many bytes, so writing stops in the middle, as on a full disk.
+    #[test]
+    fn a_disk_that_is_full_changes_nothing() {
+        let dir = project();
+        put(dir.path(), "a", "old");
+        let code = "needs write\nwrite(\"b\", \"1\"); write(\"a\", \"x\".repeat(1000000));\nmatch try { save() } { Ok(_) => { print(\"?\"); } Err(e) => { print(e); } }\nwrite(\"a\", \"new\"); save(); 7";
+        let mut small = Command::new("sh");
+        small.args(["-c", "trap '' XFSZ; ulimit -f 200; exec \"$0\" \"$@\"", env!("CARGO_BIN_EXE_tanda"), "-e", code]);
+        let out = small.current_dir(dir.path()).stdin(Stdio::null()).output().unwrap();
+        let (text, err) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success() && text.contains("cannot write a: ") && text.contains("\n7\n"), "{text}{err}");
+        // What was pending beside it was not lost.
+        assert_eq!((get(dir.path(), "a"), get(dir.path(), "b")), ("new".into(), "1".into()));
+        let left = std::fs::read_dir(dir.path()).unwrap().filter(|f| f.as_ref().unwrap().file_name().to_string_lossy().contains("tmp"));
+        assert_eq!(left.count(), 0);
+        assert_eq!(tanda(dir.path(), &["undo"]).code, 0);
+        assert_eq!(get(dir.path(), "a"), "old");
+    }
+
+    #[test]
+    fn without_a_limit_of_time_lines_come_out_at_once() {
+        use std::io::{BufRead, BufReader};
+        let dir = project();
+        let mut child = stays(dir.path(), "print(\"one\"); loop { wait(100) }");
+        let mut line = String::new();
+        BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+        assert_eq!(line, "one\n");
+        signal(&child, "-TERM");
+        assert_eq!(end(child), (Some(130), "tanda: stopped, no file was changed\n".into()));
+    }
+
+    /// Nobody reads, so the first stop cannot even say its line.
+    #[test]
+    fn the_second_stop_ends_at_once() {
+        let dir = project();
+        let tanda = env!("CARGO_BIN_EXE_tanda");
+        let script = format!("exec '{tanda}' --seconds 0 -e 'write(\"up\", \"\"); save(); loop {{ print(\"x\".repeat(1000)) }}' 2>&1");
+        let script = script.replace("-e '", "-e 'needs write\n");
+        let mut child = Command::new("sh").current_dir(dir.path()).args(["-c", &script]).stdout(Stdio::piped()).spawn().unwrap();
+        wait_for(&dir.path().join("up"));
+        std::thread::sleep(Duration::from_millis(200)); // for the pipe to be full; without that the test still holds
+        let start = Instant::now();
+        let status = loop {
+            signal(&child, "-INT");
+            std::thread::sleep(Duration::from_millis(20));
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            assert!(start.elapsed() < Duration::from_secs(20));
+        };
+        assert_eq!(status.code(), Some(130));
+    }
+
+    #[test]
+    fn a_cancelled_loop_without_a_limit_ends() {
+        let dir = project();
+        let mut session = Session::start(dir.path(), &["--seconds", "0"]);
+        let code = "needs write\nwrite(\"up\", \"\"); save(); loop { }";
+        session.send(5, "tools/call", json!({"name": "tanda", "arguments": {"code": code}}));
+        wait_for(&dir.path().join("up"));
+        let line = json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 5}});
+        writeln!(session.child.stdin.as_mut().unwrap(), "{line}").unwrap();
+        // The end of the input waits for every call.
+        assert_eq!(session.end(), 0);
+    }
+
+    /// The only copy of a file moves from one name to the other, and the run is killed at any moment.
+    #[test]
+    fn a_killed_run_loses_no_file() {
+        let dir = project();
+        let text = "the only copy\n".repeat(20000);
+        put(dir.path(), "d/a", &text);
+        let code = "needs write\nloop { if exists(\"d\") { rename(\"d\", \"e\"); } else { rename(\"e\", \"d\"); } save(); write(\"up\", \"\"); save(); remove(\"up\"); }";
+        for round in 0..12 {
+            let _ = std::fs::remove_file(dir.path().join("up"));
+            let mut child = stays(dir.path(), code);
+            wait_for(&dir.path().join("up"));
+            std::thread::sleep(Duration::from_millis(round * 5));
+            child.kill().unwrap();
+            child.wait().unwrap();
+            let there = |name: &str| std::fs::read_to_string(dir.path().join(name)).is_ok_and(|now| now == text);
+            assert!(there("d/a") || there("e/a"), "round {round}");
+            let more = "needs write\nfor i in 1..=25 { write(\"other\", f\"{i}\"); save(); }\nif exists(\"d/a\") && exists(\"e/a\") { remove_all(\"e\"); }\nfor f in [\"d\", \"e\"] { if exists(f) && !exists(f\"{f}/a\") { remove_all(f); } }";
+            let done = tanda(dir.path(), &["-e", more]);
+            assert_eq!(done.code, 0, "{}", done.err);
+            assert!(there("d/a") || there("e/a"), "round {round}, after more saves");
+        }
+    }
+
+    /// B writes while the program that A started still runs.
+    #[test]
+    fn undo_of_two_runs_that_overlap() {
+        let dir = project();
+        put(dir.path(), "x", "0\n");
+        let code = "needs write, exec\nwrite(\"x\", \"a\\n\"); exec(\"sh\", [\"-c\", \"touch started; until [ -e go ]; do sleep 0.02; done\"]); write(\"z\", \"a\");";
+        let mut a = stays(dir.path(), code);
+        wait_for(&dir.path().join("started"));
+        assert_eq!(tanda(dir.path(), &["-e", "needs write\nwrite(\"x\", \"b\\n\"); write(\"y\", \"b\");"]).code, 0);
+        put(dir.path(), "go", "");
+        assert!(a.wait().unwrap().success());
+        let first = tanda(dir.path(), &["undo", "--json"]);
+        assert!(first.code == 0 && first.out.contains("\"note\":\"note: 1 newer run was passed over"), "{} {}", first.out, first.err);
+        assert_eq!((get(dir.path(), "x"), dir.path().join("y").exists()), ("a\n".into(), false));
+        let second = tanda(dir.path(), &["undo"]);
+        assert_eq!(second.code, 0, "{}", second.err);
+        assert_eq!((get(dir.path(), "x"), dir.path().join("z").exists()), ("0\n".into(), false));
+    }
+
+    /// Two files that only change together, and the run is killed at any moment.
+    #[test]
+    fn a_killed_run_leaves_whole_files_and_undo_works() {
+        let dir = project();
+        let code = "needs write\nlet mut n = 0;\nloop { n += 1; let text = f\"{n}\\n\".repeat(5000); write(\"one\", text); write(\"two\", text); save(); }";
+        let same = |text: &str| text.lines().count() == 5000 && text.lines().all(|line| Some(line) == text.lines().next());
+        for round in 0..12 {
+            let _ = std::fs::remove_file(dir.path().join("one"));
+            let _ = std::fs::remove_file(dir.path().join("two"));
+            let _ = std::fs::remove_dir_all(dir.path().join(".tanda"));
+            let mut child = stays(dir.path(), code);
+            wait_for(&dir.path().join("two"));
+            std::thread::sleep(Duration::from_millis(round * 7));
+            child.kill().unwrap();
+            child.wait().unwrap();
+            for name in ["one", "two"] {
+                assert!(same(&get(dir.path(), name)), "{name} is half written");
+            }
+            let undo = tanda(dir.path(), &["undo"]);
+            assert_eq!(undo.code, 0, "{}", undo.err);
+            let text = |name: &str| std::fs::read_to_string(dir.path().join(name)).unwrap_or_default();
+            assert_eq!(text("one"), text("two"), "after undo");
+        }
+    }
+}
+
+/// The variables of the real environment. A connection to the proxy would wait in its listener.
+/// A proxy speaks HTTP, so `connect` goes to its target itself, and the proxy hears nothing of it.
+#[test]
+fn connections_do_not_go_through_a_proxy() {
+    let (proxy, server) = (std::net::TcpListener::bind("127.0.0.1:0").unwrap(), std::net::TcpListener::bind("127.0.0.1:0").unwrap());
+    let port = |of: &std::net::TcpListener| of.local_addr().unwrap().port();
+    let (dir, code) = (project(), format!("needs net\nlet s = connect(\"127.0.0.1:{}\"); s.read_line()", port(&server)));
+    let mut command = command(dir.path(), &[&format!("--allow-net=127.0.0.1:{}", port(&server)), "-e", &code]);
+    command.env_remove("NO_PROXY").env_remove("no_proxy");
+    for name in ["ALL_PROXY", "HTTPS_PROXY", "HTTP_PROXY", "http_proxy"] {
+        command.env(name, format!("http://127.0.0.1:{}", port(&proxy)));
+    }
+    let child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    server.accept().unwrap().0.write_all(b"direct\n").unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!((String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)), ("direct\n".into(), "".into()));
+    proxy.set_nonblocking(true).unwrap();
+    assert_eq!(proxy.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+}
+
+#[test]
+fn a_proxy_of_the_environment_has_to_be_allowed() {
+    let dir = project();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let names = ["ALL_PROXY", "all_proxy", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy"];
+    for name in &names[..6] {
+        let mut command =
+            command(dir.path(), &["--allow-net=allowed.invalid", "-e", "needs net(\"allowed.invalid\")\nget(\"http://allowed.invalid/\")"]);
+        for other in names {
+            command.env_remove(other);
+        }
+        let out = command.env(name, format!("http://ana:secret@127.0.0.1:{port}")).output().unwrap();
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(err.starts_with("R011 2:1 cannot reach allowed.invalid through the proxy") && !err.contains("secret"), "{name}: {err}");
+        assert!(err.contains(&format!("the option --allow-net=127.0.0.1:{port} allows it")), "{name}: {err}");
+        assert!(listener.accept().is_err(), "{name}: nothing was sent");
     }
 }
 

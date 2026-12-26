@@ -4,6 +4,7 @@
 //! `list.map` is a method of lists and is called `xs.map(f)`. A name without a dot is a plain function, and its first argument may also
 //! stand before the dot: `read(p)` and `p.read()` are the same. A range is accepted where a list of Int is.
 use crate::Effect::{self, *};
+use crate::Error;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Run {
@@ -52,16 +53,44 @@ pub const ALL: &[Builtin] = &[
     host("remove_all", "(Str) -> Int", Write, "deletes a folder with everything in it; says how many files"),
     host("rename", "(Str, Str)", Write, "moves a file or folder"),
     host("copy", "(Str, Str)", Write, "copies a file"),
+    host("save", "()", Read, "writes all changes now, for a program that goes on: a later error does not take them back"),
     // Programs, network, environment
     host("exec", "(Str, [Str]) -> Out", Exec, "runs a program without a shell; an exit code other than 0 is an error"),
     host("try_exec", "(Str, [Str]) -> Out", Exec, "the same, and any exit code is fine"),
     host("exec_in", "(Str, [Str], Str) -> Out", Exec, "exec with this text as its input"),
     host("get", "(Str) -> Resp", Net, "HTTP GET; a status of 400 or more is an error"),
     host("post", "(Str, Str, {Str: Str}) -> Resp", Net, "HTTP POST with body and headers"),
+    host("request", "(Str, Str, Str, {Str: Str}) -> Resp", Net, "request(\"PUT\", url, body, headers); any method, and any status is fine"),
+    host("connect", "(Str) -> Tcp", Net, "a TCP connection: connect(\"example.com:80\")"),
+    host(
+        "listen",
+        "(Str) -> Listener",
+        Listen,
+        "waits for TCP connections: listen(\"8080\") for this computer, \"0.0.0.0:8080\" for all, \"0\" for any free port",
+    ),
+    host("udp", "() -> Udp", Read, "sends packets with send_to, and receives the answers"),
+    host("listen_udp", "(Str) -> Udp", Listen, "receives packets from everybody, at an address as in listen"),
     host("env", "(Str) -> Option<Str>", Env, "a variable of the environment"),
     // Given by who runs it. They count as reading inside the project, which needs no declaration.
     host("args", "() -> [Str]", Read, "what stands after -- in: tanda FILE -- a b"),
     host("stdin", "() -> Str", Read, "the text that was piped in"),
+    host("clock", "() -> Float", Read, "seconds on a clock that never goes back: take two and subtract, to measure"),
+    host("wait", "(Float)", Read, "does nothing for this many seconds"),
+    // Things that stay open, of every kind in `open.rs`. Who has one was allowed to open it, so using it needs no declaration.
+    host("open.close", "(T)", Read, "closes it, for every copy; the end of the program closes all"),
+    host("tcp.read", "(Tcp, Int) -> Bytes", Read, "what has come, at most this many bytes; empty at the end"),
+    host("tcp.read_line", "(Tcp) -> Option<Str>", Read, "a line without its end; None when no more come"),
+    host("tcp.write", "(Tcp, T)", Read, "sends all of a Str or Bytes"),
+    host("tcp.wait", "(Tcp, Float) -> Bool", Read, "is there something to read, or the end, within this many seconds?"),
+    host("tcp.wait_line", "(Tcp, Float) -> Bool", Read, "is there a whole line, or the end, within this many seconds?"),
+    host("listener.accept", "(Listener) -> Tcp", Read, "waits for the next connection"),
+    host("listener.wait", "(Listener, Float) -> Bool", Read, "is there a connection within this many seconds?"),
+    host("listener.port", "(Listener) -> Int", Read, "its port, also when the system chose it"),
+    host("udp.send_to", "(Udp, Str, T)", Net, "sends a Str or Bytes as one packet: u.send_to(\"example.com:53\", data)"),
+    host("udp.receive", "(Udp) -> (Str, Bytes)", Read, "waits for a packet: who sent it, and what is in it"),
+    host("udp.reply", "(Udp, Str, T)", Read, "sends a packet back to an address that receive gave"),
+    host("udp.wait", "(Udp, Float) -> Bool", Read, "is there a packet within this many seconds?"),
+    host("udp.port", "(Udp) -> Int", Read, "its port"),
     // Program
     machine("print", "(T)", "shows a line before the result"),
     machine("fail", "(Str) -> !", "stops with this message"),
@@ -75,12 +104,29 @@ pub const ALL: &[Builtin] = &[
     pure("int.abs", "(Int) -> Int", "without its sign"),
     pure("int.pow", "(Int, Int) -> Int", "to a power"),
     pure("int.float", "(Int) -> Float", "as Float"),
+    pure("int.bit_and", "(Int, Int) -> Int", "the bits that both have"),
+    pure("int.bit_or", "(Int, Int) -> Int", "the bits that one of them has"),
+    pure("int.bit_xor", "(Int, Int) -> Int", "the bits that only one of them has"),
+    pure("int.bit_not", "(Int) -> Int", "every bit the other way"),
+    pure("int.shl", "(Int, Int) -> Int", "shifts bits left, 0 to 63: x * 2^n, and an error when it does not fit"),
+    pure("int.shr", "(Int, Int) -> Int", "shifts bits right, 0 to 63, and keeps the sign"),
+    pure("int.wrapping_add", "(Int, Int) -> Int", "the lower 64 bits of the sum, for hashes"),
+    pure("int.wrapping_mul", "(Int, Int) -> Int", "the lower 64 bits of the product, for hashes"),
+    pure("int.bytes_be", "(Int, Int) -> Bytes", "n.bytes_be(size): in 1 to 8 bytes, big-endian; join Bytes with +"),
+    pure("int.bytes_le", "(Int, Int) -> Bytes", "the same, little-endian"),
     pure("float.abs", "(Float) -> Float", "without its sign"),
     pure("float.sqrt", "(Float) -> Float", "square root"),
     pure("float.pow", "(Float, Float) -> Float", "to a power"),
     pure("float.sin", "(Float) -> Float", "sine of an angle in radians"),
     pure("float.cos", "(Float) -> Float", "cosine of an angle in radians"),
+    pure("float.tan", "(Float) -> Float", "tangent of an angle in radians"),
     pure("float.atan2", "(Float, Float) -> Float", "y.atan2(x): the angle of the point (x, y) in radians, from -pi to pi"),
+    pure("float.ln", "(Float) -> Float", "natural logarithm"),
+    pure("float.log2", "(Float) -> Float", "logarithm with base 2"),
+    pure("float.log10", "(Float) -> Float", "logarithm with base 10"),
+    pure("float.exp", "(Float) -> Float", "e to this power"),
+    pure("float.bytes_be", "(Float, Int) -> Bytes", "x.bytes_be(size): in 4 or 8 bytes, big-endian"),
+    pure("float.bytes_le", "(Float, Int) -> Bytes", "the same, little-endian"),
     pure("float.floor", "(Float) -> Int", "down"),
     pure("float.ceil", "(Float) -> Int", "up"),
     pure("float.round", "(Float) -> Int", "to the nearest, half away from 0"),
@@ -122,9 +168,12 @@ pub const ALL: &[Builtin] = &[
     pure("bytes.hex", "(Bytes) -> Str", "2 characters for each byte"),
     pure("bytes.int_be", "(Bytes, Int, Int) -> Int", "b.int_be(at, size): the number without a sign in 1 to 8 bytes, big-endian"),
     pure("bytes.int_le", "(Bytes, Int, Int) -> Int", "the same, little-endian"),
+    pure("bytes.float_be", "(Bytes, Int, Int) -> Float", "b.float_be(at, size): the Float in 4 or 8 bytes, big-endian"),
+    pure("bytes.float_le", "(Bytes, Int, Int) -> Float", "the same, little-endian"),
     pure("str.sha256", "(Str) -> Str", "in hex"),
     pure("str.base64", "(Str) -> Str", ""),
     pure("str.unbase64", "(Str) -> Bytes", ""),
+    pure("str.unhex", "(Str) -> Bytes", "from 2 hex digits for each byte"),
     // Data. T is what was asked for: text.json::<[Row]>(). Without it, Json.
     pure("str.json", "(Str) -> T", "reads JSON; a missing or extra kind of value is an error with its path"),
     pure("str.jsonl", "(Str) -> [T]", "reads JSON, one value per line"),
@@ -161,6 +210,7 @@ pub const ALL: &[Builtin] = &[
     pure("list.sort", "([T]) -> [T]", "a sorted copy"),
     pure("list.unique", "([T]) -> [T]", "keeps the first of each"),
     pure("list.flatten", "([[T]]) -> [T]", ""),
+    pure("list.bytes", "([Int]) -> Bytes", "each 0 to 255"),
     pure("list.join", "([Str], Str) -> Str", ""),
     pure("list.sum", "([T]) -> T", "of Int or Float"),
     pure("list.min", "([T]) -> Option<T>", ""),
@@ -235,6 +285,8 @@ const FREE: &[&str] = &[
     "bytes.get",
     "bytes.int_be",
     "bytes.int_le",
+    "bytes.float_be",
+    "bytes.float_le",
     "json.get",
     "json.has",
     "json.list",
@@ -270,6 +322,32 @@ pub fn cost(name: &str) -> Cost {
     }
 }
 
+/// These cut or read one text or one Bytes, so how many values come out is up to whoever made it, and that may be somebody else.
+const CUTS: &[&str] = &[
+    "str.lines",
+    "str.words",
+    "str.chars",
+    "str.split",
+    "str.find_all",
+    "str.json",
+    "str.jsonl",
+    "str.yaml",
+    "str.toml",
+    "str.csv",
+    "bytes.list",
+];
+
+/// Whether too many values in the result are a mistake of the text, which `try` catches, and not a limit of the run. The library and the
+/// machine have a limit each, and both ask here.
+pub fn cuts(name: &str) -> bool {
+    CUTS.contains(&name)
+}
+
+/// The error for a list or map with more values than `limit` in the result of the builtin with this name.
+pub fn too_many(name: &str, limit: usize) -> Error {
+    Error::new(if cuts(name) { "R004" } else { "R009" }, format!("a list of more than {limit} values"))
+}
+
 /// Names that agents bring from Rust, Python and JavaScript, and what they mean here. The checker accepts them silently.
 pub const SAME: &[(&str, &str)] = &[
     ("length", "len"),
@@ -301,6 +379,10 @@ pub const SAME: &[(&str, &str)] = &[
     ("items", "pairs"),
     ("split_whitespace", "words"),
     ("sort_by_key", "sort_by"),
+    ("sleep", "wait"),
+    ("bitand", "bit_and"),
+    ("bitor", "bit_or"),
+    ("bitxor", "bit_xor"),
 ];
 
 /// Methods of Rust that do nothing here, because values are copied when needed: `xs.iter().map(f).collect()` is `xs.map(f)`.
@@ -329,6 +411,10 @@ mod tests {
         }
         for name in FREE.iter().chain(MOVES) {
             assert!(seen.contains(name), "{name} has a cost and is not there");
+        }
+        for name in CUTS {
+            let b = ALL.iter().find(|b| b.name == *name).unwrap_or_else(|| panic!("{name} is not there"));
+            assert!(b.run == Run::Pure && signature(b.sig).params.len() <= 2, "{name}");
         }
         for (_, name) in SAME {
             assert!(ALL.iter().any(|b| b.name.rsplit('.').next() == Some(*name)), "{name}");

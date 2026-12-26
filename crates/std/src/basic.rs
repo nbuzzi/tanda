@@ -2,7 +2,7 @@
 use crate::{arg, float, floats, int, string, wrong, Lib, Table};
 use std::cmp::Ordering;
 use std::time::{SystemTime, UNIX_EPOCH};
-use tanda_core::{Error, Value};
+use tanda_core::{clock, Error, Value};
 
 pub const TABLE: Table = &[
     ("min", Lib::Pure(|a, _| Ok(if compare(arg(a, 1)?, arg(a, 0)?).is_lt() { a[1].clone() } else { a[0].clone() }))),
@@ -18,6 +18,11 @@ pub const TABLE: Table = &[
     ("float.pow", Lib::Pure(|a, _| Ok(Value::Float(floats::pow(float(a, 0)?, float(a, 1)?))))),
     ("float.sin", Lib::Pure(|a, _| Ok(Value::Float(floats::sin(float(a, 0)?))))),
     ("float.cos", Lib::Pure(|a, _| Ok(Value::Float(floats::cos(float(a, 0)?))))),
+    ("float.tan", Lib::Pure(|a, _| Ok(Value::Float(floats::tan(float(a, 0)?))))),
+    ("float.ln", Lib::Pure(|a, _| Ok(Value::Float(floats::ln(float(a, 0)?))))),
+    ("float.log2", Lib::Pure(|a, _| Ok(Value::Float(floats::log2(float(a, 0)?))))),
+    ("float.log10", Lib::Pure(|a, _| Ok(Value::Float(floats::log10(float(a, 0)?))))),
+    ("float.exp", Lib::Pure(|a, _| Ok(Value::Float(floats::exp(float(a, 0)?))))),
     ("float.atan2", Lib::Pure(|a, _| Ok(Value::Float(floats::atan2(float(a, 0)?, float(a, 1)?))))),
     ("float.floor", Lib::Pure(|a, _| whole(float(a, 0)?.floor()))),
     ("float.ceil", Lib::Pure(|a, _| whole(float(a, 0)?.ceil()))),
@@ -78,11 +83,16 @@ pub fn compare(a: &Value, b: &Value) -> Ordering {
             _ => 6,
         }
     }
-    let all =
-        |a: &[Value], b: &[Value]| a.iter().zip(b).map(|(x, y)| compare(x, y)).find(|o| o.is_ne()).unwrap_or_else(|| a.len().cmp(&b.len()));
+    let all = |a: &[Value], b: &[Value]| {
+        clock::values(a.len().min(b.len()));
+        a.iter().zip(b).map(|(x, y)| compare(x, y)).find(|o| o.is_ne()).unwrap_or_else(|| a.len().cmp(&b.len()))
+    };
     match (a, b) {
         (Value::Int(a), Value::Int(b)) => a.cmp(b),
-        (Value::Str(a), Value::Str(b)) => a.cmp(b),
+        (Value::Str(a), Value::Str(b)) => {
+            clock::bytes(a.len().min(b.len()));
+            a.cmp(b)
+        }
         (Value::Int(a), Value::Float(b)) => mixed(*a, *b),
         (Value::Float(a), Value::Int(b)) => mixed(*b, *a).reverse(),
         (Value::List(a), Value::List(b)) | (Value::Tuple(a), Value::Tuple(b)) => all(a, b),
@@ -93,12 +103,9 @@ pub fn compare(a: &Value, b: &Value) -> Ordering {
     }
 }
 
-/// Compares without losing digits of the Int. An Int comes before the equal Float, and NaN is at its end of the numbers.
+/// Compares without losing digits of the Int. An Int comes before the equal Float, and NaN is after all numbers.
 fn mixed(a: i64, b: f64) -> Ordering {
-    if b.is_nan() {
-        return if b.is_sign_negative() { Ordering::Greater } else { Ordering::Less };
-    }
-    if b >= TWO_63 {
+    if b.is_nan() || b >= TWO_63 {
         return Ordering::Less;
     }
     if b < -TWO_63 {

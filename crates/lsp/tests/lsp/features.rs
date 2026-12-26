@@ -145,7 +145,7 @@ fn names_in_scope() {
 
 #[test]
 fn other_places() {
-    proposed("needs ¦", &["read", "write", "exec", "net", "env"], &["rows"]);
+    proposed("needs ¦", &["read", "write", "exec", "net", "listen", "env", "lib"], &["rows"]);
     proposed("needs read, wr¦", &["write"], &["rows"]);
     proposed("let x: ¦", &["Int", "Str", "Row", "Shape", "Option"], &["rows"]);
     proposed("fn g(x: ¦) { }", &["Int", "Row"], &["rows"]);
@@ -434,4 +434,12 @@ fn buttons() {
     assert_eq!(lenses("// a\nstruct R { a: Int }\nlet x = 1;\ntest \"a\" { }"), ["2 tanda.run", "2 tanda.plan", "3 tanda.test"]);
     assert_eq!(lenses("fn main() { }"), ["0 tanda.run", "0 tanda.plan"]);
     assert_eq!(lenses("fn f() { }"), [""; 0]);
+}
+
+#[test]
+fn newer_language_completions() {
+    proposed("¦", &["save", "loop", "break", "continue", "extern", "use"], &[]);
+    proposed("Ptr::¦", &["NULL"], &[]);
+    proposed("let x: ¦", &["Ptr", "Tcp", "Listener", "Udp"], &[]);
+    proposed("while let Some(r) = rows.first() { r.¦ }", &["name", "size"], &["filter"]);
 }

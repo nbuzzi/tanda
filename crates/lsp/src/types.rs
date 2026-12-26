@@ -126,8 +126,8 @@ fn alone(program: &Program, piece: Piece) -> Program {
         if piece == Piece::Func(i) {
             return f.clone();
         }
-        let (name, params, result) = (f.name.clone(), f.params.clone(), f.result.clone());
-        FnDecl { name, params, result, requires: vec![], ensures: vec![], body: empty(f.body.span), span: f.span }
+        let (name, params, defaults, result) = (f.name.clone(), f.params.clone(), f.defaults.clone(), f.result.clone());
+        FnDecl { name, params, defaults, result, requires: vec![], ensures: vec![], body: empty(f.body.span), span: f.span }
     });
     let tests = program.tests.iter().enumerate().filter(|(i, _)| piece == Piece::Test(*i));
     Program {
@@ -136,6 +136,7 @@ fn alone(program: &Program, piece: Piece) -> Program {
         structs: program.structs.clone(),
         enums: program.enums.clone(),
         funcs: funcs.collect(),
+        externs: program.externs.clone(),
         tests: tests.map(|(_, t)| t.clone()).collect(),
         main: if piece == Piece::Main { program.main.clone() } else { empty(Span::default()) },
     }
@@ -156,7 +157,7 @@ impl Doctor<'_> {
     fn program(&self, p: &mut Program) {
         let at = self.e.span;
         if self.e.code == "C060" {
-            let kinds = ["read", "write", "exec", "net", "env"];
+            let kinds = tanda_core::Effect::ALL.map(tanda_core::Effect::word);
             let need = |kind: &&str| NeedDecl { kind: Name { text: kind.to_string(), span: at }, args: vec![], span: at };
             p.needs = kinds.iter().map(need).collect();
             return;
@@ -238,6 +239,11 @@ impl Doctor<'_> {
                 if self.ty(ty) {
                     return;
                 }
+            }
+            if f.defaults.iter().any(|e| self.here(e.span)) {
+                // It has to be a constant, so nothing else can stand there.
+                f.defaults.clear();
+                return;
             }
             if f.result.iter_mut().any(|t| self.ty(t)) {
                 return;
@@ -375,7 +381,13 @@ impl Doctor<'_> {
         if self.tried < 3 && !lambda {
             let compound = matches!(
                 e.kind,
-                ExprKind::If { .. } | ExprKind::IfLet { .. } | ExprKind::Match { .. } | ExprKind::While { .. } | ExprKind::For { .. }
+                ExprKind::If { .. }
+                    | ExprKind::IfLet { .. }
+                    | ExprKind::Match { .. }
+                    | ExprKind::While { .. }
+                    | ExprKind::WhileLet { .. }
+                    | ExprKind::For { .. }
+                    | ExprKind::Label(..)
             );
             for part in parts(&mut e.kind) {
                 if let Node::Expr(e) = part {
@@ -440,7 +452,7 @@ impl Types {
             }
         };
         match &e.kind {
-            K::Const(_) | K::Local(_) | K::FuncRef(_) | K::Break | K::Continue | K::Return(None) => {}
+            K::Const(_) | K::Local(_) | K::FuncRef(_) | K::Break(_) | K::Continue(_) | K::Return(None) => {}
             K::Block { items, .. } | K::List(items) | K::Tuple(items) | K::Record(items) | K::Variant(_, items) | K::Call(_, items) => {
                 items.iter().for_each(|e| self.expr(e))
             }
@@ -474,6 +486,10 @@ impl Types {
                 change.iter().for_each(|p| place(self, p));
                 args.iter().for_each(|e| self.expr(e));
             }
+            K::Extern(_, args) => args.iter().for_each(|a| match a {
+                hir::Arg::Value(e) => self.expr(e),
+                hir::Arg::Place(p) => place(self, p),
+            }),
             K::Lambda(l) => self.expr(&l.body),
             K::Map(pairs) => pairs.iter().for_each(|(k, v)| {
                 self.expr(k);

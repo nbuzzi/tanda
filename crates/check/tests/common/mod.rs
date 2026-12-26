@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use tanda_core::ast::{BinOp, UnOp};
 use tanda_core::hir::*;
 use tanda_core::types::signature;
-use tanda_core::{builtins, Change, Diag, Error, Host, Need, Type, Value};
+use tanda_core::{builtins, CType, Change, Diag, Error, Extern, Host, Need, Type, Value};
 
 pub fn parse(source: &str) -> tanda_core::ast::Program {
     tanda_syntax::parse(source).unwrap_or_else(|d| panic!("parser: {}\n{source}", render(&d, source)))
@@ -40,6 +40,23 @@ impl Host for Outside {
             _ => Err(Error::new("R011", format!("{name} is not there"))),
         }
     }
+    /// Gives something of the right type, and writes into what it may write.
+    fn foreign(&self, f: &Extern, args: &mut [Value]) -> Result<Value, Error> {
+        for (arg, ty) in args.iter_mut().zip(&f.params) {
+            assert!(holds(arg, &ty.argument()), "{arg:?} for {ty:?}");
+            if let (Value::Bytes(bytes), CType::Out) = (arg, ty) {
+                std::sync::Arc::make_mut(bytes).iter_mut().for_each(|b| *b = b.wrapping_add(1));
+            }
+        }
+        Ok(match f.result.map_or(Type::Unit, CType::result) {
+            Type::Int => Value::Int(args.len() as i64),
+            Type::Float => Value::Float(0.5),
+            Type::Bool => Value::Bool(true),
+            Type::Ptr => Value::Ptr(8),
+            Type::Option(_) => Value::some(Value::str("é")),
+            _ => Value::Unit,
+        })
+    }
     fn declare(&self, _: &[Need]) -> Result<(), Error> {
         Ok(())
     }
@@ -56,7 +73,7 @@ impl Host for Outside {
 }
 
 pub fn run(p: &Program) -> Result<Value, Error> {
-    tanda_vm::run(p, &Outside, &tanda_vm::Limits { seconds: 10, ..Default::default() })
+    tanda_vm::run(p, &Outside, &tanda_vm::Limits { seconds: Some(10), steps: 1_000_000, ..Default::default() })
 }
 
 /// Runs a program that is accepted: its value, or its error.
@@ -110,7 +127,7 @@ pub fn sound(p: &Program, source: &str) {
         assert_eq!(f.types.len(), f.params as usize, "the types of the parameters of {}", f.name);
         f.types.iter().chain([&f.result]).for_each(closed);
         let slots = (0..).zip(f.types.iter().cloned()).collect();
-        let mut b = Body { p, slots, count: f.slots, ret: f.result.clone(), source };
+        let mut b = Body { p, slots, count: f.slots, ret: f.result.clone(), loops: 0, source };
         assert!(f.params <= f.result_slot && f.result_slot < f.slots, "result slot of {}", f.name);
         b.slots.insert(f.result_slot, f.result.clone());
         f.requires.iter().chain(&f.ensures).for_each(|e| {
@@ -162,6 +179,7 @@ pub fn fits(a: &Type, b: &Type) -> bool {
 pub fn holds(v: &Value, ty: &Type) -> bool {
     match (v, ty) {
         (Value::Unit, Type::Unit) | (Value::Bool(_), Type::Bool) | (Value::Int(_), Type::Int) | (Value::Float(_), Type::Float) => true,
+        (Value::Ptr(_), Type::Ptr) | (Value::Bytes(_), Type::Bytes) | (Value::Func(_), Type::Fn(..)) => true,
         (_, Type::Never) | (Value::Str(_), Type::Str) | (Value::Range(..), Type::Range) | (Value::None, Type::Option(_)) => true,
         (Value::Null | Value::Bool(_) | Value::Int(_) | Value::Float(_) | Value::Str(_), Type::Json) => true,
         (Value::List(items), Type::Json) => items.iter().all(|i| holds(i, ty)),
@@ -188,6 +206,8 @@ struct Body<'a> {
     slots: HashMap<u32, Type>,
     count: u32,
     ret: Type,
+    /// How many loops are around
+    loops: u32,
     source: &'a str,
 }
 
@@ -313,10 +333,10 @@ impl Body<'_> {
                 self.expr(value);
                 let to = self.place(place, e);
                 self.same(&value.ty, &to, e);
-                if op.is_some() && !matches!(to, Type::Int | Type::Float | Type::Str | Type::List(_)) {
+                if op.is_some() && !matches!(to, Type::Int | Type::Float | Type::Str | Type::Bytes | Type::List(_)) {
                     self.fail(e, format!("{op:?} on {to}"));
                 }
-                if matches!(to, Type::Str | Type::List(_)) && !matches!(op, None | Some(BinOp::Add)) {
+                if matches!(to, Type::Str | Type::Bytes | Type::List(_)) && !matches!(op, None | Some(BinOp::Add)) {
                     self.fail(e, format!("{op:?} on {to}"));
                 }
             }
@@ -337,7 +357,7 @@ impl Body<'_> {
                     return;
                 }
                 let fine = match op {
-                    Add => matches!(a.ty, Type::Int | Type::Float | Type::Str | Type::List(_)) && fits(&a.ty, ty),
+                    Add => matches!(a.ty, Type::Int | Type::Float | Type::Str | Type::Bytes | Type::List(_)) && fits(&a.ty, ty),
                     Sub | Mul | Div | Rem => matches!(a.ty, Type::Int | Type::Float) && a.ty == *ty,
                     And | Or => a.ty == Type::Bool && *ty == Type::Bool,
                     Eq | Ne => *ty == Type::Bool,
@@ -404,6 +424,24 @@ impl Body<'_> {
                     }
                 }
             }
+            ExprKind::Extern(i, args) => {
+                let f = &self.p.externs[*i as usize];
+                assert_eq!(args.len(), f.params.len());
+                let mut written = vec![];
+                for (arg, param) in args.iter().zip(&f.params) {
+                    match arg {
+                        Arg::Value(v) if *param != CType::Out => self.is(v, &param.argument()),
+                        Arg::Place(place) if *param == CType::Out => {
+                            assert!(!written.contains(&place.slot), "two places in one variable");
+                            written.push(place.slot);
+                            let to = self.place(place, e);
+                            self.same(&to, &Type::Bytes, e);
+                        }
+                        _ => self.fail(e, format!("{arg:?} for {param:?}")),
+                    }
+                }
+                self.same(&f.result.map_or(Type::Unit, CType::result), ty, e);
+            }
             ExprKind::Lambda(l) => {
                 let Type::Fn(params, r) = ty else { self.fail(e, "a lambda without a function type".into()) };
                 assert_eq!(params.len(), l.params as usize);
@@ -414,7 +452,7 @@ impl Body<'_> {
                         None => self.fail(e, format!("captures {from}, which is empty")),
                     }
                 }
-                let mut inner = Body { p: self.p, slots, count: l.slots, ret: (**r).clone(), source: self.source };
+                let mut inner = Body { p: self.p, slots, count: l.slots, ret: (**r).clone(), loops: 0, source: self.source };
                 assert!(l.slots >= l.params + l.captures.len() as u32);
                 inner.is(&l.body, r);
             }
@@ -530,7 +568,9 @@ impl Body<'_> {
             }
             ExprKind::While(c, b) => {
                 self.is(c, &Type::Bool);
+                self.loops += 1;
                 self.expr(b);
+                self.loops -= 1;
             }
             ExprKind::For { pat, iter, body } => {
                 self.expr(iter);
@@ -543,9 +583,14 @@ impl Body<'_> {
                     t => self.fail(e, format!("for over {t}")),
                 };
                 self.pat(pat, &item, e);
+                self.loops += 1;
                 self.expr(body);
+                self.loops -= 1;
             }
-            ExprKind::Break | ExprKind::Continue => assert_eq!(*ty, Type::Never),
+            ExprKind::Break(n) | ExprKind::Continue(n) => {
+                assert_eq!(*ty, Type::Never);
+                assert!(*n < self.loops, "leaves {n} of {} loops\n{}", self.loops, self.source);
+            }
             ExprKind::Return(v) => {
                 let ret = self.ret.clone();
                 match v {

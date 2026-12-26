@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 tanda-core.workspace = true
+tanda-ffi.workspace = true
 dunce = "1"
 globset = "0.4"
 ignore = "0.4"
@@ -13,6 +14,7 @@ regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
 similar = "2"
+socket2 = "0.6"
 ureq = "3"
 url = "2"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
@@ -21,7 +23,7 @@ xxhash-rust = { version = "0.8", features = ["xxh3"] }
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_Threading"] }
 
 [dev-dependencies]
 tempfile = "3"

@@ -2,16 +2,16 @@
 //! value can be handed over instead of shared, and which variables are changed.
 use std::ptr::null;
 use tanda_core::ast::BinOp;
-use tanda_core::hir::{Expr, ExprKind, Func, Lambda, Part, Pat, Place, Step};
+use tanda_core::hir::{Arg, Expr, ExprKind, Func, Lambda, Part, Pat, Place, Step};
 use tanda_core::Type;
 
 /// Kinds of values that own memory. Sharing one of these makes a later change copy it.
 pub fn heap(ty: &Type) -> bool {
-    !matches!(ty, Type::Unit | Type::Bool | Type::Int | Type::Float | Type::Range | Type::Never)
+    !matches!(ty, Type::Unit | Type::Bool | Type::Int | Type::Float | Type::Range | Type::Ptr | Type::Open(_) | Type::Never)
 }
 
 #[derive(Default)]
-pub struct Info {
+pub struct Info<'e> {
     /// The expression that reads the slot last, when its value may be taken there
     pub last: Vec<*const Expr>,
     /// Reads of `x` in `x = f(x)`, whose value may be taken because it is replaced right after
@@ -19,6 +19,16 @@ pub struct Info {
     pub changed: Vec<bool>,
     /// Texts that grow with `+=`, which are held as a buffer
     pub grows: Vec<bool>,
+    /// A record that is only read field by field has no register of its own: `let a = xs[i]` reads these fields, and nothing shares
+    /// the record. So a later `xs[i].x = 1` changes it where it is, instead of copying it first because `a` still has it. The same
+    /// for the variable of a `for` over a list of records, and for the parameters of a lambda, of which the compiler uses what it can.
+    pub fields: Vec<Option<Vec<u32>>>,
+    /// How often the slot is read, as a variable or by a lambda that captures it
+    reads: Vec<u32>,
+    /// How often a pattern gives the slot a value. Parameters have theirs from the start.
+    binds: Vec<u32>,
+    /// What `let` gave the slot, for those that are changed in some part. None for everything else.
+    types: Vec<Option<&'e Type>>,
     /// Something leaves the function before its end
     pub leaves: bool,
     /// The loop in which the slot gets its value. A read in another loop may run again.
@@ -30,27 +40,54 @@ pub struct Info {
 
 const NEVER: u32 = u32::MAX;
 
-impl Info {
-    fn new(slots: u32) -> Info {
+impl<'e> Info<'e> {
+    fn new(slots: u32) -> Self {
         let n = slots as usize;
-        Info { last: vec![null(); n], changed: vec![false; n], grows: vec![false; n], home: vec![0; n], ..Info::default() }
+        Info {
+            last: vec![null(); n],
+            changed: vec![false; n],
+            grows: vec![false; n],
+            fields: vec![None; n],
+            reads: vec![0; n],
+            binds: vec![0; n],
+            types: vec![None; n],
+            home: vec![0; n],
+            ..Info::default()
+        }
     }
 
-    pub fn of_func(func: &Func) -> Info {
+    pub fn of_func(func: &'e Func) -> Self {
         let mut info = Info::new(func.slots);
         func.requires.iter().chain([&func.body]).chain(&func.ensures).for_each(|e| info.walk(e));
         if !func.ensures.is_empty() {
             info.last[func.result_slot as usize] = null();
         }
+        info.split();
         info
     }
 
-    pub fn of_lambda(lambda: &Lambda) -> Info {
+    pub fn of_lambda(lambda: &'e Lambda) -> Self {
         let mut info = Info::new(lambda.slots);
         let captured = lambda.params as usize..lambda.params as usize + lambda.captures.len();
         info.home[captured].fill(NEVER);
+        info.fields[..lambda.params as usize].fill(Some(vec![]));
         info.walk(&lambda.body);
+        info.split();
         info
+    }
+
+    /// Keeps the fields only for the variables that get a record once, and that are never changed or read as a whole.
+    fn split(&mut self) {
+        for slot in 0..self.fields.len() {
+            let fields = self.fields[slot].take().filter(|fields| {
+                self.binds[slot] <= 1 && !self.changed[slot] && self.reads[slot] as usize == fields.len() && !fields.is_empty()
+            });
+            self.fields[slot] = fields.map(|mut fields| {
+                fields.sort_unstable();
+                fields.dedup();
+                fields
+            });
+        }
     }
 
     /// Whether running `e` changes the slot or takes its value.
@@ -58,24 +95,40 @@ impl Info {
         let found = match &e.kind {
             ExprKind::Local(s) => *s == slot && (std::ptr::eq(self.last[slot as usize], e) || self.replaced.contains(&(e as *const _))),
             ExprKind::Assign { place, .. } | ExprKind::Builtin { change: Some(place), .. } => place.slot == slot,
+            ExprKind::Extern(_, args) => args.iter().any(|a| matches!(a, Arg::Place(place) if place.slot == slot)),
             _ => false,
         };
         found || any(e, &mut |child| self.disturbs(child, slot))
     }
 
-    fn walk(&mut self, e: &Expr) {
+    fn walk(&mut self, e: &'e Expr) {
         match &e.kind {
             ExprKind::Local(slot) => {
                 let slot = *slot as usize;
                 self.last[slot] = if heap(&e.ty) && self.home[slot] == self.now { e } else { null() };
+                self.reads[slot] += 1;
+            }
+            ExprKind::Field(of, field) => {
+                // Only a variable that `let` gave a record has a list here.
+                if let ExprKind::Local(slot) = of.kind {
+                    if let Some(fields) = &mut self.fields[slot as usize] {
+                        fields.push(*field);
+                    }
+                }
+                self.walk(of);
             }
             ExprKind::Let { pat, value } => {
                 self.walk(value);
                 self.bind(pat);
+                self.name(pat, &value.ty);
+                if let (Pat::Bind(slot), Type::Record(_)) = (pat, &value.ty) {
+                    self.fields[*slot as usize] = Some(vec![]);
+                }
             }
             ExprKind::Assign { place, op, value } => {
                 self.steps(place);
                 self.walk(value);
+                self.keep(place);
                 let slot = place.slot as usize;
                 if place.path.is_empty() {
                     match op {
@@ -90,15 +143,33 @@ impl Info {
             ExprKind::Builtin { change: Some(place), args, .. } => {
                 self.steps(place);
                 args.iter().for_each(|a| self.walk(a));
+                self.keep(place);
                 self.change(place.slot as usize);
             }
-            ExprKind::Lambda(lambda) => lambda.captures.iter().for_each(|slot| self.last[*slot as usize] = null()),
+            ExprKind::Extern(_, args) => {
+                args.iter().for_each(|a| match a {
+                    Arg::Value(e) => self.walk(e),
+                    Arg::Place(place) => self.steps(place),
+                });
+                args.iter().for_each(|a| {
+                    if let Arg::Place(place) = a {
+                        self.change(place.slot as usize);
+                    }
+                });
+            }
+            ExprKind::Lambda(lambda) => lambda.captures.iter().for_each(|slot| {
+                self.last[*slot as usize] = null();
+                self.reads[*slot as usize] += 1;
+            }),
             ExprKind::While(cond, body) => self.inside(|me| {
                 me.walk(cond);
                 me.walk(body);
             }),
             ExprKind::For { pat, iter, body } => {
                 self.walk(iter);
+                if let (Pat::Bind(slot), true) = (pat, records(&iter.ty)) {
+                    self.fields[*slot as usize] = Some(vec![]);
+                }
                 self.inside(|me| {
                     me.bind(pat);
                     me.walk(body);
@@ -131,8 +202,21 @@ impl Info {
         self.changed[slot] = true;
     }
 
-    fn steps(&mut self, place: &Place) {
+    fn steps(&mut self, place: &'e Place) {
         indexes(place).for_each(|e| self.walk(e));
+    }
+
+    /// In `m[k] = m.get(k).or(0) + 1` the last read of `k` is in the value, and the place needs `k` after the value has run. So the
+    /// value does not take `k` away: otherwise the place would need a copy of it, made before.
+    fn keep(&mut self, place: &'e Place) {
+        for key in indexes(place) {
+            if let ExprKind::Local(slot) = key.kind {
+                let last = &mut self.last[slot as usize];
+                if !std::ptr::eq(*last, key) {
+                    *last = null();
+                }
+            }
+        }
     }
 
     fn inside(&mut self, run: impl FnOnce(&mut Self)) {
@@ -143,14 +227,51 @@ impl Info {
         self.now = outer;
     }
 
+    fn name(&mut self, pat: &Pat, ty: &'e Type) {
+        match (pat, ty) {
+            (Pat::Bind(slot), ty) => self.types[*slot as usize] = Some(ty),
+            (Pat::Tuple(pats), Type::Tuple(types)) => pats.iter().zip(types).for_each(|(pat, ty)| self.name(pat, ty)),
+            (Pat::Record(pats), Type::Record(shape)) => pats.iter().for_each(|(i, pat)| self.name(pat, &shape.fields[*i as usize].1)),
+            _ => {}
+        }
+    }
+
+    /// How many lists and maps of Json data are around this place. A list with the type `[Json]` is none of them: its items are as deep as
+    /// data may be. When the type is not known, each index counts.
+    pub fn above(&self, place: &Place) -> usize {
+        let mut levels = 0;
+        let mut at = self.types[place.slot as usize];
+        for step in &place.path {
+            at = match (step, at) {
+                (Step::Index(_), Some(Type::List(ty) | Type::Map(_, ty))) => Some(ty),
+                (Step::Index(_), ty) => {
+                    levels += 1;
+                    ty
+                }
+                (Step::Field(i), Some(Type::Tuple(types))) => types.get(*i as usize),
+                (Step::Field(i), Some(Type::Record(shape))) => shape.fields.get(*i as usize).map(|(_, ty)| ty),
+                (Step::Field(_), _) => None,
+            };
+        }
+        levels
+    }
+
     fn bind(&mut self, pat: &Pat) {
         match pat {
-            Pat::Bind(slot) => self.home[*slot as usize] = self.now,
+            Pat::Bind(slot) => {
+                self.home[*slot as usize] = self.now;
+                self.binds[*slot as usize] += 1;
+            }
             Pat::Tuple(pats) | Pat::Variant(_, pats) | Pat::Or(pats) => pats.iter().for_each(|p| self.bind(p)),
             Pat::Record(fields) => fields.iter().for_each(|(_, p)| self.bind(p)),
             Pat::Any | Pat::Literal(_) | Pat::Range(..) => {}
         }
     }
+}
+
+/// A list of records.
+pub fn records(ty: &Type) -> bool {
+    matches!(ty, Type::List(item) if matches!(**item, Type::Record(_)))
 }
 
 /// The variable at the start of `s + a + b` for texts.
@@ -188,11 +309,20 @@ pub fn indexes(place: &Place) -> impl Iterator<Item = &Expr> {
     })
 }
 
+/// What is evaluated for an argument of a function of a library
+pub fn parts(arg: &Arg) -> impl Iterator<Item = &Expr> {
+    let (value, place) = match arg {
+        Arg::Value(e) => (Some(e), None),
+        Arg::Place(place) => (None, Some(place)),
+    };
+    value.into_iter().chain(place.into_iter().flat_map(indexes))
+}
+
 /// Asks about the parts of an expression in the order in which they run, until one says yes. Does not go into lambdas.
-fn any(e: &Expr, ask: &mut dyn FnMut(&Expr) -> bool) -> bool {
+fn any<'e>(e: &'e Expr, ask: &mut dyn FnMut(&'e Expr) -> bool) -> bool {
     use ExprKind::*;
     match &e.kind {
-        Const(_) | Local(_) | FuncRef(_) | Lambda(_) | Break | Continue | Return(None) => false,
+        Const(_) | Local(_) | FuncRef(_) | Lambda(_) | Break(_) | Continue(_) | Return(None) => false,
         Let { value: a, .. }
         | Unary(_, a)
         | IntToFloat(a)
@@ -210,6 +340,7 @@ fn any(e: &Expr, ask: &mut dyn FnMut(&Expr) -> bool) -> bool {
         Assign { place, value, .. } => indexes(place).any(&mut *ask) || ask(value),
         CallValue(f, args) => ask(f) || args.iter().any(ask),
         Builtin { change, args, .. } => change.iter().flat_map(indexes).any(&mut *ask) || args.iter().any(ask),
+        Extern(_, args) => args.iter().flat_map(parts).any(ask),
         Map(pairs) => pairs.iter().any(|(k, v)| ask(k) || ask(v)),
         Update { base, fields } => ask(base) || fields.iter().any(|(_, v)| ask(v)),
         If(a, b, c) => ask(a) || ask(b) || c.as_ref().is_some_and(|c| ask(c)),

@@ -221,5 +221,5 @@ export class Programs {
 
 /** One permission in words. They come from the engine and stay whole. */
 export function want(app: App, { kind, words, reach }: Permission) {
-  return h("li", { class: `want ${reach}` }, icon(({ write: "file", read: "file", exec: "terminal", net: "link", env: "settings" } as const)[kind] ?? "file"), h("div", {}, h("strong", {}, words[app.language]), h("small", {}, app.t.reach[reach])));
+  return h("li", { class: `want ${reach}` }, icon(({ write: "file", read: "file", exec: "terminal", net: "link", listen: "link", env: "settings", lib: "settings" } as const)[kind] ?? "file"), h("div", {}, h("strong", {}, words[app.language]), h("small", {}, app.t.reach[reach])));
 }

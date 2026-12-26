@@ -18,7 +18,7 @@ Ninguna de las razones de abajo se midió todavía. Son lo que el diseño espera
 **Por qué.** Ningún modelo vio este lenguaje en su entrenamiento. Lo que sabe de otros tiene que servir. Una sintaxis más corta, con signos propios, ahorraría caracteres y costaría errores, y
 cada error es un turno entero.
 
-**A qué se renunció.** El lenguaje no es el más corto posible. Hay varias formas de escribir una misma cosa, y eso no es bueno en código que mantienen personas. Y lo que se parece a Rust hace esperar Rust: faltan los traits, `impl` y `while let`, y
+**A qué se renunció.** El lenguaje no es el más corto posible. Hay varias formas de escribir una misma cosa, y eso no es bueno en código que mantienen personas. Y lo que se parece a Rust hace esperar Rust: faltan los traits, `impl` y los genéricos propios, y
 el mensaje lo tiene que decir.
 
 ## Verificado antes de ejecutarse
@@ -93,8 +93,8 @@ los archivos, un registro ayuda a deshacer el cambio, pero esto no es una base d
 
 ## Sin paquetes
 
-**Decisión.** No hay módulos, imports ni paquetes. Lo que los programas necesitan seguido viene incorporado.
+**Decisión.** No hay paquetes. Lo que los programas necesitan seguido viene incorporado, y `use "lib/a.tanda";` toma otro archivo del mismo proyecto.
 
-**Por qué.** No hay nada que instalar, ninguna versión puede ser la equivocada y un programa es un solo texto. Los nombres de todas las funciones entran en la descripción de la herramienta.
+**Por qué.** No hay nada que instalar, ninguna versión puede ser la equivocada y todo el programa está en el proyecto. Los nombres de todas las funciones entran en la descripción de la herramienta.
 
 **A qué se renunció.** Lo que no viene incorporado no está. Entonces el programa tiene que iniciar otro con `exec`, o usás otro lenguaje.

@@ -1,4 +1,5 @@
 //! Types as the checker sees them, and the small parser for the signatures in `builtins`.
+use crate::open::Kind;
 use std::fmt;
 use std::sync::Arc;
 
@@ -12,6 +13,10 @@ pub enum Type {
     Bytes,
     /// Data whose shape is only known when it runs. A field that is not there is an error, never an empty value.
     Json,
+    /// An address that a library gave, or null. It can be kept, compared with `==` and given back, and nothing else.
+    Ptr,
+    /// Something that the host keeps open, such as a connection. One type for each of `open::KINDS`.
+    Open(Kind),
     /// `0..n`. Accepted wherever `[Int]` is.
     Range,
     List(Box<Type>),
@@ -66,6 +71,8 @@ impl fmt::Display for Type {
             Type::Str => write!(f, "Str"),
             Type::Bytes => write!(f, "Bytes"),
             Type::Json => write!(f, "Json"),
+            Type::Ptr => write!(f, "Ptr"),
+            Type::Open(kind) => write!(f, "{}", kind.name()),
             Type::Range => write!(f, "Range"),
             Type::List(t) => write!(f, "[{t}]"),
             Type::Map(k, v) => write!(f, "{{{k}: {v}}}"),
@@ -155,6 +162,7 @@ pub fn parse(text: &str) -> Type {
         "Str" => return Type::Str,
         "Bytes" => return Type::Bytes,
         "Json" => return Type::Json,
+        "Ptr" => return Type::Ptr,
         "Range" => return Type::Range,
         _ => {}
     }
@@ -174,6 +182,9 @@ pub fn parse(text: &str) -> Type {
     if text.starts_with("Result<") {
         let parts = split(inner(7));
         return Type::Result(boxed(parts[0]), boxed(parts[1]));
+    }
+    if let Some(kind) = Kind::of(text) {
+        return Type::Open(kind);
     }
     let mut letters = text.chars();
     if let (Some(c @ 'A'..='Z'), None) = (letters.next(), letters.next()) {

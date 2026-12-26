@@ -80,7 +80,7 @@ printf '%s\n' \
 - Calls run side by side, so their answers can come in another order. Match them by `id`.
 - `notifications/cancelled` stops a call. No file changes, and there is no answer to it.
 - When its input ends, the server waits for the calls that still run, and ends.
-- Each call has the time limit of `--seconds`, 60 seconds without it.
+- Each call has the time limit of `--seconds`, 60 seconds without it. `--seconds 0` is no limit, and no program can ask for that. A cancelled call ends in any case.
 
 | Code | When |
 |---|---|
@@ -94,4 +94,4 @@ A wrong argument for a tool, such as a missing `code`, is an answer with `isErro
 
 ## What it does not protect from
 
-The server runs with the rights of the user who starts it. `--allow-exec` lets the model start those programs with any arguments, and what they do is not limited. Give names in the option, and leave it out when it is not needed. A program can read every file of the project folder, and its result goes to the model.
+The server runs with the rights of the user who starts it. `--allow-exec` lets the model start those programs with any arguments, and what they do is not limited. `--allow-lib` lets it call code of the system in the server itself, which allows everything and can end the server. Give names in the option, and leave it out when it is not needed. A program can read every file of the project folder, and its result goes to the model.

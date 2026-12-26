@@ -35,6 +35,8 @@ b.log	250
 | Choice between cases | `enum Name { Case, Other(Type, Type) }` |
 | Function | `fn name(a: Type) -> Type { body }` |
 | Test | `test "name" { body }` |
+| Declarations of another file | `use "lib/sizes.tanda";` ([Functions](/functions/#functions-of-another-file)) |
+| Functions of a library | `extern "user32" { fn Name(a: i32) -> i32; }` ([Libraries](/programs-and-network/#libraries-of-the-system)) |
 
 - Declarations may stand anywhere and in any order. A function can be called above the place where it is written.
 - A function does not see the variables of the top level. It sees constants and its own parameters.
@@ -185,7 +187,7 @@ From strong to weak:
 | `x.name` `x.0` `x.method(a)` `f(a)` `x[i]` `x?` | field, part of a tuple, calls, item, value or return |
 | `-x` `!x` | negative, not |
 | `*` `/` `%` | on Int, `/` and `%` cut toward zero |
-| `+` `-` | `+` also joins two texts or two lists |
+| `+` `-` | `+` also joins two texts, two Bytes or two lists |
 | `==` `!=` `<` `<=` `>` `>=` | cannot be chained: write `a < b && b < c` |
 | `&&` | the right side runs only when the left one is true |
 | `\|\|` | the right side runs only when the left one is false |
@@ -357,9 +359,43 @@ negative
 |---|---|
 | `for x in e { ... }` | once for each item |
 | `while condition { ... }` | as long as the condition is true |
+| `while let pattern = e { ... }` | as long as the pattern fits the value, which is worked out again each time |
 | `loop { ... }` | until `break` or `return` |
 
-`for` goes over a list, a range, the characters of a text, the list in a Json, and a map, which gives pairs in the order of insertion. `break` leaves the innermost loop and `continue` starts its next round. Loops have no value and no labels, and there is no `while let`.
+`for` goes over a list, a range, the characters of a text, the list in a Json, and a map, which gives pairs in the order of insertion. `break` leaves the innermost loop and `continue` starts its next round.
+
+With a label they mean a loop further out: `break 'out` leaves the loop that begins with `'out:`, and `continue 'out` starts its next round.
+
+```tanda
+let rows = [[1, 2], [3, -4, 5], [6]];
+let mut good: [[Int]] = [];
+'row: for row in rows {
+  for n in row {
+    if n < 0 { continue 'row; }
+  }
+  good.push(row);
+}
+good
+```
+
+```text output
+[[1,2],[6]]
+```
+
+`break` can give a value to a `loop`, also with a label. All of them become one type, as in `if` and `match`. `for` and `while` have no value, because they may end without a `break`.
+
+```tanda
+let mut n = 1;
+let power = loop {
+  n *= 2;
+  if n > 1000 { break n; }
+};
+power
+```
+
+```text output
+1024
+```
 
 ```tanda
 let mut found = [];
@@ -397,7 +433,8 @@ clamp(12, 0, 10)
 ```
 
 - `x.f(y)` is `f(x, y)` when no method is called `f`. So `12.clamp(0, 10)` works here too.
-- There are no default values, no named arguments, and no functions with the same name and other parameters.
+- The last parameters may have a value, for calls that leave them out: `fn hi(name: Str, times: Int = 2)`. It is a literal, or built from literals and constants, as for `const`.
+- There are no named arguments, and no functions with the same name and other parameters.
 - Parameters cannot change. Write `let mut n = n;` first.
 - Functions may call themselves and each other.
 
@@ -493,7 +530,7 @@ Some forms that people and agents write by habit have only one possible meaning 
 | Written | Read as |
 |---|---|
 | `i64` `usize` `f64` `String` `&str` `Vec<T>` `HashMap<K, V>` | `Int` `Int` `Float` `Str` `Str` `[T]` `{K: V}` |
-| `pub` `use ...;` `move` `ref` `#[derive(...)]` `&x` `&mut x` `*x` | nothing, or the value |
+| `pub` `use std::fs;` `move` `ref` `#[derive(...)]` `&x` `&mut x` `*x` | nothing, or the value |
 | `.iter()` `.into_iter()` `.collect()` `.clone()` `.cloned()` `.to_vec()` `.to_owned()` `.as_str()` | the value itself |
 | `.unwrap()` `.to_string()` `String::from(x)` | the value, or a stop when it is empty; the value as text |
 | `println!` `format!` `vec!` `assert!` `assert_eq!` `panic!` `matches!` | `print`, `f"..."`, a list, `assert`, `assert a == b`, `fail`, a `match` |
@@ -517,4 +554,4 @@ fn main() {
 2 words
 ```
 
-Other forms are refused with a message that has the right one, for example [P007](/error-codes/#p007) for `[f(x) for x in xs]`, `x ? a : b`, `i++`, `a ** b`, `3 as Float` and `while let`.
+Other forms are refused with a message that has the right one, for example [P007](/error-codes/#p007) for `[f(x) for x in xs]`, `x ? a : b`, `i++`, `a ** b` and `3 as Float`.

@@ -80,7 +80,7 @@ printf '%s\n' \
 - Las llamadas se ejecutan en paralelo, así que sus respuestas pueden llegar en otro orden. Relacionalas por su `id`.
 - `notifications/cancelled` detiene una llamada. No cambia ningún archivo, y esa llamada no recibe respuesta.
 - Cuando se termina su entrada, el servidor espera las llamadas que siguen en curso, y termina.
-- Cada llamada tiene el límite de tiempo de `--seconds`; si no se da, 60 segundos.
+- Cada llamada tiene el límite de tiempo de `--seconds`; si no se da, 60 segundos. Con `--seconds 0` no hay límite, y ningún programa lo puede pedir. Una llamada cancelada termina en cualquier caso.
 
 | Código | Cuándo |
 |---|---|
@@ -94,4 +94,4 @@ Un argumento equivocado para una herramienta, como que falte `code`, es una resp
 
 ## De qué no protege
 
-El servidor se ejecuta con los permisos del usuario que lo inicia. `--allow-exec` le permite al modelo iniciar esos programas con cualquier argumento, y lo que hagan no tiene límite. Poné nombres en la opción, y no la uses si no hace falta. Un programa puede leer cualquier archivo de la carpeta del proyecto, y su resultado va al modelo.
+El servidor se ejecuta con los permisos del usuario que lo inicia. `--allow-exec` le permite al modelo iniciar esos programas con cualquier argumento, y lo que hagan no tiene límite. `--allow-lib` le permite llamar a código del sistema dentro del propio servidor, lo que permite todo y puede tirarlo abajo. Poné nombres en la opción, y no la uses si no hace falta. Un programa puede leer cualquier archivo de la carpeta del proyecto, y su resultado va al modelo.

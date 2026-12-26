@@ -18,7 +18,7 @@ None of the reasons below was measured yet. They are what the design expects, an
 **Why.** No model has seen this language in its training. What it knows from others has to work. A shorter syntax with signs of its own would save characters and cost mistakes, and
 each mistake is a whole turn.
 
-**Given up.** The language is not the shortest possible. There are several ways to write one thing, which is not nice in code that people maintain. And what looks like Rust makes one expect Rust: traits, `impl` and `while let` are
+**Given up.** The language is not the shortest possible. There are several ways to write one thing, which is not nice in code that people maintain. And what looks like Rust makes one expect Rust: traits, `impl` and generics of one's own are
 missing, and the message has to say it.
 
 ## Checked before it runs
@@ -93,8 +93,8 @@ being written, a journal helps to take the change back, but this is not a databa
 
 ## No packages
 
-**Decision.** There are no modules, no imports and no packages. What programs need often is built in.
+**Decision.** There are no packages. What programs need often is built in, and `use "lib/a.tanda";` takes in another file of the same project.
 
-**Why.** Nothing has to be installed, no version can be wrong, and a program is one text. The names of all functions fit into the description of the tool.
+**Why.** Nothing has to be installed, no version can be wrong, and all of a program lies in the project. The names of all functions fit into the description of the tool.
 
 **Given up.** What is not built in is not there. Then the program has to start another one with `exec`, or you use another language.

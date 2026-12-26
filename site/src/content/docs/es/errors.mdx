@@ -81,7 +81,7 @@ not a number: http
 8080
 ```
 
-`try` no atrapa `R009`, los límites de tiempo, memoria y profundidad.
+`try` no atrapa `R009`, los límites de tiempo, memoria y llamadas anidadas. Los datos demasiado anidados son `R004`, y `try` sí lo atrapa.
 
 ## Sacar un valor
 
@@ -142,7 +142,7 @@ Los dos sirven al final de un programa que cambia archivos: controlá el resulta
 | `C030`, `C031` | Una variable que no puede cambiar; una capturada |
 | `C040`, `C041` | `match` no cubre todos los casos; un patrón no encaja |
 | `C050` | `break`, `continue` o `return` donde no hay de dónde salir |
-| `C060`, `C061` | Falta `needs`; un efecto dentro de un contrato |
+| `C060`, `C061`, `C062` | Falta `needs`; un efecto dentro de un contrato; una biblioteca dentro de `par_map` |
 | `R001` | Un número fuera de rango, o una división por cero |
 | `R002` | No existe ese elemento o esa clave |
 | `R003` | Los datos no tienen un campo con ese nombre |
@@ -150,9 +150,9 @@ Los dos sirven al final de un programa que cambia archivos: controlá el resulta
 | `R005` | `assert` |
 | `R006`, `R007` | `requires`, `ensures` |
 | `R008` | `fail`, o un `Option` o `Result` vacío |
-| `R009` | Demasiado tiempo, memoria o profundidad |
+| `R009` | Demasiado tiempo o memoria, o demasiadas llamadas anidadas |
 | `R010` | Un archivo |
 | `R011` | El usuario no lo permitió |
-| `R012` | Un programa que se inició |
+| `R012` | Un programa que se inició, o una biblioteca |
 | `R013` | La red |
 | `R014` | Un `edit` que no encaja exactamente en un lugar |

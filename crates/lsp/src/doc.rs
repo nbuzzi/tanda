@@ -355,6 +355,10 @@ impl Doc {
             let detail = show::func_text(f).split_off(f.name.text.len());
             out.push(symbol(&f.name.text, 12, detail, f.span, f.name.span, vec![]));
         }
+        for f in &p.externs {
+            let detail = show::extern_parts(f);
+            out.push(symbol(&f.name.text, 12, format!("({}) -> {}", detail.0.join(", "), detail.1), f.span, f.name.span, vec![]));
+        }
         for t in &p.tests {
             let word = Span { start: t.span.start, end: (t.span.start + 4).min(t.span.end) };
             out.push(symbol(&t.name, 6, "test".into(), t.span, word, vec![]));

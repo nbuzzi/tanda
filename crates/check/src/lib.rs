@@ -6,25 +6,32 @@ mod expr;
 mod pattern;
 mod settle;
 mod typing;
+mod waiting;
 mod wants;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tanda_core::ast::{self, TypeExpr, TypeKind};
 use tanda_core::types::{EnumType, Shape};
-use tanda_core::{builtins, closest, hir, Diag, Span, Type, Value};
+use tanda_core::{builtins, closest, hir, Diag, Extern, Sources, Span, Type, Value};
 use typing::Fun;
 
 /// At most this many messages: what follows is often a result of the first ones.
 const MOST: usize = 10;
 
+/// A program of one file
 pub fn check(program: &ast::Program, source: &str) -> Result<hir::Program, Vec<Diag>> {
+    check_all(program, &Sources::new(source))
+}
+
+/// A program with the files that it uses, as `tanda_syntax::load` read them
+pub fn check_all(program: &ast::Program, sources: &Sources) -> Result<hir::Program, Vec<Diag>> {
     // Expressions nest as deep as the parser allows, and this walks them with calls: more room than a thread has by default.
     std::thread::scope(|scope| {
-        let run = || Cx::new(source).program(program);
+        let run = || Cx::new(sources).program(program);
         match std::thread::Builder::new().stack_size(256 << 20).spawn_scoped(scope, run) {
             Ok(handle) => handle.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
-            Err(_) => Cx::new(source).program(program),
+            Err(_) => Cx::new(sources).program(program),
         }
     })
 }
@@ -33,7 +40,15 @@ pub fn check(program: &ast::Program, source: &str) -> Result<hir::Program, Vec<D
 pub(crate) struct Sig {
     pub name: String,
     pub params: Vec<(String, Type)>,
+    /// The values of the last parameters, for calls that leave them out, and how they are written
+    pub defaults: Vec<(Value, String)>,
     pub result: Type,
+}
+
+/// A function of a library, with the names of its parameters for messages.
+pub(crate) struct Foreign {
+    pub what: Arc<Extern>,
+    pub params: Vec<String>,
 }
 
 enum Named<'a> {
@@ -51,11 +66,15 @@ enum Constant<'a> {
 }
 
 pub(crate) struct Cx<'a> {
+    /// The texts of all files. A `Span` is a place in it.
     pub source: &'a str,
+    pub files: &'a Sources<'a>,
     types: HashMap<&'a str, Named<'a>>,
     consts: HashMap<&'a str, Constant<'a>>,
     pub funcs: HashMap<&'a str, u32>,
     pub sigs: Vec<Sig>,
+    pub externs: HashMap<&'a str, u32>,
+    pub foreign: Vec<Foreign>,
     pub errors: Vec<Diag>,
     /// Unknown names that were already reported
     unknown: HashSet<String>,
@@ -63,20 +82,26 @@ pub(crate) struct Cx<'a> {
     pub f: Fun,
     /// The value of the next expression is not used, so its branches may differ.
     pub discard: bool,
+    /// The label of the loop that is checked next
+    pub label: Option<String>,
 }
 
 impl<'a> Cx<'a> {
-    fn new(source: &'a str) -> Self {
+    fn new(files: &'a Sources<'a>) -> Self {
         Cx {
-            source,
+            source: files.text(),
+            files,
             types: HashMap::new(),
             consts: HashMap::new(),
             funcs: HashMap::new(),
             sigs: vec![],
+            externs: HashMap::new(),
+            foreign: vec![],
             errors: vec![],
             unknown: HashSet::new(),
             f: Fun::default(),
             discard: false,
+            label: None,
         }
     }
 
@@ -97,11 +122,24 @@ impl<'a> Cx<'a> {
                 params.push((name.text.clone(), self.type_of(ty, false)));
             }
             let result = f.result.as_ref().map_or(Type::Unit, |t| self.type_of(t, false));
-            self.sigs.push(Sig { name: f.name.text.clone(), params, result });
+            // How many there are has to be known before the first call is looked at.
+            let defaults = vec![(Value::Unit, "...".into()); f.defaults.len()];
+            self.sigs.push(Sig { name: f.name.text.clone(), params, defaults, result });
         }
         self.check_wants();
         for c in &p.consts {
             self.constant(&c.name.text, c.name.span);
+        }
+        for (i, f) in p.funcs.iter().enumerate() {
+            let needed = f.params.len() - f.defaults.len();
+            for (k, e) in f.defaults.iter().enumerate() {
+                let ty = self.sigs[i].params[needed + k].1.clone();
+                let what = "the value of a parameter";
+                let (value, _) = self.fixed(e, what, |_| Some(ty)).unwrap_or((Value::Unit, Type::Never));
+                let text = self.text(e.span);
+                let text = if text.contains('\n') || text.chars().count() > 40 { "..." } else { text }.to_string();
+                self.sigs[i].defaults[k] = (value, text);
+            }
         }
 
         let mut uses = effects::Uses::default();
@@ -122,7 +160,8 @@ impl<'a> Cx<'a> {
         let needs = self.effects(p, &uses);
 
         if self.errors.is_empty() {
-            return Ok(hir::Program { needs, funcs, main, tests });
+            let externs = self.foreign.into_iter().map(|f| f.what).collect();
+            return Ok(hir::Program { needs, funcs, externs, main, tests });
         }
         // The missing `needs` goes first: its place is the top of the file.
         self.errors.sort_by_key(|d| (d.code != "C060", d.span.start));
@@ -135,11 +174,18 @@ impl<'a> Cx<'a> {
         let mut seen: HashMap<&str, Span> = HashMap::new();
         let names = (p.consts.iter().map(|c| &c.name)).chain(p.structs.iter().map(|s| &s.name));
         let names = names.chain(p.enums.iter().map(|e| &e.name)).chain(p.funcs.iter().map(|f| &f.name));
+        let names = names.chain(p.externs.iter().map(|f| &f.name));
         for name in names {
             if let Some(other) = seen.insert(&name.text, name.span) {
                 let (first, later) = if other.start < name.span.start { (other, name.span) } else { (name.span, other) };
-                let (line, _) = first.place(self.source);
-                self.error("C011", later, format!("{} is defined twice, first in line {line}", name.text));
+                let (line, _) = self.files.place(first);
+                let (at, msg) = match (self.files.other(first), self.files.other(later)) {
+                    // The program itself is what its author can change.
+                    (None, Some(file)) => (first, format!("also in line {} of {file}", self.files.place(later).0)),
+                    (Some(file), _) if !self.files.same_file(first, later) => (later, format!("first in line {line} of {file}")),
+                    _ => (later, format!("first in line {line}")),
+                };
+                self.error("C011", at, format!("{} is defined twice, {msg}", name.text));
             }
         }
         for c in &p.consts {
@@ -147,6 +193,12 @@ impl<'a> Cx<'a> {
         }
         for (i, f) in p.funcs.iter().enumerate() {
             self.funcs.insert(&f.name.text, i as u32);
+        }
+        for (i, f) in p.externs.iter().enumerate() {
+            self.externs.insert(&f.name.text, i as u32);
+            let (params, types) = f.params.iter().map(|(name, ty)| (name.text.clone(), *ty)).unzip();
+            let (lib, name) = (Arc::from(&*f.lib.0), Arc::from(&*f.name.text));
+            self.foreign.push(Foreign { what: Arc::new(Extern { lib, name, params: types, result: f.result, span: f.span }), params });
         }
         let own = p.structs.iter().map(|s| (&s.name, Named::Struct(s))).chain(p.enums.iter().map(|e| (&e.name, Named::Enum(e))));
         for (name, decl) in own {
@@ -282,9 +334,12 @@ impl<'a> Cx<'a> {
                     }
                     None => {
                         let own: Vec<&str> = self.types.keys().copied().collect();
-                        let known =
-                            ["Int", "Float", "Str", "Bool", "Bytes", "Json", "Range", "Option", "Result", "File", "Hit", "Out", "Resp"];
-                        let names: Vec<&str> = own.into_iter().chain(known).collect();
+                        let known = [
+                            "Int", "Float", "Str", "Bool", "Bytes", "Json", "Range", "Ptr", "Option", "Result", "File", "Hit", "Out",
+                            "Resp",
+                        ];
+                        let open = tanda_core::open::KINDS.iter().map(|k| k.name);
+                        let names: Vec<&str> = own.into_iter().chain(known).chain(open).collect();
                         let hint = if name.contains("Set") { "there are no sets, a list with .unique() does that" } else { "" };
                         self.unknown("C010", &format!("no type \"{name}\""), name, t.span, &names, hint);
                         Type::Never
@@ -311,31 +366,37 @@ impl<'a> Cx<'a> {
             Constant::Todo(decl) => *decl,
         };
         self.consts.insert(key, Constant::Open);
+        let ty = |cx: &mut Self| decl.ty.as_ref().map(|ty| cx.type_of(ty, true));
+        let done = self.fixed(&decl.value, "a const", ty).unwrap_or((Value::Unit, Type::Never));
+        self.consts.insert(key, Constant::Done(done.0.clone(), done.1.clone()));
+        Some(done)
+    }
+
+    /// The value of a constant expression, which nobody has to run. `what` it is for the message.
+    fn fixed(&mut self, e: &ast::Expr, what: &str, ty: impl FnOnce(&mut Self) -> Option<Type>) -> Option<(Value, Type)> {
         let outer = std::mem::take(&mut self.f);
         let before = self.errors.len();
         let ret = self.fresh();
         self.enter(typing::Kind::Const, ret);
-        let mut value = match &decl.ty {
+        let mut value = match ty(self) {
             Some(ty) => {
-                let ty = self.type_of(ty, true);
-                let value = self.check(&decl.value, &ty);
+                let value = self.check(e, &ty);
                 hir::Expr { ty, ..value }
             }
-            None => self.expr(&decl.value, None),
+            None => self.expr(e, None),
         };
         self.leave();
         self.close(before);
         self.settle(&mut value, 0);
-        let mut done = (Value::Unit, Type::Never);
+        let mut done = None;
         if self.errors.len() == before {
-            match consts::eval(&value) {
-                Ok(v) => done = (v, value.ty),
-                Err(diag) => self.errors.push(diag),
+            match consts::eval(&value, what).and_then(|v| consts::fits(&v, value.span).map(|()| v)) {
+                Ok(v) => done = Some((v, value.ty)),
+                Err(diag) => self.errors.extend(diag),
             }
         }
         self.f = outer;
-        self.consts.insert(key, Constant::Done(done.0.clone(), done.1.clone()));
-        Some(done)
+        done
     }
 
     pub fn is_constant(&self, name: &str) -> bool {
@@ -417,7 +478,9 @@ impl<'a> Cx<'a> {
     fn main(&mut self, p: &ast::Program) -> hir::Func {
         let mut func = self.body("main", &p.main, p.main.span, None);
         if p.main.stmts.is_empty() && p.main.tail.is_none() {
-            if let Some(&index) = self.funcs.get("main") {
+            // A `main` of another file is a function like any other.
+            let own = |index: &&u32| self.files.other(p.funcs[**index as usize].name.span).is_none();
+            if let Some(&index) = self.funcs.get("main").filter(own) {
                 let sig = &self.sigs[index as usize];
                 if sig.params.is_empty() {
                     let span = p.funcs[index as usize].span;

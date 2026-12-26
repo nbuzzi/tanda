@@ -191,11 +191,12 @@ edit("README.md", "port 8000", "port 8080");
 
 `src/config.ts` sigue diciendo 80.
 
-Tres cosas para saber sobre esto:
+Cuatro cosas para saber sobre esto:
 
 - Antes de que `exec` inicie otro programa se escriben los cambios pendientes, porque ese programa los tiene que ver. Si el tuyo falla después, se deshacen. Lo que hizo el otro programa no.
 - Si alguien cambió un archivo después de que tu programa lo leyó, no se lo pisa: el programa termina con `R010`.
 - `try { }` deshace los cambios hechos adentro cuando falla, y conserva los demás.
+- `save()` escribe todos los cambios hechos hasta ahí, juntos. Es para un programa que sigue mucho tiempo: un error posterior deshace solo lo que vino después. Ver [un programa que se queda](/es/cookbook/#un-programa-que-se-queda).
 
 ## Plan y deshacer
 

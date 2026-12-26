@@ -1,12 +1,12 @@
 ---
 title: Funciones incluidas
-description: Las 170 funciones y métodos incluidos, con sus tipos y lo que tocan.
+description: Las 213 funciones y métodos incluidos, con sus tipos y lo que tocan.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 170. `tanda builtins PALABRA` busca lo mismo en la terminal.
+Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 213. `tanda builtins PALABRA` busca lo mismo en la terminal.
 
 `[T].map(fn(T) -> U) -> [U]` es un método: se llama `xs.map(f)`. `T`, `U`, `K`, `V` y `E` son cualquier tipo. Una función sin punto adelante también se puede llamar como método de su primer argumento: `read(p)` y `p.read()` son lo mismo. Un rango sirve donde sirve una lista de Int.
 
@@ -16,7 +16,7 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 
 | Forma | Toca | Qué hace |
 |---|---|---|
-| <code id="fn-read"><b>read</b>(Str) <i>-&#62;</i> Str</code> | `read` | El texto de un archivo, con `\n` como fin de línea sin importar cuál tenga el archivo. Error R010 si el archivo no está, y R004 si no es UTF-8 o UTF-16 válido: para esos, usá `read_bytes`. Un archivo de más de 100 MB es R009. |
+| <code id="fn-read"><b>read</b>(Str) <i>-&#62;</i> Str</code> | `read` | El texto de un archivo, con `\n` como fin de línea sin importar cuál tenga el archivo. Error R010 si el archivo no está, y R004 si no es UTF-8 o UTF-16 válido: para esos, usá `read_bytes`. Un archivo de más de 100 MB también es R010. |
 | <code id="fn-read_bytes"><b>read_bytes</b>(Str) <i>-&#62;</i> Bytes</code> | `read` | Los bytes de cualquier archivo, sin cambios. Error R010 si el archivo no está. Para comparar archivos alcanza con `read_bytes(path).sha256()`. |
 | <code id="fn-exists"><b>exists</b>(Str) <i>-&#62;</i> Bool</code> | `read` | Dice si en esa ruta hay un archivo o una carpeta. Un enlace cuenta según adónde lleva. Ve lo que el propio programa ya escribió o borró. |
 | <code id="fn-stat"><b>stat</b>(Str) <i>-&#62;</i> File</code> | `read` | Lo que se sabe de un archivo o carpeta: ruta, nombre, extensión sin el punto, tamaño en bytes, segundos desde 1970 de su último cambio y si es una carpeta. El tamaño de una carpeta es 0. Error R010 si no está. |
@@ -32,6 +32,8 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-remove_all"><b>remove_all</b>(Str) <i>-&#62;</i> Int</code> | `write` | Borra una carpeta con todo lo que tiene, también lo que git ignora, y dice cuántos archivos eran. Error R010 si no está. |
 | <code id="fn-rename"><b>rename</b>(Str, Str)</code> | `write` | Mueve un archivo o una carpeta a otra ruta, y crea las carpetas que falten ahí. Error R010 si en la ruta nueva ya hay algo. |
 | <code id="fn-copy"><b>copy</b>(Str, Str)</code> | `write` | Copia un archivo. Si en la ruta nueva ya hay uno, lo reemplaza, y crea las carpetas que falten. No copia carpetas enteras: recorré `files(...)`. |
+| <code id="fn-save"><b>save</b>()</code> | `read` | Escribe todos los cambios de archivos hechos hasta ahí, juntos, para un programa que sigue mucho tiempo. Si falla, no se escribió nada. Un error posterior deshace solo lo que vino después, también dentro de `try`, y `tanda undo` deshace un `save()` por vez. En un plan y en un test no escribe nada. Dentro de `par_map` es error R011. |
+| <code id="fn-clock"><b>clock</b>() <i>-&#62;</i> Float</code> | `read` | Segundos en un reloj que nunca retrocede, para medir: `let start = clock();`, y después `clock() - start`. Un solo valor no dice nada, porque no está fijado desde dónde cuenta el reloj. Para la fecha está `now()`. |
 
 ## Programas, red y entorno
 
@@ -40,11 +42,17 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-exec"><b>exec</b>(Str, [Str]) <i>-&#62;</i> Out</code> | `exec` | Ejecuta un programa y da su código de salida, su salida y sus errores. Error R012 si el código no es 0, con lo que dijo el programa, o si el programa no existe. No hay shell, así que cada argumento llega tal cual: `exec("git", ["log", "-1", "--format=%s"]).out.trim()`. |
 | <code id="fn-try_exec"><b>try_exec</b>(Str, [Str]) <i>-&#62;</i> Out</code> | `exec` | Como `exec`, pero un código distinto de 0 no es un error: mirá `.code`. Si el programa no existe, sigue siendo error R012. |
 | <code id="fn-exec_in"><b>exec_in</b>(Str, [Str], Str) <i>-&#62;</i> Out</code> | `exec` | Como `exec`, y le da al programa un texto como entrada: `exec_in("sort", ["-u"], "b\na\n").out`. |
-| <code id="fn-get"><b>get</b>(Str) <i>-&#62;</i> Resp</code> | `net` | Pide una dirección con HTTP GET. Error R013 si no hay conexión en 30 segundos, si el estado es 400 o más y después de 10 redirecciones; error R004 si la respuesta no es texto. Los nombres de `headers` van en minúsculas: `get(url).headers["content-type"]`. |
+| <code id="fn-get"><b>get</b>(Str) <i>-&#62;</i> Resp</code> | `net` | Pide una dirección con HTTP GET. Error R013 si no hay conexión en 30 segundos, si el estado es 400 o más, después de 10 redirecciones, y si la respuesta no es texto. Los nombres de `headers` van en minúsculas: `get(url).headers["content-type"]`. |
 | <code id="fn-post"><b>post</b>(Str, Str, &#123;Str: Str&#125;) <i>-&#62;</i> Resp</code> | `net` | Envía un texto con HTTP POST y estos encabezados. Sin `content-type` va como texto común, así que JSON lo necesita: `post(url, data.to_json(), {"content-type": "application/json"})`. Los errores son los de `get`. En un plan se rechaza, y nada lo puede deshacer. |
+| <code id="fn-request"><b>request</b>(Str, Str, Str, &#123;Str: Str&#125;) <i>-&#62;</i> Resp</code> | `net` | Envía un pedido con uno de los métodos GET, HEAD, POST, PUT, PATCH, DELETE y OPTIONS, escritos así; otro es error R013. `""` es sin cuerpo y `{:}` sin encabezados. Cualquier estado es una respuesta, también 404 y 500: `request("HEAD", url, "", {:}).status == 404`. Solo son error R013 que no haya conexión, que no haya respuesta en 30 segundos, más de 10 redirecciones, y una respuesta rota, que no es texto o de más de 100 MB. Un cuerpo sin `content-type` va como texto común. En un plan solo funcionan GET, HEAD y OPTIONS. |
+| <code id="fn-connect"><b>connect</b>(Str) <i>-&#62;</i> Tcp</code> | `net` | Se conecta a un host y puerto: `connect("example.com:80")`, `connect("[::1]:80")`. Lo intenta 30 segundos como máximo. Error R013 si nadie responde. No hay cifrado. |
+| <code id="fn-listen"><b>listen</b>(Str) <i>-&#62;</i> Listener</code> | `listen` | Espera conexiones en un puerto. `listen("8080")` es solo para programas de esta computadora, y `listen("0.0.0.0:8080")` para todos los que llegan a ella (`[::]:8080` para IPv6). Con `"0"` el sistema elige un puerto libre, y `l.port()` lo dice. |
+| <code id="fn-udp"><b>udp</b>() <i>-&#62;</i> Udp</code> | `read` | Algo que envía paquetes con `send_to`. Solo recibe de aquellos a quienes les envió. Si el primer paquete va a esta computadora, solo llega a esta computadora. |
+| <code id="fn-listen_udp"><b>listen_udp</b>(Str) <i>-&#62;</i> Udp</code> | `listen` | Recibe paquetes de cualquiera, en un lugar escrito como en `listen`. |
 | <code id="fn-env"><b>env</b>(Str) <i>-&#62;</i> Option&#60;Str&#62;</code> | `env` | El valor de una variable del entorno, o None si no está definida. Una variable definida y vacía es `Some("")`. |
 | <code id="fn-args"><b>args</b>() <i>-&#62;</i> [Str]</code> | `read` | Los textos que van después de `--` en la línea de comandos: con `tanda p.tanda -- a.csv 10`, `args()` da `["a.csv", "10"]`. Sin ellos es una lista vacía, y siempre lo es en la herramienta del servidor MCP. Un número se lee con `args()[1].int()`. |
-| <code id="fn-stdin"><b>stdin</b>() <i>-&#62;</i> Str</code> | `read` | El texto de la entrada estándar, completo: `git log \| tanda p.tanda`. Si lo pedís otra vez, es el mismo texto. Error R010 si no llega nada por un pipe, si el programa mismo vino por la entrada estándar (`tanda -`), en los tests, y en la herramienta del servidor MCP. |
+| <code id="fn-stdin"><b>stdin</b>() <i>-&#62;</i> Str</code> | `read` | El texto de la entrada estándar, completo: `git log \| tanda p.tanda`. Si lo pedís otra vez, es el mismo texto. Error R010 si no llega nada por un pipe, si el programa mismo vino por la entrada estándar (`tanda -`), en los tests, en la herramienta del servidor MCP, y si tiene más de 100 MB. |
+| <code id="fn-wait"><b>wait</b>(Float)</code> | `read` | No hace nada durante esa cantidad de segundos: `wait(0.5)`. Entre dos miradas a algo que cambia, le deja la computadora a los demás. Cuenta para el límite de tiempo, así que un programa que se queda necesita la opción `--seconds 0`. Un tiempo negativo es error R001. |
 
 ## En todas partes
 
@@ -53,7 +61,7 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-print"><b>print</b>(T)</code> | Muestra un valor en una línea antes del resultado. Acepta cualquier tipo, pero un solo argumento: `print(f"{name}: {size}")`. None se muestra como `None`, y las listas y registros, como JSON. |
 | <code id="fn-fail"><b>fail</b>(Str) <i>-&#62;</i> !</code> | Detiene el programa con error R008 y este mensaje, y no cambia ningún archivo. Va donde se espera un valor de cualquier tipo, por ejemplo en una rama de `match`. Dentro de `try`, el mensaje pasa a ser el `Err`. |
 | <code id="fn-min"><b>min</b>(T, T) <i>-&#62;</i> T</code> | El menor de dos valores que tienen orden: números, textos, Bool, y tuplas y listas de estos. `min(3, 8)` da `3`. Para una lista está `xs.min()`. |
-| <code id="fn-max"><b>max</b>(T, T) <i>-&#62;</i> T</code> | El mayor de dos valores que tienen orden. `max("a", "b")` da `"b"`. Para una lista está `xs.max()`. |
+| <code id="fn-max"><b>max</b>(T, T) <i>-&#62;</i> T</code> | El mayor de dos valores que tienen orden. `max("a", "b")` da `"b"`. De `NaN` y un número da `NaN`, y `min` da el número. Para una lista está `xs.max()`. |
 | <code id="fn-str"><b>str</b>(T) <i>-&#62;</i> Str</code> | Cualquier valor como texto: un Str tal cual, una lista o un registro como JSON en una línea. `str(2.0)` da `"2.0"` y `str([1, 2])` da `"[1,2]"`. Un f-string hace lo mismo: `f"{x}"`. |
 | <code id="fn-now"><b>now</b>() <i>-&#62;</i> Int</code> | La hora en segundos enteros desde el comienzo de 1970 en UTC. `now() - f.modified` es la edad de un archivo. |
 | <code id="fn-date"><b>date</b>(Int) <i>-&#62;</i> Str</code> | Los segundos desde 1970 como fecha en UTC. `date(0)` da `"1970-01-01T00:00:00Z"`, y `date(0)[..10]` da `"1970-01-01"`. Fuera de los años 0 a 9999 es error R001. |
@@ -96,9 +104,10 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-str-sha256">Str.<b>sha256</b>() <i>-&#62;</i> Str</code> | El SHA-256 del texto en UTF-8, en hexadecimal con minúsculas. `"a".sha256()[..8]` da `"ca978112"`. |
 | <code id="fn-str-base64">Str.<b>base64</b>() <i>-&#62;</i> Str</code> | El texto en UTF-8 como Base64. `"hi".base64()` da `"aGk="`. |
 | <code id="fn-str-unbase64">Str.<b>unbase64</b>() <i>-&#62;</i> Bytes</code> | Los bytes que hay detrás de un texto en Base64. También lee la forma para direcciones, con `-` y `_`, y un texto sin `=` al final. Cualquier otra cosa es error R004. `"aGk=".unbase64().text()` da `"hi"`. |
+| <code id="fn-str-unhex">Str.<b>unhex</b>() <i>-&#62;</i> Bytes</code> | Los bytes que hay detrás de un texto en hexadecimal, con 2 dígitos por cada uno, en minúscula o mayúscula. Los espacios y saltos de línea entre bytes se saltean. `"6869".unhex().text()` da `"hi"`. Cualquier otra cosa es error R004, también un `0x` al principio. |
 | <code id="fn-str-json">Str.<b>json</b>() <i>-&#62;</i> T</code> | Lee JSON como el tipo que le pidas, o como Json. `"[1, 2]".json::<[Int]>()` da `[1, 2]`. Un campo que falta, un valor de otra clase y un texto que no es JSON son error R004, con la ruta o la línea. Los campos que el tipo no tiene se ignoran. Los comentarios, una coma al final y una clave repetida se rechazan. |
 | <code id="fn-str-jsonl">Str.<b>jsonl</b>() <i>-&#62;</i> [T]</code> | Lee un valor JSON de cada línea y saltea las vacías. `"1\n\n2\n".jsonl::<Int>()` da `[1, 2]`. Error R004 con el número de la línea. Un texto vacío da una lista vacía. |
-| <code id="fn-str-yaml">Str.<b>yaml</b>() <i>-&#62;</i> T</code> | Lee un documento YAML 1.2, como un tipo o como Json. Ahí `no`, `007` y las fechas son texto, y no otros valores. Funcionan las anclas y `<<`; un segundo documento es error R004. Un texto vacío es null. |
+| <code id="fn-str-yaml">Str.<b>yaml</b>() <i>-&#62;</i> T</code> | Lee un documento YAML 1.2, como un tipo o como Json. Ahí `no`, `007` y las fechas son texto, y no otros valores. Funcionan las anclas y `<<`; un segundo documento, más de 256 niveles y más de 10 millones de valores son error R004. Un texto vacío es null. |
 | <code id="fn-str-toml">Str.<b>toml</b>() <i>-&#62;</i> T</code> | Lee TOML, como un tipo o como Json. Las fechas pasan a texto. `"port = 80".toml().port.int()` da `80`. Para cambiar un valor y conservar los comentarios del archivo, usá `edit`. |
 | <code id="fn-str-csv">Str.<b>csv</b>() <i>-&#62;</i> [T]</code> | Lee CSV con comas y encabezado. Sin un tipo, cada fila es un mapa de textos: `"a,b\n1,2\n".csv()[0]["b"]` da `"2"`. Con `csv::<Row>()`, cada campo se lee como el tipo del campo de ese nombre, y uno vacío es None o `""`. Error R004 si una fila tiene otra cantidad de campos, falta una columna o un valor no corresponde. Un texto vacío da una lista vacía. |
 
@@ -109,6 +118,16 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-int-abs">Int.<b>abs</b>() <i>-&#62;</i> Int</code> | El número sin su signo. `(-3).abs()` da `3`. Sin los paréntesis, `-3.abs()` da `-3`, porque el método va antes que el signo. |
 | <code id="fn-int-pow">Int.<b>pow</b>(Int) <i>-&#62;</i> Int</code> | El número elevado a una potencia. `2.pow(10)` da `1024`. Una potencia negativa, o un resultado que no entra en 64 bits, es error R001. |
 | <code id="fn-int-float">Int.<b>float</b>() <i>-&#62;</i> Float</code> | El mismo número como Float. `3.float()` da `3.0`. Casi nunca hace falta, porque un Int pasa a Float al lado de otro Float. |
+| <code id="fn-int-bit_and">Int.<b>bit_and</b>(Int) <i>-&#62;</i> Int</code> | Los bits que tienen los dos números. `0b1100.bit_and(0b1010)` da `8`, y `flags.bit_and(4) != 0` pregunta por un solo indicador. No hay un operador `&` para esto. |
+| <code id="fn-int-bit_or">Int.<b>bit_or</b>(Int) <i>-&#62;</i> Int</code> | Los bits que tiene al menos uno de los números. `0b1100.bit_or(0b1010)` da `14`. |
+| <code id="fn-int-bit_xor">Int.<b>bit_xor</b>(Int) <i>-&#62;</i> Int</code> | Los bits que tiene solo uno de los números. `0b1100.bit_xor(0b1010)` da `6`. |
+| <code id="fn-int-bit_not">Int.<b>bit_not</b>() <i>-&#62;</i> Int</code> | Cada uno de los 64 bits al revés, que es `-x - 1`. `0.bit_not()` da `-1`. Para quedarse en 32 bits: `x.bit_xor(0xffffffff)`. |
+| <code id="fn-int-shl">Int.<b>shl</b>(Int) <i>-&#62;</i> Int</code> | Corre los bits a la izquierda de 0 a 63 lugares, que es `x * 2.pow(n)`. `1.shl(10)` da `1024`. Un resultado que no entra en 64 bits es error R001, y también otra cantidad de lugares. `x.wrapping_mul(1.shl(n))` descarta los bits de arriba. |
+| <code id="fn-int-shr">Int.<b>shr</b>(Int) <i>-&#62;</i> Int</code> | Corre los bits a la derecha de 0 a 63 lugares y conserva el signo, así que divide y redondea hacia abajo. `1000.shr(3)` da `125` y `(-5).shr(1)` da `-3`. Para que entren ceros por la izquierda, `x.shr(1).bit_and(0x7fffffffffffffff)` corre 1 lugar. Error R001 con otra cantidad de lugares. |
+| <code id="fn-int-wrapping_add">Int.<b>wrapping_add</b>(Int) <i>-&#62;</i> Int</code> | La suma sin los bits que pasan de 64, para hashes y sumas de control, donde `+` sería error R001. `0x7fffffffffffffff.wrapping_add(1)` da `-9223372036854775808`. Una resta es `x.wrapping_add(-y)`. |
+| <code id="fn-int-wrapping_mul">Int.<b>wrapping_mul</b>(Int) <i>-&#62;</i> Int</code> | El producto sin los bits que pasan de 64, para hashes. Un paso de FNV-1a es `h.bit_xor(b).wrapping_mul(0x100000001b3)`. |
+| <code id="fn-int-bytes_be">Int.<b>bytes_be</b>(Int) <i>-&#62;</i> Bytes</code> | `n.bytes_be(size)` escribe el número en 1 a 8 bytes, con la parte más grande primero. `258.bytes_be(2).hex()` da `"0102"`. Un número negativo se escribe en complemento a dos: `(-1).bytes_be(2).hex()` da `"ffff"`, que `int_be` lee como `65535`. Error R001 si no entra. Las partes de un archivo se unen con `+`. |
+| <code id="fn-int-bytes_le">Int.<b>bytes_le</b>(Int) <i>-&#62;</i> Bytes</code> | Como `bytes_be`, con la parte más chica primero. `258.bytes_le(4).hex()` da `"02010000"`. |
 
 ## Float
 
@@ -118,8 +137,15 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-float-sqrt">Float.<b>sqrt</b>() <i>-&#62;</i> Float</code> | La raíz cuadrada. `9.0.sqrt()` da `3.0`. La de un número negativo es `NaN`, y no un error. |
 | <code id="fn-float-pow">Float.<b>pow</b>(Float) <i>-&#62;</i> Float</code> | El número elevado a una potencia, que puede tener decimales. `9.0.pow(0.5)` da `3.0`. Un resultado demasiado grande es `inf`. |
 | <code id="fn-float-sin">Float.<b>sin</b>() <i>-&#62;</i> Float</code> | El seno de un ángulo en radianes: `1.0.sin()` da `0.8414709848078965`. Desde grados: `(a * 3.141592653589793 / 180).sin()`. El de `inf` es `NaN`, y no un error. El resultado tiene los mismos dígitos en todos los sistemas. |
-| <code id="fn-float-cos">Float.<b>cos</b>() <i>-&#62;</i> Float</code> | El coseno de un ángulo en radianes. `0.0.cos()` da `1.0`. Como en `sin`, el de `inf` es `NaN`, y los dígitos son los mismos en todos los sistemas. La tangente es `x.sin() / x.cos()`. |
+| <code id="fn-float-cos">Float.<b>cos</b>() <i>-&#62;</i> Float</code> | El coseno de un ángulo en radianes. `0.0.cos()` da `1.0`. Como en `sin`, el de `inf` es `NaN`, y los dígitos son los mismos en todos los sistemas. |
+| <code id="fn-float-tan">Float.<b>tan</b>() <i>-&#62;</i> Float</code> | La tangente de un ángulo en radianes. `1.0.tan()` da `1.5574077246549023`. Como en `sin`, la de `inf` es `NaN`, y los dígitos son los mismos en todos los sistemas. |
 | <code id="fn-float-atan2">Float.<b>atan2</b>(Float) <i>-&#62;</i> Float</code> | El ángulo desde el centro hasta el punto (x, y) en radianes, de -pi a pi, con y antes del punto: `1.0.atan2(-1.0)` da `2.356194490192345`, que son 135 grados. No se divide nada, así que x puede ser 0. El arco tangente de un solo número es `x.atan2(1.0)`. Los dígitos son los mismos en todos los sistemas. |
+| <code id="fn-float-ln">Float.<b>ln</b>() <i>-&#62;</i> Float</code> | El logaritmo natural. `2.0.ln()` da `0.6931471805599453`. El de 0 es `-inf` y el de un número negativo es `NaN`, sin error. Con otra base: `x.ln() / b.ln()`. Los dígitos son los mismos en todos los sistemas. |
+| <code id="fn-float-log2">Float.<b>log2</b>() <i>-&#62;</i> Float</code> | El logaritmo en base 2. `8.0.log2()` da `3.0`, y es exacto para toda potencia de 2. En lo demás, como `ln`. |
+| <code id="fn-float-log10">Float.<b>log10</b>() <i>-&#62;</i> Float</code> | El logaritmo en base 10. `1000.0.log10()` da `3.0`, exacto para las potencias de 10 hasta 10^22. En lo demás, como `ln`. |
+| <code id="fn-float-exp">Float.<b>exp</b>() <i>-&#62;</i> Float</code> | El número e elevado a esta potencia. `1.0.exp()` da `2.718281828459045`. Un resultado demasiado grande es `inf`. Los dígitos son los mismos en todos los sistemas. |
+| <code id="fn-float-bytes_be">Float.<b>bytes_be</b>(Int) <i>-&#62;</i> Bytes</code> | `x.bytes_be(size)` escribe el número en 4 u 8 bytes, como dice IEEE 754, con el signo primero. `1.5.bytes_be(4).hex()` da `"3fc00000"`. En 4 bytes es el número más cercano que entra en ellos. Error R001 si es demasiado grande para ellos, R004 con otro tamaño. |
+| <code id="fn-float-bytes_le">Float.<b>bytes_le</b>(Int) <i>-&#62;</i> Bytes</code> | Como `bytes_be`, en el otro orden. `1.5.bytes_le(4).hex()` da `"0000c03f"`. |
 | <code id="fn-float-floor">Float.<b>floor</b>() <i>-&#62;</i> Int</code> | Hacia abajo, a un número entero. `(-1.5).floor()` da `-2`. Error R001 con `NaN` y con lo que no entra en un Int. |
 | <code id="fn-float-ceil">Float.<b>ceil</b>() <i>-&#62;</i> Int</code> | Hacia arriba, a un número entero. `1.2.ceil()` da `2`. Error R001 como en `floor`. |
 | <code id="fn-float-round">Float.<b>round</b>() <i>-&#62;</i> Int</code> | Al número entero más cercano, y desde la mitad hacia afuera del cero. `2.5.round()` da `3` y `(-2.5).round()` da `-3`. Para decimales, usá `fixed` o `f"{x:.2}"`. Error R001 como en `floor`. |
@@ -134,10 +160,12 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-bytes-sha256">Bytes.<b>sha256</b>() <i>-&#62;</i> Str</code> | El SHA-256 en hexadecimal, 64 letras minúsculas y dígitos. De un archivo: `read_bytes(path).sha256()`. |
 | <code id="fn-bytes-base64">Bytes.<b>base64</b>() <i>-&#62;</i> Str</code> | Los bytes en Base64 con el alfabeto habitual, con `=` al final. `"hi".bytes().base64()` da `"aGk="`. |
 | <code id="fn-bytes-get">Bytes.<b>get</b>(Int) <i>-&#62;</i> Option&#60;Int&#62;</code> | El byte de esa posición como un Int de 0 a 255, o None si no está. Las posiciones empiezan en 0. `"hi".bytes().get(0)` da `Some(104)`. |
-| <code id="fn-bytes-list">Bytes.<b>list</b>() <i>-&#62;</i> [Int]</code> | Cada byte como un Int de 0 a 255. `"hi".bytes().list()` da `[104, 105]`. Error R009 con más de 10 millones de bytes. |
+| <code id="fn-bytes-list">Bytes.<b>list</b>() <i>-&#62;</i> [Int]</code> | Cada byte como un Int de 0 a 255. `"hi".bytes().list()` da `[104, 105]`. Error R004 con más de 10 millones de bytes. |
 | <code id="fn-bytes-hex">Bytes.<b>hex</b>() <i>-&#62;</i> Str</code> | Los bytes en hexadecimal, con 2 letras minúsculas o dígitos por cada uno. `"hi".bytes().hex()` da `"6869"`. |
 | <code id="fn-bytes-int_be">Bytes.<b>int_be</b>(Int, Int) <i>-&#62;</i> Int</code> | `b.int_be(at, size)` lee el número sin signo que hay en `size` bytes, de 1 a 8, desde la posición `at`, con la parte más grande primero. `"AQI=".unbase64().int_be(0, 2)` da `258`. Error R002 si se pasa del final, R001 si 8 bytes son más de lo que entra en un Int. |
 | <code id="fn-bytes-int_le">Bytes.<b>int_le</b>(Int, Int) <i>-&#62;</i> Int</code> | Como `int_be`, con la parte más chica primero. `"AQI=".unbase64().int_le(0, 2)` da `513`. |
+| <code id="fn-bytes-float_be">Bytes.<b>float_be</b>(Int, Int) <i>-&#62;</i> Float</code> | `b.float_be(at, size)` lee el Float que hay en 4 u 8 bytes desde la posición `at`, con el signo primero. `"3fc00000".unhex().float_be(0, 4)` da `1.5`. Error R002 si pasa el final, R004 con otro tamaño. |
+| <code id="fn-bytes-float_le">Bytes.<b>float_le</b>(Int, Int) <i>-&#62;</i> Float</code> | Como `float_be`, en el otro orden. `"0000c03f".unhex().float_le(0, 4)` da `1.5`. |
 
 ## Json
 
@@ -171,9 +199,10 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-list-take">[T].<b>take</b>(Int) <i>-&#62;</i> [T]</code> | Los primeros elementos, como máximo esta cantidad. `[1, 2, 3].take(2)` da `[1, 2]`. Si pedís más de los que hay, son todos; un número negativo es error R002. |
 | <code id="fn-list-skip">[T].<b>skip</b>(Int) <i>-&#62;</i> [T]</code> | Todos menos los primeros. `[1, 2, 3].skip(1)` da `[2, 3]`. Si salteás más de los que hay, la lista queda vacía; un número negativo es error R002. |
 | <code id="fn-list-rev">[T].<b>rev</b>() <i>-&#62;</i> [T]</code> | Una copia en el orden contrario. `[1, 2, 3].rev()` da `[3, 2, 1]`. |
-| <code id="fn-list-sort">[T].<b>sort</b>() <i>-&#62;</i> [T]</code> | Una copia ordenada de menor a mayor; la lista en sí no cambia. Sirve para números, textos, Bool, y tuplas y listas de estos. Para registros usá `sort_by`, y para el orden contrario agregá `.rev()`. |
+| <code id="fn-list-sort">[T].<b>sort</b>() <i>-&#62;</i> [T]</code> | Una copia ordenada de menor a mayor; la lista en sí no cambia. Sirve para números, textos, Bool, y tuplas y listas de estos. Para registros usá `sort_by`, y para el orden contrario agregá `.rev()`. `NaN` va después de cualquier otro Float. |
 | <code id="fn-list-unique">[T].<b>unique</b>() <i>-&#62;</i> [T]</code> | Sin elementos repetidos; queda el primero de cada uno, en su lugar. `[2, 1, 2].unique()` da `[2, 1]`. La lista no necesita estar ordenada. |
 | <code id="fn-list-flatten">[[T]].<b>flatten</b>() <i>-&#62;</i> [T]</code> | Los elementos de las listas que hay en una lista, un solo nivel. `[[1], [2, 3], [4]].flatten()` da `[1, 2, 3, 4]`. |
+| <code id="fn-list-bytes">[Int].<b>bytes</b>() <i>-&#62;</i> Bytes</code> | Bytes a partir de una lista de números de 0 a 255. `[104, 105].bytes().text()` da `"hi"`. Otro número es error R001. Para empezar con Bytes vacíos: `"".bytes()`. |
 | <code id="fn-list-join">[Str].<b>join</b>(Str) <i>-&#62;</i> Str</code> | Un texto a partir de varios, con un separador entre ellos. `["a", "b"].join(", ")` da `"a, b"`. De una lista vacía es `""`. Para números, primero `.map(\|n\| str(n))`. |
 | <code id="fn-list-sum">[T].<b>sum</b>() <i>-&#62;</i> T</code> | La suma de los elementos. `[1, 2, 3].sum()` da `6`, y 0 si la lista está vacía. Una suma que no entra en un Int es error R001. De un campo: `rows.map(\|r\| r.size).sum()`. |
 | <code id="fn-list-min">[T].<b>min</b>() <i>-&#62;</i> Option&#60;T&#62;</code> | El elemento más chico, o None si la lista está vacía. `[3, 1, 2].min()` da `Some(1)`. |
@@ -242,6 +271,40 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-result-err">Result&#60;T, E&#62;.<b>err</b>() <i>-&#62;</i> Option&#60;E&#62;</code> | El motivo de `Err` como Option, y None si es `Ok`. Después de `try` es el mensaje: `(try { fail("no") }).err()` da `Some("no")`. |
 | <code id="fn-result-map">Result&#60;T, E&#62;.<b>map</b>(fn(T) <i>-&#62;</i> U) <i>-&#62;</i> Result&#60;U, E&#62;</code> | Cambia el valor de `Ok`, y deja `Err` como está. `(try { "4".int() }).map(\|n\| n * 2)` da `Ok(8)`. |
 
+## Conexiones: Tcp
+
+| Forma | Toca | Qué hace |
+|---|---|---|
+| <code id="fn-tcp-read">Tcp.<b>read</b>(Int) <i>-&#62;</i> Bytes</code> | `read` | Espera hasta que llegue algo y da como máximo esta cantidad de bytes. Vacío significa que el otro lado terminó. Las partes no tienen que ver con cómo se envió: leé hasta tener lo que necesitás. |
+| <code id="fn-tcp-read_line">Tcp.<b>read_line</b>() <i>-&#62;</i> Option&#60;Str&#62;</code> | `read` | La próxima línea sin su final, o None cuando no vienen más. Error R013 si una línea tiene más de 1 MB, y después sigue la próxima. Para un tiempo propio, preguntá antes con `wait_line`. |
+| <code id="fn-tcp-write">Tcp.<b>write</b>(T)</code> | `read` | Envía todo un texto o Bytes, y espera si el otro lado es lento. No agrega un fin de línea. |
+| <code id="fn-tcp-wait">Tcp.<b>wait</b>(Float) <i>-&#62;</i> Bool</code> | `read` | Espera como máximo estos segundos, y dice si `read` tiene algo que hacer: llegó algo, o el otro lado terminó. No es un error que se acabe el tiempo. |
+| <code id="fn-tcp-wait_line">Tcp.<b>wait_line</b>(Float) <i>-&#62;</i> Bool</code> | `read` | Espera como máximo estos segundos una línea entera, y dice si `read_line` puede seguir sin esperar. El otro lado puede enviar una línea en muchas partes chicas, y este es el tiempo para todas. |
+
+## Esperar conexiones: Listener
+
+| Forma | Toca | Qué hace |
+|---|---|---|
+| <code id="fn-listener-accept">Listener.<b>accept</b>() <i>-&#62;</i> Tcp</code> | `read` | Espera la próxima conexión. Para un tiempo propio, preguntá antes con `wait`. Con 1000 cosas abiertas espera un segundo a que haya lugar, y después es el error R013, que `try` atrapa. |
+| <code id="fn-listener-wait">Listener.<b>wait</b>(Float) <i>-&#62;</i> Bool</code> | `read` | Espera como máximo estos segundos, y dice si hay una conexión para aceptar. |
+| <code id="fn-listener-port">Listener.<b>port</b>() <i>-&#62;</i> Int</code> | `read` | Su puerto, también cuando lo eligió el sistema. |
+
+## Paquetes: Udp
+
+| Forma | Toca | Qué hace |
+|---|---|---|
+| <code id="fn-udp-send_to">Udp.<b>send_to</b>(Str, T)</code> | `net` | Envía un texto o Bytes como un paquete de hasta 65507 bytes: `u.send_to("example.com:53", data)`. Se puede perder, y nadie avisa. |
+| <code id="fn-udp-receive">Udp.<b>receive</b>() <i>-&#62;</i> (Str, Bytes)</code> | `read` | Espera un paquete y da la dirección de quien lo envió y lo que trae: `let (from, data) = u.receive();`. |
+| <code id="fn-udp-reply">Udp.<b>reply</b>(Str, T)</code> | `read` | Envía un paquete de vuelta a una dirección que dio `receive` del mismo Udp. |
+| <code id="fn-udp-wait">Udp.<b>wait</b>(Float) <i>-&#62;</i> Bool</code> | `read` | Espera como máximo estos segundos, y dice si hay un paquete. |
+| <code id="fn-udp-port">Udp.<b>port</b>() <i>-&#62;</i> Int</code> | `read` | Su puerto. Uno de `udp()` tiene puerto después de su primer paquete. |
+
+## Todo lo que queda abierto: Tcp, Listener, Udp
+
+| Forma | Toca | Qué hace |
+|---|---|---|
+| <code id="fn-open-close">T.<b>close</b>()</code> | `read` | Lo cierra, para todas las copias del valor. Cerrarlo otra vez no hace nada, y usarlo después es error R010, también para quien lo esté esperando en otro hilo. Lo que sigue abierto se cierra cuando termina el programa, también si termina con un error. |
+
 ## Registros que devuelven
 
 Son registros comunes, con nombre.
@@ -288,5 +351,9 @@ Estos nombres se aceptan y significan la función que está al lado.
 | `items` | `pairs` |
 | `split_whitespace` | `words` |
 | `sort_by_key` | `sort_by` |
+| `sleep` | `wait` |
+| `bitand` | `bit_and` |
+| `bitor` | `bit_or` |
+| `bitxor` | `bit_xor` |
 
 Estos métodos de otros lenguajes se aceptan y no hacen nada, porque los valores se copian cuando hace falta: `iter`, `into_iter`, `iter_mut`, `collect`, `clone`, `cloned`, `copied`, `to_vec`, `to_owned`, `as_str`, `to_string_lossy`.

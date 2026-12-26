@@ -11,14 +11,13 @@ Pasarse de uno de estos detiene el programa con R009, y no cambia ningún archiv
 
 | Qué | Límite |
 |---|---|
-| Tiempo de una ejecución, con los programas que inicia y sus pedidos | 60 segundos, o `--seconds N` |
+| Tiempo de una ejecución, con los programas que inicia y sus pedidos | 60 segundos, o `--seconds N`; con `--seconds 0` no hay |
 | Pasos | ninguno, o `--steps N` |
-| Elementos de una lista o un mapa | 10 000 000 |
+| Elementos de una lista o un mapa que arma el programa | 10 000 000 |
 | Texto o datos en un valor | 256 MB |
 | Llamadas unas dentro de otras | 1000 |
-| Un archivo que se lee | 100 MB |
-| Datos dentro de datos, en JSON, YAML y TOML | 256 niveles |
 | Líneas que encuentra `search` | 10 000 |
+| Conexiones y otras cosas abiertas a la vez | 1000 |
 
 Solo el tiempo y los pasos tienen una opción.
 
@@ -45,6 +44,19 @@ fn down(n: Int) -> Int { down(n + 1) }
 
 Para más profundidad, usá `loop`, `while` o una lista como pila. Para un árbol grande de archivos, hacé más estrecho el glob o la regex de `search`, o recorré `files(...)` de a uno.
 
+## Datos
+
+`try` atrapa los errores de esta tabla, así que lo que manda otro no detiene tu programa.
+
+| Qué | Límite | Cuando se pasa |
+|---|---|---|
+| Un archivo que se lee, o la entrada estándar | 100 MB | [R010](/es/error-codes/#r010) |
+| Elementos de una lista o un mapa que se lee de un texto, o que sale de cortarlo como con `lines()` y `split()` | 10 000 000 | [R004](/es/error-codes/#r004) |
+| Listas y mapas unos dentro de otros, en JSON, YAML y TOML | 256 niveles | R004 |
+| Corchetes y llaves unos dentro de otros en YAML | 255 | R004 |
+| Corchetes y llaves unos dentro de otros en TOML, o nombres en una clave | 80 | R004 |
+| Valores en un texto YAML, con los que representan sus alias | 10 000 000 | R004 |
+
 ## Antes de ejecutarse
 
 | Qué | Límite | Error |
@@ -59,20 +71,21 @@ Para más profundidad, usá `loop`, `while` o una lista como pila. Para un árbo
 | Líneas de `print` y valor | 200 líneas o 16 KB; todo con `--all` |
 | Lista de cambios, o diffs de un plan | lo mismo, aparte |
 
-`--json` no corta nada. [Salida](/es/output/#qué-se-corta) muestra cómo se anuncia el resto.
+`--json` no corta nada. Con `--seconds 0`, las líneas salen a medida que se imprimen, sin corte; donde esperan hasta el final, como con `--json`, se guardan los últimos 10 MB. [Salida](/es/output/#qué-se-corta) muestra cómo se anuncia el resto.
 
 ## Programas y red
 
 | Qué | Límite | Cuando se pasa |
 |---|---|---|
 | Salida que se guarda de un programa iniciado | los primeros 5 MB y los últimos 5 MB de cada canal | se deja afuera lo del medio |
+| Un programa iniciado, con `--seconds 0` | 600 segundos | [R012](/es/error-codes/#r012), y se lo detiene |
 | Un pedido HTTP, con sus redirecciones | 30 segundos | [R013](/es/error-codes/#r013) |
 | Redirecciones de un pedido | 10 | R013 |
-| Cuerpo de una respuesta | 100 MB | R009 |
+| Cuerpo de una respuesta | 100 MB | R013 |
 
 ## Deshacer
 
-`tanda undo` guarda las últimas 20 ejecuciones, como máximo 200 MB entre todas. Una ejecución más grande se escribe, no se puede deshacer, y lo dice.
+`tanda undo` guarda las últimas 20 ejecuciones, como máximo 200 MB entre todas. Una ejecución más grande se escribe, no se puede deshacer, y lo dice. Cada `save()` cuenta como una ejecución.
 
 ## Números
 
@@ -84,4 +97,4 @@ Para más profundidad, usá `loop`, `while` o una lista como pila. Para un árbo
 
 ## Varias cosas a la vez
 
-`xs.par_map(f)` usa tantos hilos como procesadores tenga la computadora, 16 como máximo. Todo lo demás se ejecuta de a una cosa. No hay `async` ni locks.
+`xs.par_map(f)` usa tantos hilos como procesadores tenga la computadora, 16 como máximo. Cuando `f` usa archivos, programas o la red, cada elemento tiene un hilo, también 16 como máximo. Todo lo demás se ejecuta de a una cosa. No hay `async` ni locks.

@@ -47,20 +47,21 @@ comment    = "//" ? to the end of the line ?
 ```
 
 - Reserved words: `const struct enum fn let mut if else match while for in loop break continue return try assert true false`.
-- `needs`, `test`, `requires` and `ensures` are names, except where the rules below expect them. `result` is a name that `ensures` gives.
+- `needs`, `extern`, `test`, `requires` and `ensures` are names, except where the rules below expect them. `result` is a name that `ensures` gives.
 - Spaces, line breaks and comments separate tokens and mean nothing else, apart from the ends of statements below.
 - After a `.`, digits are a position in a tuple and no float: `t.0.1` is `(t.0).1`.
 
 ## Programs and declarations
 
 ```text
-program     = { needs | test | declaration | statement } [ expression ] ;
+program     = { use | needs | test | declaration | statement } [ expression ] ;
 
+use         = "use" text end ;
 needs       = "needs" need { "," need } end ;
-need        = ( "read" | "write" | "exec" | "net" | "env" ) [ "(" text { "," text } [ "," ] ")" ] ;
+need        = ( "read" | "write" | "exec" | "net" | "listen" | "env" | "lib" ) [ "(" text { "," text } [ "," ] ")" ] ;
 test        = "test" text block ;
 
-declaration = const | struct | enum | function ;
+declaration = const | struct | enum | function | extern ;
 const       = "const" name [ ":" type ] "=" expression end ;
 struct      = "struct" name "{" [ field-type { "," field-type } [ "," ] ] "}" ;
 field-type  = field-name ":" type ;
@@ -70,9 +71,17 @@ case        = name [ "(" type { "," type } [ "," ] ")" ] ;
 function    = "fn" name "(" [ parameter { "," parameter } [ "," ] ] ")" [ "->" type ]
               { "requires" head { "," head } | "ensures" head { "," head } }
               block ;
-parameter   = name ":" type ;
+parameter   = name ":" type [ "=" expression ] ;
 field-name  = ? a name or a reserved word ? ;
+
+extern      = "extern" text "{" { "fn" name "(" [ c-parameter { "," c-parameter } [ "," ] ] ")" [ "->" c-type ] ";" } "}" ;
+c-parameter = field-name ":" ( c-type | ( "in" | "out" ) "bytes" ) ;
+c-type      = "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "f32" | "f64" | "bool" | "ptr" | "cstr" | "wstr" ;
 ```
+
+- `use` with a text on the same line takes in a file. Everywhere else `use` is a name, and `use std::fs;` is a [form from other languages](/syntax/#forms-from-other-languages) that is ignored.
+- In a file that is used there are no statements, no last expression and no `fn main()` without parameters.
+- After a parameter with `=` all the others have one too. The expression is what a `const` may be.
 
 A declaration in a block means the same as one at the top level.
 
@@ -82,12 +91,14 @@ A declaration in a block means the same as one at the top level.
 block       = "{" { declaration | statement } [ expression ] "}" ;
 statement   = let | expression end | block-like ;
 let         = "let" [ "mut" ] pattern [ ":" type ] "=" expression [ "else" block ] end ;
-block-like  = block | if | match | while | for | loop | try ;
+block-like  = block | if | match | [ label ":" ] ( while | for | loop ) | try ;
+label       = "'" name ;
 end         = ";" | ? a line break before a token that cannot go on with the statement ?
             | ? before "}" or the end of the program ? ;
 ```
 
 - The expression at the end, without `;`, is the value of the block or of the program.
+- `'name:` is a label only when the line cannot be read with a text in single quotes there. The label of `break` and `continue` is on the same line.
 - A statement that begins with one of `block-like` ends at its `}`, so a line that begins with `-`, `*`, `(` or `[` after it is a new statement. It goes on only when `.`, `?`, or an operator that cannot begin an expression follows.
 
 ## Expressions
@@ -128,7 +139,7 @@ primary     = int | float | text | ftext | "true" | "false"
             | "[" [ arguments ] "]"
             | "[" expression ";" expression "]"
             | record | map | lambda | block-like
-            | "return" [ expression ] | "break" | "continue"
+            | "return" [ expression ] | "break" [ label ] [ expression ] | "continue" [ label ]
             | "assert" expression [ "," expression ] ;
 
 record      = [ name ] "{" [ field-value { "," field-value } [ "," ] ] [ ".." expression ] "}" ;
@@ -149,7 +160,7 @@ if          = "if" condition block [ "else" ( block | if ) ] ;
 condition   = head | "let" pattern "=" head ;
 match       = "match" head "{" { arm } "}" ;
 arm         = pattern [ "if" expression ] "=>" expression [ "," ] ;
-while       = "while" head block ;
+while       = "while" condition block ;
 for         = "for" pattern "in" head block ;
 loop        = "loop" block ;
 try         = "try" block ;

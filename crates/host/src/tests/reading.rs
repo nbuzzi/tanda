@@ -23,13 +23,33 @@ fn reads_text_and_refuses_the_rest() {
 #[test]
 fn large_files_are_refused() {
     let p = Project::with(&[("a.txt", "123456"), ("b.txt", "12345")], |o| o.file_bytes = 5);
-    p.fails("R009", "limit", "read", &["a.txt"]);
+    for (name, args) in [("read", &["a.txt"][..]), ("read_bytes", &["a.txt"]), ("edit", &["a.txt", "1", "2"]), ("append", &["a.txt", "7"])]
+    {
+        p.fails("R010", "a.txt is larger than 0 MB, the limit for one file", name, args);
+    }
     assert_eq!(p.text("b.txt"), "12345");
+    // `try` goes on after it, so nothing of the file is remembered.
+    std::fs::write(p.root.join("a.txt"), "small").unwrap();
+    assert_eq!(p.text("a.txt"), "small");
+    p.ok("write", &["a.txt", "new"]);
+    assert_eq!(p.commit().len(), 1);
+    assert_eq!(p.disk("a.txt"), "new");
+
+    // `search` reads for itself. With 40 files it uses more than one thread.
+    let large = "x".repeat(10_001);
+    let mut files: Vec<(String, &str)> = (0..40).map(|i| (format!("f{i}.txt"), "x")).collect();
+    files.push(("large.txt".into(), &large));
+    let files: Vec<(&str, &str)> = files.iter().map(|(p, t)| (&**p, *t)).collect();
+    let p = Project::with(&files, |o| o.file_bytes = 10_000);
+    p.fails("R010", "large.txt is larger than 0 MB, the limit for one file: leave it out of the glob", "search", &["*", "x"]);
+    let Value::List(hits) = p.ok("search", &["f*", "x"]) else { panic!() };
+    assert_eq!(hits.len(), 40);
 }
 
 #[test]
 fn stat_gives_a_file() {
-    let p = Project::new(&[("src/a.b.rs", "12345")]);
+    let p = Project::new(&[("src/a.b.rs", "")]);
+    fs::write(p.root.join("src/a.b.rs"), "12345").unwrap(); // with the time of now
     let f = p.ok("stat", &["src/a.b.rs"]);
     let shown: Vec<String> = ["path", "name", "ext", "size", "dir"].iter().map(|n| format!("{:?}", field(&f, n))).collect();
     assert_eq!(shown, ["\"src/a.b.rs\"", "\"a.b.rs\"", "\"rs\"", "5", "false"]);
@@ -215,7 +235,7 @@ fn folders_outside_that_the_user_allows() {
     p.fails("R011", "has to stay", "remove_all", &["../lib"]);
     assert_eq!(p.commit().len(), 2);
     assert_eq!(fs::read(p.dir.path().join("lib/a.txt")).unwrap(), b"b");
-    let e = undo(&p.root).unwrap_err();
+    let e = undo(&p.root, &|| Ok(())).unwrap_err();
     assert!(e.msg.contains("outside of the project"), "{e}");
     assert!(p.there("in.txt"), "undo is all or nothing");
 }
@@ -370,6 +390,32 @@ fn junctions_and_names_of_windows() {
     assert!(outside.join("s.txt").exists() && !p.there("way"));
 }
 
+/// To ask for a file of another computer sends something there, so it is refused before. The name of the folder shows whether somebody
+/// looked: then it is as the disk writes it.
+#[cfg(windows)]
+#[test]
+fn a_share_is_not_asked_without_permission() {
+    let mut p = Project::new(&[("Real/a.txt", "a")]);
+    let there = |path: &Path| format!("//localhost/{}", path.to_str().unwrap().replacen(':', "$", 1).replace('\\', "/"));
+    let wrong = there(&p.root.join("rEAL"));
+    // Two of these would take 20 s each, because nobody has these addresses.
+    let begin = Instant::now();
+    p.fails("R011", "//192.0.2.1/x/y: it is outside", "exists", &["//192.0.2.1/x/y"]);
+    p.fails("R011", "//192.0.2.1/x/y: it is outside", "write", &["//192.0.2.1/x/y", ""]);
+    assert!(p.host.declare(&[need(Effect::Read, &["//192.0.2.1/x/y"])]).is_err());
+    assert!(begin.elapsed() < Duration::from_secs(10), "{:?}", begin.elapsed());
+    p.fails("R011", "/rEAL/a.txt: it is outside", "read", &[&format!("{wrong}/a.txt")]);
+    p.fails("R011", "/rEAL/a.txt: it is outside", "rename", &[&format!("{wrong}/a.txt"), "b"]);
+    // Some computers share their disks with nobody.
+    if fs::metadata(&wrong).is_ok() {
+        p.again(|o| o.read = vec![wrong.clone().into()]);
+        assert_eq!(p.text(&format!("{wrong}/A.txt")), "a");
+        let root = there(&p.root);
+        let host = open(Path::new(&root), |_| {});
+        assert_eq!(host.call("read", &[Value::str(format!("{root}/Real/a.txt"))], &[]), Ok(Value::str("a")));
+    }
+}
+
 #[test]
 fn the_standard_input() {
     use std::io::Cursor;
@@ -378,7 +424,7 @@ fn the_standard_input() {
     assert_eq!(read(b""), Ok(Value::str("")));
     assert_eq!(read("\u{feff}añ\r\n".as_bytes()), Ok(Value::str("añ\r\n")));
     assert_eq!(read(&vec![b'x'; 1 << 20]).map(|v| string(&v).len()), Ok(1 << 20));
-    assert_eq!(read(&vec![b'x'; (1 << 20) + 1]).unwrap_err().code, "R009");
+    assert_eq!(read(&vec![b'x'; (1 << 20) + 1]).unwrap_err().to_string(), "R010 the standard input has more than 1 MB");
     assert_eq!(read(b"\xff\xff").unwrap_err().code, "R004");
 
     /// Never gives anything and never ends
@@ -389,7 +435,7 @@ fn the_standard_input() {
             Ok(0)
         }
     }
-    let p = Project::with(&[], |o| o.seconds = 1);
+    let p = Project::with(&[], |o| o.seconds = Some(1));
     let begin = Instant::now();
     let error = p.host.input_text(Silent).unwrap_err();
     assert!(error.code == "R009" && begin.elapsed() < Duration::from_secs(30), "{error}");

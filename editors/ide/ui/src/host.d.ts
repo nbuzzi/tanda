@@ -227,7 +227,7 @@ export interface ProgramCalls {
 // ---- Permissions and trust
 
 export interface Permission {
-  kind: "write" | "read" | "exec" | "net" | "env";
+  kind: "write" | "read" | "exec" | "net" | "listen" | "env" | "lib";
   /** Folders and files, programs, hosts, or variables. Empty: everything of this kind. */
   names: string[];
   /**

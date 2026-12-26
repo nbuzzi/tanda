@@ -1,6 +1,7 @@
 //! Data as deep as the limits allow, on a thread with exactly the stack that `STACK` promises. A stack that is too small ends the whole
 //! process, so a failure here is a crash of this test. `STACK_SIZE=300000 KIND=7` tries one kind of work with less, to find out how much
-//! it takes.
+//! it takes. Each profile has to pass, also one that `cargo test` does not use by itself:
+//! `CARGO_PROFILE_DEV_DEBUG_ASSERTIONS=false cargo test -p tanda-embed --test deep`
 use tanda_embed::{Caller, Error, Function, Limits, Nothing, Program, Value, STACK};
 
 /// Structs inside of each other, as many as a program may have, around Json data with all of its levels, and `par_map` inside of `par_map`.
@@ -38,8 +39,31 @@ fn work(kind: Int) -> Int {
     13 => match try { "a.".repeat(50).toml::<Json>() } { Ok(_) => 0, Err(e) => e.len() },
     14 => { let k: Json = [deep(256)]; 1 },
     15 => [(a, 2), (make(), 1)].sort_by(|x| x.1).len(),
+    16 => { let text = nested_toml(); match try { text.toml::<Json>() } { Ok(_) => 0, Err(e) => e.len() } },
+    17 => { let text = nested_toml(); match try { (text + "\n" + text).toml::<Json>() } { Ok(_) => 0, Err(e) => e.len() } },
+    18 => { let top = "a.".repeat(54) + "a"; ("[" + top + "]\n" + ("a.".repeat(49) + "a = {").repeat(4) + "a = 1" + "}".repeat(4)).toml::<Json>(); 1 },
+    19 => broken_toml("a = {", "\n= {"),
+    20 => broken_toml("a = {", " {"),
+    21 => broken_toml("a = {", ", = {"),
+    22 => broken_toml("a = {", "] = {"),
+    23 => broken_toml("a = {", " # [\n= {"),
+    24 => broken_toml("a = [{", " = [{"),
+    25 => {
+      let tables = (1..81).map(|n| "[[" + "a.".repeat(n - 1) + "a]]\n").join("");
+      match try { (tables + ("b.".repeat(49) + "b = {").repeat(5) + "b.b.b.b.b = 1" + "}".repeat(5)).toml::<Json>() } { Ok(_) => 0, Err(e) => e.len() }
+    },
+    26 => broken_toml("a = " + "[".repeat(81) + "{x = 1 ]" + "]".repeat(80) + "\n= {", " = {"),
+    27 => broken_toml("a = {", "\r\n= {"),
     _ => 0,
   }
+}
+fn nested_toml() -> Str {
+  let key = "a.".repeat(79) + "a = ";
+  (key + "{").repeat(79) + key + "1" + "}".repeat(79)
+}
+fn broken_toml(start: Str, between: Str) -> Int {
+  let text = start + ("a.".repeat(78) + "a" + between).repeat(78) + "a = 1" + "}".repeat(79);
+  match try { text.toml::<Json>() } { Ok(_) => 0, Err(e) => e.len() }
 }
 fn nest(at: (Int, Int)) -> Int {
   if at.0 == 0 { work(at.1) } else { [(at.0 - 1, at.1)].par_map(nest)[0] }
@@ -61,7 +85,7 @@ fn on_the_promised_stack(work: impl FnOnce() + Send) {
     });
 }
 
-const KINDS: i64 = 16;
+const KINDS: i64 = 28;
 /// `par_map` inside of `par_map`
 const MAPS: i64 = 8;
 
@@ -76,9 +100,10 @@ fn everything_that_is_deep_fits_into_the_promised_stack() {
             caller.call(f, [Value::Tuple(vec![Value::Int(at), Value::Int(kind)].into())], &Nothing)
         };
         for kind in (0..KINDS).filter(|kind| only.is_none_or(|only| only == *kind)) {
-            // Some of it is refused because it is too deep, after going as far as it may.
+            // These are refused because they are too deep, after going as far as they may.
+            let refused = matches!(kind, 2 | 4 | 5 | 6 | 10 | 11 | 14);
             let end = call(&mut caller, &nest, MAPS, kind).map_err(|error| error.code);
-            assert!(matches!(end, Ok(Value::Int(1..)) | Err("R009")), "{kind}: {end:?}");
+            assert!(if refused { end == Err("R004") } else { matches!(end, Ok(Value::Int(1..))) }, "{kind}: {end:?}");
         }
         let error = call(&mut caller, &nest, MAPS + 1, 0).unwrap_err();
         assert_eq!(error.to_string(), "R009 more than 8 par_map inside of each other");

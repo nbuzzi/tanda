@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tanda_core::value::{EnumValue, Key, Map, Record};
-use tanda_embed::{field, Caller, Error, Host, Limits, Need, Nothing, Prints, Program, Type, Value, STACK};
+use tanda_embed::{field, Caller, Error, Host, Limits, Need, Nothing, Prints, Program, Sources, Type, Value, STACK};
 
 fn load(source: &str) -> Program {
     Program::load(source).unwrap_or_else(|errors| panic!("{}", errors[0].render(source)))
@@ -158,7 +158,8 @@ fn f(p: P) -> Int { p.at.0 }\nfn g(e: E) -> E { e }\nfn two(a: Int, b: Int) -> I
     let j = program.function("j", "fn(Json) -> Json").unwrap();
     let nest = |levels: usize| (0..levels).fold(Value::Null, |inside, _| Value::list(vec![Value::list(vec![]), inside]));
     assert!(caller.call(&j, [nest(255)], &Nothing).is_ok());
-    assert_eq!(caller.call(&j, [nest(257)], &Nothing).unwrap_err().code, "R009");
+    assert_eq!(message(caller.call(&j, [nest(256)], &Nothing)).split(": ").last(), Some("data nested deeper than 256 levels"));
+    assert_eq!(caller.call(&j, [nest(257)], &Nothing).unwrap_err().code, "R004");
     for bad in [Value::None, Value::Unit, Value::Float(f64::NAN), Value::Range(0, 1), Value::Func(Arc::new(1))] {
         let error = message(caller.call(&j, [Value::list(vec![Value::Null, bad])], &Nothing));
         assert!(error.starts_with("R004 argument 1 of j: [1]: "), "{error}");
@@ -168,6 +169,119 @@ fn f(p: P) -> Int { p.at.0 }\nfn g(e: E) -> E { e }\nfn two(a: Int, b: Int) -> I
     let list = program.function("list", "fn([Int]) -> Int").unwrap();
     assert_eq!(message(caller.call(&list, [ints(&[0; 101])], &Nothing)), "R009 argument 1 of list: a list of more than 100 values");
     assert_eq!(caller.call(&list, [ints(&[0; 100])], &Nothing), Ok(int(100)));
+}
+
+/// A service answers what others send. Nothing in a text ends the call, and the next one gets its answer.
+#[test]
+fn a_text_that_is_too_deep_ends_no_service() {
+    let source = "struct Ask { id: Int, body: Json }
+fn answer(kind: Str, text: Str) -> Str {
+    let r = try {
+        let body: Json = match kind { \"yaml\" => text.yaml(), \"toml\" => text.toml(), \"ask\" => text.json::<Ask>().body, _ => text.json() };
+        let answer: Json = {data: body};
+        answer.to_json()
+    };
+    match r { Ok(text) => f\"200 {text.len()}\", Err(why) => f\"400 {why}\" }
+}";
+    let program = load(source);
+    let answer = program.function("answer", "fn(Str, Str) -> Str").unwrap();
+    let mut caller = caller(&program);
+    let mut ask = |kind: &str, text: String| {
+        let Value::Str(said) = caller.call(&answer, [Value::str(kind), Value::str(text)], &Nothing).unwrap() else { panic!() };
+        said.to_string()
+    };
+    let lists = |n: usize| "[".repeat(n) + &"]".repeat(n);
+    let built = "400 data nested deeper than 256 levels";
+    let read = |format: &str, place: &str, levels: &str| format!("400 {format} {place}: {levels}");
+    for (kind, text, want) in [
+        ("json", lists(255), "200 519".into()),
+        ("json", lists(256), built.into()),
+        ("json", lists(257), read("JSON", "1:257", "data nested deeper than 256 levels")),
+        ("json", "[".repeat(100_000), read("JSON", "1:257", "data nested deeper than 256 levels")),
+        ("ask", format!("{{\"id\":1,\"body\":{}}}", lists(255)), "200 519".into()),
+        ("ask", format!("{{\"id\":1,\"body\":{}}}", lists(256)), read("JSON", "1:271", "data nested deeper than 256 levels")),
+        ("yaml", "- ".repeat(255) + "1", "200 520".into()),
+        ("yaml", "- ".repeat(256) + "1", built.into()),
+        ("yaml", "- ".repeat(257) + "1", read("YAML", "1:513", "data nested deeper than 256 levels")),
+        ("yaml", lists(256), read("YAML", "1:256", "nested deeper than 255 levels in brackets")),
+        ("toml", format!("a = {}", lists(80)), "200 175".into()),
+        ("toml", format!("a = {}", lists(81)), read("TOML", "1:85", "nested deeper than 80 levels in one value or one key")),
+    ] {
+        assert_eq!(ask(kind, text), want, "{kind}");
+        assert_eq!(ask("json", "[1]".into()), "200 12", "after {kind}");
+    }
+}
+
+/// A host may allow fewer values than the default. What was cut or read out of one text is then as much a mistake of the text, also where
+/// the long list is inside of it: `try` catches it, and does not meet it later. What the program makes itself is a limit of the call.
+#[test]
+fn a_text_with_more_values_than_the_host_allows_ends_no_service() {
+    let source = "struct Row { xs: [Int], m: {Str: Int} }
+enum E { Many([Int]) }
+fn count(kind: Str, t: Str) -> Int {
+    let r = try {
+        match kind {
+            \"lines\" => t.lines().len(),
+            \"words\" => t.words().len(),
+            \"chars\" => t.chars().len(),
+            \"split\" => t.split(\",\").len(),
+            \"find_all\" => t.find_all(\"x\").len(),
+            \"bytes\" => t.bytes().list().len(),
+            \"jsonl\" => t.jsonl::<Int>().len(),
+            \"jsonl of lists\" => t.jsonl::<[Int]>()[1].len(),
+            \"csv\" => t.csv().len(),
+            \"csv of columns\" => t.csv()[0].len(),
+            \"json\" => t.json().list().len(),
+            \"json of a map\" => t.json().keys().len(),
+            \"json inside\" => t.json()[0].a.list().len(),
+            \"a record\" => t.json::<Row>().xs.len(),
+            \"a map in a record\" => t.json::<Row>().m.len(),
+            \"an option\" => t.json::<[Option<[Int]>]>()[0].or([]).len(),
+            \"a tuple\" => t.json::<(Int, [Int])>().1.len(),
+            \"an enum\" => match t.json::<E>() { Many(xs) => xs.len() },
+            \"yaml\" => t.yaml().a.list().len(),
+            \"toml\" => t.toml().a.list().len(),
+            _ => { let mut xs = [0]; for i in 1..t.len() { xs.push(i); } xs.len() }
+        }
+    };
+    match r { Ok(n) => n, Err(why) => if why == \"a list of more than 1000 values\" { -1 } else { fail(why) } }
+}";
+    let program = load(source);
+    let count = program.function("count", "fn(Str, Str) -> Int").unwrap();
+    let mut caller = Caller::new(&program, Limits { items: 1000, ..Limits::default() });
+    let list = |n: usize| format!("[{}0]", "0,".repeat(n - 1));
+    let map = |n: usize| format!("{{{}}}", (0..n).map(|i| format!("\"{i}\":0")).collect::<Vec<_>>().join(","));
+    let names = |n: usize| (0..n).map(|i| i.to_string()).collect::<Vec<_>>().join(",");
+    type Text = dyn Fn(usize) -> String;
+    let cases: [(&str, &Text); 20] = [
+        ("lines", &|n| "\n".repeat(n)),
+        ("words", &|n| "x ".repeat(n)),
+        ("chars", &|n| "ñ".repeat(n)),
+        ("split", &|n| ",".repeat(n - 1)),
+        ("find_all", &|n| "x".repeat(n)),
+        ("bytes", &|n| "x".repeat(n)),
+        ("jsonl", &|n| "0\n".repeat(n)),
+        ("jsonl of lists", &|n| format!("[]\n{}", list(n))),
+        ("csv", &|n| format!("a\n{}", "0\n".repeat(n))),
+        ("csv of columns", &|n| format!("{}\n{}0", names(n), "0,".repeat(n - 1))),
+        ("json", &list),
+        ("json of a map", &map),
+        ("json inside", &|n| format!("[{{\"b\":1,\"a\":{}}}]", list(n))),
+        ("a record", &|n| format!("{{\"xs\":{},\"m\":{{}}}}", list(n))),
+        ("a map in a record", &|n| format!("{{\"xs\":[],\"m\":{}}}", map(n))),
+        ("an option", &|n| format!("[{}]", list(n))),
+        ("a tuple", &|n| format!("[0,{}]", list(n))),
+        ("an enum", &|n| format!("{{\"Many\":{}}}", list(n))),
+        ("yaml", &|n| format!("a:\n{}", "- 0\n".repeat(n))),
+        ("toml", &|n| format!("a = {}", list(n))),
+    ];
+    for (kind, text) in cases {
+        let mut ask =
+            |n: usize| caller.call(&count, [Value::str(kind), Value::str(text(n))], &Nothing).unwrap_or_else(|e| panic!("{kind} {n}: {e}"));
+        assert_eq!([999, 1000, 1001, 5000, 1].map(&mut ask), [999, 1000, -1, -1, 1].map(int), "{kind}");
+    }
+    let own = caller.call(&count, [Value::str("own"), Value::str("x".repeat(1001))], &Nothing);
+    assert_eq!(message(own), "R009 a list of more than 1000 values");
 }
 
 /// Every kind of value into every type: it fits, or it is an error, and the function sees nothing else.
@@ -292,6 +406,42 @@ fn only_the_host_gives_access() {
     assert_eq!(caller.call(&save, [int(1)], &files), Ok(Value::Unit));
 }
 
+/// The time of a game or a test: each look at it is a quarter of a second later.
+struct Quarters(std::sync::atomic::AtomicU32);
+
+impl Host for Quarters {
+    fn call(&self, name: &str, args: &[Value], types: &[Type]) -> Result<Value, Error> {
+        match name {
+            "clock" => Ok(Value::Float(f64::from(self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst)) / 4.0)),
+            _ => Nothing.call(name, args, types),
+        }
+    }
+    fn declare(&self, needs: &[Need]) -> Result<(), Error> {
+        Nothing.declare(needs)
+    }
+    fn savepoint(&self) -> usize {
+        Nothing.savepoint()
+    }
+    fn rollback(&self, savepoint: usize) -> Result<(), Error> {
+        Nothing.rollback(savepoint)
+    }
+    fn commit(&self) -> Result<Vec<tanda_core::Change>, Error> {
+        Nothing.commit()
+    }
+    fn print(&self, line: &str) {
+        Nothing.print(line)
+    }
+}
+
+#[test]
+fn the_host_gives_the_time() {
+    let program = load("fn took() -> Float { let start = clock(); clock() - start }");
+    let took = program.function("took", "fn() -> Float").unwrap();
+    let mut caller = caller(&program);
+    assert_eq!(caller.call(&took, [], &Quarters(Default::default())), Ok(Value::Float(0.25)));
+    assert_eq!(message(caller.call(&took, [], &Nothing)), "R011 clock is not allowed here");
+}
+
 #[test]
 fn a_call_stays_on_its_thread() {
     let program = load(
@@ -344,4 +494,115 @@ fn types_that_are_too_deep_are_refused() {
     // Twice in each struct: looking at each of them once is enough.
     let twice: String = (1..60).map(|i| format!("struct T{i} {{ a: T{0}, b: T{0} }}\n", i - 1)).collect();
     assert!(Program::load(&format!("struct T0 {{ n: Int }}\n{twice}fn f(t: T59) {{ }}")).is_ok());
+}
+
+#[test]
+fn a_program_of_several_files() {
+    let mut files = |path: &str| match path {
+        "lib/a.tanda" => Some("use \"b.tanda\";\nfn half(n: Int) -> Int\n  requires n % TWO == 0\n{ n / TWO }".to_string()),
+        "lib/b.tanda" => Some("const TWO = 2;".to_string()),
+        _ => None,
+    };
+    let mut sources = Sources::new("use \"lib/a.tanda\";\nfn quarter(n: Int) -> Int { half(half(n)) }");
+    let program = Program::load_with(&mut sources, &mut files).unwrap_or_else(|e| panic!("{}", sources.render(&e[0])));
+    let quarter = program.function("quarter", "fn(Int) -> Int").unwrap();
+    let mut caller = caller(&program);
+    assert_eq!(caller.call(&quarter, [int(12)], &Nothing), Ok(int(3)));
+    let error = caller.call(&quarter, [int(6)], &Nothing).unwrap_err();
+    let span = error.span.unwrap();
+    assert_eq!((error.code, sources.other(span), sources.place(span)), ("R006", Some("lib/a.tanda"), (3, 12)));
+
+    let mut sources = Sources::new("use \"lib/c.tanda\";");
+    let errors = Program::load_with(&mut sources, &mut files).map(|_| ()).unwrap_err();
+    assert_eq!(sources.render(&errors[0]), "P010 1:5 there is no file \"lib/c.tanda\"");
+    // Nobody gave any
+    let errors = Program::load("use \"lib/a.tanda\";").map(|_| ()).unwrap_err();
+    assert_eq!((errors.len(), errors[0].code), (1, "P010"));
+}
+
+/// Has one kind of thing that stays open, as a program that embeds Tanda would add it.
+struct Opens(tanda_core::open::Table);
+struct Nobody;
+impl tanda_core::open::Thing for Nobody {}
+
+impl Host for Opens {
+    fn call(&self, name: &str, args: &[Value], types: &[Type]) -> Result<Value, Error> {
+        match name {
+            "open.close" => Ok(self.0.close(&args[0]).map_or(Value::Unit, |()| Value::Unit)),
+            _ => Nothing.call(name, args, types),
+        }
+    }
+    fn declare(&self, needs: &[Need]) -> Result<(), Error> {
+        Nothing.declare(needs)
+    }
+    fn savepoint(&self) -> usize {
+        0
+    }
+    fn rollback(&self, _: usize) -> Result<(), Error> {
+        Ok(())
+    }
+    fn commit(&self) -> Result<Vec<tanda_core::Change>, Error> {
+        Ok(vec![])
+    }
+    fn print(&self, _: &str) {}
+}
+
+#[test]
+fn what_is_open_goes_in_and_out() {
+    let program = load("fn same(s: Tcp) -> [Tcp] { [s, s].unique() }\nfn done(s: Tcp) { s.close() }");
+    let same = program.function("same", "fn(Tcp) -> [Tcp]").unwrap();
+    let done = program.function("done", "fn(Tcp)").unwrap();
+    let host = Opens(tanda_core::open::Table::new(9));
+    let (value, other) = (host.0.add("Tcp", Nobody).unwrap(), host.0.add("Udp", Nobody).unwrap());
+    let mut caller = caller(&program);
+    assert_eq!(caller.call(&same, [value.clone()], &host), Ok(Value::list(vec![value.clone()])));
+    assert_eq!(host.0.len(), 2, "it stays open from one call to the next");
+    assert_eq!(caller.call(&done, [value.clone()], &host), Ok(Value::Unit));
+    assert_eq!(host.0.len(), 1);
+    assert_eq!(message(caller.call(&done, [other], &host)), "R004 argument 1 of done: expected Tcp, found Udp");
+    // A host that has no such things
+    assert_eq!(message(caller.call(&done, [value], &Nothing)), "R011 open.close is not allowed here");
+}
+
+#[test]
+fn a_caller_gives_every_parameter() {
+    let program = load("const N = 2;\nfn f(a: Int, b: Int = N, c: [Int] = [7]) -> Int { a + b + c[0] }\nfn g() -> Int { f(1) }");
+    assert!(message(program.function("f", "fn(Int) -> Int")).contains("f is fn(Int, Int, [Int]) -> Int"));
+    let f = program.function("f", "fn(Int, Int, [Int]) -> Int").unwrap();
+    let g = program.function("g", "fn() -> Int").unwrap();
+    let mut caller = caller(&program);
+    assert_eq!(caller.call(&g, [], &Nothing).unwrap(), int(10));
+    assert_eq!(caller.call(&f, [int(1), int(5), ints(&[4])], &Nothing).unwrap(), int(10));
+    assert!(caller.call(&f, [int(1)], &Nothing).is_err());
+}
+
+/// A step costs the same in whatever file it is, and what passes a limit is told in the file where it is.
+#[test]
+fn steps_and_places_in_a_file_that_is_used() {
+    let library = "const PART = \"ab\";\nfn long(n: Int) -> Str {\n  let t = PART.repeat(n * 1024);\n  \"a\" + t + t\n}";
+    let own = "fn twice(n: Int) -> Int { (long(n) + long(n)).len() }";
+    let source = format!("use \"lib/a.tanda\";\n{own}");
+    let mut sources = Sources::new(&source);
+    let mut files = |path: &str| (path == "lib/a.tanda").then(|| library.to_string());
+    let several = Program::load_with(&mut sources, &mut files).unwrap_or_else(|e| panic!("{}", sources.render(&e[0])));
+    let one = load(&format!("{library}\n{own}"));
+    let run = |program: &Program, steps: u64| {
+        let twice = program.function("twice", "fn(Int) -> Int").unwrap();
+        let mut caller = Caller::new(program, Limits { steps, ..Limits::default() });
+        (caller.call(&twice, [int(10)], &Nothing), caller.steps())
+    };
+    let all = run(&one, u64::MAX);
+    assert_eq!(all.0, Ok(int(2 * 40961)));
+    assert_eq!(run(&several, u64::MAX), all);
+    // The call, the 20 of repeat, and the first chain with 40, which is on line 4
+    for steps in [21, 60] {
+        let (end, used) = run(&several, steps);
+        let error = end.unwrap_err();
+        let span = error.span.unwrap();
+        assert_eq!((error.msg.as_str(), used), (format!("more than {steps} steps").as_str(), steps));
+        assert_eq!((sources.other(span), sources.place(span)), (Some("lib/a.tanda"), (4, 3)));
+    }
+    // Taking in a file is no step.
+    let mut caller = caller(&several);
+    assert_eq!((caller.run(&Nothing), caller.steps()), (Ok(Value::Unit), 0));
 }

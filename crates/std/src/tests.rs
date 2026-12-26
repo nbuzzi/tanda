@@ -6,6 +6,8 @@ use tanda_core::builtins::{Run, ALL};
 use tanda_core::types::{parse as ty, signature, EnumType, Shape};
 use tanda_core::value::{EnumValue, Key, Record};
 
+mod data;
+
 fn s(text: &str) -> Value {
     Value::str(text)
 }
@@ -209,6 +211,114 @@ fn text_counts_characters() {
     assert_eq!(call("path_join", &[s("/"), s("b")]), s("/b"));
 }
 
+/// Texts out of pieces that matter for cutting: every kind of white space, line ends, and characters of two, three and four bytes whose
+/// bytes are close to the ones of white space.
+fn mixed_texts(seed: u64, count: usize) -> Vec<String> {
+    const PIECES: &[&str] = &[
+        "a", "b", "word", " ", "  ", "\n", "\r", "\r\n", "\t", "\u{b}", "\u{c}", ",", "\u{85}", "\u{a0}", "\u{1680}", "\u{2003}",
+        "\u{2028}", "\u{202f}", "\u{205f}", "\u{3000}", "ñ", "Â", "\u{2010}", "\u{200b}", "\u{feff}", "あ", "😀", "\u{1c}", "\u{1f}",
+        "\u{0}", "!", "\u{7f}",
+    ];
+    let mut random = Random(seed);
+    (0..count).map(|n| (0..random.next(n as u64 % 24 + 1)).map(|_| PIECES[random.next(PIECES.len() as u64) as usize]).collect()).collect()
+}
+
+#[test]
+fn cutting_text_is_the_same_as_in_rust() {
+    let texts = |parts: Vec<&str>| l(parts.into_iter().map(s));
+    for text in mixed_texts(11, 4000).iter().map(String::as_str).chain(["", " ", "\n", "\r", "a", "ñ", "\u{a0}", "a\r", "\r\n", "\n\r"]) {
+        assert_eq!(call("str.lines", &[s(text)]), texts(text.lines().collect()), "{text:?}");
+        assert_eq!(call("str.words", &[s(text)]), texts(text.split_whitespace().collect()), "{text:?}");
+        for between in [",", " ", "\n", "a", "\u{0}", "\u{7f}", "ñ", "\r\n", "  ", "あ"] {
+            assert_eq!(call("str.split", &[s(text), s(between)]), texts(text.split(between).collect()), "{text:?} at {between:?}");
+        }
+    }
+    // Long lists share the texts that repeat, and that changes nothing in them.
+    for (seed, pieces) in [(5, 300), (6, 5000), (7, 40_000)] {
+        let text = mixed_texts(seed, pieces).join(if seed == 6 { "," } else { " " });
+        assert_eq!(call("str.lines", &[s(&text)]), texts(text.lines().collect()));
+        assert_eq!(call("str.words", &[s(&text)]), texts(text.split_whitespace().collect()));
+        assert_eq!(call("str.split", &[s(&text), s(",")]), texts(text.split(',').collect()));
+        assert_eq!(call("str.split", &[s(&text), s(" ")]), texts(text.split(' ').collect()));
+    }
+    let numbers: Vec<String> = (0..30_000).map(|n| (n * 7919 % 100_003).to_string()).collect();
+    assert_eq!(call("str.words", &[s(&numbers.join(" "))]), texts(numbers.iter().map(String::as_str).collect()));
+    let Value::List(words) = call("str.words", &[s(&"one two three ".repeat(200))]) else { panic!() };
+    let (Value::Str(first), Value::Str(again)) = (&words[0], &words[3]) else { panic!() };
+    assert!(Arc::ptr_eq(first, again) && words.len() == 600);
+    // Every length around the eight bytes that are looked at together, with the mark in every place.
+    for length in 0..40 {
+        for at in 0..length {
+            for mark in ["\n", " ", "\t", "\r", "\u{b}", "\u{c}", ",", "\u{a0}", "\u{3000}"] {
+                let text: String = (0..length).map(|i| if i == at || i == at + 9 { mark } else { "x" }).collect();
+                assert_eq!(call("str.lines", &[s(&text)]), texts(text.lines().collect()), "{text:?}");
+                assert_eq!(call("str.words", &[s(&text)]), texts(text.split_whitespace().collect()), "{text:?}");
+                assert_eq!(call("str.split", &[s(&text), s(",")]), texts(text.split(',').collect()), "{text:?}");
+            }
+        }
+    }
+    // Every byte of ASCII is white space for `words` exactly when Rust says so, wherever it stands among eight.
+    for byte in 0..128u8 {
+        for at in 0..9 {
+            let text: String = (0..9).map(|i| if i == at { char::from(byte) } else { 'x' }).collect();
+            assert_eq!(call("str.words", &[s(&text)]), texts(text.split_whitespace().collect()), "{text:?}");
+            let between = char::from(byte).to_string();
+            assert_eq!(call("str.split", &[s(&text), s(&between)]), texts(text.split(&between).collect()), "{text:?}");
+        }
+    }
+}
+
+#[test]
+fn characters_and_letters_are_the_same_as_in_rust() {
+    let all_ascii: String = (0..128u8).map(char::from).collect();
+    let long = mixed_texts(21, 3000).concat();
+    let special = [
+        "",
+        "a",
+        "A",
+        "abc",
+        "ABC",
+        "aBc 1!",
+        "ñ",
+        "Ñandú",
+        "ß",
+        "İ",
+        "ΌΣΟΣ",
+        "ǅ",
+        "ﬁ",
+        &all_ascii,
+        &long,
+        &"aé".repeat(700),
+        &"Z".repeat(1000),
+    ];
+    for text in mixed_texts(13, 2000).iter().map(String::as_str).chain(special) {
+        assert_eq!(call("str.len", &[s(text)]), i(text.chars().count() as i64), "{text:?}");
+        assert_eq!(call("str.chars", &[s(text)]), l(text.chars().map(|c| s(&c.to_string()))), "{text:?}");
+        assert_eq!(call("str.upper", &[s(text)]), s(&text.to_uppercase()), "{text:?}");
+        assert_eq!(call("str.lower", &[s(text)]), s(&text.to_lowercase()), "{text:?}");
+        for part in ["a", "ñ", " ", "\u{3000}", "word", ""] {
+            let place = text.find(part).map(|at| i(text[..at].chars().count() as i64));
+            assert_eq!(call("str.find", &[s(text), s(part)]), Value::option(place), "{part:?} in {text:?}");
+            assert_eq!(call("str.replace", &[s(text), s(part), s("é-")]), s(&text.replace(part, "é-")), "{part:?} in {text:?}");
+        }
+    }
+    // Every length around the 255 bytes that are counted together.
+    for length in (0..40).chain(250..260).chain(505..515) {
+        for text in ["a".repeat(length), "é".repeat(length), format!("{}😀", "a".repeat(length))] {
+            assert_eq!(call("str.len", &[s(&text)]), i(text.chars().count() as i64));
+        }
+    }
+    // A text that stays as it is, is not made again.
+    let same = |name: &str, text: &str, more: &[Value]| {
+        let before = s(text);
+        let (Value::Str(a), Value::Str(b)) = (&before, call(name, &[&[before.clone()], more].concat())) else { panic!() };
+        Arc::ptr_eq(a, &b)
+    };
+    assert!(same("str.lower", "abc 1!", &[]) && same("str.upper", "ABC 1!", &[]) && same("str.lower", "", &[]));
+    assert!(!same("str.lower", "abC", &[]) && !same("str.upper", "aBC", &[]));
+    assert!(same("str.replace", "abc", &[s("x"), s("y")]) && !same("str.replace", "abc", &[s("b"), s("b")]));
+}
+
 #[test]
 fn nothing_grows_without_limit() {
     // Exactly the limit is fine.
@@ -226,6 +336,12 @@ fn nothing_grows_without_limit() {
     assert!(error("str", &[l(vec![big.clone(); 5])]).starts_with("R009"));
     assert!(text(&l(vec![big; 5])).ends_with("..."));
     assert!(format(&i(1), "99999999999999999999").unwrap_err().to_string().starts_with("R009"));
+    // One part more than a list may have is refused before any part is made. The text decides how many there are, so `try` catches it.
+    let many = s(&"a\n".repeat(MAX_ITEMS + 1));
+    for name in ["str.lines", "str.words"] {
+        assert_eq!(error(name, &[many.clone()]), format!("R004 a list of more than {MAX_ITEMS} values"));
+    }
+    assert_eq!(error("str.split", &[many, s("\n")]), format!("R004 a list of more than {MAX_ITEMS} values"));
     // Data whose parts are shared is small in memory and large as text.
     let shared = (0..60).fold(s("a"), |v, _| l([v.clone(), v]));
     let layered = |v| call_as("to_json", &[v], &[]).unwrap_err().code;
@@ -233,8 +349,9 @@ fn nothing_grows_without_limit() {
     assert_eq!(to_data(shared.clone()).unwrap_err().code, "R009");
     assert_eq!(to_data(l([shared, Value::None])).unwrap_err().code, "R009");
     let deep = (0..300).fold(s("a"), |v, _| l([v]));
-    assert_eq!(layered(deep.clone()), "R009");
-    assert_eq!(to_data(deep.clone()).unwrap_err().code, "R009");
+    // How deep it is may come from somebody else, so `try` catches it.
+    assert_eq!(layered(deep.clone()), "R004");
+    assert_eq!(to_data(deep.clone()).unwrap_err().to_string(), "R004 data nested deeper than 256 levels");
     assert!(text(&deep).ends_with("..."));
 }
 
@@ -340,6 +457,144 @@ fn numbers_out_of_bytes() {
 }
 
 #[test]
+fn bits() {
+    let two = |name: &str, a: i64, b: i64| call(name, &[Value::Int(a), Value::Int(b)]);
+    assert_eq!(two("int.bit_and", 0b1100, 0b1010), i(0b1000));
+    assert_eq!(two("int.bit_or", 0b1100, 0b1010), i(0b1110));
+    assert_eq!(two("int.bit_xor", 0b1100, 0b1010), i(0b0110));
+    assert_eq!(two("int.bit_and", -1, i64::MIN), i(i64::MIN));
+    assert_eq!(call("int.bit_not", &[i(0)]), i(-1));
+    assert_eq!(call("int.bit_not", &[i(i64::MAX)]), i(i64::MIN));
+    for (x, n, right) in [(1, 0, 1), (1, 62, 1 << 62), (3, 4, 48), (-1, 63, i64::MIN), (-3, 2, -12), (0, 63, 0), (i64::MIN, 0, i64::MIN)] {
+        assert_eq!(two("int.shl", x, n), i(right), "{x} {n}");
+    }
+    // The sign stays, so it is a division that rounds down.
+    for (x, n, right) in [(48, 4, 3), (-1, 1, -1), (-5, 1, -3), (i64::MIN, 63, -1), (i64::MAX, 63, 0), (i64::MAX, 0, i64::MAX)] {
+        assert_eq!(two("int.shr", x, n), i(right), "{x} {n}");
+    }
+    let of = |name: &str, a: i64, b: i64| error(name, &[Value::Int(a), Value::Int(b)]);
+    for (x, n) in [(1, 63), (2, 62), (i64::MAX, 1), (i64::MIN, 1), (-3, 63)] {
+        assert!(of("int.shl", x, n).starts_with(&format!("R001 {x}.shl({n}) does not fit in Int")), "{x} {n}");
+    }
+    assert!(of("int.shl", i64::MAX, 1).ends_with("x.wrapping_mul(1.shl(n)) drops the upper bits"));
+    for n in [-1, 64, i64::MIN, i64::MAX] {
+        for name in ["int.shl", "int.shr"] {
+            assert_eq!(of(name, 0, n), format!("R001 a shift goes 0 to 63 bits, not {n}"));
+        }
+    }
+    assert_eq!(two("int.wrapping_add", i64::MAX, 1), i(i64::MIN));
+    assert_eq!(two("int.wrapping_add", 2, -3), i(-1));
+    assert_eq!(two("int.wrapping_mul", i64::MAX, 2), i(-2));
+    assert_eq!(two("int.wrapping_mul", i64::MIN, -1), i(i64::MIN));
+    // FNV-1a of "foobar", one of its published values
+    let hash = b"foobar".iter().fold(i(0xCBF29CE484222325u64 as i64), |hash, b| {
+        call("int.wrapping_mul", &[call("int.bit_xor", &[hash, i(i64::from(*b))]), i(0x100000001B3)])
+    });
+    assert_eq!(hash, i(0x85944171F73967E8u64 as i64));
+}
+
+#[test]
+fn numbers_into_bytes() {
+    let hex = |name: &str, n: Value, size: i64| call("bytes.hex", &[call(name, &[n, Value::Int(size)])]);
+    assert_eq!(hex("int.bytes_be", i(0x010203), 3), s("010203"));
+    assert_eq!(hex("int.bytes_le", i(0x010203), 4), s("03020100"));
+    assert_eq!(hex("int.bytes_be", i(0), 1), s("00"));
+    assert_eq!(hex("int.bytes_be", i(-2), 2), s("fffe"));
+    assert_eq!(hex("int.bytes_le", i(-2), 8), s("feffffffffffffff"));
+    assert_eq!(hex("int.bytes_be", i(i64::MIN), 8), s("8000000000000000"));
+    // What fits with or without a sign, and nothing beyond it
+    for size in 1..=7i64 {
+        let (low, high) = (-(1i64 << (8 * size - 1)), (1i64 << (8 * size)) - 1);
+        for (name, read) in [("int.bytes_be", "bytes.int_be"), ("int.bytes_le", "bytes.int_le")] {
+            for n in [0, 1, high] {
+                assert_eq!(call(read, &[call(name, &[i(n), i(size)]), i(0), i(size)]), i(n));
+            }
+            assert_eq!(call(read, &[call(name, &[i(low), i(size)]), i(0), i(size)]), i(1 << (8 * size - 1)));
+            for n in [low - 1, high + 1, i64::MIN, i64::MAX] {
+                let unit = if size == 1 { "byte" } else { "bytes" };
+                assert_eq!(error(name, &[i(n), i(size)]), format!("R001 {n} does not fit in {size} {unit}"));
+            }
+        }
+    }
+    for size in [0, 9, -1, i64::MAX] {
+        assert_eq!(error("int.bytes_le", &[i(1), i(size)]), format!("R004 a number has 1 to 8 bytes, not {size}"));
+    }
+
+    assert_eq!(hex("float.bytes_be", f(1.5), 4), s("3fc00000"));
+    assert_eq!(hex("float.bytes_le", f(1.5), 4), s("0000c03f"));
+    assert_eq!(hex("float.bytes_be", f(-0.1), 8), s("bfb999999999999a"));
+    assert_eq!(hex("float.bytes_be", f(0.1), 4), s("3dcccccd"));
+    assert_eq!(hex("float.bytes_be", f(-0.0), 4), s("80000000"));
+    assert_eq!(hex("float.bytes_be", f(f64::NEG_INFINITY), 4), s("ff800000"));
+    assert_eq!(hex("float.bytes_be", f(1e-60), 4), s("00000000"));
+    // The largest that is rounded down, and the first that is rounded up to infinity
+    assert_eq!(hex("float.bytes_be", f(f64::from_bits(0x47EFFFFFEFFFFFFF)), 4), s("7f7fffff"));
+    assert!(error("float.bytes_be", &[f(-f64::from_bits(0x47EFFFFFF0000000)), i(4)]).ends_with("does not fit in 4 bytes"));
+    // What is not a number has the same bits everywhere, whatever they were.
+    for bits in [0x7FF8000000000000, 0xFFF8000000000001, 0x7FF0000000000001] {
+        assert_eq!(hex("float.bytes_be", f(f64::from_bits(bits)), 8), s("7ff8000000000000"));
+        assert_eq!(hex("float.bytes_be", f(f64::from_bits(bits)), 4), s("7fc00000"));
+    }
+    for size in [0, 2, 5, 16, -4] {
+        assert_eq!(error("float.bytes_be", &[f(1.0), i(size)]), format!("R004 a Float has 4 or 8 bytes, not {size}"));
+    }
+}
+
+#[test]
+fn floats_out_of_bytes() {
+    let b = |x: &[u8]| Value::Bytes(Arc::new(x.to_vec()));
+    let data = b(&[0, 0x3F, 0xC0, 0, 0, 0, 0, 0, 0, 0]);
+    let args = |at: i64, size: i64| [data.clone(), Value::Int(at), Value::Int(size)];
+    assert_eq!(call("bytes.float_be", &args(1, 4)), f(1.5));
+    assert_eq!(call("bytes.float_be", &args(1, 8)), f(0.125));
+    for x in [0.0, -0.0, 0.1, f64::MAX, 5e-324, f64::INFINITY] {
+        for (write, read) in [("float.bytes_be", "bytes.float_be"), ("float.bytes_le", "bytes.float_le")] {
+            let Value::Float(back) = call(read, &[call(write, &[f(x), i(8)]), i(0), i(8)]) else { panic!() };
+            assert_eq!(back.to_bits(), x.to_bits());
+        }
+    }
+    let bits = |v: Value| if let Value::Float(x) = v { x.to_bits() } else { panic!("{v:?}") };
+    assert_eq!(bits(call("bytes.float_le", &[b(&[1, 0, 0xA0, 0xFF]), i(0), i(4)])), 0x7FF8000000000000);
+    assert_eq!(bits(call("bytes.float_be", &[b(&[0xFF; 8]), i(0), i(8)])), 0x7FF8000000000000);
+    assert_eq!(error("bytes.float_be", &args(3, 8)), "R002 8 bytes at 3 are outside of 10 bytes");
+    assert_eq!(error("bytes.float_le", &args(-1, 4)), "R002 -1 is negative");
+    assert_eq!(error("bytes.float_le", &args(i64::MAX, 4)), format!("R002 4 bytes at {} are outside of 10 bytes", i64::MAX));
+    for size in [0, 3, 7, 9, -8] {
+        assert_eq!(error("bytes.float_le", &args(0, size)), format!("R004 a Float has 4 or 8 bytes, not {size}"));
+    }
+}
+
+#[test]
+fn bytes_from_a_list_and_from_hex() {
+    let b = |x: &[u8]| Value::Bytes(Arc::new(x.to_vec()));
+    assert_eq!(call("list.bytes", &[l([i(0), i(255), i(7)])]), b(&[0, 255, 7]));
+    assert_eq!(call("list.bytes", &[l([])]), b(b""));
+    for n in [256, -1, i64::MAX] {
+        assert_eq!(error("list.bytes", &[l([i(1), i(n)])]), format!("R001 [1] is {n}, and a byte is 0 to 255"));
+    }
+    for text in ["00fF7a", "00 ff\n7A\n", " 00FF7a"] {
+        assert_eq!(call("str.unhex", &[s(text)]), b(&[0, 255, 0x7A]), "{text}");
+    }
+    assert_eq!(call("str.unhex", &[s("")]), b(b""));
+    assert_eq!(error("str.unhex", &[s("abc")]), "R004 not hex: the last byte has only one digit");
+    assert_eq!(error("str.unhex", &[s("a b")]), "R004 not hex: a byte has two digits, found \"a \"");
+    assert_eq!(error("str.unhex", &[s("a\nb")]), "R004 not hex: a byte has two digits, found \"a\\n\"");
+    assert_eq!(error("str.unhex", &[s("0x12")]), "R004 not hex: a byte has two digits, found \"0x\"");
+    assert_eq!(error("str.unhex", &[s("aañb")]), "R004 not hex: a byte has two digits, found \"ñb\"");
+    assert_eq!(error("str.unhex", &[s("+1")]), "R004 not hex: a byte has two digits, found \"+1\"");
+}
+
+#[test]
+fn logarithms_of_powers_are_whole() {
+    let whole = |name: &str, x: f64, n: i32| assert_eq!(call(name, &[f(x)]), f(f64::from(n)), "{name} of {x:?}");
+    (-1074..1024).for_each(|n| whole("float.log2", floats::pow(2.0, f64::from(n)), n));
+    // Above 10^22 the power itself is no Float.
+    (0..=22).for_each(|n| whole("float.log10", 10f64.powi(n), n));
+    whole("float.ln", 1.0, 0);
+    whole("float.exp", 0.0, 1);
+}
+
+#[test]
 fn lists() {
     let abc = l([s("a"), s("b"), s("c")]);
     assert_eq!(call("list.get", &[abc.clone(), i(-1)]), some(s("c")));
@@ -359,6 +614,10 @@ fn lists() {
     assert_eq!(call("list.rev", &[abc.clone()]), l([s("c"), s("b"), s("a")]));
     assert_eq!(call("list.join", &[abc.clone(), s(", ")]), s("a, b, c"));
     assert_eq!(call("list.join", &[l([]), s(", ")]), s(""));
+    assert_eq!(call("list.join", &[l([s("a")]), s(", ")]), s("a"));
+    assert_eq!(call("list.join", &[l([s("")]), s(", ")]), s(""));
+    assert!(error("list.join", &[l([i(1)]), s(", ")]).starts_with("R004 expected Str, found Int"));
+    assert!(error("list.join", &[l([s("a"), i(1)]), s(", ")]).starts_with("R004 expected Str, found Int"));
     assert_eq!(call("list.flatten", &[l([l([i(1)]), l([]), l([i(2)])])]), l([i(1), i(2)]));
     assert_eq!(call("list.zip", &[abc.clone(), l([i(1)])]), l([t([s("a"), i(1)])]));
     assert_eq!(call("list.enumerate", &[l([s("a")])]), l([t([i(0), s("a")])]));
@@ -376,6 +635,27 @@ fn sorting_is_stable_and_total() {
     );
     let Value::List(sorted) = call("list.sort", &[l([f(0.0), f(-0.0), f(f64::NAN), f(-1.0)])]) else { panic!() };
     assert_eq!(format!("{sorted:?}"), "[-1.0, -0.0, 0.0, NaN]");
+    // Processors give NaN another sign. It counts for nothing, and equal ones keep their order.
+    for (nan, other) in [(f64::NAN, -f64::NAN), (-f64::NAN, f64::NAN)] {
+        let shown = |name: &str, items: &[Value]| format!("{:?}", call(name, &[l(items.iter().cloned())]));
+        assert_eq!(shown("list.sort", &[f(nan), f(f64::INFINITY), i(3), f(other), f(-1.0)]), "[-1.0, 3, inf, NaN, NaN]");
+        let pairs = [t([f(nan), i(2)]), t([f(1.0), i(9)]), t([f(other), i(1)])];
+        assert_eq!(shown("list.sort", &pairs), "[(1.0, 9), (NaN, 1), (NaN, 2)]");
+        assert_eq!(shown("list.min", &[f(nan), f(1.0), f(other)]), "Some(1.0)");
+        assert_eq!(shown("list.max", &[f(1.0), f(nan), f(2.0)]), "Some(NaN)");
+        // The first of several
+        assert_eq!(shown("list.max", &[t([f(nan), s("a")]), t([f(other), s("a")]), t([f(other), s("b")])]), "Some((NaN, \"b\"))");
+        for (a, b) in [(nan, 1.0), (1.0, nan)] {
+            assert_eq!(call("min", &[f(a), f(b)]), f(1.0));
+            assert!(matches!(call("max", &[f(a), f(b)]), Value::Float(x) if x.is_nan()));
+        }
+        assert_eq!(compare(&f(nan), &i(i64::MAX)), std::cmp::Ordering::Greater);
+        assert_eq!(compare(&i(i64::MIN), &f(nan)), std::cmp::Ordering::Less);
+        assert_eq!(compare(&f(nan), &f(other)), std::cmp::Ordering::Equal);
+        // `unique` goes by `==`, where NaN is not even itself.
+        assert_eq!(shown("list.unique", &[f(nan), f(other), f(nan)]), "[NaN, NaN, NaN]");
+        assert_eq!(shown("list.unique", &[t([f(nan)]), t([f(nan)])]), "[(NaN), (NaN)]".replace("(NaN)", "(NaN,)"));
+    }
     // Maps have no order, so they keep the one they came in.
     let maps = l((0..50).map(|n| m([(s("n"), i(n))])));
     assert_eq!(call("list.sort", &[maps.clone()]), maps);
@@ -387,6 +667,35 @@ fn sorting_is_stable_and_total() {
     for (n, a) in items.iter().enumerate().step_by(7) {
         assert!(items[n..].iter().all(|b| compare(a, b).is_le() && compare(b, a).is_ge()));
     }
+    // Whole numbers go another way when the list is long and they are close together. Every way gives the order of Rust.
+    let mut random = Random(11);
+    for (length, bits) in [(0, 1), (1, 1), (2, 64), (300, 20), (20_000, 1), (20_000, 2), (20_000, 11), (20_000, 12), (40_000, 22)]
+        .into_iter()
+        .chain([(40_000, 23), (40_000, 32), (20_000, 33), (20_000, 63), (20_000, 64), (16_383, 8), (16_384, 8), (16_385, 8)])
+    {
+        let top = u64::MAX >> (64 - bits);
+        for least in [0, -5, i64::MIN, i64::MAX.wrapping_sub(top as i64)] {
+            let mut ints: Vec<i64> = (0..length).map(|_| least.wrapping_add((random.next(u64::MAX) & top) as i64)).collect();
+            ints.extend((length > 2).then_some(least.wrapping_add(top as i64)));
+            for turn in 0..3 {
+                let sorted = call("list.sort", &[l(ints.iter().copied().map(i))]);
+                ints.sort();
+                assert_eq!(sorted, l(ints.iter().copied().map(i)), "{length} numbers of {bits} bits from {least}");
+                // Once more in order, and then from the largest.
+                ints.iter_mut().filter(|_| turn == 1).for_each(|x| *x = !*x);
+            }
+        }
+    }
+    // A list in order is handed back as it is, whatever is in it.
+    for same in [l((0..20_000).map(|n| i(n / 7))), l([]), l([s("a"), s("a"), s("b")]), l([f(-0.0), f(0.0), f(f64::INFINITY)])] {
+        let (Value::List(before), Value::List(after)) = (&same, call("list.sort", &[same.clone()])) else { panic!() };
+        assert!(Arc::ptr_eq(before, &after), "{same:?}");
+    }
+    assert_eq!(call("list.sort", &[l((0..20_000).map(|n| if n == 19_999 { s("a") } else { i(-n) }))]).to_owned(), {
+        let mut mixed: Vec<Value> = (0..19_999).rev().map(|n| i(-n)).collect();
+        mixed.push(s("a"));
+        l(mixed)
+    });
     assert_eq!(compare(&i(9007199254740993), &f(9007199254740992.0)), std::cmp::Ordering::Greater);
     assert_eq!(compare(&f(0.5), &i(0)), std::cmp::Ordering::Greater);
     assert_eq!(compare(&f(-0.5), &i(0)), std::cmp::Ordering::Less);
@@ -668,8 +977,20 @@ fn json_is_read_strictly() {
         assert_eq!(json(text).unwrap_err().msg, expected, "{text}");
     }
     assert!(json("\"a\nb\"").unwrap_err().msg.contains("line break"));
-    assert_eq!(json(&"[".repeat(100_000)).unwrap_err().code, "R009");
+    // Too deep is a mistake of the text like any other, so it has its place.
+    assert_eq!(json(&"[".repeat(100_000)).unwrap_err().to_string(), "R004 JSON 1:257: data nested deeper than 256 levels");
+    assert_eq!(json(&"{\"a\":\n".repeat(300)).unwrap_err().to_string(), "R004 JSON 257:1: data nested deeper than 256 levels");
+    assert_eq!(error("str.jsonl", &[s(&format!("1\n{}", "[".repeat(257)))]), "R004 JSON 2:257: data nested deeper than 256 levels");
     assert!(json(&format!("{}{}", "[".repeat(256), "]".repeat(256))).is_ok());
+    // What is around a field counts too, and what the type leaves out as well.
+    let typed = shape(None, &[("data", Type::Json)]);
+    for (name, levels, ok) in [("data", 255, true), ("data", 256, false), ("other", 256, false)] {
+        let text = format!("{{\"{name}\": {}{}, \"data\": 1}}", "[".repeat(levels), "]".repeat(levels));
+        let text = if name == "data" { text.replace(", \"data\": 1", "") } else { text };
+        let end = read("json", &text, &typed).map(drop).map_err(|e| e.to_string());
+        assert_eq!(end.is_ok(), ok, "{name} {levels}: {end:?}");
+        assert!(ok || end == Err(format!("R004 JSON 1:{}: data nested deeper than 256 levels", name.len() + 5 + 256)), "{end:?}");
+    }
 }
 
 #[test]
@@ -829,11 +1150,20 @@ fn yaml_without_surprises() {
         yaml(&format!("- &a [1]\n- &b {open}*a{close}\n- &c [[2], {open}*b{close}, 3]"))
     };
     assert!(deep(125).is_ok());
-    assert_eq!(deep(128).unwrap_err().code, "R009");
+    assert!(deep(128).unwrap_err().to_string().ends_with(": data nested deeper than 256 levels"));
     let bomb: String = (1..12).map(|n| format!("a{n}: &a{n} [{}]\n", vec![format!("*a{}", n - 1); 10].join(","))).collect();
-    assert_eq!(yaml(&format!("a0: &a0 [{}]\n{bomb}", ["x"; 10].join(","))).unwrap_err().code, "R009");
-    assert_eq!(yaml(&"[".repeat(5000)).unwrap_err().to_string(), "R004 YAML 1:256: recursion limit exceeded");
-    assert_eq!(yaml(&format!("{}1", "- ".repeat(300))).unwrap_err().code, "R009");
+    assert_eq!(
+        yaml(&format!("a0: &a0 [{}]\n{bomb}", ["x"; 10].join(","))).unwrap_err().to_string(),
+        "R004 YAML 6:38: more than 1000000 values"
+    );
+    // The scanner has its own limit for brackets, one less than there is for data.
+    let brackets = "R004 YAML 1:256: nested deeper than 255 levels in brackets";
+    assert!(yaml(&format!("{}{}", "[".repeat(255), "]".repeat(255))).is_ok());
+    assert!(yaml(&format!("- {}{}", "[".repeat(255), "]".repeat(255))).is_ok());
+    assert_eq!(yaml(&format!("{}{}", "[".repeat(256), "]".repeat(256))).unwrap_err().to_string(), brackets);
+    assert!(yaml(&"{a: ".repeat(5000)).unwrap_err().to_string().ends_with(": nested deeper than 255 levels in brackets"));
+    assert!(yaml(&format!("{}1", "- ".repeat(256))).is_ok());
+    assert_eq!(yaml(&format!("{}1", "- ".repeat(257))).unwrap_err().to_string(), "R004 YAML 1:513: data nested deeper than 256 levels");
     assert_eq!(
         read("yaml", "- name: a\n  size: 12kb\n", &Type::List(Box::new(row()))).unwrap_err().msg,
         "[0].size: expected Int, found \"12kb\""
@@ -851,6 +1181,89 @@ fn toml_with_dates_as_text() {
     assert!(error("str.toml", &[s("a = 99999999999999999999")]).starts_with("R004 TOML 1:"));
     assert!(error("str.toml", &[s("a = ")]).starts_with("R004 TOML 1:"));
     assert_eq!(read("toml", "name = 'a'\nsize = true", &row()).unwrap_err().msg, "size: expected Int, found true");
+    // The parser stops at 80 brackets and at 80 names in a key, which together make 6400 levels.
+    let own = |line, column| format!("R004 TOML {line}:{column}: nested deeper than 80 levels in one value or one key");
+    let all = |line, column| format!("R004 TOML {line}:{column}: data nested deeper than 256 levels");
+    let lists = |n: usize| format!("a = {}{}", "[".repeat(n), "]".repeat(n));
+    let names = |n: usize| vec!["a"; n].join(".");
+    let key = |n: usize| format!("{} = 1", names(n));
+    for text in [lists(80), key(80), format!("[{}]", names(80))] {
+        assert!(toml(&text).is_ok(), "{text}");
+    }
+    // The place is the bracket or the name that is too much.
+    for (text, line, column) in [
+        (lists(81), 1, 85),
+        (key(81), 1, 161),
+        (key(82), 1, 161),
+        (format!("[{}]", names(90)), 1, 162),
+        ("a = [".repeat(5000), 1, 405),
+        ("x = [\n".repeat(300), 81, 5),
+        (format!("\u{feff}ñ = 1\n{}", lists(81)), 2, 85),
+    ] {
+        assert_eq!(error("str.toml", &[s(&text)]), own(line, column), "{text}");
+    }
+    // Ordinary text is no long key.
+    assert!(error("str.toml", &[s(&"word\n".repeat(300))]).starts_with("R004 TOML 1:"));
+    // Each `{` with its key of 50 names makes 50 levels, and a header comes on top.
+    let tables = |n: usize, last: usize| format!("{}{}{}", format!("{} = {{", names(50)).repeat(n), key(last), "}".repeat(n));
+    let below = |header: usize| format!("[{}]\n{}", names(header), tables(4, 1));
+    assert!(toml(&tables(5, 6)).is_ok() && toml(&below(55)).is_ok());
+    for (text, line, column) in
+        [(tables(5, 7), 1, 528), (tables(79, 50), 1, 528), (format!("b = 1\n{0}\n{0}", tables(79, 50)), 2, 528), (below(56), 2, 412)]
+    {
+        assert_eq!(error("str.toml", &[s(&text)]), all(line, column));
+    }
+    // Dots in numbers, brackets in texts and comments, and what stands next to each other are no levels.
+    let line = |i: i64| format!("k{i}.b = [1.5, 2.5, {{c.d = 1, c.e = 2.5}}, \"[[[\\\"\", '{{{{{{'] # [[[ a.b.c =\n");
+    assert!(toml(&(0..300).map(line).collect::<String>()).is_ok());
+}
+
+/// The parts of one text or one Bytes are as many as whoever made it wants, so `try` catches it. What a program makes itself is a limit of
+/// the run.
+#[test]
+fn too_many_parts_are_a_mistake_of_the_text() {
+    type Args = dyn Fn(usize) -> Vec<Value>;
+    let cases: [(&str, &Args); 7] = [
+        ("str.lines", &|n| vec![s(&"\n".repeat(n))]),
+        ("str.words", &|n| vec![s(&"ñ ".repeat(n))]),
+        ("str.chars", &|n| vec![s(&"ñ".repeat(n))]),
+        ("str.split", &|n| vec![s(&",".repeat(n - 1)), s(",")]),
+        ("str.find_all", &|n| vec![s(&"a".repeat(n)), s("a")]),
+        ("str.find_all", &|n| vec![s(&"a".repeat(n - 1)), s("")]),
+        ("bytes.list", &|n| vec![Value::Bytes(Arc::new(vec![7; n]))]),
+    ];
+    for (name, args) in cases {
+        for n in [MAX_ITEMS - 1, MAX_ITEMS] {
+            assert!(matches!(call(name, &args(n)), Value::List(all) if all.len() == n), "{name}");
+        }
+        assert_eq!(error(name, &args(MAX_ITEMS + 1)), "R004 a list of more than 1000000 values", "{name}");
+    }
+    let full = l(vec![i(0); MAX_ITEMS]);
+    assert_eq!(error("list.flatten", &[l(vec![full, l(vec![i(0)])])]), "R009 a list of more than 1000000 values");
+}
+
+/// Whoever wrote the text decides how many there are, so `try` catches it.
+#[test]
+fn too_many_values_in_a_text_are_a_mistake_of_the_text() {
+    let numbers = |n: usize| format!("[\n0{}]", ",0".repeat(n - 1));
+    let names = |n: usize| format!("{{{}}}", (0..n).map(|i| format!("\"{i}\":0")).collect::<Vec<_>>().join(",\n"));
+    let lines = |n: usize| "0\n\n".repeat(n);
+    let rows = |n: usize| format!("a\n{}", "0\n".repeat(n));
+    let columns = |n: usize| (0..n).map(|i| i.to_string()).collect::<Vec<_>>().join(",") + "\n" + &"0,".repeat(n - 1) + "0";
+    let list = "a list of more than 1000000 values";
+    for (format, ty, text, want) in [
+        ("json", Type::Json, &numbers as &dyn Fn(usize) -> String, format!("R004 JSON 2:2000001: {list}")),
+        ("json", ty("[Int]"), &numbers, format!("R004 JSON 2:2000001: {list}")),
+        ("json", Type::Json, &names, "R004 JSON 1000001:1: a map of more than 1000000 values".into()),
+        ("json", ty("{Str: Int}"), &names, "R004 JSON 1000001:1: a map of more than 1000000 values".into()),
+        ("jsonl", Type::Int, &lines, format!("R004 JSON 2000001:1: {list}")),
+        ("csv", shape(None, &[("a", Type::Int)]), &rows, format!("R004 CSV line 1000002: {list}")),
+        ("toml", Type::Json, &|n| format!("a = {}", numbers(n)), format!("R004 TOML: {list}")),
+        ("csv", ty("{Str: Int}"), &|n| columns(n), "R004 CSV line 1: a map of more than 1000000 values".into()),
+    ] {
+        assert!(read(format, &text(MAX_ITEMS - 1), &ty).is_ok() && read(format, &text(MAX_ITEMS), &ty).is_ok(), "{format} {ty}");
+        assert_eq!(read(format, &text(MAX_ITEMS + 1), &ty).unwrap_err().to_string(), want, "{format} {ty}");
+    }
 }
 
 /// Small, and the same on every run
@@ -1141,4 +1554,16 @@ fn speed() {
     let texts = l((0..1_000_000).map(|n| s(&format!("name {}", n % 1000))));
     time("unique of 1 M texts", 9.0, &|| call("list.unique", &[texts.clone()]));
     time("sort of 1 M texts", 9.0, &|| call("list.sort", &[texts.clone()]));
+}
+
+#[test]
+fn what_stays_open_is_shown_without_its_number() {
+    struct Nobody;
+    impl tanda_core::open::Thing for Nobody {}
+    let table = tanda_core::open::Table::new(3);
+    let (a, b) = (table.add("Tcp", Nobody).unwrap(), table.add("Tcp", Nobody).unwrap());
+    assert_eq!(call("str", &[a.clone()]), s("<Tcp>"));
+    assert_eq!(call("str", &[l([a.clone(), b.clone()])]), s("[\"<Tcp>\",\"<Tcp>\"]"));
+    assert_eq!(call("list.unique", &[l([a.clone(), b.clone(), a.clone()])]), l([a.clone(), b]));
+    assert!(error("to_json", &[a]).starts_with("R004 "));
 }

@@ -13,7 +13,9 @@ pub enum Kind {
     Read,
     Exec,
     Net,
+    Listen,
     Env,
+    Lib,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -45,7 +47,11 @@ pub fn wanted(root: &Path, needs: &[Need], plan: bool) -> Result<Vec<Grant>, Err
             Effect::Exec if plan => continue,
             Effect::Exec => Kind::Exec,
             Effect::Net => Kind::Net,
+            Effect::Listen if plan => continue,
+            Effect::Listen => Kind::Listen,
             Effect::Env => Kind::Env,
+            Effect::Lib if plan => continue,
+            Effect::Lib => Kind::Lib,
             Effect::None => continue,
         };
         let files = matches!(kind, Kind::Write | Kind::Read);
@@ -90,9 +96,9 @@ impl Grant {
         match self.kind {
             Kind::Write | Kind::Read => inside(name, own),
             // `*.example.com` and `example.com:81` are only the same as themselves: asking once more is better than allowing too much.
-            Kind::Net => own.eq_ignore_ascii_case(name),
-            Kind::Exec | Kind::Env if cfg!(windows) => own.eq_ignore_ascii_case(name),
-            Kind::Exec | Kind::Env => own == name,
+            Kind::Net | Kind::Listen => own.eq_ignore_ascii_case(name),
+            Kind::Exec | Kind::Env | Kind::Lib if cfg!(windows) => own.eq_ignore_ascii_case(name),
+            Kind::Exec | Kind::Env | Kind::Lib => own == name,
         }
     }
 
@@ -119,7 +125,9 @@ pub fn options(root: &Path, wanted: &[Grant], needs: &[Need], plan: bool) -> Opt
         write: places(Kind::Write),
         exec: names(Effect::Exec),
         net: names(Effect::Net),
+        listen: names(Effect::Listen),
         env: names(Effect::Env),
+        lib: names(Effect::Lib),
         plan,
         ..Options::default()
     }
@@ -198,6 +206,14 @@ fn words(kind: Kind, outside: bool, names: &[&str]) -> (String, String) {
             format!("It can send and receive data over the network with {a}."),
             format!("Puede enviar y recibir datos por la red con {b}."),
         ),
+        Kind::Listen if names.is_empty() => (
+            "It can wait for connections and packets from others on any port.".into(),
+            "Puede esperar conexiones y paquetes de otros en cualquier puerto.".into(),
+        ),
+        Kind::Listen => (
+            format!("It can wait for connections and packets from others on {a}."),
+            format!("Puede esperar conexiones y paquetes de otros en {b}."),
+        ),
         Kind::Env if names.is_empty() => (
             "It can read all environment variables of this computer. They may have passwords and keys.".into(),
             "Puede leer todas las variables de entorno de esta computadora. Pueden tener contraseñas y claves.".into(),
@@ -205,6 +221,14 @@ fn words(kind: Kind, outside: bool, names: &[&str]) -> (String, String) {
         Kind::Env => (
             format!("It can read the environment {} {a}.", place("variable", "variables")),
             format!("Puede leer {} de entorno {b}.", place("la variable", "las variables")),
+        ),
+        Kind::Lib if names.is_empty() => (
+            "It can call functions of any library of this computer. A library can do everything that you can.".into(),
+            "Puede llamar funciones de cualquier biblioteca de esta computadora. Una biblioteca puede hacer todo lo que podés hacer vos.".into(),
+        ),
+        Kind::Lib => (
+            format!("It can call functions of the {} {a}. A library can do everything that you can.", place("library", "libraries")),
+            format!("Puede llamar funciones de {} {b}. Una biblioteca puede hacer todo lo que podés hacer vos.", place("la biblioteca", "las bibliotecas")),
         ),
     }
 }

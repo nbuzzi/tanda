@@ -1,6 +1,9 @@
 //! Errors while running, and the only door to files, programs and the network.
-use crate::{Span, Type, Value};
+use crate::{Extern, Span, Type, Value};
+use std::cell::{Cell, RefCell};
 use std::fmt;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
 /// An error while a program runs. `try` turns it into `Err(msg)`.
 #[derive(Debug, Clone, PartialEq)]
@@ -24,10 +27,10 @@ impl fmt::Display for Error {
     }
 }
 
-/// `R001` whole number out of range or divided by zero, `R002` index or key that is not there, `R003` field that is not in the data,
-/// `R004` text or data that cannot be read as asked, `R005` assert, `R006` requires, `R007` ensures, `R008` fail() or an empty
-/// Option/Result, `R009` too much work, memory or depth, `R010` file, `R011` not allowed, `R012` program, `R013` network, `R014` edit
-/// that does not fit in exactly one place.
+/// `R001` number out of range or divided by zero, `R002` index or key that is not there, `R003` field that is not in the data,
+/// `R004` text or data that cannot be read as asked, or is too deep, `R005` assert, `R006` requires, `R007` ensures, `R008` fail() or an empty
+/// Option/Result, `R009` too much work, memory or calls, `R010` file, or something that was closed, `R011` not allowed, `R012` program or
+/// library, `R013` network, `R014` edit that does not fit in exactly one place.
 pub const CODES: &[&str] =
     &["R001", "R002", "R003", "R004", "R005", "R006", "R007", "R008", "R009", "R010", "R011", "R012", "R013", "R014"];
 
@@ -39,9 +42,16 @@ pub enum Effect {
     Exec,
     Net,
     Env,
+    /// Functions of libraries of the system
+    Lib,
+    /// Waiting for connections and packets from others
+    Listen,
 }
 
 impl Effect {
+    /// All that have a word, in the order in which messages name them
+    pub const ALL: [Effect; 7] = [Effect::Read, Effect::Write, Effect::Exec, Effect::Net, Effect::Listen, Effect::Env, Effect::Lib];
+
     /// The word after `needs`.
     pub fn word(self) -> &'static str {
         match self {
@@ -51,10 +61,12 @@ impl Effect {
             Effect::Exec => "exec",
             Effect::Net => "net",
             Effect::Env => "env",
+            Effect::Lib => "lib",
+            Effect::Listen => "listen",
         }
     }
     pub fn from_word(word: &str) -> Option<Effect> {
-        [Effect::Read, Effect::Write, Effect::Exec, Effect::Net, Effect::Env].into_iter().find(|e| e.word() == word)
+        Effect::ALL.into_iter().find(|e| e.word() == word)
     }
 }
 
@@ -83,13 +95,52 @@ pub struct Change {
 pub trait Host: Send + Sync {
     /// Runs the builtin of this name, one whose effect is not None. `types` are its type arguments.
     fn call(&self, name: &str, args: &[Value], types: &[Type]) -> Result<Value, Error>;
+    /// Calls a function of a library. The arguments fit its declaration. The ones for `out bytes` are changed in place, also when the
+    /// call then ends with an error, and nobody else sees that change. A host without libraries does not need to say anything.
+    fn foreign(&self, function: &Extern, args: &mut [Value]) -> Result<Value, Error> {
+        let _ = args;
+        Err(Error::new("R011", format!("{}: there are no libraries of the system here", function.name)))
+    }
     /// Called once, before the program runs.
     fn declare(&self, needs: &[Need]) -> Result<(), Error>;
     fn savepoint(&self) -> usize;
-    /// Takes back the changes to files since this savepoint. What a started program did stays done.
+    /// Takes back the changes to files since this savepoint, or since the last `save()` when that came later: what was saved stays. What a
+    /// started program did stays done.
     fn rollback(&self, savepoint: usize) -> Result<(), Error>;
     /// Writes every change or none, and says what changed. With a plan nothing is written.
     fn commit(&self) -> Result<Vec<Change>, Error>;
     /// One line of `print`.
     fn print(&self, line: &str);
+    /// Asked every now and then while a program runs. An R009 ends it: somebody outside wants it to stop. Most hosts have nobody like that.
+    fn going(&self) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+thread_local! {
+    /// For a thread of `par_map`: the first item that is known to have failed, or usize::MAX
+    static FAILED: RefCell<Option<Arc<AtomicUsize>>> = const { RefCell::new(None) };
+    /// It was told so by `given_up`.
+    static GAVE_UP: Cell<bool> = const { Cell::new(false) };
+}
+
+/// For `par_map`: this thread works for a list whose first failed item is in `failed`, or no longer.
+pub fn works_for(failed: Option<Arc<AtomicUsize>>) {
+    FAILED.set(failed);
+    GAVE_UP.set(false);
+}
+/// Does this thread work for a `par_map`? Then others may fail while it waits.
+pub fn works_with_others() -> bool {
+    FAILED.with_borrow(Option::is_some)
+}
+/// Another item has failed, so nobody wants the result of this thread any more. A builtin that waits has to ask, because what it waits for
+/// may never come. It ends with R009 then, which a program cannot catch, and nobody sees it.
+pub fn given_up() -> bool {
+    let failed = FAILED.with_borrow(|failed| failed.as_ref().is_some_and(|failed| failed.load(Ordering::Relaxed) != usize::MAX));
+    GAVE_UP.set(GAVE_UP.get() || failed);
+    failed
+}
+/// For `par_map`: is the error of this thread only that it gave up?
+pub fn gave_up() -> bool {
+    GAVE_UP.get()
 }
