@@ -14,7 +14,7 @@ let port = match try { read("a.json").json().server.port.int() } { Ok(p) => p, E
 
 - needs first for write, exec, net, listen, env; reading needs none.
 - A failing builtin ends the program with its message. try { } gives Result<T, Str>, only to go on.
-- No null: Option, with match, if let or .or(x). No traits, impl, while let. use "lib/a.tanda"; imports a file.
+- No null: Option, with match, if let or .or(x). No traits, impl. use "lib/a.tanda"; imports a file.
 - Types Int Float Str Bool [T] {K: V} {a: T} (A, B). Maps {"a": 1}, {:}. Json: j.a[0].int(), j.to::<{Str: Int}>(). s[0..5], xs[-1], f"{x:.2}", r"\d+", """raw lines""".
 - Lambdas cannot change outside variables: use for or fold.
 - edit(path, old, new): old exactly once. search(glob, regex). csv::<Row>() gives [Row].

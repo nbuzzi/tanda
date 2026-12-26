@@ -286,7 +286,7 @@ impl Search<'_> {
             file.take(self.max - 8191).read_to_end(&mut bytes).map_err(io)?;
             if bytes.len() as u64 > self.max {
                 return Err(Error::new(
-                    "R009",
+                    "R010",
                     format!("{shown} is larger than {} MB, the limit for one file: leave it out of the glob", self.max >> 20),
                 ));
             }

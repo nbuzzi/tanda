@@ -13,8 +13,10 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 /// Long enough for every computer
+const LONG: Duration = Duration::from_secs(600);
+
 fn late() -> Instant {
-    Instant::now() + Duration::from_secs(600)
+    Instant::now() + LONG
 }
 
 fn words(bytes: &[u8]) -> Vec<u32> {
@@ -141,7 +143,8 @@ fn connect_restless(options: Options, greeting: Vec<u8>, dpi: &'static str, rest
     let (mine, theirs) = UnixStream::pair().unwrap();
     let events = theirs.try_clone().unwrap();
     let server = serve(theirs, greeting, dpi, restless);
-    let client = Client::start(Connection::start(Box::new(mine), 0, (b"name".to_vec(), b"secret".to_vec()), late())?, &options)?;
+    let mut client = Client::start(Connection::start(Box::new(mine), 0, (b"name".to_vec(), b"secret".to_vec()), late())?, &options)?;
+    client.patience(LONG);
     Ok((Window::on(Box::new(client), options).unwrap(), events, server))
 }
 
@@ -743,52 +746,51 @@ fn a_window_that_somebody_destroyed_is_closed() {
     }
 }
 
-#[test]
-fn a_server_that_is_too_slow() {
-    let soon = || Instant::now() + Duration::from_millis(100);
-    // Each byte comes in time, and all of them together do not.
-    let (mine, mut theirs) = UnixStream::pair().unwrap();
-    let writer = std::thread::spawn(move || {
-        for byte in greeting(24, false) {
-            std::thread::sleep(Duration::from_millis(5));
-            if theirs.write_all(&[byte]).is_err() {
-                break;
-            }
-        }
-    });
-    let result = Connection::start(Box::new(mine), 0, Default::default(), soon()).map(|_| ());
-    assert!(result.unwrap_err().to_string().contains("does not answer"));
-    writer.join().unwrap();
-    // It says hello and then takes in nothing.
-    let (mine, mut theirs) = UnixStream::pair().unwrap();
-    theirs.write_all(&greeting(24, false)).unwrap();
-    let mut server = Connection::start(Box::new(mine), 0, Default::default(), Instant::now() + Duration::from_secs(5)).unwrap();
-    server.end = Some(soon());
-    assert!(server.write(&vec![0; 20 << 20]).unwrap_err().to_string().contains("does not take in"));
+/// A time that passes only when a test says so. Whether something is too late does not depend on how busy the computer is.
+#[derive(Clone)]
+struct Clock(Instant, Arc<AtomicUsize>);
+
+impl Clock {
+    fn new() -> Clock {
+        Clock(Instant::now(), Arc::default())
+    }
+
+    fn now(&self) -> Instant {
+        self.0 + Duration::from_millis(self.1.load(SeqCst) as u64)
+    }
 }
 
-/// A line that takes in so many bytes at once and then rests for a moment, or everything when it is 0
+/// A line that carries so many bytes at once and takes `rest` ms of its clock for them, or everything in no time when it is 0
 struct Narrow {
     stream: UnixStream,
     most: Arc<AtomicUsize>,
-    rest: Duration,
+    rest: usize,
+    clock: Clock,
+}
+
+impl Narrow {
+    fn turn(&self, len: usize) -> usize {
+        match self.most.load(SeqCst) {
+            0 => len,
+            most => {
+                self.clock.1.fetch_add(self.rest, SeqCst);
+                most.min(len)
+            }
+        }
+    }
 }
 
 impl Read for Narrow {
     fn read(&mut self, to: &mut [u8]) -> std::io::Result<usize> {
-        self.stream.read(to)
+        let count = self.turn(to.len());
+        self.stream.read(&mut to[..count])
     }
 }
 
 impl Write for Narrow {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        match self.most.load(SeqCst) {
-            0 => self.stream.write(bytes),
-            most => {
-                std::thread::sleep(self.rest);
-                self.stream.write(&bytes[..most.min(bytes.len())])
-            }
-        }
+        let count = self.turn(bytes.len());
+        self.stream.write(&bytes[..count])
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
@@ -797,31 +799,118 @@ impl Write for Narrow {
 }
 
 impl Stream for Narrow {
+    /// The thread at the other end may be slow on a busy computer, and that is no part of the test.
     fn wait(&self, longest: Option<Duration>) -> std::io::Result<()> {
-        self.stream.wait(longest)
+        self.stream.wait(longest.map(|_| LONG))
+    }
+
+    fn now(&self) -> Instant {
+        self.clock.now()
     }
 }
 
 const SHORT: Duration = Duration::from_millis(100);
 
 #[test]
+fn a_server_that_is_too_slow() {
+    // Each byte comes in time, and all of them together do not.
+    let (mine, mut theirs) = UnixStream::pair().unwrap();
+    let hello = greeting(24, false);
+    theirs.write_all(&hello).unwrap();
+    let clock = Clock::new();
+    let end = clock.now() + 5 * SHORT;
+    let narrow = Narrow { stream: mine, most: Arc::new(AtomicUsize::new(1)), rest: 5, clock: clock.clone() };
+    let result = Connection::start(Box::new(narrow), 0, Default::default(), end).map(|_| ());
+    assert!(result.unwrap_err().to_string().contains("does not answer"));
+    assert!(clock.now() == end && hello.len() * 5 > 500);
+    // It says hello and then takes in nothing. This is a real socket, and nobody reads, so it does not matter how long anything takes.
+    let (mine, mut theirs) = UnixStream::pair().unwrap();
+    theirs.write_all(&greeting(24, false)).unwrap();
+    let mut server = Connection::start(Box::new(mine), 0, Default::default(), late()).unwrap();
+    server.end = Some(Instant::now() + SHORT);
+    assert!(server.write(&vec![0; 20 << 20]).unwrap_err().to_string().contains("does not take in"));
+}
+
+/// This program is stopped for an hour in every second turn, as with Ctrl+Z, and then the system says that it was interrupted.
+struct Stopped(UnixStream, Clock, usize);
+
+impl Stopped {
+    fn turn(&mut self) -> std::io::Result<()> {
+        self.2 += 1;
+        if self.2.is_multiple_of(2) {
+            return Ok(());
+        }
+        self.1 .1.fetch_add(3_600_000, SeqCst);
+        Err(std::io::ErrorKind::Interrupted.into())
+    }
+}
+
+impl Read for Stopped {
+    fn read(&mut self, to: &mut [u8]) -> std::io::Result<usize> {
+        self.turn()?;
+        self.0.read(to)
+    }
+}
+
+impl Write for Stopped {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.turn()?;
+        self.0.write(bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Stream for Stopped {
+    fn wait(&self, longest: Option<Duration>) -> std::io::Result<()> {
+        self.0.wait(longest.map(|_| LONG))
+    }
+
+    fn now(&self) -> Instant {
+        self.1.now()
+    }
+}
+
+#[test]
+fn a_program_that_was_stopped_does_not_blame_the_server() {
+    for one_look in [false, true] {
+        let (mine, mut theirs) = UnixStream::pair().unwrap();
+        theirs.write_all(&greeting(24, false)).unwrap();
+        let clock = Clock::new();
+        let soon = || clock.now() + Duration::from_secs(10);
+        let mut server = Connection::start(Box::new(Stopped(mine, clock.clone(), 0)), 0, Default::default(), soon()).unwrap();
+        server.end = one_look.then(soon);
+        // The answers are there already.
+        for number in 1..4 {
+            let mut answer = [0; 32];
+            (answer[0], answer[2]) = (1, number);
+            theirs.write_all(&answer).unwrap();
+            assert_eq!(server.ask(crate::x11::wire::Request::new(43, 0)).unwrap(), answer, "{one_look}");
+        }
+        assert!(clock.now() - clock.0 > Duration::from_secs(8 * 3600));
+    }
+}
+
+#[test]
 fn a_few_bytes_at_a_time_have_an_end_too() {
-    // All of it would take at least 10 s, and no single byte is late.
+    // All of it would take 10 s, and no single byte is late.
     let bytes = vec![0; 10_000];
     for end in [Some(SHORT), None] {
         let (mine, mut theirs) = UnixStream::pair().unwrap();
         theirs.write_all(&greeting(24, false)).unwrap();
-        // Somebody reads all of it, or the socket would be full, which is another reason.
-        let reader = std::thread::spawn(move || std::io::copy(&mut theirs, &mut std::io::sink()));
-        let most = Arc::<AtomicUsize>::default();
-        let narrow = Narrow { stream: mine, most: most.clone(), rest: Duration::from_millis(1) };
+        let (most, clock) = (Arc::<AtomicUsize>::default(), Clock::new());
+        let narrow = Narrow { stream: mine, most: most.clone(), rest: 1, clock: clock.clone() };
         let mut server = Connection::start(Box::new(narrow), 0, Default::default(), late()).unwrap();
+        // The hello of the client
+        theirs.read_exact(&mut [0; 12]).unwrap();
         most.store(1, SeqCst);
         server.patience = SHORT;
-        server.end = end.map(|time| Instant::now() + time);
+        server.end = end.map(|time| clock.now() + time);
         assert!(server.write(&bytes).unwrap_err().to_string().contains("does not take in"), "{end:?}");
         drop(server);
-        assert!(reader.join().unwrap().unwrap() < 10_000);
+        assert_eq!(std::io::copy(&mut theirs, &mut std::io::sink()).unwrap(), 100, "one byte for each millisecond");
     }
 }
 
@@ -844,15 +933,18 @@ fn a_picture_that_is_sent_again_has_the_time_of_a_picture() {
     let mut events = theirs.try_clone().unwrap();
     let server = serve(theirs, greeting(24, false), "", 0);
     let most = Arc::<AtomicUsize>::default();
-    let narrow = Narrow { stream: mine, most: most.clone(), rest: Duration::from_millis(10) };
+    let clock = Clock::new();
+    let narrow = Narrow { stream: mine, most: most.clone(), rest: 10, clock: clock.clone() };
     let connection = Connection::start(Box::new(narrow), 0, (b"name".to_vec(), b"secret".to_vec()), late()).unwrap();
     let mut client = Client::start(connection, &Options::new("", 500, 500)).unwrap();
     client.show(&[0; 250_000], 500, 500).unwrap();
-    // 1 MB in 16 parts takes longer than one look may, and much less than a picture may.
+    // 1 MB in 16 parts takes longer than one look may, and much less than a picture may. The time is that of the test.
     most.store(64 << 10, SeqCst);
     client.patience(SHORT);
+    let start = clock.now();
     send(&mut events, &[about(12, 4)]);
     assert_eq!(client.events(&mut vec![]), Ok(()));
+    assert!(clock.now() - start > SHORT);
     drop(client);
     let asked = server.join().unwrap();
     let sent: usize = asked.iter().filter(|r| r[0] == 72).map(|r| r.len() - 24).sum();
@@ -862,25 +954,23 @@ fn a_picture_that_is_sent_again_has_the_time_of_a_picture() {
 #[test]
 fn each_address_gets_its_time() {
     use crate::x11::auth::first;
-    let ten = Duration::from_secs(10);
     let times = std::cell::RefCell::new(vec![]);
     let dead = |_: &i32, time: Duration| -> std::io::Result<()> {
         times.borrow_mut().push(time);
         Err(std::io::ErrorKind::TimedOut.into())
     };
-    assert!(first(&[1, 2, 3], Instant::now() + ten, dead).is_err());
+    assert!(first(&[1, 2, 3], Instant::now() + LONG, dead).is_err());
     let times = times.take();
     // None of them waited here, so the last one has all that is left.
-    assert!(times[0] <= ten / 3 && times[1] <= ten / 2 && times[2] <= ten && times.len() == 3, "{times:?}");
-    let second = first(&[1, 2, 3], Instant::now() + ten, |n, _| if *n == 2 { Ok(*n) } else { Err(std::io::ErrorKind::TimedOut.into()) });
+    assert!(times[0] <= LONG / 3 && times[1] <= LONG / 2 && times[2] <= LONG && times.len() == 3, "{times:?}");
+    let second = first(&[1, 2, 3], Instant::now() + LONG, |n, _| if *n == 2 { Ok(*n) } else { Err(std::io::ErrorKind::TimedOut.into()) });
     assert_eq!(second.unwrap(), 2);
-    assert!(first(&[], Instant::now() + ten, |_: &i32, _| Ok(())).is_err());
+    assert!(first(&[], Instant::now() + LONG, |_: &i32, _| Ok(())).is_err());
 }
 
 #[test]
 fn a_socket_that_nobody_accepts_has_an_end() {
     use crate::x11::auth::Tries;
-    let long = Duration::from_secs(600);
     let tries = Tries::new();
     let (hold, held) = std::sync::mpsc::channel::<i32>();
     let stuck = tries.in_time("a", SHORT, move || held.recv().map_err(std::io::Error::other));
@@ -888,10 +978,10 @@ fn a_socket_that_nobody_accepts_has_an_end() {
     // The next one waits for the same thread, and one for another server does not.
     let again = tries.in_time("a", SHORT, || panic!("one thread is enough"));
     assert_eq!(again.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
-    assert_eq!(tries.in_time("b", long, || Ok(5)).unwrap(), 5);
+    assert_eq!(tries.in_time("b", LONG, || Ok(5)).unwrap(), 5);
     hold.send(6).unwrap();
-    assert_eq!(tries.in_time("a", long, || Ok(6)).unwrap(), 6);
-    assert_eq!(tries.in_time("a", long, || Ok(7)).unwrap(), 7);
+    assert_eq!(tries.in_time("a", LONG, || Ok(6)).unwrap(), 6);
+    assert_eq!(tries.in_time("a", LONG, || Ok(7)).unwrap(), 7);
 }
 
 /// Takes everything, and says how much came at once.

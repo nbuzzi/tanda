@@ -6,7 +6,7 @@ use std::fmt::{self, Write};
 use std::mem::take;
 use std::sync::{Arc, OnceLock};
 use tanda_core::ast::BinOp;
-use tanda_core::value::{Key, Map, Measure, Record, MAX_LEVELS};
+use tanda_core::value::{too_deep, Key, Map, Measure, Record, MAX_LEVELS};
 use tanda_core::{clock, Error, Value};
 
 /// An error in a box, so that the result of what cannot fail most of the time stays small.
@@ -188,8 +188,30 @@ pub fn entries<'v>(map: &'v mut Arc<Map>, cost: &mut usize) -> &'v mut Map {
     Arc::make_mut(map)
 }
 
+/// The value of a key, and where it is in the map. The key is out of its register meanwhile, so that it is not copied to ask.
+pub fn find(regs: &mut [Value], map: usize, k: usize) -> Result<Option<(usize, Value)>, Fault> {
+    let key = Key(take_value(&mut regs[k]));
+    let found = match &regs[map] {
+        Value::Map(map) => Ok(map.get_full(&key).map(|(at, _, value)| (at, value.clone()))),
+        _ => Err(fault("a map")),
+    };
+    regs[k] = key.0;
+    found
+}
+
+/// `map[k] = value`. `hint` is where the key was when it was last looked for: when it still is there, it is not looked for again.
+pub fn put(map: &mut Map, hint: usize, regs: &mut [Value], k: usize, takes: bool, value: Value) {
+    match map.get_index_mut(hint) {
+        Some((key, place)) if key.0 == regs[k] => *place = value,
+        _ => {
+            let key = if takes { take_value(&mut regs[k]) } else { regs[k].clone() };
+            map.insert(Key(key), value);
+        }
+    }
+}
+
 /// The place that a path leads to.
-pub fn walk<'v>(root: &'v mut Value, path: &[StepCode], regs: &[Value], cost: &mut usize) -> Result<&'v mut Value, Fault> {
+pub fn walk<'v>(root: &'v mut Value, path: &[StepCode], regs: &mut [Value], cost: &mut usize) -> Result<&'v mut Value, Fault> {
     let mut at = root;
     for step in path {
         at = match (at, step) {
@@ -201,11 +223,11 @@ pub fn walk<'v>(root: &'v mut Value, path: &[StepCode], regs: &[Value], cost: &m
                 &mut items(list, 0, cost)[i]
             }
             (Value::Map(map), StepCode::Index(r)) => {
-                let key = Key(regs[*r as usize].clone());
-                if !map.contains_key(&key) {
-                    return Err(no_key(&key.0, map));
-                }
-                entries(map, cost).get_mut(&key).ok_or_else(|| fault("a key"))?
+                // The key is looked for once, and out of its register meanwhile, so that it is not copied to ask.
+                let key = Key(take_value(&mut regs[*r as usize]));
+                let found = map.get_index_of(&key).ok_or_else(|| no_key(&key.0, map));
+                regs[*r as usize] = key.0;
+                entries(map, cost).get_index_mut(found?).map(|(_, value)| value).ok_or_else(|| fault("a key"))?
             }
             (other, _) => return Err(error("R002", format!("{} has no parts that can change", kind(other)))),
         };
@@ -219,7 +241,7 @@ pub fn set(
     path: &[StepCode],
     op: Option<BinOp>,
     value: Value,
-    regs: &[Value],
+    regs: &mut [Value],
     limits: &Limits,
     cost: &mut usize,
 ) -> Result<(), Fault> {
@@ -364,7 +386,42 @@ pub fn nested(value: &Value, above: usize, cost: &mut usize) -> Result<(), Fault
     let mut measure = Measure::default();
     let found = measure.of(value, MAX_LEVELS.saturating_sub(above));
     *cost += measure.looked / 32;
-    found.map(drop).ok_or_else(|| error("R009", format!("data nested more than {MAX_LEVELS} levels")))
+    found.map(drop).ok_or_else(|| error("R004", too_deep()))
+}
+
+/// Whether every list and map in it, at any depth, has at most `most` values. Adds to `cost` the work of looking.
+pub fn keeps_to(most: usize, value: &Value, cost: &mut usize) -> bool {
+    let mut left = vec![value];
+    let mut looked = 0;
+    let mut fits = true;
+    while let Some(value) = left.pop() {
+        // Numbers and texts have nothing inside, so they do not wait here.
+        let compound = |v: &&Value| {
+            use Value::*;
+            matches!(v, List(_) | Map(_) | Record(_) | Tuple(_) | Enum(_) | Some(_) | Ok(_) | Err(_))
+        };
+        match value {
+            Value::List(items) => {
+                (fits, looked) = (items.len() <= most, looked + items.len().min(most));
+                left.extend(items.iter().take(most).filter(compound));
+            }
+            Value::Map(map) => {
+                (fits, looked) = (map.len() <= most, looked + map.len().min(most));
+                left.extend(map.values().take(most).filter(compound));
+            }
+            Value::Record(record) => left.extend(record.fields.iter().filter(compound)),
+            Value::Tuple(items) => left.extend(items.iter().filter(compound)),
+            Value::Enum(of) => left.extend(of.args.iter().filter(compound)),
+            Value::Some(v) | Value::Ok(v) | Value::Err(v) => left.extend([&**v]),
+            _ => {}
+        }
+        if !fits {
+            break;
+        }
+        looked += 1;
+    }
+    *cost += looked / 32;
+    fits
 }
 
 /// The end of `sort_by` and its relatives, when the key of every item is known.
@@ -470,17 +527,31 @@ pub fn settle(value: &mut Value) -> Value {
 
 /// Faster than the way of the standard library, which has to know about widths and signs.
 pub fn decimal(out: &mut String, x: i64) {
+    /// The two digits of each number below 100
+    const PAIRS: &[u8; 200] = b"00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899";
     let (mut digits, mut at, mut left) = ([0u8; 20], 20, x.unsigned_abs());
-    loop {
+    while left >= 100 {
+        let pair = (left % 100) as usize * 2;
+        left /= 100;
+        at -= 2;
+        digits[at] = PAIRS[pair];
+        digits[at + 1] = PAIRS[pair + 1];
+    }
+    if left >= 10 {
+        at -= 2;
+        digits[at] = PAIRS[left as usize * 2];
+        digits[at + 1] = PAIRS[left as usize * 2 + 1];
+    } else {
         at -= 1;
-        digits[at] = b'0' + (left % 10) as u8;
-        left /= 10;
-        if left == 0 {
-            break;
-        }
+        digits[at] = b'0' + left as u8;
     }
     if x < 0 {
         out.push('-');
     }
-    out.push_str(std::str::from_utf8(&digits[at..]).unwrap_or_default());
+    out.reserve(digits.len() - at);
+    for digit in &digits[at..] {
+        // One by one, and so that the compiler sees a digit: then each is one byte of the text, and nothing has to make sure that
+        // together they are a text.
+        out.push(char::from(b'0' + (digit & 15).min(9)));
+    }
 }

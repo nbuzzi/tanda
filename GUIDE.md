@@ -23,6 +23,7 @@ big(rows, 1000)
 ```
 
 - Declarations (`needs const struct enum fn extern test`) in any order, then statements. The last expression without `;` is the result. No `main`.
+- `fn f(a: Str, n: Int = 2)`: the last parameters may have a constant as their value. Arguments have no names.
 - `use "lib/a.tanda";` brings the `fn struct enum const extern` of another file of the project. The path begins at the file that has the `use`. Such a file has declarations only.
 - `needs` says what a program touches: `write("folder or file")`, `exec("git")`, `net("api.github.com")`, `env("HOME")`, `lib("user32")`. Without arguments it covers everything the user allows.
   Reading inside the project needs nothing. When it is missing, the error shows the line to add.
@@ -154,8 +155,8 @@ let r = {name: longest, area: area(Shape::Circle(1.5))};
 
 ## Not as in Rust
 
-Values are copied when needed, so there is no `&`, `clone()`, `iter()`, `collect()` or lifetime (they are accepted and do nothing). There are no traits, `impl`, generics of your own, macros,
-modules or `while let`. Nothing is converted silently: `str(n)`, `s.int()`, `n.float()`. `1 == "1"` is an error. Types are `Int Float Str Bool Bytes Json`.
+Values are copied when needed, so there is no `&`, `clone()`, `iter()`, `collect()` or lifetime (they are accepted and do nothing). There are no traits, `impl`, generics of your own, macros
+or modules. Nothing is converted silently: `str(n)`, `s.int()`, `n.float()`. `1 == "1"` is an error. Types are `Int Float Str Bool Bytes Json`.
 
 ## What comes back
 

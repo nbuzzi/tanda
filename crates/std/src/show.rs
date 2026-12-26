@@ -8,7 +8,7 @@ use crate::{arg, bad, count, kind, room, Lib, Table, MAX_BYTES, MAX_ITEMS};
 use serde_json::Value as Json;
 use std::fmt::Write;
 use std::sync::Arc;
-use tanda_core::value::{Key, Map, Seen, MAX_LEVELS};
+use tanda_core::value::{too_deep, Key, Map, Seen, MAX_LEVELS};
 use tanda_core::{clock, Error, Value};
 
 pub const TABLE: Table = &[
@@ -248,7 +248,7 @@ impl Writer {
 /// Refuses this many lists and maps inside of each other.
 fn deep(levels: usize) -> Result<(), Error> {
     if levels > MAX_LEVELS {
-        return Err(Error::new("R009", format!("data nested deeper than {MAX_LEVELS} levels")));
+        return Err(bad(too_deep()));
     }
     Ok(())
 }
@@ -276,7 +276,7 @@ fn key_text(key: &Value) -> Result<String, Error> {
 }
 
 /// The most values in one piece of data. Parts that are shared are small in memory and can still be endless as data.
-const MAX_NODES: usize = if cfg!(test) { 1_000_000 } else { 5 * MAX_ITEMS };
+const MAX_NODES: usize = if cfg!(test) { MAX_ITEMS } else { 5 * MAX_ITEMS };
 
 /// Into the form of Json: only Null, Bool, Int, Float, Str, List, and Map with Str keys. What already has it is not copied, and a part that
 /// is there several times is looked at once and stays one part.

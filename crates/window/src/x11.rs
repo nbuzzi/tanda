@@ -283,7 +283,7 @@ impl Client {
 impl System for Client {
     fn events(&mut self, events: &mut Vec<Event>) -> Result<(), Error> {
         // All questions of one look together have this time.
-        self.server.end = Some(Instant::now() + self.server.patience);
+        self.server.end = Some(self.server.now() + self.server.patience);
         let result = self.look(events);
         self.server.end = None;
         // A picture has a time of its own, as in `show`.

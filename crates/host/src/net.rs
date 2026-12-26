@@ -184,7 +184,7 @@ pub fn fetch<'a>(
             .read_to_end(&mut bytes)
             .map_err(|e| fail(&method, &url, format!("the answer broke off: {}", socket::reason(&e))))?;
         if bytes.len() as u64 > max {
-            return Err(Error::new("R009", format!("the answer of {url} is larger than {} MB", max >> 20)));
+            return Err(fail(&method, &url, format!("the answer is larger than {} MB", max >> 20)));
         }
         if status >= 400 && !any_status {
             let said: String = String::from_utf8_lossy(&bytes).trim().chars().take(300).collect();

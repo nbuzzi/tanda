@@ -35,11 +35,11 @@ let x = 2 ** 3;
 P007 1:11 there is no `**`, use `x.pow(n)`
 let x = 2 ** 3;
 
-=== P007 while let
-while let Some(x) = [1].first() { }
+=== P007 while let with two conditions
+while let Some(x) = [1].first() && 1 < 2 { }
 --- 2
-P007 1:1 there is no `while let`, use `loop { match ... { ..., _ => break } }`
-while let Some(x) = [1].first() { }
+P007 1:21 `while let` takes one value, put the other condition in an `if` inside of it
+while let Some(x) = [1].first() && 1 < 2 { }
 
 === P007 comparisons in Python
 let x = 5; let y = 1 if x > 2 else 0;
@@ -460,6 +460,32 @@ f().len()
 --- 2
 C021 3:5 Ptr has no method "len": it is one of Str
 f().len()
+
+=== C022 an argument that has no value of its own
+fn hi(name: Str, times: Int = 2) -> Str { name.repeat(times) }
+hi()
+--- 2
+C022 2:1 hi takes 1 to 2 arguments (name: Str, times: Int = 2), found 0
+hi()
+
+=== C022 arguments have no names
+fn hi(name: Str, times: Int = 2) -> Str { name.repeat(times) }
+hi("a", times = 3)
+--- 2
+C022 2:9 arguments have no names: leave out times = and write them in the order of the parameters
+hi("a", times = 3)
+
+=== C050 a value out of a for
+let found = for x in [1, 2] { if x > 1 { break x; } };
+--- 2
+C050 1:48 only a loop gets a value from break, and this is a for: put it in a variable before
+let found = for x in [1, 2] { if x > 1 { break x; } };
+
+=== C010 a label that is not there
+'row: for x in [1, 2] { break 'raw; }
+--- 2
+C010 1:31 no loop 'raw around this, did you mean 'row? fix: 'row
+'row: for x in [1, 2] { break 'raw; }
 
 === a connection without its needs
 let s = connect("localhost:5432");

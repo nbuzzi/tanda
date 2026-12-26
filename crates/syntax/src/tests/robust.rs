@@ -64,6 +64,8 @@ fn nesting_has_a_limit() {
             ("0..(", "1", ")"),
             ("if let Some(x) = y { ", "1", " }"),
             ("{1; let a = ", "1", " }"),
+            ("while let Some(x) = y { ", "1", " }"),
+            ("'a: loop { ", "break 'a", " }"),
         ];
         for (open, core, close) in shapes {
             assert!(parse(&deep(open, core, close, 10)).is_ok(), "{open}\n{}", errors(&deep(open, core, close, 10)));
@@ -157,6 +159,10 @@ fn strange_text_is_refused_quickly() {
             "1.",
             "0'",
             "'a:",
+            "'a: loop ",
+            "'a: loop ',",
+            "break 'a ",
+            "break 'a b',",
             "&'a ",
             "r#",
             "r#\"",

@@ -34,7 +34,7 @@ fn make() -> Json { let a: {j: Option<Json>} = {j: Some(deep(255))}; a }",
         let made = caller.call(&program.function("make", &format!("fn() -> {ty}")).unwrap(), [], &Answers(|_| Ok(answer.clone())));
         // Where it is too deep it is refused where it is made, and not later.
         let Ok(value) = made else {
-            assert_eq!(made.unwrap_err().code, "R009", "{source}");
+            assert_eq!(made.unwrap_err().code, "R004", "{source}");
             continue;
         };
         let end = caller.call(&program.function("take", &format!("fn({ty}) -> Int")).unwrap(), [value], &Nothing);
