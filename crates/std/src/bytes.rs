@@ -11,7 +11,7 @@ pub const TABLE: Table = &[
             Ok(Value::option(at.and_then(|at| bytes(a, 0).ok()?.get(at)).map(|b| Value::Int(i64::from(*b)))))
         }),
     ),
-    ("bytes.list", Lib::Pure(|a, _| collect(bytes(a, 0)?.iter().map(|b| Value::Int(i64::from(*b)))))),
+    ("bytes.list", Lib::Pure(|a, _| collect("bytes.list", bytes(a, 0)?.iter().map(|b| Value::Int(i64::from(*b)))))),
     ("bytes.hex", Lib::Pure(|a, _| hex(bytes(a, 0)?))),
     ("bytes.int_be", Lib::Pure(|a, _| number(a, false))),
     ("bytes.int_le", Lib::Pure(|a, _| number(a, true))),

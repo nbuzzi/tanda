@@ -531,7 +531,7 @@ Take one of the names in the message, or `j.get("size")` for a field that may be
 
 ### R004
 
-A text or data cannot be read as what was asked: a number, JSON, CSV, a regex, a glob, a format.
+A text or data cannot be read as what was asked: a number, JSON, CSV, a regex, a glob, a format. Data nested deeper than 256 levels is R004 too, and so is a text that gives more than 10 million values.
 
 ```tanda error=R004
 struct Row { name: Str, size: Int }
@@ -615,7 +615,7 @@ Use `.or(...)` or `match` when the empty case is normal.
 
 ### R009
 
-Too much time, memory, depth or data. [Limits](/limits/) has the numbers. `try` does not catch it.
+Too much time, memory or data, or too many calls inside of each other. [Limits](/limits/) has the numbers. `try` does not catch it.
 
 ```sh
 tanda --seconds 1 -e 'loop { }'
@@ -628,7 +628,7 @@ loop { }
 
 ### R010
 
-A file or folder: it is not there, is of another kind, exists already where another one is moved, or was changed by someone else during the run.
+A file or folder: it is not there, is of another kind, is larger than 100 MB, exists already where another one is moved, or was changed by someone else during the run.
 
 ```toml title="config.toml"
 port = 80
@@ -662,7 +662,7 @@ The message says which limit it was. The program widens its own with `needs`. On
 
 ### R012
 
-A program could not be started, or ended with a code other than 0. Or a library or one of its functions is not there.
+A program could not be started, or ended with a code other than 0. Or a library or one of its functions is not there, or gave back a text of more than 64 MB.
 
 ```tanda check title="look.tanda"
 needs exec("git")
@@ -683,7 +683,7 @@ Use `try_exec` when other codes are normal: it gives the code, the output and th
 
 ### R013
 
-A request failed: no connection, no answer in time, a status of 400 or more, too many redirects, or an address that has no host or is not HTTP.
+A request failed: no connection, no answer in time, a status of 400 or more, too many redirects, an answer that is too large, or an address that has no host or is not HTTP.
 
 ```sh
 tanda --allow-net=localhost -e 'needs net("localhost")

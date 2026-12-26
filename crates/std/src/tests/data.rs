@@ -341,7 +341,7 @@ fn objects_keep_what_one_key_at_a_time_gives() {
     // Nested as deep as it may be, with the same keys at every depth
     let deep = |levels: usize| format!("{}1{}", "{\"a\":[".repeat(levels), "]}".repeat(levels));
     assert!(call_as("str.json", &[s(&deep(MAX_LEVELS / 2))], &[]).is_ok());
-    assert_eq!(call_as("str.json", &[s(&deep(MAX_LEVELS / 2 + 1))], &[]).unwrap_err().code, "R009");
+    assert_eq!(call_as("str.json", &[s(&deep(MAX_LEVELS / 2 + 1))], &[]).unwrap_err().code, "R004");
 }
 
 #[test]

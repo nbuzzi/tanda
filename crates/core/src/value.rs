@@ -16,6 +16,11 @@ pub type Map<V = Value> = IndexMap<Key, V, foldhash::fast::RandomState>;
 /// data calls itself for each level, so deeper data could not even be freed on the stack that is promised.
 pub const MAX_LEVELS: usize = 256;
 
+/// What everybody says who refuses deeper data.
+pub fn too_deep() -> String {
+    format!("data nested deeper than {MAX_LEVELS} levels")
+}
+
 /// What is known already about the parts of a value that are there more than once. `[x, x]` inside of itself again and again is small in memory
 /// and endless for whoever looks at each part of it.
 pub type Seen<T> = HashMap<*const (), T, foldhash::fast::RandomState>;

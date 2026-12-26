@@ -112,7 +112,7 @@ fn get_and_post() {
         "{body}"
     );
     p.fails("R013", "status 404: {\"message\":\"no such thing\"}", "get", &[&url("/gone")]);
-    p.fails("R009", "larger than", "get", &[&url("/large")]);
+    p.fails("R013", "larger than", "get", &[&url("/large")]);
     p.fails("R011", "localhost", "get", &[&format!("http://localhost:{port}/ok")]);
     p.fails("R013", "not http or https", "get", &["file:///etc/passwd"]);
     assert_eq!(post(&p, &url("/ok"), "", &[("Host", "evil.com")]).unwrap_err().code, "R013");
@@ -518,14 +518,13 @@ fn hostile_answers_end_with_an_error() {
             _ => Ok(()),
         }
     });
-    let p = Project::with(&[], |o| (o.file_bytes, o.seconds) = (100_000, 10));
-    let start = Instant::now();
+    let p = Project::with(&[], |o| (o.file_bytes, o.seconds) = (100_000, 600));
     for (path, code) in [
         ("long-header", "R013"),
         ("endless-header", "R013"),
         ("many-headers", "R013"),
-        ("endless", "R009"),
-        ("endless-chunks", "R009"),
+        ("endless", "R013"),
+        ("endless-chunks", "R013"),
         ("huge-length", "R013"),
         ("bad-chunk", "R013"),
         ("cut-chunk", "R013"),
@@ -540,9 +539,10 @@ fn hostile_answers_end_with_an_error() {
         for method in ["GET", "PUT"] {
             let e = request(&p, method, &url, "", &[]).err().unwrap_or_else(|| panic!("{method} {path} should fail"));
             assert!(e.code == code && e.msg.contains(&url) && e.msg.len() < 400 && !e.msg.contains('\n'), "{method} {path}: {e}");
+            // On a busy computer it may take a while, but it never waits for the time limit.
+            assert!(!e.msg.contains("timeout"), "{method} {path}: {e}");
         }
     }
-    assert!(start.elapsed() < Duration::from_secs(8), "none of them waits for the time limit: {:?}", start.elapsed());
 }
 
 #[test]

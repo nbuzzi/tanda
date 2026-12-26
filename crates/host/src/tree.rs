@@ -814,7 +814,7 @@ pub fn read_file(path: &Path, shown: &str, max: u64) -> Result<(Vec<u8>, Seal), 
 /// With `change` the file also has to be one that may be written, which is asked after it was read.
 fn read(path: &Path, shown: &str, max: u64, change: bool) -> Result<(Vec<u8>, Seal), Error> {
     let io = |e| failure("read", shown, &e);
-    let large = || Error::new("R009", format!("{shown} is larger than {} MB, the limit for one file", max >> 20));
+    let large = || Error::new("R010", format!("{shown} is larger than {} MB, the limit for one file", max >> 20));
     // Opened for both, one file answers both questions. When that does not work, each is asked alone, to say which one failed.
     let both = if change { fs::File::options().read(true).write(true).open(path).ok() } else { None };
     let may_change = !change || both.is_some();

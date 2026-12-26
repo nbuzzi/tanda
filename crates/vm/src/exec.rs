@@ -7,7 +7,7 @@ use std::mem::{forget, replace, take};
 use std::sync::Arc;
 use std::time::Instant;
 use tanda_core::ast::BinOp;
-use tanda_core::builtins::Cost;
+use tanda_core::builtins::{self, Cost};
 use tanda_core::{clock, Host, Value};
 use tanda_std::Lib;
 
@@ -829,6 +829,15 @@ impl<'a> Vm<'a> {
                 // It costs nothing when it fails, and has gone through its arguments anyway.
                 self.hurry(price);
                 let value = run(args, &call.types)?;
+                // The library keeps to its own limit, at any depth. A host may allow less.
+                if call.cuts && self.limits.items < tanda_std::MAX_ITEMS {
+                    let mut cost = 0;
+                    let keeps = keeps_to(self.limits.items, &value, &mut cost);
+                    self.hurry(cost);
+                    if !keeps {
+                        return Err(builtins::too_many(call.builtin.name, self.limits.items).into());
+                    }
+                }
                 self.fits(&value)?;
                 if call.cost != Cost::Free {
                     self.pay(price + weight(&value))?;
@@ -888,9 +897,15 @@ impl<'a> Vm<'a> {
             Op::Change { d, slot, start, call } => {
                 let call = &code.calls[call as usize];
                 let Some(Lib::Change(run)) = call.lib else { return Err(fault("a builtin")) };
+                let (mut cost, mut price) = (0, 0);
+                if call.builtin.name == "json.set" {
+                    // Before anything changes, because `try` catches it.
+                    let fits = nested(&regs[start as usize + 1], call.above, &mut cost);
+                    self.hurry(std::mem::take(&mut cost));
+                    fits?;
+                }
                 // Out of its register while it changes, so that it has only one owner.
                 let mut root = take_value(&mut r!(slot));
-                let (mut cost, mut price) = (0, 0);
                 let result = walk(&mut root, &call.path, regs, &mut cost).and_then(|place| {
                     let shared = match &*place {
                         Value::List(items) => Arc::strong_count(items) > 1,
@@ -911,9 +926,6 @@ impl<'a> Vm<'a> {
                     }
                 });
                 r!(slot) = root;
-                if let (Ok(_), "json.set") = (&result, call.builtin.name) {
-                    nested(&regs[start as usize + 1], call.above, &mut cost)?;
-                }
                 price += regs[start as usize..start as usize + call.args].iter().map(weight).sum::<usize>();
                 self.hurry(cost + price);
                 let value = result?;
@@ -1052,11 +1064,13 @@ impl<'a> Vm<'a> {
                 let value = take_value(&mut r!(v));
                 let mut root = take_value(&mut r!(slot));
                 let mut cost = 0;
-                let deep = json.map_or(Ok(()), |above| nested(&value, above, &mut cost));
+                // Data that is too deep changes nothing, because `try` catches it.
+                let fits = json.map_or(Ok(()), |above| nested(&value, above, &mut cost));
                 let hint = replace(&mut self.hint, usize::MAX);
-                let result = match (op, &path[..], &mut root) {
+                let result = match (fits, op, &path[..], &mut root) {
+                    (Err(deep), ..) => Err(deep),
                     // `map[key] = value`, which most of the time comes right after the map was asked for this key
-                    (None, [StepCode::Index(k)], Value::Map(map)) => {
+                    (Ok(()), None, [StepCode::Index(k)], Value::Map(map)) => {
                         let map = entries(map, &mut cost);
                         put(map, hint, regs, *k as usize, *takes, value);
                         if map.len() > self.limits.items {
@@ -1069,7 +1083,7 @@ impl<'a> Vm<'a> {
                 };
                 self.hurry(cost);
                 r!(slot) = root;
-                result.and(deep)?;
+                result?;
             }
             Op::SetItemField { op, slot, at, field, v } => {
                 let path = [StepCode::Index(at), StepCode::Field(field as u32)];

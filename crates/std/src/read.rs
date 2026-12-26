@@ -1,5 +1,5 @@
 //! Reading data into a type, for every format, and the errors that say where in the data the wrong value is.
-use crate::{arg, bad, maps::describe, string, Lib, Table, MAX_ITEMS};
+use crate::{arg, bad, maps::describe, string, Lib, Table};
 use indexmap::map::raw_entry_v1::RawEntryMut;
 use indexmap::map::RawEntryApiV1;
 use std::hash::BuildHasher;
@@ -203,10 +203,6 @@ pub fn expected(ty: &Type, found: &str) -> Box<Bad> {
 
 pub fn twice(name: &str) -> Box<Bad> {
     Bad::new(format!("the key {} is there twice", crate::quote(name)))
-}
-
-pub fn too_many() -> Box<Bad> {
-    Bad::from(crate::count(MAX_ITEMS + 1).err().unwrap_or_else(|| bad("too many values")))
 }
 
 /// The key of a map from its text in the data. Keys of Bool, Int and tuples are written as text there.

@@ -1837,6 +1837,7 @@ impl<'e> Compiler<'e> {
             builtin: b,
             lib,
             cost: builtins::cost(b.name),
+            cuts: builtins::cuts(b.name),
             types: types.to_vec(),
             args: args.len(),
             path,

@@ -508,7 +508,7 @@ fn data_is_never_deeper_than_its_limit() {
         ("let mut j: Json = {:}; for i in 0..300 { let old = j; j.set(\"b\", 1); j.set(\"a\", [old]); } 1", "j.set(\"a\", [old])"),
         ("let one: Json = 1; let mut rows: [Json] = [one]; for i in 0..300 { let j: Json = rows; rows = [j]; } 1", "rows"),
     ] {
-        assert_eq!(show(source), format!("R009 data nested more than 256 levels | {at}"), "{source}");
+        assert_eq!(show(source), format!("R004 data nested deeper than 256 levels | {at}"), "{source}");
     }
     // 256 levels are fine, and the same part many times is not counted again and again.
     assert_eq!(show("let mut j: Json = 1; for i in 0..255 { j = [[0], j]; } 1"), "1");
@@ -531,7 +531,7 @@ fn data_is_never_deeper_than_its_limit() {
         };
         assert_eq!(put(256 - inside), "1", "{place}");
         if inside > 0 {
-            assert!(put(257 - inside).starts_with("R009 data nested more than 256 levels"), "{place}");
+            assert!(put(257 - inside).starts_with("R004 data nested deeper than 256 levels"), "{place}");
         }
     }
     let set = |levels: usize| {
@@ -539,7 +539,38 @@ fn data_is_never_deeper_than_its_limit() {
             "let mut d: Json = 1; for i in 0..{levels} {{ d = [d]; }} let o: Json = {{a: 1}}; let mut xs = [o]; xs[0].set(\"b\", d); 1"
         ))
     };
-    assert_eq!((set(255).as_str(), &set(256)[..5]), ("1", "R009 "));
+    assert_eq!((set(255).as_str(), &set(256)[..5]), ("1", "R004 "));
+}
+
+/// `try` catches it, so nothing may be left behind: neither the place that was to change, nor the value.
+#[test]
+fn data_that_is_too_deep_is_refused_before_it_is_there() {
+    let deep = "let mut d: Json = 1; for i in 0..256 { d = [d]; } let one: Json = 1; let o: Json = {a: 1, b: [2]}; struct S { j: Json }";
+    for (start, change, after) in [
+        ("let mut j = o;", "j[\"a\"] = d", "j"),
+        ("let mut j = o;", "j[\"b\"][0] = d", "j"),
+        ("let mut j = o;", "j[\"new\"] = d", "j"),
+        ("let mut j = o;", "j.set(\"a\", d)", "j"),
+        ("let mut j = o;", "j.set(\"new\", d)", "j"),
+        ("let mut s = S { j: o };", "s.j[\"a\"] = d", "s.j"),
+        ("let mut s = S { j: o };", "s.j.set(\"a\", d)", "s.j"),
+        ("let mut xs = [one, o];", "xs[1][\"a\"] = d", "xs[1]"),
+        ("let mut xs = [one, o];", "xs[1].set(\"a\", d)", "xs[1]"),
+        ("let mut j = o;", "j = [d]", "j"),
+        ("let mut j = o;", "j = {a: d}", "j"),
+        ("let j = o;", "({a: d}).to_json()", "j"),
+        ("let j = o;", "str({a: d})", "j"),
+        ("let j = o;", "({a: d}).to_yaml()", "j"),
+        ("let j = o;", "{ let k: Json = {a: Some(d)}; }", "j"),
+        ("let j = o;", "{ let k: Json = [(1, d)]; }", "j"),
+    ] {
+        // Twice, and then what was there is as it was.
+        let source = format!(
+            "{deep} {start} let mut said = \"\"; for i in 0..2 {{ said = match try {{ {change}; }} {{ Ok(_) => \"no error\", Err(e) => e }}; }}
+(said.starts_with(\"data nested\"), {after} == o, d.to_json().len())"
+        );
+        assert_eq!(show(&source), "[true,true,513]", "{change}");
+    }
 }
 
 /// `Machine` does not check its arguments, and its fast part reads registers without looking. A wrong value may end in an error or a panic,
@@ -690,9 +721,9 @@ fn half(n: Int) -> Str { \"x: &a \" + text(100) + \"\\ny: \" + \"[\".repeat(n - 
     ] {
         let run = |n: usize| show(&format!("{data}let j: Json = {}; str(j).len() > 500", way.replace('@', &n.to_string())));
         assert_eq!(run(256), "true", "{name}");
-        assert!(run(257).starts_with("R009 "), "{name}: {}", run(257));
+        assert!(run(257).starts_with("R004 "), "{name}: {}", run(257));
     }
     // Text is written up to the same level.
     let write = |n: usize| show(&format!("{data}let r = {{j: deep({n})}}; r.to_json().len() > 500"));
-    assert_eq!((write(255).as_str(), &write(256)[..5]), ("true", "R009 "));
+    assert_eq!((write(255).as_str(), &write(256)[..5]), ("true", "R004 "));
 }

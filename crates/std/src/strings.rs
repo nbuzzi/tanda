@@ -1,10 +1,10 @@
 //! Text and bytes. Positions and lengths count characters.
-use crate::{arg, bad, bytes, collect, count, quote, room, size, string, Lib, Res, Table, MAX_BYTES, MAX_ITEMS};
+use crate::{arg, bad, bytes, collect, quote, room, size, string, Lib, Res, Table, MAX_BYTES, MAX_ITEMS};
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
 use base64::Engine;
 use sha2::{Digest, Sha256};
 use std::sync::{Arc, OnceLock};
-use tanda_core::{Error, Value};
+use tanda_core::{builtins, Error, Value};
 
 pub const TABLE: Table = &[
     ("str.len", Lib::Pure(|a, _| Ok(Value::Int(length(string(a, 0)?) as i64)))),
@@ -16,7 +16,7 @@ pub const TABLE: Table = &[
         "str.split",
         Lib::Pure(|a, _| match (string(a, 0)?, separator(a)?) {
             (text, between) if between.len() == 1 => parts(text, Cut::At(between.as_bytes()[0])),
-            (text, between) => collect(text.split(between).map(Value::str)),
+            (text, between) => collect("str.split", text.split(between).map(Value::str)),
         }),
     ),
     (
@@ -91,7 +91,7 @@ fn chars(text: &str) -> Res {
     static ASCII: OnceLock<Vec<Arc<str>>> = OnceLock::new();
     let ascii = ASCII.get_or_init(|| (0..128u8).map(|b| Arc::from(char::from(b).encode_utf8(&mut [0; 4]) as &str)).collect());
     let found = length(text);
-    count(found)?;
+    few("str.chars", found)?;
     let mut out = Vec::with_capacity(found);
     for c in text.chars() {
         out.push(Value::Str(ascii.get(c as usize).cloned().unwrap_or_else(|| Arc::from(c.encode_utf8(&mut [0; 4]) as &str))));
@@ -145,6 +145,26 @@ enum Cut {
     At(u8),
 }
 
+impl Cut {
+    /// The builtin that cuts this way.
+    fn name(self) -> &'static str {
+        match self {
+            Cut::Lines => "str.lines",
+            Cut::Words => "str.words",
+            Cut::At(_) => "str.split",
+        }
+    }
+}
+
+/// Refuses more parts of one text than a list may have, before the list is made. `try` catches it, as `collect` says for the same
+/// builtin.
+fn few(name: &str, found: usize) -> Result<(), Error> {
+    if found > MAX_ITEMS {
+        return Err(builtins::too_many(name, MAX_ITEMS));
+    }
+    Ok(())
+}
+
 /// The parts of a text as a list. How many there are is found first, so that a list over the limit is refused before any of it is
 /// made, and so that a list of words or fields is made in one piece.
 fn parts(text: &str, how: Cut) -> Res {
@@ -165,7 +185,7 @@ fn parts(text: &str, how: Cut) -> Res {
         }
         Cut::At(wanted) => tally(bytes, |byte| byte == wanted) + 1,
     };
-    count(found)?;
+    few(how.name(), found)?;
     let mut out = vec![];
     match how {
         // A whole line is seldom there twice, so each one is a text of its own. Their list grows with them: the memory of its

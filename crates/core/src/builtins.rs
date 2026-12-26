@@ -4,6 +4,7 @@
 //! `list.map` is a method of lists and is called `xs.map(f)`. A name without a dot is a plain function, and its first argument may also
 //! stand before the dot: `read(p)` and `p.read()` are the same. A range is accepted where a list of Int is.
 use crate::Effect::{self, *};
+use crate::Error;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Run {
@@ -295,6 +296,32 @@ pub fn cost(name: &str) -> Cost {
     }
 }
 
+/// These cut or read one text or one Bytes, so how many values come out is up to whoever made it, and that may be somebody else.
+const CUTS: &[&str] = &[
+    "str.lines",
+    "str.words",
+    "str.chars",
+    "str.split",
+    "str.find_all",
+    "str.json",
+    "str.jsonl",
+    "str.yaml",
+    "str.toml",
+    "str.csv",
+    "bytes.list",
+];
+
+/// Whether too many values in the result are a mistake of the text, which `try` catches, and not a limit of the run. The library and the
+/// machine have a limit each, and both ask here.
+pub fn cuts(name: &str) -> bool {
+    CUTS.contains(&name)
+}
+
+/// The error for a list or map with more values than `limit` in the result of the builtin with this name.
+pub fn too_many(name: &str, limit: usize) -> Error {
+    Error::new(if cuts(name) { "R004" } else { "R009" }, format!("a list of more than {limit} values"))
+}
+
 /// Names that agents bring from Rust, Python and JavaScript, and what they mean here. The checker accepts them silently.
 pub const SAME: &[(&str, &str)] = &[
     ("length", "len"),
@@ -357,6 +384,10 @@ mod tests {
         }
         for name in FREE.iter().chain(MOVES) {
             assert!(seen.contains(name), "{name} has a cost and is not there");
+        }
+        for name in CUTS {
+            let b = ALL.iter().find(|b| b.name == *name).unwrap_or_else(|| panic!("{name} is not there"));
+            assert!(b.run == Run::Pure && signature(b.sig).params.len() <= 2, "{name}");
         }
         for (_, name) in SAME {
             assert!(ALL.iter().any(|b| b.name.rsplit('.').next() == Some(*name)), "{name}");

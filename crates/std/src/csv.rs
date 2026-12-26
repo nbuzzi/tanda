@@ -1,6 +1,6 @@
 //! CSV with a header. The separator is always a comma, and nothing is guessed about the fields: their type comes from the program.
 use crate::read::{self, enum_value, expected, plan, variant, At, Bad, Fields, Kind, Plan, Reading, State, Step};
-use crate::{bad, count, kind, maps::describe, quote, room, scan, show};
+use crate::{bad, kind, maps::describe, quote, room, scan, show, MAX_ITEMS};
 use indexmap::IndexSet;
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -204,12 +204,16 @@ pub fn read(text: &str, ty: Option<&Type>) -> Result<Value, Error> {
         }
         _ => return Err(bad(format!("a row of CSV is a record or {{Str: Str}}, not {ty}"))),
     };
+    if matches!(kind, Row::Map(..)) && header.len() > MAX_ITEMS {
+        return Err(bad(format!("CSV line 1: a map of more than {MAX_ITEMS} values")));
+    }
     let mut columns: Vec<Column> = header.iter().map(|_| Column::default()).collect();
     let mut rows = vec![];
     loop {
         if let Row::Record(fields, places) = &kind {
-            if let Some(record) = reader.record(fields, places, &mut columns) {
-                count(rows.len() + 1)?;
+            // The row after the last one that fits is left to `row` below, which says its line.
+            let record = if rows.len() < MAX_ITEMS { reader.record(fields, places, &mut columns) } else { None };
+            if let Some(record) = record {
                 clock::work(1);
                 rows.push(record);
                 continue;
@@ -222,7 +226,9 @@ pub fn read(text: &str, ty: Option<&Type>) -> Result<Value, Error> {
         if row.len() != header.len() {
             return Err(bad(format!("CSV line {line}: {} fields, and the header has {}", row.len(), header.len())));
         }
-        count(rows.len() + 1)?;
+        if rows.len() == MAX_ITEMS {
+            return Err(bad(format!("CSV line {line}: a list of more than {MAX_ITEMS} values")));
+        }
         clock::work(1);
         let value = value(&header, &row, &kind, &mut columns).at(|| Step::Index(rows.len()));
         rows.push(value.map_err(|e| {

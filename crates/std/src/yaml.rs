@@ -7,7 +7,7 @@ use indexmap::map::Entry;
 use std::collections::HashMap;
 use std::str::Chars;
 use std::sync::Arc;
-use tanda_core::value::{Key, Map, MAX_LEVELS};
+use tanda_core::value::{too_deep, Key, Map, MAX_LEVELS};
 use tanda_core::{clock, Error, Value};
 use yaml_rust2::parser::{Event, Parser, Tag};
 use yaml_rust2::scanner::{Marker, ScanError, TScalarStyle};
@@ -56,7 +56,7 @@ impl Reader<'_> {
     fn next(&mut self) -> Result<(Event, Marker), Error> {
         self.parser.next_token().map_err(|e: ScanError| match e.info() {
             // It counts brackets in a byte.
-            "recursion limit exceeded" => Error::new("R009", "YAML nested deeper than 255 levels in brackets"),
+            "recursion limit exceeded" => at(e.marker(), "nested deeper than 255 levels in brackets"),
             info => at(e.marker(), info),
         })
     }
@@ -64,20 +64,20 @@ impl Reader<'_> {
     /// `depth` is how many lists and maps are around it.
     fn node(&mut self, (event, mark): (Event, Marker), depth: usize) -> Result<Value, Error> {
         let (before, outer) = (self.nodes, std::mem::replace(&mut self.deepest, depth));
-        self.grow(1)?;
+        self.grow(1, &mark)?;
         let (value, anchor) = match event {
             Event::Alias(id) => {
                 let anchor = self.anchors.get(&id).cloned().ok_or_else(|| at(&mark, "an alias inside of its own anchor"))?;
-                self.grow(anchor.nodes)?;
+                self.grow(anchor.nodes, &mark)?;
                 // An alias inside of an anchor inside of another one: each of them may be deep.
-                self.reach(depth + anchor.levels)?;
+                self.reach(depth + anchor.levels, &mark)?;
                 self.deepest = self.deepest.max(outer);
                 return Ok(anchor.value);
             }
             Event::Scalar(text, style, anchor, tag) => (scalar(text, style, tag).map_err(|e| at(&mark, &e))?, anchor),
             Event::SequenceStart(anchor, tag) => {
                 plain_tag(tag, "seq").map_err(|e| at(&mark, &e))?;
-                self.reach(depth + 1)?;
+                self.reach(depth + 1, &mark)?;
                 let mut items = vec![];
                 loop {
                     let next = self.next()?;
@@ -89,7 +89,7 @@ impl Reader<'_> {
             }
             Event::MappingStart(anchor, tag) => {
                 plain_tag(tag, "map").map_err(|e| at(&mark, &e))?;
-                self.reach(depth + 1)?;
+                self.reach(depth + 1, &mark)?;
                 (self.map(depth)?, anchor)
             }
             _ => return Err(at(&mark, "expected a value")),
@@ -103,19 +103,19 @@ impl Reader<'_> {
     }
 
     /// So many lists and maps are inside of each other here.
-    fn reach(&mut self, depth: usize) -> Result<(), Error> {
+    fn reach(&mut self, depth: usize, mark: &Marker) -> Result<(), Error> {
         if depth > MAX_LEVELS {
-            return Err(Error::new("R009", format!("YAML nested deeper than {MAX_LEVELS} levels")));
+            return Err(at(mark, &too_deep()));
         }
         self.deepest = self.deepest.max(depth);
         Ok(())
     }
 
     /// Aliases inside of aliases can stand for more values than fit in memory.
-    fn grow(&mut self, by: usize) -> Result<(), Error> {
+    fn grow(&mut self, by: usize, mark: &Marker) -> Result<(), Error> {
         self.nodes = self.nodes.saturating_add(by);
         if self.nodes > MAX_ITEMS {
-            return Err(Error::new("R009", format!("YAML with more than {MAX_ITEMS} values")));
+            return Err(at(mark, &format!("more than {MAX_ITEMS} values")));
         }
         Ok(())
     }

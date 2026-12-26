@@ -67,10 +67,9 @@ pub fn eval(e: &Expr, what: &str) -> Result<Value, Option<Diag>> {
             Value::Int(i) => Value::Float(i as f64),
             _ => return Err(no()),
         },
-        ExprKind::ToJson(a) => tanda_std::to_data(eval(a)?).map_err(|error| match error.code {
-            "R009" => Some(Diag::new("C023", e.span, format!("{}: {INSTEAD}", error.msg))),
-            _ => no(),
-        })?,
+        ExprKind::ToJson(a) => {
+            tanda_std::to_data(eval(a)?).map_err(|error| Some(Diag::new("C023", e.span, format!("{}: {INSTEAD}", error.msg))))?
+        }
         ExprKind::List(items) => Value::list(all(items)?),
         ExprKind::Tuple(items) => Value::Tuple(Arc::new(all(items)?)),
         ExprKind::Record(items) => record(all(items)?, &e.ty).ok_or_else(no)?,
