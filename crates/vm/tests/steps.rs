@@ -508,3 +508,42 @@ fn a_request_counts_what_is_sent() {
         assert_eq!(steps(&source(rest)) - before, want, "{rest}");
     }
 }
+
+/// The machine looks at the clock every 4096 steps. A jump out of a loop may be the last thing before that, and the limit may end there.
+#[test]
+fn leaving_where_a_portion_of_steps_ends() {
+    let head = "struct P { f: Int, g: Str }\nlet xs = (0..9).map(|f| P { f, g: \"a\" });\nlet mut n = 0;\n";
+    let start = steps(head);
+    for around in [4096, 8192] {
+        for turns in around - 12..around + 4 {
+            for (body, more) in [
+                // Each turn is a step, and `break` ends the first turn that does not count.
+                (format!("loop {{ n += 1; if n > {turns} {{ break; }} }}"), 0),
+                (format!("'a: loop {{ loop {{ n += 1; if n > {turns} {{ break 'a; }} }} }}"), 0),
+                (format!("let v = loop {{ n += 1; if n > {turns} {{ break xs[2].f; }} }};"), 0),
+                (format!("let v = loop {{ n += 1; let a = xs[2]; if n > {turns} {{ break a.g; }} }};"), 0),
+                (format!("'a: loop {{ if n == {turns} {{ break; }} loop {{ n += 1; continue 'a; }} }}"), 0),
+                // The loop over records has turns of its own, and the one that is left counts.
+                (format!("'a: loop {{ for p in xs {{ n += 1; if n >= {turns} {{ break 'a; }} }} }}"), (turns - 1) / 9),
+            ] {
+                assert_eq!(steps(&format!("{head}{body}")), start + turns + more, "{body}");
+            }
+        }
+    }
+}
+
+/// Nothing calls a function here, and nothing ever leaves the loop.
+#[test]
+fn the_clock_is_seen_in_a_loop_without_end() {
+    let head = "struct P { f: Int, g: Str }\nlet xs = [P { f: 1, g: \"a\" }];\nlet mut n = 0;\n";
+    for body in [
+        "loop { }",
+        "'a: loop { loop { continue 'a; } }",
+        "loop { let a = xs[0]; if a.f == 1 { continue; } n += 1; }",
+        "'a: loop { for p in xs { if p.f == 1 { continue 'a; } } }",
+    ] {
+        let limits = Limits { seconds: 1, steps: u64::MAX, ..Limits::default() };
+        let (result, _) = run_counted(&compiled(&format!("{head}{body}")), &Memory::default(), &limits);
+        assert_eq!(result.unwrap_err().to_string(), "R009 it took more than 1 s", "{body}");
+    }
+}

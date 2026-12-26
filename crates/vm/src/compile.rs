@@ -4,7 +4,7 @@
 //! `x = [x[1], x[0]]` can write straight into `x`. And a variable is read in place, without a copy, unless something that runs before
 //! the reading instruction disturbs it.
 use crate::code::*;
-use crate::info::{heap, indexes, parts, Info};
+use crate::info::{heap, indexes, parts, records, Info};
 use std::collections::HashMap;
 use std::mem::replace;
 use std::ptr::null;
@@ -105,6 +105,11 @@ struct Around {
 struct Scope<'e> {
     /// The register of each slot
     map: Vec<R>,
+    /// For a slot that is held field by field: the fields that are read, and the register of each
+    split: Vec<Vec<(u32, R)>>,
+    /// A parameter that stands for an item of a list of records, of which only fields are read: the slot, the register of the list
+    /// and the one of the position. Each read takes the field out of the list.
+    place: Option<(u32, R, R)>,
     info: Info<'e>,
     exit: Exit,
     trys: u32,
@@ -116,12 +121,16 @@ struct Iter {
     state: R,
     kind: Kind,
     enter: usize,
+    /// For `Places`: the position and its end
+    count: R,
 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
     Ints,
     Items,
+    /// The positions of the items of a list, for a body that reads the items where they are
+    Places,
     Pairs,
     Chars,
 }
@@ -135,6 +144,8 @@ struct Compiler<'e> {
     queue: Vec<(u32, Job<'e>)>,
     shapes: Vec<*const Fields>,
     scope: Scope<'e>,
+    /// The loop that is being written gives the function the position of each item in this register, of the list in that one
+    places: Option<(R, R)>,
     next: usize,
     regs: usize,
     /// Registers that hold a text as a buffer
@@ -155,7 +166,7 @@ struct Compiler<'e> {
 
 impl<'e> Compiler<'e> {
     fn new(hir: &'e hir::Program) -> Self {
-        let scope = Scope { map: vec![], info: Info::default(), exit: Exit::Ret, trys: 0, loops: vec![] };
+        let scope = Scope { map: vec![], split: vec![], place: None, info: Info::default(), exit: Exit::Ret, trys: 0, loops: vec![] };
         Compiler {
             hir,
             out: Code::default(),
@@ -164,6 +175,7 @@ impl<'e> Compiler<'e> {
             queue: vec![],
             shapes: vec![],
             scope,
+            places: None,
             next: 0,
             regs: 0,
             grows: vec![],
@@ -215,10 +227,14 @@ impl<'e> Compiler<'e> {
     }
 
     fn function(&mut self, proto: u32, job: Job<'e>) {
-        let (slots, info) = match &job {
+        let (slots, mut info) = match &job {
             Job::Func(f) => (f.slots, Info::of_func(f)),
             Job::Lambda(l, _) => (l.slots, Info::of_lambda(l)),
         };
+        // A parameter comes as a whole.
+        if let Job::Lambda(l, _) = &job {
+            info.fields[..l.params as usize].fill(None);
+        }
         if slots as usize > MAX_REGS {
             return self.too_big();
         }
@@ -231,7 +247,8 @@ impl<'e> Compiler<'e> {
         self.bound.clear();
         self.live.clear();
         self.left.clear();
-        self.scope = Scope { map: (0..slots as R).collect(), info, exit: Exit::Ret, trys: 0, loops: vec![] };
+        let split = self.split(&info);
+        self.scope = Scope { map: (0..slots as R).collect(), split, place: None, info, exit: Exit::Ret, trys: 0, loops: vec![] };
         match job {
             Job::Lambda(l, span) => {
                 self.span = span;
@@ -341,8 +358,25 @@ impl<'e> Compiler<'e> {
         self.error = Some(Error { span: Some(self.span), ..Error::new("R009", format!("a mistake of tanda itself: {what}")) });
     }
 
+    /// Not for a variable that is held field by field, whose register nothing writes, and not for one of a loop over positions, whose register
+    /// has the position. `info.rs` finds both, so a new kind of node that reads a slot has to be known in `Info::walk`.
     fn reg(&self, slot: u32) -> R {
+        debug_assert!(self.scope.split.get(slot as usize).is_none_or(Vec::is_empty), "variable {slot} is held field by field");
+        debug_assert!(self.scope.place.is_none_or(|(place, ..)| place != slot), "variable {slot} is a position");
         self.scope.map[slot as usize]
+    }
+
+    /// Registers for the fields of the variables that are held field by field. They stay for the whole function.
+    fn split(&mut self, info: &Info) -> Vec<Vec<(u32, R)>> {
+        let fields = |fields: &Option<Vec<u32>>| fields.iter().flatten().map(|field| (*field, self.temp())).collect();
+        info.fields.iter().map(fields).collect()
+    }
+
+    /// The register of `e`, when it is a field of a variable that is held field by field. Nothing changes it while the variable lives.
+    fn part(&self, e: &Expr) -> Option<R> {
+        let ExprKind::Field(of, field) = &e.kind else { return None };
+        let ExprKind::Local(slot) = of.kind else { return None };
+        self.scope.split.get(slot as usize)?.iter().find(|(f, _)| f == field).map(|(_, reg)| *reg)
     }
 
     fn done(&mut self, o: Operand, ty: &Type) {
@@ -364,6 +398,11 @@ impl<'e> Compiler<'e> {
     fn add_const(&mut self, value: Value) -> u32 {
         self.out.consts.push(value);
         self.out.consts.len() as u32 - 1
+    }
+
+    fn float(&mut self, x: f64) -> u32 {
+        self.out.floats.push(x);
+        self.out.floats.len() as u32 - 1
     }
 
     /// Clears the variables from this one on. They stay in scope: the block that has them ends elsewhere.
@@ -435,6 +474,9 @@ impl<'e> Compiler<'e> {
 
     /// Runs `e` for an instruction that reads its value after `later` has run.
     fn operand(&mut self, e: &'e Expr, later: &[&'e Expr]) -> Operand {
+        if let Some(reg) = self.part(e) {
+            return Operand { reg, temp: false };
+        }
         if let ExprKind::Local(slot) = e.kind {
             let reg = self.reg(slot);
             if !self.grows[reg as usize] && self.stays(e, slot, later) {
@@ -527,6 +569,7 @@ impl<'e> Compiler<'e> {
             ExprKind::Let { pat, value } => {
                 match pat {
                     Pat::Any => self.go(value, Dst::None),
+                    Pat::Bind(slot) if !self.scope.split[*slot as usize].is_empty() => self.fields(*slot, value),
                     Pat::Bind(slot) => {
                         let reg = self.reg(*slot);
                         self.go(value, Dst::Reg(reg));
@@ -670,6 +713,40 @@ impl<'e> Compiler<'e> {
                     self.emit(Op::Ret(o.reg));
                 }
             },
+        }
+    }
+
+    /// `let slot = value` for a variable that is held field by field: reads the fields that are used and lets go of the record.
+    fn fields(&mut self, slot: u32, value: &'e Expr) {
+        let Type::Record(shape) = &value.ty else { return self.broken("fields of something else") };
+        let parts = self.scope.split[slot as usize].clone();
+        match &value.kind {
+            // Straight out of the list, so that not even for a moment somebody else has the record.
+            ExprKind::Index(a, i) if matches!(a.ty, Type::List(_)) && i.ty == Type::Int => {
+                let (span, mark, live) = (replace(&mut self.span, value.span), self.next, self.live.len());
+                self.shallow(&value.ty);
+                let (oa, oi) = (self.operand(a, &[i]), self.operand(i, &[]));
+                for (field, d) in &parts {
+                    self.emit(Op::ItemField { d: *d, a: oa.reg, i: oi.reg, field: *field as u16 });
+                }
+                self.done(oa, &a.ty);
+                self.done(oi, &i.ty);
+                self.release(mark, live);
+                self.span = span;
+            }
+            _ => {
+                let o = self.operand(value, &[]);
+                for (field, d) in &parts {
+                    self.emit(Op::Field { d: *d, a: o.reg, i: *field as u16 });
+                }
+                self.done(o, &value.ty);
+            }
+        }
+        for (field, reg) in parts {
+            if shape.fields.get(field as usize).is_none_or(|(_, ty)| heap(ty)) {
+                self.owns = true;
+                self.bind(reg);
+            }
         }
     }
 
@@ -830,6 +907,28 @@ impl<'e> Compiler<'e> {
                 self.emit(Op::Range { d, a: a.reg, b: b.reg, inclusive: *inclusive });
             }
             ExprKind::Field(a, i) => {
+                if let Some(reg) = self.part(e) {
+                    return self.load(d, reg, true);
+                }
+                if let (ExprKind::Local(slot), Some((place, list, at))) = (&a.kind, self.scope.place) {
+                    if *slot == place {
+                        self.emit(Op::ItemField { d, a: list, i: at, field: *i as u16 });
+                        return;
+                    }
+                }
+                // A field of an item of a list is read where it is.
+                if let (ExprKind::Index(list, at), Type::Record(_)) = (&a.kind, &a.ty) {
+                    if matches!(list.ty, Type::List(_)) && at.ty == Type::Int {
+                        let span = replace(&mut self.span, a.span);
+                        self.shallow(&a.ty);
+                        let (ol, oa) = (self.operand(list, &[at]), self.operand(at, &[]));
+                        self.emit(Op::ItemField { d, a: ol.reg, i: oa.reg, field: *i as u16 });
+                        self.done(ol, &list.ty);
+                        self.done(oa, &at.ty);
+                        self.span = span;
+                        return;
+                    }
+                }
                 let o = self.operand(a, &[]);
                 self.emit(Op::Field { d, a: o.reg, i: *i as u16 });
                 self.done(o, &a.ty);
@@ -960,7 +1059,8 @@ impl<'e> Compiler<'e> {
             }
             (BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem, _) => {
                 // `2 * n` is `n * 2`, which has an instruction of its own.
-                if matches!((&a.kind, op), (ExprKind::Const(Value::Int(k)), BinOp::Add | BinOp::Mul) if i32::try_from(*k).is_ok()) {
+                let small = matches!(a.kind, ExprKind::Const(Value::Int(k)) if i32::try_from(k).is_ok()) && *ty == Type::Int;
+                if matches!(op, BinOp::Add | BinOp::Mul) && (small || float_of(a).is_some()) {
                     let o = self.operand(b, &[]);
                     return self.arithmetic(op, ty, d, o.reg, a);
                 }
@@ -1008,7 +1108,8 @@ impl<'e> Compiler<'e> {
                 }
                 (None, kind) => {
                     self.emit(if part.ty == Type::Str { Op::Append(d, reg) } else { Op::Extend(d, reg) });
-                    if !matches!(kind, ExprKind::Local(slot) if self.reg(*slot) == reg) {
+                    // Not the register of a variable, or of a field of one.
+                    if !matches!(kind, ExprKind::Local(slot) if self.reg(*slot) == reg) && self.part(part).is_none() {
                         self.emit(Op::Clear(reg));
                     }
                 }
@@ -1030,6 +1131,20 @@ impl<'e> Compiler<'e> {
                     });
                     return;
                 }
+            }
+        }
+        if let (Type::Float, Some(k)) = (ty, float_of(b)) {
+            // To take a number away is to add the same number with the other sign, bit for bit.
+            let op = match op {
+                BinOp::Add => Some(Op::AddFloatK(d, a, self.float(k))),
+                BinOp::Sub => Some(Op::AddFloatK(d, a, self.float(-k))),
+                BinOp::Mul => Some(Op::MulFloatK(d, a, self.float(k))),
+                BinOp::Div => Some(Op::DivFloatK(d, a, self.float(k))),
+                _ => None,
+            };
+            if let Some(op) = op {
+                self.emit(op);
+                return;
             }
         }
         let b = self.operand(b, &[]).reg;
@@ -1087,9 +1202,18 @@ impl<'e> Compiler<'e> {
             }
         }
         let json = (value.ty == Type::Json).then(|| self.scope.info.above(place));
-        self.out.sets.push(SetCode { path, op, json });
         let span = replace(&mut self.span, place.span);
-        self.emit(Op::Set { slot, v, path: self.out.sets.len() as u32 - 1 });
+        match (&path[..], &value.ty) {
+            // A number in a record of a list has an instruction of its own.
+            (&[StepCode::Index(at), StepCode::Field(field)], Type::Int | Type::Float) if field <= u16::MAX as u32 => {
+                self.emit(Op::SetItemField { op, slot, at, field: field as u16, v });
+            }
+            _ => {
+                let takes = matches!((used.last(), place.path.last()), (Some((o, e)), Some(Step::Index(_))) if o.temp && heap(&e.ty));
+                self.out.sets.push(SetCode { path, op, json, takes });
+                self.emit(Op::Set { slot, v, path: self.out.sets.len() as u32 - 1 });
+            }
+        }
         self.span = span;
         used.into_iter().for_each(|(o, e)| self.done(o, &e.ty));
     }
@@ -1185,6 +1309,18 @@ impl<'e> Compiler<'e> {
                     Test::Eq => Op::JumpEqConst { free, a, k, to: 0 },
                     _ => Op::JumpNeConst { free, a, k, to: 0 },
                 }));
+                return;
+            }
+        }
+        if a.ty == Type::Float && b.ty == Type::Float {
+            if let Some(k) = float_of(b) {
+                let (a, k) = (self.operand(a, &[]).reg, self.float(k));
+                jumps.push(self.emit(Op::JumpFloatK { test, a, k, to: 0 }));
+                return;
+            }
+            if let Some(k) = float_of(a) {
+                let (a, k) = (self.operand(b, &[]).reg, self.float(k));
+                jumps.push(self.emit(Op::JumpFloatK { test: swap(test), a, k, to: 0 }));
                 return;
             }
         }
@@ -1343,6 +1479,38 @@ impl<'e> Compiler<'e> {
     fn for_each(&mut self, pat: &'e Pat, list: &'e Expr, body: &'e Expr, dst: Dst) {
         let from = self.bound.len();
         let iter = self.over(list, true);
+        // The variable is held field by field: the loop goes over the positions and reads the fields at the start of each turn.
+        let parts = match pat {
+            Pat::Bind(slot) if iter.kind == Kind::Items => self.scope.split[*slot as usize].clone(),
+            _ => vec![],
+        };
+        if let (false, Type::List(item)) = (parts.is_empty(), &list.ty) {
+            let iter = self.positions(iter);
+            let at = self.temp();
+            let iter = self.open(iter);
+            for (field, d) in &parts {
+                self.emit(Op::ItemField { d: *d, a: iter.state, i: at, field: *field as u16 });
+            }
+            let owns =
+                |field: u32| !matches!(&**item, Type::Record(shape) if shape.fields.get(field as usize).is_some_and(|(_, ty)| !heap(ty)));
+            let owners: Vec<R> = parts.iter().filter(|(field, _)| owns(*field)).map(|(_, reg)| *reg).collect();
+            // A jump out of a loop around this one, `return` and an error let go of the fields, like those of the item of another loop.
+            self.owns |= !owners.is_empty();
+            self.live.extend(&owners);
+            self.left.extend(&owners);
+            self.enter(Next::Jumps(vec![]));
+            self.go(body, Dst::None);
+            let (breaks, again) = self.leave();
+            self.land(again);
+            self.close(&iter, at, None);
+            self.land(breaks);
+            self.end_iter(&iter);
+            for reg in owners {
+                self.emit(Op::Clear(reg));
+            }
+            self.unbind(from);
+            return self.unit(dst);
+        }
         let both = match pat {
             Pat::Tuple(pats) if pats.len() == 2 && iter.kind == Kind::Pairs => Some((&pats[0], &pats[1])),
             _ => None,
@@ -1400,7 +1568,7 @@ impl<'e> Compiler<'e> {
                 if *inclusive {
                     self.emit(Op::AddIntK(position, position, 1));
                 }
-                return Iter { state, kind: Kind::Ints, enter: 0 };
+                return Iter { state, kind: Kind::Ints, enter: 0, count: 0 };
             }
             (Type::Range, _) => Kind::Ints,
             (Type::Map(..), _) => Kind::Pairs,
@@ -1424,7 +1592,27 @@ impl<'e> Compiler<'e> {
         if list.ty == Type::Json {
             self.emit(Op::CheckList(state));
         }
-        Iter { state, kind, enter: 0 }
+        Iter { state, kind, enter: 0, count: 0 }
+    }
+
+    /// Goes over the positions of a list instead of its items.
+    fn positions(&mut self, iter: Iter) -> Iter {
+        let (count, end) = (self.temp(), self.temp());
+        self.emit(Op::Int(count, 0));
+        self.emit(Op::Len(end, iter.state));
+        Iter { kind: Kind::Places, count, ..iter }
+    }
+
+    /// The same when `f` is written there and only reads fields of its item, which is a record: then no item is shared for it.
+    /// `at` is the register that the loop gives to the function, as its last argument.
+    fn places(&mut self, iter: Iter, f: &Callee<'e>, list: &Expr, at: R) -> Iter {
+        let Callee::Inline(lambda) = f else { return iter };
+        let item = (lambda.params as usize).checked_sub(1).and_then(|last| Info::of_lambda(lambda).fields[last].take());
+        if iter.kind != Kind::Items || !records(&list.ty) || item.is_none() {
+            return iter;
+        }
+        self.places = Some((at, iter.state));
+        self.positions(iter)
     }
 
     /// The body of the loop begins here.
@@ -1437,6 +1625,7 @@ impl<'e> Compiler<'e> {
         let (s, to) = (iter.state, iter.enter as u32 + 1);
         match (iter.kind, second) {
             (Kind::Ints, _) => drop(self.emit(Op::NextInt { s, d, to })),
+            (Kind::Places, _) => drop(self.emit(Op::NextInt { s: iter.count, d, to })),
             (Kind::Items, _) => drop(self.emit(Op::NextItem { s, d, to })),
             (Kind::Chars, _) => drop(self.emit(Op::NextChar { s, d, to })),
             (Kind::Pairs, Some(v)) => drop(self.emit(Op::NextPair { s, k: d, v, to })),
@@ -1457,6 +1646,14 @@ impl<'e> Compiler<'e> {
     fn end_iter(&mut self, iter: &Iter) {
         if iter.kind != Kind::Ints {
             self.emit(Op::Clear(iter.state));
+        }
+    }
+
+    /// The end of a loop of a builtin. The function may have left the last item where it was.
+    fn end_items(&mut self, iter: &Iter, list: &Type, item: R) {
+        self.end_iter(iter);
+        if iter.kind != Kind::Places && !matches!(list, Type::Range) && !matches!(list, Type::List(ty) if !heap(ty)) {
+            self.emit(Op::Clear(item));
         }
     }
 
@@ -1517,7 +1714,15 @@ impl<'e> Compiler<'e> {
         if keep {
             info.last[..args.len()].fill(null());
         }
-        self.left.extend(args);
+        // The loop gives the position of an item, and the body reads the fields of the item in the list.
+        let place = match self.places.take() {
+            Some((at, list)) if args.last() == Some(&at) => Some((args.len() as u32 - 1, list, at)),
+            Some(_) => return self.broken("positions for another function"),
+            None => None,
+        };
+        info.fields[..args.len()].fill(None);
+        // A position owns nothing.
+        self.left.extend(&args[..args.len() - usize::from(place.is_some())]);
         let mut map = args.to_vec();
         map.extend(lambda.captures.iter().map(|slot| self.reg(*slot)));
         for grows in &info.grows[map.len()..lambda.slots as usize] {
@@ -1526,7 +1731,8 @@ impl<'e> Compiler<'e> {
             map.push(t);
         }
         let exit = Exit::Jump { result, jumps: vec![], bound: self.bound.len(), live };
-        let outer = replace(&mut self.scope, Scope { map, info, exit, trys: 0, loops: vec![] });
+        let split = self.split(&info);
+        let outer = replace(&mut self.scope, Scope { map, split, place, info, exit, trys: 0, loops: vec![] });
         run(self);
         if let Exit::Jump { jumps, .. } = replace(&mut self.scope, outer).exit {
             self.land(jumps);
@@ -1561,6 +1767,7 @@ impl<'e> Compiler<'e> {
             ("list.each", _, [list, f]) => {
                 let (iter, f) = (self.over(list, true), self.callee(f));
                 let (item, t) = (self.temp(), self.temp());
+                let iter = self.places(iter, &f, list, item);
                 let iter = self.open(iter);
                 self.apply(&f, &[item], false, t);
                 self.close(&iter, item, None);
@@ -1578,6 +1785,12 @@ impl<'e> Compiler<'e> {
             return self.machine(b.name, args, d);
         }
         match (b.name, args) {
+            // These two are one instruction of the processor: the same as the functions of the library do.
+            ("int.float" | "float.sqrt", [a]) => {
+                let o = self.operand(a, &[]);
+                self.emit(if b.name == "int.float" { Op::ToFloat(d, o.reg) } else { Op::Sqrt(d, o.reg) });
+                return;
+            }
             ("list.len" | "map.len", [a]) => {
                 let o = self.operand(a, &[]);
                 self.emit(Op::Len(d, o.reg));
@@ -1684,13 +1897,19 @@ impl<'e> Compiler<'e> {
             ("list.map" | "list.filter" | "list.filter_map" | "list.flat_map", [list, f]) => {
                 let (iter, f) = (self.over(list, true), self.callee(f));
                 let (out, item, t) = (self.temp(), self.temp(), self.temp());
+                self.left.extend([out, item, t]);
                 self.emit(Op::NewList(out));
+                let iter = self.places(iter, &f, list, item);
                 let iter = self.open(iter);
                 match name {
                     "list.filter" => {
                         let mut no = vec![];
                         self.ask(&f, item, true, false, &mut no);
-                        self.emit(Op::Push(out, item));
+                        // After a loop over the positions, the item that passed is fetched.
+                        if iter.kind == Kind::Places {
+                            self.emit(Op::Index { d: t, a: iter.state, i: item });
+                        }
+                        self.emit(Op::Push(out, if iter.kind == Kind::Places { t } else { item }));
                         self.land(no);
                     }
                     _ => {
@@ -1704,7 +1923,7 @@ impl<'e> Compiler<'e> {
                 }
                 self.close(&iter, item, None);
                 self.emit(Op::Clear(t));
-                self.end_iter(&iter);
+                self.end_items(&iter, &list.ty, item);
                 self.emit(Op::Move(d, out));
             }
             ("list.par_map", [list, f]) => {
@@ -1723,12 +1942,14 @@ impl<'e> Compiler<'e> {
                 self.go(init, Dst::Reg(acc));
                 self.hold(acc, &init.ty);
                 let (f, item) = (self.callee(f), self.temp());
+                self.left.push(item);
                 let grows = init.ty == Type::Str && matches!(f, Callee::Inline(_));
                 self.grows[acc as usize] = grows;
+                let iter = self.places(iter, &f, list, item);
                 let iter = self.open(iter);
                 self.apply(&f, &[acc, item], false, acc);
                 self.close(&iter, item, None);
-                self.end_iter(&iter);
+                self.end_items(&iter, &list.ty, item);
                 self.load(d, acc, false);
                 if grows {
                     self.emit(Op::Clear(acc));
@@ -1737,8 +1958,10 @@ impl<'e> Compiler<'e> {
             ("list.any" | "list.all" | "list.count", [list, f]) => {
                 let (iter, f) = (self.over(list, true), self.callee(f));
                 let (item, count) = (self.temp(), self.temp());
+                self.left.push(item);
                 let mut jumps = vec![];
                 self.emit(Op::Int(count, 0));
+                let iter = self.places(iter, &f, list, item);
                 let iter = self.open(iter);
                 self.ask(&f, item, false, name == "list.any", &mut jumps);
                 if name == "list.count" {
@@ -1746,14 +1969,14 @@ impl<'e> Compiler<'e> {
                     self.land(std::mem::take(&mut jumps));
                 }
                 self.close(&iter, item, None);
-                self.end_iter(&iter);
+                self.end_items(&iter, &list.ty, item);
                 if name == "list.count" {
                     self.emit(Op::Move(d, count));
                 } else {
                     self.emit(Op::Bool(d, name == "list.all"));
                     let end = self.jump();
                     self.land(jumps);
-                    self.end_iter(&iter);
+                    self.end_items(&iter, &list.ty, item);
                     self.emit(Op::Bool(d, name == "list.any"));
                     self.land([end]);
                 }
@@ -1761,11 +1984,17 @@ impl<'e> Compiler<'e> {
             ("list.find" | "list.position", [list, f]) => {
                 let (iter, f) = (self.over(list, name == "list.find"), self.callee(f));
                 let item = self.temp();
+                self.left.push(item);
                 let mut no = vec![];
+                let iter = self.places(iter, &f, list, item);
                 let iter = self.open(iter);
                 self.ask(&f, item, true, false, &mut no);
-                if name == "list.position" {
-                    self.emit(Op::AddIntK(item, iter.state + 1, -1));
+                match (name, iter.kind) {
+                    // The loop went over the positions.
+                    ("list.position", Kind::Places) => {}
+                    ("list.position", _) => drop(self.emit(Op::AddIntK(item, iter.state + 1, -1))),
+                    (_, Kind::Places) => drop(self.emit(Op::Index { d: item, a: iter.state, i: item })),
+                    _ => {}
                 }
                 self.emit(Op::Wrap { how: Wrap::Some, d, a: item });
                 let end = self.jump();
@@ -1773,12 +2002,14 @@ impl<'e> Compiler<'e> {
                 self.close(&iter, item, None);
                 self.constant(&Value::None, d);
                 self.land([end]);
-                self.end_iter(&iter);
+                self.end_items(&iter, &list.ty, item);
             }
             ("list.sort_by" | "list.min_by" | "list.max_by" | "list.group_by" | "list.partition", [list, f]) => {
                 let (iter, f) = (self.over(list, false), self.callee(f));
                 let (keys, item, t) = (self.temp(), self.temp(), self.temp());
+                self.left.extend([keys, item, t]);
                 self.emit(Op::NewList(keys));
+                let iter = self.places(iter, &f, list, item);
                 let iter = self.open(iter);
                 self.apply(&f, &[item], false, t);
                 self.emit(Op::Push(keys, t));
@@ -1791,6 +2022,7 @@ impl<'e> Compiler<'e> {
                     _ => How::Partition,
                 };
                 self.emit(Op::Combine { how, d, list: iter.state, keys });
+                self.end_items(&iter, &list.ty, item);
             }
             ("option.map" | "option.and_then" | "result.map", [value, f]) => {
                 let (full, how) = if name == "result.map" { (0, Wrap::Ok) } else { (1, Wrap::Some) };
@@ -1800,8 +2032,13 @@ impl<'e> Compiler<'e> {
                 let empty = self.emit(Op::JumpNot { a: o.reg, variant: full, to: 0 });
                 self.emit(Op::Payload { d: item, a: o.reg, i: 0 });
                 self.done(o, &value.ty);
+                self.left.extend([item, t]);
                 self.apply(&f, &[item], false, t);
                 self.emit(if name == "option.and_then" { Op::Move(d, t) } else { Op::Wrap { how, d, a: t } });
+                // The function may have left it where it was.
+                if !matches!(&value.ty, Type::Option(ty) if !heap(ty)) {
+                    self.emit(Op::Clear(item));
+                }
                 let end = self.jump();
                 self.land([empty]);
                 self.load(d, o.reg, !o.temp);
@@ -1810,6 +2047,19 @@ impl<'e> Compiler<'e> {
             _ => self.broken(&format!("the builtin {name} cannot be called like this")),
         }
     }
+}
+
+/// A Float that is written in the program, and is a number: with one that is not, the order of the two sides could show.
+fn float_of(e: &Expr) -> Option<f64> {
+    let x = match &e.kind {
+        ExprKind::Const(Value::Float(x)) => *x,
+        ExprKind::IntToFloat(a) => match a.kind {
+            ExprKind::Const(Value::Int(i)) => i as f64,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    (!x.is_nan()).then_some(x)
 }
 
 /// `a + b + c` of texts, lists or Bytes as its parts, in order.
