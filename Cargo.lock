@@ -990,6 +990,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "tanda-web"
+version = "0.2.0"
+
+[[package]]
 name = "tanda-window"
 version = "0.2.0"
 dependencies = [
