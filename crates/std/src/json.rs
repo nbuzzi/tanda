@@ -55,13 +55,13 @@ struct Parser<'a> {
     depth: usize,
     /// Keys that were read, so that the objects of a list share them
     keys: Vec<Option<Arc<str>>>,
-    /// Size hint from the previous JSON object, so repeated records skip map resizing
-    map_cap: usize,
+    /// Size hint from the previous JSON object at each nesting depth, so repeated records skip map resizing
+    map_caps: [usize; 8],
 }
 
 impl<'a> Parser<'a> {
     fn new(text: &'a str) -> Self {
-        Parser { text: text.strip_prefix('\u{feff}').unwrap_or(text), pos: 0, first_line: 1, depth: 0, keys: vec![], map_cap: 0 }
+        Parser { text: text.strip_prefix('\u{feff}').unwrap_or(text), pos: 0, first_line: 1, depth: 0, keys: vec![], map_caps: [0; 8] }
     }
 
     fn whole(&mut self, plan: &Plan) -> Reading<Value> {
@@ -412,7 +412,8 @@ impl<'a> Parser<'a> {
             self.leave(b'}')?;
             return Ok(Value::Map(Arc::new(Map::default())));
         }
-        let mut map = Map::with_capacity_and_hasher(self.map_cap, Default::default());
+        let cap = self.map_caps.get(self.depth).copied().unwrap_or(0);
+        let mut map = Map::with_capacity_and_hasher(cap, Default::default());
         loop {
             let name = self.name()?;
             let key = match keys {
@@ -427,7 +428,9 @@ impl<'a> Parser<'a> {
                 return Err(twice(&name));
             }
             if !self.more(b'}')? {
-                self.map_cap = map.len();
+                if let Some(slot) = self.map_caps.get_mut(self.depth) {
+                    *slot = map.len();
+                }
                 return Ok(Value::Map(Arc::new(map)));
             }
         }
