@@ -205,7 +205,9 @@ pub fn check(source: &str) -> Result<hir::Program, Vec<Diag>> {
 }
 
 fn compile(source: &str) -> Result<hir::Program, Failure> {
-    check(source).map_err(|diags| problems(diags, source))
+    // `compile` is only called from `guarded`, which already runs on a 256 MB stack.
+    let tree = tanda_syntax::parse(source).map_err(|diags| problems(diags, source))?;
+    tanda_check::check_here(&tree, source).map_err(|diags| problems(diags, source))
 }
 
 pub fn problems(diags: Vec<Diag>, source: &str) -> Failure {
