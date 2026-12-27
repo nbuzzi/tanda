@@ -45,6 +45,8 @@ pub struct Vm<'a> {
     pub watch: Option<std::sync::Mutex<&'a mut (dyn Watch + Send)>>,
     /// Last stop point hit in the current frame (for call stack display).
     last_stop: Option<u32>,
+    pub(crate) websockets: std::collections::HashMap<u64, crate::web::WsState>,
+    pub(crate) next_ws: u64,
 }
 
 /// What the debugger tells the VM to do after pausing at a stop point.
@@ -125,6 +127,8 @@ impl<'a> Vm<'a> {
             text: String::new(),
             watch: None,
             last_stop: None,
+            websockets: std::collections::HashMap::new(),
+            next_ws: 1,
         }
     }
 
@@ -152,10 +156,11 @@ impl<'a> Vm<'a> {
         if self.limits.stop.as_ref().is_some_and(|stop| stop.load(Relaxed)) {
             return Err(error("R009", "stopped".to_string()));
         }
+        // The host first: when both know that the time is over, it can say more about it.
+        clock::paused(|| self.host.going())?;
         if self.until.is_some_and(|until| Instant::now() >= until) {
             return Err(self.too_late());
         }
-        self.host.going()?;
         Ok(())
     }
 
@@ -166,7 +171,8 @@ impl<'a> Vm<'a> {
     /// Runs something with this machine, and ends it also when the time is over inside of one instruction.
     pub fn in_time<T>(&mut self, run: impl FnOnce(&mut Self) -> Result<T, Fault>) -> Result<T, Fault> {
         clock::within(self.until, || run(self)).unwrap_or_else(|clock::Over| {
-            let mut error = self.too_late();
+            // The host first, as in `look`.
+            let mut error = clock::paused(|| self.host.going()).map_or_else(Fault::from, |()| self.too_late());
             error.span = self.code.spans.get(self.at - 1).copied();
             Err(error)
         })
@@ -781,6 +787,18 @@ impl<'a> Vm<'a> {
                             regs = &mut stack[base..base + proto.regs];
                             r!(d) = ok!(result);
                         }
+                        Op::WsRecv { d, ws } => {
+                            let ws = at!(ws).clone();
+                            r!(d) = ok!(self.ws_recv(ws));
+                        }
+                        Op::WsSend { d, ws, msg } => {
+                            let (ws, msg) = (at!(ws).clone(), at!(msg).clone());
+                            r!(d) = ok!(self.ws_send(ws, msg));
+                        }
+                        Op::WsClose { d, ws } => {
+                            let ws = at!(ws).clone();
+                            r!(d) = ok!(self.ws_close(ws));
+                        }
                         Op::ServiceRun { d, name, tick } => {
                             let (name, tick) = (at!(name).clone(), at!(tick).clone());
                             let outer = self.depth;
@@ -827,7 +845,7 @@ impl<'a> Vm<'a> {
                         Op::EndTry => drop(trys.pop()),
                         Op::Stop(at) => {
                             self.last_stop = Some(at);
-                            if self.watch.is_some() {
+                            if let Some(watch) = &mut self.watch {
                                 let info = &code.stops[at as usize];
                                 let read_vars = |stop_id: u32, slice: &[Value]| -> Vec<DebugVar> {
                                     code.stops[stop_id as usize]
@@ -867,7 +885,7 @@ impl<'a> Vm<'a> {
                                 let state =
                                     DebugState { stop: at, line: info.line, column: info.col, depth: frames.len(), frames: debug_frames };
                                 let paused_at = Instant::now();
-                                let decision = self.watch.as_mut().unwrap().get_mut().unwrap_or_else(|e| e.into_inner()).stop(at, &state);
+                                let decision = watch.get_mut().unwrap_or_else(|e| e.into_inner()).stop(at, &state);
                                 if let Some(until) = &mut self.until {
                                     *until += paused_at.elapsed();
                                 }
@@ -974,13 +992,31 @@ impl<'a> Vm<'a> {
             Op::Host { d, start, call } => {
                 let call = &code.calls[call as usize];
                 let args = &regs[start as usize..start as usize + call.args];
-                if self.inside && call.builtin.name == "save" {
-                    let msg = "save cannot run inside of par_map: it would write what the other items have only half done";
-                    return Err(error("R011", msg.to_string()));
+                if self.inside {
+                    let name = call.builtin.name;
+                    if name == "save" {
+                        let msg = "save cannot run inside of par_map: it would write what the other items have only half done";
+                        return Err(error("R011", msg.to_string()));
+                    }
+                    // `close` has one name for all that stays open.
+                    let closes = name == "open.close"
+                        && matches!(args.first(), Some(Value::Open(kind, _)) if matches!(kind.word(), "window" | "gl"));
+                    if name == "window" || name.starts_with("window.") || name.starts_with("gl_") || closes {
+                        let msg = "a window cannot be used inside of par_map: what is drawn first would be different each time";
+                        return Err(error("R011", msg.to_string()));
+                    }
+                    // `close()` has one name for everything that stays open.
+                    let plays = matches!(args.first(), Some(Value::Open(kind, _)) if kind.word() == "playing");
+                    if name.starts_with("sound.") || plays {
+                        let msg = "no sound can be played inside of par_map: what is heard first would be different each time";
+                        return Err(error("R011", msg.to_string()));
+                    }
                 }
                 let value = clock::paused(|| self.host.call(call.builtin.name, args, &call.types))?;
                 self.fits(&value)?;
-                self.pay(args.iter().map(weight).sum::<usize>() + weight(&value))?;
+                // Data of the host weighs something only here, where it is made.
+                let made = if let Value::Data(_, blob) = &value { blob.bytes / 1024 } else { 0 };
+                self.pay(args.iter().map(weight).sum::<usize>() + weight(&value) + made)?;
                 r!(d) = value;
                 self.look()?;
             }

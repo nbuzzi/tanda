@@ -48,7 +48,12 @@ fn shown(value: &Value) -> Result<String, Error> {
 }
 
 pub(crate) fn written(value: &Value, pretty: bool) -> Result<String, Error> {
-    let mut writer = Writer { out: String::new(), pretty, strict: true };
+    let cap = match value {
+        Value::List(items) | Value::Tuple(items) => items.len().saturating_mul(64).min(16 << 20),
+        Value::Map(map) => map.len().saturating_mul(64).min(16 << 20),
+        _ => 0,
+    };
+    let mut writer = Writer { out: String::with_capacity(cap), pretty, strict: true };
     writer.value(value, 0)?;
     room(writer.out.len())?;
     Ok(writer.out)
@@ -57,13 +62,17 @@ pub(crate) fn written(value: &Value, pretty: bool) -> Result<String, Error> {
 /// Text in double quotes, as JSON writes it.
 pub fn quoted(out: &mut String, text: &str) {
     out.push('"');
-    let mut plain = 0;
-    for (i, b) in text.bytes().enumerate() {
+    let bytes = text.as_bytes();
+    let (mut plain, mut i) = (0, 0);
+    while i < bytes.len() {
+        let b = bytes[i];
         if b >= 0x20 && b != b'"' && b != b'\\' {
+            i += 1;
             continue;
         }
         out.push_str(&text[plain..i]);
         plain = i + 1;
+        i += 1;
         match b {
             b'"' => out.push_str("\\\""),
             b'\\' => out.push_str("\\\\"),
@@ -100,9 +109,10 @@ fn int(out: &mut String, x: i64) {
         }
     }
     if x < 0 {
-        out.push('-');
+        at -= 1;
+        digits[at] = b'-';
     }
-    out.extend(digits[at..].iter().map(|b| char::from(*b)));
+    out.push_str(std::str::from_utf8(&digits[at..]).unwrap());
 }
 
 struct Writer {
@@ -121,7 +131,9 @@ impl Writer {
             Value::Unit => self.out.push_str("()"),
             Value::None => self.out.push_str("None"),
             Value::Enum(e) if e.args.is_empty() => self.out.push_str(&e.of.variants[e.variant as usize].0),
-            Value::Range(..) | Value::Float(_) | Value::Bytes(_) | Value::Ptr(_) | Value::Open(..) | Value::Func(_) => self.special(value),
+            Value::Range(..) | Value::Float(_) | Value::Bytes(_) | Value::Ptr(_) | Value::Open(..) | Value::Data(..) | Value::Func(_) => {
+                self.special(value)
+            }
             other => self.value(other, 0)?,
         }
         room(self.out.len())
@@ -135,7 +147,7 @@ impl Writer {
             Value::Bytes(b) => self.out.push_str(&format!("<{} bytes>", b.len())),
             Value::Ptr(0) => self.out.push_str("<null ptr>"),
             Value::Ptr(_) => self.out.push_str("<ptr>"),
-            Value::Open(kind, _) => self.out.push_str(&format!("<{}>", kind.name())),
+            Value::Open(kind, _) | Value::Data(kind, _) => self.out.push_str(&format!("<{}>", kind.name())),
             _ => self.out.push_str("<fn>"),
         }
     }
@@ -155,7 +167,7 @@ impl Writer {
                 let items = range(*a, *b)?;
                 self.items('[', items.iter(), ']', depth, |w, v| w.value(v, depth + 1))?;
             }
-            Value::Float(_) | Value::Bytes(_) | Value::Ptr(_) | Value::Open(..) | Value::Func(_) | Value::Range(..) => {
+            Value::Float(_) | Value::Bytes(_) | Value::Ptr(_) | Value::Open(..) | Value::Data(..) | Value::Func(_) | Value::Range(..) => {
                 if self.strict {
                     return Err(not_json(value));
                 }
@@ -381,7 +393,9 @@ impl Converter {
             Value::Null | Value::Bool(_) | Value::Int(_) | Value::Str(_) => return Ok(None),
             Value::Float(x) if x.is_finite() => return Ok(None),
             Value::Unit | Value::None => Value::Null,
-            Value::Float(_) | Value::Bytes(_) | Value::Ptr(_) | Value::Open(..) | Value::Func(_) => return Err(not_json(value)),
+            Value::Float(_) | Value::Bytes(_) | Value::Ptr(_) | Value::Open(..) | Value::Data(..) | Value::Func(_) => {
+                return Err(not_json(value))
+            }
             Value::Range(a, b) => {
                 self.enter(around)?;
                 Value::list(range(*a, *b)?)

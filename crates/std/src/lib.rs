@@ -20,6 +20,7 @@ mod read;
 mod regexes;
 mod scan;
 mod show;
+pub mod ssr;
 mod strings;
 #[cfg(test)]
 mod tests;
@@ -64,6 +65,7 @@ fn tables() -> impl Iterator<Item = &'static (&'static str, Lib)> {
         lists::TABLE,
         maps::TABLE,
         web::TABLE,
+        ssr::TABLE,
     ]
     .into_iter()
     .flatten()
@@ -115,7 +117,7 @@ fn kind(value: &Value) -> &'static str {
         Value::Str(_) => "Str",
         Value::Bytes(_) => "Bytes",
         Value::Ptr(_) => "a Ptr",
-        Value::Open(kind, _) => kind.name(),
+        Value::Open(kind, _) | Value::Data(kind, _) => kind.name(),
         Value::Range(..) => "a range",
         Value::List(_) => "a list",
         Value::Map(_) => "a map",

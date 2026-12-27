@@ -16,6 +16,8 @@ pub enum Kind {
     Listen,
     Env,
     Lib,
+    Window,
+    Sound,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -52,6 +54,10 @@ pub fn wanted(root: &Path, needs: &[Need], plan: bool) -> Result<Vec<Grant>, Err
             Effect::Env => Kind::Env,
             Effect::Lib if plan => continue,
             Effect::Lib => Kind::Lib,
+            Effect::Window if plan => continue,
+            Effect::Window => Kind::Window,
+            Effect::Sound if plan => continue,
+            Effect::Sound => Kind::Sound,
             Effect::None => continue,
         };
         let files = matches!(kind, Kind::Write | Kind::Read);
@@ -98,7 +104,7 @@ impl Grant {
             // `*.example.com` and `example.com:81` are only the same as themselves: asking once more is better than allowing too much.
             Kind::Net | Kind::Listen => own.eq_ignore_ascii_case(name),
             Kind::Exec | Kind::Env | Kind::Lib if cfg!(windows) => own.eq_ignore_ascii_case(name),
-            Kind::Exec | Kind::Env | Kind::Lib => own == name,
+            Kind::Exec | Kind::Env | Kind::Lib | Kind::Window | Kind::Sound => own == name,
         }
     }
 
@@ -128,6 +134,8 @@ pub fn options(root: &Path, wanted: &[Grant], needs: &[Need], plan: bool) -> Opt
         listen: names(Effect::Listen),
         env: names(Effect::Env),
         lib: names(Effect::Lib),
+        window: wanted.iter().any(|g| g.kind == Kind::Window),
+        sound: wanted.iter().any(|g| g.kind == Kind::Sound),
         plan,
         ..Options::default()
     }
@@ -234,6 +242,11 @@ fn words(kind: Kind, outside: bool, names: &[&str]) -> (String, String) {
                 place("la biblioteca", "las bibliotecas")
             ),
         ),
+        Kind::Window => (
+            "It can open windows on your screen and read what is typed into them.".into(),
+            "Puede abrir ventanas en tu pantalla y leer lo que se escriba en ellas.".into(),
+        ),
+        Kind::Sound => ("It can play sounds on this computer.".into(), "Puede reproducir sonidos en esta computadora.".into()),
     }
 }
 

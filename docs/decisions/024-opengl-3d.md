@@ -1,0 +1,36 @@
+# Decision 024: Native OpenGL 3D rendering
+
+Tanda already has 2D windows (`crates/window`, decision 011) and sound (`crates/sound`, decision 012), both built directly on the system's libraries without external C toolkits. For simple 3D scenes and games, programs need a hardware-accelerated depth-buffered 3D viewport that opens under the same `needs window` / `--allow-window` grant as 2D windows.
+
+## Why OpenGL via system libraries (no external C crates)
+
+- On Windows, `opengl32.dll` ships with the OS and exposes WGL (`wglCreateContext`, `wglMakeCurrent`, `wglDeleteContext`) plus fixed-function OpenGL 1.1 (`glClearColor`, `glClear`, `glEnable`, `glDepthFunc`, `glViewport`, `glMatrixMode`, `glLoadMatrixf`, `glBegin`, `glEnd`, `glColor3f`, `glVertex3f`, `glGetError`, `glFlush`).
+- Loading `opengl32.dll` dynamically from `System32` (`LOAD_LIBRARY_SEARCH_SYSTEM32`) matches `crates/window/src/win32/api.rs`: programs that do not open a 3D window never load it, and there are zero extra dependencies or C build steps.
+- A pure-Rust math module (`crates/window/src/gl.rs`) provides `Vec3`, `Mat4` (column-major, matching OpenGL), unit-cube geometry with face shading, and validation for colors, matrices, sizes, and triangle limits (`MAX_TRIANGLES`), with zero `unsafe`.
+- All Win32 / WGL `unsafe` code is isolated in `crates/window/src/win32_gl.rs` and runs on a dedicated thread that owns the `HWND`, `HDC`, and `HGLRC`. The program thread prepares each frame (`clear_color`, `projection`, `view`, triangles) and hands it off in `show()`, which swaps buffers and returns `glGetError()` and elapsed seconds.
+- On non-Windows platforms, `GlWindow::open` returns `Error::NoScreen("OpenGL is not implemented on this platform yet")` so the workspace still compiles cleanly everywhere. A headless `GlWindow::without_screen` mode supports `tanda test` and automated tests.
+
+## Language interface
+
+3D windows reuse the existing `needs window` effect and `--allow-window` option — no new grant is introduced. They are represented as an open handle kind `GlWindow` (sharing `MAX_WINDOWS = 16` with 2D windows and refused inside `par_map` with `R011`):
+
+- `gl_open(title, width, height) -> GlWindow` (`needs window`)
+- `gl_is_open(w) -> Bool`
+- `gl_clear(w, r, g, b)`
+- `gl_camera(w, px, py, pz, tx, ty, tz, fov)`
+- `gl_cube(w, x, y, z, rx, ry, rz, size, r, g, b)`
+- `gl_triangles(w, verts, colors)`
+- `gl_show(w) -> Float`
+- `gl_key_held(w, name) -> Bool`
+- `gl_close(w)`
+
+In `crates/cli/src/tools.rs`, `gl_*` builtins are grouped under `is_of_windows`, so MCP callers without `--allow-window` pay zero extra tokens in the tool description.
+
+## Validation and limits
+
+- Sizes follow the 2D window limits (`1..=MAX_SIDE`, `MAX_PIXELS`).
+- RGB colors must be finite numbers in `0.0..=1.0` (`R001` otherwise).
+- `fov` is in degrees and must be strictly between `0` and `180` (`R001` otherwise); camera position and target must differ.
+- `gl_triangles` requires `verts.len() % 3 == 0`, `verts.len() == colors.len()`, finite coordinates/colors, and at most `MAX_TRIANGLES` (`100_000`) triangles per frame.
+- `gl_cube` requires finite position, rotation (radians), positive size, and valid RGB color.
+- Key names use the same table (`tanda_core::window::KEYS`) as 2D windows, checked by the checker for constants and by the host otherwise.

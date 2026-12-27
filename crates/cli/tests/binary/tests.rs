@@ -16,6 +16,7 @@ const USES: &[(&str, &str, &str)] = &[
     ("read(\"../beside\")", "files(\"../beside/*\")", "--allow-read="),
     ("write(\"../beside\")", "write(\"../beside/b\", \"x\")", "/beside allows it"),
     ("write(\"../beside\")", "write(\"../beside/b\", \"x\"); save()", "/beside allows it"),
+    ("window", "window(\"a\", 10, 10)", "--allow-window allows it"),
 ];
 
 /// The project folder has a folder beside it.
@@ -56,6 +57,10 @@ fn what_a_test_uses_has_to_be_allowed_also_inside_of_try() {
             format!("let r = try {{ {used} }}; assert false"),
             "[1, 2].par_map(|_| { let r = try { fn_used() }; 1 });".to_string(),
         ] {
+            // There no window is allowed to anybody, so nothing is asked of the user.
+            if *needs == "window" && body.contains("par_map") {
+                continue;
+            }
             let code = format!("needs {needs}\nfn fn_used() {{ {used}; }}\ntest \"uses\" {{ {body} }}");
             let out = tanda(&root, &["test", "-e", &code]);
             assert_eq!((out.code, out.err.as_str()), (1, ""), "{code}\n{}", out.out);

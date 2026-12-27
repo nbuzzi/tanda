@@ -28,17 +28,21 @@ found out.
 | `fn(A) -> B` | `\|x\| x + 1` | A function |
 | `Ptr` | `Ptr::NULL` | An address that a [library](/programs-and-network/#libraries-of-the-system) gave |
 | `Tcp`, `Listener`, `Udp` | | Connections and other [things that stay open](#things-that-stay-open) |
+| `Window`, `Image` | | A window and a picture to draw into it. They stay open too |
+| `Sound`, `Playing` | | A [sound](/windows/#sound) in memory, and one that plays |
 | `()` | | Nothing. The value of a statement |
 
 Keys of maps are `Bool`, `Int`, `Str` or tuples of them.
 
 ## Things that stay open
 
-A `Tcp`, `Listener` or `Udp` is not copied like other values: it refers to something that `tanda` keeps for you. A copy refers to the same thing.
+A `Tcp`, `Listener`, `Udp`, `Window`, `Image` or `Playing` is not copied like other values: it refers to something that `tanda` keeps for you. A copy refers to the same thing.
 
-- `x.close()` closes it for all copies. Using it afterwards is error `R010`. What you leave open is closed at the end of the run, also after an error.
+- `x.close()` closes it for all copies. Using it afterwards is error `R010`, except for a `Playing`, where it does nothing. What you leave open is closed at the end of the run, also after an error.
 - `==` says whether two of them are the same thing. They have no order, do not fit in JSON and are no keys of a map. Shown, one is `<Tcp>`.
-- At most 1000 can be open at once.
+- At most 1000 can be open at once, and 16 windows.
+
+A `Sound` is not one of them. It is data, like Bytes, and there is nothing to close.
 
 ## Structs
 

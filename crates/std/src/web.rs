@@ -1,4 +1,4 @@
-//! Pure HTTP response builders: `http_json`, `http_text`, `http_response`.
+//! Pure HTTP helpers: `http_json`, `http_text`, `http_html`, `http_response`, `http_cors`, `mime_type`.
 use crate::{arg, string, wrong, Lib, Table};
 use std::sync::{Arc, OnceLock};
 use tanda_core::value::{Key, Map, Record};
@@ -7,10 +7,13 @@ use tanda_core::{Error, Value};
 pub const TABLE: Table = &[
     ("http_json", Lib::Pure(|a, _| http_json(int_status(arg(a, 0)?)?, arg(a, 1)?))),
     ("http_text", Lib::Pure(|a, _| http_text(int_status(arg(a, 0)?)?, string(a, 1)?))),
+    ("http_html", Lib::Pure(|a, _| http_html(int_status(arg(a, 0)?)?, string(a, 1)?))),
     ("http_response", Lib::Pure(|a, _| http_response(int_status(arg(a, 0)?)?, string(a, 1)?, map(arg(a, 2)?)?))),
+    ("http_cors", Lib::Pure(|a, _| http_cors(arg(a, 0)?, string(a, 1)?))),
+    ("mime_type", Lib::Pure(|a, _| Ok(Value::str(mime_type(string(a, 0)?))))),
 ];
 
-fn int_status(value: &Value) -> Result<i64, Error> {
+pub(crate) fn int_status(value: &Value) -> Result<i64, Error> {
     let Value::Int(status) = *value else { return Err(wrong("Int", Some(value))) };
     if !(100..=599).contains(&status) {
         return Err(Error::new("R001", format!("HTTP status {status} must be between 100 and 599")));
@@ -25,7 +28,7 @@ fn map(value: &Value) -> Result<Arc<Map>, Error> {
     }
 }
 
-fn response_record(status: i64, body: String, headers: Arc<Map>) -> Value {
+pub(crate) fn response_record(status: i64, body: String, headers: Arc<Map>) -> Value {
     type Shape = (Arc<str>, Arc<[Arc<str>]>);
     static NAMES: OnceLock<Shape> = OnceLock::new();
     let (label, names) = NAMES
@@ -40,7 +43,7 @@ fn response_record(status: i64, body: String, headers: Arc<Map>) -> Value {
     Value::Record(Arc::new(Record { name: Some(label), names, fields: vec![Value::Int(status), Value::str(body), Value::Map(headers)] }))
 }
 
-fn content_type(value: &'static str) -> Arc<Map> {
+pub(crate) fn content_type(value: &'static str) -> Arc<Map> {
     let mut headers = Map::default();
     headers.insert(Key(Value::str("Content-Type")), Value::str(value));
     Arc::new(headers)
@@ -55,6 +58,55 @@ fn http_text(status: i64, body: &str) -> Result<Value, Error> {
     Ok(response_record(status, body.to_string(), content_type("text/plain; charset=utf-8")))
 }
 
+fn http_html(status: i64, body: &str) -> Result<Value, Error> {
+    Ok(response_record(status, body.to_string(), content_type("text/html; charset=utf-8")))
+}
+
 fn http_response(status: i64, body: &str, headers: Arc<Map>) -> Result<Value, Error> {
     Ok(response_record(status, body.to_string(), headers))
+}
+
+fn http_cors(res: &Value, origin: &str) -> Result<Value, Error> {
+    let Value::Record(rec) = res else { return Err(wrong("HttpResponse", Some(res))) };
+    let (Some(Value::Int(status)), Some(Value::Str(body)), Some(Value::Map(existing))) =
+        (rec.fields.first(), rec.fields.get(1), rec.fields.get(2))
+    else {
+        return Err(wrong("HttpResponse", Some(res)));
+    };
+    let mut headers = Map::default();
+    for (k, v) in existing.iter() {
+        let replace = matches!(&k.0, Value::Str(name) if matches!(
+            name.to_ascii_lowercase().as_str(),
+            "access-control-allow-origin" | "access-control-allow-methods" | "access-control-allow-headers"
+        ));
+        if !replace {
+            headers.insert(k.clone(), v.clone());
+        }
+    }
+    headers.insert(Key(Value::str("Access-Control-Allow-Origin")), Value::str(origin));
+    headers.insert(Key(Value::str("Access-Control-Allow-Methods")), Value::str("GET, POST, PUT, PATCH, DELETE, OPTIONS"));
+    headers.insert(Key(Value::str("Access-Control-Allow-Headers")), Value::str("Content-Type, Authorization"));
+    Ok(response_record(*status, body.to_string(), Arc::new(headers)))
+}
+
+fn mime_type(path: &str) -> &'static str {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    let ext = match name.rsplit_once('.') {
+        Some((_, ext)) => ext.to_ascii_lowercase(),
+        None => return "application/octet-stream",
+    };
+    match ext.as_str() {
+        "html" | "htm" => "text/html; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "json" => "application/json",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "svg" => "image/svg+xml",
+        "ico" => "image/x-icon",
+        "wasm" => "application/wasm",
+        "txt" => "text/plain; charset=utf-8",
+        _ => "application/octet-stream",
+    }
 }

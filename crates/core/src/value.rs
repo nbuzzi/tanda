@@ -38,6 +38,8 @@ pub enum Value {
     Ptr(u64),
     /// Refers to something that the host keeps, by its number in `open::Table`
     Open(Kind, u64),
+    /// What only the host can look into. Its kind is one of those of `open::KINDS` that are data.
+    Data(Kind, Arc<Blob>),
     /// From, and up to but not including
     Range(i64, i64),
     List(Arc<Vec<Value>>),
@@ -54,6 +56,13 @@ pub enum Value {
     Null,
     /// A closure or a function used as a value. What is inside belongs to the machine that runs it.
     Func(Arc<dyn Any + Send + Sync>),
+}
+
+/// See `Value::Data`.
+pub struct Blob {
+    pub inside: Box<dyn Any + Send + Sync>,
+    /// What it takes in memory. The builtin that made it costs the weight of this.
+    pub bytes: usize,
 }
 
 /// Fields in the order of the type. `names` is shared by all records of one type.
@@ -241,6 +250,7 @@ impl PartialEq for Value {
             (Bytes(a), Bytes(b)) => bytes(a.len(), b.len()) && a == b,
             (Ptr(a), Ptr(b)) => a == b,
             (Open(_, a), Open(_, b)) => a == b,
+            (Data(_, a), Data(_, b)) => Arc::ptr_eq(a, b),
             (Range(a, b), Range(c, d)) => (a, b) == (c, d),
             (List(a), List(b)) | (Tuple(a), Tuple(b)) => values(a.len(), b.len()) && a == b,
             (Map(a), Map(b)) => values(a.len(), b.len()) && a == b,
@@ -300,7 +310,7 @@ impl fmt::Debug for Value {
             Value::Bytes(b) => write!(f, "<{} bytes>", b.len()),
             Value::Ptr(0) => write!(f, "<null ptr>"),
             Value::Ptr(_) => write!(f, "<ptr>"),
-            Value::Open(kind, _) => write!(f, "<{}>", kind.name()),
+            Value::Open(kind, _) | Value::Data(kind, _) => write!(f, "<{}>", kind.name()),
             Value::Range(a, b) => write!(f, "{a}..{b}"),
             Value::List(items) => f.debug_list().entries(items.iter()).finish(),
             Value::Map(map) => f.debug_map().entries(map.iter().map(|(k, v)| (&k.0, v))).finish(),

@@ -314,6 +314,7 @@ fn feed(value: &Value, h: &mut impl Hasher, state: &impl BuildHasher) {
         Value::Range(a, b) => (6u8, a, b).hash(h),
         Value::Ptr(x) => (14u8, x).hash(h),
         Value::Open(_, x) => (15u8, x).hash(h),
+        Value::Data(_, x) => (16u8, Arc::as_ptr(x).cast::<()>()).hash(h),
         Value::List(items) | Value::Tuple(items) => {
             clock::values(items.len());
             (7u8, items.len()).hash(h);

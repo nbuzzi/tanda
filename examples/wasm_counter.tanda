@@ -1,0 +1,28 @@
+fn view(count: Int) -> HtmlNode {
+  el("div", {"class": "card"}, [
+    fragment([
+      el("h1", {:}, [text("Tanda WASM Counter")]),
+      el("p", {"class": "muted"}, [text("Rendered inside WebAssembly using HtmlNode and render_html.")]),
+      el("div", {"class": "row"}, [
+        el("button", {"type": "button", "id": "btn-dec", "data-tanda-click": "dec"}, [text("-1")]),
+        el("span", {"id": "counter-value", "class": "count"}, [text(f"{count}")]),
+        el("button", {"type": "button", "id": "btn-inc", "class": "primary", "data-tanda-click": "inc"}, [text("+1")]),
+        el("button", {"type": "button", "id": "btn-reset", "data-tanda-click": "reset"}, [text("Reset")]),
+      ]),
+    ]),
+  ])
+}
+
+fn inc(count: Int) -> Int {
+  count + 1
+}
+
+fn dec(count: Int) -> Int {
+  count - 1
+}
+
+fn reset(_count: Int) -> Int {
+  0
+}
+
+render_html(view(0))

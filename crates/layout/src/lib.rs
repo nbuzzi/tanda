@@ -110,11 +110,10 @@ impl Types {
             _ => None,
         };
         // The runtime meets these too.
-        match ty {
-            Type::Fn(params, result) => params.iter().chain([&**result]).for_each(|t| {
+        if let Type::Fn(params, result) = ty {
+            params.iter().chain([&**result]).for_each(|t| {
                 self.id(t);
-            }),
-            _ => {}
+            });
         }
         let parts = if parts.len() > MOST_PARTS {
             let layout = self.layout(&parts);

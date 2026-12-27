@@ -187,7 +187,8 @@ impl Host for Door<'_> {
         }
     }
     fn going(&self) -> Result<(), Error> {
-        self.1.check()
+        self.1.check()?;
+        self.0.going()
     }
 }
 
@@ -288,10 +289,10 @@ impl<T> Report<T> {
     }
 }
 
-/// Parser and checker. The files that the program uses are added to `sources`.
+/// Parser and checker on the large stack provided by `guarded`. The files that the program uses are added to `sources`.
 pub fn check(sources: &mut Sources, script: &Script, set: &Settings) -> Result<hir::Program, Vec<Diag>> {
     let tree = tanda_syntax::load(sources, &mut Project::new(&set.root, script.file.as_deref()))?;
-    tanda_check::check_all(&tree, sources)
+    tanda_check::check_here(&tree, sources)
 }
 
 pub fn problems(diags: Vec<Diag>, sources: &Sources) -> Failure {
@@ -326,6 +327,8 @@ fn options(set: &Settings, mode: Mode) -> Options {
         listen: allow(&set.listen),
         env: allow(&set.env),
         lib: allow(&set.lib),
+        window: set.window,
+        sound: set.sound,
         plan: mode.plan,
         // Only a plan shows them.
         diffs: mode.plan,

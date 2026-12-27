@@ -23,21 +23,90 @@ fn draw(width: u32, height: u32, with: impl Fn(&mut Canvas)) -> String {
     shape(&canvas)
 }
 
+/// The brightness of each pixel
+fn grays(width: u32, height: u32, with: impl Fn(&mut Canvas)) -> Vec<u32> {
+    let mut canvas = Canvas::new(width, height).unwrap();
+    with(&mut canvas);
+    canvas.pixels().iter().map(|p| p & 255).collect()
+}
+
+/// How many pixels are full, where one that is half full counts as a half
+fn area(canvas: &Canvas) -> f64 {
+    canvas.pixels().iter().map(|p| f64::from(p & 255) / 255.0).sum()
+}
+
 fn painted(canvas: &Canvas) -> usize {
     canvas.pixels().iter().filter(|p| **p != 0).count()
 }
 
 #[test]
-fn a_pixel_is_painted_when_its_middle_is_inside() {
+fn a_pixel_on_an_edge_gets_its_part() {
     assert_eq!(draw(4, 3, |c| c.rect(Rect::new(1.0, 1.0, 2.0, 1.0), W)), "....\n.##.\n....");
-    assert_eq!(draw(4, 1, |c| c.rect(Rect::new(0.4, 0.0, 1.0, 1.0), W)), "#...");
-    assert_eq!(draw(4, 1, |c| c.rect(Rect::new(0.6, 0.0, 1.0, 1.0), W)), ".#..");
-    // Two that touch paint each pixel once, also with half pixels.
+    assert_eq!(grays(4, 1, |c| c.rect(Rect::new(0.5, 0.0, 2.0, 1.0), W)), [128, 255, 128, 0]);
+    assert_eq!(grays(2, 2, |c| c.rect(Rect::new(0.0, 0.0, 1.5, 1.5), W)), [255, 128, 128, 64]);
+    // Smaller than a pixel
+    assert_eq!(grays(2, 1, |c| c.rect(Rect::new(0.2, 0.0, 0.2, 1.0), W)), [51, 0]);
+    // Two that touch at whole numbers paint each pixel once.
     let mut canvas = Canvas::new(7, 1).unwrap();
     let half = Color::rgba(255, 255, 255, 100);
-    canvas.rect(Rect::new(0.0, 0.0, 3.3, 1.0), half);
-    canvas.rect(Rect::new(3.3, 0.0, 3.7, 1.0), half);
+    canvas.rect(Rect::new(0.0, 0.0, 3.0, 1.0), half);
+    canvas.rect(Rect::new(3.0, 0.0, 4.0, 1.0), half);
     assert!(canvas.pixels().iter().all(|p| *p == 0x64_6464), "{:x?}", canvas.pixels());
+}
+
+#[test]
+fn a_shape_covers_its_area_wherever_it_is() {
+    for (x, y) in [(20.0, 20.0), (20.25, 20.5), (19.9, 20.7)] {
+        let area_of = |with: &dyn Fn(&mut Canvas)| {
+            let mut canvas = Canvas::new(40, 40).unwrap();
+            with(&mut canvas);
+            area(&canvas)
+        };
+        let near = |is: f64, expected: f64, wrong: f64| assert!((is - expected).abs() < wrong, "{is} and not {expected} at {x} {y}");
+        near(area_of(&|c| c.rect(Rect::new(x, y, 10.3, 5.2), W)), 10.3 * 5.2, 0.1);
+        near(area_of(&|c| c.polygon(&[(x, y), (x + 12.0, y + 3.0), (x + 5.0, y + 14.0)], W).unwrap()), 76.5, 0.2);
+        near(area_of(&|c| c.line((x - 9.0, y - 7.0), (x + 9.0, y + 7.0), 3.0, W)), (520f64.sqrt() + 3.0) * 3.0, 0.3);
+        near(area_of(&|c| c.circle(x, y, 10.0, W)), std::f64::consts::PI * 100.0, 1.0);
+        let corners = (4.0 - std::f64::consts::PI) * 16.0;
+        near(area_of(&|c| c.round_rect(Rect::new(x - 10.0, y - 6.0, 20.0, 12.0), 4.0, W)), 240.0 - corners, 1.0);
+    }
+}
+
+#[test]
+fn corners_are_round() {
+    let look = |radius: f64| draw(8, 6, |c| c.round_rect(Rect::new(0.0, 0.0, 8.0, 6.0), radius, W));
+    let full = "########\n########\n########\n########\n########\n########";
+    assert_eq!(look(0.0), full);
+    assert_eq!(look(-1.0), full);
+    assert_eq!(look(2.0), "??####??\n?######?\n########\n########\n?######?\n??####??");
+    // More than half of the shorter side is half of it.
+    assert_eq!(look(3.0), look(99.0));
+    assert_eq!(look(f64::INFINITY), look(3.0));
+    assert_eq!(look(f64::NAN), draw(8, 6, |_| ()));
+    let circle = grays(6, 6, |c| c.circle(3.0, 3.0, 3.0, W));
+    assert_eq!(grays(6, 6, |c| c.round_rect(Rect::new(0.0, 0.0, 6.0, 6.0), 3.0, W)), circle, "a circle");
+}
+
+/// `sin`, `hypot` and the like may give another last bit on another system, and then a pixel can be another one too.
+#[test]
+fn the_same_picture_on_every_computer() {
+    for (name, code) in [("canvas.rs", include_str!("../canvas.rs")), ("font.rs", include_str!("../font.rs"))] {
+        for word in ["sin", "cos", "tan", "atan2", "hypot", "powf", "powi", "exp", "ln", "cbrt", "mul_add", "to_radians"] {
+            assert!(!code.contains(&format!(".{word}(")), "{word} in {name}");
+        }
+    }
+    let mut canvas = Canvas::new(200, 120).unwrap();
+    canvas.clear(Color::rgb(20, 24, 40));
+    for i in 0..12 {
+        let at = f64::from(i);
+        canvas.circle(17.3 * at, 11.1 + at * 7.7, 3.3 + at, Color::rgba(200, 30, 90, 160));
+        canvas.line((at * 13.7, 119.2), (200.0 - at * 9.1, 3.3), 0.7 + at / 3.0, Color::rgba(90, 200, 30, 120));
+        canvas.polygon(&[(at * 3.3, 7.7), (190.1, at * 9.9), (77.7, 111.1)], Color::rgba(30, 90, 200, 20)).unwrap();
+        canvas.round_rect(Rect::new(at * 15.1, at * 8.3, 31.7, 17.9), at, Color::rgba(250, 250, 0, 60));
+        canvas.text(at * 5.3, at * 9.1, 9.0 + at * 2.3, "Ñandú 0123 ¿ß?", Color::WHITE);
+    }
+    let sum = canvas.pixels().iter().fold(0xcbf2_9ce4_8422_2325u64, |sum, p| (sum ^ u64::from(*p)).wrapping_mul(0x100_0000_01b3));
+    assert_eq!(sum, 7412770544588771923, "what is drawn has changed");
 }
 
 #[test]
@@ -45,13 +114,13 @@ fn shapes_end_at_the_edges() {
     assert_eq!(draw(3, 3, |c| c.rect(Rect::new(-5.0, -5.0, 7.0, 6.0), W)), "##.\n...\n...");
     assert_eq!(draw(3, 3, |c| c.rect(Rect::new(2.0, 2.0, 50.0, 50.0), W)), "...\n...\n..#");
     assert_eq!(draw(3, 3, |c| c.rect(Rect::new(3.0, 0.0, 5.0, 5.0), W)), "...\n...\n...");
-    assert_eq!(draw(3, 3, |c| c.circle(0.0, 0.0, 2.0, W)), "##.\n#..\n...");
+    assert_eq!(draw(3, 3, |c| c.circle(0.0, 0.0, 2.0, W)), "#?.\n??.\n...");
     assert_eq!(draw(3, 3, |c| c.line((-10.0, 1.0), (10.0, 1.0), 1.0, W)), "...\n###\n...");
 }
 
 #[test]
 fn circles_are_round() {
-    assert_eq!(draw(6, 6, |c| c.circle(3.0, 3.0, 3.0, W)), ".####.\n######\n######\n######\n######\n.####.");
+    assert_eq!(draw(6, 6, |c| c.circle(3.0, 3.0, 3.0, W)), ".????.\n?####?\n?####?\n?####?\n?####?\n.????.");
     assert_eq!(draw(3, 3, |c| c.circle(1.5, 1.5, 0.5, W)), "...\n.#.\n...");
 }
 
@@ -67,7 +136,8 @@ fn lines_have_both_ends_and_no_gaps() {
         let mut canvas = Canvas::new(40, 40).unwrap();
         canvas.line((0.0, 0.0), (x, y), 1.0, W);
         let on = |at: u32, along_x: bool| {
-            (0..40).any(|other| canvas.get(if along_x { at } else { other }, if along_x { other } else { at }) == Some(W))
+            let get = |other| canvas.get(if along_x { at } else { other }, if along_x { other } else { at }).unwrap().r;
+            (0..40).map(|other| u32::from(get(other))).sum::<u32>() > 200
         };
         let length = x.max(y) as u32;
         assert!((0..=length).all(|at| on(at, x >= y)), "a gap in the line to {x}, {y}\n{}", shape(&canvas));
@@ -80,7 +150,7 @@ fn polygons_fill_their_inside() {
     assert_eq!(draw(4, 4, |c| c.polygon(&square, W).unwrap()), "....\n.##.\n.##.\n....");
     let turned: Vec<_> = square.into_iter().rev().collect();
     assert_eq!(draw(4, 4, |c| c.polygon(&turned, W).unwrap()), "....\n.##.\n.##.\n....");
-    assert_eq!(draw(4, 4, |c| c.polygon(&[(0.0, 0.0), (4.0, 0.0), (0.0, 4.0)], W).unwrap()), "###.\n##..\n#...\n....");
+    assert_eq!(draw(4, 4, |c| c.polygon(&[(0.0, 0.0), (4.0, 0.0), (0.0, 4.0)], W).unwrap()), "###?\n##?.\n#?..\n?...");
     // Two parts of a row
     let gate = [(0.0, 0.0), (5.0, 0.0), (5.0, 2.0), (3.0, 2.0), (3.0, 1.0), (2.0, 1.0), (2.0, 2.0), (0.0, 2.0)];
     assert_eq!(draw(5, 2, |c| c.polygon(&gate, W).unwrap()), "#####\n##.##");
@@ -91,7 +161,7 @@ fn polygons_fill_their_inside() {
     canvas.polygon(&star, W).unwrap();
     assert_eq!(canvas.get(20, 20), Some(W));
     for few in [&star[..0], &star[..1], &star[..2]] {
-        assert_eq!(draw(40, 40, |c| c.polygon(few, W).unwrap()).matches('#').count(), 0);
+        assert_eq!(draw(40, 40, |c| c.polygon(few, W).unwrap()).matches('.').count(), 1600);
     }
     assert!(matches!(canvas.polygon(&vec![(0.0, 0.0); MAX_CORNERS + 1], W), Err(Error::Limit(_))));
     assert!(canvas.polygon(&vec![(0.0, 0.0); MAX_CORNERS], W).is_ok());
@@ -132,6 +202,7 @@ fn clip_limits_everything() {
         c.clear(W);
         c.rect(Rect::new(-9.0, -9.0, 99.0, 99.0), W);
         c.circle(2.0, 2.0, 50.0, W);
+        c.round_rect(Rect::new(-9.0, -9.0, 99.0, 99.0), 5.0, W);
         c.line((-9.0, 2.0), (9.0, 2.0), 40.0, W);
         c.polygon(&[(-9.0, -9.0), (99.0, -9.0), (99.0, 99.0), (-9.0, 99.0)], W).unwrap();
         c.image(&Image::from_rgba(4, 4, vec![255; 64]).unwrap(), 0.0, 0.0);
@@ -204,45 +275,94 @@ fn sizes_that_are_not_possible() {
     assert!(Canvas::new(MAX_SIDE, 1).is_ok());
 }
 
-#[test]
-fn text_is_drawn() {
-    let expected = "\
-............
-............
-............
-.###.....#..
-#...#.......
-#...#...##..
-#####....#..
-#...#....#..
-#...#....#..
-#...#....#..
-......#..#..
-.......##...";
-    assert_eq!(draw(12, 12, |c| c.text(0.0, 0.0, 12.0, "Aj", W)), expected);
+/// How dark each row of a text is
+fn rows(size: f64, text: &str) -> Vec<bool> {
+    let high = size as u32 + 4;
+    grays(200, high, |c| c.text(2.0, 0.0, size, text, W)).chunks(200).map(|row| row.iter().any(|p| *p > 100)).collect()
 }
 
 #[test]
-fn text_bigger_and_on_several_lines() {
-    let mut canvas = Canvas::new(40, 60).unwrap();
-    canvas.text(0.0, 0.0, 24.0, "|\n|", W);
-    // The third column of five, two pixels wide, seven rows of two pixels, twice
-    assert_eq!(painted(&canvas), 2 * 2 * 14);
-    assert_eq!(canvas.get(4, 6), Some(W));
-    assert_eq!(canvas.get(4, 24 + 6), Some(W));
-    assert_eq!(canvas.get(4, 24), Some(Color::BLACK));
-    assert_eq!(text_size(24.0, "ab\nabc"), (36.0, 48.0));
+fn text_stands_on_whole_pixels() {
+    // Capitals are 7 of 12 high, small letters 5, and both end at 10.
+    for size in [12.0, 13.0, 16.0, 17.0, 20.0, 24.0, 31.0, 48.0] {
+        let end = (size * 10.0 / 12.0 + 0.5) as usize;
+        for (text, high) in [("H", 7.0), ("E", 7.0), ("x", 5.0), ("z", 5.0)] {
+            let start = end - (size * high / 12.0 + 0.5) as usize;
+            let expected: Vec<bool> = (0..size as usize + 4).map(|y| (start..end).contains(&y)).collect();
+            assert_eq!(rows(size, text), expected, "{text} {size}");
+        }
+    }
+    // Straight strokes have no gray above and below.
+    let e = grays(8, 12, |c| c.text(0.0, 0.0, 12.0, "E", W));
+    assert_eq!(e.chunks(8).filter(|row| row.iter().any(|p| *p > 0)).count(), 7);
+}
+
+#[test]
+fn text_on_several_lines() {
+    let one = grays(40, 60, |c| c.text(0.0, 24.0, 24.0, "ab", W));
+    assert_eq!(grays(40, 60, |c| c.text(0.0, 0.0, 24.0, "\nab", W)), one);
+    // It moves with its place, and the clip does not change it.
+    let moved = grays(40, 60, |c| c.text(3.0, 26.0, 24.0, "ab", W));
+    assert!((0..34 * 40 - 3).all(|i| one[24 * 40 + i] == moved[26 * 40 + i + 3] || i % 40 > 36));
+    let clipped = grays(40, 60, |c| {
+        c.clip(Some(Rect::new(0.0, 0.0, 40.0, 36.0)));
+        c.text(0.0, 24.0, 24.0, "ab", W);
+    });
+    assert_eq!(clipped[..36 * 40], one[..36 * 40]);
+    assert!(clipped[36 * 40..].iter().all(|p| *p == 0));
+    // So big that letters are not kept
+    let big = |part: Rect| {
+        grays(150, 150, |c| {
+            c.clip(Some(part));
+            c.text(-40.0, -90.0, 400.0, "ñ", W);
+        })
+    };
+    let (all, part) = (big(Rect::new(0.0, 0.0, 150.0, 150.0)), big(Rect::new(70.0, 0.0, 80.0, 150.0)));
+    assert!(all.iter().zip(&part).enumerate().all(|(i, (all, part))| *part == if i % 150 < 70 { 0 } else { *all }));
+}
+
+#[test]
+fn the_size_of_text() {
+    let width = |text: &str| text_size(12.0, text).0;
+    assert_eq!(text_size(24.0, "ab\nabc"), (width("abc") * 2.0, 48.0));
     assert_eq!(text_size(12.0, ""), (0.0, 12.0));
-    assert_eq!(text_size(12.0, "\ta"), (30.0, 12.0));
+    assert_eq!(width("\ta"), 24.0 + width("a"));
+    assert_eq!(width("a\tb"), width("\tb"));
     assert_eq!(text_size(f64::NAN, "a"), (0.0, 0.0));
     assert_eq!(text_size(-3.0, "a"), (0.0, 0.0));
+    assert!(width("i") < width("n") && width("n") < width("m"));
+    // A number that counts does not move.
+    assert!((0..10).all(|n| width(&n.to_string()) == width("0")));
+    // Nothing is painted right of it, but for the thickness of a stroke.
+    for text in ["Wjf", "Ñandú", "0123", "¿Qué?", "|_~"] {
+        let wide = (text_size(40.0, text).0 + 40.0 / 12.0) as usize;
+        let seen = grays(200, 60, |c| c.text(0.0, 5.0, 40.0, text, W));
+        assert!(seen.iter().enumerate().all(|(i, p)| *p == 0 || i % 200 <= wide), "{text}");
+    }
+}
+
+#[test]
+fn every_letter_can_be_seen() {
+    let mut known = 0;
+    for (c, strokes) in crate::font::known() {
+        known += 1;
+        assert!(strokes > 0 || c == ' ', "{c} has no strokes");
+        if !('\u{300}'..='\u{36f}').contains(&c) {
+            let mut canvas = Canvas::new(60, 60).unwrap();
+            canvas.text(5.0, 5.0, 48.0, &c.to_string(), W);
+            assert_eq!(painted(&canvas) > 5, c != ' ', "{c}");
+        }
+    }
+    assert!(known > 170, "{known}");
+    assert!((' '..='~').all(|c| crate::font::known().any(|(k, _)| k == c)), "a sign of the keyboard is missing");
 }
 
 #[test]
 fn letters_of_other_languages() {
-    let look = |text: &str| draw(12, 12, |c| c.text(0.0, 0.0, 12.0, text, W));
+    let look = |text: &str| grays(24, 24, |c| c.text(0.0, 0.0, 24.0, text, W));
     let box_ = look("\u{4e2d}");
-    assert_eq!(box_.matches('#').count(), 20);
+    assert_ne!(box_, look(" "));
+    assert_eq!(box_, look("\u{1f600}"));
     for c in "áéíóúüñÁÉÍÓÚÜÑ¿¡çÇãõâêôàèìòùäöåßæøłŁœŒ€°«»“”‘’–—…←→↑↓♥ışŞğĞčžűőąę´¨§©²½µșțȘȚ".chars()
     {
         assert_ne!(look(&c.to_string()), box_, "{c} is not there");
@@ -254,7 +374,7 @@ fn letters_of_other_languages() {
     }
     assert_eq!(look("e\u{301}"), look("é"), "a letter and its mark in two characters");
     assert_eq!(look("\u{301}a\r\u{0}"), look("a"), "what cannot be seen takes no place");
-    assert_eq!(text_size(12.0, "e\u{301}\u{301}x"), (12.0, 12.0));
+    assert_eq!(text_size(12.0, "e\u{301}\u{301}x"), text_size(12.0, "ex"));
 }
 
 #[test]
@@ -280,6 +400,7 @@ fn no_number_is_dangerous() {
         }
         canvas.rect(one, color);
         canvas.circle(n[0], n[1], n[2], color);
+        canvas.round_rect(one, n[4], color);
         canvas.line((n[0], n[1]), (n[2], n[3]), n[4], color);
         canvas.polygon(&[(n[0], n[1]), (n[2], n[3]), (n[4], n[5]), (n[6], n[7])], color).unwrap();
         canvas.image(&image, n[0], n[1]);
@@ -292,7 +413,8 @@ fn no_number_is_dangerous() {
 #[test]
 fn far_away_is_still_right() {
     // The line goes through the canvas, though both ends are far outside.
-    let diagonal = "#..\n.#.\n..#";
+    let diagonal = draw(3, 3, |c| c.line((-1.0, -1.0), (3.0, 3.0), 1.0, W));
+    assert_eq!(diagonal, "??.\n???\n.??");
     for far in [1e6, 1e9, 1e12, 1e14] {
         assert_eq!(draw(3, 3, |c| c.line((-far, -far), (far, far), 1.0, W)), diagonal, "{far}");
     }
@@ -303,7 +425,8 @@ fn far_away_is_still_right() {
     let mut canvas = Canvas::new(8, 8).unwrap();
     canvas.text(0.0, 0.0, 12.0, &long, W);
     canvas.text(0.0, 0.0, 1e-9, &long, W);
-    assert_eq!(painted(&canvas), 5);
+    canvas.text(0.0, 0.0, 1e300, &long, W);
+    assert_eq!(shape(&canvas).lines().next(), Some("........"));
 }
 
 #[test]

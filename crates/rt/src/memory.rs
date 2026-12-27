@@ -246,7 +246,7 @@ impl Pool {
         }
         let rest = self.left.get();
         if rest > 0 {
-            debug_assert!(rest < size && rest % STEP == 0);
+            debug_assert!(rest < size && rest.is_multiple_of(STEP));
             // SAFETY: nobody has these bytes. They are less than `size`, so they are as many as a small block of some size has.
             unsafe { self.give(self.at.get(), rest) };
         }

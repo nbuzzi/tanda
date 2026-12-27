@@ -56,6 +56,12 @@ pub fn scopes(name: &str, args: &[Expr]) -> Vec<(Effect, Option<String>)> {
         "copy" => vec![at(0, Effect::Read), at(1, Effect::Write)],
         // The first argument is the method, or what sends.
         "request" | "udp.send_to" => vec![at(1, Effect::Net)],
+        // Its title says nothing about what it touches, and a handle is for any library.
+        "window" => vec![(Effect::Window, None)],
+        "window.handle" => vec![(Effect::Lib, None)],
+        "sound.play" | "sound.play_loop" => vec![(Effect::Sound, None)],
+        // They only make data, and the first text is no path.
+        "sound" | "tone" => vec![],
         // Its argument is the diff, and the paths are inside of it.
         "patch" => vec![(Effect::Write, None)],
         "web_serve" => vec![at(0, Effect::Listen)],
@@ -212,7 +218,14 @@ impl Cx<'_> {
                 self.unknown("C010", &format!("needs has no \"{}\"", decl.kind.text), &decl.kind.text, decl.kind.span, &words, &hint);
                 continue;
             };
-            let scope: Vec<String> = decl.args.iter().map(|(s, _)| s.clone()).collect();
+            let mut scope: Vec<String> = decl.args.iter().map(|(s, _)| s.clone()).collect();
+            if effect.is_whole() && !scope.is_empty() {
+                let whole = Span { start: decl.kind.span.start, end: decl.span.end };
+                let word = effect.word();
+                let msg = format!("needs {word} takes nothing more: it stands for every {word} of the program");
+                self.errors.push(Diag::new("C022", decl.span, msg).fix(whole, word));
+                scope.clear();
+            }
             if self.files.other(decl.span).is_some() {
                 // It gives nothing by itself: the program has to declare the same or more.
                 let all: Vec<Option<String>> = if scope.is_empty() { vec![None] } else { scope.into_iter().map(Some).collect() };
@@ -351,7 +364,12 @@ impl Cx<'_> {
         };
         for touch in &uses.funcs {
             for u in &touch.contract_uses {
-                let what = if u.effect == Effect::Lib { "call a library" } else { u.effect.word() };
+                let what = match u.effect {
+                    Effect::Lib => "call a library",
+                    Effect::Window => "open a window",
+                    Effect::Sound => "play a sound",
+                    effect => effect.word(),
+                };
                 self.error("C061", u.span, format!("a contract may not {what}: it only looks at its arguments and at result"));
             }
             for (index, span) in &touch.contract_calls {

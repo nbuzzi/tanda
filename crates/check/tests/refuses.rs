@@ -422,6 +422,33 @@ fn a_result_that_does_not_fit_its_operands() {
 }
 
 #[test]
+fn sounds() {
+    let good =
+        "needs sound\nlet p = tone(\"sine\", 440, 1).play(1);\np.volume(0.5); p.side(-1); p.stop(); p.close(); p.finish();\np.is_playing()";
+    common::ok(good);
+    has("tone(\"sine\", 440, 1).play(1).finish()", &["C060", "uses sound", "needs sound"]);
+    assert_eq!(fixed("tone(\"sine\", 440, 1).play_loop(1).stop()"), "needs sound\ntone(\"sine\", 440, 1).play_loop(1).stop()");
+    has("needs sound(\"a\")\ntone(\"sine\", 440, 1).play(1).stop()", &["C022", "takes nothing more", "fix: sound"]);
+    has("tone(\"sin\", 440, 1)", &["C010", "no wave \"sin\"", "fix: \"sine\""]);
+    has("tone(\"\", 440, 1)", &["C010", "\"noise\""]);
+    has("tone(\"sine\", 440)", &["C022"]);
+    has("sound(\"shot.wav\")", &["C023"]);
+    // A sound is data and never closed, and what plays is no sound.
+    has("tone(\"sine\", 440, 1).close()", &["C021"]);
+    has("needs sound\nfn f(p: Playing) { p.play(1); }\n1", &["C021"]);
+    has("tone(\"sine\", 440, 1).to_json()", &["C023", "Sound does not fit in JSON"]);
+    has("print({(tone(\"sine\", 440, 1)): 1})", &["C023", "cannot be a key"]);
+    has("\"1\".json::<Sound>()", &["C023", "cannot be read from text"]);
+    let contract = errors("fn f(s: Sound) requires { s.play(1).is_playing() } { }\n1");
+    assert!(contract[0].code == "C061" && contract[0].msg.contains("may not play a sound"), "{contract:?}");
+    has("struct Sound { x: Int }\n1", &["C011", "is a type of the language"]);
+    has("enum Playing { A }\n1", &["C011", "is a type of the language"]);
+    // Making one touches nothing, also when the text is only known later.
+    common::ok("fn f(wave: Str) -> Sound { tone(f\"../{wave}\", 440, 1) }\n1");
+    common::ok("[1, 2].par_map(|n| tone(\"sine\", 440 * n, 1)); [82, 73].bytes().sound() == tone(\"noise\", 9, 1)");
+}
+
+#[test]
 fn one_mistake_is_one_message() {
     has("let x = nothing(1); let y = x.a.b(2) + 1; for z in y { print(z.q); } match y { 1 => 2 }", &["C010"]);
     has("let xs = [1].fliter(|x| x.a); xs.map(|x| x.b).sum()", &["C021"]);
@@ -535,13 +562,62 @@ fn imports_annotations_and_routes() {
          web_serve(\"127.0.0.1:0\")",
         &["C060", "write"],
     );
+    has("@ws(\"/ws\")\nfn ws_hook() { }\n1", &["C023", "@ws handler ws_hook must take (WebSocket)"]);
+    has("@ws(\"/ws\")\nfn ws_hook(ws: WebSocket) -> Int { ws.close(); 1 }\n1", &["C023", "@ws handler ws_hook must return ()"]);
+    has(
+        "@ws(\"/ws\")\nfn a(ws: WebSocket) { ws.close(); }\n\
+         @ws(\"/ws\")\nfn b(ws: WebSocket) { ws.close(); }\n1",
+        &["C011", "route WS /ws is defined twice"],
+    );
     let ok_prog = common::ok(
         "needs listen(\"127.0.0.1:0\")\nimport web, socket, service;\n\
          @controller(\"/api\")\n@get(\"/users/:id\")\nfn show(req: HttpRequest) -> HttpResponse { http_json(200, {id: req.params.get(\"id\").or(\"\")}) }\n\
-         @ws(\"/ws\")\nfn ws_hook() { }\n\
+         @ws(\"/ws\")\nfn ws_hook(ws: WebSocket) { while let Some(msg) = ws.recv() { ws.send(msg); } ws.close(); }\n\
          @service(\"Svc\")\nfn tick() -> Bool { false }\n\
          \"ok\"",
     );
-    assert_eq!(ok_prog.routes.len(), 1);
+    assert_eq!(ok_prog.routes.len(), 2);
     assert_eq!((ok_prog.routes[0].method.as_str(), ok_prog.routes[0].path.as_str()), ("GET", "/api/users/:id"));
+    assert_eq!((ok_prog.routes[1].method.as_str(), ok_prog.routes[1].path.as_str()), ("WS", "/ws"));
+}
+
+#[test]
+fn ssr_component_page_and_action_annotations() {
+    has("@component\nstruct S { x: Int }\n1", &["C023", "@component only goes on `fn`"]);
+    has("@component(\"x\")\nfn c() -> HtmlNode { text(\"hi\") }\n1", &["C022", "@component takes no arguments"]);
+    has("@component\nfn c() -> Str { \"hi\" }\n1", &["C023", "@component c must return HtmlNode"]);
+    has("@page(\"home\")\nfn p() -> HtmlNode { text(\"hi\") }\n1", &["C023", "must start with `/`"]);
+    has("@action(\"/do\")\nfn a() -> Str { \"hi\" }\n1", &["C023", "must return HttpResponse or HtmlNode"]);
+    has("@page(\"/x\")\nfn p(n: Int) -> HtmlNode { text(str(n)) }\n1", &["C023", "must take () or (HttpRequest)"]);
+    has(
+        "@page(\"/\")\nfn a() -> HtmlNode { text(\"a\") }\n\
+         @get(\"/\")\nfn b() -> HttpResponse { http_text(200, \"b\") }\n1",
+        &["C011", "defined twice"],
+    );
+    has(
+        "@action(\"/save\")\nfn a() -> HtmlNode { text(\"a\") }\n\
+         @post(\"/save\")\nfn b() -> HttpResponse { http_text(200, \"b\") }\n1",
+        &["C011", "defined twice"],
+    );
+    let ok_prog = common::ok(
+        "needs listen(\"127.0.0.1:0\")\nimport web;\n\
+         @component\nfn badge() -> HtmlNode { el(\"span\", {:}, [text(\"ok\")]) }\n\
+         @controller(\"/app\")\n@page(\"/\")\nfn home() -> HtmlNode { badge() }\n\
+         @controller(\"/app\")\n@action(\"/inc\")\nfn inc(_req: HttpRequest) -> HtmlNode { badge() }\n\
+         @page(\"/raw\")\nfn raw() -> HttpResponse { http_html(200, \"<p>ok</p>\") }\n\
+         web_serve(\"127.0.0.1:0\")",
+    );
+    assert_eq!(ok_prog.routes.len(), 3);
+    assert_eq!(
+        (ok_prog.routes[0].method.as_str(), ok_prog.routes[0].path.as_str(), ok_prog.routes[0].wrap),
+        ("GET", "/app", tanda_core::hir::RouteWrap::Page)
+    );
+    assert_eq!(
+        (ok_prog.routes[1].method.as_str(), ok_prog.routes[1].path.as_str(), ok_prog.routes[1].wrap),
+        ("POST", "/app/inc", tanda_core::hir::RouteWrap::Action)
+    );
+    assert_eq!(
+        (ok_prog.routes[2].method.as_str(), ok_prog.routes[2].path.as_str(), ok_prog.routes[2].wrap),
+        ("GET", "/raw", tanda_core::hir::RouteWrap::Page)
+    );
 }

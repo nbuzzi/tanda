@@ -1,13 +1,24 @@
 //! Numbers, order, time, Option and Result.
 use crate::{arg, float, floats, int, string, wrong, Lib, Table};
 use std::cmp::Ordering;
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::{SystemTime, UNIX_EPOCH};
 use tanda_core::{clock, Error, Value};
+
+#[cfg(not(target_arch = "wasm32"))]
+fn unix_now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn unix_now() -> i64 {
+    0
+}
 
 pub const TABLE: Table = &[
     ("min", Lib::Pure(|a, _| Ok(if compare(arg(a, 1)?, arg(a, 0)?).is_lt() { a[1].clone() } else { a[0].clone() }))),
     ("max", Lib::Pure(|a, _| Ok(if compare(arg(a, 1)?, arg(a, 0)?).is_gt() { a[1].clone() } else { a[0].clone() }))),
-    ("now", Lib::Pure(|_, _| Ok(Value::Int(SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64))))),
+    ("now", Lib::Pure(|_, _| Ok(Value::Int(unix_now())))),
     ("date", Lib::Pure(|a, _| date(int(a, 0)?).map(Value::str))),
     ("path_join", Lib::Pure(|a, _| path_join(string(a, 0)?, string(a, 1)?))),
     ("int.abs", Lib::Pure(|a, _| int(a, 0)?.checked_abs().map(Value::Int).ok_or_else(|| out_of_range("abs")))),

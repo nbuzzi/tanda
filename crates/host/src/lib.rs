@@ -8,6 +8,7 @@ mod appimage;
 mod disk;
 mod exec;
 mod find;
+mod gl;
 mod grants;
 mod net;
 mod patch;
@@ -17,23 +18,28 @@ mod project;
 mod proxy;
 mod service;
 mod socket;
+mod sound;
 mod store;
 #[cfg(test)]
 mod tests;
 mod text;
 mod tree;
+mod window;
 
 #[cfg(target_os = "linux")]
 pub use appimage::outside;
 pub use programs::{end_tree, mark_tree, watch_tree, Programs};
 pub use project::Project;
 pub use store::{CHANGED, NO_RUN, STILL_RUNNING};
+#[cfg(windows)]
+pub use tanda_window::on_session_end;
 
 use grants::{not_allowed, refused, undeclared, Grants, Scope};
 use std::collections::VecDeque;
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
@@ -71,6 +77,10 @@ pub struct Options {
     pub env: Allow,
     /// Libraries such as `user32`. A path has to be allowed as it is written. Allowing a library is allowing everything.
     pub lib: Allow,
+    /// Windows on the screen, with what is typed into them. With `hold` they have no screen.
+    pub window: bool,
+    /// Playing sound. With `hold` nobody hears it, and it needs no permission.
+    pub sound: bool,
     /// Nothing is written, and `commit` says what would be
     pub plan: bool,
     /// Every change that `commit` gives has its diff. Without it only the lines are counted, which is all that a run shows.
@@ -106,6 +116,8 @@ impl Default for Options {
             listen: Allow::Nothing,
             env: Allow::Nothing,
             lib: Allow::Nothing,
+            window: false,
+            sound: false,
             plan: false,
             diffs: true,
             late: false,
@@ -207,6 +219,13 @@ pub struct LocalHost {
     leaving: Arc<socket::Leaving>,
     /// The addresses of names that packets were sent to
     names: Mutex<socket::Names>,
+    /// Windows. They are closed after everything else: a library may draw into one, so it has to come to its end before.
+    windows: Table,
+    /// Was there a window in this run?
+    has_window: AtomicBool,
+    /// Pixels of what is open
+    pixels: Arc<AtomicU64>,
+    sounds: sound::Sounds,
 }
 
 impl LocalHost {
@@ -233,6 +252,10 @@ impl LocalHost {
             open: Table::new(MAX_OPEN),
             leaving: Arc::default(),
             names: Mutex::default(),
+            windows: Table::new(window::MAX_WINDOWS),
+            has_window: AtomicBool::new(false),
+            pixels: Arc::default(),
+            sounds: sound::Sounds::default(),
         })
     }
 
@@ -255,14 +278,27 @@ impl LocalHost {
         lock(&self.started).clone()
     }
 
+    /// Where a value of this kind is kept
+    fn table(&self, kind: &str) -> &Table {
+        if matches!(kind, "Window" | "GlWindow") {
+            &self.windows
+        } else {
+            &self.open
+        }
+    }
+
     /// Keeps something open, as a value of this kind of `core::open::KINDS`.
     fn keep(&self, kind: &str, thing: impl Thing) -> Result<Value, Error> {
-        self.kept(self.open.add(kind, thing)?)
+        let table = self.table(kind);
+        self.kept_in(table, table.add(kind, thing)?)
     }
     fn kept(&self, value: Value) -> Result<Value, Error> {
+        self.kept_in(&self.open, value)
+    }
+    fn kept_in(&self, table: &Table, value: Value) -> Result<Value, Error> {
         // `stop` closes either everything that is there or, when it came first, nothing of this.
         self.going().inspect_err(|_| {
-            self.open.close(&value);
+            table.close(&value);
         })?;
         Ok(value)
     }
@@ -316,7 +352,11 @@ impl LocalHost {
         let Some(end) = *self.end.read().unwrap_or_else(|e| e.into_inner()) else { return Ok(None) };
         let left = end.saturating_duration_since(Instant::now());
         if left.is_zero() {
-            return Err(Error::new("R009", format!("the program took more than {} s", self.options.seconds.unwrap_or(0))));
+            let mut msg = format!("the program took more than {} s", self.options.seconds.unwrap_or(0));
+            if self.has_window.load(Relaxed) {
+                msg.push_str(": a program with a window needs as long as its user, and the option --seconds 0 is no limit");
+            }
+            return Err(Error::new("R009", msg));
         }
         Ok(Some(left))
     }
@@ -345,6 +385,8 @@ impl LocalHost {
         self.leaving.all();
         self.open.close_all();
         self.leaving.wait();
+        self.silence();
+        self.windows.close_all();
     }
 
     /// Stops the run from outside. What is open is closed, the programs that it started are stopped, with everything that they started,
@@ -355,11 +397,16 @@ impl LocalHost {
         self.halt.news.notify_all();
         drop(state);
         self.leaving.stop();
+        self.hush();
         self.open.close_all();
         let state = lock(&self.halt.state);
         // A program that does not even go when it is killed must not hold up the end.
         drop(self.halt.news.wait_timeout_while(state, LAST, |state| state.running > 0));
-        self.change().close()
+        let done = self.change().close();
+        self.silence();
+        // No call waits for a window longer than one frame, so nobody has to be woken up before.
+        self.windows.close_all();
+        done
     }
 
     /// The first half of `stop`: what waits in the run gives up, and what is already writing goes on.
@@ -386,6 +433,7 @@ impl LocalHost {
         }
     }
 
+    /// A line about the run, beside what the program prints
     fn say(&self, note: Option<String>) {
         let mut printed = lock(&self.printed);
         // The same one may come after each `save()`.
@@ -404,6 +452,9 @@ impl LocalHost {
             }
             let mine = end.map(|end| end.saturating_duration_since(Instant::now()));
             if mine.is_some_and(|mine| mine.is_zero()) {
+                if let (true, Some(Value::Float(seconds))) = (self.options.hold, args.first()) {
+                    self.sounds_go_on(*seconds);
+                }
                 return Ok(Value::Unit);
             }
             // A stop wakes it up at once.
@@ -821,11 +872,24 @@ impl LocalHost {
             _ if name.starts_with("tcp.") => self.tcp(name, args),
             _ if name.starts_with("listener.") => self.listener(name, args),
             _ if name.starts_with("udp.") => self.packets(name, args),
+            "window" => self.window(args),
+            "image" => self.image(args),
+            _ if name.starts_with("window.") => self.pane(name, args),
+            _ if name.starts_with("gl_") => self.gl_call(name, args),
+            "sound" => self.sound(args),
+            "tone" => self.tone(args),
+            "sound.play" => self.play(args, false),
+            "sound.play_loop" => self.play(args, true),
+            _ if name.starts_with("playing.") => self.playing(name, args),
             "env" => self.env(text(args, 0)?),
             "args" => Ok(Value::list(self.options.args.iter().map(Value::str).collect())),
             "wait" => self.wait(args),
             "clock" => Ok(Value::Float(self.start.elapsed().as_secs_f64())),
-            "open.close" => args.first().and_then(|v| self.open.close(v)).map(unit).ok_or_else(wrong),
+            "open.close" => match args.first() {
+                Some(Value::Open(kind, _)) if kind.word() == "playing" => self.playing("playing.stop", args),
+                Some(value @ Value::Open(kind, _)) => self.table(kind.name()).close(value).map(unit).ok_or_else(wrong),
+                _ => Err(wrong()),
+            },
             "stdin" => self.input.get_or_init(|| self.stdin()).clone(),
             _ => Err(Error::new("R010", format!("the host has no function {name}"))),
         }
@@ -879,6 +943,10 @@ impl Host for LocalHost {
     }
 
     fn going(&self) -> Result<(), Error> {
+        // The message of the end of the time is one of the host when there is a window.
+        if self.has_window.load(Relaxed) {
+            return self.left().map(drop);
+        }
         match lock(&self.halt.state).stopped {
             true => Err(stopped()),
             false => Ok(()),

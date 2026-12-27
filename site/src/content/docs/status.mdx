@@ -1,14 +1,16 @@
 ---
 title: Status
-description: What Tanda 0.2 has, what it does not have, and what can still change.
+description: What Tanda 0.3 has, what it does not have, and what can still change.
 ---
 
 After this page you can decide if Tanda is ready for what you want to do.
 
-**This is version 0.2, an early one.** It is good for trying out, for programs that you look at before they run, and for finding out what is wrong with it. Do not build something on it that has to keep working for years.
+**This is version 0.3, an early one.** It is good for trying out, for programs that you look at before they run, and for finding out what is wrong with it. Do not build something on it that has to keep working for years.
 
 ## What is there
 
+- Annotated REST and WebSocket routes, server-rendered pages with partial updates, and browser WebAssembly.
+- 2D canvas on Windows and X11, sound on Windows and PulseAudio-compatible systems, and OpenGL 3D on Windows.
 - The language of the [reference](/syntax/): the parser, the checker and the machine that runs programs.
 - The command `tanda`: run, `check`, `plan`, `test`, `undo`, `builtins`, `guide`.
 - An [MCP server](/mcp/), so that an agent can use it as a tool.
@@ -21,7 +23,7 @@ After this page you can decide if Tanda is ready for what you want to do.
 - **Experience.** It is new, and real projects have not put it to the test yet. Expect mistakes.
 - **An audit.** Nobody from outside has reviewed the limits on files and programs. Do not use them as the only wall between hostile code and your machine.
 - **Packages.** A program can use other files of its project, and nothing from outside of it.
-- **A playground** in the browser, a language server and plugins for editors. There is a grammar for syntax colors in the repository.
+- **Editor coverage.** Additional editor integrations are still missing. There is a grammar for syntax colors in the repository.
 
 ## What can change
 

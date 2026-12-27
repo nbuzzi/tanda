@@ -143,6 +143,164 @@ fn live_windows_service_example_console_fallback() {
     assert_eq!(out.out, "service tick\nservice stopped cleanly\n");
 }
 
+fn http_request_full(port: u16, method: &str, path: &str, body: &str, extra_headers: &str) -> (u16, Vec<(String, String)>, String) {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect to tanda web_serve");
+    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let req = if body.is_empty() {
+        format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{extra_headers}Connection: close\r\n\r\n")
+    } else {
+        format!(
+            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{extra_headers}Connection: close\r\n\r\n{body}",
+            body.len()
+        )
+    };
+    stream.write_all(req.as_bytes()).unwrap();
+    let mut raw = String::new();
+    stream.read_to_string(&mut raw).unwrap();
+    let (head, body) = raw.split_once("\r\n\r\n").expect("valid HTTP response");
+    let mut lines = head.lines();
+    let status: u16 = lines.next().unwrap().split_whitespace().nth(1).unwrap().parse().unwrap();
+    let headers = lines.filter_map(|l| l.split_once(':').map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_string()))).collect();
+    (status, headers, body.to_string())
+}
+
+fn header_val<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
+}
+
+fn ws_write_client_frame(stream: &mut TcpStream, opcode: u8, payload: &[u8], mask: [u8; 4]) {
+    let mut frame = Vec::with_capacity(payload.len() + 14);
+    frame.push(0x80 | opcode);
+    match payload.len() {
+        n @ 0..=125 => frame.push(0x80 | n as u8),
+        n @ 126..=65535 => {
+            frame.push(0x80 | 126);
+            frame.extend_from_slice(&(n as u16).to_be_bytes());
+        }
+        n => {
+            frame.push(0x80 | 127);
+            frame.extend_from_slice(&(n as u64).to_be_bytes());
+        }
+    }
+    frame.extend_from_slice(&mask);
+    for (i, b) in payload.iter().enumerate() {
+        frame.push(b ^ mask[i % 4]);
+    }
+    stream.write_all(&frame).unwrap();
+}
+
+fn ws_read_server_frame(stream: &mut TcpStream) -> (u8, Vec<u8>) {
+    let mut head = [0u8; 2];
+    stream.read_exact(&mut head).unwrap();
+    assert_eq!(head[1] & 0x80, 0, "server frame must not be masked");
+    let opcode = head[0] & 0x0f;
+    let len = match head[1] & 0x7f {
+        126 => {
+            let mut b = [0u8; 2];
+            stream.read_exact(&mut b).unwrap();
+            u16::from_be_bytes(b) as usize
+        }
+        127 => {
+            let mut b = [0u8; 8];
+            stream.read_exact(&mut b).unwrap();
+            u64::from_be_bytes(b) as usize
+        }
+        n => n as usize,
+    };
+    let mut payload = vec![0u8; len];
+    stream.read_exact(&mut payload).unwrap();
+    (opcode, payload)
+}
+
+#[test]
+fn live_web_fullstack_http_cors_query_and_websocket() {
+    let example = repo_root().join("examples/web_fullstack.tanda");
+    let dir = project();
+    let mut child = command(dir.path(), &["--allow-listen=127.0.0.1:0", "--seconds", "0", example.to_str().unwrap()])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let line = lines.next().expect("listening line").expect("read listening line");
+    let port: u16 = line.strip_prefix("listening http://127.0.0.1:").expect(&line).parse().unwrap();
+
+    // GET / -> HTML
+    let (status, headers, body) = http_request_full(port, "GET", "/", "", "");
+    assert_eq!(status, 200);
+    assert_eq!(header_val(&headers, "content-type"), Some("text/html; charset=utf-8"));
+    assert!(body.contains("/api/messages") && body.contains("/ws"), "{body}");
+
+    // GET /api/messages?limit=3&tag=hello%20world -> JSON + decoded query + CORS
+    let (status, headers, body) = http_request_full(port, "GET", "/api/messages?limit=3&tag=hello%20world", "", "");
+    assert_eq!(status, 200);
+    assert_eq!(header_val(&headers, "access-control-allow-origin"), Some("*"));
+    assert_eq!(
+        serde_json::from_str::<Json>(&body).unwrap(),
+        json!({"limit": 3, "tag": "hello world", "messages": ["welcome", "typed", "atomic"]})
+    );
+
+    // OPTIONS preflight
+    let (status, headers, _) =
+        http_request_full(port, "OPTIONS", "/api/messages", "", "Origin: https://example.com\r\nAccess-Control-Request-Method: POST\r\n");
+    assert_eq!(status, 204);
+    assert_eq!(header_val(&headers, "access-control-allow-origin"), Some("*"));
+    assert!(header_val(&headers, "access-control-allow-methods").unwrap().contains("POST"));
+    assert!(header_val(&headers, "allow").unwrap().contains("OPTIONS"));
+
+    // POST /api/messages valid + invalid
+    let (status, headers, body) = http_request_full(port, "POST", "/api/messages", r#"{"text":"hi"}"#, "");
+    assert_eq!(status, 201);
+    assert_eq!(header_val(&headers, "access-control-allow-origin"), Some("*"));
+    assert_eq!(serde_json::from_str::<Json>(&body).unwrap(), json!({"created": true, "text": "hi"}));
+
+    let (status, _, _) = http_request_full(port, "POST", "/api/messages", r#"{"text":""}"#, "");
+    assert_eq!(status, 400);
+
+    // Non-upgrade GET /ws -> 426 Upgrade Required
+    let (status, headers, _) = http_request_full(port, "GET", "/ws", "", "");
+    assert_eq!(status, 426);
+    assert_eq!(header_val(&headers, "upgrade"), Some("websocket"));
+
+    // Live RFC 6455 WebSocket handshake + masked text + ping/pong + close
+    let mut ws = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    ws.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let req = format!(
+        "GET /ws HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+    );
+    ws.write_all(req.as_bytes()).unwrap();
+    let mut resp = Vec::new();
+    let mut byte = [0u8; 1];
+    while !resp.ends_with(b"\r\n\r\n") {
+        ws.read_exact(&mut byte).unwrap();
+        resp.push(byte[0]);
+    }
+    let head = String::from_utf8(resp).unwrap();
+    assert!(head.starts_with("HTTP/1.1 101 "), "{head}");
+    assert!(head.contains("Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n"), "{head}");
+
+    // Send masked text frame
+    ws_write_client_frame(&mut ws, 0x1, b"hola ws", [0x37, 0xfa, 0x21, 0x3d]);
+    let (op, payload) = ws_read_server_frame(&mut ws);
+    assert_eq!(op, 0x1);
+    assert_eq!(String::from_utf8(payload).unwrap(), "echo: hola ws");
+
+    // Send masked Ping frame -> expect Pong with identical payload
+    ws_write_client_frame(&mut ws, 0x9, b"ping-1", [0x11, 0x22, 0x33, 0x44]);
+    let (op, payload) = ws_read_server_frame(&mut ws);
+    assert_eq!(op, 0xA);
+    assert_eq!(payload, b"ping-1");
+
+    // Send masked Close frame (1000) -> expect Close echo (1000)
+    ws_write_client_frame(&mut ws, 0x8, &1000u16.to_be_bytes(), [0xaa, 0xbb, 0xcc, 0xdd]);
+    let (op, payload) = ws_read_server_frame(&mut ws);
+    assert_eq!(op, 0x8);
+    assert_eq!(payload, 1000u16.to_be_bytes());
+
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 #[cfg(all(windows, target_arch = "x86_64"))]
 #[test]
 fn live_windows_dll_example() {
@@ -154,4 +312,63 @@ fn live_windows_dll_example() {
     assert!(v["pid"].as_u64().unwrap() > 0);
     assert!(v["screen_w"].as_i64().unwrap() > 0);
     assert!(v["screen_h"].as_i64().unwrap() > 0);
+}
+
+#[test]
+fn live_web_ssr_app_example() {
+    let example = repo_root().join("examples/web_ssr_app.tanda");
+    let dir = project();
+    let mut child = command(dir.path(), &["--allow-listen=127.0.0.1:0", "--seconds", "0", example.to_str().unwrap()])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let line = lines.next().expect("listening line").expect("read listening line");
+    let port: u16 = line.strip_prefix("listening http://127.0.0.1:").expect(&line).parse().unwrap();
+
+    let (status, html) = http_request(port, "GET", "/", "");
+    assert_eq!(status, 200);
+    assert!(html.starts_with("<!DOCTYPE html>"), "{html}");
+    assert!(html.contains("Tanda SSR Studio"), "{html}");
+    assert!(html.contains("data-tanda-action=\"/actions/inc\""), "{html}");
+    assert!(html.contains("<span id=\"counter-value\" class=\"count\">0</span>"), "{html}");
+
+    let (status, frag) = http_request(port, "POST", "/actions/inc", "{}");
+    assert_eq!(status, 200);
+    assert!(!frag.starts_with("<!DOCTYPE html>"), "action must return HTML fragment");
+    assert!(frag.contains("<span id=\"counter-value\" class=\"count\">1</span>"), "{frag}");
+
+    let (status, todo_frag) = http_request(port, "POST", "/actions/add", r#"{"title":"<script>xss</script>"}"#);
+    assert_eq!(status, 200);
+    assert!(todo_frag.contains("&lt;script&gt;xss&lt;/script&gt;"), "{todo_frag}");
+    assert!(!todo_frag.contains("<script>xss</script>"), "must escape XSS");
+
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+#[test]
+fn wasm_bundle_command_checks_and_emits_files() {
+    let example = repo_root().join("examples/wasm_counter.tanda");
+    let dir = project();
+    let fake_wasm = dir.path().join("fake.wasm");
+    std::fs::write(&fake_wasm, b"\0asm\x01\0\0\0").unwrap();
+    let out_dir = dir.path().join("dist");
+
+    let out =
+        tanda(dir.path(), &["wasm", example.to_str().unwrap(), "-o", out_dir.to_str().unwrap(), "--runtime", fake_wasm.to_str().unwrap()]);
+    assert_eq!((out.code, out.err.as_str()), (0, ""));
+    for name in ["app.tanda", "tanda.wasm", "tanda-browser.js", "index.html"] {
+        assert!(out_dir.join(name).is_file(), "missing {name}");
+    }
+
+    put(dir.path(), "bad.tanda", "let x: Int = \"oops\";");
+    let bad_out = tanda(
+        dir.path(),
+        &["wasm", "bad.tanda", "-o", dir.path().join("bad-dist").to_str().unwrap(), "--runtime", fake_wasm.to_str().unwrap()],
+    );
+    assert_eq!(bad_out.code, 2);
+    assert!(bad_out.err.contains("C023"), "{}", bad_out.err);
+    assert!(!dir.path().join("bad-dist").exists());
 }

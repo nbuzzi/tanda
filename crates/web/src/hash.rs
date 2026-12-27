@@ -11,10 +11,10 @@ pub fn sha1(data: &[u8]) -> [u8; 20] {
     }
     tail.extend_from_slice(&(data.len() as u64).wrapping_mul(8).to_be_bytes());
     let whole = &data[..data.len() - data.len() % 64];
-    for block in whole.chunks_exact(64).chain(tail.chunks_exact(64)) {
+    for block in whole.as_chunks::<64>().0.iter().chain(tail.as_chunks::<64>().0) {
         let mut w = [0u32; 80];
-        for (t, word) in block.chunks_exact(4).enumerate() {
-            w[t] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
+        for (t, word) in block.as_chunks::<4>().0.iter().enumerate() {
+            w[t] = u32::from_be_bytes(*word);
         }
         for t in 16..80 {
             w[t] = (w[t - 3] ^ w[t - 8] ^ w[t - 14] ^ w[t - 16]).rotate_left(1);
@@ -35,7 +35,7 @@ pub fn sha1(data: &[u8]) -> [u8; 20] {
         }
     }
     let mut out = [0u8; 20];
-    for (place, word) in out.chunks_exact_mut(4).zip(h) {
+    for (place, word) in out.as_chunks_mut::<4>().0.iter_mut().zip(h) {
         place.copy_from_slice(&word.to_be_bytes());
     }
     out
@@ -67,7 +67,7 @@ pub fn base64_decode(text: &str) -> Option<Vec<u8>> {
         return None;
     }
     let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
-    for (at, group) in bytes.chunks_exact(4).enumerate() {
+    for (at, group) in bytes.as_chunks::<4>().0.iter().enumerate() {
         let last = at + 1 == bytes.len() / 4;
         let filled = if last && group[2] == b'=' && group[3] == b'=' {
             2

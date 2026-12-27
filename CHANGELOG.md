@@ -5,6 +5,13 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+## 0.3.0
+
+- Annotated HTTP and REST routes, live WebSockets with automatic Ping/Pong, and helpers for CORS, decoded query strings and MIME types.
+- Server-rendered HTML components, pages and actions with partial updates, and a browser WebAssembly runtime with `tanda wasm`.
+- 2D canvas and input on Windows and X11, sound on Windows and PulseAudio-compatible systems, and native OpenGL 3D on Windows.
+- Native x86-64 improvements for startup, text splitting, JSON output and nested loops.
+
 - The language, the command `tanda`, the MCP server with the tools `tanda` and `tanda_undo`, the website, and a benchmark with 20 tasks. It comes from an experiment with the name AI Lang, and version 0.1 of that had
   another syntax: its programs do not run here.
 - Reports with a fixed form, and `tools/feedback.py`, which runs the program of a report.
@@ -89,3 +96,20 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - `if Some(x) = f() { }` is repaired to `if let`. Before, the repair was `==`, which did not run.
 - A change of a list or map stays fast after `continue`, `break`, `?` or an error in a `try` left the arguments of a call. Before, each later change copied the whole list.
 - A long program whose types are found out late, such as thousands of lines `let f = |x| x + 1;` or a long body of a `for` over `[]`, is checked much faster. Before, twice as many lines took four times as long, and 8,000 of them took seconds.
+=======
+- Things that stay open are values: `Tcp`, `Listener` and `Udp`. A copy refers to the same thing, `close()` closes it, and the end of the run closes the rest. **Breaking:** these names are types now, so a `struct` or `enum` needs another name.
+- TCP and UDP: `connect("example.com:80")`, `listen("8080")` with `accept`, `read`, `read_line`, `write` and `wait`, and `udp()` and `listen_udp("8080")` with `send_to`, `receive` and `reply`. Reaching others takes `needs net`, as HTTP does. Waiting for
+  others takes the new `needs listen("8080")` and the option `--allow-listen=8080`: only this computer can connect, and `0.0.0.0:8080` is for all. Section 5 of `SPEC.md` has the rest.
+- `par_map` inside of another `par_map` always takes one item after the other. Before, it could use several threads when the outer one did not, and its effects came in any order.
+- `par_map` gives each item a thread, 16 at most, when its function uses files, programs or the network, also on a computer with fewer processors.
+- `save()` writes all changes so far, together, for a program that goes on. A later error takes back only what came after it, and the output says what stays. `tanda undo` takes back one `save()` at a time.
+- `--seconds 0` is no limit of time. Lines of `print` then come out at once. A program that is started still ends after 600 s, with R012, and a request after 30 s.
+- `wait(seconds)` does nothing for so long, also under the name `sleep`.
+- Windows, for games and small apps on Windows and Linux: `let w = window("Title", 320, 240);`, a loop with `w.is_open()` and `w.show()`, smooth drawing with `rect`, `round_rect`, `circle`, `line`, `polygon`, `text` and `image`, and keys, mouse and typed text. It takes the new `needs window`
+  and the option `--allow-window`, and a game also `--seconds 0`. In `tanda test` a window has no screen, and takes the option too. Section 5 of `SPEC.md` has the rest. **Breaking:** `Window` and `Image` are types now, so a `struct` or `enum` needs another name.
+- Ctrl+C and the other ways to stop a run also stop the programs that it started, and say what stays. A second Ctrl+C ends at once. On Windows this holds for closing the console too. A call of the MCP server that is cancelled ends, also when it is in a loop.
+- For programs in Rust: `Limits::seconds` is an `Option`, where `None` is no limit, and `Host` has `going`, which a host can use to end a program. **Breaking:** write `seconds: Some(5)`.
+=======
+- Sound, on Windows and on Linux with PulseAudio or PipeWire: `sound(read_bytes("shot.wav"))` or, without a file, `tone("square", 660.0, 0.15)`, then `s.play(0.5)` or `s.play_loop(0.5)`, and `volume`, `side`, `stop`, `is_playing` and `finish` for what plays. Playing takes the new `needs sound` and the option
+  `--allow-sound`. Without a device a program goes on, and in `tanda test` nothing is heard. Section 5 of `SPEC.md` has the rest. **Breaking:** `Sound` and `Playing` are types now, so a `struct` or `enum` needs another name.
+>>>>>>> origin/sound-language

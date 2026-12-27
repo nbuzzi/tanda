@@ -6,7 +6,7 @@ export const groups = [
   {
     label: "Guide",
     es: "Guía",
-    pages: ["tour", "types", "functions", "errors", "files", "programs-and-network", "data", "contracts-and-tests", "cookbook", "from-python", "from-rust"],
+    pages: ["tour", "types", "functions", "errors", "files", "programs-and-network", "windows", "data", "contracts-and-tests", "cookbook", "from-python", "from-rust"],
   },
   {
     label: "Reference",

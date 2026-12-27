@@ -1,0 +1,43 @@
+needs window
+
+// Spinning 3D colored cube rendered with native OpenGL 3D (WGL on Windows).
+// Controls: Left/Right orbit camera, Up/Down move camera height, Escape quits.
+// Run with: tanda --allow-window --seconds 0 examples/game_3d_cube.tanda
+
+let w = gl_open("Tanda OpenGL 3D Cube", 800, 600);
+let mut angle = 0.0;
+let mut cam_yaw = 0.0;
+let mut cam_y = 1.6;
+
+let floor_verts = [
+    (-2.5, -1.2, -2.5), (2.5, -1.2, -2.5), (2.5, -1.2, 2.5),
+    (-2.5, -1.2, -2.5), (2.5, -1.2, 2.5), (-2.5, -1.2, 2.5)
+];
+let floor_colors = [
+    (0.14, 0.18, 0.25), (0.14, 0.18, 0.25), (0.20, 0.25, 0.34),
+    (0.14, 0.18, 0.25), (0.20, 0.25, 0.34), (0.20, 0.25, 0.34)
+];
+
+while gl_is_open(w) {
+    if gl_key_held(w, "escape") { break; }
+    if gl_key_held(w, "left") { cam_yaw -= 0.04; }
+    if gl_key_held(w, "right") { cam_yaw += 0.04; }
+    if gl_key_held(w, "up") { cam_y += 0.05; }
+    if gl_key_held(w, "down") { cam_y -= 0.05; }
+
+    let cam_x = cam_yaw.sin() * 4.5;
+    let cam_z = cam_yaw.cos() * 4.5;
+
+    gl_clear(w, 0.06, 0.08, 0.14);
+    gl_camera(w, cam_x, cam_y, cam_z, 0.0, 0.0, 0.0, 60.0);
+    gl_triangles(w, floor_verts, floor_colors);
+    gl_cube(w, 0.0, 0.0, 0.0, angle * 0.7, angle, 0.0, 1.4, 0.95, 0.42, 0.22);
+    gl_cube(w, -1.8, -0.5, -0.6, 0.0, -angle * 1.2, 0.0, 0.65, 0.25, 0.72, 0.96);
+    gl_cube(w, 1.8, -0.5, -0.6, angle * 0.5, angle * 0.8, 0.0, 0.65, 0.32, 0.88, 0.52);
+
+    let dt = gl_show(w);
+    angle += dt * 1.4;
+}
+
+gl_close(w);
+"closed 3D cube window"

@@ -167,17 +167,36 @@ impl Window {
     /// Shows the canvas, waits until it is time for the next frame, and takes in what the user did. Gives the seconds since the last
     /// time, 0 at the first one. What was drawn stays in the canvas.
     pub fn show(&mut self) -> Result<f64, Error> {
-        if let Err(error) = self.present() {
-            self.close();
-            return Err(error);
-        }
+        self.present()?;
         std::thread::sleep(self.pace.wait(Instant::now()));
         self.pump()?;
         let now = Instant::now();
         Ok(self.shown.replace(now).map_or(0.0, |last| now.duration_since(last).as_secs_f64()))
     }
 
+    /// The same without waiting, for tests that may not depend on the time
+    pub fn show_now(&mut self) -> Result<(), Error> {
+        self.present()?;
+        self.pump()
+    }
+
     fn present(&mut self) -> Result<(), Error> {
+        let shown = self.give();
+        if shown.is_err() {
+            self.close();
+        }
+        shown
+    }
+
+    /// Where the canvas stands in the window: its left upper corner in pixels of the screen, and how much bigger it is there. All are 0
+    /// when nothing of it can be seen.
+    pub fn view(&self) -> (f64, f64, f64) {
+        let place = fit::place((self.canvas.width(), self.canvas.height()), self.inside);
+        (f64::from(place.x), f64::from(place.y), f64::from(place.width) / f64::from(self.canvas.width()))
+    }
+
+    /// Gives the canvas to the system.
+    fn give(&mut self) -> Result<(), Error> {
         let (width, height) = self.inside;
         if let (true, Some(system)) = (self.open && width > 0 && height > 0, &mut self.system) {
             let size = (self.canvas.width(), self.canvas.height());
@@ -258,6 +277,23 @@ impl Pace {
         self.next = Some(due + self.step);
         due.saturating_duration_since(now)
     }
+}
+
+#[cfg(windows)]
+static SESSION: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
+
+/// What a window does when the user logs off or shuts the computer down. Windows ends the process as soon as the window has answered, so
+/// the answer comes after 3 seconds, or never when the process has ended by itself. `stop` begins to end it on another thread, and does
+/// not wait. A program that has a window hears nothing of this from its console, not even after the window is closed.
+#[cfg(windows)]
+pub fn on_session_end(stop: impl Fn() + Send + Sync + 'static) {
+    let _ = SESSION.set(Box::new(stop));
+}
+
+/// Did somebody want to know?
+#[cfg(windows)]
+pub(crate) fn session_ends() -> bool {
+    SESSION.get().map(|stop| stop()).is_some()
 }
 
 /// The other end of a window without a screen. Copies are the same one.

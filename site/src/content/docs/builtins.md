@@ -1,12 +1,12 @@
 ---
 title: Builtin functions
-description: All 213 builtin functions and methods, with their types and what they touch.
+description: All 269 builtin functions and methods, with their types and what they touch.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 213. `tanda builtins WORD` finds the same in the terminal.
+This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 269. `tanda builtins WORD` finds the same in the terminal.
 
 `[T].map(fn(T) -> U) -> [U]` is a method: it is called as `xs.map(f)`. `T`, `U`, `K`, `V` and `E` stand for any type. A function without a dot in front can also be called as a method of its first argument: `read(p)` and `p.read()` are the same. A range works wherever a list of Int does.
 
@@ -69,6 +69,19 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-to_json"><b>to_json</b>(T) <i>-&#62;</i> Str</code> | Any value as JSON on one line, with fields and keys in their order. `[1, 2].to_json()` is `"[1,2]"`. None is null, and keys that are no text become text. `inf` and `NaN` are error R004. Functions and Bytes are refused by the checker. |
 | <code id="fn-to_json_pretty"><b>to_json_pretty</b>(T) <i>-&#62;</i> Str</code> | The same as `to_json`, over several lines with 2 spaces. It has no line break at the end: `write("a.json", data.to_json_pretty() + "\n")`. |
 | <code id="fn-to_yaml"><b>to_yaml</b>(T) <i>-&#62;</i> Str</code> | Any value as YAML. Text that could be read as something else, such as `"yes"` or `"007"`, gets quotes. Comments of a file that was read are not kept. |
+| <code id="fn-web_serve"><b>web_serve</b>(Str)</code> | serves annotated HTTP and WebSocket routes on addr |
+| <code id="fn-http_json"><b>http_json</b>(Int, T) <i>-&#62;</i> HttpResponse</code> | JSON HTTP response |
+| <code id="fn-http_text"><b>http_text</b>(Int, Str) <i>-&#62;</i> HttpResponse</code> | text HTTP response |
+| <code id="fn-http_html"><b>http_html</b>(Int, Str) <i>-&#62;</i> HttpResponse</code> | HTML HTTP response |
+| <code id="fn-http_page"><b>http_page</b>(Str, HtmlNode) <i>-&#62;</i> HttpResponse</code> | full HTML document with progressive enhancement |
+| <code id="fn-http_response"><b>http_response</b>(Int, Str, &#123;Str: Str&#125;) <i>-&#62;</i> HttpResponse</code> | HTTP response with headers |
+| <code id="fn-el"><b>el</b>(Str, &#123;Str: Str&#125;, [HtmlNode]) <i>-&#62;</i> HtmlNode</code> | HTML element node |
+| <code id="fn-text"><b>text</b>(Str) <i>-&#62;</i> HtmlNode</code> | HTML-escaped text node |
+| <code id="fn-fragment"><b>fragment</b>([HtmlNode]) <i>-&#62;</i> HtmlNode</code> | group of HTML nodes |
+| <code id="fn-render_html"><b>render_html</b>(HtmlNode) <i>-&#62;</i> Str</code> | renders HTML node to string |
+| <code id="fn-http_cors"><b>http_cors</b>(HttpResponse, Str) <i>-&#62;</i> HttpResponse</code> | adds CORS headers for origin |
+| <code id="fn-mime_type"><b>mime_type</b>(Str) <i>-&#62;</i> Str</code> | MIME content type for a file path |
+| <code id="fn-service_run"><b>service_run</b>(Str, fn() <i>-&#62;</i> Bool)</code> | runs service loop until false or stop |
 
 ## Text: Str
 
@@ -271,6 +284,14 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-result-err">Result&#60;T, E&#62;.<b>err</b>() <i>-&#62;</i> Option&#60;E&#62;</code> | The reason in `Err` as an Option, and None for `Ok`. After `try` it is the message: `(try { fail("no") }).err()` is `Some("no")`. |
 | <code id="fn-result-map">Result&#60;T, E&#62;.<b>map</b>(fn(T) <i>-&#62;</i> U) <i>-&#62;</i> Result&#60;U, E&#62;</code> | Changes the value of `Ok`, and leaves `Err` as it is. `(try { "4".int() }).map(\|n\| n * 2)` is `Ok(8)`. |
 
+## WebSocket connections
+
+| Form | What it does |
+|---|---|
+| <code id="fn-ws-recv">WebSocket.<b>recv</b>() <i>-&#62;</i> Option&#60;Str&#62;</code> | next WebSocket text message, or None on close |
+| <code id="fn-ws-send">WebSocket.<b>send</b>(Str)</code> | sends a WebSocket text message |
+| <code id="fn-ws-close">WebSocket.<b>close</b>()</code> | sends a close frame and closes the WebSocket |
+
 ## Connections: Tcp
 
 | Form | Touches | What it does |
@@ -299,11 +320,61 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-udp-wait">Udp.<b>wait</b>(Float) <i>-&#62;</i> Bool</code> | `read` | Waits this many seconds at most, and tells whether there is a packet. |
 | <code id="fn-udp-port">Udp.<b>port</b>() <i>-&#62;</i> Int</code> | `read` | Its port. One from `udp()` has a port after its first packet. |
 
-## Everything that stays open: Tcp, Listener, Udp
+## Everything that stays open: Tcp, Listener, Udp, Window, GlWindow, Image, Playing
 
 | Form | Touches | What it does |
 |---|---|---|
 | <code id="fn-open-close">T.<b>close</b>()</code> | `read` | Closes it, for every copy of the value. Closing it again does nothing, and using it afterwards is error R010, also for whoever waits for it in another thread. What is still open is closed when the program ends, also with an error. |
+
+## Windows: Window, GlWindow, Image
+
+| Form | Touches | What it does |
+|---|---|---|
+| <code id="fn-window"><b>window</b>(Str, Int, Int) <i>-&#62;</i> Window</code> | `window` | Opens a window with a canvas of this size in pixels: `window("Stones", 320, 240)`. The window shows the canvas as big as it can. It needs the option `--allow-window`, and in a test it has no screen. Error R012 if there is no screen. |
+| <code id="fn-image"><b>image</b>(Int, Int, Bytes) <i>-&#62;</i> Image</code> | `read` | A picture from Bytes: 4 for each pixel (red, green, blue, alpha), row by row from the top. Error R004 if the number of bytes does not fit. |
+| <code id="fn-window-show">Window.<b>show</b>() <i>-&#62;</i> Float</code> | `read` | Shows what was drawn, waits for the next of 60 frames a second, and takes in what the user did. It gives the seconds since the last frame, to move things equally fast on every computer: `x += 100.0 * dt`. |
+| <code id="fn-window-is_open">Window.<b>is_open</b>() <i>-&#62;</i> Bool</code> | `read` | Until the user or the program closes it: `while w.is_open() { ... }`. The only method that is no error after `w.close()`. |
+| <code id="fn-window-held">Window.<b>held</b>(Str) <i>-&#62;</i> Bool</code> | `read` | Tells whether a key is down now. Names are those of an English keyboard: `"left"`, `"a"`, `"space"`, `"enter"`, `"escape"`, `"shift"`. |
+| <code id="fn-window-pressed">Window.<b>pressed</b>(Str) <i>-&#62;</i> Bool</code> | `read` | Tells whether a key went down since the last frame, once for each time. |
+| <code id="fn-window-typed">Window.<b>typed</b>() <i>-&#62;</i> Str</code> | `read` | The text that was typed since the last frame, in the language of the keyboard. Enter and backspace are keys and not text. |
+| <code id="fn-window-mouse">Window.<b>mouse</b>() <i>-&#62;</i> (Float, Float)</code> | `read` | Where the mouse is, in pixels of the canvas: `let (x, y) = w.mouse();`. It can lie outside. |
+| <code id="fn-window-wheel">Window.<b>wheel</b>() <i>-&#62;</i> Float</code> | `read` | How far the wheel was turned since the last frame. Up is positive. |
+| <code id="fn-window-clicked">Window.<b>clicked</b>(Str) <i>-&#62;</i> Bool</code> | `read` | Tells whether a button of the mouse went down since the last frame: `"left"`, `"middle"` or `"right"`. |
+| <code id="fn-window-dragging">Window.<b>dragging</b>(Str) <i>-&#62;</i> Bool</code> | `read` | Tells whether a button of the mouse is down now. |
+| <code id="fn-window-clear">Window.<b>clear</b>(Str)</code> | `read` | Fills the whole canvas. Colors are `"#ff8800"`, `"#ff880080"` with alpha, or a name such as `"red"`. |
+| <code id="fn-window-rect">Window.<b>rect</b>(Float, Float, Float, Float, Str)</code> | `read` | A filled rectangle: `w.rect(x, y, width, height, color)`, with x and y at its left upper corner. |
+| <code id="fn-window-round_rect">Window.<b>round_rect</b>(Float, Float, Float, Float, Float, Str)</code> | `read` | A filled rectangle with round corners: `w.round_rect(x, y, width, height, radius, color)`. The radius is at most half of the shorter side. |
+| <code id="fn-window-circle">Window.<b>circle</b>(Float, Float, Float, Str)</code> | `read` | A filled circle: `w.circle(x, y, radius, color)`, with x and y in the middle. |
+| <code id="fn-window-line">Window.<b>line</b>(Float, Float, Float, Float, Float, Str)</code> | `read` | A line of this width: `w.line(x1, y1, x2, y2, width, color)`. |
+| <code id="fn-window-polygon">Window.<b>polygon</b>([(Float, Float)], Str)</code> | `read` | A filled shape with these corners, 4096 at most: `w.polygon([(0.0, 0.0), (9.0, 0.0), (0.0, 9.0)], "red")`. |
+| <code id="fn-window-text">Window.<b>text</b>(Float, Float, Float, Str, Str)</code> | `read` | Writes a text: `w.text(x, y, size, text, color)`, with x and y at its left upper corner. `size` is the height of a line in pixels. |
+| <code id="fn-window-text_width">Window.<b>text_width</b>(Float, Str) <i>-&#62;</i> Float</code> | `read` | How wide a text will be: `w.text_width(size, text)`. In the middle of the canvas it begins at `(width - w.text_width(size, text)) / 2.0`. Of several lines the widest counts. |
+| <code id="fn-window-image">Window.<b>image</b>(Image, Float, Float)</code> | `read` | Draws a picture that `image` made, with its left upper corner here. |
+| <code id="fn-window-view">Window.<b>view</b>() <i>-&#62;</i> (Float, Float, Float)</code> | `read` | Where the canvas stands in the window: left, top and scale, in pixels of the window. For a library that draws into the window; it changes with the size of the window. |
+| <code id="fn-window-handle">Window.<b>handle</b>() <i>-&#62;</i> Ptr</code> | `lib` | The number of the window in the system, for a library that draws into it: the HWND on Windows. It is `Ptr::NULL` in a test. |
+| <code id="fn-gl_open"><b>gl_open</b>(Str, Int, Int) <i>-&#62;</i> GlWindow</code> | `window` | Opens a depth-buffered 3D OpenGL window (`GlWindow`) under `needs window` and `--allow-window`. Loads `opengl32.dll` dynamically on Windows; returns R012 on platforms without OpenGL support yet. |
+| <code id="fn-gl_is_open"><b>gl_is_open</b>(GlWindow) <i>-&#62;</i> Bool</code> | `read` | True until the user or the program closes the 3D window. |
+| <code id="fn-gl_clear"><b>gl_clear</b>(GlWindow, Float, Float, Float)</code> | `read` | Sets the 3D frame background RGB color (0.0 to 1.0) and clears queued triangles. Error R001 outside 0..=1. |
+| <code id="fn-gl_camera"><b>gl_camera</b>(GlWindow, Float, Float, Float, Float, Float, Float, Float)</code> | `read` | Sets camera position `(px, py, pz)`, target `(tx, ty, tz)`, and vertical field of view in degrees (0 < fov < 180). |
+| <code id="fn-gl_cube"><b>gl_cube</b>(GlWindow, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float)</code> | `read` | Queues a rotated, scaled shaded cube (12 triangles) at `(x, y, z)` with Euler radians `(rx, ry, rz)`, positive `size`, and RGB color (0.0 to 1.0). |
+| <code id="fn-gl_triangles"><b>gl_triangles</b>(GlWindow, [(Float, Float, Float)], [(Float, Float, Float)])</code> | `read` | Queues raw colored triangles from matching lists of `(Float, Float, Float)` vertices and RGB colors (multiple of 3 vertices, at most 100,000 triangles per frame). |
+| <code id="fn-gl_show"><b>gl_show</b>(GlWindow) <i>-&#62;</i> Float</code> | `read` | Renders and swaps the 3D frame, returning seconds since the previous frame. Error R010 after closing or 600 frames past user close. |
+| <code id="fn-gl_key_held"><b>gl_key_held</b>(GlWindow, Str) <i>-&#62;</i> Bool</code> | `read` | True while the named key (same names as 2D windows) is held down in the 3D window. |
+| <code id="fn-gl_close"><b>gl_close</b>(GlWindow)</code> | `read` | Closes the 3D window and releases its OpenGL context. |
+
+## Sound: Sound, Playing
+
+| Form | Touches | What it does |
+|---|---|---|
+| <code id="fn-sound"><b>sound</b>(Bytes) <i>-&#62;</i> Sound</code> | `read` | A sound from the Bytes of a WAV file: `sound(read_bytes("shot.wav"))`. 8, 16, 24 or 32 bits or float, with one or two channels. Error R004 for anything else, such as MP3. |
+| <code id="fn-tone"><b>tone</b>(Str, Float, Float) <i>-&#62;</i> Sound</code> | `read` | A sound without a file: `tone("square", 660.0, 0.15)` with a wave, its pitch in Hz and its seconds, 60 at most. `"sine"` is soft, `"square"` sharp and `"noise"` has no pitch. It gets softer until its end. |
+| <code id="fn-sound-play">Sound.<b>play</b>(Float) <i>-&#62;</i> Playing</code> | `sound` | Starts the sound and does not wait. The volume 1.0 is as it was recorded, and 10.0 the most. It needs the option `--allow-sound`. Without a device it is no error, and in a test nothing is heard. |
+| <code id="fn-sound-play_loop">Sound.<b>play_loop</b>(Float) <i>-&#62;</i> Playing</code> | `sound` | The same, again and again until `p.stop()`: for music. |
+| <code id="fn-playing-volume">Playing.<b>volume</b>(Float)</code> | `read` | Changes the volume while it plays. |
+| <code id="fn-playing-side">Playing.<b>side</b>(Float)</code> | `read` | From which side it is heard: -1.0 is left, 1.0 is right. |
+| <code id="fn-playing-stop">Playing.<b>stop</b>()</code> | `read` | Ends it. After its end this and all other methods do nothing. |
+| <code id="fn-playing-is_playing">Playing.<b>is_playing</b>() <i>-&#62;</i> Bool</code> | `read` | Tells whether it still plays. |
+| <code id="fn-playing-finish">Playing.<b>finish</b>()</code> | `read` | Waits until its end: `tone("sine", 880.0, 0.3).play(0.5).finish();`. Error R010 for one that repeats. |
 
 ## Records that builtins give back
 
@@ -315,6 +386,9 @@ These are ordinary records with a name.
 | <span id="record-hit">`Hit`</span> | `path: Str, line: Int, text: Str` |
 | <span id="record-out">`Out`</span> | `code: Int, out: Str, err: Str` |
 | <span id="record-resp">`Resp`</span> | `status: Int, body: Str, headers: {Str: Str}` |
+| <span id="record-httprequest">`HttpRequest`</span> | `method: Str, path: Str, body: Str, query: {Str: Str}, headers: {Str: Str}, params: {Str: Str}` |
+| <span id="record-httpresponse">`HttpResponse`</span> | `status: Int, body: Str, headers: {Str: Str}` |
+| <span id="record-htmlnode">`HtmlNode`</span> | `node: Json` |
 
 ## Names from other languages
 

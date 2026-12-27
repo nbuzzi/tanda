@@ -11,6 +11,16 @@ pub struct Attr {
     pub span: Span,
 }
 
+/// How `web_serve` wraps the return value of a route handler.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RouteWrap {
+    None,
+    /// `@page`: `HtmlNode` is wrapped in `http_page`.
+    Page,
+    /// `@action`: `HtmlNode` is wrapped in `http_html(200, render_html(node))`.
+    Action,
+}
+
 /// A validated HTTP route bound to a function in `Program::funcs`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Route {
@@ -18,6 +28,7 @@ pub struct Route {
     pub path: String,
     pub func: u32,
     pub takes_request: bool,
+    pub wrap: RouteWrap,
     pub span: Span,
 }
 

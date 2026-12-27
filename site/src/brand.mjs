@@ -2,4 +2,4 @@
 export const name = "Tanda";
 export const url = "https://tandalang.dev";
 export const repo = "https://github.com/nbuzzi/tanda";
-export const version = "0.2";
+export const version = "0.3";

@@ -7,7 +7,11 @@ use tanda_core::Type;
 
 /// Kinds of values that own memory. Sharing one of these makes a later change copy it.
 pub fn heap(ty: &Type) -> bool {
-    !matches!(ty, Type::Unit | Type::Bool | Type::Int | Type::Float | Type::Range | Type::Ptr | Type::Open(_) | Type::Never)
+    match ty {
+        Type::Unit | Type::Bool | Type::Int | Type::Float | Type::Range | Type::Ptr | Type::Never => false,
+        Type::Open(kind) => kind.is_data(),
+        _ => true,
+    }
 }
 
 #[derive(Default)]

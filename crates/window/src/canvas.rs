@@ -1,8 +1,14 @@
-//! A picture in memory and what can be drawn into it. One rule for every shape: a pixel is painted when its middle lies inside. So
-//! shapes that touch each other neither overlap nor leave a gap, and nothing depends on the processor.
+//! A picture in memory and what can be drawn into it. A pixel on the edge of a shape gets a part of the color: for rectangles, lines and
+//! polygons as much as the area that is inside, and for what is round it follows from the distance to the edge. At whole numbers all edges
+//! are sharp. Images are not smoothed: a pixel shows the one of the image below its middle.
+//!
+//! Nothing here depends on the computer: `+ - * /`, `sqrt` and rounding give the same bits everywhere, and `sin`, `hypot` and others do
+//! not, so they are not used.
 //!
 //! Whatever the numbers are, only pixels inside of the clip are visited. A shape with a NaN, or without a size, paints nothing.
 use crate::{accents, font, Error};
+use font::Mask;
+use std::collections::HashMap;
 use std::ops::Range;
 
 /// The longest side of a picture
@@ -13,6 +19,10 @@ pub const MAX_PIXELS: u64 = 36_000_000;
 pub const MAX_CORNERS: usize = 4096;
 /// Corners further away are moved here. The numbers are still exact enough there.
 const FAR: f64 = 1e9;
+/// The biggest text. One letter is then six times as high as a canvas can be.
+const MAX_TEXT: f64 = 100_000.0;
+/// Letters up to this size are kept, and so many bytes of them
+const KEPT: (f64, usize) = (200.0, 4 << 20);
 
 /// A color. `a` is 255 when nothing shines through.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -141,6 +151,21 @@ fn span(from: f64, to: f64, clip: &Range<usize>) -> Range<usize> {
     first..pixel(to).max(first)
 }
 
+/// The pixels that are touched between two places
+fn touched(from: f64, to: f64, clip: &Range<usize>) -> Range<usize> {
+    if from.is_nan() || to.is_nan() || from >= to {
+        return 0..0;
+    }
+    let inside = |v: f64| v.clamp(clip.start as f64, clip.end as f64) as usize;
+    let first = inside(from.floor());
+    first..inside(to.ceil()).max(first)
+}
+
+/// How much of this pixel lies between two places
+fn cover(pixel: usize, from: f64, to: f64) -> f64 {
+    ((pixel + 1) as f64).min(to) - (pixel as f64).max(from)
+}
+
 /// One color over another. Rounded, so that alpha 255 gives exactly the upper one and alpha 0 the lower one.
 fn over(low: u32, color: Color) -> u32 {
     let a = u32::from(color.a);
@@ -149,18 +174,45 @@ fn over(low: u32, color: Color) -> u32 {
 }
 
 /// What is drawn into. It has no alpha of its own and begins black.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct Canvas {
     width: u32,
     height: u32,
     pixels: Vec<u32>,
     clip: (Range<usize>, Range<usize>),
+    letters: Letters,
+}
+
+/// Two are the same when they show the same.
+impl PartialEq for Canvas {
+    fn eq(&self, other: &Canvas) -> bool {
+        (self.width, self.height, &self.pixels) == (other.width, other.height, &other.pixels)
+    }
+}
+
+/// Letters that were drawn already, by character, size and the part of a pixel where they begin
+#[derive(Default)]
+struct Letters {
+    masks: HashMap<(char, u64, u8), Mask>,
+    bytes: usize,
+}
+
+impl Clone for Letters {
+    fn clone(&self) -> Letters {
+        Letters::default()
+    }
+}
+
+impl std::fmt::Debug for Letters {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} letters", self.masks.len())
+    }
 }
 
 impl Canvas {
     pub fn new(width: u32, height: u32) -> Result<Canvas, Error> {
         let pixels = vec![0; pixels(width, height)?];
-        Ok(Canvas { width, height, pixels, clip: (0..width as usize, 0..height as usize) })
+        Ok(Canvas { width, height, pixels, clip: (0..width as usize, 0..height as usize), letters: Letters::default() })
     }
 
     pub fn width(&self) -> u32 {
@@ -212,14 +264,44 @@ impl Canvas {
         }
     }
 
-    pub fn rect(&mut self, rect: Rect, color: Color) {
-        self.edges(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height, color);
+    /// The same, of which only a part is inside of a shape
+    fn part(&mut self, y: usize, xs: Range<usize>, color: Color, cover: f64) {
+        let a = (f64::from(color.a) * cover.clamp(0.0, 1.0) + 0.5) as u8;
+        self.run(y, xs, Color { a, ..color });
     }
 
-    fn edges(&mut self, left: f64, top: f64, right: f64, bottom: f64, color: Color) {
-        let xs = span(left, right, &self.clip.0);
-        for y in span(top, bottom, &self.clip.1) {
-            self.run(y, xs.clone(), color);
+    pub fn rect(&mut self, rect: Rect, color: Color) {
+        self.round_rect(rect, 0.0, color);
+    }
+
+    /// A rectangle whose corners are quarters of a circle. The radius is at most half of the shorter side.
+    pub fn round_rect(&mut self, rect: Rect, radius: f64, color: Color) {
+        let (left, top, right, bottom) = (rect.x, rect.y, rect.x + rect.width, rect.y + rect.height);
+        if radius.is_nan() {
+            return;
+        }
+        let (xs, ys) = (touched(left, right, &self.clip.0), touched(top, bottom, &self.clip.1));
+        let radius = radius.min(rect.width / 2.0).min(rect.height / 2.0).max(0.0);
+        for y in ys {
+            let high = cover(y, top, bottom);
+            // How far the middle of this row is above or below the straight part of the sides
+            let middle = y as f64 + 0.5;
+            let up = (top + radius - middle).max(middle - (bottom - radius)).max(0.0);
+            let round = if up > 0.0 { radius } else { 0.0 };
+            // The pixels that no corner and no side touches
+            let whole = |v: f64| v.clamp(xs.start as f64, xs.end as f64) as usize;
+            let start = whole((left + round).ceil());
+            let inner = start..whole((right - round).floor()).max(start);
+            self.part(y, inner.clone(), color, high);
+            for x in (xs.start..inner.start).chain(inner.end..xs.end) {
+                let middle = x as f64 + 0.5;
+                let side = (left + round - middle).max(middle - (right - round));
+                let mut full = cover(x, left, right) * high;
+                if round > 0.0 && side > 0.0 {
+                    full = full.min(radius + 0.5 - (side * side + up * up).sqrt());
+                }
+                self.part(y, x..x + 1, color, full);
+            }
         }
     }
 
@@ -227,15 +309,26 @@ impl Canvas {
         if radius.is_nan() || radius <= 0.0 {
             return;
         }
-        for row in span(y - radius, y + radius, &self.clip.1) {
+        let radius = radius.min(FAR);
+        // One that is smaller than a pixel is as faint as it is small.
+        let most = (2.0 * radius).min(1.0);
+        let (near, far) = (radius - 0.5, radius + 0.5);
+        for row in touched(y - far, y + far, &self.clip.1) {
             let up = row as f64 + 0.5 - y;
-            let half = (radius * radius - up * up).sqrt();
-            let xs = span(x - half, x + half, &self.clip.0);
-            self.run(row, xs, color);
+            let half = |reach: f64| if reach > 0.0 { (reach * reach - up * up).max(0.0).sqrt() } else { 0.0 };
+            let xs = touched(x - half(far), x + half(far), &self.clip.0);
+            // Those that are inside with their whole circle around the middle
+            let inner = span(x - half(near), x + half(near), &xs);
+            self.part(row, inner.clone(), color, most);
+            for column in (xs.start..inner.start).chain(inner.end..xs.end) {
+                let side = column as f64 + 0.5 - x;
+                self.part(row, column..column + 1, color, (far - (side * side + up * up).sqrt()).clamp(0.0, 1.0) * most);
+            }
         }
     }
 
-    /// A line from the middle of one pixel to the middle of another, both painted. It is never thinner than one pixel.
+    /// A line from the middle of one pixel to the middle of another, both painted: so whole numbers give sharp lines. It is never thinner
+    /// than one pixel.
     pub fn line(&mut self, from: (f64, f64), to: (f64, f64), width: f64, color: Color) {
         if width.is_nan() {
             return;
@@ -244,7 +337,7 @@ impl Canvas {
         let middle = |(x, y): (f64, f64)| (x + 0.5, y + 0.5);
         let Some(((ax, ay), (bx, by))) = shorten(middle(from), middle(to)) else { return };
         let (dx, dy) = (bx - ax, by - ay);
-        let length = dx.hypot(dy);
+        let length = (dx * dx + dy * dy).sqrt();
         // One that begins where it ends is a square.
         let (dx, dy) = if length > 0.0 { (dx / length * half, dy / length * half) } else { (half, 0.0) };
         self.fill(
@@ -277,27 +370,39 @@ impl Canvas {
         sides.sort_by(|a, b| a.0 .1.total_cmp(&b.0 .1));
         let top = near.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
         let bottom = near.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max);
-        let (mut next, mut active, mut crossings) = (0, vec![], vec![]);
-        for row in span(top, bottom, &self.clip.1) {
-            let y = row as f64 + 0.5;
-            while next < sides.len() && sides[next].0 .1 <= y {
+        let left = near.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+        let right = near.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+        let xs = touched(left, right, &self.clip.0);
+        if xs.is_empty() {
+            return;
+        }
+        let (first, wide) = (xs.start, xs.len());
+        let (mut next, mut active) = (0, vec![]);
+        // How much more of each pixel is inside than of the one before it
+        let mut more = vec![0.0; wide + 1];
+        for row in touched(top, bottom, &self.clip.1) {
+            let (y, end) = (row as f64, (row + 1) as f64);
+            while next < sides.len() && sides[next].0 .1 < end {
                 active.push(sides[next]);
                 next += 1;
             }
             active.retain(|side| side.1 .1 > y);
-            crossings.clear();
-            crossings.extend(active.iter().map(|((ax, ay), (bx, by), down)| (ax + (y - ay) / (by - ay) * (bx - ax), *down)));
-            crossings.sort_by(|a: &(f64, i32), b| a.0.total_cmp(&b.0));
-            let (mut around, mut start) = (0, 0.0);
-            for &(x, down) in &crossings {
-                if around == 0 {
-                    start = x;
-                }
-                around += down;
-                if around == 0 {
-                    self.run(row, span(start, x, &self.clip.0), color);
-                }
+            for &((ax, ay), (bx, by), down) in &active {
+                let (from, to) = (ay.max(y), by.min(end));
+                let at = |y: f64| ax + (y - ay) / (by - ay) * (bx - ax) - first as f64;
+                side(&mut more, at(from), at(to), (to - from) * f64::from(down));
             }
+            let (mut at, mut inside) = (0, 0.0);
+            while at < wide {
+                let start = at;
+                inside += std::mem::take(&mut more[at]);
+                at += 1;
+                while at < wide && more[at] == 0.0 {
+                    at += 1;
+                }
+                self.part(row, first + start..first + at, color, f64::abs(inside));
+            }
+            more[wide] = 0.0;
         }
     }
 
@@ -356,44 +461,79 @@ impl Canvas {
         }
     }
 
-    /// Text with its left upper corner here. `size` is the height of a line, and each letter is half as wide. It is sharpest at 12, 24,
-    /// 36 and so on.
+    /// Text with its left upper corner here. `size` is the height of a line, and below 1 there is nothing to see. It is sharpest when `y`
+    /// is a whole number.
     pub fn text(&mut self, x: f64, y: f64, size: f64, text: &str, color: Color) {
-        if !(x.is_finite() && y.is_finite() && size.is_finite()) || size <= 0.0 {
+        if !(x.is_finite() && y.is_finite()) || !(1.0..=MAX_TEXT).contains(&size) {
             return;
         }
         let (clip_x, clip_y) = (self.clip.0.clone(), self.clip.1.clone());
-        let point = size / font::HEIGHT as f64;
+        let unit = size / font::HEIGHT;
+        // Strokes and marks may go a little over the edges of the cell.
+        let seen = |from: f64, to: f64, clip: &Range<usize>| {
+            to + 2.0 * unit + 2.0 > clip.start as f64 && from - 2.0 * unit - 2.0 < clip.end as f64
+        };
         for (line, letters) in text.split('\n').enumerate() {
             let top = y + line as f64 * size;
-            if top > clip_y.end as f64 {
-                break;
-            }
-            if span(top, top + size, &clip_y).is_empty() {
-                continue;
-            }
-            for (column, c) in cells(letters) {
-                let left = x + column as f64 * size / 2.0;
-                if left > clip_x.end as f64 {
+            if !seen(top, top + size, &clip_y) {
+                if top > clip_y.end as f64 {
                     break;
                 }
-                if span(left, left + size / 2.0, &clip_x).is_empty() {
+                continue;
+            }
+            for (at, c) in cells(letters) {
+                let left = x + at * unit;
+                if !seen(left, left + 9.0 * unit, &clip_x) {
+                    if left > clip_x.end as f64 {
+                        break;
+                    }
                     continue;
                 }
-                for (row, bits) in font::rows(c).into_iter().enumerate() {
-                    let mut at = 0;
-                    while at < font::WIDTH {
-                        let on = |at: usize| at < font::WIDTH - 1 && bits >> (font::WIDTH - 2 - at) & 1 == 1;
-                        let start = at;
-                        while on(at) {
-                            at += 1;
-                        }
-                        if at > start {
-                            let (up, down) = (top + point * row as f64, top + point * (row + 1) as f64);
-                            self.edges(left + point * start as f64, up, left + point * at as f64, down, color);
-                        }
-                        at += 1;
-                    }
+                self.letter(c, left, top, size, color);
+            }
+        }
+    }
+
+    /// One letter that is near the clip
+    fn letter(&mut self, c: char, left: f64, top: f64, size: f64, color: Color) {
+        // It begins at a quarter of a pixel, so there are not too many to keep.
+        let quarter = |v: f64| (v * 4.0 + 0.5).floor() / 4.0;
+        let (left, top) = (quarter(left), quarter(top));
+        let (column, row) = (left.floor(), top.floor());
+        let place = (left - column, top - row);
+        let (column, row) = (column as i64, row as i64);
+        let clip = |clip: &Range<usize>, start: i64| clip.start as i64 - start..clip.end as i64 - start;
+        let (xs, ys) = (clip(&self.clip.0, column), clip(&self.clip.1, row));
+        let drawn;
+        let mask = if size <= KEPT.0 {
+            let key = (c, size.to_bits(), (place.0 * 16.0 + place.1 * 4.0) as u8);
+            if !self.letters.masks.contains_key(&key) {
+                let mask = Mask::new(c, size, place, (-1000..1000, -1000..1000));
+                // Some more for what the table needs itself
+                let bytes = mask.full.len() + 100;
+                if self.letters.bytes + bytes > KEPT.1 {
+                    self.letters = Letters::default();
+                }
+                self.letters.bytes += bytes;
+                self.letters.masks.insert(key, mask);
+            }
+            &self.letters.masks[&key]
+        } else {
+            drawn = Mask::new(c, size, place, (xs.clone(), ys.clone()));
+            &drawn
+        };
+        let wide = (mask.xs.end - mask.xs.start) as usize;
+        let xs = mask.xs.start.max(xs.start)..mask.xs.end.min(xs.end);
+        if wide == 0 || xs.is_empty() {
+            return;
+        }
+        for (y, full) in mask.ys.clone().zip(mask.full.chunks_exact(wide)).filter(|(y, _)| ys.contains(y)) {
+            let start = (y + row) as usize * self.width as usize;
+            let pixels = &mut self.pixels[start + (xs.start + column) as usize..start + (xs.end + column) as usize];
+            for (pixel, full) in pixels.iter_mut().zip(&full[(xs.start - mask.xs.start) as usize..]) {
+                match (u32::from(*full) * u32::from(color.a) + 127) / 255 {
+                    0 => {}
+                    a => *pixel = over(*pixel, Color { a: a as u8, ..color }),
                 }
             }
         }
@@ -405,14 +545,17 @@ pub fn text_size(size: f64, text: &str) -> (f64, f64) {
     if !size.is_finite() || size <= 0.0 {
         return (0.0, 0.0);
     }
-    let widest = text.split('\n').map(|line| cells(line).last().map_or(0, |(column, _)| column + 1)).max().unwrap_or(0);
-    (widest as f64 * size / 2.0, text.split('\n').count() as f64 * size)
+    let width = |line| cells(line).last().map_or(0.0, |(at, c)| at + font::advance(c));
+    let widest = text.split('\n').map(width).fold(0.0, f64::max);
+    (widest * size / font::HEIGHT, text.split('\n').count() as f64 * size)
 }
 
-/// The characters of a line with the column of each. A letter and a mark that follows it are one character.
-fn cells(line: &str) -> impl Iterator<Item = (usize, char)> + '_ {
+/// The characters of a line and where each begins, in units of the font. A letter and a mark that follows it are one character.
+fn cells(line: &str) -> impl Iterator<Item = (f64, char)> + '_ {
+    /// Tabs go to the next multiple of this.
+    const TAB: f64 = 24.0;
     let mut letters = line.chars().peekable();
-    let mut column = 0;
+    let mut at = 0.0;
     std::iter::from_fn(move || loop {
         let mut c = letters.next()?;
         while let Some(whole) = letters.peek().and_then(|mark| accents::join(c, *mark)) {
@@ -420,14 +563,46 @@ fn cells(line: &str) -> impl Iterator<Item = (usize, char)> + '_ {
             c = whole;
         }
         match c {
-            '\t' => column = (column / 4 + 1) * 4,
+            '\t' => at = ((at / TAB).floor() + 1.0) * TAB,
             c if c.is_control() || ('\u{300}'..='\u{36f}').contains(&c) => {}
             c => {
-                column += 1;
-                return Some((column - 1, c));
+                let start = at;
+                at += font::advance(c);
+                return Some((start, c));
             }
         }
     })
+}
+
+/// A piece of the side of a shape inside of one row. Right of it `height` more is inside, and of the pixels that it goes through a part.
+fn side(more: &mut [f64], a: f64, b: f64, height: f64) {
+    let (mut left, mut right, end) = (a.min(b), a.max(b), (more.len() - 1) as f64);
+    if left >= end {
+        return;
+    }
+    if right <= 0.0 {
+        more[0] += height;
+        return;
+    }
+    let along = right - left;
+    let part = |from: f64, to: f64| if along > 0.0 { (to - from) / along * height } else { height };
+    if left < 0.0 {
+        more[0] += part(left, 0.0);
+        left = 0.0;
+    }
+    right = right.min(end);
+    let mut at = left as usize;
+    loop {
+        let (from, to) = (left.max(at as f64), right.min((at + 1) as f64));
+        let here = part(from, to);
+        let empty = (from + to) / 2.0 - at as f64;
+        more[at] += here * (1.0 - empty);
+        more[at + 1] += here * empty;
+        at += 1;
+        if at as f64 >= right {
+            return;
+        }
+    }
 }
 
 type Point = (f64, f64);

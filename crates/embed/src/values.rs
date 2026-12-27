@@ -153,7 +153,7 @@ impl Checker<'_> {
             | (Value::Ptr(_), Type::Ptr)
             | (Value::None, Type::Option(_)) => Ok(()),
             // The host looks up what it refers to, and knows its own only.
-            (Value::Open(kind, _), Type::Open(of)) if kind == of => Ok(()),
+            (Value::Open(kind, _) | Value::Data(kind, _), Type::Open(of)) if kind == of => Ok(()),
             (Value::List(items), Type::List(ty)) => {
                 clock::values(items.len());
                 for (i, value) in items.iter().enumerate() {
@@ -321,7 +321,7 @@ fn kind(value: &Value) -> &'static str {
         Value::Str(_) => "Str",
         Value::Bytes(_) => "Bytes",
         Value::Ptr(_) => "a Ptr",
-        Value::Open(kind, _) => kind.name(),
+        Value::Open(kind, _) | Value::Data(kind, _) => kind.name(),
         Value::Range(..) => "a range",
         Value::List(_) => "a list",
         Value::Map(_) => "a map",
@@ -392,5 +392,8 @@ impl Host for Checked<'_> {
     }
     fn print(&self, line: &str) {
         self.host.print(line)
+    }
+    fn going(&self) -> Result<(), Error> {
+        self.host.going()
     }
 }

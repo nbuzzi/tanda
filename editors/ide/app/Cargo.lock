@@ -3352,7 +3352,7 @@ dependencies = [
 
 [[package]]
 name = "tanda-check"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "tanda-core",
  "tanda-std",
@@ -3360,7 +3360,7 @@ dependencies = [
 
 [[package]]
 name = "tanda-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "foldhash 0.2.0",
  "indexmap 2.15.0",
@@ -3369,7 +3369,7 @@ dependencies = [
 
 [[package]]
 name = "tanda-ffi"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "libc",
  "tanda-core",
@@ -3378,7 +3378,7 @@ dependencies = [
 
 [[package]]
 name = "tanda-host"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "dunce",
  "globset",
@@ -3391,6 +3391,8 @@ dependencies = [
  "socket2",
  "tanda-core",
  "tanda-ffi",
+ "tanda-sound",
+ "tanda-window",
  "ureq",
  "url",
  "windows-sys 0.59.0",
@@ -3399,7 +3401,7 @@ dependencies = [
 
 [[package]]
 name = "tanda-ide"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "dunce",
  "getrandom 0.4.4",
@@ -3426,7 +3428,7 @@ dependencies = [
 
 [[package]]
 name = "tanda-ide-app"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ctrlc",
  "dunce",
@@ -3443,7 +3445,7 @@ dependencies = [
 
 [[package]]
 name = "tanda-lsp"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde_json",
  "tanda-check",
@@ -3452,8 +3454,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tanda-sound"
+version = "0.3.0"
+dependencies = [
+ "windows-sys 0.59.0",
+]
+
+[[package]]
 name = "tanda-std"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "indexmap 2.15.0",
@@ -3468,17 +3477,29 @@ dependencies = [
 
 [[package]]
 name = "tanda-syntax"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "tanda-core",
 ]
 
 [[package]]
 name = "tanda-vm"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "tanda-core",
  "tanda-std",
+ "tanda-web",
+]
+
+[[package]]
+name = "tanda-web"
+version = "0.3.0"
+
+[[package]]
+name = "tanda-window"
+version = "0.3.0"
+dependencies = [
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

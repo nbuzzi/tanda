@@ -21,6 +21,11 @@ pub enum Command {
     Mcp,
     Lsp,
     Dap(Option<PathBuf>),
+    Wasm {
+        file: PathBuf,
+        out: PathBuf,
+        runtime: Option<PathBuf>,
+    },
     /// Not in the help: programs with the page of the IDE start it, not people.
     IdeServer,
     Help,
@@ -41,6 +46,8 @@ pub struct Settings {
     pub listen: Grant,
     pub env: Grant,
     pub lib: Grant,
+    pub window: bool,
+    pub sound: bool,
     pub plan: bool,
     pub json: bool,
     pub all: bool,
@@ -69,6 +76,8 @@ impl Default for Settings {
             listen: None,
             env: None,
             lib: None,
+            window: false,
+            sound: false,
             plan: false,
             json: false,
             all: false,
@@ -82,7 +91,7 @@ impl Default for Settings {
     }
 }
 
-const COMMANDS: &[&str] = &["check", "test", "plan", "undo", "guide", "builtins", "mcp", "lsp", "dap", "ide-server", "help"];
+const COMMANDS: &[&str] = &["check", "test", "plan", "undo", "guide", "builtins", "mcp", "lsp", "dap", "wasm", "ide-server", "help"];
 const OPTIONS: &[&str] = &[
     "--root",
     "--allow-read",
@@ -93,6 +102,8 @@ const OPTIONS: &[&str] = &[
     "--allow-listen",
     "--allow-env",
     "--allow-lib",
+    "--allow-window",
+    "--allow-sound",
     "--plan",
     "--json",
     "--all",
@@ -100,6 +111,9 @@ const OPTIONS: &[&str] = &[
     "--seconds",
     "--steps",
     "--ide",
+    "-o",
+    "--out",
+    "--runtime",
     "--help",
     "--version",
 ];
@@ -117,6 +131,7 @@ tanda builtins [WORD]  the functions and methods
 tanda mcp              serve the tools 'tanda' and 'tanda_undo' over stdio; --ide adds a look at what the IDE has open
 tanda lsp              serve an editor over stdio (Language Server Protocol)
 tanda dap [FILE]       serve a debugger over stdio (Debug Adapter Protocol)
+tanda wasm FILE -o DIR bundle FILE with the WebAssembly browser runtime (--runtime PATH)
 
 A program reads and writes inside the project folder and nothing else, unless you say so:
   --root DIR           the project folder (default: this one)
@@ -126,6 +141,8 @@ A program reads and writes inside the project folder and nothing else, unless yo
   --allow-env[=names]  environment variables --allow-lib[=names] call libraries of the system:
                                              allowing a library is allowing everything
   --allow-listen[=80]  wait for connections: 80 is only for this computer, 0.0.0.0:80 for all who reach it
+  --allow-window       open windows; a game also takes --seconds 0
+  --allow-sound        play sound
 Other options:
   --json               the result as one JSON object
   --all                do not cut long results
@@ -139,6 +156,8 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
     let mut set = Settings::default();
     let mut words: Vec<String> = vec![];
     let mut code: Option<String> = None;
+    let mut out_dir: Option<PathBuf> = None;
+    let mut runtime: Option<PathBuf> = None;
     let mut open_grant: Option<String> = None;
 
     while let Some(arg) = args.next() {
@@ -166,6 +185,8 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
         };
         match name.as_str() {
             "--root" => set.root = needs("a folder")?.into(),
+            "-o" | "--out" => out_dir = Some(needs("an output folder")?.into()),
+            "--runtime" => runtime = Some(needs("a .wasm runtime file")?.into()),
             "--allow-read" => set.read.push(needs("a folder")?.into()),
             "--allow-write" => set.write.push(needs("a folder")?.into()),
             "--seconds" => {
@@ -206,6 +227,8 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
             }
             _ if value.is_some() && OPTIONS.contains(&name.as_str()) => return Err(format!("{name} takes no value")),
             "--read-only" => set.read_only = true,
+            "--allow-window" => set.window = true,
+            "--allow-sound" => set.sound = true,
             "--plan" => set.plan = true,
             "--json" => set.json = true,
             "--all" => set.all = true,
@@ -227,7 +250,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
         _ => "run".into(),
     };
     let takes = match command.as_str() {
-        "run" | "check" | "plan" | "builtins" | "dap" => 1,
+        "run" | "check" | "plan" | "builtins" | "dap" | "wasm" => 1,
         // After an option without names it is probably one of them: `--allow-exec git a.tanda` must not allow everything.
         "test" if open_grant.is_none() || words.iter().all(|word| word.ends_with(".tanda")) => usize::MAX,
         "test" => 1,
@@ -269,6 +292,11 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
         "mcp" => Command::Mcp,
         "lsp" => Command::Lsp,
         "dap" => Command::Dap(word.map(PathBuf::from)),
+        "wasm" => {
+            let file = word.map(PathBuf::from).ok_or("tanda wasm needs a FILE")?;
+            let out = out_dir.take().ok_or("tanda wasm needs -o DIR")?;
+            Command::Wasm { file, out, runtime: runtime.take() }
+        }
         "ide-server" => Command::IdeServer,
         _ => Command::Help,
     };
@@ -292,6 +320,9 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
     }
     if set.ide && command != Command::Mcp {
         return Err("--ide goes with: tanda mcp --ide".into());
+    }
+    if (out_dir.is_some() || runtime.is_some()) && !matches!(command, Command::Wasm { .. }) {
+        return Err("-o and --runtime go with: tanda wasm FILE -o DIR".into());
     }
     Ok((command, set))
 }
@@ -360,6 +391,8 @@ mod tests {
         assert_eq!(set(&["a"]).exec, None);
         assert_eq!(set(&["--allow-exec", "a"]).exec, Some(vec![]));
         assert_eq!(set(&["--allow-exec=git, cargo", "--allow-exec=npm", "a"]).exec, Some(vec!["git".into(), "cargo".into(), "npm".into()]));
+        assert!(set(&["--allow-window", "a"]).window && !set(&["a"]).window);
+        assert!(set(&["--allow-sound", "a"]).sound && !set(&["--allow-window", "a"]).sound);
         // Everything stays everything, in both orders
         assert_eq!(set(&["--allow-net", "--allow-net=x.org", "a"]).net, Some(vec![]));
         assert_eq!(set(&["--allow-net=x.org", "--allow-net", "a"]).net, Some(vec![]));
@@ -391,6 +424,8 @@ mod tests {
             (&["--allow-lib=", "a"], "needs names"),
             (&["--jsno", "a"], "did you mean --json?"),
             (&["--json=1", "a"], "takes no value"),
+            (&["--allow-window=a", "a"], "takes no value"),
+            (&["--allow-sound=a", "a"], "takes no value"),
             (&["--seconds", "-1", "a"], "from 0"),
             (&["--seconds", "18446744073709551616", "a"], "from 0"),
             (&["--seconds"], "needs a number"),

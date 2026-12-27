@@ -240,6 +240,19 @@ pub enum Op {
         d: R,
         addr: R,
     },
+    WsRecv {
+        d: R,
+        ws: R,
+    },
+    WsSend {
+        d: R,
+        ws: R,
+        msg: R,
+    },
+    WsClose {
+        d: R,
+        ws: R,
+    },
     ServiceRun {
         d: R,
         name: R,
@@ -599,6 +612,7 @@ pub struct CompiledRoute {
     pub path: String,
     pub func: u32,
     pub takes_request: bool,
+    pub wrap: tanda_core::hir::RouteWrap,
 }
 
 /// One place where the debugger can pause (`Op::Stop(index)`).
@@ -679,6 +693,8 @@ impl Code {
                 CallValue { d, f, .. } => d.max(f),
                 ParMap { d, list, f } => d.max(list).max(f),
                 WebServe { d, addr } => d.max(addr),
+                WsRecv { d, ws } | WsClose { d, ws } => d.max(ws),
+                WsSend { d, ws, msg } => d.max(ws).max(msg),
                 ServiceRun { d, name, tick } => d.max(name).max(tick),
                 Field { d, a, .. } => d.max(a),
                 Index { d, a, i } | ItemField { d, a, i, .. } => d.max(a).max(i),

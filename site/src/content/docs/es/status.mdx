@@ -1,14 +1,16 @@
 ---
 title: Estado
-description: Qué tiene Tanda 0.2, qué no tiene y qué puede cambiar todavía.
+description: Qué tiene Tanda 0.3, qué no tiene y qué puede cambiar todavía.
 ---
 
 Después de esta página podés decidir si Tanda está listo para lo que querés hacer.
 
-**Esta es la versión 0.2, una versión temprana.** Sirve para probarla, para programas que mirás antes de ejecutar y para encontrar qué tiene mal. No construyas encima algo que tenga que seguir funcionando durante años.
+**Esta es la versión 0.3, una versión temprana.** Sirve para probarla, para programas que mirás antes de ejecutar y para encontrar qué tiene mal. No construyas encima algo que tenga que seguir funcionando durante años.
 
 ## Qué hay
 
+- Rutas REST y WebSocket con anotaciones, páginas renderizadas en el servidor con actualizaciones parciales y WebAssembly en el navegador.
+- Canvas 2D en Windows y X11, audio en Windows y en sistemas compatibles con PulseAudio, y OpenGL 3D en Windows.
 - El lenguaje de la [referencia](/es/syntax/): el parser, el verificador y la máquina que ejecuta los programas.
 - El comando `tanda`: ejecutar, `check`, `plan`, `test`, `undo`, `builtins`, `guide`.
 - Un [servidor MCP](/es/mcp/), para que un agente lo use como herramienta.
@@ -21,7 +23,7 @@ Después de esta página podés decidir si Tanda está listo para lo que querés
 - **Uso.** Es nuevo, y todavía no lo pusieron a prueba proyectos reales. Esperá errores.
 - **Una auditoría.** Nadie de afuera revisó los límites sobre archivos y programas. No los uses como única pared entre código hostil y tu máquina.
 - **Paquetes.** Un programa puede usar otros archivos de su proyecto, y nada de afuera.
-- **Un playground** en el navegador, un language server y plugins para editores. En el repositorio hay una gramática para los colores de la sintaxis.
+- **Cobertura de editores.** Faltan más integraciones con editores.
 
 ## Qué puede cambiar
 

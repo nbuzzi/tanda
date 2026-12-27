@@ -1559,7 +1559,7 @@ fn does_the_same(program: &Program, seed: u64) -> Option<Result<Value, Error>> {
     for fewer in [1, 1 + seed % steps.max(1)] {
         if let Some(most) = steps.checked_sub(fewer) {
             let (stopped, _) = both(&Limits { steps: most, ..free.clone() })?;
-            assert_eq!(stopped.unwrap_err().msg, format!("more than {most} steps"), "seed {seed}\n{}", text_of(&program));
+            assert_eq!(stopped.unwrap_err().msg, format!("more than {most} steps"), "seed {seed}\n{}", text_of(program));
         }
     }
     Some(result)
