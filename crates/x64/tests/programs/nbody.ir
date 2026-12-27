@@ -1,0 +1,174 @@
+; The loop over all pairs of nbody.tanda: bodies[i] and bodies[j] are read whole, six fields are changed one after another
+layout l0 56 { float @0 float @8 float @16 float @24 float @32 float @40 float @48 }
+block k0 list l0
+site 0 0 0 f0
+export f0
+
+func f0 "nbody" (int, ptr) -> (int, ptr) {
+b0(v0: int, v1: ptr):
+  v2 = int 0
+  v3 = int 1
+  v4 = float 0x3f847ae147ae147b
+  jump b1(v2, v1)
+b1(v5: int, v6: ptr):
+  v7 = lt v5, v0
+  br v7, b2, b20
+b2:
+  v8 = step 1
+  br v8, b21, b3
+b3:
+  jump b4(v2, v6)
+b4(v9: int, v10: ptr):
+  v11 = load.int v10 + 16
+  v12 = lt v9, v11
+  br v12, b5, b14(v2)
+b5:
+  v13 = step 1
+  br v13, b22, b6
+b6:
+  v14 = add v9, v3
+  jump b7(v14, v10)
+b7(v15: int, v16: ptr):
+  v17 = load.int v16 + 16
+  v18 = lt v15, v17
+  br v18, b8, b13
+b8:
+  v19 = step 1
+  br v19, b23, b9
+b9:
+  v20 = ult v9, v17
+  br v20, b10, b24(v9, v17)
+b10:
+  v21 = item v16, v9, 56 + 32
+  v22 = load.float v21 + 0
+  v23 = load.float v21 + 8
+  v24 = load.float v21 + 16
+  v25 = load.float v21 + 24
+  v26 = load.float v21 + 32
+  v27 = load.float v21 + 40
+  v28 = load.float v21 + 48
+  v29 = item v16, v15, 56 + 32
+  v30 = load.float v29 + 0
+  v31 = load.float v29 + 8
+  v32 = load.float v29 + 16
+  v33 = load.float v29 + 24
+  v34 = load.float v29 + 32
+  v35 = load.float v29 + 40
+  v36 = load.float v29 + 48
+  v37 = fsub v22, v30
+  v38 = fsub v23, v31
+  v39 = fsub v24, v32
+  v40 = fmul v37, v37
+  v41 = fmul v38, v38
+  v42 = fmul v39, v39
+  v43 = fadd v40, v41
+  v44 = fadd v43, v42
+  v45 = fsqrt v44
+  v46 = fmul v44, v45
+  v47 = fdiv v4, v46
+  v48 = load.int v16 + 0
+  v49 = eq v48, v3
+  br v49, b12(v16), b11
+b11 cold:
+  v50 = rt list_own(v16)
+  jump b12(v50)
+b12(v51: ptr):
+  v52 = item v51, v9, 56 + 32
+  v53 = load.float v52 + 24
+  v54 = fmul v37, v36
+  v55 = fmul v54, v47
+  v56 = fsub v53, v55
+  store.float v52 + 24, v56
+  v57 = item v51, v9, 56 + 32
+  v58 = load.float v57 + 32
+  v59 = fmul v38, v36
+  v60 = fmul v59, v47
+  v61 = fsub v58, v60
+  store.float v57 + 32, v61
+  v62 = item v51, v9, 56 + 32
+  v63 = load.float v62 + 40
+  v64 = fmul v39, v36
+  v65 = fmul v64, v47
+  v66 = fsub v63, v65
+  store.float v62 + 40, v66
+  v67 = item v51, v15, 56 + 32
+  v68 = load.float v67 + 24
+  v69 = fmul v37, v28
+  v70 = fmul v69, v47
+  v71 = fadd v68, v70
+  store.float v67 + 24, v71
+  v72 = item v51, v15, 56 + 32
+  v73 = load.float v72 + 32
+  v74 = fmul v38, v28
+  v75 = fmul v74, v47
+  v76 = fadd v73, v75
+  store.float v72 + 32, v76
+  v77 = item v51, v15, 56 + 32
+  v78 = load.float v77 + 40
+  v79 = fmul v39, v28
+  v80 = fmul v79, v47
+  v81 = fadd v78, v80
+  store.float v77 + 40, v81
+  v82 = add v15, v3
+  jump b7(v82, v51)
+b13:
+  jump b4(v14, v16)
+b14(v83: int):
+  v84 = lt v83, v11
+  br v84, b15, b19
+b15:
+  v85 = step 1
+  br v85, b25, b16
+b16:
+  v86 = ult v83, v11
+  br v86, b17, b24(v83, v11)
+b17:
+  v87 = item v10, v83, 56 + 32
+  v88 = load.float v87 + 0
+  v89 = load.float v87 + 24
+  v90 = fmul v4, v89
+  v91 = fadd v88, v90
+  store.float v87 + 0, v91
+  v92 = load.float v87 + 8
+  v93 = load.float v87 + 32
+  v94 = fmul v4, v93
+  v95 = fadd v92, v94
+  store.float v87 + 8, v95
+  v96 = load.float v87 + 16
+  v97 = load.float v87 + 40
+  v98 = fmul v4, v97
+  v99 = fadd v96, v98
+  store.float v87 + 16, v99
+  v100 = add v83, v3
+  jump b14(v100)
+b18:
+  trap
+b19:
+  v101 = add v5, v3
+  jump b1(v101, v10)
+b20:
+  ret v2, v6
+b21 cold:
+  v102 = rt look(v3, v2)
+  v103 = eq v102, v2
+  br v103, b3, b26(v6)
+b22 cold:
+  v104 = rt look(v3, v2)
+  v105 = eq v104, v2
+  br v105, b6, b26(v10)
+b23 cold:
+  v106 = rt look(v3, v2)
+  v107 = eq v106, v2
+  br v107, b9, b26(v16)
+b24(v108: int, v109: int) cold:
+  v110 = rt fail_index(v108, v109, v2)
+  jump b26(v10)
+b25 cold:
+  v111 = rt look(v3, v2)
+  v112 = eq v111, v2
+  br v112, b16, b26(v10)
+b26(v113: ptr) cold:
+  release v113
+  v114 = null
+  ret v3, v114
+}

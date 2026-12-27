@@ -1,0 +1,42 @@
+2026-12-23, Intel(R) Xeon(R) Processor, load before 0.30
+
+-- calls.asm: fib(32), for one call; 20 million turns of a loop, for one turn
+fib_bare                 1.20 ns
+fib_overflow             1.04 ns
+fib_register             1.23 ns
+fib_memory               1.20 ns
+fib_carry                1.51 ns
+fib_steps                1.29 ns
+fib_depth_memory         2.72 ns
+fib_depth_register       1.58 ns
+loop_none                6.08 ns
+loop_memory              6.08 ns
+loop_register            6.01 ns
+loop_batches             6.01 ns
+loop_none_tight          0.80 ns
+loop_memory_tight        0.79 ns
+loop_register_tight      0.81 ns
+loop_batches_tight       0.80 ns
+
+-- read two fields of each record of a list, 200,000 records
+flat in the list                                0.77 ns
+a pointer to each record                        1.85 ns
+tagged values behind pointers                   4.36 ns
+-- make the list of records
+flat in the list                                1.09 ns
+a pointer to each record                       20.67 ns
+-- share a value and let it go again
+plain count                                     0.57 ns
+atomic count                                   12.72 ns
+-- sort a list of 200,000 records by a field, moving records of this many bytes
+8 bytes                                        16.58 ns
+8 bytes, positions first                       25.24 ns
+32 bytes                                       53.06 ns
+32 bytes, positions first                      30.10 ns
+128 bytes                                     169.48 ns
+128 bytes, positions first                     45.20 ns
+256 bytes                                     452.12 ns
+256 bytes, positions first                    116.52 ns
+-- pass a record of whole numbers through a call that is not inlined and add a field
+four numbers in registers                       0.51 ns
+made on the heap and passed by a pointer       11.16 ns

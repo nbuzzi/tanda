@@ -14,6 +14,7 @@ tanda-core.workspace = true
 tanda-syntax.workspace = true
 tanda-check.workspace = true
 tanda-vm.workspace = true
+tanda-native.workspace = true
 tanda-std.workspace = true
 tanda-host.workspace = true
 tanda-lsp.workspace = true

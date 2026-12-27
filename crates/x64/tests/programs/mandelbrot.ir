@@ -1,0 +1,122 @@
+; fn steps(cr, ci) and the two loops around it, over a square with `size` points on a side
+site 0 0 0 f0
+export f0
+
+func f0 "all" (int) -> (int, int) {
+b0(v0: int):
+  v1 = int 0
+  v2 = int 1
+  jump b1(v1, v1)
+b1(v3: int, v4: int):
+  v5 = lt v3, v0
+  br v5, b2, b13
+b2:
+  v6 = step 1
+  br v6, b14, b3
+b3:
+  jump b4(v1, v4)
+b4(v7: int, v8: int):
+  v9 = lt v7, v0
+  br v9, b5, b12
+b5:
+  v10 = step 1
+  br v10, b15, b6
+b6:
+  v11 = float 0x4008000000000000
+  v12 = tofloat v7
+  v13 = fmul v11, v12
+  v14 = tofloat v0
+  v15 = fdiv v13, v14
+  v16 = float 0x4000000000000000
+  v17 = fsub v15, v16
+  v18 = tofloat v3
+  v19 = fmul v16, v18
+  v20 = fdiv v19, v14
+  v21 = float 0x3ff0000000000000
+  v22 = fsub v20, v21
+  v23 = step 1
+  br v23, b16, b7
+b7:
+  v24 = enter
+  br v24, b17, b8
+b8:
+  v25, v26 = call f1(v17, v22)
+  leave
+  v27 = eq v25, v1
+  br v27, b9, b19
+b9:
+  v28, v29 = add.over v8, v26
+  br v29, b18(v8, v26), b10
+b10:
+  v30 = add v7, v2
+  jump b4(v30, v28)
+b11:
+  trap
+b12:
+  v31 = add v3, v2
+  jump b1(v31, v8)
+b13:
+  ret v1, v4
+b14 cold:
+  v32 = rt look(v2, v1)
+  v33 = eq v32, v1
+  br v33, b3, b19
+b15 cold:
+  v34 = rt look(v2, v1)
+  v35 = eq v34, v1
+  br v35, b6, b19
+b16 cold:
+  v36 = rt look(v2, v1)
+  v37 = eq v36, v1
+  br v37, b7, b19
+b17 cold:
+  leave
+  v38 = rt too_deep(v1)
+  jump b19
+b18(v39: int, v40: int) cold:
+  v41 = rt fail_int(v1, v39, v40, v1)
+  jump b19
+b19 cold:
+  ret v2, v1
+}
+
+func f1 "steps" (float, float) -> (int, int) {
+b0(v0: float, v1: float):
+  v2 = float 0x0
+  v3 = int 0
+  v4 = int 1
+  v5 = int 100
+  jump b1(v3, v2, v2)
+b1(v6: int, v7: float, v8: float):
+  v9 = lt v6, v5
+  br v9, b2, b6
+b2:
+  v10 = step 1
+  br v10, b7, b3
+b3:
+  v11 = fmul v7, v7
+  v12 = fmul v8, v8
+  v13 = fadd v11, v12
+  v14 = float 0x4010000000000000
+  v15 = fgt v13, v14
+  br v15, b4, b5
+b4:
+  ret v3, v6
+b5:
+  v16 = float 0x4000000000000000
+  v17 = fmul v16, v7
+  v18 = fmul v17, v8
+  v19 = fadd v18, v1
+  v20 = fsub v11, v12
+  v21 = fadd v20, v0
+  v22 = add v6, v4
+  jump b1(v22, v21, v19)
+b6:
+  ret v3, v5
+b7 cold:
+  v23 = rt look(v4, v3)
+  v24 = eq v23, v3
+  br v24, b3, b8
+b8 cold:
+  ret v4, v3
+}

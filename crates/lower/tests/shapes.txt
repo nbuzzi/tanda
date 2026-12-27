@@ -1,0 +1,414 @@
+=== a number that may not fit
+fn next(n: Int) -> Int { n + 1 }
+next(1)
+---
+func f0 "main" () -> (int, int) {
+b0:
+  v0 = int 1
+  v1 = step 1
+  br v1, b1, b4
+b1 cold:
+  v2 = int 1
+  v3 = int 0
+  v4 = rt look(v2, v3)
+  v5 = int 0
+  v6 = ne v4, v5
+  br v6, b2, b3
+b2 cold:
+  v7 = int 1
+  v8 = int 0
+  ret v7, v8
+b3 cold:
+  jump b4
+b4:
+  v9 = enter
+  br v9, b5, b6
+b5 cold:
+  leave
+  v10 = int 0
+  v11 = rt too_deep(v10)
+  jump b2
+b6:
+  v12, v13 = call f1(v0)
+  leave
+  v14 = int 0
+  v15 = ne v12, v14
+  br v15, b2, b7
+b7:
+  v16 = int 0
+  ret v16, v13
+}
+func f1 "next" (int) -> (int, int) {
+b0(v0: int):
+  v1 = int 1
+  v2, v3 = add.over v0, v1
+  br v3, b1, b2
+b1 cold:
+  v4 = int 0
+  v5 = int 1
+  v6 = int 1
+  v7 = rt fail_int(v4, v0, v5, v6)
+  v8 = int 1
+  v9 = int 0
+  ret v8, v9
+b2:
+  v10 = int 0
+  ret v10, v2
+}
+=== a text is handed over at its last read, and given back where it is not read
+fn pick(a: Str, first: Bool) -> [Str] { if first { [a] } else { [] } }
+pick("a", true)
+---
+func f0 "main" () -> (int, ptr) {
+b0:
+  v0 = static s0
+  v1 = bool 1
+  v2 = step 1
+  br v2, b1, b4
+b1 cold:
+  v3 = int 1
+  v4 = int 0
+  v5 = rt look(v3, v4)
+  v6 = int 0
+  v7 = ne v5, v6
+  br v7, b2, b3
+b2 cold:
+  v8 = int 1
+  v9 = null
+  ret v8, v9
+b3 cold:
+  jump b4
+b4:
+  v10 = enter
+  br v10, b5, b6
+b5 cold:
+  leave
+  v11 = int 0
+  v12 = rt too_deep(v11)
+  jump b2
+b6:
+  v13, v14 = call f1(v0, v1)
+  leave
+  v15 = int 0
+  v16 = ne v13, v15
+  br v16, b2, b7
+b7:
+  v17 = int 0
+  ret v17, v14
+}
+func f1 "pick" (ptr, bool) -> (int, ptr) {
+b0(v0: ptr, v1: bool):
+  br v1, b1, b2
+b1:
+  v2 = int 1
+  v3 = int 1
+  v4 = rt list_new(v3, v2)
+  v5 = null
+  v6 = int 0
+  v7 = item v4, v6, 8 + 32
+  store.ptr v7 + 0, v0
+  v8 = int 1
+  store.int v4 + 16, v8
+  jump b3(v4, v5)
+b2:
+  v9 = int 0
+  v10 = int 1
+  v11 = rt list_new(v10, v9)
+  jump b3(v11, v0)
+b3(v12: ptr, v13: ptr):
+  release v13
+  v14 = int 0
+  ret v14, v12
+}
+=== an item of a list, and a field in a list that changes
+struct P { name: Str, size: Int }
+fn grow(ps: [P], i: Int) -> [P] { let mut qs = ps; qs[i].size += 1; qs }
+grow([], 0)
+---
+func f0 "main" () -> (int, ptr) {
+b0:
+  v0 = int 0
+  v1 = int 1
+  v2 = rt list_new(v1, v0)
+  v3 = int 0
+  v4 = step 1
+  br v4, b1, b5
+b1 cold:
+  v5 = int 1
+  v6 = int 0
+  v7 = rt look(v5, v6)
+  v8 = int 0
+  v9 = ne v7, v8
+  br v9, b3, b4
+b2 cold:
+  v10 = int 1
+  v11 = null
+  ret v10, v11
+b3 cold:
+  release v2
+  jump b2
+b4 cold:
+  jump b5
+b5:
+  v12 = enter
+  br v12, b6, b7
+b6 cold:
+  leave
+  v13 = int 0
+  v14 = rt too_deep(v13)
+  jump b3
+b7:
+  v15, v16 = call f1(v2, v3)
+  leave
+  v17 = int 0
+  v18 = ne v15, v17
+  br v18, b2, b8
+b8:
+  v19 = int 0
+  ret v19, v16
+}
+func f1 "grow" (ptr, int) -> (int, ptr) {
+b0(v0: ptr, v1: int):
+  v2 = int 1
+  v3 = load.int v0 + 16
+  v4 = ult v1, v3
+  br v4, b5(v1), b1
+b1 cold:
+  v5 = add v1, v3
+  v6 = ult v5, v3
+  v7 = not v6
+  br v7, b2, b4
+b2 cold:
+  v8 = int 1
+  v9 = rt fail_index(v1, v3, v8)
+  release v0
+  jump b3
+b3 cold:
+  v10 = int 1
+  v11 = null
+  ret v10, v11
+b4 cold:
+  jump b5(v5)
+b5(v12: int):
+  v13 = load.int v0 + 0
+  v14 = int 1
+  v15 = eq v13, v14
+  br v15, b7(v0), b6
+b6 cold:
+  v16 = rt list_own(v0)
+  jump b7(v16)
+b7(v17: ptr):
+  v18 = item v17, v12, 16 + 32
+  v19 = load.int v18 + 8
+  v20, v21 = add.over v19, v2
+  br v21, b8, b9
+b8 cold:
+  v22 = int 0
+  v23 = int 1
+  v24 = rt fail_int(v22, v19, v2, v23)
+  release v17
+  jump b3
+b9:
+  v25 = item v17, v12, 16 + 32
+  store.int v25 + 8, v20
+  v26 = int 0
+  ret v26, v17
+}
+=== try gives back what was made inside
+fn read(t: Str) -> Result<Str, Str> { try { let u = t + "!"; if u == "a!" { fail(u) } else { u } } }
+read("a")
+---
+func f0 "main" () -> (int, int, ptr) {
+b0:
+  v0 = static s0
+  v1 = step 1
+  br v1, b1, b4
+b1 cold:
+  v2 = int 1
+  v3 = int 0
+  v4 = rt look(v2, v3)
+  v5 = int 0
+  v6 = ne v4, v5
+  br v6, b2, b3
+b2 cold:
+  v7 = int 1
+  v8 = int 0
+  v9 = null
+  ret v7, v8, v9
+b3 cold:
+  jump b4
+b4:
+  v10 = enter
+  br v10, b5, b6
+b5 cold:
+  leave
+  v11 = int 0
+  v12 = rt too_deep(v11)
+  jump b2
+b6:
+  v13, v14, v15 = call f1(v0)
+  leave
+  v16 = int 0
+  v17 = ne v13, v16
+  br v17, b2, b7
+b7:
+  v18 = int 0
+  ret v18, v14, v15
+}
+func f1 "read" (ptr) -> (int, int, ptr) {
+b0(v0: ptr):
+  v1 = rt savepoint()
+  v2 = static s1
+  v3 = int 1
+  v4, v5 = rt text_add(v0, v2, v3)
+  v6 = int 0
+  v7 = ne v4, v6
+  br v7, b4, b1
+b1:
+  v8 = static s2
+  v9 = rt text_equal(v5, v8)
+  br v9, b2, b3
+b2:
+  v10 = int 2
+  v11 = rt fail_text(v5, v10)
+  release v5
+  jump b4
+b3:
+  v12 = int 0
+  jump b7(v12, v5)
+b4 cold:
+  v13, v14 = rt catch(v1)
+  v15 = int 0
+  v16 = ne v13, v15
+  br v16, b5, b6
+b5 cold:
+  v17 = int 1
+  v18 = int 0
+  v19 = null
+  ret v17, v18, v19
+b6 cold:
+  v20 = int 1
+  jump b7(v20, v14)
+b7(v21: int, v22: ptr):
+  v23 = int 0
+  ret v23, v21, v22
+}
+=== a lambda with a captured value, and one that becomes the body of a loop
+let by = 3;
+let f = |x: Int| x * by;
+[f(1), 2].count(|x| x == by)
+---
+func f0 "main" () -> (int, int) {
+b0:
+  v0 = int 3
+  v1 = int 0
+  v2 = rt block_new(v1)
+  v3 = func f1
+  store.addr v2 + 16, v3
+  store.int v2 + 24, v0
+  v4 = int 2
+  v5 = int 1
+  v6 = rt list_new(v5, v4)
+  v7 = int 1
+  v8 = step 1
+  br v8, b1, b5
+b1 cold:
+  v9 = int 1
+  v10 = int 0
+  v11 = rt look(v9, v10)
+  v12 = int 0
+  v13 = ne v11, v12
+  br v13, b3, b4
+b2 cold:
+  v14 = int 1
+  v15 = int 0
+  ret v14, v15
+b3 cold:
+  release v6
+  release v2
+  jump b2
+b4 cold:
+  jump b5
+b5:
+  v16 = enter
+  br v16, b6, b7
+b6 cold:
+  leave
+  v17 = int 0
+  v18 = rt too_deep(v17)
+  jump b3
+b7:
+  v19 = load.addr v2 + 16
+  v20, v21 = callptr v19(v2, v7) -> (int, int)
+  leave
+  v22 = int 0
+  v23 = ne v20, v22
+  br v23, b3, b8
+b8:
+  v24 = int 0
+  v25 = item v6, v24, 8 + 32
+  store.int v25 + 0, v21
+  v26 = int 1
+  store.int v6 + 16, v26
+  v27 = int 2
+  v28 = int 1
+  v29 = item v6, v28, 8 + 32
+  store.int v29 + 0, v27
+  v30 = int 2
+  store.int v6 + 16, v30
+  v31 = int 0
+  v32 = load.int v6 + 16
+  v33 = int 0
+  jump b9(v31, v33)
+b9(v34: int, v35: int):
+  v36 = lt v34, v32
+  br v36, b10, b16
+b10:
+  v37 = step 1
+  br v37, b11, b14
+b11 cold:
+  v38 = int 1
+  v39 = int 1
+  v40 = rt look(v38, v39)
+  v41 = int 0
+  v42 = ne v40, v41
+  br v42, b12, b13
+b12 cold:
+  release v6
+  release v2
+  jump b2
+b13 cold:
+  jump b14
+b14:
+  v43 = item v6, v34, 8 + 32
+  v44 = load.int v43 + 0
+  v45 = int 1
+  v46 = add v34, v45
+  v47 = eq v44, v0
+  br v47, b15, b9(v46, v35)
+b15:
+  v48 = int 1
+  v49 = add v35, v48
+  jump b9(v46, v49)
+b16:
+  release v6
+  release v2
+  v50 = int 0
+  ret v50, v35
+}
+func f1 "lambda 1" (ptr, int) -> (int, int) {
+b0(v0: ptr, v1: int):
+  v2 = load.int v0 + 24
+  v3, v4 = mul.over v1, v2
+  br v4, b1, b2
+b1 cold:
+  v5 = int 2
+  v6 = int 2
+  v7 = rt fail_int(v5, v1, v2, v6)
+  v8 = int 1
+  v9 = int 0
+  ret v8, v9
+b2:
+  v10 = int 0
+  ret v10, v3
+}

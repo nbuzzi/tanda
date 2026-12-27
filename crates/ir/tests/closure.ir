@@ -1,0 +1,111 @@
+; Function values: the block of one has its code and what it captured, and the code borrows that block.
+;= f0(5) -> (0, 10) steps 5
+;= f0(10) -> (0, 55) steps 10
+;= f0(0) -> (0, 0) steps 0
+;= f3(1) -> (0, 8) steps 0
+;= f3(0) -> (0, 0) steps 0
+layout l0 16 { int @0 ptr @8 }
+layout l1 0 { }
+layout l2 8 { ptr? @0 }
+block k0 text
+block k1 func l0
+block k2 func l1
+block k3 box l2
+static s0 text k0 "hello, w"
+export f0, f3
+
+; |x| x * captured + len(text), called for 0..n and summed up
+func f0 "main" (int) -> (int, int) {
+b0(v0: int):
+  v1 = int 0
+  v2 = int 1
+  v3 = rt block_new(v2)
+  v4 = func f1
+  store.addr v3 + 16, v4
+  v5 = int -3
+  store.int v3 + 24, v5
+  v6 = static s0
+  retain v6
+  store.ptr v3 + 32, v6
+  jump b1(v1, v1)
+b1(v7: int, v8: int):
+  v9 = lt v7, v0
+  br v9, b2, b3
+b2:
+  v10 = step 1
+  v11 = load.addr v3 + 16
+  v12 = enter
+  v13, v14 = callptr v11(v3, v7) -> (int, int)
+  leave
+  v15 = add v8, v14
+  v16 = add v7, v2
+  jump b1(v16, v15)
+b3:
+  release v3
+  v17 = int 2
+  v18 = rt block_new(v17)
+  v19 = func f2
+  store.addr v18 + 16, v19
+  v20 = load.addr v18 + 16
+  v21 = enter
+  v22, v23 = callptr v20(v18, v8) -> (int, int)
+  leave
+  release v18
+  ret v22, v23
+}
+
+func f1 "lambda" (ptr, int) -> (int, int) {
+b0(v0: ptr, v1: int):
+  v2 = int 0
+  v3 = load.int v0 + 24
+  v4 = mul v1, v3
+  v5 = load.ptr v0 + 32
+  v6 = load.int v5 + 16
+  v7 = add v4, v6
+  ret v2, v7
+}
+
+; A function that is used as a value has a small one around it.
+func f2 "around positive" (ptr, int) -> (int, int) {
+b0(v0: ptr, v1: int):
+  v2 = enter
+  v3, v4 = call f4(v1)
+  leave
+  ret v3, v4
+}
+
+; An Option of a text in a box: null when there is none
+func f3 "length of the text" (bool) -> (int, int) {
+b0(v0: bool):
+  v1 = int 0
+  v2 = int 3
+  v3 = rt block_new(v2)
+  v4 = static s0
+  v5 = null
+  v6 = select v0, v4, v5
+  retain v6
+  store.ptr v3 + 16, v6
+  v7 = load.ptr v3 + 16
+  retain v7
+  release v3
+  v8 = eq v7, v5
+  br v8, b1, b2
+b1:
+  ret v1, v1
+b2:
+  v9 = load.int v7 + 16
+  release v7
+  ret v1, v9
+}
+
+func f4 "positive" (int) -> (int, int) {
+b0(v0: int):
+  v1 = int 0
+  v2 = lt v0, v1
+  br v2, b1, b2
+b1:
+  v3 = sub v1, v0
+  ret v1, v3
+b2:
+  ret v1, v0
+}

@@ -1,0 +1,28 @@
+[package]
+name = "tanda-native"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Runs a checked Tanda program as code of the processor"
+
+[dependencies]
+tanda-core.workspace = true
+tanda-ir.workspace = true
+tanda-lower.workspace = true
+tanda-rt.workspace = true
+tanda-x64.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Diagnostics_Debug", "Win32_System_Memory", "Win32_System_Threading"] }
+
+[dev-dependencies]
+tanda-layout.workspace = true
+tanda-check.workspace = true
+tanda-host.workspace = true
+tanda-syntax.workspace = true
+tanda-vm.workspace = true
+tempfile = "3"

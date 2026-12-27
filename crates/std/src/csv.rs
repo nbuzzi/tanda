@@ -238,6 +238,120 @@ pub fn read(text: &str, ty: Option<&Type>) -> Result<Value, Error> {
     }
 }
 
+pub enum Cell<'a> {
+    Int(i64),
+    Float(f64),
+    Bool(bool),
+    Str(&'a str),
+    Other(Value),
+}
+
+/// Who takes records out of CSV without making values of them
+pub trait Records {
+    /// One more record. Fields for which there is no column are None.
+    fn begin(&mut self) -> Result<(), Error>;
+    /// The field at this position of the type. Each one comes at most once.
+    fn put(&mut self, field: usize, cell: Cell) -> Result<(), Error>;
+}
+
+/// The same as `read` for a record type, with the same errors
+pub fn read_records(text: &str, ty: &Type, to: &mut impl Records) -> Result<(), Error> {
+    let mut columns: Vec<Column> = vec![];
+    each_row(text, ty, |header, row, kind, place| {
+        if columns.len() != header.len() {
+            columns = header.iter().map(|_| Column::default()).collect();
+        }
+        let Row::Record(fields, places) = kind else { return Err(bad(format!("{ty} is no record"))) };
+        to.begin()?;
+        for (col_idx, ((column, text), name)) in places.iter().zip(row).zip(header).enumerate() {
+            if let Some(i) = column {
+                let cell = cell_of(text, &fields.plans[*i], &mut columns[col_idx]).at(|| Step::Name(name.to_string()));
+                to.put(*i, place.fits(cell)?)?;
+            }
+        }
+        Ok(())
+    })
+}
+
+fn cell_of<'a>(text: &'a str, plan: &Plan, column: &mut Column) -> Reading<Cell<'a>> {
+    let cell = match &plan.kind {
+        Kind::Str => Some(Cell::Str(text)),
+        Kind::Int => scan::int(text).map(Cell::Int),
+        Kind::Float => scan::float(text).map(Cell::Float),
+        Kind::Bool => match field(text, plan, column)? {
+            Value::Bool(b) => Some(Cell::Bool(b)),
+            _ => None,
+        },
+        _ => return field(text, plan, column).map(Cell::Other),
+    };
+    cell.ok_or_else(|| expected(plan.ty, &quote(text)))
+}
+
+/// Where a row is, for its errors
+struct Place {
+    row: usize,
+    line: usize,
+}
+
+impl Place {
+    fn fits<T>(&self, value: Reading<T>) -> Result<T, Error> {
+        value.at(|| Step::Index(self.row)).map_err(|e| {
+            let error = e.error();
+            Error { msg: format!("{} (line {})", error.msg, self.line), ..error }
+        })
+    }
+}
+
+/// Calls `run` with the header and each row below it, which has as many fields.
+fn each_row(text: &str, ty: &Type, mut run: impl FnMut(&[Arc<str>], &[Cow<str>], &Row, &Place) -> Result<(), Error>) -> Result<(), Error> {
+    let plan = plan(ty)?;
+    let mut reader = Reader { text: text.strip_prefix('\u{feff}').unwrap_or(text), pos: 0, line: 1 };
+    let mut row = vec![];
+    if reader.row(&mut row)? == 0 {
+        return Ok(());
+    }
+    let header: Vec<Arc<str>> = row.iter().map(|name| Arc::from(&**name)).collect();
+    let mut seen = HashSet::new();
+    if let Some(name) = header.iter().find(|name| !seen.insert(&***name)) {
+        return Err(bad(format!("CSV: the column {} is there twice", quote(name))));
+    }
+    let text_plan = Plan { ty: &Type::Str, kind: Kind::Str };
+    let kind = match &plan.kind {
+        Kind::Record(fields) => {
+            for (name, plan) in fields.names.iter().zip(&fields.plans) {
+                simple(plan).at(|| Step::Name(name.to_string())).map_err(|e| e.error())?;
+                if !matches!(plan.kind, Kind::Option(_)) && !seen.contains(&**name) {
+                    let there = read::names(header.iter().map(|n| n.to_string()));
+                    return Err(bad(format!("CSV has no column {name:?}, only {there}")));
+                }
+            }
+            Row::Record(fields, header.iter().enumerate().map(|(i, name)| fields.index(name, i)).collect())
+        }
+        Kind::Json => maps(&text_plan, &header),
+        Kind::Map(k, v) if matches!(k.kind, Kind::Str) => {
+            simple(v).map_err(|e| e.error())?;
+            maps(v, &header)
+        }
+        _ => return Err(bad(format!("a row of CSV is a record or {{Str: Str}}, not {ty}"))),
+    };
+    let mut rows = 0;
+    loop {
+        let line = reader.row(&mut row)?;
+        if line == 0 {
+            return Ok(());
+        }
+        if row.len() != header.len() {
+            return Err(bad(format!("CSV line {line}: {} fields, and the header has {}", row.len(), header.len())));
+        }
+        if rows == MAX_ITEMS {
+            return Err(bad(format!("CSV line {line}: a list of more than {MAX_ITEMS} values")));
+        }
+        clock::work(1);
+        run(&header, &row, &kind, &Place { row: rows, line })?;
+        rows += 1;
+    }
+}
+
 /// Refuses types that one field cannot hold.
 fn simple(plan: &Plan) -> Reading<()> {
     match &plan.kind {

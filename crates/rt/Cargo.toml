@@ -1,0 +1,17 @@
+[package]
+name = "tanda-rt"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The runtime of compiled Tanda programs: blocks of memory, limits, errors, and what works on values of any type"
+
+[features]
+# The test modes of `memory.rs` in a release build too. A debug build always has them.
+checks = []
+
+[dependencies]
+tanda-core.workspace = true
+tanda-ir.workspace = true
+tanda-layout.workspace = true
+tanda-std.workspace = true

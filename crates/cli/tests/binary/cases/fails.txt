@@ -385,6 +385,21 @@ request("DELETE", "http://127.0.0.1:9/", "", {:}).status
 R013 2:1 DELETE http://127.0.0.1:9/: the connection was refused, nothing answers there
 request("DELETE", "http://127.0.0.1:9/", "", {:}).status
 
+=== R005 a message that takes what was compared
+fn f(s: Str) -> Str { "msg" }
+let s = "abc" + str(1);
+assert s == "b", f(s);
+--- 1
+R005 3:8 msg (assert s == "b": left is "abc1", right is "b")
+assert s == "b", f(s);
+
+=== R005 a message that changes what was compared
+let mut s = [1, 2].map(|x| x + 1);
+assert s == [1], { s = []; "msg" };
+--- 1
+R005 2:8 msg (assert s == [1]: left is [2, 3], right is [1])
+assert s == [1], { s = []; "msg" };
+
 === R011 a library that the user did not allow
 needs lib("user32")
 extern "user32" { fn GetSystemMetrics(index: i32) -> i32; }

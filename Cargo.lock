@@ -976,6 +976,7 @@ dependencies = [
  "tanda-host",
  "tanda-ide",
  "tanda-lsp",
+ "tanda-native",
  "tanda-std",
  "tanda-syntax",
  "tanda-vm",
@@ -1067,6 +1068,34 @@ name = "tanda-image"
 version = "0.2.0"
 
 [[package]]
+name = "tanda-ir"
+version = "0.2.0"
+
+[[package]]
+name = "tanda-layout"
+version = "0.2.0"
+dependencies = [
+ "tanda-core",
+ "tanda-ir",
+]
+
+[[package]]
+name = "tanda-lower"
+version = "0.2.0"
+dependencies = [
+ "tanda-check",
+ "tanda-core",
+ "tanda-host",
+ "tanda-ir",
+ "tanda-layout",
+ "tanda-rt",
+ "tanda-std",
+ "tanda-syntax",
+ "tanda-vm",
+ "tempfile",
+]
+
+[[package]]
 name = "tanda-lsp"
 version = "0.2.0"
 dependencies = [
@@ -1074,6 +1103,35 @@ dependencies = [
  "tanda-check",
  "tanda-core",
  "tanda-syntax",
+]
+
+[[package]]
+name = "tanda-native"
+version = "0.2.0"
+dependencies = [
+ "libc",
+ "tanda-check",
+ "tanda-core",
+ "tanda-host",
+ "tanda-ir",
+ "tanda-layout",
+ "tanda-lower",
+ "tanda-rt",
+ "tanda-syntax",
+ "tanda-vm",
+ "tanda-x64",
+ "tempfile",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "tanda-rt"
+version = "0.2.0"
+dependencies = [
+ "tanda-core",
+ "tanda-ir",
+ "tanda-layout",
+ "tanda-std",
 ]
 
 [[package]]
@@ -1124,6 +1182,15 @@ version = "0.2.0"
 name = "tanda-window"
 version = "0.2.0"
 dependencies = [
+ "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "tanda-x64"
+version = "0.2.0"
+dependencies = [
+ "libc",
+ "tanda-ir",
  "windows-sys 0.59.0",
 ]
 

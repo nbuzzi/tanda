@@ -26,6 +26,12 @@ text ──syntax──> ast ──check──> hir ──vm──> value ──
 | `crates/window` | A window, keys and mouse, and drawing in 2D, for Windows and X11. It knows nothing of the language, and no builtin uses it yet. `win32.rs` is the only place for `unsafe` code of windows |
 | `crates/ui` | Controls for forms, drawn on a canvas of `window`: button, checkbox, choice, text field, slider, list, progress bar, panel, and rows and columns to place them. The program calls each one in each frame. It knows nothing of the language, and no builtin uses it yet. [docs/decisions/020-controls.md](docs/decisions/020-controls.md) |
 | `crates/embed` | Tanda inside of a program in Rust: load once, call many times with values, and what may come in from outside. [docs/embedding.md](docs/embedding.md) |
+| `crates/ir` | What a program is between the checker and the code of the processor. [docs/ir.md](docs/ir.md) is the contract of native code |
+| `crates/lower` | From the tree of the checker to the IR: order, references, steps, places of errors. Its tests compare each program with the interpreter |
+| `crates/x64` | From the IR to the code of x86-64: which instructions, which registers, their bytes. Nothing of it depends on the system |
+| `crates/layout` | How a value of each type lies in memory, for the compiler to native code and its runtime |
+| `crates/rt` | The runtime of native code: every function in the table of `crates/ir/src/abi.rs`, blocks of memory, limits, errors |
+| `crates/native` | Runs a program as code of the processor: `lower`, `x64` and `rt` together, memory for code, enough stack. `tanda --native FILE`, not in the help yet |
 | `crates/lsp` | The language server, `tanda lsp`. It reads only what the editor sends |
 | `crates/ide` | The engine of the IDE, and `tanda ide-server`: files, runs, permissions, terminals, the language server. `lib.rs` says which module does what. [docs/ide-host.md](docs/ide-host.md) is its contract with the screen |
 | `editors/` | The extension for VS Code, in `ide/ui` the screen of the IDE with a fake host for its tests, and in `ide/app` its window for Windows and Linux |
@@ -38,6 +44,8 @@ text ──syntax──> ast ──check──> hir ──vm──> value ──
 | `site/` | The website, in English and Spanish. [site/README.md](site/README.md) |
 | `tools/` | `check.py` runs all tests, `lab.sh` runs a command on another machine, `feedback.py` runs the program of a report |
 | `docs/` | [architecture.md](docs/architecture.md) goes deeper than this page, [embedding.md](docs/embedding.md), [steps.md](docs/steps.md) says what each part of a program costs, [feedback.md](docs/feedback.md), [releasing.md](docs/releasing.md) |
+
+Native code is being built: [docs/native-status.md](docs/native-status.md) says what is done, who has what, and what is free.
 
 `syntax`, `check`, `vm`, `std` and `host` never call each other except through `core`, with three exceptions: `check` and `vm` use `std`, and `host` uses `ffi`. Only `cli` and `ide` know all of them; `embed` puts together the same without `host`.
 The first lines of each source file say what it is for; read them before you search.

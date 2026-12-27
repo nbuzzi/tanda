@@ -1,0 +1,107 @@
+; Floats: a loop with nothing else in registers, and every operation on numbers that are not usual
+;= f0(0.0, 0.0, 50) -> (0, 50, 0.0) steps 50
+;= f0(1.0, 1.0, 50) -> (0, 2, 1.0) steps 2
+;= f0(-1.5, 0.25, 1000) -> (0, 5, -3.3669610989745706) steps 5
+;= f1(1.5, 0.25) -> (0, 1.75, 1.25, 0.375, 6.0, -1.5, 1.5, 1.224744871391589) steps 0
+;= f1(-0.0, 0.0) -> (0, 0.0, -0.0, -0.0, 0xfff8000000000000, 0.0, 0.0, -0.0) steps 0
+;= f1(inf, -inf) -> (0, 0xfff8000000000000, inf, -inf, 0xfff8000000000000, -inf, inf, inf) steps 0
+;= f1(-4.0, 0.0) -> (0, -4.0, -4.0, -0.0, -inf, 4.0, 4.0, 0xfff8000000000000) steps 0
+;= f1(0x7ff0000000000001, 0xfff8000000000005) -> (0, 0x7ff8000000000001, 0x7ff8000000000001, 0x7ff8000000000001, 0x7ff8000000000001, 0xfff0000000000001, 0x7ff0000000000001, 0x7ff8000000000001) steps 0
+;= f1(1.0, 0xfff0000000000005) -> (0, 0xfff8000000000005, 0xfff8000000000005, 0xfff8000000000005, 0xfff8000000000005, -1.0, 1.0, 1.0) steps 0
+;= f2(1.0, 2.0) -> (0, 14) steps 0
+;= f2(2.0, 1.0) -> (0, 50) steps 0
+;= f2(-0.0, 0.0) -> (0, 41) steps 0
+;= f2(0xfff8000000000000, 1.0) -> (0, 2) steps 0
+;= f2(0x7ff8000000000000, 0x7ff8000000000000) -> (0, 2) steps 0
+;= f3(9007199254740993, 2.75) -> (0, 9007199254740992.0, 2, 4613374868287651840) steps 0
+;= f3(-9223372036854775808, -2.75) -> (0, -9223372036854775808.0, -2, -4609997168567123968) steps 0
+;= f3(9223372036854775807, -9223372036854775808.0) -> (0, 9223372036854775808.0, -9223372036854775808, -4332462841530417152) steps 0
+export f0, f1, f2, f3
+
+func f0 "mandelbrot" (float, float, int) -> (int, int, float) {
+b0(v0: float, v1: float, v2: int):
+  v3 = int 0
+  v4 = float 0x0000000000000000 ; 0.0
+  jump b1(v3, v4, v4)
+b1(v5: int, v6: float, v7: float):
+  v8 = lt v5, v2
+  br v8, b2, b4(v5, v6)
+b2:
+  v9 = fmul v6, v6
+  v10 = fmul v7, v7
+  v11 = fadd v9, v10
+  v12 = float 0x4010000000000000 ; 4.0
+  v13 = fgt v11, v12
+  br v13, b4(v5, v6), b3
+b3:
+  v14 = fsub v9, v10
+  v15 = fadd v14, v0
+  v16 = float 0x4000000000000000 ; 2.0
+  v17 = fmul v16, v6
+  v18 = fmul v17, v7
+  v19 = fadd v18, v1
+  v20 = int 1
+  v21 = add v5, v20
+  v22 = step 1
+  jump b1(v21, v15, v19)
+b4(v23: int, v24: float):
+  ret v3, v23, v24
+}
+
+func f1 "arithmetic" (float, float) -> (int, float, float, float, float, float, float, float) {
+b0(v0: float, v1: float):
+  v2 = int 0
+  v3 = fadd v0, v1
+  v4 = fsub v0, v1
+  v5 = fmul v0, v1
+  v6 = fdiv v0, v1
+  v7 = fneg v0
+  v8 = fabs v0
+  v9 = fsqrt v0
+  ret v2, v3, v4, v5, v6, v7, v8, v9
+}
+
+; One bit for each: feq 1, fne 2, flt 4, fle 8, fgt 16, fge 32
+func f2 "compare" (float, float) -> (int, int) {
+b0(v0: float, v1: float):
+  v2 = feq v0, v1
+  v3 = fne v0, v1
+  v4 = flt v0, v1
+  v5 = fle v0, v1
+  v6 = fgt v0, v1
+  v7 = fge v0, v1
+  v8 = word v2
+  v9 = word v3
+  v10 = word v4
+  v11 = word v5
+  v12 = word v6
+  v13 = word v7
+  v14 = int 1
+  v15 = shl v13, v14
+  v16 = or v15, v12
+  v17 = shl v16, v14
+  v18 = or v17, v11
+  v19 = shl v18, v14
+  v20 = or v19, v10
+  v21 = shl v20, v14
+  v22 = or v21, v9
+  v23 = shl v22, v14
+  v24 = or v23, v8
+  v25 = int 0
+  ret v25, v24
+}
+
+func f3 "between" (int, float) -> (int, float, int, int) {
+b0(v0: int, v1: float):
+  v2 = int 0
+  v3 = tofloat v0
+  v4 = toint v1
+  v5 = bits v1
+  v6 = unbits v5
+  v7 = feq v6, v1
+  br v7, b1, b2
+b1:
+  ret v2, v3, v4, v5
+b2:
+  trap
+}

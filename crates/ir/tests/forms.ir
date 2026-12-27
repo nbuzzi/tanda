@@ -1,0 +1,162 @@
+; Every form of the text once. It is here to be read and verified, not to be run.
+layout l0 16 { ptr @0 int @8 }
+layout l1 32 { int @0 ptr? @8 bool @16 tag @20 float @24 }
+layout l2 0 { }
+layout l3 8 { ptr? @0 }
+block k0 text
+block k1 list l0
+block k2 box l1
+block k3 func l3
+block k4 value
+block k5 map l0 l1
+static s0 text k0 "a \"quoted\" \\ text\n\r\t\x00\xc3\xa9~"
+static s1 text k0 ""
+site 0 12 17 f0
+site 1 0 0 f1
+export f0, f1
+
+func f0 "whole numbers" (int, int) -> (int, int) {
+b0(v0: int, v1: int):
+  v2 = int -9223372036854775808
+  v3 = add v0, v1
+  v4 = sub v3, v2
+  v5 = mul v4, v0
+  v6 = int 7
+  v7 = div v5, v6
+  v8 = rem v7, v6
+  v9 = and v8, v0
+  v10 = or v9, v1
+  v11 = xor v10, v0
+  v12 = shl v11, v6
+  v13 = shr v12, v6
+  v14 = sar v13, v6
+  v15, v16 = add.over v14, v0
+  v17, v18 = sub.over v15, v1
+  v19, v20 = mul.over v17, v6
+  v21 = eq v19, v0
+  v22 = ne v16, v18
+  v23 = lt v0, v1
+  v24 = le v0, v1
+  v25 = gt v0, v1
+  v26 = ge v0, v1
+  v27 = ult v0, v1
+  v28 = not v27
+  v29 = word v28
+  v30 = select v23, v29, v19
+  switch v30 { 0: b1(v29, v20), -3: b2, 9223372036854775807: b2, else: b3 }
+b1(v31: int, v32: bool) cold:
+  ret v31, v6
+b2 cold:
+  ret v29, v6
+b3:
+  switch v30 { else: b4 }
+b4:
+  trap
+}
+
+func f1 "floats \"\xc3\xb1\"" (float, bool) -> (int, float) {
+b0(v0: float, v1: bool):
+  v2 = float 0x3ff0000000000000 ; 1.0
+  v3 = float 0xfff8000000000001 ; NaN
+  v4 = float 0x8000000000000000 ; -0.0
+  v5 = fadd v0, v2
+  v6 = fsub v5, v3
+  v7 = fmul v6, v4
+  v8 = fdiv v7, v0
+  v9 = fneg v8
+  v10 = fabs v9
+  v11 = fsqrt v10
+  v12 = bits v11
+  v13 = unbits v12
+  v14 = tofloat v12
+  v15 = toint v2
+  v16 = feq v13, v14
+  v17 = fne v13, v14
+  v18 = flt v13, v14
+  v19 = fle v13, v14
+  v20 = fgt v13, v14
+  v21 = fge v13, v14
+  v22 = bool 1
+  v23 = bool 0
+  br v22, b1, b2(v15)
+b1:
+  ret v15, v14
+b2(v24: int):
+  ret v24, v11
+}
+
+func f2 "code of a function value" (ptr, ptr, int) -> (int, ptr) {
+b0(v0: ptr, v1: ptr, v2: int):
+  v3 = load.ptr v0 + 24
+  retain v3
+  release v1
+  v4 = int 0
+  ret v4, v3
+}
+
+func f3 "memory and calls" (ptr, int) -> (int) {
+b0(v0: ptr, v1: int):
+  v2 = context
+  v3 = load.int v2 + 0
+  v4 = int 3
+  v5 = rt block_new(v4)
+  v6 = func f2
+  store.addr v5 + 16, v6
+  store.ptr v5 + 24, v0
+  v7 = load.addr v5 + 16
+  v8 = static s0
+  v9 = enter
+  br v9, b1, b2
+b1 cold:
+  leave
+  release v5
+  v10 = int 1
+  v11 = rt too_deep(v10)
+  ret v11
+b2:
+  v12, v13 = callptr v7(v5, v8, v1) -> (int, ptr)
+  leave
+  release v13
+  v14 = int 2
+  v15 = rt block_new(v14)
+  v16 = null
+  store.ptr v15 + 24, v16
+  store.int v15 + 16, v1
+  v17 = bool 1
+  store.bool v15 + 32, v17
+  store.tag v15 + 36, v14
+  v18 = float 0x4000000000000000 ; 2.0
+  v19 = int 16
+  v20 = offset v15, v19
+  store.float v20 + 24, v18
+  v21 = load.float v20 + 24
+  v22 = load.tag v20 + 20
+  v23 = load.bool v20 + 16
+  v24 = item v15, v22, 8 - 2
+  v25 = load.int v24 + 2
+  v26 = load.int v24 - 6
+  v27 = step 2147483647
+  v28 = stepby v22
+  release v15
+  v29 = rt constant(v14) -> (ptr)
+  release v29
+  v30, v31 = rt call(v14, v14, v21, v5) -> (int, ptr)
+  release v31
+  release v5
+  v32 = rt fail_index(v14, v14, v14)
+  ret v32
+}
+
+func f4 "after a pass" (int) -> (int) {
+  gone v2: int, v5: ptr
+b0(v1: int):
+  v0 = int 1
+  v3 = eq v1, v0
+  jump b2
+b1:
+  v4: int = select v3, v6, v0
+  ret v4
+b2:
+  v6 = int 5
+  jump b1
+}
