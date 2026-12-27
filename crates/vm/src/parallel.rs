@@ -120,7 +120,8 @@ impl Job<'_, '_> {
             let part = &self.items[start..self.items.len().min(start + self.chunk)];
             let (mut values, before) = (Vec::with_capacity(part.len()), vm.used());
             let end = vm.in_time(|vm| {
-                part.iter().try_for_each(|item| {
+                part.iter().enumerate().try_for_each(|(i, item)| {
+                    host::works_on(start + i);
                     values.push(vm.invoke(&mut stack, 0, self.f, item.clone())?);
                     Ok(())
                 })

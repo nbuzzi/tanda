@@ -177,8 +177,8 @@ fn read_all(stream: &mut dyn Stream, mut to: &mut [u8], end: &mut Instant) -> Re
 }
 
 /// So much goes out at once. A local socket takes it piece by piece and begins to count its time anew with each, so of a big picture nobody
-/// would see that the end has come.
-pub(crate) const PIECE: usize = 1 << 16;
+/// would see that the end has come. Linux makes two of 64 KB, and one of this.
+pub(crate) const PIECE: usize = 1 << 15;
 
 /// Writes all of it before the end. It gives up earlier when for as long as `patience` not a single byte is taken in.
 fn write_all(stream: &mut dyn Stream, mut bytes: &[u8], end: &mut Instant, patience: Duration) -> Result<(), Error> {

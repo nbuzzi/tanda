@@ -59,8 +59,9 @@ function call({ name, sig }) {
 
 // They count as reading, and are no files.
 const given = ["args", "stdin", "wait", "udp"];
+const windows = (b) => ["window", "image"].includes(b.name) || b.name.startsWith("window.");
 const groups = [
-  { id: "files", en: "Files", es: "Archivos", has: (b) => ["read", "write"].includes(b.effect) && !b.name.includes(".") && !given.includes(b.name) },
+  { id: "files", en: "Files", es: "Archivos", has: (b) => ["read", "write"].includes(b.effect) && !b.name.includes(".") && !given.includes(b.name) && !windows(b) },
   { id: "programs", en: "Programs, network and environment", es: "Programas, red y entorno", has: (b) => (["exec", "net", "listen", "env"].includes(b.effect) && !b.name.includes(".")) || given.includes(b.name) },
   { id: "anywhere", en: "Everywhere", es: "En todas partes", has: (b) => !b.effect && !b.name.includes(".") },
   ...[
@@ -76,8 +77,9 @@ const groups = [
     ["tcp", "Connections: Tcp", "Conexiones: Tcp"],
     ["listener", "Waiting for connections: Listener", "Esperar conexiones: Listener"],
     ["udp", "Packets: Udp", "Paquetes: Udp"],
-    ["open", "Everything that stays open: Tcp, Listener, Udp", "Todo lo que queda abierto: Tcp, Listener, Udp"],
+    ["open", "Everything that stays open: Tcp, Listener, Udp, Window, Image", "Todo lo que queda abierto: Tcp, Listener, Udp, Window, Image"],
   ].map(([id, en, es]) => ({ id, en, es, has: (b) => b.name.startsWith(`${id}.`) })),
+  { id: "windows", en: "Windows: Window, Image", es: "Ventanas: Window, Image", has: windows },
 ];
 const lost = builtins.filter((b) => groups.filter((group) => group.has(b)).length !== 1);
 if (lost.length) throw new Error(`in no group or in several: ${lost.map((b) => b.name)}`);

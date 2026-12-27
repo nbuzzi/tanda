@@ -547,3 +547,142 @@ fn the_clock_is_seen_in_a_loop_without_end() {
         assert_eq!(result.unwrap_err().to_string(), "R009 it took more than 1 s", "{body}");
     }
 }
+
+/// Has windows without a screen, and says more than the machine about a time that is over.
+struct Screen {
+    open: tanda_core::open::Table,
+    end: Option<std::time::Instant>,
+}
+struct Pane;
+impl tanda_core::open::Thing for Pane {}
+
+impl Screen {
+    fn new(end: Option<std::time::Instant>) -> Screen {
+        Screen { open: tanda_core::open::Table::new(9), end }
+    }
+}
+
+impl Host for Screen {
+    fn call(&self, name: &str, args: &[Value], _: &[Type]) -> Result<Value, Error> {
+        match name {
+            "open.close" => Ok(self.open.close(&args[0]).map_or(Value::Null, |()| Value::Unit)),
+            "window" => self.open.add("Window", Pane),
+            "image" => self.open.add("Image", Pane),
+            "window.show" | "window.text_width" => Ok(Value::Float(0.0)),
+            _ => Ok(Value::Unit),
+        }
+    }
+    fn declare(&self, _: &[Need]) -> Result<(), Error> {
+        Ok(())
+    }
+    fn savepoint(&self) -> usize {
+        0
+    }
+    fn rollback(&self, _: usize) -> Result<(), Error> {
+        Ok(())
+    }
+    fn commit(&self) -> Result<Vec<Change>, Error> {
+        Ok(vec![])
+    }
+    fn print(&self, _: &str) {}
+    fn going(&self) -> Result<(), Error> {
+        // As a host may do that compares something large. The time of the program does not end it in the middle.
+        tanda_core::clock::work(1 << 20);
+        match self.end.is_some_and(|end| std::time::Instant::now() >= end) {
+            true => Err(Error::new("R009", "a game needs --seconds 0")),
+            false => Ok(()),
+        }
+    }
+}
+
+/// Like any builtin of the host: the weight of the arguments and of the result, and nothing for the pixels.
+#[test]
+fn drawing_costs_what_it_is_given() {
+    let head = "needs window\nlet w = window(\"a\", 320, 240); let t = \"x\".repeat(5000); let ps = (0..64).map(|i| (i.float(), 0.0));\n";
+    let count = |source: &str| {
+        let (end, used) = run_counted(&compiled(&format!("{head}{source}")), &Screen::new(None), &Limits::default());
+        end.unwrap_or_else(|error| panic!("{error}\n{source}"));
+        used
+    };
+    let before = count("");
+    for (source, want) in [
+        ("w.clear(\"red\"); w.rect(0.0, 0.0, 320.0, 240.0, \"red\"); let dt = w.show();", 0),
+        ("w.text(0.0, 0.0, 12.0, t, \"red\");", 4),
+        ("let x = w.text_width(12.0, t);", 4),
+        ("w.polygon(ps, \"red\");", 2),
+        ("let i = image(25, 50, t.bytes()); w.image(i, 0.0, 0.0);", 8 + 4),
+        ("let same = w == w; let one = [w, w].unique();", 0),
+        ("for i in 0..10 { w.clear(\"red\"); w.show(); }", 10),
+    ] {
+        assert_eq!(count(source) - before, want, "{source}");
+    }
+}
+
+/// Also when it is over inside of one operation, the host is asked first: it knows that there is a window.
+#[test]
+fn the_host_says_why_the_time_is_over() {
+    let data = "needs window\nlet w = window(\"a\", 1, 1); let mut a: Json = [1]; let mut b: Json = [1]; for i in 0..60 { a = [a, a]; b = [b, b]; }\n";
+    let run = |work: &str| {
+        let program = compiled(&format!("{data}{work}"));
+        let start = std::time::Instant::now();
+        let host = Screen::new(Some(start + std::time::Duration::from_secs(1)));
+        let limits = Limits { seconds: Some(1), ..Limits::default() };
+        let error = run_counted(&program, &host, &limits).0.unwrap_err();
+        assert!(error.span.is_some() && start.elapsed().as_secs() < 20, "{work}: {:?}", start.elapsed());
+        assert_eq!(error.to_string(), "R009 a game needs --seconds 0", "{work}");
+    };
+    let programs = ["a == b", "loop { w.show(); }", "(0..9).par_map(|x| a == b)"];
+    std::thread::scope(|scope| programs.map(|program| scope.spawn(move || run(program))).map(|thread| thread.join().unwrap()));
+}
+
+/// What is drawn would come in any order, and one item could close what another one draws on.
+#[test]
+fn no_call_of_a_window_runs_inside_of_par_map() {
+    let calls = [
+        ("window", "window(\"b\", 1, 1)"),
+        ("open.close", "w.close()"),
+        ("window.show", "w.show()"),
+        ("window.is_open", "w.is_open()"),
+        ("window.held", "w.held(\"a\")"),
+        ("window.pressed", "w.pressed(\"a\")"),
+        ("window.typed", "w.typed()"),
+        ("window.mouse", "w.mouse()"),
+        ("window.wheel", "w.wheel()"),
+        ("window.clicked", "w.clicked(\"left\")"),
+        ("window.dragging", "w.dragging(\"left\")"),
+        ("window.clear", "w.clear(\"red\")"),
+        ("window.rect", "w.rect(0.0, 0.0, 1.0, 1.0, \"red\")"),
+        ("window.round_rect", "w.round_rect(0.0, 0.0, 1.0, 1.0, 1.0, \"red\")"),
+        ("window.circle", "w.circle(0.0, 0.0, 1.0, \"red\")"),
+        ("window.line", "w.line(0.0, 0.0, 1.0, 1.0, 1.0, \"red\")"),
+        ("window.polygon", "w.polygon([(0.0, 0.0)], \"red\")"),
+        ("window.text", "w.text(0.0, 0.0, 12.0, \"a\", \"red\")"),
+        ("window.text_width", "w.text_width(12.0, \"a\")"),
+        ("window.image", "w.image(i, 0.0, 0.0)"),
+        ("window.view", "w.view()"),
+    ];
+    let head = "needs window, lib\nlet w = window(\"a\", 1, 1); let i = image(1, 1, \"abcd\".bytes());";
+    // This one belongs to libraries, and the checker refuses it.
+    let source = format!("{head}\n[1, 2].par_map(|n| {{ w.handle(); n }})");
+    let errors = tanda_check::check(&tanda_syntax::parse(&source).unwrap(), &source).unwrap_err();
+    assert!(errors.len() == 1 && errors[0].code == "C062", "{errors:?}");
+    for builtin in tanda_core::builtins::ALL.iter().filter(|b| b.name.starts_with("window") && b.name != "window.handle") {
+        assert!(calls.iter().any(|(name, _)| *name == builtin.name), "{} is not tried", builtin.name);
+    }
+    let run = |body: &str, limits: &Limits| {
+        let host = Screen::new(None);
+        let end = run_counted(&compiled(&format!("{head}\n[1, 2].par_map(|n| {{ {body}; n }})")), &host, limits).0;
+        (end.map_err(|error| error.to_string()), host.open.len())
+    };
+    // On several threads, and with a limit of steps on one
+    for limits in [Limits::default(), Limits { steps: 1000, ..Limits::default() }] {
+        for (name, call) in calls {
+            let (end, open) = run(call, &limits);
+            let error = end.expect_err(name);
+            assert!(error.starts_with("R011 a window cannot be used inside of par_map"), "{name}: {error}");
+            assert_eq!(open, 2, "{name}");
+        }
+        // An image can be used there, and closed.
+        assert!(run("image(1, 1, \"abcd\".bytes()).close()", &limits).0.is_ok());
+    }
+}

@@ -1027,6 +1027,7 @@ dependencies = [
  "socket2",
  "tanda-core",
  "tanda-ffi",
+ "tanda-window",
  "tempfile",
  "ureq",
  "url",

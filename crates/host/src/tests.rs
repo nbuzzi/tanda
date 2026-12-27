@@ -12,6 +12,7 @@ mod programs;
 mod reading;
 mod sockets;
 mod web;
+mod windows;
 
 /// A folder of its own, with a host that may do everything inside and has declared it.
 struct Project {
@@ -112,8 +113,11 @@ fn open(root: &Path, change: impl FnOnce(&mut Options)) -> LocalHost {
         ..Default::default()
     };
     change(&mut options);
+    let mut needs = all_needs();
+    // The only one that a run cannot declare without the permission, because it has no names.
+    needs.retain(|need| need.effect != Effect::Window || options.window || options.late);
     let host = LocalHost::new(options).unwrap();
-    host.declare(&all_needs()).unwrap();
+    host.declare(&needs).unwrap();
     host
 }
 

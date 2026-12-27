@@ -101,7 +101,7 @@ not. Records written in a list have the same fields.
 - Enums and structs may not contain themselves.
 - `Ptr` is an address that a library gave, or `Ptr::NULL` (section 5). It can be kept, compared with `==`, and given back to a library. There is no arithmetic with it, no order, no JSON, and no way
   to read what is behind it. It is shown as `<ptr>` or `<null ptr>`, without the address.
-- **Things that stay open** have a type for each kind: `Tcp`, `Listener` and `Udp` (section 5). Only builtins make them. Such a value refers to something that the host keeps, so a copy refers to the same thing, also in another
+- **Things that stay open** have a type for each kind: `Tcp`, `Listener`, `Udp`, `Window` and `Image` (section 5). Only builtins make them. Such a value refers to something that the host keeps, so a copy refers to the same thing, also in another
   thread. `x.close()` closes it for all copies, and closing it again does nothing. What is still open is closed at the end of the run, also after an error or a stop, and the other end sees the connection closed. An error inside of `try` closes nothing. Using a closed one is error
   R010. `==` says whether two values refer to the same thing, open or closed. They have no order, are no JSON and no key of a map. They are shown as `<Tcp>`, without a number.
 
@@ -166,14 +166,16 @@ What a program touches is seen before it runs.
 | `listen` | waiting for others | ports, such as "8080", with an address or without |
 | `env` | variables | names |
 | `lib` | libraries of the system | names, such as "user32", or paths |
+| `window` | windows on the screen | nothing: it is C022 |
 
 A program that writes and has no `needs write` is refused with C060, and the message carries the line that repairs it, with the scope taken from literal arguments when every one is
 literal. Without arguments a word covers everything of that kind that the host allows. What the user allowed is a second, outer limit that a program cannot
-widen: `tanda` starts with the project folder for files, and no network, programs or libraries unless its options say so.
+widen: `tanda` starts with the project folder for files, and no network, programs, libraries or windows unless its options say so.
 
 A program whose `needs` names something that the user has not allowed is R011 before it runs, also with `--plan` and in the MCP server. **`tanda test` is different in one thing:** the program may declare more than is allowed, and each
 use is refused with R011 when a test comes to it, with the option that allows it. So functions that touch nothing are tested without any option. Nothing more is allowed by it. When what was refused is something that `needs` names, the
-test fails also where a `try` catches the error: a run would not have started, so what the test finds out after that means nothing. Where `needs` names nothing, as in `needs exec`, a run starts too, and `try` works as there.
+test fails also where a `try` catches the error: a run would not have started, so what the test finds out after that means nothing. Where `needs` names nothing, as in `needs exec`, a run starts too, and `try` works as there. `needs window` has no
+names and is always as something that is named.
 
 On Windows a path can lead to another computer: `//server/share/file`. Outside of the shares where the project and the allowed folders are, it is refused with R011 before anything is asked over the network.
 
@@ -328,6 +330,43 @@ check that a declaration is right either. A wrong one can crash `tanda`, change 
 - `GetLastError` of kernel32, right after another call, gives the error of that call.
 - It works on x86-64, on Windows and Linux. Everywhere else a program with `extern` is checked, and a call is R012. So is a library or a function that is not there.
 
+### Windows
+
+```rust
+needs window
+
+let w = window("Square", 320, 240);
+let mut x = 0.0;
+while w.is_open() {
+  if w.held("right") { x += 2.0; }
+  w.clear("#141828");
+  w.rect(x, 100, 20, 20, "white");
+  w.show();
+}
+```
+
+`window(title, width, height)` opens a window with a canvas of this size, 1 to 16384 pixels on a side. The window shows the canvas as big as it can, and the user may change the size of the window. Places are Float, in pixels of the
+canvas from its left upper corner, also those of the mouse. What lies outside is cut off, and a place that is infinite or NaN draws nothing. The canvas keeps what was drawn until it is drawn over.
+
+- `w.show()` shows the canvas, waits for the next of 60 frames a second, and takes in what the user did. It gives the seconds since the last one, and 0 the first time. Nothing that the user does is seen before the next `show()`.
+- `w.held(key)` and `w.dragging(button)` say what is down now, `w.pressed(key)` and `w.clicked(button)` what went down since the last frame, also when it is up again. `w.typed()` is the text of that time, `w.wheel()` the turns of the wheel, and
+  `w.mouse()` the place of the mouse, which can lie outside of the canvas.
+- **Keys** are named by their place on an English keyboard: `"a"`, `"1"`, `"left"`, `"space"`, `"enter"`, `"escape"`, `"f1"`, `"pad_1"`; `"shift"`, `"ctrl"`, `"alt"` and `"super"` are both keys of that name, and `"left_shift"` is one. **Buttons** are `"left"`,
+  `"middle"` and `"right"`. **Colors** are `"#ff8800"`, `"#f80"`, `"#ff880080"` with alpha, or black, white, gray, red, green, blue, yellow, orange, purple, pink, cyan and brown. A text that is none of these is C010 when it is a literal, and otherwise R004.
+- `w.clear(color)`, `w.rect(x, y, width, height, color)`, `w.round_rect(x, y, width, height, radius, color)`, `w.circle(x, y, radius, color)` with x and y in the middle, `w.line(x1, y1, x2, y2, width, color)`, `w.polygon([(x, y)], color)` with at most 4096 corners, and `w.text(x, y, size, text, color)`,
+  where `size` is the height of a line. `w.text_width(size, text)` is how wide it will be; the digits are all as wide as each other.
+- Edges are smooth: a pixel that a shape covers in part gets a part of the color, so whole numbers are sharp. The letters are in `tanda`: Latin with its accents, and any other is an empty box. Pixels are the same on every system.
+- `image(width, height, rgba)` makes a picture from Bytes, 4 for each pixel, row by row from the top, and `w.image(image, x, y)` draws it. It needs no `needs`. Windows and images that are open have at most 128 million pixels together: R009.
+- **The end of a window.** When its user closes it, `w.is_open()` is false from the next `show()` on. That is no error, and neither is what the program still draws, so it comes to a good end and its files are written. After 600 more calls of `show()` it is
+  R010, because a program that does not look would never end. After `w.close()` everything but `is_open()` is R010. The host closes windows at the end of the run, after everything else that is open.
+- **Permission.** `needs window` and the option `--allow-window`, also in the MCP server: a window takes the keyboard from what the user does, and gets what is typed into it. With `--plan` it is R011. Without a screen, `window` is R012.
+- **In a `test`** a window has no screen, and needs `--allow-window` all the same. `show()` does not wait there and gives 0 and then always 1/60, so a test is the same on every computer. Nobody presses a key.
+- **Time.** A window counts for the limit of 60 s as anything else, so a game is started with `--seconds 0`. The message of R009 says so.
+- Inside of `par_map` windows are R011: what is drawn would come in any order. `image` works there.
+- `w.view()` is `(left, top, scale)` of the canvas in the window, in pixels of the window. All are 0 when nothing of it is seen. It changes when the user changes the size of the window.
+- `w.handle()` is a Ptr for a library that puts something of its own into the window: the HWND on Windows, the number of the window on X11, and `Ptr::NULL` in a test. It needs `lib`, declared and allowed.
+- Windows and Linux with X11 or Xwayland. Everywhere else `window` is R012.
+
 ## 6. Output
 
 Written for a reader that pays for every word.
@@ -346,13 +385,13 @@ Written for a reader that pays for every word.
 - `--json` gives `{"ok":true,"value":...,"printed":[...],"changes":[...]}` or `{"ok":false,"errors":[{"code","line","column","msg","fix"}]}`. An error in a file that the program uses has its name in `file`, and others have no such field.
   After an error, `ran` and `saved` are there when they have something: names, and changes as in `changes`.
 - Exit code: 0 well, 1 error while running, 2 refused by the parser or checker, 130 stopped.
-- **A stop** is Ctrl+C or a signal to end (SIGINT, SIGTERM and SIGHUP, unless it was ignored from the start, as with `nohup` and with `&` in a script), and on Windows also Ctrl+Break, closing the console, logging off and shutting down. Programs that were started are stopped, with those that they started, except one that left for a session of its own (`setsid`) on Linux and macOS. What was not saved is
+- **A stop** is Ctrl+C or a signal to end (SIGINT, SIGTERM and SIGHUP, unless it was ignored from the start, as with `nohup` and with `&` in a script), and on Windows also Ctrl+Break, closing the console, logging off and shutting down. For a program with a window, the window learns of the last two, and the end takes at most 3 s. Programs that were started are stopped, with those that they started, except one that left for a session of its own (`setsid`) on Linux and macOS. What was not saved is
   taken back, no temporary file stays, and a line on stderr says `tanda: stopped, no file was changed`, or `tanda: stopped` and what stays, as after an error. A second one, from 1 s later on, ends those programs and the process at once: then `tanda undo` takes back what was not finished.
   When `tanda` itself is killed, the programs that it waits for end too: on Windows with all that they started, on Linux only the program itself, and on macOS none.
 
 ## 7. Limits
 
-Defaults, which options change: 60 s, 10 million values in one list, 1000 calls deep, 256 MB of text or data in one value, 1000 things open at once. All files of a program together are smaller than 2 GB. Going over is R009, which `try` does not catch; only `accept` without room is R013. What comes from outside is a mistake like others of its kind, which `try` catches: a file or a standard input larger than 100 MB is R010, an answer of HTTP larger than that is R013, and a list or map of more than 10 million values that a builtin cuts or reads out of one text or one Bytes (`lines`, `split`, `list` of Bytes, `json`, `csv` and the like) is R004; what the program itself puts together stays R009.
+Defaults, which options change: 60 s, 10 million values in one list, 1000 calls deep, 256 MB of text or data in one value, 1000 things and 16 windows open at once. All files of a program together are smaller than 2 GB. Going over is R009, which `try` does not catch; only `accept` without room is R013. What comes from outside is a mistake like others of its kind, which `try` catches: a file or a standard input larger than 100 MB is R010, an answer of HTTP larger than that is R013, and a list or map of more than 10 million values that a builtin cuts or reads out of one text or one Bytes (`lines`, `split`, `list` of Bytes, `json`, `csv` and the like) is R004; what the program itself puts together stays R009.
 Json data has at most 256 levels: lists and maps inside of each other, an empty one too. Data nested deeper than 256 levels is not made: it is error R004 like any other mistake in data, where a text is read, where a value becomes data, and in `str`, `to_json`, `to_json_pretty` and `to_yaml`. `try` catches it. `print` and `f"{x}"` cut it and write `...`. A constant has at most 256 levels of any kind and a million values: C023.
 YAML has at most 255 levels in brackets, and TOML 80 brackets in one value and 80 names in one key: more is R004 too, and so are more than 10 million values in one YAML text, with those that its aliases stand for.
 There is no limit on steps unless one is given (`--steps N`). Where one operation passes two limits at once, either may be told.
@@ -402,6 +441,6 @@ The limit of **calls inside of each other** counts what is a call here, and noth
 ## 8. Codes
 
 `P0xx` parser: P001 something else was expected, P002 bracket not closed, P003 text or comment not closed, P004 unknown character or escape, P005 number too large, P006 nested too deep,
-P007 something of another language, P008 cannot be assigned, P009 declaration or statement out of place, P010 a file of `use` that is not there or cannot be used. `C0xx` checker: C010 unknown name, C011 defined twice, C020 unknown field, C021 unknown method, C022 wrong number of arguments, C023 type does not fit, C024 type cannot be found out,
+P007 something of another language, P008 cannot be assigned, P009 declaration or statement out of place, P010 a file of `use` that is not there or cannot be used. `C0xx` checker: C010 unknown name, also of a key, a button or a color, C011 defined twice, C020 unknown field, C021 unknown method, C022 wrong number of arguments, C023 type does not fit, C024 type cannot be found out,
 C030 cannot change, C031 change of a captured variable, C040 match not complete, C041 pattern does not fit, C050 `break` or `return` out of place, C060 missing `needs`, C061 effect in a contract, C062 a library inside of `par_map`. `R0xx` are in `core/src/host.rs`.
 Unknown names, fields and methods say which one was probably meant.

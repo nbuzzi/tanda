@@ -187,7 +187,8 @@ impl Host for Door<'_> {
         }
     }
     fn going(&self) -> Result<(), Error> {
-        self.1.check()
+        self.1.check()?;
+        self.0.going()
     }
 }
 
@@ -326,6 +327,7 @@ fn options(set: &Settings, mode: Mode) -> Options {
         listen: allow(&set.listen),
         env: allow(&set.env),
         lib: allow(&set.lib),
+        window: set.window,
         plan: mode.plan,
         // Only a plan shows them.
         diffs: mode.plan,

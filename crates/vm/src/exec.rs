@@ -152,10 +152,11 @@ impl<'a> Vm<'a> {
         if self.limits.stop.as_ref().is_some_and(|stop| stop.load(Relaxed)) {
             return Err(error("R009", "stopped".to_string()));
         }
+        // The host first: when both know that the time is over, it can say more about it.
+        clock::paused(|| self.host.going())?;
         if self.until.is_some_and(|until| Instant::now() >= until) {
             return Err(self.too_late());
         }
-        self.host.going()?;
         Ok(())
     }
 
@@ -166,7 +167,8 @@ impl<'a> Vm<'a> {
     /// Runs something with this machine, and ends it also when the time is over inside of one instruction.
     pub fn in_time<T>(&mut self, run: impl FnOnce(&mut Self) -> Result<T, Fault>) -> Result<T, Fault> {
         clock::within(self.until, || run(self)).unwrap_or_else(|clock::Over| {
-            let mut error = self.too_late();
+            // The host first, as in `look`.
+            let mut error = clock::paused(|| self.host.going()).map_or_else(Fault::from, |()| self.too_late());
             error.span = self.code.spans.get(self.at - 1).copied();
             Err(error)
         })
@@ -974,9 +976,18 @@ impl<'a> Vm<'a> {
             Op::Host { d, start, call } => {
                 let call = &code.calls[call as usize];
                 let args = &regs[start as usize..start as usize + call.args];
-                if self.inside && call.builtin.name == "save" {
-                    let msg = "save cannot run inside of par_map: it would write what the other items have only half done";
-                    return Err(error("R011", msg.to_string()));
+                if self.inside {
+                    let name = call.builtin.name;
+                    if name == "save" {
+                        let msg = "save cannot run inside of par_map: it would write what the other items have only half done";
+                        return Err(error("R011", msg.to_string()));
+                    }
+                    // `close` has one name for all that stays open.
+                    let closes = name == "open.close" && matches!(args.first(), Some(Value::Open(kind, _)) if kind.word() == "window");
+                    if name == "window" || name.starts_with("window.") || closes {
+                        let msg = "a window cannot be used inside of par_map: what is drawn first would be different each time";
+                        return Err(error("R011", msg.to_string()));
+                    }
                 }
                 let value = clock::paused(|| self.host.call(call.builtin.name, args, &call.types))?;
                 self.fits(&value)?;

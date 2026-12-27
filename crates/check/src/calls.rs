@@ -7,6 +7,7 @@ use crate::wants::Want;
 use crate::{builtin, signature, Cx};
 use tanda_core::ast::{self, ExprKind as A, Name, TypeExpr};
 use tanda_core::hir::{self, Expr, ExprKind};
+use tanda_core::window::Word;
 use tanda_core::{builtins, closest, open, CType, Diag, Effect, Fix, Span, Type, Value};
 
 /// An argument: not looked at yet, or already done because the method was not known in time.
@@ -771,6 +772,19 @@ impl Cx<'_> {
             self.f.touch.several.extend(calls);
         }
         self.constraints(b.name, &letter, span);
+        if let Some((at, word)) = Word::of(b.name) {
+            // Any other text is looked at when the program runs.
+            if let Some(Expr { kind: ExprKind::Const(Value::Str(text)), span, .. }) = args.get(at) {
+                if !word.is(text) {
+                    let (msg, near) = word.wrong(text);
+                    let diag = Diag::new("C010", *span, msg);
+                    self.errors.push(match near {
+                        Some(near) if self.text(*span).starts_with('"') => diag.fix(*span, format!("{near:?}")),
+                        _ => diag,
+                    });
+                }
+            }
+        }
         if b.effect != Effect::None || b.name == "web_serve" {
             for scope in effects::scopes(b.name, &args) {
                 self.use_effect(effects::Use { effect: scope.0, scope: scope.1, span, lent: false });

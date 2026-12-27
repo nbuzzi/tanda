@@ -95,14 +95,15 @@ a loop with `push` stays cheap. `vm/src/info.rs` finds the last use of a variabl
 A connection is not a value that can be copied. `Value::Open(kind, number)` only refers to one, and `open::Table` of `core` keeps it in the host: with a limit, closed once, all of them at the end. A number is never used twice in a process,
 so a value from another run is a closed one and never somebody else's connection.
 
-A new kind, such as a window, takes this:
+A new kind takes this:
 
 1. One line in `KINDS` in `core/src/open.rs`: the name of the type, the word before the dot in its builtins, and a sentence for people. That gives the type, `close()`, `==`, how it is shown, what is refused, and what an
    editor says. No new `Value` or `Type`, and no `match` changes. The name can no longer be that of a struct: a **Breaking** line in `CHANGELOG.md`.
-2. Its builtins, as in AGENTS.md: one that makes it, `host("window", "(Str) -> Window", ...)`, and its methods, `host("window.size", "(Window) -> (Int, Int)", Read, ...)`. The one that makes it has the effect that the user has to
+2. Its builtins, as in AGENTS.md: one that makes it, `host("window", "(Str, Int, Int) -> Window", Window, ...)`, and its methods, `host("window.held", "(Window, Str) -> Bool", Read, ...)`. The one that makes it has the effect that the user has to
    allow. The methods have `Read`, which needs no declaration: who has the value was allowed to make it.
 3. In the host, a type with the trait `Thing`. `self.keep("Window", thing)` gives the value, `self.open.get::<MyThing>(value)` finds it again, or is R010 when it is closed. `Thing::close` is called once, from any thread, also while another
    one waits for the thing, and has to wake it. So nothing waits with a lock that `close` or another use needs. Whoever waits looks at the time that is left and stops when the thing is closed.
+   A window is closed after all others, because a library may draw into it: `LocalHost::windows` is a table of its own for that.
 4. The name of the type in `site/grammar/tanda.tmLanguage.json`, `types.mdx` in both languages, and SPEC.md, section 3.
 
 A host that a program in Rust gives to `tanda-embed` may have a `Table` of its own, and decides when a run ends. Without one, the builtin that makes the thing is R011.
@@ -160,6 +161,7 @@ care, and measure with `bench/agents`.
 - The limit of work is in seconds unless `--steps` is given, so the same program can end on one computer and not on another.
 - Some operations do not look at the clock before they end. The longest that are known: one regular expression over one text, where a match with groups in 200 MB takes some
   seconds and more with a larger expression; reading JSON or YAML of hundreds of MB; and what frees the memory at the end. In a program built with `panic = "abort"`, comparing and sorting do not look at it either.
+- What a host says with `going`, such as that a call of the MCP server was cancelled, is asked between two operations. Inside of a long one only the time is looked at, so with `--seconds 0` it goes on until it is done.
 - The checker has no limit of time. Types inside of each other are the slowest that is known: `let a = [1]; let b = [a]; ...` with 1000 levels takes many seconds.
 - A file is read whole. A file larger than 100 MB is refused, and no option changes that.
 - The machine is an interpreter.

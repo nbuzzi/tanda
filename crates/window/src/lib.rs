@@ -38,6 +38,8 @@ mod x11;
 pub use canvas::{text_size, Canvas, Color, Image, Rect, MAX_CORNERS, MAX_PIXELS, MAX_SIDE};
 pub use input::{Button, Event, Input};
 pub use keys::Key;
+#[cfg(windows)]
+pub use window::on_session_end;
 pub use window::{Options, Remote, Size, Window};
 
 /// Why something did not work. The text is for the user.

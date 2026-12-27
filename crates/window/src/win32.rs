@@ -5,15 +5,17 @@
 //! is only used after it was made, and Windows refuses one that is gone; every pointer that is given lives until the end of the call; and
 //! what the window points to, a `Desk`, is dropped only after its loop has ended, when no message can come any more.
 use crate::input::{push, Button, Event};
-use crate::window::{at_scale, Options, System};
+use crate::window::{at_scale, session_ends, Options, System};
 use crate::{Error, Key};
 use api::Api;
 use std::cell::Cell;
 use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
 use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{GetLastError, HMODULE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{BITMAPINFO, BITMAPINFOHEADER, BLACKNESS, PAINTSTRUCT, SRCCOPY};
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleExW, GetModuleHandleW};
@@ -27,6 +29,8 @@ const LEAVE: u32 = WM_APP;
 const MOUSE_WHEEL_SIDEWAYS: u32 = 0x020E;
 const CAPTURE_CHANGED: u32 = 0x0215;
 const DPI_CHANGED: u32 = 0x02E0;
+/// So long the end of the session, and somebody who closes the window, wait at most. Windows itself ends a process after about 5 s.
+const LAST: Duration = Duration::from_secs(3);
 const VK_CONTROL: usize = 0x11;
 const VK_MENU: usize = 0x12;
 const VK_SHIFT: usize = 0x10;
@@ -38,6 +42,8 @@ static CLASS: Mutex<()> = Mutex::new(());
 #[derive(Default)]
 struct Shared {
     events: Mutex<Vec<Event>>,
+    /// The session of the user ends, and the thread of the window only waits for the end of the process.
+    ends: AtomicBool,
     picture: Mutex<Picture>,
 }
 
@@ -113,14 +119,19 @@ impl Drop for Desktop {
         let asked = unsafe { (self.api.user.PostMessageW)(self.window as HWND, LEAVE, 0, 0) } != 0;
         if let Some(thread) = self.thread.take().filter(|t| asked || t.is_finished()) {
             // A library may have put a child into the window that belongs to this thread. Windows asks it when the child is destroyed,
-            // and waits for the answer: so this thread cannot only wait. Looking for a message is what gives the answer.
+            // and waits for the answer: so this thread cannot only wait. Looking for a message is what gives the answer. When the child
+            // belongs to another thread, which does not answer, the window is left alone: it goes with the process.
+            let end = Instant::now() + LAST;
             while !thread.is_finished() {
+                if self.shared.ends.load(SeqCst) || Instant::now() > end {
+                    return;
+                }
                 // SAFETY: `message` lives until the end of the call. No message is taken away.
                 unsafe {
                     let mut message: MSG = zeroed();
                     (self.api.user.PeekMessageW)(&mut message, null_mut(), 0, 0, PM_NOREMOVE);
                 }
-                std::thread::sleep(std::time::Duration::from_millis(1));
+                std::thread::sleep(Duration::from_millis(1));
             }
             let _ = thread.join();
         }
@@ -417,6 +428,15 @@ impl Desk {
             // The program decides when it goes.
             WM_CLOSE => {
                 self.push(Event::Closed);
+                Some(0)
+            }
+            // The question whether the session may end is answered with yes by Windows. Others can still say no, so nothing is done
+            // before it is certain. The process may end when this returns.
+            WM_ENDSESSION if w != 0 => {
+                self.shared.ends.store(true, SeqCst);
+                if session_ends() {
+                    std::thread::sleep(LAST);
+                }
                 Some(0)
             }
             LEAVE => {

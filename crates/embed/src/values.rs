@@ -393,4 +393,7 @@ impl Host for Checked<'_> {
     fn print(&self, line: &str) {
         self.host.print(line)
     }
+    fn going(&self) -> Result<(), Error> {
+        self.host.going()
+    }
 }

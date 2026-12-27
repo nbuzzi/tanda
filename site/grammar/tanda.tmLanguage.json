@@ -38,7 +38,7 @@
       "beginCaptures": { "1": { "name": "keyword.other.needs.tanda" } },
       "end": "$|;",
       "patterns": [
-        { "name": "support.function.effect.tanda", "match": "\\b(read|write|exec|net|listen|env|lib)\\b" },
+        { "name": "support.function.effect.tanda", "match": "\\b(read|write|exec|net|listen|env|lib|window)\\b" },
         { "include": "#comments" },
         { "include": "#strings" },
         { "name": "punctuation.separator.tanda", "match": "[(),]" }
@@ -126,7 +126,7 @@
     },
     "types": {
       "patterns": [
-        { "name": "support.type.tanda", "match": "\\b(Int|Float|Str|Bool|Bytes|Json|Range|Ptr|Tcp|Listener|Udp|Option|Result|File|Hit|Out|Resp)\\b" },
+        { "name": "support.type.tanda", "match": "\\b(Int|Float|Str|Bool|Bytes|Json|Range|Ptr|Tcp|Listener|Udp|Window|Image|Option|Result|File|Hit|Out|Resp)\\b" },
         { "name": "entity.name.type.tanda", "match": "\\b[A-Z][A-Za-z0-9_]*\\b" }
       ]
     },

@@ -1,0 +1,209 @@
+---
+title: Ventanas y juegos
+description: Abrir una ventana, dibujar en ella y responder a las teclas y al mouse. Con un juego y una app chicos.
+---
+
+Después de esta página podés escribir un juego chico o una app con ventana. Funciona en Windows, y en Linux con X11 o Xwayland, y no hay que instalar nada para eso.
+
+## Una ventana
+
+```tanda check
+needs window
+
+let w = window("Cuadrado", 320, 240);
+let mut x = 0.0;
+while w.is_open() {
+  if w.held("right") { x += 2.0; }
+  w.clear("#141828");
+  w.rect(x, 100, 20, 20, "white");
+  w.show();
+}
+```
+
+```sh
+tanda --allow-window --seconds 0 square.tanda
+```
+
+- El bucle es tuyo. Cada vuelta dibuja una imagen entera, y `w.show()` la lleva a la pantalla y espera el siguiente de los 60 cuadros por segundo. Da los segundos desde el anterior: multiplicá las velocidades por eso, y el juego va igual de rápido en una computadora lenta.
+- El lienzo siempre tiene el tamaño que le diste. La ventana lo muestra lo más grande que puede, así que no hace falta saber nada de la pantalla.
+- `--allow-window` hace falta porque una ventana toma el teclado. `--seconds 0` saca el límite de 60 segundos.
+- Las teclas, el mouse y el texto escrito cambian solo con `w.show()`. `held` es lo que está apretado ahora, y `pressed` y `clicked`, lo que se apretó desde el último cuadro.
+
+En [Funciones incluidas](/es/builtins/#fn-window) está todo lo que puede hacer una ventana.
+
+## Un juego
+
+Caen piedras, y con las flechas las esquivás. El récord queda en `best.txt`: `save()` conserva lo que se escribió hasta ahí, pase lo que pase después.
+
+```tanda test title="stones.tanda"
+needs window, read, write("best.txt")
+
+const WIDTH: Float = 320.0;
+
+struct Game { x: Float, stones: [(Float, Float)], score: Int, over: Bool }
+
+fn start() -> Game { Game { x: 145.0, stones: [], score: 0, over: false } }
+
+// Una imagen después. `next` es donde empieza una piedra nueva.
+fn step(g: Game, dt: Float, left: Bool, right: Bool, next: Float) -> Game {
+  let mut n = g;
+  if left { n.x -= 220.0 * dt; }
+  if right { n.x += 220.0 * dt; }
+  n.x = n.x.max(0.0).min(WIDTH - 30.0);
+  n.stones = g.stones.map(|(x, y)| (x, y + 130.0 * dt));
+  if n.stones.is_empty() || n.stones[-1].1 > 45.0 { n.stones.push((next, 0.0)); }
+  n.score += n.stones.filter(|(x, y)| y > 240.0).len();
+  n.stones = n.stones.filter(|(x, y)| y <= 240.0);
+  n.over = n.stones.any(|(x, y)| y > 205.0 && y < 225.0 && x + 10.0 > n.x && x - 10.0 < n.x + 30.0);
+  n
+}
+
+fn middle(w: Window, y: Float, size: Float, text: Str, color: Str) {
+  w.text((WIDTH - w.text_width(size, text)) / 2.0, y, size, text, color);
+}
+
+fn draw(w: Window, g: Game, best: Int) {
+  w.clear("#141828");
+  for (x, y) in g.stones { w.circle(x, y, 10.0, "gray"); }
+  w.round_rect(g.x, 215.0, 30.0, 10.0, 4.0, "orange");
+  w.text(8.0, 6.0, 18.0, f"{g.score}", "white");
+  w.text(WIDTH - 8.0 - w.text_width(18.0, f"récord {best}"), 6.0, 18.0, f"récord {best}", "gray");
+  if g.over {
+    middle(w, 80.0, 36.0, "Fin del juego", "white");
+    middle(w, 124.0, 18.0, "Espacio: otra vez", "yellow");
+  }
+}
+
+let w = window("Piedras", 320, 240);
+let mut best = if exists("best.txt") { read("best.txt").trim().int() } else { 0 };
+let mut g = start();
+let mut seed = 7;
+let mut dt = 0.0;
+while w.is_open() {
+  seed = (seed * 1103515245 + 12345) % 2147483648;
+  if !g.over {
+    g = step(g, dt, w.held("left"), w.held("right"), (seed / 65536 % 300 + 10).float());
+    if g.over && g.score > best {
+      best = g.score;
+      write("best.txt", f"{best}\n");
+      save();
+    }
+  } else if w.pressed("space") {
+    g = start();
+  }
+  draw(w, g, best);
+  dt = w.show();
+}
+
+test "una piedra que pega termina el juego" {
+  let g = Game { x: 100.0, stones: [(110.0, 204.0)], score: 3, over: false };
+  assert step(g, 1.0 / 60.0, false, false, 9.0).over;
+  assert !step(Game { x: 200.0, ..g }, 1.0 / 60.0, false, false, 9.0).over;
+}
+
+test "una piedra que se fue suma" {
+  let n = step(Game { x: 0.0, stones: [(200.0, 239.0)], score: 3, over: false }, 0.1, false, true, 9.0);
+  assert !n.over && n.score == 4 && n.x == 22.0;
+}
+
+test "se puede dibujar un juego entero" {
+  let w = window("Prueba", 320, 240);
+  let mut g = start();
+  let mut dt = 0.0;
+  while !g.over {
+    g = step(g, dt, false, false, 160.0);
+    draw(w, g, 12);
+    dt = w.show();
+  }
+  assert g.score == 0;
+}
+```
+
+```sh
+tanda --allow-window --seconds 0 stones.tanda
+```
+
+Lo que pasa en el juego está en `step`, que recibe las teclas como valores y no sabe nada de la ventana. Por eso un test puede jugarlo.
+
+## Una app con un botón
+
+Escribí una nota y agregala con el botón o con Enter.
+
+```tanda test title="notes.tanda"
+needs window, read, write("notes.txt")
+
+struct Button { x: Float, y: Float, width: Float, height: Float, label: Str }
+
+fn inside(b: Button, at: (Float, Float)) -> Bool {
+  at.0 >= b.x && at.0 < b.x + b.width && at.1 >= b.y && at.1 < b.y + b.height
+}
+
+fn draw_button(w: Window, b: Button) {
+  let color = if inside(b, w.mouse()) { "#4a9f6c" } else { "#3c8c5a" };
+  w.round_rect(b.x, b.y, b.width, b.height, 8.0, color);
+  let left = b.x + (b.width - w.text_width(18.0, b.label)) / 2.0;
+  w.text(left, b.y + (b.height - 18.0) / 2.0, 18.0, b.label, "white");
+}
+
+fn add(notes: [Str], text: Str) -> [Str] {
+  if text.trim() == "" { notes } else { notes + [text.trim()] }
+}
+
+fn draw(w: Window, notes: [Str], text: Str, button: Button) {
+  w.clear("#f4f4f0");
+  w.round_rect(16.0, 16.0, 268.0, 36.0, 8.0, "white");
+  w.text(26.0, 25.0, 18.0, text + "|", "#202020");
+  draw_button(w, button);
+  // Las más nuevas van arriba.
+  for (i, note) in notes.rev().take(8).enumerate() {
+    w.text(26.0, 68.0 + i.float() * 26.0, 18.0, note, "#404040");
+  }
+}
+
+let w = window("Notas", 400, 290);
+let button = Button { x: 294.0, y: 16.0, width: 90.0, height: 36.0, label: "Agregar" };
+let mut notes = if exists("notes.txt") { read("notes.txt").lines() } else { [] };
+let mut text = "";
+while w.is_open() {
+  text += w.typed();
+  if w.pressed("backspace") && text != "" { text = text.chars().take(text.len() - 1).join(""); }
+  if w.pressed("enter") || w.clicked("left") && inside(button, w.mouse()) {
+    notes = add(notes, text);
+    text = "";
+    write("notes.txt", notes.map(|n| n + "\n").join(""));
+    save();
+  }
+  draw(w, notes, text, button);
+  w.show();
+}
+
+test "el botón está donde se dibuja" {
+  let b = Button { x: 10.0, y: 10.0, width: 50.0, height: 20.0, label: "Agregar" };
+  assert inside(b, (10.0, 10.0)) && inside(b, (59.0, 29.0));
+  assert !inside(b, (60.0, 20.0)) && !inside(b, (20.0, 9.0));
+}
+
+test "una nota vacía no es una nota" {
+  assert add(["a"], "  ") == ["a"];
+  assert add(["a"], " ñandú ") == ["a", "ñandú"];
+}
+
+test "se puede dibujar" {
+  let w = window("Prueba", 400, 290);
+  draw(w, ["una", "dos"], "tre", Button { x: 294.0, y: 16.0, width: 90.0, height: 36.0, label: "Agregar" });
+  w.show();
+}
+```
+
+Un botón es un rectángulo que dibujás y una pregunta sobre el mouse.
+
+## Tests sin pantalla
+
+`tanda test --allow-window stones.tanda` corre los tests y no abre nada en tu pantalla: en un `test`, `window` da una ventana sin pantalla. La opción hace falta igual, porque sin ella el programa no empezaría. Ahí `w.show()` no espera y siempre da el mismo tiempo, así que un test termina igual en todas las computadoras. Nunca se aprieta una tecla.
+
+## Texto y colores
+
+- El tamaño de un texto es el alto de su línea en píxeles. `w.text_width(size, text)` es cuánto va a medir de ancho.
+- Las letras son parte de `tanda` y se ven iguales en todos lados. Están las latinas con sus acentos, los números y los signos. Cualquier otra es un cuadro vacío, y hay un solo grosor.
+- Los colores son `"#ff8800"`, `"#ff880080"` con alfa, o un nombre como `"red"`.
+- Los bordes son suaves. Lo que está en números enteros es lo más nítido.

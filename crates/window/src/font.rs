@@ -1,205 +1,211 @@
-//! The letters that `text` draws. They were drawn for this crate: each is 5 points wide in a cell of 6 by 12.
-//!
-//! A row is a number of 5 bits, the highest one at the left. The rows begin at the fourth of the cell: seven of the letter and two below
-//! the line. The three above are for the marks of capital letters.
+//! The letters that `text` draws: strokes of a round pen, from `letters.txt`, at any size. docs/decisions/011-windows-and-drawing.md says
+//! why they are not a font file. Only sums, products and square roots are used, so they are the same on every computer.
 use crate::accents;
+use std::collections::HashMap;
+use std::ops::Range;
+use std::sync::OnceLock;
 
-pub const WIDTH: usize = 6;
-pub const HEIGHT: usize = 12;
-/// The row of the cell where a letter begins
-const TOP: usize = 3;
+/// The height of a line in units, and the thickness of the pen is one of them.
+pub const HEIGHT: f64 = 12.0;
+/// How many pieces a bend is drawn with. At a size of 1000 pixels it is still less than half a pixel wrong.
+const PIECES: u32 = 10;
+/// Where the middle of the pen is on capitals, small letters, the line, and below it
+const LINES: [f64; 4] = [3.5, 5.5, 9.5, 11.5];
 
-#[rustfmt::skip]
-const GLYPHS: &[(char, &[u8])] = &[
-    (' ', &[]),
-    ('!', &[0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04]),
-    ('"', &[0x0A, 0x0A, 0x0A]),
-    ('#', &[0x0A, 0x0A, 0x1F, 0x0A, 0x1F, 0x0A, 0x0A]),
-    ('$', &[0x04, 0x0F, 0x14, 0x0E, 0x05, 0x1E, 0x04]),
-    ('%', &[0x18, 0x19, 0x02, 0x04, 0x08, 0x13, 0x03]),
-    ('&', &[0x0C, 0x12, 0x14, 0x08, 0x15, 0x12, 0x0D]),
-    ('\'', &[0x04, 0x04, 0x04]),
-    ('(', &[0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02]),
-    (')', &[0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08]),
-    ('*', &[0x00, 0x04, 0x15, 0x0E, 0x15, 0x04]),
-    ('+', &[0x00, 0x04, 0x04, 0x1F, 0x04, 0x04]),
-    (',', &[0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C, 0x04, 0x08]),
-    ('-', &[0x00, 0x00, 0x00, 0x1F]),
-    ('.', &[0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C]),
-    ('/', &[0x00, 0x01, 0x02, 0x04, 0x08, 0x10]),
-    ('0', &[0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E]),
-    ('1', &[0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E]),
-    ('2', &[0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F]),
-    ('3', &[0x1F, 0x02, 0x04, 0x02, 0x01, 0x11, 0x0E]),
-    ('4', &[0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02]),
-    ('5', &[0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E]),
-    ('6', &[0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E]),
-    ('7', &[0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08]),
-    ('8', &[0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E]),
-    ('9', &[0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C]),
-    (':', &[0x00, 0x0C, 0x0C, 0x00, 0x00, 0x0C, 0x0C]),
-    (';', &[0x00, 0x0C, 0x0C, 0x00, 0x00, 0x0C, 0x0C, 0x04, 0x08]),
-    ('<', &[0x02, 0x04, 0x08, 0x10, 0x08, 0x04, 0x02]),
-    ('=', &[0x00, 0x00, 0x1F, 0x00, 0x1F]),
-    ('>', &[0x08, 0x04, 0x02, 0x01, 0x02, 0x04, 0x08]),
-    ('?', &[0x0E, 0x11, 0x01, 0x02, 0x04, 0x00, 0x04]),
-    ('@', &[0x0E, 0x11, 0x01, 0x0D, 0x15, 0x15, 0x0E]),
-    ('A', &[0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11]),
-    ('B', &[0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E]),
-    ('C', &[0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E]),
-    ('D', &[0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E]),
-    ('E', &[0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F]),
-    ('F', &[0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10]),
-    ('G', &[0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F]),
-    ('H', &[0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11]),
-    ('I', &[0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E]),
-    ('J', &[0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C]),
-    ('K', &[0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11]),
-    ('L', &[0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F]),
-    ('M', &[0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11]),
-    ('N', &[0x11, 0x11, 0x19, 0x15, 0x13, 0x11, 0x11]),
-    ('O', &[0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E]),
-    ('P', &[0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10]),
-    ('Q', &[0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D]),
-    ('R', &[0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11]),
-    ('S', &[0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E]),
-    ('T', &[0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04]),
-    ('U', &[0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E]),
-    ('V', &[0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04]),
-    ('W', &[0x11, 0x11, 0x11, 0x15, 0x15, 0x15, 0x0A]),
-    ('X', &[0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11]),
-    ('Y', &[0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04]),
-    ('Z', &[0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F]),
-    ('[', &[0x0E, 0x08, 0x08, 0x08, 0x08, 0x08, 0x0E]),
-    ('\\', &[0x00, 0x10, 0x08, 0x04, 0x02, 0x01]),
-    (']', &[0x0E, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0E]),
-    ('^', &[0x04, 0x0A, 0x11]),
-    ('_', &[0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F]),
-    ('`', &[0x08, 0x04, 0x02]),
-    ('a', &[0x00, 0x00, 0x0E, 0x01, 0x0F, 0x11, 0x0F]),
-    ('b', &[0x10, 0x10, 0x1E, 0x11, 0x11, 0x11, 0x1E]),
-    ('c', &[0x00, 0x00, 0x0E, 0x11, 0x10, 0x11, 0x0E]),
-    ('d', &[0x01, 0x01, 0x0F, 0x11, 0x11, 0x11, 0x0F]),
-    ('e', &[0x00, 0x00, 0x0E, 0x11, 0x1F, 0x10, 0x0E]),
-    ('f', &[0x06, 0x09, 0x08, 0x1C, 0x08, 0x08, 0x08]),
-    ('g', &[0x00, 0x00, 0x0F, 0x11, 0x11, 0x11, 0x0F, 0x01, 0x0E]),
-    ('h', &[0x10, 0x10, 0x16, 0x19, 0x11, 0x11, 0x11]),
-    ('i', &[0x04, 0x00, 0x0C, 0x04, 0x04, 0x04, 0x0E]),
-    ('j', &[0x02, 0x00, 0x06, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C]),
-    ('k', &[0x10, 0x10, 0x12, 0x14, 0x18, 0x14, 0x12]),
-    ('l', &[0x0C, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E]),
-    ('m', &[0x00, 0x00, 0x1A, 0x15, 0x15, 0x11, 0x11]),
-    ('n', &[0x00, 0x00, 0x16, 0x19, 0x11, 0x11, 0x11]),
-    ('o', &[0x00, 0x00, 0x0E, 0x11, 0x11, 0x11, 0x0E]),
-    ('p', &[0x00, 0x00, 0x1E, 0x11, 0x11, 0x11, 0x1E, 0x10, 0x10]),
-    ('q', &[0x00, 0x00, 0x0F, 0x11, 0x11, 0x11, 0x0F, 0x01, 0x01]),
-    ('r', &[0x00, 0x00, 0x16, 0x19, 0x10, 0x10, 0x10]),
-    ('s', &[0x00, 0x00, 0x0F, 0x10, 0x0E, 0x01, 0x1E]),
-    ('t', &[0x08, 0x08, 0x1C, 0x08, 0x08, 0x09, 0x06]),
-    ('u', &[0x00, 0x00, 0x11, 0x11, 0x11, 0x13, 0x0D]),
-    ('v', &[0x00, 0x00, 0x11, 0x11, 0x11, 0x0A, 0x04]),
-    ('w', &[0x00, 0x00, 0x11, 0x11, 0x15, 0x15, 0x0A]),
-    ('x', &[0x00, 0x00, 0x11, 0x0A, 0x04, 0x0A, 0x11]),
-    ('y', &[0x00, 0x00, 0x11, 0x11, 0x11, 0x11, 0x0F, 0x01, 0x0E]),
-    ('z', &[0x00, 0x00, 0x1F, 0x02, 0x04, 0x08, 0x1F]),
-    ('{', &[0x02, 0x04, 0x04, 0x08, 0x04, 0x04, 0x02]),
-    ('|', &[0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04]),
-    ('}', &[0x08, 0x04, 0x04, 0x02, 0x04, 0x04, 0x08]),
-    ('~', &[0x00, 0x00, 0x08, 0x15, 0x02]),
-    ('¡', &[0x04, 0x00, 0x04, 0x04, 0x04, 0x04, 0x04]),
-    ('¿', &[0x04, 0x00, 0x04, 0x08, 0x10, 0x11, 0x0E]),
-    ('°', &[0x0C, 0x12, 0x12, 0x0C]),
-    ('·', &[0x00, 0x00, 0x0C, 0x0C]),
-    ('•', &[0x00, 0x00, 0x0E, 0x0E, 0x0E]),
-    ('«', &[0x00, 0x05, 0x0A, 0x14, 0x0A, 0x05]),
-    ('»', &[0x00, 0x14, 0x0A, 0x05, 0x0A, 0x14]),
-    ('£', &[0x06, 0x09, 0x08, 0x1C, 0x08, 0x08, 0x1F]),
-    ('€', &[0x07, 0x08, 0x1E, 0x08, 0x1E, 0x08, 0x07]),
-    ('±', &[0x04, 0x04, 0x1F, 0x04, 0x04, 0x00, 0x1F]),
-    ('×', &[0x00, 0x11, 0x0A, 0x04, 0x0A, 0x11]),
-    ('÷', &[0x00, 0x04, 0x00, 0x1F, 0x00, 0x04]),
-    ('ª', &[0x0E, 0x01, 0x0F, 0x11, 0x0F, 0x00, 0x1F]),
-    ('º', &[0x0E, 0x11, 0x11, 0x11, 0x0E, 0x00, 0x1F]),
-    ('ß', &[0x0C, 0x12, 0x12, 0x16, 0x11, 0x11, 0x16]),
-    ('Æ', &[0x0F, 0x14, 0x14, 0x1F, 0x14, 0x14, 0x17]),
-    ('æ', &[0x00, 0x00, 0x1A, 0x05, 0x0F, 0x14, 0x0F]),
-    ('Ø', &[0x0F, 0x13, 0x13, 0x15, 0x19, 0x19, 0x1E]),
-    ('ø', &[0x00, 0x00, 0x0F, 0x13, 0x15, 0x19, 0x1E]),
-    ('Œ', &[0x0F, 0x14, 0x14, 0x17, 0x14, 0x14, 0x0F]),
-    ('œ', &[0x00, 0x00, 0x0A, 0x15, 0x17, 0x14, 0x0B]),
-    ('Ł', &[0x08, 0x08, 0x0A, 0x0C, 0x18, 0x08, 0x0F]),
-    ('ł', &[0x0C, 0x04, 0x05, 0x06, 0x0C, 0x04, 0x0E]),
-    ('ı', &[0x00, 0x00, 0x0C, 0x04, 0x04, 0x04, 0x0E]),
-    ('ȷ', &[0x00, 0x00, 0x06, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C]),
-    ('‘', &[0x02, 0x04, 0x04]),
-    ('’', &[0x04, 0x04, 0x08]),
-    ('“', &[0x05, 0x0A, 0x0A]),
-    ('”', &[0x0A, 0x0A, 0x14]),
-    ('–', &[0x00, 0x00, 0x00, 0x0E]),
-    ('—', &[0x00, 0x00, 0x00, 0x1F]),
-    ('…', &[0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x15]),
-    ('←', &[0x00, 0x04, 0x08, 0x1F, 0x08, 0x04]),
-    ('→', &[0x00, 0x04, 0x02, 0x1F, 0x02, 0x04]),
-    ('↑', &[0x04, 0x0E, 0x15, 0x04, 0x04, 0x04, 0x04]),
-    ('↓', &[0x04, 0x04, 0x04, 0x04, 0x15, 0x0E, 0x04]),
-    ('´', &[0x02, 0x04]),
-    ('¨', &[0x0A]),
-    ('§', &[0x0F, 0x10, 0x0E, 0x11, 0x0E, 0x01, 0x1E]),
-    ('©', &[0x0E, 0x11, 0x17, 0x15, 0x17, 0x11, 0x0E]),
-    ('²', &[0x0C, 0x12, 0x04, 0x08, 0x1E]),
-    ('½', &[0x11, 0x12, 0x04, 0x0B, 0x11, 0x02, 0x03]),
-    ('µ', &[0x00, 0x00, 0x11, 0x11, 0x11, 0x13, 0x1D, 0x10, 0x10]),
-    ('♥', &[0x00, 0x0A, 0x1F, 0x1F, 0x0E, 0x04]),
-];
+type Point = (f64, f64);
 
-/// The two rows of a mark. Those of the last three hang below the letter.
-const MARKS: [(char, [u8; 2]); 14] = [
-    ('\u{300}', [0x08, 0x04]),
-    ('\u{301}', [0x02, 0x04]),
-    ('\u{302}', [0x04, 0x0A]),
-    ('\u{303}', [0x0D, 0x16]),
-    ('\u{304}', [0x00, 0x0E]),
-    ('\u{306}', [0x11, 0x0E]),
-    ('\u{307}', [0x00, 0x04]),
-    ('\u{308}', [0x00, 0x0A]),
-    ('\u{30a}', [0x0E, 0x0A]),
-    ('\u{30b}', [0x05, 0x0A]),
-    ('\u{30c}', [0x0A, 0x04]),
-    ('\u{326}', [0x04, 0x08]),
-    ('\u{327}', [0x04, 0x0C]),
-    ('\u{328}', [0x04, 0x06]),
-];
+#[derive(Default, Clone)]
+struct Letter {
+    advance: f64,
+    /// Each goes straight from point to point. One with a single point is a dot.
+    strokes: Vec<Vec<Point>>,
+}
 
-fn letter(c: char) -> Option<&'static [u8]> {
-    // The first 95 are the ones of ASCII, in order.
-    match (c as usize).checked_sub(0x20) {
-        Some(at) if at < 95 => Some(GLYPHS[at].1),
-        _ => GLYPHS[95..].iter().find(|(g, _)| *g == c).map(|(_, rows)| *rows),
+struct Font {
+    letters: HashMap<char, Letter>,
+    marks: HashMap<char, Letter>,
+}
+
+fn font() -> &'static Font {
+    static FONT: OnceLock<Font> = OnceLock::new();
+    FONT.get_or_init(|| {
+        let mut parts: [HashMap<char, Letter>; 3] = Default::default();
+        let mut part = 0;
+        for line in include_str!("letters.txt").lines() {
+            let mut chars = line.chars();
+            match chars.next() {
+                None => part += 1,
+                // The words at the beginning
+                Some(_) if part == 0 => {}
+                Some(c) => {
+                    parts[part].insert(c, read(chars.as_str(), part == 1));
+                }
+            }
+        }
+        let [_, letters, marks] = parts;
+        Font { letters, marks }
+    })
+}
+
+fn read(text: &str, wide: bool) -> Letter {
+    let (advance, strokes) = if wide { text.trim().split_once(' ').unwrap_or((text.trim(), "")) } else { ("0", text) };
+    let strokes = strokes.split(" / ").map(str::trim).filter(|s| !s.is_empty()).map(stroke).collect();
+    Letter { advance: advance.parse().unwrap_or_default(), strokes }
+}
+
+fn middle(a: Point, b: Point) -> Point {
+    ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0)
+}
+
+fn stroke(text: &str) -> Vec<Point> {
+    let closed = text.starts_with('@');
+    let point = |word: &str| {
+        let bend = word.starts_with('(');
+        let (x, y) = word.trim_matches(['(', ')']).split_once(',').unwrap_or_default();
+        (bend, (x.parse().unwrap_or_default(), y.parse().unwrap_or_default()))
+    };
+    let mut points: Vec<(bool, Point)> = text.trim_start_matches('@').split_whitespace().map(point).collect();
+    if let (true, Some(first), Some(last)) = (closed, points.first(), points.last()) {
+        let start = (false, middle(first.1, last.1));
+        points.insert(0, start);
+        points.push(start);
+    }
+    let mut line: Vec<Point> = vec![];
+    let mut bend: Option<Point> = None;
+    let mut curve = |by: Option<Point>, to: Point| {
+        if let (Some(by), Some(&from)) = (by, line.last()) {
+            line.extend((1..PIECES).map(|i| {
+                let (t, u) = (f64::from(i) / f64::from(PIECES), f64::from(PIECES - i) / f64::from(PIECES));
+                let at = |a: f64, b: f64, c: f64| u * u * a + 2.0 * u * t * b + t * t * c;
+                (at(from.0, by.0, to.0), at(from.1, by.1, to.1))
+            }));
+        }
+        line.push(to);
+    };
+    for (bends, at) in points {
+        match (bends, bend) {
+            (false, by) => {
+                curve(by, at);
+                bend = None;
+            }
+            (true, by) => {
+                if let Some(by) = by {
+                    curve(Some(by), middle(by, at));
+                }
+                bend = Some(at);
+            }
+        }
+    }
+    line
+}
+
+/// The letter without its mark, and the mark
+fn apart(c: char) -> Option<(&'static Letter, Option<char>)> {
+    let font = font();
+    let letter = |c: char| font.letters.get(if c == '\u{a0}' { &' ' } else { &c });
+    if let Some(whole) = letter(c) {
+        return Some((whole, None));
+    }
+    let (base, mark) = accents::split(c)?;
+    let base = match base {
+        'i' if !below(mark) => 'ı',
+        'j' => 'ȷ',
+        other => other,
+    };
+    Some((letter(base)?, Some(mark)))
+}
+
+fn below(mark: char) -> bool {
+    matches!(mark, '\u{326}'..='\u{328}')
+}
+
+/// How far a character goes to the right, in units
+pub fn advance(c: char) -> f64 {
+    apart(c).map_or(5.7, |(letter, _)| letter.advance)
+}
+
+/// The strokes of a character. One that is not here is an empty box, so that it is seen that something is missing.
+fn strokes(c: char) -> Vec<Vec<Point>> {
+    let Some((letter, mark)) = apart(c) else {
+        return vec![vec![(1.0, 3.5), (4.7, 3.5), (4.7, 9.5), (1.0, 9.5), (1.0, 3.5)]];
+    };
+    let mut strokes = letter.strokes.clone();
+    if let Some((mark, sign)) = mark.and_then(|mark| Some((mark, font().marks.get(&mark)?))) {
+        let all = || letter.strokes.iter().flatten();
+        let most = |of: fn(f64, f64) -> f64, start: f64| all().fold(start, |x, p| of(x, p.0));
+        let x = (most(f64::min, f64::INFINITY) + most(f64::max, f64::NEG_INFINITY)) / 2.0;
+        let small = all().all(|p| p.1 >= 5.0);
+        let y = if below(mark) { 0.0 } else { 1.6 + if small { 1.8 } else { 0.0 } };
+        strokes.extend(sign.strokes.iter().map(|s| s.iter().map(|p| (p.0 + x, p.1 + y)).collect()));
+    }
+    strokes
+}
+
+/// How full each pixel of a letter is, 255 for all of it, row by row
+pub struct Mask {
+    pub xs: Range<i64>,
+    pub ys: Range<i64>,
+    pub full: Vec<u8>,
+}
+
+impl Mask {
+    /// A character of this size whose cell begins at `x` and `y`, both from 0 to 1. Only what lies inside of `within` is drawn.
+    pub fn new(c: char, size: f64, (x, y): Point, within: (Range<i64>, Range<i64>)) -> Mask {
+        let unit = size / HEIGHT;
+        // Thinner than a pixel it would only be gray.
+        let pen = unit.max((2.0 * unit).min(1.0));
+        // The edges of the pen that lie on a line are moved to whole pixels.
+        let base = (10.0 * unit + 0.5).floor();
+        let whole = |units: f64| (units * unit + 0.5).floor();
+        let rows = [base - whole(7.0) + pen / 2.0, base - whole(5.0) + pen / 2.0, base - pen / 2.0, base + whole(2.0) - pen / 2.0];
+        let row = |at: f64| match LINES.iter().position(|line| at <= *line) {
+            Some(0) => rows[0] + (at - LINES[0]) * unit,
+            Some(i) => rows[i - 1] + (at - LINES[i - 1]) * (rows[i] - rows[i - 1]) / (LINES[i] - LINES[i - 1]),
+            None => rows[3] + (at - LINES[3]) * unit,
+        };
+        let strokes: Vec<Vec<Point>> = strokes(c).iter().map(|s| s.iter().map(|p| (x + p.0 * unit, y + row(p.1))).collect()).collect();
+        // The distance at which a pixel is empty. A dot is a little bigger than the pen.
+        let reach = |stroke: &[Point]| if stroke.len() == 1 { pen * 0.62 + 0.5 } else { pen / 2.0 + 0.5 };
+        let around = |of: fn(&Point) -> f64, within: &Range<i64>| {
+            let ends = strokes.iter().flat_map(|s| s.iter().flat_map(|p| [of(p) - reach(s), of(p) + reach(s)]));
+            let (low, high) = ends.fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), v| (low.min(v), high.max(v)));
+            part(low, high, within)
+        };
+        let (xs, ys) = (around(|p| p.0, &within.0), around(|p| p.1, &within.1));
+        let wide = (xs.end - xs.start) as usize;
+        let mut full = vec![0; wide * (ys.end - ys.start) as usize];
+        for stroke in &strokes {
+            let reach = reach(stroke);
+            for i in 0..stroke.len().max(2) - 1 {
+                let (a, b) = (stroke[i], stroke[(i + 1).min(stroke.len() - 1)]);
+                let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+                let length = dx * dx + dy * dy;
+                let columns = part(a.0.min(b.0) - reach, a.0.max(b.0) + reach, &xs);
+                for y in part(a.1.min(b.1) - reach, a.1.max(b.1) + reach, &ys) {
+                    let line = (y - ys.start) as usize * wide;
+                    for x in columns.clone() {
+                        let (px, py) = (x as f64 + 0.5 - a.0, y as f64 + 0.5 - a.1);
+                        // The nearest point of this piece
+                        let along = if length > 0.0 { ((px * dx + py * dy) / length).clamp(0.0, 1.0) } else { 0.0 };
+                        let (px, py) = (px - along * dx, py - along * dy);
+                        let cover = (reach - (px * px + py * py).sqrt()).clamp(0.0, 1.0);
+                        let pixel = &mut full[line + (x - xs.start) as usize];
+                        *pixel = (*pixel).max((cover * 255.0 + 0.5) as u8);
+                    }
+                }
+            }
+        }
+        Mask { xs, ys, full }
     }
 }
 
-/// The rows of the cell of a character. One that is not here is an empty box, so that it is seen that something is missing.
-pub fn rows(c: char) -> [u8; HEIGHT] {
-    let mut cell = [0; HEIGHT];
-    let mut put = |at: usize, rows: &[u8]| cell.iter_mut().skip(at).zip(rows).for_each(|(cell, row)| *cell |= row);
-    if let Some(rows) = letter(if c == '\u{a0}' { ' ' } else { c }) {
-        put(TOP, rows);
-    } else if let Some((base, mark)) = accents::split(c) {
-        let below = matches!(mark, '\u{326}'..='\u{328}');
-        let base = match base {
-            'i' if !below => 'ı',
-            'j' => 'ȷ',
-            other => other,
-        };
-        let rows = letter(base).unwrap_or_default();
-        put(TOP, rows);
-        let tall = rows.iter().take(2).any(|r| *r != 0);
-        let at = if below { TOP + 7 } else { TOP - 3 + if tall { 0 } else { 2 } };
-        if let Some((_, mark)) = MARKS.iter().find(|(m, _)| *m == mark) {
-            put(at, mark);
-        }
-    } else {
-        put(TOP, &[0x1F, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1F]);
-    }
-    cell
+/// The pixels that are touched between two places
+fn part(from: f64, to: f64, within: &Range<i64>) -> Range<i64> {
+    let start = (from.floor() as i64).clamp(within.start, within.end.max(within.start));
+    start..(to.ceil() as i64).clamp(start, within.end.max(start))
+}
+
+#[cfg(test)]
+pub fn known() -> impl Iterator<Item = (char, usize)> {
+    font().letters.iter().chain(&font().marks).map(|(c, letter)| (*c, letter.strokes.len()))
 }
