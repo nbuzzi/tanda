@@ -61,7 +61,8 @@ fn number(at: u64) -> i64 {
 }
 
 /// Each kind of key, with more of them than fit without a table
-fn keys() -> Vec<(&'static str, &'static str, fn(u64) -> Value)> {
+type KeySpec = (&'static str, &'static str, fn(u64) -> Value);
+fn keys() -> Vec<KeySpec> {
     vec![
         ("{Int: Int}", "Int", |n| Value::Int(n as i64 * 1024 - 7)),
         ("{Str: Int}", "Str", |n| Value::str(format!("{}é{n}", "x".repeat(n as usize % 40)))),

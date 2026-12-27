@@ -459,7 +459,8 @@ unsafe fn position(rt: &Rt, call: &Call, words: &[u64]) -> Option<Option<usize>>
         Type::Int => {
             let (all, wanted) = (items::<i64>(list), words[1] as i64);
             // Eight at a time, without a branch for each
-            let far = all.chunks_exact(8).take_while(|part| !part.iter().fold(false, |found, x| found | (*x == wanted))).count() * 8;
+            let far =
+                all.as_chunks::<8>().0.iter().take_while(|part| !part.iter().fold(false, |found, x| found | (*x == wanted))).count() * 8;
             all[far..].iter().position(|x| *x == wanted).map(|i| far + i)
         }
         Type::Str | Type::Bytes => {
@@ -755,7 +756,7 @@ unsafe fn words_(rt: &Rt, call: &Call, _: &[Type], words: &[u64]) -> Done {
 unsafe fn chars(rt: &Rt, call: &Call, _: &[Type], words: &[u64]) -> Done {
     let p = block(words, 0);
     if ascii(p) {
-        return texts(rt, call, bytes(p).chunks_exact(1));
+        return texts(rt, call, bytes(p).as_chunks::<1>().0.iter().map(|c| c.as_slice()));
     }
     let text = text(p);
     let ends = text.char_indices().map(|(i, c)| &text.as_bytes()[i..i + c.len_utf8()]);
