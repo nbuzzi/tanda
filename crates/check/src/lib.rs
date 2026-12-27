@@ -28,12 +28,17 @@ pub fn check(program: &ast::Program, source: &str) -> Result<hir::Program, Vec<D
 pub fn check_all(program: &ast::Program, sources: &Sources) -> Result<hir::Program, Vec<Diag>> {
     // Expressions nest as deep as the parser allows, and this walks them with calls: more room than a thread has by default.
     std::thread::scope(|scope| {
-        let run = || Cx::new(sources).program(program);
+        let run = || check_here(program, sources);
         match std::thread::Builder::new().stack_size(256 << 20).spawn_scoped(scope, run) {
             Ok(handle) => handle.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
-            Err(_) => Cx::new(sources).program(program),
+            Err(_) => check_here(program, sources),
         }
     })
+}
+
+/// Checks on the caller stack. Call only from a thread that already has a large stack (e.g. 256 MB).
+pub fn check_here(program: &ast::Program, sources: &Sources) -> Result<hir::Program, Vec<Diag>> {
+    Cx::new(sources).program(program)
 }
 
 /// A function of the program as its callers see it.

@@ -289,10 +289,10 @@ impl<T> Report<T> {
     }
 }
 
-/// Parser and checker. The files that the program uses are added to `sources`.
+/// Parser and checker on the large stack provided by `guarded`. The files that the program uses are added to `sources`.
 pub fn check(sources: &mut Sources, script: &Script, set: &Settings) -> Result<hir::Program, Vec<Diag>> {
     let tree = tanda_syntax::load(sources, &mut Project::new(&set.root, script.file.as_deref()))?;
-    tanda_check::check_all(&tree, sources)
+    tanda_check::check_here(&tree, sources)
 }
 
 pub fn problems(diags: Vec<Diag>, sources: &Sources) -> Failure {
