@@ -410,6 +410,23 @@ impl Heap {
         self.text_with(bytes, 0)
     }
 
+    /// A text whose ASCII flag is already known.
+    pub fn new_text_known(&self, bytes: &[u8], is_ascii: bool) -> Result<*mut u8, Fault> {
+        match bytes {
+            [] => return Ok(self.forever(0)),
+            [b @ 0..128] => return Ok(self.forever(1 + *b as usize)),
+            _ => {}
+        }
+        let p = self.block(self.text, ITEMS as usize + bytes.len())?;
+        // SAFETY: it has room for them.
+        unsafe {
+            write(p, 12, if is_ascii { ASCII } else { 0 });
+            write(p, LEN, bytes.len() as u64);
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), p.add(ITEMS as usize), bytes.len());
+        }
+        Ok(p)
+    }
+
     /// With room for more behind it
     pub fn text_with(&self, bytes: &[u8], more: usize) -> Result<*mut u8, Fault> {
         match bytes {
