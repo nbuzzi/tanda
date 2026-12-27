@@ -289,6 +289,21 @@ impl Cx<'_> {
         }
     }
 
+    pub fn slot_infos(&self, at: usize, fallback_scope: Span) -> Vec<hir::SlotInfo> {
+        self.f
+            .recorded
+            .get(at)
+            .into_iter()
+            .flatten()
+            .map(|(slot, name, ty, scope)| hir::SlotInfo {
+                slot: self.place(*slot, at),
+                name: name.clone(),
+                ty: self.closed(ty),
+                scope: if scope.start == 0 && scope.end == 0 { fallback_scope } else { *scope },
+            })
+            .collect()
+    }
+
     /// The final form of an expression of the frame `at`.
     pub fn settle(&mut self, e: &mut Expr, at: usize) {
         while let ExprKind::Local(slot) = e.kind {
@@ -354,6 +369,7 @@ impl Cx<'_> {
                 lambda.captures.iter_mut().for_each(|s| *s = self.place(*s, at));
                 self.settle(&mut lambda.body, inner);
                 lambda.slots = self.f.slots[inner] + self.f.captured[inner];
+                lambda.slot_names = self.slot_infos(inner, e.span);
             }
             ExprKind::Map(items) => items.iter_mut().for_each(|(k, v)| {
                 self.settle(k, at);

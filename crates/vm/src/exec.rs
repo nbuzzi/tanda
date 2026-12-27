@@ -4,6 +4,7 @@ use crate::values::*;
 use crate::Limits;
 use std::fmt::Write;
 use std::mem::{forget, replace, take};
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::Arc;
 use std::time::Instant;
 use tanda_core::ast::BinOp;
@@ -39,6 +40,50 @@ pub struct Vm<'a> {
     /// Behind the last instruction that may take long. When its time is over, this is all that is left to know where that was.
     at: usize,
     pub text: String,
+    /// Optional debugger watcher. Always `None` during normal runs.
+    /// Wrapped in a `Mutex` only so `&Vm` stays `Sync` for `parallel.rs`; accessed lock-free via `get_mut()`.
+    pub watch: Option<std::sync::Mutex<&'a mut (dyn Watch + Send)>>,
+    /// Last stop point hit in the current frame (for call stack display).
+    last_stop: Option<u32>,
+}
+
+/// What the debugger tells the VM to do after pausing at a stop point.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Next {
+    Go,
+    End,
+}
+
+/// One local variable visible at a debug stop point.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DebugVar {
+    pub name: String,
+    pub type_name: String,
+    pub value_text: String,
+}
+
+/// One call frame in the debug stack trace (innermost first).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DebugFrame {
+    pub fn_name: String,
+    pub line: usize,
+    pub column: usize,
+    pub vars: Vec<DebugVar>,
+}
+
+/// Snapshot passed to `Watch::stop`.
+#[derive(Debug, Clone)]
+pub struct DebugState {
+    pub stop: u32,
+    pub line: usize,
+    pub column: usize,
+    pub depth: usize,
+    pub frames: Vec<DebugFrame>,
+}
+
+/// Callback invoked at every `Op::Stop` instruction when debugging.
+pub trait Watch {
+    fn stop(&mut self, at: u32, state: &DebugState) -> Next;
 }
 
 struct Frame<'a> {
@@ -49,6 +94,7 @@ struct Frame<'a> {
     d: R,
     /// The register that gets the result owns no memory, and the function that was called cannot reach it
     plain: bool,
+    last_stop: Option<u32>,
 }
 
 /// An open `try`
@@ -77,6 +123,8 @@ impl<'a> Vm<'a> {
             hint: usize::MAX,
             at: 1,
             text: String::new(),
+            watch: None,
+            last_stop: None,
         }
     }
 
@@ -101,6 +149,9 @@ impl<'a> Vm<'a> {
         let all = self.left + self.rest;
         self.left = all.min(LOOK);
         self.rest = all - self.left;
+        if self.limits.stop.as_ref().is_some_and(|stop| stop.load(Relaxed)) {
+            return Err(error("R009", "stopped".to_string()));
+        }
         if self.until.is_some_and(|until| Instant::now() >= until) {
             return Err(self.too_late());
         }
@@ -300,7 +351,8 @@ impl<'a> Vm<'a> {
                         if frames.len() >= room {
                             break 'fail too_deep(self.limits.depth);
                         }
-                        frames.push(Frame { proto, next, base, d: $d, plain: false });
+                        frames.push(Frame { proto, next, base, d: $d, plain: false, last_stop: self.last_stop });
+                        self.last_stop = None;
                         base += $start as usize;
                         proto = $callee;
                         next = &ops[proto.start];
@@ -488,7 +540,8 @@ impl<'a> Vm<'a> {
                                     break 'rest op;
                                 }
                                 step!();
-                                frames.push(Frame { proto, next, base, d, plain });
+                                frames.push(Frame { proto, next, base, d, plain, last_stop: self.last_stop });
+                                self.last_stop = None;
                                 base = above;
                                 proto = callee;
                                 next = &ops[proto.start];
@@ -501,7 +554,7 @@ impl<'a> Vm<'a> {
                                 }
                                 let value = take_value(&mut r!(a));
                                 let Some(frame) = frames.pop() else { break 'fail fault("a caller") };
-                                Frame { proto, next, base, .. } = frame;
+                                Frame { proto, next, base, last_stop: self.last_stop, .. } = frame;
                                 regs = &mut stack[base..base + proto.regs];
                                 forget(replace(&mut r!(frame.d), value));
                             }
@@ -704,7 +757,7 @@ impl<'a> Vm<'a> {
                                 clear(regs);
                             }
                             let Some(frame) = frames.pop() else { return Ok(value) };
-                            Frame { proto, next, base, .. } = frame;
+                            Frame { proto, next, base, last_stop: self.last_stop, .. } = frame;
                             regs = &mut stack[base..base + proto.regs];
                             r!(frame.d) = value;
                         }
@@ -772,6 +825,71 @@ impl<'a> Vm<'a> {
                             trys.push(Handler { frames: frames.len(), d, to: to as usize, save: clock::paused(|| self.host.savepoint()) })
                         }
                         Op::EndTry => drop(trys.pop()),
+                        Op::Stop(at) => {
+                            self.last_stop = Some(at);
+                            if self.watch.is_some() {
+                                let info = &code.stops[at as usize];
+                                let read_vars = |stop_id: u32, slice: &[Value]| -> Vec<DebugVar> {
+                                    code.stops[stop_id as usize]
+                                        .vars
+                                        .iter()
+                                        .map(|(reg, name, ty)| {
+                                            let value_text = slice
+                                                .get(*reg as usize)
+                                                .map(tanda_std::text)
+                                                .unwrap_or_default();
+                                            DebugVar { name: name.clone(), type_name: ty.to_string(), value_text }
+                                        })
+                                        .collect()
+                                };
+                                let mut debug_frames = vec![DebugFrame {
+                                    fn_name: info.func.clone(),
+                                    line: info.line,
+                                    column: info.col,
+                                    vars: read_vars(at, regs),
+                                }];
+                                for frame in frames.iter().rev() {
+                                    if let Some(prev) = frame.last_stop {
+                                        let pinfo = &code.stops[prev as usize];
+                                        debug_frames.push(DebugFrame {
+                                            fn_name: pinfo.func.clone(),
+                                            line: pinfo.line,
+                                            column: pinfo.col,
+                                            vars: read_vars(prev, &stack[frame.base..frame.base + frame.proto.regs]),
+                                        });
+                                    } else {
+                                        debug_frames.push(DebugFrame {
+                                            fn_name: frame.proto.name.clone(),
+                                            line: 1,
+                                            column: 1,
+                                            vars: vec![],
+                                        });
+                                    }
+                                }
+                                regs = &mut stack[base..base + proto.regs];
+                                let state = DebugState {
+                                    stop: at,
+                                    line: info.line,
+                                    column: info.col,
+                                    depth: frames.len(),
+                                    frames: debug_frames,
+                                };
+                                let paused_at = Instant::now();
+                                let decision = self
+                                    .watch
+                                    .as_mut()
+                                    .unwrap()
+                                    .get_mut()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .stop(at, &state);
+                                if let Some(until) = &mut self.until {
+                                    *until += paused_at.elapsed();
+                                }
+                                if decision == Next::End {
+                                    break 'fail error("R009", "stopped".to_string());
+                                }
+                            }
+                        }
                         _ => {
                             self.at = pc!();
                             if let Err(error) = self.other(op, regs) {
@@ -794,7 +912,7 @@ impl<'a> Vm<'a> {
             while frames.len() > handler.frames {
                 above = base;
                 if let Some(frame) = frames.pop() {
-                    Frame { proto, base, .. } = frame;
+                    Frame { proto, base, last_stop: self.last_stop, .. } = frame;
                 }
             }
             if let Err(mut worse) = clock::paused(|| self.host.rollback(handler.save)) {

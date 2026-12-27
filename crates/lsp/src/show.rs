@@ -245,6 +245,7 @@ pub fn word_help(word: &str) -> Option<&'static str> {
         "extern" => {
             "Functions of a library of the system, with the types of C: `extern \"user32\" { fn GetSystemMetrics(index: i32) -> i32; }`."
         }
+        "use" => "Brings functions, structs, enums, constants and externs from another file: `use \"lib/vec.tanda\";`.",
         "test" => "Runs with `tanda test`. What it changes in files is taken back.",
         "let" => "A name for a value. With `mut` it can change.",
         "mut" => "This variable can change.",

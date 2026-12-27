@@ -1,0 +1,62 @@
+{
+  "name": "@tandalang/ide-ui",
+  "description": "The screen of the Tanda IDE, for every window that brings a host",
+  "version": "0.2.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/host.d.ts",
+      "default": "./dist/ide.js"
+    },
+    "./wire": {
+      "types": "./src/wire.d.ts",
+      "default": "./dist/wire.js"
+    },
+    "./style.css": "./dist/ide.css"
+  },
+  "scripts": {
+    "check": "tsc",
+    "build": "node build.mjs",
+    "test": "npm run check && npm run build && node --experimental-strip-types --no-warnings --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@codemirror/autocomplete": "6.20.4",
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/lang-css": "6.3.1",
+    "@codemirror/lang-html": "6.4.12",
+    "@codemirror/lang-javascript": "6.2.5",
+    "@codemirror/lang-json": "6.0.2",
+    "@codemirror/lang-markdown": "6.5.3",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/legacy-modes": "6.5.5",
+    "@codemirror/lint": "6.9.8",
+    "@codemirror/merge": "6.13.0",
+    "@codemirror/search": "6.7.3",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.4",
+    "@lezer/highlight": "1.2.5",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0"
+  },
+  "devDependencies": {
+    "@fontsource-variable/archivo": "5.3.1",
+    "@fontsource-variable/figtree": "^6.0.0",
+    "@fontsource-variable/geist": "^6.0.0",
+    "@fontsource-variable/inter": "^6.0.0",
+    "@fontsource/commit-mono": "5.3.1",
+    "@fontsource/fira-code": "^6.0.0",
+    "@fontsource/geist-mono": "^6.0.0",
+    "@fontsource/ibm-plex-mono": "^6.0.0",
+    "@fontsource/inconsolata": "^6.0.0",
+    "@fontsource/jetbrains-mono": "^6.0.0",
+    "@fontsource/roboto-mono": "^6.0.0",
+    "@fontsource/source-code-pro": "^6.0.0",
+    "@types/node": "22.20.8",
+    "axe-core": "4.14.1",
+    "esbuild": "0.28.2",
+    "playwright-core": "1.66.1",
+    "typescript": "7.1.2"
+  }
+}

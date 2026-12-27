@@ -16,6 +16,8 @@ tanda-check.workspace = true
 tanda-vm.workspace = true
 tanda-std.workspace = true
 tanda-host.workspace = true
+tanda-lsp.workspace = true
+tanda-ide.workspace = true
 serde_json.workspace = true
 ctrlc = { version = "3", features = ["termination"] }
 

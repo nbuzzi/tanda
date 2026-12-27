@@ -101,6 +101,8 @@ pub struct Fun {
     pub at: usize,
     /// By frame
     pub slots: Vec<u32>,
+    /// Recorded slot declarations per frame: (slot, name, ty, span)
+    pub recorded: Vec<Vec<(u32, String, Type, Span)>>,
     pub rets: Vec<Type>,
     pub params: Vec<u32>,
     pub captured: Vec<u32>,
@@ -516,6 +518,7 @@ impl Cx<'_> {
     pub fn enter(&mut self, kind: Kind, ret: Type) {
         let id = self.f.slots.len();
         self.f.slots.push(0);
+        self.f.recorded.push(vec![]);
         self.f.rets.push(ret);
         self.f.params.push(0);
         self.f.captured.push(0);
@@ -556,11 +559,19 @@ impl Cx<'_> {
 
     pub fn bind(&mut self, name: &str, ty: Type, mutable: bool, span: Span) -> u32 {
         let slot = self.slot();
+        if !name.is_empty() {
+            let at = self.f.at;
+            self.f.recorded[at].push((slot, name.to_string(), ty.clone(), span));
+        }
         self.frame().locals.push(Local { name: name.to_string(), slot, ty, mutable, span, param_of: None, item: false });
         slot
     }
 
     pub fn bind_at(&mut self, name: &str, ty: Type, slot: u32) {
+        if !name.is_empty() {
+            let at = self.f.at;
+            self.f.recorded[at].push((slot, name.to_string(), ty.clone(), Span::default()));
+        }
         self.frame().locals.push(Local {
             name: name.to_string(),
             slot,

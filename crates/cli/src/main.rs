@@ -2,6 +2,7 @@
 mod args;
 #[cfg(windows)]
 mod closing;
+mod dap;
 mod fix;
 mod mcp;
 mod output;
@@ -73,6 +74,22 @@ fn start(command: Command, mut set: Settings) -> Result<i32, Stop> {
         Command::Check(from) => return check(&from, &set),
         Command::Test(from) => return test(&from, &set),
         Command::Undo => return undo(&set),
+        Command::Lsp => return tanda_lsp::serve(std::io::stdin(), std::io::stdout()).map_err(|e| Stop(1, e.to_string())),
+        Command::Dap(file) => return dap::serve(std::io::stdin(), std::io::stdout(), file, &set).map(|()| 0).map_err(|e| Stop(1, e)),
+        Command::IdeServer => {
+            tanda_ide::keep_pipes();
+            let engine = Arc::new(std::sync::OnceLock::<tanda_ide::Local>::new());
+            let ours = engine.clone();
+            on_stop(move || {
+                if let Some(engine) = ours.get() {
+                    tanda_ide::Engine::end(engine);
+                }
+                std::process::exit(130)
+            });
+            let options = tanda_ide::Options { tanda: std::env::current_exe().ok(), ..Default::default() };
+            let make = move |events| engine.get_or_init(|| tanda_ide::Local::new(events, options)).clone();
+            tanda_ide::serve(std::io::stdin(), std::io::stdout(), make, || std::process::exit(1))
+        }
         Command::Mcp => {
             let jobs = Arc::new(Jobs::default());
             let ours = jobs.clone();

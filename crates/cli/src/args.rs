@@ -19,6 +19,10 @@ pub enum Command {
     Guide,
     Builtins(Option<String>),
     Mcp,
+    Lsp,
+    Dap(Option<PathBuf>),
+    /// Not in the help: programs with the page of the IDE start it, not people.
+    IdeServer,
     Help,
     Version,
 }
@@ -47,6 +51,8 @@ pub struct Settings {
     pub steps: Option<u64>,
     /// What stands after `--`, for the program
     pub args: Vec<String>,
+    /// Only for the server: agents may read what is open in the IDE.
+    pub ide: bool,
 }
 
 impl Default for Settings {
@@ -68,11 +74,12 @@ impl Default for Settings {
             seconds: Some(60),
             steps: None,
             args: vec![],
+            ide: false,
         }
     }
 }
 
-const COMMANDS: &[&str] = &["check", "test", "plan", "undo", "guide", "builtins", "mcp", "help"];
+const COMMANDS: &[&str] = &["check", "test", "plan", "undo", "guide", "builtins", "mcp", "lsp", "dap", "ide-server", "help"];
 const OPTIONS: &[&str] = &[
     "--root",
     "--allow-read",
@@ -89,6 +96,7 @@ const OPTIONS: &[&str] = &[
     "--fix",
     "--seconds",
     "--steps",
+    "--ide",
     "--help",
     "--version",
 ];
@@ -103,7 +111,9 @@ tanda test FILE...     run its tests, or those of all programs in a folder; what
 tanda undo             take back the last run that wrote files
 tanda guide            the language, for agents
 tanda builtins [WORD]  the functions and methods
-tanda mcp              serve the tools 'tanda' and 'tanda_undo' over stdio
+tanda mcp              serve the tools 'tanda' and 'tanda_undo' over stdio; --ide adds a look at what the IDE has open
+tanda lsp              serve an editor over stdio (Language Server Protocol)
+tanda dap [FILE]       serve a debugger over stdio (Debug Adapter Protocol)
 
 A program reads and writes inside the project folder and nothing else, unless you say so:
   --root DIR           the project folder (default: this one)
@@ -197,6 +207,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
             "--json" => set.json = true,
             "--all" => set.all = true,
             "--fix" => set.fix = true,
+            "--ide" => set.ide = true,
             "--help" | "-h" => return Ok((Command::Help, set)),
             "--version" | "-V" => return Ok((Command::Version, set)),
             _ => {
@@ -211,7 +222,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
         _ => "run".into(),
     };
     let takes = match command.as_str() {
-        "run" | "check" | "plan" | "builtins" => 1,
+        "run" | "check" | "plan" | "builtins" | "dap" => 1,
         // After an option without names it is probably one of them: `--allow-exec git a.tanda` must not allow everything.
         "test" if open_grant.is_none() || words.iter().all(|word| word.ends_with(".tanda")) => usize::MAX,
         "test" => 1,
@@ -251,6 +262,9 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
         "undo" => Command::Undo,
         "guide" => Command::Guide,
         "mcp" => Command::Mcp,
+        "lsp" => Command::Lsp,
+        "dap" => Command::Dap(word.map(PathBuf::from)),
+        "ide-server" => Command::IdeServer,
         _ => Command::Help,
     };
     if code.is_some() {
@@ -267,6 +281,9 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
     }
     if command == Command::Mcp && (set.json || set.all) {
         return Err("--json and --all do not go with tanda mcp".into());
+    }
+    if set.ide && command != Command::Mcp {
+        return Err("--ide goes with: tanda mcp --ide".into());
     }
     Ok((command, set))
 }
@@ -295,6 +312,8 @@ mod tests {
         assert_eq!(read(&["builtins", "map"]).unwrap().0, Command::Builtins(Some("map".into())));
         assert_eq!(read(&["./check"]).unwrap().0, Command::Run(file("./check")));
         assert_eq!(read(&["mcp", "--root", "x"]).unwrap().0, Command::Mcp);
+        assert_eq!(read(&["lsp"]).unwrap().0, Command::Lsp);
+        assert_eq!(read(&["ide-server"]).unwrap().0, Command::IdeServer);
         assert_eq!(read(&["-h", "nonsense"]).unwrap().0, Command::Help);
     }
 
@@ -370,6 +389,7 @@ mod tests {
             (&["undo", "--plan"], "--plan goes with"),
             (&["mcp", "--all"], "do not go with tanda mcp"),
             (&["mcp", "x"], "too many"),
+            (&["a", "--ide"], "--ide goes with"),
         ] {
             let message = read(line).unwrap_err();
             assert!(message.contains(part), "{line:?}: {message}");

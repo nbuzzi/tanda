@@ -93,8 +93,11 @@ fn statement(doc: &Doc, at: usize) -> bool {
     let Some(i) = scan::before(doc.bits(), at) else { return true };
     let bit = doc.bits()[i];
     let text = bit.text(&doc.text);
+    if i > 0 && doc.bits()[i - 1].kind == Bits::Text && doc.bits()[i - 1].open {
+        return false; // The `{` begins a hole of a text.
+    }
     let goes_on = bit.kind == Bits::Sign && !matches!(text, ")" | "]" | "}" | "?" | ";" | "{");
-    matches!(text, ";" | "{" | "}") || (doc.text[bit.end..at].contains('\n') && !goes_on)
+    matches!(text, ";" | "{" | "}") || (doc.text.get(bit.end..at).is_some_and(|t| t.contains('\n')) && !goes_on)
 }
 
 // ---- where the cursor is ----
@@ -477,7 +480,7 @@ impl List<'_> {
 
     fn words(&mut self, statement: bool) {
         let values = ["if", "match", "try", "true", "false", "return", "break", "continue", "loop"];
-        let more = ["let", "for", "while", "assert", "fn", "struct", "enum", "const", "test", "needs", "extern"];
+        let more = ["let", "for", "while", "assert", "fn", "struct", "enum", "const", "test", "needs", "extern", "use"];
         for word in values.iter().chain(if statement { &more[..] } else { &[] }) {
             self.add(word, 14, "", show::word_help(word).unwrap_or(""), "5", word.to_string());
         }

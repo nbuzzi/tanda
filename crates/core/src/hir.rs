@@ -34,6 +34,15 @@ pub struct Program {
     pub tests: Vec<(String, Func)>,
 }
 
+/// Metadata about a local variable or parameter slot for debuggers.
+#[derive(Debug, Clone)]
+pub struct SlotInfo {
+    pub slot: u32,
+    pub name: String,
+    pub ty: Type,
+    pub scope: Span,
+}
+
 /// Arguments are in slots 0..params. Constants were put in place by the checker.
 #[derive(Debug, Clone)]
 pub struct Func {
@@ -52,6 +61,8 @@ pub struct Func {
     pub result_slot: u32,
     pub body: Expr,
     pub span: Span,
+    /// Names, types, and scopes of named slots for debugging (zero runtime cost when debug is off).
+    pub slot_names: Vec<SlotInfo>,
 }
 
 /// Arguments are in slots 0..params, then the captured values, in order.
@@ -62,6 +73,8 @@ pub struct Lambda {
     pub captures: Vec<u32>,
     pub slots: u32,
     pub body: Expr,
+    /// Names, types, and scopes of named slots for debugging.
+    pub slot_names: Vec<SlotInfo>,
 }
 
 #[derive(Debug, Clone)]

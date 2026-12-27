@@ -3,6 +3,8 @@
 //! Every use has to pass two limits: what the program declared with `needs`, and what the user allowed in `Options`. Changes to files
 //! wait in memory until `commit`, `save()` or the start of a program. The caller ends a run with `commit`, or with `take_back` after an
 //! error, which says what could not be taken back. A host that is dropped without either does the same and says it on stderr.
+#[cfg(target_os = "linux")]
+mod appimage;
 mod disk;
 mod exec;
 mod find;
@@ -10,6 +12,7 @@ mod grants;
 mod net;
 mod patch;
 mod paths;
+mod programs;
 mod project;
 mod proxy;
 mod service;
@@ -20,7 +23,11 @@ mod tests;
 mod text;
 mod tree;
 
+#[cfg(target_os = "linux")]
+pub use appimage::outside;
+pub use programs::{end_tree, mark_tree, watch_tree, Programs};
 pub use project::Project;
+pub use store::{CHANGED, NO_RUN, STILL_RUNNING};
 
 use grants::{not_allowed, refused, undeclared, Grants, Scope};
 use std::collections::VecDeque;
@@ -82,6 +89,9 @@ pub struct Options {
     pub hold: bool,
     /// Takes each line of `print` when it comes. Without it they are kept for `printed`.
     pub live: Option<fn(&str)>,
+    /// With it, all programs that are started end when it says so, and with this process, however that one ends. Without it, what a program
+    /// leaves running goes on.
+    pub programs: Option<Arc<Programs>>,
 }
 
 impl Default for Options {
@@ -105,6 +115,7 @@ impl Default for Options {
             stdin: false,
             hold: false,
             live: None,
+            programs: None,
         }
     }
 }
@@ -620,7 +631,11 @@ impl LocalHost {
         let _running = self.running()?;
         let time = self.left()?;
         self.change().starts(&|| self.left().map(drop))?;
-        let limits = exec::Limits { time, stopped: &|| lock(&self.halt.state).stopped };
+        let limits = exec::Limits {
+            time,
+            stopped: &|| lock(&self.halt.state).stopped,
+            hold: self.options.programs.as_deref(),
+        };
         let out = exec::run(&self.root, name, &list, input, limits, || self.starts(name));
         self.change().started_ended();
         let out = out?;
@@ -888,6 +903,14 @@ impl Drop for LocalHost {
             }
         }
     }
+}
+
+/// Where a path of `needs` leads, and whether that is inside of the project. For who asks the user before a run.
+pub fn declared_place(root: &Path, text: &str) -> Result<(PathBuf, bool), Error> {
+    let root = dunce::canonicalize(root).map_err(|e| store::failure("open", &root.display().to_string(), &e))?;
+    let path = grants::declared_path(&root, text, &[])?;
+    let inside = paths::inside(&path, &root);
+    Ok((path, inside))
 }
 
 /// What `undo` did

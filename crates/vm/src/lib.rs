@@ -9,6 +9,8 @@ mod values;
 mod web;
 
 use std::mem::take;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tanda_core::value::Measure;
 use tanda_core::{hir, Error, Host, Value};
@@ -26,11 +28,13 @@ pub struct Limits {
     pub bytes: usize,
     /// SPEC.md, section 7, says what counts. `u64::MAX` is no limit. With one, `par_map` runs its items one after the other.
     pub steps: u64,
+    /// Another thread sets it to true to end the program. It is looked at as often as the clock.
+    pub stop: Option<Arc<AtomicBool>>,
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { seconds: Some(60), items: 10_000_000, depth: 1000, bytes: 256 << 20, steps: u64::MAX }
+        Limits { seconds: Some(60), items: 10_000_000, depth: 1000, bytes: 256 << 20, steps: u64::MAX, stop: None }
     }
 }
 
@@ -186,6 +190,54 @@ impl Machine {
         }
         result.map_err(|error| *error)
     }
+}
+
+pub use exec::{DebugFrame, DebugState, DebugVar, Next, Watch};
+
+/// A stop point recorded during debug compilation (maps source lines to stop IDs).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StopPoint {
+    pub id: u32,
+    pub span: tanda_core::Span,
+    pub line: usize,
+    pub column: usize,
+    pub fn_name: String,
+}
+
+/// Returns all debug stop points for `program` compiled against `source`.
+pub fn stop_points(program: &hir::Program, source: &str) -> Result<Vec<StopPoint>, Error> {
+    let code = compile::compile_debug(program, &program.main, source)?;
+    Ok(code
+        .stops
+        .iter()
+        .enumerate()
+        .map(|(i, s)| StopPoint { id: i as u32, span: s.span, line: s.line, column: s.col, fn_name: s.func.clone() })
+        .collect())
+}
+
+/// Runs `program` with `Op::Stop` instructions enabled, calling `watch.stop` at each statement/block/lambda.
+/// Always runs single-threaded and pauses the timeout clock while stopped.
+pub fn debug(
+    program: &hir::Program,
+    source: &str,
+    host: &dyn Host,
+    limits: &Limits,
+    watch: &mut (dyn Watch + Send),
+) -> Result<Value, Error> {
+    let code = compile::compile_debug(program, &program.main, source)?;
+    let mut vm = exec::Vm::new(&code, host, limits, until(limits));
+    vm.alone(MAX_MAPS);
+    vm.watch = Some(std::sync::Mutex::new(watch));
+    let mut stack = vec![];
+    // Run without `clock::within` background timer so pausing in the debugger never triggers a timeout.
+    vm.run(&mut stack, 0, 0).map_err(|error| *error)
+}
+
+/// Counts `Op::Stop` instructions emitted when compiled normally (`debug == false`).
+#[doc(hidden)]
+pub fn count_stop_ops(program: &hir::Program) -> Result<usize, Error> {
+    let code = compile::compile(program, &program.main)?;
+    Ok(code.ops.iter().filter(|op| matches!(op, code::Op::Stop(_))).count())
 }
 
 /// How long it takes to compile a program, for the measurements in `examples`.

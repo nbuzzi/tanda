@@ -9,6 +9,9 @@ use tanda_core::open::{KINDS, SHARED};
 use tanda_core::types::RECORDS;
 use tanda_core::{closest, Effect};
 
+/// What `ide` can say, with the names of the engine.
+const SHOWN: [&str; 4] = ["open", "errors", "run", "tests"];
+
 pub struct Tanda {
     pub settings: Settings,
 }
@@ -17,7 +20,7 @@ impl Tools for Tanda {
     fn list(&self) -> Json {
         let code = json!({"type": "string", "description": "The program"});
         let plan = json!({"type": "boolean", "description": "Show the changes as diffs and write nothing"});
-        json!([
+        let mut all = json!([
             {
                 "name": "tanda",
                 "description": about(&self.settings),
@@ -33,13 +36,27 @@ impl Tools for Tanda {
                 "description": "Takes back the files that the last tanda program changed, if nobody changed them since.",
                 "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
             }
-        ])
+        ]);
+        if let (true, Some(all)) = (self.settings.ide, all.as_array_mut()) {
+            all.push(json!({
+                "name": "ide",
+                "description": "Reads what the person has in the Tanda IDE: the open file with the selected text, the errors of the open programs, the last run or plan, or the last tests.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {"what": {"type": "string", "enum": SHOWN}},
+                    "required": ["what"],
+                    "additionalProperties": false
+                }
+            }));
+        }
+        all
     }
 
     fn call(&self, name: &str, args: &Map<String, Json>, job: &Job) -> Option<Reply> {
         let known: &[&str] = match name {
             "tanda" => &["code", "plan"],
             "tanda_undo" => &[],
+            "ide" if self.settings.ide => &["what"],
             _ => return None,
         };
         let bad = |text: String| Some(Reply { text, failed: true });
@@ -48,6 +65,16 @@ impl Tools for Tanda {
                 "{name} has no argument {other}; it takes: {}",
                 if known.is_empty() { "none".into() } else { known.join(", ") }
             ));
+        }
+        if name == "ide" {
+            let Some(what) = args.get("what").and_then(Json::as_str).filter(|w| SHOWN.contains(w)) else {
+                return bad(format!("what has to be one of: {}", SHOWN.join(", ")));
+            };
+            return Some(match tanda_ide::window_of(&self.settings.root, None) {
+                Err(text) => Reply { text, failed: true },
+                Ok(window) if window[what].is_null() => Reply { text: "nothing yet".into(), failed: false },
+                Ok(window) => Reply { text: window[what].to_string(), failed: false },
+            });
         }
         if name == "tanda_undo" {
             return Some(match run::guarded(|| run::undo(&self.settings, job)) {
