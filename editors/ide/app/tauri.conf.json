@@ -22,7 +22,7 @@
     "longDescription": "Write, plan, run and undo Tanda programs. It shows what a program would change before it changes anything.",
     "license": "MIT",
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"],
-    "resources": { "bin/LICENSES.txt": "LICENSES.txt" },
+    "resources": { "bin/LICENSES.txt": "LICENSES.txt", "bin/tanda.wasm": "tanda.wasm" },
     "externalBin": ["bin/tanda"],
     "useLocalToolsDir": true,
     "fileAssociations": [{ "ext": ["tanda"], "name": "Tanda program", "description": "Tanda program", "mimeType": "text/x-tanda", "role": "Editor" }]

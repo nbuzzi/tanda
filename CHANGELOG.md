@@ -5,6 +5,13 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+## 0.3.0
+
+- Annotated HTTP and REST routes, live WebSockets with automatic Ping/Pong, and helpers for CORS, decoded query strings and MIME types.
+- Server-rendered HTML components, pages and actions with partial updates, and a browser WebAssembly runtime with `tanda wasm`.
+- 2D canvas and input on Windows and X11, sound on Windows and PulseAudio-compatible systems, and native OpenGL 3D on Windows.
+- Native x86-64 improvements for startup, text splitting, JSON output and nested loops.
+
 - The language, the command `tanda`, the MCP server with the tools `tanda` and `tanda_undo`, the website, and a benchmark with 20 tasks. It comes from an experiment with the name AI Lang, and version 0.1 of that had
   another syntax: its programs do not run here.
 - Reports with a fixed form, and `tools/feedback.py`, which runs the program of a report.

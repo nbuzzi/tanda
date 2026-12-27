@@ -34,9 +34,12 @@ run(here, "node", "page.mjs");
 const triple = /^host: (.+)$/m.exec(execFileSync("rustc", ["-vV"], { encoding: "utf8" }))?.[1];
 const exe = windows ? ".exe" : "";
 run(root, "cargo", "build", "--release", "--locked", "-p", "tanda-cli");
+run(root, "rustup", "target", "add", "wasm32-unknown-unknown");
+run(root, "cargo", "build", "--release", "--locked", "-p", "tanda-wasm", "--target", "wasm32-unknown-unknown");
 rmSync(`${here}bin`, { recursive: true, force: true });
 mkdirSync(`${here}bin`);
 copyFileSync(`${target}/release/tanda${exe}`, `${here}bin/tanda-${triple}${exe}`);
+copyFileSync(`${target}/wasm32-unknown-unknown/release/tanda_wasm.wasm`, `${here}bin/tanda.wasm`);
 run(here, "node", "licenses.mjs");
 
 rmSync(`${target}/release/bundle`, { recursive: true, force: true });
@@ -61,6 +64,7 @@ if (windows) {
   rmSync(`${target}/portable`, { recursive: true, force: true });
   mkdirSync(`${folder}/data`, { recursive: true });
   for (const one of ["tanda-ide.exe", "tanda.exe"]) copyFileSync(`${target}/release/${one}`, `${folder}/${one}`);
+  copyFileSync(`${here}bin/tanda.wasm`, `${folder}/tanda.wasm`);
   copyFileSync(`${here}bin/LICENSES.txt`, `${folder}/LICENSES.txt`);
   copyFileSync(`${root}LICENSE`, `${folder}/LICENSE`);
   cpSync(`${here}installer/portable.txt`, `${folder}/data/README.txt`);

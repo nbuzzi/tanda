@@ -1,5 +1,5 @@
 //! Server-side HTML component builders and renderer: `el`, `text`, `fragment`, `render_html`, `http_page`.
-use crate::web::{content_type, int_status, response_record};
+use crate::web::{content_type, response_record};
 use crate::{arg, list, map, room, string, wrong, Lib, Table};
 use std::sync::{Arc, OnceLock};
 use tanda_core::value::{too_deep, Key, Map, Record, MAX_LEVELS};

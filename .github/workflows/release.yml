@@ -59,9 +59,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustup toolchain install stable --profile minimal && rustup default stable && rustup target add "$TARGET"
+      - run: rustup toolchain install stable --profile minimal && rustup default stable && rustup target add "$TARGET" wasm32-unknown-unknown
       - run: cargo test --workspace --release --locked --target "$TARGET"
       - run: cargo build -p tanda-cli --release --locked --target "$TARGET"
+      - run: cargo build -p tanda-wasm --release --locked --target wasm32-unknown-unknown
       - name: Pack it, and try what was packed
         run: |
           name=tanda-$GITHUB_REF_NAME-$TARGET
@@ -70,6 +71,9 @@ jobs:
           cp "target/$TARGET/release/$exe" LICENSE README.md CHANGELOG.md "dist/$name/"
           test "$("dist/$name/$exe" --version)" = "tanda ${GITHUB_REF_NAME#v}"
           test "$("dist/$name/$exe" -e '(1..=10).sum()')" = 55
+          cp target/wasm32-unknown-unknown/release/tanda_wasm.wasm "dist/$name/tanda.wasm"
+          "dist/$name/$exe" wasm examples/wasm_counter.tanda -o "$RUNNER_TEMP/tanda-wasm-smoke"
+          cmp "dist/$name/tanda.wasm" "$RUNNER_TEMP/tanda-wasm-smoke/tanda.wasm"
           cd dist
           case $TARGET in
             *windows*) 7z a "$name.zip" "$name" ;;
