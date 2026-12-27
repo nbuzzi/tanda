@@ -144,7 +144,7 @@ let row = 0;
   @media (min-width: 58rem) {
     .gather {
       border-block: 1px solid var(--rule);
-      background: repeating-linear-gradient(var(--band) 0 var(--line), var(--paper) var(--line) calc(2 * var(--line)));
+      background: var(--band);
     }
     .grid {
       grid-template-columns: 16.5rem 2.25rem minmax(0, 1fr);
@@ -209,6 +209,7 @@ let row = 0;
     .program :global(.expressive-code .frame .header) {
       border: 0;
     }
+    .program :global(.expressive-code .frame pre),
     .program :global(.expressive-code .ec-line) {
       background: none !important;
     }

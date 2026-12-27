@@ -3,26 +3,35 @@
 import { Image } from "astro:assets";
 import { shots } from "../lib/shots.mjs";
 const { lang, only } = Astro.props as { lang: "en" | "es"; only?: string[] };
-const files = import.meta.glob<{ default: ImageMetadata }>("../assets/ide/*.webp", { eager: true });
-const at = (name: string) => files[`../assets/ide/${name}.webp`].default;
+const files = import.meta.glob<{ default: ImageMetadata }>("../assets/ide/*.{webp,png}", { eager: true });
+const single = (name: string) => files[`../assets/ide/${name}.png`]?.default;
+const themed = (name: string, theme: string) => files[`../assets/ide/${name}-${lang}-${theme}.webp`]?.default;
 const words = shots(lang, only);
 ---
 
 <fieldset class="shots picks not-content">
   <legend>{words.pick}</legend>
   {
-    words.shots.map(({ name, label, alt, text }, i) => (
-      <>
-        <input type="radio" name="shot" id={`shot-${name}`} checked={i === 0} />
-        <label for={`shot-${name}`}>{label}</label>
-        <figure class="pane">
-          {["light", "dark"].map((theme) => (
-            <a class={`frame ${theme}`} href={at(`${name}-${lang}-${theme}`).src}><Image src={at(`${name}-${lang}-${theme}`)} alt={alt} widths={[640, 960, 1280]} sizes="(min-width: 82rem) 78rem, (min-width: 48rem) 94vw, 44rem" quality={90} loading="lazy" /></a>
-          ))}
-          <figcaption>{text}</figcaption>
-        </figure>
-      </>
-    ))
+    words.shots.map(({ name, label, alt, text }, i) => {
+      const fixed = single(name);
+      return (
+        <>
+          <input type="radio" name="shot" id={`shot-${name}`} checked={i === 0} />
+          <label for={`shot-${name}`}>{label}</label>
+          <figure class="pane">
+            {fixed ? (
+              <a class="frame" href={fixed.src}><Image src={fixed} alt={alt} widths={[640, 960, 1280]} sizes="(min-width: 82rem) 78rem, (min-width: 48rem) 94vw, 44rem" quality={90} loading="lazy" /></a>
+            ) : (
+              ["light", "dark"].map((theme) => {
+                const img = themed(name, theme)!;
+                return <a class={`frame ${theme}`} href={img.src}><Image src={img} alt={alt} widths={[640, 960, 1280]} sizes="(min-width: 82rem) 78rem, (min-width: 48rem) 94vw, 44rem" quality={90} loading="lazy" /></a>;
+              })
+            )}
+            <figcaption>{text}</figcaption>
+          </figure>
+        </>
+      );
+    })
   }
 </fieldset>
 <p class="note not-content">{words.note}</p>
