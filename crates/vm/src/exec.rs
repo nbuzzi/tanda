@@ -845,7 +845,7 @@ impl<'a> Vm<'a> {
                         Op::EndTry => drop(trys.pop()),
                         Op::Stop(at) => {
                             self.last_stop = Some(at);
-                            if self.watch.is_some() {
+                            if let Some(watch) = &mut self.watch {
                                 let info = &code.stops[at as usize];
                                 let read_vars = |stop_id: u32, slice: &[Value]| -> Vec<DebugVar> {
                                     code.stops[stop_id as usize]
@@ -885,7 +885,7 @@ impl<'a> Vm<'a> {
                                 let state =
                                     DebugState { stop: at, line: info.line, column: info.col, depth: frames.len(), frames: debug_frames };
                                 let paused_at = Instant::now();
-                                let decision = self.watch.as_mut().unwrap().get_mut().unwrap_or_else(|e| e.into_inner()).stop(at, &state);
+                                let decision = watch.get_mut().unwrap_or_else(|e| e.into_inner()).stop(at, &state);
                                 if let Some(until) = &mut self.until {
                                     *until += paused_at.elapsed();
                                 }
