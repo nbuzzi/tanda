@@ -1,4 +1,4 @@
-Runs a program in tanda, a typed language like Rust. One program replaces many tool calls: search/edit files, JSON/CSV/YAML/TOML, run programs. All files change when it ends well, or none. Returns the last expression (records as a table) and changed files. Paths: relative to the project.
+Runs tanda (typed, Rust-like). Replaces many tool calls: files, JSON/CSV/YAML/TOML, exec. Atomic writes. Returns last expr (records as table) & changed files. Relative paths.
 
 needs write("src"), exec("cargo")
 struct Dep { size: Int, tag: Option<Str> }
@@ -13,11 +13,11 @@ let port = match try { read("a.json").json().server.port.int() } { Ok(p) => p, E
 {port, next: port + 1}
 
 - needs first for write, exec, net, listen, env; reading needs none.
-- A failing builtin ends the program with its message. try { } gives Result<T, Str>, only to go on.
-- No null: Option, with match, if let or .or(x). No traits, impl. use "lib/a.tanda"; imports a file.
-- Types Int Float Str Bool [T] {K: V} {a: T} (A, B). Maps {"a": 1}, {:}. Json: j.a[0].int(), j.to::<{Str: Int}>(). s[0..5], xs[-1], f"{x:.2}", r"\d+", """raw lines""".
-- Lambdas cannot change outside variables: use for or fold.
-- edit(path, old, new): old exactly once. search(glob, regex). csv::<Row>() gives [Row].
+- Failing builtins abort; try { } gives Result<T, Str>.
+- No null: Option (match, if let, .or). No traits/impl. use "a.tanda"; loads file.
+- Types Int Float Str Bool [T] {K: V} {a: T} (A, B). Maps {"a": 1}, {:}. Json: j.a[0].int(), j.to::<{Str: Int}>(). s[0..5], xs[-1], f"{x:.2}", r"\d+", """raw""".
+- Lambdas cannot mutate outer vars: use for/fold.
+- edit(p,old,new): unique old. search(glob,re). csv::<Row>()->[Row].
 - {records}
 
 {names}

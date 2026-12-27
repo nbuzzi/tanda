@@ -526,6 +526,10 @@ impl<'a> Parser<'a> {
     // Declarations. They may also stand in a block, as in Rust, and mean the same there.
 
     fn declaration(&mut self, top: bool) -> P<bool> {
+        let mut attrs = vec![];
+        while self.tok() == Tok::At {
+            attrs.push(self.attr()?);
+        }
         if self.is_name("pub") {
             let group = if self.is_ahead(1, "(") { 4 } else { 1 };
             let declares = |t| matches!(t, Tok::Word("fn" | "struct" | "enum" | "const") | Tok::Name("use" | "static"));
@@ -534,10 +538,21 @@ impl<'a> Parser<'a> {
             }
         }
         let start = self.span();
+        if !attrs.is_empty() {
+            match (self.tok(), self.peek(1)) {
+                (Tok::Word("fn"), Tok::Name(_)) => self.nest(|p| p.function(attrs))?,
+                (Tok::Word("struct"), _) => self.structure(attrs)?,
+                (Tok::Word("enum"), _) => self.enumeration(attrs)?,
+                _ => {
+                    return Err(self.error(Diag::new("P009", attrs[0].span, "annotations only go before `fn`, `struct` or `enum`")));
+                }
+            }
+            return Ok(true);
+        }
         match (self.tok(), self.peek(1)) {
-            (Tok::Word("fn"), Tok::Name(_)) => self.nest(Self::function)?,
-            (Tok::Word("struct"), _) => self.structure()?,
-            (Tok::Word("enum"), _) => self.enumeration()?,
+            (Tok::Word("fn"), Tok::Name(_)) => self.nest(|p| p.function(vec![]))?,
+            (Tok::Word("struct"), _) => self.structure(vec![])?,
+            (Tok::Word("enum"), _) => self.enumeration(vec![])?,
             (Tok::Word("const"), _) => self.constant()?,
             (Tok::Name("static"), Tok::Name(_)) => self.constant()?,
             (Tok::Name("use"), Tok::Name(_) | Tok::Word("::")) => self.use_(),
@@ -549,6 +564,10 @@ impl<'a> Parser<'a> {
             (Tok::Name("needs"), Tok::Name(_)) => {
                 self.needs()?;
                 self.at_top(top, start, "`needs` stands outside of functions and blocks");
+            }
+            (Tok::Name("import"), Tok::Name(_)) => {
+                self.imports()?;
+                self.at_top(top, start, "`import` stands outside of functions and blocks");
             }
             (Tok::Name("extern"), Tok::Str(_) | Tok::Word("{" | "fn")) => self.library()?,
             (Tok::Name("test"), Tok::Str(text)) => {
@@ -607,6 +626,34 @@ impl<'a> Parser<'a> {
                 return Ok(());
             }
         }
+    }
+
+    fn imports(&mut self) -> P<()> {
+        self.bump();
+        loop {
+            let module = self.name("the name of a module")?;
+            let span = module.span;
+            self.program.imports.push(ImportDecl { module, span });
+            if !self.commas() || !matches!(self.tok(), Tok::Name(_)) {
+                return Ok(());
+            }
+        }
+    }
+
+    fn attr(&mut self) -> P<Attr> {
+        let start = self.bump().span;
+        let name = self.name("the name of an annotation")?;
+        let mut args = vec![];
+        if self.is("(") {
+            args = self
+                .list(")", |p| match p.tok() {
+                    Tok::Str(text) => Ok((p.text(text), p.bump().span)),
+                    _ => Err(p.unexpected("a text in quotes")),
+                })?
+                .0;
+        }
+        let span = self.since(start);
+        Ok(Attr { name, args, span })
     }
 
     /// `extern "user32" { fn GetSystemMetrics(index: i32) -> i32; }`
@@ -762,7 +809,7 @@ impl<'a> Parser<'a> {
         Ok(fields)
     }
 
-    fn structure(&mut self) -> P<()> {
+    fn structure(&mut self, attrs: Vec<Attr>) -> P<()> {
         self.bump();
         let name = self.name("the name of the struct")?;
         self.no_type_params()?;
@@ -771,11 +818,11 @@ impl<'a> Parser<'a> {
             return Err(self.error(diag));
         }
         let fields = if self.is(";") { vec![] } else { self.typed_fields()? };
-        self.program.structs.push(StructDecl { name, fields });
+        self.program.structs.push(StructDecl { attrs, name, fields });
         Ok(())
     }
 
-    fn enumeration(&mut self) -> P<()> {
+    fn enumeration(&mut self, attrs: Vec<Attr>) -> P<()> {
         self.bump();
         let name = self.name("the name of the enum")?;
         self.no_type_params()?;
@@ -792,11 +839,11 @@ impl<'a> Parser<'a> {
             let types = if p.is("(") { p.list(")", |p| p.type_())?.0 } else { vec![] };
             Ok((name, types))
         })?;
-        self.program.enums.push(EnumDecl { name, variants });
+        self.program.enums.push(EnumDecl { attrs, name, variants });
         Ok(())
     }
 
-    fn function(&mut self) -> P<()> {
+    fn function(&mut self, attrs: Vec<Attr>) -> P<()> {
         let start = self.bump().span;
         let name = self.name("the name of the function")?;
         self.no_type_params()?;
@@ -843,7 +890,7 @@ impl<'a> Parser<'a> {
         }
         let body = self.block()?;
         let span = self.since(start);
-        self.program.funcs.push(FnDecl { name, params, defaults, result, requires, ensures, body, span });
+        self.program.funcs.push(FnDecl { attrs, name, params, defaults, result, requires, ensures, body, span });
         Ok(())
     }
 }

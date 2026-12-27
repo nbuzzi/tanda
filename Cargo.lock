@@ -1005,6 +1005,7 @@ dependencies = [
  "tanda-core",
  "tanda-std",
  "tanda-syntax",
+ "tanda-web",
 ]
 
 [[package]]

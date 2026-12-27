@@ -1,0 +1,342 @@
+//! Builtin REST HTTP/1.1 server (`web_serve`) and service loop (`service_run`).
+//!
+//! `web_serve` uses `tanda-web` for strict HTTP/1.1 parsing, routing, and serialization and goes through the
+//! `Host` socket builtins (`listen`, `listener.port`, `listener.wait`, `listener.accept`, `tcp.wait`, `tcp.read`,
+//! `tcp.write`, `open.close`) so every grant, `--plan` refusal, timeout, and shutdown signal works identically.
+use crate::code::{Closure, CompiledRoute};
+use crate::exec::{too_deep, Vm};
+use crate::values::{error, fault, owns, Fault};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::time::{SystemTime, UNIX_EPOCH};
+use tanda_core::value::{Key, Map, Record};
+use tanda_core::{clock, Value};
+use tanda_web::request::{Limits as HttpLimits, Parser, Request, Step};
+use tanda_web::response::{Context, Response, CONTINUE};
+use tanda_web::route::{Found, Routes};
+
+const READ_CHUNK: i64 = 64 * 1024;
+const WAIT_SLICE: f64 = 0.05;
+const REQ_WAIT: f64 = 5.0;
+
+impl Vm<'_> {
+    /// Invokes a compiled function directly on `stack` starting at `base`.
+    fn invoke_func(&mut self, stack: &mut Vec<Value>, base: usize, func: u32, args: &[Value]) -> Result<Value, Fault> {
+        self.step()?;
+        if self.depth > self.limits.depth {
+            return Err(too_deep(self.limits.depth));
+        }
+        let regs = self.code.protos[func as usize].regs;
+        if stack.len() < base + regs.max(args.len()) {
+            stack.resize(base + regs.max(args.len()), Value::Unit);
+        }
+        for (i, arg) in args.iter().enumerate() {
+            stack[base + i] = arg.clone();
+        }
+        let result = self.run(stack, func, base);
+        if result.is_err() {
+            clear_slice(&mut stack[base..]);
+        }
+        result
+    }
+
+    pub(crate) fn web_serve(&mut self, stack: &mut Vec<Value>, base: usize, addr: Value) -> Result<Value, Fault> {
+        let Value::Str(addr_text) = addr else { return Err(fault("Str")) };
+        let patterns: Vec<String> = self.code.routes.iter().map(route_pattern).collect();
+        let entries: Vec<(&str, usize)> = patterns.iter().enumerate().map(|(i, p)| (p.as_str(), i)).collect();
+        let routes = Routes::build(entries).map_err(|e| error("R004", format!("invalid HTTP route table: {e}")))?;
+
+        let listener = clock::paused(|| self.host.call("listen", &[Value::Str(addr_text.clone())], &[]))?;
+        let port = match clock::paused(|| self.host.call("listener.port", std::slice::from_ref(&listener), &[])) {
+            Ok(Value::Int(port)) => port,
+            Ok(_) => 0,
+            Err(e) => {
+                let _ = self.host.call("open.close", &[listener], &[]);
+                return Err(e.into());
+            }
+        };
+        let display_host = display_host(&addr_text);
+        clock::paused(|| self.host.print(&format!("listening http://{display_host}:{port}")));
+
+        let result = self.serve_loop(stack, base, &listener, &routes);
+        let _ = clock::paused(|| self.host.call("open.close", &[listener], &[]));
+        result
+    }
+
+    fn serve_loop(&mut self, stack: &mut Vec<Value>, base: usize, listener: &Value, routes: &Routes<usize>) -> Result<Value, Fault> {
+        loop {
+            if self.host.going().is_err() {
+                return Ok(Value::Unit);
+            }
+            let ready = match clock::paused(|| self.host.call("listener.wait", &[listener.clone(), Value::Float(WAIT_SLICE)], &[])) {
+                Ok(Value::Bool(ready)) => ready,
+                Ok(_) => false,
+                Err(_) if self.host.going().is_err() => return Ok(Value::Unit),
+                Err(e) => return Err(e.into()),
+            };
+            if !ready {
+                continue;
+            }
+            let tcp = match clock::paused(|| self.host.call("listener.accept", std::slice::from_ref(listener), &[])) {
+                Ok(tcp) => tcp,
+                Err(_) if self.host.going().is_err() => return Ok(Value::Unit),
+                Err(e) => {
+                    clock::paused(|| self.host.print(&format!("accept error: {}", e.msg)));
+                    continue;
+                }
+            };
+            let stop = self.handle_connection(stack, base, &tcp, routes);
+            let _ = clock::paused(|| self.host.call("open.close", &[tcp], &[]));
+            if stop {
+                return Ok(Value::Unit);
+            }
+        }
+    }
+
+    /// Serves one TCP connection (including HTTP/1.1 keep-alive). Returns true when the server should shut down.
+    fn handle_connection(&mut self, stack: &mut Vec<Value>, base: usize, tcp: &Value, routes: &Routes<usize>) -> bool {
+        let mut parser = Parser::new(HttpLimits::default());
+        let mut pending: Vec<u8> = Vec::new();
+        let mut open = true;
+        while open {
+            if self.host.going().is_err() {
+                return true;
+            }
+            if pending.is_empty() {
+                let ready = match clock::paused(|| self.host.call("tcp.wait", &[tcp.clone(), Value::Float(REQ_WAIT)], &[])) {
+                    Ok(Value::Bool(true)) => true,
+                    _ => {
+                        return self.host.going().is_err();
+                    }
+                };
+                if !ready {
+                    break;
+                }
+                let chunk = match clock::paused(|| self.host.call("tcp.read", &[tcp.clone(), Value::Int(READ_CHUNK)], &[])) {
+                    Ok(Value::Bytes(bytes)) if !bytes.is_empty() => bytes,
+                    _ => return self.host.going().is_err(),
+                };
+                pending.extend_from_slice(&chunk);
+            }
+            let mut offset = 0usize;
+            while open && offset < pending.len() {
+                match parser.feed(&pending[offset..]) {
+                    Ok(Step::More) => {
+                        offset = pending.len();
+                    }
+                    Ok(Step::Expects) => {
+                        offset = pending.len();
+                        if !self.send_bytes(tcp, CONTINUE) {
+                            return self.host.going().is_err();
+                        }
+                    }
+                    Ok(Step::Done { request, used }) => {
+                        offset += used;
+                        let (response, stop) = self.dispatch_request(stack, base, &request, routes);
+                        if stop {
+                            return true;
+                        }
+                        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                        let ctx = Context::of(&request).at(now);
+                        match response.to_bytes(&ctx) {
+                            Ok(written) => {
+                                if !self.send_bytes(tcp, &written.bytes) {
+                                    return self.host.going().is_err();
+                                }
+                                open = written.keep_alive;
+                            }
+                            Err(err) => {
+                                let fallback = Response::text(500, &format!("Internal Server Error: {err}\n"));
+                                if let Ok(written) = fallback.to_bytes(&Context::closing().at(now)) {
+                                    let _ = self.send_bytes(tcp, &written.bytes);
+                                }
+                                open = false;
+                            }
+                        }
+                    }
+                    Err(refusal) => {
+                        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                        if let Ok(written) = refusal.response().to_bytes(&Context::closing().at(now)) {
+                            let _ = self.send_bytes(tcp, &written.bytes);
+                        }
+                        return self.host.going().is_err();
+                    }
+                }
+            }
+            if offset > 0 {
+                pending.drain(..offset);
+            }
+        }
+        false
+    }
+
+    fn dispatch_request(&mut self, stack: &mut Vec<Value>, base: usize, request: &Request, routes: &Routes<usize>) -> (Response, bool) {
+        match routes.find(request.method, &request.path) {
+            Found::Match { value: &idx, params } => {
+                let route = &self.code.routes[idx];
+                let (func, takes_request) = (route.func, route.takes_request);
+                let args = if takes_request { vec![build_http_request(request, &params)] } else { vec![] };
+                let save = clock::paused(|| self.host.savepoint());
+                match self.invoke_func(stack, base, func, &args) {
+                    Ok(value) => match extract_http_response(&value) {
+                        Ok(resp) => (resp, false),
+                        Err(msg) => {
+                            let _ = clock::paused(|| self.host.rollback(save));
+                            (error_500(&msg), false)
+                        }
+                    },
+                    Err(fault) => {
+                        let _ = clock::paused(|| self.host.rollback(save));
+                        if self.host.going().is_err() {
+                            return (error_500("server stopping"), true);
+                        }
+                        clock::paused(|| self.host.print(&format!("500 {}", fault.msg)));
+                        (error_500(&fault.msg), false)
+                    }
+                }
+            }
+            other => {
+                let resp = other.response().unwrap_or_else(|| Response::text(404, "Not Found\n"));
+                (resp, false)
+            }
+        }
+    }
+
+    fn send_bytes(&self, tcp: &Value, bytes: &[u8]) -> bool {
+        clock::paused(|| self.host.call("tcp.write", &[tcp.clone(), Value::Bytes(Arc::new(bytes.to_vec()))], &[])).is_ok()
+    }
+
+    pub(crate) fn service_run(&mut self, stack: &mut Vec<Value>, base: usize, name: Value, tick: Value) -> Result<Value, Fault> {
+        let Value::Str(service_name) = name else { return Err(fault("Str")) };
+        let Value::Func(any) = tick else { return Err(fault("a function")) };
+        let Some(closure) = any.downcast_ref::<Closure>() else { return Err(fault("a function")) };
+        let (func, captures) = (closure.func, closure.captures.clone());
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let _guard = clock::paused(|| self.host.service_begin(&service_name, stop.clone()))?;
+
+        while !stop.load(Ordering::Relaxed) {
+            if self.host.going().is_err() {
+                break;
+            }
+            let save = clock::paused(|| self.host.savepoint());
+            let regs = self.code.protos[func as usize].regs;
+            if stack.len() < base + regs.max(captures.len()) {
+                stack.resize(base + regs.max(captures.len()), Value::Unit);
+            }
+            for (i, cap) in captures.iter().enumerate() {
+                stack[base + i] = cap.clone();
+            }
+            let res = self.step().and_then(|()| {
+                if self.depth > self.limits.depth {
+                    return Err(too_deep(self.limits.depth));
+                }
+                self.run(stack, func, base)
+            });
+            match res {
+                Ok(Value::Bool(true)) => {}
+                Ok(Value::Bool(false)) => break,
+                Ok(_) => break,
+                Err(fault) => {
+                    clear_slice(&mut stack[base..]);
+                    let _ = clock::paused(|| self.host.rollback(save));
+                    return Err(fault);
+                }
+            }
+        }
+        Ok(Value::Unit)
+    }
+}
+
+fn route_pattern(route: &CompiledRoute) -> String {
+    let path: String = route
+        .path
+        .split('/')
+        .map(|seg| if let Some(name) = seg.strip_prefix(':') { format!("{{{name}}}") } else { seg.to_string() })
+        .collect::<Vec<_>>()
+        .join("/");
+    format!("{} {path}", route.method)
+}
+
+fn display_host(addr: &str) -> &str {
+    let trimmed = addr.trim();
+    if let Some((host, _)) = trimmed.rsplit_once(':') {
+        if host.is_empty() {
+            "127.0.0.1"
+        } else {
+            host
+        }
+    } else {
+        "127.0.0.1"
+    }
+}
+
+fn build_http_request(request: &Request, params: &[(String, String)]) -> Value {
+    type Shape = (Arc<str>, Arc<[Arc<str>]>);
+    static NAMES: OnceLock<Shape> = OnceLock::new();
+    let (label, names) = NAMES
+        .get_or_init(|| {
+            let names: Arc<[Arc<str>]> = match tanda_core::types::record("HttpRequest") {
+                Some(tanda_core::Type::Record(shape)) => shape.fields.iter().map(|(n, _)| n.clone()).collect(),
+                _ => Arc::from([]),
+            };
+            (Arc::from("HttpRequest"), names)
+        })
+        .clone();
+
+    let to_map = |pairs: &[(String, String)]| {
+        let mut map = Map::default();
+        for (k, v) in pairs {
+            map.insert(Key(Value::str(k)), Value::str(v));
+        }
+        Value::Map(Arc::new(map))
+    };
+    let mut headers = Map::default();
+    for (k, v) in request.headers.iter() {
+        headers.insert(Key(Value::str(k.to_ascii_lowercase())), Value::str(v));
+    }
+    let body = String::from_utf8_lossy(&request.body).into_owned();
+    Value::Record(Arc::new(Record {
+        name: Some(label),
+        names,
+        fields: vec![
+            Value::str(request.method.as_str()),
+            Value::str(&request.path),
+            Value::str(body),
+            to_map(&request.query),
+            Value::Map(Arc::new(headers)),
+            to_map(params),
+        ],
+    }))
+}
+
+fn extract_http_response(value: &Value) -> Result<Response, String> {
+    let Value::Record(rec) = value else { return Err("handler must return HttpResponse".into()) };
+    let (Some(Value::Int(status)), Some(Value::Str(body)), Some(Value::Map(headers))) =
+        (rec.fields.first(), rec.fields.get(1), rec.fields.get(2))
+    else {
+        return Err("invalid HttpResponse record".into());
+    };
+    let status = u16::try_from(*status).ok().filter(|s| (100..=599).contains(s)).ok_or_else(|| format!("invalid HTTP status {status}"))?;
+    let mut resp = Response::new(status);
+    for (k, v) in headers.iter() {
+        if let (Value::Str(name), Value::Str(val)) = (&k.0, v) {
+            resp = resp.with(name, val).map_err(|e| e.to_string())?;
+        }
+    }
+    resp.body = body.as_bytes().to_vec();
+    Ok(resp)
+}
+
+fn clear_slice(regs: &mut [Value]) {
+    for reg in regs {
+        if owns(reg) {
+            *reg = Value::Unit;
+        }
+    }
+}
+
+fn error_500(msg: &str) -> Response {
+    let escaped = msg.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\r', "\\r");
+    Response::json(500, format!("{{\"error\":\"{escaped}\"}}").into_bytes())
+}

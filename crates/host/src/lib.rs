@@ -12,6 +12,7 @@ mod patch;
 mod paths;
 mod project;
 mod proxy;
+mod service;
 mod socket;
 mod store;
 #[cfg(test)]
@@ -871,6 +872,10 @@ impl Host for LocalHost {
             true => Err(stopped()),
             false => Ok(()),
         }
+    }
+
+    fn service_begin(&self, name: &str, stop: Arc<std::sync::atomic::AtomicBool>) -> Result<Option<Box<dyn Send>>, Error> {
+        service::begin(name, stop)
     }
 }
 

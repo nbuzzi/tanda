@@ -1,0 +1,30 @@
+needs lib("opengl32", "user32", "gdi32")
+import gl, ffi;
+
+extern "opengl32" {
+  fn glClearColor(red: f32, green: f32, blue: f32, alpha: f32);
+  fn glClear(mask: u32);
+  fn glFlush();
+  fn glViewport(x: i32, y: i32, width: i32, height: i32);
+  fn glGetError() -> u32;
+}
+
+extern "user32" {
+  fn GetDC(hwnd: ptr) -> ptr;
+  fn ReleaseDC(hwnd: ptr, hdc: ptr) -> i32;
+}
+
+extern "gdi32" {
+  fn SwapBuffers(hdc: ptr) -> i32;
+}
+
+const GL_COLOR_BUFFER_BIT = 0x4000;
+
+fn clear_frame(width: Int, height: Int) {
+  glViewport(0, 0, width, height);
+  glClearColor(0.1, 0.2, 0.3, 1.0);
+  glClear(GL_COLOR_BUFFER_BIT);
+  glFlush();
+}
+
+"opengl32, user32 and gdi32 declarations checked"

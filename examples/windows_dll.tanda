@@ -1,0 +1,15 @@
+needs lib("kernel32", "user32")
+import ffi;
+
+extern "kernel32" {
+  fn GetCurrentProcessId() -> u32;
+}
+
+extern "user32" {
+  fn GetSystemMetrics(index: i32) -> i32;
+}
+
+let pid = GetCurrentProcessId();
+let screen_w = GetSystemMetrics(0);
+let screen_h = GetSystemMetrics(1);
+{pid, screen_w, screen_h}

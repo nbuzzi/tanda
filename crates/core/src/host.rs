@@ -115,6 +115,11 @@ pub trait Host: Send + Sync {
     fn going(&self) -> Result<(), Error> {
         Ok(())
     }
+    /// Starts platform service control integration (such as Windows SCM) when launched by a service manager.
+    /// Sets `stop` to true when shutdown is requested. Dropping the returned guard reports the service as stopped.
+    fn service_begin(&self, _name: &str, _stop: Arc<std::sync::atomic::AtomicBool>) -> Result<Option<Box<dyn Send>>, Error> {
+        Ok(None)
+    }
 }
 
 thread_local! {

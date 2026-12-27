@@ -1,5 +1,6 @@
 //! The real command, as an agent or a client of the MCP server uses it.
 mod cases;
+mod ecosystem;
 mod files;
 #[cfg(all(target_arch = "x86_64", target_pointer_width = "64", any(windows, target_os = "linux")))]
 mod libraries;

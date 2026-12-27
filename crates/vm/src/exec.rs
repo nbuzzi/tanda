@@ -718,6 +718,26 @@ impl<'a> Vm<'a> {
                             regs = &mut stack[base..base + proto.regs];
                             r!(d) = ok!(result);
                         }
+                        Op::WebServe { d, addr } => {
+                            let addr = at!(addr).clone();
+                            let outer = self.depth;
+                            self.depth += frames.len() + 1;
+                            let result = self.web_serve(stack, base + proto.regs, addr);
+                            self.depth = outer;
+                            size = stack.len();
+                            regs = &mut stack[base..base + proto.regs];
+                            r!(d) = ok!(result);
+                        }
+                        Op::ServiceRun { d, name, tick } => {
+                            let (name, tick) = (at!(name).clone(), at!(tick).clone());
+                            let outer = self.depth;
+                            self.depth += frames.len() + 1;
+                            let result = self.service_run(stack, base + proto.regs, name, tick);
+                            self.depth = outer;
+                            size = stack.len();
+                            regs = &mut stack[base..base + proto.regs];
+                            r!(d) = ok!(result);
+                        }
                         Op::Push(d, a) => {
                             let value = take_value(&mut r!(a));
                             if let Err(error) = self.push(&mut r!(d), value) {

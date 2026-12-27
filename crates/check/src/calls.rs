@@ -771,7 +771,7 @@ impl Cx<'_> {
             self.f.touch.several.extend(calls);
         }
         self.constraints(b.name, &letter, span);
-        if b.effect != Effect::None {
+        if b.effect != Effect::None || b.name == "web_serve" {
             for scope in effects::scopes(b.name, &args) {
                 self.use_effect(effects::Use { effect: scope.0, scope: scope.1, span, lent: false });
             }

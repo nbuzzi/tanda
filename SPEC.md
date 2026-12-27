@@ -26,10 +26,21 @@ write("reports/big.json", big(rows, 1000).to_json());
 f"{rows.len()} rows"
 ```
 
-`needs`, `extern`, `const`, `struct`, `enum`, `fn` and `test` may stand anywhere at the top level, in any order. The rest are statements, which run
+`needs`, `import`, `extern`, `const`, `struct`, `enum`, `fn` and `test` may stand anywhere at the top level, in any order. The rest are statements, which run
 from top to bottom. The value of the last expression without `;` is the result of the program. Functions do not see the variables of
 the top level, only constants. Functions may call themselves and each other. A `const` is a literal, or built from literals and other
 constants. Two declarations with one name are an error; a later `let` with the same name hides the earlier one, as in Rust.
+
+**Capability imports and annotations.** `import web;` or `import web, socket, service;` declares known capability modules (`web`, `socket`, `service`, `window`, `audio`, `gl`, `ffi`, `fs`, `http`, `json`, `csv`, `time`). An unknown module is C010 with the closest name. Existing `use "file.tanda";` and global builtins continue to work without requiring `import`.
+
+Functions, structs and enums may carry leading annotations written `@name` or `@name("arg", ...)`:
+
+- Route annotations on `fn`: `@get("/path")`, `@post("/path")`, `@put("/path")`, `@patch("/path")`, `@delete("/path")`, `@head("/path")`, `@options("/path")`, `@ws("/path")`. The path must start with `/`. Path parameters use `:id` (or `{id}`). HTTP route handlers take `(HttpRequest) -> HttpResponse` or `() -> HttpResponse`. Duplicate method+path routes are C011.
+- `@controller("/prefix")` on `struct` or `fn`: the path must start with `/`; on `fn`, it prefixes that function's HTTP route path.
+- `@api` on `fn`, `struct` or `enum`: takes no arguments.
+- `@service("Name")` on `fn` or `struct`: takes one non-empty name.
+
+`web_serve(addr)` listens on `addr` (`needs listen(...)`) and dispatches annotated HTTP routes, using `HttpRequest`, `HttpResponse`, `http_json`, `http_text` and `http_response`. Handler errors roll back pending file changes and answer HTTP 500 without stopping the server. `service_run(name, on_tick)` integrates with the Windows Service Control Manager (`advapi32`) when launched as a service, and falls back to a foreground loop until `on_tick()` returns `false` or a stop arrives.
 
 **Files that belong together.** `use "lib/vec.tanda";` at the top level brings the `fn`, `struct`, `enum`, `const` and `extern` of another file, under their names.
 
@@ -54,7 +65,7 @@ needed. Nothing accepted this way gives a message.
 
 - Comments: `// to the end of the line`, `/* nested /* ok */ */`.
 - Names: `[A-Za-z_][A-Za-z0-9_]*`. Words of the language: `needs const struct enum fn test let mut if else match while for in loop break
-  continue return try assert requires ensures true false`. `needs`, `extern`, `test`, `requires`, `ensures` and `result` are only special where they are
+  continue return try assert requires ensures true false`. `needs`, `import`, `extern`, `test`, `requires`, `ensures` and `result` are only special where they are
   expected, and are names elsewhere.
 - Int: `10`, `1_000`, `0xff`, `0b101`, 64 bits with sign. Float: `1.5`, `1e9`. `1.` is not a number, and `1.max(2)` is a method.
 - Str: `"..."` with `\n \r \t \0 \\ \" \' \u{1F600}`; may span lines. `r"..."` and `r#"..."#` are raw. `"""..."""` is raw as well: a line break right after

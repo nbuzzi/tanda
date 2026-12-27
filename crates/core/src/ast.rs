@@ -11,6 +11,7 @@ pub struct Name {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Program {
     pub needs: Vec<NeedDecl>,
+    pub imports: Vec<ImportDecl>,
     pub consts: Vec<ConstDecl>,
     pub structs: Vec<StructDecl>,
     pub enums: Vec<EnumDecl>,
@@ -19,6 +20,21 @@ pub struct Program {
     pub externs: Vec<ExternDecl>,
     pub tests: Vec<TestDecl>,
     pub main: Block,
+}
+
+/// `import web, socket;`
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImportDecl {
+    pub module: Name,
+    pub span: Span,
+}
+
+/// `@get("/users/:id")`, `@api`
+#[derive(Debug, Clone, PartialEq)]
+pub struct Attr {
+    pub name: Name,
+    pub args: Vec<(String, Span)>,
+    pub span: Span,
 }
 
 /// `needs write("logs"), exec("git")`. Without arguments it covers everything of that kind.
@@ -38,12 +54,14 @@ pub struct ConstDecl {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct StructDecl {
+    pub attrs: Vec<Attr>,
     pub name: Name,
     pub fields: Vec<(Name, TypeExpr)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct EnumDecl {
+    pub attrs: Vec<Attr>,
     pub name: Name,
     /// Variants carry values by position: `Circle(Float)`.
     pub variants: Vec<(Name, Vec<TypeExpr>)>,
@@ -62,6 +80,7 @@ pub struct ExternDecl {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct FnDecl {
+    pub attrs: Vec<Attr>,
     pub name: Name,
     pub params: Vec<(Name, TypeExpr)>,
     /// The values of the last parameters, for calls that leave them out: `fn f(a: Int, b: Int = 2)`

@@ -1567,3 +1567,26 @@ fn what_stays_open_is_shown_without_its_number() {
     assert_eq!(call("list.unique", &[l([a.clone(), b.clone(), a.clone()])]), l([a.clone(), b]));
     assert!(error("to_json", &[a]).starts_with("R004 "));
 }
+
+#[test]
+fn http_response_helpers() {
+    let json = call("http_json", &[i(201), m([(s("name"), s("Ñandú"))])]);
+    let Value::Record(rec) = json else { panic!() };
+    assert_eq!(rec.name.as_deref(), Some("HttpResponse"));
+    assert_eq!(rec.fields[0], i(201));
+    assert_eq!(rec.fields[1], s("{\"name\":\"Ñandú\"}"));
+    let Value::Map(headers) = &rec.fields[2] else { panic!() };
+    assert_eq!(headers.get(&Key(s("Content-Type"))), Some(&s("application/json")));
+
+    let text = call("http_text", &[i(200), s("hola")]);
+    let Value::Record(rec) = text else { panic!() };
+    assert_eq!((&rec.fields[0], &rec.fields[1]), (&i(200), &s("hola")));
+
+    let custom = call("http_response", &[i(204), s(""), m([(s("X-Test"), s("1"))])]);
+    let Value::Record(rec) = custom else { panic!() };
+    assert_eq!(rec.fields[0], i(204));
+
+    assert!(error("http_json", &[i(99), i(1)]).starts_with("R001 "));
+    assert!(error("http_text", &[i(600), s("x")]).starts_with("R001 "));
+    assert!(error("http_json", &[i(200), Value::Bytes(Arc::new(vec![1]))]).starts_with("R004 "));
+}

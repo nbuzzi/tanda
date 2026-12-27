@@ -236,6 +236,15 @@ pub enum Op {
         list: R,
         f: R,
     },
+    WebServe {
+        d: R,
+        addr: R,
+    },
+    ServiceRun {
+        d: R,
+        name: R,
+        tick: R,
+    },
     /// Counts the weight of this value
     Cost(R),
     Print(R),
@@ -581,6 +590,13 @@ pub struct Shape {
     pub names: Arc<[Arc<str>]>,
 }
 
+pub struct CompiledRoute {
+    pub method: String,
+    pub path: String,
+    pub func: u32,
+    pub takes_request: bool,
+}
+
 #[derive(Default)]
 pub struct Code {
     pub ops: Vec<Op>,
@@ -592,6 +608,7 @@ pub struct Code {
     pub keys: Vec<Key>,
     pub calls: Vec<CallCode>,
     pub foreign: Vec<ForeignCode>,
+    pub routes: Vec<CompiledRoute>,
     pub shapes: Vec<Shape>,
     pub enums: Vec<(Arc<EnumType>, u32, usize)>,
     /// Function, and how many values it captures
@@ -642,6 +659,8 @@ impl Code {
                 Call { d, .. } | Try { d, .. } => d,
                 CallValue { d, f, .. } => d.max(f),
                 ParMap { d, list, f } => d.max(list).max(f),
+                WebServe { d, addr } => d.max(addr),
+                ServiceRun { d, name, tick } => d.max(name).max(tick),
                 Field { d, a, .. } => d.max(a),
                 Index { d, a, i } | ItemField { d, a, i, .. } => d.max(a).max(i),
                 SetItemField { slot, at, v, .. } => slot.max(at).max(v),
