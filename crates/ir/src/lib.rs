@@ -28,6 +28,7 @@ pub fn improve(module: &mut Module, sizes: inline::Sizes, limit: impl FnOnce(&Mo
     inline::inline(module, sizes);
     let limit = limit(module);
     depth::known(module, limit);
+    checks::fewer_checks(module);
     for func in &mut module.funcs {
         steps::together(func);
         shorter::shorter(func);

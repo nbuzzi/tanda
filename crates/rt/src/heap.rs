@@ -410,8 +410,17 @@ impl Heap {
         self.text_with(bytes, 0)
     }
 
+    /// Like `new_text`, when the caller already knows whether all bytes are ASCII.
+    pub fn new_known_text(&self, bytes: &[u8], is_ascii: bool) -> Result<*mut u8, Fault> {
+        self.text_with_ascii(bytes, 0, is_ascii)
+    }
+
     /// With room for more behind it
     pub fn text_with(&self, bytes: &[u8], more: usize) -> Result<*mut u8, Fault> {
+        self.text_with_ascii(bytes, more, bytes.is_ascii())
+    }
+
+    fn text_with_ascii(&self, bytes: &[u8], more: usize, is_ascii: bool) -> Result<*mut u8, Fault> {
         match bytes {
             [] if more == 0 => return Ok(self.forever(0)),
             [b @ 0..128] if more == 0 => return Ok(self.forever(1 + *b as usize)),
@@ -421,7 +430,7 @@ impl Heap {
         let p = self.block(self.text, ITEMS as usize + room)?;
         // SAFETY: it has room for them.
         unsafe {
-            write(p, 12, if bytes.is_ascii() { ASCII } else { 0 });
+            write(p, 12, if is_ascii { ASCII } else { 0 });
             write(p, LEN, bytes.len() as u64);
             write(p, ROOM, room as u64);
             copy_nonoverlapping(bytes.as_ptr(), p.add(ITEMS as usize), bytes.len());
