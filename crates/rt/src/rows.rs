@@ -75,6 +75,7 @@ impl Rows<'_> {
     }
 }
 
+#[allow(clippy::boxed_local)]
 fn plain(fault: Fault) -> Error {
     *fault
 }
