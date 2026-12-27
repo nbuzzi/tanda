@@ -1,12 +1,12 @@
 ---
 title: Funciones incluidas
-description: Las 264 funciones y métodos incluidos, con sus tipos y lo que tocan.
+description: Las 269 funciones y métodos incluidos, con sus tipos y lo que tocan.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 264. `tanda builtins PALABRA` busca lo mismo en la terminal.
+Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 269. `tanda builtins PALABRA` busca lo mismo en la terminal.
 
 `[T].map(fn(T) -> U) -> [U]` es un método: se llama `xs.map(f)`. `T`, `U`, `K`, `V` y `E` son cualquier tipo. Una función sin punto adelante también se puede llamar como método de su primer argumento: `read(p)` y `p.read()` son lo mismo. Un rango sirve donde sirve una lista de Int.
 
@@ -69,7 +69,7 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-to_json"><b>to_json</b>(T) <i>-&#62;</i> Str</code> | Cualquier valor como JSON en una línea, con los campos y claves en su orden. `[1, 2].to_json()` da `"[1,2]"`. None es null, y las claves que no son texto pasan a texto. `inf` y `NaN` son error R004. Las funciones y los Bytes los rechaza el verificador. |
 | <code id="fn-to_json_pretty"><b>to_json_pretty</b>(T) <i>-&#62;</i> Str</code> | Lo mismo que `to_json`, en varias líneas con 2 espacios. No termina con un salto de línea: `write("a.json", data.to_json_pretty() + "\n")`. |
 | <code id="fn-to_yaml"><b>to_yaml</b>(T) <i>-&#62;</i> Str</code> | Cualquier valor como YAML. Un texto que se podría leer como otra cosa, como `"yes"` o `"007"`, va entre comillas. No conserva los comentarios de un archivo leído. |
-| <code id="fn-web_serve"><b>web_serve</b>(Str)</code> | serves annotated HTTP routes on addr |
+| <code id="fn-web_serve"><b>web_serve</b>(Str)</code> | serves annotated HTTP and WebSocket routes on addr |
 | <code id="fn-http_json"><b>http_json</b>(Int, T) <i>-&#62;</i> HttpResponse</code> | JSON HTTP response |
 | <code id="fn-http_text"><b>http_text</b>(Int, Str) <i>-&#62;</i> HttpResponse</code> | text HTTP response |
 | <code id="fn-http_html"><b>http_html</b>(Int, Str) <i>-&#62;</i> HttpResponse</code> | HTML HTTP response |
@@ -79,6 +79,8 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-text"><b>text</b>(Str) <i>-&#62;</i> HtmlNode</code> | HTML-escaped text node |
 | <code id="fn-fragment"><b>fragment</b>([HtmlNode]) <i>-&#62;</i> HtmlNode</code> | group of HTML nodes |
 | <code id="fn-render_html"><b>render_html</b>(HtmlNode) <i>-&#62;</i> Str</code> | renders HTML node to string |
+| <code id="fn-http_cors"><b>http_cors</b>(HttpResponse, Str) <i>-&#62;</i> HttpResponse</code> | adds CORS headers for origin |
+| <code id="fn-mime_type"><b>mime_type</b>(Str) <i>-&#62;</i> Str</code> | MIME content type for a file path |
 | <code id="fn-service_run"><b>service_run</b>(Str, fn() <i>-&#62;</i> Bool)</code> | runs service loop until false or stop |
 
 ## Texto: Str
@@ -281,6 +283,14 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-result-ok">Result&#60;T, E&#62;.<b>ok</b>() <i>-&#62;</i> Option&#60;T&#62;</code> | El valor de `Ok` como Option, y None si es `Err`. Para quedarte con lo que funcionó: `xs.filter_map(\|t\| (try { t.int() }).ok())`. |
 | <code id="fn-result-err">Result&#60;T, E&#62;.<b>err</b>() <i>-&#62;</i> Option&#60;E&#62;</code> | El motivo de `Err` como Option, y None si es `Ok`. Después de `try` es el mensaje: `(try { fail("no") }).err()` da `Some("no")`. |
 | <code id="fn-result-map">Result&#60;T, E&#62;.<b>map</b>(fn(T) <i>-&#62;</i> U) <i>-&#62;</i> Result&#60;U, E&#62;</code> | Cambia el valor de `Ok`, y deja `Err` como está. `(try { "4".int() }).map(\|n\| n * 2)` da `Ok(8)`. |
+
+## Conexiones WebSocket
+
+| Forma | Qué hace |
+|---|---|
+| <code id="fn-ws-recv">WebSocket.<b>recv</b>() <i>-&#62;</i> Option&#60;Str&#62;</code> | next WebSocket text message, or None on close |
+| <code id="fn-ws-send">WebSocket.<b>send</b>(Str)</code> | sends a WebSocket text message |
+| <code id="fn-ws-close">WebSocket.<b>close</b>()</code> | sends a close frame and closes the WebSocket |
 
 ## Conexiones: Tcp
 

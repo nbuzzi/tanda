@@ -1,4 +1,4 @@
-//! Server-side HTML component builders and renderer: `el`, `text`, `fragment`, `render_html`, `http_html`, `http_page`.
+//! Server-side HTML component builders and renderer: `el`, `text`, `fragment`, `render_html`, `http_page`.
 use crate::web::{content_type, int_status, response_record};
 use crate::{arg, list, map, room, string, wrong, Lib, Table};
 use std::sync::{Arc, OnceLock};
@@ -10,7 +10,6 @@ pub const TABLE: Table = &[
     ("text", Lib::Pure(|a, _| Ok(build_text(string(a, 0)?)))),
     ("fragment", Lib::Pure(|a, _| build_fragment(list(a, 0)?))),
     ("render_html", Lib::Pure(|a, _| render_node(arg(a, 0)?).map(Value::str))),
-    ("http_html", Lib::Pure(|a, _| http_html(int_status(arg(a, 0)?)?, string(a, 1)?))),
     ("http_page", Lib::Pure(|a, _| http_page(string(a, 0)?, arg(a, 1)?))),
 ];
 
@@ -308,10 +307,6 @@ pub fn render_page_html(title: &str, body: &Value) -> Result<String, Error> {
     out.push_str("</script></body></html>");
     room(out.len())?;
     Ok(out)
-}
-
-fn http_html(status: i64, body: &str) -> Result<Value, Error> {
-    Ok(response_record(status, body.to_string(), content_type("text/html; charset=utf-8")))
 }
 
 fn http_page(title: &str, body: &Value) -> Result<Value, Error> {
