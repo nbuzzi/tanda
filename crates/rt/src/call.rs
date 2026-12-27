@@ -25,12 +25,14 @@ pub struct Ready {
     cost: Cost,
     /// The code of one that needs no values of the interpreter
     quick: Option<crate::text::QuickFn>,
+    /// What works on the blocks themselves, in `lists.rs`
+    fast: Option<crate::lists::Fast>,
 }
 
 impl Ready {
     pub fn new(call: &Call) -> Ready {
         let (What::Builtin(id, _) | What::Change(id, ..)) = &call.what else {
-            return Ready { name: "", lib: None, host: false, cost: Cost::Free, quick: crate::text::quick(call) };
+            return Ready { name: "", lib: None, host: false, cost: Cost::Free, quick: crate::text::quick(call), fast: None };
         };
         let builtin = &builtins::ALL[*id as usize];
         let lib = if builtin.run == Run::Pure { tanda_std::lookup(builtin.name) } else { None };
@@ -40,6 +42,7 @@ impl Ready {
             host: builtin.run == Run::Host,
             cost: builtins::cost(builtin.name),
             quick: crate::text::quick(call),
+            fast: crate::lists::find(builtin.name),
         }
     }
 }
@@ -145,6 +148,9 @@ impl Rt<'_> {
     }
 
     unsafe fn builtin(&self, ready: &Ready, call: &Call, types: &[Type], words: &[u64]) -> Result<Words, Fault> {
+        if let Some(result) = ready.fast.and_then(|fast| self.fast(fast, call, types, words)) {
+            return result;
+        }
         if let Some(result) = self.direct(ready.name, call, words) {
             return result;
         }
@@ -263,27 +269,20 @@ impl Rt<'_> {
         if n != len(keys) {
             return Err(fault("a key for each item"));
         }
-        let kind = heap::read::<u32>(list, 8);
-        let get = |i: usize| {
-            let words = words_at(heap.item(list, i), &heap.shape(list).parts);
-            retain_words(run.parts(item), &words);
-            words
-        };
-        let picked = |order: &[u32]| -> Result<u64, Fault> {
-            let new = heap.new_list(kind, order.len())?;
-            for (at, i) in order.iter().enumerate() {
-                store_at(heap.item(new, at), &heap.shape(new).parts, &get(*i as usize));
-            }
-            write(new, LEN, order.len() as u64);
-            Ok(new as u64)
+        let picked = |order: Vec<u32>| self.picked(list, order.into_iter().map(|i| i as usize)).map(|new| new as u64);
+        let key = run.item(call.args[1]);
+        // The keys in the form of the interpreter, when they have no order of their own here
+        let values = || match run.to_value(call.args[1], &words[1..2]) {
+            Value::List(keys) => Ok(keys),
+            _ => Err(fault("a list")),
         };
         let every = 0..n as u32;
         let result = match how {
             How::Partition => {
                 let key = |i: &u32| load(heap.item(keys, *i as usize), Mem::Bool) != 0;
                 let (yes, no): (Vec<u32>, Vec<u32>) = every.partition(key);
-                let yes = picked(&yes)?;
-                match picked(&no) {
+                let yes = picked(yes)?;
+                match picked(no) {
                     Ok(no) => vec![yes, no],
                     Err(error) => {
                         heap.release(yes as *mut u8);
@@ -292,27 +291,27 @@ impl Rt<'_> {
                 }
             }
             How::Sort => {
-                let mut order: Vec<u32> = every.collect();
-                let keys = run.to_value(call.args[1], &words[1..2]);
-                let Value::List(keys) = keys else { return Err(fault("a list")) };
-                let whole = |i: &u32| if let Value::Int(k) = keys[*i as usize] { Some((k, *i)) } else { None };
-                match order.iter().map(whole).collect::<Option<Vec<_>>>() {
-                    // The position makes equal keys keep their order.
-                    Some(mut pairs) => {
-                        pairs.sort_unstable();
-                        order.iter_mut().zip(pairs).for_each(|(o, (_, i))| *o = i);
+                let order = match run.looks(key) {
+                    Some(looks) => looks.sorted(heap, keys),
+                    None => {
+                        let (mut order, keys) = (every.collect::<Vec<_>>(), values()?);
+                        order.sort_by(|a, b| tanda_std::compare(&keys[*a as usize], &keys[*b as usize]));
+                        order
                     }
-                    None => order.sort_by(|a, b| tanda_std::compare(&keys[*a as usize], &keys[*b as usize])),
-                }
-                vec![picked(&order)?]
+                };
+                vec![picked(order)?]
             }
             How::Min | How::Max => {
                 let better = if how == How::Min { Ordering::Less } else { Ordering::Greater };
-                let keys = run.to_value(call.args[1], &words[1..2]);
-                let Value::List(keys) = keys else { return Err(fault("a list")) };
-                let best = (0..n).reduce(|a, b| if tanda_std::compare(&keys[b], &keys[a]) == better { b } else { a });
+                let best = match run.looks(key) {
+                    Some(looks) => looks.best(heap, keys, better),
+                    None => {
+                        let keys = values()?;
+                        (0..n).reduce(|a, b| if tanda_std::compare(&keys[b], &keys[a]) == better { b } else { a })
+                    }
+                };
                 match best {
-                    Some(i) => run.close(call.result, 1, get(i))?,
+                    Some(i) => run.close(call.result, 1, self.item_words(item, list, i))?,
                     None => run.close(call.result, 0, vec![])?,
                 }
             }

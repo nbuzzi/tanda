@@ -8,7 +8,9 @@ mod convert;
 #[cfg(target_arch = "x86_64")]
 mod enter;
 mod heap;
+mod lists;
 mod memory;
+mod rows;
 mod run;
 mod table;
 mod text;
