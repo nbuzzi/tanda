@@ -1,12 +1,12 @@
 ---
 title: Builtin functions
-description: All 258 builtin functions and methods, with their types and what they touch.
+description: All 264 builtin functions and methods, with their types and what they touch.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 258. `tanda builtins WORD` finds the same in the terminal.
+This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 264. `tanda builtins WORD` finds the same in the terminal.
 
 `[T].map(fn(T) -> U) -> [U]` is a method: it is called as `xs.map(f)`. `T`, `U`, `K`, `V` and `E` stand for any type. A function without a dot in front can also be called as a method of its first argument: `read(p)` and `p.read()` are the same. A range works wherever a list of Int does.
 
@@ -72,7 +72,13 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-web_serve"><b>web_serve</b>(Str)</code> | serves annotated HTTP routes on addr |
 | <code id="fn-http_json"><b>http_json</b>(Int, T) <i>-&#62;</i> HttpResponse</code> | JSON HTTP response |
 | <code id="fn-http_text"><b>http_text</b>(Int, Str) <i>-&#62;</i> HttpResponse</code> | text HTTP response |
+| <code id="fn-http_html"><b>http_html</b>(Int, Str) <i>-&#62;</i> HttpResponse</code> | HTML HTTP response |
+| <code id="fn-http_page"><b>http_page</b>(Str, HtmlNode) <i>-&#62;</i> HttpResponse</code> | full HTML document with progressive enhancement |
 | <code id="fn-http_response"><b>http_response</b>(Int, Str, &#123;Str: Str&#125;) <i>-&#62;</i> HttpResponse</code> | HTTP response with headers |
+| <code id="fn-el"><b>el</b>(Str, &#123;Str: Str&#125;, [HtmlNode]) <i>-&#62;</i> HtmlNode</code> | HTML element node |
+| <code id="fn-text"><b>text</b>(Str) <i>-&#62;</i> HtmlNode</code> | HTML-escaped text node |
+| <code id="fn-fragment"><b>fragment</b>([HtmlNode]) <i>-&#62;</i> HtmlNode</code> | group of HTML nodes |
+| <code id="fn-render_html"><b>render_html</b>(HtmlNode) <i>-&#62;</i> Str</code> | renders HTML node to string |
 | <code id="fn-service_run"><b>service_run</b>(Str, fn() <i>-&#62;</i> Bool)</code> | runs service loop until false or stop |
 
 ## Text: Str
@@ -372,6 +378,7 @@ These are ordinary records with a name.
 | <span id="record-resp">`Resp`</span> | `status: Int, body: Str, headers: {Str: Str}` |
 | <span id="record-httprequest">`HttpRequest`</span> | `method: Str, path: Str, body: Str, query: {Str: Str}, headers: {Str: Str}, params: {Str: Str}` |
 | <span id="record-httpresponse">`HttpResponse`</span> | `status: Int, body: Str, headers: {Str: Str}` |
+| <span id="record-htmlnode">`HtmlNode`</span> | `node: Json` |
 
 ## Names from other languages
 
