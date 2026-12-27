@@ -1,0 +1,19 @@
+{
+  "name": "tanda-ide-app",
+  "description": "Builds and tries the window of the Tanda IDE",
+  "version": "0.2.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "page": "node page.mjs",
+    "windows": "node build.mjs windows",
+    "linux": "node build.mjs linux"
+  },
+  "devDependencies": {
+    "@tauri-apps/api": "2.13.0",
+    "@tauri-apps/cli": "2.13.1",
+    "esbuild": "0.28.2",
+    "playwright-core": "1.66.1"
+  }
+}

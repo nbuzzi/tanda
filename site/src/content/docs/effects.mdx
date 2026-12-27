@@ -35,16 +35,19 @@ needs env("CI")
 | `read` | files outside of the project | files or folders | `--allow-read DIR` |
 | `write` | files | files or folders | `--allow-write DIR` |
 | `exec` | programs | names, such as `"git"` | `--allow-exec=git` |
-| `net` | HTTP | hosts, such as `"api.github.com"` | `--allow-net=api.github.com` |
+| `net` | HTTP, TCP and UDP to others | hosts, such as `"api.github.com"` | `--allow-net=api.github.com` |
+| `listen` | waiting for connections and packets | ports, such as `"8080"`, or `"0.0.0.0:8080"` | `--allow-listen=8080` |
 | `env` | variables of the environment | names | `--allow-env=CI` |
+| `lib` | libraries of the system | names, such as `"user32"`, or paths | `--allow-lib=user32` |
 
 - `needs` stands at the top level, and may stand several times. All of them add up.
 - A word without parentheses covers everything of its kind that the user allows. The message of C060 proposes that form when a path or name is only known while the program runs.
 - Reading inside of the project needs no `needs`.
 - What stands in parentheses is written as text in quotes, because it is checked before the program runs.
+- The `needs` of a file that is taken in with `use` gives nothing by itself: your program has to declare the same or more. C060 brings the line.
 - When `needs` asks for more than the user allows, the program stops before its first statement.
 
-Which builtin has which effect is said for each one in [Builtins](/builtins/). `read`, `files` and `search` read, `write` and `edit` write, `exec` starts programs, and `get`, `post` and `request` use the network.
+Which builtin has which effect is said for each one in [Builtins](/builtins/). `read`, `files` and `search` read, `write` and `edit` write, `exec` starts programs, and `get`, `post`, `request` and `connect` use the network. The methods of a connection need nothing: who has it was allowed to open it.
 
 ### Paths
 
@@ -57,11 +60,19 @@ Which builtin has which effect is said for each one in [Builtins](/builtins/). `
 
 - `"example.com"` covers this host on every port, `"example.com:8080"` only this port, and `"*.example.com"` every host below it, but not `example.com` itself.
 - Every redirect is checked in the same way, and one from `https` to `http` is refused.
+- A proxy of the environment has to be allowed too, with its host and port: `--allow-net=api.github.com,proxy.example.com:3128`. Otherwise nothing is sent, and the message names the option. The first one that is set and can be used counts for `http` and `https` alike, in this order: `ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY`, each before its name in small letters. Hosts in `NO_PROXY` are reached without it. It is only for HTTP: `connect` and `send_to` always go to their address directly.
+
+### Listening
+
+- `"8080"` is a port that only programs of this computer can reach. `"0.0.0.0:8080"` is for all who reach the computer, and covers `"8080"` too. `"8080"` never covers the other one.
+- `"0"` is for a free port that the system chooses, and for no other.
+- `net` does not allow listening, and `listen` does not allow connecting to others.
 
 ### Programs
 
 - A name such as `"git"` is looked up in `PATH`. A program with a path, such as `"./tool"`, is declared as it is called.
 - What a started program does is not limited by `needs`. Allowing `exec` for a program allows everything that this program can do.
+- Allowing a library is allowing everything: see [Libraries of the system](/programs-and-network/#libraries-of-the-system).
 
 ## Files change together
 
@@ -83,7 +94,8 @@ R002 4:1 no item 5 in a list of 2
 `out/a.txt` does not exist after this run.
 
 - When another program changed a file since this one read it, the file is not overwritten: [R010](/error-codes/#r010), and nothing changes.
-- A limit of time, Ctrl+C or a cancelled call are errors like any other: no file changes.
+- A limit of time, Ctrl+C or a cancelled call are errors like any other: no file changes. Programs that were started are stopped too.
+- What `save()` wrote before the error stays, and the output lists it. `tanda undo` takes back one `save()` at a time.
 - `try { ... }` takes back what its block changed when it fails, and the program goes on.
 
 ```tanda
@@ -136,7 +148,7 @@ stage.tanda
 
 ## Seeing a run before it happens
 
-`tanda plan FILE` runs the program and shows its changes as diffs, and writes nothing. In a plan, `exec`, `post` and every `request` but GET, HEAD and OPTIONS are refused with R011, because what they do cannot be known without doing it. `get` works.
+`tanda plan FILE` runs the program and shows its changes as diffs, and writes nothing. In a plan, `exec`, `post`, functions of libraries and every `request` but GET, HEAD and OPTIONS are refused with R011, because what they do cannot be known without doing it. `get` works.
 
 ```sh
 tanda plan -e 'needs write("a.txt")

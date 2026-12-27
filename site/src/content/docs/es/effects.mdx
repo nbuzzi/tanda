@@ -35,16 +35,19 @@ needs env("CI")
 | `read` | archivos fuera del proyecto | archivos o carpetas | `--allow-read DIR` |
 | `write` | archivos | archivos o carpetas | `--allow-write DIR` |
 | `exec` | programas | nombres, como `"git"` | `--allow-exec=git` |
-| `net` | HTTP | hosts, como `"api.github.com"` | `--allow-net=api.github.com` |
+| `net` | HTTP, TCP y UDP hacia otros | hosts, como `"api.github.com"` | `--allow-net=api.github.com` |
+| `listen` | esperar conexiones y paquetes | puertos, como `"8080"`, o `"0.0.0.0:8080"` | `--allow-listen=8080` |
 | `env` | variables del entorno | nombres | `--allow-env=CI` |
+| `lib` | bibliotecas del sistema | nombres, como `"user32"`, o rutas | `--allow-lib=user32` |
 
 - `needs` va en el nivel superior y puede aparecer varias veces. Se suman todos.
 - Una palabra sin paréntesis abarca todo lo de su clase que el usuario permite. El mensaje de C060 propone esa forma cuando una ruta o un nombre recién se conoce al ejecutar.
 - Leer dentro del proyecto no necesita `needs`.
 - Lo que va entre paréntesis se escribe como texto entre comillas, porque se verifica antes de ejecutar el programa.
+- El `needs` de un archivo que se toma con `use` no da nada por sí mismo: tu programa tiene que declarar lo mismo o más. C060 trae la línea.
 - Si `needs` pide más de lo que el usuario permite, el programa se detiene antes de su primera sentencia.
 
-En [Funciones incluidas](/es/builtins/) cada función dice qué efecto tiene. `read`, `files` y `search` leen, `write` y `edit` escriben, `exec` inicia programas, y `get`, `post` y `request` usan la red.
+En [Funciones incluidas](/es/builtins/) cada función dice qué efecto tiene. `read`, `files` y `search` leen, `write` y `edit` escriben, `exec` inicia programas, y `get`, `post`, `request` y `connect` usan la red. Los métodos de una conexión no necesitan nada: a quien la tiene ya se le permitió abrirla.
 
 ### Rutas
 
@@ -57,11 +60,19 @@ En [Funciones incluidas](/es/builtins/) cada función dice qué efecto tiene. `r
 
 - `"example.com"` abarca este host en todos los puertos, `"example.com:8080"` solo este puerto, y `"*.example.com"` todos los hosts que están debajo, pero no `example.com`.
 - Cada redirección se verifica de la misma manera, y una de `https` a `http` se rechaza.
+- Un proxy del entorno también tiene que estar permitido, con su host y su puerto: `--allow-net=api.github.com,proxy.example.com:3128`. Si no, no se envía nada, y el mensaje nombra la opción. El primero que esté definido y se pueda usar vale tanto para `http` como para `https`, en este orden: `ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY`, cada uno antes que su nombre en minúsculas. A los hosts de `NO_PROXY` se llega sin él. Es solo para HTTP: `connect` y `send_to` siempre van directo a su dirección.
+
+### Escuchar
+
+- `"8080"` es un puerto al que solo llegan programas de esta computadora. `"0.0.0.0:8080"` es para todos los que llegan a la computadora, y abarca también `"8080"`. `"8080"` nunca abarca al otro.
+- `"0"` es para un puerto libre que elige el sistema, y para ningún otro.
+- `net` no permite escuchar, y `listen` no permite conectarse a otros.
 
 ### Programas
 
 - Un nombre como `"git"` se busca en `PATH`. Un programa con ruta, como `"./tool"`, se declara tal como se lo llama.
 - Lo que hace un programa ya iniciado no está limitado por `needs`. Permitir `exec` para un programa permite todo lo que ese programa puede hacer.
+- Permitir una biblioteca es permitir todo: ver [Bibliotecas del sistema](/es/programs-and-network/#bibliotecas-del-sistema).
 
 ## Los archivos cambian juntos
 
@@ -83,7 +94,8 @@ R002 4:1 no item 5 in a list of 2
 `out/a.txt` no existe después de esta ejecución.
 
 - Si otro programa cambió un archivo después de que este lo leyó, el archivo no se pisa: [R010](/es/error-codes/#r010), y no cambia nada.
-- Un límite de tiempo, Ctrl+C o una llamada cancelada son errores como cualquier otro: no cambia ningún archivo.
+- Un límite de tiempo, Ctrl+C o una llamada cancelada son errores como cualquier otro: no cambia ningún archivo. También se detienen los programas iniciados.
+- Lo que `save()` escribió antes del error queda, y la salida lo lista. `tanda undo` deshace un `save()` por vez.
 - `try { ... }` deshace lo que cambió su bloque si falla, y el programa sigue.
 
 ```tanda
@@ -136,7 +148,7 @@ stage.tanda
 
 ## Ver una ejecución antes de que pase
 
-`tanda plan FILE` ejecuta el programa y muestra sus cambios como diffs, sin escribir nada. En un plan, `exec`, `post` y todo `request` que no sea GET, HEAD u OPTIONS se rechazan con R011, porque no se puede saber qué hacen sin hacerlo. `get` funciona.
+`tanda plan FILE` ejecuta el programa y muestra sus cambios como diffs, sin escribir nada. En un plan, `exec`, `post`, las funciones de bibliotecas y todo `request` que no sea GET, HEAD u OPTIONS se rechazan con R011, porque no se puede saber qué hacen sin hacerlo. `get` funciona.
 
 ```sh
 tanda plan -e 'needs write("a.txt")

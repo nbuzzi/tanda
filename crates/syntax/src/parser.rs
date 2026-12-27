@@ -3,7 +3,7 @@ use crate::lexer::{Lexed, Tok, Token};
 use crate::MAX_ERRORS;
 use std::collections::HashSet;
 use tanda_core::ast::*;
-use tanda_core::{Diag, Span};
+use tanda_core::{closest, CType, Diag, Span};
 
 /// How deep a program may be nested, where a block and an expression count as one each. It also bounds the height of the tree, so that everything that walks over it later is safe.
 pub(crate) const MAX_DEPTH: usize = 200;
@@ -26,7 +26,9 @@ pub(crate) struct Place {
 }
 
 pub(crate) struct Parser<'a> {
+    /// The file that is read begins at `from` and ends where this ends. Other files may stand before it.
     pub src: &'a str,
+    from: usize,
     pub tokens: Vec<Token<'a>>,
     pub texts: Vec<String>,
     /// For each opening bracket, the token that closes it
@@ -42,20 +44,18 @@ pub(crate) struct Parser<'a> {
     /// There were too many errors, or one after which nothing makes sense.
     pub stopped: bool,
     program: Program,
-    /// Names of all functions and enums of the program. A habit such as `x.into()` gives way to them.
+    /// Names of all functions and enums of the program, in all of its files. A habit such as `x.into()` gives way to them.
     pub declared: HashSet<&'a str>,
     misplaced: Option<Diag>,
 }
 
 impl<'a> Parser<'a> {
-    pub fn new(src: &'a str, lexed: Lexed<'a>) -> Self {
-        let declared = lexed.tokens.windows(2).filter_map(|w| match (w[0].tok, w[1].tok) {
-            (Tok::Word("fn" | "enum"), Tok::Name(name)) => Some(name),
-            _ => None,
-        });
+    /// `others`: names that other files of the program declare
+    pub fn new(src: &'a str, from: usize, lexed: Lexed<'a>, others: &'a HashSet<String>) -> Self {
         Parser {
             src,
-            declared: declared.collect(),
+            from,
+            declared: declared(&lexed.tokens).chain(others.iter().map(String::as_str)).collect(),
             close: brackets(&lexed.tokens),
             tokens: lexed.tokens,
             texts: lexed.texts,
@@ -72,7 +72,7 @@ impl<'a> Parser<'a> {
     }
 
     pub fn program(mut self) -> Result<Program, Vec<Diag>> {
-        let whole = Span::new(0, self.src.len());
+        let whole = Span::new(self.from, self.src.len());
         if let Ok(main) = self.body(None, None) {
             self.program.main = main;
         }
@@ -235,7 +235,7 @@ impl<'a> Parser<'a> {
     }
 
     pub fn line(&self, at: u32) -> usize {
-        self.src.as_bytes()[..at as usize].iter().filter(|b| **b == b'\n').count() + 1
+        self.src.as_bytes()[self.from..at as usize].iter().filter(|b| **b == b'\n').count() + 1
     }
 
     /// Takes the bracket that closes the one at `open`.
@@ -425,7 +425,11 @@ impl<'a> Parser<'a> {
                 self.at = i + 1;
                 return;
             }
-            if i >= failed && i > start && token.nl && matches!(token.tok, Tok::Word(w) if starts_stmt(w)) {
+            if i >= failed
+                && i > start
+                && token.nl
+                && (matches!(token.tok, Tok::Word(w) if starts_stmt(w)) || matches!(token.tok, Tok::Label(_)))
+            {
                 self.at = i;
                 return;
             }
@@ -522,6 +526,10 @@ impl<'a> Parser<'a> {
     // Declarations. They may also stand in a block, as in Rust, and mean the same there.
 
     fn declaration(&mut self, top: bool) -> P<bool> {
+        let mut attrs = vec![];
+        while self.tok() == Tok::At {
+            attrs.push(self.attr()?);
+        }
         if self.is_name("pub") {
             let group = if self.is_ahead(1, "(") { 4 } else { 1 };
             let declares = |t| matches!(t, Tok::Word("fn" | "struct" | "enum" | "const") | Tok::Name("use" | "static"));
@@ -530,17 +538,38 @@ impl<'a> Parser<'a> {
             }
         }
         let start = self.span();
+        if !attrs.is_empty() {
+            match (self.tok(), self.peek(1)) {
+                (Tok::Word("fn"), Tok::Name(_)) => self.nest(|p| p.function(attrs))?,
+                (Tok::Word("struct"), _) => self.structure(attrs)?,
+                (Tok::Word("enum"), _) => self.enumeration(attrs)?,
+                _ => {
+                    return Err(self.error(Diag::new("P009", attrs[0].span, "annotations only go before `fn`, `struct` or `enum`")));
+                }
+            }
+            return Ok(true);
+        }
         match (self.tok(), self.peek(1)) {
-            (Tok::Word("fn"), Tok::Name(_)) => self.nest(Self::function)?,
-            (Tok::Word("struct"), _) => self.structure()?,
-            (Tok::Word("enum"), _) => self.enumeration()?,
+            (Tok::Word("fn"), Tok::Name(_)) => self.nest(|p| p.function(vec![]))?,
+            (Tok::Word("struct"), _) => self.structure(vec![])?,
+            (Tok::Word("enum"), _) => self.enumeration(vec![])?,
             (Tok::Word("const"), _) => self.constant()?,
             (Tok::Name("static"), Tok::Name(_)) => self.constant()?,
             (Tok::Name("use"), Tok::Name(_) | Tok::Word("::")) => self.use_(),
+            (Tok::Name("use"), Tok::Str(_)) if !self.ahead(1).nl => {
+                // `load` has already looked for the file.
+                self.at += 2;
+                self.at_top(top, start, "`use` of a file stands outside of functions and blocks");
+            }
             (Tok::Name("needs"), Tok::Name(_)) => {
                 self.needs()?;
                 self.at_top(top, start, "`needs` stands outside of functions and blocks");
             }
+            (Tok::Name("import"), Tok::Name(_)) => {
+                self.imports()?;
+                self.at_top(top, start, "`import` stands outside of functions and blocks");
+            }
+            (Tok::Name("extern"), Tok::Str(_) | Tok::Word("{" | "fn")) => self.library()?,
             (Tok::Name("test"), Tok::Str(text)) => {
                 self.at += 2;
                 let name = self.text(text);
@@ -581,7 +610,7 @@ impl<'a> Parser<'a> {
     fn needs(&mut self) -> P<()> {
         self.bump();
         loop {
-            let kind = self.name("read, write, exec, net or env")?;
+            let kind = self.name("read, write, exec, net, env or lib")?;
             let mut args = vec![];
             if self.is("(") {
                 args = self
@@ -597,6 +626,146 @@ impl<'a> Parser<'a> {
                 return Ok(());
             }
         }
+    }
+
+    fn imports(&mut self) -> P<()> {
+        self.bump();
+        loop {
+            let module = self.name("the name of a module")?;
+            let span = module.span;
+            self.program.imports.push(ImportDecl { module, span });
+            if !self.commas() || !matches!(self.tok(), Tok::Name(_)) {
+                return Ok(());
+            }
+        }
+    }
+
+    fn attr(&mut self) -> P<Attr> {
+        let start = self.bump().span;
+        let name = self.name("the name of an annotation")?;
+        let mut args = vec![];
+        if self.is("(") {
+            args = self
+                .list(")", |p| match p.tok() {
+                    Tok::Str(text) => Ok((p.text(text), p.bump().span)),
+                    _ => Err(p.unexpected("a text in quotes")),
+                })?
+                .0;
+        }
+        let span = self.since(start);
+        Ok(Attr { name, args, span })
+    }
+
+    /// `extern "user32" { fn GetSystemMetrics(index: i32) -> i32; }`
+    fn library(&mut self) -> P<()> {
+        self.bump();
+        let Tok::Str(text) = self.tok() else { return Err(self.unexpected("the name of a library in quotes")) };
+        let span = self.span();
+        let lib = (self.text(text), span);
+        if lib.0.is_empty() || lib.0.contains('\0') {
+            let diag = Diag::new("P001", span, "this is not the name of a library: it is empty or has a zero character");
+            return Err(self.error(diag));
+        }
+        if matches!(lib.0.as_str(), "C" | "C-unwind" | "cdecl" | "stdcall" | "system" | "sysv64" | "win64") {
+            let msg =
+                format!("{:?} is a way to call and no library: write its file, as in extern \"user32\" or extern \"libm.so.6\"", lib.0);
+            return Err(self.error(Diag::new("P007", span, msg)));
+        }
+        self.bump();
+        let open = self.at;
+        let whole = self.eat("{");
+        if !whole {
+            let stop = self.unexpected("`{`");
+            // The functions are read all the same, so that this is the only message.
+            if !self.is("fn") {
+                return Err(stop);
+            }
+        }
+        while if whole { !self.is("}") } else { self.is("fn") } {
+            if self.is_name("pub") {
+                self.bump();
+            }
+            let start = self.span();
+            if !self.eat("fn") {
+                return Err(self.close(open, "}", "`fn`").err().unwrap_or(Stop));
+            }
+            let name = self.name("the name of the function")?;
+            if !self.is("(") {
+                return Err(self.unexpected("`(`"));
+            }
+            let (params, _) = self.list(")", |p| {
+                let name = p.field_name()?;
+                if !p.eat(":") {
+                    return Err(p.unexpected(&format!("`:` and the type of `{}`", name.text)));
+                }
+                Ok((name, p.c_type(false)?))
+            })?;
+            let result = if self.eat("->") { Some(self.c_type(true)?) } else { None };
+            self.program.externs.push(ExternDecl { lib: lib.clone(), name, params, result, span: self.since(start) });
+            if !self.is("}") {
+                self.expect(";")?;
+            }
+            while self.eat(";") {}
+        }
+        if !whole {
+            self.eat("}");
+            return Ok(());
+        }
+        self.close(open, "}", "`fn`")
+    }
+
+    /// A type of C. The types of the language are not accepted here, because each of them could be several.
+    fn c_type(&mut self, result: bool) -> P<CType> {
+        let start = self.span();
+        let lent = match self.tok() {
+            Tok::Word("in") => Some(CType::In),
+            Tok::Name("out") => Some(CType::Out),
+            _ => None,
+        };
+        if let Some(lent) = lent {
+            self.bump();
+            if !self.is_name("bytes") {
+                return Err(self.unexpected("`bytes`"));
+            }
+            self.bump();
+            if result {
+                let msg = "memory of a library is no result: write ptr, or cstr or wstr for a text";
+                let diag = Diag::new("P007", self.since(start), msg);
+                return Err(self.error(diag));
+            }
+            return Ok(lent);
+        }
+        let word = match self.tok() {
+            Tok::Name(word) => word,
+            Tok::Word("*" | "&") => {
+                let msg = "a pointer is ptr, a text cstr or wstr, and lent memory `in bytes` or `out bytes`";
+                return Err(self.error(Diag::new("P007", start, msg)));
+            }
+            _ => return Err(self.unexpected("a type of C, such as i32")),
+        };
+        if let Some(found) = CType::from_word(word) {
+            self.bump();
+            return Ok(found);
+        }
+        let all: Vec<&str> = CType::ALL.iter().map(|t| t.word()).collect();
+        let fix = match word {
+            "Int" | "isize" | "long_long" => Some("i64"),
+            "Float" | "double" => Some("f64"),
+            "float" => Some("f32"),
+            "int" | "c_int" | "BOOL" => Some("i32"),
+            "usize" | "size_t" => Some("u64"),
+            "Bool" => Some("bool"),
+            "Str" | "String" | "str" => Some("cstr"),
+            "Ptr" | "HANDLE" | "HWND" => Some("ptr"),
+            "Bytes" | "bytes" => None,
+            _ => closest(word, all.iter().copied()),
+        };
+        let msg = format!("{word} is not a type of C here, there are {}", all.join(", "));
+        let mut diag = Diag::new("P001", start, msg);
+        if let Some(fix) = fix {
+            diag = diag.fix(start, fix);
+        }
+        Err(self.error(diag))
     }
 
     fn constant(&mut self) -> P<()> {
@@ -640,7 +809,7 @@ impl<'a> Parser<'a> {
         Ok(fields)
     }
 
-    fn structure(&mut self) -> P<()> {
+    fn structure(&mut self, attrs: Vec<Attr>) -> P<()> {
         self.bump();
         let name = self.name("the name of the struct")?;
         self.no_type_params()?;
@@ -649,11 +818,11 @@ impl<'a> Parser<'a> {
             return Err(self.error(diag));
         }
         let fields = if self.is(";") { vec![] } else { self.typed_fields()? };
-        self.program.structs.push(StructDecl { name, fields });
+        self.program.structs.push(StructDecl { attrs, name, fields });
         Ok(())
     }
 
-    fn enumeration(&mut self) -> P<()> {
+    fn enumeration(&mut self, attrs: Vec<Attr>) -> P<()> {
         self.bump();
         let name = self.name("the name of the enum")?;
         self.no_type_params()?;
@@ -670,17 +839,18 @@ impl<'a> Parser<'a> {
             let types = if p.is("(") { p.list(")", |p| p.type_())?.0 } else { vec![] };
             Ok((name, types))
         })?;
-        self.program.enums.push(EnumDecl { name, variants });
+        self.program.enums.push(EnumDecl { attrs, name, variants });
         Ok(())
     }
 
-    fn function(&mut self) -> P<()> {
+    fn function(&mut self, attrs: Vec<Attr>) -> P<()> {
         let start = self.bump().span;
         let name = self.name("the name of the function")?;
         self.no_type_params()?;
         if !self.is("(") {
             return Err(self.unexpected("`(`"));
         }
+        let mut defaults = vec![];
         let (params, _) = self.list(")", |p| {
             while p.is("&") || p.is("mut") {
                 p.bump();
@@ -694,7 +864,13 @@ impl<'a> Parser<'a> {
                 return Err(p.unexpected(&format!("`:` and the type of `{}`", name.text)));
             }
             p.bump();
-            Ok((name, p.type_()?))
+            let ty = p.type_()?;
+            if p.eat("=") {
+                defaults.push(p.expr()?);
+            } else if !defaults.is_empty() {
+                return Err(p.unexpected(&format!("`=` and a value for `{}`, like the parameter before it", name.text)));
+            }
+            Ok((name, ty))
         })?;
         if self.is(":") {
             let diag = Diag::new("P001", self.span(), "expected `->` before the type of the result").fix(self.span(), " ->");
@@ -714,9 +890,17 @@ impl<'a> Parser<'a> {
         }
         let body = self.block()?;
         let span = self.since(start);
-        self.program.funcs.push(FnDecl { name, params, result, requires, ensures, body, span });
+        self.program.funcs.push(FnDecl { attrs, name, params, defaults, result, requires, ensures, body, span });
         Ok(())
     }
+}
+
+/// The names of functions and enums, also of those inside of blocks
+pub(crate) fn declared<'t, 'a: 't>(tokens: &'t [Token<'a>]) -> impl Iterator<Item = &'a str> + 't {
+    tokens.windows(2).filter_map(|w| match (w[0].tok, w[1].tok) {
+        (Tok::Word("fn" | "enum"), Tok::Name(name)) => Some(name),
+        _ => None,
+    })
 }
 
 /// Words that begin a statement, so that reading can go on there after an error

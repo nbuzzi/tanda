@@ -4,7 +4,7 @@
 //! `x = [x[1], x[0]]` can write straight into `x`. And a variable is read in place, without a copy, unless something that runs before
 //! the reading instruction disturbs it.
 use crate::code::*;
-use crate::info::{heap, indexes, Info};
+use crate::info::{heap, indexes, parts, records, Info};
 use std::collections::HashMap;
 use std::mem::replace;
 use std::ptr::null;
@@ -22,6 +22,18 @@ const MAX_REGS: usize = 65_000;
 
 pub fn compile<'e>(hir: &'e hir::Program, main: &'e Func) -> Result<Code, Error> {
     let mut c = Compiler::new(hir);
+    let proto = c.proto(main.params, true);
+    c.queue.push((proto, Job::Func(main)));
+    c.finish()
+}
+
+/// Compiles with `Op::Stop` instructions before statements, block values, and lambdas,
+/// keeping all local variables alive and intact for inspection.
+pub fn compile_debug<'e>(hir: &'e hir::Program, main: &'e Func, source: &'e str) -> Result<Code, Error> {
+    let mut c = Compiler::new(hir);
+    c.debug = true;
+    c.source = Some(source);
+    c.out.debug = true;
     let proto = c.proto(main.params, true);
     c.queue.push((proto, Job::Func(main)));
     c.finish()
@@ -65,7 +77,7 @@ struct Operand {
 
 enum Job<'e> {
     Func(&'e Func),
-    Lambda(&'e Lambda, Span),
+    Lambda(&'e Lambda, Span, Vec<(String, Type)>),
 }
 
 /// A function given to a builtin such as `map`. A lambda that is written there becomes part of the loop.
@@ -82,6 +94,7 @@ enum Exit {
         result: R,
         jumps: Vec<usize>,
         bound: usize,
+        live: usize,
     },
 }
 
@@ -97,12 +110,18 @@ struct Around {
     next: Next,
     trys: u32,
     bound: usize,
+    live: usize,
 }
 
 /// The function that is being compiled, or the lambda inside of it that becomes part of it.
 struct Scope<'e> {
     /// The register of each slot
     map: Vec<R>,
+    /// For a slot that is held field by field: the fields that are read, and the register of each
+    split: Vec<Vec<(u32, R)>>,
+    /// A parameter that stands for an item of a list of records, of which only fields are read: the slot, the register of the list
+    /// and the one of the position. Each read takes the field out of the list.
+    place: Option<(u32, R, R)>,
     info: Info<'e>,
     exit: Exit,
     trys: u32,
@@ -114,12 +133,16 @@ struct Iter {
     state: R,
     kind: Kind,
     enter: usize,
+    /// For `Places`: the position and its end
+    count: R,
 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
     Ints,
     Items,
+    /// The positions of the items of a list, for a body that reads the items where they are
+    Places,
     Pairs,
     Chars,
 }
@@ -133,22 +156,36 @@ struct Compiler<'e> {
     queue: Vec<(u32, Job<'e>)>,
     shapes: Vec<*const Fields>,
     scope: Scope<'e>,
+    /// The loop that is being written gives the function the position of each item in this register, of the list in that one
+    places: Option<(R, R)>,
     next: usize,
     regs: usize,
     /// Registers that hold a text as a buffer
     grows: Vec<bool>,
     /// Registers of variables that own memory and are still in scope. They are cleared at the end of their block.
     bound: Vec<R>,
+    /// Other registers that own memory while the parts after them run: arguments that are ready, what a loop goes over and its item.
+    /// A jump from there lets go of them, or the next change of the same value would have to copy it.
+    live: Vec<R>,
+    /// Every register that got into `bound` or `live` inside of a `try`. An error may leave a value in any of them.
+    left: Vec<R>,
     span: Span,
     does: Does,
     /// A register of this function may own memory
     owns: bool,
+    debug: bool,
+    source: Option<&'e str>,
+    fn_name: String,
+    /// Slot metadata (name, type) for the current function/lambda, populated only when `debug == true`.
+    slot_meta: HashMap<u32, (String, Type)>,
+    /// Currently declared & live variables for the debugger: (reg, name, type).
+    vars: Vec<(R, String, Type)>,
     error: Option<Error>,
 }
 
 impl<'e> Compiler<'e> {
     fn new(hir: &'e hir::Program) -> Self {
-        let scope = Scope { map: vec![], info: Info::default(), exit: Exit::Ret, trys: 0, loops: vec![] };
+        let scope = Scope { map: vec![], split: vec![], place: None, info: Info::default(), exit: Exit::Ret, trys: 0, loops: vec![] };
         Compiler {
             hir,
             out: Code::default(),
@@ -157,18 +194,36 @@ impl<'e> Compiler<'e> {
             queue: vec![],
             shapes: vec![],
             scope,
+            places: None,
             next: 0,
             regs: 0,
             grows: vec![],
             bound: vec![],
+            live: vec![],
+            left: vec![],
             span: Span::default(),
             does: Does::default(),
             owns: false,
+            debug: false,
+            source: None,
+            fn_name: String::new(),
+            slot_meta: HashMap::new(),
+            vars: vec![],
             error: None,
         }
     }
 
     fn finish(mut self) -> Result<Code, Error> {
+        for route in &self.hir.routes {
+            let func = self.func(route.func);
+            self.out.protos[func as usize].owns = true;
+            self.out.routes.push(CompiledRoute {
+                method: route.method.clone(),
+                path: route.path.clone(),
+                func,
+                takes_request: route.takes_request,
+            });
+        }
         while let Some((proto, job)) = self.queue.pop() {
             self.function(proto, job);
             if let Some(error) = self.error.take() {
@@ -206,10 +261,14 @@ impl<'e> Compiler<'e> {
     }
 
     fn function(&mut self, proto: u32, job: Job<'e>) {
-        let (slots, info) = match &job {
+        let (slots, mut info) = match &job {
             Job::Func(f) => (f.slots, Info::of_func(f)),
-            Job::Lambda(l, _) => (l.slots, Info::of_lambda(l)),
+            Job::Lambda(l, _, _) => (l.slots, Info::of_lambda(l)),
         };
+        // A parameter comes as a whole.
+        if let Job::Lambda(l, _, _) = &job {
+            info.fields[..l.params as usize].fill(None);
+        }
         if slots as usize > MAX_REGS {
             return self.too_big();
         }
@@ -220,10 +279,50 @@ impl<'e> Compiler<'e> {
         self.regs = self.next;
         self.grows = info.grows.clone();
         self.bound.clear();
-        self.scope = Scope { map: (0..slots as R).collect(), info, exit: Exit::Ret, trys: 0, loops: vec![] };
+        self.live.clear();
+        self.left.clear();
+        self.slot_meta.clear();
+        self.vars.clear();
+        if self.debug {
+            match &job {
+                Job::Func(f) => {
+                    self.fn_name = if f.name.is_empty() { "<main>".to_string() } else { f.name.clone() };
+                    for info in &f.slot_names {
+                        self.slot_meta.insert(info.slot, (info.name.clone(), info.ty.clone()));
+                    }
+                    for slot in 0..f.params {
+                        if let Some((name, ty)) = self.slot_meta.get(&slot).cloned() {
+                            self.vars.push((slot as R, name, ty));
+                        }
+                    }
+                }
+                Job::Lambda(l, _, cap_meta) => {
+                    self.fn_name = "<lambda>".to_string();
+                    for info in &l.slot_names {
+                        self.slot_meta.insert(info.slot, (info.name.clone(), info.ty.clone()));
+                    }
+                    for slot in 0..l.params {
+                        if let Some((name, ty)) = self.slot_meta.get(&slot).cloned() {
+                            self.vars.push((slot as R, name, ty));
+                        }
+                    }
+                    for (i, (name, ty)) in cap_meta.iter().enumerate() {
+                        let slot = l.params + i as u32;
+                        self.slot_meta.insert(slot, (name.clone(), ty.clone()));
+                        self.vars.push((slot as R, name.clone(), ty.clone()));
+                    }
+                }
+            }
+            self.out.protos[proto as usize].name = self.fn_name.clone();
+        }
+        let split = self.split(&info);
+        self.scope = Scope { map: (0..slots as R).collect(), split, place: None, info, exit: Exit::Ret, trys: 0, loops: vec![] };
         match job {
-            Job::Lambda(l, span) => {
+            Job::Lambda(l, span, _) => {
                 self.span = span;
+                if self.debug {
+                    self.emit_stop(span);
+                }
                 self.go(&l.body, Dst::Ret);
             }
             Job::Func(f) => {
@@ -233,7 +332,7 @@ impl<'e> Compiler<'e> {
                     self.go(&f.body, Dst::Ret);
                 } else {
                     let result = f.result_slot as R;
-                    self.scope.exit = Exit::Jump { result, jumps: vec![], bound: 0 };
+                    self.scope.exit = Exit::Jump { result, jumps: vec![], bound: 0, live: 0 };
                     self.go(&f.body, Dst::Reg(result));
                     if let Exit::Jump { jumps, .. } = replace(&mut self.scope.exit, Exit::Ret) {
                         self.land(jumps);
@@ -274,6 +373,11 @@ impl<'e> Compiler<'e> {
             Op::Host { call, .. } => {
                 let effect = self.out.calls[call as usize].builtin.effect;
                 self.does.writes |= matches!(effect, Effect::Write | Effect::Exec);
+                self.does.host = true;
+                self.does.light = false;
+            }
+            Op::Foreign { .. } => {
+                self.does.writes = true;
                 self.does.light = false;
             }
             Op::Pure { .. } | Op::Change { .. } | Op::Combine { .. } | Op::Loop { .. } | Op::NextInt { .. } => self.does.light = false,
@@ -326,8 +430,55 @@ impl<'e> Compiler<'e> {
         self.error = Some(Error { span: Some(self.span), ..Error::new("R009", format!("a mistake of tanda itself: {what}")) });
     }
 
+    /// Not for a variable that is held field by field, whose register nothing writes, and not for one of a loop over positions, whose register
+    /// has the position. `info.rs` finds both, so a new kind of node that reads a slot has to be known in `Info::walk`.
     fn reg(&self, slot: u32) -> R {
+        debug_assert!(self.scope.split.get(slot as usize).is_none_or(Vec::is_empty), "variable {slot} is held field by field");
+        debug_assert!(self.scope.place.is_none_or(|(place, ..)| place != slot), "variable {slot} is a position");
         self.scope.map[slot as usize]
+    }
+
+    fn emit_stop(&mut self, span: Span) {
+        if !self.debug {
+            return;
+        }
+        let Some(source) = self.source else {
+            return;
+        };
+        if span.start == 0 && span.end == 0 {
+            return;
+        }
+        let (line, col) = span.place(source);
+        let id = self.out.stops.len() as u32;
+        self.out.stops.push(StopInfo { span, line, col, func: self.fn_name.clone(), vars: self.vars.clone() });
+        let saved = replace(&mut self.span, span);
+        self.emit(Op::Stop(id));
+        self.span = saved;
+    }
+
+    fn declare_var(&mut self, slot: u32, reg: R) {
+        if !self.debug {
+            return;
+        }
+        if let Some((name, ty)) = self.slot_meta.get(&slot).cloned() {
+            self.vars.push((reg, name, ty));
+        }
+    }
+
+    /// Registers for the fields of the variables that are held field by field. They stay for the whole function.
+    fn split(&mut self, info: &Info) -> Vec<Vec<(u32, R)>> {
+        if self.debug {
+            return vec![vec![]; info.fields.len()];
+        }
+        let fields = |fields: &Option<Vec<u32>>| fields.iter().flatten().map(|field| (*field, self.temp())).collect();
+        info.fields.iter().map(fields).collect()
+    }
+
+    /// The register of `e`, when it is a field of a variable that is held field by field. Nothing changes it while the variable lives.
+    fn part(&self, e: &Expr) -> Option<R> {
+        let ExprKind::Field(of, field) = &e.kind else { return None };
+        let ExprKind::Local(slot) = of.kind else { return None };
+        self.scope.split.get(slot as usize)?.iter().find(|(f, _)| f == field).map(|(_, reg)| *reg)
     }
 
     fn done(&mut self, o: Operand, ty: &Type) {
@@ -351,11 +502,42 @@ impl<'e> Compiler<'e> {
         self.out.consts.len() as u32 - 1
     }
 
+    fn float(&mut self, x: f64) -> u32 {
+        self.out.floats.push(x);
+        self.out.floats.len() as u32 - 1
+    }
+
     /// Clears the variables from this one on. They stay in scope: the block that has them ends elsewhere.
     fn clear(&mut self, from: usize) {
         for i in from..self.bound.len() {
             self.emit(Op::Clear(self.bound[i]));
         }
+    }
+
+    /// Lets go of what is ready from this one on. It stays there for the code after the jump.
+    fn drop_live(&mut self, from: usize) {
+        for i in from..self.live.len() {
+            self.emit(Op::Clear(self.live[i]));
+        }
+    }
+
+    /// This register has its value, and other parts run before the value is used.
+    fn hold(&mut self, reg: R, ty: &Type) {
+        if heap(ty) {
+            self.live.push(reg);
+            self.left.push(reg);
+        }
+    }
+
+    /// The registers from `next` on are free again.
+    fn release(&mut self, next: usize, live: usize) {
+        self.next = next;
+        self.live.truncate(live);
+    }
+
+    fn bind(&mut self, reg: R) {
+        self.bound.push(reg);
+        self.left.push(reg);
     }
 
     fn unbind(&mut self, from: usize) {
@@ -383,17 +565,20 @@ impl<'e> Compiler<'e> {
 
     /// Runs `e` and puts its value there.
     fn go(&mut self, e: &'e Expr, dst: Dst) {
-        let (span, mark) = (replace(&mut self.span, e.span), self.next);
+        let (span, mark, live) = (replace(&mut self.span, e.span), self.next, self.live.len());
         self.out.deep |= e.ty == Type::Json;
         self.owns |= heap(&e.ty);
         self.shallow(&e.ty);
         self.expr(e, dst);
-        self.next = mark;
+        self.release(mark, live);
         self.span = span;
     }
 
     /// Runs `e` for an instruction that reads its value after `later` has run.
     fn operand(&mut self, e: &'e Expr, later: &[&'e Expr]) -> Operand {
+        if let Some(reg) = self.part(e) {
+            return Operand { reg, temp: false };
+        }
         if let ExprKind::Local(slot) = e.kind {
             let reg = self.reg(slot);
             if !self.grows[reg as usize] && self.stays(e, slot, later) {
@@ -402,6 +587,7 @@ impl<'e> Compiler<'e> {
         }
         let reg = self.temp();
         self.go(e, Dst::Reg(reg));
+        self.hold(reg, &e.ty);
         Operand { reg, temp: true }
     }
 
@@ -427,6 +613,7 @@ impl<'e> Compiler<'e> {
         for e in exprs {
             let t = self.temp();
             self.go(e, Dst::Reg(t));
+            self.hold(t, &e.ty);
         }
         start
     }
@@ -434,7 +621,7 @@ impl<'e> Compiler<'e> {
     fn local(&mut self, e: &'e Expr, slot: u32, d: R) {
         let reg = self.reg(slot);
         let info = &self.scope.info;
-        let last = std::ptr::eq(info.last[slot as usize], e) || info.replaced.contains(&(e as *const _));
+        let last = !self.debug && (std::ptr::eq(info.last[slot as usize], e) || info.replaced.contains(&(e as *const _)));
         self.load(d, reg, !last);
     }
 
@@ -466,13 +653,24 @@ impl<'e> Compiler<'e> {
         match &e.kind {
             ExprKind::Block { items, value } => {
                 let from = self.bound.len();
+                let vars_from = self.vars.len();
                 let (last, first) = match items.split_last() {
                     Some((last, first)) if *value => (Some(last), first),
                     _ => (None, &items[..]),
                 };
-                first.iter().for_each(|item| self.go(item, Dst::None));
+                first.iter().for_each(|item| {
+                    if self.debug {
+                        self.emit_stop(item.span);
+                    }
+                    self.go(item, Dst::None);
+                });
                 match last {
-                    Some(last) => self.go(last, dst),
+                    Some(last) => {
+                        if self.debug {
+                            self.emit_stop(last.span);
+                        }
+                        self.go(last, dst);
+                    }
                     None => self.unit(dst),
                 }
                 if dst == Dst::Ret {
@@ -480,16 +678,19 @@ impl<'e> Compiler<'e> {
                 } else {
                     self.unbind(from);
                 }
+                self.vars.truncate(vars_from);
             }
             ExprKind::Let { pat, value } => {
                 match pat {
                     Pat::Any => self.go(value, Dst::None),
+                    Pat::Bind(slot) if !self.scope.split[*slot as usize].is_empty() => self.fields(*slot, value),
                     Pat::Bind(slot) => {
                         let reg = self.reg(*slot);
                         self.go(value, Dst::Reg(reg));
                         if heap(&value.ty) {
-                            self.bound.push(reg);
+                            self.bind(reg);
                         }
+                        self.declare_var(*slot, reg);
                     }
                     _ => {
                         let o = self.operand(value, &[]);
@@ -536,23 +737,26 @@ impl<'e> Compiler<'e> {
                 self.unit(dst);
             }
             ExprKind::For { pat, iter, body } => self.for_each(pat, iter, body, dst),
-            ExprKind::Break | ExprKind::Continue => {
-                let Some(around) = self.scope.loops.last() else { return self.broken("no loop here") };
-                let (trys, bound, whole) = (around.trys, around.bound, around.span);
-                self.end_trys(trys);
-                self.clear(bound);
-                let back = match around_next(&self.scope.loops) {
-                    Some(top) if matches!(e.kind, ExprKind::Continue) => Some(top),
+            ExprKind::Break(depth) | ExprKind::Continue(depth) => {
+                let goes_on = matches!(e.kind, ExprKind::Continue(_));
+                let Some(to) = self.scope.loops.len().checked_sub(*depth as usize + 1) else { return self.broken("no loop here") };
+                let around = &self.scope.loops[to];
+                let (trys, bound, live, whole) = (around.trys, around.bound, around.live, around.span);
+                let back = match around.next {
+                    Next::Back(top) if goes_on => Some(top),
                     _ => None,
                 };
+                self.end_trys(trys);
+                self.clear(bound);
+                self.drop_live(live);
                 let span = replace(&mut self.span, whole);
                 let at = self.emit(back.map_or(Op::Jump { to: 0 }, |to| Op::Loop { to }));
                 self.span = span;
-                if let (Some(around), None) = (self.scope.loops.last_mut(), back) {
-                    match &mut around.next {
-                        Next::Jumps(jumps) if matches!(e.kind, ExprKind::Continue) => jumps.push(at),
-                        _ => around.breaks.push(at),
-                    }
+                let around = &mut self.scope.loops[to];
+                match &mut around.next {
+                    _ if back.is_some() => {}
+                    Next::Jumps(jumps) if goes_on => jumps.push(at),
+                    _ => around.breaks.push(at),
                 }
             }
             ExprKind::Return(value) => match (&self.scope.exit, value) {
@@ -583,11 +787,23 @@ impl<'e> Compiler<'e> {
                 let t = self.temp();
                 let at = self.emit(Op::Try { d, to: 0 });
                 self.scope.trys += 1;
+                let from = self.left.len();
                 self.go(body, Dst::Reg(t));
                 self.scope.trys -= 1;
                 self.emit(Op::EndTry);
                 self.emit(Op::Wrap { how: Wrap::Ok, d, a: t });
+                // An error lets go of what it found on its way, also for a `try` around this one.
+                let mut left = self.left[from..].to_vec();
+                left.sort_unstable();
+                left.dedup();
+                let end = (!left.is_empty()).then(|| self.jump());
                 self.land([at]);
+                for reg in &left {
+                    self.emit(Op::Clear(*reg));
+                }
+                self.land(end);
+                self.left.truncate(from);
+                self.left.extend(left);
                 match dst {
                     Dst::Reg(_) => {}
                     Dst::None => drop(self.emit(Op::Clear(d))),
@@ -615,11 +831,46 @@ impl<'e> Compiler<'e> {
         }
     }
 
+    /// `let slot = value` for a variable that is held field by field: reads the fields that are used and lets go of the record.
+    fn fields(&mut self, slot: u32, value: &'e Expr) {
+        let Type::Record(shape) = &value.ty else { return self.broken("fields of something else") };
+        let parts = self.scope.split[slot as usize].clone();
+        match &value.kind {
+            // Straight out of the list, so that not even for a moment somebody else has the record.
+            ExprKind::Index(a, i) if matches!(a.ty, Type::List(_)) && i.ty == Type::Int => {
+                let (span, mark, live) = (replace(&mut self.span, value.span), self.next, self.live.len());
+                self.shallow(&value.ty);
+                let (oa, oi) = (self.operand(a, &[i]), self.operand(i, &[]));
+                for (field, d) in &parts {
+                    self.emit(Op::ItemField { d: *d, a: oa.reg, i: oi.reg, field: *field as u16 });
+                }
+                self.done(oa, &a.ty);
+                self.done(oi, &i.ty);
+                self.release(mark, live);
+                self.span = span;
+            }
+            _ => {
+                let o = self.operand(value, &[]);
+                for (field, d) in &parts {
+                    self.emit(Op::Field { d: *d, a: o.reg, i: *field as u16 });
+                }
+                self.done(o, &value.ty);
+            }
+        }
+        for (field, reg) in parts {
+            if shape.fields.get(field as usize).is_none_or(|(_, ty)| heap(ty)) {
+                self.owns = true;
+                self.bind(reg);
+            }
+        }
+    }
+
     /// To the end of a function whose result is in its register.
     fn exit(&mut self) {
         self.end_trys(0);
-        if let Exit::Jump { bound, .. } = self.scope.exit {
+        if let Exit::Jump { bound, live, .. } = self.scope.exit {
             self.clear(bound);
+            self.drop_live(live);
         }
         let at = self.jump();
         if let Exit::Jump { jumps, .. } = &mut self.scope.exit {
@@ -694,21 +945,28 @@ impl<'e> Compiler<'e> {
                     self.builtin(*id, types, change.as_ref(), args, d);
                 }
             }
+            ExprKind::Extern(index, args) => self.foreign(*index, args, d),
             ExprKind::Lambda(lambda) => {
                 let start = self.next as R;
+                let mut cap_meta = vec![];
                 for slot in &lambda.captures {
                     let t = self.temp();
                     let reg = self.reg(*slot);
                     self.load(t, reg, true);
+                    if self.debug {
+                        let meta = self.slot_meta.get(slot).cloned().unwrap_or_else(|| (format!("_{slot}"), Type::Unit));
+                        cap_meta.push(meta);
+                    }
                 }
                 let func = self.proto(lambda.params, true);
-                self.queue.push((func, Job::Lambda(lambda, e.span)));
+                self.queue.push((func, Job::Lambda(lambda, e.span, cap_meta)));
                 self.out.lambdas.push((func, lambda.captures.len()));
                 self.emit(Op::Closure { d, start, kind: self.out.lambdas.len() as u32 - 1 });
             }
             ExprKind::List(items) if items.len() > 64 => {
                 let (list, item) = (self.temp(), self.temp());
                 self.emit(Op::NewList(list));
+                self.hold(list, &e.ty);
                 for e in items {
                     self.go(e, Dst::Reg(item));
                     self.emit(Op::Push(list, item));
@@ -722,13 +980,15 @@ impl<'e> Compiler<'e> {
             ExprKind::Map(pairs) => {
                 let map = self.temp();
                 self.emit(Op::NewMap(map));
+                self.hold(map, &e.ty);
+                let live = self.live.len();
                 for (k, v) in pairs {
                     let key = self.operand(k, &[v]);
                     let t = self.temp();
                     self.go(v, Dst::Reg(t));
                     self.emit(Op::Insert { map, k: key.reg, v: t });
                     self.done(key, &k.ty);
-                    self.next = map as usize + 1;
+                    self.release(map as usize + 1, live);
                 }
                 self.emit(Op::Move(d, map));
             }
@@ -746,10 +1006,14 @@ impl<'e> Compiler<'e> {
                 let later: Vec<&Expr> = fields.iter().map(|(_, value)| value).collect();
                 let t = if self.in_place(base, d, &later) { d } else { self.temp() };
                 self.go(base, Dst::Reg(t));
+                if t != d {
+                    self.hold(t, &base.ty);
+                }
                 let mut values = vec![];
                 for (i, value) in fields {
                     let v = self.temp();
                     self.go(value, Dst::Reg(v));
+                    self.hold(v, &value.ty);
                     values.push((*i as u16, v));
                 }
                 for (i, v) in values {
@@ -763,6 +1027,28 @@ impl<'e> Compiler<'e> {
                 self.emit(Op::Range { d, a: a.reg, b: b.reg, inclusive: *inclusive });
             }
             ExprKind::Field(a, i) => {
+                if let Some(reg) = self.part(e) {
+                    return self.load(d, reg, true);
+                }
+                if let (ExprKind::Local(slot), Some((place, list, at))) = (&a.kind, self.scope.place) {
+                    if *slot == place {
+                        self.emit(Op::ItemField { d, a: list, i: at, field: *i as u16 });
+                        return;
+                    }
+                }
+                // A field of an item of a list is read where it is.
+                if let (ExprKind::Index(list, at), Type::Record(_)) = (&a.kind, &a.ty) {
+                    if matches!(list.ty, Type::List(_)) && at.ty == Type::Int {
+                        let span = replace(&mut self.span, a.span);
+                        self.shallow(&a.ty);
+                        let (ol, oa) = (self.operand(list, &[at]), self.operand(at, &[]));
+                        self.emit(Op::ItemField { d, a: ol.reg, i: oa.reg, field: *i as u16 });
+                        self.done(ol, &list.ty);
+                        self.done(oa, &at.ty);
+                        self.span = span;
+                        return;
+                    }
+                }
                 let o = self.operand(a, &[]);
                 self.emit(Op::Field { d, a: o.reg, i: *i as u16 });
                 self.done(o, &a.ty);
@@ -874,9 +1160,11 @@ impl<'e> Compiler<'e> {
     fn binary(&mut self, e: &'e Expr, op: BinOp, a: &'e Expr, b: &'e Expr, d: R) {
         let ty = if a.ty == Type::Never { &b.ty } else { &a.ty };
         match (op, ty) {
-            (BinOp::Add, Type::Str | Type::List(_)) => {
+            (BinOp::Add, Type::Str | Type::Bytes | Type::List(_)) => {
+                // Not `chain(e)`: with a side that never gives a value, `e` has no type of text or list, and would be its own part.
                 let mut parts = vec![];
-                chain(e, &mut parts);
+                chain(a, &mut parts);
+                chain(b, &mut parts);
                 if self.in_place(parts[0], d, &parts[1..]) {
                     return self.append(d, &parts[1..]);
                 }
@@ -885,12 +1173,14 @@ impl<'e> Compiler<'e> {
                 }
                 let t = self.temp();
                 self.go(parts[0], Dst::Reg(t));
+                self.hold(t, ty);
                 self.append(t, &parts[1..]);
                 self.emit(Op::Move(d, t));
             }
             (BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem, _) => {
                 // `2 * n` is `n * 2`, which has an instruction of its own.
-                if matches!((&a.kind, op), (ExprKind::Const(Value::Int(k)), BinOp::Add | BinOp::Mul) if i32::try_from(*k).is_ok()) {
+                let small = matches!(a.kind, ExprKind::Const(Value::Int(k)) if i32::try_from(k).is_ok()) && *ty == Type::Int;
+                if matches!(op, BinOp::Add | BinOp::Mul) && (small || float_of(a).is_some()) {
                     let o = self.operand(b, &[]);
                     return self.arithmetic(op, ty, d, o.reg, a);
                 }
@@ -901,7 +1191,7 @@ impl<'e> Compiler<'e> {
         }
     }
 
-    /// Adds `parts` at the end of the text or list in `d`, after all of them have run. Each instruction counts the weight of its part;
+    /// Adds `parts` at the end of the text, list or Bytes in `d`, after all of them have run. Each instruction counts the weight of its part;
     /// a list that is written there with few items weighs nothing.
     fn append(&mut self, d: R, parts: &[&'e Expr]) {
         let mut ready = vec![];
@@ -916,6 +1206,7 @@ impl<'e> Compiler<'e> {
                 ExprKind::Local(slot) if i > 0 && self.reg(*slot) == d => {
                     let t = self.temp();
                     self.go(part, Dst::Reg(t));
+                    self.hold(t, &part.ty);
                     ready.push((t, None));
                 }
                 _ => {
@@ -937,7 +1228,8 @@ impl<'e> Compiler<'e> {
                 }
                 (None, kind) => {
                     self.emit(if part.ty == Type::Str { Op::Append(d, reg) } else { Op::Extend(d, reg) });
-                    if !matches!(kind, ExprKind::Local(slot) if self.reg(*slot) == reg) {
+                    // Not the register of a variable, or of a field of one.
+                    if !matches!(kind, ExprKind::Local(slot) if self.reg(*slot) == reg) && self.part(part).is_none() {
                         self.emit(Op::Clear(reg));
                     }
                 }
@@ -961,6 +1253,20 @@ impl<'e> Compiler<'e> {
                 }
             }
         }
+        if let (Type::Float, Some(k)) = (ty, float_of(b)) {
+            // To take a number away is to add the same number with the other sign, bit for bit.
+            let op = match op {
+                BinOp::Add => Some(Op::AddFloatK(d, a, self.float(k))),
+                BinOp::Sub => Some(Op::AddFloatK(d, a, self.float(-k))),
+                BinOp::Mul => Some(Op::MulFloatK(d, a, self.float(k))),
+                BinOp::Div => Some(Op::DivFloatK(d, a, self.float(k))),
+                _ => None,
+            };
+            if let Some(op) = op {
+                self.emit(op);
+                return;
+            }
+        }
         let b = self.operand(b, &[]).reg;
         self.emit(match (op, ty) {
             (BinOp::Add, Type::Int) => Op::AddInt(d, a, b),
@@ -981,7 +1287,7 @@ impl<'e> Compiler<'e> {
         if place.path.is_empty() {
             return match (op, &value.ty) {
                 (None, _) => self.go(value, Dst::Reg(slot)),
-                (Some(BinOp::Add), Type::Str | Type::List(_)) => {
+                (Some(BinOp::Add), Type::Str | Type::Bytes | Type::List(_)) => {
                     let mut parts = vec![];
                     chain(value, &mut parts);
                     self.append(slot, &parts);
@@ -992,7 +1298,7 @@ impl<'e> Compiler<'e> {
         // `x.y += a + b` is one chain, like `x += a + b`.
         let mut parts = vec![];
         match (op, &value.ty) {
-            (Some(BinOp::Add), Type::Str | Type::List(_)) => chain(value, &mut parts),
+            (Some(BinOp::Add), Type::Str | Type::Bytes | Type::List(_)) => chain(value, &mut parts),
             _ => parts.push(value),
         }
         let (path, used) = self.path(place, &parts);
@@ -1000,20 +1306,34 @@ impl<'e> Compiler<'e> {
         match (&parts[..], &value.ty) {
             ([_], ty) => {
                 self.go(value, Dst::Reg(v));
-                if op == Some(BinOp::Add) && matches!(ty, Type::Str | Type::List(_)) {
+                if op == Some(BinOp::Add) && matches!(ty, Type::Str | Type::Bytes | Type::List(_)) {
                     self.emit(Op::Cost(v));
                 }
             }
             (_, Type::Str) => self.chained(v, &parts, 0),
-            _ => {
-                self.emit(Op::NewList(v));
+            (_, ty) => {
+                if *ty == Type::Bytes {
+                    self.constant(&Value::Bytes(Default::default()), v);
+                } else {
+                    self.emit(Op::NewList(v));
+                }
+                self.hold(v, ty);
                 self.append(v, &parts);
             }
         }
         let json = (value.ty == Type::Json).then(|| self.scope.info.above(place));
-        self.out.sets.push(SetCode { path, op, json });
         let span = replace(&mut self.span, place.span);
-        self.emit(Op::Set { slot, v, path: self.out.sets.len() as u32 - 1 });
+        match (&path[..], &value.ty) {
+            // A number in a record of a list has an instruction of its own.
+            (&[StepCode::Index(at), StepCode::Field(field)], Type::Int | Type::Float) if field <= u16::MAX as u32 => {
+                self.emit(Op::SetItemField { op, slot, at, field: field as u16, v });
+            }
+            _ => {
+                let takes = matches!((used.last(), place.path.last()), (Some((o, e)), Some(Step::Index(_))) if o.temp && heap(&e.ty));
+                self.out.sets.push(SetCode { path, op, json, takes });
+                self.emit(Op::Set { slot, v, path: self.out.sets.len() as u32 - 1 });
+            }
+        }
         self.span = span;
         used.into_iter().for_each(|(o, e)| self.done(o, &e.ty));
     }
@@ -1045,7 +1365,7 @@ impl<'e> Compiler<'e> {
 
     /// Jumps when `e` is `want`, and goes on otherwise.
     fn cond(&mut self, e: &'e Expr, want: bool, jumps: &mut Vec<usize>) {
-        let (span, mark) = (replace(&mut self.span, e.span), self.next);
+        let (span, mark, live) = (replace(&mut self.span, e.span), self.next, self.live.len());
         match &e.kind {
             ExprKind::Const(Value::Bool(b)) => {
                 if *b == want {
@@ -1076,7 +1396,7 @@ impl<'e> Compiler<'e> {
                 jumps.push(self.emit(if want { Op::JumpTrue { a, to: 0 } } else { Op::JumpFalse { a, to: 0 } }));
             }
         }
-        self.next = mark;
+        self.release(mark, live);
         self.span = span;
     }
 
@@ -1112,6 +1432,18 @@ impl<'e> Compiler<'e> {
                 return;
             }
         }
+        if a.ty == Type::Float && b.ty == Type::Float {
+            if let Some(k) = float_of(b) {
+                let (a, k) = (self.operand(a, &[]).reg, self.float(k));
+                jumps.push(self.emit(Op::JumpFloatK { test, a, k, to: 0 }));
+                return;
+            }
+            if let Some(k) = float_of(a) {
+                let (a, k) = (self.operand(b, &[]).reg, self.float(k));
+                jumps.push(self.emit(Op::JumpFloatK { test: swap(test), a, k, to: 0 }));
+                return;
+            }
+        }
         let (oa, ob) = (self.operand(a, &[b]), self.operand(b, &[]));
         let free = u8::from(oa.temp && heap(&a.ty)) | u8::from(ob.temp && heap(&b.ty)) << 1;
         let ty = if a.ty == Type::Never { &b.ty } else { &a.ty };
@@ -1120,7 +1452,7 @@ impl<'e> Compiler<'e> {
 
     /// Stops with this error when the condition does not hold. A comparison also tells both sides.
     fn check(&mut self, e: &'e Expr, msg: Option<&'e Expr>, code: &'static str, text: String) {
-        let (span, mark) = (replace(&mut self.span, e.span), self.next);
+        let (span, mark, live) = (replace(&mut self.span, e.span), self.next, self.live.len());
         let (mut good, mut sides) = (vec![], None);
         match &e.kind {
             ExprKind::Binary(op, a, b) if test_of(*op).is_some() => {
@@ -1139,7 +1471,7 @@ impl<'e> Compiler<'e> {
         for (o, ty) in sides.into_iter().flat_map(|(a, b)| [a, b]) {
             self.done(o, ty);
         }
-        self.next = mark;
+        self.release(mark, live);
         self.span = span;
     }
 
@@ -1147,6 +1479,7 @@ impl<'e> Compiler<'e> {
 
     fn matches(&mut self, value: &'e Expr, arms: &'e [hir::Arm], dst: Dst) {
         let guards: Vec<&Expr> = arms.iter().filter_map(|arm| arm.guard.as_ref()).collect();
+        let live = self.live.len();
         let o = self.operand(value, &guards);
         let mut ends = vec![];
         let mut sure = false;
@@ -1157,7 +1490,9 @@ impl<'e> Compiler<'e> {
                 self.cond(guard, false, &mut no);
             }
             self.done(o, &value.ty);
+            let held = self.live.split_off(live);
             self.go(&arm.body, dst);
+            self.live.extend(held);
             if dst == Dst::Ret {
                 self.bound.truncate(from);
             } else {
@@ -1185,7 +1520,7 @@ impl<'e> Compiler<'e> {
             Pat::Bind(slot) => {
                 let reg = self.reg(*slot);
                 self.emit(Op::Copy(reg, a));
-                self.bound.push(reg);
+                self.bind(reg);
             }
             Pat::Literal(Value::Int(k)) if i32::try_from(*k).is_ok() => no.push(self.emit(Op::JumpNeK { a, k: *k as i32, to: 0 })),
             Pat::Literal(value) => {
@@ -1235,7 +1570,7 @@ impl<'e> Compiler<'e> {
             Pat::Bind(slot) => {
                 let reg = self.reg(*slot);
                 self.emit(get(reg));
-                self.bound.push(reg);
+                self.bind(reg);
             }
             _ => {
                 let t = self.temp();
@@ -1250,7 +1585,8 @@ impl<'e> Compiler<'e> {
     // Loops
 
     fn enter(&mut self, next: Next) {
-        self.scope.loops.push(Around { span: self.span, breaks: vec![], next, trys: self.scope.trys, bound: self.bound.len() });
+        let (trys, bound, live) = (self.scope.trys, self.bound.len(), self.live.len());
+        self.scope.loops.push(Around { span: self.span, breaks: vec![], next, trys, bound, live });
     }
 
     /// The jumps of `break`, and those of `continue`.
@@ -1265,6 +1601,38 @@ impl<'e> Compiler<'e> {
     fn for_each(&mut self, pat: &'e Pat, list: &'e Expr, body: &'e Expr, dst: Dst) {
         let from = self.bound.len();
         let iter = self.over(list, true);
+        // The variable is held field by field: the loop goes over the positions and reads the fields at the start of each turn.
+        let parts = match pat {
+            Pat::Bind(slot) if iter.kind == Kind::Items => self.scope.split[*slot as usize].clone(),
+            _ => vec![],
+        };
+        if let (false, Type::List(item)) = (parts.is_empty(), &list.ty) {
+            let iter = self.positions(iter);
+            let at = self.temp();
+            let iter = self.open(iter);
+            for (field, d) in &parts {
+                self.emit(Op::ItemField { d: *d, a: iter.state, i: at, field: *field as u16 });
+            }
+            let owns =
+                |field: u32| !matches!(&**item, Type::Record(shape) if shape.fields.get(field as usize).is_some_and(|(_, ty)| !heap(ty)));
+            let owners: Vec<R> = parts.iter().filter(|(field, _)| owns(*field)).map(|(_, reg)| *reg).collect();
+            // A jump out of a loop around this one, `return` and an error let go of the fields, like those of the item of another loop.
+            self.owns |= !owners.is_empty();
+            self.live.extend(&owners);
+            self.left.extend(&owners);
+            self.enter(Next::Jumps(vec![]));
+            self.go(body, Dst::None);
+            let (breaks, again) = self.leave();
+            self.land(again);
+            self.close(&iter, at, None);
+            self.land(breaks);
+            self.end_iter(&iter);
+            for reg in owners {
+                self.emit(Op::Clear(reg));
+            }
+            self.unbind(from);
+            return self.unit(dst);
+        }
         let both = match pat {
             Pat::Tuple(pats) if pats.len() == 2 && iter.kind == Kind::Pairs => Some((&pats[0], &pats[1])),
             _ => None,
@@ -1272,6 +1640,11 @@ impl<'e> Compiler<'e> {
         let (first, second) = both.map_or((pat, None), |(k, v)| (k, Some(v)));
         let (a, b) = (self.item(first), second.map(|v| self.item(v)));
         let iter = self.open(iter);
+        if iter.kind != Kind::Ints {
+            let items = [Some(a), b].into_iter().flatten();
+            self.live.extend(items.clone());
+            self.left.extend(items);
+        }
         self.enter(Next::Jumps(vec![]));
         for (pat, reg) in [Some(first), second].into_iter().flatten().zip([Some(a), b].into_iter().flatten()) {
             if !matches!(pat, Pat::Bind(_) | Pat::Any) {
@@ -1317,7 +1690,7 @@ impl<'e> Compiler<'e> {
                 if *inclusive {
                     self.emit(Op::AddIntK(position, position, 1));
                 }
-                return Iter { state, kind: Kind::Ints, enter: 0 };
+                return Iter { state, kind: Kind::Ints, enter: 0, count: 0 };
             }
             (Type::Range, _) => Kind::Ints,
             (Type::Map(..), _) => Kind::Pairs,
@@ -1325,6 +1698,7 @@ impl<'e> Compiler<'e> {
             _ => Kind::Items,
         };
         self.go(list, Dst::Reg(state));
+        self.hold(state, &list.ty);
         let kind = if kind == Kind::Ints && !lazy {
             let span = replace(&mut self.span, list.span);
             self.emit(Op::RangeToList(state, state));
@@ -1340,7 +1714,27 @@ impl<'e> Compiler<'e> {
         if list.ty == Type::Json {
             self.emit(Op::CheckList(state));
         }
-        Iter { state, kind, enter: 0 }
+        Iter { state, kind, enter: 0, count: 0 }
+    }
+
+    /// Goes over the positions of a list instead of its items.
+    fn positions(&mut self, iter: Iter) -> Iter {
+        let (count, end) = (self.temp(), self.temp());
+        self.emit(Op::Int(count, 0));
+        self.emit(Op::Len(end, iter.state));
+        Iter { kind: Kind::Places, count, ..iter }
+    }
+
+    /// The same when `f` is written there and only reads fields of its item, which is a record: then no item is shared for it.
+    /// `at` is the register that the loop gives to the function, as its last argument.
+    fn places(&mut self, iter: Iter, f: &Callee<'e>, list: &Expr, at: R) -> Iter {
+        let Callee::Inline(lambda) = f else { return iter };
+        let item = (lambda.params as usize).checked_sub(1).and_then(|last| Info::of_lambda(lambda).fields[last].take());
+        if iter.kind != Kind::Items || !records(&list.ty) || item.is_none() {
+            return iter;
+        }
+        self.places = Some((at, iter.state));
+        self.positions(iter)
     }
 
     /// The body of the loop begins here.
@@ -1353,6 +1747,7 @@ impl<'e> Compiler<'e> {
         let (s, to) = (iter.state, iter.enter as u32 + 1);
         match (iter.kind, second) {
             (Kind::Ints, _) => drop(self.emit(Op::NextInt { s, d, to })),
+            (Kind::Places, _) => drop(self.emit(Op::NextInt { s: iter.count, d, to })),
             (Kind::Items, _) => drop(self.emit(Op::NextItem { s, d, to })),
             (Kind::Chars, _) => drop(self.emit(Op::NextChar { s, d, to })),
             (Kind::Pairs, Some(v)) => drop(self.emit(Op::NextPair { s, k: d, v, to })),
@@ -1373,6 +1768,14 @@ impl<'e> Compiler<'e> {
     fn end_iter(&mut self, iter: &Iter) {
         if iter.kind != Kind::Ints {
             self.emit(Op::Clear(iter.state));
+        }
+    }
+
+    /// The end of a loop of a builtin. The function may have left the last item where it was.
+    fn end_items(&mut self, iter: &Iter, list: &Type, item: R) {
+        self.end_iter(iter);
+        if iter.kind != Kind::Places && !matches!(list, Type::Range) && !matches!(list, Type::List(ty) if !heap(ty)) {
+            self.emit(Op::Clear(item));
         }
     }
 
@@ -1428,11 +1831,20 @@ impl<'e> Compiler<'e> {
         if args.len() != lambda.params as usize {
             return self.broken("a lambda with other parameters");
         }
-        let mark = self.next;
+        let (mark, live) = (self.next, self.live.len());
         let mut info = Info::of_lambda(lambda);
         if keep {
             info.last[..args.len()].fill(null());
         }
+        // The loop gives the position of an item, and the body reads the fields of the item in the list.
+        let place = match self.places.take() {
+            Some((at, list)) if args.last() == Some(&at) => Some((args.len() as u32 - 1, list, at)),
+            Some(_) => return self.broken("positions for another function"),
+            None => None,
+        };
+        info.fields[..args.len()].fill(None);
+        // A position owns nothing.
+        self.left.extend(&args[..args.len() - usize::from(place.is_some())]);
         let mut map = args.to_vec();
         map.extend(lambda.captures.iter().map(|slot| self.reg(*slot)));
         for grows in &info.grows[map.len()..lambda.slots as usize] {
@@ -1440,13 +1852,14 @@ impl<'e> Compiler<'e> {
             self.grows[t as usize] = *grows;
             map.push(t);
         }
-        let exit = Exit::Jump { result, jumps: vec![], bound: self.bound.len() };
-        let outer = replace(&mut self.scope, Scope { map, info, exit, trys: 0, loops: vec![] });
+        let exit = Exit::Jump { result, jumps: vec![], bound: self.bound.len(), live };
+        let split = self.split(&info);
+        let outer = replace(&mut self.scope, Scope { map, split, place, info, exit, trys: 0, loops: vec![] });
         run(self);
         if let Exit::Jump { jumps, .. } = replace(&mut self.scope, outer).exit {
             self.land(jumps);
         }
-        self.next = mark;
+        self.release(mark, live);
     }
 
     // Builtins
@@ -1476,6 +1889,7 @@ impl<'e> Compiler<'e> {
             ("list.each", _, [list, f]) => {
                 let (iter, f) = (self.over(list, true), self.callee(f));
                 let (item, t) = (self.temp(), self.temp());
+                let iter = self.places(iter, &f, list, item);
                 let iter = self.open(iter);
                 self.apply(&f, &[item], false, t);
                 self.close(&iter, item, None);
@@ -1493,6 +1907,12 @@ impl<'e> Compiler<'e> {
             return self.machine(b.name, args, d);
         }
         match (b.name, args) {
+            // These two are one instruction of the processor: the same as the functions of the library do.
+            ("int.float" | "float.sqrt", [a]) => {
+                let o = self.operand(a, &[]);
+                self.emit(if b.name == "int.float" { Op::ToFloat(d, o.reg) } else { Op::Sqrt(d, o.reg) });
+                return;
+            }
             ("list.len" | "map.len", [a]) => {
                 let o = self.operand(a, &[]);
                 self.emit(Op::Len(d, o.reg));
@@ -1539,6 +1959,7 @@ impl<'e> Compiler<'e> {
             builtin: b,
             lib,
             cost: builtins::cost(b.name),
+            cuts: builtins::cuts(b.name),
             types: types.to_vec(),
             args: args.len(),
             path,
@@ -1556,6 +1977,39 @@ impl<'e> Compiler<'e> {
         used.into_iter().for_each(|(o, e)| self.done(o, &e.ty));
     }
 
+    fn foreign(&mut self, index: u32, args: &'e [hir::Arg], d: R) {
+        let Some(function) = self.hir.externs.get(index as usize).cloned() else { return self.broken("a function that is not there") };
+        let start = self.next as R;
+        for _ in args {
+            self.temp();
+        }
+        let (mut outs, mut used) = (vec![], vec![]);
+        for (i, arg) in args.iter().enumerate() {
+            let reg = start + i as R;
+            match arg {
+                hir::Arg::Value(e) => {
+                    self.go(e, Dst::Reg(reg));
+                    self.hold(reg, &e.ty);
+                }
+                hir::Arg::Place(place) => {
+                    let later: Vec<&Expr> = args[i + 1..].iter().flat_map(parts).collect();
+                    let (path, more) = self.path(place, &later);
+                    outs.push((i, self.reg(place.slot), path));
+                    used.extend(more);
+                }
+            }
+        }
+        self.out.foreign.push(ForeignCode { function, outs });
+        let call = self.out.foreign.len() as u32 - 1;
+        self.emit(Op::Foreign { d, start, call });
+        for (i, arg) in args.iter().enumerate() {
+            if let hir::Arg::Value(e) = arg {
+                self.done(Operand { reg: start + i as R, temp: true }, &e.ty);
+            }
+        }
+        used.into_iter().for_each(|(o, e)| self.done(o, &e.ty));
+    }
+
     /// Builtins that call a function that they were given: loops that are written out here, so nothing runs inside of another run.
     fn machine(&mut self, name: &str, args: &'e [Expr], d: R) {
         match (name, args) {
@@ -1563,16 +2017,35 @@ impl<'e> Compiler<'e> {
                 let o = self.operand(msg, &[]);
                 self.emit(Op::Fail(o.reg));
             }
+            ("web_serve", [addr]) => {
+                let o = self.operand(addr, &[]);
+                self.does.host = true;
+                self.emit(Op::WebServe { d, addr: o.reg });
+                self.done(o, &addr.ty);
+            }
+            ("service_run", [name, tick]) => {
+                let (on, ot) = (self.operand(name, &[tick]), self.operand(tick, &[]));
+                self.does.host = true;
+                self.emit(Op::ServiceRun { d, name: on.reg, tick: ot.reg });
+                self.done(on, &name.ty);
+                self.done(ot, &tick.ty);
+            }
             ("list.map" | "list.filter" | "list.filter_map" | "list.flat_map", [list, f]) => {
                 let (iter, f) = (self.over(list, true), self.callee(f));
                 let (out, item, t) = (self.temp(), self.temp(), self.temp());
+                self.left.extend([out, item, t]);
                 self.emit(Op::NewList(out));
+                let iter = self.places(iter, &f, list, item);
                 let iter = self.open(iter);
                 match name {
                     "list.filter" => {
                         let mut no = vec![];
                         self.ask(&f, item, true, false, &mut no);
-                        self.emit(Op::Push(out, item));
+                        // After a loop over the positions, the item that passed is fetched.
+                        if iter.kind == Kind::Places {
+                            self.emit(Op::Index { d: t, a: iter.state, i: item });
+                        }
+                        self.emit(Op::Push(out, if iter.kind == Kind::Places { t } else { item }));
                         self.land(no);
                     }
                     _ => {
@@ -1586,7 +2059,7 @@ impl<'e> Compiler<'e> {
                 }
                 self.close(&iter, item, None);
                 self.emit(Op::Clear(t));
-                self.end_iter(&iter);
+                self.end_items(&iter, &list.ty, item);
                 self.emit(Op::Move(d, out));
             }
             ("list.par_map", [list, f]) => {
@@ -1594,6 +2067,7 @@ impl<'e> Compiler<'e> {
                 // Like the other loops it goes over a range itself.
                 let list = if let ExprKind::RangeToList(range) = &list.kind { range } else { list };
                 self.go(list, Dst::Reg(t));
+                self.hold(t, &list.ty);
                 let o = self.operand(f, &[]);
                 self.emit(Op::ParMap { d, list: t, f: o.reg });
                 self.done(o, &f.ty);
@@ -1602,13 +2076,16 @@ impl<'e> Compiler<'e> {
                 let iter = self.over(list, true);
                 let acc = self.temp();
                 self.go(init, Dst::Reg(acc));
+                self.hold(acc, &init.ty);
                 let (f, item) = (self.callee(f), self.temp());
+                self.left.push(item);
                 let grows = init.ty == Type::Str && matches!(f, Callee::Inline(_));
                 self.grows[acc as usize] = grows;
+                let iter = self.places(iter, &f, list, item);
                 let iter = self.open(iter);
                 self.apply(&f, &[acc, item], false, acc);
                 self.close(&iter, item, None);
-                self.end_iter(&iter);
+                self.end_items(&iter, &list.ty, item);
                 self.load(d, acc, false);
                 if grows {
                     self.emit(Op::Clear(acc));
@@ -1617,8 +2094,10 @@ impl<'e> Compiler<'e> {
             ("list.any" | "list.all" | "list.count", [list, f]) => {
                 let (iter, f) = (self.over(list, true), self.callee(f));
                 let (item, count) = (self.temp(), self.temp());
+                self.left.push(item);
                 let mut jumps = vec![];
                 self.emit(Op::Int(count, 0));
+                let iter = self.places(iter, &f, list, item);
                 let iter = self.open(iter);
                 self.ask(&f, item, false, name == "list.any", &mut jumps);
                 if name == "list.count" {
@@ -1626,14 +2105,14 @@ impl<'e> Compiler<'e> {
                     self.land(std::mem::take(&mut jumps));
                 }
                 self.close(&iter, item, None);
-                self.end_iter(&iter);
+                self.end_items(&iter, &list.ty, item);
                 if name == "list.count" {
                     self.emit(Op::Move(d, count));
                 } else {
                     self.emit(Op::Bool(d, name == "list.all"));
                     let end = self.jump();
                     self.land(jumps);
-                    self.end_iter(&iter);
+                    self.end_items(&iter, &list.ty, item);
                     self.emit(Op::Bool(d, name == "list.any"));
                     self.land([end]);
                 }
@@ -1641,11 +2120,17 @@ impl<'e> Compiler<'e> {
             ("list.find" | "list.position", [list, f]) => {
                 let (iter, f) = (self.over(list, name == "list.find"), self.callee(f));
                 let item = self.temp();
+                self.left.push(item);
                 let mut no = vec![];
+                let iter = self.places(iter, &f, list, item);
                 let iter = self.open(iter);
                 self.ask(&f, item, true, false, &mut no);
-                if name == "list.position" {
-                    self.emit(Op::AddIntK(item, iter.state + 1, -1));
+                match (name, iter.kind) {
+                    // The loop went over the positions.
+                    ("list.position", Kind::Places) => {}
+                    ("list.position", _) => drop(self.emit(Op::AddIntK(item, iter.state + 1, -1))),
+                    (_, Kind::Places) => drop(self.emit(Op::Index { d: item, a: iter.state, i: item })),
+                    _ => {}
                 }
                 self.emit(Op::Wrap { how: Wrap::Some, d, a: item });
                 let end = self.jump();
@@ -1653,12 +2138,14 @@ impl<'e> Compiler<'e> {
                 self.close(&iter, item, None);
                 self.constant(&Value::None, d);
                 self.land([end]);
-                self.end_iter(&iter);
+                self.end_items(&iter, &list.ty, item);
             }
             ("list.sort_by" | "list.min_by" | "list.max_by" | "list.group_by" | "list.partition", [list, f]) => {
                 let (iter, f) = (self.over(list, false), self.callee(f));
                 let (keys, item, t) = (self.temp(), self.temp(), self.temp());
+                self.left.extend([keys, item, t]);
                 self.emit(Op::NewList(keys));
+                let iter = self.places(iter, &f, list, item);
                 let iter = self.open(iter);
                 self.apply(&f, &[item], false, t);
                 self.emit(Op::Push(keys, t));
@@ -1671,6 +2158,7 @@ impl<'e> Compiler<'e> {
                     _ => How::Partition,
                 };
                 self.emit(Op::Combine { how, d, list: iter.state, keys });
+                self.end_items(&iter, &list.ty, item);
             }
             ("option.map" | "option.and_then" | "result.map", [value, f]) => {
                 let (full, how) = if name == "result.map" { (0, Wrap::Ok) } else { (1, Wrap::Some) };
@@ -1680,8 +2168,13 @@ impl<'e> Compiler<'e> {
                 let empty = self.emit(Op::JumpNot { a: o.reg, variant: full, to: 0 });
                 self.emit(Op::Payload { d: item, a: o.reg, i: 0 });
                 self.done(o, &value.ty);
+                self.left.extend([item, t]);
                 self.apply(&f, &[item], false, t);
                 self.emit(if name == "option.and_then" { Op::Move(d, t) } else { Op::Wrap { how, d, a: t } });
+                // The function may have left it where it was.
+                if !matches!(&value.ty, Type::Option(ty) if !heap(ty)) {
+                    self.emit(Op::Clear(item));
+                }
                 let end = self.jump();
                 self.land([empty]);
                 self.load(d, o.reg, !o.temp);
@@ -1692,17 +2185,23 @@ impl<'e> Compiler<'e> {
     }
 }
 
-fn around_next(loops: &[Around]) -> Option<u32> {
-    match loops.last()?.next {
-        Next::Back(top) => Some(top),
-        Next::Jumps(_) => None,
-    }
+/// A Float that is written in the program, and is a number: with one that is not, the order of the two sides could show.
+fn float_of(e: &Expr) -> Option<f64> {
+    let x = match &e.kind {
+        ExprKind::Const(Value::Float(x)) => *x,
+        ExprKind::IntToFloat(a) => match a.kind {
+            ExprKind::Const(Value::Int(i)) => i as f64,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    (!x.is_nan()).then_some(x)
 }
 
-/// `a + b + c` of texts or lists as its parts, in order.
+/// `a + b + c` of texts, lists or Bytes as its parts, in order.
 fn chain<'e>(e: &'e Expr, parts: &mut Vec<&'e Expr>) {
     match &e.kind {
-        ExprKind::Binary(BinOp::Add, a, b) if matches!(e.ty, Type::Str | Type::List(_)) => {
+        ExprKind::Binary(BinOp::Add, a, b) if matches!(e.ty, Type::Str | Type::Bytes | Type::List(_)) => {
             chain(a, parts);
             chain(b, parts);
         }

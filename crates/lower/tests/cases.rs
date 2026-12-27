@@ -100,7 +100,7 @@ fn options(program: &Program, dir: &Path) -> (Options, Limits) {
             "--allow-env" => options.env = allow(),
             "--read-only" => options.read_only = true,
             "--plan" => options.plan = true,
-            "--seconds" => limits.seconds = words.next().unwrap().parse().unwrap(),
+            "--seconds" => limits.seconds = Some(words.next().unwrap().parse().unwrap()),
             "--steps" => limits.steps = words.next().unwrap().parse().unwrap(),
             _ => {}
         }

@@ -18,6 +18,11 @@ pub const TABLE: Table = &[
     ("float.pow", Lib::Pure(|a, _| Ok(Value::Float(floats::pow(float(a, 0)?, float(a, 1)?))))),
     ("float.sin", Lib::Pure(|a, _| Ok(Value::Float(floats::sin(float(a, 0)?))))),
     ("float.cos", Lib::Pure(|a, _| Ok(Value::Float(floats::cos(float(a, 0)?))))),
+    ("float.tan", Lib::Pure(|a, _| Ok(Value::Float(floats::tan(float(a, 0)?))))),
+    ("float.ln", Lib::Pure(|a, _| Ok(Value::Float(floats::ln(float(a, 0)?))))),
+    ("float.log2", Lib::Pure(|a, _| Ok(Value::Float(floats::log2(float(a, 0)?))))),
+    ("float.log10", Lib::Pure(|a, _| Ok(Value::Float(floats::log10(float(a, 0)?))))),
+    ("float.exp", Lib::Pure(|a, _| Ok(Value::Float(floats::exp(float(a, 0)?))))),
     ("float.atan2", Lib::Pure(|a, _| Ok(Value::Float(floats::atan2(float(a, 0)?, float(a, 1)?))))),
     ("float.floor", Lib::Pure(|a, _| whole(float(a, 0)?.floor()))),
     ("float.ceil", Lib::Pure(|a, _| whole(float(a, 0)?.ceil()))),
@@ -98,12 +103,9 @@ pub fn compare(a: &Value, b: &Value) -> Ordering {
     }
 }
 
-/// Compares without losing digits of the Int. An Int comes before the equal Float, and NaN is at its end of the numbers.
+/// Compares without losing digits of the Int. An Int comes before the equal Float, and NaN is after all numbers.
 fn mixed(a: i64, b: f64) -> Ordering {
-    if b.is_nan() {
-        return if b.is_sign_negative() { Ordering::Greater } else { Ordering::Less };
-    }
-    if b >= TWO_63 {
+    if b.is_nan() || b >= TWO_63 {
         return Ordering::Less;
     }
     if b < -TWO_63 {

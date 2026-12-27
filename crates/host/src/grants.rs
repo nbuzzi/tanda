@@ -1,7 +1,8 @@
 //! The two limits of a program: what it declares with `needs`, and what the user allows.
-use crate::net::Rule;
-use crate::{exec, paths, Allow, Options};
+use crate::{exec, net, paths, Allow, Options};
 use std::path::{Path, PathBuf};
+use tanda_core::foreign::plain;
+use tanda_core::net::{Local, Rule};
 use tanda_core::{Effect, Error, Need};
 
 /// What is granted of one kind.
@@ -19,6 +20,10 @@ impl<T> Scope<T> {
             Scope::All => true,
             Scope::These(items) => items.iter().any(fits),
         }
+    }
+    /// Is it here by its name, or in something that is? Not when everything is granted.
+    pub fn names(&self, fits: impl Fn(&T) -> bool) -> bool {
+        matches!(self, Scope::These(_)) && self.has(fits)
     }
     /// Nothing named means all of this kind.
     fn add(&mut self, items: Vec<T>) {
@@ -44,42 +49,69 @@ pub struct Grants {
     pub write: Scope<PathBuf>,
     pub exec: Scope<String>,
     pub net: Scope<Rule>,
+    pub listen: Scope<Local>,
     pub env: Scope<String>,
+    /// As `foreign::plain` writes them
+    pub lib: Scope<String>,
+    /// Where the project and the folders that the user named are. Only there may a path lead to another computer.
+    pub shares: Vec<paths::Share>,
 }
 
 impl Grants {
     pub fn none() -> Grants {
-        Grants { read: Scope::Nothing, write: Scope::Nothing, exec: Scope::Nothing, net: Scope::Nothing, env: Scope::Nothing }
+        Grants {
+            read: Scope::Nothing,
+            write: Scope::Nothing,
+            exec: Scope::Nothing,
+            net: Scope::Nothing,
+            listen: Scope::Nothing,
+            env: Scope::Nothing,
+            lib: Scope::Nothing,
+            shares: vec![],
+        }
     }
 
     pub fn allowed(root: &Path, options: &Options) -> Result<Grants, Error> {
+        let named = options.read.iter().chain(&options.write).chain([&options.root]);
+        let mut shares: Vec<paths::Share> = named.filter_map(|path| paths::share(path)).collect();
         let folder = |path: &PathBuf| {
             let text = path.to_str().ok_or_else(|| Error::new("R010", format!("the path {} is not valid text", path.display())))?;
-            paths::resolve(root, text, true, &|_| None)
+            paths::resolve(root, text, true, &shares, &|_| None)
         };
         let folders = |more: &[PathBuf], with_root: bool| -> Result<Scope<PathBuf>, Error> {
             let more = more.iter().map(folder).collect::<Result<Vec<_>, _>>()?;
             Ok(Scope::These(with_root.then(|| root.to_path_buf()).into_iter().chain(more).collect()))
         };
+        let (read, write) = (folders(&options.read, true)?, folders(&options.write, !options.read_only)?);
+        // A drive or a link may lead to a share with another name.
+        for folders in [&read, &write] {
+            if let Scope::These(folders) = folders {
+                shares.extend(folders.iter().filter_map(|path| paths::share(path)));
+            }
+        }
         Ok(Grants {
-            read: folders(&options.read, true)?,
-            write: folders(&options.write, !options.read_only)?,
+            read,
+            write,
+            shares,
             exec: Scope::of(&options.exec, |s| Ok(s.to_string()))?,
-            net: Scope::of(&options.net, Rule::parse)?,
+            net: Scope::of(&options.net, net::rule)?,
+            listen: Scope::of(&options.listen, local)?,
             env: Scope::of(&options.env, |s| Ok(s.to_string()))?,
+            lib: Scope::of(&options.lib, |s| Ok(library(s)))?,
         })
     }
 
-    /// What a program declares, which has to be inside of these grants of the user.
-    pub fn declared(&self, root: &Path, needs: &[Need]) -> Result<Grants, Error> {
+    /// What a program declares, which has to be inside of these grants of the user. With `late` it may be more: then only the uses are
+    /// refused, each at its time, because every one of them is checked against both.
+    pub fn declared(&self, root: &Path, needs: &[Need], late: bool) -> Result<Grants, Error> {
         let mut all = Grants::none();
         for need in needs {
             let word = need.effect.word();
             let more = |what: &str| format!("needs {word}({what:?}) is more than what the user allowed");
             let folders = |allowed: &Scope<PathBuf>| -> Result<Vec<PathBuf>, Error> {
                 let place = |text: &String| {
-                    let path = declared_path(root, text)?;
-                    if allowed.has(|folder| paths::inside(&path, folder)) {
+                    let path = declared_path(root, text, &self.shares)?;
+                    if late || allowed.has(|folder| paths::inside(&path, folder)) {
                         Ok(path)
                     } else {
                         Err(refused(more(text)))
@@ -87,7 +119,7 @@ impl Grants {
                 };
                 need.scope.iter().map(place).collect()
             };
-            let names = |allowed: &Scope<String>| match need.scope.iter().find(|n| !allowed.has(|a| same_name(a, n))) {
+            let names = |allowed: &Scope<String>| match need.scope.iter().find(|n| !late && !allowed.has(|a| same_name(a, n))) {
                 Some(name) => Err(not_allowed(more(name), need.effect, name)),
                 None => Ok(need.scope.clone()),
             };
@@ -96,12 +128,25 @@ impl Grants {
                 Effect::Write => all.write.add(folders(&self.write)?),
                 Effect::Exec => all.exec.add(names(&self.exec)?),
                 Effect::Env => all.env.add(names(&self.env)?),
+                Effect::Lib => {
+                    if let Some(name) = need.scope.iter().find(|n| !late && !self.lib.has(|a| *a == library(n))) {
+                        return Err(library_not_allowed(more(name), name));
+                    }
+                    all.lib.add(need.scope.iter().map(|n| library(n)).collect());
+                }
                 Effect::Net => {
-                    let hosts = need.scope.iter().map(|host| Rule::parse(host)).collect::<Result<Vec<_>, _>>()?;
-                    if let Some(i) = hosts.iter().position(|h| !self.net.has(|a| a.covers(h))) {
+                    let hosts = need.scope.iter().map(|host| net::rule(host)).collect::<Result<Vec<_>, _>>()?;
+                    if let Some(i) = hosts.iter().position(|h| !late && !self.net.has(|a| a.covers(h))) {
                         return Err(not_allowed(more(&need.scope[i]), Effect::Net, &hosts[i].to_string()));
                     }
                     all.net.add(hosts);
+                }
+                Effect::Listen => {
+                    let places = need.scope.iter().map(|place| local(place)).collect::<Result<Vec<_>, _>>()?;
+                    if let Some(i) = places.iter().position(|p| !late && !self.listen.has(|a| a.covers(p))) {
+                        return Err(not_allowed(more(&need.scope[i]), Effect::Listen, &places[i].to_string()));
+                    }
+                    all.listen.add(places);
                 }
                 Effect::None => {}
             }
@@ -110,17 +155,24 @@ impl Grants {
     }
 }
 
+/// Where a program may listen
+fn local(text: &str) -> Result<Local, Error> {
+    Local::parse(text).ok_or_else(|| {
+        refused(format!("{text:?} is not a place to listen: write it like \"8080\", for this computer only, or \"0.0.0.0:8080\""))
+    })
+}
+
 /// A path of `needs`, also written as `src/**`.
-fn declared_path(root: &Path, text: &str) -> Result<PathBuf, Error> {
+pub fn declared_path(root: &Path, text: &str, shares: &[paths::Share]) -> Result<PathBuf, Error> {
     let folder = text.strip_suffix("/**").unwrap_or(text);
     if folder.contains(['*', '?']) {
         return Err(refused(format!("needs takes a file or a folder, and {text:?} is a glob")));
     }
-    paths::resolve(root, folder, true, &|_| None)
+    paths::resolve(root, folder, true, shares, &|_| None)
 }
 
 /// Programs and variables have no upper and lower case on Windows.
-fn same_name(a: &str, b: &str) -> bool {
+pub fn same_name(a: &str, b: &str) -> bool {
     if cfg!(windows) {
         a.eq_ignore_ascii_case(b)
     } else {
@@ -151,6 +203,45 @@ pub fn check_name(effect: Effect, name: &str, allowed: &Scope<String>, declared:
     }
     if !declared.has(same) {
         return Err(undeclared(effect, name, declared));
+    }
+    Ok(())
+}
+
+/// The error of `check_path` with the option that allows the path. The option takes a folder. Whether the path itself is one is left open
+/// where it is not clear from what the program declares, because the program sees the message and may not look there.
+pub fn path_not_allowed(error: Error, effect: Effect, root: &Path, path: &Path, declared: &Scope<PathBuf>) -> Error {
+    let folder = match declared {
+        Scope::These(all) => all.iter().find(|folder| paths::inside(path, folder) && *folder != path),
+        _ => None,
+    };
+    let mut named = not_allowed(error.msg.clone(), effect, &paths::shown(root, folder.map_or(path, |f| f)));
+    if folder.is_none() && named.msg != error.msg {
+        named.msg.push_str(", or the same with its folder when it is a file");
+    }
+    named
+}
+
+/// Names of libraries have no upper and lower case on Windows, and `user32.dll` is `user32`. A path stays as it is written.
+pub fn library(name: &str) -> String {
+    if cfg!(windows) && !tanda_ffi::is_path(name) {
+        plain(name)
+    } else {
+        name.to_string()
+    }
+}
+
+/// Who follows the message has to know what it means.
+fn library_not_allowed(msg: String, lib: &str) -> Error {
+    not_allowed(format!("{msg}, and allowing a library is allowing everything"), Effect::Lib, lib)
+}
+
+pub fn check_library(lib: &str, allowed: &Scope<String>, declared: &Scope<String>) -> Result<(), Error> {
+    let name = library(lib);
+    if !allowed.has(|a| *a == name) {
+        return Err(library_not_allowed(format!("cannot load the library {lib}: the user has not allowed it"), lib));
+    }
+    if !declared.has(|d| *d == name) {
+        return Err(undeclared(Effect::Lib, lib, declared));
     }
     Ok(())
 }

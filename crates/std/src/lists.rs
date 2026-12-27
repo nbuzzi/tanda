@@ -2,7 +2,7 @@
 use crate::basic::compare;
 use crate::{arg, bad, count, int, kind, list, room, size, string, wrong, Lib, Res, Table};
 use std::collections::HashSet;
-use std::hash::{BuildHasher, Hash, Hasher, RandomState};
+use std::hash::{BuildHasher, Hash, Hasher};
 use std::sync::Arc;
 use tanda_core::value::{whole, Key, Map};
 use tanda_core::{clock, Error, Type, Value};
@@ -151,11 +151,17 @@ fn part(args: &[Value], cut: fn(usize, usize) -> (usize, usize)) -> Res {
 }
 
 /// Equal ones keep their order.
-fn sort(items: &[Value]) -> Value {
-    let ints: Option<Vec<i64>> = items.iter().map(|v| if let Value::Int(x) = v { Some(*x) } else { None }).collect();
-    if let Some(mut ints) = ints {
-        ints.sort_unstable();
-        return Value::list(ints.into_iter().map(Value::Int).collect());
+fn sort(items: &Arc<Vec<Value>>) -> Value {
+    if let Some(sorted) = sort_ints(items) {
+        return sorted;
+    }
+    // A list that is in order already is the answer, and nothing is copied.
+    let in_order = items.is_sorted_by(|a, b| {
+        clock::work(1);
+        compare(a, b).is_le()
+    });
+    if in_order {
+        return Value::List(items.clone());
     }
     let mut out = items.to_vec();
     out.sort_by(|a, b| {
@@ -164,6 +170,88 @@ fn sort(items: &[Value]) -> Value {
         compare(a, b)
     });
     Value::list(out)
+}
+
+/// A list of whole numbers and nothing else, sorted. Equal whole numbers cannot be told apart, so their order does not matter here.
+fn sort_ints(items: &Arc<Vec<Value>>) -> Option<Value> {
+    /// A shorter list is sorted before the tables of `by_digits` are filled.
+    const LONG: usize = 1 << 14;
+    fn int(item: &Value) -> Option<i64> {
+        if let Value::Int(x) = item {
+            Some(*x)
+        } else {
+            None
+        }
+    }
+    /// The least and the largest one.
+    fn spread<'a>(mut ints: impl Iterator<Item = &'a Value>) -> Option<(i64, i64)> {
+        ints.try_fold((i64::MAX, i64::MIN), |(least, most), item| int(item).map(|x| (least.min(x), most.max(x))))
+    }
+    // As a number without a sign, the difference is right even when it does not fit in an Int.
+    let bits = |(least, most): (i64, i64)| u64::BITS - (most.wrapping_sub(least) as u64).leading_zeros();
+    // A list that is in order already is the answer, and nothing is copied.
+    let mut before = i64::MIN;
+    let in_order = items.iter().take_while(|item| int(item).is_some_and(|x| std::mem::replace(&mut before, x) <= x)).count();
+    if in_order == items.len() {
+        return Some(Value::List(items.clone()));
+    }
+    // 64 of the numbers say whether it is worth going over all of them to find out how far apart they are.
+    if items.len() >= LONG && bits(spread(items.iter().step_by(items.len() / 64))?) <= 22 {
+        let (least, most) = spread(items.iter())?;
+        if bits((least, most)) <= 22 {
+            return Some(Value::list(by_digits(items, least, bits((least, most)))));
+        }
+    }
+    let mut ints = Vec::with_capacity(items.len());
+    for item in items.iter() {
+        ints.push(int(item)?);
+    }
+    ints.sort_unstable();
+    Some(Value::list(ints.into_iter().map(Value::Int).collect()))
+}
+
+/// Sorts whole numbers that are less than 2^`bits` above `least`, with `bits` from 1 to 22, without comparing them. What each number
+/// is above `least` is cut into one or two digits of at most 11 bits. Each pass puts the numbers in the order of one digit, the lower
+/// digit first, and leaves numbers with the same digit in the order they had, so after the last pass they are in order. The work
+/// grows with the length of the list and not with its logarithm too. The numbers are moved as 4 bytes each, in memory that is small
+/// enough to stay close to the processor; with a third digit that is no longer faster than to compare.
+fn by_digits(items: &[Value], least: i64, bits: u32) -> Vec<Value> {
+    const DIGITS: usize = 1 << 11;
+    let passes = bits.div_ceil(11) as usize;
+    let width = bits.div_ceil(passes as u32);
+    let above = |item: &Value| if let Value::Int(x) = item { x.wrapping_sub(least) as u32 } else { 0 };
+    let digit = |above: u32, pass: usize| (above >> (pass as u32 * width)) as usize % (1 << width) % DIGITS;
+    // How many numbers have each digit, and from that the place of the first of them.
+    let mut places = [[0u32; DIGITS]; 2];
+    for item in items {
+        let above = above(item);
+        for (pass, places) in places.iter_mut().enumerate().take(passes) {
+            places[digit(above, pass)] += 1;
+        }
+    }
+    for places in &mut places {
+        let mut place = 0;
+        for count in places.iter_mut() {
+            (*count, place) = (place, place + *count);
+        }
+    }
+    let (mut order, mut next) = (vec![], vec![0; items.len()]);
+    for (pass, places) in places.iter_mut().enumerate().take(passes) {
+        let mut put = |above: u32| {
+            let place = &mut places[digit(above, pass)];
+            next[*place as usize] = above;
+            *place += 1;
+        };
+        match pass {
+            0 => items.iter().for_each(|item| put(above(item))),
+            _ => order.iter().for_each(|above| put(*above)),
+        }
+        std::mem::swap(&mut order, &mut next);
+        if pass + 1 < passes {
+            next = vec![0; items.len()];
+        }
+    }
+    order.into_iter().map(|above| Value::Int(least.wrapping_add(i64::from(above)))).collect()
 }
 
 /// The first of the smallest or largest ones.
@@ -186,13 +274,15 @@ impl Hash for Hashed<'_> {
 }
 
 fn unique(items: &[Value]) -> Value {
-    let state = RandomState::new();
+    // The hash of maps: it starts at random as the one of the standard library does, and is several times faster for short values.
+    let state = Map::<()>::default().hasher().clone();
     let hash = |v: &Value| {
         let mut hasher = state.build_hasher();
         feed(v, &mut hasher, &state);
         hasher.finish()
     };
-    let mut seen = HashSet::with_capacity(items.len());
+    // The set begins small: a long list with few different values never touches a table for all of them.
+    let mut seen = HashSet::with_capacity_and_hasher(items.len().min(1 << 14), state.clone());
     let mut out = vec![];
     for v in items {
         // NaN is not equal to itself, so there is nothing to look up.
@@ -204,7 +294,7 @@ fn unique(items: &[Value]) -> Value {
 }
 
 /// Equal values give the same hash.
-fn feed(value: &Value, h: &mut impl Hasher, state: &RandomState) {
+fn feed(value: &Value, h: &mut impl Hasher, state: &impl BuildHasher) {
     match value {
         Value::Bool(x) => (1u8, x).hash(h),
         Value::Int(x) => (2u8, x).hash(h),
@@ -222,6 +312,8 @@ fn feed(value: &Value, h: &mut impl Hasher, state: &RandomState) {
             (5u8, x).hash(h)
         }
         Value::Range(a, b) => (6u8, a, b).hash(h),
+        Value::Ptr(x) => (14u8, x).hash(h),
+        Value::Open(_, x) => (15u8, x).hash(h),
         Value::List(items) | Value::Tuple(items) => {
             clock::values(items.len());
             (7u8, items.len()).hash(h);
@@ -269,6 +361,10 @@ fn join(items: &[Value], between: &str) -> Res {
         bytes = bytes.saturating_add(string(items, i)?.len());
     }
     room(bytes)?;
+    // One text alone is the answer itself.
+    if let [Value::Str(only)] = items {
+        return Ok(Value::Str(only.clone()));
+    }
     let mut out = String::with_capacity(bytes);
     for i in 0..items.len() {
         if i > 0 {

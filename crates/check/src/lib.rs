@@ -6,25 +6,32 @@ mod expr;
 mod pattern;
 mod settle;
 mod typing;
+mod waiting;
 mod wants;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tanda_core::ast::{self, TypeExpr, TypeKind};
 use tanda_core::types::{EnumType, Shape};
-use tanda_core::{builtins, closest, hir, Diag, Span, Type, Value};
+use tanda_core::{builtins, closest, hir, Diag, Extern, Sources, Span, Type, Value};
 use typing::Fun;
 
 /// At most this many messages: what follows is often a result of the first ones.
 const MOST: usize = 10;
 
+/// A program of one file
 pub fn check(program: &ast::Program, source: &str) -> Result<hir::Program, Vec<Diag>> {
+    check_all(program, &Sources::new(source))
+}
+
+/// A program with the files that it uses, as `tanda_syntax::load` read them
+pub fn check_all(program: &ast::Program, sources: &Sources) -> Result<hir::Program, Vec<Diag>> {
     // Expressions nest as deep as the parser allows, and this walks them with calls: more room than a thread has by default.
     std::thread::scope(|scope| {
-        let run = || Cx::new(source).program(program);
+        let run = || Cx::new(sources).program(program);
         match std::thread::Builder::new().stack_size(256 << 20).spawn_scoped(scope, run) {
             Ok(handle) => handle.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
-            Err(_) => Cx::new(source).program(program),
+            Err(_) => Cx::new(sources).program(program),
         }
     })
 }
@@ -33,7 +40,15 @@ pub fn check(program: &ast::Program, source: &str) -> Result<hir::Program, Vec<D
 pub(crate) struct Sig {
     pub name: String,
     pub params: Vec<(String, Type)>,
+    /// The values of the last parameters, for calls that leave them out, and how they are written
+    pub defaults: Vec<(Value, String)>,
     pub result: Type,
+}
+
+/// A function of a library, with the names of its parameters for messages.
+pub(crate) struct Foreign {
+    pub what: Arc<Extern>,
+    pub params: Vec<String>,
 }
 
 enum Named<'a> {
@@ -51,11 +66,15 @@ enum Constant<'a> {
 }
 
 pub(crate) struct Cx<'a> {
+    /// The texts of all files. A `Span` is a place in it.
     pub source: &'a str,
+    pub files: &'a Sources<'a>,
     types: HashMap<&'a str, Named<'a>>,
     consts: HashMap<&'a str, Constant<'a>>,
     pub funcs: HashMap<&'a str, u32>,
     pub sigs: Vec<Sig>,
+    pub externs: HashMap<&'a str, u32>,
+    pub foreign: Vec<Foreign>,
     pub errors: Vec<Diag>,
     /// Unknown names that were already reported
     unknown: HashSet<String>,
@@ -63,20 +82,26 @@ pub(crate) struct Cx<'a> {
     pub f: Fun,
     /// The value of the next expression is not used, so its branches may differ.
     pub discard: bool,
+    /// The label of the loop that is checked next
+    pub label: Option<String>,
 }
 
 impl<'a> Cx<'a> {
-    fn new(source: &'a str) -> Self {
+    fn new(files: &'a Sources<'a>) -> Self {
         Cx {
-            source,
+            source: files.text(),
+            files,
             types: HashMap::new(),
             consts: HashMap::new(),
             funcs: HashMap::new(),
             sigs: vec![],
+            externs: HashMap::new(),
+            foreign: vec![],
             errors: vec![],
             unknown: HashSet::new(),
             f: Fun::default(),
             discard: false,
+            label: None,
         }
     }
 
@@ -97,11 +122,24 @@ impl<'a> Cx<'a> {
                 params.push((name.text.clone(), self.type_of(ty, false)));
             }
             let result = f.result.as_ref().map_or(Type::Unit, |t| self.type_of(t, false));
-            self.sigs.push(Sig { name: f.name.text.clone(), params, result });
+            // How many there are has to be known before the first call is looked at.
+            let defaults = vec![(Value::Unit, "...".into()); f.defaults.len()];
+            self.sigs.push(Sig { name: f.name.text.clone(), params, defaults, result });
         }
         self.check_wants();
         for c in &p.consts {
             self.constant(&c.name.text, c.name.span);
+        }
+        for (i, f) in p.funcs.iter().enumerate() {
+            let needed = f.params.len() - f.defaults.len();
+            for (k, e) in f.defaults.iter().enumerate() {
+                let ty = self.sigs[i].params[needed + k].1.clone();
+                let what = "the value of a parameter";
+                let (value, _) = self.fixed(e, what, |_| Some(ty)).unwrap_or((Value::Unit, Type::Never));
+                let text = self.text(e.span);
+                let text = if text.contains('\n') || text.chars().count() > 40 { "..." } else { text }.to_string();
+                self.sigs[i].defaults[k] = (value, text);
+            }
         }
 
         let mut uses = effects::Uses::default();
@@ -119,10 +157,13 @@ impl<'a> Cx<'a> {
             uses.roots.push(std::mem::take(&mut self.f.touch));
             tests.push((t.name.clone(), func));
         }
-        let needs = self.effects(p, &uses);
+        self.check_imports(p);
+        let routes = self.check_attrs(p);
+        let needs = self.effects(p, &uses, &routes);
 
         if self.errors.is_empty() {
-            return Ok(hir::Program { needs, funcs, main, tests });
+            let externs = self.foreign.into_iter().map(|f| f.what).collect();
+            return Ok(hir::Program { needs, funcs, externs, routes, main, tests });
         }
         // The missing `needs` goes first: its place is the top of the file.
         self.errors.sort_by_key(|d| (d.code != "C060", d.span.start));
@@ -135,11 +176,18 @@ impl<'a> Cx<'a> {
         let mut seen: HashMap<&str, Span> = HashMap::new();
         let names = (p.consts.iter().map(|c| &c.name)).chain(p.structs.iter().map(|s| &s.name));
         let names = names.chain(p.enums.iter().map(|e| &e.name)).chain(p.funcs.iter().map(|f| &f.name));
+        let names = names.chain(p.externs.iter().map(|f| &f.name));
         for name in names {
             if let Some(other) = seen.insert(&name.text, name.span) {
                 let (first, later) = if other.start < name.span.start { (other, name.span) } else { (name.span, other) };
-                let (line, _) = first.place(self.source);
-                self.error("C011", later, format!("{} is defined twice, first in line {line}", name.text));
+                let (line, _) = self.files.place(first);
+                let (at, msg) = match (self.files.other(first), self.files.other(later)) {
+                    // The program itself is what its author can change.
+                    (None, Some(file)) => (first, format!("also in line {} of {file}", self.files.place(later).0)),
+                    (Some(file), _) if !self.files.same_file(first, later) => (later, format!("first in line {line} of {file}")),
+                    _ => (later, format!("first in line {line}")),
+                };
+                self.error("C011", at, format!("{} is defined twice, {msg}", name.text));
             }
         }
         for c in &p.consts {
@@ -147,6 +195,12 @@ impl<'a> Cx<'a> {
         }
         for (i, f) in p.funcs.iter().enumerate() {
             self.funcs.insert(&f.name.text, i as u32);
+        }
+        for (i, f) in p.externs.iter().enumerate() {
+            self.externs.insert(&f.name.text, i as u32);
+            let (params, types) = f.params.iter().map(|(name, ty)| (name.text.clone(), *ty)).unzip();
+            let (lib, name) = (Arc::from(&*f.lib.0), Arc::from(&*f.name.text));
+            self.foreign.push(Foreign { what: Arc::new(Extern { lib, name, params: types, result: f.result, span: f.span }), params });
         }
         let own = p.structs.iter().map(|s| (&s.name, Named::Struct(s))).chain(p.enums.iter().map(|e| (&e.name, Named::Enum(e))));
         for (name, decl) in own {
@@ -282,9 +336,26 @@ impl<'a> Cx<'a> {
                     }
                     None => {
                         let own: Vec<&str> = self.types.keys().copied().collect();
-                        let known =
-                            ["Int", "Float", "Str", "Bool", "Bytes", "Json", "Range", "Option", "Result", "File", "Hit", "Out", "Resp"];
-                        let names: Vec<&str> = own.into_iter().chain(known).collect();
+                        let known = [
+                            "Int",
+                            "Float",
+                            "Str",
+                            "Bool",
+                            "Bytes",
+                            "Json",
+                            "Range",
+                            "Ptr",
+                            "Option",
+                            "Result",
+                            "File",
+                            "Hit",
+                            "Out",
+                            "Resp",
+                            "HttpRequest",
+                            "HttpResponse",
+                        ];
+                        let open = tanda_core::open::KINDS.iter().map(|k| k.name);
+                        let names: Vec<&str> = own.into_iter().chain(known).chain(open).collect();
                         let hint = if name.contains("Set") { "there are no sets, a list with .unique() does that" } else { "" };
                         self.unknown("C010", &format!("no type \"{name}\""), name, t.span, &names, hint);
                         Type::Never
@@ -311,31 +382,37 @@ impl<'a> Cx<'a> {
             Constant::Todo(decl) => *decl,
         };
         self.consts.insert(key, Constant::Open);
+        let ty = |cx: &mut Self| decl.ty.as_ref().map(|ty| cx.type_of(ty, true));
+        let done = self.fixed(&decl.value, "a const", ty).unwrap_or((Value::Unit, Type::Never));
+        self.consts.insert(key, Constant::Done(done.0.clone(), done.1.clone()));
+        Some(done)
+    }
+
+    /// The value of a constant expression, which nobody has to run. `what` it is for the message.
+    fn fixed(&mut self, e: &ast::Expr, what: &str, ty: impl FnOnce(&mut Self) -> Option<Type>) -> Option<(Value, Type)> {
         let outer = std::mem::take(&mut self.f);
         let before = self.errors.len();
         let ret = self.fresh();
         self.enter(typing::Kind::Const, ret);
-        let mut value = match &decl.ty {
+        let mut value = match ty(self) {
             Some(ty) => {
-                let ty = self.type_of(ty, true);
-                let value = self.check(&decl.value, &ty);
+                let value = self.check(e, &ty);
                 hir::Expr { ty, ..value }
             }
-            None => self.expr(&decl.value, None),
+            None => self.expr(e, None),
         };
         self.leave();
         self.close(before);
         self.settle(&mut value, 0);
-        let mut done = (Value::Unit, Type::Never);
+        let mut done = None;
         if self.errors.len() == before {
-            match consts::eval(&value).and_then(|v| consts::fits(&v, value.span).map(|()| v)) {
-                Ok(v) => done = (v, value.ty),
+            match consts::eval(&value, what).and_then(|v| consts::fits(&v, value.span).map(|()| v)) {
+                Ok(v) => done = Some((v, value.ty)),
                 Err(diag) => self.errors.extend(diag),
             }
         }
         self.f = outer;
-        self.consts.insert(key, Constant::Done(done.0.clone(), done.1.clone()));
-        Some(done)
+        done
     }
 
     pub fn is_constant(&self, name: &str) -> bool {
@@ -387,6 +464,11 @@ impl<'a> Cx<'a> {
         self.leave();
         self.close(before);
         let mut func = hir::Func {
+            attrs: f
+                .attrs
+                .iter()
+                .map(|a| hir::Attr { name: a.name.text.clone(), args: a.args.iter().map(|(s, _)| s.clone()).collect(), span: a.span })
+                .collect(),
             name: f.name.text.clone(),
             params: params.len() as u32,
             types: params.into_iter().map(|(_, ty)| ty).collect(),
@@ -397,10 +479,12 @@ impl<'a> Cx<'a> {
             result_slot,
             body,
             span: f.span,
+            slot_names: vec![],
         };
         func.requires.iter_mut().chain(&mut func.ensures).for_each(|e| self.settle(e, 0));
         self.settle(&mut func.body, 0);
         func.slots = self.f.slots[0];
+        func.slot_names = self.slot_infos(0, f.body.span);
         func
     }
 
@@ -417,7 +501,9 @@ impl<'a> Cx<'a> {
     fn main(&mut self, p: &ast::Program) -> hir::Func {
         let mut func = self.body("main", &p.main, p.main.span, None);
         if p.main.stmts.is_empty() && p.main.tail.is_none() {
-            if let Some(&index) = self.funcs.get("main") {
+            // A `main` of another file is a function like any other.
+            let own = |index: &&u32| self.files.other(p.funcs[**index as usize].name.span).is_none();
+            if let Some(&index) = self.funcs.get("main").filter(own) {
                 let sig = &self.sigs[index as usize];
                 if sig.params.is_empty() {
                     let span = p.funcs[index as usize].span;
@@ -454,7 +540,9 @@ impl<'a> Cx<'a> {
         self.leave();
         self.close(before);
         self.settle(&mut body, 0);
+        let slot_names = self.slot_infos(0, span);
         hir::Func {
+            attrs: vec![],
             name: name.to_string(),
             params: 0,
             types: vec![],
@@ -465,8 +553,159 @@ impl<'a> Cx<'a> {
             result_slot,
             body,
             span,
+            slot_names,
         }
     }
+
+    fn check_imports(&mut self, p: &ast::Program) {
+        for decl in &p.imports {
+            let name = decl.module.text.as_str();
+            if !builtins::MODULES.contains(&name) {
+                let hint = format!("available modules: {}", builtins::MODULES.join(", "));
+                self.unknown("C010", &format!("no module \"{name}\""), name, decl.module.span, builtins::MODULES, &hint);
+            }
+        }
+    }
+
+    fn check_attrs(&mut self, p: &ast::Program) -> Vec<hir::Route> {
+        const KNOWN_ATTRS: &[&str] = &["controller", "api", "get", "post", "put", "patch", "delete", "head", "options", "ws", "service"];
+        const HTTP_METHODS: &[&str] = &["get", "post", "put", "patch", "delete", "head", "options"];
+
+        let validate_one = |cx: &mut Self, attr: &ast::Attr, target: &str| {
+            let name = attr.name.text.as_str();
+            if !KNOWN_ATTRS.contains(&name) {
+                let hint = format!("known annotations: {}", KNOWN_ATTRS.join(", "));
+                cx.unknown("C010", &format!("unknown annotation @{name}"), name, attr.name.span, KNOWN_ATTRS, &hint);
+                return;
+            }
+            match name {
+                "api" => {
+                    if !attr.args.is_empty() {
+                        cx.error("C022", attr.span, format!("@{name} takes no arguments"));
+                    }
+                }
+                "service" => {
+                    if target == "enum" {
+                        cx.error("C023", attr.span, "@service only goes on `fn` or `struct`");
+                    } else if attr.args.len() != 1 || attr.args[0].0.is_empty() {
+                        cx.error("C022", attr.span, "@service takes 1 non-empty name string");
+                    }
+                }
+                "controller" => {
+                    if target == "enum" {
+                        cx.error("C023", attr.span, "@controller only goes on `fn` or `struct`");
+                    } else if attr.args.len() != 1 {
+                        cx.error("C022", attr.span, "@controller takes 1 path string");
+                    } else if !attr.args[0].0.starts_with('/') {
+                        cx.error("C023", attr.args[0].1, "@controller path must start with `/`");
+                    }
+                }
+                m if HTTP_METHODS.contains(&m) || m == "ws" => {
+                    if target != "fn" {
+                        cx.error("C023", attr.span, format!("@{m} only goes on `fn`"));
+                    } else if attr.args.len() != 1 {
+                        cx.error("C022", attr.span, format!("@{m} takes 1 path string"));
+                    } else if !attr.args[0].0.starts_with('/') {
+                        cx.error("C023", attr.args[0].1, format!("@{m} path must start with `/`"));
+                    }
+                }
+                _ => {}
+            }
+        };
+
+        for s in &p.structs {
+            for attr in &s.attrs {
+                validate_one(self, attr, "struct");
+            }
+        }
+        for e in &p.enums {
+            for attr in &e.attrs {
+                validate_one(self, attr, "enum");
+            }
+        }
+
+        let req_ty = tanda_core::types::record("HttpRequest").expect("HttpRequest record");
+        let resp_ty = tanda_core::types::record("HttpResponse").expect("HttpResponse record");
+        let mut routes: Vec<hir::Route> = vec![];
+        let mut seen_routes: HashMap<(String, String), Span> = HashMap::new();
+
+        for (i, f) in p.funcs.iter().enumerate() {
+            let mut prefix = String::new();
+            for attr in &f.attrs {
+                validate_one(self, attr, "fn");
+                if attr.name.text == "controller" && attr.args.len() == 1 && attr.args[0].0.starts_with('/') {
+                    prefix = attr.args[0].0.clone();
+                }
+            }
+            for attr in &f.attrs {
+                let name = attr.name.text.as_str();
+                if !HTTP_METHODS.contains(&name) || attr.args.len() != 1 || !attr.args[0].0.starts_with('/') {
+                    continue;
+                }
+                let path = join_route_path(&prefix, &attr.args[0].0);
+                let method = name.to_ascii_uppercase();
+                let sig = &self.sigs[i];
+                let takes_request = match sig.params.as_slice() {
+                    [] => false,
+                    [(_, ty)] if self.types_match(ty, &req_ty) => true,
+                    _ => {
+                        self.error("C023", f.name.span, format!("@{name} handler {} must take () or (HttpRequest)", f.name.text));
+                        continue;
+                    }
+                };
+                if !self.types_match(&sig.result, &resp_ty) {
+                    self.error(
+                        "C023",
+                        f.name.span,
+                        format!("@{name} handler {} must return HttpResponse, found {}", f.name.text, sig.result),
+                    );
+                    continue;
+                }
+                let norm = normalize_route_key(&path);
+                if let Some(prev) = seen_routes.insert((method.clone(), norm), attr.span) {
+                    let (line, _) = self.files.place(prev);
+                    self.error("C011", attr.span, format!("route {method} {path} is defined twice, first in line {line}"));
+                    continue;
+                }
+                routes.push(hir::Route { method, path, func: i as u32, takes_request, span: attr.span });
+            }
+        }
+        routes
+    }
+
+    fn types_match(&self, a: &Type, b: &Type) -> bool {
+        match (a, b) {
+            (Type::Record(x), Type::Record(y)) => {
+                (x.name.is_none() || y.name.is_none() || x.name == y.name)
+                    && x.fields.len() == y.fields.len()
+                    && x.fields.iter().all(|(n, ty)| y.fields.iter().any(|(m, u)| n == m && self.types_match(ty, u)))
+            }
+            (Type::Map(k1, v1), Type::Map(k2, v2)) => self.types_match(k1, k2) && self.types_match(v1, v2),
+            _ => a == b,
+        }
+    }
+}
+
+fn join_route_path(prefix: &str, path: &str) -> String {
+    let raw = if prefix.is_empty() {
+        path.to_string()
+    } else if path == "/" {
+        prefix.to_string()
+    } else {
+        format!("{}{}", prefix.trim_end_matches('/'), path)
+    };
+    if raw.len() > 1 {
+        raw.trim_end_matches('/').to_string()
+    } else {
+        raw
+    }
+}
+
+fn normalize_route_key(path: &str) -> String {
+    path.split('/')
+        .map(|seg| if seg.starts_with(':') || (seg.starts_with('{') && seg.ends_with('}')) { "{_}" } else { seg })
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 /// Position in `builtins::ALL` of `list.map`, or of a plain function such as `read`.

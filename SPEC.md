@@ -26,13 +26,34 @@ write("reports/big.json", big(rows, 1000).to_json());
 f"{rows.len()} rows"
 ```
 
-`needs`, `const`, `struct`, `enum`, `fn` and `test` may stand anywhere at the top level, in any order. The rest are statements, which run
+`needs`, `import`, `extern`, `const`, `struct`, `enum`, `fn` and `test` may stand anywhere at the top level, in any order. The rest are statements, which run
 from top to bottom. The value of the last expression without `;` is the result of the program. Functions do not see the variables of
 the top level, only constants. Functions may call themselves and each other. A `const` is a literal, or built from literals and other
 constants. Two declarations with one name are an error; a later `let` with the same name hides the earlier one, as in Rust.
 
+**Capability imports and annotations.** `import web;` or `import web, socket, service;` declares known capability modules (`web`, `socket`, `service`, `window`, `audio`, `gl`, `ffi`, `fs`, `http`, `json`, `csv`, `time`). An unknown module is C010 with the closest name. Existing `use "file.tanda";` and global builtins continue to work without requiring `import`.
+
+Functions, structs and enums may carry leading annotations written `@name` or `@name("arg", ...)`:
+
+- Route annotations on `fn`: `@get("/path")`, `@post("/path")`, `@put("/path")`, `@patch("/path")`, `@delete("/path")`, `@head("/path")`, `@options("/path")`, `@ws("/path")`. The path must start with `/`. Path parameters use `:id` (or `{id}`). HTTP route handlers take `(HttpRequest) -> HttpResponse` or `() -> HttpResponse`. Duplicate method+path routes are C011.
+- `@controller("/prefix")` on `struct` or `fn`: the path must start with `/`; on `fn`, it prefixes that function's HTTP route path.
+- `@api` on `fn`, `struct` or `enum`: takes no arguments.
+- `@service("Name")` on `fn` or `struct`: takes one non-empty name.
+
+`web_serve(addr)` listens on `addr` (`needs listen(...)`) and dispatches annotated HTTP routes, using `HttpRequest`, `HttpResponse`, `http_json`, `http_text` and `http_response`. Handler errors roll back pending file changes and answer HTTP 500 without stopping the server. `service_run(name, on_tick)` integrates with the Windows Service Control Manager (`advapi32`) when launched as a service, and falls back to a foreground loop until `on_tick()` returns `false` or a stop arrives.
+
+**Files that belong together.** `use "lib/vec.tanda";` at the top level brings the `fn`, `struct`, `enum`, `const` and `extern` of another file, under their names.
+
+- The path is a literal in quotes on the same line. It begins at the folder of the file that has the `use`, or at the project folder for a program without a file (`-e`, `-`, MCP). It is written with `/` and in the case of the
+  letters on the disk, on every system. `..` is fine as long as it stays inside of the project; absolute paths, `:` and links that lead out are not. `--allow-read` does not widen this.
+- All files of a program share one space of names: what one of them brings, all of them see. The same name from two files is C011 and says both places. A file is there once, whatever number of paths and links lead to it. Files that use
+  each other in a circle are P010.
+- A file that is used has declarations only: a statement or `fn main()` in it is P009. Its tests are left out. They run with `tanda test` of that file.
+- Its `needs` gives nothing by itself. The program that is run has to declare the same or more, also when it calls nothing of it: C060 stands at its `use` and brings the line. Reading inside of the project is free here too.
+- Everything is read and checked before anything runs. A message about another file begins with its name, and line and column are those in that file.
+
 **What agents write by habit is accepted when it can only mean one thing:** `fn main() { }` (called when there are no other
-statements), `pub`, `use ...;` (ignored), `let x: i64`, `i32 u32 u64 usize isize` as Int, `f32 f64` as Float, `String &str str string` as
+statements), `pub`, `use std::fs;` and every other `use` without quotes (ignored), `let x: i64`, `i32 u32 u64 usize isize` as Int, `f32 f64` as Float, `String &str str string` as
 Str, `bool int float`, `Vec<T>`, `HashMap<K, V>` and `BTreeMap<K, V>`, `&x`, `&mut x`, `*x` (the marks are dropped), `println!(...)`,
 `print!`, `format!`, `vec![]`, `assert!`, `assert_eq!(a, b)`, `panic!(...)` (is `fail`), `"x".to_string()`, `.into()`, `String::from("x")`, `mut` on a
 parameter that is not changed, a comma or `;` too many, `and`, `or`, `not`, `True`, `False`, `null`-free code in single quotes
@@ -44,7 +65,7 @@ needed. Nothing accepted this way gives a message.
 
 - Comments: `// to the end of the line`, `/* nested /* ok */ */`.
 - Names: `[A-Za-z_][A-Za-z0-9_]*`. Words of the language: `needs const struct enum fn test let mut if else match while for in loop break
-  continue return try assert requires ensures true false`. `needs`, `test`, `requires`, `ensures` and `result` are only special where they are
+  continue return try assert requires ensures true false`. `needs`, `import`, `extern`, `test`, `requires`, `ensures` and `result` are only special where they are
   expected, and are names elsewhere.
 - Int: `10`, `1_000`, `0xff`, `0b101`, 64 bits with sign. Float: `1.5`, `1e9`. `1.` is not a number, and `1.max(2)` is a method.
 - Str: `"..."` with `\n \r \t \0 \\ \" \' \u{1F600}`; may span lines. `r"..."` and `r#"..."#` are raw. `"""..."""` is raw as well: a line break right after
@@ -62,11 +83,14 @@ map, `{:}` is the empty map. `{}` is one too after `=`, `==`, `!=`, `(`, `[`, `,
 
 ## 3. Types
 
-`Bool Int Float Str Bytes Json Range ()`, lists `[T]`, maps `{K: V}`, records `{a: T, b: U}`, tuples `(A, B)`, `Option<T>`, `Result<T, E>`, `fn(A) -> B`, and named
+`Bool Int Float Str Bytes Json Range Ptr ()`, lists `[T]`, maps `{K: V}`, records `{a: T, b: U}`, tuples `(A, B)`, `Option<T>`, `Result<T, E>`, `fn(A) -> B`, and named
 `struct` and `enum`. A `struct` fits where a record with the same fields in any order is expected, and the other way round; two structs with different names do
 not. Records written in a list have the same fields.
 
 - The types of parameters and results of `fn` are written. Everything else is found out, also for lambdas. `_` asks for it.
+- The last parameters of a `fn` may have a value, for calls that leave them out from the end: `fn hi(name: Str, times: Int = 2)` is called as `hi("a")`, `hi("a", 3)` and `"a".hi()`. The value is only what a `const` may be: a literal, or built from
+  literals and constants. The checker works it out once and puts it into the call. So it costs no steps, cannot fail while the program runs, does not see the other parameters, and there is no order to think about. As a value, a function has all
+  of its parameters: `hi` is a `fn(Str, Int) -> Str`. A program in Rust that calls it gives all of them too. Arguments have no names. Lambdas and functions of `extern` have no such values.
 - **Nothing is converted silently**, except Int to Float where a Float is expected or the other side of an operator is Float, Range to `[Int]`, and any value
   that JSON can hold to Json where Json is expected. `1 == "1"` is an error of the checker.
 - **There is no null.** What may be missing is an `Option`. Json data has null; `j.get("a")` gives None for it.
@@ -75,6 +99,11 @@ not. Records written in a list have the same fields.
   captured: C031 says to use `fold` or `for`.
 - Keys of maps are Bool, Int, Str or tuples of them. Maps keep the order of insertion.
 - Enums and structs may not contain themselves.
+- `Ptr` is an address that a library gave, or `Ptr::NULL` (section 5). It can be kept, compared with `==`, and given back to a library. There is no arithmetic with it, no order, no JSON, and no way
+  to read what is behind it. It is shown as `<ptr>` or `<null ptr>`, without the address.
+- **Things that stay open** have a type for each kind: `Tcp`, `Listener` and `Udp` (section 5). Only builtins make them. Such a value refers to something that the host keeps, so a copy refers to the same thing, also in another
+  thread. `x.close()` closes it for all copies, and closing it again does nothing. What is still open is closed at the end of the run, also after an error or a stop, and the other end sees the connection closed. An error inside of `try` closes nothing. Using a closed one is error
+  R010. `==` says whether two values refer to the same thing, open or closed. They have no order, are no JSON and no key of a map. They are shown as `<Tcp>`, without a number.
 
 `Json`: `j.a.b` and `j["a"]` and `j[0]` give Json, or error R003/R002 with the names that are there. Comparing Json with a Str, Int, Float or Bool converts that side to Json, where
 `5` and `5.0` are the same number. A Json in an f-string or in `str()` shows text without quotes. To calculate, take it out: `j.a.int()`, `j.to::<Row>()`. `for` works over a Json list.
@@ -89,16 +118,28 @@ functions are refused.
 
 ## 4. Expressions
 
-- `if`, `match`, blocks and `try` have a value. `if` without `else` is `()`. `if let` and `while let`-free: there is no `while let`.
+- `if`, `match`, blocks and `try` have a value. `if` without `else` is `()`. `if let P = e { }` runs its block when the pattern fits.
+- `while let P = e { }` works e out before every turn and ends when the pattern does not fit. It is `loop { match e { P => { }, _ => break } }`, also in steps. As in `if let`, e is one value and no condition with `&&` or `||`.
+- `loop` has a value: that of the `break e` that ends it, also with a label, `break 'out e`. The values of all its `break` become one type by the rules for `if` and `match`, and a `break` without a value gives `()`. A `loop` that no `break` leaves has the type of `return`. `break` with a value out of `for`, `while` or `while let` is C050, because they may also end without it. The value begins on the line of the `break`. It costs no steps of its own.
+- `for`, `while`, `while let` and `loop` may have a label, `'out: for x in xs { }`, which `break 'out` and `continue 'out` inside of it name. Without a label they mean the nearest loop, and of two loops with the same label the nearest is meant. A label that is not around is C010. A lambda is a function of its own, so nothing in it leaves a loop around the lambda (C050). The condition of a `while`, the value of a `while let` and what a `for` goes over are outside of their loop. Only the turn of a loop that goes on is counted, as if each loop inside of it were left with `break`.
+- A label is not a text: `'name:` before `for`, `while` or `loop`, and `'name` after `break` or `continue`, are labels only where the rest of the line cannot be read with a text in single quotes that begins there. So every text in single quotes stays one.
 - `match` must cover every case: C040 lists what is missing. Patterns: `_`, names, literals, `1..=9`, `(a, b)`, `Some(x)`, `None`, `Ok(x)`, `Err(e)`, `Shape::Circle(r)`,
   `Row { name, size: 0, .. }`, `a | b`, and `if` guards.
 - `for x in e` over a list, range, map (`for (k, v) in m`), Json list or Str (its characters).
-- `/` and `%` on Int cut toward zero. Overflow and division by zero are error R001. Float follows IEEE. `sin`, `cos`, `atan2` and
-  `pow` of Float give the same bits on every system, wrong by less than 1 unit in the last place, and what C99 (annex F) says for NaN, infinity and zero.
-- `+` joins two Str and two lists.
+- `/` and `%` on Int cut toward zero. Overflow and division by zero are error R001. Float follows IEEE. `sin`, `cos`, `tan`, `atan2`, `pow`, `exp`, `ln`, `log2` and
+  `log10` of Float give the same bits on every system, wrong by less than 1 unit in the last place, and what C99 (annex F) says for NaN, infinity and zero.
+  There is no builtin constant: a program that needs pi writes `const PI = 3.141592653589793;`.
+- Bits are methods of Int and not operators, on its 64 bits in two's complement: `bit_and bit_or bit_xor bit_not shl shr`. `x.shl(n)` is `x * 2^n`, and R001 when that does not fit, as for a product.
+  `x.shr(n)` keeps the sign, so it is `x / 2^n` rounded down: `(-1).shr(1)` is `-1`. An n below 0 or above 63 is R001. Only `wrapping_add` and `wrapping_mul` drop what does not fit in 64 bits, so
+  `x.wrapping_mul(1.shl(n))` is a shift that loses the upper bits.
+- `+` joins two Str, two Bytes and two lists.
+- `n.bytes_be(size)` and `bytes_le` write an Int in 1 to 8 bytes. What fits there without a sign, or as two's complement when it is negative, is written, and everything else is R001. `b.int_be(at, size)` and `int_le` read
+  without a sign. A Float has 8 bytes, or 4, which hold the nearest number of 32 bits; one that is too large for them is R001. NaN is always written and read with the same bits.
 - `xs[i]`: error R002 when it is not there; `xs[-1]` is the last. `s[1..3]` and `xs[1..3]` cut out a part; `xs[2..]` and `xs[..2]` too. The ends of a part
   do not count from the end: that is R002.
 - `==` compares contents. `<` works on Int, Float, Str, Bool, and tuples and lists of these.
+- `sort`, `min`, `max`, `sort_by`, `min_by` and `max_by` have to give every Float a place: NaN comes after all others, whatever its sign, all NaN are equal
+  there, and -0.0 comes before 0.0. So `max` of NaN and a number is NaN, and `min` is the number. `==`, `<` and `unique` follow IEEE: NaN equals nothing, and -0.0 equals 0.0.
 - A method that is not builtin is a function of the program: `x.f(y)` is `f(x, y)`. Fields that hold functions are called `(r.f)(x)`.
 
 **Errors.** A builtin that fails stops the program, with its message and place, and no file changes. There is nothing to write for that. A `?` after such a call is accepted and
@@ -109,6 +150,8 @@ the value, or returns the empty one when the function gives back the same kind, 
 proofs. They may only call functions without effects: C061.
 
 **Tests.** `test "name" { assert big([], 0).is_empty() }` runs with `tanda test`. A failed `assert a == b` shows both sides.
+`tanda test` takes several files, and folders: of a folder, every `.tanda` file in it and below it, without links and names that begin with a dot. All files are read before the first test runs. With several files a test
+and its errors have the name of the file, and a file that is refused does not keep the others from being tested. The same error in a file that several of them use is shown once.
 
 ## 5. Effects
 
@@ -119,30 +162,171 @@ What a program touches is seen before it runs.
 | `read` | files | paths or folders. Inside the project no `needs` is needed |
 | `write` | files | paths or folders |
 | `exec` | programs | names, such as "git" |
-| `net` | HTTP | hosts, such as "api.github.com" |
+| `net` | HTTP, TCP and UDP to others | hosts, such as "api.github.com", with a port or without |
+| `listen` | waiting for others | ports, such as "8080", with an address or without |
 | `env` | variables | names |
+| `lib` | libraries of the system | names, such as "user32", or paths |
 
 A program that writes and has no `needs write` is refused with C060, and the message carries the line that repairs it, with the scope taken from literal arguments when every one is
 literal. Without arguments a word covers everything of that kind that the host allows. What the user allowed is a second, outer limit that a program cannot
-widen: `tanda` starts with the project folder for files, and no network or programs unless its options say so.
+widen: `tanda` starts with the project folder for files, and no network, programs or libraries unless its options say so.
 
-`args()` and `stdin()` are what the user gives to the program with the command, so they need no `needs`. Like reading, they cannot stand in a contract. The standard input is read once, whole, within the limit
+A program whose `needs` names something that the user has not allowed is R011 before it runs, also with `--plan` and in the MCP server. **`tanda test` is different in one thing:** the program may declare more than is allowed, and each
+use is refused with R011 when a test comes to it, with the option that allows it. So functions that touch nothing are tested without any option. Nothing more is allowed by it. When what was refused is something that `needs` names, the
+test fails also where a `try` catches the error: a run would not have started, so what the test finds out after that means nothing. Where `needs` names nothing, as in `needs exec`, a run starts too, and `try` works as there.
+
+On Windows a path can lead to another computer: `//server/share/file`. Outside of the shares where the project and the allowed folders are, it is refused with R011 before anything is asked over the network.
+
+`clock()` is the time in seconds on a clock that never goes back. Where it begins is not said: only the difference between two times means something. It comes from the host, which may give a time of its own, and needs no `needs`. `wait(seconds)` does nothing for so long, and is in everything else like `clock()`. A time below 0, one of more than 1e19 seconds, infinity and NaN are R001, here and in `x.wait(seconds)` of section 5.
+
+`args()` and `stdin()` are what the user gives to the program with the command, so they need no `needs`. Like reading and `clock()`, they cannot stand in a contract. The standard input is read once, whole, within the limit
 of time and of the size of a file. It is error R010 where there is none: for a program that came from there itself, in tests and in the MCP server.
 
 **HTTP.** For `get` and `post` a status of 400 or more is error R013. For `request(method, url, body, headers)` every status is an answer, and only no connection, no encryption, too much time, too large an answer or one that is
 broken or not text are errors. The methods are GET, HEAD, POST, PUT, PATCH, DELETE and OPTIONS, in capitals. An empty body is no body, and HEAD takes none. At most 10 redirections are followed, and each host has to be declared and
-allowed. After 303 the method becomes GET, or stays HEAD, and after 301 and 302 a POST becomes GET, all without the body and its headers; everything else is sent again as it was. Another host or port gets no headers but the
+allowed. A proxy of the environment (`http_proxy` and its relatives) has to be allowed too, with its host and port: otherwise nothing is sent, neither through it nor without it, and R011 names it. The first one that is set and can be used counts for http and https alike, in this order: `ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY`, each before its name in small letters. Hosts in `no_proxy` are reached without it: names, `.example.com`, `*.example.com`, `10.0.*` and `*`. A name there with a port, a range such as `10.0.0.0/8`, and `::1` without brackets fit no host, so such a request still needs the proxy. After 303 the method becomes GET, or stays HEAD, and after 301 and 302 a POST becomes GET, all without the body and its headers; everything else is sent again as it was. Another host or port gets no headers but the
 `content-type` of a body, and https never goes on as http. With `--plan`, all but GET, HEAD and OPTIONS is R011. An address has a host after its two slashes: `http:///x` is R013.
 
 **Files change together.** Changes are kept in memory, the program sees them as done, and they are written when it ends well, each file through a temporary one that takes its place. After an
-error nothing has changed. Before `exec` runs, pending changes are written so that the program sees them, with a journal that takes them back if the program fails later. What the
-started program did itself stays done, and the output says so. A file that another program changed in the meantime is not overwritten: R010. `tanda undo` takes back the last run that
-wrote, when the files are still as it left them.
+error nothing has changed. Before `exec` runs, or a function of a library, pending changes are written so that the program sees them, with a journal that takes them back if the program fails later. What the
+started program did itself stays done, and the output says so. A file that another program changed in the meantime is not overwritten: R010. The next change of that file
+begins with what is there then. `tanda undo` takes back the last run that wrote, when the files are still as it left them.
+What a started program changes in files of the run belongs to the run. While the program runs, an edit by somebody else cannot be told apart from that; between two programs it can, and `tanda undo` refuses such a
+file. That also holds for a program that goes on in the background after it has ended for Tanda, when it writes between two others.
+When the run itself changes such a file again, after it has read it, `tanda undo` refuses too, and says where the text of the other one is. When that message could be written, the next `tanda undo` goes past this run to older ones, and of those only runs that did not change the same file can be taken back, whatever is in it now. The copy stays until 20 more runs have written or the runs measure more than 200 MB together, also when the run was killed and nothing else of it is left to take back. A run that is too large for undo keeps such copies as long as they alone fit into the 200 MB, and says where they are, or which file has none. A run that is kept only for them does not count among the 20. A run that has read only what was there before that change does not
+overwrite it: R010.
+The last run is the one with the last change. When another run changed one of its files after it, that run goes first, and the output says how many were passed over and what stays. So it works towards the last run. When it can never reach it, because runs on the way changed files after each other in a circle, or anybody else changed
+one, nothing is taken back, and the message names the files. One case cannot be told: a run B changes a file while a program that run A has started is still running. When B is one of the runs that are not kept any more, `tanda undo` takes
+that change for one of the program, and takes it back with A. Where a file of the last run was changed by you after it, `tanda undo` says so and takes back no older run instead.
+Whether a file is still the same is decided by its contents, never by length and time alone. So files that a run replaces, moves or deletes are read once when it writes. Only on FAT under Linux, a change that keeps length and time, in a file that the program never read, is not noticed before that. Its contents are in the backup. A file that nobody may read can be deleted, but `tanda undo` then
+says where its copy is and takes nothing back.
+
+Of all runs with the same project folder, one writes at a time, also in `save()` and `tanda undo`: the others wait, as long as their own time lasts and at most 60 s. Whoever has just written stands behind those who wait. For that, the system locks `.tanda/undo/lock`, and frees it when
+the process ends. On a network folder this is as good as the locks of that folder, and where it has none, writing is R010. Taking back after an error or a stop waits 10 s and then
+goes on without the lock: the message says so, and that another run may still write. Programs that do not know this lock are noticed too, up to the moment right before a file is replaced; a
+change in the instant between the two is lost. Runs are ordered by their first change, and not by the clock.
+
+**`save()`** writes all changes so far, together and with the same safety, for a program that goes on. When it fails, nothing was written, and a later `save()` can try again. Only when another program changed
+one of the files, or their folders, all changes since the last `save()` are dropped: `state was changed by another program; the changes of 3 files since the last save() are dropped`. `save()` is a border, so that holds
+also for changes from before a `try` around it. The program sees the disk as it is now, and can do the turn again. For a program that has called `save()` before, `exec` and functions of a
+library do the same when they find such a change. For one that never did, nothing is dropped, and the end of the program is R010 too.
+
+- What is saved stays. A later error, the end of the time and a stop take back only what came after the last `save()`, and the output lists what was saved. That holds for `try { }` too: when a `save()` ran inside of it, an error takes back what came
+  after the `save()`, and also what the program had changed before the `try` stays saved.
+- It does not touch what is open: connections go on as before, also when `save()` fails, and what was sent before or after it is never taken back.
+  When `save()` comes back, the files are there for whoever gets a message that is sent after it. A message that was sent before can arrive before the files are there, and its files may never come, so send "saved" after `save()`.
+- On Windows, `a0` and `A0` are one file, and `rename("a0", "A0")` is R010. To change only the case, rename it to another name, call `save()`, and rename that.
+- `save()` waits until the disk has everything, so a game saves at a quiet moment and not in each frame. When the disk says that it could not
+  write a file, `save()` is R010, `cannot write state to the disk: ...`, and all changes since the last `save()` are taken back. The end of a program that called `save()` does the same.
+- `tanda undo` takes back one `save()` at a time, the last one first, and what was written after it at the end of the run counts as one more. As with runs, the last 20 are kept, 200 MB together, and always the one that ended last.
+- When the program ends, the output has one line for each file, for the whole run. More than 10 000 files are not all listed, and a note says so.
+- It needs no `needs` of its own: what it writes was declared already. Where nothing may be written there is nothing to save, and it does nothing. It cannot stand in a contract (C061). Inside of `par_map` it is R011, because
+  other items may have done half of their changes.
+- With `--plan` it writes nothing, and the diffs show all changes at the end. In a `test` nothing becomes final, and everything is taken back when the test ends. In both, an error in a `try` still goes back only to the last `save()`.
+- In the MCP server it is the same as in the command. A program inside of another one (`tanda-embed`) asks its host, which may refuse it.
+- After a crash or a power cut, also in the middle of a `save()`, every file is whole: as before that `save()`, as after it, or as it was written for a program that was started in between. Some files may be the one and some the other. A file that moves to a free name is
+  there before the old name goes. Only a path that changes its kind in one `save()`, such as a folder or a link that becomes a file, can be missing for a moment. `tanda undo` takes all of that `save()` back. While `.tanda/undo` has the
+  only copy of something from such a run, the run stays there, beside the last 20 and the 200 MB, and the next run that writes says so in a note. So does a run that could not be taken back after an error, and there a good `save()` of the same
+  program is a run of its own. Nothing else limits their number. A temporary file, `.tanda-tmp-` and numbers, may stay beside them. From the first `save()` on, a
+  run waits for the disk at each step, so that this holds for a power cut too. A run that never calls it does not wait, and there it holds for a crash of the program.
+- After a `save()` the program keeps nothing of what it wrote, so it can be called without end. Without it, every change stays in memory until the end.
 
 Text files keep their BOM (UTF-8 or UTF-16) and their line ends. A file that is not valid text is refused by `read`, with the name of `read_bytes`, and never rewritten through a guess.
 
 `edit(path, old, new)`: `old` must be there exactly once. Line ends do not matter. When it is not there, R014 shows the most similar lines with their numbers; when it is there several
 times, the numbers of each.
+
+### TCP and UDP
+
+```rust
+needs net("localhost"), listen("0")
+
+let server = listen("0");
+let client = connect(f"localhost:{server.port()}");
+let other = server.accept();
+client.write("hello\n");
+other.read_line()
+```
+
+`connect` takes a host and a port from 1 to 65535; an IPv6 address stands in brackets, `"[::1]:80"`. It is allowed and declared as for HTTP, by the name as it is written, and the messages name the host with its port. The user allows
+the name, and with it every address that the system gives for it at that moment. The next address is tried when one fails, or after 250 ms while the first ones may still answer, for 30 seconds together, and `localhost` begins with `127.0.0.1`. The first that
+answers is taken and the others are closed. `connect` and `send_to` always go there directly: a proxy of the environment is only for HTTP, and is neither used nor asked for here. Two ways to write the same host are the same host, also in `needs`: `127.1` is `127.0.0.1`, and `ñ.com` is `xn--ida.com`. A whole address in `needs` or `--allow-net`, `"http://localhost:9"`, stands for its host and port.
+
+`listen` and `listen_udp` take a place: a port, or an address with a port. **Without an address only programs on this computer can connect**: `"8080"` is `"127.0.0.1:8080"`, and so is `"localhost:8080"`. All who reach the computer can with
+`"0.0.0.0:8080"`, or `"[::]:8080"` for IPv6 (on Windows normally only IPv6, and on Linux mostly both), and that has to be written out in the program, in `needs` and in `--allow-listen`. Such a place covers the narrower ones of its port, and never the other way round. Port 0 is any that is free, which `port()`
+tells, and covers only itself. Listening does not allow reaching, nor the other way round.
+
+- `s.read(max)` waits for something and gives at most `max` bytes, and never more than 64 KB at once; empty is the end. `max` below 1 is R001. `s.read_line()` gives a line without `\n` or `\r\n`, also a last one without an end, and None when there is no more.
+  A line of more than 1 MB (1 048 576 bytes without its end) is R013, once. The rest of it is dropped as it comes, and then the next line follows; `read` gives that rest instead. What is dropped takes from the time of `wait_line` like any other bytes. A program that speaks a protocol
+  closes the connection after such an error: what follows may be meant as something else than a line, such as the body of a request. A line that is not UTF-8 is R004, and the next one is fine.
+  When the other side breaks the connection, that is R013 once, and then the end. Half a line before it is dropped. What came before may be lost: Linux still gives it, and on Windows R013 comes at once.
+- `l.accept()` needs room for one more open thing (section 7). When there is none and somebody comes, it waits a second for room and is then R013, which `try` catches; who came stays in the queue of the system. In `connect`, `listen` and the others a full table
+  is R009, because there the program itself opened too much. So a server closes who is silent, and goes on when `accept` fails:
+
+  ```rust
+  if let Ok(s) = try { l.accept() } {
+    let talk = try { if s.wait_line(5) { s.write(s.read_line().or("") + "\n"); } };
+    s.close();
+  }
+  ```
+- `s.close()` lets the other side have what was written. Only the sending ends at once. What still comes is dropped, until the other side closes too or is quiet for 200 ms, for 2 seconds and 16 MB at most. The program does not wait for that; the end of the run does,
+  for all its connections together, and a stop does not.
+  At the end the files are written, or taken back after an error, before the connections are closed; a stop closes them first. When `close()` comes back, no thread uses the thing any more, so its port is free again. That holds for each of several that close it at once.
+- `s.write(x)` sends all of a Str or Bytes, and two threads that write at once do not mix. That it was sent does not say that the other side has read it. What was sent stays sent when the program fails, and `try` does not close anything.
+- **Every wait ends with the time of the run**, R009, and with a stop: Ctrl+C, a signal or a cancelled call, also without a limit of time. `x.wait(seconds)` is for a time of one's own: true when `read`, `accept` or `receive` has something to do, which can also be the end of a connection, and false when
+  the time is over. It takes the same times as `wait(seconds)`. A whole line may still take longer, one byte after the other: `s.wait_line(seconds)` is
+  true when `read_line` can go on, with a line, the end or an error, and false when the time is over; what came stays for the next read. `close()` in another thread ends a wait with R010.
+- `udp()` sends to whom it wants, with `net`, and receives only from the addresses that it sent to; it has a port after the first packet. When that one goes to this computer, the port is open to nobody else, and
+  a later packet to another computer is R013: take another `udp()` for that. The same holds for `listen_udp("8080")`. `listen_udp(place)` receives from everybody, and `u.reply(from, x)` answers only an address that `receive`
+  gave: any other is R011. A Udp knows the 10 000 addresses that it heard from or sent to last. A packet has at most 65507 bytes. The addresses
+  of a name are looked up again after 10 seconds, and the permission is looked at for each packet. Packets can be lost or come in another order, as always with UDP.
+- With `--plan`, `connect`, `listen`, `udp` and `listen_udp` are R011: nobody can know what the others would say.
+- In `par_map`, a function that uses files, programs or the network gets a thread for each item, 16 at most, also on a computer with fewer processors, so two ends of a connection can be in two items. When an item fails, the
+  waits of the others end, for connections and in `wait(seconds)`, also inside of a `try`, and the error that is shown is the one of the item that failed by itself. A program or an HTTP request of another item is still waited for.
+  **An item must not wait for a later one where that may not have begun**, or it waits until the time of the run is over, and with `--seconds 0` until somebody stops it:
+  - with more than 16 items, or when the system has no more threads to give;
+  - inside of another `par_map`, with `--steps`, and when the function, with all that it calls, has a `try` and also changes files or starts programs. These take one item after the other.
+
+### Libraries of the system
+
+```rust
+needs lib("user32")
+
+extern "user32" {
+  fn GetSystemMetrics(index: i32) -> i32;
+}
+
+GetSystemMetrics(0)
+```
+
+**Allowing a library is allowing everything.** `--allow-lib=user32` lets the program call every function of it, with any arguments, and such code can do all that the user can: no limit of this section holds for it. Nothing can
+check that a declaration is right either. A wrong one can crash `tanda`, change memory of it or give nonsense, as in C. No library is loaded without the option, also not in the MCP server, whose process ends when a library crashes.
+
+`extern "LIBRARY" { fn NAME(name: type, ...) -> type; }` declares functions of a library. They are called by their name like functions of the program, share their names with them, and need `lib("LIBRARY")`. One that has no
+`out bytes` can also be a value: `xs.map(abs)`. The types are those of C, and exist only here:
+
+| Type | In the program | |
+|---|---|---|
+| `i8 i16 i32 i64 u8 u16 u32 u64` | Int | A number that does not fit is error R001 and never cut. So is a result of `u64` over 2^63 - 1 |
+| `f32 f64` | Float | For `f32` the nearest one is taken, as always with fractions. A number too large for it is R001 |
+| `bool` | Bool | One byte, as in C. `BOOL` of Windows is `i32` |
+| `ptr` | Ptr | `Ptr::NULL` is null |
+| `cstr` `wstr` | Str | Text in UTF-8, or in UTF-16 as the functions of Windows with a `W` take it, with a zero at the end. A text with a zero character inside is R004 |
+| `cstr` `wstr` as a result | Option<Str> | Copied at once, and None for null. Not valid text is R004, and more than 64 MB is R012. It is not freed: where the library asks for that, declare `ptr` |
+| `in bytes` | Bytes | Only a parameter: the address of the first byte, to read |
+| `out bytes` | Bytes | Only a parameter: the same, to write. The argument is a place that can change, a `let mut` variable or a part of one. No other variable changes with it |
+
+- The library cannot see how long lent bytes are: give the length in another parameter, and make the buffer large enough, as in `let mut to = "\0".repeat(256).bytes();`. What a call writes past the end, or
+  later through an address that it kept, breaks the program.
+- To read what is behind a Ptr, declare a function that copies it: `fn memcpy(to: out bytes, from: ptr, len: u64) -> ptr;`. To give null where a function takes text, declare that parameter as `ptr`.
+- A name is only looked for in the folders of the system: System32 on Windows, where `user32` and `USER32.dll` are the same, and the usual ones of Linux, where the name is that of the file, such as `"libm.so.6"`. It is never
+  looked for in the project, the current folder or `PATH`. A name with a `/` is a path from the project folder, also in a file that is used, has to be allowed as it is written, and is never searched for.
+- Pending changes go to the disk before a call, as with `exec`. What a library did stays done after an error, and the output says which ones were called. After a crash every file
+  is whole, and `tanda undo` takes back what was written.
+- The limit of time is looked at before a call. It cannot stop a function that does not come back.
+- Many libraries belong to one thread, so they are refused inside of `par_map`: C062, or R011 where the checker cannot see it. With `--plan` a call is R011. There are no functions that a library calls back, and at most 1000 arguments.
+- `GetLastError` of kernel32, right after another call, gives the error of that call.
+- It works on x86-64, on Windows and Linux. Everywhere else a program with `extern` is checked, and a call is R012. So is a library or a function that is not there.
 
 ## 6. Output
 
@@ -152,15 +336,29 @@ Written for a reader that pays for every word.
   record. A list of simple values is one per line. A map of simple values is `key<TAB>value`. Everything else is compact JSON. Tabs and line breaks inside a cell are written `\t` and `\n`.
 - Then the changes, one line per file: `~ src/a.rs +3 -1`, `+ new.txt +10`, `- old.txt -4`, `> from.txt -> to.txt`. With `--plan`, the diffs, and nothing is written.
 - More than 200 lines or 16 KB is cut, and the last line says how much is left and how to see it: `... 812 more lines (--all, or take/skip)`.
-- An error is one line, `R003 7:12 no field "sise" in {name, size}`, then the line of the source, and nothing else. Errors of the checker come all together, at most 10.
-- `--json` gives `{"ok":true,"value":...,"printed":[...],"changes":[...]}` or `{"ok":false,"errors":[{"code","line","column","msg","fix"}]}`.
-- Exit code: 0 well, 1 error while running, 2 refused by the parser or checker.
+- An error is one line, `R003 7:12 no field "sise" in {name, size}`, then the line of the source, and nothing else. In a file that the program uses it begins with the name: `lib/vec.tanda: R003 7:12 ...`. Errors of the checker come all together, at most 10.
+- On Windows a file can be in use by another program that does not share it, such as a virus scanner. Reading, changing and taking back wait up to half a second for it, and then it is R010, `another program is using it`. After that nothing waits again for 5 seconds.
+- After an error, files are as before the run or as the last `save()` left them. When that was not possible, the message says `not taken back:` with their names, and whether `tanda undo` can try again.
+  That run waits for `undo` then, also with the old contents of files that another run or program changed since. Such a run, and one that was killed, is never in the way for ever: when a file is not as the run left it and no later run
+  explains that, when it or its copy cannot be read, when putting it back fails again for a reason other than that a program is using it, or when two runs changed it in turns, `undo` takes back the rest, goes on to older runs, and a note says where the old contents are. A file that is back does not count as changed by that run any more. When a run that ended well has a file that is forbidden to read, it takes two undos: the first refuses, and the next goes past the run while that is so. A file that another program is using is waited for each time. With nothing else to take back it is R010 with the same words.
+- After an error, two more things when there are any: `already ran: git; what it did is not taken back`, and `already saved, and not taken back:` with a line for each file that `save()` wrote.
+- Without a limit of time (`--seconds 0`) each line of `print` comes out at once, before the rest and never cut. With `--json`, in tests and in the MCP server lines wait for the end, and then the last 10 MB of them are kept, after a line that says how many are gone.
+- `--json` gives `{"ok":true,"value":...,"printed":[...],"changes":[...]}` or `{"ok":false,"errors":[{"code","line","column","msg","fix"}]}`. An error in a file that the program uses has its name in `file`, and others have no such field.
+  After an error, `ran` and `saved` are there when they have something: names, and changes as in `changes`.
+- Exit code: 0 well, 1 error while running, 2 refused by the parser or checker, 130 stopped.
+- **A stop** is Ctrl+C or a signal to end (SIGINT, SIGTERM and SIGHUP, unless it was ignored from the start, as with `nohup` and with `&` in a script), and on Windows also Ctrl+Break, closing the console, logging off and shutting down. Programs that were started are stopped, with those that they started, except one that left for a session of its own (`setsid`) on Linux and macOS. What was not saved is
+  taken back, no temporary file stays, and a line on stderr says `tanda: stopped, no file was changed`, or `tanda: stopped` and what stays, as after an error. A second one, from 1 s later on, ends those programs and the process at once: then `tanda undo` takes back what was not finished.
+  When `tanda` itself is killed, the programs that it waits for end too: on Windows with all that they started, on Linux only the program itself, and on macOS none.
 
 ## 7. Limits
 
-Defaults, which options change: 60 s, 10 million values in one list, 1000 calls deep, 256 MB of text or data in one value, 100 MB per file read. Going over is R009, which `try` does not catch.
-Json data has at most 256 lists and maps inside of each other, an empty one too: R009 where deeper data would be made. A constant has at most 256 levels of any kind and a million values: C023.
+Defaults, which options change: 60 s, 10 million values in one list, 1000 calls deep, 256 MB of text or data in one value, 1000 things open at once. All files of a program together are smaller than 2 GB. Going over is R009, which `try` does not catch; only `accept` without room is R013. What comes from outside is a mistake like others of its kind, which `try` catches: a file or a standard input larger than 100 MB is R010, an answer of HTTP larger than that is R013, and a list or map of more than 10 million values that a builtin cuts or reads out of one text or one Bytes (`lines`, `split`, `list` of Bytes, `json`, `csv` and the like) is R004; what the program itself puts together stays R009.
+Json data has at most 256 levels: lists and maps inside of each other, an empty one too. Data nested deeper than 256 levels is not made: it is error R004 like any other mistake in data, where a text is read, where a value becomes data, and in `str`, `to_json`, `to_json_pretty` and `to_yaml`. `try` catches it. `print` and `f"{x}"` cut it and write `...`. A constant has at most 256 levels of any kind and a million values: C023.
+YAML has at most 255 levels in brackets, and TOML 80 brackets in one value and 80 names in one key: more is R004 too, and so are more than 10 million values in one YAML text, with those that its aliases stand for.
 There is no limit on steps unless one is given (`--steps N`). Where one operation passes two limits at once, either may be told.
+
+`--seconds 0` is no limit of time, for a program that stays. Only the user can give it, also for the MCP server. What the program waits for keeps a limit of its own: 30 s for a request, as always, and 600 s for a program that it starts. That
+one is then stopped with everything that it started, and it is R012, which `try` catches, because the time of the run is not over.
 
 **Steps.** The same program with the same data takes the same number of steps on every computer and in every implementation, however it works inside. A program that would take more than N ends with R009
 `more than N steps`, at the place of what passed N. What an operation costs is counted when it has ended, so when it fails its own error comes first, and it costs nothing. The exceptions are said here.
@@ -168,6 +366,8 @@ There is no limit on steps unless one is given (`--steps N`). Where one operatio
 
 - **A call** of a function of the program or of a function value: 1, at the place of the call. It is counted before the function begins, when the arguments have their values. So is the call of `fn main()` that nobody wrote, at the place
   of `main`. What starts the program, a test, or a function from outside is not a call.
+- **A call of a function of a library**: 1, and the weight of its arguments, at the place of the call. It is counted before the function begins, when the arguments have their values and the variables that it writes into were found, so it
+  counts also when the call fails. The result costs nothing. It is not a call inside of another.
 - **A turn of a loop**: 1, at the place of the whole loop. `for` counts it when it has the next item, before the body. `while` and `loop` count it at its end, when they go back to the condition: after the last statement, or by
   `continue`. So a turn of `while` that is left with `break`, `return`, `?` or an error is not counted, and one of `for` is.
 - **A builtin that is given a function** goes over its list like `for`: 1 for each item that it takes, at the place of the builtin. `any`, `all`, `find` and `position` take no more items than they need. A lambda that is written
@@ -178,7 +378,7 @@ There is no limit on steps unless one is given (`--steps N`). Where one operatio
 
 | Operation | Costs the weight of |
 |---|---|
-| `a + b` of texts or lists | each part but the first. `a + b + c` is one operation with three parts, whatever its brackets are, and `x += a + b` is `x + a + b`. Counted whole when all parts have their values, before they are joined and before the place `x` is looked for, so also when that fails |
+| `a + b` of texts, Bytes or lists | each part but the first. `a + b + c` is one operation with three parts, whatever its brackets are, and `x += a + b` is `x + a + b`. Counted whole when all parts have their values, before they are joined and before the place `x` is looked for, so also when that fails |
 | `f"..."`, `x[a..b]` | the result |
 | A range that becomes a list | the result, where it becomes one: in a `let`, an argument, or one branch of an `if`. Nothing when the range itself is what a `for` or a builtin with a function goes over |
 | A value that becomes Json | the result. Nothing when it is a constant |
@@ -186,12 +386,12 @@ There is no limit on steps unless one is given (`--steps N`). Where one operatio
 | `flat_map` | each list that the function gives, besides the turns |
 | `sort_by` `min_by` `max_by` `group_by` `partition` | the list, besides the turns, when all of them are done. Also when it is a range |
 | `list.insert` `list.remove` `map.remove` `json.remove` | the place before the change, the other arguments and the result |
-| What looks at or changes one place: `len is_empty first last get push pop` of lists, `len is_empty get has insert` of maps, `get has set list str int float bool is_null` of Json, `str.is_empty`, `len get int_be int_le` of Bytes, and everything of Option and Result | nothing |
+| What looks at or changes one place: `len is_empty first last get push pop` of lists, `len is_empty get has insert` of maps, `get has set list str int float bool is_null` of Json, `str.is_empty`, `len get int_be int_le float_be float_le` of Bytes, and everything of Option and Result | nothing |
 | Every other builtin, also of the host | the arguments and the result, without the place that it changes |
 
 Nothing else costs anything: literals, fields, `x[i]`, `x[i] = v`, patterns, arithmetic.
 
-**A constant** is a literal, a number with `-` in front, the name of a `const`, and a list, tuple, record, struct or variant with only constants in it. A map and what an operator gives are none. **A value becomes Json** once, as a whole, where Json
+**A constant** is a literal, a number with `-` in front, the name of a `const`, the value of a parameter that a call left out, and a list, tuple, record, struct or variant with only constants in it. A map and what an operator gives are none. **A value becomes Json** once, as a whole, where Json
 is expected. Only in a list or map that is written there with items of different types, each item becomes Json on its own, and the list or map does not.
 
 **What is short for something else costs what the longer form costs:** `t[a..]` is `t[a..t.len()]`, and `t[..b]` is `t[0..b]`. `str` and `Some` as functions are `|x| str(x)` and `|x| Some(x)`. `x.to_string()` is `f"{x}"`, and an f-string without
@@ -202,6 +402,6 @@ The limit of **calls inside of each other** counts what is a call here, and noth
 ## 8. Codes
 
 `P0xx` parser: P001 something else was expected, P002 bracket not closed, P003 text or comment not closed, P004 unknown character or escape, P005 number too large, P006 nested too deep,
-P007 something of another language, P008 cannot be assigned, P009 declaration out of place. `C0xx` checker: C010 unknown name, C011 defined twice, C020 unknown field, C021 unknown method, C022 wrong number of arguments, C023 type does not fit, C024 type cannot be found out,
-C030 cannot change, C031 change of a captured variable, C040 match not complete, C041 pattern does not fit, C050 `break` or `return` out of place, C060 missing `needs`, C061 effect in a contract. `R0xx` are in `core/src/host.rs`.
+P007 something of another language, P008 cannot be assigned, P009 declaration or statement out of place, P010 a file of `use` that is not there or cannot be used. `C0xx` checker: C010 unknown name, C011 defined twice, C020 unknown field, C021 unknown method, C022 wrong number of arguments, C023 type does not fit, C024 type cannot be found out,
+C030 cannot change, C031 change of a captured variable, C040 match not complete, C041 pattern does not fit, C050 `break` or `return` out of place, C060 missing `needs`, C061 effect in a contract, C062 a library inside of `par_map`. `R0xx` are in `core/src/host.rs`.
 Unknown names, fields and methods say which one was probably meant.

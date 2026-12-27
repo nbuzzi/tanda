@@ -1,5 +1,5 @@
 //! What the parser produces. Names are not resolved and nothing has a type yet.
-use crate::Span;
+use crate::{CType, Span};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Name {
@@ -11,12 +11,30 @@ pub struct Name {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Program {
     pub needs: Vec<NeedDecl>,
+    pub imports: Vec<ImportDecl>,
     pub consts: Vec<ConstDecl>,
     pub structs: Vec<StructDecl>,
     pub enums: Vec<EnumDecl>,
     pub funcs: Vec<FnDecl>,
+    /// The functions of every `extern` block, in the order of the text
+    pub externs: Vec<ExternDecl>,
     pub tests: Vec<TestDecl>,
     pub main: Block,
+}
+
+/// `import web, socket;`
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImportDecl {
+    pub module: Name,
+    pub span: Span,
+}
+
+/// `@get("/users/:id")`, `@api`
+#[derive(Debug, Clone, PartialEq)]
+pub struct Attr {
+    pub name: Name,
+    pub args: Vec<(String, Span)>,
+    pub span: Span,
 }
 
 /// `needs write("logs"), exec("git")`. Without arguments it covers everything of that kind.
@@ -36,21 +54,37 @@ pub struct ConstDecl {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct StructDecl {
+    pub attrs: Vec<Attr>,
     pub name: Name,
     pub fields: Vec<(Name, TypeExpr)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct EnumDecl {
+    pub attrs: Vec<Attr>,
     pub name: Name,
     /// Variants carry values by position: `Circle(Float)`.
     pub variants: Vec<(Name, Vec<TypeExpr>)>,
 }
 
+/// One function of `extern "user32" { }`
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExternDecl {
+    /// The library, as it was written
+    pub lib: (String, Span),
+    pub name: Name,
+    pub params: Vec<(Name, CType)>,
+    pub result: Option<CType>,
+    pub span: Span,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct FnDecl {
+    pub attrs: Vec<Attr>,
     pub name: Name,
     pub params: Vec<(Name, TypeExpr)>,
+    /// The values of the last parameters, for calls that leave them out: `fn f(a: Int, b: Int = 2)`
+    pub defaults: Vec<Expr>,
     /// None is the unit type.
     pub result: Option<TypeExpr>,
     pub requires: Vec<Expr>,
@@ -181,14 +215,23 @@ pub enum ExprKind {
         cond: Box<Expr>,
         body: Block,
     },
+    /// `while let Some(x) = e { }`: e is worked out again before every turn
+    WhileLet {
+        pat: Pat,
+        value: Box<Expr>,
+        body: Block,
+    },
     For {
         pat: Pat,
         iter: Box<Expr>,
         body: Block,
     },
     Loop(Block),
-    Break,
-    Continue,
+    /// `'out: for ...`. What is inside is a loop. The name stands without its quote.
+    Label(Name, Box<Expr>),
+    /// Only a `loop` takes a value.
+    Break(Option<Name>, Option<Box<Expr>>),
+    Continue(Option<Name>),
     Return(Option<Box<Expr>>),
     Lambda {
         params: Vec<(Pat, Option<TypeExpr>)>,

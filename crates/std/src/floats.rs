@@ -1,4 +1,4 @@
-//! `sin`, `cos`, `atan2` and `pow` with the same bits on every system.
+//! `sin`, `cos`, `tan`, `atan2`, `pow`, `exp` and logarithms with the same bits on every system.
 //!
 //! The functions of Rust with these names call the C library of the system, and the last digit of what that gives differs between Linux,
 //! Windows and macOS. Here is only what IEEE 754 defines to the last bit: `+ - * /`, comparisons, a whole number as Float and back, and the
@@ -17,6 +17,8 @@
 //!   ulp, so here the part that the division loses is kept.
 //! - `pow`: `e_pow.c`, without its square root for the power 0.5, and with a shorter `LOG_E_UPPER` and a more careful last sum, because
 //!   the original is wrong by hundreds of ulp for some bases near 1.
+//! - `tan` (`floats/tangent.rs`): `k_tan.c`.
+//! - `ln`, `log2`, `log10` and `exp` (`floats/logs.rs`): the two halves of `pow`.
 //!
 //! Their notices:
 //!
@@ -37,12 +39,17 @@
 //! ====================================================
 //! ```
 
+mod logs;
+mod tangent;
+pub use logs::{exp, ln, log10, log2};
+pub use tangent::tan;
+
 /// Constants are written as bits, so that nothing depends on how a compiler reads decimals.
 const fn bits(b: u64) -> f64 {
     f64::from_bits(b)
 }
 
-const NAN: f64 = bits(0x7FF8000000000000);
+pub(crate) const NAN: f64 = bits(0x7FF8000000000000);
 const INFINITY: f64 = bits(0x7FF0000000000000);
 const PI: f64 = bits(0x400921FB54442D18);
 const PI_3_4: f64 = bits(0x4002D97C7F3321D2);
@@ -511,61 +518,71 @@ pub fn pow(x: f64, y: f64) -> f64 {
         log = upper(u + v);
         log_low = v - (log - u);
     } else {
-        // a is m * 2^n, and m is near to c, which is 1 or 1.5.
-        let mut m = a;
-        let mut n = 0;
-        if exponent(m) == 0 {
-            m *= two_to(53);
-            n = -53;
-        }
-        n += exponent(m) - 1023;
-        m = bits(m.to_bits() & 0xFFFFFFFFFFFFF | 0x3FF0000000000000);
-        let (mut c, mut log_c, mut log_c_low) = (1.0, 0.0, 0.0);
-        if m >= bits(0x3FFBB67A00000000) {
-            // sqrt(3)
-            n += 1;
-            m *= 0.5;
-        } else if m >= bits(0x3FF3988F00000000) {
-            // sqrt(3/2)
-            (c, log_c, log_c_low) = (1.5, LOG_1_5, LOG_1_5_LOW);
-        }
-
-        // s = (m - c) / (m + c), as the sum of two numbers
-        let u = m - c;
-        let v = 1.0 / (m + c);
-        let s = u * v;
-        let s_upper = upper(s);
-        let sum_upper = upper(m + c);
-        let sum_low = m - (sum_upper - c);
-        let s_low = v * ((u - s_upper * sum_upper) - s_upper * sum_low);
-        // The logarithm of m/c is s * (2 + 2/3 * s^2 + ...).
-        let s2 = s * s;
-        let mut r = s2 * s2 * (L1 + s2 * (L2 + s2 * (L3 + s2 * (L4 + s2 * (L5 + s2 * L6)))));
-        r += s_low * (s_upper + s);
-        let s2 = s_upper * s_upper;
-        let t = upper(3.0 + s2 + r);
-        let t_low = r - ((t - 3.0) - s2);
-        let u = s_upper * t;
-        let v = s_low * t + t_low * s;
-        let p = upper(u + v);
-        let p_low = v - (p - u);
-        let z = CP_UPPER * p;
-        let z_low = CP_LOW * p + p_low * CP + log_c_low;
-        let n = n as f64;
-        log = upper(((z + z_low) + log_c) + n);
-        log_low = z_low - (((log - n) - log_c) - z);
+        (log, log_low) = log_2(a);
     }
 
     // y * log(a), as p + p_low
     let y_upper = upper(y);
     let p_low = (y - y_upper) * log + y * log_low;
-    let mut p = y_upper * log;
+    let p = y_upper * log;
+    two_to_sum(p, p_low, sign)
+}
+
+/// The logarithm with base 2 of a positive number, as the sum of one with 21 digits and the rest.
+fn log_2(a: f64) -> (f64, f64) {
+    // a is m * 2^n, and m is near to c, which is 1 or 1.5.
+    let mut m = a;
+    let mut n = 0;
+    if exponent(m) == 0 {
+        m *= two_to(53);
+        n = -53;
+    }
+    n += exponent(m) - 1023;
+    m = bits(m.to_bits() & 0xFFFFFFFFFFFFF | 0x3FF0000000000000);
+    let (mut c, mut log_c, mut log_c_low) = (1.0, 0.0, 0.0);
+    if m >= bits(0x3FFBB67A00000000) {
+        // sqrt(3)
+        n += 1;
+        m *= 0.5;
+    } else if m >= bits(0x3FF3988F00000000) {
+        // sqrt(3/2)
+        (c, log_c, log_c_low) = (1.5, LOG_1_5, LOG_1_5_LOW);
+    }
+
+    // s = (m - c) / (m + c), as the sum of two numbers
+    let u = m - c;
+    let v = 1.0 / (m + c);
+    let s = u * v;
+    let s_upper = upper(s);
+    let sum_upper = upper(m + c);
+    let sum_low = m - (sum_upper - c);
+    let s_low = v * ((u - s_upper * sum_upper) - s_upper * sum_low);
+    // The logarithm of m/c is s * (2 + 2/3 * s^2 + ...).
+    let s2 = s * s;
+    let mut r = s2 * s2 * (L1 + s2 * (L2 + s2 * (L3 + s2 * (L4 + s2 * (L5 + s2 * L6)))));
+    r += s_low * (s_upper + s);
+    let s2 = s_upper * s_upper;
+    let t = upper(3.0 + s2 + r);
+    let t_low = r - ((t - 3.0) - s2);
+    let u = s_upper * t;
+    let v = s_low * t + t_low * s;
+    let p = upper(u + v);
+    let p_low = v - (p - u);
+    let z = CP_UPPER * p;
+    let z_low = CP_LOW * p + p_low * CP + log_c_low;
+    let n = n as f64;
+    let log = upper(((z + z_low) + log_c) + n);
+    (log, z_low - (((log - n) - log_c) - z))
+}
+
+/// 2 to the power `p + p_low`, times a sign. `p_low` is much smaller than `p`.
+fn two_to_sum(mut p: f64, p_low: f64, sign: f64) -> f64 {
     let z = p_low + p;
     if z > 1024.0 || (z == 1024.0 && p_low + TO_INFINITY > z - p) {
-        return too_large;
+        return sign * INFINITY;
     }
     if z < -1075.0 || (z == -1075.0 && p_low <= z - p) {
-        return too_small;
+        return sign * 0.0;
     }
 
     // 2 to the power n + p + p_low, with a whole n and the rest between -1/2 and 1/2

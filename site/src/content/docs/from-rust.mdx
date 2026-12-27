@@ -12,7 +12,7 @@ Tanda took the look of Rust because models and people know it. It is not a diale
 You can write these by habit. They give no message and have no effect:
 
 - `&x`, `&mut x`, `*x`, `.clone()`, `.iter()`, `.into_iter()`, `.collect()`, `.to_vec()`, `.as_str()`, `.to_owned()`
-- `pub`, `use ...;`, `#[derive(...)]`
+- `pub`, `use std::fs;`, `#[derive(...)]`
 - `?` after a builtin that stops the program anyway
 
 These are other names for something that exists:
@@ -80,8 +80,7 @@ b: 1
 | `xs.iter().map(f).sum::<i32>()` | `xs.map(f).sum()` |
 | `xs.sort_by_key(f);` | `let sorted = xs.sort_by(f);` |
 | `xs.iter().nth(2)` | `xs.get(2)` |
-| `while let Some(x) = it.next() { }` | `for x in xs { }`, or `loop` with `match` |
-| `let v = loop { break 5; };` | `break` gives no value: set a variable before it |
+| `while let Some(x) = it.next() { }` | `for x in xs { }`. There are no iterators. `while let Some(x) = xs.pop() { }` works |
 | `enum E { A { x: i32 } }` | `enum E { A(Int) }`: values of a case have no names |
 | `impl Row { fn big(&self) -> bool }` | `fn big(r: Row) -> Bool`, called as `r.big()` |
 
@@ -122,5 +121,5 @@ And `xs[-1]` is the last item, so a wrong calculation that gives `-1` finds some
 
 ## What there is not
 
-Traits, `impl`, generics of your own, lifetimes, macros of your own, modules, crates, `async`, threads, `unsafe`, `while let`, patterns for lists, and enums that contain themselves. For
-several calls at once there is `par_map`.
+Traits, `impl`, generics of your own, lifetimes, macros of your own, `mod`, crates, `async`, threads, `unsafe`, patterns for lists, and enums that contain themselves. For
+several calls at once there is `par_map`, and [`use "lib/a.tanda";`](/functions/#functions-of-another-file) takes in another file.

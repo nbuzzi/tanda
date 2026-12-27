@@ -61,17 +61,27 @@ pub fn serve<T: Tools, W: Write + Send>(mut input: impl BufRead, out: W, tools: 
                     }
                     let jobs: Vec<_> = list.iter().map(|m| server.job(m)).collect();
                     scope.spawn(move || {
+                        let these: Vec<Running> = jobs.clone();
                         let answers: Vec<Json> = list.iter().zip(jobs).filter_map(|(m, job)| server.answer(m, job)).collect();
-                        if !answers.is_empty() {
-                            server.send(&answers.into());
+                        if !answers.is_empty() && server.send(&answers.into()) {
+                            these.iter().flatten().flatten().for_each(|job| job.shown());
                         }
                     });
                 }
                 message if method(&message) == "tools/call" => {
                     let job = server.job(&message);
-                    scope.spawn(move || server.answer(&message, job).iter().for_each(|answer| server.send(answer)));
+                    scope.spawn(move || {
+                        let this = job.clone();
+                        if server.answer(&message, job).is_some_and(|answer| server.send(&answer)) {
+                            this.iter().flatten().for_each(|job| job.shown());
+                        }
+                    });
                 }
-                message => server.answer(&message, Ok(None)).iter().for_each(|answer| server.send(answer)),
+                message => {
+                    if let Some(answer) = server.answer(&message, Ok(None)) {
+                        server.send(&answer);
+                    }
+                }
             }
         }
     })
@@ -88,12 +98,12 @@ fn error(id: Json, code: i64, msg: &str) -> Json {
 type Running = Result<Option<Arc<Job>>, ()>;
 
 impl<T: Tools, W: Write> Server<'_, T, W> {
-    fn send(&self, message: &Json) {
+    /// Gives false when nobody reads any more. Then the input ends as well.
+    fn send(&self, message: &Json) -> bool {
         let mut line = message.to_string();
         line.push('\n');
         let mut out = self.out.lock().unwrap_or_else(|broken| broken.into_inner());
-        // When nobody reads any more, the input ends as well.
-        let _ = out.write_all(line.as_bytes()).and_then(|()| out.flush());
+        out.write_all(line.as_bytes()).and_then(|()| out.flush()).is_ok()
     }
 
     /// Notes a call as running, before the next message is read, which may cancel it. `Err` when its id is in use.

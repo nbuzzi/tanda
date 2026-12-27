@@ -369,7 +369,7 @@ fn ends_of_loops() {
         let yes = Value::list([true, false, false, true].map(Value::Bool).to_vec());
         assert_eq!(kit.call(split, &[list.clone(), yes]), Ok(pair(strs(&["one", "four"]), strs(&["two", "three"]))));
         let keys = [(1.0, "b"), (f64::NAN, ""), (1.0, "a"), (-f64::NAN, "")].map(|(x, s)| pair(Value::Float(x), Value::str(s)));
-        assert_eq!(kit.call(by_text, &[list, Value::list(keys.to_vec())]), Ok(strs(&["four", "three", "one", "two"])));
+        assert_eq!(kit.call(by_text, &[list, Value::list(keys.to_vec())]), Ok(strs(&["three", "one", "two", "four"])));
         assert_eq!(kit.steps(), 0);
         let many: Vec<i64> = (0..100).collect();
         let texts = Value::list(many.iter().map(|_| Value::str("x")).collect());

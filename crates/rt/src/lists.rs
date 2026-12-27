@@ -318,7 +318,13 @@ impl Looks {
                 Look::Int => get::<i64>(a).cmp(&get(b)),
                 Look::Bool => a.read().cmp(&b.read()),
                 Look::Tag => get::<u32>(a).cmp(&get(b)),
-                Look::Float => get::<f64>(a).total_cmp(&get(b)),
+                Look::Float => {
+                    let (x, y) = (get::<f64>(a), get::<f64>(b));
+                    match (x.is_nan(), y.is_nan()) {
+                        (false, false) => x.total_cmp(&y),
+                        (a, b) => a.cmp(&b),
+                    }
+                }
                 Look::Text => text_at(a).cmp(text_at(b)),
                 Look::There => (get::<u64>(a) != 0).cmp(&(get::<u64>(b) != 0)),
             };
@@ -370,7 +376,14 @@ impl Looks {
             Look::Int => signed(get(a)),
             Look::Bool => u64::from(a.read()),
             Look::Tag => u64::from(get::<u32>(a)),
-            Look::Float => signed(in_order(get(a))),
+            Look::Float => {
+                let x = get::<f64>(a);
+                if x.is_nan() {
+                    u64::MAX
+                } else {
+                    signed(in_order(x.to_bits() as i64))
+                }
+            }
             Look::Text => start_of(text_at(a)),
             Look::There => u64::from(get::<u64>(a) != 0),
         }
@@ -514,9 +527,21 @@ unsafe fn sort(rt: &Rt, call: &Call, _: &[Type], words: &[u64]) -> Done {
         Type::Int => copy().inspect(|new| items::<i64>(*new).sort_unstable()),
         Type::Float => copy().inspect(|new| {
             let all = items::<i64>(*new);
-            all.iter_mut().for_each(|x| *x = in_order(*x));
-            all.sort_unstable();
-            all.iter_mut().for_each(|x| *x = in_order(*x));
+            // Put NaN values at the end (their sign bit carries no meaning), then sort the rest as ordered integers.
+            let mut end = all.len();
+            let mut i = 0;
+            while i < end {
+                if f64::from_bits(all[i] as u64).is_nan() {
+                    end -= 1;
+                    all.swap(i, end);
+                } else {
+                    i += 1;
+                }
+            }
+            let finite = &mut all[..end];
+            finite.iter_mut().for_each(|x| *x = in_order(*x));
+            finite.sort_unstable();
+            finite.iter_mut().for_each(|x| *x = in_order(*x));
         }),
         _ => {
             let order = run.looks(run.item(call.args[0]))?.sorted(&run.heap, list);

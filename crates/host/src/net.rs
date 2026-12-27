@@ -1,63 +1,25 @@
 //! HTTP to the hosts that are allowed, also when a server sends the request somewhere else.
 use std::io::Read;
 use std::time::Duration;
+use tanda_core::net::Rule;
+
+use crate::{proxy::Way, socket};
 use tanda_core::Error;
 pub use ureq::http::Method;
 use ureq::http::{HeaderName, HeaderValue, Request};
-use url::{Host, Url};
+use url::Url;
 
 const HOPS: usize = 10;
-const SECONDS: u64 = 30;
+/// For one request, also when the run has no limit of time
+const SECONDS: Duration = Duration::from_secs(30);
 
-/// `api.github.com`, `*.example.com` for everything below it, `localhost:8080`. Without a port every port is fine.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Rule {
-    host: String,
-    below: bool,
-    port: Option<u16>,
-}
-
-/// As the option and `needs` take it
-impl std::fmt::Display for Rule {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        write!(f, "{}{}", if self.below { "*." } else { "" }, self.host)?;
-        self.port.map_or(Ok(()), |port| write!(f, ":{port}"))
+/// A host or a whole address, as the option and `needs` take it
+pub fn rule(text: &str) -> Result<Rule, Error> {
+    if text.contains("://") {
+        parse(text)?;
     }
-}
-
-impl Rule {
-    /// A whole address stands for its host.
-    pub fn parse(text: &str) -> Result<Rule, Error> {
-        let bad = || Error::new("R011", format!("{text:?} is not a host: write it like \"api.github.com\" or \"*.example.com\""));
-        if text.contains("://") {
-            let (host, port) = place(&parse(text)?)?;
-            return Ok(Rule { host, below: false, port: Some(port) });
-        }
-        let (below, name) = text.strip_prefix("*.").map_or((false, text), |rest| (true, rest));
-        let (name, port) = match name.rsplit_once(':') {
-            Some((name, port)) if !port.contains(']') && !name.contains(':') | name.ends_with(']') => {
-                (name, Some(port.parse().map_err(|_| bad())?))
-            }
-            _ => (name, None),
-        };
-        let host = Host::parse(name).map_err(|_| bad())?.to_string();
-        if host.contains('*') || (below && !matches!(Host::parse(name), Ok(Host::Domain(_)))) {
-            return Err(bad());
-        }
-        Ok(Rule { host, below, port })
-    }
-
-    /// Does this allow everything that the other one does?
-    pub fn covers(&self, other: &Rule) -> bool {
-        let host = self.host == other.host && self.below == other.below || self.below && other.host.ends_with(&format!(".{}", self.host));
-        host && self.port.is_none_or(|p| other.port == Some(p))
-    }
-
-    pub fn allows(&self, host: &str, port: u16) -> bool {
-        let name =
-            if self.below { host.strip_suffix(&*self.host).is_some_and(|h| h.len() > 1 && h.ends_with('.')) } else { host == self.host };
-        name && self.port.is_none_or(|p| p == port)
-    }
+    let bad = || Error::new("R011", format!("{text:?} is not a host: write it like \"api.github.com\" or \"*.example.com\""));
+    Rule::parse(text).ok_or_else(bad)
 }
 
 pub fn parse(text: &str) -> Result<Url, Error> {
@@ -144,19 +106,13 @@ fn leads(url: &Url, location: &HeaderValue) -> Result<Url, String> {
     Ok(next)
 }
 
-pub fn agent() -> ureq::Agent {
-    let config = ureq::Agent::config_builder().max_redirects(0).max_redirects_will_error(false).http_status_as_error(false);
-    config.user_agent(concat!("tanda/", env!("CARGO_PKG_VERSION"))).build().into()
-}
-
-/// `allowed` is asked for every address, before anything is sent there.
-pub fn fetch(
-    agent: &ureq::Agent,
+/// `way` is asked for every address, before anything is sent, and gives what sends it when that is allowed.
+pub fn fetch<'a>(
     address: &str,
     ask: Ask,
-    allowed: &dyn Fn(&Url) -> Result<(), Error>,
+    way: &dyn Fn(&Url) -> Result<Way<'a>, Error>,
     max: u64,
-    time: Duration,
+    time: Option<Duration>,
 ) -> Result<Resp, Error> {
     let Ask { mut method, mut body, headers: given, any_status } = ask;
     let fail = |method: &Method, url: &Url, why: String| Error::new("R013", format!("{method} {url}: {why}"));
@@ -176,10 +132,10 @@ pub fn fetch(
     if body.is_some() && !headers.iter().any(|(name, _)| name == "content-type") {
         headers.push((HeaderName::from_static("content-type"), HeaderValue::from_static("text/plain; charset=utf-8")));
     }
-    let end = std::time::Instant::now() + time.min(Duration::from_secs(SECONDS));
+    let end = std::time::Instant::now() + time.map_or(SECONDS, |time| time.min(SECONDS));
     let mut from: Option<Url> = None;
     for _ in 0..=HOPS {
-        allowed(&url).map_err(|e| match &from {
+        let way = way(&url).map_err(|e| match &from {
             Some(from) => Error::new(e.code, format!("{from} leads elsewhere: {}", e.msg)),
             None => e,
         })?;
@@ -191,8 +147,8 @@ pub fn fetch(
         // These say that they have no body, and the others do not speak of it.
         let empty = [Method::POST, Method::PUT, Method::PATCH].contains(&method).then_some("");
         let sent = match body.or(empty) {
-            Some(body) => send(agent, request.body(body.as_bytes()), left),
-            None => send(agent, request.body(()), left),
+            Some(body) => send(&way, request.body(body.as_bytes()), left),
+            None => send(&way, request.body(()), left),
         };
         let response = sent.map_err(|why| fail(&method, &url, why))?;
         let status = response.status().as_u16();
@@ -226,9 +182,9 @@ pub fn fetch(
             .into_reader()
             .take(max + 1)
             .read_to_end(&mut bytes)
-            .map_err(|e| fail(&method, &url, format!("the answer broke off: {e}")))?;
+            .map_err(|e| fail(&method, &url, format!("the answer broke off: {}", socket::reason(&e))))?;
         if bytes.len() as u64 > max {
-            return Err(Error::new("R009", format!("the answer of {url} is larger than {} MB", max >> 20)));
+            return Err(fail(&method, &url, format!("the answer is larger than {} MB", max >> 20)));
         }
         if status >= 400 && !any_status {
             let said: String = String::from_utf8_lossy(&bytes).trim().chars().take(300).collect();
@@ -245,12 +201,31 @@ pub fn fetch(
 }
 
 fn send<B: ureq::AsSendBody>(
-    agent: &ureq::Agent,
+    way: &Way,
     request: Result<Request<B>, ureq::http::Error>,
     left: Duration,
 ) -> Result<ureq::http::Response<ureq::Body>, String> {
-    let request = agent.configure_request(request.map_err(|e| e.to_string())?).timeout_global(Some(left)).build();
-    agent.run(request).map_err(why)
+    let request = way.agent.configure_request(request.map_err(|e| e.to_string())?).timeout_global(Some(left));
+    let Some(proxy) = &way.proxy else { return way.agent.run(request.build()).map_err(why) };
+    // Ends just before the other one, so that the error tells whether the proxy or what is behind it did not answer.
+    let connect = left.saturating_sub(Duration::from_millis(10)).max(Duration::from_millis(1));
+    way.agent.run(request.timeout_connect(Some(connect)).build()).map_err(|error| match error {
+        ureq::Error::ConnectProxyFailed(why) => format!("{proxy}: {why}"),
+        error if is_of_proxy(&error) => format!("{proxy}: {}", why(error)),
+        error => format!("through {proxy}: {}", why(error)),
+    })
+}
+
+/// Only the proxy is looked up and connected to. What comes later may be the fault of the server behind it.
+fn is_of_proxy(error: &ureq::Error) -> bool {
+    use std::io::ErrorKind::*;
+    match error {
+        ureq::Error::HostNotFound | ureq::Error::ConnectionFailed | ureq::Error::Timeout(ureq::Timeout::Connect) => true,
+        ureq::Error::Io(e) => {
+            no_name(e) || matches!(e.kind(), ConnectionRefused | HostUnreachable | NetworkUnreachable | AddrNotAvailable | TimedOut)
+        }
+        _ => false,
+    }
 }
 
 fn why(error: ureq::Error) -> String {
@@ -258,9 +233,18 @@ fn why(error: ureq::Error) -> String {
         ureq::Error::Io(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => {
             "the connection was refused, nothing answers there".into()
         }
-        ureq::Error::Io(e) => e.to_string(),
+        ureq::Error::HostNotFound => socket::NO_NAME.into(),
+        ureq::Error::Io(e) if no_name(&e) => socket::NO_NAME.into(),
+        ureq::Error::Io(e) => socket::reason(&e),
         error => error.to_string(),
     }
+}
+
+/// Did the search for a name end with this error? Unix has no number for it, and only the beginning of the text is always the same.
+fn no_name(e: &std::io::Error) -> bool {
+    // WSAHOST_NOT_FOUND and the three that follow it
+    let of_windows = cfg!(windows) && e.raw_os_error().is_some_and(|code| (11001..=11004).contains(&code));
+    of_windows || cfg!(unix) && e.raw_os_error().is_none() && e.to_string().starts_with("failed to lookup address information")
 }
 
 fn text(bytes: Vec<u8>, kind: &str) -> Option<String> {
@@ -278,7 +262,7 @@ mod tests {
 
     fn allows(rule: &str, address: &str) -> bool {
         let (host, port) = place(&parse(address).unwrap()).unwrap();
-        Rule::parse(rule).unwrap().allows(&host, port)
+        super::rule(rule).unwrap().allows(&host, port)
     }
 
     #[test]
@@ -295,7 +279,7 @@ mod tests {
         assert!(allows("https://api.x.com/v1", "https://api.x.com/v2") && !allows("https://api.x.com/v1", "http://api.x.com/"));
         assert!(allows("127.0.0.1", "http://0x7f.1/") && allows("[::1]:80", "http://[::1]/"));
         for bad in ["", "*", "*.*.com", "a/b", "a b", "*.1.2.3.4", "x:y"] {
-            assert_eq!(Rule::parse(bad).unwrap_err().code, "R011", "{bad}");
+            assert_eq!(super::rule(bad).unwrap_err().code, "R011", "{bad}");
         }
     }
 
@@ -320,9 +304,23 @@ mod tests {
     #[test]
     fn rules_are_shown_as_they_are_written() {
         for rule in ["api.x.com", "*.x.com", "localhost:81", "[::1]:80", "127.0.0.1"] {
-            assert_eq!(Rule::parse(rule).unwrap().to_string(), rule);
+            assert_eq!(super::rule(rule).unwrap().to_string(), rule);
         }
-        assert_eq!(Rule::parse("https://API.x.com/v1").unwrap().to_string(), "api.x.com:443");
+        assert_eq!(super::rule("https://API.x.com/v1").unwrap().to_string(), "api.x.com:443");
+    }
+
+    /// Nobody has a name below `.invalid`, and to know that needs no network.
+    #[test]
+    fn a_name_that_does_not_exist_has_words_of_our_own() {
+        use std::net::ToSocketAddrs;
+        let e = || "no-such-name.invalid:80".to_socket_addrs().unwrap_err();
+        assert!(no_name(&e()), "{:?}", e());
+        assert_eq!(why(ureq::Error::Io(e())), "there is no computer with this name, or it cannot be found");
+        assert!(is_of_proxy(&ureq::Error::Io(e())));
+        assert_eq!(why(ureq::Error::HostNotFound), why(ureq::Error::Io(e())));
+        let reset = || std::io::Error::from(std::io::ErrorKind::ConnectionReset);
+        assert!(!no_name(&reset()) && why(ureq::Error::Io(reset())) == "the other side has closed the connection");
+        assert!(!why(ureq::Error::Io(std::io::Error::from_raw_os_error(9_999))).contains("os error"));
     }
 
     #[test]

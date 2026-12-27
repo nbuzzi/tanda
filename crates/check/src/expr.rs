@@ -1,17 +1,18 @@
 //! Expressions, statements and places.
-use crate::calls::{is_mathematics, Arg};
+use crate::calls::{is_mathematics, mistaken, Arg};
 use crate::effects;
 use crate::settle::Job;
-use crate::typing::{bad, cst, ex, is_postfix, list, option, same_names, two_names, unit, Kind};
+use crate::typing::{bad, cst, ex, is_postfix, list, option, same_names, two_names, unit, Kind, Loop, HOLE};
 use crate::wants::Want;
 use crate::Cx;
 use std::sync::Arc;
 use tanda_core::ast::{self, BinOp, Block, ExprKind as A, Name, PatKind, Stmt, UnOp};
 use tanda_core::hir::{Arm, Expr, ExprKind, Lambda, Part, Pat, Place, Step};
 use tanda_core::types::Shape;
-use tanda_core::{Diag, Fix, Span, Type, Value};
+use tanda_core::{closest, Diag, Fix, Span, Type, Value};
 
 /// Values that become one: the items of a list, the arms of a match.
+#[derive(Clone)]
 pub struct Join {
     /// What the place expects, when it expects something definite
     want: Option<Type>,
@@ -71,7 +72,7 @@ impl Walk {
     }
 }
 
-fn arithmetic(op: BinOp) -> bool {
+pub fn arithmetic(op: BinOp) -> bool {
     matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem)
 }
 
@@ -106,6 +107,7 @@ impl Cx<'_> {
         let hint = hint.map(|t| self.shallow(t)).filter(|t| !matches!(t, Type::Var(_) | Type::Never));
         let hint = hint.as_ref();
         let discard = std::mem::take(&mut self.discard) || hint == Some(&Type::Unit);
+        let label = self.label.take();
         match &e.kind {
             A::Unit => unit(span),
             A::Bool(b) => cst(Value::Bool(*b), Type::Bool, span),
@@ -302,14 +304,35 @@ impl Cx<'_> {
             }
             A::While { cond, body } => {
                 let cond = self.check(cond, &Type::Bool);
-                let (body, _) = self.pass(body);
+                let (body, _) = self.pass(Loop { label, word: "while", ..Loop::default() }, body);
                 ex(ExprKind::While(Box::new(cond), Box::new(body)), Type::Unit, span)
             }
-            A::Loop(body) => {
-                let (body, stops) = self.pass(body);
+            // `loop { match value { pat => body, _ => break } }`
+            A::WhileLet { pat, value, body } => {
+                // For the program the value is outside of this loop, like the condition of a `while`.
+                self.frame().loops.push(Loop { hidden: true, ..Loop::default() });
+                let value = Box::new(self.expr(value, None));
+                self.frame().loops.pop();
+                let ty = self.known(&value.ty);
+                let mark = self.frame().locals.len();
+                let pat = self.pattern(pat, &ty, false, true);
+                let (body, _) = self.pass(Loop { label, word: "while", ..Loop::default() }, body);
+                self.frame().locals.truncate(mark);
+                let ends = ex(ExprKind::Break(0), Type::Never, span);
+                let arms = [(pat, body), (Pat::Any, ends)].map(|(pat, body)| Arm { pat, guard: None, body });
+                let turn = ex(ExprKind::Match { value, arms: arms.into() }, Type::Unit, span);
                 let forever = cst(Value::Bool(true), Type::Bool, span);
-                let ty = if stops { Type::Unit } else { Type::Never };
-                ex(ExprKind::While(Box::new(forever), Box::new(body)), ty, span)
+                ex(ExprKind::While(Box::new(forever), Box::new(turn)), Type::Unit, span)
+            }
+            A::Loop(body) => {
+                let join = Some(self.join(hint, discard));
+                let (body, around) = self.pass(Loop { label, word: "loop", join, ..Loop::default() }, body);
+                let forever = Box::new(cst(Value::Bool(true), Type::Bool, span));
+                let turns = move |ty| ex(ExprKind::While(forever, Box::new(body)), ty, span);
+                match around.join {
+                    Some(join) if !around.values.is_empty() => self.given(join, around.values, turns, span),
+                    _ => turns(if around.stops { Type::Unit } else { Type::Never }),
+                }
             }
             A::For { pat, iter, body } => {
                 let iter = self.expr(iter, None);
@@ -322,21 +345,23 @@ impl Cx<'_> {
                 let mark = self.frame().locals.len();
                 let pat = self.pattern(pat, &item, false, false);
                 self.frame().locals[mark..].iter_mut().for_each(|local| local.item = true);
-                let (body, _) = self.pass(body);
+                let (body, _) = self.pass(Loop { label, word: "for", ..Loop::default() }, body);
                 self.frame().locals.truncate(mark);
                 ex(ExprKind::For { pat, iter: Box::new(iter), body: Box::new(body) }, Type::Unit, span)
             }
-            A::Break | A::Continue => {
-                let stops = matches!(e.kind, A::Break);
-                let word = if stops { "break" } else { "continue" };
-                match self.frame().loops.last_mut() {
-                    Some(has) => *has |= stops,
-                    None => {
-                        self.error("C050", span, format!("{word} is not inside of a loop"));
-                        return bad(span);
-                    }
-                }
-                ex(if stops { ExprKind::Break } else { ExprKind::Continue }, Type::Never, span)
+            A::Label(name, inner) => {
+                self.label = Some(name.text.clone());
+                self.discard = discard;
+                // The value stands where the label begins, as in the tree of the program.
+                Expr { span, ..self.expr(inner, hint) }
+            }
+            A::Break(label, value) => {
+                let Some(depth) = self.target("break", label.as_ref(), span) else { return bad(span) };
+                self.leave_with(depth, value.as_deref(), span)
+            }
+            A::Continue(label) => {
+                let Some(depth) = self.target("continue", label.as_ref(), span) else { return bad(span) };
+                ex(ExprKind::Continue(depth as u32), Type::Never, span)
             }
             A::Return(value) => {
                 let frame = self.frame();
@@ -388,12 +413,110 @@ impl Cx<'_> {
         e
     }
 
-    /// A loop body, and whether it has a `break`.
-    fn pass(&mut self, body: &Block) -> (Expr, bool) {
-        self.frame().loops.push(false);
+    /// A loop body, and what is known about the loop after it.
+    fn pass(&mut self, around: Loop, body: &Block) -> (Expr, Loop) {
+        self.frame().loops.push(around);
         let body = self.block(body, None, true);
-        let stops = self.frame().loops.pop().unwrap_or(false);
-        (self.dropped(body), stops)
+        let around = self.frame().loops.pop().unwrap_or_default();
+        (self.dropped(body), around)
+    }
+
+    /// `break` out of the loop with this many loops inside of it, and the value that it gives to that one.
+    fn leave_with(&mut self, depth: usize, value: Option<&ast::Expr>, span: Span) -> Expr {
+        let leaves = ex(ExprKind::Break(depth as u32), Type::Never, span);
+        let at = self.frame().loops.len() - 1 - depth;
+        let around = &self.frame().loops[at];
+        let (word, join) = (around.word, around.join.clone());
+        let Some(mut join) = join else {
+            let Some(value) = value else { return leaves };
+            let msg = format!("only a loop gets a value from break, and this is a {word}: put it in a variable before");
+            self.error("C050", value.span, msg);
+            return bad(span);
+        };
+        let given = self.branch(&mut join, |cx, hint, discard| match value {
+            Some(value) => cx.other(value, hint, discard),
+            None => unit(span),
+        });
+        let ends = self.shallow(&given.ty) != Type::Never;
+        let hole = self.f.holes.len() as u32;
+        let around = &mut self.frame().loops[at];
+        around.stops |= ends;
+        if join.discard {
+            return if ends { after(given, leaves) } else { given };
+        }
+        // The values inside of this one were first.
+        if let Some(mine) = around.join.as_mut().filter(|mine| mine.seen.is_none()) {
+            mine.seen = join.seen;
+        }
+        around.values.push((hole, given, depth as u32));
+        self.f.holes.push(None);
+        ex(ExprKind::Local(HOLE | hole), Type::Never, span)
+    }
+
+    /// A `loop` whose value is used. It becomes a variable that is None until a `break` puts the value there.
+    fn given(&mut self, join: Join, values: Vec<(u32, Expr, u32)>, turns: impl FnOnce(Type) -> Expr, span: Span) -> Expr {
+        let places: Vec<(u32, u32)> = values.iter().map(|(hole, _, depth)| (*hole, *depth)).collect();
+        let (values, ty) = self.joined(join, values.into_iter().map(|(_, value, _)| value).collect());
+        let ty = self.shallow(&ty);
+        let slot = if matches!(ty, Type::Unit | Type::Never) { None } else { Some(self.slot()) };
+        // These have no text of their own.
+        let nowhere = Span { start: span.start, end: span.start };
+        for ((hole, depth), value) in places.into_iter().zip(values) {
+            let leaves = ex(ExprKind::Break(depth), Type::Never, value.span);
+            let filled = match slot {
+                _ if self.shallow(&value.ty) == Type::Never => value,
+                None => after(value, leaves),
+                Some(slot) => {
+                    let place = Place { slot, path: vec![], span: nowhere };
+                    let value = Box::new(ex(ExprKind::Variant(1, vec![value]), option(ty.clone()), nowhere));
+                    after(ex(ExprKind::Assign { place, op: None, value }, Type::Unit, nowhere), leaves)
+                }
+            };
+            self.f.holes[hole as usize] = Some(filled);
+        }
+        let Some(slot) = slot else { return turns(ty) };
+        let none = Box::new(ex(ExprKind::Variant(0, vec![]), option(ty.clone()), nowhere));
+        let start = ex(ExprKind::Let { pat: Pat::Bind(slot), value: none }, Type::Unit, nowhere);
+        let found = Box::new(ex(ExprKind::Local(slot), option(ty.clone()), nowhere));
+        let end = ex(ExprKind::Propagate { value: found, leaves: false }, ty.clone(), span);
+        ex(ExprKind::Block { items: vec![start, turns(Type::Unit), end], value: true }, ty, span)
+    }
+
+    /// How many loops `break` or `continue` leaves before the one that it means.
+    fn target(&mut self, word: &str, label: Option<&ast::Name>, span: Span) -> Option<usize> {
+        let loops: &[Loop] = self.f.frames.last().map_or(&[], |f| &f.loops);
+        let seen = || loops.iter().rev().enumerate().filter(|(_, l)| !l.hidden);
+        let Some(name) = label else {
+            let found = seen().next().map(|(depth, _)| depth);
+            if found.is_none() {
+                self.error("C050", span, format!("{word} is not inside of a loop"));
+            }
+            return found;
+        };
+        let is = |l: &Loop| l.label.as_deref() == Some(&name.text);
+        if let Some((depth, _)) = seen().find(|(_, l)| is(l)) {
+            return Some(depth);
+        }
+        let quoted = format!("'{}", name.text);
+        if self.f.frames.iter().any(|f| f.loops.iter().any(is)) {
+            let msg = format!("{word} cannot leave the function that it is in, and {quoted} is a loop around that one");
+            self.error("C050", span, msg);
+            return None;
+        }
+        let labels: Vec<&str> = seen().filter_map(|(_, l)| l.label.as_deref()).collect();
+        let mut diag = Diag::new("C010", name.span, format!("no loop {quoted} around this"));
+        if let Some(near) = closest(&name.text, labels.iter().copied()) {
+            diag.msg.push_str(&format!(", did you mean '{near}?"));
+            diag = diag.fix(name.span, format!("'{near}"));
+        } else if !labels.is_empty() {
+            let mut all: Vec<String> = labels.iter().map(|l| format!("'{l}")).collect();
+            all.dedup();
+            diag.msg.push_str(&format!(", only {}", all.join(", ")));
+        }
+        if self.unknown.insert(quoted) {
+            self.errors.push(diag);
+        }
+        None
     }
 
     /// The only branch of an `if`. Nothing when it gives a value that would be missing without it.
@@ -443,7 +566,13 @@ impl Cx<'_> {
         e
     }
 
+    /// Decides the one type of all items at once, so an open type beside an Int is Int from here on, and `|b, a: Int| [b, a]` does not take a
+    /// Float for `b`. To wait until the end instead would change what programs give, without a message:
+    /// `let f = |a| { let v = [a, 1]; let x: Float = a; a / 2 }; f(7)` is 3, and would be 3.5, because `x` would make a Float of the open `a`.
     fn joined(&mut self, join: Join, items: Vec<Expr>) -> (Vec<Expr>, Type) {
+        if items.iter().any(|e| matches!(self.shallow(&e.ty), Type::Var(_))) {
+            self.solve();
+        }
         let types: Vec<Type> = items.iter().map(|e| self.shallow(&e.ty)).filter(|t| *t != Type::Never).collect();
         if join.discard {
             let ty = if types.is_empty() && !items.is_empty() { Type::Never } else { Type::Unit };
@@ -595,6 +724,14 @@ impl Cx<'_> {
             }
             return self.wrapped(A::Name(name.into()), count, hint, span);
         }
+        if let Some(&index) = self.externs.get(name) {
+            let what = self.foreign[index as usize].what.clone();
+            if what.params.contains(&tanda_core::CType::Out) {
+                self.error("C030", span, format!("{name} writes into its argument, so it can only be called, as {name}(...)"));
+                return bad(span);
+            }
+            return self.wrapped(A::Name(name.into()), what.params.len(), hint, span);
+        }
         if name == "None" {
             return ex(ExprKind::Variant(0, vec![]), option(self.fresh()), span);
         }
@@ -611,8 +748,9 @@ impl Cx<'_> {
     fn no_name(&mut self, name: &str, span: Span) {
         let mut names: Vec<String> = self.f.frames.iter().flat_map(|f| f.locals.iter().map(|l| l.name.clone())).collect();
         names.extend(self.const_names());
-        names.extend(self.funcs.keys().map(|n| n.to_string()));
+        names.extend(self.funcs.keys().chain(self.externs.keys()).map(|n| n.to_string()));
         names.extend(tanda_core::builtins::ALL.iter().map(|b| b.name.to_string()).filter(|n| !n.contains('.') && !is_mathematics(name)));
+        names.retain(|other| mistaken(name, other));
         names.sort();
         names.dedup();
         if let Some(full) = self.variant_path(name) {
@@ -623,6 +761,7 @@ impl Cx<'_> {
             return;
         }
         let hint = match name {
+            "null" | "nullptr" | "NULL" if !self.externs.is_empty() => "the null of a library is Ptr::NULL",
             "null" | "nil" | "undefined" | "NULL" => "there is no null, what may be missing is an Option: None",
             "self" | "this" => "there are no methods in structs: write a function, x.f(y) calls f(x, y)",
             _ if self.names_type(name) => "this is a type and not a value",
@@ -653,6 +792,7 @@ impl Cx<'_> {
             (Some(Type::Float), "MAX") => Some((Value::Float(f64::MAX), Type::Float)),
             (Some(Type::Float), "MIN") => Some((Value::Float(f64::MIN), Type::Float)),
             (Some(Type::Float), "INFINITY") => Some((Value::Float(f64::INFINITY), Type::Float)),
+            (Some(Type::Ptr), "NULL") => Some((Value::Ptr(0), Type::Ptr)),
             _ => None,
         };
         if let Some((value, ty)) = constant {
@@ -955,6 +1095,9 @@ impl Cx<'_> {
             }
             (Type::Result(t, _), u) | (u, Type::Result(t, _)) if **t == *u => ": take the value out of the Result with ? or .or(...)",
             (Type::Tuple(_), _) | (_, Type::Tuple(_)) if a != b => ": take the parts of the pair, as in (k, v)",
+            (Type::Bytes, Type::Str | Type::List(_)) | (Type::Str | Type::List(_), Type::Bytes) if op == BinOp::Add => {
+                ": write .bytes() after the other one"
+            }
             (Type::Str, _) | (_, Type::Str) if op == BinOp::Add => ": write f\"{a}{b}\", or str(...) around the other",
             (Type::Str, Type::Int) | (Type::Int, Type::Str) => ": write .int() after the text, or str(...) around the number",
             (Type::List(t), u) if op == BinOp::Add && **t == *u => ": write [...] around the item",
@@ -985,7 +1128,7 @@ impl Cx<'_> {
                 return build(l, r, a);
             }
             if op == BinOp::Add {
-                if a == Type::Str && b == Type::Str {
+                if a == b && matches!(a, Type::Str | Type::Bytes) {
                     return build(l, r, a);
                 }
                 let listed = |t: &Type| matches!(t, Type::List(_) | Type::Range);
@@ -1247,7 +1390,7 @@ impl Cx<'_> {
             return bad(span);
         }
         // `slots` is the number of the frame until `settle` knows how many slots it has.
-        let lambda = Lambda { params: params.len() as u32, captures, slots: id as u32, body: value };
+        let lambda = Lambda { params: params.len() as u32, captures, slots: id as u32, body: value, slot_names: vec![] };
         ex(ExprKind::Lambda(Arc::new(lambda)), Type::Fn(own, Box::new(ret)), span)
     }
 
@@ -1356,6 +1499,34 @@ impl Cx<'_> {
         ex(ExprKind::Assign { place: spot.place(), op, value: Box::new(value) }, Type::Unit, span)
     }
 
+    /// The place that a function of a library writes into. `lent` has the variables that this call already writes into.
+    pub fn lent(&mut self, e: &ast::Expr, func: &str, lent: &mut Vec<u32>) -> Option<Place> {
+        let spot = if is_place(e) { self.spot(e) } else { None };
+        let Some(spot) = spot else {
+            match &e.kind {
+                A::Name(name) if !self.is_constant(name) => self.no_name(name, e.span),
+                _ => self.error("C030", e.span, format!("{func} writes into this, and it is only a value: put it in a let mut first")),
+            }
+            return None;
+        };
+        if let Some(problem) = spot.problem {
+            self.problem(problem);
+            return None;
+        }
+        if !self.unify(&spot.ty, &Type::Bytes) {
+            let ty = self.full(&spot.ty);
+            self.error("C023", e.span, format!("{func} writes into this: expected a variable of type Bytes, found {ty}"));
+            return None;
+        }
+        if lent.contains(&spot.slot) {
+            let msg = format!("{func} writes into this variable twice in one call: use two variables");
+            self.error("C030", e.span, msg);
+            return None;
+        }
+        lent.push(spot.slot);
+        Some(spot.place())
+    }
+
     /// The right side of `x += value`, as the type of x.
     fn stepped(&mut self, op: BinOp, ty: &Type, value: Expr, span: Span) -> Expr {
         let have = self.known(&value.ty);
@@ -1374,7 +1545,7 @@ impl Cx<'_> {
         }
         let works = match ty {
             Type::Int | Type::Float => true,
-            Type::Str | Type::List(_) => op == BinOp::Add,
+            Type::Str | Type::Bytes | Type::List(_) => op == BinOp::Add,
             _ => false,
         };
         if !works {
@@ -1435,6 +1606,15 @@ impl Cx<'_> {
             touch.uses.push(use_)
         }
     }
+}
+
+/// Runs `e`, and then leaves a loop.
+fn after(e: Expr, leaves: Expr) -> Expr {
+    if let ExprKind::Const(_) = e.kind {
+        return leaves;
+    }
+    let span = leaves.span;
+    ex(ExprKind::Block { items: vec![e, leaves], value: true }, Type::Never, span)
 }
 
 /// Evaluating it does nothing, fails never and does not depend on when.

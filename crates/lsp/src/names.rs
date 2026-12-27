@@ -12,6 +12,8 @@ pub enum Kind {
     },
     Param,
     Func(usize),
+    /// Of a library
+    Extern(usize),
     Const(usize),
     Struct(usize),
     Enum(usize),
@@ -170,6 +172,10 @@ impl<'a> Resolver<'a> {
             let def = self.def(Kind::Func(i), &f.name);
             self.top.entry(&f.name.text).or_insert(def);
         }
+        for (i, f) in p.externs.iter().enumerate() {
+            let def = self.def(Kind::Extern(i), &f.name);
+            self.top.entry(&f.name.text).or_insert(def);
+        }
         for (i, c) in p.consts.iter().enumerate() {
             let def = self.def(Kind::Const(i), &c.name);
             self.top.entry(&c.name.text).or_insert(def);
@@ -191,6 +197,7 @@ impl<'a> Resolver<'a> {
         for (i, f) in p.funcs.iter().enumerate() {
             self.piece = Piece::Func(i);
             self.scopes = vec![vec![]];
+            f.defaults.iter().for_each(|e| self.expr(e));
             for (name, ty) in &f.params {
                 self.ty(ty);
                 let pat = Pat { kind: PatKind::Bind(name.text.clone()), span: name.span };
@@ -233,7 +240,7 @@ impl<'a> Resolver<'a> {
         self.pat(pat, kind, seen, false);
     }
 
-    /// The pattern of a `match` or an `if let`, which may fit only some values
+    /// The pattern of a `match`, an `if let` or a `while let`, which may fit only some values
     fn choose(&mut self, pat: &Pat, seen: Span, value: Span) {
         self.out.bound.push(Bound { pat: pat.clone(), from: From::Value(value) });
         self.pat(pat, Kind::Local { mutable: false }, seen, true);
@@ -364,8 +371,8 @@ impl<'a> Resolver<'a> {
             | ExprKind::Int(_)
             | ExprKind::Float(_)
             | ExprKind::Str(_)
-            | ExprKind::Break
-            | ExprKind::Continue
+            | ExprKind::Break(_, None)
+            | ExprKind::Continue(_)
             | ExprKind::Return(None) => {}
             ExprKind::Name(text) => {
                 if let Some(def) = self.local(text).or_else(|| self.top.get(text.as_str()).copied()) {
@@ -443,6 +450,7 @@ impl<'a> Resolver<'a> {
                 self.ask(name, Of::Value(of.span), Short::No);
             }
             ExprKind::Block(b) | ExprKind::Loop(b) | ExprKind::Try(b) => self.block(b),
+            ExprKind::Label(_, e) | ExprKind::Break(_, Some(e)) => self.expr(e),
             ExprKind::If { cond, then, other } => {
                 self.expr(cond);
                 self.block(then);
@@ -470,6 +478,13 @@ impl<'a> Resolver<'a> {
             ExprKind::While { cond, body } => {
                 self.expr(cond);
                 self.block(body);
+            }
+            ExprKind::WhileLet { pat, value, body } => {
+                self.expr(value);
+                self.scopes.push(vec![]);
+                self.choose(pat, body.span, value.span);
+                self.block(body);
+                self.scopes.pop();
             }
             ExprKind::For { pat, iter, body } => {
                 self.expr(iter);
@@ -508,6 +523,7 @@ pub fn prefix(ty: &Type) -> &'static str {
         Type::Map(..) => "map",
         Type::Option(_) => "option",
         Type::Result(..) => "result",
+        Type::Open(kind) => kind.word(),
         _ => "",
     }
 }
@@ -525,7 +541,11 @@ pub fn method_of(ty: &Type, name: &str, args: Option<usize>) -> Option<&'static 
         find(prefix, name).or_else(|| others.find_map(|(_, same)| find(prefix, same)))
     };
     let own = same(prefix(ty)).filter(|_| !prefix(ty).is_empty());
-    own.or_else(|| if *ty == Type::Int { same("float") } else { None })
+    own.or_else(|| match ty {
+        Type::Int => same("float"),
+        Type::Open(_) => same(tanda_core::open::SHARED),
+        _ => None,
+    })
 }
 
 impl Names {
@@ -534,7 +554,9 @@ impl Names {
         let mut out = vec![];
         for ask in self.asks.iter().filter(|a| only.is_none_or(|p| p == a.piece)) {
             let types = types(ask.piece);
-            let function = || self.defs.iter().position(|d| matches!(d.kind, Kind::Func(_) | Kind::Const(_)) && d.name == ask.name.text);
+            let function = || {
+                self.defs.iter().position(|d| matches!(d.kind, Kind::Func(_) | Kind::Extern(_) | Kind::Const(_)) && d.name == ask.name.text)
+            };
             let def = match ask.of {
                 Of::Value(span) => types.of(span).and_then(|t| self.field_of(t, &ask.name.text)),
                 Of::Record(span) => types.of(span).and_then(|t| self.field_of(t, &ask.name.text)),

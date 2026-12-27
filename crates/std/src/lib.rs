@@ -4,9 +4,11 @@
 //! kind is reported as an error of the language itself and never as a panic.
 use std::collections::HashMap;
 use std::sync::OnceLock;
-use tanda_core::{Error, Type, Value};
+use tanda_core::{builtins, Error, Type, Value};
 
 mod basic;
+mod binary;
+mod bits;
 mod bytes;
 mod csv;
 pub mod floats;
@@ -16,11 +18,13 @@ mod lists;
 mod maps;
 mod read;
 mod regexes;
+mod scan;
 mod show;
 mod strings;
 #[cfg(test)]
 mod tests;
 mod toml;
+mod web;
 mod yaml;
 
 pub use basic::compare;
@@ -48,13 +52,27 @@ pub fn lookup(name: &str) -> Option<Lib> {
 type Table = &'static [(&'static str, Lib)];
 
 fn tables() -> impl Iterator<Item = &'static (&'static str, Lib)> {
-    [basic::TABLE, strings::TABLE, bytes::TABLE, regexes::TABLE, read::TABLE, show::TABLE, lists::TABLE, maps::TABLE].into_iter().flatten()
+    [
+        basic::TABLE,
+        bits::TABLE,
+        strings::TABLE,
+        bytes::TABLE,
+        binary::TABLE,
+        regexes::TABLE,
+        read::TABLE,
+        show::TABLE,
+        lists::TABLE,
+        maps::TABLE,
+        web::TABLE,
+    ]
+    .into_iter()
+    .flatten()
 }
 
 /// The largest text or data that a builtin makes.
 const MAX_BYTES: usize = if cfg!(test) { 4 << 20 } else { 256 << 20 };
-/// The most values that a builtin puts in one list.
-const MAX_ITEMS: usize = 10_000_000;
+/// The most values that a builtin puts in one list or map, at any depth.
+pub const MAX_ITEMS: usize = if cfg!(test) { 1_000_000 } else { 10_000_000 };
 
 type Res = Result<Value, Error>;
 
@@ -78,10 +96,12 @@ fn count(items: usize) -> Result<(), Error> {
     Ok(())
 }
 
-/// Makes a list from an iterator whose length is not known.
-fn collect(items: impl Iterator<Item = Value>) -> Res {
+/// Makes a list from an iterator whose length is not known, for the builtin with this name.
+fn collect(name: &str, items: impl Iterator<Item = Value>) -> Res {
     let list: Vec<Value> = items.take(MAX_ITEMS + 1).collect();
-    count(list.len())?;
+    if list.len() > MAX_ITEMS {
+        return Err(builtins::too_many(name, MAX_ITEMS));
+    }
     Ok(Value::list(list))
 }
 
@@ -94,6 +114,8 @@ fn kind(value: &Value) -> &'static str {
         Value::Float(_) => "Float",
         Value::Str(_) => "Str",
         Value::Bytes(_) => "Bytes",
+        Value::Ptr(_) => "a Ptr",
+        Value::Open(kind, _) => kind.name(),
         Value::Range(..) => "a range",
         Value::List(_) => "a list",
         Value::Map(_) => "a map",

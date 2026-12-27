@@ -16,12 +16,15 @@ text ──syntax──> ast ──check──> hir ──vm──> value ──
 | Where | Owns this decision |
 |---|---|
 | `SPEC.md` | What the language is. For people and agents who change it |
-| `crates/core` | What the parts share: tree of the parser (`ast.rs`), tree of the checker (`hir.rs`), types, values, the table of all builtins (`builtins.rs`), messages (`diag.rs`), codes of errors while running and the trait `Host` (`host.rs`) |
+| `crates/core` | What the parts share: tree of the parser (`ast.rs`), tree of the checker (`hir.rs`), types, values, the table of all builtins (`builtins.rs`), messages (`diag.rs`), the files of one program (`sources.rs`), codes of errors while running and the trait `Host` (`host.rs`) |
 | `crates/syntax` | What a text means as a tree, and which habits from Rust and Python are accepted (`habits.rs`). Codes `P...` |
 | `crates/check` | Names, types, effects, constants, whether a `match` is complete, and the repairs. Codes `C...`. What it lets through cannot mix up types |
 | `crates/vm` | How a checked program runs: `compile.rs` makes instructions with registers, `exec.rs` runs them. Limits of time, depth and size |
 | `crates/std` | Builtins that need only their arguments: text, numbers, JSON, CSV, YAML, TOML, lists, maps. How a value becomes text |
-| `crates/host` | Files, programs, HTTP, variables: what is allowed, changes that wait until the end, the journal, `undo` |
+| `crates/host` | Files, programs, HTTP, sockets, variables: what is allowed, changes that wait until the end, the journal, `undo` |
+| `crates/ffi` | Calls functions of libraries of the system: finds them, turns values into words of the processor and makes the call. The only place for `unsafe` code of libraries |
+| `crates/window` | A window, keys and mouse, and drawing in 2D, for Windows and X11. It knows nothing of the language, and no builtin uses it yet. `win32.rs` is the only place for `unsafe` code of windows |
+| `crates/ui` | Controls for forms, drawn on a canvas of `window`: button, checkbox, choice, text field, slider, list, progress bar, panel, and rows and columns to place them. The program calls each one in each frame. It knows nothing of the language, and no builtin uses it yet. [docs/decisions/020-controls.md](docs/decisions/020-controls.md) |
 | `crates/embed` | Tanda inside of a program in Rust: load once, call many times with values, and what may come in from outside. [docs/embedding.md](docs/embedding.md) |
 | `crates/ir` | What a program is between the checker and the code of the processor. [docs/ir.md](docs/ir.md) is the contract of native code |
 | `crates/lower` | From the tree of the checker to the IR: order, references, steps, places of errors. Its tests compare each program with the interpreter |
@@ -29,6 +32,11 @@ text ──syntax──> ast ──check──> hir ──vm──> value ──
 | `crates/layout` | How a value of each type lies in memory, for the compiler to native code and its runtime |
 | `crates/rt` | The runtime of native code: every function in the table of `crates/ir/src/abi.rs`, blocks of memory, limits, errors |
 | `crates/native` | Runs a program as code of the processor: `lower`, `x64` and `rt` together, memory for code, enough stack. `tanda --native FILE`, not in the help yet |
+| `crates/lsp` | The language server, `tanda lsp`. It reads only what the editor sends |
+| `crates/ide` | The engine of the IDE, and `tanda ide-server`: files, runs, permissions, terminals, the language server. `lib.rs` says which module does what. [docs/ide-host.md](docs/ide-host.md) is its contract with the screen |
+| `editors/` | The extension for VS Code, in `ide/ui` the screen of the IDE with a fake host for its tests, and in `ide/app` its window for Windows and Linux |
+| `crates/web` | What the bytes of the web mean: requests and answers of HTTP/1.1, routes, forms, cookies, and WebSocket. It knows no socket and nothing of the language |
+| `crates/image` | Pictures from the bytes of a file and back: PNG as RGBA, with inflate and deflate of its own (`flate.rs`). It knows nothing of the language, of windows or of the disk, and needs no other crate. [docs/decisions/021-pictures.md](docs/decisions/021-pictures.md) |
 | `crates/cli` | The options, one run from start to end (`run.rs`), what is shown (`output.rs`), MCP (`mcp.rs`, `tools.rs`, `tool.txt`) |
 | `GUIDE.md` | What an agent needs to write programs. `tanda guide` prints it. Every word is paid for in each conversation: at most 9,000 characters |
 | `bench/agents` | Does an agent need fewer tokens with it? Tasks, runner and report |
@@ -39,7 +47,7 @@ text ──syntax──> ast ──check──> hir ──vm──> value ──
 
 Native code is being built: [docs/native-status.md](docs/native-status.md) says what is done, who has what, and what is free.
 
-`syntax`, `check`, `vm`, `std` and `host` never call each other except through `core`, with two exceptions: `check` and `vm` use `std`. Only `cli` knows all of them; `embed` puts together the same without `host`.
+`syntax`, `check`, `vm`, `std` and `host` never call each other except through `core`, with three exceptions: `check` and `vm` use `std`, and `host` uses `ffi`. Only `cli` and `ide` know all of them; `embed` puts together the same without `host`.
 The first lines of each source file say what it is for; read them before you search.
 
 ## Build and test
@@ -47,7 +55,7 @@ The first lines of each source file say what it is for; read them before you sea
 You need stable Rust, Python 3.11 or newer for the benchmarks, and Node (version in `site/.nvmrc`) for the website.
 
 ```sh
-cargo test -p tanda-syntax                          # one part: also -check, -vm, -std, -host, -embed, -core, -cli
+cargo test -p tanda-syntax                          # one part: also -check, -vm, -std, -host, -embed, -lsp, -ide, -core, -cli
 cargo test -p tanda-check --test refuses            # one file of tests
 cargo test -p tanda-cli cases                       # programs and exactly what the command answers
 cargo run -q -p tanda-cli -- -e '[3, 1].sort()'     # try a program

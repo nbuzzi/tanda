@@ -144,7 +144,7 @@ impl<'e> Lower<'e> {
 
     pub fn assign(&mut self, place: &'e Place, op: Option<BinOp>, value: &'e Expr) -> Option<()> {
         let mark = self.held.len();
-        let joins = op == Some(BinOp::Add) && matches!(value.ty, Type::Str | Type::List(_));
+        let joins = op == Some(BinOp::Add) && matches!(value.ty, Type::Str | Type::Bytes | Type::List(_));
         if place.path.is_empty() {
             let slot = self.slot(place.slot);
             if joins {
@@ -182,7 +182,7 @@ impl<'e> Lower<'e> {
         let ready = self.held.len();
         let new = if parts.len() > 1 {
             let ty = self.id(&value.ty);
-            if value.ty == Type::Str {
+            if matches!(value.ty, Type::Str | Type::Bytes) {
                 let pieces = self.pieces(&parts, Some(place.slot))?;
                 vec![self.join(&pieces, 2)]
             } else {
@@ -232,7 +232,7 @@ impl<'e> Lower<'e> {
         }
         match (op, &value.ty) {
             // The place has nothing meanwhile, so what grows there is not copied.
-            (Some(BinOp::Add), Type::Str | Type::List(_)) => self.extend(&mut spot, new[0]),
+            (Some(BinOp::Add), Type::Str | Type::Bytes | Type::List(_)) => self.extend(&mut spot, new[0]),
             (Some(op), _) => {
                 let old = self.spot_values(&mut spot)[0];
                 let v = self.arithmetic(op, old, new[0], None)?;
@@ -570,7 +570,7 @@ impl<'e> Lower<'e> {
         let old = self.read(spot, 0);
         let null = self.b.zero(Kind::Ptr);
         self.put(spot, 0, null);
-        let name = if self.type_of(spot.ty) == Type::Str { "text_add" } else { "list_extend" };
+        let name = if matches!(self.type_of(spot.ty), Type::Str | Type::Bytes) { "text_add" } else { "list_extend" };
         let site = self.site();
         let out = self.rt(name, vec![old, other, site], &[]);
         self.ok(out[0]);
@@ -581,7 +581,7 @@ impl<'e> Lower<'e> {
 
     /// Adds parts at the end of the text or list in a variable, after all of them have run. Each one costs its weight.
     pub fn append(&mut self, var: Var, id: u32, parts: &[&'e Expr], avoid: Option<u32>) -> Option<()> {
-        if self.type_of(id) == Type::Str {
+        if matches!(self.type_of(id), Type::Str | Type::Bytes) {
             if let Some(done) = self.append_text(Slot { ty: id, first: var }, parts, avoid) {
                 return done;
             }
@@ -648,7 +648,7 @@ impl<'e> Lower<'e> {
         let id = self.id(&e.ty);
         let grows = matches!(parts[0].kind, ExprKind::Local(slot) if self.scope.info.takes(parts[0], slot));
         let mark = self.held.len();
-        if e.ty == Type::Str && !grows {
+        if matches!(e.ty, Type::Str | Type::Bytes) && !grows {
             let pieces = self.pieces(&parts, None)?;
             let out = self.join(&pieces, 0);
             self.give_back(mark);
@@ -676,7 +676,7 @@ fn chain(e: &Expr) -> Vec<&Expr> {
     let mut todo = vec![e];
     while let Some(e) = todo.pop() {
         match &e.kind {
-            ExprKind::Binary(BinOp::Add, a, b) if matches!(e.ty, Type::Str | Type::List(_)) => todo.extend([&**b, &**a]),
+            ExprKind::Binary(BinOp::Add, a, b) if matches!(e.ty, Type::Str | Type::Bytes | Type::List(_)) => todo.extend([&**b, &**a]),
             _ => parts.push(e),
         }
     }

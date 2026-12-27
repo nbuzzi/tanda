@@ -17,10 +17,13 @@ pub const TABLE: Table = &[
     (
         "str.find_all",
         Lib::Pure(|a, _| {
-            collect(compiled(string(a, 1)?)?.find_iter(string(a, 0)?).map(|m| {
-                clock::work(1);
-                Value::str(m.as_str())
-            }))
+            collect(
+                "str.find_all",
+                compiled(string(a, 1)?)?.find_iter(string(a, 0)?).map(|m| {
+                    clock::work(1);
+                    Value::str(m.as_str())
+                }),
+            )
         }),
     ),
     ("str.replace_re", Lib::Pure(|a, _| replace(string(a, 0)?, string(a, 1)?, string(a, 2)?))),

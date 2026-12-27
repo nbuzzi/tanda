@@ -1,5 +1,7 @@
 //! Open types, how two types become one, what is converted, and the names that can be seen at a place.
+use crate::expr::Join;
 use crate::settle::{Job, Pending};
+use crate::waiting::Waiting;
 use crate::wants::Want;
 use crate::Cx;
 use std::sync::Arc;
@@ -49,9 +51,25 @@ pub struct Frame {
     pub locals: Vec<Local>,
     /// Slots of the frame outside
     pub captures: Vec<u32>,
-    /// One for each loop around: does it have a `break`
-    pub loops: Vec<bool>,
+    /// The loops around, from the outermost one
+    pub loops: Vec<Loop>,
     pub tries: u32,
+}
+
+#[derive(Default)]
+pub struct Loop {
+    /// Without its quote
+    pub label: Option<String>,
+    /// It stands around the value of a `while let`, which a program sees as outside of the loop.
+    pub hidden: bool,
+    /// `for`, `while` or `loop`
+    pub word: &'static str,
+    /// It has a `break`.
+    pub stops: bool,
+    /// Of a `loop`: how the values of each `break` become one
+    pub join: Option<Join>,
+    /// Those values, when somebody uses them: the hole where the `break` goes, the value, and how many loops it leaves before
+    pub values: Vec<(u32, Expr, u32)>,
 }
 
 /// A name that was found.
@@ -65,6 +83,8 @@ pub struct Found {
 pub struct Touch {
     pub uses: Vec<crate::effects::Use>,
     pub calls: Vec<u32>,
+    /// What a function given to `par_map` calls, and where that `par_map` is
+    pub several: Vec<(u32, Span)>,
     pub contract_uses: Vec<crate::effects::Use>,
     pub contract_calls: Vec<(u32, Span)>,
     pub contract: bool,
@@ -81,11 +101,13 @@ pub struct Fun {
     pub at: usize,
     /// By frame
     pub slots: Vec<u32>,
+    /// Recorded slot declarations per frame: (slot, name, ty, span)
+    pub recorded: Vec<Vec<(u32, String, Type, Span)>>,
     pub rets: Vec<Type>,
     pub params: Vec<u32>,
     pub captured: Vec<u32>,
     pub kinds: Vec<Kind>,
-    pub pending: Vec<Pending>,
+    pub pending: Waiting,
     pub holes: Vec<Option<Expr>>,
     pub wants: Vec<(Want, Type, Span)>,
     /// What stands after `:` in the holes of f-strings, with the type of its value
@@ -127,8 +149,9 @@ pub fn plain_type(name: &str) -> Option<Type> {
         "Bool" | "bool" => Type::Bool,
         "Bytes" => Type::Bytes,
         "Json" => Type::Json,
+        "Ptr" => Type::Ptr,
         "Range" => Type::Range,
-        _ => return None,
+        _ => return tanda_core::open::Kind::of(name).map(Type::Open),
     })
 }
 
@@ -262,6 +285,9 @@ impl Cx<'_> {
     }
 
     fn set(&mut self, var: u32, to: Var) {
+        let has_default = |v: &Type| matches!(v, Type::Var(v) if self.f.vars[*v as usize].default.is_some());
+        let given = to.to.as_ref().is_some_and(has_default);
+        self.f.pending.changed(var, &self.f.vars[var as usize], &to, given);
         let old = std::mem::replace(&mut self.f.vars[var as usize], to);
         self.f.trail.push((var, old));
     }
@@ -269,6 +295,19 @@ impl Cx<'_> {
     pub fn fill(&mut self, var: u32, ty: Type) {
         let default = self.f.vars[var as usize].default.clone();
         self.set(var, Var { to: Some(ty), default });
+    }
+
+    /// Lets every open type that became another point right at the last one, so that long chains are walked once and not from each of their
+    /// links. Nothing that was changed before can be taken back after this.
+    pub fn shorten(&mut self) {
+        for first in 0..self.f.vars.len() as u32 {
+            let end = self.shallow(&Type::Var(first));
+            let mut var = first;
+            while let Some(Type::Var(next)) = self.f.vars[var as usize].to {
+                self.f.vars[var as usize].to = Some(end.clone());
+                var = next;
+            }
+        }
     }
 
     pub fn set_default(&mut self, var: u32, ty: Type) {
@@ -283,6 +322,7 @@ impl Cx<'_> {
     pub fn back(&mut self, mark: usize) {
         while self.f.trail.len() > mark {
             if let Some((var, old)) = self.f.trail.pop() {
+                self.f.pending.undone(&self.f.vars[var as usize]);
                 self.f.vars[var as usize] = old;
             }
         }
@@ -307,8 +347,13 @@ impl Cx<'_> {
 
     /// Makes an expression fit where `want` is expected, or reports that it does not.
     pub fn coerce(&mut self, e: Expr, want: &Type) -> Expr {
-        let (have, want) = (self.shallow(&e.ty), self.shallow(want));
+        let (mut have, want) = (self.shallow(&e.ty), self.shallow(want));
         let span = e.span;
+        // What waits may know the type, and then the value can be converted.
+        if matches!((&have, &want), (Type::Var(_), Type::Float | Type::Json)) {
+            self.solve();
+            have = self.shallow(&have);
+        }
         match (&have, &want) {
             (Type::Never, _) | (_, Type::Never) => return e,
             (Type::Var(_), _) | (_, Type::Var(_)) => {}
@@ -429,8 +474,10 @@ impl Cx<'_> {
             (Type::List(t), Type::Str) if **t == Type::Str => say("use .join(\"\\n\")"),
             (Type::Record(s), Type::Str) if s.index("path").is_some() => after(".path"),
             (Type::List(_) | Type::Map(..) | Type::Record(_) | Type::Tuple(_), Type::Str) => say("use str(...) or .to_json()"),
+            (Type::Int | Type::Option(_), Type::Ptr) => ("null is Ptr::NULL, and other addresses only come from a library".into(), None),
             (Type::Bytes, Type::Str) => after(".text()"),
             (Type::Str, Type::Bytes) => after(".bytes()"),
+            (Type::List(t), Type::Bytes) if **t == Type::Int => after(".bytes()"),
             (Type::Unit, _) => say("this has no value"),
             (Type::Record(a), Type::Record(b)) => (difference(a, b), None),
             (Type::List(a), Type::List(b)) | (Type::Option(a), Type::Option(b)) => match (&**a, &**b) {
@@ -471,6 +518,7 @@ impl Cx<'_> {
     pub fn enter(&mut self, kind: Kind, ret: Type) {
         let id = self.f.slots.len();
         self.f.slots.push(0);
+        self.f.recorded.push(vec![]);
         self.f.rets.push(ret);
         self.f.params.push(0);
         self.f.captured.push(0);
@@ -511,11 +559,19 @@ impl Cx<'_> {
 
     pub fn bind(&mut self, name: &str, ty: Type, mutable: bool, span: Span) -> u32 {
         let slot = self.slot();
+        if !name.is_empty() {
+            let at = self.f.at;
+            self.f.recorded[at].push((slot, name.to_string(), ty.clone(), span));
+        }
         self.frame().locals.push(Local { name: name.to_string(), slot, ty, mutable, span, param_of: None, item: false });
         slot
     }
 
     pub fn bind_at(&mut self, name: &str, ty: Type, slot: u32) {
+        if !name.is_empty() {
+            let at = self.f.at;
+            self.f.recorded[at].push((slot, name.to_string(), ty.clone(), Span::default()));
+        }
         self.frame().locals.push(Local {
             name: name.to_string(),
             slot,
@@ -564,7 +620,7 @@ impl Cx<'_> {
     pub fn later(&mut self, job: Job, ty: Type, span: Span) -> Expr {
         let hole = self.f.holes.len();
         self.f.holes.push(None);
-        self.f.pending.push(Pending { hole, ty: ty.clone(), job, span, at: self.f.at });
+        self.f.pending.add(Pending { hole, ty: ty.clone(), job, span, at: self.f.at });
         ex(ExprKind::Local(HOLE | hole as u32), ty, span)
     }
 }

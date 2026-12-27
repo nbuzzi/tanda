@@ -4,8 +4,8 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use tanda_core::builtins::{Run, ALL};
 use tanda_core::types::{signature, EnumType, Shape};
-use tanda_core::value::{Key, Seen, MAX_LEVELS};
-use tanda_core::{clock, Change, Error, Host, Need, Type, Value};
+use tanda_core::value::{too_deep, Key, Seen, MAX_LEVELS};
+use tanda_core::{clock, CType, Change, Error, Extern, Host, Need, Type, Value};
 use tanda_vm::Limits;
 
 /// The structs and enums in the signatures of a program
@@ -88,10 +88,10 @@ impl Wrong {
 
 /// Does this value fit this type? Goes as deep as the type, and through Json data as deep as it may be. It ends with `limits.seconds` too.
 pub fn check(value: &Value, ty: &Type, names: &Names, limits: &Limits) -> Result<(), Wrong> {
-    let until = Instant::now().checked_add(Duration::from_secs(limits.seconds));
+    let until = limits.seconds.and_then(|seconds| Instant::now().checked_add(Duration::from_secs(seconds)));
     let mut checker = Checker { names, limits, left: MAX_LEVELS, fits: Seen::default(), json: Seen::default(), same: HashMap::new() };
     let end = clock::within(until, || checker.check(value, ty));
-    end.unwrap_or_else(|clock::Over| Err(Wrong::limit(format!("it took more than {} s to look at it", limits.seconds))))
+    end.unwrap_or_else(|clock::Over| Err(Wrong::limit(format!("it took more than {} s to look at it", limits.seconds.unwrap_or(0)))))
 }
 
 struct Checker<'l> {
@@ -150,7 +150,10 @@ impl Checker<'_> {
             | (Value::Str(_), Type::Str)
             | (Value::Bytes(_), Type::Bytes)
             | (Value::Range(..), Type::Range)
+            | (Value::Ptr(_), Type::Ptr)
             | (Value::None, Type::Option(_)) => Ok(()),
+            // The host looks up what it refers to, and knows its own only.
+            (Value::Open(kind, _), Type::Open(of)) if kind == of => Ok(()),
             (Value::List(items), Type::List(ty)) => {
                 clock::values(items.len());
                 for (i, value) in items.iter().enumerate() {
@@ -205,7 +208,7 @@ impl Checker<'_> {
     /// Is it Json data that a program could have? Gives its levels.
     fn data(&mut self, value: &Value) -> Result<usize, Wrong> {
         size(value, self.limits)?;
-        let deep = || Wrong::limit(format!("data nested more than {MAX_LEVELS} levels"));
+        let deep = || Wrong { code: "R004", path: String::new(), msg: too_deep() };
         match value {
             Value::Null | Value::Bool(_) | Value::Int(_) | Value::Str(_) => return Ok(0),
             Value::Float(x) if x.is_finite() => return Ok(0),
@@ -317,6 +320,8 @@ fn kind(value: &Value) -> &'static str {
         Value::Float(_) => "Float",
         Value::Str(_) => "Str",
         Value::Bytes(_) => "Bytes",
+        Value::Ptr(_) => "a Ptr",
+        Value::Open(kind, _) => kind.name(),
         Value::Range(..) => "a range",
         Value::List(_) => "a list",
         Value::Map(_) => "a map",
@@ -352,6 +357,26 @@ impl Host for Checked<'_> {
             check(&value, ty, self.names, self.limits).map_err(|wrong| wrong.error(&format!("the answer of the host to {name}")))?;
         }
         Ok(value)
+    }
+    fn foreign(&self, function: &Extern, args: &mut [Value]) -> Result<Value, Error> {
+        let fits = |value: &Value, ty: &Type| {
+            let what = || format!("the answer of the host to {}", function.name);
+            check(value, ty, self.names, self.limits).map_err(|wrong| wrong.error(&what()))
+        };
+        let mut end = self.host.foreign(function, args);
+        if let Ok(value) = &end {
+            if let Err(error) = fits(value, &function.result.map_or(Type::Unit, CType::result)) {
+                end = Err(error);
+            }
+        }
+        // What it left in the place of the bytes goes back into a variable of the program, also after an error.
+        for (arg, _) in args.iter_mut().zip(&function.params).filter(|(_, ty)| **ty == CType::Out) {
+            if let Err(error) = fits(arg, &Type::Bytes) {
+                *arg = Value::Bytes(Arc::default());
+                end = end.and(Err(error));
+            }
+        }
+        end
     }
     fn declare(&self, needs: &[Need]) -> Result<(), Error> {
         self.host.declare(needs)

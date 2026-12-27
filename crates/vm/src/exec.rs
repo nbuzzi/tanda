@@ -3,11 +3,12 @@ use crate::code::*;
 use crate::values::*;
 use crate::Limits;
 use std::fmt::Write;
-use std::mem::take;
+use std::mem::{forget, replace, take};
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::Arc;
 use std::time::Instant;
 use tanda_core::ast::BinOp;
-use tanda_core::builtins::Cost;
+use tanda_core::builtins::{self, Cost};
 use tanda_core::{clock, Host, Value};
 use tanda_std::Lib;
 
@@ -26,22 +27,74 @@ pub struct Vm<'a> {
     worker: bool,
     /// How many `par_map` may still run inside of each other. Each of them takes room on the stack of the thread.
     pub maps: usize,
+    /// It runs the function of a `par_map`
+    pub inside: bool,
     /// Steps until the next look at the clock
     left: u64,
     /// Steps that the limit allows after those
     rest: u64,
     /// A part of a chain of `+` was too much, and the parts of the chain from this one on are not counted yet.
     owes: bool,
+    /// Where the key was that a map was last asked for, for the instruction that puts a new value there right after
+    hint: usize,
     /// Behind the last instruction that may take long. When its time is over, this is all that is left to know where that was.
     at: usize,
     pub text: String,
+    /// Optional debugger watcher. Always `None` during normal runs.
+    /// Wrapped in a `Mutex` only so `&Vm` stays `Sync` for `parallel.rs`; accessed lock-free via `get_mut()`.
+    pub watch: Option<std::sync::Mutex<&'a mut (dyn Watch + Send)>>,
+    /// Last stop point hit in the current frame (for call stack display).
+    last_stop: Option<u32>,
+}
+
+/// What the debugger tells the VM to do after pausing at a stop point.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Next {
+    Go,
+    End,
+}
+
+/// One local variable visible at a debug stop point.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DebugVar {
+    pub name: String,
+    pub type_name: String,
+    pub value_text: String,
+}
+
+/// One call frame in the debug stack trace (innermost first).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DebugFrame {
+    pub fn_name: String,
+    pub line: usize,
+    pub column: usize,
+    pub vars: Vec<DebugVar>,
+}
+
+/// Snapshot passed to `Watch::stop`.
+#[derive(Debug, Clone)]
+pub struct DebugState {
+    pub stop: u32,
+    pub line: usize,
+    pub column: usize,
+    pub depth: usize,
+    pub frames: Vec<DebugFrame>,
+}
+
+/// Callback invoked at every `Op::Stop` instruction when debugging.
+pub trait Watch {
+    fn stop(&mut self, at: u32, state: &DebugState) -> Next;
 }
 
 struct Frame<'a> {
     proto: &'a Proto,
-    pc: usize,
+    /// The instruction after the call
+    next: *const Op,
     base: usize,
     d: R,
+    /// The register that gets the result owns no memory, and the function that was called cannot reach it
+    plain: bool,
+    last_stop: Option<u32>,
 }
 
 /// An open `try`
@@ -63,11 +116,15 @@ impl<'a> Vm<'a> {
             depth: 0,
             worker: false,
             maps: usize::MAX,
+            inside: false,
             left,
             rest: limits.steps - left,
             owes: false,
+            hint: usize::MAX,
             at: 1,
             text: String::new(),
+            watch: None,
+            last_stop: None,
         }
     }
 
@@ -77,8 +134,10 @@ impl<'a> Vm<'a> {
         self.maps = maps;
     }
 
+    /// Whether a `par_map` that begins now takes one item after the other: inside of another one it always does, also when that one has no
+    /// threads itself.
     pub fn is_alone(&self) -> bool {
-        self.worker
+        self.worker || self.inside
     }
 
     /// The steps that were counted so far. When the limit was passed, this is the limit.
@@ -90,14 +149,18 @@ impl<'a> Vm<'a> {
         let all = self.left + self.rest;
         self.left = all.min(LOOK);
         self.rest = all - self.left;
+        if self.limits.stop.as_ref().is_some_and(|stop| stop.load(Relaxed)) {
+            return Err(error("R009", "stopped".to_string()));
+        }
         if self.until.is_some_and(|until| Instant::now() >= until) {
             return Err(self.too_late());
         }
+        self.host.going()?;
         Ok(())
     }
 
     fn too_late(&self) -> Fault {
-        error("R009", format!("it took more than {} s", self.limits.seconds))
+        error("R009", format!("it took more than {} s", self.limits.seconds.unwrap_or(0)))
     }
 
     /// Runs something with this machine, and ends it also when the time is over inside of one instruction.
@@ -203,18 +266,19 @@ impl<'a> Vm<'a> {
         let code = self.code;
         let ops = &code.ops[..];
         let mut proto = &code.protos[func as usize];
-        let mut pc = proto.start;
+        // The next instruction. Its position in the code is only asked for when something goes wrong.
+        let mut next: *const Op = &ops[proto.start];
         let mut frames: Vec<Frame> = vec![];
         let room = self.limits.depth.saturating_sub(self.depth);
         let mut trys: Vec<Handler> = vec![];
         if stack.len() < base + proto.regs {
             stack.resize(base + proto.regs, Value::Unit);
         }
+        // How many registers there are, which the fast loop cannot ask while it holds on to its own.
+        let mut size = stack.len();
         let mut regs = &mut stack[base..base + proto.regs];
 
         loop {
-            // The inner loop only ends with an error, or by returning from the whole run. Everything in it is small, so that what it
-            // needs all the time stays in the registers of the processor. The rest is in `other`.
             let mut error: Fault = 'fail: {
                 macro_rules! ok {
                     ($e:expr) => {
@@ -254,31 +318,26 @@ impl<'a> Vm<'a> {
                         }
                     };
                 }
-                macro_rules! put {
-                    ($d:expr, $kind:ident, $x:expr) => {{
-                        let x = $x;
-                        // Most of the time the register had a value of this kind, and there is nothing to free.
-                        match &mut r!($d) {
-                            Value::$kind(old) => *old = x,
-                            other => *other = Value::$kind(x),
-                        }
-                    }};
-                }
-                macro_rules! ints {
-                    ($op:ident, $d:expr, $a:expr, $b:expr) => {{
-                        let (a, b) = (int!($a), $b);
-                        match int(BinOp::$op, a, b) {
-                            Some(x) => put!($d, Int, x),
-                            None => break 'fail no_int(BinOp::$op, a, b),
-                        }
-                    }};
-                }
-                macro_rules! floats {
-                    ($op:ident, $d:expr, $a:expr, $b:expr) => {
-                        put!($d, Float, float(BinOp::$op, float!($a), float!($b)))
+                macro_rules! go {
+                    ($to:expr) => {
+                        // SAFETY: `Code::verify` made sure that every jump stays inside of the code.
+                        next = unsafe { ops.as_ptr().add($to as usize) }
                     };
                 }
-                macro_rules! step {
+                macro_rules! jump {
+                    ($to:expr, $yes:expr) => {
+                        if $yes {
+                            go!($to);
+                        }
+                    };
+                }
+                /// The position behind the instruction that runs
+                macro_rules! pc {
+                    () => {
+                        (next as usize - ops.as_ptr() as usize) / size_of::<Op>()
+                    };
+                }
+                macro_rules! count {
                     () => {
                         if self.left == 0 {
                             ok!(self.more());
@@ -286,90 +345,351 @@ impl<'a> Vm<'a> {
                         self.left -= 1;
                     };
                 }
-                macro_rules! jump {
-                    ($to:expr, $yes:expr) => {
-                        if $yes {
-                            pc = $to as usize;
-                        }
-                    };
-                }
                 macro_rules! call {
                     ($callee:expr, $start:expr, $d:expr) => {
-                        step!();
+                        count!();
                         if frames.len() >= room {
                             break 'fail too_deep(self.limits.depth);
                         }
-                        frames.push(Frame { proto, pc, base, d: $d });
+                        frames.push(Frame { proto, next, base, d: $d, plain: false, last_stop: self.last_stop });
+                        self.last_stop = None;
                         base += $start as usize;
                         proto = $callee;
-                        pc = proto.start;
+                        next = &ops[proto.start];
                         if stack.len() < base + proto.regs {
                             grow(stack, base + proto.regs);
+                            size = stack.len();
                         }
                         regs = &mut stack[base..base + proto.regs];
                     };
                 }
 
                 loop {
-                    // SAFETY: `Code::verify` made sure that every jump stays inside, and that the last instruction does not go on.
-                    let op = unsafe { ops.get_unchecked(pc) };
-                    pc += 1;
+                    // The fast loop: what runs all the time in a loop over numbers, and nothing that calls a function, so that what
+                    // it needs stays in the registers of the processor. As soon as an instruction would have to free, copy or make a
+                    // value that owns memory, or meets anything rare, it leaves the loop before it has changed anything, and the
+                    // instruction runs again below.
+                    let op = 'rest: loop {
+                        // SAFETY: `Code::verify` made sure that every jump stays inside, and that the last instruction does not go on.
+                        let op = unsafe { &*next };
+                        next = unsafe { next.add(1) };
+                        macro_rules! put {
+                            ($d:expr, $kind:ident, $x:expr) => {{
+                                let x = $x;
+                                match &mut r!($d) {
+                                    Value::$kind(old) => *old = x,
+                                    other => {
+                                        rare();
+                                        if owns(other) {
+                                            break 'rest op;
+                                        }
+                                        // It owns nothing, so there is nothing to free.
+                                        forget(replace(other, Value::$kind(x)));
+                                    }
+                                }
+                            }};
+                        }
+                        macro_rules! ints {
+                            ($op:ident, $d:expr, $a:expr, $b:expr) => {{
+                                let (a, b) = (int!($a), $b);
+                                match int(BinOp::$op, a, b) {
+                                    Some(x) => put!($d, Int, x),
+                                    None => break 'fail no_int(BinOp::$op, a, b),
+                                }
+                            }};
+                        }
+                        macro_rules! floats {
+                            ($op:ident, $d:expr, $a:expr, $b:expr) => {
+                                put!($d, Float, float(BinOp::$op, float!($a), float!($b)))
+                            };
+                        }
+                        macro_rules! step {
+                            () => {
+                                if self.left == 0 {
+                                    break 'rest op;
+                                }
+                                self.left -= 1;
+                            };
+                        }
+                        match *op {
+                            Op::Copy(d, a) => match *at!(a) {
+                                Value::Int(x) => put!(d, Int, x),
+                                Value::Float(x) => put!(d, Float, x),
+                                Value::Bool(x) => put!(d, Bool, x),
+                                _ => break 'rest op,
+                            },
+                            Op::Move(d, a) => {
+                                if owns(at!(d)) {
+                                    break 'rest op;
+                                }
+                                let value = take_value(&mut r!(a));
+                                forget(replace(&mut r!(d), value));
+                            }
+                            Op::Clear(a) => {
+                                if owns(at!(a)) {
+                                    break 'rest op;
+                                }
+                            }
+                            Op::Const(d, k) => match code.consts[k as usize] {
+                                Value::Int(x) => put!(d, Int, x),
+                                Value::Float(x) => put!(d, Float, x),
+                                _ => break 'rest op,
+                            },
+                            Op::Int(d, k) => put!(d, Int, k as i64),
+                            Op::Bool(d, b) => put!(d, Bool, b),
+                            Op::AddInt(d, a, b) => ints!(Add, d, a, int!(b)),
+                            Op::SubInt(d, a, b) => ints!(Sub, d, a, int!(b)),
+                            Op::MulInt(d, a, b) => ints!(Mul, d, a, int!(b)),
+                            Op::DivInt(d, a, b) => ints!(Div, d, a, int!(b)),
+                            Op::RemInt(d, a, b) => ints!(Rem, d, a, int!(b)),
+                            Op::AddIntK(d, a, k) => match int!(a).checked_add(k as i64) {
+                                Some(x) => put!(d, Int, x),
+                                None if k < 0 => break 'fail no_int(BinOp::Sub, int!(a), -(k as i64)),
+                                None => break 'fail no_int(BinOp::Add, int!(a), k as i64),
+                            },
+                            Op::MulIntK(d, a, k) => ints!(Mul, d, a, k as i64),
+                            Op::DivIntK(d, a, k) => ints!(Div, d, a, k as i64),
+                            Op::RemIntK(d, a, k) => ints!(Rem, d, a, k as i64),
+                            Op::NegInt(d, a) => {
+                                let a = int!(a);
+                                match int(BinOp::Sub, 0, a) {
+                                    Some(x) => put!(d, Int, x),
+                                    None => break 'fail no_int(BinOp::Sub, 0, a),
+                                }
+                            }
+                            Op::AddFloat(d, a, b) => floats!(Add, d, a, b),
+                            Op::SubFloat(d, a, b) => floats!(Sub, d, a, b),
+                            Op::MulFloat(d, a, b) => floats!(Mul, d, a, b),
+                            Op::DivFloat(d, a, b) => floats!(Div, d, a, b),
+                            Op::NegFloat(d, a) => put!(d, Float, -float!(a)),
+                            Op::ToFloat(d, a) => put!(d, Float, int!(a) as f64),
+                            Op::Sqrt(d, a) => put!(d, Float, float!(a).sqrt()),
+                            Op::AddFloatK(d, a, k) => put!(d, Float, float!(a) + code.floats[k as usize]),
+                            Op::MulFloatK(d, a, k) => put!(d, Float, float!(a) * code.floats[k as usize]),
+                            Op::DivFloatK(d, a, k) => put!(d, Float, float!(a) / code.floats[k as usize]),
+                            Op::Jump { to } => go!(to),
+                            Op::Loop { to } => {
+                                step!();
+                                go!(to);
+                            }
+                            Op::JumpTrue { a, to } => match *at!(a) {
+                                Value::Bool(true) => go!(to),
+                                Value::Bool(false) => {}
+                                _ => break 'fail fault("Bool"),
+                            },
+                            Op::JumpFalse { a, to } => match *at!(a) {
+                                Value::Bool(false) => go!(to),
+                                Value::Bool(true) => {}
+                                _ => break 'fail fault("Bool"),
+                            },
+                            Op::JumpLt { a, b, to } => jump!(to, int!(a) < int!(b)),
+                            Op::JumpLe { a, b, to } => jump!(to, int!(a) <= int!(b)),
+                            Op::JumpEq { a, b, to } => jump!(to, int!(a) == int!(b)),
+                            Op::JumpNe { a, b, to } => jump!(to, int!(a) != int!(b)),
+                            Op::JumpLtK { a, k, to } => jump!(to, int!(a) < k as i64),
+                            Op::JumpLeK { a, k, to } => jump!(to, int!(a) <= k as i64),
+                            Op::JumpGtK { a, k, to } => jump!(to, int!(a) > k as i64),
+                            Op::JumpGeK { a, k, to } => jump!(to, int!(a) >= k as i64),
+                            Op::JumpEqK { a, k, to } => jump!(to, matches!(*at!(a), Value::Int(x) if x == k as i64)),
+                            Op::JumpNeK { a, k, to } => jump!(to, !matches!(*at!(a), Value::Int(x) if x == k as i64)),
+                            Op::JumpFloat { test, a, b, to } => jump!(to, test.holds(float!(a).partial_cmp(&float!(b)))),
+                            Op::JumpFloatK { test, a, k, to } => {
+                                jump!(to, test.holds(float!(a).partial_cmp(&code.floats[k as usize])))
+                            }
+                            Op::JumpOutside { a, k, to } => match (at!(a), &code.consts[k as usize]) {
+                                (Value::Int(x), Value::Range(from, last)) if from <= x && x <= last => {}
+                                _ => go!(to),
+                            },
+                            Op::JumpNot { a, variant: v, to } => jump!(to, variant(at!(a)) != Some(v as u32)),
+
+                            Op::NextInt { s, d, to } => {
+                                let (from, end) = (int!(s), int!(s + 1));
+                                if from < end {
+                                    // The first turn finds something else there.
+                                    let Value::Int(_) = at!(d) else { break 'rest op };
+                                    step!();
+                                    put!(s, Int, from + 1);
+                                    put!(d, Int, from);
+                                    go!(to);
+                                }
+                            }
+                            Op::NextItem { s, d, to } => {
+                                let at = int!(s + 1);
+                                let Value::List(list) = at!(s) else { break 'fail fault("a list") };
+                                // A number: every other item is shared, which is for the loop below.
+                                let item = match list.get(at as usize) {
+                                    Some(Value::Int(x)) => Value::Int(*x),
+                                    Some(Value::Float(x)) => Value::Float(*x),
+                                    Some(_) => break 'rest op,
+                                    None => continue,
+                                };
+                                if owns(at!(d)) {
+                                    break 'rest op;
+                                }
+                                step!();
+                                forget(replace(&mut r!(d), item));
+                                put!(s + 1, Int, at + 1);
+                                go!(to);
+                            }
+
+                            Op::Call { d, start, func } => {
+                                let callee = &code.protos[func as usize];
+                                let above = base + start as usize;
+                                let plain = d < start && !owns(at!(d));
+                                if frames.len() >= room.min(frames.capacity()) || size < above + callee.regs {
+                                    break 'rest op;
+                                }
+                                step!();
+                                frames.push(Frame { proto, next, base, d, plain, last_stop: self.last_stop });
+                                self.last_stop = None;
+                                base = above;
+                                proto = callee;
+                                next = &ops[proto.start];
+                                regs = &mut stack[base..base + proto.regs];
+                            }
+                            Op::Ret(a) => {
+                                // Nothing to free: not in the registers of this function, and not where the value goes.
+                                if proto.owns || !frames.last().is_some_and(|frame| frame.plain) {
+                                    break 'rest op;
+                                }
+                                let value = take_value(&mut r!(a));
+                                let Some(frame) = frames.pop() else { break 'fail fault("a caller") };
+                                Frame { proto, next, base, last_stop: self.last_stop, .. } = frame;
+                                regs = &mut stack[base..base + proto.regs];
+                                forget(replace(&mut r!(frame.d), value));
+                            }
+                            Op::Push(d, a) => {
+                                // Only where nobody else has the list and it has room. The value is out of its register to see.
+                                let value = take_value(&mut r!(a));
+                                let back = match &mut r!(d) {
+                                    Value::List(list) => match Arc::get_mut(list) {
+                                        Some(items) if items.len() < items.capacity() && items.len() < self.limits.items => {
+                                            items.push(value);
+                                            None
+                                        }
+                                        _ => Some(value),
+                                    },
+                                    _ => Some(value),
+                                };
+                                if let Some(value) = back {
+                                    forget(replace(&mut r!(a), value));
+                                    break 'rest op;
+                                }
+                            }
+                            Op::Field { d, a, i } => match at!(a) {
+                                Value::Record(record) => match record.fields.get(i as usize) {
+                                    Some(&Value::Float(x)) => put!(d, Float, x),
+                                    Some(&Value::Int(x)) => put!(d, Int, x),
+                                    _ => break 'rest op,
+                                },
+                                _ => break 'rest op,
+                            },
+                            Op::Index { d, a, i } => match (at!(a), at!(i)) {
+                                (Value::List(items), &Value::Int(at)) => {
+                                    let at = if at < 0 { at.wrapping_add(items.len() as i64) } else { at };
+                                    match items.get(at as usize) {
+                                        Some(&Value::Int(x)) => put!(d, Int, x),
+                                        Some(&Value::Float(x)) => put!(d, Float, x),
+                                        _ => break 'rest op,
+                                    }
+                                }
+                                _ => break 'rest op,
+                            },
+                            Op::ItemField { d, a, i, field } => match (at!(a), at!(i)) {
+                                (Value::List(items), &Value::Int(at)) => {
+                                    let at = if at < 0 { at.wrapping_add(items.len() as i64) } else { at };
+                                    let Some(Value::Record(record)) = items.get(at as usize) else { break 'rest op };
+                                    match record.fields.get(field as usize) {
+                                        Some(&Value::Float(x)) => put!(d, Float, x),
+                                        Some(&Value::Int(x)) => put!(d, Int, x),
+                                        _ => break 'rest op,
+                                    }
+                                }
+                                _ => break 'rest op,
+                            },
+                            Op::SetItemField { op: how, slot, at, field, v } => {
+                                // Only where nobody else has the list or the record, and nothing can go wrong.
+                                let &Value::Int(at) = at!(at) else { break 'rest op };
+                                let (x, new, whole) = match *at!(v) {
+                                    Value::Float(x) => (x, 0, false),
+                                    Value::Int(new) => (0.0, new, true),
+                                    _ => break 'rest op,
+                                };
+                                let Value::List(list) = &mut r!(slot) else { break 'rest op };
+                                let Some(items) = Arc::get_mut(list) else { break 'rest op };
+                                let at = if at < 0 { at.wrapping_add(items.len() as i64) } else { at };
+                                let Some(Value::Record(record)) = items.get_mut(at as usize) else { break 'rest op };
+                                let Some(record) = Arc::get_mut(record) else { break 'rest op };
+                                match record.fields.get_mut(field as usize) {
+                                    Some(Value::Float(old)) if !whole => {
+                                        *old = match how {
+                                            None => x,
+                                            Some(BinOp::Add) => *old + x,
+                                            Some(BinOp::Sub) => *old - x,
+                                            Some(BinOp::Mul) => *old * x,
+                                            Some(BinOp::Div) => *old / x,
+                                            // The rest of a division of floats calls a function.
+                                            Some(_) => break 'rest op,
+                                        }
+                                    }
+                                    Some(Value::Int(old)) if whole => {
+                                        let Some(x) = how.map_or(Some(new), |how| int(how, *old, new)) else { break 'rest op };
+                                        *old = x;
+                                    }
+                                    _ => break 'rest op,
+                                }
+                            }
+                            Op::Len(d, a) => {
+                                let n = match at!(a) {
+                                    Value::List(items) => items.len(),
+                                    Value::Map(map) => map.len(),
+                                    _ => break 'rest op,
+                                };
+                                put!(d, Int, n as i64);
+                            }
+                            _ => break 'rest op,
+                        }
+                    };
+
+                    // The instruction that the fast loop left, from its start.
                     match *op {
+                        // Only what was in the register of the result stood in the way. The values that these read are numbers, so
+                        // the register is none of them.
+                        Op::Int(d, _)
+                        | Op::Bool(d, _)
+                        | Op::AddInt(d, ..)
+                        | Op::SubInt(d, ..)
+                        | Op::MulInt(d, ..)
+                        | Op::DivInt(d, ..)
+                        | Op::RemInt(d, ..)
+                        | Op::AddIntK(d, ..)
+                        | Op::MulIntK(d, ..)
+                        | Op::DivIntK(d, ..)
+                        | Op::RemIntK(d, ..)
+                        | Op::NegInt(d, _)
+                        | Op::AddFloat(d, ..)
+                        | Op::SubFloat(d, ..)
+                        | Op::MulFloat(d, ..)
+                        | Op::DivFloat(d, ..)
+                        | Op::NegFloat(d, _)
+                        | Op::ToFloat(d, _)
+                        | Op::Sqrt(d, _)
+                        | Op::AddFloatK(d, ..)
+                        | Op::MulFloatK(d, ..)
+                        | Op::DivFloatK(d, ..) => {
+                            r!(d) = Value::Unit;
+                            go!(pc!() - 1);
+                        }
                         Op::Copy(d, a) => r!(d) = at!(a).clone(),
                         Op::Move(d, a) => r!(d) = take_value(&mut r!(a)),
-                        Op::Clear(a) => {
-                            if owns(at!(a)) {
-                                r!(a) = Value::Unit;
-                            }
-                        }
+                        Op::Clear(a) => r!(a) = Value::Unit,
                         Op::Const(d, k) => r!(d) = code.consts[k as usize].clone(),
-                        Op::Int(d, k) => put!(d, Int, k as i64),
-                        Op::Bool(d, b) => put!(d, Bool, b),
-                        Op::AddInt(d, a, b) => ints!(Add, d, a, int!(b)),
-                        Op::SubInt(d, a, b) => ints!(Sub, d, a, int!(b)),
-                        Op::MulInt(d, a, b) => ints!(Mul, d, a, int!(b)),
-                        Op::DivInt(d, a, b) => ints!(Div, d, a, int!(b)),
-                        Op::RemInt(d, a, b) => ints!(Rem, d, a, int!(b)),
-                        Op::AddIntK(d, a, k) => match int!(a).checked_add(k as i64) {
-                            Some(x) => put!(d, Int, x),
-                            None if k < 0 => break 'fail no_int(BinOp::Sub, int!(a), -(k as i64)),
-                            None => break 'fail no_int(BinOp::Add, int!(a), k as i64),
-                        },
-                        Op::MulIntK(d, a, k) => ints!(Mul, d, a, k as i64),
-                        Op::DivIntK(d, a, k) => ints!(Div, d, a, k as i64),
-                        Op::RemIntK(d, a, k) => ints!(Rem, d, a, k as i64),
-                        Op::AddFloat(d, a, b) => floats!(Add, d, a, b),
-                        Op::SubFloat(d, a, b) => floats!(Sub, d, a, b),
-                        Op::MulFloat(d, a, b) => floats!(Mul, d, a, b),
-                        Op::DivFloat(d, a, b) => floats!(Div, d, a, b),
-                        Op::Jump { to } => pc = to as usize,
                         Op::Loop { to } => {
-                            step!();
-                            pc = to as usize;
+                            count!();
+                            go!(to);
                         }
-                        Op::JumpTrue { a, to } => match *at!(a) {
-                            Value::Bool(true) => pc = to as usize,
-                            Value::Bool(false) => {}
-                            _ => break 'fail fault("Bool"),
-                        },
-                        Op::JumpFalse { a, to } => match *at!(a) {
-                            Value::Bool(false) => pc = to as usize,
-                            Value::Bool(true) => {}
-                            _ => break 'fail fault("Bool"),
-                        },
-                        Op::JumpLt { a, b, to } => jump!(to, int!(a) < int!(b)),
-                        Op::JumpLe { a, b, to } => jump!(to, int!(a) <= int!(b)),
-                        Op::JumpEq { a, b, to } => jump!(to, int!(a) == int!(b)),
-                        Op::JumpNe { a, b, to } => jump!(to, int!(a) != int!(b)),
-                        Op::JumpLtK { a, k, to } => jump!(to, int!(a) < k as i64),
-                        Op::JumpLeK { a, k, to } => jump!(to, int!(a) <= k as i64),
-                        Op::JumpGtK { a, k, to } => jump!(to, int!(a) > k as i64),
-                        Op::JumpGeK { a, k, to } => jump!(to, int!(a) >= k as i64),
-                        Op::JumpEqK { a, k, to } => jump!(to, matches!(*at!(a), Value::Int(x) if x == k as i64)),
-                        Op::JumpNeK { a, k, to } => jump!(to, !matches!(*at!(a), Value::Int(x) if x == k as i64)),
-                        Op::JumpFloat { test, a, b, to } => jump!(to, test.holds(float!(a).partial_cmp(&float!(b)))),
                         Op::JumpEqConst { free, a, k, to } => {
-                            self.at = pc;
+                            self.at = pc!();
                             let yes = *at!(a) == code.consts[k as usize];
                             if free {
                                 r!(a) = Value::Unit;
@@ -377,26 +697,20 @@ impl<'a> Vm<'a> {
                             jump!(to, yes);
                         }
                         Op::JumpNeConst { free, a, k, to } => {
-                            self.at = pc;
+                            self.at = pc!();
                             let yes = *at!(a) != code.consts[k as usize];
                             if free {
                                 r!(a) = Value::Unit;
                             }
                             jump!(to, yes);
                         }
-                        Op::JumpOutside { a, k, to } => match (at!(a), &code.consts[k as usize]) {
-                            (Value::Int(x), Value::Range(from, last)) if from <= x && x <= last => {}
-                            _ => pc = to as usize,
-                        },
-                        Op::JumpNot { a, variant: v, to } => jump!(to, variant(at!(a)) != Some(v as u32)),
-
                         Op::NextInt { s, d, to } => {
                             let (from, end) = (int!(s), int!(s + 1));
                             if from < end {
-                                step!();
-                                put!(s, Int, from + 1);
-                                put!(d, Int, from);
-                                pc = to as usize;
+                                count!();
+                                r!(s) = Value::Int(from + 1);
+                                r!(d) = Value::Int(from);
+                                go!(to);
                             }
                         }
                         Op::NextItem { s, d, to } => {
@@ -404,20 +718,22 @@ impl<'a> Vm<'a> {
                             let Value::List(list) = at!(s) else { break 'fail fault("a list") };
                             if let Some(item) = list.get(at).cloned() {
                                 r!(d) = item;
-                                put!(s + 1, Int, at as i64 + 1);
-                                step!();
-                                pc = to as usize;
+                                // It is a whole number, so there is nothing to free.
+                                if let Value::Int(next) = &mut r!(s + 1) {
+                                    *next += 1;
+                                }
+                                count!();
+                                go!(to);
                             }
                         }
-
                         Op::NextPair { to, .. } | Op::NextChar { to, .. } => {
-                            if ok!(next(op, regs)) {
-                                step!();
-                                pc = to as usize;
+                            if ok!(next_part(op, regs)) {
+                                count!();
+                                go!(to);
                             }
                         }
                         Op::JumpCmp { to, .. } => {
-                            self.at = pc;
+                            self.at = pc!();
                             let yes = ok!(self.test(op, regs));
                             jump!(to, yes);
                         }
@@ -441,7 +757,7 @@ impl<'a> Vm<'a> {
                                 clear(regs);
                             }
                             let Some(frame) = frames.pop() else { return Ok(value) };
-                            Frame { proto, pc, base, .. } = frame;
+                            Frame { proto, next, base, last_stop: self.last_stop, .. } = frame;
                             regs = &mut stack[base..base + proto.regs];
                             r!(frame.d) = value;
                         }
@@ -451,13 +767,34 @@ impl<'a> Vm<'a> {
                             self.depth += frames.len() + 1;
                             let result = self.par_map(stack, base + proto.regs, list, f);
                             self.depth = outer;
+                            size = stack.len();
+                            regs = &mut stack[base..base + proto.regs];
+                            r!(d) = ok!(result);
+                        }
+                        Op::WebServe { d, addr } => {
+                            let addr = at!(addr).clone();
+                            let outer = self.depth;
+                            self.depth += frames.len() + 1;
+                            let result = self.web_serve(stack, base + proto.regs, addr);
+                            self.depth = outer;
+                            size = stack.len();
+                            regs = &mut stack[base..base + proto.regs];
+                            r!(d) = ok!(result);
+                        }
+                        Op::ServiceRun { d, name, tick } => {
+                            let (name, tick) = (at!(name).clone(), at!(tick).clone());
+                            let outer = self.depth;
+                            self.depth += frames.len() + 1;
+                            let result = self.service_run(stack, base + proto.regs, name, tick);
+                            self.depth = outer;
+                            size = stack.len();
                             regs = &mut stack[base..base + proto.regs];
                             r!(d) = ok!(result);
                         }
                         Op::Push(d, a) => {
                             let value = take_value(&mut r!(a));
                             if let Err(error) = self.push(&mut r!(d), value) {
-                                break 'fail self.settled(error, pc - 1, regs);
+                                break 'fail self.settled(error, pc!() - 1, regs);
                             }
                         }
                         Op::Field { d, a, i } => {
@@ -469,20 +806,80 @@ impl<'a> Vm<'a> {
                         Op::Index { d, a, i } => {
                             r!(d) = match (at!(a), at!(i)) {
                                 (Value::List(items), Value::Int(at)) => items[ok!(position(*at, items.len()))].clone(),
-                                (from, at) => {
-                                    self.at = pc;
-                                    ok!(index(from, at))
+                                (Value::Map(_), _) => {
+                                    self.at = pc!();
+                                    match ok!(find(regs, a as usize, i as usize)) {
+                                        Some((_, value)) => value,
+                                        // To say which keys there are.
+                                        None => ok!(index(at!(a), at!(i))),
+                                    }
                                 }
+                                (from, at) => ok!(index(from, at)),
                             }
+                        }
+                        Op::ItemField { d, a, i, field: f } => {
+                            let (Value::List(items), Value::Int(at)) = (at!(a), at!(i)) else { break 'fail fault("a list") };
+                            r!(d) = ok!(field(&items[ok!(position(*at, items.len()))], f as usize));
                         }
                         Op::Try { d, to } => {
                             trys.push(Handler { frames: frames.len(), d, to: to as usize, save: clock::paused(|| self.host.savepoint()) })
                         }
                         Op::EndTry => drop(trys.pop()),
+                        Op::Stop(at) => {
+                            self.last_stop = Some(at);
+                            if self.watch.is_some() {
+                                let info = &code.stops[at as usize];
+                                let read_vars = |stop_id: u32, slice: &[Value]| -> Vec<DebugVar> {
+                                    code.stops[stop_id as usize]
+                                        .vars
+                                        .iter()
+                                        .map(|(reg, name, ty)| {
+                                            let value_text = slice.get(*reg as usize).map(tanda_std::text).unwrap_or_default();
+                                            DebugVar { name: name.clone(), type_name: ty.to_string(), value_text }
+                                        })
+                                        .collect()
+                                };
+                                let mut debug_frames = vec![DebugFrame {
+                                    fn_name: info.func.clone(),
+                                    line: info.line,
+                                    column: info.col,
+                                    vars: read_vars(at, regs),
+                                }];
+                                for frame in frames.iter().rev() {
+                                    if let Some(prev) = frame.last_stop {
+                                        let pinfo = &code.stops[prev as usize];
+                                        debug_frames.push(DebugFrame {
+                                            fn_name: pinfo.func.clone(),
+                                            line: pinfo.line,
+                                            column: pinfo.col,
+                                            vars: read_vars(prev, &stack[frame.base..frame.base + frame.proto.regs]),
+                                        });
+                                    } else {
+                                        debug_frames.push(DebugFrame {
+                                            fn_name: frame.proto.name.clone(),
+                                            line: 1,
+                                            column: 1,
+                                            vars: vec![],
+                                        });
+                                    }
+                                }
+                                regs = &mut stack[base..base + proto.regs];
+                                let state =
+                                    DebugState { stop: at, line: info.line, column: info.col, depth: frames.len(), frames: debug_frames };
+                                let paused_at = Instant::now();
+                                let decision = self.watch.as_mut().unwrap().get_mut().unwrap_or_else(|e| e.into_inner()).stop(at, &state);
+                                if let Some(until) = &mut self.until {
+                                    *until += paused_at.elapsed();
+                                }
+                                if decision == Next::End {
+                                    break 'fail error("R009", "stopped".to_string());
+                                }
+                            }
+                        }
                         _ => {
-                            self.at = pc;
+                            self.at = pc!();
                             if let Err(error) = self.other(op, regs) {
-                                break 'fail self.settled(error, pc - 1, regs);
+                                break 'fail self.settled(error, pc!() - 1, regs);
                             }
                         }
                     }
@@ -490,25 +887,31 @@ impl<'a> Vm<'a> {
             };
 
             if error.span.is_none() {
-                error.span = Some(code.spans[pc - 1]);
+                error.span = Some(code.spans[(next as usize - ops.as_ptr() as usize) / size_of::<Op>() - 1]);
             }
             if error.code == "R009" {
                 return Err(error);
             }
             let Some(handler) = trys.pop() else { return Err(error) };
+            // A function has its registers from where its arguments are, so they may be among those of its caller.
+            let mut above = base + proto.regs;
             while frames.len() > handler.frames {
+                above = base;
                 if let Some(frame) = frames.pop() {
-                    Frame { proto, base, .. } = frame;
+                    Frame { proto, base, last_stop: self.last_stop, .. } = frame;
                 }
             }
             if let Err(mut worse) = clock::paused(|| self.host.rollback(handler.save)) {
                 worse.span = worse.span.or(error.span);
                 return Err(worse.into());
             }
-            clear(&mut stack[base + proto.regs..]);
+            // What failed may have taken long, also when its arguments weigh nothing: the host looked for something, or the message names
+            // long keys. The next step looks at the clock.
+            self.hurry(usize::MAX);
+            clear(&mut stack[above..]);
             regs = &mut stack[base..base + proto.regs];
             regs[handler.d as usize] = Value::Err(Arc::new(Value::str(error.msg)));
-            pc = handler.to;
+            next = &ops[handler.to];
         }
     }
 
@@ -528,10 +931,7 @@ impl<'a> Vm<'a> {
                 r!(d) = value;
             }
 
-            Op::NegInt(d, a) => r!(d) = Value::Int(whole(BinOp::Sub, 0, int_of(&r!(a))?)?),
             Op::RemFloat(d, a, b) => r!(d) = Value::Float(float_of(&r!(a))? % float_of(&r!(b))?),
-            Op::NegFloat(d, a) => r!(d) = Value::Float(-float_of(&r!(a))?),
-            Op::ToFloat(d, a) => r!(d) = Value::Float(int_of(&r!(a))? as f64),
 
             Op::SplitRange(a) => {
                 let Value::Range(from, to) = r!(a) else { return Err(fault("a range")) };
@@ -556,6 +956,15 @@ impl<'a> Vm<'a> {
                 // It costs nothing when it fails, and has gone through its arguments anyway.
                 self.hurry(price);
                 let value = run(args, &call.types)?;
+                // The library keeps to its own limit, at any depth. A host may allow less.
+                if call.cuts && self.limits.items < tanda_std::MAX_ITEMS {
+                    let mut cost = 0;
+                    let keeps = keeps_to(self.limits.items, &value, &mut cost);
+                    self.hurry(cost);
+                    if !keeps {
+                        return Err(builtins::too_many(call.builtin.name, self.limits.items).into());
+                    }
+                }
                 self.fits(&value)?;
                 if call.cost != Cost::Free {
                     self.pay(price + weight(&value))?;
@@ -565,18 +974,69 @@ impl<'a> Vm<'a> {
             Op::Host { d, start, call } => {
                 let call = &code.calls[call as usize];
                 let args = &regs[start as usize..start as usize + call.args];
+                if self.inside && call.builtin.name == "save" {
+                    let msg = "save cannot run inside of par_map: it would write what the other items have only half done";
+                    return Err(error("R011", msg.to_string()));
+                }
                 let value = clock::paused(|| self.host.call(call.builtin.name, args, &call.types))?;
                 self.fits(&value)?;
                 self.pay(args.iter().map(weight).sum::<usize>() + weight(&value))?;
                 r!(d) = value;
                 self.look()?;
             }
+            Op::Foreign { d, start, call } => {
+                let call = &code.foreign[call as usize];
+                if self.inside {
+                    let msg = "calls a library, and many of them belong to one thread: use .map(...) instead of .par_map(...)";
+                    return Err(error("R011", format!("{} {msg}", call.function.name)));
+                }
+                let mut cost = 0;
+                let from = start as usize;
+                // Out of their places while the function writes into them, so that nobody else has them. They always go back.
+                let mut taken = 0;
+                let mut result = Ok(Value::Unit);
+                for (i, slot, path) in &call.outs {
+                    let mut root = take_value(&mut r!(*slot));
+                    let found = walk(&mut root, path, regs, &mut cost).map(take_value);
+                    r!(*slot) = root;
+                    match found {
+                        Ok(bytes) => regs[from + i] = bytes,
+                        Err(error) => {
+                            result = Err(error);
+                            break;
+                        }
+                    }
+                    taken += 1;
+                }
+                let args = from..from + call.function.params.len();
+                let result = result
+                    .and_then(|_| self.pay(1 + regs[args.clone()].iter().map(weight).sum::<usize>()))
+                    .and_then(|()| Ok(clock::paused(|| self.host.foreign(&call.function, &mut regs[args]))?));
+                for (i, slot, path) in &call.outs[..taken] {
+                    let bytes = take_value(&mut regs[from + i]);
+                    let mut root = take_value(&mut r!(*slot));
+                    let back = walk(&mut root, path, regs, &mut cost).map(|place| *place = bytes);
+                    r!(*slot) = root;
+                    back?;
+                }
+                self.hurry(cost);
+                let value = result?;
+                self.fits(&value)?;
+                r!(d) = value;
+                self.look()?;
+            }
             Op::Change { d, slot, start, call } => {
                 let call = &code.calls[call as usize];
                 let Some(Lib::Change(run)) = call.lib else { return Err(fault("a builtin")) };
+                let (mut cost, mut price) = (0, 0);
+                if call.builtin.name == "json.set" {
+                    // Before anything changes, because `try` catches it.
+                    let fits = nested(&regs[start as usize + 1], call.above, &mut cost);
+                    self.hurry(std::mem::take(&mut cost));
+                    fits?;
+                }
                 // Out of its register while it changes, so that it has only one owner.
                 let mut root = take_value(&mut r!(slot));
-                let (mut cost, mut price) = (0, 0);
                 let result = walk(&mut root, &call.path, regs, &mut cost).and_then(|place| {
                     let shared = match &*place {
                         Value::List(items) => Arc::strong_count(items) > 1,
@@ -597,9 +1057,6 @@ impl<'a> Vm<'a> {
                     }
                 });
                 r!(slot) = root;
-                if let (Ok(_), "json.set") = (&result, call.builtin.name) {
-                    nested(&regs[start as usize + 1], call.above, &mut cost)?;
-                }
                 price += regs[start as usize..start as usize + call.args].iter().map(weight).sum::<usize>();
                 self.hurry(cost + price);
                 let value = result?;
@@ -612,7 +1069,11 @@ impl<'a> Vm<'a> {
             Op::Print(a) => {
                 match &r!(a) {
                     Value::Str(text) => clock::paused(|| self.host.print(text)),
-                    other => clock::paused(|| self.host.print(&tanda_std::text(other))),
+                    other => {
+                        // Making the text is work of the program.
+                        let text = tanda_std::text(other);
+                        clock::paused(|| self.host.print(&text))
+                    }
                 }
                 self.pay(weight(&r!(a)))?;
             }
@@ -645,6 +1106,18 @@ impl<'a> Vm<'a> {
                 Value::None => {}
                 _ => return Err(fault("an Option")),
             },
+            Op::Extend(d, a) if matches!(r!(a), Value::Bytes(_)) => {
+                let Value::Bytes(more) = r!(a).clone() else { return Err(fault("Bytes")) };
+                let Value::Bytes(data) = &mut r!(d) else { return Err(fault("Bytes")) };
+                if data.len() + more.len() > self.limits.bytes {
+                    self.owes = true;
+                    return Err(too_long(self.limits.bytes));
+                }
+                let mut cost = 0;
+                bytes(data, more.len(), &mut cost).extend_from_slice(&more);
+                self.hurry(cost);
+                self.pay(more.len() / 1024)?;
+            }
             Op::Extend(d, a) => {
                 let Value::List(more) = &r!(a) else { return Err(fault("a list")) };
                 let more = more.clone();
@@ -660,12 +1133,14 @@ impl<'a> Vm<'a> {
             }
             Op::Insert { map, k, v } => {
                 let value = take_value(&mut r!(v));
-                let key = tanda_core::value::Key(r!(k).clone());
-                let Value::Map(map) = &mut r!(map) else { return Err(fault("a map")) };
+                // Out of its register, so that the key can be read there.
+                let Value::Map(mut all) = take_value(&mut r!(map)) else { return Err(fault("a map")) };
                 let mut cost = 0;
-                let map = entries(map, &mut cost);
-                map.insert(key, value);
-                if map.len() > self.limits.items {
+                let entries = entries(&mut all, &mut cost);
+                put(entries, replace(&mut self.hint, usize::MAX), regs, k as usize, false, value);
+                let length = entries.len();
+                r!(map) = Value::Map(all);
+                if length > self.limits.items {
                     return Err(too_large(self.limits.items));
                 }
                 self.hurry(cost);
@@ -679,12 +1154,14 @@ impl<'a> Vm<'a> {
                 r!(d) = Value::Int(n as i64);
             }
             Op::MapGet { d, map, k } => {
-                let Value::Map(map) = &r!(map) else { return Err(fault("a map")) };
-                r!(d) = Value::option(map.get(&tanda_core::value::Key(r!(k).clone())).cloned());
+                let found = find(regs, map as usize, k as usize)?;
+                self.hint = found.as_ref().map_or(usize::MAX, |(at, _)| *at);
+                r!(d) = Value::option(found.map(|(_, value)| value));
             }
             Op::MapGetOr { d, map, k, other } => {
-                let Value::Map(map) = &r!(map) else { return Err(fault("a map")) };
-                r!(d) = map.get(&tanda_core::value::Key(r!(k).clone())).unwrap_or(&r!(other)).clone();
+                let found = find(regs, map as usize, k as usize)?;
+                self.hint = found.as_ref().map_or(usize::MAX, |(at, _)| *at);
+                r!(d) = found.map_or_else(|| r!(other).clone(), |(_, value)| value);
             }
             Op::Combine { how, d, list, keys } => {
                 let (list, keys) = (take_value(&mut r!(list)), take_value(&mut r!(keys)));
@@ -714,15 +1191,40 @@ impl<'a> Vm<'a> {
                 r!(d) = value;
             }
             Op::Set { slot, v, path } => {
-                let SetCode { path, op, json } = &code.sets[path as usize];
+                let SetCode { path, op, json, takes } = &code.sets[path as usize];
                 let value = take_value(&mut r!(v));
                 let mut root = take_value(&mut r!(slot));
                 let mut cost = 0;
-                let deep = json.map_or(Ok(()), |above| nested(&value, above, &mut cost));
-                let result = set(&mut root, path, *op, value, regs, self.limits, &mut cost);
+                // Data that is too deep changes nothing, because `try` catches it.
+                let fits = json.map_or(Ok(()), |above| nested(&value, above, &mut cost));
+                let hint = replace(&mut self.hint, usize::MAX);
+                let result = match (fits, op, &path[..], &mut root) {
+                    (Err(deep), ..) => Err(deep),
+                    // `map[key] = value`, which most of the time comes right after the map was asked for this key
+                    (Ok(()), None, [StepCode::Index(k)], Value::Map(map)) => {
+                        let map = entries(map, &mut cost);
+                        put(map, hint, regs, *k as usize, *takes, value);
+                        if map.len() > self.limits.items {
+                            Err(too_large(self.limits.items))
+                        } else {
+                            Ok(())
+                        }
+                    }
+                    _ => set(&mut root, path, *op, value, regs, self.limits, &mut cost),
+                };
                 self.hurry(cost);
                 r!(slot) = root;
-                result.and(deep)?;
+                result?;
+            }
+            Op::SetItemField { op, slot, at, field, v } => {
+                let path = [StepCode::Index(at), StepCode::Field(field as u32)];
+                let value = take_value(&mut r!(v));
+                let mut root = take_value(&mut r!(slot));
+                let mut cost = 0;
+                let result = set(&mut root, &path, op, value, regs, self.limits, &mut cost);
+                self.hurry(cost);
+                r!(slot) = root;
+                result?;
             }
             Op::Range { d, a, b, inclusive } => {
                 let (from, to) = (int_of(&r!(a))?, int_of(&r!(b))?);
@@ -786,7 +1288,7 @@ impl<'a> Vm<'a> {
         let yes = match test {
             Test::Eq => x == y,
             Test::Ne => x != y,
-            _ => test.holds(compare(x, y)),
+            _ => test.holds(x.compare(y)),
         };
         if free & 1 != 0 {
             regs[a as usize] = Value::Unit;
@@ -902,7 +1404,7 @@ fn owed(code: &Code, at: usize, regs: &[Value]) -> usize {
 }
 
 /// The next pair of a map or character of a text. False at the end.
-fn next(op: &Op, regs: &mut [Value]) -> Result<bool, Fault> {
+fn next_part(op: &Op, regs: &mut [Value]) -> Result<bool, Fault> {
     let (s, d, item, after) = match *op {
         Op::NextPair { s, k, v, .. } => {
             let (Value::Map(map), Value::Int(at)) = (&regs[s as usize], &regs[s as usize + 1]) else { return Err(fault("a map")) };
@@ -922,6 +1424,11 @@ fn next(op: &Op, regs: &mut [Value]) -> Result<bool, Fault> {
     regs[s as usize + 1] = Value::Int(after);
     Ok(true)
 }
+
+/// Says to the compiler that the path with this call is taken seldom, so that it makes the other one short.
+#[cold]
+#[inline]
+fn rare() {}
 
 fn int_of(value: &Value) -> Result<i64, Fault> {
     if let Value::Int(x) = value {

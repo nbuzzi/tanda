@@ -127,8 +127,9 @@ let doubled = [x * 2 for x in xs];
 | `x ? a : b` | `if x { a } else { b }` |
 | `i++` | `i += 1` |
 | `a ** b` | `a.pow(b)` |
+| `a & b` `a \| b` `a ^ b` `~a` | `a.bit_and(b)` `a.bit_or(b)` `a.bit_xor(b)` `a.bit_not()` |
+| `a << 3` `a >> 3` | `a.shl(3)` `a.shr(3)` |
 | `3 as Float` | `3.float()` |
-| `while let Some(x) = f()` | `loop { match f() { Some(x) => ..., _ => break } }` |
 | `def f():` | `fn f() { ... }` |
 | `x \|> f` | `f(x)` or `x.f()` |
 
@@ -150,7 +151,7 @@ A variable, a field, an item such as `xs[i]`, or a tuple of these can be assigne
 
 ### P009
 
-`needs` or `test` stands inside of a block.
+`needs`, `test` or the `use` of a file stands inside of a block. Or a file that is used has a statement or `fn main()`: put that into a function, or into the program.
 
 ```tanda error=P009
 fn save() {
@@ -166,6 +167,27 @@ needs write("a.txt")
 ```
 
 Move it out of the function, to the top level.
+
+### P010
+
+A file after `use` is not there or cannot be used.
+
+```tanda check title="lib/sizes.tanda"
+fn large(sizes: [Int]) -> [Int] { sizes.filter(|s| s > 1000) }
+```
+
+```tanda error=P010
+use "lib/size.tanda";
+large([])
+```
+
+```text output
+P010 1:5 there is no file "lib/size.tanda", did you mean "lib/sizes.tanda"? fix: "lib/sizes.tanda"
+use "lib/size.tanda";
+```
+
+The path begins at the file that has the `use`. The other reasons are in the message: the path is absolute, has `\\` or leads out of the project, also through a link; the file is a folder, larger than 100 MB or not UTF-8; files use each other in a
+circle; or the program itself lies outside of the project, which `--root` changes. Put what two files of a circle share into a third one.
 
 ## Checker
 
@@ -210,7 +232,7 @@ C011 2:4 area is defined twice, first in line 1
 fn area(w: Float, h: Float) -> Float { w * h }
 ```
 
-Rename one of them. There are no functions with one name and different parameters.
+Rename one of them. There are no functions with one name and different parameters. When they stand in two files that belong together, the message names the other file and its line.
 
 ### C020
 
@@ -258,7 +280,7 @@ C022 2:1 join takes 2 arguments (a: Str, b: Str), found 1
 join("x")
 ```
 
-Give every argument. There are no default values.
+Give every argument. Only a parameter with a value, such as `b: Str = ""`, may be left out. Arguments have no names.
 
 ### C023
 
@@ -390,7 +412,7 @@ Write a pattern of the type of the value. In a record pattern, name every field 
 
 ### C050
 
-`break` or `continue` outside of a loop, or `return` in a contract.
+`break` or `continue` outside of a loop, `break` with a value out of a `for` or a `while`, or `return` in a contract.
 
 ```tanda error=C050
 break;
@@ -418,7 +440,7 @@ C060 3:1 log.txt is not in needs write("out") fix: write("out", "log.txt")
 write("log.txt", "two\n");
 ```
 
-Take the line of `fix:`, after a look at what the program wants to touch. See [Effects](/effects/#needs).
+Take the line of `fix:`, after a look at what the program wants to touch. See [Effects](/effects/#needs). When a file that the program uses does it, the message names that file and stands at the `use`.
 
 ### C061
 
@@ -440,11 +462,28 @@ requires exists(path)
 
 A contract looks at its arguments and at `result`. Check the rest in the body with `assert`.
 
+### C062
+
+A function of a library is called inside of `par_map`.
+
+```tanda error=C062
+needs lib("a")
+extern "a" { fn f(x: i32) -> i32; }
+[1, 2].par_map(|x| f(x))
+```
+
+```text output
+C062 3:20 this calls a library inside of par_map, and many libraries belong to one thread: use .map(...) instead of .par_map(...)
+[1, 2].par_map(|x| f(x))
+```
+
+Many libraries only work in the thread that started them. Use `map`.
+
 ## While running
 
 ### R001
 
-A whole number is outside of 64 bits, or is divided by zero.
+A number is outside of what is possible: a whole number of more than 64 bits, a division by zero, or a time to wait below 0.
 
 ```tanda error=R001
 let files = 0;
@@ -492,7 +531,7 @@ Take one of the names in the message, or `j.get("size")` for a field that may be
 
 ### R004
 
-A text or data cannot be read as what was asked: a number, JSON, CSV, a regex, a glob, a format.
+A text or data cannot be read as what was asked: a number, JSON, CSV, a regex, a glob, a format. Data nested deeper than 256 levels is R004 too, and so is a text that gives more than 10 million values.
 
 ```tanda error=R004
 struct Row { name: Str, size: Int }
@@ -576,7 +615,7 @@ Use `.or(...)` or `match` when the empty case is normal.
 
 ### R009
 
-Too much time, memory, depth or data. [Limits](/limits/) has the numbers. `try` does not catch it.
+Too much time, memory or data, or too many calls inside of each other. [Limits](/limits/) has the numbers. `try` does not catch it.
 
 ```sh
 tanda --seconds 1 -e 'loop { }'
@@ -589,7 +628,7 @@ loop { }
 
 ### R010
 
-A file or folder: it is not there, is of another kind, exists already where another one is moved, or was changed by someone else during the run.
+A file or folder: it is not there, is of another kind, is larger than 100 MB, exists already where another one is moved, or was changed by someone else during the run. Also a connection that is used after `close()`.
 
 ```toml title="config.toml"
 port = 80
@@ -623,7 +662,7 @@ The message says which limit it was. The program widens its own with `needs`. On
 
 ### R012
 
-A program could not be started, or ended with a code other than 0.
+A program could not be started, or ended with a code other than 0. Or a library or one of its functions is not there, or gave back a text of more than 64 MB.
 
 ```tanda check title="look.tanda"
 needs exec("git")
@@ -644,7 +683,7 @@ Use `try_exec` when other codes are normal: it gives the code, the output and th
 
 ### R013
 
-A request failed: no connection, no answer in time, a status of 400 or more, too many redirects, or an address that has no host or is not HTTP.
+A request failed: no connection, no answer in time, a status of 400 or more, too many redirects, an answer that is too large, or an address that has no host or is not HTTP. For TCP and UDP also a port that is taken, a connection that broke off, a line of more than 1 MB or a packet that is too large.
 
 ```sh
 tanda --allow-net=localhost -e 'needs net("localhost")

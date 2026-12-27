@@ -91,8 +91,8 @@ impl Types {
             Type::Option(inside) => self.option(inside),
             Type::Result(good, bad) => self.tagged(&[vec![(**good).clone()], vec![(**bad).clone()]]),
             Type::Enum(of) => self.tagged(&of.variants.iter().map(|(_, types)| types.clone()).collect::<Vec<_>>()),
-            // They never leave the checker.
-            Type::Var(_) | Type::Param(_) => (vec![], Form::Unit),
+            // They never leave the checker, or are not lowered to native code yet.
+            Type::Var(_) | Type::Param(_) | Type::Ptr | Type::Open(_) => (vec![], Form::Unit),
         };
         let mut boxed = None;
         let mut block = match ty {

@@ -191,11 +191,12 @@ edit("README.md", "port 8000", "port 8080");
 
 `src/config.ts` still says 80.
 
-Three things to know about this:
+Four things to know about this:
 
 - Before `exec` starts another program, the pending changes are written, because that program has to see them. If your program fails later, they are taken back. What the other program did is not.
 - If somebody changed a file after your program read it, it is not overwritten: the program ends with `R010`.
 - `try { }` takes back the changes made inside of it when it fails, and keeps the others.
+- `save()` writes all changes so far, together. It is for a program that goes on for a long time: a later error takes back only what came after it. See [a program that stays](/cookbook/#a-program-that-stays).
 
 ## Plan and undo
 

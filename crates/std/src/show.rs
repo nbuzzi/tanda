@@ -8,7 +8,7 @@ use crate::{arg, bad, count, kind, room, Lib, Table, MAX_BYTES, MAX_ITEMS};
 use serde_json::Value as Json;
 use std::fmt::Write;
 use std::sync::Arc;
-use tanda_core::value::{Key, Map, Seen, MAX_LEVELS};
+use tanda_core::value::{too_deep, Key, Map, Seen, MAX_LEVELS};
 use tanda_core::{clock, Error, Value};
 
 pub const TABLE: Table = &[
@@ -47,7 +47,7 @@ fn shown(value: &Value) -> Result<String, Error> {
     Ok(writer.out)
 }
 
-fn written(value: &Value, pretty: bool) -> Result<String, Error> {
+pub(crate) fn written(value: &Value, pretty: bool) -> Result<String, Error> {
     let mut writer = Writer { out: String::new(), pretty, strict: true };
     writer.value(value, 0)?;
     room(writer.out.len())?;
@@ -121,7 +121,7 @@ impl Writer {
             Value::Unit => self.out.push_str("()"),
             Value::None => self.out.push_str("None"),
             Value::Enum(e) if e.args.is_empty() => self.out.push_str(&e.of.variants[e.variant as usize].0),
-            Value::Range(..) | Value::Float(_) | Value::Bytes(_) | Value::Func(_) => self.special(value),
+            Value::Range(..) | Value::Float(_) | Value::Bytes(_) | Value::Ptr(_) | Value::Open(..) | Value::Func(_) => self.special(value),
             other => self.value(other, 0)?,
         }
         room(self.out.len())
@@ -133,6 +133,9 @@ impl Writer {
             Value::Float(x) => float(&mut self.out, *x),
             Value::Range(a, b) => self.out.push_str(&format!("{a}..{b}")),
             Value::Bytes(b) => self.out.push_str(&format!("<{} bytes>", b.len())),
+            Value::Ptr(0) => self.out.push_str("<null ptr>"),
+            Value::Ptr(_) => self.out.push_str("<ptr>"),
+            Value::Open(kind, _) => self.out.push_str(&format!("<{}>", kind.name())),
             _ => self.out.push_str("<fn>"),
         }
     }
@@ -152,7 +155,7 @@ impl Writer {
                 let items = range(*a, *b)?;
                 self.items('[', items.iter(), ']', depth, |w, v| w.value(v, depth + 1))?;
             }
-            Value::Float(_) | Value::Bytes(_) | Value::Func(_) | Value::Range(..) => {
+            Value::Float(_) | Value::Bytes(_) | Value::Ptr(_) | Value::Open(..) | Value::Func(_) | Value::Range(..) => {
                 if self.strict {
                     return Err(not_json(value));
                 }
@@ -245,7 +248,7 @@ impl Writer {
 /// Refuses this many lists and maps inside of each other.
 fn deep(levels: usize) -> Result<(), Error> {
     if levels > MAX_LEVELS {
-        return Err(Error::new("R009", format!("data nested deeper than {MAX_LEVELS} levels")));
+        return Err(bad(too_deep()));
     }
     Ok(())
 }
@@ -273,7 +276,7 @@ fn key_text(key: &Value) -> Result<String, Error> {
 }
 
 /// The most values in one piece of data. Parts that are shared are small in memory and can still be endless as data.
-const MAX_NODES: usize = if cfg!(test) { 1_000_000 } else { 5 * MAX_ITEMS };
+const MAX_NODES: usize = if cfg!(test) { MAX_ITEMS } else { 5 * MAX_ITEMS };
 
 /// Into the form of Json: only Null, Bool, Int, Float, Str, List, and Map with Str keys. What already has it is not copied, and a part that
 /// is there several times is looked at once and stays one part.
@@ -378,7 +381,7 @@ impl Converter {
             Value::Null | Value::Bool(_) | Value::Int(_) | Value::Str(_) => return Ok(None),
             Value::Float(x) if x.is_finite() => return Ok(None),
             Value::Unit | Value::None => Value::Null,
-            Value::Float(_) | Value::Bytes(_) | Value::Func(_) => return Err(not_json(value)),
+            Value::Float(_) | Value::Bytes(_) | Value::Ptr(_) | Value::Open(..) | Value::Func(_) => return Err(not_json(value)),
             Value::Range(a, b) => {
                 self.enter(around)?;
                 Value::list(range(*a, *b)?)

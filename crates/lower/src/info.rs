@@ -202,7 +202,7 @@ fn indexes(place: &Place) -> impl Iterator<Item = &Expr> {
 fn any(e: &Expr, ask: &mut dyn FnMut(&Expr) -> bool) -> bool {
     use ExprKind::*;
     match &e.kind {
-        Const(_) | Local(_) | FuncRef(_) | Lambda(_) | Break | Continue | Return(None) => false,
+        Const(_) | Local(_) | FuncRef(_) | Lambda(_) | Break(_) | Continue(_) | Return(None) => false,
         Let { value: a, .. }
         | Unary(_, a)
         | IntToFloat(a)
@@ -226,5 +226,9 @@ fn any(e: &Expr, ask: &mut dyn FnMut(&Expr) -> bool) -> bool {
         Match { value, arms } => ask(value) || arms.iter().any(|arm| arm.guard.as_ref().is_some_and(&mut *ask) || ask(&arm.body)),
         Assert { cond, msg, .. } => ask(cond) || msg.as_ref().is_some_and(|m| ask(m)),
         Interp(parts) => parts.iter().any(|p| matches!(p, Part::Value(e, _) if ask(e))),
+        Extern(_, args) => args.iter().any(|a| match a {
+            tanda_core::hir::Arg::Value(e) => ask(e),
+            tanda_core::hir::Arg::Place(p) => indexes(p).any(&mut *ask),
+        }),
     }
 }

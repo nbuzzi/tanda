@@ -26,9 +26,19 @@ se deducen.
 | `Result<T, E>` | `Ok(1)`, `Err("no")` | Lo que puede haber fallado |
 | `Json` | `text.json()` | Datos cuya forma se conoce recién al ejecutar |
 | `fn(A) -> B` | `\|x\| x + 1` | Una función |
+| `Ptr` | `Ptr::NULL` | Una dirección que dio una [biblioteca](/es/programs-and-network/#bibliotecas-del-sistema) |
+| `Tcp`, `Listener`, `Udp` | | Conexiones y otras [cosas que quedan abiertas](#cosas-que-quedan-abiertas) |
 | `()` | | Nada. El valor de una sentencia |
 
 Las claves de los mapas son `Bool`, `Int`, `Str` o tuplas de ellos.
+
+## Cosas que quedan abiertas
+
+Un `Tcp`, `Listener` o `Udp` no se copia como los demás valores: se refiere a algo que `tanda` guarda por vos. Una copia se refiere a lo mismo.
+
+- `x.close()` lo cierra para todas las copias. Usarlo después es error `R010`. Lo que dejás abierto se cierra al terminar la ejecución, también después de un error.
+- `==` dice si dos de ellos son lo mismo. No tienen orden, no entran en JSON y no son claves de un mapa. Al mostrarlo se ve `<Tcp>`.
+- Puede haber 1000 abiertos a la vez como máximo.
 
 ## Structs
 

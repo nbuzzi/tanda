@@ -1,10 +1,10 @@
 //! What a program means, tested with programs made by hand.
 mod common;
 use common::*;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 use tanda_core::hir::{Expr, ExprKind, Func, Part, Pat, Step};
-use tanda_core::{Error, Type, Value};
+use tanda_core::{Change, Error, Extern, Host, Need, Type, Value};
 use tanda_vm::{run, run_test, Limits};
 
 fn eval(slots: u32, main: Vec<Expr>) -> Result<Value, Error> {
@@ -223,16 +223,22 @@ fn loops_over_everything() {
 fn leaving_from_anywhere() {
     // for x in 0..10 { let t = [x]; if x == 2 { continue }; if x == 5 { break }; xs.push(x) }
     let stop = |x: i64, kind| when(bin(Eq, i(1), int(x)), leave(kind));
-    let body = || vec![set(2, list(vec![i(1)])), stop(2, ExprKind::Continue), stop(5, ExprKind::Break), push(0, i(1))];
+    let body = || vec![set(2, list(vec![i(1)])), stop(2, ExprKind::Continue(0)), stop(5, ExprKind::Break(0)), push(0, i(1))];
     let main = vec![set(0, empty(Int)), each(Pat::Bind(1), range(int(0), int(10)), body()), v(0, li())];
     assert_eq!(shown(3, main), "[0, 1, 3, 4]");
     let slow = [vec![add_to(1, int(1))], body()].concat();
     let main = vec![set(0, empty(Int)), set(1, int(-1)), whilst(boolean(true), slow), v(0, li())];
     assert_eq!(shown(3, main), "[0, 1, 3, 4]");
     // From inside of a try: its handler is gone, so an error after the loop is not caught.
-    let inside = attempt(seq(vec![leave(ExprKind::Break)]));
+    let inside = attempt(seq(vec![leave(ExprKind::Break(0))]));
     let main = vec![whilst(boolean(true), vec![inside]), bin(Div, int(1), int(0))];
     assert_eq!(code(eval(1, main)), "R001");
+    // Two loops at once, over a list of lists and a text, from inside of a try
+    let (add, again) = (push(0, v(2, Str)), attempt(seq(vec![leave(ExprKind::Continue(1))])));
+    let inner =
+        each(Pat::Bind(2), text("ñb"), vec![add, when(bin(Eq, index(v(1, li()), int(0), Int), int(1)), again), leave(ExprKind::Break(1))]);
+    let outer = each(Pat::Bind(1), list(vec![nums(&[1]), nums(&[1, 1]), nums(&[2]), nums(&[1])]), vec![inner]);
+    assert_eq!(shown(3, vec![set(0, empty(Str)), outer, v(0, list_of(Str))]), r#"["ñ", "ñ", "ñ"]"#);
     // return inside of an operand, and inside of a try and two loops
     let deep = whilst(boolean(true), vec![each(Pat::Bind(1), nums(&[4]), vec![attempt(seq(vec![give(i(1))]))])]);
     let early = bin(Add, int(1), iff(bin(Gt, i(0), int(0)), give(int(7)), int(1)));
@@ -338,18 +344,18 @@ fn json_data() {
 #[test]
 fn data_nested_without_end_is_refused() {
     let grow = |next: Expr| vec![set(0, to_json(int(1))), whilst(boolean(true), vec![assign(0, vec![], None, next)]), v(0, Json)];
-    assert_eq!(code(eval(1, grow(to_json(list(vec![v(0, Json)]))))), "R009");
+    assert_eq!(code(eval(1, grow(to_json(list(vec![v(0, Json)]))))), "R004");
     let body = vec![
         set(1, to_json(map(Str, Json, vec![]))),
         change("json.set", 1, vec![], vec![text("a"), v(0, Json)], Unit),
         assign(0, vec![], None, v(1, Json)),
     ];
-    assert_eq!(code(eval(2, vec![set(0, to_json(int(1))), whilst(boolean(true), body)])), "R009");
+    assert_eq!(code(eval(2, vec![set(0, to_json(int(1))), whilst(boolean(true), body)])), "R004");
     // When the deep part is hidden behind others it is found at the end, and nothing overflows until then.
     let few = || to_json(nums(&[1]));
     let wide = to_json(list(vec![few(), v(0, Json), few(), few()]));
     let many = each(Pat::Any, range(int(0), int(200_000)), vec![assign(0, vec![], None, wide)]);
-    assert_eq!(code(eval(1, vec![set(0, to_json(int(1))), many, v(0, Json)])), "R009");
+    assert_eq!(code(eval(1, vec![set(0, to_json(int(1))), many, v(0, Json)])), "R004");
 }
 
 #[test]
@@ -665,8 +671,18 @@ fn limits_stop_the_program() {
     // try does not catch it.
     let forever = attempt(seq(vec![whilst(boolean(true), vec![])]));
     let start = Instant::now();
-    let error = with(Limits { seconds: 1, ..Limits::default() }, vec![], 0, vec![forever]).unwrap_err();
+    let error = with(Limits { seconds: Some(1), ..Limits::default() }, vec![], 0, vec![forever]).unwrap_err();
     assert_eq!(error.to_string(), "R009 it took more than 1 s");
+    // Or when somebody else says so
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let other = stop.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        other.store(true, std::sync::atomic::Ordering::Relaxed);
+    });
+    let forever = whilst(boolean(true), vec![]);
+    let error = with(Limits { stop: Some(stop), ..Limits::default() }, vec![], 0, vec![forever]).unwrap_err();
+    assert_eq!(error.to_string(), "R009 stopped");
     assert!(start.elapsed().as_secs() < 20);
 
     let endless = func("f", 1, 1, call(0, vec![bin(Add, i(0), int(1))], Int));
@@ -730,7 +746,7 @@ fn par_map_uses_threads_and_nests() {
 
     // The time limit counts inside too.
     let forever = one(1, block(vec![whilst(boolean(true), vec![]), i(0)]));
-    let limits = Limits { seconds: 1, ..Limits::default() };
+    let limits = Limits { seconds: Some(1), ..Limits::default() };
     let main = vec![lib("list.par_map", vec![ints(int(0), int(50)), forever], li())];
     let start = Instant::now();
     assert_eq!(code(run(&program(vec![], 0, main), &host, &limits)), "R009");
@@ -775,4 +791,59 @@ fn big_literals_and_wrong_programs() {
     assert_eq!(code(eval(1, vec![set(0, text("x")), bin(Add, i(0), i(0))])), "R009");
     assert_eq!(code(eval(100_000, vec![int(1)])), "R009");
     assert_eq!(code(eval(0, vec![call(5, vec![], Int)])), "R009");
+}
+
+/// A host that wants a program to stop after it was asked a few times.
+struct Impatient(Memory, AtomicUsize);
+
+impl Host for Impatient {
+    fn call(&self, name: &str, args: &[Value], types: &[Type]) -> Result<Value, Error> {
+        self.0.call(name, args, types)
+    }
+    fn foreign(&self, function: &Extern, args: &mut [Value]) -> Result<Value, Error> {
+        self.0.foreign(function, args)
+    }
+    fn declare(&self, needs: &[Need]) -> Result<(), Error> {
+        self.0.declare(needs)
+    }
+    fn savepoint(&self) -> usize {
+        self.0.savepoint()
+    }
+    fn rollback(&self, savepoint: usize) -> Result<(), Error> {
+        self.0.rollback(savepoint)
+    }
+    fn commit(&self) -> Result<Vec<Change>, Error> {
+        self.0.commit()
+    }
+    fn print(&self, line: &str) {
+        self.0.print(line)
+    }
+    fn going(&self) -> Result<(), Error> {
+        match self.1.fetch_add(1, Ordering::SeqCst) < 3 {
+            true => Ok(()),
+            false => Err(Error::new("R009", "stopped")),
+        }
+    }
+}
+
+#[test]
+fn without_a_limit_of_time_the_host_can_still_end_it() {
+    let limits = Limits { seconds: None, ..Limits::default() };
+    let forever = || whilst(boolean(true), vec![]);
+    let inside = lib("list.par_map", vec![ints(int(0), int(50)), one(1, block(vec![forever(), i(0)]))], li());
+    for main in [attempt(seq(vec![forever()])), inside] {
+        let host = Impatient(Memory::default(), AtomicUsize::new(0));
+        assert_eq!(run(&program(vec![], 0, vec![main]), &host, &limits).unwrap_err().to_string(), "R009 stopped");
+    }
+    // Far away is no overflow.
+    let limits = Limits { seconds: Some(u64::MAX), ..Limits::default() };
+    assert_eq!(run(&program(vec![], 0, vec![int(1)]), &Memory::default(), &limits).unwrap(), Value::Int(1));
+}
+
+#[test]
+fn par_map_cannot_save() {
+    let save = || lib("save", vec![], Unit);
+    let body = one(1, block(vec![save(), i(0)]));
+    let main = vec![lib("list.par_map", vec![nums(&[1, 2]), body], li())];
+    assert_eq!(code(run(&program(vec![], 0, main), &Memory::default(), &Limits::default())), "R011");
 }

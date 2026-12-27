@@ -1,0 +1,15 @@
+Tanda IDE, portable version
+
+Everything that this program keeps is in this folder: settings, which folders you trust, text that is not saved yet, and the size of the
+window. Take the whole folder of the program with you. Without this folder the program uses the usual place of your user.
+
+It needs the WebView2 Runtime of Microsoft, which Windows 11 has and most computers with Windows 10 too.
+
+---
+
+Tanda IDE, versión portátil
+
+Todo lo que guarda este programa está en esta carpeta: la configuración, en qué carpetas confiás, el texto que todavía no guardaste y el
+tamaño de la ventana. Llevate la carpeta entera del programa. Sin esta carpeta, el programa usa el lugar habitual de tu usuario.
+
+Necesita WebView2 Runtime de Microsoft, que viene con Windows 11 y está en la mayoría de las computadoras con Windows 10.

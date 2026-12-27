@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="text/x-tanda">
+    <comment>Tanda program</comment>
+    <comment xml:lang="es">Programa de Tanda</comment>
+    <sub-class-of type="text/plain"/>
+    <glob pattern="*.tanda"/>
+  </mime-type>
+</mime-info>

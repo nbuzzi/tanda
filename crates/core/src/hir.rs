@@ -1,20 +1,52 @@
 //! What the checker produces and the machine runs: names are slots, every expression has its final type, and nothing can be missing.
 use crate::ast::{BinOp, UnOp};
-use crate::{Need, Span, Type, Value};
+use crate::{Extern, Need, Span, Type, Value};
 use std::sync::Arc;
+
+/// An annotation preserved from the source, such as `@service("MySvc")`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Attr {
+    pub name: String,
+    pub args: Vec<String>,
+    pub span: Span,
+}
+
+/// A validated HTTP route bound to a function in `Program::funcs`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Route {
+    pub method: String,
+    pub path: String,
+    pub func: u32,
+    pub takes_request: bool,
+    pub span: Span,
+}
 
 #[derive(Debug, Clone)]
 pub struct Program {
     pub needs: Vec<Need>,
     pub funcs: Vec<Func>,
+    /// Functions of libraries of the system
+    pub externs: Vec<Arc<Extern>>,
+    /// Annotated HTTP routes served by `web_serve`.
+    pub routes: Vec<Route>,
     /// The statements outside of functions. Its value is what the program gives back.
     pub main: Func,
     pub tests: Vec<(String, Func)>,
 }
 
+/// Metadata about a local variable or parameter slot for debuggers.
+#[derive(Debug, Clone)]
+pub struct SlotInfo {
+    pub slot: u32,
+    pub name: String,
+    pub ty: Type,
+    pub scope: Span,
+}
+
 /// Arguments are in slots 0..params. Constants were put in place by the checker.
 #[derive(Debug, Clone)]
 pub struct Func {
+    pub attrs: Vec<Attr>,
     pub name: String,
     pub params: u32,
     /// The type of each parameter. Who calls a function from outside of the program has to check its arguments.
@@ -29,6 +61,8 @@ pub struct Func {
     pub result_slot: u32,
     pub body: Expr,
     pub span: Span,
+    /// Names, types, and scopes of named slots for debugging (zero runtime cost when debug is off).
+    pub slot_names: Vec<SlotInfo>,
 }
 
 /// Arguments are in slots 0..params, then the captured values, in order.
@@ -39,6 +73,8 @@ pub struct Lambda {
     pub captures: Vec<u32>,
     pub slots: u32,
     pub body: Expr,
+    /// Names, types, and scopes of named slots for debugging.
+    pub slot_names: Vec<SlotInfo>,
 }
 
 #[derive(Debug, Clone)]
@@ -70,7 +106,7 @@ pub enum ExprKind {
         value: Box<Expr>,
     },
     Unary(UnOp, Box<Expr>),
-    /// Both sides have the same type. `And` and `Or` stop early. `Add` also joins Str and lists.
+    /// Both sides have the same type. `And` and `Or` stop early. `Add` also joins Str, Bytes and lists.
     Binary(BinOp, Box<Expr>, Box<Expr>),
     IntToFloat(Box<Expr>),
     RangeToList(Box<Expr>),
@@ -85,6 +121,8 @@ pub enum ExprKind {
         change: Option<Place>,
         args: Vec<Expr>,
     },
+    /// A call of one of `Program::externs`. Its arguments are evaluated from left to right, and the steps to a place are part of that.
+    Extern(u32, Vec<Arg>),
     Lambda(Arc<Lambda>),
     List(Vec<Expr>),
     Map(Vec<(Expr, Expr)>),
@@ -130,8 +168,11 @@ pub enum ExprKind {
         iter: Box<Expr>,
         body: Box<Expr>,
     },
-    Break,
-    Continue,
+    /// Leaves this many loops around the one that it is in, and then that one. The condition of a `While` and what a `For` goes over are
+    /// outside of their loop.
+    Break(u32),
+    /// Leaves this many loops, and goes on with the next turn of the one around them.
+    Continue(u32),
     Return(Option<Box<Expr>>),
     /// Type Result<T, Str>. Rolls the host back to a savepoint when it fails. R009 is not caught.
     Try(Box<Expr>),
@@ -148,6 +189,14 @@ pub enum ExprKind {
 pub enum Part {
     Text(Arc<str>),
     Value(Expr, Option<Arc<str>>),
+}
+
+/// An argument of a function of a library
+#[derive(Debug, Clone)]
+pub enum Arg {
+    Value(Expr),
+    /// `out bytes`: Bytes that the function changes. No two of one call are in the same variable.
+    Place(Place),
 }
 
 #[derive(Debug, Clone)]

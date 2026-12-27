@@ -1,6 +1,7 @@
 //! What runs: one flat list of instructions for a machine with registers. The slots of a function are its first registers.
 use std::cmp::Ordering;
 use std::sync::Arc;
+use tanda_core::ast::BinOp;
 use tanda_core::builtins::{Builtin, Cost};
 use tanda_core::types::EnumType;
 use tanda_core::value::Key;
@@ -42,6 +43,11 @@ pub enum Op {
     RemFloat(R, R, R),
     NegFloat(R, R),
     ToFloat(R, R),
+    Sqrt(R, R),
+    /// With a number of `Code::floats`. Also subtracts.
+    AddFloatK(R, R, u32),
+    MulFloatK(R, R, u32),
+    DivFloatK(R, R, u32),
 
     Jump {
         to: u32,
@@ -113,6 +119,13 @@ pub enum Op {
         test: Test,
         a: R,
         b: R,
+        to: u32,
+    },
+    /// With a number of `Code::floats`
+    JumpFloatK {
+        test: Test,
+        a: R,
+        k: u32,
         to: u32,
     },
     /// Any two values. Bit 0 of `free` clears `a` and bit 1 clears `b`.
@@ -212,10 +225,25 @@ pub enum Op {
         start: R,
         call: u32,
     },
+    /// Calls a function of a library. Its arguments stand from `start` on, and the ones that it writes into are taken from their places.
+    Foreign {
+        d: R,
+        start: R,
+        call: u32,
+    },
     ParMap {
         d: R,
         list: R,
         f: R,
+    },
+    WebServe {
+        d: R,
+        addr: R,
+    },
+    ServiceRun {
+        d: R,
+        name: R,
+        tick: R,
     },
     /// Counts the weight of this value
     Cost(R),
@@ -294,6 +322,13 @@ pub enum Op {
         a: R,
         i: u16,
     },
+    /// `d = a[i].field`, where `a` is a list of records. The record is not shared for it.
+    ItemField {
+        d: R,
+        a: R,
+        i: R,
+        field: u16,
+    },
     /// Takes the value
     SetField {
         a: R,
@@ -320,6 +355,14 @@ pub enum Op {
         slot: R,
         v: R,
         path: u32,
+    },
+    /// `slot[at].field = v` or `op=`, where `slot` is a list of records and `v` a number. Takes the value.
+    SetItemField {
+        op: Option<BinOp>,
+        slot: R,
+        at: R,
+        field: u16,
+        v: R,
     },
     Range {
         d: R,
@@ -353,6 +396,8 @@ pub enum Op {
     Failed(u32),
     /// No arm of a match fits, which the checker rules out
     NoArm,
+    /// Debugger stop point (index into `Code::stops`). Never emitted when `debug == false`.
+    Stop(u32),
 }
 
 impl Op {
@@ -374,6 +419,7 @@ impl Op {
             | JumpEqK { to, .. }
             | JumpNeK { to, .. }
             | JumpFloat { to, .. }
+            | JumpFloatK { to, .. }
             | JumpCmp { to, .. }
             | JumpEqConst { to, .. }
             | JumpNeConst { to, .. }
@@ -463,6 +509,8 @@ pub struct Proto {
     /// Some register may own memory, so all of them are cleared at the end
     pub owns: bool,
     pub does: Does,
+    /// Name of this function (filled only when `debug == true`).
+    pub name: String,
 }
 
 /// What a function does, to know if `par_map` may and should use threads.
@@ -473,6 +521,8 @@ pub struct Does {
     pub unknown: bool,
     pub tries: bool,
     pub writes: bool,
+    /// Uses a builtin of the host, which may wait for something
+    pub host: bool,
     /// Uses `par_map`
     pub maps: bool,
     /// Only a few simple steps: not worth a thread
@@ -504,20 +554,30 @@ pub enum StepCode {
 #[derive(Debug, Clone)]
 pub struct SetCode {
     pub path: Vec<StepCode>,
-    pub op: Option<tanda_core::ast::BinOp>,
+    pub op: Option<BinOp>,
     /// It puts Json data into Json data, at most this many levels inside
     pub json: Option<usize>,
+    /// The last step is a key in a register that nothing reads afterwards, so a new entry of a map can have it
+    pub takes: bool,
 }
 
 pub struct CallCode {
     pub builtin: &'static Builtin,
     pub lib: Option<tanda_std::Lib>,
     pub cost: Cost,
+    /// Too many values in its result are a mistake of its text and not a limit of the run.
+    pub cuts: bool,
     pub types: Vec<Type>,
     pub args: usize,
     pub path: Vec<StepCode>,
     /// The levels of Json data that are around what `json.set` puts there
     pub above: usize,
+}
+
+pub struct ForeignCode {
+    pub function: Arc<tanda_core::Extern>,
+    /// What it writes into: which argument, and the register and the path of the place
+    pub outs: Vec<(usize, R, Vec<StepCode>)>,
 }
 
 /// A condition that did not hold.
@@ -534,6 +594,24 @@ pub struct Shape {
     pub names: Arc<[Arc<str>]>,
 }
 
+pub struct CompiledRoute {
+    pub method: String,
+    pub path: String,
+    pub func: u32,
+    pub takes_request: bool,
+}
+
+/// One place where the debugger can pause (`Op::Stop(index)`).
+#[derive(Debug, Clone)]
+pub struct StopInfo {
+    pub span: Span,
+    pub line: usize,
+    pub col: usize,
+    pub func: String,
+    /// Visible local variables at this point: (register, name, type).
+    pub vars: Vec<(R, String, Type)>,
+}
+
 #[derive(Default)]
 pub struct Code {
     pub ops: Vec<Op>,
@@ -541,8 +619,11 @@ pub struct Code {
     pub spans: Vec<Span>,
     pub protos: Vec<Proto>,
     pub consts: Vec<Value>,
+    pub floats: Vec<f64>,
     pub keys: Vec<Key>,
     pub calls: Vec<CallCode>,
+    pub foreign: Vec<ForeignCode>,
+    pub routes: Vec<CompiledRoute>,
     pub shapes: Vec<Shape>,
     pub enums: Vec<(Arc<EnumType>, u32, usize)>,
     /// Function, and how many values it captures
@@ -550,6 +631,10 @@ pub struct Code {
     pub sets: Vec<SetCode>,
     pub parts: Vec<(Vec<PartCode>, Price)>,
     pub fails: Vec<FailCode>,
+    /// Stop table for the debugger. Empty when `debug == false`.
+    pub stops: Vec<StopInfo>,
+    /// Compiled with `debug == true` (runs single-threaded, preserves locals).
+    pub debug: bool,
     /// It can nest values or calls of the machine itself deeply, and needs a big stack
     pub deep: bool,
 }
@@ -581,6 +666,9 @@ impl Code {
                 AddInt(a, b, c) | SubInt(a, b, c) | MulInt(a, b, c) | DivInt(a, b, c) | RemInt(a, b, c) => a.max(b).max(c),
                 AddFloat(a, b, c) | SubFloat(a, b, c) | MulFloat(a, b, c) | DivFloat(a, b, c) => a.max(b).max(c),
                 AddIntK(a, b, _) | MulIntK(a, b, _) | DivIntK(a, b, _) | RemIntK(a, b, _) => a.max(b),
+                AddFloatK(a, b, _) | MulFloatK(a, b, _) | DivFloatK(a, b, _) => a.max(b),
+                NegInt(a, b) | NegFloat(a, b) | ToFloat(a, b) | Sqrt(a, b) | Len(a, b) => a.max(b),
+                JumpFloatK { a, .. } => a,
                 JumpTrue { a, .. } | JumpFalse { a, .. } | JumpLtK { a, .. } | JumpLeK { a, .. } | JumpGtK { a, .. } => a,
                 JumpGeK { a, .. } | JumpEqK { a, .. } | JumpNeK { a, .. } | JumpEqConst { a, .. } | JumpNeConst { a, .. } => a,
                 JumpOutside { a, .. } | JumpNot { a, .. } => a,
@@ -590,8 +678,11 @@ impl Code {
                 Call { d, .. } | Try { d, .. } => d,
                 CallValue { d, f, .. } => d.max(f),
                 ParMap { d, list, f } => d.max(list).max(f),
+                WebServe { d, addr } => d.max(addr),
+                ServiceRun { d, name, tick } => d.max(name).max(tick),
                 Field { d, a, .. } => d.max(a),
-                Index { d, a, i } => d.max(a).max(i),
+                Index { d, a, i } | ItemField { d, a, i, .. } => d.max(a).max(i),
+                SetItemField { slot, at, v, .. } => slot.max(at).max(v),
                 // The rest looks at each register when it runs.
                 _ => continue,
             };
@@ -604,9 +695,10 @@ impl Code {
 
     /// Whether several threads may run this function at once. A `try` that takes back changes to files would also take back those of
     /// the others, so a function that may do both runs alone.
-    pub fn parallel(&self, func: u32) -> bool {
+    /// The second part says whether it may wait for something outside, so that more threads than processors make sense.
+    pub fn parallel(&self, func: u32) -> (bool, bool) {
         let (mut seen, mut todo) = (vec![false; self.protos.len()], vec![func]);
-        let (mut tries, mut writes) = (false, false);
+        let (mut tries, mut writes, mut host) = (false, false, false);
         while let Some(func) = todo.pop() {
             if std::mem::replace(&mut seen[func as usize], true) {
                 continue;
@@ -614,12 +706,13 @@ impl Code {
             let does = &self.protos[func as usize].does;
             tries |= does.tries;
             writes |= does.writes;
+            host |= does.host;
             todo.extend(&does.calls);
             if does.unknown {
                 todo.extend(0..self.protos.len() as u32);
             }
         }
-        !(tries && writes)
+        (!(tries && writes), host)
     }
 }
 

@@ -1,0 +1,25 @@
+needs listen
+import web;
+
+@api
+@get("/api/health")
+fn health() -> HttpResponse {
+  http_json(200, {ok: true, service: "tanda-rest-example"})
+}
+
+@api
+@get("/api/users/:id")
+fn get_user(req: HttpRequest) -> HttpResponse {
+  let id = req.params.get("id").or("0");
+  http_json(200, {id, name: f"user-{id}"})
+}
+
+@api
+@post("/api/users")
+fn create_user(req: HttpRequest) -> HttpResponse {
+  let body = req.body.json();
+  http_json(201, {created: true, user: body})
+}
+
+let addr = if args().is_empty() { "127.0.0.1:0" } else { args()[0] };
+web_serve(addr)

@@ -11,14 +11,13 @@ Going over one of these stops the program with R009, and no file changes. `try` 
 
 | What | Limit |
 |---|---|
-| Time of a run, with the programs that it starts and its requests | 60 seconds, or `--seconds N` |
+| Time of a run, with the programs that it starts and its requests | 60 seconds, or `--seconds N`; `--seconds 0` is none |
 | Steps | none, or `--steps N` |
-| Items in one list or map | 10 000 000 |
+| Items in one list or map that a program makes | 10 000 000 |
 | Text or data in one value | 256 MB |
 | Calls inside of each other | 1000 |
-| A file that is read | 100 MB |
-| Data inside of data, in JSON, YAML and TOML | 256 levels |
 | Lines that `search` finds | 10 000 |
+| Connections and other things open at once | 1000 |
 
 Only the time and the steps have an option.
 
@@ -45,6 +44,19 @@ fn down(n: Int) -> Int { down(n + 1) }
 
 For more depth, use `loop`, `while` or a list as a stack. For a large tree of files, narrow the glob or the regex of `search`, or go through `files(...)` one by one.
 
+## Data
+
+`try` catches the errors of this table, so what somebody else sends does not stop your program.
+
+| What | Limit | Going over it |
+|---|---|---|
+| A file that is read, or the standard input | 100 MB | [R010](/error-codes/#r010) |
+| Items in one list or map that is read from a text, or cut out of it as with `lines()` and `split()` | 10 000 000 | [R004](/error-codes/#r004) |
+| Lists and maps inside of each other, in JSON, YAML and TOML | 256 levels | R004 |
+| Brackets inside of each other in YAML | 255 | R004 |
+| Brackets inside of each other in TOML, or names in one key | 80 | R004 |
+| Values in one YAML text, with those that its aliases stand for | 10 000 000 | R004 |
+
 ## Before it runs
 
 | What | Limit | Error |
@@ -59,20 +71,21 @@ For more depth, use `loop`, `while` or a list as a stack. For a large tree of fi
 | Lines of `print` and value | 200 lines or 16 KB, all of it with `--all` |
 | List of changes, or diffs of a plan | the same, for itself |
 
-`--json` cuts nothing. [Output](/output/#what-is-cut) shows how the rest is announced.
+`--json` cuts nothing. With `--seconds 0`, lines come out as they are printed, without a cut; where they wait for the end, as with `--json`, the last 10 MB are kept. [Output](/output/#what-is-cut) shows how the rest is announced.
 
 ## Programs and network
 
 | What | Limit | When it goes over |
 |---|---|---|
 | Output kept of a started program | the first 5 MB and the last 5 MB of each stream | the middle is left out |
+| One started program, with `--seconds 0` | 600 seconds | [R012](/error-codes/#r012), and it is stopped |
 | One HTTP request, with its redirects | 30 seconds | [R013](/error-codes/#r013) |
 | Redirects of a request | 10 | R013 |
-| Body of an answer | 100 MB | R009 |
+| Body of an answer | 100 MB | R013 |
 
 ## Undo
 
-`tanda undo` keeps the last 20 runs, at most 200 MB together. A run that is larger than this is written, cannot be taken back, and says so.
+`tanda undo` keeps the last 20 runs, at most 200 MB together. A run that is larger than this is written, cannot be taken back, and says so. Each `save()` counts as a run.
 
 ## Numbers
 
@@ -84,4 +97,4 @@ For more depth, use `loop`, `while` or a list as a stack. For a large tree of fi
 
 ## Several at once
 
-`xs.par_map(f)` uses as many threads as the computer has processors, at most 16. Everything else runs one after the other. There is no `async` and there are no locks.
+`xs.par_map(f)` uses as many threads as the computer has processors, at most 16. When `f` uses files, programs or the network, each item gets a thread, also at most 16. Everything else runs one after the other. There is no `async` and there are no locks.

@@ -22,7 +22,7 @@ impl<'e> Lower<'e> {
             self.give_back(mark);
             return Some(vec![yes]);
         }
-        if op == BinOp::Add && matches!(e.ty, Type::Str | Type::List(_)) {
+        if op == BinOp::Add && matches!(e.ty, Type::Str | Type::Bytes | Type::List(_)) {
             return self.joined(e);
         }
         // The interpreter turns `2 * n` around, and its errors show it.

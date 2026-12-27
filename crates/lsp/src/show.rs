@@ -58,8 +58,19 @@ pub fn call_text(name: &str, params: &[String], result: &str) -> (String, Vec<(u
 }
 
 pub fn func_parts(f: &FnDecl) -> (Vec<String>, String) {
-    let params = f.params.iter().map(|(n, t)| format!("{}: {}", n.text, type_text(t))).collect();
+    let needed = f.params.len() - f.defaults.len();
+    let param = |(i, (n, t)): (usize, &(Name, TypeExpr))| {
+        let value = i.checked_sub(needed).map(|i| format!(" = {}", default_text(&f.defaults[i])));
+        format!("{}: {}{}", n.text, type_text(t), value.unwrap_or_default())
+    };
+    let params = f.params.iter().enumerate().map(param).collect();
     (params, f.result.as_ref().map_or("()".into(), type_text))
+}
+
+/// With the types of C, as it was declared
+pub fn extern_parts(f: &ExternDecl) -> (Vec<String>, String) {
+    let params = f.params.iter().map(|(n, t)| format!("{}: {}", n.text, t.word())).collect();
+    (params, f.result.map_or("()", |t| t.word()).into())
 }
 
 pub fn func_text(f: &FnDecl) -> String {
@@ -132,11 +143,15 @@ pub fn builtin_help(b: &Builtin) -> String {
     }
     match b.effect {
         Effect::None => {}
+        // Who has something open was allowed to open it.
+        Effect::Read if b.name.contains('.') => {}
         Effect::Read => say("Touches files: outside of the project it takes `needs read(...)`"),
         Effect::Write => say("Takes `needs write(...)`"),
         Effect::Exec => say("Takes `needs exec(...)`"),
         Effect::Net => say("Takes `needs net(...)`"),
+        Effect::Listen => say("Takes `needs listen(...)`"),
         Effect::Env => say("Takes `needs env(...)`"),
+        Effect::Lib => say("Takes `needs lib(...)`"),
     }
     out
 }
@@ -152,6 +167,10 @@ pub fn def_text(p: &Program, def: &Def, ty: Option<&Type>) -> String {
             format!("{}: {}", def.name, written.map_or("_".into(), |(_, t)| type_text(t)))
         }
         Kind::Func(i) => format!("fn {}", p.funcs.get(i).map_or(String::new(), func_text)),
+        Kind::Extern(i) => p.externs.get(i).map_or(def.name.clone(), |f| {
+            let (params, result) = extern_parts(f);
+            format!("extern {:?} fn {}", f.lib.0, call_text(&f.name.text, &params, &result).0)
+        }),
         Kind::Const(i) => {
             let c = p.consts.get(i);
             let written = c.and_then(|c| c.ty.as_ref()).map(|t| format!(": {}", type_text(t))).unwrap_or_default();
@@ -195,6 +214,16 @@ fn braces(word: &str, name: &str, items: Vec<String>) -> String {
     format!("{word} {name} {{\n{}}}", items.iter().map(|i| format!("  {i},\n")).collect::<String>())
 }
 
+/// The value of a parameter that may be left out
+fn default_text(e: &Expr) -> String {
+    literal(e).unwrap_or_else(|| match &e.kind {
+        ExprKind::Name(name) => name.clone(),
+        ExprKind::Path(of, name) => format!("{}::{}", of.text, name.text),
+        ExprKind::List(items) if items.is_empty() => "[]".into(),
+        _ => "...".into(),
+    })
+}
+
 fn literal(e: &Expr) -> Option<String> {
     Some(match &e.kind {
         ExprKind::Int(i) => i.to_string(),
@@ -212,7 +241,11 @@ pub fn word_help(word: &str) -> Option<&'static str> {
         "const" => "A value that never changes. Functions see it too.",
         "struct" => "A record with a name.",
         "enum" => "A value that is one of several cases.",
-        "fn" => "A function. Its types are written. It sees constants and other functions, and no variable of the top level.",
+        "fn" => "A function. Its types are written, and its last parameters may have a value: `n: Int = 2`. It sees constants and other functions, and no variable of the top level.",
+        "extern" => {
+            "Functions of a library of the system, with the types of C: `extern \"user32\" { fn GetSystemMetrics(index: i32) -> i32; }`."
+        }
+        "use" => "Brings functions, structs, enums, constants and externs from another file: `use \"lib/vec.tanda\";`.",
         "test" => "Runs with `tanda test`. What it changes in files is taken back.",
         "let" => "A name for a value. With `mut` it can change.",
         "mut" => "This variable can change.",
@@ -221,8 +254,8 @@ pub fn word_help(word: &str) -> Option<&'static str> {
         "while" | "loop" | "for" | "in" => {
             "Repeats. `for x in xs` goes over a list, a range, a map, a Json list or the characters of a Str."
         }
-        "break" => "Leaves the loop.",
-        "continue" => "Goes on with the next pass of the loop.",
+        "break" => "Leaves the loop, or with a label the one that has it: `break 'out`. A `loop` has the value that stands after it.",
+        "continue" => "Goes on with the next pass of the loop, or with a label of the one that has it.",
         "return" => "Leaves the function with this value.",
         "try" => "Gives a `Result`: the value, or the message of the error. What the block changed in files is taken back.",
         "assert" => "Stops the program when this is false. After `==` it shows both sides.",
@@ -238,16 +271,22 @@ pub fn effect_help(word: &str) -> Option<&'static str> {
         "read" => "Files that the program reads: paths or folders. Inside of the project it needs no word.",
         "write" => "Files that the program changes: paths or folders.",
         "exec" => "Programs that it starts, by name, such as \"git\".",
-        "net" => "Hosts that it talks to over HTTP, such as \"api.github.com\".",
+        "net" => "Hosts that it talks to, such as \"api.github.com\" or \"localhost:5432\".",
+        "listen" => "Where it waits for others: \"8080\" for this computer only, \"0.0.0.0:8080\" for all who reach it.",
         "env" => "Variables of the environment, by name.",
+        "lib" => "Libraries of the system whose functions it calls, such as \"user32\". A library can do everything that the user can.",
         _ => return None,
     })
 }
 
 pub fn type_help(name: &str) -> Option<String> {
+    if let Some(kind) = tanda_core::open::KINDS.iter().find(|k| k.name == name) {
+        return Some(format!("{} It stays open until `close()` or the end of the program.", kind.about));
+    }
     let help = match name {
         "Int" => "A whole number of 64 bits, with sign.",
         "Float" => "A number with a fraction, of 64 bits.",
+        "Ptr" => "An address that a library gave, or `Ptr::NULL`. It can be kept, compared with `==` and given back.",
         "Str" => "Text. Positions count characters.",
         "Bool" => "`true` or `false`.",
         "Bytes" => "Raw bytes, as from `read_bytes`.",
@@ -283,5 +322,75 @@ mod tests {
             let (label, places) = builtin_text(b, None, false);
             assert!(places.iter().all(|(a, b)| label.get(*a..*b).is_some()));
         }
+    }
+
+    #[test]
+    fn functions_of_libraries() {
+        let source =
+            "needs lib(\"a\")\nextern \"a\" { fn size(of: cstr, to: out bytes) -> i32; }\nlet mut b = \"\".bytes();\nsize(\"x\", b)";
+        let doc = crate::doc::Doc::new(source.into(), 1.into());
+        assert!(doc.errors().is_empty(), "{:?}", doc.errors());
+        let at = source.rfind("size").unwrap();
+        let shown = crate::help::hover(&doc, at).unwrap().to_string();
+        assert!(shown.contains("fn size(of: cstr, to: out bytes) -> i32"), "{shown}");
+        let help = crate::help::signature(&doc, at + 5).unwrap().to_string();
+        assert!(help.contains("to: out bytes"), "{help}");
+        assert_eq!(doc.uses_at(at).len(), 1);
+        assert_eq!(doc.rename(at, "len").unwrap().len(), 2);
+        assert!(crate::complete::complete(&doc, at + 2, None, false).to_string().contains("\"size\""));
+        assert!(doc.symbols().to_string().contains("\"size\""));
+    }
+
+    #[test]
+    fn what_stays_open() {
+        let source = "fn f(s: Tcp) { s.close() }\n1";
+        let doc = crate::doc::Doc::new(source.into(), 1.into());
+        assert!(doc.errors().is_empty(), "{:?}", doc.errors());
+        let hover = |word: &str| crate::help::hover(&doc, source.find(word).unwrap()).unwrap().to_string();
+        assert!(hover("Tcp").contains("stays open"));
+        assert!(hover("close").contains("closes it") && !hover("close").contains("needs"), "{}", hover("close"));
+        let at = source.find("close").unwrap() + 2;
+        assert!(crate::complete::complete(&doc, at, None, false).to_string().contains("\"close\""));
+        assert!(crate::complete::complete(&doc, source.find("Tcp").unwrap() + 1, None, false).to_string().contains("\"Listener\""));
+    }
+
+    #[test]
+    fn parameters_with_a_value() {
+        let source = "const WIDE = 6;\nfn pad(t: Str, n: Int = WIDE, with: Str = \"-\") -> Str { t + with.repeat(n) }\npad(\"a\")";
+        let doc = crate::doc::Doc::new(source.into(), 1.into());
+        assert!(doc.errors().is_empty(), "{:?}", doc.errors());
+        let at = source.rfind("pad").unwrap();
+        let shown = crate::help::hover(&doc, at).unwrap().to_string();
+        assert!(shown.contains(r#"fn pad(t: Str, n: Int = WIDE, with: Str = \"-\") -> Str"#), "{shown}");
+        assert!(crate::help::signature(&doc, at + 4).unwrap().to_string().contains("n: Int = WIDE"));
+        // The constant is used there, so it can be found and renamed.
+        assert_eq!(doc.rename(source.find("WIDE").unwrap(), "SIZE").unwrap().len(), 2);
+        // Only what has no value gets a place in a new call.
+        let half = crate::doc::Doc::new(source.replace("\npad(\"a\")", "\npa"), 1.into());
+        let items = crate::complete::complete(&half, at + 2, None, true).to_string();
+        assert!(items.contains("pad($1)$0"), "{items}");
+        // A mistake in the value leaves the rest of the program known.
+        let doc = crate::doc::Doc::new(source.replace("= WIDE,", "= NOPE,"), 1.into());
+        assert_eq!(doc.errors().len(), 1, "{:?}", doc.errors());
+        assert!(crate::help::hover(&doc, at).unwrap().to_string().contains("fn pad("));
+    }
+
+    #[test]
+    fn loops_with_labels() {
+        let source = "let mut n = 0;\n'out: loop { for name in [\"a\"] { let size = name.len(); n += size; if n > 2 { break 'out; } } }\nn";
+        let doc = crate::doc::Doc::new(source.into(), 1.into());
+        assert!(doc.errors().is_empty(), "{:?}", doc.errors());
+        let hover = |what: &str| crate::help::hover(&doc, source.find(what).unwrap()).map(|h| h.to_string()).unwrap_or_default();
+        assert!(hover("size").contains("let size: Int") && hover("name").contains("let name: Str"));
+        assert!(hover("break").contains("loop"), "{}", hover("break"));
+        assert_eq!(doc.rename(source.find("size").unwrap(), "len").unwrap().len(), 2);
+        // A name in a value of `break`, and after a label that is still wrong
+        let source = "let v = 'a: loop { let total = 1; break 'a total; };\nv";
+        let doc = crate::doc::Doc::new(source.into(), 1.into());
+        assert!(crate::help::hover(&doc, source.rfind('v').unwrap()).unwrap().to_string().contains("let v: Int"));
+        assert_eq!(doc.rename(source.find("total").unwrap(), "sum").unwrap().len(), 2);
+        let wrong = crate::doc::Doc::new(source.replace("break 'a", "break 'b"), 1.into());
+        assert_eq!(wrong.errors().len(), 1);
+        assert!(crate::help::hover(&wrong, source.find("total").unwrap()).unwrap().to_string().contains("let total: Int"));
     }
 }

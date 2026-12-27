@@ -339,11 +339,12 @@ impl<'e> Lower<'e> {
             ExprKind::Match { value, arms } => self.matches(value, arms, &e.ty),
             ExprKind::While(cond, body) => self.while_(cond, body),
             ExprKind::For { pat, iter, body } => self.for_(pat, iter, body),
-            ExprKind::Break | ExprKind::Continue => {
-                let around = self.scope.loops.last().map(|a: &Around| (a.base, a.again, a.out));
+            ExprKind::Break(depth) | ExprKind::Continue(depth) => {
+                let at = self.scope.loops.len().checked_sub(1 + *depth as usize);
+                let around = at.and_then(|i| self.scope.loops.get(i)).map(|a: &Around| (a.base, a.again, a.out));
                 let Some((base, again, out)) = around else { return self.broken("no loop here") };
                 self.leave(base);
-                self.b.jump(if matches!(e.kind, ExprKind::Break) { out } else { again }, vec![]);
+                self.b.jump(if matches!(e.kind, ExprKind::Break(_)) { out } else { again }, vec![]);
                 None
             }
             ExprKind::Return(value) => {
@@ -359,6 +360,7 @@ impl<'e> Lower<'e> {
                 Some(vec![])
             }
             ExprKind::Interp(parts) => self.interp(parts),
+            ExprKind::Extern(_, _) => return self.broken("not supported in native mode yet"),
         }
     }
 

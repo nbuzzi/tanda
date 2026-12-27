@@ -175,7 +175,7 @@ fn open_call(src: &str, bits: &[Bit], at: usize) -> Option<(usize, usize)> {
         i += 1;
     }
     let (i, commas) = *open.last()?;
-    // In a record or a list inside of the call, the call is still what one wants to see. In a block it is not.
+    // In a list inside of the call, the call is still what one wants to see. In a block or a record it is not.
     match bits[i].text(src) {
         "(" => Some((i, commas)),
         "[" => open.iter().rfind(|(i, _)| bits[*i].text(src) == "(").copied(),
@@ -229,6 +229,9 @@ pub fn signature(doc: &Doc, at: usize) -> Option<Value> {
         show::call_text(&format!("{}::{word}", e.name.text), &types, &e.name.text)
     } else if let Some(f) = func() {
         let (params, result) = show::func_parts(f);
+        show::call_text(word, &params, &result)
+    } else if let Some(f) = p.externs.iter().find(|f| f.name.text == word) {
+        let (params, result) = show::extern_parts(f);
         show::call_text(word, &params, &result)
     } else if let "Some" | "Ok" | "Err" = word {
         let result = if word == "Some" { "Option<T>" } else { "Result<T, E>" };

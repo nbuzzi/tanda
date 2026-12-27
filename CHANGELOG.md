@@ -12,13 +12,80 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - `pow` of Float has the same bits on every system too. The last digit of some results may change.
 - `--steps N` limits the steps of a program: calls, turns of loops, and work on big data. Unlike `--seconds`, it ends a program at the same place on every computer. `Limits::steps` and `run_counted` are the same for programs that
   use the crates. Section 7 of `SPEC.md` says exactly what a step is.
-- Json data nested more than 256 levels is always refused, at the place where it would be made. Before, a program could hide deeper data behind other parts, and it was found only at the end, or the program crashed. In YAML, anchors inside of anchors count too.
+- Json data nested deeper than 256 levels is always refused, at the place where it would be made. Before, a program could hide deeper data behind other parts, and it was found only at the end, or the program crashed. In YAML, anchors inside of anchors count too.
+- The Tanda IDE, a program for Windows and Linux: files, an editor with the language server, plan with the differences side by side, run, undo, tests and terminal, in English and Spanish. [editors/ide/app](editors/ide/app/README.md)
+- The engine of the IDE alone: `tanda ide-server`, for programs that put another window around it. With `tanda mcp --ide`, an agent can read what is open in such a window, when its user turned that on. [docs/ide-host.md](docs/ide-host.md)
 - The crate `tanda-embed`, for programs in Rust that load a Tanda program once and call its functions many times, with values, limits for each call, and no access to anything that they do not give. [docs/embedding.md](docs/embedding.md)
 - `Bytes` can be looked into: `b.get(i)`, `b.list()`, `b.hex()`, and `b.int_be(at, size)` and `b.int_le(at, size)` for numbers of 1 to 8 bytes without a sign.
 - Programs take arguments: `tanda FILE -- a b`, and `args()` is `["a", "b"]`. `stdin()` is the text that was piped in. Neither needs a `needs`.
+- A program can have several files: `use "lib/vec.tanda";` brings the `fn`, `struct`, `enum`, `const` and `extern` of another file of the project. Messages about it begin with its name, and in `--json` such an error has the field `file`. The program declares
+  the `needs` of all its files. New code P010. `use std::fs;` without quotes is still ignored. For programs in Rust: `Program::load_with`.
+- Bits of Int, as methods: `bit_and`, `bit_or`, `bit_xor`, `bit_not`, `shl` and `shr`. A shift that does not fit is an error. `wrapping_add` and `wrapping_mul` are for hashes and checksums. The messages for `&`, `|`, `^`, `~`, `<<` and `>>` name the method.
+- Bytes can be made: `n.bytes_be(size)` and `n.bytes_le(size)` of Int (1 to 8 bytes) and Float (4 or 8), `[1, 2].bytes()`, `"ff00".unhex()`, and `+` joins them. `b.float_be(at, size)` and `b.float_le(at, size)` read a Float.
+- `tan`, `ln`, `log2`, `log10` and `exp` of Float, with the same bits on every system.
+- `clock()` gives seconds on a clock that never goes back, to measure how long something takes. A host may give a time of its own.
+- A text or list inside of a record, list or map cannot grow beyond the limits any more. Before, `r.a += r.a` was not looked at.
 - `request(method, url, body, headers)` sends GET, HEAD, POST, PUT, PATCH, DELETE and OPTIONS, and any status is an answer, so a program can check that something is a 404. With `--plan` only GET, HEAD and OPTIONS are sent.
 - **Breaking:** an address without two slashes and a host, such as `http:///healthz` or `http:/api.x.com`, is error R013 and says so. Before, `healthz` was taken as the host. Write `http://api.x.com`.
-- When the user has not allowed a program, a host or a variable, the message names the option that does: `--allow-net=api.github.com`.
+- When the user has not allowed a program, a host or a variable, the message names the option that does: `--allow-net=api.github.com:443`.
+- Programs call functions of the libraries of the system: `extern "user32" { fn GetSystemMetrics(index: i32) -> i32; }` with `needs lib("user32")` and the option `--allow-lib=user32`, on Windows and Linux with x86-64. An
+  allowed library can do everything that you can, and a wrong declaration can crash the program. Section 5 of `SPEC.md` has the types. **Breaking:** `Ptr` is a type now, so a `struct` or `enum` needs another name.
+- `exec` always gives all that a program wrote before it ended. On a busy computer the output could be empty or cut, without an error. Of very long output the middle is still left out, and a line says so. A program that stays in the background still holds a run up for a second at most.
+- Things that stay open are values: `Tcp`, `Listener` and `Udp`. A copy refers to the same thing, `close()` closes it, and the end of the run closes the rest. **Breaking:** these names are types now, so a `struct` or `enum` needs another name.
+- TCP and UDP: `connect("example.com:80")`, `listen("8080")` with `accept`, `read`, `read_line`, `write` and `wait`, and `udp()` and `listen_udp("8080")` with `send_to`, `receive` and `reply`. Reaching others takes `needs net`, as HTTP does. Waiting for
+  others takes the new `needs listen("8080")` and the option `--allow-listen=8080`: only this computer can connect, and `0.0.0.0:8080` is for all. Section 5 of `SPEC.md` has the rest.
+- **`--allow-net=localhost` allows more than before:** also raw TCP and UDP, so a program can reach a database or any other service of this computer that asks for no password. Name the port: `--allow-net=localhost:8080`.
+- A failed HTTP request says why in the same words on every computer. Before, some came from the system, in its language.
+- `s.wait_line(seconds)` is the time for one whole line. With `s.wait(seconds)` alone, a visitor who sends one byte at a time could hold up a server.
+- Two ways to write a host are one host, in `needs`, in the options and in the program: `127.1` is `127.0.0.1`. A whole address in `needs` counts with its port, also in the check before the run.
+- `par_map` inside of another `par_map` always takes one item after the other. Before, it could use several threads when the outer one did not, and its effects came in any order.
+- `par_map` gives each item a thread, 16 at most, when its function uses files, programs or the network, also on a computer with fewer processors.
+- `save()` writes all changes so far, together, for a program that goes on. A later error takes back only what came after it, and the output says what stays. `tanda undo` takes back one `save()` at a time.
+- `--seconds 0` is no limit of time. Lines of `print` then come out at once. A program that is started still ends after 600 s, with R012, and a request after 30 s.
+- `wait(seconds)` does nothing for so long, also under the name `sleep`.
+- Ctrl+C and the other ways to stop a run also stop the programs that it started, and say what stays. A second Ctrl+C ends at once. On Windows this holds for closing the console too. A call of the MCP server that is cancelled ends, also when it is in a loop.
+- For programs in Rust: `Limits::seconds` is an `Option`, where `None` is no limit, and `Host` has `going`, which a host can use to end a program. **Breaking:** write `seconds: Some(5)`.
+- Of several runs in one project folder, only one writes at a time. Before, two that changed the same file at once could overwrite each other, and both said that it worked.
+- `tanda undo` takes back the right run also after the clock was set back.
+- `tanda undo` works when two runs overlapped: it goes by the last change of each, and says when it passed over a run. A file that someone else changed is still a reason to take nothing back.
+- A program that has called `save()` is not stuck either when `exec` finds a file changed by another program: the changes since the last `save()` are dropped, and the error says so.
+- A `save()` that finds a file changed by another program drops all changes since the last one, and says so. Before, every later `save()` could fail too.
+- A file that was moved could be lost when the run was killed in that moment and others followed. Now it has its new name before the old one goes, and a run that was cut in the middle stays in `.tanda/undo` until `tanda undo` takes it back.
+- What a run that failed could not take back stays for `tanda undo`, also when another run changed the same file since, and it is never in the way of older runs for ever: a note says where the old contents are.
+- Two files with the same length and the same time, as after unpacking an archive, are never taken for each other. After a killed run or an undo that was cut, one of them could be lost.
+- `tanda undo` also takes back runs that moved or copied a file larger than 1 MB, and, after a crash, what a started program did to files of the run. A folder comes back with its rights.
+- Programs that were started also end when `tanda` is stopped twice or killed, as far as the system can do it. SPEC section 6 says how far.
+- After many `save()`, the output has one line for a file that was moved and changed in between.
 - `x.y += z` and `m[k] = v` keep to the limits for one text and one list, like `x += z` and `m.insert(k, v)`. Before, `loop { r.a += r.a }` took all memory.
 - A constant keeps to limits too: 256 levels, and a million values. Before, a chain of constants could hold Json data that ended the process, or keep the checker busy without end.
-- `--seconds` also ends one operation that takes long, such as `==` of large lists inside of lists, a sort of long texts, or work on Json data whose parts are shared, and loops in which everything fails.
+- `--seconds` also ends one operation that takes long, such as `==` of large lists inside of lists, a sort of long texts, or work on Json data whose parts are shared, and loops in which everything fails. It holds for writing the value of the program too.
+- A host of `tanda-embed` can have libraries: `Host::foreign` gets the calls of `extern` functions, and what it answers is checked. A `Ptr` that a function gave back can go in again.
+- `sort`, `min`, `max`, `sort_by`, `min_by` and `max_by` put NaN after every other Float, whatever its sign. Before, `0.0 / 0.0` came first on some processors and last on others, and `max(1.0, 0.0 / 0.0)` was `1.0` or
+  NaN. `==`, `<` and `unique` are the same as before.
+- `<` and its relatives on tuples and lists in a `const` give what they give in the rest of the program when there is a NaN or -0.0 inside.
+- `assert !(x)` checks that `x` is false. Before, it was read as `assert!(x)` and checked the opposite. The same holds for `print !(x)` and all other names: only written together with its `!` a name is a macro.
+- `tanda undo` never takes an edit by hand for the work of the run. When somebody changed a file of the run between two programs that it started, or before a `try` that failed, undo overwrote the edit, or removed a new file with it. Now it refuses and names the file. What a program that goes on in the background writes between two others is refused too. When the run changed such a file again, undo says where its copy of the edit is. After it could say so, the next undo goes past that run to older ones that did not change the same file, and the copy stays as long as a run that ended well, also when the run is too large to be taken back. The journal of a run of an older version does not say it, so there such an edit is still taken for the work of the run.
+- TOML keeps to 256 levels, as JSON and YAML do. Before, a short text with long keys inside of tables in one line made thousands of levels, which could end a program that uses `tanda-embed`.
+  **Breaking:** valid TOML with more than 256 levels was read before, and is error R004 now. Write it with fewer tables inside of each other.
+- **Breaking:** data nested deeper than 256 levels is error R004 and no longer R009, so `try` catches it: in a text that is read as JSON, YAML or TOML, with its line and column, and where a program makes data or text from a value. The same
+  holds for YAML with more than 10 million values. Before, one text from somebody else could end a program that answers many. A program in Rust that looks at the code of an error of `tanda-embed` finds R004 there.
+- **Breaking:** an answer of `get`, `post` and `request` that is larger than 100 MB is error R013 and no longer R009, so `try` catches it.
+- **Breaking:** more limits that somebody else can pass are no longer R009, so `try` catches them: a file or a standard input larger than 100 MB is error R010, a list or map of more than 10 million values that is read from a text of JSON, JSONL, CSV or TOML, or cut out of one text or Bytes by `lines`, `words`, `chars`, `split`, `find_all` and `list`, is
+  R004, with its place in JSON, JSONL and CSV, and a text of more than 64 MB from a library is R012. For a host of `tanda-embed` that sets a smaller `items`, the same holds for that number, at any depth of what was read.
+- **Breaking:** a proxy of the environment (`ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY`, and these in small letters) is used only when `--allow-net` allows its host and port too. Otherwise nothing is sent, and R011 names the proxy and the option. Before, it got the names of the hosts, and what was sent over http, without having been allowed. `no_proxy` may have spaces after its commas. A SOCKS proxy or an address that cannot be read, also because of its port, is an error when there is no other proxy. Before, the request went out without a proxy. When a proxy does not answer, the message names it and not the site.
+- `for i in [] { match i % 3 { 0 => { }, _ => { } } let v = if true { i } else { 3.5 }; }` is accepted, as with `[1]`: what a pattern or a type says about the result of `+ - * / %` is known for its operands too.
+  **Breaking**, in rare programs: where nothing says yet whether a name is an Int or a Float, such a pattern can now make it an Int earlier, and with it what stands beside it in a list, `if` or `match`.
+  A value that became a Float by a later `let x: Float = v;` can then stay an Int, whose `/` drops the rest, or the program is refused with C023 or C041. Write the type, as in `|a: Float, b: Float|`.
+- `"a" + { return x; }`, a sum of texts, lists or Bytes with a side that never gives a value, no longer ends `tanda` with a stack overflow.
+- `tanda test` runs the tests of a program that declares more than you allowed, such as `needs net("api.x.com")`. A use that is not allowed is still refused, when a test comes to it, and the message names the option. Such a test fails
+  also when a `try` catches the error. Running a program, `--plan` and the MCP server refuse it before it begins, as before.
+- On Windows, a path such as `//server/share/x` that the user has not allowed is refused before the other computer is asked. Before, the error was the same, but the question had already gone over the network.
+- `tanda test` takes several files and folders: `tanda test .` runs the tests of every `.tanda` file of the project.
+- `while let Some(x) = xs.pop() { }`, as in Rust.
+- Loops can have a label: `'out: for x in xs { }`, with `break 'out` and `continue 'out`. Texts in single quotes stay what they were.
+- `loop` has a value: `let port = loop { ... break 8080; };`.
+- The last parameters of a function can have a value for calls that leave them out: `fn hi(name: Str, times: Int = 2)`. It is what a `const` may be.
+- A message only offers a repair for a wrong name when one name is the closest. With two that are as near, or a name of one letter, `tanda fix` leaves the program as it is.
+- `if Some(x) = f() { }` is repaired to `if let`. Before, the repair was `==`, which did not run.
+- A change of a list or map stays fast after `continue`, `break`, `?` or an error in a `try` left the arguments of a call. Before, each later change copied the whole list.
+- A long program whose types are found out late, such as thousands of lines `let f = |x| x + 1;` or a long body of a `for` over `[]`, is checked much faster. Before, twice as many lines took four times as long, and 8,000 of them took seconds.

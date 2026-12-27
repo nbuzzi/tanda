@@ -1,0 +1,130 @@
+{
+  "name": "tanda",
+  "displayName": "Tanda",
+  "description": "Mistakes as you type, completion, and commands to run, plan, test and undo Tanda programs.",
+  "version": "0.2.0",
+  "publisher": "tandalang",
+  "license": "SEE LICENSE IN LICENSE",
+  "homepage": "https://tandalang.dev",
+  "repository": { "type": "git", "url": "https://github.com/nbuzzi/tanda.git", "directory": "editors/vscode" },
+  "icon": "icon.png",
+  "engines": { "vscode": "^1.101.0" },
+  "categories": ["Programming Languages", "Snippets"],
+  "main": "./dist/extension.js",
+  "activationEvents": [],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Until you trust the folder there are only colors and snippets: the program tanda is not started.",
+      "restrictedConfigurations": [
+        "tanda.path",
+        "tanda.permissions.exec",
+        "tanda.permissions.net",
+        "tanda.permissions.env",
+        "tanda.permissions.read",
+        "tanda.permissions.write"
+      ]
+    },
+    "virtualWorkspaces": { "supported": "limited", "description": "Only colors and snippets: tanda needs files on a disk." }
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "tanda",
+        "aliases": ["Tanda"],
+        "extensions": [".tanda"],
+        "configuration": "./language-configuration.json",
+        "icon": { "light": "./dist/file-light.svg", "dark": "./dist/file-dark.svg" }
+      }
+    ],
+    "grammars": [{ "language": "tanda", "scopeName": "source.tanda", "path": "./dist/tanda.tmLanguage.json" }],
+    "snippets": [{ "language": "tanda", "path": "./snippets.json" }],
+    "commands": [
+      { "command": "tanda.run", "title": "Run This File", "category": "Tanda", "icon": "$(play)", "enablement": "isWorkspaceTrusted" },
+      { "command": "tanda.plan", "title": "Show the Plan (Write Nothing)", "category": "Tanda", "icon": "$(diff)", "enablement": "isWorkspaceTrusted" },
+      { "command": "tanda.test", "title": "Run the Tests of This File", "category": "Tanda", "icon": "$(beaker)", "enablement": "isWorkspaceTrusted" },
+      { "command": "tanda.undo", "title": "Undo the Last Run", "category": "Tanda", "icon": "$(discard)", "enablement": "isWorkspaceTrusted" }
+    ],
+    "menus": {
+      "editor/title/run": [
+        { "command": "tanda.run", "when": "resourceLangId == tanda", "group": "navigation@1" },
+        { "command": "tanda.plan", "when": "resourceLangId == tanda", "group": "navigation@2" },
+        { "command": "tanda.test", "when": "resourceLangId == tanda", "group": "navigation@3" }
+      ],
+      "commandPalette": [
+        { "command": "tanda.run", "when": "editorLangId == tanda" },
+        { "command": "tanda.plan", "when": "editorLangId == tanda" },
+        { "command": "tanda.test", "when": "editorLangId == tanda" }
+      ]
+    },
+    "mcpServerDefinitionProviders": [{ "id": "tanda.mcp", "label": "Tanda" }],
+    "configuration": {
+      "title": "Tanda",
+      "properties": {
+        "tanda.path": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "The full path of the program `tanda`. Empty: it is looked for in `PATH`. A folder cannot set this, only you."
+        },
+        "tanda.permissions.exec": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "scope": "resource",
+          "markdownDescription": "Programs that a Tanda program may start, such as `git`. `*` allows all of them. Empty: none."
+        },
+        "tanda.permissions.net": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "scope": "resource",
+          "markdownDescription": "Hosts that a Tanda program may ask over HTTP. `*` allows all of them. Empty: none."
+        },
+        "tanda.permissions.env": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "scope": "resource",
+          "markdownDescription": "Environment variables that a Tanda program may read. `*` allows all of them. Empty: none."
+        },
+        "tanda.permissions.read": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "scope": "resource",
+          "markdownDescription": "More folders that a Tanda program may read. The folder of the project is always allowed."
+        },
+        "tanda.permissions.write": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "scope": "resource",
+          "markdownDescription": "More folders that a Tanda program may write to. The folder of the project is allowed unless `#tanda.permissions.readOnly#` is on."
+        },
+        "tanda.permissions.readOnly": {
+          "type": "boolean",
+          "default": false,
+          "scope": "resource",
+          "markdownDescription": "A Tanda program writes nothing."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "check": "tsc --noEmit",
+    "test": "npm run check && npm run build && node test/units.mjs",
+    "test:editor": "npm run build && node test/editor.mjs",
+    "package": "npm run check && npm run build && vsce package --no-dependencies"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "1.101.0",
+    "@vscode/test-electron": "^4.0.0",
+    "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.1.2",
+    "vscode-languageclient": "^12.0.0"
+  }
+}

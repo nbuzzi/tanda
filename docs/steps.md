@@ -18,6 +18,8 @@ The count belongs to the longer form. In the tree nothing else is left.
 | `m.iter()`, for a map | `m.pairs()`, also after `for ... in` |
 | `x.iter()` for everything else, `x.clone()`, `x.into()` | `x` |
 | `xs.collect()`, where a Str or a map is expected | `xs.join("")`, `xs.to_map()` |
+| `while let P = e { body }` | `loop { match e { P => { body }, _ => break } }`, and `loop` is `while true` |
+| `f(a)`, where `f` has more parameters with a value | `f(a, v)`. `v` is a `Const` |
 | `[x; n]` | `(0..n).map(\|_\| x)`. When `x` is not a literal, it is evaluated once, before |
 | `(e)`, `{ e }` | `e` |
 | `fn main() { ... }` without other statements | The call `main()`, at the place of the function |
@@ -29,17 +31,23 @@ The count belongs to the longer form. In the tree nothing else is left.
 | Node | Steps |
 |---|---|
 | `Call`, `CallValue` | 1, after the function and the arguments were evaluated, and before the first `requires`. Then the depth is looked at |
+| `Extern` | 1 and the weights of all arguments, also of the Bytes that it writes into, as they are before the call. After the arguments and the indexes were evaluated and the places were found, and before the function begins, so a call that fails has counted. When a place is not there, or inside of `par_map`, nothing is counted: it does not begin. The result costs nothing, and it is no level of depth |
 | `For` | 1 for each item, when it was taken and before the body |
-| `While` | 1 each time that it goes back to the condition, by the end of the body or by `Continue`. The place is the whole loop |
+| `While` | 1 each time that it goes back to the condition, by the end of the body or by a `Continue` that means this loop. The place is the whole loop, from its label on when it has one |
 | `RangeToList` | The weight of the list. 0 when the node stands itself where `For` or a builtin with a function goes over it, and not when it is inside of an `If` or `Block` there |
 | `ToJson(a)` | The weight of the result. 0 when `a` is a `Const` |
-| `Binary(Add)` of Str or lists | The weights of all parts but the first. The parts are what is left when every `Binary(Add)` directly inside of it is opened, on both sides. All are evaluated, then all are counted together, then they are joined. So a text that gets too long has counted all of its parts |
-| `Assign` with `Add`, of Str or a list | The same with the value, and here the first part counts too. After the indexes of the place and the parts were evaluated, and before the place is looked for |
+| `Binary(Add)` of Str, Bytes or lists | The weights of all parts but the first. The parts are what is left when every `Binary(Add)` directly inside of it is opened, on both sides. All are evaluated, then all are counted together, then they are joined. So a text that gets too long has counted all of its parts |
+| `Assign` with `Add`, of Str, Bytes or a list | The same with the value, and here the first part counts too. After the indexes of the place and the parts were evaluated, and before the place is looked for |
 | `Binary` with a comparison | The smaller weight of the two. Also in the condition of `If`, `While` and `Assert` |
 | `Slice`, `Interp` | The weight of the result |
 | `Builtin` that is not given a function | `builtins::cost` says which. `Free`: 0. `Data`: the weights of all `args` and of the result. `Place`: the same, and the weight that the changed place had before. A place that is changed is never counted otherwise |
 | `Builtin` that is given a function | See below |
 | Everything else, and patterns | 0 |
+
+`use "file.tanda"` costs nothing, and neither does reading and checking the files. They become one program: a function, a constant or a call in another file costs what it costs in the first one, and its place is in its own file. The time of
+`--seconds` begins when all of them were checked.
+
+An `Extern` as a value, as in `xs.map(f)`, is `|x| f(x)` like a builtin.
 
 The body of the program, a test, and a function that a host calls are entered without a step, and are no level of depth.
 
@@ -52,7 +60,7 @@ A builtin that is given a function evaluates its arguments, and then:
 
 ## What is a constant
 
-Only `ToJson` asks for this. A `Const` node is a literal, a number with `-` in front, the name of a `const`, and a list, tuple, record, struct or variant whose parts are all `Const`. A map with pairs, an operator, a range and a call never are. What
+Only `ToJson` asks for this. A `Const` node is a literal, a number with `-` in front, the name of a `const`, the value of a parameter that a call left out, and a list, tuple, record, struct or variant whose parts are all `Const`. A map with pairs, an operator, a range and a call never are. What
 became Json by `ToJson` is none either; Bool, Int, Float and Str become Json without that node.
 
 ## Examples
@@ -60,6 +68,11 @@ became Json by `ToJson` is none either; Bool, Int, Float and Str become Json wit
 Each line stands after these:
 
 ```rust data
+needs lib("a")
+extern "a" {
+    fn seen(text: cstr) -> cstr;
+    fn mix(n: i32, a: in bytes, b: out bytes) -> i64;    // fails when n is over 3
+}
 fn same(n: Int) -> Int { n }
 enum E { A(Int), B }
 let xs = (0..100).sort();                         // weight 3
@@ -88,6 +101,13 @@ let r = xs.map(if true { |x| x } else { |x| 0 }); // 200
 let r = xs.map(match 1 { _ => |x| x });           // 200
 fn half(x: Float) -> Float { x / 2.0 } xs.map(half); // 200: is |x| half(x), so there is one call for each
 
+// Loops with a label or a value, and what a call leaves out
+'a: for x in xs { loop { continue 'a; } }         // 100: the inner loop is left before its turn ends
+let v = 'a: loop { loop { break 'a t; } };        // 0
+let mut ys = xs; while let Some(y) = ys.pop() { } // 100
+fn f(a: Int, b: Str = "b", c: [Int] = [1]) -> Int { a } f(1); // 1
+fn f(j: Json = [0,1,2,3,4,5,6,7,8,9,0,1,2,3,4,5,6,7,8,9,0,1,2,3,4,5,6,7,8,9,0,1,1 + 1]) -> Int { 1 } f(); // 1: worked out before the program runs
+
 // What is short for something else
 let u = t[2000..];                                // 6: 4 for t.len(), 2 for the result
 let u = t[..];                                    // 8
@@ -105,6 +125,22 @@ println!("{}", t);                                // 8: 4 for the f-string, 4 fo
 let z = [0; 100];                                 // 100
 let z = [str(t); 100];                            // 108: str(t) runs once
 let s: Str = xs.map(|x| str(x)).collect();        // 103: is join(""), where the text of 190 bytes weighs nothing
+
+// Functions of a library
+seen(t);                                          // 5: the call and the argument. The text that comes back costs nothing
+let r = [t, t].map(seen);                         // 12: is |x| seen(x), so a turn and the call for each
+let f = seen; f(t);                               // 6: the call of f, and the one inside of it
+let mut b = t.bytes(); mix(1, "".bytes(), b);     // 13: 8 for t.bytes(), then 1 and 4 for what it writes into
+let mut b = t.bytes(); let r = try { mix(9, "".bytes(), b) }; // 13: also when it fails
+let mut l = [t.bytes()]; let r = try { mix(1, "".bytes(), l[3]) }; // 8: the place is not there, so it does not begin
+
+// Bytes, bits and the clock
+let b = t.bytes(); let c = b + b;                 // 12: 8 for t.bytes(), 4 for the second part
+let mut b = "".bytes(); b += t.bytes();           // 12
+let r = t.bytes() == t.bytes();                   // 20: 8 for each, and 4 to compare
+let b = t.bytes(); b.int_le(0, 4);                // 8: looks at one place
+7.shl(3).bit_xor(1).bytes_le(8);                  // 0
+clock();                                          // 0
 
 // Ranges
 for x in 0..100 { }                               // 100

@@ -3,6 +3,7 @@ use crate::Cx;
 use std::collections::HashSet;
 use tanda_core::ast::{self, NeedDecl};
 use tanda_core::hir::{Expr, ExprKind, Part};
+use tanda_core::net::{self, Local, Rule};
 use tanda_core::{Diag, Effect, Need, Span, Value};
 
 /// One use of a builtin that touches something. `scope` is there when its argument is a literal.
@@ -11,6 +12,8 @@ pub struct Use {
     pub effect: Effect,
     pub scope: Option<String>,
     pub span: Span,
+    /// It is what a file that is used declares with `needs`. Without a scope that is everything of this kind.
+    pub lent: bool,
 }
 
 /// What every function of a program touches, and what runs by itself.
@@ -19,8 +22,6 @@ pub struct Uses {
     pub funcs: Vec<crate::typing::Touch>,
     pub roots: Vec<crate::typing::Touch>,
 }
-
-const ORDER: [Effect; 5] = [Effect::Read, Effect::Write, Effect::Exec, Effect::Net, Effect::Env];
 
 impl crate::typing::Touch {
     pub fn call(&mut self, index: u32, span: Span) {
@@ -36,7 +37,12 @@ impl crate::typing::Touch {
 pub fn scopes(name: &str, args: &[Expr]) -> Vec<(Effect, Option<String>)> {
     let at = |i: usize, effect: Effect| {
         let scope = args.get(i).and_then(|e| match effect {
+            Effect::Net if matches!(name, "connect" | "udp.send_to") => reached(e),
             Effect::Net => host(e),
+            Effect::Listen => match &e.kind {
+                ExprKind::Const(Value::Str(s)) => Local::parse(s).map(|l| l.to_string()),
+                _ => None,
+            },
             Effect::Read | Effect::Write => path(e),
             _ => match &e.kind {
                 ExprKind::Const(Value::Str(s)) => Some(s.to_string()),
@@ -48,10 +54,11 @@ pub fn scopes(name: &str, args: &[Expr]) -> Vec<(Effect, Option<String>)> {
     match name {
         "rename" => vec![at(0, Effect::Write), at(1, Effect::Write)],
         "copy" => vec![at(0, Effect::Read), at(1, Effect::Write)],
-        // Its first argument is the method.
-        "request" => vec![at(1, Effect::Net)],
+        // The first argument is the method, or what sends.
+        "request" | "udp.send_to" => vec![at(1, Effect::Net)],
         // Its argument is the diff, and the paths are inside of it.
         "patch" => vec![(Effect::Write, None)],
+        "web_serve" => vec![at(0, Effect::Listen)],
         _ => {
             let effect = tanda_core::builtins::find(name).map_or(Effect::None, |(_, b)| b.effect);
             vec![at(0, effect)]
@@ -90,7 +97,23 @@ fn host(e: &Expr) -> Option<String> {
     let place = &rest[..end.unwrap_or(rest.len())];
     let place = place.rsplit('@').next().unwrap_or(place);
     let name = if place.starts_with('[') { place.split_inclusive(']').next()? } else { place.split(':').next()? };
-    (!name.is_empty()).then(|| name.to_lowercase())
+    net::host(name).map(|host| host.to_string())
+}
+
+/// `example.com:80` of `connect`. `f"localhost:{port}"` is somewhere on localhost.
+fn reached(e: &Expr) -> Option<String> {
+    match &e.kind {
+        ExprKind::Const(Value::Str(s)) => net::remote(s).ok().map(|(host, port)| format!("{host}:{port}")),
+        ExprKind::Interp(parts) => match parts.first() {
+            Some(Part::Text(t)) => {
+                let (name, port) = t.rsplit_once(':')?;
+                let whole = port.bytes().all(|b| b.is_ascii_digit());
+                net::host(name).filter(|_| whole).map(|host| host.to_string())
+            }
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// Without `./`, empty parts and backslashes.
@@ -113,11 +136,14 @@ fn outside(effect: Effect, scope: &str, declared: &[String]) -> bool {
             let (d, s) = (d.to_lowercase(), scope.to_lowercase());
             !(s == d || s.strip_prefix(&d).is_some_and(|rest| rest.starts_with('/')))
         }
-        Effect::Net => {
-            let d = d.to_lowercase();
-            let d = d.split_once("://").map_or(&*d, |(_, r)| r);
-            !(d.contains('*') || d.split([':', '/']).next() == Some(scope))
-        }
+        Effect::Net => match (Rule::parse(d), Rule::parse(scope)) {
+            (Some(d), Some(scope)) => !d.may_cover(&scope),
+            _ => false,
+        },
+        Effect::Listen => match (Local::parse(d), Local::parse(scope)) {
+            (Some(d), Some(scope)) => !d.covers(&scope),
+            _ => false,
+        },
         Effect::Exec => {
             let name = |p: &str| {
                 let p = plain(p).to_lowercase();
@@ -126,13 +152,27 @@ fn outside(effect: Effect, scope: &str, declared: &[String]) -> bool {
             };
             name(d) != name(scope)
         }
+        Effect::Lib => tanda_core::foreign::plain(d) != tanda_core::foreign::plain(scope),
         _ => !d.eq_ignore_ascii_case(scope),
     })
 }
 
+/// Is this surely more than what the program declared?
+fn is_lacking(u: &Use, declared: &[String]) -> bool {
+    let Some(scope) = &u.scope else { return u.lent };
+    match u.effect {
+        _ if !u.lent => outside(u.effect, scope, declared),
+        // Written as in a `needs`, and compared like a place that is used
+        Effect::Read | Effect::Write => outside(u.effect, &plain(scope.strip_suffix("/**").unwrap_or(scope)), declared),
+        _ => outside(u.effect, scope, declared),
+    }
+}
+
 /// Reading in the project needs nothing. A path that begins with `..` is outside of it.
 fn is_free(u: &Use) -> bool {
-    u.effect == Effect::Read && !u.scope.as_ref().is_some_and(|s| s.split('/').next() == Some(".."))
+    let outside = |s: &str| s.split('/').next() == Some("..") || (u.lent && (s.starts_with(['/', '\\']) || s.contains(':')));
+    // A file that declares `needs read` wants more than the project.
+    u.effect == Effect::Read && !u.scope.as_ref().map_or(u.lent, |s| outside(s))
 }
 
 /// Several files of one folder are the folder.
@@ -162,16 +202,23 @@ fn written(effect: Effect, scope: &[String]) -> String {
 
 impl Cx<'_> {
     /// What the program declares, after reporting what is missing in it.
-    pub fn effects(&mut self, p: &ast::Program, uses: &Uses) -> Vec<Need> {
+    pub fn effects(&mut self, p: &ast::Program, uses: &Uses, routes: &[tanda_core::hir::Route]) -> Vec<Need> {
         let mut needs: Vec<Need> = vec![];
+        let mut lent: Vec<Use> = vec![];
         for decl in &p.needs {
             let Some(effect) = Effect::from_word(&decl.kind.text) else {
-                let words = ORDER.map(Effect::word);
+                let words = Effect::ALL.map(Effect::word);
                 let hint = format!("there are {}", words.join(", "));
                 self.unknown("C010", &format!("needs has no \"{}\"", decl.kind.text), &decl.kind.text, decl.kind.span, &words, &hint);
                 continue;
             };
             let scope: Vec<String> = decl.args.iter().map(|(s, _)| s.clone()).collect();
+            if self.files.other(decl.span).is_some() {
+                // It gives nothing by itself: the program has to declare the same or more.
+                let all: Vec<Option<String>> = if scope.is_empty() { vec![None] } else { scope.into_iter().map(Some).collect() };
+                lent.extend(all.into_iter().map(|scope| Use { effect, scope, span: decl.span, lent: true }));
+                continue;
+            }
             match needs.iter_mut().find(|n| n.effect == effect) {
                 // Without arguments it is everything, also together with a smaller one.
                 Some(need) if need.scope.is_empty() || scope.is_empty() => need.scope.clear(),
@@ -180,6 +227,7 @@ impl Cx<'_> {
             }
         }
         self.contracts(uses);
+        self.several(uses);
 
         let mut seen: HashSet<u32> = HashSet::new();
         let mut open: Vec<u32> = vec![];
@@ -188,6 +236,10 @@ impl Cx<'_> {
             all.extend(&touch.uses);
             open.extend(&touch.calls);
         }
+        // Route handlers are invoked dynamically by web_serve.
+        for route in routes {
+            open.push(route.func);
+        }
         while let Some(index) = open.pop() {
             if seen.insert(index) {
                 let touch = &uses.funcs[index as usize];
@@ -195,6 +247,14 @@ impl Cx<'_> {
                 open.extend(&touch.calls);
             }
         }
+        // What a file does and also declares is asked for once, in the words of its `needs`.
+        let said = |u: &Use| {
+            let own: Vec<&Use> = lent.iter().filter(|l| l.effect == u.effect && self.files.same_file(l.span, u.span)).collect();
+            let scope: Option<Vec<String>> = own.iter().map(|l| l.scope.clone()).collect();
+            !own.is_empty() && scope.is_none_or(|scope| !u.scope.as_ref().is_some_and(|s| outside(u.effect, s, &scope)))
+        };
+        all.retain(|u| !said(u));
+        all.extend(&lent);
         all.retain(|u| !is_free(u));
         all.sort_by_key(|u| u.span.start);
         self.missing(p, &needs, &all);
@@ -205,39 +265,47 @@ impl Cx<'_> {
         let mut wrong: Vec<Need> = vec![];
         let mut at = None;
         let mut narrow = vec![];
-        for effect in ORDER {
+        for effect in Effect::ALL {
             let used: Vec<&&Use> = uses.iter().filter(|u| u.effect == effect).collect();
             let declared = needs.iter().find(|n| n.effect == effect);
             let lacking: Vec<&&Use> = match declared {
                 None => used.clone(),
                 Some(need) if need.scope.is_empty() => vec![],
-                Some(need) => used.iter().filter(|u| u.scope.as_ref().is_some_and(|s| outside(effect, s, &need.scope))).copied().collect(),
+                Some(need) => used.iter().filter(|u| is_lacking(u, &need.scope)).copied().collect(),
             };
             let Some(first) = lacking.first() else { continue };
             at = Some(at.map_or(first.span, |s: Span| if s.start <= first.span.start { s } else { first.span }));
             let literal: Option<Vec<String>> = lacking.iter().map(|u| u.scope.clone()).collect();
             let mut scope = folders_for(effect, literal.unwrap_or_default());
             if let Some(need) = declared {
-                narrow.push(format!("{} is not in needs {}", scope.join(", "), written(effect, &need.scope)));
-                scope = need.scope.iter().cloned().chain(scope).collect();
+                let what = if scope.is_empty() { format!("{} without a limit", effect.word()) } else { scope.join(", ") };
+                narrow.push(format!("{what} is not in needs {}", written(effect, &need.scope)));
+                if !scope.is_empty() {
+                    scope = need.scope.iter().cloned().chain(scope).collect();
+                }
             }
             wrong.push(Need { effect, scope });
         }
         let Some(at) = at else { return };
         let new: Vec<String> = wrong.iter().map(|n| written(n.effect, &n.scope)).collect();
-        let msg = if narrow.len() == wrong.len() {
-            narrow.join("; ")
-        } else {
-            let words: Vec<&str> = wrong.iter().map(|n| n.effect.word()).collect();
-            format!("the program uses {} and does not say so: add needs {}", words.join(" and "), new.join(", "))
+        let words: Vec<&str> = wrong.iter().map(|n| n.effect.word()).collect();
+        // What another file does is shown at the `use` that brings it.
+        let msg = match self.files.other(at) {
+            None if narrow.len() == wrong.len() => narrow.join("; "),
+            Some(file) if narrow.len() == wrong.len() => format!("{file} needs more: {}", narrow.join("; ")),
+            None => format!("the program uses {} and does not say so: add needs {}", words.join(" and "), new.join(", ")),
+            Some(file) => {
+                format!("{file} uses {}, and the program does not say so: add needs {}", words.join(" and "), new.join(", "))
+            }
         };
-        let mut diag = Diag::new("C060", at, msg);
-        diag.fix = Some(self.repair(&p.needs, &wrong));
+        let mut diag = Diag::new("C060", self.files.entry(at), msg);
+        let own: Vec<&NeedDecl> = p.needs.iter().filter(|d| self.files.other(d.span).is_none()).collect();
+        diag.fix = Some(self.repair(&own, &wrong));
         self.errors.push(diag);
     }
 
     /// One text to insert or replace, so that `needs` says what is missing.
-    fn repair(&self, decls: &[NeedDecl], wrong: &[Need]) -> tanda_core::Fix {
+    fn repair(&self, decls: &[&NeedDecl], wrong: &[Need]) -> tanda_core::Fix {
         let new: Vec<String> = wrong.iter().map(|n| written(n.effect, &n.scope)).collect();
         if let (Some(first), Some(last)) = (decls.iter().map(|d| d.kind.span.start).min(), decls.iter().map(|d| d.span.end).max()) {
             let whole = Span { start: first, end: last };
@@ -254,12 +322,13 @@ impl Cx<'_> {
                 return tanda_core::Fix { span: whole, text: parts.join(", ") };
             }
         }
+        let source = self.files.main();
         // After the mark at the start of the file and a line such as `#!/usr/bin/env tanda`
-        let mut at = if self.source.starts_with('\u{feff}') { 3 } else { 0 };
-        if self.source[at..].starts_with("#!") {
-            at += self.source[at..].find('\n').map_or(self.source.len() - at, |i| i + 1);
+        let mut at = if source.starts_with('\u{feff}') { 3 } else { 0 };
+        if source[at..].starts_with("#!") {
+            at += source[at..].find('\n').map_or(source.len() - at, |i| i + 1);
         }
-        let line = if at == self.source.len() && at > 3 && !self.source.ends_with('\n') { "\n" } else { "" };
+        let line = if at == source.len() && at > 3 && !source.ends_with('\n') { "\n" } else { "" };
         tanda_core::Fix { span: Span::new(at, at), text: format!("{line}needs {}\n", new.join(", ")) }
     }
 
@@ -282,7 +351,8 @@ impl Cx<'_> {
         };
         for touch in &uses.funcs {
             for u in &touch.contract_uses {
-                self.error("C061", u.span, format!("a contract may not {}: it only looks at its arguments and at result", u.effect.word()));
+                let what = if u.effect == Effect::Lib { "call a library" } else { u.effect.word() };
+                self.error("C061", u.span, format!("a contract may not {what}: it only looks at its arguments and at result"));
             }
             for (index, span) in &touch.contract_calls {
                 if let Some(effect) = touches(*index) {
@@ -291,6 +361,33 @@ impl Cx<'_> {
                 }
             }
         }
+    }
+
+    /// `par_map` runs its function in several threads, and many libraries belong to one.
+    fn several(&mut self, uses: &Uses) {
+        for touch in uses.funcs.iter().chain(&uses.roots) {
+            for (start, span) in &touch.several {
+                let mut seen = HashSet::new();
+                let mut open = vec![*start];
+                while let Some(index) = open.pop() {
+                    if !seen.insert(index) {
+                        continue;
+                    }
+                    let inner = &uses.funcs[index as usize];
+                    if inner.uses.iter().any(|u| u.effect == Effect::Lib) {
+                        let (name, start) = (&self.sigs[index as usize].name, &self.sigs[*start as usize].name);
+                        let what = if name == start { name.clone() } else { format!("{start}, which calls {name},") };
+                        self.no_library(*span, &format!("{what} uses a library"));
+                        break;
+                    }
+                    open.extend(&inner.calls);
+                }
+            }
+        }
+    }
+
+    pub fn no_library(&mut self, span: Span, what: &str) {
+        self.error("C062", span, format!("{what}, and many libraries belong to one thread: use .map(...) instead of .par_map(...)"));
     }
 }
 

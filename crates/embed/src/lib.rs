@@ -14,7 +14,7 @@ use tanda_core::value::{EnumValue, Record};
 use tanda_vm::{Compiled, Machine};
 use values::{check, Checked, Names, Struct};
 
-pub use tanda_core::{Change, Diag, Error, Host, Need, Span, Type, Value};
+pub use tanda_core::{CType, Change, Diag, Error, Extern, Files, Found, Host, Lost, Need, Sources, Span, Type, Value};
 pub use tanda_vm::Limits;
 
 /// The stack that a thread has to have left when it calls something here, in bytes. The deepest data that the limits allow needs a part of
@@ -52,8 +52,17 @@ impl Program {
     ///
     /// This starts a thread, and no call does.
     pub fn load(source: &str) -> Result<Program, Vec<Diag>> {
+        Program::load_with(&mut Sources::new(source), &mut tanda_core::NoFiles)
+    }
+
+    /// The same for a program that uses other files. `files` gives them: a function from a path, such as `lib/vec.tanda`, to its text is
+    /// enough. It is asked for no other files than those after `use`, and nothing here looks at a disk.
+    ///
+    /// Afterwards `sources` has all of the texts, and knows to which file a place belongs, for the errors of `load_with` and those of a call:
+    /// `sources.render(&diag)`, `sources.other(span)` and `sources.place(span)`.
+    pub fn load_with(sources: &mut Sources, files: &mut (dyn Files + Send)) -> Result<Program, Vec<Diag>> {
         std::thread::scope(|scope| {
-            let thread = std::thread::Builder::new().stack_size(LOAD_STACK).spawn_scoped(scope, || load(source));
+            let thread = std::thread::Builder::new().stack_size(LOAD_STACK).spawn_scoped(scope, || load(sources, files));
             match thread {
                 Ok(thread) => thread.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
                 Err(e) => Err(vec![Diag::new("R009", Span::default(), format!("the system gives no thread to load in: {e}"))]),
@@ -122,9 +131,9 @@ impl Program {
     }
 }
 
-fn load(source: &str) -> Result<Program, Vec<Diag>> {
-    let tree = tanda_syntax::parse(source)?;
-    let program = tanda_check::check(&tree, source)?;
+fn load(sources: &mut Sources, files: &mut dyn Files) -> Result<Program, Vec<Diag>> {
+    let tree = tanda_syntax::load(sources, files)?;
+    let program = tanda_check::check_all(&tree, sources)?;
     let code = Compiled::new(&program).map_err(|e| vec![Diag::new(e.code, e.span.unwrap_or_default(), e.msg)])?;
     let structs = tree.structs.iter().map(|s| s.name.text.clone()).chain(RECORDS.iter().map(|(name, _)| name.to_string()));
     let mut names = Names { structs: structs.collect(), records: HashMap::new(), enums: HashMap::new() };

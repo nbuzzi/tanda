@@ -11,7 +11,7 @@ Después de esta página podés ejecutar, verificar, probar, planear y deshacer 
 | [`tanda -e 'CODE'`](#tanda-file) | ejecuta este texto |
 | [`tanda plan FILE`](#tanda-plan) | muestra lo que cambiaría, y no escribe nada |
 | [`tanda check FILE`](#tanda-check) | solo lo verifica |
-| [`tanda test FILE`](#tanda-test) | ejecuta sus tests |
+| [`tanda test FILE`](#tanda-test) | ejecuta sus tests, o los de una carpeta |
 | [`tanda undo`](#tanda-undo) | deshace la última ejecución que escribió archivos |
 | [`tanda guide`](#tanda-guide-y-tanda-builtins) | imprime el lenguaje resumido, para agentes |
 | [`tanda builtins [WORD]`](#tanda-guide-y-tanda-builtins) | imprime las funciones y los métodos |
@@ -30,15 +30,17 @@ En lugar de `FILE`, `plan`, `check` y `test` también aceptan `-` para un progra
 | `--read-only` | el programa no puede escribir nada |
 | `--allow-exec` `--allow-exec=git,node` | iniciar cualquier programa, o estos |
 | `--allow-net` `--allow-net=api.github.com` | llegar a cualquier host, o a estos |
+| `--allow-listen` `--allow-listen=8080` | esperar conexiones en todos los puertos y direcciones, o en estos. `8080` es solo para esta computadora, `0.0.0.0:8080` para todos los que llegan a ella |
 | `--allow-env` `--allow-env=CI,HOME` | leer cualquier variable, o estas |
+| `--allow-lib` `--allow-lib=user32` | llamar a funciones de cualquier biblioteca del sistema, o de estas. Permitir una biblioteca es permitir todo |
 | `--json` | el resultado como un objeto JSON, ver [Salida](/es/output/#json) |
 | `--all` | no corta los resultados largos |
-| `--seconds N` | el límite de tiempo; si no se da, 60 |
+| `--seconds N` | el límite de tiempo; si no se da, 60. Con 0 no hay límite, ver [un programa que se queda](/es/cookbook/#un-programa-que-se-queda) |
 | `--steps N` | un límite de pasos: llamadas, vueltas de bucles y trabajo con datos grandes. A diferencia de los segundos, se pasa en el mismo lugar en cualquier computadora. Si no se da, no hay |
 | `--plan` | lo mismo que `tanda plan` |
 | `--fix` | con `tanda check FILE` |
 
-- Las opciones pueden ir antes o después del archivo. `--root=DIR` y `--root DIR` son lo mismo, pero los nombres de `--allow-exec`, `--allow-net` y `--allow-env` van siempre después de un `=`.
+- Las opciones pueden ir antes o después del archivo. `--root=DIR` y `--root DIR` son lo mismo, pero los nombres de `--allow-exec`, `--allow-net`, `--allow-listen`, `--allow-env` y `--allow-lib` van siempre después de un `=`.
 - `--allow-read`, `--allow-write` y las listas de nombres se pueden dar varias veces y se suman.
 - Una opción permite, y el `needs` del programa declara. Hacen falta las dos cosas: ver [Efectos](/es/effects/).
 - Lo que va después de `--` es para el programa, aunque parezca una opción: `tanda p.tanda -- a.csv 10`. `args()` lo da como una lista de textos, y `stdin()` da lo que llegó por un pipe.
@@ -61,7 +63,7 @@ FROM STDIN
 
 ## tanda plan
 
-Ejecuta el programa, muestra el valor y los cambios como diffs unificados, y no escribe nada. `exec`, `post` y un `request` que pueda cambiar algo se rechazan, ver [Efectos](/es/effects/#ver-una-ejecución-antes-de-que-pase).
+Ejecuta el programa, muestra el valor y los cambios como diffs unificados, y no escribe nada. `exec`, `post`, las funciones de bibliotecas y un `request` que pueda cambiar algo se rechazan, ver [Efectos](/es/effects/#ver-una-ejecución-antes-de-que-pase).
 
 ```text title="config.toml"
 port = 80
@@ -84,7 +86,7 @@ edit("config.toml", "port = 80", "port = 8080")'
 
 Analiza el programa y verifica sus tipos y efectos, sin ejecutarlo. Responde `ok` o los errores.
 
-Con `--fix` escribe las reparaciones en el archivo. Una reparación es el texto que sigue a `fix:` en un mensaje. La verificación y las reparaciones se repiten hasta que no queda nada por reparar. Mirá el resultado: una reparación es la más probable, y no siempre lo que querías.
+Con `--fix` escribe las reparaciones en el archivo, y solo en este: los errores de un archivo que toma con `use` se muestran. Una reparación es el texto que sigue a `fix:` en un mensaje. La verificación y las reparaciones se repiten hasta que no queda nada por reparar. Mirá el resultado: una reparación es la más probable, y no siempre lo que querías.
 
 ```tanda title="sizes.tanda" error=C060
 let limit: Int = "100";
@@ -138,6 +140,27 @@ assert double(0) == 1
 exit 1
 ```
 
+Para una app de varios archivos, pasá una carpeta, o varios archivos. `tanda test .` ejecuta los tests de todos los archivos `.tanda` del proyecto, salvo los enlaces y los nombres que empiezan con un punto. En ese caso cada test que falla se muestra con su archivo, y un archivo con errores no oculta los tests de los demás.
+
+El programa puede declarar en su `needs` más de lo que permitiste, así que las funciones que no tocan nada se prueban sin ninguna opción. Un test que sí usa algo que no está permitido falla con [R011](/es/error-codes/#r011), y el mensaje nombra la opción. Falla también cuando un `try` atrapa el error, si `needs` nombra lo que se usó: sin la opción, el programa ni siquiera empezaría.
+
+```tanda test error=R011
+needs net("shop.example.com")
+
+fn total(prices: [Int]) -> Int { prices.sum() }
+fn prices() -> Str { get("https://shop.example.com/prices").body }
+
+test "adds" { assert total([1, 2]) == 3 }
+test "asks the shop" { assert prices() != "" }
+```
+
+```text output
+FAILED asks the shop
+R011 4:22 cannot reach shop.example.com: the user has not allowed it; the option --allow-net=shop.example.com:443 allows it
+fn prices() -> Str { get("https://shop.example.com/prices").body }
+1 passed, 1 failed
+```
+
 ## tanda undo
 
 Deshace la última ejecución que escribió archivos, e imprime lo que cambió para hacerlo. Se niega si un archivo ya no está como lo dejó esa ejecución. Las reglas están en [Efectos](/es/effects/#deshacer-una-ejecución).
@@ -157,7 +180,7 @@ list.sort_by([T], fn(T) -> U) -> [T]  // sorted by a key; equal ones keep their 
 
 ## Códigos de salida
 
-0 es un buen final, 1 un error al ejecutar o un test que falló, 2 un programa rechazado o una línea de comando mal escrita, y 130 una detención con Ctrl+C. El valor va a stdout y los errores a stderr. Con `--json`, los dos van a stdout.
+0 es un buen final, 1 un error al ejecutar o un test que falló, 2 un programa rechazado o una línea de comando mal escrita, y 130 una detención con Ctrl+C o una señal. El valor va a stdout y los errores a stderr. Con `--json`, los dos van a stdout.
 
 ```sh
 tanda nofile.tanda; echo "exit $?"
