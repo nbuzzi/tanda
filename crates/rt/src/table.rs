@@ -109,31 +109,7 @@ const WORK: [Work; TABLE.len()] = [
         rt.hurry(copied / 1024);
         Ok(good(text))
     }),
-    sited("text_join", 2, |rt, [n, costs, ..]| {
-        let parts = rt.area(n as usize).to_vec();
-        let size = |p: &u64| unsafe { len(ptr(*p)) };
-        let all = parts.iter().map(size).sum::<usize>();
-        // The parts of a chain of `+` count before they are joined, and a text when it is made.
-        match costs {
-            0 => rt.pay(parts.iter().skip(1).map(|p| size(p) / 1024).sum())?,
-            2 => rt.pay(parts.iter().map(|p| size(p) / 1024).sum())?,
-            _ => {}
-        }
-        rt.short_enough(all)?;
-        if costs == 1 {
-            rt.pay(all / 1024)?;
-        }
-        // Only one of them has something in it.
-        if let Some(whole) = parts.iter().find(|p| size(p) == all) {
-            unsafe { retain(ptr(*whole)) };
-            return Ok(good(ptr(*whole)));
-        }
-        let mut out = rt.scratch();
-        parts.iter().for_each(|p| out.push_str(unsafe { text(ptr(*p)) }));
-        let new = rt.run.heap.new_text(out.as_bytes());
-        rt.put_scratch(out);
-        new.map(good)
-    }),
+    sited("text_join", 2, |rt, [n, costs, ..]| unsafe { crate::text::build(rt, n, 0, costs) }.map(good)),
     work("text_equal", |_, [a, b, ..]| Ok(truth(unsafe { bytes(ptr(a)) == bytes(ptr(b)) }))),
     work("next_char", |rt, [p, at, ..]| {
         let (bytes, start) = unsafe { (bytes(ptr(p)), at as usize) };
@@ -149,14 +125,22 @@ const WORK: [Work; TABLE.len()] = [
     }),
     // Any type
     sited("equal", 1, |rt, [ty, ..]| {
+        if let Some((a, b, cost)) = two_texts(rt, ty) {
+            rt.pay(cost)?;
+            return Ok(Pair { a: 0, b: u64::from(a == b) });
+        }
         let [a, b] = words(rt, ty);
         let (equal, cost) = unsafe { (rt.run.equal(ty as u32, &a, &b), lighter(rt, ty, &a, &b)) };
         rt.pay(cost)?;
         Ok(Pair { a: 0, b: u64::from(equal) })
     }),
     sited("order", 1, |rt, [ty, ..]| {
-        let [a, b] = words(rt, ty);
-        let (order, cost) = unsafe { (rt.run.order(ty as u32, &a, &b), lighter(rt, ty, &a, &b)) };
+        let (order, cost) = if let Some((a, b, cost)) = two_texts(rt, ty) {
+            (Some(a.cmp(b)), cost)
+        } else {
+            let [a, b] = words(rt, ty);
+            unsafe { (rt.run.order(ty as u32, &a, &b), lighter(rt, ty, &a, &b)) }
+        };
         rt.hurry(0);
         rt.pay(cost)?;
         let b = match order {
@@ -191,6 +175,10 @@ const WORK: [Work; TABLE.len()] = [
     work("float_rem", |_, [a, b, ..]| Ok(Pair { a: (f64::from_bits(a) % f64::from_bits(b)).to_bits(), b: 0 })),
     // Everything else
     sited("call", 1, |rt, [id, ..]| {
+        if let Some(words) = rt.quick(id)? {
+            rt.put(0, &words);
+            return Ok(NOTHING);
+        }
         rt.put(0, &rt.call(id)?);
         Ok(NOTHING)
     }),
@@ -215,6 +203,11 @@ const WORK: [Work; TABLE.len()] = [
         let there = pair.is_some();
         rt.put(0, &pair.unwrap_or_else(|| vec![0; rt.run.width(rt.call_of(id).result)]));
         Ok(truth(there))
+    }),
+    sited("text_build", 3, |rt, [n, marks, costs, ..]| unsafe { crate::text::build(rt, n, marks, costs) }.map(good)),
+    sited("text_grow", 4, |rt, [text, n, marks, inside, _]| {
+        let inside = (inside as i64 >= 0).then_some(inside);
+        unsafe { crate::text::grow(rt, ptr(text), n, marks, inside) }.map(good)
     }),
 ];
 
@@ -260,6 +253,16 @@ fn values<const N: usize>(rt: &Rt, ty: u64, from: usize) -> [Value; N] {
     std::array::from_fn(|i| unsafe { rt.run.to_value(ty as u32, &rt.area(from + n * N)[from + i * n..from + (i + 1) * n]) })
 }
 
+/// The bytes of two texts in the area, and what comparing them costs. None for values of another type.
+fn two_texts<'a>(rt: &'a Rt, ty: u64) -> Option<(&'a [u8], &'a [u8], usize)> {
+    if !matches!(rt.run.entry(ty as u32).ty, Type::Str | Type::Bytes) {
+        return None;
+    }
+    let both = rt.area(2);
+    let (a, b) = unsafe { (bytes(ptr(both[0])), bytes(ptr(both[1]))) };
+    Some((a, b, a.len().min(b.len()) / 1024))
+}
+
 unsafe fn lighter(rt: &Rt, ty: u64, a: &[u64], b: &[u64]) -> usize {
     rt.run.weight(ty as u32, a).min(rt.run.weight(ty as u32, b))
 }
@@ -270,6 +273,9 @@ fn shown(rt: &Rt, ty: u64) -> Result<*mut u8, Fault> {
         let p = ptr(rt.area(1)[0]);
         unsafe { retain(p) };
         return Ok(p);
+    }
+    if let Some(new) = unsafe { crate::text::shown(rt, &rt.run.entry(ty as u32).ty) } {
+        return new;
     }
     let [value] = values(rt, ty, 0);
     let shown = tanda_std::text(&value);
@@ -315,7 +321,7 @@ macro_rules! positions {
 }
 
 const fn functions() -> [Function; TABLE.len()] {
-    positions!(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32)
+    positions!(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34)
 }
 
 #[cfg(target_arch = "x86_64")]

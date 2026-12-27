@@ -183,11 +183,8 @@ impl<'e> Lower<'e> {
         let new = if parts.len() > 1 {
             let ty = self.id(&value.ty);
             if value.ty == Type::Str {
-                let mut texts = vec![];
-                for (i, part) in parts.iter().enumerate() {
-                    texts.push(self.look(part, &parts[i + 1..], Some(place.slot))?[0]);
-                }
-                vec![self.join(&texts, 2)]
+                let pieces = self.pieces(&parts, Some(place.slot))?;
+                vec![self.join(&pieces, 2)]
             } else {
                 let room = self.b.int(0);
                 let list = self.new_list(ty, room);
@@ -234,13 +231,8 @@ impl<'e> Lower<'e> {
             return Some(());
         }
         match (op, &value.ty) {
-            (Some(BinOp::Add), Type::List(_)) => self.extend(&mut spot, new[0]),
-            (Some(BinOp::Add), Type::Str) => {
-                let old = self.spot_values(&mut spot)[0];
-                let text = self.join(&[old, new[0]], 3);
-                self.put(&mut spot, 0, text);
-                self.release(&[old]);
-            }
+            // The place has nothing meanwhile, so what grows there is not copied.
+            (Some(BinOp::Add), Type::Str | Type::List(_)) => self.extend(&mut spot, new[0]),
             (Some(op), _) => {
                 let old = self.spot_values(&mut spot)[0];
                 let v = self.arithmetic(op, old, new[0], None)?;
@@ -575,6 +567,11 @@ impl<'e> Lower<'e> {
 
     /// Adds parts at the end of the text or list in a variable, after all of them have run. Each one costs its weight.
     pub fn append(&mut self, var: Var, id: u32, parts: &[&'e Expr], avoid: Option<u32>) -> Option<()> {
+        if self.type_of(id) == Type::Str {
+            if let Some(done) = self.append_text(Slot { ty: id, first: var }, parts, avoid) {
+                return done;
+            }
+        }
         let mark = self.held.len();
         let mut ready = vec![];
         for (i, part) in parts.iter().enumerate() {
@@ -638,11 +635,8 @@ impl<'e> Lower<'e> {
         let grows = matches!(parts[0].kind, ExprKind::Local(slot) if self.scope.info.takes(parts[0], slot));
         let mark = self.held.len();
         if e.ty == Type::Str && !grows {
-            let mut texts = vec![];
-            for (i, part) in parts.iter().enumerate() {
-                texts.push(self.look(part, &parts[i + 1..], None)?[0]);
-            }
-            let out = self.join(&texts, 0);
+            let pieces = self.pieces(&parts, None)?;
+            let out = self.join(&pieces, 0);
             self.give_back(mark);
             return Some(vec![out]);
         }

@@ -148,7 +148,31 @@ pub const TABLE: &[Rt] = &[
          then the result, which is 0 then",
     )))),
     gives_more(rt("next_pair", &[Int, Ptr, Int], &[Bool], "(call, map, position) whether there is one, then key and value, owned")),
+    // Texts with numbers in them. Two bits of `marks` for each of the first 32 parts: a text, or one of the `SHOWN_`s below.
+    more(fails(rt(
+        "text_build",
+        &[Int, Int, Int, Int],
+        &[Int, Ptr],
+        "(how many, marks, costs, site, parts) one text of them, as an f-string shows them. Costs as `text_join`",
+    ))),
+    takes(
+        more(fails(rt(
+            "text_grow",
+            &[Ptr, Int, Int, Int, Int],
+            &[Int, Ptr],
+            "(text, how many, marks, site of the f-string of all parts or -1, site, parts) in place when it can. Costs all of them, and an \
+             f-string twice. R009",
+        ))),
+        &[0],
+    ),
 ];
+
+/// What a part of `text_build` is, when it is no text. A Float goes as its bits.
+pub const SHOWN_INT: u64 = 1;
+pub const SHOWN_BOOL: u64 = 2;
+pub const SHOWN_FLOAT: u64 = 3;
+/// The most parts that have a mark. Those behind them are texts.
+pub const MARKED: usize = 32;
 
 /// The position of a function in the table
 pub fn find(name: &str) -> Option<u16> {

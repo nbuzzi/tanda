@@ -3,7 +3,7 @@ use crate::Lower;
 use tanda_core::builtins::{self, Run};
 use tanda_core::hir::{Expr, Place};
 use tanda_core::Type;
-use tanda_ir::{Cmp, IntOp, Kind, Mem, One, Op, OverOp, Val, LEN};
+use tanda_ir::{Cmp, IntOp, Kind, Mem, One, Op, OverOp, Val, ASCII, LEN};
 use tanda_layout::What;
 
 impl<'e> Lower<'e> {
@@ -133,6 +133,25 @@ impl<'e> Lower<'e> {
                 let none = self.variant(out, 0, vec![]);
                 self.meet(&mut end, none);
                 return self.met(end);
+            }
+            ("str", Some(x)) if matches!(self.type_of(args[0].0), Type::Int | Type::Bool | Type::Float) => {
+                let args = [vec![self.b.int(args[0].0 as i64)], self.words(&[x])].concat();
+                self.rt("show", args, &[])
+            }
+            ("str.len", Some(text)) => {
+                // The runtime counts the characters of others, and the steps of long ones.
+                let marks = self.b.load(Mem::Tag, text, 12);
+                let ascii = self.b.int(ASCII as i64);
+                let marks = self.b.one(Op::Bin(IntOp::And, marks, ascii), Kind::Int);
+                let zero = self.b.int(0);
+                let marked = self.b.cmp(Cmp::Ne, marks, zero);
+                let (len, light) = (self.b.load(Mem::Int, text, LEN), self.b.int(1024));
+                let short = self.b.cmp(Cmp::Lt, len, light);
+                let no = self.b.bool(false);
+                let good = self.b.one(Op::Select(marked, short, no), Kind::Bool);
+                let id = builtins::find(name)?.0;
+                let args = args.to_vec();
+                vec![self.or_else(good, len, |me| me.call(What::Builtin(id, vec![]), &args, out)[0])]
             }
             ("int.float", Some(x)) => vec![self.b.one(Op::One(One::ToFloat, x), Kind::Float)],
             ("float.abs", Some(x)) => vec![self.b.one(Op::One(One::FloatAbs, x), Kind::Float)],

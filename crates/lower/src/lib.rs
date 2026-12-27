@@ -29,6 +29,7 @@ mod pattern;
 mod place;
 mod shape;
 mod ssa;
+mod text;
 
 use info::Info;
 use own::{Held, Level};

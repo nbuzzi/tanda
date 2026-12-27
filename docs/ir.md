@@ -222,8 +222,10 @@ extern "sysv64-unwind" fn(context: *mut Context, a: u64, b: u64, c: u64, d: u64,
   of the results are written: `v3, v4 = rt call(v1, v2, v9) -> (int, ptr)`.
 - `change` takes the first values after its fixed arguments and borrows the others. How many it takes is its third argument, a constant, so that the IR alone says who owns what.
 - What costs steps (`SPEC.md`, section 7) counts them itself, after its work. These are counted by `lower` instead, with `step` and `stepby`: calls, turns, and what is added to a list or a text. All parts
-  of `x += a + b` count before the first one is added, so `list_extend` and `text_add` cost nothing. The value of `x.path += value` counts before the place is looked for, so `change` with `Set` costs nothing, and
-  neither does `text_join(3)`, which puts the old text of the place and the new one together. A constant that becomes Json costs nothing, so it is a `constant` and not a call of `ToJson`.
+  of `x += a + b` count before the first one is added, so `list_extend` and `text_add` cost nothing. The value of `x.path += value` counts before the place is looked for, so `change` with `Set` costs nothing. `text_grow` is `text_add` for parts that
+  were not joined before, and counts them itself. A constant that becomes Json costs nothing, so it is a `constant` and not a call of `ToJson`.
+- `text_build` and `text_grow` take Int, Bool and Float as parts of a text, each as one word, with two bits in `marks` that say which. No block is
+  made for a number that only goes into a longer text.
 - Compiled code adds an item to a list itself for as long as there is room, without looking at the limit. So no list ever gets more room than the limit allows.
 - A function that may run code of the program, move a block or free one is marked in the table. The optimizer reads these marks.
 - A panic never leaves such a function: it becomes R009.
