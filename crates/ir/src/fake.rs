@@ -138,7 +138,7 @@ impl State {
     /// Where the pointers inside of a block stand
     unsafe fn inside(&self, at: u64) -> Vec<u64> {
         let (layout, first, count) = match self.kind(block_of(at)) {
-            BlockKind::Text | BlockKind::Value => return vec![],
+            BlockKind::Text | BlockKind::Value | BlockKind::Map(..) => return vec![],
             BlockKind::Box(l) => (l, HEAD, 1),
             BlockKind::Func(l) => (l, CAPTURED, 1),
             BlockKind::List(l) => (l, ITEMS, word(at, LEN).read()),

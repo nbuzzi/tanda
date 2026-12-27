@@ -8,6 +8,7 @@ block k1 list l0
 block k2 box l1
 block k3 func l3
 block k4 value
+block k5 map l0 l1
 static s0 text k0 "a \"quoted\" \\ text\n\r\t\x00\xc3\xa9~"
 static s1 text k0 ""
 site 0 12 17 f0

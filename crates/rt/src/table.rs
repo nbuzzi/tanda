@@ -3,6 +3,7 @@
 //! What stands in the table for compiled code is one small function for each position, `at::<I>`. It looks up the work at that position,
 //! and takes care of everything that is the same for all: errors, panics and leaving.
 use crate::heap::{bytes, len, retain, text, write};
+use crate::map::{Text, Whole};
 use crate::run::{Context, Rt};
 use crate::value::{self, error, no_int, no_item, show, Fault};
 use std::cmp::Ordering;
@@ -38,7 +39,10 @@ const WORK: [Work; TABLE.len()] = [
         Ok(NOTHING)
     }),
     work("block_new", |rt, [kind, ..]| rt.run.heap.new_box(kind as u32).map(one)),
-    work("block_own", |rt, [p, ..]| unsafe { rt.run.heap.own_box(ptr(p)) }.map(one)),
+    work("block_own", |rt, [p, ..]| {
+        rt.copies_map(ptr(p));
+        unsafe { rt.run.heap.own_box(ptr(p)) }.map(one)
+    }),
     work("constant", |rt, [id, ..]| {
         let words = rt.run.constant(id as u32)?;
         unsafe { crate::convert::retain_words(rt.run.parts(rt.run.tables.constants[id as usize].1), words) };
@@ -198,17 +202,30 @@ const WORK: [Work; TABLE.len()] = [
             }
         }
     }),
-    work("next_pair", |rt, [id, map, at, ..]| {
-        let pair = rt.next_pair(id, ptr(map), at)?;
-        let there = pair.is_some();
-        rt.put(0, &pair.unwrap_or_else(|| vec![0; rt.run.width(rt.call_of(id).result)]));
-        Ok(truth(there))
-    }),
     sited("text_build", 3, |rt, [n, marks, costs, ..]| unsafe { crate::text::build(rt, n, marks, costs) }.map(good)),
     sited("text_grow", 4, |rt, [text, n, marks, inside, _]| {
         let inside = (inside as i64 >= 0).then_some(inside);
         unsafe { crate::text::grow(rt, ptr(text), n, marks, inside) }.map(good)
     }),
+    // Maps
+    work("map_new", |rt, [kind, entries, ..]| rt.run.heap.new_map(kind as u32, entries as usize).map(one)),
+    work("map_int", |rt, [map, key, ..]| Ok(place(unsafe { rt.run.heap.map_get(ptr(map), &Whole(key)) }))),
+    work("map_text", |rt, [map, key, ..]| {
+        rt.long_key(ptr(key));
+        Ok(place(unsafe { rt.run.heap.map_get(ptr(map), &Text(ptr(key))) }))
+    }),
+    work("map_find", |rt, [map, ..]| Ok(place(unsafe { rt.run.heap.map_get(ptr(map), &rt.key_in_area(ptr(map))) }))),
+    sited("map_put_int", 3, |rt, [map, key, most, ..]| unsafe {
+        rt.run.heap.map_put(ptr(map), &Whole(key), rt.entries_at_most(most)).map(good)
+    }),
+    sited("map_put_text", 3, |rt, [map, key, most, ..]| {
+        rt.long_key(ptr(key));
+        unsafe { rt.run.heap.map_put(ptr(map), &Text(ptr(key)), rt.entries_at_most(most)).map(good) }
+    }),
+    sited("map_put", 2, |rt, [map, most, ..]| unsafe {
+        rt.run.heap.map_put(ptr(map), &rt.key_in_area(ptr(map)), rt.entries_at_most(most)).map(good)
+    }),
+    sited("fail_key", 2, |rt, [ty, map, ..]| Err(rt.no_key(ty as u32, ptr(map)))),
 ];
 
 const NOTHING: Pair = Pair { a: 0, b: 0 };
@@ -227,6 +244,11 @@ fn good(p: *mut u8) -> Pair {
 }
 fn truth(yes: bool) -> Pair {
     Pair { a: u64::from(yes), b: 0 }
+}
+
+/// Whether there is a place, and which
+fn place(value: Option<*mut u8>) -> Pair {
+    Pair { a: u64::from(value.is_some()), b: value.map_or(0, |p| p as u64) }
 }
 
 /// A block that is handed over. When the condition does not hold, it is released.
@@ -321,7 +343,7 @@ macro_rules! positions {
 }
 
 const fn functions() -> [Function; TABLE.len()] {
-    positions!(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34)
+    positions!(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41)
 }
 
 #[cfg(target_arch = "x86_64")]

@@ -21,7 +21,8 @@ impl Runtime<'_> {
         match &self.entry(ty).ty {
             Type::Str | Type::Bytes => len(words[0] as *const u8) / 1024,
             Type::List(_) => len(words[0] as *const u8) / 32,
-            Type::Json | Type::Map(..) => value::weight(value_of(words[0] as *mut u8)),
+            Type::Map(..) => len(words[0] as *const u8) / 16,
+            Type::Json => value::weight(value_of(words[0] as *mut u8)),
             _ => 0,
         }
     }
@@ -36,7 +37,8 @@ impl Runtime<'_> {
             (Form::One, Type::Float) => f64::from_bits(a[0]) == f64::from_bits(b[0]),
             (Form::One, Type::Bool | Type::Int) => a[0] == b[0],
             (Form::One, Type::Str | Type::Bytes) => bytes(a[0] as *const u8) == bytes(b[0] as *const u8),
-            (Form::One, Type::Json | Type::Map(..)) => value_of(a[0] as *mut u8) == value_of(b[0] as *mut u8),
+            (Form::One, Type::Map(..)) => self.maps_equal(ty, a[0] as *mut u8, b[0] as *mut u8),
+            (Form::One, Type::Json) => value_of(a[0] as *mut u8) == value_of(b[0] as *mut u8),
             (Form::One, Type::List(_)) => {
                 let (a, b) = (a[0] as *mut u8, b[0] as *mut u8);
                 let (id, parts) = (self.item(ty), &self.heap.shape(a).parts);

@@ -8,7 +8,7 @@ use std::mem::replace;
 use tanda_core::hir::{Expr, ExprKind, Lambda, Pat};
 use tanda_core::Type;
 use tanda_ir::{Block, Cmp, IntOp, Kind, Mem, Op, Val, LEN};
-use tanda_layout::{Call, How, What};
+use tanda_layout::{How, What};
 
 /// What a loop goes over
 enum Over {
@@ -16,8 +16,8 @@ enum Over {
     Ints(Val),
     /// Its type, the list and its length
     Items(u32, Val, Val),
-    /// The call of the runtime, the map, and the type of a pair
-    Pairs(i64, Val, u32),
+    /// Its type, the map, how many entries it has, and the type of a pair
+    Pairs(u32, Val, Val, u32),
     Chars(Val),
 }
 
@@ -29,7 +29,7 @@ struct Turn {
     out: Block,
     ty: u32,
     item: Vec<Val>,
-    /// The item is a value of its own, which waits since `base`. Otherwise it belongs to the list.
+    /// The item is a value of its own, which waits since `base`. Otherwise it belongs to the list or the map.
     own: bool,
     base: usize,
     /// How many came before
@@ -79,10 +79,9 @@ impl<'e> Lower<'e> {
             Type::Map(k, v) => {
                 let pair = self.id(&Type::Tuple(vec![(**k).clone(), (**v).clone()]));
                 let map = self.id(&list.ty);
-                self.tables.calls.push(Call { what: What::NextPair, args: vec![map], place: None, result: pair });
                 let zero = self.b.int(0);
                 self.b.set(at, zero);
-                Over::Pairs(self.tables.calls.len() as i64 - 1, vals[0], pair)
+                Over::Pairs(map, vals[0], self.entries(vals[0]), pair)
             }
             Type::Str => {
                 let zero = self.b.int(0);
@@ -124,16 +123,7 @@ impl<'e> Lower<'e> {
                 let Type::List(item) = self.type_of(*id) else { unreachable!("a list") };
                 (self.b.cmp(Cmp::Lt, at, *len), self.id(&item), vec![])
             }
-            Over::Pairs(call, map, pair) => {
-                let args = vec![self.b.int(*call), *map, at];
-                let mut more = 0;
-                let vals = self.result_of(*pair, |me, kinds| {
-                    let out = me.rt("next_pair", args, kinds);
-                    more = out[0];
-                    out
-                });
-                (more, *pair, vals)
-            }
+            Over::Pairs(_, _, len, pair) => (self.b.cmp(Cmp::Lt, at, *len), *pair, vec![]),
             Over::Chars(text) => {
                 let found = self.rt("next_char", vec![*text, at], &[]);
                 next = Some(found[1]);
@@ -141,7 +131,8 @@ impl<'e> Lower<'e> {
                 (self.b.cmp(Cmp::Ne, found[0], null), self.id(&Type::Str), vec![found[0]])
             }
         };
-        let own = matches!(over, Over::Pairs(..) | Over::Chars(_));
+        // A pair with many components is a box of its own.
+        let own = matches!(over, Over::Chars(_)) || matches!(over, Over::Pairs(..)) && self.boxed(ty).is_some();
         self.b.branch(more, inside, out);
         self.enter(inside);
         if own {
@@ -150,6 +141,14 @@ impl<'e> Lower<'e> {
         self.step();
         if let Over::Items(id, list, _) = over {
             item = self.item(*id, *list, at);
+        }
+        if let Over::Pairs(id, map, ..) = over {
+            item = self.entry_of(*id, *map, at);
+            if own {
+                self.retain(&item);
+                item = self.whole(ty, item);
+                self.hold(&item);
+            }
         }
         let next = next.unwrap_or_else(|| self.add(at, 1));
         self.b.set(count, next);
@@ -177,7 +176,7 @@ impl<'e> Lower<'e> {
         if turn.own {
             self.give_names(names, turn.base);
         } else {
-            // The list stays as it is meanwhile, so its items can be read there.
+            // The list or map stays as it is meanwhile, so its items can be read there.
             names.into_iter().for_each(|(slot, ty, vals)| self.bind_id(slot, ty, vals, false));
         }
         if let Some(vals) = self.go(body) {

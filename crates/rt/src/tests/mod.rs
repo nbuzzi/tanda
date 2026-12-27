@@ -5,6 +5,7 @@ mod convert;
 mod enter;
 mod limits;
 mod lists;
+mod maps;
 mod texts;
 
 use crate::heap::{self, count, len};

@@ -9,6 +9,7 @@ mod convert;
 mod enter;
 mod heap;
 mod lists;
+mod map;
 mod memory;
 mod rows;
 mod run;

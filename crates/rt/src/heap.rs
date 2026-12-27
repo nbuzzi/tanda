@@ -2,6 +2,7 @@
 //!
 //! An address of a block is a `*mut u8`, null or valid for as long as somebody has a reference to it. Everything here is unsafe for this one
 //! reason: who calls it promises that an address is what the table of the program says, and that it has the references that it gives away.
+use crate::map::MAP;
 use crate::memory::{Checks, Memory};
 use crate::value::{error, Fault};
 use std::cell::Cell;
@@ -32,6 +33,8 @@ pub struct Heap {
     freeing: Cell<bool>,
     /// The empty text, and the texts of one character below 128. They are there once for the whole run.
     small: Vec<[u64; SMALL]>,
+    /// Its hash is the one of all maps of this run. It starts at random.
+    pub seed: tanda_core::value::Map<()>,
     /// The most items that a list may have. It never gets more room, because compiled code adds items for as long as there is some.
     most: usize,
 }
@@ -142,6 +145,7 @@ impl Heap {
             waiting: Cell::new(null_mut()),
             freeing: Cell::new(false),
             small: vec![],
+            seed: Default::default(),
             most,
         };
         // The bytes of a text are read in the order of memory, on every processor.
@@ -162,7 +166,7 @@ impl Heap {
     }
 
     /// A block of this many bytes, with its head. The rest is anything.
-    fn block(&self, kind: u32, size: usize) -> Result<*mut u8, Fault> {
+    pub fn block(&self, kind: u32, size: usize) -> Result<*mut u8, Fault> {
         let p = self.memory.alloc(size);
         if p.is_null() {
             return Err(no_memory());
@@ -189,7 +193,7 @@ impl Heap {
     pub unsafe fn shape(&self, p: *const u8) -> &Shape {
         match self.kind(p) {
             BlockKind::List(l) | BlockKind::Box(l) | BlockKind::Func(l) => &self.shapes[l as usize],
-            BlockKind::Text | BlockKind::Value => panic!("a block without a layout"),
+            BlockKind::Text | BlockKind::Value | BlockKind::Map(..) => panic!("a block without a layout"),
         }
     }
 
@@ -202,6 +206,7 @@ impl Heap {
             BlockKind::Box(l) => HEAD as usize + self.shapes[l as usize].size,
             BlockKind::Func(l) => CAPTURED as usize + self.shapes[l as usize].size,
             BlockKind::Value => VALUE,
+            BlockKind::Map(..) => MAP,
         }
     }
 
@@ -242,6 +247,7 @@ impl Heap {
                 BlockKind::Func(l) => self.release_items(p.add(CAPTURED as usize), 1, &self.shapes[l as usize]),
                 // Functions in it are released, which adds their blocks to those that wait.
                 BlockKind::Value => value_at(p).drop_in_place(),
+                BlockKind::Map(..) => self.empty_map(p),
             }
             self.memory.free(p, size);
         }
@@ -288,22 +294,24 @@ impl Heap {
     }
 
     /// # Safety
-    /// A box, whose reference is taken, also when there is no memory. The one that comes back belongs to nobody else.
+    /// A box, a map or Json, whose reference is taken, also when there is no memory. The one that comes back belongs to nobody else.
     pub unsafe fn own_box(&self, p: *mut u8) -> Result<*mut u8, Fault> {
         if p.is_null() || count(p) == 1 {
             return Ok(p);
         }
-        let new = if self.kind(p) == BlockKind::Value {
-            self.new_value((*value_at(p)).clone())
-        } else {
-            let shape = self.shape(p);
-            self.new_box(read(p, 8)).inspect(|new| self.copy_items(p.add(HEAD as usize), new.add(HEAD as usize), 1, shape))
+        let new = match self.kind(p) {
+            BlockKind::Value => self.new_value((*value_at(p)).clone()),
+            BlockKind::Map(..) => self.copy_map(p),
+            _ => {
+                let shape = self.shape(p);
+                self.new_box(read(p, 8)).inspect(|new| self.copy_items(p.add(HEAD as usize), new.add(HEAD as usize), 1, shape))
+            }
         };
         self.release(p);
         new
     }
 
-    // Maps and Json
+    // Json. Maps are in map.rs.
 
     pub fn new_value(&self, value: Value) -> Result<*mut u8, Fault> {
         let p = self.block(self.value.expect("a block for maps or Json"), VALUE)?;
@@ -485,7 +493,7 @@ pub unsafe fn value_at(p: *mut u8) -> *mut Value {
     p.add(HEAD as usize).cast()
 }
 
-/// The value of a map or of Json
+/// The value of Json
 ///
 /// # Safety
 /// It is such a block, and stays one for as long as the result is used.

@@ -106,8 +106,20 @@ pub enum BlockKind {
     Box(u32),
     /// Its captured values have this layout
     Func(u32),
-    /// Maps and Json, until they have a form of their own: only the runtime looks inside
+    /// Json, until it has a form of its own: only the runtime looks inside
     Value,
+    /// A map, whose keys and values have these layouts. `map_entry` says how they lie.
+    Map(u32, u32),
+}
+
+/// Of a map, which has its number of entries at `LEN` like a list: the address of its entries, one after another in the order in which their
+/// keys came. Everything else in a map belongs to the runtime.
+pub const ENTRIES: u32 = 32;
+
+/// Where the value begins in an entry of a map, whose key is at 0, and the size of an entry. Both are multiples of 8.
+pub fn map_entry(key: &Layout, value: &Layout) -> (u32, u32) {
+    let at = key.size.next_multiple_of(8);
+    (at, at + value.size.next_multiple_of(8))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

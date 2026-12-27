@@ -87,6 +87,7 @@ impl<'e> Lower<'e> {
                 let at = self.position(list[0], at);
                 Some(self.item(id, list[0], at))
             }
+            ExprKind::Index(a, i) if matches!(a.ty, Type::Map(..)) => self.look_in_map(a, i, later, avoid),
             _ => {
                 let vals = self.go(e)?;
                 self.hold(&vals);
@@ -289,7 +290,7 @@ impl<'e> Lower<'e> {
                 self.take_out(mark, &vals);
                 Some(vals)
             }
-            ExprKind::Index(a, _) if matches!(a.ty, Type::List(_)) => {
+            ExprKind::Index(a, _) if matches!(a.ty, Type::List(_) | Type::Map(..)) => {
                 let vals = self.look(e, &[], None)?;
                 self.take_out(mark, &vals);
                 Some(vals)

@@ -120,7 +120,7 @@ struct Owner<'m> {
 const NEXT: Val = 1 << 31;
 
 /// Functions of the runtime that give a block which nobody else has
-const ALONE: [&str; 5] = ["block_new", "block_own", "list_new", "list_own", "list_room"];
+const ALONE: [&str; 6] = ["block_new", "block_own", "list_new", "list_own", "list_room", "map_new"];
 
 impl<'m> Owner<'m> {
     fn new(module: &'m Module, func: &'m Func, codes: &'m [bool], at: usize) -> Owner<'m> {
@@ -153,6 +153,14 @@ impl<'m> Owner<'m> {
                 let place = match &inst.op {
                     Op::Offset(p, a) => Some(owner.further(*p, *a, 1, 0)),
                     Op::Item { base, index, size, more } => Some(owner.further(*base, *index, *size, *more as i64)),
+                    // Inside of the map that they get, at a place that only the runtime knows
+                    Op::Rt(at, args) if TABLE[*at as usize].results.contains(&Kind::Addr) => {
+                        let v = inst.out[1];
+                        owner.place[v as usize] = Some(Place { root: args[0], terms: vec![(v, 1)], at: 0 });
+                        None
+                    }
+                    // Where the entries of a map are, or the code of a function, which nobody reads
+                    Op::Load(Mem::Addr, p, _) if owner.pointer(*p) => Some(Place { root: *p, terms: vec![(inst.out[0], 1)], at: 0 }),
                     _ => None,
                 };
                 if let Some(place) = place {
@@ -523,6 +531,10 @@ impl<'m> Owner<'m> {
                 // What it gives may have the same block inside.
                 borrows.iter().for_each(|v| not_alone(here, *v));
             }
+            if !rt.plain && rt.results.contains(&Kind::Addr) {
+                // The map keeps the key. It stays with who has it.
+                borrows[1..].iter().for_each(|v| not_alone(here, *v));
+            }
         }
         for v in out.iter().filter(|v| self.pointer(**v)) {
             here.values.insert(*v, State::Counted(Counted { count: 1, alone, by: vec![], gone: true, kept: vec![] }));
@@ -594,8 +606,6 @@ impl<'m> Owner<'m> {
                     }
                 }
             }
-            // `next_pair` says with its first result whether there is a pair.
-            Some(Op::Rt(..)) if !holds => facts.null = self.pointers_after(c, 1),
             _ => {}
         }
         facts
