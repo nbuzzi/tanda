@@ -383,7 +383,9 @@ impl Converter {
             Value::Null | Value::Bool(_) | Value::Int(_) | Value::Str(_) => return Ok(None),
             Value::Float(x) if x.is_finite() => return Ok(None),
             Value::Unit | Value::None => Value::Null,
-            Value::Float(_) | Value::Bytes(_) | Value::Ptr(_) | Value::Open(..) | Value::Data(..) | Value::Func(_) => return Err(not_json(value)),
+            Value::Float(_) | Value::Bytes(_) | Value::Ptr(_) | Value::Open(..) | Value::Data(..) | Value::Func(_) => {
+                return Err(not_json(value))
+            }
             Value::Range(a, b) => {
                 self.enter(around)?;
                 Value::list(range(*a, *b)?)

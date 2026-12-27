@@ -1,0 +1,533 @@
+//! Pure-Rust 3D math, validation, and high-level `GlWindow` API.
+//!
+//! No `unsafe` code lives here. On Windows, `win32_gl.rs` opens a native window and creates an OpenGL context
+//! by loading `opengl32.dll` dynamically from System32. On other platforms, `GlWindow::open` returns
+//! `Error::NoScreen`. `GlWindow::without_screen` supports headless automated tests everywhere.
+use crate::canvas::{MAX_PIXELS, MAX_SIDE};
+use crate::input::Input;
+use crate::{Error, Key};
+use std::time::{Duration, Instant};
+
+/// Maximum number of triangles drawn in a single frame.
+pub const MAX_TRIANGLES: usize = 100_000;
+/// Target frame time for `show()`.
+const FRAME_TIME: Duration = Duration::from_nanos(16_666_667);
+
+/// A 3D vector with single-precision components (matches OpenGL).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Vec3 {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+}
+
+impl Vec3 {
+    pub const fn new(x: f32, y: f32, z: f32) -> Vec3 {
+        Vec3 { x, y, z }
+    }
+
+    #[allow(clippy::should_implement_trait)]
+    pub fn add(self, other: Vec3) -> Vec3 {
+        Vec3::new(self.x + other.x, self.y + other.y, self.z + other.z)
+    }
+
+    #[allow(clippy::should_implement_trait)]
+    pub fn sub(self, other: Vec3) -> Vec3 {
+        Vec3::new(self.x - other.x, self.y - other.y, self.z - other.z)
+    }
+
+    pub fn dot(self, other: Vec3) -> f32 {
+        self.x * other.x + self.y * other.y + self.z * other.z
+    }
+
+    pub fn cross(self, other: Vec3) -> Vec3 {
+        Vec3::new(self.y * other.z - self.z * other.y, self.z * other.x - self.x * other.z, self.x * other.y - self.y * other.x)
+    }
+
+    pub fn length(self) -> f32 {
+        self.dot(self).sqrt()
+    }
+
+    pub fn normalize(self) -> Option<Vec3> {
+        let len = self.length();
+        if !len.is_finite() || len <= 1e-6 {
+            return None;
+        }
+        Some(Vec3::new(self.x / len, self.y / len, self.z / len))
+    }
+
+    pub fn is_finite(self) -> bool {
+        self.x.is_finite() && self.y.is_finite() && self.z.is_finite()
+    }
+}
+
+/// A 4x4 column-major matrix matching OpenGL's `glLoadMatrixf` memory layout.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Mat4(pub [f32; 16]);
+
+impl Mat4 {
+    pub const fn identity() -> Mat4 {
+        Mat4([1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0])
+    }
+
+    /// Multiplies `self * other`.
+    pub fn multiply(&self, other: &Mat4) -> Mat4 {
+        let mut out = [0.0f32; 16];
+        for col in 0..4 {
+            for row in 0..4 {
+                let mut sum = 0.0f32;
+                for k in 0..4 {
+                    sum += self.0[k * 4 + row] * other.0[col * 4 + k];
+                }
+                out[col * 4 + row] = sum;
+            }
+        }
+        Mat4(out)
+    }
+
+    pub fn translation(x: f32, y: f32, z: f32) -> Mat4 {
+        let mut m = Mat4::identity();
+        m.0[12] = x;
+        m.0[13] = y;
+        m.0[14] = z;
+        m
+    }
+
+    pub fn scale(x: f32, y: f32, z: f32) -> Mat4 {
+        Mat4([x, 0.0, 0.0, 0.0, 0.0, y, 0.0, 0.0, 0.0, 0.0, z, 0.0, 0.0, 0.0, 0.0, 1.0])
+    }
+
+    pub fn rotate_x(radians: f32) -> Mat4 {
+        let (s, c) = radians.sin_cos();
+        Mat4([1.0, 0.0, 0.0, 0.0, 0.0, c, s, 0.0, 0.0, -s, c, 0.0, 0.0, 0.0, 0.0, 1.0])
+    }
+
+    pub fn rotate_y(radians: f32) -> Mat4 {
+        let (s, c) = radians.sin_cos();
+        Mat4([c, 0.0, -s, 0.0, 0.0, 1.0, 0.0, 0.0, s, 0.0, c, 0.0, 0.0, 0.0, 0.0, 1.0])
+    }
+
+    pub fn rotate_z(radians: f32) -> Mat4 {
+        let (s, c) = radians.sin_cos();
+        Mat4([c, s, 0.0, 0.0, -s, c, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0])
+    }
+
+    /// Right-handed perspective projection matrix mapping z in `[-near, -far]` to NDC `[-1, 1]`.
+    pub fn perspective(fov_y_rad: f32, aspect: f32, near: f32, far: f32) -> Result<Mat4, Error> {
+        if !fov_y_rad.is_finite() || fov_y_rad <= 0.0 || fov_y_rad >= std::f32::consts::PI {
+            return Err(Error::Limit(format!("field of view must be between 0 and 180 degrees, not {}", fov_y_rad.to_degrees())));
+        }
+        if !aspect.is_finite() || aspect <= 0.0 {
+            return Err(Error::Limit(format!("aspect ratio must be positive, not {aspect}")));
+        }
+        if !near.is_finite() || !far.is_finite() || near <= 0.0 || far <= near {
+            return Err(Error::Limit(format!("clip planes must satisfy 0 < near < far, not {near}..{far}")));
+        }
+        let f = 1.0 / (fov_y_rad * 0.5).tan();
+        let nf = 1.0 / (near - far);
+        Ok(Mat4([f / aspect, 0.0, 0.0, 0.0, 0.0, f, 0.0, 0.0, 0.0, 0.0, (far + near) * nf, -1.0, 0.0, 0.0, 2.0 * far * near * nf, 0.0]))
+    }
+
+    /// Right-handed view matrix looking from `eye` toward `target` with world-up hint `up`.
+    pub fn look_at(eye: Vec3, target: Vec3, up: Vec3) -> Result<Mat4, Error> {
+        if !eye.is_finite() || !target.is_finite() || !up.is_finite() {
+            return Err(Error::Limit("camera vectors must be finite numbers".into()));
+        }
+        let f = target.sub(eye).normalize().ok_or_else(|| Error::Limit("camera position and target must differ".into()))?;
+        let s = f.cross(up).normalize().ok_or_else(|| Error::Limit("camera direction cannot be parallel to up".into()))?;
+        let u = s.cross(f);
+        Ok(Mat4([s.x, u.x, -f.x, 0.0, s.y, u.y, -f.y, 0.0, s.z, u.z, -f.z, 0.0, -s.dot(eye), -u.dot(eye), f.dot(eye), 1.0]))
+    }
+
+    /// Transforms a 3D point with perspective divide.
+    pub fn transform_point(&self, p: Vec3) -> Vec3 {
+        let m = &self.0;
+        let x = m[0] * p.x + m[4] * p.y + m[8] * p.z + m[12];
+        let y = m[1] * p.x + m[5] * p.y + m[9] * p.z + m[13];
+        let z = m[2] * p.x + m[6] * p.y + m[10] * p.z + m[14];
+        let w = m[3] * p.x + m[7] * p.y + m[11] * p.z + m[15];
+        if w != 0.0 && w != 1.0 {
+            Vec3::new(x / w, y / w, z / w)
+        } else {
+            Vec3::new(x, y, z)
+        }
+    }
+}
+
+/// Validates window dimensions using the same limits as 2D windows.
+pub fn validate_size(width: u32, height: u32) -> Result<(), Error> {
+    if !(1..=MAX_SIDE).contains(&width) || !(1..=MAX_SIDE).contains(&height) {
+        return Err(Error::Limit(format!("the window sides are from 1 to {MAX_SIDE} pixels, not {width}x{height}")));
+    }
+    if u64::from(width) * u64::from(height) > MAX_PIXELS {
+        return Err(Error::Limit(format!("a window of {width} by {height} is too big: at most {MAX_PIXELS} pixels together")));
+    }
+    Ok(())
+}
+
+/// Validates an RGB color with components in `0.0..=1.0`.
+pub fn validate_color(r: f32, g: f32, b: f32) -> Result<[f32; 3], Error> {
+    for (name, c) in [("red", r), ("green", g), ("blue", b)] {
+        if !c.is_finite() || !(0.0..=1.0).contains(&c) {
+            return Err(Error::Limit(format!("the {name} color must be from 0 to 1, not {c}")));
+        }
+    }
+    Ok([r, g, b])
+}
+
+/// Validates triangle vertices and per-vertex RGB colors. Returns the number of triangles.
+pub fn validate_triangles(verts: &[[f32; 3]], colors: &[[f32; 3]]) -> Result<usize, Error> {
+    if verts.len() != colors.len() {
+        return Err(Error::Limit(format!("triangles need the same number of vertices ({}) and colors ({})", verts.len(), colors.len())));
+    }
+    if !verts.len().is_multiple_of(3) {
+        return Err(Error::Limit(format!("triangles need a multiple of 3 vertices, not {}", verts.len())));
+    }
+    let count = verts.len() / 3;
+    if count > MAX_TRIANGLES {
+        return Err(Error::Limit(format!("at most {MAX_TRIANGLES} triangles per frame, not {count}")));
+    }
+    for (v, c) in verts.iter().zip(colors) {
+        if !v[0].is_finite() || !v[1].is_finite() || !v[2].is_finite() {
+            return Err(Error::Limit("triangle vertex coordinates must be finite numbers".into()));
+        }
+        validate_color(c[0], c[1], c[2])?;
+    }
+    Ok(count)
+}
+
+/// Unit cube centered at the origin (12 triangles, 36 vertices) with per-face shading factors.
+pub fn unit_cube_shaded(base: [f32; 3]) -> ([[f32; 3]; 36], [[f32; 3]; 36]) {
+    let h = 0.5f32;
+    let faces: [([[f32; 3]; 4], f32); 6] = [
+        // Front (+Z)
+        ([[-h, -h, h], [h, -h, h], [h, h, h], [-h, h, h]], 1.00),
+        // Back (-Z)
+        ([[h, -h, -h], [-h, -h, -h], [-h, h, -h], [h, h, -h]], 0.60),
+        // Right (+X)
+        ([[h, -h, h], [h, -h, -h], [h, h, -h], [h, h, h]], 0.85),
+        // Left (-X)
+        ([[-h, -h, -h], [-h, -h, h], [-h, h, h], [-h, h, -h]], 0.72),
+        // Top (+Y)
+        ([[-h, h, h], [h, h, h], [h, h, -h], [-h, h, -h]], 0.95),
+        // Bottom (-Y)
+        ([[-h, -h, -h], [h, -h, -h], [h, -h, h], [-h, -h, h]], 0.45),
+    ];
+    let mut verts = [[0.0f32; 3]; 36];
+    let mut colors = [[0.0f32; 3]; 36];
+    let mut out = 0;
+    for (quad, shade) in faces {
+        let color = [base[0] * shade, base[1] * shade, base[2] * shade];
+        for idx in [0, 1, 2, 0, 2, 3] {
+            verts[out] = quad[idx];
+            colors[out] = color;
+            out += 1;
+        }
+    }
+    (verts, colors)
+}
+
+/// Complete scene description submitted for one frame.
+pub(crate) struct Frame {
+    pub clear_color: [f32; 3],
+    pub projection: Mat4,
+    pub view: Mat4,
+    pub verts: Vec<[f32; 3]>,
+    pub colors: Vec<[f32; 3]>,
+}
+
+enum Backend {
+    #[cfg(windows)]
+    Native(crate::win32_gl::GlBackend),
+    Headless {
+        open: bool,
+        input: Input,
+    },
+}
+
+/// A native 3D OpenGL window (hardware-accelerated on Windows via WGL).
+pub struct GlWindow {
+    backend: Backend,
+    width: u32,
+    height: u32,
+    clear_color: [f32; 3],
+    projection: Mat4,
+    view: Mat4,
+    verts: Vec<[f32; 3]>,
+    colors: Vec<[f32; 3]>,
+    last_frame: Instant,
+    last_gl_error: u32,
+}
+
+impl GlWindow {
+    /// Opens a native OpenGL 3D window.
+    pub fn open(title: &str, width: u32, height: u32) -> Result<GlWindow, Error> {
+        validate_size(width, height)?;
+        let aspect = width as f32 / height as f32;
+        let projection = Mat4::perspective(60f32.to_radians(), aspect, 0.1, 100.0)?;
+        let view = Mat4::look_at(Vec3::new(0.0, 0.0, 4.0), Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0))?;
+        #[cfg(windows)]
+        let backend = Backend::Native(crate::win32_gl::GlBackend::open(title, width, height)?);
+        #[cfg(not(windows))]
+        {
+            let _ = title;
+            return Err(Error::NoScreen("OpenGL is not implemented on this platform yet".into()));
+        }
+        #[cfg(windows)]
+        Ok(GlWindow {
+            backend,
+            width,
+            height,
+            clear_color: [0.05, 0.06, 0.1],
+            projection,
+            view,
+            verts: Vec::new(),
+            colors: Vec::new(),
+            last_frame: Instant::now(),
+            last_gl_error: 0,
+        })
+    }
+
+    /// Creates a headless 3D window for automated tests (never touches a display or GPU).
+    pub fn without_screen(_title: &str, width: u32, height: u32) -> Result<GlWindow, Error> {
+        validate_size(width, height)?;
+        let aspect = width as f32 / height as f32;
+        let projection = Mat4::perspective(60f32.to_radians(), aspect, 0.1, 100.0)?;
+        let view = Mat4::look_at(Vec3::new(0.0, 0.0, 4.0), Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0))?;
+        Ok(GlWindow {
+            backend: Backend::Headless { open: true, input: Input::default() },
+            width,
+            height,
+            clear_color: [0.05, 0.06, 0.1],
+            projection,
+            view,
+            verts: Vec::new(),
+            colors: Vec::new(),
+            last_frame: Instant::now(),
+            last_gl_error: 0,
+        })
+    }
+
+    pub fn is_open(&self) -> bool {
+        match &self.backend {
+            #[cfg(windows)]
+            Backend::Native(native) => native.is_open(),
+            Backend::Headless { open, .. } => *open,
+        }
+    }
+
+    /// Sets the clear color and empties the frame's triangle buffer.
+    pub fn clear(&mut self, r: f32, g: f32, b: f32) -> Result<(), Error> {
+        self.clear_color = validate_color(r, g, b)?;
+        self.verts.clear();
+        self.colors.clear();
+        Ok(())
+    }
+
+    /// Sets the camera position, look-at target, and vertical field of view in degrees.
+    #[allow(clippy::too_many_arguments)]
+    pub fn camera(&mut self, px: f32, py: f32, pz: f32, tx: f32, ty: f32, tz: f32, fov_deg: f32) -> Result<(), Error> {
+        let aspect = match &self.backend {
+            #[cfg(windows)]
+            Backend::Native(native) => {
+                let (w, h) = native.size();
+                if h > 0 {
+                    w as f32 / h as f32
+                } else {
+                    self.width as f32 / self.height as f32
+                }
+            }
+            Backend::Headless { .. } => self.width as f32 / self.height as f32,
+        };
+        let eye = Vec3::new(px, py, pz);
+        let target = Vec3::new(tx, ty, tz);
+        let up = Vec3::new(0.0, 1.0, 0.0);
+        let projection = Mat4::perspective(fov_deg.to_radians(), aspect, 0.1, 1000.0)?;
+        let view = Mat4::look_at(eye, target, up)?;
+        self.projection = projection;
+        self.view = view;
+        Ok(())
+    }
+
+    /// Appends a rotated, scaled colored cube (12 triangles) to the current frame.
+    #[allow(clippy::too_many_arguments)]
+    pub fn cube(&mut self, x: f32, y: f32, z: f32, rx: f32, ry: f32, rz: f32, size: f32, r: f32, g: f32, b: f32) -> Result<(), Error> {
+        if ![x, y, z, rx, ry, rz, size].iter().all(|v| v.is_finite()) || size <= 0.0 {
+            return Err(Error::Limit("cube position and rotation must be finite and size must be positive".into()));
+        }
+        let color = validate_color(r, g, b)?;
+        let current = self.verts.len() / 3;
+        if current + 12 > MAX_TRIANGLES {
+            return Err(Error::Limit(format!("at most {MAX_TRIANGLES} triangles per frame")));
+        }
+        let model = Mat4::translation(x, y, z)
+            .multiply(&Mat4::rotate_y(ry))
+            .multiply(&Mat4::rotate_x(rx))
+            .multiply(&Mat4::rotate_z(rz))
+            .multiply(&Mat4::scale(size, size, size));
+        let (local_verts, local_colors) = unit_cube_shaded(color);
+        for (v, c) in local_verts.into_iter().zip(local_colors) {
+            let p = model.transform_point(Vec3::new(v[0], v[1], v[2]));
+            self.verts.push([p.x, p.y, p.z]);
+            self.colors.push(c);
+        }
+        Ok(())
+    }
+
+    /// Appends raw colored triangles to the current frame.
+    pub fn triangles(&mut self, verts: &[[f32; 3]], colors: &[[f32; 3]]) -> Result<(), Error> {
+        let added = validate_triangles(verts, colors)?;
+        let current = self.verts.len() / 3;
+        if current + added > MAX_TRIANGLES {
+            return Err(Error::Limit(format!("at most {MAX_TRIANGLES} triangles per frame, not {}", current + added)));
+        }
+        self.verts.extend_from_slice(verts);
+        self.colors.extend_from_slice(colors);
+        Ok(())
+    }
+
+    /// Renders and swaps the current frame, returning elapsed seconds since the previous frame.
+    pub fn show(&mut self) -> Result<f64, Error> {
+        let frame = Frame {
+            clear_color: self.clear_color,
+            projection: self.projection,
+            view: self.view,
+            verts: std::mem::take(&mut self.verts),
+            colors: std::mem::take(&mut self.colors),
+        };
+        match &mut self.backend {
+            #[cfg(windows)]
+            Backend::Native(native) => {
+                self.last_gl_error = native.present(frame)?;
+                let elapsed = self.last_frame.elapsed();
+                if elapsed < FRAME_TIME {
+                    std::thread::sleep(FRAME_TIME - elapsed);
+                }
+                let dt = self.last_frame.elapsed().as_secs_f64();
+                self.last_frame = Instant::now();
+                Ok(dt)
+            }
+            Backend::Headless { .. } => {
+                let _ = frame;
+                self.last_gl_error = 0;
+                Ok(1.0 / 60.0)
+            }
+        }
+    }
+
+    /// Returns whether any of the given keys is currently held down.
+    pub fn key_held(&self, key: Key) -> bool {
+        match &self.backend {
+            #[cfg(windows)]
+            Backend::Native(native) => native.key_held(key),
+            Backend::Headless { input, .. } => input.held(key),
+        }
+    }
+
+    /// Returns the OpenGL error code recorded during the last `show()` (0 means no error).
+    pub fn last_error(&self) -> u32 {
+        self.last_gl_error
+    }
+
+    /// Number of triangles currently queued for the next `show()`.
+    pub fn pending_triangles(&self) -> usize {
+        self.verts.len() / 3
+    }
+
+    /// Closes the window and releases its OpenGL context.
+    pub fn close(&mut self) {
+        match &mut self.backend {
+            #[cfg(windows)]
+            Backend::Native(native) => native.close(),
+            Backend::Headless { open, .. } => *open = false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn approx(a: f32, b: f32) -> bool {
+        (a - b).abs() < 1e-4
+    }
+
+    #[test]
+    fn vec3_operations() {
+        let a = Vec3::new(1.0, 2.0, 3.0);
+        let b = Vec3::new(4.0, -5.0, 6.0);
+        assert_eq!(a.add(b), Vec3::new(5.0, -3.0, 9.0));
+        assert_eq!(a.sub(b), Vec3::new(-3.0, 7.0, -3.0));
+        assert!(approx(a.dot(b), 12.0));
+        let cx = Vec3::new(1.0, 0.0, 0.0).cross(Vec3::new(0.0, 1.0, 0.0));
+        assert_eq!(cx, Vec3::new(0.0, 0.0, 1.0));
+        let n = Vec3::new(3.0, 4.0, 0.0).normalize().unwrap();
+        assert!(approx(n.length(), 1.0));
+        assert!(Vec3::new(0.0, 0.0, 0.0).normalize().is_none());
+    }
+
+    #[test]
+    fn mat4_transforms_and_camera() {
+        let id = Mat4::identity();
+        let p = Vec3::new(1.5, -2.0, 3.0);
+        assert_eq!(id.transform_point(p), p);
+
+        let t = Mat4::translation(10.0, -5.0, 2.0);
+        let tp = t.transform_point(Vec3::new(1.0, 2.0, 3.0));
+        assert!(approx(tp.x, 11.0) && approx(tp.y, -3.0) && approx(tp.z, 5.0));
+
+        let ry = Mat4::rotate_y(std::f32::consts::FRAC_PI_2);
+        let rp = ry.transform_point(Vec3::new(1.0, 0.0, 0.0));
+        assert!(approx(rp.x, 0.0) && approx(rp.y, 0.0) && approx(rp.z, -1.0));
+
+        let rx = Mat4::rotate_x(std::f32::consts::FRAC_PI_2);
+        let rp = rx.transform_point(Vec3::new(0.0, 1.0, 0.0));
+        assert!(approx(rp.x, 0.0) && approx(rp.y, 0.0) && approx(rp.z, 1.0));
+
+        let rz = Mat4::rotate_z(std::f32::consts::FRAC_PI_2);
+        let rp = rz.transform_point(Vec3::new(1.0, 0.0, 0.0));
+        assert!(approx(rp.x, 0.0) && approx(rp.y, 1.0) && approx(rp.z, 0.0));
+
+        let view = Mat4::look_at(Vec3::new(0.0, 0.0, 5.0), Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0)).unwrap();
+        let proj = Mat4::perspective(60f32.to_radians(), 16.0 / 9.0, 0.1, 100.0).unwrap();
+        let clip = proj.multiply(&view).transform_point(Vec3::new(0.0, 0.0, 0.0));
+        assert!(approx(clip.x, 0.0) && approx(clip.y, 0.0) && clip.z > 0.0 && clip.z < 1.0);
+    }
+
+    #[test]
+    fn validation_catches_bad_inputs() {
+        assert!(validate_color(0.0, 0.5, 1.0).is_ok());
+        assert!(validate_color(-0.1, 0.0, 0.0).is_err());
+        assert!(validate_color(0.0, 1.1, 0.0).is_err());
+        assert!(validate_color(f32::NAN, 0.0, 0.0).is_err());
+        assert!(Mat4::perspective(0.0, 1.0, 0.1, 10.0).is_err());
+        assert!(Mat4::perspective(std::f32::consts::PI, 1.0, 0.1, 10.0).is_err());
+        assert!(Mat4::perspective(1.0, 0.0, 0.1, 10.0).is_err());
+        assert!(Mat4::perspective(1.0, 1.0, 5.0, 2.0).is_err());
+        assert!(Mat4::look_at(Vec3::new(1.0, 1.0, 1.0), Vec3::new(1.0, 1.0, 1.0), Vec3::new(0.0, 1.0, 0.0)).is_err());
+
+        let v = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        let c = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        assert_eq!(validate_triangles(&v, &c).unwrap(), 1);
+        assert!(validate_triangles(&v[..2], &c[..2]).is_err());
+        assert!(validate_triangles(&v, &c[..2]).is_err());
+        assert!(validate_triangles(&[[f32::INFINITY, 0.0, 0.0]; 3], &c).is_err());
+    }
+
+    #[test]
+    fn headless_gl_window_lifecycle() {
+        let mut w = GlWindow::without_screen("test", 640, 480).unwrap();
+        assert!(w.is_open());
+        w.clear(0.1, 0.2, 0.3).unwrap();
+        w.camera(0.0, 1.5, 4.0, 0.0, 0.0, 0.0, 60.0).unwrap();
+        w.cube(0.0, 0.0, 0.0, 0.3, 0.6, 0.0, 1.0, 0.9, 0.4, 0.2).unwrap();
+        assert_eq!(w.pending_triangles(), 12);
+        let dt = w.show().unwrap();
+        assert!(dt > 0.0);
+        assert_eq!(w.pending_triangles(), 0);
+        assert_eq!(w.last_error(), 0);
+        assert!(!w.key_held(Key::Left));
+        w.close();
+        assert!(!w.is_open());
+    }
+}

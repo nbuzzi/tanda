@@ -23,7 +23,6 @@ tanda-lsp = { path = "crates/lsp" }
 tanda-ide = { path = "crates/ide" }
 tanda-web = { path = "crates/web" }
 tanda-image = { path = "crates/image" }
-tanda-window = { path = "crates/window" }
 indexmap = "2"
 serde_json = { version = "1", features = ["preserve_order"] }
 

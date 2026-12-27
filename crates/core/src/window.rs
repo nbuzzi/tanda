@@ -36,7 +36,7 @@ impl Word {
     pub fn of(builtin: &str) -> Option<(usize, Word)> {
         Some(match builtin {
             "tone" => (0, Word::Wave),
-            "window.held" | "window.pressed" => (1, Word::Key),
+            "window.held" | "window.pressed" | "gl_key_held" => (1, Word::Key),
             "window.clicked" | "window.dragging" => (1, Word::Button),
             "window.clear" => (1, Word::Color),
             "window.polygon" => (2, Word::Color),
@@ -67,8 +67,12 @@ impl Word {
             Word::Wave => ("wave", WAVES, "there are \"sine\", \"square\" and \"noise\"".into()),
             Word::Color => ("color", COLORS, format!("write \"#ff8800\", \"#ff880080\" with alpha, or one of {}", COLORS.join(", "))),
         };
-        // Any other letter is close to one letter.
-        let near = closest(text, words.iter().copied()).filter(|near| near.len() > 1 || near.eq_ignore_ascii_case(text));
+        // An exact match in another case is never a guess; otherwise leave single-letter words alone.
+        let near = words
+            .iter()
+            .copied()
+            .find(|word| word.eq_ignore_ascii_case(text) && *word != text)
+            .or_else(|| closest(text, words.iter().copied()).filter(|near| near.len() > 1));
         let more = near.map_or(format!(": {hint}"), |near| format!(", did you mean {near:?}?"));
         (format!("there is no {what} {text:?}{more}"), near)
     }

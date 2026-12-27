@@ -21,7 +21,7 @@ const LATE: u32 = 600;
 const FRAME: f64 = 1.0 / 60.0;
 
 /// The pixels of one thing, as a part of what a run may have. They are given back with it.
-struct Room(Arc<AtomicU64>, u64);
+pub(crate) struct Room(Arc<AtomicU64>, u64);
 
 impl Drop for Room {
     fn drop(&mut self) {
@@ -135,7 +135,7 @@ fn failed(e: tanda_window::Error) -> Error {
 }
 
 impl LocalHost {
-    fn room(&self, (width, height): (u32, u32)) -> Result<Room, Error> {
+    pub(crate) fn room(&self, (width, height): (u32, u32)) -> Result<Room, Error> {
         let more = u64::from(width) * u64::from(height);
         let room = Room(self.pixels.clone(), more);
         if self.pixels.fetch_add(more, Relaxed) + more > MAX_PIXELS {

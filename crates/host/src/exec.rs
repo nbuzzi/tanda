@@ -550,7 +550,7 @@ mod tests {
 
     #[cfg(windows)]
     fn within(seconds: u64) -> Limits<'static> {
-        Limits { time: Some(Duration::from_secs(seconds)), stopped: &|| false }
+        Limits { time: Some(Duration::from_secs(seconds)), stopped: &|| false, hold: None }
     }
 
     #[test]

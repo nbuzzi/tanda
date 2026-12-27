@@ -983,8 +983,9 @@ impl<'a> Vm<'a> {
                         return Err(error("R011", msg.to_string()));
                     }
                     // `close` has one name for all that stays open.
-                    let closes = name == "open.close" && matches!(args.first(), Some(Value::Open(kind, _)) if kind.word() == "window");
-                    if name == "window" || name.starts_with("window.") || closes {
+                    let closes = name == "open.close"
+                        && matches!(args.first(), Some(Value::Open(kind, _)) if matches!(kind.word(), "window" | "gl"));
+                    if name == "window" || name.starts_with("window.") || name.starts_with("gl_") || closes {
                         let msg = "a window cannot be used inside of par_map: what is drawn first would be different each time";
                         return Err(error("R011", msg.to_string()));
                     }

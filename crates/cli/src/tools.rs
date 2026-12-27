@@ -195,7 +195,7 @@ fn names(set: &Settings) -> String {
 }
 
 fn is_of_windows(builtin: &Builtin) -> bool {
-    matches!(builtin.name, "window" | "image") || builtin.name.starts_with("window.")
+    matches!(builtin.name, "window" | "image") || builtin.name.starts_with("window.") || builtin.name.starts_with("gl_")
 }
 
 fn is_of_sound(builtin: &Builtin) -> bool {

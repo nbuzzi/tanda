@@ -278,7 +278,7 @@ impl LocalHost {
     pub(crate) fn silence(&self) {
         let speaker = std::mem::take(&mut *lock(&self.sounds.speaker));
         if let Some(error) = speaker.player.and_then(Player::close) {
-            self.note(Some(format!("note: nothing was heard: {error}")));
+            self.say(Some(format!("note: nothing was heard: {error}")));
         }
     }
 }

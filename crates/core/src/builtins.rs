@@ -131,6 +131,21 @@ pub const ALL: &[Builtin] = &[
     host("window.image", "(Window, Image, Float, Float)", Read, "w.image(image, x, y)"),
     host("window.view", "(Window) -> (Float, Float, Float)", Read, "left, top and scale of the canvas in the window"),
     host("window.handle", "(Window) -> Ptr", Lib, "its number in the system, for a library that draws into it"),
+    // 3D OpenGL windows. Reuse `needs window` / `--allow-window`.
+    host("gl_open", "(Str, Int, Int) -> GlWindow", Window, "gl_open(title, width, height): opens a 3D OpenGL window"),
+    host("gl_is_open", "(GlWindow) -> Bool", Read, "until its user or the program closes it"),
+    host("gl_clear", "(GlWindow, Float, Float, Float)", Read, "gl_clear(w, r, g, b): clears the 3D frame, 0.0 to 1.0"),
+    host("gl_camera", "(GlWindow, Float, Float, Float, Float, Float, Float, Float)", Read, "gl_camera(w, px, py, pz, tx, ty, tz, fov)"),
+    host(
+        "gl_cube",
+        "(GlWindow, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float)",
+        Read,
+        "gl_cube(w, x, y, z, rx, ry, rz, size, r, g, b)",
+    ),
+    host("gl_triangles", "(GlWindow, [(Float, Float, Float)], [(Float, Float, Float)])", Read, "gl_triangles(w, verts, colors)"),
+    host("gl_show", "(GlWindow) -> Float", Read, "renders and swaps the 3D frame, and gives seconds since the last one"),
+    host("gl_key_held", "(GlWindow, Str) -> Bool", Read, "is this key down: \"left\", \"a\", \"space\""),
+    host("gl_close", "(GlWindow)", Read, "closes the 3D window"),
     // Sound. Only starting one takes a declaration. After its end everything with a `Playing` does nothing.
     host("sound.play", "(Sound, Float) -> Playing", Sound, "starts it with this volume, 1.0 as it was recorded, and does not wait"),
     host("sound.play_loop", "(Sound, Float) -> Playing", Sound, "the same, again and again until stop()"),

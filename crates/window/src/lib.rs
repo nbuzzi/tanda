@@ -24,6 +24,7 @@ mod accents;
 mod canvas;
 mod fit;
 mod font;
+mod gl;
 mod input;
 mod keys;
 #[cfg(test)]
@@ -31,11 +32,15 @@ mod tests;
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod win32;
+#[cfg(windows)]
+#[allow(unsafe_code)]
+mod win32_gl;
 mod window;
 #[cfg(all(unix, not(target_vendor = "apple")))]
 mod x11;
 
 pub use canvas::{text_size, Canvas, Color, Image, Rect, MAX_CORNERS, MAX_PIXELS, MAX_SIDE};
+pub use gl::{GlWindow, Mat4, Vec3, MAX_TRIANGLES};
 pub use input::{Button, Event, Input};
 pub use keys::Key;
 #[cfg(windows)]

@@ -1,12 +1,12 @@
 ---
 title: Builtin functions
-description: All 249 builtin functions and methods, with their types and what they touch.
+description: All 258 builtin functions and methods, with their types and what they touch.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 249. `tanda builtins WORD` finds the same in the terminal.
+This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 258. `tanda builtins WORD` finds the same in the terminal.
 
 `[T].map(fn(T) -> U) -> [U]` is a method: it is called as `xs.map(f)`. `T`, `U`, `K`, `V` and `E` stand for any type. A function without a dot in front can also be called as a method of its first argument: `read(p)` and `p.read()` are the same. A range works wherever a list of Int does.
 
@@ -304,13 +304,13 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-udp-wait">Udp.<b>wait</b>(Float) <i>-&#62;</i> Bool</code> | `read` | Waits this many seconds at most, and tells whether there is a packet. |
 | <code id="fn-udp-port">Udp.<b>port</b>() <i>-&#62;</i> Int</code> | `read` | Its port. One from `udp()` has a port after its first packet. |
 
-## Everything that stays open: Tcp, Listener, Udp, Window, Image, Playing
+## Everything that stays open: Tcp, Listener, Udp, Window, GlWindow, Image, Playing
 
 | Form | Touches | What it does |
 |---|---|---|
 | <code id="fn-open-close">T.<b>close</b>()</code> | `read` | Closes it, for every copy of the value. Closing it again does nothing, and using it afterwards is error R010, also for whoever waits for it in another thread. What is still open is closed when the program ends, also with an error. |
 
-## Windows: Window, Image
+## Windows: Window, GlWindow, Image
 
 | Form | Touches | What it does |
 |---|---|---|
@@ -336,6 +336,15 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-window-image">Window.<b>image</b>(Image, Float, Float)</code> | `read` | Draws a picture that `image` made, with its left upper corner here. |
 | <code id="fn-window-view">Window.<b>view</b>() <i>-&#62;</i> (Float, Float, Float)</code> | `read` | Where the canvas stands in the window: left, top and scale, in pixels of the window. For a library that draws into the window; it changes with the size of the window. |
 | <code id="fn-window-handle">Window.<b>handle</b>() <i>-&#62;</i> Ptr</code> | `lib` | The number of the window in the system, for a library that draws into it: the HWND on Windows. It is `Ptr::NULL` in a test. |
+| <code id="fn-gl_open"><b>gl_open</b>(Str, Int, Int) <i>-&#62;</i> GlWindow</code> | `window` | Opens a depth-buffered 3D OpenGL window (`GlWindow`) under `needs window` and `--allow-window`. Loads `opengl32.dll` dynamically on Windows; returns R012 on platforms without OpenGL support yet. |
+| <code id="fn-gl_is_open"><b>gl_is_open</b>(GlWindow) <i>-&#62;</i> Bool</code> | `read` | True until the user or the program closes the 3D window. |
+| <code id="fn-gl_clear"><b>gl_clear</b>(GlWindow, Float, Float, Float)</code> | `read` | Sets the 3D frame background RGB color (0.0 to 1.0) and clears queued triangles. Error R001 outside 0..=1. |
+| <code id="fn-gl_camera"><b>gl_camera</b>(GlWindow, Float, Float, Float, Float, Float, Float, Float)</code> | `read` | Sets camera position `(px, py, pz)`, target `(tx, ty, tz)`, and vertical field of view in degrees (0 < fov < 180). |
+| <code id="fn-gl_cube"><b>gl_cube</b>(GlWindow, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float)</code> | `read` | Queues a rotated, scaled shaded cube (12 triangles) at `(x, y, z)` with Euler radians `(rx, ry, rz)`, positive `size`, and RGB color (0.0 to 1.0). |
+| <code id="fn-gl_triangles"><b>gl_triangles</b>(GlWindow, [(Float, Float, Float)], [(Float, Float, Float)])</code> | `read` | Queues raw colored triangles from matching lists of `(Float, Float, Float)` vertices and RGB colors (multiple of 3 vertices, at most 100,000 triangles per frame). |
+| <code id="fn-gl_show"><b>gl_show</b>(GlWindow) <i>-&#62;</i> Float</code> | `read` | Renders and swaps the 3D frame, returning seconds since the previous frame. Error R010 after closing or 600 frames past user close. |
+| <code id="fn-gl_key_held"><b>gl_key_held</b>(GlWindow, Str) <i>-&#62;</i> Bool</code> | `read` | True while the named key (same names as 2D windows) is held down in the 3D window. |
+| <code id="fn-gl_close"><b>gl_close</b>(GlWindow)</code> | `read` | Closes the 3D window and releases its OpenGL context. |
 
 ## Sound: Sound, Playing
 

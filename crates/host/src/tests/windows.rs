@@ -336,3 +336,39 @@ fn a_stop_ends_a_loop_that_shows() {
         assert!(e == "R009 stopped" || e == "R010 this Window is closed", "{e}");
     });
 }
+
+#[test]
+fn gl_window_builtins_headless() {
+    let denied = Project::new(&[]);
+    fails(
+        &denied,
+        "R011 cannot open a 3D window: the user has not allowed it",
+        "gl_open",
+        &[Value::str("g"), Value::Int(320), Value::Int(240)],
+    );
+
+    let p = held(|o| o.seconds = None);
+    let w = ok(&p, "gl_open", &[Value::str("g"), Value::Int(320), Value::Int(240)]);
+    assert_eq!(ok(&p, "gl_is_open", one(&w)), Value::Bool(true));
+    ok(&p, "gl_clear", &[w.clone(), f(0.1), f(0.2), f(0.3)]);
+    ok(&p, "gl_camera", &[w.clone(), f(0.0), f(1.5), f(4.0), f(0.0), f(0.0), f(0.0), f(60.0)]);
+    ok(&p, "gl_cube", &[w.clone(), f(0.0), f(0.0), f(0.0), f(0.1), f(0.2), f(0.0), f(1.0), f(0.8), f(0.3), f(0.2)]);
+    let v = Value::list(vec![
+        Value::Tuple(Arc::new(vec![f(0.0), f(0.0), f(0.0)])),
+        Value::Tuple(Arc::new(vec![f(1.0), f(0.0), f(0.0)])),
+        Value::Tuple(Arc::new(vec![f(0.0), f(1.0), f(0.0)])),
+    ]);
+    let c = Value::list(vec![
+        Value::Tuple(Arc::new(vec![f(1.0), f(0.0), f(0.0)])),
+        Value::Tuple(Arc::new(vec![f(0.0), f(1.0), f(0.0)])),
+        Value::Tuple(Arc::new(vec![f(0.0), f(0.0), f(1.0)])),
+    ]);
+    ok(&p, "gl_triangles", &[w.clone(), v, c]);
+    assert_eq!(ok(&p, "gl_key_held", &[w.clone(), Value::str("left")]), Value::Bool(false));
+    fails(&p, "R004 there is no key", "gl_key_held", &[w.clone(), Value::str("nope_key")]);
+    fails(&p, "R001", "gl_clear", &[w.clone(), f(2.0), f(0.0), f(0.0)]);
+    assert_eq!(ok(&p, "gl_show", one(&w)), Value::Float(0.0));
+    ok(&p, "gl_close", one(&w));
+    assert_eq!(ok(&p, "gl_is_open", one(&w)), Value::Bool(false));
+    fails(&p, "R010 this GlWindow is closed", "gl_show", one(&w));
+}

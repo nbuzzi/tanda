@@ -103,7 +103,7 @@ fn after_the_end_nothing_is_an_error_but_wrong_numbers() {
 
 #[test]
 fn a_test_moves_the_time_itself() {
-    let p = held(|o| o.seconds = None);
+    let p = held(|o| (o.seconds, o.window) = (None, true));
     let sound = tone(&p, 0.1);
     // `finish` waits for nobody.
     let playing = play(&p, &sound, 1.0);
@@ -214,7 +214,7 @@ fn only_for_who_is_allowed() {
     let p = Project::new(&[]);
     // Making one needs nothing.
     fails(&p, "R011 cannot play a sound: the user has not allowed it; the option --allow-sound allows it", "sound.play", &play(&p));
-    let p = Project::with(&[], |o| (o.sound, o.plan) = (true, true));
+    let p = Project::with(&[], |o| (o.sound, o.window, o.plan) = (true, true, true));
     fails(&p, "R011 cannot play a sound: this is only a plan", "sound.play_loop", &play(&p));
     p.host.declare(&[need(Effect::Window, &[])]).unwrap();
     fails(&p, "R011 sound is not declared: the program has to begin with needs sound", "sound.play", &play(&p));

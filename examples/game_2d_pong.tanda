@@ -1,0 +1,88 @@
+needs window
+
+// Playable 2D Pong: left paddle W/S, right paddle Up/Down, Escape to quit.
+// Run with: tanda --allow-window --seconds 0 examples/game_2d_pong.tanda
+
+const WIDTH = 640.0;
+const HEIGHT = 400.0;
+const PADDLE_W = 12.0;
+const PADDLE_H = 72.0;
+const PADDLE_SPEED = 280.0;
+const BALL_R = 8.0;
+
+fn clamp(v: Float, lo: Float, hi: Float) -> Float {
+    if v < lo { lo } else if v > hi { hi } else { v }
+}
+
+let w = window("Tanda Pong", 640, 400);
+let mut left_y = (HEIGHT - PADDLE_H) / 2.0;
+let mut right_y = (HEIGHT - PADDLE_H) / 2.0;
+let mut ball_x = WIDTH / 2.0;
+let mut ball_y = HEIGHT / 2.0;
+let mut vx = 220.0;
+let mut vy = 150.0;
+let mut score_l = 0;
+let mut score_r = 0;
+
+while w.is_open() {
+    let dt = w.show();
+    if w.pressed("escape") { break; }
+
+    if w.held("w") { left_y -= PADDLE_SPEED * dt; }
+    if w.held("s") { left_y += PADDLE_SPEED * dt; }
+    if w.held("up") { right_y -= PADDLE_SPEED * dt; }
+    if w.held("down") { right_y += PADDLE_SPEED * dt; }
+    left_y = clamp(left_y, 8.0, HEIGHT - PADDLE_H - 8.0);
+    right_y = clamp(right_y, 8.0, HEIGHT - PADDLE_H - 8.0);
+
+    ball_x += vx * dt;
+    ball_y += vy * dt;
+
+    if ball_y - BALL_R <= 0.0 || ball_y + BALL_R >= HEIGHT {
+        vy = -vy;
+        ball_y = clamp(ball_y, BALL_R, HEIGHT - BALL_R);
+    }
+
+    // Left paddle bounce
+    if ball_x - BALL_R <= 28.0 + PADDLE_W && ball_x >= 24.0 && ball_y >= left_y && ball_y <= left_y + PADDLE_H && vx < 0.0 {
+        vx = -vx * 1.04;
+        vy += (ball_y - (left_y + PADDLE_H / 2.0)) * 3.0;
+    }
+    // Right paddle bounce
+    if ball_x + BALL_R >= WIDTH - 28.0 - PADDLE_W && ball_x <= WIDTH - 24.0 && ball_y >= right_y && ball_y <= right_y + PADDLE_H && vx > 0.0 {
+        vx = -vx * 1.04;
+        vy += (ball_y - (right_y + PADDLE_H / 2.0)) * 3.0;
+    }
+
+    if ball_x < 0.0 {
+        score_r += 1;
+        ball_x = WIDTH / 2.0;
+        ball_y = HEIGHT / 2.0;
+        vx = 220.0;
+        vy = 140.0;
+    }
+    if ball_x > WIDTH {
+        score_l += 1;
+        ball_x = WIDTH / 2.0;
+        ball_y = HEIGHT / 2.0;
+        vx = -220.0;
+        vy = -140.0;
+    }
+
+    w.clear("#0f1424");
+    w.line(WIDTH / 2.0, 0.0, WIDTH / 2.0, HEIGHT, 2.0, "#2a3554");
+    w.rect(28.0, left_y, PADDLE_W, PADDLE_H, "#64d2ff");
+    w.rect(WIDTH - 28.0 - PADDLE_W, right_y, PADDLE_W, PADDLE_H, "#ff9f0a");
+    w.circle(ball_x, ball_y, BALL_R, "white");
+    let hud = f"{score_l}  :  {score_r}";
+    let tw = w.text_width(28.0, hud);
+    w.text((WIDTH - tw) / 2.0, 18.0, 28.0, hud, "white");
+}
+w.close();
+f"final score {score_l}-{score_r}"
+
+test "clamp stays in bounds" {
+    assert(clamp(-5.0, 0.0, 10.0) == 0.0);
+    assert(clamp(5.0, 0.0, 10.0) == 5.0);
+    assert(clamp(20.0, 0.0, 10.0) == 10.0);
+}

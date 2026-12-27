@@ -8,6 +8,7 @@ mod appimage;
 mod disk;
 mod exec;
 mod find;
+mod gl;
 mod grants;
 mod net;
 mod patch;
@@ -279,7 +280,7 @@ impl LocalHost {
 
     /// Where a value of this kind is kept
     fn table(&self, kind: &str) -> &Table {
-        if kind == "Window" {
+        if matches!(kind, "Window" | "GlWindow") {
             &self.windows
         } else {
             &self.open
@@ -874,6 +875,7 @@ impl LocalHost {
             "window" => self.window(args),
             "image" => self.image(args),
             _ if name.starts_with("window.") => self.pane(name, args),
+            _ if name.starts_with("gl_") => self.gl_call(name, args),
             "sound" => self.sound(args),
             "tone" => self.tone(args),
             "sound.play" => self.play(args, false),

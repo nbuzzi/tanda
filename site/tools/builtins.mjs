@@ -59,7 +59,7 @@ function call({ name, sig }) {
 
 // They count as reading, and are no files.
 const given = ["args", "stdin", "wait", "udp"];
-const windows = (b) => ["window", "image"].includes(b.name) || b.name.startsWith("window.");
+const windows = (b) => ["window", "image"].includes(b.name) || b.name.startsWith("window.") || b.name.startsWith("gl_");
 const sounds = (b) => /^(sound|tone|playing)(\.|$)/.test(b.name);
 const groups = [
   { id: "files", en: "Files", es: "Archivos", has: (b) => ["read", "write"].includes(b.effect) && !b.name.includes(".") && !given.includes(b.name) && !windows(b) && !sounds(b) },
@@ -78,9 +78,9 @@ const groups = [
     ["tcp", "Connections: Tcp", "Conexiones: Tcp"],
     ["listener", "Waiting for connections: Listener", "Esperar conexiones: Listener"],
     ["udp", "Packets: Udp", "Paquetes: Udp"],
-    ["open", "Everything that stays open: Tcp, Listener, Udp, Window, Image, Playing", "Todo lo que queda abierto: Tcp, Listener, Udp, Window, Image, Playing"],
+    ["open", "Everything that stays open: Tcp, Listener, Udp, Window, GlWindow, Image, Playing", "Todo lo que queda abierto: Tcp, Listener, Udp, Window, GlWindow, Image, Playing"],
   ].map(([id, en, es]) => ({ id, en, es, has: (b) => b.name.startsWith(`${id}.`) })),
-  { id: "windows", en: "Windows: Window, Image", es: "Ventanas: Window, Image", has: windows },
+  { id: "windows", en: "Windows: Window, GlWindow, Image", es: "Ventanas: Window, GlWindow, Image", has: windows },
   { id: "sounds", en: "Sound: Sound, Playing", es: "Sonido: Sound, Playing", has: sounds },
 ];
 const lost = builtins.filter((b) => groups.filter((group) => group.has(b)).length !== 1);

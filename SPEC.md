@@ -101,7 +101,7 @@ not. Records written in a list have the same fields.
 - Enums and structs may not contain themselves.
 - `Ptr` is an address that a library gave, or `Ptr::NULL` (section 5). It can be kept, compared with `==`, and given back to a library. There is no arithmetic with it, no order, no JSON, and no way
   to read what is behind it. It is shown as `<ptr>` or `<null ptr>`, without the address.
-- **Things that stay open** have a type for each kind: `Tcp`, `Listener`, `Udp`, `Window`, `Image` and `Playing` (section 5). Only builtins make them. Such a value refers to something that the host keeps, so a copy refers to the same thing, also in another
+- **Things that stay open** have a type for each kind: `Tcp`, `Listener`, `Udp`, `Window`, `GlWindow`, `Image` and `Playing` (section 5). Only builtins make them. Such a value refers to something that the host keeps, so a copy refers to the same thing, also in another
   thread. `x.close()` closes it for all copies, and closing it again does nothing. What is still open is closed at the end of the run, also after an error or a stop, and the other end sees the connection closed. An error inside of `try` closes nothing. Using a closed one is error
   R010. `==` says whether two values refer to the same thing, open or closed. They have no order, are no JSON and no key of a map. They are shown as `<Tcp>`, without a number.
 - A `Sound` (section 5) is data, as Bytes are, and is never closed: its memory is given back when no value has it any more. A program cannot look into it. `==` says whether two values are the same one, made by the same call. It has no order,
@@ -369,6 +369,20 @@ canvas from its left upper corner, also those of the mouse. What lies outside is
 - `w.view()` is `(left, top, scale)` of the canvas in the window, in pixels of the window. All are 0 when nothing of it is seen. It changes when the user changes the size of the window.
 - `w.handle()` is a Ptr for a library that puts something of its own into the window: the HWND on Windows, the number of the window on X11, and `Ptr::NULL` in a test. It needs `lib`, declared and allowed.
 - Windows and Linux with X11 or Xwayland. Everywhere else `window` is R012.
+
+### 3D OpenGL windows
+
+`gl_open(title, width, height)` opens a depth-buffered 3D OpenGL window (`GlWindow`) under the same `needs window` / `--allow-window` permission and `MAX_WINDOWS` limit (16) as 2D windows. It is refused inside `par_map` with R011.
+
+- `gl_is_open(w) -> Bool` stays true until the user or program closes it.
+- `gl_clear(w, r, g, b)` sets the background RGB color (`0.0..=1.0`) and resets the frame's triangles.
+- `gl_camera(w, px, py, pz, tx, ty, tz, fov)` sets camera position, look-at target, and vertical field of view in degrees (`0 < fov < 180`).
+- `gl_cube(w, x, y, z, rx, ry, rz, size, r, g, b)` appends a rotated, scaled shaded cube (rotations in radians, `size > 0`).
+- `gl_triangles(w, verts, colors)` appends raw triangles from matching lists of `(Float, Float, Float)` tuples (multiple of 3 vertices, at most 100,000 triangles per frame).
+- `gl_show(w) -> Float` renders and swaps buffers, returning seconds since the previous frame.
+- `gl_key_held(w, name) -> Bool` checks whether a key (same names as 2D windows) is held down.
+- `gl_close(w)` closes the window and releases its OpenGL context.
+- On Windows, OpenGL loads `opengl32.dll` dynamically from System32. On other platforms, `gl_open` returns R012. In `tanda test`, `gl_open` creates a headless window without touching a GPU or screen.
 
 ### Sound
 
