@@ -17,6 +17,7 @@ mod project;
 mod proxy;
 mod service;
 mod socket;
+mod sound;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -77,6 +78,8 @@ pub struct Options {
     pub lib: Allow,
     /// Windows on the screen, with what is typed into them. With `hold` they have no screen.
     pub window: bool,
+    /// Playing sound. With `hold` nobody hears it, and it needs no permission.
+    pub sound: bool,
     /// Nothing is written, and `commit` says what would be
     pub plan: bool,
     /// Every change that `commit` gives has its diff. Without it only the lines are counted, which is all that a run shows.
@@ -113,6 +116,7 @@ impl Default for Options {
             env: Allow::Nothing,
             lib: Allow::Nothing,
             window: false,
+            sound: false,
             plan: false,
             diffs: true,
             late: false,
@@ -220,6 +224,7 @@ pub struct LocalHost {
     has_window: AtomicBool,
     /// Pixels of what is open
     pixels: Arc<AtomicU64>,
+    sounds: sound::Sounds,
 }
 
 impl LocalHost {
@@ -249,6 +254,7 @@ impl LocalHost {
             windows: Table::new(window::MAX_WINDOWS),
             has_window: AtomicBool::new(false),
             pixels: Arc::default(),
+            sounds: sound::Sounds::default(),
         })
     }
 
@@ -378,6 +384,7 @@ impl LocalHost {
         self.leaving.all();
         self.open.close_all();
         self.leaving.wait();
+        self.silence();
         self.windows.close_all();
     }
 
@@ -389,11 +396,13 @@ impl LocalHost {
         self.halt.news.notify_all();
         drop(state);
         self.leaving.stop();
+        self.hush();
         self.open.close_all();
         let state = lock(&self.halt.state);
         // A program that does not even go when it is killed must not hold up the end.
         drop(self.halt.news.wait_timeout_while(state, LAST, |state| state.running > 0));
         let done = self.change().close();
+        self.silence();
         // No call waits for a window longer than one frame, so nobody has to be woken up before.
         self.windows.close_all();
         done
@@ -442,6 +451,9 @@ impl LocalHost {
             }
             let mine = end.map(|end| end.saturating_duration_since(Instant::now()));
             if mine.is_some_and(|mine| mine.is_zero()) {
+                if let (true, Some(Value::Float(seconds))) = (self.options.hold, args.first()) {
+                    self.sounds_go_on(*seconds);
+                }
                 return Ok(Value::Unit);
             }
             // A stop wakes it up at once.
@@ -862,11 +874,17 @@ impl LocalHost {
             "window" => self.window(args),
             "image" => self.image(args),
             _ if name.starts_with("window.") => self.pane(name, args),
+            "sound" => self.sound(args),
+            "tone" => self.tone(args),
+            "sound.play" => self.play(args, false),
+            "sound.play_loop" => self.play(args, true),
+            _ if name.starts_with("playing.") => self.playing(name, args),
             "env" => self.env(text(args, 0)?),
             "args" => Ok(Value::list(self.options.args.iter().map(Value::str).collect())),
             "wait" => self.wait(args),
             "clock" => Ok(Value::Float(self.start.elapsed().as_secs_f64())),
             "open.close" => match args.first() {
+                Some(Value::Open(kind, _)) if kind.word() == "playing" => self.playing("playing.stop", args),
                 Some(value @ Value::Open(kind, _)) => self.table(kind.name()).close(value).map(unit).ok_or_else(wrong),
                 _ => Err(wrong()),
             },

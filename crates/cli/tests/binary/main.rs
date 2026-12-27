@@ -83,6 +83,69 @@ fn a_window_needs_a_screen() {
     assert!(text.starts_with("R012 2:1 there is no screen for a window: "), "{text}");
 }
 
+/// Never on Windows, where it would be heard by whoever runs the tests.
+#[cfg(all(unix, not(target_vendor = "apple")))]
+#[test]
+fn a_program_goes_on_without_sound() {
+    let dir = project();
+    let empty = tempfile::tempdir().unwrap();
+    let run = |code: &str, options: &[&str]| {
+        let mut command = command(dir.path(), &[options, &["--allow-sound", "-e", code]].concat());
+        for name in ["PULSE_SERVER", "PULSE_RUNTIME_PATH", "PULSE_COOKIE"] {
+            command.env_remove(name);
+        }
+        // Where a server would be found
+        let out = command.env("XDG_RUNTIME_DIR", empty.path()).env("HOME", empty.path()).output().unwrap();
+        (out.status.code(), String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap())
+    };
+    let begin = "needs sound\nlet p = tone(\"sine\", 440, 0.05).play(1);\n";
+    let note = "note: nothing was heard: ";
+    let (code, out, err) = run(&format!("{begin}p.finish(); \"done\""), &[]);
+    assert!(code == Some(0) && err.is_empty() && out.starts_with(note) && out.ends_with("\ndone\n"), "{out}{err}");
+    assert_eq!(out.lines().count(), 2, "only once: {out}");
+    // After an error too, and it is not the error.
+    let (code, out, err) = run(&format!("{begin}fail(\"no\")"), &[]);
+    assert!(code == Some(1) && out.starts_with(note) && err.starts_with("R008 3:1 no"), "{out}{err}");
+    let (code, _, err) = run(&format!("{begin}tone(\"sine\", 440, 9).play(1).finish()"), &["--seconds", "1"]);
+    assert!(code == Some(1) && err.starts_with("R009") && err.contains("more than 1 s"), "{err}");
+}
+
+/// A server for sound that hangs: nobody accepts, and the queue in front of it is full, so that even `connect` does not come back.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_server_for_sound_that_hangs_holds_no_program() {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::net::{UnixListener, UnixStream};
+    let (dir, run) = (project(), tempfile::tempdir().unwrap());
+    let socket = run.path().join("native");
+    let listener = UnixListener::bind(&socket).unwrap();
+    // SAFETY: no pointer, and the socket is open. It makes the queue as short as it can be.
+    assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 0) }, 0);
+    let _first = UnixStream::connect(&socket).unwrap();
+    let code = "needs sound\nfor i in 0..6 { tone(\"sine\", 440, 0.3).play(1).finish(); }\n\"done\"";
+    let mut command = command(dir.path(), &["--allow-sound", "--seconds", "100", "-e", code]);
+    let out = command.env_remove("PULSE_COOKIE").env("PULSE_SERVER", format!("unix:{}", socket.display())).output().unwrap();
+    let (text, err) = (String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap());
+    assert!(out.status.success() && err.is_empty(), "{text}{err}");
+    // Which of the two comes first depends on the computer.
+    let why = ["the system for sound does not answer", "there is no sound on this computer"];
+    assert!(why.iter().any(|why| text.starts_with(&format!("note: nothing was heard: {why}"))) && text.ends_with("\ndone\n"), "{text}");
+}
+
+/// Everything with a sound that plays. What makes one is a case in `effects.txt`.
+#[test]
+fn no_sound_changes_inside_of_par_map() {
+    let dir = project();
+    let calls = ["p.volume(0.5);", "p.side(1.0);", "p.stop();", "let x = p.is_playing();", "p.finish();", "p.close();"];
+    for call in calls.into_iter().chain(["s.play(1);", "s.play_loop(1);"]) {
+        let begin = "needs sound\ntest \"a\" {\n  let s = tone(\"sine\", 440, 1);\n  let p = s.play(1);\n  p.volume(1);";
+        put(dir.path(), "a.tanda", &format!("{begin}\n  print([1, 2].par_map(|n| {{ {call} n }}));\n}}\n"));
+        let Out { code, out, err } = tanda(dir.path(), &["test", "a.tanda"]);
+        let why = out.lines().find(|line| line.starts_with("R011 6:")).unwrap_or_default();
+        assert!(code == 1 && why.contains("no sound can be played inside of par_map"), "{call}: {out}{err}");
+    }
+}
+
 #[test]
 fn shows_results() {
     let dir = project();

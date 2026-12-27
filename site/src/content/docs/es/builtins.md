@@ -1,12 +1,12 @@
 ---
 title: Funciones incluidas
-description: Las 240 funciones y métodos incluidos, con sus tipos y lo que tocan.
+description: Las 249 funciones y métodos incluidos, con sus tipos y lo que tocan.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 240. `tanda builtins PALABRA` busca lo mismo en la terminal.
+Esta página tiene todas las funciones que vienen con Tanda, para buscar un nombre, sus tipos y lo que toca. Son 249. `tanda builtins PALABRA` busca lo mismo en la terminal.
 
 `[T].map(fn(T) -> U) -> [U]` es un método: se llama `xs.map(f)`. `T`, `U`, `K`, `V` y `E` son cualquier tipo. Una función sin punto adelante también se puede llamar como método de su primer argumento: `read(p)` y `p.read()` son lo mismo. Un rango sirve donde sirve una lista de Int.
 
@@ -304,7 +304,7 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-udp-wait">Udp.<b>wait</b>(Float) <i>-&#62;</i> Bool</code> | `read` | Espera como máximo estos segundos, y dice si hay un paquete. |
 | <code id="fn-udp-port">Udp.<b>port</b>() <i>-&#62;</i> Int</code> | `read` | Su puerto. Uno de `udp()` tiene puerto después de su primer paquete. |
 
-## Todo lo que queda abierto: Tcp, Listener, Udp, Window, Image
+## Todo lo que queda abierto: Tcp, Listener, Udp, Window, Image, Playing
 
 | Forma | Toca | Qué hace |
 |---|---|---|
@@ -336,6 +336,20 @@ Una función incluida que falla detiene el programa, y no cambia ningún archivo
 | <code id="fn-window-image">Window.<b>image</b>(Image, Float, Float)</code> | `read` | Dibuja una imagen que hizo `image`, con su esquina superior izquierda acá. |
 | <code id="fn-window-view">Window.<b>view</b>() <i>-&#62;</i> (Float, Float, Float)</code> | `read` | Dónde está el lienzo en la ventana: izquierda, arriba y escala, en píxeles de la ventana. Es para una biblioteca que dibuja en la ventana; cambia con el tamaño de la ventana. |
 | <code id="fn-window-handle">Window.<b>handle</b>() <i>-&#62;</i> Ptr</code> | `lib` | El número de la ventana en el sistema, para una biblioteca que dibuja en ella: el HWND en Windows. En un test es `Ptr::NULL`. |
+
+## Sonido: Sound, Playing
+
+| Forma | Toca | Qué hace |
+|---|---|---|
+| <code id="fn-sound"><b>sound</b>(Bytes) <i>-&#62;</i> Sound</code> | `read` | Un sonido a partir de los Bytes de un archivo WAV: `sound(read_bytes("shot.wav"))`. De 8, 16, 24 o 32 bits o float, con uno o dos canales. Error R004 con cualquier otra cosa, como un MP3. |
+| <code id="fn-tone"><b>tone</b>(Str, Float, Float) <i>-&#62;</i> Sound</code> | `read` | Un sonido sin archivo: `tone("square", 660.0, 0.15)` con una onda, su altura en Hz y sus segundos, 60 como máximo. `"sine"` es suave, `"square"` áspera y `"noise"` es ruido, sin altura. Se va apagando hasta el final. |
+| <code id="fn-sound-play">Sound.<b>play</b>(Float) <i>-&#62;</i> Playing</code> | `sound` | Inicia el sonido y no espera. El volumen 1.0 es el de la grabación, y 10.0 el máximo. Necesita la opción `--allow-sound`. Que no haya dispositivo no es un error, y en un test no se oye nada. |
+| <code id="fn-sound-play_loop">Sound.<b>play_loop</b>(Float) <i>-&#62;</i> Playing</code> | `sound` | Lo mismo, una y otra vez hasta `p.stop()`: para la música. |
+| <code id="fn-playing-volume">Playing.<b>volume</b>(Float)</code> | `read` | Cambia el volumen mientras suena. |
+| <code id="fn-playing-side">Playing.<b>side</b>(Float)</code> | `read` | De qué lado se oye: -1.0 es la izquierda y 1.0 la derecha. |
+| <code id="fn-playing-stop">Playing.<b>stop</b>()</code> | `read` | Lo termina. Después del final, este y los demás métodos no hacen nada. |
+| <code id="fn-playing-is_playing">Playing.<b>is_playing</b>() <i>-&#62;</i> Bool</code> | `read` | Dice si todavía suena. |
+| <code id="fn-playing-finish">Playing.<b>finish</b>()</code> | `read` | Espera hasta el final: `tone("sine", 880.0, 0.3).play(0.5).finish();`. Error R010 con uno que se repite. |
 
 ## Registros que devuelven
 

@@ -440,3 +440,74 @@ FAILED a closed one
 R010 21:3 this Window is closed
 w.show();
 1 passed, 1 failed
+
+=== a sound that nobody allowed
+needs sound
+tone("sine", 440, 1).play(1)
+--- 1
+R011 2:1 cannot play a sound: the user has not allowed it; the option --allow-sound allows it
+tone("sine", 440, 1).play(1)
+
+=== a plan plays nothing | --allow-sound --plan
+needs sound
+tone("sine", 440, 1).play(1)
+--- 1
+R011 2:1 cannot play a sound: this is only a plan, and nothing is heard in it
+tone("sine", 440, 1).play(1)
+
+=== no sound inside of par_map, and making one is fine | --allow-sound
+needs sound
+let tones = [1, 2].par_map(|n| tone("sine", 440 * n, 0.1));
+print(tones);
+tones.par_map(|s| { s.play(1); 1 })
+--- 1
+["<Sound>","<Sound>"]
+R011 4:21 no sound can be played inside of par_map: what is heard first would be different each time
+tones.par_map(|s| { s.play(1); 1 })
+
+=== a sound needs no permission until it plays
+let a = tone("noise", 440, 1);
+print(a == a);
+print(a == tone("noise", 440, 1));
+[a, a].unique()
+--- 0
+true
+false
+["<Sound>"]
+
+=== a test plays without a device | test
+needs sound
+test "ends" {
+  let p = tone("sine", 440, 0.5).play(1);
+  assert p.is_playing();
+  p.finish();
+  assert !p.is_playing();
+  p.volume(0.5);
+  p.close();
+}
+test "forgotten music" {
+  tone("sine", 440, 0.5).play_loop(1);
+}
+test "never ends" {
+  tone("sine", 440, 0.5).play_loop(1).finish();
+}
+--- 1
+FAILED never ends
+R010 14:3 this sound repeats, so waiting for its end would never end: stop() ends it
+tone("sine", 440, 0.5).play_loop(1).finish();
+2 passed, 1 failed
+
+=== a tone costs its weight, and playing it one step | test --steps 199
+needs sound
+test "fits" {
+  let s = tone("sine", 440, 2);
+  s.play(1).stop();
+}
+test "does not" {
+  let s = tone("sine", 440, 3);
+}
+--- 1
+FAILED does not
+R009 7:11 more than 199 steps
+let s = tone("sine", 440, 3);
+1 passed, 1 failed

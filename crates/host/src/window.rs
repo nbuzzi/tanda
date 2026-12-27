@@ -65,7 +65,7 @@ struct Picture {
 
 impl Thing for Picture {}
 
-fn float(args: &[Value], at: usize) -> Result<f64, Error> {
+pub fn float(args: &[Value], at: usize) -> Result<f64, Error> {
     match args.get(at) {
         Some(Value::Float(x)) => Ok(*x),
         _ => Err(wrong()),
@@ -270,7 +270,11 @@ impl LocalHost {
         let first = state.frames == 0;
         state.frames += 1;
         let seconds = match state.test {
-            true => state.window.show_now().map(|()| if first { 0.0 } else { FRAME }),
+            true => state.window.show_now().map(|()| {
+                let seconds = if first { 0.0 } else { FRAME };
+                self.sounds_go_on(seconds);
+                seconds
+            }),
             false => state.window.show(),
         }
         .map_err(failed)?;

@@ -1,5 +1,8 @@
 //! Things that stay open, such as a connection: a value of the program only refers to one, and the host keeps it.
 //!
+//! A kind can also be `data`, such as a sound: only the host can look into it, but it is a value like Bytes. Nothing keeps it open, and its
+//! memory goes with the last copy.
+//!
 //! A new kind is one line in `KINDS`. Its type, its values, `close()`, `==`, how it is shown and what is refused are there with it, and
 //! only its own builtins are left to write. docs/architecture.md says how.
 use crate::{Error, Value};
@@ -16,14 +19,22 @@ pub struct About {
     pub word: &'static str,
     /// For people, in an editor
     pub about: &'static str,
+    /// It is never open or closed: a `Value::Data`
+    pub data: bool,
+}
+
+const fn stays(name: &'static str, word: &'static str, about: &'static str) -> About {
+    About { name, word, about, data: false }
 }
 
 pub const KINDS: &[About] = &[
-    About { name: "Tcp", word: "tcp", about: "A connection to another program, from `connect` or `l.accept()`." },
-    About { name: "Listener", word: "listener", about: "Waits for connections from others, from `listen`." },
-    About { name: "Udp", word: "udp", about: "Sends and receives packets, from `udp` or `listen_udp`." },
-    About { name: "Window", word: "window", about: "A window with a canvas to draw on, and what its user does, from `window`." },
-    About { name: "Image", word: "image", about: "A picture to draw into a window, from `image`." },
+    stays("Tcp", "tcp", "A connection to another program, from `connect` or `l.accept()`."),
+    stays("Listener", "listener", "Waits for connections from others, from `listen`."),
+    stays("Udp", "udp", "Sends and receives packets, from `udp` or `listen_udp`."),
+    stays("Window", "window", "A window with a canvas to draw on, and what its user does, from `window`."),
+    stays("Image", "image", "A picture to draw into a window, from `image`."),
+    stays("Playing", "playing", "A sound that was started, from `s.play(1.0)` or `s.play_loop(1.0)`."),
+    About { name: "Sound", word: "sound", about: "A sound in memory, from `sound` or `tone`.", data: true },
 ];
 
 /// The builtins that every kind has are called `open.close` and so on.
@@ -44,15 +55,18 @@ impl Kind {
     pub fn word(self) -> &'static str {
         KINDS[self.0 as usize].word
     }
+    pub fn is_data(self) -> bool {
+        KINDS[self.0 as usize].data
+    }
     /// What it is an error to use after `close()`.
     pub fn closed(self) -> Error {
         Error::new("R010", format!("this {} is closed", self.name()))
     }
 }
 
-/// Is `tcp` in `tcp.read` the word of a kind?
+/// Is `tcp` in `tcp.read` the word of a kind that stays open?
 pub fn is_word(word: &str) -> bool {
-    KINDS.iter().any(|k| k.word == word)
+    KINDS.iter().any(|k| k.word == word && !k.data)
 }
 
 /// `close` waits this long at most for the threads that still use what it closes.
@@ -122,6 +136,11 @@ impl Drop for Room<'_> {
 /// A number is never used again in this process, so a value from another run is a closed one.
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
+/// For a host that keeps some things in a way of its own
+pub fn number() -> u64 {
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 impl Table {
     pub fn new(max: usize) -> Table {
         Table { max, things: Mutex::default(), closing: Mutex::default(), closed: Condvar::new(), held: AtomicUsize::new(0) }
@@ -148,7 +167,7 @@ impl Table {
     }
 
     fn put(&self, things: &mut HashMap<u64, Entry>, kind: Kind, entry: Entry) -> Value {
-        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let id = number();
         things.insert(id, entry);
         Value::Open(kind, id)
     }
@@ -346,6 +365,7 @@ mod tests {
             assert_eq!((of.name(), of.word()), (kind.name, kind.word));
             assert_eq!(crate::types::parse(kind.name), crate::Type::Open(of));
             assert!(crate::types::record(kind.name).is_none() && kind.word != SHARED);
+            assert_eq!((of.is_data(), is_word(kind.word)), (kind.name == "Sound", kind.name != "Sound"));
             assert!(KINDS[..i].iter().all(|k| k.name != kind.name && k.word != kind.word));
         }
         assert_eq!(Kind::of("tcp"), None);

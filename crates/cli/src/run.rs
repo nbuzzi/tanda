@@ -328,6 +328,7 @@ fn options(set: &Settings, mode: Mode) -> Options {
         env: allow(&set.env),
         lib: allow(&set.lib),
         window: set.window,
+        sound: set.sound,
         plan: mode.plan,
         // Only a plan shows them.
         diffs: mode.plan,

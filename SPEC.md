@@ -101,9 +101,11 @@ not. Records written in a list have the same fields.
 - Enums and structs may not contain themselves.
 - `Ptr` is an address that a library gave, or `Ptr::NULL` (section 5). It can be kept, compared with `==`, and given back to a library. There is no arithmetic with it, no order, no JSON, and no way
   to read what is behind it. It is shown as `<ptr>` or `<null ptr>`, without the address.
-- **Things that stay open** have a type for each kind: `Tcp`, `Listener`, `Udp`, `Window` and `Image` (section 5). Only builtins make them. Such a value refers to something that the host keeps, so a copy refers to the same thing, also in another
+- **Things that stay open** have a type for each kind: `Tcp`, `Listener`, `Udp`, `Window`, `Image` and `Playing` (section 5). Only builtins make them. Such a value refers to something that the host keeps, so a copy refers to the same thing, also in another
   thread. `x.close()` closes it for all copies, and closing it again does nothing. What is still open is closed at the end of the run, also after an error or a stop, and the other end sees the connection closed. An error inside of `try` closes nothing. Using a closed one is error
   R010. `==` says whether two values refer to the same thing, open or closed. They have no order, are no JSON and no key of a map. They are shown as `<Tcp>`, without a number.
+- A `Sound` (section 5) is data, as Bytes are, and is never closed: its memory is given back when no value has it any more. A program cannot look into it. `==` says whether two values are the same one, made by the same call. It has no order,
+  is no JSON and no key of a map, and is shown as `<Sound>`.
 
 `Json`: `j.a.b` and `j["a"]` and `j[0]` give Json, or error R003/R002 with the names that are there. Comparing Json with a Str, Int, Float or Bool converts that side to Json, where
 `5` and `5.0` are the same number. A Json in an f-string or in `str()` shows text without quotes. To calculate, take it out: `j.a.int()`, `j.to::<Row>()`. `for` works over a Json list.
@@ -167,10 +169,11 @@ What a program touches is seen before it runs.
 | `env` | variables | names |
 | `lib` | libraries of the system | names, such as "user32", or paths |
 | `window` | windows on the screen | nothing: it is C022 |
+| `sound` | playing sound | nothing: it is C022 |
 
 A program that writes and has no `needs write` is refused with C060, and the message carries the line that repairs it, with the scope taken from literal arguments when every one is
 literal. Without arguments a word covers everything of that kind that the host allows. What the user allowed is a second, outer limit that a program cannot
-widen: `tanda` starts with the project folder for files, and no network, programs, libraries or windows unless its options say so.
+widen: `tanda` starts with the project folder for files, and no network, programs, libraries, windows or sound unless its options say so.
 
 A program whose `needs` names something that the user has not allowed is R011 before it runs, also with `--plan` and in the MCP server. **`tanda test` is different in one thing:** the program may declare more than is allowed, and each
 use is refused with R011 when a test comes to it, with the option that allows it. So functions that touch nothing are tested without any option. Nothing more is allowed by it. When what was refused is something that `needs` names, the
@@ -367,6 +370,30 @@ canvas from its left upper corner, also those of the mouse. What lies outside is
 - `w.handle()` is a Ptr for a library that puts something of its own into the window: the HWND on Windows, the number of the window on X11, and `Ptr::NULL` in a test. It needs `lib`, declared and allowed.
 - Windows and Linux with X11 or Xwayland. Everywhere else `window` is R012.
 
+### Sound
+
+```rust
+needs sound
+
+let shot = tone("square", 660.0, 0.15);
+shot.play(0.5).side(-1.0);
+tone("sine", 880.0, 0.3).play(0.5).finish();
+```
+
+- `sound(bytes)` makes a Sound of a WAV file, as in `sound(read_bytes("shot.wav"))`: 8, 16, 24 or 32 bits, or float, with one or two channels and 100 to 768000 samples a second. Anything else is R004.
+- `tone(wave, hz, seconds)` makes one without a file, which gets softer until its end. The wave is `"sine"`, `"square"` or `"noise"`; another text is C010 when it is a literal, and otherwise R004. 1 to 24000 Hz, and at most 60 s: other numbers are R001.
+- `s.play(volume)` starts it and does not wait. 1.0 is as it was recorded, and 0 to 10 are possible: other volumes, also NaN, are R001. `s.play_loop(volume)` plays it again and again. Both give a `Playing`, and the same sound can play many times at once.
+- `p.volume(v)` and `p.side(x)`, from -1.0, left, to 1.0, right, change it while it plays. `p.stop()` ends it, and `p.close()` is the same. `p.is_playing()` is true until its end. `p.finish()` waits until then; for one that repeats it is R010, because it would never end.
+- After its end, or after `stop`, all of these do nothing and are no error, because a program cannot know in which moment a sound ends. Numbers that are not possible are R001 also then.
+- **Permission.** `needs sound` and the option `--allow-sound`, also in the MCP server: a sound disturbs people. Only playing needs it, not `sound` and `tone`. With `--plan` playing is R011.
+- **Without a device** playing is no error, and neither is a device that goes away: time goes on as if everything were heard. When another device is there, what plays is heard on it. When there was none from the start, none is looked for again, and the output has one line at the end:
+  `note: nothing was heard:` and why. No call waits for the device: when it does not answer, or takes nothing for half a second, time goes on without it, and what plays is heard when it does.
+- **The end of a run**, also by an error or a stop, ends all sounds. They fade out, and that takes at most 1 s. A program that only wants to be heard ends with `finish()`. `finish()` counts for the limit of time, and a stop ends it at once.
+- **In a `test`** nothing is heard, and nobody has to allow it. Time goes on for sounds only with `w.show()`, by 1/60 s after the first time, with `wait(seconds)`, by so much, and with `finish()`, which does not wait. So a test is the same on every computer.
+- **Limits.** 128 sounds play at once. One more takes the place of the oldest that does not repeat, and when all repeat it is R009. At most 1000 sounds, 512 million bytes and 3600 s of them are in memory together, with those that play: R009, before one is made that would be too much. A sample takes 2 bytes, or 4 in a file with more than 16 bits.
+- Inside of `par_map` playing is R011, and so is everything with a `Playing`, also `close()`: what is heard would come in any order. `sound` and `tone` work there.
+- Windows, and Linux with PulseAudio or PipeWire. Everywhere else it is as without a device.
+
 ## 6. Output
 
 Written for a reader that pays for every word.
@@ -391,7 +418,7 @@ Written for a reader that pays for every word.
 
 ## 7. Limits
 
-Defaults, which options change: 60 s, 10 million values in one list, 1000 calls deep, 256 MB of text or data in one value, 1000 things and 16 windows open at once. All files of a program together are smaller than 2 GB. Going over is R009, which `try` does not catch; only `accept` without room is R013. What comes from outside is a mistake like others of its kind, which `try` catches: a file or a standard input larger than 100 MB is R010, an answer of HTTP larger than that is R013, and a list or map of more than 10 million values that a builtin cuts or reads out of one text or one Bytes (`lines`, `split`, `list` of Bytes, `json`, `csv` and the like) is R004; what the program itself puts together stays R009.
+Defaults, which options change: 60 s, 10 million values in one list, 1000 calls deep, 256 MB of text or data in one value, 1000 things and 16 windows open at once, 1000 sounds in memory. All files of a program together are smaller than 2 GB. Going over is R009, which `try` does not catch; only `accept` without room is R013. What comes from outside is a mistake like others of its kind, which `try` catches: a file or a standard input larger than 100 MB is R010, an answer of HTTP larger than that is R013, and a list or map of more than 10 million values that a builtin cuts or reads out of one text or one Bytes (`lines`, `split`, `list` of Bytes, `json`, `csv` and the like) is R004; what the program itself puts together stays R009.
 Json data has at most 256 levels: lists and maps inside of each other, an empty one too. Data nested deeper than 256 levels is not made: it is error R004 like any other mistake in data, where a text is read, where a value becomes data, and in `str`, `to_json`, `to_json_pretty` and `to_yaml`. `try` catches it. `print` and `f"{x}"` cut it and write `...`. A constant has at most 256 levels of any kind and a million values: C023.
 YAML has at most 255 levels in brackets, and TOML 80 brackets in one value and 80 names in one key: more is R004 too, and so are more than 10 million values in one YAML text, with those that its aliases stand for.
 There is no limit on steps unless one is given (`--steps N`). Where one operation passes two limits at once, either may be told.
@@ -413,7 +440,7 @@ one is then stopped with everything that it started, and it is R012, which `try`
   as the argument is the body of this loop and not a call. Everything else is called for each item, 1 more: a name of a function or of a variable, and an `if`, `match` or block with statements that gives a lambda. `par_map` always calls
   its function, also a lambda, so an item costs it 2, however many threads there are; when an item fails, the later ones do not count. `map` and `and_then` of Option and Result have no loop: only a call counts.
 - **Data** costs its weight. The weight of a value is 1 for each full 1024 bytes of a Str (its UTF-8) or Bytes, 32 items of a list or 16 entries of a map, and 0 for everything else. Json data weighs what the text, list or map in it weighs.
-  What is inside of the items is not weighed.
+  What is inside of the items is not weighed. A Sound weighs 1 for each full 1024 bytes of its samples (section 5), but only as the result of `sound` and `tone`: to play it costs nothing more.
 
 | Operation | Costs the weight of |
 |---|---|
@@ -441,6 +468,6 @@ The limit of **calls inside of each other** counts what is a call here, and noth
 ## 8. Codes
 
 `P0xx` parser: P001 something else was expected, P002 bracket not closed, P003 text or comment not closed, P004 unknown character or escape, P005 number too large, P006 nested too deep,
-P007 something of another language, P008 cannot be assigned, P009 declaration or statement out of place, P010 a file of `use` that is not there or cannot be used. `C0xx` checker: C010 unknown name, also of a key, a button or a color, C011 defined twice, C020 unknown field, C021 unknown method, C022 wrong number of arguments, C023 type does not fit, C024 type cannot be found out,
+P007 something of another language, P008 cannot be assigned, P009 declaration or statement out of place, P010 a file of `use` that is not there or cannot be used. `C0xx` checker: C010 unknown name, also of a key, a button, a color or a wave, C011 defined twice, C020 unknown field, C021 unknown method, C022 wrong number of arguments, C023 type does not fit, C024 type cannot be found out,
 C030 cannot change, C031 change of a captured variable, C040 match not complete, C041 pattern does not fit, C050 `break` or `return` out of place, C060 missing `needs`, C061 effect in a contract, C062 a library inside of `par_map`. `R0xx` are in `core/src/host.rs`.
 Unknown names, fields and methods say which one was probably meant.

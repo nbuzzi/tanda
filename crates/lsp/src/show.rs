@@ -153,6 +153,7 @@ pub fn builtin_help(b: &Builtin) -> String {
         Effect::Env => say("Takes `needs env(...)`"),
         Effect::Lib => say("Takes `needs lib(...)`"),
         Effect::Window => say("Takes `needs window`"),
+        Effect::Sound => say("Takes `needs sound`"),
     }
     out
 }
@@ -277,12 +278,16 @@ pub fn effect_help(word: &str) -> Option<&'static str> {
         "env" => "Variables of the environment, by name.",
         "lib" => "Libraries of the system whose functions it calls, such as \"user32\". A library can do everything that the user can.",
         "window" => "Windows on the screen, with what is typed into them. It takes no name.",
+        "sound" => "Playing sound. It takes no name.",
         _ => return None,
     })
 }
 
 pub fn type_help(name: &str) -> Option<String> {
     if let Some(kind) = tanda_core::open::KINDS.iter().find(|k| k.name == name) {
+        if kind.data {
+            return Some(kind.about.into());
+        }
         return Some(format!("{} It stays open until `close()` or the end of the program.", kind.about));
     }
     let help = match name {
@@ -355,7 +360,6 @@ mod tests {
         assert!(crate::complete::complete(&doc, at, None, false).to_string().contains("\"close\""));
         assert!(crate::complete::complete(&doc, source.find("Tcp").unwrap() + 1, None, false).to_string().contains("\"Listener\""));
     }
-
     #[test]
     fn parameters_with_a_value() {
         let source = "const WIDE = 6;\nfn pad(t: Str, n: Int = WIDE, with: Str = \"-\") -> Str { t + with.repeat(n) }\npad(\"a\")";
@@ -394,5 +398,17 @@ mod tests {
         let wrong = crate::doc::Doc::new(source.replace("break 'a", "break 'b"), 1.into());
         assert_eq!(wrong.errors().len(), 1);
         assert!(crate::help::hover(&wrong, source.find("total").unwrap()).unwrap().to_string().contains("let total: Int"));
+    }
+
+    #[test]
+    fn a_sound_is_data() {
+        let source = "fn f(s: Sound) { s.play(1); }\nneeds sound\n1";
+        let doc = crate::doc::Doc::new(source.into(), 1.into());
+        assert!(doc.errors().is_empty(), "{:?}", doc.errors());
+        let hover = |word: &str| crate::help::hover(&doc, source.find(word).unwrap()).unwrap().to_string();
+        assert!(hover("Sound").contains("in memory") && !hover("Sound").contains("close()"), "{}", hover("Sound"));
+        assert!(hover("play").contains("needs sound"), "{}", hover("play"));
+        let names = crate::complete::complete(&doc, source.find("play").unwrap() + 2, None, false).to_string();
+        assert!(names.contains("\"play_loop\"") && !names.contains("\"close\""), "{names}");
     }
 }

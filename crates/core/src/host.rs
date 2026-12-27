@@ -48,12 +48,19 @@ pub enum Effect {
     Listen,
     /// Windows on the screen of the user, with what is typed into them
     Window,
+    /// Playing sound
+    Sound,
 }
 
 impl Effect {
     /// All that have a word, in the order in which messages name them
-    pub const ALL: [Effect; 8] =
-        [Effect::Read, Effect::Write, Effect::Exec, Effect::Net, Effect::Listen, Effect::Env, Effect::Lib, Effect::Window];
+    pub const ALL: [Effect; 9] =
+        [Effect::Read, Effect::Write, Effect::Exec, Effect::Net, Effect::Listen, Effect::Env, Effect::Lib, Effect::Window, Effect::Sound];
+
+    /// `needs window` and `needs sound` take no names: it is all or nothing.
+    pub fn is_whole(self) -> bool {
+        matches!(self, Effect::Window | Effect::Sound)
+    }
 
     /// The word after `needs`.
     pub fn word(self) -> &'static str {
@@ -67,6 +74,7 @@ impl Effect {
             Effect::Lib => "lib",
             Effect::Listen => "listen",
             Effect::Window => "window",
+            Effect::Sound => "sound",
         }
     }
     pub fn from_word(word: &str) -> Option<Effect> {

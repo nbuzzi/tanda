@@ -25,6 +25,7 @@ text ──syntax──> ast ──check──> hir ──vm──> value ──
 | `crates/ffi` | Calls functions of libraries of the system: finds them, turns values into words of the processor and makes the call. The only place for `unsafe` code of libraries |
 | `crates/window` | A window, keys and mouse, and drawing in 2D, for Windows and X11. It knows nothing of the language: `host/src/window.rs` has the builtins, and `core/src/window.rs` the names of keys and colors. `win32.rs` is the only place for `unsafe` code of windows |
 | `crates/ui` | Controls for forms, drawn on a canvas of `window`: button, checkbox, choice, text field, slider, list, progress bar, panel, and rows and columns to place them. The program calls each one in each frame. It knows nothing of the language, and no builtin uses it yet. [docs/decisions/020-controls.md](docs/decisions/020-controls.md) |
+| `crates/sound` | Plays sounds: WAV, tones and the mixer, for Windows and for PulseAudio and PipeWire. It knows nothing of the language: `host/src/sound.rs` has the builtins. `wasapi.rs` is the only place for its `unsafe` code |
 | `crates/embed` | Tanda inside of a program in Rust: load once, call many times with values, and what may come in from outside. [docs/embedding.md](docs/embedding.md) |
 | `crates/lsp` | The language server, `tanda lsp`. It reads only what the editor sends |
 | `crates/ide` | The engine of the IDE, and `tanda ide-server`: files, runs, permissions, terminals, the language server. `lib.rs` says which module does what. [docs/ide-host.md](docs/ide-host.md) is its contract with the screen |
@@ -39,7 +40,7 @@ text ──syntax──> ast ──check──> hir ──vm──> value ──
 | `tools/` | `check.py` runs all tests, `lab.sh` runs a command on another machine, `feedback.py` runs the program of a report |
 | `docs/` | [architecture.md](docs/architecture.md) goes deeper than this page, [embedding.md](docs/embedding.md), [steps.md](docs/steps.md) says what each part of a program costs, [feedback.md](docs/feedback.md), [releasing.md](docs/releasing.md) |
 
-`syntax`, `check`, `vm`, `std` and `host` never call each other except through `core`, with four exceptions: `check` and `vm` use `std`, and `host` uses `ffi` and `window`. Only `cli` and `ide` know all of them; `embed` puts together the same without `host`.
+`syntax`, `check`, `vm`, `std` and `host` never call each other except through `core`, with five exceptions: `check` and `vm` use `std`, and `host` uses `ffi`, `window` and `sound`. Only `cli` and `ide` know all of them; `embed` puts together the same without `host`.
 The first lines of each source file say what it is for; read them before you search.
 
 ## Build and test

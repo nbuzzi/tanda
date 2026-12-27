@@ -602,7 +602,7 @@ impl Cx<'_> {
                 _ => ": it is not an Option or a Result. What fails stops the program; try { ... } gives a Result",
             });
         } else {
-            let is_own = |p: &str| p == prefix(ty) || (p == open::SHARED && matches!(ty, Type::Open(_)));
+            let is_own = |p: &str| p == prefix(ty) || (p == open::SHARED && matches!(ty, Type::Open(kind) if !kind.is_data()));
             let own = builtins::ALL.iter().filter_map(|b| b.name.split_once('.')).filter(|(p, _)| is_own(p)).map(|(_, n)| n);
             // Not there either, and the names that look like them mean something else.
             let bits = word == "bit_count" || word.starts_with("wrapping_");

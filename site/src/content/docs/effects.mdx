@@ -40,6 +40,7 @@ needs env("CI")
 | `env` | variables of the environment | names | `--allow-env=CI` |
 | `lib` | libraries of the system | names, such as `"user32"`, or paths | `--allow-lib=user32` |
 | `window` | windows on the screen, with what is typed into them | nothing | `--allow-window` |
+| `sound` | playing sound | nothing | `--allow-sound` |
 
 - `needs` stands at the top level, and may stand several times. All of them add up.
 - A word without parentheses covers everything of its kind that the user allows. The message of C060 proposes that form when a path or name is only known while the program runs.

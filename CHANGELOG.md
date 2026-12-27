@@ -102,4 +102,7 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
   and the option `--allow-window`, and a game also `--seconds 0`. In `tanda test` a window has no screen, and takes the option too. Section 5 of `SPEC.md` has the rest. **Breaking:** `Window` and `Image` are types now, so a `struct` or `enum` needs another name.
 - Ctrl+C and the other ways to stop a run also stop the programs that it started, and say what stays. A second Ctrl+C ends at once. On Windows this holds for closing the console too. A call of the MCP server that is cancelled ends, also when it is in a loop.
 - For programs in Rust: `Limits::seconds` is an `Option`, where `None` is no limit, and `Host` has `going`, which a host can use to end a program. **Breaking:** write `seconds: Some(5)`.
->>>>>>> origin/window-close
+=======
+- Sound, on Windows and on Linux with PulseAudio or PipeWire: `sound(read_bytes("shot.wav"))` or, without a file, `tone("square", 660.0, 0.15)`, then `s.play(0.5)` or `s.play_loop(0.5)`, and `volume`, `side`, `stop`, `is_playing` and `finish` for what plays. Playing takes the new `needs sound` and the option
+  `--allow-sound`. Without a device a program goes on, and in `tanda test` nothing is heard. Section 5 of `SPEC.md` has the rest. **Breaking:** `Sound` and `Playing` are types now, so a `struct` or `enum` needs another name.
+>>>>>>> origin/sound-language

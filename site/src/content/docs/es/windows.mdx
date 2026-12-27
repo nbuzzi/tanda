@@ -36,7 +36,7 @@ En [Funciones incluidas](/es/builtins/#fn-window) está todo lo que puede hacer 
 Caen piedras, y con las flechas las esquivás. El récord queda en `best.txt`: `save()` conserva lo que se escribió hasta ahí, pase lo que pase después.
 
 ```tanda test title="stones.tanda"
-needs window, read, write("best.txt")
+needs window, sound, read, write("best.txt")
 
 const WIDTH: Float = 320.0;
 
@@ -78,11 +78,16 @@ let w = window("Piedras", 320, 240);
 let mut best = if exists("best.txt") { read("best.txt").trim().int() } else { 0 };
 let mut g = start();
 let mut seed = 7;
+let point = tone("sine", 880.0, 0.08);
+let crash = tone("noise", 2000.0, 0.8);
 let mut dt = 0.0;
 while w.is_open() {
   seed = (seed * 1103515245 + 12345) % 2147483648;
   if !g.over {
+    let before = g.score;
     g = step(g, dt, w.held("left"), w.held("right"), (seed / 65536 % 300 + 10).float());
+    if g.score > before { point.play(0.2); }
+    if g.over { crash.play(0.7).side((g.x + 15.0) / WIDTH * 2.0 - 1.0); }
     if g.over && g.score > best {
       best = g.score;
       write("best.txt", f"{best}\n");
@@ -120,10 +125,32 @@ test "se puede dibujar un juego entero" {
 ```
 
 ```sh
-tanda --allow-window --seconds 0 stones.tanda
+tanda --allow-window --allow-sound --seconds 0 stones.tanda
 ```
 
 Lo que pasa en el juego está en `step`, que recibe las teclas como valores y no sabe nada de la ventana. Por eso un test puede jugarlo.
+
+## Sonido
+
+Los dos sonidos del juego no vienen de un archivo: los hace `tone`. El golpe de una piedra se oye del lado donde pega.
+
+```tanda check
+needs sound, read
+
+let shot = tone("square", 660.0, 0.15);
+let music = sound(read_bytes("music.wav")).play_loop(0.4);
+shot.play(0.5);
+music.volume(0.1);
+wait(2);
+music.stop();
+tone("sine", 880.0, 0.3).play(0.5).finish();
+```
+
+- `tone(wave, hz, seconds)` conoce `"sine"`, que es suave, `"square"`, como en los juegos viejos, y `"noise"`, que es ruido. `sound(bytes)` lee un archivo WAV.
+- `play` no espera. 1.0 es el volumen con el que se grabó. `play_loop` sigue hasta `stop()`, y `volume` y `side` cambian lo que está sonando.
+- Al terminar el programa terminan todos los sonidos. `finish()` espera a uno, así un script puede terminar con un pitido.
+- `--allow-sound` hace falta porque un sonido molesta a la gente. En una computadora sin sonido el programa sigue, y una línea al final dice por qué no se oyó nada. Desenchufar los auriculares tampoco es un error.
+- Funciona en Windows, y en Linux con PulseAudio o PipeWire.
 
 ## Una app con un botón
 
@@ -199,7 +226,7 @@ Un botón es un rectángulo que dibujás y una pregunta sobre el mouse.
 
 ## Tests sin pantalla
 
-`tanda test --allow-window stones.tanda` corre los tests y no abre nada en tu pantalla: en un `test`, `window` da una ventana sin pantalla. La opción hace falta igual, porque sin ella el programa no empezaría. Ahí `w.show()` no espera y siempre da el mismo tiempo, así que un test termina igual en todas las computadoras. Nunca se aprieta una tecla.
+`tanda test --allow-window --allow-sound stones.tanda` corre los tests y no abre nada en tu pantalla: en un `test`, `window` da una ventana sin pantalla y no se oye nada. Las opciones hacen falta igual, porque sin ellas el programa no empezaría. Ahí `w.show()` no espera y siempre da el mismo tiempo, así que un test termina igual en todas las computadoras. Nunca se aprieta una tecla.
 
 ## Texto y colores
 

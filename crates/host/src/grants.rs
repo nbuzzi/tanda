@@ -57,6 +57,7 @@ pub struct Grants {
     pub window: bool,
     /// Where the project and the folders that the user named are. Only there may a path lead to another computer.
     pub shares: Vec<paths::Share>,
+    pub sound: bool,
 }
 
 impl Grants {
@@ -71,6 +72,7 @@ impl Grants {
             lib: Scope::Nothing,
             window: false,
             shares: vec![],
+            sound: false,
         }
     }
 
@@ -102,6 +104,7 @@ impl Grants {
             env: Scope::of(&options.env, |s| Ok(s.to_string()))?,
             lib: Scope::of(&options.lib, |s| Ok(library(s)))?,
             window: options.window,
+            sound: options.sound,
         })
     }
 
@@ -157,6 +160,7 @@ impl Grants {
                     return Err(not_allowed_at_all("needs window is more than what the user allowed", Effect::Window));
                 }
                 Effect::Window => all.window = true,
+                Effect::Sound => all.sound = true,
                 Effect::None => {}
             }
         }

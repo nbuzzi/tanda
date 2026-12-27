@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/syntax", "crates/check", "crates/vm", "crates/std", "crates/ffi", "crates/host", "crates/embed", "crates/cli", "crates/lsp", "crates/ide", "crates/window", "crates/ui", "crates/web", "crates/image"]
+members = ["crates/core", "crates/syntax", "crates/check", "crates/vm", "crates/std", "crates/ffi", "crates/host", "crates/embed", "crates/cli", "crates/lsp", "crates/ide", "crates/window", "crates/ui", "crates/web", "crates/image", "crates/sound"]
 
 [workspace.package]
 version = "0.2.0"
@@ -17,6 +17,7 @@ tanda-std = { path = "crates/std" }
 tanda-ffi = { path = "crates/ffi" }
 tanda-host = { path = "crates/host" }
 tanda-window = { path = "crates/window" }
+tanda-sound = { path = "crates/sound" }
 tanda-embed = { path = "crates/embed" }
 tanda-lsp = { path = "crates/lsp" }
 tanda-ide = { path = "crates/ide" }

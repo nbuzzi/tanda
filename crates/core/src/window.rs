@@ -1,10 +1,13 @@
-//! The words that the builtins of a window take: keys, buttons and colors. The checker looks at constants with them, and the host at
-//! everything else. The crate that opens windows knows the same words, and a test of the host compares the two.
+//! The words that the builtins of a window and of sound take: keys, buttons, colors and waves. The checker looks at constants with them,
+//! and the host at everything else. The crates that do the work know the same words, and tests of the host compare them.
 use crate::{closest, Error};
 
 pub const BUTTONS: &[&str] = &["left", "middle", "right"];
 
 pub const COLORS: &[&str] = &["black", "white", "gray", "red", "green", "blue", "yellow", "orange", "purple", "pink", "cyan", "brown"];
+
+/// What `tone` can make
+pub const WAVES: &[&str] = &["sine", "square", "noise"];
 
 /// By the place on an English keyboard. The first four are both keys of that name.
 #[rustfmt::skip]
@@ -25,12 +28,14 @@ pub enum Word {
     Key,
     Button,
     Color,
+    Wave,
 }
 
 impl Word {
-    /// Which argument of this builtin is such a word, counted with the window
+    /// Which argument of this builtin is such a word, counted with the one before the dot
     pub fn of(builtin: &str) -> Option<(usize, Word)> {
         Some(match builtin {
+            "tone" => (0, Word::Wave),
             "window.held" | "window.pressed" => (1, Word::Key),
             "window.clicked" | "window.dragging" => (1, Word::Button),
             "window.clear" => (1, Word::Color),
@@ -46,6 +51,7 @@ impl Word {
         match self {
             Word::Key => KEYS.contains(&text),
             Word::Button => BUTTONS.contains(&text),
+            Word::Wave => WAVES.contains(&text),
             Word::Color => match text.strip_prefix('#') {
                 Some(digits) => matches!(digits.len(), 3 | 6 | 8) && digits.bytes().all(|b| b.is_ascii_hexdigit()),
                 None => COLORS.contains(&text),
@@ -58,6 +64,7 @@ impl Word {
         let (what, words, hint) = match self {
             Word::Key => ("key", KEYS, "keys are \"a\", \"1\", \"left\", \"space\", \"enter\", \"escape\", \"shift\" and so on".into()),
             Word::Button => ("button", BUTTONS, "there are \"left\", \"middle\" and \"right\"".into()),
+            Word::Wave => ("wave", WAVES, "there are \"sine\", \"square\" and \"noise\"".into()),
             Word::Color => ("color", COLORS, format!("write \"#ff8800\", \"#ff880080\" with alpha, or one of {}", COLORS.join(", "))),
         };
         // Any other letter is close to one letter.
@@ -88,6 +95,7 @@ mod tests {
         assert_eq!((Word::Key.wrong("ñ").1, Word::Key.wrong("").1), (None, None));
         assert!(Word::Key.wrong("ñ").0.contains("keys are \"a\""));
         assert_eq!(Word::Button.wrong("rigth").1, Some("right"));
+        assert_eq!((Word::Wave.wrong("sin").1, Word::Wave.wrong("").1), (Some("sine"), None));
         assert!(Word::Color.wrong("#12").0.ends_with("cyan, brown"));
     }
 

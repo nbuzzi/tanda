@@ -11,6 +11,7 @@ mod open;
 mod programs;
 mod reading;
 mod sockets;
+mod sounds;
 mod web;
 mod windows;
 

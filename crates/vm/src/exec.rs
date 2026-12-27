@@ -988,10 +988,18 @@ impl<'a> Vm<'a> {
                         let msg = "a window cannot be used inside of par_map: what is drawn first would be different each time";
                         return Err(error("R011", msg.to_string()));
                     }
+                    // `close()` has one name for everything that stays open.
+                    let plays = matches!(args.first(), Some(Value::Open(kind, _)) if kind.word() == "playing");
+                    if name.starts_with("sound.") || plays {
+                        let msg = "no sound can be played inside of par_map: what is heard first would be different each time";
+                        return Err(error("R011", msg.to_string()));
+                    }
                 }
                 let value = clock::paused(|| self.host.call(call.builtin.name, args, &call.types))?;
                 self.fits(&value)?;
-                self.pay(args.iter().map(weight).sum::<usize>() + weight(&value))?;
+                // Data of the host weighs something only here, where it is made.
+                let made = if let Value::Data(_, blob) = &value { blob.bytes / 1024 } else { 0 };
+                self.pay(args.iter().map(weight).sum::<usize>() + weight(&value) + made)?;
                 r!(d) = value;
                 self.look()?;
             }
