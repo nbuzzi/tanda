@@ -16,7 +16,7 @@ behind it, and the screen, which uses all calls of the screen except `agents.*`.
 ## The parts
 
 ```text
-screen ──host──> adapter ──lines of JSON──> tanda ide-server      labctl, or any program
+screen ──host──> adapter ──lines of JSON──> tanda ide-server      an embedding host, or any program
 screen ──host──> adapter ──crates/ide─────> engine                our own window, in Rust
 screen ──host──> fake host                                        tests
 ```
@@ -267,7 +267,7 @@ The screen does its part: the button that has the focus is always "no", a yes ne
 | To send signs to a terminal that change its title or the clipboard | The screen turns those off | |
 | To stay alive after the end | Everything it started ends with it | A program that makes itself a service of the system. On Linux also one that leaves its session **and** clears its variables, because the engine finds them by a mark there |
 
-**A page: code that got into the window, for example in labctl**
+**A page: code that got into an embedding window**
 
 | Tries | What stops it | What remains |
 |---|---|---|
