@@ -35,16 +35,13 @@ pub fn known(module: &mut Module, limit: Option<usize>) {
     let mut todo: Vec<usize> = (0..count).filter(|f| callers[*f] == 0).collect();
     let mut done = vec![false; count];
     let mut next = 0;
-    loop {
-        // Those that call each other come last.
-        let Some(f) = todo.pop().or_else(|| {
-            while next < count && done[next] {
-                next += 1;
-            }
-            (next < count).then_some(next)
-        }) else {
-            break;
-        };
+    // Those that call each other come last.
+    while let Some(f) = todo.pop().or_else(|| {
+        while next < count && done[next] {
+            next += 1;
+        }
+        (next < count).then_some(next)
+    }) {
         if std::mem::replace(&mut done[f], true) {
             continue;
         }

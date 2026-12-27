@@ -76,7 +76,7 @@ impl<'m> Run<'m> {
         let words = |at: usize| {
             let mut bytes = static_block(module, at as u32);
             bytes.resize(bytes.len().next_multiple_of(16), 0);
-            bytes.chunks_exact(8).map(|c| u64::from_le_bytes(c.try_into().unwrap_or_default())).collect()
+            bytes.as_chunks::<8>().0.iter().copied().map(u64::from_le_bytes).collect()
         };
         let statics = (0..module.statics.len()).map(words).collect();
         Ok(Run { module, table, statics, most: u64::MAX, trace: false, done: Cell::new(0), broken: RefCell::new(None) })

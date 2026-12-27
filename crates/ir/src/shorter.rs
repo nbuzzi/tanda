@@ -87,9 +87,7 @@ fn sink(func: &mut Func, flow: &Flow, uses: &[u32], constant: &[bool], b: Block)
         let mut at = b;
         loop {
             let insts = &mut func.blocks[at as usize].insts;
-            let is_it = |inst: &Inst| {
-                inst.out == [v] && matches!(inst.op, Op::Bin(IntOp::Add | IntOp::Sub, _, k) if constant[k as usize])
-            };
+            let is_it = |inst: &Inst| inst.out == [v] && matches!(inst.op, Op::Bin(IntOp::Add | IntOp::Sub, _, k) if constant[k as usize]);
             if let Some(i) = insts.iter().position(is_it) {
                 let inst = insts.remove(i);
                 func.blocks[b as usize].insts.push(inst);

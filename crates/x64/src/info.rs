@@ -84,8 +84,16 @@ pub fn look(func: &Func) -> Info {
     turn(func, &loops, &mut order);
     order.extend((0..blocks as u32).filter(|b| reached[*b as usize] && !hot[*b as usize]));
 
-    let mut info =
-        Info { order, hot, weight, preds, how: vec![How::Dead; func.kinds.len()], def: vec![(0, 0); func.kinds.len()], skip: Vec::new(), open: open(func) };
+    let mut info = Info {
+        order,
+        hot,
+        weight,
+        preds,
+        how: vec![How::Dead; func.kinds.len()],
+        def: vec![(0, 0); func.kinds.len()],
+        skip: Vec::new(),
+        open: open(func),
+    };
     decide(func, &mut info);
     info
 }

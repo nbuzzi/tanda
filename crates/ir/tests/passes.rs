@@ -17,7 +17,13 @@ fn seen(module: &Module, args: &[u64], steps: i64, depth: usize) -> Option<Strin
         Err(e) => panic!("{e}\n{}", print(module)),
         Ok(results) => {
             let (left, after) = (fake.left(), *fake.word(abi::DEPTH));
-            Some(format!("{results:x?} {:?} {:x?} left {left}, depth {after}, {} blocks, {}", fake.error(), fake.printed(), fake.made(), fake.live()))
+            Some(format!(
+                "{results:x?} {:?} {:x?} left {left}, depth {after}, {} blocks, {}",
+                fake.error(),
+                fake.printed(),
+                fake.made(),
+                fake.live()
+            ))
         }
     }
 }

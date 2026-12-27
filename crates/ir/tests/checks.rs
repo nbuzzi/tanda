@@ -134,10 +134,13 @@ const END: &str = "release v3|v90 = int 0|ret v90, v90";
 #[test]
 fn a_list_that_was_made_the_own_one_stays_it() {
     let (first, second) = (own(10, 0, 1), own(20, 14, 3));
-    let both = after(&format!("{first}v15 = load.int v14 + 16|{second}v25 = load.int v24 + 16|v26 = add v15, v25|store.int v24 + 16, v26|release v24|{END}"));
+    let both = after(&format!(
+        "{first}v15 = load.int v14 + 16|{second}v25 = load.int v24 + 16|v26 = add v15, v25|store.int v24 + 16, v26|release v24|{END}"
+    ));
     assert_eq!((count(&both, "list_own"), count(&both, "+ 16\n"), count(&both, " + 0\n")), (1, 1, 1), "{both}");
     // The copy has the length of the old one.
-    let length = after(&format!("v9 = load.int v0 + 16|{first}v15 = load.int v14 + 16|v16 = add v9, v15|store.int v14 + 16, v16|release v14|{END}"));
+    let length =
+        after(&format!("v9 = load.int v0 + 16|{first}v15 = load.int v14 + 16|v16 = add v9, v15|store.int v14 + 16, v16|release v14|{END}"));
     assert_eq!(count(&length, "+ 16\n"), 1, "{length}");
     for between in [
         // Somebody else has it from here on.
@@ -149,7 +152,8 @@ fn a_list_that_was_made_the_own_one_stays_it() {
         assert_eq!(count(&text, "list_own"), 2, "{between}\n{text}");
     }
     // What only counts steps, frees something else, or was loaded from another place changes nothing about it.
-    for between in ["v30 = step 1", "v30 = load.ptr v3 + 32|retain v30|release v30", "v30 = int 0|v31 = rt list_new(v30, v30)|release v31"] {
+    for between in ["v30 = step 1", "v30 = load.ptr v3 + 32|retain v30|release v30", "v30 = int 0|v31 = rt list_new(v30, v30)|release v31"]
+    {
         let text = after(&format!("{first}{between}|{second}store.int v24 + 16, v1|release v24|{END}"));
         assert_eq!(count(&text, "list_own"), 1, "{between}\n{text}");
     }
@@ -157,7 +161,10 @@ fn a_list_that_was_made_the_own_one_stays_it() {
 
 #[test]
 fn what_is_stored_is_known_and_what_it_may_reach_is_not() {
-    let start = format!("{}v15 = load.int v14 + 16|v16 = ult v1, v15|br v16, b4, b3|b3:|trap|b4:|v17 = ult v2, v15|br v17, b5, b3|b5:|", own(10, 0, 1));
+    let start = format!(
+        "{}v15 = load.int v14 + 16|v16 = ult v1, v15|br v16, b4, b3|b3:|trap|b4:|v17 = ult v2, v15|br v17, b5, b3|b5:|",
+        own(10, 0, 1)
+    );
     let with = |body: &str| after(&format!("{start}{body}|release v14|release v3|v90 = int 0|ret v90, v80"));
     // The other part of an item, whichever item it is, and the length stay as they are.
     let text = with("v20 = item v14, v1, 16 + 32|v21 = item v14, v2, 16 + 32|v22 = load.int v20 + 0|v23 = float 0x0|store.float v21 + 8, v23|v24 = load.int v20 + 0|v25 = load.int v14 + 16|v26 = add v22, v24|v80 = add v26, v25");
@@ -194,7 +201,7 @@ fn an_index_that_the_loop_has_looked_at() {
 /// A sum that did fit once does so again, and one that nobody looked at does not.
 #[test]
 fn sums_that_fit() {
-    let looked = after(&format!("release v0|v10, v11 = add.over v1, v2|br v11, b1, b2|b1 cold:|release v3|v12 = int 1|v13 = int 0|ret v12, v13|b2:|v14, v15 = add.over v1, v2|br v15, b1, b3|b3:|release v3|v90 = int 0|ret v90, v14"));
+    let looked = after("release v0|v10, v11 = add.over v1, v2|br v11, b1, b2|b1 cold:|release v3|v12 = int 1|v13 = int 0|ret v12, v13|b2:|v14, v15 = add.over v1, v2|br v15, b1, b3|b3:|release v3|v90 = int 0|ret v90, v14");
     assert_eq!(count(&looked, "add.over"), 1, "{looked}");
     let not = after("release v0|release v3|v10, v11 = add.over v1, v2|v12, v13 = add.over v1, v2|br v13, b1, b2|b1 cold:|v14 = int 1|v15 = int 0|ret v14, v15|b2:|v90 = int 0|ret v90, v10");
     assert_eq!((count(&not, "add.over"), count(&not, "br v")), (2, 1), "{not}");

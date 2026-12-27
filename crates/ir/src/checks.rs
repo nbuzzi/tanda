@@ -515,7 +515,8 @@ impl<'f> Known<'f> {
 
     /// The place at an address and so many bytes more
     fn place(&self, p: Val, more: i64, mem: Mem) -> Option<Cell> {
-        fn go(known: &Known, p: Val, deep: usize) -> Option<(Val, Option<(Val, u32)>, i64)> {
+        type Place = (Val, Option<(Val, u32)>, i64);
+        fn go(known: &Known, p: Val, deep: usize) -> Option<Place> {
             let Is::Val(p) = known.is(p) else { return None };
             match known.op(p) {
                 Some(Op::Item { base, index, size, more }) if deep < 8 => {
@@ -735,9 +736,8 @@ impl<'f> Known<'f> {
                     IntOp::Sar => a.wrapping_shr(b as u32),
                     IntOp::Div | IntOp::Rem => return None,
                 })),
-                (IntOp::Add | IntOp::Sub | IntOp::Or | IntOp::Xor, a, Is::Int(0)) | (IntOp::Add | IntOp::Or | IntOp::Xor, Is::Int(0), a) => {
-                    Some(a)
-                }
+                (IntOp::Add | IntOp::Sub | IntOp::Or | IntOp::Xor, a, Is::Int(0))
+                | (IntOp::Add | IntOp::Or | IntOp::Xor, Is::Int(0), a) => Some(a),
                 (IntOp::Mul, a, Is::Int(1)) | (IntOp::Mul, Is::Int(1), a) => Some(a),
                 _ => None,
             },
@@ -976,7 +976,8 @@ fn change(func: &mut Func, is: &[Is], goes: &[Vec<Option<Here>>]) -> bool {
         }
         v
     };
-    let stays: Vec<Vec<bool>> = func.blocks.iter().enumerate().map(|(b, block)| block.params.iter().map(|p| b == 0 || same(*p)).collect()).collect();
+    let stays: Vec<Vec<bool>> =
+        func.blocks.iter().enumerate().map(|(b, block)| block.params.iter().map(|p| b == 0 || same(*p)).collect()).collect();
     for (b, block) in func.blocks.iter_mut().enumerate() {
         if !reached[b] {
             *block = Code { params: vec![], insts: vec![], end: End::Trap, cold: true };

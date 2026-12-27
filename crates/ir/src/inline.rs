@@ -231,7 +231,9 @@ fn once<'c>(func: &mut Func, find: &dyn Fn(u32) -> Option<&'c Callee>, now: &mut
     for (b, i, callee) in places {
         // Only the last call of a block has the end that was there before.
         let after = if before == Some(b) { None } else { after(func, &flow, &numbers, &used, b, i) };
-        if crosses(func, b, i) || (after.is_none() && func.blocks[b as usize].insts[i].out.iter().any(|v| func.kinds[*v as usize] == Kind::Ptr)) {
+        if crosses(func, b, i)
+            || (after.is_none() && func.blocks[b as usize].insts[i].out.iter().any(|v| func.kinds[*v as usize] == Kind::Ptr))
+        {
             continue;
         }
         let new = put(func, b, i, callee, after);
@@ -275,9 +277,7 @@ fn after(func: &Func, flow: &Flow, numbers: &[Option<i64>], used: &[Vec<Block>],
         _ => return None,
     };
     // What the call and the operations behind it make is there only on the good way from now on.
-    let only_good = |v: &Val| {
-        !bad.args.contains(v) && used[*v as usize].iter().all(|u| *u == b || flow.dominates(good.block, *u))
-    };
+    let only_good = |v: &Val| !bad.args.contains(v) && used[*v as usize].iter().all(|u| *u == b || flow.dominates(good.block, *u));
     let comes_in = |p: &Block| *p == b || flow.dominates(good.block, *p);
     let made = rest.iter().flat_map(|inst| &inst.out);
     let fits = good.block != bad.block

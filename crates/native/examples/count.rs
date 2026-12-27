@@ -26,7 +26,8 @@ fn work() {
     let mut run = tanda_rt::Run::new(module, &lowered.tables, &host, &limits, &checks);
     let loaded = common::Loaded::new(image);
     let context = run.context();
-    let (results, counts) = common::count::count(loaded.code(), loaded.image.code.len(), || unsafe { loaded.call(module, context, 0, &[]) });
+    let (results, counts) =
+        common::count::count(loaded.code(), loaded.image.code.len(), || unsafe { loaded.call(module, context, 0, &[]) });
     let ty = lowered.tables.types.find(&program.main.result).unwrap();
     println!("{:?}", run.end(results[0], ty));
     println!("{} instructions, {} bytes", counts.iter().sum::<u64>(), loaded.image.code.len());
@@ -40,7 +41,13 @@ fn work() {
         std::fs::write(&file, &loaded.image.code).unwrap();
         let mut text = String::new();
         for (at, n) in counts.iter().enumerate() {
-            text += &loaded.image.marks_at(module, at as u32).lines().filter(|l| !l.is_empty()).map(|l| format!("# {at:x} {l}\n")).collect::<String>();
+            text += &loaded
+                .image
+                .marks_at(module, at as u32)
+                .lines()
+                .filter(|l| !l.is_empty())
+                .map(|l| format!("# {at:x} {l}\n"))
+                .collect::<String>();
             if *n > 0 {
                 text += &format!("{at:x} {n}\n");
             }

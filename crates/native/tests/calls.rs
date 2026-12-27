@@ -15,7 +15,9 @@ fn compiled(source: &str) -> hir::Program {
 fn seen(program: &hir::Program, engine: Option<Engine>, steps: u64, depth: usize) -> String {
     let host = LocalHost::new(Allowed::default()).unwrap();
     let end = match engine {
-        Some(engine) => run(program, Start::Main, &host, &Limits { steps, depth, ..Limits::default() }, &Options { engine, ..Options::default() }),
+        Some(engine) => {
+            run(program, Start::Main, &host, &Limits { steps, depth, ..Limits::default() }, &Options { engine, ..Options::default() })
+        }
         None => tanda_vm::run_counted(program, &host, &tanda_vm::Limits { steps, depth, ..tanda_vm::Limits::default() }),
     };
     format!("{end:?} {:?}", host.printed())
@@ -64,7 +66,8 @@ fn instructions(source: &str) -> u64 {
     let loaded = common::Loaded::new(tanda_x64::compile_with(module, options));
     let context = run.context();
     // SAFETY: the context is the one of this module, and `main` has no parameters.
-    let (results, counts) = common::count::count(loaded.code(), loaded.image.code.len(), || unsafe { loaded.call(module, context, 0, &[]) });
+    let (results, counts) =
+        common::count::count(loaded.code(), loaded.image.code.len(), || unsafe { loaded.call(module, context, 0, &[]) });
     let ty = lowered.tables.types.find(&program.main.result).unwrap();
     run.end(results[0], ty).0.unwrap();
     counts.iter().sum()
@@ -96,6 +99,7 @@ fn small_functions_cost_their_steps_and_no_more() {
 
 #[test]
 fn a_loop_that_counts() {
-    let turn = each("let mut x = 42;\nlet mut even = 0;\nfor _ in 0..N { x = x * 16807 % 2147483647; if x % 2 == 0 { even += 1; } }\nx + even");
+    let turn =
+        each("let mut x = 42;\nlet mut even = 0;\nfor _ in 0..N { x = x * 16807 % 2147483647; if x % 2 == 0 { even += 1; } }\nx + even");
     assert!(turn <= 22.0, "{turn}");
 }
