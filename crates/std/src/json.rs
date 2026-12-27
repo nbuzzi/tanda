@@ -156,10 +156,12 @@ impl<'a> Parser<'a> {
         let start = self.pos;
         let digits = |at: &mut usize| {
             let from = *at;
-            while bytes.get(*at).is_some_and(u8::is_ascii_digit) {
-                *at += 1;
+            let mut i = from;
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                i += 1;
             }
-            *at - from
+            *at = i;
+            i - from
         };
         let mut at = start + usize::from(bytes[start] == b'-');
         let zero = bytes.get(at) == Some(&b'0');
