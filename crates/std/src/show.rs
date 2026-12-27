@@ -48,7 +48,12 @@ fn shown(value: &Value) -> Result<String, Error> {
 }
 
 pub(crate) fn written(value: &Value, pretty: bool) -> Result<String, Error> {
-    let mut writer = Writer { out: String::new(), pretty, strict: true };
+    let cap = match value {
+        Value::List(items) | Value::Tuple(items) => items.len().saturating_mul(64).min(16 << 20),
+        Value::Map(map) => map.len().saturating_mul(64).min(16 << 20),
+        _ => 0,
+    };
+    let mut writer = Writer { out: String::with_capacity(cap), pretty, strict: true };
     writer.value(value, 0)?;
     room(writer.out.len())?;
     Ok(writer.out)
@@ -104,9 +109,10 @@ fn int(out: &mut String, x: i64) {
         }
     }
     if x < 0 {
-        out.push('-');
+        at -= 1;
+        digits[at] = b'-';
     }
-    out.extend(digits[at..].iter().map(|b| char::from(*b)));
+    out.push_str(std::str::from_utf8(&digits[at..]).unwrap());
 }
 
 struct Writer {
