@@ -163,19 +163,13 @@ mod tests {
     fn concurrent_sends_serialize_without_spurious_ended() {
         let sink = SlowWriter::default();
         let language = Language::default();
-        *lock(&language.now) = Some(Server {
-            number: 1,
-            input: Arc::new(Mutex::new(Box::new(sink.clone()))),
-            child: None,
-        });
+        *lock(&language.now) = Some(Server { number: 1, input: Arc::new(Mutex::new(Box::new(sink.clone()))), child: None });
         let total = 12usize;
         std::thread::scope(|scope| {
             let handles: Vec<_> = (0..total)
                 .map(|i| {
                     let language = &language;
-                    scope.spawn(move || {
-                        language.send(&json!({"jsonrpc": "2.0", "id": i, "method": "ping"}))
-                    })
+                    scope.spawn(move || language.send(&json!({"jsonrpc": "2.0", "id": i, "method": "ping"})))
                 })
                 .collect();
             for handle in handles {

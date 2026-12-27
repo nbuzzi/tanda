@@ -393,9 +393,7 @@ impl Local {
     pub fn undo(&self, open: &Open, going: &Going) -> Result<Json, Fault> {
         let turn = Turn::take(open)?;
         let paper = Mutex::new(Paper::default());
-        let out = guarded(going, &turn.1, &paper, |_| {}, || {
-            turn.1.last(|| Ok(tanda_host::undo(&open.work, &|| turn.1.check())))
-        })?;
+        let out = guarded(going, &turn.1, &paper, |_| {}, || turn.1.last(|| Ok(tanda_host::undo(&open.work, &|| turn.1.check()))))?;
         let (done, unsaid) = out.unwrap_or_else(|e| (Err(e), tanda_host::Unsaid::default()));
         let taken = match done {
             Ok(taken) => {

@@ -10,6 +10,7 @@ import { Debugger } from "./debug.ts";
 import { Docs, type Tab } from "./docs.ts";
 import { arrows, fill, h, icon, isTanda, mark, nameOf } from "./dom.ts";
 import { format, rename, showMistakes } from "./editor.ts";
+import { OPACITY_PRESETS, codeFontStack, uiFontStack } from "./fonts.ts";
 import type { Folder, Mount } from "./host";
 import css from "./ide.css" with { type: "text" };
 import { languageOf } from "./languages.ts";
@@ -149,6 +150,74 @@ export const mount: Mount = (element, host, options = {}) => {
     ]);
   };
 
+  let glassPopover: HTMLElement | null = null;
+  const closeGlass = () => {
+    glassPopover?.remove();
+    glassPopover = null;
+  };
+  const updateOpacity = (opacity: number, blur = app.settings.blur ?? false) => {
+    const clamped = Math.min(100, Math.max(50, Math.round(opacity)));
+    app.settings = { ...app.settings, opacity: clamped, blur };
+    app.draw();
+    if (app.can("settings.set")) void host.settings.set({ settings: { opacity: clamped, blur } }).catch(() => {});
+  };
+  const toggleGlass = (anchor: HTMLElement) => {
+    if (glassPopover) return closeGlass();
+    const opacity = app.settings.opacity ?? 100;
+    const blur = app.settings.blur ?? false;
+    const valSpan = h("span", { class: "opacity-val" }, `${opacity}%`);
+    const slider = h("input", {
+      type: "range",
+      min: 50,
+      max: 100,
+      step: 1,
+      value: opacity,
+      "aria-label": t().opacity,
+      on: {
+        input: () => {
+          const val = Number(slider.value);
+          valSpan.textContent = `${val}%`;
+          outer.style.setProperty("--window-opacity", `${val}%`);
+          outer.dataset.glass = val < 100 ? "on" : "off";
+        },
+        change: () => updateOpacity(Number(slider.value)),
+      },
+    }) as HTMLInputElement;
+    const blurBox = h("input", {
+      type: "checkbox",
+      id: "glass-blur",
+      checked: blur,
+      on: { change: () => updateOpacity(Number(slider.value), blurBox.checked) },
+    }) as HTMLInputElement;
+    const pop = h(
+      "div",
+      { class: "glass-popover", role: "dialog", "aria-label": t().transparency },
+      h("div", { class: "glass-presets" }, ...OPACITY_PRESETS.map((p) => h("button", { class: `button small ${opacity === p.value ? "main" : ""}`, on: { click: () => (updateOpacity(p.value), closeGlass()) } }, `${t().glassPresets[p.id as keyof ReturnType<typeof t>["glassPresets"]]} ${p.value}%`))),
+      h("div", { class: "slider-row" }, slider, valSpan),
+      h("label", { class: "check", for: "glass-blur" }, blurBox, t().blurBehind),
+    );
+    const rect = anchor.getBoundingClientRect();
+    const frameRect = frame.getBoundingClientRect();
+    pop.style.top = `${rect.bottom - frameRect.top + 6}px`;
+    pop.style.right = `${Math.max(8, frameRect.right - rect.right)}px`;
+    glassPopover = pop;
+    layers.element.append(pop);
+    const onOutside = (e: Event) => {
+      if (!pop.contains(e.target as Node) && !anchor.contains(e.target as Node)) {
+        closeGlass();
+        root.removeEventListener("pointerdown", onOutside, true);
+      }
+    };
+    const onKey = (e: Event) => {
+      if ((e as KeyboardEvent).key === "Escape") {
+        closeGlass();
+        root.removeEventListener("keydown", onKey, true);
+      }
+    };
+    root.addEventListener("pointerdown", onOutside, true);
+    root.addEventListener("keydown", onKey, true);
+  };
+
   function drawTop() {
     const { folder, programs } = app;
     top.setAttribute("aria-label", t().commands);
@@ -214,6 +283,18 @@ export const mount: Mount = (element, host, options = {}) => {
           on: { click: () => commands.toggleTheme() },
         },
         icon(isDark ? "sun" : "moon"),
+      ),
+      h(
+        "button",
+        {
+          class: "bare glass-toggle",
+          "data-key": "glass-toggle",
+          "aria-label": t().transparency,
+          title: t().glassTip,
+          "aria-haspopup": "dialog",
+          on: { click: (event) => toggleGlass(event.currentTarget as HTMLElement) },
+        },
+        icon("glass"),
       ),
       h("button", { class: "bare", "data-key": "more", "aria-label": t().moreActions, title: t().moreActions, "aria-haspopup": "menu", on: { click: (event) => layers.menu(event.currentTarget as HTMLElement, t().moreActions, [commands.items("commands"), commands.items("new", "save", "saveAll"), commands.items("format", "undo", "newTerminal"), commands.items("side", "panel"), commands.items("tour", "welcome", "settings")]) } }, icon("more")),
     );
@@ -313,6 +394,20 @@ export const mount: Mount = (element, host, options = {}) => {
       unsaved ? h("button", { "data-key": "save", on: { click: () => void docs.saveAll() } }, h("span", { class: "dot" }), t().unsaved(unsaved)) : null,
       doc && !doc.writable ? h("span", {}, t().readOnly) : null,
       line ? h("button", { "data-key": "line", class: "position", title: t().line, on: { click: () => commands.find(":") } }, t().position(line.number, head - line.from + 1)) : null,
+      app.settings.inlineSuggestions !== false
+        ? h(
+            "button",
+            {
+              "data-key": "ai-badge",
+              class: "ai-badge",
+              title: t().inlineSection,
+              on: { click: () => docs.show(docs.kind("settings")) },
+            },
+            app.settings.aiProvider && app.settings.aiProvider !== "off"
+              ? t().aiBadgeOn(app.settings.aiModel || app.settings.aiProvider)
+              : t().aiBadgeLocal,
+          )
+        : null,
       doc ? h("span", {}, languageOf(doc.path)?.name ?? "") : null,
     );
   }
@@ -322,8 +417,14 @@ export const mount: Mount = (element, host, options = {}) => {
     const { settings, folder } = app;
     focused = root.activeElement;
     const kind = docs.current?.kind ?? "welcome";
+    const opacity = settings.opacity ?? 100;
     outer.style.setProperty("--text", String(settings.textSize / 100));
+    outer.style.setProperty("--ide-font", uiFontStack(settings.uiFont));
+    outer.style.setProperty("--ide-code", codeFontStack(settings.codeFont));
+    outer.style.setProperty("--window-opacity", `${opacity}%`);
     outer.dataset.theme = settings.theme;
+    outer.dataset.glass = opacity < 100 ? "on" : "off";
+    outer.dataset.ligatures = (settings.ligatures ?? true) ? "on" : "off";
     views.setAttribute("aria-label", t().editorArea);
     keys.textContent = t().editorKeys;
     code.hidden = kind !== "file";
@@ -408,6 +509,16 @@ export const mount: Mount = (element, host, options = {}) => {
   );
   // Outside of the side, on a small screen, a click closes it.
   center.addEventListener("pointerdown", () => commands.leaveSide());
+  main.addEventListener(
+    "wheel",
+    (event) => {
+      if (!event.ctrlKey || !event.altKey) return;
+      event.preventDefault();
+      const step = event.deltaY < 0 ? 5 : -5;
+      updateOpacity((app.settings.opacity ?? 100) + step);
+    },
+    { passive: false },
+  );
 
   // ---- The style may change with the window or the system: the terminal needs to hear of it.
 

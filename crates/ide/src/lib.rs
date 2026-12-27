@@ -19,6 +19,7 @@
 //! | `agents` | what the agents of the person get: settings for them, and a look at what is open |
 //! | `basic` | an engine that has only the texts, for tests and for a window that needs no more |
 mod agents;
+mod ai;
 mod basic;
 mod debug;
 mod disk;

@@ -18,6 +18,27 @@ const KNOWN: usize = 1000;
 /// What was removed in a window that died is kept so long.
 const OLD: Duration = Duration::from_secs(7 * 24 * 3600);
 
+pub const UI_FONTS: &[&str] = &["Inter", "Geist", "Figtree", "System UI"];
+pub const CODE_FONTS: &[&str] =
+    &["JetBrains Mono", "Fira Code", "Geist Mono", "IBM Plex Mono", "Source Code Pro", "Roboto Mono", "Inconsolata", "System Mono"];
+pub const AI_PROVIDERS: &[&str] = &["off", "ollama", "openai", "anthropic", "gemini"];
+
+fn default_ui_font() -> String {
+    "Inter".into()
+}
+fn default_code_font() -> String {
+    "JetBrains Mono".into()
+}
+fn default_true() -> bool {
+    true
+}
+fn default_opacity() -> u64 {
+    100
+}
+fn default_ai_provider() -> String {
+    "off".into()
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
@@ -29,11 +50,42 @@ pub struct Settings {
     pub run_seconds: u64,
     /// May the agents of the person read what is open in the IDE?
     pub agents: bool,
+    #[serde(default = "default_ui_font")]
+    pub ui_font: String,
+    #[serde(default = "default_code_font")]
+    pub code_font: String,
+    #[serde(default = "default_true")]
+    pub ligatures: bool,
+    #[serde(default = "default_opacity")]
+    pub opacity: u64,
+    pub blur: bool,
+    #[serde(default = "default_true")]
+    pub inline_suggestions: bool,
+    #[serde(default = "default_ai_provider")]
+    pub ai_provider: String,
+    pub ai_model: String,
+    pub ai_url: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { language: "en".into(), theme: "dark".into(), text_size: 100, shell: String::new(), run_seconds: 60, agents: false }
+        Settings {
+            language: "en".into(),
+            theme: "dark".into(),
+            text_size: 100,
+            shell: String::new(),
+            run_seconds: 60,
+            agents: false,
+            ui_font: default_ui_font(),
+            code_font: default_code_font(),
+            ligatures: true,
+            opacity: 100,
+            blur: false,
+            inline_suggestions: true,
+            ai_provider: default_ai_provider(),
+            ai_model: String::new(),
+            ai_url: String::new(),
+        }
     }
 }
 
@@ -44,6 +96,13 @@ impl Settings {
             && (80..=200).contains(&self.text_size)
             && (1..=3600).contains(&self.run_seconds)
             && shells.contains(&self.shell)
+            && UI_FONTS.contains(&&*self.ui_font)
+            && CODE_FONTS.contains(&&*self.code_font)
+            && (50..=100).contains(&self.opacity)
+            && AI_PROVIDERS.contains(&&*self.ai_provider)
+            && self.ai_model.len() <= 200
+            && self.ai_url.len() <= 500
+            && (self.ai_url.is_empty() || self.ai_url.starts_with("http://") || self.ai_url.starts_with("https://"))
     }
 }
 
@@ -254,6 +313,39 @@ impl Store {
         }
     }
 
+    // ---- Optional AI API key, kept user-only (never logged, never sent back in plain text)
+
+    fn ai_key_path(&self) -> PathBuf {
+        self.home.join("ai-key.json")
+    }
+
+    pub fn ai_key_read(&self) -> Option<String> {
+        let bytes = fs::read(self.ai_key_path()).ok()?;
+        let data: Json = serde_json::from_slice(&bytes).ok()?;
+        data["key"].as_str().map(str::trim).filter(|k| !k.is_empty()).map(str::to_string)
+    }
+
+    pub fn ai_key_save(&self, key: &str) -> Result<bool, Fault> {
+        let trimmed = key.trim();
+        let path = self.ai_key_path();
+        if trimmed.is_empty() {
+            return match fs::remove_file(&path) {
+                Err(e) if e.kind() != ErrorKind::NotFound => Err(disk::fault(&e)),
+                _ => Ok(false),
+            };
+        }
+        if trimmed.len() > 4096 {
+            return Err(Fault::new("E_INPUT", "the key is too long"));
+        }
+        let work = || {
+            private_folder(&self.home)?;
+            let payload = serde_json::to_vec(&json!({ "key": trimmed }))?;
+            write_whole(&path, &payload, true)
+        };
+        work().map_err(|e: io::Error| disk::fault(&e))?;
+        Ok(true)
+    }
+
     // ---- What was removed
 
     /// A new folder for what this window removes, and the end of old ones that nobody took away.
@@ -271,5 +363,46 @@ impl Store {
             self.folder(&format!("removed/{now}-{}-{}", std::process::id(), COUNT.fetch_add(1, Relaxed)))
         };
         work().map_err(|e: io::Error| disk::fault(&e))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_defaults_backwards_compat_and_validation() {
+        let shells = vec!["pwsh".to_string()];
+        let old: Settings =
+            serde_json::from_str(r#"{"language":"es","theme":"light","textSize":110,"shell":"pwsh","runSeconds":30,"agents":false}"#)
+                .unwrap();
+        assert_eq!(old.ui_font, "Inter");
+        assert_eq!(old.code_font, "JetBrains Mono");
+        assert!(old.ligatures);
+        assert_eq!(old.opacity, 100);
+        assert!(!old.blur);
+        assert!(old.inline_suggestions);
+        assert_eq!(old.ai_provider, "off");
+        assert!(old.valid(&shells));
+
+        let mut bad = old.clone();
+        bad.ui_font = "Comic Sans".into();
+        assert!(!bad.valid(&shells));
+
+        let mut bad = old.clone();
+        bad.opacity = 49;
+        assert!(!bad.valid(&shells));
+
+        let mut bad = old.clone();
+        bad.ai_provider = "unknown".into();
+        assert!(!bad.valid(&shells));
+
+        let mut bad = old.clone();
+        bad.ai_url = "ftp://example.com".into();
+        assert!(!bad.valid(&shells));
+
+        let mut ok_url = old;
+        ok_url.ai_url = "http://127.0.0.1:11434".into();
+        assert!(ok_url.valid(&shells));
     }
 }

@@ -478,6 +478,46 @@ test("defaults to dark and English with 1-click theme and language toggles and b
   assert.deepEqual(complaints, []);
 });
 
+test("no ruled-paper stripes, ghost text works with Tab, fonts and opacity update CSS vars", { skip: skip || noTanda }, async () => {
+  const { page, run, complaints } = await browser.open({ files: { "a.tanda": 'let x = "hi";\n' }, trusted: true, server: true });
+  await run(`await screen.open({ path: "a.tanda" }); screen.focus()`);
+  // 1. Flat editor background (zero repeating-linear-gradient!)
+  const bg = await run(`const sr = document.querySelector(".tanda-ide").shadowRoot; return getComputedStyle(sr.querySelector(".cm-content")).backgroundImage`);
+  assert.equal(bg, "none", `expected clean flat .cm-content background, got: ${bg}`);
+
+  // 2. Ghost text on Tanda starter (`struct `) and Tab accept
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("struct ");
+  await page.locator(".cm-ghost").waitFor({ timeout: 5000 });
+  const ghostText = await page.locator(".cm-ghost").textContent();
+  assert.ok(ghostText && ghostText.includes("Name {"), `expected struct ghost text, got: ${ghostText}`);
+  await page.keyboard.press("Tab");
+  await page.locator(".cm-line", { hasText: "struct Name {" }).waitFor({ timeout: 5000 });
+
+  // 3. Inline ghost preview on typing `x.l` (LSP completion suffix)
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("x.l");
+  await page.waitForTimeout(350);
+  const dotGhost = (await page.locator(".cm-ghost").count()) > 0 ? ((await page.locator(".cm-ghost").textContent()) ?? "") : "";
+  const popupVisible = (await page.locator(".cm-tooltip-autocomplete").count()) > 0;
+  assert.ok(dotGhost.length > 0 || popupVisible, "expected inline ghost preview or completion popup for x.l");
+
+  // 4. Changing uiFont / codeFont updates CSS vars
+  await page.keyboard.press("Control+,");
+  await page.locator('[data-key="uiFont"]').selectOption("Geist");
+  await until(page, `document.querySelector(".tanda-ide").style.getPropertyValue("--ide-font").includes("Tanda Geist")`);
+  await page.locator('[data-key="codeFont"]').selectOption("Fira Code");
+  await until(page, `document.querySelector(".tanda-ide").style.getPropertyValue("--ide-code").includes("Tanda Fira Code")`);
+
+  // 5. Changing opacity via glass popover updates --window-opacity
+  await page.locator('[data-key="glass-toggle"]').click();
+  await page.getByRole("button", { name: /Clear 80%/ }).click();
+  await until(page, `document.querySelector(".tanda-ide").style.getPropertyValue("--window-opacity") === "80%"`);
+  assert.deepEqual(complaints, []);
+});
+
 const axe = readFileSync(fileURLToPath(new URL("../node_modules/axe-core/axe.min.js", import.meta.url)), "utf8");
 for (const [language, dark, width, textSize] of /** @type {["en" | "es", boolean, number, number][]} */ ([["en", false, 1200, 100], ["es", true, 1200, 100], ["es", false, 700, 150], ["en", true, 700, 100]])) {
   test(`accessible: ${language}, ${dark ? "dark" : "light"}, ${width} px, text ${textSize} %`, { skip }, async () => {

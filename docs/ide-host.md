@@ -59,6 +59,7 @@ Every call takes one object and gives a promise. It ends exactly once, with a re
 | Terminal | `terminal.open`, `terminal.write`, `terminal.resize`, `terminal.taken`, `terminal.close` | `terminal.data`, `terminal.ended` |
 | Agents | `agents.list`, `agents.show`, `agents.write`, `agents.look` | |
 | Settings | `settings.get`, `settings.set` | `settings.changed` |
+| AI | `ai.complete`, `ai.status`, `ai.setKey`, `ai.test` | |
 | Texts | `texts.get` | |
 
 What is not obvious from the types:

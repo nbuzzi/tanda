@@ -341,6 +341,10 @@ export interface TerminalCalls {
 
 // ---- Settings and texts
 
+export type UiFont = "Inter" | "Geist" | "Figtree" | "System UI";
+export type CodeFont = "JetBrains Mono" | "Fira Code" | "Geist Mono" | "IBM Plex Mono" | "Source Code Pro" | "Roboto Mono" | "Inconsolata" | "System Mono";
+export type AiProvider = "off" | "ollama" | "openai" | "anthropic" | "gemini";
+
 /** Of the person, outside of every folder. A folder has no settings. */
 export interface Settings {
   /** "auto": of the window or the system */
@@ -354,6 +358,25 @@ export interface Settings {
   runSeconds: number;
   /** May `tanda mcp --ide` show agents what is open here? Not there: no. */
   agents?: boolean;
+  uiFont?: UiFont;
+  codeFont?: CodeFont;
+  ligatures?: boolean;
+  /** Window opacity percentage, 50 to 100. */
+  opacity?: number;
+  /** Enable window backdrop blur when opacity < 100. */
+  blur?: boolean;
+  /** Instant offline inline suggestions and optional AI completions. */
+  inlineSuggestions?: boolean;
+  aiProvider?: AiProvider;
+  aiModel?: string;
+  aiUrl?: string;
+}
+
+export interface AiCalls {
+  complete: Call<{ path: Path; prefix: string; suffix: string }, { suggestion: string | null; source: "ai" | "off" }>;
+  status: Call<Nothing, { provider: AiProvider; model: string; url: string; hasKey: boolean }>;
+  setKey: Call<{ key: string }, { hasKey: boolean }>;
+  test: Call<Nothing, { ok: boolean; message: string }>;
 }
 
 export interface SettingsCalls {
@@ -436,6 +459,7 @@ export interface Host {
   terminal: TerminalCalls;
   agents: AgentCalls;
   settings: SettingsCalls;
+  ai: AiCalls;
   texts: TextCalls;
   /** The answer takes the listener away. An event that nobody wants is dropped. */
   on<Name extends keyof HostEvents>(name: Name, listener: (data: HostEvents[Name]) => void): () => void;

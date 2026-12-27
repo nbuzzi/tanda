@@ -5,7 +5,8 @@ import type { App } from "./app.ts";
 import { arrows, brace, fill, h, icon, mark, nameOf } from "./dom.ts";
 import { type Hunk } from "./diff.ts";
 import { type Example, examples } from "./examples.ts";
-import type { Folder, HostError, Permission, Settings } from "./host";
+import { AI_PROVIDER_DEFAULTS, CODE_FONT_LIST, UI_FONT_LIST, codeFontStack, uiFontStack } from "./fonts.ts";
+import type { AiProvider, Folder, HostError, Permission, Settings } from "./host";
 import { colors } from "./languages.ts";
 import { painted } from "./rich.ts";
 import { twoSides } from "./changes.ts";
@@ -157,6 +158,9 @@ export class Welcome {
 export class SettingsPage {
   readonly element = h("div", { class: "view settings" });
   private allowed: (Permission & { id: string })[] = [];
+  private hasAiKey = false;
+  private aiTestResult: { ok: boolean; message: string } | null = null;
+  private aiTesting = false;
   private last = "";
 
   constructor(private readonly app: App) {
@@ -168,9 +172,14 @@ export class SettingsPage {
   /** What the folder allows may have changed since the page was open. */
   private async read() {
     const { app } = this;
-    if (!app.folder || !app.can("permissions.list")) return;
-    const { permissions } = await app.host.permissions.list({}).catch(() => ({ permissions: [] }));
-    this.allowed = permissions;
+    if (app.folder && app.can("permissions.list")) {
+      const { permissions } = await app.host.permissions.list({}).catch(() => ({ permissions: [] }));
+      this.allowed = permissions;
+    }
+    if (app.can("ai.status")) {
+      const status = await app.host.ai.status({}).catch(() => null);
+      if (status) this.hasAiKey = status.hasKey;
+    }
     if (this.last) this.draw();
   }
   private async set(settings: Partial<Settings>) {
@@ -185,6 +194,36 @@ export class SettingsPage {
     this.last = " ";
     app.draw();
   }
+  private async saveAiKey(key: string) {
+    const { app } = this;
+    if (!app.can("ai.setKey")) return;
+    try {
+      const res = await app.host.ai.setKey({ key });
+      this.hasAiKey = res.hasKey;
+      this.aiTestResult = null;
+      this.last = " ";
+      app.draw();
+    } catch (error) {
+      app.fail(error);
+    }
+  }
+  private async runAiTest() {
+    const { app } = this;
+    if (!app.can("ai.test") || this.aiTesting) return;
+    this.aiTesting = true;
+    this.aiTestResult = null;
+    this.last = " ";
+    app.draw();
+    try {
+      this.aiTestResult = await app.host.ai.test({});
+    } catch (error) {
+      this.aiTestResult = { ok: false, message: app.errorText(error) };
+    } finally {
+      this.aiTesting = false;
+      this.last = " ";
+      app.draw();
+    }
+  }
   private async forget(id?: string) {
     const { app } = this;
     await app.host.permissions.forget(id === undefined ? {} : { id }).catch((error) => app.fail(error));
@@ -194,14 +233,30 @@ export class SettingsPage {
   private draw() {
     const { app } = this;
     const { t, settings, folder } = app;
-    const key = JSON.stringify([app.language, settings, app.shells, folder, this.allowed, app.ended]);
+    const key = JSON.stringify([app.language, settings, app.shells, folder, this.allowed, this.hasAiKey, this.aiTesting, this.aiTestResult, app.ended]);
     if (key === this.last) return;
     if (!this.last) queueMicrotask(() => void this.read());
     this.last = key;
     const off = !app.can("settings.set");
-    const choice = <Name extends "language" | "theme" | "shell">(name: Name, label: string, all: [string, string][]) => {
-      const select = h("select", { id: `set-${name}`, "data-key": name, "data-first": name === "language" ? true : null, disabled: off, on: { change: () => void this.set({ [name]: select.value }) } }, ...all.map(([value, text]) => h("option", { value }, text)));
-      select.value = settings[name];
+    const choice = <Name extends "language" | "theme" | "shell" | "uiFont" | "codeFont" | "aiProvider">(
+      name: Name,
+      label: string,
+      all: [string, string][],
+      onPick?: (val: string) => void,
+    ) => {
+      const select = h(
+        "select",
+        {
+          id: `set-${name}`,
+          "data-key": name,
+          "data-first": name === "language" ? true : null,
+          disabled: off,
+          on: { change: () => (onPick ? onPick(select.value) : void this.set({ [name]: select.value })) },
+        },
+        ...all.map(([value, text]) => h("option", { value }, text)),
+      );
+      const fallback = name === "uiFont" ? "Inter" : name === "codeFont" ? "JetBrains Mono" : name === "aiProvider" ? "off" : "";
+      select.value = (settings[name] as string | undefined) ?? fallback;
       return h("div", { class: "setting" }, h("label", { for: `set-${name}` }, label), select);
     };
     const number = (name: "textSize" | "runSeconds", label: string, min: number, max: number, step: number, note: string) => {
@@ -215,6 +270,80 @@ export class SettingsPage {
       input.addEventListener("change", set);
       return h("div", { class: "setting" }, h("label", { for: `set-${name}` }, label), input, note ? h("p", { class: "soft", id: `note-${name}` }, note) : null);
     };
+    const toggle = (name: "ligatures" | "blur" | "inlineSuggestions", label: string, note = "") => {
+      const checked = Boolean(settings[name] ?? (name === "blur" ? false : true));
+      const input = h("input", {
+        type: "checkbox",
+        id: `set-${name}`,
+        "data-key": name,
+        checked,
+        disabled: off,
+        "aria-describedby": note ? `note-${name}` : null,
+        on: { change: () => void this.set({ [name]: input.checked }) },
+      });
+      return h(
+        "div",
+        { class: "setting" },
+        h("label", { for: `set-${name}`, class: "check" }, input, label),
+        note ? h("p", { class: "soft", id: `note-${name}` }, note) : null,
+      );
+    };
+    const textField = (name: "aiModel" | "aiUrl", label: string, placeholder: string) => {
+      const input = h("input", {
+        type: "text",
+        id: `set-${name}`,
+        "data-key": name,
+        value: settings[name] ?? "",
+        placeholder,
+        spellcheck: "false",
+        autocomplete: "off",
+        disabled: off,
+        on: { change: () => void this.set({ [name]: input.value.trim() }) },
+      });
+      return h("div", { class: "setting" }, h("label", { for: `set-${name}` }, label), input);
+    };
+
+    const provider = (settings.aiProvider ?? "off") as AiProvider;
+    const opacity = settings.opacity ?? 100;
+    const opacitySlider = h("input", {
+      type: "range",
+      id: "set-opacity",
+      "data-key": "opacity",
+      min: 50,
+      max: 100,
+      step: 1,
+      value: opacity,
+      disabled: off,
+      on: {
+        input: () => {
+          const val = Number(opacitySlider.value);
+          opacityLabel.textContent = `${val}%`;
+          app.frame.parentElement?.style.setProperty("--window-opacity", `${val}%`);
+        },
+        change: () => void this.set({ opacity: Number(opacitySlider.value) }),
+      },
+    }) as HTMLInputElement;
+    const opacityLabel = h("span", { class: "opacity-val" }, `${opacity}%`);
+
+    const keyInput = h("input", {
+      type: "password",
+      id: "set-aiKey",
+      "data-key": "aiKey",
+      placeholder: this.hasAiKey ? "••••••••••••" : t.aiKeyPlaceholder,
+      autocomplete: "off",
+      disabled: !app.can("ai.setKey"),
+    }) as HTMLInputElement;
+
+    const previewEl = h(
+      "div",
+      { class: "font-preview", "aria-label": t.fontPreview },
+      h("small", { class: "preview-ui" }, `${t.fontPreview} — ${settings.uiFont ?? "Inter"} / ${settings.codeFont ?? "JetBrains Mono"}`),
+      h("pre", { class: `preview-code ${(settings.ligatures ?? true) ? "ligatures" : ""}` }, "fn total(items: [Int]) -> Int {\n  items.filter(x => x != 0 && x >= 10).sum()\n}"),
+    );
+    previewEl.style.setProperty("--preview-ui", uiFontStack(settings.uiFont));
+    previewEl.style.setProperty("--preview-code", codeFontStack(settings.codeFont));
+
+    const defaults = provider !== "off" ? AI_PROVIDER_DEFAULTS[provider] : null;
     fill(
       this.element,
       h(
@@ -225,6 +354,67 @@ export class SettingsPage {
         choice("language", t.language, [["auto", t.automatic], ["en", "English"], ["es", "Español"]]),
         choice("theme", t.theme, [["auto", t.themes.auto], ["light", t.themes.light], ["dark", t.themes.dark]]),
         number("textSize", `${t.textSize} (%)`, 80, 200, 10, ""),
+        choice("uiFont", t.uiFont, UI_FONT_LIST.map((f) => [f, f])),
+        choice("codeFont", t.codeFont, CODE_FONT_LIST.map((f) => [f, f])),
+        toggle("ligatures", t.ligatures),
+        previewEl,
+        h(
+          "section",
+          {},
+          h("h2", {}, t.transparency),
+          h("div", { class: "setting" }, h("label", { for: "set-opacity" }, t.opacity), h("div", { class: "slider-row" }, opacitySlider, opacityLabel)),
+          toggle("blur", t.blurBehind),
+        ),
+        app.can("ai.status") || true
+          ? h(
+              "section",
+              {},
+              h("h2", {}, t.inlineSection),
+              toggle("inlineSuggestions", t.inlineSuggestions, t.inlineSuggestionsNote),
+              choice(
+                "aiProvider",
+                t.aiProvider,
+                [
+                  ["off", t.aiProviders.off],
+                  ["ollama", t.aiProviders.ollama],
+                  ["openai", t.aiProviders.openai],
+                  ["anthropic", t.aiProviders.anthropic],
+                  ["gemini", t.aiProviders.gemini],
+                ],
+                (val) => {
+                  const next = val as AiProvider;
+                  const patch: Partial<Settings> = { aiProvider: next };
+                  if (next !== "off" && !(settings.aiModel ?? "").trim()) patch.aiModel = AI_PROVIDER_DEFAULTS[next].model;
+                  if (next !== "off" && !(settings.aiUrl ?? "").trim()) patch.aiUrl = AI_PROVIDER_DEFAULTS[next].url;
+                  void this.set(patch);
+                },
+              ),
+              provider !== "off" ? textField("aiModel", t.aiModel, defaults?.model ?? "") : null,
+              provider !== "off" ? textField("aiUrl", t.aiUrl, defaults?.url ?? "") : null,
+              provider !== "off" && provider !== "ollama"
+                ? h(
+                    "div",
+                    { class: "setting" },
+                    h("label", { for: "set-aiKey" }, t.aiKey, this.hasAiKey ? h("span", { class: "saved-badge" }, t.aiKeySaved) : null),
+                    h(
+                      "div",
+                      { class: "key-row" },
+                      keyInput,
+                      h("button", { class: "button small", "data-key": "ai-key-save", on: { click: () => void this.saveAiKey(keyInput.value) } }, t.aiKeySave),
+                      this.hasAiKey ? h("button", { class: "button small", "data-key": "ai-key-clear", on: { click: () => void this.saveAiKey("") } }, t.aiKeyClear) : null,
+                    ),
+                  )
+                : null,
+              provider !== "off"
+                ? h(
+                    "div",
+                    { class: "ai-test-row" },
+                    h("button", { class: "button small", "data-key": "ai-test", disabled: this.aiTesting || !app.can("ai.test"), on: { click: () => void this.runAiTest() } }, this.aiTesting ? t.aiTesting : t.aiTest),
+                    this.aiTestResult ? h("span", { class: `ai-test-msg ${this.aiTestResult.ok ? "ok" : "bad"}` }, this.aiTestResult.message) : null,
+                  )
+                : null,
+            )
+          : null,
         app.shells.length ? choice("shell", t.shell, app.shells.map(({ id, name }) => [id, name])) : null,
         number("runSeconds", t.runSeconds, 1, 3600, 1, t.runSecondsNote),
         folder && app.can("trust.ask", "trust.forget")

@@ -67,6 +67,10 @@
     "agents.look": { "folder": true, "trust": false },
     "settings.get": { "folder": false, "trust": false },
     "settings.set": { "folder": false, "trust": false },
+    "ai.complete": { "folder": false, "trust": false },
+    "ai.status": { "folder": false, "trust": false },
+    "ai.setKey": { "folder": false, "trust": false },
+    "ai.test": { "folder": false, "trust": false },
     "texts.get": { "folder": false, "trust": false }
   },
   "events": [

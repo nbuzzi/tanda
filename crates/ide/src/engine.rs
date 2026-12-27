@@ -545,6 +545,18 @@ fn usable(mut settings: Settings, shells: &[Shell]) -> Settings {
     if !ids.contains(&settings.shell) {
         settings.shell = ids.first().cloned().unwrap_or_default();
     }
+    if !store::UI_FONTS.contains(&&*settings.ui_font) {
+        settings.ui_font = Settings::default().ui_font;
+    }
+    if !store::CODE_FONTS.contains(&&*settings.code_font) {
+        settings.code_font = Settings::default().code_font;
+    }
+    if !(50..=100).contains(&settings.opacity) {
+        settings.opacity = 100;
+    }
+    if !store::AI_PROVIDERS.contains(&&*settings.ai_provider) {
+        settings.ai_provider = "off".into();
+    }
     match settings.valid(&ids) || ids.is_empty() {
         true => settings,
         false => Settings { shell: settings.shell, ..Settings::default() },
@@ -645,6 +657,19 @@ impl Engine for Local {
             }
             "settings.get" => Ok(json!({"settings": self.settings(), "shells": self.shells})),
             "settings.set" => self.set(input),
+            "ai.status" => Ok(crate::ai::status(&self.settings(), &self.store)),
+            "ai.setKey" => {
+                let key = text(input, "key")?;
+                let has_key = self.store.ai_key_save(key)?;
+                Ok(json!({ "hasKey": has_key }))
+            }
+            "ai.complete" => {
+                let path = input["path"].as_str().unwrap_or("");
+                let prefix = input["prefix"].as_str().unwrap_or("");
+                let suffix = input["suffix"].as_str().unwrap_or("");
+                Ok(crate::ai::complete(&self.settings(), &self.store, path, prefix, suffix))
+            }
+            "ai.test" => Ok(crate::ai::test_connection(&self.settings(), &self.store)),
             _ => self.call_in(method, input, &self.need()?, call),
         }
     }

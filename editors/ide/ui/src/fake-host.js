@@ -70,7 +70,25 @@ export function fakeHost(options = {}) {
   let folder = options.folder === null ? null : make(options.folder ?? "shop");
   const recent = folder ? [folder] : [];
   /** @type {import("./host").Settings} */
-  let settings = { language: "auto", theme: "dark", textSize: 100, shell: "bash", runSeconds: 60, agents: false, ...options.settings };
+  let settings = {
+    language: "auto",
+    theme: "dark",
+    textSize: 100,
+    shell: "bash",
+    runSeconds: 60,
+    agents: false,
+    uiFont: "Inter",
+    codeFont: "JetBrains Mono",
+    ligatures: true,
+    opacity: 100,
+    blur: false,
+    inlineSuggestions: true,
+    aiProvider: "off",
+    aiModel: "",
+    aiUrl: "",
+    ...options.settings,
+  };
+  let aiKey = "";
   const shells = [{ id: "bash", name: "Bash" }, { id: "sh", name: "sh" }];
   /** @type {Map<string, import("./host").Draft>} */
   const drafts = new Map();
@@ -482,6 +500,14 @@ export function fakeHost(options = {}) {
     "settings.set": ({ settings: some }) => {
       const now = { ...settings, ...some };
       const between = (/** @type {number} */ n, /** @type {number} */ a, /** @type {number} */ b) => Number.isInteger(n) && n >= a && n <= b;
+      const uiFonts = ["Inter", "Geist", "Figtree", "System UI"];
+      const codeFonts = ["JetBrains Mono", "Fira Code", "Geist Mono", "IBM Plex Mono", "Source Code Pro", "Roboto Mono", "Inconsolata", "System Mono"];
+      const providers = ["off", "ollama", "openai", "anthropic", "gemini"];
+      const allowedKeys = new Set([
+        "language", "theme", "textSize", "shell", "runSeconds", "agents",
+        "uiFont", "codeFont", "ligatures", "opacity", "blur",
+        "inlineSuggestions", "aiProvider", "aiModel", "aiUrl",
+      ]);
       const good =
         ["auto", "en", "es"].includes(now.language) &&
         ["auto", "light", "dark"].includes(now.theme) &&
@@ -489,12 +515,33 @@ export function fakeHost(options = {}) {
         between(now.runSeconds, 1, 3600) &&
         shells.some((shell) => shell.id === now.shell) &&
         typeof now.agents === "boolean" &&
-        Object.keys(now).length === 6;
+        uiFonts.includes(now.uiFont ?? "Inter") &&
+        codeFonts.includes(now.codeFont ?? "JetBrains Mono") &&
+        typeof now.ligatures === "boolean" &&
+        between(now.opacity ?? 100, 50, 100) &&
+        typeof now.blur === "boolean" &&
+        typeof now.inlineSuggestions === "boolean" &&
+        providers.includes(now.aiProvider ?? "off") &&
+        typeof now.aiModel === "string" &&
+        typeof now.aiUrl === "string" &&
+        (now.aiUrl === "" || now.aiUrl.startsWith("http://") || now.aiUrl.startsWith("https://")) &&
+        Object.keys(now).every((k) => allowedKeys.has(k));
       if (!good) throw fail("E_INPUT");
       settings = now;
       tell("settings.changed", { settings });
       return { settings };
     },
+    "ai.status": () => ({ provider: settings.aiProvider ?? "off", model: settings.aiModel ?? "", url: settings.aiUrl ?? "", hasKey: aiKey.length > 0 }),
+    "ai.setKey": ({ key }) => {
+      if (typeof key !== "string") throw fail("E_INPUT");
+      aiKey = key.trim();
+      return { hasKey: aiKey.length > 0 };
+    },
+    "ai.complete": () => ({ suggestion: null, source: settings.aiProvider === "off" || !settings.aiProvider ? "off" : "ai" }),
+    "ai.test": () =>
+      settings.aiProvider === "off" || !settings.aiProvider
+        ? { ok: false, message: "Select an AI provider first." }
+        : { ok: true, message: "Connected (fake)." },
     "texts.get": ({ language: wanted }) => {
       if (wanted !== "en" && wanted !== "es") throw fail("E_INPUT");
       return { language: wanted, texts: wanted === "es" ? es : en };

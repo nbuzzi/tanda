@@ -31,6 +31,7 @@ import type { Doc } from "./docs.ts";
 import { h, icon, isTanda, later } from "./dom.ts";
 import type { Tested } from "./host";
 import { fits } from "./layers.ts";
+import { ghostExtension } from "./ghost.ts";
 import { folds, inks, languageOf } from "./languages.ts";
 import { painted, rich } from "./rich.ts";
 import type { Edit, Mistake, Place, Range } from "./server.ts";
@@ -437,6 +438,7 @@ export function makeState(app: App, doc: Doc, text: Text) {
       tooltips({ position: "absolute", parent: app.layers.element, tooltipSpace: () => app.frame.getBoundingClientRect() }),
       names.of(label(app, doc)),
       kind.of(own(app, doc)),
+      ghostExtension(app, doc),
       Prec.high(keymap.of([{ key: "Escape", run: (view) => view.state.field(help, false) || view.state.field(signature, false) ? (view.dispatch({ effects: [setHelp.of(null), setSignature.of(null)] }), true) : false }])),
       keymap.of([...closeBracketsKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap, ...completionKeymap, ...defaultKeymap, indentWithTab]),
       Prec.highest(

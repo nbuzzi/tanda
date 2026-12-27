@@ -81,6 +81,7 @@ const icons = {
   moon: "M12.5 9.8A5 5 0 016.2 3.5a5.5 5.5 0 106.3 6.3z",
   folderPlus: "M1.8 3.5h4.4l1.4 1.8h6.6v7.4H1.8zM8 7v3.6M6.2 8.8h3.6",
   format: "M2.5 3.5h11M2.5 6.8h7M2.5 10.1h11M2.5 13.4h6",
+  glass: "M8 1.8L14 5.2v5.6L8 14.2 2 10.8V5.2zM2 5.2l6 3.4 6-3.4M8 8.6v5.6",
 } as const;
 export type Icon = keyof typeof icons;
 export const icon = (name: Icon) => svg("0 0 16 16", [icons[name]], `icon icon-${name}`);

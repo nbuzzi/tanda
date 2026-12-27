@@ -7,8 +7,8 @@ import { connect } from "../../ui/dist/wire.js";
 const element = /** @type {HTMLElement} */ (document.querySelector("#ide"));
 const system = navigator.language.startsWith("es") ? "es" : "en";
 /** @typedef {import("../../ui/src/host").Settings} Settings */
-/** @type {Pick<Settings, "language" | "theme">} */
-let settings = { language: "en", theme: "dark" };
+/** @type {Pick<Settings, "language" | "theme" | "opacity" | "blur">} */
+let settings = { language: "en", theme: "dark", opacity: 100, blur: false };
 const spanish = () => (settings.language === "auto" ? system : settings.language) === "es";
 
 // ---- The engine: lines of JSON, in their order
@@ -68,7 +68,7 @@ let folder = null;
 /** null: it does not stand yet @type {import("../../ui/src/host").Screen | null} */
 let screen = null;
 let leaving = false;
-const dress = () => invoke("dress", { folder, theme: settings.theme });
+const dress = () => invoke("dress", { folder, theme: settings.theme, opacity: settings.opacity ?? 100, blur: settings.blur ?? false });
 host.on("folder.changed", (now) => {
   folder = now.folder?.name ?? null;
   void dress();

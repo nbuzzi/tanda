@@ -191,10 +191,9 @@ impl Watch for IdeWatch {
                     }
                 }
                 StepMode::StepIn => (state.line != self.last_line || state.depth != self.target_depth).then_some("step"),
-                StepMode::StepOver => {
-                    (state.depth <= self.target_depth && (state.line != self.last_line || state.depth < self.target_depth))
-                        .then_some("step")
-                }
+                StepMode::StepOver => (state.depth <= self.target_depth
+                    && (state.line != self.last_line || state.depth < self.target_depth))
+                    .then_some("step"),
                 StepMode::StepOut => (state.depth < self.target_depth).then_some("step"),
             }
         };
@@ -206,11 +205,8 @@ impl Watch for IdeWatch {
             .frames
             .iter()
             .map(|f| {
-                let vars: Vec<Json> = f
-                    .vars
-                    .iter()
-                    .map(|v| json!({"name": v.name, "typeName": v.type_name, "valueText": v.value_text}))
-                    .collect();
+                let vars: Vec<Json> =
+                    f.vars.iter().map(|v| json!({"name": v.name, "typeName": v.type_name, "valueText": v.value_text})).collect();
                 json!({"fnName": f.fn_name, "line": f.line, "column": f.column, "vars": vars})
             })
             .collect();

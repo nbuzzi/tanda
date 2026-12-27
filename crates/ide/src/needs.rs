@@ -224,11 +224,15 @@ fn words(kind: Kind, outside: bool, names: &[&str]) -> (String, String) {
         ),
         Kind::Lib if names.is_empty() => (
             "It can call functions of any library of this computer. A library can do everything that you can.".into(),
-            "Puede llamar funciones de cualquier biblioteca de esta computadora. Una biblioteca puede hacer todo lo que podés hacer vos.".into(),
+            "Puede llamar funciones de cualquier biblioteca de esta computadora. Una biblioteca puede hacer todo lo que podés hacer vos."
+                .into(),
         ),
         Kind::Lib => (
             format!("It can call functions of the {} {a}. A library can do everything that you can.", place("library", "libraries")),
-            format!("Puede llamar funciones de {} {b}. Una biblioteca puede hacer todo lo que podés hacer vos.", place("la biblioteca", "las bibliotecas")),
+            format!(
+                "Puede llamar funciones de {} {b}. Una biblioteca puede hacer todo lo que podés hacer vos.",
+                place("la biblioteca", "las bibliotecas")
+            ),
         ),
     }
 }

@@ -1,21 +1,108 @@
-/* The fonts of the brand, for the page around the screen: a shadow root cannot bring its own. Without this file the screen uses those of the system.
-   They are inside of the file, so a content policy needs `font-src data:` and no network. Both are under the SIL Open Font License 1.1. */
+/* Locally bundled UI and code fonts for offline use under strict CSP (`font-src 'self' data:`).
+   Zero external CDN calls. All fonts are under the SIL Open Font License 1.1 or Apache 2.0. */
+
+/* UI variable fonts */
 @font-face {
-  font-family: "Tanda Archivo";
+  font-family: "Tanda Inter";
   font-weight: 100 900;
-  font-stretch: 62% 125%;
   font-display: swap;
-  src: url("../node_modules/@fontsource-variable/archivo/files/archivo-latin-wdth-normal.woff2") format("woff2");
+  src: url("../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2");
 }
 @font-face {
-  font-family: "Tanda Commit Mono";
+  font-family: "Tanda Geist";
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Tanda Figtree";
+  font-weight: 300 900;
+  font-display: swap;
+  src: url("../node_modules/@fontsource-variable/figtree/files/figtree-latin-wght-normal.woff2") format("woff2");
+}
+
+/* Code monospace fonts (400 and 700 weights) */
+@font-face {
+  font-family: "Tanda JetBrains Mono";
   font-weight: 400;
   font-display: swap;
-  src: url("../node_modules/@fontsource/commit-mono/files/commit-mono-latin-400-normal.woff2") format("woff2");
+  src: url("../node_modules/@fontsource/jetbrains-mono/files/jetbrains-mono-latin-400-normal.woff2") format("woff2");
 }
 @font-face {
-  font-family: "Tanda Commit Mono";
+  font-family: "Tanda JetBrains Mono";
   font-weight: 700;
   font-display: swap;
-  src: url("../node_modules/@fontsource/commit-mono/files/commit-mono-latin-700-normal.woff2") format("woff2");
+  src: url("../node_modules/@fontsource/jetbrains-mono/files/jetbrains-mono-latin-700-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Tanda Fira Code";
+  font-weight: 400;
+  font-display: swap;
+  src: url("../node_modules/@fontsource/fira-code/files/fira-code-latin-400-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Tanda Fira Code";
+  font-weight: 700;
+  font-display: swap;
+  src: url("../node_modules/@fontsource/fira-code/files/fira-code-latin-700-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Tanda Geist Mono";
+  font-weight: 400;
+  font-display: swap;
+  src: url("../node_modules/@fontsource/geist-mono/files/geist-mono-latin-400-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Tanda Geist Mono";
+  font-weight: 700;
+  font-display: swap;
+  src: url("../node_modules/@fontsource/geist-mono/files/geist-mono-latin-700-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Tanda IBM Plex Mono";
+  font-weight: 400;
+  font-display: swap;
+  src: url("../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Tanda IBM Plex Mono";
+  font-weight: 700;
+  font-display: swap;
+  src: url("../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-700-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Tanda Source Code Pro";
+  font-weight: 400;
+  font-display: swap;
+  src: url("../node_modules/@fontsource/source-code-pro/files/source-code-pro-latin-400-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Tanda Source Code Pro";
+  font-weight: 700;
+  font-display: swap;
+  src: url("../node_modules/@fontsource/source-code-pro/files/source-code-pro-latin-700-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Tanda Roboto Mono";
+  font-weight: 400;
+  font-display: swap;
+  src: url("../node_modules/@fontsource/roboto-mono/files/roboto-mono-latin-400-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Tanda Roboto Mono";
+  font-weight: 700;
+  font-display: swap;
+  src: url("../node_modules/@fontsource/roboto-mono/files/roboto-mono-latin-700-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Tanda Inconsolata";
+  font-weight: 400;
+  font-display: swap;
+  src: url("../node_modules/@fontsource/inconsolata/files/inconsolata-latin-400-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Tanda Inconsolata";
+  font-weight: 700;
+  font-display: swap;
+  src: url("../node_modules/@fontsource/inconsolata/files/inconsolata-latin-700-normal.woff2") format("woff2");
 }

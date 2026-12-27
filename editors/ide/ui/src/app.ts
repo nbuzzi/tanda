@@ -20,7 +20,22 @@ export class App {
   language: Language = "en";
   t: Words = words.en;
   folder: Folder | null = null;
-  settings: Settings = { language: "en", theme: "dark", textSize: 100, shell: "", runSeconds: 60 };
+  settings: Settings = {
+    language: "en",
+    theme: "dark",
+    textSize: 100,
+    shell: "",
+    runSeconds: 60,
+    uiFont: "Inter",
+    codeFont: "JetBrains Mono",
+    ligatures: true,
+    opacity: 100,
+    blur: false,
+    inlineSuggestions: true,
+    aiProvider: "off",
+    aiModel: "",
+    aiUrl: "",
+  };
   shells: { id: string; name: string }[] = [];
   /** The engine is gone. */
   ended = false;

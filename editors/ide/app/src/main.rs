@@ -20,6 +20,7 @@ use std::time::Duration;
 use tanda_ide::{protocol, Fault, Local, Options, Session};
 use tauri::ipc::Channel;
 use tauri::webview::{NewWindowResponse, WebviewWindowBuilder};
+use tauri::window::{Effect, EffectsBuilder};
 use tauri::{AppHandle, Manager, RunEvent, State, Theme, WebviewUrl, WebviewWindow, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
@@ -258,15 +259,35 @@ fn ready(view: WebviewWindow) {
     }
 }
 
-/// Title and colors of the frame around the page
+/// Title, colors, opacity and backdrop blur of the frame around the page
 #[tauri::command]
-fn dress(view: WebviewWindow, folder: Option<String>, theme: String) {
+fn dress(view: WebviewWindow, folder: Option<String>, theme: String, opacity: Option<u64>, blur: Option<bool>) {
     let _ = view.set_title(&folder.map_or_else(|| "Tanda".into(), |name| format!("{name} - Tanda")));
     let _ = view.set_theme(match theme.as_str() {
         "light" => Some(Theme::Light),
         "dark" => Some(Theme::Dark),
         _ => None,
     });
+    let op = opacity.unwrap_or(100);
+    let want_blur = blur.unwrap_or(false) && op < 100;
+    #[cfg(windows)]
+    {
+        if want_blur {
+            let _ = view.set_effects(EffectsBuilder::new().effect(Effect::Acrylic).build());
+        } else {
+            let _ = view.set_effects(None);
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (want_blur, Effect::Acrylic, EffectsBuilder::new());
+    }
+    if op < 100 {
+        let _ = view.set_background_color(Some((0, 0, 0, 0).into()));
+    } else {
+        let dark = matches!(theme.as_str(), "dark") || (theme == "auto" && view.theme().is_ok_and(|t| t == Theme::Dark));
+        let _ = view.set_background_color(Some(if dark { (0x0d, 0x11, 0x17, 0xff) } else { (0xff, 0xff, 0xff, 0xff) }.into()));
+    }
 }
 
 /// The page heard that the window wants to close, and asks the person if there is something to ask.
@@ -332,6 +353,7 @@ fn make_window(app: &AppHandle) -> tauri::Result<()> {
         .min_inner_size(420.0, 320.0)
         .center()
         .visible(false)
+        .transparent(true)
         .data_directory(window.places.webview.clone())
         // Otherwise text cannot be moved with the mouse on Windows. The page refuses files that are dropped on it.
         .disable_drag_drop_handler()
@@ -344,7 +366,7 @@ fn make_window(app: &AppHandle) -> tauri::Result<()> {
         .build()?;
     let dark = view.theme().is_ok_and(|theme| theme == Theme::Dark);
     // The paper of the screen, for the moment before it is drawn
-    let _ = view.set_background_color(Some(if dark { (0x0f, 0x16, 0x13, 0xff) } else { (0xfb, 0xfd, 0xfb, 0xff) }.into()));
+    let _ = view.set_background_color(Some(if dark { (0x0d, 0x11, 0x17, 0xff) } else { (0xff, 0xff, 0xff, 0xff) }.into()));
     *lock(&window.frame) = Frame::now(&view, None);
     if let Some(frame) = Frame::read(&window.places.window) {
         frame.apply(&view);
