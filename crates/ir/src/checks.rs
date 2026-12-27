@@ -571,12 +571,15 @@ impl<'f> Known<'f> {
             }
             Op::Load(mem, p, n) => {
                 let cell = self.place(*p, *n as i64, *mem);
-                match cell.and_then(|c| here.cell(&c)) {
+                // Pointer loads carry ownership identities for `owner.rs` (e.g. `inherit` on overwrite) and must not be merged.
+                match cell.filter(|_| *mem != Mem::Ptr).and_then(|c| here.cell(&c)) {
                     Some(is) => self.set(first, is),
                     None => {
                         self.set(first, Is::Val(first));
-                        if let Some(cell) = cell {
-                            here.note(cell, Is::Val(first));
+                        if *mem != Mem::Ptr {
+                            if let Some(cell) = cell {
+                                here.note(cell, Is::Val(first));
+                            }
                         }
                         if *mem == Mem::Tag {
                             here.learn(Fact::NotNegative(Is::Val(first)));
@@ -589,10 +592,10 @@ impl<'f> Known<'f> {
                 None if self.outside(*p) => {}
                 None => here.cells.clear(),
                 Some(cell) => {
-                    here.cells.retain(|(other, _)| !other.meets(&cell));
-                    // Only the lower half of a tag is stored.
+                    here.write(&cell);
+                    // Only the lower half of a tag is stored; storing a pointer moves its reference into the block.
                     let is = self.is(*a);
-                    if *mem != Mem::Tag || matches!(is, Is::Int(n) if n >> 32 == 0) {
+                    if *mem != Mem::Ptr && (*mem != Mem::Tag || matches!(is, Is::Int(n) if n >> 32 == 0)) {
                         here.note(cell, is);
                     }
                 }

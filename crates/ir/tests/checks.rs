@@ -157,7 +157,7 @@ fn a_list_that_was_made_the_own_one_stays_it() {
 
 #[test]
 fn what_is_stored_is_known_and_what_it_may_reach_is_not() {
-    let start = format!("{}v15 = load.int v14 + 16|v16 = ult v1, v15|br v16, b3, b4|b4:|trap|b3:|v17 = ult v2, v15|br v17, b5, b4|b5:|", own(10, 0, 1));
+    let start = format!("{}v15 = load.int v14 + 16|v16 = ult v1, v15|br v16, b4, b3|b3:|trap|b4:|v17 = ult v2, v15|br v17, b5, b3|b5:|", own(10, 0, 1));
     let with = |body: &str| after(&format!("{start}{body}|release v14|release v3|v90 = int 0|ret v90, v80"));
     // The other part of an item, whichever item it is, and the length stay as they are.
     let text = with("v20 = item v14, v1, 16 + 32|v21 = item v14, v2, 16 + 32|v22 = load.int v20 + 0|v23 = float 0x0|store.float v21 + 8, v23|v24 = load.int v20 + 0|v25 = load.int v14 + 16|v26 = add v22, v24|v80 = add v26, v25");
