@@ -225,3 +225,47 @@ fn large_functions() {
     let module = parse(&text).unwrap();
     assert_eq!(size(&changed(&module, "large")), size(&module));
 }
+
+#[test]
+fn nested_loop_outer_index_eliminates_ult() {
+    let text = r#"
+export f0
+func f0 "main" (ptr) -> (int, int) {
+b0(v0: ptr):
+  v1 = int 0
+  v2 = int 5
+  jump b1(v1)
+b1(v3: int):
+  v4 = lt v3, v2
+  br v4, b2, b9
+b2:
+  v5 = int 1
+  v6, v7 = add.over v3, v5
+  br v7, b8, b3
+b3:
+  jump b4(v6)
+b4(v8: int):
+  v9 = lt v8, v2
+  br v9, b5, b7
+b5:
+  v10 = ult v3, v2
+  br v10, b6, b8
+b6:
+  v11 = add v8, v5
+  jump b4(v11)
+b7:
+  v12 = add v3, v5
+  jump b1(v12)
+b8 cold:
+  v13 = int 1
+  ret v13, v1
+b9:
+  v14 = int 0
+  ret v14, v1
+}
+"#;
+    let mut module = tanda_ir::parse(text).unwrap();
+    fewer_checks(&mut module);
+    let out = tanda_ir::print(&module);
+    assert!(!out.contains("ult v3"), "outer loop index bounds check should be eliminated:\n{out}");
+}
