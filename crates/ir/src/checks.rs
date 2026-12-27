@@ -339,6 +339,8 @@ struct Known<'f> {
     /// A ptr that comes with a reference, which stays with the values of this function and is never put into memory
     ours: Vec<bool>,
     is: Vec<Is>,
+    /// Block parameters that already widened from a constant to themselves (never narrow back).
+    widened: Vec<bool>,
     /// For each block, what is known on each way out. None when that is never taken.
     goes: Vec<Vec<Option<Here>>>,
     /// What was known at the beginning of each block to which a later one leads
@@ -370,9 +372,10 @@ impl<'f> Known<'f> {
             }
         }
         let is = (0..func.kinds.len() as Val).map(Is::Val).collect();
+        let widened = vec![false; func.kinds.len()];
         let (goes, begins) = (vec![vec![]; func.blocks.len()], vec![None; func.blocks.len()]);
         let ours = ours(func, codes[at]);
-        Known { func, codes, flow, before, place, made, ours, is, goes, begins, seen: BTreeMap::new(), calls: 0, changed: true }
+        Known { func, codes, flow, before, place, made, ours, is, widened, goes, begins, seen: BTreeMap::new(), calls: 0, changed: true }
     }
 
     fn settle(&mut self) -> bool {
@@ -443,7 +446,11 @@ impl<'f> Known<'f> {
             return None;
         }
         // A parameter that gets the same on every way is that.
+        let mut widened_const = false;
         for (i, param) in params.iter().enumerate() {
+            if self.widened[*param as usize] {
+                continue;
+            }
             let mut only = None;
             let mut several = false;
             for (_, _, to) in &from {
@@ -453,7 +460,24 @@ impl<'f> Known<'f> {
                     only = Some(arg);
                 }
             }
-            self.set(*param, if several { Is::Val(*param) } else { only.unwrap_or(Is::Val(*param)) });
+            let next = if several { Is::Val(*param) } else { only.unwrap_or(Is::Val(*param)) };
+            if !matches!(self.is[*param as usize], Is::Val(_)) && next == Is::Val(*param) {
+                self.widened[*param as usize] = true;
+                widened_const = true;
+            }
+            self.set(*param, next);
+        }
+        // When a loop header parameter widens from a constant (e.g. Int(0)) to Val(param),
+        // clear downstream stale facts computed under the constant assumption and never narrow it back.
+        let at = self.place[b as usize];
+        let has_back = from.iter().any(|(p, _, _)| self.place[*p as usize] >= at);
+        if widened_const && has_back && from.iter().any(|(p, _, _)| self.place[*p as usize] < at) {
+            for (k, goes) in self.goes.iter_mut().enumerate() {
+                if self.place[k] >= at {
+                    goes.clear();
+                }
+            }
+            from.retain(|(p, _, _)| self.place[*p as usize] < at);
         }
         let mut all: Option<Here> = None;
         let mut turns = false;
