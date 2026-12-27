@@ -32,7 +32,7 @@ SECONDS = 120  # for one run
 BUILDS = 3  # timed builds of each program, with --from-source
 BUILD_SECONDS = 600  # for one build
 QUIET = 0.10  # other work may use this share of the processors
-SOURCES = {"tanda": "tanda/{}.tanda", "python": "python/{}.py", "node": "node/{}.mjs", "rust": "rust/src/bin/{}.rs", "go": "go/{}/main.go"}
+SOURCES = {"tanda": "tanda/{}.tanda", "tanda-native": "tanda/{}.tanda", "python": "python/{}.py", "node": "node/{}.mjs", "rust": "rust/src/bin/{}.rs", "go": "go/{}/main.go"}
 # Go builds what is here with the Go that is here: it downloads no other version of itself, and the programs need no module.
 GO = {"GOTOOLCHAIN": "local", "GOPROXY": "off", "GOWORK": "off", "GOFLAGS": ""}
 
@@ -280,7 +280,7 @@ class Bench:
         env = {"PATH": os.environ["PATH"], "HOME": str(self.work), "LANG": "C.UTF-8"}
         wall, user, kernel, peak = measured(self.commands["measure"], self.commands[language](name), out, self.data, env, SECONDS)
         text = out.read_text(encoding="utf-8")
-        if language == "tanda":
+        if language in ("tanda", "tanda-native"):
             text = tanda_output(text, name in WRITES)
         got = {"output": text.rstrip("\n")}
         if name in WRITES:
@@ -390,18 +390,20 @@ def measure_all(args, work: Path, native: Path, load: dict):
     commands = {
         "python": lambda name: [sys.executable, str(HERE / "python" / f"{name}.py")],
         "tanda": lambda name: [binary, str(work / "tanda" / (name + args.ending))],
+        "tanda-native": lambda name: [binary, "--native", str(work / "tanda" / (name + args.ending))],
         "node": lambda name: [node, str(HERE / "node" / f"{name}.mjs")],
         "rust": lambda name: [str(native / name)],
         "go": lambda name: [str(HERE / "go/bin" / name)],
         "measure": str(native / "measure"),
     }
-    versions = {"tanda": version(binary, "--version").split()[-1], "python": platform.python_version(), "rust": version("rustc", "--version").split()[1]}
+    tanda_ver = version(binary, "--version").split()[-1]
+    versions = {"tanda": tanda_ver, "tanda-native": tanda_ver, "python": platform.python_version(), "rust": version("rustc", "--version").split()[1]}
     if node:
         versions["node"] = version(node, "--version").lstrip("v")
     if go:
         versions["go"] = version(go, "env", "GOVERSION", **GO).removeprefix("go")
     # The first one gives the expected output, so Python comes first.
-    languages = [k for k in ("python", "tanda", "node", "rust", "go") if k in versions]
+    languages = [k for k in ("python", "tanda", "tanda-native", "node", "rust", "go") if k in versions]
     if args.languages:
         languages = [k for k in languages if k in args.languages.split(",")]
     if "go" in languages:
