@@ -338,7 +338,7 @@ impl Local {
     }
 
     /// Asks for what is not allowed yet, and waits for the answer.
-    fn permit(&self, open: &Open, tag: &str, path: &str, wanted: &[Grant], going: &Going) -> Result<(), Fault> {
+    pub(crate) fn permit(&self, open: &Open, tag: &str, path: &str, wanted: &[Grant], going: &Going) -> Result<(), Fault> {
         if going.stopped() {
             return Err(cancelled(&[]));
         }

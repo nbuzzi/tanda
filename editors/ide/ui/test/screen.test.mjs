@@ -441,6 +441,43 @@ test("formats when the language server can", { skip: skip || noTanda }, async (o
   assert.deepEqual(complaints, []);
 });
 
+test("autocomplete triggers cleanly while typing dot completions with real lsp", { skip: skip || noTanda }, async () => {
+  const { page, run, complaints } = await browser.open({ files: { "a.tanda": 'let x = "hi";\n' }, trusted: true, server: true });
+  await run(`await screen.open({ path: "a.tanda" }); screen.focus()`);
+  await page.waitForTimeout(300);
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("x.");
+  await page.locator(".cm-tooltip-autocomplete").waitFor({ timeout: 5000 });
+  await page.locator(".cm-tooltip-autocomplete .cm-completionKind").first().waitFor({ timeout: 5000 });
+  const options = await page.getByRole("option").allTextContents();
+  assert.ok(options.some((text) => text.includes("len") || text.includes("upper") || text.includes("trim")), `expected string method completion, got: ${options.slice(0, 10)}`);
+  assert.deepEqual(complaints, []);
+});
+
+test("defaults to dark and English with 1-click theme and language toggles and breakpoint gutter", { skip }, async () => {
+  const { page, run, complaints } = await browser.open({ files: { "a.tanda": "let a = 1;\nlet b = 2;\nb\n" }, trusted: true });
+  // Defaults
+  const theme = await run(`return document.querySelector(".tanda-ide").dataset.theme`);
+  assert.equal(theme, "dark");
+  const lang = await run(`return document.querySelector(".tanda-ide").shadowRoot.querySelector(".frame").lang`);
+  assert.equal(lang, "en");
+  // Toggle light mode with 1 click
+  await page.locator('[data-key="theme-toggle"]').click();
+  await until(page, `document.querySelector(".tanda-ide").dataset.theme === "light"`);
+  // Toggle ES/EN with 1 click
+  await page.locator('[data-key="lang-toggle"]').click();
+  await until(page, `document.querySelector(".tanda-ide").shadowRoot.querySelector(".frame").lang === "es"`);
+  await page.locator('[data-key="lang-toggle"]').click();
+  await until(page, `document.querySelector(".tanda-ide").shadowRoot.querySelector(".frame").lang === "en"`);
+  // Toggle breakpoint in gutter and see it in Debug tab
+  await run(`await screen.open({ path: "a.tanda" }); screen.focus()`);
+  await page.locator(".cm-bp-gutter .cm-gutterElement").first().click();
+  await page.locator(".cm-bp-gutter .bp-dot").first().waitFor();
+  await page.keyboard.press("Alt+8");
+  await sees(page, "a.tanda:1");
+  assert.deepEqual(complaints, []);
+});
+
 const axe = readFileSync(fileURLToPath(new URL("../node_modules/axe-core/axe.min.js", import.meta.url)), "utf8");
 for (const [language, dark, width, textSize] of /** @type {["en" | "es", boolean, number, number][]} */ ([["en", false, 1200, 100], ["es", true, 1200, 100], ["es", false, 700, 150], ["en", true, 700, 100]])) {
   test(`accessible: ${language}, ${dark ? "dark" : "light"}, ${width} px, text ${textSize} %`, { skip }, async () => {

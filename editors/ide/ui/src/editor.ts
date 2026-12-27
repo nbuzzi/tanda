@@ -10,6 +10,8 @@ import {
   drawSelection,
   dropCursor,
   EditorView,
+  gutter,
+  GutterMarker,
   highlightActiveLine,
   highlightActiveLineGutter,
   highlightSpecialChars,
@@ -98,6 +100,60 @@ export function showTests(app: App, doc: Doc, tests: Tested[] | null) {
   app.docs.change(doc, { effects: setTests.of(tests) });
 }
 
+// ---- Breakpoints and paused debug line
+
+const setBpEffect = StateEffect.define<number[]>();
+const setDebugLineEffect = StateEffect.define<number | null>();
+
+class BpMarker extends GutterMarker {
+  toDOM() {
+    return h("span", { class: "bp-dot", "aria-hidden": "true" });
+  }
+}
+const bpMarker = new BpMarker();
+
+const bpField = (initial: number[]) =>
+  StateField.define<RangeSet<GutterMarker>>({
+    create(state) {
+      const marks = initial
+        .filter((line) => line >= 1 && line <= state.doc.lines)
+        .map((line) => bpMarker.range(state.doc.line(line).from));
+      return RangeSet.of(marks, true);
+    },
+    update(set, tr) {
+      set = set.map(tr.changes);
+      for (const effect of tr.effects) {
+        if (!effect.is(setBpEffect)) continue;
+        const marks = effect.value
+          .filter((line) => line >= 1 && line <= tr.state.doc.lines)
+          .map((line) => bpMarker.range(tr.state.doc.line(line).from));
+        set = RangeSet.of(marks, true);
+      }
+      return set;
+    },
+  });
+
+const debugLineField = StateField.define<number | null>({
+  create: () => null,
+  update(value, tr) {
+    for (const effect of tr.effects) if (effect.is(setDebugLineEffect)) return effect.value;
+    return value;
+  },
+  provide: (field) =>
+    EditorView.decorations.compute([field], (state) => {
+      const line = state.field(field);
+      if (line === null || line < 1 || line > state.doc.lines) return Decoration.none;
+      return Decoration.set([Decoration.line({ class: "debug-line" }).range(state.doc.line(line).from)]);
+    }),
+});
+
+export function setBreakpoints(app: App, doc: Doc, lines: number[]) {
+  app.docs.change(doc, { effects: setBpEffect.of(lines) });
+}
+export function setDebugLine(app: App, doc: Doc, line: number | null) {
+  app.docs.change(doc, { effects: setDebugLineEffect.of(line) });
+}
+
 // ---- Help: one tooltip that was asked for, and the arguments of a call
 
 type Help = { at: number; make: () => HTMLElement } | null;
@@ -122,10 +178,9 @@ const signature = helpField(setSignature, true);
 
 const words = (contents: any): string => (typeof contents === "string" ? contents : Array.isArray(contents) ? contents.map(words).join("\n\n") : (contents?.value ?? ""));
 
-async function hoverAt(app: App, doc: Doc, at: number) {
+async function hoverAt(app: App, doc: Doc, at: number, text: Text = doc.state.doc) {
   if (!app.server.has(doc, "hover")) return null;
-  const text = doc.state.doc;
-  const answer = await app.server.request<any>(doc, "hover", { position: place(text, at) }).catch(() => null);
+  const answer = await app.server.request<any>(doc, "hover", { position: place(text, at) }, text).catch(() => null);
   const say = answer && words(answer.contents);
   if (!say) return null;
   const [from, to] = answer.range ? [offset(text, answer.range.start), offset(text, answer.range.end)] : [at, at];
@@ -135,7 +190,7 @@ async function hoverAt(app: App, doc: Doc, at: number) {
 const signatures = (app: App, doc: Doc) => async (view: EditorView) => {
   const { doc: text, selection } = view.state;
   const at = selection.main.head;
-  const answer = await app.server.request<any>(doc, "signatureHelp", { position: place(text, at) }).catch(() => undefined);
+  const answer = await app.server.request<any>(doc, "signatureHelp", { position: place(text, at) }, text).catch(() => undefined);
   if (answer === undefined || view.state.doc !== text) return;
   const one = answer?.signatures?.[answer.activeSignature ?? 0];
   if (!one && !view.state.field(signature, false)) return;
@@ -147,6 +202,28 @@ const signatures = (app: App, doc: Doc) => async (view: EditorView) => {
 
 // ---- Completion
 
+const completionKindLabel: Record<number, string> = {
+  1: "txt",
+  2: "method",
+  3: "fn",
+  4: "ctor",
+  5: "field",
+  6: "var",
+  7: "type",
+  8: "iface",
+  9: "mod",
+  10: "prop",
+  11: "unit",
+  12: "val",
+  13: "enum",
+  14: "kw",
+  15: "snip",
+  20: "member",
+  21: "const",
+  22: "struct",
+  25: "tparam",
+};
+
 /** From the form of the server to the one of the editor: `f($1)$0` */
 const template = (text: string) =>
   text.replace(/\\(.)|\$\{(\d+)(?::([^}]*))?\}|\$(\d+)|[{}]/g, (all, escaped, a, label, b) =>
@@ -155,22 +232,40 @@ const template = (text: string) =>
 const complete =
   (app: App, doc: Doc): CompletionSource =>
   async (context) => {
-    const { from } = context.matchBefore(/\w*/) ?? { from: context.pos };
-    const before = context.state.sliceDoc(from - 1, from);
-    const sign = from === context.pos && /[.:]/.test(before) ? before : undefined;
-    if (!context.explicit && from === context.pos && !sign) return null;
-    if (!app.server.has(doc, "completion") || context.state.doc !== doc.state.doc) return null;
-    const position = place(context.state.doc, context.pos);
+    const line = context.state.doc.lineAt(context.pos);
+    const lineBefore = context.state.sliceDoc(line.from, context.pos);
+    const word = context.matchBefore(/\w*/);
+    const from = word ? word.from : context.pos;
+    const before1 = context.state.sliceDoc(Math.max(0, from - 1), from);
+    const before2 = context.state.sliceDoc(Math.max(0, from - 2), from);
+    const dot = before1 === "." && before2 !== "..";
+    const colon = before2 === "::";
+    const afterNeeds = /\bneeds\s+\w*$/.test(lineBefore);
+    const inStruct = /\b[A-Z]\w*\s*\{[^}]*$/.test(lineBefore) && /[{,]\s*\w*$/.test(lineBefore);
+    const hasWord = from < context.pos;
+    const sign = colon ? ":" : dot ? "." : undefined;
+    if (!context.explicit && !hasWord && !dot && !colon && !afterNeeds && !inStruct) return null;
+    if (!app.server.has(doc, "completion")) return null;
+    const snapshot = context.state.doc;
+    const position = place(snapshot, context.pos);
     const answer = await app.server
-      .request<any>(doc, "completion", { position, context: sign ? { triggerKind: 2, triggerCharacter: sign } : { triggerKind: 1 } })
+      .request<any>(
+        doc,
+        "completion",
+        { position, context: sign ? { triggerKind: 2, triggerCharacter: sign } : { triggerKind: 1 } },
+        snapshot,
+      )
       .catch(() => null);
+    if (context.aborted) return null;
     const items: any[] = (Array.isArray(answer) ? answer : (answer?.items ?? [])).slice();
-    if (!items.length || context.aborted) return null;
+    if (!items.length) return null;
     items.sort((a, b) => ((a.sortText ?? a.label) < (b.sortText ?? b.label) ? -1 : 1));
     const options = items.map((item, i): Completion => {
       const text: string = item.textEdit?.newText ?? item.insertText ?? item.label;
+      const kind = completionKindLabel[item.kind] ?? "";
       return {
         label: item.label,
+        type: kind || undefined,
         detail: item.detail?.startsWith(item.label) ? item.detail.slice(item.label.length) : item.detail,
         boost: Math.max(-99, 99 - i),
         info: item.documentation ? () => rich(words(item.documentation)) : undefined,
@@ -203,7 +298,7 @@ const watch = (app: App, doc: Doc) => {
     const look = later(180, async () => {
       if (!app.server.has(doc, "documentHighlight")) return;
       const { doc: text, selection } = view.state;
-      const found = await app.server.request<any[]>(doc, "documentHighlight", { position: place(text, selection.main.head) }).catch(() => null);
+      const found = await app.server.request<any[]>(doc, "documentHighlight", { position: place(text, selection.main.head) }, text).catch(() => null);
       if (found && view.state.doc === text && app.docs.doc === doc) view.dispatch({ effects: setUses.of(found.length > 1 ? found.map(({ range }) => range) : []) });
     });
     return {
@@ -235,7 +330,42 @@ const own = (app: App, doc: Doc): Extension => {
     reads ? EditorView.lineWrapping : [],
     isTanda(doc.path)
       ? [
-          autocompletion({ override: [complete(app, doc)], icons: false, tooltipClass: () => "completion" }),
+          bpField(app.debug.linesOf(doc.path)),
+          debugLineField,
+          gutter({
+            class: "cm-bp-gutter",
+            markers: (view) => {
+              const field = bpField(app.debug.linesOf(doc.path));
+              // Look up the installed bpField via state.facet/iteration isn't direct, so build directly from app.debug.
+              void field;
+              const marks = app.debug
+                .linesOf(doc.path)
+                .filter((line) => line >= 1 && line <= view.state.doc.lines)
+                .map((line) => bpMarker.range(view.state.doc.line(line).from));
+              return RangeSet.of(marks, true);
+            },
+            domEventHandlers: {
+              mousedown(view, line) {
+                const lineNum = view.state.doc.lineAt(line.from).number;
+                app.debug.toggleBreakpoint(doc.path, lineNum);
+                return true;
+              },
+            },
+          }),
+          autocompletion({
+            override: [complete(app, doc)],
+            icons: false,
+            tooltipClass: () => "completion",
+            addToOptions: [
+              {
+                render: (completion) => {
+                  if (!completion.type) return null;
+                  return h("span", { class: `cm-completionKind cm-kind-${completion.type}`, "aria-hidden": "true" }, completion.type);
+                },
+                position: 20,
+              },
+            ],
+          }),
           lintGutter(),
           testField(app),
           help,
@@ -309,11 +439,13 @@ export function makeState(app: App, doc: Doc, text: Text) {
       kind.of(own(app, doc)),
       Prec.high(keymap.of([{ key: "Escape", run: (view) => view.state.field(help, false) || view.state.field(signature, false) ? (view.dispatch({ effects: [setHelp.of(null), setSignature.of(null)] }), true) : false }])),
       keymap.of([...closeBracketsKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap, ...completionKeymap, ...defaultKeymap, indentWithTab]),
-      EditorView.updateListener.of((update) => {
-        // A view that is hidden still tells that it lost the focus, with a text that may be old.
-        if (app.docs.doc === doc) app.docs.took(doc, update.state);
-        if (update.selectionSet || update.focusChanged) app.draw();
-      }),
+      Prec.highest(
+        EditorView.updateListener.of((update) => {
+          // A view that is hidden still tells that it lost the focus, with a text that may be old.
+          if (app.docs.doc === doc) app.docs.took(doc, update.state);
+          if (update.selectionSet || update.focusChanged) app.draw();
+        }),
+      ),
     ],
   });
 }

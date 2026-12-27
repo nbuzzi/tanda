@@ -2,6 +2,7 @@
 mod args;
 #[cfg(windows)]
 mod closing;
+mod dap;
 mod fix;
 mod mcp;
 mod output;
@@ -74,6 +75,7 @@ fn start(command: Command, mut set: Settings) -> Result<i32, Stop> {
         Command::Test(from) => return test(&from, &set),
         Command::Undo => return undo(&set),
         Command::Lsp => return tanda_lsp::serve(std::io::stdin(), std::io::stdout()).map_err(|e| Stop(1, e.to_string())),
+        Command::Dap(file) => return dap::serve(std::io::stdin(), std::io::stdout(), file, &set).map(|()| 0).map_err(|e| Stop(1, e)),
         Command::IdeServer => {
             tanda_ide::keep_pipes();
             let engine = Arc::new(std::sync::OnceLock::<tanda_ide::Local>::new());

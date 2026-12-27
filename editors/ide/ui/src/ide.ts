@@ -6,9 +6,10 @@ import xterm from "@xterm/xterm/css/xterm.css" with { type: "text" };
 import { App } from "./app.ts";
 import { Changes } from "./changes.ts";
 import { Commands } from "./commands.ts";
+import { Debugger } from "./debug.ts";
 import { Docs, type Tab } from "./docs.ts";
 import { arrows, fill, h, icon, isTanda, mark, nameOf } from "./dom.ts";
-import { rename, showMistakes } from "./editor.ts";
+import { format, rename, showMistakes } from "./editor.ts";
 import type { Folder, Mount } from "./host";
 import css from "./ide.css" with { type: "text" };
 import { languageOf } from "./languages.ts";
@@ -43,6 +44,7 @@ export const mount: Mount = (element, host, options = {}) => {
   app.docs = new Docs(app);
   app.server = new Server(app);
   app.programs = new Programs(app);
+  app.debug = new Debugger(app);
   app.changes = new Changes(app);
   app.side = new Side(app);
   app.panel = new Panel(app);
@@ -151,6 +153,10 @@ export const mount: Mount = (element, host, options = {}) => {
     const { folder, programs } = app;
     top.setAttribute("aria-label", t().commands);
     const program = ["plan", "run", "test"].filter((what) => app.can(`program.${what}`));
+    const canDebug = app.can("debug.start");
+    const canFormat = Boolean(docs.doc && server.has(docs.doc, "documentFormatting"));
+    const isDark = app.settings.theme === "dark" || (app.settings.theme === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
+    const { debug } = app;
     fill(
       top,
       folder ? h("button", { class: "bare", "data-key": "side", "data-tour": side.open && !small() ? null : "tree", "aria-label": t().sidebar, title: `${t().showSidebar} (${commands.keysOf("side")})`, "aria-expanded": String(side.open), on: { click: () => commands.toggleSide() } }, icon("side")) : null,
@@ -158,20 +164,58 @@ export const mount: Mount = (element, host, options = {}) => {
       folder && app.can("files.list")
         ? h("button", { class: "goto", "data-key": "goto", "data-tour": "goto", title: `${t().goTo} (${commands.keysOf("goto")})`, on: { click: () => commands.find("") } }, icon("search"), h("span", {}, t().goTo), h("kbd", {}, commands.keysOf("goto")))
         : h("button", { class: "goto", "data-key": "goto", "data-tour": "goto", on: { click: () => commands.find(">") } }, icon("search"), h("span", {}, t().allCommands), h("kbd", {}, commands.keysOf("commands"))),
-      folder && program.length
+      folder && (program.length || canDebug)
         ? h(
             "div",
             { class: "programs", role: "group", "aria-label": t().runActions },
-            program.includes("test") ? button("test", t().tests, "test") : null,
-            program.includes("plan") ? button("plan", t().plan, "changes") : null,
-            program.includes("run")
+            canFormat ? h("button", { class: "bare", "data-key": "format", "aria-label": t().format, title: `${t().format} (${commands.keysOf("format") || "Shift+Alt+F"})`, on: { click: () => docs.doc && void format(app, docs.doc) } }, icon("format")) : null,
+            program.includes("test") && !debug.running ? button("test", t().tests, "test") : null,
+            program.includes("plan") && !debug.running ? button("plan", t().plan, "changes") : null,
+            canDebug && debug.paused
+              ? h(
+                  "div",
+                  { class: "debug-bar" },
+                  h("button", { class: "button small main", "data-key": "dbg-continue", title: `${t().continueRun} (F5)`, on: { click: () => void debug.resume("continue") } }, icon("run"), h("span", {}, t().continueRun)),
+                  h("button", { class: "bare", "data-key": "dbg-over", "aria-label": t().stepOver, title: `${t().stepOver} (F10)`, on: { click: () => void debug.resume("stepOver") } }, icon("stepOver")),
+                  h("button", { class: "bare", "data-key": "dbg-in", "aria-label": t().stepIn, title: `${t().stepIn} (F11)`, on: { click: () => void debug.resume("stepIn") } }, icon("stepIn")),
+                  h("button", { class: "bare", "data-key": "dbg-out", "aria-label": t().stepOut, title: `${t().stepOut} (Shift+F11)`, on: { click: () => void debug.resume("stepOut") } }, icon("stepOut")),
+                  h("button", { class: "bare", "data-key": "dbg-stop", "aria-label": t().stop, title: `${t().stop} (Shift+F5)`, on: { click: () => void debug.stop() } }, icon("stop")),
+                )
+              : canDebug && debug.running
+                ? h("button", { class: "button main", "data-key": "dbg-stop", on: { click: () => void debug.stop() } }, icon("stop"), h("span", {}, t().stop))
+                : canDebug
+                  ? button("debug", t().debug, "debug")
+                  : null,
+            program.includes("run") && !debug.running
               ? programs.job
                 ? h("button", { class: "button main", "data-key": "run", on: { click: () => programs.stop() } }, icon("stop"), h("span", {}, t().stop))
                 : button("run", t().run, "run", "main")
               : null,
           )
         : null,
-      h("button", { class: "bare", "data-key": "more", "aria-label": t().moreActions, title: t().moreActions, "aria-haspopup": "menu", on: { click: (event) => layers.menu(event.currentTarget as HTMLElement, t().moreActions, [commands.items("commands"), commands.items("new", "save", "saveAll"), commands.items("undo", "newTerminal"), commands.items("side", "panel"), commands.items("tour", "welcome", "settings")]) } }, icon("more")),
+      h(
+        "button",
+        {
+          class: "lang-toggle",
+          "data-key": "lang-toggle",
+          "aria-label": `${app.language === "es" ? "ES" : "EN"} — ${t().switchLanguage}`,
+          title: t().switchLanguage,
+          on: { click: () => commands.toggleLanguage() },
+        },
+        app.language === "es" ? "ES" : "EN",
+      ),
+      h(
+        "button",
+        {
+          class: "bare theme-toggle",
+          "data-key": "theme-toggle",
+          "aria-label": isDark ? t().switchToLight : t().switchToDark,
+          title: isDark ? t().switchToLight : t().switchToDark,
+          on: { click: () => commands.toggleTheme() },
+        },
+        icon(isDark ? "sun" : "moon"),
+      ),
+      h("button", { class: "bare", "data-key": "more", "aria-label": t().moreActions, title: t().moreActions, "aria-haspopup": "menu", on: { click: (event) => layers.menu(event.currentTarget as HTMLElement, t().moreActions, [commands.items("commands"), commands.items("new", "save", "saveAll"), commands.items("format", "undo", "newTerminal"), commands.items("side", "panel"), commands.items("tour", "welcome", "settings")]) } }, icon("more")),
     );
   }
 
@@ -318,6 +362,20 @@ export const mount: Mount = (element, host, options = {}) => {
     if (side.open) queueMicrotask(() => queueMicrotask(() => side.focus()));
     else if (inside) docs.focus();
   };
+  commands.toggleTheme = () => {
+    const isDark = app.settings.theme === "dark" || (app.settings.theme === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
+    const next = isDark ? "light" : "dark";
+    app.settings = { ...app.settings, theme: next };
+    app.draw();
+    restyle();
+    if (app.can("settings.set")) void host.settings.set({ settings: { theme: next } }).catch(() => {});
+  };
+  commands.toggleLanguage = () => {
+    const next = app.language === "es" ? "en" : "es";
+    app.settings = { ...app.settings, language: next };
+    void app.setLanguage();
+    if (app.can("settings.set")) void host.settings.set({ settings: { language: next } }).catch(() => {});
+  };
   commands.leaveSide = () => {
     if (!small()) return;
     side.open = false;
@@ -381,15 +439,58 @@ export const mount: Mount = (element, host, options = {}) => {
     void app.setLanguage();
     queueMicrotask(() => queueMicrotask(restyle));
   });
+  const sessionKey = (id: string) => `tanda-ide:session:${id}`;
+  const saveSession = (id: string) => {
+    try {
+      const openPaths = docs.all.map((d) => d.path);
+      const cursors: Record<string, [number, number]> = {};
+      for (const d of docs.all) {
+        const head = d.state.selection.main.head;
+        const line = d.state.doc.lineAt(head);
+        cursors[d.path] = [line.number, head - line.from + 1];
+      }
+      const active = docs.doc?.path ?? null;
+      localStorage.setItem(sessionKey(id), JSON.stringify({ openPaths, active, cursors }));
+    } catch {
+      // Storage may be unavailable under strict sandboxes.
+    }
+  };
+  const restoreSession = async (id: string) => {
+    let saved: { openPaths?: string[]; active?: string | null; cursors?: Record<string, [number, number]> } | null = null;
+    try {
+      const raw = localStorage.getItem(sessionKey(id));
+      if (raw) saved = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (!saved?.openPaths?.length) return;
+    for (const path of saved.openPaths) {
+      if (app.disposed || app.folder?.id !== id) return;
+      if (docs.find(path)) continue;
+      const cur = saved.cursors?.[path];
+      await docs.open(path, cur ? { line: cur[0], column: cur[1] } : undefined, false).catch(() => {});
+    }
+    if (saved.active) {
+      const active = docs.find(saved.active);
+      if (active) docs.show(docs.tabs.find((t) => t.kind === "file" && t.doc === active) ?? { kind: "file", doc: active }, false);
+    }
+  };
+  app.onEnd(() => {
+    if (app.folder) saveSession(app.folder.id);
+  });
+
   async function enter(folder: Folder | null) {
-    const other = folder?.id !== app.folder?.id;
+    const prev = app.folder?.id;
+    const other = folder?.id !== prev;
     const lost = app.folder?.trusted && !folder?.trusted;
+    if (other && prev) saveSession(prev);
     app.folder = folder;
     if (other || lost) app.terminals.clear();
     if (other) {
       server.forget();
       docs.clear();
       app.programs.clear();
+      app.debug.clear();
       changes.clear();
       side.reset();
       panel.clear();
@@ -397,6 +498,7 @@ export const mount: Mount = (element, host, options = {}) => {
       if (folder && app.folder === folder) {
         void server.start();
         await docs.restore().catch((error) => app.fail(error));
+        await restoreSession(folder.id);
       } else void welcome.read();
     }
     app.draw();

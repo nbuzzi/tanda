@@ -150,6 +150,9 @@ class Tree {
       folder && app.can("files.create")
         ? h("button", { class: "bare", "aria-label": t.newFile, title: t.newFile, "data-key": "new-file", on: { click: () => void this.make("file") } }, icon("plus"))
         : null,
+      folder && app.can("files.create")
+        ? h("button", { class: "bare", "aria-label": t.newFolder, title: t.newFolder, "data-key": "new-folder", on: { click: () => void this.make("folder") } }, icon("folderPlus"))
+        : null,
       folder && app.can("files.list")
         ? h("button", { class: "bare", "aria-label": t.moreActions, title: t.moreActions, "data-key": "more", on: { click: (event) => this.menu(this.at === null ? null : this.entry(this.at), event.currentTarget as HTMLElement) } }, icon("more"))
         : null,

@@ -7,7 +7,7 @@ import type { Result } from "./programs.ts";
 import { colors } from "./languages.ts";
 import { painted } from "./rich.ts";
 
-export type Part = "result" | "problems" | "tests" | "terminal";
+export type Part = "result" | "problems" | "tests" | "debug" | "terminal";
 
 export class Panel {
   readonly element = h("div", { class: "panel", role: "region" });
@@ -21,6 +21,7 @@ export class Panel {
   private readonly printed = h("pre", { class: "printed" });
   private readonly problems = h("div", { class: "problems" });
   private readonly tests = h("div", { class: "tests" });
+  private readonly debugView = h("div", { class: "debug-view" });
   private drawn: Result | null = null;
   private last = "";
 
@@ -66,6 +67,7 @@ export class Panel {
       ["result", t.result, 0, app.can("program.run") || app.can("program.plan")],
       ["problems", t.problems, wrong, app.can("language.start")],
       ["tests", t.testsTab, bad, app.can("program.test")],
+      ["debug", t.debugTab, app.debug.allBreakpoints().length, app.can("debug.start")],
       ["terminal", t.terminal, 0, app.can("terminal.open") || this.part === "terminal"],
     ];
     const there = parts.filter(([, , , yes]) => yes);
@@ -99,11 +101,12 @@ export class Panel {
     this.body.setAttribute("aria-labelledby", `panel-${this.part}`);
     this.body.classList.toggle("bare-body", this.part === "terminal");
     if (!this.open) return;
-    const now = { result: this.result, problems: this.problems, tests: this.tests, terminal: app.terminals.element }[this.part];
+    const now = { result: this.result, problems: this.problems, tests: this.tests, debug: this.debugView, terminal: app.terminals.element }[this.part];
     if (this.body.firstChild !== now) this.body.replaceChildren(now);
     if (this.part === "result") this.drawResult();
     if (this.part === "problems") this.drawProblems();
     if (this.part === "tests") this.drawTests();
+    if (this.part === "debug") this.drawDebug();
   }
 
   // ---- Result
@@ -251,6 +254,123 @@ export class Panel {
             test.problem ? this.problem(tests.path, test.problem) : null,
             test.printed ? h("pre", { class: "printed" }, test.printed) : null,
           ),
+        ),
+      ),
+    );
+  }
+
+  // ---- Debug
+
+  private drawDebug() {
+    const { app } = this;
+    const { t, debug } = app;
+    const frame = debug.frames[debug.selectedFrame];
+    const bps = debug.allBreakpoints();
+    const state = debug.paused
+      ? t.pausedAt(debug.activeLine ?? 1)
+      : debug.running
+        ? t.debugRunning(nameOf(debug.activePath ?? ""))
+        : debug.lastEnded
+          ? (debug.lastEnded.ok ? t.debugEndedOk : t.debugEndedFail)(nameOf(debug.lastEnded.path))
+          : t.debugEmpty;
+    fill(
+      this.debugView,
+      h(
+        "div",
+        { class: "debug-status" },
+        debug.paused ? icon("debug") : debug.running ? h("span", { class: "spin", "aria-hidden": "true" }) : null,
+        h("strong", {}, state),
+        debug.paused
+          ? h(
+              "div",
+              { class: "debug-bar" },
+              h("button", { class: "button small main", "data-key": "dbg-continue", on: { click: () => void debug.resume("continue") } }, icon("run"), t.continueRun),
+              h("button", { class: "button small", "data-key": "dbg-over", on: { click: () => void debug.resume("stepOver") } }, icon("stepOver"), t.stepOver),
+              h("button", { class: "button small", "data-key": "dbg-in", on: { click: () => void debug.resume("stepIn") } }, icon("stepIn"), t.stepIn),
+              h("button", { class: "button small", "data-key": "dbg-out", on: { click: () => void debug.resume("stepOut") } }, icon("stepOut"), t.stepOut),
+              h("button", { class: "button small danger", "data-key": "dbg-stop", on: { click: () => void debug.stop() } }, icon("stop"), t.stop),
+            )
+          : debug.running
+            ? h("button", { class: "button small danger", "data-key": "dbg-stop", on: { click: () => void debug.stop() } }, icon("stop"), t.stop)
+            : null,
+      ),
+      h(
+        "div",
+        { class: "debug-columns" },
+        h(
+          "section",
+          { "aria-label": t.callStack },
+          h("h3", {}, t.callStack),
+          debug.frames.length
+            ? h(
+                "ul",
+                { class: "debug-list" },
+                ...debug.frames.map((f, i) =>
+                  h(
+                    "li",
+                    {},
+                    h(
+                      "button",
+                      {
+                        class: i === debug.selectedFrame ? "now" : "",
+                        "data-key": `frame-${i}`,
+                        on: { click: () => debug.selectFrame(i) },
+                      },
+                      h("span", { class: "code" }, f.fnName),
+                      h("small", {}, t.goToLine(f.line)),
+                    ),
+                  ),
+                ),
+              )
+            : h("p", { class: "soft" }, "—"),
+        ),
+        h(
+          "section",
+          { "aria-label": t.variables },
+          h("h3", {}, t.variables),
+          frame?.vars.length
+            ? h(
+                "ul",
+                { class: "debug-vars" },
+                ...frame.vars.map((v) =>
+                  h(
+                    "li",
+                    {},
+                    h("span", { class: "code var-name" }, v.name),
+                    h("span", { class: "code var-type" }, v.typeName),
+                    h("span", { class: "code var-val" }, v.valueText),
+                  ),
+                ),
+              )
+            : h("p", { class: "soft" }, t.noVariables),
+        ),
+        h(
+          "section",
+          { "aria-label": t.breakpoints },
+          h("h3", {}, t.breakpoints),
+          bps.length
+            ? h(
+                "ul",
+                { class: "debug-list" },
+                ...bps.map(({ path, line }) =>
+                  h(
+                    "li",
+                    { class: "bp-row" },
+                    h(
+                      "button",
+                      { "data-key": `bp-${path}-${line}`, on: { click: () => void app.docs.visit(path, { line }) } },
+                      h("span", { class: "bp-dot", "aria-hidden": "true" }),
+                      h("span", { class: "code" }, `${nameOf(path)}:${line}`),
+                    ),
+                    h(
+                      "button",
+                      { class: "bare", "aria-label": `${t.remove} ${path}:${line}`, on: { click: () => debug.removeBreakpoint(path, line) } },
+                      icon("close"),
+                    ),
+                  ),
+                ),
+              )
+            : h("p", { class: "soft" }, t.noBreakpoints),
         ),
       ),
     );

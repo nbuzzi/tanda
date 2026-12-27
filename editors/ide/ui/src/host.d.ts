@@ -224,6 +224,51 @@ export interface ProgramCalls {
   undo: Call<Nothing, { changes: Change[] }>;
 }
 
+// ---- Debugger
+
+export interface DebugVar {
+  name: string;
+  typeName: string;
+  valueText: string;
+}
+
+export interface DebugFrame {
+  fnName: string;
+  line: number;
+  column: number;
+  vars: DebugVar[];
+}
+
+export interface DebugStopped {
+  tag: Tag;
+  path: Path;
+  line: number;
+  column: number;
+  depth: number;
+  reason: "breakpoint" | "step" | string;
+  frames: DebugFrame[];
+}
+
+export interface DebugEnded {
+  tag: Tag;
+  path: Path;
+  ok: boolean;
+  value: string;
+  printed: string;
+  problems: Problem[];
+  milliseconds: number;
+}
+
+export interface DebugCalls {
+  start: Call<{ tag: Tag; path: Path; text: string; breakpoints: number[] }, { ok: boolean; tag?: Tag; problems?: Problem[] }>;
+  breakpoints: Call<{ path?: Path; lines: number[] }, { lines: number[] }>;
+  continue: Call<Nothing, { ok: boolean }>;
+  stepOver: Call<Nothing, { ok: boolean }>;
+  stepIn: Call<Nothing, { ok: boolean }>;
+  stepOut: Call<Nothing, { ok: boolean }>;
+  stop: Call<Nothing, { ok: boolean }>;
+}
+
 // ---- Permissions and trust
 
 export interface Permission {
@@ -351,6 +396,8 @@ export interface HostEvents {
   "search.found": { tag: Tag; found: Found[] };
   "program.printed": { tag: Tag; lines: string[] };
   "program.tested": { tag: Tag; test: Tested };
+  "debug.stopped": DebugStopped;
+  "debug.ended": DebugEnded;
   "permissions.asked": Question;
   /** The question is over without an answer: the call was cancelled or the folder closed. */
   "permissions.closed": { tag: Tag };
@@ -382,6 +429,7 @@ export interface Host {
   drafts: DraftCalls;
   search: SearchCalls;
   program: ProgramCalls;
+  debug: DebugCalls;
   permissions: PermissionCalls;
   trust: TrustCalls;
   language: LanguageCalls;

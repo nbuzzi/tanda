@@ -73,6 +73,14 @@ const icons = {
   panel: "M2 2.500h12v11H2zM2 9.500h12",
   side: "M2 2.500h12v11H2zM6 2.500v11",
   reload: "M13 8a5 5 0 11-1.500-3.600M13 2v3h-3",
+  debug: "M5 3.5l7.5 4.5L5 12.5zM3 5v6M13 5v6",
+  stepOver: "M3.5 9a4.5 4.5 0 019 0M10.5 6.5l2 2.5-2.5 1.5M8 13h.01",
+  stepIn: "M8 2.5v8M5 8l3 3 3-3M4 13.5h8",
+  stepOut: "M8 12.5v-8M5 7l3-3 3 3M4 13.5h8",
+  sun: "M8 5a3 3 0 100 6 3 3 0 000-6zM8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1",
+  moon: "M12.5 9.8A5 5 0 016.2 3.5a5.5 5.5 0 106.3 6.3z",
+  folderPlus: "M1.8 3.5h4.4l1.4 1.8h6.6v7.4H1.8zM8 7v3.6M6.2 8.8h3.6",
+  format: "M2.5 3.5h11M2.5 6.8h7M2.5 10.1h11M2.5 13.4h6",
 } as const;
 export type Icon = keyof typeof icons;
 export const icon = (name: Icon) => svg("0 0 16 16", [icons[name]], `icon icon-${name}`);

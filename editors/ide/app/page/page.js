@@ -8,7 +8,7 @@ const element = /** @type {HTMLElement} */ (document.querySelector("#ide"));
 const system = navigator.language.startsWith("es") ? "es" : "en";
 /** @typedef {import("../../ui/src/host").Settings} Settings */
 /** @type {Pick<Settings, "language" | "theme">} */
-let settings = { language: "auto", theme: "auto" };
+let settings = { language: "en", theme: "dark" };
 const spanish = () => (settings.language === "auto" ? system : settings.language) === "es";
 
 // ---- The engine: lines of JSON, in their order

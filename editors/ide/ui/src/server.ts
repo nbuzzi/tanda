@@ -1,4 +1,5 @@
 // Talks to the language server through the host. The server reads only what is sent from here: the open programs.
+import type { Text } from "@codemirror/state";
 import type { App } from "./app.ts";
 import type { Doc } from "./docs.ts";
 import { isTanda, type Later, later } from "./dom.ts";
@@ -176,14 +177,29 @@ export class Server {
       });
     });
   }
-  /** About one program, with the text of this moment. It ends with an error when the text changed in between. */
-  async request<Answer>(doc: Doc, what: string, params: object): Promise<Answer> {
+  /** Immediately sends pending document changes for `text` if the server has an older snapshot. */
+  async sync(doc: Doc, text: Text = doc.state.doc): Promise<number> {
     const known = this.known.get(doc.path);
     if (this.state !== "on" || !known) throw new Error("there is no language server");
-    known.send.now();
-    const { version } = known;
+    known.send.stop();
+    if (known.sent !== text) {
+      known.version++;
+      known.sent = text;
+      this.tell("textDocument/didChange", {
+        textDocument: { uri: address(doc.path), version: known.version },
+        contentChanges: [{ text: text.toString() }],
+      });
+    }
+    return known.version;
+  }
+  /** About one program, with the text of this moment (or the caller's snapshot). It ends with an error when the text changed in between. */
+  async request<Answer>(doc: Doc, what: string, params: object, text?: Text): Promise<Answer> {
+    const known = this.known.get(doc.path);
+    if (this.state !== "on" || !known) throw new Error("there is no language server");
+    const target = text ?? doc.state.doc;
+    const version = await this.sync(doc, target);
     const answer = await this.ask(`textDocument/${what}`, { textDocument: { uri: address(doc.path) }, ...params });
-    if (known.version !== version || known.sent !== doc.state.doc) throw new Error("the text changed");
+    if (known.version !== version || known.sent !== target) throw new Error("the text changed");
     return answer;
   }
   has(doc: Doc | null, ability: string) {
@@ -196,6 +212,7 @@ export class Server {
     known.version++;
     known.sent = known.doc.state.doc;
     this.tell("textDocument/didOpen", { textDocument: { uri: address(known.doc.path), languageId: "tanda", version: known.version, text: known.doc.state.doc.toString() } });
+    if (this.abilities.documentSymbolProvider) void this.outline(known);
   }
   open(doc: Doc) {
     if (!isTanda(doc.path)) return;

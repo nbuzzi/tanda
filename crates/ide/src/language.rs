@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 struct Server {
     number: u64,
-    input: Option<Box<dyn Write + Send>>,
+    input: Arc<Mutex<Box<dyn Write + Send>>>,
     child: Option<Child>,
 }
 
@@ -58,7 +58,7 @@ impl Language {
                 (Box::new(input), Box::new(output), None)
             }
         };
-        *lock(&self.now) = Some(Server { number, input: Some(input), child });
+        *lock(&self.now) = Some(Server { number, input: Arc::new(Mutex::new(input)), child });
         let now = self.now.clone();
         let listen = move || {
             let mut output = BufReader::new(output);
@@ -83,18 +83,17 @@ impl Language {
     /// Calls of this come one after the other.
     pub fn send(&self, message: &Json) -> Result<(), Fault> {
         let gone = || Fault::new("E_ENDED", "the language server does not run");
-        // Not under the lock: a server that does not read must not keep `stop` waiting.
-        let (number, mut input) = {
-            let mut now = lock(&self.now);
-            let server = now.as_mut().ok_or_else(gone)?;
-            (server.number, server.input.take().ok_or_else(gone)?)
+        // Clone the pipe handle and drop `self.now` before writing so concurrent sends serialize cleanly
+        // without reporting spurious `E_ENDED`, and `stop()` can clear `self.now` without deadlocking.
+        let input = {
+            let now = lock(&self.now);
+            let server = now.as_ref().ok_or_else(gone)?;
+            server.input.clone()
         };
         let text = message.to_string();
-        let sent = write!(input, "Content-Length: {}\r\n\r\n{text}", text.len()).and_then(|()| input.flush());
-        if let Some(server) = lock(&self.now).as_mut().filter(|s| s.number == number) {
-            server.input = Some(input);
-        }
-        sent.map_err(|_| gone())
+        let bytes = format!("Content-Length: {}\r\n\r\n{text}", text.len());
+        let mut writer = lock(&input);
+        writer.write_all(bytes.as_bytes()).and_then(|()| writer.flush()).map_err(|_| gone())
     }
 
     pub fn stop(&self) {
@@ -139,4 +138,59 @@ fn read(output: &mut impl BufRead) -> io::Result<Option<Json>> {
     let mut bytes = vec![];
     output.by_ref().take(length).read_to_end(&mut bytes)?;
     Ok(Some(serde_json::from_slice(&bytes)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[derive(Clone, Default)]
+    struct SlowWriter(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for SlowWriter {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            lock(&self.0).extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn concurrent_sends_serialize_without_spurious_ended() {
+        let sink = SlowWriter::default();
+        let language = Language::default();
+        *lock(&language.now) = Some(Server {
+            number: 1,
+            input: Arc::new(Mutex::new(Box::new(sink.clone()))),
+            child: None,
+        });
+        let total = 12usize;
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..total)
+                .map(|i| {
+                    let language = &language;
+                    scope.spawn(move || {
+                        language.send(&json!({"jsonrpc": "2.0", "id": i, "method": "ping"}))
+                    })
+                })
+                .collect();
+            for handle in handles {
+                handle.join().unwrap().expect("concurrent send must not return E_ENDED");
+            }
+        });
+        let bytes = lock(&sink.0).clone();
+        let mut cursor = io::Cursor::new(bytes);
+        let mut ids = vec![];
+        while let Some(msg) = read(&mut cursor).unwrap() {
+            ids.push(msg["id"].as_u64().unwrap());
+        }
+        ids.sort();
+        assert_eq!(ids, (0..total as u64).collect::<Vec<_>>());
+        language.stop();
+        assert_eq!(language.send(&json!({"id": 99})).unwrap_err().code, "E_ENDED");
+    }
 }

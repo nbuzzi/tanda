@@ -20,6 +20,7 @@ pub enum Command {
     Builtins(Option<String>),
     Mcp,
     Lsp,
+    Dap(Option<PathBuf>),
     /// Not in the help: programs with the page of the IDE start it, not people.
     IdeServer,
     Help,
@@ -78,7 +79,7 @@ impl Default for Settings {
     }
 }
 
-const COMMANDS: &[&str] = &["check", "test", "plan", "undo", "guide", "builtins", "mcp", "lsp", "ide-server", "help"];
+const COMMANDS: &[&str] = &["check", "test", "plan", "undo", "guide", "builtins", "mcp", "lsp", "dap", "ide-server", "help"];
 const OPTIONS: &[&str] = &[
     "--root",
     "--allow-read",
@@ -112,6 +113,7 @@ tanda guide            the language, for agents
 tanda builtins [WORD]  the functions and methods
 tanda mcp              serve the tools 'tanda' and 'tanda_undo' over stdio; --ide adds a look at what the IDE has open
 tanda lsp              serve an editor over stdio (Language Server Protocol)
+tanda dap [FILE]       serve a debugger over stdio (Debug Adapter Protocol)
 
 A program reads and writes inside the project folder and nothing else, unless you say so:
   --root DIR           the project folder (default: this one)
@@ -220,7 +222,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
         _ => "run".into(),
     };
     let takes = match command.as_str() {
-        "run" | "check" | "plan" | "builtins" => 1,
+        "run" | "check" | "plan" | "builtins" | "dap" => 1,
         // After an option without names it is probably one of them: `--allow-exec git a.tanda` must not allow everything.
         "test" if open_grant.is_none() || words.iter().all(|word| word.ends_with(".tanda")) => usize::MAX,
         "test" => 1,
@@ -261,6 +263,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
         "guide" => Command::Guide,
         "mcp" => Command::Mcp,
         "lsp" => Command::Lsp,
+        "dap" => Command::Dap(word.map(PathBuf::from)),
         "ide-server" => Command::IdeServer,
         _ => Command::Help,
     };

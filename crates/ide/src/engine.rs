@@ -1,5 +1,6 @@
 //! The engine: one window with at most one open folder, and all calls of `protocol.json`.
 use crate::agents::{Agents, View};
+use crate::debug::{Command as DebugCommand, Debugger};
 use crate::disk::{fault, Root};
 use crate::files::{self, Kept};
 use crate::language::{Language, Said};
@@ -39,6 +40,7 @@ pub struct Open {
     pub place: String,
     closed: AtomicBool,
     pub program: Mutex<Option<Arc<Job>>>,
+    pub debugger: Debugger,
     pub questions: Tokens<Question>,
     trust: Tokens<()>,
     agents: Agents,
@@ -61,6 +63,7 @@ impl Open {
         if let Some(Err(error)) = job.map(|job| job.stop()) {
             eprintln!("{}", error.msg);
         }
+        self.debugger.command(DebugCommand::Stop);
         self.questions.clear();
         self.agents.forget();
         self.terminals.stop();
@@ -247,6 +250,7 @@ impl Local {
             place,
             closed: AtomicBool::new(false),
             program: Mutex::default(),
+            debugger: Debugger::default(),
             questions: Tokens::default(),
             trust: Tokens::default(),
             agents: Agents::default(),
@@ -425,6 +429,14 @@ impl Local {
             "program.run" => self.program(open, input, &going, How::Run),
             "program.test" => self.program(open, input, &going, How::Test),
             "program.undo" => self.undo(open, &going),
+
+            "debug.start" => self.debug_start(open, input, &going),
+            "debug.breakpoints" => self.debug_breakpoints(open, input),
+            "debug.continue" => self.debug_command(open, DebugCommand::Continue),
+            "debug.stepOver" => self.debug_command(open, DebugCommand::StepOver),
+            "debug.stepIn" => self.debug_command(open, DebugCommand::StepIn),
+            "debug.stepOut" => self.debug_command(open, DebugCommand::StepOut),
+            "debug.stop" => self.debug_command(open, DebugCommand::Stop),
 
             "permissions.answer" => {
                 let answer = needs::answer(&input["answer"])?;

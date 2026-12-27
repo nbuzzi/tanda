@@ -52,6 +52,7 @@ Every call takes one object and gives a promise. It ends exactly once, with a re
 | Unsaved text | `drafts.save`, `drafts.list`, `drafts.drop` | |
 | Search | `search.run` | `search.found` |
 | Programs | `program.plan`, `program.run`, `program.test`, `program.undo` | `program.printed`, `program.tested` |
+| Debugger | `debug.start`, `debug.breakpoints`, `debug.continue`, `debug.stepOver`, `debug.stepIn`, `debug.stepOut`, `debug.stop` | `debug.stopped`, `debug.ended` |
 | Permissions | `permissions.answer`, `permissions.list`, `permissions.forget` | `permissions.asked`, `permissions.closed` |
 | Trust | `trust.ask`, `trust.answer`, `trust.forget` | `folder.changed` |
 | Language server | `language.start`, `language.send`, `language.stop` | `language.message`, `language.ended` |
@@ -199,7 +200,7 @@ When the window does not read, the output fills up and the engine waits. It does
 A folder is not trusted when it is opened for the first time. Without trust there are files, search, drafts, and the language server, which only reads the text that it is sent. These calls end with `E_TRUST` before the engine even sees them:
 
 <!-- trust -->
-`program.plan`, `program.run`, `program.test`, `program.undo`, `permissions.answer`, `terminal.open`, `terminal.write`, `terminal.resize`, `terminal.taken`, `agents.show`, `agents.write`
+`program.plan`, `program.run`, `program.test`, `program.undo`, `debug.start`, `debug.breakpoints`, `debug.continue`, `debug.stepOver`, `debug.stepIn`, `debug.stepOut`, `debug.stop`, `permissions.answer`, `terminal.open`, `terminal.write`, `terminal.resize`, `terminal.taken`, `agents.show`, `agents.write`
 <!-- /trust -->
 
 - Trust is for exactly this folder, by its real path. The folder above, one inside of it, and a copy are others.

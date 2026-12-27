@@ -20,6 +20,7 @@
 //! | `basic` | an engine that has only the texts, for tests and for a window that needs no more |
 mod agents;
 mod basic;
+mod debug;
 mod disk;
 mod engine;
 mod files;

@@ -70,7 +70,7 @@ export function fakeHost(options = {}) {
   let folder = options.folder === null ? null : make(options.folder ?? "shop");
   const recent = folder ? [folder] : [];
   /** @type {import("./host").Settings} */
-  let settings = { language: "auto", theme: "auto", textSize: 100, shell: "bash", runSeconds: 60, agents: false, ...options.settings };
+  let settings = { language: "auto", theme: "dark", textSize: 100, shell: "bash", runSeconds: 60, agents: false, ...options.settings };
   const shells = [{ id: "bash", name: "Bash" }, { id: "sh", name: "sh" }];
   /** @type {Map<string, import("./host").Draft>} */
   const drafts = new Map();
@@ -380,6 +380,17 @@ export function fakeHost(options = {}) {
       tell("files.changed", { paths: all.map(({ path }) => path) });
       return { changes };
     },
+
+    "debug.start": ({ tag, path }) => {
+      queueMicrotask(() => tell("debug.ended", { tag, path, ok: true, value: "", printed: "", problems: [], milliseconds: 0 }));
+      return { ok: true, tag };
+    },
+    "debug.breakpoints": ({ lines }) => ({ lines: [...(lines ?? [])].filter((n) => n > 0).sort((a, b) => a - b) }),
+    "debug.continue": () => ({ ok: false }),
+    "debug.stepOver": () => ({ ok: false }),
+    "debug.stepIn": () => ({ ok: false }),
+    "debug.stepOut": () => ({ ok: false }),
+    "debug.stop": () => ({ ok: false }),
 
     "permissions.answer": ({ token, answer }) => {
       const question = questions.get(token);

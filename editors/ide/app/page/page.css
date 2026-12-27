@@ -1,6 +1,6 @@
 :root {
-  color-scheme: light dark;
-  background: light-dark(#fbfdfb, #0f1613);
+  color-scheme: dark light;
+  background: light-dark(#ffffff, #0f1117);
 }
 html,
 body,

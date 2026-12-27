@@ -28,6 +28,8 @@ export class Commands {
   /** The frame knows if the side lies over the editor. */
   leaveSide: () => void = () => {};
   toggleSide!: () => void;
+  toggleTheme!: () => void;
+  toggleLanguage!: () => void;
   nextPlace!: (step: 1 | -1) => void;
 
   constructor(private readonly app: App) {}
@@ -50,6 +52,12 @@ export class Commands {
     add(program && app.can("program.plan"), { id: "plan", text: `${t.plan}: ${t.planLong}`, keys: "Mod-Enter", icon: "changes", group: "program", run: () => app.programs.start("plan") });
     add(program && app.can("program.run"), { id: "run", text: `${t.run}: ${t.runLong}`, keys: "Mod-Shift-Enter", icon: "run", group: "program", run: () => app.programs.start("run") });
     add(program && app.can("program.test"), { id: "test", text: `${t.tests}: ${t.testLong}`, keys: "Mod-Alt-Enter", icon: "test", group: "program", run: () => app.programs.start("test") });
+    add(program && app.can("debug.start") && !app.debug.running, { id: "debug", text: `${t.debug}: ${t.debugLong}`, keys: "F5", icon: "debug", group: "program", run: () => app.debug.start() });
+    add(app.debug.paused && app.can("debug.continue"), { id: "debugContinue", text: t.continueRun, keys: "F5", icon: "run", group: "program", run: () => app.debug.resume("continue") });
+    add(app.debug.paused && app.can("debug.stepOver"), { id: "stepOver", text: t.stepOver, keys: "F10", icon: "stepOver", group: "program", run: () => app.debug.resume("stepOver") });
+    add(app.debug.paused && app.can("debug.stepIn"), { id: "stepIn", text: t.stepIn, keys: "F11", icon: "stepIn", group: "program", run: () => app.debug.resume("stepIn") });
+    add(app.debug.paused && app.can("debug.stepOut"), { id: "stepOut", text: t.stepOut, keys: "Shift-F11", icon: "stepOut", group: "program", run: () => app.debug.resume("stepOut") });
+    add(app.debug.running && app.can("debug.stop"), { id: "debugStop", text: `${t.stop} (${t.debugTab})`, keys: "Shift-F5", icon: "stop", group: "program", run: () => app.debug.stop() });
     add(app.programs.job, { id: "stop", text: t.stop, icon: "stop", keys: "Mod-Shift-Backspace", group: "program", run: () => app.programs.stop() });
     add(folder && app.can("program.undo"), { id: "undo", text: t.undoLong, keys: "Mod-Alt-z", icon: "undo", group: "program", run: () => app.programs.undo() });
 
@@ -80,6 +88,7 @@ export class Commands {
     add(app.can("program.run"), { id: "result", text: t.result, keys: "Alt-4", group: "look", always: true, run: () => app.panel.show("result") });
     add(app.can("language.start"), { id: "problems", text: t.problems, keys: "Alt-5", group: "look", always: true, run: () => app.panel.show("problems") });
     add(app.can("program.test"), { id: "tests", text: t.testsTab, keys: "Alt-6", group: "look", always: true, run: () => app.panel.show("tests") });
+    add(app.can("debug.start"), { id: "debugTab", text: t.debugTab, keys: "Alt-8", group: "look", always: true, run: () => app.panel.show("debug") });
     add(folder && app.can("terminal.open"), { id: "terminal", text: t.terminal, keys: "Alt-7", icon: "terminal", group: "look", always: true, run: () => (app.terminals.any || !folder!.trusted ? app.panel.show("terminal") : app.terminals.make()) });
     add(folder && app.can("terminal.open"), { id: "newTerminal", text: t.newTerminal, group: "look", run: () => app.terminals.make() });
     add(true, { id: "side", text: t.showSidebar, keys: "Mod-b", icon: "side", group: "look", run: () => this.toggleSide() });
@@ -91,6 +100,8 @@ export class Commands {
     add(folder && app.can("folder.close"), { id: "closeFolder", text: t.closeFolder, group: "folder", run: () => this.closeFolder() });
     add(folder && app.can("trust.ask"), { id: "trust", text: folder?.trusted ? t.trustTake : t.trustLook, group: "folder", run: trusted });
     add(app.can("settings.get"), { id: "settings", text: t.settings, keys: "Mod-,", icon: "settings", group: "folder", run: () => docs.show(docs.kind("settings")) });
+    add(true, { id: "toggleTheme", text: t.toggleTheme, icon: app.settings.theme === "light" ? "moon" : "sun", group: "look", run: () => this.toggleTheme() });
+    add(true, { id: "toggleLanguage", text: t.switchLanguage, group: "look", run: () => this.toggleLanguage() });
     add(true, { id: "tour", text: t.tour, group: "folder", run: () => this.tour() });
     add(true, { id: "welcome", text: t.examples, group: "folder", run: () => this.welcome() });
     return all;

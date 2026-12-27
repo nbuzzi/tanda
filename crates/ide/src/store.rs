@@ -33,7 +33,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { language: "auto".into(), theme: "auto".into(), text_size: 100, shell: String::new(), run_seconds: 60, agents: false }
+        Settings { language: "en".into(), theme: "dark".into(), text_size: 100, shell: String::new(), run_seconds: 60, agents: false }
     }
 }
 

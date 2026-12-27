@@ -1,5 +1,5 @@
-/* The look of the website, made calm for a whole day of work: paper with bands, one line of text to a band, green ink, and the brace that gathers
-   many lines into one. All of it lives in a shadow root.
+/* Clean neutral slate/graphite (dark) and crisp white/alabaster (light) theme with a refined blue accent.
+   All of it lives in a shadow root.
 
    The window around it may give: --ide-back, --ide-text, --ide-soft, --ide-line, --ide-accent, --ide-on-accent, --ide-font, --ide-code, --ide-size.
    Light or dark comes from its color-scheme. What it does not give comes from here. Fonts of the brand are in the CSS file beside the module. */
@@ -24,31 +24,32 @@
   display: none !important;
 }
 .frame {
-  --paper: var(--ide-back, light-dark(#fbfdfb, #0f1613));
-  --ink: var(--ide-text, light-dark(#22332a, #dde8e1));
-  --ink-strong: var(--ide-text, light-dark(#0f1e17, #f3f8f5));
-  --ink-soft: var(--ide-soft, light-dark(#4b6055, #a5b7ad));
-  --rule: var(--ide-line, light-dark(#b9cdbf, #33453b));
-  --green: var(--ide-accent, light-dark(#07603c, #83cfa7));
-  --on-green: var(--ide-on-accent, light-dark(#f4fbf6, #0f1613));
-  --red: light-dark(#b0182c, #ff9a90);
-  --faint: color-mix(in srgb, var(--paper), var(--green) 4.5%);
-  --band: color-mix(in srgb, var(--paper), var(--green) 9%);
-  --select: color-mix(in srgb, var(--paper), var(--green) 24%);
-  --gone: light-dark(#fce4e1, #351b19);
-  --gone-in: light-dark(#f7c9c4, #5b2925);
-  --came: color-mix(in srgb, var(--paper), var(--green) 13%);
-  --came-in: color-mix(in srgb, var(--paper), var(--green) 27%);
-  --field: light-dark(#07603c, #0b4d32);
-  --on-field: light-dark(#f4fbf6, #eef7f1);
-  --on-field-soft: light-dark(#cde6d7, #bfdccb);
-  --field-band: light-dark(#126c47, #135a3c);
+  --paper: var(--ide-back, light-dark(#ffffff, #0f1117));
+  --surface: light-dark(#f6f8fa, #161b22);
+  --ink: var(--ide-text, light-dark(#1f2328, #e6edf3));
+  --ink-strong: var(--ide-text, light-dark(#0d1117, #f0f6fc));
+  --ink-soft: var(--ide-soft, light-dark(#57606a, #8b949e));
+  --rule: var(--ide-line, light-dark(#d0d7de, #2d3542));
+  --accent: var(--ide-accent, light-dark(#2563eb, #58a6ff));
+  --on-accent: var(--ide-on-accent, light-dark(#ffffff, #0b1220));
+  --red: light-dark(#cf222e, #f85149);
+  --faint: var(--surface);
+  --band: light-dark(#eaeef2, #1f2630);
+  --select: color-mix(in srgb, var(--paper), var(--accent) 24%);
+  --gone: light-dark(#ffebe9, #3b1d20);
+  --gone-in: light-dark(#ffcecb, #67282e);
+  --came: color-mix(in srgb, var(--paper), var(--accent) 13%);
+  --came-in: color-mix(in srgb, var(--paper), var(--accent) 27%);
+  --field: light-dark(#1e293b, #161b22);
+  --on-field: light-dark(#f8fafc, #e6edf3);
+  --on-field-soft: light-dark(#cbd5e1, #8b949e);
+  --field-band: light-dark(#334155, #1f2630);
 
-  --ink-key: light-dark(#07603c, #83cfa7);
-  --ink-text: light-dark(#834400, #e3b56e);
-  --ink-type: light-dark(#1c4e8c, #97bdec);
-  --ink-touch: light-dark(#a3164a, #f29bb5);
-  --ink-quiet: light-dark(#53685d, #8ea297);
+  --ink-key: light-dark(#7c3aed, #c084fc);
+  --ink-text: light-dark(#b45309, #f5b971);
+  --ink-type: light-dark(#1d4ed8, #60a5fa);
+  --ink-touch: light-dark(#be185d, #f472b6);
+  --ink-quiet: light-dark(#6e7781, #7d8590);
 
   --px: calc(var(--text, 1) * var(--ide-size, 0.875rem) / 14);
   --line: calc(22 * var(--px));
@@ -139,14 +140,14 @@ kbd {
   fill: currentColor;
 }
 .icon-program {
-  stroke: var(--green);
+  stroke: var(--accent);
 }
 .mark {
   flex: none;
   width: 1.3em;
   height: 1.3em;
   fill: none;
-  stroke: var(--green);
+  stroke: var(--accent);
   stroke-width: 3;
 }
 .dot {
@@ -203,7 +204,7 @@ button {
   outline: none;
 }
 :focus-visible {
-  outline: 2px solid var(--green);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 .button {
@@ -216,13 +217,13 @@ button {
   font-weight: 560;
 }
 .button:hover {
-  border-color: var(--green);
+  border-color: var(--accent);
   background: var(--band);
 }
 .button.main {
-  border-color: var(--green);
-  background: var(--green);
-  color: var(--on-green);
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
   font-weight: 650;
 }
 .button.main:hover {
@@ -247,7 +248,7 @@ button {
   cursor: default;
 }
 .link {
-  color: var(--green);
+  color: var(--accent);
   font-weight: 600;
   text-decoration: underline;
   text-decoration-thickness: 1px;
@@ -287,7 +288,7 @@ input[type="checkbox"] {
   width: 1.1em;
   height: 1.1em;
   margin: 0;
-  accent-color: var(--green);
+  accent-color: var(--accent);
 }
 ::selection {
   background: var(--select);
@@ -334,7 +335,7 @@ input[type="checkbox"] {
   color: var(--ink-soft);
 }
 .goto:hover {
-  border-color: var(--green);
+  border-color: var(--accent);
   color: var(--ink-strong);
 }
 .goto span {
@@ -404,7 +405,7 @@ input[type="checkbox"] {
   }
 }
 .split:is(:hover, :focus-visible)::after {
-  background: var(--green);
+  background: var(--accent);
 }
 .split.upright:is(:hover, :focus-visible)::after {
   inset-inline: -1px;
@@ -465,7 +466,7 @@ input[type="checkbox"] {
   font-weight: 650;
 }
 :is(.side-tabs, .panel-tabs) [role="tab"][aria-selected="true"] {
-  border-bottom-color: var(--green);
+  border-bottom-color: var(--accent);
 }
 :is(.side-tabs, .panel-tabs, .tab, .tree, .menu, .hit-lines, .outline, .problems) :focus-visible {
   outline-offset: -2px;
@@ -551,7 +552,7 @@ input[type="checkbox"] {
   margin-inline-start: auto;
 }
 .row .dot {
-  color: var(--green);
+  color: var(--accent);
 }
 .row .wrong-mark + .dot {
   margin-inline-start: 0;
@@ -699,7 +700,7 @@ label:not(.check) > input {
   color: var(--ink-soft);
 }
 .tab.on {
-  border-top-color: var(--green);
+  border-top-color: var(--accent);
   background: var(--paper);
   box-shadow: 0 1px var(--paper);
   color: var(--ink-strong);
@@ -720,7 +721,7 @@ label:not(.check) > input {
   font-weight: 600;
 }
 .tab .dot {
-  color: var(--green);
+  color: var(--accent);
 }
 .tab .bare {
   width: 1.7em;
@@ -801,7 +802,7 @@ label:not(.check) > input {
     color: var(--ink-strong);
   }
   & .cm-activeLine {
-    background: color-mix(in srgb, transparent, var(--green) 9%);
+    background: color-mix(in srgb, transparent, var(--accent) 9%);
   }
   &:not(.cm-focused) :is(.cm-activeLine, .cm-activeLineGutter) {
     background: none;
@@ -815,12 +816,12 @@ label:not(.check) > input {
   }
   & .cm-selectionMatch,
   & .use {
-    background: color-mix(in srgb, transparent, var(--green) 16%);
+    background: color-mix(in srgb, transparent, var(--accent) 16%);
   }
   & .cm-matchingBracket,
   &.cm-focused .cm-matchingBracket {
     background: none;
-    outline: 1px solid var(--green);
+    outline: 1px solid var(--accent);
     outline-offset: -1px;
   }
   & .cm-nonmatchingBracket,
@@ -860,8 +861,8 @@ label:not(.check) > input {
     background: var(--came-in);
   }
   & .cm-searchMatch-selected {
-    background: var(--green);
-    color: var(--on-green);
+    background: var(--accent);
+    color: var(--on-accent);
     & * {
       color: inherit;
     }
@@ -910,7 +911,7 @@ label:not(.check) > input {
     color: var(--ink-strong);
     font-size: 1em;
     &:hover {
-      border-color: var(--green);
+      border-color: var(--accent);
     }
   }
   & label {
@@ -985,14 +986,122 @@ label:not(.check) > input {
   outline: 1px dashed currentColor;
   outline-offset: -1px;
 }
+.frame .cm-bp-gutter {
+  width: 1.15em;
+  order: -2;
+  cursor: pointer;
+}
+.frame .cm-bp-gutter .cm-gutterElement {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+.bp-dot {
+  display: inline-block;
+  width: 0.62em;
+  height: 0.62em;
+  border-radius: 50%;
+  background: var(--red);
+  flex: none;
+}
+.frame .cm-line.debug-line {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.debug-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25em;
+}
+.lang-toggle {
+  flex: none;
+  min-height: 2em;
+  padding-inline: 0.45em;
+  border: 1px solid var(--rule);
+  color: var(--ink-soft);
+  font-size: calc(11.5 * var(--px));
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+.lang-toggle:hover {
+  border-color: var(--accent);
+  color: var(--ink-strong);
+  background: var(--band);
+}
+.debug-view {
+  display: grid;
+  gap: 0.6em;
+  padding: 0.6em 1em 1em;
+}
+.debug-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6em;
+  min-height: 2em;
+}
+.debug-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14em, 1fr));
+  gap: 0.8em 1.2em;
+}
+.debug-columns h3 {
+  margin-bottom: 0.35em;
+  color: var(--ink-soft);
+  font-size: var(--small);
+}
+.debug-list li {
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
+}
+.debug-list button {
+  flex: 1;
+  min-height: 1.75em;
+  padding-inline: 0.4em;
+  justify-content: space-between;
+}
+.debug-list button:hover,
+.debug-list button.now {
+  background: var(--band);
+  color: var(--ink-strong);
+}
+.debug-list .bp-row button:first-child {
+  justify-content: flex-start;
+}
+.debug-vars {
+  display: grid;
+  gap: 0.2em;
+}
+.debug-vars li {
+  display: grid;
+  grid-template-columns: minmax(4em, auto) minmax(4em, auto) minmax(0, 1fr);
+  gap: 0.6em;
+  padding: 0.15em 0.4em;
+}
+.debug-vars li:nth-child(odd) {
+  background: var(--faint);
+}
+.debug-vars .var-name {
+  color: var(--ink-strong);
+  font-weight: 600;
+}
+.debug-vars .var-type {
+  color: var(--ink-type);
+}
+.debug-vars .var-val {
+  color: var(--ink-text);
+  overflow-wrap: anywhere;
+}
 
 /* What the editor shows beside the text */
 .layers .cm-tooltip {
-  z-index: 5;
+  z-index: 50;
   max-width: min(38em, 90cqw);
-  border: 1px solid var(--ink-soft);
-  background: var(--paper);
-  box-shadow: 0 0.4em 1.4em light-dark(#0f1e1726, #00000080);
+  border: 1px solid var(--rule);
+  background: var(--surface);
+  box-shadow: 0 0.4em 1.4em light-dark(#0d111726, #00000099);
   color: var(--ink);
 }
 .layers .cm-tooltip-section:not(:first-child) {
@@ -1019,24 +1128,60 @@ label:not(.check) > input {
   white-space: pre-wrap;
 }
 .layers .cm-tooltip.cm-tooltip-autocomplete {
+  z-index: 60;
+  background: var(--surface);
+  border: 1px solid var(--rule);
   & > ul {
-    max-width: min(34em, 80cqw);
+    max-width: min(36em, 82cqw);
     max-height: 17em;
     font-family: var(--mono);
     font-size: calc(13 * var(--px));
   }
   & > ul > li {
     display: flex;
-    gap: 1em;
-    padding: 0.2em 0.7em;
+    align-items: center;
+    gap: 0.65em;
+    padding: 0.25em 0.7em;
     line-height: 1.5;
   }
   & > ul > li:nth-child(odd) {
-    background: var(--faint);
+    background: var(--paper);
   }
   & > ul > li[aria-selected] {
-    background: var(--green);
-    color: var(--on-green);
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  & .cm-completionKind {
+    flex: none;
+    min-width: 3.1em;
+    padding: 0 0.3em;
+    border-radius: 3px;
+    background: var(--band);
+    color: var(--ink-soft);
+    font-family: var(--sans);
+    font-size: calc(10.5 * var(--px));
+    font-weight: 600;
+    line-height: 1.5;
+    text-align: center;
+    text-transform: lowercase;
+  }
+  & .cm-kind-fn,
+  & .cm-kind-method,
+  & .cm-kind-ctor {
+    color: var(--ink-key);
+  }
+  & .cm-kind-type,
+  & .cm-kind-struct,
+  & .cm-kind-enum,
+  & .cm-kind-iface {
+    color: var(--ink-type);
+  }
+  & .cm-kind-kw {
+    color: var(--ink-touch);
+  }
+  & li[aria-selected] .cm-completionKind {
+    background: color-mix(in srgb, var(--on-accent) 20%, transparent);
+    color: var(--on-accent);
   }
   & .cm-completionDetail {
     overflow: hidden;
@@ -1068,8 +1213,8 @@ label:not(.check) > input {
   width: fit-content;
   margin: 0.5em 0 0;
   padding: 0.25em 0.7em;
-  background: var(--green);
-  color: var(--on-green);
+  background: var(--accent);
+  color: var(--on-accent);
   font-family: var(--mono);
   font-size: calc(13 * var(--px));
   font-weight: 600;
@@ -1149,7 +1294,7 @@ b.code {
   overflow-wrap: anywhere;
 }
 .result > .answer {
-  border-inline-start-color: var(--green);
+  border-inline-start-color: var(--accent);
   color: var(--ink-strong);
 }
 .outcome {
@@ -1357,7 +1502,7 @@ b.code {
   display: flex;
   flex-direction: column;
   width: 2.25em;
-  color: var(--green);
+  color: var(--accent);
 }
 .brace svg {
   display: block;
@@ -1565,7 +1710,7 @@ b.code {
 }
 .now .mark-in {
   background: var(--came-in);
-  box-shadow: 0 2px var(--green);
+  box-shadow: 0 2px var(--accent);
 }
 .skipped {
   display: grid;
@@ -1700,7 +1845,7 @@ b.code {
     background: var(--band);
   }
   &[aria-selected="true"] {
-    border-inline-start-color: var(--green);
+    border-inline-start-color: var(--accent);
     background: var(--band);
     font-weight: 400;
   }
@@ -1792,7 +1937,7 @@ b.code {
   align-items: start;
   gap: 0.7em;
   padding: 0.6em 0.7em;
-  border-inline-start: 3px solid var(--green);
+  border-inline-start: 3px solid var(--accent);
 }
 .want:nth-child(odd) {
   background: var(--band);
@@ -1843,7 +1988,7 @@ b.code {
   place-items: center;
   overflow: auto;
   padding: 1em;
-  background: light-dark(#0f1e1766, #000000a6);
+  background: light-dark(#0d111766, #000000a6);
 }
 .shade.clear {
   display: block;
@@ -1861,12 +2006,12 @@ b.code {
 .notice {
   border: 1px solid var(--ink-soft);
   background: var(--paper);
-  box-shadow: 0 0.6em 2em light-dark(#0f1e1733, #00000099);
+  box-shadow: 0 0.6em 2em light-dark(#0d111733, #00000099);
 }
 .ask {
   width: min(33em, 100%);
   padding: 1.4em 1.5em 1.3em;
-  border-top: 4px solid var(--green);
+  border-top: 4px solid var(--accent);
   overflow-wrap: anywhere;
 }
 .ask h2,
@@ -1952,7 +2097,7 @@ b.code {
   min-height: 2.9em;
   padding-inline: 1em;
   border: 0;
-  border-bottom: 2px solid var(--green);
+  border-bottom: 2px solid var(--accent);
   font-size: calc(15.5 * var(--px));
 }
 .find .find-input::placeholder {
@@ -1983,7 +2128,7 @@ b.code {
 .find-row[aria-selected="true"] {
   background: var(--select);
   color: var(--ink-strong);
-  box-shadow: inset 3px 0 var(--green);
+  box-shadow: inset 3px 0 var(--accent);
 }
 .find-list:has(.icon) .find-row:not(:has(.icon)) {
   padding-inline-start: 2.85em;
@@ -2030,7 +2175,7 @@ b.code {
   gap: 0.3em 0.7em;
   max-width: 100%;
   padding: 0.35em 0.35em 0.35em 0.8em;
-  border-inline-start: 4px solid var(--green);
+  border-inline-start: 4px solid var(--accent);
   pointer-events: auto;
 }
 .notice > .icon {
@@ -2049,7 +2194,7 @@ b.code {
 }
 .tour-ring {
   position: absolute;
-  border: 3px solid var(--green);
+  border: 3px solid var(--accent);
   pointer-events: none !important;
 }
 .tour {
@@ -2057,7 +2202,7 @@ b.code {
   z-index: 1;
   width: min(25em, calc(100% - 16px));
   padding: 1em 1.2em 1.1em;
-  border-top: 4px solid var(--green);
+  border-top: 4px solid var(--accent);
   & p {
     margin-block: 0.4em 1em;
   }
@@ -2073,7 +2218,7 @@ b.code {
     width: min(20em, 85cqw);
     max-width: none;
     border-inline-end: 1px solid var(--rule);
-    box-shadow: 0.5em 0 1.6em light-dark(#0f1e1733, #00000099);
+    box-shadow: 0.5em 0 1.6em light-dark(#0d111733, #00000099);
   }
   .goto {
     flex: none;
@@ -2135,8 +2280,13 @@ b.code {
     grid-template-columns: minmax(0, 1fr);
   }
   .top {
+    flex-wrap: wrap;
     gap: 0.25em;
     padding-inline: 0.3em;
+  }
+  .programs {
+    flex-wrap: wrap;
+    gap: 0.25em;
   }
   .programs .button:not(.main) .icon {
     display: none;
