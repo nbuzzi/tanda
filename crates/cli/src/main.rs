@@ -8,6 +8,7 @@ mod mcp;
 mod output;
 mod run;
 mod tools;
+mod wasm;
 
 use args::{Command, Settings, Source};
 use output::Cut;
@@ -76,6 +77,19 @@ fn start(command: Command, mut set: Settings) -> Result<i32, Stop> {
         Command::Undo => return undo(&set),
         Command::Lsp => return tanda_lsp::serve(std::io::stdin(), std::io::stdout()).map_err(|e| Stop(1, e.to_string())),
         Command::Dap(file) => return dap::serve(std::io::stdin(), std::io::stdout(), file, &set).map(|()| 0).map_err(|e| Stop(1, e)),
+        Command::Wasm { file, out, runtime } => {
+            let (code, err) = wasm::bundle(&file, &out, runtime.as_deref(), &set).map_err(|(c, m)| Stop(c, m))?;
+            if let Some(msg) = err {
+                write(std::io::stderr(), &msg);
+                return Ok(code);
+            }
+            if set.json {
+                show(&serde_json::json!({"ok": true, "out": out.display().to_string()}).to_string());
+            } else {
+                show(&format!("wrote wasm bundle to {}", out.display()));
+            }
+            return Ok(code);
+        }
         Command::IdeServer => {
             tanda_ide::keep_pipes();
             let engine = Arc::new(std::sync::OnceLock::<tanda_ide::Local>::new());

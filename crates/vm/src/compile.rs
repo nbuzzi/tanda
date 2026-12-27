@@ -222,6 +222,7 @@ impl<'e> Compiler<'e> {
                 path: route.path.clone(),
                 func,
                 takes_request: route.takes_request,
+                wrap: route.wrap,
             });
         }
         while let Some((proto, job)) = self.queue.pop() {

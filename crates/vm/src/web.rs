@@ -174,11 +174,11 @@ impl Vm<'_> {
         match routes.find(request.method, &request.path) {
             Found::Match { value: &idx, params } => {
                 let route = &self.code.routes[idx];
-                let (func, takes_request) = (route.func, route.takes_request);
+                let (func, takes_request, wrap, path) = (route.func, route.takes_request, route.wrap, route.path.clone());
                 let args = if takes_request { vec![build_http_request(request, &params)] } else { vec![] };
                 let save = clock::paused(|| self.host.savepoint());
                 match self.invoke_func(stack, base, func, &args) {
-                    Ok(value) => match extract_http_response(&value) {
+                    Ok(value) => match extract_route_response(&value, wrap, &path) {
                         Ok(resp) => (resp, false),
                         Err(msg) => {
                             let _ = clock::paused(|| self.host.rollback(save));
@@ -308,6 +308,23 @@ fn build_http_request(request: &Request, params: &[(String, String)]) -> Value {
             to_map(params),
         ],
     }))
+}
+
+fn extract_route_response(value: &Value, wrap: tanda_core::hir::RouteWrap, path: &str) -> Result<Response, String> {
+    if wrap != tanda_core::hir::RouteWrap::None && tanda_std::ssr::is_html_node(value) {
+        let html = match wrap {
+            tanda_core::hir::RouteWrap::Page => {
+                let title = if path == "/" { "Tanda App" } else { path.trim_start_matches('/') };
+                tanda_std::ssr::render_page_html(title, value).map_err(|e| e.msg)?
+            }
+            tanda_core::hir::RouteWrap::Action => tanda_std::ssr::render_node(value).map_err(|e| e.msg)?,
+            tanda_core::hir::RouteWrap::None => unreachable!(),
+        };
+        let mut resp = Response::new(200).with("Content-Type", "text/html; charset=utf-8").map_err(|e| e.to_string())?;
+        resp.body = html.into_bytes();
+        return Ok(resp);
+    }
+    extract_http_response(value)
 }
 
 fn extract_http_response(value: &Value) -> Result<Response, String> {

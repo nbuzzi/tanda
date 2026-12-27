@@ -114,6 +114,7 @@ pub const RECORDS: &[(&str, &str)] = &[
     ("Resp", "status: Int, body: Str, headers: {Str: Str}"),
     ("HttpRequest", "method: Str, path: Str, body: Str, query: {Str: Str}, headers: {Str: Str}, params: {Str: Str}"),
     ("HttpResponse", "status: Int, body: Str, headers: {Str: Str}"),
+    ("HtmlNode", "node: Json"),
 ];
 
 /// The type of a builtin record such as `File`.

@@ -545,3 +545,44 @@ fn imports_annotations_and_routes() {
     assert_eq!(ok_prog.routes.len(), 1);
     assert_eq!((ok_prog.routes[0].method.as_str(), ok_prog.routes[0].path.as_str()), ("GET", "/api/users/:id"));
 }
+
+#[test]
+fn ssr_component_page_and_action_annotations() {
+    has("@component\nstruct S { x: Int }\n1", &["C023", "@component only goes on `fn`"]);
+    has("@component(\"x\")\nfn c() -> HtmlNode { text(\"hi\") }\n1", &["C022", "@component takes no arguments"]);
+    has("@component\nfn c() -> Str { \"hi\" }\n1", &["C023", "@component c must return HtmlNode"]);
+    has("@page(\"home\")\nfn p() -> HtmlNode { text(\"hi\") }\n1", &["C023", "must start with `/`"]);
+    has("@action(\"/do\")\nfn a() -> Str { \"hi\" }\n1", &["C023", "must return HttpResponse or HtmlNode"]);
+    has("@page(\"/x\")\nfn p(n: Int) -> HtmlNode { text(str(n)) }\n1", &["C023", "must take () or (HttpRequest)"]);
+    has(
+        "@page(\"/\")\nfn a() -> HtmlNode { text(\"a\") }\n\
+         @get(\"/\")\nfn b() -> HttpResponse { http_text(200, \"b\") }\n1",
+        &["C011", "defined twice"],
+    );
+    has(
+        "@action(\"/save\")\nfn a() -> HtmlNode { text(\"a\") }\n\
+         @post(\"/save\")\nfn b() -> HttpResponse { http_text(200, \"b\") }\n1",
+        &["C011", "defined twice"],
+    );
+    let ok_prog = common::ok(
+        "needs listen(\"127.0.0.1:0\")\nimport web;\n\
+         @component\nfn badge() -> HtmlNode { el(\"span\", {:}, [text(\"ok\")]) }\n\
+         @controller(\"/app\")\n@page(\"/\")\nfn home() -> HtmlNode { badge() }\n\
+         @controller(\"/app\")\n@action(\"/inc\")\nfn inc(_req: HttpRequest) -> HtmlNode { badge() }\n\
+         @page(\"/raw\")\nfn raw() -> HttpResponse { http_html(200, \"<p>ok</p>\") }\n\
+         web_serve(\"127.0.0.1:0\")",
+    );
+    assert_eq!(ok_prog.routes.len(), 3);
+    assert_eq!(
+        (ok_prog.routes[0].method.as_str(), ok_prog.routes[0].path.as_str(), ok_prog.routes[0].wrap),
+        ("GET", "/app", tanda_core::hir::RouteWrap::Page)
+    );
+    assert_eq!(
+        (ok_prog.routes[1].method.as_str(), ok_prog.routes[1].path.as_str(), ok_prog.routes[1].wrap),
+        ("POST", "/app/inc", tanda_core::hir::RouteWrap::Action)
+    );
+    assert_eq!(
+        (ok_prog.routes[2].method.as_str(), ok_prog.routes[2].path.as_str(), ok_prog.routes[2].wrap),
+        ("GET", "/raw", tanda_core::hir::RouteWrap::Page)
+    );
+}

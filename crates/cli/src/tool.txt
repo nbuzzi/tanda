@@ -1,4 +1,4 @@
-Runs tanda (typed, Rust-like). Replaces many tool calls: files, JSON/CSV/YAML/TOML, exec. Atomic writes. Returns last expr (records as table) & changed files. Relative paths.
+Runs tanda (typed, Rust-like). Files, JSON/CSV/YAML/TOML, exec; atomic writes. Returns last expr & changed files.
 
 needs write("src"), exec("cargo")
 struct Dep { size: Int, tag: Option<Str> }
@@ -9,15 +9,13 @@ for f in files("src/**/*.rs") {
 exec("cargo", ["test"]);
 deps.filter(|d| d.size > 1000).sort_by(|d| -d.size)
 
-let port = match try { read("a.json").json().server.port.int() } { Ok(p) => p, Err(_) => 80 };
-{port, next: port + 1}
+let p = match try { read("a.json").json().server.port.int() } { Ok(v) => v, Err(_) => 80 };
+{p, next: p + 1}
 
-- needs first for write, exec, net, listen, env; reading needs none.
-- Failing builtins abort; try { } gives Result<T, Str>.
-- No null: Option (match, if let, .or). No traits/impl. use "a.tanda"; loads file.
-- Types Int Float Str Bool [T] {K: V} {a: T} (A, B). Maps {"a": 1}, {:}. Json: j.a[0].int(), j.to::<{Str: Int}>(). s[0..5], xs[-1], f"{x:.2}", r"\d+", """raw""".
-- Lambdas cannot mutate outer vars: use for/fold.
-- edit(p,old,new): unique old. search(glob,re). csv::<Row>()->[Row].
+- needs first for write/exec/net/listen/env (reading free). try { } -> Result<T,Str>.
+- No null: Option (match, if let, .or). use "a.tanda";. No mutable captures: use for/fold.
+- Types: Int Float Str Bool [T] {K:V} {a:T} (A,B). Maps {"a":1},{:}. s[0..5], xs[-1], f"{x:.2}", r"\d+", """raw""".
+- edit(p,old,new) unique. search(glob,re). csv::<Row>()->[Row].
 - {records}
 
 {names}

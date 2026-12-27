@@ -80,6 +80,17 @@ fn start(program: &hir::Program, main: &hir::Func, host: &dyn Host, limits: &Lim
         }
         end => end,
     };
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = STACK;
+        return match run() {
+            (Ok(value), steps) if Measure::default().of(&value, MAX_RESULT).is_none() => {
+                (Err(Error::new("R009", format!("the result is nested more than {MAX_RESULT} levels"))), steps)
+            }
+            end => end,
+        };
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     std::thread::scope(|scope| {
         let thread = std::thread::Builder::new().stack_size(STACK).spawn_scoped(scope, run);
         match thread {
@@ -90,7 +101,16 @@ fn start(program: &hir::Program, main: &hir::Func, host: &dyn Host, limits: &Lim
 }
 
 fn until(limits: &Limits) -> Option<Instant> {
-    Instant::now().checked_add(Duration::from_secs(limits.seconds?))
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (limits, Duration::from_secs(0));
+        None
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let seconds = limits.seconds?;
+        Instant::now().checked_add(Duration::from_secs(seconds))
+    }
 }
 
 /// Levels of types inside of each other in a `Compiled`, and of `par_map` that a `Machine` lets run inside of `par_map`. Together with the

@@ -353,6 +353,7 @@ impl<'a> Cx<'a> {
                             "Resp",
                             "HttpRequest",
                             "HttpResponse",
+                            "HtmlNode",
                         ];
                         let open = tanda_core::open::KINDS.iter().map(|k| k.name);
                         let names: Vec<&str> = own.into_iter().chain(known).chain(open).collect();
@@ -568,7 +569,22 @@ impl<'a> Cx<'a> {
     }
 
     fn check_attrs(&mut self, p: &ast::Program) -> Vec<hir::Route> {
-        const KNOWN_ATTRS: &[&str] = &["controller", "api", "get", "post", "put", "patch", "delete", "head", "options", "ws", "service"];
+        const KNOWN_ATTRS: &[&str] = &[
+            "controller",
+            "api",
+            "get",
+            "post",
+            "put",
+            "patch",
+            "delete",
+            "head",
+            "options",
+            "ws",
+            "service",
+            "component",
+            "page",
+            "action",
+        ];
         const HTTP_METHODS: &[&str] = &["get", "post", "put", "patch", "delete", "head", "options"];
 
         let validate_one = |cx: &mut Self, attr: &ast::Attr, target: &str| {
@@ -582,6 +598,13 @@ impl<'a> Cx<'a> {
                 "api" => {
                     if !attr.args.is_empty() {
                         cx.error("C022", attr.span, format!("@{name} takes no arguments"));
+                    }
+                }
+                "component" => {
+                    if target != "fn" {
+                        cx.error("C023", attr.span, "@component only goes on `fn`");
+                    } else if !attr.args.is_empty() {
+                        cx.error("C022", attr.span, "@component takes no arguments");
                     }
                 }
                 "service" => {
@@ -600,7 +623,7 @@ impl<'a> Cx<'a> {
                         cx.error("C023", attr.args[0].1, "@controller path must start with `/`");
                     }
                 }
-                m if HTTP_METHODS.contains(&m) || m == "ws" => {
+                m if HTTP_METHODS.contains(&m) || matches!(m, "ws" | "page" | "action") => {
                     if target != "fn" {
                         cx.error("C023", attr.span, format!("@{m} only goes on `fn`"));
                     } else if attr.args.len() != 1 {
@@ -626,6 +649,7 @@ impl<'a> Cx<'a> {
 
         let req_ty = tanda_core::types::record("HttpRequest").expect("HttpRequest record");
         let resp_ty = tanda_core::types::record("HttpResponse").expect("HttpResponse record");
+        let html_ty = tanda_core::types::record("HtmlNode").expect("HtmlNode record");
         let mut routes: Vec<hir::Route> = vec![];
         let mut seen_routes: HashMap<(String, String), Span> = HashMap::new();
 
@@ -639,11 +663,26 @@ impl<'a> Cx<'a> {
             }
             for attr in &f.attrs {
                 let name = attr.name.text.as_str();
-                if !HTTP_METHODS.contains(&name) || attr.args.len() != 1 || !attr.args[0].0.starts_with('/') {
+                if name == "component" && attr.args.is_empty() {
+                    let sig = &self.sigs[i];
+                    if !self.types_match(&sig.result, &html_ty) {
+                        self.error("C023", f.name.span, format!("@component {} must return HtmlNode, found {}", f.name.text, sig.result));
+                    }
+                    continue;
+                }
+                let (method, wrap) = if name == "page" {
+                    ("GET".to_string(), hir::RouteWrap::Page)
+                } else if name == "action" {
+                    ("POST".to_string(), hir::RouteWrap::Action)
+                } else if HTTP_METHODS.contains(&name) {
+                    (name.to_ascii_uppercase(), hir::RouteWrap::None)
+                } else {
+                    continue;
+                };
+                if attr.args.len() != 1 || !attr.args[0].0.starts_with('/') {
                     continue;
                 }
                 let path = join_route_path(&prefix, &attr.args[0].0);
-                let method = name.to_ascii_uppercase();
                 let sig = &self.sigs[i];
                 let takes_request = match sig.params.as_slice() {
                     [] => false,
@@ -653,12 +692,14 @@ impl<'a> Cx<'a> {
                         continue;
                     }
                 };
-                if !self.types_match(&sig.result, &resp_ty) {
-                    self.error(
-                        "C023",
-                        f.name.span,
-                        format!("@{name} handler {} must return HttpResponse, found {}", f.name.text, sig.result),
-                    );
+                let ok_result = if wrap == hir::RouteWrap::None {
+                    self.types_match(&sig.result, &resp_ty)
+                } else {
+                    self.types_match(&sig.result, &resp_ty) || self.types_match(&sig.result, &html_ty)
+                };
+                if !ok_result {
+                    let want = if wrap == hir::RouteWrap::None { "HttpResponse" } else { "HttpResponse or HtmlNode" };
+                    self.error("C023", f.name.span, format!("@{name} handler {} must return {want}, found {}", f.name.text, sig.result));
                     continue;
                 }
                 let norm = normalize_route_key(&path);
@@ -667,7 +708,7 @@ impl<'a> Cx<'a> {
                     self.error("C011", attr.span, format!("route {method} {path} is defined twice, first in line {line}"));
                     continue;
                 }
-                routes.push(hir::Route { method, path, func: i as u32, takes_request, span: attr.span });
+                routes.push(hir::Route { method, path, func: i as u32, takes_request, wrap, span: attr.span });
             }
         }
         routes

@@ -36,11 +36,12 @@ constants. Two declarations with one name are an error; a later `let` with the s
 Functions, structs and enums may carry leading annotations written `@name` or `@name("arg", ...)`:
 
 - Route annotations on `fn`: `@get("/path")`, `@post("/path")`, `@put("/path")`, `@patch("/path")`, `@delete("/path")`, `@head("/path")`, `@options("/path")`, `@ws("/path")`. The path must start with `/`. Path parameters use `:id` (or `{id}`). HTTP route handlers take `(HttpRequest) -> HttpResponse` or `() -> HttpResponse`. Duplicate method+path routes are C011.
+- Server-side component annotations on `fn`: `@component` takes no arguments and returns `HtmlNode`. `@page("/path")` registers a `GET` route returning `HttpResponse` or `HtmlNode` (auto-wrapped with `http_page`). `@action("/path")` registers a `POST` route returning `HttpResponse` or `HtmlNode` (auto-wrapped with `http_html(200, render_html(node))`).
 - `@controller("/prefix")` on `struct` or `fn`: the path must start with `/`; on `fn`, it prefixes that function's HTTP route path.
 - `@api` on `fn`, `struct` or `enum`: takes no arguments.
 - `@service("Name")` on `fn` or `struct`: takes one non-empty name.
 
-`web_serve(addr)` listens on `addr` (`needs listen(...)`) and dispatches annotated HTTP routes, using `HttpRequest`, `HttpResponse`, `http_json`, `http_text` and `http_response`. Handler errors roll back pending file changes and answer HTTP 500 without stopping the server. `service_run(name, on_tick)` integrates with the Windows Service Control Manager (`advapi32`) when launched as a service, and falls back to a foreground loop until `on_tick()` returns `false` or a stop arrives.
+`web_serve(addr)` listens on `addr` (`needs listen(...)`) and dispatches annotated HTTP routes, using `HttpRequest`, `HttpResponse`, `HtmlNode`, `http_json`, `http_text`, `http_html`, `http_page`, `http_response`, `el`, `text`, `fragment` and `render_html`. `render_html` validates tag names (`^[a-zA-Z][a-zA-Z0-9-]*$`, error R001), escapes text/attributes, handles HTML5 void tags, and maps `on:<event>` attributes to `data-tanda-action` and `data-tanda-event`. Handler errors roll back pending file changes and answer HTTP 500 without stopping the server. `service_run(name, on_tick)` integrates with the Windows Service Control Manager (`advapi32`) when launched as a service, and falls back to a foreground loop until `on_tick()` returns `false` or a stop arrives.
 
 **Files that belong together.** `use "lib/vec.tanda";` at the top level brings the `fn`, `struct`, `enum`, `const` and `extern` of another file, under their names.
 

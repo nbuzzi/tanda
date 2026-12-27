@@ -269,7 +269,13 @@ pub const ALL: &[Builtin] = &[
     machine("web_serve", "(Str)", "serves annotated HTTP routes on addr"),
     pure("http_json", "(Int, T) -> HttpResponse", "JSON HTTP response"),
     pure("http_text", "(Int, Str) -> HttpResponse", "text HTTP response"),
+    pure("http_html", "(Int, Str) -> HttpResponse", "HTML HTTP response"),
+    pure("http_page", "(Str, HtmlNode) -> HttpResponse", "full HTML document with progressive enhancement"),
     pure("http_response", "(Int, Str, {Str: Str}) -> HttpResponse", "HTTP response with headers"),
+    pure("el", "(Str, {Str: Str}, [HtmlNode]) -> HtmlNode", "HTML element node"),
+    pure("text", "(Str) -> HtmlNode", "HTML-escaped text node"),
+    pure("fragment", "([HtmlNode]) -> HtmlNode", "group of HTML nodes"),
+    pure("render_html", "(HtmlNode) -> Str", "renders HTML node to string"),
     machine("service_run", "(Str, fn() -> Bool)", "runs service loop until false or stop"),
 ];
 

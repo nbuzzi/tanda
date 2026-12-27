@@ -1,0 +1,131 @@
+needs listen, write
+import web;
+
+struct AppState {
+  count: Int,
+  todos: [Str],
+}
+
+fn load_state() -> AppState {
+  match try { read("state.json").json::<AppState>() } {
+    Ok(s) => s,
+    Err(_) => AppState { count: 0, todos: ["Render HTML safely on the server", "Enhance interactions with fetch()"] },
+  }
+}
+
+fn save_state(state: AppState) {
+  write("state.json", to_json(state));
+}
+
+fn parse_form_value(raw: Str, key: Str) -> Str {
+  let prefix = f"{key}=";
+  for part in raw.split("&") {
+    if let Some(val) = part.strip_prefix(prefix) {
+      return val.replace("+", " ").replace("%20", " ");
+    }
+  }
+  ""
+}
+
+fn read_field(body: Str, key: Str) -> Str {
+  let trimmed = body.trim();
+  if trimmed.is_empty() {
+    return "";
+  }
+  match try { trimmed.json() } {
+    Ok(j) => match j.get(key) {
+      Some(v) => v.str().trim(),
+      None => "",
+    },
+    Err(_) => parse_form_value(trimmed, key).trim(),
+  }
+}
+
+@component
+fn app_header() -> HtmlNode {
+  el("header", {"class": "card"}, [
+    el("div", {"class": "row"}, [
+      el("h1", {:}, [text("Tanda SSR Studio")]),
+      el("span", {"class": "badge"}, [text("@page + @action")]),
+    ]),
+    el("p", {:}, [text("Server-rendered HTML components with progressive enhancement and automatic XSS escaping.")]),
+  ])
+}
+
+fn counter_island(count: Int) -> HtmlNode {
+  el("section", {"id": "counter-island", "data-tanda-island": "counter", "class": "card"}, [
+    el("div", {"class": "row"}, [
+      el("h2", {:}, [text("Counter")]),
+      el("span", {"class": "badge"}, [text("Server Action")]),
+    ]),
+    el("div", {"class": "row"}, [
+      el("button", {"type": "button", "on:click": "/actions/dec", "data-tanda-target": "#counter-island"}, [text("-1")]),
+      el("span", {"id": "counter-value", "class": "count"}, [text(f"{count}")]),
+      el("button", {"type": "button", "class": "primary", "on:click": "/actions/inc", "data-tanda-target": "#counter-island"}, [text("+1")]),
+    ]),
+  ])
+}
+
+fn todo_island(todos: [Str]) -> HtmlNode {
+  let items = todos.map(|item| {
+    el("li", {:}, [
+      el("span", {:}, [text(item)]),
+      el("span", {"class": "badge"}, [text("SSR")]),
+    ])
+  });
+  el("section", {"id": "todo-island", "data-tanda-island": "todos", "class": "card"}, [
+    el("div", {"class": "row"}, [
+      el("h2", {:}, [text("Todo List")]),
+      el("span", {"id": "todo-count", "class": "badge"}, [text(f"{todos.len()} items")]),
+    ]),
+    el("form", {"action": "/actions/add", "method": "post", "on:submit": "/actions/add", "data-tanda-target": "#todo-island", "class": "row"}, [
+      el("input", {"type": "text", "name": "title", "placeholder": "Add a task...", "autocomplete": "off"}, []),
+      el("button", {"type": "submit", "class": "primary"}, [text("Add")]),
+    ]),
+    el("ul", {"id": "todo-list", "class": "list"}, items),
+  ])
+}
+
+@page("/")
+fn home() -> HtmlNode {
+  let state = load_state();
+  el("main", {"class": "container"}, [
+    fragment([
+      app_header(),
+      counter_island(state.count),
+      todo_island(state.todos),
+    ]),
+  ])
+}
+
+@action("/actions/inc")
+fn inc_action() -> HtmlNode {
+  let state = load_state();
+  let next = AppState { count: state.count + 1, todos: state.todos };
+  save_state(next);
+  counter_island(next.count)
+}
+
+@action("/actions/dec")
+fn dec_action() -> HtmlNode {
+  let state = load_state();
+  let next = AppState { count: state.count - 1, todos: state.todos };
+  save_state(next);
+  counter_island(next.count)
+}
+
+@action("/actions/add")
+fn add_action(req: HttpRequest) -> HtmlNode {
+  let state = load_state();
+  let title = read_field(req.body, "title");
+  let mut todos = state.todos;
+  if !title.is_empty() {
+    todos.push(title);
+  }
+  let next = AppState { count: state.count, todos };
+  save_state(next);
+  todo_island(next.todos)
+}
+
+let addr = if args().is_empty() { "127.0.0.1:0" } else { args()[0] };
+web_serve(addr)

@@ -599,6 +599,7 @@ pub struct CompiledRoute {
     pub path: String,
     pub func: u32,
     pub takes_request: bool,
+    pub wrap: tanda_core::hir::RouteWrap,
 }
 
 /// One place where the debugger can pause (`Op::Stop(index)`).

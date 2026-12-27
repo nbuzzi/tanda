@@ -155,3 +155,62 @@ fn live_windows_dll_example() {
     assert!(v["screen_w"].as_i64().unwrap() > 0);
     assert!(v["screen_h"].as_i64().unwrap() > 0);
 }
+
+#[test]
+fn live_web_ssr_app_example() {
+    let example = repo_root().join("examples/web_ssr_app.tanda");
+    let dir = project();
+    let mut child = command(dir.path(), &["--allow-listen=127.0.0.1:0", "--seconds", "0", example.to_str().unwrap()])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let line = lines.next().expect("listening line").expect("read listening line");
+    let port: u16 = line.strip_prefix("listening http://127.0.0.1:").expect(&line).parse().unwrap();
+
+    let (status, html) = http_request(port, "GET", "/", "");
+    assert_eq!(status, 200);
+    assert!(html.starts_with("<!DOCTYPE html>"), "{html}");
+    assert!(html.contains("Tanda SSR Studio"), "{html}");
+    assert!(html.contains("data-tanda-action=\"/actions/inc\""), "{html}");
+    assert!(html.contains("<span id=\"counter-value\" class=\"count\">0</span>"), "{html}");
+
+    let (status, frag) = http_request(port, "POST", "/actions/inc", "{}");
+    assert_eq!(status, 200);
+    assert!(!frag.starts_with("<!DOCTYPE html>"), "action must return HTML fragment");
+    assert!(frag.contains("<span id=\"counter-value\" class=\"count\">1</span>"), "{frag}");
+
+    let (status, todo_frag) = http_request(port, "POST", "/actions/add", r#"{"title":"<script>xss</script>"}"#);
+    assert_eq!(status, 200);
+    assert!(todo_frag.contains("&lt;script&gt;xss&lt;/script&gt;"), "{todo_frag}");
+    assert!(!todo_frag.contains("<script>xss</script>"), "must escape XSS");
+
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+#[test]
+fn wasm_bundle_command_checks_and_emits_files() {
+    let example = repo_root().join("examples/wasm_counter.tanda");
+    let dir = project();
+    let fake_wasm = dir.path().join("fake.wasm");
+    std::fs::write(&fake_wasm, b"\0asm\x01\0\0\0").unwrap();
+    let out_dir = dir.path().join("dist");
+
+    let out =
+        tanda(dir.path(), &["wasm", example.to_str().unwrap(), "-o", out_dir.to_str().unwrap(), "--runtime", fake_wasm.to_str().unwrap()]);
+    assert_eq!((out.code, out.err.as_str()), (0, ""));
+    for name in ["app.tanda", "tanda.wasm", "tanda-browser.js", "index.html"] {
+        assert!(out_dir.join(name).is_file(), "missing {name}");
+    }
+
+    put(dir.path(), "bad.tanda", "let x: Int = \"oops\";");
+    let bad_out = tanda(
+        dir.path(),
+        &["wasm", "bad.tanda", "-o", dir.path().join("bad-dist").to_str().unwrap(), "--runtime", fake_wasm.to_str().unwrap()],
+    );
+    assert_eq!(bad_out.code, 2);
+    assert!(bad_out.err.contains("C023"), "{}", bad_out.err);
+    assert!(!dir.path().join("bad-dist").exists());
+}

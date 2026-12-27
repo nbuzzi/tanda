@@ -1175,6 +1175,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "tanda-wasm"
+version = "0.2.0"
+dependencies = [
+ "serde_json",
+ "tanda-check",
+ "tanda-core",
+ "tanda-std",
+ "tanda-syntax",
+ "tanda-vm",
+]
+
+[[package]]
 name = "tanda-web"
 version = "0.2.0"
 

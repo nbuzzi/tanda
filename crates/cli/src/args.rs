@@ -21,6 +21,11 @@ pub enum Command {
     Mcp,
     Lsp,
     Dap(Option<PathBuf>),
+    Wasm {
+        file: PathBuf,
+        out: PathBuf,
+        runtime: Option<PathBuf>,
+    },
     /// Not in the help: programs with the page of the IDE start it, not people.
     IdeServer,
     Help,
@@ -82,7 +87,7 @@ impl Default for Settings {
     }
 }
 
-const COMMANDS: &[&str] = &["check", "test", "plan", "undo", "guide", "builtins", "mcp", "lsp", "dap", "ide-server", "help"];
+const COMMANDS: &[&str] = &["check", "test", "plan", "undo", "guide", "builtins", "mcp", "lsp", "dap", "wasm", "ide-server", "help"];
 const OPTIONS: &[&str] = &[
     "--root",
     "--allow-read",
@@ -100,6 +105,9 @@ const OPTIONS: &[&str] = &[
     "--seconds",
     "--steps",
     "--ide",
+    "-o",
+    "--out",
+    "--runtime",
     "--help",
     "--version",
 ];
@@ -117,6 +125,7 @@ tanda builtins [WORD]  the functions and methods
 tanda mcp              serve the tools 'tanda' and 'tanda_undo' over stdio; --ide adds a look at what the IDE has open
 tanda lsp              serve an editor over stdio (Language Server Protocol)
 tanda dap [FILE]       serve a debugger over stdio (Debug Adapter Protocol)
+tanda wasm FILE -o DIR bundle FILE with the WebAssembly browser runtime (--runtime PATH)
 
 A program reads and writes inside the project folder and nothing else, unless you say so:
   --root DIR           the project folder (default: this one)
@@ -139,6 +148,8 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
     let mut set = Settings::default();
     let mut words: Vec<String> = vec![];
     let mut code: Option<String> = None;
+    let mut out_dir: Option<PathBuf> = None;
+    let mut runtime: Option<PathBuf> = None;
     let mut open_grant: Option<String> = None;
 
     while let Some(arg) = args.next() {
@@ -166,6 +177,8 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
         };
         match name.as_str() {
             "--root" => set.root = needs("a folder")?.into(),
+            "-o" | "--out" => out_dir = Some(needs("an output folder")?.into()),
+            "--runtime" => runtime = Some(needs("a .wasm runtime file")?.into()),
             "--allow-read" => set.read.push(needs("a folder")?.into()),
             "--allow-write" => set.write.push(needs("a folder")?.into()),
             "--seconds" => {
@@ -227,7 +240,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
         _ => "run".into(),
     };
     let takes = match command.as_str() {
-        "run" | "check" | "plan" | "builtins" | "dap" => 1,
+        "run" | "check" | "plan" | "builtins" | "dap" | "wasm" => 1,
         // After an option without names it is probably one of them: `--allow-exec git a.tanda` must not allow everything.
         "test" if open_grant.is_none() || words.iter().all(|word| word.ends_with(".tanda")) => usize::MAX,
         "test" => 1,
@@ -269,6 +282,11 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
         "mcp" => Command::Mcp,
         "lsp" => Command::Lsp,
         "dap" => Command::Dap(word.map(PathBuf::from)),
+        "wasm" => {
+            let file = word.map(PathBuf::from).ok_or("tanda wasm needs a FILE")?;
+            let out = out_dir.take().ok_or("tanda wasm needs -o DIR")?;
+            Command::Wasm { file, out, runtime: runtime.take() }
+        }
         "ide-server" => Command::IdeServer,
         _ => Command::Help,
     };
@@ -292,6 +310,9 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Command, Setting
     }
     if set.ide && command != Command::Mcp {
         return Err("--ide goes with: tanda mcp --ide".into());
+    }
+    if (out_dir.is_some() || runtime.is_some()) && !matches!(command, Command::Wasm { .. }) {
+        return Err("-o and --runtime go with: tanda wasm FILE -o DIR".into());
     }
     Ok((command, set))
 }

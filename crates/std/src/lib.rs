@@ -20,6 +20,7 @@ mod read;
 mod regexes;
 mod scan;
 mod show;
+pub mod ssr;
 mod strings;
 #[cfg(test)]
 mod tests;
@@ -64,6 +65,7 @@ fn tables() -> impl Iterator<Item = &'static (&'static str, Lib)> {
         lists::TABLE,
         maps::TABLE,
         web::TABLE,
+        ssr::TABLE,
     ]
     .into_iter()
     .flatten()

@@ -10,7 +10,7 @@ pub const TABLE: Table = &[
     ("http_response", Lib::Pure(|a, _| http_response(int_status(arg(a, 0)?)?, string(a, 1)?, map(arg(a, 2)?)?))),
 ];
 
-fn int_status(value: &Value) -> Result<i64, Error> {
+pub(crate) fn int_status(value: &Value) -> Result<i64, Error> {
     let Value::Int(status) = *value else { return Err(wrong("Int", Some(value))) };
     if !(100..=599).contains(&status) {
         return Err(Error::new("R001", format!("HTTP status {status} must be between 100 and 599")));
@@ -25,7 +25,7 @@ fn map(value: &Value) -> Result<Arc<Map>, Error> {
     }
 }
 
-fn response_record(status: i64, body: String, headers: Arc<Map>) -> Value {
+pub(crate) fn response_record(status: i64, body: String, headers: Arc<Map>) -> Value {
     type Shape = (Arc<str>, Arc<[Arc<str>]>);
     static NAMES: OnceLock<Shape> = OnceLock::new();
     let (label, names) = NAMES
@@ -40,7 +40,7 @@ fn response_record(status: i64, body: String, headers: Arc<Map>) -> Value {
     Value::Record(Arc::new(Record { name: Some(label), names, fields: vec![Value::Int(status), Value::str(body), Value::Map(headers)] }))
 }
 
-fn content_type(value: &'static str) -> Arc<Map> {
+pub(crate) fn content_type(value: &'static str) -> Arc<Map> {
     let mut headers = Map::default();
     headers.insert(Key(Value::str("Content-Type")), Value::str(value));
     Arc::new(headers)
