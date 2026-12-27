@@ -1390,7 +1390,7 @@ impl Cx<'_> {
             return bad(span);
         }
         // `slots` is the number of the frame until `settle` knows how many slots it has.
-        let lambda = Lambda { params: params.len() as u32, captures, slots: id as u32, body: value };
+        let lambda = Lambda { params: params.len() as u32, captures, slots: id as u32, body: value, slot_names: vec![] };
         ex(ExprKind::Lambda(Arc::new(lambda)), Type::Fn(own, Box::new(ret)), span)
     }
 

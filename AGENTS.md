@@ -26,6 +26,9 @@ text ──syntax──> ast ──check──> hir ──vm──> value ──
 | `crates/window` | A window, keys and mouse, and drawing in 2D, for Windows and X11. It knows nothing of the language, and no builtin uses it yet. `win32.rs` is the only place for `unsafe` code of windows |
 | `crates/ui` | Controls for forms, drawn on a canvas of `window`: button, checkbox, choice, text field, slider, list, progress bar, panel, and rows and columns to place them. The program calls each one in each frame. It knows nothing of the language, and no builtin uses it yet. [docs/decisions/020-controls.md](docs/decisions/020-controls.md) |
 | `crates/embed` | Tanda inside of a program in Rust: load once, call many times with values, and what may come in from outside. [docs/embedding.md](docs/embedding.md) |
+| `crates/lsp` | The language server, `tanda lsp`. It reads only what the editor sends |
+| `crates/ide` | The engine of the IDE, and `tanda ide-server`: files, runs, permissions, terminals, the language server. `lib.rs` says which module does what. [docs/ide-host.md](docs/ide-host.md) is its contract with the screen |
+| `editors/` | The extension for VS Code, in `ide/ui` the screen of the IDE with a fake host for its tests, and in `ide/app` its window for Windows and Linux |
 | `crates/web` | What the bytes of the web mean: requests and answers of HTTP/1.1, routes, forms, cookies, and WebSocket. It knows no socket and nothing of the language |
 | `crates/image` | Pictures from the bytes of a file and back: PNG as RGBA, with inflate and deflate of its own (`flate.rs`). It knows nothing of the language, of windows or of the disk, and needs no other crate. [docs/decisions/021-pictures.md](docs/decisions/021-pictures.md) |
 | `crates/cli` | The options, one run from start to end (`run.rs`), what is shown (`output.rs`), MCP (`mcp.rs`, `tools.rs`, `tool.txt`) |
@@ -36,7 +39,7 @@ text ──syntax──> ast ──check──> hir ──vm──> value ──
 | `tools/` | `check.py` runs all tests, `lab.sh` runs a command on another machine, `feedback.py` runs the program of a report |
 | `docs/` | [architecture.md](docs/architecture.md) goes deeper than this page, [embedding.md](docs/embedding.md), [steps.md](docs/steps.md) says what each part of a program costs, [feedback.md](docs/feedback.md), [releasing.md](docs/releasing.md) |
 
-`syntax`, `check`, `vm`, `std` and `host` never call each other except through `core`, with three exceptions: `check` and `vm` use `std`, and `host` uses `ffi`. Only `cli` knows all of them; `embed` puts together the same without `host`.
+`syntax`, `check`, `vm`, `std` and `host` never call each other except through `core`, with three exceptions: `check` and `vm` use `std`, and `host` uses `ffi`. Only `cli` and `ide` know all of them; `embed` puts together the same without `host`.
 The first lines of each source file say what it is for; read them before you search.
 
 ## Build and test
@@ -44,7 +47,7 @@ The first lines of each source file say what it is for; read them before you sea
 You need stable Rust, Python 3.11 or newer for the benchmarks, and Node (version in `site/.nvmrc`) for the website.
 
 ```sh
-cargo test -p tanda-syntax                          # one part: also -check, -vm, -std, -host, -embed, -core, -cli
+cargo test -p tanda-syntax                          # one part: also -check, -vm, -std, -host, -embed, -lsp, -ide, -core, -cli
 cargo test -p tanda-check --test refuses            # one file of tests
 cargo test -p tanda-cli cases                       # programs and exactly what the command answers
 cargo run -q -p tanda-cli -- -e '[3, 1].sort()'     # try a program

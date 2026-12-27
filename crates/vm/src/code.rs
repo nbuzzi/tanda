@@ -387,6 +387,8 @@ pub enum Op {
     Failed(u32),
     /// No arm of a match fits, which the checker rules out
     NoArm,
+    /// Debugger stop point (index into `Code::stops`). Never emitted when `debug == false`.
+    Stop(u32),
 }
 
 impl Op {
@@ -498,6 +500,8 @@ pub struct Proto {
     /// Some register may own memory, so all of them are cleared at the end
     pub owns: bool,
     pub does: Does,
+    /// Name of this function (filled only when `debug == true`).
+    pub name: String,
 }
 
 /// What a function does, to know if `par_map` may and should use threads.
@@ -581,6 +585,17 @@ pub struct Shape {
     pub names: Arc<[Arc<str>]>,
 }
 
+/// One place where the debugger can pause (`Op::Stop(index)`).
+#[derive(Debug, Clone)]
+pub struct StopInfo {
+    pub span: Span,
+    pub line: usize,
+    pub col: usize,
+    pub func: String,
+    /// Visible local variables at this point: (register, name, type).
+    pub vars: Vec<(R, String, Type)>,
+}
+
 #[derive(Default)]
 pub struct Code {
     pub ops: Vec<Op>,
@@ -599,6 +614,10 @@ pub struct Code {
     pub sets: Vec<SetCode>,
     pub parts: Vec<(Vec<PartCode>, Price)>,
     pub fails: Vec<FailCode>,
+    /// Stop table for the debugger. Empty when `debug == false`.
+    pub stops: Vec<StopInfo>,
+    /// Compiled with `debug == true` (runs single-threaded, preserves locals).
+    pub debug: bool,
     /// It can nest values or calls of the machine itself deeply, and needs a big stack
     pub deep: bool,
 }

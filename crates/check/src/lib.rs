@@ -458,10 +458,12 @@ impl<'a> Cx<'a> {
             result_slot,
             body,
             span: f.span,
+            slot_names: vec![],
         };
         func.requires.iter_mut().chain(&mut func.ensures).for_each(|e| self.settle(e, 0));
         self.settle(&mut func.body, 0);
         func.slots = self.f.slots[0];
+        func.slot_names = self.slot_infos(0, f.body.span);
         func
     }
 
@@ -517,6 +519,7 @@ impl<'a> Cx<'a> {
         self.leave();
         self.close(before);
         self.settle(&mut body, 0);
+        let slot_names = self.slot_infos(0, span);
         hir::Func {
             name: name.to_string(),
             params: 0,
@@ -528,6 +531,7 @@ impl<'a> Cx<'a> {
             result_slot,
             body,
             span,
+            slot_names,
         }
     }
 }

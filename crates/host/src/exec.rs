@@ -1,4 +1,5 @@
 //! Starts programs, without a shell in between.
+use crate::programs::{self, mark_tree, Programs};
 use std::ffi::OsStr;
 use std::io::{self, ErrorKind, Read, Write};
 #[cfg(unix)]
@@ -23,6 +24,8 @@ pub struct Limits<'a> {
     pub time: Option<Duration>,
     /// The run was stopped, and the program goes with it.
     pub stopped: &'a dyn Fn() -> bool,
+    /// With it, what a program leaves running stays in its group and ends when this does.
+    pub hold: Option<&'a Programs>,
 }
 
 pub struct Out {
@@ -44,11 +47,20 @@ pub fn run(root: &Path, name: &str, args: &[&str], input: Option<&str>, limits: 
     }
     let mut command = Command::new(&program);
     command.args(args).current_dir(root).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(target_os = "linux")]
+    crate::outside(&mut command);
     command.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() });
     prepare(&mut command);
+    let mark = if limits.hold.is_some() { mark_tree(&mut command) } else { 0 };
     let mut child = command.spawn().map_err(|e| fail(format!("cannot start {name}: {}", crate::store::reason(&e))))?;
     began();
-    let group = Group::of(&child);
+    let group = match limits.hold {
+        Some(programs) => {
+            programs.add(&child, mark);
+            None
+        }
+        None => Some(Group::of(&child)),
+    };
     if let (Some(mut pipe), Some(text)) = (child.stdin.take(), input) {
         let text = text.to_string();
         // A program does not have to read its input, so an error here means nothing.
@@ -56,23 +68,35 @@ pub fn run(root: &Path, name: &str, args: &[&str], input: Option<&str>, limits: 
     }
     let mut output = Output::of(&mut child);
     let time = limits.time.unwrap_or(LONGEST);
-    let status = output.start().and_then(|()| watch(&group, &mut child, &mut output, Instant::now() + time, limits.stopped));
+    let status = output.start().and_then(|()| watch(group.as_ref(), limits.hold, &mut child, &mut output, Instant::now() + time, limits.stopped));
     // Once its end was seen its number may belong to another program, so then nothing is stopped.
-    let runs = match &status {
-        Ok(status) => status.is_none(),
-        Err(_) => !matches!(group.look(&mut child), Ok(Some(_))),
-    };
-    if runs {
-        group.kill(&mut child);
-        let _ = child.wait(); // it was killed, and how does not matter
+    match (&status, &group, limits.hold) {
+        (Ok(Some(_)), _, _) => {}
+        (Ok(None), Some(group), _) => {
+            group.kill(&mut child);
+            let _ = child.wait();
+        }
+        (Ok(None), None, Some(programs)) => programs.end(&child),
+        (Err(_), Some(group), _) => {
+            if !matches!(group.look(&mut child), Ok(Some(_))) {
+                group.kill(&mut child);
+                let _ = child.wait();
+            }
+        }
+        (Err(_), None, Some(programs)) => {
+            if !matches!(programs::ended(&mut child), Ok(Some(_))) {
+                programs.end(&child);
+            }
+        }
+        (_, None, None) => {}
     }
     let status = status.map_err(|e| fail(format!("{name} cannot be followed: its output or its end cannot be read: {e}")))?;
     if status.is_none() {
         let _ = output.take(); // its last words, for the message
     }
     let [out, err] = output.leave();
-    let Some(status) = status else {
-        if (limits.stopped)() {
+    let Some(exit_code) = status else {
+        if (limits.stopped)() || limits.hold.is_some_and(Programs::stopped) {
             return Err(crate::stopped());
         }
         let last = tail(if err.trim().is_empty() { &out } else { &err });
@@ -82,7 +106,7 @@ pub fn run(root: &Path, name: &str, args: &[&str], input: Option<&str>, limits: 
             format!("{name} was stopped after {} s, with everything it started{last}", time.as_secs_f64().ceil()),
         ));
     };
-    Ok(Out { code: code(&status), out, err })
+    Ok(Out { code: exit_code, out, err })
 }
 
 /// `git exited with 128: fatal: not a git repository`
@@ -176,12 +200,12 @@ fn script_args(name: &str, args: &[&str]) -> Result<(), Error> {
 }
 
 #[cfg(unix)]
-fn code(status: &ExitStatus) -> i64 {
+pub fn code(status: &ExitStatus) -> i64 {
     use std::os::unix::process::ExitStatusExt;
     status.code().map_or_else(|| 128 + i64::from(status.signal().unwrap_or(0)), i64::from)
 }
 #[cfg(not(unix))]
-fn code(status: &ExitStatus) -> i64 {
+pub fn code(status: &ExitStatus) -> i64 {
     status.code().map_or(-1, i64::from)
 }
 
@@ -190,12 +214,13 @@ fn code(status: &ExitStatus) -> i64 {
 /// Whoever waits for the end also reads, one after the other, so nothing depends on how fast another thread is: when the end is seen,
 /// all that the program wrote is stored here or waits in the pipes, and one more `take` has the whole of it.
 fn watch(
-    group: &Group,
+    group: Option<&Group>,
+    hold: Option<&Programs>,
     child: &mut Child,
     output: &mut Output,
     end: Instant,
     stopped: &dyn Fn() -> bool,
-) -> io::Result<Option<ExitStatus>> {
+) -> io::Result<Option<i64>> {
     #[cfg(test)]
     std::thread::sleep(LATE.get());
     let mut ended = None;
@@ -203,14 +228,18 @@ fn watch(
     loop {
         if ended.is_none() {
             // A program may leave another one running that keeps the pipes open. It gets a second to say something, and no more.
-            ended = group.look(child)?.map(|status| (status, end.min(Instant::now() + Duration::from_secs(1))));
+            let done = match group {
+                Some(group) => group.look(child)?.map(|status| code(&status)),
+                None => programs::ended(child)?,
+            };
+            ended = done.map(|status| (status, end.min(Instant::now() + Duration::from_secs(1))));
         }
         let now = Instant::now();
         let news = output.take()?; // always after `look`, and before every way out
         let until = match ended {
             Some((status, until)) if now >= until || output.is_closed() => return Ok(Some(status)),
             Some((_, until)) => until,
-            None if now >= end || stopped() => return Ok(None),
+            None if now >= end || stopped() || hold.is_some_and(Programs::stopped) => return Ok(None),
             None => end,
         };
         if news {

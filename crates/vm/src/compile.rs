@@ -27,6 +27,18 @@ pub fn compile<'e>(hir: &'e hir::Program, main: &'e Func) -> Result<Code, Error>
     c.finish()
 }
 
+/// Compiles with `Op::Stop` instructions before statements, block values, and lambdas,
+/// keeping all local variables alive and intact for inspection.
+pub fn compile_debug<'e>(hir: &'e hir::Program, main: &'e Func, source: &'e str) -> Result<Code, Error> {
+    let mut c = Compiler::new(hir);
+    c.debug = true;
+    c.source = Some(source);
+    c.out.debug = true;
+    let proto = c.proto(main.params, true);
+    c.queue.push((proto, Job::Func(main)));
+    c.finish()
+}
+
 /// The program and all of its functions, each one after the program at its own position. Refuses types with more than `levels` inside of
 /// each other.
 pub fn compile_all(hir: &hir::Program, levels: usize) -> Result<Code, Error> {
@@ -65,7 +77,7 @@ struct Operand {
 
 enum Job<'e> {
     Func(&'e Func),
-    Lambda(&'e Lambda, Span),
+    Lambda(&'e Lambda, Span, Vec<(String, Type)>),
 }
 
 /// A function given to a builtin such as `map`. A lambda that is written there becomes part of the loop.
@@ -161,6 +173,13 @@ struct Compiler<'e> {
     does: Does,
     /// A register of this function may own memory
     owns: bool,
+    debug: bool,
+    source: Option<&'e str>,
+    fn_name: String,
+    /// Slot metadata (name, type) for the current function/lambda, populated only when `debug == true`.
+    slot_meta: HashMap<u32, (String, Type)>,
+    /// Currently declared & live variables for the debugger: (reg, name, type).
+    vars: Vec<(R, String, Type)>,
     error: Option<Error>,
 }
 
@@ -185,6 +204,11 @@ impl<'e> Compiler<'e> {
             span: Span::default(),
             does: Does::default(),
             owns: false,
+            debug: false,
+            source: None,
+            fn_name: String::new(),
+            slot_meta: HashMap::new(),
+            vars: vec![],
             error: None,
         }
     }
@@ -229,10 +253,10 @@ impl<'e> Compiler<'e> {
     fn function(&mut self, proto: u32, job: Job<'e>) {
         let (slots, mut info) = match &job {
             Job::Func(f) => (f.slots, Info::of_func(f)),
-            Job::Lambda(l, _) => (l.slots, Info::of_lambda(l)),
+            Job::Lambda(l, _, _) => (l.slots, Info::of_lambda(l)),
         };
         // A parameter comes as a whole.
-        if let Job::Lambda(l, _) = &job {
+        if let Job::Lambda(l, _, _) = &job {
             info.fields[..l.params as usize].fill(None);
         }
         if slots as usize > MAX_REGS {
@@ -247,11 +271,48 @@ impl<'e> Compiler<'e> {
         self.bound.clear();
         self.live.clear();
         self.left.clear();
+        self.slot_meta.clear();
+        self.vars.clear();
+        if self.debug {
+            match &job {
+                Job::Func(f) => {
+                    self.fn_name = if f.name.is_empty() { "<main>".to_string() } else { f.name.clone() };
+                    for info in &f.slot_names {
+                        self.slot_meta.insert(info.slot, (info.name.clone(), info.ty.clone()));
+                    }
+                    for slot in 0..f.params {
+                        if let Some((name, ty)) = self.slot_meta.get(&slot).cloned() {
+                            self.vars.push((slot as R, name, ty));
+                        }
+                    }
+                }
+                Job::Lambda(l, _, cap_meta) => {
+                    self.fn_name = "<lambda>".to_string();
+                    for info in &l.slot_names {
+                        self.slot_meta.insert(info.slot, (info.name.clone(), info.ty.clone()));
+                    }
+                    for slot in 0..l.params {
+                        if let Some((name, ty)) = self.slot_meta.get(&slot).cloned() {
+                            self.vars.push((slot as R, name, ty));
+                        }
+                    }
+                    for (i, (name, ty)) in cap_meta.iter().enumerate() {
+                        let slot = l.params + i as u32;
+                        self.slot_meta.insert(slot, (name.clone(), ty.clone()));
+                        self.vars.push((slot as R, name.clone(), ty.clone()));
+                    }
+                }
+            }
+            self.out.protos[proto as usize].name = self.fn_name.clone();
+        }
         let split = self.split(&info);
         self.scope = Scope { map: (0..slots as R).collect(), split, place: None, info, exit: Exit::Ret, trys: 0, loops: vec![] };
         match job {
-            Job::Lambda(l, span) => {
+            Job::Lambda(l, span, _) => {
                 self.span = span;
+                if self.debug {
+                    self.emit_stop(span);
+                }
                 self.go(&l.body, Dst::Ret);
             }
             Job::Func(f) => {
@@ -367,8 +428,44 @@ impl<'e> Compiler<'e> {
         self.scope.map[slot as usize]
     }
 
+    fn emit_stop(&mut self, span: Span) {
+        if !self.debug {
+            return;
+        }
+        let Some(source) = self.source else {
+            return;
+        };
+        if span.start == 0 && span.end == 0 {
+            return;
+        }
+        let (line, col) = span.place(source);
+        let id = self.out.stops.len() as u32;
+        self.out.stops.push(StopInfo {
+            span,
+            line,
+            col,
+            func: self.fn_name.clone(),
+            vars: self.vars.clone(),
+        });
+        let saved = replace(&mut self.span, span);
+        self.emit(Op::Stop(id));
+        self.span = saved;
+    }
+
+    fn declare_var(&mut self, slot: u32, reg: R) {
+        if !self.debug {
+            return;
+        }
+        if let Some((name, ty)) = self.slot_meta.get(&slot).cloned() {
+            self.vars.push((reg, name, ty));
+        }
+    }
+
     /// Registers for the fields of the variables that are held field by field. They stay for the whole function.
     fn split(&mut self, info: &Info) -> Vec<Vec<(u32, R)>> {
+        if self.debug {
+            return vec![vec![]; info.fields.len()];
+        }
         let fields = |fields: &Option<Vec<u32>>| fields.iter().flatten().map(|field| (*field, self.temp())).collect();
         info.fields.iter().map(fields).collect()
     }
@@ -520,7 +617,7 @@ impl<'e> Compiler<'e> {
     fn local(&mut self, e: &'e Expr, slot: u32, d: R) {
         let reg = self.reg(slot);
         let info = &self.scope.info;
-        let last = std::ptr::eq(info.last[slot as usize], e) || info.replaced.contains(&(e as *const _));
+        let last = !self.debug && (std::ptr::eq(info.last[slot as usize], e) || info.replaced.contains(&(e as *const _)));
         self.load(d, reg, !last);
     }
 
@@ -552,13 +649,24 @@ impl<'e> Compiler<'e> {
         match &e.kind {
             ExprKind::Block { items, value } => {
                 let from = self.bound.len();
+                let vars_from = self.vars.len();
                 let (last, first) = match items.split_last() {
                     Some((last, first)) if *value => (Some(last), first),
                     _ => (None, &items[..]),
                 };
-                first.iter().for_each(|item| self.go(item, Dst::None));
+                first.iter().for_each(|item| {
+                    if self.debug {
+                        self.emit_stop(item.span);
+                    }
+                    self.go(item, Dst::None);
+                });
                 match last {
-                    Some(last) => self.go(last, dst),
+                    Some(last) => {
+                        if self.debug {
+                            self.emit_stop(last.span);
+                        }
+                        self.go(last, dst);
+                    }
                     None => self.unit(dst),
                 }
                 if dst == Dst::Ret {
@@ -566,6 +674,7 @@ impl<'e> Compiler<'e> {
                 } else {
                     self.unbind(from);
                 }
+                self.vars.truncate(vars_from);
             }
             ExprKind::Let { pat, value } => {
                 match pat {
@@ -577,6 +686,7 @@ impl<'e> Compiler<'e> {
                         if heap(&value.ty) {
                             self.bind(reg);
                         }
+                        self.declare_var(*slot, reg);
                     }
                     _ => {
                         let o = self.operand(value, &[]);
@@ -834,13 +944,18 @@ impl<'e> Compiler<'e> {
             ExprKind::Extern(index, args) => self.foreign(*index, args, d),
             ExprKind::Lambda(lambda) => {
                 let start = self.next as R;
+                let mut cap_meta = vec![];
                 for slot in &lambda.captures {
                     let t = self.temp();
                     let reg = self.reg(*slot);
                     self.load(t, reg, true);
+                    if self.debug {
+                        let meta = self.slot_meta.get(slot).cloned().unwrap_or_else(|| (format!("_{slot}"), Type::Unit));
+                        cap_meta.push(meta);
+                    }
                 }
                 let func = self.proto(lambda.params, true);
-                self.queue.push((func, Job::Lambda(lambda, e.span)));
+                self.queue.push((func, Job::Lambda(lambda, e.span, cap_meta)));
                 self.out.lambdas.push((func, lambda.captures.len()));
                 self.emit(Op::Closure { d, start, kind: self.out.lambdas.len() as u32 - 1 });
             }

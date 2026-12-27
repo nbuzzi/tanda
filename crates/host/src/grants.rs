@@ -163,7 +163,7 @@ fn local(text: &str) -> Result<Local, Error> {
 }
 
 /// A path of `needs`, also written as `src/**`.
-fn declared_path(root: &Path, text: &str, shares: &[paths::Share]) -> Result<PathBuf, Error> {
+pub fn declared_path(root: &Path, text: &str, shares: &[paths::Share]) -> Result<PathBuf, Error> {
     let folder = text.strip_suffix("/**").unwrap_or(text);
     if folder.contains(['*', '?']) {
         return Err(refused(format!("needs takes a file or a folder, and {text:?} is a glob")));

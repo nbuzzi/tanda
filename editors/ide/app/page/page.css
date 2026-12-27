@@ -1,0 +1,11 @@
+:root {
+  color-scheme: dark light;
+  background: light-dark(#ffffff, #0f1117);
+}
+html,
+body,
+#ide {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}

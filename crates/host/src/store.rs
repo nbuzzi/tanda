@@ -12,6 +12,10 @@ use std::time::{Duration, Instant};
 use tanda_core::Error;
 
 pub const FOLDER: &str = ".tanda/undo";
+/// How the messages of `undo` begin that somebody may want to tell apart.
+pub const NO_RUN: &str = "there is no run to take back";
+pub const STILL_RUNNING: &str = "a program is still running in this project";
+pub const CHANGED: &str = "this changed after the run";
 const RUNS: usize = 20;
 const BYTES: u64 = 200 << 20;
 
@@ -514,11 +518,11 @@ impl Run {
         let mut left: Vec<String> = changed.iter().map(|path| format!("{} (changed since)", shown(path))).collect();
         left.extend(closed.iter().map(|(path, e)| format!("{} (cannot be read: {})", shown(path), reason(e))));
         left.extend(failed.iter().map(|(path, why)| format!("{} ({why})", shown(path))));
-        let again = failed.iter().filter(|(_, why)| why != CHANGED).map(|(path, _)| path).chain(closed.iter().map(|(path, _)| path));
+        let again = failed.iter().filter(|(_, why)| why != MEANWHILE).map(|(path, _)| path).chain(closed.iter().map(|(path, _)| path));
         let inner = |path: &Path| path.strip_prefix(&self.root).unwrap_or(path).to_path_buf();
         let mut again: BTreeSet<PathBuf> = again.map(|path| inner(path)).collect();
         let away: BTreeSet<PathBuf> =
-            failed.iter().filter(|(_, why)| why == CHANGED).map(|(path, _)| path).chain(&changed).map(|path| inner(path)).collect();
+            failed.iter().filter(|(_, why)| why == MEANWHILE).map(|(path, _)| path).chain(&changed).map(|path| inner(path)).collect();
         // Another run can have made of it by chance what was there before us. After that run is taken back, ours is there again.
         let looked: BTreeSet<PathBuf> =
             states.iter().map(|s| &s.path).chain(closed.iter().map(|(path, _)| path)).map(|path| inner(path)).collect();
@@ -981,7 +985,7 @@ fn drop_doubles(root: &Path) -> io::Result<()> {
 
 /// How the part of a message about temporary files begins
 pub const GARBAGE: &str = "; temporary files that can be deleted: ";
-const CHANGED: &str = "it was changed meanwhile";
+const MEANWHILE: &str = "it was changed meanwhile";
 const IN_USE: &str = "another program is using it";
 
 /// Removes the temporary files that are still there. Gives the end of a message when that fails.
@@ -1378,7 +1382,7 @@ fn restore(folder: &Path, states: &[State]) -> Vec<(PathBuf, String)> {
     // Right before something goes away, it has to be what was looked at.
     let still = |s: &State| match s.now.holds(&s.path)? {
         true => Ok(()),
-        false => Err(io::Error::other(CHANGED)),
+        false => Err(io::Error::other(MEANWHILE)),
     };
     for s in states.iter().filter(|s| (s.now.is_file() || s.now.is_other()) && !kept(s)) {
         attempt(&s.path, trouble::step().and_then(|_| disk::patient(|| still(s).and_then(|_| disk::remove(&s.path)))));
@@ -1486,7 +1490,7 @@ pub fn undo<T>(
     let fail = |msg: String| Err(Error::new("R010", msg));
     let broken = |e: io::Error| failure("read", FOLDER, &e);
     if runs(root).map_err(broken)?.is_empty() {
-        return fail("there is no run to take back".into());
+        return fail(NO_RUN.into());
     }
     let _lock = Lock::take(root, going)?;
     let mut stuck = BTreeMap::new();
@@ -1506,7 +1510,7 @@ fn undo_one<T>(
 ) -> Result<Option<(T, Option<String>)>, Error> {
     let fail = |msg: String| Err(Error::new("R010", msg));
     let broken = |e: io::Error| failure("read", FOLDER, &e);
-    let none = || fail("there is no run to take back".into());
+    let none = || fail(NO_RUN.into());
     let list = |paths: &[&Path]| paths.iter().take(10).map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ");
     drop_doubles(root).map_err(broken)?;
     for run in runs(root).map_err(broken)? {
@@ -1604,7 +1608,7 @@ fn undo_one<T>(
             strange.sort();
             strange.dedup();
             if !strange.is_empty() {
-                let mut text = format!("this changed after the run: {}", list(&strange));
+                let mut text = format!("{CHANGED}: {}", list(&strange));
                 if !blocked.is_empty() {
                     let runs: BTreeSet<usize> = blocked.iter().map(|(_, run)| *run).collect();
                     let runs: Vec<String> = runs.iter().map(|run| paths::shown(root, &all[*run].folder)).collect();
@@ -1747,7 +1751,7 @@ fn undo_one<T>(
     let failed = restore(&run, &states);
     if !failed.is_empty() {
         let list: Vec<String> = failed.iter().map(|(p, why)| format!("{}: {why}", paths::shown(root, p))).collect();
-        let lasting = failed.iter().all(|(_, why)| why != IN_USE && why != CHANGED);
+        let lasting = failed.iter().all(|(_, why)| why != IN_USE && why != MEANWHILE);
         let done = |s: &State| !failed.iter().any(|(path, _)| *path == s.path) && s.before.holds(&s.path).unwrap_or(false);
         if again && lasting && !states.iter().any(done) {
             stuck.insert(run.clone(), list.join("; ") + &where_kept(root, &run, &journal));

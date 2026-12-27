@@ -145,7 +145,7 @@ pub fn call(func: u32, args: Vec<Expr>, ty: Type) -> Expr {
 }
 pub fn lambda(params: u32, captures: Vec<u32>, slots: u32, body: Expr) -> Expr {
     let ty = Type::Fn(vec![Unit; params as usize], Box::new(body.ty.clone()));
-    e(ExprKind::Lambda(Arc::new(Lambda { params, captures, slots, body })), ty)
+    e(ExprKind::Lambda(Arc::new(Lambda { params, captures, slots, body, slot_names: vec![] })), ty)
 }
 pub fn lib(name: &str, args: Vec<Expr>, ty: Type) -> Expr {
     let id = builtins::find(name).expect("a builtin").0;
@@ -191,6 +191,7 @@ pub fn func(name: &str, params: u32, slots: u32, body: Expr) -> Func {
         result_slot: 0,
         body,
         span: Span::default(),
+        slot_names: vec![],
     }
 }
 /// A program with these functions, whose statements give the value of the last one.

@@ -673,6 +673,16 @@ fn limits_stop_the_program() {
     let start = Instant::now();
     let error = with(Limits { seconds: Some(1), ..Limits::default() }, vec![], 0, vec![forever]).unwrap_err();
     assert_eq!(error.to_string(), "R009 it took more than 1 s");
+    // Or when somebody else says so
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let other = stop.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        other.store(true, std::sync::atomic::Ordering::Relaxed);
+    });
+    let forever = whilst(boolean(true), vec![]);
+    let error = with(Limits { stop: Some(stop), ..Limits::default() }, vec![], 0, vec![forever]).unwrap_err();
+    assert_eq!(error.to_string(), "R009 stopped");
     assert!(start.elapsed().as_secs() < 20);
 
     let endless = func("f", 1, 1, call(0, vec![bin(Add, i(0), int(1))], Int));
