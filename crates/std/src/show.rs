@@ -57,13 +57,17 @@ fn written(value: &Value, pretty: bool) -> Result<String, Error> {
 /// Text in double quotes, as JSON writes it.
 pub fn quoted(out: &mut String, text: &str) {
     out.push('"');
-    let mut plain = 0;
-    for (i, b) in text.bytes().enumerate() {
+    let bytes = text.as_bytes();
+    let (mut plain, mut i) = (0, 0);
+    while i < bytes.len() {
+        let b = bytes[i];
         if b >= 0x20 && b != b'"' && b != b'\\' {
+            i += 1;
             continue;
         }
         out.push_str(&text[plain..i]);
         plain = i + 1;
+        i += 1;
         match b {
             b'"' => out.push_str("\\\""),
             b'\\' => out.push_str("\\\\"),

@@ -55,11 +55,13 @@ struct Parser<'a> {
     depth: usize,
     /// Keys that were read, so that the objects of a list share them
     keys: Vec<Option<Arc<str>>>,
+    /// Size hint from the previous JSON object, so repeated records skip map resizing
+    map_cap: usize,
 }
 
 impl<'a> Parser<'a> {
     fn new(text: &'a str) -> Self {
-        Parser { text: text.strip_prefix('\u{feff}').unwrap_or(text), pos: 0, first_line: 1, depth: 0, keys: vec![] }
+        Parser { text: text.strip_prefix('\u{feff}').unwrap_or(text), pos: 0, first_line: 1, depth: 0, keys: vec![], map_cap: 0 }
     }
 
     fn whole(&mut self, plan: &Plan) -> Reading<Value> {
@@ -71,12 +73,15 @@ impl<'a> Parser<'a> {
     }
 
     /// The next byte that is not a space
+    #[inline]
     fn peek(&mut self) -> Option<u8> {
         let bytes = self.text.as_bytes();
-        while let Some(b' ' | b'\n' | b'\r' | b'\t') = bytes.get(self.pos) {
-            self.pos += 1;
+        let mut at = self.pos;
+        while at < bytes.len() && matches!(bytes[at], b' ' | b'\n' | b'\r' | b'\t') {
+            at += 1;
         }
-        bytes.get(self.pos).copied()
+        self.pos = at;
+        bytes.get(at).copied()
     }
 
     /// Takes this byte when it is the next one.
@@ -180,10 +185,21 @@ impl<'a> Parser<'a> {
         let (text, whole) = self.digits()?;
         let shown = if text.len() > 40 { "a long number" } else { text };
         match &plan.kind {
-            Kind::Int | Kind::Json if whole => match text.parse() {
-                Ok(x) => Ok(Value::Int(x)),
-                Err(_) => Err(Bad::new(format!("{shown} does not fit in Int; only Float can hold it, with fewer digits"))),
-            },
+            Kind::Int | Kind::Json if whole => {
+                let b = text.as_bytes();
+                let (neg, digits) = if b[0] == b'-' { (true, &b[1..]) } else { (false, b) };
+                if digits.len() <= 18 {
+                    let mut n = 0i64;
+                    for &d in digits {
+                        n = n * 10 + i64::from(d - b'0');
+                    }
+                    return Ok(Value::Int(if neg { -n } else { n }));
+                }
+                match text.parse() {
+                    Ok(x) => Ok(Value::Int(x)),
+                    Err(_) => Err(Bad::new(format!("{shown} does not fit in Int; only Float can hold it, with fewer digits"))),
+                }
+            }
             Kind::Float | Kind::Json => match text.parse::<f64>() {
                 Ok(x) if x.is_finite() => Ok(Value::Float(x)),
                 _ => Err(Bad::new(format!("{shown} does not fit in Float"))),
@@ -225,6 +241,9 @@ impl<'a> Parser<'a> {
         let mut plain = start + 1;
         let mut at = plain;
         loop {
+            while at < bytes.len() && bytes[at] >= 0x20 && bytes[at] != b'"' && bytes[at] != b'\\' {
+                at += 1;
+            }
             match bytes.get(at) {
                 Some(b'"') => {
                     self.pos = at + 1;
@@ -387,11 +406,11 @@ impl<'a> Parser<'a> {
     fn map(&mut self, keys: Option<&Plan>, values: &Plan) -> Reading<Value> {
         let keys = keys.filter(|k| !matches!(k.kind, Kind::Str));
         self.enter()?;
-        let mut map = Map::default();
         if self.peek() == Some(b'}') {
             self.leave(b'}')?;
-            return Ok(Value::Map(Arc::new(map)));
+            return Ok(Value::Map(Arc::new(Map::default())));
         }
+        let mut map = Map::with_capacity_and_hasher(self.map_cap, Default::default());
         loop {
             let name = self.name()?;
             let key = match keys {
@@ -406,6 +425,7 @@ impl<'a> Parser<'a> {
                 return Err(twice(&name));
             }
             if !self.more(b'}')? {
+                self.map_cap = map.len();
                 return Ok(Value::Map(Arc::new(map)));
             }
         }
