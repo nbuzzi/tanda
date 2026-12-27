@@ -2024,6 +2024,25 @@ impl<'e> Compiler<'e> {
                 self.emit(Op::WebServe { d, addr: o.reg });
                 self.done(o, &addr.ty);
             }
+            ("ws.recv", [ws]) => {
+                let o = self.operand(ws, &[]);
+                self.does.host = true;
+                self.emit(Op::WsRecv { d, ws: o.reg });
+                self.done(o, &ws.ty);
+            }
+            ("ws.send", [ws, msg]) => {
+                let (ow, om) = (self.operand(ws, &[msg]), self.operand(msg, &[]));
+                self.does.host = true;
+                self.emit(Op::WsSend { d, ws: ow.reg, msg: om.reg });
+                self.done(ow, &ws.ty);
+                self.done(om, &msg.ty);
+            }
+            ("ws.close", [ws]) => {
+                let o = self.operand(ws, &[]);
+                self.does.host = true;
+                self.emit(Op::WsClose { d, ws: o.reg });
+                self.done(o, &ws.ty);
+            }
             ("service_run", [name, tick]) => {
                 let (on, ot) = (self.operand(name, &[tick]), self.operand(tick, &[]));
                 self.does.host = true;

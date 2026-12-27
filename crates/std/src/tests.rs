@@ -1589,4 +1589,32 @@ fn http_response_helpers() {
     assert!(error("http_json", &[i(99), i(1)]).starts_with("R001 "));
     assert!(error("http_text", &[i(600), s("x")]).starts_with("R001 "));
     assert!(error("http_json", &[i(200), Value::Bytes(Arc::new(vec![1]))]).starts_with("R004 "));
+
+    let html = call("http_html", &[i(200), s("<h1>Hola</h1>")]);
+    let Value::Record(rec) = html else { panic!() };
+    assert_eq!((&rec.fields[0], &rec.fields[1]), (&i(200), &s("<h1>Hola</h1>")));
+    let Value::Map(headers) = &rec.fields[2] else { panic!() };
+    assert_eq!(headers.get(&Key(s("Content-Type"))), Some(&s("text/html; charset=utf-8")));
+
+    let pre = call("http_response", &[i(200), s("ok"), m([(s("X-Custom"), s("v")), (s("access-control-allow-origin"), s("old"))])]);
+    let cors = call("http_cors", &[pre, s("https://example.com")]);
+    let Value::Record(rec) = cors else { panic!() };
+    let Value::Map(headers) = &rec.fields[2] else { panic!() };
+    assert_eq!(headers.get(&Key(s("X-Custom"))), Some(&s("v")));
+    assert_eq!(headers.get(&Key(s("access-control-allow-origin"))), None);
+    assert_eq!(headers.get(&Key(s("Access-Control-Allow-Origin"))), Some(&s("https://example.com")));
+    assert_eq!(headers.get(&Key(s("Access-Control-Allow-Methods"))), Some(&s("GET, POST, PUT, PATCH, DELETE, OPTIONS")));
+    assert_eq!(headers.get(&Key(s("Access-Control-Allow-Headers"))), Some(&s("Content-Type, Authorization")));
+
+    assert_eq!(call("mime_type", &[s("public/index.html")]), s("text/html; charset=utf-8"));
+    assert_eq!(call("mime_type", &[s("assets\\style.CSS")]), s("text/css; charset=utf-8"));
+    assert_eq!(call("mime_type", &[s("app.js")]), s("text/javascript; charset=utf-8"));
+    assert_eq!(call("mime_type", &[s("data.json")]), s("application/json"));
+    assert_eq!(call("mime_type", &[s("logo.png")]), s("image/png"));
+    assert_eq!(call("mime_type", &[s("icon.svg")]), s("image/svg+xml"));
+    assert_eq!(call("mime_type", &[s("mod.wasm")]), s("application/wasm"));
+    assert_eq!(call("mime_type", &[s("notes.txt")]), s("text/plain; charset=utf-8"));
+    assert_eq!(call("mime_type", &[s("file.bin")]), s("application/octet-stream"));
+    assert_eq!(call("mime_type", &[s("noext")]), s("application/octet-stream"));
+    assert_eq!(call("mime_type", &[s("dir.with.dots/README")]), s("application/octet-stream"));
 }

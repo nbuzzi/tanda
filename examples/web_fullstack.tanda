@@ -1,0 +1,62 @@
+needs listen
+import web;
+
+@get("/")
+fn index() -> HttpResponse {
+  let page = """<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Tanda Full-Stack</title></head>
+<body>
+  <h1>Tanda Full-Stack</h1>
+  <pre id="out"></pre>
+  <script>
+    fetch("/api/messages?limit=5").then(r => r.json()).then(d => {
+      document.getElementById("out").textContent = JSON.stringify(d, null, 2);
+    });
+    const ws = new WebSocket("ws://" + location.host + "/ws");
+    ws.onopen = () => ws.send("hello from browser");
+    ws.onmessage = (e) => console.log("ws:", e.data);
+  </script>
+</body>
+</html>""";
+  http_html(200, page)
+}
+
+@get("/api/messages")
+fn list_messages(req: HttpRequest) -> HttpResponse {
+  let limit = match req.query.get("limit") {
+    Some(s) => match try { s.int() } { Ok(n) => n, Err(_) => 10 },
+    None => 10,
+  };
+  let tag = req.query.get("tag").or("all");
+  let all = ["welcome", "typed", "atomic", "fast", "websocket", "extra"];
+  let items = if limit <= 0 { [] } else { all.take(limit) };
+  http_json(200, {limit, tag, messages: items}).http_cors("*")
+}
+
+@post("/api/messages")
+fn post_message(req: HttpRequest) -> HttpResponse {
+  let parsed = match try { req.body.json() } {
+    Ok(v) => v,
+    Err(e) => return http_json(400, {error: f"invalid JSON: {e}"}).http_cors("*"),
+  };
+  let text = match parsed.get("text") {
+    Some(t) => match try { t.str() } {
+      Ok(s) if !s.trim().is_empty() => s,
+      _ => return http_json(400, {error: "text must be a non-empty string"}).http_cors("*"),
+    },
+    None => return http_json(400, {error: "missing text field"}).http_cors("*"),
+  };
+  http_json(201, {created: true, text}).http_cors("*")
+}
+
+@ws("/ws")
+fn chat(ws: WebSocket) {
+  while let Some(msg) = ws.recv() {
+    ws.send(f"echo: {msg}");
+  }
+  ws.close();
+}
+
+let addr = if args().is_empty() { "127.0.0.1:0" } else { args()[0] };
+web_serve(addr)

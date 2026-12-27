@@ -562,15 +562,23 @@ fn imports_annotations_and_routes() {
          web_serve(\"127.0.0.1:0\")",
         &["C060", "write"],
     );
+    has("@ws(\"/ws\")\nfn ws_hook() { }\n1", &["C023", "@ws handler ws_hook must take (WebSocket)"]);
+    has("@ws(\"/ws\")\nfn ws_hook(ws: WebSocket) -> Int { ws.close(); 1 }\n1", &["C023", "@ws handler ws_hook must return ()"]);
+    has(
+        "@ws(\"/ws\")\nfn a(ws: WebSocket) { ws.close(); }\n\
+         @ws(\"/ws\")\nfn b(ws: WebSocket) { ws.close(); }\n1",
+        &["C011", "route WS /ws is defined twice"],
+    );
     let ok_prog = common::ok(
         "needs listen(\"127.0.0.1:0\")\nimport web, socket, service;\n\
          @controller(\"/api\")\n@get(\"/users/:id\")\nfn show(req: HttpRequest) -> HttpResponse { http_json(200, {id: req.params.get(\"id\").or(\"\")}) }\n\
-         @ws(\"/ws\")\nfn ws_hook() { }\n\
+         @ws(\"/ws\")\nfn ws_hook(ws: WebSocket) { while let Some(msg) = ws.recv() { ws.send(msg); } ws.close(); }\n\
          @service(\"Svc\")\nfn tick() -> Bool { false }\n\
          \"ok\"",
     );
-    assert_eq!(ok_prog.routes.len(), 1);
+    assert_eq!(ok_prog.routes.len(), 2);
     assert_eq!((ok_prog.routes[0].method.as_str(), ok_prog.routes[0].path.as_str()), ("GET", "/api/users/:id"));
+    assert_eq!((ok_prog.routes[1].method.as_str(), ok_prog.routes[1].path.as_str()), ("WS", "/ws"));
 }
 
 #[test]
