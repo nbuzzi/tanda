@@ -70,9 +70,19 @@ fn compare_many(make: fn(u64) -> (Module, Vec<Call>)) {
             panic!("seed {seed}: the module is wrong: {e}\n{}", print(&module));
         }
         let loaded = Loaded::new(tanda_x64::compile(&module));
-        let is_done = |(func, args): &Call| match compare(&module, &loaded, *func, args) {
-            Ok(done) => usize::from(done),
-            Err(e) => panic!("seed {seed}: {e}\n{}", print(&module)),
+        // And as programs are run, with functions inside of others and only the questions that are needed
+        let mut new = module.clone();
+        improve(&mut new, inline::Sizes { small: 100, growth: 600, itself: 1 }, |_| Some(1000));
+        let improved = Loaded::new(tanda_x64::compile_with(&new, tanda_x64::Options { enough_stack: true }));
+        let is_done = |(func, args): &Call| {
+            for (which, loaded) in [(&module, &loaded), (&new, &improved)] {
+                match compare(&module, loaded, *func, args) {
+                    Ok(true) => {}
+                    Ok(false) => return 0,
+                    Err(e) => panic!("seed {seed}: {e}\n{}", print(which)),
+                }
+            }
+            1
         };
         (calls.iter().map(is_done).sum::<usize>(), calls.len())
     };

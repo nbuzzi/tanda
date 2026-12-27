@@ -86,6 +86,9 @@ pub struct Runtime<'a> {
     /// Code was left in this way, so blocks are still there that nobody can reach.
     broken: Cell<bool>,
     text: RefCell<String>,
+    /// Values that went between the form of compiled code and that of the interpreter
+    #[cfg(test)]
+    pub converted: Cell<usize>,
 }
 
 impl Runtime<'_> {
@@ -279,6 +282,8 @@ impl<'a> Run<'a> {
             back: Cell::new(0),
             broken: Cell::new(false),
             text: RefCell::default(),
+            #[cfg(test)]
+            converted: Cell::new(0),
         });
         let mut run = Run { words: vec![0; HEADER + module.area()], runtime };
         let context = Context {

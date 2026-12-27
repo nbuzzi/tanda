@@ -7,7 +7,7 @@ use crate::run::Runtime;
 use crate::value::{fault, Fault};
 use std::any::Any;
 use std::sync::Arc;
-use tanda_core::value::{EnumValue, Key, Map, Record};
+use tanda_core::value::{EnumValue, Record};
 use tanda_core::{Type, Value};
 use tanda_ir::{Mem, PartAt, HEAD, ITEMS, LEN};
 use tanda_layout::{Entry, Form, Part};
@@ -158,6 +158,8 @@ impl<'a> Runtime<'a> {
     /// # Safety
     /// See above.
     pub unsafe fn to_value(&self, ty: u32, words: &[u64]) -> Value {
+        #[cfg(test)]
+        self.converted.set(self.converted.get() + 1);
         let entry = self.entry(ty);
         match (&entry.form, &entry.ty) {
             (Form::Unit, _) => Value::Unit,
@@ -222,8 +224,7 @@ impl<'a> Runtime<'a> {
                 Value::Bytes(Arc::new(heap::bytes(p).to_vec()))
             }
             Type::Json => heap::value_of(p).clone(),
-            Type::Map(..) if self.leaves.get() && has_functions(&entry.ty) => without_functions(heap::value_of(p)),
-            Type::Map(..) => heap::value_of(p).clone(),
+            Type::Map(..) => self.map_to_value(ty, p),
             Type::Fn(..) if self.leaves.get() => Value::Func(Arc::new(())),
             Type::Fn(..) => {
                 retain(p);
@@ -252,6 +253,8 @@ impl<'a> Runtime<'a> {
 
     /// The components of a new value, which who calls owns. Nothing is left behind after an error.
     pub fn words_of(&self, ty: u32, value: &Value) -> Result<Vec<u64>, Fault> {
+        #[cfg(test)]
+        self.converted.set(self.converted.get() + 1);
         let entry = self.entry(ty);
         // SAFETY: everything that is released or put together here was made here, with these types.
         unsafe {
@@ -319,7 +322,7 @@ impl<'a> Runtime<'a> {
                 self.heap.new_text(b)? as u64
             }
             (Type::Json, value) => self.heap.new_value(value.clone())? as u64,
-            (Type::Map(..), Value::Map(_)) => self.heap.new_value(value.clone())? as u64,
+            (Type::Map(..), Value::Map(map)) => self.map_of_value(ty, map)? as u64,
             (Type::Fn(..), Value::Func(any)) => {
                 let f = <dyn Any>::downcast_ref::<Function>(&**any).ok_or_else(|| self.other(entry))?;
                 retain(f.block);
@@ -345,38 +348,5 @@ impl<'a> Runtime<'a> {
             }
             _ => return Err(self.other(entry)),
         })
-    }
-}
-
-fn has_functions(ty: &Type) -> bool {
-    match ty {
-        Type::Fn(..) => true,
-        Type::List(a) | Type::Option(a) => has_functions(a),
-        Type::Map(a, b) | Type::Result(a, b) => has_functions(a) || has_functions(b),
-        Type::Tuple(items) => items.iter().any(has_functions),
-        Type::Record(shape) => shape.fields.iter().any(|(_, ty)| has_functions(ty)),
-        Type::Enum(of) => of.variants.iter().flat_map(|(_, types)| types).any(has_functions),
-        _ => false,
-    }
-}
-
-/// A function cannot leave the run, because its code goes away. Who gets the result only sees that there is one.
-fn without_functions(value: &Value) -> Value {
-    let all = |items: &[Value]| items.iter().map(without_functions).collect::<Vec<_>>();
-    let one = |value: &Value| Arc::new(without_functions(value));
-    match value {
-        Value::Func(_) => Value::Func(Arc::new(())),
-        Value::List(items) => Value::list(all(items)),
-        Value::Tuple(items) => Value::Tuple(Arc::new(all(items))),
-        Value::Map(map) => {
-            let entries = map.iter().map(|(k, v)| (Key(k.0.clone()), without_functions(v)));
-            Value::Map(Arc::new(entries.collect::<Map>()))
-        }
-        Value::Record(r) => Value::Record(Arc::new(Record { fields: all(&r.fields), ..(**r).clone() })),
-        Value::Enum(e) => Value::Enum(Arc::new(EnumValue { args: all(&e.args), ..(**e).clone() })),
-        Value::Some(v) => Value::Some(one(v)),
-        Value::Ok(v) => Value::Ok(one(v)),
-        Value::Err(v) => Value::Err(one(v)),
-        other => other.clone(),
     }
 }

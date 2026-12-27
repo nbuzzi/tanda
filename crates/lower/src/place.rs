@@ -39,7 +39,7 @@ pub struct Spot {
     layout: u32,
     part: usize,
     pub ty: u32,
-    /// What is left of the path, which leads through a map or Json
+    /// What is left of the path, which leads through Json
     rest: Vec<Step>,
     /// Position in the indexes of the path of the first one that is left
     indexes: usize,
@@ -183,11 +183,8 @@ impl<'e> Lower<'e> {
         let new = if parts.len() > 1 {
             let ty = self.id(&value.ty);
             if value.ty == Type::Str {
-                let mut texts = vec![];
-                for (i, part) in parts.iter().enumerate() {
-                    texts.push(self.look(part, &parts[i + 1..], Some(place.slot))?[0]);
-                }
-                vec![self.join(&texts, 2)]
+                let pieces = self.pieces(&parts, Some(place.slot))?;
+                vec![self.join(&pieces, 2)]
             } else {
                 let room = self.b.int(0);
                 let list = self.new_list(ty, room);
@@ -224,7 +221,7 @@ impl<'e> Lower<'e> {
         new: &[Val],
         mark: usize,
     ) -> Option<()> {
-        let mut spot = self.walk(place, indexes)?;
+        let mut spot = self.walk_on(place, indexes, op.is_none())?;
         if !spot.rest.is_empty() {
             let what = What::Set(spot.path(), op);
             let mut args = spot.left(indexes);
@@ -234,13 +231,8 @@ impl<'e> Lower<'e> {
             return Some(());
         }
         match (op, &value.ty) {
-            (Some(BinOp::Add), Type::List(_)) => self.extend(&mut spot, new[0]),
-            (Some(BinOp::Add), Type::Str) => {
-                let old = self.spot_values(&mut spot)[0];
-                let text = self.join(&[old, new[0]], 3);
-                self.put(&mut spot, 0, text);
-                self.release(&[old]);
-            }
+            // The place has nothing meanwhile, so what grows there is not copied.
+            (Some(BinOp::Add), Type::Str | Type::List(_)) => self.extend(&mut spot, new[0]),
             (Some(op), _) => {
                 let old = self.spot_values(&mut spot)[0];
                 let v = self.arithmetic(op, old, new[0], None)?;
@@ -278,9 +270,14 @@ impl<'e> Lower<'e> {
 
     // Places
 
-    /// Goes along a path as far as records and lists reach, and makes each block on the way the own one of the variable. The steps inside of
-    /// maps and Json data are left for the runtime.
+    /// Goes along a path as far as records, lists and maps reach, and makes each block on the way the own one of the variable. The steps
+    /// inside of Json data are left for the runtime.
     pub fn walk(&mut self, place: &'e Place, indexes: &[(u32, Vec<Val>)]) -> Option<Spot> {
+        self.walk_on(place, indexes, false)
+    }
+
+    /// With `new` the key at the end of the path may be missing. Its value has only zeros then, until who asks puts one there.
+    fn walk_on(&mut self, place: &'e Place, indexes: &[(u32, Vec<Val>)], new: bool) -> Option<Spot> {
         let slot = self.slot(place.slot);
         let mut spot = Spot { memory: None, first: slot.first, layout: 0, part: 0, ty: slot.ty, rest: vec![], indexes: 0 };
         for (i, step) in place.path.iter().enumerate() {
@@ -307,6 +304,15 @@ impl<'e> Lower<'e> {
                     let size = self.tables.types.layouts[layout as usize].size;
                     spot.memory = Some(Inside { block: list, index: Some((at, size)), more: ITEMS, known: None });
                     (spot.layout, spot.part, spot.ty) = (layout, 0, self.id(&item));
+                    spot.indexes += 1;
+                }
+                (hir::Step::Index(_), Type::Map(_, value)) => {
+                    let key = &indexes[spot.indexes].1;
+                    let map = self.own(&mut spot, "block_own");
+                    let last = i + 1 == place.path.len();
+                    let at = if new && last { self.new_key(spot.ty, map, key, i64::MAX) } else { self.at_key(spot.ty, map, key) };
+                    spot.memory = Some(Inside { block: at, index: None, more: 0, known: None });
+                    (spot.layout, spot.part, spot.ty) = (self.halves(spot.ty).1, 0, self.id(&value));
                     spot.indexes += 1;
                 }
                 _ => {
@@ -393,7 +399,7 @@ impl<'e> Lower<'e> {
     }
 
     /// The block that the place has, which nobody else has after this.
-    fn own(&mut self, spot: &mut Spot, how: &str) -> Val {
+    pub fn own(&mut self, spot: &mut Spot, how: &str) -> Val {
         let old = self.read(spot, 0);
         let alone = self.alone(old);
         self.block_in(spot, old, alone, |me, _| me.rt(how, vec![old], &[])[0])
@@ -575,6 +581,11 @@ impl<'e> Lower<'e> {
 
     /// Adds parts at the end of the text or list in a variable, after all of them have run. Each one costs its weight.
     pub fn append(&mut self, var: Var, id: u32, parts: &[&'e Expr], avoid: Option<u32>) -> Option<()> {
+        if self.type_of(id) == Type::Str {
+            if let Some(done) = self.append_text(Slot { ty: id, first: var }, parts, avoid) {
+                return done;
+            }
+        }
         let mark = self.held.len();
         let mut ready = vec![];
         for (i, part) in parts.iter().enumerate() {
@@ -638,11 +649,8 @@ impl<'e> Lower<'e> {
         let grows = matches!(parts[0].kind, ExprKind::Local(slot) if self.scope.info.takes(parts[0], slot));
         let mark = self.held.len();
         if e.ty == Type::Str && !grows {
-            let mut texts = vec![];
-            for (i, part) in parts.iter().enumerate() {
-                texts.push(self.look(part, &parts[i + 1..], None)?[0]);
-            }
-            let out = self.join(&texts, 0);
+            let pieces = self.pieces(&parts, None)?;
+            let out = self.join(&pieces, 0);
             self.give_back(mark);
             return Some(vec![out]);
         }
@@ -659,27 +667,6 @@ impl<'e> Lower<'e> {
         let len = self.b.load(Mem::Int, v, LEN);
         let by = self.b.int(if matches!(ty, Type::List(_)) { 5 } else { 10 });
         self.b.one(Op::Bin(IntOp::Shr, len, by), Kind::Int)
-    }
-
-    // Maps
-
-    pub fn map(&mut self, ty: &Type, pairs: &'e [(Expr, Expr)]) -> Option<Vec<Val>> {
-        let mark = self.held.len();
-        let (id, unit) = (self.id(ty), self.id(&Type::Unit));
-        let map = self.call(What::NewMap, &[], id)[0];
-        let var = self.temp(map);
-        let mut spot = Self::var_spot(var, id);
-        for (k, v) in pairs {
-            let mark = self.held.len();
-            let key = self.look(k, &[v], None)?;
-            let value = self.look(v, &[], None)?;
-            let (kt, vt) = (self.id(&k.ty), self.id(&v.ty));
-            self.change(&mut spot, What::Entry, &[(kt, key), (vt, value)], unit);
-            self.give_back(mark);
-        }
-        let map = self.b.get(var);
-        self.forget(mark);
-        Some(vec![map])
     }
 }
 

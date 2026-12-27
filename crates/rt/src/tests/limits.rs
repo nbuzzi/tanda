@@ -133,11 +133,11 @@ fn busy(kit: &mut Kit, sort: u64, set: u64) -> Result<(), ()> {
     };
     kit.free(grown);
     kit.free(shared?);
-    let map = kit.ty("{Str: [Str]}");
-    let empty = Value::Map(Arc::default());
-    let place = kit.rt_ref().words_of(map, &empty).map_err(|_| ())?[0];
-    let ty = kit.ty("(Str, [Str])");
-    let args = kit.rt_ref().words_of(ty, &Value::Tuple(Arc::new(vec![Value::str("key"), words])));
+    let lists = kit.ty("[[Str]]");
+    let old = Value::list(vec![strs(&["old"])]);
+    let place = kit.rt_ref().words_of(lists, &old).map_err(|_| ())?[0];
+    let ty = kit.ty("(Int, [Str])");
+    let args = kit.rt_ref().words_of(ty, &Value::Tuple(Arc::new(vec![Value::Int(0), words])));
     let Ok(args) = args else {
         kit.free(place);
         return Err(());
@@ -145,7 +145,7 @@ fn busy(kit: &mut Kit, sort: u64, set: u64) -> Result<(), ()> {
     let done = kit.rt("change", &[set, 1, 1], &[place, args[0], args[1]]);
     let place = kit.area()[0];
     kit.free(place);
-    args.iter().for_each(|w| kit.free(*w));
+    kit.free(args[1]);
     ok(done).map(|_| ())
 }
 
@@ -153,9 +153,9 @@ fn busy(kit: &mut Kit, sort: u64, set: u64) -> Result<(), ()> {
 fn memory_ends_at_every_request() {
     for fail_at in 1.. {
         let mut plan = Plan::new();
-        plan.ty("(Str, [Str])");
+        plan.ty("(Int, [Str])");
         let sort = plan.builtin("list.sort", &["[Str]"], "[Str]");
-        let set = plan.call(What::Set(vec![tanda_layout::Step::Index], None), Some("{Str: [Str]}"), &["Str", "[Str]"], "()");
+        let set = plan.call(What::Set(vec![tanda_layout::Step::Index], None), Some("[[Str]]"), &["Int", "[Str]"], "()");
         let ended = std::cell::Cell::new(false);
         plan.test_with(Limits::default(), Checks { keep: true, fail_at: Some(fail_at) }, |kit| {
             ended.set(busy(kit, sort, set).is_ok());
@@ -163,7 +163,7 @@ fn memory_ends_at_every_request() {
             assert!(error.is_none_or(|e| e.to_string() == "R009 there is no more memory"));
         });
         if ended.get() {
-            assert!(fail_at > 15, "{fail_at} requests");
+            assert!(fail_at > 12, "{fail_at} requests");
             return;
         }
     }

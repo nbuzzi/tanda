@@ -1,5 +1,6 @@
 //! Runs a checked program as code of the processor: `lower` makes the IR, `x64` the code, and `rt` is what the code calls. The answer is the
 //! one of `tanda_vm::run`: the same value or error, and the same number of steps.
+mod improve;
 #[cfg(target_arch = "x86_64")]
 mod machine;
 #[cfg(target_arch = "x86_64")]
@@ -8,6 +9,7 @@ mod stack;
 #[cfg(test)]
 mod tests;
 
+pub use improve::improve;
 use machine::Machine;
 use tanda_core::{hir, Error, Host, Type, Value};
 use tanda_ir::abi::STACK_ROOM;
@@ -51,7 +53,7 @@ impl Default for Options {
 /// `commit` after.
 pub fn run(program: &hir::Program, start: Start, host: &dyn Host, limits: &Limits, options: &Options) -> (Result<Value, Error>, u64) {
     let work = |stack_end| {
-        let compiled = match Compiled::new(program, start, options.engine) {
+        let compiled = match Compiled::new(program, start, options.engine, limits) {
             Ok(compiled) => compiled,
             Err(error) => return (Err(error), 0),
         };
@@ -69,19 +71,20 @@ struct Compiled {
 }
 
 impl Compiled {
-    fn new(program: &hir::Program, start: Start, engine: Engine) -> Result<Compiled, Error> {
+    fn new(program: &hir::Program, start: Start, engine: Engine, limits: &Limits) -> Result<Compiled, Error> {
         let main = match start {
             Start::Main => &program.main,
             Start::Test(i) => &program.tests.get(i).ok_or_else(|| Error::new("R002", format!("there is no test {i}")))?.1,
         };
         let ir = tanda_lower::lower(program, main)?;
-        Compiled::of(ir, &main.result, engine)
+        Compiled::of(ir, &main.result, engine, limits)
     }
 
-    fn of(ir: Lowered, result: &Type, engine: Engine) -> Result<Compiled, Error> {
+    fn of(mut ir: Lowered, result: &Type, engine: Engine, limits: &Limits) -> Result<Compiled, Error> {
         let result = ir.tables.types.find(result).ok_or_else(|| mistake("the type of the result is not there"))?;
+        let options = improve(&mut ir.module, limits.depth);
         let machine = match engine {
-            Engine::Machine => Some(Machine::new(&ir.module)?),
+            Engine::Machine => Some(Machine::new(&ir.module, options)?),
             Engine::Interpreter => None,
         };
         Ok(Compiled { ir, result, machine })
@@ -115,7 +118,7 @@ mod machine {
     pub enum Machine {}
 
     impl Machine {
-        pub fn new(_: &tanda_ir::Module) -> Result<Machine, Error> {
+        pub fn new(_: &tanda_ir::Module, _: tanda_x64::Options) -> Result<Machine, Error> {
             let this = std::env::consts::ARCH;
             Err(Error::new("R009", format!("there is no native code for this processor ({this}) yet, only for x86-64: leave out --native")))
         }

@@ -3,15 +3,37 @@
 //!
 //! Plain data with positions instead of references, because this will be written in Tanda one day.
 pub mod abi;
+mod change;
+mod checks;
+pub mod depth;
 #[cfg(target_arch = "x86_64")]
 pub mod fake;
 pub mod flow;
+pub mod inline;
 pub mod interp;
 mod owner;
 pub mod random;
+mod shorter;
+mod steps;
 mod text;
+mod tidy;
 mod verify;
+pub use checks::fewer_checks;
 pub use owner::verify_ownership;
+
+/// Makes the same program with fewer calls and fewer questions. `limit` gets the module when it has its functions, and says how many calls
+/// inside of each other the run allows, when its stack is large enough for all of them.
+pub fn improve(module: &mut Module, sizes: inline::Sizes, limit: impl FnOnce(&Module) -> Option<usize>) {
+    module.funcs.iter_mut().for_each(tidy::ends);
+    inline::inline(module, sizes);
+    let limit = limit(module);
+    depth::known(module, limit);
+    for func in &mut module.funcs {
+        steps::together(func);
+        shorter::shorter(func);
+    }
+}
+
 pub use text::{parse, print, print_func};
 pub use verify::verify;
 
@@ -104,8 +126,20 @@ pub enum BlockKind {
     Box(u32),
     /// Its captured values have this layout
     Func(u32),
-    /// Maps and Json, until they have a form of their own: only the runtime looks inside
+    /// Json, until it has a form of its own: only the runtime looks inside
     Value,
+    /// A map, whose keys and values have these layouts. `map_entry` says how they lie.
+    Map(u32, u32),
+}
+
+/// Of a map, which has its number of entries at `LEN` like a list: the address of its entries, one after another in the order in which their
+/// keys came. Everything else in a map belongs to the runtime.
+pub const ENTRIES: u32 = 32;
+
+/// Where the value begins in an entry of a map, whose key is at 0, and the size of an entry. Both are multiples of 8.
+pub fn map_entry(key: &Layout, value: &Layout) -> (u32, u32) {
+    let at = key.size.next_multiple_of(8);
+    (at, at + value.size.next_multiple_of(8))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

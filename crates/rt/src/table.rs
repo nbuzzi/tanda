@@ -3,6 +3,7 @@
 //! What stands in the table for compiled code is one small function for each position, `at::<I>`. It looks up the work at that position,
 //! and takes care of everything that is the same for all: errors, panics and leaving.
 use crate::heap::{bytes, len, retain, text, write};
+use crate::map::{Text, Whole};
 use crate::run::{Context, Rt};
 use crate::value::{self, error, no_int, no_item, show, Fault};
 use std::cmp::Ordering;
@@ -38,7 +39,10 @@ const WORK: [Work; TABLE.len()] = [
         Ok(NOTHING)
     }),
     work("block_new", |rt, [kind, ..]| rt.run.heap.new_box(kind as u32).map(one)),
-    work("block_own", |rt, [p, ..]| unsafe { rt.run.heap.own_box(ptr(p)) }.map(one)),
+    work("block_own", |rt, [p, ..]| {
+        rt.copies_map(ptr(p));
+        unsafe { rt.run.heap.own_box(ptr(p)) }.map(one)
+    }),
     work("constant", |rt, [id, ..]| {
         let words = rt.run.constant(id as u32)?;
         unsafe { crate::convert::retain_words(rt.run.parts(rt.run.tables.constants[id as usize].1), words) };
@@ -109,31 +113,7 @@ const WORK: [Work; TABLE.len()] = [
         rt.hurry(copied / 1024);
         Ok(good(text))
     }),
-    sited("text_join", 2, |rt, [n, costs, ..]| {
-        let parts = rt.area(n as usize).to_vec();
-        let size = |p: &u64| unsafe { len(ptr(*p)) };
-        let all = parts.iter().map(size).sum::<usize>();
-        // The parts of a chain of `+` count before they are joined, and a text when it is made.
-        match costs {
-            0 => rt.pay(parts.iter().skip(1).map(|p| size(p) / 1024).sum())?,
-            2 => rt.pay(parts.iter().map(|p| size(p) / 1024).sum())?,
-            _ => {}
-        }
-        rt.short_enough(all)?;
-        if costs == 1 {
-            rt.pay(all / 1024)?;
-        }
-        // Only one of them has something in it.
-        if let Some(whole) = parts.iter().find(|p| size(p) == all) {
-            unsafe { retain(ptr(*whole)) };
-            return Ok(good(ptr(*whole)));
-        }
-        let mut out = rt.scratch();
-        parts.iter().for_each(|p| out.push_str(unsafe { text(ptr(*p)) }));
-        let new = rt.run.heap.new_text(out.as_bytes());
-        rt.put_scratch(out);
-        new.map(good)
-    }),
+    sited("text_join", 2, |rt, [n, costs, ..]| unsafe { crate::text::build(rt, n, 0, costs) }.map(good)),
     work("text_equal", |_, [a, b, ..]| Ok(truth(unsafe { bytes(ptr(a)) == bytes(ptr(b)) }))),
     work("next_char", |rt, [p, at, ..]| {
         let (bytes, start) = unsafe { (bytes(ptr(p)), at as usize) };
@@ -149,14 +129,22 @@ const WORK: [Work; TABLE.len()] = [
     }),
     // Any type
     sited("equal", 1, |rt, [ty, ..]| {
+        if let Some((a, b, cost)) = two_texts(rt, ty) {
+            rt.pay(cost)?;
+            return Ok(Pair { a: 0, b: u64::from(a == b) });
+        }
         let [a, b] = words(rt, ty);
         let (equal, cost) = unsafe { (rt.run.equal(ty as u32, &a, &b), lighter(rt, ty, &a, &b)) };
         rt.pay(cost)?;
         Ok(Pair { a: 0, b: u64::from(equal) })
     }),
     sited("order", 1, |rt, [ty, ..]| {
-        let [a, b] = words(rt, ty);
-        let (order, cost) = unsafe { (rt.run.order(ty as u32, &a, &b), lighter(rt, ty, &a, &b)) };
+        let (order, cost) = if let Some((a, b, cost)) = two_texts(rt, ty) {
+            (Some(a.cmp(b)), cost)
+        } else {
+            let [a, b] = words(rt, ty);
+            unsafe { (rt.run.order(ty as u32, &a, &b), lighter(rt, ty, &a, &b)) }
+        };
         rt.hurry(0);
         rt.pay(cost)?;
         let b = match order {
@@ -191,6 +179,10 @@ const WORK: [Work; TABLE.len()] = [
     work("float_rem", |_, [a, b, ..]| Ok(Pair { a: (f64::from_bits(a) % f64::from_bits(b)).to_bits(), b: 0 })),
     // Everything else
     sited("call", 1, |rt, [id, ..]| {
+        if let Some(words) = rt.quick(id)? {
+            rt.put(0, &words);
+            return Ok(NOTHING);
+        }
         rt.put(0, &rt.call(id)?);
         Ok(NOTHING)
     }),
@@ -210,12 +202,30 @@ const WORK: [Work; TABLE.len()] = [
             }
         }
     }),
-    work("next_pair", |rt, [id, map, at, ..]| {
-        let pair = rt.next_pair(id, ptr(map), at)?;
-        let there = pair.is_some();
-        rt.put(0, &pair.unwrap_or_else(|| vec![0; rt.run.width(rt.call_of(id).result)]));
-        Ok(truth(there))
+    sited("text_build", 3, |rt, [n, marks, costs, ..]| unsafe { crate::text::build(rt, n, marks, costs) }.map(good)),
+    sited("text_grow", 4, |rt, [text, n, marks, inside, _]| {
+        let inside = (inside as i64 >= 0).then_some(inside);
+        unsafe { crate::text::grow(rt, ptr(text), n, marks, inside) }.map(good)
     }),
+    // Maps
+    work("map_new", |rt, [kind, entries, ..]| rt.run.heap.new_map(kind as u32, entries as usize).map(one)),
+    work("map_int", |rt, [map, key, ..]| Ok(place(unsafe { rt.run.heap.map_get(ptr(map), &Whole(key)) }))),
+    work("map_text", |rt, [map, key, ..]| {
+        rt.long_key(ptr(key));
+        Ok(place(unsafe { rt.run.heap.map_get(ptr(map), &Text(ptr(key))) }))
+    }),
+    work("map_find", |rt, [map, ..]| Ok(place(unsafe { rt.run.heap.map_get(ptr(map), &rt.key_in_area(ptr(map))) }))),
+    sited("map_put_int", 3, |rt, [map, key, most, ..]| unsafe {
+        rt.run.heap.map_put(ptr(map), &Whole(key), rt.entries_at_most(most)).map(good)
+    }),
+    sited("map_put_text", 3, |rt, [map, key, most, ..]| {
+        rt.long_key(ptr(key));
+        unsafe { rt.run.heap.map_put(ptr(map), &Text(ptr(key)), rt.entries_at_most(most)).map(good) }
+    }),
+    sited("map_put", 2, |rt, [map, most, ..]| unsafe {
+        rt.run.heap.map_put(ptr(map), &rt.key_in_area(ptr(map)), rt.entries_at_most(most)).map(good)
+    }),
+    sited("fail_key", 2, |rt, [ty, map, ..]| Err(rt.no_key(ty as u32, ptr(map)))),
 ];
 
 const NOTHING: Pair = Pair { a: 0, b: 0 };
@@ -234,6 +244,11 @@ fn good(p: *mut u8) -> Pair {
 }
 fn truth(yes: bool) -> Pair {
     Pair { a: u64::from(yes), b: 0 }
+}
+
+/// Whether there is a place, and which
+fn place(value: Option<*mut u8>) -> Pair {
+    Pair { a: u64::from(value.is_some()), b: value.map_or(0, |p| p as u64) }
 }
 
 /// A block that is handed over. When the condition does not hold, it is released.
@@ -260,6 +275,16 @@ fn values<const N: usize>(rt: &Rt, ty: u64, from: usize) -> [Value; N] {
     std::array::from_fn(|i| unsafe { rt.run.to_value(ty as u32, &rt.area(from + n * N)[from + i * n..from + (i + 1) * n]) })
 }
 
+/// The bytes of two texts in the area, and what comparing them costs. None for values of another type.
+fn two_texts<'a>(rt: &'a Rt, ty: u64) -> Option<(&'a [u8], &'a [u8], usize)> {
+    if !matches!(rt.run.entry(ty as u32).ty, Type::Str | Type::Bytes) {
+        return None;
+    }
+    let both = rt.area(2);
+    let (a, b) = unsafe { (bytes(ptr(both[0])), bytes(ptr(both[1]))) };
+    Some((a, b, a.len().min(b.len()) / 1024))
+}
+
 unsafe fn lighter(rt: &Rt, ty: u64, a: &[u64], b: &[u64]) -> usize {
     rt.run.weight(ty as u32, a).min(rt.run.weight(ty as u32, b))
 }
@@ -270,6 +295,9 @@ fn shown(rt: &Rt, ty: u64) -> Result<*mut u8, Fault> {
         let p = ptr(rt.area(1)[0]);
         unsafe { retain(p) };
         return Ok(p);
+    }
+    if let Some(new) = unsafe { crate::text::shown(rt, &rt.run.entry(ty as u32).ty) } {
+        return new;
     }
     let [value] = values(rt, ty, 0);
     let shown = tanda_std::text(&value);
@@ -315,7 +343,7 @@ macro_rules! positions {
 }
 
 const fn functions() -> [Function; TABLE.len()] {
-    positions!(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32)
+    positions!(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41)
 }
 
 #[cfg(target_arch = "x86_64")]

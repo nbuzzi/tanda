@@ -3,7 +3,7 @@ use crate::Lower;
 use tanda_core::builtins::{self, Run};
 use tanda_core::hir::{Expr, Place};
 use tanda_core::Type;
-use tanda_ir::{Cmp, IntOp, Kind, Mem, One, Op, OverOp, Val, LEN};
+use tanda_ir::{Cmp, IntOp, Kind, Mem, One, Op, OverOp, Val, ASCII, LEN};
 use tanda_layout::What;
 
 impl<'e> Lower<'e> {
@@ -14,6 +14,9 @@ impl<'e> Lower<'e> {
         }
         if b.run == Run::Machine {
             return self.machine(b.name, args, ty);
+        }
+        if let Some(done) = self.get_or(b.name, args) {
+            return done;
         }
         let mark = self.held.len();
         let mut all = vec![];
@@ -98,8 +101,8 @@ impl<'e> Lower<'e> {
     fn small(&mut self, name: &str, args: &[(u32, Vec<Val>)], out: u32) -> Option<Vec<Val>> {
         let first = args.first().and_then(|(_, vals)| vals.first()).copied();
         Some(match (name, first) {
-            ("list.len" | "bytes.len", Some(list)) => vec![self.b.load(Mem::Int, list, LEN)],
-            ("list.is_empty" | "str.is_empty", Some(list)) => {
+            ("list.len" | "bytes.len" | "map.len", Some(list)) => vec![self.b.load(Mem::Int, list, LEN)],
+            ("list.is_empty" | "str.is_empty" | "map.is_empty", Some(list)) => {
                 let (len, zero) = (self.b.load(Mem::Int, list, LEN), self.b.int(0));
                 vec![self.b.cmp(Cmp::Eq, len, zero)]
             }
@@ -134,6 +137,27 @@ impl<'e> Lower<'e> {
                 self.meet(&mut end, none);
                 return self.met(end);
             }
+            ("str", Some(x)) if matches!(self.type_of(args[0].0), Type::Int | Type::Bool | Type::Float) => {
+                let args = [vec![self.b.int(args[0].0 as i64)], self.words(&[x])].concat();
+                self.rt("show", args, &[])
+            }
+            ("str.len", Some(text)) => {
+                // The runtime counts the characters of others, and the steps of long ones.
+                let marks = self.b.load(Mem::Tag, text, 12);
+                let ascii = self.b.int(ASCII as i64);
+                let marks = self.b.one(Op::Bin(IntOp::And, marks, ascii), Kind::Int);
+                let zero = self.b.int(0);
+                let marked = self.b.cmp(Cmp::Ne, marks, zero);
+                let (len, light) = (self.b.load(Mem::Int, text, LEN), self.b.int(1024));
+                let short = self.b.cmp(Cmp::Lt, len, light);
+                let no = self.b.bool(false);
+                let good = self.b.one(Op::Select(marked, short, no), Kind::Bool);
+                let id = builtins::find(name)?.0;
+                let args = args.to_vec();
+                vec![self.or_else(good, len, |me| me.call(What::Builtin(id, vec![]), &args, out)[0])]
+            }
+            ("map.has", Some(map)) => vec![self.find_key(args[0].0, map, &args[1].1).0],
+            ("map.get", Some(map)) => return self.get_key(args[0].0, map, &args[1].1, out),
             ("int.float", Some(x)) => vec![self.b.one(Op::One(One::ToFloat, x), Kind::Float)],
             ("float.abs", Some(x)) => vec![self.b.one(Op::One(One::FloatAbs, x), Kind::Float)],
             ("float.sqrt", Some(x)) => vec![self.b.one(Op::One(One::Sqrt, x), Kind::Float)],
@@ -192,6 +216,11 @@ impl<'e> Lower<'e> {
             self.extend(&mut spot, other);
             let n = self.weight(&args[0].ty, other);
             self.steps_by(n);
+            self.give_back(mark);
+            return Some(vec![]);
+        }
+        if spot.in_reach() && name == "map.insert" {
+            self.insert(&mut spot, &all[0].1, &all[1].1, mark);
             self.give_back(mark);
             return Some(vec![]);
         }

@@ -97,7 +97,11 @@ impl Types {
         let mut boxed = None;
         let mut block = match ty {
             Type::Str | Type::Bytes => Some(self.block(BlockKind::Text)),
-            Type::Json | Type::Map(..) => Some(self.block(BlockKind::Value)),
+            Type::Json => Some(self.block(BlockKind::Value)),
+            Type::Map(k, v) => {
+                let layouts = [k, v].map(|ty| self.id(ty)).map(|id| self.list[id as usize].layout);
+                Some(self.block(BlockKind::Map(layouts[0], layouts[1])))
+            }
             Type::List(item) => {
                 let item = self.id(item);
                 let layout = self.list[item as usize].layout;
@@ -107,10 +111,6 @@ impl Types {
         };
         // The runtime meets these too.
         match ty {
-            Type::Map(k, v) => {
-                self.id(k);
-                self.id(v);
-            }
             Type::Fn(params, result) => params.iter().chain([&**result]).for_each(|t| {
                 self.id(t);
             }),
@@ -228,7 +228,7 @@ pub struct Tables {
     pub constants: Vec<(Value, u32)>,
 }
 
-/// `call`, `change` and `next_pair` of the runtime
+/// `call` and `change` of the runtime
 #[derive(Debug, Clone)]
 pub struct Call {
     pub what: What,
@@ -245,13 +245,10 @@ pub enum What {
     Builtin(u16, Vec<Type>),
     /// The same for one that changes a place. The path goes from the variable to it, and its indexes are the first arguments.
     Change(u16, Vec<Type>, Vec<Step>),
-    /// `x.path = value`, or `op=`. The indexes of the path are the first arguments, the value is the last one. For paths through maps
-    /// and Json: all others are done by compiled code. It costs nothing: `lower` counts the value of `+=` before.
+    /// `x.path = value`, or `op=`. The indexes of the path are the first arguments, the value is the last one. For paths through Json: all
+    /// others are done by compiled code. It costs nothing: `lower` counts the value of `+=` before.
     Set(Vec<Step>, Option<BinOp>),
-    /// `{}`, and one more entry of `{k: v}`: the place is the map, the arguments are the key and the value. Neither costs steps.
-    NewMap,
-    Entry,
-    /// `x[i]` of a map or Json
+    /// `x[i]` of Json
     Index,
     /// `x.name` of Json
     JsonField(Arc<str>),
@@ -261,8 +258,6 @@ pub enum What {
     ToJson,
     /// `for` over Json: its items as a list of Json, or R004
     JsonItems,
-    /// `for` over a map: the key and the value are the result, as a tuple
-    NextPair,
     /// The end of `sort_by` and its relatives: the list, and the key of each item
     Combine(How),
 }

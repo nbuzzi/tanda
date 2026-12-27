@@ -43,6 +43,7 @@ block k1 list l0
 block k2 box l1
 block k3 func l2
 block k4 value
+block k5 map l0 l1
 static s0 text k0 "a \"quoted\" text\n\xc3\xa9"
 site 0 12 17 f0
 export f0
@@ -112,7 +113,7 @@ b5(v13: int, v14: int):
 | `not` a | `v1 = not v0` | bool | |
 | `word` a | `v1 = word v0` | int | of a bool |
 | `select` c, a, b | `v3 = select v0, v1, v2` | kind of a | a when c. Both are ready before |
-| `load.K` p + n | `v1 = load.int v0 + 24` | K | K is `int float ptr` (8 bytes), `tag` (4, gives int), `bool` (1), `addr` (8, only the code in the block of a function). p is ptr or addr. n may be negative, and `v0 - 8` is how it is written |
+| `load.K` p + n | `v1 = load.int v0 + 24` | K | K is `int float ptr` (8 bytes), `tag` (4, gives int), `bool` (1), `addr` (8, only the code in the block of a function, and the entries of a map). p is ptr or addr. n may be negative, and `v0 - 8` is how it is written |
 | `store.K` p + n, a | `store.ptr v0 + 0, v1` | none | |
 | `offset` p, a | `v2 = offset v0, v1` | addr | p + a, in bytes |
 | `item` p, a, size + n | `v2 = item v0, v1, 24 + 32` | addr | p + a * size + n |
@@ -181,11 +182,13 @@ At each place a `ptr` has a number of references **of its own**, or it is only *
 - **A change needs a block that nobody else has:** one from `block_new`, `block_own`, `list_new`, `list_own` or `list_room`, which was not retained since and not lent to a function of the runtime that may have kept it. Code that looks at the
   count itself, `load.int p + 0` and `eq` with 1, is understood, also when it is one side of an "and" made with `select`.
 - **Null is known where the code asked.** Behind `br` on `eq p, null`, and behind a status that is not 0, for the other results of that operation: `br` on `eq` or `ne` with a constant, also with `not`, or `switch`. `change` gives its
-  place back with status 1, too. Behind the first result of `next_pair` being 0. Nothing is known from a tag: where a variant has no text its place is null, but the checker cannot see it, so release all places of the value whatever the tag says.
+  place back with status 1, too. Nothing is known from a tag: where a variant has no text its place is null, but the checker cannot see it, so release all places of the value whatever the tag says.
 - With `ret` of a constant status that is not 0, all other results are null.
 - A function whose address is taken with `func` is the code of a function value, and borrows its first parameter also when `call` names it. Functions that no export leads to are not looked at.
 
-What it cannot see: a place of a list whose index is only known when the program runs is taken for a different one than each other index. An address that comes from a parameter or a `load.addr` belongs to nobody.
+What it cannot see: a place of a list whose index is only known when the program runs is taken for a different one than each other index. An address that comes from a parameter belongs to nobody. The
+one that a function for maps gives lies inside of the map, as does `load.addr map + 32`: what is read there lives as long as the map does. That the map did not change since is not seen: `lower` uses the address before anything else can
+change the map.
 
 ## Functions of the program
 
@@ -222,9 +225,14 @@ extern "sysv64-unwind" fn(context: *mut Context, a: u64, b: u64, c: u64, d: u64,
   of the results are written: `v3, v4 = rt call(v1, v2, v9) -> (int, ptr)`.
 - `change` takes the first values after its fixed arguments and borrows the others. How many it takes is its third argument, a constant, so that the IR alone says who owns what.
 - What costs steps (`SPEC.md`, section 7) counts them itself, after its work. These are counted by `lower` instead, with `step` and `stepby`: calls, turns, and what is added to a list or a text. All parts
-  of `x += a + b` count before the first one is added, so `list_extend` and `text_add` cost nothing. The value of `x.path += value` counts before the place is looked for, so `change` with `Set` costs nothing, and
-  neither does `text_join(3)`, which puts the old text of the place and the new one together. A constant that becomes Json costs nothing, so it is a `constant` and not a call of `ToJson`.
+  of `x += a + b` count before the first one is added, so `list_extend` and `text_add` cost nothing. The value of `x.path += value` counts before the place is looked for, so `change` with `Set` costs nothing. `text_grow` is `text_add` for parts that
+  were not joined before, and counts them itself. A constant that becomes Json costs nothing, so it is a `constant` and not a call of `ToJson`.
+- `text_build` and `text_grow` take Int, Bool and Float as parts of a text, each as one word, with two bits in `marks` that say which. No block is
+  made for a number that only goes into a longer text.
 - Compiled code adds an item to a list itself for as long as there is room, without looking at the limit. So no list ever gets more room than the limit allows.
+- **Maps** have the number of their entries at 16, and the address of the entries at 32: one after another in the order in which the keys came, each with its key and then its value, where `ir::map_entry` says. Compiled code reads entries
+  itself. The runtime finds keys, `map_int` and `map_text` for one component and `map_find` for any key, and gives the address of the value, so nothing is converted. `map_put` and its two relatives make the entry when the key is new, with a
+  value of zeros, and compiled code writes the value there, as in a list.
 - A function that may run code of the program, move a block or free one is marked in the table. The optimizer reads these marks.
 - A panic never leaves such a function: it becomes R009.
 - **When it cannot go on.** A function without a status that gets no memory, or finds a mistake of ours, does not come back. It puts R009 into the context and leaves all compiled code at once,

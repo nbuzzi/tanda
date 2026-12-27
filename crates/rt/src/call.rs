@@ -1,4 +1,4 @@
-//! `call`, `change` and `next_pair`: builtins and everything on maps and Json. What costs steps is counted here, in the same order as in
+//! `call` and `change`: builtins and everything on Json. map.rs has maps. What costs steps is counted here, in the same order as in
 //! `crates/vm/src/exec.rs`: after the work, and nothing when it fails.
 use crate::convert::{retain_words, store_at, words_at};
 use crate::heap::{self, ascii, bytes, len, load, store, text, value_at, value_of, write};
@@ -8,7 +8,6 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 use tanda_core::ast::BinOp;
 use tanda_core::builtins::{self, Cost, Run};
-use tanda_core::value::{Key, Map};
 use tanda_core::{Type, Value};
 use tanda_ir::{Mem, HEAD, LEN};
 use tanda_layout::{Call, Form, How, Step, What};
@@ -19,20 +18,31 @@ const MAX_ITEMS: usize = 10_000_000;
 
 /// What is looked up once for a call: the code of its builtin
 pub struct Ready {
-    name: &'static str,
+    pub name: &'static str,
     lib: Option<Lib>,
     host: bool,
     cost: Cost,
+    /// The code of one that needs no values of the interpreter
+    quick: Option<crate::text::QuickFn>,
+    /// What works on the blocks themselves, in `lists.rs`
+    fast: Option<crate::lists::Fast>,
 }
 
 impl Ready {
     pub fn new(call: &Call) -> Ready {
         let (What::Builtin(id, _) | What::Change(id, ..)) = &call.what else {
-            return Ready { name: "", lib: None, host: false, cost: Cost::Free };
+            return Ready { name: "", lib: None, host: false, cost: Cost::Free, quick: crate::text::quick(call), fast: None };
         };
         let builtin = &builtins::ALL[*id as usize];
         let lib = if builtin.run == Run::Pure { tanda_std::lookup(builtin.name) } else { None };
-        Ready { name: builtin.name, lib, host: builtin.run == Run::Host, cost: builtins::cost(builtin.name) }
+        Ready {
+            name: builtin.name,
+            lib,
+            host: builtin.run == Run::Host,
+            cost: builtins::cost(builtin.name),
+            quick: crate::text::quick(call),
+            fast: crate::lists::find(builtin.name),
+        }
     }
 }
 
@@ -48,6 +58,14 @@ impl Rt<'_> {
 
     pub fn call_of(&self, id: u64) -> &Call {
         &self.run.tables.calls[id as usize]
+    }
+
+    /// The first two words of the result of a call that has code of its own. None when `call` has to do it.
+    pub fn quick(&self, id: u64) -> Result<Option<[u64; 2]>, Fault> {
+        let Some(run) = self.run.calls[id as usize].quick else { return Ok(None) };
+        let call = self.call_of(id);
+        // SAFETY: see above. None of them has more than three arguments of one word.
+        unsafe { run(self, call, self.area(3)) }
     }
 
     /// The result of a call, whose arguments stand in the area
@@ -67,7 +85,6 @@ impl Rt<'_> {
             let args = || self.values(&call.args, words);
             match &call.what {
                 What::Builtin(_, types) => self.builtin(&run.calls[id as usize], call, types, words),
-                What::NewMap => run.words_of(call.result, &Value::Map(Arc::default())),
                 What::Index => {
                     let args = args();
                     run.words_of(call.result, &value::index(&args[0], &args[1])?)
@@ -95,7 +112,7 @@ impl Rt<'_> {
                     other => Err(error("R004", format!("expected a list, found {}", value::show(other)))),
                 },
                 What::Combine(how) => self.combine(*how, call, words),
-                What::Change(..) | What::Set(..) | What::Entry | What::NextPair => Err(fault("a call that changes nothing")),
+                What::Change(..) | What::Set(..) => Err(fault("a call that changes nothing")),
             }
         }
     }
@@ -129,7 +146,10 @@ impl Rt<'_> {
     }
 
     unsafe fn builtin(&self, ready: &Ready, call: &Call, types: &[Type], words: &[u64]) -> Result<Words, Fault> {
-        if let Some(result) = self.direct(ready.name, call, words) {
+        if let Some(result) = ready.fast.and_then(|fast| self.fast(fast, call, types, words)) {
+            return result;
+        }
+        if let Some(result) = self.whole_map(ready, call, words).or_else(|| self.direct(ready.name, call, words)) {
             return result;
         }
         let args = self.values(&call.args, words);
@@ -234,27 +254,7 @@ impl Rt<'_> {
                 self.pay(part.len() / 32)?;
                 heap.part(p, part.start, part.len(), 0)?
             }
-            Type::Bytes => {
-                let part = &bytes(p)[bounds(a, b, len(p), "data")?];
-                self.pay(part.len() / 1024)?;
-                heap.new_text(part)?
-            }
-            Type::Str if ascii(p) => {
-                let part = &bytes(p)[bounds(a, b, len(p), "a text")?];
-                self.pay(part.len() / 1024)?;
-                heap.new_text(part)?
-            }
-            Type::Str => {
-                let text = text(p);
-                let part = bounds(a, b, text.chars().count(), "a text")?;
-                let mut starts = text.char_indices().map(|(i, _)| i).chain([text.len()]);
-                let start = starts.nth(part.start).unwrap_or(text.len());
-                let end = if part.is_empty() { start } else { starts.nth(part.len() - 1).unwrap_or(text.len()) };
-                self.hurry(text.len() / 1024);
-                self.pay((end - start) / 1024)?;
-                heap.new_text(&text.as_bytes()[start..end])?
-            }
-            _ => return Err(fault("a list or a text")),
+            _ => return Err(fault("a list")),
         };
         Ok(vec![new as u64])
     }
@@ -267,27 +267,20 @@ impl Rt<'_> {
         if n != len(keys) {
             return Err(fault("a key for each item"));
         }
-        let kind = heap::read::<u32>(list, 8);
-        let get = |i: usize| {
-            let words = words_at(heap.item(list, i), &heap.shape(list).parts);
-            retain_words(run.parts(item), &words);
-            words
-        };
-        let picked = |order: &[u32]| -> Result<u64, Fault> {
-            let new = heap.new_list(kind, order.len())?;
-            for (at, i) in order.iter().enumerate() {
-                store_at(heap.item(new, at), &heap.shape(new).parts, &get(*i as usize));
-            }
-            write(new, LEN, order.len() as u64);
-            Ok(new as u64)
+        let picked = |order: Vec<u32>| self.picked(list, order.into_iter().map(|i| i as usize)).map(|new| new as u64);
+        let key = run.item(call.args[1]);
+        // The keys in the form of the interpreter, when they have no order of their own here
+        let values = || match run.to_value(call.args[1], &words[1..2]) {
+            Value::List(keys) => Ok(keys),
+            _ => Err(fault("a list")),
         };
         let every = 0..n as u32;
         let result = match how {
             How::Partition => {
                 let key = |i: &u32| load(heap.item(keys, *i as usize), Mem::Bool) != 0;
                 let (yes, no): (Vec<u32>, Vec<u32>) = every.partition(key);
-                let yes = picked(&yes)?;
-                match picked(&no) {
+                let yes = picked(yes)?;
+                match picked(no) {
                     Ok(no) => vec![yes, no],
                     Err(error) => {
                         heap.release(yes as *mut u8);
@@ -296,55 +289,35 @@ impl Rt<'_> {
                 }
             }
             How::Sort => {
-                let mut order: Vec<u32> = every.collect();
-                let keys = run.to_value(call.args[1], &words[1..2]);
-                let Value::List(keys) = keys else { return Err(fault("a list")) };
-                let whole = |i: &u32| if let Value::Int(k) = keys[*i as usize] { Some((k, *i)) } else { None };
-                match order.iter().map(whole).collect::<Option<Vec<_>>>() {
-                    // The position makes equal keys keep their order.
-                    Some(mut pairs) => {
-                        pairs.sort_unstable();
-                        order.iter_mut().zip(pairs).for_each(|(o, (_, i))| *o = i);
+                let order = match run.looks(key) {
+                    Some(looks) => looks.sorted(heap, keys),
+                    None => {
+                        let (mut order, keys) = (every.collect::<Vec<_>>(), values()?);
+                        order.sort_by(|a, b| tanda_std::compare(&keys[*a as usize], &keys[*b as usize]));
+                        order
                     }
-                    None => order.sort_by(|a, b| tanda_std::compare(&keys[*a as usize], &keys[*b as usize])),
-                }
-                vec![picked(&order)?]
+                };
+                vec![picked(order)?]
             }
             How::Min | How::Max => {
                 let better = if how == How::Min { Ordering::Less } else { Ordering::Greater };
-                let keys = run.to_value(call.args[1], &words[1..2]);
-                let Value::List(keys) = keys else { return Err(fault("a list")) };
-                let best = (0..n).reduce(|a, b| if tanda_std::compare(&keys[b], &keys[a]) == better { b } else { a });
+                let best = match run.looks(key) {
+                    Some(looks) => looks.best(heap, keys, better),
+                    None => {
+                        let keys = values()?;
+                        (0..n).reduce(|a, b| if tanda_std::compare(&keys[b], &keys[a]) == better { b } else { a })
+                    }
+                };
                 match best {
-                    Some(i) => run.close(call.result, 1, get(i))?,
+                    Some(i) => run.close(call.result, 1, self.item_words(item, list, i))?,
                     None => run.close(call.result, 0, vec![])?,
                 }
             }
-            How::Group => {
-                let values = self.values(&call.args, words);
-                let [Value::List(list), Value::List(keys)] = &values[..] else { return Err(fault("a list")) };
-                let mut groups: Map<Vec<Value>> = Map::default();
-                for (key, item) in keys.iter().zip(list.iter()) {
-                    groups.entry(Key(key.clone())).or_default().push(item.clone());
-                }
-                let map = groups.into_iter().map(|(k, v)| (k, Value::list(v))).collect();
-                run.words_of(call.result, &Value::Map(Arc::new(map)))?
-            }
+            How::Group => self.group(call, list, keys)?,
         };
         self.hurry(n / 8);
         self.pay(n / 32).inspect_err(|_| run.release_words(run.parts(call.result), &result))?;
         Ok(result)
-    }
-
-    /// The next entry of a map as key and value, or None at the end
-    pub fn next_pair(&self, id: u64, map: *mut u8, at: u64) -> Result<Option<Words>, Fault> {
-        let call = self.call_of(id);
-        // SAFETY: see above.
-        let Value::Map(map) = (unsafe { value_of(map) }) else { return Err(fault("a map")) };
-        let Some((key, value)) = map.get_index(at as usize) else { return Ok(None) };
-        let words = self.run.words_of(call.result, &Value::Tuple(Arc::new(vec![key.0.clone(), value.clone()])))?;
-        self.hurry(0);
-        Ok(Some(words))
     }
 
     // Changing a place
@@ -364,7 +337,6 @@ impl Rt<'_> {
         let run = self.run;
         let steps: &[Step] = match &call.what {
             What::Change(_, _, path) | What::Set(path, _) => path,
-            What::Entry => &[],
             _ => return Err(fault("a call that changes something")),
         };
         // The indexes of the path come first.
@@ -387,20 +359,14 @@ impl Rt<'_> {
         let rest = &path[self.go(&mut spot, &path)?..];
         let above = above(&run.entry(spot.ty).ty, rest);
         match &call.what {
-            What::Entry => {
-                let args = self.values(types, words);
-                let mut cost = 0;
-                let Value::Map(map) = self.own_value(&spot)? else { return Err(fault("a map")) };
-                let map = value::entries(map, &mut cost);
-                map.insert(Key(args[0].clone()), args[1].clone());
-                self.hurry(cost);
-                self.few_enough(map.len()).map(|()| vec![])
-            }
             What::Set(_, op) => self.set(&spot, rest, *op, types[0], words, above).map(|()| vec![]),
             _ => {
                 let ready = &run.calls[id as usize];
                 if let (Type::List(_), true) = (&run.entry(spot.ty).ty, rest.is_empty()) {
                     return self.change_list(ready, call, &spot, types, words);
+                }
+                if let (Type::Map(..), true) = (&run.entry(spot.ty).ty, rest.is_empty()) {
+                    return self.change_map(ready, call, self.own_map(&spot.at[0])?, words);
                 }
                 let args = self.values(types, words);
                 self.change_value(ready, call, &spot, rest, &args, above)
@@ -408,8 +374,8 @@ impl Rt<'_> {
         }
     }
 
-    /// Goes along the path as long as it leads through values in the form of compiled code. Lists and boxes on the way belong to nobody
-    /// else after this. Gives how many steps it went.
+    /// Goes along the path as long as it leads through records and lists. `lower` goes into maps itself, and gives the place that is inside of
+    /// one. Lists and boxes on the way belong to nobody else after this. Gives how many steps it went.
     unsafe fn go(&self, spot: &mut Spot, path: &[Way]) -> Result<usize, Fault> {
         let (run, heap) = (self.run, &self.run.heap);
         for (done, step) in path.iter().enumerate() {
@@ -448,10 +414,19 @@ impl Rt<'_> {
         Ok(p)
     }
 
-    /// The map or Json in this place, to change it
+    /// The same for a map
+    unsafe fn own_map(&self, place: &Component) -> Result<*mut u8, Fault> {
+        let p = place.take() as *mut u8;
+        self.copies_map(p);
+        let p = self.run.heap.own_box(p)?;
+        place.put(p as u64);
+        Ok(p)
+    }
+
+    /// The Json in this place, to change it
     unsafe fn own_value<'v>(&self, spot: &Spot) -> Result<&'v mut Value, Fault> {
-        if !matches!(self.run.entry(spot.ty).ty, Type::Json | Type::Map(..)) {
-            return Err(fault("a map"));
+        if self.run.entry(spot.ty).ty != Type::Json {
+            return Err(fault("data"));
         }
         let p = self.run.heap.own_box(spot.at[0].take() as *mut u8)?;
         spot.at[0].put(p as u64);

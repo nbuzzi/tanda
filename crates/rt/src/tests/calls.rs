@@ -1,4 +1,4 @@
-//! `call`, `change` and `next_pair`
+//! `call` and `change`
 use super::*;
 use std::sync::Arc;
 use tanda_core::ast::BinOp;
@@ -14,7 +14,7 @@ fn pair(a: Value, b: Value) -> Value {
 
 impl Kit<'_> {
     /// Calls with these values. Gives the result, or the error with its place.
-    fn call(&mut self, id: u64, args: &[Value]) -> Result<Value, String> {
+    pub fn call(&mut self, id: u64, args: &[Value]) -> Result<Value, String> {
         let call = &self.tables.calls[id as usize];
         let words: Vec<Vec<u64>> = call.args.iter().zip(args).map(|(ty, v)| self.run.runtime().words_of(*ty, v).unwrap()).collect();
         let status = self.rt("call", &[id, 1], &words.concat()).a;
@@ -204,27 +204,15 @@ fn slices() {
 }
 
 #[test]
-fn maps_and_json() {
+fn json() {
     let mut plan = Plan::new();
-    let new = plan.call(What::NewMap, None, &[], "{Str: Int}");
-    let entry = plan.call(What::Entry, Some("{Str: Int}"), &["Str", "Int"], "()");
-    let index = plan.call(What::Index, None, &["{Str: Int}", "Str"], "Int");
     let at = plan.call(What::Index, None, &["Json", "Int"], "Json");
     let field = plan.call(What::JsonField("size".into()), None, &["Json"], "Json");
     let items = plan.call(What::JsonItems, None, &["Json"], "[Json]");
     let wrap = plan.call(What::ToJson, None, &["[(Int, Option<Str>)]"], "Json");
     let wrap_list = plan.call(What::ToJson, None, &["[Json]"], "Json");
-    let pairs = plan.call(What::NextPair, None, &["{Str: Int}"], "(Str, Int)");
     plan.test(Limits { items: 3, ..Limits::default() }, |kit| {
-        let empty = kit.call(new, &[]).unwrap();
-        let (one, done) = kit.change(entry, &empty, &[Value::str("a"), Value::Int(1)]);
-        assert_eq!((&one, done), (&map(&[("a", Value::Int(1))]), Ok(Value::Unit)));
         let full = map(&[("a", Value::Int(1)), ("b", Value::Int(2)), ("c", Value::Int(3))]);
-        assert_eq!(kit.change(entry, &full, &[Value::str("a"), Value::Int(9)]).1, Ok(Value::Unit));
-        let error = kit.change(entry, &full, &[Value::str("d"), Value::Int(9)]).1;
-        assert_eq!(error, Err("R009 a list of more than 3 values".into()));
-        assert_eq!(kit.call(index, &[full.clone(), Value::str("b")]), Ok(Value::Int(2)));
-        assert_eq!(kit.call(index, &[full.clone(), Value::str("x")]), Err("R002 no key \"x\" in {a, b, c}".into()));
         let json = Value::list(vec![full.clone(), Value::Null]);
         assert_eq!(kit.call(at, &[json.clone(), Value::Int(-1)]), Ok(Value::Null));
         assert_eq!(kit.call(at, &[json.clone(), Value::Int(2)]), Err("R002 no item 2 in a list of 2".into()));
@@ -241,19 +229,6 @@ fn maps_and_json() {
         assert!(kit.call(wrap_list, &[deep(256)]).is_ok());
         assert_eq!(kit.call(wrap_list, &[deep(257)]).unwrap_err(), "R009 data nested more than 256 levels");
         assert_eq!(kit.steps(), 0);
-
-        let block = kit.one("{Str: Int}", full.clone());
-        let mut seen = vec![];
-        for i in 0.. {
-            if kit.rt("next_pair", &[pairs, block, i], &[]).a == 0 {
-                break;
-            }
-            let words = kit.area()[..2].to_vec();
-            seen.push(kit.take("(Str, Int)", &words));
-        }
-        assert_eq!(seen.len(), 3);
-        assert_eq!(seen[2], pair(Value::str("c"), Value::Int(3)));
-        kit.free(block);
     });
 }
 
@@ -261,10 +236,10 @@ fn maps_and_json() {
 fn builtins_that_change_a_list() {
     let mut plan = Plan::new();
     let mut calls = vec![];
-    // Alone, in a record with a wide neighbour that makes it a box, in a list, and in a map
+    // Alone, in a record with a wide neighbour that makes it a box, and in a list
     let wide = "(Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, [Str])";
     type Around = fn(Value) -> Value;
-    let places: [(&str, Vec<Step>, Around); 4] = [
+    let places: [(&str, Vec<Step>, Around); 3] = [
         ("[Str]", vec![], |v| v),
         (wide, vec![Step::Field(17)], |v| {
             let mut items = vec![Value::Int(3); 17];
@@ -272,7 +247,6 @@ fn builtins_that_change_a_list() {
             Value::Tuple(Arc::new(items))
         }),
         ("[[Str]]", vec![Step::Index], |v| Value::list(vec![v, strs(&["other"])])),
-        ("{Int: [Str]}", vec![Step::Index], |v| Value::Map(Arc::new(Map::from_iter([(Key(Value::Int(0)), v)])))),
     ];
     let long: Vec<String> = (0..40).map(|i| format!("item {i}")).collect();
     let long = Value::list(long.iter().map(Value::str).collect());
@@ -319,13 +293,13 @@ fn builtins_that_change_a_list() {
 #[test]
 fn setting_places() {
     let mut plan = Plan::new();
-    let state = "(Int, {Str: [Int]}, Json, [Str])";
+    let state = "(Int, {Str: [Int]}, Json, [Str], [[Int]])";
     let (field, at) = (Step::Field, Step::Index);
     let add = Some(BinOp::Add);
     let mut set = |path: Vec<Step>, op, args: &[&str]| plan.call(What::Set(path, op), Some(state), args, "()");
-    let key = set(vec![field(1), at], None, &["Str", "[Int]"]);
-    let item = set(vec![field(1), at, at], add, &["Str", "Int", "Int"]);
-    let list = set(vec![field(1), at], add, &["Str", "[Int]"]);
+    let whole = set(vec![field(4), at], None, &["Int", "[Int]"]);
+    let item = set(vec![field(4), at, at], add, &["Int", "Int", "Int"]);
+    let list = set(vec![field(4), at], add, &["Int", "[Int]"]);
     let json = set(vec![field(2), at, at], None, &["Str", "Int", "Json"]);
     let text = set(vec![field(3), at], add, &["Int", "Str"]);
     let number = set(vec![field(0)], Some(BinOp::Div), &["Int"]);
@@ -334,10 +308,12 @@ fn setting_places() {
     let gone = What::Change(builtins::find("map.remove").unwrap().0, vec![], vec![field(1)]);
     let gone = plan.call(gone, Some(state), &["Str"], "Option<[Int]>");
     plan.test(Limits::default(), |kit| {
-        let make =
-            |n: i64, m: &[(&str, Value)], j: Value, texts: &[&str]| Value::Tuple(Arc::new(vec![Value::Int(n), map(m), j, strs(texts)]));
+        let some = [("k", ints(&[1, 2]))];
+        let make = |n: i64, m: &[(&str, Value)], j: Value, texts: &[&str], list: &[i64]| {
+            Value::Tuple(Arc::new(vec![Value::Int(n), map(m), j, strs(texts), Value::list(vec![ints(list)])]))
+        };
         let data = |j: Value| map(&[("a", Value::list(vec![j, Value::Null]))]);
-        let start = make(7, &[("k", ints(&[1, 2]))], data(Value::Int(1)), &["x", "y"]);
+        let start = make(7, &some, data(Value::Int(1)), &["x", "y"], &[1, 2]);
         let s = Value::str;
         let mut good = |id, args: &[Value], want: Value| {
             let (after, result) = kit.change(id, &start, args);
@@ -345,20 +321,20 @@ fn setting_places() {
             assert_eq!(seen(&after), seen(&want));
         };
         let same = || data(Value::Int(1));
-        good(key, &[s("n"), ints(&[5])], make(7, &[("k", ints(&[1, 2])), ("n", ints(&[5]))], same(), &["x", "y"]));
-        good(item, &[s("k"), Value::Int(-1), Value::Int(40)], make(7, &[("k", ints(&[1, 42]))], same(), &["x", "y"]));
-        good(list, &[s("k"), ints(&[3])], make(7, &[("k", ints(&[1, 2, 3]))], same(), &["x", "y"]));
-        good(json, &[s("a"), Value::Int(0), s("t")], make(7, &[("k", ints(&[1, 2]))], data(s("t")), &["x", "y"]));
-        good(text, &[Value::Int(1), s("ou")], make(7, &[("k", ints(&[1, 2]))], same(), &["x", "you"]));
-        good(number, &[Value::Int(2)], make(3, &[("k", ints(&[1, 2]))], same(), &["x", "y"]));
+        good(whole, &[Value::Int(0), ints(&[5])], make(7, &some, same(), &["x", "y"], &[5]));
+        good(item, &[Value::Int(0), Value::Int(-1), Value::Int(40)], make(7, &some, same(), &["x", "y"], &[1, 42]));
+        good(list, &[Value::Int(-1), ints(&[3])], make(7, &some, same(), &["x", "y"], &[1, 2, 3]));
+        good(json, &[s("a"), Value::Int(0), s("t")], make(7, &some, data(s("t")), &["x", "y"], &[1, 2]));
+        good(text, &[Value::Int(1), s("ou")], make(7, &some, same(), &["x", "you"], &[1, 2]));
+        good(number, &[Value::Int(2)], make(3, &some, same(), &["x", "y"], &[1, 2]));
         let mut bad = |id, args: &[Value], error: &str| {
             let (after, result) = kit.change(id, &start, args);
             assert_eq!(result, Err(error.into()));
             assert_eq!(seen(&after), seen(&start));
         };
-        bad(item, &[s("no"), Value::Int(0), Value::Int(1)], "R002 no key \"no\" in {k}");
-        bad(item, &[s("k"), Value::Int(2), Value::Int(1)], "R002 no item 2 in a list of 2");
-        bad(item, &[s("k"), Value::Int(0), Value::Int(i64::MAX)], "R001 1 + 9223372036854775807 does not fit in Int");
+        bad(item, &[Value::Int(1), Value::Int(0), Value::Int(1)], "R002 no item 1 in a list of 1");
+        bad(item, &[Value::Int(0), Value::Int(2), Value::Int(1)], "R002 no item 2 in a list of 2");
+        bad(item, &[Value::Int(0), Value::Int(0), Value::Int(i64::MAX)], "R001 1 + 9223372036854775807 does not fit in Int");
         bad(text, &[Value::Int(2), s("ou")], "R002 no item 2 in a list of 2");
         bad(number, &[Value::Int(0)], "R001 7 / 0: division by zero");
         let deep = (0..255).fold(Value::Null, |v, _| Value::list(vec![v]));
@@ -367,7 +343,7 @@ fn setting_places() {
         assert_eq!(kit.change(set_field, &start, &[s("a"), deep]).1, Ok(Value::Unit));
         assert_eq!(kit.steps(), 0);
         let (after, was) = kit.change(gone, &start, &[s("k")]);
-        assert_eq!((was, seen(&after)), (Ok(Value::some(ints(&[1, 2]))), seen(&make(7, &[], same(), &["x", "y"]))));
+        assert_eq!((was, seen(&after)), (Ok(Value::some(ints(&[1, 2]))), seen(&make(7, &[], same(), &["x", "y"], &[1, 2]))));
     });
 }
 

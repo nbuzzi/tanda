@@ -209,3 +209,224 @@ fn any_type() {
         assert_eq!(f64::from_bits(rest), -1.5);
     });
 }
+
+/// Whole numbers around every length, and the ends
+fn numbers() -> Vec<i64> {
+    let powers = (0..19).map(|n| 10i64.pow(n));
+    let near = powers.flat_map(|p| [p - 1, p, p + 1, 5 * (p / 10), p / 3]);
+    let both: Vec<i64> = near.chain([i64::MAX, i64::MAX - 1, 42, 100, 1010, 99_999]).flat_map(|x| [x, -x]).collect();
+    both.into_iter().chain([i64::MIN, i64::MIN + 1]).collect()
+}
+
+fn floats() -> Vec<f64> {
+    let mut all = vec![0.0, -0.0, 1.0, 1.5, -2.25, 1e16, 1e-7, 123456789.125, f64::MAX, f64::MIN_POSITIVE, 5e-324, 1.0 / 3.0];
+    all.extend([f64::NAN, -f64::NAN, f64::INFINITY, f64::NEG_INFINITY]);
+    all
+}
+
+#[test]
+fn numbers_become_the_text_of_the_interpreter() {
+    let mut plan = Plan::new();
+    let (int, float, bool) = (plan.ty("Int"), plan.ty("Float"), plan.ty("Bool"));
+    plan.test(Limits::default(), |kit| {
+        let ints = numbers().into_iter().map(|x| (int, x as u64, Value::Int(x)));
+        let floats = floats().into_iter().map(|x| (float, x.to_bits(), Value::Float(x)));
+        let bools = [false, true].map(|x| (bool, u64::from(x), Value::Bool(x)));
+        for (ty, word, value) in ints.chain(floats).chain(bools) {
+            let shown = kit.rt("show", &[ty.into()], &[word]).a;
+            assert!(marked(shown));
+            assert_eq!(kit.take("Str", &[shown]), Value::str(tanda_std::text(&value)));
+        }
+        // One digit needs no block.
+        let digit = kit.rt("show", &[int.into()], &[7]).a;
+        assert!(count_of(digit) < 0);
+        assert_eq!((kit.run.in_use(), kit.steps()), ((0, 0), 0));
+    });
+}
+
+#[test]
+fn numbers_in_a_text_need_no_block() {
+    Plan::new().test(Limits { bytes: 5000, ..Limits::default() }, |kit| {
+        let (key, accent, empty) = (kit.text("key "), kit.text(" é "), kit.text(""));
+        let (blocks, _) = kit.run.in_use();
+        // text, Int, Bool, Float, text, Float
+        let marks = 1 << 2 | 2 << 4 | 3 << 6 | 3 << 10;
+        for x in numbers() {
+            let parts = [key, x as u64, 1, 1.5f64.to_bits(), accent, f64::NAN.to_bits()];
+            let made = kit.rt("text_build", &[6, marks, 1, 1], &parts).b;
+            assert_eq!((kit.run.in_use().0, marked(made)), (blocks + 1, false));
+            assert_eq!(kit.take("Str", &[made]), Value::str(format!("key {x}true1.5 é NaN")));
+        }
+        // Short ones without a Float are written in one go: texts of every length next to numbers
+        let line = "0123456789abcdefghijklmnopqrstuvwxyz".repeat(3);
+        for (x, n) in numbers().into_iter().flat_map(|x| [(x, x as usize % 100), (x, x as usize % 18)]) {
+            let (word, yes) = (kit.text(&line[..n]), x & 1);
+            let parts = [word, x as u64, yes as u64, word];
+            let want = Value::str(format!("{0}{x}{1}{0}", &line[..n], yes == 1));
+            let made = kit.rt("text_build", &[4, 1 << 2 | 2 << 4, 0, 1], &parts).b;
+            assert!(marked(made));
+            assert_eq!(kit.take("Str", &[made]), want);
+            let grown = kit.rt("text_grow", &[empty, 4, 1 << 2 | 2 << 4, 0, 1], &parts).b;
+            assert!(marked(grown));
+            assert_eq!(kit.take("Str", &[grown]), want);
+            kit.free(word);
+        }
+        for (part, ascii) in [(key, true), (accent, false)] {
+            let made = kit.rt("text_build", &[2, 1, 1, 1], &[8, part]).b;
+            assert_eq!(marked(made), ascii);
+            kit.free(made);
+        }
+        let digit = kit.rt("text_build", &[3, 1 << 2, 1, 1], &[empty, 3, empty]).b;
+        assert!(count_of(digit) < 0);
+        assert_eq!(kit.take("Str", &[digit]), Value::str("3"));
+        let made = kit.rt("text_build", &[2, 2 << 2, 0, 1], &[key, 0]).b;
+        assert_eq!(kit.take("Str", &[made]), Value::str("key false"));
+        // 40 parts: those behind the 32nd are texts.
+        let mut parts = [7; 40];
+        parts[32..].fill(key);
+        let all = (0..32).fold(0, |marks, i| marks | 1 << (2 * i));
+        let made = kit.rt("text_build", &[40, all, 1, 1], &parts).b;
+        assert_eq!(kit.take("Str", &[made]), Value::str("7".repeat(32) + &"key ".repeat(8)));
+        [key, accent].into_iter().for_each(|t| kit.free(t));
+    });
+}
+
+#[test]
+fn a_text_grows_by_parts() {
+    let limits = Limits { bytes: 10_000, ..Limits::default() };
+    Plan::new().test(limits, |kit| {
+        let (key, big) = (kit.text("key"), kit.text(&"é".repeat(1024)));
+        let none = -1i64 as u64;
+        let mut text = kit.text("begin");
+        let mut moves = 0;
+        for i in 0..500 {
+            let new = kit.rt("text_grow", &[text, 2, 1 << 2, none, 1], &[key, i]).b;
+            moves += usize::from(new != text);
+            text = new;
+        }
+        assert!(moves < 14, "{moves} copies");
+        assert!(marked(text));
+        let want = (0..500).fold("begin".to_string(), |s, i| format!("{s}key{i}"));
+        // Somebody else has it too, also as one of the parts.
+        kit.keep(text);
+        let twice = kit.rt("text_grow", &[text, 2, 1 << 2, none, 1], &[text, 5]).b;
+        assert_eq!(kit.steps(), 2);
+        assert_eq!(kit.take("Str", &[twice]), Value::str(format!("{want}{want}5")));
+        assert_eq!(kit.take("Str", &[text]), Value::str(want));
+        // As an f-string it counts twice, and without one each part counts.
+        for (inside, parts, steps) in [(0, [big, big], 8), (none, [big, big], 4), (0, [key, big], 4), (none, [key, big], 2)] {
+            let (before, text) = (kit.steps(), kit.text("a"));
+            let new = kit.rt("text_grow", &[text, 2, 0, inside, 1], &parts).b;
+            assert_eq!(kit.steps() - before, steps);
+            assert!(!marked(new));
+            kit.free(new);
+        }
+        // Nothing to add, and only one part to add to nothing
+        let (text, empty) = (kit.text("some"), kit.text(""));
+        assert_eq!(kit.rt("text_grow", &[text, 2, 0, 0, 1], &[empty, empty]).b, text);
+        let new = kit.rt("text_grow", &[empty, 2, 0, 0, 1], &[key, empty]).b;
+        assert_eq!((kit.take("Str", &[new]), len_of(empty)), (Value::str("key"), 0));
+        assert_eq!(kit.rt("text_grow", &[empty, 1, 0, 0, 1], &[big]).b, big);
+        kit.free(big);
+        // The text is gone after an error, which has the place of the f-string when that alone is too long.
+        assert_eq!(kit.rt("text_grow", &[text, 5, 0, 0, 1], &[big; 5]).a, 1);
+        assert_eq!(kit.error(), "R009 a text of more than 10000 bytes @0");
+        let text = kit.text(&"x".repeat(9000));
+        kit.fails("text_grow", &[text, 1, 0, 0, 1], &[big], "R009 a text of more than 10000 bytes");
+        [key, big].into_iter().for_each(|t| kit.free(t));
+    });
+}
+
+/// Every builtin with code of its own gives what `crates/std` gives, as value or error, and counts the weights.
+#[test]
+fn builtins_without_values() {
+    let mut plan = Plan::new();
+    let mut one =
+        |name: &'static str, args: &'static [&'static str], result: &'static str| (name, args, result, plan.builtin(name, args, result));
+    let two: &[&str] = &["Str", "Str"];
+    let mut calls = vec![];
+    for name in ["str.trim", "str.trim_start", "str.trim_end", "str.upper", "str.lower"] {
+        calls.push(one(name, &["Str"], "Str"));
+    }
+    for name in ["str.lines", "str.words", "str.chars"] {
+        calls.push(one(name, &["Str"], "[Str]"));
+    }
+    calls.extend([one("str.int", &["Str"], "Int"), one("str.float", &["Str"], "Float"), one("str.split", two, "[Str]")]);
+    calls.extend(["str.contains", "str.starts_with", "str.ends_with"].map(|name| one(name, two, "Bool")));
+    calls.extend(["str.strip_prefix", "str.strip_suffix"].map(|name| one(name, two, "Option<Str>")));
+    calls.push(one("str.find", two, "Option<Int>"));
+    calls.push(one("str.replace", &["Str", "Str", "Str"], "Str"));
+    let (long, spaces) = (format!("  {} é\n", "ab c\r\n".repeat(900)), " \t ".repeat(900));
+    let texts =
+        ["", "a", "é", "ab", " a b ", "a\r\nb\n\n", "aXbX", "éXé", " -12 ", "1.5", "NaN", "9223372036854775808", "ÀßX", &long, &spaces];
+    let small = Limits { bytes: 1500, items: 3, ..Limits::default() };
+    for limits in [Limits::default(), small] {
+        let mut plan = Plan::new();
+        for (name, args, result, id) in &calls {
+            assert_eq!(plan.builtin(name, args, result), *id);
+        }
+        plan.test(limits.clone(), |kit| {
+            for (name, args, result, id) in &calls {
+                let Some(tanda_std::Lib::Pure(run)) = tanda_std::lookup(name) else { panic!() };
+                let others: &[&str] = if args.len() == 1 { &[""] } else { &["", "a", "X", "é", "b\r\n", "aXbX", " "] };
+                for (text, other, new) in texts.iter().flat_map(|t| others.iter().flat_map(move |o| ["", "-", "éé"].map(|n| (*t, *o, n))))
+                {
+                    let values: Vec<Value> = [text, other, new][..args.len()].iter().map(Value::str).collect();
+                    let words: Vec<u64> = values.iter().map(|v| kit.one("Str", v.clone())).collect();
+                    let before = kit.steps();
+                    let failed = kit.rt("call", &[*id, 1], &words).a == 1;
+                    let steps = kit.steps() - before;
+                    let show = || format!("{name}{values:?}");
+                    let want = run(&values, &[]).map_err(|e| e.to_string());
+                    let weight = |v: &Value| crate::value::weight(v) as u64;
+                    let larger = match &want {
+                        Ok(Value::Str(s)) if s.len() > limits.bytes => Some(format!("R009 a text of more than {} bytes", limits.bytes)),
+                        Ok(Value::List(l)) if l.len() > limits.items => Some(format!("R009 a list of more than {} values", limits.items)),
+                        _ => None,
+                    };
+                    match larger.map_or(want, Err) {
+                        Err(error) => {
+                            assert!(failed, "{}", show());
+                            assert_eq!(kit.error(), format!("{error} @3"), "{}", show());
+                            assert_eq!(steps, 0, "{}", show());
+                        }
+                        Ok(want) => {
+                            assert!(!failed, "{}: {}", show(), kit.error());
+                            assert_eq!(steps, values.iter().map(weight).sum::<u64>() + weight(&want), "{}", show());
+                            let width = kit.tables.types.parts(kit.ty(result)).len();
+                            let out = kit.area()[..width].to_vec();
+                            assert_eq!(seen(&kit.take(result, &out)), seen(&want), "{}", show());
+                        }
+                    }
+                    words.into_iter().for_each(|t| kit.free(t));
+                }
+            }
+        });
+    }
+}
+
+#[test]
+fn joins_a_list() {
+    let mut plan = Plan::new();
+    let join = plan.builtin("list.join", &["[Str]", "Str"], "Str");
+    plan.test(Limits { bytes: 40_000, ..Limits::default() }, |kit| {
+        let many = vec!["é1234567"; 1000];
+        for items in [&[][..], &["a"], &["", ""], &["", "b", ""], &["ab", "é"], &["ab", "cd"], &many] {
+            for between in ["", ",", ", ", "é"] {
+                let words = [kit.one("[Str]", strs(items)), kit.text(between)];
+                let (before, blocks) = (kit.steps(), kit.run.in_use().0);
+                assert_eq!(kit.rt("call", &[join, 1], &words).a, 0);
+                let made = kit.area()[0];
+                let want = items.join(between);
+                assert_eq!(kit.steps() - before, (items.len() / 32 + want.len() / 1024) as u64);
+                assert!(kit.run.in_use().0 <= blocks + 1);
+                assert_eq!(marked(made), want.is_ascii());
+                assert_eq!(kit.take("Str", &[made]), Value::str(&want));
+                words.into_iter().for_each(|w| kit.free(w));
+            }
+        }
+        let words = [kit.one("[Str]", strs(&["12345678"; 5001])), kit.text("")];
+        kit.fails("call", &[join, 1], &words, "R009 a text of more than 40000 bytes");
+        words.into_iter().for_each(|w| kit.free(w));
+    });
+}

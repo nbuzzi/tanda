@@ -75,6 +75,7 @@ pub fn print(module: &Module) -> String {
             BlockKind::Box(l) => writeln!(out, "block k{i} box l{l}"),
             BlockKind::Func(l) => writeln!(out, "block k{i} func l{l}"),
             BlockKind::Value => writeln!(out, "block k{i} value"),
+            BlockKind::Map(k, v) => writeln!(out, "block k{i} map l{k} l{v}"),
         };
     }
     for (i, Static::Text(block, bytes)) in module.statics.iter().enumerate() {
@@ -330,6 +331,7 @@ pub fn parse(text: &str) -> Res<Module> {
                     "box" => BlockKind::Box(line.name('l')?),
                     "func" => BlockKind::Func(line.name('l')?),
                     "value" => BlockKind::Value,
+                    "map" => BlockKind::Map(line.name('l')?, line.name('l')?),
                     _ => return Err(line.error(&format!("no kind of block `{word}`"))),
                 });
             }

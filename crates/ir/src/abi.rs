@@ -147,8 +147,47 @@ pub const TABLE: &[Rt] = &[
         "(call, site, how many components the place has, the place, which it takes, then arguments) gives the place, also with status 1, \
          then the result, which is 0 then",
     )))),
-    gives_more(rt("next_pair", &[Int, Ptr, Int], &[Bool], "(call, map, position) whether there is one, then key and value, owned")),
+    // Texts with numbers in them. Two bits of `marks` for each of the first 32 parts: a text, or one of the `SHOWN_`s below.
+    more(fails(rt(
+        "text_build",
+        &[Int, Int, Int, Int],
+        &[Int, Ptr],
+        "(how many, marks, costs, site, parts) one text of them, as an f-string shows them. Costs as `text_join`",
+    ))),
+    takes(
+        more(fails(rt(
+            "text_grow",
+            &[Ptr, Int, Int, Int, Int],
+            &[Int, Ptr],
+            "(text, how many, marks, site of the f-string of all parts or -1, site, parts) in place when it can. Costs all of them, and an \
+             f-string twice. R009",
+        ))),
+        &[0],
+    ),
+    // Maps. The address is that of the value, inside of the map: it is good until the map changes or goes away. A key is borrowed, and kept
+    // when it is new. The first two of each kind are for keys with one component, and the third for any other key.
+    rt("map_new", &[Int, Int], &[Ptr], "(block, how many entries will come) without entries"),
+    plain(rt("map_int", &[Ptr, Int], &[Bool, Addr], "(map, key) whether it is there, and its value")),
+    plain(rt("map_text", &[Ptr, Ptr], &[Bool, Addr], "(map, key) the same")),
+    plain(more(rt("map_find", &[Ptr], &[Bool, Addr], "(map, key) the same"))),
+    fails(rt(
+        "map_put_int",
+        &[Ptr, Int, Int, Int],
+        &[Int, Addr],
+        "(map that nobody else has, key, most, site) the place for its value, which is all 0 when the key is new. R009 for more entries than \
+         `most` or the limit",
+    )),
+    fails(rt("map_put_text", &[Ptr, Ptr, Int, Int], &[Int, Addr], "(map, key, most, site) the same")),
+    more(fails(rt("map_put", &[Ptr, Int, Int], &[Int, Addr], "(map, most, site, key) the same"))),
+    more(fails(rt("fail_key", &[Int, Ptr, Int], &[Int], "(type, map, site, key) R002, the key is not there"))),
 ];
+
+/// What a part of `text_build` is, when it is no text. A Float goes as its bits.
+pub const SHOWN_INT: u64 = 1;
+pub const SHOWN_BOOL: u64 = 2;
+pub const SHOWN_FLOAT: u64 = 3;
+/// The most parts that have a mark. Those behind them are texts.
+pub const MARKED: usize = 32;
 
 /// The position of a function in the table
 pub fn find(name: &str) -> Option<u16> {
@@ -172,7 +211,7 @@ impl crate::Module {
     }
 }
 
-/// Room for the results of any function of the runtime: a place and a result, or a key and a value
+/// Room for the results of any function of the runtime: a place and a result
 pub const LEAST_AREA: usize = 4 * MOST_PARTS;
 
 #[cfg(test)]
