@@ -7,7 +7,7 @@ use crate::value::{bounds, Fault};
 use std::mem::MaybeUninit;
 use tanda_core::{builtins, Span, Type};
 use tanda_ir::abi::{MARKED, SHOWN_BOOL, SHOWN_FLOAT, SHOWN_INT};
-use tanda_ir::{ASCII, ITEMS, LEN};
+use tanda_ir::{ASCII, ITEMS, LEN, ROOM};
 use tanda_layout::{Call, What};
 
 // SAFETY of all blocks in this file: the words are what the tables of the program say, which is what who calls the table promises.
@@ -393,7 +393,14 @@ pub fn quick(call: &Call) -> Option<QuickFn> {
             Ok(Some([x.to_bits(), 0]))
         },
         "str.lines" => |rt, call, w| unsafe { split(rt, call, w, 1, at(w, 0).lines()) },
-        "str.words" => |rt, call, w| unsafe { split(rt, call, w, 1, at(w, 0).split_whitespace()) },
+        "str.words" => |rt, call, w| unsafe {
+            let p = w[0] as *const u8;
+            if ascii(p) {
+                split_ascii(rt, call, w, 1, ascii_words(bytes(p)))
+            } else {
+                split(rt, call, w, 1, at(w, 0).split_whitespace())
+            }
+        },
         "str.split" => |rt, call, w| unsafe {
             match at(w, 1) {
                 "" => Ok(None),
@@ -500,30 +507,56 @@ unsafe fn cased(rt: &Rt, words: &[u64], change: fn(&mut [u8])) -> Quick {
         let new = rt.run.heap.new_text(&one)?;
         return give(rt, words, 1, new);
     }
-    let new = rt.run.heap.new_text(bytes(p))?;
+    let new = rt.run.heap.new_known_text(bytes(p), true)?;
     // It is new, longer than one byte, and nobody else has it.
     change(std::slice::from_raw_parts_mut(new.add(ITEMS as usize), len(new)));
     give(rt, words, 1, new)
 }
 
+/// Splits ASCII bytes on ASCII whitespace (matches `str::split_whitespace` exactly for ASCII).
+fn ascii_words(data: &[u8]) -> impl Iterator<Item = &[u8]> {
+    data.split(|&b| b == b' ' || (9..=13).contains(&b)).filter(|s| !s.is_empty())
+}
+
 /// A list of parts of the first argument. `n` arguments are texts.
 unsafe fn split<'a>(rt: &Rt, call: &Call, words: &[u64], n: usize, parts: impl Iterator<Item = &'a str>) -> Quick {
+    let is_ascii = ascii(words[0] as *const u8);
+    split_bytes(rt, call, words, n, is_ascii, parts.map(str::as_bytes))
+}
+
+unsafe fn split_ascii<'a>(rt: &Rt, call: &Call, words: &[u64], n: usize, parts: impl Iterator<Item = &'a [u8]>) -> Quick {
+    split_bytes(rt, call, words, n, true, parts)
+}
+
+unsafe fn split_bytes<'a>(rt: &Rt, call: &Call, words: &[u64], n: usize, is_ascii: bool, parts: impl Iterator<Item = &'a [u8]>) -> Quick {
     let heap: &Heap = &rt.run.heap;
     let kind = rt.run.entry(call.result).block.expect("a list has a block");
     let most = rt.run.limits.items.min(MANY);
-    let mut list = heap.new_list(kind, most.min(4))?;
+    let mut cap = most.min(4);
+    let mut count = 0usize;
+    let mut list = heap.new_list(kind, cap)?;
+    let mut items = list.add(ITEMS as usize).cast::<*mut u8>();
     for part in parts {
-        let count = len(list);
         if count == most {
+            write(list, LEN, count as u64);
             heap.release(list);
             return Ok(None);
         }
-        list = heap.own_list(list, 1)?.0;
-        let new = heap.new_text(part.as_bytes()).inspect_err(|_| heap.release(list))?;
-        write(heap.item(list, count), 0, new);
-        write(list, LEN, count as u64 + 1);
+        if count == cap {
+            write(list, LEN, count as u64);
+            list = heap.own_list(list, 1)?.0;
+            cap = read::<u64>(list, ROOM) as usize;
+            items = list.add(ITEMS as usize).cast::<*mut u8>();
+        }
+        let new = heap.new_known_text(part, is_ascii).inspect_err(|_| {
+            write(list, LEN, count as u64);
+            heap.release(list);
+        })?;
+        items.add(count).write(new);
+        count += 1;
     }
-    rt.pay(weight(words, n) + len(list) / 32).inspect_err(|_| heap.release(list))?;
+    write(list, LEN, count as u64);
+    rt.pay(weight(words, n) + count / 32).inspect_err(|_| heap.release(list))?;
     Ok(Some([list as u64, 0]))
 }
 

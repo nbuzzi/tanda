@@ -10,8 +10,15 @@ pub const ENOUGH: usize = STACK / 2;
 const GUARD: usize = 64 << 10;
 
 /// Runs `f` with the lowest address of the stack that it may use.
+#[cfg(test)]
 pub fn with_enough<T: Send>(f: impl FnOnce(usize) -> T + Send) -> Result<T> {
-    if let Some(end) = end().filter(|end| here().saturating_sub(*end) >= ENOUGH) {
+    with_room(ENOUGH, f)
+}
+
+/// Runs `f` with the lowest address of a stack that has at least `need` bytes left: this thread's own when it does, or else a new thread.
+pub fn with_room<T: Send>(need: usize, f: impl FnOnce(usize) -> T + Send) -> Result<T> {
+    let need = need.min(ENOUGH);
+    if let Some(end) = end().filter(|end| here().saturating_sub(*end) >= need) {
         return Ok(f(end));
     }
     std::thread::scope(|scope| {

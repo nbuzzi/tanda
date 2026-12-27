@@ -52,14 +52,13 @@ impl Default for Options {
 /// Runs a program and gives its value and the steps that it took, up to the error when there is one. The caller calls `declare` before and
 /// `commit` after.
 pub fn run(program: &hir::Program, start: Start, host: &dyn Host, limits: &Limits, options: &Options) -> (Result<Value, Error>, u64) {
-    let work = |stack_end| {
-        let compiled = match Compiled::new(program, start, options.engine, limits) {
-            Ok(compiled) => compiled,
-            Err(error) => return (Err(error), 0),
-        };
-        compiled.run(stack_end, host, limits, options)
+    let compiled = match Compiled::new(program, start, options.engine, limits) {
+        Ok(compiled) => compiled,
+        Err(error) => return (Err(error), 0),
     };
-    stack::with_enough(work).unwrap_or_else(|e| (Err(Error::new("R009", format!("the system gives no thread to run in: {e}"))), 0))
+    let need = compiled.stack_need;
+    stack::with_room(need, |stack_end| compiled.run(stack_end, host, limits, options))
+        .unwrap_or_else(|e| (Err(Error::new("R009", format!("the system gives no thread to run in: {e}"))), 0))
 }
 
 struct Compiled {
@@ -68,6 +67,8 @@ struct Compiled {
     result: u32,
     /// None for the interpreter
     machine: Option<Machine>,
+    /// Upper bound of stack bytes needed to run
+    stack_need: usize,
 }
 
 impl Compiled {
@@ -82,12 +83,12 @@ impl Compiled {
 
     fn of(mut ir: Lowered, result: &Type, engine: Engine, limits: &Limits) -> Result<Compiled, Error> {
         let result = ir.tables.types.find(result).ok_or_else(|| mistake("the type of the result is not there"))?;
-        let options = improve(&mut ir.module, limits.depth);
+        let (options, stack_need) = improve::improve_with(&mut ir.module, limits.depth);
         let machine = match engine {
             Engine::Machine => Some(Machine::new(&ir.module, options)?),
             Engine::Interpreter => None,
         };
-        Ok(Compiled { ir, result, machine })
+        Ok(Compiled { ir, result, machine, stack_need })
     }
 
     fn run(&self, stack_end: usize, host: &dyn Host, limits: &Limits, options: &Options) -> (Result<Value, Error>, u64) {
