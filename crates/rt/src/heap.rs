@@ -422,7 +422,8 @@ impl Heap {
         unsafe {
             write(p, 12, if is_ascii { ASCII } else { 0 });
             write(p, LEN, bytes.len() as u64);
-            std::ptr::copy_nonoverlapping(bytes.as_ptr(), p.add(ITEMS as usize), bytes.len());
+            write(p, ROOM, bytes.len() as u64);
+            copy_nonoverlapping(bytes.as_ptr(), p.add(ITEMS as usize), bytes.len());
         }
         Ok(p)
     }
