@@ -1124,7 +1124,9 @@ impl<'e> Compiler<'e> {
         let (mut good, mut sides) = (vec![], None);
         match &e.kind {
             ExprKind::Binary(op, a, b) if test_of(*op).is_some() => {
-                let (oa, ob) = (self.operand(a, &[b]), self.operand(b, &[]));
+                // The message runs before the sides are told, and may change or take what they read.
+                let later: Vec<&'e Expr> = [&**b].into_iter().chain(msg).collect();
+                let (oa, ob) = (self.operand(a, &later), self.operand(b, &later[1..]));
                 good.push(self.emit(jump(test_of(*op).unwrap_or(Test::Eq), &a.ty, oa.reg, ob.reg, 0)));
                 sides = Some(((oa, &a.ty), (ob, &b.ty)));
             }

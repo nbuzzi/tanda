@@ -470,33 +470,6 @@ fn loud(n: Int) -> Int { print(n); n }\n";
         "\"x5\".int()",
         &format!("f\"{many}\""),
         &format!("t += f\"{many}\"; t"),
-/// What `crates/rt/src/lists.rs` and `rows.rs` do on the blocks themselves, with every limit
-#[test]
-fn lists_and_what_becomes_a_list() {
-    let data = "struct Row { name: Str, n: Int, x: Float, note: Option<Str> }
-let rows = (0..70).map(|i| Row { name: f\"row {i * 7 % 5}\", n: i * 31 % 11, x: (i % 9).float() / -2.0, note: if i % 3 == 0 { None } else { Some(str(i)) } });
-let t = \"one two,three  four\\n\" + \"five,six \".repeat(20); let fs = [2.5, -0.0, 0.0, 0.0 / 0.0, -1.0];
-let table = \"name,n,x,other,note\\n\" + rows.map(|r| f\"{r.name},{r.n},{r.x},?,{r.note.or(\"\")}\").join(\"\\n\");\n";
-    for source in [
-        "(rows.contains(rows[5]), rows.index_of(rows[68]), rows.map(|r| r.note).index_of(None), fs.contains(0.0), fs.index_of(0.0 / 0.0))",
-        "(rows.map(|r| r.n).sum(), rows.map(|r| r.x).sum(), fs.sum(), fs.min(), fs.max(), rows.map(|r| r.name).max())",
-        "(fs.sort(), rows.map(|r| r.name).sort(), rows.map(|r| (r.x, r.name)).sort(), rows.map(|r| [r.n]).sort())",
-        "(rows.unique().len(), rows.map(|r| r.x).unique(), rows.map(|r| (r.n % 2, r.name)).unique(), [[1], [1]].unique())",
-        "let ys = rows.rev(); let mut zs = ys.take(3); zs[0].name = \"new\"; zs.push(ys[4]); (ys[0], zs, ys.skip(68))",
-        "let mut ys = [1]; let zs = ys.sort(); ys.push(2); ys[0] = 5; (ys, zs, ys.rev().sort())",
-        "(rows.enumerate()[3], rows.zip(t.words()).len(), rows.chunks(32).map(|c| c.len()), rows.chunks(3).flatten() == rows)",
-        "(t.words(), t.lines(), t.split(\",\"), t.split(\"ve,\"), t.chars().take(0), t.chars().take(5))",
-        "(t.words().join(\"-\"), [\"\"].join(\"x\"), [\"a\", \"\"].join(\"\"), t.chars().join(\"\") == t)",
-        "rows.sort_by(|r| (-r.n, r.name)).map(|r| r.x)",
-        "(rows.sort_by(|r| r.note.or(\"\")).map(|r| r.n), rows.sort_by(|r| [r.n]).map(|r| r.x), rows.sort_by(|r| -r.x).map(|r| r.n))",
-        "(rows.min_by(|r| r.x), rows.max_by(|r| (r.name, r.n)), rows.partition(|r| r.n > 5).1.len())",
-        "rows.group_by(|r| (r.name, r.n % 2)).pairs().map(|(k, all)| (k, all.map(|r| r.n).sum()))",
-        "table.csv::<Row>() == rows.map(|r| { let mut r = r; if r.x == 0.0 { r.x = 0.0; } r })",
-        "table.csv::<Row>().group_by(|r| r.name).pairs().map(|(k, all)| (k, all.len(), all.map(|r| r.x).sum())).sort_by(|r| -r.2)",
-        "let r = try { (table + \"\\na,b,1,2,3\").csv::<Row>() }; r",
-        "let r = try { t.split(\"\") }; let q = try { rows.take(-1) }; let c = try { rows.chunks(0) }; (r, q, c)",
-        "let r = try { [9223372036854775807, 1].sum() }; r",
-        "t.csv()",
     ] {
         everywhere(&format!("{data}{source}"));
     }
@@ -585,4 +558,59 @@ fn a_text_grows_where_it_stands() {
         assert_eq!(same(&source).end, Ok("400".into()));
         assert_eq!(counted::calls(&source, &names), [0, 200, 1], "{source}");
     }
+}
+
+/// What `crates/rt/src/lists.rs` and `rows.rs` do on the blocks themselves, with every limit
+#[test]
+fn lists_and_what_becomes_a_list() {
+    let data = "struct Row { name: Str, n: Int, x: Float, note: Option<Str> }
+let rows = (0..70).map(|i| Row { name: f\"row {i * 7 % 5}\", n: i * 31 % 11, x: (i % 9).float() / -2.0, note: if i % 3 == 0 { None } else { Some(str(i)) } });
+let t = \"one two,three  four\\n\" + \"five,six \".repeat(20); let fs = [2.5, -0.0, 0.0, 0.0 / 0.0, -1.0];
+let table = \"name,n,x,other,note\\n\" + rows.map(|r| f\"{r.name},{r.n},{r.x},?,{r.note.or(\"\")}\").join(\"\\n\");\n";
+    for source in [
+        "(rows.contains(rows[5]), rows.index_of(rows[68]), rows.map(|r| r.note).index_of(None), fs.contains(0.0), fs.index_of(0.0 / 0.0))",
+        "(rows.map(|r| r.n).sum(), rows.map(|r| r.x).sum(), fs.sum(), fs.min(), fs.max(), rows.map(|r| r.name).max())",
+        "(fs.sort(), rows.map(|r| r.name).sort(), rows.map(|r| (r.x, r.name)).sort(), rows.map(|r| [r.n]).sort())",
+        "(rows.unique().len(), rows.map(|r| r.x).unique(), rows.map(|r| (r.n % 2, r.name)).unique(), [[1], [1]].unique())",
+        "let ys = rows.rev(); let mut zs = ys.take(3); zs[0].name = \"new\"; zs.push(ys[4]); (ys[0], zs, ys.skip(68))",
+        "let mut ys = [1]; let zs = ys.sort(); ys.push(2); ys[0] = 5; (ys, zs, ys.rev().sort())",
+        "(rows.enumerate()[3], rows.zip(t.words()).len(), rows.chunks(32).map(|c| c.len()), rows.chunks(3).flatten() == rows)",
+        "(t.words(), t.lines(), t.split(\",\"), t.split(\"ve,\"), t.chars().take(0), t.chars().take(5))",
+        "(t.words().join(\"-\"), [\"\"].join(\"x\"), [\"a\", \"\"].join(\"\"), t.chars().join(\"\") == t)",
+        "rows.sort_by(|r| (-r.n, r.name)).map(|r| r.x)",
+        "(rows.sort_by(|r| r.note.or(\"\")).map(|r| r.n), rows.sort_by(|r| [r.n]).map(|r| r.x), rows.sort_by(|r| -r.x).map(|r| r.n))",
+        "(rows.min_by(|r| r.x), rows.max_by(|r| (r.name, r.n)), rows.partition(|r| r.n > 5).1.len())",
+        "rows.group_by(|r| (r.name, r.n % 2)).pairs().map(|(k, all)| (k, all.map(|r| r.n).sum()))",
+        "table.csv::<Row>() == rows.map(|r| { let mut r = r; if r.x == 0.0 { r.x = 0.0; } r })",
+        "table.csv::<Row>().group_by(|r| r.name).pairs().map(|(k, all)| (k, all.len(), all.map(|r| r.x).sum())).sort_by(|r| -r.2)",
+        "let r = try { (table + \"\\na,b,1,2,3\").csv::<Row>() }; r",
+        "let r = try { t.split(\"\") }; let q = try { rows.take(-1) }; let c = try { rows.chunks(0) }; (r, q, c)",
+        "let r = try { [9223372036854775807, 1].sum() }; r",
+        "t.csv()",
+    ] {
+        everywhere(&format!("{data}{source}"));
+    }
+}
+
+#[test]
+fn a_message_that_changes_what_was_compared() {
+    let start = "fn f(s: Str) -> Str { \"msg\" }\nfn g(xs: [Int]) -> Str { \"msg\" }\nlet mut m = [1, 2].map(|x| x + 1); let s = \"abc\" + str(1); let xs = [1, 2].map(|x| x + 1); let r = {t: \"a\" + str(2), n: 1};\n";
+    for (source, sides) in [
+        ("assert m == [1], { m = []; \"msg\" };", "left is [2, 3], right is [1]"),
+        ("assert [1] == m, { m = []; \"msg\" };", "left is [1], right is [2, 3]"),
+        ("assert m != m, { m = []; \"msg\" };", "left is [2, 3], right is [2, 3]"),
+        ("assert m == [1], { m.push(9); m[0] = 7; \"msg\" };", "left is [2, 3], right is [1]"),
+        ("assert m[0] == 5, { m = [8]; \"msg\" };", "left is 2, right is 5"),
+        ("assert s == \"b\", f(s);", "left is \"abc1\", right is \"b\""),
+        ("assert \"b\" == s, f(s);", "left is \"b\", right is \"abc1\""),
+        ("assert xs == [1], g(xs);", "left is [2, 3], right is [1]"),
+        ("assert r.t == \"b\", f(r.t);", "left is \"a2\", right is \"b\""),
+        ("let mut n = 4; assert n == 5, { n = 6; \"msg\" };", "left is 4, right is 5"),
+    ] {
+        everywhere(&format!("{start}{source}"));
+        let error = same(&format!("{start}{source}")).end.unwrap_err();
+        assert!(error.code == "R005" && error.msg.contains(sides), "{source}\n{error:?}");
+    }
+    // When it holds, the message does not run, and what was kept for it is given back.
+    everywhere(&format!("{start}for _ in 0..3 {{ assert m == [2, 3], {{ m = []; \"msg\" }}; }} assert s == \"abc1\", f(s); m"));
 }

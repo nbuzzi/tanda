@@ -4,7 +4,7 @@
 use std::sync::Mutex;
 use tanda_core::{hir, Change, Error, Host, Need, Type, Value};
 use tanda_ir::interp;
-use tanda_lower::{lower, Lowered};
+use tanda_lower::{lower, lower_plain, Lowered};
 use tanda_vm::Limits;
 
 /// Nested programs need a large stack in each part of the way.
@@ -27,7 +27,16 @@ pub fn compiled(source: &str) -> hir::Program {
 
 /// The IR of a program, which the verifiers have looked at
 pub fn lowered(program: &hir::Program, main: &hir::Func) -> Lowered {
-    let out = lower(program, main).unwrap_or_else(|error| panic!("{error}"));
+    looked_at(lower(program, main))
+}
+
+/// The same without any pass
+pub fn plain(program: &hir::Program, main: &hir::Func) -> Lowered {
+    looked_at(lower_plain(program, main))
+}
+
+fn looked_at(out: Result<Lowered, Error>) -> Lowered {
+    let out = out.unwrap_or_else(|error| panic!("{error}"));
     let text = tanda_ir::print(&out.module);
     if let Err(wrong) = tanda_ir::verify_ownership(&out.module) {
         panic!("{wrong}\n{text}");
@@ -76,14 +85,17 @@ pub fn interpreted(program: &hir::Program, host: &dyn Host, limits: &Limits) -> 
 pub fn same_with(source: &str, limits: impl FnOnce(&Out) -> Vec<Limits> + Send) -> Out {
     deep(|| {
         let program = compiled(source);
-        let code = lowered(&program, &program.main);
+        let codes = [plain(&program, &program.main), lowered(&program, &program.main)];
         let both = |limits: &Limits| {
-            let (one, two) = (Memory::default(), Memory::default());
+            let one = Memory::default();
             let want = interpreted(&program, &one, limits);
-            let found = run(&code, &program.main.result, &two, limits);
-            let show = || format!("{source}\n{limits:?}\n{}", tanda_ir::print(&code.module));
-            assert_eq!(found, want, "{}", show());
-            assert_eq!(two.seen(), one.seen(), "{}", show());
+            for code in &codes {
+                let two = Memory::default();
+                let found = run(code, &program.main.result, &two, limits);
+                let show = || format!("{source}\n{limits:?}\n{}", tanda_ir::print(&code.module));
+                assert_eq!(found, want, "{}", show());
+                assert_eq!(two.seen(), one.seen(), "{}", show());
+            }
             want
         };
         let out = both(&Limits::default());

@@ -3,6 +3,7 @@
 //!
 //! Plain data with positions instead of references, because this will be written in Tanda one day.
 pub mod abi;
+mod checks;
 #[cfg(target_arch = "x86_64")]
 pub mod fake;
 pub mod flow;
@@ -11,6 +12,7 @@ mod owner;
 pub mod random;
 mod text;
 mod verify;
+pub use checks::fewer_checks;
 pub use owner::verify_ownership;
 pub use text::{parse, print, print_func};
 pub use verify::verify;
