@@ -393,7 +393,15 @@ pub fn quick(call: &Call) -> Option<QuickFn> {
             Ok(Some([x.to_bits(), 0]))
         },
         "str.lines" => |rt, call, w| unsafe { split(rt, call, w, 1, at(w, 0).lines()) },
-        "str.words" => |rt, call, w| unsafe { split(rt, call, w, 1, at(w, 0).split_whitespace()) },
+        "str.words" => |rt, call, w| unsafe {
+            let p = w[0] as *const u8;
+            if ascii(p) {
+                let parts = bytes(p).split(|b| matches!(b, b' ' | 9..=13)).filter(|s| !s.is_empty());
+                split_bytes(rt, call, w, 1, true, parts)
+            } else {
+                split_bytes(rt, call, w, 1, false, text(p).split_whitespace().map(str::as_bytes))
+            }
+        },
         "str.split" => |rt, call, w| unsafe {
             match at(w, 1) {
                 "" => Ok(None),
@@ -508,22 +516,38 @@ unsafe fn cased(rt: &Rt, words: &[u64], change: fn(&mut [u8])) -> Quick {
 
 /// A list of parts of the first argument. `n` arguments are texts.
 unsafe fn split<'a>(rt: &Rt, call: &Call, words: &[u64], n: usize, parts: impl Iterator<Item = &'a str>) -> Quick {
+    split_bytes(rt, call, words, n, ascii(words[0] as *const u8), parts.map(str::as_bytes))
+}
+
+unsafe fn split_bytes<'a>(rt: &Rt, call: &Call, words: &[u64], n: usize, all_ascii: bool, parts: impl Iterator<Item = &'a [u8]>) -> Quick {
     let heap: &Heap = &rt.run.heap;
     let kind = rt.run.entry(call.result).block.expect("a list has a block");
     let most = rt.run.limits.items.min(MANY);
-    let mut list = heap.new_list(kind, most.min(4))?;
+    let mut room = parts.size_hint().0.clamp(4, 16).min(most);
+    let mut list = heap.new_list(kind, room)?;
+    let mut base = list.add(ITEMS as usize).cast::<*mut u8>();
+    let mut count = 0usize;
     for part in parts {
-        let count = len(list);
         if count == most {
+            write(list, LEN, count as u64);
             heap.release(list);
             return Ok(None);
         }
-        list = heap.own_list(list, 1)?.0;
-        let new = heap.new_text(part.as_bytes()).inspect_err(|_| heap.release(list))?;
-        write(heap.item(list, count), 0, new);
-        write(list, LEN, count as u64 + 1);
+        if count == room {
+            write(list, LEN, count as u64);
+            list = heap.own_list(list, 1)?.0;
+            room = read::<u64>(list, tanda_ir::ROOM) as usize;
+            base = list.add(ITEMS as usize).cast::<*mut u8>();
+        }
+        let new = (if all_ascii { heap.new_text_known(part, true) } else { heap.new_text(part) }).inspect_err(|_| {
+            write(list, LEN, count as u64);
+            heap.release(list);
+        })?;
+        base.add(count).write(new);
+        count += 1;
     }
-    rt.pay(weight(words, n) + len(list) / 32).inspect_err(|_| heap.release(list))?;
+    write(list, LEN, count as u64);
+    rt.pay(weight(words, n) + count / 32).inspect_err(|_| heap.release(list))?;
     Ok(Some([list as u64, 0]))
 }
 
