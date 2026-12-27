@@ -266,10 +266,16 @@ pub const ALL: &[Builtin] = &[
     pure("result.err", "(Result<T, E>) -> Option<E>", ""),
     machine("result.map", "(Result<T, E>, fn(T) -> U) -> Result<U, E>", ""),
     // Web and services
-    machine("web_serve", "(Str)", "serves annotated HTTP routes on addr"),
+    machine("web_serve", "(Str)", "serves annotated HTTP and WebSocket routes on addr"),
+    machine("ws.recv", "(WebSocket) -> Option<Str>", "next WebSocket text message, or None on close"),
+    machine("ws.send", "(WebSocket, Str)", "sends a WebSocket text message"),
+    machine("ws.close", "(WebSocket)", "sends a close frame and closes the WebSocket"),
     pure("http_json", "(Int, T) -> HttpResponse", "JSON HTTP response"),
     pure("http_text", "(Int, Str) -> HttpResponse", "text HTTP response"),
+    pure("http_html", "(Int, Str) -> HttpResponse", "HTML HTTP response"),
     pure("http_response", "(Int, Str, {Str: Str}) -> HttpResponse", "HTTP response with headers"),
+    pure("http_cors", "(HttpResponse, Str) -> HttpResponse", "adds CORS headers for origin"),
+    pure("mime_type", "(Str) -> Str", "MIME content type for a file path"),
     machine("service_run", "(Str, fn() -> Bool)", "runs service loop until false or stop"),
 ];
 

@@ -22,6 +22,7 @@ pub const KINDS: &[About] = &[
     About { name: "Tcp", word: "tcp", about: "A connection to another program, from `connect` or `l.accept()`." },
     About { name: "Listener", word: "listener", about: "Waits for connections from others, from `listen`." },
     About { name: "Udp", word: "udp", about: "Sends and receives packets, from `udp` or `listen_udp`." },
+    About { name: "WebSocket", word: "ws", about: "A WebSocket connection, passed to `@ws` handlers." },
 ];
 
 /// The builtins that every kind has are called `open.close` and so on.

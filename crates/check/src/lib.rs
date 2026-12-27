@@ -626,6 +626,7 @@ impl<'a> Cx<'a> {
 
         let req_ty = tanda_core::types::record("HttpRequest").expect("HttpRequest record");
         let resp_ty = tanda_core::types::record("HttpResponse").expect("HttpResponse record");
+        let ws_ty = Type::Open(tanda_core::open::Kind::of("WebSocket").expect("WebSocket kind"));
         let mut routes: Vec<hir::Route> = vec![];
         let mut seen_routes: HashMap<(String, String), Span> = HashMap::new();
 
@@ -639,28 +640,45 @@ impl<'a> Cx<'a> {
             }
             for attr in &f.attrs {
                 let name = attr.name.text.as_str();
-                if !HTTP_METHODS.contains(&name) || attr.args.len() != 1 || !attr.args[0].0.starts_with('/') {
+                let is_ws = name == "ws";
+                if (!HTTP_METHODS.contains(&name) && !is_ws) || attr.args.len() != 1 || !attr.args[0].0.starts_with('/') {
                     continue;
                 }
                 let path = join_route_path(&prefix, &attr.args[0].0);
                 let method = name.to_ascii_uppercase();
                 let sig = &self.sigs[i];
-                let takes_request = match sig.params.as_slice() {
-                    [] => false,
-                    [(_, ty)] if self.types_match(ty, &req_ty) => true,
-                    _ => {
-                        self.error("C023", f.name.span, format!("@{name} handler {} must take () or (HttpRequest)", f.name.text));
+                let takes_request = if is_ws {
+                    match sig.params.as_slice() {
+                        [(_, ty)] if self.types_match(ty, &ws_ty) => {}
+                        _ => {
+                            self.error("C023", f.name.span, format!("@ws handler {} must take (WebSocket)", f.name.text));
+                            continue;
+                        }
+                    }
+                    if sig.result != Type::Unit {
+                        self.error("C023", f.name.span, format!("@ws handler {} must return (), found {}", f.name.text, sig.result));
                         continue;
                     }
+                    true
+                } else {
+                    let takes = match sig.params.as_slice() {
+                        [] => false,
+                        [(_, ty)] if self.types_match(ty, &req_ty) => true,
+                        _ => {
+                            self.error("C023", f.name.span, format!("@{name} handler {} must take () or (HttpRequest)", f.name.text));
+                            continue;
+                        }
+                    };
+                    if !self.types_match(&sig.result, &resp_ty) {
+                        self.error(
+                            "C023",
+                            f.name.span,
+                            format!("@{name} handler {} must return HttpResponse, found {}", f.name.text, sig.result),
+                        );
+                        continue;
+                    }
+                    takes
                 };
-                if !self.types_match(&sig.result, &resp_ty) {
-                    self.error(
-                        "C023",
-                        f.name.span,
-                        format!("@{name} handler {} must return HttpResponse, found {}", f.name.text, sig.result),
-                    );
-                    continue;
-                }
                 let norm = normalize_route_key(&path);
                 if let Some(prev) = seen_routes.insert((method.clone(), norm), attr.span) {
                     let (line, _) = self.files.place(prev);

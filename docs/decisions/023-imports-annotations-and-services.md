@@ -24,7 +24,8 @@
   - `@api`: marker annotation, 0 arguments, valid on `fn`, `struct`, `enum`.
   - `@service("Name")`: 1 non-empty string argument, valid on `fn` or `struct`.
   - HTTP route handlers (`@get`..`@options`) must have signature `fn(HttpRequest) -> HttpResponse` or `fn() -> HttpResponse`.
-  - Duplicate routes (same HTTP method and normalized path) are rejected with `C011`.
+  - WebSocket route handlers (`@ws`) must have signature `fn(WebSocket) -> ()`.
+  - Duplicate routes (same HTTP method or `WS`, and normalized path) are rejected with `C011`.
 - Preserved in HIR (`hir::Func::attrs`, `hir::Program::routes`) and compiled into route metadata on `tanda_vm::Code`.
 
 ### 3. Live REST server (`web_serve`)
@@ -35,13 +36,22 @@
 - Pure helpers (in `tanda-std`):
   - `http_json(status, value) -> HttpResponse`
   - `http_text(status, text) -> HttpResponse`
+  - `http_html(status, html) -> HttpResponse`
   - `http_response(status, body, headers) -> HttpResponse`
+  - `http_cors(res, origin) -> HttpResponse`
+  - `mime_type(path) -> Str`
+- WebSocket handle & methods (`WebSocket` in `core::open::KINDS`, machine builtins in `tanda-vm`):
+  - `ws.recv() -> Option<Str>` (handles Ping/Pong and Close frames automatically, validates UTF-8 and step/time limits)
+  - `ws.send(msg)` (sends a text frame)
+  - `ws.close()` (sends close frame 1000 and closes underlying TCP socket)
 - Server builtin (`Run::Machine` in `tanda-vm`, reusing `tanda-web` protocol parsing/routing/serialization and the `Host` socket builtins):
   - `web_serve(addr)`: binds `addr` via `host.call("listen", ...)`, enforcing `needs listen(...)`, `--allow-listen`, and `--plan`.
   - Prints `listening http://<host>:<port>` upon binding so callers and tests know the actual bound address (including port `0`).
   - Converts `:param` segments in route annotations to `tanda-web`'s `{param}` syntax while also accepting `{param}` and `{rest...}`.
   - Extracts path params, decoded query params, request headers, and body into `HttpRequest`.
-  - Isolates each handler call with `host.savepoint()` / `host.rollback()`: handler errors return HTTP 500 JSON `{"error": ...}` and roll back pending file changes while keeping the server alive.
+  - Answers `OPTIONS` preflight requests with `204 No Content`, `Allow`, and CORS headers when the path has other HTTP routes and no explicit `@options` handler.
+  - Upgrades matching `@ws` routes using RFC 6455 (`tanda_web::handshake` + `conn` + `frame`), returning `426 Upgrade Required` to non-upgrade GET requests.
+  - Isolates each handler call with `host.savepoint()` / `host.rollback()`: handler errors return HTTP 500 JSON `{"error": ...}` (or WebSocket close code 1011) and roll back pending file changes while keeping the server alive.
   - Polls with `listener.wait(0.05)` and checks `host.going()` so Ctrl+C, timeouts, and `host.stop()` shut down cleanly and close all open sockets.
 
 ### 4. Windows Service runtime (`service_run`)
@@ -61,6 +71,6 @@
 
 ## What is not in Slice D1
 
-- Full WebSocket upgrade dispatch loops for `@ws` routes (parsed and validated now; live upgrade framing loop is follow-up).
 - Native 2D window, audio, and OpenGL 3D rendering runtimes (Slice D2).
+- TLS/WSS termination.
 - Installing/registering a real Windows service with `sc.exe` in CI (tested in console fallback mode and FFI symbol checks).

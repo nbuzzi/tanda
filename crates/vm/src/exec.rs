@@ -45,6 +45,8 @@ pub struct Vm<'a> {
     pub watch: Option<std::sync::Mutex<&'a mut (dyn Watch + Send)>>,
     /// Last stop point hit in the current frame (for call stack display).
     last_stop: Option<u32>,
+    pub(crate) websockets: std::collections::HashMap<u64, crate::web::WsState>,
+    pub(crate) next_ws: u64,
 }
 
 /// What the debugger tells the VM to do after pausing at a stop point.
@@ -125,6 +127,8 @@ impl<'a> Vm<'a> {
             text: String::new(),
             watch: None,
             last_stop: None,
+            websockets: std::collections::HashMap::new(),
+            next_ws: 1,
         }
     }
 
@@ -780,6 +784,18 @@ impl<'a> Vm<'a> {
                             size = stack.len();
                             regs = &mut stack[base..base + proto.regs];
                             r!(d) = ok!(result);
+                        }
+                        Op::WsRecv { d, ws } => {
+                            let ws = at!(ws).clone();
+                            r!(d) = ok!(self.ws_recv(ws));
+                        }
+                        Op::WsSend { d, ws, msg } => {
+                            let (ws, msg) = (at!(ws).clone(), at!(msg).clone());
+                            r!(d) = ok!(self.ws_send(ws, msg));
+                        }
+                        Op::WsClose { d, ws } => {
+                            let ws = at!(ws).clone();
+                            r!(d) = ok!(self.ws_close(ws));
                         }
                         Op::ServiceRun { d, name, tick } => {
                             let (name, tick) = (at!(name).clone(), at!(tick).clone());

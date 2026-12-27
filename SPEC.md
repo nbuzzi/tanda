@@ -35,12 +35,12 @@ constants. Two declarations with one name are an error; a later `let` with the s
 
 Functions, structs and enums may carry leading annotations written `@name` or `@name("arg", ...)`:
 
-- Route annotations on `fn`: `@get("/path")`, `@post("/path")`, `@put("/path")`, `@patch("/path")`, `@delete("/path")`, `@head("/path")`, `@options("/path")`, `@ws("/path")`. The path must start with `/`. Path parameters use `:id` (or `{id}`). HTTP route handlers take `(HttpRequest) -> HttpResponse` or `() -> HttpResponse`. Duplicate method+path routes are C011.
-- `@controller("/prefix")` on `struct` or `fn`: the path must start with `/`; on `fn`, it prefixes that function's HTTP route path.
+- Route annotations on `fn`: `@get("/path")`, `@post("/path")`, `@put("/path")`, `@patch("/path")`, `@delete("/path")`, `@head("/path")`, `@options("/path")`, `@ws("/path")`. The path must start with `/`. Path parameters use `:id` (or `{id}`). HTTP route handlers take `(HttpRequest) -> HttpResponse` or `() -> HttpResponse`. WebSocket route handlers (`@ws`) take `(WebSocket) -> ()`. Duplicate method+path routes are C011.
+- `@controller("/prefix")` on `struct` or `fn`: the path must start with `/`; on `fn`, it prefixes that function's HTTP or WebSocket route path.
 - `@api` on `fn`, `struct` or `enum`: takes no arguments.
 - `@service("Name")` on `fn` or `struct`: takes one non-empty name.
 
-`web_serve(addr)` listens on `addr` (`needs listen(...)`) and dispatches annotated HTTP routes, using `HttpRequest`, `HttpResponse`, `http_json`, `http_text` and `http_response`. Handler errors roll back pending file changes and answer HTTP 500 without stopping the server. `service_run(name, on_tick)` integrates with the Windows Service Control Manager (`advapi32`) when launched as a service, and falls back to a foreground loop until `on_tick()` returns `false` or a stop arrives.
+`web_serve(addr)` listens on `addr` (`needs listen(...)`) and dispatches annotated HTTP and WebSocket routes, using `HttpRequest` (including percent-decoded `query`, `params`, `headers`, and `body`), `HttpResponse`, `http_json`, `http_text`, `http_html`, `http_response`, `http_cors`, and `mime_type`. `OPTIONS` requests without an explicit `@options` route answer 204 preflight with `Allow` and CORS headers when the path has other HTTP routes. Upgraded `@ws` connections pass a `WebSocket` handle with `ws.recv() -> Option<Str>` (handling Ping/Pong and Close automatically), `ws.send(msg)`, and `ws.close()`. Handler errors roll back pending file changes and answer HTTP 500 (or close code 1011 for WebSocket) without stopping the server. `service_run(name, on_tick)` integrates with the Windows Service Control Manager (`advapi32`) when launched as a service, and falls back to a foreground loop until `on_tick()` returns `false` or a stop arrives.
 
 **Files that belong together.** `use "lib/vec.tanda";` at the top level brings the `fn`, `struct`, `enum`, `const` and `extern` of another file, under their names.
 
