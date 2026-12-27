@@ -68,7 +68,8 @@ pub fn run(root: &Path, name: &str, args: &[&str], input: Option<&str>, limits: 
     }
     let mut output = Output::of(&mut child);
     let time = limits.time.unwrap_or(LONGEST);
-    let status = output.start().and_then(|()| watch(group.as_ref(), limits.hold, &mut child, &mut output, Instant::now() + time, limits.stopped));
+    let status =
+        output.start().and_then(|()| watch(group.as_ref(), limits.hold, &mut child, &mut output, Instant::now() + time, limits.stopped));
     // Once its end was seen its number may belong to another program, so then nothing is stopped.
     match (&status, &group, limits.hold) {
         (Ok(Some(_)), _, _) => {}

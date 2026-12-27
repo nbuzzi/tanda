@@ -265,7 +265,16 @@ pub const ALL: &[Builtin] = &[
     pure("result.ok", "(Result<T, E>) -> Option<T>", ""),
     pure("result.err", "(Result<T, E>) -> Option<E>", ""),
     machine("result.map", "(Result<T, E>, fn(T) -> U) -> Result<U, E>", ""),
+    // Web and services
+    machine("web_serve", "(Str)", "serves annotated HTTP routes on addr"),
+    pure("http_json", "(Int, T) -> HttpResponse", "JSON HTTP response"),
+    pure("http_text", "(Int, Str) -> HttpResponse", "text HTTP response"),
+    pure("http_response", "(Int, Str, {Str: Str}) -> HttpResponse", "HTTP response with headers"),
+    machine("service_run", "(Str, fn() -> Bool)", "runs service loop until false or stop"),
 ];
+
+/// Capability modules accepted by `import`.
+pub const MODULES: &[&str] = &["web", "socket", "service", "window", "audio", "gl", "ffi", "fs", "http", "json", "csv", "time"];
 
 /// What a call of a builtin costs in steps. SPEC.md, section 7, says what the weight of a value is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

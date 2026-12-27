@@ -1429,7 +1429,7 @@ fn make(seed: u64) -> Program {
         result: Some(CType::I64),
         span: Default::default(),
     };
-    Program { needs: vec![], externs: vec![Arc::new(mix)], funcs: maker.funcs, main, tests: vec![] }
+    Program { needs: vec![], externs: vec![Arc::new(mix)], routes: vec![], funcs: maker.funcs, main, tests: vec![] }
 }
 
 /// A program as text, for the message when something differs.

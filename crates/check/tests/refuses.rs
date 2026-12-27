@@ -513,3 +513,35 @@ fn constants_have_an_end() {
     has(&last(chain(15, ": Str", "X + X"), "Str", "X + X"), &["C023", "a constant with more than 1000000 bytes"]);
     common::ok(&last(chain(255, ": Json", "[X]"), "Json", "[X]"));
 }
+
+#[test]
+fn imports_annotations_and_routes() {
+    has("import wbe;\n1", &["C010", "no module \"wbe\"", "did you mean \"web\"?", "fix: web"]);
+    has("@gget(\"/a\")\nfn f() -> HttpResponse { http_text(200, \"ok\") }\n1", &["C010", "unknown annotation @gget", "fix: get"]);
+    has("@api(\"x\")\nfn f() { }\n1", &["C022", "@api takes no arguments"]);
+    has("@get(\"/a\")\nstruct S { x: Int }\n1", &["C023", "@get only goes on `fn`"]);
+    has("@get(\"users\")\nfn f() -> HttpResponse { http_text(200, \"ok\") }\n1", &["C023", "must start with `/`"]);
+    has("@get(\"/a\")\nfn f(x: Int) -> HttpResponse { http_text(200, str(x)) }\n1", &["C023", "must take () or (HttpRequest)"]);
+    has("@get(\"/a\")\nfn f() -> Str { \"ok\" }\n1", &["C023", "must return HttpResponse"]);
+    has(
+        "@get(\"/users/:id\")\nfn a() -> HttpResponse { http_text(200, \"a\") }\n\
+         @get(\"/users/:uid\")\nfn b() -> HttpResponse { http_text(200, \"b\") }\n1",
+        &["C011", "defined twice"],
+    );
+    has("web_serve(\"127.0.0.1:0\")", &["C060", "listen", "fix: needs listen(\"0\")"]);
+    has(
+        "needs listen(\"127.0.0.1:0\")\n\
+         @get(\"/w\")\nfn w() -> HttpResponse { write(\"x.txt\", \"hi\"); http_text(200, \"ok\") }\n\
+         web_serve(\"127.0.0.1:0\")",
+        &["C060", "write"],
+    );
+    let ok_prog = common::ok(
+        "needs listen(\"127.0.0.1:0\")\nimport web, socket, service;\n\
+         @controller(\"/api\")\n@get(\"/users/:id\")\nfn show(req: HttpRequest) -> HttpResponse { http_json(200, {id: req.params.get(\"id\").or(\"\")}) }\n\
+         @ws(\"/ws\")\nfn ws_hook() { }\n\
+         @service(\"Svc\")\nfn tick() -> Bool { false }\n\
+         \"ok\"",
+    );
+    assert_eq!(ok_prog.routes.len(), 1);
+    assert_eq!((ok_prog.routes[0].method.as_str(), ok_prog.routes[0].path.as_str()), ("GET", "/api/users/:id"));
+}

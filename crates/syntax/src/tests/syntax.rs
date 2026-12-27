@@ -422,3 +422,28 @@ fn functions_of_libraries() {
         assert_eq!(program(&format!("extern \"a\" {{ fn f(x: {}); }}", t.word())).externs[0].params[0].1, t);
     }
 }
+
+#[test]
+fn imports_and_annotations() {
+    let p = program(
+        "import web, socket;\nimport service\n\
+         @api\n@controller(\"/api\")\nstruct User { id: Int }\n\
+         @api\nenum Role { Admin, Guest }\n\
+         @controller(\"/users\")\n@get(\"/:id\")\nfn show(req: HttpRequest) -> HttpResponse { http_text(200, \"ok\") }\n\
+         let import = 1; import",
+    );
+    let modules: Vec<&str> = p.imports.iter().map(|i| i.module.text.as_str()).collect();
+    assert_eq!(modules, ["web", "socket", "service"]);
+    assert_eq!(p.structs[0].attrs.len(), 2);
+    assert_eq!(p.structs[0].attrs[1].name.text, "controller");
+    assert_eq!(p.structs[0].attrs[1].args[0].0, "/api");
+    assert_eq!(p.enums[0].attrs[0].name.text, "api");
+    assert_eq!(p.funcs[0].attrs.len(), 2);
+    assert_eq!(p.funcs[0].attrs[1].name.text, "get");
+    assert_eq!(p.funcs[0].attrs[1].args[0].0, "/:id");
+    assert_eq!(show::body(&p.main), "let import = 1; import");
+
+    assert!(errors("@api\nlet x = 1;").starts_with("P009"));
+    assert!(errors("@get(123)\nfn f() { }").starts_with("P001"));
+    assert!(errors("fn f() { import web; }").starts_with("P009"));
+}

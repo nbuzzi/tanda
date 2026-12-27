@@ -19,6 +19,8 @@ pub(crate) enum Tok<'a> {
     Close,
     /// `'out` of a loop, without its quote
     Label(&'a str),
+    /// `@` for annotations
+    At,
     End,
 }
 
@@ -59,7 +61,7 @@ const WORDS: &[&str] = &[
 /// Longer ones first
 const SYMBOLS: &[&str] = &[
     "===", "!==", "..=", "...", "::", "->", "=>", "==", "!=", "<=", ">=", "&&", "||", "+=", "-=", "*=", "/=", "%=", "**", "..", "(", ")",
-    "[", "]", "{", "}", "<", ">", "+", "-", "*", "/", "%", "=", "!", "&", "|", "?", ".", ",", ":", ";",
+    "[", "]", "{", "}", "<", ">", "+", "-", "*", "/", "%", "=", "!", "&", "|", "?", ".", ",", ":", ";", "@",
 ];
 /// What may follow a number as in Rust: `1u64`, `2.0f64`
 const INT_ENDS: &[&str] = &["i8", "i16", "i32", "i64", "isize", "u8", "u16", "u32", "u64", "usize"];
@@ -378,7 +380,6 @@ impl<'a> Lexer<'a> {
             return self.error(match c {
                 '^' => Diag::new("P007", span, "there is no `^`: bits are joined with `x.bit_xor(y)`, and a power is `x.pow(n)`"),
                 '~' => Diag::new("P007", span, "there is no `~`, use `x.bit_not()`"),
-                '@' => Diag::new("P007", span, "there is no `@`"),
                 '\\' => Diag::new("P004", span, "`\\` only stands inside of a text, and a line needs no mark to go on"),
                 c => Diag::new("P004", span, format!("unexpected character `{}`", c.escape_debug())),
             });
@@ -388,7 +389,7 @@ impl<'a> Lexer<'a> {
             let span = Span::new(start, self.at);
             self.error(Diag::new("P007", span, format!("expected `{}`", &symbol[..2])).fix(span, &symbol[..2]));
         }
-        self.push(Tok::Word(if symbol.ends_with("==") { &symbol[..2] } else { symbol }), start);
+        self.push(if *symbol == "@" { Tok::At } else { Tok::Word(if symbol.ends_with("==") { &symbol[..2] } else { symbol }) }, start);
     }
 
     fn word(&mut self) {

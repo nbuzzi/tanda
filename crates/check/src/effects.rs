@@ -58,6 +58,7 @@ pub fn scopes(name: &str, args: &[Expr]) -> Vec<(Effect, Option<String>)> {
         "request" | "udp.send_to" => vec![at(1, Effect::Net)],
         // Its argument is the diff, and the paths are inside of it.
         "patch" => vec![(Effect::Write, None)],
+        "web_serve" => vec![at(0, Effect::Listen)],
         _ => {
             let effect = tanda_core::builtins::find(name).map_or(Effect::None, |(_, b)| b.effect);
             vec![at(0, effect)]
@@ -201,7 +202,7 @@ fn written(effect: Effect, scope: &[String]) -> String {
 
 impl Cx<'_> {
     /// What the program declares, after reporting what is missing in it.
-    pub fn effects(&mut self, p: &ast::Program, uses: &Uses) -> Vec<Need> {
+    pub fn effects(&mut self, p: &ast::Program, uses: &Uses, routes: &[tanda_core::hir::Route]) -> Vec<Need> {
         let mut needs: Vec<Need> = vec![];
         let mut lent: Vec<Use> = vec![];
         for decl in &p.needs {
@@ -234,6 +235,10 @@ impl Cx<'_> {
         for touch in &uses.roots {
             all.extend(&touch.uses);
             open.extend(&touch.calls);
+        }
+        // Route handlers are invoked dynamically by web_serve.
+        for route in routes {
+            open.push(route.func);
         }
         while let Some(index) = open.pop() {
             if seen.insert(index) {

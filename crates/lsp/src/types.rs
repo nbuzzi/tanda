@@ -127,11 +127,22 @@ fn alone(program: &Program, piece: Piece) -> Program {
             return f.clone();
         }
         let (name, params, defaults, result) = (f.name.clone(), f.params.clone(), f.defaults.clone(), f.result.clone());
-        FnDecl { name, params, defaults, result, requires: vec![], ensures: vec![], body: empty(f.body.span), span: f.span }
+        FnDecl {
+            attrs: f.attrs.clone(),
+            name,
+            params,
+            defaults,
+            result,
+            requires: vec![],
+            ensures: vec![],
+            body: empty(f.body.span),
+            span: f.span,
+        }
     });
     let tests = program.tests.iter().enumerate().filter(|(i, _)| piece == Piece::Test(*i));
     Program {
         needs: program.needs.clone(),
+        imports: program.imports.clone(),
         consts: program.consts.clone(),
         structs: program.structs.clone(),
         enums: program.enums.clone(),

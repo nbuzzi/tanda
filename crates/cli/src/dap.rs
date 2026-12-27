@@ -174,10 +174,9 @@ impl Watch for DapWatch {
                     }
                 }
                 StepMode::StepIn => (state.line != self.last_line || state.depth != self.target_depth).then_some("step"),
-                StepMode::StepOver => {
-                    (state.depth <= self.target_depth && (state.line != self.last_line || state.depth < self.target_depth))
-                        .then_some("step")
-                }
+                StepMode::StepOver => (state.depth <= self.target_depth
+                    && (state.line != self.last_line || state.depth < self.target_depth))
+                    .then_some("step"),
                 StepMode::StepOut => (state.depth < self.target_depth).then_some("step"),
             }
         };
@@ -254,12 +253,7 @@ fn host_options(set: &Settings) -> tanda_host::Options {
     }
 }
 
-pub fn serve(
-    input: impl Read,
-    output: impl Write + Send + 'static,
-    default_file: Option<PathBuf>,
-    set: &Settings,
-) -> Result<(), String> {
+pub fn serve(input: impl Read, output: impl Write + Send + 'static, default_file: Option<PathBuf>, set: &Settings) -> Result<(), String> {
     let mut reader = BufReader::new(input);
     let writer = Writer::new(output);
     let shared = Arc::new(Mutex::new(Shared::default()));
@@ -311,9 +305,7 @@ pub fn serve(
             };
             let result = LocalHost::new(options).and_then(|host| {
                 let door = DapDoor { host: &host, writer: &writer, stop: &stop };
-                let end = door
-                    .declare(&program.needs)
-                    .and_then(|()| tanda_vm::debug(&program, &source, &door, &limits, &mut watch));
+                let end = door.declare(&program.needs).and_then(|()| tanda_vm::debug(&program, &source, &door, &limits, &mut watch));
                 match end {
                     Ok(val) if !stop.load(SeqCst) => {
                         let _ = host.commit();

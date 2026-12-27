@@ -157,11 +157,13 @@ impl<'a> Cx<'a> {
             uses.roots.push(std::mem::take(&mut self.f.touch));
             tests.push((t.name.clone(), func));
         }
-        let needs = self.effects(p, &uses);
+        self.check_imports(p);
+        let routes = self.check_attrs(p);
+        let needs = self.effects(p, &uses, &routes);
 
         if self.errors.is_empty() {
             let externs = self.foreign.into_iter().map(|f| f.what).collect();
-            return Ok(hir::Program { needs, funcs, externs, main, tests });
+            return Ok(hir::Program { needs, funcs, externs, routes, main, tests });
         }
         // The missing `needs` goes first: its place is the top of the file.
         self.errors.sort_by_key(|d| (d.code != "C060", d.span.start));
@@ -335,8 +337,22 @@ impl<'a> Cx<'a> {
                     None => {
                         let own: Vec<&str> = self.types.keys().copied().collect();
                         let known = [
-                            "Int", "Float", "Str", "Bool", "Bytes", "Json", "Range", "Ptr", "Option", "Result", "File", "Hit", "Out",
+                            "Int",
+                            "Float",
+                            "Str",
+                            "Bool",
+                            "Bytes",
+                            "Json",
+                            "Range",
+                            "Ptr",
+                            "Option",
+                            "Result",
+                            "File",
+                            "Hit",
+                            "Out",
                             "Resp",
+                            "HttpRequest",
+                            "HttpResponse",
                         ];
                         let open = tanda_core::open::KINDS.iter().map(|k| k.name);
                         let names: Vec<&str> = own.into_iter().chain(known).chain(open).collect();
@@ -448,6 +464,11 @@ impl<'a> Cx<'a> {
         self.leave();
         self.close(before);
         let mut func = hir::Func {
+            attrs: f
+                .attrs
+                .iter()
+                .map(|a| hir::Attr { name: a.name.text.clone(), args: a.args.iter().map(|(s, _)| s.clone()).collect(), span: a.span })
+                .collect(),
             name: f.name.text.clone(),
             params: params.len() as u32,
             types: params.into_iter().map(|(_, ty)| ty).collect(),
@@ -521,6 +542,7 @@ impl<'a> Cx<'a> {
         self.settle(&mut body, 0);
         let slot_names = self.slot_infos(0, span);
         hir::Func {
+            attrs: vec![],
             name: name.to_string(),
             params: 0,
             types: vec![],
@@ -534,6 +556,156 @@ impl<'a> Cx<'a> {
             slot_names,
         }
     }
+
+    fn check_imports(&mut self, p: &ast::Program) {
+        for decl in &p.imports {
+            let name = decl.module.text.as_str();
+            if !builtins::MODULES.contains(&name) {
+                let hint = format!("available modules: {}", builtins::MODULES.join(", "));
+                self.unknown("C010", &format!("no module \"{name}\""), name, decl.module.span, builtins::MODULES, &hint);
+            }
+        }
+    }
+
+    fn check_attrs(&mut self, p: &ast::Program) -> Vec<hir::Route> {
+        const KNOWN_ATTRS: &[&str] = &["controller", "api", "get", "post", "put", "patch", "delete", "head", "options", "ws", "service"];
+        const HTTP_METHODS: &[&str] = &["get", "post", "put", "patch", "delete", "head", "options"];
+
+        let validate_one = |cx: &mut Self, attr: &ast::Attr, target: &str| {
+            let name = attr.name.text.as_str();
+            if !KNOWN_ATTRS.contains(&name) {
+                let hint = format!("known annotations: {}", KNOWN_ATTRS.join(", "));
+                cx.unknown("C010", &format!("unknown annotation @{name}"), name, attr.name.span, KNOWN_ATTRS, &hint);
+                return;
+            }
+            match name {
+                "api" => {
+                    if !attr.args.is_empty() {
+                        cx.error("C022", attr.span, format!("@{name} takes no arguments"));
+                    }
+                }
+                "service" => {
+                    if target == "enum" {
+                        cx.error("C023", attr.span, "@service only goes on `fn` or `struct`");
+                    } else if attr.args.len() != 1 || attr.args[0].0.is_empty() {
+                        cx.error("C022", attr.span, "@service takes 1 non-empty name string");
+                    }
+                }
+                "controller" => {
+                    if target == "enum" {
+                        cx.error("C023", attr.span, "@controller only goes on `fn` or `struct`");
+                    } else if attr.args.len() != 1 {
+                        cx.error("C022", attr.span, "@controller takes 1 path string");
+                    } else if !attr.args[0].0.starts_with('/') {
+                        cx.error("C023", attr.args[0].1, "@controller path must start with `/`");
+                    }
+                }
+                m if HTTP_METHODS.contains(&m) || m == "ws" => {
+                    if target != "fn" {
+                        cx.error("C023", attr.span, format!("@{m} only goes on `fn`"));
+                    } else if attr.args.len() != 1 {
+                        cx.error("C022", attr.span, format!("@{m} takes 1 path string"));
+                    } else if !attr.args[0].0.starts_with('/') {
+                        cx.error("C023", attr.args[0].1, format!("@{m} path must start with `/`"));
+                    }
+                }
+                _ => {}
+            }
+        };
+
+        for s in &p.structs {
+            for attr in &s.attrs {
+                validate_one(self, attr, "struct");
+            }
+        }
+        for e in &p.enums {
+            for attr in &e.attrs {
+                validate_one(self, attr, "enum");
+            }
+        }
+
+        let req_ty = tanda_core::types::record("HttpRequest").expect("HttpRequest record");
+        let resp_ty = tanda_core::types::record("HttpResponse").expect("HttpResponse record");
+        let mut routes: Vec<hir::Route> = vec![];
+        let mut seen_routes: HashMap<(String, String), Span> = HashMap::new();
+
+        for (i, f) in p.funcs.iter().enumerate() {
+            let mut prefix = String::new();
+            for attr in &f.attrs {
+                validate_one(self, attr, "fn");
+                if attr.name.text == "controller" && attr.args.len() == 1 && attr.args[0].0.starts_with('/') {
+                    prefix = attr.args[0].0.clone();
+                }
+            }
+            for attr in &f.attrs {
+                let name = attr.name.text.as_str();
+                if !HTTP_METHODS.contains(&name) || attr.args.len() != 1 || !attr.args[0].0.starts_with('/') {
+                    continue;
+                }
+                let path = join_route_path(&prefix, &attr.args[0].0);
+                let method = name.to_ascii_uppercase();
+                let sig = &self.sigs[i];
+                let takes_request = match sig.params.as_slice() {
+                    [] => false,
+                    [(_, ty)] if self.types_match(ty, &req_ty) => true,
+                    _ => {
+                        self.error("C023", f.name.span, format!("@{name} handler {} must take () or (HttpRequest)", f.name.text));
+                        continue;
+                    }
+                };
+                if !self.types_match(&sig.result, &resp_ty) {
+                    self.error(
+                        "C023",
+                        f.name.span,
+                        format!("@{name} handler {} must return HttpResponse, found {}", f.name.text, sig.result),
+                    );
+                    continue;
+                }
+                let norm = normalize_route_key(&path);
+                if let Some(prev) = seen_routes.insert((method.clone(), norm), attr.span) {
+                    let (line, _) = self.files.place(prev);
+                    self.error("C011", attr.span, format!("route {method} {path} is defined twice, first in line {line}"));
+                    continue;
+                }
+                routes.push(hir::Route { method, path, func: i as u32, takes_request, span: attr.span });
+            }
+        }
+        routes
+    }
+
+    fn types_match(&self, a: &Type, b: &Type) -> bool {
+        match (a, b) {
+            (Type::Record(x), Type::Record(y)) => {
+                (x.name.is_none() || y.name.is_none() || x.name == y.name)
+                    && x.fields.len() == y.fields.len()
+                    && x.fields.iter().all(|(n, ty)| y.fields.iter().any(|(m, u)| n == m && self.types_match(ty, u)))
+            }
+            (Type::Map(k1, v1), Type::Map(k2, v2)) => self.types_match(k1, k2) && self.types_match(v1, v2),
+            _ => a == b,
+        }
+    }
+}
+
+fn join_route_path(prefix: &str, path: &str) -> String {
+    let raw = if prefix.is_empty() {
+        path.to_string()
+    } else if path == "/" {
+        prefix.to_string()
+    } else {
+        format!("{}{}", prefix.trim_end_matches('/'), path)
+    };
+    if raw.len() > 1 {
+        raw.trim_end_matches('/').to_string()
+    } else {
+        raw
+    }
+}
+
+fn normalize_route_key(path: &str) -> String {
+    path.split('/')
+        .map(|seg| if seg.starts_with(':') || (seg.starts_with('{') && seg.ends_with('}')) { "{_}" } else { seg })
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 /// Position in `builtins::ALL` of `list.map`, or of a plain function such as `read`.

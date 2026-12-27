@@ -6,6 +6,7 @@ mod exec;
 mod info;
 mod parallel;
 mod values;
+mod web;
 
 use std::mem::take;
 use std::sync::atomic::AtomicBool;

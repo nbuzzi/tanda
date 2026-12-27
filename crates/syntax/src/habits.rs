@@ -79,7 +79,7 @@ pub(crate) fn foreign_word(word: &str) -> Option<&'static str> {
             "there is no such thing here, write functions: `fn area(s: Shape) -> Float`, called as `s.area()`"
         }
         "type" => "types have no second name, use a `struct`",
-        "import" | "from" => "there is nothing to import, everything is built in",
+        "from" => "there is nothing to import, everything is built in",
         _ => return None,
     })
 }

@@ -1,0 +1,17 @@
+needs listen("0"), net("127.0.0.1")
+import socket;
+
+let server = listen("0");
+let port = server.port();
+let client = connect(f"127.0.0.1:{port}");
+let peer = server.accept();
+
+client.write("ping\n");
+let received = peer.read_line().or("");
+peer.write(f"echo:{received}\n");
+let reply = client.read_line().or("");
+
+peer.close();
+client.close();
+server.close();
+{port, received, reply}

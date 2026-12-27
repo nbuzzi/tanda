@@ -117,11 +117,7 @@ let y = x + 5;
 let name = "tanda";
 y"#;
     let program = check(source);
-    let mut watch = ScriptedWatch {
-        breakpoints: [3].into_iter().collect(),
-        actions: vec![Action::Continue],
-        ..Default::default()
-    };
+    let mut watch = ScriptedWatch { breakpoints: [3].into_iter().collect(), actions: vec![Action::Continue], ..Default::default() };
     let result = debug(&program, source, &Quiet, &Limits::default(), &mut watch).unwrap();
     assert_eq!(result, Value::Int(15));
     assert_eq!(watch.stops.len(), 1);
@@ -167,11 +163,7 @@ b"#;
 fn stop_terminates_cleanly() {
     let source = "let a = 1;\nlet b = 2;\nb";
     let program = check(source);
-    let mut watch = ScriptedWatch {
-        breakpoints: [1].into_iter().collect(),
-        actions: vec![Action::Stop],
-        ..Default::default()
-    };
+    let mut watch = ScriptedWatch { breakpoints: [1].into_iter().collect(), actions: vec![Action::Stop], ..Default::default() };
     let err = debug(&program, source, &Quiet, &Limits::default(), &mut watch).unwrap_err();
     assert_eq!(err.code, "R009");
 }

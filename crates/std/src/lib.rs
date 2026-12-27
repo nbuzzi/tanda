@@ -24,6 +24,7 @@ mod strings;
 #[cfg(test)]
 mod tests;
 mod toml;
+mod web;
 mod yaml;
 
 pub use basic::compare;
@@ -60,6 +61,7 @@ fn tables() -> impl Iterator<Item = &'static (&'static str, Lib)> {
         show::TABLE,
         lists::TABLE,
         maps::TABLE,
+        web::TABLE,
     ]
     .into_iter()
     .flatten()

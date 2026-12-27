@@ -1,0 +1,10 @@
+import service;
+
+@service("TandaExampleService")
+fn on_tick() -> Bool {
+  print("service tick");
+  false
+}
+
+service_run("TandaExampleService", on_tick);
+"service stopped cleanly"

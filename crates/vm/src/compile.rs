@@ -214,6 +214,16 @@ impl<'e> Compiler<'e> {
     }
 
     fn finish(mut self) -> Result<Code, Error> {
+        for route in &self.hir.routes {
+            let func = self.func(route.func);
+            self.out.protos[func as usize].owns = true;
+            self.out.routes.push(CompiledRoute {
+                method: route.method.clone(),
+                path: route.path.clone(),
+                func,
+                takes_request: route.takes_request,
+            });
+        }
         while let Some((proto, job)) = self.queue.pop() {
             self.function(proto, job);
             if let Some(error) = self.error.take() {
@@ -440,13 +450,7 @@ impl<'e> Compiler<'e> {
         }
         let (line, col) = span.place(source);
         let id = self.out.stops.len() as u32;
-        self.out.stops.push(StopInfo {
-            span,
-            line,
-            col,
-            func: self.fn_name.clone(),
-            vars: self.vars.clone(),
-        });
+        self.out.stops.push(StopInfo { span, line, col, func: self.fn_name.clone(), vars: self.vars.clone() });
         let saved = replace(&mut self.span, span);
         self.emit(Op::Stop(id));
         self.span = saved;
@@ -2010,6 +2014,19 @@ impl<'e> Compiler<'e> {
             ("fail", [msg]) => {
                 let o = self.operand(msg, &[]);
                 self.emit(Op::Fail(o.reg));
+            }
+            ("web_serve", [addr]) => {
+                let o = self.operand(addr, &[]);
+                self.does.host = true;
+                self.emit(Op::WebServe { d, addr: o.reg });
+                self.done(o, &addr.ty);
+            }
+            ("service_run", [name, tick]) => {
+                let (on, ot) = (self.operand(name, &[tick]), self.operand(tick, &[]));
+                self.does.host = true;
+                self.emit(Op::ServiceRun { d, name: on.reg, tick: ot.reg });
+                self.done(on, &name.ty);
+                self.done(ot, &tick.ty);
             }
             ("list.map" | "list.filter" | "list.filter_map" | "list.flat_map", [list, f]) => {
                 let (iter, f) = (self.over(list, true), self.callee(f));

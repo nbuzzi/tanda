@@ -3,12 +3,32 @@ use crate::ast::{BinOp, UnOp};
 use crate::{Extern, Need, Span, Type, Value};
 use std::sync::Arc;
 
+/// An annotation preserved from the source, such as `@service("MySvc")`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Attr {
+    pub name: String,
+    pub args: Vec<String>,
+    pub span: Span,
+}
+
+/// A validated HTTP route bound to a function in `Program::funcs`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Route {
+    pub method: String,
+    pub path: String,
+    pub func: u32,
+    pub takes_request: bool,
+    pub span: Span,
+}
+
 #[derive(Debug, Clone)]
 pub struct Program {
     pub needs: Vec<Need>,
     pub funcs: Vec<Func>,
     /// Functions of libraries of the system
     pub externs: Vec<Arc<Extern>>,
+    /// Annotated HTTP routes served by `web_serve`.
+    pub routes: Vec<Route>,
     /// The statements outside of functions. Its value is what the program gives back.
     pub main: Func,
     pub tests: Vec<(String, Func)>,
@@ -26,6 +46,7 @@ pub struct SlotInfo {
 /// Arguments are in slots 0..params. Constants were put in place by the checker.
 #[derive(Debug, Clone)]
 pub struct Func {
+    pub attrs: Vec<Attr>,
     pub name: String,
     pub params: u32,
     /// The type of each parameter. Who calls a function from outside of the program has to check its arguments.

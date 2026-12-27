@@ -47,7 +47,7 @@ fn shown(value: &Value) -> Result<String, Error> {
     Ok(writer.out)
 }
 
-fn written(value: &Value, pretty: bool) -> Result<String, Error> {
+pub(crate) fn written(value: &Value, pretty: bool) -> Result<String, Error> {
     let mut writer = Writer { out: String::new(), pretty, strict: true };
     writer.value(value, 0)?;
     room(writer.out.len())?;
