@@ -29,7 +29,8 @@ The IDE is made around one idea: you see what a program does to your files befor
 
 ## While you write
 
-- **Neutral Dark & Light** modes, designed to match system expectations without distracting chrome.
+- **Neutral Dark & Light** modes, with **Google Fonts** and optional **transparency / glass blur** controls in the toolbar.
+- **Inline ghost text** completions as you type (with optional AI provider configuration).
 - **English by default**, with Spanish support and an instant language switcher in settings.
 - Live mistakes are underlined as you type, with one-click repairs. It runs the same check as `tanda check`.
 - Live type-aware autocomplete, hover help, go to definition, find references, rename, outline, and formatting.
@@ -39,24 +40,25 @@ The IDE is made around one idea: you see what a program does to your files befor
 
 ## With an AI agent
 
-It has no model, no account and no key of its own. It works with the agent that you already use: one click offers the [MCP server](/mcp/) of Tanda to Claude Code, Codex, Cursor or VS Code, and shows first what it will write into their settings.
+By default it has no model, no account, and no key of its own (inline ghost-text AI is optional). It works with the agent that you already use: one click offers the [MCP server](/mcp/) of Tanda to Claude Code, Codex, Cursor or VS Code, and shows first what it will write into their settings.
 
 ## Interactive Debugger
 
-An interactive debugger (breakpoints, step over, step in, step out, call stack, and local variables over the Debug Adapter Protocol) is planned for the next IDE build after the release branch (PR #39). Its design is documented in `editors/DEBUGGER.md`; normal runs will keep zero overhead when debugging is off.
+Tanda IDE v3 includes a **breakpoint gutter** and **Debug** toolbar action wired for the interactive debugger over the Debug Adapter Protocol (`tanda dap`): breakpoints, step over, step in, step out, call stack, and local variables, keeping zero overhead on normal runs when debugging is off.
 
 <When open>
 
 ## Download and install
 
-When a version is published, the IDE packages and `SHA256SUMS` are attached to [GitHub Releases](https://github.com/nbuzzi/tanda/releases). The IDE ships with the `tanda` CLI beside it.
+Windows x64 packages for **`v0.2.0`** and `SHA256SUMS` are published on [GitHub Releases (`v0.2.0`)](https://github.com/nbuzzi/tanda/releases/tag/v0.2.0). The IDE ships with the `tanda` CLI beside it.
 
 | Platform | File | Notes |
 |---|---|---|
-| **Windows installer (x64)** | `tanda-ide-0.2.0-windows-x64-setup.exe` | Per-user install (no admin needed). Includes English and Spanish, checks for WebView2 (downloads only if missing), and asks whether `.tanda` files should open with Tanda IDE (skipped with `/S`). |
-| **Windows portable (x64)** | `tanda-ide-0.2.0-windows-x64-portable.zip` | Extract anywhere and run `tanda-ide.exe`. The `data` folder beside the executable keeps settings, drafts, trust decisions, and window state portable. |
-| **Linux AppImage (x64)** | `tanda-ide-0.2.0-linux-x64.AppImage` | Needs glibc 2.35 or newer. Brings its own WebKitGTK and copies `tanda` to `~/.local/share/tanda/window/bin`. Run `chmod +x` before launching. |
-| **Linux `.deb` (x64)** | `tanda-ide-0.2.0-linux-x64.deb` | Needs glibc 2.35 or newer and WebKitGTK 4.1 from your distribution. |
+| **Windows installer (x64)** | [tanda-ide-0.2.0-windows-x64-setup.exe](https://github.com/nbuzzi/tanda/releases/download/v0.2.0/tanda-ide-0.2.0-windows-x64-setup.exe) | Per-user install (no admin needed). Includes English and Spanish, checks for WebView2 (downloads only if missing), and asks whether `.tanda` files should open with Tanda IDE (skipped with `/S`). |
+| **Windows portable (x64)** | [tanda-ide-0.2.0-windows-x64-portable.zip](https://github.com/nbuzzi/tanda/releases/download/v0.2.0/tanda-ide-0.2.0-windows-x64-portable.zip) | Extract anywhere and run `tanda-ide.exe`. The `data` folder beside the executable keeps settings, drafts, trust decisions, and window state portable. |
+| **Standalone CLI (Windows x64)** | [tanda-0.2.0-windows-x64.exe](https://github.com/nbuzzi/tanda/releases/download/v0.2.0/tanda-0.2.0-windows-x64.exe) | Single executable CLI without the desktop app. |
+| **Linux AppImage (x64)** | `tanda-ide-0.2.0-linux-x64.AppImage` | Source / upcoming release (glibc 2.35+, bundled WebKitGTK). |
+| **Linux `.deb` (x64)** | `tanda-ide-0.2.0-linux-x64.deb` | Source / upcoming release (glibc 2.35+, system WebKitGTK 4.1). |
 
 Packages are currently unsigned, so Windows SmartScreen may show a warning on the first launch.
 
@@ -67,7 +69,7 @@ Packages are currently unsigned, so Windows SmartScreen may show a warning on th
 
 ### Verify checksums (SHA-256)
 
-Download `SHA256SUMS` from the same release and compare before running:
+Download [SHA256SUMS](https://github.com/nbuzzi/tanda/releases/download/v0.2.0/SHA256SUMS) from the same release and compare before running:
 
 ```sh
 # Linux
@@ -93,7 +95,7 @@ The IDE is built so external workspaces and desktop tools can embed the same exp
 
 ## What it does not have yet
 
-- **An interactive debugger.** Designed for the next IDE build after PR #39.
+- **Linux release binaries.** `.AppImage` and `.deb` packages are built from source / upcoming release.
 - **macOS.** It is built and packaged for Windows and Linux.
 - **Other languages.** Other files open with syntax highlighting only. For a mixed-language project with some Tanda in it, use [VS Code](/vscode/).
 <When before="download">

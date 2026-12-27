@@ -23,10 +23,13 @@ El comando `tanda` y la extensión de VS Code todavía no están disponibles par
 
 ## 1. Instalar `tanda`
 
-Instalá el comando `tanda` de una de estas dos maneras:
+Instalá el comando `tanda` desde [GitHub Releases (`v0.2.0`)](https://github.com/nbuzzi/tanda/releases/tag/v0.2.0) o compilalo desde el código fuente:
 
-- **Tanda IDE** (aplicación de escritorio para Windows y Linux que incluye `tanda`; mirá [IDE](/es/ide/) e [Instalar](/es/install/)), o
-- **Compilar desde el código fuente** con Rust (`cargo install --locked --path crates/cli` en una rama que incluya `tanda lsp`).
+- **Instalador Tanda IDE (Windows x64, incluye `tanda`):** [tanda-ide-0.2.0-windows-x64-setup.exe](https://github.com/nbuzzi/tanda/releases/download/v0.2.0/tanda-ide-0.2.0-windows-x64-setup.exe)
+- **Portable Tanda IDE (Windows x64, incluye `tanda`):** [tanda-ide-0.2.0-windows-x64-portable.zip](https://github.com/nbuzzi/tanda/releases/download/v0.2.0/tanda-ide-0.2.0-windows-x64-portable.zip)
+- **CLI `tanda` independiente (Windows x64):** [tanda-0.2.0-windows-x64.exe](https://github.com/nbuzzi/tanda/releases/download/v0.2.0/tanda-0.2.0-windows-x64.exe)
+- **Sumas de verificación:** [SHA256SUMS](https://github.com/nbuzzi/tanda/releases/download/v0.2.0/SHA256SUMS)
+- **Linux / macOS:** compilá desde el código fuente con Rust (`cargo install --locked --path crates/cli`). Los paquetes Linux `.AppImage` / `.deb` son código fuente / próximo release.
 
 Verificá que `tanda` esté en tu `PATH` e incluya el language server:
 
@@ -117,7 +120,7 @@ Definí tareas reutilizables de tipo `tanda` (`run`, `plan`, `check` o `test`) e
 
 ## 5. Debugging (`tanda dap`)
 
-La depuración por Debug Adapter Protocol (`tanda dap`) está **planeada y todavía no está implementada** en `main` ni en la rama actual del IDE (PR #39). El diseño está en `editors/DEBUGGER.md`: breakpoints, step over/in/out, call stack, variables locales y vista de cambios pendientes mientras está en pausa. Revisá la rama o las notas de versión antes de configurar un `launch.json`.
+Tanda expone un servidor Debug Adapter Protocol (`tanda dap`) para breakpoints, step over/in/out, call stack, variables locales y vista de cambios pendientes mientras está en pausa. Revisá `editors/DEBUGGER.md` y las notas de versión antes de configurar un `launch.json`.
 
 ## 6. MCP para agentes de IA y otros editores
 
@@ -126,5 +129,4 @@ La depuración por Debug Adapter Protocol (`tanda dap`) está **planeada y todav
 
 ## Lo que todavía no tiene
 
-- **Debugging (`tanda dap`).** El diseño está completo; la implementación sigue después.
-- **Publicación en el Marketplace.** La extensión se prueba localmente contra un VS Code real y se publicará junto con los binarios de `tanda`.
+- **Publicación en el Marketplace.** La extensión se prueba localmente contra un VS Code real y se puede instalar desde un archivo `.vsix` local.

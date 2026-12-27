@@ -8,4 +8,4 @@ const inks = (theme) =>
       return `--ink-${i}:${settings.foreground};--weight-${i}:${style.includes("bold") ? 700 : 400};--style-${i}:${style.includes("italic") ? "italic" : "normal"};`;
     })
     .join("");
-export const colors = `:root{${inks(dark)}--pick:#2c5944}:root[data-theme="light"]{${inks(light)}--pick:#b5d9c2}`;
+export const colors = `:root{${inks(dark)}--pick:#172f4f}:root[data-theme="light"]{${inks(light)}--pick:#dbeafe}`;

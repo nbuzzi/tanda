@@ -41,10 +41,10 @@ const look = EditorView.theme({
   "&": { height: "100%", color: "var(--ink)", backgroundColor: "transparent", fontSize: "var(--code-size)" },
   "&.cm-focused": { outline: "0" },
   ".cm-scroller": { fontFamily: "var(--__sl-font-mono)", lineHeight: "var(--row)", scrollbarWidth: "thin", scrollbarColor: "var(--rule) transparent" },
-  // The bands of the listings
-  ".cm-content": { padding: "0", caretColor: "var(--ink-strong)", backgroundImage: "repeating-linear-gradient(var(--band) 0 var(--row), transparent var(--row) calc(2 * var(--row)))" },
+  // Flat editor surface matching the IDE
+  ".cm-content": { padding: "0", caretColor: "var(--ink-strong)", backgroundColor: "var(--band)" },
   ".cm-line": { padding: "0 1rem 0 0.5rem" },
-  ".cm-gutters": { backgroundColor: "var(--paper)", color: "var(--ink-soft)", border: "0" },
+  ".cm-gutters": { backgroundColor: "var(--paper)", color: "var(--ink-soft)", border: "0", borderRight: "1px solid var(--rule)" },
   ".cm-lineNumbers .cm-gutterElement": { minWidth: "2.25rem", padding: "0 0.5rem 0 0" },
   ".cm-activeLineGutter": { backgroundColor: "transparent", color: "var(--ink-strong)", fontWeight: "700" },
   ".cm-cursor": { borderLeft: "2px solid var(--ink-strong)" },

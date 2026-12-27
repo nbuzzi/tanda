@@ -86,9 +86,9 @@ test("the theme that was chosen is there from the first moment and stays, on a p
   await begin({ viewport: { width: 390, height: 844 } });
   await page.goto(`${site.url}/`);
   const now = () => page.evaluate(() => [document.documentElement.dataset.theme, document.querySelector('meta[name="theme-color"]').content, getComputedStyle(document.body).backgroundColor]);
-  assert.deepEqual(await now(), ["light", "#fbfdfb", "rgb(251, 253, 251)"]);
+  assert.deepEqual(await now(), ["light", "#ffffff", "rgb(255, 255, 255)"]);
   await page.locator("theme-button button").click();
-  assert.deepEqual(await now(), ["dark", "#0f1613", "rgb(15, 22, 19)"]);
+  assert.deepEqual(await now(), ["dark", "#0d1117", "rgb(13, 17, 23)"]);
   // Before anything of the page is drawn
   await context.addInitScript(() => {
     new MutationObserver((_, watch) => {

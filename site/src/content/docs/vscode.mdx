@@ -23,10 +23,13 @@ The `tanda` command and the VS Code extension are not available to download yet.
 
 ## 1. Install `tanda`
 
-Install the `tanda` command using either:
+Install the `tanda` command from [GitHub Releases (`v0.2.0`)](https://github.com/nbuzzi/tanda/releases/tag/v0.2.0) or build from source:
 
-- **Tanda IDE** (desktop app for Windows and Linux, which bundles `tanda` — see [IDE](/ide/) and [Install](/install/)), or
-- **Building from source** with Rust (`cargo install --locked --path crates/cli` on a branch that includes `tanda lsp`).
+- **Tanda IDE installer (Windows x64, bundles `tanda`):** [tanda-ide-0.2.0-windows-x64-setup.exe](https://github.com/nbuzzi/tanda/releases/download/v0.2.0/tanda-ide-0.2.0-windows-x64-setup.exe)
+- **Tanda IDE portable (Windows x64, bundles `tanda`):** [tanda-ide-0.2.0-windows-x64-portable.zip](https://github.com/nbuzzi/tanda/releases/download/v0.2.0/tanda-ide-0.2.0-windows-x64-portable.zip)
+- **Standalone `tanda` CLI (Windows x64):** [tanda-0.2.0-windows-x64.exe](https://github.com/nbuzzi/tanda/releases/download/v0.2.0/tanda-0.2.0-windows-x64.exe)
+- **Checksums:** [SHA256SUMS](https://github.com/nbuzzi/tanda/releases/download/v0.2.0/SHA256SUMS)
+- **Linux / macOS:** build from source with Rust (`cargo install --locked --path crates/cli`). Linux `.AppImage` / `.deb` packages are source / upcoming release.
 
 Verify that `tanda` is on your `PATH` and includes the language server:
 
@@ -117,7 +120,7 @@ Define reusable `tanda` tasks (`run`, `plan`, `check`, or `test`) in `.vscode/ta
 
 ## 5. Debugging (`tanda dap`)
 
-Debugging over the Debug Adapter Protocol (`tanda dap`) is **planned and not yet implemented** on `main` or the current IDE release branch (PR #39). The design is in `editors/DEBUGGER.md`: breakpoints, step over/in/out, call stack, local variables, and pending-file diff inspection while paused. Check the latest branch or release notes before configuring a `launch.json` entry.
+Tanda exposes a Debug Adapter Protocol server (`tanda dap`) for breakpoints, step over/in/out, call stack, local variables, and pending-file diff inspection while paused. See `editors/DEBUGGER.md` and the latest release notes before configuring a `launch.json` entry.
 
 ## 6. MCP for AI agents and other editors
 
@@ -126,5 +129,4 @@ Debugging over the Debug Adapter Protocol (`tanda dap`) is **planned and not yet
 
 ## What it does not have yet
 
-- **Debugging (`tanda dap`).** Design complete; implementation comes next.
-- **Marketplace listing.** The extension is tested locally against a real VS Code instance and will be published alongside the `tanda` release binaries.
+- **Marketplace listing.** The extension is tested locally against a real VS Code instance and can be installed from a local `.vsix`.

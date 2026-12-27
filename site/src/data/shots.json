@@ -1,10 +1,36 @@
 {
   "about": "The pictures of the IDE, in src/assets/ide. `npm run pictures` takes them again: the screen of the version in development, with the real engine, the real language server and an example project.",
   "note": {
-    "en": "Real captures from the development screen, using the real engine, language server and example project, taken before the neutral dark and light theme refresh.",
-    "es": "Capturas reales de la pantalla en desarrollo, con el motor real, el language server y un proyecto de ejemplo, tomadas antes del ajuste a los temas neutros claro y oscuro."
+    "en": "The first two captures show Tanda IDE v3 with the neutral dark and light themes, Google Fonts, inline ghost text, breakpoint gutter, and glass/theme toolbar. The five earlier development captures show plan, diagnostics, permissions, tests, and completion using the real engine and language server.",
+    "es": "Las dos primeras capturas muestran Tanda IDE v3 con los temas neutros claro y oscuro, Google Fonts, texto fantasma en línea, margen de breakpoints y barra de tema y vidrio. Las cinco capturas anteriores de desarrollo muestran el plan, diagnósticos, permisos, tests y autocompletado con el motor y el language server reales."
   },
   "shots": [
+    {
+      "name": "dark",
+      "en": {
+        "label": "Dark theme (v3)",
+        "alt": "Tanda IDE v3 in neutral dark mode: orders.tanda open with syntax colors, a red breakpoint dot in the gutter, Copilot-style inline ghost text on line 28, and the toolbar with Test, Plan, Debug, Run, EN, theme toggle, and glass controls.",
+        "text": "Neutral dark theme with zero stripes, Google Fonts, breakpoint gutter, inline ghost text, and Dark/Light/Glass toolbar."
+      },
+      "es": {
+        "label": "Tema oscuro (v3)",
+        "alt": "Tanda IDE v3 en modo oscuro neutro: orders.tanda abierto con colores de sintaxis, un punto rojo de breakpoint en el margen, texto fantasma estilo Copilot en la línea 28 y la barra con Test, Plan, Debug, Run, EN, cambio de tema y controles de vidrio.",
+        "text": "Tema oscuro neutro sin franjas, Google Fonts, margen de breakpoints, texto fantasma en línea y barra Claro/Oscuro/Vidrio."
+      }
+    },
+    {
+      "name": "light",
+      "en": {
+        "label": "Light theme (v3)",
+        "alt": "Tanda IDE v3 in neutral light mode: orders.tanda open on a white editor background with crisp blue Run button, red breakpoint dot in the gutter, inline error underline, and the top toolbar.",
+        "text": "Neutral light theme matching system chrome, with high-contrast syntax highlighting, breakpoint gutter, and quick toolbar controls."
+      },
+      "es": {
+        "label": "Tema claro (v3)",
+        "alt": "Tanda IDE v3 en modo claro neutro: orders.tanda abierto sobre fondo blanco con botón Run azul, punto rojo de breakpoint en el margen, subrayado de error en línea y la barra superior.",
+        "text": "Tema claro neutro acorde al sistema, con resaltado de alto contraste, margen de breakpoints y controles rápidos."
+      }
+    },
     {
       "name": "plan",
       "en": {

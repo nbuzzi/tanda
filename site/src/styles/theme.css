@@ -43,7 +43,7 @@
   line-gap-override: 0%;
 }
 
-/* The page is a program listing: paper with bands, one line of text to a band. */
+/* Neutral dark and light themes matching the IDE. */
 :root {
   --sl-font: "Archivo Variable", "Archivo Before", "Archivo Phone";
   --sl-font-mono: "Commit Mono", "Commit Mono Before";
@@ -52,43 +52,45 @@
   --wrap: 78rem;
   --gutter: clamp(1rem, 4vw, 3rem);
 
-  --paper: #0f1613;
-  --band: #17221d;
-  --ink: #dde8e1;
-  --ink-strong: #f3f8f5;
-  --ink-soft: #a5b7ad;
-  --rule: #33453b;
-  --green: #83cfa7;
-  --red: #ff9a90;
-  --mark: #4d2320;
-  --plus: #173f2c;
-  --field: #0b4d32;
-  --on-field: #eef7f1;
-  --on-field-soft: #bfdccb;
-  --field-band: #135a3c;
+  --paper: #0d1117;
+  --band: #161b22;
+  --ink: #e6edf3;
+  --ink-strong: #f0f6fc;
+  --ink-soft: #8b949e;
+  --rule: #30363d;
+  --accent: #58a6ff;
+  --green: var(--accent);
+  --red: #ff7b72;
+  --mark: #3d1c1c;
+  --plus: #162a3f;
+  --field: #161b22;
+  --on-field: #f0f6fc;
+  --on-field-soft: #8b949e;
+  --field-band: #1f2937;
   /* Marks of charts and states, checked for contrast and for eyes that do not see red and green apart. Text has the inks above. */
-  --ahead: #3fa673;
-  --behind: #d9773a;
-  --other: #7d9086;
+  --ahead: #3b82f6;
+  --behind: #e3a041;
+  --other: #8b949e;
 }
 :root[data-theme="light"] {
-  --paper: #fbfdfb;
-  --band: #e4f0e7;
-  --ink: #22332a;
-  --ink-strong: #0f1e17;
-  --ink-soft: #4b6055;
-  --rule: #b9cdbf;
-  --green: #07603c;
-  --red: #b0182c;
-  --mark: #fbd9d5;
-  --plus: #bfe5cd;
-  --field: #07603c;
-  --on-field: #f4fbf6;
-  --on-field-soft: #cde6d7;
-  --field-band: #126c47;
-  --ahead: #0b7a4d;
+  --paper: #ffffff;
+  --band: #f6f8fa;
+  --ink: #1f2328;
+  --ink-strong: #0d1117;
+  --ink-soft: #57606a;
+  --rule: #d0d7de;
+  --accent: #2563eb;
+  --green: var(--accent);
+  --red: #cf222e;
+  --mark: #ffebe9;
+  --plus: #dbeafe;
+  --field: #1f2328;
+  --on-field: #ffffff;
+  --on-field-soft: #d0d7de;
+  --field-band: #30363d;
+  --ahead: #1d4ed8;
   --behind: #b4530a;
-  --other: #7b8d83;
+  --other: #6e7781;
 }
 :root,
 :root[data-theme="light"] {
@@ -262,12 +264,9 @@ h3 {
     display: none;
   }
   & .frame pre {
-    background: transparent;
+    background: var(--band);
     scrollbar-width: thin;
     scrollbar-color: var(--rule) transparent;
-  }
-  & .ec-line:nth-child(odd) {
-    background: var(--band);
   }
   & .tanda-try {
     display: block;
