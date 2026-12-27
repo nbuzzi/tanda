@@ -1,8 +1,8 @@
 {
   "about": "The pictures of the IDE, in src/assets/ide. `npm run pictures` takes them again: the screen of the version in development, with the real engine, the real language server and an example project.",
   "note": {
-    "en": "The screen of the version in development, with its real engine and an example project. Some details will change before there is something to download.",
-    "es": "La pantalla de la versión en desarrollo, con su motor real y un proyecto de ejemplo. Algunos detalles van a cambiar antes de que haya algo para descargar."
+    "en": "Real captures from the development screen, using the real engine, language server and example project, taken before the neutral dark and light theme refresh.",
+    "es": "Capturas reales de la pantalla en desarrollo, con el motor real, el language server y un proyecto de ejemplo, tomadas antes del ajuste a los temas neutros claro y oscuro."
   },
   "shots": [
     {

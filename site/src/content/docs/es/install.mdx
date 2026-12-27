@@ -1,6 +1,6 @@
 ---
 title: Instalación
-description: Qué podés usar de Tanda hoy, y qué viene cuando se pueda instalar.
+description: Qué podés usar de Tanda hoy, y cómo instalar Tanda IDE o compilar el comando desde el código fuente.
 ---
 
 import Features from "../../../components/Features.astro";
@@ -31,12 +31,28 @@ Hacé el [recorrido](/es/tour/) y probá sus ejemplos. O abrí el [playground](/
 </When>
 <When open>
 
-Después de esta página tenés el comando `tanda` en tu computadora y ya ejecutaste un programa con él.
+Después de esta página tenés Tanda en tu computadora y ya ejecutaste un programa con él.
 
-Tanda está en la versión 0.2, una versión temprana. **Todavía no hay binarios, paquetes ni instaladores publicados.** Se compila desde el código fuente.
-El lenguaje y sus mensajes todavía pueden cambiar entre versiones.
+Tanda está en la versión 0.2, una versión temprana. El lenguaje y sus mensajes todavía pueden cambiar entre versiones.
 
-## Qué necesitás
+## Opción 1: Tanda IDE (app de escritorio + CLI `tanda`)
+
+La forma más simple en Windows y Linux es **Tanda IDE**, que trae el editor de escritorio junto con el comando `tanda`. Cuando haya una versión publicada, bajá el paquete para tu sistema desde [GitHub Releases](https://github.com/nbuzzi/tanda/releases):
+
+- **Instalador Windows (x64):** `tanda-ide-0.2.0-windows-x64-setup.exe` (por usuario, sin administrador).
+- **Portable Windows (x64):** `tanda-ide-0.2.0-windows-x64-portable.zip` (descomprimir y ejecutar; guarda todo en `data/`).
+- **Linux AppImage (x64):** `tanda-ide-0.2.0-linux-x64.AppImage` (glibc 2.35+, con su propio WebKitGTK).
+- **Linux `.deb` (x64):** `tanda-ide-0.2.0-linux-x64.deb` (glibc 2.35+, WebKitGTK 4.1 del sistema).
+
+Verificá la descarga con `SHA256SUMS` del mismo release. Por ahora los paquetes no están firmados, así que Windows SmartScreen puede advertir la primera vez.
+
+Mirá la página del [IDE](/es/ide/) para ver capturas, accesos directos y verificación SHA-256, o la guía de [VS Code](/es/vscode/) para usar `tanda` dentro de VS Code.
+
+## Opción 2: Compilar desde el código fuente
+
+Usá esta opción en macOS, en ARM64 o si solo querés el comando `tanda` sin la aplicación de escritorio.
+
+### Qué necesitás
 
 - [Git](https://git-scm.com), para bajar el código.
 - Una versión estable y actual de [Rust](https://rustup.rs), que trae `cargo`.
@@ -45,7 +61,7 @@ El lenguaje y sus mensajes todavía pueden cambiar entre versiones.
 
 Todo esto hace falta para compilar `tanda`, porque está escrito en Rust. El programa que sale no necesita Rust para funcionar, y tus programas tampoco.
 
-## Compilarlo
+### Compilarlo
 
 ```sh
 git clone https://github.com/nbuzzi/tanda
@@ -87,7 +103,7 @@ La segunda línea ejecuta un programa dado como texto y muestra su resultado:
 
 ## Actualizar o desinstalar
 
-Para actualizar, bajá el código de nuevo y volvé a compilar:
+Para actualizar una compilación desde el código fuente, bajá el código de nuevo y volvé a compilar:
 
 ```sh
 git pull
@@ -98,6 +114,6 @@ Para desinstalarlo, ejecutá `cargo uninstall tanda-cli`, o borrá el archivo si
 
 ## Cómo seguir
 
-Escribí [tu primer programa](/es/first-program/), o [conectá `tanda` a tu agente](/es/agents/).
+Escribí [tu primer programa](/es/first-program/), conocé el [IDE](/es/ide/), integrá [VS Code](/es/vscode/) o [conectá `tanda` a tu agente](/es/agents/).
 
 </When>

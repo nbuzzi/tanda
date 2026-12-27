@@ -1,6 +1,6 @@
 ---
 title: Install
-description: What you can use of Tanda today, and what comes when it can be installed.
+description: What you can use of Tanda today, and how to install Tanda IDE or build the command from source.
 ---
 
 import Features from "../../components/Features.astro";
@@ -31,12 +31,28 @@ Take the [tour](/tour/), and try its examples. Or open the [playground](/playgro
 </When>
 <When open>
 
-After this page you have the command `tanda` on your computer and have run one program with it.
+After this page you have Tanda on your computer and have run one program with it.
 
-Tanda is at version 0.2, an early version. **There are no published binaries, packages or installers yet.** You build it from source.
-The language and its messages can still change between versions.
+Tanda is at version 0.2, an early version. The language and its messages can still change between versions.
 
-## What you need
+## Option 1: Tanda IDE (desktop app + `tanda` CLI)
+
+The easiest way on Windows and Linux is **Tanda IDE**, which ships the desktop editor together with the `tanda` command. Once a release is published, grab the package for your system from [GitHub Releases](https://github.com/nbuzzi/tanda/releases):
+
+- **Windows installer (x64):** `tanda-ide-0.2.0-windows-x64-setup.exe` (per-user, no admin needed).
+- **Windows portable (x64):** `tanda-ide-0.2.0-windows-x64-portable.zip` (unzip and run; keeps data in `data/`).
+- **Linux AppImage (x64):** `tanda-ide-0.2.0-linux-x64.AppImage` (glibc 2.35+, bundled WebKitGTK).
+- **Linux `.deb` (x64):** `tanda-ide-0.2.0-linux-x64.deb` (glibc 2.35+, system WebKitGTK 4.1).
+
+Verify your download against `SHA256SUMS` from the same release. Packages are currently unsigned, so Windows SmartScreen may warn on first launch.
+
+See the [IDE page](/ide/) for screenshots, shortcut behavior, and checksum commands, or the [VS Code guide](/vscode/) to use `tanda` inside VS Code.
+
+## Option 2: Build from source
+
+Use this option on macOS, on ARM64, or if you only want the `tanda` command without the desktop app.
+
+### What you need
 
 - [Git](https://git-scm.com), to get the source.
 - A current stable [Rust](https://rustup.rs) toolchain, which brings `cargo`.
@@ -45,7 +61,7 @@ The language and its messages can still change between versions.
 
 You need these to build `tanda`, because the compiler is written in Rust. The program that comes out does not need Rust to run, and neither do your programs.
 
-## Build it
+### Build it
 
 ```sh
 git clone https://github.com/nbuzzi/tanda
@@ -87,7 +103,7 @@ The second line runs a program given as text and shows its result:
 
 ## Update or remove
 
-To update, get the source again and build again:
+To update a source build, get the source again and build again:
 
 ```sh
 git pull
@@ -98,6 +114,6 @@ To remove it, run `cargo uninstall tanda-cli`, or delete the file if you copied 
 
 ## Next
 
-Write [your first program](/first-program/), or [connect `tanda` to your agent](/agents/).
+Write [your first program](/first-program/), explore the [IDE](/ide/), integrate [VS Code](/vscode/), or [connect `tanda` to your agent](/agents/).
 
 </When>

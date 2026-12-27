@@ -1,44 +1,92 @@
 ---
 title: VS Code
-description: "The extension of Tanda for VS Code: mistakes with their repair, completion, plan, run, undo and tests."
+description: "Step-by-step guide to integrating Tanda in VS Code: install tanda and the extension, verify diagnostics and CodeLenses, configure permissions, tasks, DAP status and MCP."
 ---
 import State from "../../components/State.astro";
 
-After this page you know what the extension does, what a program may do when you start it from the editor, and how to set that up.
+After this page you know how to set up Tanda in VS Code, verify every editor feature, configure workspace permissions and tasks, connect MCP for AI agents, and use `tanda lsp` in other editors.
 
 <When before="vscode">
-<p><State of="vscode" lang="en" />&ensp;It is not in the marketplace yet.</p>
+<p><State of="vscode" lang="en" />&ensp;It is not in the marketplace yet, and requires the `tanda` CLI with `tanda lsp` (from the release branch).</p>
 </When>
 
-It works with the same language server as the [IDE](/ide/), so both find the same mistakes. What it needs beside it is the command `tanda`.
+The extension uses the same language server as the [IDE](/ide/), so both show the same diagnostics, types and quick fixes.
 
-## What it does
+<When closed>
 
-| What you do | What the extension adds |
+## 1. Install `tanda`
+
+The `tanda` command and the VS Code extension are not available to download yet. Once the repository opens, install `tanda` via **Tanda IDE** (see [IDE](/ide/) and [Install](/install/)) or build it from source, then verify `tanda --version` and `tanda lsp`.
+
+</When>
+<When open>
+
+## 1. Install `tanda`
+
+Install the `tanda` command using either:
+
+- **Tanda IDE** (desktop app for Windows and Linux, which bundles `tanda` — see [IDE](/ide/) and [Install](/install/)), or
+- **Building from source** with Rust (`cargo install --locked --path crates/cli` on a branch that includes `tanda lsp`).
+
+Verify that `tanda` is on your `PATH` and includes the language server:
+
+```sh
+tanda --version
+tanda lsp
+```
+
+Press `Ctrl+C` to stop `tanda lsp` after confirming it starts cleanly (it speaks LSP over standard input and output). If `tanda` is not on your `PATH`, set `"tanda.path"` in your VS Code **user** settings (for security, a folder cannot override `tanda.path`).
+
+</When>
+
+## 2. Install the extension
+
+Once published, install **Tanda** directly from the VS Code Marketplace.
+
+Until then, install a local `.vsix` package:
+
+```sh
+code --install-extension tanda-*.vsix
+```
+
+Or build the package from the repository:
+
+```sh
+cd editors/vscode
+npm ci
+npm test
+npm run package
+code --install-extension tanda-*.vsix
+```
+
+With VS Code set to Spanish, the extension's commands, buttons and settings appear in Spanish. Program diagnostics stay in English.
+
+## 3. Verify features
+
+Open a trusted folder containing a `.tanda` file and check:
+
+| Feature | What to verify |
 |---|---|
-| **Mistakes** | while you type, with the repair behind the light bulb |
-| **Writing** | completion, signatures, help under the mouse, formatting, and the types that you did not write, in gray |
-| **Finding your way** | definition, references, renaming, outline, folding, colors by meaning |
-| **Running** | **Run** and **Show plan** above a program, and the command **Tanda: Undo the Last Run** |
-| **Tests** | **Run test** above each one, and all of them in the test view, with the failed line marked |
-| **Tasks** | of the type `tanda`, with their errors in the list of problems |
-| **Agents** | an agent in VS Code can use the [MCP server](/mcp/) of Tanda, one for each open folder |
+| **Diagnostics & quick fixes** | Mistakes appear as you type, with one-click repairs behind the light bulb |
+| **Type-aware editing** | Autocomplete, signature help, hover docs, inlay type hints in gray, and formatting |
+| **Navigation** | Go to definition, find references, rename symbol, outline, folding, and semantic colors |
+| **CodeLenses** | **Run** and **Show plan** above a program; **Run test** above each test |
+| **Tests** | All tests listed in the Testing view, with failing lines marked |
+| **Undo** | Command Palette → **Tanda: Undo the Last Run** (`tanda.undo`) |
 
-With the editor in Spanish, its commands, buttons and settings are in Spanish. Messages about a program are in English.
+## 4. Workspace permissions and tasks
 
-## What a program may do
-
-A run gets the folder of the project and nothing else, as in a terminal. The terminal shows the whole command. What goes further is in the settings, whose names all begin with `tanda.permissions.`:
+A run receives the project folder and nothing else, as in a terminal. The terminal displays the full command with its flags. Grant extra access in `.vscode/settings.json`:
 
 | Setting | Allows |
 |---|---|
-| `exec` | starting programs, such as `git` |
-| `net` | asking hosts, such as `api.github.com` |
-| `env` | reading variables of the environment |
-| `read`, `write` | more folders |
-| `readOnly` | writing nothing |
+| `tanda.permissions.exec` | starting programs, such as `git` |
+| `tanda.permissions.net` | reaching hosts, such as `api.github.com` |
+| `tanda.permissions.env` | reading environment variables |
+| `tanda.permissions.read`, `tanda.permissions.write` | additional folders |
+| `tanda.permissions.readOnly` | disabling all writes |
 
-For a project that asks an API and starts Git, `.vscode/settings.json` has:
+Example `.vscode/settings.json` for a project that calls an API and runs Git:
 
 ```json
 {
@@ -47,22 +95,36 @@ For a project that asks an API and starts Git, `.vscode/settings.json` has:
 }
 ```
 
-These settings of a folder only count once you trust the folder. In one that you do not trust nothing is started: there are colors and snippets.
+**Trust rules:** permission settings in a folder only apply after you trust that folder. In an untrusted folder, nothing is executed—you get syntax highlighting and snippets only.
 
-## A task
+### Tasks
 
-`command` is `run`, `plan`, `check` or `test`. In `.vscode/tasks.json`:
+Define reusable `tanda` tasks (`run`, `plan`, `check`, or `test`) in `.vscode/tasks.json`, with errors reported in the Problems panel:
 
 ```json
 {
   "version": "2.0.0",
-  "tasks": [{ "label": "report", "type": "tanda", "command": "run", "file": "tools/report.tanda" }]
+  "tasks": [
+    {
+      "label": "report",
+      "type": "tanda",
+      "command": "run",
+      "file": "tools/report.tanda"
+    }
+  ]
 }
 ```
 
+## 5. Debugging (`tanda dap`)
+
+Debugging over the Debug Adapter Protocol (`tanda dap`) is **planned and not yet implemented** on `main` or the current IDE release branch (PR #39). The design is in `editors/DEBUGGER.md`: breakpoints, step over/in/out, call stack, local variables, and pending-file diff inspection while paused. Check the latest branch or release notes before configuring a `launch.json` entry.
+
+## 6. MCP for AI agents and other editors
+
+- **AI agents in VS Code:** the extension registers the [MCP server](/mcp/) (`tanda mcp`) per open trusted folder, inheriting the same `tanda.permissions.*` settings so agents cannot exceed what you allowed.
+- **Other editors (Neovim, Helix, Zed, Emacs):** configure your editor's built-in LSP client to launch `tanda lsp` over stdio for `*.tanda` files. It uses the exact same protocol and checker as VS Code and Tanda IDE.
+
 ## What it does not have yet
 
-- **A debugger.**
-- **A place in the marketplace.** The extension is written, and its tests start a real VS Code. It needs the command, which cannot be downloaded yet either.
-
-Other editors can use the language server too: `tanda lsp` speaks the usual protocol over standard input and output. It comes with the extension.
+- **Debugging (`tanda dap`).** Design complete; implementation comes next.
+- **Marketplace listing.** The extension is tested locally against a real VS Code instance and will be published alongside the `tanda` release binaries.
