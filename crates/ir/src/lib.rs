@@ -3,17 +3,37 @@
 //!
 //! Plain data with positions instead of references, because this will be written in Tanda one day.
 pub mod abi;
+mod change;
 mod checks;
+pub mod depth;
 #[cfg(target_arch = "x86_64")]
 pub mod fake;
 pub mod flow;
+pub mod inline;
 pub mod interp;
 mod owner;
 pub mod random;
+mod shorter;
+mod steps;
 mod text;
+mod tidy;
 mod verify;
 pub use checks::fewer_checks;
 pub use owner::verify_ownership;
+
+/// Makes the same program with fewer calls and fewer questions. `limit` gets the module when it has its functions, and says how many calls
+/// inside of each other the run allows, when its stack is large enough for all of them.
+pub fn improve(module: &mut Module, sizes: inline::Sizes, limit: impl FnOnce(&Module) -> Option<usize>) {
+    module.funcs.iter_mut().for_each(tidy::ends);
+    inline::inline(module, sizes);
+    let limit = limit(module);
+    depth::known(module, limit);
+    for func in &mut module.funcs {
+        steps::together(func);
+        shorter::shorter(func);
+    }
+}
+
 pub use text::{parse, print, print_func};
 pub use verify::verify;
 

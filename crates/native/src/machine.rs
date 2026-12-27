@@ -11,8 +11,8 @@ pub struct Machine {
 }
 
 impl Machine {
-    pub fn new(module: &Module) -> Result<Machine, Error> {
-        let image = tanda_x64::compile(module);
+    pub fn new(module: &Module, options: tanda_x64::Options) -> Result<Machine, Error> {
+        let image = tanda_x64::compile_with(module, options);
         let code = Code::new(&image.code, &image.constants, image.constants_at as usize);
         let code = code.map_err(|e| Error::new("R009", format!("the system gives no memory for code: {e}")))?;
         Ok(Machine { code, main: image.exports[0] as usize })

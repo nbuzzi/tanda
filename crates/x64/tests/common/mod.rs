@@ -1,5 +1,6 @@
 //! Finished code in memory that can be run: first it is written, and then it can be run and not written any more.
 #![allow(dead_code)]
+pub mod count;
 pub mod dense;
 use std::ptr;
 use tanda_ir::fake::{self, Fake};
@@ -49,6 +50,11 @@ impl Loaded {
     pub fn new(image: Image) -> Loaded {
         let pages = Pages::new(&image.code, image.constants_at as usize, &image.constants);
         Loaded { pages, image }
+    }
+
+    /// Where the code begins
+    pub fn code(&self) -> *const u8 {
+        self.pages.at
     }
 
     /// Calls what stands at `exports[export]` and gives its results, the status first.

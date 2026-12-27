@@ -5,9 +5,10 @@
 //! info ──> live ──> regs ──> emit ──> bytes
 //! ```
 //!
-//! Before that, `branches` turns some short jumps into numbers. `info` puts the blocks in order and finds what needs no register, `live` finds from where to where the others are needed, `regs`
+//! Before that, `branches` turns some short jumps into numbers, and `bare` finds the ways that need no frame. `info` puts the blocks in order and finds what needs no register, `live` finds from where to where the others are needed, `regs`
 //! gives them registers or places in the frame, `emit` chooses the instructions, and `enc` knows their bytes. The same module always
 //! gives the same bytes.
+mod bare;
 mod branches;
 mod divide;
 mod emit;
@@ -18,8 +19,10 @@ mod moves;
 mod regs;
 
 use enc::{Asm, Label};
+use info::Info;
+use regs::Regs;
 use std::collections::HashMap;
-use tanda_ir::{Block, Module, Op, Static, ASCII, ITEMS};
+use tanda_ir::{Block, Func, Module, Op, Static, ASCII, ITEMS};
 
 /// Finished code. It works at any place in memory, as long as the constants are where `constants_at` says.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -101,8 +104,19 @@ impl Constants {
     }
 }
 
+/// What whoever runs the code promises
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Options {
+    /// The stack is large enough for as many calls inside of each other as the depth allows, so `enter` does not look at it.
+    pub enough_stack: bool,
+}
+
 /// `module` has to be one that `ir::verify` accepts.
 pub fn compile(module: &Module) -> Image {
+    compile_with(module, Options::default())
+}
+
+pub fn compile_with(module: &Module, options: Options) -> Image {
     let mut asm = Asm::default();
     let mut constants = Constants::new(module);
     let mut funcs = Vec::new();
@@ -122,10 +136,24 @@ pub fn compile(module: &Module) -> Image {
         funcs.push(asm.at());
         let changed = branches::without_jumps(func);
         let func = changed.as_ref().unwrap_or(func);
-        let info = info::look(func);
-        let live = live::look(func, &info);
-        let regs = regs::give(func, &info, &live);
-        blocks.push(emit::function(module, func, &info, &regs, &mut asm, &mut constants));
+        let bare = bare::split(func).and_then(|bare| {
+            let info = info::look(&bare.func);
+            let live = live::look(&bare.func, &info);
+            let regs = regs::give(&bare.func, &info, &live, Some(&bare.blocks))?;
+            Some((bare, info, regs))
+        });
+        let mut write = |func: &Func, info: &Info, regs: &Regs, bare: &[bool]| {
+            emit::function(emit::Work { module, func, info, regs, bare, options }, &mut asm, &mut constants)
+        };
+        blocks.push(match &bare {
+            Some((bare, info, regs)) => write(&bare.func, info, regs, &bare.blocks),
+            None => {
+                let info = info::look(func);
+                let live = live::look(func, &info);
+                let regs = regs::give(func, &info, &live, None).expect("whoever gets no register gets a place in the frame");
+                write(func, &info, &regs, &vec![false; func.blocks.len()])
+            }
+        });
     }
     let mut entries = vec![0; module.funcs.len()];
     for f in module.exports.iter().copied().chain((0..module.funcs.len() as u32).filter(|f| taken[*f as usize])) {

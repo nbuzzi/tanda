@@ -7,7 +7,7 @@ use crate::enc::*;
 use crate::info::{bits, calls, folded, whole, How, Info, Loc, Src, ONCE};
 use crate::moves::in_order;
 use crate::regs::{area, between, runtime, Regs, ARGS, RESULTS, RT_ARGS, RT_RESULTS};
-use crate::Constants;
+use crate::{Constants, Options};
 use tanda_ir::{abi, Block, Cmp, End, FloatCmp, FloatOp, Func, IntOp, Kind, Mem, Module, One, Op, OverOp, To, Val};
 
 /// Floats that no value lives in
@@ -24,7 +24,7 @@ enum Test {
     /// Of two floats: equal, and none of them NaN. Two flags have to be looked at.
     Equal,
     Differ,
-    /// The first half of `enter` is done: the sign says too deep, and otherwise the stack is looked at.
+    /// The first half of `enter` is done: less is too deep, and otherwise the stack is looked at.
     Deep,
 }
 
@@ -36,11 +36,24 @@ enum Late {
     Way { from: Label, moves: Vec<(Loc, Src)>, to: Block },
 }
 
+/// What a function is written from
+pub struct Work<'a> {
+    pub module: &'a Module,
+    pub func: &'a Func,
+    pub info: &'a Info,
+    pub regs: &'a Regs,
+    /// For each block: it runs before there is a frame.
+    pub bare: &'a [bool],
+    pub options: Options,
+}
+
 struct Emit<'a> {
     module: &'a Module,
     func: &'a Func,
     info: &'a Info,
     regs: &'a Regs,
+    bare: &'a [bool],
+    options: Options,
     asm: &'a mut Asm,
     constants: &'a mut Constants,
     /// Of each block
@@ -52,19 +65,42 @@ struct Emit<'a> {
     /// How many calls were written
     call: usize,
     flags: Option<Test>,
+    /// The status of the call that was just written: the flags say whether it is 0, until anything else is written.
+    status: Option<Val>,
+    /// How many `enter` are open. r14 only has them while something is called.
+    open: i32,
     late: Vec<Late>,
     frame: i32,
 }
 
 /// Writes the function, and gives the place of each of its blocks.
-pub fn function(module: &Module, func: &Func, info: &Info, regs: &Regs, asm: &mut Asm, constants: &mut Constants) -> Vec<(u32, Block)> {
+pub fn function(work: Work, asm: &mut Asm, constants: &mut Constants) -> Vec<(u32, Block)> {
+    let Work { module, func, info, regs, bare, options } = work;
     let labels = func.blocks.iter().map(|_| asm.label()).collect();
     // rsp is a multiple of 16 before the call that led here, and has to be at the next one.
     let pushed = 1 + regs.kept.len() as u32;
     let unused = if !regs.saves.is_empty() && (pushed + regs.slots) % 2 == 1 { 1 } else { 0 };
     let frame = 8 * (regs.slots + unused) as i32;
     let goto = (0..func.blocks.len() as u32).collect();
-    let mut e = Emit { module, func, info, regs, asm, constants, labels, goto, next: None, call: 0, flags: None, late: Vec::new(), frame };
+    let mut e = Emit {
+        module,
+        func,
+        info,
+        regs,
+        bare,
+        options,
+        asm,
+        constants,
+        labels,
+        goto,
+        next: None,
+        call: 0,
+        flags: None,
+        status: None,
+        open: 0,
+        late: Vec::new(),
+        frame,
+    };
     e.shortcuts();
     e.enter();
     let written: Vec<Block> = info.order.iter().copied().filter(|b| *b == 0 || e.goto[*b as usize] == *b).collect();
@@ -101,6 +137,7 @@ impl Emit<'_> {
             .map(|b| match &func.blocks[b as usize].end {
                 End::Jump(to)
                     if !self.info.preds[b as usize].is_empty()
+                        && self.bare[b as usize] == self.bare[to.block as usize]
                         && (0..func.blocks[b as usize].insts.len()).all(|i| self.info.is_silent(func, b, i))
                         && self.edge(to).is_empty() =>
                 {
@@ -125,6 +162,17 @@ impl Emit<'_> {
     }
 
     fn enter(&mut self) {
+        if !self.bare[0] {
+            self.begin();
+        }
+        let from = between(self.func.params.iter().copied(), &ARGS);
+        let params = &self.func.blocks[0].params;
+        let moves: Vec<_> = params.iter().zip(from).filter_map(|(p, from)| Some((self.out(*p)?, Src::Loc(from)))).collect();
+        self.moves(&moves);
+    }
+
+    /// Makes the frame.
+    fn begin(&mut self) {
         for r in &self.regs.kept {
             self.asm.push(*r);
         }
@@ -138,12 +186,9 @@ impl Emit<'_> {
         if left > 0 {
             self.asm.alu_imm(Alu::Sub, Rm::Reg(RSP), left);
         }
-        let from = between(self.func.params.iter().copied(), &ARGS);
-        let params = &self.func.blocks[0].params;
-        let moves: Vec<_> = params.iter().zip(from).filter_map(|(p, from)| Some((self.out(*p)?, Src::Loc(from)))).collect();
-        self.moves(&moves);
     }
 
+    /// Gives the frame back.
     fn leave(&mut self) {
         if self.frame > 0 {
             self.asm.alu_imm(Alu::Add, Rm::Reg(RSP), self.frame);
@@ -151,29 +196,49 @@ impl Emit<'_> {
         for r in self.regs.kept.iter().rev() {
             self.asm.pop(*r);
         }
-        self.asm.ret();
     }
 
     fn block(&mut self, b: Block) {
         let func = self.func;
         let code = &func.blocks[b as usize];
+        self.open = self.info.open[b as usize];
+        self.status = None;
         for (i, inst) in code.insts.iter().enumerate() {
             if !self.info.is_silent(func, b, i) {
+                self.status = None;
                 self.inst(&inst.op, &inst.out);
             }
+            self.open += i32::from(inst.op == Op::Enter) - i32::from(inst.op == Op::Leave);
         }
         match &code.end {
             End::Jump(to) => {
                 let moves = self.edge(to);
+                if self.bare[b as usize] && !self.bare[to.block as usize] {
+                    // Nothing comes from the frame yet, and something may go there.
+                    self.begin();
+                }
                 self.go(&moves, to.block);
             }
             End::Branch(c, a, b) => self.branch(*c, a, b),
             End::Switch(v, cases, other) => self.switch(*v, cases, other),
             End::Ret(values) => {
                 let places = between(func.results.iter().copied(), &RESULTS);
-                let moves: Vec<_> = values.iter().zip(places).map(|(v, to)| (to, self.src(*v))).collect();
+                let mut moves: Vec<_> = values.iter().zip(places).map(|(v, to)| (to, self.src(*v))).collect();
+                let is_known = moves[0].1 == Src::Int(0);
+                if is_known {
+                    moves.remove(0);
+                }
                 self.moves(&moves);
-                self.leave();
+                if !self.bare[b as usize] {
+                    self.leave();
+                }
+                // Whoever called finds in the flags whether the status is 0.
+                if is_known {
+                    self.asm.zero(RAX);
+                } else {
+                    self.asm.test(RAX, RAX);
+                }
+                self.asm.ret();
             }
             End::Trap => self.asm.trap(),
         }
@@ -475,6 +540,9 @@ impl Emit<'_> {
             self.asm.test4_imm(from, bits);
             return Test::Cc(if op == Cmp::Eq { E } else { NE });
         }
+        if self.status == Some(a) && self.whole(b) == Some(0) && matches!(op, Cmp::Eq | Cmp::Ne) {
+            return Test::Cc(if op == Cmp::Eq { E } else { NE });
+        }
         let (mut a, mut b) = (a, b);
         let mut cc = match op {
             Cmp::Eq => E,
@@ -549,13 +617,13 @@ impl Emit<'_> {
                 self.asm.jcc(P, to);
             }
             (Test::Deep, true) => {
-                self.asm.jcc(S, to);
+                self.asm.jcc(L, to);
                 self.asm.alu(Alu::Cmp, RSP, Rm::At(R15, abi::STACK_END));
                 self.asm.jcc(B, to);
             }
             (Test::Deep, false) => {
                 let deep = self.asm.label();
-                self.asm.jcc_short(S, deep);
+                self.asm.jcc_short(L, deep);
                 self.asm.alu(Alu::Cmp, RSP, Rm::At(R15, abi::STACK_END));
                 self.asm.jcc(AE, to);
                 self.asm.here(deep);
@@ -580,7 +648,7 @@ impl Emit<'_> {
             Test::Equal => two(self, E, NP, Alu::And),
             Test::Differ => two(self, NE, P, Alu::Or),
             Test::Deep => {
-                self.asm.setcc(S, to);
+                self.asm.setcc(L, to);
                 self.asm.alu(Alu::Cmp, RSP, Rm::At(R15, abi::STACK_END));
                 self.asm.setcc(B, R11);
                 self.asm.alu(Alu::Or, to, Rm::Reg(R11));
@@ -705,10 +773,11 @@ impl Emit<'_> {
                 self.flag(out[0], Test::Cc(S));
             }
             Op::Enter => {
-                self.asm.alu_imm(Alu::Sub, Rm::Reg(R14), 1);
-                self.flag(out[0], Test::Deep);
+                if self.info.how[out[0] as usize] != How::Dead {
+                    self.asm.alu_imm(Alu::Cmp, Rm::Reg(R14), self.open + 1);
+                    self.flag(out[0], if self.options.enough_stack { Test::Cc(L) } else { Test::Deep });
+                }
             }
-            Op::Leave => self.asm.alu_imm(Alu::Add, Rm::Reg(R14), 1),
             Op::Call(f, args) => {
                 let to = &self.module.funcs[*f as usize];
                 let places = (between(to.params.iter().copied(), &ARGS), between(to.results.iter().copied(), &RESULTS));
@@ -724,8 +793,8 @@ impl Emit<'_> {
                 let places = (runtime(rt.args.len(), args.len(), &RT_ARGS), runtime(rt.results.len(), out.len(), &RT_RESULTS));
                 self.call(op, args, out, places, &mut |e| e.call_runtime(*n));
             }
-            Op::Int(_) | Op::Bool(_) | Op::Float(_) | Op::Null | Op::Static(_) | Op::Func(_) | Op::Context => {
-                unreachable!("a constant is made where it is used")
+            Op::Int(_) | Op::Bool(_) | Op::Float(_) | Op::Null | Op::Static(_) | Op::Func(_) | Op::Context | Op::Leave => {
+                unreachable!("nothing is written for {op:?}")
             }
         }
     }
@@ -1141,11 +1210,22 @@ impl Emit<'_> {
             _ => {}
         }
         self.moves(&moves);
+        let is_ours = !matches!(op, Op::Rt(..));
+        if is_ours && self.open > 0 {
+            self.asm.alu_imm(Alu::Sub, Rm::Reg(R14), self.open);
+        }
         call(self);
+        if is_ours && self.open > 0 {
+            // This leaves the flags alone.
+            self.asm.lea(R14, Rm::At(R14, self.open));
+        }
         let moves: Vec<_> = out.iter().zip(places.1).filter_map(|(v, from)| Some((self.out(*v)?, Src::Loc(from)))).collect();
         self.moves(&moves);
         for (loc, to) in &saves {
             self.copy(*loc, Src::Loc(*to));
+        }
+        if is_ours {
+            self.status = Some(out[0]);
         }
     }
 
