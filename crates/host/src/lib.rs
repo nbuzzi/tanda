@@ -631,11 +631,7 @@ impl LocalHost {
         let _running = self.running()?;
         let time = self.left()?;
         self.change().starts(&|| self.left().map(drop))?;
-        let limits = exec::Limits {
-            time,
-            stopped: &|| lock(&self.halt.state).stopped,
-            hold: self.options.programs.as_deref(),
-        };
+        let limits = exec::Limits { time, stopped: &|| lock(&self.halt.state).stopped, hold: self.options.programs.as_deref() };
         let out = exec::run(&self.root, name, &list, input, limits, || self.starts(name));
         self.change().started_ended();
         let out = out?;

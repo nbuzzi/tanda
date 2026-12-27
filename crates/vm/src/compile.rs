@@ -450,13 +450,7 @@ impl<'e> Compiler<'e> {
         }
         let (line, col) = span.place(source);
         let id = self.out.stops.len() as u32;
-        self.out.stops.push(StopInfo {
-            span,
-            line,
-            col,
-            func: self.fn_name.clone(),
-            vars: self.vars.clone(),
-        });
+        self.out.stops.push(StopInfo { span, line, col, func: self.fn_name.clone(), vars: self.vars.clone() });
         let saved = replace(&mut self.span, span);
         self.emit(Op::Stop(id));
         self.span = saved;

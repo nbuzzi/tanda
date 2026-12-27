@@ -252,8 +252,8 @@ fn count(kind: Str, t: Str) -> Int {
     let list = |n: usize| format!("[{}0]", "0,".repeat(n - 1));
     let map = |n: usize| format!("{{{}}}", (0..n).map(|i| format!("\"{i}\":0")).collect::<Vec<_>>().join(","));
     let names = |n: usize| (0..n).map(|i| i.to_string()).collect::<Vec<_>>().join(",");
-    type Text = dyn Fn(usize) -> String;
-    let cases: [(&str, &Text); 20] = [
+    type Text<'a> = dyn Fn(usize) -> String + 'a;
+    let cases: [(&str, &Text<'_>); 20] = [
         ("lines", &|n| "\n".repeat(n)),
         ("words", &|n| "x ".repeat(n)),
         ("chars", &|n| "ñ".repeat(n)),
