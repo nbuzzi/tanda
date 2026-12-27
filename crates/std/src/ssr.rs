@@ -85,7 +85,7 @@ document.addEventListener('submit',function(e){
   if(!action||ev!=='submit')return;
   e.preventDefault();
   var payload={};
-  var fd=new FormData(form);
+  var fd=new FormData(form,e.submitter);
   fd.forEach(function(v,k){payload[k]=String(v);});
   send(form,action,payload);
 });
