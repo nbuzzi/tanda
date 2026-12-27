@@ -391,3 +391,123 @@ a
 
 1
 + a.txt +1
+
+=== a window that nobody allowed
+needs window
+window("a", 10, 10).show()
+--- 1
+R011 needs window is more than what the user allowed; the option --allow-window allows it
+
+=== a plan opens no window | --allow-window --plan
+needs window
+window("a", 10, 10).show()
+--- 1
+R011 2:1 cannot open a window: this is only a plan, and what its user does cannot be known without it
+window("a", 10, 10).show()
+
+=== no window inside of par_map | --allow-window
+needs window
+[1].par_map(|n| { window("a", 10, 10); n })
+--- 1
+R011 2:19 a window cannot be used inside of par_map: what is drawn first would be different each time
+[1].par_map(|n| { window("a", 10, 10); n })
+
+=== a test has a window without a screen | test --allow-window
+needs window
+fn step(w: Window, x: Float) -> Float {
+  w.clear("#141828");
+  w.rect(x, 20, 40, 10, "white");
+  w.text(8, 8, 24, f"{x:.0}", "#ffffff80");
+  let after = x + 60.0 * w.show();
+  if w.held("right") { after + 1.0 } else { after }
+}
+test "moves" {
+  let w = window("Moving", 320, 240);
+  let mut x = 0.0;
+  for i in 0..61 { x = step(w, x); }
+  assert x > 59.9 && x < 60.1;
+  assert w.is_open();
+  w.close();
+  assert !w.is_open();
+}
+test "a closed one" {
+  let w = window("a", 1, 1);
+  w.close();
+  w.show();
+}
+--- 1
+FAILED a closed one
+R010 21:3 this Window is closed
+w.show();
+1 passed, 1 failed
+
+=== a sound that nobody allowed
+needs sound
+tone("sine", 440, 1).play(1)
+--- 1
+R011 2:1 cannot play a sound: the user has not allowed it; the option --allow-sound allows it
+tone("sine", 440, 1).play(1)
+
+=== a plan plays nothing | --allow-sound --plan
+needs sound
+tone("sine", 440, 1).play(1)
+--- 1
+R011 2:1 cannot play a sound: this is only a plan, and nothing is heard in it
+tone("sine", 440, 1).play(1)
+
+=== no sound inside of par_map, and making one is fine | --allow-sound
+needs sound
+let tones = [1, 2].par_map(|n| tone("sine", 440 * n, 0.1));
+print(tones);
+tones.par_map(|s| { s.play(1); 1 })
+--- 1
+["<Sound>","<Sound>"]
+R011 4:21 no sound can be played inside of par_map: what is heard first would be different each time
+tones.par_map(|s| { s.play(1); 1 })
+
+=== a sound needs no permission until it plays
+let a = tone("noise", 440, 1);
+print(a == a);
+print(a == tone("noise", 440, 1));
+[a, a].unique()
+--- 0
+true
+false
+["<Sound>"]
+
+=== a test plays without a device | test
+needs sound
+test "ends" {
+  let p = tone("sine", 440, 0.5).play(1);
+  assert p.is_playing();
+  p.finish();
+  assert !p.is_playing();
+  p.volume(0.5);
+  p.close();
+}
+test "forgotten music" {
+  tone("sine", 440, 0.5).play_loop(1);
+}
+test "never ends" {
+  tone("sine", 440, 0.5).play_loop(1).finish();
+}
+--- 1
+FAILED never ends
+R010 14:3 this sound repeats, so waiting for its end would never end: stop() ends it
+tone("sine", 440, 0.5).play_loop(1).finish();
+2 passed, 1 failed
+
+=== a tone costs its weight, and playing it one step | test --steps 199
+needs sound
+test "fits" {
+  let s = tone("sine", 440, 2);
+  s.play(1).stop();
+}
+test "does not" {
+  let s = tone("sine", 440, 3);
+}
+--- 1
+FAILED does not
+R009 7:11 more than 199 steps
+let s = tone("sine", 440, 3);
+1 passed, 1 failed

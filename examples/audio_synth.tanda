@@ -1,0 +1,36 @@
+needs sound
+
+// Synthesizes and plays a short chiptune arpeggio and chord using built-in audio.
+// Run with: tanda --allow-sound examples/audio_synth.tanda
+
+fn note_hz(midi: Int) -> Float {
+    440.0 * 2.0.pow((midi - 69).float() / 12.0)
+}
+
+// C major arpeggio up and down + a gentle final chord.
+let melody = [60, 64, 67, 72, 67, 64, 60];
+for i in 0..melody.len() {
+    let midi = melody[i];
+    let pan = (i.float() / (melody.len() - 1).float()) * 2.0 - 1.0;
+    let voice = tone("square", note_hz(midi), 0.16);
+    let playing = voice.play(0.25);
+    playing.side(pan);
+    playing.finish();
+}
+
+// Warm sine chord.
+let root = tone("sine", note_hz(60), 0.6).play(0.35);
+let third = tone("sine", note_hz(64), 0.6).play(0.28);
+let fifth = tone("sine", note_hz(67), 0.6).play(0.28);
+fifth.side(0.4);
+third.side(-0.4);
+root.finish();
+third.finish();
+fifth.finish();
+
+"played melody and chord"
+
+test "A4 is 440 Hz" {
+    assert((note_hz(69) - 440.0).abs() < 0.01);
+    assert((note_hz(81) - 880.0).abs() < 0.01);
+}

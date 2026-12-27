@@ -1028,6 +1028,8 @@ dependencies = [
  "socket2",
  "tanda-core",
  "tanda-ffi",
+ "tanda-sound",
+ "tanda-window",
  "tempfile",
  "ureq",
  "url",
@@ -1132,6 +1134,13 @@ dependencies = [
  "tanda-ir",
  "tanda-layout",
  "tanda-std",
+]
+
+[[package]]
+name = "tanda-sound"
+version = "0.2.0"
+dependencies = [
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

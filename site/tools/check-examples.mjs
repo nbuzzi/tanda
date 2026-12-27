@@ -101,7 +101,7 @@ function page(file) {
         count.fragment++;
         continue;
       }
-      const effects = [...text.matchAll(/^\s*needs\b(.*)$/gm)].flatMap(([, rest]) => [...rest.replace(/"[^"]*"/g, "").matchAll(/\b(exec|net|listen|env|lib)\b/g)].map(([word]) => word));
+      const effects = [...text.matchAll(/^\s*needs\b(.*)$/gm)].flatMap(([, rest]) => [...rest.replace(/"[^"]*"/g, "").matchAll(/\b(exec|net|listen|env|lib|window)\b/g)].map(([word]) => word));
       if (error) {
         const codes = error.split(",");
         const running = codes.every((code) => code.startsWith("R"));
@@ -124,9 +124,11 @@ function page(file) {
       }
       if (flag(meta, "test")) {
         count.tested++;
-        const got = start(["test"], text);
+        // In a test a window has no screen, so it can be allowed here.
+        const extra = effects.includes("window") ? ["--allow-window"] : [];
+        const got = start(["test"], text, extra);
         if (got.code !== 0) say(block, "its tests fail", got.out);
-        else last = { got, block, command: ["test"], extra: [] };
+        else last = { got, block, command: ["test"], extra };
         continue;
       }
       const outside = effects.some((word) => word !== "exec" || !runExec);

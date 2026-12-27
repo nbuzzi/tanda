@@ -260,3 +260,55 @@ fn a_wrong_answer_of_a_library_is_an_error() {
         assert_eq!(caller.call(&tried, at(), &host), Ok(Value::Int(0)), "{good}");
     }
 }
+
+/// A host with nothing but an end: somebody outside does not want to wait any longer.
+struct Ends;
+
+impl Host for Ends {
+    fn call(&self, name: &str, args: &[Value], types: &[Type]) -> Result<Value, Error> {
+        Nothing.call(name, args, types)
+    }
+    fn declare(&self, _: &[Need]) -> Result<(), Error> {
+        Ok(())
+    }
+    fn savepoint(&self) -> usize {
+        0
+    }
+    fn rollback(&self, _: usize) -> Result<(), Error> {
+        Ok(())
+    }
+    fn commit(&self) -> Result<Vec<Change>, Error> {
+        Ok(vec![])
+    }
+    fn print(&self, _: &str) {}
+    fn going(&self) -> Result<(), Error> {
+        Err(Error::new("R009", "nobody waits any longer"))
+    }
+}
+
+/// The limit of steps is only there so that this test has an end when nobody asks the host.
+#[test]
+fn a_host_can_end_a_call() {
+    let program = load("fn f(xs: [Int]) -> Int { loop { } }");
+    let f = program.function("f", "fn([Int]) -> Int").unwrap();
+    let mut caller = Caller::new(&program, Limits { seconds: None, steps: 10_000_000, ..Limits::default() });
+    let end = caller.call(&f, [Value::list(vec![Value::Int(1)])], &Ends);
+    assert_eq!(end.unwrap_err().to_string(), "R009 nobody waits any longer");
+}
+
+#[test]
+fn what_is_open_is_checked_in_the_answers_too() {
+    struct Pane;
+    impl tanda_core::open::Thing for Pane {}
+    let program = load("needs window\nfn f() -> [Window] { let w = window(\"a\", 1, 1); [w, w].unique() }\nfn j(x: Json) -> Int { 1 }");
+    let table = tanda_core::open::Table::new(9);
+    let (window, image) = (table.add("Window", Pane).unwrap(), table.add("Image", Pane).unwrap());
+    let mut caller = Caller::new(&program, Limits::default());
+    let f = program.function("f", "fn() -> [Window]").unwrap();
+    assert_eq!(caller.call(&f, [], &Answers(|_| Ok(window.clone()))), Ok(Value::list(vec![window.clone()])));
+    let wrong = caller.call(&f, [], &Answers(|_| Ok(image.clone()))).unwrap_err();
+    assert_eq!(wrong.to_string(), "R004 the answer of the host to window: expected Window, found Image");
+    let j = program.function("j", "fn(Json) -> Int").unwrap();
+    let wrong = caller.call(&j, [Value::list(vec![window])], &Nothing).unwrap_err();
+    assert_eq!(wrong.to_string(), "R004 argument 1 of j: [0]: expected Json, found Window");
+}

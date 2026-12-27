@@ -133,7 +133,7 @@ fn on_stop(f: impl Fn() + Send + Sync + 'static) {
         false
     };
     #[cfg(windows)]
-    let closed = again.clone();
+    let (closed, ended) = (again.clone(), again.clone());
     #[cfg(unix)]
     let quiet: Vec<_> = [libc::SIGHUP, libc::SIGINT, libc::SIGTERM].into_iter().filter(|signal| ignores(*signal)).collect();
     // Without it the process ends at once, which is the usual behavior.
@@ -151,6 +151,11 @@ fn on_stop(f: impl Fn() + Send + Sync + 'static) {
     // The system asks the last one first.
     #[cfg(windows)]
     closing::on_close(closed);
+    // With a window the console is told nothing about the end of the session, and the window is.
+    #[cfg(windows)]
+    tanda_host::on_session_end(move || {
+        ended();
+    });
 }
 
 /// Was this process started so that a signal does not end it, as with `nohup` and with `&` in a script? `ctrlc` would undo that.

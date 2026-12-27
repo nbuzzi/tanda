@@ -29,8 +29,8 @@ impl fmt::Display for Error {
 
 /// `R001` number out of range or divided by zero, `R002` index or key that is not there, `R003` field that is not in the data,
 /// `R004` text or data that cannot be read as asked, or is too deep, `R005` assert, `R006` requires, `R007` ensures, `R008` fail() or an empty
-/// Option/Result, `R009` too much work, memory or calls, `R010` file, or something that was closed, `R011` not allowed, `R012` program or
-/// library, `R013` network, `R014` edit that does not fit in exactly one place.
+/// Option/Result, `R009` too much work, memory or calls, `R010` file, or something that was closed, `R011` not allowed, `R012` program,
+/// library or window, `R013` network, `R014` edit that does not fit in exactly one place.
 pub const CODES: &[&str] =
     &["R001", "R002", "R003", "R004", "R005", "R006", "R007", "R008", "R009", "R010", "R011", "R012", "R013", "R014"];
 
@@ -46,11 +46,21 @@ pub enum Effect {
     Lib,
     /// Waiting for connections and packets from others
     Listen,
+    /// Windows on the screen of the user, with what is typed into them
+    Window,
+    /// Playing sound
+    Sound,
 }
 
 impl Effect {
     /// All that have a word, in the order in which messages name them
-    pub const ALL: [Effect; 7] = [Effect::Read, Effect::Write, Effect::Exec, Effect::Net, Effect::Listen, Effect::Env, Effect::Lib];
+    pub const ALL: [Effect; 9] =
+        [Effect::Read, Effect::Write, Effect::Exec, Effect::Net, Effect::Listen, Effect::Env, Effect::Lib, Effect::Window, Effect::Sound];
+
+    /// `needs window` and `needs sound` take no names: it is all or nothing.
+    pub fn is_whole(self) -> bool {
+        matches!(self, Effect::Window | Effect::Sound)
+    }
 
     /// The word after `needs`.
     pub fn word(self) -> &'static str {
@@ -63,6 +73,8 @@ impl Effect {
             Effect::Env => "env",
             Effect::Lib => "lib",
             Effect::Listen => "listen",
+            Effect::Window => "window",
+            Effect::Sound => "sound",
         }
     }
     pub fn from_word(word: &str) -> Option<Effect> {

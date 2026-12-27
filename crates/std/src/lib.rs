@@ -117,7 +117,7 @@ fn kind(value: &Value) -> &'static str {
         Value::Str(_) => "Str",
         Value::Bytes(_) => "Bytes",
         Value::Ptr(_) => "a Ptr",
-        Value::Open(kind, _) => kind.name(),
+        Value::Open(kind, _) | Value::Data(kind, _) => kind.name(),
         Value::Range(..) => "a range",
         Value::List(_) => "a list",
         Value::Map(_) => "a map",
