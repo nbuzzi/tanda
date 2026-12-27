@@ -177,13 +177,13 @@ fn limits_and_missing_keys() {
     let pairs = plan.ty("{(Int, Bool): Int}");
     plan.test(Limits { items: 30, ..Limits::default() }, |kit| {
         let map = kit.new_map("{Str: Int}", "Str", 0);
-        let x = kit.text("x");
-        kit.fails("fail_key", &[ty.into(), map.block, 1], &[x], "R002 no key \"x\" in {}");
+        let x = kit.text("xx");
+        kit.fails("fail_key", &[ty.into(), map.block, 1], &[x], "R002 no key \"xx\" in {}");
         for i in 0..22 {
             assert_eq!(kit.put_key(&map, &Value::str(format!("k{i}")), u64::MAX).a, 0);
         }
         let names: Vec<String> = (0..20).map(|i| format!("k{i}")).collect();
-        let error = format!("R002 no key \"x\" in {{{}, ... 2 more}}", names.join(", "));
+        let error = format!("R002 no key \"xx\" in {{{}, ... 2 more}}", names.join(", "));
         kit.fails("fail_key", &[ty.into(), map.block, 1], &[x], &error);
         kit.fails("map_put_text", &[map.block, x, 22, 1], &[], "R009 a list of more than 22 values");
         assert_eq!(kit.put_key(&map, &Value::str("k3"), 22).a, 0);

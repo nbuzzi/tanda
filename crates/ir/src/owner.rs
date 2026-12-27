@@ -120,7 +120,7 @@ struct Owner<'m> {
 const NEXT: Val = 1 << 31;
 
 /// Functions of the runtime that give a block which nobody else has
-const ALONE: [&str; 5] = ["block_new", "block_own", "list_new", "list_own", "list_room"];
+const ALONE: [&str; 6] = ["block_new", "block_own", "list_new", "list_own", "list_room", "map_new"];
 
 impl<'m> Owner<'m> {
     fn new(module: &'m Module, func: &'m Func, codes: &'m [bool], at: usize) -> Owner<'m> {
