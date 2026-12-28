@@ -1,0 +1,146 @@
+---
+// What one can make with Tanda: a real piece of each, and the parts that it needs with their states. All of it is in src/data/features.json:
+// `show` is a program of the gallery with what it printed, or a picture of src/assets/apps.
+import { Image } from "astro:assets";
+import { file } from "../sidebar.mjs";
+import { buildList } from "../lib/features.mjs";
+import { example } from "../lib/gallery.mjs";
+import { to } from "../lib/words.mjs";
+import Listing from "./Listing.astro";
+import State from "./State.astro";
+const { lang } = Astro.props as { lang: "en" | "es" };
+const more = lang === "es" ? "Ver ejemplos" : "See examples";
+const printed = lang === "es" ? "salida" : "output";
+const pictures = import.meta.glob<{ default: ImageMetadata }>("../assets/apps/*.png", { eager: true });
+const items = buildList(lang).map((one) => ({ ...one, program: one.show.example && example(lang, one.show.example), picture: one.show.picture && pictures[`../assets/apps/${one.show.picture}.png`].default }));
+---
+
+<ul class="builds not-content" role="list">
+  {
+    items.map(({ page, name, text, parts, caption, alt, program, picture, show }) => (
+      <li>
+        <div class="about">
+          <h3>{name}</h3>
+          <p>{text}</p>
+          <ul role="list">
+            {parts.map((part) => (
+              <li>
+                <span>{part.name}</span>
+                <State state={part.state} lang={lang} />
+              </li>
+            ))}
+          </ul>
+          {file(page, lang) && <a href={to(lang, `/${page}/`)} aria-label={`${more}: ${name}`}>{more}</a>}
+        </div>
+        <figure>
+          {program && (
+            <>
+              <Listing code={program.code} />
+              {program.output && <div class="printed">{printed}</div>}
+              {program.output && <pre class="output" tabindex="0" role="region" aria-label={`${printed}: ${name}`}>{program.output}</pre>}
+            </>
+          )}
+          {picture && <div class="picture"><Image src={picture} alt={alt} densities={[1]} style={`width:${show.width}px`} /></div>}
+          <figcaption>{caption}</figcaption>
+        </figure>
+      </li>
+    ))
+  }
+</ul>
+
+<style>
+  ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .builds {
+    margin-top: 2.5rem;
+  }
+  .builds > li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.5rem clamp(2rem, 5vw, 4.5rem);
+    align-items: start;
+    padding-block: clamp(1.75rem, 3vw, 2.5rem);
+    border-top: 1px solid var(--rule);
+  }
+  .builds > li:last-child {
+    border-bottom: 1px solid var(--rule);
+  }
+  h3 {
+    margin: 0 0 0.35rem;
+    color: var(--ink-strong);
+    font-size: clamp(1.375rem, 1.1rem + 1vw, 1.875rem);
+    font-weight: 680;
+    line-height: 1.15;
+  }
+  p {
+    margin: 0;
+  }
+  .about ul {
+    margin-block: 1rem;
+  }
+  .about ul li {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0 1rem;
+    padding: 0.45rem 0.75rem;
+    line-height: 1.4;
+  }
+  .about ul li:nth-child(odd) {
+    background: var(--band);
+  }
+  a {
+    color: var(--green);
+    font-weight: 650;
+    text-underline-offset: 0.25em;
+  }
+  figure {
+    min-width: 0;
+    margin: 0;
+    border-block: 1px solid var(--rule);
+  }
+  .printed {
+    padding: 0.35rem 1rem;
+    border-block: 1px solid var(--rule);
+    color: var(--ink-soft);
+    font-family: var(--__sl-font-mono);
+    font-size: 0.8125rem;
+  }
+  .output {
+    margin: 0;
+    padding: 0.5rem 1rem;
+    overflow-x: auto;
+    color: var(--ink);
+    font-family: var(--__sl-font-mono);
+    font-size: var(--code-size);
+    line-height: var(--row);
+    tab-size: 12;
+  }
+  .picture {
+    display: grid;
+    place-items: center;
+    padding: 1.5rem 1rem;
+    background: var(--band);
+  }
+  .picture img {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    box-shadow: 0 0 0 1px var(--rule);
+  }
+  figcaption {
+    padding: 0.5rem 1rem;
+    border-top: 1px solid var(--rule);
+    color: var(--ink-soft);
+    font-size: 0.875rem;
+    line-height: 1.45;
+  }
+  @media (min-width: 58rem) {
+    .builds > li {
+      grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    }
+  }
+</style>

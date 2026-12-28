@@ -106,7 +106,7 @@ R008 2:3 there is no value here, it is None
 line.words().first()?
 ```
 
-**Overflow is always an error.** It does not depend on the build, and there is no `wrapping_add`.
+**Overflow is always an error.** It does not depend on the build. For hashes, `wrapping_add` and `wrapping_mul` keep the lower 64 bits.
 
 **`usize` can be negative.** All whole numbers are the same `Int`. So `xs.len() - 1` on an empty list is `-1` and does not overflow.
 And `xs[-1]` is the last item, so a wrong calculation that gives `-1` finds something.

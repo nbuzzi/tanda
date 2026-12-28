@@ -20,8 +20,8 @@ const theme = (name, type, c) => ({
 });
 
 export const light = theme("tanda-light", "light", {
-  band: "#e4f0e7", ink: "#14251d", soft: "#44594e", quiet: "#53685d", key: "#07603c", string: "#834400", type: "#1c4e8c", touch: "#a3164a",
+  band: "#f6f8fa", ink: "#1f2328", soft: "#4b5563", quiet: "#57606a", key: "#6d28d9", string: "#9a3412", type: "#1d4ed8", touch: "#be185d",
 });
 export const dark = theme("tanda-dark", "dark", {
-  band: "#17221d", ink: "#dde8e1", soft: "#a5b7ad", quiet: "#8ea297", key: "#83cfa7", string: "#e3b56e", type: "#97bdec", touch: "#f29bb5",
+  band: "#161b22", ink: "#e6edf3", soft: "#9ca3af", quiet: "#8b949e", key: "#c084fc", string: "#f5b971", type: "#79c0ff", touch: "#f472b6",
 });

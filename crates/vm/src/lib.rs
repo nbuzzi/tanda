@@ -11,7 +11,8 @@ mod web;
 use std::mem::take;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use tanda_core::clock::{self, Instant};
 use tanda_core::value::Measure;
 use tanda_core::{hir, Error, Host, Value};
 
@@ -43,6 +44,9 @@ const STACK: usize = 256 << 20;
 /// A result with more levels than this could not be shown or freed by the caller.
 const MAX_RESULT: usize = 300;
 
+/// WebAssembly in a browser has only the thread that calls it, and the stack of that one.
+const ONE_THREAD: bool = cfg!(all(target_family = "wasm", target_os = "unknown"));
+
 /// Runs the statements of a program and gives its value. The caller calls `declare` before and `commit` after.
 pub fn run(program: &hir::Program, host: &dyn Host, limits: &Limits) -> Result<Value, Error> {
     run_counted(program, host, limits).0
@@ -55,8 +59,14 @@ pub fn run_counted(program: &hir::Program, host: &dyn Host, limits: &Limits) -> 
 
 /// Runs one `test`. It is an error when it fails.
 pub fn run_test(program: &hir::Program, index: usize, host: &dyn Host, limits: &Limits) -> Result<(), Error> {
-    let (_, test) = program.tests.get(index).ok_or_else(|| Error::new("R002", format!("there is no test {index}")))?;
-    start(program, test, host, limits).0.map(|_| ())
+    run_test_counted(program, index, host, limits).0
+}
+
+/// The same, and the steps that it took.
+pub fn run_test_counted(program: &hir::Program, index: usize, host: &dyn Host, limits: &Limits) -> (Result<(), Error>, u64) {
+    let Some((_, test)) = program.tests.get(index) else { return (Err(Error::new("R002", format!("there is no test {index}"))), 0) };
+    let (end, steps) = start(program, test, host, limits);
+    (end.map(|_| ()), steps)
 }
 
 /// Compiles what this function needs and runs it once.
@@ -67,7 +77,10 @@ fn start(program: &hir::Program, main: &hir::Func, host: &dyn Host, limits: &Lim
     };
     let run = || {
         let mut machine = Machine::default();
-        let vm = exec::Vm::new(&code, host, limits, until(limits));
+        let mut vm = exec::Vm::new(&code, host, limits, until(limits));
+        if ONE_THREAD {
+            vm.alone(MAX_MAPS);
+        }
         (machine.enter(vm, 0, []), machine.steps)
     };
     if !code.deep {
@@ -80,17 +93,9 @@ fn start(program: &hir::Program, main: &hir::Func, host: &dyn Host, limits: &Lim
         }
         end => end,
     };
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = STACK;
-        return match run() {
-            (Ok(value), steps) if Measure::default().of(&value, MAX_RESULT).is_none() => {
-                (Err(Error::new("R009", format!("the result is nested more than {MAX_RESULT} levels"))), steps)
-            }
-            end => end,
-        };
+    if ONE_THREAD {
+        return run();
     }
-    #[cfg(not(target_arch = "wasm32"))]
     std::thread::scope(|scope| {
         let thread = std::thread::Builder::new().stack_size(STACK).spawn_scoped(scope, run);
         match thread {
@@ -100,17 +105,10 @@ fn start(program: &hir::Program, main: &hir::Func, host: &dyn Host, limits: &Lim
     })
 }
 
+/// None is no limit, also where there is no clock.
 fn until(limits: &Limits) -> Option<Instant> {
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = (limits, Duration::from_secs(0));
-        None
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let seconds = limits.seconds?;
-        Instant::now().checked_add(Duration::from_secs(seconds))
-    }
+    let seconds = limits.seconds.filter(|_| clock::THERE)?;
+    Instant::now().checked_add(Duration::from_secs(seconds))
 }
 
 /// Levels of types inside of each other in a `Compiled`, and of `par_map` that a `Machine` lets run inside of `par_map`. Together with the

@@ -1,14 +1,60 @@
 ---
 title: Install
-description: Build Tanda from source with Cargo and check that it works.
+description: What you can use of Tanda today, and how to install Tanda IDE or build the command from source.
 ---
 
-After this page you have the command `tanda` on your computer and have run one program with it.
+import Features from "../../components/Features.astro";
 
-Tanda is at version 0.2, an early version. **There are no published binaries, packages or installers yet.** You build it from source.
-The language and its messages can still change between versions.
+<When closed>
 
-## What you need
+After this page you know what you can use today, and what is still missing before you can have the command `tanda` on your computer.
+
+**There is nothing to download yet.** No program, no package and no installer, and the source is not open to visitors. This page changes on the day that it is.
+
+## What you can use now
+
+- The [playground](/playground/): the language itself, in your browser. It checks, runs and tests programs, with files that you add, and shows what they change. Nothing that you write is sent anywhere.
+- Every example of these pages with the link “Try it”, which opens it there with its files.
+
+What a browser does not have is missing there: other programs, the network, and libraries of your system.
+
+## What comes
+
+<Features lang="en" only={["download", "build", "ide", "vscode"]} />
+
+The [status page](/status/) has every part.
+
+## Next
+
+Take the [tour](/tour/), and try its examples. Or open the [playground](/playground/) and change a program.
+
+</When>
+<When open>
+
+After this page you have Tanda on your computer and have run one program with it.
+
+Tanda is at version 0.3, an early version. The language and its messages can still change between versions.
+
+## Option 1: Download `v0.3.0` (Windows x64, Linux x64 CLI, WASM)
+
+Download the release assets directly from [GitHub Releases (`v0.3.0`)](https://github.com/nbuzzi/tanda/releases/tag/v0.3.0):
+
+- **Tanda IDE installer (Windows x64):** [tanda-ide-0.3.0-windows-x64-setup.exe](https://github.com/nbuzzi/tanda/releases/download/v0.3.0/tanda-ide-0.3.0-windows-x64-setup.exe) (per-user, no admin needed; bundles `tanda` and `tanda.wasm`).
+- **Tanda IDE portable (Windows x64):** [tanda-ide-0.3.0-windows-x64-portable.zip](https://github.com/nbuzzi/tanda/releases/download/v0.3.0/tanda-ide-0.3.0-windows-x64-portable.zip) (unzip and run; keeps data in `data/`).
+- **Standalone `tanda` CLI (Windows x64):** [tanda-0.3.0-windows-x64.exe](https://github.com/nbuzzi/tanda/releases/download/v0.3.0/tanda-0.3.0-windows-x64.exe).
+- **Standalone `tanda` CLI (Linux x64):** [tanda-0.3.0-linux-x64](https://github.com/nbuzzi/tanda/releases/download/v0.3.0/tanda-0.3.0-linux-x64) (run `chmod +x tanda-0.3.0-linux-x64`).
+- **Browser WebAssembly runtime:** [tanda-0.3.0.wasm](https://github.com/nbuzzi/tanda/releases/download/v0.3.0/tanda-0.3.0.wasm) (`wasm32-unknown-unknown`).
+- **Checksums:** [SHA256SUMS](https://github.com/nbuzzi/tanda/releases/download/v0.3.0/SHA256SUMS).
+
+Linux IDE `.AppImage`/`.deb` packages and macOS builds are not included yet (build from source below on macOS or for the Linux desktop app). Windows packages are currently unsigned, so Windows SmartScreen may warn on first launch.
+
+See the [IDE page](/ide/) for v3 screenshots (neutral Dark/Light, Google Fonts, glass blur, inline ghost text, debugger), shortcut behavior, and checksum commands, or the [VS Code guide](/vscode/) to use `tanda` inside VS Code.
+
+## Option 2: Build from source
+
+Use this option on macOS, on ARM64, or if you only want the `tanda` command without the desktop app.
+
+### What you need
 
 - [Git](https://git-scm.com), to get the source.
 - A current stable [Rust](https://rustup.rs) toolchain, which brings `cargo`.
@@ -17,7 +63,7 @@ The language and its messages can still change between versions.
 
 You need these to build `tanda`, because the compiler is written in Rust. The program that comes out does not need Rust to run, and neither do your programs.
 
-## Build it
+### Build it
 
 ```sh
 git clone https://github.com/nbuzzi/tanda
@@ -59,7 +105,7 @@ The second line runs a program given as text and shows its result:
 
 ## Update or remove
 
-To update, get the source again and build again:
+To update a source build, get the source again and build again:
 
 ```sh
 git pull
@@ -70,4 +116,6 @@ To remove it, run `cargo uninstall tanda-cli`, or delete the file if you copied 
 
 ## Next
 
-Write [your first program](/first-program/), or [connect `tanda` to your agent](/agents/).
+Write [your first program](/first-program/), explore the [IDE](/ide/), integrate [VS Code](/vscode/), or [connect `tanda` to your agent](/agents/).
+
+</When>

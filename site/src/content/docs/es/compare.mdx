@@ -1,0 +1,43 @@
+---
+title: Tanda al lado de otros lenguajes
+description: Qué tiene y qué le falta a Tanda al lado de Python, TypeScript, Go, Rust, C# y Lua, fila por fila, también donde es peor.
+template: splash
+---
+import State from "../../../components/State.astro";
+import Compare from "../../../components/Compare.astro";
+
+Después de esta página sabés cuándo conviene otro lenguaje. Tanda es joven y chico, y casi siempre la razón para elegir otro no es el lenguaje, sino todo lo que la gente construyó alrededor.
+
+La tabla habla de cada lenguaje como viene, con sus propias herramientas y sin bibliotecas de terceros. «En parte» quiere decir que está, con un límite, y la celda dice cuál.
+
+<Compare lang="es" />
+
+El tiempo de arranque es el de un proceso entero que muestra una palabra, en la máquina con Linux de las [mediciones](/es/benchmarks/#velocidad). Los lenguajes que no se midieron ahí no tienen número.
+
+## En qué Tanda está mejor
+
+- **Un cambio de archivos es una sola cosa.** Cambian todos o no cambia ninguno, lo podés ver antes y deshacer después. En los otros eso lo escribís vos.
+- **Un programa dice qué toca.** Su primera línea nombra las carpetas, los programas y los hosts, y no se permite nada más.
+- **Los datos vienen con su tipo.** Una línea lee un archivo CSV o JSON a registros, y un campo equivocado es un error que dice su lugar.
+
+## En qué Tanda está peor
+
+- **Bibliotecas.** No hay paquetes. Lo que no está en el lenguaje o en un archivo de tu proyecto no está, salvo las bibliotecas de C del sistema.
+- **Programas grandes.** No hay métodos, interfaces ni tipos genéricos propios. Con registros, enums y funciones se llega lejos, pero no tanto.
+- **Hacer varias cosas a la vez.** Solo `par_map`, sobre una lista. No hay hilos ni nada como `async`.
+- **Ventanas.** <State of="windows" lang="es" />. Todavía ningún programa las puede abrir.
+- **Velocidad frente a lenguajes compilados.** Rust es más rápido en casi todos los programas que medimos, muchas veces por mucho. Las [mediciones](/es/benchmarks/) muestran cada uno.
+- **Tiempo.** Los otros llevan diez años o más de uso. Tanda todavía puede cambiar con cada versión, y [no se puede descargar](/es/status/).
+
+## Cuál elegir
+
+| Qué querés | Elegí |
+|---|---|
+| Cambiar muchos archivos de un proyecto sin riesgo, convertir datos | Tanda [está hecho para eso](/es/tools/) |
+| Estadística, imágenes, machine learning | Python |
+| Un sitio web, o cualquier cosa para el navegador | TypeScript |
+| Un servicio que usan muchos a la vez | Go, u otro que tenga servidor HTTP. Tanda [todavía no tiene](/es/apis/#lo-que-todavía-falta) |
+| La mayor velocidad y control sobre la memoria | Rust |
+| Una app de escritorio para Windows que tiene que estar pronto | C#. Lo que Tanda puede hacer ahí está en [su página](/es/desktop-apps/) |
+| Un juego que la gente juegue | Godot, o una biblioteca de juegos en otro lenguaje. Tanda [todavía no llega](/es/games/) |
+| Un lenguaje chico adentro de tu propio programa | Lua |

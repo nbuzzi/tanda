@@ -106,7 +106,7 @@ R008 2:3 there is no value here, it is None
 line.words().first()?
 ```
 
-**El desborde siempre es un error.** No depende de cómo se compiló, y no hay `wrapping_add`.
+**El desborde siempre es un error.** No depende de cómo se compiló. Para hashes, `wrapping_add` y `wrapping_mul` conservan los 64 bits de abajo.
 
 **`usize` puede ser negativo.** Todos los números enteros son el mismo `Int`. Así que `xs.len() - 1` con una lista vacía es `-1` y no desborda.
 Y `xs[-1]` es el último elemento, así que una cuenta equivocada que da `-1` encuentra algo.

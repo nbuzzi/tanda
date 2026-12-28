@@ -1,0 +1,241 @@
+---
+// Tanda against one other language at a time, in every program: how many times faster or slower. One scale for all languages, in steps of
+// four, so a bar twice as long is not twice as much: the number stands beside it. Without CSS and for a screen reader it is a list.
+import { nameOf, number, report, verdict, words } from "../lib/speed.mjs";
+import Conditions from "./Conditions.astro";
+
+interface Props {
+  lang: "en" | "es";
+  /** A measurement in src/data/speed */
+  of: string;
+  /** The Tanda that is compared: `tanda`, or `tanda-native` */
+  own?: "tanda" | "tanda-native";
+}
+const { lang, of, own = "tanda" } = Astro.props;
+const w = words[lang];
+const all = report(of, lang, own);
+const step = (times: number) => Math.log(times) / Math.log(4);
+const most = (side: string) =>
+  Math.max(1, Math.ceil(step(Math.max(1, ...all.programs.flatMap(({ against }) => Object.values(against).filter((one) => one.side === side).map((one) => one.times))))));
+const [left, right] = [most("slower"), most("faster")];
+const at = (steps: number) => `${((100 * steps) / (left + right)).toFixed(2)}%`;
+const ticks = Array.from({ length: left + right + 1 }, (_, i) => ({ place: at(i), text: i === left ? "1×" : `${4 ** Math.abs(i - left)}×` }));
+const signed = ({ side, times }: { side: string; times: number }) => (side === "faster" ? times : 1 / times);
+const name = `versus-${of}-${own}`;
+const mine = nameOf(own, lang);
+---
+
+<fieldset class="versus picks not-content">
+  <legend>{w.other}</legend>
+  {
+    all.others.map((other, i) => {
+      const rows = all.programs.filter((program) => program.against[other]).sort((a, b) => signed(b.against[other]) - signed(a.against[other]));
+      return (
+        <>
+          <input type="radio" name={name} id={`${name}-${other}`} checked={i === 0} />
+          <label for={`${name}-${other}`}>{other === "tanda" ? w.interpreter : nameOf(other, lang)}</label>
+          <div class="pane">
+            <p class="tally">{w.count(all.tally[other], all.tally[other].all, mine)}</p>
+            <div class="scale" aria-hidden="true">
+              <b style={`right:calc(100% - ${at(left)} + 0.6rem)`}>{w.side.slower}</b>
+              <b style={`left:calc(${at(left)} + 0.6rem)`}>{w.side.faster}</b>
+              {ticks.map(({ place, text }) => <span style={`left:${place}`}>{text}</span>)}
+            </div>
+            <ul role="list" style={`--grid:${at(1)}`}>
+              {rows.map(({ name, about, cells, against }) => {
+                const one = against[other];
+                const long = step(one.times);
+                return (
+                  <li>
+                    <span class="what"><b>{name}</b> <span>{about}</span></span>
+                    <span class="track" aria-hidden="true">
+                      <i class={one.word === "same" ? "same" : one.side} style={`left:${at(one.side === "faster" ? left : left - long)};width:${at(long)}`} />
+                      <u style={`left:${at(left)}`} />
+                    </span>
+                    <span class="much">
+                      <b>{verdict(lang, one)}</b>{" "}
+                      <span>{number(lang, cells[own].wall_ms.median)} <span class="sr-only">ms, {nameOf(other, lang)}</span><span aria-hidden="true">/</span> {number(lang, cells[other].wall_ms.median)} ms</span>
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        </>
+      );
+    })
+  }
+</fieldset>
+<p class="axis not-content">{w.axis}</p>
+<Conditions all={all} />
+
+<style>
+  .versus {
+    margin-top: 2rem;
+  }
+  .versus.versus p,
+  .axis.axis {
+    max-width: none;
+    margin: 0;
+  }
+  .versus .tally {
+    padding-block: 1.25rem 1rem;
+    color: var(--ink-strong);
+    font-size: 1.125rem;
+    font-weight: 650;
+  }
+  .axis.axis {
+    margin-top: 0.75rem;
+    color: var(--ink-soft);
+    font-size: 0.875rem;
+  }
+  .scale {
+    position: relative;
+    height: 2.75rem;
+    color: var(--ink-soft);
+    font-size: 0.8125rem;
+    line-height: 1.25rem;
+  }
+  .scale > * {
+    position: absolute;
+    white-space: nowrap;
+  }
+  .scale b {
+    color: var(--ink-strong);
+    font-weight: 650;
+  }
+  .scale span {
+    bottom: 0.15rem;
+    transform: translateX(-50%);
+    font-variant-numeric: tabular-nums;
+  }
+  .scale span:nth-of-type(1) {
+    transform: none;
+  }
+  .scale span:last-of-type {
+    transform: translateX(-100%);
+  }
+  ul {
+    margin: 0;
+    padding: 0;
+    border-block: 1px solid var(--rule);
+    list-style: none;
+  }
+  li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0 1rem;
+    align-items: end;
+    padding-block: 0.5rem;
+    line-height: 1.35;
+  }
+  li:nth-child(odd) {
+    background: var(--band);
+  }
+  .what,
+  .much {
+    padding-inline: 0.5rem;
+    font-size: 0.875rem;
+  }
+  .what b {
+    color: var(--ink-strong);
+    font-family: var(--__sl-font-mono);
+    font-size: 0.875rem;
+  }
+  .what span {
+    display: block;
+    font-size: 0.8125rem;
+    color: var(--ink-soft);
+  }
+  .much {
+    text-align: end;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .much b {
+    color: var(--ink-strong);
+    font-weight: 650;
+  }
+  .much > span {
+    margin-inline-start: 0.6rem;
+    color: var(--ink-soft);
+    font-size: 0.8125rem;
+  }
+  .track {
+    position: relative;
+    grid-column: 1 / -1;
+    height: 1.25rem;
+    background: repeating-linear-gradient(90deg, var(--rule) 0 1px, transparent 1px var(--grid));
+  }
+  .track i,
+  .track u {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+  }
+  .track u {
+    width: 2px;
+    margin-inline-start: -1px;
+    background: var(--ink-strong);
+  }
+  .track i {
+    top: 0.25rem;
+    bottom: 0.25rem;
+    min-width: 3px;
+  }
+  .faster {
+    border-radius: 0 4px 4px 0;
+    background: var(--ahead);
+  }
+  .slower {
+    border-radius: 4px 0 0 4px;
+    background: var(--behind);
+  }
+  .same {
+    background: var(--other);
+  }
+  @media (min-width: 58rem) {
+    .versus {
+      --what: 25rem;
+      --much: 16rem;
+    }
+    .scale {
+      margin-inline: var(--what) var(--much);
+    }
+    li {
+      grid-template-columns: var(--what) minmax(0, 1fr) var(--much);
+      gap: 0;
+      align-items: center;
+      padding-block: 0;
+      min-height: 2.25rem;
+    }
+    .track {
+      grid-column: auto;
+      height: 100%;
+      min-height: 2.25rem;
+    }
+    .track i {
+      top: 0.55rem;
+      bottom: 0.55rem;
+    }
+    .what {
+      display: grid;
+      grid-template-columns: 7.75rem minmax(0, 1fr);
+      align-items: center;
+      line-height: 1.2;
+    }
+    .much {
+      display: grid;
+      grid-template-columns: 1fr 7.5rem;
+    }
+  }
+  /* Inside of a page with a sidebar there is less room */
+  :global([data-has-sidebar]) .versus {
+    --what: 8.5rem;
+  }
+  @media (min-width: 58rem) {
+    :global([data-has-sidebar]) .what span {
+      display: none;
+    }
+  }
+</style>

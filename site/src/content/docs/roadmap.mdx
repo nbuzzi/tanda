@@ -1,0 +1,37 @@
+---
+title: Roadmap
+description: What is being tested now, what comes after it and what has to be there first, and what already works in Tanda.
+---
+import Roadmap from "../../components/Roadmap.astro";
+
+After this page you know what comes next in Tanda, and what each part is waiting for.
+
+There are no dates here. A part moves up when it has passed its tests and is in the main version, and not before. [Status](/status/) has the same parts by subject, and says what the three states mean.
+
+## Being tested now
+
+These parts are written. They are being checked, and are not in the main version yet.
+
+<Roadmap lang="en" state="testing" />
+
+## Planned
+
+Not there, or only just begun. Where one part needs another, it says which.
+
+<Roadmap lang="en" state="planned" />
+
+## What it leads to
+
+- **[APIs](/apis/)**: first programs that stay open, then sockets, then an HTTP server on top of them.
+- **[Apps for Windows and Linux](/desktop-apps/)**: first a window that a program can open, then one file to give away.
+- **[Games](/games/)**: the same window, then sound, then 3D.
+
+## Works today
+
+<Roadmap lang="en" state="works" />
+
+## What is not planned
+
+- **Packages from a registry.** A program can use other files of its project. Whether there will ever be more is open.
+- **Apps and the IDE on macOS.** Not before somebody can test them there.
+- **The place of Rust, Go or TypeScript.** The [comparison](/compare/) says when one of them is the better choice, and that is often.

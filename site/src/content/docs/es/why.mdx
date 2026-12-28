@@ -1,12 +1,14 @@
 ---
 title: Por qué Tanda
-description: Qué le cuesta tokens y turnos a un agente, qué hace el lenguaje con cada costo y cuándo conviene usar otra cosa.
+description: Para qué sirve Tanda hoy, qué le cuesta tokens y turnos a un agente, qué hace el lenguaje con cada costo y cuándo conviene usar otra cosa.
 ---
+import State from "../../../components/State.astro";
 
 Después de esta página podés decidir si Tanda sirve para tu trabajo, y sabés qué falta demostrar.
 
-Tanda es un lenguaje chico y con tipos, para programas que un agente de IA escribe, ejecuta una vez y tira: buscar y editar en un proyecto, convertir datos en otros
-datos, ejecutar una herramienta y actuar según lo que dice. No es un lenguaje para construir tu producto.
+Tanda es un lenguaje chico y con tipos, rápido de escribir para personas y para agentes de IA. Lo que mejor hace hoy son programas cortos que tocan muchas cosas: buscar y editar en un
+proyecto, convertir datos en otros datos, consultar una API, ejecutar una herramienta y actuar según lo que dice. En [Herramientas](/es/tools/) hay cinco. Las aplicaciones, los servidores y los juegos son la
+dirección y no el presente: la [hoja de ruta](/es/roadmap/) dice cuánto le falta a cada cosa.
 
 ## Qué le cuesta tokens y turnos a un agente
 
@@ -28,9 +30,11 @@ Estas son razones para esperar un ahorro. No son la medición de un ahorro.
 
 ## Qué se midió
 
-Todavía nada. El repositorio tiene una medición de 20 tareas que compara un agente con sus herramientas normales con el mismo agente más Tanda. Está
-hecha para que la respuesta pueda ser no, y en cuatro de las tareas deberían ganar las herramientas normales. La página de [mediciones](/es/benchmarks/) la explica, y
-muestra resultados solo cuando existan.
+**La velocidad**: cuánto tardan los programas y cuánta memoria usan, al lado de otros lenguajes. Las [mediciones](/es/benchmarks/#velocidad) tienen todos los números, también donde Tanda pierde.
+
+**Los tokens: todavía nada.** Hay una medición de 20 tareas que compara un agente con sus herramientas normales con el mismo agente más Tanda. Está
+hecha para que la respuesta pueda ser no, y en cuatro de las tareas deberían ganar las herramientas normales. [Su página](/es/benchmarks/#tokens) la explica, y va a
+mostrar resultados solo cuando existan.
 
 Hay dos costos en contra del lenguaje, y cualquier medición justa los incluye:
 
@@ -42,11 +46,10 @@ Hay dos costos en contra del lenguaje, y cualquier medición justa los incluye:
 ## Casos en que no conviene
 
 - **Un paso chico.** Para leer un archivo o cambiar una línea, las herramientas que tu agente ya tiene son igual de cortas o más.
-- **Código que se queda.** Para un script que mantienen personas, usá un lenguaje que tu equipo conozca. Tanda no tiene paquetes ni depurador, y
-  su sintaxis todavía puede cambiar.
+- **Código que tiene que durar años.** Tanda no tiene paquetes ni debugger, y su sintaxis todavía puede cambiar.
 - **Trabajo con bibliotecas.** Para números, usá Python con NumPy o pandas. Para una base de datos, un navegador, imágenes o la API de una nube, usá el lenguaje que tenga la
-  biblioteca. Tanda no puede llamar a ninguna.
-- **Cálculo pesado.** Los programas se ejecutan en un intérprete, en memoria y con límites. La página de [mediciones](/es/benchmarks/#velocidad) tiene lo que se midió sobre la velocidad.
+  biblioteca. Tanda puede llamar a [bibliotecas de C del sistema](/es/desktop-apps/), y no tiene paquetes.
+- **Cálculo pesado.** Hoy los programas se ejecutan en un intérprete, en memoria y con límites. Código nativo: <State of="native" lang="es" />.
 - **Una línea de shell que ya funciona.** `git log --oneline | head` no necesita reemplazo.
 - **Aislar código hostil.** Los límites protegen de los errores. No son un contenedor: un programa al que le permitís arrancar puede hacer todo lo que podés hacer
   vos. Mirá [Conectar tu agente](/es/agents/#elegir-lo-que-se-permite).
