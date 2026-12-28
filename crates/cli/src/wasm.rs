@@ -237,7 +237,7 @@ pub fn bundle(file: &Path, out: &Path, runtime: Option<&Path>, set: &Settings) -
     let bytes = std::fs::read(file).map_err(|e| (2, format!("{}: {e}", file.display())))?;
     let text = String::from_utf8(bytes).map_err(|_| (2, "the program is not UTF-8 text".to_string()))?;
     let text = text.strip_prefix('\u{feff}').map(String::from).unwrap_or(text);
-    let script = Script { text: text.clone(), file: Some(file.to_path_buf()) };
+    let script = Script { text: text.clone(), file: Some(file.to_path_buf()), pack: None };
 
     let broken = |panic| vec![tanda_core::Diag::new("P000", Span::default(), format!("error inside of tanda: {panic}"))];
     let mut sources = Sources::new(script.text.clone());

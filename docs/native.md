@@ -161,6 +161,7 @@ Files, too: `rename_text` waits for the disk and not for the processor. Look at 
 
 ### Phase 3. Executables
 
+- The command is there already, with the interpreter in the file: [decision 026](decisions/026-one-file-to-give-away.md). What it promises stays, and only what is inside changes.
 - `tanda build app.tanda -o app`, with `--target linux-x64`, `windows-x64`, `linux-arm64`, from any of the systems to any other. First the runtime comes along as a finished block; Phase 4 makes that smaller.
 - The same input gives the same file, byte by byte, on every computer.
 - `run` uses native code by default if it wins from start to end. Otherwise it stays with the interpreter for short programs, and the documentation says so.

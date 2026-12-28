@@ -387,6 +387,25 @@ Access-Control-Allow-Origin: *
 
 ```
 
+Un programa puede tener muchas conexiones a la vez. Con salas, un mensaje llega a todos los que entraron a la misma:
+
+```tanda title="chat.tanda" check
+needs listen
+import web;
+
+@ws("/chat")
+fn chat(ws: WebSocket) {
+  ws.join("lobby");
+  while let Some(message) = ws.recv() {
+    ws.broadcast("lobby", message);
+  }
+}
+
+web_serve(args().first().or("127.0.0.1:8080"))
+```
+
+Una conexión que termina sale sola de sus salas. `ws.leave` lo hace antes.
+
 ## Al lado de NestJS
 
 Las annotations se parecen a los decoradores de NestJS, y detrás hay mucho menos:
@@ -401,13 +420,13 @@ Las annotations se parecen a los decoradores de NestJS, y detrás hay mucho meno
 | Interceptors, middleware, filtros | Faltan |
 | Providers e inyección | Faltan. Un handler llama funciones, y [`use`](/es/functions/) las trae de otros archivos |
 | Módulos | Archivos del proyecto |
-| Gateways de WebSocket | `@ws`, de a una conexión por vez |
+| Gateways de WebSocket | `@ws`, con salas: `ws.join`, `ws.leave` y `ws.broadcast` |
 | OpenAPI | Falta |
 | Módulo de testing | `test`, con valores, sin ningún pedido |
 
 ## Lo que conviene saber antes de usarlo
 
-- **Un pedido después del otro.** Hay un solo hilo. Un handler lento frena a todos, un WebSocket abierto también, y un navegador que deja abierta su conexión sin pedir nada frena a los demás hasta 5 segundos.
+- **Un handler por vez.** Puede haber muchas conexiones abiertas a la vez, también WebSockets, y ninguna frena a las demás mientras espera. Pero hay un solo hilo, así que un handler lento frena a todos.
 - **Sin cifrado.** Para HTTPS poné adelante un servidor como Caddy o nginx.
 - **Solo esta computadora llega** con `127.0.0.1:8080`. Para todas las demás tiene que ser `0.0.0.0:8080`, en el programa y en lo que permitís.
 - No recibe archivos en un formulario (`multipart/form-data`), no comprime y no habla HTTP/2.
