@@ -7,6 +7,7 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 - 3D scenes: `gl_mesh(points, colors)` makes a shape once, and `gl_draw` puts it into a frame as often as wanted, with the light of `gl_light` and the haze of `gl_fog`. `gl_text` writes in front of the scene, and `gl_key_pressed` says whether a key went down since the last frame. The example is
   `examples/games/island_flight.tanda`. **Breaking:** `Mesh` is a type now, so a `struct` or `enum` needs another name.
+- Pictures from PNG files: `picture(read_bytes("hero.png"))` makes an Image, and `img.size()` is its width and height. `w.sprite(image, part, place, flip)` draws a part of it in any size, so one file can hold all pictures of a game.
 - A handler of `@get`, `@post` and the others takes what it needs as parameters with types: `fn one(id: Int)` for `/orders/:id`, `page: Int = 1` for `?page=2`, and a struct for the body, as JSON or as a form. What does not fit is answered with 400, and the
   handler is not called. It may give any value that JSON can hold, None is 404, and `@status(201)` sets the status. Handlers with `HttpRequest` and `HttpResponse` work as before.
 - `@guard("signed_in")` asks a function before a handler, for example whether the visitor may do this.

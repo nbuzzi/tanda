@@ -405,3 +405,59 @@ fn a_mesh_is_made_once_and_drawn_with_light_fog_and_text() {
     ok(&p, "open.close", one(&mesh));
     fails(&p, "R010 this Mesh is closed", "gl_draw", &with(&place(1.0)));
 }
+
+/// A PNG file with these pixels
+fn png(width: u32, height: u32, rgba: &[u8]) -> [Value; 1] {
+    let picture = tanda_image::Picture::new(width, height, rgba.to_vec()).unwrap();
+    [Value::Bytes(Arc::new(tanda_image::png::encode(&picture)))]
+}
+
+#[test]
+fn draws_parts_of_a_picture_from_a_file() {
+    let p = held(|_| {});
+    let (w, r) = window(&p, 4, 2);
+    // Red and blue, and below them nothing and green
+    let sheet = ok(&p, "picture", &png(2, 2, &[255, 0, 0, 255, 0, 0, 255, 255, 9, 9, 9, 0, 0, 255, 0, 255]));
+    assert_eq!(ok(&p, "image.size", one(&sheet)), Value::Tuple(Arc::new(vec![Value::Int(2), Value::Int(2)])));
+    let area = |sides: [f64; 4]| Value::Tuple(Arc::new(sides.map(f).to_vec()));
+    let shown = |part: [f64; 4], place: [f64; 4], flip: bool| {
+        of(&p, &w, "clear", &[s("black")]);
+        assert_eq!(of(&p, &w, "sprite", &[sheet.clone(), area(part), area(place), Value::Bool(flip)]), Value::Unit);
+        of(&p, &w, "show", &[]);
+        r.shown().unwrap().0
+    };
+    let (red, green, blue) = (0xFF0000, 0x00FF00, 0x0000FF);
+    assert_eq!(shown([0.0, 0.0, 2.0, 2.0], [0.0, 0.0, 2.0, 2.0], false), [red, blue, 0, 0, 0, green, 0, 0]);
+    assert_eq!(shown([0.0, 0.0, 2.0, 1.0], [0.0, 0.0, 4.0, 2.0], false), [red, red, blue, blue, red, red, blue, blue], "twice as big");
+    assert_eq!(shown([0.0, 0.0, 2.0, 2.0], [1.0, 0.0, 2.0, 2.0], true), [0, blue, red, 0, 0, green, 0, 0], "mirrored");
+    assert_eq!(shown([1.0, 1.0, 1.0, 1.0], [3.0, 1.0, 1.0, 1.0], false), [0, 0, 0, 0, 0, 0, 0, green], "one of a sheet");
+    let nothing = [0; 8];
+    for (part, place) in [
+        ([5.0, 5.0, 2.0, 2.0], [0.0, 0.0, 4.0, 2.0]),
+        ([0.0, 0.0, 2.0, 2.0], [0.0, 0.0, -2.0, 2.0]),
+        ([0.0, 0.0, 0.0, 2.0], [0.0, 0.0, 4.0, 2.0]),
+        ([f64::NAN, 0.0, 2.0, 2.0], [0.0, 0.0, 4.0, 2.0]),
+        ([0.0, 0.0, 2.0, 2.0], [f64::INFINITY, 0.0, 4.0, 2.0]),
+    ] {
+        assert_eq!(shown(part, place, false), nothing, "{part:?} {place:?}");
+    }
+    ok(&p, "open.close", one(&sheet));
+    fails(&p, "R010 this Image is closed", "image.size", one(&sheet));
+}
+
+#[test]
+fn a_file_that_is_no_picture_is_refused() {
+    let p = held(|_| {});
+    let bytes = |bytes: &[u8]| [Value::Bytes(Arc::new(bytes.to_vec()))];
+    fails(&p, "R004", "picture", &bytes(b""));
+    fails(&p, "R004", "picture", &bytes(b"GIF89a"));
+    let [Value::Bytes(good)] = png(1, 1, &[1, 2, 3, 255]) else { unreachable!() };
+    fails(&p, "R004", "picture", &bytes(&good[..good.len() - 5]));
+    // What it takes counts together with the windows, and is given back.
+    (0..3).for_each(|_| drop(window(&p, 6000, 6000)));
+    let last = window(&p, 6000, 3330).0;
+    let more = vec![0; 200 * 200 * 4];
+    fails(&p, "R009 windows and images that are open have more than 128000000 pixels", "picture", &png(200, 200, &more));
+    ok(&p, "open.close", one(&last));
+    ok(&p, "picture", &png(200, 200, &more));
+}
