@@ -7,16 +7,16 @@ head:
     content: "Tanda: a small language with types, checked before it runs"
 hero:
   title: A small language for tools, APIs, apps and games
-  tagline: Tanda has types and is quick to write, for people and for AI agents. All of a program is checked before it runs, and its files change together or not at all. Tools work today. Apps and games are on their way.
+  tagline: Write typed tools, serve APIs, and render pages. Tanda checks the program before it runs and lets you preview file changes in the IDE.
   actions:
-    - text: Try it now
-      link: "#try"
+    - text: Download the IDE
+      link: "#get-ide"
       variant: primary
-    - text: See the language
-      link: "/tour/"
+    - text: See web examples
+      link: "/web/"
       variant: secondary
-    - text: What works today
-      link: "/status/"
+    - text: Try it in your browser
+      link: "#try"
       variant: secondary
 ---
 import Builds from "../../components/Builds.astro";
@@ -32,6 +32,10 @@ import State from "../../components/State.astro";
 import Steps from "../../components/Steps.astro";
 import Try from "../../components/Try.astro";
 import Versus from "../../components/Versus.astro";
+
+import Showcase from "../../components/Showcase.astro";
+
+<Showcase lang="en" />
 
 <Try
   legend="Pick a program"
