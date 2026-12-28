@@ -35,7 +35,7 @@ Lo que permitís al construirlo es todo lo que va a poder hacer. Quien lo usa no
 
 ```tanda check title="report.tanda"
 needs net("api.example.com"), write("report.json")
-write("report.json", get("https://api.example.com/today"));
+write("report.json", get("https://api.example.com/today").body);
 ```
 
 ```sh

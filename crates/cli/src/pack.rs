@@ -200,7 +200,7 @@ mod tests {
         let mut empty = all.clone();
         empty["may"]["exec"] = json!([]);
         assert_eq!(Pack::read(empty.to_string().as_bytes()), None);
-        assert_eq!(Pack::read(good[..good.len() / 2].as_bytes()), None);
+        assert_eq!(Pack::read(&good.as_bytes()[..good.len() / 2]), None);
         assert_eq!(Pack::read(b""), None);
     }
 }
