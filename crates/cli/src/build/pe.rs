@@ -39,7 +39,7 @@ pub fn sections(part: Part) -> Option<(Target, Vec<Section>)> {
     let head = header(part)?;
     let table = part(head.table as u64, head.count * ENTRY)?;
     let mut out = vec![];
-    for entry in table.chunks_exact(ENTRY) {
+    for entry in table.as_chunks::<ENTRY>().0 {
         let name = entry[..8].split(|b| *b == 0).next()?;
         // In the file it is filled up to a round size, in memory it has its own.
         let len = u32_at(entry, 8)?.min(u32_at(entry, 16)?);
@@ -96,7 +96,7 @@ impl Exe {
         }
         let large = || "it would be larger than 2 GB".to_string();
         let mut at = 0;
-        for old in self.image[self.head.table..entry].chunks_exact(ENTRY) {
+        for old in self.image[self.head.table..entry].as_chunks::<ENTRY>().0 {
             let size = |i| u64::from(u32_at(old, i).unwrap_or(0));
             at = up_to(size(12) + size(8).max(size(16)), memory).max(at);
         }

@@ -47,7 +47,7 @@ pub fn sections(part: Part) -> Option<(Target, Vec<Section>)> {
     let (_, _, at, len) = entry(&table.bytes[table.names * ENTRY..])?;
     let names = part(at, usize::try_from(len).ok()?)?;
     let mut out = vec![];
-    for bytes in table.bytes.chunks_exact(ENTRY) {
+    for bytes in table.bytes.as_chunks::<ENTRY>().0 {
         let (name, kind, at, len) = entry(bytes)?;
         let name = names.get(name..)?.split(|b| *b == 0).next()?;
         let len = if kind == NOBITS { 0 } else { len };
@@ -70,7 +70,7 @@ pub fn add(image: &mut Vec<u8>, name: &str, data: &[u8]) -> Result<(), String> {
         end = end.max(from.saturating_add(len));
     }
     let (mut names, mut last) = (vec![], table.at + table.bytes.len() as u64);
-    for (i, bytes) in table.bytes.chunks_exact(ENTRY).enumerate() {
+    for (i, bytes) in table.bytes.as_chunks::<ENTRY>().0.iter().enumerate() {
         let (_, kind, from, len) = entry(bytes).ok_or_else(odd)?;
         if kind == NOBITS && i != table.names {
             continue;
