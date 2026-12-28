@@ -51,7 +51,7 @@ fn every_example_checks_cleanly() {
 /// The rules of the games have tests of their own. In a test a window has no screen, and nothing is heard.
 #[test]
 fn the_games_pass_their_tests() {
-    for name in ["meteors", "lanterns", "snow_road"] {
+    for name in ["meteors", "lanterns", "snow_road", "island_flight"] {
         let path = repo_root().join(format!("examples/games/{name}.tanda"));
         let dir = project();
         let out = tanda(dir.path(), &["test", "--allow-window", "--allow-sound", path.to_str().unwrap()]);
