@@ -4,6 +4,7 @@ mod consts;
 mod effects;
 mod expr;
 mod pattern;
+mod routes;
 mod settle;
 mod typing;
 mod waiting;
@@ -589,6 +590,8 @@ impl<'a> Cx<'a> {
             "component",
             "page",
             "action",
+            "guard",
+            "status",
         ];
         const HTTP_METHODS: &[&str] = &["get", "post", "put", "patch", "delete", "head", "options"];
 
@@ -628,11 +631,21 @@ impl<'a> Cx<'a> {
                         cx.error("C023", attr.args[0].1, "@controller path must start with `/`");
                     }
                 }
+                "guard" | "status" if target != "fn" => cx.error("C023", attr.span, format!("@{name} only goes on `fn`")),
+                "guard" if attr.args.len() != 1 => cx.error("C022", attr.span, "@guard takes the name of 1 function"),
+                "status" => {
+                    if attr.args.len() != 1 || !matches!(attr.args[0].0.parse(), Ok(200..=599u16)) {
+                        cx.error("C022", attr.span, "@status takes 1 number from 200 to 599");
+                    }
+                }
                 m if HTTP_METHODS.contains(&m) || matches!(m, "ws" | "page" | "action") => {
                     if target != "fn" {
                         cx.error("C023", attr.span, format!("@{m} only goes on `fn`"));
+                    } else if m == "page" && attr.args.len() == 2 && attr.args[0].0.starts_with('/') {
+                        // The second one is the title.
                     } else if attr.args.len() != 1 {
-                        cx.error("C022", attr.span, format!("@{m} takes 1 path string"));
+                        let title = if m == "page" { ", and may take a title" } else { "" };
+                        cx.error("C022", attr.span, format!("@{m} takes 1 path string{title}"));
                     } else if !attr.args[0].0.starts_with('/') {
                         cx.error("C023", attr.args[0].1, format!("@{m} path must start with `/`"));
                     }
@@ -652,8 +665,6 @@ impl<'a> Cx<'a> {
             }
         }
 
-        let req_ty = tanda_core::types::record("HttpRequest").expect("HttpRequest record");
-        let resp_ty = tanda_core::types::record("HttpResponse").expect("HttpResponse record");
         let html_ty = tanda_core::types::record("HtmlNode").expect("HtmlNode record");
         let ws_ty = Type::Open(tanda_core::open::Kind::of("WebSocket").expect("WebSocket kind"));
         let mut routes: Vec<hir::Route> = vec![];
@@ -686,12 +697,13 @@ impl<'a> Cx<'a> {
                 } else {
                     continue;
                 };
-                if attr.args.len() != 1 || !attr.args[0].0.starts_with('/') {
+                let title = if name == "page" { attr.args.get(1).map(|(text, _)| text.clone()) } else { None };
+                if attr.args.len() != 1 + usize::from(title.is_some()) || !attr.args[0].0.starts_with('/') {
                     continue;
                 }
                 let path = join_route_path(&prefix, &attr.args[0].0);
                 let sig = &self.sigs[i];
-                let takes_request = if is_ws {
+                let (params, gives) = if is_ws {
                     match sig.params.as_slice() {
                         [(_, ty)] if self.types_match(ty, &ws_ty) => {}
                         _ => {
@@ -703,36 +715,21 @@ impl<'a> Cx<'a> {
                         self.error("C023", f.name.span, format!("@ws handler {} must return (), found {}", f.name.text, sig.result));
                         continue;
                     }
-                    true
+                    (vec![], hir::RouteGives::Nothing)
                 } else {
-                    let takes = match sig.params.as_slice() {
-                        [] => false,
-                        [(_, ty)] if self.types_match(ty, &req_ty) => true,
-                        _ => {
-                            self.error("C023", f.name.span, format!("@{name} handler {} must take () or (HttpRequest)", f.name.text));
-                            continue;
-                        }
-                    };
-                    if !self.types_match(&sig.result, &resp_ty)
-                        && !(wrap != hir::RouteWrap::None && self.types_match(&sig.result, &html_ty))
-                    {
-                        let want = if wrap == hir::RouteWrap::None { "HttpResponse" } else { "HttpResponse or HtmlNode" };
-                        self.error(
-                            "C023",
-                            f.name.span,
-                            format!("@{name} handler {} must return {want}, found {}", f.name.text, sig.result),
-                        );
-                        continue;
-                    }
-                    takes
+                    let Some(params) = self.route_params(i, f, name, &method, &path) else { continue };
+                    let Some(gives) = self.route_gives(i, f, name, wrap) else { continue };
+                    (params, gives)
                 };
+                let Some(guards) = self.route_guards(p, f, is_ws) else { continue };
+                let Some(status) = self.route_status(f, is_ws, gives) else { continue };
                 let norm = normalize_route_key(&path);
                 if let Some(prev) = seen_routes.insert((method.clone(), norm), attr.span) {
                     let (line, _) = self.files.place(prev);
                     self.error("C011", attr.span, format!("route {method} {path} is defined twice, first in line {line}"));
                     continue;
                 }
-                routes.push(hir::Route { method, path, func: i as u32, takes_request, wrap, span: attr.span });
+                routes.push(hir::Route { method, path, func: i as u32, params, gives, wrap, status, title, guards, span: attr.span });
             }
         }
         routes

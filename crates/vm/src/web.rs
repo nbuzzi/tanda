@@ -3,6 +3,7 @@
 //! `web_serve` uses `tanda-web` for strict HTTP/1.1 and RFC 6455 WebSocket parsing, routing, and serialization and goes through the
 //! `Host` socket builtins (`listen`, `listener.port`, `listener.wait`, `listener.accept`, `tcp.wait`, `tcp.read`,
 //! `tcp.write`, `open.close`) so every grant, `--plan` refusal, timeout, and shutdown signal works identically.
+use crate::bind;
 use crate::code::{Closure, CompiledRoute};
 use crate::exec::{too_deep, Vm};
 use crate::values::{error, fault, owns, Fault};
@@ -411,18 +412,31 @@ impl Vm<'_> {
     ) -> (Response, bool) {
         match http_routes.find(request.method, &request.path) {
             Found::Match { value: &idx, params } => {
-                let route = &self.code.routes[idx];
-                let (func, takes_request, wrap, path) = (route.func, route.takes_request, route.wrap, route.path.clone());
-                let args = if takes_request { vec![build_http_request(request, &params)] } else { vec![] };
+                // The routes live as long as the program, and the machine changes while a handler runs.
+                let code = self.code;
+                let route = &code.routes[idx];
+                if route.wrap == tanda_core::hir::RouteWrap::Action && bind::foreign(request) {
+                    return (bind::refusal(403, "this comes from another site"), false);
+                }
+                let whole = || build_http_request(request, &params);
                 let save = clock::paused(|| self.host.savepoint());
-                match self.invoke_func(stack, base, func, &args) {
-                    Ok(value) => match extract_route_response(&value, wrap, &path) {
-                        Ok(resp) => (resp, false),
-                        Err(msg) => {
-                            let _ = clock::paused(|| self.host.rollback(save));
-                            (error_500(&msg), false)
+                let result = (|| -> Result<Result<Response, String>, Fault> {
+                    for guard in &route.guards {
+                        if let Value::Some(answer) = self.invoke_func(stack, base, *guard, &[whole()])? {
+                            return Ok(extract_http_response(&answer));
                         }
-                    },
+                    }
+                    match bind::arguments(route, request, &params, whole) {
+                        Ok(args) => Ok(bind::answer(route, request, &self.invoke_func(stack, base, route.func, &args)?)),
+                        Err((status, why)) => Ok(Ok(bind::refusal(status, &why))),
+                    }
+                })();
+                match result {
+                    Ok(Ok(response)) => (response, false),
+                    Ok(Err(msg)) => {
+                        let _ = clock::paused(|| self.host.rollback(save));
+                        (error_500(&msg), false)
+                    }
                     Err(fault) => {
                         let _ = clock::paused(|| self.host.rollback(save));
                         if self.host.going().is_err() {
@@ -589,24 +603,7 @@ fn build_http_request(request: &Request, params: &[(String, String)]) -> Value {
     }))
 }
 
-fn extract_route_response(value: &Value, wrap: tanda_core::hir::RouteWrap, path: &str) -> Result<Response, String> {
-    if wrap != tanda_core::hir::RouteWrap::None && tanda_std::ssr::is_html_node(value) {
-        let html = match wrap {
-            tanda_core::hir::RouteWrap::Page => {
-                let title = if path == "/" { "Tanda App" } else { path.trim_start_matches('/') };
-                tanda_std::ssr::render_page_html(title, value).map_err(|e| e.msg)?
-            }
-            tanda_core::hir::RouteWrap::Action => tanda_std::ssr::render_node(value).map_err(|e| e.msg)?,
-            tanda_core::hir::RouteWrap::None => unreachable!(),
-        };
-        let mut resp = Response::new(200).with("Content-Type", "text/html; charset=utf-8").map_err(|e| e.to_string())?;
-        resp.body = html.into_bytes();
-        return Ok(resp);
-    }
-    extract_http_response(value)
-}
-
-fn extract_http_response(value: &Value) -> Result<Response, String> {
+pub(crate) fn extract_http_response(value: &Value) -> Result<Response, String> {
     let Value::Record(rec) = value else { return Err("handler must return HttpResponse".into()) };
     let (Some(Value::Int(status)), Some(Value::Str(body)), Some(Value::Map(headers))) =
         (rec.fields.first(), rec.fields.get(1), rec.fields.get(2))
@@ -633,6 +630,5 @@ fn clear_slice(regs: &mut [Value]) {
 }
 
 fn error_500(msg: &str) -> Response {
-    let escaped = msg.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\r', "\\r");
-    Response::json(500, format!("{{\"error\":\"{escaped}\"}}").into_bytes())
+    bind::refusal(500, msg)
 }

@@ -1,0 +1,369 @@
+{
+ "format": 1,
+ "by_hand": true,
+ "preliminary": true,
+ "quiet": true,
+ "date": "2026-12-23",
+ "commit": "8cd14c3",
+ "system": {
+  "processor": "Ryzen 5 5600G",
+  "cores": 6,
+  "memory_gb": 8,
+  "os": "Windows 10 build 19045",
+  "virtual_machine": false
+ },
+ "load": {
+  "others_before": 0.014,
+  "others_during": 0.021
+ },
+ "versions": {
+  "tanda": "0.2.0",
+  "tanda-native": "0.2.0",
+  "python": "3.12.10",
+  "node": "22.24.0",
+  "rust": "1.100.1"
+ },
+ "settings": {
+  "runs": 10,
+  "least_runs": 10,
+  "warm_up_runs": 1
+ },
+ "programs": [
+  {
+   "name": "start",
+   "group": "work",
+   "about": "start and print one word",
+   "languages": {
+    "tanda": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 5.8,
+      "min": 5.5
+     }
+    },
+    "tanda-native": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 5.9,
+      "min": 5.7
+     }
+    },
+    "python": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 26.2,
+      "min": 25.6
+     }
+    },
+    "node": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 43.9,
+      "min": 43.2
+     }
+    },
+    "rust": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 5.3,
+      "min": 5
+     }
+    }
+   }
+  },
+  {
+   "name": "fib",
+   "group": "core",
+   "about": "fib(30) by recursion: 1.3 million calls",
+   "languages": {
+    "tanda": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 49.9,
+      "min": 48.7
+     }
+    },
+    "tanda-native": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 10.5,
+      "min": 10.1
+     }
+    },
+    "python": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 125.7,
+      "min": 121.9
+     }
+    },
+    "node": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 52.7,
+      "min": 51.2
+     }
+    },
+    "rust": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 7,
+      "min": 6.7
+     }
+    }
+   }
+  },
+  {
+   "name": "int_loop",
+   "group": "core",
+   "about": "5 million steps with whole numbers",
+   "languages": {
+    "tanda": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 92.1,
+      "min": 90.2
+     }
+    },
+    "tanda-native": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 23.4,
+      "min": 23.1
+     }
+    },
+    "python": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 678,
+      "min": 667.4
+     }
+    },
+    "node": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 229,
+      "min": 227.4
+     }
+    },
+    "rust": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 20.4,
+      "min": 19.8
+     }
+    }
+   }
+  },
+  {
+   "name": "mandelbrot",
+   "group": "core",
+   "about": "300 x 300 points with floats",
+   "languages": {
+    "tanda": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 129.7,
+      "min": 127.8
+     }
+    },
+    "tanda-native": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 13.7,
+      "min": 13.1
+     }
+    },
+    "python": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 297.6,
+      "min": 287.4
+     }
+    },
+    "node": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 53.2,
+      "min": 52
+     }
+    },
+    "rust": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 11.5,
+      "min": 11.2
+     }
+    }
+   }
+  },
+  {
+   "name": "nbody",
+   "group": "core",
+   "about": "20,000 steps of 5 bodies: fields of records in a list",
+   "languages": {
+    "tanda": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 160.9,
+      "min": 158.6
+     }
+    },
+    "tanda-native": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 9.9,
+      "min": 9.4
+     }
+    },
+    "python": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 113.1,
+      "min": 111.3
+     }
+    },
+    "node": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 53,
+      "min": 52.2
+     }
+    },
+    "rust": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 6,
+      "min": 5.9
+     }
+    }
+   }
+  },
+  {
+   "name": "sort_ints",
+   "group": "core",
+   "about": "make and sort 1 million whole numbers",
+   "languages": {
+    "tanda": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 67.5,
+      "min": 66.8
+     }
+    },
+    "tanda-native": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 92.8,
+      "min": 91
+     }
+    },
+    "python": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 380.1,
+      "min": 363.1
+     }
+    },
+    "node": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 572.9,
+      "min": 546.1
+     }
+    },
+    "rust": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 31.8,
+      "min": 30.3
+     }
+    }
+   }
+  },
+  {
+   "name": "map_keys",
+   "group": "core",
+   "about": "put 1 million text keys in a map and find each one",
+   "languages": {
+    "tanda": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 629.7,
+      "min": 586.3
+     }
+    },
+    "tanda-native": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 1297.8,
+      "min": 1262.5
+     }
+    },
+    "python": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 624.3,
+      "min": 581.7
+     }
+    },
+    "node": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 765.6,
+      "min": 750.5
+     }
+    },
+    "rust": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 818.4,
+      "min": 794.1
+     }
+    }
+   }
+  },
+  {
+   "name": "join_text",
+   "group": "core",
+   "about": "make 1 million short texts and join them",
+   "languages": {
+    "tanda": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 186.6,
+      "min": 180.3
+     }
+    },
+    "tanda-native": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 579.7,
+      "min": 569.2
+     }
+    },
+    "python": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 245.3,
+      "min": 241.4
+     }
+    },
+    "node": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 446.5,
+      "min": 399.5
+     }
+    },
+    "rust": {
+     "runs": 10,
+     "wall_ms": {
+      "median": 52.2,
+      "min": 50.9
+     }
+    }
+   }
+  }
+ ]
+}

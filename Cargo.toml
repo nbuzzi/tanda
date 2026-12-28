@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/ir", "crates/x64", "crates/layout", "crates/lower", "crates/rt", "crates/native", "crates/core", "crates/syntax", "crates/check", "crates/vm", "crates/std", "crates/ffi", "crates/host", "crates/embed", "crates/cli", "crates/lsp", "crates/ide", "crates/window", "crates/ui", "crates/web", "crates/wasm", "crates/image", "crates/sound"]
+members = ["crates/ir", "crates/x64", "crates/layout", "crates/lower", "crates/rt", "crates/native", "crates/core", "crates/syntax", "crates/check", "crates/vm", "crates/std", "crates/ffi", "crates/host", "crates/embed", "crates/cli", "crates/lsp", "crates/ide", "crates/window", "crates/ui", "crates/web", "crates/wasm", "crates/playground", "crates/image", "crates/sound"]
 
 [workspace.package]
 version = "0.3.0"
@@ -37,3 +37,14 @@ serde_json = { version = "1", features = ["preserve_order"] }
 lto = "thin"
 codegen-units = 1
 panic = "unwind"
+
+# The WebAssembly of the website, built by site/tools/wasm.mjs: small counts more than fast, and there is nothing to unwind.
+[profile.web]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+panic = "abort"
+strip = true
+
+[profile.web.package.tanda-vm]
+opt-level = 3

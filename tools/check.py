@@ -30,7 +30,8 @@ PARTS = {
     "examples": [["node", "site/tools/check-examples.mjs", str(TANDA)]],
     "readme": [["node", "site/tools/check-examples.mjs", str(TANDA)]],
     "builtins": [["node", "site/tools/builtins.mjs", "--check"]],
-    "site-tools": [["node", "--test", "site/tools/tests/check-examples.test.mjs", "site/tools/tests/speed.test.mjs"]],
+    "site-tools": [["node", "--test", "site/tools/tests/check-examples.test.mjs", "site/tools/tests/speed.test.mjs", "site/tools/tests/project.test.mjs"], ["in site", "node", "--test", "tools/tests/switch.test.mjs"]],
+    "wasm": [["node", "site/tools/wasm.mjs"], ["node", "--test", "site/tools/tests/wasm.test.mjs"]],
     "tasks": [[PYTHON, "bench/agents/selftest.py", "--tanda", str(TANDA)]],
     "bench": [[PYTHON, "-m", "unittest", "discover", "bench/agents/test"]],
 }
@@ -48,11 +49,13 @@ def run(name: str, commands: list[list[str]], environment: dict[str, str]) -> bo
     prefix = as_a_user() if name == "test" else []
     with open(LOGS / f"{name}.log", "wb") as log:
         for command in commands:
+            # The pages read their data from the folder of the site.
+            folder, command = (ROOT / "site", command[1:]) if command[0] == "in site" else (ROOT, command)
             program = shutil.which(command[0]) or command[0]
             log.write(("$ " + " ".join(command) + "\n").encode())
             log.flush()
             try:
-                done = subprocess.run([*prefix, program, *command[1:]], cwd=ROOT, env=environment, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+                done = subprocess.run([*prefix, program, *command[1:]], cwd=folder, env=environment, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
             except OSError as error:
                 log.write(f"{error}\n".encode())
                 return False

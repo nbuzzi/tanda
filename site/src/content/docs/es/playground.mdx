@@ -1,12 +1,23 @@
 ---
 title: Playground
-description: Programas en el navegador. Todavía no está.
+description: Escribí un programa en Tanda y ejecutalo acá, en tu navegador, con archivos que existen solo en esta página.
 template: splash
 pagefind: false
 editUrl: false
+tableOfContents: false
+prev: false
+next: false
 ---
 import Playground from "../../../components/Playground.astro";
 
-Todavía no hay playground. Cuando el lenguaje corra en el navegador, va a estar acá: los programas van a leer y escribir archivos que solo existen en esta página. Mientras tanto, [instalalo](/es/install/).
+El lenguaje se ejecuta en tu navegador. Los archivos están solo en esta página, y ningún programa se envía a ningún lado.
 
 <Playground />
+
+## Para tener en cuenta
+
+- **Ejecutar** cambia los archivos de esta página, y **Deshacer** los deja como estaban. **Plan** muestra los mismos cambios y no escribe nada. **Tests** corre las declaraciones `test`, y cada una empieza con los archivos como están.
+- Tu último programa queda guardado en este navegador. **Compartir** pone todo el proyecto en la dirección, después del `#`, que los navegadores no envían al servidor.
+- Con el teclado: `Ctrl` + `Enter` ejecuta, con `Shift` muestra el plan y con `Alt` corre los tests. `F8` va al próximo error. En una Mac es `Cmd` en lugar de `Ctrl`.
+- Un programa puede tardar 10 segundos, y las listas pueden tener 5 millones de valores. El [comando](/es/install/) tiene más lugar.
+- `exec` y `net` no funcionan acá, porque un navegador no inicia programas y esta página no tiene red para ellos. `par_map` funciona, un valor después del otro. Todo lo demás es el mismo lenguaje que en el comando.

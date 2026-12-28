@@ -2,6 +2,8 @@
 title: Preguntas
 description: Respuestas cortas a lo que se pregunta primero.
 ---
+import Features from "../../../components/Features.astro";
+import State from "../../../components/State.astro";
 
 Después de esta página conocés el estado del proyecto y sabés dónde leer más.
 
@@ -20,7 +22,7 @@ resultados, sean los que sean.
 
 ## ¿Es rápido?
 
-Los programas se ejecutan en un intérprete, así que para cálculo pesado usá otro lenguaje. Hay una comparación con Python, Node.js y Rust; la página de [mediciones](/es/benchmarks/#velocidad) tiene los resultados, o dice que todavía no hay.
+Depende del trabajo. Hoy un intérprete ejecuta los programas: en algunas tareas es más rápido que Python y Node.js, en otras más lento, y al lado de Rust es más lento en casi todas, muchas veces por bastante. Las [mediciones](/es/benchmarks/#velocidad) muestran cada programa. Código nativo: <State of="native" lang="es" />.
 
 ## ¿Por qué no Python?
 
@@ -38,6 +40,18 @@ Recibe una guía corta con la herramienta, la sintaxis se parece a la de lenguaj
 ## ¿Con qué agentes funciona?
 
 Con cualquier cliente del Model Context Protocol que pueda iniciar un servidor por stdio. [Conectar tu agente](/es/agents/) tiene las líneas para Claude Code y Codex.
+
+## ¿Puedo hacer una aplicación, un servidor o un juego?
+
+Uno chico, sí. Un servidor para [una API](/es/web-api/) o para [páginas](/es/ssr/) es un solo archivo, y responde un pedido después del otro. Para aplicaciones y juegos el estado es este:
+
+<Features lang="es" only={["server", "ssr", "windows", "three"]} />
+
+Mirá también [Aplicaciones para Windows y Linux](/es/desktop-apps/) y [Juegos](/es/games/).
+
+## ¿Qué editor puedo usar?
+
+Hoy, el [playground](/es/playground/). También hay un [IDE](/es/ide/) <State of="ide" lang="es" brackets /> y una extensión para [VS Code](/es/vscode/) <State of="vscode" lang="es" brackets />.<When closed> Todavía no se pueden descargar.</When>
 
 ## ¿Es seguro dejar que un agente lo ejecute?
 
@@ -63,7 +77,7 @@ Es otro lenguaje, con archivos propios que terminan en `.tanda`. Toma prestada u
 ## ¿Tiene relación con Rattle, o con Anthropic?
 
 No. Tanda es un proyecto independiente y no tiene relación con Anthropic. [Rattle](https://github.com/anthropics/rattle) es un lenguaje de Anthropic, publicado como vista previa de investigación, en el que se escribe código de
-sistemas junto con demostraciones verificadas por la máquina, y se compila a ejecutables para Linux x86-64. Tanda no demuestra nada ni produce ejecutables: ejecuta programas cortos que cambian archivos. Comparten una sintaxis parecida a Rust y las palabras
+sistemas junto con demostraciones verificadas por la máquina, y se compila a ejecutables para Linux x86-64. Tanda no demuestra nada: ejecuta programas cortos que cambian archivos. Comparten una sintaxis parecida a Rust y las palabras
 `requires` y `ensures`, que allá son una demostración y acá un control.
 
 ## ¿Puedo agregar mis propias funciones o bibliotecas?
@@ -72,12 +86,19 @@ Desde afuera no: no hay paquetes. Dentro de un programa escribís funciones. Un 
 
 ## ¿Funciona en Windows?
 
-El código tiene las partes para Windows, macOS y Linux. Los ejemplos de esta documentación se ejecutaron en Linux. Si algo no funciona en tu sistema, [abrí un issue](https://github.com/nbuzzi/tanda/issues).
+Sí, y en Linux. Los programas de estas páginas se ejecutan en los dos. En macOS todavía no lo usó nadie. <When open>Si algo no funciona en tu sistema, [abrí un issue](https://github.com/nbuzzi/tanda/issues).</When>
 
+<When open>
 ## ¿Cómo informo un problema?
 
 Abrí un issue en el [repositorio](https://github.com/nbuzzi/tanda/issues), con el programa, lo que salió y lo que esperabas. No incluyas datos privados.
+</When>
+<When closed>
+## ¿Dónde lo descargo?
+
+Todavía en ningún lado. El [playground](/es/playground/) ejecuta el lenguaje en tu navegador, y [Instalar](/es/install/) va a decir cuándo cambia.
+</When>
 
 ## ¿Cuánto cuesta?
 
-Nada. Tiene la licencia MIT.
+<When open>Nada. Tiene la licencia MIT.</When><When closed>El playground no cuesta nada. El comando va a salir con la licencia MIT, y tampoco va a costar nada.</When>

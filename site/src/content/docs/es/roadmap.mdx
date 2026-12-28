@@ -1,0 +1,37 @@
+---
+title: Hoja de ruta
+description: Qué está en prueba ahora, qué viene después y qué tiene que estar antes, y qué funciona ya en Tanda.
+---
+import Roadmap from "../../../components/Roadmap.astro";
+
+Después de esta página sabés qué viene en Tanda, y qué está esperando cada parte.
+
+Acá no hay fechas. Una parte sube cuando pasó sus tests y está en la versión principal, y no antes. [Estado](/es/status/) tiene las mismas partes por tema, y dice qué significan los tres estados.
+
+## En prueba ahora
+
+Estas partes están escritas. Se están revisando, y todavía no están en la versión principal.
+
+<Roadmap lang="es" state="testing" />
+
+## Planeado
+
+No está, o recién empezó. Si una parte necesita otra, dice cuál.
+
+<Roadmap lang="es" state="planned" />
+
+## A dónde lleva
+
+- **[APIs web](/es/web-api/) y [páginas](/es/ssr/)**: ya funcionan. Lo que sigue es atender a muchos visitantes a la vez.
+- **[Aplicaciones para Windows y Linux](/es/desktop-apps/)**: primero una ventana que un programa pueda abrir, después un solo archivo para repartir.
+- **[Juegos](/es/games/)**: la misma ventana, después sonido, después 3D.
+
+## Ya funciona
+
+<Roadmap lang="es" state="works" />
+
+## Lo que no está planeado
+
+- **Paquetes de un registro.** Un programa puede usar otros archivos de su proyecto. Si alguna vez va a haber más, está abierto.
+- **Aplicaciones y el IDE en macOS.** No antes de que alguien los pueda probar ahí.
+- **Ocupar el lugar de Rust, Go o TypeScript.** La [comparación](/es/compare/) dice cuándo uno de ellos es la mejor opción, y es seguido.

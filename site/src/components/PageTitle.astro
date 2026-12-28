@@ -1,10 +1,12 @@
 ---
-import { wordsFor } from "../lib/words.mjs";
+import { needsCommand, open } from "../brand.mjs";
+import { to, wordsFor } from "../lib/words.mjs";
 import { markdownPath } from "../lib/markdown.mjs";
 
 const { id, entry, locale } = Astro.locals.starlightRoute;
 const words = wordsFor(locale);
 const plain = /(^|\/)(404|playground)$/.test(entry.id);
+const waits = !open && needsCommand.includes(entry.id.replace(/^es\//, ""));
 ---
 
 <h1 id="_top">{entry.data.title}</h1>
@@ -18,6 +20,7 @@ const plain = /(^|\/)(404|playground)$/.test(entry.id);
     </p>
   )
 }
+{waits && <p class="waits" set:html={words.closed.replace("<a>", `<a href="${to(locale, "/playground/")}">`)} />}
 
 <script>
   class PageCopy extends HTMLElement {
@@ -51,6 +54,16 @@ const plain = /(^|\/)(404|playground)$/.test(entry.id);
     font-size: var(--sl-text-h1);
     font-weight: 700;
     line-height: 1.1;
+  }
+  .waits {
+    margin-top: 1.5rem;
+    padding: 0.8rem 1rem;
+    border-top: 2px solid var(--ink-strong);
+    background: var(--band);
+  }
+  .waits :global(a) {
+    color: var(--green);
+    text-underline-offset: 0.2em;
   }
   .tools {
     display: flex;

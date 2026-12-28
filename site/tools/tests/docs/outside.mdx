@@ -1,0 +1,43 @@
+```js title="server.mjs"
+import { createServer } from "node:http";
+createServer((request, response) => response.end(`asked at ${request.headers.host}`)).listen(process.env.PORT ?? 8787);
+```
+
+```tanda serve="server.mjs"
+// ask http://localhost:8787/
+needs net("localhost:8787")
+```
+
+```text output
+asked at localhost:8787
+```
+
+```tanda serve="server.mjs"
+// allowed
+```
+
+```text output
+--allow-net=localhost:8787
+```
+
+```tanda serve="server.mjs" error=R013
+// stop R013
+```
+
+```text output
+R013 1:1 stopped
+```
+
+```tanda on="another"
+// print never
+needs lib("x")
+```
+
+```tanda branch="sockets"
+// allowed
+needs listen("0")
+```
+
+```text output
+--allow-net=localhost --allow-listen
+```

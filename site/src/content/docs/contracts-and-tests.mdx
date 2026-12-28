@@ -9,7 +9,7 @@ After this page you can make a program stop by itself when its result is wrong, 
 
 `requires` says what a function needs. `ensures` says what it gives back; `result` is the returned value.
 
-```tanda
+```tanda gallery="share"
 fn share(total: Int, people: Int) -> [Int]
   requires people > 0, total >= 0
   ensures result.sum() == total, result.len() == people

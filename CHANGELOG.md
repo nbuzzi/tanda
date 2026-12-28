@@ -5,6 +5,13 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+- A handler of `@get`, `@post` and the others takes what it needs as parameters with types: `fn one(id: Int)` for `/orders/:id`, `page: Int = 1` for `?page=2`, and a struct for the body, as JSON or as a form. What does not fit is answered with 400, and the
+  handler is not called. It may give any value that JSON can hold, None is 404, and `@status(201)` sets the status. Handlers with `HttpRequest` and `HttpResponse` work as before.
+- `@guard("signed_in")` asks a function before a handler, for example whether the visitor may do this.
+- `@page("/", "Title")` has a title, and a page that begins with `el("html", ...)` decides about its whole document and still has actions.
+- A form with `on:submit` works without JavaScript, and a submit button with a name is sent with its form.
+- **Breaking:** an `@action` answers 403 when a browser sends the request from another site. For an address that others may use, write `@post`.
+
 ## 0.3.0
 
 - Annotated HTTP and REST routes, live WebSockets with automatic Ping/Pong, and helpers for CORS, decoded query strings and MIME types.
@@ -63,6 +70,7 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - `tanda undo` also takes back runs that moved or copied a file larger than 1 MB, and, after a crash, what a started program did to files of the run. A folder comes back with its rights.
 - Programs that were started also end when `tanda` is stopped twice or killed, as far as the system can do it. SPEC section 6 says how far.
 - After many `save()`, the output has one line for a file that was moved and changed in between.
+- A playground on the website, `/playground/`: the language runs in the browser, with files that are only in the page, plans, tests, repairs and a link that has the whole project. The complete programs of the documentation open there with "Try it".
 - `x.y += z` and `m[k] = v` keep to the limits for one text and one list, like `x += z` and `m.insert(k, v)`. Before, `loop { r.a += r.a }` took all memory.
 - A constant keeps to limits too: 256 levels, and a million values. Before, a chain of constants could hold Json data that ended the process, or keep the checker busy without end.
 - `--seconds` also ends one operation that takes long, such as `==` of large lists inside of lists, a sort of long texts, or work on Json data whose parts are shared, and loops in which everything fails. It holds for writing the value of the program too.

@@ -2,6 +2,8 @@
 title: Questions
 description: Short answers to what people ask first.
 ---
+import Features from "../../components/Features.astro";
+import State from "../../components/State.astro";
 
 After this page you know the state of the project, and where to read more.
 
@@ -20,7 +22,7 @@ results, whatever they are.
 
 ## Is it fast?
 
-Programs run on an interpreter, so for heavy computing use another language. There is a comparison with Python, Node.js and Rust; the [benchmarks](/benchmarks/#speed) page has its results, or says that there are none yet.
+It depends on the work. Today an interpreter runs the programs: in some jobs it is faster than Python and Node.js, in others slower, and next to Rust it is slower nearly everywhere, often many times. The [benchmarks](/benchmarks/#speed) show each program. Native code: <State of="native" lang="en" />.
 
 ## Why not just Python?
 
@@ -38,6 +40,18 @@ It gets a short guide with the tool, the syntax is close to that of languages it
 ## Which agents work with it?
 
 Any client for the Model Context Protocol that can start a server over stdio. [Connect your agent](/agents/) has the lines for Claude Code and Codex.
+
+## Can I make an app, a server or a game with it?
+
+Small ones, yes. A server for [an API](/web-api/) or [pages](/ssr/) is one file, and answers one request after the other. For apps and games this is the state:
+
+<Features lang="en" only={["server", "ssr", "windows", "three"]} />
+
+See also [Apps for Windows and Linux](/desktop-apps/) and [Games](/games/).
+
+## Which editor can I use?
+
+Today the [playground](/playground/). There is also an [IDE](/ide/) <State of="ide" lang="en" brackets /> and an extension for [VS Code](/vscode/) <State of="vscode" lang="en" brackets />.<When closed> They cannot be downloaded yet.</When>
 
 ## Is it safe to let an agent run it?
 
@@ -63,7 +77,7 @@ It is another language, with files of its own that end in `.tanda`. It borrows a
 ## Is it related to Rattle, or to Anthropic?
 
 No. Tanda is an independent project and is not related to Anthropic. [Rattle](https://github.com/anthropics/rattle) is a language by Anthropic, published as a research preview, in which systems
-code is written together with machine-checked proofs and compiled to executables for x86-64 Linux. Tanda proves nothing and makes no executables: it runs short programs that change files. They share syntax that looks like Rust, and the words
+code is written together with machine-checked proofs and compiled to executables for x86-64 Linux. Tanda proves nothing: it runs short programs that change files. They share syntax that looks like Rust, and the words
 `requires` and `ensures`, which mean a proof there and a check here.
 
 ## Can I add my own functions or libraries?
@@ -72,12 +86,19 @@ Not from outside: there are no packages. Within a program you write functions. A
 
 ## Does it work on Windows?
 
-The source has the parts for Windows, macOS and Linux. The examples of this documentation were run on Linux. If something does not work on your system, [open an issue](https://github.com/nbuzzi/tanda/issues).
+Yes, and on Linux. The programs of these pages are run on both. On macOS nobody has used it yet. <When open>If something does not work on your system, [open an issue](https://github.com/nbuzzi/tanda/issues).</When>
 
+<When open>
 ## How do I report a problem?
 
 Open an issue in the [repository](https://github.com/nbuzzi/tanda/issues), with the program, what came out and what you expected. Leave out private data.
+</When>
+<When closed>
+## Where can I download it?
+
+Nowhere yet. The [playground](/playground/) runs the language in your browser, and [Install](/install/) says when that changes.
+</When>
 
 ## What does it cost?
 
-Nothing. It is under the MIT license.
+<When open>Nothing. It is under the MIT license.</When><When closed>The playground costs nothing. The command is to come out under the MIT license, and will cost nothing either.</When>

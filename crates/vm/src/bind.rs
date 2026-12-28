@@ -1,0 +1,210 @@
+//! Between a request and a route handler: its arguments come from the path, the query and the body, and what it gives becomes the answer.
+use crate::code::CompiledRoute;
+use crate::web::extract_http_response;
+use std::sync::Arc;
+use tanda_core::hir::{RouteFrom, RouteGives, RouteWrap};
+use tanda_core::types::Shape;
+use tanda_core::value::{Key, Map, Record};
+use tanda_core::{Error, Type, Value};
+use tanda_std::Lib;
+use tanda_web::form::parse_form;
+use tanda_web::request::Request;
+use tanda_web::response::Response;
+
+/// What a visitor did wrong, with its status
+pub(crate) type Refused = (u16, String);
+
+fn call(name: &str, args: &[Value], types: &[Type]) -> Result<Value, Error> {
+    match tanda_std::lookup(name) {
+        Some(Lib::Pure(run)) => run(args, types),
+        _ => Err(Error::new("R004", format!("there is no {name}"))),
+    }
+}
+
+/// The arguments of the handler, in the order of its parameters.
+pub(crate) fn arguments(
+    route: &CompiledRoute,
+    request: &Request,
+    path: &[(String, String)],
+    whole: impl Fn() -> Value,
+) -> Result<Vec<Value>, Refused> {
+    let mut out = Vec::with_capacity(route.params.len());
+    for param in &route.params {
+        let bad = |why: String| (400, format!("{}: {why}", param.name));
+        out.push(match param.from {
+            RouteFrom::Request => whole(),
+            RouteFrom::Path => {
+                let text = path.iter().find(|(name, _)| *name == param.name).map_or("", |(_, text)| text);
+                read(text, &param.ty).map_err(bad)?
+            }
+            RouteFrom::Query => {
+                let sent = request.query.iter().rev().find(|(name, _)| *name == param.name).map(|(_, text)| Value::str(text));
+                match (sent, &param.default) {
+                    (None, Some(value)) => value.clone(),
+                    (None, None) if !matches!(param.ty, Type::Option(_)) => {
+                        return Err(bad(format!("the address has to say it, as in ?{}=value", param.name)))
+                    }
+                    (sent, _) => field(sent.as_slice(), &param.ty).map_err(bad)?,
+                }
+            }
+            RouteFrom::Body => body(route, request, &param.ty)?,
+        });
+    }
+    Ok(out)
+}
+
+/// The body as this type. JSON is read as strictly as everywhere. The fields of a form, and what a click on a page sends, are all texts,
+/// so there `"3"` is an Int where an Int is expected.
+fn body(route: &CompiledRoute, request: &Request, ty: &Type) -> Result<Value, Refused> {
+    let kind = kind(request);
+    if kind == "application/x-www-form-urlencoded" {
+        let pairs = parse_form(&request.body).map_err(|e| (400, e.to_string()))?;
+        return fields(&pairs.into_iter().map(|(name, text)| (name, Value::str(text))).collect::<Vec<_>>(), ty).map_err(|why| (400, why));
+    }
+    // A page of another site can send other kinds without asking first.
+    if !(kind.is_empty() || kind == "application/json" || kind.ends_with("+json")) {
+        return Err((415, format!("the body is {kind}, and has to be application/json or a form")));
+    }
+    let text = std::str::from_utf8(&request.body).map_err(|_| (400, "the body is not UTF-8".to_string()))?;
+    if text.trim().is_empty() && route.wrap != RouteWrap::Action {
+        return Err((400, "the body is empty, and has to be JSON".into()));
+    }
+    if route.wrap == RouteWrap::Action {
+        let text = if text.trim().is_empty() { "{}" } else { text };
+        if let Value::Map(map) = call("str.json", &[Value::str(text)], &[Type::Json]).map_err(|e| (400, e.msg))? {
+            let pairs: Vec<(String, Value)> = map.iter().map(|(name, value)| (tanda_std::text(&name.0), value.clone())).collect();
+            return fields(&pairs, ty).map_err(|why| (400, why));
+        }
+    }
+    call("str.json", &[Value::str(text)], std::slice::from_ref(ty)).map_err(|e| (400, e.msg))
+}
+
+/// The `Content-Type` without what follows it, in small letters
+pub(crate) fn kind(request: &Request) -> String {
+    let kind = request.headers.get("content-type").unwrap_or("");
+    kind.split(';').next().unwrap_or("").trim().to_ascii_lowercase()
+}
+
+fn read(text: &str, ty: &Type) -> Result<Value, String> {
+    let number = |name| call(name, &[Value::str(text)], &[]).map_err(|e| e.msg);
+    match ty {
+        Type::Int => number("str.int"),
+        Type::Float => number("str.float"),
+        // A checkbox sends "on".
+        Type::Bool => match text {
+            "true" | "on" | "1" => Ok(Value::Bool(true)),
+            "false" | "off" | "0" => Ok(Value::Bool(false)),
+            _ => Err(format!("{text:?} is not true or false")),
+        },
+        _ => Ok(Value::str(text)),
+    }
+}
+
+/// One field from what was sent under its name.
+fn field(sent: &[Value], ty: &Type) -> Result<Value, String> {
+    let last = sent.last();
+    match (ty, last) {
+        // An empty field of a form is a number that nobody wrote.
+        (Type::Option(inner), Some(Value::Str(text))) if text.trim().is_empty() && **inner != Type::Str => Ok(Value::None),
+        (Type::Option(_), None | Some(Value::Null)) => Ok(Value::None),
+        (Type::Option(inner), _) => field(sent, inner).map(Value::some),
+        (Type::List(inner), _) if !matches!(last, Some(Value::List(_))) => {
+            let all: Result<Vec<Value>, String> = sent.iter().map(|value| field(std::slice::from_ref(value), inner)).collect();
+            all.map(Value::list)
+        }
+        // A checkbox that is not marked sends nothing.
+        (Type::Bool, None) => Ok(Value::Bool(false)),
+        (_, None) => Err("it is missing".into()),
+        (Type::Str | Type::Int | Type::Float | Type::Bool, Some(Value::Str(text))) => read(text, ty),
+        (_, Some(value)) => call("json.to", std::slice::from_ref(value), std::slice::from_ref(ty)).map_err(|e| e.msg),
+    }
+}
+
+fn fields(pairs: &[(String, Value)], ty: &Type) -> Result<Value, String> {
+    let Type::Record(shape) = ty else {
+        let mut map = Map::default();
+        for (name, value) in pairs {
+            map.insert(Key(Value::str(name)), value.clone());
+        }
+        let all = Value::Map(Arc::new(map));
+        return call("json.to", &[all], std::slice::from_ref(ty)).map_err(|e| e.msg);
+    };
+    let Shape { name, fields } = &**shape;
+    let mut values = Vec::with_capacity(fields.len());
+    for (name, ty) in fields {
+        let sent: Vec<Value> = pairs.iter().filter(|(n, _)| **n == **name).map(|(_, value)| value.clone()).collect();
+        values.push(field(&sent, ty).map_err(|why| format!("{name}: {why}"))?);
+    }
+    let names: Arc<[Arc<str>]> = fields.iter().map(|(name, _)| name.clone()).collect();
+    Ok(Value::Record(Arc::new(Record { name: name.clone(), names, fields: values })))
+}
+
+/// What the handler gave, as an answer.
+pub(crate) fn answer(route: &CompiledRoute, request: &Request, value: &Value) -> Result<Response, String> {
+    let status = |usual| route.status.unwrap_or(usual);
+    match route.gives {
+        RouteGives::Response => extract_http_response(value),
+        RouteGives::Nothing => Ok(Response::new(status(204))),
+        RouteGives::Data => match value {
+            Value::None => Ok(refusal(404, "not found")),
+            value => {
+                let Value::Str(text) = call("to_json", std::slice::from_ref(value), &[]).map_err(|e| e.msg)? else {
+                    return Err("to_json gave no text".into());
+                };
+                Ok(Response::json(status(200), text.as_bytes().to_vec()))
+            }
+        },
+        RouteGives::Html => {
+            let html = if route.wrap == RouteWrap::Page {
+                let title = match (&route.title, route.path.trim_matches('/')) {
+                    (Some(title), _) => title,
+                    (None, "") => "Tanda App",
+                    (None, path) => path,
+                };
+                tanda_std::ssr::render_page_html(title, value)
+            } else if from_script(request) || kind(request) != "application/x-www-form-urlencoded" {
+                tanda_std::ssr::render_node(value)
+            } else {
+                // A form without JavaScript: the browser loads the page again, which shows what has changed.
+                return Response::new(303).with("Location", &back(request)).map_err(|e| e.to_string());
+            };
+            let mut response = Response::new(status(200)).with("Content-Type", "text/html; charset=utf-8").map_err(|e| e.to_string())?;
+            response.body = html.map_err(|e| e.msg)?.into_bytes();
+            Ok(response)
+        }
+    }
+}
+
+pub(crate) fn refusal(status: u16, why: &str) -> Response {
+    let mut map = Map::default();
+    map.insert(Key(Value::str("error")), Value::str(why));
+    let text = match call("to_json", &[Value::Map(Arc::new(map))], &[]) {
+        Ok(Value::Str(text)) => text.as_bytes().to_vec(),
+        _ => b"{}".to_vec(),
+    };
+    Response::json(status, text)
+}
+
+/// Did the script of `http_page` send it?
+fn from_script(request: &Request) -> bool {
+    request.headers.get("x-tanda-action").is_some()
+}
+
+/// The page that a form was on, when it is one of this server. Never the address of another site.
+fn back(request: &Request) -> String {
+    let page = request.headers.get("referer").and_then(|from| {
+        let (host, path) = from.split_once("://")?.1.split_once('/')?;
+        (Some(host) == request.headers.get("host")).then(|| format!("/{}", path.split('#').next().unwrap_or("").trim_start_matches('/')))
+    });
+    page.unwrap_or_else(|| "/".into())
+}
+
+/// A page of another site can send a form here, with what the browser of the visitor adds by itself. An `@action` does not take that.
+pub(crate) fn foreign(request: &Request) -> bool {
+    match request.headers.get("sec-fetch-site") {
+        Some(from) => from == "cross-site",
+        None => {
+            request.headers.get("origin").is_some_and(|from| from.split_once("://").map(|(_, host)| host) != request.headers.get("host"))
+        }
+    }
+}

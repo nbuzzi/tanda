@@ -1,37 +1,30 @@
 // The order of the pages. The sidebar, llms.txt and llms-full.txt all come from here.
 import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 export const groups = [
-  { label: "Start", es: "Empezar", pages: ["index", "install", "first-program", "why", "agents"] },
+  { label: "Start", es: "Empezar", pages: ["index", "why", "compare", "install", "first-program", "agents"] },
+  { label: "Build", es: "Qué hacer", pages: ["tools", "apis", "web-api", "ssr", "desktop-apps", "games", "examples"] },
+  { label: "Tools", es: "Herramientas", pages: ["playground", "ide", "vscode", "command", "mcp"] },
   {
     label: "Guide",
     es: "Guía",
     pages: ["tour", "types", "functions", "errors", "files", "programs-and-network", "windows", "data", "contracts-and-tests", "cookbook", "from-python", "from-rust"],
   },
-  {
-    label: "Reference",
-    es: "Referencia",
-    pages: ["syntax", "type-system", "effects", "builtins", "output", "command", "mcp", "error-codes", "limits", "grammar"],
-  },
-  { label: "Project", es: "Proyecto", pages: ["benchmarks", "design", "status", "faq"] },
+  { label: "Reference", es: "Referencia", pages: ["syntax", "type-system", "effects", "builtins", "output", "error-codes", "limits", "grammar"] },
+  { label: "Project", es: "Proyecto", pages: ["benchmarks", "design", "status", "roadmap", "faq"] },
 ];
 
-const docs = new URL("./content/docs/", import.meta.url);
+// From the folder of the site and not from this file, which the build puts somewhere else.
+const docs = pathToFileURL(join(process.cwd(), "src/content/docs/"));
 export const file = (page, lang = "en") =>
   ["mdx", "md"].map((ext) => new URL(`${lang === "en" ? "" : `${lang}/`}${page}.${ext}`, docs)).find((url) => existsSync(url));
 
-/** For Starlight. A page that nobody has written yet is left out, with a warning. */
+/** For Starlight. A page that nobody has written yet is left out, and so is a group without pages. */
 export function sidebar() {
-  return groups.map(({ label, es, pages }) => ({
-    label,
-    translations: { es },
-    items: pages.flatMap((page) => {
-      if (page === "index") return [];
-      if (!file(page)) {
-        console.warn(`[sidebar] ${page} is not written yet`);
-        return [];
-      }
-      return [{ slug: page }];
-    }),
-  }));
+  return groups.flatMap(({ label, es, pages }) => {
+    const items = pages.filter((page) => page !== "index" && file(page)).map((slug) => ({ slug }));
+    return items.length ? [{ label, translations: { es }, items }] : [];
+  });
 }

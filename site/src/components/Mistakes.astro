@@ -22,10 +22,10 @@ const { labels, legend, tally, note } = Astro.props;
     }
   </fieldset>
   <div class="cases"><slot /></div>
-  <dl class="tally not-content">
-    {tally.map((what) => <div><dt>{what}</dt><dd>0</dd></div>)}
+  <div class="tally not-content">
+    <dl>{tally.map((what) => <div><dt>{what}</dt><dd>0</dd></div>)}</dl>
     <p>{note}</p>
-  </dl>
+  </div>
 </div>
 
 <style is:global>
@@ -129,6 +129,9 @@ const { labels, legend, tally, note } = Astro.props;
   .mistakes .tally {
     margin: 0;
     font-size: 0.9375rem;
+  }
+  .mistakes .tally dl {
+    margin: 0;
   }
   .mistakes .tally div {
     display: flex;

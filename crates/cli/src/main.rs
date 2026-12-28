@@ -6,6 +6,7 @@ mod dap;
 mod fix;
 mod mcp;
 mod output;
+mod report;
 mod run;
 mod tools;
 mod wasm;

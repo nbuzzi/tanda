@@ -2,11 +2,13 @@
 title: Design
 description: The decisions behind the language, the reason for each, and what was given up.
 ---
+import State from "../../components/State.astro";
 
 After this page you know why the language is as it is, and you can judge if you would have decided the same.
 
-The language is made for one situation: an agent writes a program, it runs once, and nobody reads it again. The writer pays for every word that it writes and reads. A mistake
-costs a turn. And the writer cannot look at the screen while the program runs.
+The first decisions were made for one situation: an agent writes a program, it runs once, and nobody reads it again. The writer pays for every word that it writes and reads. A mistake
+costs a turn. And the writer cannot look at the screen while the program runs. Since then the language is growing towards apps, servers and games, for people as well. Where that
+puts a decision in question, it says so below.
 
 None of the reasons below was measured yet. They are what the design expects, and the [benchmark](/benchmarks/) is there to find out.
 
@@ -56,7 +58,7 @@ on.
 **Why.** After a script that stops in the middle, somebody has to find out what it did. That costs turns, and a mistake there does more damage. With all or nothing, the state after an error is known: it is the one
 before.
 
-**Given up.** The changes are kept in memory, so a program cannot write more than fits there. What a started program did cannot be taken back; the message says so, and that is all it can do. When the computer itself fails while the files are
+**Given up.** An app or a server does not end, so it needs a way to save in between; [`save()`](/desktop-apps/#a-program-that-stays-open) is for that <State of="stay" lang="en" brackets />. The changes are kept in memory, so a program cannot write more than fits there. What a started program did cannot be taken back; the message says so, and that is all it can do. When the computer itself fails while the files are
 being written, a journal helps to take the change back, but this is not a database.
 
 ## An error stops the program

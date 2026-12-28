@@ -48,12 +48,12 @@ text ──syntax──> ast ──check──> hir ──vm──> value ──
 
 Native code is being built: [docs/native-status.md](docs/native-status.md) says what is done, who has what, and what is free.
 
-`syntax`, `check`, `vm`, `std` and `host` never call each other except through `core`, with five exceptions: `check` and `vm` use `std`, and `host` uses `ffi`, `window` and `sound`. Only `cli` and `ide` know all of them; `embed` puts together the same without `host`.
+`syntax`, `check`, `vm`, `std` and `host` never call each other except through `core`, with five exceptions: `check` and `vm` use `std`, and `host` uses `ffi`, `window` and `sound`. Only `cli` and `ide` know all of them; `embed`, `wasm` and `playground` put together the same without `host`. `playground` takes some files of `host` and `cli` by their path, so those files use nothing else of their crate.
 The first lines of each source file say what it is for; read them before you search.
 
 ## Build and test
 
-You need stable Rust, Python 3.11 or newer for the benchmarks, and Node (version in `site/.nvmrc`) for the website.
+You need stable Rust, Python 3.11 or newer for the benchmarks, and Node (version in `site/.nvmrc`) for the website. The playground needs `rustup target add wasm32-unknown-unknown` too.
 
 ```sh
 cargo test -p tanda-syntax                          # one part: also -check, -vm, -std, -host, -embed, -lsp, -ide, -core, -cli

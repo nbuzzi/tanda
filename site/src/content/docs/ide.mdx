@@ -1,0 +1,106 @@
+---
+title: IDE
+description: "The IDE of Tanda for Windows and Linux: mistakes while you type, a plan before a program runs, permissions in words, tests, undo and neutral dark and light themes."
+---
+import Shots from "../../components/Shots.astro";
+import State from "../../components/State.astro";
+
+After this page you know what the IDE does, how it asks before a program leaves your project, how to install it once published, and how other tools can embed it.
+
+<When before="ide">
+<p><State of="ide" lang="en" />&ensp;It is on the release branch and cannot be downloaded yet.</p>
+</When>
+
+<Shots lang="en" />
+
+## Look, run, take back
+
+The IDE is made around one idea: you see what a program does to your files before it does it.
+
+1. **Plan** (`Ctrl+Enter`) runs the program without writing. Every file that it would change is listed, with the lines side by side. You can leave files out.
+2. **Run** (`Ctrl+Shift+Enter`) does it, and says which files changed.
+3. **Undo** (`Ctrl+Alt+Z`) takes back the last run, and refuses when somebody has changed those files since.
+
+## It asks in words
+
+- A folder that you open for the first time is not trusted. Until you say so, nothing in it runs.
+- When a program declares that it starts another program, reaches a host or reads a variable, the IDE says exactly that and asks. Your answer counts for this folder only.
+- Strict content policy, no telemetry, and no request to the network that you did not start.
+
+## While you write
+
+- **Neutral Dark & Light** modes, with **Google Fonts** and optional **transparency / glass blur** controls in the toolbar.
+- **Inline ghost text** completions as you type (with optional AI provider configuration).
+- **English by default**, with Spanish support and an instant language switcher in settings.
+- Live mistakes are underlined as you type, with one-click repairs. It runs the same check as `tanda check`.
+- Live type-aware autocomplete, hover help, go to definition, find references, rename, outline, and formatting.
+- Tests inline with a button for each one (`Ctrl+Alt+Enter` for the file), showing the exact values a failed `assert` saw.
+- File tree, tabs, search in all files, built-in terminal, draft recovery, and a command palette (`Ctrl+Shift+P`).
+- Full keyboard navigation.
+
+## With an AI agent
+
+By default it has no model, no account, and no key of its own (inline ghost-text AI is optional). It works with the agent that you already use: one click offers the [MCP server](/mcp/) of Tanda to Claude Code, Codex, Cursor or VS Code, and shows first what it will write into their settings.
+
+## Interactive Debugger
+
+Tanda IDE v3 includes a **breakpoint gutter** and **Debug** toolbar action wired for the interactive debugger over the Debug Adapter Protocol (`tanda dap`): breakpoints, step over, step in, step out, call stack, and local variables, keeping zero overhead on normal runs when debugging is off.
+
+<When open>
+
+## Download and install
+
+Windows x64 IDE packages, standalone Windows/Linux x64 CLIs, the browser runtime `tanda-0.3.0.wasm`, and `SHA256SUMS` for **`v0.3.0`** are published on [GitHub Releases (`v0.3.0`)](https://github.com/nbuzzi/tanda/releases/tag/v0.3.0). The IDE ships with `tanda` and `tanda.wasm` beside it.
+
+| Platform | File | Notes |
+|---|---|---|
+| **Windows installer (x64)** | [tanda-ide-0.3.0-windows-x64-setup.exe](https://github.com/nbuzzi/tanda/releases/download/v0.3.0/tanda-ide-0.3.0-windows-x64-setup.exe) | Per-user install (no admin needed). Includes English and Spanish, bundles `tanda.exe` and `tanda.wasm`, checks for WebView2 (downloads only if missing), and asks whether `.tanda` files should open with Tanda IDE (skipped with `/S`). |
+| **Windows portable (x64)** | [tanda-ide-0.3.0-windows-x64-portable.zip](https://github.com/nbuzzi/tanda/releases/download/v0.3.0/tanda-ide-0.3.0-windows-x64-portable.zip) | Extract anywhere and run `tanda-ide.exe`. The `data` folder beside the executable keeps settings, drafts, trust decisions, and window state portable. |
+| **Standalone CLI (Windows x64)** | [tanda-0.3.0-windows-x64.exe](https://github.com/nbuzzi/tanda/releases/download/v0.3.0/tanda-0.3.0-windows-x64.exe) | Single executable CLI without the desktop app. |
+| **Standalone CLI (Linux x64)** | [tanda-0.3.0-linux-x64](https://github.com/nbuzzi/tanda/releases/download/v0.3.0/tanda-0.3.0-linux-x64) | Single executable CLI for Linux x64 (`chmod +x tanda-0.3.0-linux-x64`). |
+| **Browser runtime (WASM)** | [tanda-0.3.0.wasm](https://github.com/nbuzzi/tanda/releases/download/v0.3.0/tanda-0.3.0.wasm) | WebAssembly runtime (`wasm32-unknown-unknown`) for browser execution. |
+| **Linux AppImage / `.deb` (x64)** | — | Source / upcoming release. |
+
+Packages are currently unsigned, so Windows SmartScreen may show a warning on the first launch.
+
+### Desktop shortcuts and `.tanda` files
+
+- The Windows installer uses the standard per-user NSIS layout with Start Menu and Desktop shortcuts. It asks once whether double-clicking a `.tanda` file should open it in Tanda IDE; saying no leaves your file associations untouched, and silent installs (`/S`) do not prompt or change them.
+- The portable zip makes no registry changes and adds no shortcuts.
+
+### Verify checksums (SHA-256)
+
+Download [SHA256SUMS](https://github.com/nbuzzi/tanda/releases/download/v0.3.0/SHA256SUMS) from the same release and compare before running:
+
+```sh
+# Linux
+sha256sum -c SHA256SUMS --ignore-missing
+```
+
+```powershell
+# Windows (PowerShell)
+Get-FileHash -Algorithm SHA256 .\tanda-ide-0.3.0-windows-x64-setup.exe
+```
+
+Compare the printed hash with the matching line in `SHA256SUMS`.
+
+</When>
+
+## Embed in other tools
+
+The IDE is built so external workspaces and desktop tools can embed the same experience instead of reimplementing it:
+
+- **`tanda lsp`**: speaks the Language Server Protocol over standard input and output for diagnostics, completion, hover, quick fixes, formatting, outline, and rename in any editor.
+- **`tanda ide-server`**: runs the IDE engine (files, drafts, search, plan/run/test/undo, permissions, trust, terminals, and language server relay) over newline-delimited JSON on standard input and output, stopping automatically when the host closes the pipe.
+- The interface module in `editors/ide/ui` mounts into any container via `mount(element, host)` with zero framework lock-in, works under a strict content security policy, and inherits colors and fonts from CSS variables.
+
+## What it does not have yet
+
+- **Linux IDE packages.** `.AppImage` and `.deb` packages are built from source / upcoming release. The standalone Linux x64 CLI is available in the release above.
+- **macOS.** It is built and packaged for Windows and Linux.
+- **Other languages.** Other files open with syntax highlighting only. For a mixed-language project with some Tanda in it, use [VS Code](/vscode/).
+<When before="download">
+- **Published binaries.** Packages are built from source on the release branch and will appear on [Install](/install/) once published.
+</When>
+
+Until then, the [playground](/playground/) has an editor with the same check, in your browser.

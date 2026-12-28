@@ -78,11 +78,16 @@ fn live_rest_api_example() {
 
     let (status, body) = http_request(port, "GET", "/api/users/42", "");
     assert_eq!(status, 200);
-    assert_eq!(serde_json::from_str::<Json>(&body).unwrap(), json!({"id": "42", "name": "user-42"}));
+    assert_eq!(serde_json::from_str::<Json>(&body).unwrap(), json!({"id": 42, "name": "user-42"}));
 
-    let (status, body) = http_request(port, "POST", "/api/users", r#"{"name":"Ada"}"#);
+    let (status, body) = http_request(port, "GET", "/api/users?page=2", "");
+    assert_eq!((status, serde_json::from_str::<Json>(&body).unwrap()[0]["id"].clone()), (200, json!(4)));
+
+    let (status, _) = http_request(port, "POST", "/api/users", r#"{"name":"Ada"}"#);
+    assert_eq!(status, 401);
+    let (status, _, body) = http_request_full(port, "POST", "/api/users", r#"{"name":"Ada"}"#, "Authorization: Bearer demo\r\n");
     assert_eq!(status, 201);
-    assert_eq!(serde_json::from_str::<Json>(&body).unwrap(), json!({"created": true, "user": {"name": "Ada"}}));
+    assert_eq!(serde_json::from_str::<Json>(&body).unwrap(), json!({"id": 1, "name": "Ada"}));
 
     let (status, _) = http_request(port, "GET", "/missing", "");
     assert_eq!(status, 404);
@@ -383,4 +388,127 @@ fn wasm_bundle_command_checks_and_emits_files() {
     assert_eq!(bad_out.code, 2);
     assert!(bad_out.err.contains("C023"), "{}", bad_out.err);
     assert!(!dir.path().join("bad-dist").exists());
+}
+
+/// Starts a server from this text and gives its port.
+fn serve(dir: &Path, code: &str) -> (std::process::Child, u16) {
+    put(dir, "srv.tanda", code);
+    let mut child = command(dir, &["--allow-listen=127.0.0.1:0", "--seconds", "0", "srv.tanda"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let line = BufReader::new(child.stdout.take().unwrap()).lines().next().unwrap().unwrap();
+    let port = line.strip_prefix("listening http://127.0.0.1:").expect(&line).parse().unwrap();
+    (child, port)
+}
+
+/// Sends a body of any kind, with these headers.
+fn sent(port: u16, method: &str, path: &str, headers: &str, body: &str) -> (u16, Vec<(String, String)>, String) {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let length = body.len();
+    write!(
+        stream,
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{headers}Content-Length: {length}\r\nConnection: close\r\n\r\n{body}"
+    )
+    .unwrap();
+    let mut raw = String::new();
+    stream.read_to_string(&mut raw).unwrap();
+    let (head, body) = raw.split_once("\r\n\r\n").unwrap();
+    let status = head.split_whitespace().nth(1).unwrap().parse().unwrap();
+    let headers = head.lines().filter_map(|l| l.split_once(": ").map(|(k, v)| (k.to_ascii_lowercase(), v.to_string()))).collect();
+    (status, headers, body.to_string())
+}
+
+#[test]
+fn handlers_take_and_give_values_with_types() {
+    let dir = project();
+    let code = "\
+needs listen
+struct Order { id: Int, customer: Str }
+struct NewOrder { customer: Str, cents: Option<Int>, gift: Bool }
+fn signed_in(req: HttpRequest) -> Option<HttpResponse> {
+  if req.headers.get(\"authorization\") == Some(\"Bearer demo\") { None } else { Some(http_json(401, {error: \"sign in first\"})) }
+}
+@get(\"/orders\") fn list(customer: Option<Str>, page: Int = 1) -> [Order] { [{id: page, customer: customer.or(\"all\")}] }
+@get(\"/orders/:id\") fn one(id: Int) -> Option<Order> { if id == 1 { Some({id, customer: \"Ana\"}) } else { None } }
+@post(\"/orders\") @status(201) @guard(\"signed_in\") fn add(new: NewOrder) -> NewOrder { new }
+@delete(\"/orders/:id\") @guard(\"signed_in\") fn drop(id: Int) { }
+@get(\"/ratio\") fn ratio(of: Float, exact: Bool) -> Float { if exact { of } else { 0.0 } }
+web_serve(\"127.0.0.1:0\")
+";
+    let (mut child, port) = serve(dir.path(), code);
+    let (json, form, key) =
+        ("Content-Type: application/json\r\n", "Content-Type: application/x-www-form-urlencoded\r\n", "Authorization: Bearer demo\r\n");
+    let ask = |method: &str, path: &str, headers: &str, body: &str| {
+        let (status, _, body) = sent(port, method, path, headers, body);
+        (status, body)
+    };
+    let is = |got: (u16, String), status: u16, body: &str| assert_eq!((got.0, got.1.as_str()), (status, body));
+
+    is(ask("GET", "/orders", "", ""), 200, r#"[{"id":1,"customer":"all"}]"#);
+    is(ask("GET", "/orders?page=3&customer=a%26b", "", ""), 200, r#"[{"id":3,"customer":"a&b"}]"#);
+    is(ask("GET", "/orders?page=x", "", ""), 400, r#"{"error":"page: \"x\" is not a whole number"}"#);
+    is(ask("GET", "/orders/1", "", ""), 200, r#"{"id":1,"customer":"Ana"}"#);
+    is(ask("GET", "/orders/2", "", ""), 404, r#"{"error":"not found"}"#);
+    is(ask("GET", "/orders/x", "", ""), 400, r#"{"error":"id: \"x\" is not a whole number"}"#);
+    is(ask("GET", "/ratio?of=0.5&exact=true", "", ""), 200, "0.5");
+    is(ask("GET", "/ratio?of=0.5", "", ""), 400, r#"{"error":"exact: the address has to say it, as in ?exact=value"}"#);
+
+    // The guard comes before the body is read.
+    is(ask("POST", "/orders", json, "not json"), 401, r#"{"error":"sign in first"}"#);
+    let post = |kind: &str, body: &str| ask("POST", "/orders", &format!("{key}{kind}"), body);
+    is(post(json, r#"{"customer":"Ana","cents":5,"gift":true}"#), 201, r#"{"customer":"Ana","cents":5,"gift":true}"#);
+    is(post(json, r#"{"customer":"Ana","cents":"5","gift":true}"#), 400, r#"{"error":"cents: expected Int, found \"5\""}"#);
+    is(post(json, ""), 400, r#"{"error":"the body is empty, and has to be JSON"}"#);
+    is(post(form, "customer=caf%C3%A9+%26+t%C3%A9&cents=5&gift=on"), 201, r#"{"customer":"café & té","cents":5,"gift":true}"#);
+    is(post(form, "customer=Ana&cents="), 201, r#"{"customer":"Ana","cents":null,"gift":false}"#);
+    is(post(form, "customer=Ana&cents=five"), 400, r#"{"error":"cents: \"five\" is not a whole number"}"#);
+    is(post(form, "cents=5"), 400, r#"{"error":"customer: it is missing"}"#);
+    assert_eq!(post("Content-Type: text/plain\r\n", "{}").0, 415);
+    is(ask("DELETE", "/orders/1", key, ""), 204, "");
+
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+#[test]
+fn actions_work_without_a_script_and_not_from_other_sites() {
+    let dir = project();
+    let code = "\
+needs listen
+struct Added { title: Str, times: Int }
+@page(\"/\", \"My <tasks>\") fn home() -> HtmlNode { el(\"form\", {\"on:submit\": \"/add\"}, []) }
+@page(\"/own\") fn own() -> HtmlNode { el(\"html\", {\"lang\": \"es\"}, [el(\"body\", {:}, [text(\"hola\")])]) }
+@action(\"/add\") fn add(new: Added) -> HtmlNode { text(f\"{new.title} {new.times + 1}\") }
+web_serve(\"127.0.0.1:0\")
+";
+    let (mut child, port) = serve(dir.path(), code);
+    let (_, _, home) = sent(port, "GET", "/", "", "");
+    assert!(home.contains("<title>My &lt;tasks&gt;</title>") && home.contains(" action=\"/add\" method=\"post\">"), "{home}");
+    let (_, _, own) = sent(port, "GET", "/own", "", "");
+    assert!(own.starts_with("<!DOCTYPE html><html lang=\"es\"><body>hola<script>") && own.ends_with("</script></body></html>"), "{own}");
+
+    // What the script sends: every value is a text.
+    let script = "Content-Type: application/json\r\nX-Tanda-Action: 1\r\nSec-Fetch-Site: same-origin\r\n";
+    let (status, _, part) = sent(port, "POST", "/add", script, r#"{"title":"a","times":"3"}"#);
+    assert_eq!((status, part.as_str()), (200, "a 4"));
+
+    // What a browser sends by itself: it is led back to the page.
+    let form = "Content-Type: application/x-www-form-urlencoded\r\n";
+    let to = |headers: &str| {
+        let (status, all, _) = sent(port, "POST", "/add", &format!("{form}{headers}"), "title=a&times=3");
+        (status, header_val(&all, "location").unwrap_or("").to_string())
+    };
+    assert_eq!(to(&format!("Referer: http://127.0.0.1:{port}/own?a=1#b\r\n")), (303, "/own?a=1".into()));
+    assert_eq!(to(&format!("Referer: http://127.0.0.1:{port}//evil.example/x\r\n")), (303, "/evil.example/x".into()));
+    assert_eq!(to("Referer: http://evil.example/x\r\n"), (303, "/".into()));
+    assert_eq!(to(&format!("Origin: http://127.0.0.1:{port}\r\n")).0, 303);
+    assert_eq!(to("Origin: http://evil.example\r\n").0, 403);
+    assert_eq!(to("Origin: null\r\n").0, 403);
+    assert_eq!(to("Sec-Fetch-Site: cross-site\r\n").0, 403);
+
+    let _ = child.kill();
+    let _ = child.wait();
 }
