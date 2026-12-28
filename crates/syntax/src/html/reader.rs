@@ -10,6 +10,8 @@ use tanda_core::{closest, Diag, Span};
 
 /// The text that a view appends to. No program can write this name.
 const OUT: &str = "html.out";
+/// An element or a block takes as much room as this many levels of an expression.
+const LEVEL: usize = 2;
 const LOGIC: &[&str] = &["if", "for", "match", "let", "else", "section", "layout", "view", "use"];
 /// Annotations of functions, which stand before `@view`
 const ATTRS: &[&str] = &["page", "action", "guard", "status", "component", "controller", "get", "post", "put", "patch", "delete", "api"];
@@ -180,7 +182,13 @@ impl<'a> Reader<'a> {
         &self.src[self.at + ahead..self.at + ahead + len]
     }
 
-    pub fn say(&mut self, diag: Diag) {
+    pub fn say(&mut self, mut diag: Diag) {
+        // One byte was marked, which may be the first one of a letter, or behind the end.
+        let mut end = (diag.span.end as usize).min(self.src.len());
+        while !self.src.is_char_boundary(end) {
+            end += 1;
+        }
+        diag.span.end = end as u32;
         if !self.errors.iter().any(|e| e.span.start == diag.span.start) {
             self.errors.push(diag);
         }
@@ -197,14 +205,14 @@ impl<'a> Reader<'a> {
     }
 
     pub fn deeper<T>(&mut self, read: impl FnOnce(&mut Self) -> Read<T>) -> Read<T> {
-        if self.depth + 1 >= MAX_DEPTH || self.errors.len() >= MAX_ERRORS {
-            let msg = format!("this is nested more than {MAX_DEPTH} deep: make a view of its own for a part of it");
+        if self.depth + LEVEL >= MAX_DEPTH || self.errors.len() >= MAX_ERRORS {
+            let msg = format!("this is nested more than {} deep: make a view of its own for a part of it", MAX_DEPTH / LEVEL);
             self.say(Diag::new("P006", Span::new(self.at, self.at + 1), msg));
             return Err(Stop);
         }
-        self.depth += 1;
+        self.depth += LEVEL;
         let out = read(self);
-        self.depth -= 1;
+        self.depth -= LEVEL;
         out
     }
 

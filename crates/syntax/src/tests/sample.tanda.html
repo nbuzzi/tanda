@@ -1,0 +1,41 @@
+@use "page.tanda.html"
+@* A comment with { and @if in it *@
+@page("/shop", "Shop")
+@view shop(items: [Item], who: Option<Str> = None, open: Bool = true)
+@layout page(title: f"Shop of {who.or("nobody")}", active: "shop")
+
+@let total = items.map(|i| i.price).sum();
+<h1 class={["big", if open { "open" } else { "" }]}>Shop &amp; more</h1>
+@if let Some(name) = who {
+  <p>Hello {name}, ana@example.com or @@tanda</p>
+} @else if total > 10 && !items.is_empty() {
+  <p>{total:.2}</p>
+} @else {
+  <p>Nobody</p>
+}
+<ul>
+  @for (n, item) in items.enumerate() {
+    <li id="item-{n}"><a href="/items/{item.id}?from={who}">{item.name}</a> <br/>
+      @match item.state {
+        State::Sold => { <s>sold</s> }
+        State::Left(1 | 2) if open => { few }
+        _ => { <Badge text="{n} left &lt;3" strong/> }
+      }
+    </li>
+  }
+</ul>
+<!-- a { comment } -->
+<Card title="All">
+  <pre>
+    kept   {total}
+  </pre>
+  @section foot { <input value={total} disabled={!open}> }
+</Card>
+<form on:submit="/buy/{total}"><textarea name="note">a < b {who}</textarea></form>
+<script type="application/json" id="data">@{items}</script>
+<style>b { color: @{"red"} }</style>
+<script>if (a < b) { f("}") }</script>
+@section side { <p style="width: {total}px">{"{"}</p> }
+
+@view badge(text: Str, strong: Bool = false)
+<b>{text}</b>

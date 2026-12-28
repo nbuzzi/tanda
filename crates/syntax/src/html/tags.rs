@@ -299,13 +299,14 @@ impl Reader<'_> {
     /// `script` and `style`: the text as it stands, up to the closing tag
     fn raw(&mut self, name: &str, open: usize, tag: &str, kind: &str, sink: &mut Sink) -> Read<()> {
         let end = format!("</{tag}");
-        let lower = self.rest().to_ascii_lowercase();
-        let Some(len) = lower.find(&end) else {
-            return self.stop(Span::new(open, open + 1 + name.len()), format!("<{name}> is not closed, expected </{name}>"));
-        };
-        let stop = self.at + len;
         let data = tag == "script" && (kind.ends_with("json") || matches!(kind, "importmap" | "speculationrules"));
-        while let Some(next) = self.src[self.at..stop].find("@{") {
+        let stop = loop {
+            // Again after each value, because a text in it may have this tag too.
+            let Some(len) = self.rest().to_ascii_lowercase().find(&end) else {
+                return self.stop(Span::new(open, open + 1 + name.len()), format!("<{name}> is not closed, expected </{name}>"));
+            };
+            let stop = self.at + len;
+            let Some(next) = self.src[self.at..stop].find("@{") else { break stop };
             sink.text(&self.src[self.at..self.at + next], self.at);
             self.at += next + 2;
             let begin = self.at - 2;
@@ -319,7 +320,7 @@ impl Reader<'_> {
                     "no value can stand in code: write <script type=\"application/json\" id=\"data\">@{value}</script>, and read it with JSON.parse(document.getElementById(\"data\").textContent)",
                 ),
             }
-        }
+        };
         sink.text(&self.src[self.at..stop], self.at);
         self.at = stop;
         self.closing(End::Tag(name, open)).map(|_| ())

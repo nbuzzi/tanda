@@ -4,6 +4,7 @@ mod habits;
 mod robust;
 mod show;
 mod syntax;
+mod views;
 
 use crate::parse;
 use tanda_core::{ast::*, Diag};
