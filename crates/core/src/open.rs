@@ -36,6 +36,8 @@ pub const KINDS: &[About] = &[
     stays("Image", "image", "A picture to draw into a window, from `picture` or `image`."),
     stays("Playing", "playing", "A sound that was started, from `s.play(1.0)` or `s.play_loop(1.0)`."),
     About { name: "Sound", word: "sound", about: "A sound in memory, from `sound` or `tone`.", data: true },
+    stays("Db", "db", "A database, from `sqlite`, or the transaction that `db.transaction` gives."),
+    stays("Cursor", "cursor", "Rows that come one by one, from `db.cursor`."),
     stays("WebSocket", "ws", "A WebSocket connection, passed to `@ws` handlers."),
 ];
 

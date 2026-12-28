@@ -1,0 +1,15 @@
+[package]
+name = "tanda-db"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tanda-core.workspace = true
+tanda-std.workspace = true
+foldhash = "0.2"
+# SQLite itself, with one version for all systems
+libsqlite3-sys = { version = "0.41", features = ["bundled"] }
+
+[dev-dependencies]
+tempfile = "3"

@@ -154,6 +154,16 @@ pub const ALL: &[Builtin] = &[
     host("gl_show", "(GlWindow) -> Float", Read, "renders and swaps the 3D frame, and gives seconds since the last one"),
     host("gl_key_held", "(GlWindow, Str) -> Bool", Read, "is this key down: \"left\", \"a\", \"space\""),
     host("gl_close", "(GlWindow)", Read, "closes the 3D window"),
+    // Databases. A parameter is `@name` in the SQL, and its value the field with this name. The last argument may be left out.
+    host("sqlite", "(Str) -> Db", Write, "opens a database in a file, and makes it when it is not there; \":memory:\" is one without a file"),
+    host("db.query", "(Db, Str, P) -> [T]", Read, "every row: db.query::<User>(\"select * from users where age > @min\", {min: 18})"),
+    host("db.one", "(Db, Str, P) -> Option<T>", Read, "the only row, or None; more than one is an error"),
+    host("db.run", "(Db, Str, P) -> Int", Read, "changes data and says how many rows; a list of records runs it once for each, all or none"),
+    host("db.many", "(Db, Str, P) -> T", Read, "several statements at once: db.many::<([User], Option<Order>)>(\"select ...; select ...\")"),
+    host("db.cursor", "(Db, Str, P) -> Cursor", Read, "rows one by one with next(), for more than fit in memory"),
+    machine("db.transaction", "(Db, fn(Db) -> T) -> T", "all or nothing: db.transaction(|tx| { tx.run(...); }); an error or Err rolls back"),
+    host("db.limit", "(Db, Float)", Read, "the most seconds that one statement may take"),
+    host("cursor.next", "(Cursor) -> Option<T>", Read, "the next row: while let Some(u) = rows.next::<User>() { }"),
     // Sound. Only starting one takes a declaration. After its end everything with a `Playing` does nothing.
     host("sound.play", "(Sound, Float) -> Playing", Sound, "starts it with this volume, 1.0 as it was recorded, and does not wait"),
     host("sound.play_loop", "(Sound, Float) -> Playing", Sound, "the same, again and again until stop()"),
@@ -478,6 +488,11 @@ pub const SAME: &[(&str, &str)] = &[
     ("bitor", "bit_or"),
     ("bitxor", "bit_xor"),
 ];
+
+/// Is the last argument of this builtin one that may be left out, as the parameters of SQL that has none?
+pub fn may_lack_last(name: &str) -> bool {
+    matches!(name, "db.query" | "db.one" | "db.run" | "db.many" | "db.cursor")
+}
 
 /// Methods of Rust that do nothing here, because values are copied when needed: `xs.iter().map(f).collect()` is `xs.map(f)`.
 pub const NOTHING: &[&str] =

@@ -1,0 +1,134 @@
+=== rows are models
+struct User { id: Int, name: Str, email: Option<Str> }
+let db = sqlite(":memory:");
+db.run("create table users (id integer primary key, name text not null, email text)");
+let users = [{name: "Ana", email: Some("ana@example.com")}, {name: "Beto", email: None}];
+print(db.run("insert into users (name, email) values (@name, @email)", users));
+let one: Option<User> = db.one("select * from users where id = @id", 2);
+print(one?.name);
+db.query::<User>("select * from users where name in @names order by id desc", ["Ana", "Beto"])
+--- 0
+2
+Beto
+id	name	email
+2	Beto	
+1	Ana	ana@example.com
+
+=== a transaction takes everything back, and gives its value
+let db = sqlite(":memory:");
+db.run("create table accounts (id integer primary key, balance integer check (balance >= 0)); insert into accounts values (1, 100), (2, 0)");
+fn move(db: Db, n: Int) -> Int {
+  db.transaction(|tx| {
+    tx.run("update accounts set balance = balance + @n where id = 2", n);
+    tx.run("update accounts set balance = balance - @n where id = 1", n);
+    tx.one::<Int>("select balance from accounts where id = 1")?
+  })
+}
+print(move(db, 30));
+print(try { move(db, 80) });
+let gives: Result<Int, Str> = db.transaction(|tx| { tx.run("delete from accounts"); Err("not today") });
+print(gives);
+db.query::<(Int, Int)>("select * from accounts")
+--- 0
+70
+{"Err":"CHECK constraint failed: balance >= 0"}
+{"Err":"not today"}
+[[1,70],[2,30]]
+
+=== a return and a ? end only the function of the transaction
+let db = sqlite(":memory:");
+db.run("create table t (a integer)");
+fn add(db: Db, x: Option<Int>) -> Option<Int> {
+  db.transaction(|tx| { tx.run("insert into t values (1)"); let y = x?; if y > 5 { return Some(5); } Some(y) })
+}
+print([add(db, None), add(db, Some(3)), add(db, Some(9))]);
+let r = try { db.transaction(|a| a.transaction(|b| { b.run("insert into t values (7)"); 1 / 0 })) };
+print(r);
+db.one::<Int>("select count(*) from t")
+--- 0
+[null,3,5]
+{"Err":"1 / 0: division by zero"}
+3
+
+=== rows one by one
+let db = sqlite(":memory:");
+let rows = db.cursor("with recursive a(x) as (select 1 union all select x + 1 from a where x < @n) select x from a", 5);
+let mut sum = 0;
+while let Some(x) = rows.next::<Int>() { sum += x; }
+sum
+--- 0
+15
+
+=== R015 what a database refuses
+let db = sqlite(":memory:");
+db.query("select * form users")
+--- 1
+R015 2:1 near "form": syntax error
+db.query("select * form users")
+
+=== R015 one is the only one
+let db = sqlite(":memory:");
+db.one::<Int>("select 1 union select 2")
+--- 1
+R015 2:1 the SQL gives more than one row, and one takes the only one: add "limit 1", or use db.query
+db.one::<Int>("select 1 union select 2")
+
+=== R003 a field without a column
+struct User { id: Int, nick: Option<Str> }
+sqlite(":memory:").query::<User>("select 1 as id, 'x' as name")
+--- 1
+R003 2:1 no column "nick" in {id, name}
+sqlite(":memory:").query::<User>("select 1 as id, 'x' as name")
+
+=== R004 null is only for an Option
+sqlite(":memory:").query::<{name: Str}>("select null as name")
+--- 1
+R004 1:1 row 1, name: expected Str, found null: what may be missing is Option<Str>
+sqlite(":memory:").query::<{name: Str}>("select null as name")
+
+=== R010 a transaction that is over
+let db = sqlite(":memory:");
+let tx = db.transaction(|tx| tx);
+tx.run("select 1")
+--- 1
+R010 3:1 this Db is closed
+tx.run("select 1")
+
+=== a database stays after an error
+needs write("shop.db")
+let db = sqlite("shop.db");
+db.run("create table t (a); insert into t values (1)");
+fail("later")
+--- 1
+R008 4:1 later
+fail("later")
+already ran: the database shop.db; what it did is not taken back
+
+=== a plan runs on a copy | plan
+needs write("shop.db")
+let db = sqlite("shop.db");
+db.run("create table t (a); insert into t values (1), (2)");
+db.one::<Int>("select count(*) from t")
+--- 0
+shop.db: 2 rows would change
+2
+
+=== a test changes no database | test
+needs write("shop.db")
+test "adds" {
+  let db = sqlite("shop.db");
+  db.run("create table t (a); insert into t values (1)");
+  assert db.one::<Int>("select count(*) from t") == Some(1);
+}
+test "is empty again" {
+  assert sqlite("shop.db").one::<Int>("select count(*) from sqlite_master") == Some(0);
+}
+--- 0
+2 passed, 0 failed
+
+=== a database only counts the steps of a call | --steps 12
+let db = sqlite(":memory:");
+for i in 0..5 { db.transaction(|tx| tx.run("select @i", i)); }
+"done"
+--- 0
+done

@@ -30,9 +30,10 @@ impl fmt::Display for Error {
 /// `R001` number out of range or divided by zero, `R002` index or key that is not there, `R003` field that is not in the data,
 /// `R004` text or data that cannot be read as asked, or is too deep, `R005` assert, `R006` requires, `R007` ensures, `R008` fail() or an empty
 /// Option/Result, `R009` too much work, memory or calls, `R010` file, or something that was closed, `R011` not allowed, `R012` program,
-/// library or window, `R013` network, `R014` edit that does not fit in exactly one place.
+/// library or window, `R013` network, `R014` edit that does not fit in exactly one place, `R015` a statement that
+/// a database refused, or another number of rows than was asked for.
 pub const CODES: &[&str] =
-    &["R001", "R002", "R003", "R004", "R005", "R006", "R007", "R008", "R009", "R010", "R011", "R012", "R013", "R014"];
+    &["R001", "R002", "R003", "R004", "R005", "R006", "R007", "R008", "R009", "R010", "R011", "R012", "R013", "R014", "R015"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Effect {

@@ -68,7 +68,12 @@ fn dotted(prefix: &str, name: &str) -> Option<u16> {
 
 /// The builtin `prefix.name` that takes this many arguments after the receiver, also under a name of another language.
 fn method_of(prefix: &str, name: &str, args: usize) -> Option<u16> {
-    let fits = |name: &str| dotted(prefix, name).filter(|id| signature(*id).params.len() == args + 1);
+    let fits = |name: &str| {
+        dotted(prefix, name).filter(|id| {
+            let takes = signature(*id).params.len();
+            takes == args + 1 || takes == args + 2 && builtins::may_lack_last(builtins::ALL[*id as usize].name)
+        })
+    };
     fits(name).or_else(|| builtins::SAME.iter().filter(|(other, _)| *other == name).find_map(|(_, same)| fits(same)))
 }
 
@@ -438,6 +443,10 @@ impl Cx<'_> {
             }
         }
         if let Some(id) = method_of(prefix(&ty), word, args.len()) {
+            let mut args = args;
+            if signature(id).params.len() == args.len() + 2 {
+                args.push(Arg::Done(crate::typing::unit(Span { start: span.end, end: span.end })));
+            }
             return self.call_builtin(id, Some(recv), args, types, hint, span);
         }
         if own.is_none() && args.is_empty() && builtins::NOTHING.contains(&word) {
@@ -729,7 +738,7 @@ impl Cx<'_> {
         }
         let asked = result_letters(&sig.result);
         self.written(b.name, &types, &asked, &letters, &result, span);
-        let reads = matches!(b.name, "str.json" | "str.yaml" | "str.toml" | "str.jsonl" | "json.to" | "str.csv");
+        let reads = of_rows(b.name) || matches!(b.name, "str.json" | "str.yaml" | "str.toml" | "str.jsonl" | "json.to" | "str.csv");
         // Json holds any value, so it says something only about what is read as Json, or about the items of a list.
         let vague = !reads && hint == Some(&Type::Json);
         if let Some(hint) = hint.filter(|_| !vague) {
@@ -772,6 +781,9 @@ impl Cx<'_> {
             self.f.touch.several.extend(calls);
         }
         self.constraints(b.name, &letter, span);
+        if builtins::may_lack_last(b.name) {
+            self.sql(b.name, &args);
+        }
         if let Some((at, word)) = Word::of(b.name) {
             // Any other text is looked at when the program runs.
             if let Some(Expr { kind: ExprKind::Const(Value::Str(text)), span, .. }) = args.get(at) {
@@ -800,7 +812,7 @@ impl Cx<'_> {
             return;
         }
         // In Rust, `sum::<i64>()` and `collect::<Vec<_>>()` name the whole result.
-        if let ([ty], false) = (types, matches!(name, "str.json" | "str.jsonl" | "str.yaml" | "str.toml" | "str.csv" | "json.to")) {
+        if let ([ty], false) = (types, matches!(name, "str.json" | "str.jsonl" | "str.yaml" | "str.toml" | "str.csv" | "json.to") || of_rows(name)) {
             if !self.try_unify(ty, result) {
                 let (ty, result) = (self.full(ty), self.full(result));
                 self.error("C023", span, format!("this gives {result}, not {ty}"));
@@ -814,7 +826,8 @@ impl Cx<'_> {
         for (c, ty) in asked.iter().zip(types) {
             // A row of CSV is never a list, so `csv::<[Row]>()` can only mean `csv::<Row>()`.
             let ty = match (name, self.shallow(ty)) {
-                ("str.csv", Type::List(row)) => *row,
+                ("str.csv" | "db.query" | "db.call", Type::List(row)) => *row,
+                ("db.one" | "cursor.next", Type::Option(row)) => *row,
                 (_, ty) => ty,
             };
             if let Some((_, open)) = letters.iter().find(|(l, _)| l == c) {
@@ -854,10 +867,17 @@ impl Cx<'_> {
             "list.csv" => (Want::Row, 'T'),
             "str.csv" => (Want::ReadRow, 'T'),
             "str.json" | "str.jsonl" | "str.yaml" | "str.toml" | "json.to" => (Want::Read, 'T'),
+            "db.query" | "db.one" | "db.call" | "cursor.next" => (Want::DbRow, 'T'),
+            "db.many" => (Want::DbRows, 'T'),
             _ => return,
         };
         self.want(want.0, &letter(want.1), span);
     }
+}
+
+/// The builtins whose type is that of rows of a database.
+fn of_rows(name: &str) -> bool {
+    matches!(name, "db.query" | "db.one" | "db.many" | "db.call" | "cursor.next")
 }
 
 /// The builtins that write any value as data.
