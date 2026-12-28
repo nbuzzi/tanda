@@ -2,6 +2,7 @@
 title: Mediciones
 description: Qué tan rápido corren los programas en Tanda y cuánta memoria usan, al lado de otros lenguajes. Dónde gana, dónde pierde y por qué. Y qué falta medir.
 ---
+import HttpBenchmark from "../../../components/HttpBenchmark.astro";
 import State from "../../../components/State.astro";
 import Benchmarks from "../../../components/Benchmarks.astro";
 import Speed from "../../../components/Speed.astro";
@@ -11,6 +12,12 @@ Después de esta página sabés qué tan rápido corren los programas en Tanda, 
 
 - [Velocidad](#velocidad): **medida**, en una máquina con Linux y una con Windows. Tanda tiene hoy un intérprete, y un experimento con [código nativo](#código-nativo-en-windows).
 - [Tokens](#tokens): **todavía sin medir.** Que un agente necesite menos es una afirmación, y la prueba está escrita.
+
+## HTTP JSON
+
+<HttpBenchmark lang="es" />
+
+Para repetir la prueba, instalá [Tanda 0.3.0](/es/install/), Express 5.1.0 y FastAPI 0.115.12 con Uvicorn 0.34.2.
 
 ## Velocidad
 

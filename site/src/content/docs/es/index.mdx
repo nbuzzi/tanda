@@ -7,16 +7,16 @@ head:
     content: "Tanda: un lenguaje chico con tipos, verificado antes de ejecutarse"
 hero:
   title: Un lenguaje chico para herramientas, APIs, apps y juegos
-  tagline: Tanda tiene tipos y se escribe rápido, para personas y para agentes de IA. Se verifica todo el programa antes de ejecutarlo, y sus archivos cambian juntos o no cambia ninguno. Las herramientas ya funcionan. Las apps y los juegos están en camino.
+  tagline: Escribí herramientas con tipos, serví APIs y renderizá páginas. Tanda verifica el programa antes de ejecutarlo y te permite revisar los cambios en archivos desde el IDE.
   actions:
-    - text: Probalo ahora
-      link: "#try"
+    - text: Descargar el IDE
+      link: "#get-ide"
       variant: primary
-    - text: Ver el lenguaje
-      link: "/es/tour/"
+    - text: Ver ejemplos web
+      link: "/es/web/"
       variant: secondary
-    - text: Qué funciona hoy
-      link: "/es/status/"
+    - text: Probalo en el navegador
+      link: "#try"
       variant: secondary
 ---
 import Builds from "../../../components/Builds.astro";
@@ -32,6 +32,10 @@ import State from "../../../components/State.astro";
 import Steps from "../../../components/Steps.astro";
 import Try from "../../../components/Try.astro";
 import Versus from "../../../components/Versus.astro";
+
+import Showcase from "../../../components/Showcase.astro";
+
+<Showcase lang="es" />
 
 <Try
   legend="Elegí un programa"
