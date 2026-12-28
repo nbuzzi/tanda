@@ -21,8 +21,8 @@ import web;
 struct Greeting { hello: Str }
 
 @get("/hello/:name")
-fn hello(req: HttpRequest) -> HttpResponse {
-  http_json(200, Greeting { hello: req.params["name"] })
+fn hello(name: Str) -> Greeting {
+  Greeting { hello: name }
 }
 
 web_serve(args().first().or("127.0.0.1:8080"))
@@ -51,7 +51,7 @@ Every request and answer of this page was sent to the real program, and is compa
 
 ## A whole API
 
-Orders of a shop: list, look at one, and add. They are kept in a file, and adding asks for a key.
+Orders of a shop: list, look at one, and add. They are kept in a file, and adding asks for a key. The types of the parameters say what a request has to bring:
 
 ```tanda title="orders.tanda" listens
 needs listen, write("orders.json"), env("API_TOKEN")
@@ -64,61 +64,38 @@ fn load() -> [Order] {
   if exists("orders.json") { read("orders.json").json() } else { [] }
 }
 
-fn keep(orders: [Order]) {
-  write("orders.json", orders.to_json_pretty() + "\n");
-  save();
-}
-
-fn problem(status: Int, message: Str) -> HttpResponse {
-  http_json(status, {error: message})
-}
-
-fn signed_in(req: HttpRequest) -> Bool {
-  match env("API_TOKEN") {
-    Some(token) => req.headers.get("authorization") == Some(f"Bearer {token}"),
-    None => false,
+fn signed_in(req: HttpRequest) -> Option<HttpResponse> {
+  let token = env("API_TOKEN").expect("the server has no API_TOKEN");
+  if req.headers.get("authorization") == Some(f"Bearer {token}") {
+    None
+  } else {
+    Some(http_json(401, {error: "sign in first"}))
   }
 }
 
-@api
 @controller("/api/orders")
 @get("/")
-fn list_orders(req: HttpRequest) -> HttpResponse {
-  let orders = load();
-  match req.query.get("customer") {
-    Some(name) => http_json(200, orders.filter(|o| o.customer == name)),
-    None => http_json(200, orders),
-  }
+fn list_orders(customer: Option<Str>, limit: Int = 20) -> [Order] {
+  load().filter(|o| customer.is_none() || customer == Some(o.customer)).take(limit)
 }
 
-@api
 @controller("/api/orders")
 @get("/:id")
-fn one_order(req: HttpRequest) -> HttpResponse {
-  let id = match try { req.params["id"].int() } {
-    Ok(id) => id,
-    Err(_) => return problem(400, "id is a whole number"),
-  };
-  match load().find(|o| o.id == id) {
-    Some(order) => http_json(200, order),
-    None => problem(404, f"there is no order {id}"),
-  }
+fn one_order(id: Int) -> Option<Order> {
+  load().find(|o| o.id == id)
 }
 
-@api
 @controller("/api/orders")
 @post("/")
-fn add_order(req: HttpRequest) -> HttpResponse {
-  if !signed_in(req) { return problem(401, "sign in first"); }
-  let new = match try { req.body.json::<NewOrder>() } {
-    Ok(new) => new,
-    Err(e) => return problem(400, e),
-  };
+@status(201)
+@guard("signed_in")
+fn add_order(new: NewOrder) -> Order {
   let mut orders = load();
   let order = Order { id: orders.len() + 1, customer: new.customer, cents: new.cents };
   orders.push(order);
-  keep(orders);
-  http_json(201, order)
+  write("orders.json", orders.to_json_pretty() + "\n");
+  save();
+  order
 }
 
 web_serve(args().first().or("127.0.0.1:8080"))
@@ -161,7 +138,7 @@ Content-Type: application/json
 {"id":1,"customer":"Ana","cents":1250}
 ```
 
-`json::<NewOrder>()` checks the body against the type, and its message says which field is wrong:
+The body has to fit the type. When it does not, the function is not called, and the answer says which field is wrong:
 
 ```http ask
 POST /api/orders
@@ -178,6 +155,25 @@ Content-Type: application/json
 {"error":"cents: expected Int, found \"900\""}
 ```
 
+A form of a page can send the same. Its fields are texts, so `900` becomes a number here:
+
+```http ask
+POST /api/orders
+Authorization: Bearer demo
+Content-Type: application/x-www-form-urlencoded
+
+customer=Leo+%26+Mia&cents=900
+```
+
+```http answer
+HTTP/1.1 201 Created
+Content-Type: application/json
+
+{"id":2,"customer":"Leo & Mia","cents":900}
+```
+
+`customer` is an `Option`, so a request may leave it out, and `limit` has a value for that case. A value that does not fit is said too:
+
 ```http ask
 GET /api/orders?customer=Ana
 ```
@@ -190,6 +186,19 @@ Content-Type: application/json
 ```
 
 ```http ask
+GET /api/orders?limit=ten
+```
+
+```http answer
+HTTP/1.1 400 Bad Request
+Content-Type: application/json
+
+{"error":"limit: \"ten\" is not a whole number"}
+```
+
+`one_order` gives an `Option`, and None is answered with 404:
+
+```http ask
 GET /api/orders/7
 ```
 
@@ -197,7 +206,7 @@ GET /api/orders/7
 HTTP/1.1 404 Not Found
 Content-Type: application/json
 
-{"error":"there is no order 7"}
+{"error":"not found"}
 ```
 
 What no function answers gets its status by itself: 404 for an unknown path, and 405 with the header `Allow` for another method:
@@ -220,62 +229,79 @@ Method Not Allowed
 | `@get("/path")`, `@post`, `@put`, `@patch`, `@delete`, `@head`, `@options` | `fn` | Answers this method and path. `:id` or `{id}` takes one part of the path, and `{rest...}` all that follows |
 | `@controller("/api/orders")` | `fn` | Stands in front of the path of this function. `@get("/")` under it is `/api/orders` |
 | `@ws("/live")` | `fn` | Talks over a WebSocket |
+| `@guard("signed_in")` | `fn` | Asks this function first, whether the request may go on |
+| `@status(201)` | `fn` | The status of a good answer, instead of 200 |
 | `@api` | `fn`, `struct`, `enum` | A mark for readers and tools. It changes nothing |
 | `@page`, `@action`, `@component` | `fn` | HTML instead of JSON: [Pages from the server](/ssr/) |
 
-A handler takes nothing or an `HttpRequest`, and gives an `HttpResponse`:
+### What a handler takes
 
-| `HttpRequest` | | Made with | `HttpResponse` |
-|---|---|---|---|
-| `method`, `path`, `body` | Texts | `http_json(status, value)` | Any value that JSON can hold |
-| `params` | What `:id` took, by name | `http_text(status, text)` | Plain text |
-| `query` | What stands after `?`, decoded | `http_html(status, html)` | A text with HTML |
-| `headers` | By name, in small letters | `http_response(status, body, headers)` | Everything by hand |
+The checker finds out where each parameter comes from, by its type and its name:
 
-This is checked before the server starts. Two functions with the same route are C011, and a handler that gives something else is C023:
+| Parameter | Comes from |
+|---|---|
+| Has the name of a part of the path, as `id` for `/:id` | The path. Str, Int, Float or Bool |
+| Another Str, Int, Float or Bool, or an `Option` of one | What stands after `?` with this name |
+| A struct, a list or anything else | The body, as JSON or as a form. Only one |
+| `HttpRequest` | Everything by hand: `method`, `path`, `body`, `params`, `query` and `headers`, whose names are in small letters |
+
+### What it gives
+
+| Result | Answer |
+|---|---|
+| Any value that JSON can hold | 200 with JSON, or the number of `@status` |
+| `Option` | None is 404 |
+| Nothing | 204 |
+| `HttpResponse` | What you made with `http_json(status, value)`, `http_text`, `http_html` or `http_response(status, body, headers)` |
+
+This is checked before the server starts. Two functions with the same route are C011, and a slip in a name is C023:
 
 ```tanda error=C023
 import web;
 
-@get("/orders")
-fn orders() -> [Str] {
-  ["Ana", "Leo"]
+@get("/orders/:id")
+fn order(idd: Int) -> Int {
+  idd
 }
 ```
 
 ```text output
-C023 4:4 @get handler orders must return HttpResponse, found [Str]
-fn orders() -> [Str] {
+C023 4:4 @get handler order: no parameter takes "id" of the path /orders/:id: add id: Str or id: Int
+fn order(idd: Int) -> Int {
 ```
+
+### Guards
+
+`@guard("signed_in")` asks a function before the handler, and before the body is read. The function takes the request. None lets it go on, and an answer ends it. Several guards are asked in the order in which they are written.
 
 ## When a handler fails
 
 The server goes on. The request is answered with 500, the terminal shows a line, and changes to files that this handler began are taken back:
 
-```tanda title="half.tanda" listens
+```tanda title="share.tanda" listens
 needs listen
 import web;
 
-@get("/half")
-fn half(req: HttpRequest) -> HttpResponse {
-  http_json(200, {half: req.query["of"].int() / 2})
+@get("/share")
+fn share(of: Int) -> Int {
+  100 / of
 }
 
 web_serve(args().first().or("127.0.0.1:8080"))
 ```
 
 ```http ask
-GET /half?of=ten
+GET /share?of=0
 ```
 
 ```http answer
 HTTP/1.1 500 Internal Server Error
 Content-Type: application/json
 
-{"error":"\"ten\" is not a whole number"}
+{"error":"100 / 0: division by zero"}
 ```
 
-The visitor sees the message of the error. Where that says too much, catch it with `try` and answer with your own words, as `add_order` does above.
+The visitor sees the message of the error. Where that says too much, catch it with `try`, and answer with an `HttpResponse` of your own.
 
 ## Keep what changes
 
@@ -284,33 +310,29 @@ The visitor sees the message of the error. Where that says too much, catch it wi
 
 ## Test it without a network
 
-Handlers are functions, so a test calls them with a request of its own. No port is opened:
+Handlers and guards are functions, so a test calls them with values. No port is opened:
 
 ```tanda title="price.tanda" test
-import web;
+struct Item { name: Str, cents: Int }
+struct Total { items: Int, cents: Int }
 
-struct NewOrder { customer: Str, cents: Int }
-
-@post("/api/orders")
-fn add_order(req: HttpRequest) -> HttpResponse {
-  match try { req.body.json::<NewOrder>() } {
-    Ok(new) => http_json(201, new),
-    Err(e) => http_json(400, {error: e}),
-  }
+fn small(req: HttpRequest) -> Option<HttpResponse> {
+  if req.body.len() < 1000 { None } else { Some(http_text(413, "too much")) }
 }
 
-fn sent(body: Str) -> HttpRequest {
-  HttpRequest { method: "POST", path: "/api/orders", body, query: {:}, headers: {:}, params: {:} }
+@post("/total")
+@guard("small")
+fn total(items: [Item]) -> Total {
+  Total { items: items.len(), cents: items.map(|i| i.cents).sum() }
 }
 
-test "an order is made" {
-  assert add_order(sent("{\"customer\": \"Ana\", \"cents\": 1250}")).status == 201;
+test "adds up the items" {
+  assert total([{name: "Lamp", cents: 1200}, {name: "Stool", cents: 2100}]).cents == 3300;
 }
 
-test "an order without cents is refused" {
-  let answer = add_order(sent("{\"customer\": \"Ana\"}"));
-  assert answer.status == 400;
-  assert answer.body.contains("cents");
+test "a long body is refused" {
+  let req = HttpRequest { method: "POST", path: "/total", body: "x".repeat(1000), query: {:}, headers: {:}, params: {:} };
+  assert small(req).expect("an answer").status == 413;
 }
 ```
 
@@ -372,15 +394,16 @@ The annotations look like the decorators of NestJS, and there is much less behin
 | In NestJS | In Tanda today |
 |---|---|
 | `@Controller()`, `@Get()`, `@Post()` | `@controller`, `@get`, `@post`. The prefix is written on each function, because there are no classes |
-| `@Param()`, `@Query()`, `@Headers()` | `req.params`, `req.query`, `req.headers`: texts, which you convert |
-| `@Body()` with a DTO and `ValidationPipe` | `req.body.json::<NewOrder>()`. It checks fields and types, and has no rules such as "at least 3 letters" |
-| `@HttpCode()`, exceptions | The status in `http_json(201, ...)`. An error that nobody caught is 500 |
-| Guards, interceptors, middleware | Missing. A function that you call at the beginning of a handler does the work of a guard |
+| `@Param()`, `@Query()`, `ParseIntPipe` | Parameters with types: `id: Int`, `page: Int = 1` |
+| `@Body()` with a DTO and `ValidationPipe` | A struct as a parameter. It checks fields and types, and has no rules such as "at least 3 letters" |
+| `@HttpCode()`, `NotFoundException` | `@status(201)`, None of an `Option`, or an `HttpResponse`. An error that nobody caught is 500 |
+| `@UseGuards()` | `@guard("signed_in")` |
+| Interceptors, middleware, filters | Missing |
 | Providers and injection | Missing. A handler calls functions, and [`use`](/functions/) brings them from other files |
 | Modules | Files of the project |
 | WebSocket gateways | `@ws`, for one connection at a time |
 | OpenAPI | Missing |
-| Testing module | `test`, with a request as a value |
+| Testing module | `test`, with values, and no request |
 
 ## What to know before you use it
 

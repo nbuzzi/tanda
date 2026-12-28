@@ -21,8 +21,8 @@ import web;
 struct Greeting { hello: Str }
 
 @get("/hello/:name")
-fn hello(req: HttpRequest) -> HttpResponse {
-  http_json(200, Greeting { hello: req.params["name"] })
+fn hello(name: Str) -> Greeting {
+  Greeting { hello: name }
 }
 
 web_serve(args().first().or("127.0.0.1:8080"))
@@ -51,7 +51,7 @@ Cada pedido y cada respuesta de esta página se mandó al programa real, y se vu
 
 ## Una API entera
 
-Los pedidos de una tienda: listarlos, ver uno y agregar. Se guardan en un archivo, y para agregar hace falta una clave.
+Los pedidos de una tienda: listarlos, ver uno y agregar. Se guardan en un archivo, y para agregar hace falta una clave. Los tipos de los parámetros dicen qué tiene que traer un pedido:
 
 ```tanda title="orders.tanda" listens
 needs listen, write("orders.json"), env("API_TOKEN")
@@ -64,61 +64,38 @@ fn load() -> [Order] {
   if exists("orders.json") { read("orders.json").json() } else { [] }
 }
 
-fn keep(orders: [Order]) {
-  write("orders.json", orders.to_json_pretty() + "\n");
-  save();
-}
-
-fn problem(status: Int, message: Str) -> HttpResponse {
-  http_json(status, {error: message})
-}
-
-fn signed_in(req: HttpRequest) -> Bool {
-  match env("API_TOKEN") {
-    Some(token) => req.headers.get("authorization") == Some(f"Bearer {token}"),
-    None => false,
+fn signed_in(req: HttpRequest) -> Option<HttpResponse> {
+  let token = env("API_TOKEN").expect("the server has no API_TOKEN");
+  if req.headers.get("authorization") == Some(f"Bearer {token}") {
+    None
+  } else {
+    Some(http_json(401, {error: "sign in first"}))
   }
 }
 
-@api
 @controller("/api/orders")
 @get("/")
-fn list_orders(req: HttpRequest) -> HttpResponse {
-  let orders = load();
-  match req.query.get("customer") {
-    Some(name) => http_json(200, orders.filter(|o| o.customer == name)),
-    None => http_json(200, orders),
-  }
+fn list_orders(customer: Option<Str>, limit: Int = 20) -> [Order] {
+  load().filter(|o| customer.is_none() || customer == Some(o.customer)).take(limit)
 }
 
-@api
 @controller("/api/orders")
 @get("/:id")
-fn one_order(req: HttpRequest) -> HttpResponse {
-  let id = match try { req.params["id"].int() } {
-    Ok(id) => id,
-    Err(_) => return problem(400, "id is a whole number"),
-  };
-  match load().find(|o| o.id == id) {
-    Some(order) => http_json(200, order),
-    None => problem(404, f"there is no order {id}"),
-  }
+fn one_order(id: Int) -> Option<Order> {
+  load().find(|o| o.id == id)
 }
 
-@api
 @controller("/api/orders")
 @post("/")
-fn add_order(req: HttpRequest) -> HttpResponse {
-  if !signed_in(req) { return problem(401, "sign in first"); }
-  let new = match try { req.body.json::<NewOrder>() } {
-    Ok(new) => new,
-    Err(e) => return problem(400, e),
-  };
+@status(201)
+@guard("signed_in")
+fn add_order(new: NewOrder) -> Order {
   let mut orders = load();
   let order = Order { id: orders.len() + 1, customer: new.customer, cents: new.cents };
   orders.push(order);
-  keep(orders);
-  http_json(201, order)
+  write("orders.json", orders.to_json_pretty() + "\n");
+  save();
+  order
 }
 
 web_serve(args().first().or("127.0.0.1:8080"))
@@ -161,7 +138,7 @@ Content-Type: application/json
 {"id":1,"customer":"Ana","cents":1250}
 ```
 
-`json::<NewOrder>()` compara el cuerpo con el tipo, y su mensaje dice qué campo está mal:
+El cuerpo tiene que corresponder al tipo. Si no, la función no se llama, y la respuesta dice qué campo está mal:
 
 ```http ask
 POST /api/orders
@@ -178,6 +155,25 @@ Content-Type: application/json
 {"error":"cents: expected Int, found \"900\""}
 ```
 
+El formulario de una página puede mandar lo mismo. Sus campos son textos, así que acá `900` se vuelve un número:
+
+```http ask
+POST /api/orders
+Authorization: Bearer demo
+Content-Type: application/x-www-form-urlencoded
+
+customer=Leo+%26+Mia&cents=900
+```
+
+```http answer
+HTTP/1.1 201 Created
+Content-Type: application/json
+
+{"id":2,"customer":"Leo & Mia","cents":900}
+```
+
+`customer` es un `Option`, así que un pedido lo puede omitir, y `limit` tiene un valor para ese caso. Si un valor no corresponde, también se dice:
+
 ```http ask
 GET /api/orders?customer=Ana
 ```
@@ -190,6 +186,19 @@ Content-Type: application/json
 ```
 
 ```http ask
+GET /api/orders?limit=ten
+```
+
+```http answer
+HTTP/1.1 400 Bad Request
+Content-Type: application/json
+
+{"error":"limit: \"ten\" is not a whole number"}
+```
+
+`one_order` da un `Option`, y None se responde con 404:
+
+```http ask
 GET /api/orders/7
 ```
 
@@ -197,7 +206,7 @@ GET /api/orders/7
 HTTP/1.1 404 Not Found
 Content-Type: application/json
 
-{"error":"there is no order 7"}
+{"error":"not found"}
 ```
 
 Lo que ninguna función responde recibe su estado solo: 404 si no existe la ruta, y 405 con el encabezado `Allow` si es otro método:
@@ -220,62 +229,79 @@ Method Not Allowed
 | `@get("/path")`, `@post`, `@put`, `@patch`, `@delete`, `@head`, `@options` | `fn` | Responde este método y esta ruta. `:id` o `{id}` toma una parte de la ruta, y `{rest...}` todo lo que sigue |
 | `@controller("/api/orders")` | `fn` | Va delante de la ruta de esta función. `@get("/")` debajo de ella es `/api/orders` |
 | `@ws("/live")` | `fn` | Conversa por un WebSocket |
+| `@guard("signed_in")` | `fn` | Le pregunta primero a esta función si el pedido puede seguir |
+| `@status(201)` | `fn` | El estado de una respuesta buena, en lugar de 200 |
 | `@api` | `fn`, `struct`, `enum` | Una marca para quien lee y para herramientas. No cambia nada |
 | `@page`, `@action`, `@component` | `fn` | HTML en lugar de JSON: [Páginas desde el servidor](/es/ssr/) |
 
-Un handler no recibe nada o recibe un `HttpRequest`, y da un `HttpResponse`:
+### Qué recibe un handler
 
-| `HttpRequest` | | Se arma con | `HttpResponse` |
-|---|---|---|---|
-| `method`, `path`, `body` | Textos | `http_json(status, value)` | Cualquier valor que entra en JSON |
-| `params` | Lo que tomó `:id`, por nombre | `http_text(status, text)` | Texto simple |
-| `query` | Lo que va después de `?`, decodificado | `http_html(status, html)` | Un texto con HTML |
-| `headers` | Por nombre, en minúsculas | `http_response(status, body, headers)` | Todo a mano |
+El verificador averigua de dónde viene cada parámetro, por su tipo y su nombre:
 
-Esto se verifica antes de que arranque el servidor. Dos funciones con la misma ruta son C011, y un handler que da otra cosa es C023:
+| Parámetro | Viene de |
+|---|---|
+| Se llama como una parte de la ruta, como `id` para `/:id` | La ruta. Str, Int, Float o Bool |
+| Otro Str, Int, Float o Bool, o un `Option` de uno | Lo que va después de `?` con ese nombre |
+| Un struct, una lista o cualquier otra cosa | El cuerpo, como JSON o como formulario. Uno solo |
+| `HttpRequest` | Todo a mano: `method`, `path`, `body`, `params`, `query` y `headers`, con sus nombres en minúsculas |
+
+### Qué da
+
+| Resultado | Respuesta |
+|---|---|
+| Cualquier valor que entra en JSON | 200 con JSON, o el número de `@status` |
+| `Option` | None es 404 |
+| Nada | 204 |
+| `HttpResponse` | Lo que armaste con `http_json(status, value)`, `http_text`, `http_html` o `http_response(status, body, headers)` |
+
+Esto se verifica antes de que arranque el servidor. Dos funciones con la misma ruta son C011, y un nombre mal escrito es C023:
 
 ```tanda error=C023
 import web;
 
-@get("/orders")
-fn orders() -> [Str] {
-  ["Ana", "Leo"]
+@get("/orders/:id")
+fn order(idd: Int) -> Int {
+  idd
 }
 ```
 
 ```text output
-C023 4:4 @get handler orders must return HttpResponse, found [Str]
-fn orders() -> [Str] {
+C023 4:4 @get handler order: no parameter takes "id" of the path /orders/:id: add id: Str or id: Int
+fn order(idd: Int) -> Int {
 ```
+
+### Guards
+
+`@guard("signed_in")` le pregunta a una función antes del handler, y antes de leer el cuerpo. La función recibe el pedido. Con None sigue, y con una respuesta termina ahí. Varios guards se consultan en el orden en que están escritos.
 
 ## Cuando un handler falla
 
 El servidor sigue. El pedido recibe un 500, la terminal muestra una línea, y los cambios de archivos que ese handler había empezado se deshacen:
 
-```tanda title="half.tanda" listens
+```tanda title="share.tanda" listens
 needs listen
 import web;
 
-@get("/half")
-fn half(req: HttpRequest) -> HttpResponse {
-  http_json(200, {half: req.query["of"].int() / 2})
+@get("/share")
+fn share(of: Int) -> Int {
+  100 / of
 }
 
 web_serve(args().first().or("127.0.0.1:8080"))
 ```
 
 ```http ask
-GET /half?of=ten
+GET /share?of=0
 ```
 
 ```http answer
 HTTP/1.1 500 Internal Server Error
 Content-Type: application/json
 
-{"error":"\"ten\" is not a whole number"}
+{"error":"100 / 0: division by zero"}
 ```
 
-El visitante ve el mensaje del error. Si eso dice demasiado, atrapalo con `try` y respondé con tus palabras, como hace `add_order` más arriba.
+El visitante ve el mensaje del error. Si eso dice demasiado, atrapalo con `try` y respondé con un `HttpResponse` propio.
 
 ## Guardar lo que cambia
 
@@ -284,33 +310,29 @@ El visitante ve el mensaje del error. Si eso dice demasiado, atrapalo con `try` 
 
 ## Probarla sin red
 
-Los handlers son funciones, así que un test los llama con un pedido propio. No se abre ningún puerto:
+Los handlers y los guards son funciones, así que un test los llama con valores. No se abre ningún puerto:
 
 ```tanda title="price.tanda" test
-import web;
+struct Item { name: Str, cents: Int }
+struct Total { items: Int, cents: Int }
 
-struct NewOrder { customer: Str, cents: Int }
-
-@post("/api/orders")
-fn add_order(req: HttpRequest) -> HttpResponse {
-  match try { req.body.json::<NewOrder>() } {
-    Ok(new) => http_json(201, new),
-    Err(e) => http_json(400, {error: e}),
-  }
+fn small(req: HttpRequest) -> Option<HttpResponse> {
+  if req.body.len() < 1000 { None } else { Some(http_text(413, "too much")) }
 }
 
-fn sent(body: Str) -> HttpRequest {
-  HttpRequest { method: "POST", path: "/api/orders", body, query: {:}, headers: {:}, params: {:} }
+@post("/total")
+@guard("small")
+fn total(items: [Item]) -> Total {
+  Total { items: items.len(), cents: items.map(|i| i.cents).sum() }
 }
 
-test "an order is made" {
-  assert add_order(sent("{\"customer\": \"Ana\", \"cents\": 1250}")).status == 201;
+test "adds up the items" {
+  assert total([{name: "Lamp", cents: 1200}, {name: "Stool", cents: 2100}]).cents == 3300;
 }
 
-test "an order without cents is refused" {
-  let answer = add_order(sent("{\"customer\": \"Ana\"}"));
-  assert answer.status == 400;
-  assert answer.body.contains("cents");
+test "a long body is refused" {
+  let req = HttpRequest { method: "POST", path: "/total", body: "x".repeat(1000), query: {:}, headers: {:}, params: {:} };
+  assert small(req).expect("an answer").status == 413;
 }
 ```
 
@@ -372,15 +394,16 @@ Las annotations se parecen a los decoradores de NestJS, y detrás hay mucho meno
 | En NestJS | En Tanda hoy |
 |---|---|
 | `@Controller()`, `@Get()`, `@Post()` | `@controller`, `@get`, `@post`. El prefijo se escribe en cada función, porque no hay clases |
-| `@Param()`, `@Query()`, `@Headers()` | `req.params`, `req.query`, `req.headers`: textos, que convertís vos |
-| `@Body()` con un DTO y `ValidationPipe` | `req.body.json::<NewOrder>()`. Revisa campos y tipos, y no tiene reglas como "al menos 3 letras" |
-| `@HttpCode()`, excepciones | El estado en `http_json(201, ...)`. Un error que nadie atrapó es 500 |
-| Guards, interceptors, middleware | Faltan. Una función que llamás al principio de un handler hace el trabajo de un guard |
+| `@Param()`, `@Query()`, `ParseIntPipe` | Parámetros con tipos: `id: Int`, `page: Int = 1` |
+| `@Body()` con un DTO y `ValidationPipe` | Un struct como parámetro. Revisa campos y tipos, y no tiene reglas como "al menos 3 letras" |
+| `@HttpCode()`, `NotFoundException` | `@status(201)`, None de un `Option`, o un `HttpResponse`. Un error que nadie atrapó es 500 |
+| `@UseGuards()` | `@guard("signed_in")` |
+| Interceptors, middleware, filtros | Faltan |
 | Providers e inyección | Faltan. Un handler llama funciones, y [`use`](/es/functions/) las trae de otros archivos |
 | Módulos | Archivos del proyecto |
 | Gateways de WebSocket | `@ws`, de a una conexión por vez |
 | OpenAPI | Falta |
-| Módulo de testing | `test`, con un pedido como valor |
+| Módulo de testing | `test`, con valores, sin ningún pedido |
 
 ## Lo que conviene saber antes de usarlo
 

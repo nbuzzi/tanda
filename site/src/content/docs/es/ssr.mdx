@@ -87,7 +87,7 @@ note.node.to_json_pretty()
 - Una etiqueta cuyo nombre no es un nombre simple se detiene con R001.
 - `br`, `img`, `input` y las demás que no llevan cierre no lo reciben.
 
-`http_page(title, tree)` hace esto y le pone alrededor el resto de un documento: `<head>`, un estilo chico para claro y oscuro, y un script de unas 60 líneas. Una función con `@page` que da un `HtmlNode` recibe lo mismo, con su ruta como título.
+`http_page(title, tree)` hace esto y le pone alrededor el resto de un documento: `<head>`, un estilo chico para claro y oscuro, y un script de unas 60 líneas. Una función con `@page` que da un `HtmlNode` recibe lo mismo, con el título de `@page("/", "Tasks")`.
 
 ### 4. El navegador la muestra
 
@@ -98,7 +98,7 @@ La respuesta es una página entera. Se puede leer antes de que corra ningún scr
 `"on:click": "/tasks/toggle"` en los atributos pasa a ser `data-tanda-action="/tasks/toggle"`. El script de la página espera clics en esos elementos, y formularios con `on:submit`. Entonces
 
 1. manda un POST a esa dirección, con un JSON de los atributos `data-...` del botón, o de los campos del formulario,
-2. recibe HTML de la función con `@action("/tasks/toggle")`,
+2. recibe HTML de la función con `@action("/tasks/toggle")`. El JSON es su parámetro, un struct, y ahí el texto `"1"` es un Int si el struct lo dice,
 3. y lo pone en el lugar del elemento más cercano alrededor que tiene `data-tanda-island`. `data-tanda-target="#id"` nombra otro lugar.
 
 Todo lo demás de la página queda como está. El mismo componente renderiza la primera página y cada cambio, así que un solo lugar dice cómo se ve una tarea.
@@ -116,7 +116,7 @@ needs listen, write("tasks.json")
 import web;
 
 struct Task { id: Int, title: Str, done: Bool }
-struct Picked { id: Str }
+struct Picked { id: Int }
 struct Added { title: Str }
 
 // The data, for the pages and for the API
@@ -155,16 +155,16 @@ fn task_list(tasks: [Task]) -> HtmlNode {
   ])
 }
 
-@page("/")
-fn home() -> HttpResponse {
-  http_page("Tasks", el("main", {:}, [el("h1", {:}, [text("Tasks")]), task_list(load())]))
+@page("/", "Tasks")
+fn home() -> HtmlNode {
+  el("main", {:}, [el("h1", {:}, [text("Tasks")]), task_list(load())])
 }
 
 // What a click does
 
 @action("/tasks/add")
-fn add(req: HttpRequest) -> HtmlNode {
-  let title = req.body.json::<Added>().title.trim();
+fn add(new: Added) -> HtmlNode {
+  let title = new.title.trim();
   let mut tasks = load();
   if !title.is_empty() {
     tasks.push(Task { id: tasks.len() + 1, title, done: false });
@@ -174,19 +174,17 @@ fn add(req: HttpRequest) -> HtmlNode {
 }
 
 @action("/tasks/toggle")
-fn toggle(req: HttpRequest) -> HtmlNode {
-  let id = req.body.json::<Picked>().id.int();
-  let tasks = load().map(|t| if t.id == id { Task { id, title: t.title, done: !t.done } } else { t });
+fn toggle(picked: Picked) -> HtmlNode {
+  let tasks = load().map(|t| if t.id == picked.id { Task { id: t.id, title: t.title, done: !t.done } } else { t });
   keep(tasks);
   task_list(tasks)
 }
 
 // The same data for other programs
 
-@api
 @get("/api/tasks")
-fn all_tasks() -> HttpResponse {
-  http_json(200, load())
+fn all_tasks() -> [Task] {
+  load()
 }
 
 web_serve(args().first().or("127.0.0.1:8080"))
@@ -222,7 +220,7 @@ Content-Type: application/json
 HTTP/1.1 200 OK
 Content-Type: text/html; charset=utf-8
 
-<section id="tasks" data-tanda-island="tasks" class="card"><h2>1 to do</h2><ul class="list"><li><span>Buy bread</span><button type="button" data-tanda-action="/tasks/toggle" data-tanda-event="click" data-id="1">Done</button></li></ul><form data-tanda-action="/tasks/add" data-tanda-event="submit" class="row"><input type="text" name="title" aria-label="New task"><button type="submit" class="primary">Add</button></form></section>
+<section id="tasks" data-tanda-island="tasks" class="card"><h2>1 to do</h2><ul class="list"><li><span>Buy bread</span><button type="button" data-tanda-action="/tasks/toggle" data-tanda-event="click" data-id="1">Done</button></li></ul><form data-tanda-action="/tasks/add" data-tanda-event="submit" class="row" action="/tasks/add" method="post"><input type="text" name="title" aria-label="New task"><button type="submit" class="primary">Add</button></form></section>
 ```
 
 y para un clic en su botón, otra vez la misma parte:
@@ -241,6 +239,23 @@ Content-Type: text/html; charset=utf-8
 <section id="tasks" data-tanda-island="tasks" class="card"><h2>0 to do</h2><ul class="list"><li><span>✓ Buy bread</span>...
 ```
 
+Un navegador sin JavaScript manda el formulario por su cuenta. No recibe una parte de la página, que no sabría dónde poner, sino el camino de vuelta a la página, y esa ya muestra la tarea nueva:
+
+```http ask
+POST /tasks/add
+Content-Type: application/x-www-form-urlencoded
+Referer: http://127.0.0.1:8080/
+
+title=Call+Leo
+```
+
+```http answer
+HTTP/1.1 303 See Other
+Location: /
+
+
+```
+
 Otro programa pide los datos:
 
 ```http ask
@@ -251,7 +266,7 @@ GET /api/tasks
 HTTP/1.1 200 OK
 Content-Type: application/json
 
-[{"id":1,"title":"Buy bread","done":true}]
+[{"id":1,"title":"Buy bread","done":true},{"id":2,"title":"Call Leo","done":false}]
 ```
 
 ¿Qué es backend acá y qué es frontend?
@@ -292,7 +307,7 @@ test "an empty list says so" {
 
 ## Un documento propio
 
-`http_page` decide sobre el `<head>`. Para tu propio estilo o idioma, renderizá el documento entero con `http_html`:
+La página de `@page` tiene un `<head>` que es igual para todas. Para tu propio estilo o idioma, da el documento entero: si un árbol empieza con `html`, no se le pone nada alrededor.
 
 ```tanda title="own.tanda" listens
 needs listen
@@ -303,16 +318,19 @@ fn style() -> HttpResponse {
   http_response(200, "h1 { color: teal; }", {"Content-Type": mime_type("style.css")})
 }
 
-@get("/")
-fn home() -> HttpResponse {
-  let page = el("html", {"lang": "es"}, [
+fn document(title: Str, content: [HtmlNode]) -> HtmlNode {
+  el("html", {"lang": "es"}, [
     el("head", {:}, [
-      el("title", {:}, [text("Hola")]),
+      el("title", {:}, [text(title)]),
       el("link", {"rel": "stylesheet", "href": "/style.css"}, []),
     ]),
-    el("body", {:}, [el("h1", {:}, [text("Hola")])]),
-  ]);
-  http_html(200, "<!doctype html>" + render_html(page))
+    el("body", {:}, content),
+  ])
+}
+
+@page("/")
+fn home() -> HtmlNode {
+  document("Hola", [el("h1", {:}, [text("Hola")])])
 }
 
 web_serve(args().first().or("127.0.0.1:8080"))
@@ -326,10 +344,10 @@ GET /
 HTTP/1.1 200 OK
 Content-Type: text/html; charset=utf-8
 
-<!doctype html><html lang="es"><head><title>Hola</title><link rel="stylesheet" href="/style.css"></head><body><h1>Hola</h1></body></html>
+<!DOCTYPE html><html lang="es"><head><title>Hola</title><link rel="stylesheet" href="/style.css"></head><body><h1>Hola</h1><script>...
 ```
 
-El script para `on:click` está solo en `http_page`. Un documento propio tiene las acciones que vos conectes.
+Solo se agrega el script para `on:click` y `on:submit`, al final del `<body>`. `document` es una función como cualquier otra, así que todas las páginas de una app la pueden usar: eso es un layout.
 
 ## Componentes que corren en el navegador
 
@@ -379,7 +397,7 @@ La carpeta `out` tiene una página, el programa y el lenguaje como WebAssembly. 
 
 ## Lo que conviene saber antes de usarlo
 
-- **Sin JavaScript las acciones no funcionan.** La página se puede leer. Un formulario manda entonces sus campos en otro formato, y nada en Tanda lo lee todavía.
-- **Una acción no sabe quién pregunta.** No hay sesiones, ni protección contra un formulario de otro sitio que mande al tuyo. No la pongas en internet con acciones que importan sin un control propio.
+- **Sin JavaScript solo funcionan los formularios.** Un botón con `on:click` no hace nada en ese caso. Para lo que tiene que andar siempre, usá un formulario con `on:submit`.
+- **Una acción no sabe quién pregunta.** No hay sesiones. Un formulario de otro sitio que manda al tuyo se rechaza con 403, y todo lo demás que importa necesita un [guard](/es/web-api/#guards) tuyo.
 - **Los textos dentro de `<style>` y `<script>` también se escapan**, y eso los rompe. Dales una dirección propia, como `/style.css` más arriba.
 - Responde un pedido después del otro, como [todo servidor en Tanda](/es/web-api/#lo-que-conviene-saber-antes-de-usarlo).
