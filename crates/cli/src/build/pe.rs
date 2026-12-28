@@ -1,5 +1,6 @@
 //! PE32+, for Windows: finds the sections of a program, adds one, and changes what the header says about the console and the resources.
 use super::image::{put, u16_at, u32_at, up_to, Part, Section, Target};
+use std::cmp::Ordering;
 
 const ENTRY: usize = 40;
 /// Data that is there from the start and can only be read
@@ -59,7 +60,20 @@ impl Exe {
         let head = header(&mut super::image::of_bytes(&image)).ok_or("it is not a program for Windows on x86-64")?;
         let mut exe = Exe { image, head };
         exe.unsign()?;
+        exe.whole()?;
         Ok(exe)
+    }
+
+    /// The last section ends where the file ends. Otherwise the file is a part of one, or it has something that no table names.
+    fn whole(&self) -> Result<(), String> {
+        let table = self.image.get(self.head.table..self.head.table + self.head.count * ENTRY).ok_or("its table of sections is cut")?;
+        let end = |entry: &[u8; ENTRY]| u64::from(u32_at(entry, 16).unwrap_or(0)) + u64::from(u32_at(entry, 20).unwrap_or(0));
+        let end = table.as_chunks::<ENTRY>().0.iter().map(end).max().unwrap_or(0);
+        match end.cmp(&(self.image.len() as u64)) {
+            Ordering::Greater => Err("it is cut: its last section is not whole".into()),
+            Ordering::Less => Err("it has bytes behind its last section".into()),
+            Ordering::Equal => Ok(()),
+        }
     }
 
     fn get(&self, at: usize) -> u32 {
@@ -230,6 +244,16 @@ pub mod tests {
         assert_eq!(image, Exe::open(small(b"mark")).unwrap().finish());
         signed.push(0);
         assert!(Exe::open(signed).is_err());
+    }
+
+    /// A copy that was not finished still has its header. A program made of it would only fail at its user.
+    #[test]
+    fn a_file_that_is_cut_or_longer_is_refused() {
+        let good = small(b"mark");
+        for len in [good.len() - 1, 600, 512] {
+            assert!(Exe::open(good[..len].to_vec()).err().unwrap().contains("it is cut"), "{len}");
+        }
+        assert!(Exe::open([good, vec![0]].concat()).err().unwrap().contains("behind its last section"));
     }
 
     #[test]

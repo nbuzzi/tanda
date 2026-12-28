@@ -16,9 +16,14 @@ pub struct Icon(Vec<([u8; 12], Vec<u8>)>);
 impl Icon {
     pub fn read(bytes: &[u8]) -> Result<Icon, &'static str> {
         const NOT: &str = "it is not an icon in the format ICO";
+        /// Real ones have about ten.
+        const MOST: u16 = 100;
         let count = u16_at(bytes, 4).ok_or(NOT)?;
         if u16_at(bytes, 0) != Some(0) || u16_at(bytes, 2) != Some(1) || count == 0 {
             return Err(NOT);
+        }
+        if count > MOST {
+            return Err("it has more than 100 pictures");
         }
         let mut out = vec![];
         for i in 0..usize::from(count) {
@@ -189,6 +194,16 @@ pub mod tests {
         let mut odd = good.clone();
         put(&mut odd, 38, &[1]);
         assert!(Icon::read(&odd).unwrap_err().contains("neither"));
+        // As many as the table can say, all the same picture
+        let mut many = [0u16, 1, u16::MAX].map(u16::to_le_bytes).concat();
+        let at = 6 + 16 * u32::from(u16::MAX);
+        for _ in 0..u16::MAX {
+            many.extend([[1, 1, 0, 0, 1, 0, 32, 0], [12, 0, 0, 0, 0, 0, 0, 0]].concat());
+            let end = many.len() - 4;
+            put(&mut many, end, &at.to_le_bytes());
+        }
+        many.extend(b"\x89PNG\r\n\x1a\nrest");
+        assert!(Icon::read(&many).unwrap_err().contains("more than"));
     }
 
     /// Goes through the tree as Windows does.

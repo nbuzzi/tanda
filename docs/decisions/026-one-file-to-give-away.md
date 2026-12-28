@@ -21,7 +21,7 @@ an interpreter or a compiler, and no option speaks of it.
   as a false alarm. Nothing is ever done to avoid being found.
 - The runtime has a mark, a section of its own with its version, and one letter that says "runtime" or "program". Building changes that letter. So `tanda` never has to look into its own file, and a built program that cannot read its part says
   that it is damaged. It never acts as `tanda`.
-- Strange input is refused and not repaired: a file without a table of sections, one that is already a built program, one with resources of its own.
+- Strange input is refused and not repaired: a file without a table of sections, one that is cut or has bytes behind its last section, one that is already a built program, one with resources of its own.
 - A signature of the runtime is taken off, because it does not fit the new file.
 
 We write the few structures of PE and ELF ourselves. The crates for it bring much more than two tables, and the native compiler needs its own writer anyway.
