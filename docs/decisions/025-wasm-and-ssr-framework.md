@@ -14,6 +14,7 @@
 - `crates/core/src/types.rs` does not support recursive records (and the checker rejects self-referential structs with `C023`). Therefore `HtmlNode` is defined as a builtin named record backed by `Json`:
   - `struct HtmlNode { node: Json }`
   - This gives full compile-time type safety (components must return `HtmlNode`, `http_page` requires `HtmlNode`) with zero changes to `Type`, `Value`, native lowering, or the secondary checker/interpreter.
+  - **Changed after 0.3.0:** the Json is the finished HTML of the node, as one text. It was a tree of maps before, which nothing ever read again, and making it took most of the time of a page. `el` now says what is wrong with a tag, at its own line, and `HtmlNode { node: "<b>x</b>" }` puts HTML in as it is, as a map with `escaped: true` did before. The numbers are in `bench/ssr`.
 - Pure builtins in `crates/std/src/ssr.rs`:
   - `el(tag: Str, attrs: {Str: Str}, children: [HtmlNode]) -> HtmlNode`
   - `text(content: Str) -> HtmlNode` — escapes `<`, `>`, `&`, `"`, `'` immediately and marks the node as escaped.
@@ -67,7 +68,7 @@
 
 ## Trade-offs and limitations
 
-- `HtmlNode` stores its virtual tree inside `Json`; deeply dynamic attribute maps are validated at render time rather than statically checked against an HTML schema.
+- `HtmlNode` holds text and no tree, so a program cannot change a node after it was made; deeply dynamic attribute maps are validated when the node is made rather than statically checked against an HTML schema.
 - `tanda-wasm` compiles and executes the Tanda source at call time inside WASM (no separate precompiled bytecode bundle yet).
 - On `wasm32-unknown-unknown`, `now()` returns `0` because the standard library has no system clock without WASI or JS imports; wall-clock limits are replaced by deterministic step limits.
 - Client-side hydration re-renders the mounted container via `innerHTML` rather than performing a fine-grained DOM diff.

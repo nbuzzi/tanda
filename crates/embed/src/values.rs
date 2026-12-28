@@ -393,6 +393,9 @@ impl Host for Checked<'_> {
     fn print(&self, line: &str) {
         self.host.print(line)
     }
+    fn wait_any(&self, open: &[Value], longest: std::time::Duration) {
+        self.host.wait_any(open, longest);
+    }
     fn going(&self) -> Result<(), Error> {
         self.host.going()
     }
