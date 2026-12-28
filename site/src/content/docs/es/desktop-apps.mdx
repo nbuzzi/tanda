@@ -11,7 +11,7 @@ Después de esta página podés escribir un programa que usa las funciones de Wi
 
 <Features lang="es" only={["extern", "stay", "windows", "build", "sound"]} />
 
-En pocas palabras: **una herramienta que pregunta algo en una ventana del sistema ya funciona. Una aplicación con su propia ventana, todavía no.**
+En pocas palabras: **una herramienta que pregunta algo en una ventana del sistema ya funciona. También una ventana que dibuja tu programa. Los botones y los campos, todavía no.**
 
 ## Preguntar en una ventana de Windows
 
@@ -186,17 +186,9 @@ A library can do everything that you can.
 
 ## Una ventana propia
 
-<When before="windows">
-<p><State of="windows" lang="es" />&ensp;Todavía ningún programa la puede usar.</p>
-</When>
+`window("Nombre", 480, 270)` abre una ventana en Windows y en Linux, con teclado, mouse, texto, formas e imágenes en 2D. Usa el sistema directamente, así que no hay que instalar nada y una aplicación no lleva un navegador adentro. [La primera ventana](/es/games/#la-primera-ventana) es un programa para empezar.
 
-La parte que abre ventanas en Windows y en Linux está escrita, con teclado, mouse, texto, formas e imágenes en 2D. Usa el sistema directamente, así que no hay que instalar nada y una aplicación no lleva un navegador adentro. Lo que falta antes de que puedas escribir un programa así:
-
-- Tiene que funcionar en pantallas reales de los dos sistemas.
-- El lenguaje tiene que recibir sus funciones: abrir, dibujar, preguntar por teclas, mostrar.
-- No hay botones, campos ni listas. Al principio, un programa dibuja todo él mismo.
-
-Va a haber un ejemplo acá en cuanto uno funcione, y no antes. La [hoja de ruta](/es/roadmap/) tiene el orden, y [Juegos](/es/games/) sigue con el dibujo.
+Todavía no hay botones, campos ni listas: un programa dibuja todo él mismo, y mira dónde está el mouse. La [hoja de ruta](/es/roadmap/) tiene el orden.
 
 ## Qué usar hasta entonces
 

@@ -1,0 +1,29 @@
+---
+// The whole source of a game in examples/games, closed until somebody wants to read it. The file is the one that the tests of the
+// language check, so what the page shows is what runs.
+import { Code } from "@astrojs/starlight/components";
+import { gameSource, gameWords } from "../lib/games.mjs";
+interface Props {
+  /** The name of the file, without its ending */
+  name: string;
+  lang: "en" | "es";
+}
+const { name, lang } = Astro.props;
+const code = gameSource(name);
+const words = gameWords[lang];
+---
+
+<details class="game">
+  <summary>{words.open} <code>{name}.tanda</code>, {code.split("\n").length} {words.lines}</summary>
+  <Code code={code} lang="tanda" title={`examples/games/${name}.tanda`} />
+</details>
+
+<style>
+  .game {
+    margin-block: 1.5rem;
+  }
+  summary {
+    cursor: pointer;
+    font-weight: 650;
+  }
+</style>

@@ -1,15 +1,11 @@
 ---
 title: IDE
-description: "The IDE of Tanda for Windows and Linux: mistakes while you type, a plan before a program runs, permissions in words, tests, undo and neutral dark and light themes."
+description: "The Tanda IDE for Windows: mistakes while you type, a plan before a program runs, permissions in words, tests, undo and neutral dark and light themes."
 ---
 import Shots from "../../components/Shots.astro";
-import State from "../../components/State.astro";
+import Showcase from "../../components/Showcase.astro";
 
-After this page you know what the IDE does, how it asks before a program leaves your project, how to install it once published, and how other tools can embed it.
-
-<When before="ide">
-<p><State of="ide" lang="en" />&ensp;It is on the release branch and cannot be downloaded yet.</p>
-</When>
+<Showcase lang="en" downloadOnly />
 
 <Shots lang="en" />
 
@@ -97,7 +93,7 @@ The IDE is built so external workspaces and desktop tools can embed the same exp
 ## What it does not have yet
 
 - **Linux IDE packages.** `.AppImage` and `.deb` packages are built from source / upcoming release. The standalone Linux x64 CLI is available in the release above.
-- **macOS.** It is built and packaged for Windows and Linux.
+- **macOS.** There is no published IDE package.
 - **Other languages.** Other files open with syntax highlighting only. For a mixed-language project with some Tanda in it, use [VS Code](/vscode/).
 <When before="download">
 - **Published binaries.** Packages are built from source on the release branch and will appear on [Install](/install/) once published.

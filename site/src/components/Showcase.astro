@@ -1,0 +1,88 @@
+---
+import { Image } from "astro:assets";
+import dark from "../assets/ide/dark.png";
+import light from "../assets/ide/light.png";
+import { repo } from "../brand.mjs";
+
+const { lang = "en", downloadOnly = false } = Astro.props;
+const es = lang === "es";
+const base = es ? "/es" : "";
+const release = `${repo}/releases/tag/v0.3.0`;
+const downloads = `${repo}/releases/download/v0.3.0`;
+const paths = [
+  {
+    title: es ? "Creá una API REST" : "Build a REST API",
+    description: es ? "Rutas con anotaciones, parámetros y JSON tipado." : "Annotated routes, path parameters, and typed JSON.",
+    href: `${base}/web/#rest`,
+  },
+  {
+    title: es ? "Renderizá páginas en el servidor" : "Render pages on the server",
+    description: es ? "Componentes y formularios que actualizan una parte de la página." : "Components and forms that update part of a page.",
+    href: `${base}/web/#ssr`,
+  },
+  {
+    title: es ? "Probá un WebSocket" : "Try a WebSocket",
+    description: es ? "Una conexión abierta que recibe y devuelve mensajes." : "An open connection that receives and returns messages.",
+    href: `${base}/web/#websocket`,
+  },
+];
+---
+
+<section class="showcase" aria-labelledby="get-ide">
+  <div class="ide">
+    <div>
+      <h2 id="get-ide">{es ? "Descargá Tanda IDE" : "Download Tanda IDE"}</h2>
+      <p>{es ? "Editá, depurá y revisá los cambios en archivos antes de ejecutar. Incluye la CLI de Tanda." : "Edit, debug, and preview file changes before running. Includes the Tanda CLI."}</p>
+      <div class="actions">
+        <a class="primary" href={`${downloads}/tanda-ide-0.3.0-windows-x64-setup.exe`}>{es ? "Instalador para Windows x64" : "Windows x64 installer"}</a>
+        <a href={`${downloads}/tanda-ide-0.3.0-windows-x64-portable.zip`}>{es ? "ZIP portátil" : "Portable ZIP"}</a>
+      </div>
+      <div class="release-links">
+        <a href={release}>{es ? "Versión 0.3.0 en GitHub" : "Version 0.3.0 on GitHub"}</a>
+        <a href={`${base}/install/`}>{es ? "Instalar solo la CLI" : "Install just the CLI"}</a>
+      </div>
+    </div>
+    <figure>
+      <Image src={dark} class="dark" alt={es ? "Tanda IDE con el editor, el explorador de archivos y la barra de ejecución" : "Tanda IDE with the editor, file explorer, and run controls"} widths={[480, 720, 1080]} sizes="(max-width: 760px) 92vw, 48vw" />
+      <Image src={light} class="light" alt={es ? "Tanda IDE con el editor, el explorador de archivos y la barra de ejecución" : "Tanda IDE with the editor, file explorer, and run controls"} widths={[480, 720, 1080]} sizes="(max-width: 760px) 92vw, 48vw" />
+    </figure>
+  </div>
+  {!downloadOnly && (
+    <div class="web-examples">
+      <div class="section-heading">
+        <h2>{es ? "Tu primera app web" : "Your first web app"}</h2>
+        <a href={`${base}/benchmarks/#http-json`}>{es ? "Comparar tiempos HTTP" : "Compare HTTP timings"}</a>
+      </div>
+      <ul>
+        {paths.map(({ href, title, description }) => (
+          <li><a href={href}><strong>{title}</strong><span>{description}</span><span class="arrow" aria-hidden="true">↗</span></a></li>
+        ))}
+      </ul>
+    </div>
+  )}
+</section>
+
+<style>
+  .showcase { max-width: 74rem; margin: 0 auto; padding: 1rem clamp(1rem, 4vw, 3rem) 4rem; }
+  .ide { display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); align-items: center; gap: clamp(1.5rem, 4vw, 3.5rem); padding: clamp(1.25rem, 4vw, 3rem); border: 1px solid var(--sl-color-gray-5); border-radius: 1.25rem; background: var(--sl-color-bg-sidebar); }
+  .ide h2, .section-heading h2 { margin: 0; color: var(--sl-color-white); font-size: clamp(1.5rem, 3vw, 2.5rem); line-height: 1.12; letter-spacing: -.035em; }
+  .ide p { max-width: 34ch; margin: .85rem 0 1.25rem; }
+  .ide figure { margin: 0; min-width: 0; }
+  .ide img { display: block; width: 100%; height: auto; border: 1px solid var(--sl-color-gray-5); border-radius: .75rem; }
+  .ide .light, :global([data-theme="light"]) .ide .dark { display: none; }
+  :global([data-theme="light"]) .ide .light { display: block; }
+  .actions, .release-links { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem 1rem; }
+  .actions a { display: inline-block; padding: .52rem .8rem; font-weight: 650; border: 1px solid var(--sl-color-gray-4); border-radius: .45rem; text-decoration: none; }
+  .actions .primary { background: var(--sl-color-text-accent); color: var(--sl-color-bg); border-color: transparent; }
+  .actions a:hover { text-decoration: underline; }
+  .release-links { margin-top: .85rem; font-size: .9rem; }
+  .web-examples { margin-top: clamp(2.25rem, 6vw, 4rem); }
+  .section-heading { display: flex; flex-wrap: wrap; gap: 0.75rem 1.5rem; align-items: baseline; justify-content: space-between; margin: 0 0 1rem; }
+  .web-examples ul { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .9rem; margin: 0; padding: 0; list-style: none; }
+  .web-examples li { margin: 0; }
+  .web-examples li a { display: grid; align-content: start; gap: .4rem; height: 100%; position: relative; padding: 1.1rem 2.3rem 1.1rem 1.1rem; border: 1px solid var(--sl-color-gray-5); border-radius: .7rem; text-decoration: none; color: var(--sl-color-gray-2); }
+  .web-examples li a:hover, .web-examples li a:focus-visible { border-color: var(--sl-color-text-accent); }
+  .web-examples strong { color: var(--sl-color-white); line-height: 1.25; }
+  .web-examples .arrow { color: var(--sl-color-text-accent); position: absolute; top: .95rem; right: 1rem; }
+  @media (max-width: 760px) { .ide, .web-examples ul { grid-template-columns: minmax(0, 1fr); } }
+</style>

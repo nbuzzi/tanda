@@ -1,15 +1,11 @@
 ---
 title: IDE
-description: "El IDE de Tanda para Windows y Linux: errores mientras escribís, un plan antes de ejecutar, permisos en palabras, tests, undo y temas neutros claro y oscuro."
+description: "El IDE de Tanda para Windows: errores mientras escribís, un plan antes de ejecutar, permisos en palabras, tests, undo y temas neutros claro y oscuro."
 ---
 import Shots from "../../../components/Shots.astro";
-import State from "../../../components/State.astro";
+import Showcase from "../../../components/Showcase.astro";
 
-Después de esta página sabés qué hace el IDE, cómo pregunta antes de que un programa salga de tu proyecto, cómo instalarlo cuando se publique y cómo otras herramientas pueden embeberlo.
-
-<When before="ide">
-<p><State of="ide" lang="es" />&ensp;Se está probando en la rama de release y todavía no se puede descargar.</p>
-</When>
+<Showcase lang="es" downloadOnly />
 
 <Shots lang="es" />
 
@@ -97,7 +93,7 @@ El IDE está armado para que otros entornos y herramientas de escritorio puedan 
 ## Lo que todavía no tiene
 
 - **Paquetes de Linux del IDE.** Los paquetes `.AppImage` y `.deb` están disponibles desde el código fuente o en un próximo release. La CLI independiente para Linux x64 sí está publicada arriba.
-- **macOS.** Está compilado y empaquetado para Windows y Linux.
+- **macOS.** Todavía no hay un paquete publicado del IDE.
 - **Otros lenguajes.** Los otros archivos se abren solo con resaltado de sintaxis. Para un proyecto con varios lenguajes y algo de Tanda, usá [VS Code](/es/vscode/).
 <When before="download">
 - **Binarios publicados.** Los paquetes se arman en la rama de release y van a aparecer en [Instalar](/es/install/) cuando se publiquen.

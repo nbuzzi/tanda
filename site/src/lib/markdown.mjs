@@ -4,6 +4,7 @@ import { state } from "./measured.mjs";
 import { compareText } from "./compare.mjs";
 import { buildsText, feature, featuresText, roadmapText, stateWords } from "./features.mjs";
 import { galleryText } from "./gallery.mjs";
+import { gameText } from "./games.mjs";
 import { shotsText } from "./shots.mjs";
 import { speedText, tallyText } from "./speed.mjs";
 import { settle } from "./switch.mjs";
@@ -68,6 +69,7 @@ function component(tag) {
   const only = list ? JSON.parse(list[1]) : undefined;
   if (tag.startsWith("<Speed")) return ["", speedText(attribute(tag, "of"), lang, only), ""];
   if (tag.startsWith("<Roadmap")) return ["", roadmapText(lang, attribute(tag, "state")), ""];
+  if (tag.startsWith("<Game ")) return gameText(attribute(tag, "name"));
   if (tag.startsWith("<Gallery")) return ["", galleryText(lang), ""];
   if (tag.startsWith("<Shots")) return ["", shotsText(lang, only), ""];
   if (/^<Image\b/.test(tag)) return [""];

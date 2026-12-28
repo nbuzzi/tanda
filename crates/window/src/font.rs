@@ -125,7 +125,7 @@ pub fn advance(c: char) -> f64 {
 }
 
 /// The strokes of a character. One that is not here is an empty box, so that it is seen that something is missing.
-fn strokes(c: char) -> Vec<Vec<Point>> {
+pub fn strokes(c: char) -> Vec<Vec<Point>> {
     let Some((letter, mark)) = apart(c) else {
         return vec![vec![(1.0, 3.5), (4.7, 3.5), (4.7, 9.5), (1.0, 9.5), (1.0, 3.5)]];
     };
