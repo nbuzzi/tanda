@@ -21,14 +21,56 @@ pub enum RouteWrap {
     Action,
 }
 
+/// Where a parameter of a route handler comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RouteFrom {
+    /// The whole `HttpRequest`
+    Request,
+    /// `:id` in the path, by the name of the parameter
+    Path,
+    /// `?page=2`, by the name of the parameter
+    Query,
+    /// The body: JSON, or the fields of a form
+    Body,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RouteParam {
+    pub name: String,
+    pub ty: Type,
+    pub from: RouteFrom,
+    /// For a query that leaves it out
+    pub default: Option<Value>,
+}
+
+/// What a route handler gives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RouteGives {
+    /// `HttpResponse`, sent as it is
+    Response,
+    /// `HtmlNode`, for `@page` and `@action`
+    Html,
+    /// Any other value, sent as JSON. None of an `Option` is 404
+    Data,
+    /// `()`: a status and no body
+    Nothing,
+}
+
 /// A validated HTTP route bound to a function in `Program::funcs`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Route {
     pub method: String,
     pub path: String,
     pub func: u32,
-    pub takes_request: bool,
+    pub params: Vec<RouteParam>,
+    pub gives: RouteGives,
     pub wrap: RouteWrap,
+    /// `@status(201)`. None is the usual one.
+    pub status: Option<u16>,
+    /// `@page("/", "Title")`
+    pub title: Option<String>,
+    /// Functions of `@guard`, asked in this order before the handler
+    pub guards: Vec<u32>,
     pub span: Span,
 }
 

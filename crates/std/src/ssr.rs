@@ -272,6 +272,9 @@ fn render_inner(node: &Value, out: &mut String, depth: usize) -> Result<(), Erro
                         out.push('"');
                     }
                 }
+                if tag.eq_ignore_ascii_case("form") {
+                    plain_form(attrs, out);
+                }
             }
             out.push('>');
             if is_void_tag(tag) {
@@ -291,9 +294,35 @@ fn render_inner(node: &Value, out: &mut String, depth: usize) -> Result<(), Erro
     }
 }
 
+/// A form with `on:submit` works without JavaScript too: the browser sends it to the same place.
+fn plain_form(attrs: &Map, out: &mut String) {
+    let Some(Value::Str(to)) = map_get(attrs, "on:submit") else { return };
+    if map_get(attrs, "action").is_none() {
+        out.push_str(" action=\"");
+        push_escaped(out, to);
+        out.push('"');
+    }
+    if map_get(attrs, "method").is_none() {
+        out.push_str(" method=\"post\"");
+    }
+}
+
+/// Is this node the whole document, `el("html", ...)`?
+fn is_document(node: &Value) -> bool {
+    let Ok(Value::Map(obj)) = unwrap_node(node) else { return false };
+    matches!(map_get(obj, "tag"), Some(Value::Str(tag)) if tag.eq_ignore_ascii_case("html"))
+}
+
 /// Renders a complete HTML5 document string with minimal dark/light CSS and progressive enhancement JS.
 pub fn render_page_html(title: &str, body: &Value) -> Result<String, Error> {
     let rendered = render_node(body)?;
+    if is_document(body) {
+        // The program decides about all of it. Only the script for actions is added, at the end of the body.
+        let at = rendered.rfind("</body>").or_else(|| rendered.rfind("</html>")).unwrap_or(rendered.len());
+        let out = ["<!DOCTYPE html>", &rendered[..at], "<script>", PROGRESSIVE_JS, "</script>", &rendered[at..]].concat();
+        room(out.len())?;
+        return Ok(out);
+    }
     let mut out = String::with_capacity(rendered.len() + PAGE_CSS.len() + PROGRESSIVE_JS.len() + 256);
     out.push_str("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">");
     out.push_str("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><link rel=\"icon\" href=\"data:,\"><title>");
@@ -372,7 +401,15 @@ mod tests {
             "<button data-tanda-action=\"/actions/inc\" data-tanda-event=\"click\" class=\"primary\">+1</button>"
         );
         let form = build_el("form", &attrs(&[("on:submit", "/actions/add")]), &Arc::new(vec![])).unwrap();
-        assert_eq!(render_node(&form).unwrap(), "<form data-tanda-action=\"/actions/add\" data-tanda-event=\"submit\"></form>");
+        assert_eq!(
+            render_node(&form).unwrap(),
+            "<form data-tanda-action=\"/actions/add\" data-tanda-event=\"submit\" action=\"/actions/add\" method=\"post\"></form>"
+        );
+        let own = build_el("form", &attrs(&[("on:submit", "/a"), ("action", "/b"), ("method", "get")]), &Arc::new(vec![])).unwrap();
+        assert_eq!(
+            render_node(&own).unwrap(),
+            "<form data-tanda-action=\"/a\" data-tanda-event=\"submit\" action=\"/b\" method=\"get\"></form>"
+        );
     }
 
     #[test]
@@ -387,5 +424,14 @@ mod tests {
         assert!(html.contains("<body><main>a<br>b</main><script>"));
         assert!(html.contains("data-tanda-action"));
         assert!(html.contains("prefers-color-scheme:dark"));
+    }
+
+    #[test]
+    fn a_document_of_the_program_only_gets_the_script() {
+        let body = build_el("body", &attrs(&[]), &Arc::new(vec![build_text("</body>")])).unwrap();
+        let page = build_el("html", &attrs(&[("lang", "es")]), &Arc::new(vec![body])).unwrap();
+        let html = render_page_html("unused", &page).unwrap();
+        assert!(html.starts_with("<!DOCTYPE html><html lang=\"es\"><body>&lt;/body&gt;<script>(function"), "{html}");
+        assert!(html.ends_with("</script></body></html>") && !html.contains("<style>") && !html.contains("unused"), "{html}");
     }
 }

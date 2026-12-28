@@ -5,10 +5,17 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+- A handler of `@get`, `@post` and the others takes what it needs as parameters with types: `fn one(id: Int)` for `/orders/:id`, `page: Int = 1` for `?page=2`, and a struct for the body, as JSON or as a form. What does not fit is answered with 400, and the
+  handler is not called. It may give any value that JSON can hold, None is 404, and `@status(201)` sets the status. Handlers with `HttpRequest` and `HttpResponse` work as before.
+- `@guard("signed_in")` asks a function before a handler, for example whether the visitor may do this.
+- `@page("/", "Title")` has a title, and a page that begins with `el("html", ...)` decides about its whole document and still has actions.
+- A form with `on:submit` works without JavaScript, and a submit button with a name is sent with its form.
+- **Breaking:** an `@action` answers 403 when a browser sends the request from another site. For an address that others may use, write `@post`.
+
 ## 0.3.0
 
 - Annotated HTTP and REST routes, live WebSockets with automatic Ping/Pong, and helpers for CORS, decoded query strings and MIME types.
-- Server-rendered HTML components, pages and actions with partial updates, named submit buttons, and a browser WebAssembly runtime with `tanda wasm`.
+- Server-rendered HTML components, pages and actions with partial updates, and a browser WebAssembly runtime with `tanda wasm`.
 - 2D canvas and input on Windows and X11, sound on Windows and PulseAudio-compatible systems, and native OpenGL 3D on Windows.
 - Native x86-64 improvements for startup, text splitting, JSON output and nested loops.
 
