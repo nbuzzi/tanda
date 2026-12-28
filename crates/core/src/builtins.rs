@@ -78,6 +78,7 @@ pub const ALL: &[Builtin] = &[
         "opens a window: window(title, width, height). while w.is_open() { draw; w.show(); }",
     ),
     host("image", "(Int, Int, Bytes) -> Image", Read, "image(width, height, rgba): 4 bytes for each pixel, from the top"),
+    host("picture", "(Bytes) -> Image", Read, "a picture from a PNG file: picture(read_bytes(\"hero.png\"))"),
     host("sound", "(Bytes) -> Sound", Read, "a sound from a WAV file: sound(read_bytes(\"shot.wav\"))"),
     host("tone", "(Str, Float, Float) -> Sound", Read, "tone(wave, hz, seconds) without a file: \"sine\", \"square\", \"noise\""),
     // Given by who runs it. They count as reading inside the project, which needs no declaration.
@@ -129,6 +130,13 @@ pub const ALL: &[Builtin] = &[
     host("window.text", "(Window, Float, Float, Float, Str, Str)", Read, "w.text(x, y, size, text, color)"),
     host("window.text_width", "(Window, Float, Str) -> Float", Read, "w.text_width(size, text): to put it in the middle"),
     host("window.image", "(Window, Image, Float, Float)", Read, "w.image(image, x, y)"),
+    host(
+        "window.sprite",
+        "(Window, Image, (Float, Float, Float, Float), (Float, Float, Float, Float), Bool)",
+        Read,
+        "w.sprite(image, part, place, flip): a part of a picture in any size; both are (x, y, width, height)",
+    ),
+    host("image.size", "(Image) -> (Int, Int)", Read, "width and height in pixels"),
     host("window.view", "(Window) -> (Float, Float, Float)", Read, "left, top and scale of the canvas in the window"),
     host("window.handle", "(Window) -> Ptr", Lib, "its number in the system, for a library that draws into it"),
     // 3D OpenGL windows. Reuse `needs window` / `--allow-window`.
@@ -143,8 +151,29 @@ pub const ALL: &[Builtin] = &[
         "gl_cube(w, x, y, z, rx, ry, rz, size, r, g, b)",
     ),
     host("gl_triangles", "(GlWindow, [(Float, Float, Float)], [(Float, Float, Float)])", Read, "gl_triangles(w, verts, colors)"),
+    host(
+        "gl_mesh",
+        "([(Float, Float, Float)], [(Float, Float, Float)]) -> Mesh",
+        Read,
+        "gl_mesh(points, colors): triangles made once and drawn often",
+    ),
+    host(
+        "gl_draw",
+        "(GlWindow, Mesh, Float, Float, Float, Float, Float, Float, Float)",
+        Read,
+        "gl_draw(w, mesh, x, y, z, rx, ry, rz, size)",
+    ),
+    host(
+        "gl_light",
+        "(GlWindow, Float, Float, Float, Float)",
+        Read,
+        "gl_light(w, x, y, z, rest): the sun for meshes, and what is seen without it",
+    ),
+    host("gl_fog", "(GlWindow, Float, Float)", Read, "gl_fog(w, from, to): far meshes take the color of gl_clear"),
+    host("gl_text", "(GlWindow, Float, Float, Float, Str, Str)", Read, "gl_text(w, x, y, size, text, color), in front of the scene"),
     host("gl_show", "(GlWindow) -> Float", Read, "renders and swaps the 3D frame, and gives seconds since the last one"),
     host("gl_key_held", "(GlWindow, Str) -> Bool", Read, "is this key down: \"left\", \"a\", \"space\""),
+    host("gl_key_pressed", "(GlWindow, Str) -> Bool", Read, "did this key go down since the last frame"),
     host("gl_close", "(GlWindow)", Read, "closes the 3D window"),
     // Sound. Only starting one takes a declaration. After its end everything with a `Playing` does nothing.
     host("sound.play", "(Sound, Float) -> Playing", Sound, "starts it with this volume, 1.0 as it was recorded, and does not wait"),

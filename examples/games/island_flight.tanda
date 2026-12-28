@@ -1,0 +1,251 @@
+needs window, sound
+
+// Island flight, a game in 3D with light, fog and text. Left and right turn, up and down climb and dive, space is faster.
+// Fly through every ring. Escape ends it.
+// tanda --seconds 0 --allow-window --allow-sound examples/games/island_flight.tanda
+
+const CELL = 7.0;
+const SIDE = 72;
+const WAVE = 32.0;
+const SKY = (0.62, 0.8, 0.93);
+
+struct Shape { points: [(Float, Float, Float)], colors: [(Float, Float, Float)] }
+struct Plane { x: Float, y: Float, z: Float, yaw: Float, pitch: Float, roll: Float }
+
+fn grain(x: Int, y: Int) -> Float {
+  let a = (x * 7919 + y * 104729).wrapping_mul(6364136223846793005);
+  let b = a.bit_xor(a.shr(32)).wrapping_mul(6364136223846793005);
+  b.shr(40).bit_and(0xffff).float() / 65536.0
+}
+
+fn limit(x: Float, low: Float, high: Float) -> Float { max(min(x, high), low) }
+
+// Between the grains of a grid, without corners
+fn smooth(x: Float, y: Float) -> Float {
+  let (ix, iy) = (x.floor(), y.floor());
+  let (fx, fy) = (x - ix.float(), y - iy.float());
+  let (sx, sy) = (fx * fx * (3.0 - 2.0 * fx), fy * fy * (3.0 - 2.0 * fy));
+  let top = grain(ix, iy) + (grain(ix + 1, iy) - grain(ix, iy)) * sx;
+  let low = grain(ix, iy + 1) + (grain(ix + 1, iy + 1) - grain(ix, iy + 1)) * sx;
+  top + (low - top) * sy
+}
+
+// The height of the ground. The sea is at 0, and far from the middle there is only sea.
+fn height(x: Float, z: Float) -> Float {
+  let hills = smooth(x * 0.012 + 3.0, z * 0.012 + 8.0) * 66.0 + smooth(x * 0.035, z * 0.035) * 20.0 + smooth(x * 0.1, z * 0.1) * 5.0;
+  hills - 41.0 - (max((x * x + z * z).sqrt() - 120.0, 0.0) * 0.022).pow(2.0) * 4.0
+}
+
+fn ground_color(y: Float, chance: Float) -> (Float, Float, Float) {
+  if y < 1.6 { (0.93, 0.85, 0.62) }
+  else if y < 13.0 { (0.42 + chance * 0.1, 0.7 + chance * 0.06, 0.34) }
+  else if y < 24.0 { (0.3 + chance * 0.06, 0.55 + chance * 0.07, 0.32) }
+  else if y < 32.0 { (0.55 + chance * 0.05, 0.51, 0.47) }
+  else { (0.97, 0.98, 1.0) }
+}
+
+// Two triangles for each cell, all in one mesh. Cells under the sea are left out.
+fn islands() -> Shape {
+  let mut all = Shape { points: [], colors: [] };
+  let place = |i: Int| (i - SIDE / 2).float() * CELL;
+  let rows = (0..=SIDE).map(|j| (0..=SIDE).map(|i| height(place(i), place(j))));
+  for j in 0..SIDE {
+    for i in 0..SIDE {
+      let (a, b, c, d) = (rows[j][i], rows[j][i + 1], rows[j + 1][i + 1], rows[j + 1][i]);
+      if max(max(a, b), max(c, d)) < -1.0 { continue; }
+      let (x, z, right, near) = (place(i), place(j), place(i + 1), place(j + 1));
+      all.points.extend([(x, a, z), (x, d, near), (right, c, near), (x, a, z), (right, c, near), (right, b, z)]);
+      let one = ground_color((a + c + d) / 3.0, grain(i, j));
+      let two = ground_color((a + b + c) / 3.0, grain(j, i));
+      all.colors.extend([one, one, one, two, two, two]);
+    }
+  }
+  all
+}
+
+fn painted(points: [(Float, Float, Float)], color: (Float, Float, Float)) -> Shape {
+  Shape { points, colors: points.map(|_| color) }
+}
+
+fn joined(parts: [Shape]) -> Shape {
+  Shape { points: parts.flat_map(|s| s.points), colors: parts.flat_map(|s| s.colors) }
+}
+
+fn quad(a: (Float, Float, Float), b: (Float, Float, Float), c: (Float, Float, Float), d: (Float, Float, Float)) -> [(Float, Float, Float)] {
+  [a, b, c, a, c, d]
+}
+
+// A box from one corner to the other
+fn box(l: Float, b: Float, f: Float, r: Float, t: Float, n: Float, color: (Float, Float, Float)) -> Shape {
+  painted(
+    quad((l, b, n), (r, b, n), (r, t, n), (l, t, n)) + quad((r, b, f), (l, b, f), (l, t, f), (r, t, f))
+      + quad((r, b, n), (r, b, f), (r, t, f), (r, t, n)) + quad((l, b, f), (l, b, n), (l, t, n), (l, t, f))
+      + quad((l, t, n), (r, t, n), (r, t, f), (l, t, f)) + quad((l, b, f), (r, b, f), (r, b, n), (l, b, n)),
+    color,
+  )
+}
+
+fn cone(y: Float, radius: Float, high: Float, color: (Float, Float, Float)) -> Shape {
+  let ring = (0..7).map(|i| { let a = i.float() * 1.0471975512; (a.cos() * radius, y, -a.sin() * radius) });
+  painted((0..6).flat_map(|i| [ring[i], ring[i + 1], (0.0, y + high, 0.0)]), color)
+}
+
+// A ring to fly through, that looks along z: a square bar bent around 20 corners
+fn hoop(radius: Float, bar: Float, color: (Float, Float, Float)) -> Shape {
+  let at = |i: Int, r: Float, z: Float| { let a = i.float() * 0.3141592654; (a.cos() * r, a.sin() * r, z) };
+  let (inner, outer) = (radius - bar, radius + bar);
+  painted((0..20).flat_map(|i| {
+    let j = i + 1;
+    quad(at(i, inner, bar), at(i, outer, bar), at(j, outer, bar), at(j, inner, bar))
+      + quad(at(i, outer, -bar), at(i, inner, -bar), at(j, inner, -bar), at(j, outer, -bar))
+      + quad(at(i, outer, bar), at(i, outer, -bar), at(j, outer, -bar), at(j, outer, bar))
+      + quad(at(i, inner, -bar), at(i, inner, bar), at(j, inner, bar), at(j, inner, -bar))
+  }), color)
+}
+
+fn step(p: Plane, turn: Float, climb: Float, speed: Float, dt: Float) -> Plane {
+  // It leans into a turn, and the more it leans the faster it turns
+  let roll = p.roll + (-turn * 0.75 - p.roll) * min(dt * 3.5, 1.0);
+  let pitch = p.pitch + (climb * 0.5 - p.pitch) * min(dt * 2.5, 1.0);
+  let yaw = p.yaw + roll * 1.35 * dt;
+  let flat = pitch.cos() * speed * dt;
+  Plane { x: p.x - yaw.sin() * flat, y: min(p.y + pitch.sin() * speed * dt, 95.0), z: p.z - yaw.cos() * flat, yaw, pitch, roll }
+}
+
+fn inside(p: Plane, ring: (Float, Float, Float, Float)) -> Bool {
+  (p.x - ring.0).pow(2.0) + (p.y - ring.1).pow(2.0) + (p.z - ring.2).pow(2.0) < 49.0
+}
+
+// Rings stand in a circle around the islands, above the ground
+fn rings() -> [(Float, Float, Float, Float)] {
+  (0..10).map(|i| {
+    let a = i.float() * 0.6283185307;
+    let far = 78.0 + grain(i, 5) * 62.0;
+    let (x, z) = (a.sin() * far, 40.0 - a.cos() * far);
+    (x, max(height(x, z), 0.0) + 13.0 + grain(i, 6) * 13.0, z, -a + 1.5707963268)
+  })
+}
+
+let course = rings();
+let start = Plane { x: course[0].0 - 120.0, y: course[0].1 + 4.0, z: course[0].2, yaw: -1.5707963268, pitch: 0.0, roll: 0.0 };
+let ground = islands();
+let land = gl_mesh(ground.points, ground.colors);
+// Fog is worked out at the corners, so the sea has many of them. It moves with the plane, by whole tiles, and has no end.
+let blue = joined((0..900).map(|i| {
+  let (x, z) = ((i % 30 - 15).float() * WAVE, (i / 30 - 15).float() * WAVE);
+  painted(quad((x, 0.0, z + WAVE), (x + WAVE, 0.0, z + WAVE), (x + WAVE, 0.0, z), (x, 0.0, z)), (0.13, 0.46, 0.63))
+}));
+let sea = gl_mesh(blue.points, blue.colors);
+let green = joined([box(-0.3, -0.5, -0.3, 0.3, 1.2, 0.3, (0.42, 0.3, 0.2)), cone(1.0, 1.9, 2.6, (0.16, 0.42, 0.26)), cone(2.6, 1.4, 2.4, (0.2, 0.5, 0.3))]);
+let tree = gl_mesh(green.points, green.colors);
+let body = joined([
+  box(-0.45, -0.4, -1.8, 0.45, 0.45, 1.6, (0.93, 0.33, 0.24)),
+  box(-0.3, 0.45, -0.6, 0.3, 0.85, 0.5, (0.2, 0.3, 0.42)),
+  box(-3.6, 0.1, -0.7, 3.6, 0.24, 0.6, (0.97, 0.94, 0.86)),
+  box(-1.3, 0.1, 1.2, 1.3, 0.22, 1.8, (0.97, 0.94, 0.86)),
+  box(-0.08, 0.2, 1.1, 0.08, 1.25, 1.8, (0.93, 0.33, 0.24)),
+  box(-0.2, -0.2, -2.1, 0.2, 0.2, -1.8, (0.25, 0.22, 0.24)),
+]);
+let plane_mesh = gl_mesh(body.points, body.colors);
+let blade = box(-1.3, -0.1, -2.16, 1.3, 0.1, -2.1, (0.25, 0.22, 0.24));
+let propeller = gl_mesh(blade.points, blade.colors);
+let gold = hoop(6.5, 0.45, (1.0, 0.76, 0.2));
+let next_ring = gl_mesh(gold.points, gold.colors);
+let pale = hoop(6.5, 0.28, (0.95, 0.95, 0.98));
+let other_ring = gl_mesh(pale.points, pale.colors);
+let puff = joined([box(-9.0, 0.0, -5.0, 9.0, 3.2, 5.0, (1.0, 1.0, 1.0)), box(-5.0, 2.0, -3.5, 4.0, 6.0, 3.5, (1.0, 1.0, 1.0)), box(3.0, 0.8, -4.0, 13.0, 3.0, 3.0, (1.0, 1.0, 1.0))]);
+let cloud = gl_mesh(puff.points, puff.colors);
+
+// Trees stand where there is grass
+let mut trees: [(Float, Float, Float, Float)] = [];
+for i in 0..900 {
+  let (x, z) = ((grain(i, 11) - 0.5) * 420.0, (grain(i, 12) - 0.5) * 420.0);
+  let y = height(x, z);
+  if y > 2.5 && y < 22.0 { trees.push((x, y, z, 0.7 + grain(i, 13) * 0.9)); }
+}
+let ring_sound = tone("sine", 880.0, 0.4);
+let crash_sound = tone("noise", 300.0, 0.7);
+let win_sound = tone("sine", 1320.0, 1.2);
+
+let w = gl_open("Island flight", 960, 540);
+gl_light(w, 0.5, 0.75, 0.42, 0.42);
+gl_fog(w, 130.0, 430.0);
+let mut plane = start;
+let mut done = 0;
+let mut crashes = 0;
+let mut time = 0.0;
+let mut playing = false;
+let mut spin = 0.0;
+let mut dt = 0.0;
+
+while gl_is_open(w) && !gl_key_pressed(w, "escape") {
+  spin += dt;
+  let axis = |more: Str, less: Str| (if gl_key_held(w, more) { 1.0 } else { 0.0 }) - if gl_key_held(w, less) { 1.0 } else { 0.0 };
+  if playing {
+    time += dt;
+    plane = step(plane, axis("right", "left"), axis("up", "down"), if gl_key_held(w, "space") { 52.0 } else { 34.0 }, dt);
+    if inside(plane, course[done]) {
+      done += 1;
+      ring_sound.play(0.4);
+      if done == course.len() {
+        playing = false;
+        win_sound.play(0.5);
+      }
+    }
+    if plane.y < max(height(plane.x, plane.z), 0.0) + 0.6 {
+      crashes += 1;
+      crash_sound.play(0.6);
+      plane = Plane { y: max(height(plane.x, plane.z), 0.0) + 30.0, pitch: 0.0, roll: 0.0, ..plane };
+    }
+  } else {
+    // Before the start it flies a circle by itself
+    if done == 0 { plane = step(plane, 0.32, (46.0 - plane.y) * 0.05, 30.0, dt); }
+    if gl_key_pressed(w, "enter") { (plane, done, crashes, time, playing) = (start, 0, 0, 0.0, true); }
+  }
+
+  gl_clear(w, SKY.0, SKY.1, SKY.2);
+  let (back_x, back_z) = (plane.yaw.sin() * 13.0, plane.yaw.cos() * 13.0);
+  let ahead = plane.pitch * 9.0;
+  gl_camera(w, plane.x + back_x, plane.y + 4.6 - ahead * 0.5, plane.z + back_z, plane.x - back_x, plane.y + 0.6 + ahead, plane.z - back_z, 62.0);
+  gl_draw(w, sea, (plane.x / WAVE).floor().float() * WAVE, 0.0, (plane.z / WAVE).floor().float() * WAVE, 0.0, 0.0, 0.0, 1.0);
+  gl_draw(w, land, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0);
+  for (x, y, z, size) in trees { gl_draw(w, tree, x, y, z, 0.0, x, 0.0, size); }
+  for i in 0..14 {
+    let x = (grain(i, 21) * 900.0 + spin * 3.0) % 900.0 - 450.0;
+    gl_draw(w, cloud, x, 78.0 + grain(i, 22) * 34.0, grain(i, 23) * 800.0 - 400.0, 0.0, 0.0, 0.0, 0.8 + grain(i, 24) * 0.9);
+  }
+  for i in done..course.len() {
+    let (x, y, z, yaw) = course[i];
+    if i == done { gl_draw(w, next_ring, x, y, z, 0.0, yaw, spin * 0.8, 1.0 + (spin * 4.0).sin() * 0.04); } else { gl_draw(w, other_ring, x, y, z, 0.0, yaw, 0.0, 1.0); }
+  }
+  gl_draw(w, plane_mesh, plane.x, plane.y, plane.z, plane.pitch, plane.yaw, plane.roll, 1.0);
+  gl_draw(w, propeller, plane.x, plane.y, plane.z, plane.pitch, plane.yaw, plane.roll + spin * 27.0, 1.0);
+
+  gl_text(w, 24.0, 18.0, 28.0, f"rings {done} / {course.len()}", "white");
+  let clock = f"{time:.1} s";
+  gl_text(w, 936.0 - clock.len().float() * 13.0, 18.0, 28.0, clock, "white");
+  gl_text(w, 24.0, 500.0, 18.0, f"height {plane.y.round()}", "white");
+  if !playing {
+    let line = if done > 0 { f"All rings in {time:.1} s, {crashes} crashes. Enter: again" } else { "Enter: fly through every ring" };
+    gl_text(w, 480.0 - line.len().float() * 6.2, 118.0, 26.0, line, "#17324a");
+  }
+  dt = min(gl_show(w), 0.05);
+}
+gl_close(w);
+if done == course.len() { f"all rings in {time:.1} s, {crashes} crashes" } else { f"{done} of {course.len()} rings" }
+
+test "the sea is around the islands" {
+  assert height(600.0, 0.0) < 0.0 && height(0.0, -600.0) < 0.0;
+  assert islands().points.len() % 3 == 0;
+}
+
+test "rings stand above the ground" {
+  assert rings().all(|(x, y, z, _)| y > height(x, z) + 8.0 && y > 8.0);
+}
+
+test "without keys it flies straight on" {
+  let p = Plane { x: 0.0, y: 20.0, z: 0.0, yaw: 0.0, pitch: 0.0, roll: 0.0 };
+  let after = step(p, 0.0, 0.0, 34.0, 0.5);
+  assert after.x == 0.0 && after.y == 20.0 && after.z == -17.0;
+  assert step(p, 1.0, 0.0, 34.0, 0.5).yaw < 0.0;
+}

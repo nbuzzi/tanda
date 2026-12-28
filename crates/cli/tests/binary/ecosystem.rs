@@ -32,19 +32,31 @@ fn http_request(port: u16, method: &str, path: &str, body: &str) -> (u16, String
 
 #[test]
 fn every_example_checks_cleanly() {
-    let examples = repo_root().join("examples");
     let mut count = 0;
-    for entry in std::fs::read_dir(&examples).expect("examples dir") {
-        let path = entry.unwrap().path();
-        if path.extension().and_then(|e| e.to_str()) != Some("tanda") {
-            continue;
+    for folder in ["examples", "examples/games"] {
+        for entry in std::fs::read_dir(repo_root().join(folder)).expect("examples dir") {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|e| e.to_str()) != Some("tanda") {
+                continue;
+            }
+            let dir = project();
+            let out = tanda(dir.path(), &["check", path.to_str().unwrap()]);
+            assert_eq!((out.code, out.err.as_str()), (0, ""), "{}", path.display());
+            count += 1;
         }
-        let dir = project();
-        let out = tanda(dir.path(), &["check", path.to_str().unwrap()]);
-        assert_eq!((out.code, out.err.as_str()), (0, ""), "{}", path.display());
-        count += 1;
     }
     assert!(count >= 5, "expected at least 5 examples, found {count}");
+}
+
+/// The rules of the games have tests of their own. In a test a window has no screen, and nothing is heard.
+#[test]
+fn the_games_pass_their_tests() {
+    for name in ["meteors", "lanterns", "snow_road", "island_flight"] {
+        let path = repo_root().join(format!("examples/games/{name}.tanda"));
+        let dir = project();
+        let out = tanda(dir.path(), &["test", "--allow-window", "--allow-sound", path.to_str().unwrap()]);
+        assert!(out.code == 0 && out.out.contains(" passed, 0 failed"), "{name}: {} {}", out.out, out.err);
+    }
 }
 
 #[test]

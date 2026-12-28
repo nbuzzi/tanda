@@ -1,12 +1,12 @@
 ---
 title: Builtin functions
-description: All 272 builtin functions and methods, with their types and what they touch.
+description: All 281 builtin functions and methods, with their types and what they touch.
 editUrl: false
 ---
 
 <!-- Made by tools/builtins.mjs. Change crates/core/src/builtins.rs or src/data/builtins.*.json instead. -->
 
-This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 272. `tanda builtins WORD` finds the same in the terminal.
+This page has every function that comes with Tanda, so that you can look up a name, its types and what it touches. There are 281. `tanda builtins WORD` finds the same in the terminal.
 
 `[T].map(fn(T) -> U) -> [U]` is a method: it is called as `xs.map(f)`. `T`, `U`, `K`, `V` and `E` stand for any type. A function without a dot in front can also be called as a method of its first argument: `read(p)` and `p.read()` are the same. A range works wherever a list of Int does.
 
@@ -335,6 +335,7 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 |---|---|---|
 | <code id="fn-window"><b>window</b>(Str, Int, Int) <i>-&#62;</i> Window</code> | `window` | Opens a window with a canvas of this size in pixels: `window("Stones", 320, 240)`. The window shows the canvas as big as it can. It needs the option `--allow-window`, and in a test it has no screen. Error R012 if there is no screen. |
 | <code id="fn-image"><b>image</b>(Int, Int, Bytes) <i>-&#62;</i> Image</code> | `read` | A picture from Bytes: 4 for each pixel (red, green, blue, alpha), row by row from the top. Error R004 if the number of bytes does not fit. |
+| <code id="fn-picture"><b>picture</b>(Bytes) <i>-&#62;</i> Image</code> | `read` | A picture from a PNG file: `picture(read_bytes("hero.png"))`. Error R004 if the file is damaged or no PNG, and R009 if it is too big. |
 | <code id="fn-window-show">Window.<b>show</b>() <i>-&#62;</i> Float</code> | `read` | Shows what was drawn, waits for the next of 60 frames a second, and takes in what the user did. It gives the seconds since the last frame, to move things equally fast on every computer: `x += 100.0 * dt`. |
 | <code id="fn-window-is_open">Window.<b>is_open</b>() <i>-&#62;</i> Bool</code> | `read` | Until the user or the program closes it: `while w.is_open() { ... }`. The only method that is no error after `w.close()`. |
 | <code id="fn-window-held">Window.<b>held</b>(Str) <i>-&#62;</i> Bool</code> | `read` | Tells whether a key is down now. Names are those of an English keyboard: `"left"`, `"a"`, `"space"`, `"enter"`, `"escape"`, `"shift"`. |
@@ -352,7 +353,9 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-window-polygon">Window.<b>polygon</b>([(Float, Float)], Str)</code> | `read` | A filled shape with these corners, 4096 at most: `w.polygon([(0.0, 0.0), (9.0, 0.0), (0.0, 9.0)], "red")`. |
 | <code id="fn-window-text">Window.<b>text</b>(Float, Float, Float, Str, Str)</code> | `read` | Writes a text: `w.text(x, y, size, text, color)`, with x and y at its left upper corner. `size` is the height of a line in pixels. |
 | <code id="fn-window-text_width">Window.<b>text_width</b>(Float, Str) <i>-&#62;</i> Float</code> | `read` | How wide a text will be: `w.text_width(size, text)`. In the middle of the canvas it begins at `(width - w.text_width(size, text)) / 2.0`. Of several lines the widest counts. |
-| <code id="fn-window-image">Window.<b>image</b>(Image, Float, Float)</code> | `read` | Draws a picture that `image` made, with its left upper corner here. |
+| <code id="fn-window-image">Window.<b>image</b>(Image, Float, Float)</code> | `read` | Draws a picture that `picture` or `image` made, with its left upper corner here. |
+| <code id="fn-window-sprite">Window.<b>sprite</b>(Image, (Float, Float, Float, Float), (Float, Float, Float, Float), Bool)</code> | `read` | Draws a part of a picture in any size: `w.sprite(sheet, (16, 0, 16, 16), (x, y, 48, 48), false)`. Both are x, y, width and height, first in pixels of the picture and then in those of the canvas. The last one mirrors it from left to right. Pixels stay sharp. |
+| <code id="fn-image-size">Image.<b>size</b>() <i>-&#62;</i> (Int, Int)</code> | `read` | The width and height of a picture, in pixels. |
 | <code id="fn-window-view">Window.<b>view</b>() <i>-&#62;</i> (Float, Float, Float)</code> | `read` | Where the canvas stands in the window: left, top and scale, in pixels of the window. For a library that draws into the window; it changes with the size of the window. |
 | <code id="fn-window-handle">Window.<b>handle</b>() <i>-&#62;</i> Ptr</code> | `lib` | The number of the window in the system, for a library that draws into it: the HWND on Windows. It is `Ptr::NULL` in a test. |
 | <code id="fn-gl_open"><b>gl_open</b>(Str, Int, Int) <i>-&#62;</i> GlWindow</code> | `window` | Opens a depth-buffered 3D OpenGL window (`GlWindow`) under `needs window` and `--allow-window`. Loads `opengl32.dll` dynamically on Windows; returns R012 on platforms without OpenGL support yet. |
@@ -361,8 +364,14 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-gl_camera"><b>gl_camera</b>(GlWindow, Float, Float, Float, Float, Float, Float, Float)</code> | `read` | Sets camera position `(px, py, pz)`, target `(tx, ty, tz)`, and vertical field of view in degrees (0 < fov < 180). |
 | <code id="fn-gl_cube"><b>gl_cube</b>(GlWindow, Float, Float, Float, Float, Float, Float, Float, Float, Float, Float)</code> | `read` | Queues a rotated, scaled shaded cube (12 triangles) at `(x, y, z)` with Euler radians `(rx, ry, rz)`, positive `size`, and RGB color (0.0 to 1.0). |
 | <code id="fn-gl_triangles"><b>gl_triangles</b>(GlWindow, [(Float, Float, Float)], [(Float, Float, Float)])</code> | `read` | Queues raw colored triangles from matching lists of `(Float, Float, Float)` vertices and RGB colors (multiple of 3 vertices, at most 100,000 triangles per frame). |
+| <code id="fn-gl_mesh"><b>gl_mesh</b>([(Float, Float, Float)], [(Float, Float, Float)]) <i>-&#62;</i> Mesh</code> | `read` | A shape for 3D from triangles, made once: a list of corners and one of colors (red, green and blue from 0.0 to 1.0), three for each triangle. It needs no window and has at most 100,000 triangles. Error R001 if the lists do not fit. |
+| <code id="fn-gl_draw"><b>gl_draw</b>(GlWindow, Mesh, Float, Float, Float, Float, Float, Float, Float)</code> | `read` | Puts a mesh into the frame: `gl_draw(w, mesh, x, y, z, rx, ry, rz, size)`. The turns are in radians. The same mesh can be drawn many times. |
+| <code id="fn-gl_light"><b>gl_light</b>(GlWindow, Float, Float, Float, Float)</code> | `read` | Where the sun stands, and the part of each color that is seen without it, from 0.0 to 1.0. It is for meshes and stays until it is changed. |
+| <code id="fn-gl_fog"><b>gl_fog</b>(GlWindow, Float, Float)</code> | `read` | From the first distance to the second, meshes take the color of `gl_clear`. Call `gl_clear` and `gl_camera` before `gl_draw`. |
+| <code id="fn-gl_text"><b>gl_text</b>(GlWindow, Float, Float, Float, Str, Str)</code> | `read` | Writes in front of the 3D scene: `gl_text(w, x, y, size, text, color)`, in pixels of the size that the window was opened with. The color is a text, as for `w.text`, without transparency. |
 | <code id="fn-gl_show"><b>gl_show</b>(GlWindow) <i>-&#62;</i> Float</code> | `read` | Renders and swaps the 3D frame, returning seconds since the previous frame. Error R010 after closing or 600 frames past user close. |
 | <code id="fn-gl_key_held"><b>gl_key_held</b>(GlWindow, Str) <i>-&#62;</i> Bool</code> | `read` | True while the named key (same names as 2D windows) is held down in the 3D window. |
+| <code id="fn-gl_key_pressed"><b>gl_key_pressed</b>(GlWindow, Str) <i>-&#62;</i> Bool</code> | `read` | Whether a key went down since the last frame, also when it is up again. For jumps and menus; `gl_key_held` is for walking. |
 | <code id="fn-gl_close"><b>gl_close</b>(GlWindow)</code> | `read` | Closes the 3D window and releases its OpenGL context. |
 
 ## Sound: Sound, Playing

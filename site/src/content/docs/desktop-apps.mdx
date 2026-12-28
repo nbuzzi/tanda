@@ -11,7 +11,7 @@ After this page you can write a program that uses the functions of Windows or Li
 
 <Features lang="en" only={["extern", "stay", "windows", "build", "sound"]} />
 
-In short: **a tool that asks something in a window of the system works today. An app with a window of its own does not yet.**
+In short: **a tool that asks something in a window of the system works today. So does a window that your program draws itself. Buttons and fields do not yet.**
 
 ## Ask in a window of Windows
 
@@ -186,17 +186,9 @@ A library can do everything that you can.
 
 ## A window of its own
 
-<When before="windows">
-<p><State of="windows" lang="en" />&ensp;No program can use it yet.</p>
-</When>
+`window("Name", 480, 270)` opens a window on Windows and on Linux, with keyboard, mouse, text, shapes and images in 2D. It uses the system directly, so nothing has to be installed and an app does not carry a browser with it. [The first window](/games/#the-first-window) is a program to begin with.
 
-The part that opens windows on Windows and on Linux is written, with keyboard, mouse, text, shapes and images in 2D. It uses the system directly, so nothing has to be installed and an app does not carry a browser with it. What is missing before you can write such a program:
-
-- It has to pass on real screens of both systems.
-- The language has to get its functions: open, draw, ask for keys, show.
-- Buttons, fields and lists do not exist. At first a program draws everything itself.
-
-There will be an example here as soon as one runs, and not before. The [roadmap](/roadmap/) has the order, and [Games](/games/) goes on with drawing.
+Buttons, fields and lists do not exist yet: a program draws everything itself, and looks where the mouse is. The [roadmap](/roadmap/) has the order.
 
 ## What to use until then
 

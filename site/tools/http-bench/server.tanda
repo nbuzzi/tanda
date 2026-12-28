@@ -1,0 +1,8 @@
+needs listen
+
+@get("/health")
+fn health() -> HttpResponse {
+    http_json(200, {ok: true})
+}
+
+web_serve(f"127.0.0.1:{args()[0]}")

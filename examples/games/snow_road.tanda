@@ -1,0 +1,281 @@
+needs window, sound
+
+// Snow road, a game in 3D. Left and right steer, collect the golden parcels, stay away from the rest. Escape ends it.
+// tanda --seconds 0 --allow-window --allow-sound examples/games/snow_road.tanda
+//
+// The car drives towards -z. A place on the road is a distance from the start, so nothing of the world is stored:
+// what stands at a distance is worked out again in each frame, and always gives the same.
+
+const SKY = (0.93, 0.62, 0.55);
+const SUN = (0.52, 0.62, 0.59);
+const SEE = 150.0;
+const LANE = 2.7;
+
+struct Shape { points: [(Float, Float, Float)], colors: [(Float, Float, Float)] }
+
+fn chance(n: Int) -> Float {
+  let a = n.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+  let b = a.bit_xor(a.shr(32)).wrapping_mul(6364136223846793005);
+  b.shr(40).bit_and(0xfffff).float() / 1048576.0
+}
+
+fn limit(x: Float, low: Float, high: Float) -> Float { max(min(x, high), low) }
+
+fn mix(a: (Float, Float, Float), b: (Float, Float, Float), part: Float) -> (Float, Float, Float) {
+  (a.0 + (b.0 - a.0) * part, a.1 + (b.1 - a.1) * part, a.2 + (b.2 - a.2) * part)
+}
+
+// How much light a triangle gets: all of it when it looks at the sun, and never less than the light of the sky
+fn light(a: (Float, Float, Float), b: (Float, Float, Float), c: (Float, Float, Float)) -> Float {
+  let (ux, uy, uz) = (b.0 - a.0, b.1 - a.1, b.2 - a.2);
+  let (vx, vy, vz) = (c.0 - a.0, c.1 - a.1, c.2 - a.2);
+  let (nx, ny, nz) = (uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
+  let long = max((nx * nx + ny * ny + nz * nz).sqrt(), 0.000001);
+  0.5 + 0.5 * limit((nx * SUN.0 + ny * SUN.1 + nz * SUN.2) / long, 0.0, 1.0)
+}
+
+// A flat shape of any corners, seen from the side where they go against the clock
+fn face(corners: [(Float, Float, Float)], color: (Float, Float, Float)) -> Shape {
+  let part = light(corners[0], corners[1], corners[2]);
+  let lit = (color.0 * part, color.1 * part, color.2 * part);
+  let count = corners.len() - 2;
+  Shape {
+    points: (0..count).flat_map(|i| [corners[0], corners[i + 1], corners[i + 2]]),
+    colors: (0..count * 3).map(|_| lit),
+  }
+}
+
+fn joined(parts: [Shape]) -> Shape {
+  Shape { points: parts.flat_map(|m| m.points), colors: parts.flat_map(|m| m.colors) }
+}
+
+// A box around x and z that stands on y
+fn box(x: Float, y: Float, z: Float, wide: Float, high: Float, deep: Float, color: (Float, Float, Float)) -> Shape {
+  let (l, r, b, t, n, f) = (x - wide / 2.0, x + wide / 2.0, y, y + high, z + deep / 2.0, z - deep / 2.0);
+  joined([
+    face([(l, b, n), (r, b, n), (r, t, n), (l, t, n)], color),
+    face([(r, b, f), (l, b, f), (l, t, f), (r, t, f)], color),
+    face([(r, b, n), (r, b, f), (r, t, f), (r, t, n)], color),
+    face([(l, b, f), (l, b, n), (l, t, n), (l, t, f)], color),
+    face([(l, t, n), (r, t, n), (r, t, f), (l, t, f)], color),
+  ])
+}
+
+// A cone with six sides
+fn cone(y: Float, radius: Float, high: Float, color: (Float, Float, Float)) -> Shape {
+  let ring = (0..7).map(|i| { let a = i.float() * 1.0471975512; (a.cos() * radius, y, -a.sin() * radius) });
+  joined((0..6).map(|i| face([ring[i], ring[i + 1], (0.0, y + high, 0.0)], color)))
+}
+
+fn turned(m: Shape, angle: Float) -> Shape {
+  let (s, c) = (angle.sin(), angle.cos());
+  Shape { points: m.points.map(|(x, y, z)| (x * c + z * s, y, z * c - x * s)), ..m }
+}
+
+// All of it in one color, without shade: something that shines by itself
+fn shining(m: Shape, color: (Float, Float, Float)) -> Shape { Shape { colors: m.colors.map(|_| color), ..m } }
+
+// Puts a mesh somewhere. The further away, the more it has the color of the sky.
+fn draw(w: GlWindow, m: Shape, x: Float, y: Float, z: Float, fog: Float) {
+  gl_triangles(w, m.points.map(|(a, b, c)| (a + x, b + y, c + z)), m.colors.map(|c| mix(c, SKY, fog)));
+}
+
+// Where the middle of the road is, and how high
+fn middle(at: Float) -> Float { (at * 0.012).sin() * 14.0 + (at * 0.031).sin() * 4.0 }
+fn height(at: Float) -> Float { (at * 0.017).sin() * 3.0 + (at * 0.043).sin() * 0.8 }
+fn fog(far: Float) -> Float { limit((far - 30.0) / (SEE - 35.0), 0.0, 1.0).pow(1.4) }
+
+// The snow beside the road: the further from it, the higher the hills
+fn ground(at: Int, side: Int) -> (Float, Float, Float) {
+  let off = [-95.0, -48.0, -22.0, -9.0, -4.6, 4.6, 9.0, 22.0, 48.0, 95.0][side];
+  let far = max(off.abs() - 4.6, 0.0);
+  let d = at.float() * 6.0;
+  (middle(d) + off, height(d) + far * 0.09 + chance(at * 10 + side) * far.sqrt() * 1.1, -d)
+}
+
+// Each 16 meters one thing on the road: 0 is a parcel, others are in the way. The start is free.
+fn thing(n: Int) -> (Int, Float) {
+  let lane = ((chance(n * 2) * 3.0).floor() - 1).float() * LANE;
+  (if n < 4 || chance(n * 2 + 1) < 0.42 { 0 } else { 1 + (chance(n * 5) * 2.99).floor() }, lane)
+}
+
+// Numbers of 3 by 5 cubes
+fn dots(digit: Int) -> [(Float, Float)] {
+  let rows = [
+    "####.##.##.####", ".#.##..#..#.###", "###..#####..###", "###..#.##..####", "#.##.####..#..#",
+    "####..###..####", "####..####.####", "###..#..#..#..#", "####.#####.####", "####.####..####",
+  ];
+  rows[digit].chars().enumerate().filter(|(_, c)| c == "#").map(|(i, _)| ((i % 3).float(), 4.0 - (i / 3).float()))
+}
+
+let snow = (0.96, 0.95, 1.0);
+let pine = joined([
+  box(0.0, 0.0, 0.0, 0.5, 1.0, 0.5, (0.36, 0.24, 0.2)),
+  cone(0.9, 1.9, 2.2, (0.16, 0.38, 0.36)),
+  cone(2.1, 1.5, 2.0, (0.2, 0.45, 0.4)),
+  cone(3.3, 1.05, 1.9, (0.86, 0.9, 0.96)),
+]);
+let lamp = joined([
+  box(0.0, 0.0, 0.0, 0.18, 3.2, 0.18, (0.22, 0.2, 0.28)),
+  shining(box(0.0, 3.2, 0.0, 0.55, 0.5, 0.55, (1.0, 1.0, 1.0)), (1.0, 0.9, 0.6)),
+]);
+let rocks = joined([cone(-0.1, 1.25, 1.5, (0.5, 0.46, 0.56)), turned(cone(-0.1, 0.9, 2.0, (0.44, 0.4, 0.5)), 0.5)]);
+let snowman = joined([
+  box(0.0, 0.0, 0.0, 1.5, 1.1, 1.5, snow), box(0.0, 1.1, 0.0, 1.1, 0.9, 1.1, snow), box(0.0, 2.0, 0.0, 0.8, 0.7, 0.8, snow),
+  box(0.0, 2.7, 0.0, 0.9, 0.1, 0.9, (0.2, 0.17, 0.24)), box(0.0, 2.8, 0.0, 0.55, 0.5, 0.55, (0.2, 0.17, 0.24)),
+  box(0.0, 2.25, 0.55, 0.14, 0.14, 0.5, (1.0, 0.5, 0.2)),
+  box(-0.18, 2.45, 0.41, 0.1, 0.1, 0.05, (0.1, 0.1, 0.14)), box(0.18, 2.45, 0.41, 0.1, 0.1, 0.05, (0.1, 0.1, 0.14)),
+]);
+let logs = joined([
+  box(0.0, 0.0, 0.0, 2.5, 0.6, 0.6, (0.55, 0.36, 0.26)), box(0.0, 0.0, 0.7, 2.5, 0.6, 0.6, (0.5, 0.32, 0.24)),
+  box(0.0, 0.6, 0.35, 2.5, 0.6, 0.6, (0.6, 0.4, 0.29)), box(0.0, 1.2, 0.35, 2.4, 0.08, 0.62, snow),
+]);
+let car = joined([
+  box(0.0, 0.35, 0.0, 1.7, 0.6, 3.2, (0.86, 0.2, 0.22)),
+  box(0.0, 0.95, -0.35, 1.45, 0.62, 1.5, (0.32, 0.5, 0.62)),
+  box(0.0, 1.57, -0.35, 1.5, 0.1, 1.6, (0.95, 0.3, 0.3)),
+  box(-0.5, 1.67, -0.35, 0.1, 0.12, 1.5, (0.3, 0.25, 0.3)), box(0.5, 1.67, -0.35, 0.1, 0.12, 1.5, (0.3, 0.25, 0.3)),
+  box(0.0, 1.76, -0.3, 0.8, 0.42, 0.8, (0.98, 0.76, 0.3)),
+  box(-0.8, 0.0, -1.0, 0.35, 0.7, 0.75, (0.16, 0.14, 0.2)), box(0.8, 0.0, -1.0, 0.35, 0.7, 0.75, (0.16, 0.14, 0.2)),
+  box(-0.8, 0.0, 1.0, 0.35, 0.7, 0.75, (0.16, 0.14, 0.2)), box(0.8, 0.0, 1.0, 0.35, 0.7, 0.75, (0.16, 0.14, 0.2)),
+  box(-0.6, 0.6, 1.6, 0.34, 0.2, 0.06, (1.0, 0.45, 0.35)), box(0.6, 0.6, 1.6, 0.34, 0.2, 0.06, (1.0, 0.45, 0.35)),
+]);
+
+let take_sound = tone("sine", 988.0, 0.25);
+let crash_sound = tone("noise", 420.0, 0.6);
+
+let w = gl_open("Snow road", 960, 540);
+let mut far = 0.0;
+let mut x = 0.0;
+let mut slide = 0.0;
+let mut speed = 20.0;
+let mut score = 0;
+let mut best = 0;
+let mut lives = 3;
+let mut safe = 0.0;
+let mut gone: {Int: Bool} = {:};
+let mut time = 0.0;
+let mut dt = 0.0;
+
+while gl_is_open(w) && !gl_key_held(w, "escape") {
+  time += dt;
+  if lives > 0 {
+    let way = (if gl_key_held(w, "right") { 1.0 } else { 0.0 }) - if gl_key_held(w, "left") { 1.0 } else { 0.0 };
+    slide += (way * 10.0 - slide) * min(dt * 7.0, 1.0);
+    x = limit(x + slide * dt, -3.7, 3.7);
+    speed = min(speed + dt * 0.55, 44.0);
+    far += speed * dt;
+    safe -= dt;
+    let n = (far / 16.0).round();
+    let (kind, lane) = thing(n);
+    if !gone.has(n) && (far - n.float() * 16.0).abs() < 1.9 && (x - lane).abs() < 1.7 {
+      if kind == 0 {
+        gone.insert(n, true);
+        score += 1;
+        take_sound.play(0.35);
+      } else if safe <= 0.0 {
+        gone.insert(n, true);
+        lives -= 1;
+        safe = 1.5;
+        speed = max(speed * 0.55, 16.0);
+        best = max(best, score);
+        crash_sound.play(0.6);
+      }
+    }
+  } else if gl_key_held(w, "enter") {
+    (far, x, slide, speed, score, lives, gone) = (0.0, 0.0, 0.0, 20.0, 0, 3, {:});
+  }
+
+  gl_clear(w, SKY.0, SKY.1, SKY.2);
+  let (cx, cy) = (middle(far) + x * 0.55, height(far) + 4.3);
+  gl_camera(w, cx, cy, -far + 8.5, middle(far + 14.0) * 0.7 + cx * 0.3, cy - 2.4, -far - 14.0, 62.0);
+
+  // The sky is a wall far away, light at its foot, and the sun a disc in front of it
+  let (top, foot) = ((0.36, 0.36, 0.62), SKY);
+  gl_triangles(w, [(cx - 700.0, cy, -far - 480.0), (cx + 700.0, cy, -far - 480.0), (cx + 700.0, cy + 260.0, -far - 480.0),
+                   (cx - 700.0, cy, -far - 480.0), (cx + 700.0, cy + 260.0, -far - 480.0), (cx - 700.0, cy + 260.0, -far - 480.0)],
+                  [foot, foot, top, foot, top, top]);
+  for (radius, tone) in [(62.0, (0.94, 0.66, 0.56)), (46.0, (0.97, 0.75, 0.6)), (32.0, (1.0, 0.92, 0.76))] {
+    let edge = (0..25).map(|i| { let a = i.float() * 0.2617993878; (cx + 95.0 + a.cos() * radius, cy + 52.0 + a.sin() * radius, -far - 470.0 - radius / 10.0) });
+    gl_triangles(w, (0..24).flat_map(|i| [(cx + 95.0, cy + 52.0, -far - 470.0 - radius / 10.0), edge[i], edge[i + 1]]), (0..72).map(|_| tone));
+  }
+
+  let first = (far / 6.0).floor() - 2;
+  for k in first..first + 27 {
+    let haze = fog((k.float() + 0.5) * 6.0 - far);
+    for side in 0..9 {
+      let (a, b, c, d) = (ground(k, side), ground(k, side + 1), ground(k + 1, side + 1), ground(k + 1, side));
+      let color = if side == 4 { (0.5, 0.48, 0.6) } else { (0.99, 0.97, 1.0) };
+      draw(w, face([a, b, c], color), 0.0, 0.0, 0.0, haze);
+      draw(w, face([a, c, d], color), 0.0, 0.0, 0.0, haze);
+    }
+    // Lines between the lanes
+    let at = k.float() * 6.0;
+    for lane in [-LANE / 2.0, LANE / 2.0] {
+      draw(w, box(0.0, 0.0, 0.0, 0.16, 0.03, 2.4, (0.95, 0.93, 0.98)), middle(at + 1.2) + lane, height(at + 1.2) + 0.02, -at - 1.2, haze);
+    }
+    // Trees left and right, and a lamp now and then
+    for side in [-1.0, 1.0] {
+      let n = k * 4 + if side > 0.0 { 1 } else { 0 };
+      let off = side * (9.5 + chance(n + 900) * 26.0);
+      if chance(n) < 0.72 { draw(w, pine, middle(at) + off, height(at) + off.abs() * 0.13 - 0.4, -at, haze); }
+    }
+    if k % 5 == 0 { draw(w, lamp, middle(at) + 5.7, height(at), -at, haze); }
+  }
+
+  let near = (far / 16.0).floor() - 1;
+  for n in near..near + 10 {
+    if n < 1 || gone.has(n) { continue; }
+    let (kind, lane) = thing(n);
+    let at = n.float() * 16.0;
+    let (px, py) = (middle(at) + lane, height(at));
+    let haze = fog(at - far);
+    if kind == 0 {
+      let c = mix((1.0, 0.78, 0.26), SKY, haze);
+      gl_cube(w, px, py + 1.1 + (time * 3.0 + at).sin() * 0.15, -at, 0.4, time * 2.2, 0.0, 0.95, c.0, c.1, c.2);
+    } else { draw(w, [rocks, snowman, logs][kind - 1], px, py, -at, haze); }
+  }
+
+  // It blinks for a moment after a crash, and leans into the bend
+  if safe <= 0.0 || (time * 10.0).floor() % 2 == 0 {
+    let bend = (middle(far) - middle(far + 3.0)) / 3.0;
+    draw(w, turned(car, bend - slide * 0.035), middle(far) + x, height(far) + (time * 23.0).sin() * 0.02, -far, 0.0);
+  }
+
+  // There is no text in 3D, so the score is made of cubes that go with the camera
+  let digits = str(score).chars();
+  for (i, digit) in digits.enumerate() {
+    for (dx, dy) in dots(digit.int()) {
+      let left = cx - digits.len().float() * 1.3 + i.float() * 2.6 + 0.7;
+      gl_cube(w, left + dx * 0.62, cy + 6.4 + dy * 0.62, -far - 14.0, 0.0, 0.0, 0.0, 0.56, 1.0, 0.97, 0.9);
+    }
+  }
+  for i in 0..lives { gl_cube(w, cx - 9.4 + i.float() * 0.9, cy + 5.3, -far - 6.0, 0.3, time, 0.0, 0.5, 0.9, 0.25, 0.27); }
+  dt = min(gl_show(w), 0.05);
+}
+gl_close(w);
+f"best {max(best, score)} parcels"
+
+test "the road is the same each time and its start is free" {
+  assert thing(37) == thing(37);
+  assert (1..4).all(|n| thing(n).0 == 0);
+  assert (0..400).all(|n| thing(n).0 >= 0 && thing(n).0 <= 3 && thing(n).1.abs() <= LANE);
+}
+
+test "a box has five sides, and light comes from above" {
+  let b = box(0.0, 0.0, 0.0, 1.0, 1.0, 1.0, (1.0, 1.0, 1.0));
+  assert b.points.len() == 30 && b.colors.len() == 30;
+  assert light((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 0.0, -1.0)) > 0.7;
+  assert light((0.0, 0.0, 0.0), (1.0, 0.0, -1.0), (1.0, 0.0, 0.0)) == 0.5;
+}
+
+test "digits have the dots that they need" {
+  assert dots(0).len() == 12;
+  assert dots(1).len() == 8;
+  assert dots(8).len() == 13;
+}
+
+test "what is far away has the color of the sky" {
+  assert fog(0.0) == 0.0;
+  assert mix((0.0, 0.0, 0.0), SKY, fog(SEE)) == SKY;
+}

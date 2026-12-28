@@ -5,7 +5,7 @@
 //! `Colormap`, and `GLXContext`, receives one `Frame` at a time via channel, renders with OpenGL 1.1
 //! depth-buffered triangles, swaps buffers, and reports `glGetError()`.
 #![allow(non_snake_case, non_camel_case_types)]
-use crate::gl::Frame;
+use crate::gl::{Frame, Mat4};
 use crate::{Error, Key};
 use std::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void, CStr, CString};
 use std::mem::{size_of, zeroed};
@@ -308,6 +308,8 @@ struct Shared {
     width: AtomicU32,
     height: AtomicU32,
     keys: Mutex<u128>,
+    /// What went down since the last frame, also when it is up again
+    pressed: Mutex<u128>,
 }
 
 enum Command {
@@ -333,6 +335,7 @@ impl GlBackend {
             width: AtomicU32::new(width),
             height: AtomicU32::new(height),
             keys: Mutex::new(0),
+            pressed: Mutex::new(0),
         });
         let (tx, rx) = mpsc::channel();
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
@@ -357,6 +360,11 @@ impl GlBackend {
     pub fn key_held(&self, key: Key) -> bool {
         let bits = *self.shared.keys.lock().unwrap_or_else(PoisonError::into_inner);
         bits & key.bit() != 0
+    }
+
+    /// The keys that went down since this was asked the last time
+    pub fn take_pressed(&self) -> u128 {
+        std::mem::take(&mut *self.shared.pressed.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     pub fn present(&mut self, frame: Frame) -> Result<u32, Error> {
@@ -432,6 +440,10 @@ fn glx_thread(
                         if let Some(key) = Key::from_linux(code) {
                             let mut bits = shared.keys.lock().unwrap_or_else(PoisonError::into_inner);
                             if down {
+                                // It repeats while it is held, and only the first one counts.
+                                if *bits & key.bit() == 0 {
+                                    *shared.pressed.lock().unwrap_or_else(PoisonError::into_inner) |= key.bit();
+                                }
                                 *bits |= key.bit();
                             } else {
                                 *bits &= !key.bit();
@@ -475,6 +487,19 @@ fn glx_thread(
                         (api.gl.glVertex3f)(v[0], v[1], v[2]);
                     }
                     (api.gl.glEnd)();
+                    // Text lies on the glass: its places are those of the screen already, and it is nearer than everything.
+                    if !frame.flat.is_empty() {
+                        let as_it_is = Mat4::identity();
+                        (api.gl.glLoadMatrixf)(as_it_is.0.as_ptr());
+                        (api.gl.glMatrixMode)(GL_PROJECTION);
+                        (api.gl.glLoadMatrixf)(as_it_is.0.as_ptr());
+                        (api.gl.glBegin)(GL_TRIANGLES);
+                        for ([x, y], c) in &frame.flat {
+                            (api.gl.glColor3f)(c[0], c[1], c[2]);
+                            (api.gl.glVertex3f)(*x, *y, -0.9999);
+                        }
+                        (api.gl.glEnd)();
+                    }
                     (api.gl.glFlush)();
                     let err = (api.gl.glGetError)();
                     (api.gl.glXSwapBuffers)(handles.display, handles.window);
