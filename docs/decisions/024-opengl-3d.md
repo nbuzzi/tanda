@@ -34,3 +34,15 @@ In `crates/cli/src/tools.rs`, `gl_*` builtins are grouped under `is_of_windows`,
 - `gl_triangles` requires `verts.len() % 3 == 0`, `verts.len() == colors.len()`, finite coordinates/colors, and at most `MAX_TRIANGLES` (`100_000`) triangles per frame.
 - `gl_cube` requires finite position, rotation (radians), positive size, and valid RGB color.
 - Key names use the same table (`tanda_core::window::KEYS`) as 2D windows, checked by the checker for constants and by the host otherwise.
+
+## Meshes, light, fog and text
+
+`gl_triangles` takes all of a scene in each frame, as lists of tuples. The program has to make them, and the host has to read them, 60 times a second. A game with hills and trees spends its time there and not in its rules. So:
+
+- **`gl_mesh(points, colors) -> Mesh`** keeps a shape in the host, and **`gl_draw(w, mesh, x, y, z, rx, ry, rz, size)`** puts it somewhere. The order of the turns is that of `gl_cube`. A mesh is a thing that stays open, as an `Image` is.
+- **`gl_light` and `gl_fog`** are worked out in `crates/window/src/mesh.rs`, in Rust and not by the card: one light for each flat triangle and the haze at each corner. That is less than a shader can do. But it is the same on every system, needs nothing beyond OpenGL 1.1, and is tested without a screen.
+  They are only for meshes, because a program that gives its own triangles may have put light into their colors already.
+- **`gl_text`** makes triangles from the strokes of the letters of decision 011. They are drawn after the scene, with their places on the screen and the nearest depth. So there is no second way to draw letters, and no texture.
+- **`gl_key_pressed`** is counted where the events of the system come in. A key that goes down and up between two frames is not lost, which a program that compares `gl_key_held` with the frame before cannot see.
+
+What was left out: the mouse in 3D, smooth light over several triangles, textures, transparency, shadows and shaders. Textures and shaders need a newer OpenGL and are a decision of their own.

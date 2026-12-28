@@ -6,7 +6,8 @@
 //! `GlWindow::without_screen` supports headless automated tests everywhere.
 use crate::canvas::{MAX_PIXELS, MAX_SIDE};
 use crate::input::Input;
-use crate::{Error, Key};
+use crate::mesh::{letters, Fog, Light, Look, Mesh};
+use crate::{Color, Error, Key};
 use std::time::{Duration, Instant};
 
 /// Maximum number of triangles drawn in a single frame.
@@ -235,6 +236,8 @@ pub(crate) struct Frame {
     pub view: Mat4,
     pub verts: Vec<[f32; 3]>,
     pub colors: Vec<[f32; 3]>,
+    /// Corners of triangles in front of everything, from -1 to 1 to the right and up, each with its color
+    pub flat: Vec<([f32; 2], [f32; 3])>,
 }
 
 #[cfg(windows)]
@@ -261,6 +264,13 @@ pub struct GlWindow {
     view: Mat4,
     verts: Vec<[f32; 3]>,
     colors: Vec<[f32; 3]>,
+    /// The texts of this frame, in pixels of the size that the window was opened with
+    flat: Vec<((f64, f64), [f32; 3])>,
+    eye: Vec3,
+    light: Option<Light>,
+    fog: Option<Fog>,
+    /// The keys that went down before the last `show`
+    pressed: u128,
     last_frame: Instant,
     last_gl_error: u32,
 }
@@ -289,6 +299,11 @@ impl GlWindow {
             view,
             verts: Vec::new(),
             colors: Vec::new(),
+            flat: Vec::new(),
+            eye: Vec3::new(0.0, 0.0, 4.0),
+            light: None,
+            fog: None,
+            pressed: 0,
             last_frame: Instant::now(),
             last_gl_error: 0,
         })
@@ -309,6 +324,11 @@ impl GlWindow {
             view,
             verts: Vec::new(),
             colors: Vec::new(),
+            flat: Vec::new(),
+            eye: Vec3::new(0.0, 0.0, 4.0),
+            light: None,
+            fog: None,
+            pressed: 0,
             last_frame: Instant::now(),
             last_gl_error: 0,
         })
@@ -327,6 +347,7 @@ impl GlWindow {
         self.clear_color = validate_color(r, g, b)?;
         self.verts.clear();
         self.colors.clear();
+        self.flat.clear();
         Ok(())
     }
 
@@ -352,7 +373,78 @@ impl GlWindow {
         let view = Mat4::look_at(eye, target, up)?;
         self.projection = projection;
         self.view = view;
+        self.eye = eye;
         Ok(())
+    }
+
+    /// The sun for meshes: the direction in which it stands, and the part of each color that is seen without it. It stays until it is changed.
+    pub fn light(&mut self, x: f32, y: f32, z: f32, rest: f32) -> Result<(), Error> {
+        let to =
+            Vec3::new(x, y, z).normalize().ok_or_else(|| Error::Limit("the light needs a direction: x, y and z cannot all be 0".into()))?;
+        if !(0.0..=1.0).contains(&rest) {
+            return Err(Error::Limit(format!("the light that is everywhere must be from 0 to 1, not {rest}")));
+        }
+        self.light = Some(Light { to, rest });
+        Ok(())
+    }
+
+    /// From one distance to the other, meshes take the color of the background. It stays until it is changed.
+    pub fn fog(&mut self, from: f32, to: f32) -> Result<(), Error> {
+        if !from.is_finite() || !to.is_finite() || from < 0.0 || to <= from {
+            return Err(Error::Limit(format!("fog must satisfy 0 <= from < to, not {from}..{to}")));
+        }
+        self.fog = Some(Fog { from, to });
+        Ok(())
+    }
+
+    /// Adds a mesh to the frame, as `cube` does with a cube. Its fog is that of the camera that was set before.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw(&mut self, mesh: &Mesh, x: f32, y: f32, z: f32, rx: f32, ry: f32, rz: f32, size: f32) -> Result<(), Error> {
+        if ![x, y, z, rx, ry, rz, size].iter().all(|v| v.is_finite()) || size <= 0.0 {
+            return Err(Error::Limit("mesh position and rotation must be finite and size must be positive".into()));
+        }
+        let all = self.pending_triangles() + mesh.triangles();
+        if all > MAX_TRIANGLES {
+            return Err(Error::Limit(format!("at most {MAX_TRIANGLES} triangles per frame, not {all}")));
+        }
+        let turn = Mat4::rotate_y(ry).multiply(&Mat4::rotate_x(rx)).multiply(&Mat4::rotate_z(rz));
+        let look = Look { light: self.light, fog: self.fog, eye: self.eye, sky: self.clear_color };
+        look.add(mesh, Vec3::new(x, y, z), &turn, size, &mut self.verts, &mut self.colors);
+        Ok(())
+    }
+
+    /// Adds a text in front of the scene. Its place and size are in pixels of the size that the window was opened with, which is shown as
+    /// big as it fits, in the middle. Transparency is not used.
+    pub fn text(&mut self, x: f64, y: f64, size: f64, text: &str, color: Color) -> Result<(), Error> {
+        if !(x.is_finite() && y.is_finite()) || !(1.0..=1000.0).contains(&size) {
+            return Err(Error::Limit("the place of a text must be finite and its size from 1 to 1000".into()));
+        }
+        let corners = letters(x, y, size, text);
+        if (self.flat.len() + corners.len()) / 3 > MAX_TRIANGLES {
+            return Err(Error::Limit(format!("at most {MAX_TRIANGLES} triangles of text per frame")));
+        }
+        let color = [color.r, color.g, color.b].map(|c| f32::from(c) / 255.0);
+        self.flat.extend(corners.into_iter().map(|at| (at, color)));
+        Ok(())
+    }
+
+    /// The texts of this frame for a window of this size
+    fn glass(&mut self, size: (u32, u32)) -> Vec<([f32; 2], [f32; 3])> {
+        let (wide, high) = (f64::from(size.0.max(1)), f64::from(size.1.max(1)));
+        let (own_wide, own_high) = (f64::from(self.width), f64::from(self.height));
+        let scale = (wide / own_wide).min(high / own_high);
+        let (left, top) = ((wide - own_wide * scale) / 2.0, (high - own_high * scale) / 2.0);
+        let place = |(x, y): (f64, f64)| [((left + x * scale) / wide * 2.0 - 1.0) as f32, (1.0 - (top + y * scale) / high * 2.0) as f32];
+        self.flat.drain(..).map(|(at, color)| (place(at), color)).collect()
+    }
+
+    /// The size of the inside of the window now
+    fn size(&self) -> (u32, u32) {
+        match &self.backend {
+            #[cfg(any(windows, target_os = "linux"))]
+            Backend::Native(native) => native.size(),
+            Backend::Headless { .. } => (self.width, self.height),
+        }
     }
 
     /// Appends a rotated, scaled colored cube (12 triangles) to the current frame.
@@ -400,6 +492,7 @@ impl GlWindow {
             view: self.view,
             verts: std::mem::take(&mut self.verts),
             colors: std::mem::take(&mut self.colors),
+            flat: self.glass(self.size()),
         };
         match &mut self.backend {
             #[cfg(any(windows, target_os = "linux"))]
@@ -411,6 +504,7 @@ impl GlWindow {
                 }
                 let dt = self.last_frame.elapsed().as_secs_f64();
                 self.last_frame = Instant::now();
+                self.pressed = native.take_pressed();
                 Ok(dt)
             }
             Backend::Headless { .. } => {
@@ -428,6 +522,11 @@ impl GlWindow {
             Backend::Native(native) => native.key_held(key),
             Backend::Headless { input, .. } => input.held(key),
         }
+    }
+
+    /// Returns whether a key went down before the last `show` and after the one before it, also when it is up again.
+    pub fn key_pressed(&self, key: Key) -> bool {
+        self.pressed & key.bit() != 0
     }
 
     /// Returns the OpenGL error code recorded during the last `show()` (0 means no error).
@@ -533,7 +632,47 @@ mod tests {
         assert_eq!(w.pending_triangles(), 0);
         assert_eq!(w.last_error(), 0);
         assert!(!w.key_held(Key::Left));
+        assert!(!w.key_pressed(Key::Left));
         w.close();
         assert!(!w.is_open());
+    }
+
+    #[test]
+    fn meshes_and_texts_belong_to_a_frame() {
+        let mut w = GlWindow::without_screen("test", 200, 100).unwrap();
+        let mesh = Mesh::new(vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], vec![[1.0; 3]; 3]).unwrap();
+        w.light(0.0, 2.0, 0.0, 0.3).unwrap();
+        w.fog(10.0, 20.0).unwrap();
+        w.draw(&mesh, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0).unwrap();
+        w.text(10.0, 10.0, 12.0, "7", Color::parse("white").unwrap()).unwrap();
+        assert_eq!(w.pending_triangles(), 1);
+        assert!(!w.flat.is_empty());
+        w.show().unwrap();
+        assert_eq!((w.pending_triangles(), w.flat.len()), (0, 0));
+
+        assert!(w.light(0.0, 0.0, 0.0, 0.3).is_err());
+        assert!(w.light(0.0, 1.0, 0.0, 1.1).is_err());
+        assert!(w.fog(5.0, 5.0).is_err());
+        assert!(w.fog(-1.0, 5.0).is_err());
+        assert!(w.draw(&mesh, f32::NAN, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0).is_err());
+        assert!(w.draw(&mesh, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0).is_err());
+        assert!(w.text(0.0, 0.0, 0.5, "a", Color::parse("white").unwrap()).is_err());
+        let big = Mesh::new(vec![[0.0; 3]; MAX_TRIANGLES * 3], vec![[0.0; 3]; MAX_TRIANGLES * 3]).unwrap();
+        w.draw(&big, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0).unwrap();
+        assert!(w.draw(&mesh, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0).is_err());
+    }
+
+    #[test]
+    fn a_text_stays_in_the_middle_of_a_window_with_another_shape() {
+        let mut w = GlWindow::without_screen("test", 200, 100).unwrap();
+        let mut at = |place: (f64, f64), size: (u32, u32)| {
+            w.flat = vec![(place, [1.0; 3])];
+            w.glass(size)[0].0
+        };
+        assert_eq!(at((0.0, 0.0), (200, 100)), [-1.0, 1.0]);
+        assert_eq!(at((100.0, 50.0), (400, 200)), [0.0, 0.0]);
+        // Twice as high: a quarter stays free above and below.
+        assert_eq!(at((0.0, 0.0), (200, 200)), [-1.0, 0.5]);
+        assert_eq!(at((200.0, 100.0), (200, 200)), [1.0, -0.5]);
     }
 }

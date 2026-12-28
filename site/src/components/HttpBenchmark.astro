@@ -1,0 +1,58 @@
+---
+import sample from "../data/http-benchmark.json";
+const { lang = "en" } = Astro.props;
+const es = lang === "es";
+const locale = es ? "es-AR" : "en";
+const ms = new Intl.NumberFormat(locale, { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+const whole = new Intl.NumberFormat(locale);
+const slowest = Math.max(...sample.results.map(({ medianMs }) => medianMs));
+const count = sample.rounds * sample.requestsPerRound;
+---
+
+<div class="http-benchmark">
+  <p>{es
+    ? "Un GET /health con respuesta JSON de 11 bytes. Menor tiempo significa una respuesta más rápida en esta prueba."
+    : "One GET /health route returning 11 bytes of JSON. A lower time means a faster response in this test."}</p>
+  <div class="table-wrap">
+    <table>
+      <caption>{es ? "HTTP/1.1 en localhost, un cliente" : "HTTP/1.1 on localhost, one client"}</caption>
+      <thead>
+        <tr>
+          <th scope="col">Framework</th>
+          <th scope="col">{es ? "Mediana (ms)" : "Median (ms)"}</th>
+          <th scope="col">p95 (ms)</th>
+          <th scope="col">{es ? "Consultas/s" : "Requests/s"}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {sample.results.map(({ name, version, medianMs, p95Ms, requestsPerSecond }) => (
+          <tr>
+            <th scope="row">{name} <small>{version}</small></th>
+            <td><span>{ms.format(medianMs)}</span><span class:list={["bar", { tanda: name === "Tanda" }]} style={`--bar-width:${medianMs / slowest * 100}%`} aria-hidden="true"></span></td>
+            <td>{ms.format(p95Ms)}</td>
+            <td>{whole.format(requestsPerSecond)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
+  <p class="environment">{sample.system} · {sample.cpu} · Node.js {sample.node} · Python {sample.python} · Uvicorn {sample.uvicorn} · <time datetime={sample.date}>{sample.date}</time></p>
+  <p>{es
+    ? `${whole.format(count)} consultas por framework en ${sample.rounds} rondas de ${sample.requestsPerRound}, después de ${sample.warmup} consultas de calentamiento. Una conexión TCP nueva por consulta, un proceso por servidor y una consulta a la vez. El cliente verificó el HTTP 200 y los mismos bytes en cada respuesta. Consultas/s es la mediana por ronda.`
+    : `${whole.format(count)} requests per framework over ${sample.rounds} rounds of ${sample.requestsPerRound}, after ${sample.warmup} warm-up requests. One new TCP connection per request, one process per server, and one request at a time. The client checked HTTP 200 and identical response bytes on every request. Requests/s is the median across rounds.`}</p>
+  <p>{es
+    ? "Esta medición cubre una ruta JSON local. SSR, concurrencia, TLS y base de datos quedan fuera del escenario medido."
+    : "This measures one local JSON route. SSR, concurrency, TLS, and database work are outside the measured scenario."}</p>
+</div>
+
+<style>
+  .table-wrap { overflow-x: auto; }
+  .http-benchmark table { display: table; width: 100%; min-width: 31rem; font-variant-numeric: tabular-nums; }
+  .http-benchmark caption { text-align: start; color: var(--sl-color-gray-2); font-size: .9rem; padding: 0 0 .55rem; }
+  .http-benchmark th[scope="row"] { color: var(--sl-color-white); }
+  .http-benchmark small { display: block; color: var(--sl-color-gray-3); font-weight: 400; }
+  .http-benchmark td, .http-benchmark th { padding: .75rem .7rem; vertical-align: middle; }
+  .bar { display: block; height: .25rem; width: var(--bar-width); min-width: 1px; margin-top: .3rem; border-radius: 1rem; background: var(--sl-color-gray-3); }
+  .bar.tanda { background: var(--sl-color-text-accent); }
+  .environment { color: var(--sl-color-gray-3); font-size: .89rem; }
+</style>

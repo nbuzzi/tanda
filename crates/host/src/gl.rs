@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use tanda_core::open::Thing;
 use tanda_core::window::Word;
 use tanda_core::{Effect, Error, Value};
-use tanda_window::{GlWindow, Key, MAX_PIXELS, MAX_SIDE};
+use tanda_window::{Color, GlWindow, Key, Mesh, MAX_PIXELS, MAX_SIDE, MAX_TRIANGLES};
 
 struct GlPane {
     state: Mutex<GlState>,
@@ -29,6 +29,13 @@ impl Thing for GlPane {
         lock(&self.state).window.close();
     }
 }
+
+struct Shape {
+    mesh: Mesh,
+    _room: Room,
+}
+
+impl Thing for Shape {}
 
 fn f32_arg(args: &[Value], at: usize) -> Result<f32, Error> {
     Ok(float(args, at)? as f32)
@@ -93,9 +100,24 @@ impl LocalHost {
         self.keep("GlWindow", GlPane { state: Mutex::new(GlState { window, frames: 0, late: 0 }), _room: room })
     }
 
+    /// It takes a part of the memory that windows and images have: 7 numbers of 4 bytes for each corner.
+    fn gl_mesh(&self, args: &[Value]) -> Result<Value, Error> {
+        if let Some(Value::List(points)) = args.first() {
+            if points.len() > MAX_TRIANGLES * 3 {
+                return Err(Error::new("R001", format!("at most {MAX_TRIANGLES} triangles in a mesh, not {}", points.len().div_ceil(3))));
+            }
+        }
+        let mesh = Mesh::new(vec3_list(args.first())?, vec3_list(args.get(1))?).map_err(failed)?;
+        let room = self.room((mesh.triangles() as u32 * 3, 7))?;
+        self.keep("Mesh", Shape { mesh, _room: room })
+    }
+
     pub(crate) fn gl_call(&self, name: &str, args: &[Value]) -> Result<Value, Error> {
         if name == "gl_open" {
             return self.gl_open(args);
+        }
+        if name == "gl_mesh" {
+            return self.gl_mesh(args);
         }
         let pane = args.first().and_then(|value| self.windows.get::<GlPane>(value)).ok_or_else(wrong)?;
         if name == "gl_is_open" {
@@ -153,6 +175,30 @@ impl LocalHost {
                 state.window.triangles(&verts, &colors).map_err(failed)?;
                 Ok(Value::Unit)
             }
+            "gl_draw" => {
+                let shape = args.get(1).and_then(|value| self.open.get::<Shape>(value)).ok_or_else(wrong)??;
+                let mut n = [0.0; 7];
+                for (i, n) in n.iter_mut().enumerate() {
+                    *n = f32_arg(args, 2 + i)?;
+                }
+                let [x, y, z, rx, ry, rz, size] = n;
+                state.window.draw(&shape.mesh, x, y, z, rx, ry, rz, size).map_err(failed)?;
+                Ok(Value::Unit)
+            }
+            "gl_light" => {
+                state.window.light(f32_arg(args, 1)?, f32_arg(args, 2)?, f32_arg(args, 3)?, f32_arg(args, 4)?).map_err(failed)?;
+                Ok(Value::Unit)
+            }
+            "gl_fog" => {
+                state.window.fog(f32_arg(args, 1)?, f32_arg(args, 2)?).map_err(failed)?;
+                Ok(Value::Unit)
+            }
+            "gl_text" => {
+                let color = text(args, 5)?;
+                let color = Color::parse(color).ok_or_else(|| Word::Color.error(color))?;
+                state.window.text(float(args, 1)?, float(args, 2)?, float(args, 3)?, text(args, 4)?, color).map_err(failed)?;
+                Ok(Value::Unit)
+            }
             "gl_show" => {
                 self.left()?;
                 if !state.window.is_open() {
@@ -171,6 +217,11 @@ impl LocalHost {
                 let key_name = text(args, 1)?;
                 let keys = Key::named(key_name).ok_or_else(|| Word::Key.error(key_name))?;
                 Ok(Value::Bool(keys.iter().any(|k| state.window.key_held(*k))))
+            }
+            "gl_key_pressed" => {
+                let key_name = text(args, 1)?;
+                let keys = Key::named(key_name).ok_or_else(|| Word::Key.error(key_name))?;
+                Ok(Value::Bool(keys.iter().any(|k| state.window.key_pressed(*k))))
             }
             _ => Err(wrong()),
         }

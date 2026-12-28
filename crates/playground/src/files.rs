@@ -719,6 +719,7 @@ impl Host for Memory {
             "request" => Err(state.absent(Effect::Net, string(args, 1)?)),
             "udp" => Err(state.absent(Effect::Net, "")),
             "sound" | "tone" => Err(state.absent(Effect::Sound, "")),
+            "image" | "picture" | "gl_mesh" => Err(state.absent(Effect::Window, "")),
             "clock" => Ok(Value::Float(state.start.elapsed().as_secs_f64())),
             // As on a computer where no variable is set.
             "env" => {
