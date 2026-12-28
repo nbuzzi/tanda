@@ -1,8 +1,9 @@
 //! Pure-Rust 3D math, validation, and high-level `GlWindow` API.
 //!
 //! No `unsafe` code lives here. On Windows, `win32_gl.rs` opens a native window and creates an OpenGL context
-//! by loading `opengl32.dll` dynamically from System32. On other platforms, `GlWindow::open` returns
-//! `Error::NoScreen`. `GlWindow::without_screen` supports headless automated tests everywhere.
+//! by loading `opengl32.dll` dynamically from System32. On Linux, `x11_gl.rs` dynamically loads `libX11.so.6` and
+//! `libGL.so.1` (GLX). On other platforms, `GlWindow::open` returns `Error::NoScreen`.
+//! `GlWindow::without_screen` supports headless automated tests everywhere.
 use crate::canvas::{MAX_PIXELS, MAX_SIDE};
 use crate::input::Input;
 use crate::{Error, Key};
@@ -236,16 +237,21 @@ pub(crate) struct Frame {
     pub colors: Vec<[f32; 3]>,
 }
 
+#[cfg(windows)]
+use crate::win32_gl::GlBackend as NativeGlBackend;
+#[cfg(target_os = "linux")]
+use crate::x11_gl::GlBackend as NativeGlBackend;
+
 enum Backend {
-    #[cfg(windows)]
-    Native(crate::win32_gl::GlBackend),
+    #[cfg(any(windows, target_os = "linux"))]
+    Native(NativeGlBackend),
     Headless {
         open: bool,
         input: Input,
     },
 }
 
-/// A native 3D OpenGL window (hardware-accelerated on Windows via WGL).
+/// A native 3D OpenGL window (WGL on Windows, GLX on Linux).
 pub struct GlWindow {
     backend: Backend,
     width: u32,
@@ -266,14 +272,14 @@ impl GlWindow {
         let aspect = width as f32 / height as f32;
         let projection = Mat4::perspective(60f32.to_radians(), aspect, 0.1, 100.0)?;
         let view = Mat4::look_at(Vec3::new(0.0, 0.0, 4.0), Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0))?;
-        #[cfg(windows)]
-        let backend = Backend::Native(crate::win32_gl::GlBackend::open(title, width, height)?);
-        #[cfg(not(windows))]
+        #[cfg(any(windows, target_os = "linux"))]
+        let backend = Backend::Native(NativeGlBackend::open(title, width, height)?);
+        #[cfg(not(any(windows, target_os = "linux")))]
         {
             let _ = title;
             return Err(Error::NoScreen("OpenGL is not implemented on this platform yet".into()));
         }
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         Ok(GlWindow {
             backend,
             width,
@@ -310,7 +316,7 @@ impl GlWindow {
 
     pub fn is_open(&self) -> bool {
         match &self.backend {
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             Backend::Native(native) => native.is_open(),
             Backend::Headless { open, .. } => *open,
         }
@@ -328,7 +334,7 @@ impl GlWindow {
     #[allow(clippy::too_many_arguments)]
     pub fn camera(&mut self, px: f32, py: f32, pz: f32, tx: f32, ty: f32, tz: f32, fov_deg: f32) -> Result<(), Error> {
         let aspect = match &self.backend {
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             Backend::Native(native) => {
                 let (w, h) = native.size();
                 if h > 0 {
@@ -396,7 +402,7 @@ impl GlWindow {
             colors: std::mem::take(&mut self.colors),
         };
         match &mut self.backend {
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             Backend::Native(native) => {
                 self.last_gl_error = native.present(frame)?;
                 let elapsed = self.last_frame.elapsed();
@@ -418,7 +424,7 @@ impl GlWindow {
     /// Returns whether any of the given keys is currently held down.
     pub fn key_held(&self, key: Key) -> bool {
         match &self.backend {
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             Backend::Native(native) => native.key_held(key),
             Backend::Headless { input, .. } => input.held(key),
         }
@@ -437,7 +443,7 @@ impl GlWindow {
     /// Closes the window and releases its OpenGL context.
     pub fn close(&mut self) {
         match &mut self.backend {
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             Backend::Native(native) => native.close(),
             Backend::Headless { open, .. } => *open = false,
         }

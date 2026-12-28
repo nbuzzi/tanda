@@ -38,6 +38,9 @@ mod win32_gl;
 mod window;
 #[cfg(all(unix, not(target_vendor = "apple")))]
 mod x11;
+#[cfg(target_os = "linux")]
+#[allow(unsafe_code)]
+mod x11_gl;
 
 pub use canvas::{text_size, Canvas, Color, Image, Rect, MAX_CORNERS, MAX_PIXELS, MAX_SIDE};
 pub use gl::{GlWindow, Mat4, Vec3, MAX_TRIANGLES};

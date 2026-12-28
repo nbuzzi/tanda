@@ -102,6 +102,8 @@ pub struct Options {
     /// With it, all programs that are started end when it says so, and with this process, however that one ends. Without it, what a program
     /// leaves running goes on.
     pub programs: Option<Arc<Programs>>,
+    /// The user has `tanda undo`. Without it no note speaks of that.
+    pub undo: bool,
 }
 
 impl Default for Options {
@@ -128,6 +130,7 @@ impl Default for Options {
             hold: false,
             live: None,
             programs: None,
+            undo: true,
         }
     }
 }
@@ -435,6 +438,7 @@ impl LocalHost {
 
     /// A line about the run, beside what the program prints
     fn say(&self, note: Option<String>) {
+        let note = note.filter(|note| self.options.undo || !note.contains("undo"));
         let mut printed = lock(&self.printed);
         // The same one may come after each `save()`.
         if let Some(note) = note.filter(|note| !printed.notes.contains(note)) {

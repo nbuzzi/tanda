@@ -255,7 +255,7 @@
   "result.ok": "El valor de `Ok` como Option, y None si es `Err`. Para quedarte con lo que funcionó: `xs.filter_map(|t| (try { t.int() }).ok())`.",
   "result.err": "El motivo de `Err` como Option, y None si es `Ok`. Después de `try` es el mensaje: `(try { fail(\"no\") }).err()` da `Some(\"no\")`.",
   "result.map": "Cambia el valor de `Ok`, y deja `Err` como está. `(try { \"4\".int() }).map(|n| n * 2)` da `Ok(8)`.",
-  "web_serve": "Escucha en una dirección como `\"127.0.0.1:8080\"` y llama a la función cuya annotation corresponde a cada pedido: `@get`, `@post`, `@page`, `@ws` y las demás. Muestra `listening http://...` cuando está listo, y termina cuando se detiene el programa. Necesita `listen`, y `--seconds 0` para seguir más de un minuto. Responde un pedido después del otro. [Hacer una API web](/es/web-api/) lo muestra.",
+  "web_serve": "Escucha en una dirección como `\"127.0.0.1:8080\"` y llama a la función cuya annotation corresponde a cada pedido: `@get`, `@post`, `@page`, `@ws` y las demás. Muestra `listening http://...` cuando está listo, y termina cuando se detiene el programa. Necesita `listen`, y `--seconds 0` para seguir más de un minuto. Puede haber muchas conexiones abiertas a la vez, y corre un handler por vez. [Hacer una API web](/es/web-api/) lo muestra.",
   "ws.recv": "Espera el próximo texto del otro lado, y da None cuando la conexión se cerró. Los pings se responden solos. Error R004 si el mensaje no es texto.",
   "ws.send": "Manda un texto. Error R013 si la conexión termina mientras se manda.",
   "ws.close": "Termina la conexión en orden, con el código 1000. Cerrarla otra vez no hace nada.",
@@ -270,5 +270,8 @@
   "text": "Un texto de una página. `<`, `>`, `&` y las comillas se escapan, así que nunca pasa a ser una etiqueta.",
   "fragment": "Varios nodos como uno, sin un elemento alrededor.",
   "render_html": "El HTML de un nodo. `render_html(el(\"b\", {:}, [text(\"1 < 2\")]))` da `<b>1 &lt; 2</b>`. Error R001 si la etiqueta no es un nombre simple.",
-  "service_run": "Llama a la función una y otra vez hasta que da false o alguien detiene el programa. Si Windows inició el programa como un servicio con este nombre, habla con el administrador de servicios; si no, corre en la terminal."
+  "service_run": "Llama a la función una y otra vez hasta que da false o alguien detiene el programa. Si Windows inició el programa como un servicio con este nombre, habla con el administrador de servicios; si no, corre en la terminal.",
+  "ws.join": "Agrega esta conexión WebSocket a una sala de difusión con nombre. Volver a llamarlo para la misma sala no tiene efecto. Error R010 cuando el WebSocket está cerrado.",
+  "ws.leave": "Quita esta conexión WebSocket de una sala de difusión con nombre. Salir de una sala a la que no pertenece no tiene efecto. Error R010 cuando el WebSocket está cerrado.",
+  "ws.broadcast": "Envía un mensaje de texto a cada WebSocket abierto que esté unido a la sala indicada. Las conexiones en las que falla el envío se cierran y se quitan de todas las salas sin detener la entrega a las demás. Error R010 cuando el WebSocket emisor está cerrado."
 }

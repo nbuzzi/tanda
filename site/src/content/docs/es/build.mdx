@@ -1,0 +1,110 @@
+---
+title: Un programa para entregar
+description: Hacer un solo archivo para Windows o Linux a partir de un programa en Tanda, decir qué puede hacer y dárselo a alguien que no tiene tanda.
+---
+
+Después de esta página podés hacer un programa que otros abren sin instalar nada: `app.exe` para Windows, o `app` para Linux.
+
+## Hacerlo
+
+```tanda title="total.tanda"
+let numbers = args().map(|a| a.float());
+print(f"{numbers.len()} numbers");
+numbers.sum()
+```
+
+```sh
+tanda build total.tanda -o total
+./total 1.5 2 -4
+```
+
+```text
+3 numbers
+-0.5
+```
+
+- El programa y los archivos que toma con [`use`](/es/syntax/) van adentro. Las imágenes, los datos y las bibliotecas propias no: entregalos al lado.
+- Primero se verifica. Si algo está mal, recibís los mensajes de `tanda check` y ningún archivo.
+- Responde como `tanda total.tanda`, con la misma salida, los mismos errores y los mismos códigos de salida. Solo lo que `tanda` cortaría por largo se muestra entero.
+- Todos los argumentos van a `args()`, también los que empiezan con `-`, y `stdin()` da lo que llegó por un pipe.
+- La misma entrada da el mismo archivo, byte por byte.
+
+## Decir qué puede hacer
+
+Lo que permitís al construirlo es todo lo que va a poder hacer. Quien lo usa no puede agregar nada, y el programa no pide nada.
+
+```tanda check title="report.tanda"
+needs net("api.example.com"), write("report.json")
+write("report.json", get("https://api.example.com/today").body);
+```
+
+```sh
+tanda build report.tanda -o report --allow-net=api.example.com
+./report --tanda-needs
+```
+
+```text
+report, made with tanda 0.2.0
+project folder: the one in which it is started
+read: the project folder
+write: report.json
+exec: nothing
+net: api.example.com
+env: nothing
+lib: nothing
+seconds: 60
+steps: no limit
+```
+
+`--tanda-needs`, como primer argumento, muestra esto y no ejecuta nada. Si el programa declara más de lo que permitís, no se construye, y el mensaje nombra la opción.
+
+**Esto limita errores. No es una protección.** Quien tiene el archivo puede cambiarlo, también lo que puede hacer, y puede leer el programa que lleva adentro. No pongas contraseñas ni claves en un programa, y abrí un programa construido solo si confiás en quien te lo dio.
+
+## Un programa que se queda
+
+Si no decís nada, termina a los 60 segundos, como con `tanda`. Un servidor, un juego o cualquier cosa que espera a personas necesita `--seconds 0`:
+
+```sh
+tanda build watch.tanda -o watch --seconds 0
+```
+
+Escribe archivos con `save()`, y Ctrl+C o una señal lo terminan limpiamente. Ver [un programa que se queda](/es/cookbook/#un-programa-que-se-queda).
+
+## Su carpeta
+
+Un programa lee y escribe en su carpeta de proyecto. Para uno construido es la carpeta desde la que se abre, que es lo correcto para una herramienta. Una app que viene con imágenes o bibliotecas quiere la carpeta donde está:
+
+```sh
+tanda build game.tanda -o game --own-folder --allow-lib=./physics.dll
+```
+
+Las rutas relativas también empiezan ahí: las del programa, las de `--allow-read`, las de `--allow-write` y las de `extern`. Cuando escribe archivos, también guarda ahí una carpeta chica `.tanda`, que mantiene enteros los archivos si se corta.
+
+## Una app para Windows
+
+```sh
+tanda build notes.tanda -o Notes --no-console --icon notes.ico --name "My notes" --app-version 1.2.0
+```
+
+- `--no-console` no abre una ventana de consola. Entonces nadie ve lo que el programa imprime, y si falla, una ventana muestra el error.
+- El icono, el nombre y la versión son lo que muestra el Explorador.
+- El archivo no está firmado, así que Windows puede avisar cuando se descargó. Es un programa común, sin nada empaquetado ni escondido, y podés firmarlo después con tu certificado.
+- Si un antivirus se queja, avisale a su fabricante que es una falsa alarma.
+
+## Para el otro sistema
+
+Necesitás el archivo de `tanda` para ese sistema, con la misma versión que el tuyo. Todavía no hay ninguno para descargar, así que [construilo](/es/install/) en ese sistema y copiá el archivo. Después nombralo:
+
+```sh
+tanda build total.tanda -o total --target windows-x64 --runtime ./tanda.exe
+```
+
+Los sistemas son `windows-x64`, `linux-x64` y `linux-arm64`. `tanda` mira el formato, el procesador y la versión de ese archivo, y nunca descarga uno. Rechaza una copia cortada, pero no puede saber quién lo hizo, así que usá solo uno en el que confíes.
+
+Escribí las carpetas de `--allow-read` y `--allow-write` como las lee el otro sistema. Las relativas, como `../data`, sirven para los dos.
+
+Un archivo para Linux hecho en Windows necesita permiso para ejecutarse: `chmod +x total`. Pide un sistema con una glibc al menos tan nueva como la del `tanda` con el que se hizo. Todavía no hay archivo para macOS.
+
+## Lo que cuesta
+
+Un programa construido ocupa lo mismo que `tanda` más el texto de tu programa. No arranca más rápido que `tanda`. Todas las opciones están en [Comando](/es/command/#tanda-build).

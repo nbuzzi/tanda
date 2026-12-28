@@ -69,7 +69,7 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-to_json"><b>to_json</b>(T) <i>-&#62;</i> Str</code> | Any value as JSON on one line, with fields and keys in their order. `[1, 2].to_json()` is `"[1,2]"`. None is null, and keys that are no text become text. `inf` and `NaN` are error R004. Functions and Bytes are refused by the checker. |
 | <code id="fn-to_json_pretty"><b>to_json_pretty</b>(T) <i>-&#62;</i> Str</code> | The same as `to_json`, over several lines with 2 spaces. It has no line break at the end: `write("a.json", data.to_json_pretty() + "\n")`. |
 | <code id="fn-to_yaml"><b>to_yaml</b>(T) <i>-&#62;</i> Str</code> | Any value as YAML. Text that could be read as something else, such as `"yes"` or `"007"`, gets quotes. Comments of a file that was read are not kept. |
-| <code id="fn-web_serve"><b>web_serve</b>(Str)</code> | Listens on an address such as `"127.0.0.1:8080"` and calls the function whose annotation fits each request: `@get`, `@post`, `@page`, `@ws` and the others. Prints `listening http://...` when it is ready, and ends when the program is stopped. Needs `listen`, and `--seconds 0` to go on for more than a minute. One request is answered after the other. [Build a web API](/web-api/) shows it. |
+| <code id="fn-web_serve"><b>web_serve</b>(Str)</code> | Listens on an address such as `"127.0.0.1:8080"` and calls the function whose annotation fits each request: `@get`, `@post`, `@page`, `@ws` and the others. Prints `listening http://...` when it is ready, and ends when the program is stopped. Needs `listen`, and `--seconds 0` to go on for more than a minute. Many connections can be open together, and one handler runs at a time. [Build a web API](/web-api/) shows it. |
 | <code id="fn-http_json"><b>http_json</b>(Int, T) <i>-&#62;</i> HttpResponse</code> | An answer with a value as JSON, and its `Content-Type`. `http_json(404, {error: "no such order"})`. The status is a number from 100 to 599. |
 | <code id="fn-http_text"><b>http_text</b>(Int, Str) <i>-&#62;</i> HttpResponse</code> | An answer with plain text in UTF-8. |
 | <code id="fn-http_html"><b>http_html</b>(Int, Str) <i>-&#62;</i> HttpResponse</code> | An answer with a text that is HTML already. What comes from a visitor has to be escaped before: `text` and `render_html` do that. |
@@ -290,6 +290,9 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 |---|---|
 | <code id="fn-ws-recv">WebSocket.<b>recv</b>() <i>-&#62;</i> Option&#60;Str&#62;</code> | Waits for the next text of the other side, and gives None when the connection was closed. Pings are answered by itself. Error R004 for a message that is not text. |
 | <code id="fn-ws-send">WebSocket.<b>send</b>(Str)</code> | Sends a text. Error R013 when the connection ends while it is sent. |
+| <code id="fn-ws-join">WebSocket.<b>join</b>(Str)</code> | Adds this WebSocket connection to a named broadcast room. Calling it again for the same room has no effect. Error R010 when the WebSocket is closed. |
+| <code id="fn-ws-leave">WebSocket.<b>leave</b>(Str)</code> | Removes this WebSocket connection from a named broadcast room. Leaving a room it is not in has no effect. Error R010 when the WebSocket is closed. |
+| <code id="fn-ws-broadcast">WebSocket.<b>broadcast</b>(Str, Str)</code> | Sends a text message to every open WebSocket currently joined to the given room. Connections that fail to send are closed and removed from all rooms without stopping delivery to others. Error R010 when the sender WebSocket is closed. |
 | <code id="fn-ws-close">WebSocket.<b>close</b>()</code> | Ends the connection in order, with code 1000. Closing it again does nothing. |
 
 ## Connections: Tcp
