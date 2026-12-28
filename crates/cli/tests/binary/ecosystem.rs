@@ -33,19 +33,25 @@ fn http_request(port: u16, method: &str, path: &str, body: &str) -> (u16, String
 #[test]
 fn every_example_checks_cleanly() {
     let mut count = 0;
-    for folder in ["examples", "examples/games"] {
+    for folder in ["examples", "examples/games", "examples/tickets"] {
         for entry in std::fs::read_dir(repo_root().join(folder)).expect("examples dir") {
             let path = entry.unwrap().path();
             if path.extension().and_then(|e| e.to_str()) != Some("tanda") {
                 continue;
             }
             let dir = project();
-            let out = tanda(dir.path(), &["check", path.to_str().unwrap()]);
+            let out = tanda(dir.path(), &["check", "--root", repo_root().to_str().unwrap(), path.to_str().unwrap()]);
             assert_eq!((out.code, out.err.as_str()), (0, ""), "{}", path.display());
             count += 1;
         }
     }
     assert!(count >= 5, "expected at least 5 examples, found {count}");
+}
+
+#[test]
+fn the_tickets_pass_their_tests() {
+    let out = tanda(repo_root(), &["test", "examples/tickets/app.tanda"]);
+    assert_eq!((out.out.as_str(), out.err.as_str()), ("2 passed, 0 failed\n", ""));
 }
 
 /// The rules of the games have tests of their own. In a test a window has no screen, and nothing is heard.
@@ -160,7 +166,13 @@ fn live_windows_service_example_console_fallback() {
     assert_eq!(out.out, "service tick\nservice stopped cleanly\n");
 }
 
-fn http_request_full(port: u16, method: &str, path: &str, body: &str, extra_headers: &str) -> (u16, Vec<(String, String)>, String) {
+pub(super) fn http_request_full(
+    port: u16,
+    method: &str,
+    path: &str,
+    body: &str,
+    extra_headers: &str,
+) -> (u16, Vec<(String, String)>, String) {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect to tanda web_serve");
     stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let req = if body.is_empty() {

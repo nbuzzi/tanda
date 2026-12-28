@@ -13,6 +13,8 @@ const NONE: usize = usize::MAX;
 /// The error was written down, and what is being read is given up.
 pub(crate) struct Stop;
 pub(crate) type P<T> = Result<T, Stop>;
+/// Parameters with their types, and the values of the last ones
+pub(crate) type Params = (Vec<(Name, TypeExpr)>, Vec<Expr>);
 
 /// What is different at this place. Inside of brackets nothing is.
 #[derive(Clone, Copy, Default)]
@@ -852,7 +854,7 @@ impl<'a> Parser<'a> {
     }
 
     /// `(a: Int, b: Int = 2)`, with the values of the last ones
-    pub fn params(&mut self) -> P<(Vec<(Name, TypeExpr)>, Vec<Expr>)> {
+    pub fn params(&mut self) -> P<Params> {
         let mut defaults = vec![];
         let (params, _) = self.list(")", |p| {
             while p.is("&") || p.is("mut") {

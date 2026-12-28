@@ -63,6 +63,27 @@ Functions, structs and enums may carry leading annotations written `@name` or `@
 - Its `needs` gives nothing by itself. The program that is run has to declare the same or more, also when it calls nothing of it: C060 stands at its `use` and brings the line. Reading inside of the project is free here too.
 - Everything is read and checked before anything runs. A message about another file begins with its name, and line and column are those in that file.
 
+**Files of views.** `use "views/shop.tanda.html";` brings files whose name ends in `.tanda.html`: HTML with values and logic. Each view in it is a function that gives an `HtmlNode`, and is called, tested and served like any other.
+
+- The file begins with what it uses, `@use "layout.tanda.html"`, and has one or more views. `@view name(a: A, b: B = value)` begins one, with parameters as those of `fn`, and it goes to the next `@view` or the end. Annotations such as `@page("/about", "About")` stand on lines of their own before it.
+- `{expr}` is a value, and `{expr:.2}` one with a format, as in an f-string. Any expression may stand there. A brace of the text is `{"{"}`, a `<` is `&lt;`, and an `@` before a word is `@@`; the `@` of `ana@example.com` stays one.
+- `@if c { } @else if c { } @else { }`, `@if let P = e { }`, `@for P in e { }`, `@match e { P => { } P if c => { } }` and `@let x = e;` mean what they mean elsewhere, and their blocks hold markup. A `match` has to cover every case.
+- Tags are closed inside of the block or element in which they were opened, also `<p>` and `<li>`. Elements without content (`<br>`) need no end, and `<div/>` is `<div></div>`. An attribute may stand once. `@* *@` is a comment that nobody receives; `<!-- -->` is sent, and nothing in it is read.
+- What a value becomes is decided by its place, when the program is checked:
+  - between tags: a Str, Int or Float with `& < > " '` escaped, the markup of an `HtmlNode` or of a list of them, and nothing for None;
+  - `name={expr}`: an attribute in quotes. Without it for None and false, only the name for true, `"true"` or `"false"` in `aria-`, `data-`, `contenteditable`, `draggable` and `spellcheck`. A list of Str is joined with spaces, without the empty ones;
+  - `name="a {x} b"`: text in quotes, a Str, Int or Float;
+  - at the beginning of an address (`href`, `src`, `action` and the others that lead somewhere): `about:invalid#blocked` when it has a scheme other than `http`, `https`, `mailto`, `tel` and `sms`. After other text of an address: one part of it, percent-encoded, so also `/`;
+  - in `style` and, as `@{expr}`, in `<style>`: `blocked` when it has a character that a color, a size or a name does not have;
+  - in a `<script>` whose type is JSON, `@{expr}` is the value as JSON, with `< > &` written so that no tag can end there.
+- No value stands in attributes that begin with `on`, in `srcdoc`, in an address that begins with `javascript:`, in the `content` of a refresh, or in any other `<script>`: P011. Braces mean nothing in `<script>` and `<style>`.
+- `<Card title="Hi {name}" item={x} big>...</Card>` calls the function `Card` or `card` with its parameters by their names, in any order. A name alone is true. What stands between the tags is the parameter `children`, and `@section foot { ... }` directly in it is the parameter `foot`: both are an `HtmlNode`. Text and markup become `Some` where the
+  parameter is an `Option`. Values of parameters that are left out are used as in a call.
+- `@layout page(title: "Shop")` right after `@view` puts the whole view into the component `page`, and `@section` stands directly in the view then.
+- Of spaces with a line break in them, one line break stays, except in `pre` and `textarea`. Spaces before the `}` of a block are left out.
+- A view with `<!doctype html>` or `<html>` at its beginning is a whole document for `@page` and `http_page`.
+- The text of `HtmlNode { node }` is sent as it is when `node` is a Str. A program that puts there what somebody wrote gives up the protection. An `HtmlNode` is never read from JSON or a form: C023.
+
 **What agents write by habit is accepted when it can only mean one thing:** `fn main() { }` (called when there are no other
 statements), `pub`, `use std::fs;` and every other `use` without quotes (ignored), `let x: i64`, `i32 u32 u64 usize isize` as Int, `f32 f64` as Float, `String &str str string` as
 Str, `bool int float`, `Vec<T>`, `HashMap<K, V>` and `BTreeMap<K, V>`, `&x`, `&mut x`, `*x` (the marks are dropped), `println!(...)`,
@@ -501,7 +522,7 @@ The limit of **calls inside of each other** counts what is a call here, and noth
 ## 8. Codes
 
 `P0xx` parser: P001 something else was expected, P002 bracket not closed, P003 text or comment not closed, P004 unknown character or escape, P005 number too large, P006 nested too deep,
-P007 something of another language, P008 cannot be assigned, P009 declaration or statement out of place, P010 a file of `use` that is not there or cannot be used. `C0xx` checker: C010 unknown name, also of a key, a button, a color or a wave, C011 defined twice, C020 unknown field, C021 unknown method, C022 wrong number of arguments, C023 type does not fit, C024 type cannot be found out,
+P007 something of another language, P008 cannot be assigned, P009 declaration or statement out of place, P010 a file of `use` that is not there or cannot be used, P011 markup of a view that is wrong, or a value in it where it would be code. `C0xx` checker: C010 unknown name, also of a key, a button, a color or a wave, C011 defined twice, C020 unknown field, C021 unknown method, C022 wrong number of arguments, C023 type does not fit, C024 type cannot be found out,
 C030 cannot change, C031 change of a captured variable, C040 match not complete, C041 pattern does not fit, C050 `break` or `return` out of place, C060 missing `needs`, C061 effect in a contract, C062 a library inside of `par_map`. `R0xx` are in `core/src/host.rs`.
 Unknown names, fields and methods say which one was probably meant.
 

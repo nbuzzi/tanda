@@ -1,0 +1,18 @@
+// What the pages show. Views take these types, and the checker looks at every field that they use.
+enum State { Open, Waiting(Str), Done }
+
+struct Ticket {
+  id: Int,
+  title: Str,
+  author: Str,
+  website: Option<Str>,
+  state: State,
+  hours: Float,
+  notes: [Note],
+}
+
+struct Note { author: Str, text: Str }
+
+fn is_open(ticket: Ticket) -> Bool {
+  match ticket.state { State::Done => false, _ => true }
+}

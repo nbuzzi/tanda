@@ -4,7 +4,7 @@ use crate::mcp::{Reply, Tools};
 use crate::output::{self, Cut};
 use crate::run::{self, Job, Problem, Report, Script};
 use serde_json::{json, Map, Value as Json};
-use tanda_core::builtins::{Builtin, ALL, SAME};
+use tanda_core::builtins::{is_inner, Builtin, ALL, SAME};
 use tanda_core::open::{KINDS, SHARED};
 use tanda_core::types::RECORDS;
 use tanda_core::{closest, Effect};
@@ -171,7 +171,8 @@ fn receiver(builtin: &Builtin) -> (&'static str, &'static str) {
 /// and sound are only for who can use them: everybody else would pay for them in every conversation.
 fn names(set: &Settings) -> String {
     let mut groups: Vec<(&str, Vec<&str>)> = vec![("", vec![])];
-    for builtin in ALL.iter().filter(|b| (set.window || !is_of_windows(b)) && (set.sound || !is_of_sound(b))) {
+    let all = ALL.iter().filter(|b| !is_inner(b.name));
+    for builtin in all.filter(|b| (set.window || !is_of_windows(b)) && (set.sound || !is_of_sound(b))) {
         let (of, name) = receiver(builtin);
         match groups.iter_mut().find(|(g, _)| *g == of) {
             Some((_, list)) => list.push(name),
@@ -220,6 +221,7 @@ pub fn builtins(word: Option<&str>) -> Result<String, String> {
         format!("{}{}{notes}", b.name, b.sig)
     };
     let short = |b: &Builtin| b.name.rsplit('.').next().unwrap_or(b.name);
+    let all = || ALL.iter().filter(|b| !is_inner(b.name));
     let fits = |b: &&Builtin| {
         b.name.contains(word)
             || b.about.to_lowercase().contains(word)
@@ -227,11 +229,11 @@ pub fn builtins(word: Option<&str>) -> Result<String, String> {
             || same(short(b))
             || receiver(b).0.to_lowercase() == word
     };
-    let mut lines: Vec<String> = ALL.iter().filter(fits).map(line).collect();
+    let mut lines: Vec<String> = all().filter(fits).map(line).collect();
     let records = RECORDS.iter().filter(|(name, _)| name.to_lowercase().contains(word));
     lines.extend(records.map(|(name, fields)| format!("struct {name} {{ {fields} }}")));
     if lines.is_empty() {
-        let near = closest(word, ALL.iter().map(short)).map(|n| format!(", did you mean {n}?")).unwrap_or_default();
+        let near = closest(word, all().map(short)).map(|n| format!(", did you mean {n}?")).unwrap_or_default();
         return Err(format!("no builtin fits \"{word}\"{near}"));
     }
     Ok(lines.join("\n"))
@@ -246,7 +248,7 @@ mod tests {
         let text = about(&Settings { exec: Some(vec!["git".into()]), net: Some(vec![]), ..Settings::default() });
         let with_windows = about(&Settings { window: true, ..Settings::default() });
         assert!(!text.contains("{names}") && !text.contains("{allowed}") && !text.contains("{records}"));
-        for builtin in ALL {
+        for builtin in ALL.iter().filter(|b| !is_inner(b.name)) {
             let name = receiver(builtin).1;
             let both = name.rsplit_once('_').is_some_and(|(start, end)| {
                 text.split_whitespace().any(|word| word.starts_with(&format!("{start}_")) && word.contains(&format!("/_{end}")))
@@ -281,7 +283,9 @@ mod tests {
     #[test]
     fn finds_builtins() {
         let all = builtins(None).unwrap();
-        assert_eq!(all.lines().count(), ALL.len() + RECORDS.len());
+        let inner = ALL.iter().filter(|b| is_inner(b.name)).count();
+        assert!(inner > 0 && !all.contains("html."));
+        assert_eq!(all.lines().count(), ALL.len() - inner + RECORDS.len());
         assert!(builtins(Some("reverse")).unwrap().contains("list.rev([T]) -> [T]"));
         assert!(builtins(Some("exec")).unwrap().contains("needs exec"));
         assert!(builtins(Some("Option")).unwrap().contains("option.expect"));
