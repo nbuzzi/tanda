@@ -60,6 +60,8 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - `--seconds 0` is no limit of time. Lines of `print` then come out at once. A program that is started still ends after 600 s, with R012, and a request after 30 s.
 - `wait(seconds)` does nothing for so long, also under the name `sleep`.
 - Ctrl+C and the other ways to stop a run also stop the programs that it started, and say what stays. A second Ctrl+C ends at once. On Windows this holds for closing the console too. A call of the MCP server that is cancelled ends, also when it is in a loop.
+- `tanda build app.tanda -o app` makes one file that runs where `tanda` is not installed: a program for Windows, with an icon, a name and a version, or for Linux. What it may do is fixed when it is built, and `app --tanda-needs` shows it. A file with the name
+  `build` is now run with `tanda ./build`.
 - For programs in Rust: `Limits::seconds` is an `Option`, where `None` is no limit, and `Host` has `going`, which a host can use to end a program. **Breaking:** write `seconds: Some(5)`.
 - Of several runs in one project folder, only one writes at a time. Before, two that changed the same file at once could overwrite each other, and both said that it worked.
 - `tanda undo` takes back the right run also after the clock was set back.

@@ -121,3 +121,24 @@ fn tests_beside_a_library() {
     let allowed = tanda(dir.path(), &["test", "--allow-lib=./shapes.so", "-e", main]);
     assert_eq!((allowed.code, allowed.out.as_str()), (0, "4 passed, 0 failed\n"), "{}", allowed.err);
 }
+
+/// The library lies beside the built program, and not where it is started.
+#[test]
+fn a_built_program_with_its_own_library() {
+    let (dir, code) = with_library("[same(5), same(args().len())]");
+    put(dir.path(), "app.tanda", &code);
+    let without = tanda(dir.path(), &["build", "app.tanda"]);
+    assert!(without.code == 1 && without.err.contains("--allow-lib=./shapes.so allows it"), "{}", without.err);
+    let done = tanda(dir.path(), &["build", "app.tanda", "--allow-lib=./shapes.so", "--own-folder"]);
+    assert_eq!(done.code, 0, "{}", done.err);
+    let app = |folder: &Path, args: &[&str]| {
+        let out =
+            Command::new(dir.path().join("app").with_extension(std::env::consts::EXE_EXTENSION)).current_dir(folder).args(args).output();
+        let out = out.unwrap();
+        (out.status.code(), String::from_utf8(out.stdout).unwrap() + &String::from_utf8(out.stderr).unwrap())
+    };
+    let other = tempfile::tempdir().unwrap();
+    assert_eq!(app(other.path(), &["a"]), (Some(0), "5\n1\n".into()));
+    let needs = app(other.path(), &["--tanda-needs"]).1;
+    assert!(needs.contains("lib: ./shapes.so\n") && needs.ends_with("A library can do everything that you can.\n"), "{needs}");
+}

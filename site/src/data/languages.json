@@ -340,9 +340,9 @@
    "es": "Un solo archivo para repartir",
    "cells": {
     "tanda": {
-     "mark": "part",
-     "until": "build", "en": "The command is one file. A program as an `.exe` is being tested.",
-     "es": "El comando es un solo archivo. Un programa como `.exe` está en prueba."
+     "mark": "yes",
+     "en": "`tanda build` makes one for Windows or Linux.",
+     "es": "`tanda build` arma uno para Windows o Linux."
     },
     "python": {
      "mark": "no",
