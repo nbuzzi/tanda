@@ -27,6 +27,7 @@ mod font;
 mod gl;
 mod input;
 mod keys;
+mod mesh;
 #[cfg(test)]
 mod tests;
 #[cfg(windows)]
@@ -46,6 +47,7 @@ pub use canvas::{text_size, Canvas, Color, Image, Rect, MAX_CORNERS, MAX_PIXELS,
 pub use gl::{GlWindow, Mat4, Vec3, MAX_TRIANGLES};
 pub use input::{Button, Event, Input};
 pub use keys::Key;
+pub use mesh::Mesh;
 #[cfg(windows)]
 pub use window::on_session_end;
 pub use window::{Options, Remote, Size, Window};

@@ -112,7 +112,7 @@ not. Records written in a list have the same fields.
 - Enums and structs may not contain themselves.
 - `Ptr` is an address that a library gave, or `Ptr::NULL` (section 5). It can be kept, compared with `==`, and given back to a library. There is no arithmetic with it, no order, no JSON, and no way
   to read what is behind it. It is shown as `<ptr>` or `<null ptr>`, without the address.
-- **Things that stay open** have a type for each kind: `Tcp`, `Listener`, `Udp`, `Window`, `GlWindow`, `Image` and `Playing` (section 5). Only builtins make them. Such a value refers to something that the host keeps, so a copy refers to the same thing, also in another
+- **Things that stay open** have a type for each kind: `Tcp`, `Listener`, `Udp`, `Window`, `GlWindow`, `Mesh`, `Image` and `Playing` (section 5). Only builtins make them. Such a value refers to something that the host keeps, so a copy refers to the same thing, also in another
   thread. `x.close()` closes it for all copies, and closing it again does nothing. What is still open is closed at the end of the run, also after an error or a stop, and the other end sees the connection closed. An error inside of `try` closes nothing. Using a closed one is error
   R010. `==` says whether two values refer to the same thing, open or closed. They have no order, are no JSON and no key of a map. They are shown as `<Tcp>`, without a number.
 - A `Sound` (section 5) is data, as Bytes are, and is never closed: its memory is given back when no value has it any more. A program cannot look into it. `==` says whether two values are the same one, made by the same call. It has no order,
@@ -392,8 +392,14 @@ canvas from its left upper corner, also those of the mouse. What lies outside is
 - `gl_camera(w, px, py, pz, tx, ty, tz, fov)` sets camera position, look-at target, and vertical field of view in degrees (`0 < fov < 180`).
 - `gl_cube(w, x, y, z, rx, ry, rz, size, r, g, b)` appends a rotated, scaled shaded cube (rotations in radians, `size > 0`).
 - `gl_triangles(w, verts, colors)` appends raw triangles from matching lists of `(Float, Float, Float)` tuples (multiple of 3 vertices, at most 100,000 triangles per frame).
+- `gl_mesh(points, colors) -> Mesh` makes a shape from the same lists as `gl_triangles`, once, so that a program does not have to give them in each frame. It needs no `needs`, has at most 100,000 triangles, and takes a part of the memory of windows and images: 7 pixels for each corner. `mesh.close()` gives it back.
+- `gl_draw(w, mesh, x, y, z, rx, ry, rz, size)` adds a mesh to the frame, turned as a cube is. Its triangles count for the 100,000 of the frame.
+- `gl_light(w, x, y, z, rest)` sets where the sun stands, seen from the scene, and the part of each color that is seen without it (`0.0..=1.0`). `gl_fog(w, from, to)`: from one distance to the camera on, a mesh takes the color of `gl_clear`, and at the other nothing else is left (`0 <= from < to`). Both stay until they are changed, and are for meshes only: cubes and `gl_triangles` keep the
+  colors that they were given. A triangle has light on the side where its corners go against the clock. Fog is worked out at the corners, with the camera and the background that were set last, so `gl_clear` and `gl_camera` come before `gl_draw`.
+- `gl_text(w, x, y, size, text, color)` writes in front of the scene. Places are in pixels of the size that `gl_open` was given, from the left upper corner, and the text grows with the window. The letters and the colors are those of `w.text`, without transparency.
 - `gl_show(w) -> Float` renders and swaps buffers, returning seconds since the previous frame.
 - `gl_key_held(w, name) -> Bool` checks whether a key (same names as 2D windows) is held down.
+- `gl_key_pressed(w, name) -> Bool` says whether it went down since the last frame, also when it is up again.
 - `gl_close(w)` closes the window and releases its OpenGL context.
 - On Windows, OpenGL loads `opengl32.dll` dynamically from System32. On other platforms, `gl_open` returns R012. In `tanda test`, `gl_open` creates a headless window without touching a GPU or screen.
 

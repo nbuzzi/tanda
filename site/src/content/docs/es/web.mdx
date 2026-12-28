@@ -1,0 +1,142 @@
+---
+title: Desarrollo web
+description: Ejecutá una API REST, una página con SSR y un WebSocket con Tanda 0.3.0.
+---
+Guardá cada ejemplo en un archivo separado y ejecutalo con Tanda 0.3.0. Cada servidor escucha solo en tu computadora. Para detenerlo, usá Ctrl+C. [Instalar Tanda o descargar el IDE](/es/install/).
+
+## REST
+
+El controlador agrega un prefijo común. El GET lee un parámetro de la ruta y el POST verifica el JSON contra `UserInput` antes de devolver HTTP 201. Una entrada inválida recibe HTTP 400.
+
+```tanda title="rest.tanda" check
+needs listen("127.0.0.1:8787")
+import web;
+
+struct UserInput { name: Str }
+
+@api
+@controller("/api")
+@get("/users/:id")
+fn get_user(req: HttpRequest) -> HttpResponse {
+  let id = req.params.get("id").or("0");
+  http_json(200, {id, name: f"user-{id}"})
+}
+
+@api
+@controller("/api")
+@post("/users")
+fn create_user(req: HttpRequest) -> HttpResponse {
+  let parsed = try { req.body.json::<UserInput>() };
+  let user = match parsed {
+    Ok(value) => value,
+    Err(_) => return http_json(400, {error: "Expected a JSON object with a name"}),
+  };
+  http_json(201, {name: user.name})
+}
+
+web_serve("127.0.0.1:8787")
+```
+
+```sh
+tanda rest.tanda --allow-listen=127.0.0.1:8787 --seconds 0
+```
+
+Ejecutá estas consultas en otra terminal. La primera devuelve un usuario de ejemplo, la segunda responde HTTP 201 y la tercera responde HTTP 400.
+
+```sh
+curl -i http://127.0.0.1:8787/api/users/42
+curl -i -H 'Content-Type: application/json' -d '{"name":"Ana"}' http://127.0.0.1:8787/api/users
+curl -i -H 'Content-Type: application/json' -d '{"name":42}' http://127.0.0.1:8787/api/users
+```
+
+## SSR
+
+`@page` genera el HTML inicial. El formulario envía JSON a `@action`, que devuelve un componente. El navegador reemplaza la sección correspondiente y conserva el resto de la página.
+
+```tanda title="ssr.tanda" check
+needs listen("127.0.0.1:8788")
+import web;
+
+struct Form { name: Str }
+
+@component
+fn greeting(message: Str) -> HtmlNode {
+  el("section", {"id": "greeting"}, [el("p", {}, [text(message)])])
+}
+
+@page("/")
+fn home() -> HtmlNode {
+  el("main", {}, [
+    el("h1", {}, [text("Tanda SSR")]),
+    greeting("Hello"),
+    el("form", {
+      "on:submit": "/greet",
+      "data-tanda-target": "#greeting"
+    }, [
+      el("label", {"for": "name"}, [text("Name")]),
+      el("input", {"id": "name", "name": "name"}, []),
+      el("button", {"type": "submit"}, [text("Greet")])
+    ])
+  ])
+}
+
+@action("/greet")
+fn greet(req: HttpRequest) -> HtmlNode {
+  let input = req.body.json::<Form>();
+  greeting(f"Hello, {input.name}!")
+}
+
+web_serve("127.0.0.1:8788")
+```
+
+```sh
+tanda ssr.tanda --allow-listen=127.0.0.1:8788 --seconds 0
+```
+
+Abrí [http://127.0.0.1:8788/](http://127.0.0.1:8788/), escribí un nombre y elegí **Greet**.
+
+## WebSocket
+
+`@ws` abre una conexión WebSocket en `/echo`. La función espera un mensaje, lo devuelve y termina cuando se desconecta el cliente.
+
+```tanda title="echo.tanda" check
+needs listen("127.0.0.1:8789")
+import web;
+
+@ws("/echo")
+fn echo(ws: WebSocket) {
+  while let Some(message) = ws.recv() {
+    ws.send(message);
+  }
+}
+
+web_serve("127.0.0.1:8789")
+```
+
+```sh
+tanda echo.tanda --allow-listen=127.0.0.1:8789 --seconds 0
+```
+
+Ejecutá esto en otra terminal con Node.js 22 o posterior. Imprime `ping`.
+
+```js
+const socket = new WebSocket("ws://127.0.0.1:8789/echo");
+socket.onopen = () => socket.send("ping");
+socket.onmessage = (event) => {
+  console.log(event.data);
+  socket.close();
+};
+```
+
+## Anotaciones
+
+| Anotación | Qué hace |
+| --- | --- |
+| `@get / @post / @put / @patch / @delete / @head / @options` | Registran rutas HTTP por método y dirección. |
+| `@controller("/api")` | Agrega un prefijo a la ruta declarada en la misma función. |
+| `@api` | Marca una función o un tipo como parte de la API. |
+| `@component, @page, @action` | Declaran componentes HTML, páginas GET y acciones POST. |
+| `@ws` | Registra una función que recibe una conexión `WebSocket`. |
+
+- [Mediciones HTTP y metodología](/es/benchmarks/#http-json)
+- [Hacer consultas desde Tanda](/es/apis/)

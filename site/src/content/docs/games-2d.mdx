@@ -1,0 +1,237 @@
+---
+title: Games in 2D
+description: How a 2D game is made in Tanda, step by step, from the loop to collisions, sound, pixel art, levels and a camera, with two whole games to play and read.
+---
+import { Image } from "astro:assets";
+import Game from "../../components/Game.astro";
+import meteors from "../../assets/games/meteors.png";
+import lanterns from "../../assets/games/lanterns.png";
+
+After this page you can write a game with things that move, meet each other and make a sound, and you know how two whole games do it. Start with [the first window](/games/#the-first-window).
+
+## 1. Everything that moves is in a list
+
+A game is a list of things, and a rule that gives the list for the next frame. This one lets stones fall, and you step aside:
+
+```tanda title="stones.tanda" check
+needs window
+
+struct Stone { x: Float, y: Float, speed: Float }
+
+// Always different enough, and the same in each game
+fn stone(n: Int) -> Stone {
+  Stone { x: ((n * 7919) % 300).float(), y: -20.0, speed: 60.0 + ((n * 31) % 90).float() }
+}
+
+fn hits(s: Stone, x: Float) -> Bool {
+  s.y > 200.0 && s.y < 230.0 && s.x + 20.0 > x && s.x < x + 40.0
+}
+
+let w = window("Stones", 320, 240);
+let mut x = 140.0;
+let mut stones: [Stone] = [];
+let mut count = 0;
+let mut time = 0.0;
+let mut over = false;
+let mut dt = 0.0;
+while w.is_open() {
+  if !over {
+    if w.held("left") { x = max(x - 200.0 * dt, 0.0); }
+    if w.held("right") { x = min(x + 200.0 * dt, 280.0); }
+    time += dt;
+    if time > count.float() * 0.7 {
+      stones.push(stone(count));
+      count += 1;
+    }
+    stones = stones.map(|s| Stone { y: s.y + s.speed * dt, ..s }).filter(|s| s.y < 240.0);
+    over = stones.any(|s| hits(s, x));
+  } else if w.pressed("space") {
+    (stones, count, time, over) = ([], 0, 0.0, false);
+  }
+  w.clear("#141828");
+  for s in stones { w.rect(s.x, s.y, 20.0, 20.0, "#c0a080"); }
+  w.rect(x, 220.0, 40.0, 10.0, if over { "red" } else { "white" });
+  w.text(8.0, 8.0, 24.0, f"{time:.1} s", "white");
+  if over { w.text(80.0, 100.0, 24.0, "Space: again", "white"); }
+  dt = w.show();
+}
+```
+
+- **`dt`** is the time since the last frame. A speed is in pixels per second, and `speed * dt` is the way in this frame. So the game is as fast on a slow computer as on a quick one.
+- **`w.held`** is for moving: is the key down now? **`w.pressed`** is for jumping and for menus: did it go down since the last frame?
+- **`map` moves, `filter` forgets.** What has left the canvas is taken out of the list, or it would grow without an end.
+- **`hits` is a function without a window**, so a test can ask it whether two things touch.
+
+## 2. Chance that can be repeated
+
+Tanda has no builtin for chance. A few lines make numbers that look like it, and the same `n` always gives the same number:
+
+```tanda title="chance.tanda" test
+fn chance(n: Int) -> Float {
+  let a = n.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+  let b = a.bit_xor(a.shr(32)).wrapping_mul(6364136223846793005);
+  b.shr(40).bit_and(0xfffff).float() / 1048576.0
+}
+
+test "it stays from 0 to 1 and repeats" {
+  assert (0..500).all(|n| chance(n) >= 0.0 && chance(n) < 1.0);
+  assert chance(7) == chance(7);
+}
+```
+
+```text output
+1 passed, 0 failed
+```
+
+Begin with `let mut dice = now();` for a new game each time, or with a number of your own for one that you want to see again. It also makes a world without storing it: the star number 12 is always in the same place.
+
+## 3. Sound
+
+`tone` makes a sound without a file, and `sound(read_bytes("shot.wav"))` takes one from a WAV. `play` does not wait:
+
+```tanda fragment
+let break_sound = tone("noise", 900.0, 0.35);
+// Later, where a rock breaks: how loud, and from which side it is heard
+break_sound.play(0.4).side(-0.5);
+```
+
+A computer without a loudspeaker is no error: the game goes on in silence. `play_loop` is for music.
+
+## 4. Pixel art
+
+A picture is made from bytes, four for each pixel, and those can come from a drawing in the program itself. Each letter is a color:
+
+```tanda title="heart.tanda" check
+needs window
+
+const HEART = """
+  .rr.rr.
+  rwrrrrr
+  rrrrrrr
+  .rrrrr.
+  ..rrr..
+  ...r...
+  """;
+
+fn color(sign: Str) -> [Int] {
+  match sign { "r" => [230, 70, 90, 255], "w" => [255, 220, 225, 255], _ => [0, 0, 0, 0] }
+}
+
+// Each letter becomes a square of `times` pixels
+fn pixels(rows: [Str], times: Int) -> Image {
+  let cells = rows.map(|row| row.chars());
+  let (wide, high) = (cells[0].len() * times, cells.len() * times);
+  image(wide, high, (0..high).flat_map(|y| (0..wide).flat_map(|x| color(cells[y / times][x / times]))).bytes())
+}
+
+let w = window("Hearts", 320, 120);
+let heart = pixels(HEART.lines(), 8);
+while w.is_open() {
+  w.clear("#141828");
+  for i in 0..3 { w.image(heart, 48.0 + i.float() * 80.0, 36.0); }
+  w.show();
+}
+```
+
+Make a picture **once, before the loop**, and draw it as often as you like. For a figure that looks to the left, make a second one with each row turned around with `rev()`.
+
+**From a PNG file** it is shorter, and `w.sprite` draws a part of it in any size. So one file holds all steps of a figure, and the time chooses one. Reading it needs `needs read("hero.png")`. This is newer than the download 0.3.0.
+
+```tanda fragment
+let sheet = picture(read_bytes("hero.png"));
+// One picture of 16 x 16 out of the sheet, four times as big. The last value turns it around.
+let step = (time * 8.0).floor() % 4;
+w.sprite(sheet, (step * 16, 0, 16, 16), (x, y, 64, 64), looks_left);
+```
+
+## 5. A level that anybody can draw
+
+```tanda fragment
+const LEVEL = """
+  ................................
+  .........L......................
+  ........###...............L.....
+  ..............##.........###....
+  .S...................s.........E
+  ###########..#############^^####
+  """;
+let level = LEVEL.lines().map(|row| row.chars());
+```
+
+`level[row][column]` says what is in a place, and a figure at `x` stands in the column `(x / 32.0).floor()`. To let it walk and fall, move it **first to the side and then down**, and ask each time whether it is inside of ground:
+
+```tanda fragment
+fn step(level: [[Str]], h: Hero, dt: Float) -> Hero {
+  let mut next = Hero { x: h.x + h.vx * dt, ground: false, ..h };
+  if blocked(level, next.x, h.y, BODY_W, BODY_H) { /* back to the wall */ }
+  next.vy = min(h.vy + 1500.0 * dt, 700.0);
+  next.y = h.y + next.vy * dt;
+  if blocked(level, next.x, next.y, BODY_W, BODY_H) { /* back to the ground */ }
+  next
+}
+```
+
+In one step with both, a wall would also stop a fall. `/* ... */` stands for a few lines that are in the whole program below.
+
+## 6. A camera
+
+There is no camera in 2D, and none is needed. It is a number that is taken away from every place when it is drawn:
+
+```tanda fragment
+let goal = min(max(hero.x - WIDE * 0.42, 0.0), ends);
+camera += (goal - camera) * min(dt * 5.0, 1.0);
+let cam = camera.round().float();
+w.image(picture, hero.x - cam, hero.y);
+```
+
+- **It goes a part of the way in each frame**, so it follows softly.
+- **It is rounded**, or a line of light would stand between two tiles.
+- **What is far away moves less:** `x - cam * 0.2` for the trees behind. That alone makes them far.
+
+## Meteors
+
+<figure class="shot">
+  <Image src={meteors} alt="A small light blue ship among gray rocks in front of stars. It shoots yellow dots, and pieces of a rock fly apart." />
+  <figcaption>The running program, on Linux.</figcaption>
+</figure>
+
+```sh
+tanda --seconds 0 --allow-window --allow-sound examples/games/meteors.tanda
+```
+
+Left and right turn the ship, up gives thrust, space shoots. What is worth a look in it:
+
+- **`corners`** makes the shape of a rock from eleven distances and an angle, so each is different and all of them turn.
+- **`burst` and `fly`** are a system of particles in ten lines: dots with a speed and the time that is left to them. The flame, the shots and the pieces are all the same thing.
+- **`faded`** writes the last two digits of a color, which say how much of what is behind is seen.
+- **`shake`** moves everything by a few pixels when something breaks. It costs one line, and the hit is felt.
+- **`min(w.show(), 0.05)`**: after a frame that took very long, nothing jumps through a wall.
+
+<Game name="meteors" lang="en" />
+
+## Lanterns
+
+<figure class="shot">
+  <Image src={lanterns} alt="A figure with a red hood lights a lantern on a floating piece of ground. Behind it a dark wood, a big moon and stars. Below, a purple shadow walks towards thorns." />
+  <figcaption>The running program, on Linux.</figcaption>
+</figure>
+
+```sh
+tanda --seconds 0 --allow-window --allow-sound examples/games/lanterns.tanda
+```
+
+The arrows walk, space jumps. What makes it feel right:
+
+- **A jump that forgives:** it still counts a moment after the edge (`coyote`), and also when it was pressed a moment before landing (`wanted`).
+- **A short press is a short jump:** who lets go of the key early is pulled down sooner.
+- **The figure has three pictures**, and which one is shown depends on whether it stands, walks or is in the air. An animation is a choice of pictures by time.
+- **`walk`** turns a shadow around at a wall and at an edge, with the same `cell` that the hero uses.
+- **Light is circles** that let a lot through, one on top of the other, with a little `sin` so that they flicker.
+
+<Game name="lanterns" lang="en" />
+
+## Go on
+
+- [Games in 3D](/games-3d/): the same loop, with a camera in space.
+- [Builtins](/builtins/): every method of a window, with its errors.
+- [Tanda and Godot](/godot/): what an engine would do for you here.
