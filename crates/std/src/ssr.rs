@@ -2,14 +2,14 @@
 use crate::web::{content_type, response_record};
 use crate::{arg, list, map, room, string, wrong, Lib, Table};
 use std::sync::{Arc, OnceLock};
-use tanda_core::value::{too_deep, Key, Map, Record, MAX_LEVELS};
+use tanda_core::value::{Key, Map, Record};
 use tanda_core::{Error, Value};
 
 pub const TABLE: Table = &[
     ("el", Lib::Pure(|a, _| build_el(string(a, 0)?, map(a, 1)?, list(a, 2)?))),
     ("text", Lib::Pure(|a, _| Ok(build_text(string(a, 0)?)))),
     ("fragment", Lib::Pure(|a, _| build_fragment(list(a, 0)?))),
-    ("render_html", Lib::Pure(|a, _| render_node(arg(a, 0)?).map(Value::str))),
+    ("render_html", Lib::Pure(|a, _| html(arg(a, 0)?).map(Value::str))),
     ("http_page", Lib::Pure(|a, _| http_page(string(a, 0)?, arg(a, 1)?))),
 ];
 
@@ -111,79 +111,103 @@ pub fn is_html_node(value: &Value) -> bool {
     matches!(value, Value::Record(rec) if rec.name.as_deref() == Some("HtmlNode") && rec.fields.len() == 1)
 }
 
-fn unwrap_node(value: &Value) -> Result<&Value, Error> {
+fn html(value: &Value) -> Result<&str, Error> {
     match value {
-        Value::Record(rec) if rec.name.as_deref() == Some("HtmlNode") && rec.fields.len() == 1 => Ok(&rec.fields[0]),
+        Value::Record(rec) if rec.name.as_deref() == Some("HtmlNode") => match rec.fields.as_slice() {
+            [Value::Str(html)] => Ok(html),
+            _ => Err(Error::new("R004", "invalid HtmlNode: only el, text and fragment make one")),
+        },
         other => Err(wrong("HtmlNode", Some(other))),
     }
 }
 
-fn build_el(tag: &str, attrs: &Arc<Map>, children: &Arc<Vec<Value>>) -> Result<Value, Error> {
-    let mut attr_map = Map::default();
-    for (k, v) in attrs.iter() {
-        let (Value::Str(key), Value::Str(val)) = (&k.0, v) else {
-            return Err(wrong("a {Str: Str} attribute map", Some(v)));
+/// A node holds its HTML, and is written once: the text of a page grows from the inside out, and nothing walks through it again.
+fn build_el(tag: &str, attrs: &Map, children: &[Value]) -> Result<Value, Error> {
+    if !is_valid_tag(tag) {
+        return Err(Error::new("R001", format!("invalid HTML tag name: {tag:?}")));
+    }
+    let children = if is_void_tag(tag) { None } else { Some(children) };
+    let mut size = 2 * tag.len() + 5;
+    for child in children.into_iter().flatten() {
+        size += html(child)?.len();
+        room(size)?;
+    }
+    for (name, value) in attrs.iter() {
+        let (Value::Str(name), Value::Str(value)) = (&name.0, value) else {
+            return Err(wrong("a {Str: Str} attribute map", Some(value)));
         };
-        attr_map.insert(Key(Value::Str(key.clone())), Value::Str(val.clone()));
+        size += name.len() + value.len() + 4;
     }
-    let mut child_nodes = Vec::with_capacity(children.len());
-    for child in children.iter() {
-        child_nodes.push(unwrap_node(child)?.clone());
+    let mut out = String::with_capacity(size);
+    out.push('<');
+    out.push_str(tag);
+    for (name, value) in attrs.iter() {
+        let (Value::Str(name), Value::Str(value)) = (&name.0, value) else { continue };
+        if let Some(event) = name.strip_prefix("on:").filter(|event| !event.is_empty()) {
+            out.push_str(" data-tanda-action=\"");
+            push_escaped(&mut out, value);
+            out.push_str("\" data-tanda-event=\"");
+            push_escaped(&mut out, event);
+        } else {
+            out.push(' ');
+            push_escaped(&mut out, name);
+            out.push_str("=\"");
+            push_escaped(&mut out, value);
+        }
+        out.push('"');
     }
-    let mut obj = Map::default();
-    obj.insert(Key(Value::str("t")), Value::str("el"));
-    obj.insert(Key(Value::str("tag")), Value::str(tag));
-    obj.insert(Key(Value::str("attrs")), Value::Map(Arc::new(attr_map)));
-    obj.insert(Key(Value::str("children")), Value::list(child_nodes));
-    Ok(html_node_record(Value::Map(Arc::new(obj))))
+    if tag.eq_ignore_ascii_case("form") {
+        plain_form(attrs, &mut out);
+    }
+    out.push('>');
+    if let Some(children) = children {
+        for child in children {
+            out.push_str(html(child)?);
+        }
+        out.push_str("</");
+        out.push_str(tag);
+        out.push('>');
+    }
+    room(out.len())?;
+    Ok(html_node_record(Value::str(out)))
 }
 
 fn build_text(content: &str) -> Value {
-    let mut obj = Map::default();
-    obj.insert(Key(Value::str("t")), Value::str("text"));
-    obj.insert(Key(Value::str("v")), Value::str(escape_html(content)));
-    obj.insert(Key(Value::str("escaped")), Value::Bool(true));
-    html_node_record(Value::Map(Arc::new(obj)))
+    html_node_record(Value::str(escape_html(content)))
 }
 
-fn build_fragment(children: &Arc<Vec<Value>>) -> Result<Value, Error> {
-    let mut child_nodes = Vec::with_capacity(children.len());
-    for child in children.iter() {
-        child_nodes.push(unwrap_node(child)?.clone());
+fn build_fragment(children: &[Value]) -> Result<Value, Error> {
+    let mut out = String::new();
+    for child in children {
+        out.push_str(html(child)?);
+        room(out.len())?;
     }
-    let mut obj = Map::default();
-    obj.insert(Key(Value::str("t")), Value::str("frag"));
-    obj.insert(Key(Value::str("children")), Value::list(child_nodes));
-    Ok(html_node_record(Value::Map(Arc::new(obj))))
+    Ok(html_node_record(Value::str(out)))
 }
 
 /// Escapes `&`, `<`, `>`, `"`, and `'` for safe HTML text and attributes.
 pub fn escape_html(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
-    for ch in input.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            _ => out.push(ch),
-        }
-    }
+    push_escaped(&mut out, input);
     out
 }
 
 fn push_escaped(out: &mut String, input: &str) {
-    for ch in input.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            _ => out.push(ch),
-        }
+    let mut from = 0;
+    for (at, byte) in input.bytes().enumerate() {
+        let name = match byte {
+            b'&' => "&amp;",
+            b'<' => "&lt;",
+            b'>' => "&gt;",
+            b'"' => "&quot;",
+            b'\'' => "&#39;",
+            _ => continue,
+        };
+        out.push_str(&input[from..at]);
+        out.push_str(name);
+        from = at + 1;
     }
+    out.push_str(&input[from..]);
 }
 
 fn is_valid_tag(tag: &str) -> bool {
@@ -200,98 +224,9 @@ fn map_get<'a>(map: &'a Map, key: &str) -> Option<&'a Value> {
     map.get(&Key(Value::str(key)))
 }
 
-/// Renders an `HtmlNode` value into a safe HTML string.
+/// The HTML of an `HtmlNode`.
 pub fn render_node(value: &Value) -> Result<String, Error> {
-    let inner = unwrap_node(value)?;
-    let mut out = String::new();
-    render_inner(inner, &mut out, 0)?;
-    room(out.len())?;
-    Ok(out)
-}
-
-fn render_inner(node: &Value, out: &mut String, depth: usize) -> Result<(), Error> {
-    if depth >= MAX_LEVELS {
-        return Err(Error::new("R004", too_deep()));
-    }
-    let Value::Map(obj) = node else {
-        return Err(Error::new("R004", "invalid HtmlNode payload: expected map"));
-    };
-    let kind = match map_get(obj, "t") {
-        Some(Value::Str(s)) => s.as_ref(),
-        _ => return Err(Error::new("R004", "invalid HtmlNode payload: missing type field \"t\"")),
-    };
-    match kind {
-        "text" => {
-            let text = match map_get(obj, "v") {
-                Some(Value::Str(s)) => s.as_ref(),
-                _ => return Err(Error::new("R004", "invalid text HtmlNode: missing string field \"v\"")),
-            };
-            let escaped = matches!(map_get(obj, "escaped"), Some(Value::Bool(true)));
-            if escaped {
-                out.push_str(text);
-            } else {
-                push_escaped(out, text);
-            }
-            room(out.len())
-        }
-        "frag" => {
-            let Some(Value::List(children)) = map_get(obj, "children") else {
-                return Err(Error::new("R004", "invalid fragment HtmlNode: missing list field \"children\""));
-            };
-            for child in children.iter() {
-                render_inner(child, out, depth + 1)?;
-            }
-            Ok(())
-        }
-        "el" => {
-            let tag = match map_get(obj, "tag") {
-                Some(Value::Str(s)) => s.as_ref(),
-                _ => return Err(Error::new("R004", "invalid element HtmlNode: missing string field \"tag\"")),
-            };
-            if !is_valid_tag(tag) {
-                return Err(Error::new("R001", format!("invalid HTML tag name: {tag:?}")));
-            }
-            out.push('<');
-            out.push_str(tag);
-            if let Some(Value::Map(attrs)) = map_get(obj, "attrs") {
-                for (k, v) in attrs.iter() {
-                    let (Value::Str(name), Value::Str(val)) = (&k.0, v) else {
-                        return Err(Error::new("R004", "HTML attribute names and values must be Str"));
-                    };
-                    if let Some(event) = name.strip_prefix("on:").filter(|ev| !ev.is_empty()) {
-                        out.push_str(" data-tanda-action=\"");
-                        push_escaped(out, val);
-                        out.push_str("\" data-tanda-event=\"");
-                        push_escaped(out, event);
-                        out.push('"');
-                    } else {
-                        out.push(' ');
-                        push_escaped(out, name);
-                        out.push_str("=\"");
-                        push_escaped(out, val);
-                        out.push('"');
-                    }
-                }
-                if tag.eq_ignore_ascii_case("form") {
-                    plain_form(attrs, out);
-                }
-            }
-            out.push('>');
-            if is_void_tag(tag) {
-                return room(out.len());
-            }
-            if let Some(Value::List(children)) = map_get(obj, "children") {
-                for child in children.iter() {
-                    render_inner(child, out, depth + 1)?;
-                }
-            }
-            out.push_str("</");
-            out.push_str(tag);
-            out.push('>');
-            room(out.len())
-        }
-        other => Err(Error::new("R004", format!("unknown HtmlNode kind: {other:?}"))),
-    }
+    html(value).map(String::from)
 }
 
 /// A form with `on:submit` works without JavaScript too: the browser sends it to the same place.
@@ -307,16 +242,15 @@ fn plain_form(attrs: &Map, out: &mut String) {
     }
 }
 
-/// Is this node the whole document, `el("html", ...)`?
-fn is_document(node: &Value) -> bool {
-    let Ok(Value::Map(obj)) = unwrap_node(node) else { return false };
-    matches!(map_get(obj, "tag"), Some(Value::Str(tag)) if tag.eq_ignore_ascii_case("html"))
+/// Is this the whole document, `el("html", ...)`?
+fn is_document(html: &str) -> bool {
+    html.get(..5).is_some_and(|tag| tag.eq_ignore_ascii_case("<html")) && matches!(html.as_bytes().get(5), Some(b' ' | b'>'))
 }
 
 /// Renders a complete HTML5 document string with minimal dark/light CSS and progressive enhancement JS.
 pub fn render_page_html(title: &str, body: &Value) -> Result<String, Error> {
-    let rendered = render_node(body)?;
-    if is_document(body) {
+    let rendered = html(body)?;
+    if is_document(rendered) {
         // The program decides about all of it. Only the script for actions is added, at the end of the body.
         let at = rendered.rfind("</body>").or_else(|| rendered.rfind("</html>")).unwrap_or(rendered.len());
         let out = ["<!DOCTYPE html>", &rendered[..at], "<script>", PROGRESSIVE_JS, "</script>", &rendered[at..]].concat();
@@ -330,7 +264,7 @@ pub fn render_page_html(title: &str, body: &Value) -> Result<String, Error> {
     out.push_str("</title><style>");
     out.push_str(PAGE_CSS);
     out.push_str("</style></head><body>");
-    out.push_str(&rendered);
+    out.push_str(rendered);
     out.push_str("<script>");
     out.push_str(PROGRESSIVE_JS);
     out.push_str("</script></body></html>");
@@ -356,56 +290,54 @@ mod tests {
     }
 
     #[test]
-    fn escapes_text_and_raw_forged_text() {
+    fn escapes_text_and_refuses_what_is_no_node() {
         let safe = build_text("<script>alert(\"x\" & 'y')</script>");
         assert_eq!(render_node(&safe).unwrap(), "&lt;script&gt;alert(&quot;x&quot; &amp; &#39;y&#39;)&lt;/script&gt;");
 
+        // The maps of 0.3.0 are no nodes any more.
         let mut forged = Map::default();
-        forged.insert(Key(Value::str("t")), Value::str("text"));
         forged.insert(Key(Value::str("v")), Value::str("<b>xss</b>"));
-        let forged_node = html_node_record(Value::Map(Arc::new(forged)));
-        assert_eq!(render_node(&forged_node).unwrap(), "&lt;b&gt;xss&lt;/b&gt;");
+        let forged = html_node_record(Value::Map(Arc::new(forged)));
+        assert_eq!(render_node(&forged).unwrap_err().code, "R004");
     }
 
     #[test]
     fn escapes_attribute_names_and_values() {
-        let node = build_el("div", &attrs(&[("title", "a\"b'c<d>&e"), ("data\"bad", "ok")]), &Arc::new(vec![])).unwrap();
+        let node = build_el("div", &attrs(&[("title", "a\"b'c<d>&e"), ("data\"bad", "ok")]), &[]).unwrap();
         assert_eq!(render_node(&node).unwrap(), "<div title=\"a&quot;b&#39;c&lt;d&gt;&amp;e\" data&quot;bad=\"ok\"></div>");
     }
 
     #[test]
     fn rejects_invalid_tags_with_r001() {
         for bad in ["", "1div", "div onclick=x", "script>", "my_tag", "<script>"] {
-            let node = build_el(bad, &attrs(&[]), &Arc::new(vec![])).unwrap();
-            let err = render_node(&node).unwrap_err();
+            let err = build_el(bad, &attrs(&[]), &[]).unwrap_err();
             assert_eq!(err.code, "R001", "tag {bad:?}");
         }
-        let custom = build_el("my-card", &attrs(&[]), &Arc::new(vec![build_text("ok")])).unwrap();
+        let custom = build_el("my-card", &attrs(&[]), &[build_text("ok")]).unwrap();
         assert_eq!(render_node(&custom).unwrap(), "<my-card>ok</my-card>");
     }
 
     #[test]
     fn renders_void_tags_without_closing_tag() {
         for tag in VOID_TAGS {
-            let node = build_el(tag, &attrs(&[("data-t", "1")]), &Arc::new(vec![build_text("ignored")])).unwrap();
+            let node = build_el(tag, &attrs(&[("data-t", "1")]), &[build_text("ignored")]).unwrap();
             assert_eq!(render_node(&node).unwrap(), format!("<{tag} data-t=\"1\">"));
         }
     }
 
     #[test]
     fn maps_event_shorthand_attributes() {
-        let btn =
-            build_el("button", &attrs(&[("on:click", "/actions/inc"), ("class", "primary")]), &Arc::new(vec![build_text("+1")])).unwrap();
+        let btn = build_el("button", &attrs(&[("on:click", "/actions/inc"), ("class", "primary")]), &[build_text("+1")]).unwrap();
         assert_eq!(
             render_node(&btn).unwrap(),
             "<button data-tanda-action=\"/actions/inc\" data-tanda-event=\"click\" class=\"primary\">+1</button>"
         );
-        let form = build_el("form", &attrs(&[("on:submit", "/actions/add")]), &Arc::new(vec![])).unwrap();
+        let form = build_el("form", &attrs(&[("on:submit", "/actions/add")]), &[]).unwrap();
         assert_eq!(
             render_node(&form).unwrap(),
             "<form data-tanda-action=\"/actions/add\" data-tanda-event=\"submit\" action=\"/actions/add\" method=\"post\"></form>"
         );
-        let own = build_el("form", &attrs(&[("on:submit", "/a"), ("action", "/b"), ("method", "get")]), &Arc::new(vec![])).unwrap();
+        let own = build_el("form", &attrs(&[("on:submit", "/a"), ("action", "/b"), ("method", "get")]), &[]).unwrap();
         assert_eq!(
             render_node(&own).unwrap(),
             "<form data-tanda-action=\"/a\" data-tanda-event=\"submit\" action=\"/b\" method=\"get\"></form>"
@@ -414,10 +346,8 @@ mod tests {
 
     #[test]
     fn renders_nested_fragments_and_page() {
-        let frag =
-            build_fragment(&Arc::new(vec![build_text("a"), build_el("br", &attrs(&[]), &Arc::new(vec![])).unwrap(), build_text("b")]))
-                .unwrap();
-        let main = build_el("main", &attrs(&[]), &Arc::new(vec![frag])).unwrap();
+        let frag = build_fragment(&[build_text("a"), build_el("br", &attrs(&[]), &[]).unwrap(), build_text("b")]).unwrap();
+        let main = build_el("main", &attrs(&[]), &[frag]).unwrap();
         let html = render_page_html("Hello <World>", &main).unwrap();
         assert!(html.starts_with("<!DOCTYPE html>"));
         assert!(html.contains("<title>Hello &lt;World&gt;</title>"));
@@ -428,8 +358,8 @@ mod tests {
 
     #[test]
     fn a_document_of_the_program_only_gets_the_script() {
-        let body = build_el("body", &attrs(&[]), &Arc::new(vec![build_text("</body>")])).unwrap();
-        let page = build_el("html", &attrs(&[("lang", "es")]), &Arc::new(vec![body])).unwrap();
+        let body = build_el("body", &attrs(&[]), &[build_text("</body>")]).unwrap();
+        let page = build_el("html", &attrs(&[("lang", "es")]), &[body]).unwrap();
         let html = render_page_html("unused", &page).unwrap();
         assert!(html.starts_with("<!DOCTYPE html><html lang=\"es\"><body>&lt;/body&gt;<script>(function"), "{html}");
         assert!(html.ends_with("</script></body></html>") && !html.contains("<style>") && !html.contains("unused"), "{html}");

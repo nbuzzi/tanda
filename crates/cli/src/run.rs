@@ -192,6 +192,9 @@ impl Host for Door<'_> {
             self.host.print(line)
         }
     }
+    fn wait_any(&self, open: &[Value], longest: std::time::Duration) {
+        self.host.wait_any(open, longest);
+    }
     fn going(&self) -> Result<(), Error> {
         self.job.check()?;
         self.host.going()
