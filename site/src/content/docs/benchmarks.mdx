@@ -2,6 +2,7 @@
 title: Benchmarks
 description: How fast programs in Tanda run and how much memory they take, beside other languages. Where it wins, where it loses and why. And what is not measured yet.
 ---
+import HttpBenchmark from "../../components/HttpBenchmark.astro";
 import State from "../../components/State.astro";
 import Benchmarks from "../../components/Benchmarks.astro";
 import Speed from "../../components/Speed.astro";
@@ -9,8 +10,15 @@ import Versus from "../../components/Versus.astro";
 
 After this page you know how fast programs in Tanda run, where they are slower than others and why, and how to repeat the measurement.
 
+- [HTTP JSON](#http-json): Tanda, Express, and FastAPI on the same route.
 - [Speed](#speed): **measured**, on one Linux machine and one with Windows. Tanda has an interpreter today, and an experiment with [native code](#native-code-on-windows).
 - [Tokens](#tokens): **not measured yet.** Whether an agent needs fewer of them is a claim, and the test for it is written.
+
+## HTTP JSON
+
+<HttpBenchmark lang="en" />
+
+To repeat the test, install [Tanda 0.3.0](/install/), Express 5.1.0, and FastAPI 0.115.12 with Uvicorn 0.34.2. <Repo path="tree/8da1c0a/site/tools/http-bench">Download the script and run instructions.</Repo>
 
 ## Speed
 
