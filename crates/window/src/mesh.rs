@@ -195,7 +195,7 @@ mod tests {
     #[test]
     fn letters_lie_in_their_line() {
         let all = letters(100.0, 50.0, 24.0, "Hg1");
-        assert!(!all.is_empty() && all.len() % 3 == 0);
+        assert!(!all.is_empty() && all.len().is_multiple_of(3));
         let wide = crate::text_size(24.0, "Hg1").0;
         assert!(all.iter().all(|(x, y)| (99.0..101.0 + wide).contains(x) && (50.0..75.0).contains(y)), "{all:?}");
         assert!(letters(0.0, 0.0, 24.0, " ").is_empty());
