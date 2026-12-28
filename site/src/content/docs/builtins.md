@@ -69,19 +69,19 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 | <code id="fn-to_json"><b>to_json</b>(T) <i>-&#62;</i> Str</code> | Any value as JSON on one line, with fields and keys in their order. `[1, 2].to_json()` is `"[1,2]"`. None is null, and keys that are no text become text. `inf` and `NaN` are error R004. Functions and Bytes are refused by the checker. |
 | <code id="fn-to_json_pretty"><b>to_json_pretty</b>(T) <i>-&#62;</i> Str</code> | The same as `to_json`, over several lines with 2 spaces. It has no line break at the end: `write("a.json", data.to_json_pretty() + "\n")`. |
 | <code id="fn-to_yaml"><b>to_yaml</b>(T) <i>-&#62;</i> Str</code> | Any value as YAML. Text that could be read as something else, such as `"yes"` or `"007"`, gets quotes. Comments of a file that was read are not kept. |
-| <code id="fn-web_serve"><b>web_serve</b>(Str)</code> | serves annotated HTTP and WebSocket routes on addr |
-| <code id="fn-http_json"><b>http_json</b>(Int, T) <i>-&#62;</i> HttpResponse</code> | JSON HTTP response |
-| <code id="fn-http_text"><b>http_text</b>(Int, Str) <i>-&#62;</i> HttpResponse</code> | text HTTP response |
-| <code id="fn-http_html"><b>http_html</b>(Int, Str) <i>-&#62;</i> HttpResponse</code> | HTML HTTP response |
-| <code id="fn-http_page"><b>http_page</b>(Str, HtmlNode) <i>-&#62;</i> HttpResponse</code> | full HTML document with progressive enhancement |
-| <code id="fn-http_response"><b>http_response</b>(Int, Str, &#123;Str: Str&#125;) <i>-&#62;</i> HttpResponse</code> | HTTP response with headers |
-| <code id="fn-el"><b>el</b>(Str, &#123;Str: Str&#125;, [HtmlNode]) <i>-&#62;</i> HtmlNode</code> | HTML element node |
-| <code id="fn-text"><b>text</b>(Str) <i>-&#62;</i> HtmlNode</code> | HTML-escaped text node |
-| <code id="fn-fragment"><b>fragment</b>([HtmlNode]) <i>-&#62;</i> HtmlNode</code> | group of HTML nodes |
-| <code id="fn-render_html"><b>render_html</b>(HtmlNode) <i>-&#62;</i> Str</code> | renders HTML node to string |
-| <code id="fn-http_cors"><b>http_cors</b>(HttpResponse, Str) <i>-&#62;</i> HttpResponse</code> | adds CORS headers for origin |
-| <code id="fn-mime_type"><b>mime_type</b>(Str) <i>-&#62;</i> Str</code> | MIME content type for a file path |
-| <code id="fn-service_run"><b>service_run</b>(Str, fn() <i>-&#62;</i> Bool)</code> | runs service loop until false or stop |
+| <code id="fn-web_serve"><b>web_serve</b>(Str)</code> | Listens on an address such as `"127.0.0.1:8080"` and calls the function whose annotation fits each request: `@get`, `@post`, `@page`, `@ws` and the others. Prints `listening http://...` when it is ready, and ends when the program is stopped. Needs `listen`, and `--seconds 0` to go on for more than a minute. One request is answered after the other. [Build a web API](/web-api/) shows it. |
+| <code id="fn-http_json"><b>http_json</b>(Int, T) <i>-&#62;</i> HttpResponse</code> | An answer with a value as JSON, and its `Content-Type`. `http_json(404, {error: "no such order"})`. The status is a number from 100 to 599. |
+| <code id="fn-http_text"><b>http_text</b>(Int, Str) <i>-&#62;</i> HttpResponse</code> | An answer with plain text in UTF-8. |
+| <code id="fn-http_html"><b>http_html</b>(Int, Str) <i>-&#62;</i> HttpResponse</code> | An answer with a text that is HTML already. What comes from a visitor has to be escaped before: `text` and `render_html` do that. |
+| <code id="fn-http_page"><b>http_page</b>(Str, HtmlNode) <i>-&#62;</i> HttpResponse</code> | A whole page from a title and a tree of `el` and `text`, with a small style and the script that makes `on:click` and `on:submit` work. [Pages from the server](/ssr/) goes through it. |
+| <code id="fn-http_response"><b>http_response</b>(Int, Str, &#123;Str: Str&#125;) <i>-&#62;</i> HttpResponse</code> | An answer with everything by hand. To send somebody elsewhere: `http_response(303, "", {"Location": "/"})`. |
+| <code id="fn-el"><b>el</b>(Str, &#123;Str: Str&#125;, [HtmlNode]) <i>-&#62;</i> HtmlNode</code> | An element of a page: its tag, its attributes and what is in it. Nothing is written yet, `render_html` does that. `"on:click": "/path"` as an attribute sends a click to the function with `@action("/path")`. |
+| <code id="fn-text"><b>text</b>(Str) <i>-&#62;</i> HtmlNode</code> | A text of a page. `<`, `>`, `&` and quotes are escaped, so it never becomes a tag. |
+| <code id="fn-fragment"><b>fragment</b>([HtmlNode]) <i>-&#62;</i> HtmlNode</code> | Several nodes as one, without an element around them. |
+| <code id="fn-render_html"><b>render_html</b>(HtmlNode) <i>-&#62;</i> Str</code> | The HTML of a node. `render_html(el("b", {:}, [text("1 < 2")]))` gives `<b>1 &lt; 2</b>`. Error R001 for a tag that is not a plain name. |
+| <code id="fn-http_cors"><b>http_cors</b>(HttpResponse, Str) <i>-&#62;</i> HttpResponse</code> | The same answer, with the headers that let the pages of another site read it: `http_json(200, 1).http_cors("https://shop.example")`. `"*"` is for all sites. |
+| <code id="fn-mime_type"><b>mime_type</b>(Str) <i>-&#62;</i> Str</code> | The `Content-Type` for the name of a file, by its ending. `mime_type("a.css")` gives `text/css; charset=utf-8`, and an ending that it does not know `application/octet-stream`. |
+| <code id="fn-service_run"><b>service_run</b>(Str, fn() <i>-&#62;</i> Bool)</code> | Calls the function again and again until it gives false or somebody stops the program. When Windows started the program as a service with this name, it talks to the service manager; otherwise it runs in the terminal. |
 
 ## Text: Str
 
@@ -288,9 +288,9 @@ A builtin that fails stops the program, and no file changes. [Errors](/errors/) 
 
 | Form | What it does |
 |---|---|
-| <code id="fn-ws-recv">WebSocket.<b>recv</b>() <i>-&#62;</i> Option&#60;Str&#62;</code> | next WebSocket text message, or None on close |
-| <code id="fn-ws-send">WebSocket.<b>send</b>(Str)</code> | sends a WebSocket text message |
-| <code id="fn-ws-close">WebSocket.<b>close</b>()</code> | sends a close frame and closes the WebSocket |
+| <code id="fn-ws-recv">WebSocket.<b>recv</b>() <i>-&#62;</i> Option&#60;Str&#62;</code> | Waits for the next text of the other side, and gives None when the connection was closed. Pings are answered by itself. Error R004 for a message that is not text. |
+| <code id="fn-ws-send">WebSocket.<b>send</b>(Str)</code> | Sends a text. Error R013 when the connection ends while it is sent. |
+| <code id="fn-ws-close">WebSocket.<b>close</b>()</code> | Ends the connection in order, with code 1000. Closing it again does nothing. |
 
 ## Connections: Tcp
 

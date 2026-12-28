@@ -1,0 +1,392 @@
+---
+title: Build a web API
+description: Serve an API over HTTP from Tanda with annotations such as @get and @post. Routes, JSON with types, errors, tests, CORS and WebSocket, and how it compares with NestJS.
+---
+import Features from "../../components/Features.astro";
+
+After this page you can write a server that answers HTTP with JSON, in one file, and test it. You also know what somebody who comes from NestJS will miss.
+
+<Features lang="en" only={["server", "websocket", "stay"]} />
+
+To ask an API of somebody else, see [APIs and network](/apis/). To send whole pages, see [Pages from the server](/ssr/).
+
+## The smallest one
+
+An annotation over a function says which requests it answers. `web_serve` listens and calls them:
+
+```tanda title="hello.tanda" listens
+needs listen
+import web;
+
+struct Greeting { hello: Str }
+
+@get("/hello/:name")
+fn hello(req: HttpRequest) -> HttpResponse {
+  http_json(200, Greeting { hello: req.params["name"] })
+}
+
+web_serve(args().first().or("127.0.0.1:8080"))
+```
+
+```sh
+tanda hello.tanda --allow-listen=8080 --seconds 0
+```
+
+- **`needs listen`** is what the program declares, and **`--allow-listen=8080`** is your permission. One without the other is refused.
+- **`--seconds 0`** takes away the limit of 60 seconds that every program has. Without it the server ends after a minute, and shows its first line only then.
+- `listening http://127.0.0.1:8080` appears when it is ready. Ctrl+C ends it.
+
+```http ask
+GET /hello/Ana
+```
+
+```http answer
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+{"hello":"Ana"}
+```
+
+Every request and answer of this page was sent to the real program, and is compared again whenever the site changes.
+
+## A whole API
+
+Orders of a shop: list, look at one, and add. They are kept in a file, and adding asks for a key.
+
+```tanda title="orders.tanda" listens
+needs listen, write("orders.json"), env("API_TOKEN")
+import web;
+
+struct Order { id: Int, customer: Str, cents: Int }
+struct NewOrder { customer: Str, cents: Int }
+
+fn load() -> [Order] {
+  if exists("orders.json") { read("orders.json").json() } else { [] }
+}
+
+fn keep(orders: [Order]) {
+  write("orders.json", orders.to_json_pretty() + "\n");
+  save();
+}
+
+fn problem(status: Int, message: Str) -> HttpResponse {
+  http_json(status, {error: message})
+}
+
+fn signed_in(req: HttpRequest) -> Bool {
+  match env("API_TOKEN") {
+    Some(token) => req.headers.get("authorization") == Some(f"Bearer {token}"),
+    None => false,
+  }
+}
+
+@api
+@controller("/api/orders")
+@get("/")
+fn list_orders(req: HttpRequest) -> HttpResponse {
+  let orders = load();
+  match req.query.get("customer") {
+    Some(name) => http_json(200, orders.filter(|o| o.customer == name)),
+    None => http_json(200, orders),
+  }
+}
+
+@api
+@controller("/api/orders")
+@get("/:id")
+fn one_order(req: HttpRequest) -> HttpResponse {
+  let id = match try { req.params["id"].int() } {
+    Ok(id) => id,
+    Err(_) => return problem(400, "id is a whole number"),
+  };
+  match load().find(|o| o.id == id) {
+    Some(order) => http_json(200, order),
+    None => problem(404, f"there is no order {id}"),
+  }
+}
+
+@api
+@controller("/api/orders")
+@post("/")
+fn add_order(req: HttpRequest) -> HttpResponse {
+  if !signed_in(req) { return problem(401, "sign in first"); }
+  let new = match try { req.body.json::<NewOrder>() } {
+    Ok(new) => new,
+    Err(e) => return problem(400, e),
+  };
+  let mut orders = load();
+  let order = Order { id: orders.len() + 1, customer: new.customer, cents: new.cents };
+  orders.push(order);
+  keep(orders);
+  http_json(201, order)
+}
+
+web_serve(args().first().or("127.0.0.1:8080"))
+```
+
+```sh
+API_TOKEN=demo tanda orders.tanda --allow-listen=8080 --allow-env=API_TOKEN --seconds 0
+```
+
+Without the key nothing is added:
+
+```http ask
+POST /api/orders
+Content-Type: application/json
+
+{"customer": "Ana", "cents": 1250}
+```
+
+```http answer
+HTTP/1.1 401 Unauthorized
+Content-Type: application/json
+
+{"error":"sign in first"}
+```
+
+With it, the answer has the new order:
+
+```http ask
+POST /api/orders
+Authorization: Bearer demo
+Content-Type: application/json
+
+{"customer": "Ana", "cents": 1250}
+```
+
+```http answer
+HTTP/1.1 201 Created
+Content-Type: application/json
+
+{"id":1,"customer":"Ana","cents":1250}
+```
+
+`json::<NewOrder>()` checks the body against the type, and its message says which field is wrong:
+
+```http ask
+POST /api/orders
+Authorization: Bearer demo
+Content-Type: application/json
+
+{"customer": "Leo", "cents": "900"}
+```
+
+```http answer
+HTTP/1.1 400 Bad Request
+Content-Type: application/json
+
+{"error":"cents: expected Int, found \"900\""}
+```
+
+```http ask
+GET /api/orders?customer=Ana
+```
+
+```http answer
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+[{"id":1,"customer":"Ana","cents":1250}]
+```
+
+```http ask
+GET /api/orders/7
+```
+
+```http answer
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+
+{"error":"there is no order 7"}
+```
+
+What no function answers gets its status by itself: 404 for an unknown path, and 405 with the header `Allow` for another method:
+
+```http ask
+DELETE /api/orders/1
+```
+
+```http answer
+HTTP/1.1 405 Method Not Allowed
+Allow: GET, HEAD
+
+Method Not Allowed
+```
+
+## The annotations
+
+| Annotation | On | What it does |
+|---|---|---|
+| `@get("/path")`, `@post`, `@put`, `@patch`, `@delete`, `@head`, `@options` | `fn` | Answers this method and path. `:id` or `{id}` takes one part of the path, and `{rest...}` all that follows |
+| `@controller("/api/orders")` | `fn` | Stands in front of the path of this function. `@get("/")` under it is `/api/orders` |
+| `@ws("/live")` | `fn` | Talks over a WebSocket |
+| `@api` | `fn`, `struct`, `enum` | A mark for readers and tools. It changes nothing |
+| `@page`, `@action`, `@component` | `fn` | HTML instead of JSON: [Pages from the server](/ssr/) |
+
+A handler takes nothing or an `HttpRequest`, and gives an `HttpResponse`:
+
+| `HttpRequest` | | Made with | `HttpResponse` |
+|---|---|---|---|
+| `method`, `path`, `body` | Texts | `http_json(status, value)` | Any value that JSON can hold |
+| `params` | What `:id` took, by name | `http_text(status, text)` | Plain text |
+| `query` | What stands after `?`, decoded | `http_html(status, html)` | A text with HTML |
+| `headers` | By name, in small letters | `http_response(status, body, headers)` | Everything by hand |
+
+This is checked before the server starts. Two functions with the same route are C011, and a handler that gives something else is C023:
+
+```tanda error=C023
+import web;
+
+@get("/orders")
+fn orders() -> [Str] {
+  ["Ana", "Leo"]
+}
+```
+
+```text output
+C023 4:4 @get handler orders must return HttpResponse, found [Str]
+fn orders() -> [Str] {
+```
+
+## When a handler fails
+
+The server goes on. The request is answered with 500, the terminal shows a line, and changes to files that this handler began are taken back:
+
+```tanda title="half.tanda" listens
+needs listen
+import web;
+
+@get("/half")
+fn half(req: HttpRequest) -> HttpResponse {
+  http_json(200, {half: req.query["of"].int() / 2})
+}
+
+web_serve(args().first().or("127.0.0.1:8080"))
+```
+
+```http ask
+GET /half?of=ten
+```
+
+```http answer
+HTTP/1.1 500 Internal Server Error
+Content-Type: application/json
+
+{"error":"\"ten\" is not a whole number"}
+```
+
+The visitor sees the message of the error. Where that says too much, catch it with `try` and answer with your own words, as `add_order` does above.
+
+## Keep what changes
+
+- **Variables are not shared.** A handler sees its arguments and constants, not the variables outside of functions. What has to last from one request to the next goes into a file, as above, or to a database over the [network](/programs-and-network/).
+- **`save()` writes to the disk.** Until then a change exists only for the program: the next request sees it, and Ctrl+C throws it away. Call it at the end of each handler that changes something.
+
+## Test it without a network
+
+Handlers are functions, so a test calls them with a request of its own. No port is opened:
+
+```tanda title="price.tanda" test
+import web;
+
+struct NewOrder { customer: Str, cents: Int }
+
+@post("/api/orders")
+fn add_order(req: HttpRequest) -> HttpResponse {
+  match try { req.body.json::<NewOrder>() } {
+    Ok(new) => http_json(201, new),
+    Err(e) => http_json(400, {error: e}),
+  }
+}
+
+fn sent(body: Str) -> HttpRequest {
+  HttpRequest { method: "POST", path: "/api/orders", body, query: {:}, headers: {:}, params: {:} }
+}
+
+test "an order is made" {
+  assert add_order(sent("{\"customer\": \"Ana\", \"cents\": 1250}")).status == 201;
+}
+
+test "an order without cents is refused" {
+  let answer = add_order(sent("{\"customer\": \"Ana\"}"));
+  assert answer.status == 400;
+  assert answer.body.contains("cents");
+}
+```
+
+```text output
+2 passed, 0 failed
+```
+
+## Other sites, and WebSocket
+
+`http_cors` lets the pages of another site read an answer. The question that a browser asks before (`OPTIONS`) is answered by itself. A function with `@ws` gets the open connection, and pings are answered for it:
+
+```tanda title="count.tanda" listens
+needs listen
+import web;
+
+@get("/count")
+fn count() -> HttpResponse {
+  http_json(200, {orders: 3}).http_cors("https://shop.example")
+}
+
+@ws("/live")
+fn live(ws: WebSocket) {
+  while let Some(message) = ws.recv() {
+    ws.send(f"you said: {message}");
+  }
+}
+
+web_serve(args().first().or("127.0.0.1:8080"))
+```
+
+```http ask
+GET /count
+```
+
+```http answer
+HTTP/1.1 200 OK
+Access-Control-Allow-Origin: https://shop.example
+
+{"orders":3}
+```
+
+```http ask
+OPTIONS /count
+Origin: https://shop.example
+```
+
+```http answer
+HTTP/1.1 204 No Content
+Allow: GET, HEAD, OPTIONS
+Access-Control-Allow-Origin: *
+
+
+```
+
+## Beside NestJS
+
+The annotations look like the decorators of NestJS, and there is much less behind them:
+
+| In NestJS | In Tanda today |
+|---|---|
+| `@Controller()`, `@Get()`, `@Post()` | `@controller`, `@get`, `@post`. The prefix is written on each function, because there are no classes |
+| `@Param()`, `@Query()`, `@Headers()` | `req.params`, `req.query`, `req.headers`: texts, which you convert |
+| `@Body()` with a DTO and `ValidationPipe` | `req.body.json::<NewOrder>()`. It checks fields and types, and has no rules such as "at least 3 letters" |
+| `@HttpCode()`, exceptions | The status in `http_json(201, ...)`. An error that nobody caught is 500 |
+| Guards, interceptors, middleware | Missing. A function that you call at the beginning of a handler does the work of a guard |
+| Providers and injection | Missing. A handler calls functions, and [`use`](/functions/) brings them from other files |
+| Modules | Files of the project |
+| WebSocket gateways | `@ws`, for one connection at a time |
+| OpenAPI | Missing |
+| Testing module | `test`, with a request as a value |
+
+## What to know before you use it
+
+- **One request after the other.** There is one thread. A slow handler holds up everybody, an open WebSocket too, and a browser that keeps its connection open without asking anything holds up the others for up to 5 seconds.
+- **No encryption.** Put a server such as Caddy or nginx in front of it for HTTPS.
+- **Only this computer can reach it** with `127.0.0.1:8080`. For all others it has to be `0.0.0.0:8080`, in the program and in what you allow.
+- No uploads of files as a form (`multipart/form-data`), no compression and no HTTP/2.
+
+So it is good for a tool of a team, a prototype, a webhook or a service that few ask. For many at the same time take NestJS, Go or another one that was made for it.

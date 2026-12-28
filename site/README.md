@@ -51,6 +51,9 @@ What the layout says about the project, such as its version and address, is in `
 | ` ```tanda branch="sockets" ` | needs a part that is not in the main version | leaves it out. `--branch sockets PATH` runs only these, with a `tanda` built from that branch |
 | ` ```tanda gallery="NAME" ` | is in the gallery too | does what the rest says |
 | ` ```tanda plan ` | is shown with its diffs | runs `tanda plan` |
+| ` ```tanda listens ` | is a server | starts it, with `127.0.0.1:0` as its first argument and `API_TOKEN=demo`, until the next one or the end of the page |
+| ` ```http ask ` after it | a request: the line `POST /path`, headers, an empty line and the body | sends it to that server |
+| ` ```http answer ` after that | the answer. Of the headers only those that matter, and `...` at the end when it goes on | status, these headers and the body have to be equal |
 | ` ```text output ` right after a program | what it prints | has to be equal |
 | ` ```tanda test title="lib/a.tanda" ` | a file with a folder in its title | does what the rest says, and is written before the programs that follow, for `use` |
 | ` ```csv title="sales.csv" ` | a file that the programs of the page read | is written before the programs that follow |

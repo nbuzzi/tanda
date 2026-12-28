@@ -1,0 +1,40 @@
+```tanda listens
+needs listen
+// serve
+```
+
+```http ask
+POST /echo
+X-Name: Ana
+
+hello
+```
+
+```http answer
+HTTP/1.1 200 OK
+X-Name: Ana
+
+POST /echo hello
+```
+
+```http ask
+GET /other
+```
+
+```http answer
+HTTP/1.1 200 OK
+X-Name: Ana
+
+GET /other
+```
+
+A program that ends at once:
+
+```tanda listens
+needs listen
+// stop R001
+```
+
+```http ask
+GET /
+```

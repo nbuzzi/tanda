@@ -27,3 +27,10 @@ test("each mistake is found, with its file and line", () => {
   assert.deepEqual([...stdout.matchAll(/^es\/bad\.mdx:(\d+)/gm)].map(([, line]) => Number(line)), [1, 5, 13, 17]);
   assert.match(stdout, /expected:\n\s+other\n\s+got:\n\s+hello/);
 });
+
+test("a program that is a server gets the requests of its page", () => {
+  const { status, stdout } = run("--only", "served");
+  assert.deepEqual([...stdout.matchAll(/^served\.mdx:(\d+)/gm)].map(([, line]) => Number(line)), [24, 33]);
+  assert.match(stdout, /0 run, 2 served, .* 2 outputs compared/);
+  assert.equal(status, 1);
+});

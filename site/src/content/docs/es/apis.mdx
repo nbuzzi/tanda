@@ -1,13 +1,13 @@
 ---
 title: APIs y red
-description: Consultar una API web desde Tanda, recibir registros con tipos, mandar cambios, manejar errores y probarlo con un servidor chico. Y lo que viene, desde los sockets hasta un servidor HTTP.
+description: Consultar una API web desde Tanda, recibir registros con tipos, mandar cambios, manejar errores y probarlo con un servidor chico, hasta llegar a los sockets.
 ---
 import Features from "../../../components/Features.astro";
 import State from "../../../components/State.astro";
 
-Después de esta página podés escribir un programa que consulta una API web, confía en lo que responde y dice con claridad qué salió mal. También sabés cuánto le falta a Tanda para servir una API propia.
+Después de esta página podés escribir un programa que consulta una API web, confía en lo que responde y dice con claridad qué salió mal. Para servir una API propia, andá a [Hacer una API web](/es/web-api/).
 
-<Features lang="es" only={["http", "stay", "sockets", "server", "websocket"]} />
+<Features lang="es" only={["http", "sockets", "server", "ssr"]} />
 
 ## Un servidor para probar
 
@@ -271,7 +271,9 @@ for page in 1..=2 {
 + data/orders-2.json +12
 ```
 
-## Un servidor propio
+## Debajo de HTTP: sockets
+
+Para HTTP y WebSocket está `web_serve`, con [rutas como annotations](/es/web-api/). Los sockets son para todo lo demás que habla por TCP.
 
 <When before="sockets">
 <p><State of="sockets" lang="es" />&ensp;No está en la versión principal. Estos dos programas se ejecutaron con la rama que tiene los sockets.</p>
@@ -317,12 +319,11 @@ loop {
 ```
 
 - `listen("8080")` es solo para programas de la misma computadora. Si otros tienen que poder llegar, hay que escribir `"0.0.0.0:8080"`, en el programa y en lo que el usuario permite.
-- Nada va cifrado, y son conexiones simples: si querés HTTP encima, lo tenés que escribir.
+- Nada va cifrado, y son conexiones simples.
 
 ## Lo que todavía falta
 
-- **Un servidor HTTP** como parte del lenguaje, con pedidos, respuestas y rutas. <State of="server" lang="es" />, después de los sockets.
-- **WebSocket**, después de eso.
-- **Muchos visitantes a la vez.** Con sockets, `par_map` atiende hasta 16 en paralelo. Un servicio para miles no es algo para lo que Tanda sirva hoy: usá Go o Node.js.
+- **Muchos visitantes a la vez.** `web_serve` responde a uno después del otro. Con sockets, `par_map` atiende hasta 16 en paralelo. Un servicio para miles no es algo para lo que Tanda sirva hoy: usá Go o Node.js.
+- **Cifrado en un servidor.** Consultar direcciones `https://` funciona. Para servirlas hace falta otro servidor adelante.
 
-La [hoja de ruta](/es/roadmap/) muestra el orden. Todas las reglas de `get`, `post` y `request`, con redirecciones y límites, están en [Programas y red](/es/programs-and-network/#http).
+Todas las reglas de `get`, `post` y `request`, con redirecciones y límites, están en [Programas y red](/es/programs-and-network/#http).

@@ -251,5 +251,21 @@
   "result.or": "El valor de `Ok`, o este otro si es `Err`. `(try { \"x\".int() }).or(0)` da `0`.",
   "result.ok": "El valor de `Ok` como Option, y None si es `Err`. Para quedarte con lo que funcionó: `xs.filter_map(|t| (try { t.int() }).ok())`.",
   "result.err": "El motivo de `Err` como Option, y None si es `Ok`. Después de `try` es el mensaje: `(try { fail(\"no\") }).err()` da `Some(\"no\")`.",
-  "result.map": "Cambia el valor de `Ok`, y deja `Err` como está. `(try { \"4\".int() }).map(|n| n * 2)` da `Ok(8)`."
+  "result.map": "Cambia el valor de `Ok`, y deja `Err` como está. `(try { \"4\".int() }).map(|n| n * 2)` da `Ok(8)`.",
+  "web_serve": "Escucha en una dirección como `\"127.0.0.1:8080\"` y llama a la función cuya annotation corresponde a cada pedido: `@get`, `@post`, `@page`, `@ws` y las demás. Muestra `listening http://...` cuando está listo, y termina cuando se detiene el programa. Necesita `listen`, y `--seconds 0` para seguir más de un minuto. Responde un pedido después del otro. [Hacer una API web](/es/web-api/) lo muestra.",
+  "ws.recv": "Espera el próximo texto del otro lado, y da None cuando la conexión se cerró. Los pings se responden solos. Error R004 si el mensaje no es texto.",
+  "ws.send": "Manda un texto. Error R013 si la conexión termina mientras se manda.",
+  "ws.close": "Termina la conexión en orden, con el código 1000. Cerrarla otra vez no hace nada.",
+  "http_json": "Una respuesta con un valor como JSON, y su `Content-Type`. `http_json(404, {error: \"no such order\"})`. El estado es un número de 100 a 599.",
+  "http_text": "Una respuesta con texto simple en UTF-8.",
+  "http_html": "Una respuesta con un texto que ya es HTML. Lo que viene de un visitante se tiene que escapar antes: eso hacen `text` y `render_html`.",
+  "http_page": "Una página entera a partir de un título y un árbol de `el` y `text`, con un estilo chico y el script que hace funcionar `on:click` y `on:submit`. [Páginas desde el servidor](/es/ssr/) lo recorre.",
+  "http_response": "Una respuesta con todo a mano. Para mandar a alguien a otro lado: `http_response(303, \"\", {\"Location\": \"/\"})`.",
+  "http_cors": "La misma respuesta, con los encabezados que dejan que las páginas de otro sitio la lean: `http_json(200, 1).http_cors(\"https://shop.example\")`. `\"*\"` es para todos los sitios.",
+  "mime_type": "El `Content-Type` para el nombre de un archivo, según su final. `mime_type(\"a.css\")` da `text/css; charset=utf-8`, y un final que no conoce, `application/octet-stream`.",
+  "el": "Un elemento de una página: su etiqueta, sus atributos y lo que tiene adentro. Todavía no se escribe nada, eso lo hace `render_html`. `\"on:click\": \"/path\"` como atributo manda un clic a la función con `@action(\"/path\")`.",
+  "text": "Un texto de una página. `<`, `>`, `&` y las comillas se escapan, así que nunca pasa a ser una etiqueta.",
+  "fragment": "Varios nodos como uno, sin un elemento alrededor.",
+  "render_html": "El HTML de un nodo. `render_html(el(\"b\", {:}, [text(\"1 < 2\")]))` da `<b>1 &lt; 2</b>`. Error R001 si la etiqueta no es un nombre simple.",
+  "service_run": "Llama a la función una y otra vez hasta que da false o alguien detiene el programa. Si Windows inició el programa como un servicio con este nombre, habla con el administrador de servicios; si no, corre en la terminal."
 }

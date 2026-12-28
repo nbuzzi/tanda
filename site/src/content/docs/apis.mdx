@@ -1,13 +1,13 @@
 ---
 title: APIs and network
-description: Ask a web API from Tanda, get records with types, send changes, handle errors and test it with a small server. And what is coming, from sockets to an HTTP server.
+description: Ask a web API from Tanda, get records with types, send changes, handle errors and test it with a small server, down to the sockets.
 ---
 import Features from "../../components/Features.astro";
 import State from "../../components/State.astro";
 
-After this page you can write a program that asks a web API, trusts what it answers, and says clearly what went wrong. You also know how far Tanda is from serving an API of its own.
+After this page you can write a program that asks a web API, trusts what it answers, and says clearly what went wrong. To serve an API of your own, go to [Build a web API](/web-api/).
 
-<Features lang="en" only={["http", "stay", "sockets", "server", "websocket"]} />
+<Features lang="en" only={["http", "sockets", "server", "ssr"]} />
 
 ## A server to try it with
 
@@ -271,7 +271,9 @@ for page in 1..=2 {
 + data/orders-2.json +12
 ```
 
-## A server of your own
+## Below HTTP: sockets
+
+For HTTP and WebSocket there is `web_serve`, with [routes as annotations](/web-api/). Sockets are for everything else that talks over TCP.
 
 <When before="sockets">
 <p><State of="sockets" lang="en" />&ensp;Not in the main version. These two programs were run with the branch that has sockets.</p>
@@ -317,12 +319,11 @@ loop {
 ```
 
 - `listen("8080")` is only for programs on the same computer. Whoever wants to be reached by others has to write `"0.0.0.0:8080"`, in the program and in what the user allows.
-- Nothing is encrypted, and these are plain connections: whoever wants HTTP on top has to write it.
+- Nothing is encrypted, and these are plain connections.
 
 ## What is still missing
 
-- **An HTTP server** as a part of the language, with requests, answers and routes. <State of="server" lang="en" />, after sockets.
-- **WebSocket**, after that.
-- **Many visitors at once.** With sockets, `par_map` serves up to 16 side by side. A service for thousands is not what Tanda is good for today: take Go or Node.js.
+- **Many visitors at once.** `web_serve` answers one after the other. With sockets, `par_map` serves up to 16 side by side. A service for thousands is not what Tanda is good for today: take Go or Node.js.
+- **Encryption in a server.** Asking `https://` addresses works. Serving them needs another server in front.
 
-The [roadmap](/roadmap/) shows the order. All the rules for `get`, `post` and `request`, with redirects and limits, are in [Programs and the network](/programs-and-network/#http).
+All the rules for `get`, `post` and `request`, with redirects and limits, are in [Programs and the network](/programs-and-network/#http).
