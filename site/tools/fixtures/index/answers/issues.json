@@ -1,0 +1,9 @@
+{
+  "total": 4,
+  "items": [
+    { "id": 812, "title": "Login fails on Safari", "votes": 31, "assignee": "mia" },
+    { "id": 815, "title": "Export as CSV", "votes": 12, "assignee": null },
+    { "id": 820, "title": "Dark mode flickers", "votes": 27, "assignee": null },
+    { "id": 824, "title": "Typo in the footer", "votes": 2, "assignee": "leo" }
+  ]
+}

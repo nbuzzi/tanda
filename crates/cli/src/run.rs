@@ -1,12 +1,13 @@
 //! Runs programs: from the text to the committed changes, on a thread with enough stack, and so that a run can be stopped at any moment
 //! without leaving files half changed.
 use crate::args::{Grant, Settings};
+pub use crate::report::{Failure, Problem, Report, Stays, Tested};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
-use tanda_core::{clock, hir, Change, Diag, Error, Extern, Host, Need, Sources, Span, Type, Value};
+use tanda_core::{clock, hir, Change, Diag, Error, Extern, Host, Need, Sources, Type, Value};
 use tanda_host::{Allow, LocalHost, Options, Project, TakenBack, Unsaid};
 use tanda_vm::Limits;
 
@@ -42,21 +43,10 @@ pub struct Job {
     unsaid: Mutex<Unsaid>,
 }
 
-/// What stays after a run that failed or was stopped.
-#[derive(Debug, Default, PartialEq)]
-pub struct Stays {
-    /// Programs that were started and libraries that were called
-    pub ran: Vec<String>,
-    /// What the program wrote with `save()`
-    pub saved: Vec<Change>,
-}
-
-impl Stays {
-    fn of(host: &LocalHost) -> Stays {
-        let mut ran = host.started();
-        ran.sort();
-        Stays { ran, saved: host.saved() }
-    }
+fn stays_of(host: &LocalHost) -> Stays {
+    let mut ran = host.started();
+    ran.sort();
+    Stays { ran, saved: host.saved() }
 }
 
 impl Job {
@@ -119,7 +109,7 @@ impl Job {
     }
     /// What it leaves behind, after `stop`
     pub fn stays(&self) -> Stays {
-        lock(&self.seen).as_deref().map(Stays::of).unwrap_or_default()
+        lock(&self.seen).as_deref().map(stays_of).unwrap_or_default()
     }
 }
 
@@ -198,95 +188,6 @@ pub struct Script {
     pub text: String,
     /// None when it came as a text. Then the files that it uses are looked for from the project folder on.
     pub file: Option<PathBuf>,
-}
-
-/// One error, ready to be shown.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Problem {
-    pub code: &'static str,
-    pub msg: String,
-    /// The name of the file, when it is not the one of the program itself
-    pub file: Option<String>,
-    /// Line and column, from 1
-    pub place: Option<(usize, usize)>,
-    /// The text of that line
-    pub line: String,
-    pub fix: Option<String>,
-}
-
-impl Problem {
-    fn new(code: &'static str, msg: String, span: Option<Span>, fix: Option<String>, sources: &Sources) -> Problem {
-        let file = span.and_then(|s| sources.other(s)).map(String::from);
-        let line = span.map_or("", |s| sources.line(s)).to_string();
-        Problem { code, msg, file, place: span.map(|s| sources.place(s)), line, fix }
-    }
-    pub fn error(error: Error, sources: &Sources) -> Problem {
-        Problem::new(error.code, error.msg, error.span, None, sources)
-    }
-    /// Without a program
-    pub fn alone(error: Error) -> Problem {
-        Problem::error(error, &Sources::new(""))
-    }
-    /// For the errors of several programs together
-    fn of(&mut self, file: &str) {
-        self.file.get_or_insert_with(|| file.into());
-    }
-    fn diag(diag: Diag, sources: &Sources) -> Problem {
-        Problem::new(diag.code, diag.msg, Some(diag.span), diag.fix.map(|f| f.text), sources)
-    }
-}
-
-#[derive(Debug, PartialEq)]
-pub enum Failure {
-    /// The parser or the checker refused it, and nothing ran.
-    Refused(Vec<Problem>),
-    Failed(Box<Problem>),
-}
-
-impl Failure {
-    /// The errors of the program itself get its name.
-    pub fn of(&mut self, file: &str) {
-        match self {
-            Failure::Refused(all) => all.iter_mut().for_each(|p| p.of(file)),
-            Failure::Failed(one) => one.of(file),
-        }
-    }
-}
-
-impl Tested {
-    pub fn of(&mut self, file: &str) {
-        self.file = Some(file.into());
-        if let Some(problem) = &mut self.problem {
-            problem.of(file);
-        }
-    }
-}
-
-impl From<Problem> for Failure {
-    fn from(problem: Problem) -> Failure {
-        Failure::Failed(Box::new(problem))
-    }
-}
-
-/// What came out of a run. `T` is its value in the form that the reader asked for.
-#[derive(Debug)]
-pub struct Report<T> {
-    pub printed: Vec<String>,
-    /// There were lines, and they went out as they were printed.
-    pub live: bool,
-    /// For an error: what is not taken back.
-    pub stays: Stays,
-    pub end: Result<(T, Vec<Change>), Failure>,
-}
-
-impl<T> Report<T> {
-    fn refused(failure: Failure) -> Self {
-        Report { printed: vec![], live: false, stays: Stays::default(), end: Err(failure) }
-    }
-    /// For an error in this program itself, a panic.
-    pub fn broken(msg: String) -> Self {
-        Report::refused(Problem::alone(Error::new("R009", format!("error inside of tanda: {msg}"))).into())
-    }
 }
 
 /// Parser and checker on the large stack provided by `guarded`. The files that the program uses are added to `sources`.
@@ -399,7 +300,7 @@ pub fn run<T: Send>(script: &Script, set: &Settings, mode: Mode, job: &Job, view
             .and_then(|value| clock::within(until, || view(&value)).unwrap_or_else(|clock::Over| Err(late())))
             .and_then(|shown| job.last(|| host.commit()).map(|changes| (shown, changes)));
         let end = end.map_err(|error| failed(error, job, &sources));
-        Report { printed: host.printed(), live: host.is_live(), stays: Stays::of(&host), end }
+        Report { printed: host.printed(), live: host.is_live(), stays: stays_of(&host), end }
     };
     guarded(work).unwrap_or_else(|panic| {
         let back = job.undo().err().map(|e| format!("; {e}")).unwrap_or_default();
@@ -413,15 +314,6 @@ fn failed(mut error: Error, job: &Job, sources: &Sources) -> Failure {
         error.msg.push_str(&format!("; {}", second.msg));
     }
     Problem::error(error, sources).into()
-}
-
-/// One test of a program: its name, what it printed and its error.
-pub struct Tested {
-    /// The file with the test, when several are tested
-    pub file: Option<String>,
-    pub name: String,
-    pub printed: Vec<String>,
-    pub problem: Option<Problem>,
 }
 
 /// Runs the tests of a program one after the other. Each one starts with the files as they are, and its changes are taken back.

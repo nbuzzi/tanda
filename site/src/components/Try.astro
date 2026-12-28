@@ -1,0 +1,257 @@
+---
+// Real programs to pick from, with what they print. With JavaScript they run and can be changed right here; without it they can be read.
+import { colors } from "../lib/inks.mjs";
+import { langOf } from "../lib/words.mjs";
+import Brace from "./Brace.astro";
+
+interface Props {
+  legend: string;
+  /** One for each <Case> inside, in the same order */
+  labels: { name: string; about: string }[];
+}
+const { legend, labels } = Astro.props;
+const lang = langOf(Astro.locals.starlightRoute.locale);
+const words = {
+  en: { run: "Run", edit: "Change it", reset: "Start again", open: "Open in the playground", tools: "The program" },
+  es: { run: "Ejecutar", edit: "Cambiarlo", reset: "Volver al original", open: "Abrir en el playground", tools: "El programa" },
+}[lang];
+---
+
+<style is:inline set:html={colors}></style>
+<try-it id="try" class="try" data-lang={lang} data-base={import.meta.env.BASE_URL.replace(/\/$/, "")}>
+  <div class="page-width grid">
+    <fieldset class="not-content">
+      <legend>{legend}</legend>
+      {
+        labels.map(({ name, about }, i) => (
+          <label>
+            <input type="radio" name="try" value={i + 1} checked={i === 0} />
+            <span><b>{name}</b><small>{about}</small></span>
+          </label>
+        ))
+      }
+    </fieldset>
+    <div class="join"><Brace /></div>
+    <div class="right">
+      <div class="bar not-content" role="group" aria-label={words.tools}>
+        <button type="button" class="run" data-act="run" disabled>{words.run}</button>
+        <button type="button" data-act="edit" disabled>{words.edit}</button>
+        <button type="button" data-act="reset" hidden>{words.reset}</button>
+        <a data-act="open" href="#" hidden>{words.open}</a>
+      </div>
+      <div class="cases"><slot /></div>
+    </div>
+  </div>
+</try-it>
+
+<script>
+  import "../playground/try.mjs";
+</script>
+
+<style is:global>
+  .try {
+    display: block;
+    border-block: 1px solid var(--rule);
+  }
+  .try .grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .try .grid > * {
+    margin: 0;
+  }
+  .try fieldset {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  .try legend {
+    padding: 0;
+    color: var(--ink-soft);
+    font-size: 0.9375rem;
+    line-height: 2.5rem;
+  }
+  .try label {
+    display: block;
+    position: relative;
+    margin: 0;
+    cursor: pointer;
+  }
+  .try label > span {
+    display: block;
+    padding: 0.5rem 0.75rem;
+    line-height: 1.35;
+  }
+  .try label:nth-of-type(odd) > span {
+    background: var(--band);
+  }
+  .try label b {
+    display: block;
+    color: var(--ink);
+    font-weight: 500;
+  }
+  .try label small {
+    display: block;
+    color: var(--ink-soft);
+    font-size: 0.875rem;
+  }
+  .try label:hover b {
+    color: var(--green);
+    text-decoration: underline;
+    text-underline-offset: 0.25em;
+  }
+  .try input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+  .try input:checked + span {
+    box-shadow: inset 4px 0 var(--green);
+  }
+  .try input:checked + span b {
+    color: var(--ink-strong);
+    font-weight: 700;
+  }
+  .try input:focus-visible + span {
+    outline: 3px solid var(--green);
+    outline-offset: -3px;
+  }
+  .try .join {
+    display: none;
+  }
+  .try .right {
+    min-width: 0;
+    padding-bottom: 1rem;
+  }
+  .try .bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 1.25rem;
+    min-height: 3.25rem;
+  }
+  .try .bar > * {
+    margin: 0;
+  }
+  .try .bar button,
+  .try .bar a {
+    padding: 0.45rem 0;
+    border: 0;
+    background: none;
+    color: var(--green);
+    font: inherit;
+    font-size: 0.9375rem;
+    font-weight: 650;
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.25em;
+    cursor: pointer;
+  }
+  .try .bar button:hover,
+  .try .bar a:hover {
+    color: var(--ink-strong);
+  }
+  .try .bar .run {
+    padding: 0.45rem 1.25rem;
+    background: var(--green);
+    color: var(--paper);
+    text-decoration: none;
+  }
+  .try .bar .run:hover {
+    background: var(--ink-strong);
+    color: var(--paper);
+  }
+  .try .bar [disabled] {
+    visibility: hidden;
+  }
+  .try .cases {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+    margin: 0;
+  }
+  .try .case {
+    display: none;
+    min-width: 0;
+    margin: 0;
+  }
+  .try:has(input[value="1"]:checked) .case:nth-child(1),
+  .try:has(input[value="2"]:checked) .case:nth-child(2),
+  .try:has(input[value="3"]:checked) .case:nth-child(3),
+  .try:has(input[value="4"]:checked) .case:nth-child(4),
+  .try:has(input[value="5"]:checked) .case:nth-child(5),
+  .try:has(input[value="6"]:checked) .case:nth-child(6) {
+    display: block;
+  }
+  .try .case .expressive-code {
+    margin: 0;
+  }
+  .try.live .tanda-try {
+    display: none;
+  }
+  .try .field {
+    position: relative;
+    height: calc(var(--row) * var(--lines, 14) + 2px);
+    border-block: 1px solid var(--rule);
+  }
+  .try .field:focus-within {
+    outline: 3px solid var(--green);
+    outline-offset: 2px;
+  }
+  .try .answer {
+    margin: 0;
+  }
+  .try .answer p {
+    margin: 0;
+    padding: 0.35rem 1rem;
+    border-block-end: 1px solid var(--rule);
+    color: var(--ink-soft);
+    font-family: var(--__sl-font-mono);
+    font-size: 0.8125rem;
+  }
+  .try .answer.bad p {
+    border-color: var(--red);
+    color: var(--red);
+    font-weight: 700;
+  }
+  .try .answer pre {
+    margin: 0;
+    padding: 0 1rem;
+    border-block-end: 1px solid var(--rule);
+    background: var(--band);
+    color: var(--ink);
+    font-family: var(--__sl-font-mono);
+    font-size: var(--code-size);
+    line-height: var(--row);
+    tab-size: 16;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  @media (min-width: 58rem) {
+    .try .grid {
+      grid-template-columns: 19rem 2.25rem minmax(0, 1fr);
+      grid-template-rows: auto 1fr;
+      column-gap: 1rem;
+      padding-block: 1.25rem 1.5rem;
+    }
+    .try legend {
+      line-height: 3.25rem;
+    }
+    .try .join {
+      display: block;
+      padding-top: 3.25rem;
+    }
+    .try .right {
+      grid-row: 1 / 3;
+      grid-column: 3;
+    }
+    .try label > span {
+      padding-block: 0.75rem;
+    }
+  }
+</style>

@@ -1,0 +1,328 @@
+---
+title: APIs y red
+description: Consultar una API web desde Tanda, recibir registros con tipos, mandar cambios, manejar errores y probarlo con un servidor chico. Y lo que viene, desde los sockets hasta un servidor HTTP.
+---
+import Features from "../../../components/Features.astro";
+import State from "../../../components/State.astro";
+
+Después de esta página podés escribir un programa que consulta una API web, confía en lo que responde y dice con claridad qué salió mal. También sabés cuánto le falta a Tanda para servir una API propia.
+
+<Features lang="es" only={["http", "stay", "sockets", "server", "websocket"]} />
+
+## Un servidor para probar
+
+Los programas de esta página consultan los pedidos de una tienda en este servidor chico. Necesita Node.js y nada más:
+
+<details>
+<summary>El servidor entero, server.mjs</summary>
+
+```js title="server.mjs"
+import { createServer } from "node:http";
+
+const orders = [
+  { id: 1, customer: "Ana", cents: 1250, note: "a gift" },
+  { id: 2, customer: "Leo", cents: 900 },
+  { id: 3, customer: "Mia", cents: 4300 },
+  { id: 4, customer: "Ana", cents: 700 },
+];
+
+createServer(async (request, response) => {
+  const send = (status, body) => {
+    response.writeHead(status, { "Content-Type": "application/json" });
+    response.end(JSON.stringify(body));
+  };
+  const { pathname, searchParams } = new URL(request.url, "http://localhost");
+  const order = orders.find(({ id }) => pathname === `/orders/${id}`);
+  let text = "";
+  for await (const part of request) text += part;
+
+  const signedIn = request.headers.authorization === "Bearer demo";
+  if (request.method !== "GET" && !signedIn) {
+    return send(401, { error: "sign in first" });
+  }
+  if (request.method === "GET" && pathname === "/orders") {
+    const page = Number(searchParams.get("page") ?? 1);
+    const items = orders.slice(page * 2 - 2, page * 2);
+    return send(200, { items, next: page * 2 < orders.length ? page + 1 : null });
+  }
+  if (request.method === "POST" && pathname === "/orders") {
+    orders.push({ id: orders.length + 1, ...JSON.parse(text) });
+    return send(201, orders.at(-1));
+  }
+  if (!order) return send(404, { error: "no such order" });
+  if (request.method === "PATCH") Object.assign(order, JSON.parse(text));
+  if (request.method === "DELETE") orders.splice(orders.indexOf(order), 1);
+  send(200, order);
+}).listen(process.env.PORT ?? 8787);
+```
+
+</details>
+
+Inicialo con `node server.mjs`. Un programa solo llega a un servidor que declara y que vos permitís:
+
+```sh
+tanda --allow-net=localhost:8787 orders.tanda
+```
+
+Los programas que lo consultan se ejecutaron contra este servidor, y lo que ves debajo de cada uno es lo que mostró. <When closed>El [playground](/es/playground/) no tiene red, así que estos son los que no podés probar ahí.</When>
+
+## Preguntar y recibir registros
+
+Escribí lo que esperás, y `json::<Page>()` compara la respuesta con eso. `note` es un `Option`, porque no todos los pedidos la tienen:
+
+```tanda title="orders.tanda" serve="server.mjs" gallery="ask-api"
+needs net("localhost:8787")
+
+struct Order { id: Int, customer: Str, cents: Int, note: Option<Str> }
+struct Page { items: [Order], next: Option<Int> }
+
+let page = get("http://localhost:8787/orders").body.json::<Page>();
+page.items
+```
+
+```text output
+id	customer	cents	note
+1	Ana	1250	a gift
+2	Leo	900
+```
+
+Si la API cambió y un campo es de otro tipo, el programa se detiene en ese lugar, antes de hacer algo con un valor equivocado:
+
+```tanda serve="server.mjs" error=R004
+needs net("localhost:8787")
+
+struct Order { id: Int, customer: Str, cents: Str }
+struct Page { items: [Order], next: Option<Int> }
+
+get("http://localhost:8787/orders").body.json::<Page>().items
+```
+
+```text output
+R004 6:1 items[0].cents: expected Str, found 1250
+get("http://localhost:8787/orders").body.json::<Page>().items
+```
+
+## Todas las páginas de una lista
+
+Muchas APIs dan una lista por partes. Este programa toma una tras otra hasta que no hay siguiente, y suma:
+
+```tanda title="customers.tanda" serve="server.mjs" gallery="api-pages"
+needs net("localhost:8787")
+
+struct Order { id: Int, customer: Str, cents: Int }
+struct Page { items: [Order], next: Option<Int> }
+
+fn all_orders() -> [Order] {
+  let mut all: [Order] = [];
+  let mut page = Some(1);
+  loop {
+    match page {
+      None => return all,
+      Some(n) => {
+        let url = f"http://localhost:8787/orders?page={n}";
+        let answer = get(url).body.json::<Page>();
+        all.extend(answer.items);
+        page = answer.next;
+      }
+    }
+  }
+}
+
+all_orders().group_by(|o| o.customer).pairs().map(|(customer, list)| {
+  customer,
+  orders: list.len(),
+  total: f"{list.map(|o| o.cents).sum().float() / 100.0:.2}",
+})
+```
+
+```text output
+customer	orders	total
+Ana	2	19.50
+Leo	1	9.00
+Mia	1	43.00
+```
+
+## Mandar algo
+
+`request(method, url, body, headers)` manda todo lo que no es un simple `get`. Acá cualquier estado es una respuesta, así que el programa decide qué significa:
+
+```tanda title="change.tanda" serve="server.mjs" gallery="api-change"
+needs net("localhost:8787")
+
+const API: Str = "http://localhost:8787/orders";
+
+fn send(method: Str, url: Str, body: Str) -> Json {
+  let answer = request(method, url, body, {
+    "Authorization": "Bearer demo",
+    "Content-Type": "application/json",
+  });
+  if answer.status >= 400 {
+    fail(f"{method} {url}: {answer.status} {answer.body}");
+  }
+  answer.body.json()
+}
+
+let made = send("POST", API, {customer: "Eva", cents: 2100}.to_json());
+let url = f"{API}/{made.id.int()}";
+let changed = send("PATCH", url, {cents: 1900}.to_json());
+print(f"order {changed.id} of {changed.customer.str()}: {changed.cents} cents");
+send("DELETE", url, "");
+request("GET", url, "", {:}).status
+```
+
+```text output
+order 5 of Eva: 1900 cents
+404
+```
+
+Una clave no va escrita en el programa. Ponela en una variable de entorno y leela con `env("API_TOKEN")` y `needs env("API_TOKEN")`.
+
+## Cuando sale mal
+
+`get` y `post` detienen el programa si el estado es 400 o más. En ese caso no cambia ningún archivo, como después de cualquier error:
+
+```tanda serve="server.mjs" error=R013
+needs net("localhost:8787")
+
+get("http://localhost:8787/orders/99").body
+```
+
+```text output
+R013 3:1 GET http://localhost:8787/orders/99: status 404: {"error":"no such order"}
+get("http://localhost:8787/orders/99").body
+```
+
+Para seguir sin la respuesta, poné la llamada dentro de `try`. Este programa pide cuatro pedidos a la vez e informa cuál falta:
+
+```tanda title="several.tanda" serve="server.mjs" gallery="api-several"
+needs net("localhost:8787")
+
+struct Order { id: Int, customer: Str, cents: Int }
+
+fn order(id: Int) -> Order {
+  get(f"http://localhost:8787/orders/{id}").body.json()
+}
+
+[3, 99, 1, 2].par_map(|id| match try { order(id) } {
+  Ok(found) => f"{id}: {found.customer}, {found.cents}",
+  Err(_) => f"{id}: not found",
+})
+```
+
+```text output
+3: Mia, 4300
+99: not found
+1: Ana, 1250
+2: Leo, 900
+```
+
+`par_map` mantiene el orden de la lista, sin importar qué respuesta llega primero.
+
+## Probarlo sin red
+
+Poné el trabajo en funciones que reciben el texto de una respuesta. Se pueden probar con un texto, también acá en la página, y una sola línea del programa necesita la red:
+
+```tanda title="totals.tanda" test gallery="api-test"
+struct Order { customer: Str, cents: Int, note: Option<Str> }
+struct Page { items: [Order], next: Option<Int> }
+
+fn total(answer: Str) -> Int {
+  answer.json::<Page>().items.map(|o| o.cents).sum()
+}
+
+test "adds up a page" {
+  let items = [{customer: "Ana", cents: 1250}, {customer: "Leo", cents: 900}];
+  let answer = {items, next: 2};
+  assert total(answer.to_json()) == 2150;
+}
+
+test "an empty page is zero" {
+  assert total("{\"items\": [], \"next\": null}") == 0;
+}
+
+test "an answer without cents is refused" {
+  let answer = "{\"items\": [{\"customer\": \"Ana\"}], \"next\": null}";
+  let wrong = try { total(answer) };
+  assert wrong.is_err();
+}
+```
+
+```text output
+3 passed, 0 failed
+```
+
+Para probar también el pedido, iniciá un servidor como el de arriba y hacé que el programa le pregunte a ese. Así lo hacen las pruebas de este sitio.
+
+## Guardar una respuesta
+
+Los archivos se escriben cuando el programa terminó bien. Si falla el segundo pedido, tampoco se escribe el archivo del primero:
+
+```tanda title="keep.tanda" serve="server.mjs"
+needs net("localhost:8787"), write("data")
+
+for page in 1..=2 {
+  let answer = get(f"http://localhost:8787/orders?page={page}").body.json();
+  write(f"data/orders-{page}.json", answer.items.to_json_pretty() + "\n");
+}
+```
+
+```text output
++ data/orders-1.json +13
++ data/orders-2.json +12
+```
+
+## Un servidor propio
+
+<When before="sockets">
+<p><State of="sockets" lang="es" />&ensp;No está en la versión principal. Estos dos programas se ejecutaron con la rama que tiene los sockets.</p>
+</When>
+
+Con sockets, un programa espera a otros o abre una conexión con ellos. Este hace las dos cosas y habla consigo mismo:
+
+```tanda title="echo.tanda" branch="sockets"
+needs net("localhost"), listen("0")
+
+let server = listen("0");
+let client = connect(f"localhost:{server.port()}");
+let other = server.accept();
+client.write("hello\n");
+other.write(f"{other.read_line().expect("a line")} to you\n");
+client.read_line()
+```
+
+```text output
+hello to you
+```
+
+El que sigue responde a un visitante tras otro, hasta que se le acaba el tiempo o lo detenés. `try` evita que un visitante malo termine el servidor:
+
+```tanda title="visits.tanda" branch="sockets" check
+needs listen("8080")
+
+let server = listen("8080");
+let mut visits = 0;
+loop {
+  let visitor = server.accept();
+  let visit = try {
+    if visitor.wait(5) {
+      if let Some(name) = visitor.read_line() {
+        visits += 1;
+        visitor.write(f"hello {name}, visit {visits}\n");
+      }
+    }
+  };
+  if let Err(e) = visit { print(f"a visit failed: {e}"); }
+  visitor.close();
+}
+```
+
+- `listen("8080")` es solo para programas de la misma computadora. Si otros tienen que poder llegar, hay que escribir `"0.0.0.0:8080"`, en el programa y en lo que el usuario permite.
+- Nada va cifrado, y son conexiones simples: si querés HTTP encima, lo tenés que escribir.
+
+## Lo que todavía falta
+
+- **Un servidor HTTP** como parte del lenguaje, con pedidos, respuestas y rutas. <State of="server" lang="es" />, después de los sockets.
+- **WebSocket**, después de eso.
+- **Muchos visitantes a la vez.** Con sockets, `par_map` atiende hasta 16 en paralelo. Un servicio para miles no es algo para lo que Tanda sirva hoy: usá Go o Node.js.
+
+La [hoja de ruta](/es/roadmap/) muestra el orden. Todas las reglas de `get`, `post` y `request`, con redirecciones y límites, están en [Programas y red](/es/programs-and-network/#http).

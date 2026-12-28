@@ -1,0 +1,134 @@
+---
+title: VS Code
+description: "Guía paso a paso para integrar Tanda en VS Code: instalar tanda y la extensión, verificar diagnósticos y CodeLenses, configurar permisos, tareas, estado de DAP y MCP."
+---
+import State from "../../../components/State.astro";
+
+Después de esta página sabés cómo configurar Tanda en VS Code, verificar cada función del editor, ajustar permisos y tareas del proyecto, conectar MCP para agentes de IA y usar `tanda lsp` en otros editores.
+
+<When before="vscode">
+<p><State of="vscode" lang="es" />&ensp;Todavía no está en el marketplace, y necesita el comando `tanda` con `tanda lsp` (de la rama de release).</p>
+</When>
+
+La extensión usa el mismo language server que el [IDE](/es/ide/), así que los dos muestran los mismos diagnósticos, tipos y arreglos rápidos.
+
+<When closed>
+
+## 1. Instalar `tanda`
+
+El comando `tanda` y la extensión de VS Code todavía no están disponibles para descargar. Cuando el repositorio se abra, instalá `tanda` con **Tanda IDE** (mirá [IDE](/es/ide/) e [Instalar](/es/install/)) o compilalo desde el código fuente, y verificá `tanda --version` y `tanda lsp`.
+
+</When>
+<When open>
+
+## 1. Instalar `tanda`
+
+Instalá el comando `tanda` desde [GitHub Releases (`v0.3.0`)](https://github.com/nbuzzi/tanda/releases/tag/v0.3.0) o compilalo desde el código fuente:
+
+- **Instalador Tanda IDE (Windows x64, incluye `tanda` y `tanda.wasm`):** [tanda-ide-0.3.0-windows-x64-setup.exe](https://github.com/nbuzzi/tanda/releases/download/v0.3.0/tanda-ide-0.3.0-windows-x64-setup.exe)
+- **Portable Tanda IDE (Windows x64, incluye `tanda` y `tanda.wasm`):** [tanda-ide-0.3.0-windows-x64-portable.zip](https://github.com/nbuzzi/tanda/releases/download/v0.3.0/tanda-ide-0.3.0-windows-x64-portable.zip)
+- **CLI `tanda` independiente (Windows x64):** [tanda-0.3.0-windows-x64.exe](https://github.com/nbuzzi/tanda/releases/download/v0.3.0/tanda-0.3.0-windows-x64.exe)
+- **CLI `tanda` independiente (Linux x64):** [tanda-0.3.0-linux-x64](https://github.com/nbuzzi/tanda/releases/download/v0.3.0/tanda-0.3.0-linux-x64)
+- **Runtime WebAssembly para navegador:** [tanda-0.3.0.wasm](https://github.com/nbuzzi/tanda/releases/download/v0.3.0/tanda-0.3.0.wasm)
+- **Sumas de verificación:** [SHA256SUMS](https://github.com/nbuzzi/tanda/releases/download/v0.3.0/SHA256SUMS)
+- **macOS / IDE de escritorio en Linux:** compilá desde el código fuente con Rust (`cargo install --locked --path crates/cli`). Los paquetes Linux `.AppImage` / `.deb` son código fuente / próximo release.
+
+Verificá que `tanda` esté en tu `PATH` e incluya el language server:
+
+```sh
+tanda --version
+tanda lsp
+```
+
+Apretá `Ctrl+C` para cerrar `tanda lsp` después de confirmar que arranca bien (habla LSP por entrada y salida estándar). Si `tanda` no está en tu `PATH`, configurá `"tanda.path"` en las opciones de **usuario** de VS Code (por seguridad, una carpeta no puede sobreescribir `tanda.path`).
+
+</When>
+
+## 2. Instalar la extensión
+
+Cuando se publique, instalá **Tanda** directamente desde el Marketplace de VS Code.
+
+Hasta entonces, instalá un paquete `.vsix` local:
+
+```sh
+code --install-extension tanda-*.vsix
+```
+
+O compilá el paquete desde el repositorio:
+
+```sh
+cd editors/vscode
+npm ci
+npm test
+npm run package
+code --install-extension tanda-*.vsix
+```
+
+Con VS Code en español, los comandos, botones y opciones de la extensión aparecen en español. Los mensajes sobre un programa se mantienen en inglés.
+
+## 3. Verificar que todo funciona
+
+Abrí una carpeta de confianza con un archivo `.tanda` y comprobá:
+
+| Función | Qué verificar |
+|---|---|
+| **Diagnósticos y arreglos** | Los errores aparecen mientras escribís, con el arreglo a un clic en la lamparita |
+| **Edición con tipos** | Autocompletado, firmas, ayuda debajo del mouse, tipos inferidos en gris y formato |
+| **Navegación** | Ir a definición, referencias, renombrar símbolo, esquema, plegado y colores semánticos |
+| **CodeLenses** | **Ejecutar** y **Ver el plan** arriba de un programa; **Ejecutar test** arriba de cada test |
+| **Tests** | Todos los tests en la vista de tests, con la línea que falló marcada |
+| **Deshacer** | Paleta de comandos → **Tanda: Deshacer la última ejecución** (`tanda.undo`) |
+
+## 4. Permisos del proyecto y tareas
+
+Una ejecución recibe la carpeta del proyecto y nada más, como en una terminal. La terminal muestra el comando completo con sus opciones. Para dar acceso adicional, usá `.vscode/settings.json`:
+
+| Opción | Permite |
+|---|---|
+| `tanda.permissions.exec` | iniciar programas, como `git` |
+| `tanda.permissions.net` | consultar servidores, como `api.github.com` |
+| `tanda.permissions.env` | leer variables de entorno |
+| `tanda.permissions.read`, `tanda.permissions.write` | carpetas adicionales |
+| `tanda.permissions.readOnly` | no escribir nada |
+
+Ejemplo de `.vscode/settings.json` para un proyecto que consulta una API e inicia Git:
+
+```json
+{
+  "tanda.permissions.net": ["api.github.com"],
+  "tanda.permissions.exec": ["git"]
+}
+```
+
+**Reglas de confianza:** las opciones de permisos de una carpeta solo valen cuando confiás en ella. En una carpeta en la que no confiás no se ejecuta nada: hay solo colores y snippets.
+
+### Tareas
+
+Definí tareas reutilizables de tipo `tanda` (`run`, `plan`, `check` o `test`) en `.vscode/tasks.json`, con errores en el panel de Problemas:
+
+```json
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "report",
+      "type": "tanda",
+      "command": "run",
+      "file": "tools/report.tanda"
+    }
+  ]
+}
+```
+
+## 5. Debugging (`tanda dap`)
+
+Tanda expone un servidor Debug Adapter Protocol (`tanda dap`) para breakpoints, step over/in/out, call stack, variables locales y vista de cambios pendientes mientras está en pausa. Revisá `editors/DEBUGGER.md` y las notas de versión antes de configurar un `launch.json`.
+
+## 6. MCP para agentes de IA y otros editores
+
+- **Agentes de IA en VS Code:** la extensión registra el [servidor MCP](/es/mcp/) (`tanda mcp`) por cada carpeta abierta de confianza, heredando las mismas opciones `tanda.permissions.*` para que los agentes no superen lo que permitiste.
+- **Otros editores (Neovim, Helix, Zed, Emacs):** configurá el cliente LSP nativo de tu editor para lanzar `tanda lsp` por entrada y salida estándar para archivos `*.tanda`. Usa el mismo protocolo y verificador que VS Code y Tanda IDE.
+
+## Lo que todavía no tiene
+
+- **Publicación en el Marketplace.** La extensión se prueba localmente contra un VS Code real y se puede instalar desde un archivo `.vsix` local.

@@ -14,6 +14,13 @@ test("a right page has no failures", () => {
   assert.equal(status, 0);
 });
 
+test("programs ask the server of their page, and those of a branch only run with it", () => {
+  const { status, stdout } = run("--only", "outside");
+  assert.equal(stdout, "2 run, 1 refused as they should, 0 tested, 1 only checked, 0 fragments not run, 3 outputs compared, 1 not, 1 need another branch: 0 failures\n");
+  assert.equal(status, 0);
+  assert.equal(run("--only", "outside", "--branch", "sockets").stdout, "1 run, 0 refused as they should, 0 tested, 0 only checked, 0 fragments not run, 1 outputs compared, 3 not: 0 failures\n");
+});
+
 test("each mistake is found, with its file and line", () => {
   const { status, stdout } = run("--only", "bad");
   assert.equal(status, 1);

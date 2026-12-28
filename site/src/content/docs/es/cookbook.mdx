@@ -6,6 +6,8 @@ description: Programas enteros para tareas comunes. Copiá uno y cambiá los nom
 Después de esta página tenés un programa del cual partir para muchas tareas diarias. Cada receta está completa: los archivos que necesita aparecen antes, y lo que muestra
 aparece después.
 
+Para buscar un programa, o ver también los de APIs, aplicaciones y juegos, andá a los [ejemplos](/es/examples/).
+
 ## Cambiar código
 
 Las recetas de esta parte usan este proyecto chico:
@@ -54,7 +56,7 @@ fetchUser(1);
 
 `\b` protege nombres más largos, como `fetchUserList`. La carpeta `src/legacy` queda como está.
 
-```tanda
+```tanda gallery="rename-function"
 needs write("src")
 
 let mut count = 0;
@@ -80,7 +82,7 @@ f"{count} places"
 
 La misma idea, con `tanda plan FILE`, o con `plan: true` en la herramienta MCP. Ves los diffs, y no se escribe nada.
 
-```tanda plan
+```tanda plan gallery="plan-first"
 needs write("src")
 
 for f in files("src/*.js") {
@@ -218,7 +220,7 @@ write("src/events/index.js", events.map(|e| f"export * from \"./{e.name}.js\";\n
 
 ### Mover archivos y corregir lo que apunta a ellos
 
-```tanda
+```tanda gallery="move-files"
 needs write("src")
 
 rename("src/users.js", "src/data/users.js");
@@ -306,10 +308,11 @@ ci/test.yaml	node:22	2
 
 ### Encontrar traducciones que faltan
 
-```tanda
+```tanda gallery="translations"
 let en = read("i18n/en.json").json::<{Str: Str}>();
 let es = read("i18n/es.json").json::<{Str: Str}>();
-print(f"missing: {en.keys().filter(|k| es.get(k).or("").trim().is_empty()).join(", ")}");
+let missing = en.keys().filter(|k| es.get(k).or("").trim().is_empty());
+print(f"missing: {missing.join(", ")}");
 print(f"not in English: {es.keys().filter(|k| !en.has(k)).join(", ")}");
 ```
 
@@ -322,7 +325,7 @@ not in English: old
 
 Una ejecución, todos los problemas. `fail` hace que el código de salida sea 1, para que un script lo note.
 
-```tanda error=R008
+```tanda error=R008 gallery="settings-check"
 let conf = read("deploy.toml").toml();
 let mut problems = [];
 for name in conf.keys() {
@@ -370,7 +373,7 @@ order,customer,cents
 
 Los clientes `0042` y `42` son dos personas distintas, porque el id es un `Str`. Un pedido sin cliente se informa y no se pierde en silencio.
 
-```tanda
+```tanda gallery="join"
 struct Order { order: Int, customer: Str, cents: Int }
 struct Customer { id: Str, name: Str, country: Str }
 
@@ -395,7 +398,7 @@ UY	1	9.00
 
 Al contexto entra solo el resumen, por largo que sea el log. La regex dice dónde está el estado, así que `/items/500` no es un error.
 
-```tanda
+```tanda gallery="log"
 let entries = read("app.log").lines().filter_map(|l| {
   let c = l.captures(r"^(\S+) (\w+) (\w+) (\S+) (\d{3}) (\d+)ms$")?;
   Some({path: c[4], status: c[5].int(), ms: c[6].int()})
@@ -511,7 +514,7 @@ timeout = 300
 const todoList = []; // FIXME(ana) this leaks
 ```
 
-```tanda
+```tanda gallery="same-files"
 files("**/*.{js,json}")
   .group_by(|f| read_bytes(f.path).sha256())
   .values()
@@ -533,7 +536,7 @@ See [setup](setup.md), [the site](https://example.com) and [faq](faq.md).
 Back to the [start](index.md#top).
 ```
 
-```tanda
+```tanda gallery="dead-links"
 files("docs/**/*.md").flat_map(|f| {
   let folder = f.path[..f.path.len() - f.name.len()];
   read(f.path).find_all(r"\]\(([^)#]+)")
@@ -591,7 +594,7 @@ ZeroDivisionError: division by zero
 
 El texto nuevo está en el disco mientras se ejecutan los tests. Si fallan, `fail` termina el programa, y el archivo vuelve a estar como antes.
 
-```tanda
+```tanda gallery="tests-pass"
 needs write("calc.py"), exec("python3")
 
 edit("calc.py", "return sum(xs) / len(xs)", "return sum(xs) / len(xs) if xs else 0");

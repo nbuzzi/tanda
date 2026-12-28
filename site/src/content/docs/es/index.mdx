@@ -1,68 +1,197 @@
 ---
 title: Tanda
-description: Un lenguaje chico y con tipos para programas que un agente de IA escribe, ejecuta una vez y tira.
+description: Un lenguaje chico con tipos, rápido de escribir para personas y para agentes de IA. Se verifica todo el programa antes de ejecutarlo, y los archivos cambian juntos o no cambia ninguno.
 template: splash
 head:
   - tag: title
-    content: "Tanda: un lenguaje chico y con tipos para agentes de IA"
+    content: "Tanda: un lenguaje chico con tipos, verificado antes de ejecutarse"
 hero:
-  title: Muchas llamadas, un solo programa
-  tagline: Tanda es un lenguaje chico y con tipos en el que un agente de IA escribe un programa donde haría muchas llamadas a herramientas. Todo se verifica antes de ejecutar, y los archivos cambian juntos o no cambian.
+  title: Un lenguaje chico para herramientas, APIs, apps y juegos
+  tagline: Tanda tiene tipos y se escribe rápido, para personas y para agentes de IA. Se verifica todo el programa antes de ejecutarlo, y sus archivos cambian juntos o no cambia ninguno. Las herramientas ya funcionan. Las apps y los juegos están en camino.
   actions:
-    - text: Primer programa
-      link: /es/first-program/
+    - text: Probalo ahora
+      link: "#try"
       variant: primary
-    - text: Por qué usarlo, y cuándo no
-      link: /es/why/
+    - text: Ver el lenguaje
+      link: "/es/tour/"
+      variant: secondary
+    - text: Qué funciona hoy
+      link: "/es/status/"
       variant: secondary
 ---
+import Builds from "../../../components/Builds.astro";
 import Case from "../../../components/Case.astro";
+import Compare from "../../../components/Compare.astro";
 import Gather from "../../../components/Gather.astro";
 import Measured from "../../../components/Measured.astro";
 import Mistakes from "../../../components/Mistakes.astro";
 import Needs from "../../../components/Needs.astro";
 import Part from "../../../components/Part.astro";
+import Shots from "../../../components/Shots.astro";
+import State from "../../../components/State.astro";
+import Steps from "../../../components/Steps.astro";
+import Try from "../../../components/Try.astro";
+import Versus from "../../../components/Versus.astro";
 
-<Gather
-  before="Un proyecto TypeScript, paso a paso"
-  after="El mismo trabajo en un programa, un archivo .tanda"
-  calls={[
-    { verb: "search", items: ["loadConfig"] },
-    { verb: "read", items: ["src/cli.ts", "src/config.ts", "src/jobs.ts", "src/report.ts", "src/server.ts", "src/test.ts"] },
-    { verb: "edit", items: ["src/cli.ts", "src/cli.ts", "src/config.ts", "src/jobs.ts", "src/jobs.ts", "src/report.ts", "src/report.ts", "src/server.ts", "src/server.ts", "src/server.ts", "src/test.ts", "src/test.ts"] },
-    { verb: "run", items: ["node --test"] },
+<Try
+  legend="Elegí un programa"
+  labels={[
+    { name: "Un informe desde un CSV", about: "Filas con tipos, un archivo nuevo" },
+    { name: "Lo que respondió una API", about: "JSON que tiene que cumplir con su tipo" },
+    { name: "Cambiar archivos juntos", about: "Todos, o ninguno" },
+    { name: "El juego de la vida", about: "Reglas y tablero en 15 líneas" },
+    { name: "Tests junto al código", about: "Y contratos que se cumplen mientras corre" },
   ]}
 >
+<Case>
 
-```tanda title="rename.tanda"
-needs write("src"), exec("node")
+```tanda title="report.tanda" gallery="report"
+needs write("reports")
 
-let old = r"\bloadConfig\b";
-let hits = search("src/**/*.ts", old);
-for path in hits.map(|h| h.path).unique() {
-  write(path, read(path).replace_re(old, "readConfig"));
+struct Sale { country: Str, amount: Float, refund: Option<Float> }
+
+let sales = read("sales.csv").csv::<Sale>();
+let report = sales.group_by(|s| s.country).pairs()
+  .map(|(country, list)| {
+    country: country,
+    sales: list.len(),
+    net: list.map(|s| s.amount - s.refund.or(0.0)).sum(),
+  })
+  .sort_by(|r| -r.net);
+
+write("reports/net.json", report.to_json());
+report
+```
+
+```text output
+country	sales	net
+AR	3	465.75
+DE	3	300.5
+BR	2	64.9
+UY	1	48.0
++ reports/net.json +1
+```
+
+</Case>
+<Case>
+
+```tanda title="issues.tanda" gallery="issues"
+struct Issue { id: Int, title: Str, votes: Int, assignee: Option<Str> }
+struct Page { total: Int, items: [Issue] }
+
+let page = read("answers/issues.json").json::<Page>();
+for issue in page.items.filter(|i| i.votes > 10).sort_by(|i| -i.votes) {
+  let who = match issue.assignee {
+    Some(name) => f"{name} has it",
+    None => "nobody yet",
+  };
+  print(f"#{issue.id} {issue.title}: {issue.votes} votes, {who}");
 }
-let test = try_exec("node", ["--test"]);
-if test.code != 0 { fail(test.out); }
-f"renamed in {hits.len()} places, tests pass"
 ```
 
-```text output wrap=false
-renamed in 12 places, tests pass
-~ src/cli.ts +2 -2
-~ src/config.ts +1 -1
-~ src/jobs.ts +2 -2
-~ src/report.ts +2 -2
-~ src/server.ts +3 -3
-~ src/test.ts +2 -2
+```text output
+#812 Login fails on Safari: 31 votes, mia has it
+#820 Dark mode flickers: 27 votes, nobody yet
+#815 Export as CSV: 12 votes, nobody yet
 ```
 
-<Fragment slot="caption">
+</Case>
+<Case>
 
-Una función cambia de nombre en un proyecto chico de TypeScript. Los archivos `.ts` son el proyecto que se edita, y `rename.tanda` es el programa que lo edita. Paso a paso, cada respuesta vuelve al modelo antes de la llamada siguiente. Como programa, el modelo escribe una vez y lee una vez. La salida es de una ejecución real. La lista de llamadas es una ilustración y no una medición: un agente puede mandar varias llamadas a la vez, o necesitar menos.
+```tanda title="timeouts.tanda"
+needs write("settings")
 
-</Fragment>
-</Gather>
+for file in files("settings/*.toml") {
+  edit(file.path, "timeout = 30", "timeout = 60");
+}
+"every service waits longer now"
+```
+
+```text output
+every service waits longer now
+~ settings/api.toml +1 -1
+~ settings/web.toml +1 -1
+```
+
+</Case>
+<Case>
+
+```tanda title="life.tanda" gallery="life"
+const SIZE: Int = 12;
+
+fn alive(cells: [(Int, Int)], x: Int, y: Int) -> Bool {
+  let near = cells.filter(|c|
+    c != (x, y) && (c.0 - x).abs() <= 1 && (c.1 - y).abs() <= 1
+  ).len();
+  near == 3 || near == 2 && cells.contains((x, y))
+}
+
+let mut cells = [(1, 0), (2, 1), (0, 2), (1, 2), (2, 2)];
+for turn in 1..=3 {
+  let old = cells;
+  cells = (0..SIZE).flat_map(|y| (0..SIZE).map(|x| (x, y)))
+    .filter(|c| alive(old, c.0, c.1));
+}
+for y in 0..5 {
+  let row = (0..SIZE).map(|x| if cells.contains((x, y)) { "#" } else { "." });
+  print(row.join(" "));
+}
+```
+
+```text output
+. . . . . . . . . . . .
+. # . . . . . . . . . .
+. . # # . . . . . . . .
+. # # . . . . . . . . .
+. . . . . . . . . . . .
+```
+
+</Case>
+<Case>
+
+```tanda title="prices.tanda" test
+fn discounted(cents: Int, percent: Int) -> Int
+  requires percent >= 0, percent <= 100
+  ensures result <= cents
+{
+  cents - cents * percent / 100
+}
+
+test "a fifth less" { assert discounted(2_500, 20) == 2_000; }
+test "nothing off" { assert discounted(999, 0) == 999; }
+test "everything off" { assert discounted(999, 100) == 0; }
+```
+
+```text output
+3 passed, 0 failed
+```
+
+</Case>
+</Try>
+
+<Part look="wide">
+
+<div id="build" />
+
+## Qué podés hacer
+
+Una parte ya funciona, otra está escrita y en prueba, y otra es un plan. Cada una dice cuál es.
+
+<Builds lang="es" />
+
+</Part>
+
+<Part look="wide">
+
+## Qué tan rápido es
+
+Estos son los 14 programas que medimos, y Tanda al lado de un lenguaje por vez. Elegí otro. Donde Tanda es más lento también se ve acá, y [la página con todos los números](/es/benchmarks/) dice por qué.
+
+<Versus lang="es" of="linux" />
+
+Hoy los programas los ejecuta un intérprete. El código nativo <State of="native" lang="es" brackets /> es un experimento: en Windows [ejecuta algunos de estos programas muchas veces más rápido](/es/benchmarks/#código-nativo-en-windows), y otros más lento.
+
+</Part>
 
 <Part look="wide">
 
@@ -225,6 +354,24 @@ timeout = 30
 
 <Part look="wide">
 
+## Un editor que muestra lo que va a pasar
+
+El IDE para Windows y Linux subraya los errores mientras escribís, ofrece el arreglo y muestra qué va a cambiar un programa antes de que lo ejecutes.
+
+<p><State of="ide" lang="es" />&ensp;<When before="ide">Todavía no se puede descargar.</When> [Qué hace](/es/ide/)</p>
+
+<Shots lang="es" only={["dark", "light"]} />
+
+### También para VS Code
+
+Si trabajás en VS Code, te podés quedar ahí: una extensión trae los mismos colores, errores, arreglos y autocompletado, del mismo language server.
+
+<p><State of="vscode" lang="es" />&ensp;<When before="vscode">Tampoco se puede descargar todavía.</When> [Qué hace la extensión](/es/vscode/)</p>
+
+</Part>
+
+<Part look="wide">
+
 ## La primera línea dice qué toca
 
 Leer dentro del proyecto es libre. Escribir, iniciar programas, usar la red y leer variables se declara, así una persona o un agente lo ve sin leer el resto. Lo que permitís en la línea de comandos es un segundo límite, y ningún programa puede ampliarlo. Al principio es la carpeta del proyecto, sin programas y sin red.
@@ -237,38 +384,60 @@ Leer dentro del proyecto es libre. Escribir, iniciar programas, usar la red y le
 
 </Part>
 
-<Part>
+<Part look="wide">
 
-## Una respuesta sin palabras de más
+## Lo escriben personas, y también agentes de IA
 
-El modelo lee todo lo que vuelve. Por eso una lista de registros es una tabla con los nombres una sola vez, una lista de valores va uno por línea, una edición es una línea por archivo y un error es una línea con su lugar y, debajo, la línea del programa. Los resultados largos se cortan, y la última línea dice cuánto falta.
+Un agente que trabaja con llamadas separadas lee cada respuesta antes de hacer la siguiente. Con Tanda escribe un solo programa, que se verifica, hace todo y responde una vez.
 
-La [página de la salida](/es/output/) tiene todas las formas.
-
-<Fragment slot="side">
-
-```tanda
-files("src/**/*.ts")
-  .map(|f| {path: f.path, lines: read(f.path).lines().len()})
-  .sort_by(|r| -r.lines)
-```
-
-```text output
-path	lines
-src/test.ts	7
-src/config.ts	3
-src/server.ts	3
-src/cli.ts	2
-src/jobs.ts	2
-src/report.ts	2
-```
-
-</Fragment>
 </Part>
 
+<Gather
+  before="Un proyecto TypeScript, paso a paso"
+  after="El mismo trabajo en un programa, un archivo .tanda"
+  calls={[
+    { verb: "search", items: ["loadConfig"] },
+    { verb: "read", items: ["src/cli.ts", "src/config.ts", "src/jobs.ts", "src/report.ts", "src/server.ts", "src/test.ts"] },
+    { verb: "edit", items: ["src/cli.ts", "src/cli.ts", "src/config.ts", "src/jobs.ts", "src/jobs.ts", "src/report.ts", "src/report.ts", "src/server.ts", "src/server.ts", "src/server.ts", "src/test.ts", "src/test.ts"] },
+    { verb: "run", items: ["node --test"] },
+  ]}
+>
+
+```tanda title="rename.tanda"
+needs write("src"), exec("node")
+
+let old = r"\bloadConfig\b";
+let hits = search("src/**/*.ts", old);
+for path in hits.map(|h| h.path).unique() {
+  write(path, read(path).replace_re(old, "readConfig"));
+}
+let test = try_exec("node", ["--test"]);
+if test.code != 0 { fail(test.out); }
+f"renamed in {hits.len()} places, tests pass"
+```
+
+```text output wrap=false
+renamed in 12 places, tests pass
+~ src/cli.ts +2 -2
+~ src/config.ts +1 -1
+~ src/jobs.ts +2 -2
+~ src/report.ts +2 -2
+~ src/server.ts +3 -3
+~ src/test.ts +2 -2
+```
+
+<Fragment slot="caption">
+
+Una función cambia de nombre en un proyecto chico de TypeScript. Los archivos `.ts` son el proyecto que se edita, y `rename.tanda` es el programa que lo edita. Paso a paso, cada respuesta vuelve al modelo antes de la llamada siguiente. Como programa, el modelo escribe una vez y lee una vez. La salida es de una ejecución real. La lista de llamadas es una ilustración y no una medición: un agente puede mandar varias llamadas a la vez, o necesitar menos.
+
+</Fragment>
+</Gather>
+
 <Part>
 
-## Qué está medido
+## Hecho para que también lo lea un modelo
+
+Ningún modelo se entrenó con Tanda. Por eso trae una guía corta, cada error dice su lugar y muchas veces el arreglo, y a un resultado no le sobran palabras. Un agente recibe todo eso de [un solo servidor MCP](/es/mcp/).
 
 <Fragment slot="side"><Measured lang="es" /></Fragment>
 
@@ -276,38 +445,30 @@ src/report.ts	2
 
 <Part look="wide">
 
-## Cuándo conviene otra cosa
+## Al lado de otros lenguajes
 
-Un programa vale la pena cuando un trabajo tiene varios pasos. Muchas veces la herramienta correcta es otra:
+Qué tiene, y qué tienen los otros que a Tanda le falta. La [comparación completa](/es/compare/) tiene más filas y el tiempo de arranque.
 
-| El trabajo | Mejor |
-|---|---|
-| Una edición chica, o mirar un archivo | Las herramientas que el agente ya tiene |
-| Software que queda y crece | TypeScript, Python, Go, Rust. Tanda no tiene paquetes ni clases |
-| Estadística, imágenes, todo lo que tenga una biblioteca | Python |
-| Una línea alrededor de programas que ya existen | La shell |
-| Código en el que no confiás | Un contenedor o una máquina virtual. `needs` limita lo que hace el lenguaje, no lo que hace un programa iniciado |
+<Compare lang="es" short />
+
+Muchas veces conviene otro lenguaje: Python para lo que necesite una biblioteca, TypeScript, Go o Rust para software que tiene que durar, la shell para una línea. La página [por qué usarlo, y cuándo no](/es/why/) lo explica.
 
 </Part>
 
-<Part>
+<Part look="wide">
 
-## Empezar
+## Qué podés hacer hoy
 
-[Instalalo](/es/install/), escribí un [primer programa](/es/first-program/) o [conectalo a tu agente](/es/agents/) por MCP. El [recorrido](/es/tour/) muestra todo el lenguaje en una página.
+Todavía no hay nada para descargar. El lenguaje ya está acá, en tu navegador, y nada de lo que escribís sale de ahí.
+
+<Steps steps={[
+  { title: "Abrí el playground", href: "/es/playground/", text: "Programas con sus archivos, errores mientras escribís y enlaces para compartir." },
+  { title: "Leé el recorrido", href: "/es/tour/", text: "Todo el lenguaje en una página. Cada ejemplo se ejecuta con un clic." },
+  { title: "Buscá algo en el recetario", href: "/es/cookbook/", text: "Programas terminados para JSON, CSV, configuración y proyectos." },
+  { title: "Buscá en los ejemplos", href: "/es/examples/", text: "Por palabra o por tema: APIs, aplicaciones, juegos, informes." },
+  { title: "Mirá qué sigue", href: "/es/roadmap/", text: "Qué está en prueba, qué está planeado y qué está esperando cada parte." },
+]} />
 
 Los agentes pueden leer [llms.txt](/llms.txt), o todo en un solo archivo, [llms-full.txt](/llms-full.txt).
 
-Esta es la versión 0.2, una versión temprana. La [página de estado](/es/status/) dice qué funciona y qué falta.
-
-<Fragment slot="side">
-
-```sh frame="none"
-tanda plan rename.tanda                # los diffs, sin escribir nada
-tanda --allow-exec=node rename.tanda   # ejecutarlo
-tanda undo                             # deshacerlo
-tanda mcp                              # servirlo a un agente
-```
-
-</Fragment>
 </Part>

@@ -105,7 +105,7 @@ The last line is a reminder: your changes were taken back, but files that the *o
 
 ## HTTP
 
-`get(url)` and `post(url, body, headers)` give a record with `status`, `body` and `headers`. A status of 400 or more is an error.
+`get(url)` and `post(url, body, headers)` give a record with `status`, `body` and `headers`. A status of 400 or more is an error. Whole programs, with a server to try them, are in [APIs and network](/apis/).
 
 ```tanda check
 needs net("api.github.com")
@@ -267,7 +267,7 @@ A result that your agent sees goes into its context, and maybe into a log. Do no
 
 ## Libraries of the system
 
-A program can call the functions of a library of Windows or Linux. It declares them with the types of C:
+A program can call the functions of a library of Windows or Linux; [Apps for Windows and Linux](/desktop-apps/) shows what for. It declares them with the types of C:
 
 ```tanda check
 needs lib("user32"), lib("kernel32")
