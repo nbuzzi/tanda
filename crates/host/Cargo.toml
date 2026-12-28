@@ -8,6 +8,7 @@ license.workspace = true
 tanda-core.workspace = true
 tanda-ffi.workspace = true
 tanda-window.workspace = true
+tanda-image.workspace = true
 tanda-sound.workspace = true
 dunce = "1"
 globset = "0.4"
