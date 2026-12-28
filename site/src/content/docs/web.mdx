@@ -8,7 +8,7 @@ Save each example as a separate file and run it with Tanda 0.3.0. Each server bi
 
 The controller adds a common prefix. The GET handler reads a path parameter, and the POST handler checks the JSON against `UserInput` before returning HTTP 201. Invalid input gets HTTP 400.
 
-```tanda title="rest.tanda"
+```tanda title="rest.tanda" check
 needs listen("127.0.0.1:8787")
 import web;
 
@@ -53,7 +53,7 @@ curl -i -H 'Content-Type: application/json' -d '{"name":42}' http://127.0.0.1:87
 
 `@page` renders the initial HTML. The form sends JSON to `@action`, which returns a component. The browser replaces the matching section and keeps the rest of the page in place.
 
-```tanda title="ssr.tanda"
+```tanda title="ssr.tanda" check
 needs listen("127.0.0.1:8788")
 import web;
 
@@ -99,7 +99,7 @@ Open [http://127.0.0.1:8788/](http://127.0.0.1:8788/), enter a name, and select 
 
 `@ws` upgrades a connection at `/echo`. The handler waits for a message, sends it back, and exits when the client closes the connection.
 
-```tanda title="echo.tanda"
+```tanda title="echo.tanda" check
 needs listen("127.0.0.1:8789")
 import web;
 

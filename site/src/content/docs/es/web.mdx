@@ -8,7 +8,7 @@ Guardá cada ejemplo en un archivo separado y ejecutalo con Tanda 0.3.0. Cada se
 
 El controlador agrega un prefijo común. El GET lee un parámetro de la ruta y el POST verifica el JSON contra `UserInput` antes de devolver HTTP 201. Una entrada inválida recibe HTTP 400.
 
-```tanda title="rest.tanda"
+```tanda title="rest.tanda" check
 needs listen("127.0.0.1:8787")
 import web;
 
@@ -53,7 +53,7 @@ curl -i -H 'Content-Type: application/json' -d '{"name":42}' http://127.0.0.1:87
 
 `@page` genera el HTML inicial. El formulario envía JSON a `@action`, que devuelve un componente. El navegador reemplaza la sección correspondiente y conserva el resto de la página.
 
-```tanda title="ssr.tanda"
+```tanda title="ssr.tanda" check
 needs listen("127.0.0.1:8788")
 import web;
 
@@ -99,7 +99,7 @@ Abrí [http://127.0.0.1:8788/](http://127.0.0.1:8788/), escribí un nombre y ele
 
 `@ws` abre una conexión WebSocket en `/echo`. La función espera un mensaje, lo devuelve y termina cuando se desconecta el cliente.
 
-```tanda title="echo.tanda"
+```tanda title="echo.tanda" check
 needs listen("127.0.0.1:8789")
 import web;
 
