@@ -1,0 +1,34 @@
+# /etc/systemd/system/notes.service
+[Unit]
+Description=Notes, an API in Tanda
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=notes
+Group=notes
+# The project folder: /var/lib/notes, made by systemd and owned by the user.
+StateDirectory=notes
+WorkingDirectory=/var/lib/notes
+EnvironmentFile=/etc/notes.env
+ExecStart=/usr/local/bin/tanda /srv/notes/current/api.tanda --allow-listen=8080 --allow-env=API_TOKEN --seconds 0
+Restart=always
+RestartSec=1
+# tanda ends with 130 when it is asked to stop.
+SuccessExitStatus=130
+
+# What the process may not do, whatever the program says.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6
+CapabilityBoundingSet=
+SystemCallFilter=@system-service
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

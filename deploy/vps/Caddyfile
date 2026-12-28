@@ -1,0 +1,13 @@
+# /etc/caddy/Caddyfile. Caddy gets the certificate for the name by itself, and renews it.
+api.example.com {
+	encode gzip
+	log
+	reverse_proxy 127.0.0.1:8080 {
+		# While the server starts again, a request waits instead of failing.
+		lb_try_duration 10s
+		transport http {
+			# Shorter than the 5 s after which web_serve closes a quiet connection.
+			keepalive 3s
+		}
+	}
+}

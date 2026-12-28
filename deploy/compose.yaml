@@ -1,0 +1,22 @@
+# API_TOKEN=... docker compose up --build
+services:
+  api:
+    build: .
+    environment:
+      API_TOKEN: ${API_TOKEN:?set API_TOKEN}
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - notes:/data
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    pids_limit: 64
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
+
+volumes:
+  notes:

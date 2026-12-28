@@ -1,0 +1,4 @@
+// Ends well when the server answers, and with an error when it does not. Docker calls it.
+needs net("127.0.0.1:8080")
+let answer = get("http://127.0.0.1:8080/health");
+assert answer.status == 200, f"status {answer.status}";
