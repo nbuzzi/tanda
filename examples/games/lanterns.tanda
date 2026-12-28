@@ -1,0 +1,400 @@
+needs window, sound
+
+// Lanterns, a platform game in 2D. Left and right walk, space jumps. Light every lantern and the door opens.
+// tanda --seconds 0 --allow-window --allow-sound examples/games/lanterns.tanda
+
+const TILE = 32.0;
+const WIDE = 704.0;
+const HIGH = 384.0;
+// The hero in pixels: a little smaller than a tile, so that it fits through a gap of one
+const BODY_W = 20.0;
+const BODY_H = 28.0;
+
+// # is ground, L a lantern, s a shadow that walks, ^ thorns, S the start and E the door
+const LEVEL = """
+  ................................................................
+  ................................................................
+  ..............................................L.................
+  ..............................L..............###................
+  .............................###.........##.........L...........
+  ...................L....##..............................##......
+  .........L........###...........##..................###.........
+  ........###.........................##.....................L....
+  ..............##...............................###........###...
+  .S...................s.......L..............s.................E.
+  ###########..#############^^####...#######################^#####
+  ###########..###################...#############################
+  """;
+
+struct Hero { x: Float, y: Float, vx: Float, vy: Float, left: Bool, ground: Bool }
+struct Shadow { x: Float, y: Float, speed: Float, gone: Bool }
+
+fn cell(level: [[Str]], column: Int, row: Int) -> Str {
+  if row < 0 { return "."; }
+  // The sides are walls, and below there is nothing
+  if column < 0 || column >= level[0].len() { return "#"; }
+  if row >= level.len() { "." } else { level[row][column] }
+}
+
+// Every place of one sign, in pixels
+fn places(level: [[Str]], sign: Str) -> [(Float, Float)] {
+  level.enumerate().flat_map(|(y, row)|
+    row.enumerate().filter(|(_, c)| c == sign).map(|(x, _)| (x.float() * TILE, y.float() * TILE)))
+}
+
+// Does a box touch ground?
+fn blocked(level: [[Str]], x: Float, y: Float, width: Float, height: Float) -> Bool {
+  let (right, bottom) = (((x + width - 0.01) / TILE).floor(), ((y + height - 0.01) / TILE).floor());
+  for row in (y / TILE).floor()..=bottom {
+    for column in (x / TILE).floor()..=right {
+      if cell(level, column, row) == "#" { return true; }
+    }
+  }
+  false
+}
+
+// One step. First to the side and then up or down, so that a wall does not stop a fall.
+fn step(level: [[Str]], h: Hero, dt: Float) -> Hero {
+  let mut next = Hero { x: h.x + h.vx * dt, ground: false, ..h };
+  if blocked(level, next.x, h.y, BODY_W, BODY_H) {
+    // Up to the wall, and no further
+    next.x = if h.vx > 0.0 { ((next.x + BODY_W) / TILE).floor().float() * TILE - BODY_W } else { ((next.x / TILE).floor() + 1).float() * TILE };
+    next.vx = 0.0;
+  }
+  next.vy = min(h.vy + 1500.0 * dt, 700.0);
+  next.y = h.y + next.vy * dt;
+  if blocked(level, next.x, next.y, BODY_W, BODY_H) {
+    next.ground = next.vy > 0.0;
+    next.y = if next.ground { ((next.y + BODY_H) / TILE).floor().float() * TILE - BODY_H } else { ((next.y / TILE).floor() + 1).float() * TILE };
+    next.vy = 0.0;
+  }
+  next
+}
+
+// A shadow turns at a wall and at an edge
+fn walk(level: [[Str]], s: Shadow, dt: Float) -> Shadow {
+  let x = s.x + s.speed * dt;
+  let ahead = ((if s.speed > 0.0 { x + 28.0 } else { x + 4.0 }) / TILE).floor();
+  let row = (s.y / TILE).floor();
+  if cell(level, ahead, row) == "#" || cell(level, ahead, row + 1) != "#" { return Shadow { speed: -s.speed, ..s }; }
+  Shadow { x, ..s }
+}
+
+fn touch(ax: Float, ay: Float, bx: Float, by: Float, reach: Float) -> Bool {
+  (ax - bx).abs() < reach && (ay - by).abs() < reach
+}
+
+// A number from 0 to 1 for a place, always the same one
+fn grain(x: Int, y: Int) -> Float {
+  let a = (x * 7919 + y * 104729).wrapping_mul(6364136223846793005);
+  let b = a.bit_xor(a.shr(32)).wrapping_mul(6364136223846793005);
+  b.shr(40).bit_and(0xffff).float() / 65536.0
+}
+
+fn color(sign: Str) -> [Int] {
+  match sign {
+    "o" => [24, 20, 44, 255],
+    "r" => [214, 72, 80, 255],
+    "d" => [158, 44, 66, 255],
+    "f" => [250, 210, 170, 255],
+    "y" => [255, 214, 110, 255],
+    "b" => [92, 70, 104, 255],
+    "v" => [84, 62, 138, 255],
+    "V" => [120, 92, 184, 255],
+    "w" => [240, 244, 255, 255],
+    "m" => [96, 84, 92, 255],
+    "g" => [66, 60, 76, 255],
+    "t" => [122, 82, 58, 255],
+    "T" => [92, 60, 48, 255],
+    _ => [0, 0, 0, 0],
+  }
+}
+
+// Letters become a picture, each as a square of `times` pixels
+fn picture(rows: [Str], times: Int, flip: Bool) -> Image {
+  let pixels = rows.map(|row| { let line = row.chars(); if flip { line.rev() } else { line } });
+  let wide = pixels[0].len();
+  let line = |y: Int| (0..wide * times).flat_map(|x| color(pixels[y][x / times]));
+  image(wide * times, rows.len() * times, (0..rows.len()).flat_map(|y| {
+    let one = line(y);
+    (0..times).flat_map(|_| one)
+  }).bytes())
+}
+
+// Ground is not drawn by hand: moss on top, and grains of earth below
+fn earth(top: Bool, seed: Int) -> Image {
+  let dot = |x: Int, y: Int| {
+    let g = grain(x + seed * 16, y);
+    let deep = 3 + (grain(x + seed * 16, 99) * 4.0).floor();
+    if top && y < deep {
+      if y == 0 { [140, 206, 140, 255] } else if g > 0.5 { [74, 146, 112, 255] } else { [58, 122, 104, 255] }
+    } else if g > 0.9 { [92, 78, 120, 255] } else if g > 0.45 { [52, 44, 82, 255] } else { [45, 38, 72, 255] }
+  };
+  image(32, 32, (0..32).flat_map(|y| (0..32).flat_map(|x| dot(x / 2, y / 2))).bytes())
+}
+
+const HEAD = """
+  .....oooooo.....
+  ....orrrrrro....
+  ...orrrrrrrro...
+  ...orrffffrro...
+  ...orffoffofo...
+  ...orffoffofo...
+  ...odrffffro....
+  ....oddrrdo.....
+  ...orrrddrro.oo.
+  ..odrrrrrrrdoyyo
+  ..odrrrrrrrofyyo
+  ..oddrrrrrdo.oo.
+  """;
+const STAND = "...obbo.obbo....\n...obbo.obbo....\n...oooo.oooo....\n................";
+const STRIDE = "..obbo...obbo...\n.obbo.....obbo..\n.ooo.......ooo..\n................";
+const PASS = "....obbobbo.....\n.....obbbo......\n.....ooooo......\n................";
+const SHADOW = """
+  ................
+  ................
+  ................
+  .....oooooo.....
+  ...oovvvvvvoo...
+  ..ovvVVVVVVvvo..
+  ..ovVVVVVVVVvo..
+  .ovVVwwVVwwVVvo.
+  .ovVVwoVVwoVVvo.
+  .ovVVwoVVwoVVvo.
+  .ovVVVVVVVVVVvo.
+  .ovvVVVVVVVVvvo.
+  .ovvvVVVVVVvvvo.
+  .ovvovvvvvvovvo.
+  .oo.oovvvvoo.oo.
+  .......oo.......
+  """;
+const POST = """
+  ................
+  .....oooooo.....
+  ....oggggggo....
+  ...oggggggggo...
+  ....oLLLLLLo....
+  ....oLLLLLLo....
+  ....oLLLLLLo....
+  ....oLLLLLLo....
+  ....oggggggo....
+  .....oggggo.....
+  ......ommo......
+  ......ommo......
+  ......ommo......
+  ......ommo......
+  .....oggggo.....
+  ....oggggggo....
+  """;
+const DOOR = """
+  ....oooooooo....
+  ..oottttttttoo..
+  .ottTttttttTtto.
+  .otTttttttttTto.
+  .otTttTttTttTto.
+  .otTttTttTttTto.
+  .otTttTttTttTto.
+  .otTttTttTttTto.
+  .otTttTttTyoTto.
+  .otTttTttTyoTto.
+  .otTttTttTttTto.
+  .otTttTttTttTto.
+  .otTttTttTttTto.
+  .otTttTttTttTto.
+  .otTttTttTttTto.
+  .oooooooooooooo.
+  """;
+
+fn hero_picture(legs: Str, flip: Bool) -> Image { picture(HEAD.lines() + legs.lines(), 2, flip) }
+
+let level = LEVEL.lines().map(|row| row.chars());
+let lamps = places(level, "L");
+let (start_x, start_y) = places(level, "S")[0];
+let (door_x, door_y) = places(level, "E")[0];
+let ends = level[0].len().float() * TILE - WIDE;
+
+let stand = [hero_picture(STAND, false), hero_picture(STAND, true)];
+let stride = [hero_picture(STRIDE, false), hero_picture(STRIDE, true)];
+let pass = [hero_picture(PASS, false), hero_picture(PASS, true)];
+let shadow = [picture(SHADOW.lines(), 2, false), picture(SHADOW.lines(), 2, true)];
+let post = [picture(POST.replace("L", "b").lines(), 2, false), picture(POST.replace("L", "y").lines(), 2, false)];
+let door = picture(DOOR.lines(), 2, false);
+let moss = (0..4).map(|i| earth(true, i));
+let soil = (0..4).map(|i| earth(false, i + 4));
+
+let jump_sound = tone("square", 330.0, 0.12);
+let lamp_sounds = [523.0, 587.0, 659.0, 784.0, 880.0, 1047.0, 1175.0].map(|hz| tone("sine", hz, 0.5));
+let hurt_sound = tone("noise", 500.0, 0.5);
+let win_sound = tone("sine", 1568.0, 1.2);
+
+let new_hero = Hero { x: start_x + 6.0, y: start_y + 4.0, vx: 0.0, vy: 0.0, left: false, ground: false };
+let w = window("Lanterns", 704, 384);
+let mut hero = new_hero;
+let mut shadows = places(level, "s").map(|(x, y)| Shadow { x, y, speed: 52.0, gone: false });
+let mut lit = lamps.map(|_| false);
+let mut coyote = 0.0;
+let mut wanted = 0.0;
+let mut camera = 0.0;
+let mut time = 0.0;
+let mut falls = 0;
+let mut won = false;
+let mut dt = 0.0;
+
+while w.is_open() && !w.pressed("escape") {
+  if !won {
+    time += dt;
+    let way = (if w.held("right") { 1.0 } else { 0.0 }) - if w.held("left") { 1.0 } else { 0.0 };
+    // The speed comes and goes in a tenth of a second, which feels better than all at once
+    hero.vx += (way * 190.0 - hero.vx) * min(dt * 12.0, 1.0);
+    if way != 0.0 { hero.left = way < 0.0; }
+    // Two kindnesses: a jump a moment after the edge still counts, and so does one pressed a moment before landing
+    coyote = if hero.ground { 0.09 } else { coyote - dt };
+    wanted = if w.pressed("space") || w.pressed("up") { 0.12 } else { wanted - dt };
+    if coyote > 0.0 && wanted > 0.0 {
+      hero.vy = -565.0;
+      coyote = 0.0;
+      wanted = 0.0;
+      jump_sound.play(0.12);
+    }
+    // Who lets go of the key early jumps less high
+    if hero.vy < -200.0 && !w.held("space") && !w.held("up") { hero.vy += 2400.0 * dt; }
+    hero = step(level, hero, dt);
+
+    for (i, (x, y)) in lamps.enumerate() {
+      if !lit[i] && touch(hero.x + 10.0, hero.y + 14.0, x + 16.0, y + 16.0, 24.0) {
+        lit[i] = true;
+        lamp_sounds[lit.count(|on| on) - 1].play(0.4);
+      }
+    }
+    let mut hurt = hero.y > HIGH || places(level, "^").any(|(x, y)| touch(hero.x + 10.0, hero.y + 28.0, x + 16.0, y + 4.0, 13.0));
+    shadows = shadows.map(|s| if s.gone { s } else { walk(level, s, dt) });
+    for (i, s) in shadows.enumerate() {
+      if s.gone || !touch(hero.x + 10.0, hero.y + 14.0, s.x + 16.0, s.y + 18.0, 22.0) { continue; }
+      // From above it is the shadow that goes, and from the side the hero
+      if hero.vy > 60.0 && hero.y + 14.0 < s.y + 8.0 {
+        shadows[i].gone = true;
+        hero.vy = -380.0;
+        hurt_sound.play(0.15);
+      } else { hurt = true; }
+    }
+    if hurt {
+      hero = new_hero;
+      falls += 1;
+      hurt_sound.play(0.4);
+    }
+    if lit.all(|on| on) && touch(hero.x, hero.y, door_x, door_y, 20.0) {
+      won = true;
+      win_sound.play(0.5);
+    }
+  }
+  // The camera follows softly, and never shows what is beyond the level
+  let goal = min(max(hero.x - WIDE * 0.42, 0.0), ends);
+  camera += (goal - camera) * min(dt * 5.0, 1.0);
+  // Whole pixels, so that no line of light stands between two tiles
+  let cam = camera.round().float();
+
+  for i in 0..24 {
+    let part = i.float() / 23.0;
+    let sky = [16.0 + part * 62.0, 18.0 + part * 54.0, 52.0 + part * 66.0].map(|c| c.round()).bytes().hex();
+    w.rect(0.0, i.float() * 16.0, WIDE, 16.0, "#" + sky);
+  }
+  for i in 0..60 { w.circle(grain(i, 1) * WIDE, grain(i, 2) * 210.0, 0.6 + grain(i, 3), "#ffffff90"); }
+  for (r, c) in [(74.0, "#fff2c810"), (56.0, "#fff2c81c"), (38.0, "#fff0c4")] { w.circle(560.0 - cam * 0.03, 82.0, r, c); }
+  // Two rows of trees. The far one moves less, and that makes it far
+  for (deep, tall, ground, tone) in [(0.2, 120.0, 300.0, "#232a58"), (0.45, 170.0, 346.0, "#1a1f45")] {
+    let gap = tall * 0.42;
+    let first = (cam * deep / gap).floor() - 1;
+    w.rect(0.0, ground, WIDE, HIGH - ground, tone);
+    for i in first..first + (WIDE / gap).ceil() + 3 {
+      let x = i.float() * gap - (cam * deep).round().float() + grain(i, 7) * gap * 0.6;
+      let h = tall * (0.6 + grain(i, 8) * 0.5);
+      for part in [0.0, 0.28, 0.52] {
+        let half = gap * (0.62 - part * 0.6);
+        w.polygon([(x - half, ground - h * part), (x + half, ground - h * part), (x, ground - h * (part + 0.48))], tone);
+      }
+    }
+  }
+
+  let first = (cam / TILE).floor();
+  for row in 0..level.len() {
+    for column in first..first + (WIDE / TILE).ceil() + 1 {
+      if column >= level[0].len() { continue; }
+      let (x, y) = (column.float() * TILE - cam, row.float() * TILE);
+      let kind = (grain(column, row) * 4.0).floor();
+      match level[row][column] {
+        "#" => w.image(if ["#", "^"].contains(cell(level, column, row - 1)) { soil[kind] } else { moss[kind] }, x, y),
+        "^" => {
+          w.image(soil[kind], x, y);
+          for i in 0..4 {
+            let at = x + i.float() * 8.0;
+            w.polygon([(at, y + 2.0), (at + 8.0, y + 2.0), (at + 4.0, y - 13.0)], "#c9566b");
+          }
+        }
+        _ => {}
+      }
+    }
+  }
+  let open = lit.all(|on| on);
+  if open { for r in [46.0, 32.0] { w.circle(door_x - cam + 16.0, door_y + 14.0, r, "#ffd66e28"); } }
+  w.image(door, door_x - cam, door_y);
+  for (i, (x, y)) in lamps.enumerate() {
+    if lit[i] {
+      let flicker = (time * 9.0 + i.float() * 2.0).sin() * 2.0;
+      for (r, c) in [(66.0, "#ffd66e12"), (44.0, "#ffd66e20"), (24.0, "#ffe9a840")] { w.circle(x - cam + 16.0, y + 12.0, r + flicker, c); }
+    }
+    w.image(if lit[i] { post[1] } else { post[0] }, x - cam, y);
+  }
+  for s in shadows {
+    if !s.gone { w.image(shadow[if s.speed < 0.0 { 1 } else { 0 }], (s.x - cam).round(), s.y + ((time * 7.0).sin() * 1.4).round().float()); }
+  }
+  let side = if hero.left { 1 } else { 0 };
+  let look = if !hero.ground { stride } else if hero.vx.abs() < 20.0 { stand } else if (time * 11.0).floor() % 2 == 0 { stride } else { pass };
+  let (hx, hy) = ((hero.x - 6.0 - cam).round().float(), (hero.y - 2.0).round().float());
+  for (r, c) in [(52.0, "#ffd66e10"), (30.0, "#ffd66e1c")] { w.circle(hx + if hero.left { 4.0 } else { 28.0 }, hy + 20.0, r, c); }
+  w.image(look[side], hx, hy);
+
+  w.image(post[1], 10.0, 6.0);
+  w.text(44.0, 12.0, 20.0, f"{lit.count(|on| on)} / {lit.len()}", "white");
+  let clock = f"{time:.1} s";
+  w.text(WIDE - 16.0 - w.text_width(20.0, clock), 12.0, 20.0, clock, "white");
+  let message = if won { f"All lit, in {time:.1} s. Escape ends the game." } else if time < 6.0 { "Arrows walk, space jumps. Light every lantern." } else { "" };
+  if message != "" {
+    let size = w.text_width(18.0, message);
+    w.round_rect((WIDE - size) / 2.0 - 16.0, 48.0, size + 32.0, 34.0, 10.0, "#0c1030c0");
+    w.text((WIDE - size) / 2.0, 56.0, 18.0, message, "#ffe9a8");
+  }
+  dt = min(w.show(), 0.033);
+}
+if won { f"all lanterns in {time:.1} s, {falls} falls" } else { f"{lit.count(|on| on)} of {lit.len()} lanterns" }
+
+fn small() -> [[Str]] { ["....", ".#..", "...#", "####"].map(|row| row.chars()) }
+
+test "the level is a rectangle with one start and one door" {
+  let level = LEVEL.lines().map(|row| row.chars());
+  assert level.all(|row| row.len() == level[0].len());
+  assert places(level, "S").len() == 1 && places(level, "E").len() == 1;
+  assert places(level, "L").len() == 7;
+}
+
+test "a fall ends on the ground" {
+  let mut h = Hero { x: 6.0, y: 0.0, vx: 0.0, vy: 0.0, left: false, ground: false };
+  for _ in 0..90 { h = step(small(), h, 1.0 / 60.0); }
+  assert h.ground;
+  assert h.y == 3.0 * TILE - BODY_H;
+}
+
+test "a wall stops, and does not hold" {
+  let mut h = Hero { x: 66.0, y: 68.0, vx: 190.0, vy: 0.0, left: false, ground: false };
+  for _ in 0..30 { h = step(small(), Hero { vx: 190.0, ..h }, 1.0 / 60.0); }
+  assert h.x == 3.0 * TILE - BODY_W;
+  assert h.ground;
+}
+
+test "a shadow turns at the edge" {
+  let level = ["......", "..##.."].map(|row| row.chars());
+  let mut s = Shadow { x: 70.0, y: 0.0, speed: 52.0, gone: false };
+  for _ in 0..600 {
+    s = walk(level, s, 1.0 / 60.0);
+    assert s.x > 56.0 && s.x < 104.0;
+  }
+}
