@@ -102,8 +102,8 @@ fn thing(n: Int) -> (Int, Float) {
 // Numbers of 3 by 5 cubes
 fn dots(digit: Int) -> [(Float, Float)] {
   let rows = [
-    "###.#.##.##.###", ".#.##..#..#.###", "##...#.#.#..###", "##...#.#...###.", "#.##.####..#..#",
-    "####..##...###.", ".###..####.####", "###..#.#..#..#.", "####.####.#####", "####.####..###.",
+    "####.##.##.####", ".#.##..#..#.###", "###..#####..###", "###..#.##..####", "#.##.####..#..#",
+    "####..###..####", "####..####.####", "###..#..#..#..#", "####.#####.####", "####.####..####",
   ];
   rows[digit].chars().enumerate().filter(|(_, c)| c == "#").map(|(i, _)| ((i % 3).float(), 4.0 - (i / 3).float()))
 }
@@ -270,6 +270,7 @@ test "a box has five sides, and light comes from above" {
 }
 
 test "digits have the dots that they need" {
+  assert dots(0).len() == 12;
   assert dots(1).len() == 8;
   assert dots(8).len() == 13;
 }
