@@ -299,8 +299,8 @@
    "cells": {
     "tanda": {
      "mark": "part",
-     "until": "native", "en": "An interpreter. Native code is being tested.",
-     "es": "Un intérprete. El código nativo está en prueba."
+     "en": "Interpreter by default; native x86-64 code with `tanda --native`.",
+     "es": "Intérprete por defecto; código nativo x86-64 con `tanda --native`."
     },
     "python": {
      "mark": "no",
@@ -382,9 +382,9 @@
    "es": "Ventanas y botones, incluido",
    "cells": {
     "tanda": {
-     "mark": "no",
-     "until": "windows", "en": "Being tested, and no program can use it yet.",
-     "es": "En prueba, y todavía ningún programa lo puede usar."
+     "mark": "part",
+     "en": "2D canvas and input on Windows and X11 (`needs window`), plus OpenGL 3D on Windows.",
+     "es": "Canvas 2D y entrada en Windows y X11 (`needs window`), además de OpenGL 3D en Windows."
     },
     "python": {
      "mark": "part",
