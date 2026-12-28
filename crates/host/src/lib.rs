@@ -874,6 +874,8 @@ impl LocalHost {
             _ if name.starts_with("udp.") => self.packets(name, args),
             "window" => self.window(args),
             "image" => self.image(args),
+            "picture" => self.picture(args),
+            "image.size" => self.image_size(args),
             _ if name.starts_with("window.") => self.pane(name, args),
             _ if name.starts_with("gl_") => self.gl_call(name, args),
             "sound" => self.sound(args),

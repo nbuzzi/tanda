@@ -92,7 +92,9 @@ thing that moves by half a pixel is seen to move. Two shapes that touch at a fra
 | `w.text_width(size, text) -> Float` | To put text in the middle or at the right. The widest line counts |
 | `w.view() -> (Float, Float, Float)` | Left, top and scale of the canvas in the window, in pixels of the window, for a library that draws into `w.handle()`. It changes with the size of the window, so it is asked in each frame |
 | `w.handle() -> Ptr` | For a library (`needs lib`) that puts a child window into this one and draws there, for example with Direct3D: the HWND, or the id on X11. `Ptr::NULL` for a window without a screen |
-| `image(width, height, rgba) -> Image`, `w.image(img, x, y)` | From Bytes. PNG may come later |
+| `image(width, height, rgba) -> Image`, `w.image(img, x, y)` | From Bytes |
+| `picture(bytes) -> Image`, `img.size() -> (Int, Int)` | From a PNG file ([decision 021](021-pictures.md)) |
+| `w.sprite(img, part, place, flip)` | A part of a picture, `(x, y, width, height)`, in a place of the same form |
 
 `w.show()` does not paint over a child. The window lives in a thread of its own, and the child in the thread that made it. So the program takes in the messages of the child in each frame, gives it a new size when the window has one, and
 destroys it before `w.close()`. The mouse over a child belongs to the child. The documentation of `Window::handle` has the details.

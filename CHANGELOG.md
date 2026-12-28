@@ -5,6 +5,8 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 
 ## Unreleased
 
+- Pictures from PNG files: `picture(read_bytes("hero.png"))` makes an Image, and `img.size()` is its width and height. `w.sprite(image, part, place, flip)` draws a part of it in any size, so one file can hold all pictures of a game.
+
 ## 0.3.0
 
 - Annotated HTTP and REST routes, live WebSockets with automatic Ping/Pong, and helpers for CORS, decoded query strings and MIME types.
