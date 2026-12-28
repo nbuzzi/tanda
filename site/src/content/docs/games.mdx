@@ -1,18 +1,84 @@
 ---
 title: Games
-description: What Tanda has for games today, what was measured, what is missing, and the way to a 2D game with a window, input and sound.
+description: Make a game in Tanda today, with a window, keys, sound and 3D. Four whole games to play and read, what works on which system, and what is still missing.
 ---
 import { Image } from "astro:assets";
 import Features from "../../components/Features.astro";
 import Speed from "../../components/Speed.astro";
 import State from "../../components/State.astro";
+import meteors from "../../assets/games/meteors.png";
+import lanterns from "../../assets/games/lanterns.png";
+import road from "../../assets/games/snow-road.png";
+import flight from "../../assets/games/island-flight.png";
 import scene from "../../assets/apps/scene.png";
 
-After this page you know which parts of a game you can write in Tanda today, and which ones have to come first.
+After this page you have a window with something in it that you move, you know what works on your system, and you know where to go on: [games in 2D](/games-2d/), [games in 3D](/games-3d/), or [what Godot has and Tanda has not](/godot/).
 
-<Features lang="en" only={["windows", "stay", "sound", "native", "build", "three"]} />
+<Features lang="en" only={["windows", "sound", "three", "sprites", "scene3d", "build"]} />
 
-In short: **you cannot make a game that people play in Tanda yet.** There is no window that a program can open. What works is everything behind it: rules, levels, opponents, tests, and tools for the files of a game.
+## Four games
+
+Each one is a single file, with nothing to install and nothing to load. The pictures are of the running programs.
+
+<figure class="shot">
+  <Image src={meteors} alt="A small light blue ship among gray rocks in front of stars. It shoots yellow dots, and pieces of a rock fly apart. The score is in the corner." />
+  <figcaption>**Meteors**, in 2D: shapes, particles, waves and sound. [How it is made](/games-2d/#meteors)</figcaption>
+</figure>
+
+<figure class="shot">
+  <Image src={lanterns} alt="A figure with a red hood lights a lantern on a floating piece of ground. Behind it a dark wood, a big moon and stars. Below, a purple shadow walks towards thorns." />
+  <figcaption>**Lanterns**, a platform game: pixel art, a level drawn as text, and a camera. [How it is made](/games-2d/#lanterns)</figcaption>
+</figure>
+
+<figure class="shot">
+  <Image src={road} alt="A red car with a parcel on its roof drives on a road between snowy hills towards a low sun. A snowman stands beside it, and a 9 made of cubes hangs in the sky." />
+  <figcaption>**Snow road**, in 3D with OpenGL: a road without an end. [How it is made](/games-3d/#snow-road)</figcaption>
+</figure>
+
+<figure class="shot">
+  <Image src={flight} alt="A small red plane leans into a turn over a green island with trees and snowy mountains, in front of a golden ring. Around it the sea, which fades into the sky." />
+  <figcaption>**Island flight**, in 3D with light, fog and text <State of="scene3d" lang="en" brackets />. [How it is made](/games-3d/#light-fog-and-text)</figcaption>
+</figure>
+
+## The first window
+
+```tanda title="square.tanda" check
+needs window
+
+let w = window("A square", 480, 270);
+let mut x = 220.0;
+let mut y = 115.0;
+while w.is_open() {
+  // The seconds since the last frame, so that it moves as fast on every computer
+  let dt = w.show();
+  if w.held("left") { x -= 200.0 * dt; }
+  if w.held("right") { x += 200.0 * dt; }
+  if w.held("up") { y -= 200.0 * dt; }
+  if w.held("down") { y += 200.0 * dt; }
+  w.clear("#141828");
+  w.round_rect(x, y, 40.0, 40.0, 8.0, "#ffb347");
+}
+```
+
+```sh
+tanda --seconds 0 --allow-window square.tanda
+```
+
+- **`needs window`** in the program and **`--allow-window`** when you start it: a window takes the keyboard, so nobody opens one without being asked. For sound it is `needs sound` and `--allow-sound`.
+- **`--seconds 0`** takes away the limit of 60 seconds that every program has.
+- **The loop is yours.** Nothing calls your code from behind. `w.show()` shows what you drew, waits for the next of 60 frames in a second, and takes in the keys.
+
+## What works where
+
+| | Windows | Linux | macOS |
+|---|---|---|---|
+| Window, drawing in 2D, keyboard, mouse | yes | yes, with X11 or Xwayland | no |
+| Sound | yes | yes, with PulseAudio or PipeWire | no |
+| 3D with `gl_open` | yes | <State of="glx" lang="en" /> | no |
+
+- **There is no gamepad yet**, no pictures from files in the last version, and only WAV for sound. [Tanda and Godot](/godot/) has the whole list and the order.
+- **A program is a file `.tanda`** that needs `tanda` beside it. One file to give away <State of="build" lang="en" brackets />.
+- The games were played here on Linux, on a screen without a graphics card. If something is wrong on yours, [tell us](/faq/).
 
 ## Rules with tests
 
@@ -63,6 +129,8 @@ test "the wall and its own body end the game" {
 ```text output
 3 passed, 0 failed
 ```
+
+The four games above do the same: their rules are functions, and `tanda test` runs their tests. A window that is opened in a test has no screen, so that works on a server too.
 
 ## Levels and opponents
 
@@ -173,24 +241,25 @@ It is a way to make sprites, maps and icons with a program. For a game that move
 
 ## Is it fast enough?
 
-A game at 60 frames per second has 16.7 ms for each frame, for everything. Today's Tanda runs programs in an interpreter. With it, the rules of a board game or a snake are no problem, and thousands of objects that push each other are.
+A game at 60 frames per second has 16.7 ms for each frame, for everything. Your program can say how much of it the program takes:
 
-That is why there is an experiment with **native code** <State of="native" lang="en" brackets />. These are the programs that are closest to the work of a game: `nbody` is physics, `mandelbrot` calculates every pixel, and the others sort, count and put texts together. Look also at the ones where native code is slower than the interpreter: each says why.
+```tanda fragment
+let begin = clock();
+// ... the rules and the drawing ...
+let work = clock() - begin;
+let dt = w.show();
+```
+
+- **In 2D** the interpreter has time to spare in both games above. Drawing is done by the host and not by your program.
+- **In 3D**, `gl_triangles` takes every triangle from your program in each frame, and that is where the time goes. Snow road stays within its frame with a landscape that it makes again each time. For more, a mesh is made once and stays <State of="scene3d" lang="en" brackets />.
+- **Thousands of objects that push each other** are too much for the interpreter. There is **native code** <State of="native" lang="en" brackets />, with `tanda --native`.
+
+These are the programs of the benchmark that are closest to the work of a game: `nbody` is physics, `mandelbrot` calculates every pixel, and the others sort, count and put texts together. Look also at the ones where native code is slower than the interpreter: each says why.
 
 <Speed lang="en" of="windows" only={["nbody", "mandelbrot", "sort_ints", "map_keys", "join_text"]} />
 
 All programs and both systems are under [Benchmarks](/benchmarks/#speed).
 
-## The way there
+## Tanda or Godot?
 
-1. **Programs that stay open**, with `wait` and a clock <State of="stay" lang="en" brackets />. A game is a loop that does not end by itself.
-2. **A window with keyboard, mouse and 2D drawing**, on Windows and Linux <State of="windows" lang="en" brackets />. When the part below is ready, the language needs functions for it.
-3. **Sound** <State of="sound" lang="en" brackets />.
-4. **One file to give away**, with `tanda build` <State of="build" lang="en" brackets />.
-5. **3D** <State of="three" lang="en" brackets />, after 2D has proved itself.
-
-The [roadmap](/roadmap/) always has the current state. There will be a small game to play on this page as soon as one runs.
-
-## What to use until then
-
-[Godot](https://godotengine.org/) for a game that you want to finish, or LÖVE and Pygame to learn with little code. Tanda can help beside them today: check levels, convert tables of items, cut texts out for translators, build a list of all pictures. Those are [tools](/tools/), and they work.
+For a game that you want to finish and sell, take [Godot](https://godotengine.org/): it is a whole engine with an editor. Tanda is good for a small game in one file, for learning how a game works inside, and for the [tools](/tools/) beside a bigger one: check levels, convert tables of items, cut texts out for translators. [Tanda and Godot](/godot/) compares them part by part.

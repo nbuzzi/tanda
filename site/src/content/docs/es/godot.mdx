@@ -1,0 +1,108 @@
+---
+title: Tanda y Godot
+description: Cómo hace Godot los juegos 2D y 3D, parte por parte, qué tiene Tanda para cada una, qué falta, y en qué orden conviene acercarse.
+---
+import State from "../../../components/State.astro";
+
+[Godot](https://godotengine.org/) es un motor entero, libre y con editor. Tanda es un lenguaje con una ventana. Al terminar esta página sabés qué tiene uno del otro, y cuál de los dos necesita tu juego.
+
+**En resumen:** para un juego con mucha gente, muchos modelos y muchos niveles, usá Godot. Para un juego chico en un solo archivo, del que querés entender cada línea, Tanda alcanza hoy. Lo que Tanda toma de Godot es lo que ayuda a un juego así, y no el motor.
+
+Lo que se dice acá de Godot se leyó en su [lista de funciones](https://docs.godotengine.org/en/stable/about/list_of_features.html), sus [conceptos clave](https://docs.godotengine.org/en/stable/getting_started/introduction/key_concepts_overview.html) y su página de [procesamiento](https://docs.godotengine.org/en/stable/tutorials/scripting/idle_and_physics_processing.html), para la versión 4.8, en diciembre de 2026.
+
+## Dos formas de pensar
+
+**En Godot un juego es un árbol de nodos.** Un nodo tiene un solo trabajo: una imagen, una forma con la que se choca, una cámara, un sonido. Los nodos que van juntos son una escena, como un jugador o una puerta, y las escenas se ponen adentro de escenas. Un nodo les cuenta a otros lo que pasó con una señal. El motor maneja el bucle, y llama a `_process(delta)` en cada cuadro y a `_physics_process(delta)` 60 veces por segundo.
+
+**En Tanda un juego es un bucle que escribís vos.** El estado está en registros y listas. Una regla es una función que recibe un estado y da el siguiente.
+
+| Godot | La misma idea en Tanda |
+|---|---|
+| Un nodo o una escena | Un `struct`, y una función que da uno nuevo |
+| Muchas de la misma escena | Una lista: `rocks: [Rock]` |
+| `_process(delta)` | Lo que está en `while w.is_open()`, con `dt = w.show()` |
+| `_physics_process(delta)` | Un bucle adentro del bucle, más abajo |
+| Una señal | Una función devuelve lo que pasó, y el bucle actúa |
+| `queue_free()` | `filter` se queda con los demás |
+| Un recurso | Un valor que se arma antes del bucle |
+
+Un árbol con llamadas hace fácil repartir un juego grande entre varias personas. Un bucle hace fácil seguir uno chico: corre de arriba abajo, un error dice su línea, y una regla se puede probar sin ventana.
+
+Un paso de largo fijo no necesita nada nuevo. Es lo que quiere un salto que tiene que ser igual en todas las computadoras:
+
+```tanda title="fixed.tanda" test
+const STEP: Float = 0.016666666666666666;
+
+/// How many steps fit into the time that has gathered, and what is left of it. Never more than 5, after a long break.
+fn steps(gathered: Float) -> (Int, Float) {
+  let count = min((gathered / STEP + 0.000001).floor(), 5);
+  (count, if count == 5 { 0.0 } else { max(gathered - count.float() * STEP, 0.0) })
+}
+
+test "a slow frame gives more steps, and a very slow one stops at five" {
+  assert steps(0.01).0 == 0;
+  assert steps(0.04).0 == 2;
+  assert steps(3.0) == (5, 0.0);
+}
+```
+
+```text output
+1 passed, 0 failed
+```
+
+## Parte por parte
+
+### 2D
+
+| | Godot | Tanda |
+|---|---|---|
+| Formas y líneas | sí, también con textura | rectángulos, círculos, líneas, polígonos, con bordes suaves |
+| Sprites | archivos, animados, una hoja | desde bytes. Desde archivos PNG, con partes de una hoja <State of="sprites" lang="es" brackets />. Sin girar |
+| Nivel de bloques | un editor para pintar, capas, formas para chocar | un texto en el programa, y unas 20 líneas. Mirá [Lanterns](/es/games-2d/#lanterns) |
+| Cámara | una que acompaña con suavidad | un número que se resta, tres líneas |
+| Partículas | en la placa y en el procesador | una lista de puntos, diez líneas |
+| Luz y sombras | sí, con mapas de normales | círculos que dejan pasar la luz. Sin sombras |
+| Texto | fuentes desde archivos, todos los alfabetos | una fuente propia, solo letras latinas |
+
+### 3D
+
+| | Godot | Tanda |
+|---|---|---|
+| Formas | modelos, cajas y más | cubos y triángulos. Modelos que el programa arma una vez <State of="scene3d" lang="es" brackets /> |
+| Modelos desde archivos | glTF, Blender, FBX, Collada, OBJ | ninguno |
+| Material | color, metal, rugosidad, mapas de normales y más | un color por punta |
+| Luz | sol, lámparas, focos, áreas, y luz que rebota | un sol y niebla <State of="scene3d" lang="es" brackets />. Sin sombras |
+| Shaders | un lenguaje propio, y un editor para armarlos | ninguno. Con `extern` podés llamar a OpenGL por tu cuenta |
+| Bordes suaves | varias formas | ninguna |
+
+### Todo lo demás
+
+| | Godot | Tanda |
+|---|---|---|
+| Física | cuerpos que se empujan, uniones, áreas; en 3D también vehículos y telas | ninguna. Escribís lo que tu juego necesita, como paredes y caídas |
+| Animación | pistas para cualquier propiedad, curvas, esqueletos | elegir una imagen, o una fórmula del tiempo |
+| Buscar un camino | A\* y mallas de navegación | [20 líneas](/es/games/#niveles-y-rivales) |
+| Sonido | WAV, Ogg Vorbis, MP3, efectos, lugares en 3D | WAV y tonos, volumen y lado |
+| Entrada | teclado, mouse, hasta 8 gamepads, táctil, acciones a las que se les cambia la tecla | teclado, y el mouse en 2D |
+| Red | TCP, UDP, WebSocket, WebRTC, juegos para varios | TCP, UDP y WebSocket. Todavía no adentro del bucle de una ventana, porque esperan |
+| Repartirlo | Windows, macOS, Linux, Android, iOS, web | un archivo para Windows o Linux <State of="build" lang="es" brackets /> |
+| Editor | escenas, scripts, animaciones, depurador, profiler | el [IDE](/es/ide/) para texto, sin escenas |
+
+## Qué viene primero
+
+El orden es por lo que un juego chico gana con el trabajo, y cada línea sirve sin la siguiente.
+
+1. **Sprites desde archivos PNG** <State of="sprites" lang="es" brackets />. Casi todo juego 2D empieza con una imagen que alguien dibujó.
+2. **Modelos, luz, niebla y texto en 3D** <State of="scene3d" lang="es" brackets />, y 3D en Linux <State of="glx" lang="es" brackets />.
+3. **Un solo archivo para repartir** <State of="build" lang="es" brackets />, con las imágenes y los sonidos adentro. Un juego que solo anda donde está instalado Tanda tiene pocos jugadores.
+4. **Gamepad, y el mouse en 3D.** Sin mouse nadie puede mirar alrededor.
+5. **Una biblioteca para juegos, escrita en Tanda:** una cámara, un reloj de pasos fijos, choques de cajas y círculos, movimientos con principio y final suaves, animaciones y bloques. Un juego la toma con `use`, y la lee como código propio.
+6. **Música desde archivos Ogg.** Una canción en WAV pesa diez veces más.
+7. **Texturas y bordes suaves en 3D**, que necesitan un OpenGL más nuevo que el que se usa ahora.
+8. **Modelos desde archivos glTF**, primero los que están quietos.
+
+**No pronto, y quizás nunca:** un editor de escenas, un motor de física con cuerpos que se empujan, luz que rebota, celulares y consolas. Cada uno es el trabajo de años de mucha gente, y Godot ya lo hizo. Una copia chica sería peor que el original.
+
+## Usá los dos
+
+Tanda es buena al lado de un juego en Godot. Lee y escribe los archivos de un proyecto, todos o ninguno: [revisar cada nivel, pasar una tabla de objetos a JSON, encontrar imágenes que nadie usa](/es/tools/).

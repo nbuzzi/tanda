@@ -1,0 +1,231 @@
+---
+title: Juegos en 2D
+description: Cómo se hace un juego 2D en Tanda, paso a paso, del bucle a los choques, el sonido, el pixel art, los niveles y una cámara, con dos juegos enteros para jugar y leer.
+---
+import { Image } from "astro:assets";
+import Game from "../../../components/Game.astro";
+import State from "../../../components/State.astro";
+import meteors from "../../../assets/games/meteors.png";
+import lanterns from "../../../assets/games/lanterns.png";
+
+Al terminar esta página podés escribir un juego con cosas que se mueven, se chocan y suenan, y sabés cómo lo hacen dos juegos enteros. Empezá por [la primera ventana](/es/games/#la-primera-ventana).
+
+## 1. Todo lo que se mueve está en una lista
+
+Un juego es una lista de cosas, y una regla que da la lista del próximo cuadro. Este deja caer piedras, y vos las esquivás:
+
+```tanda title="stones.tanda" check
+needs window
+
+struct Stone { x: Float, y: Float, speed: Float }
+
+// Always different enough, and the same in each game
+fn stone(n: Int) -> Stone {
+  Stone { x: ((n * 7919) % 300).float(), y: -20.0, speed: 60.0 + ((n * 31) % 90).float() }
+}
+
+fn hits(s: Stone, x: Float) -> Bool {
+  s.y > 200.0 && s.y < 230.0 && s.x + 20.0 > x && s.x < x + 40.0
+}
+
+let w = window("Stones", 320, 240);
+let mut x = 140.0;
+let mut stones: [Stone] = [];
+let mut count = 0;
+let mut time = 0.0;
+let mut over = false;
+let mut dt = 0.0;
+while w.is_open() {
+  if !over {
+    if w.held("left") { x = max(x - 200.0 * dt, 0.0); }
+    if w.held("right") { x = min(x + 200.0 * dt, 280.0); }
+    time += dt;
+    if time > count.float() * 0.7 {
+      stones.push(stone(count));
+      count += 1;
+    }
+    stones = stones.map(|s| Stone { y: s.y + s.speed * dt, ..s }).filter(|s| s.y < 240.0);
+    over = stones.any(|s| hits(s, x));
+  } else if w.pressed("space") {
+    (stones, count, time, over) = ([], 0, 0.0, false);
+  }
+  w.clear("#141828");
+  for s in stones { w.rect(s.x, s.y, 20.0, 20.0, "#c0a080"); }
+  w.rect(x, 220.0, 40.0, 10.0, if over { "red" } else { "white" });
+  w.text(8.0, 8.0, 24.0, f"{time:.1} s", "white");
+  if over { w.text(80.0, 100.0, 24.0, "Space: again", "white"); }
+  dt = w.show();
+}
+```
+
+- **`dt`** es el tiempo desde el último cuadro. Una velocidad está en píxeles por segundo, y `speed * dt` es lo que se avanza en este cuadro. Así el juego va igual de rápido en una computadora lenta y en una rápida.
+- **`w.held`** es para moverse: ¿la tecla está apretada ahora? **`w.pressed`** es para saltar y para los menús: ¿se apretó desde el último cuadro?
+- **`map` mueve, `filter` olvida.** Lo que salió del lienzo se saca de la lista, o crecería sin fin.
+- **`hits` es una función sin ventana**, así que un test le puede preguntar si dos cosas se tocan.
+
+## 2. Un azar que se puede repetir
+
+Tanda no tiene azar incorporado. Unas pocas líneas hacen números que lo parecen, y el mismo `n` da siempre el mismo número:
+
+```tanda title="chance.tanda" test
+fn chance(n: Int) -> Float {
+  let a = n.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+  let b = a.bit_xor(a.shr(32)).wrapping_mul(6364136223846793005);
+  b.shr(40).bit_and(0xfffff).float() / 1048576.0
+}
+
+test "it stays from 0 to 1 and repeats" {
+  assert (0..500).all(|n| chance(n) >= 0.0 && chance(n) < 1.0);
+  assert chance(7) == chance(7);
+}
+```
+
+```text output
+1 passed, 0 failed
+```
+
+Empezá con `let mut dice = now();` para que cada partida sea distinta, o con un número tuyo para una que quieras volver a ver. También arma un mundo sin guardarlo: la estrella número 12 está siempre en el mismo lugar.
+
+## 3. Sonido
+
+`tone` hace un sonido sin un archivo, y `sound(read_bytes("shot.wav"))` toma uno de un WAV. `play` no espera:
+
+```tanda fragment
+let break_sound = tone("noise", 900.0, 0.35);
+// Later, where a rock breaks: how loud, and from which side it is heard
+break_sound.play(0.4).side(-0.5);
+```
+
+Una computadora sin parlantes no es un error: el juego sigue en silencio. `play_loop` es para la música.
+
+## 4. Pixel art
+
+Una imagen se hace de bytes, cuatro por píxel, y esos pueden salir de un dibujo en el mismo programa. Cada letra es un color:
+
+```tanda title="heart.tanda" check
+needs window
+
+const HEART = """
+  .rr.rr.
+  rwrrrrr
+  rrrrrrr
+  .rrrrr.
+  ..rrr..
+  ...r...
+  """;
+
+fn color(sign: Str) -> [Int] {
+  match sign { "r" => [230, 70, 90, 255], "w" => [255, 220, 225, 255], _ => [0, 0, 0, 0] }
+}
+
+// Each letter becomes a square of `times` pixels
+fn pixels(rows: [Str], times: Int) -> Image {
+  let cells = rows.map(|row| row.chars());
+  let (wide, high) = (cells[0].len() * times, cells.len() * times);
+  image(wide, high, (0..high).flat_map(|y| (0..wide).flat_map(|x| color(cells[y / times][x / times]))).bytes())
+}
+
+let w = window("Hearts", 320, 120);
+let heart = pixels(HEART.lines(), 8);
+while w.is_open() {
+  w.clear("#141828");
+  for i in 0..3 { w.image(heart, 48.0 + i.float() * 80.0, 36.0); }
+  w.show();
+}
+```
+
+Hacé una imagen **una vez, antes del bucle**, y dibujala cuantas veces quieras. Para una figura que mira a la izquierda, hacé una segunda con cada fila dada vuelta con `rev()`.
+
+Un archivo PNG, y `w.sprite` para una parte de él en cualquier tamaño <State of="sprites" lang="es" brackets />.
+
+## 5. Un nivel que cualquiera puede dibujar
+
+```tanda fragment
+const LEVEL = """
+  ................................
+  .........L......................
+  ........###...............L.....
+  ..............##.........###....
+  .S...................s.........E
+  ###########..#############^^####
+  """;
+let level = LEVEL.lines().map(|row| row.chars());
+```
+
+`level[row][column]` dice qué hay en un lugar, y una figura en `x` está en la columna `(x / 32.0).floor()`. Para que camine y caiga, movela **primero al costado y después para abajo**, y preguntá cada vez si quedó adentro del suelo:
+
+```tanda fragment
+fn step(level: [[Str]], h: Hero, dt: Float) -> Hero {
+  let mut next = Hero { x: h.x + h.vx * dt, ground: false, ..h };
+  if blocked(level, next.x, h.y, BODY_W, BODY_H) { /* back to the wall */ }
+  next.vy = min(h.vy + 1500.0 * dt, 700.0);
+  next.y = h.y + next.vy * dt;
+  if blocked(level, next.x, next.y, BODY_W, BODY_H) { /* back to the ground */ }
+  next
+}
+```
+
+Con las dos cosas en un solo paso, una pared también frenaría una caída. `/* ... */` está en lugar de unas pocas líneas que aparecen en el programa entero, más abajo.
+
+## 6. Una cámara
+
+En 2D no hay cámara, y no hace falta. Es un número que se resta de cada lugar al dibujarlo:
+
+```tanda fragment
+let goal = min(max(hero.x - WIDE * 0.42, 0.0), ends);
+camera += (goal - camera) * min(dt * 5.0, 1.0);
+let cam = camera.round().float();
+w.image(picture, hero.x - cam, hero.y);
+```
+
+- **En cada cuadro recorre una parte del camino**, así que acompaña con suavidad.
+- **Está redondeada**, o quedaría una línea de luz entre dos bloques.
+- **Lo que está lejos se mueve menos:** `x - cam * 0.2` para los árboles del fondo. Solo con eso ya se ven lejos.
+
+## Meteors
+
+<figure class="shot">
+  <Image src={meteors} alt="Una nave chica y celeste entre rocas grises, delante de las estrellas. Dispara puntos amarillos, y vuelan pedazos de una roca." />
+  <figcaption>El programa corriendo, en Linux.</figcaption>
+</figure>
+
+```sh
+tanda --seconds 0 --allow-window --allow-sound examples/games/meteors.tanda
+```
+
+Izquierda y derecha giran la nave, arriba la impulsa, espacio dispara. Qué vale la pena mirar adentro:
+
+- **`corners`** hace la forma de una roca con once distancias y un ángulo, así que cada una es distinta y todas giran.
+- **`burst` y `fly`** son un sistema de partículas en diez líneas: puntos con una velocidad y el tiempo que les queda. La llama, los disparos y los pedazos son la misma cosa.
+- **`faded`** escribe las dos últimas cifras de un color, que dicen cuánto se ve de lo que hay detrás.
+- **`shake`** mueve todo unos píxeles cuando algo se rompe. Cuesta una línea, y el golpe se siente.
+- **`min(w.show(), 0.05)`**: después de un cuadro que tardó mucho, nada atraviesa una pared de un salto.
+
+<Game name="meteors" lang="es" />
+
+## Lanterns
+
+<figure class="shot">
+  <Image src={lanterns} alt="Una figura con capucha roja enciende un farol sobre un pedazo de suelo que flota. Detrás, un bosque oscuro, una luna grande y estrellas. Abajo, una sombra violeta camina hacia unas espinas." />
+  <figcaption>El programa corriendo, en Linux.</figcaption>
+</figure>
+
+```sh
+tanda --seconds 0 --allow-window --allow-sound examples/games/lanterns.tanda
+```
+
+Las flechas caminan, espacio salta. Qué hace que se sienta bien:
+
+- **Un salto que perdona:** todavía vale un momento después del borde (`coyote`), y también si se apretó un momento antes de caer (`wanted`).
+- **Apretar corto es un salto corto:** a quien suelta la tecla antes, la gravedad lo baja más rápido.
+- **La figura tiene tres imágenes**, y cuál se ve depende de si está quieta, camina o está en el aire. Una animación es elegir una imagen según el tiempo.
+- **`walk`** da vuelta a una sombra en una pared y en un borde, con el mismo `cell` que usa el héroe.
+- **La luz son círculos** que dejan pasar mucho, uno sobre otro, con un poco de `sin` para que titilen.
+
+<Game name="lanterns" lang="es" />
+
+## Seguí por acá
+
+- [Juegos en 3D](/es/games-3d/): el mismo bucle, con una cámara en el espacio.
+- [Funciones incorporadas](/es/builtins/): cada método de una ventana, con sus errores.
+- [Tanda y Godot](/es/godot/): qué haría un motor por vos en todo esto.

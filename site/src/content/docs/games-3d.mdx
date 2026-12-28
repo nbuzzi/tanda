@@ -1,0 +1,155 @@
+---
+title: Games in 3D
+description: 3D in Tanda with OpenGL, step by step, from a cube to a landscape with light and fog, a whole game to read, and how to call OpenGL yourself.
+---
+import { Image } from "astro:assets";
+import Game from "../../components/Game.astro";
+import State from "../../components/State.astro";
+import cube from "../../assets/games/cube.png";
+import road from "../../assets/games/snow-road.png";
+import flight from "../../assets/games/island-flight.png";
+
+After this page you can put shapes into a space, look at them with a camera, and give them light. You know the loop of a game already: if not, read [Games in 2D](/games-2d/) first.
+
+**On which system:** Windows today. On Linux <State of="glx" lang="en" />, and the pictures of this page were made there. macOS has no 3D.
+
+## 1. A cube
+
+```tanda title="cube.tanda" check
+needs window
+
+let w = gl_open("A cube", 800, 600);
+let mut angle = 0.0;
+while gl_is_open(w) && !gl_key_held(w, "escape") {
+  gl_clear(w, 0.06, 0.08, 0.14);
+  gl_camera(w, 0.0, 1.6, 4.5, 0.0, 0.0, 0.0, 60.0);
+  gl_cube(w, 0.0, 0.0, 0.0, angle * 0.7, angle, 0.0, 1.4, 0.95, 0.42, 0.22);
+  angle += gl_show(w) * 1.4;
+}
+```
+
+```sh
+tanda --seconds 0 --allow-window cube.tanda
+```
+
+<figure class="shot">
+  <Image src={cube} alt="An orange cube that is turned, between a small blue one and a small green one, over a dark floor." />
+  <figcaption>`examples/game_3d_cube.tanda`, which adds two cubes and a floor to this one.</figcaption>
+</figure>
+
+- **x goes to the right, y up, and z towards you.** So what is far away has a z below zero.
+- **`gl_camera(w, px, py, pz, tx, ty, tz, fov)`**: where the eye is, what it looks at, and how wide it sees, in degrees.
+- **`gl_cube(w, x, y, z, rx, ry, rz, size, r, g, b)`**: place, turns in radians, size, and a color from 0.0 to 1.0.
+- **`gl_clear` begins a frame** and `gl_show` ends it. What you put between them is seen once, so all of it is put there again in each frame.
+
+## 2. Any shape
+
+Everything in 3D is made of triangles. `gl_triangles` takes a list of corners and one of colors, three for each triangle:
+
+```tanda fragment
+gl_triangles(w,
+  [(-1.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.5, 0.0)],
+  [(1.0, 0.4, 0.2), (1.0, 0.8, 0.2), (0.3, 0.7, 1.0)]);
+```
+
+Between the corners the colors flow into each other. That alone makes a sky: one big wall far away, light below and dark above.
+
+Give the corners **against the clock**, seen from the side that shall be looked at. Then the next step knows where the front is.
+
+## 3. Light
+
+A shape without light is a flat patch. How bright a triangle is depends on where it looks: straight into the sun it has all of its color, and away from it only a part. The direction of a triangle is the cross product of two of its sides:
+
+```tanda fragment
+fn light(a: (Float, Float, Float), b: (Float, Float, Float), c: (Float, Float, Float)) -> Float {
+  let (ux, uy, uz) = (b.0 - a.0, b.1 - a.1, b.2 - a.2);
+  let (vx, vy, vz) = (c.0 - a.0, c.1 - a.1, c.2 - a.2);
+  let (nx, ny, nz) = (uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
+  let long = max((nx * nx + ny * ny + nz * nz).sqrt(), 0.000001);
+  0.5 + 0.5 * limit((nx * SUN.0 + ny * SUN.1 + nz * SUN.2) / long, 0.0, 1.0)
+}
+```
+
+Work it out **once for each shape**, before the loop, and keep the colors with the corners.
+
+## 4. Far away
+
+What is far takes the color of the sky. This line hides where the world ends, and it makes the picture deep:
+
+```tanda fragment
+mix(color, SKY, limit((distance - 30.0) / 115.0, 0.0, 1.0))
+```
+
+## Snow road
+
+<figure class="shot">
+  <Image src={road} alt="A red car with a parcel on its roof drives on a road between snowy hills towards a low sun. A snowman stands beside it, and a 9 made of cubes hangs in the sky." />
+  <figcaption>The running program, on Linux with a card in software.</figcaption>
+</figure>
+
+```sh
+tanda --seconds 0 --allow-window --allow-sound examples/games/snow_road.tanda
+```
+
+Left and right steer. Collect the golden parcels, and stay away from the rest. What is worth a look:
+
+- **`Mesh`** is a record with corners and colors. `box`, `cone` and `joined` build a car, a tree and a snowman from it, and `draw` puts one somewhere.
+- **The road has no end, and nothing of it is stored.** What stands at meter 4,000 is worked out from the number 4,000 with `chance`, and always gives the same.
+- **`middle` and `height`** bend the road with a few `sin`. The car, the trees, the lamps and the camera all ask them.
+- **Which thing do I touch?** There is one every 16 meters, so the game looks at one and not at all of them.
+- **The score is made of cubes**, because 3D has no text yet. That is one of the things that come next.
+
+<Game name="snow_road" lang="en" />
+
+## Light, fog and text
+
+<figure class="shot">
+  <Image src={flight} alt="A small red plane leans into a turn over a green island with trees and snowy mountains, in front of a golden ring. Around it the sea, which fades into the sky." />
+  <figcaption>Island flight: ten rings, over an island that the program makes itself. The running program, on Linux with a card in software.</figcaption>
+</figure>
+
+This part is <State of="scene3d" lang="en" />, and not in the last version. In Snow road the program gives every triangle again in each frame, and works out light and fog by itself. With meshes it does that once, and the host does the rest:
+
+```tanda fragment
+let tree = gl_mesh(points, colors);
+gl_light(w, 0.5, 0.75, 0.42, 0.42);   // where the sun stands, and what is seen without it
+gl_fog(w, 130.0, 430.0);              // from here on, and gone there
+while gl_is_open(w) && !gl_key_pressed(w, "escape") {
+  gl_clear(w, 0.62, 0.8, 0.93);
+  gl_camera(w, x, y, z, tx, ty, tz, 62.0);
+  for (x, y, z, size) in trees { gl_draw(w, tree, x, y, z, 0.0, 0.0, 0.0, size); }
+  gl_text(w, 24.0, 18.0, 28.0, f"rings {done} / 10", "white");
+  gl_show(w);
+}
+```
+
+Snow road shows about a thousand triangles of landscape, and Island flight has some ten thousand and hundreds of trees, in less time for the program.
+
+## Call OpenGL yourself
+
+A window of `gl_open` has what is above and no more: no textures, no shaders. Who needs those can call the library of the system with `extern`, as in C. This program declares some of it, and `tanda check` looks at the types:
+
+```tanda title="opengl.tanda" on="windows" check
+needs lib("opengl32")
+
+extern "opengl32" {
+  fn glClearColor(red: f32, green: f32, blue: f32, alpha: f32);
+  fn glClear(mask: u32);
+  fn glViewport(x: i32, y: i32, width: i32, height: i32);
+  fn glGetError() -> u32;
+}
+
+const GL_COLOR_BUFFER_BIT = 0x4000;
+
+fn clear_frame(width: Int, height: Int) {
+  glViewport(0, 0, width, height);
+  glClearColor(0.1, 0.2, 0.3, 1.0);
+  glClear(GL_COLOR_BUFFER_BIT);
+}
+```
+
+It is more work than it looks. You make the context yourself, in a child of a window from `window(...)`, whose number `w.handle()` gives. **A wrong declaration can crash the program**, and Tanda cannot catch that. [Apps for Windows and Linux](/desktop-apps/) says how `extern` works.
+
+## What 3D does not have
+
+No textures, no transparency, no shadows, no smooth edges, no models from files, and no mouse. [Tanda and Godot](/godot/) says what comes first.

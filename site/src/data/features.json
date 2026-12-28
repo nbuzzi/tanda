@@ -56,8 +56,17 @@
       "en": { "name": "Sound", "text": "Audio playback and tones on Windows and PulseAudio/PipeWire systems (`needs sound`, `--allow-sound`)." },
       "es": { "name": "Sonido", "text": "Reproducción de audio y tonos en Windows y sistemas PulseAudio/PipeWire (`needs sound`, `--allow-sound`)." } },
     { "id": "three", "group": "apps", "state": "works", "after": ["windows"],
-      "en": { "name": "3D", "text": "Native OpenGL 3D on Windows." },
-      "es": { "name": "3D", "text": "OpenGL 3D nativo en Windows." } },
+      "en": { "name": "3D", "text": "OpenGL on Windows: camera, cubes, and triangles with colors." },
+      "es": { "name": "3D", "text": "OpenGL en Windows: cámara, cubos y triángulos con colores." } },
+    { "id": "glx", "group": "apps", "state": "testing", "after": ["three"],
+      "en": { "name": "3D on Linux", "text": "The same 3D windows with X11 or Xwayland." },
+      "es": { "name": "3D en Linux", "text": "Las mismas ventanas 3D con X11 o Xwayland." } },
+    { "id": "sprites", "group": "apps", "state": "testing", "after": ["windows"],
+      "en": { "name": "Sprites from PNG files", "text": "`picture` reads a file, and `w.sprite` draws a part of it in any size." },
+      "es": { "name": "Sprites desde archivos PNG", "text": "`picture` lee un archivo y `w.sprite` dibuja una parte en cualquier tamaño." } },
+    { "id": "scene3d", "group": "apps", "state": "testing", "after": ["three"],
+      "en": { "name": "3D models, light, fog and text", "text": "Shapes that are made once and drawn often, with a sun, haze and text in front." },
+      "es": { "name": "Modelos 3D, luz, niebla y texto", "text": "Formas que se arman una vez y se dibujan muchas, con un sol, bruma y texto adelante." } },
 
     { "id": "playground", "group": "tools", "state": "works",
       "en": { "name": "Playground", "text": "The language in your browser. Nothing that you write is sent anywhere." },
@@ -92,8 +101,8 @@
     { "page": "desktop-apps", "parts": ["extern", "stay", "windows"], "show": { "picture": "ask", "width": 200 },
       "en": { "name": "Apps for Windows and Linux", "text": "Today a program can ask in a dialog of the system. A window of its own is what comes next.", "caption": "A dialog of Windows that a program in Tanda opened, in a real run.", "alt": "A dialog of Windows with the title New prices. It asks: Save these prices? Desk lamp: 13200, Stool: 23100. Two buttons, Yes and No." },
       "es": { "name": "Aplicaciones para Windows y Linux", "text": "Hoy un programa puede preguntar en un diálogo del sistema. Lo que sigue es una ventana propia.", "caption": "Un diálogo de Windows que abrió un programa en Tanda, en una corrida real.", "alt": "Un diálogo de Windows con el título New prices. Pregunta: Save these prices? Desk lamp: 13200, Stool: 23100. Dos botones, Yes y No." } },
-    { "page": "games", "parts": ["windows", "sound", "three"], "show": { "picture": "scene", "width": 480 },
-      "en": { "name": "Games", "text": "Rules, levels and their tests work today. The window to play in does not yet.", "caption": "A picture that a program of 20 lines computed, point by point. It does not move.", "alt": "A yellow sun in a sky that goes from blue to a light yellow, over two rows of green hills." },
-      "es": { "name": "Juegos", "text": "Las reglas, los niveles y sus tests ya funcionan. La ventana para jugar, todavía no.", "caption": "Una imagen que calculó un programa de 20 líneas, punto por punto. No se mueve.", "alt": "Un sol amarillo en un cielo que va del azul a un amarillo claro, sobre dos filas de colinas verdes." } }
+    { "page": "games", "parts": ["windows", "sound", "three"], "show": { "picture": "lanterns", "width": 480 },
+      "en": { "name": "Games", "text": "A window, keys, sound and 3D work today. There are whole games to play and read.", "caption": "Lanterns, a platform game in one file. The running program.", "alt": "A figure with a red hood lights a lantern on a floating piece of ground, in front of a dark wood and a big moon." },
+      "es": { "name": "Juegos", "text": "La ventana, el teclado, el sonido y el 3D ya funcionan. Hay juegos enteros para jugar y leer.", "caption": "Lanterns, un juego de plataformas en un solo archivo. El programa corriendo.", "alt": "Una figura con capucha roja enciende un farol sobre un pedazo de suelo que flota, delante de un bosque oscuro y una luna grande." } }
   ]
 }
