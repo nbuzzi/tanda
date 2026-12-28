@@ -10,6 +10,13 @@ const texts = new Map();
 const read = (file) => texts.get(file) ?? texts.set(file, readFileSync(file, "utf8")).get(file);
 const decode = (text) => text.replaceAll("&amp;", "&").replaceAll("&#38;", "&");
 
+/** A link "Try it" names a program, which has to be in the file that the playground takes it from. */
+function hasProgram(name) {
+  const [, page, id] = name.match(/^(.*)\/(\w+)$/) ?? [];
+  const file = join(root, "playground/programs", `${page}.json`);
+  return existsSync(file) && JSON.parse(read(file)).some((program) => program.id === id);
+}
+
 const broken = new Map();
 for (const page of pages) {
   const from = `${base}/${page.replaceAll("\\", "/").replace(/index\.html$/, "")}`;
@@ -25,6 +32,7 @@ for (const page of pages) {
     let file = join(root, path.slice(base.length));
     if (existsSync(file) && statSync(file).isDirectory()) file = join(file, "index.html");
     if (!existsSync(file)) say("is not there");
+    else if (url.hash.startsWith("#example=")) hasProgram(url.hash.slice(9)) || say("has no such program");
     else if (url.hash.length > 1 && file.endsWith(".html") && !read(file).includes(` id="${decodeURIComponent(url.hash.slice(1))}"`)) say("has no such heading");
   }
 }

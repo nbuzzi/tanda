@@ -1,11 +1,15 @@
 import { readFileSync } from "node:fs";
+import { idOf, runs } from "./src/lib/programs.mjs";
 import { dark, light } from "./src/styles/code-themes.mjs";
 
 const grammar = JSON.parse(readFileSync(new URL("./grammar/tanda.tmLanguage.json", import.meta.url), "utf8"));
 const words = {
-  en: { output: "output", C: "refused by the checker", P: "refused by the parser", R: "stops while running" },
-  es: { output: "salida", C: "el verificador lo rechaza", P: "el parser lo rechaza", R: "se detiene al ejecutarse" },
+  en: { output: "output", try: "Try it", C: "refused by the checker", P: "refused by the parser", R: "stops while running" },
+  es: { output: "salida", try: "Probalo", C: "el verificador lo rechaza", P: "el parser lo rechaza", R: "se detiene al ejecutarse" },
 };
+
+/** The page that a block is in, such as `es/cookbook`. */
+const pageOf = ({ parentDocument }) => parentDocument?.sourceFilePath?.replace(/\\/g, "/").match(/\/content\/docs\/(.*)\.mdx?$/)?.[1];
 
 /** Says above a block what it is: output, or a program that is refused, with the code of the error. */
 const labels = {
@@ -27,6 +31,16 @@ const labels = {
       const { metaOptions, language } = codeBlock;
       const names = (renderData.blockAst.properties.className ??= []);
       if (language === "tanda") names.push(metaOptions.getBoolean("fragment") ? "tanda-fragment" : "tanda-program");
+      const page = pageOf(codeBlock);
+      if (page && runs({ lang: language, meta: codeBlock.meta, text: codeBlock.code })) {
+        const name = `${page}/${idOf(codeBlock.code)}`;
+        renderData.blockAst.children.push({
+          type: "element",
+          tagName: "a",
+          properties: { className: ["tanda-try"], href: `${page.startsWith("es/") ? "/es" : ""}/playground/#example=${name}` },
+          children: [{ type: "text", value: words[page.startsWith("es/") ? "es" : "en"].try }],
+        });
+      }
       if (metaOptions.getString("error")) names.push("tanda-refused");
       if (language === "text" && metaOptions.getBoolean("output")) names.push("tanda-output");
     },

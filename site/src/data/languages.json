@@ -1,0 +1,645 @@
+{
+ "about": "names: every language that a measurement may have, in the order of the charts; `compiled` ones are machine code before they run. compared: the table of the page /compare/. Each mark is yes, part or no, and the row `start` takes its numbers from the measurement of speed. sources: where the facts about the others were checked, on the date in `checked`.",
+ "names": {
+  "tanda": {
+   "name": "Tanda"
+  },
+  "tanda-native": {
+   "name": "Native Tanda",
+   "es": "Tanda nativo"
+  },
+  "python": {
+   "name": "Python"
+  },
+  "node": {
+   "name": "Node.js"
+  },
+  "lua": {
+   "name": "Lua"
+  },
+  "java": {
+   "name": "Java",
+   "compiled": true
+  },
+  "csharp": {
+   "name": "C#",
+   "compiled": true
+  },
+  "go": {
+   "name": "Go",
+   "compiled": true
+  },
+  "rust": {
+   "name": "Rust",
+   "compiled": true
+  },
+  "c": {
+   "name": "C",
+   "compiled": true
+  }
+ },
+ "checked": "2026-12-24",
+ "compared": [
+  {
+   "id": "tanda",
+   "name": "Tanda",
+   "measured": "tanda"
+  },
+  {
+   "id": "python",
+   "name": "Python",
+   "measured": "python"
+  },
+  {
+   "id": "typescript",
+   "name": "TypeScript",
+   "measured": "node"
+  },
+  {
+   "id": "go",
+   "name": "Go",
+   "measured": "go"
+  },
+  {
+   "id": "rust",
+   "name": "Rust",
+   "measured": "rust"
+  },
+  {
+   "id": "csharp",
+   "name": "C#",
+   "measured": "csharp"
+  },
+  {
+   "id": "lua",
+   "name": "Lua",
+   "measured": "lua"
+  }
+ ],
+ "rows": [
+  {
+   "id": "types",
+   "en": "Types checked before it runs",
+   "es": "Tipos verificados antes de correr",
+   "cells": {
+    "tanda": {
+     "mark": "yes",
+     "en": "The whole program, every time. Nothing runs before that.",
+     "es": "El programa entero, siempre. Antes de eso no corre nada."
+    },
+    "python": {
+     "mark": "part",
+     "en": "Types are optional, and another tool checks them.",
+     "es": "Los tipos son opcionales, y los verifica otra herramienta."
+    },
+    "typescript": {
+     "mark": "part",
+     "en": "`tsc` checks them. Node.js runs a `.ts` file without looking at its types.",
+     "es": "Los verifica `tsc`. Node.js ejecuta un archivo `.ts` sin mirar los tipos."
+    },
+    "go": {
+     "mark": "yes",
+     "en": "The compiler does.",
+     "es": "Lo hace el compilador."
+    },
+    "rust": {
+     "mark": "yes",
+     "en": "The compiler does.",
+     "es": "Lo hace el compilador."
+    },
+    "csharp": {
+     "mark": "yes",
+     "en": "The compiler does.",
+     "es": "Lo hace el compilador."
+    },
+    "lua": {
+     "mark": "no",
+     "en": "Types are only known while it runs.",
+     "es": "Los tipos recién se conocen mientras corre."
+    }
+   }
+  },
+  {
+   "id": "null",
+   "en": "A missing value cannot be overlooked",
+   "es": "Un valor que falta no se puede pasar por alto",
+   "cells": {
+    "tanda": {
+     "mark": "yes",
+     "en": "There is no null. What may be missing is an `Option`.",
+     "es": "No hay null. Lo que puede faltar es un `Option`."
+    },
+    "python": {
+     "mark": "no",
+     "en": "`None` can be anywhere.",
+     "es": "`None` puede estar en cualquier lado."
+    },
+    "typescript": {
+     "mark": "part",
+     "en": "With the option `strict` of `tsc`.",
+     "es": "Con la opción `strict` de `tsc`."
+    },
+    "go": {
+     "mark": "no",
+     "en": "`nil` stops the program when it is used.",
+     "es": "`nil` detiene el programa cuando se usa."
+    },
+    "rust": {
+     "mark": "yes",
+     "en": "`Option`, as here.",
+     "es": "`Option`, como acá."
+    },
+    "csharp": {
+     "mark": "part",
+     "en": "The compiler warns about it.",
+     "es": "El compilador avisa con una advertencia."
+    },
+    "lua": {
+     "mark": "no",
+     "en": "`nil` can be anywhere.",
+     "es": "`nil` puede estar en cualquier lado."
+    }
+   }
+  },
+  {
+   "id": "data",
+   "en": "JSON and CSV into types, built in",
+   "es": "JSON y CSV a tipos, incluido",
+   "cells": {
+    "tanda": {
+     "mark": "yes",
+     "en": "Both, and a wrong field is an error with its place.",
+     "es": "Los dos, y un campo equivocado es un error con su lugar."
+    },
+    "python": {
+     "mark": "part",
+     "en": "Both are there, without types.",
+     "es": "Están los dos, sin tipos."
+    },
+    "typescript": {
+     "mark": "part",
+     "en": "JSON, and nobody checks that it has the type. No CSV.",
+     "es": "JSON, y nadie comprueba que tenga ese tipo. CSV no."
+    },
+    "go": {
+     "mark": "part",
+     "en": "JSON into a struct. CSV as text.",
+     "es": "JSON a un struct. CSV como texto."
+    },
+    "rust": {
+     "mark": "no",
+     "en": "The crates `serde` and `csv` do it well.",
+     "es": "Los crates `serde` y `csv` lo hacen bien."
+    },
+    "csharp": {
+     "mark": "part",
+     "en": "JSON into a class. No CSV.",
+     "es": "JSON a una clase. CSV no."
+    },
+    "lua": {
+     "mark": "no",
+     "en": "Neither. With libraries.",
+     "es": "Ninguno. Con bibliotecas."
+    }
+   }
+  },
+  {
+   "id": "undo",
+   "en": "Files change together, with undo",
+   "es": "Los archivos cambian juntos, con undo",
+   "cells": {
+    "tanda": {
+     "mark": "yes",
+     "en": "All or none, `tanda plan` before and `tanda undo` after.",
+     "es": "Todos o ninguno, `tanda plan` antes y `tanda undo` después."
+    },
+    "python": {
+     "mark": "no",
+     "en": "You write it yourself.",
+     "es": "Lo escribís vos."
+    },
+    "typescript": {
+     "mark": "no",
+     "en": "You write it yourself.",
+     "es": "Lo escribís vos."
+    },
+    "go": {
+     "mark": "no",
+     "en": "You write it yourself.",
+     "es": "Lo escribís vos."
+    },
+    "rust": {
+     "mark": "no",
+     "en": "You write it yourself.",
+     "es": "Lo escribís vos."
+    },
+    "csharp": {
+     "mark": "no",
+     "en": "You write it yourself.",
+     "es": "Lo escribís vos."
+    },
+    "lua": {
+     "mark": "no",
+     "en": "You write it yourself.",
+     "es": "Lo escribís vos."
+    }
+   }
+  },
+  {
+   "id": "permissions",
+   "en": "A program has only what you allow",
+   "es": "Un programa solo tiene lo que le permitís",
+   "cells": {
+    "tanda": {
+     "mark": "yes",
+     "en": "It says in its first line what it touches, and you allow it or not.",
+     "es": "Dice en la primera línea qué toca, y vos lo permitís o no."
+    },
+    "python": {
+     "mark": "no",
+     "en": "It can do whatever you can.",
+     "es": "Puede hacer todo lo que podés vos."
+    },
+    "typescript": {
+     "mark": "part",
+     "en": "Node.js has `--permission`. The program does not say what it needs.",
+     "es": "Node.js tiene `--permission`. El programa no dice qué necesita."
+    },
+    "go": {
+     "mark": "no",
+     "en": "It can do whatever you can.",
+     "es": "Puede hacer todo lo que podés vos."
+    },
+    "rust": {
+     "mark": "no",
+     "en": "It can do whatever you can.",
+     "es": "Puede hacer todo lo que podés vos."
+    },
+    "csharp": {
+     "mark": "no",
+     "en": "It can do whatever you can.",
+     "es": "Puede hacer todo lo que podés vos."
+    },
+    "lua": {
+     "mark": "part",
+     "en": "When another program holds it, that one decides.",
+     "es": "Cuando corre dentro de otro programa, decide ese programa."
+    }
+   }
+  },
+  {
+   "id": "start",
+   "en": "Time to start, whole process",
+   "es": "Tiempo de arranque, proceso entero"
+  },
+  {
+   "id": "machine",
+   "en": "Machine code",
+   "es": "Código de máquina",
+   "cells": {
+    "tanda": {
+     "mark": "part",
+     "en": "Interpreter by default; native x86-64 code with `tanda --native`.",
+     "es": "Intérprete por defecto; código nativo x86-64 con `tanda --native`."
+    },
+    "python": {
+     "mark": "no",
+     "en": "An interpreter.",
+     "es": "Un intérprete."
+    },
+    "typescript": {
+     "mark": "yes",
+     "en": "Made while it runs.",
+     "es": "Se genera mientras corre."
+    },
+    "go": {
+     "mark": "yes",
+     "en": "Compiled before.",
+     "es": "Se compila antes."
+    },
+    "rust": {
+     "mark": "yes",
+     "en": "Compiled before.",
+     "es": "Se compila antes."
+    },
+    "csharp": {
+     "mark": "yes",
+     "en": "Made while it runs, or before.",
+     "es": "Se genera mientras corre, o antes."
+    },
+    "lua": {
+     "mark": "no",
+     "en": "An interpreter. LuaJIT is another program.",
+     "es": "Un intérprete. LuaJIT es otro programa."
+    }
+   }
+  },
+  {
+   "id": "file",
+   "en": "One file to give away",
+   "es": "Un solo archivo para repartir",
+   "cells": {
+    "tanda": {
+     "mark": "yes",
+     "en": "`tanda build` makes one for Windows or Linux.",
+     "es": "`tanda build` arma uno para Windows o Linux."
+    },
+    "python": {
+     "mark": "no",
+     "en": "Needs Python there, or a tool of others.",
+     "es": "Necesita Python instalado, o una herramienta de terceros."
+    },
+    "typescript": {
+     "mark": "part",
+     "en": "Node.js can do it, and calls that part “active development”.",
+     "es": "Node.js puede, y llama a esa parte «en desarrollo activo»."
+    },
+    "go": {
+     "mark": "yes",
+     "en": "It is the normal way.",
+     "es": "Es la forma normal."
+    },
+    "rust": {
+     "mark": "yes",
+     "en": "It is the normal way.",
+     "es": "Es la forma normal."
+    },
+    "csharp": {
+     "mark": "yes",
+     "en": "With Native AOT, among others.",
+     "es": "Con Native AOT, entre otras."
+    },
+    "lua": {
+     "mark": "part",
+     "en": "Needs the interpreter there, which is small.",
+     "es": "Necesita el intérprete, que es chico."
+    }
+   }
+  },
+  {
+   "id": "windows",
+   "en": "Windows and buttons, built in",
+   "es": "Ventanas y botones, incluido",
+   "cells": {
+    "tanda": {
+     "mark": "part",
+     "en": "2D canvas and input on Windows and X11 (`needs window`), plus OpenGL 3D on Windows.",
+     "es": "Canvas 2D y entrada en Windows y X11 (`needs window`), además de OpenGL 3D en Windows."
+    },
+    "python": {
+     "mark": "part",
+     "en": "`tkinter`, simple and on every system.",
+     "es": "`tkinter`, simple y en todos los sistemas."
+    },
+    "typescript": {
+     "mark": "no",
+     "en": "With libraries, often with a whole browser inside.",
+     "es": "Con bibliotecas, muchas veces con un navegador entero adentro."
+    },
+    "go": {
+     "mark": "no",
+     "en": "With libraries.",
+     "es": "Con bibliotecas."
+    },
+    "rust": {
+     "mark": "no",
+     "en": "With libraries.",
+     "es": "Con bibliotecas."
+    },
+    "csharp": {
+     "mark": "yes",
+     "en": "Windows Forms and WPF, on Windows.",
+     "es": "Windows Forms y WPF, en Windows."
+    },
+    "lua": {
+     "mark": "no",
+     "en": "With libraries.",
+     "es": "Con bibliotecas."
+    }
+   }
+  },
+  {
+   "id": "threads",
+   "en": "Several things at once",
+   "es": "Varias cosas a la vez",
+   "cells": {
+    "tanda": {
+     "mark": "part",
+     "en": "`par_map` over a list. No threads and no `async`.",
+     "es": "`par_map` sobre una lista. No hay hilos ni `async`."
+    },
+    "python": {
+     "mark": "part",
+     "en": "Threads and `async`. In the normal build only one thread runs Python at a time.",
+     "es": "Hilos y `async`. En la versión normal, un solo hilo ejecuta Python a la vez."
+    },
+    "typescript": {
+     "mark": "yes",
+     "en": "`async` everywhere, and workers.",
+     "es": "`async` en todos lados, y workers."
+    },
+    "go": {
+     "mark": "yes",
+     "en": "Goroutines.",
+     "es": "Goroutines."
+    },
+    "rust": {
+     "mark": "yes",
+     "en": "Threads, checked by the compiler. `async` with libraries.",
+     "es": "Hilos, verificados por el compilador. `async` con bibliotecas."
+    },
+    "csharp": {
+     "mark": "yes",
+     "en": "Threads and `async`.",
+     "es": "Hilos y `async`."
+    },
+    "lua": {
+     "mark": "part",
+     "en": "Coroutines, and no threads.",
+     "es": "Corrutinas, sin hilos."
+    }
+   }
+  },
+  {
+   "id": "own",
+   "en": "Methods and generic types of your own",
+   "es": "Métodos y tipos genéricos propios",
+   "cells": {
+    "tanda": {
+     "mark": "no",
+     "until": "types", "en": "Records and enums only. The rest is just begun.",
+     "es": "Solo registros y enums. El resto recién empieza."
+    },
+    "python": {
+     "mark": "yes",
+     "en": "Classes.",
+     "es": "Clases."
+    },
+    "typescript": {
+     "mark": "yes",
+     "en": "Classes, interfaces, generics.",
+     "es": "Clases, interfaces, genéricos."
+    },
+    "go": {
+     "mark": "yes",
+     "en": "Methods, interfaces, generics.",
+     "es": "Métodos, interfaces, genéricos."
+    },
+    "rust": {
+     "mark": "yes",
+     "en": "Methods, traits, generics.",
+     "es": "Métodos, traits, genéricos."
+    },
+    "csharp": {
+     "mark": "yes",
+     "en": "Classes, interfaces, generics.",
+     "es": "Clases, interfaces, genéricos."
+    },
+    "lua": {
+     "mark": "part",
+     "en": "Built by hand from tables.",
+     "es": "Armados a mano con tablas."
+    }
+   }
+  },
+  {
+   "id": "libraries",
+   "en": "Libraries of others",
+   "es": "Bibliotecas de terceros",
+   "cells": {
+    "tanda": {
+     "mark": "no",
+     "en": "No packages. Only files of the project, and C libraries of the system.",
+     "es": "No hay paquetes. Solo archivos del proyecto y bibliotecas de C del sistema."
+    },
+    "python": {
+     "mark": "yes",
+     "en": "PyPI, for nearly everything.",
+     "es": "PyPI, para casi todo."
+    },
+    "typescript": {
+     "mark": "yes",
+     "en": "npm, for nearly everything.",
+     "es": "npm, para casi todo."
+    },
+    "go": {
+     "mark": "yes",
+     "en": "Go modules.",
+     "es": "Módulos de Go."
+    },
+    "rust": {
+     "mark": "yes",
+     "en": "crates.io.",
+     "es": "crates.io."
+    },
+    "csharp": {
+     "mark": "yes",
+     "en": "NuGet.",
+     "es": "NuGet."
+    },
+    "lua": {
+     "mark": "part",
+     "en": "LuaRocks, far fewer.",
+     "es": "LuaRocks, muchas menos."
+    }
+   }
+  },
+  {
+   "id": "models",
+   "en": "AI models know it",
+   "es": "Los modelos de IA lo conocen",
+   "cells": {
+    "tanda": {
+     "mark": "no",
+     "en": "None was trained on it. A short guide comes with the tool.",
+     "es": "Ninguno se entrenó con él. Con la herramienta viene una guía corta."
+    },
+    "python": {
+     "mark": "yes",
+     "en": "Very well.",
+     "es": "Muy bien."
+    },
+    "typescript": {
+     "mark": "yes",
+     "en": "Very well.",
+     "es": "Muy bien."
+    },
+    "go": {
+     "mark": "yes",
+     "en": "Very well.",
+     "es": "Muy bien."
+    },
+    "rust": {
+     "mark": "yes",
+     "en": "Very well.",
+     "es": "Muy bien."
+    },
+    "csharp": {
+     "mark": "yes",
+     "en": "Very well.",
+     "es": "Muy bien."
+    },
+    "lua": {
+     "mark": "yes",
+     "en": "Well.",
+     "es": "Bien."
+    }
+   }
+  },
+  {
+   "id": "age",
+   "en": "Proven by years of use",
+   "es": "Probado por años de uso",
+   "cells": {
+    "tanda": {
+     "mark": "no",
+     "en": "Version {version}. It can still change.",
+     "es": "Versión {version}. Todavía puede cambiar."
+    },
+    "python": {
+     "mark": "yes",
+     "en": "Since 1991.",
+     "es": "Desde 1991."
+    },
+    "typescript": {
+     "mark": "yes",
+     "en": "Since 2012, on JavaScript of 1995.",
+     "es": "Desde 2012, sobre JavaScript de 1995."
+    },
+    "go": {
+     "mark": "yes",
+     "en": "Version 1 in 2012.",
+     "es": "Versión 1 en 2012."
+    },
+    "rust": {
+     "mark": "yes",
+     "en": "Version 1 in 2015.",
+     "es": "Versión 1 en 2015."
+    },
+    "csharp": {
+     "mark": "yes",
+     "en": "Version 1 in 2002.",
+     "es": "Versión 1 en 2002."
+    },
+    "lua": {
+     "mark": "yes",
+     "en": "Since 1993.",
+     "es": "Desde 1993."
+    }
+   }
+  }
+ ],
+ "sources": {
+  "node-permission": "https://nodejs.org/api/permissions.html",
+  "node-ts": "https://nodejs.org/api/typescript.html",
+  "node-sea": "https://nodejs.org/api/single-executable-applications.html",
+  "py-thread": "https://docs.python.org/3/howto/free-threading-python.html",
+  "py-tk": "https://docs.python.org/3/library/tkinter.html",
+  "go-faq": "https://go.dev/doc/faq",
+  "cs-null": "https://learn.microsoft.com/en-us/dotnet/csharp/nullable-references",
+  "cs-aot": "https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/",
+  "cs-forms": "https://learn.microsoft.com/en-us/dotnet/desktop/winforms/overview/",
+  "lua": "https://www.lua.org/about.html",
+  "lua-manual": "https://www.lua.org/manual/5.5/manual.html"
+ }
+}

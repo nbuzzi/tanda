@@ -1,12 +1,23 @@
 ---
 title: Playground
-description: Programs in the browser. Not there yet.
+description: Write a Tanda program and run it here, in your browser, with files that exist only on this page.
 template: splash
 pagefind: false
 editUrl: false
+tableOfContents: false
+prev: false
+next: false
 ---
 import Playground from "../../components/Playground.astro";
 
-There is no playground yet. When the language runs in the browser, it will be here: programs will read and write files that only exist on this page. Until then, [install it](/install/).
+The language runs in your browser. The files are only on this page, and no program is sent anywhere.
 
 <Playground />
+
+## Good to know
+
+- **Run** changes the files of this page, and **Undo** takes it back. **Plan** shows the same changes and writes nothing. **Test** runs the `test` declarations, and each one starts with the files as they are.
+- Your last program is kept in this browser. **Share** puts the whole project into the address, after the `#`, which browsers do not send to a server.
+- With the keyboard: `Ctrl` + `Enter` runs, with `Shift` it plans, with `Alt` it runs the tests. `F8` goes to the next mistake. On a Mac it is `Cmd` in place of `Ctrl`.
+- A program may take 10 seconds, and lists may have 5 million values. The [command](/install/) has more room.
+- `exec` and `net` do not work here, because a browser starts no programs and this page has no network for them. `par_map` works, one value after the other. Everything else is the same language as in the command.

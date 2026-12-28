@@ -1,0 +1,24 @@
+---
+// Machine, versions and date of a measurement. Stands beside every chart that takes its numbers from it.
+// `short` is for a second chart of the same measurement on a page: the first one says it all.
+const { all, short = false } = Astro.props;
+---
+
+<div class="conditions not-content">
+  {!short && <p>{all.starts}</p>}
+  <p>{(short ? all.conditions.slice(0, 3) : all.conditions).join(" ")}</p>
+</div>
+
+<style>
+  .conditions {
+    margin-top: 1.25rem;
+    color: var(--ink-soft);
+    font-size: 0.875rem;
+    line-height: 1.5;
+  }
+  .conditions.conditions p {
+    max-width: 62rem;
+    margin: 0 0 0.6rem;
+    font-size: inherit;
+  }
+</style>

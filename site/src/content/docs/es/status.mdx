@@ -1,25 +1,41 @@
 ---
 title: Estado
-description: Qué tiene Tanda 0.3, qué no tiene y qué puede cambiar todavía.
+description: Qué funciona hoy en Tanda, qué está en prueba, qué está planeado y qué puede cambiar todavía.
 ---
+import Features from "../../../components/Features.astro";
+import State from "../../../components/State.astro";
 
 Después de esta página podés decidir si Tanda está listo para lo que querés hacer.
 
-**Esta es la versión 0.3, una versión temprana.** Sirve para probarla, para programas que mirás antes de ejecutar y para encontrar qué tiene mal. No construyas encima algo que tenga que seguir funcionando durante años.
+**Esta es la versión 0.3, una versión temprana.** <When closed>Todavía no se puede descargar: lo que podés usar hoy es el [playground](/es/playground/).</When> Sirve para probarla, para programas que mirás antes de ejecutar y para encontrar qué tiene mal. No construyas encima algo que tenga que seguir funcionando durante años.
 
-## Qué hay
+Cada parte de Tanda tiene uno de tres estados, en esta página y en todas las demás:
 
-- Rutas REST y WebSocket con anotaciones, páginas renderizadas en el servidor con actualizaciones parciales y WebAssembly en el navegador.
-- Canvas 2D en Windows y X11, audio en Windows y en sistemas compatibles con PulseAudio, y OpenGL 3D en Windows.
+- <State state="works" lang="es" />: en la versión principal, y cubierto por sus tests.
+- <State state="testing" lang="es" />: escrito, y se está revisando antes de pasar a la versión principal.
+- <State state="planned" lang="es" />: no está, o recién empezó.
+
+## Cada parte y su estado
+
+Qué sigue, y qué está esperando cada parte, está en la [hoja de ruta](/es/roadmap/).
+
+<Features lang="es" />
+
+## Más sobre lo que funciona
+
+- Rutas REST y WebSocket con anotaciones, páginas renderizadas en el servidor con actualizaciones parciales y WebAssembly en el navegador (`tanda-0.3.0.wasm`).
+- Canvas 2D en Windows y X11, audio en Windows y sistemas PulseAudio/PipeWire, y OpenGL 3D en Windows.
 - El lenguaje de la [referencia](/es/syntax/): el parser, el verificador y la máquina que ejecuta los programas.
 - El comando `tanda`: ejecutar, `check`, `plan`, `test`, `undo`, `builtins`, `guide`.
+- [`tanda build`](/es/build/), que hace un solo archivo para Windows o Linux que funciona sin `tanda`.
 - Un [servidor MCP](/es/mcp/), para que un agente lo use como herramienta.
 - Archivos que cambian todos juntos o ninguno, con `undo` para la última ejecución.
+- Un [playground](/es/playground/) que ejecuta programas en el navegador. Se probó en Chromium, y todavía no en Firefox ni en Safari.
 - Límites para archivos, programas, hosts y variables, que pone el usuario.
 
 ## Qué falta
 
-- **Mediciones.** La afirmación sobre los tokens [todavía no se probó](/es/benchmarks/). La misma página tiene una sección para la [velocidad](/es/benchmarks/#velocidad).
+- **Una medición de tokens.** La afirmación sobre ellos [todavía no se probó](/es/benchmarks/#tokens). La [velocidad](/es/benchmarks/#velocidad) sí se midió, y solo para las versiones que se nombran ahí.
 - **Uso.** Es nuevo, y todavía no lo pusieron a prueba proyectos reales. Esperá errores.
 - **Una auditoría.** Nadie de afuera revisó los límites sobre archivos y programas. No los uses como única pared entre código hostil y tu máquina.
 - **Paquetes.** Un programa puede usar otros archivos de su proyecto, y nada de afuera.
@@ -33,8 +49,12 @@ Una versión que cambia el lenguaje lleva otro número. Si guardás un programa,
 
 ## Quién lo hace
 
-Es un proyecto de código abierto con licencia MIT, [en GitHub](https://github.com/nbuzzi/tanda). No tiene relación con Anthropic, OpenAI ni ninguna otra empresa que haga modelos o agentes.
+<When closed>Su código todavía no está abierto a visitantes.</When><When open>Es un proyecto de código abierto con licencia MIT, [en GitHub](https://github.com/nbuzzi/tanda).</When> No tiene relación con Anthropic, OpenAI ni ninguna otra empresa que haga modelos o agentes.
+
+<When open>
 
 ## Avisar de un problema
 
 [Abrí un issue](https://github.com/nbuzzi/tanda/issues) con el programa, lo que salió y lo que esperabas. `tanda --version` dice qué versión tenés. No incluyas nada privado: el programa más chico que muestra el problema es el más útil.
+
+</When>

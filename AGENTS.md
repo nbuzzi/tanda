@@ -27,18 +27,8 @@ text ──syntax──> ast ──check──> hir ──vm──> value ──
 | `crates/ui` | Controls for forms, drawn on a canvas of `window`: button, checkbox, choice, text field, slider, list, progress bar, panel, and rows and columns to place them. The program calls each one in each frame. It knows nothing of the language, and no builtin uses it yet. [docs/decisions/020-controls.md](docs/decisions/020-controls.md) |
 | `crates/sound` | Plays sounds: WAV, tones and the mixer, for Windows and for PulseAudio and PipeWire. It knows nothing of the language: `host/src/sound.rs` has the builtins. `wasapi.rs` is the only place for its `unsafe` code |
 | `crates/embed` | Tanda inside of a program in Rust: load once, call many times with values, and what may come in from outside. [docs/embedding.md](docs/embedding.md) |
-| `crates/ir` | What a program is between the checker and the code of the processor. [docs/ir.md](docs/ir.md) is the contract of native code |
-| `crates/lower` | From the tree of the checker to the IR: order, references, steps, places of errors. Its tests compare each program with the interpreter |
-| `crates/x64` | From the IR to the code of x86-64: which instructions, which registers, their bytes. Nothing of it depends on the system |
-| `crates/layout` | How a value of each type lies in memory, for the compiler to native code and its runtime |
-| `crates/rt` | The runtime of native code: every function in the table of `crates/ir/src/abi.rs`, blocks of memory, limits, errors |
-| `crates/native` | Runs a program as code of the processor: `lower`, `x64` and `rt` together, memory for code, enough stack. `tanda --native FILE`, not in the help yet |
-| `crates/lsp` | The language server, `tanda lsp`. It reads only what the editor sends |
-| `crates/ide` | The engine of the IDE, and `tanda ide-server`: files, runs, permissions, terminals, the language server. `lib.rs` says which module does what. [docs/ide-host.md](docs/ide-host.md) is its contract with the screen |
-| `editors/` | The extension for VS Code, in `ide/ui` the screen of the IDE with a fake host for its tests, and in `ide/app` its window for Windows and Linux |
-| `crates/web` | What the bytes of the web mean: requests and answers of HTTP/1.1, routes, forms, cookies, and WebSocket. It knows no socket and nothing of the language |
 | `crates/image` | Pictures from the bytes of a file and back: PNG as RGBA, with inflate and deflate of its own (`flate.rs`). It knows nothing of the language, of windows or of the disk, and needs no other crate. [docs/decisions/021-pictures.md](docs/decisions/021-pictures.md) |
-| `crates/cli` | The options, one run from start to end (`run.rs`), what is shown (`output.rs`), MCP (`mcp.rs`, `tools.rs`, `tool.txt`) |
+| `crates/cli` | The options, one run from start to end (`run.rs`), what is shown (`output.rs`), one file from a program (`build/`, `pack.rs`) and how that starts (`built.rs`), MCP (`mcp.rs`, `tools.rs`, `tool.txt`) |
 | `GUIDE.md` | What an agent needs to write programs. `tanda guide` prints it. Every word is paid for in each conversation: at most 9,000 characters |
 | `bench/agents` | Does an agent need fewer tokens with it? Tasks, runner and report |
 | `bench/speed` | How fast programs run, next to other languages |
@@ -48,12 +38,12 @@ text ──syntax──> ast ──check──> hir ──vm──> value ──
 
 Native code is being built: [docs/native-status.md](docs/native-status.md) says what is done, who has what, and what is free.
 
-`syntax`, `check`, `vm`, `std` and `host` never call each other except through `core`, with five exceptions: `check` and `vm` use `std`, and `host` uses `ffi`, `window` and `sound`. Only `cli` and `ide` know all of them; `embed` puts together the same without `host`.
+`syntax`, `check`, `vm`, `std` and `host` never call each other except through `core`, with five exceptions: `check` and `vm` use `std`, and `host` uses `ffi`, `window` and `sound`. Only `cli` and `ide` know all of them; `embed`, `wasm` and `playground` put together the same without `host`. `playground` takes some files of `host` and `cli` by their path, so those files use nothing else of their crate.
 The first lines of each source file say what it is for; read them before you search.
 
 ## Build and test
 
-You need stable Rust, Python 3.11 or newer for the benchmarks, and Node (version in `site/.nvmrc`) for the website.
+You need stable Rust, Python 3.11 or newer for the benchmarks, and Node (version in `site/.nvmrc`) for the website. The playground needs `rustup target add wasm32-unknown-unknown` too.
 
 ```sh
 cargo test -p tanda-syntax                          # one part: also -check, -vm, -std, -host, -embed, -lsp, -ide, -core, -cli

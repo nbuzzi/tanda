@@ -648,6 +648,8 @@ impl<'a> Parser<'a> {
             args = self
                 .list(")", |p| match p.tok() {
                     Tok::Str(text) => Ok((p.text(text), p.bump().span)),
+                    // `@status(201)`
+                    Tok::Int(number) if name.text == "status" => Ok((number.to_string(), p.bump().span)),
                     _ => Err(p.unexpected("a text in quotes")),
                 })?
                 .0;

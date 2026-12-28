@@ -1,12 +1,14 @@
 //! Runs programs: from the text to the committed changes, on a thread with enough stack, and so that a run can be stopped at any moment
 //! without leaving files half changed.
 use crate::args::{Grant, Settings};
+use crate::pack::{Pack, Packed};
+pub use crate::report::{Failure, Problem, Report, Stays, Tested};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
-use tanda_core::{clock, hir, Change, Diag, Error, Extern, Host, Need, Sources, Span, Type, Value};
+use tanda_core::{clock, hir, Change, Diag, Error, Extern, Host, Need, Sources, Type, Value};
 use tanda_host::{Allow, LocalHost, Options, Project, TakenBack, Unsaid};
 use tanda_vm::Limits;
 
@@ -42,21 +44,10 @@ pub struct Job {
     unsaid: Mutex<Unsaid>,
 }
 
-/// What stays after a run that failed or was stopped.
-#[derive(Debug, Default, PartialEq)]
-pub struct Stays {
-    /// Programs that were started and libraries that were called
-    pub ran: Vec<String>,
-    /// What the program wrote with `save()`
-    pub saved: Vec<Change>,
-}
-
-impl Stays {
-    fn of(host: &LocalHost) -> Stays {
-        let mut ran = host.started();
-        ran.sort();
-        Stays { ran, saved: host.saved() }
-    }
+fn stays_of(host: &LocalHost) -> Stays {
+    let mut ran = host.started();
+    ran.sort();
+    Stays { ran, saved: host.saved() }
 }
 
 impl Job {
@@ -119,7 +110,7 @@ impl Job {
     }
     /// What it leaves behind, after `stop`
     pub fn stays(&self) -> Stays {
-        lock(&self.seen).as_deref().map(Stays::of).unwrap_or_default()
+        lock(&self.seen).as_deref().map(stays_of).unwrap_or_default()
     }
 }
 
@@ -157,38 +148,53 @@ impl Jobs {
 }
 
 /// What the program sees of the host: nothing after the run was stopped.
-struct Door<'a>(&'a LocalHost, &'a Job);
+struct Door<'a> {
+    host: &'a LocalHost,
+    job: &'a Job,
+    /// For a built program, whose user has no options to give
+    built: bool,
+}
+
+impl Door<'_> {
+    fn error(&self, error: Error) -> Error {
+        if self.built {
+            crate::built::for_its_user(error)
+        } else {
+            error
+        }
+    }
+}
 
 impl Host for Door<'_> {
     fn call(&self, name: &str, args: &[Value], types: &[Type]) -> Result<Value, Error> {
-        self.1.check()?;
-        self.0.call(name, args, types)
+        self.job.check()?;
+        self.host.call(name, args, types).map_err(|e| self.error(e))
     }
     fn foreign(&self, function: &Extern, args: &mut [Value]) -> Result<Value, Error> {
-        self.1.check()?;
-        self.0.foreign(function, args)
+        self.job.check()?;
+        self.host.foreign(function, args).map_err(|e| self.error(e))
     }
     fn declare(&self, needs: &[Need]) -> Result<(), Error> {
-        self.0.declare(needs)
+        self.host.declare(needs).map_err(|e| self.error(e))
     }
     fn savepoint(&self) -> usize {
-        self.0.savepoint()
+        self.host.savepoint()
     }
     fn rollback(&self, savepoint: usize) -> Result<(), Error> {
-        self.1.check()?;
-        self.0.rollback(savepoint)
+        self.job.check()?;
+        self.host.rollback(savepoint)
     }
     fn commit(&self) -> Result<Vec<Change>, Error> {
-        self.0.commit()
+        self.host.commit()
     }
     fn print(&self, line: &str) {
-        if !self.1.stopped() {
-            self.0.print(line)
+        if !self.job.stopped() {
+            self.host.print(line)
         }
     }
     fn going(&self) -> Result<(), Error> {
-        self.1.check()?;
-        self.0.going()
+        self.job.check()?;
+        self.host.going()
     }
 }
 
@@ -198,100 +204,16 @@ pub struct Script {
     pub text: String,
     /// None when it came as a text. Then the files that it uses are looked for from the project folder on.
     pub file: Option<PathBuf>,
-}
-
-/// One error, ready to be shown.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Problem {
-    pub code: &'static str,
-    pub msg: String,
-    /// The name of the file, when it is not the one of the program itself
-    pub file: Option<String>,
-    /// Line and column, from 1
-    pub place: Option<(usize, usize)>,
-    /// The text of that line
-    pub line: String,
-    pub fix: Option<String>,
-}
-
-impl Problem {
-    fn new(code: &'static str, msg: String, span: Option<Span>, fix: Option<String>, sources: &Sources) -> Problem {
-        let file = span.and_then(|s| sources.other(s)).map(String::from);
-        let line = span.map_or("", |s| sources.line(s)).to_string();
-        Problem { code, msg, file, place: span.map(|s| sources.place(s)), line, fix }
-    }
-    pub fn error(error: Error, sources: &Sources) -> Problem {
-        Problem::new(error.code, error.msg, error.span, None, sources)
-    }
-    /// Without a program
-    pub fn alone(error: Error) -> Problem {
-        Problem::error(error, &Sources::new(""))
-    }
-    /// For the errors of several programs together
-    fn of(&mut self, file: &str) {
-        self.file.get_or_insert_with(|| file.into());
-    }
-    fn diag(diag: Diag, sources: &Sources) -> Problem {
-        Problem::new(diag.code, diag.msg, Some(diag.span), diag.fix.map(|f| f.text), sources)
-    }
-}
-
-#[derive(Debug, PartialEq)]
-pub enum Failure {
-    /// The parser or the checker refused it, and nothing ran.
-    Refused(Vec<Problem>),
-    Failed(Box<Problem>),
-}
-
-impl Failure {
-    /// The errors of the program itself get its name.
-    pub fn of(&mut self, file: &str) {
-        match self {
-            Failure::Refused(all) => all.iter_mut().for_each(|p| p.of(file)),
-            Failure::Failed(one) => one.of(file),
-        }
-    }
-}
-
-impl Tested {
-    pub fn of(&mut self, file: &str) {
-        self.file = Some(file.into());
-        if let Some(problem) = &mut self.problem {
-            problem.of(file);
-        }
-    }
-}
-
-impl From<Problem> for Failure {
-    fn from(problem: Problem) -> Failure {
-        Failure::Failed(Box::new(problem))
-    }
-}
-
-/// What came out of a run. `T` is its value in the form that the reader asked for.
-#[derive(Debug)]
-pub struct Report<T> {
-    pub printed: Vec<String>,
-    /// There were lines, and they went out as they were printed.
-    pub live: bool,
-    /// For an error: what is not taken back.
-    pub stays: Stays,
-    pub end: Result<(T, Vec<Change>), Failure>,
-}
-
-impl<T> Report<T> {
-    fn refused(failure: Failure) -> Self {
-        Report { printed: vec![], live: false, stays: Stays::default(), end: Err(failure) }
-    }
-    /// For an error in this program itself, a panic.
-    pub fn broken(msg: String) -> Self {
-        Report::refused(Problem::alone(Error::new("R009", format!("error inside of tanda: {msg}"))).into())
-    }
+    /// For a built program: everything comes from here, and nothing from the project.
+    pub pack: Option<Arc<Pack>>,
 }
 
 /// Parser and checker on the large stack provided by `guarded`. The files that the program uses are added to `sources`.
 pub fn check(sources: &mut Sources, script: &Script, set: &Settings) -> Result<hir::Program, Vec<Diag>> {
-    let tree = tanda_syntax::load(sources, &mut Project::new(&set.root, script.file.as_deref()))?;
+    let tree = match &script.pack {
+        Some(pack) => tanda_syntax::load(sources, &mut Packed(pack))?,
+        None => tanda_syntax::load(sources, &mut Project::new(&set.root, script.file.as_deref()))?,
+    };
     tanda_check::check_here(&tree, sources)
 }
 
@@ -309,6 +231,13 @@ pub struct Mode {
     pub live: Option<fn(&str)>,
     /// What the user has not allowed is refused when it is used, and not because the program declares it
     pub late: bool,
+    /// This is a program made by `tanda build`.
+    pub built: bool,
+}
+
+/// Does what the program declares fit into what is allowed?
+pub fn fits(needs: &[Need], set: &Settings) -> Result<(), Error> {
+    LocalHost::new(options(set, Mode::default()))?.declare(needs)
 }
 
 fn options(set: &Settings, mode: Mode) -> Options {
@@ -337,6 +266,7 @@ fn options(set: &Settings, mode: Mode) -> Options {
         stdin: mode.stdin,
         live: mode.live.filter(|_| set.seconds.is_none()),
         late: mode.late,
+        undo: !mode.built,
         ..Options::default()
     }
 }
@@ -388,7 +318,7 @@ pub fn run<T: Send>(script: &Script, set: &Settings, mode: Mode, job: &Job, view
             Ok(host) => Arc::new(host),
             Err(error) => return Report::refused(Problem::error(error, &sources).into()),
         };
-        let door = Door(&host, job);
+        let door = Door { host: &host, job, built: mode.built };
         // Data whose parts are shared is small in memory and can be very long as a text.
         let until = set.seconds.and_then(|seconds| Instant::now().checked_add(Duration::from_secs(seconds)));
         let late = || Error::new("R009", format!("it took more than {} s to write the value of the program", set.seconds.unwrap_or(0)));
@@ -399,7 +329,7 @@ pub fn run<T: Send>(script: &Script, set: &Settings, mode: Mode, job: &Job, view
             .and_then(|value| clock::within(until, || view(&value)).unwrap_or_else(|clock::Over| Err(late())))
             .and_then(|shown| job.last(|| host.commit()).map(|changes| (shown, changes)));
         let end = end.map_err(|error| failed(error, job, &sources));
-        Report { printed: host.printed(), live: host.is_live(), stays: Stays::of(&host), end }
+        Report { printed: host.printed(), live: host.is_live(), stays: stays_of(&host), end }
     };
     guarded(work).unwrap_or_else(|panic| {
         let back = job.undo().err().map(|e| format!("; {e}")).unwrap_or_default();
@@ -415,15 +345,6 @@ fn failed(mut error: Error, job: &Job, sources: &Sources) -> Failure {
     Problem::error(error, sources).into()
 }
 
-/// One test of a program: its name, what it printed and its error.
-pub struct Tested {
-    /// The file with the test, when several are tested
-    pub file: Option<String>,
-    pub name: String,
-    pub printed: Vec<String>,
-    pub problem: Option<Problem>,
-}
-
 /// Runs the tests of a program one after the other. Each one starts with the files as they are, and its changes are taken back.
 /// The program may declare more than the user allowed, because a test may need none of it. A test that uses it fails, also when a `try`
 /// catches the error: without the option the program would not run at all, so what the test found out would mean nothing.
@@ -435,7 +356,7 @@ pub fn tests(script: &Script, set: &Settings, job: &Job) -> Result<Vec<Tested>, 
         for (index, (name, _)) in program.tests.iter().enumerate() {
             let set_up = Options { hold: true, ..options(set, Mode { late: true, ..Mode::default() }) };
             let host = Arc::new(LocalHost::new(set_up).map_err(|e| Problem::error(e, &sources))?);
-            let door = Door(&host, job);
+            let door = Door { host: &host, job, built: false };
             let end =
                 door.declare(&program.needs).and_then(|()| job.begin(&host)).and_then(|()| execute(&program, Some(index), &door, set));
             // What the test itself says about it has a place.

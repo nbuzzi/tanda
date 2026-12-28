@@ -1127,6 +1127,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "tanda-playground"
+version = "0.3.0"
+dependencies = [
+ "base64 0.22.1",
+ "globset",
+ "ignore",
+ "regex",
+ "serde_json",
+ "similar",
+ "tanda-check",
+ "tanda-core",
+ "tanda-std",
+ "tanda-syntax",
+ "tanda-vm",
+ "tempfile",
+]
+
+[[package]]
 name = "tanda-rt"
 version = "0.3.0"
 dependencies = [

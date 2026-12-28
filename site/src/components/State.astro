@@ -1,0 +1,58 @@
+---
+// The state of a part of Tanda, in the words and signs that every page uses.
+import { feature, stateWords } from "../lib/features.mjs";
+interface Props {
+  /** A part of src/data/features.json, whose state is shown. Pages say it this way, so that it changes in one place. */
+  of?: string;
+  /** Or the state itself */
+  state?: "works" | "testing" | "planned";
+  lang: "en" | "es";
+  /** In the middle of a sentence: its brackets stay on the same line. */
+  brackets?: boolean;
+}
+const { of, lang, brackets } = Astro.props;
+const state: "works" | "testing" | "planned" = of ? feature(of, lang).state : Astro.props.state;
+---
+
+<span class:list={["state", state]}>{brackets && <i>(</i>}<svg viewBox="0 0 16 16" aria-hidden="true">
+    <circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray={state === "planned" ? "2.6 2.5" : undefined}></circle>
+    {state === "works" && <circle cx="8" cy="8" r="7.5" fill="currentColor" />}
+    {state === "works" && <path d="M4.6 8.3 7 10.7 11.4 5.7" fill="none" stroke="var(--paper)" stroke-width="2" />}
+    {state === "testing" && <path d="M8 1.5a6.5 6.5 0 0 1 0 13Z" fill="currentColor" />}
+  </svg>{stateWords[lang][state]}{brackets && <i>)</i>}</span>
+
+<style>
+  .state {
+    color: var(--ink-strong);
+    font-size: 0.875rem;
+    font-weight: 650;
+    line-height: 1.3;
+    white-space: nowrap;
+  }
+  /* Texts of pages have a distance between neighbours. */
+  .state > * {
+    margin-block: 0 !important;
+  }
+  i {
+    color: var(--ink);
+    font-size: 1rem;
+    font-style: normal;
+    font-weight: 400;
+  }
+  svg {
+    display: inline-block;
+    width: 1rem;
+    height: 1rem;
+    margin-inline-end: 0.4em;
+    vertical-align: -0.17em;
+  }
+  .works svg {
+    color: var(--ahead);
+  }
+  .testing svg {
+    color: var(--behind);
+  }
+  .planned svg {
+    color: var(--other);
+  }
+</style>

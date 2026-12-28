@@ -627,8 +627,12 @@ pub struct CompiledRoute {
     pub method: String,
     pub path: String,
     pub func: u32,
-    pub takes_request: bool,
+    pub params: Vec<tanda_core::hir::RouteParam>,
+    pub gives: tanda_core::hir::RouteGives,
     pub wrap: tanda_core::hir::RouteWrap,
+    pub status: Option<u16>,
+    pub title: Option<String>,
+    pub guards: Vec<u32>,
 }
 
 /// One place where the debugger can pause (`Op::Stop(index)`).

@@ -35,8 +35,18 @@ constants. Two declarations with one name are an error; a later `let` with the s
 
 Functions, structs and enums may carry leading annotations written `@name` or `@name("arg", ...)`:
 
-- Route annotations on `fn`: `@get("/path")`, `@post("/path")`, `@put("/path")`, `@patch("/path")`, `@delete("/path")`, `@head("/path")`, `@options("/path")`, `@ws("/path")`. The path must start with `/`. Path parameters use `:id` (or `{id}`). HTTP route handlers take `(HttpRequest) -> HttpResponse` or `() -> HttpResponse`. WebSocket route handlers (`@ws`) take `(WebSocket) -> ()`. Duplicate method+path routes are C011.
-- Server-side component annotations on `fn`: `@component` takes no arguments and returns `HtmlNode`. `@page("/path")` registers a `GET` route returning `HttpResponse` or `HtmlNode` (auto-wrapped with `http_page`). `@action("/path")` registers a `POST` route returning `HttpResponse` or `HtmlNode` (auto-wrapped with `http_html(200, render_html(node))`).
+- Route annotations on `fn`: `@get("/path")`, `@post("/path")`, `@put("/path")`, `@patch("/path")`, `@delete("/path")`, `@head("/path")`, `@options("/path")`, `@ws("/path")`. The path must start with `/`. Path parameters use `:id` (or `{id}`), and `{rest...}` takes all that follows. WebSocket route handlers (`@ws`) take `(WebSocket) -> ()`. Duplicate method+path routes are C011.
+- What an HTTP route handler takes is found by the type and the name of each parameter, and checked before the program runs (C023):
+  - an `HttpRequest` is the whole request;
+  - a parameter with the name of a path parameter is that part of the path, as Str, Int, Float or Bool. A handler that takes parameters and no `HttpRequest` has to take all of them;
+  - any other Str, Int, Float, Bool, or `Option` of one, is the value with its name in the query. Without it, it is None, its default, false for a Bool in a form, or an error;
+  - one parameter of any other type that can be read from JSON is the body: JSON, read as strictly as by `json::<T>()`, or the fields of a form (`application/x-www-form-urlencoded`), whose texts are turned into the types of the fields. GET, HEAD and OPTIONS have none.
+  - What does not fit is answered with 400 and `{"error": "page: \"x\" is not a whole number"}`, and a body of another kind with 415. The handler is not called.
+- What it gives: an `HttpResponse` is sent as it is; `()` is 204; None of an `Option` is 404; any other value that JSON can hold is sent as JSON with 200. `@status(201)` gives another status to all but `HttpResponse`.
+- `@guard("name")` on a route handler, any number of times: the function `name` is a `fn(HttpRequest) -> Option<HttpResponse>` and is asked first, before the parameters are read. None goes on, and an answer is sent instead. Its effects count for `needs`. Not with `@ws`.
+- Server-side component annotations on `fn`: `@component` takes no arguments and returns `HtmlNode`. `@page("/path")` or `@page("/path", "Title")` registers a `GET` route returning `HttpResponse` or `HtmlNode` (auto-wrapped with `http_page`; the title is the path when there is none). `@action("/path")` registers a `POST` route returning `HttpResponse` or `HtmlNode` (auto-wrapped with `http_html(200, render_html(node))`). Both take parameters as above. In the JSON that a page sends to an `@action`, texts are turned into the types of the fields, as in a form.
+- An `@action` answers 403 to a request that a browser sends from another site, by `Sec-Fetch-Site` or `Origin`. After a form that was sent without the script of the page, an `@action` that gives an `HtmlNode` answers 303 with the address of the page, when it is one of this server, or `/`.
+- A page whose root is `el("html", ...)` is the whole document: `http_page` and `@page` add only `<!DOCTYPE html>` and the script. A `form` with `on:submit` also gets `action` and `method="post"`, when it has none.
 - `@controller("/prefix")` on `struct` or `fn`: the path must start with `/`; on `fn`, it prefixes that function's HTTP or WebSocket route path.
 - `@api` on `fn`, `struct` or `enum`: takes no arguments.
 - `@service("Name")` on `fn` or `struct`: takes one non-empty name.
@@ -492,3 +502,20 @@ The limit of **calls inside of each other** counts what is a call here, and noth
 P007 something of another language, P008 cannot be assigned, P009 declaration or statement out of place, P010 a file of `use` that is not there or cannot be used. `C0xx` checker: C010 unknown name, also of a key, a button, a color or a wave, C011 defined twice, C020 unknown field, C021 unknown method, C022 wrong number of arguments, C023 type does not fit, C024 type cannot be found out,
 C030 cannot change, C031 change of a captured variable, C040 match not complete, C041 pattern does not fit, C050 `break` or `return` out of place, C060 missing `needs`, C061 effect in a contract, C062 a library inside of `par_map`. `R0xx` are in `core/src/host.rs`.
 Unknown names, fields and methods say which one was probably meant.
+
+## 9. A program as one file
+
+`tanda build app.tanda -o app` makes a file for Windows (`app.exe`) or Linux (`app`) that runs without `tanda`. It has the program and the files that it uses in it, and does what `tanda app.tanda` does: results, output, errors and exit codes are the
+same. How it runs the program is not said and may change. [Decision 026](docs/decisions/026-one-file-to-give-away.md) has the reasons.
+
+- The program is checked when it is built. What is wrong is said as by `tanda check`, with exit code 2. No file is written then, and none when `needs` names more than the options allow: that is R011, with exit code 1.
+- The same program, files, options, icon, name and runtime give the same file, byte by byte. Nothing in it is compressed or hidden, and who has the file can read the program.
+- **What it may do** is fixed when it is built, with the options of the command: `--allow-read`, `--allow-write`, `--read-only`, `--allow-exec`, `--allow-net`, `--allow-env`, `--allow-lib`, `--seconds` (60 without it) and `--steps`. `app --tanda-needs`, as the first argument,
+  shows it and runs nothing. **This limits mistakes and is no protection:** who has the file can change it.
+- Every other argument is for `args()`, also those that begin with `-`, and `--`.
+- **The project folder** is the one in which it is started. With `--own-folder` it is the folder of the file, where a link to the file counts as the file. Relative paths, also those of `--allow-read`, `--allow-write` and `extern`, begin there.
+- Its output is not cut. Its messages name no options and do not speak of `undo`, and a stop is `NAME: stopped`. What `tanda undo` needs is written as always, into `.tanda/undo` of the project folder.
+- `--name` is what messages, windows and Windows call it, and without it the name of the file. `--app-version` is one to four numbers.
+- For Windows: `--icon FILE.ico`, and `--no-console` for a program without a console window. Such a program writes to its standard output and error when it was started with them. Otherwise its output is lost, and an error is shown in a window.
+- `--target windows-x64`, `linux-x64` or `linux-arm64` builds for another system, with `--runtime FILE`, the `tanda` of that system. It has to have the same version and to be whole. Nothing is downloaded. The folders that are
+  allowed are written as that system reads them. From Windows to Linux, `\` in them becomes `/`, and one with a drive is an error.

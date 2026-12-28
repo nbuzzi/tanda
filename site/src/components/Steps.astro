@@ -1,0 +1,53 @@
+---
+// What to do next: big links with a line of text each.
+interface Props {
+  steps: { title: string; href: string; text: string }[];
+}
+const { steps } = Astro.props;
+---
+
+<ul class="steps not-content" role="list">
+  {steps.map(({ title, href, text }) => <li><a href={href}>{title}</a><span>{text}</span></li>)}
+</ul>
+
+<style>
+  ul {
+    margin: 2rem 0;
+    padding: 0;
+    list-style: none;
+  }
+  li {
+    position: relative;
+    display: grid;
+    gap: 0.15rem 2rem;
+    align-items: baseline;
+    padding: 0.9rem 0.75rem;
+    line-height: 1.4;
+  }
+  li:nth-child(odd) {
+    background: var(--band);
+  }
+  a {
+    color: var(--green);
+    font-size: clamp(1.25rem, 1rem + 1vw, 1.625rem);
+    font-weight: 680;
+    font-stretch: 114%;
+    line-height: 1.2;
+    text-decoration-thickness: 2px;
+    text-underline-offset: 0.2em;
+  }
+  /* All of the line can be clicked */
+  a::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+  }
+  li:hover a {
+    color: var(--ink-strong);
+  }
+  @media (min-width: 58rem) {
+    li {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
+  }
+</style>
