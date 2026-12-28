@@ -1,0 +1,160 @@
+---
+title: Juegos en 3D
+description: 3D en Tanda con OpenGL, paso a paso, de un cubo a un paisaje con luz y niebla, un juego entero para leer, y cómo llamar a OpenGL por tu cuenta.
+---
+import { Image } from "astro:assets";
+import Game from "../../../components/Game.astro";
+import cube from "../../../assets/games/cube.png";
+import road from "../../../assets/games/snow-road.png";
+import flight from "../../../assets/games/island-flight.png";
+
+Al terminar esta página podés poner formas en un espacio, mirarlas con una cámara y darles luz. Ya conocés el bucle de un juego: si no, leé antes [Juegos en 2D](/es/games-2d/).
+
+**En qué sistema:** Windows, y Linux con X11 o Xwayland, donde se hicieron las imágenes de esta página. Linux llegó después de la descarga 0.3.0. macOS no tiene 3D.
+
+## 1. Un cubo
+
+```tanda title="cube.tanda" check
+needs window
+
+let w = gl_open("A cube", 800, 600);
+let mut angle = 0.0;
+while gl_is_open(w) && !gl_key_held(w, "escape") {
+  gl_clear(w, 0.06, 0.08, 0.14);
+  gl_camera(w, 0.0, 1.6, 4.5, 0.0, 0.0, 0.0, 60.0);
+  gl_cube(w, 0.0, 0.0, 0.0, angle * 0.7, angle, 0.0, 1.4, 0.95, 0.42, 0.22);
+  angle += gl_show(w) * 1.4;
+}
+```
+
+```sh
+tanda --seconds 0 --allow-window cube.tanda
+```
+
+<figure class="shot">
+  <Image src={cube} alt="Un cubo naranja girado, entre uno azul chico y uno verde chico, sobre un piso oscuro." />
+  <figcaption>`examples/game_3d_cube.tanda`, que a este le suma dos cubos y un piso.</figcaption>
+</figure>
+
+- **x va a la derecha, y para arriba, y z hacia vos.** Así que lo que está lejos tiene un z menor que cero.
+- **`gl_camera(w, px, py, pz, tx, ty, tz, fov)`**: dónde está el ojo, qué mira, y cuánto abarca, en grados.
+- **`gl_cube(w, x, y, z, rx, ry, rz, size, r, g, b)`**: lugar, giros en radianes, tamaño, y un color de 0.0 a 1.0.
+- **`gl_clear` empieza un cuadro** y `gl_show` lo termina. Lo que ponés entre los dos se ve una vez, así que en cada cuadro se pone todo de nuevo.
+
+## 2. Cualquier forma
+
+En 3D todo está hecho de triángulos. `gl_triangles` recibe una lista de puntas y una de colores, tres por triángulo:
+
+```tanda fragment
+gl_triangles(w,
+  [(-1.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.5, 0.0)],
+  [(1.0, 0.4, 0.2), (1.0, 0.8, 0.2), (0.3, 0.7, 1.0)]);
+```
+
+Entre las puntas, un color pasa de a poco al otro. Solo con eso ya sale un cielo: una pared grande y lejana, clara abajo y oscura arriba.
+
+Dá las puntas **en contra de las agujas del reloj**, vistas del lado que se va a mirar. Así el próximo paso sabe dónde está el frente.
+
+## 3. Luz
+
+Una forma sin luz es una mancha plana. Cuánto brilla un triángulo depende de a dónde mira: de frente al sol tiene todo su color, y de espaldas solo una parte. La dirección de un triángulo es el producto vectorial de dos de sus lados:
+
+```tanda fragment
+fn light(a: (Float, Float, Float), b: (Float, Float, Float), c: (Float, Float, Float)) -> Float {
+  let (ux, uy, uz) = (b.0 - a.0, b.1 - a.1, b.2 - a.2);
+  let (vx, vy, vz) = (c.0 - a.0, c.1 - a.1, c.2 - a.2);
+  let (nx, ny, nz) = (uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
+  let long = max((nx * nx + ny * ny + nz * nz).sqrt(), 0.000001);
+  0.5 + 0.5 * limit((nx * SUN.0 + ny * SUN.1 + nz * SUN.2) / long, 0.0, 1.0)
+}
+```
+
+Calculala **una vez por forma**, antes del bucle, y guardá los colores con las puntas.
+
+## 4. Lejos
+
+Lo que está lejos toma el color del cielo. Esta línea esconde dónde termina el mundo, y le da profundidad a la imagen:
+
+```tanda fragment
+mix(color, SKY, limit((distance - 30.0) / 115.0, 0.0, 1.0))
+```
+
+## Snow road
+
+<figure class="shot">
+  <Image src={road} alt="Un auto rojo con un paquete en el techo va por una ruta entre colinas nevadas hacia un sol bajo. Al costado hay un muñeco de nieve, y en el cielo un 9 hecho de cubos." />
+  <figcaption>El programa corriendo, en Linux con una placa de video por software.</figcaption>
+</figure>
+
+```sh
+tanda --seconds 0 --allow-window --allow-sound examples/games/snow_road.tanda
+```
+
+Izquierda y derecha manejan. Juntá los paquetes dorados, y alejate de lo demás. Qué vale la pena mirar:
+
+- **`Mesh`** es un registro con puntas y colores. `box`, `cone` y `joined` arman con él un auto, un árbol y un muñeco de nieve, y `draw` pone uno en algún lugar.
+- **La ruta no tiene fin, y nada de ella está guardado.** Lo que hay en el metro 4.000 se calcula del número 4.000 con `chance`, y da siempre lo mismo.
+- **`middle` y `height`** curvan la ruta con unos pocos `sin`. El auto, los árboles, las luces y la cámara les preguntan a ellos.
+- **¿Qué cosa estoy tocando?** Hay una cada 16 metros, así que el juego mira una y no todas.
+- **El puntaje está hecho de cubos**, porque así alcanza con `gl_cube`. Para letras está `gl_text`, más abajo.
+
+<Game name="snow_road" lang="es" />
+
+## Luz, niebla y texto
+
+<figure class="shot">
+  <Image src={flight} alt="Un avión rojo chico se inclina en una curva sobre una isla verde con árboles y montañas nevadas, delante de un aro dorado. Alrededor el mar, que se pierde en el cielo." />
+  <figcaption>Island flight: diez aros, sobre una isla que arma el mismo programa. El programa corriendo, en Linux con una placa de video por software.</figcaption>
+</figure>
+
+Esta parte es más nueva que la descarga 0.3.0. En Snow road el programa da cada triángulo de nuevo en cada cuadro, y calcula la luz y la niebla por su cuenta. Con mallas eso lo hace una vez, y del resto se ocupa el anfitrión:
+
+```tanda fragment
+let tree = gl_mesh(points, colors);
+gl_light(w, 0.5, 0.75, 0.42, 0.42);   // where the sun stands, and what is seen without it
+gl_fog(w, 130.0, 430.0);              // from here on, and gone there
+while gl_is_open(w) && !gl_key_pressed(w, "escape") {
+  gl_clear(w, 0.62, 0.8, 0.93);
+  gl_camera(w, x, y, z, tx, ty, tz, 62.0);
+  for (x, y, z, size) in trees { gl_draw(w, tree, x, y, z, 0.0, 0.0, 0.0, size); }
+  gl_text(w, 24.0, 18.0, 28.0, f"rings {done} / 10", "white");
+  gl_show(w);
+}
+```
+
+Snow road muestra unos mil triángulos de paisaje, e Island flight unos diez mil y cientos de árboles, en menos tiempo para el programa.
+
+```sh
+tanda --seconds 0 --allow-window --allow-sound examples/games/island_flight.tanda
+```
+
+<Game name="island_flight" lang="es" />
+
+## Llamar a OpenGL por tu cuenta
+
+Una ventana de `gl_open` tiene lo de arriba y nada más: ni texturas ni shaders. Quien los necesite puede llamar a la biblioteca del sistema con `extern`, como en C. Este programa declara una parte, y `tanda check` revisa los tipos:
+
+```tanda title="opengl.tanda" on="windows" check
+needs lib("opengl32")
+
+extern "opengl32" {
+  fn glClearColor(red: f32, green: f32, blue: f32, alpha: f32);
+  fn glClear(mask: u32);
+  fn glViewport(x: i32, y: i32, width: i32, height: i32);
+  fn glGetError() -> u32;
+}
+
+const GL_COLOR_BUFFER_BIT = 0x4000;
+
+fn clear_frame(width: Int, height: Int) {
+  glViewport(0, 0, width, height);
+  glClearColor(0.1, 0.2, 0.3, 1.0);
+  glClear(GL_COLOR_BUFFER_BIT);
+}
+```
+
+Es más trabajo de lo que parece. El contexto lo armás vos, en una hija de una ventana de `window(...)`, cuyo número da `w.handle()`. **Una declaración equivocada puede tirar abajo el programa**, y Tanda no lo puede atajar. [Aplicaciones para Windows y Linux](/es/desktop-apps/) dice cómo funciona `extern`.
+
+## Lo que el 3D no tiene
+
+Ni texturas, ni transparencia, ni sombras, ni bordes suaves, ni modelos desde archivos, ni mouse. [Tanda y Godot](/es/godot/) dice qué viene primero.

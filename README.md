@@ -5,7 +5,7 @@ A small typed language for programs that an AI agent writes, runs once and throw
 An agent that searches, reads, edits and tests through tools makes many calls, and reads every answer before the next one. In Tanda it writes one program for all of it.
 The program is checked before anything runs, files change all together or not at all, and it touches only what it declares and you allow.
 
-**Status: 0.2, early.** It works on the examples and tests of this repository, and no long use has tested it yet. Syntax, names and output can change until 1.0. Whether
+**Status: 0.3, early.** It works on the examples and tests of this repository, and no long use has tested it yet. Syntax, names and output can change until 1.0. Whether
 it saves tokens is [measured by a benchmark](bench/agents/README.md) that has no results yet, so nothing is claimed here.
 
 ## A program
@@ -61,7 +61,10 @@ sales.map(|s| s.amuont).sum()
 
 ## Install
 
-There are no binaries to download yet. With [Rust](https://rustup.rs) and a C compiler:
+[Release 0.3.0](https://github.com/nbuzzi/tanda/releases/tag/v0.3.0) has the desktop IDE for Windows x64 (installer and portable ZIP, with the command inside), the command alone for Windows x64 and Linux x64,
+the browser runtime, and `SHA256SUMS`. The Windows files are not signed. There is nothing to download for macOS. [How to install](https://tandalang.dev/install/).
+
+From the sources, with [Rust](https://rustup.rs) and a C compiler:
 
 ```sh
 git clone https://github.com/nbuzzi/tanda
@@ -76,6 +79,11 @@ tanda rename.tanda             # run it
 tanda undo                     # take back the last run that wrote files
 tanda build rename.tanda       # one file that runs without tanda, for Windows or Linux
 ```
+
+## Web APIs and pages
+
+`@get` and `@post` serve an API, `@page` and `@action` render pages on the server, and `@ws` keeps a WebSocket: [build a web API](https://tandalang.dev/web-api/), [pages from the server](https://tandalang.dev/ssr/)
+and [short examples](https://tandalang.dev/web/).
 
 ## Give it to an agent
 
@@ -92,7 +100,7 @@ else. A program that you allow, such as `git` or `python3`, is not limited by Ta
 ## When not to use it
 
 - For one command or one small edit. The normal tools of the agent are shorter.
-- For programs that have to live for years. There are no modules and no packages, and the language still changes.
+- For programs that have to live for years. There is no package registry, and the language still changes.
 - For heavy computing, and for files over 100 MB, which it refuses to read. It is an interpreter and keeps a file in memory.
 
 ## More

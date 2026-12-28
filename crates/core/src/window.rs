@@ -36,12 +36,12 @@ impl Word {
     pub fn of(builtin: &str) -> Option<(usize, Word)> {
         Some(match builtin {
             "tone" => (0, Word::Wave),
-            "window.held" | "window.pressed" | "gl_key_held" => (1, Word::Key),
+            "window.held" | "window.pressed" | "gl_key_held" | "gl_key_pressed" => (1, Word::Key),
             "window.clicked" | "window.dragging" => (1, Word::Button),
             "window.clear" => (1, Word::Color),
             "window.polygon" => (2, Word::Color),
             "window.circle" => (4, Word::Color),
-            "window.rect" | "window.text" => (5, Word::Color),
+            "window.rect" | "window.text" | "gl_text" => (5, Word::Color),
             "window.line" | "window.round_rect" => (6, Word::Color),
             _ => return None,
         })

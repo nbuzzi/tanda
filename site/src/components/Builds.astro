@@ -1,6 +1,6 @@
 ---
 // What one can make with Tanda: a real piece of each, and the parts that it needs with their states. All of it is in src/data/features.json:
-// `show` is a program of the gallery with what it printed, or a picture of src/assets/apps.
+// `show` is a program of the gallery with what it printed, or a picture of src/assets/apps or src/assets/games.
 import { Image } from "astro:assets";
 import { file } from "../sidebar.mjs";
 import { buildList } from "../lib/features.mjs";
@@ -11,8 +11,8 @@ import State from "./State.astro";
 const { lang } = Astro.props as { lang: "en" | "es" };
 const more = lang === "es" ? "Ver ejemplos" : "See examples";
 const printed = lang === "es" ? "salida" : "output";
-const pictures = import.meta.glob<{ default: ImageMetadata }>("../assets/apps/*.png", { eager: true });
-const items = buildList(lang).map((one) => ({ ...one, program: one.show.example && example(lang, one.show.example), picture: one.show.picture && pictures[`../assets/apps/${one.show.picture}.png`].default }));
+const pictures = import.meta.glob<{ default: ImageMetadata }>(["../assets/apps/*.png", "../assets/games/*.png"], { eager: true });
+const items = buildList(lang).map((one) => ({ ...one, program: one.show.example && example(lang, one.show.example), picture: one.show.picture && (pictures[`../assets/apps/${one.show.picture}.png`] ?? pictures[`../assets/games/${one.show.picture}.png`]).default }));
 ---
 
 <ul class="builds not-content" role="list">
