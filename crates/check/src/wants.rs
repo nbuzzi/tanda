@@ -99,7 +99,7 @@ fn simple(ty: &Type) -> bool {
     matches!(ty, Type::Int | Type::Float | Type::Str | Type::Bool | Type::Var(_) | Type::Never)
 }
 
-fn holds(want: Want, ty: &Type) -> bool {
+pub(crate) fn holds(want: Want, ty: &Type) -> bool {
     if matches!(ty, Type::Var(_) | Type::Never) {
         return true;
     }

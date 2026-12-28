@@ -217,12 +217,20 @@ impl<'e> Compiler<'e> {
         for route in &self.hir.routes {
             let func = self.func(route.func);
             self.out.protos[func as usize].owns = true;
+            let guards = route.guards.iter().map(|guard| self.func(*guard)).collect::<Vec<_>>();
+            for guard in &guards {
+                self.out.protos[*guard as usize].owns = true;
+            }
             self.out.routes.push(CompiledRoute {
                 method: route.method.clone(),
                 path: route.path.clone(),
                 func,
-                takes_request: route.takes_request,
+                params: route.params.clone(),
+                gives: route.gives,
                 wrap: route.wrap,
+                status: route.status,
+                title: route.title.clone(),
+                guards,
             });
         }
         while let Some((proto, job)) = self.queue.pop() {

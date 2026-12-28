@@ -1,0 +1,403 @@
+---
+title: Pages from the server (SSR)
+description: How a page is rendered on the server with Tanda, step by step, from the request to the click, and how to build a whole app with it, backend and frontend in one file.
+---
+import Features from "../../components/Features.astro";
+
+After this page you know what happens between a request and a page that reacts, and you can write an app whose backend and frontend are one Tanda program.
+
+SSR is short for server-side rendering: the server sends HTML that can be read at once, and the browser does not have to build it. React, Vue and Angular do it with a second program for the server, such as Next.js or Nuxt. In Tanda it is part of the language.
+
+<Features lang="en" only={["ssr", "server", "wasm"]} />
+
+## A render, step by step
+
+### 1. A request finds its function
+
+The browser asks for `/`. `web_serve` looks for the function with `@page("/")` and calls it. The routes were checked before the server began, as for [a web API](/web-api/).
+
+### 2. Components build a tree
+
+A component is a function that gives an `HtmlNode`. It calls others, and there is no template language: a list of rows is `tasks.map(task_row)`, and a condition is `if`.
+
+- `el(tag, attributes, children)` makes an element,
+- `text(value)` makes a text,
+- `fragment(children)` puts several together without an element around them.
+
+```tanda title="card.tanda"
+struct Task { id: Int, title: Str, done: Bool }
+
+@component
+fn task_row(task: Task) -> HtmlNode {
+  el("li", {:}, [
+    el("span", {:}, [text(task.title)]),
+    el("button", {"type": "button", "data-id": f"{task.id}"}, [
+      text(if task.done { "Undo" } else { "Done" }),
+    ]),
+  ])
+}
+
+render_html(task_row({id: 1, title: "Buy <fresh> bread", done: false}))
+```
+
+```text output
+<li><span>Buy &lt;fresh&gt; bread</span><button type="button" data-id="1">Done</button></li>
+```
+
+`@component` changes nothing when the program runs. It makes the checker insist that the function gives an `HtmlNode`.
+
+What comes back is not HTML yet. It is a tree, and a program can look at it:
+
+```tanda title="tree.tanda"
+let note = el("p", {"class": "note"}, [
+  text("Hi & bye"),
+  el("br", {:}, []),
+]);
+note.node.to_json_pretty()
+```
+
+```text output
+{
+  "t": "el",
+  "tag": "p",
+  "attrs": {
+    "class": "note"
+  },
+  "children": [
+    {
+      "t": "text",
+      "v": "Hi &amp; bye",
+      "escaped": true
+    },
+    {
+      "t": "el",
+      "tag": "br",
+      "attrs": {},
+      "children": []
+    }
+  ]
+}
+```
+
+### 3. The tree becomes text
+
+`render_html` goes through the tree once, from the outside to the inside, and writes. On the way it takes care that nothing from a visitor becomes part of the page:
+
+- `<`, `>`, `&` and quotes are escaped, in texts and in attributes. Above, `<fresh>` stayed a text.
+- A tag whose name is not a plain name stops with R001.
+- `br`, `img`, `input` and the others that have no end get none.
+
+`http_page(title, tree)` does this and puts the rest of a document around it: `<head>`, a small style for light and dark, and a script of some 60 lines. A function with `@page` that gives an `HtmlNode` gets the same, with the title of `@page("/", "Tasks")`.
+
+### 4. The browser shows it
+
+The answer is a whole page. It can be read before any script has run, and a search engine sees the same as a person.
+
+### 5. A click asks for a part
+
+`"on:click": "/tasks/toggle"` in the attributes becomes `data-tanda-action="/tasks/toggle"`. The script of the page waits for clicks on such elements, and for forms with `on:submit`. Then it
+
+1. sends a POST to that address, with a JSON of the `data-...` attributes of the button, or of the fields of the form,
+2. gets HTML from the function with `@action("/tasks/toggle")`. The JSON is its parameter, a struct, and the text `"1"` is an Int there when the struct says so,
+3. and puts it in the place of the closest element around it that has `data-tanda-island`. `data-tanda-target="#id"` names another place.
+
+Everything else on the page stays as it is. The same component renders the first page and each change, so there is one place that says how a task looks.
+
+### 6. There is nothing to hydrate
+
+React, Vue and Angular send the page and then the code of its components. The browser runs them again and connects them to the HTML that is there. That is hydration. Here the components stay on the server: the browser gets the HTML and the small script, whatever the size of the app. The price is that every change that depends on data is a request.
+
+## A whole app
+
+A list of tasks: a page, two actions and an API, over the same data and the same types. Copy it into `tasks.tanda`:
+
+```tanda title="tasks.tanda" listens
+needs listen, write("tasks.json")
+import web;
+
+struct Task { id: Int, title: Str, done: Bool }
+struct Picked { id: Int }
+struct Added { title: Str }
+
+// The data, for the pages and for the API
+
+fn load() -> [Task] {
+  if exists("tasks.json") { read("tasks.json").json() } else { [] }
+}
+
+fn keep(tasks: [Task]) {
+  write("tasks.json", tasks.to_json_pretty() + "\n");
+  save();
+}
+
+// What a person sees
+
+@component
+fn task_row(task: Task) -> HtmlNode {
+  el("li", {:}, [
+    el("span", {:}, [text(if task.done { f"✓ {task.title}" } else { task.title })]),
+    el("button", {"type": "button", "on:click": "/tasks/toggle", "data-id": f"{task.id}"}, [
+      text(if task.done { "Undo" } else { "Done" }),
+    ]),
+  ])
+}
+
+@component
+fn task_list(tasks: [Task]) -> HtmlNode {
+  let left = tasks.filter(|t| !t.done).len();
+  el("section", {"id": "tasks", "data-tanda-island": "tasks", "class": "card"}, [
+    el("h2", {:}, [text(f"{left} to do")]),
+    el("ul", {"class": "list"}, tasks.map(task_row)),
+    el("form", {"on:submit": "/tasks/add", "class": "row"}, [
+      el("input", {"type": "text", "name": "title", "aria-label": "New task"}, []),
+      el("button", {"type": "submit", "class": "primary"}, [text("Add")]),
+    ]),
+  ])
+}
+
+@page("/", "Tasks")
+fn home() -> HtmlNode {
+  el("main", {:}, [el("h1", {:}, [text("Tasks")]), task_list(load())])
+}
+
+// What a click does
+
+@action("/tasks/add")
+fn add(new: Added) -> HtmlNode {
+  let title = new.title.trim();
+  let mut tasks = load();
+  if !title.is_empty() {
+    tasks.push(Task { id: tasks.len() + 1, title, done: false });
+    keep(tasks);
+  }
+  task_list(tasks)
+}
+
+@action("/tasks/toggle")
+fn toggle(picked: Picked) -> HtmlNode {
+  let tasks = load().map(|t| if t.id == picked.id { Task { id: t.id, title: t.title, done: !t.done } } else { t });
+  keep(tasks);
+  task_list(tasks)
+}
+
+// The same data for other programs
+
+@get("/api/tasks")
+fn all_tasks() -> [Task] {
+  load()
+}
+
+web_serve(args().first().or("127.0.0.1:8080"))
+```
+
+```sh
+tanda tasks.tanda --allow-listen=8080 --seconds 0
+```
+
+Open `http://127.0.0.1:8080`. This is what goes over the line: first the page,
+
+```http ask
+GET /
+```
+
+```http answer
+HTTP/1.1 200 OK
+Content-Type: text/html; charset=utf-8
+
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">...
+```
+
+then, for a new task, only the part that changes,
+
+```http ask
+POST /tasks/add
+Content-Type: application/json
+
+{"title": "Buy bread"}
+```
+
+```http answer
+HTTP/1.1 200 OK
+Content-Type: text/html; charset=utf-8
+
+<section id="tasks" data-tanda-island="tasks" class="card"><h2>1 to do</h2><ul class="list"><li><span>Buy bread</span><button type="button" data-tanda-action="/tasks/toggle" data-tanda-event="click" data-id="1">Done</button></li></ul><form data-tanda-action="/tasks/add" data-tanda-event="submit" class="row" action="/tasks/add" method="post"><input type="text" name="title" aria-label="New task"><button type="submit" class="primary">Add</button></form></section>
+```
+
+and for a click on its button the same part again:
+
+```http ask
+POST /tasks/toggle
+Content-Type: application/json
+
+{"id": "1"}
+```
+
+```http answer
+HTTP/1.1 200 OK
+Content-Type: text/html; charset=utf-8
+
+<section id="tasks" data-tanda-island="tasks" class="card"><h2>0 to do</h2><ul class="list"><li><span>✓ Buy bread</span>...
+```
+
+A browser without JavaScript sends the form by itself. It gets no part of a page, which it could not put anywhere, but the way back to the page, and that shows the new task:
+
+```http ask
+POST /tasks/add
+Content-Type: application/x-www-form-urlencoded
+Referer: http://127.0.0.1:8080/
+
+title=Call+Leo
+```
+
+```http answer
+HTTP/1.1 303 See Other
+Location: /
+
+
+```
+
+Another program asks for the data:
+
+```http ask
+GET /api/tasks
+```
+
+```http answer
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+[{"id":1,"title":"Buy bread","done":true},{"id":2,"title":"Call Leo","done":false}]
+```
+
+What is backend here and what is frontend?
+
+| Part | Runs on | In this program |
+|---|---|---|
+| Data and rules | Server | `load`, `keep`, `Task` |
+| Components | Server | `task_row`, `task_list` |
+| Pages and actions | Server | `@page`, `@action` |
+| API for others | Server | `@get("/api/tasks")` |
+| Reacting to a click | Browser | The script that `http_page` adds |
+
+When it grows, put the components into `ui.tanda` and the data into `data.tanda`, and bring them with [`use`](/functions/).
+
+## Test a component
+
+A component is a function, so a test compares what it renders:
+
+```tanda title="list.tanda" test
+@component
+fn names(list: [Str]) -> HtmlNode {
+  if list.is_empty() { return el("p", {:}, [text("Nobody yet")]); }
+  el("ul", {:}, list.map(|name| el("li", {:}, [text(name)])))
+}
+
+test "a list has one row for each name" {
+  assert render_html(names(["Ana", "Leo"])) == "<ul><li>Ana</li><li>Leo</li></ul>";
+}
+
+test "an empty list says so" {
+  assert render_html(names([])).contains("Nobody yet");
+}
+```
+
+```text output
+2 passed, 0 failed
+```
+
+## A document of your own
+
+The page of `@page` has a `<head>` that is the same for all. For your own style or language, give the whole document: when a tree begins with `html`, nothing is put around it.
+
+```tanda title="own.tanda" listens
+needs listen
+import web;
+
+@get("/style.css")
+fn style() -> HttpResponse {
+  http_response(200, "h1 { color: teal; }", {"Content-Type": mime_type("style.css")})
+}
+
+fn document(title: Str, content: [HtmlNode]) -> HtmlNode {
+  el("html", {"lang": "es"}, [
+    el("head", {:}, [
+      el("title", {:}, [text(title)]),
+      el("link", {"rel": "stylesheet", "href": "/style.css"}, []),
+    ]),
+    el("body", {:}, content),
+  ])
+}
+
+@page("/")
+fn home() -> HtmlNode {
+  document("Hola", [el("h1", {:}, [text("Hola")])])
+}
+
+web_serve(args().first().or("127.0.0.1:8080"))
+```
+
+```http ask
+GET /
+```
+
+```http answer
+HTTP/1.1 200 OK
+Content-Type: text/html; charset=utf-8
+
+<!DOCTYPE html><html lang="es"><head><title>Hola</title><link rel="stylesheet" href="/style.css"></head><body><h1>Hola</h1><script>...
+```
+
+Only the script for `on:click` and `on:submit` is added, at the end of the `<body>`. `document` is a function as any other, so every page of an app can use it: that is a layout.
+
+## Components that run in the browser
+
+What has to react without asking the server, such as a counter or a filter while somebody types, can run in the browser. The same functions with `el` and `text` run there, as WebAssembly:
+
+```tanda title="counter.tanda"
+fn view(count: Int) -> HtmlNode {
+  el("div", {:}, [
+    el("strong", {:}, [text(f"{count}")]),
+    el("button", {"type": "button", "data-tanda-click": "more"}, [text("+1")]),
+  ])
+}
+
+fn more(count: Int) -> Int { count + 1 }
+
+render_html(view(more(0)))
+```
+
+```text output
+<div><strong>1</strong><button type="button" data-tanda-click="more">+1</button></div>
+```
+
+```sh
+tanda wasm counter.tanda -o out
+```
+
+The folder `out` has a page, the program and the language as WebAssembly. A click on `data-tanda-click="more"` calls `more` with the state, and `view` draws the new one. Two things to know:
+
+- After each change the whole part is written again. There is no comparison that only touches what changed, so a text field in it loses its cursor.
+- It does not take over a page that the server rendered. What runs in the browser starts there, in a place of its own.
+
+## Beside React, Vue and Angular
+
+| With Next.js, Nuxt or Angular | In Tanda today |
+|---|---|
+| JSX or templates | `el("p", {:}, [text("Hi")])`. Longer, and checked like the rest of the program |
+| Props | Parameters with types |
+| Server components, server actions | `@component`, `@action` |
+| Routes from folders | `@page("/orders/:id")` over a function |
+| State in the browser, hooks, signals | Missing on pages from the server. With `tanda wasm`, one value for each mounted part |
+| Hydration | Missing. A page has its small script, or a part that runs in the browser by itself |
+| Streaming, `Suspense` | Missing. A page is sent when all of it is ready |
+| Navigation without loading a page | Missing. A link loads the next page |
+| A layout for several pages | A function that takes the content: `fn layout(content: HtmlNode) -> HtmlNode` |
+| Bundler, `node_modules` | None. One command and your files |
+| Libraries of components | None |
+
+## What to know before you use it
+
+- **Without JavaScript only forms work.** A button with `on:click` does nothing then. For what has to work always, use a form with `on:submit`.
+- **An action does not know who asks.** There are no sessions. A form on another site that sends to yours is refused with 403, and everything else that matters needs a [guard](/web-api/#guards) of your own.
+- **Texts inside of `<style>` and `<script>` are escaped too**, which breaks them. Give them an address of their own, like `/style.css` above.
+- It answers one request after the other, as [every server in Tanda](/web-api/#what-to-know-before-you-use-it).

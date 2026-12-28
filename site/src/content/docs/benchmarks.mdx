@@ -1,14 +1,84 @@
 ---
 title: Benchmarks
-description: What is claimed about tokens, how fast programs run, how both are measured, and what has been measured so far.
+description: How fast programs in Tanda run and how much memory they take, beside other languages. Where it wins, where it loses and why. And what is not measured yet.
 ---
+import State from "../../components/State.astro";
 import Benchmarks from "../../components/Benchmarks.astro";
 import Speed from "../../components/Speed.astro";
+import Versus from "../../components/Versus.astro";
 
-After this page you know what has been measured about Tanda, how, and how to repeat it. There are two measurements, and they have nothing to do with each other:
+After this page you know how fast programs in Tanda run, where they are slower than others and why, and how to repeat the measurement.
 
-- [Tokens](#tokens): does an agent need fewer of them to finish its work?
-- [Speed](#speed): how long do programs take, and how much memory, next to Python, Node.js and Rust?
+- [Speed](#speed): **measured**, on one Linux machine and one with Windows. Tanda has an interpreter today, and an experiment with [native code](#native-code-on-windows).
+- [Tokens](#tokens): **not measured yet.** Whether an agent needs fewer of them is a claim, and the test for it is written.
+
+## Speed
+
+### On Linux, with the interpreter
+
+This is the Tanda that works today. Each line is a whole program, and the languages do the same work.
+
+<Versus lang="en" of="linux" />
+
+### Every program
+
+<Speed lang="en" of="linux" />
+
+### Native code, on Windows
+
+`tanda --native` turns a program into machine code before it runs. <State of="native" lang="en" /><When before="native">: it is not in the main version, so nobody can use it yet</When>. Beside the interpreter and the other languages:
+
+<Versus lang="en" of="windows" own="tanda-native" />
+
+Programs that calculate become much faster. Programs that make many small texts or lists become slower, and the list below says how much, and why.
+
+<details>
+<summary>Every program on Windows</summary>
+
+<Speed lang="en" of="windows" />
+
+</details>
+
+### How speed is measured
+
+The same 14 programs are written in Tanda, Python, Node.js and Rust: seven do work as agents do it, with files, CSV and JSON, and seven look at the language alone. Rust is there to show what the machine can do. The interpreter
+does not try to reach it.
+
+- A run is a whole process, from its start to its end. The start of the interpreter and the check of the program are part of the time.
+- Every program runs up to 10 times, in random order, after one run that does not count. When the time for all of it is not enough, the slowest ones run less often, at least 3 times. The number that counts is the median.
+- Every output, and every file that is written, has to be the same as that of Python. A program that fails or gives something else has no time, and the page says that it failed.
+- Memory is the most that a program had in use at one moment. Below about 2 MB it cannot be seen.
+- When the middle halves of the runs of two languages overlap, or the difference is below 5%, the page says “about the same” and names no winner. The Windows table has no such halves: there only the 5% count.
+- The table for Windows was made by hand, with the same programs: 10 runs of each in alternating order. It has no memory, and 8 of the 14 programs.
+- When other programs use more than 10% of the processors, the result is marked, and this page shows the mark.
+
+### What the speed does not show
+
+- **Equal work.** When Tanda writes files, it writes all or none, looks whether somebody else changed them, and keeps the old contents for `tanda undo`. The other programs only write. Node.js has no CSV reader, so its programs split at the commas, which
+  is less work.
+- **Long programs.** All of these take a few seconds at most. Node.js gets faster while it runs, and Tanda does not.
+- **Libraries.** Python with NumPy or pandas does some of this in native code. Network and databases are not measured.
+- **Your machine.** One machine and one system. On others the relations change, above all for starting programs and writing files.
+- **The cost for an agent.** An agent waits for the model far longer than for programs like these.
+
+### Measure the speed yourself
+
+<When closed>
+The source is not open to visitors yet, so today nobody outside can repeat it. The steps will stand here on the day that it is.
+</When>
+<When open>
+
+You need 64-bit Linux, Python 3.11 and Cargo. Node.js is measured when it is installed.
+
+```sh
+cargo build --release
+python3 bench/speed/run.py target/release/tanda    # measures, and writes results.json
+python3 bench/speed/report.py                      # shows it as tables
+```
+
+The programs and all the rules are in <Repo path="tree/main/bench/speed">`bench/speed`</Repo>. A better version of a program will be welcome, also when it makes Tanda look worse.
+
+</When>
 
 ## Tokens
 
@@ -49,7 +119,7 @@ In the tasks with * the normal tools should win. They are there because daily wo
 | Open notes | look | Code of others, names that look like notes |
 | Missing texts | look | Empty texts, texts that only the translation has |
 | Open routes | look | Marks in comments, before and after the route |
-| One rule * | look | |
+| One rule * | look | Nothing: the answer is in one small file |
 | One line * | edit | The same number elsewhere |
 | Next version * | edit | A dependency with the same version |
 | Rename a function | edit | Longer names, an event of the same name |
@@ -76,6 +146,11 @@ In the tasks with * the normal tools should win. They are there because daily wo
 
 ### Count the tokens yourself
 
+<When closed>
+The source is not open to visitors yet, so today nobody outside can repeat it. The steps will stand here on the day that it is.
+</When>
+<When open>
+
 You need Python 3.11, Git, the `tanda` binary and an agent that is signed in.
 
 ```sh
@@ -91,41 +166,6 @@ python3 bench/agents/report.py mine
 `--go` spends the quota or the money of your account. The plan says first how much it can be at most, and `--max-usd` limits each run.
 :::
 
-The tasks, their checks and the program that computes the interval are in [`bench/agents`](https://github.com/nbuzzi/tanda/tree/main/bench/agents). If you find a task that is unfair to either side, open an issue.
+The tasks, their checks and the program that computes the interval are in <Repo path="tree/main/bench/agents">`bench/agents`</Repo>.
 
-## Speed
-
-<Speed lang="en" />
-
-### How speed is measured
-
-The same 14 programs are written in Tanda, Python, Node.js and Rust: seven do work as agents do it, with files, CSV and JSON, and seven look at the language alone. Rust is there to show what the machine can do. Tanda is an interpreter
-and does not try to reach it.
-
-- A run is a whole process, from its start to its end. The start of the interpreter and the check of the program are part of the time.
-- Every program runs up to 10 times, in random order, after one run that does not count. When the time for all of it is not enough, the slowest ones run less often, at least 3 times. The number that counts is the median.
-- Every output, and every file that is written, has to be the same as that of Python. A program that fails or gives something else has no time, and the page says that it failed.
-- Memory is the most that a program had in use at one moment. Below about 2 MB it cannot be seen.
-- A comparison is unclear when the middle halves of the runs overlap. The page says so, and gives the ratio of the medians all the same.
-- When other programs use more than 10% of the processors, the result is marked, and this page shows the mark.
-
-### What the speed does not show
-
-- **Equal work.** When Tanda writes files, it writes all or none, looks whether somebody else changed them, and keeps the old contents for `tanda undo`. The other programs only write. Node.js has no CSV reader, so its programs split at the commas, which
-  is less work.
-- **Long programs.** All of these take a few seconds at most. Node.js gets faster while it runs, and Tanda does not.
-- **Libraries.** Python with NumPy or pandas does some of this in native code. Network and databases are not measured.
-- **Your machine.** One machine and one system. On others the relations change, above all for starting programs and writing files.
-- **The cost for an agent.** An agent waits for the model far longer than for programs like these.
-
-### Measure the speed yourself
-
-You need 64-bit Linux, Python 3.11 and Cargo. Node.js is measured when it is installed.
-
-```sh
-cargo build --release
-python3 bench/speed/run.py target/release/tanda    # measures, and writes results.json
-python3 bench/speed/report.py                      # shows it as tables
-```
-
-The programs and all the rules are in [`bench/speed`](https://github.com/nbuzzi/tanda/tree/main/bench/speed). A better version of a program is welcome, also when it makes Tanda look worse.
+</When>

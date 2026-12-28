@@ -6,6 +6,12 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 ## Unreleased
 
 - Pictures from PNG files: `picture(read_bytes("hero.png"))` makes an Image, and `img.size()` is its width and height. `w.sprite(image, part, place, flip)` draws a part of it in any size, so one file can hold all pictures of a game.
+- A handler of `@get`, `@post` and the others takes what it needs as parameters with types: `fn one(id: Int)` for `/orders/:id`, `page: Int = 1` for `?page=2`, and a struct for the body, as JSON or as a form. What does not fit is answered with 400, and the
+  handler is not called. It may give any value that JSON can hold, None is 404, and `@status(201)` sets the status. Handlers with `HttpRequest` and `HttpResponse` work as before.
+- `@guard("signed_in")` asks a function before a handler, for example whether the visitor may do this.
+- `@page("/", "Title")` has a title, and a page that begins with `el("html", ...)` decides about its whole document and still has actions.
+- A form with `on:submit` works without JavaScript, and a submit button with a name is sent with its form.
+- **Breaking:** an `@action` answers 403 when a browser sends the request from another site. For an address that others may use, write `@post`.
 
 ## 0.3.0
 
@@ -65,6 +71,7 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - `tanda undo` also takes back runs that moved or copied a file larger than 1 MB, and, after a crash, what a started program did to files of the run. A folder comes back with its rights.
 - Programs that were started also end when `tanda` is stopped twice or killed, as far as the system can do it. SPEC section 6 says how far.
 - After many `save()`, the output has one line for a file that was moved and changed in between.
+- A playground on the website, `/playground/`: the language runs in the browser, with files that are only in the page, plans, tests, repairs and a link that has the whole project. The complete programs of the documentation open there with "Try it".
 - `x.y += z` and `m[k] = v` keep to the limits for one text and one list, like `x += z` and `m.insert(k, v)`. Before, `loop { r.a += r.a }` took all memory.
 - A constant keeps to limits too: 256 levels, and a million values. Before, a chain of constants could hold Json data that ended the process, or keep the checker busy without end.
 - `--seconds` also ends one operation that takes long, such as `==` of large lists inside of lists, a sort of long texts, or work on Json data whose parts are shared, and loops in which everything fails. It holds for writing the value of the program too.
@@ -98,7 +105,6 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
 - `if Some(x) = f() { }` is repaired to `if let`. Before, the repair was `==`, which did not run.
 - A change of a list or map stays fast after `continue`, `break`, `?` or an error in a `try` left the arguments of a call. Before, each later change copied the whole list.
 - A long program whose types are found out late, such as thousands of lines `let f = |x| x + 1;` or a long body of a `for` over `[]`, is checked much faster. Before, twice as many lines took four times as long, and 8,000 of them took seconds.
-=======
 - Things that stay open are values: `Tcp`, `Listener` and `Udp`. A copy refers to the same thing, `close()` closes it, and the end of the run closes the rest. **Breaking:** these names are types now, so a `struct` or `enum` needs another name.
 - TCP and UDP: `connect("example.com:80")`, `listen("8080")` with `accept`, `read`, `read_line`, `write` and `wait`, and `udp()` and `listen_udp("8080")` with `send_to`, `receive` and `reply`. Reaching others takes `needs net`, as HTTP does. Waiting for
   others takes the new `needs listen("8080")` and the option `--allow-listen=8080`: only this computer can connect, and `0.0.0.0:8080` is for all. Section 5 of `SPEC.md` has the rest.
@@ -111,7 +117,6 @@ Until 1.0, a new middle number (0.3) may break programs, and a new last number (
   and the option `--allow-window`, and a game also `--seconds 0`. In `tanda test` a window has no screen, and takes the option too. Section 5 of `SPEC.md` has the rest. **Breaking:** `Window` and `Image` are types now, so a `struct` or `enum` needs another name.
 - Ctrl+C and the other ways to stop a run also stop the programs that it started, and say what stays. A second Ctrl+C ends at once. On Windows this holds for closing the console too. A call of the MCP server that is cancelled ends, also when it is in a loop.
 - For programs in Rust: `Limits::seconds` is an `Option`, where `None` is no limit, and `Host` has `going`, which a host can use to end a program. **Breaking:** write `seconds: Some(5)`.
-=======
 - Sound, on Windows and on Linux with PulseAudio or PipeWire: `sound(read_bytes("shot.wav"))` or, without a file, `tone("square", 660.0, 0.15)`, then `s.play(0.5)` or `s.play_loop(0.5)`, and `volume`, `side`, `stop`, `is_playing` and `finish` for what plays. Playing takes the new `needs sound` and the option
   `--allow-sound`. Without a device a program goes on, and in `tanda test` nothing is heard. Section 5 of `SPEC.md` has the rest. **Breaking:** `Sound` and `Playing` are types now, so a `struct` or `enum` needs another name.
 >>>>>>> origin/sound-language

@@ -1,0 +1,60 @@
+---
+// The parts of Tanda that have a state, from src/data/features.json, with what each one waits for.
+import { roadmap } from "../lib/features.mjs";
+const { lang, state } = Astro.props as { lang: "en" | "es"; state: "works" | "testing" | "planned" };
+const code = (text: string) => text.replace(/</g, "&lt;").replace(/`([^`]+)`/g, "<code>$1</code>");
+const { items } = roadmap(lang).find((part) => part.state === state)!;
+---
+
+<ul class:list={["not-content", state]} role="list">
+  {
+    items.map(({ name, text, after }) => (
+      <li>
+        <b>{name}</b>
+        <span set:html={code(text)} />
+        {after && <em>{after}</em>}
+      </li>
+    ))
+  }
+</ul>
+
+<style>
+  ul {
+    --sign: var(--other);
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(20rem, 100%), 1fr));
+    gap: 0 2rem;
+    margin-top: 1rem !important;
+    padding: 0;
+    list-style: none;
+  }
+  .works {
+    --sign: var(--ahead);
+  }
+  .testing {
+    --sign: var(--behind);
+  }
+  li {
+    margin: 0;
+    padding: 0.7rem 0 0.9rem;
+    border-top: 2px solid var(--sign);
+    line-height: 1.45;
+  }
+  .planned li {
+    border-top-style: dashed;
+  }
+  b {
+    display: block;
+    color: var(--ink-strong);
+    font-weight: 650;
+  }
+  em {
+    display: block;
+    color: var(--ink-soft);
+    font-size: 0.9375rem;
+    font-style: normal;
+  }
+  span :global(code) {
+    font-size: 0.9em;
+  }
+</style>

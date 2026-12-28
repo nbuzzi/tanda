@@ -1,0 +1,109 @@
+{
+  "about": "The programs of bench/speed in words. `en` has to be the text of run.py: when it changes there, tools/speed.mjs stops until the Spanish text is there too. `slow` says why the interpreter is behind another language that is not compiled, and `native` why native code is behind the interpreter. They are only shown where that is so.",
+  "start": {
+    "group": "work",
+    "en": "start and print one word",
+    "es": "iniciar y mostrar una palabra"
+  },
+  "log_count": {
+    "group": "work",
+    "en": "count the lines with ERROR in a log of 50,000 lines",
+    "es": "contar las líneas con ERROR en un log de 50 000 líneas"
+  },
+  "csv_group": {
+    "group": "work",
+    "en": "group a CSV of 200,000 rows by region: count, sum, revenue",
+    "es": "agrupar por región un CSV de 200 000 filas: cantidad, suma, ingresos",
+    "slow": {
+      "en": "Tanda reads the whole file, makes a typed record of every row and groups them after that. Python adds up row by row and keeps nothing, and Node.js only splits at the commas.",
+      "es": "Tanda lee el archivo entero, arma un registro con tipos por cada fila y recién después agrupa. Python suma fila por fila y no guarda nada, y Node.js solo corta en las comas."
+    }
+  },
+  "json_csv_join": {
+    "group": "work",
+    "en": "join 100,000 orders (CSV) with 20,000 customers (JSON)",
+    "es": "unir 100 000 pedidos (CSV) con 20 000 clientes (JSON)"
+  },
+  "rename_text": {
+    "group": "work",
+    "en": "replace a name in the 200 of 300 files that have it",
+    "es": "reemplazar un nombre en los 200 de 300 archivos que lo tienen"
+  },
+  "word_freq": {
+    "group": "work",
+    "en": "the 20 most frequent of 800,000 words",
+    "es": "las 20 más frecuentes de 800 000 palabras",
+    "slow": {
+      "en": "Python counts with `Counter`, which is written in C. In Tanda the loop that counts is part of the program, and the interpreter runs it step by step.",
+      "es": "Python cuenta con `Counter`, que está escrito en C. En Tanda el bucle que cuenta es parte del programa, y el intérprete lo ejecuta paso a paso."
+    }
+  },
+  "json_rewrite": {
+    "group": "work",
+    "en": "read a JSON file of 20 MB, change every record, write it",
+    "es": "leer un archivo JSON de 20 MB, cambiar cada registro y escribirlo",
+    "slow": {
+      "en": "Every record becomes a value without a known type, and that takes time and memory. When it writes, Tanda also counts the lines that changed and keeps what `tanda undo` needs.",
+      "es": "Cada registro se vuelve un valor sin tipo conocido, y eso lleva tiempo y memoria. Al escribir, además, Tanda cuenta las líneas que cambiaron y guarda lo que necesita `tanda undo`."
+    }
+  },
+  "fib": {
+    "group": "core",
+    "en": "fib(30) by recursion: 1.3 million calls",
+    "es": "fib(30) con recursión: 1,3 millones de llamadas",
+    "slow": {
+      "en": "Node.js turns a function that is called often into machine code while it runs. The interpreter of Tanda does not.",
+      "es": "Node.js convierte en código de máquina, mientras corre, una función que se llama mucho. El intérprete de Tanda no."
+    }
+  },
+  "int_loop": {
+    "group": "core",
+    "en": "5 million steps with whole numbers",
+    "es": "5 millones de pasos con números enteros"
+  },
+  "mandelbrot": {
+    "group": "core",
+    "en": "300 x 300 points with floats",
+    "es": "300 x 300 puntos con floats",
+    "slow": {
+      "en": "A loop with nothing but arithmetic is the best case for Node.js, which makes machine code of it while it runs.",
+      "es": "Un bucle con pura aritmética es el mejor caso para Node.js, que lo convierte en código de máquina mientras corre."
+    }
+  },
+  "nbody": {
+    "group": "core",
+    "en": "20,000 steps of 5 bodies: fields of records in a list",
+    "es": "20 000 pasos de 5 cuerpos: campos de registros en una lista",
+    "slow": {
+      "en": "The program changes fields of records inside a list, 6 for each pair. In Tanda each of these goes through the list again, while Python and Node.js hold on to the object.",
+      "es": "El programa cambia campos de registros que están en una lista, 6 por cada par. En Tanda cada cambio vuelve a pasar por la lista, mientras que Python y Node.js se quedan con el objeto en la mano."
+    }
+  },
+  "sort_ints": {
+    "group": "core",
+    "en": "make and sort 1 million whole numbers",
+    "es": "generar y ordenar 1 millón de enteros",
+    "native": {
+      "en": "The native runtime of this build asks the system for every block of memory, and gives it back one by one. An allocator of its own is being tested.",
+      "es": "El runtime nativo de esta versión le pide al sistema cada bloque de memoria y los devuelve de a uno. Un asignador propio está en prueba."
+    }
+  },
+  "map_keys": {
+    "group": "core",
+    "en": "put 1 million text keys in a map and find each one",
+    "es": "poner 1 millón de claves de texto en un mapa y buscar cada una",
+    "native": {
+      "en": "Two million short texts are made. The native runtime of this build asks the system for the memory of each one, and an allocator of its own is being tested.",
+      "es": "Se arman dos millones de textos cortos. El runtime nativo de esta versión le pide al sistema la memoria de cada uno, y un asignador propio está en prueba."
+    }
+  },
+  "join_text": {
+    "group": "core",
+    "en": "make 1 million short texts and join them",
+    "es": "generar 1 millón de textos cortos y unirlos",
+    "native": {
+      "en": "A million short texts are made. The native runtime of this build asks the system for the memory of each one, and an allocator of its own is being tested.",
+      "es": "Se arma un millón de textos cortos. El runtime nativo de esta versión le pide al sistema la memoria de cada uno, y un asignador propio está en prueba."
+    }
+  }
+}

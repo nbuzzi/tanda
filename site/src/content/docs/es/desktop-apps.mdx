@@ -1,0 +1,203 @@
+---
+title: Aplicaciones para Windows y Linux
+description: Lo que un programa de escritorio en Tanda puede hacer hoy llamando al sistema, y lo que todavía falta, desde ventanas propias hasta un solo .exe para repartir.
+---
+import { Image } from "astro:assets";
+import Features from "../../../components/Features.astro";
+import State from "../../../components/State.astro";
+import ask from "../../../assets/apps/ask.png";
+
+Después de esta página podés escribir un programa que usa las funciones de Windows o de Linux, y sabés qué partes de una aplicación de escritorio completa todavía faltan.
+
+<Features lang="es" only={["extern", "stay", "windows", "build", "sound"]} />
+
+En pocas palabras: **una herramienta que pregunta algo en una ventana del sistema ya funciona. Una aplicación con su propia ventana, todavía no.**
+
+## Preguntar en una ventana de Windows
+
+`extern` declara una función de una biblioteca del sistema, con los tipos de C. Este programa sube los precios, los muestra en un diálogo y escribe el archivo solo después de un sí:
+
+```csv title="prices.csv"
+name,price
+Desk lamp,12000
+Stool,21000
+```
+
+```tanda title="ask.tanda" on="windows" check gallery="ask-window"
+needs lib("user32"), write("prices.csv")
+
+extern "user32" {
+  fn MessageBoxW(owner: ptr, text: wstr, title: wstr, kind: u32) -> i32;
+}
+const YES_NO_QUESTION: Int = 36;
+const YES: Int = 6;
+
+struct Product { name: Str, price: Int }
+
+let old = read("prices.csv").csv::<Product>();
+let new = old.map(|p| {price: p.price * 110 / 100, ..p});
+let lines = new.map(|p| f"{p.name}: {p.price}").join("\n");
+let question = f"Save these prices?\n\n{lines}";
+if MessageBoxW(Ptr::NULL, question, "New prices", YES_NO_QUESTION) == YES {
+  write("prices.csv", new.csv());
+  "saved"
+} else {
+  "nothing was changed"
+}
+```
+
+```sh
+tanda --allow-lib=user32 ask.tanda
+```
+
+<figure class="shot">
+  <Image src={ask} alt="Un diálogo de Windows con el título New prices. Pregunta: Save these prices? Desk lamp: 13200, Stool: 23100. Dos botones, Yes y No." densities={[1]} />
+  <figcaption>El diálogo que abrió este programa, en una corrida real. Los números vienen del archivo.</figcaption>
+</figure>
+
+Después de un clic en Yes:
+
+```text
+saved
+~ prices.csv +2 -2
+```
+
+## Preguntarle algo al sistema
+
+De la misma forma se llega a todo lo que Windows puede decir. Este programa mira si el disco está casi lleno:
+
+```tanda title="room.tanda" on="windows" gallery="disk-windows"
+needs lib("kernel32")
+
+extern "kernel32" {
+  fn GetDiskFreeSpaceExW(
+    folder: wstr, mine: out bytes, all: out bytes, free: out bytes
+  ) -> i32;
+}
+
+let mut mine = "\0".repeat(8).bytes();
+let mut all = "\0".repeat(8).bytes();
+let mut free = "\0".repeat(8).bytes();
+if GetDiskFreeSpaceExW("C:\\", mine, all, free) == 0 {
+  fail("Windows does not say it");
+}
+
+let gigabytes = mine.int_le(0, 8) / 1_000_000_000;
+if gigabytes < 1 { "C: is nearly full" } else { "there is room on C:" }
+```
+
+```text output
+there is room on C:
+```
+
+La función escribe un número de 8 bytes en cada uno de los tres buffers, e `int_le` lo lee. En Linux la biblioteca tiene otro nombre y la función otra forma, y el resto es igual:
+
+```tanda title="room-linux.tanda" on="linux" gallery="disk-linux"
+needs lib("libc.so.6")
+
+extern "libc.so.6" {
+  fn statvfs(folder: cstr, answer: out bytes) -> i32;
+}
+
+let mut answer = "\0".repeat(256).bytes();
+if statvfs("/", answer) != 0 { fail("Linux does not say it"); }
+
+let gigabytes = answer.int_le(8, 8) * answer.int_le(32, 8) / 1_000_000_000;
+if gigabytes < 1 { "/ is nearly full" } else { "there is room on /" }
+```
+
+```text output
+there is room on /
+```
+
+:::caution[Una declaración equivocada puede tirar abajo el programa]
+Nadie puede comprobar que una declaración sea correcta, y una biblioteca permitida puede hacer todo lo que podés hacer vos. En [Bibliotecas del sistema](/es/programs-and-network/#bibliotecas-del-sistema) están los tipos y las reglas.
+:::
+
+Una biblioteca no puede llamar de vuelta a una función de tu programa. Por eso no se puede hacer una ventana entera solo con `extern`: Windows manda sus eventos de esa forma.
+
+## Un programa que queda abierto
+
+<When before="stay">
+<p><State of="stay" lang="es" />&ensp;No está en la versión principal. Este programa se ejecutó con la rama que lo tiene.</p>
+</When>
+
+Hasta ahora un programa tiene 60 segundos, y escribe sus archivos al final. Para una aplicación eso no sirve. Por eso `save()` escribe en el momento lo que cambió hasta ahí, `wait` no hace nada por un rato, y con `--seconds 0` no hay límite de tiempo:
+
+```tanda title="watch.tanda" branch="save-and-stay"
+needs write("log.txt")
+
+for n in 1..=3 {
+  append("log.txt", f"check {n}: all well\n");
+  save();
+  wait(0.2);
+}
+read("log.txt").lines().len()
+```
+
+```text output
+3
++ log.txt +3
+```
+
+Si alguien lo detiene con Ctrl+C, lo que se guardó queda, y lo que no, se vuelve atrás. Nunca queda un archivo escrito por la mitad.
+
+## Un solo archivo para repartir
+
+<When before="build">
+<p><State of="build" lang="es" />&ensp;No está en la versión principal. Estas líneas se ejecutaron con la rama que lo tiene.</p>
+</When>
+
+`tanda build` arma un programa que arranca donde nadie instaló Tanda:
+
+```sh
+tanda build ask.tanda -o Prices --allow-lib=user32 \
+  --no-console --name "New prices" --app-version 1.0.0
+```
+
+```text
+Prices.exe: 9271808 bytes, for windows-x64
+```
+
+Lo que puede hacer queda fijo cuando se arma. Cualquiera se lo puede preguntar al archivo, sin ejecutar el programa:
+
+```sh
+Prices.exe --tanda-needs
+```
+
+```text
+New prices 1.0.0, made with tanda 0.2.0
+project folder: the one in which it is started
+read: the project folder
+write: prices.csv
+exec: nothing
+net: nothing
+env: nothing
+lib: user32
+seconds: 60
+steps: no limit
+A library can do everything that you can.
+```
+
+- Para Windows lleva un ícono, un nombre y una versión. Para Linux arma un archivo sin extensión.
+- Tiene todo Tanda adentro, así que pesa unos 9 MB, por corto que sea el programa.
+- No está firmado, así que Windows puede advertirle a quien lo descargue.
+- Esto limita errores y no es una protección: quien tiene el archivo puede leer el programa que hay adentro, y cambiarlo.
+
+## Una ventana propia
+
+<When before="windows">
+<p><State of="windows" lang="es" />&ensp;Todavía ningún programa la puede usar.</p>
+</When>
+
+La parte que abre ventanas en Windows y en Linux está escrita, con teclado, mouse, texto, formas e imágenes en 2D. Usa el sistema directamente, así que no hay que instalar nada y una aplicación no lleva un navegador adentro. Lo que falta antes de que puedas escribir un programa así:
+
+- Tiene que funcionar en pantallas reales de los dos sistemas.
+- El lenguaje tiene que recibir sus funciones: abrir, dibujar, preguntar por teclas, mostrar.
+- No hay botones, campos ni listas. Al principio, un programa dibuja todo él mismo.
+
+Va a haber un ejemplo acá en cuanto uno funcione, y no antes. La [hoja de ruta](/es/roadmap/) tiene el orden, y [Juegos](/es/games/) sigue con el dibujo.
+
+## Qué usar hasta entonces
+
+Para una aplicación que alguien necesita pronto, con menús, formularios y tablas, usá C# en Windows, o una página web en una ventana, como Tauri. La [comparación](/es/compare/) dice más. Tanda es una buena opción para la herramienta que va al lado: la que lee los datos, pregunta una vez y cambia todos los archivos o ninguno.

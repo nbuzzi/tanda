@@ -1,0 +1,39 @@
+---
+// Light or dark with one touch, where the header has no room for the menu. The menu does the work, so both always say the same.
+const { label } = Astro.props;
+---
+
+<theme-button hidden>
+  <button type="button" aria-label={label} title={label}>
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18Z" fill="currentColor"></path><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"></circle></svg>
+  </button>
+</theme-button>
+
+<script>
+  class ThemeButton extends HTMLElement {
+    connectedCallback() {
+      this.hidden = false;
+      this.querySelector("button")!.addEventListener("click", () => {
+        const menu = document.querySelector<HTMLSelectElement>("starlight-theme-select select");
+        if (!menu) return;
+        menu.value = document.documentElement.dataset.theme === "light" ? "dark" : "light";
+        menu.dispatchEvent(new Event("change"));
+      });
+    }
+  }
+  customElements.define("theme-button", ThemeButton);
+</script>
+
+<style>
+  button {
+    display: grid;
+    place-items: center;
+    width: 2.5rem;
+    height: 2.5rem;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--ink-strong);
+    cursor: pointer;
+  }
+</style>

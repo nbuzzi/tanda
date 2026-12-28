@@ -6,10 +6,10 @@ use std::fmt::Write;
 use std::mem::{forget, replace, take};
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::Arc;
-use std::time::Instant;
 use tanda_core::ast::BinOp;
 use tanda_core::builtins::{self, Cost};
-use tanda_core::{clock, Host, Value};
+use tanda_core::clock::{self, Instant};
+use tanda_core::{Host, Value};
 use tanda_std::Lib;
 
 /// Steps between two looks at the clock. SPEC.md, section 7, says what a step is. The count depends only on the program and its data,

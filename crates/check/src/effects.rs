@@ -252,6 +252,7 @@ impl Cx<'_> {
         // Route handlers are invoked dynamically by web_serve.
         for route in routes {
             open.push(route.func);
+            open.extend(&route.guards);
         }
         while let Some(index) = open.pop() {
             if seen.insert(index) {

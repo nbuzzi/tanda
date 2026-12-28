@@ -1,0 +1,134 @@
+---
+title: VS Code
+description: "Step-by-step guide to integrating Tanda in VS Code: install tanda and the extension, verify diagnostics and CodeLenses, configure permissions, tasks, DAP status and MCP."
+---
+import State from "../../components/State.astro";
+
+After this page you know how to set up Tanda in VS Code, verify every editor feature, configure workspace permissions and tasks, connect MCP for AI agents, and use `tanda lsp` in other editors.
+
+<When before="vscode">
+<p><State of="vscode" lang="en" />&ensp;It is not in the marketplace yet, and requires the `tanda` CLI with `tanda lsp` (from the release branch).</p>
+</When>
+
+The extension uses the same language server as the [IDE](/ide/), so both show the same diagnostics, types and quick fixes.
+
+<When closed>
+
+## 1. Install `tanda`
+
+The `tanda` command and the VS Code extension are not available to download yet. Once the repository opens, install `tanda` via **Tanda IDE** (see [IDE](/ide/) and [Install](/install/)) or build it from source, then verify `tanda --version` and `tanda lsp`.
+
+</When>
+<When open>
+
+## 1. Install `tanda`
+
+Install the `tanda` command from [GitHub Releases (`v0.3.0`)](https://github.com/nbuzzi/tanda/releases/tag/v0.3.0) or build from source:
+
+- **Tanda IDE installer (Windows x64, bundles `tanda` and `tanda.wasm`):** [tanda-ide-0.3.0-windows-x64-setup.exe](https://github.com/nbuzzi/tanda/releases/download/v0.3.0/tanda-ide-0.3.0-windows-x64-setup.exe)
+- **Tanda IDE portable (Windows x64, bundles `tanda` and `tanda.wasm`):** [tanda-ide-0.3.0-windows-x64-portable.zip](https://github.com/nbuzzi/tanda/releases/download/v0.3.0/tanda-ide-0.3.0-windows-x64-portable.zip)
+- **Standalone `tanda` CLI (Windows x64):** [tanda-0.3.0-windows-x64.exe](https://github.com/nbuzzi/tanda/releases/download/v0.3.0/tanda-0.3.0-windows-x64.exe)
+- **Standalone `tanda` CLI (Linux x64):** [tanda-0.3.0-linux-x64](https://github.com/nbuzzi/tanda/releases/download/v0.3.0/tanda-0.3.0-linux-x64)
+- **Browser WebAssembly runtime:** [tanda-0.3.0.wasm](https://github.com/nbuzzi/tanda/releases/download/v0.3.0/tanda-0.3.0.wasm)
+- **Checksums:** [SHA256SUMS](https://github.com/nbuzzi/tanda/releases/download/v0.3.0/SHA256SUMS)
+- **macOS / Linux desktop IDE:** build from source with Rust (`cargo install --locked --path crates/cli`). Linux IDE `.AppImage` / `.deb` packages are source / upcoming release.
+
+Verify that `tanda` is on your `PATH` and includes the language server:
+
+```sh
+tanda --version
+tanda lsp
+```
+
+Press `Ctrl+C` to stop `tanda lsp` after confirming it starts cleanly (it speaks LSP over standard input and output). If `tanda` is not on your `PATH`, set `"tanda.path"` in your VS Code **user** settings (for security, a folder cannot override `tanda.path`).
+
+</When>
+
+## 2. Install the extension
+
+Once published, install **Tanda** directly from the VS Code Marketplace.
+
+Until then, install a local `.vsix` package:
+
+```sh
+code --install-extension tanda-*.vsix
+```
+
+Or build the package from the repository:
+
+```sh
+cd editors/vscode
+npm ci
+npm test
+npm run package
+code --install-extension tanda-*.vsix
+```
+
+With VS Code set to Spanish, the extension's commands, buttons and settings appear in Spanish. Program diagnostics stay in English.
+
+## 3. Verify features
+
+Open a trusted folder containing a `.tanda` file and check:
+
+| Feature | What to verify |
+|---|---|
+| **Diagnostics & quick fixes** | Mistakes appear as you type, with one-click repairs behind the light bulb |
+| **Type-aware editing** | Autocomplete, signature help, hover docs, inlay type hints in gray, and formatting |
+| **Navigation** | Go to definition, find references, rename symbol, outline, folding, and semantic colors |
+| **CodeLenses** | **Run** and **Show plan** above a program; **Run test** above each test |
+| **Tests** | All tests listed in the Testing view, with failing lines marked |
+| **Undo** | Command Palette → **Tanda: Undo the Last Run** (`tanda.undo`) |
+
+## 4. Workspace permissions and tasks
+
+A run receives the project folder and nothing else, as in a terminal. The terminal displays the full command with its flags. Grant extra access in `.vscode/settings.json`:
+
+| Setting | Allows |
+|---|---|
+| `tanda.permissions.exec` | starting programs, such as `git` |
+| `tanda.permissions.net` | reaching hosts, such as `api.github.com` |
+| `tanda.permissions.env` | reading environment variables |
+| `tanda.permissions.read`, `tanda.permissions.write` | additional folders |
+| `tanda.permissions.readOnly` | disabling all writes |
+
+Example `.vscode/settings.json` for a project that calls an API and runs Git:
+
+```json
+{
+  "tanda.permissions.net": ["api.github.com"],
+  "tanda.permissions.exec": ["git"]
+}
+```
+
+**Trust rules:** permission settings in a folder only apply after you trust that folder. In an untrusted folder, nothing is executed—you get syntax highlighting and snippets only.
+
+### Tasks
+
+Define reusable `tanda` tasks (`run`, `plan`, `check`, or `test`) in `.vscode/tasks.json`, with errors reported in the Problems panel:
+
+```json
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "report",
+      "type": "tanda",
+      "command": "run",
+      "file": "tools/report.tanda"
+    }
+  ]
+}
+```
+
+## 5. Debugging (`tanda dap`)
+
+Tanda exposes a Debug Adapter Protocol server (`tanda dap`) for breakpoints, step over/in/out, call stack, local variables, and pending-file diff inspection while paused. See `editors/DEBUGGER.md` and the latest release notes before configuring a `launch.json` entry.
+
+## 6. MCP for AI agents and other editors
+
+- **AI agents in VS Code:** the extension registers the [MCP server](/mcp/) (`tanda mcp`) per open trusted folder, inheriting the same `tanda.permissions.*` settings so agents cannot exceed what you allowed.
+- **Other editors (Neovim, Helix, Zed, Emacs):** configure your editor's built-in LSP client to launch `tanda lsp` over stdio for `*.tanda` files. It uses the exact same protocol and checker as VS Code and Tanda IDE.
+
+## What it does not have yet
+
+- **Marketplace listing.** The extension is tested locally against a real VS Code instance and can be installed from a local `.vsix`.
