@@ -6,6 +6,8 @@
 //! depth-buffered triangles, swaps buffers, and reports `glGetError()`.
 #![allow(non_snake_case, non_camel_case_types)]
 use crate::gl::{Frame, Mat4};
+use crate::input::Button;
+use crate::pointer::{middle, Pointer};
 use crate::{Error, Key};
 use std::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void, CStr, CString};
 use std::mem::{size_of, zeroed};
@@ -28,16 +30,26 @@ const CW_COLORMAP: c_ulong = 1 << 13;
 
 const KEY_PRESS_MASK: c_long = 1 << 0;
 const KEY_RELEASE_MASK: c_long = 1 << 1;
+const BUTTON_PRESS_MASK: c_long = 1 << 2;
+const BUTTON_RELEASE_MASK: c_long = 1 << 3;
+const POINTER_MOTION_MASK: c_long = 1 << 6;
+const MOUSE_MASK: c_long = BUTTON_PRESS_MASK | BUTTON_RELEASE_MASK | POINTER_MOTION_MASK;
 const EXPOSURE_MASK: c_long = 1 << 15;
 const STRUCTURE_NOTIFY_MASK: c_long = 1 << 17;
 const FOCUS_CHANGE_MASK: c_long = 1 << 21;
 
 const KEY_PRESS: c_int = 2;
 const KEY_RELEASE: c_int = 3;
+const BUTTON_PRESS: c_int = 4;
+const BUTTON_RELEASE: c_int = 5;
+const MOTION_NOTIFY: c_int = 6;
+const FOCUS_IN: c_int = 9;
 const FOCUS_OUT: c_int = 10;
 const DESTROY_NOTIFY: c_int = 17;
 const CONFIGURE_NOTIFY: c_int = 22;
 const CLIENT_MESSAGE: c_int = 33;
+
+const GRAB_MODE_ASYNC: c_int = 1;
 
 // GLX constants (<GL/glx.h>).
 const GLX_RGBA: c_int = 4;
@@ -65,6 +77,8 @@ type GLXContext = *mut c_void;
 type Window = c_ulong;
 type Drawable = c_ulong;
 type Colormap = c_ulong;
+type Pixmap = c_ulong;
+type Cursor = c_ulong;
 type Atom = c_ulong;
 type VisualID = c_ulong;
 type Bool = c_int;
@@ -106,6 +120,7 @@ struct XSetWindowAttributes {
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct XKeyEvent {
+    // XButtonEvent and XMotionEvent are the same up to `state`. Then comes the button in place of the key.
     kind: c_int,
     serial: c_ulong,
     send_event: Bool,
@@ -152,6 +167,17 @@ struct XClientMessageEvent {
     message_type: Atom,
     format: c_int,
     data: [c_long; 5],
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct XColor {
+    pixel: c_ulong,
+    red: u16,
+    green: u16,
+    blue: u16,
+    flags: c_char,
+    pad: c_char,
 }
 
 #[repr(C)]
@@ -238,6 +264,13 @@ c_fns!(X11Api {
     XInternAtom(*mut Display, *const c_char, Bool) -> Atom;
     XSetWMProtocols(*mut Display, Window, *mut Atom, c_int) -> Status;
     XPending(*mut Display) -> c_int;
+    XGrabPointer(*mut Display, Window, Bool, c_uint, c_int, c_int, Window, Cursor, c_ulong) -> c_int;
+    XUngrabPointer(*mut Display, c_ulong) -> c_int;
+    XWarpPointer(*mut Display, Window, Window, c_int, c_int, c_uint, c_uint, c_int, c_int) -> c_int;
+    XCreateBitmapFromData(*mut Display, Drawable, *const c_char, c_uint, c_uint) -> Pixmap;
+    XCreatePixmapCursor(*mut Display, Pixmap, Pixmap, *mut XColor, *mut XColor, c_uint, c_uint) -> Cursor;
+    XFreePixmap(*mut Display, Pixmap) -> c_int;
+    XFreeCursor(*mut Display, Cursor) -> c_int;
     XNextEvent(*mut Display, *mut XEvent) -> c_int;
     XFlush(*mut Display) -> c_int;
     XFree(*mut c_void) -> c_int;
@@ -310,6 +343,21 @@ struct Shared {
     keys: Mutex<u128>,
     /// What went down since the last frame, also when it is up again
     pressed: Mutex<u128>,
+    pointer: Mutex<Pointer>,
+    /// The program wants the mouse held in the window.
+    look: AtomicBool,
+    /// The window has the keyboard.
+    focused: AtomicBool,
+}
+
+impl Shared {
+    fn pointer(&self) -> std::sync::MutexGuard<'_, Pointer> {
+        self.pointer.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn middle(&self) -> (f32, f32) {
+        middle(self.width.load(Relaxed), self.height.load(Relaxed))
+    }
 }
 
 enum Command {
@@ -336,6 +384,9 @@ impl GlBackend {
             height: AtomicU32::new(height),
             keys: Mutex::new(0),
             pressed: Mutex::new(0),
+            pointer: Mutex::new(Pointer::default()),
+            look: AtomicBool::new(false),
+            focused: AtomicBool::new(true),
         });
         let (tx, rx) = mpsc::channel();
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
@@ -365,6 +416,16 @@ impl GlBackend {
     /// The keys that went down since this was asked the last time
     pub fn take_pressed(&self) -> u128 {
         std::mem::take(&mut *self.shared.pressed.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// What the mouse did since this was asked the last time
+    pub fn take_pointer(&self) -> Pointer {
+        self.shared.pointer().take()
+    }
+
+    /// Holds the mouse in the window, where nobody sees it, or lets it go
+    pub fn look(&self, on: bool) {
+        self.shared.look.store(on, Relaxed);
     }
 
     pub fn present(&mut self, frame: Frame) -> Result<u32, Error> {
@@ -405,6 +466,54 @@ struct GlxHandles {
     wm_delete: Atom,
 }
 
+/// Holds the mouse in the window while the program wants it and the window has the keyboard.
+struct Hold {
+    unseen: Cursor,
+    on: bool,
+}
+
+impl Hold {
+    /// SAFETY: called only on the thread that owns `handles`.
+    unsafe fn new(api: &Apis, handles: &GlxHandles) -> Hold {
+        let nothing = [0 as c_char];
+        let dot = (api.x11.XCreateBitmapFromData)(handles.display, handles.window, nothing.as_ptr(), 1, 1);
+        let (mut front, mut back) = (XColor::default(), XColor::default());
+        let unseen = (api.x11.XCreatePixmapCursor)(handles.display, dot, dot, &mut front, &mut back, 0, 0);
+        (api.x11.XFreePixmap)(handles.display, dot);
+        Hold { unseen, on: false }
+    }
+
+    /// SAFETY: as `new`.
+    unsafe fn follow(&mut self, api: &Apis, handles: &GlxHandles, shared: &Shared) {
+        let wanted = shared.look.load(Relaxed) && shared.focused.load(Relaxed);
+        if wanted == self.on {
+            return;
+        }
+        if wanted {
+            // It is refused while another program holds the mouse, or before the window is seen. Then the next round tries again.
+            let window = handles.window;
+            let way = GRAB_MODE_ASYNC;
+            if (api.x11.XGrabPointer)(handles.display, window, 1, MOUSE_MASK as c_uint, way, way, window, self.unseen, 0) != 0 {
+                return;
+            }
+            self.on = true;
+            // From here to the middle is no movement.
+            let middle = shared.middle();
+            shared.pointer().at = middle;
+            self.back(api, handles, middle);
+        } else {
+            self.on = false;
+            (api.x11.XUngrabPointer)(handles.display, 0);
+        }
+        (api.x11.XFlush)(handles.display);
+    }
+
+    /// Puts the mouse into the middle. SAFETY: as `new`.
+    unsafe fn back(&self, api: &Apis, handles: &GlxHandles, middle: (f32, f32)) {
+        (api.x11.XWarpPointer)(handles.display, 0, handles.window, 0, 0, 0, 0, middle.0 as c_int, middle.1 as c_int);
+    }
+}
+
 fn glx_thread(
     api: &'static Apis,
     shared: Arc<Shared>,
@@ -430,7 +539,10 @@ fn glx_thread(
         (api.gl.glEnable)(GL_DEPTH_TEST);
         (api.gl.glDepthFunc)(GL_LEQUAL);
         let mut ev: XEvent = zeroed();
+        let mut hold = Hold::new(api, &handles);
         while shared.open.load(Relaxed) {
+            hold.follow(api, &handles, &shared);
+            let mut far = false;
             while (api.x11.XPending)(handles.display) > 0 {
                 (api.x11.XNextEvent)(handles.display, &mut ev);
                 match ev.kind {
@@ -450,7 +562,26 @@ fn glx_thread(
                             }
                         }
                     }
+                    MOTION_NOTIFY => {
+                        let middle = hold.on.then(|| shared.middle());
+                        far = shared.pointer().go(ev.key.x as f32, ev.key.y as f32, middle);
+                    }
+                    BUTTON_PRESS | BUTTON_RELEASE => {
+                        // The others are the wheel.
+                        let button = match ev.key.keycode {
+                            1 => Some(Button::Left),
+                            2 => Some(Button::Middle),
+                            3 => Some(Button::Right),
+                            _ => None,
+                        };
+                        if let Some(button) = button {
+                            shared.pointer().button(button, ev.kind == BUTTON_PRESS);
+                        }
+                    }
+                    FOCUS_IN => shared.focused.store(true, Relaxed),
                     FOCUS_OUT => {
+                        shared.focused.store(false, Relaxed);
+                        shared.pointer().let_go();
                         *shared.keys.lock().unwrap_or_else(PoisonError::into_inner) = 0;
                     }
                     CONFIGURE_NOTIFY => {
@@ -470,6 +601,10 @@ fn glx_thread(
             }
             if !shared.open.load(Relaxed) {
                 break;
+            }
+            if far && hold.on {
+                hold.back(api, &handles, shared.middle());
+                (api.x11.XFlush)(handles.display);
             }
             match rx.recv_timeout(Duration::from_millis(4)) {
                 Ok(Command::Present(frame, ack)) => {
@@ -512,6 +647,7 @@ fn glx_thread(
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
         }
+        (api.x11.XFreeCursor)(handles.display, hold.unseen);
         (api.gl.glXMakeCurrent)(handles.display, 0, null_mut());
         (api.gl.glXDestroyContext)(handles.display, handles.context);
         (api.x11.XDestroyWindow)(handles.display, handles.window);
@@ -566,7 +702,7 @@ unsafe fn create_glx_window(api: &'static Apis, title: &str, width: u32, height:
     let colormap = (api.x11.XCreateColormap)(display, root, visual, ALLOC_NONE);
     let mut swa: XSetWindowAttributes = zeroed();
     swa.colormap = colormap;
-    swa.event_mask = KEY_PRESS_MASK | KEY_RELEASE_MASK | EXPOSURE_MASK | STRUCTURE_NOTIFY_MASK | FOCUS_CHANGE_MASK;
+    swa.event_mask = KEY_PRESS_MASK | KEY_RELEASE_MASK | MOUSE_MASK | EXPOSURE_MASK | STRUCTURE_NOTIFY_MASK | FOCUS_CHANGE_MASK;
     let window = (api.x11.XCreateWindow)(
         display,
         root,
