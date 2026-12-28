@@ -4,7 +4,6 @@ description: Cómo se hace un juego 2D en Tanda, paso a paso, del bucle a los ch
 ---
 import { Image } from "astro:assets";
 import Game from "../../../components/Game.astro";
-import State from "../../../components/State.astro";
 import meteors from "../../../assets/games/meteors.png";
 import lanterns from "../../../assets/games/lanterns.png";
 
@@ -136,7 +135,14 @@ while w.is_open() {
 
 Hacé una imagen **una vez, antes del bucle**, y dibujala cuantas veces quieras. Para una figura que mira a la izquierda, hacé una segunda con cada fila dada vuelta con `rev()`.
 
-Un archivo PNG, y `w.sprite` para una parte de él en cualquier tamaño <State of="sprites" lang="es" brackets />.
+**Desde un archivo PNG** es más corto, y `w.sprite` dibuja una parte de él en cualquier tamaño. Así un solo archivo tiene todos los pasos de una figura, y el tiempo elige uno. Para leerlo hace falta `needs read("hero.png")`. Es más nuevo que la descarga 0.3.0.
+
+```tanda fragment
+let sheet = picture(read_bytes("hero.png"));
+// One picture of 16 x 16 out of the sheet, four times as big. The last value turns it around.
+let step = (time * 8.0).floor() % 4;
+w.sprite(sheet, (step * 16, 0, 16, 16), (x, y, 64, 64), looks_left);
+```
 
 ## 5. Un nivel que cualquiera puede dibujar
 

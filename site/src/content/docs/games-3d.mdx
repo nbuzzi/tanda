@@ -4,14 +4,13 @@ description: 3D in Tanda with OpenGL, step by step, from a cube to a landscape w
 ---
 import { Image } from "astro:assets";
 import Game from "../../components/Game.astro";
-import State from "../../components/State.astro";
 import cube from "../../assets/games/cube.png";
 import road from "../../assets/games/snow-road.png";
 import flight from "../../assets/games/island-flight.png";
 
 After this page you can put shapes into a space, look at them with a camera, and give them light. You know the loop of a game already: if not, read [Games in 2D](/games-2d/) first.
 
-**On which system:** Windows today. On Linux <State of="glx" lang="en" />, and the pictures of this page were made there. macOS has no 3D.
+**On which system:** Windows, and Linux with X11 or Xwayland, where the pictures of this page were made. Linux came after the download 0.3.0. macOS has no 3D.
 
 ## 1. A cube
 
@@ -97,7 +96,7 @@ Left and right steer. Collect the golden parcels, and stay away from the rest. W
 - **The road has no end, and nothing of it is stored.** What stands at meter 4,000 is worked out from the number 4,000 with `chance`, and always gives the same.
 - **`middle` and `height`** bend the road with a few `sin`. The car, the trees, the lamps and the camera all ask them.
 - **Which thing do I touch?** There is one every 16 meters, so the game looks at one and not at all of them.
-- **The score is made of cubes**, because 3D has no text yet. That is one of the things that come next.
+- **The score is made of cubes**, because it needs nothing but `gl_cube`. For letters there is `gl_text`, below.
 
 <Game name="snow_road" lang="en" />
 
@@ -108,7 +107,7 @@ Left and right steer. Collect the golden parcels, and stay away from the rest. W
   <figcaption>Island flight: ten rings, over an island that the program makes itself. The running program, on Linux with a card in software.</figcaption>
 </figure>
 
-This part is <State of="scene3d" lang="en" />, and not in the last version. In Snow road the program gives every triangle again in each frame, and works out light and fog by itself. With meshes it does that once, and the host does the rest:
+This part is newer than the download 0.3.0. In Snow road the program gives every triangle again in each frame, and works out light and fog by itself. With meshes it does that once, and the host does the rest:
 
 ```tanda fragment
 let tree = gl_mesh(points, colors);
@@ -124,6 +123,12 @@ while gl_is_open(w) && !gl_key_pressed(w, "escape") {
 ```
 
 Snow road shows about a thousand triangles of landscape, and Island flight has some ten thousand and hundreds of trees, in less time for the program.
+
+```sh
+tanda --seconds 0 --allow-window --allow-sound examples/games/island_flight.tanda
+```
+
+<Game name="island_flight" lang="en" />
 
 ## Call OpenGL yourself
 

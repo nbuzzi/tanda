@@ -2,8 +2,6 @@
 title: Tanda and Godot
 description: How Godot makes 2D and 3D games, part by part, what Tanda has for each, what is missing, and in which order it makes sense to come closer.
 ---
-import State from "../../components/State.astro";
-
 [Godot](https://godotengine.org/) is a whole engine, free and with an editor. Tanda is a language with a window. After this page you know what of one the other has, and which of the two your game needs.
 
 **In short:** for a game with many people, models and levels, take Godot. For a small game in one file, whose every line you want to understand, Tanda is enough today. What Tanda takes from Godot is what helps such a game, and not the engine.
@@ -27,6 +25,8 @@ What is said about Godot here was read in its [list of features](https://docs.go
 | A resource | A value that is made before the loop |
 
 A tree with callbacks makes a big game easy to share among people. A loop makes a small one easy to follow: it runs from top to bottom, an error names its line, and a rule can be tested without a window.
+
+Generics, interfaces and classes are being added to the language now. With them a thing of a game can carry its own rules, and different things can stand in one list, as nodes do. Whether a small tree of scenes is worth having on top of that is decided when they are there.
 
 A step of fixed length needs nothing new. It is what a jump wants that shall be the same on each computer:
 
@@ -57,7 +57,7 @@ test "a slow frame gives more steps, and a very slow one stops at five" {
 | | Godot | Tanda |
 |---|---|---|
 | Shapes and lines | yes, also with a texture | rectangles, circles, lines, polygons, with smooth edges |
-| Sprites | files, animated ones, a sheet | from bytes. From PNG files, with parts of a sheet <State of="sprites" lang="en" brackets />. No turning |
+| Sprites | files, animated ones, a sheet | from bytes. From PNG files, with parts of a sheet. No turning |
 | Level of tiles | an editor to paint, layers, shapes to collide with | a text in the program, and about 20 lines. See [Lanterns](/games-2d/#lanterns) |
 | Camera | one that follows softly | a number that you take away, three lines |
 | Particles | on the card and on the processor | a list of dots, ten lines |
@@ -68,10 +68,10 @@ test "a slow frame gives more steps, and a very slow one stops at five" {
 
 | | Godot | Tanda |
 |---|---|---|
-| Shapes | models, boxes and more | cubes and triangles. Models made once by the program <State of="scene3d" lang="en" brackets /> |
+| Shapes | models, boxes and more | cubes and triangles. Models made once by the program |
 | Models from files | glTF, Blender, FBX, Collada, OBJ | none |
 | Material | color, metal, roughness, normal maps and more | one color for each corner |
-| Light | sun, lamps, spots, areas, and light that bounces | one sun and fog <State of="scene3d" lang="en" brackets />. No shadows |
+| Light | sun, lamps, spots, areas, and light that bounces | one sun and fog. No shadows |
 | Shaders | a language of its own, and an editor for them | none. With `extern` you can call OpenGL yourself |
 | Smooth edges | several ways | none |
 
@@ -85,21 +85,22 @@ test "a slow frame gives more steps, and a very slow one stops at five" {
 | Sound | WAV, Ogg Vorbis, MP3, effects, places in 3D | WAV and tones, volume and side |
 | Input | keyboard, mouse, up to 8 gamepads, touch, actions that can be given other keys | keyboard, and the mouse in 2D |
 | Network | TCP, UDP, WebSocket, WebRTC, games for several | TCP, UDP and WebSocket. Not inside of the loop of a window yet, because they wait |
-| Give it away | Windows, macOS, Linux, Android, iOS, web | one file for Windows or Linux <State of="build" lang="en" brackets /> |
+| Give it away | Windows, macOS, Linux, Android, iOS, web | one file for Windows or Linux |
 | Editor | scenes, scripts, animations, debugger, profiler | the [IDE](/ide/) for text, without scenes |
 
 ## What comes first
 
 The order is by what a small game gets for the work, and each line is useful without the next one.
 
-1. **Sprites from PNG files** <State of="sprites" lang="en" brackets />. Nearly every 2D game begins with a picture that somebody drew.
-2. **Models, light, fog and text in 3D** <State of="scene3d" lang="en" brackets />, and 3D on Linux <State of="glx" lang="en" brackets />.
-3. **One file to give away** <State of="build" lang="en" brackets />, with the pictures and sounds inside. A game that only runs where Tanda is installed has few players.
-4. **Gamepad, and the mouse in 3D.** Without the mouse nobody can look around.
-5. **A library for games, written in Tanda:** a camera, a clock with fixed steps, collisions of boxes and circles, movements with a soft start and end, animations and tiles. A game takes it in with `use`, and reads it like its own code.
-6. **Music from Ogg files.** A song as WAV is ten times as big.
-7. **Textures and smooth edges in 3D**, which need a newer OpenGL than the one that is used now.
-8. **Models from glTF files**, first those that stand still.
+**There since 0.3.0**, in the main branch and in the next download: sprites from PNG files, meshes with light, fog and text in 3D, 3D on Linux, and `tanda build`, which makes one file to give away.
+
+**Next:**
+
+1. **Gamepad, and the mouse in 3D.** Without the mouse nobody can look around.
+2. **A library for games, written in Tanda:** a camera, a clock with fixed steps, collisions of boxes and circles, movements with a soft start and end, animations and tiles. A game takes it in with `use`, and reads it like its own code.
+3. **Music from Ogg files.** A song as WAV is ten times as big.
+4. **Textures and smooth edges in 3D**, which need a newer OpenGL than the one that is used now.
+5. **Models from glTF files**, first those that stand still.
 
 **Not soon, and perhaps never:** an editor for scenes, a physics engine with bodies that push each other, light that bounces, phones, and consoles. Each of them is the work of years for many people, and Godot has done it. A small copy would be worse than the original.
 

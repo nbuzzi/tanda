@@ -5,7 +5,6 @@ description: Make a game in Tanda today, with a window, keys, sound and 3D. Four
 import { Image } from "astro:assets";
 import Features from "../../components/Features.astro";
 import Speed from "../../components/Speed.astro";
-import State from "../../components/State.astro";
 import meteors from "../../assets/games/meteors.png";
 import lanterns from "../../assets/games/lanterns.png";
 import road from "../../assets/games/snow-road.png";
@@ -37,7 +36,7 @@ Each one is a single file, with nothing to install and nothing to load. The pict
 
 <figure class="shot">
   <Image src={flight} alt="A small red plane leans into a turn over a green island with trees and snowy mountains, in front of a golden ring. Around it the sea, which fades into the sky." />
-  <figcaption>**Island flight**, in 3D with light, fog and text <State of="scene3d" lang="en" brackets />. [How it is made](/games-3d/#light-fog-and-text)</figcaption>
+  <figcaption>**Island flight**, in 3D with light, fog and text. [How it is made](/games-3d/#light-fog-and-text)</figcaption>
 </figure>
 
 ## The first window
@@ -74,10 +73,11 @@ tanda --seconds 0 --allow-window square.tanda
 |---|---|---|---|
 | Window, drawing in 2D, keyboard, mouse | yes | yes, with X11 or Xwayland | no |
 | Sound | yes | yes, with PulseAudio or PipeWire | no |
-| 3D with `gl_open` | yes | <State of="glx" lang="en" /> | no |
+| 3D with `gl_open` | yes | yes, with X11 or Xwayland | no |
 
-- **There is no gamepad yet**, no pictures from files in the last version, and only WAV for sound. [Tanda and Godot](/godot/) has the whole list and the order.
-- **A program is a file `.tanda`** that needs `tanda` beside it. One file to give away <State of="build" lang="en" brackets />.
+- **Newer than the download 0.3.0:** 3D on Linux, pictures from PNG files, and light, fog and text in 3D. They are in the main branch, so [build Tanda yourself](/install/) or wait for the next version.
+- **There is no gamepad yet**, and only WAV for sound. [Tanda and Godot](/godot/) has the whole list and the order.
+- **A program is a file `.tanda`** that needs `tanda` beside it, or [one file to give away](/desktop-apps/), made with `tanda build`.
 - The games were played here on Linux, on a screen without a graphics card. If something is wrong on yours, [tell us](/faq/).
 
 ## Rules with tests
@@ -251,8 +251,8 @@ let dt = w.show();
 ```
 
 - **In 2D** the interpreter has time to spare in both games above. Drawing is done by the host and not by your program.
-- **In 3D**, `gl_triangles` takes every triangle from your program in each frame, and that is where the time goes. Snow road stays within its frame with a landscape that it makes again each time. For more, a mesh is made once and stays <State of="scene3d" lang="en" brackets />.
-- **Thousands of objects that push each other** are too much for the interpreter. There is **native code** <State of="native" lang="en" brackets />, with `tanda --native`.
+- **In 3D**, `gl_triangles` takes every triangle from your program in each frame, and that is where the time goes. Snow road stays within its frame with a landscape that it makes again each time. For more, a mesh is made once and stays.
+- **Thousands of objects that push each other** are too much for the interpreter. There is **native code**, with `tanda --native`.
 
 These are the programs of the benchmark that are closest to the work of a game: `nbody` is physics, `mandelbrot` calculates every pixel, and the others sort, count and put texts together. Look also at the ones where native code is slower than the interpreter: each says why.
 

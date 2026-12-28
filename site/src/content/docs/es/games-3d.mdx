@@ -4,14 +4,13 @@ description: 3D en Tanda con OpenGL, paso a paso, de un cubo a un paisaje con lu
 ---
 import { Image } from "astro:assets";
 import Game from "../../../components/Game.astro";
-import State from "../../../components/State.astro";
 import cube from "../../../assets/games/cube.png";
 import road from "../../../assets/games/snow-road.png";
 import flight from "../../../assets/games/island-flight.png";
 
 Al terminar esta página podés poner formas en un espacio, mirarlas con una cámara y darles luz. Ya conocés el bucle de un juego: si no, leé antes [Juegos en 2D](/es/games-2d/).
 
-**En qué sistema:** hoy, Windows. En Linux <State of="glx" lang="es" />, y las imágenes de esta página se hicieron ahí. macOS no tiene 3D.
+**En qué sistema:** Windows, y Linux con X11 o Xwayland, donde se hicieron las imágenes de esta página. Linux llegó después de la descarga 0.3.0. macOS no tiene 3D.
 
 ## 1. Un cubo
 
@@ -97,7 +96,7 @@ Izquierda y derecha manejan. Juntá los paquetes dorados, y alejate de lo demás
 - **La ruta no tiene fin, y nada de ella está guardado.** Lo que hay en el metro 4.000 se calcula del número 4.000 con `chance`, y da siempre lo mismo.
 - **`middle` y `height`** curvan la ruta con unos pocos `sin`. El auto, los árboles, las luces y la cámara les preguntan a ellos.
 - **¿Qué cosa estoy tocando?** Hay una cada 16 metros, así que el juego mira una y no todas.
-- **El puntaje está hecho de cubos**, porque el 3D todavía no tiene texto. Es una de las cosas que vienen.
+- **El puntaje está hecho de cubos**, porque así alcanza con `gl_cube`. Para letras está `gl_text`, más abajo.
 
 <Game name="snow_road" lang="es" />
 
@@ -108,7 +107,7 @@ Izquierda y derecha manejan. Juntá los paquetes dorados, y alejate de lo demás
   <figcaption>Island flight: diez aros, sobre una isla que arma el mismo programa. El programa corriendo, en Linux con una placa de video por software.</figcaption>
 </figure>
 
-Esta parte está <State of="scene3d" lang="es" />, y no está en la última versión. En Snow road el programa da cada triángulo de nuevo en cada cuadro, y calcula la luz y la niebla por su cuenta. Con mallas eso lo hace una vez, y del resto se ocupa el anfitrión:
+Esta parte es más nueva que la descarga 0.3.0. En Snow road el programa da cada triángulo de nuevo en cada cuadro, y calcula la luz y la niebla por su cuenta. Con mallas eso lo hace una vez, y del resto se ocupa el anfitrión:
 
 ```tanda fragment
 let tree = gl_mesh(points, colors);
@@ -124,6 +123,12 @@ while gl_is_open(w) && !gl_key_pressed(w, "escape") {
 ```
 
 Snow road muestra unos mil triángulos de paisaje, e Island flight unos diez mil y cientos de árboles, en menos tiempo para el programa.
+
+```sh
+tanda --seconds 0 --allow-window --allow-sound examples/games/island_flight.tanda
+```
+
+<Game name="island_flight" lang="es" />
 
 ## Llamar a OpenGL por tu cuenta
 

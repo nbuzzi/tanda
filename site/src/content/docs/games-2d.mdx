@@ -4,7 +4,6 @@ description: How a 2D game is made in Tanda, step by step, from the loop to coll
 ---
 import { Image } from "astro:assets";
 import Game from "../../components/Game.astro";
-import State from "../../components/State.astro";
 import meteors from "../../assets/games/meteors.png";
 import lanterns from "../../assets/games/lanterns.png";
 
@@ -136,7 +135,14 @@ while w.is_open() {
 
 Make a picture **once, before the loop**, and draw it as often as you like. For a figure that looks to the left, make a second one with each row turned around with `rev()`.
 
-A PNG file, and `w.sprite` for a part of it in any size <State of="sprites" lang="en" brackets />.
+**From a PNG file** it is shorter, and `w.sprite` draws a part of it in any size. So one file holds all steps of a figure, and the time chooses one. Reading it needs `needs read("hero.png")`. This is newer than the download 0.3.0.
+
+```tanda fragment
+let sheet = picture(read_bytes("hero.png"));
+// One picture of 16 x 16 out of the sheet, four times as big. The last value turns it around.
+let step = (time * 8.0).floor() % 4;
+w.sprite(sheet, (step * 16, 0, 16, 16), (x, y, 64, 64), looks_left);
+```
 
 ## 5. A level that anybody can draw
 

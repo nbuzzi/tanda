@@ -5,7 +5,6 @@ description: Hacé un juego en Tanda hoy, con ventana, teclado, sonido y 3D. Cua
 import { Image } from "astro:assets";
 import Features from "../../../components/Features.astro";
 import Speed from "../../../components/Speed.astro";
-import State from "../../../components/State.astro";
 import meteors from "../../../assets/games/meteors.png";
 import lanterns from "../../../assets/games/lanterns.png";
 import road from "../../../assets/games/snow-road.png";
@@ -37,7 +36,7 @@ Cada uno es un solo archivo, sin nada para instalar ni para cargar. Las imágene
 
 <figure class="shot">
   <Image src={flight} alt="Un avión rojo chico se inclina en una curva sobre una isla verde con árboles y montañas nevadas, delante de un aro dorado. Alrededor el mar, que se pierde en el cielo." />
-  <figcaption>**Island flight**, en 3D con luz, niebla y texto <State of="scene3d" lang="es" brackets />. [Cómo está hecho](/es/games-3d/#luz-niebla-y-texto)</figcaption>
+  <figcaption>**Island flight**, en 3D con luz, niebla y texto. [Cómo está hecho](/es/games-3d/#luz-niebla-y-texto)</figcaption>
 </figure>
 
 ## La primera ventana
@@ -74,10 +73,11 @@ tanda --seconds 0 --allow-window square.tanda
 |---|---|---|---|
 | Ventana, dibujo en 2D, teclado, mouse | sí | sí, con X11 o Xwayland | no |
 | Sonido | sí | sí, con PulseAudio o PipeWire | no |
-| 3D con `gl_open` | sí | <State of="glx" lang="es" /> | no |
+| 3D con `gl_open` | sí | sí, con X11 o Xwayland | no |
 
-- **Todavía no hay gamepad**, ni imágenes desde archivos en la última versión, y el sonido es solo WAV. [Tanda y Godot](/es/godot/) tiene la lista entera y el orden.
-- **Un programa es un archivo `.tanda`** que necesita `tanda` al lado. Un solo archivo para repartir <State of="build" lang="es" brackets />.
+- **Más nuevo que la descarga 0.3.0:** el 3D en Linux, las imágenes desde archivos PNG, y la luz, la niebla y el texto en 3D. Están en la rama principal, así que [compilá Tanda](/es/install/) o esperá la próxima versión.
+- **Todavía no hay gamepad**, y el sonido es solo WAV. [Tanda y Godot](/es/godot/) tiene la lista entera y el orden.
+- **Un programa es un archivo `.tanda`** que necesita `tanda` al lado, o [un solo archivo para repartir](/es/desktop-apps/), que hace `tanda build`.
 - Los juegos se jugaron acá en Linux, en una pantalla sin placa de video. Si algo anda mal en la tuya, [avisanos](/es/faq/).
 
 ## Reglas con tests
@@ -251,8 +251,8 @@ let dt = w.show();
 ```
 
 - **En 2D** al intérprete le sobra tiempo en los dos juegos de arriba. El dibujo lo hace el anfitrión y no tu programa.
-- **En 3D**, `gl_triangles` recibe cada triángulo de tu programa en cada cuadro, y ahí se va el tiempo. Snow road entra en su cuadro con un paisaje que arma de nuevo cada vez. Para más, una malla se arma una vez y queda <State of="scene3d" lang="es" brackets />.
-- **Miles de objetos que se empujan entre sí** son demasiado para el intérprete. Está el **código nativo** <State of="native" lang="es" brackets />, con `tanda --native`.
+- **En 3D**, `gl_triangles` recibe cada triángulo de tu programa en cada cuadro, y ahí se va el tiempo. Snow road entra en su cuadro con un paisaje que arma de nuevo cada vez. Para más, una malla se arma una vez y queda.
+- **Miles de objetos que se empujan entre sí** son demasiado para el intérprete. Está el **código nativo**, con `tanda --native`.
 
 Estos son los programas del benchmark que más se parecen al trabajo de un juego: `nbody` es física, `mandelbrot` calcula cada píxel, y los demás ordenan, cuentan y arman textos. Mirá también aquellos donde el código nativo es más lento que el intérprete: cada uno dice por qué.
 

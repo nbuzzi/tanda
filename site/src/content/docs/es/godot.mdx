@@ -2,8 +2,6 @@
 title: Tanda y Godot
 description: Cómo hace Godot los juegos 2D y 3D, parte por parte, qué tiene Tanda para cada una, qué falta, y en qué orden conviene acercarse.
 ---
-import State from "../../../components/State.astro";
-
 [Godot](https://godotengine.org/) es un motor entero, libre y con editor. Tanda es un lenguaje con una ventana. Al terminar esta página sabés qué tiene uno del otro, y cuál de los dos necesita tu juego.
 
 **En resumen:** para un juego con mucha gente, muchos modelos y muchos niveles, usá Godot. Para un juego chico en un solo archivo, del que querés entender cada línea, Tanda alcanza hoy. Lo que Tanda toma de Godot es lo que ayuda a un juego así, y no el motor.
@@ -27,6 +25,8 @@ Lo que se dice acá de Godot se leyó en su [lista de funciones](https://docs.go
 | Un recurso | Un valor que se arma antes del bucle |
 
 Un árbol con llamadas hace fácil repartir un juego grande entre varias personas. Un bucle hace fácil seguir uno chico: corre de arriba abajo, un error dice su línea, y una regla se puede probar sin ventana.
+
+Ahora se están sumando al lenguaje generics, interfaces y clases. Con eso una cosa de un juego puede llevar sus propias reglas, y cosas distintas pueden estar en una misma lista, como los nodos. Si encima de eso vale la pena un árbol chico de escenas se decide cuando estén.
 
 Un paso de largo fijo no necesita nada nuevo. Es lo que quiere un salto que tiene que ser igual en todas las computadoras:
 
@@ -57,7 +57,7 @@ test "a slow frame gives more steps, and a very slow one stops at five" {
 | | Godot | Tanda |
 |---|---|---|
 | Formas y líneas | sí, también con textura | rectángulos, círculos, líneas, polígonos, con bordes suaves |
-| Sprites | archivos, animados, una hoja | desde bytes. Desde archivos PNG, con partes de una hoja <State of="sprites" lang="es" brackets />. Sin girar |
+| Sprites | archivos, animados, una hoja | desde bytes. Desde archivos PNG, con partes de una hoja. Sin girar |
 | Nivel de bloques | un editor para pintar, capas, formas para chocar | un texto en el programa, y unas 20 líneas. Mirá [Lanterns](/es/games-2d/#lanterns) |
 | Cámara | una que acompaña con suavidad | un número que se resta, tres líneas |
 | Partículas | en la placa y en el procesador | una lista de puntos, diez líneas |
@@ -68,10 +68,10 @@ test "a slow frame gives more steps, and a very slow one stops at five" {
 
 | | Godot | Tanda |
 |---|---|---|
-| Formas | modelos, cajas y más | cubos y triángulos. Modelos que el programa arma una vez <State of="scene3d" lang="es" brackets /> |
+| Formas | modelos, cajas y más | cubos y triángulos. Modelos que el programa arma una vez |
 | Modelos desde archivos | glTF, Blender, FBX, Collada, OBJ | ninguno |
 | Material | color, metal, rugosidad, mapas de normales y más | un color por punta |
-| Luz | sol, lámparas, focos, áreas, y luz que rebota | un sol y niebla <State of="scene3d" lang="es" brackets />. Sin sombras |
+| Luz | sol, lámparas, focos, áreas, y luz que rebota | un sol y niebla. Sin sombras |
 | Shaders | un lenguaje propio, y un editor para armarlos | ninguno. Con `extern` podés llamar a OpenGL por tu cuenta |
 | Bordes suaves | varias formas | ninguna |
 
@@ -85,21 +85,22 @@ test "a slow frame gives more steps, and a very slow one stops at five" {
 | Sonido | WAV, Ogg Vorbis, MP3, efectos, lugares en 3D | WAV y tonos, volumen y lado |
 | Entrada | teclado, mouse, hasta 8 gamepads, táctil, acciones a las que se les cambia la tecla | teclado, y el mouse en 2D |
 | Red | TCP, UDP, WebSocket, WebRTC, juegos para varios | TCP, UDP y WebSocket. Todavía no adentro del bucle de una ventana, porque esperan |
-| Repartirlo | Windows, macOS, Linux, Android, iOS, web | un archivo para Windows o Linux <State of="build" lang="es" brackets /> |
+| Repartirlo | Windows, macOS, Linux, Android, iOS, web | un archivo para Windows o Linux |
 | Editor | escenas, scripts, animaciones, depurador, profiler | el [IDE](/es/ide/) para texto, sin escenas |
 
 ## Qué viene primero
 
 El orden es por lo que un juego chico gana con el trabajo, y cada línea sirve sin la siguiente.
 
-1. **Sprites desde archivos PNG** <State of="sprites" lang="es" brackets />. Casi todo juego 2D empieza con una imagen que alguien dibujó.
-2. **Modelos, luz, niebla y texto en 3D** <State of="scene3d" lang="es" brackets />, y 3D en Linux <State of="glx" lang="es" brackets />.
-3. **Un solo archivo para repartir** <State of="build" lang="es" brackets />, con las imágenes y los sonidos adentro. Un juego que solo anda donde está instalado Tanda tiene pocos jugadores.
-4. **Gamepad, y el mouse en 3D.** Sin mouse nadie puede mirar alrededor.
-5. **Una biblioteca para juegos, escrita en Tanda:** una cámara, un reloj de pasos fijos, choques de cajas y círculos, movimientos con principio y final suaves, animaciones y bloques. Un juego la toma con `use`, y la lee como código propio.
-6. **Música desde archivos Ogg.** Una canción en WAV pesa diez veces más.
-7. **Texturas y bordes suaves en 3D**, que necesitan un OpenGL más nuevo que el que se usa ahora.
-8. **Modelos desde archivos glTF**, primero los que están quietos.
+**Ya está, después de la 0.3.0**, en la rama principal y en la próxima descarga: sprites desde archivos PNG, mallas con luz, niebla y texto en 3D, 3D en Linux, y `tanda build`, que hace un solo archivo para repartir.
+
+**Lo que sigue:**
+
+1. **Gamepad, y el mouse en 3D.** Sin mouse nadie puede mirar alrededor.
+2. **Una biblioteca para juegos, escrita en Tanda:** una cámara, un reloj de pasos fijos, choques de cajas y círculos, movimientos con principio y final suaves, animaciones y bloques. Un juego la toma con `use`, y la lee como código propio.
+3. **Música desde archivos Ogg.** Una canción en WAV pesa diez veces más.
+4. **Texturas y bordes suaves en 3D**, que necesitan un OpenGL más nuevo que el que se usa ahora.
+5. **Modelos desde archivos glTF**, primero los que están quietos.
 
 **No pronto, y quizás nunca:** un editor de escenas, un motor de física con cuerpos que se empujan, luz que rebota, celulares y consolas. Cada uno es el trabajo de años de mucha gente, y Godot ya lo hizo. Una copia chica sería peor que el original.
 
